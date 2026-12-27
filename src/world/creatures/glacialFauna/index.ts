@@ -67,6 +67,7 @@ import { coatRadius } from './yetiCrowd'
 import { CAMP_COOLDOWN, campContact, cushionCampBounce } from './yetiPassage'
 import { coatSlots, yetiCoats } from './yetiCoats'
 import { campHands, foldKnees, restHands } from './yetiHands'
+import { PoseFade } from '../fade'
 import { HARP_REACH, harpBody, harpGaze, harpGesture, harpHand, newHarpGesture, type HarpHeld } from './yetiHarpPlay'
 import { FROST_AHEAD, harpPoint } from './yetiHarpWalk'
 import { atFire, cueFor, gatheringWeight, newYetiCue, type YetiContext } from './yetiLife'
@@ -197,6 +198,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
   const exchange = gathering ? createYetiSpeechCue() : undefined
   const singing = gathering && createSingingPose(gathering)
   const harp = residents.harp, gesture = newHarpGesture()
+  let arms: PoseFade | undefined
   const mallet: HarpHeld | undefined = harp && { turn: harp, held: false, at: new THREE.Vector3(), along: new THREE.Vector3() }
   const context: YetiContext = { gathering, hour: 0, settled: 0 }
   const group = joint(scene, 'Glacial residents')
@@ -554,6 +556,9 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       }
     }
     attend(look, turn, .7)
+    // A piece cut short, as by somebody who moves the sun, leaves the arms in the air. They come down from there.
+    const eased = harp?.harp.player.index === one.index ? arms ??= new PoseFade(y.bones.arms.flatMap(a => [a.upper, a.lower, a.foot, a.fingers, a.thumb])) : undefined
+    eased?.begin(now, tune && harp!.playing ? 'harp' : 'camp')
     y.posture(pose, one.member, look, one.ground)
     if (tune && look.cue) harpBody(tune, look.cue, pose, one.member.spec.scale)
     b.shade.position.y = .014 + (one.ground(pose.x, pose.z) - pose.y) / one.member.spec.scale
@@ -567,6 +572,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       harpHand(y.bones, harp.harp, tune, mallet)
       mallet.held = tune.held
     }
+    eased?.carry()
   }
 
   const glancePose = newCreaturePose(4)
