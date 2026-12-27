@@ -4,7 +4,7 @@ import { buildGrid, legOn, turnOnSpot, type CreatureLeg, type CreatureMember, ty
   type GaitSpec, type SpeciesSpec } from '../plan'
 import { MULE_DEER } from '../worldFauna/species'
 import { bearLegs, bearScale, elkLegs, elkScale } from './models'
-import { at, circle, valley, type Point, type Site, type Habitat } from './habitat'
+import { at, circle, lane, meadowStart, valley, type Point, type Site, type Habitat } from './habitat'
 import { RIDE } from './ride'
 
 const bear: SpeciesSpec = {
@@ -120,9 +120,8 @@ function family(site: Site, seed: number) {
 function herd(site: Site & { shore: number[] }, seed: number) {
   const members = elkKinds.map((kind, i) => {
     const side = i % 2 ? 1 : -1
-    const start = [13, 13, 16.75, 21.25][i], end = site.shore[i]
-    const meadowSide = i < 2 ? side * 2 : 0, lakeSide = i < 2 ? side * 3.2 : side
-    const home = at(site, start, meadowSide)
+    const start = meadowStart[i], end = site.shore[i]
+    const home = at(site, start, lane(i, start, end))
     const route = itinerary(hash2(i, 32, seed), kind === 'bull' ? bull : wapiti, elkScale[kind], home)
     if (kind === 'calf') {
       const lap = Array.from({ length: 129 }, (_, k) => {
@@ -135,9 +134,7 @@ function herd(site: Site & { shore: number[] }, seed: number) {
     // every muzzle has a place. The outside pair drink first and leave last.
     const path = Array.from({ length: 81 }, (_, k) => {
       const x = start + (end - start) * k / 80
-      const f = Math.max(0, Math.min(1, (x - 9) / (start - 9)))
-      const g = Math.max(0, Math.min(1, (7 - x) / (7 - Math.max(3, end))))
-      return at(site, x, meadowSide * f * f * (3 - 2 * f) + lakeSide * g * g * (3 - 2 * g))
+      return at(site, x, lane(i, x, end))
     })
     route.travel(path, 45 + i * 3.6, 1.12, 1)
     route.travel(path.reverse(), 108 - i * 3.6, 1.12, 0)

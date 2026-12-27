@@ -22,7 +22,7 @@ import { elkSteps, type elk } from './models/elk'
 import { makeRoom } from './passing'
 import { elkKinds, planValley } from './plan'
 import { elkPose, herdClock, newFrame, type Frame, type Gaze } from './pose'
-import { MEET_BIG, planWhereabouts, type Whereabouts } from '../meet'
+import { MEET_BIG, memberOf, planWay, planWhereabouts, type Whereabouts } from '../meet'
 
 export { ALPINE_BIG_SOUNDS } from './pose'
 
@@ -186,9 +186,16 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
     residents.length = actors.length = 0
   }
   function whereabouts(animal: string, t: number): Whereabouts | undefined {
-    if (animal !== 'elk' || disposed) return
-    const at = planWhereabouts(plan, index, 0, clockAt(t), ground)
-    return at && { ...at, keep: MEET_BIG, company: 3, tall: 2.85, long: 3.1 }
+    const which = memberOf(animal, 'elk')
+    if (disposed || which === undefined) return
+    const clock = clockAt(t), at = planWhereabouts(plan, index, which, clock, ground)
+    if (!at) return
+    const calf = which > 1
+    return {
+      ...at, keep: MEET_BIG, company: 1, tall: calf ? 1.18 : which ? 2.1 : 2.85, long: calf ? 1.9 : 3.1,
+      lives: group.stops[0], instead: which ? undefined : ['elk:1'],
+      about: () => ({ home: valley.sites.elk!.x, way: planWay(plan, index, clock, ground) }),
+    }
   }
   const handle = { valley, frames, update, dispose, whereabouts }
   top.userData.fauna = handle

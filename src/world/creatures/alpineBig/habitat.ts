@@ -18,6 +18,17 @@ export function at(site: Site, along: number, side = 0): Point {
   return { x: site.x + site.dx * along - site.dz * side, z: site.z + site.dz * along + site.dx * side }
 }
 
+// The adults stand abreast in the meadow. On the way to the lake the
+// four use one narrow track, then fan out to their own strip of shore.
+export const meadowStart = [13, 13, 16.75, 21.25]
+const lakeSide = [-3.2, 3.2, -1, 1]
+export function lane(i: number, x: number, end: number) {
+  const f = Math.max(0, Math.min(1, (x - 9) / (meadowStart[i] - 9)))
+  const g = Math.max(0, Math.min(1, (7 - x) / (7 - Math.max(3, end))))
+  const side = i < 2 ? (i ? 2 : -2) : 0
+  return side * f * f * (3 - 2 * f) + lakeSide[i] * g * g * (3 - 2 * g)
+}
+
 // Rational parameterisation of a circle. The last point of a lap is exactly
 // the first point, including on browsers with different trig libraries.
 export function circle(fraction: number) {
@@ -72,12 +83,41 @@ export function valley(ctx: Habitat, includeBears: boolean) {
     return true
   }
 
+  function approach(s: Site, slope: number, water: number) {
+    // Test the calves' running circle and the space for turns at either end.
+    // Requiring the same nine metre clearing along the single file track
+    // discarded whole lakes for a trunk far from any hoof.
+    if (!safe(at(s, 1), 2, water) || !safe(at(s, 16), 3, water)) return
+    const shore: number[] = []
+    for (let i = 0; i < 4; i++) {
+      const side = lakeSide[i], adult = i < 2
+      let d = -2
+      while (d <= 2 && ground(at(s, d, side)) <= water) d += .125
+      if (d > 2 || d === -2) return
+      const end = d + (adult ? .96 : .58), start = meadowStart[i]
+      const step = (start - end) / 80
+      let previous = at(s, end, side), last = ground(previous)
+      for (let k = 0; k <= 80; k++) {
+        const x = end + step * k, p = at(s, x, lane(i, x, end))
+        const r = k === 0 || k === 80 ? (adult ? 1.68 : 1.07) : (adult ? .91 : .69)
+        if (!safe(p, 1.6, water) || !clear(p.x, p.z, r)) return
+        const y = ground(p), dx = p.x - previous.x, dz = p.z - previous.z
+        if (k && Math.abs(y - last) > slope * Math.sqrt(dx * dx + dz * dz)) return
+        previous = p
+        last = y
+      }
+      shore.push(end)
+    }
+    if (!walkable(s, 16, 22, 3, water, slope)) return
+    return { ...s, water, shore }
+  }
+
   function meadow() {
     for (const lake of lakes) {
       const water = lake.elevation
       const banks: Site[] = []
-      for (let i = 0; i < 128; i++) {
-        const { x: dx, z: dz } = circle(i / 128)
+      for (let i = 0; i < 256; i++) {
+        const { x: dx, z: dz } = circle(i / 256)
         const ray = { x: lake.x, z: lake.z, dx, dz }
         let hi = lake.radius * 1.3 + 5
         if (ground(at(ray, hi)) <= water) continue
@@ -90,36 +130,17 @@ export function valley(ctx: Habitat, includeBears: boolean) {
         banks.push({ ...at(ray, hi), dx, dz })
       }
       banks.sort((a, b) => dist2(a, pad) - dist2(b, pad))
-      for (const slope of [.23, .38]) for (const s of banks) {
-        if (!safe(at(s, 1), 2, water) || !safe(at(s, 16), 3, water)) continue
-        // Each drinker finds its own point on the irregular waterline.
-        const shore: number[] = []
-        for (const side of [-3.2, 3.2, -1, 1]) {
-          let d = -2
-          while (d <= 2 && ground(at(s, d, side)) <= water) d += .125
-          if (d > 2 || d === -2) break
-          const seat = d + (Math.abs(side) > 2 ? .96 : .58)
-          let ok = true
-          for (let x = seat; x < 4; x += .5) {
-            const p = at(s, x, side)
-            if (!safe(p, 1.6, water) || !clear(p.x, p.z, 1) ||
-              Math.abs(ground(p) - ground(at(s, x + .5, side))) > slope * .5) ok = false
-          }
-          if (!ok) break
-          shore.push(seat)
+      // Try the normal first. A shallow diagonal can pass between two
+      // stands of trees even when a straight walk from the shore cannot.
+      for (const slope of [.23, .38]) for (const turn of [0, 1, -1, 2, -2]) {
+        const direction = circle(turn / 40)
+        for (const s of banks) {
+          const mouth = approach({ ...s,
+            dx: s.dx * direction.x - s.dz * direction.z,
+            dz: s.dz * direction.x + s.dx * direction.z,
+          }, slope, water)
+          if (mouth) return mouth
         }
-        if (shore.length !== 4 || !walkable(s, 3, 24, 4, water, slope)) continue
-        // Include the fan where the trail widens, and the full sweep of
-        // the lowered head at the water. The water itself is not a trunk.
-        if (shore.some((end, i) => {
-          const side = [-3.2, 3.2, -1, 1][i]
-          for (let x = end - (i < 2 ? 1.7 : 1); x <= 3; x += .25) {
-            const p = at(s, x, side)
-            if (!clear(p.x, p.z, .66)) return true
-          }
-          return false
-        })) continue
-        return { ...s, water, shore }
       }
     }
   }
