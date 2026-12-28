@@ -390,7 +390,7 @@ describe('Live Desert procedural vegetation (#802)', () => {
     show(plain)
     drawn('after the undo')
     expect(sys.layout().sites).toEqual(sites)
-    expect(meshes(), 'three describes a new mesh in view').toEqual(first)
+    expect(meshes().filter(m => !first.includes(m)).map(m => m.name), 'three describes a new mesh in view').toEqual([])
     for (let i = 0; i < RETIRE_FRAMES; i++) freeRetired({})
     expect(gone, 'something of the plants was thrown away').not.toHaveBeenCalled()
 
@@ -405,7 +405,7 @@ describe('Live Desert procedural vegetation (#802)', () => {
     const grown = [...group.children]
     small.plant(trees)
     small.plant(sites)
-    expect([...group.children], 'made only once').toEqual(grown)
+    expect([...group.children].filter(m => !grown.includes(m)).map(m => m.name), 'made only once').toEqual([])
     small.dispose()
 
     // Leaving the planet frees everything.

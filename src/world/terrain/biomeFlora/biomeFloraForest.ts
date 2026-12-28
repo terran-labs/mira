@@ -105,18 +105,15 @@ export class BiomeFloraForest {
   /**
    * Stand these plants in place of the ones there. The meshes stay (#542): with motion vectors their data fills nine vertex
    * buffers, one past what three can share a shader's description over (retire.ts), so each new mesh is described afresh in view.
-   * Only a species a player has given more plants than its meshes hold gets new ones, with a quarter to spare.
+   * Each has a quarter and eight more to spare from the start, for a pond that takes one tree lets others stand there. Only a species
+   * that outgrows that gets new meshes.
    */
   plant(sites: readonly DesertFloraSite[]): void {
-    let spare = 0
     this.variants.forEach((v, i) => {
       const count = Math.max(1, sites.filter(s => s.species === v.species).length), old = this.batches[i]
       if (count <= this.room[i]) return
-      const room = this.room[i] = old ? Math.ceil(count * 1.25) : count
-      if (old) {
-        spare = Math.max(spare, room)
-        for (const { mesh } of old) { mesh.removeFromParent(); retire(mesh) }
-      }
+      const room = this.room[i] = Math.ceil(count * 1.25) + 8
+      if (old) for (const { mesh } of old) { mesh.removeFromParent(); retire(mesh) }
       const set = this.batches[i] = tiers.map(t => lodLevelMesh(v[t], this.material, room, v.species + ' ' + t))
       for (const b of set) this.group.add(b.mesh)
       addFade(this.casters[i], room)
@@ -138,7 +135,7 @@ export class BiomeFloraForest {
         radius: bounds.radius * Math.max(s.height, s.girth), distance: 0, size: Math.max(s.height, s.girth), tilt,
       })
     }
-    this.shadows.ready(this.size, spare)
+    this.shadows.ready(this.size, Math.max(...this.room))
   }
 
   wood(name: typeof species[number]) { return timberOf(grow, name) }
