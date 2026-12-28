@@ -93,11 +93,19 @@ describe('on the stand', () => {
     stood.push(model)
     const who = () => model.choices!().find(each => each.id === 'who')!
     expect(who().options.length).toBeGreaterThan(0)
+    const swimmers = family.id === 'mire-water-life' ? ['Glow shrimp', 'Archerfish'] :
+      family.id === 'golden-trout' ? ['Golden trout'] : undefined
+    if (swimmers) expect(who().options.map(choice => choice.value)).toEqual(expect.arrayContaining(swimmers))
     for (const { value } of who().options) {
       await who().set(value)
       const coats: string[] = []
       model.object.traverse(node => { if ((node as THREE.SkinnedMesh).isSkinnedMesh && seen(node)) coats.push(node.name) })
       expect(coats, value).not.toEqual([])
+      if (swimmers) {
+        expect(model.dry).toBe(false)
+        expect(coats).toContain(value)
+        expect(coats.every(name => name === value || name === value + ' glass')).toBe(true)
+      }
     }
   })
 

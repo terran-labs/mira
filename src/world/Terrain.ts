@@ -44,6 +44,8 @@ export interface TerrainLandmark {
   feature?: 'arch' | 'inland' | 'sea' | 'grotto' | Exclude<CavernKind, 'cavern'>
   /** Search distinguishes the alien court while both bases share the map layer. */
   baseKind?: 'alien'
+  /** The home shares the grove icon, but has a name of its own in Search. */
+  redwoodHome?: boolean
   /** Local references only. The map reads the same plans that carved these entrances. */
   passage?: CavernPlacement | SpringCavePlacement
   /** A space base's roads and ways in, so the map can show how to drive into it. */
@@ -66,12 +68,19 @@ export interface SpawnPoint {
  */
 export interface MeetPose {
   x: number; y: number; z: number; yaw: number; pitch: number; near: number
-  /** Vertical field of view in degrees while holding a wide-screen visit. */
-  fov?: number
+  /** Vertical field of view in degrees while holding a wide-screen visit, and while holding one on an upright screen. */
+  fov?: number; uprightFov?: number
   /** How many times as far from the animal the lens stands where motion is reduced. */
   still?: number
   /** True when the lens stays anchored over a stationary site (such as a sand circle) instead of sliding with the animal (#1259). */
   fixed?: boolean
+  /** The lens is in the water with its animal, and stays in it when that comes up to breathe or a wave passes under it. */
+  under?: true
+  /**
+   * The way the animal faced when the lens was placed, a unit vector over the ground, for a lens that turns with it: it keeps its
+   * place beside the animal round every bend, so one that swims or flies in circles never shows only its tail, or leaves.
+   */
+  turn?: { hx: number; hz: number; /** It goes along with it and keeps looking the same way: for one that bends round every second or two. */ level?: true; /** Its vehicle waits beside it, not on a far shore: the lens keeps out of that on its way round. */ car?: true }
 }
 
 /** An animal a link asked for: where it is, where its home is, east, and the hour by the sun there it is best seen at, if it has one. */
@@ -89,6 +98,19 @@ export interface MeetStart extends MeetAnswer, SpawnPoint {
   beside: readonly { x: number; z: number }[]
   /** What was found, for the console line. */
   note: string
+}
+
+/** What a look for a start tells as it begins, for a visitor whose time is up before it is over. */
+export interface MeetSoFar {
+  /** As in the answer: where its home is, east, and the hour it is best seen at. */
+  readonly home: number
+  readonly hour?: number
+  /** Another of its kind may be met in its place, whose home is elsewhere. */
+  readonly wanders: boolean
+  /** A place with a picture of it has been found. */
+  readonly found: boolean
+  /** The best start there is at this moment: the best found, or else a plain place beside it. Undefined where no vehicle can stand near it. */
+  start(): MeetStart | undefined
 }
 
 /** One road centreline. Points are about 4 m apart; y is the road surface height. */
@@ -218,6 +240,8 @@ export interface Terrain {
   setPadArrivalGlow?(strength: number): void
   /** Make the ground solid at the final link, save or pad position before revealing it. */
   prepareArrivalColliders?(x: number, z: number): void
+  /** Prepare the cave behind a portal while the player is still at the other end. */
+  preparePortalCave?(x: number, y: number, z: number): void
   /** Wait under cover only when the landing or current vehicle can see a great hall. */
   settleHalls?(at?: { x: number; z: number }): Promise<void> | undefined
   /** A safe place to spawn player `index`. Deterministic for a given seed. */
@@ -230,7 +254,11 @@ export interface Terrain {
    */
   meetStart?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }): MeetStart | (MeetAnswer & { position?: undefined }) | undefined
   /** The same, a view at a time, so that no frame waits for it. */
-  meetSteps?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }): Iterator<SliceStep, MeetStart | (MeetAnswer & { position?: undefined }) | undefined>
+  meetSteps?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }, soFar?: (one: MeetSoFar) => void): Iterator<SliceStep, MeetStart | (MeetAnswer & { position?: undefined }) | undefined>
+  /** A plain start beside it, at once: for a visitor whose time was up before the look had begun. */
+  meetPlain?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number): MeetStart | undefined
+  /** How many questions the looks have asked the ground so far, for the console. */
+  readonly meetAsked?: number
   /** Where that animal is now, by the plan that draws it: for a lens that goes with it. Moves nothing. */
   meetWhere?(animal: string): { x: number; y: number; z: number } | undefined
   /** False where a trunk, a rock or a pier stands within `r` metres of the place: for the same lens. */
@@ -404,6 +432,8 @@ export interface Terrain {
   landmarks?(): readonly TerrainLandmark[]
   /** Where the whales' sky floor has its centre stone (#1089), or null for a world without one. `landmarks()` lists it, for the map and Search. */
   setSkyFloor?(at: { x: number; z: number } | null): void
+  /** The Yetis' ice harp (#1437), for Search. Null in a world without one. */
+  yetiHarp?(): { readonly x: number; readonly y: number; readonly z: number } | null
   /** Named mountains, lakes, islands and falls (#1155), the same on every client. Cached until regeneration. */
   geography?(): readonly GeographyPlace[]
   prepareGeckoVisit?(): Promise<void>

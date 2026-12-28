@@ -13,6 +13,10 @@ import { grow, species } from './desertSpecies'
 
 const tiers = ['hero', 'mid', 'far'] as const
 
+export function desertBatchSize(count: number): number {
+  return Math.ceil(count * 1.25) + 8
+}
+
 export function desertPlantReach(range:number,mobile:boolean) {
   return Math.min(range,mobile ? 320 : 760)
 }
@@ -112,7 +116,7 @@ export class BiomeFloraForest {
     this.variants.forEach((v, i) => {
       const count = Math.max(1, sites.filter(s => s.species === v.species).length), old = this.batches[i]
       if (count <= this.room[i]) return
-      const room = this.room[i] = Math.ceil(count * 1.25) + 8
+      const room = this.room[i] = desertBatchSize(count)
       if (old) for (const { mesh } of old) { mesh.removeFromParent(); retire(mesh) }
       const set = this.batches[i] = tiers.map(t => lodLevelMesh(v[t], this.material, room, v.species + ' ' + t))
       for (const b of set) this.group.add(b.mesh)

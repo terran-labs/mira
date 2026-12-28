@@ -32,7 +32,7 @@ function entry() {
   const shown = vi.fn()
   game.warmHiddenMeshes(hidden, shown)
   const settle = () => new Promise(done => setTimeout(done))
-  return { game, batch, built, ground, hidden, shown, settle, run: (turn: () => Promise<void>) => game.askLateShaders(batch, turn) as Promise<void> }
+  return { game, batch, built, ground, hidden, shown, settle, run: (turn: () => Promise<void>, far?: Mesh[]) => game.askLateShaders(batch, turn, far) as Promise<void> }
 }
 
 it('asks for every late shader while the entry still waits for others, one a turn (#1477)', async () => {
@@ -45,6 +45,33 @@ it('asks for every late shader while the entry still waits for others, one a tur
   for (const done of e.built.values()) done()
   await e.settle()
   expect(e.shown).toHaveBeenCalledTimes(1)
+})
+
+it('does not wait for a far thing that its owner has not hidden yet (#1477)', async () => {
+  const e = entry(), floe = new Mesh(), there = vi.fn()
+  floe.name = 'floe'
+  e.game.scene.add(floe)
+  e.game.warmHiddenMeshes([floe], there)
+  await e.run(async () => {}, [floe])
+  expect([...e.built.keys()], 'asked for, in its own turn').toEqual([e.ground, ...e.hidden, floe])
+  expect(e.game.distantMeshes.size).toBe(0)
+  expect(floe.visible, 'its owner decides about it').toBe(true)
+  e.built.get(e.ground)!()
+  await e.settle()
+  expect(e.batch.answered, 'the ground was all the entry had to wait for').toBe(true)
+  expect(there).not.toHaveBeenCalled()
+  for (const done of e.built.values()) done()
+  await e.settle()
+  expect(there).toHaveBeenCalledTimes(1)
+})
+
+it('goes on with the others when one cannot be asked for, and leaves that one to play (#1477)', async () => {
+  const e = entry(), warn = vi.spyOn(console, 'warn').mockImplementation(() => {}), askLast = e.batch.askLast.bind(e.batch)
+  e.batch.askLast = (meshes, draw) => { if ([...meshes].includes(e.hidden[1])) throw new Error('no layout'); return askLast(meshes, draw) }
+  await e.run(async () => {})
+  expect([...e.built.keys()]).toEqual([e.ground, e.hidden[0], e.hidden[2], e.hidden[3]])
+  expect([...e.game.distantMeshes.keys()]).toEqual([e.hidden[1]])
+  expect(warn).toHaveBeenCalledTimes(1)
 })
 
 it('stops as soon as the entry has all it waits for, and leaves the rest to play without losing one (#1477)', async () => {
@@ -86,4 +113,14 @@ it.each([true, false])('follows its one constant, and a link decides for a visit
     flashSwitches.lateShaders = before.link
     entryLateShaders.value = before.value
   }
+})
+
+it('asks in one turn for all that wear one shader (#1477)', async () => {
+  const e = entry()
+  e.hidden[2].material = e.hidden[0].material
+  e.hidden[2].geometry = e.hidden[0].geometry
+  const perTurn: number[] = []
+  await e.run(async () => { perTurn.push(e.built.size) })
+  expect(perTurn).toEqual([1, 3, 4])
+  expect(e.game.distantMeshes.size).toBe(0)
 })

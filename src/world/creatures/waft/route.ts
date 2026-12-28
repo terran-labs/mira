@@ -39,7 +39,7 @@ function toward(previous: number, target: number, step: number) {
 
 /** Read the summit of the generated dome, including its lean and the
  * species' proportions. The same target is used at every draw distance. */
-function capAt(seed: number, look: number, site: GrottoSite, p: GrottoPlant) {
+export function capAt(seed: number, look: number, site: GrottoSite, p: GrottoPlant) {
   const shape = buildGrottoShroom(site.style, p.variant, seed, 2)
   const kind = grottoSpeciesFor(site.species, look)
   const cap = workingCap(shape, p.scale * kind.girth, p.scale * kind.tall, p.yaw)
