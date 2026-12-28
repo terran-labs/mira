@@ -5,6 +5,7 @@ import { placeFinds, searchFinds } from '../../src/world/guide/worldIndex'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { createGrove } from '../../src/world/terrain/mireFlora/grove'
+import { secondsPerBeat } from '../../src/world/terrain/mireFlora/geckoDance'
 import { performanceAt } from '../../src/world/terrain/mireFlora/geckos'
 import { fitWall } from '../../src/world/terrain/mireFlora/geckoSites'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -177,11 +178,16 @@ it('stretches the skin above a sloping bank and keeps each singer planted', () =
   stage.pads.getMatrixAt(0,pad)
   const centre = new T.Vector3().setFromMatrixPosition(pad)
   expect(Math.abs(centre.y-ground(centre.x,centre.z))).toBeLessThan(.03)
+  // A young one below its friend must reach the same nose, despite the slope.
+  let seconds = 53*secondsPerBeat
+  concert.clock = () => ({seconds,cheering:false})
+  grove.geckos.update(1/30,stage.site,true)
+  const [adult,young] = cast.slice(roles.length)
+  const muzzle = (actor: typeof adult) => actor.skull.localToWorld(new T.Vector3(.424,-.030,0))
+  expect(muzzle(adult).distanceTo(muzzle(young))).toBeLessThan(.045)
   const version = stage.pads.instanceMatrix.version
   grove.geckos.update(1/30,stage.site,true)
   expect(stage.pads.instanceMatrix.version).toBe(version)
-  let seconds = 0
-  concert.clock = () => ({seconds,cheering:false})
   try {
     for (const role of bellies) {
       const singer = cast[roles.indexOf(role)]

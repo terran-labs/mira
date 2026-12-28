@@ -193,6 +193,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
     feet: number[][] | undefined, dart: number, solo: boolean, eye: Vec3Like, fade: number, fan?: { sway:number; lift:number }) {
     if (used >= cast.length) return
     const actor = cast[used++], body = actor.root
+    actor.neck.position.set(.13,.059,0)
     actor.skull.rotation.x = 0
     actor.petal.scale.setScalar(.001)
     body.userData.dye.set(1,1,1)
@@ -203,7 +204,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
     const d = Math.hypot(eye.x-body.position.x,eye.y-body.position.y,eye.z-body.position.z)/body.scale.x
     const near = fan ? (mobile ? 2.65 : 4.3) : (mobile ? 3.5 : 6)
     body.userData.level = d < near ? 0 : d < (fan && mobile ? 7.5 : 10) ? 1 : 2
-    const role = roles[i], hit = solo ? 0 : beat[role]
+    const role = roles[i], hit = solo || fan ? 0 : beat[role]
     const singer = !solo && isBelly(role)
     const fill = singer ? beat.belly[role] : 0
     body.userData.pressure = fill

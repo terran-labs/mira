@@ -77,6 +77,23 @@ function track(actor: Body, f: Guest, here: Visit, friend: Guest | undefined, cl
 export function crowdPlayers(moss: Moss, root: T.Matrix4) {
   const tilt = new T.Quaternion(), normal = new T.Vector3(), point = new T.Vector3()
   const scale = new T.Vector3(), frame = new T.Matrix4()
+  const nose = new T.Vector3(.514,.010,0), axis = nose.clone().normalize()
+  const left = new T.Vector3(), right = new T.Vector3(), aim = new T.Quaternion()
+  // The larger friend may be standing on a cushion. Share a point between
+  // the necks in proportion to their reach, then bow down or reach up to it.
+  function nuzzle(a: Body,b: Body,weight: number) {
+    a.neck.getWorldPosition(left)
+    b.neck.getWorldPosition(right)
+    left.lerp(right,a.root.scale.x/(a.root.scale.x+b.root.scale.x))
+    for (const body of [a,b]) {
+      const reach = body.chest.worldToLocal(right.copy(left)).sub(body.neck.position)
+      const stretch = T.MathUtils.clamp(reach.length()-nose.length(),-.055,.084)
+      body.neck.position.addScaledVector(reach.normalize(),stretch*weight)
+      body.neck.quaternion.slerp(aim.setFromUnitVectors(axis,reach),weight)
+      body.skull.rotation.z *= 1-weight
+      body.skull.rotation.x *= 1-weight
+    }
+  }
   function place(site: Circle, origin: T.Vector3, fan: Guest, x: number, z: number, yaw: number) {
     const {size,feet} = fan
     const floor = (u: number,v: number) => site.ground(site.x+u,site.z+v)+moss.cushionHeight(u,v)
@@ -98,7 +115,7 @@ export function crowdPlayers(moss: Moss, root: T.Matrix4) {
   function play(site: Circle, origin: T.Vector3, fans: Guest[], pose: Pose, fade: number,
     clock: DanceTime, pulse: Pulse, index: number, car: Spot, dt: number) {
     const {beat,follow} = clock
-    let back: Body | undefined
+    let back: Body | undefined, greeter: Body | undefined
     for (const f of fans) {
       const friend = fans.find(p=>p.id===f.friends[0])
       const path = visit(f,friend,clock)
@@ -143,6 +160,8 @@ export function crowdPlayers(moss: Moss, root: T.Matrix4) {
       } else for (const l of actor.legs) {
         l.foot.position.y += .084*path.tap*Math.max(0,sin(phase)*l.side*l.end)**3
       }
+      if (f.rank===0) greeter = actor
+      if (greet && f.rank===1 && greeter && friend?.rank===0) nuzzle(greeter,actor,T.MathUtils.smoothstep(greet,.56,1))
       if (f.id===0) back = actor
       if (ride && back) {
         point.set(-.10,.325+.014*pulse.bass,0).multiply(back.root.scale).applyQuaternion(back.root.quaternion).add(back.root.position)

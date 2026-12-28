@@ -69,7 +69,7 @@ export function visit(f: Fan, friend: Fan | undefined, clock: DanceTime) {
   let x=f.x+f.approach.x*mood.outside, z=f.z+f.approach.z*mood.outside, yaw=f.yaw
   if (friend && mood.greet) {
     const d = Math.hypot(friend.x-x,friend.z-z)
-    const close = (d-.80*(f.size+friend.size))*.5*mood.greet/d
+    const close = (d-.76*(f.size+friend.size))*.5*mood.greet/d
     yaw += bearing(yaw,{x,z},friend)*mood.greet
     x += (friend.x-x)*close
     z += (friend.z-z)*close
