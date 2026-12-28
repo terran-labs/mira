@@ -141,7 +141,9 @@ export function grow(kind: Species, lod: Level, seed: number, measure?: HardPart
   if (pine || fern) {
     const h = pine ? 11.6 : 5.3,
       r = pine ? 0.39 : 0.34
-    const trunk = (t: number) => new V(0.26 * sin(4 * t) + 0.3 * t, t * h - 0.16, 0.17 * sin(t * 7))
+    // Fire plants stand on slopes of up to 0.62 m per metre. Turn the last
+    // ring of the flare down into the soil, including on the downhill side.
+    const trunk = (t: number) => new V(0.26 * sin(4 * t) + 0.3 * t, t * h - 0.16 - 0.42 * pow(1 - t, 64), 0.17 * sin(t * 7))
     p.stem(
       trunk,
       (t) => r * (1 - (pine ? 0.98 : 0.33) * t + 0.84 * pow(1 - t, 16)),
@@ -151,9 +153,11 @@ export function grow(kind: Species, lod: Level, seed: number, measure?: HardPart
     if (!far)
       for (let i = 0; i < 9; i++) {
         const a = i * golden
+        // Keep the open rim under even the seven-sided bark. Let the root
+        // keep its girth through the bend, then narrow as it dives into soil.
         p.stem(
-          (t) => offset(trunk(0.12 * (1 - t)), a, r * 0.4 + 1.16 * t * t, 0.05),
-          (t) => 0.26 * (1 - 0.95 * t),
+          (t) => offset(trunk(0.12 * (1 - t)), a, r * 0.4 + 1.16 * t * t, 0.05 - 0.34 * pow(t, 8)),
+          (t) => r * 0.4 * (1 - 0.92 * t * t),
           tier(6, 3, 0),
           tier(5, 3, 0), tile.bark, 0, 'root',
         )
