@@ -45,7 +45,7 @@ export function paintedCloudsHidden(sky: AlienSkyMesh): boolean {
  */
 export function evenClouds(sky: AlienSkyMesh): () => void {
   const { cloudScale, cloudOffset, cloudSpeed, cloudCoverage, cloudDensity, cloudGlacialSheets } = sky
-  if (!(cloudCoverage.value > 0) || Number(sky.paintedDeck.mode.value) > 0.5) return () => {}
+  if (!(cloudCoverage.value > 0) || Number(sky.paintedDeck.ready.value) > 0.5) return () => {}
   const scale = cloudScale.value, speed = cloudSpeed.value, coverage = cloudCoverage.value
   const density = cloudDensity.value, sheets = cloudGlacialSheets.value
   const { x, y } = cloudOffset.value
