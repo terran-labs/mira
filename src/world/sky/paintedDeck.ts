@@ -17,8 +17,9 @@
  *   1  one tap on the column's one weather read: the phone's look, two texture reads a cloud pixel and one
  *      a clear one. Its shade comes from how deep in the billow the tap stands, with no tap toward the sun.
  *      It gives up depth through the column.
- *   2  two taps and one tap toward the sun: shaded bases, bright sunward heads, a silver rim
- *   3  three taps, each with its own tap toward the sun: depth through the slab. Too dear for a phone.
+ *   2  three taps on the column's one weather read, and one tap toward the sun: look 3's clouds in the same
+ *      places, for 6 texture reads a cloud pixel in place of 13. The version meant for phones.
+ *   3  three taps, each with its own weather read and its own tap toward the sun: depth through the slab.
  *
  * What the march has and this does not: the fine detail noise that eats a cloud's edge into
  * wisps, more than three samples along a sight line, and the march's own haze mix (the dome's
@@ -103,11 +104,11 @@ export const PAINTED_HIGH_SUN = 0.6
  */
 export function deckChurn(turn: number): number { return turn * 0.004 }
 /**
- * Look 2. The lower tap stood at 0.2, and in the dusk frames of issue 954 most of the march's clouds were missing
- * from this look while looks 1 and 3, tapping at 0.35 and 0.4, drew them. A trial value, to judge from frames.
+ * Looks 2 and 3. Three heights, because two lose clouds wherever they stand: against High on Alpine (noon, dusk and a low
+ * horizon, 28 December 2026) two taps kept 58 to 82 percent of its solid cloud and three kept 84, with one weather read
+ * for all three or with one each.
  */
-export const PAINTED_TAPS_2: readonly (readonly [number, number])[] = [[0.35, 0.45], [0.58, 0.55]]
-export const PAINTED_TAPS_3: readonly (readonly [number, number])[] = [[0.14, 0.3], [0.4, 0.35], [0.7, 0.35]]
+export const PAINTED_TAPS: readonly (readonly [number, number])[] = [[0.14, 0.3], [0.4, 0.35], [0.7, 0.35]]
 /** The tap toward the sun: how many light steps away, and the stretch it stands for (the march's taps, as one). */
 export const PAINTED_SUN_TAP: readonly [number, number] = [0.9, 3]
 /**
@@ -633,8 +634,8 @@ export function createPaintedDeck(): PaintedDeck {
   const build = (direction: N, origin: N, haze: HazeNodes | undefined, lit: boolean, look: PaintedLook, evShape = churn()): N => Fn((_: unknown[], builder: N) => {
     deck.prepare()
     // The look is the one this graph was keyed for, handed down: its taps are counted here in JavaScript.
-    const taps = look === 3 ? PAINTED_TAPS_3 : look === 2 ? PAINTED_TAPS_2 : PAINTED_TAPS_1
-    const oneRead = look === 1
+    const taps = look === 1 ? PAINTED_TAPS_1 : PAINTED_TAPS
+    const oneRead = look !== 3
     const useF16 = useShaderF16(builder)
     if (useF16) enableF16(builder)
     const out = vec4(0, 0, 0, 0).toVar()
@@ -677,7 +678,7 @@ export function createPaintedDeck(): PaintedDeck {
         })
       })
       const place01 = horizontal.mul(invTileSize).toVar()
-      // Look 1 hands in the column's reference read: no second look at the weather map.
+      // Looks 1 and 2 hand in the column's reference read: no second look at the weather map.
       const weather = (known ? vec4(known) : deckWeather(place01)).toVar()
       If(mireExtras.x.greaterThan(0.001), () => {
         weather.g.assign(mix(weather.g, float(0.14), mireExtras.x))
@@ -832,7 +833,7 @@ export function createPaintedDeck(): PaintedDeck {
         // Clear air here and a steep sight line: every tap stands within a map cell of this read, so none is taken.
         const steep = select(curved, abs(b.add(tRef)).div(radius.add(base)), abs(direction.y)).greaterThan(0.5)
         const clearHere = coverBase.add(refWeather.r.mul(coverScale)).add(refWeather.a.mul(liftScale)).add(rKind.mul(anvilScale)).lessThanEqual(0.004)
-        // Look 1 takes its weather from this read alone, so clear air here is clear at any slant.
+        // Looks 1 and 2 take their weather from this read alone, so clear air here is clear at any slant.
         If(oneRead ? clearHere.not() : steep.and(clearHere).not(), () => {
 
         // The light, as the march sets it up once a pixel. None of it is built for the opacity alone.
@@ -904,7 +905,7 @@ export function createPaintedDeck(): PaintedDeck {
                 .add(underTerm.mul(lower.mul(lower)).mul(float(1).sub(rho.min(1).mul(0.3)))).toVar()
               const direct = vec3(0).toVar()
               If(hasSun, () => {
-                // Look 2 reads toward the sun at its first tap and lets the next keep a share of that depth;
+                // Look 2 reads toward the sun at its first tap and lets each one after it keep a share of that depth;
                 // look 3 reads at every tap. Look 1 has nothing in the sun's way.
                 // Softened like the taps: the march's own sun tap is sharp, but it averages one at every step. With two or
                 // three, a sharp one drew its edge across the cloud as a hard dark bite (look 3 at dusk on Alpine).

@@ -13,7 +13,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { COVER_MOST, coverNeed, deckThickness, localCover, strataFor } from '../../src/fx/post/cloudLook'
 import {
-  PAINTED_TAPS_2, PAINTED_TAPS_3, deckCoverInput, deckNoisePlace, deckPlacement, type DeckPlacementInputs, type DeckPlacementSettings,
+  PAINTED_TAPS, deckCoverInput, deckNoisePlace, deckPlacement, type DeckPlacementInputs, type DeckPlacementSettings,
 } from '../../src/world/sky/paintedDeck'
 import { advanceCloudDrift } from '../../src/world/weather/clouds'
 import { cloudShadowPlace } from '../../src/world/weather/cloudShadow'
@@ -87,9 +87,7 @@ describe('painted deck placement', () => {
   })
 
   it('weights its taps to the whole column', () => {
-    for (const taps of [PAINTED_TAPS_2, PAINTED_TAPS_3]) {
-      expect(taps.reduce((sum, [, share]) => sum + share, 0)).toBeCloseTo(1, 9)
-      for (const [at] of taps) { expect(at).toBeGreaterThan(0); expect(at).toBeLessThan(1) }
-    }
+    expect(PAINTED_TAPS.reduce((sum, [, share]) => sum + share, 0)).toBeCloseTo(1, 9)
+    for (const [at] of PAINTED_TAPS) { expect(at).toBeGreaterThan(0); expect(at).toBeLessThan(1) }
   })
 })
