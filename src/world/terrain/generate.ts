@@ -359,6 +359,8 @@ export interface TerrainData {
   trees: Float32Array
   /** Each retained tree's accepted slot before grove compaction. Absent when slots are unchanged. */
   treeOriginalSlots?: Uint16Array<ArrayBuffer>
+  /** Each standing tree's row just before the arch cleared its way. Bears use that row, not the species variant slot. */
+  archTreeRows?: readonly number[]
   /** The flora and clear stamps the player painted, for the ground cover (scatter.ts floraAt). Absent on a world with none. */
   scatter?: readonly ScatterStamp[]
   /**

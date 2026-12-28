@@ -93,7 +93,7 @@ export function archClearingDiscs(site: ArchSite): { x: number; z: number; radiu
 export function withoutArchPlants(
   site: ArchSite, trees: Float32Array, slots: Uint16Array | undefined, stride: number, size: number,
   wrap: (v: number, size: number) => number, spread: (species: number) => number,
-): { trees: Float32Array; slots: Uint16Array<ArrayBuffer> | undefined } | null {
+): { trees: Float32Array; slots: Uint16Array<ArrayBuffer> | undefined; keep: number[] } | null {
   const count = Math.floor(trees.length / stride)
   const px = site.pose.p[0], pz = site.pose.p[2]
   const keep: number[] = []
@@ -110,5 +110,5 @@ export function withoutArchPlants(
     for (let j = 0; j < stride; j++) kept[to + j] = trees[at + j]
     if (outSlots) outSlots[k] = slots ? slots[keep[k]] : keep[k]
   }
-  return { trees: kept, slots: outSlots }
+  return { trees: kept, slots: outSlots, keep }
 }

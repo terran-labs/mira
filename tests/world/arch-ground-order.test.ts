@@ -9,6 +9,11 @@
  * terrain's own code here, on every public world as it is played.
  */
 import * as THREE from 'three/webgpu'
+import { drain } from '../../src/core/sliced'
+import { ARCH_OPENING_HEIGHT } from '../../src/world/arch/contract'
+import { valley } from '../../src/world/creatures/alpineBig/habitat'
+import { planBigfoot } from '../../src/world/creatures/bigfootTrail'
+import { bigfootHomeSite } from '../../src/world/creatures/bigfootHomeSite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
@@ -38,7 +43,7 @@ import { sharedTerrain } from './sharedTerrain'
 
 type Ground = Pick<ProceduralTerrain, 'worldArchSite' | 'spreadSlowWork'> & {
   colliders: RAPIER.Collider[]; data: TerrainData; prepared: Map<string, unknown>; seed: number; sampler: HeightSampler; trees: Pick<Trees, 'rebuildSteps' | 'syncColliders'>; game: { world: RAPIER.World }
-  settleGround(): void; rebuildSteps(token: number): Generator<unknown>
+  seatWorldArch(): void; settleGround(): void; rebuildSteps(token: number): Generator<unknown>
   buildSteps(boot?: BootGround): Generator<unknown>; generate(): TerrainData; unsubscribe(): void; dispose(): void
   leads: LeadKeeper; pending: boolean; building: number; spreadsSlowWork: boolean; syncIce(): void
   reseatWorldArch(): Promise<void>; regenerate(): void; offerWorldArch: ProceduralTerrain['offerWorldArch']; readonly worldArchAsOffered: boolean
@@ -68,6 +73,39 @@ function firstWorld(game: object, seed: number, fresh: () => TerrainData): Groun
 }
 
 describe('world arch ground (#993)', () => {
+  it('keeps the same bears, Bigfoot walk and home for a resident and a visitor after a dig', () => {
+    // The approach clips the edge of a redwood grove. A distant stroke leaves the grove alone.
+    const seed = 1, recipe = 'alpine'
+    applyPlanet(recipe, seed, { source: 'preset', fresh: true })
+    params.set(worldArch.def.id, true, 'preset')
+    snapSeaLevel()
+    const original = sharedTerrain(seed, archWorldSettings({ recipe, seed }), { sealed: true })
+    const site: ArchSite = { pose: { p: [88, ARCH_OPENING_HEIGHT / 2 + 1, -907], n: [0, 0, 1], up: [0, 1, 0] }, groundY: 0, wet: false }
+    const discs = archClearingDiscs(site)
+    const clear = (x: number, z: number, r: number) => discs.every(d => Math.hypot(x - d.x, z - d.z) > d.radius + r)
+    const plan = (data: TerrainData) => {
+      const ctx = { data, sampler: new HeightSampler(data), clear }
+      const trail = planBigfoot(ctx)!
+      const home = drain(bigfootHomeSite(trail, data))!
+      const paths = trail.member.legs.map(({ path }) => [path.x, path.z])
+      return { bears: valley(ctx, true).bears, paths, log: home.log }
+    }
+    const resident = ground(seed, () => ({ ...original, worldArch: site }))
+    const newcomer = ground(seed, () => ({ ...original, worldArch: site, made: { ...original } }))
+    try {
+      const before = valley({ data: original, sampler: new HeightSampler(original), clear }, true).bears
+      resident.seatWorldArch()
+      newcomer.seatWorldArch()
+      const first = plan(resident.data), later = plan(newcomer.data.made!)
+      expect(first.bears).toBeDefined()
+      expect(first.bears).toEqual(before)
+      expect(later).toEqual(first)
+    } finally {
+      resident.game.world.free()
+      newcomer.game.world.free()
+    }
+  }, 60_000)
+
   it('reserves the way on the original banks that choose the lizards’ courts after a saved dig', () => {
     const seed = canonicalSeed('desert')
     applyPlanet('desert', seed, { source: 'preset', fresh: true })

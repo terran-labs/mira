@@ -764,8 +764,6 @@ export class ProceduralTerrain implements Terrain {
   private landmarksBuiltRef: readonly unknown[] | null = null
   private landmarksSunkenRef: readonly unknown[] | null = null
   private landmarksWorldArch: ArchSite | null = null
-  /** This ground's forest as generated, before the arch's clearing. */
-  private worldArchTrees: Float32Array | null = null
   /** The sea the arch was last placed for. */
   private worldArchSea: ArchSea | null = null
   /** True while a rebuild stops the sea's glide, on ground about to be replaced. */
@@ -3789,9 +3787,7 @@ export class ProceduralTerrain implements Terrain {
     return [this.worldArchFound, this.worldArchMoved].find(found => found?.key === key)?.site
   }
   private worldArchGround(sea: ArchSea): ArchGround {
-    // Always from the forest as generated: a client that cleared its trees for the arch and one
-    // that has not must score the same ground, or they could disagree after the sea moves.
-    return archGroundOf(this.worldArchTrees && this.worldArchTrees !== this.data.trees ? { ...this.data, trees: this.worldArchTrees } : this.data, sea)
+    return archGroundOf(this.data, sea)
   }
 
   /**
@@ -3861,15 +3857,26 @@ export class ProceduralTerrain implements Terrain {
    */
   private seatWorldArch(): void {
     const data = this.data
-    this.worldArchTrees = worldArch.value ? plannedTrees(data) : null
     if (!worldArch.value) return
     if (!data.worldArch || !this.worldArchSea) this.worldArchSea = archSeaNow()
     const site = data.worldArch ??= this.findWorldArch(this.worldArchSea)
-    // A saved build has a second ground. Courts, their leaves, bands, blooms and ice leads
-    // choose their places there before asking which of them still stand on the shaped ground.
-    if (data.made) data.made.worldArch = site
+    // A resident keeps the cleared world through a dig. A newcomer gets the original
+    // forest from the worker. Give both the same standing trees before planning homes.
+    if (data.made) {
+      data.made.worldArch = site
+      this.clearArchTrees(data.made, site)
+    }
+    this.clearArchTrees(data, site)
+  }
+
+  private clearArchTrees(data: TerrainData, site: ArchSite): void {
+    if (data.archTreeRows) return
     const cleared = withoutArchPlants(site, data.trees, data.treeOriginalSlots, TREE_STRIDE, data.size, wrapCoord, plantSpread)
     if (!cleared) return
+    // Keep the full plan for placement and site searches, and the standing trees' old
+    // row numbers for walks. The renderer already has its own slots for their looks.
+    data.treePlan ??= data.trees
+    data.archTreeRows = cleared.keep
     data.trees = cleared.trees
     if (cleared.slots) data.treeOriginalSlots = cleared.slots
   }
