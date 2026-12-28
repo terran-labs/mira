@@ -29,6 +29,9 @@ import { NodeHeap } from '../../bots/nav/heap'
 import { drain, type SliceStep } from '../../core/sliced'
 import { hash2, subSeed } from '../terrain/noise'
 import { drinkingPlaces, type DrinkingPlace } from './shore'
+import { pieceGap, type KeepOut } from '../terrain/scatter'
+import { wrapDelta } from '../../../shared/wrap'
+import { piecesStanding } from './ways'
 
 /** Everything a ground animal does. There is no fear state because none exists. */
 export const CREATURE_ACTIVITIES = ['graze', 'look', 'rest', 'drink'] as const
@@ -373,6 +376,32 @@ export function* buildGridSteps(world: CreatureWorld, spec: GridSpec): Generator
   const grid: Grid = { n, cell, corner, clearance, shore }
   if (world.clearPath) grid.clearPath = world.clearPath
   return spec.contour ? { ...grid, height, contour: spec.contour, even: (path, half) => even(world, spec, path, half) } : grid
+}
+
+/** Metres round a piece within which it can turn a walk aside: the widest animal, and the room every way prefers. */
+const PIECE_REACH = 6
+const rounded = new WeakMap<Grid, { pieces: readonly KeepOut[]; grid: Grid }>()
+/** A round's ground with what players have built since on it, for a walk off the round. The ground itself where no piece is near. */
+function besidePieces(g: Grid): Grid {
+  const { pieces, size } = piecesStanding(), known = rounded.get(g)
+  if (!pieces.length) return g
+  if (known?.pieces === pieces) return known.grid
+  let clearance: Float32Array | undefined
+  // The ground lies as it was planned on: beyond the edge of the world too, and a piece may be told from the other side.
+  const [x0, z0] = g.corner, half = g.n * g.cell / 2
+  for (const k of pieces) {
+    const x = x0 + half + wrapDelta(x0 + half, k.x, size), z = z0 + half + wrapDelta(z0 + half, k.z, size)
+    const x2 = x + wrapDelta(k.x, k.x2, size), z2 = z + wrapDelta(k.z, k.z2, size), reach = k.r + PIECE_REACH
+    const at = (v: number, from: number) => Math.max(0, Math.min(g.n, Math.floor((v - from) / g.cell)))
+    const i1 = at(Math.max(x, x2) + reach + g.cell, x0), j1 = at(Math.max(z, z2) + reach + g.cell, z0)
+    for (let j = at(Math.min(z, z2) - reach, z0); j < j1; j++) for (let i = at(Math.min(x, x2) - reach, x0); i < i1; i++) {
+      const cell = j * g.n + i, gap = Math.max(0, pieceGap(k, x0 + (i + .5) * g.cell, z0 + (j + .5) * g.cell, size) - k.r)
+      if (gap < g.clearance[cell]) (clearance ??= g.clearance.slice())[cell] = Math.min(clearance[cell], gap)
+    }
+  }
+  const grid = clearance ? { ...g, clearance } : g
+  rounded.set(g, { pieces, grid })
+  return grid
 }
 
 const cellX = (g: Grid, k: number) => g.corner[0] + (k % g.n + .5) * g.cell
@@ -765,8 +794,9 @@ export function legOn(path: CreaturePath, gait: GaitSpec, scale: number, speed: 
  */
 export function sideTrip(group: CreatureGroup, index: number, x: number, z: number, hx: number, hz: number,
   toX: number, toZ: number, most = Infinity, via?: { x: number; z: number }): CreaturePath | undefined {
-  const g = group.grid, member = group.members[index]
-  if (!g) return
+  const planned = group.grid, member = group.members[index]
+  if (!planned) return
+  const g = besidePieces(planned)
   const species = member.spec.species, scale = member.spec.scale
   const need = species.radius * scale + PATH_MARGIN
   const from = cellAt(g, x, z), goal = cellAt(g, toX, toZ)
@@ -784,7 +814,8 @@ export function sideTrip(group: CreatureGroup, index: number, x: number, z: numb
     }
     return
   }
-  const home = member.returns?.get(goal)
+  // Those ways back were worked out before anything was built here.
+  const home = g === planned ? member.returns?.get(goal) : undefined
   let cells: number[] | undefined
   if (home) {
     if (!Number.isFinite(home.cost[from]) || home.cost[from] > most) return

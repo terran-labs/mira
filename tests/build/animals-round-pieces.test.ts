@@ -11,7 +11,8 @@ import { worldLavaAltitude } from '../../shared/params'
 import { wrapCoord } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import { createCast, type CastHandle } from '../../src/world/creatures/cast'
-import { crossesWay, type Way } from '../../src/world/creatures/ways'
+import { sideTrip } from '../../src/world/creatures/plan'
+import { crossesWay, pathWays, piecesChanged, type Way } from '../../src/world/creatures/ways'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
@@ -22,7 +23,7 @@ import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { builtOn, makesRoom } from '../../src/world/terrain/madeGround'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
-import type { KeepOut } from '../../src/world/terrain/scatter'
+import { setScatterKeepOutSource, type KeepOut } from '../../src/world/terrain/scatter'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 
 const NOON = 1_800_000_000
@@ -69,6 +70,31 @@ it.each([['alpine', 6], ['ice', 6]] as const)('goes round a plaza on every famil
   }
   cast.dispose()
 }, 120_000)
+
+it('walks round a house on its way to somebody, though no round of theirs passes it', () => {
+  const { data, cast } = world('alpine', 6), { size } = data, stand = (pieces: KeepOut[]) => { setScatterKeepOutSource(() => pieces); piecesChanged(size) }
+  let straight = 0, round = 0
+  try {
+    for (const group of [...cast.alpine!.creatures.groups, ...cast.alpine!.smallCreatures.groups, ...cast.elk!.valley.plan.groups]) {
+      const [a, b] = group.stops, { spec } = group.members[0]
+      if (!a || !b || Math.hypot(a.x - b.x, a.z - b.z) < 8) continue
+      const go = () => sideTrip(group, 0, a.x, a.z, 1, 0, b.x, b.z), was = go()
+      if (!was) continue
+      straight++
+      const mid = was.n >> 1, piece = pieceAt({ x: was.x[mid], z: was.z[mid], radius: 0 }, size, 2)
+      stand([piece])
+      const now = go()
+      if (now) {
+        round++
+        expect(crossesWay({ ...piece, r: piece.r - .3 }, pathWays(now, spec.species.radius * spec.scale), size), `group ${group.id} walks through it`).toBe(false)
+      }
+      stand([])
+      expect(go(), 'the old way once it is gone').toEqual(was)
+    }
+  } finally { stand([]); setScatterKeepOutSource(null); cast.dispose() }
+  expect(straight, 'ways through the place').toBeGreaterThan(1)
+  expect(round, 'ways found round it').toBeGreaterThan(0)
+}, 60_000)
 
 it('finds a home next door for an Alpine animal whose whole home is built over', () => {
   const { data, cast } = world('alpine', 6), { size } = data, small = cast.alpine!.smallCreatures.groups, mine = small.map(g => g.members.some(m => m.legs.length))

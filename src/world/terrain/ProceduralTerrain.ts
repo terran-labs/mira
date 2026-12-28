@@ -110,6 +110,7 @@ import { LOD_FAR, LOD_NEAR, type TerrainMeshes, type TriangleStats, createTerrai
 import { rimRoadRadius } from './roads'
 import { alpineAscentActive, alpineAscentRoute, alpineLandscapeEnabled, alpineValleyActive, alpineValleyRoute } from './alpineValley'
 import { type WaterIn, builtOn, madeGround, madeWorld, sameWorld } from './madeGround'
+import { piecesChanged } from '../creatures/ways'
 import { HeightSampler, sealSeam } from './sampler'
 import { currentSculpt, type SculptStamp } from './sculpt'
 import { currentKeepOut, currentScatter } from './scatter'
@@ -3912,6 +3913,7 @@ export class ProceduralTerrain implements Terrain {
     const before = this.playerBases
     if (placements.length === before.length && placements.every((p, i) => p === before[i])) return
     this.playerBases = [...placements]
+    piecesChanged(this.wrapSize)
     this.staticObstacleVer = -1
     for (const listener of this.builtListeners) listener()
   }

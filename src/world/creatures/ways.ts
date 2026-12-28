@@ -7,7 +7,7 @@
  */
 import type { SliceStep } from '../../core/sliced'
 import { builtOn } from '../terrain/madeGround'
-import { pieceGap, type KeepOut } from '../terrain/scatter'
+import { currentKeepOut, pieceGap, type KeepOut } from '../terrain/scatter'
 import type { CreaturePath, CreaturePlan } from './plan'
 import type { WorldFaunaContext } from './worldFauna'
 
@@ -56,6 +56,15 @@ export function* roundThePieces<C extends World, T>(ctx: C, plan: (world: C, bui
   }
   return { plan: yield* plan(ctx, (x, z, r) => builtOn(data, x, z, r)), displaced: true }
 }
+
+let standing: readonly KeepOut[] | undefined = [], span = 0
+/**
+ * Somebody built or took away. Rounds go round a piece once it is in their way; a walk off the round, to somebody or out of
+ * a vehicle's, can come by any other, so those ask what stands at that moment (plan.ts `sideTrip`).
+ */
+export function piecesChanged(worldSize: number): void { standing = undefined; span = worldSize }
+/** What stands now, the same list until something changes, in a world this wide. */
+export const piecesStanding = (): { pieces: readonly KeepOut[]; size: number } => ({ pieces: standing ??= currentKeepOut(), size: span })
 
 /** Whether a piece reaches into any of it. */
 export function crossesWay(piece: KeepOut, ways: Iterable<Way>, size: number): boolean {
