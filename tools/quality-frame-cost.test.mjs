@@ -52,6 +52,6 @@ test('a setting that every level writes over is the one that is timed, at every 
 })
 
 test('a setting that does not hold ends the run and is named with both values', async () => {
-  await assert.rejects(run(stage({ late: true }), { march: 7 }), /march: asked for 7, found 1/)
+  await assert.rejects(run(stage({ late: true }), { march: 7 }), /at webgpu level 3 after timing, .*march: asked for 7, found 3/) // High comes first
   await assert.rejects(run(stage(), { look: 2 }), /look: asked for 2, found no such setting/)
 })
