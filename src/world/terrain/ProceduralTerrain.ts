@@ -78,6 +78,7 @@ import { rtinFinest as rtinFinest_, rtinOn } from './rtin/rtinParams'
 import { ArchipelagoFerns } from './ArchipelagoFerns'
 import { TropicFlora } from './tropicFlora/TropicFlora'
 import { nearCavern } from './caves/cavernLayout'
+import { cavesAlone } from './caves/cavernStands'
 import { grottoEasterEggPlacement } from './caves/grottoEasterEggs'
 import { CAVERN_REACH, type CavernPlacement, planDistance, toLocal } from './caves/cavernShape'
 import { insetHoleCells, insetRoofAt } from './terrainInsets'
@@ -1913,7 +1914,7 @@ export class ProceduralTerrain implements Terrain {
   private buildSkyAccess(changed: GroundTiles | null = null): void {
     const start = performance.now()
     const enclosures: Enclosure[] = this.data.settings?.caves ? worldEnclosures(this.data) : []
-    const frames = enclosures.map(enclosureFrame), spaces = { caves: this.data.caves, caverns: this.data.caverns, frames }
+    const frames = enclosures.map(enclosureFrame), spaces = { caves: this.data.caves, caverns: cavesAlone(this.data), frames }
     // A reshape that left every cave alone keeps their darkness, built or still building (#542).
     if (changed && sameValue(this.skyAccessOf, spaces, true) && !frames.some(f => changed.touches(f.centreX, f.centreZ, f.radius + 32))) return
     this.skyAccessOf = spaces
