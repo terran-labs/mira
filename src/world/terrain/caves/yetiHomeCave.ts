@@ -98,9 +98,8 @@ const YARD_R = 21, ARRIVAL_R = 27, LANE = 58
 const yardWidth = (along: number) => YARD_R + (ARRIVAL_R - YARD_R) * smoothstep(24, 42, along)
 /** The most a yard may stand over the floor of its cave, m. */
 const YARD_OVER = 2
-/** The bank from the level ground to the hillside, m, wider where the yard has to be raised, and as many times wider as it takes to drive up it. */
+/** The bank from the level ground to the hillside, m, wider where the yard has to be raised. */
 const yardShoulder = (raise: number) => 14.5 + 1.5 * raise
-const WIDER = [1, 1.6, 2.4] as const
 
 /**
  * The ground at a point once a yard is levelled at height `y`, or undefined where the yard does not reach. The one rule for
@@ -127,31 +126,26 @@ function levelledYard(data: TerrainData, c: CavernPlacement, x: number, z: numbe
 }
 
 /**
- * The bank a yard needs for anybody to drive between it and the landing pad, m, or undefined where none will do. On a steep side
- * the narrow one is a wall all round: the hillside was reached, the shelf cut into it was not, and the family camped half a
- * kilometre from its own great hall. One Glacial world in twenty did that until 27 December 2026. It drives the whole way, for
- * ground beside the yard may be reached only over the hillside the yard takes away.
+ * Whether anybody can still drive between a yard and the landing pad once the yard is level. On a steep side it ends in a bank
+ * all round: the hillside was reached, the shelf cut into it was not, and the family camped half a kilometre from its own great
+ * hall. One Glacial world in twenty did that until 27 December 2026. It drives the whole way, for ground beside the yard may be
+ * reached only over the hillside the yard takes away.
  */
-function yardBank(data: TerrainData, land: (x: number, z: number) => number, reach: Reach, c: CavernPlacement, x: number, z: number, y: number, raise: number, outX: number, outZ: number): number | undefined {
-  const { n, step, half } = reach, endX = x + LANE * outX, endZ = z + LANE * outZ, yard = reachNode(reach, data.size, x, z)
-  for (const wider of WIDER) {
-    const shoulder = wider * yardShoulder(raise), room = ARRIVAL_R + shoulder, ground = reach.ground.slice()
-    // A bank is laid on one side of the world's seam only.
-    if (wider > 1 && Math.max(Math.abs(x), Math.abs(z), Math.abs(endX), Math.abs(endZ)) + room > half - 2 * data.cell) return
-    const from = (a: number, b: number) => Math.floor((Math.min(a, b) - room + half) / step), to = (a: number, b: number) => Math.floor((Math.max(a, b) + room + half) / step)
-    for (let j = from(z, endZ); j <= to(z, endZ); j++) for (let i = from(x, endX); i <= to(x, endX); i++) {
-      const wx = -half + (i + .5) * step, wz = -half + (j + .5) * step
-      const level = levelledYard(data, c, x, z, outX, outZ, y, shoulder, wx, wz, gridRoadDist(data, wx, wz), land(wx, wz))
-      if (level !== undefined) ground[reachNode(reach, data.size, wx, wz)] = iceOrLand(level)
-    }
-    if (drain(floodSteps(ground, n, step, yard, reach.pad))[reach.pad]) return shoulder
+function yardOpens(data: TerrainData, land: (x: number, z: number) => number, reach: Reach, c: CavernPlacement, x: number, z: number, y: number, raise: number, outX: number, outZ: number): boolean {
+  const { n, step, half } = reach, shoulder = yardShoulder(raise), room = ARRIVAL_R + shoulder, ground = reach.ground.slice()
+  const from = (a: number, b: number) => Math.floor((Math.min(a, b) - room + half) / step), to = (a: number, b: number) => Math.floor((Math.max(a, b) + room + half) / step)
+  for (let j = from(z, z + LANE * outZ); j <= to(z, z + LANE * outZ); j++) for (let i = from(x, x + LANE * outX); i <= to(x, x + LANE * outX); i++) {
+    const wx = -half + (i + .5) * step, wz = -half + (j + .5) * step
+    const level = levelledYard(data, c, x, z, outX, outZ, y, shoulder, wx, wz, gridRoadDist(data, wx, wz), land(wx, wz))
+    if (level !== undefined) ground[reachNode(reach, data.size, wx, wz)] = iceOrLand(level)
   }
+  return drain(floodSteps(ground, n, step, reachNode(reach, data.size, x, z), reach.pad))[reach.pad] === 1
 }
 
 /** Test the same meadow and visitor lane before and after the ordinary cave pass. */
 export function bestWelcomeMeadow(data: TerrainData, sampler: HeightSampler, c: CavernPlacement, reach: Reach) {
   const land = (x: number, z: number) => sampler.heightAt(x, z)
-  let winner: { x: number; y: number; z: number; outX: number; outZ: number; score: number; bank: number } | undefined
+  let winner: { x: number; y: number; z: number; outX: number; outZ: number; score: number } | undefined
   for (const distance of [56, 50, 60, 44, 40]) {
     const x = c.x - distance * c.dirX, z = c.z - distance * c.dirZ
     const y = land(x, z)
@@ -180,10 +174,8 @@ export function bestWelcomeMeadow(data: TerrainData, sampler: HeightSampler, c: 
       if (winner && score <= winner.score) continue
       // Better a yard with nothing to look at, or a finer search, than one nobody can drive to, or that stands over the cave's
       // floor: the snow is graded up to a mouth, and down to one it ends at the edge of the cut.
-      const raise = level - Math.max(y, SEA_LEVEL + 4)
-      const bank = level > floorAt(c, 0) + FLOOR_LIFT + YARD_OVER ? undefined : yardBank(data, land, reach, c, x, z, level, raise, outX, outZ)
-      if (!bank) score -= 600
-      if (!winner || score > winner.score) winner = { x, y: Math.max(y, SEA_LEVEL + 4), z, outX, outZ, score, bank: bank ?? yardShoulder(raise) }
+      if (level > floorAt(c, 0) + FLOOR_LIFT + YARD_OVER || !yardOpens(data, land, reach, c, x, z, level, level - Math.max(y, SEA_LEVEL + 4), outX, outZ)) score -= 600
+      if (!winner || score > winner.score) winner = { x, y: Math.max(y, SEA_LEVEL + 4), z, outX, outZ, score }
     }
   }
   return winner
@@ -355,7 +347,7 @@ function gradeWelcomeTerrace(
   outX: number,
   outZ: number,
   targetY: number,
-  shoulder: number,
+  raise: number,
   c: CavernPlacement,
   placed: readonly CavernPlacement[],
 ): void {
@@ -363,6 +355,7 @@ function gradeWelcomeTerrace(
   // Leave a second row at 52 m, 24 degrees either side of centre,
   // including the footprint of the car. Otherwise the twelfth driver
   // can end up behind a cliff on the far side of the camp.
+  const shoulder = yardShoulder(raise)
   const blendR = ARRIVAL_R + shoulder
   // Extend the gentle snowy bench along the visitor approach lane (0..58 m along +out) so the
   // outdoor hearth, seats, parking stop, and camera lookback all sit smoothly under tan(7 deg).
@@ -472,7 +465,7 @@ export function upgradeGlacialYetiHomeCave(
       const distance = Math.hypot(c.x - x, c.z - z)
       if (distance < 40 || distance > 60 || !clearOfWaterAndBuilt(data, x, z, 16, 17) ||
           !reachable(reach, data.size, x, z)) return []
-      const terrace = { ...landmark, y: sampler.heightAt(x, z), score: -distance, bank: 0 }
+      const terrace = { ...landmark, y: sampler.heightAt(x, z), score: -distance }
       if (!Number.isFinite(scoreCampVista(data, sampler.heightAt.bind(sampler), terrace, landmark))) return []
       return [{ c, terrace, score: -distance, preserve: true }]
     }
@@ -591,7 +584,7 @@ export function upgradeGlacialYetiHomeCave(
     if (!candidate.preserve) {
       const distance = Math.hypot(c.x - terrace.x, c.z - terrace.z)
       const y = Math.max(terrace.y, floorAt(c, 0) + FLOOR_LIFT - riseLimit(distance, data.cell))
-      gradeWelcomeTerrace(data, terrace.x, terrace.z, terrace.outX, terrace.outZ, y, terrace.bank, c, placed)
+      gradeWelcomeTerrace(data, terrace.x, terrace.z, terrace.outX, terrace.outZ, y, y - terrace.y, c, placed)
     }
     const gradedSampler = new HeightSampler(data)
     const finalTerraceY = gradedSampler.heightAt(terrace.x, terrace.z)
