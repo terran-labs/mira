@@ -22,9 +22,9 @@ import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { alpineRevisionParam } from '../../shared/previewParams'
 /** The highest terrain generation revision this client builds for its world's biome (Alpine only so far, #762). */
 const TERRAIN_REVISION = alpineRevisionParam.def.max ?? 0
-import { randomPublicPlanet, publicRecipeOf } from '../../shared/publicWorldIdentity'
-import { PUBLIC_EMPTY_MS, createdPublicRoom, exactPublicBase, exactPublicRoom } from '../../shared/publicRooms'
-import { clearPublicWorldClaim, publicWorldClaim, reopenPublicWorld } from './publicWorlds'
+import { publicRecipeOf } from '../../shared/publicWorldIdentity'
+import { createdPublicRoom, exactPublicBase, exactPublicRoom } from '../../shared/publicRooms'
+import { clearPublicWorldClaim, publicOffer, publicWorldClaim, reopenPublicWorld } from './publicWorlds'
 import { type ParamValue, params, worldNameSeed, worldSeed } from '../../shared/params'
 import {
   BOT_ID_BASE,
@@ -950,8 +950,9 @@ export class NetClient implements System {
       const room = this.ctx.room
       if (publicRecipeOf(room) && !createdPublicRoom(room)) {
         // A sparse hello normally omits seed 1. The preview pair must travel together.
-        const pair = this.disconnectedAt && Date.now() - this.disconnectedAt >= PUBLIC_EMPTY_MS
-          ? randomPublicPlanet() : { seed: worldSeed.value, nameSeed: worldNameSeed.value }
+        const pair = publicOffer({ seed: worldSeed.value, nameSeed: worldNameSeed.value },
+          this.disconnectedAt ? Date.now() - this.disconnectedAt : 0,
+          roomBuild.stands && this.droppedFrom?.room === room && this.droppedFrom.started)
         world['world.seed'] = pair.seed
         world['world.nameSeed'] = pair.nameSeed
       }

@@ -2014,6 +2014,8 @@ export class Room {
     this.beginSession(peer, player, msg)
     const theirs = { id: info.id, token: player.token, aid: aid ?? null, at: this.now() }
     if (startsWorld) {
+      // Closed again, whoever opened it before: a room keeps its settings for a while after the last player leaves.
+      for (const id of BUILDER_PARAMS) this.storeParam(id, this.paramDefault(id))
       this.builder = msg.startedWorld === false ? { id: 0, token: null, aid: null, at: this.now(), due: this.now() + BUILDER_RETURN_MS } : theirs
       this.dropBuild()
     } else if (msg.startedWorld === true && this.builder?.due !== undefined && !this.buildStands) this.builder = theirs
