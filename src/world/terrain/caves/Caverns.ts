@@ -2278,11 +2278,12 @@ export class Caverns implements System {
    * direction(s) this frame, put on its meshes for rockMaterial.ts. Through-tunnels blend both
    * valley horizons so dual portals tint the rock smoothly from either end.
    */
-  setMouthSky(daylight = 0): void {
+  setMouthSky(daylight = 0, tintRock = true): void {
     if (!horizonSky.valid) { this.exitSky.setScalar(0); return }
     let lit = false
     for (const entry of this.entries) {
       const c = entry.placement
+      if (!tintRock && !entry.wonders?.hasBlades) continue
       let colour: [number, number, number]
       if (isSubmergedCavern(c)) {
         // Underwater sea caves keep pure submarine ambient without dry sky horizon tint (#705).
@@ -2309,6 +2310,7 @@ export class Caverns implements System {
           colour[2] = (colour[2] + b[2]) * 0.5
         }
       }
+      if (!tintRock) continue
       if (entry.near) { entry.near.ground.userData.caveMouthSky = colour; entry.near.rock.userData.caveMouthSky = colour }
       entry.far.ground.userData.caveMouthSky = colour
       entry.far.rock.userData.caveMouthSky = colour

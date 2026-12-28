@@ -113,6 +113,12 @@ export class WorkerCaves {
 
   private exit?: CavernPlacement | null
 
+  /** A driver can be close to the far exit but a long way from the vault. */
+  hasExit(cave: CavernPlacement): boolean {
+    const i = this.indexOf(this.ground, cave)
+    return i >= 0 && !!this.settings(i)?.blades
+  }
+
   private settings(index: number): HallSettings | undefined {
     const density = caveDripstoneDensity.value
     const cave = this.ground.caverns![index]

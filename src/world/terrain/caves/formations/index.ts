@@ -208,10 +208,10 @@ export class CavernWondersObject extends THREE.Group {
       this.hall = new HallArrival(worker, plan.placement, stone => {
         const old = mesh.geometry
         this.solid = stone.solid
+        this.restoreSplit?.()
         this.restoreSand?.()
         this.restoreSand = shadeSand(host.geometry, stone.sand)
         if (stone.exit || this.restoreSplit) {
-          this.restoreSplit?.()
           this.restoreSplit = stone.exit && openSplit(host.geometry, stone.exit.split)
           const next = withExit(ordinary, stone.exit)
           this.triangles += (next?.triangles ?? 0) - (g?.triangles ?? 0)
@@ -272,6 +272,8 @@ export class CavernWondersObject extends THREE.Group {
     this.collider = undefined
     this.world = undefined
     this.hall?.dispose()
+    this.restoreSplit?.()
+    this.restoreSplit = undefined
     this.restoreSand?.()
     this.restoreSand = undefined
     this.spring?.geometry.dispose()

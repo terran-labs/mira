@@ -101,8 +101,12 @@ export function growHallStone(data: TerrainData, c: CavernPlacement, volume: Cav
       const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]
       for (let i = 0; i < v.length; i++) {
         const j = i % 3
-        bounds[j] = Math.min(bounds[j], box[j] = Math.min(box[j], v[i]))
-        bounds[j + 3] = Math.max(bounds[j + 3], box[j + 3] = Math.max(box[j + 3], v[i]))
+        box[j] = Math.min(box[j], v[i])
+        box[j + 3] = Math.max(box[j + 3], v[i])
+      }
+      for (let j = 0; j < 3; j++) {
+        bounds[j] = Math.min(bounds[j], box[j])
+        bounds[j + 3] = Math.max(bounds[j + 3], box[j + 3])
       }
       hall.feet.push({ x: (box[0] + box[3]) / 2, z: (box[2] + box[5]) / 2,
         radius: Math.hypot(box[3] - box[0], box[5] - box[2]) / 2 })

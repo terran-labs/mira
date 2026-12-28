@@ -96,7 +96,11 @@ export function waitForHalls(
     if (!canGrowHall(c)) continue
     const hall = hallVault(c), centre = toWorld(c, hall.s, hall.t, { x: 0, z: 0 })
     if (Math.hypot(wrapDelta(x, centre.x, data.size), wrapDelta(z, centre.z, data.size)) >
-      REVEAL_DISTANCE + Math.max(hall.radiusLong, hall.radiusWide)) continue
+      REVEAL_DISTANCE + Math.max(hall.radiusLong, hall.radiusWide)) {
+      if (c.exitPortal === undefined || !worker.hasExit(c)) continue
+      const mouth = toWorld(c, c.exitPortal - 6, 6, centre)
+      if (Math.hypot(wrapDelta(x, mouth.x, data.size), wrapDelta(z, mouth.z, data.size)) > REVEAL_DISTANCE + 6) continue
+    }
     const wait = entry.near
       ? entry.wonders?.hall?.covered(limit, wrapDelta(c.centreX, x, data.size), wrapDelta(c.centreZ, z, data.size))
       : worker.underCover(c, limit)
