@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest'
 import { PACK_ROLE_COVER, PACK_ROLE_LOOSE, PACK_ROLE_SHORE, PACK_ROLE_WALL, TERRAIN_PBR_PACKS, TERRAIN_PBR_PACK_IDS, packNormalLayer } from '../../src/world/terrain/pbrTerrainPackRegistry'
 
 const require = createRequire(import.meta.url)
-const basisDir = join(dirname(require.resolve('three/package.json')), 'examples/jsm/libs/basis')
+const basisDir = dirname(require.resolve('three/examples/jsm/libs/basis/basis_transcoder.js'))
 const RGBA32 = 13
 /** What material.ts multiplies a photograph's relief by before it bends the surface. */
 const NORMAL_STRENGTH = 0.55
