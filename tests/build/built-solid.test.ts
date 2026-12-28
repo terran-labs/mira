@@ -9,7 +9,7 @@
  * standing where a ramp arrives, in front of a door or in a pool. And a dome whose doorways point another way as soon
  * as the piece beside it makes them one base. And a bridge that walls off the valley under it. And a village built up a
  * slope whose upper floors have an open ring round them to drop a wheel into, whose bridge has no rails where it leaves
- * the hill, and whose towers end above the ground.
+ * the hill, whose ramp hangs over the slope it starts on, and whose towers end above the ground.
  */
 import { beforeAll, describe, expect, it } from 'vitest'
 import { initPhysics, createWorld, RAPIER } from '../../src/core/physics'
@@ -137,6 +137,12 @@ describe('what is solid in what a player built', () => {
     for (const x of [-52, -46, -30, 30, 46, 52]) for (const side of [-1, 1]) {
       expect(look([x, 13.1, 0], [0, 0, side], 12), `at ${x}, side ${side}`).toBeLessThan(8)
     }
+  })
+
+  it('a ramp from the hill behind a tower carries its sides down into the hill', () => {
+    const tower = [piece(1, 'terrace', 0, 0, 0), piece(2, 'terrace', 0, STOREY, 0, 0)]
+    const ramp: BuildPiece = { ...piece(3, 'span', -60, 5, 0), x2: -12.5, y2: STOREY * 2, z2: 0, g2: 0 }
+    expect(on(builtOn(x => x < -30 ? 5 : 0, ...tower, ramp), -49.5, 5, 4.4)).toBe(true)
   })
 
   it.each([['spire', 6], ['minaret', 5], ['ogee', 10]])('a %s at the top of a row of pads goes down to the ground', (k, r) => {
