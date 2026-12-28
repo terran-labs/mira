@@ -80,7 +80,8 @@ it('asks for them in the background after the landing, as the meshes that will b
     }
     for (let i = 0; i < 20_000 && !caverns.wonderMeshes().length; i++) { caverns.syncColliders(cave.centreX, cave.centreZ); caverns.update(1 / 60) }
     const wonders = caverns.wonderMeshes()[0]
-    const drawn = [...wonders.levelMeshes]
+    expect(wonders.spring, 'this cave has a pool').toBeDefined()
+    const drawn = [...wonders.levelMeshes, wonders.spring!]
     expect(drawn.length).toBeGreaterThan(0)
     for (const mesh of drawn) {
       // A mesh in the cave's own rock material is drawn with the shader the rock was entered with.

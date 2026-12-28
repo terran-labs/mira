@@ -150,7 +150,6 @@ export class CavernWondersObject extends THREE.Group {
 
   dispose(): void {
     this.spring?.geometry.dispose()
-    this.spring?.material.dispose()
     for (const m of this.levelMeshes) m.geometry.dispose()
   }
 }

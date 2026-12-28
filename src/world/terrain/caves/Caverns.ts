@@ -40,6 +40,7 @@ import { LOOK_GLACIAL } from '../glacialFields'
 import { createCaveFindMaterial, planCaveFinds } from './caveFinds'
 import { COARSE_TILE, CaveSurface } from './caveSurface'
 import { type CavernWondersPlan, CavernWondersObject, caveDripstoneDensity, planCavernWonders } from './formations'
+import { springStandIn } from './mineralSpring'
 import { terrainCavityAO, terrainClipmap } from '../../../../shared/previewParams'
 import { type CaveRock, caveRockGeometry, OUTER_ROCK_ISO } from './rockMaterial'
 import { cavernSunShare } from './sunReach'
@@ -1921,6 +1922,12 @@ export class Caverns implements System {
     this.lateWait = 0
     const meshes: THREE.Mesh[] = []
     if (this.findsLeftOut() && this.hasFinds()) meshes.push(this.findWarmMesh())
+    if (this.sampler.data.caverns?.some(c => c.mineralPool)) {
+      // No entry prepares it, on any level: few worlds have a pool, and few visits begin beside one.
+      this.springWarm ??= springStandIn()
+      if (this.springWarm.parent !== this.group) this.group.add(this.springWarm)
+      meshes.push(this.springWarm)
+    }
     this.cancelLate?.()
     this.cancelLate = meshes.length ? warm(meshes) : null
   }
@@ -1934,6 +1941,7 @@ export class Caverns implements System {
     })
   }
 
+  private springWarm: THREE.Mesh | null = null
   private findWarm: THREE.Mesh | null = null
   /** A one-triangle mesh carrying the finds' material and attributes, for precompilation only. */
   private findWarmMesh(): THREE.Mesh {
@@ -2068,7 +2076,9 @@ export class Caverns implements System {
 
   dispose(): void {
     this.clear()
-    retire(this.findWarm)
+    retire(this.findWarm, this.springWarm)
+    this.springWarm?.geometry.dispose()
+    this.springWarm = null
     this.findMat?.dispose()
     this.findWarm?.geometry.dispose()
     this.findMat = null
