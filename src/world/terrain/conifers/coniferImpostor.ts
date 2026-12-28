@@ -14,7 +14,7 @@
 import * as THREE from 'three/webgpu'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import {
-  Fn, If, abs, attribute, cameraPosition, cameraViewMatrix, clamp, cos, float, floor, fract, max,
+  Fn, If, abs, attribute, cameraPosition, cameraViewMatrix, clamp, cos, float, floor, fract, instanceIndex, max, uniformArray,
   normalize, positionLocal, screenCoordinate, sin, texture, uniform, uv, vec2, vec3, vec4, vertexColor, cross,
   length, log2, mix, smoothstep, screenSize, cameraProjectionMatrix, varyingProperty, round, positionPrevious, ivec2, textureLoad, output,
 } from 'three/tsl'
@@ -23,6 +23,23 @@ import { holdPlantAtNight } from '../barkGround'
 import { LEAF_TINT, useSubsurfaceLighting } from '../surfaceLook'
 
 export const IMPOSTOR_GRID = 8
+
+// Sierra pine, 64 texels per view. Each pair gives the first leaf alpha
+// byte to keep and the first supported row of the leader, from the top.
+// In frame order, match the base mesh projected at 288 rows from the same
+// direction, allowing for the narrower fitted cell. Trim the loose tips
+// before counting. The game needs no pixel readback or distance correction.
+const pineFit64 = [
+  [132, 3], [132, 2], [132, 3], [131, 2], [130, 2], [132, 2], [132, 2], [132, 2],
+  [134, 3], [133, 5], [133, 6], [131, 8], [130, 8], [132, 7], [131, 6], [131, 3],
+  [132, 2], [131, 7], [131, 15], [131, 17], [133, 16], [134, 14], [132, 7], [132, 3],
+  [130, 3], [132, 9], [133, 18], [137, 22], [135, 21], [133, 16], [133, 8], [131, 2],
+  [131, 3], [131, 9], [132, 19], [133, 23], [134, 21], [132, 15], [133, 8], [132, 3],
+  [131, 3], [131, 8], [132, 16], [132, 18], [136, 16], [132, 13], [135, 7], [132, 3],
+  [131, 3], [131, 6], [132, 7], [136, 8], [135, 8], [133, 7], [132, 6], [132, 3],
+  [131, 3], [131, 3], [131, 3], [131, 3], [132, 3], [132, 3], [134, 3], [131, 3],
+]
+
 /**
  * The far fade: impostors dissolve out over the last share of their draw distance, within these
  * bounds in metres (12% of a phone's 1,200 m is 144 m). Over it a tree is screen-door dithered
@@ -230,6 +247,14 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
     normals.colorNode = vec3(octEncode(attribute('normal', 'vec3')).mul(0.5).add(0.5) as any, attribute('leaf', 'float'))
     normals.opacityNode = tex.a
     normals.alphaTest = CONIFER_ALPHA_CUTOFF
+    if (pine && frame === 64 && n * n === pineFit64.length) {
+      const values = pineFit64.map(([alpha, top]) => new THREE.Vector2((alpha - 0.5) / 255, top))
+      const fit = uniformArray<'vec2'>(values, 'vec2').element(instanceIndex).toVarying()
+      const keep = screenCoordinate.y.mod(frame).greaterThanEqual(fit.y)
+        .and(attribute('leaf', 'float').lessThanEqual(0.5).or(tex.a.greaterThanEqual(fit.x)))
+      colour.maskNode = keep
+      normals.maskNode = keep
+    }
     if (lights) normals.outputNode = vec4(output.rgb, lights)
     return { colour, normals }
   }
