@@ -1198,6 +1198,7 @@ export const CANON_CAST_FEATURES: Readonly<Record<string, FaunaFeatureId>> = {
   'alpine-sky': 'fauna:alpine-sky',
   'alpine-bigfoot': 'fauna:alpine-bigfoot',
   'alpine-elk': 'fauna:alpine-elk',
+  'alpine-goats': 'fauna:alpine-valley-fauna',
   'golden-trout': 'fauna:golden-trout',
   'glacial-residents': 'fauna:glacial-residents',
   'glacial-ice': 'fauna:glacial-ice',
