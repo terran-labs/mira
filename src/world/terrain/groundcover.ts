@@ -2573,8 +2573,8 @@ interface CoverInputs {
   stands?: CoverF
 }
 
-/** LayerSpec.stands as the shader reads it: 1 leaning leaves, 0 upright stalks, -1 shrinks to its root. */
-const standing = (stands: LayerSpec['stands']): number => (stands === 'leaves' ? 1 : stands === 'stalks' ? 0 : -1)
+/** LayerSpec.stands as the shader reads it: 2 a mat's blades, 1 leaning leaves, 0 upright stalks, -1 shrinks to its root. */
+export const standing = (stands: LayerSpec['stands']): number => (stands === 'blades' ? 2 : stands === 'leaves' ? 1 : stands === 'stalks' ? 0 : -1)
 
 /**
  * A plant that stands (LayerSpec.stands) comes in over the last fifth of the treadmill's reach before its
@@ -2603,11 +2603,32 @@ export function plantSize({ full, d, goneAt, dReach, invBandReach, glow, stands 
     If(d.greaterThan(fadeStart), shrink)
   }
   // All three vertices of a detail blade carry the same negative glow marker.
-  // Shrink them together at the plant origin using the current eye distance.
+  // Shrink them together at the plant origin using the current eye distance; on a plant that
+  // stands they come in as the plant did, narrow at its full height (#1451).
   If(glow.lessThan(0), () => {
-    size.mulAssign(hermite(detailEnd.sub(d), 0, 1 / 5))
+    const shrinkDetail = () => { size.mulAssign(hermite(detailEnd.sub(d), 0, 1 / 5)) }
+    if (come) {
+      If(stands.greaterThan(-0.5), () => {
+        come.assign(come.min(detailEnd.sub(d).mul(1 / 5)))
+        // Out of its reach it has no width to draw: leave the vertex early.
+        If(come.lessThanEqual(0), () => { size.assign(0) })
+      }).Else(shrinkDetail)
+    } else shrinkDetail()
   })
   return { size, come }
+}
+
+/**
+ * The line a plant that stands (LayerSpec.stands) opens from, at one vertex: how far out of the plant's middle,
+ * `flat` being where that vertex belongs. An upright stalk's is over its foot; a leaf's lies in the upright plane
+ * through the plant's middle and its foot, which it leans out along; a mat's blade runs from its foot to its own tip,
+ * which `sway` tells apart, so the tip never moves. Exported so that a test can run it.
+ */
+export function plantAxis({ flat, foot, tint, sway, stands }: Record<'flat' | 'foot' | 'tint' | 'sway' | 'stands', GroundNode>): GroundNode {
+  const away = foot.dot(foot).sqrt().max(1e-4)
+  const along = foot.div(away)
+  const leaf = along.mul(mix(away, flat.dot(along), tint.mul(stands.min(1))))
+  return mix(leaf, mix(foot, flat, sway.mul(2.5).min(1)), stands.sub(1).max(0))
 }
 
 /** One layer's batches drawn by instancing: plant data per instance, the shape per vertex, the reach as constants. */
@@ -2691,16 +2712,12 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       let at: any = local
       if (stands) {
-        // Narrowed about its own axis at this height: an upright stalk's is over its foot, and a leaf's lies
-        // in the upright plane through the plant's middle and its foot, which it leans out along.
+        // Narrowed about its own axis at this height.
         at = vec3(local).toVar()
         If(sizeDist.z.lessThan(ARRIVE_WIDTH[1]), () => {
           const foot = trackFootNode(trackFoot).toVar()
-          const away = foot.length().max(1e-4).toVar()
-          const along = foot.div(away).toVar()
           const flat = vec2(local.x, local.z).toVar()
-          const axis = along.mul(mix(away, flat.dot(along), tintMix.mul(stands))).toVar()
-          const thin = mix(axis, flat, arrived(ARRIVE_WIDTH)).toVar()
+          const thin = mix(plantAxis({ flat, foot, tint: tintMix, sway, stands }), flat, arrived(ARRIVE_WIDTH)).toVar()
           at.assign(vec3(thin.x, local.y, thin.y))
         })
       }
