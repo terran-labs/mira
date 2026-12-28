@@ -3,7 +3,7 @@
  *
  * The bugs this catches: a hollow dug anywhere sends both families to other ponds and builds their skins again in view;
  * a rock that stays drawn can be driven through, or one that went is still driven into; one plant dug up deals every
- * other a new place.
+ * other a new place; a rock comes up through a parked truck, or out of nothing before a player's eyes.
  */
 import * as T from 'three/webgpu'
 import { beforeAll, expect, it } from 'vitest'
@@ -18,6 +18,7 @@ import { world as placeOf, type Site } from '../../src/world/creatures/drylandFa
 import { slabObstacles } from '../../src/world/creatures/drylandFauna/lizards/slab'
 import { Keepsakes } from '../../src/world/creatures/keepsakes'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
+import { setWorldVehicles, type WorldPerson } from '../../src/world/people'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { faunaGround } from '../../src/world/terrain/faunaGround'
@@ -178,3 +179,60 @@ it('publishes no rock for a court that has not come in yet, and then on the grou
     expect(here.springs.length).toBe(here.lived().fans.length)
   } finally { here.stop() }
 }, 60_000)
+
+it('brings a court that moved in where nobody looks, and never under a vehicle', () => {
+  const camera = new T.PerspectiveCamera(60, 1.6, .1, 4000), here = desert({ worldInView: true, camera })
+  const vehicles: WorldPerson[] = []
+  setWorldVehicles(() => vehicles)
+  let clock = 0
+  const tick = () => { for (let i = 0; i < 3; i++) here.member.update(clock += .1) }
+  /** Thirty metres off, facing the place or away from it. */
+  const look = (p: Spot & { y: number }, turned = false) => {
+    camera.position.set(p.x + 30, p.y + 6, p.z)
+    camera.lookAt(turned ? p.x + 90 : p.x, p.y, p.z)
+    camera.updateMatrixWorld(true)
+    camera.matrixWorldInverse.copy(camera.matrixWorld).invert()
+  }
+  const drawn = () => (here.lived().groups as unknown as { site: Site; arena: { group: T.Object3D } }[]).filter(g => g.arena.group.visible).map(g => at(g.site))
+  try {
+    const first = told(here.lived()).homes.map(h => h.at), home = here.lived().groups[0].site
+    const dig = { t: SCULPT.carve, place: { x: home.x, z: home.z }, r: 12, a: 5 }
+    expect(rocks(here.plain)).toEqual(first)
+    // Seen from far off, it is there at once.
+    camera.position.set(0, 4000, 0)
+    here.shape(dig)
+    tick()
+    const place = here.lived().groups.map(g => g.site).find(s => !first.includes(at(s)))!, stayed = first.filter(p => p !== at(home))
+    const all = () => [...rocks(here.ground.data)].sort(), both = [...stayed, at(place)].sort()
+    expect(all()).toEqual(both)
+
+    // Undone under the eyes of whoever dug: back at once.
+    look(home)
+    here.shape()
+    tick()
+    expect(all()).toEqual([...first].sort())
+    expect(drawn()).toContain(at(home))
+
+    look(place)
+    here.shape(dig)
+    tick()
+    expect(all()).toEqual(stayed)
+    expect(drawn()).not.toContain(at(place))
+    look(place, true)
+    vehicles.push({ id: 1, x: place.x + 2, y: place.y, z: place.z, radius: 3 })
+    tick()
+    expect(all()).toEqual(stayed)
+    vehicles.length = 0
+    tick()
+    expect(all()).toEqual(both)
+    expect(drawn()).toContain(at(place))
+    // And it stays there under the next stroke, watched or not.
+    look(place)
+    here.shape(dig, { t: SCULPT.raise, place: { x: wrapCoord(place.x + 700, here.size), z: place.z }, r: 10, a: 2 })
+    tick()
+    expect(all()).toEqual(both)
+  } finally {
+    setWorldVehicles(() => [])
+    here.stop()
+  }
+}, 120_000)

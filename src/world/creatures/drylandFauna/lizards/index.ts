@@ -193,9 +193,17 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   }
   drop.push(()=>{ forget(); unspring(); solids?.dispose() })
   publish(ctx.data)
+  // The courts that stood here a moment ago stand on. One that has moved, or is back where it was made, comes in later (#542).
+  const spot=({x,z}:Site)=>`${x},${z}`
+  let first=false
+  const courts=keepsake('courts',()=>{ first=true; return {shown:new Set<string>(),dispose(){}} })
+  const away=new Set(first || !game.worldInView ? [] : sites.filter(s=>!courts.shown.has(spot(s))))
+  courts.shown=new Set()
   function reveal() {
     top.visible=true
-    solids=slabSolids({game,data:on},sites)
+    const here=sites.filter(s=>!away.has(s))
+    solids=slabSolids({game,data:on},here)
+    for (const site of here) courts.shown.add(spot(site))
     if (fans.length) spring()
   }
   // A visible rebuild must keep the plants in place. On WebGL without
@@ -213,6 +221,8 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   yield
   // All residents share a shape. Fit it once, before the first one is shown.
   const bounds=Array.from({length:4},()=>({offsetX:0,offsetY:0,rx:0,ry:0,rz:0,radius:0}))
+  /** How far off a court is drawn, metres at the reference lens. */
+  const courtReach=()=>140*Math.max(1,faunaRange.value)
   function group(site:Site) {
     const batch=new FaunaBatch()
     let arena:ReturnType<typeof court>
@@ -286,6 +296,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       if (Math.abs(pos.y-site.y)<8 && wrapDistance(site.x,site.z,pos.x,pos.z,size)<20) horn=dayNow()
     })
     drop.push(hear,registerWildlifeSource(visit=>{
+      if (away.has(site)) return
       for (const {p,self} of animals) visit(p.x,p.y+.11*self.coat.size,p.z,.4*self.coat.size,3.4,'desert-lizards','Desert Lizards · Lizard Games',true,attention,mark)
     }))
     function update(t:number,arriving=false) {
@@ -306,7 +317,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       const zoom=lodViewFactor(game.camera.fov)
       const reach=(mobile ? 48 : 78)*range
       const shown=range>0 && (arriving || d<reach+(crew ? 70 : 24))
-      arena.group.visible=arriving || d*zoom<140*Math.max(1,range)
+      arena.group.visible=arriving || d*zoom<courtReach()
       arena.group.position.set(offsetX,0,offsetZ)
       arena.view(d*zoom,arrival.value)
       if (crew) {
@@ -623,6 +634,19 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   }
   game.add?.(cover,'Desert lizards')
   drop.push(()=>game.remove?.(cover))
+  const sees=new T.Frustum(), seen=new T.Matrix4(), rock=new T.Sphere()
+  /** Whether a court may come in now: never through a vehicle, nor on new ground while somebody looks at the place. */
+  function comes(site:Site) {
+    const parked=(v:{x:number;z:number;radius?:number})=>wrapDistance(site.x,site.z,v.x,v.z,size)<4+(v.radius??2)
+    if (worldVehicles().some(parked) || worldPeople().some(parked)) return false
+    if (laid.sites.some(s=>spot(s)===spot(site))) return true
+    const {camera}=game, eye=camera.position
+    rock.center.set(nearestImage(site.x,eye.x,size),site.y+1,nearestImage(site.z,eye.z,size))
+    rock.radius=6
+    if (rock.center.distanceTo(eye)*lodViewFactor(camera.fov)>=courtReach()) return true
+    seen.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
+    return !sees.setFromProjectionMatrix(seen,camera.coordinateSystem,camera.reversedDepth).intersectsSphere(rock)
+  }
   let last=-Infinity, previous=-Infinity
   function update(seconds:number) {
     if (disposed) return
@@ -658,6 +682,12 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     }
     for (const g of groups) {
       if (!g.bodies.done) continue
+      if (away.has(g.site)) {
+        if (!comes(g.site)) continue
+        away.delete(g.site)
+        courts.shown.add(spot(g.site))
+        solids?.add(g.site)
+      }
       g.update(last,g===arriving)
       g.batch.sync()
     }
@@ -668,7 +698,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   }
   top.userData.fauna={groups,fans,slides}
   // Headless simulations have no cover or render loop.
-  for (const g of groups) if (!game.add || g.worn) g.bodies.now()
+  for (const g of groups) if (!game.add || (g.worn && !away.has(g.site))) g.bodies.now()
   update(0)
   function whereabouts(name:string,t:number) {
     const slope=memberOf(name,'lizard-surf')
