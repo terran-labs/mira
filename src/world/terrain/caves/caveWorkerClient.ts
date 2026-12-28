@@ -39,7 +39,7 @@ export class WorkerCaves {
       lava: { lake: null, rivers: [], pools: [] },
     }
     const holes = realHoleState(data), caves = nextCaveRequest()
-    const client = new WorkerCaves(worker, caves, data)
+    const client = new WorkerCaves(worker, caves, data, false)
     try {
       worker.postMessage({ kind: 'cavesFromPage', caves, ground,
         holes: holes ? { ...serializeRealHoleState(holes), owned: new Uint8Array(0) } : undefined,
@@ -60,8 +60,8 @@ export class WorkerCaves {
   private heard = performance.now()
   private open = true
 
-  constructor(private readonly worker: TerrainWorkerLike, private readonly caves: number, private readonly ground: TerrainData) {
-    this.coming = new Set((ground.caverns ?? []).keys())
+  constructor(private readonly worker: TerrainWorkerLike, private readonly caves: number, private readonly ground: TerrainData, expectFar = true) {
+    this.coming = new Set(expectFar ? ground.caverns?.keys() : undefined)
     worker.addEventListener('message', this.hear)
     worker.addEventListener('error', this.stop)
   }

@@ -93,8 +93,11 @@ describe('caves from the terrain worker', () => {
     first.wantFull(data, cave, null)
     first.close()
     const reload = WorkerCaves.forGround(worker, data)!
+    expect(data.caverns!.some(c => reload.expects(data, c))).toBe(false)
     reload.wantFull(data, cave, null)
     await until(() => reload.hasFull(data, cave))
+    const id = worker.said.find(m => m.voxel === 1)!.caves
+    expect(worker.said.some(m => m.caves === id && m.voxel === 2)).toBe(false)
     expect(first.takeFull(data, cave)).toBeUndefined()
     expectSame(reload.takeFull(data, cave)!, buildCavernVolume(data, cave, nearVoxel(cave)), 'reload')
     reload.close()
