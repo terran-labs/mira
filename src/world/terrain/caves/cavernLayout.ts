@@ -25,7 +25,7 @@ import { wrapDelta } from '../../../../shared/wrap'
 import { shapedGround } from '../../architecture/baseFootprint'
 import {
   CAVERN_REACH, FLOOR_MARGIN, PIT_EDGE, type CavernArchetype, type CavernPlacement,
-  centreline, chamberCentreS, deriveOpeningParams, floorAt, groundBefore, hasChamber, isSpringOutlet, magmaBasinDrop, springBed, outsidePlanReach, planDistance, planReachBoxes, planReachWindow, toLocal, toWorld,
+  centreline, chamberCentreS, deriveOpeningParams, floorAt, groundBefore, hasChamber, magmaBasinDrop, springBed, outsidePlanReach, planDistance, planReachBoxes, planReachWindow, toLocal, toWorld,
 } from './cavernShape'
 import { findVolcanoChambers } from './volcanoChambers'
 import { approachRefusedAt, reachableMouthFloor, searchPoints } from './mouthApproach'
@@ -843,12 +843,7 @@ export function carveCavern(data: TerrainData, c: CavernPlacement, survey = fals
   c.ground = { ix0, iz0, nx, nz, heights, volcanic }
 
   const local = { s: 0, t: 0 }
-  // Keep the original banks close to carved spring outlets. A wide excavated ring leaves
-  // a suspended strip of restored hillside when viewed from the fall.
-  const isOutlet = isSpringOutlet(c)
   const crossing = !survey && c.kind === 'through-tunnel' && c.loops?.length && !c.yetiSanctuary && !isPreSierraSavedAlpine(data.settings)
-  const floorMargin = isOutlet ? 1 : FLOOR_MARGIN
-  const pitEdge = isOutlet ? 6 : PIT_EDGE
   // Nearly every cell of this square is far from the cavity; the boxes answer those (#840).
   const near = planReachBoxes(c, CAVERN_REACH)
   const [jx0, jz0, jx1, jz1] = planReachWindow(c, near, cell, half, ix0, iz0, ix1, iz1)
@@ -878,9 +873,8 @@ export function carveCavern(data: TerrainData, c: CavernPlacement, survey = fals
       // The floor inside, the pit's side out to PIT_EDGE, then a shallow ring that fades out.
       // No ring where the hill is no higher than the floor: nothing is roofed over there.
       const floor = springBed(c, wx, wz, floorAt(c, local.s)) - magmaBasinDrop(c, wx, wz)
-      const ring = isOutlet ? before
-        : before - RING_DEPTH * smoothstep(CAVERN_REACH, PIT_EDGE, d) * smoothstep(0.15, 1.5, before - floor)
-      const target = floor + (ring - floor) * smoothstep(floorMargin, pitEdge, d)
+      const ring = before - RING_DEPTH * smoothstep(CAVERN_REACH, PIT_EDGE, d) * smoothstep(0.15, 1.5, before - floor)
+      const target = floor + (ring - floor) * smoothstep(FLOOR_MARGIN, PIT_EDGE, d)
       // Only ever downward: the cut never raises ground, so nothing is buried by it.
       if (target < before) data.heights[i] = target
       // Dark, damp rock underfoot once inside either open portal.
@@ -956,7 +950,6 @@ function carveMarsNetworks(data: TerrainData, sampler: HeightSampler, placed: Ca
     }
   }
   for (const site of survey.caverns ?? []) {
-    if (isSpringOutlet(site)) continue
     let c = site
     if (site.kind === 'burrow' || !site.loops?.length || (site.branches?.length ?? 0) < 2) {
       c = { ...site, kind: site.through ? 'through-tunnel' : 'cavern' }
@@ -978,8 +971,6 @@ function carveMarsNetworks(data: TerrainData, sampler: HeightSampler, placed: Ca
 export const cavernPass: TerrainPass = {
   name: 'caverns',
   run(data: TerrainData): void {
-    // Preserve any cliff-carved spring outlets placed upstream by springCavesPass (#572, #705)
-    // and still place mountain caverns, volcano chambers, branches, and legacy burrows clear of them.
     const placed: CavernPlacement[] = data.caverns ? data.caverns.slice() : []
     if (!data.settings.caves) {
       data.caverns = placed

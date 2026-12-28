@@ -1,5 +1,6 @@
 import { alpineValleyActive } from './alpineValley'
 import type { TerrainData, TerrainPass } from './generate'
+import type { LavaPool } from './lava'
 import { smoothstep } from './noise'
 import { distanceToPolyline } from './raster'
 import { HeightSampler } from './sampler'
@@ -8,7 +9,7 @@ export const alpineTurnout = {
   x: 217,
   z: -274,
   rise: 6.8,
-  outletGuard: 54,
+  springGuard: 54,
 }
 
 function waterClearance(data: TerrainData, x: number, z: number, margin: number): number {
@@ -28,15 +29,22 @@ function waterClearance(data: TerrainData, x: number, z: number, margin: number)
   return clearance
 }
 
+/** The spring this lookout stands over: the hill round its head stays as it is. */
+export function springBeside(data: TerrainData): LavaPool | undefined {
+  const { x, z } = alpineTurnout
+  const away = (p: LavaPool): number => Math.hypot(p.x - x, p.z - z)
+  return data.lava.rivers.flatMap(r => r.source && !r.overflow && away(r.source) < 130 ? [r.source] : []).sort((a, b) => away(a) - away(b))[0]
+}
+
 /** Raised bedrock lookout spur on the upper Alpine 373048 valley road (#572). Its long ramp follows
  * the road uphill; the outer face feathers back into the existing granite beyond the turning shoulder. */
 export const alpineTurnoutPass: TerrainPass = {
   name: 'alpineTurnout',
   run(data) {
     if (!alpineValleyActive(data) || data.size !== 2048) return
-    const cave = data.caverns?.find(candidate => candidate.outletPilot)
-    if (!cave || data.roads.length === 0) return
-    const { x, z, rise, outletGuard } = alpineTurnout
+    const { x, z, rise, springGuard } = alpineTurnout
+    const spring = springBeside(data)
+    if (!spring || data.roads.length === 0) return
     const { cell, heights, resolution, roadDist, size } = data
     const half = size * 0.5
     const centreHeight = new HeightSampler(data).heightAt(x, z)
@@ -60,9 +68,9 @@ export const alpineTurnoutPass: TerrainPass = {
         const lateral = wx - axis
         const crest = smoothstep(lateral > 0 ? 24 : 29, 11, Math.abs(lateral))
         const clearRoad = smoothstep(roadHalfWidth + margin, roadHalfWidth + margin + 7, roadDist[index])
-        const caveDistance = Math.hypot(wx - cave.centreX, wz - cave.centreZ)
-        const clearCave = smoothstep(outletGuard + margin, outletGuard + margin + 8, caveDistance)
-        const footprint = shoulder * crest * clearRoad * clearCave
+        const springDistance = Math.hypot(wx - spring.x, wz - spring.z)
+        const clearSpring = smoothstep(springGuard + margin, springGuard + margin + 8, springDistance)
+        const footprint = shoulder * crest * clearRoad * clearSpring
         if (footprint <= 0) continue
         const clearWater = smoothstep(waterMargin, waterMargin + 6, waterClearance(data, wx, wz, waterMargin + 6))
         const crown = centreHeight + rise + longitudinal * 0.065 - Math.abs(lateral) * 0.035
