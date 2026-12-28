@@ -131,7 +131,7 @@ export interface CastHandle extends Omit<CastMember, 'round'> {
   readonly arrival: Arrival
   /** The families, for `reshapeCast`: while it runs, those that are there at that moment. */
   readonly living: readonly Living[]
-  /** Some of its families were made again and the rest were not come to: another stroke came first. */
+  /** One of its families was made or planned again and the rest were not come to: another stroke came first. */
   halfway?: boolean
   whereabouts(animal: string, t: number): Whereabouts | undefined
 }
@@ -245,7 +245,8 @@ export function reshapeCast(old: CastHandle, ctx: WorldFaunaContext, spared: (as
 
 /**
  * `reshapeCast`, a family at a time: each goes in the step its next one comes, and until then it lives on in `old`, which is the
- * cast to update and to dispose of up to the end. Closed early, `old` holds whoever is there, and the next reshape makes them all again.
+ * cast to update and to dispose of up to the end. Closed early, `old` holds whoever is there. Once the first has gone or moved, the next
+ * reshape makes them all again.
  */
 export function* reshapeCastSteps(old: CastHandle, ctx: WorldFaunaContext, asked: (asked: GroundTiles) => boolean, keep?: Keepsakes): Generator<SliceStep, CastHandle | undefined> {
   // Two halves planned on two worlds: which ground has changed since is not one question any more.
@@ -265,6 +266,8 @@ export function* reshapeCastSteps(old: CastHandle, ctx: WorldFaunaContext, asked
   }
   ground?.settle()
   if (!moved.size) {
+    // Each has answered for this world.
+    old.halfway = false
     keepWays(old.living, ctx.data)
     return old
   }
@@ -278,7 +281,6 @@ export function* reshapeCastSteps(old: CastHandle, ctx: WorldFaunaContext, asked
   for (const one of old.living) (goes(one) || (replaceReef && one.family === MONK_SEALS) ? leaving : here).set(one.family, one)
   const suited = old.living.map(one => one.family)
   try {
-    old.halfway = true
     const making = mount(ctx, suited, keep, here, looked, one => moved.has(one), again ? undefined : old.arrival.taken, { old, leaving })
     // The seals borrow the reef's coat and turtle plan, and are away until the new reef is there: all of it at once.
     return replaceReef ? drain(making) : yield* making
@@ -339,6 +341,7 @@ function* mount(ctx: WorldFaunaContext, suited: readonly CastFamily[], keep: Kee
       try {
         const habitat = habitatOf(family), { beside } = habitat
         if (one?.member.reseat && (unsettled(one) || !sameValue(one.beside, beside))) {
+          if (reshape) reshape.old.halfway = true
           one.asked = ground?.ask()
           one.beside = beside
           if (one.member.reseat(habitat) === false) {
@@ -352,6 +355,7 @@ function* mount(ctx: WorldFaunaContext, suited: readonly CastFamily[], keep: Kee
             yield* family.ahead(habitat)
           }
           if (gone) {
+            if (reshape) reshape.old.halfway = true
             const seals = family === TROPIC_SEA_FAMILY && reshape?.leaving.get(MONK_SEALS)
             if (seals && !away.has(seals)) { away.add(seals); seals.member.dispose() }
             if (!away.has(gone)) { away.add(gone); gone.member.dispose() }

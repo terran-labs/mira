@@ -489,6 +489,8 @@ export class ProceduralTerrain implements Terrain {
   /** `changed`: where a reshape moved the ground (null: another world). Animals whose own country is as they planned it live on (#542). */
   private refreshFauna(changed: GroundTiles | null = null): void {
     this.fireRefresh?.drop()
+    // A stroke whose rebuild is still on its way to them, or half way through them, has moved ground of theirs too.
+    if (changed && this.owed !== undefined) changed = this.owed && changed.add(this.owed)
     if (this.data.settings.look !== 0) return drain(this.faunaSteps(changed))
     // Grotto placement can change during play. A synchronous drain would
     // turn every spoke of Fire's bank survey back into one long frame.
@@ -496,7 +498,27 @@ export class ProceduralTerrain implements Terrain {
     void this.fireRefresh.sliced(1)
   }
 
+  /**
+   * The newest making of the animals. A stroke's takes a second or two, and the sea, the leads or the mushrooms can have them made anew
+   * meanwhile: the older one finds that out before its next piece and stops. Going on, it left a second set in the scene that nobody moved.
+   */
+  private faunaMaking?: Generator<SliceStep, void>
   private *faunaSteps(changed: GroundTiles | null = null): Generator<SliceStep, void> {
+    const making = this.faunaMaking = this.makeFauna(changed)
+    try {
+      for (;;) {
+        const step = making.next()
+        if (step.done) return
+        yield step.value
+        if (this.faunaMaking !== making) return
+      }
+    } finally {
+      making.return()
+      if (this.faunaMaking === making) this.faunaMaking = undefined
+    }
+  }
+
+  private *makeFauna(changed: GroundTiles | null): Generator<SliceStep, void> {
     const data = this.data
     if (!hasCast(data)) {
       this.dropFauna()
@@ -628,7 +650,7 @@ export class ProceduralTerrain implements Terrain {
     if (!changed) recordStartupPhase('world animals', started, `look ${Math.round(data.settings.look)}`)
     // The leads can be planned again between two pieces. Nobody has seen these animals yet, so no veil.
     const shores = this.fauna?.glacial?.plans.shores
-    if (shores && leadsMoveBears(shores, this.faunaLeads, this.leads.plan)) yield* this.faunaSteps(changed)
+    if (shores && leadsMoveBears(shores, this.faunaLeads, this.leads.plan)) yield* this.makeFauna(changed)
   }
 
   /** Update the trail map before the cover replants, even when a stroke spared the herd. */
