@@ -12,7 +12,7 @@
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { drain } from '../../../core/sliced'
 import { SEA_LEVEL, type TerrainData } from '../generate'
-import { drivableReach, floodSteps, iceOrLand, reachable, reachNode, publicYetiMeadow, type Reach, evaluateMeadowVista, scoreCampVista, yetiStructureClearance } from '../../creatures/glacialFauna/yetiVista'
+import { drivableReach, floodSteps, iceOrLand, reachable, reachNode, publicYetiMeadow, type Reach, evaluateMeadowVista, scoreCampVista, yetiStructureClearance, YETI_ARCH_CLEAR, YETI_MONUMENT_CLEAR } from '../../creatures/glacialFauna/yetiVista'
 import { YETI_MAX_SLOPE } from '../../creatures/glacialFauna/yetiSpecies'
 import { LOOK_GLACIAL } from '../glacialFields'
 import { smoothstep } from '../noise'
@@ -169,7 +169,9 @@ export function bestWelcomeMeadow(data: TerrainData, sampler: HeightSampler, c: 
       const view = scoreCampVista(data, land, { x, y, z }, { x: outX, z: outZ })
       // A cave without a perfect vista still gets the safest available yard.
       if (Math.abs(angle) > 1 && (!meadow.spaceBase || view < 4)) continue
-      const framing = Number.isFinite(view) ? view : -400 + Math.min(gap.archEdge, gap.monumentEdge) * .1
+      // Where no yard keeps the full distance from ramps and the monument, the one that comes nearest to it, before any view.
+      const short = Math.max(0, YETI_ARCH_CLEAR - gap.archEdge) + Math.max(0, YETI_MONUMENT_CLEAR - gap.monumentEdge)
+      const framing = Number.isFinite(view) ? view : -400 + Math.min(gap.archEdge, gap.monumentEdge) * .1 - 2 * short
       let score = access + (meadow.spaceBase ? 8 : 0) + meadow.score + framing - Math.abs(angle) * 3 - delta * .35 - Math.max(0, meadow.nearRise45 - 10)
       if (score <= (winner?.score ?? least)) continue
       // Better a yard with nothing to look at, or a finer search, than one nobody can drive to, or that stands over the cave's
