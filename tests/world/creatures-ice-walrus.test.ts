@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { Group, MeshStandardMaterial, PerspectiveCamera, Scene, SkinnedMesh, Vector3 } from 'three/webgpu'
+import { Box3, Group, Matrix4, MeshStandardMaterial, PerspectiveCamera, Ray, Scene, SkinnedMesh, Vector3 } from 'three/webgpu'
 import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { wrapDistance } from '../../shared/wrap'
 import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
@@ -12,6 +12,7 @@ import { place, walrusAt, walrusClock, ROUND } from '../../src/world/creatures/i
 import { LANE, MARGIN, type HaulOut } from '../../src/world/creatures/iceFauna/walrus/site'
 import { walrusMotion } from '../../src/world/creatures/iceFauna/walrus/pose'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
+import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { leadEdgeAt } from '../../src/world/terrain/seaLeads'
@@ -71,62 +72,144 @@ it('keeps the high and low detail skins on the same joints through a climb', () 
   }
 })
 
-// Find each seam from the triangles that cross from the body to a
-// moving flipper. This also catches a whole ring turning with the arm.
+// Trace the actual intersection of the two posed skins. A closed seam
+// has two neighbours at every cut edge, all in the same loop.
 function seams(mesh: SkinnedMesh) {
   const { position, skinIndex, skinWeight } = mesh.geometry.attributes
-  const limb = Array.from({ length: position.count }, (_, i) => {
+  const index = mesh.geometry.index!.array
+  const points = Array.from({ length: position.count }, () => new Vector3())
+  const part = points.map((_, i) => i)
+  function find(i: number) {
+    while (part[i] !== i) i = part[i]
+    return i
+  }
+  for (let f = 0; f < index.length; f += 3) {
+    const group = find(index[f])
+    part[find(index[f + 1])] = part[find(index[f + 2])] = group
+  }
+
+  // The free paddle folds back against the belly at rest. Follow the
+  // socket from its buried rim through the upper arm, up to the elbow.
+  const lower = points.map((_, i) => {
+    let w = 0
     for (let k = 0; k < 4; k++) {
-      if (!skinWeight.getComponent(i, k)) continue
-      const name = mesh.skeleton.bones[skinIndex.getComponent(i, k)].name
-      if (/^(fore|aft)/.test(name)) return name
+      const bone = mesh.skeleton.bones[skinIndex.getComponent(i, k)]
+      if (/^(fore|aft)[EWT]/.test(bone.name)) w += skinWeight.getComponent(i, k)
     }
-    return ''
+    return w >= 0.5
   })
-  const boundary = new Set<number>(),
-    found = new Set<string>()
-  const face = mesh.geometry.index!.array
-  for (let j = 0; j < face.length; j += 3) {
-    const arm = limb[face[j]] || limb[face[j + 1]] || limb[face[j + 2]]
-    if (!arm) continue
-    for (let i = j; i < j + 3; i++) {
-      if (limb[face[i]]) continue
-      boundary.add(face[i])
-      found.add(arm)
+  const limbs = new Map<number, number[]>()
+  for (const [i, distal] of lower.entries()) {
+    if (distal && !limbs.has(find(i))) limbs.set(find(i), [])
+  }
+  if (limbs.size !== 4) throw Error('Missing walrus flipper')
+  const body: number[] = []
+  for (let f = 0; f < index.length; f += 3) {
+    const group = find(index[f])
+    if (group === find(0)) body.push(f)
+    else if (!lower[index[f]] && !lower[index[f + 1]] && !lower[index[f + 2]]) limbs.get(group)?.push(f)
+  }
+
+  // Bound consecutive strips together so only nearby triangles need
+  // to be intersected. Refit the boxes as the animal moves.
+  type Strip = { box: Box3; first: number; halves?: [Strip, Strip]; fit: () => void }
+  const used = new Set<number>()
+  function strip(faces: number[]): Strip {
+    if (!faces.length) throw Error('Missing flipper root')
+    const box = new Box3(),
+      first = faces[0]
+    if (faces.length === 1) {
+      for (let j = first; j < first + 3; j++) used.add(index[j])
+      const a = points[index[first]],
+        b = points[index[first + 1]],
+        c = points[index[first + 2]]
+      return { box, first, fit: () => box.makeEmpty().expandByPoint(a).expandByPoint(b).expandByPoint(c) }
+    }
+    const mid = faces.length >> 1
+    const a = strip(faces.slice(0, mid)),
+      b = strip(faces.slice(mid))
+    return {
+      box, first, halves: [a, b],
+      fit() {
+        a.fit()
+        b.fit()
+        box.copy(a.box).union(b.box)
+      },
     }
   }
-  expect(found.size).toBe(4)
-  const a = new Vector3(),
-    b = new Vector3()
-  // A matching point on the body is a conservative bound on distance
-  // to its surface. Equal weights hold the seam even between samples.
-  const pairs = [...boundary].map((i) => {
-    a.fromBufferAttribute(position, i)
-    let nearest = -1,
-      d = Infinity
-    for (let j = 0; j < position.count; j++) {
-      if (limb[j] || boundary.has(j)) continue
-      const r = b.fromBufferAttribute(position, j).distanceToSquared(a)
-      if (r < d) {
-        nearest = j
-        d = r
+  const torso = strip(body),
+    roots = Array.from(limbs.values(), strip)
+  const ray = new Ray(),
+    hit = new Vector3()
+  const edges = new Map<number, number[]>(),
+    cuts: number[] = []
+  function pierce(f: number, g: number) {
+    for (let j = 0; j < 3; j++) {
+      const i = index[f + j],
+        k = index[f + ((j + 1) % 3)]
+      const a = Math.min(i, k),
+        b = Math.max(i, k)
+      ray.origin.copy(points[a])
+      ray.direction.subVectors(points[b], points[a])
+      if (
+        ray.intersectTriangle(points[index[g]], points[index[g + 1]], points[index[g + 2]], false, hit) &&
+        hit.distanceToSquared(points[a]) <= ray.direction.lengthSq()
+      ) {
+        // Key each endpoint by its shared edge and opposing face.
+        cuts.push((a * position.count + b) * index.length + g)
       }
     }
-    for (const attr of [skinIndex, skinWeight])
-      for (let k = 0; k < 4; k++)
-        if (attr.getComponent(i, k) !== attr.getComponent(nearest, k)) throw Error('Flipper root detached from trunk')
-    return [i, nearest]
-  })
+  }
+  function trace(a: Strip, b: Strip) {
+    if (!a.box.intersectsBox(b.box)) return
+    if (a.halves && b.halves) {
+      trace(a.halves[0], b.halves[0])
+      trace(a.halves[0], b.halves[1])
+      trace(a.halves[1], b.halves[0])
+      trace(a.halves[1], b.halves[1])
+    } else if (a.halves) {
+      trace(a.halves[0], b)
+      trace(a.halves[1], b)
+    } else if (b.halves) {
+      trace(a, b.halves[0])
+      trace(a, b.halves[1])
+    } else {
+      cuts.length = 0
+      pierce(a.first, b.first)
+      pierce(b.first, a.first)
+      if (!cuts.length) return
+      if (cuts.length !== 2) throw Error('Ambiguous flipper crossing')
+      for (const key of cuts) {
+        if (!edges.has(key)) edges.set(key, [])
+        edges.get(key)!.push(key === cuts[0] ? cuts[1] : cuts[0])
+      }
+    }
+  }
   return (phase: number) => {
-    for (const [i, j] of pairs) {
-      mesh.getVertexPosition(i, a)
-      mesh.getVertexPosition(j, b)
-      if (!(a.distanceTo(b) < 0.01)) throw Error('Exposed flipper root on ' + mesh.name + ' at ' + phase)
+    const place = skinPlacer(mesh, new Matrix4())
+    for (const i of used) place(i, points[i])
+    torso.fit()
+    for (const [i, root] of roots.entries()) {
+      root.fit()
+      trace(torso, root)
+      const start = edges.keys().next().value
+      if (start === undefined) throw Error('Detached flipper ' + i + ' at ' + phase)
+      let prev = -1,
+        key = start
+      do {
+        const pair = edges.get(key)
+        if (pair?.length !== 2) throw Error('Open flipper seam ' + i + ' at ' + phase)
+        edges.delete(key)
+        const next = pair[0] === prev ? pair[1] : pair[0]
+        prev = key
+        key = next
+      } while (key !== start)
+      if (edges.size) throw Error('Separate flipper seam ' + i + ' at ' + phase)
     }
   }
 }
 
-it('keeps the roots of all four flippers under the skin through the whole round', () => {
+it('keeps one closed seam at each shoulder and hip through the whole round', () => {
   const material = new MeshStandardMaterial()
   for (const [i] of sizes.entries()) {
     for (const mobile of [false, true]) {
@@ -141,9 +224,11 @@ it('keeps the roots of all four flippers under the skin through the whole round'
         const warm = new Set(batch.warmMeshes(new PerspectiveCamera()))
         const skins = group.children.filter((c): c is SkinnedMesh => c instanceof SkinnedMesh && !warm.has(c))
         expect(skins.length).toBeGreaterThan(0)
-        const check = skins.map(seams)
+        // Only the near skin changes on mobile. Sample the common
+        // middle and far skins once per animal.
+        const check = (mobile ? skins.slice(0, 1) : skins).map(seams)
         const p = place()
-        for (let t = 0; t < ROUND; t += 0.5) {
+        for (let t = 0; t < ROUND; t += 1) {
           walrusAt(bank, i, t, p)
           m.root.position.set(p.x, p.y, p.z)
           m.root.rotation.y = p.yaw

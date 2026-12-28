@@ -214,6 +214,27 @@ export function* walrusMotion(m: Walrus) {
     e = new T.Euler()
   const turn = (id: string, x: number, y: number, z: number) =>
     ids[id].quaternion.multiply(adjust.setFromEuler(e.set(x, y, z, 'YZX')))
+  // Only the short skin between the flank and the bend uses these
+  // joints. Follow the arm toward the wrist, keeping an outward
+  // component even when the free paddle tucks under the belly.
+  const down = vec(0, -1, 0)
+  const axis = vec()
+  const roots = [-1, 1].flatMap((s) => ['fore', 'aft'].map((pre) => {
+    const upper = ids[pre + s],
+      elbow = ids[pre + 'E' + s],
+      joint = ids[pre + 'Root' + s]
+    const rear = pre === 'aft'
+    const out = vec(rear ? 0.37 : 0.025, -0.39, 0.94 * s).normalize()
+    joint.position.copy(upper.position).add(
+      vec(rear ? 0.059 : 0.118, rear ? -0.028 : -0.055, (rear ? 0.132 : 0.183) * s * m.girth),
+    )
+    joint.scale.y = rear ? 0.65 : 0.57
+    return () => {
+      axis.copy(down).applyQuaternion(elbow.quaternion).multiplyScalar(0.71).add(down).applyQuaternion(upper.quaternion)
+      axis.addScaledVector(out, 1.96 - axis.dot(out)).normalize()
+      joint.quaternion.setFromUnitVectors(down, axis)
+    }
+  }))
   const plant = paddleStrokes(m)
   const haul = haulMotion(m)
   return (p: WalrusPlace, t: number, look: number, h: HaulOut) => {
@@ -261,5 +282,6 @@ export function* walrusMotion(m: Walrus) {
       turn('aftW' + s, 0.065 * wave, 0, 0.15 * wave * s)
     }
     plant(p, h, t)
+    for (const bend of roots) bend()
   }
 }
