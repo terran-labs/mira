@@ -53,14 +53,14 @@ const FLOOR = { skin: 0.9, lift: -0.25, depth: 4.5, narrow: 2.4, tears: 0.4, wal
  * Below the full ground (a phone at Medium) the floor lies at the lip and there are no walls, to save the page its
  * shader text: so the floor's whole heat filled the whole width, a bright yellow band flat as paint where the full
  * ground shows dark rock with heat far down. There the skin is thicker by `lift` instead, which costs no text: the
- * heat falls off from the middle and is gone a third of the way out, and its hottest colour is `hue` of the way from
- * ember to molten, never the yellow core. `soft` is
+ * heat is even across the opening and falls off over its outer third (`edge`), and its hottest colour is `hue` of the
+ * way from ember to molten, never the yellow core. `soft` is
  * the edge's softness in pixels (half of it to either side), a pixel wider than on the full ground. `dayWall` is how
  * much of its colour the opening keeps by day outside the melt: with no wall to catch the light the crack itself
  * must be the dark thing, darker than the rock beside it. `dayGlow` is the melt's light by day against the night's
  * (0.6 on the full ground, where most of it is hidden behind the near wall): at most a dull red deep inside.
  */
-const LEAN = { lift: 0.35, soft: 1, dayWall: 0.25, dayGlow: 0.2, hue: 0.4 } as const
+const LEAN = { lift: 0.35, soft: 1, dayWall: 0.25, dayGlow: 0.2, hue: 0.3, edge: 0.33 } as const
 /**
  * Where a rift narrows its heat goes with its width: none below the first half width in metres, all of it from the
  * second. A thin end is a dark crack. Lit, the thin tail of a rift drew its corners as a lightning sign.
@@ -190,7 +190,9 @@ export function volcanicRifts(
         const slip: Signal = plated ? sunk.xz.dot(dir).toVar() : float(0)
         const floorAt = float(1).sub(s.sub(slip).abs().add(refuse).div(max(halfWidth, 0.02))).clamp(0, 1).toVar()
         // Across the width: 1 in the middle, 0 at the walls (`FLOOR.narrow` keeps the melt to the middle).
-        const inner = floorAt.mul(FLOOR.narrow).sub(FLOOR.narrow - 1).max(0)
+        // (Below the full ground it is flat across the opening and falls off over the outer third: kept to the middle
+        // it was a thin sharp line with corners down the opening, a lightning sign where the full ground has a soft band.)
+        const inner = plated ? floorAt.mul(FLOOR.narrow).sub(FLOOR.narrow - 1).max(0) : smoothstep(0, LEAN.edge, floorAt)
         const across1: Signal = mix(inner, heat.mul(inner.mul(0.5).add(0.5)), lava).toVar()
         // The floor is melt under a dark skin that grows from the walls inwards. One value says how much skin; it
         // is the leading voice at every distance, and all a pixel holds from afar or below the full ground (`plated`).
