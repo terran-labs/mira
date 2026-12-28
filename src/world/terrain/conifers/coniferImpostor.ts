@@ -5,7 +5,7 @@
  * frame where a forest comes to stand in view, bakeImpostorSteps), from an 8 x 8
  * grid of directions over the upper hemisphere (a hemi-octahedral map), into one shared
  * atlas: colour with coverage, and the crown normal in the tree's own frame. A far tree is
- * then one camera-facing quad that shows the frame nearest its view direction and is lit
+ * then one camera-facing quad that blends nearby views and is lit
  * by the scene from the baked normal, so it shades like the mesh it stands in for and its
  * outline is the hero's outline. All far trees of every variant are one draw.
  *
@@ -19,7 +19,7 @@ import { deferTextureDispose } from '../../../core/textureLifecycle'
 import {
   Fn, If, abs, attribute, cameraPosition, cameraViewMatrix, clamp, cos, float, floor, fract, max,
   normalize, positionLocal, screenCoordinate, sin, texture, uniform, uv, vec2, vec3, vec4, vertexColor, cross,
-  length, log2, mix, smoothstep, screenSize, cameraProjectionMatrix, varyingProperty, round, positionPrevious, ivec2, textureLoad, output,
+  length, log2, mix, smoothstep, screenSize, cameraProjectionMatrix, property, varying, varyingProperty, round, positionPrevious, ivec2, textureLoad, output,
 } from 'three/tsl'
 import { CONIFER_ALPHA_CUTOFF, sprayMiddle, sprayUV, type SprayTile } from './coniferAtlas'
 import { holdPlantAtNight } from '../barkGround'
@@ -495,9 +495,8 @@ export function twigPush(mean: number, full = 1): number {
 }
 
 /**
- * `views` is how many baked views blend per pixel: 3 (barycentric, smooth turning) or 2 (the two
- * heaviest of those three, renormalised: four texture reads instead of six, for phones;
- * trees.coniferImpostorViews in the quality table). `glow` turns the baked lights into the light they
+ * Desktop blends three baked views. Phones usually read only the two strongest views,
+ * adding the third near a three way tie (#1495). `glow` turns the baked lights into the light they
  * give, for an atlas baked with them: no read beyond the normal's own. Such a plant is also held up at night as its
  * near shape is (`holdPlantAtNight`).
  */
@@ -537,8 +536,10 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   const uvA = viewA.xy, yawCS = viewA.zw
   const viewB = varyingProperty('vec4', 'vImpostorUVB')
   const uvB = viewB.xy, mip = viewB.z, inset = viewB.w
-  const uvC = views === 3 ? varyingProperty('vec2', 'vImpostorUVC') : null
-  const weights = varyingProperty(views === 3 ? 'vec3' : 'vec2', 'vImpostorWeights')
+  const uvC = varyingProperty('vec2', 'vImpostorUVC')
+  const phoneWeights = property('vec3')
+  const weights = views === 3 ? varyingProperty('vec3', 'vImpostorWeights')
+    : varying(phoneWeights, 'vImpostorWeights').setInterpolation('flat')
   // Four values of the whole tree in one: a device need only pass 16 variables between the stages (#1256).
   const whole = varyingProperty('vec4', 'vImpostorWhole')
   const fade = whole.x, yawV = whole.y, coverageGain = whole.z, tint = whole.w
@@ -602,7 +603,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     if (views === 3) {
       viewA.assign(vec4(frameUV(cellA), c, s))
       viewB.assign(vec4(frameUV(cellB), lod, margin))
-      uvC!.assign(frameUV(cellC))
+      uvC.assign(frameUV(cellC))
       weights.assign(vec3(wA, wB, wC))
     } else {
       // Fade out the runner-up where the two lesser views trade places.
@@ -616,7 +617,11 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
       const total = firstWeight.add(secondWeight)
       viewA.assign(vec4(frameUV(first), c, s))
       viewB.assign(vec4(frameUV(second), lod, margin))
-      weights.assign(vec2(firstWeight.div(total), secondWeight.div(total)))
+      uvC.assign(frameUV(dropA.select(cellA, dropB.select(cellB, cellC))))
+      // At the centre both differences vanish and the chosen pair can flip in one
+      // frame. Recover the original three weights there, in the same order as the UVs.
+      const pair = vec3(firstWeight.div(total), secondWeight.div(total), 0)
+      phoneWeights.assign(mix(pair, vec3(w1, w2, dropped), smoothstep(0.22, 1 / 3, dropped)))
     }
     // Visible share: rises to full over the first half of the hand-over band while the 3D mesh
     // stays solid (#1109), and falls over the far band before the draw distance, both through the
@@ -655,8 +660,13 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   const blend = (map: THREE.Texture, level = mip) => {
     const read = (at: THREE.Node<'vec2'>) => texture(map, at.add(shift)).level(level)
     const two = read(uvA).mul(weights.x).add(read(uvB).mul(weights.y))
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    return uvC ? two.add(read(uvC).mul((weights as any).z)) : two
+    if (views === 3) return two.add(read(uvC).mul(weights.z))
+    return Fn(() => {
+      const result = two.toVar()
+      // One decision for the whole tree. The explicit mip needs no derivatives.
+      If(weights.z.greaterThan(0), () => { result.addAssign(read(uvC).mul(weights.z)) })
+      return result
+    })()
   }
   const colorTex = blend(atlas.color)
   // Twigs need an edge wider than the one texel the bake gives. The normal picture's alpha is the same
