@@ -6,18 +6,17 @@ import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { forestOccupancy } from '../../src/world/terrain/forest'
-import { generateTerrain } from '../../src/world/terrain/generate'
 import { changedGround, NotingSampler } from '../../src/world/terrain/groundTiles'
 import { sealSeam } from '../../src/world/terrain/sampler'
-import { SCULPT } from '../../src/world/terrain/sculpt'
+import { applySculpt, SCULPT } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { sharedTerrain } from '../world/sharedTerrain'
 
 it('keeps the monk seals and their trail through a distant hill, a lost beach and undo', () => {
   const seed = 8526
   applyPlanet('archipelago', seed, { nameSeed: 1, resetWorld: true, fresh: true })
   snapSeaLevel()
-  const settings = currentTerrainSettings(), made = generateTerrain(seed, settings)
-  sealSeam(made)
+  const made = sharedTerrain(seed, currentTerrainSettings(), { sealed: true })
   const sampler = new NotingSampler(made), scene = new Scene()
   const game = { scene, camera: new PerspectiveCamera() } as unknown as WorldFaunaContext['game']
   const context = (): WorldFaunaContext => {
@@ -34,9 +33,9 @@ it('keeps the monk seals and their trail through a distant hill, a lost beach an
   const original = positions.array.slice()
   function shape(x: number, z: number) {
     const old = sampler.data
-    const data = generateTerrain(seed, settings, { sculpt: [{ t: SCULPT.raise, x, z, r: 30, a: 12 }] })
+    const data = { ...made, made, heights: made.heights.slice() }
+    applySculpt(data, [{ t: SCULPT.raise, x, z, r: 30, a: 12 }])
     sealSeam(data)
-    data.made = made
     sampler.data = data
     const change = changedGround(old, data)!
     cast = reshapeCast(cast, context(), asked => !change.meets(asked))!
