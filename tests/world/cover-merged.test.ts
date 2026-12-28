@@ -125,7 +125,7 @@ describe('merged ground cover draw', () => {
   })
   // #820: the shelf ground setting made the grass again with a new material, so its shader was built in view.
   it('follows the shelf ground setting with the mesh and material it has, and ends as a fresh start would', () => {
-    const x = pad.x - pad.dirZ * 45, z = pad.z + pad.dirX * 45, y = sampler.heightAt(x, z)
+    const { x, z } = start, y = sampler.heightAt(x, z)
     const path = new Float32Array([x - 30, z, y, 8, x, z, y, 8, x + 30, z, y, 8])
     const onLedge = new HeightSampler({ ...data, goatLedges: [{ x, z, y, length: 60, width: 16, approachWidth: 0, path, approachStart: 3 }] })
     const camera = new THREE.PerspectiveCamera()

@@ -12,7 +12,7 @@ import { PlantSpace } from '../../src/world/terrain/plantSpace'
 import { PuddleField } from '../../src/world/terrain/vegBlend'
 import { recordPaddleContacts, shadeSceneryContacts } from '../../src/world/terrain/sceneryFootprints'
 import { PLANT_SHADOW_LAYER } from '../../src/world/terrain/plantShadows'
-import { desertLayoutSteps } from '../../src/world/terrain/biomeFlora/desertLayout'
+import { buildDesertFloraLayout } from '../../src/world/terrain/biomeFlora/desertLayout'
 import { BiomeFloraSystem } from '../../src/world/terrain/biomeFlora/BiomeFloraSystem'
 import { paddleStands, type Fan } from '../../src/world/creatures/drylandFauna/lizards/grove'
 import { territories } from '../../src/world/creatures/drylandFauna/lizards/habitat'
@@ -203,7 +203,7 @@ describe('Desert paddle fans',()=>{
     const data=sharedTerrain(558900,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
     const sampler=new HeightSampler(data),{stillWater}=faunaGround(sampler,0)
     const space=new PlantSpace(data.size)
-    drain(desertLayoutSteps(data,sampler,stillWater,undefined,{space}))
+    buildDesertFloraLayout(data,sampler,stillWater,undefined,{space})
     const original=space.count
     const ctx={data,sampler,stillWater,liquidHeightAt:stillWater,desertPlants:space}
     const homes=drain(territories(ctx))
