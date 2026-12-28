@@ -160,11 +160,7 @@ function cacheFor(device: DeviceLike): Map<string, CachedShaderModule> {
   return cache
 }
 
-/**
- * `rewrite`, where given, may hand the device another text than three wrote for a program (ownNumbers.ts, #819). The key is
- * made from what the device gets, so whoever keeps texts seen at the device finds the same module under them later.
- */
-export function installShaderModuleCache(renderer: THREE.WebGPURenderer, rewrite?: (code: string, stage?: string, name?: string) => string): void {
+export function installShaderModuleCache(renderer: THREE.WebGPURenderer): void {
   const backend = renderer?.backend as unknown as BackendLike | undefined
   if (!backend || backend.isWebGPUBackend !== true || typeof backend.createProgram !== 'function') return
   if (installedBackends.has(backend)) return
@@ -173,18 +169,15 @@ export function installShaderModuleCache(renderer: THREE.WebGPURenderer, rewrite
   const origCreateProgram = backend.createProgram
   backend.createProgram = function cachedCreateProgram(this: BackendLike, program: ProgramLike) {
     const device = this.device
-    const written = program?.code
-    if (!device || lostDevices.has(device) || typeof written !== 'string' || typeof this.get !== 'function') {
+    const code = program?.code
+    if (!device || lostDevices.has(device) || typeof code !== 'string' || typeof this.get !== 'function') {
       return origCreateProgram.call(this, program)
     }
     const cache = cacheFor(device)
-    const code = rewrite ? rewrite(written, program.stage, program.name) : written
     const key = canonicalizeWgsl(code)
     const cached = cache.get(key)
     if (cached === undefined) {
-      // three finds and releases a program by the text it wrote, so that text is back before anyone looks.
-      program.code = code
-      try { origCreateProgram.call(this, program) } finally { program.code = written }
+      origCreateProgram.call(this, program)
       const created = this.get(program)?.module
       if (!lostDevices.has(device) && created?.module !== undefined) {
         if (cache.size >= MAX_CACHED_MODULES) {
