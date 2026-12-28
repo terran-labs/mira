@@ -341,6 +341,7 @@ describe('plants blended into the ground (#330)', () => {
       const mat = mesh.material as THREE.MeshStandardNodeMaterial
       // Its ground branches, whatever its plants add to the name (a kind that stands, #1451).
       expect(mat.customProgramCacheKey()).toMatch(/^groundcover:blend(:|$)/)
+      const archName = mat.customProgramCacheKey()
       const archBlend = buildStages(mesh, THREE.WGSLNodeBuilder)
       expect(shaderScopeErrors(archBlend.vertex, archBlend.fragment, 'wgsl'), 'groundcover arch blend').toEqual([])
 
@@ -348,6 +349,8 @@ describe('plants blended into the ground (#330)', () => {
       const v0 = mat.version
       look.setLook(2, false, false, 80)
       expect(mat.customProgramCacheKey()).toMatch(/^groundcover:blend-snow-alpine(:|$)/)
+      const alpineName = mat.customProgramCacheKey()
+      expect(alpineName, 'another ground, so another shader').not.toBe(archName)
       expect(mat.version).toBeGreaterThan(v0)
       const alpineBlend = buildStages(mesh, THREE.WGSLNodeBuilder)
       expect(shaderScopeErrors(alpineBlend.vertex, alpineBlend.fragment, 'wgsl'), 'groundcover alpine blend').toEqual([])
@@ -372,6 +375,7 @@ describe('plants blended into the ground (#330)', () => {
       look.setLook(0, false, false, 1e6)
       params.set(vegBlend.def.id, 0)
       expect(mat.customProgramCacheKey()).toMatch(/^groundcover:plain(:|$)/)
+      expect([archName, alpineName], 'no blend, so another shader').not.toContain(mat.customProgramCacheKey())
       expect(mat.version).toBeGreaterThan(v1)
       const archPlain = buildStages(mesh, THREE.WGSLNodeBuilder)
       expect(shaderScopeErrors(archPlain.vertex, archPlain.fragment, 'wgsl'), 'groundcover arch plain').toEqual([])

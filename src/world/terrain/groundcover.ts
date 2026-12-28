@@ -2651,7 +2651,8 @@ function attributeInputs(reach: number, stands?: LayerSpec['stands']): CoverInpu
 }
 
 function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: THREE.Texture | null = null, stands?: LayerSpec['stands']): THREE.MeshStandardNodeMaterial {
-  return coverMaterialFrom(attributeInputs(reach, stands), look, coverMap, stands ? `:${stands}` : '')
+  // A layer's reach and the way its plants stand are both part of its shader.
+  return coverMaterialFrom(attributeInputs(reach, stands), look, coverMap, `:to${reach}${stands ? `:${stands}` : ''}`)
 }
 
 /** `ownName` is added to the shader's name when `inputs` read buffers that belong to this material alone (MergedCover), or when its plants stand. */
