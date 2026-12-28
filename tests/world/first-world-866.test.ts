@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { params, worldSeed } from '../../shared/params'
 import type { Game, System } from '../../src/core/Game'
+import { startupTiming } from '../../src/core/diagnostics'
 import { emptyInput } from '../../src/core/Input'
 import { createWorld, initPhysics } from '../../src/core/physics'
 import type { SliceStep } from '../../src/core/sliced'
@@ -68,6 +69,22 @@ describe('an entry before the first world is ready', () => {
     applyPlanet(planet, seed, { nameSeed: 9, source: 'preset' })
     return new FirstWorld()
   }
+
+  it.each(['before', 'after'])('records ground delivered %s the build asked for it', async order => {
+    let clock = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => ++clock)
+    const first = open()
+    if (order === 'before') {
+      latest().answer()
+      await soon()
+    }
+    const world = first.build({} as Game, builder().steps)
+    if (order === 'after') latest().answer()
+    await world
+    const { initialTerrainWaitStartMs: start, initialTerrainReadyMs: ready } = startupTiming
+    if (order === 'before') expect(ready).toBeLessThan(start!)
+    else expect(ready).toBeGreaterThan(start!)
+  })
 
   it('a tap on another world is entered on that world, built once', async () => {
     const first = open(), { log, steps } = builder()
@@ -152,6 +169,8 @@ describe('an entry before the first world is ready', () => {
     const world = first.build({} as Game, steps)
     act(latest())
     expect(await world).toMatchObject({ planet: 'volcanic', seed: 4711, groundFor: undefined })
+    expect(startupTiming.initialTerrainReadyMs).toBeUndefined()
+    expect(startupTiming.initialTerrainWaitStartMs).toBeUndefined()
   })
 
   it('no worker at all still gives a world, and a tap still chooses it', async () => {
