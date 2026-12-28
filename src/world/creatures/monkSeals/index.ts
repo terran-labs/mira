@@ -24,7 +24,7 @@ import { isTropicSea, turtleRoundsForBeach, type TropicSeaPlan } from '../seaFau
 import type { WorldFaunaContext } from '../worldFauna'
 import { FaunaBatch } from '../worldFauna/batch'
 import { randomStream } from '../worldFauna/sculpt'
-import { beachSteps, offBeach, point, type Beach } from './beach'
+import { beachSteps, clearOfTurtles, offBeach, point, type Beach } from './beach'
 import { buildMonkSeal } from './model'
 import { sealAt } from './round'
 import { sandTracks } from './sand'
@@ -68,7 +68,8 @@ function monkHome(bed: WorldFaunaContext, reef?: Neighbours): HomeRecipe<Beach[]
 function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Generator<SliceStep,MonkFamily> {
   const {game,data} = ctx, {camera,scene} = game
   const beaches = yield* laidHomes(ctx,monkHome(ctx,reef))
-  const home = rankedHome(ctx,beaches ?? [],groundsOf)
+  let turtles = reef?.plan().turtles
+  const home = rankedHome(ctx,beaches ?? [],groundsOf,b => !turtles || clearOfTurtles(b,turtles))
   let beach = home.here
   const ground = (x:number,z:number) => ctx.sampler.heightAt(x,z)
   const mobile = resolvedQualityProfile()==='mobile'
@@ -139,6 +140,12 @@ function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Ge
 
   const poses: ReturnType<typeof sealAt>[] = []
   function update(seconds:number) {
+    // The reef finishes its new rounds between frames, after the cast answered the stroke.
+    const routes = reef?.plan().turtles
+    if (routes !== turtles) {
+      turtles = routes
+      if (home.check(ctx)) leave()
+    }
     if (home.arrive()) {
       beach = home.here!
       invite = welcome(beach)
@@ -215,18 +222,19 @@ function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Ge
       emit(p.x,p.y,p.z,fits[i].radius,4,kind,i===1?'Monk seal pup':'Monk seal',true,i===2?14:4)
     }
   })
+  function leave() {
+    beach = invite = trip = undefined
+    top.visible = false
+    fields.gather()
+  }
   const stays: CastMember['stays'] = (next, _spared, untouched) => {
     ctx = next
-    if (home.check(next,untouched)) {
-      beach = invite = trip = undefined
-      top.visible = false
-      fields.gather()
-    }
+    if (home.check(next,untouched)) leave()
     return true
   }
   function reseat(next:WorldFaunaContext) { stays(next,()=>false,()=>false) }
-  // Keep the chosen sand free even while a camera delays their return.
-  const clear = (x:number,z:number,r:number) => !home.reserved || offBeach(home.reserved,x,z,r)
+  // Shore birds plan once. They need to leave both beaches free, even during an absence.
+  const clear = (x:number,z:number,r:number) => !beaches || beaches.every(b => offBeach(b,x,z,r))
   top.userData.fauna = {get beach(){return beach}, seals, poses, frame, update, triangles:batch.triangles}
   update(0)
   return { update, dispose, whereabouts, clear, stays, reseat }

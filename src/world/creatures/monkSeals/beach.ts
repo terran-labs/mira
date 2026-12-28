@@ -74,11 +74,7 @@ export function* beachSteps(ctx: WorldFaunaContext, sea: number, turtles: Tropic
       const {x,z} = point(b,u,-b.offshore)
       if (h(x,z)>-3.25 || !clear(x,z,2)) return false
     }
-    for (const {path} of turtles) for (let i=0;i<path.xz.length;i+=2) {
-      const {u,v} = local(b,path.xz[i],path.xz[i+1])
-      if (u>0 && u<16 && v > -b.offshore-5 && v < 4) return false
-    }
-    return true
+    return clearOfTurtles(b,turtles)
   }
 
   // Odd stride over a power-of-two lattice visits every cell once.
@@ -101,6 +97,15 @@ export function* beachSteps(ctx: WorldFaunaContext, sea: number, turtles: Tropic
     if (ranked.length===2) return ranked[0]
   }
   return ranked?.[0]
+}
+
+/** A new bed can change the turtles' rounds even while the sand holds. */
+export function clearOfTurtles(b: Beach, turtles: TropicSeaPlan['turtles']) {
+  for (const {path} of turtles) for (let i=0;i<path.xz.length;i+=2) {
+    const {u,v} = local(b,path.xz[i],path.xz[i+1])
+    if (u>0 && u<16 && v > -b.offshore-5 && v < 4) return false
+  }
+  return true
 }
 
 /** The birds survey later, including in worlds where they must go

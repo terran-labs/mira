@@ -56,7 +56,15 @@ export function guardResidents(game: Game, residents: Resident[], size: number, 
       actor.z = root.position.z - bounds.offsetX * Math.sin(root.rotation.y)
       actor.y = root.position.y + bounds.offsetY
     }
-    if (game.isPaused || !(dt > 0)) return
+    if (game.isPaused || !(dt > 0)) {
+      // A stroke can remove an animal while its shield is still lit.
+      for (const field of shields) if (!field.root.visible && field.visual) {
+        field.visual.resetForPool()
+        pool.push(field.visual)
+        field.visual = undefined
+      }
+      return
+    }
     now = seconds
     step = dt
     if (faunaShield.value) forEachActiveShot(shot)
