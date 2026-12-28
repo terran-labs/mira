@@ -35,6 +35,7 @@ import { pitchOf, plateTuning, wordFor, type PlateNote } from './figure'
 import { choirChord } from './choir'
 import { chimeStage } from '../../audio/song/chimeStage'
 import { resonanceStones, stoneMaterials, stoneSolids } from './stone'
+import { bindCourtView } from './courtView'
 import { PLATE_HALF, buildPlateGeometry, createChimeLook, type ChimeLook } from './look'
 import { chimeAshGrains, chimeGlow, chimeGrainPlates, chimePlates } from './params'
 import { CHIME_INTAKE } from './singer'
@@ -213,6 +214,7 @@ export class ChimePlates implements System {
       plate.group.scale.set(at.radius / PLATE_HALF, 1, at.radius / PLATE_HALF)
       plate.group.visible = false
       freezeMatrix(plate.group)
+      if (site.sanctuary) bindCourtView(this.game, site, plate.group, at)
       this.root.add(plate.group)
       // Start at the drawn height so seat can move the plate onto the edited ground.
       this.standing.push({ ...place, y: at.y, plate, pitch: drum?.pitch, near: false, distance: Infinity, said: NaN })
@@ -220,6 +222,7 @@ export class ChimePlates implements System {
         yield
         this.stoneLook ??= stoneMaterials()
         this.court = resonanceStones(site, this.stoneLook)
+        bindCourtView(this.game, site, this.court.group, site)
         this.court.group.visible = false
         this.courtSite = s
         this.root.add(this.court.group)
