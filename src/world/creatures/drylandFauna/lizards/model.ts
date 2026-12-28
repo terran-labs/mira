@@ -137,10 +137,11 @@ export function basilisk(root: T.Group, rider=false) {
   const fade=new PoseFade([hip,ribs,neck,head,...tail],[hip.position])
   const contact=rider ? boardPose(root,frame,head) : undefined
   const shoulder=V()
-  function pose(p: Pose, handling?:Handling, t=0) {
+  function pose(p: Pose, handling?:Handling, t?:number) {
     onSand(frame,p)
     const {hold=0,ride=0,turn=0,grip=0,seated=0}=handling??{}
-    fade.begin(t,ride ? 'carve' : grip ? 'lift' : p.curl ? 'sleep' : p.climb ? 'climb' : 'ground')
+    // Construction and covered poses never become the previous visible pose.
+    if (t!==undefined) fade.begin(t,ride ? 'carve' : grip ? 'lift' : p.curl ? 'sleep' : p.climb ? 'climb' : 'ground')
     const { phase, bob, tilt, joy, curl } = p
     const nap=sleepers[p.bed], side=nap.side, bend=side*curl
     const rest=p.rest*(1-curl)
@@ -185,7 +186,7 @@ export function basilisk(root: T.Group, rider=false) {
       const turn=nap.trail[i]-(i ? nap.trail[i-1] : .14)
       b.rotation.y = turn*bend+.25*p.flick*Math.sin(phase*.47-i*.63)+(1-p.curl)*(.065+.21*run+.19*joy)*(Math.sin(phase-i*.86)*run+Math.sin(p.restPhase-i*.86)*(1-run))
     }
-    fade.carry()
+    if (t!==undefined) fade.carry()
     if (contact && handling?.board) contact.fit(p,handling,handling.board)
     if (contact && ride) contact.balance(hip,tail,ride,lean)
     for (const l of legs) {

@@ -233,6 +233,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       return ground(x,z)>ctx.liquidHeightAt(x,z)+.035 && (!ctx.bare || ctx.bare(x,z,.55))
     }
     let horn=-Infinity, last=-Infinity, lastSound=0, now=0
+    let wasInView=false
     const revving=revs()
     let dash=-Infinity, scout=-1
     const reaches=[0,0]
@@ -252,6 +253,12 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     }))
     function update(t:number,arriving=false) {
       now=t
+      // The link can set the hour after warmup, even between the last
+      // covered update and the first visible one. A stride from the old
+      // position would carry a sleeping lizard across the deck at bunk height.
+      const inView=game.worldInView!==false
+      if (!inView || !wasInView) for (const a of animals) a.drawn=undefined
+      wasInView=inView
       const eye=game.camera.position
       offsetX=nearestImage(site.x,eye.x,size)-site.x
       offsetZ=nearestImage(site.z,eye.z,size)-site.z
@@ -378,7 +385,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
         }
         root.position.set(x,y,z)
         root.rotation.y=p.yaw
-        rig.pose(p,rider?.handling,t)
+        rig.pose(p,rider?.handling,inView ? t : undefined)
         if (p.flick && continuous && t>last && !p.wet && Math.floor(t*9)!==Math.floor(last*9)) {
           const side=Math.cos(p.phase*.47-6*.63)>0 ? 1 : -1
           rig.tailTip.getWorldPosition(at)
@@ -459,7 +466,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       return {...positions[which],herd,keep:7,roaming:true,lensCost,best,
         lensUp:asleep ? .68 : onDeck ? .8 : positions[which].tall<.3 ? .46 : undefined,pinsUp:standingPins(match),about:()=>({
           home:site.x,hour:slope ? surfHour(site,size,t) : 9,
-          view:bunk && entry ? {entry,
+          view:bunk && entry ? {entry,fov:39,
             eye:{...world(site,2.65,entry.side*3.63),y:site.y+1.96},
             aim:{...world(site,bunk.u,bunk.v),y:site.y+bunk.h+.32},
           } : !slope && !asleep ? sunView(site,games.rock,positions,match,

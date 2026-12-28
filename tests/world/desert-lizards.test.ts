@@ -151,6 +151,45 @@ describe('Desert lizards',()=>{
     } finally { system.dispose(); setDayClock(()=>Date.now()/1000) }
   })
 
+  it('opens with every sleeper in its own hammock when the link sets night after warmup',async()=>{
+    let clock=period*4+122
+    setDayClock(()=>clock)
+    try {
+      for (const seed of [907400,558900]) {
+        const data=sharedTerrain(seed,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
+        const sampler=new HeightSampler(data),{stillWater}=faunaGround(sampler,0)
+        const scene=new T.Scene(),camera=new T.PerspectiveCamera()
+        let cover!:System
+        const entry={scene,camera,worldInView:false,add:(s:System)=>{cover=s}}
+        const system=drain(LIZARDS.create({data,sampler,stillWater,liquidHeightAt:stillWater,game:entry as unknown as Game}))
+        try {
+          const homes=scene.getObjectByName('Desert Lizards')!.userData.fauna.groups
+          expect(homes).toHaveLength(2)
+          for (const home of homes) {
+            const {site,animals,games}=home
+            camera.position.set(site.x,site.y+2,site.z)
+            entry.worldInView=false
+            sunTimeOfDay.value=12
+            await cover.warmCpuDuringBatch!(async()=>{})
+            system.update(clock+=1/60)
+            sunTimeOfDay.value=22
+            // The last hour change can also be the last thing the cover does.
+            if (site.slot===0) system.update(clock+=1/60)
+            entry.worldInView=true
+            system.update(clock+=1/60)
+            expect(animals).toHaveLength(4)
+            for (const {self,root} of animals) {
+              const bed=games.rock.beds[self.id], {x,z}=world(site,bed.u,bed.v)
+              const centre=new T.Vector3(x,site.y+bed.h-bed.sag,z)
+              expect(root.visible).toBe(true)
+              expect(root.position.distanceTo(centre),seed+' home '+site.slot+' '+self.coat.name).toBeLessThan(.05)
+            }
+          }
+        } finally { system.dispose() }
+      }
+    } finally { setDayClock(()=>Date.now()/1000) }
+  })
+
   it.each([0,1])('opens beside court %i with its players ready and distant work deferred',async index=>{
     const data=sharedTerrain(558900,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
     const sampler=new HeightSampler(data), {stillWater}=faunaGround(sampler,0)
