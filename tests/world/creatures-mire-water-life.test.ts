@@ -3,6 +3,7 @@ import { PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
 import { CREATURE_ASIDE, CREATURE_PLANS, CREATURE_VISIT } from '../../shared/creatureEvents'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import { wrapDistance } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import { drain } from '../../src/core/sliced'
 import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
@@ -61,11 +62,12 @@ it('gives a late visitor the same wave and bonnet arc, and drops them on a fresh
     expect(late.shrimp).toEqual(swim.shrimp)
     expect(late.fish).toEqual(swim.fish)
     expect(late.fish[1].bonnet).toBe(true)
-    expect(late.shrimp[0].yaw).toBeLessThan(-.6)
+    // The nose is +X. Positive yaw turns it towards the ripple at negative Z.
+    expect(-Math.sin(late.shrimp[0].yaw)).toBeLessThan(-.6)
     resetCreatureEvents([])
     late.sample(home,start+2.2,[])
     expect(late.fish[1].bonnet).toBe(false)
-    expect(late.shrimp[0].yaw).toBeGreaterThan(-.5)
+    expect(Math.abs(Math.sin(late.shrimp[0].yaw))).toBeLessThan(.5)
   } finally {
     resetCreatureEvents([])
     setCreatureRoom(undefined)
@@ -92,7 +94,10 @@ it('opens both public Mire visits beside the animals and freezes their poses on 
       expect(link.position.y).toBeGreaterThan(surface())
       camera.position.set(link.pose.x,link.pose.y,link.pose.z)
       family.update(1)
-      console.info(name,aspect,link.position,link.pose)
+      const metres = wrapDistance(link.position.x,link.position.z,link.animal.x,link.animal.z,data.size)
+      expect(metres).toBeGreaterThanOrEqual(8-1e-6)
+      expect(metres).toBeLessThanOrEqual(15+1e-6)
+      console.info(name,aspect,metres,link.position,link.pose)
     }
     const pool = family.pools[0]
     const before = JSON.stringify(pool.swim)

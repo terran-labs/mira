@@ -1240,10 +1240,11 @@ function forestLens(ground: MeetGround, spot: MeetSpot, at: Whereabouts, path: r
 
 // Everyone uses the same seats around the pool, even if they see the
 // family at opposite ends of its circuit or arrive on different screens.
-function* shorePlaces(pool: NonNullable<MeetAbout['pool']>, ground: MeetGround, first = 18) {
+export function* shorePlaces(pool: NonNullable<MeetAbout['pool']>, ground: MeetGround, lilies = false, firstOnly = false) {
   const seats: Place[] = []
   const near = (d: number) => ground.size ? wrapCoord(d, ground.size) : d
-  for (let r = first; r <= LINK_POSE_FAR + 12 && seats.length < SEATS * 2; r += 2) {
+  const end = firstOnly ? 15 : LINK_POSE_FAR + 12
+  for (let r = lilies ? 8 : 18; r <= end && seats.length < SEATS * 2; r += r < 15 ? 1 : 2) {
     const count = Math.ceil(2 * Math.PI * r / 1.6)
     for (let i = 0; i < count; i++) {
       if (i % 24 === 0) yield
@@ -1252,7 +1253,10 @@ function* shorePlaces(pool: NonNullable<MeetAbout['pool']>, ground: MeetGround, 
       if (ground.heightAt(x, z) <= pool.water + .2 ||
           seats.some(p => Math.hypot(near(p.x - x), near(p.z - z)) < APART)) continue
       const y = footing(ground, x, z, EASY, MEET_BERTH)
-      if (Number.isFinite(y)) seats.push({ x, y, z })
+      if (Number.isFinite(y)) {
+        seats.push({ x, y, z })
+        if (firstOnly) return seats
+      }
     }
   }
   return seats
@@ -1328,7 +1332,7 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
     // placed the cover asks again. Frame the middle of the first four
     // seconds of swimming so a fixed lens also sees the pair arrive.
     const first = ask(mine ? arrival + 2 : now + MEET_LATER) ?? here
-    const seats = yield* shorePlaces(about.pool, ground, lilies ? 8 : 18)
+    const seats = yield* shorePlaces(about.pool, ground, lilies)
     const free = (p: Place) => others.every(other => off(p, other) >= APART)
     const index = number ?? 0, reserved = seats[index]
     const keep = mine && seats.find(p => off(p, mine) < .5 && free(p))
