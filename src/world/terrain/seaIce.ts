@@ -760,14 +760,14 @@ export function createSeaIceMaterial(options: { clipmap?: boolean; leads?: boole
   // a thin dark wet line at the edge and a few metres of brash and snow along the lip, broken up by
   // the ice's own grain.
   // The sheet is level, so the low sun stood on wind-scoured ice as one burnt white egg (#1509).
-  // Its own grain leans the surface a little to and from the eye, which breaks the sun into glints
-  // and fades out with the grain. More than about 5 reads as rippled water.
-  material.normalNode = normalViewGeometry.add(positionViewDirection.mul(grain.mul(4))).normalize()
+  // Its own grain leans the surface a little to and from the eye, for the lights' highlights alone.
+  // Leaning the shading and the sky's mirror image too made the ice read as rippled water.
+  const facet = () => normalViewGeometry.add(positionViewDirection.mul(grain.mul(4))).normalize()
   if (!cut) {
     // Whole ice (a floe): no hole, no rim, no shelf; the ice's own look only.
     material.colorNode = iceColour
     material.roughnessNode = iceRough
-    useSubsurfaceLighting(material, float(ICE_SHARE), SNOW_TINT, true)
+    useSubsurfaceLighting(material, float(ICE_SHARE), SNOW_TINT, true, facet)
     return material
   }
   const sdRaw = leadEdge(positionWorld.xz).toVar()
@@ -779,6 +779,6 @@ export function createSeaIceMaterial(options: { clipmap?: boolean; leads?: boole
   // Polished blue ice is smooth and catches the sun; ridges and cracks are rough.
   material.roughnessNode = mix(iceRough, float(0.62), lip.mul(0.6))
   // Sea ice glows pale where the sun skims it (issue 430). Nothing with terrain.subsurfaceLook off.
-  useSubsurfaceLighting(material, float(ICE_SHARE), SNOW_TINT, true)
+  useSubsurfaceLighting(material, float(ICE_SHARE), SNOW_TINT, true, facet)
   return material
 }

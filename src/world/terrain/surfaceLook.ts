@@ -18,7 +18,7 @@
  * Plain numbers first (the tests hold them), then the same sums as shader nodes.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, diffuseColor, float, mix, normalView, positionViewDirection, renderGroup, uniform, vec3 } from 'three/tsl'
+import { BRDF_GGX, Fn, If, diffuseColor, float, mix, normalView, positionViewDirection, renderGroup, roughness, specularColorBlended, specularF90, uniform, vec3 } from 'three/tsl'
 import { terrainSubsurfaceLook, terrainWetShores } from '../../../shared/previewParams'
 import { addPoolHeadlightDiffuse } from '../../vehicles/effects/poolLight'
 
@@ -153,7 +153,8 @@ export class SubsurfaceLighting extends THREE.PhysicalLightingModel {
     private readonly weight: N | null,
     private readonly tint: readonly [number, number, number],
     private readonly grazing: boolean,
-    private readonly highlights?: 'needles',
+    /** Or a normal for the lights' own highlights alone, made anew for each light: each stands in a scope of its own. */
+    private readonly highlights?: 'needles' | (() => N),
   ) {
     super()
     this.hasPoolHeadlight = !grazing
@@ -163,6 +164,13 @@ export class SubsurfaceLighting extends THREE.PhysicalLightingModel {
     const { lightDirection, lightColor, reflectedLight } = input
     if (this.highlights === 'needles') {
       lightLeaf((leaf) => super.direct(leaf, builder), input, this.weight)
+    } else if (this.highlights) {
+      // The standard highlight is dropped before it reaches the shader; the shading and the sky's mirror image keep the plain normal.
+      super.direct({ ...input, reflectedLight: { ...reflectedLight, directSpecular: { addAssign() {} } } }, builder)
+      const facet = this.highlights().toVar()
+      reflectedLight.directSpecular.addAssign(facet.dot(lightDirection).clamp().mul(lightColor)
+        .mul(BRDF_GGX({ lightDirection, f0: specularColorBlended, f90: specularF90, roughness, normalView: facet } as N))
+        .mul((this as N).multiScatteringCompensation))
     } else {
       super.direct(input, builder)
     }
@@ -194,7 +202,7 @@ export class SubsurfaceLighting extends THREE.PhysicalLightingModel {
 }
 
 /** Give a material the lighting above. Call before its first build. */
-export function useSubsurfaceLighting(material: THREE.MeshStandardNodeMaterial, weight: N, tint: readonly [number, number, number], grazing: boolean, highlights?: 'needles'): void {
+export function useSubsurfaceLighting(material: THREE.MeshStandardNodeMaterial, weight: N, tint: readonly [number, number, number], grazing: boolean, highlights?: 'needles' | (() => N)): void {
   material.setupLightingModel = () => new SubsurfaceLighting(weight, tint, grazing, highlights)
   ;(material as unknown as { __miraSubsurface?: { grazing: boolean; active: N } }).__miraSubsurface = { grazing, active: subsurfaceU }
 }
