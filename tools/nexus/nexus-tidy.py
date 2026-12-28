@@ -96,8 +96,10 @@ REST_S = float(os.environ.get('NEXUS_TIDY_REST_S') or 3)  # after some 8,000 fil
 # The folders that hold things for a job. In ~/mira-out and ~/mira-builds these are the loose files: their folders have rules of their own.
 SCRATCH = ('bundles', 'mira-in', 'npc-out', 'mira-tmp', 'mira-logs', 'mira-builds', 'mira-out', '.tmp')
 TREES = HOME / 'mira-wt.noindex'
-# What lies loose beside the builds is packed from one of them and can be packed again. A script that names such packs by the start of their names only
-# (`pixel-$n-dist.tgz`) counts as a use of one for four days after it was written: on 28 December 2026 135 packs lay there, and none had ever gone.
+# A pack of a build says in its name from which commit it is, and as long as a branch of our clone holds that one it can be packed again. A script that names
+# such packs by the start of their names only (`pixel-$n-dist.tgz`) counts as a use of one for four days after it was written: on 28 December 2026 135 of
+# them lay beside the builds, and none had ever gone. What else lies there is used by such a script however old it is.
+PACK = re.compile(r'(?:[\w.-]+-)?([0-9a-f]{9,40})-dist\.(?:tgz|tar\.gz)')
 PACK_S = float(os.environ.get('NEXUS_TIDY_PACK_S') or 4 * 24 * 3600)
 RULE = 2  # raise this when what counts as a use changes: the notes of the old rule are not used then
 PICTURES = {'.avi', '.avif', '.bmp', '.gif', '.heic', '.jpeg', '.jpg', '.m4v', '.mkv', '.mov', '.mp4', '.png', '.tif', '.tiff', '.webm', '.webp'}
@@ -924,6 +926,12 @@ def reaches(area, text):
     return {n.rstrip('.') for n in re.findall(rf'(?:(?<=/){at}|(?<![\w.-]){at}(?=/))(?![\w.-])(?:/+([\w.~+@,-]*))?', text)}
 
 
+def packed_again(name):
+    """Whether it is a pack of a build that anybody can make once more."""
+    m = PACK.fullmatch(name)
+    return bool(m) and on_a_branch(m[1] if len(m[1]) == 40 else m[1][:9])
+
+
 def written(p):
     """When a file was written last, and now for one that is not there: then nothing is said about it."""
     try:
@@ -955,7 +963,7 @@ def lately_used():
             continue
     dark = []
     for some in times.values():  # two hours of them together: the names are many, and are compared once for each
-        texts, last = set(), max(at for at, _ in some)
+        texts, last, early = set(), max(at for at, _ in some), min(at for at, _ in some)
         for at, f in some:
             try:
                 texts.update(texts_of('\n'.join(map(str, json.loads(f.read_text()).get('args', []))), READ_MOST)[0])
@@ -968,7 +976,8 @@ def lately_used():
         words = {w for t in texts for word in re.findall(r'[\w.~+@,-]+', t) for w in (word, word.rstrip('.,'))}
         for area, names in there.items():
             begin = tuple({b for t in texts for b in reaches.__wrapped__(area, t)} - {''})
-            named = [n for n in names if n in words or n.startswith(begin) and (area != BUILDS.name or last - written(BUILDS / n) < PACK_S)
+            # Which job of the two hours named it is not known here. So the first of them decides whether the pack was young enough, and the last is written down.
+            named = [n for n in names if n in words or n.startswith(begin) and (area != BUILDS.name or not packed_again(n) or early - written(BUILDS / n) < PACK_S)
                      or not re.fullmatch(r'[\w.~+@,-]+', n) and any(n in t for t in texts)]
             used.update({k: max(used.get(k, 0), last) for k in (f'{area}/{n}' for n in named)})
     if dark:
