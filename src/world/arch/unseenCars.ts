@@ -7,10 +7,10 @@
  * there all along, so there is no arrival cloud. It may also be where the driver is: until it is clear of
  * them it passes through every vehicle, and only then is it as solid as any other.
  */
-import { GROUP_TERRAIN, groups, type RAPIER } from '../../core/physics'
+import { GROUP_PASSING, GROUP_TERRAIN, groups, type RAPIER } from '../../core/physics'
 
 /** A vehicle nobody can touch: it still stands on the ground, but it is no vehicle to another, nor to a wheel that feels for one. */
-const PASSING = groups(0x0010, GROUP_TERRAIN)
+const PASSING = groups(GROUP_PASSING, GROUP_TERRAIN)
 /** Seconds after the world is shown in which a vehicle simply comes into sight with it. Later ones arrive as in any room. */
 const WITH_THE_WORLD = 0.6
 
