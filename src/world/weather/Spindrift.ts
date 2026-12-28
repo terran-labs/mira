@@ -3,7 +3,7 @@ import {
   attribute, cameraPosition, cameraWorldMatrix, positionGeometry, sin, smoothstep, uniform,
   uv, varying, vec3, vec4,
 } from 'three/tsl'
-import { spindrift, worldSeed } from '../../../shared/params'
+import { seaDrift, spindrift, worldSeed } from '../../../shared/params'
 import type { Game, System } from '../../core/Game'
 import { retire } from '../../core/retire'
 import { fastNoise3 } from '../../core/shaderF16'
@@ -28,14 +28,15 @@ const mod = T.MathUtils.euclideanModulo
 const forward = new T.Vector3()
 const toPlayer = new T.Vector3()
 type Ground = Pick<Terrain, 'heightAt' | 'renderHeightAt' | 'surfaceAt' | 'liquidHeightAt' | 'lookIndex' | 'onRegenerate' | 'iceSurfaceLevel'>
-/** Trial for #1505, for pictures only. Shape 0 lays today's strips, 1 lays them on the sea ice as well, and 2 lays low
- * winding drift while the eye is over the frozen sea. Lengths, widths and the rise of the high edge in metres. `thin` is the
- * least share of its weight a veil may have, and `hole` the least a place along it may have. `noon` is how much stronger the
- * drift is under a high sun, when it is white on white. */
-export const driftTrial = { shape: 0, strength: 2.2, phoneStrength: 3, noon: 1.5, length: 10, width: 2.8, spread: 2, rise: .4, thin: .6, hole: .4, clear: 6 }
-// Drift on the flat: slots further apart, lanes along the wind, and gust fronts that run down them. The shader draws the
-// same number of threads on every piece from end to end, so a strip is laid as short veils, not as one long ribbon.
-const snake = { pitch: 10, phonePitch: 8, lane: 5, front: 63, bend: 1.5, turns: .24, veils: 3, hurry: 2.6 }
+/** Low winding drift over a frozen sea (#1505): slots further apart, lanes along the wind, and gust fronts that run down them.
+ * The shader draws the same number of threads on every piece from end to end, so a strip is laid as short veils, not as one
+ * long ribbon. Lengths, widths, `spread`, `rise` of the high edge and `clear` in metres. `thin` is the least share of its
+ * weight a veil may have, and `hole` the least a place along it may have. `noon` is how much stronger the drift is under a
+ * high sun, when it is white on white. */
+const snake = {
+  pitch: 10, phonePitch: 8, lane: 5, front: 63, bend: 1.5, turns: .24, veils: 3, hurry: 2.6, length: 10, width: 2.8, spread: 2,
+  rise: .4, thin: .6, hole: .4, clear: 6, strength: 2.2, phoneStrength: 3, noon: 1.9,
+}
 const veil = (steps + 1) / snake.veils, swell = [.6, .9, 1, .95, .7]
 
 /** Metres between slots. Phones have fewer strips, so their low drift stands closer together. */
@@ -46,7 +47,7 @@ function spacing(side: number, snakes: boolean) {
 /** The ground a strip lies on. A frozen sea's ice is a surface of its own above the drawn bed. */
 function surface(ground: Ground, x: number, z: number) {
   const drawn = ground.renderHeightAt?.(x, z) ?? ground.heightAt(x, z)
-  return driftTrial.shape > 0 && drawn < (ground.iceSurfaceLevel ?? -Infinity) ? Math.max(drawn, ground.heightAt(x, z)) : drawn
+  return seaDrift.value > 0 && drawn < (ground.iceSurfaceLevel ?? -Infinity) ? Math.max(drawn, ground.heightAt(x, z)) : drawn
 }
 
 /** Whether the frozen sea lies here, not an inland lake or an open lead. */
@@ -137,12 +138,12 @@ class Gusts {
     const winding = (s: number) => across + snake.bend * Math.sin(s * snake.turns + bend) + .25 * Math.sin(s * .483 + twist)
     const cx = middle * dx - winding(middle) * dz, cz = middle * dz + winding(middle) * dx, snowy = loose(ground, alpine, cx, cz)
     for (let n = 0; n < snake.veils; n++) {
-      const centre = middle + reach * ((n + .5) / snake.veils - .5 + (own() - .5) * .2), length = driftTrial.length * (.7 + own() * .6)
-      const width = driftTrial.width * (.6 + own() * .8), height = .1 + own() * driftTrial.rise
-      const aside = (own() - .5) * 2 * driftTrial.spread, lean = (own() - .5) * .16, thick = force * T.MathUtils.lerp(driftTrial.thin, 1, own())
+      const centre = middle + reach * ((n + .5) / snake.veils - .5 + (own() - .5) * .2), length = snake.length * (.7 + own() * .6)
+      const width = snake.width * (.6 + own() * .8), height = .1 + own() * snake.rise
+      const aside = (own() - .5) * 2 * snake.spread, lean = (own() - .5) * .16, thick = force * T.MathUtils.lerp(snake.thin, 1, own())
       const at = (s: number) => winding(s) + aside + lean * (s - centre)
       // Thin places along the veil, and nothing at its ends.
-      const place = () => T.MathUtils.lerp(driftTrial.hole, 1, own()), body = [0, place(), place(), place(), 0]
+      const place = () => T.MathUtils.lerp(snake.hole, 1, own()), body = [0, place(), place(), place(), 0]
       // A slightly different moment and pattern for each. It stays inside the second in which a gust draws nothing.
       const moment = mod(phase + (n - 1) * .012, 1)
       for (let edge = 0; edge < 2; edge++) {
@@ -410,7 +411,7 @@ export class Spindrift implements System {
     shift.set(mod(shift.x + speed * Math.cos(heading), 26), mod(shift.y - dt * .32, 13), mod(shift.z + speed * Math.sin(heading), 26))
     this.floor.value = Math.max(water, eye.y - 8)
     this.lighting.update(this.game.scene, this.sky)
-    const wanted = driftTrial.shape === 2 && !alpine && this.overSea(eye)
+    const wanted = seaDrift.value > 0 && !alpine && this.overSea(eye)
     this.turn = wanted === this.snakes ? Math.min(1, this.turn + dt * 2) : Math.max(0, this.turn - dt * 2)
     if (wanted !== this.snakes && this.turn === 0) {
       this.snakes = wanted
@@ -418,10 +419,10 @@ export class Spindrift implements System {
     }
     const radius = this.snakes ? budget.side / 2 * spacing(budget.side, true) : (budget.side >> 1) * flatPitch
     // Low drift hides nothing between the camera and the car, so it may run close by. Nearer still, a strip shows its corners.
-    const clearance = this.snakes ? driftTrial.clear : snowClearance(this.game.camera, this.game.scene.userData.playerVehicleCache?.active?.object.position)
+    const clearance = this.snakes ? snake.clear : snowClearance(this.game.camera, this.game.scene.userData.playerVehicleCache?.active?.object.position)
     this.range.value.set(clearance * clearance, 1 / (radius * radius))
     const high = T.MathUtils.smoothstep(this.sky.sunDirection?.y ?? 0, .3, .75)
-    const low = (budget === light ? driftTrial.phoneStrength : driftTrial.strength) * T.MathUtils.lerp(1, driftTrial.noon, high)
+    const low = (budget === light ? snake.phoneStrength : snake.strength) * T.MathUtils.lerp(1, snake.noon, high)
     this.strength.value = Math.min(1, wind * 5) * (budget === light ? .18 : .28) * this.snow.value * this.turn * (this.snakes ? low : 1)
     this.ribbons.visible = this.strength.value > 0 && above < radius
     if (this.ribbons.visible) this.gusts.update(this.ground, alpine, eye, budget.side, heading, this.clock.value, this.snakes)

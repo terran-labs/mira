@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
-import { params, spindrift } from '../../shared/params'
+import { params, seaDrift, spindrift } from '../../shared/params'
 import { presetFor } from '../../src/core/quality'
 import { LOOK_ALPINE } from '../../src/world/terrain/settings'
 import { LOOK_GLACIAL } from '../../src/world/terrain/glacialFields'
@@ -8,14 +8,17 @@ import { waterSortOf } from '../../src/world/water/acrossSurface'
 import { snowClearance, Spindrift } from '../../src/world/weather/Spindrift'
 import { prevailingWindHeading } from '../../src/world/weather/wind'
 
-const original = spindrift.value
-afterEach(() => { params.set(spindrift.def.id, original) })
+const original = spindrift.value, drift = seaDrift.value
+afterEach(() => {
+  params.set(spindrift.def.id, original)
+  params.set(seaDrift.def.id, drift)
+})
 
 function fixture(change = {}) {
   const game = { scene: new T.Scene(), camera: new T.PerspectiveCamera() }
   const ground = {
     lookIndex: () => LOOK_GLACIAL as number,
-    surfaceAt: (): 'grass' | 'snow' | 'rock' | 'track' => 'snow',
+    surfaceAt: (): 'grass' | 'snow' | 'rock' | 'track' | 'ice' => 'snow',
     heightAt: (x: number, z: number) => 7 + .17 * x - .12 * z,
     liquidHeightAt: () => -Infinity,
     ...change,
@@ -23,9 +26,9 @@ function fixture(change = {}) {
   const system = new Spindrift(game, ground, {
     sunColor: new T.Color(), lightDirection: new T.Vector3(0, 1, 0), horizonColor: new T.Color(),
   })
-  const move = (x: number, z: number) => {
+  const move = (x: number, z: number, dt = 1) => {
     game.camera.position.set(x, ground.heightAt(x, z) + 3, z)
-    system.update(1)
+    system.update(dt)
   }
   return { game, ground, system, move }
 }
@@ -103,6 +106,80 @@ describe('blowing snow (#1291)', () => {
     const open = strips(), track = strips({ surfaceAt: (x: number, z: number) => past(x, z) < 0 ? 'track' : 'snow' })
     expect(track.some(p => p.past < 0 && p.centre > 0)).toBe(true)
     track.forEach((p, i) => expect(p.shown).toBe(p.centre < 0 ? 0 : open[i].shown))
+  })
+
+  // Sea ice over a deep bed, an open lead 9 m wide through it, and a snowy shore from x = 60 on.
+  const lead = (x: number) => x > 8 && x < 17
+  const frozen = {
+    iceSurfaceLevel: 0,
+    surfaceAt: (x: number) => x > 60 ? 'snow' as const : 'ice' as const,
+    renderHeightAt: (x: number) => x > 60 ? 1 : -12,
+    heightAt: (x: number) => x > 60 ? 1 : lead(x) ? -12 : 0,
+    liquidHeightAt: (x: number) => lead(x) ? 0 : -Infinity,
+  }
+
+  it('drifts over a frozen sea on top of the ice, and never over open water (#1505)', () => {
+    params.set(seaDrift.def.id, 1)
+    for (const budget of [1, 2]) {
+      params.set(spindrift.def.id, budget)
+      const { system, move } = fixture(frozen)
+      for (let i = 0; i < 4; i++) move(0, 0)
+      expect(system.ribbons.visible).toBe(true)
+      const { position, strand } = system.ribbons.geometry.attributes, drawn = system.ribbons.geometry.drawRange.count / 84 * 30
+      let shown = 0
+      for (let i = 0; i < drawn; i++) {
+        if (strand.getW(i) === 0) continue
+        shown++
+        const x = position.getX(i)
+        expect(lead(x)).toBe(false)
+        // The shader lifts every point by at least 0.1 m.
+        expect(position.getY(i) + .1).toBeGreaterThan(frozen.heightAt(x) - 1e-4)
+      }
+      expect(shown).toBeGreaterThan(drawn / 5)
+      system.dispose()
+    }
+  })
+
+  it('lays, moves and changes strips only where they cannot be seen, from the sea ice onto the shore (#1505)', () => {
+    params.set(seaDrift.def.id, 1)
+    params.set(spindrift.def.id, 2)
+    const { game, system, move } = fixture(frozen)
+    const { position, strand, gustPlane } = system.ribbons.geometry.attributes, eye = game.camera.position
+    // What the shader leaves of each strip's first shown point after its gust and its distance.
+    const opacity = (i: number) => {
+      const age = T.MathUtils.euclideanModulo(system['clock'].value / 7 + strand.getZ(i), 1)
+      const far = Math.max((gustPlane.getX(i) - eye.x) ** 2 + (gustPlane.getY(i) - eye.z) ** 2,
+        (position.getX(i) - eye.x) ** 2 + (position.getZ(i) - eye.z) ** 2) * system['range'].value.y
+      return strand.getW(i) * T.MathUtils.smoothstep(age, 0, .18) * (1 - T.MathUtils.smoothstep(age, .64, 1)) *
+        (1 - T.MathUtils.smoothstep(far, .49, 1)) * system['strength'].value
+    }
+    for (let i = 0; i < 4; i++) move(-40, 0)
+    let was: { x: number, z: number, opacity: number }[] = [], laid = 0, jump = 0, most = 0
+    for (let frame = 0; frame < 480; frame++) {
+      move(-40 + frame / 3, 0, 1 / 60)
+      const now = Array.from({ length: strand.count }, (_, i) => ({ x: position.getX(i), z: position.getZ(i), opacity: opacity(i) }))
+      now.forEach((p, i) => {
+        most = Math.max(most, p.opacity)
+        if (!was.length || (p.x === was[i].x && p.z === was[i].z)) return
+        laid++
+        jump = Math.max(jump, p.opacity, was[i].opacity)
+      })
+      was = now
+    }
+    expect(laid).toBeGreaterThan(1000)
+    expect(most).toBeGreaterThan(.2)
+    expect(jump).toBeLessThan(.03)
+    system.dispose()
+  })
+
+  it('leaves the strips on land and on an inland lake as they are (#1505)', () => {
+    for (const kind of ['snow', 'ice'] as const) {
+      const change = { iceSurfaceLevel: 0, surfaceAt: () => kind, heightAt: () => 7 }
+      params.set(seaDrift.def.id, 0)
+      const before = strips(change)
+      params.set(seaDrift.def.id, 1)
+      expect(strips(change)).toEqual(before)
+    }
   })
 
   it('keeps low presets clear, uses fewer crystals on phones and stays within two draws', () => {
