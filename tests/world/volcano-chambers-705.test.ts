@@ -24,7 +24,7 @@ import {
   CAVERN_REACH, cavernMagmaPoolSurfaceAt, centreline, floorAt,
   isVolcanoChamber, planDistance, rockField, toLocal, toWorld,
 } from '../../src/world/terrain/caves/cavernShape'
-import { buildCavernVolume, cavernRoofAt, MAGMA_LIGHT_REACH } from '../../src/world/terrain/caves/cavernVolume'
+import { buildCavernVolume, cavernRoofAt, MAGMA_LIGHT, MAGMA_LIGHT_REACH } from '../../src/world/terrain/caves/cavernVolume'
 import { FINDS_PER_CAVE, planCaveFinds } from '../../src/world/terrain/caves/caveFinds'
 import {
   MAX_VOLCANO_ENTRY_GRADE, VOLCANO_CALDERA_WALL_CLEARANCE, VOLCANO_ROAD_CLEARANCE,
@@ -225,7 +225,7 @@ describe('#705 Phase 3: Deep volcano interior chambers and catenary lava tubes',
           if (d > mp!.radius * 5) far = Math.max(far, vol.rock.glow[i])
           expect(d, `${planet} ${seed} wall glow far from its pool`).toBeLessThan(mp!.radius * MAGMA_LIGHT_REACH[1])
           expect(dx * vol.rock.normals[i * 3] + dy * vol.rock.normals[i * 3 + 1] + dz * vol.rock.normals[i * 3 + 2], `${planet} ${seed} lit rock turned from its pool`).toBeLessThan(0.01)
-          if (vol.rock.glow[i] < 0.02) continue
+          if (vol.rock.glow[i] < MAGMA_LIGHT * 0.01) continue
           for (let q = 0.25; q < 0.8; q += 0.05) {
             const x = lx + c.centreX - dx * q, z = lz + c.centreZ - dz * q, y = ly + (mp!.surface + 1 - ly) * q
             toLocal(c, x, z, ls)
@@ -233,7 +233,7 @@ describe('#705 Phase 3: Deep volcano interior chambers and catenary lava tubes',
           }
         }
         if (mp) {
-          expect(lit, `${planet} ${seed} the pool lights its chamber`).toBeGreaterThan(0.05)
+          expect(lit, `${planet} ${seed} the pool lights its chamber`).toBeGreaterThan(MAGMA_LIGHT * 0.03)
           expect(far, `${planet} ${seed} far wall and upper vault`).toBeLessThan(lit * 0.25)
           // The 4 m ground never stands over both the rock's floor and the lava: a black slit at the pool's edge.
           const floor = new Map<string, number[]>(), { positions: p, indices: ix } = vol.rock

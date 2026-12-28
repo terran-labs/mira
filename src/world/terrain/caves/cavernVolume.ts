@@ -123,8 +123,11 @@ const VOLUME_MARGIN = 9
 const BREACH_REACH = 7
 /** Meshed skin under a grid cell of the same surface sits this far below it, out of its way. */
 const UNDERLAP = 0.08
-/** How strongly a magma pool lights the rock of its chamber (#1028). The cracks in the rock stay brighter. */
-export const MAGMA_LIGHT = 2
+/**
+ * How strongly a magma pool lights the rock of its chamber (#1028). Weak on purpose: the night's exposure
+ * lifts it about as far as it lifts the lava, and from 1 on the nearest wall is one flat orange plate.
+ */
+export const MAGMA_LIGHT = 0.6
 /**
  * The pool's light fades from the first to the second number of pool radii from its middle. The nearest wall
  * of a chamber stands about 2.5 of them away, the far wall 8, which with the upper vault stays dark (#724).
@@ -859,10 +862,12 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
                     * smoothstep(mp.radius * MAGMA_LIGHT_REACH[1], mp.radius * MAGMA_LIGHT_REACH[0], d)
                   if (light > 0.002) {
                     light *= poolSeen(gx, gy, gz)
-                    // Broad patches only: the glow has one value per metre of rock and smears anything narrow.
-                    light *= 0.85 + 0.15 * noise3(s * 0.27, y * 0.31, t * 0.27, c.seed + 1028)
+                    // The glow carries no grain of the rock, so patches of 2 to 4 m break up an even wall.
+                    // Nothing narrower: there is one value per metre of rock, and it smears the rest.
+                    light *= 0.7 + 0.35 * noise3(s * 0.27, y * 0.31, t * 0.27, c.seed + 1028)
+                      + 0.2 * noise3(s * 0.52, y * 0.6, t * 0.52, c.seed + 1029)
                   }
-                  vGlow[v] = Math.min(0.85, volcanicGlow * depthFactor * MAGMA_LIGHT * light)
+                  vGlow[v] = Math.min(0.85, volcanicGlow * depthFactor * MAGMA_LIGHT * Math.max(0, light))
                 }
               }
             }
