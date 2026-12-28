@@ -368,12 +368,17 @@ export function impostorGeometry(capacity: number): THREE.InstancedBufferGeometr
  * choose an opacity: select() is a branch, and a leaf texture read inside a branch that differs
  * between neighbouring pixels gets an undefined mip, which dropped half the pixels kept (#1158).
  */
-export const ditherThreshold = Fn(() => {
-  // Interleaved gradient noise (Jimenez 2014): evenly spread thresholds, so a half-faded
-  // tree reads as an even screen of needles rather than clumped white noise.
+function gradientThreshold(scramble: boolean) {
+  // Interleaved gradient noise (Jimenez 2014).
   const p = floor(screenCoordinate.xy)
-  return fract(fract(p.x.mul(0.06711056).add(p.y.mul(0.00583715))).mul(52.9829189))
-})
+  const phase = fract(p.x.mul(0.06711056).add(p.y.mul(0.00583715))).mul(52.9829189)
+  // Upscaling exposes diagonal rows of holes in a nearly solid crown. Shift the
+  // phase by less than half the vertical neighbour spacing (0.309) so the
+  // holes stay apart. Only the integer screen pixel sets the shift.
+  return fract(scramble ? phase.add(fract(p.x.mul(p.y).mul(0.06711056)).mul(0.15)) : phase)
+}
+export const ditherThreshold = Fn(() => gradientThreshold(false))
+export const phoneTreeThreshold = Fn(() => gradientThreshold(true))
 
 /** Octahedral encoding of a unit normal into two channels, y up (bake). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -589,7 +594,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   // Mips average coverage away; give it back so a far crown stays solid.
   // Masked by the screen-door dither in maskNode (never opacity, #1158), arriving over the first
   // half of the handover band while the 3D mesh stays solid (#1109).
-  material.maskNode = fade.greaterThanEqual(ditherThreshold())
+  material.maskNode = fade.greaterThanEqual(views === 2 ? phoneTreeThreshold() : ditherThreshold())
   material.opacityNode = twigs ? Fn(() => {
     // Leaf texels only: a trunk keeps its plain edge.
     const how = twigHow!.z.mul(smoothstep(0.35, 0.65, normalTex.z))

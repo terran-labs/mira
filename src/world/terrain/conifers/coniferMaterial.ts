@@ -14,7 +14,7 @@ import { batchCurvePivot } from '../../curve'
 import { LEAF_TINT, SubsurfaceLighting, subsurfaceU } from '../surfaceLook'
 import { CONIFER_ALPHA_CUTOFF } from './coniferAtlas'
 import { barkUV, rootSoilUV } from './coniferAtlasPaint'
-import { ditherThreshold } from './coniferImpostor'
+import { ditherThreshold, phoneTreeThreshold } from './coniferImpostor'
 
 /** Bump strength for bark relief (three's bumpMap scale on the atlas's green channel). */
 export const BARK_RELIEF = 4
@@ -156,7 +156,7 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
   material.opacityNode = sprayOpacity(atlas, leaf, relief === 0)
   // Evaluate the screen-door dither threshold once per fragment and reuse it for both eye clearance
   // and mesh-to-impostor hand-over (#1193).
-  const threshold = ditherThreshold().toVar()
+  const threshold = (fade && relief === 0 ? phoneTreeThreshold() : ditherThreshold()).toVar()
   const clearOfEye = foliageClearOfEye(leaf, threshold)
   material.maskNode = clearOfEye
   if (packed) {
