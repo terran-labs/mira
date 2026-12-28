@@ -68,7 +68,8 @@ import type { WorldPlant } from '../plantClearance'
 import { MEET_BIG, type Whereabouts } from '../meet'
 import { buildFox, buildNarwhal, buildPenguin, buildSeal, type FoxPose, type IceModel, type PenguinPose, type SealPose, type WhalePose } from './models'
 import { FOXES, NEAR_PENGUINS, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, planIceSteps, type IcePlan, type IceWorld } from './plan'
-import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, newWhalePose, penguinAt, sealAt, type IceBody } from './pose'
+import { FOX_OUT, newBody, newFoxPose, newPenguinPose, newSealPose, newWhalePose, penguinAt, sealAt, type IceBody } from './pose'
+import { FoxPassage, standing } from './foxPassage'
 
 export interface IceFaunaContext {
   data: TerrainData
@@ -251,6 +252,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
     holder.visible = false
     holder.add(root)
     group.add(holder)
+    model.fade?.turns.push(holder) // its pitch and roll change with the pose
     return { root: holder, model, pose, body: newBody(), shield: createCreatureShieldState(), pulse: 0, x: 0, z: 0, notice: newAttention() }
   }
   // Share a shape for a colony at several sizes. A fox's fur is its own, and a seal reads its own hide to lie on the ice.
@@ -276,6 +278,8 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
   for (const seal of seals) seal.root.userData.bellyShade = true
   const foxes = yield* each(FOXES * 2, k => { const i = k >> 1, w = k & 1; return make(buildFox, plan.foxes[i]?.scales[w] ?? 1, `Arctic fox ${i}.${w}`, newFoxPose(), false, furred) })
   for (const { root } of foxes) root.userData.onLegs = true
+  const ways = Array.from({ length: FOXES }, () => new FoxPassage())
+  const passing: WorldPerson[] = []
   // Last in the stream so the shapes and colours of the other families stay put.
   const belugas: Animal<WhalePose>[] = []
   for (let m = 0; m < 3; m++) {
@@ -613,19 +617,32 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
       a.model.pose(a.pose, shown)
     }
     // Foxes: ears up and a head tilt at a slow visitor, between their games.
+    passing.length = 0
+    for (const car of vehicles) if (!standing(car)) passing.push(car)
     for (let i = 0; i < foxes.length; i++) {
       const a = foxes[i], round = p.foxes[i >> 1]
       if (!round) { hide(a); continue }
-      foxAt(round, p.files[round.file], (i & 1) as 0 | 1, world, shown, a.body, a.pose)
+      const way = ways[i >> 1], file = p.files[round.file]
+      if (!(i & 1)) way.update(round, file, world, vehicles, frozen)
+      way.sample(file, (i & 1) as 0 | 1, world, shown, a.body, a.pose)
+      // It walks, trots or bounds, and nothing between.
+      a.model.fade?.begin(shown, a.body.act, a.pose.gait, a.body.act === 'shake' ? FOX_OUT : undefined)
       if (!place(a, FOX_LEVELS, reach, size)) continue
-      const calm = a.body.act === 'rest' || a.body.act === 'shake' || a.body.act === 'listen' || a.body.act === 'trail'
+      const calm = a.body.act === 'rest' || a.body.act === 'shake' || a.body.act === 'listen' || a.body.act === 'trail' || a.body.act === 'wait'
       const who = calm ? slowVisitor(people, a.x, a.z) : undefined
       glance(a.notice, who && lookYaw(a, who.x, who.z, 1.1), dt)
       const interest = a.notice.interest
       a.pose.headYaw += (a.notice.yaw - a.pose.headYaw) * interest
       a.pose.ears = Math.max(a.pose.ears, interest)
       a.pose.headRoll += 0.3 * interest * Math.sin(shown * 1.3)
-      if (!paused) syncField(a, FOX_FIELD, a.body.y + 0.3, dt, last, vehicles, true)
+      // A few short sniffs when a wheel is within reach. Leave the ears up.
+      const wheel = who && !a.pose.gait && !a.pose.curl && vehicles.find(v => v.id === who.id && v.beam && standing(v))
+      if (wheel) {
+        const gap = Math.hypot(wheel.x-a.x, wheel.z-a.z) - Math.hypot(wheel.beam!, wheel.long ?? 0)
+        const sniff = Math.max(0, Math.min(1, (1.3-gap)*2)) * interest
+        a.pose.headPitch += (.75 + .09*Math.sin(12*shown) - a.pose.headPitch)*sniff
+      }
+      if (!frozen) syncField(a, FOX_FIELD, a.body.y + 0.3, dt, last, passing, true)
       a.model.pose(a.pose, shown)
     }
     placedPlan = p
@@ -666,7 +683,11 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
     }
     for (let i = 0; i < p.foxes.length * 2; i++) {
       const a = foxes[i], round = p.foxes[i >> 1]
-      if (!ready) foxAt(round, p.files[round.file], (i & 1) as 0 | 1, world, t, a.body, a.pose)
+      if (!ready) {
+        const way = ways[i >> 1], file = p.files[round.file]
+        if (!(i & 1)) way.update(round, file, world, worldVehicles())
+        way.sample(file, (i & 1) as 0 | 1, world, t, a.body, a.pose, false)
+      }
       visit(a.body.x, a.body.y, a.body.z, 0.45, 3, 'arctic-foxes', 'an arctic fox', true, CURIOUS_RANGE)
     }
     if (family) for (let m = 0; m < belugas.length; m++) {
@@ -727,8 +748,11 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
         const way = [0, .5, 1].map(k => ({ x: a[0] + (b[0] - a[0]) * k, z: a[1] + (b[1] - a[1]) * k }))
         return { x, y, z, hx: Math.cos(yaw), hz: -Math.sin(yaw), keep: MEET_BIG, tall: SEAL_TALL * scale, long: SEAL_LONG * scale, about: () => ({ home: x, way }) }
       }
-      if (animal === 'arctic-fox' && p.foxes[0] && p.files[p.foxes[0].file]) foxAt(p.foxes[0], p.files[p.foxes[0].file], 0, world, t, body, newFoxPose())
-      else if (animal === 'beluga' && family) {
+      if (animal === 'arctic-fox' && p.foxes[0] && p.files[p.foxes[0].file]) {
+        const round = p.foxes[0], file = p.files[round.file]
+        ways[0].update(round, file, world, worldVehicles())
+        ways[0].sample(file, 0, world, t, body, newFoxPose(), false)
+      } else if (animal === 'beluga' && family) {
         belugaAt(family, 0, t, body, newWhalePose(), worldPeople(), worldVehicles())
         return { x: body.x, y: body.y, z: body.z, hx: family.nx, hz: family.nz, long: 4, tall: 1.3, within: BELUGA_NOTICE }
       } else if (animal === 'narwhal' && pod?.members[0] && leadsNow) {

@@ -560,7 +560,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       context.settled = b.campWeight
       const cue = cueFor(one.index, shown, look.cue, context)
       // Turning to greet a driver lowers the hands, but the singer still has a part.
-      singing?.apply(one.index, cue)
+      singing?.apply(one.index, cue, dt)
       if (cue.sit > 0) {
         look.sit = Math.max(look.sit, cue.sit)
         turn = turn * warmth - cue.turn
@@ -653,7 +653,8 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     const turn = target > .02 ? turnTo(b, guest.x, guest.z) : 0
     look.alert = Math.max(.35, warmth)
     look.tilt = state.play * .45 * Math.sin(t * .7 + b.phase)
-    look.wave = v.age !== 'young' && target > .65 && !pose.moving ? .65 * smooth(Math.sin(t * .8 + b.phase), .2, .9) : 0
+    // A driver is near enough or gone from one frame to the next. The arm goes up and down with the eased greeting.
+    look.wave = v.age === 'young' ? 0 : .65 * smooth(warmth, .4, .7) * smooth(Math.sin(t * .8 + b.phase), .2, .9)
     look.pace = Math.min(1, pose.speed / Math.max(.1, cruise))
     look.stride = pose.stride
     look.sit = state.sit
