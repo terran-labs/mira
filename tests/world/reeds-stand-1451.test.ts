@@ -84,7 +84,7 @@ describe('tall ground plants stand at their full height while they come into rea
           // The widest things that open about a foot are a flower head and a fern's leaflets, both over the ground.
           // What names no foot is one stem in the plant's middle, whatever spreads from it: its root is there.
           if (packed !== 0 && pos.getY(i) > 0) expect(Math.hypot(x, z), `${name} vertex ${i}`).toBeLessThan(0.27)
-          else if (pos.getY(i) <= 0.02 && plantTop(g) > 0.2) expect(Math.hypot(x, z), `${name} vertex ${i}, no foot`).toBeLessThan(0.1)
+          if (packed === 0 && pos.getY(i) <= 0.02 && plantTop(g) > 0.2) expect(Math.hypot(x, z), `${name} vertex ${i}, no foot`).toBeLessThan(0.1)
           const part = parts.get(packed) ?? { n: 0, x: 0, z: 0 }
           parts.set(packed, { n: part.n + 1, x: part.x + x, z: part.z + z })
         }

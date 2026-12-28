@@ -1836,7 +1836,7 @@ function archipelagoLayers(): LayerSpec[] {
   return [
     {
       // Short lush turf in clumps, greenest inland, sparse and salt-bleached at the shore.
-      n: 176, spacing: 0.8, shade: true, patch: false, stands: 'leaves', ...grass(7, 0.4, 0x2e6a1c, 0xb8e070, { width: 0.034, foot: 0.5 }),
+      n: 176, spacing: 0.8, shade: true, patch: false, ...grass(7, 0.4, 0x2e6a1c, 0xb8e070, { width: 0.034, foot: 0.5 }),
       grow(c, h, out) {
         const k = clumped(c, h, out, 2.4)
         if (!k) return
@@ -1845,6 +1845,7 @@ function archipelagoLayers(): LayerSpec[] {
         const v = 0.85 + 0.3 * c.clump
         out.r = v * (1 + 0.5 * salt); out.g = v; out.b = v * (1 - 0.3 * salt)
       },
+      stands: 'leaves',
     },
     {
       // Sea oats: pale seed heads leaning in the wind, in a band along the shore.
