@@ -2544,8 +2544,32 @@ const standing = (stands: LayerSpec['stands']): number => (stands === 'leaves' ?
  * in. Each pair is where that part starts and ends, as shares of that fifth from the plant's end.
  */
 const ARRIVE_WIDTH = [0, 0.7] as const, ARRIVE_COLOUR = [0.2, 1.2] as const, ARRIVE_GLOW = [0.6, 1.5] as const
-/** `arrive` of a plant that does not stand: past every part above. */
+/** What a plant that does not stand has come: past every part above. */
 const ARRIVED = 9
+
+/**
+ * The size of a plant drawn `d` metres from the eye, nearer than `goneAt` where it ends, and for plants
+ * that stand how far in it has come (0 at its end, 1 a fifth of the reach nearer). A plant that stands has its
+ * full size wherever it is drawn. Statements of the vertex stage; exported so that a test can run them.
+ */
+export function plantSize({ full, d, goneAt, dReach, invBandReach, glow, stands }: Record<'full' | 'd' | 'goneAt' | 'dReach' | 'invBandReach' | 'glow', GroundNode> & { stands?: GroundNode }): { size: GroundNode; come: GroundNode | null } {
+  const fadeStart = goneAt.sub(dReach.mul(0.2)).toVar()
+  const size = float(full).toVar()
+  // ~75% of visible grass tufts lie closer than fadeStart: skip fade Hermite there.
+  const shrink = () => { size.mulAssign(invHermite(d, fadeStart, invBandReach)) }
+  const come = stands ? float(ARRIVED).toVar() : null
+  if (come) {
+    If(stands.greaterThan(-0.5), () => { come.assign(goneAt.sub(d).mul(invBandReach)) }).ElseIf(d.greaterThan(fadeStart), shrink)
+  } else {
+    If(d.greaterThan(fadeStart), shrink)
+  }
+  // All three vertices of a detail blade carry the same negative glow marker.
+  // Shrink them together at the plant origin using the current eye distance.
+  If(glow.lessThan(0), () => {
+    size.mulAssign(hermite(detailEnd.sub(d), 0, 1 / 5))
+  })
+  return { size, come }
+}
 
 /** One layer's batches drawn by instancing: plant data per instance, the shape per vertex, the reach as constants. */
 function attributeInputs(reach: number, stands?: LayerSpec['stands']): CoverInputs {
@@ -2599,21 +2623,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
       const d2 = viewOrigin.xyz.dot(viewOrigin.xyz).toVar()
       If(d2.lessThan(goneAt.mul(goneAt)), () => {
         const d = d2.sqrt().toVar()
-        const fadeStart = goneAt.sub(dReach.mul(0.2)).toVar()
-        const sz = float(param.y).toVar()
-        // ~75% of visible grass tufts lie closer than fadeStart: skip fade Hermite there.
-        const shrink = () => { sz.mulAssign(invHermite(d, fadeStart, invBandReach)) }
-        const come = stands ? float(ARRIVED).toVar() : null
-        if (stands && come) {
-          If(stands.greaterThan(-0.5), () => { come.assign(goneAt.sub(d).mul(invBandReach)) }).ElseIf(d.greaterThan(fadeStart), shrink)
-        } else {
-          If(d.greaterThan(fadeStart), shrink)
-        }
-        // All three vertices of a detail blade carry the same negative glow marker.
-        // Shrink them together at the plant origin using the current eye distance.
-        If(glow.lessThan(0), () => {
-          sz.mulAssign(hermite(detailEnd.sub(d), 0, 1 / 5))
-        })
+        const { size: sz, come } = plantSize({ full: param.y, d, goneAt, dReach, invBandReach, glow, stands })
         out.assign(come ? vec3(sz, d, come) : vec2(sz, d))
       })
     })
@@ -2621,6 +2631,8 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
   })().toVar()
   /** How far one part of a standing plant's arrival has come at this vertex, 0 to 1. */
   const arrived = ([from, to]: readonly [number, number]) => hermite(sizeDist.z, from, 1 / (to - from))
+  /** `share` of a plant's own colour or glow, held back while a standing plant comes in. */
+  const held = (share: GroundNode, part: readonly [number, number]): GroundNode => (stands ? share.mul(arrived(part)) : share)
   const size = sizeDist.x
   const dist = sizeDist.y
   const tipness = sway.min(1).toVar()
@@ -2841,8 +2853,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
               })
             })
           }
-          const shows = float(1).sub(far.mul(0.55))
-          out.assign(vec4(own, local.y.mul(sz), stands ? shows.mul(arrived(ARRIVE_COLOUR)) : shows, dense))
+          out.assign(vec4(own, local.y.mul(sz), held(float(1).sub(far.mul(0.55)), ARRIVE_COLOUR), dense))
         })
         return out
       })())
@@ -2885,8 +2896,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
             const dReach = drawnReach.toVar()
             const far = float(0).toVar()
             If(dist.greaterThan(dReach.mul(0.45)), () => { far.assign(hermite(dist, dReach.mul(0.45), invFarReach)) })
-            const shows = own.mul(float(1).sub(far.mul(0.55)))
-            const showMine = stands ? shows.mul(arrived(ARRIVE_COLOUR)) : shows
+            const showMine = held(own.mul(float(1).sub(far.mul(0.55))), ARRIVE_COLOUR)
             col.assign(mix(soilCol, mine, showMine))
           })
           const h = local.y.mul(sz).toVar()
@@ -2945,8 +2955,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
       const dReach = drawnReach.toVar()
       const far = float(0).toVar()
       If(dist.greaterThan(dReach.mul(0.45)), () => { far.assign(hermite(dist, dReach.mul(0.45), invFarReach)) })
-      const lit = glow.mul(float(1).sub(far))
-      const g = (stands ? lit.mul(arrived(ARRIVE_GLOW)) : lit).toVar()
+      const g = held(glow.mul(float(1).sub(far)), ARRIVE_GLOW).toVar()
       If(g.greaterThan(0.001), () => {
         const rawMine = baseColor.mul(mix(vec3(1), plantTint, tintMix)).toVar()
         const mine = vec3(rawMine).toVar()
