@@ -241,7 +241,7 @@ describe('a staged terrain rebuild', () => {
   it('waits for what a system waits for, when it does that system\'s slow work', async () => {
     await initPhysics()
     let there = false, found = false
-    const trees = { *rebuildSteps() {}, *slowSteps() { yield new Promise<void>(resolve => setTimeout(() => { there = true; resolve() }, 20)); found = there } }
+    const trees = { rebuild() {}, *rebuildSteps() {}, *slowSteps() { yield new Promise<void>(resolve => setTimeout(() => { there = true; resolve() }, 20)); found = there } }
     await runSliced(page({ trees, building: 1, spreadsSlowWork: true }).rebuildSteps(0) as Generator<SliceStep>, 1000)
     expect(found).toBe(true)
   }, 60_000)
