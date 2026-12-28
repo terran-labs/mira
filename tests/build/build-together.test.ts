@@ -209,6 +209,19 @@ describe('undo while others build', () => {
     expect(sam.me.told).toEqual([])
   })
 
+  it('never takes the world a host moves to for the village they leave, with a friend\'s edit still to be kept', () => {
+    const host = player('Host', HOST), sam = player('Sam', SAM)
+    open(host); play(200, host, sam)
+    host.build(0); play(3000, host, sam)
+    expect(host.me.told.at(-1)).toBe(true)
+    const before = host.me.told.length
+    sam.build(200); play(300, host, sam)
+    for (const who of [host, sam]) who.me.key = 'desert:9:1'
+    play(3000, host, sam)
+    expect(host.me.told.length, 'nothing is said of the new world').toBe(before)
+    expect(kept(host).pieces.map((p: { x: number }) => p.x), "the friend's piece is kept in the old one").toEqual([0, 200])
+  })
+
   it('gives back to a friend what the host had taken from them, one piece or the whole world', () => {
     const host = player('Host', HOST), sam = player('Sam', SAM)
     const leave = (who: Player, stays: (x: number) => boolean) => { who.on(() => { (who.mode as unknown as { commit(p: unknown): void }).commit(who.mode.pieces.filter(p => stays(p.x))) }); play(3000, host, sam) }
