@@ -1179,7 +1179,8 @@ export class Rey extends Vehicle {
     const grinding = showBoard && this.isLocal && this.railGrinding
     this.grindBlend += (Number(grinding) - this.grindBlend) * (1 - Math.exp(-14 * dt))
     const renderedBank = -Math.asin(Math.max(-1, Math.min(1, this.tmpRight.set(1, 0, 0).applyQuaternion(this.object.quaternion).y)))
-    this.hoverboard.update(dt, showBoard, horizSpd, Math.max(-1, Math.min(1, this.input.x + this.input.w * 0.45)), this.maglevFlare)
+    const flare = Math.max(this.maglevFlare, this.grindBlend * 0.5)
+    this.hoverboard.update(dt, showBoard, horizSpd, Math.max(-1, Math.min(1, this.input.x + this.input.w * 0.45)), flare)
     this.shieldVisual.update(dt, this.shieldReachVisual)
     // The Omega transfer advances this same skeleton through its exit steps.
     // Feeding it the stationary physics pose as well would restart each stride.

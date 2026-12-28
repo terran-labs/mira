@@ -10,7 +10,7 @@
  * Speeds and distances are not held to numbers: those are tuned by feel.
  */
 import { beforeAll, describe, expect, it, vi } from 'vitest'
-import { Vector3 } from 'three/webgpu'
+import { Scene, Vector3 } from 'three/webgpu'
 import { defaultForChannel, params } from '../../shared/params'
 import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { Rey } from '../../src/vehicles/rey/Rey'
@@ -24,6 +24,10 @@ import { reyRailGrind } from '../../src/vehicles/rey/params'
 import { attachSpaceBaseCollider, buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
 import { generateBaseArchetype } from '../../src/world/architecture/archetypes'
 import { BASE_ARCHETYPE_IDS } from '../../src/world/architecture/grammar'
+import { SpaceBaseSystem } from '../../src/world/architecture/SpaceBaseSystem'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
 
 beforeAll(initPhysics)
 
@@ -220,6 +224,25 @@ describe('hoverboard rail grind (#880)', () => {
     const q: GrindInput = { x: NaN, y: 5.3, z: 0, vx: 9, vy: 0, vz: 0, mass: MASS, gravity: G, dt: DT, jump: false, steer: 0 }
     const step = stepGrind(state, [loop], q)
     expect([step.ix, step.iy, step.iz, step.active]).toEqual([0, 0, 0, false])
+  })
+
+  it('keeps the visible ring on the curved surface and removes its guides with the placed base', () => {
+    const h = harness(), scene = new Scene()
+    const sampler = new HeightSampler(generateTerrain(1, { ...currentTerrainSettings(), spaceBases: 0 }))
+    const bases = new SpaceBaseSystem(scene, h.world, sampler, undefined, false, true)
+    const plan = generateBaseArchetype('mire-spire-atrium', 7)
+    const { archetype, seed, footprintRadius } = plan
+    const x = 20, z = 30
+    try {
+      bases.setPlayerBases([{ x, z, y: sampler.heightAt(x, z), yaw: Math.PI / 2, look: 1,
+        plan, archetype, seed, footprintRadius, plinthRadius: footprintRadius }])
+      // As for the arrival road, a single rigid pivot draws the rail above the rider.
+      const ring = scene.getObjectByName('player-base-0')!
+      expect(ring.userData.rigidCurveRoot).not.toBe(true)
+      expect(bases.railsNear(x, z, footprintRadius).length).toBeGreaterThan(0)
+      bases.setPlayerBases([])
+      expect(bases.railsNear(x, z, footprintRadius)).toHaveLength(0)
+    } finally { bases.dispose(); h.world.free() }
   })
 
   it('a built base reports each guard rail along the top of the guard it built', () => {

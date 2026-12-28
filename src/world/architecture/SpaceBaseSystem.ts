@@ -770,9 +770,11 @@ export class SpaceBaseSystem implements System {
     root.name = isArrival ? 'arrival-court' : player ? `player-base-${i}` : `space-base-${p.archetype}-${i}`
     root.position.set(p.x, p.y, p.z)
     root.rotation.y = p.yaw
-    // A rigid pivot lifts distant road vertices off the curved planet by
-    // roughly distance² / (2R). The road and pad must bend with the ground.
-    if (!p.featured) root.userData.rigidCurveRoot = true
+    // A rigid base lifts the rim by roughly distance² / (2R), leaving a board on
+    // the physical guard riding through thin air. Bend guarded rings per vertex
+    // like the featured road and pad, so the drawn rail meets the rider.
+    const guardedRing = plan.primitives.some(part => part.kind === 'deck' && part.innerRadius && part.guardRails)
+    if (!p.featured && !guardedRing) root.userData.rigidCurveRoot = true
 
     const acrossMode = glassAcrossMode(p, isArrival)
     const solidList: [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null] = [null, null, null, null]
