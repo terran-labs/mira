@@ -238,4 +238,5 @@ it('leaves five centimetres between dressed Yetis for a full Glacial day, includ
     setWorldPeople(() => [])
     setCelebrationOverride('auto')
   }
-}, 120_000)
+// 77 to 119 s in 38 suites on 28 December 2026, and once 121 s with every check passed: the limit is for a hang.
+}, 300_000)
