@@ -167,7 +167,7 @@ export interface MeetGround {
   /** The upward part of the ground's unit normal: 1 on the level. */
   upAt(x: number, z: number): number
   /** False where a trunk or a rock fills the disc. */
-  clear?(x: number, z: number, radius: number): boolean
+  clear?(x: number, z: number, radius: number, rayY?: number): boolean
   /** The width of a world that repeats. Every place is brought inside it. */
   size?: number
   /** Toward the sun along the ground, a unit vector. Undefined when it is down, or too near overhead to light one flank more than the other. */
@@ -597,7 +597,7 @@ function lowSight(ground: MeetGround, eye: Place, to: Place, up: number, tall: n
     const k = i / steps, x = eye.x + dx * k, z = eye.z + dz * k, ry = eye.y + dy * k
     if (ground.heightAt(x, z) > ry - up * (1 - k) * .4) return false
     if (underwater && !(ground.liquidHeightAt(x, z) > ry + .25)) return false
-    if (length * (1 - k) > tall && ground.clear?.(x, z, SMALL_GIRTH) === false) return false
+    if (length * (1 - k) > tall && ground.clear?.(x, z, SMALL_GIRTH, ry) === false) return false
   }
   return true
 }
@@ -707,8 +707,8 @@ function chaseEye({ x, y, z }: Place, look: number): Place {
 function withSolids(ground: MeetGround, solids: MeetAbout['solids']): MeetGround {
   if (!solids?.length) return ground
   const { size } = ground, near = (d: number) => size ? wrapCoord(d, size) : d
-  return { ...ground, clear: (x, z, r) => !solids.some(p =>
-    Math.hypot(near(p.x - x), near(p.z - z)) < p.radius + r) && ground.clear?.(x, z, r) !== false }
+  return { ...ground, clear: (x, z, r, rayY) => !solids.some(p =>
+    Math.hypot(near(p.x - x), near(p.z - z)) < p.radius + r) && ground.clear?.(x, z, r, rayY) !== false }
 }
 
 /**
