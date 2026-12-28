@@ -242,6 +242,27 @@ export function spaceBaseDiscs(base: SpaceBasePlacement): readonly BaseDisc[] {
   return discs
 }
 
+const bare = new WeakMap<SpaceBasePlacement, readonly Pick<BaseDisc, 'x' | 'z' | 'r'>[]>()
+
+/**
+ * Where no grass, flower or boulder stands: every part of a base and a step round it, the ground levelled for its landing,
+ * and each place beside that where somebody arrives. Between them the country grows as it does anywhere else: a district is
+ * 400 m from its middle to its edge, and one bare circle that wide was a desert with towers in it (#542).
+ */
+export function spaceBaseBare(base: SpaceBasePlacement): readonly Pick<BaseDisc, 'x' | 'z' | 'r'>[] {
+  let known = bare.get(base)
+  if (!known) {
+    const { terrace, spots = [] } = base.featured ?? {}
+    known = [
+      ...spaceBaseDiscs(base).map(d => ({ x: d.x, z: d.z, r: d.r + 4 })),
+      ...terrace ? [terrace] : [],
+      ...spots.map(spot => ({ x: spot.x, z: spot.z, r: SPOT_YARD + 3 })),
+    ]
+    bare.set(base, known)
+  }
+  return known
+}
+
 const overhead = new WeakMap<SpaceBasePlacement, readonly BaseDisc[]>()
 
 /** What a base holds out over open ground, for aircraft to clear along with `spaceBaseSolids`. */
