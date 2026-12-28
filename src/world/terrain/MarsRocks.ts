@@ -465,7 +465,7 @@ export class MarsRocks implements System {
     const laid = { rocks, stones, recipe: recipe?.groupName, snow: snowKey(data) }
     if (changed && this.laid && this.size === data.size && sameValue(this.laid, laid, true)
       && ![...rocks, ...stones].some(r => changed.touches(r.x, r.z, r.radius + 8))) return
-    this.clear()
+    this.clear(!!changed)
     this.laid = laid
     this.size = data.size
     this.lastCamX = NaN
@@ -831,7 +831,7 @@ export class MarsRocks implements System {
     }
   }
 
-  private clear(): void {
+  private clear(keepShore = false): void {
     this.laid = null
     for (let i = 0; i < this.colliders.length; i++) {
       const c = this.colliders[i].collider
@@ -851,7 +851,7 @@ export class MarsRocks implements System {
       retire(...b.fine, ...b.coarse)
     }
     this.blocks = []
-    this.shoreBoulders?.clear()
+    this.shoreBoulders?.clear(keepShore)
     this.planted = 0
     this.solidPlanted = 0
   }

@@ -15,7 +15,8 @@
  *    then treat them like any other tree.
  *  - Ground flora: the ground cover (groundcover.ts) grows round the camera from each planet's own
  *    rules (flora.ts). Inside a flora stamp a cell gets a few more tries at those rules, so what
- *    comes up is that planet's own flowers and grasses, only more of them.
+ *    comes up is that planet's own flowers and grasses, only more of them. Bare rock, height and water
+ *    refuse as ever; the noise that gathers wild plants into pockets and drifts does not.
  *  - Clear: removes trees under the brush, and the ground cover there.
  *
  * Stamps apply in order, so a clear after a paint removes what was painted and a paint after a

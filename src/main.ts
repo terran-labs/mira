@@ -1520,7 +1520,8 @@ async function main(): Promise<void> {
     standsIn: footprint => { const data = (terrain as { data?: TerrainData }).data; return !!data && (treeInsideKeepOut(data, footprint) || makesRoom(data, footprint)) },
     pondRefusal: (x, z, r) => { const data = (terrain as { data?: TerrainData }).data; return data ? pondRefusal(data, x, z, r) : null },
     room: roomBuild,
-    vehicle: () => { const p = slot.current.object.position; return { x: p.x, y: p.y, z: p.z } },
+    // The body, not the drawn vehicle: a reload has only just put it back, and the drawing follows at the next frame.
+    vehicle: () => { const p = slot.current.body.translation(); return { x: p.x, y: p.y, z: p.z } },
     worldSize: () => terrain.wrapSize ?? 0,
     // A player who joined in the last few seconds and has sent no pose yet (RemotePlayer.lastPushedAt).
     arriving: () => {

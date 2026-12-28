@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import { nearestImage } from '../../../../shared/wrap'
+import { LodRing } from '../../lod/lodRing'
 import { lodLevelMesh, placeLod, uploadLod, type LodLevelMesh } from '../../lod/lodInstances'
 import { lodEdge, type LodField } from '../../lod/lodTransitions'
 import { composeTiltedMatrix } from '../astraFloraPhysics'
@@ -30,20 +31,14 @@ function outline(trunk: T.BufferGeometry, blade: T.BufferGeometry, forks: readon
   return box.getBoundingSphere(new T.Sphere())
 }
 
-/**
- * The Ripple Pads and Rain Catchers, in a `material` their caller keeps and frees. A plant is one trunk and several cups, each in a mesh of its
- * own, and `field` holds one level for the whole plant, so the two change shape together.
- *
- * A plant's size for its level is its own scale: what shows in a change of shape is a leaf, and
- * a leaf of either kind is about 4 m at its widest, close to the crown (4.2 m) the reaches are stated for.
- * Measured by the whole tree, a Rain Catcher kept its near shape to 100 m and never reached its far one.
- */
-export function lobeGrove(scene: T.Scene, sites: LobeSite[], size: number, material: T.Material,
-  { field, masked }: { field: LodField; masked: boolean }, springs?: SpringFlora) {
+/** Meshes stay with the grove's skin. Only the sites and their spring contacts
+ * change when a stroke buries a root or undo brings it back. */
+export function lobeBeds(sites: readonly LobeSite[], material: T.Material, masked: boolean, edgeMaterial?: () => T.Material) {
+  const ring = new LodRing()
   const meshes: LodLevelMesh[] = []
   function batch(name: string, geometry: T.BufferGeometry, capacity: number) {
-    const level = lodLevelMesh(geometry, material, capacity, name, { tinted: false, masked })
-    scene.add(level.mesh)
+    const level = lodLevelMesh(geometry, material, capacity, name, { tinted: false, masked: masked && !edgeMaterial })
+    if (edgeMaterial) ring.add(level, edgeMaterial, masked)
     meshes.push(level)
     return level
   }
@@ -61,7 +56,7 @@ export function lobeGrove(scene: T.Scene, sites: LobeSite[], size: number, mater
       }
       return profile
     }
-    return variants.flatMap(variant => {
+    return variants.map(variant => {
       const plants = members.filter(p => (p.variant ?? 0) === variant)
       let forks: readonly Fork[] = [], bounds = new T.Sphere()
       const base = TIERS.map(level => {
@@ -89,21 +84,46 @@ export function lobeGrove(scene: T.Scene, sites: LobeSite[], size: number, mater
         trunk.setAttribute('veinCentre', new T.InstancedBufferAttribute(climbs, 1))
         return batch(name + ' base', trunk, plants.length)
       })
-      return plants.map(p => ({
-        p, base, cups, bounds, size: p.scale, x: p.x, z: p.z, d: 0,
-        leaves: forks.map(fork => attachLobe(p, fork, shape(fork.pitch), springs)),
-      }))
+      return { kind, variant, base, cups, bounds, forks, shape }
     })
   }
-  const items = [...group('ripple', ripplePad), ...group('catcher', rainCatcher)].map((item, index) => ({ ...item, index }))
-  const visible: typeof items = []
-  const m = new T.Matrix4(), foot = new T.Matrix4(), sphere = new T.Sphere()
+  const groups = [...group('ripple', ripplePad), ...group('catcher', rainCatcher)]
   const warm = new T.InstancedMesh(meshes[0].mesh.geometry, material, 1)
   warm.name = 'Mire rain cups warm-up'
   warm.visible = warm.frustumCulled = false
   warm.receiveShadow = true
   warm.instanceMatrix.setUsage(T.StreamDrawUsage)
+  return {
+    ring, meshes, groups, warm,
+    free() {
+      ring.clear()
+      warm.removeFromParent()
+      warm.dispose()
+      for (const { mesh } of meshes) {
+        mesh.removeFromParent()
+        mesh.dispose()
+        mesh.geometry.dispose()
+      }
+    },
+  }
+}
+
+/** The trunk and all its cups use one level, chosen by the size of a leaf. */
+export function lobeGrove(scene: T.Scene, sites: LobeSite[], size: number, material: T.Material,
+  { field, masked, edgeMaterial, beds }: {
+    field: LodField; masked: boolean; edgeMaterial?: () => T.Material; beds?: ReturnType<typeof lobeBeds>
+  }, springs?: SpringFlora) {
+  const own = beds ?? lobeBeds(sites, material, masked, edgeMaterial)
+  const { ring, meshes, groups, warm } = own
+  for (const { mesh } of meshes) scene.add(mesh)
   scene.add(warm)
+  const items = groups.flatMap(({ kind, variant, base, cups, bounds, forks, shape }) =>
+    sites.filter(p => p.kind === kind && (p.variant ?? 0) === variant).map(p => ({
+      p, base, cups, bounds, size: p.scale, x: p.x, z: p.z, d: 0,
+      leaves: forks.map(fork => attachLobe(p, fork, shape(fork.pitch), springs)),
+    }))).map((item, index) => ({ ...item, index }))
+  const visible: typeof items = []
+  const m = new T.Matrix4(), sphere = new T.Sphere()
   const pos = new T.Vector3()
   return {
     items,
@@ -117,6 +137,8 @@ export function lobeGrove(scene: T.Scene, sites: LobeSite[], size: number, mater
     },
     /** `far` is where the plants end, `zoom` the view's `lodViewFactor`. */
     update(dt: number, eye: Vec3Like, far: number, zoom = 1, frustum?: T.Frustum) {
+      ring.start(scene)
+      ring.reset()
       visible.length = 0
       for (const { mesh } of meshes) mesh.count = 0
       for (const item of items) {
@@ -136,21 +158,21 @@ export function lobeGrove(scene: T.Scene, sites: LobeSite[], size: number, mater
         sphere.copy(item.bounds).applyMatrix4(m).radius *= SWING
         if (frustum && !frustum.intersectsSphere(sphere)) continue
         field.step(index, distance * zoom / item.size, dt, reaches)
-        // The last stretch before the end of the reach draws the whole plant into its foot.
-        const left = lodEdge(distance, far)
-        foot.makeScale(left, left, left).setPosition(x * (1 - left), p.y * (1 - left), z * (1 - left))
-        placeLod(item.base, field, index, m.premultiply(foot), null)
-        for (const leaf of item.leaves) placeLod(item.cups, field, index, bladeMatrix(m, leaf, x, p.y, z).premultiply(foot), null)
+        const left = lodEdge(distance, far, index)
+        placeLod(item.base, field, index, m, null, left)
+        for (const leaf of item.leaves) placeLod(item.cups, field, index, bladeMatrix(m, leaf, x, p.y, z), null, left)
       }
       for (const level of meshes) uploadLod(level)
+      ring.upload()
     },
     dispose() {
+      if (!beds) return own.free()
+      ring.hide()
       warm.removeFromParent()
-      warm.dispose()
       for (const { mesh } of meshes) {
+        mesh.visible = false
+        mesh.count = 0
         mesh.removeFromParent()
-        mesh.dispose()
-        mesh.geometry.dispose()
       }
     },
   }

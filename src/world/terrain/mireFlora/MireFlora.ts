@@ -57,6 +57,9 @@ export class MireFlora implements System {
     this.retryAt = 0
     this.loading = undefined
     this.grove?.dispose()
+    this.kept.skin?.ring.leave()
+    this.kept.skin?.lobes?.free()
+    if (this.kept.skin) this.kept.skin.lobes = undefined
     this.grove = undefined
   }
 
@@ -67,9 +70,10 @@ export class MireFlora implements System {
 
   /** On ground a player has shaped (#542): the new plants take the place of the old in one step. */
   reseat() {
-    if (!this.grove || !this.make || !this.entered()) return this.rebuild()
+    if (this.grove === undefined || !this.make || !this.entered()) return this.rebuild()
     this.revision++
-    this.grove.dispose()
+    this.grove?.dispose()
+    this.ready = false
     this.plant(this.make)
   }
 

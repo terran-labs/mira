@@ -146,8 +146,11 @@ const EDGE = 0.15
  * How much of an object is left at `distance` from the end of its kind's `reach`: whole until the
  * last stretch, nothing at the end, so a kind thins out object by object and no stand appears at a line.
  */
-export function lodEdge(distance: number, reach: number): number {
-  return Math.min(1, Math.max(0, (reach - distance) / (reach * EDGE)))
+export function lodEdge(distance: number, reach: number, index = 0): number {
+  if (distance <= reach * (1 - EDGE)) return 1
+  // Nearby slots start at different radii, all between 85% and 91% of reach.
+  const offset = (Math.imul(index, 0x9e3779b1) >>> 0) / 0x100000000
+  return Math.min(1, Math.max(0, (reach - distance) / (reach * EDGE * (1 - 0.4 * offset))))
 }
 
 /**
