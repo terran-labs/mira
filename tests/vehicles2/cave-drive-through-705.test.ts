@@ -19,11 +19,74 @@
  * approaches.
  */
 import { beforeAll, describe, expect, it } from 'vitest'
-import { initPhysics } from '../../src/core/physics'
-import { BOUNDING_VEHICLES, GRAVITIES, OTHER_TERRAINS, VEHICLES, dryMouth, faultsFor, kindOf, mouths, seaOnly, terrainMouths, trappedFor } from './caveDriveScenarios'
+import { Vector3 } from 'three/webgpu'
+import { FIXED_DT, initPhysics } from '../../src/core/physics'
+import { Hovercraft, hoverPadRange } from '../../src/vehicles/Hovercraft'
+import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
+import { FLOOR_LIFT, centreline, floorAt, toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { BOUNDING_VEHICLES, GRAVITIES, OTHER_TERRAINS, VEHICLES, dryMouth, faultsFor, kindOf, mouths, rig, seaOnly, terrainMouths, trappedFor, worldMouths } from './caveDriveScenarios'
 import { LONG_SWEEPS, sweepName } from '../longSweeps'
 
 beforeAll(initPhysics)
+
+it('hovers through a real opening, steers and backs up under the hill, then exits (#1474)', () => {
+  const { mouths, gravity } = worldMouths('archipelago', 8526)
+  const m = mouths.find(m => m.cave.through && !m.exit)!
+  // The ordinary wheeled fixtures leave the grid carved down to the floor.
+  applyRealHoleOpenings(m.data)
+  const c = m.cave
+  expect(c.realHole).toBe(true)
+  const start = -c.apron + 2
+  const { v, h, input, game, fwd, w } = rig(m, 'hovercraft', 0, gravity, start, floorAt(c, start) + 1.4, true, true)
+  const midpoint = (c.portal + (c.exitPortal ?? c.length)) / 2
+  const local = { s: start, t: 0 }
+  let low = Infinity, high = -Infinity
+  const step = (drive: number, turn: number, brake = false) => {
+    input.state.y = drive
+    input.state.x = turn
+    input.state.brakes = brake
+    h.step(v)
+    game.time += FIXED_DT
+    const p = v.body.translation()
+    toLocal(c, p.x, p.z, local)
+    // The floor ends where the hillside drops away outside either portal.
+    // Measure against the cut even if the craft has flown up onto the hill.
+    const altitude = p.y - Math.min(m.ground.heightAt(p.x, p.z), floorAt(c, local.s) + FLOOR_LIFT)
+    low = Math.min(low, altitude)
+    high = Math.max(high, altitude)
+  }
+  const driveTo = (goal: number) => {
+    for (let i = 0; i < (c.length / 5 + 15) / FIXED_DT && local.s < goal; i++) {
+      const ahead = local.s + 8
+      toWorld(c, ahead, centreline(c, ahead), w)
+      const p = v.body.translation(), f = fwd(), velocity = v.body.linvel()
+      const err = Math.atan2(w.x - p.x, w.z - p.z) - Math.atan2(f.x, f.z)
+      const steer = -Math.atan2(Math.sin(err), Math.cos(err)) * 2
+      step(Math.hypot(velocity.x, velocity.z) < 12 ? 1 : 0, Math.max(-1, Math.min(1, steer)))
+    }
+    expect(local.s).toBeGreaterThanOrEqual(goal)
+  }
+  try {
+    driveTo(midpoint)
+    // A pad beyond reach of the floor must go idle, even under metres of rock.
+    const p = v.body.translation()
+    const probe = new Vector3(p.x, floorAt(c, local.s) + hoverPadRange.value + 1, p.z)
+    expect(m.ground.heightAt(p.x, p.z)).toBeGreaterThan(probe.y)
+    expect((v as Hovercraft).gapAlong(probe, new Vector3(0, -1, 0))).toBeGreaterThan(hoverPadRange.value)
+    for (let i = 0; i < 3 / FIXED_DT; i++) step(0, 0, true)
+    const heading = fwd(), stopped = local.s
+    for (let i = 0; i < 1.5 / FIXED_DT; i++) step(-1, i < .3 / FIXED_DT ? .4 : 0)
+    expect(local.s).toBeLessThan(stopped)
+    expect(fwd().x * heading.z - fwd().z * heading.x).toBeLessThan(0)
+    driveTo(c.length + 3)
+    expect(low).toBeGreaterThan(0)
+    expect(high).toBeLessThan(hoverPadRange.value)
+    expect(v.groundGuardHits).toBe(0)
+  } finally {
+    v.dispose()
+    h.world.free()
+  }
+})
 
 describe('every wheeled vehicle drives in through every kind of cave mouth (#705, #720)', () => {
   const all = mouths()

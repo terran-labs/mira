@@ -2273,7 +2273,7 @@ export class GameAudio implements System {
     }
     worldExtras.ascent = ascent?.active ? ascent : undefined
     worldExtras.storm = this.enabled && volcanicSky() === 3 && Number(params.get('world.atmosphere')?.value) > 0
-      ? discharge(dayNow(), worldSeed.value) : undefined
+      ? discharge(dayNow(), worldSeed.value) : undefined // the storm's rate is read inside, the same as the sky reads it
     this.world!.update(this.lavaNear,this.enabled,worldExtras,now)
     this.landmark?.update(landmarkResonance,this.position,this.rotation,this.enabled,now,worldVolume.value,transmission,this.worldSize())
     this.updateSingers(now, submerged, transmission)

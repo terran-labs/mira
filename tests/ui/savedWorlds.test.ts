@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readSavedWorlds, SavedWorldStore, savedWorldIsNewer, savedWorldPlan, SAVED_WORLDS_KEY } from '../../src/ui/galaxy/savedWorlds'
+import { readSavedWorlds, SavedWorldStore, VillageStore, VILLAGES_KEY, savedName, savedWorldIsNewer, savedWorldPlan, SAVED_WORLDS_KEY } from '../../src/ui/galaxy/savedWorlds'
 import { currentLinkVersion } from '../../shared/worldLinkVersion'
 import type { ParamDef } from '../../shared/params'
 const defs: ParamDef[] = [
@@ -104,5 +104,50 @@ describe('local saved worlds', () => {
     const failed = new SavedWorldStore(() => defs, () => ({ getItem: () => null, setItem: () => { throw new Error('Quota exceeded') } }))
     expect(() => failed.save(values)).toThrow(/Quota/)
     expect(() => readSavedWorlds(' '.repeat(512 * 1024 + 1), defs)).toThrow(/large/)
+  })
+})
+
+// Bug it catches: a player builds a village on a public planet, leaves, and nothing in the lobby leads back to it (#542).
+describe('the way back to what a player built', () => {
+  const setup = () => { const { data, store } = fixture(); return { data, saved: store, villages: new VillageStore(() => defs, () => ({ getItem: key => data.get(key) ?? null, setItem: (key, value) => { data.set(key, value) } })) } }
+  const world = (seed: number, look = 2) => ({ ...values, 'world.seed': seed, 'terrain.look': look })
+
+  it('offers the last world built in on each planet, with its settings, until nothing stands there', () => {
+    const { villages, saved } = setup()
+    villages.note({ ...world(5), 'terrain.height': 70 }, true)
+    villages.note(world(6), true)
+    villages.note(world(7, 3), true)
+    const [first, other] = [villages.read().entries[1].recipeId, villages.read().entries[0].recipeId]
+    expect(villages.of(first)!.seed).toBe(6)
+    expect(villages.of(other)!.seed).toBe(7)
+    // Building in the older one again brings it first, once, and the ground it stands on comes back as it was.
+    villages.note({ ...world(5), 'terrain.height': 70 }, true)
+    expect(villages.of(first)!.world.values['terrain.height']).toBe(70)
+    expect(villages.read().entries.map(e => e.seed)).toEqual([5, 7, 6])
+    villages.note(world(5), false)
+    expect(villages.of(first)!.seed).toBe(6)
+    villages.note(world(6), false)
+    expect(villages.of(first)).toBeUndefined()
+    expect(saved.read().entries, 'the worlds the player saved by hand').toEqual([])
+  })
+
+  it('makes room for the newest, and starts a list it cannot read anew', () => {
+    const { villages, data } = setup()
+    for (let seed = 1; seed <= 20; seed++) villages.note(world(seed), true)
+    expect(villages.read().entries.map(e => e.seed)).toEqual([20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9])
+    data.set(VILLAGES_KEY, '{"version":99}')
+    expect(villages.of('desert')).toBeUndefined()
+    villages.note(world(3), true)
+    expect(villages.read().entries.map(e => e.seed)).toEqual([3])
+  })
+
+  it('knows a world by its planet and seed, whatever it is called now', () => {
+    const named: ParamDef[] = [...defs, { id: 'world.nameSeed', label: 'Name', group: 'World', scope: 'world', default: 0, min: 0, max: 999999999 }], data = new Map<string, string>()
+    const villages = new VillageStore(() => named, () => ({ getItem: key => data.get(key) ?? null, setItem: (key, value) => { data.set(key, value) } }))
+    villages.note({ ...world(5), 'world.nameSeed': 11 }, true)
+    const was = savedName(villages.read().entries[0])
+    villages.note({ ...world(5), 'world.nameSeed': 12 }, true)
+    expect(villages.read().entries).toHaveLength(1)
+    expect(savedName(villages.read().entries[0])).not.toBe(was)
   })
 })

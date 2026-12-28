@@ -19,7 +19,7 @@ import { HeightSampler } from '../sampler'
 import { KIND_ALPINE, LOOK_ALPINE } from '../settings'
 import { WAVE_MAX_AMPLITUDE } from '../../../../shared/water/waves'
 import { wrapDelta } from '../../../../shared/wrap'
-import { shapedGround } from '../../architecture/baseFootprint'
+import { caveKeepOut, clearOfBase } from '../../architecture/baseFootprint'
 import {
   CAVERN_REACH, PIT_EDGE, type CavernBranch, type CavernChamber, type CavernLoop, type CavernPlacement, type CavernSkylight,
   branchPlanDistance, centreline, chamberCentreS, chamberPillarLocal, deriveOpeningParams, floorAt, hasChamber, isVolcanoChamber,
@@ -73,9 +73,12 @@ function gridRoadDist(data: TerrainData, x: number, z: number): number {
 }
 
 type HazardDisc = { x: number; z: number; radius: number }
+/** Metres between a burrow and anything a space base keeps for itself. */
+const BASE_CLEARANCE = 50
 
 // The descent tests thousands of points against the same obstacles. Gather
-// their footprints once, using the same clearances as a single point test.
+// their footprints once, using the same clearances as a single point test. The
+// space bases are the callers' own: a point has a quicker test for them.
 function clearOfDiscs(data: TerrainData, far: (x: number, z: number, radius: number) => boolean): boolean {
   const v = data.layout.volcano
   const lake = data.lava.lake
@@ -92,7 +95,6 @@ function clearOfDiscs(data: TerrainData, far: (x: number, z: number, radius: num
   if (data.monument && !far(data.monument.x, data.monument.z, data.monument.radius + 54)) return false
   for (const a of data.architectures ?? []) if (!far(a.x, a.z, a.radius * a.scale + 54)) return false
   for (const a of data.arches ?? []) if (!far(a.x, a.z, a.halfSpan + 54)) return false
-  for (const sb of data.spaceBases ?? []) if (shapedGround(sb).some(d => !far(d.x, d.z, d.r + 50))) return false
   for (const cave of data.caves ?? []) if (!far(cave.x, cave.z, cave.clearRadius + 30)) return false
   return true
 }
@@ -103,6 +105,7 @@ function descentObstacles(data: TerrainData): DiscGrid<HazardDisc> {
     grid.add(x, z, radius, { x, z, radius })
     return true
   })
+  for (const sb of data.spaceBases ?? []) for (const { x, z, r } of caveKeepOut(sb, data.size)) grid.add(x, z, r + BASE_CLEARANCE, { x, z, radius: r + BASE_CLEARANCE })
   return grid
 }
 
@@ -124,7 +127,7 @@ function clearOfWorldHazards(
   } else if (!clearOfDiscs(data, (ox, oz, r) => {
     const dx = wrapDelta(x, ox, size), dz = wrapDelta(z, oz, size)
     return dx * dx + dz * dz >= r * r
-  })) return false
+  }) || data.spaceBases?.some(sb => !clearOfBase(sb, x, z, BASE_CLEARANCE, size))) return false
   if (!allowVolcanoFlank) {
     const v = data.layout.volcano
     const dx = wrapDelta(x, v.x, size), dz = wrapDelta(z, v.z, size)

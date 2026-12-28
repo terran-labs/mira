@@ -96,7 +96,8 @@ export function classifySurface(i: SurfaceInput): SurfaceKind {
   // Submerged water beds (inland mountaintop lakes, pools, rivers and ocean beds alike):
   // treat as soft bed sediment instead of snow or bare rock so submerged tyres leave clear
   // tracks and raise rich silt plumes everywhere underwater (#517).
-  if ((i.waterDepth ?? 0) > 0.05 && !i.lavaSea) {
+  const depth = i.waterDepth ?? (i.look === ICE ? i.sea - i.height : 0)
+  if ((i.look === ICE ? depth > 0 : depth > 0.05) && !i.lavaSea) {
     if (i.slope > 0.55) return 'rock'
     if (i.look === SWAMP) return 'mud'
     if (i.look === 0 || i.look === OBSIDIAN || i.look === 6 || i.look === MOON) return 'dust'

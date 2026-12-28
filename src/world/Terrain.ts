@@ -11,6 +11,7 @@ import type { SpaceBasePlacement } from './architecture/spaceBaseLayout'
 import type { BaseArrivalCue } from './architecture/SpaceBaseSystem'
 import type { Passage } from '../build/builtPassage'
 import * as THREE from 'three/webgpu'
+import type { BaseMap } from './architecture/baseMap'
 import type { Game } from '../core/Game'
 import type { SliceStep } from '../core/sliced'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../core/physics'
@@ -45,6 +46,10 @@ export interface TerrainLandmark {
   baseKind?: 'alien'
   /** Local references only. The map reads the same plans that carved these entrances. */
   passage?: CavernPlacement | SpringCavePlacement
+  /** A space base's roads and ways in, so the map can show how to drive into it. */
+  base?: BaseMap
+  /** Players built it. */
+  built?: boolean
   /** Optional world heading (radians about +Y, 0 facing -Z) for directional features such as launch ramps. */
   heading?: number
 }
@@ -305,8 +310,7 @@ export interface Terrain {
   surfaceAt?(x: number, z: number): SurfaceKind
   /**
    * What the ground is made of at a point with its height (#724): 'rock' inside any cave (cavern of
-   * every kind), where the heightfield alone would name the hill's ground; otherwise
-   * `surfaceAt`. For tyre marks, sound, grip, impacts and dust.
+   * every kind), or the bed below an ice sheet. For tyre marks, sound, grip, impacts and dust.
    */
   groundAt?(x: number, y: number, z: number): SurfaceKind
   /**
@@ -318,6 +322,8 @@ export interface Terrain {
    * True on the fixed frozen sea at contact height, excluding land ice and drifting slabs.
    */
   isSeaIceAt?(x: number, z: number, y?: number): boolean
+  /** Level of the frozen sea, including over submerged contacts hidden from liquid queries. */
+  readonly iceSurfaceLevel?: number
   /** True inside any enclosed space at (x, y, z): a cavern of any kind (#724). */
   isInsideEnclosureAt?(x: number, y: number, z: number): boolean
   /**
@@ -405,8 +411,10 @@ export interface Terrain {
   readonly geckoRaves?: readonly { x: number; y: number; z: number; kind: 'reef' | 'cave' }[]
   /** Exact chamber landmark, queried only for a room-confirmed creator. */
   mapSanctum?(cave: CavernPlacement): { x: number; z: number } | null
-  /** Static obstacle cylinders (monuments, caves, arch piers/crowns) for bot pathing. */
+  /** Static obstacle cylinders (monuments, caves, arch piers/crowns, bases) for bot pathing. */
   staticObstacles?(): readonly TerrainStaticObstacle[]
+  /** Told when what a player built here changed, and with it `staticObstacles`, on ground that stayed the same (#542). Returns unsubscribe. */
+  onBuilt?(listener: () => void): () => void
   /**
    * Zero-allocation O(1) spatial query over nearby solid ground obstacles (colliding tree trunks
    * and solid boulders/rocks) for local bot steering. Invokes `visit(ox, oz, radius)` with each

@@ -10,9 +10,11 @@ import { RETIRE_FRAMES, clearRetired, freeRetired } from '../../src/core/retire'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import type { Terrain } from '../../src/world/Terrain'
+import { generateTerrain } from '../../src/world/terrain/generate'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from '../../src/world/terrain/roadConstants'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { SCULPT } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { materializationPointOf } from '../../src/world/terrain/spawn'
 import { Underwater } from '../../src/world/water/underwater'
@@ -24,7 +26,7 @@ import {
 } from '../../src/world/terrain/biomeFlora/BiomeFloraSystem'
 import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
 import { lodLevelMesh } from '../../src/world/lod/lodInstances'
-import { buildDesertVariants } from '../../src/world/terrain/biomeFlora/biomeFloraForest'
+import { BiomeFloraForest, buildDesertVariants } from '../../src/world/terrain/biomeFlora/biomeFloraForest'
 import { desertAtlas } from '../../src/world/terrain/biomeFlora/biomeFloraAtlas'
 import { buildDesertFloraLayout } from '../../src/world/terrain/biomeFlora/desertLayout'
 import {
@@ -344,36 +346,75 @@ describe('Live Desert procedural vegetation (#802)', () => {
     world.free()
   })
 
-  it('keeps its painted skin and its compiled material when a brush stroke plants it again in view (#542)', () => {
-    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 }), scene = new THREE.Scene()
+  it('stands in the same meshes after a brush stroke, wherever that puts its plants (#542)', () => {
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 }), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(55, 16 / 9, 0.2, 2000)
     params.set(qualityProfile.def.id, 2)
     params.set(qualityLevel.def.id, 4)
     applyPlanet('desert', 8021)
     snapSeaLevel()
-    const desert = sharedTerrain(8021, currentTerrainSettings()), sampler = new HeightSampler(desert)
-    const sys = new BiomeFloraSystem(scene, world, sampler, new THREE.PerspectiveCamera(55, 16 / 9, 0.2, 2000))
+    const settings = currentTerrainSettings(), plain = sharedTerrain(8021, settings), sampler = new HeightSampler(plain)
+    const level = (x: number, z: number, land: typeof plain) => lavaSurfaceAt(land.lava, x, z, 0), dry = () => false
+    const sites = buildDesertFloraLayout(plain, sampler, level, dry).sites, trees = sites.filter(s => s.species === 'Sunvault')
+    // One tree rides a hill, and a few others make way for ponds with whatever stands round them.
+    const up = trees[0], drowned = trees.filter(t => Math.hypot(wrapDelta(t.x, up.x, plain.size), wrapDelta(t.z, up.z, plain.size)) > 120).slice(0, 5)
+    const shaped = generateTerrain(8021, settings, { sculpt: [{ t: SCULPT.raise, x: up.x, z: up.z, r: 16, a: 4 }, ...drowned.map(({ x, z }) => ({ t: SCULPT.pond, x, z, r: 24, a: 0 }))] })
+    const sys = new BiomeFloraSystem(scene, world, sampler, camera, level, dry), meshes = () => [...sys.group.children] as THREE.InstancedMesh[]
+    /** Every tree of the plan is drawn where the plan has it, seen from beside it. */
+    const drawn = (what: string) => {
+      const at = new THREE.Matrix4(), plan = sys.layout().sites.filter(s => s.species === 'Sunvault')
+      for (const s of plan.slice(0, 12)) {
+        camera.position.set(s.x + 20, s.y + 6, s.z)
+        camera.lookAt(s.x, s.y + 3, s.z)
+        sys.update(1)
+        const there = meshes().filter(m => m.visible && !m.castShadow && m.name.startsWith('Sunvault')).some(m => Array.from({ length: m.count }, (_, i) => new THREE.Vector3().setFromMatrixPosition((m.getMatrixAt(i, at), at)))
+          .some(p => Math.hypot(p.x - s.x, p.y - s.y, p.z - s.z) < 0.01))
+        expect(there, `${what}: the tree at ${s.x.toFixed(0)}, ${s.z.toFixed(0)}`).toBe(true)
+      }
+    }
+    const show = (data: typeof plain) => { sampler.data = data; sys.reseat(); sys.update(1) }
     sys.update(1)
-    const plants = sys.plantCount, material = sys.materialHandle!, disposed = vi.fn()
-    expect(plants).toBeGreaterThan(80)
-    material.addEventListener('dispose', disposed)
-    const gone = vi.fn(), old = sys.group.children as THREE.InstancedMesh[]
-    for (const mesh of old) mesh.addEventListener('dispose', gone)
-    const count = old.length
-    sys.rebuild()
-    sys.update(1)
-    // The compiled shader goes with the last mesh that uses it, so the old ones outlive the first frame of the new.
-    expect(gone, 'an old plant freed before the new ones have drawn').not.toHaveBeenCalled()
+    drawn('at first')
+    const first = meshes(), material = sys.materialHandle!, gone = vi.fn(), springs = sys.floraSprings
+    material.addEventListener('dispose', gone)
+    for (const mesh of first) { mesh.addEventListener('dispose', gone); mesh.geometry.addEventListener('dispose', gone) }
+
+    // Ground made again without a plant in reach of the stroke: not even the springs start anew.
+    show({ ...plain })
+    expect(sys.floraSprings, 'springs under a passing vehicle').toBe(springs)
+
+    show(shaped)
+    expect(sys.layout().sites).toEqual(buildDesertFloraLayout(shaped, sampler, level, dry).sites)
+    expect(sys.plantCount, 'the ponds took a plant').toBeLessThan(sites.length)
+    expect(sys.layout().sites.some(s => s.x === up.x && s.z === up.z && s.y > up.y + 2), 'a tree on the hill').toBe(true)
+    drawn('after the strokes')
+    show(plain)
+    drawn('after the undo')
+    expect(sys.layout().sites).toEqual(sites)
+    expect(meshes().filter(m => !first.includes(m)).map(m => m.name), 'three describes a new mesh in view').toEqual([])
     for (let i = 0; i < RETIRE_FRAMES; i++) freeRetired({})
-    expect(gone, 'old plants freed after that').toHaveBeenCalledTimes(count)
-    expect(sys.plantCount).toBe(plants)
-    expect(sys.materialHandle, 'a new material compiles in view').toBe(material)
-    expect(disposed, 'the skin was thrown away').not.toHaveBeenCalled()
-    // Leaving the planet still frees it.
+    expect(gone, 'something of the plants was thrown away').not.toHaveBeenCalled()
+
+    // More plants than there is room for: the old meshes outlive the first frames of the new, for their shader goes with the last of them.
+    const small = new BiomeFloraForest(new THREE.Group(), trees.slice(0, 2), plain.size, material), group = small['group'], old = [...group.children] as THREE.InstancedMesh[], freed = vi.fn()
+    for (const mesh of old) mesh.addEventListener('dispose', freed)
+    small.plant(sites)
+    for (const m of group.children as THREE.InstancedMesh[]) expect(m.instanceMatrix.count, m.name).toBeGreaterThanOrEqual(sites.filter(s => m.name.startsWith(s.species)).length)
+    expect(freed, 'an old mesh freed before the new one has drawn').not.toHaveBeenCalled()
+    for (let i = 0; i < RETIRE_FRAMES; i++) freeRetired({})
+    expect(freed, 'the meshes that were too small are freed after that').toHaveBeenCalled()
+    const grown = [...group.children]
+    small.plant(trees)
+    small.plant(sites)
+    expect([...group.children].filter(m => !grown.includes(m)).map(m => m.name), 'made only once').toEqual([])
+    small.dispose()
+
+    // Leaving the planet frees everything.
     applyPlanet('volcanic', 42)
     snapSeaLevel()
     sampler.data = sharedTerrain(42, currentTerrainSettings())
-    sys.rebuild()
-    expect(disposed).toHaveBeenCalledTimes(1)
+    sys.reseat()
+    clearRetired()
+    expect(gone.mock.calls.length, 'the plants of a planet that was left').toBeGreaterThan(first.length)
     expect(sys.atlasInfo).toBeNull()
     sys.dispose()
     world.free()
