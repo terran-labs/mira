@@ -55,11 +55,11 @@ export function surfHour(site:Site,size:number,t:number) {
 }
 
 export function schedule(seed:number,site?:Site,size?:number,harvest?:readonly {u:number;v:number}[],
-    sharedSlopeSeed?:number) {
+    sharedSlopeSeed?:number,clock?:{offset:number}) {
   const home=site??{x:0,y:0,z:0,dx:1,dz:0,seed,shore:true}
   const slot=site?.slot??0
   const pack=residents(seed,slot===0), rock=slabPlan(home)
-  const sun=(t:number)=>size ? lightAt(home,size,t) : {x:1,y:.7,z:0,hour:9,up:Infinity,left:Infinity}
+  const sun=(t:number)=>size ? lightAt(home,size,t-(clock?.offset??0)) : {x:1,y:.7,z:0,hour:9,up:Infinity,left:Infinity}
   const fits=(from:number,to:number)=>{
     const mid=(to+from)*.5, light=sun(mid)
     return Math.min(light.up,light.left)>(to-from)*.5+waking
