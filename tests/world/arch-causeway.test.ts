@@ -160,8 +160,8 @@ describe('an arch that stands in water', () => {
     expectDryBothWays(sea, site)
   })
 
-  it('does so on a real world with its islands drowned', () => {
-    const world = { recipe: 'archipelago', seed: 2, spaceBases: 0 }
+  it('does so over inland water on the public Archipelago seed with the sea raised', () => {
+    const world = { recipe: 'archipelago', seed: 8526, spaceBases: 0 }
     const ground = archGroundOf(asPlayed(generateTerrain(world.seed, archWorldSettings(world))), { level: 30, frozen: false })
     const site = archSite(ground, world.recipe, world.seed)
     expect(site.wet).toBe(true)
