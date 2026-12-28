@@ -17,16 +17,25 @@ import * as THREE from 'three/webgpu'
 import { renderGroup, uniform } from 'three/tsl'
 import { headlightDarkGround, LAMP_DARK_GAIN_MAX, lampGroundGain } from '../../../vehicles/effects/lampDarkGround'
 import { HEADLIGHT_GRAZING_RELIEF_END, grazingHeadlightNormalFactor } from '../../../vehicles/effects/headlightSpot'
+import { POOL_BEAM_COLOUR, POOL_PEAK, POOL_REFERENCE } from '../../../vehicles/effects/poolLight'
 import { MAX_SPREAD } from '../../../vehicles/effects/lamps'
 import { RIDE_LAMP_OFF, rideNearFade } from '../../../vehicles/effects/rideLamp'
 
-/** Same peak, reference, core, and warm-white tint as `GroundPools` (pools.ts) so the tunnel floor meets outside ground seamlessly. */
-export const CAVE_HEADLIGHT_PEAK = 5
-export const CAVE_HEADLIGHT_REFERENCE = 0.067
-export const CAVE_HEADLIGHT_CORE = 0.6
-export const CAVE_HEADLIGHT_BEAM_R = 1
-export const CAVE_HEADLIGHT_BEAM_G = 0.9965517
-export const CAVE_HEADLIGHT_BEAM_B = 0.875
+/**
+ * The ground patch's own numbers (poolLight.ts), so a tunnel's floor meets the ground outside without a step. They were
+ * copies once: the patch lost its white centre in #1179 and the rock kept it, whitening the rock's own colour (#1028).
+ */
+export const CAVE_HEADLIGHT_PEAK = POOL_PEAK
+export const CAVE_HEADLIGHT_REFERENCE = POOL_REFERENCE
+/**
+ * Where the light on rock levels off. The patch's hard limit of 2.5 is reached 6 m before a wall, and all of the wall
+ * inside it was one flat disc with a sharp edge; without any limit one beam for both lamps burns a wall out at 3 m,
+ * where the real lamps each light their own half (#1028). This one keeps growing towards the lamp, ever more slowly.
+ */
+export const CAVE_HEADLIGHT_SOFT_SHAPE = 5
+export const CAVE_HEADLIGHT_BEAM_R = POOL_BEAM_COLOUR.r
+export const CAVE_HEADLIGHT_BEAM_G = POOL_BEAM_COLOUR.g
+export const CAVE_HEADLIGHT_BEAM_B = POOL_BEAM_COLOUR.b
 /** Reference distance (m) converting lateral dual-lamp half-spacing into an equivalent outer half-angle widening. */
 export const CAVE_HEADLIGHT_DUAL_REF_M = 12
 
@@ -160,15 +169,15 @@ export function evalCaveHeadlightCpu(
   const distAtten = cutBase * cutBase * Math.min(invD, 2)
   const dist = d2 * invD
   const near = rideNearFade(dist, params.z, params.w)
-  const shape = Math.min(1.5, Math.max(0, (spot * effNL * distAtten) / CAVE_HEADLIGHT_REFERENCE))
+  const strength = (spot * effNL * distAtten) / CAVE_HEADLIGHT_REFERENCE
+  const shape = strength / Math.hypot(1, strength / CAVE_HEADLIGHT_SOFT_SHAPE)
   const albedoLum = 0.2126 * input.albedoR + 0.7152 * input.albedoG + 0.0722 * input.albedoB
   const darkGain = lampGroundGain(albedoLum, input.darkFloor ?? headlightDarkGround.value)
-  const core = shape * shape * CAVE_HEADLIGHT_CORE
-  const gain = st * near
+  const gain = st * near * darkGain * shape
   return [
-    (CAVE_HEADLIGHT_BEAM_R * input.albedoR * darkGain * shape + CAVE_HEADLIGHT_BEAM_R * core) * gain,
-    (CAVE_HEADLIGHT_BEAM_G * input.albedoG * darkGain * shape + CAVE_HEADLIGHT_BEAM_G * core) * gain,
-    (CAVE_HEADLIGHT_BEAM_B * input.albedoB * darkGain * shape + CAVE_HEADLIGHT_BEAM_B * core) * gain,
+    CAVE_HEADLIGHT_BEAM_R * input.albedoR * gain,
+    CAVE_HEADLIGHT_BEAM_G * input.albedoG * gain,
+    CAVE_HEADLIGHT_BEAM_B * input.albedoB * gain,
   ]
 }
 

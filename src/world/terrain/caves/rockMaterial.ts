@@ -30,7 +30,7 @@ import {
   CAVE_HEADLIGHT_BEAM_B,
   CAVE_HEADLIGHT_BEAM_G,
   CAVE_HEADLIGHT_BEAM_R,
-  CAVE_HEADLIGHT_CORE,
+  CAVE_HEADLIGHT_SOFT_SHAPE,
   CAVE_HEADLIGHT_REFERENCE,
   HEADLIGHT_GRAZING_RELIEF_END,
   LAMP_DARK_GAIN_MAX,
@@ -499,22 +499,12 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
               const dist = d2.mul(invD)
               const nearFade = smoothstep(caveHeadlightParams.z, caveHeadlightParams.w, dist)
               const strength = spot.mul(effNL).mul(distAtten).mul(1 / CAVE_HEADLIGHT_REFERENCE).toVar()
-              const shape = clamp(strength, 0, 1.5).toVar()
+              // Levels off softly, so that relief and the curve of a dripstone's tip still show close to the lamp.
+              const shape = strength.mul(inverseSqrt(strength.mul(strength).mul(1 / (CAVE_HEADLIGHT_SOFT_SHAPE * CAVE_HEADLIGHT_SOFT_SHAPE)).add(1)))
               const albedo = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)).max(1e-4)
               const darkGain = caveHeadlightDarkFloor.div(albedo).clamp(1, LAMP_DARK_GAIN_MAX)
               const beam = vec3(CAVE_HEADLIGHT_BEAM_R, CAVE_HEADLIGHT_BEAM_G, CAVE_HEADLIGHT_BEAM_B)
-              // The white centre of the phone beam washes out wet flutes. Fade
-              // back to the ordinary beam where the dripstone meets the roof.
-              const wet = a0.negate().clamp(0, 1)
-              // Keep the change in brightness across a curved tip even where
-              // the flat surfaces have reached the beam's limit of 1.5.
-              If(a0.lessThan(0), () => {
-                const soft = strength.mul(inverseSqrt(strength.mul(strength).mul(1 / (1.5 * 1.5)).add(1)))
-                shape.assign(mix(shape, soft, wet))
-              })
-              const core = mix(float(CAVE_HEADLIGHT_CORE), float(CAVE_HEADLIGHT_CORE / 3), wet)
               const lit = beam.mul(diffuseColor.rgb.mul(darkGain)).mul(shape)
-                .add(beam.mul(shape.mul(shape).mul(core)))
               out.addAssign(lit.mul(caveHeadlightParams.x).mul(nearFade))
             })
           })
