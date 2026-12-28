@@ -1,4 +1,7 @@
 import type { SliceStep } from '../../../../core/sliced'
+import { roadCame } from '../../../terrain/madeGround'
+import { originalHome } from '../homes'
+import { allOf, type Grounds, type HomeRecipe } from '../../home'
 import type { WorldFaunaContext } from '../../worldFauna'
 
 export const COUNT=12, GAP=1.74
@@ -26,7 +29,7 @@ type Habitat=Pick<WorldFaunaContext,'sampler'|'data'|'clear'|'stillWater'|'liqui
 
 /** Survey a hand of water, not just the centre of a pool. A step must
  * land on the same shelf, and a visitor needs a dry approach to it. */
-export function* saltPool(ctx:Habitat):Generator<SliceStep,Pool|undefined> {
+export function* saltPool(ctx:Habitat,preferred?:Pool):Generator<SliceStep,Pool|undefined> {
   const {sampler,data:{size,lava,seed}}=ctx
   const waterAt=ctx.stillWater ?? ctx.liquidHeightAt
   const depth=(x:number,z:number)=>waterAt(x,z)-sampler.heightAt(x,z)
@@ -52,13 +55,17 @@ export function* saltPool(ctx:Habitat):Generator<SliceStep,Pool|undefined> {
       const v=(lo+hi)/2
       if(at(v+.16)<.014 || at(v-.16)>.225 || (j && Math.abs(curve[j-1]-v)>.42)) return
       const p=place(pool,u,v)
-      if(Math.abs(waterAt(p.x,p.z)-water)>.025 || ctx.clear?.(p.x,p.z,1)===false) return
+      if(Math.abs(waterAt(p.x,p.z)-water)>.025 || ctx.clear?.(p.x,p.z,1)===false || (ctx.data.made && roadCame(sampler,p.x,p.z,5))) return
       curve.push(v)
     }
     return pool
   }
   // The long westward view across the public salt pool. Re-survey the
   // shelf even here, since a player can change this seed's ground.
+  if(preferred) {
+    const home=yield* line(preferred.x,preferred.z)
+    if(home) return home
+  }
   if(seed===558900) {
     const home=yield* line(58.639136,-318.650425)
     if(home) return home
@@ -79,4 +86,21 @@ export function* saltPool(ctx:Habitat):Generator<SliceStep,Pool|undefined> {
       if(home) return home
     }
   }
+}
+
+// The full line, a bow around a car and the short walk onto the bank.
+export function poolGrounds(pool:Pool):Grounds {
+  return [-8,0,8].map(u=>{
+    const {x,z}=place(pool,u,1.5)
+    return [x,z,7]
+  })
+}
+
+export const FLAMINGO_HOME:HomeRecipe<Pool>={
+  family:'desert-flamingos',
+  *plan(ctx) {
+    const preferred=ctx.data.made ? yield* originalHome(ctx,FLAMINGO_HOME) : undefined
+    return yield* saltPool(ctx,preferred)
+  },
+  stands:(pool,untouched)=>allOf(poolGrounds(pool),untouched),
 }
