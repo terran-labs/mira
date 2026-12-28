@@ -96,12 +96,13 @@ REST_S = float(os.environ.get('NEXUS_TIDY_REST_S') or 3)  # after some 8,000 fil
 # The folders that hold things for a job. In ~/mira-out and ~/mira-builds these are the loose files: their folders have rules of their own.
 SCRATCH = ('bundles', 'mira-in', 'npc-out', 'mira-tmp', 'mira-logs', 'mira-builds', 'mira-out', '.tmp')
 TREES = HOME / 'mira-wt.noindex'
-# A pack of a build says in its name from which commit it is, and as long as a branch of our clone holds that one it can be packed again. A script that names
+# A pack of a build says in its name from which commit it is, whole or by its first nine letters as our tools write it, and as long as a ref of our clone
+# (a branch, a tag or any other) holds that one it can be packed again. Any other number of letters says nothing sure. A script that names
 # such packs by the start of their names only (`pixel-$n-dist.tgz`) counts as a use of one for four days after it was written: on 28 December 2026 135 of
 # them lay beside the builds, and none had ever gone. What else lies there is used by such a script however old it is.
-PACK = re.compile(r'(?:[\w.-]+-)?([0-9a-f]{9,40})-dist\.(?:tgz|tar\.gz)')
+PACK = re.compile(r'(?:[\w.-]+-)?([0-9a-f]{40}|[0-9a-f]{9})-dist\.(?:tgz|tar\.gz)')
 PACK_S = float(os.environ.get('NEXUS_TIDY_PACK_S') or 4 * 24 * 3600)
-RULE = 2  # raise this when what counts as a use changes: the notes of the old rule are not used then
+RULE = 3  # raise this when what counts as a use changes: the notes of the old rule are not used then
 PICTURES = {'.avi', '.avif', '.bmp', '.gif', '.heic', '.jpeg', '.jpg', '.m4v', '.mkv', '.mov', '.mp4', '.png', '.tif', '.tiff', '.webm', '.webp'}
 OWN_S = float(os.environ.get('NEXUS_TIDY_OWN_S') or 60)  # a file that came this long after build.json is not the build's
 RUNNER, REPO = HOME / 'mira-runner', HOME / 'mira'  # their scripts write a job's own folder only
@@ -929,7 +930,7 @@ def reaches(area, text):
 def packed_again(name):
     """Whether it is a pack of a build that anybody can make once more."""
     m = PACK.fullmatch(name)
-    return bool(m) and on_a_branch(m[1] if len(m[1]) == 40 else m[1][:9])
+    return bool(m) and on_a_branch(m[1])
 
 
 def written(p):

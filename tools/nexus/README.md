@@ -88,7 +88,7 @@ with the queue. A job's checkout has its real path, because a tool of ours that 
 write to it, or the end of the last job that named it, in its command or in a script that this names. An ended job that cannot be read may have
 used anything, also one that names a file of more than 32 MB. A name that a script puts together (`pixel-$n-dist.tgz`) counts for all that begin so,
 but for a pack of a build beside the builds (`<any>-<commit>-dist.tgz`) only for four days after it was written, because it can be packed again while a
-branch holds its commit: `keep` one, or write its name out. Small things, 1 MB or less in all, stay 14 days. A folder in `~/mira-out` that no archive holds goes after the same two days, however
+ref of our clone holds its commit, given whole or by nine letters: `keep` one, or write its name out. Small things, 1 MB or less in all, stay 14 days. A folder in `~/mira-out` that no archive holds goes after the same two days, however
 small it is, and what is in `~/.tmp` after 24 hours. These stay as long as their reason holds:
 
 - what a waiting or running job names. `~/bundles/$x` or `cd ~/bundles` keeps all of that folder until the job has run, so write the names out,

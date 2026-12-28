@@ -141,7 +141,7 @@ NEXUS_TIDY_SMALL_S=1 tidy > "$H/small.txt"; ok 'small ones go after their longer
 # The numbers of our home folder count what lies behind the links, once.
 ok 'the measurement counts the folders on the other disk' 'python3 -I -c "import json, sys; k = json.load(open(sys.argv[1]))[\"kinds\"]; sys.exit(not (k[\"bundles\"] > 0.0001 and k[\"mira\"] > 0))" "$Q/space.json" 2>/dev/null'
 # What a job used counts for as long as the longest limit, and the later of two uses.
-python3 -I - "$HERE" "${C:0:9}" 2>&1 <<'PY' | quiet > "$H/used.txt"
+python3 -I - "$HERE" "$C" 2>&1 <<'PY' | quiet > "$H/used.txt"
 import importlib.util, json, os, sys, time
 spec = importlib.util.spec_from_file_location('tidy', f'{sys.argv[1]}/nexus-tidy.py'); t = importlib.util.module_from_spec(spec); spec.loader.exec_module(t)
 note, done, now = t.ROOT / 'scratch.json', t.ROOT / 'done', time.time()
@@ -160,13 +160,13 @@ def when(name): return round((now - used[name]) / 86400) if name in used else 'n
 use('23', 3, 'node ~/bundles/list.json'); used = t.lately_used(); print('large', (b / 'list.json').stat().st_size > 5e6, when('bundles/used.sh'), when('bundles/other.sh'))
 said = json.loads(note.read_text()); said['used']['bundles/other.sh'] = now; said.pop('rule'); note.write_text(json.dumps(said)); used = t.lately_used(); print('old rule', when('bundles/other.sh'))
 t.READ_MOST = 1 << 22; note.unlink(); used = t.lately_used(); print('too large', when('bundles/other.sh'))
-of = f'-{sys.argv[2]}-dist.tgz'  # a commit on a branch
+whole = sys.argv[2]; of, wrong = f'-{whole[:9]}-dist.tgz', f'pack-{whole[:9]}{"0" if whole[9] != "0" else "1"}-dist.tgz'  # a commit on a branch, and one that begins like it
 def lies(folder, name, at): (folder / name).write_text('x'); os.utime(folder / name, (at, at))
-for name, age in ((f'pack-old{of}', 6), (f'pack-new{of}', 3), (f'pack-named{of}', 6), ('pack-list.json', 6), ('pack-sky-on.tgz', 6), ('pack-lost-000000000-dist.tgz', 6)): lies(packs, name, now - age * 86400)
+for name, age in ((f'pack-old{of}', 6), (f'pack-new{of}', 3), (f'pack-named{of}', 6), ('pack-list.json', 6), ('pack-sky-on.tgz', 6), ('pack-lost-000000000-dist.tgz', 6), (wrong, 6), (f'pack-{whole}-dist.tar.gz', 6)): lies(packs, name, now - age * 86400)
 lies(b, f'pack-old{of}', now - 6 * 86400); (done / '23.json').unlink(); note.unlink()
 use('24', 1, f'for n in 1 2; do tar -xf ~/mira-builds/pack-$n.tgz; tar -xf ~/bundles/pack-$n.tgz; done; ls ~/mira-builds/pack-named{of}'); used = t.lately_used()
 print('packs', *[when(f'mira-builds/pack-{n}{of}') for n in ('old', 'new', 'named')], 'elsewhere', when(f'bundles/pack-old{of}'))
-print('others', *[when(f'mira-builds/pack-{n}') for n in ('list.json', 'sky-on.tgz', 'lost-000000000-dist.tgz')])
+print('others', *[when(f'mira-builds/{n}') for n in ('pack-list.json', 'pack-sky-on.tgz', 'pack-lost-000000000-dist.tgz', wrong)], 'whole', when(f'mira-builds/pack-{whole}-dist.tar.gz'))
 # One gets four days old between two jobs that are looked at together, and only the first of them names it.
 at = (now - 86400) // 7200 * 7200 + 600; lies(packs, f'pack-turns{of}', at + 1800 - 4 * 86400); note.unlink(); os.utime(done / '24.json', (at, at)); use('25', 1, 'x'); os.utime(done / '25.json', (at + 3600, at + 3600)); used = t.lately_used()
 print('turns', used.get(f'mira-builds/pack-turns{of}') == at + 3600, when(f'mira-builds/pack-old{of}'))
@@ -177,7 +177,7 @@ ok 'a list of 5 MB that an ended job names is read: what it names was used, and 
 ok 'notes that were made by an older rule are not used' 'grep -q "^old rule never$" "$H/used.txt"'
 ok 'and when one is too large even for that, everything may have been used' 'grep -q "^too large 3$" "$H/used.txt"'
 ok 'a script that names packs beside the builds by the start of their names keeps those of the last four days, and each that it names in full' 'grep -q "^packs never 1 1 elsewhere 1$" "$H/used.txt"'
-ok 'what else lies there it keeps however old it is, and a pack whose commit no branch holds' 'grep -q "^others 1 1 1$" "$H/used.txt"'
+ok 'what else lies there it keeps however old it is, and a pack whose commit no ref holds or whose tenth letter is another' 'grep -q "^others 1 1 1 1 whole never$" "$H/used.txt"'
 ok 'and a pack that got too old only after that job, though it is looked at together with a later one' 'grep -q "^turns True never$" "$H/used.txt"'
 # A result goes a week after its last change, unless somebody keeps it, a waiting job needs it, or it has what nobody can make again.
 R="$Q/results"; id() { echo "1220-10000$1-capture-aaaaaaaa$1"; }; LOST=$(G commit-tree 'HEAD^{tree}' -m 'on no branch' < /dev/null)
