@@ -1939,6 +1939,11 @@ export class FarView {
     return round.add(this.uSunlight.mul(gleam))
   }
 
+  /** As in Environment's hemisphere light, a hill takes skylight but leaves the ground bounce. */
+  private fillLight(n: N, sky: N): N {
+    return mix(this.uFillGround, this.uFillSky.mul(sky), n.y.mul(0.5).add(0.5)).add(this.around(n).mul(Math.PI))
+  }
+
   /**
    * What a matt face takes from all it looks on, sky and lit ground, over the light `uFillSky` and
    * `uFillGround` already give it: the game's materials take both. Times its colour.
@@ -2072,7 +2077,7 @@ export class FarView {
       const rough: N = clamp(mix(mix(mid.mul(0.04).add(fine.mul(0.03)).add(plate.mul(0.07)).add(groove.mul(0.3)).add(0.39), this.uWeather.w, settled), float(0.96), soil).sub(soaked.mul(0.62)), 0.06, 1)
       // A shadow within a shadow is no darker: the ring's or the hill's, whichever leaves less.
       const hill: N = this.hillShade(world), shade: N = min(this.archShade(at), hill.x).toVar()
-      const fill = mix(this.uFillGround, this.uFillSky, n.y.mul(0.5).add(0.5)).mul(hill.y).add(this.around(n).mul(Math.PI))
+      const fill = this.fillLight(n, hill.y)
       // A little of the stone is metal (`metalnessNode`), which has no colour of its own but in its reflection.
       const lit: N = albedo.mul(0.87).mul(this.uSunlight.mul(max(dot(n, this.uKey), 0)).mul(shade).add(fill)).div(Math.PI).toVar()
       lit.addAssign(this.polish(n, normalize(world.sub(cameraPosition)), rough, shade))
@@ -2101,7 +2106,7 @@ export class FarView {
       // Walls are single sheets: the side in view is the one that is lit. A crown is lit as the round thing it is.
       const n: N = own.mul(select(dot(own, sight).greaterThan(0).and(leaf.lessThan(0.5) as N), float(-1), float(1)))
       const albedo = pow(tint.rgb, vec3(2.2)).mul(fastNoise3(world.mul(0.12)).mul(0.1).add(fastNoise3(world.mul(0.7).add(5.1)).mul(0.07)).add(1)).toVar()
-      const hill: N = this.hillShade(world), fill = mix(this.uFillGround, this.uFillSky, n.y.mul(0.5).add(0.5)).mul(hill.y).add(this.around(n).mul(Math.PI))
+      const hill: N = this.hillShade(world), fill = this.fillLight(n, hill.y)
       // Leaves pass light round and through: a crown is never black on its far side, and glows with the sun behind it.
       const facing = dot(n, this.uKey), through = pow(max(dot(sight, this.uKey), 0), 4).mul(0.35)
       const sun = mix(max(facing, 0), max(facing.mul(0.75).add(0.25), 0).add(through), leaf)
@@ -2186,7 +2191,7 @@ export class FarView {
       // Lit as the game lights its ground: the sun's light by the angle it strikes at, the sky's
       // hemisphere fill and its map, all over pi for a matt surface. No strength of its own to tune.
       const sun = max(dot(n, this.uKey), 0)
-      const hill: N = this.hillShade(world), fill = mix(this.uFillGround, this.uFillSky, n.y.mul(0.5).add(0.5)).mul(hill.y).add(this.around(n).mul(Math.PI))
+      const hill: N = this.hillShade(world), fill = this.fillLight(n, hill.y)
       const open: N = coarse ? hill.x : min(this.archShade(vec3(dot(world, this.uSiteR), world.y.sub(this.uSill), dot(world, this.uSiteN))), hill.x).toVar()
       const shaded = sun.mul(open)
       const lit = albedo.mul(this.uSunlight.mul(shaded).add(fill)).div(Math.PI).toVar()
