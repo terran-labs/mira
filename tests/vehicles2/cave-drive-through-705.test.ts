@@ -23,7 +23,7 @@ import { Vector3 } from 'three/webgpu'
 import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { Hovercraft, hoverPadRange } from '../../src/vehicles/Hovercraft'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
-import { centreline, floorAt, toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { FLOOR_LIFT, centreline, floorAt, toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { BOUNDING_VEHICLES, GRAVITIES, OTHER_TERRAINS, VEHICLES, dryMouth, faultsFor, kindOf, mouths, rig, seaOnly, terrainMouths, trappedFor, worldMouths } from './caveDriveScenarios'
 import { LONG_SWEEPS, sweepName } from '../longSweeps'
 
@@ -49,7 +49,9 @@ it('hovers through a real opening, steers and backs up under the hill, then exit
     game.time += FIXED_DT
     const p = v.body.translation()
     toLocal(c, p.x, p.z, local)
-    const altitude = p.y - floorAt(c, local.s)
+    // The floor ends where the hillside drops away outside either portal.
+    // Measure against the cut even if the craft has flown up onto the hill.
+    const altitude = p.y - Math.min(m.ground.heightAt(p.x, p.z), floorAt(c, local.s) + FLOOR_LIFT)
     low = Math.min(low, altitude)
     high = Math.max(high, altitude)
   }
