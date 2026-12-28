@@ -3,6 +3,7 @@ import { defineParam } from '../../../../../shared/params'
 import { qualityLevel, resolvedQualityProfile } from '../../../../core/quality'
 import { freezeMatrix } from '../../../staticMatrix'
 import type { TerrainData } from '../../generate'
+import { HeightSampler } from '../../sampler'
 import type { CavernPlacement } from '../cavernShape'
 import type { CavernRockMesh, CavernVolume } from '../cavernVolume'
 import { isSubmergedCavern } from '../seaCaveLayout'
@@ -37,6 +38,7 @@ export interface CavernWondersCounts {
 }
 
 export interface CavernWondersPlan {
+  ground?: HeightSampler
   rock?: CavernRockMesh
   placement: CavernPlacement
   palette: BiomeWonderPalette
@@ -75,7 +77,7 @@ export function planCavernWonders(
   }
   const buckets = indexCavernRockSurface(c, volume)
   const sites = planSpeleothems(c, buckets)
-  return { placement: c, palette, rock: volume.rock, speleothems: sites.filter(site => site.seed / 0x100000000 < density) }
+  return { placement: c, palette, ground: new HeightSampler(data), rock: volume.rock, speleothems: sites.filter(site => site.seed / 0x100000000 < density) }
 }
 
 export function buildCavernWondersGeometry(
@@ -87,7 +89,7 @@ export function buildCavernWondersGeometry(
   const c = plan.placement
   const pal = plan.palette
 
-  const speleothems = buildSpeleothems(bd, c, plan.speleothems, pal, lod, plan.rock)
+  const speleothems = buildSpeleothems(bd, c, plan.speleothems, pal, lod, plan.rock, plan.ground)
   return { ...bd.data(), counts: { speleothems } }
 }
 

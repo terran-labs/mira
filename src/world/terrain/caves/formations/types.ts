@@ -11,6 +11,7 @@ import {
   tunnelEndS,
 } from '../cavernShape'
 import type { CavernVolume } from '../cavernVolume'
+import type { HeightSampler } from '../../sampler'
 import type { FindGeometryData } from '../caveFinds'
 
 export interface RGB {
@@ -208,7 +209,31 @@ export function verticesReachClearLane(
   pos: readonly number[],
   startFloatIndex: number,
   extraSideMargin = 0.45,
+  ground?: HeightSampler,
 ): boolean {
+  return laneScale(c, pos, startFloatIndex, extraSideMargin, ground) === 0
+}
+
+/** Keep the roof seam fixed and lift both lobes together. The horizontal
+ * footprint stays put, so the tightest vertex sets the scale in one pass. */
+export function fitHangingStone(
+  c: CavernPlacement, pos: number[], start: number, ground: HeightSampler,
+  anchorY: (i: number) => number,
+): boolean {
+  const scale = laneScale(c, pos, start, 0.45, ground, anchorY)
+  if (scale < 1 / 3) return false
+  if (scale < 1) for (let i = start; i < pos.length; i += 3) {
+    const y = pos[i + 1]
+    pos[i + 1] = y + Math.max(0, anchorY(i) - y) * (1 - scale)
+  }
+  return true
+}
+
+function laneScale(
+  c: CavernPlacement, pos: readonly number[], startFloatIndex: number, extraSideMargin: number,
+  ground?: HeightSampler, anchorY?: (i: number) => number,
+): number {
+  let scale = 1
   const endS = tunnelEndS(c)
   const laneHalf = CLEAR_LANE_HALF + extraSideMargin
   const mp = c.magmaPool
@@ -220,17 +245,23 @@ export function verticesReachClearLane(
     const wz = pos[i + 2] + c.centreZ
     if (mp) {
       const mdx = wx - mp.x, mdz = wz - mp.z
-      if (mdx * mdx + mdz * mdz < mpRSq) return true
+      if (mdx * mdx + mdz * mdz < mpRSq) return 0
     }
     toLocal(c, wx, wz, _loc)
     const sc = _loc.s < -c.apron ? -c.apron : _loc.s > endS ? endS : _loc.s
-    const floor = floorAt(c, sc)
-    // Low flush features below 0.32 m (rimstone pool lip) stay strictly under Leviathan UNDER_GAP (0.45 m);
-    // high ceiling features above CLEAR_LANE_TOP + 0.45 m stay strictly clear of Leviathan roof.
-    if (wy < floor + 0.32 || wy > floor + CLEAR_LANE_TOP + 0.45) continue
-    if (clearLaneDistance(c, _loc.s, _loc.t) < laneHalf) return true
+    const planned = floorAt(c, sc)
+    if (!anchorY && wy < planned + 0.32) continue
+    // The cut can leave a higher shoulder than the planned floor (#1383, Alpine 7).
+    const floor = ground ? Math.max(planned, ground.heightAt(wx, wz)) : planned
+    const top = floor + CLEAR_LANE_TOP + 0.45
+    if (wy > top) continue
+    if (clearLaneDistance(c, _loc.s, _loc.t) >= laneHalf) continue
+    if (!anchorY) return 0
+    const roof = anchorY(i)
+    if (roof <= top) return 0
+    scale = Math.min(scale, (roof - top) / (roof - wy))
   }
-  return false
+  return scale
 }
 
 /**
