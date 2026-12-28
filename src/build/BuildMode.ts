@@ -1282,8 +1282,9 @@ export class BuildMode {
       const c = pieceCenter(piece)
       const d = Math.hypot(wrapDelta(c.x, hit.x, this.size), wrapDelta(c.z, hit.z, this.size))
       const own = floor !== undefined && pieceTops(piece).some(t => Math.abs(t.y - floor) < 0.1)
-      // On a floor, only the floor itself and what stands on it: never what is a storey further up or down in the same tower.
-      if (floor !== undefined && !own && (floor < Math.min(piece.y, piece.y2 ?? piece.y) - 0.8 || floor > Math.max(piece.y, piece.y2 ?? piece.y) + 0.8)) continue
+      // On a floor, only the floor itself and what stands on it: never what is a storey further up or down in the same
+      // tower, nor a deck on columns, which has a floor of its own to point at.
+      if (floor !== undefined && !own && (pieceKind(piece.k)?.columns || floor < Math.min(piece.y, piece.y2 ?? piece.y) - 0.8 || floor > Math.max(piece.y, piece.y2 ?? piece.y) + 0.8)) continue
       // The smallest piece under the cursor wins, so a spire on a plaza can be picked off it. Of two as large, the floor pointed at.
       const r = pieceRadius(piece), size = own ? r - 0.01 : r
       if (d <= r && size < bestD) { best = piece; bestD = size }
