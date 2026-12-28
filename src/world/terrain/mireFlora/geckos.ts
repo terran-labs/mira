@@ -68,8 +68,15 @@ function* plantFeet(perch: Perch, plant: T.Mesh) {
   return offsets
 }
 
+export interface GeckoPlan {
+  circles: Circle[]
+  searchMs: number
+  flowers?: readonly { x: number; z: number }[]
+  drawn?: Water
+}
+
 export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host[],
-  prepared: { circles: Circle[]; searchMs: number; flowers?: readonly { x: number; z: number }[]; drawn?: Water }, water: Water,
+  prepared: GeckoPlan, water: Water,
   caves?: Pick<import('../caves/Caverns').Caverns, 'watchInterior'>, game?: Game) {
   const { size, seed } = sampler.data
   const { circles, searchMs, flowers, drawn } = prepared

@@ -23,7 +23,7 @@ import { grow, species, type Kind } from './flora'
 import type { Game } from '../../../core/Game'
 import { drain } from '../../../core/sliced'
 import { circleSteps } from './geckoSites'
-import { createGeckos } from './geckos'
+import { createGeckos, type GeckoPlan } from './geckos'
 import { FloatingPads, newPad, type Pad, type PadMover } from '../floatingPads'
 import { padMovers } from '../padMovers'
 import { paintVeins, surface } from './surface'
@@ -106,8 +106,14 @@ export const MIRE_LOD = registerLodKind({
   reaches: () => [(view.small ? 18 : 40) * view.detail, (view.small ? 50 : 105) * view.detail],
 })
 
+interface GrovePlan extends GeckoPlan {
+  sites: ReturnType<typeof mireSites>
+  lobes: ReturnType<typeof mireLobes>
+  enabled: boolean
+}
+
 export function* prepareGrove(sampler: HeightSampler, water: WaterIn, grottos: readonly Site[], drawn?: Water,
-  blooms?: readonly { x: number; z: number }[], reseating = false) {
+  blooms?: readonly { x: number; z: number }[], reseating = false): Generator<void, GrovePlan | null> {
   const sites = mireSites(sampler, water, grottos), lobes = mireLobes(sampler, water, grottos)
   if (!sites.length) return null
   if (reseating || !isFeaturePermitted(resolveBiomeContext({ settings: sampler.data.settings }), 'fauna:mire-geckos')) {
@@ -190,7 +196,7 @@ function claimSkin(kept: { skin?: GroveSkin } | undefined, masked: boolean, plan
 
 export function createGrove(scene: T.Scene, sampler: HeightSampler, level: WaterIn, grottos: readonly Site[],
   world?: RAPIER.World, caves?: Pick<import('../caves/Caverns').Caverns, 'watchInterior'>,
-  prepared?: ReturnType<typeof prepareGrove> extends Generator<unknown, infer Plan> ? Plan : never,
+  prepared?: GrovePlan | null,
   game?: Game, defer = false, kept?: { skin?: GroveSkin }) {
   if (prepared === undefined) prepared = drain(prepareGrove(sampler, level, grottos, undefined, undefined, !!kept?.skin?.geckos))
   if (!prepared) return null
