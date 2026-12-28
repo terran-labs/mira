@@ -2513,6 +2513,7 @@ export class ProceduralTerrain implements Terrain {
     stage(ready ? 'adopt worker heights' : 'generate')
     // A crossing can let the driver go before the scenery stands. Change trunks with the ground.
     const crossing = !reshaping && (atOnce || !!this.unseen || !!this.data.worldArch)
+    if (crossing) this.oldRails = true
     const covered = () => crossing && token !== 0 && !asked && this.crossingCovered?.() === true
     const forest = crossing ? this.trees.rebuildSteps() : undefined
     const colliderStart = longFrames.start()
@@ -2578,6 +2579,7 @@ export class ProceduralTerrain implements Terrain {
         }
       } else this.spaceBases.rebuild(changed)
       this.basesVersion = this.version
+      this.oldRails = false
       stage('spaceBases')
       yield
       if (superseded()) return
@@ -2736,7 +2738,7 @@ export class ProceduralTerrain implements Terrain {
     else this.trees.rebuild()
     if (pause) yield
     this.monument.rebuild(changed); if (pause) yield
-    if (!crossing) { this.spaceBases.rebuild(changed); if (pause) yield }
+    if (!crossing) { this.spaceBases.rebuild(changed); this.oldRails = false; if (pause) yield }
     this.spawnPad.rebuild(); if (pause) yield
     this.benthic.rebuild(changed); if (pause) yield
     this.seabed.rebuild(); if (pause) yield
@@ -3056,7 +3058,10 @@ export class ProceduralTerrain implements Terrain {
     return minScale
   }
 
+  // A crossing can time out after the ground changes but before its bases replace the old ones.
+  private oldRails = false
   railsNear(x: number, z: number, radius: number): readonly RailLine[] {
+    if (this.oldRails) return NO_RAILS
     return this.spaceBases?.railsNear(x, z, radius) ?? NO_RAILS
   }
 
