@@ -132,3 +132,31 @@ it('goes on where one stroke follows another before the first is planted', () =>
     expect(drawn(cover)).toEqual(wild)
   } finally { cover.dispose(); fresh.dispose() }
 }, 60_000)
+
+it('gets round to every plant though one stroke follows another sooner than it can, while the camera moves on', () => {
+  applyPlanet('swamp', 562949, { fresh: true })
+  snapSeaLevel()
+  const data = sharedTerrain(562949, currentTerrainSettings()), start = meadow(new HeightSampler(data))
+  const camera = new THREE.PerspectiveCamera(), sampler = new HeightSampler(data)
+  camera.position.set(start.x, sampler.heightAt(start.x, start.z) + 2, start.z)
+  const cover = new GroundCover(new THREE.Scene(), sampler, camera, () => 1, null, undefined, true)
+  const layers = () => (cover as unknown as { layers: { cellX: Int32Array }[] }).layers
+  try {
+    cover.sliceMs = Infinity
+    cover.update()
+    cover.sliceMs = 0
+    const plots = layers().map(l => l.cellX.length), all = plots.reduce((a, b) => a + b), visited = plots.map(n => new Uint8Array(n))
+    expect(plots.length).toBeGreaterThan(1)
+    for (let stroke = 0; stroke < 4 * plots.length; stroke++) {
+      const was = sampler.data
+      sampler.data = { ...data, scatter: [{ k: SCATTER.clear, x: start.x, z: start.z + 400 + stroke, r: 6, d: 1, s: 1 }] }
+      cover.rebuild(true, changedGround(was, sampler.data))
+      const waiting = layers()[0].cellX[0]
+      camera.position.x += 2
+      // Time for a sixth of them all, sixteen to a frame.
+      for (let planted = 0; planted < all / 6; planted += 16) cover.update()
+      layers().forEach((l, i) => l.cellX.forEach((x, s) => { if (x !== waiting) visited[i][s] = 1 }))
+    }
+    expect(visited.map((v, i) => v.reduce((a, b) => a + b, 0) / plots[i])).toEqual(plots.map(() => 1))
+  } finally { cover.dispose() }
+}, 60_000)

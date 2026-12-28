@@ -1402,6 +1402,8 @@ class Layer {
       this.slotOffX = was.slotOffX; this.slotOffZ = was.slotOffZ
       this.activeCount = was.activeCount
       this.first = was.first
+      // The lap goes on from here: begun at the first slot at each of many strokes, it would never reach the last.
+      this.cursor = was.cursor
     }
     const data = sampler.data
     if (data.settings.look === LOOK_ALPINE && data.settings.alpineRelief === 4 && alpineLandscapeEnabled(data)) {
@@ -4529,6 +4531,7 @@ export class GroundCover implements System {
       }
     }
     if (kept) this.dropMerged(kept)
+    this.turn = goesOn ? (this.turn + 1) % this.layers.length : 0
     if (goesOn) {
       const at = markPainted(new GroundTiles(data.size), before?.scatter, data.scatter), { x, z } = this.camera.position
       if (moved) at.add(moved)
@@ -4655,6 +4658,8 @@ export class GroundCover implements System {
   private lastFootDt = -1
   private lastFootBlend = 0
   private readonly compactBudget = { used: false, replantUsed: false, strokeFirst: false }
+  /** The layer planted first since the last stroke. Each has its turn, or the later ones would wait for as long as somebody goes on painting. */
+  private turn = 0
 
   update(dt = 1 / 60): void {
     if (this.disposed) return
@@ -4786,7 +4791,7 @@ export class GroundCover implements System {
     this.compactBudget.used = false
     this.compactBudget.replantUsed = false
     for (let li = 0; li < this.layers.length; li++) {
-      const l = this.layers[li]
+      const l = this.layers[(li + this.turn) % this.layers.length]
       const kind = l.kind
       // Night life is planted all day and stays in the draw list all day: by day each light
       // is a quad of no size (fireflies.ts), so its pipeline is built with the world's first
@@ -4805,6 +4810,7 @@ export class GroundCover implements System {
       if (kind === 'grass' && lChanged) shadeChanged = true
       if (kind !== 'motes' && lChanged) plantsChanged = true
     }
+    if (this.turn && this.layers.every(l => l.settled)) this.turn = 0
     this.shadePuddles(p.x, p.z, plantsChanged, blended)
     // The coverage map + mip chain is ~41 kB: computing mips on CPU (~30 us) avoids 7 GPU mipmap render passes per scroll.
     if (shadeChanged) this.updateCoverMipmaps()

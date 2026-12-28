@@ -35,6 +35,7 @@ export class GroundTiles {
   /** All the ground within `reach` metres of (x, z), wherever in its own tile that is: near a corner it reaches the tile across from it. */
   cover(x: number, z: number, reach: number): void {
     const step = this.size / SIDE, n = Math.ceil(reach / step)
+    this.mark(x, z)
     for (let j = -n; j <= n; j++) for (let i = -n; i <= n; i++) if (Math.hypot(Math.max(0, Math.abs(i) - 1), Math.max(0, Math.abs(j) - 1)) * step < reach) this.mark(x + i * step, z + j * step)
   }
 
