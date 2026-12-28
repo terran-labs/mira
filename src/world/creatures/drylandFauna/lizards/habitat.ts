@@ -1,3 +1,7 @@
+import { plantStack } from '../../../terrain/plantSpace'
+import { structuralOccupancy } from '../../../terrain/sceneryOccupancy'
+import { saltPool, type Pool } from '../flamingos/pool'
+import { SLAB_RIM, RAMP_FOOT } from './slabPlan'
 import { hash2 } from '../../../terrain/noise'
 import type { TerrainData } from '../../../terrain/generate'
 import type { WorldFaunaContext } from '../../worldFauna'
@@ -9,6 +13,12 @@ export interface Site {
   x: number; z: number; y: number
   dx: number; dz: number
   shore: boolean; seed: number
+  /** The family number survives changes of bank. Both courts now face water. */
+  slot?: 0|1
+  /** World height at the toe of the ramp. The bank is local metres along +u. */
+  rampY?: number
+  pond?: {x:number; z:number; water:number; bank:number}
+  approach?: {x:number; y:number; z:number; side:number}
 }
 export function desert(data: Pick<TerrainData,'settings'>) {
   return data.settings.look === DESERT && matchesDrylands(data)
@@ -18,7 +28,7 @@ export function world(site: Site, u: number, v: number) {
   return { x: site.x + u*site.dx - v*site.dz, z: site.z + u*site.dz + v*site.dx }
 }
 
-// On a narrow bank use the dry shoulder already checked by siteAt.
+// The original flat game and its four resting places.
 export const shoulders = [-1,1].flatMap(side=>[-1,1].map(end=>({u:1.36*end,v:3*side})))
 export const ledge={ width:1.12, depth:.53, height:.17, buried:.066 }
 
@@ -38,103 +48,197 @@ export function circuit(angle: number) {
   return { u, v: (3.4+.95*Math.sin(u*.8))*Math.sin(angle) }
 }
 
-type Habitat = Pick<WorldFaunaContext,'data'|'sampler'|'clear'|'bare'|'stillWater'|'liquidHeightAt'>
+type Habitat = Pick<WorldFaunaContext,'data'|'sampler'|'clear'|'bare'|'stillWater'|'liquidHeightAt'|'desertPlants'>
+type Pond = {x:number; z:number; surface:number; radius:number}
+type Bank = {site:Site; pond:Pond; cost:number; gap:number}
+const line=Array.from({length:97},(_,i)=>circuit(i*Math.PI/48))
 
-export function* territories(ctx: Habitat) {
-  const { data, sampler } = ctx
+const room={id:'sandstone',bands:[
+  {y0:-.4,y1:2.35,hx:0,hz:0,hr:1,sx:0,sz:0,sr:0},
+]}
+// Reserve the bank even before a flock is mounted. A changed ground or water
+// survey gets its own answer. A cancelled search stores nothing.
+const banks=new WeakMap<TerrainData,{water:Habitat['liquidHeightAt'];clear:Habitat['clear'];flock?:Pool}>()
+function* reserved(ctx:Habitat) {
+  const water=ctx.stillWater??ctx.liquidHeightAt, old=banks.get(ctx.data)
+  if (old && old.water===water && old.clear===ctx.clear) return old.flock
+  const flock=yield* saltPool(ctx)
+  banks.set(ctx.data,{water,clear:ctx.clear,flock})
+  return flock
+}
+
+export function* territories(ctx:Habitat) {
+  const {data,sampler,desertPlants}=ctx
   const sites:Site[]=[]
-  if (!desert(data)) return sites
-  const pad = data.layout.spawns[0]
-  if (!pad) return sites
-  const { seed, size, lava } = data
-  const water = ctx.stillWater ?? ctx.liquidHeightAt
-  const clear = ctx.bare ?? ctx.clear
-  const height = (x: number,z: number) => sampler.heightAt(x,z)
-  const dry = (x: number,z: number) => height(x,z) > water(x,z)
-  function* siteAt(x: number,z: number,dx: number,dz: number,shore: boolean) {
-    if (Math.max(Math.abs(x),Math.abs(z)) > size/2-28 || !dry(x,z)) return
-    if (data.spaceBases?.some(b => Math.hypot(b.x-x,b.z-z)<b.footprintRadius+25)) return
-    const y = height(x,z)
-    if (!Number.isFinite(y) || (clear && !clear(x,z,4))) return
-    const site = { x,z,y,dx,dz,shore,seed:hash2(1389,Number(shore),seed) }
-    // Leave a clear rim for spectators, curious steps and a quick getaway.
-    for (let i=-3;i<=3;i++) for (let j=-3;j<=3;j++) {
-      const p = world(site,i,j), h = height(p.x,p.z)
-      if (h <= water(p.x,p.z)+.08 || Math.abs(h-y)>.12*Math.hypot(i,j)+.02) return
-    }
-    let wet = 0, last = y
-    for (let i=0;i<=96;i++) {
-      if (i%16===0) yield
-      const {u,v} = circuit(i*Math.PI/48), p = world(site,u,v)
-      const floor = height(p.x,p.z), w = water(p.x,p.z)
-      const h = Math.max(floor,w)
-      if (!Number.isFinite(h) || Math.abs(last-h)>.42 || (clear && !clear(p.x,p.z,1.35))) return
-      last = h
-      if (w >= floor) wet++
-    }
-    if (shore ? wet>=12 : wet===0) return site
-  }
+  if (!desert(data) || !data.layout.spawns.length) return sites
+  const {seed,size,lava}=data,ponds:Pond[]=[...lava.pools,...(lava.lake?[lava.lake]:[])]
+  const water=ctx.stillWater??ctx.liquidHeightAt
+  const height=(x:number,z:number)=>sampler.heightAt(x,z)
+  const dry=(x:number,z:number)=>height(x,z)>water(x,z)
+  const flock=yield* reserved(ctx)
+  const taken=structuralOccupancy(data)
+  const clear=(x:number,z:number,r:number)=>ctx.clear?.(x,z,r)!==false && ctx.bare?.(x,z,r)!==false
+  const free=(x:number,z:number,r:number,y:number)=>clear(x,z,r) &&
+    !taken.overlaps(x,z,r) && (!flock || Math.hypot(flock.x-x,flock.z-z)>17+r) &&
+    (!desertPlants?.count || desertPlants.mayStand(plantStack(room,'court',{x,y,z,yaw:0,girth:r,height:1})))
+  const onPond=(p:Pond,x:number,z:number)=>Math.hypot(x-p.x,z-p.z)<p.radius &&
+    height(x,z)<=p.surface && Math.abs(water(x,z)-p.surface)<.015
 
-  // Search inland pools first. On a planet with only a sea, follow
-  // radial transects from the landing area to the first wet sample.
-  const pools = [...lava.pools, ...(lava.lake ? [lava.lake] : [])]
-  for (const shore of [true,false]) {
-    const from = shore ? [...pools.slice(0,8),pad] : [pad]
-    search: for (const center of from) {
-      const inland = 'radius' in center
+  // The first family should still be at the pond people remember. Repeat
+  // the original shore search just until its first loop reaches a real pond.
+  function* remembered() {
+    for (const pond of ponds.slice(0,8)) {
+      if (dry(pond.x,pond.z)) continue
       for (let i=0;i<80;i++) {
         yield
-        const a = i*2.399963 + (seed%137)
-        let dx = Math.cos(a), dz = Math.sin(a)
-        let x = center.x, z = center.z
-        if (shore) {
-          let lo = 0, hi = 0
-          if (inland) {
-            hi = center.radius+35
-            if (dry(x,z) || !dry(x+dx*hi,z+dz*hi)) continue
-          } else {
-            for (hi=24;hi<size*.6;hi+=24) {
-              if (hi%384===0) yield
-              if (!dry(x+dx*hi,z+dz*hi)) break
-              lo = hi
-            }
-            if (hi>=size*.6) continue
-          }
-          while (hi-lo>.25) {
-            const m = (hi+lo)/2
-            if (dry(x+dx*m,z+dz*m)===inland) hi=m
-            else lo=m
-          }
-          x+=dx*hi; z+=dz*hi
-          if (inland) { dx=-dx; dz=-dz }
+        const a=i*2.399963+seed%137, dx=-Math.cos(a),dz=-Math.sin(a)
+        let lo=0,hi=pond.radius+35
+        if (!dry(pond.x-dx*hi,pond.z-dz*hi)) continue
+        while(hi-lo>.25) {
+          const m=(hi+lo)*.5
+          if (dry(pond.x-dx*m,pond.z-dz*m)) hi=m
+          else lo=m
         }
-        for (const d of shore ? [-7,-11,-15] : [36,58,83,118]) {
-          yield
-          const site = yield* siteAt(x+d*dx,z+d*dz,dx,dz,shore)
-          if (site) {
-            const shelves:Shelf[]=[]
-            for (const shoulder of shoulders) {
-              let best=shoulder
-              // Follow the dry shoulder out to a quiet flat place.
-              for (const reach of [1.2,1.45,1.7]) {
-                yield
-                const u=shoulder.u*reach,v=shoulder.v*reach
-                const p=world(site,u,v), h=height(p.x,p.z)
-                if (Math.abs(h-site.y)>.46 || (clear && !clear(p.x,p.z,1.3))) break
-                if ([-1,0,1].some(i=>[-.5,0,.5].some(j=>{
-                  const q=world(site,u+i,v+j)
-                  return !dry(q.x,q.z) || Math.abs(height(q.x,q.z)-h)>.095
-                }))) break
-                best={u,v}
-              }
-              shelves.push(best)
-            }
-            sites.push({...site,shelves})
-            break search
+        next: for (const back of [7,11,15]) {
+          const x=pond.x-(hi+back)*dx,z=pond.z-(hi+back)*dz,y=height(x,z)
+          if (Math.max(Math.abs(x),Math.abs(z))>size/2-28 || !clear(x,z,4) ||
+              data.spaceBases?.some(b=>Math.hypot(b.x-x,b.z-z)<b.footprintRadius+25)) continue
+          for (let u=-3;u<=3;u++) for (let v=-3;v<=3;v++) {
+            const px=x+dx*u-dz*v,pz=z+dz*u+dx*v,h=height(px,pz)
+            if (h<=water(px,pz)+.08 || Math.abs(h-y)>.12*Math.hypot(u,v)+.02) continue next
           }
+          let wet=0,last=y
+          for (const {u,v} of line) {
+            const px=x+dx*u-dz*v,pz=z+dz*u+dx*v,h=height(px,pz),w=water(px,pz)
+            if (Math.abs(last-Math.max(h,w))>.42 || !clear(px,pz,1.35)) continue next
+            last=Math.max(h,w)
+            if (w>=h) wet++
+          }
+          if (wet>=12) return {pond,x,z}
         }
       }
     }
   }
+  const before=yield* remembered()
+
+  // Drive up beside the ramp. A clear lane on the gentler shoulder gives
+  // a three-quarter view past the slab to the water, clear of the wall.
+  function approach(site:Site,pond:Pond) {
+    let best=Infinity
+    for (const side of [-1,1]) {
+      let steep=0
+      for (let i=0;i<=4;i++) {
+        const q=world(site,-1-i*.8,side*(6.7+1.75*i)),y=height(q.x,q.z)
+        if (!free(q.x,q.z,1.8,y)) { steep=Infinity; break }
+        for (const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+          const x=q.x+1.65*dx,z=q.z+1.65*dz,h=height(x,z)
+          if (h<=water(x,z)+.1) { steep=Infinity; break }
+          steep=Math.max(steep,Math.abs(h-y)/1.65)
+        }
+        if (steep>=best || steep>.35) { steep=Infinity; break }
+      }
+      if (steep>=best) continue
+      const entry=world(site,-4.2,side*13.7),y=height(entry.x,entry.z)
+      const view=world(site,site.pond!.bank+5,0)
+      let visible=true
+      for (let i=1;i<16;i++) {
+        const t=i/16,px=entry.x+(view.x-entry.x)*t,pz=entry.z+(view.z-entry.z)*t
+        if (height(px,pz)>(y+1.45)*(1-t)+pond.surface*t) { visible=false; break }
+      }
+      if (!visible) continue
+      best=steep
+      site.approach={...entry,y,side}
+    }
+    return best
+  }
+
+  // Four metres includes the stone toe of the ramp and the broken edges.
+  // Keep the pool out of that footprint, and let the slab meet the sand.
+  function bank(pond:Pond,dx:number,dz:number,reach:number):Bank|undefined {
+    const x=pond.x-reach*dx,z=pond.z-reach*dz
+    if (Math.max(Math.abs(x),Math.abs(z))>size/2-28) return
+    const y=height(x,z)
+    if (y<=water(x,z)+.08 || !free(x,z,4,y)) return
+    const site:Site={x,z,y,dx,dz,shore:true,seed:0}
+    const foot=world(site,RAMP_FOOT,0)
+    site.rampY=height(foot.x,foot.z)
+    if (Math.abs(site.rampY-y)>.4) return
+    for (const {u,v} of footprint) {
+      const px=x+dx*u-dz*v,pz=z+dz*u+dx*v,h=height(px,pz)
+      if (h<=water(px,pz)+.08 || Math.abs(h-y)>.30) return
+    }
+    let lo=RAMP_FOOT,hi=SLAB_RIM+4
+    if (!onPond(pond,x+hi*dx,z+hi*dz)) return
+    for (let k=0;k<12;k++) {
+      const d=(lo+hi)*.5
+      if (dry(x+d*dx,z+d*dz)) lo=d
+      else hi=d
+    }
+    const gap=hi-SLAB_RIM
+    if (gap<1.5 || !onPond(pond,x+hi*dx,z+hi*dz)) return
+    // Look across the ramp. A dune in front of the pond spoils the view.
+    const view=hi+4
+    if (!onPond(pond,x+view*dx,z+view*dz)) return
+    for (let i=.5;i<view;i+=.5) {
+      if (height(x+i*dx,z+i*dz)>y+1.2+(pond.surface-y-1.2)*i/view) return
+    }
+    let wet=0,last=y
+    for (const {u,v} of line) {
+      const px=x+dx*u-dz*v,pz=z+dz*u+dx*v,h=height(px,pz),w=water(px,pz)
+      const f=Math.max(h,w)
+      if (!Number.isFinite(f) || Math.abs(f-last)>.42 || !free(px,pz,1.35,f)) return
+      if (w>=h && onPond(pond,px,pz)) wet++
+      last=f
+    }
+    if (wet<12) return
+    site.pond={x:pond.x,z:pond.z,water:pond.surface,bank:hi}
+    const slope=approach(site,pond)
+    if (!Number.isFinite(slope)) return
+    // Stay near the former court on its pond if two approaches are similar.
+    const distance=before?.pond===pond ? Math.hypot(x-before.x,z-before.z) : 0
+    return {site,pond,gap,cost:slope+.002*distance}
+  }
+
+  // First compare nearby banks around every pond. Search more closely if
+  // two are hard to come by, or if the original pond still needs a home.
+  const best=new Map<Pond,Bank>()
+  for (let i=0;i<240;i++) {
+    if (i>=32 && i%8===0) {
+      const close=[...best.values()].filter(b=>b.gap<=3)
+      if (close.length>=2 && (!before || close.some(b=>b.pond===before.pond))) break
+    }
+    for (const pond of ponds) {
+      if (i>=32 && (best.get(pond)?.gap??Infinity)<=3) continue
+      if (!onPond(pond,pond.x,pond.z)) continue
+      yield
+      const a=i*2.399963+seed%137,dx=-Math.cos(a),dz=-Math.sin(a)
+      let lo=0,hi=pond.radius
+      for (let j=0;j<12;j++) {
+        const m=(lo+hi)*.5
+        if (onPond(pond,pond.x-dx*m,pond.z-dz*m)) lo=m
+        else hi=m
+      }
+      for (const back of [2.6,1.65,2.97,3.85]) {
+        const old=best.get(pond)
+        if (back>3 && old && old.gap<=3) continue
+        const choice=bank(pond,dx,dz,lo+SLAB_RIM+back)
+        if (!choice) continue
+        if (!old || (choice.gap<=3 && old.gap>3) || choice.cost<old.cost) best.set(pond,choice)
+      }
+    }
+  }
+  const choices=[...best.values()].sort((a,b)=>Number(a.gap>3)-Number(b.gap>3) ||
+    Number(b.pond===before?.pond)-Number(a.pond===before?.pond) || a.cost-b.cost)
+  for (const {site} of choices) {
+    if (sites.some(s=>Math.hypot(s.x-site.x,s.z-site.z)<48)) continue
+    const slot=sites.length===0 ? 0 : 1
+    sites.push({...site,slot,seed:hash2(1389,1-slot,seed)})
+    if (sites.length===2) break
+  }
   return sites
 }
+
+const footprint=Array.from({length:24},(_,i)=>({
+  u:4*Math.cos(i*Math.PI/12),v:4*Math.sin(i*Math.PI/12),
+}))
+for (let u=-3;u<=3;u++) for (let v=-3;v<=3;v++) if (u*u+v*v<=16) footprint.push({u,v})
