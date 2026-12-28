@@ -153,7 +153,8 @@ describe('Desert lizards',()=>{
     } finally { system.dispose(); setDayClock(()=>Date.now()/1000) }
   })
 
-  it.each([907400,558900])('opens the same bunks at 22 regardless of the daytime surf schedule on %i',async seed=>{
+  // Seed 2 has the high ridge behind the opposite home from the two public worlds.
+  it.each([[907400,1],[558900,1],[2,0]])('opens the same unobstructed bunks at 22 regardless of the surf schedule on %i',async(seed,bank)=>{
     const data=sharedTerrain(seed,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
     const sampler=new HeightSampler(data),{stillWater}=faunaGround(sampler,0)
     const before=flashSwitches.meet
@@ -172,10 +173,10 @@ describe('Desert lizards',()=>{
           sunTimeOfDay.value=22
           system.update(clock)
           const homes=scene.getObjectByName('Desert Lizards')!.userData.fauna.groups
-          const quiet=homes.find((g:{crew?:unknown})=>!g.crew)
-          expect(quiet.bodies.done).toBe(true)
+          const open=homes.find((g:{site:{slot:number}})=>g.site.slot===bank)
+          expect(open.bodies.done).toBe(true)
           const subject=system.whereabouts?.('desert-lizard',clock)
-          expect(subject?.about?.().view?.entry).toEqual(quiet.site.approach)
+          expect(subject?.about?.().view?.entry).toEqual(open.site.approach)
         } finally { system.dispose() }
       }
     } finally {

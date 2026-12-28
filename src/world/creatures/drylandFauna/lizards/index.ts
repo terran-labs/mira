@@ -69,6 +69,29 @@ export function surfVisit(pack:readonly Resident[],at:ReturnType<typeof surfCrew
   return {order,offers:delay[order[0]]===delay[order[1]] ? 2 : 1}
 }
 
+function bunkView(site:Site,rock:ReturnType<typeof slabPlan>) {
+  const entry=site.approach
+  if (!entry) return
+  const bunk=rock.beds[entry.side<0 ? 0 : 2]
+  return {entry,fov:39,
+    eye:{...world(site,2.65,entry.side*3.63),y:site.y+1.96},
+    aim:{...world(site,bunk.u,bunk.v),y:site.y+bunk.h+.32},
+  }
+}
+
+// Compare the skyline directly behind the sleepers, once per night
+// arrival. The lower one leaves more sky above the upper hammock.
+function skyline(view:ReturnType<typeof bunkView>,ground:(x:number,z:number)=>number) {
+  if (!view) return Infinity
+  const {eye,aim}=view, dx=aim.x-eye.x, dz=aim.z-eye.z, back=Math.hypot(dx,dz)
+  let high=-Infinity
+  for (const d of [6,9,14,22,31,45,65,90]) {
+    const y=ground(aim.x+dx*d/back,aim.z+dz*d/back)
+    high=Math.max(high,(y-eye.y)/(d+back))
+  }
+  return high
+}
+
 // Look across the two shoulders of the ramp from the pond side of the
 // approach. The inner seats are in shade at noon. A runner crossing
 // the rock must not pull the lens away from the pair that stayed.
@@ -531,9 +554,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       const asleep=match.beds[order[which]]>.1
       // The nearest wall disc cradles both sleepers. Frame the whole
       // pair from outside the rock instead of chasing a point inside it.
-      const entry=site.approach
-      const bunk=entry && match.beds.every(load=>load>.98) ?
-        games.rock.beds[entry.side<0 ? 0 : 2] : undefined
+      const inBeds=match.beds.every(load=>load>.98)
       // From the water side the wall and its four bunks frame the
       // family. Leave the slope guide free to show the next turn.
       const side=asleep ? 0 : (site.approach?.side??0)*.42
@@ -545,11 +566,10 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       return {...positions[which],herd,keep:7,roaming:true,lensCost,best,
         lensUp:asleep ? .68 : onDeck ? .8 : positions[which].tall<.3 ? .46 : undefined,pinsUp:standingPins(match),about:()=>({
           home:site.x,hour:slope ? clock.guide===undefined ? surfHour(site,size,t-clock.offset) : 11 : 9,
-          view:slope && clock.byPlant && slide ? plantView(site,slide,ground) : bunk && entry ? {entry,fov:39,
-            eye:{...world(site,2.65,entry.side*3.63),y:site.y+1.96},
-            aim:{...world(site,bunk.u,bunk.v),y:site.y+bunk.h+.32},
-          } : !slope && !asleep ? sunView(site,games.rock,positions,match,
-            play(games,t+6,walkers.map(r=>r.run.id)),order) : undefined,
+          view:slope && clock.byPlant && slide ? plantView(site,slide,ground) :
+            inBeds ? bunkView(site,games.rock) :
+            !slope && !asleep ? sunView(site,games.rock,positions,match,
+              play(games,t+6,walkers.map(r=>r.run.id)),order) : undefined,
           way:[site,...positions.slice(offers),...[...Array.from({length:24},(_,i)=>circuit(i*Math.PI/12)),
             ...games.rock.spots,games.rock.ramp.foot].map(p=>world(site,p.u,p.v)),
             ...(slide?.plants??[]),...party.flatMap(({run})=>run.sweep.filter((_,i)=>i%8===0)
@@ -575,12 +595,13 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     // A late visit can land in the middle of a leaf outing. Select
     // the occupied slab once and keep following that family.
     if (!homeVisit) {
-      // Both families sleep at night. Keep the open bank opposite the
-      // surfing family even when the daytime riders would be at home.
-      if (requestedHour!==undefined) {
-        const quiet=here.find(g=>!g.crew && g.site.approach) ?? here[0]
-        const {sunrise,sunset}=daylightWhere(quiet.site.z,size,t)
-        if (requestedHour<sunrise || requestedHour>=sunset) homeVisit=quiet
+      // Both families sleep at night, irrespective of the surf schedule.
+      if (requestedHour!==undefined && here[1]) {
+        const {sunrise,sunset}=daylightWhere(here[0].site.z,size,t)
+        if (requestedHour<sunrise || requestedHour>=sunset) {
+          const horizon=(g:typeof here[number])=>skyline(bunkView(g.site,g.games.rock),ground)
+          homeVisit=horizon(here[1])<horizon(here[0]) ? here[1] : here[0]
+        }
       }
       const round=Math.floor((t+leaveEarly)/period)
       const out=t<round*period+backHome && here[0].crew
