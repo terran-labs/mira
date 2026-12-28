@@ -93,7 +93,9 @@ const CHECK = [1e-5, 0.025, -0.025, 0.05, -0.05], FIT = [1e-5]
 function looseStone(rows: Section[], half: number, ground: (x: number, z: number) => number, fine?: Float64Array[]): number[] | number | null {
   const xs = [rows[0].outer, ...rows[0].top.map((_, i) => rampX(half, i)), -rows[0].outer]
   const heights = rows.map(r => [r.base, ...r.top, r.base])
-  const density = fine ? 10 : 4, levels = fine ? FIT : CHECK
+  // Halve the spacing across the road, keeping the 1.75 m panel seams on
+  // the grid. Look twice as closely along it for narrow gaps between strips.
+  const density = fine ? 8 : 4, levels = fine ? FIT : CHECK
   const last = Math.ceil(xs[0] * 2 * density)
   const over = new Float64Array(last + 1), panel = new Uint8Array(last + 1)
   const x = new Float64Array(last + 1), u = new Float64Array(last + 1)
@@ -104,7 +106,7 @@ function looseStone(rows: Section[], half: number, ground: (x: number, z: number
     u[j] = (xs[i] - x[j]) / (xs[i] - xs[i + 1])
   }
   const joined = levels.map(() => new Uint8Array(last + 1).fill(1))
-  const start = rows[0].z, bend = rows[1].z, run = rows[2].z - start, count = Math.ceil(Math.abs(run) * (fine ? 20 : 4))
+  const start = rows[0].z, bend = rows[1].z, run = rows[2].z - start, count = Math.ceil(Math.abs(run) * (fine ? 16 : 4))
   let drops: number[] | null = null
   for (let m = 0; m <= count; m++) {
     const z = start + run * m / count
