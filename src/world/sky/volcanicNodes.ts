@@ -186,9 +186,15 @@ function plume(rgb: N, d: N, vent: N, storm: N, noise: Noise, L: Light) {
     }
     If(storm.z.lessThan(1), () => {
       // The flat sky: one layer through the column's middle, shaped by the two ripples above.
+      // One layer cannot show a core, so it is shaded as the near face of a round column: the crown
+      // rounds off toward the sides, and the ripples stand in for billows on the face.
+      const across = wind.x.div(radius).toVar()
+      const round = max(float(1).sub(across.mul(across)), 0).toVar()
       const depth = radius.sub(abs(wind.x)).add(ripple).add(hot.mul(0.13)).toVar()
-      const alpha = smoothstep(-0.08, 0.47, depth).mul(shape(float(0))).mul(min(1, L.density.mul(0.94))).toVar()
-      light.assign(shade(depth, float(0), float(0), float(0.25)).mul(alpha))
+      const face = depth.mul(ripple.mul(3).add(0.45).clamp(0.1, 1))
+      const alpha = smoothstep(-0.08, 0.47, depth).mul(shape(across.mul(across).mul(0.42).add(ripple.mul(2.2))))
+        .mul(min(1, L.density.mul(0.94))).toVar()
+      light.assign(shade(face, radius.mul(round).negate(), ripple.mul(2), float(0.25)).mul(alpha))
       trans.assign(float(1).sub(alpha))
     }).Else(() => {
       const step = float(2).div(storm.z).toVar() as N
