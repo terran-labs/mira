@@ -251,7 +251,8 @@ html[data-focus-by="pointer"] .mira-shell .biome-pane.planet-card button:not(.ca
   .biome-pane-content { grid-template-rows: minmax(0, 1fr) max(132px, 40%); }
   /* Room for a second button, and the empty message under both. */
   .biome-pane-content:has(:is(.biome-banner-meet, .biome-banner-village):not([hidden])) { grid-template-rows: minmax(0, 1fr) max(182px, 46%); }
-  .biome-banner-worlds { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  /* It scrolls, and a scrolling box cuts off whatever reaches past it: the button's glow keeps the card's own margins as its room (#1501). */
+  .biome-banner-worlds { display: flex; flex-direction: column; min-height: 0; margin: -20px -18px 0; padding: 20px 18px 0; overflow-y: auto; overscroll-behavior: contain; }
   .biome-banner-worlds > * { flex: none; }
   .biome-banner-worlds > .biome-banner-scroll { flex: 1 1 auto; min-height: 0; max-height: none; }
   /* Text running past the facts' edge fades out rather than being sliced through a line. */
