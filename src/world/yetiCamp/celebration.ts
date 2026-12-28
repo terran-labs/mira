@@ -24,6 +24,7 @@
  *   - Keeps the player arrival lane (`z > 0, |x| < 4`), campfire ring (`r < 5`), and Yeti
  *     seating/walking paths completely clear.
  */
+import { drain, type SliceStep } from '../../core/sliced'
 import * as THREE from 'three/webgpu'
 import { attribute, uniform } from 'three/tsl'
 import type { CelebrationCycle } from '../creatures/celebrations'
@@ -733,7 +734,11 @@ function campPaint(mobile: boolean, cycle: CelebrationCycle) {
   return { night, tint, knit, structure, lamps, dispose() { knit.dispose(); structure.dispose(); lamps.dispose() } }
 }
 
-export function createCampCelebration({ seed, mobile, ground, initialCycle, onRebuild }: CampCelebrationOptions): CampCelebrationHandle {
+export function createCampCelebration(options: CampCelebrationOptions): CampCelebrationHandle {
+  return drain(campCelebrationSteps(options))
+}
+
+export function* campCelebrationSteps({ seed, mobile, ground, initialCycle, onRebuild }: CampCelebrationOptions): Generator<SliceStep, CampCelebrationHandle> {
   const root = new THREE.Group()
   root.name = 'Yeti camp celebration'
 
@@ -880,13 +885,14 @@ export function createCampCelebration({ seed, mobile, ground, initialCycle, onRe
     return meshes
   }
 
-  function rebuild(cycle: CelebrationCycle | null, notify = false): void {
+  function* rebuild(cycle: CelebrationCycle | null, notify = false) {
     activeCycle = cycle
     clearGeometry()
     if (!cycle) return
     ensureMaterials(cycle)
     for (const detail of [0, 1, 2] as const) {
       levelMeshes[detail] = buildDetail(detail, cycle)
+      yield
     }
     applyDetail(shownDetail)
     if (notify) onRebuild?.(root)
@@ -902,7 +908,21 @@ export function createCampCelebration({ seed, mobile, ground, initialCycle, onRe
     }
   }
 
-  rebuild(initialCycle)
+  let ready = false
+  try {
+    yield* rebuild(initialCycle)
+    ready = true
+  } finally {
+    if (!ready) dispose()
+  }
+  function dispose() {
+    clearGeometry()
+    root.removeFromParent()
+    root.clear()
+    paint?.dispose()
+    paint = null
+    activeCycle = null
+  }
 
   return {
     root,
@@ -919,7 +939,7 @@ export function createCampCelebration({ seed, mobile, ground, initialCycle, onRe
     },
     update(seconds: number, night: number, detail: 0 | 1 | 2, cycle: CelebrationCycle | null) {
       if ((cycle?.id ?? null) !== (activeCycle?.id ?? null)) {
-        rebuild(cycle, true)
+        drain(rebuild(cycle, true))
       }
       if (!activeCycle || !paint) return
       // Gentle warm breathing on the lanterns & interior hut glow (stronger at dusk/night, still cozy by day).
@@ -927,13 +947,6 @@ export function createCampCelebration({ seed, mobile, ground, initialCycle, onRe
       paint.night.value = (.38 + .82 * night) * pulse
       if (shownDetail !== detail) applyDetail(detail)
     },
-    dispose() {
-      clearGeometry()
-      root.removeFromParent()
-      root.clear()
-      paint?.dispose()
-      paint = null
-      activeCycle = null
-    },
+    dispose,
   }
 }

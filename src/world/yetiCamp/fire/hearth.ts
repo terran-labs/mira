@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { drain } from '../../../core/sliced'
 import { weatheredGranite, type GraniteForm } from '../../terrain/graniteBoulders/weathered'
 import { perlin, rng, smoothstep } from '../../terrain/noise'
 
@@ -7,7 +8,20 @@ export type Detail = 0 | 1 | 2
 const turn = Math.PI * 2
 
 /** One solid draw. A separate stream for each craft keeps the same arrangement across LODs. */
-export function hearth(seed: number, ground: Ground, detail: Detail, mobile: boolean) {
+export function hearth(...args: Parameters<typeof hearthDetailSteps>) {
+  return drain(hearthDetailSteps(...args))
+}
+
+export function* hearthDetailSteps(seed: number, ground: Ground, detail: Detail, mobile: boolean) {
+  const templates = new Map<number, THREE.BufferGeometry>()
+  try {
+    return yield* buildHearth(seed, ground, detail, mobile, templates)
+  } finally {
+    for (const template of templates.values()) template.dispose()
+  }
+}
+
+function* buildHearth(seed: number, ground: Ground, detail: Detail, mobile: boolean, templates: Map<number, THREE.BufferGeometry>) {
   const positions: number[] = [], colors: number[] = [], heat: number[] = [], indices: number[] = []
   const p = new THREE.Vector3(), color = new THREE.Color()
   const close = detail === 2, fine = close && !mobile
@@ -16,7 +30,6 @@ export function hearth(seed: number, ground: Ground, detail: Detail, mobile: boo
     colors.push(color.r, color.g, color.b)
     heat.push(glow, phase)
   }
-  const templates = new Map<number, THREE.BufferGeometry>()
   function stone(form: GraniteForm, x: number, z: number, across: number, high: number, deep: number,
     yaw: number, shade: number, coal = false) {
     const key = form + (coal ? 10 : 0)
@@ -63,6 +76,7 @@ export function hearth(seed: number, ground: Ground, detail: Detail, mobile: boo
       .145 + .105 * ring() + Math.max(0, -z) * .105, .19 + .082 * ring(),
       mid + Math.PI * .5 + (ring() - .5) * .45, .76 + ring() * .52)
     angle += arc
+    yield
   }
 
   // The char bed is a low mound with an irregular lip buried in the snow.
@@ -93,7 +107,7 @@ export function hearth(seed: number, ground: Ground, detail: Detail, mobile: boo
     stone(i % 4 as GraniteForm, Math.cos(a) * r, Math.sin(a) * r, size, size * .8, size * .76,
       a, .42 + bed() * .83, true)
   }
-  for (const template of templates.values()) template.dispose()
+  yield
 
   // Two half-burnt billets laid across two more. Warp the cross sections along
   // the grain and leave bright fissures in the bark and recessed, broken ends.

@@ -1,3 +1,4 @@
+import { drain } from '../../core/sliced'
 import type { BufferGeometry } from 'three/webgpu'
 import type { Ground } from './fire/hearth'
 
@@ -10,7 +11,11 @@ export const CAST = .36
 
 /** Sample the same near geometry at every quality and viewing distance. All
  * three builders already emit their points in metres relative to the fire. */
-export function paintCamp(bytes: Uint8Array, geometry: readonly BufferGeometry[], ground: Ground) {
+export function paintCamp(...args: Parameters<typeof paintCampSteps>) {
+  drain(paintCampSteps(...args))
+}
+
+export function* paintCampSteps(bytes: Uint8Array, geometry: readonly BufferGeometry[], ground: Ground) {
   const low = new Float32Array(bytes.length), body = new Float32Array(bytes.length)
   const snow = new Float32Array(bytes.length).fill(NaN)
   for (const g of geometry) {
@@ -39,18 +44,25 @@ export function paintCamp(bytes: Uint8Array, geometry: readonly BufferGeometry[]
       }
     }
   }
-  for (let k = 0; k < body.length; k++) {
-    if (!body[k]) continue
-    const x = k % SIDE, z = Math.floor(k / SIDE)
-    const dx = x + .5 - SIDE / 2, dz = z + .5 - SIDE / 2
-    const distance = Math.hypot(dx, dz), ring = distance < 1.65 * metre
-    if (low[k]) dab(x, z, (ring ? .31 : .45) * metre, low[k])
-    // The farther from the caster, the wider and fainter its penumbra.
-    const length = (ring ? .58 : 2.35) * metre
-    const strength = CAST * body[k] * (1 - distance / (18 * metre))
-    for (let i = 0; i < length; i += 2) {
-      dab(x + dx * i / distance, z + dz * i / distance, (ring ? 2.5 : 4) + .32 * i, strength * (1 - i / length))
+  function cast(from: number, to: number) {
+    for (let k = from; k < to; k++) {
+      if (!body[k]) continue
+      const x = k % SIDE, z = Math.floor(k / SIDE)
+      const dx = x + .5 - SIDE / 2, dz = z + .5 - SIDE / 2
+      const distance = Math.hypot(dx, dz), ring = distance < 1.65 * metre
+      if (low[k]) dab(x, z, (ring ? .31 : .45) * metre, low[k])
+      // The farther from the caster, the wider and fainter its penumbra.
+      const length = (ring ? .58 : 2.35) * metre
+      const strength = CAST * body[k] * (1 - distance / (18 * metre))
+      for (let i = 0; i < length; i += 2) {
+        dab(x + dx * i / distance, z + dz * i / distance, (ring ? 2.5 : 4) + .32 * i, strength * (1 - i / length))
+      }
     }
+  }
+  const strip = SIDE * 16
+  for (let k = 0; k < body.length; k += strip) {
+    yield
+    cast(k, Math.min(k + strip, body.length))
   }
   dab((SPOT - 1) / 2, (SPOT - 1) / 2, SPOT / 2, 1)
 }

@@ -1,3 +1,4 @@
+import { drain } from '../../core/sliced'
 import * as THREE from 'three/webgpu'
 import { attribute, texture, uniform, vec3 } from 'three/tsl'
 import { nearestImage } from '../../../shared/wrap'
@@ -9,7 +10,7 @@ import { keepsake } from '../creatures/keepsakes'
 import type { CreaturePose } from '../creatures/pose'
 import { applyCurve } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
-import { CAST, paintCamp, SIDE, SPAN, SPOT } from './contactMap'
+import { CAST, paintCampSteps, SIDE, SPAN, SPOT } from './contactMap'
 import type { Ground } from './fire/hearth'
 import { snowGrid, type SnowSurface } from './fire/warmth'
 
@@ -58,8 +59,8 @@ export function createContactShadows(ground: Ground, surface: SnowSurface | unde
     g.getAttribute('normal').setXYZ(i, 0, 1, 0)
   }
   let fixed = 0
-  function rebuild(geometry: readonly THREE.BufferGeometry[]) {
-    paintCamp(bytes, geometry, ground)
+  function* rebuildSteps(geometry: readonly THREE.BufferGeometry[]) {
+    yield* paintCampSteps(bytes, geometry, ground)
     map.needsUpdate = true
     fixed = 0
     const pad = Math.ceil(Math.SQRT1_2 * pitch * SIDE / SPAN + 1)
@@ -162,7 +163,8 @@ export function createContactShadows(ground: Ground, surface: SnowSurface | unde
     g.setDrawRange(0, fixed + used * 24)
   }
   return {
-    mesh, rebuild, update, map,
+    mesh, rebuildSteps, update, map,
+    rebuild(geometry: readonly THREE.BufferGeometry[]) { drain(rebuildSteps(geometry)) },
     dispose() {
       unregisterAcrossWater(mesh)
       mesh.removeFromParent()

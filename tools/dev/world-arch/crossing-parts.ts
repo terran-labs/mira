@@ -68,8 +68,9 @@ async function ice(ctx: WorldFaunaContext) {
   const { approachLightSteps } = await import('../../../src/world/yetiCamp/cave/approachLights')
   const family = createGlacialResidents(ctx)
   if (!family.plans.gathering) throw Error('No Yeti camp')
-  const camp = measure(yetiCampSteps(ctx, family))
-  console.log('Surface camp and fire in last step', ms(camp.last), 'harp', !!family.plans.harp)
+  const [x, , z] = ctx.data.worldArch!.pose.p
+  const camp = measure(yetiCampSteps({ ...ctx, crossingAt: { x, z } }, family))
+  console.log('Camp', camp.times.length, 'steps, total', ms(camp.times.reduce((a, b) => a + b)), 'longest', ms(Math.max(...camp.times)), 'harp', !!family.plans.harp)
   const cave = findYetiHomeCavern(ctx.data)
   if (!cave?.yetiSanctuary?.snowApproach) throw Error('No approach to the hall')
   const lights = measure(approachLightSteps(new T.Group(), cave, ctx.data.seed, false, (x, z) => ctx.sampler.heightAt(x, z)))

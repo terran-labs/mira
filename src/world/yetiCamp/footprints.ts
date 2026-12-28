@@ -11,7 +11,8 @@ import type { CreatureMember, CreaturePath } from '../creatures/plan'
 import { newCreaturePose, pathSeat, walkPose } from '../creatures/pose'
 import { coatRadius } from '../creatures/glacialFauna/yetiCrowd'
 import { YETI_MAX_SLOPE } from '../creatures/glacialFauna/yetiSpecies'
-import { keepsake } from '../creatures/keepsakes'
+import { drain } from '../../core/sliced'
+import { keepsakeSteps } from '../creatures/keepsakes'
 import type { WorldFaunaContext } from '../creatures/worldFauna'
 import { applyCurve } from '../curve'
 import type { GroundPatch } from '../terrain/groundPatch'
@@ -88,25 +89,31 @@ for (let k = 0; k < 5; k++) {
   pads.push([-.109 + k * (.067 - .0027 * k), .341 - .0036 * k * k, w, w])
 }
 
-function soleRelief() {
+function* soleRelief() {
   const width = 64, rows = 96, pitch = .007
   const buffer = new THREE.StorageBufferAttribute(width * rows, 4)
   const field = buffer.array
-  for (let j = 0; j < rows; j++) for (let i = 0; i < width; i++) {
-    const u = (i - width / 2) * pitch, v = (j - rows / 2) * pitch + .105
-    let d = Infinity
-    for (let n = 0; n < pads.length; n++) {
-      const [x, y, w, l] = pads[n]
-      const pad = Math.hypot((u - x) / w, (v - y) / l)
-      // Round the joins across the arch, leaving the toe tips distinct.
-      const blend = n < 3 ? .45 : .14
-      const overlap = Math.max(0, blend - Math.abs(d - pad))
-      d = Math.min(d, pad) - overlap * overlap / (4 * blend)
+  function rowOfPads(j: number) {
+    for (let i = 0; i < width; i++) {
+      const u = (i - width / 2) * pitch, v = (j - rows / 2) * pitch + .105
+      let d = Infinity
+      for (let n = 0; n < pads.length; n++) {
+        const [x, y, w, l] = pads[n]
+        const pad = Math.hypot((u - x) / w, (v - y) / l)
+        // Round the joins across the arch, leaving the toe tips distinct.
+        const blend = n < 3 ? .45 : .14
+        const overlap = Math.max(0, blend - Math.abs(d - pad))
+        d = Math.min(d, pad) - overlap * overlap / (4 * blend)
+      }
+      const k = 4 * (j * width + i)
+      const rim = .002 * ease(.9, 1.04, d) * (1 - ease(1.04, 1.22, d))
+      field[k] = rim - .037 * (1 - ease(.34, 1.04, d))
+      field[k + 3] = 1 - ease(.68, 1.14, d)
     }
-    const k = 4 * (j * width + i)
-    const rim = .002 * ease(.9, 1.04, d) * (1 - ease(1.04, 1.22, d))
-    field[k] = rim - .037 * (1 - ease(.34, 1.04, d))
-    field[k + 3] = 1 - ease(.68, 1.14, d)
+  }
+  for (let j = 0; j < rows; j++) {
+    if (j % 16 === 0) yield
+    rowOfPads(j)
   }
   // Central differences are fixed in sole space. Store them alongside the
   // depth so all three channels share four bilinear reads per fragment.
@@ -122,7 +129,8 @@ function soleRelief() {
   return mix(row(0), row(width), w.y)
 }
 
-function snowIndent(webgpu: boolean, warmth?: THREE.Node<'vec3'>) {
+function* snowIndent(webgpu: boolean, warmth?: THREE.Node<'vec3'>) {
+  const stamp = webgpu ? yield* soleRelief() : undefined
   // Lambert lights the relief without the standard material’s BRDF lookup texture.
   const material = new THREE.MeshLambertNodeMaterial({ name: 'Yeti tracks', transparent: true,
     depthWrite: false, flatShading: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })
@@ -133,8 +141,7 @@ function snowIndent(webgpu: boolean, warmth?: THREE.Node<'vec3'>) {
   const toes = smoothstep(.265, .32, uv().y).mul(smoothstep(5, 13, distance))
   const axis = attribute('soleAxis', 'vec4')
   const opacity = fade.mul(axis.w).mul(.77).mul(toes.oneMinus())
-  if (webgpu) {
-    const stamp = soleRelief()
+  if (stamp) {
     const tx = stamp.y.mul(axis.z), tz = stamp.z
     const slope = vec3(axis.x.mul(tz).sub(axis.y.mul(tx)), 0, axis.y.mul(tz).add(axis.x.mul(tx)))
     material.normalNode = normalViewGeometry.sub(modelViewMatrix.mul(vec4(slope.mul(axis.w), 0)).xyz).normalize()
@@ -170,8 +177,9 @@ function snowAt(ctx: Snow) {
   }
 }
 
-function trackGeometry(ctx: Snow, site: Site, members: readonly CreatureMember[], hall?: ResidentPlans['hall'], keepEmpty = false, timed = false) {
+function* trackGeometry(ctx: Snow, site: Site, members: readonly CreatureMember[], hall?: ResidentPlans['hall'], keepEmpty = false, timed = false) {
   const trails = foragingTrails(ctx, site, members)
+  yield
   if (!trails.length && !keepEmpty) return
   const { approach: a, hearth: h } = site
   const snow = snowAt(ctx)
@@ -290,7 +298,11 @@ function trackGeometry(ctx: Snow, site: Site, members: readonly CreatureMember[]
   return { geometry, reach, runs, seat, snowIndents, reveals }
 }
 
-export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, members: readonly CreatureMember[],
+export function addFootprints(...args: Parameters<typeof footprintSteps>) {
+  return drain(footprintSteps(...args))
+}
+
+export function* footprintSteps(camp: THREE.Group, ctx: Snow, site: Site, members: readonly CreatureMember[],
   webgpu: boolean, warmth?: THREE.Node<'vec3'>, { syncCamp, hall, campRest }: Pick<ResidentPlans, 'syncCamp' | 'hall' | 'campRest'> = {}) {
   if (!members.length || ctx.data.settings.look !== LOOK_GLACIAL || !ctx.liquidHeightAt) return
   // A camp may open at a stopped dusk with no outings. Keep the same vertex
@@ -298,9 +310,16 @@ export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, members:
   // At a stopped dusk the sun stands still but the harp player keeps room time.
   // Prepare both paths once. Reveal the drawing and the dents together after each walk.
   let evening = sunDayLength.value === 0 ? campRest?.leave ?? 0 : 0
-  let tracks = trackGeometry(ctx, site, members, hall, !!syncCamp, evening > 0)
+  let tracks = yield* trackGeometry(ctx, site, members, hall, !!syncCamp, evening > 0)
   if (!tracks) return
-  const mesh = new THREE.Mesh(tracks.geometry, keepsake('yeti tracks', () => snowIndent(webgpu, warmth), warmth))
+  let material: THREE.MeshLambertNodeMaterial | undefined
+  try {
+    yield
+    material = yield* keepsakeSteps('yeti tracks', () => snowIndent(webgpu, warmth), warmth)
+  } finally {
+    if (!material) tracks.geometry.dispose()
+  }
+  const mesh = new THREE.Mesh(tracks.geometry, material)
   mesh.name = 'Yeti foraging trails'
   mesh.visible = tracks.runs.length > 0
   camp.add(mesh)
@@ -329,7 +348,7 @@ export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, members:
     if (sunDayLength.value === 0) return
     syncCamp()
     evening = 0
-    tracks = trackGeometry(ctx, site, members, hall)
+    tracks = drain(trackGeometry(ctx, site, members, hall))
     if (!tracks) {
       mesh.visible = false
       unregisterSnowFootprints(mesh)

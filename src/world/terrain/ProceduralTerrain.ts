@@ -506,7 +506,7 @@ export class ProceduralTerrain implements Terrain {
     void this.fireRefresh.sliced(1)
   }
 
-  private *faunaSteps(changed: GroundTiles | null = null): Generator<SliceStep, void> {
+  private *faunaSteps(changed: GroundTiles | null = null, crossingAt?: WorldFaunaContext['crossingAt']): Generator<SliceStep, void> {
     const data = this.data
     if (!hasCast(data)) {
       this.dropFauna()
@@ -582,6 +582,7 @@ export class ProceduralTerrain implements Terrain {
       }
     }
     const context: WorldFaunaContext = {
+      ...(crossingAt && { crossingAt }),
       interiorVisible: placement => this.caverns.interiorVisible(placement),
       data,
       game: this.game,
@@ -2743,8 +2744,10 @@ export class ProceduralTerrain implements Terrain {
     else this.glacialFlora.rebuild()
     this.fireRefresh?.drop()
     if (pause && !watched) yield
-    if (covered()) yield* this.underCover(this.faunaSteps())
-    else if (crossing) drain(this.faunaSteps())
+    if (covered()) {
+      const p = this.data.worldArch?.pose.p
+      yield* this.underCover(this.faunaSteps(null, p && { x: p[0], z: p[2] }))
+    } else if (crossing) drain(this.faunaSteps())
     else if (watched) { yield* this.faunaSteps(changed); yield }
     // The galaxy covers Glacial during entry. Keep the short slices for input and
     // cancellation without spending a refresh on each piece of the Yeti family.

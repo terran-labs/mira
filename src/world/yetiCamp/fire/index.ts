@@ -6,7 +6,7 @@ import type { SliceStep } from '../../../core/sliced'
 import { applyCurve } from '../../curve'
 import { rng } from '../../terrain/noise'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
-import { hearth, type Ground, type Detail } from './hearth'
+import { hearth, hearthDetailSteps, type Ground, type Detail } from './hearth'
 import { fireLight, snowPool, type SnowSurface } from './warmth'
 import { livePlume, plume } from './wisps'
 
@@ -26,13 +26,19 @@ interface CampFireOptions {
 }
 
 /** The hearth's stones, one distance at a time (#866). */
-export function* hearthSteps({ seed, ground, mobile }: CampFireOptions): Generator<SliceStep, THREE.BufferGeometry[]> {
+export function* hearthSteps({ seed, ground, mobile }: CampFireOptions, split = false): Generator<SliceStep, THREE.BufferGeometry[]> {
   const made: THREE.BufferGeometry[] = []
-  for (const level of [0, 1, 2] as const) {
-    made.push(hearth(seed, ground, level, mobile))
-    yield
+  let complete = false
+  try {
+    for (const level of [0, 1, 2] as const) {
+      made.push(split ? yield* hearthDetailSteps(seed, ground, level, mobile) : hearth(seed, ground, level, mobile))
+      yield
+    }
+    complete = true
+    return made
+  } finally {
+    if (!complete) for (const stone of made) stone.dispose()
   }
-  return made
 }
 
 // Small blue jets in sheltered coals, a downwind honey fire, a tall pale spiral.
