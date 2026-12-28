@@ -283,6 +283,8 @@ export interface WorldFaunaContext {
   desertPlantReach?: () => number
   desertSprings?: (sites: readonly import('../../terrain/astraFloraPhysics').SpringPlantSite[]) => () => void
   interiorVisible?: (placement: import('../../terrain/caves/cavernShape').CavernPlacement) => boolean
+  /** Whether a cave was built on in this frame. What can wait leaves the frame to it. */
+  cavesAtWork?: () => boolean
   data: TerrainData
   game: Game
   sampler: HeightSampler

@@ -357,6 +357,8 @@ const LATE_FINISH_MS = 150
 const LATE_BUILD_SECONDS = 2
 /** #1477, m/s. From `entryFarAway`, 224 m, to where a solid far thing has to be drawn, 120 m, this takes two seconds: as long as their shaders may need. */
 const FAST_LANDING = 50
+/** Milliseconds in view after which a landing counts as settled, whatever is still being built. */
+const SETTLED_AT_LAST = 1500
 
 /**
  * The scene never moves, so its own matrix is not recomposed each frame. In three r187 a node that
@@ -1284,6 +1286,17 @@ export class Game {
   private distantVisibleMs: number | null = null
   private distantGap = 0
   private distantGoing = 0
+  /**
+   * Whether the landing is over, for work that can wait but not for ever (#1477): building what nobody can see or reach yet.
+   * False for the first second in view, and for up to half a second more while a shader is being built. Never false behind
+   * the cover, where everything may be built, nor for a vehicle so fast that it could be there before the work is done.
+   */
+  get landingSettled(): boolean {
+    if (!this.worldInView) return true
+    const seen = this.distantVisibleMs ?? 0
+    if (seen >= SETTLED_AT_LAST || (seen >= 1000 && !this.lateList.building && !this.distantGoing)) return true
+    return this.ownSpeed() > FAST_LANDING
+  }
   private nextDistantMesh(sinceDraw: number): THREE.Mesh | undefined {
     // The first draw can include the entire time spent behind the cover.
     if (this.distantVisibleMs == null) {
@@ -1291,10 +1304,8 @@ export class Game {
       this.distantGap = 0
       return
     }
-    if (this.distantVisibleMs < 1000) {
-      this.distantVisibleMs += sinceDraw
-      if (this.distantVisibleMs < 1000) return
-    }
+    if (this.distantVisibleMs < SETTLED_AT_LAST) this.distantVisibleMs += sinceDraw
+    if (this.distantVisibleMs < 1000) return
     // One at a time: not beside another, and after what the entry left for later that stands nearer or that somebody waits for.
     if (this.lateShaders && (this.lateList.ahead || this.distantGoing)) return
     if (this.distantGap > 0) {
