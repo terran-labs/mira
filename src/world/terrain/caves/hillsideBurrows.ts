@@ -207,19 +207,29 @@ function verifyCarveCellsSafe(
 
   for (let iz = jz0; iz <= jz1; iz++) {
     const wz = -half + iz * cell
+    const ldz = wrapDelta(wz, lakeZ, size)
+    const lakeRow = ldz * ldz <= minLakeSq
     const row = iz * n
     for (let ix = jx0; ix <= jx1; ix++) {
+      // Only roads and the caldera can veto an ordinary cut here. A descent
+      // also checks every changed cell against the other world hazards.
+      const road = insetCarveTooNearRoad(data, row + ix)
+      if (!original && !road && !lakeRow) continue
       const wx = -half + ix * cell
+      const ldx = wrapDelta(wx, lakeX, size)
+      const lakeCell = ldx * ldx + ldz * ldz <= minLakeSq
+      if (!original && !road && !lakeCell) continue
       toLocal(c, wx, wz, local)
       if (outsidePlanReach(near, local.s, local.t)) continue
       const distance = planDistance(c, local.s, local.t)
       if (distance >= CAVERN_REACH) continue
+      if (lakeCell) return false
       if (original) {
         const changed = distance < planDistance(original, local.s, local.t)
           || floorAt(c, local.s) < floorAt(original, local.s)
         if (changed && !clearOfWorldHazards(data, wx, wz, false, minRoadPolyline)) return false
       }
-      if (insetCarveTooNearRoad(data, row + ix)) {
+      if (road) {
         // Outside a portal the hill can already be below grade. Those
         // cells stay untouched, including the protected road shoulder.
         if (survey || c.kind !== 'through-tunnel') return false
@@ -227,8 +237,6 @@ function verifyCarveCellsSafe(
         // clipped at the road boundary when the network is cut.
         if (distance < PIT_EDGE && data.heights[row + ix] > floorAt(c, local.s)) return false
       }
-      const ldx = wrapDelta(wx, lakeX, size), ldz = wrapDelta(wz, lakeZ, size)
-      if (ldx * ldx + ldz * ldz <= minLakeSq) return false
     }
   }
 
