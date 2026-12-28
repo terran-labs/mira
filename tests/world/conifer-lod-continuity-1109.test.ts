@@ -40,7 +40,7 @@ const atlas: ImpostorAtlas = {
     halfWidth: v.upright || v.fitted ? 4.5 : 10,
     centerY: 9,
     near: v.farReach,
-    liveReach: v.form === 'sierraPine' ? pineFarReach : undefined,
+    liveReach: v.form === 'sierraPine' ? { value: pineFarReach.value, perHeight: 60 } : undefined,
     upright: !!v.upright,
     col: i % 4,
     row: Math.floor(i / 4),
@@ -84,13 +84,13 @@ describe('conifer LOD handover continuity (#1109) and twig-edge shader budgets (
 
   it('keeps the pine connected through both fades without a second material or shadow draw', () => {
     const variant = pictured.findIndex(v => v.form === 'sierraPine')
-    const tree = { x: 0, y: 0, z: 0, yaw: 0, girth: 1, height: 1, tint: 1, variant }
+    const tree = { x: 0, y: 0, z: 0, yaw: 0, girth: 1, height: 2, tint: 1, variant }
     const material = new THREE.MeshStandardNodeMaterial()
     const forest = new ConiferForest([tree], 2048, material, false)
     const camera = new THREE.PerspectiveCamera()
     const midReach = Number(presetCell('trees.coniferMidReach', 2, 'mobile'))
     const band = coniferHandoverBand(true, midReach)
-    const view = { midReach, band, heroReach: 0, heroCount: 0, shadowReach: 0, shadows: false, far: 1200 }
+    const view = { pageHeight: 844, midReach, band, heroReach: 0, heroCount: 0, shadowReach: 0, shadows: false, far: 1200 }
     const previous = pineFarReach.value
     try {
       Object.assign(forest, { impostor: new THREE.Mesh() })
@@ -110,6 +110,20 @@ describe('conifer LOD handover continuity (#1109) and twig-edge shader budgets (
       camera.position.z = midReach + 1
       forest.update(camera, null, view)
       expect(far.count).toBe(1)
+      // A resize can shorten the light tier. Zoom alone cannot.
+      camera.position.z = pineFarReach.value
+      camera.fov = 20
+      camera.updateProjectionMatrix()
+      forest.update(camera, null, view)
+      expect(far.count).toBe(1)
+      forest.update(camera, null, { ...view, pageHeight: 390 })
+      expect(far.count).toBe(0)
+      camera.position.z = midReach + 1
+      forest.update(camera, null, { ...view, pageHeight: 390 })
+      expect(far.count).toBe(1)
+      forest.update(camera, null, { ...view, pageHeight: 180 })
+      expect(far.count).toBe(0)
+      expect(forest.stats.mid).toBe(1)
       pineFarReach.value = 0
       forest.update(camera, null, view)
       expect(far.count).toBe(0)

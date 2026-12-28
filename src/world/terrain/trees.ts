@@ -660,6 +660,7 @@ export class Trees implements System {
   }
   private lastForestReach = -1
   private lastPineReach = -1
+  private lastPageHeight = -1
   private readonly lastForestLight = new THREE.Vector3()
   private lastCanopyDetail = -1
   private lastCanopyMobile = false
@@ -1389,10 +1390,11 @@ export class Trees implements System {
       Number(params.get('light.landShadow')?.value ?? 0) > 0,
       Number(params.get('weather.cloudShadows')?.value ?? 0) > 0,
     )
+    const pageHeight = typeof window === 'undefined' ? 0 : window.innerHeight
     let changed = this.cullDirty || poseMoved || canopyDetail !== this.lastCanopyDetail
       || mobile !== this.lastCanopyMobile
       || impostorShadows !== this.lastImpostorShadows
-      || (!!this.conifers && (forestShadowReach !== this.lastForestReach || pineFarReach.value !== this.lastPineReach
+      || (!!this.conifers && (pageHeight !== this.lastPageHeight || forestShadowReach !== this.lastForestReach || pineFarReach.value !== this.lastPineReach
         || (forestShadowReach > 0 && this.lastForestLight.distanceToSquared(shadowLight) >= 1e-5)))
       || proj0 !== this.lastProj0
       || hx !== this.lastUpdHx || hz !== this.lastUpdHz || hR !== this.lastUpdHR
@@ -1410,8 +1412,10 @@ export class Trees implements System {
       // Per-tree levels: quality rows set the reaches (src/core/quality.ts PRESET_TABLE).
       this.lastForestReach = forestShadowReach
       this.lastPineReach = pineFarReach.value
+      this.lastPageHeight = pageHeight
       this.lastForestLight.copy(shadowLight)
       this.conifers.update(this.camera, hasFrustum ? this.frustumFor() : null, {
+        pageHeight,
         // The hand-over band: 20 m on a desktop, a share of the short mesh reach on a phone
         // (coniferForest.ts, coniferHandoverBand), so the screen-door cross-fade reads as a dissolve
         // without standing a grove in both forms over the whole screen.

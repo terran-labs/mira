@@ -12,7 +12,7 @@
  * trees are drawn changes, so saved worlds load as before.
  */
 import * as THREE from 'three/webgpu'
-import { defineParam } from '../../../../shared/params'
+import { defineParam, params } from '../../../../shared/params'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { drain, type SliceStep } from '../../../core/sliced'
@@ -63,6 +63,10 @@ export const pineFarReach = defineParam({
   default: 0, min: 0, max: 240, step: 5,
 })
 const pine = CONIFER_VARIANTS.findIndex(def => def.form === 'sierraPine')
+// Shared with the cached picture material, like CONIFER_FADE. The level sets the
+// ceiling. Smaller trees give way earlier, at 160 CSS rows in the resting ride lens.
+const pineLimit = { get value() { return pineFarReach.value }, perHeight: 0 }
+const PINE_ROWS = 160
 
 /**
  * How far distant conifers are drawn as impostors: the forest's draw distance, at most 1,600 m on
@@ -265,6 +269,7 @@ const EMPTY: readonly number[] = []
 const STRIDE = 8
 
 export interface ConiferView {
+  pageHeight?: number
   heroReach: number
   heroCount: number
   midReach: number
@@ -291,6 +296,7 @@ export class ConiferForest {
   private readonly farOf: (THREE.InstancedMesh | undefined)[] = []
   /** How far out each variant's trees are gathered at the last update: the mesh reach, or its own. */
   private readonly limits: number[] = []
+  private pageHeight = -1
   private readonly cells = new Map<number, number[]>()
   private readonly cellsPerSide: number
   private impostor?: THREE.Mesh
@@ -431,7 +437,7 @@ export class ConiferForest {
       const atlas = bakeForestPictures(renderer, pictured, sprays, frame, upright)
       // A variant with a far mesh is a picture only past its own reach.
       pictured.forEach((v, i) => { if (v.farReach > 0) atlas.variants[i].near = v.farReach })
-      if (pictured[pine]?.far) atlas.variants[pine].liveReach = pineFarReach
+      if (pictured[pine]?.far) atlas.variants[pine].liveReach = pineLimit
       impostorCache = { key, atlas }
     }
     const geometry = impostorGeometry(this.count)
@@ -509,6 +515,13 @@ export class ConiferForest {
     // Without impostors the meshes carry the whole draw distance.
     if (this.impostor && view.impostorShadows !== undefined) this.impostor.receiveShadow = view.impostorShadows
     const midReach = this.impostor ? view.midReach : view.far
+    // Zoom and resolution changes must not switch a stationary tree.
+    const rows = view.pageHeight ?? 0
+    if (rows !== this.pageHeight) {
+      this.pageHeight = rows
+      const fov = Number(params.get('camera.rideFov')?.def.default ?? 70)
+      pineLimit.perHeight = (this.variants[pine]?.top ?? 0) * rows / (2 * Math.tan(fov * Math.PI / 360) * PINE_ROWS)
+    }
     this.uniforms.near.value = midReach
     this.uniforms.band.value = view.band
     this.uniforms.far.value = view.far
@@ -532,7 +545,10 @@ export class ConiferForest {
     for (let v = 0; v < this.variants.length; v++) {
       const far = this.farOf[v]
       const ownReach = far ? (v === pine ? pineFarReach.value : this.variants[v].farReach) : this.variants[v].meshOnly
-      if (far && v === pine) far.userData.coniferReach = ownReach
+      if (far && v === pine) {
+        far.userData.coniferReach = ownReach
+        far.userData.pineScale = pineLimit.perHeight
+      }
       const own = this.impostor && ownReach > midReach ? ownReach + view.band + meshMargin : 0
       this.limits[v] = Math.max(meshGather, own)
       gather = Math.max(gather, own)
@@ -586,7 +602,8 @@ export class ConiferForest {
       const variant = d[o + 7], dist = this.dist[i]
       // The light mesh arrives over the first half of the band before the full mesh leaves.
       const far = this.farOf[variant]
-      if (this.inView[i] && far && dist > midReach && this.limits[variant] > meshGather) {
+      const limit = variant === pine ? Math.min(this.limits[variant], pineLimit.perHeight * d[o + 5] + view.band + meshMargin) : this.limits[variant]
+      if (this.inView[i] && far && dist > midReach && limit > meshGather && dist <= limit) {
         let list = this.wanted.get(far)
         if (!list) this.wanted.set(far, list = [])
         list.push(i)

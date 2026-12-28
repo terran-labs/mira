@@ -8,7 +8,7 @@
  * must shade as the underside of the crown, not flip to face the camera.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, atan, cameraViewMatrix, materialColor, positionGeometry, vec2, vec4, modelPosition, attribute, bumpMap, cameraPosition, cross, dFdx, dFdy, diffuseColor, float, length, mix, normalView, normalViewGeometry, normalWorld, normalize, positionView, positionViewDirection, positionWorld, smoothstep, texture, uniform, uv, vec3 } from 'three/tsl'
+import { Fn, If, atan, cameraViewMatrix, materialColor, positionGeometry, referenceAttribute, vec2, vec4, modelPosition, attribute, bumpMap, cameraPosition, cross, dFdx, dFdy, diffuseColor, float, length, mix, normalView, normalViewGeometry, normalWorld, normalize, positionView, positionViewDirection, positionWorld, smoothstep, texture, uniform, uv, vec3 } from 'three/tsl'
 import type { Node } from 'three/webgpu'
 import { batchCurvePivot } from '../../curve'
 import { LEAF_TINT, SubsurfaceLighting, subsurfaceU } from '../surfaceLook'
@@ -46,6 +46,17 @@ const detailLayer = (uniform(0) as any).onObjectUpdate(({ object }: { object?: T
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const farNear = (uniform(0) as any).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => Number(object?.userData.coniferReach) || 0) as Node<'float'>
+// Only the light pine shortens its reach by planted height. Reuse its upright matrix column.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const pineScale = (uniform(0) as any).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => Number(object?.userData.pineScale) || 0) as Node<'float'>
+const matrix = referenceAttribute('instanceMatrix', 'mat4')
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const plantedHeight = Fn((_: unknown[], builder: any) => {
+  if (!(builder.object instanceof THREE.InstancedMesh)) return float(1)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const columns = matrix.setup(builder) as any
+  return columns.nodes ? columns.nodes[1].y : columns.mul(vec4(0, 1, 0, 0)).y
+})()
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const farFrom = (uniform(-1e9) as any).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => (object?.userData.coniferFrom ? CONIFER_FADE.near.value : -1e9)) as Node<'float'>
 /**
@@ -136,7 +147,14 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
   // one needs goes in a single input. The distance is the same all over a tree: it takes the whole number, in
   // eighths of a metre, and the leaf share the middle half of the fraction, clear of the next number. Beside them
   // is the point in the tree's own frame, for the close bark.
-  const both = fade ? length(root.sub(cameraPosition)).mul(8).floor().add(attribute('leaf', 'float').mul(0.5).add(0.25)) : null
+  // Keep the incoming half-band at the full tree's reach. Once the light pine is
+  // solid, advance its outgoing fade by the difference from the level's ceiling.
+  // Packing that offset here keeps the same varying and fragment work.
+  const distance = length(root.sub(cameraPosition))
+  const risen = distance.greaterThanEqual(CONIFER_FADE.near.add(CONIFER_FADE.band.mul(0.5)))
+  const advance = farNear.sub(pineScale.mul(plantedHeight)).max(0)
+  const range = distance.add(pineScale.greaterThan(0).and(risen).select(advance, 0))
+  const both = fade ? range.mul(8).floor().add(attribute('leaf', 'float').mul(0.5).add(0.25)) : null
   const carried = both && relief > 0 ? vec4(positionGeometry, both).toVarying('vPlaceLeafRange') : null
   const packed = (carried ? carried.w : both?.toVarying('vLeafRange') ?? null) as Node<'float'> | null
   const leaf = (packed ? packed.fract().sub(0.25).mul(2).clamp() : attribute('leaf', 'float')) as Node<'float'>

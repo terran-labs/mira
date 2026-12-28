@@ -46,7 +46,7 @@ export interface ImpostorVariant {
    */
   near?: number
   /** A quality setting can move the handover without rebaking any pictures. */
-  liveReach?: { readonly value: number }
+  liveReach?: { readonly value: number; perHeight: number }
   /** Baked upright (bakeImpostors): it fades in over the first half of the band, ahead of its mesh leaving. */
   upright?: boolean
   /** Block origin in the atlas, in blocks. */
@@ -461,7 +461,8 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   table.forEach(({ liveReach }, i) => {
     if (!liveReach) return
     const reach = uniform(liveReach.value).onRenderUpdate(() => liveReach.value)
-    meshReach = form.z.equal(i).select(max(near, reach), meshReach)
+    const scale = uniform(liveReach.perHeight).onRenderUpdate(() => liveReach.perHeight)
+    meshReach = form.z.equal(i).select(max(near, reach.min(scale.mul(form.y))), meshReach)
   })
   // Every pictured tree's impostor is whole by the middle of the band, where its 3D mesh starts
   // to leave (coniferMaterial.ts leavesLate), so one of the two forms is always solid (#1109).
