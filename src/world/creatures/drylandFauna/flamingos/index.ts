@@ -148,10 +148,15 @@ function* flock(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     const u=station(b.i),p=place(pool,u,shore(pool,u))
     return {...p,y:land(p.x,p.z),hx,hz,tall:1.37*b.scale}
   })
-  const eye=place(pool,0,9.7),portrait=place(pool,14.6,2.2)
-  const view={entry:place(pool,0,14.9),aim:home,
-    eye:{...eye,y:land(eye.x,eye.z)+.56},
-    portrait:{...portrait,y:land(portrait.x,portrait.z)+.94}}
+  // Look along the falling edge of the bank. Straight across it,
+  // the sand masks the feet even from above a driver's eye height.
+  const view={
+    entry:place(pool,6,13.2),
+    aim:{...place(pool,-6.1,-.65),y:water+.6},
+    eye:{...place(pool,-10.38,2.12),y:water+1.68},
+    portrait:{...place(pool,-12.03,.43),y:water+1.62},
+    halfWidth:.38,
+  }
   const about=()=>({home:x,way:line,hour:16,view})
   function whereabouts(animal:string):Whereabouts|undefined {
     const i=memberOf(animal,'flamingos')

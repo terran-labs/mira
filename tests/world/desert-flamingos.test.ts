@@ -1,11 +1,14 @@
 import { expect, it } from 'vitest'
+import { Group, Vector3 } from 'three/webgpu'
 import { decodeCreatureEvent, encodeCreatureEvent } from '../../shared/creatureEvents'
 import { drain } from '../../src/core/sliced'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planetRecipes'
 import { faunaGround } from '../../src/world/terrain/faunaGround'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { randomStream } from '../../src/world/creatures/worldFauna/sculpt'
+import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
+import { flamingo, plumages } from '../../src/world/creatures/drylandFauna/flamingos/model'
+import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import { lineDance } from '../../src/world/creatures/drylandFauna/flamingos/dance'
 import { place, saltPool, shore, station } from '../../src/world/creatures/drylandFauna/flamingos/pool'
 import { invitations } from '../../src/world/creatures/drylandFauna/flamingos/visits'
@@ -92,4 +95,38 @@ for(const parked of [false,true]) it(parked ?
   expect(gap).toBeGreaterThan(.35)
   expect(skate).toBeLessThan(.001)
   expect(rings).toBeGreaterThan(0)
+})
+
+it('feeds with the hips high and the inverted bill sweeping underwater toward its feet',()=>{
+  const {pool,flock}=desert(),dance=flock()
+  const root=new Group(),batch=new FaunaBatch(),palette=materials(false)
+  try {
+    const model=drain(flamingo({batch,palette,mobile:false,random:randomStream(558900)},root,plumages[0]))
+    const hip=root.getObjectByName('right shin')!
+    const position=new Vector3()
+    model.pose({})
+    const standing=hip.getWorldPosition(position).y
+    const bill=new Vector3(),crown=new Vector3()
+    let samples=0
+    for(let second=32;second<112;second++) {
+      dance.update(1800000000+second,[])
+      for(const b of dance.birds) {
+        if(b.pose.feed<1) continue
+        model.pose(b.pose)
+        const height=(pool.water-b.y)/b.scale
+        const hips=hip.getWorldPosition(position).y
+        model.bill.getWorldPosition(bill)
+        model.head.localToWorld(crown.set(0,.05,0))
+        expect(hips).toBeGreaterThanOrEqual(.9*standing)
+        expect(bill.y).toBeLessThan(height)
+        expect(crown.y).toBeGreaterThan(height)
+        for(const foot of b.pose.prints) expect(bill.distanceTo(foot.at)).toBeLessThan(crown.distanceTo(foot.at))
+        samples++
+      }
+    }
+    expect(samples).toBeGreaterThan(0)
+  } finally {
+    batch.dispose()
+    palette.dispose()
+  }
 })

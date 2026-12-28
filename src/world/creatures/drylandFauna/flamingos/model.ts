@@ -32,7 +32,17 @@ export interface FlamingoPose {
 }
 
 const count=19, length=.03058, breast=.218, base=.815
-const up=point(0,1), down=point(0,-1), across=point(0,0,1)
+const up=point(0,1), down=point(0,-1), across=point(0,0,1),forward=point(1)
+const hipX=.029,hipY=.648
+// The cervical chain folds forward from the breast and turns back in
+// the last links. Its vertical reach sets the pitch needed at the hip.
+const fishing=Array.from({length:count},(_,i)=>{
+  const u=(i+.5)/count
+  return -1.69-1.49*smooth(u,0,.245)+.57*smooth(u,.82,1)
+})
+const drop=fishing.reduce((d,bend)=>d-length*Math.cos(bend),0)
+const lever=Math.hypot(breast-hipX,base-hipY)
+const slope=Math.atan2(breast-hipX,base-hipY)
 const slate=color(0x53616e), silver=color(0x97a3a5), ankle=color(0xcf656b)
 
 function spine(root: Group, body: Group) {
@@ -50,8 +60,17 @@ function spine(root: Group, body: Group) {
     else links.weigh(p,w,out)
   }}
   const previous=new Quaternion(),turn=new Quaternion(),twist=new Quaternion()
-  function pose(stretch:number,yaw:number,pitch:number,tilt:number,feed:number,tuck:number) {
-    let height=base
+  const level=new Quaternion(),sweep=new Quaternion()
+  function pose(stretch:number,yaw:number,pitch:number,tilt:number,feed:number,tuck:number,water:number) {
+    // Pitch about the hips rather than shortening the supporting legs.
+    // Keep the crown just above the water as the head sweeps a shallow arc.
+    const reach=water+.063-hipY-body.position.y+drop*Math.cos(yaw)
+    const lean=feed*Math.max(0,Math.min(.66,Math.acos(Math.max(-1,Math.min(1,reach/lever)))-slope))
+    body.rotation.z=-lean
+    body.position.x=hipX*(1-Math.cos(lean))-hipY*Math.sin(lean)
+    body.position.y+=hipY*(1-Math.cos(lean))+hipX*Math.sin(lean)
+    level.setFromAxisAngle(across,lean)
+    sweep.setFromAxisAngle(forward,feed*yaw)
     previous.identity()
     for(let i=0;i<count;i++) {
       const u=(i+.5)/count
@@ -61,21 +80,19 @@ function spine(root: Group, body: Group) {
       const reach=sway-.14*(1-u)-.014+pitch*smooth(u,.62,1)*.62
       // The inverted bill skims the surface. The feeding curve rolls
       // forward from the breast, the sleeping arc curls over the back.
-      const dive=-1.16-2.10*smooth(u,0,.73)+.46*smooth(u,.73,1)
       const curl=-.25+2.98*smooth(u,.04,.76)-2.32*smooth(u,.74,1)
-      const bend=reach+(dive-reach)*feed+(curl-reach)*tuck
-      height+=length*Math.cos(bend)
-      turn.setFromAxisAngle(up,-yaw*smooth(u,.29,1)*.81+.23*tuck)
+      const bend=reach+(fishing[i]-reach)*feed+(curl-reach)*tuck
+      turn.setFromAxisAngle(up,-yaw*smooth(u,.29,1)*.81*(1-feed)+.23*tuck)
       turn.multiply(neck[i].quaternion.setFromAxisAngle(across,bend))
       // Roll around the local tangent so the bill lies back over the
       // wing without asking the skull joint for a half turn.
+      if(feed) turn.premultiply(sweep).premultiply(level)
       if(tuck) turn.multiply(twist.setFromAxisAngle(up,Math.PI*tuck*smooth(u,.15,.97)))
       neck[i].quaternion.copy(previous).invert().multiply(turn)
       previous.copy(turn)
     }
-    head.rotation.set(tilt,-yaw+(Math.PI+.23)*tuck,pitch-2.23*feed-.48*tuck,'YZX')
-    return height
-    head.quaternion.premultiply(previous.invert())
+    head.rotation.set(tilt,-yaw+(Math.PI+.23)*tuck,pitch*(1-feed)-1.91*feed-.48*tuck,'YZX')
+    head.quaternion.premultiply(level).premultiply(previous.invert())
   }
   return {head,hold,pose}
 }
@@ -114,7 +131,7 @@ function wader(root:Group,body:Group,s:number) {
   const pad=point(.021*s,0,s*.044)
   // The knee is concealed in the plumage. The long visible link below
   // the backward bend is the tarsometatarsus.
-  const leg=limb(root,body,s<0?'left shin':'right shin',point(.029,.648,pad.z),pad,
+  const leg=limb(root,body,s<0?'left shin':'right shin',point(hipX,hipY,pad.z),pad,
     {upper:.294,lower:.349,ankle:.013,fore:true},point(-1))
   const hock=point()
   placeOf(leg.lower,root,hock)
@@ -181,14 +198,7 @@ export function* flamingo(ctx:Coat,root:Group,paint:Plumage) {
     pose(p:FlamingoPose) {
       const open=unit(p.salute)
       body.position.set(0,p.rise??0,p.shift??0)
-      const height=spineRig.pose(unit(p.stretch),p.turn??0,p.pitch??0,p.tilt??0,unit(p.feed),unit(p.tuck))
-      // Set the submerged part of the bill by the actual depth. The
-      // ankle folds to take the weight without pulling either toe along.
-      if(p.feed) {
-        const dip=smooth(p.feed,.16,1)
-        const close=smooth(p.feed,.78,1)
-        body.position.y+=dip*(-.18+close*((p.water??.12)+.196-height))
-      }
+      spineRig.pose(unit(p.stretch),p.turn??0,p.pitch??0,p.tilt??0,unit(p.feed),unit(p.tuck),p.water??.12)
       blink(unit(p.blink))
       tail.rotation.z=-.32*open
       for(let i=0;i<legs.length;i++) {

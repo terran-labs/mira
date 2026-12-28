@@ -164,7 +164,7 @@ export function lineDance(pool:Pool,land:Ground,random:()=>number,clear?:Clear) 
     const breath=Math.sin(2.6*t+b.rest)
     p.stretch=line*(.78+.07*Math.sin(2*phase))+.15*p.salute+.12*visit
     const gaze=Math.tanh(2.65*Math.sin(phase*.5))
-    p.turn=(.22*Math.sin(.93*t+b.rest)+p.feed*.25*breath)*(1-line)*(1-visit)
+    p.turn=.22*Math.sin(.93*t+b.rest)*(1-p.feed)*(1-line)*(1-visit)+p.feed*.177*Math.sin(1.18*t+b.rest)
       +1.33*gaze*flag+preen*.41*b.sign
     if(visit && guest) {
       const age=t-guest.start
@@ -174,7 +174,7 @@ export function lineDance(pool:Pool,land:Ground,random:()=>number,clear?:Clear) 
     p.pitch=.06*breath+.14*p.salute+.07*flag-.14*visit
     p.tilt=.14*flag*gaze+.2*visit*Math.sin(3*t)+preen*.37
     p.blink=Math.max(sleep,windowAt((t+b.rest)%4.6,0,.23,.09))
-    p.rise=.005*breath-.033*line*(.5+.5*Math.cos(2*phase))
+    p.rise=.005*breath-.012*p.feed-.033*line*(.5+.5*Math.cos(2*phase))
     p.shift=.021*Math.sin(phase)*line-.047*sleep
     inverse.setFromAxisAngle(up,b.heading)
     for(let j=0;j<2;j++) {
@@ -182,11 +182,11 @@ export function lineDance(pool:Pool,land:Ground,random:()=>number,clear?:Clear) 
       print.at.set(at.x-b.x,at.y-b.y,at.z-b.z).multiplyScalar(1/scale).applyQuaternion(inverse)
       print.turn.premultiply(inverse)
       if(j && sleep>0) {
-        print.at.y+=.48*sleep
-        print.at.x+=.058*sleep
-        print.turn.multiply(turn.setFromAxisAngle(ahead.set(0,0,1),-1.22*sleep))
+        print.at.y+=.537*sleep
+        print.at.x+=(.039-print.at.x)*sleep
+        print.turn.slerp(turn.setFromAxisAngle(ahead.set(0,0,1),-1.57),sleep)
       }
-      const wet=at.y+(j ? .48*sleep*scale : 0)<water
+      const wet=at.y+(j ? .537*sleep*scale : 0)<water
       if(!reset && foot.wet!==wet) ring?.(at.x,water,at.z,-b.heading,j?1:-1)
       foot.wet=wet
     }

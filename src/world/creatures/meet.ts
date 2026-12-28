@@ -114,7 +114,11 @@ export interface MeetAbout {
   /** Fixed obstacles known before the terrain finishes placing plants. */
   solids?: readonly { x: number; z: number; radius: number }[]
   /** A place chosen for looking at it: where the vehicle is put, where the lens stands and what it looks at. */
-  view?: { entry: { x: number; z: number }; eye: Place; aim: Place; portrait?: Place }
+  view?: {
+    entry: { x: number; z: number }; eye: Place; aim: Place; portrait?: Place
+    /** Room for each body on either side of its centre when framing a group. */
+    halfWidth?: number
+  }
 }
 
 /** A creature's height from its own skeleton: on four legs the head is carried a little above the shoulder, on two the body stands on the hips. */
@@ -473,7 +477,8 @@ export function meetView(view: NonNullable<MeetAbout['view']>, bodies: readonly 
     if (showsHull(tried, spot, aspect, size)) continue
     pose = tried
     if (bodies.every(body => {
-      const { at, ahead } = meetThrough(tried, body.x, aim.y, body.z, aspect, size), half = VIEW_GIRTH / (2 * ahead * MEET_LENS * aspect)
+      const { at, ahead } = meetThrough(tried, body.x, aim.y, body.z, aspect, size)
+      const half = (view.halfWidth ?? VIEW_GIRTH) / (2 * ahead * MEET_LENS * aspect)
       return ahead > 1 && at - half > .02 && at + half < .98
     })) break
   }
