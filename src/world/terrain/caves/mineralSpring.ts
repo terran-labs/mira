@@ -146,7 +146,9 @@ function createSpringMaterial(): THREE.MeshStandardNodeMaterial {
   const pool = wall.mul(fall.oneMinus())
   const tea = f.z.lessThan(-1.25).select(pool, float(0))
   const depth = f.w.max(0)
-  const deep = depth.div(depth.add(0.18)).mul(pool)
+  // The water closes over the sand before there is enough depth to tint it.
+  const tint = smoothstep(0.022, 0.07, depth)
+  const deep = depth.div(depth.add(0.18)).mul(pool).mul(tint)
   const film = wall.mul(fall)
   const swell = sin(f.x.mul(7).add(time).add(sin(f.y.mul(5).sub(time))))
   const cross = sin(f.y.mul(13).add(f.x.mul(4)).sub(time.mul(1.7)).add(swell))
@@ -172,25 +174,32 @@ function createSpringMaterial(): THREE.MeshStandardNodeMaterial {
   // Pale rock reflected in the steep ripples under the falling water.
   const glint = pow(fresnel.add(slope.x).clamp(0, 1), 3)
   const reflected = vec3(0.12, 0.18, 0.22).mul(glint.mul(0.48).add(caustic.mul(0.09)).add(spray.mul(0.32)).add(foam.mul(0.24)))
-  const edge = smoothstep(0, 0.05, f.w)
+  const edge = smoothstep(0.004, 0.03, f.w)
   const shore = edge.mul(pool)
   // A broken warm reflection below the lip, visible at grazing angles.
   // Only the flutes get travelling glints. No pale foam on the stone.
-  const mirror = smoothstep(0.1, 2.3, abs(f.y.add(cross.mul(0.27)).add(rings.mul(0.32)))).oneMinus()
+  const across = abs(f.y.add(cross.mul(0.27)).add(rings.mul(0.32)))
+  const mirror = smoothstep(0.1, 2.3, across).oneMinus()
     .mul(smoothstep(-9, -1, f.x)).mul(fresnel).mul(rings.mul(0.26).add(swell.mul(0.08)).add(0.43))
   const glints = smoothstep(0.58, 1, threads.mul(0.77).add(streak.mul(0.23)))
   const shine = mirror.mul(shore).add(film.mul(glints).mul(0.22))
   const seep = smoothstep(0.2, 4.2, radius).oneMinus()
-  mat.colorNode = mix(silt, vec3(0.014, 0.005, 0.0018), tea)
+  // Echo the fluted wall on the far half. The daylight reflection receives
+  // the scene light, leaving the narrow lamp reflection below it at night.
+  const fan = smoothstep(0.3, 3.8, across.add(swell.mul(0.32))).oneMinus()
+    .mul(smoothstep(-7, -1, f.x)).mul(fresnel).mul(shore)
+  const bank = mix(vec3(0.48, 0.23, 0.09), vec3(0.16, 0.33, 0.18), tea)
+  const bedColour = mix(silt, vec3(0.014, 0.005, 0.0018), tea)
+  mat.colorNode = mix(bedColour, vec3(0.028), pool.mul(tint.oneMinus()))
+    .add(bank.mul(fan).mul(rings.mul(0.32).add(cross.mul(0.14)).add(0.62)))
     .add(springLight.mul(deep).mul(rings.mul(0.085).add(0.41)).mul(mix(float(1), seep.mul(0.31), tea)))
   mat.emissiveNode = reflected.mul(wall.oneMinus())
     .add(mix(vec3(0.79, 0.63, 0.41), vec3(0.045, 0.19, 0.1), tea).mul(shine))
   mat.roughnessNode = foam.mul(0.28).add(ripples.mul(0.035)).add(0.11).sub(tea.mul(0.04))
   const opacity = mix(fresnel.mul(0.48).add(0.33).add(spray), foam.mul(0.52), fall).mul(f.w)
   const sheet = glints.mul(0.26).add(0.13).mul(f.w)
-  // The phone lights the rock under the pool directly. Let that beam
-  // through only at the shallow edge of the Mire's dark water.
-  const absorption = mix(float(0.42).add(deep.mul(0.62)), float(1), tea)
+  // The Mire reflects dark water past the clear shallows.
+  const absorption = mix(float(0.42).add(deep.mul(0.62)), tint.mul(0.58).add(0.42), tea)
   mat.opacityNode = mix(mix(opacity, sheet, film), edge.mul(absorption), pool)
   applyCurve(mat)
   return mat

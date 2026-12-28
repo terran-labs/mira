@@ -149,10 +149,10 @@ export function growSpring(c: CavernPlacement, rock: CavernRockMesh, look: numbe
     if (u > -10 && u < 16 && abs(v) < 13) {
       const clearance = clearLaneDistance(c, s, t) - CLEAR_LANE_HALF
       const bed = springProfile(c, wx, wz, grade)
-      // Across the shallow bank the floor rises about six cm per metre.
-      // Wick water a little farther up the rough patches of the shoreline.
-      const wick = 0.024 + 0.006 * sin(2.7*u + phase) + 0.004 * cos(3.1*v)
-      const bank = ease(wick + 0.008, 0.002, bed - pool.surface)
+      // At the bank's typical 5% grade, a 1 to 2.5 cm rise wets 20 to 50 cm
+      // of sand. Vary the reach along the waterline without moving the bed.
+      const wick = 0.0175 + 0.0045 * sin(2.7*u + phase) + 0.003 * cos(3.1*v)
+      const bank = ease(wick, 0.004, bed - pool.surface)
       const foot = ease(6, 10, u) * ease(7.5, 5, abs(v)) * ease(15, 13, u)
       const fall = ease(height, 0, h)
       const seam = h - height + 0.14*(v+1.8) + 0.052*sin(4*v + phase)
@@ -184,7 +184,7 @@ export function growSpring(c: CavernPlacement, rock: CavernRockMesh, look: numbe
       mask[i/3] = min(1, floor * (bank + foot + 0.8) + face * 2)
       wet = max(wet, floor * max(0.58 * bank, foot * 0.84), face * (0.76 + 0.18*cos(6*flute)))
     }
-    if (wet > 0) patch.push(i/3, 1 - max(0.4*wet, 0.34*shore) + 0.72*calcite, wet)
+    if (wet > 0) patch.push(i/3, 1 - max(0.4*wet, 0.48*shore) + 0.72*calcite, wet)
   }
   rock.springWet = new Float32Array(patch)
   const acc = new Float32Array(n.length)
