@@ -11,7 +11,7 @@ import { legDistance, legOn, type CreatureGroup, type GaitSpec } from '../plan'
 import { seatOnPath } from '../pose'
 import { asideTarget } from '../visit'
 import { domeHeight, workingCap } from './cap'
-import { chooseGardenSteps, type Approach, type Clear } from './site'
+import { chooseGardenSteps, type Approach, type Clear, type GardenSpot } from './site'
 import { createWelcome } from './welcome'
 import { breathRate, gardenerPhase, HEM_RADIUS, RELEASE, REST_HEIGHT, STROKE_RATE, WORK_HEIGHT } from './rig'
 
@@ -54,9 +54,16 @@ export function planGarden(...args: Parameters<typeof planGardenSteps>) {
 /** `planGarden`, one stand and then one cap at a time (#866). It writes nothing outside itself. */
 export function* planGardenSteps(seed: number, look: number, sites: readonly GrottoSite[], ground: Height, water: Height,
   clear?: Clear, world?: Approach) {
-  const pair = yield* chooseGardenSteps(seed, look, sites, ground, water, clear, world)
-  if (!pair) return
-  const { site, plants, eye, entry, neighbours } = pair
+  const spot = yield* chooseGardenSteps(seed, look, sites, ground, water, clear, world)
+  return spot && (yield* gardenRouteSteps(seed, look, spot, ground, water))
+}
+
+export function gardenRoute(...args: Parameters<typeof gardenRouteSteps>) {
+  return drain(gardenRouteSteps(...args))
+}
+
+/** `gardenRoute`, one cap at a time (#866). */
+export function* gardenRouteSteps(seed: number, look: number, { site, plants, eye, entry, neighbours }: GardenSpot, ground: Height, water: Height) {
   const domes: ReturnType<typeof capAt>[] = []
   for (const p of plants) { domes.push(capAt(seed, look, site, p)); yield undefined as SliceStep }
   const caps = domes.map(d => d.summit)

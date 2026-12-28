@@ -78,9 +78,25 @@ export const GROUND_SAMPLED_TEXTURES = LAVA_PACK_TEXTURES_BESIDE_CASCADES + MAX_
  * undefined to leave the device at its default (no adapter limit known, it allows no more than the
  * default, or ?textures=16 holds the device at the default to show the fallback).
  */
-export function sampledTexturesToRequest(adapterLimit: number | undefined, holdAtBaseline = false): number | undefined {
+export function sampledTexturesToRequest(adapterLimit: number | undefined, holdAtBaseline = false, extra = 0): number | undefined {
   if (holdAtBaseline || adapterLimit === undefined || !(adapterLimit > BASELINE_SAMPLED_TEXTURES)) return undefined
-  return Math.min(adapterLimit, GROUND_SAMPLED_TEXTURES)
+  return Math.min(adapterLimit, GROUND_SAMPLED_TEXTURES + Math.max(0, extra))
+}
+
+/**
+ * The traced caustic map (world/water/causticMap.ts, #1469) is one more texture in every lit shader
+ * under water, the ground's among them. It is read texel by texel, so it brings no sampler. A
+ * desktop asks the device for this one beyond the ground's own; a device that does not grant it
+ * keeps every sun cascade and draws the per-pixel caustics instead.
+ */
+export const CAUSTIC_MAP_TEXTURES = 1
+
+/**
+ * Whether the granted limit has room for the caustic map beside the ground at its richest with
+ * every sun cascade. Never by taking a cascade: `sunCascadesWithin` does not know the map exists.
+ */
+export function causticMapFits(limit = granted): boolean {
+  return limit >= GROUND_SAMPLED_TEXTURES + CAUSTIC_MAP_TEXTURES
 }
 
 let granted = BASELINE_SAMPLED_TEXTURES

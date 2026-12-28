@@ -4,7 +4,7 @@ Domain rules for terrain, water, sky, atmosphere, lighting, vegetation, structur
 
 ## Distance fog and occlusion
 
-Every world surface and effect at the same point on a sight line takes the same air (`AGENTS.md#distance-fog-and-occlusion`).
+Every world surface and effect at the same point on a sight line takes the same air.
 
 - Evaluate shared air via `src/world/weather/atmosphere.ts` using terrain's depth, height, and sight-line conventions (haze, aerial scattering, horizon veil, fog banks), once per segment (when refraction samples scene colour, undo the sampled draw's air).
 - Preserve base air parity across the lite graph (volumetrics off), full graph, fallbacks, instancing, and LOD transitions.
@@ -24,11 +24,15 @@ Water renders at `WATER_RENDER_ORDER` (-2) without writing depth. Register every
 
 Never substitute `renderOrder >= WATER_RENDER_ORDER`. Enforced by `waterSortOf`, `tests/water/transparent-water-sort-736.test.ts`, `tests/water/underwater-fx-refraction.test.ts`, and dev console warnings (fix every warning before handoff).
 
+## Terrain and saved poses
+
+Apply better terrain to saves and old links too. Never add a setting or a link row for old ground. Restore the saved pose even in liquid. A same-world rebuild keeps the pose and lifts only a buried vehicle. Only a new world uses a spawn pad.
+
 ## Vehicles resting on drifting ice slabs
 
 Ice slabs (#1019, `src/world/terrain/floes/`) drift on by the room's clock while a player's game stands still. A vehicle resting on one therefore comes back to the same spot on the same slab, with the same heading and speed over the ice: after a pause or hidden tab, on first joining a room's clock, and from the pose saved for a reload.
 
-- One step, once, never a rescue (`AGENTS.md`, section 3): nothing in the water, on the shore or in the air is moved, and if that slab is gone the vehicle stays put and physics takes over. A reload whose slab is gone resumes on top of ground that has risen over the spot, else in the pose as saved. Held by `tests/vehicles2/no-reset.test.ts`.
+- One step, once, never a rescue. Move nothing in the water, on the shore or in the air. If the slab is gone, the vehicle stays put and physics takes over. A reload whose slab is gone resumes on top of ground that has risen over the spot, else in the pose as saved. Held by `tests/vehicles2/no-reset.test.ts`.
 - The Factory coordinator accepted this as within the rule that only physics moves a player; the owner may overrule it.
 
 ## Art style, creatures, and performance

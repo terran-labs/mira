@@ -205,31 +205,47 @@ export function emptyPlan(world: Pick<WhaleSharkWorld, 'seed' | 'size' | 'sea'>,
   }
 }
 
+/** The least depth in each cell of a world, kept with that world: every kind of swimmer plans over the same one. */
+const depths = new WeakMap<WhaleSharkWorld, Float32Array>()
+
+function* cellDepths(world: WhaleSharkWorld, n: number): Generator<SliceStep, Float32Array> {
+  const known = depths.get(world)
+  if (known) return known
+  const depth = new Float32Array(n * n)
+  const cell = world.size / n
+  const half = world.size / 2
+  const q = cell * 0.45
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const x = -half + (i + 0.5) * cell
+      const z = -half + (j + 0.5) * cell
+      // The middle and four corners. One dry point settles the cell.
+      let d = world.oceanDepthAt(x, z)
+      if (d > 0) d = Math.min(d, world.oceanDepthAt(x - q, z - q))
+      if (d > 0) d = Math.min(d, world.oceanDepthAt(x + q, z - q))
+      if (d > 0) d = Math.min(d, world.oceanDepthAt(x - q, z + q))
+      if (d > 0) d = Math.min(d, world.oceanDepthAt(x + q, z + q))
+      depth[j * n + i] = Number.isFinite(d) && d > 0 ? d : 0
+    }
+    yield
+  }
+  // Kept only when whole: a plan can be given up half way.
+  depths.set(world, depth)
+  return depth
+}
+
 /** Build the ocean depth grid. */
 export function buildWhaleSharkGrid(world: WhaleSharkWorld, minDepth: number): WhaleSharkGrid {
   return drain(gridSteps(world, minDepth))
 }
 
+/** The same a row at a time. */
 export function* gridSteps(world: WhaleSharkWorld, minDepth: number): Generator<SliceStep, WhaleSharkGrid> {
   const n = Math.max(8, Math.round(world.size / CELL))
   const cell = world.size / n
-  const half = world.size / 2
-  const depth = new Float32Array(n * n)
+  const depth = yield* cellDepths(world, n)
   const open = new Uint8Array(n * n)
-  const q = cell * 0.45
-  for (let j = 0; j < n; j++) {
-    if (j % 4 === 0) yield
-    for (let i = 0; i < n; i++) {
-      const x = -half + (i + 0.5) * cell
-      const z = -half + (j + 0.5) * cell
-      let d = world.oceanDepthAt(x, z)
-      d = Math.min(d, world.oceanDepthAt(x - q, z - q), world.oceanDepthAt(x + q, z - q))
-      d = Math.min(d, world.oceanDepthAt(x - q, z + q), world.oceanDepthAt(x + q, z + q))
-      const v = Number.isFinite(d) && d > 0 ? d : 0
-      depth[j * n + i] = v
-      open[j * n + i] = v >= minDepth ? 1 : 0
-    }
-  }
+  for (let c = 0; c < open.length; c++) open[c] = depth[c] >= minDepth ? 1 : 0
   const safe = new Uint8Array(n * n)
   for (let j = 0; j < n; j++) {
     for (let i = 0; i < n; i++) {
@@ -721,6 +737,7 @@ export function* planWhaleSharkSteps(world: WhaleSharkWorld, o: WhaleSharkPlanOp
     // The second family stays in its ring while the first swims away.
     fam.phase = meet ? ((meetAt(f) - built.meetStart - (meet.side < 0 ? MEET_LAG : 0)) % period + period) % period : draw(seed, f, 7) * period
     fam.events = planEvents(seed, fam, o, period)
+    yield
   }
   // A family whose itinerary could not be built (no water route at all) is dropped.
   plan.families = families.filter(fam => fam.legs.length > 0)

@@ -80,8 +80,27 @@ class HeavyTests(HeavyCase):
         logged = (self.root / 'slots' / 'heavy.log').read_text()
         self.assertIn(f'time.sleep({LONG})', logged)
         self.assertIn(f' in {os.getcwd()}:', logged, 'the log names the worktree the job ran in')
-        after = subprocess.run(['sh', str(SCRIPT), 'true'], env=env, timeout=LIMIT)
+        # The next job has all the time it needs: on a busy machine even `true` can take longer than a second.
+        after = subprocess.run(['sh', str(SCRIPT), 'true'], env={**env, 'MIRA_HEAVY_TIMEOUT_S': str(LIMIT)}, timeout=LIMIT)
         self.assertEqual(after.returncode, 0, 'the slot is free again')
+
+    def test_a_job_that_ends_as_its_limit_strikes_is_done_and_not_stopped(self):
+        # 27 December 2026, at a load above 40: a job ended while its runner looked at the processes for the last
+        # time. macOS refuses a signal to a group that has just ended, and the runner ended with 1 in its place.
+        # Here `ps` lets the job go at that very look, and answers once it has ended.
+        stub = self.root / 'bin'; stub.mkdir()
+        (stub / 'ps').write_text(f'''#!/bin/sh
+case "$*" in *time=*) mkdir "{self.root}/first" 2>/dev/null || {{ touch "{self.root}/look"
+  until [ -e "{self.root}/ending" ]; do sleep .05; done; sleep 1; }};; esac
+exec /bin/ps "$@"
+''')
+        (stub / 'ps').chmod(0o755)
+        job = f'until [ -e "{self.root}/look" ]; do sleep .05; done; touch "{self.root}/ending"; exit 7'
+        env = {**self.env, 'MIRA_HEAVY_TIMEOUT_S': '5', 'PATH': f'{stub}:{os.environ["PATH"]}'}
+        done = subprocess.run(['sh', str(SCRIPT), 'sh', '-c', job], env=env, capture_output=True, text=True, timeout=LIMIT)
+        self.assertTrue((self.root / 'ending').exists(), 'the job ended by itself')
+        self.assertEqual(done.returncode, 7, done.stderr)
+        self.assertNotIn('stopped pid', done.stderr)
 
     def test_a_job_is_told_when_it_will_be_stopped(self):
         # The fault: on 24 December 2026 a production tier believed it had 7,200 s while its runner
@@ -276,6 +295,44 @@ runpy.run_path({script!r}, run_name='__main__')
         result = subprocess.run(['python3', '-c', code], env=self.env, timeout=LIMIT)
         self.assertEqual(result.returncode, 143)
         self.assertEqual(self.run_job('pass').wait(timeout=LIMIT), 0)
+
+    def test_a_refused_signal_is_said_only_when_the_job_lives(self):
+        # macOS refuses a signal to a job that has just ended. To one that lives it is a real refusal: the
+        # runner says so and stays with the job. Both ways the job's own exit code comes through.
+        script = str(SCRIPT.with_suffix('.py'))
+        for ended in (True, False):
+            waits, go, said = (self.root / f'{name}-{ended}' for name in ('waits', 'go', 'said'))
+            code = f'''
+import os, runpy, subprocess, sys, time
+from pathlib import Path
+real, wait = os.killpg, subprocess.Popen.wait
+def waiting(self, timeout=None):  # from here on the runner does nothing but wait for its job
+    if self.args[0] == 'nice':
+        Path({str(waits)!r}).touch()
+    return wait(self, timeout)
+subprocess.Popen.wait = waiting
+def refuse(group, sig):
+    os.killpg = real
+    if {ended}:
+        Path({str(go)!r}).touch()
+        end = time.monotonic() + {LIMIT / 2}
+        while time.monotonic() < end and not subprocess.run(['ps', '-o', 'state=', '-p', str(group)], capture_output=True, text=True).stdout.startswith('Z'):
+            time.sleep(.05)
+    raise PermissionError(1, 'Operation not permitted')
+os.killpg = refuse
+sys.argv = [{script!r}, 'sh', '-c', 'while [ -d "{self.root}" ] && [ ! -e "{go}" ]; do sleep .05; done; exit 5']
+runpy.run_path({script!r}, run_name='__main__')
+'''
+            with self.subTest(ended=ended), open(said, 'w') as err:
+                wrapper = self.start(['python3', '-c', code], stderr=err)
+                self.until('the runner waiting for its job', waits.exists)
+                wrapper.terminate()
+                if not ended:
+                    self.until('the refusal said', lambda: 'did not reach pid' in said.read_text())
+                    self.assertIsNone(wrapper.poll(), 'the runner stays with its job')
+                    go.touch()
+                self.assertEqual(wrapper.wait(timeout=LIMIT), 5, said.read_text())
+                self.assertEqual('did not reach pid' in said.read_text(), not ended)
 
     def test_term_reaches_command_process_group(self):
         ready = self.root / 'ready'

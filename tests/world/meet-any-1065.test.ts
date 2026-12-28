@@ -35,9 +35,9 @@ import { timberOf, timberSite } from '../../src/world/terrain/timber'
 import { grow as growIce } from '../../src/world/terrain/glacialFlora/glacialSpecies'
 import { glacialFootprint } from '../../src/world/terrain/glacialFlora/plantFootprints'
 import { grottoWithin } from '../../src/world/terrain/Grottos'
-import { MIRE_LOD, mireSites } from '../../src/world/terrain/mireFlora/grove'
+import { MIRE_LOD } from '../../src/world/terrain/mireFlora/grove'
+import { mirePlants } from '../../src/world/terrain/mireFlora/planting'
 import { lobeGrove } from '../../src/world/terrain/mireFlora/lobeGrove'
-import { lobeSites } from '../../src/world/terrain/mireFlora/lobeSites'
 import { LodField } from '../../src/world/lod/lodTransitions'
 import { grow as growMire } from '../../src/world/terrain/mireFlora/flora'
 import { plantChain, plantChainReach } from '../../src/world/terrain/plantChain'
@@ -51,6 +51,7 @@ import { VISIT_FAR, VISIT_NEAR } from '../../shared/creatureEvents'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { cleanRecipeId, type RecipeId } from '../../shared/recipes'
+import { createGrove } from '../../src/world/terrain/mireFlora/grove'
 import { forEachWildlife, wildlifeCompanyAt } from '../../src/world/wildlifeRegistry'
 import { wrapDelta, wrapDistance } from '../../shared/wrap'
 import { sharedTerrain } from './sharedTerrain'
@@ -95,7 +96,7 @@ function plantOut(planet: RecipeId, sampler: HeightSampler, liquidHeightAt: (x: 
     post(p.x, p.z, site.radius, p.kind)
   }
   const swamp = grottos && planet === 'swamp' ? grottos : undefined
-  const crowns = swamp ? mireSites(sampler, liquidHeightAt, swamp) : [], lobes = swamp ? lobeSites(sampler, liquidHeightAt, swamp, crowns) : []
+  const { plants: crowns, lobes } = swamp ? mirePlants(sampler, liquidHeightAt, swamp) : { plants: [], lobes: [] }
   for (const p of crowns) {
     const site = { x: p.x, y: p.y, z: p.z, yaw: p.yaw, girth: p.scale, scale: p.scale, radius: 4.1 * p.scale, shape: cachedAstraChainShape('mire:' + p.kind, growMire(p.kind, 1, 802)), soft: p.floating, tilt: new THREE.Quaternion() }
     const wood = timberOf(growMire, p.kind)
@@ -163,6 +164,12 @@ function worldOf(planet: RecipeId) {
   // The shore birds look for their beach during the covered warm-up, once the plants stand.
   async function warm() {
     if (planet === 'archipelago') tropicFloraAt(data, seaLevel())
+    // Geckos register through the plants they climb, outside the animal cast.
+    const grove = planet==='swamp' && grottos && createGrove(game.scene,sampler,liquidHeightAt,grottos)
+    if (grove && fauna) {
+      const dispose = fauna.dispose.bind(fauna)
+      fauna.dispose = () => { grove.dispose(); dispose() }
+    }
     for (const system of systems) await system.warmCpuDuringBatch?.(async () => {})
   }
   return { fauna, ground, size: data.size, plates, solids, camp, open, warm }
@@ -499,9 +506,11 @@ describe('a link to an animal', () => {
                 const trodden = from ? Math.min(...Array.from({ length: 22 }, (_, t) => ask(now + 11 + t)!).flatMap(at => [at, ...at.herd ?? []]).map(one => wrapDistance(one.x, one.z, from.x, from.z, size))) : 0
                 // Nor is a place kept from where it is out of sight by now: under the cover they go to one with a picture.
                 const unseen = /out of sight/.test(car?.note ?? '') && !!car?.pose
+                // Nor one out of a lens's range with no picture to lose, for a nearer: 50 to 57 m from Mire 562949's capybaras, for 23 to 35 m (#542).
+                const nearer = !!car && !!from && !from.pose && wrapDistance(car.x, car.z, car.animal.x, car.animal.z, size) < wrapDistance(from.x, from.z, car.animal.x, car.animal.z, size)
                 asked++
-                if (far > .5 && unseen) lost++
-                if (far > .5 && trodden >= 3.4 && !unseen) wrong.push(`${say}: visitor ${slot} went ${far.toFixed(1)} m from a place that was still clear, ${wrapDistance(from!.x, from!.z, car!.animal.x, car!.animal.z, size).toFixed(1)} m from the animal, ${from!.pose ? 'with' : 'without'} a picture, to ${car!.pose ? 'one' : 'none'}; ${near(from!)}, ${trodden.toFixed(1)} m soon`)
+                if (far > .5 && (unseen || nearer)) lost++
+                if (far > .5 && trodden >= 3.4 && !unseen && !nearer) wrong.push(`${say}: visitor ${slot} went ${far.toFixed(1)} m from a place that was still clear, ${wrapDistance(from!.x, from!.z, car!.animal.x, car!.animal.z, size).toFixed(1)} m from the animal, ${from!.pose ? 'with' : 'without'} a picture, to ${car!.pose ? 'one' : 'none'}; ${near(from!)}, ${trodden.toFixed(1)} m soon`)
               }
               if (!cars[0]) continue
               // Two who know of the first one, and not of each other.
@@ -514,8 +523,8 @@ describe('a link to an animal', () => {
         } finally { fauna?.dispose() }
       }
       expect(wrong.slice(0, 30), `${wrong.length} faults`).toEqual([])
-      console.log('[meet any] moved as the cover lifts, for a picture', lost, 'of', asked)
-      expect(lost, `of ${asked} moved for a picture`).toBeLessThan(asked / 20)
+      console.log('[meet any] moved as the cover lifts, for a picture or a nearer place', lost, 'of', asked)
+      expect(lost, `of ${asked} moved for a picture or a nearer place`).toBeLessThan(asked / 20)
     } finally { sunTimeOfDay.value = hour; sunDayEpoch.value = epoch }
   }, 120_000)
 

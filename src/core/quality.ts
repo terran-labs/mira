@@ -188,6 +188,12 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // High read one drawn texture of all three instead.
   'water.riverStones': [1, 2, D, D, D, D],
   'water.caustics': [0, D, D, D, D, D],
+  // How the caustics are worked out (#1469). Low reads the surface's focus straight above each pixel;
+  // from Medium each pixel steps once back along its ray, which sharpens the folds. From High a desktop
+  // on WebGPU with a texture to spare traces the light into a map every frame (water/causticMap.ts);
+  // a phone never does (MOBILE_PRESET_OVERRIDES), and neither does WebGL 2.
+  'water.causticRefine': [0, 0, 1, 1, 1, 1],
+  'water.causticMap': [0, 0, 0, 1, 1, 1],
   // The shade under decks and ice in the caustics (#1085, water/sunCover.ts): one filtered read per
   // wet pixel with caustics on it, and only near something registered as cover.
   'water.causticCover': [0, 0, D, D, D, D],
@@ -284,6 +290,11 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // for each one its ray crosses. Read only with sky.ionosphereAurora on and only on a night with
   // an aurora. Minimal and Low draw no aurora at all (AURORA_MIN_LEVEL, src/world/sky/aurora.ts).
   'sky.ionoLayers': [0, 0, 4, 6, 8, 8],
+  // The volcanic skies over Fire (src/world/sky/volcanicNodes.ts, issue 1373): the plume's march steps,
+  // each two or three 3D noise reads on the sky pixels the column covers. Minimal and Low take the flat
+  // plume with none, and drop the forks, the fine lanes, the curls and the shafts. From Medium up the
+  // counts are the ones the first version borrowed from sky.atmoRaySteps, so no level pays more.
+  'sky.volcanicSteps': [0, 0, 6, 8, 10, 12],
   // Shafts in the planet's air (src/world/sky/atmoNodes.ts, issue 387): each step of a sky ray
   // under the cloud deck reads the land's shade at its two ends and, under cloud, the weather map
   // once: at most three texture reads a step on sky pixels (8 to 12 steps at High to Ultra on
@@ -324,6 +335,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // When Auto reduces post effects, smooth the quarter-resolution clouds (#709).
   'post.cloudUpsample': [0, 0, 0, 1, 1, 1],
   'post.cloudDetailFootprint': [0, 0, 0, 1, 1, 1],
+  // The sky's own sun and the sunlit ground's light on the clouds (#1053, src/fx/post/cloudSun.ts): wherever a computer draws
+  // the volumetric clouds. A change by hand rebuilds the cloud pass, so it is made behind the settings veil.
+  'post.cloudSun': [0, 0, 0, D, D, D],
+  'post.cloudGround': [0, 0, 0, D, D, D],
   // Cloud shadows on the ground (issue 386) follow the volumetric clouds they are cut from.
   'weather.cloudShadows': highOn,
   'post.flare': highOn,
@@ -343,6 +358,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // the view per slab. 0 is off. High is 0 until it is measured on the reference phone, where High
   // is already over its GPU budget (docs/PERFORMANCE-STANDARDS.md).
   'post.froxelSlices': [0, 0, 0, 0, 48, 64],
+  // Headlight beams summed along the line of sight (src/fx/post/beamSum.ts, issue 860): one strength at every
+  // level, drawn only where the froxel volume is. Its phone row below holds them at 0.
+  'post.beamSum': [D, D, D, D, D, D],
   // Land shadows (src/world/weather/terrainShade.ts, issue 357): mountains and volcanoes shade
   // the ground, the sea and what stands on them, one texture read in each lit surface. Off at
   // Minimal and Low, which draw no sun shadows at all. Default is 1.
@@ -423,6 +441,8 @@ export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TA
  * raymarched clouds at Cinematic and Ultra.
  */
 const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
+  // A phone keeps the per-pixel caustics at every level: no extra pass, no extra texture (#1469).
+  'water.causticMap': [0, 0, 0, 0, 0, 0],
   // A phone keeps its glow worms at every level: a thinner sky, reflected in water from Medium
   // as on a desktop (half the picture is in the water), with less silk.
   'gfx.glowWormShare': [0.2, 0.3, 0.45, 0.6, 0.8, D],
@@ -476,6 +496,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'sky.atmoRaySteps': [4, 4, 4, 6, 8, 10],
   'sky.viewLut': [1, 1, 1, 1, 0, 0],
   'sky.ionoLayers': [0, 0, 3, 4, 6, 8],
+  // A phone's plume never took more than 8 steps (issue 1373).
+  'sky.volcanicSteps': [0, 0, 4, 6, 8, 8],
   // Minimal has the chain on a phone, for its upscaler (#1041).
   'post.on': [true, true, true, true, true, true],
   'post.temporal': [false, false, false, false, false, true],
@@ -499,6 +521,9 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   // Keep the current phone filters until measured on the reference device.
   'post.cloudUpsample': [0, 0, 0, 0, 0, 0],
   'post.cloudDetailFootprint': [0, 0, 0, 0, 0, 0],
+  // The clouds' two lights (#1053) are for computers: their cost on a phone has not been measured.
+  'post.cloudSun': [0, 0, 0, 0, 0, 0],
+  'post.cloudGround': [0, 0, 0, 0, 0, 0],
   'weather.cloudShadows': [0, 0, 0, 0, D, D],
   'post.motionBlur': [0, 0, 0, 0, 0, D],
   // Underwater murk focus: off on Mobile High so High drops 3 focus passes and shares
@@ -508,6 +533,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   // Mobile froxel volume budget: 32 slices (64x36x32 = 73k cells) at Cinematic and 40 at Ultra,
   // 3.4x lighter than Desktop's 48-slice atlas while keeping smooth volumetric headlight beams.
   'post.froxelSlices': [0, 0, 0, 0, 32, 40],
+  // Phones and tablets keep the volume's own beams: the owner chose the summed ones from desktop pictures (#860).
+  'post.beamSum': [0, 0, 0, 0, 0, 0],
   // Mobile real-time player headlights: Cinematic and Ultra only (SpotLights detached from scene
   // at Minimal, Low, Medium and High so mobile cold-entry shaders and pixels stay lean).
   'light.headlights': [false, false, false, false, true, true],
@@ -939,6 +966,10 @@ export const GOVERNOR = {
   cleanFactor: 1.1,
   /** Headroom when the display is faster than the target: frames must actually beat it. */
   cleanFactorFastDisplay: 0.85,
+  /** Allow desktop resolution to recover at a steady target cadence after a faster idle probe. */
+  cadenceTolerance: 0.02,
+  /** At one output pixel per CSS pixel or less, retry lost sharpness within four clean waits. */
+  maxRecoveryBackoff: 4,
   /** A rung undone within this time of climbing counts as a failed climb. */
   probationMs: 30000,
   /** Failed climbs double the wait for that rung up to this multiple of its base. */
@@ -1043,7 +1074,10 @@ export function buildLadder(level: QualityLevel, devicePixelRatio = 1, postActiv
   }
   // A chosen render resolution is held: only Auto sheds along the axis, and never under the profile's floor.
   if (renderResolution(resolution) === null) {
-    const floor = resolutionFloor(profile)
+    // Desktop High and above already shed internal pixels through TAAU. Shrinking
+    // the output below CSS size as well left a 2x display at 30% of native (#1459).
+    // A smaller display or an explicit ceiling still wins through startRatio.
+    const floor = profile === 'desktop' && dynamicTaau && budget.pixelRatio > 1 ? 1 : resolutionFloor(profile)
     for (const step of RESOLUTION_LADDER) if (step < start - 1e-9 && step >= floor - 1e-9) push(at(step, 0, 'resolution', minTaau))
     // The floor itself, where the axis has no step on it.
     if (floor < start - 1e-9 && (ladder.at(-1)?.pixelRatio ?? 0) > floor + 1e-9) push(at(floor, 0, 'resolution', minTaau))
@@ -1453,14 +1487,26 @@ export class QualityGovernor {
     return this.change('display')
   }
   /**
-   * Apply the player's fraction of native resolution, or restore the level's Auto start,
-   * keeping the current post budget.
+   * A manual fraction keeps the current post budget. Returning to desktop Auto
+   * starts the level afresh, leaving the level pin and mobile thermal relief alone.
    */
   setResolution(resolution: number | null): GovernorChange | null {
     const next = renderResolution(resolution)
     if (next === this.resolution) return null
     const from = this.settings
     this.resolution = next; this.ladder = this.ladderFor(this.level); this.postHeldOff = false; this.heldTerrainRadius = null
+    if (!this.mobile) {
+      // The same rung number can mean different things on the two ladders.
+      // Keep level probation separate from resolution changes.
+      for (const key of this.backoff.keys()) if (!key.endsWith(':level')) this.backoff.delete(key)
+      if (!this.probe?.key.endsWith(':level')) this.probe = null
+      // Manual native can use 0.55 TAAU. No Auto rung satisfies that ceiling,
+      // so mapRung would fall through to the lowest output ratio (#1459).
+      if (next === null) {
+        this.rung = this.startRung()
+        return this.change('manual', GOVERNOR.manualSettleMs)
+      }
+    }
     this.rung = this.mapRung({ ...from, pixelRatio: startRatio(this.level, this.devicePixelRatio, next, this.ratioCap()) })
     return this.change('manual', GOVERNOR.manualSettleMs)
   }
@@ -1628,7 +1674,13 @@ export class QualityGovernor {
     const target = this.targetMs
     const fastDisplay = this.paceMs > 0 && this.paceMs < target * 0.9
     const slow = w.p90 > target * GOVERNOR.slowFactor
-    const clean = w.clean <= target * (fastDisplay ? GOVERNOR.cleanFactorFastDisplay : GOVERNOR.cleanFactor)
+    // A 120 Hz idle probe can outlive the browser switching to 60 Hz in play.
+    // Trust sustained target-paced draws for desktop Auto rungs only. A slow
+    // GPU averaging 58 fps still needs real headroom on a fast display.
+    const paced = fastDisplay && !mobile && this.resolution === null && this.rung > 0 && target === 1000 / 60
+      && Math.abs(w.durationMs / w.frames - target) <= target * GOVERNOR.cadenceTolerance
+      && snapInterval(w.p10) === target
+    const clean = w.clean <= target * (fastDisplay && !paced ? GOVERNOR.cleanFactorFastDisplay : GOVERNOR.cleanFactor)
     this.slowMs = slow ? this.slowMs + w.durationMs : 0
     // On a phone headroom leaks away through a window that is neither clean nor slow and is lost only to a
     // slow one (MOBILE_RECOVERY). Elsewhere any window that is not clean ends it, as before.
@@ -1678,9 +1730,17 @@ export class QualityGovernor {
     return this.change(up ? 'level-climb' : 'level-drop')
   }
   private shed(): GovernorChange {
+    const nextStep = this.nextShedStep()
     const failedPostProbe = Boolean(this.probe && this.clock < this.probe.until && this.probe.key.endsWith(':post'))
     if (this.probe && this.clock < this.probe.until) {
-      const most = this.mobile && !this.probe.key.endsWith(':level') ? MOBILE_RECOVERY.maxRungBackoff : GOVERNOR.maxBackoff
+      let most: number = GOVERNOR.maxBackoff
+      if (!this.probe.key.endsWith(':level')) {
+        if (this.mobile) most = MOBILE_RECOVERY.maxRungBackoff
+        else if (nextStep && this.rung >= this.startRung()) {
+          const ratio = this.ladder[nextStep.rung].pixelRatio
+          if (ratio <= 1 && ratio < this.settings.pixelRatio) most = GOVERNOR.maxRecoveryBackoff
+        }
+      }
       this.backoff.set(this.probe.key, Math.min(most, (this.backoff.get(this.probe.key) ?? 1) * 2))
     }
     this.probe = null; this.changes++; this.calibrating = false
@@ -1688,7 +1748,6 @@ export class QualityGovernor {
       this.postHeldOff = true
       return this.change('shed')
     }
-    const nextStep = this.nextShedStep()
     if (nextStep) {
       this.rung = nextStep.rung
       this.postHeldOff = nextStep.postHeldOff
@@ -1746,7 +1805,7 @@ export class QualityGovernor {
   }
 }
 
-export interface QualityTerrain { setRenderQuality?(options: { level: 0 | 1 | 2; quality: QualityLevel; drawDistance: number; detail: number; groundCover: boolean }): void; onRegenerate?(listener: () => void): () => void }
+export interface QualityTerrain { setRenderQuality?(options: { level: 0 | 1 | 2; quality: QualityLevel; drawDistance: number; detail: number; groundCover: boolean }): void; onRegenerate?(listener: () => void): () => void; regeneratedByReshape?(): boolean }
 export interface FrameMetrics { fps: number; frameMs: number; physicsMs: number; drawCalls: number; triangles: number; firstFrameMs: number | null
   /** World draws so far, and whether a frame-rate cap is pacing play: then frameMs is the interval between draws, not between animation frames (Game.step). */
   draws?: number; paced?: boolean

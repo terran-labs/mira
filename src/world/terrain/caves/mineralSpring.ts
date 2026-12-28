@@ -5,6 +5,24 @@ import { rng } from '../noise'
 import type { CavernPlacement } from './cavernShape'
 import type { CavernVolume } from './cavernVolume'
 
+let shared: THREE.MeshStandardNodeMaterial | null = null
+/** One material for every spring, so its shader is built once and can be prepared before a pool is near (#1130). */
+export const springMaterial = () => shared ??= createSpringMaterial()
+
+/** One unseen triangle with a spring's material and attributes: what is drawn to prepare its shader. */
+export function springStandIn(): THREE.Mesh {
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 0, 1], 3))
+  geo.setAttribute('springFlow', new THREE.Float32BufferAttribute(new Float32Array(12), 4))
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0], 3))
+  geo.setIndex([0, 1, 2])
+  const mesh = new THREE.Mesh(geo, springMaterial())
+  mesh.name = 'cavern-spring-warm'
+  mesh.visible = false
+  mesh.frustumCulled = false
+  return mesh
+}
+
 // One transparent surface for the basin, falling ribbons and fine spray.
 // Coordinates stay local to the cave so ripples survive world wrapping.
 export function mineralSpring(c: CavernPlacement, volume: CavernVolume) {
@@ -68,6 +86,13 @@ export function mineralSpring(c: CavernPlacement, volume: CavernVolume) {
   geo.setAttribute('springFlow', new THREE.Float32BufferAttribute(flow, 4))
   geo.setIndex(index)
   geo.computeVertexNormals()
+  const mesh = new THREE.Mesh(geo, springMaterial())
+  mesh.name = 'cavern-spring'
+  mesh.visible = false
+  return mesh
+}
+
+function createSpringMaterial(): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide })
   mat.name = 'cavern-spring'
   mat.forceSinglePass = true
@@ -100,8 +125,5 @@ export function mineralSpring(c: CavernPlacement, volume: CavernVolume) {
   mat.roughnessNode = foam.mul(0.28).add(ripples.mul(0.035)).add(0.11)
   mat.opacityNode = mix(fresnel.mul(0.48).add(0.33).add(spray), foam.mul(0.52), fall).mul(f.w)
   applyCurve(mat)
-  const mesh = new THREE.Mesh(geo, mat)
-  mesh.name = 'cavern-spring'
-  mesh.visible = false
-  return mesh
+  return mat
 }

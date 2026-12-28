@@ -1,6 +1,7 @@
 /** Draws the Badlands' plants (#864): instanced, three discrete levels a species, nearest first within a budget. */
 import * as THREE from 'three/webgpu'
 import type { RAPIER } from '../../../core/physics'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { curveDrop, overHorizon } from '../../curve'
 import { shadowQuality } from '../../sky/skyParams'
@@ -9,7 +10,7 @@ import type { HeightSampler } from '../sampler'
 import { paintAtlas } from './atlas'
 import { badlandsFloraReach, badlandsFloraTriangles } from './params'
 import { growPlant, type Tier } from './plants'
-import { badlandsPlantSites, KINDS, SHAPE, type Disc, type Kind, type PlantSite } from './sites'
+import { badlandsSiteSteps, KINDS, SHAPE, type Disc, type Kind, type PlantSite } from './sites'
 import { createSurface } from './surface'
 
 /** Metres to which a species is drawn at each level: beside the camera, across a clearing, far off. */
@@ -41,7 +42,8 @@ const turn = new THREE.Quaternion(), spin = new THREE.Quaternion()
 interface Item { p: PlantSite; kind: number; colour: THREE.Color; d: number; x: number; z: number }
 
 export function createGrove(scene: THREE.Scene, sampler: HeightSampler, keepOut: readonly Disc[] = [], world?: RAPIER.World) {
-  const sites = badlandsPlantSites(sampler.data, sampler, keepOut)
+  const planted = drain(badlandsSiteSteps(sampler.data, sampler, keepOut)), { laid } = planted
+  let { sites } = planted
   if (!sites.length) return null
   const size = sampler.data.size, atlas = paintAtlas(), surface = createSurface(atlas.texture)
   const group = new THREE.Group()
@@ -62,7 +64,8 @@ export function createGrove(scene: THREE.Scene, sampler: HeightSampler, keepOut:
     return mesh
   }
   const batches = KINDS.map(kind => {
-    const n = sites.reduce((sum, p) => sum + (p.kind === kind ? 1 : 0), 0)
+    // Room for every plant the world was made with: ground put back as it was takes them all again.
+    const n = laid.reduce((sum, p) => sum + (p.kind === kind ? 1 : 0), 0)
     return ([0, 1, 2] as const).map((tier: Tier) => {
       const mesh = make(growPlant(kind, tier), n, `Badlands ${kind} ${['near', 'mid', 'far'][tier]}`)
       return { mesh, cost: mesh.geometry.index!.count / 3 }
@@ -72,24 +75,29 @@ export function createGrove(scene: THREE.Scene, sampler: HeightSampler, keepOut:
   // Tall plants are few and seen from far off, so each is looked at; low ones are found by cell.
   const tall: Item[] = [], cells = new Map<number, Item[]>(), side = Math.max(1, Math.round(size / CELL)), half = size / 2
   const key = (cx: number, cz: number) => (((cz % side) + side) % side) * side + (((cx % side) + side) % side)
-  for (const p of sites) {
-    const [a, b] = TONES[p.kind], t = p.tone
-    const colour = new THREE.Color().setRGB(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, THREE.LinearSRGBColorSpace)
-    const item: Item = { p, kind: KINDS.indexOf(p.kind), colour, d: 0, x: p.x, z: p.z }
-    if (SHAPE[p.kind].tall) { tall.push(item); continue }
-    const k = key(Math.floor((p.x + half) / (size / side)), Math.floor((p.z + half) / (size / side)))
-    const bucket = cells.get(k)
-    if (bucket) bucket.push(item)
-    else cells.set(k, [item])
-  }
-
   const physics = new AstraFloraPhysics(world, size)
-  physics.setSites(size, sites.filter(p => p.trunkRadius > 0).map(p => {
-    const close = batches[KINDS.indexOf(p.kind)][0].mesh.geometry
-    if (!close.boundingBox) close.computeBoundingBox()
-    const crownTop = close.boundingBox!.max.y * p.scale
-    return { x: p.x, y: p.y, z: p.z, radius: p.trunkRadius, height: Math.min(crownTop, Math.max(1.55, p.trunkHeight)), crownTop }
-  }), [])
+  /** Plants and trunks where `sites` has them. */
+  const stand = () => {
+    tall.length = 0
+    cells.clear()
+    for (const p of sites) {
+      const [a, b] = TONES[p.kind], t = p.tone
+      const colour = new THREE.Color().setRGB(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t, THREE.LinearSRGBColorSpace)
+      const item: Item = { p, kind: KINDS.indexOf(p.kind), colour, d: 0, x: p.x, z: p.z }
+      if (SHAPE[p.kind].tall) { tall.push(item); continue }
+      const k = key(Math.floor((p.x + half) / (size / side)), Math.floor((p.z + half) / (size / side)))
+      const bucket = cells.get(k)
+      if (bucket) bucket.push(item)
+      else cells.set(k, [item])
+    }
+    physics.setSites(size, sites.filter(p => p.trunkRadius > 0).map(p => {
+      const close = batches[KINDS.indexOf(p.kind)][0].mesh.geometry
+      if (!close.boundingBox) close.computeBoundingBox()
+      const crownTop = close.boundingBox!.max.y * p.scale
+      return { x: p.x, y: p.y, z: p.z, radius: p.trunkRadius, height: Math.min(crownTop, Math.max(1.55, p.trunkHeight)), crownTop }
+    }), [])
+  }
+  stand()
 
   const order: Item[] = [], warm: THREE.InstancedMesh[] = []
   const matrix = new THREE.Matrix4(), frustum = new THREE.Frustum(), view = new THREE.Matrix4(), ball = new THREE.Sphere(), ahead = new THREE.Vector3()
@@ -98,7 +106,15 @@ export function createGrove(scene: THREE.Scene, sampler: HeightSampler, keepOut:
   const stats = { total: sites.length, plants: 0, triangles: 0, draws: 0 }
 
   return {
-    sites, stats, material: surface.material, clocks: surface.clocks,
+    get sites() { return sites }, stats, material: surface.material, clocks: surface.clocks,
+    /** The same plants on ground a player has shaped (#542). Those drawn stay as they are until every one has its new place. */
+    *reseatSteps(sampler: HeightSampler, keepOut: readonly Disc[]): Generator<SliceStep, void> {
+      const next = yield* badlandsSiteSteps(sampler.data, sampler, keepOut)
+      sites = next.sites
+      stats.total = sites.length
+      stand()
+      lastReach = -1
+    },
     colliderCount: () => physics.activeTrunkColliderCount,
     syncColliders(px: number, pz: number) { physics.syncColliders(px, pz) },
     *precompileMeshes(camera: THREE.Camera): Iterable<THREE.Mesh> {

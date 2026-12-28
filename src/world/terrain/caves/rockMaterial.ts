@@ -172,6 +172,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   //   cave: (skin, light, glow, volcanic)
   //   arch: (iceLook, ao, 0, volcanic)
   const cavernData = attribute('cavernData', 'vec4')
+  // Negative cavernData.x means wet dripstone, always interior. Rock and collars use 0..1.
   const a0 = cavernData.x
   const light = cavernData.y
   const glow = cavernData.z
@@ -190,8 +191,11 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // Frost fills sediment seams. Sample the same rock at metre scale
   // in all three world axes so the flat floor has grain without stripes.
   const frost = biomeA.y.mul(archOn.select(float(0), float(1)))
+  // Fade the relief of the host beds along with their colour. The
+  // sandstone seams otherwise catch the beam across a smooth wet tip.
+  const bedShare = float(1).sub(a0.negate().clamp(0, 1))
   const stone = stoneLook(p, { scale: stoneU.x.add(frost.mul(.64)), relief: stoneU.y,
-    bedding: stoneU.z.mul(float(1).sub(frost.mul(.92))), silt: stoneU.w })
+    bedding: stoneU.z.mul(float(1).sub(frost.mul(.92))).mul(bedShare), silt: stoneU.w })
   // The split edge must reach full ground albedo, roughness and relief together.
   const inside = select(archOn, float(1).sub(a0.mul(0.67)), float(1).sub(smoothstep(0, OUTER_ROCK_ISO, a0))).toVar()
   const exteriorStoneFade = inside
@@ -272,9 +276,12 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         const parting = smoothstep(0.09, 0.0, abs(fract(strataCoord.mul(0.55)).sub(0.5)))
         // Universal subtle sedimentary bedding contrast + recessed parting lines.
         const strataGain = float(0.81).add(bandBroad.mul(0.25)).add(bandFine.mul(0.11)).sub(parting.mul(0.22))
-        rockCol.mulAssign(mix(float(1), strataGain, inside))
+        // Dripstone grew after the beds formed. The embedded rim has
+        // the host's skin value, so its bands meet the roof unchanged.
+        const bedding = inside.mul(bedShare).toVar()
+        rockCol.mulAssign(mix(float(1), strataGain, bedding))
         // Layered sandstone and terracotta canyon bands on Desert, Badlands, and Mars.
-        const canyonW = biomeA.w.mul(inside).toVar()
+        const canyonW = biomeA.w.mul(bedding).toVar()
         If(canyonW.greaterThan(0.001), () => {
           const canyonTone = mix(biomeB.xyz.mul(0.72), biomeB.xyz.mul(1.22), bandBroad.mul(0.65).add(bandFine.mul(0.35)))
           const wallMask = float(1).sub(smoothstep(0.55, 0.92, ny)).mul(0.55).add(0.45)
@@ -340,6 +347,8 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       const frostGlint = biomeA.y.mul(0.42)
       const wetW = dayCover.mul(dampFloor).mul(0.55).add(seepage.mul(0.66)).add(waterBounce.mul(0.35)).add(frostGlint).clamp(0, 1).mul(biomeB.w).mul(inside)
       baseRough.assign(mix(baseRough, float(0.19), wetW))
+      // Negative cavernData.x means wet dripstone, always interior. Keep the vault finish at the root.
+      baseRough.assign(mix(baseRough, float(0.21), a0.negate().clamp(0, 1)))
     })
     if (hot()) {
       const ledge = smoothstep(.58, .96, normalGeometry.y)
@@ -488,12 +497,23 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
               const distAtten = cutBase.mul(cutBase).mul(min(invD, float(2)))
               const dist = d2.mul(invD)
               const nearFade = smoothstep(caveHeadlightParams.z, caveHeadlightParams.w, dist)
-              const shape = clamp(spot.mul(effNL).mul(distAtten).mul(1 / CAVE_HEADLIGHT_REFERENCE), 0, 1.5).toVar()
+              const strength = spot.mul(effNL).mul(distAtten).mul(1 / CAVE_HEADLIGHT_REFERENCE).toVar()
+              const shape = clamp(strength, 0, 1.5).toVar()
               const albedo = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)).max(1e-4)
               const darkGain = caveHeadlightDarkFloor.div(albedo).clamp(1, LAMP_DARK_GAIN_MAX)
               const beam = vec3(CAVE_HEADLIGHT_BEAM_R, CAVE_HEADLIGHT_BEAM_G, CAVE_HEADLIGHT_BEAM_B)
+              // The white centre of the phone beam washes out wet flutes. Fade
+              // back to the ordinary beam where the dripstone meets the roof.
+              const wet = a0.negate().clamp(0, 1)
+              // Keep the change in brightness across a curved tip even where
+              // the flat surfaces have reached the beam's limit of 1.5.
+              If(a0.lessThan(0), () => {
+                const soft = strength.mul(inverseSqrt(strength.mul(strength).mul(1 / (1.5 * 1.5)).add(1)))
+                shape.assign(mix(shape, soft, wet))
+              })
+              const core = mix(float(CAVE_HEADLIGHT_CORE), float(CAVE_HEADLIGHT_CORE / 3), wet)
               const lit = beam.mul(diffuseColor.rgb.mul(darkGain)).mul(shape)
-                .add(beam.mul(shape.mul(shape).mul(CAVE_HEADLIGHT_CORE)))
+                .add(beam.mul(shape.mul(shape).mul(core)))
               out.addAssign(lit.mul(caveHeadlightParams.x).mul(nearFade))
             })
           })

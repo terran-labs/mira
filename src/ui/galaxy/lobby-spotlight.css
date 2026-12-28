@@ -7,7 +7,6 @@
   --side-gap: max(12px, env(safe-area-inset-left), env(safe-area-inset-right));
   width: min(500px, calc(100% - 2 * var(--side-gap)));
   touch-action: pan-x pan-y;
-  transition: width 220ms ease-out, margin-top 220ms ease-out;
   margin: max(12px, min(15dvh, 120px), env(safe-area-inset-top)) auto auto;
   max-height: calc(100dvh - max(32px, env(safe-area-inset-top) + env(safe-area-inset-bottom)));
   padding: 0;
@@ -83,6 +82,12 @@ html[data-glass-material="frost"] .mira-shell:not([data-ui-frost="off"]) #lobby-
   margin: 0 10px 3px; color: var(--s3-soft); font: 500 11px/1.4 system-ui, sans-serif;
   letter-spacing: .16em; text-transform: uppercase;
 }
+#lobby-spotlight .lobby-spotlight-group h3 button {
+  padding: 4px 10px; margin: -4px -10px; border: 0; background: none; color: inherit;
+  font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer;
+}
+#lobby-spotlight .lobby-spotlight-group h3 button::after { content: ' ›'; }
+#lobby-spotlight .lobby-spotlight-group h3 button:hover { color: var(--s3-ink); }
 #lobby-spotlight [role=row] { min-width: 0; border-radius: 12px; transition: background-color 180ms ease; }
 #lobby-spotlight [role=row]:is(:hover, :focus-within) { background-color: rgb(255 255 255 / .06); }
 #lobby-spotlight [role=row][aria-selected=true] {
@@ -178,39 +183,10 @@ html[data-focus-by="keyboard"] #lobby-spotlight .spotlight-field > :is(select, i
 #lobby-spotlight .spotlight-destination:disabled { color: var(--s3-dim); cursor: default; }
 #lobby-spotlight .spotlight-destination small { color: var(--s3-dim); font: 400 12px/1.35 system-ui, sans-serif; }
 #lobby-spotlight .spotlight-destination:focus-visible { outline: 2px solid var(--s3-accent-2); outline-offset: -2px; }
-/* Keep one dialog and one scroll surface. Back restores the live Search controls. */
-.mira-shell #lobby-spotlight[open][data-guide] {
-  --top-gap: max(16px, env(safe-area-inset-top), (100dvh - 760px) / 2);
-  margin-top: var(--top-gap);
-  width: min(620px, calc(100% - 2 * var(--side-gap)));
-  height: calc(100dvh - var(--top-gap) - max(16px, env(safe-area-inset-bottom)));
-  max-height: 760px;
-}
-#lobby-spotlight:not([data-guide]) :is(.spotlight-back, .spotlight-guide),
+#lobby-spotlight:not([data-guide="search"]) .spotlight-back,
+#lobby-spotlight:not([data-guide]) .spotlight-guide,
 #lobby-spotlight[data-guide] > header > .spotlight-inspector,
-#lobby-spotlight[data-guide] .lobby-spotlight-scroll > :not(.spotlight-guide),
-#lobby-spotlight .spotlight-guide > h3:first-child { display: none; }
-#lobby-spotlight[data-guide] > header {
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  padding-block: 14px;
-}
-#lobby-spotlight[data-guide] h2 {
-  margin: 0;
-  font: 600 clamp(18px, 4.8vw, 24px)/1.1 var(--font-condensed);
-  letter-spacing: .03em;
-}
-#lobby-spotlight .spotlight-back {
-  display: flex; align-items: center; gap: 6px;
-  min-height: 40px; padding: 0 10px;
-  color: var(--s3-ink); font: 500 13px/1.2 system-ui, sans-serif; letter-spacing: normal;
-  border-radius: 24px; text-transform: none;
-}
-#lobby-spotlight .spotlight-back span { font-size: 22px; }
-#lobby-spotlight .spotlight-back:is(:hover, :focus-visible) { transform: none; }
-#lobby-spotlight .spotlight-guide { padding: 10px 10px 18px; }
-#lobby-spotlight .spotlight-guide .welcome-keys li { grid-template-columns: 100px minmax(0, 1fr); }
-#lobby-spotlight .spotlight-guide .welcome-keys li > span { white-space: normal; }
-#lobby-spotlight .spotlight-guide .welcome-keys li + li { border-top: 1px solid rgb(255 255 255 / .065); }
+#lobby-spotlight[data-guide] .lobby-spotlight-scroll > :not(.spotlight-guide) { display: none; }
 #lobby-spotlight .lobby-spotlight-scroll { touch-action: pan-y; }
 #lobby-spotlight .spotlight-destination[data-search-action="help"] {
   display: flex; align-items: center; gap: 12px; padding-inline: 14px;
@@ -224,13 +200,6 @@ html[data-focus-by="keyboard"] #lobby-spotlight .spotlight-field > :is(select, i
 }
 #lobby-spotlight .spotlight-destination[data-search-action="help"]::after {
   content: "›"; margin-inline-start: auto; font-size: 22px;
-}
-@media (max-width: 440px) {
-  #lobby-spotlight[data-guide] > header { gap: 6px; }
-  #lobby-spotlight .spotlight-back { padding-inline: 6px; font-size: 12px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .mira-shell #lobby-spotlight[open] { transition: none; }
 }
 @media (forced-colors: active) {
   #lobby-spotlight[open], #lobby-spotlight .rail-command > input.wi-search[type=search] {

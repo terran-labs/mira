@@ -34,6 +34,7 @@ import { registerWildlifeSource } from '../../wildlifeRegistry'
 import type { CastFamily, CastMember } from '../cast'
 import { planFlightSteps, type FlightPlan, type FlightSpec, type FlightWorld } from '../flight/plan'
 import { flightPose, newFlightPose, type FlightPose } from '../flight/pose'
+import { keepsake } from '../keepsakes'
 import { FaunaBatch } from '../worldFauna/batch'
 import { joint, materials, randomStream, smooth } from '../worldFauna/sculpt'
 import { multiLakeFaunaFrame } from '../worldFauna/species'
@@ -225,7 +226,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   const group = joint(scene, 'Alpine sky')
   group.visible = false
   freezeMatrix(group)
-  const palette = materials(mobile)
+  const palette = keepsake('coat', () => materials(mobile))
   const batch = new FaunaBatch()
   const birds: Bird[] = []
   made.drop = () => {
@@ -238,6 +239,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   batch.standIn(group, palette.fur, palette.polished, false, SKY_BONES, ground)
   markStaticCurveTree(group)
   // Sculpted while the entry's shaders compile (#1113), a bird at a time.
+  const shapes = ALPINE_SKY_CAST.map((kind, i) => `${kind.name} ${i}`)
   const bodies = new LateJob((function* (): Generator<SliceStep, void> {
     const flock: Bird[] = []
     for (const [i, kind] of ALPINE_SKY_CAST.entries()) {
@@ -246,7 +248,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       root.visible = false // until `update` has given it its place
       root.rotation.order = 'YZX'
       root.scale.setScalar(kind.scale)
-      const model = kind.build({ mobile, palette, batch, random: randomStream(seed ^ (0x5c1 + i * 977)) }, root)
+      const model = batch.alike(shapes[i], () => kind.build({ mobile, palette, batch, random: randomStream(seed ^ (0x5c1 + i * 977)) }, root))
       model.pose(newBirdPose(), 0) // sitting: the shade under it is cut to this shape
       flock.push({ root, model, kind, glance: perchedGlance(kind, i), flight: newFlightPose(), seed: ((seed ^ (i * 2654435761)) >>> 0) % 997 / 997 })
     }
@@ -255,6 +257,8 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     markStaticCurveTree(group)
     birds.push(...flock)
   })())
+  // Made again after a brush stroke (#542), they wear the shapes they had, and nobody sees them go and come.
+  const worn = batch.expect(shapes)
 
   const warmMeshes = function* (): Iterable<THREE.Mesh> { yield* batch.warmMeshes(camera) }
   const warmUp = {
@@ -269,7 +273,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   const warming = typeof game.add === 'function'
   if (warming) game.add(warmUp, 'Sky life warm-up')
   // Nobody else will open a cover for them.
-  else yield* bodies.steps()
+  if (!warming || worn) yield* bodies.steps()
 
   // One registry id per species, so a pair or a flock shares a Field guide page (#885) and a
   // later family's eagle cannot collide with this one: 'Raven third' is 'alpine-raven'.

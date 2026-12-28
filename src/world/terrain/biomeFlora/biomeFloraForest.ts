@@ -1,6 +1,7 @@
 import { growTimber, timberOf } from '../timber'
 import * as T from 'three/webgpu'
 import { nearestImage } from '../../../../shared/wrap'
+import { retire } from '../../../core/retire'
 import { qualityBudget, resolvedQualityProfile } from '../../../core/quality'
 import { lodLevelMesh, lodWholeShape, placeLod, uploadLod, type LodLevelMesh } from '../../lod/lodInstances'
 import { lodEdge, LodField, lodViewFactor, registerLodKind } from '../../lod/lodTransitions'
@@ -11,6 +12,10 @@ import type { DesertFloraSite } from './desertLayout'
 import { grow, species } from './desertSpecies'
 
 const tiers = ['hero', 'mid', 'far'] as const
+
+export function desertPlantReach(range:number,mobile:boolean) {
+  return Math.min(range,mobile ? 320 : 760)
+}
 
 export interface DesertVariant {
   species: (typeof species)[number]
@@ -123,7 +128,7 @@ export class BiomeFloraForest {
   update(eye: T.Vector3, frustum: T.Frustum, range: number, mobile: boolean, fov: number, dt: number) {
     const { visible, sphere, stats, field } = this
     visible.length = 0
-    const reach = Math.min(range, mobile ? 320 : 760)
+    const reach = desertPlantReach(range,mobile)
     for (let i = 0; i < this.sites.length; i++) {
       const s = this.sites[i], p = this.plants[i]
       const x = nearestImage(s.x, eye.x, this.size), z = nearestImage(s.z, eye.z, this.size)
@@ -160,7 +165,8 @@ export class BiomeFloraForest {
     for (const shape of this.casters) shape.dispose()
     for (const set of this.batches) for (const { mesh } of set) {
       mesh.removeFromParent()
-      mesh.dispose()
+      // Not disposed at once: the shader goes with its last mesh, and the plants of a stroke would compile it again in view (#542).
+      retire(mesh)
       mesh.geometry.dispose()
     }
   }

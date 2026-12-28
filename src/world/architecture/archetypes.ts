@@ -28,6 +28,7 @@ import {
   type RailGap,
   type SpaceBaseArchetypeId,
   type SpaceBasePlan,
+  DOME_LANE,
   archRng,
   buildLandingArcRampPoints,
   buildStraightRampPoints,
@@ -93,7 +94,7 @@ function addCompanionBiosphere(
       guardRails: true, glowRim: true, railOpenings: [{ angle: angle + Math.PI, halfArc: opening(radius) }],
     },
     {
-      kind: 'dome', ...center, y: wing.y + 0.1, radius: domeRadius, subdivisions: 2, haloRing: true, biosphere,
+      kind: 'dome', ...center, y: wing.y + 0.1, radius: radius - DOME_LANE, subdivisions: 2, haloRing: true, biosphere,
     },
   )
   return Math.hypot(center.x, center.z) + radius
@@ -232,7 +233,7 @@ function buildMireSpireAtrium(seed: number, palette: ArchPalette): SpaceBasePlan
   })
 
   // Connected elevated Biosphere Greenhouse Wing linked via a railed skybridge (flush rim junction, zero coplanar overlap).
-  const bioRadius = range(next, 8.6, 10.4) // 17-21 m diameter Buckminster dome
+  const bioRadius = range(next, 8.6, 10.4) // its glass, less the lane: 14-17 m across
   const bioDeckR = bioRadius + 5.6
   const bioDist = upperOuterR + bioDeckR + 13.5
   const bioX = Math.cos(wingA) * bioDist
@@ -258,7 +259,7 @@ function buildMireSpireAtrium(seed: number, palette: ArchPalette): SpaceBasePlan
   primitives.push({
     kind: 'dome',
     x: bioX, y: upperY + 0.1, z: bioZ,
-    radius: bioRadius,
+    radius: bioDeckR - DOME_LANE,
     subdivisions: 2,
     haloRing: true,
     biosphere: makeBiosphere(next, seed ^ 0x51a7, bioRadius, palette.mist),
@@ -587,7 +588,7 @@ function buildGeodesicOverpass(seed: number, palette: ArchPalette): SpaceBasePla
     primitives.push({
       kind: 'dome',
       x: px, y: podY + 0.1, z: pz,
-      radius: satDomeR,
+      radius: satDeckR - DOME_LANE,
       subdivisions: 2,
       haloRing: true,
       biosphere: makeBiosphere(next, seed ^ (0x6701 + sIdx * 997), satDomeR, palette.mist),
@@ -830,7 +831,7 @@ function buildSpiralSkydeck(seed: number, palette: ArchPalette): SpaceBasePlan {
       primitives.push({
         kind: 'dome',
         x: ax, y: y + 0.1, z: az,
-        radius: annexDomeR,
+        radius: annexDeckR - DOME_LANE,
         subdivisions: 2,
         haloRing: true,
         biosphere: makeBiosphere(next, seed ^ 0x912d, annexDomeR, palette.mist),
@@ -1042,7 +1043,7 @@ function buildPavilionHangar(seed: number, palette: ArchPalette): SpaceBasePlan 
   })
 
   // Connected flanking elevated Grand Biosphere Greenhouse Wing linked from the roof terrace at `roofY`!
-  const flankDomeR = range(next, 9.0, 10.8) // 18-22 m diameter
+  const flankDomeR = range(next, 9.0, 10.8) // its glass, less the lane: 14-18 m across
   const flankDeckR = flankDomeR + 5.4
   const flankLX = flankSide * (halfW + flankDeckR + (lunar ? 30 : 19.5))
   const [bridgeFromX, , bridgeFromZ] = toW(flankSide * (halfW - 0.35), roofY + 0.015, bridgeZ)
@@ -1069,7 +1070,7 @@ function buildPavilionHangar(seed: number, palette: ArchPalette): SpaceBasePlan 
   primitives.push({
     kind: 'dome',
     x: fx, y: roofY + 0.1, z: fz,
-    radius: flankDomeR,
+    radius: flankDeckR - DOME_LANE,
     subdivisions: 3,
     haloRing: true,
     biosphere: makeBiosphere(next, seed ^ 0x77b2, flankDomeR, palette.mist),

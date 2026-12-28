@@ -8,7 +8,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { wrapDistance } from '../../shared/wrap'
-import { CAMERA_MODE, ChaseCamera, camMode, camOffset, type CameraVehicle } from '../../src/core/ChaseCamera'
+import { CAMERA_MODE, ChaseCamera, camFov, camMode, camOffset, type CameraVehicle } from '../../src/core/ChaseCamera'
 import { roomSeconds } from '../../src/core/clock'
 import type { Game } from '../../src/core/Game'
 import { LINK_HOLD_MOVE, LINK_POSE_CLEAR, linkCameraHold } from '../../src/core/linkCamera'
@@ -349,6 +349,87 @@ describe('the camera of a link', () => {
     chase.update(dt)
     return { chase, lens, object, dt, end: () => { chase.dispose(); world.free() } }
   }
+
+  const visit = { x: 1.8, y: 1.4, z: -4.6, yaw: .24, pitch: -.32, near: .1 }
+  const close = { ...visit, fov: 39 }
+
+  it('finishes the approach at the held angle and eases home on input in the first second', () => {
+    const was = camFov.value
+    params.set(camFov.def.id, 73)
+    const { chase, lens, dt, end } = parked()
+    try {
+      const link = linkCameraHold(chase)
+      link.take({ heading: 0, pose: close }, 0)
+      link.step(dt, 1, 0, 0)
+      chase.clearCinematicPose(.25)
+      for (let i = 0; i < 13; i++) chase.update(dt)
+      expect(lens.fov).toBe(close.fov)
+      chase.update(dt)
+      expect(lens.fov).toBe(close.fov)
+      link.step(dt, 1, 0, 0, true)
+      let last = lens.fov
+      for (let i = 0; i < 60; i++) {
+        chase.update(dt)
+        expect(Math.abs(lens.fov - last)).toBeLessThan(1)
+        last = lens.fov
+      }
+      expect(link.held).toBe(false)
+      expect(lens.fov).toBe(73)
+    } finally { params.set(camFov.def.id, was); end() }
+  })
+
+  it('leaves the driver the same ride camera after switching views from a close visit', () => {
+    const was = camMode.value, a = parked(), b = parked()
+    try {
+      a.chase.holdPose(close)
+      b.chase.holdPose(visit)
+      a.chase.update(a.dt)
+      b.chase.update(b.dt)
+      params.set(camMode.def.id, CAMERA_MODE.ride)
+      for (let i = 0; i < 5; i++) {
+        a.chase.update(a.dt)
+        b.chase.update(b.dt)
+        expect(a.lens.fov).toBe(b.lens.fov)
+        expect(a.lens.projectionMatrix.elements).toEqual(b.lens.projectionMatrix.elements)
+      }
+      expect(a.chase.armHeld).toBe(false)
+    } finally { params.set(camMode.def.id, was); a.end(); b.end() }
+  })
+
+  it('uses the visitor’s own angle upright and restores it when leaving the link', () => {
+    const { chase, lens, dt, end } = parked()
+    try {
+      const normal = lens.fov
+      chase.holdPose(close)
+      for (const aspect of [PHONE, DESKTOP, PHONE, DESKTOP]) {
+        lens.aspect = aspect
+        chase.update(dt)
+        expect(lens.fov).toBe(aspect < 1 ? normal : close.fov)
+        const point = new THREE.Vector3(0, 0, -7)
+        const expected = meetThrough(close, point.x, point.y, point.z, aspect)
+        lens.updateMatrixWorld()
+        expect(point.project(lens).x).toBeCloseTo(expected.at * 2 - 1, 10)
+      }
+      chase.releaseArm()
+      for (let i = 0; i < 65; i++) chase.update(dt)
+      expect(lens.fov).toBe(normal)
+    } finally { end() }
+  })
+
+  it('leaves the ordinary lens and projection intact every frame of a visit without a field of view', () => {
+    const { chase, lens, dt, end } = parked()
+    try {
+      const normal = lens.fov
+      for (let i = 0; i < 90; i++) {
+        if (i < 25) chase.holdPose({ ...visit, x: visit.x + .03 * i })
+        if (i === 25) chase.releaseArm()
+        chase.update(dt)
+        const expected = new THREE.PerspectiveCamera(normal, lens.aspect, lens.near, lens.far)
+        expect(lens.fov).toBe(normal)
+        expect(lens.projectionMatrix.elements).toEqual(expected.projectionMatrix.elements)
+      }
+    } finally { end() }
+  })
 
   it('looks out over the nose at the animal when the view key is pressed at the first picture', () => {
     const { chase, lens, object, dt, end } = parked(), was = camMode.value, out = new THREE.Vector3()

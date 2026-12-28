@@ -21,8 +21,8 @@
  *
  * LIMITS below is the one place the numbers live. `limitsTable()` prints them, and
  * `node tools/living-docs.mjs sync` copies that table into docs/PERFORMANCE-STANDARDS.md.
- * AGENTS.md and the area agent files state them by hand; tools/build-size-check.test.mjs fails
- * when one of those differs from LIMITS. Change a number here, then run sync and that test.
+ * The vehicle and world guides quote their own limits. After a change, run sync and
+ * tools/build-size-check.test.mjs to check both guides and the generated table.
  *
  * Usage:
  *   node tools/build-size-check.mjs [distDir]

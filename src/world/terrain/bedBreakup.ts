@@ -107,7 +107,7 @@ export const FAULT_CRACK = { dark: 0.72, shade: 0.9, seenFrom: 0.13, seenGone: 0
  * others. Which levels ask for it at all is the level's own row (src/core/quality.ts).
  */
 export const BED_LOOKS: { readonly near: readonly number[]; readonly phone: readonly number[] } = {
-  near: [0, 1, 2, 3, 6, 8], // Fire, Desert, Alpine, Tropic, Badlands, Mire
+  near: [0, 1, 2, 3, 4, 6, 8], // Fire, Desert, Alpine, Tropic, Glacial, Badlands, Mire
   phone: [0, 6], // Fire, Badlands
 }
 

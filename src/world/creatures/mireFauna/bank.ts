@@ -4,11 +4,13 @@ import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { drain, type SliceStep } from '../../../core/sliced'
 import { buildGrottoLayout, worldGrottoDensity, worldGrottoSeed, worldGrottos } from '../../terrain/Grottos'
 import { lavaSurfaceAt } from '../../terrain/lava'
-import { mireSites, type Site } from '../../terrain/mireFlora/grove'
-import { lobeSites } from '../../terrain/mireFlora/lobeSites'
+import { mirePlants } from '../../terrain/mireFlora/planting'
+import type { Site } from '../../terrain/mireFlora/sites'
 import { hash2 } from '../../terrain/noise'
 import { structuralOccupancy } from '../../terrain/sceneryOccupancy'
 import { materializationPointOf } from '../../terrain/spawn'
+import type { Arrival } from '../arrival'
+import type { HomeRecipe } from '../home'
 import type { WorldFaunaContext } from '../worldFauna'
 
 export interface Bank extends Site {
@@ -131,34 +133,35 @@ function firstRise({ data, sampler, clear, arrival }: WorldFaunaContext, water: 
 // never an animated wave, which must not decide what a late joiner finds here.
 function vegetation({data, sampler, grove}: WorldFaunaContext, water: number) {
   if (grove) {
-    const plants = mireSites(sampler, grove.waterAt, grove.grottos)
-    return { grottos: grove.grottos, plants, lobes: lobeSites(sampler, grove.waterAt, grove.grottos, plants) }
+    // The game has them at hand. On their own they are planted afresh, by the same rule.
+    const { plants, lobes } = grove.plants && grove.lobes ? { plants: grove.plants, lobes: grove.lobes } : mirePlants(sampler, grove.waterAt, grove.grottos)
+    return { grottos: grove.grottos, plants, lobes }
   }
   const normal = new Vector3()
   const height = (x: number, z: number) => sampler.heightAt(x,z)
   const level = () => water
   const grottos: readonly Site[] = buildGrottoLayout(data, height, (x,z) => 1 - sampler.normalAt(x,z,normal).y,
     level, (x,z) => height(x,z) <= water, Math.round(worldGrottos.value), worldGrottoSeed.value, worldGrottoDensity.value)
-  const plants = mireSites(sampler, level, grottos)
-  return { grottos, plants, lobes: lobeSites(sampler, level, grottos, plants) }
+  return { grottos, ...mirePlants(sampler, level, grottos) }
 }
 
 // Share the original bank and wild plant reservations for the lifetime of this cast.
 interface MireHome { free(x: number, z: number, r: number): boolean; plan?: MirePlan }
-const homes = new WeakMap<WorldFaunaContext, MireHome>()
+// An arrival is one cast's view of one ground, so it stands for both.
+const homes = new WeakMap<Arrival, MireHome>()
+/** The home, a row of the ground at a time (#866). A survey closed early leaves nothing behind. */
+export function* mireHomeSteps(ctx: WorldFaunaContext): Generator<SliceStep, MireHome> {
+  const known = ctx.arrival && homes.get(ctx.arrival)
+  if (known) return known
+  const home = yield* surveyMire(ctx)
+  if (ctx.arrival && ctx.garden) homes.set(ctx.arrival, home)
+  return home
+}
 export function mireHome(ctx: WorldFaunaContext): MireHome {
   return drain(mireHomeSteps(ctx))
 }
-/** `mireHome`, a row of the ground at a time (#866). A survey closed early leaves nothing behind. */
-export function* mireHomeSteps(ctx: WorldFaunaContext): Generator<SliceStep, MireHome> {
-  const known = homes.get(ctx)
-  if (known) return known
-  const home = yield* surveyMire(ctx)
-  if (ctx.arrival && ctx.garden) homes.set(ctx, home)
-  return home
-}
 export function planMire(ctx: WorldFaunaContext): MirePlan | undefined {
-  return mireHome(ctx).plan
+  return drain(planMireSteps(ctx))
 }
 export function* planMireSteps(ctx: WorldFaunaContext): Generator<SliceStep, MirePlan | undefined> {
   return (yield* mireHomeSteps(ctx)).plan
@@ -259,24 +262,30 @@ function* surveyMire(ctx: WorldFaunaContext): Generator<SliceStep, MireHome> {
       if (fits(bank)) { best=bank; score=distance }
     }
   }
+  // Any new shore nearer than the bank might be the better one: whoever notes what this plan read hears of all that ground (#542).
+  sampler.note(start.x,start.z,best ? Math.sqrt(score) : size)
   if (!best) return { free, plan: undefined }
   const bank = best
   const distance = (p: Site) => wrapDelta(bank.x,p.x,size)**2 + wrapDelta(bank.z,p.z,size)**2
   // The lowest leaf a frog hops to is a little over a plant's own scale up, and no more than 2.5 of it out from the stem (motion.ts).
   // On a slope the hill can come up through that leaf, and a frog on it would sit in the ground.
+  // Under the water no less: the trees stand where they are when the level rises.
   const overGround = (p: typeof plants[number]) => {
+    if (water > p.y+.85*p.scale) return false
     for (const r of [1.4,1.9,2.5]) for (let j=0; j<8; j++) {
       const [x,z] = AROUND[j]
       if (ground(p.x+x*r*p.scale,p.z+z*r*p.scale) > p.y+.85*p.scale) return false
     }
     return true
   }
-  const choices = plants.filter(p => (p.kind==='lantern' || p.kind==='crown') && overGround(p) &&
-    (!clear || clear(p.x,p.z,1)) && lavaSurfaceAt(data.lava,p.x,p.z,-Infinity)<p.y)
+  const choices = plants.filter(p => p.kind==='lantern' || p.kind==='crown')
   choices.sort((a,b) => distance(a)-distance(b) || a.x-b.x || a.z-b.z)
   const frogs: FrogPlant[] = []
   for (const kind of ['lantern','crown'] as const) {
-    const p = choices.find(site => site.kind === kind)
+    // Nearest first, so that only the ground out to the one chosen is part of the plan.
+    const p = choices.find(site => site.kind === kind && overGround(site) &&
+      (!clear || clear(site.x,site.z,1)) && lavaSurfaceAt(data.lava,site.x,site.z,-Infinity)<site.y)
+    sampler.note(bank.x,bank.z,p ? Math.sqrt(distance(p)) : size)
     // On the bank's side of the world's seam: the family is moved to the viewer as one piece.
     if (p) frogs.push({ ...p, kind, x: bank.x+wrapDelta(bank.x,p.x,size), z: bank.z+wrapDelta(bank.z,p.z,size) })
   }
@@ -291,4 +300,15 @@ function* surveyMire(ctx: WorldFaunaContext): Generator<SliceStep, MireHome> {
   }
   const plan = { bank, ...(lawn ? { lawn } : {}), ...(rise ? { rise } : {}), water, frogs, offset: hash2(863,8,seed) % 120 }
   return { free, plan }
+}
+
+/** Where they live, in a world somebody may have shaped (home.ts). */
+export const MIRE_HOME: HomeRecipe<MirePlan> = {
+  family: 'mire',
+  plan: planMireSteps,
+  stands({ bank, lawn, rise, frogs }, untouched, { data, grove }) {
+    if (!untouched(bank.x,bank.z,9) || (lawn && !untouched(lawn.x,lawn.z,5.5)) || (rise && !untouched(rise.x,rise.z,7.5))) return false
+    const grown = grove?.plants, off = (a: number, b: number) => Math.abs(wrapDelta(a,b,data.size)) < .01
+    return frogs.every(f => untouched(f.x,f.z,3*f.scale) && (!grown || grown.some(p => p.kind===f.kind && p.y===f.y && off(p.x,f.x) && off(p.z,f.z))))
+  },
 }

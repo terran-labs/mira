@@ -68,7 +68,7 @@ import type { WorldPlant } from '../plantClearance'
 import { MEET_BIG, type Whereabouts } from '../meet'
 import { buildFox, buildNarwhal, buildPenguin, buildSeal, type FoxPose, type IceModel, type PenguinPose, type SealPose, type WhalePose } from './models'
 import { FOXES, NEAR_PENGUINS, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, planIceSteps, type IcePlan, type IceWorld } from './plan'
-import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, newWhalePose, penguinAt, sealAt, type IceBody } from './pose'
+import { FOX_OUT, foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, newWhalePose, penguinAt, sealAt, type IceBody } from './pose'
 
 export interface IceFaunaContext {
   data: TerrainData
@@ -84,6 +84,9 @@ export interface IceFaunaContext {
 export interface IceFaunaHandle {
   update(seconds: number): void
   dispose(): void
+  /** After somebody shaped the world (cast.ts): their bodies fit any plan, so they plan again where they are, and are never made again. */
+  stays(ctx: IceFaunaContext, spared: () => boolean): boolean
+  reseat(ctx: IceFaunaContext): void
   /** The plan as it stands, for tools, the lab and tests. */
   plan(): IcePlan
   /** Where the first penguin, seal or fox is at room time `t`, and where the narwhals next show themselves (`cast.ts`). */
@@ -179,7 +182,8 @@ export function createIceFauna(ctx: IceFaunaContext): IceFaunaHandle {
 const iceFaunaSteps = (ctx: IceFaunaContext): Generator<SliceStep, IceFaunaHandle> => orTakenBack(made => build(made, ctx))
 
 function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<SliceStep, IceFaunaHandle> {
-  const { game, data } = ctx
+  const { game } = ctx
+  let { data, sampler, clear } = ctx
   const { scene, camera } = game
   const mobile = resolvedQualityProfile() === 'mobile'
   const group = new THREE.Group()
@@ -208,7 +212,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
     key = frozen ? (leads?.sea ?? worldLavaAltitude.value) : -Infinity
     leadKey = seaLeadRevision()
     frozenKey = frozen
-    world = iceWorldOf(data, ctx.sampler, key, ctx.clear, leads, frozen)
+    world = iceWorldOf(data, sampler, key, clear, leads, frozen)
     // Penguins that cross the open leads (leadPenguins.ts), planned from the leads by query.
     crossings = frozen ? planLeadCrossings(world, leads) : []
     yield
@@ -220,12 +224,15 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
     yield
     yield* findBank()
   }
+  /** They planned again by themselves, so the ground their mounting asked about is no longer all of it. */
+  let loose = false
   const current = (): IcePlan => {
-    if (settled() !== key || seaLeadRevision() !== leadKey || seaFrozen() !== frozenKey) drain(replan())
-    else if (slabs && !currentFloeHomes(slabs)) drain(findBank())
+    if (settled() !== key || seaLeadRevision() !== leadKey || seaFrozen() !== frozenKey) { drain(replan()); loose = true }
+    else if (slabs && !currentFloeHomes(slabs)) { drain(findBank()); loose = true }
     return plan
   }
   yield* replan()
+  loose = false
   yield
 
   // Two batches: the smooth animals on the ice skin (skin.ts), the foxes on the fur coat. Both share
@@ -244,6 +251,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
     holder.visible = false
     holder.add(root)
     group.add(holder)
+    model.fade?.turns.push(holder) // its pitch and roll change with the pose
     return { root: holder, model, pose, body: newBody(), shield: createCreatureShieldState(), pulse: 0, x: 0, z: 0, notice: newAttention() }
   }
   // Share a shape for a colony at several sizes. A fox's fur is its own, and a seal reads its own hide to lie on the ice.
@@ -407,7 +415,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
     const b = a.body
     // While the sea glides the animals on the ice and in the leads go with it; those on land stay on the land.
     if (lift !== 0) {
-      const land = ctx.sampler.heightAt(b.x, b.z)
+      const land = sampler.heightAt(b.x, b.z)
       b.y += Math.max(land, world.ice + lift) - Math.max(land, world.ice)
     }
     a.x = b.x + Math.round((eye.x - b.x) / size) * size
@@ -610,6 +618,8 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
       const a = foxes[i], round = p.foxes[i >> 1]
       if (!round) { hide(a); continue }
       foxAt(round, p.files[round.file], (i & 1) as 0 | 1, world, shown, a.body, a.pose)
+      // It walks, trots or bounds, and nothing between.
+      a.model.fade?.begin(shown, a.body.act, a.pose.gait, a.body.act === 'shake' ? FOX_OUT : undefined)
       if (!place(a, FOX_LEVELS, reach, size)) continue
       const calm = a.body.act === 'rest' || a.body.act === 'shake' || a.body.act === 'listen' || a.body.act === 'trail'
       const who = calm ? slowVisitor(people, a.x, a.z) : undefined
@@ -749,6 +759,19 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
       name: a.root.name, act: 'curl' in a.pose && a.pose.curl > 0.95 ? 'curl' : a.body.act,
       x: a.x, y: a.body.y, z: a.z, shown: a.root.visible,
     })).concat(small.animals()),
+    stays(now, spared): boolean {
+      if (loose || !spared()) return false
+      ;({ data, sampler } = now)
+      world = iceWorldOf(data, sampler, world.ice, clear, leadsNow)
+      return true
+    },
+    reseat(now): void {
+      ;({ data, sampler, clear } = now)
+      key = NaN
+      current()
+      small.replan()
+      loose = false
+    },
     dispose(): void {
       if (active === handle) active = null
       small.dispose()
@@ -773,7 +796,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
       scene.remove(group)
     },
   }
-  const small = smallLife(ctx, group, () => leadsNow, () => pod, () => family)
+  const small = smallLife({ ...ctx, get data() { return data } }, group, () => leadsNow, () => pod, () => family)
   active = handle
   return handle
 }

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { ItMarker, buildItMarkerGeometry } from '../../src/net/ItMarker'
+import { BEAM_HALF_WIDTH } from '../../src/world/markers/glyphs'
 import type { Game } from '../../src/core/Game'
+import type { Vehicle } from '../../src/vehicles/Vehicle'
 import {
   itMarkerTarget, itMarkerVisible, localMarkerLift,
   LOCAL_LIFT_MAX, LOCAL_LIFT_MIN, LOCAL_MIN_CAMERA_DISTANCE, LOCAL_SCREEN_FRACTION,
@@ -64,23 +66,43 @@ describe('local marker placement', () => {
 })
 
 describe('it marker geometry', () => {
+  it('keeps a distant beam wider than a pixel without stretching the diamond or the shaft', () => {
+    const camera = new THREE.PerspectiveCamera(80, 390 / 844)
+    const renderer = { domElement: { height: 844 }, getPixelRatio: () => 1 }
+    const marker = new ItMarker({ scene: new THREE.Scene(), camera, renderer } as unknown as Game)
+    marker.target = { kind: 'buggy', object: new THREE.Group(), zorb: { active: false } } as unknown as Vehicle
+    try {
+      for (const distance of [120, 42, 8]) {
+        camera.position.z = distance
+        marker.update(1 / 60)
+        const width = 2 * (BEAM_HALF_WIDTH + marker.mesh.beamSpread)
+        const pixels = width * renderer.domElement.height * camera.projectionMatrix.elements[5] / (2 * distance)
+        expect(pixels).toBeGreaterThan(1)
+        expect(marker.mesh.scale.toArray()).toEqual([1, 1, 1])
+      }
+      expect(marker.mesh.beamSpread).toBe(0)
+    } finally { marker.dispose() }
+  })
+
   const g = buildItMarkerGeometry()
   it('leaves daylight between the emblem and the fading ends of the filament', () => {
     const profile = g.getAttribute('optics'), p = g.getAttribute('position')
-    let top = -Infinity, foot = Infinity, end = -Infinity, peak = 0
+    let top = -Infinity
+    const beam = new Map<number, number>()
     for (let i = 0; i < p.count; i++) {
       if (profile.getZ(i) === 0) top = Math.max(top, p.getY(i))
-      else {
-        foot = Math.min(foot, p.getY(i))
-        end = Math.max(end, p.getY(i))
-        peak = Math.max(peak, profile.getY(i))
-      }
+      else beam.set(p.getY(i), profile.getY(i))
     }
-    expect(foot).toBeGreaterThan(top)
+    const heights = [...beam.keys()].sort((a, b) => a - b)
+    const alpha = heights.map(h => beam.get(h)!)
+    const peak = Math.max(...alpha)
+    expect(heights[0]).toBeGreaterThan(top)
+    expect(alpha[0]).toBe(0)
+    expect(alpha.at(-1)).toBe(0)
     expect(peak).toBeGreaterThan(0)
-    for (let i = 0; i < p.count; i++) {
-      if (p.getY(i) === foot || p.getY(i) === end) expect(profile.getY(i)).toBe(0)
-    }
+    expect(peak).toBeLessThan(1) // even the brightest section must let the sky show through
+    for (let i = alpha.indexOf(peak) + 1; i < alpha.length; i++) expect(alpha[i]).toBeLessThanOrEqual(alpha[i - 1])
+    g.dispose()
   })
 })
 

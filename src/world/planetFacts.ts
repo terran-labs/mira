@@ -76,7 +76,7 @@ export const PLANET_LORE: Readonly<Record<string, Lore>> = {
     temperature: [21, 31], weather: ['Warm rain', 'Brief, most afternoons'],
   },
   ice: {
-    history: 'Pale opaline glaciers wind between cratered highlands toward an endless sheet of cracked, glittering sea ice. Fine diamond dust drifts from a crisp winter sky before the brightest auroras in the system take over.',
+    history: 'Pale opaline glaciers wind between snowbound highlands toward an endless sheet of cracked, glittering sea ice. Fine diamond dust drifts from a crisp winter sky before the brightest auroras in the system take over.',
     temperature: [-140, -45], weather: ['Diamond dust', 'Ice crystals from a clear sky'],
   },
   obsidian: {

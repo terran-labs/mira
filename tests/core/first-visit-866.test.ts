@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest'
 import { params, worldNameSeed, worldSeed } from '../../shared/params'
 import { worldSpaceBases } from '../../shared/previewParams'
 import { FirstVisit } from '../../src/core/firstVisit'
-import { canonicalNameSeed, canonicalSeed } from '../../src/core/publicWorlds'
+import { PublicPreviews } from '../../src/core/publicWorlds'
 import { applyStartWorld } from '../../src/core/startWorld'
 import { applyPlanet, currentPlanet } from '../../src/world/planets'
 
@@ -11,9 +11,9 @@ import { applyPlanet, currentPlanet } from '../../src/world/planets'
 const reset = () => { for (const p of params.all()) params.set(p.def.id, p.def.default) }
 beforeEach(reset)
 afterEach(reset)
-const open = () => { applyStartWorld(new URLSearchParams(), null, () => 4242); return new FirstVisit() }
+const open = () => { applyStartWorld(new URLSearchParams(), null, () => 4242); return new FirstVisit(new PublicPreviews(() => ({ seed: 7111, nameSeed: 8111 }))) }
 const world = () => ({ planet: currentPlanet().id, seed: worldSeed.value, name: worldNameSeed.value, bases: worldSpaceBases.value })
-const publicVolcanic = { planet: 'volcanic', seed: canonicalSeed('volcanic'), name: canonicalNameSeed('volcanic'), bases: 2 }
+const publicVolcanic = { planet: 'volcanic', seed: 7111, name: 8111, bases: 2 }
 
 it('opens with the public world Play enters, and entering it changes nothing', () => {
   const visit = open()

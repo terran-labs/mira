@@ -86,6 +86,12 @@ export function guardWalker(game: Game, top: THREE.Group, root: THREE.Group, rad
       }
       yield visual.mesh
     },
+    /** He has gone from where he was: nobody meets him there, and his shield goes with him. */
+    leave() {
+      body = undefined
+      if (active) visual.resetForPool()
+      active = false
+    },
     finishWarm() {
       if (warmed) visual.resetForPool()
       warmed = false

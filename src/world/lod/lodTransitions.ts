@@ -47,9 +47,10 @@ export const fireFarDots = defineParam({
 
 /**
  * Whether kinds that are solid today hand over through a screen mask. The mask discards pixels, and
- * on a phone that gives up some of the hidden surface removal its GPU does for free. The cost is
- * not measured yet, so phones leave it off (docs/PERFORMANCE-STANDARDS.md, section 4). Kinds with
- * leaf cutouts discard already and always hand over.
+ * on a phone that gives up some of the hidden surface removal its GPU does for free, so phones
+ * leave it off. Lava stones were timed there and stay off too: their change cannot be seen
+ * (docs/PERFORMANCE-STANDARDS.md, section 4). Kinds with leaf cutouts discard already and always
+ * hand over.
  */
 export const lodSolidMask = defineParam({
   id: 'lod.solidMask', label: 'Solid shapes fade between levels (0 not on phones, 1 always, 2 never)', group: 'Graphics', scope: 'client',
@@ -146,8 +147,11 @@ const EDGE = 0.15
  * How much of an object is left at `distance` from the end of its kind's `reach`: whole until the
  * last stretch, nothing at the end, so a kind thins out object by object and no stand appears at a line.
  */
-export function lodEdge(distance: number, reach: number): number {
-  return Math.min(1, Math.max(0, (reach - distance) / (reach * EDGE)))
+export function lodEdge(distance: number, reach: number, index = 0): number {
+  if (distance <= reach * (1 - EDGE)) return 1
+  // Nearby slots start at different radii, all between 85% and 91% of reach.
+  const offset = (Math.imul(index, 0x9e3779b1) >>> 0) / 0x100000000
+  return Math.min(1, Math.max(0, (reach - distance) / (reach * EDGE * (1 - 0.4 * offset))))
 }
 
 /**

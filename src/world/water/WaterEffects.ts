@@ -115,21 +115,21 @@ export class WaterEffects implements System {
     // A breaching whale shark (#717) splashes as a vehicle of its mass and beam would.
     setBodySplash(game,(at,vel,beam,mass)=>this.spray.bodyEntry(at,vel,beam,mass),
       (at,radius)=>this.spray.bodyFoam(at,radius),
-      (at,yaw,side)=>{
-        // Small feet kick a fan backwards. A vehicle entry would throw a two metre crown.
+      (at,yaw,side,ringOnly,speed=0)=>{
+        if (ringOnly) { this.ripples.splash(at.x,at.z,.15,.1); return }
+        if (at.distanceToSquared(game.camera.position)>40*40) return
         this.ripples.splash(at.x,at.z,.26,.19)
-        const c=Math.cos(yaw), s=Math.sin(yaw)
-        for (let i=0;i<6;i++) {
-          const back=.44+.28*i, across=side*(.14+i*.16)
-          this.spray.tyreDrop(at,-back*c+across*s,1.24+.25*(i%3),back*s+across*c,.027+i*.003)
-        }
+        this.spray.footfall(at,yaw,side,speed)
         this.spray.bodyFoam(at,.21)
+      },
+      (at,yaw,strength)=>{
+        if (at.distanceToSquared(game.camera.position)<=40*40) this.spray.shed(at,yaw,strength)
       })
     // Underwater laser/plasma entries and impacts excite both deep-sea fauna and seabed bioluminescence (#188).
     this.unwatchDisturbance=onDisturbance((x,y,z,radius)=>{
       if(!this.hasWaterNow())return
       if(this.terrain.liquidKindAt?.(x,z)!=='water')return
-      const surface=this.terrain.liquidHeightAt?.(x,z)??-Infinity
+      const surface=this.terrain.liquidHeightAt?.(x,z,y)??-Infinity
       if(!Number.isFinite(surface)||y>surface+4)return
       const strength=Math.min(1,Math.max(0.55,radius*0.45))
       emitFaunaFlash(x,y,z,strength)
@@ -224,7 +224,7 @@ export class WaterEffects implements System {
         const kind=terrain.liquidKindAt?.(x,z)
         // On land the vehicle is clear of any liquid: an entry from here splashes (issue 498).
         if(!kind){cachedSurf.set(v.object,-Infinity);if(isPlayer)playerWaterSurface=-Infinity;this.vehicleFx.markClear(v);continue}
-        const surface=terrain.liquidHeightAt?.(x,z)??-Infinity
+        const surface=terrain.liquidHeightAt?.(x,z,p.y)??-Infinity
         const waterSurf=kind==='water'?surface:-Infinity
         cachedSurf.set(v.object,waterSurf)
         if(isPlayer)playerWaterSurface=waterSurf
@@ -366,7 +366,7 @@ export class WaterEffects implements System {
     updateDirectWaterSubject(this.player, game.renderer, camPos, size, terrain, playerWaterSurface)
     this.ripples.update(dt,camPos.x,camPos.z)
     const camKind=waterUnderwater.value?terrain.liquidKindAt?.(camPos.x,camPos.z)??null:null
-    const camSurface=camKind?terrain.liquidHeightAt?.(camPos.x,camPos.z)??-Infinity:-Infinity
+    const camSurface=camKind?terrain.liquidHeightAt?.(camPos.x,camPos.z,camPos.y)??-Infinity:-Infinity
     syncCutout()
     const camDryCockpit=isInsideActiveCockpit(camPos.x,camPos.y,camPos.z)
     this.applyLens(dt,camDryCockpit?-Infinity:(camKind==='water'?camSurface:-Infinity))
@@ -502,8 +502,8 @@ export class WaterEffects implements System {
     return this.fauna.mantaRig.shapeJob.covered(yieldFrame,'manta wings')
   }
 
-  discoverCoveredHelpers(){if(this.hasWaterNow())this.ripples.prepareCovered(true);this.prepareClimb();this.underwater.update(0,0);syncWaterHalves();this.sortedFrame=-1;this.prepareWorldDraw()}
-  prepareCoveredDraw(){if(this.hasWaterNow())this.ripples.prepareCovered(false);this.prepareClimb();this.underwater.update(0,0);syncWaterHalves();this.sortedFrame=-1}
+  discoverCoveredHelpers(){if(this.hasWaterNow())this.ripples.prepareCovered(true);this.prepareClimb();this.underwater.update(0,0);if(this.hasWaterNow())this.underwater.prepareCovered();syncWaterHalves();this.sortedFrame=-1;this.prepareWorldDraw()}
+  prepareCoveredDraw(){if(this.hasWaterNow())this.ripples.prepareCovered(false);this.prepareClimb();this.underwater.update(0,0);if(this.hasWaterNow())this.underwater.prepareCovered();syncWaterHalves();this.sortedFrame=-1}
   // Spray draws only what it has (Spray.settleDrawn), decided here after every system has emitted.
   prepareWorldDraw(){this.spray.settleDrawn();this.lavaSpray.settleDrawn();if(this.sortedFrame===this.game.frames)return;syncWaterHalves(this.game.camera.position.y);this.sortAcrossSurface()}
   private readonly stirrers:FaunaStimulus[]=Array.from({length:FAUNA_STIRRERS},()=>({x:0,y:0,z:0,vx:0,vy:0,vz:0,fx:0,fy:0,fz:-1,beam:0,radius:2.2}))
@@ -519,7 +519,7 @@ export class WaterEffects implements System {
   private lastShotBioGlow=-Infinity
   private readonly visitShot=(x:number,y:number,z:number,vx:number,vy:number,vz:number)=>{
     if(this.terrain.liquidKindAt?.(x,z)!=='water')return
-    const surface=this.terrain.liquidHeightAt?.(x,z)??-Infinity
+    const surface=this.terrain.liquidHeightAt?.(x,z,y)??-Infinity
     if(!Number.isFinite(surface)||y>surface+2)return
     const size=this.shotSize,half=size*0.5,invSize=size>0?1/size:0
     const rawDx=x-this.shotCamX,rawDz=z-this.shotCamZ
@@ -689,7 +689,7 @@ export class WaterEffects implements System {
     const mode=normalizeCameraMode(camMode.value)
     const firstPerson=mode===CAMERA_MODE.ride||this.game.camera.userData.firstPerson===true
     if(waterUnderwater.value&&mode!==CAMERA_MODE.roam&&!firstPerson){
-      surface=knownWaterSurface!==undefined?knownWaterSurface:(terrain.liquidKindAt?.(p.x,p.z)==='water'?terrain.liquidHeightAt?.(p.x,p.z)??-Infinity:-Infinity)
+      surface=knownWaterSurface!==undefined?knownWaterSurface:(terrain.liquidKindAt?.(p.x,p.z)==='water'?terrain.liquidHeightAt?.(p.x,p.z,p.y)??-Infinity:-Infinity)
     }
     p.y=stepLens(this.lens,p.y,surface,dt)
   }
@@ -774,7 +774,7 @@ export class WaterEffects implements System {
       const dx=x-eye.x,dy=rawP.y-eye.y,dz=z-eye.z
       if(dx*dx+dy*dy+dz*dz>784)continue
       if(terrain.liquidKindAt?.(x,z)!=='water')continue
-      const vSurf=terrain.liquidHeightAt?.(x,z)??-Infinity
+      const vSurf=terrain.liquidHeightAt?.(x,z,rawP.y)??-Infinity
       if(!Number.isFinite(vSurf))continue
       const wheelCount=this.vehicleFx.place(v,rawP,ox,oz)
       const lowest=this.vehicleFx.lowestPoint(v,rawP,wheelCount)

@@ -66,7 +66,7 @@ describe('an entry before the first world is ready', () => {
     vi.stubGlobal('Worker', FakeWorker)
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     applyPlanet(planet, seed, { nameSeed: 9, source: 'preset' })
-    return new FirstWorld(fetchGround)
+    return new FirstWorld(false, fetchGround)
   }
 
   it('a tap on another world is entered on that world, built once', async () => {
@@ -177,6 +177,24 @@ describe('an entry before the first world is ready', () => {
     const world = first.build({} as Game, steps)
     act(latest())
     expect(await world).toMatchObject({ planet: 'volcanic', seed: 4711, groundFor: undefined })
+  })
+
+  it('a page that starts play by itself makes the world it is set to, and leaves the worker to later ones', async () => {
+    vi.stubGlobal('Worker', FakeWorker)
+    applyPlanet('archipelago', 31337, { nameSeed: 9, source: 'preset' })
+    const first = new FirstWorld(true), { log, steps } = builder()
+    params.set(worldSeed.def.id, 555)
+    // The loading veil waits for this: free from the first step on, which makes the ground, and not before.
+    let free = false
+    void first.standstill?.then(() => { free = true })
+    await soon()
+    expect(free).toBe(false)
+    const world = first.build({} as Game, steps)
+    await first.standstill
+    expect(log.begun).toHaveLength(1)
+    expect(await world).toEqual({ planet: 'archipelago', seed: 555, groundFor: undefined, worker: undefined })
+    expect(log.begun).toHaveLength(1)
+    expect(FakeWorker.made).toHaveLength(0)
   })
 
   it('no worker at all still gives a world, and a tap still chooses it', async () => {

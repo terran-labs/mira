@@ -24,11 +24,12 @@ import type { TerrainData } from '../../terrain/generate'
 import { glacialFloraPlanSteps } from '../../terrain/glacialFlora/glacialPlacement'
 import { clearCampViews } from '../../flora/campViews'
 import { campPlantings, glacialFootprint } from '../../terrain/glacialFlora/plantFootprints'
+import { sameValue } from '../../terrain/groundTiles'
 import type { WorldPlant } from '../plantClearance'
 import type { HeightSampler } from '../../terrain/sampler'
 import type { LeadPlan } from '../../terrain/seaLeads'
 import { bearGroup, BEAR_FAMILIES } from './bearFamily'
-import { BEAR_FROM_YETI, RESIDENT_PAD_CLEAR, bearHomeSteps, fishingHole, iceOrLand, reachable, surveyResidentSteps, yetiHomeSteps, type ResidentHome, type ResidentSurvey } from './habitat'
+import { BEAR_FROM_YETI, RESIDENT_PAD_CLEAR, bearHomeSteps, fishingHole, iceOrLand, reachable, surveyResidentSteps, yetiHomeSteps, type EarlierRounds, type FoundRounds, type ResidentHome, type ResidentSurvey } from './habitat'
 import { yetiHallAccess } from '../../yetiCamp/cave/access'
 import type { Hall, HallTrip } from './yetiHallWalk'
 import { campRoundSteps, localRound } from './yetiRound'
@@ -51,6 +52,8 @@ export interface ResidentPlans {
   bears: (ResidentHome | undefined)[]
   /** The shores the bears were tried at (`leadsMoveBears`). */
   shores: ResidentSurvey['shores']
+  /** The rounds as they were found, and how long they linger: the next plan takes over what still holds. */
+  found: { rounds: FoundRounds; linger: number }
   /** One plan per room record key. A group with no home is present and empty, so indices hold. */
   yetiPlan: CreaturePlan
   bearPlan: CreaturePlan
@@ -61,18 +64,19 @@ export interface ResidentPlans {
 const nobody = (spec: GroupSpec): CreatureGroup => ({ id: spec.id, stops: [], members: [], cycle: 60, phase: 0 })
 
 /** Plan everyone. Pure: the same world and settings give the same residents on every client. */
-export function planResidents(data: TerrainData, sampler: HeightSampler, linger = 1,
-  clear?: (x: number, z: number, radius: number) => boolean, bare?: typeof clear, plants?: readonly WorldPlant[], leads?: LeadPlan | null): ResidentPlans {
-  return drain(residentPlanSteps(data, sampler, linger, clear, bare, plants, leads))
+export function planResidents(...args: Parameters<typeof residentPlanSteps>): ResidentPlans {
+  return drain(residentPlanSteps(...args))
 }
 
 /** `planResidents`, a piece at a time (#866). */
 export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, linger = 1,
   clear?: (x: number, z: number, radius: number) => boolean, bare?: typeof clear,
-  plants?: readonly WorldPlant[], leads?: LeadPlan | null): Generator<SliceStep, ResidentPlans> {
+  plants?: readonly WorldPlant[], leads?: LeadPlan | null,
+  earlier?: { plans: Pick<ResidentPlans, 'found'>; untouched: EarlierRounds['untouched'] }): Generator<SliceStep, ResidentPlans> {
+  const known = earlier?.plans.found.linger === linger ? { rounds: earlier.plans.found.rounds, untouched: earlier.untouched } : undefined
   plants ??= (yield* glacialFloraPlanSteps(sampler)).map(glacialFootprint)
   const planting = campPlantings.get(plants[0])?.survey ?? plants
-  const survey = yield* surveyResidentSteps(data, sampler, clear, planting, leads)
+  const survey = yield* surveyResidentSteps(data, sampler, clear, planting, leads, known)
   yield
   const yeti = yield* yetiHomeSteps(data, sampler, survey, (x, z) => yetiGroup({ x, z }, linger))
   yield
@@ -186,10 +190,39 @@ export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, li
   }
   if (gathering && yeti) reserveSeats(gathering, yeti.group)
   return {
-    yeti, bears, shores: survey.shores, gathering, hall, campRest: round?.rest, syncCamp: round?.sync,
+    yeti, bears, shores: survey.shores, found: { rounds: survey.rounds, linger }, gathering, hall, campRest: round?.rest, syncCamp: round?.sync,
     yetiPlan: { groups: [yeti?.group ?? nobody(yetiGroup({ x: 0, z: 0 }, linger))] },
     bearPlan: { groups: bears.map((home, g) => home?.group ?? nobody(bearGroup(g, { x: 0, z: 0 }, linger))) },
     holes: bears.map(home => home && fishingHole(sampler, home.group)),
+  }
+}
+
+/**
+ * Whether everybody in two plans lives by the same: homes, rounds, camp and fishing holes, each on the day's clock as it is.
+ * How a way is checked for trunks, slopes and other people's seats is not compared, for every plan makes those checks of its own:
+ * whoever goes on by the old plan takes them from the new one (`walkBy`). The walk to the hall is compared by its times, for on a
+ * short day nobody takes it and it is in no round.
+ */
+export function samePlans(a: ResidentPlans, b: ResidentPlans): boolean {
+  a.syncCamp?.(); b.syncCamp?.()
+  const group = ({ grid, ...g }: CreatureGroup) => ({ ...g, grid: grid && { ...grid, clearPath: !!grid.clearPath, even: !!grid.even } })
+  const facts = (p: ResidentPlans) => ({
+    homes: [p.yeti, ...p.bears].map(h => h && [h.x, h.z, h.kind, h.spec.home]),
+    groups: [...p.yetiPlan.groups, ...p.bearPlan.groups].map(group), gathering: p.gathering, rest: p.campRest, holes: p.holes,
+    hall: p.hall && [p.hall.access.seats, p.hall.trip.outward, p.hall.trip.inward, p.hall.trip.shared],
+  })
+  return sameValue(facts(a), facts(b))
+}
+
+/** Go on by `plans` on the world `next`, its equal, was planned on. */
+export function walkBy(plans: ResidentPlans, next: ResidentPlans): void {
+  plans.shores = next.shores
+  plans.found = next.found
+  for (const plan of ['yetiPlan', 'bearPlan'] as const) for (const [g, { grid }] of plans[plan].groups.entries()) {
+    if (!grid) continue
+    const fresh = next[plan].groups[g].grid
+    grid.clearPath = fresh?.clearPath
+    grid.even = fresh?.even
   }
 }
 

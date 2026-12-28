@@ -18,7 +18,7 @@
  * made a tree fern see-through halfway through its change (#1015).
  */
 import type { Node } from 'three/webgpu'
-import { ditherThreshold } from '../terrain/conifers/coniferImpostor'
+import { ditherThreshold } from './ditherThreshold'
 
 /** The value a steady, fully shown instance carries. */
 export const LOD_FADE_SHOWN = 1
@@ -28,8 +28,10 @@ export const LOD_FADE_SHOWN = 1
  * Arriving levels carry the progress itself, 0 to 1. Leaving levels carry -1 - progress,
  * so a leaving level at progress 0 (still whole) is told apart from an arriving one at 0.
  */
-export function lodFadeValue(progress: number, leaving: boolean): number {
-  return leaving ? -1 - progress : progress
+export function lodFadeValue(progress: number, leaving: boolean, edge = 1): number {
+  // A handover can overlap the outer fade. Take the two shares from opposite
+  // ends of the threshold range so they never overlap and sum to edge.
+  return leaving ? -1 - (1 - (1 - progress) * edge) : progress * edge
 }
 
 /** For `maskNode`: true where this fragment's level keeps the pixel, false where the other level has it. */
