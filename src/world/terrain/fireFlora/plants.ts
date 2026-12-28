@@ -62,7 +62,7 @@ class Plant {
         }
       }
   }
-  stem(path: Path, r: (t: number) => number, n: number, m: number, k: number = tile.bark, heat = 0, role?: HardRole) {
+  stem(path: Path, r: (t: number) => number, n: number, m: number, k: number = tile.bark, heat = 0, role?: HardRole, skirt = 0) {
     if (role) this.measure?.record(role, path, r, .055)
     // Parallel transport prevents the cross section flipping on tight curls.
     let frame = east.clone()
@@ -79,9 +79,13 @@ class Plant {
           frame.addScaledVector(axis, -frame.dot(axis)).normalize()
         }
         const radius = r(t) * (1 + 0.055 * sin(5 * u * turn + t * 3))
-        return path(t)
+        const point = path(t)
           .addScaledVector(frame, radius * cos(u * turn))
           .addScaledVector(axis.clone().cross(frame), radius * sin(u * turn))
+        // Extend only the open edge. Lowering the first centre-line sample
+        // would narrow the spring's interpolated bark at bumper height.
+        if (skirt && t === 0) point.y = -skirt
+        return point
       },
       (t) => 0.62 + 0.58 * t,
       0,
@@ -141,14 +145,14 @@ export function grow(kind: Species, lod: Level, seed: number, measure?: HardPart
   if (pine || fern) {
     const h = pine ? 11.6 : 5.3,
       r = pine ? 0.39 : 0.34
-    // Fire plants stand on slopes of up to 0.62 m per metre. Turn the last
-    // ring of the flare down into the soil, including on the downhill side.
-    const trunk = (t: number) => new V(0.26 * sin(4 * t) + 0.3 * t, t * h - 0.16 - 0.42 * pow(1 - t, 64), 0.17 * sin(t * 7))
+    const trunk = (t: number) => new V(0.26 * sin(4 * t) + 0.3 * t, t * h - 0.16, 0.17 * sin(t * 7))
+    // On Fire's steepest planting slope the ground drops 0.62 m per
+    // metre out. Bury both the trunk flare and the longer root tips.
     p.stem(
       trunk,
       (t) => r * (1 - (pine ? 0.98 : 0.33) * t + 0.84 * pow(1 - t, 16)),
       tier(23, 13, 6),
-      tier(12, 7, 4), tile.bark, 0, 'trunk',
+      tier(12, 7, 4), tile.bark, 0, 'trunk', 0.58,
     )
     if (!far)
       for (let i = 0; i < 9; i++) {
@@ -156,7 +160,7 @@ export function grow(kind: Species, lod: Level, seed: number, measure?: HardPart
         // Keep the open rim under even the seven-sided bark. Let the root
         // keep its girth through the bend, then narrow as it dives into soil.
         p.stem(
-          (t) => offset(trunk(0.12 * (1 - t)), a, r * 0.4 + 1.16 * t * t, 0.05 - 0.34 * pow(t, 8)),
+          (t) => offset(trunk(0.12 * (1 - t)), a, r * 0.4 + 1.16 * t * t, 0.05 - 0.76 * pow(t, 8)),
           (t) => r * 0.4 * (1 - 0.92 * t * t),
           tier(6, 3, 0),
           tier(5, 3, 0), tile.bark, 0, 'root',
