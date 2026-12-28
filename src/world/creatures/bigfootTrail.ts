@@ -40,6 +40,11 @@ function forestWater({ data }: Habitat) {
   return isLandlocked(data.settings) || data.settings.dry > 0 ? 0 : worldLavaAltitude.value
 }
 
+/** A log can stand beyond a saved walking grid. Check its bank on the current ground. */
+export function bigfootGround(ctx: Habitat) {
+  return groundAt(ctx, forestWater(ctx)).world
+}
+
 function groundAt({ data, sampler, clear }: Habitat, water: number) {
   const { seed, size, cell, resolution, layout } = data
   const lakes = freshwaterLakesOf(data)
@@ -90,7 +95,7 @@ interface Meadow {
   views: number[]; cover: Footprint[]; grove: Footprint[]
 }
 
-function crownRadius(kind: number, scale: number) {
+export function crownRadius(kind: number, scale: number) {
   return scale * (kind === SPECIES.bush ? SIERRA_WILLOW_RADIUS : kind >= SPECIES.alpineFir ? ALPINE_CROWN_RADIUS : 3.3)
 }
 

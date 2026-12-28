@@ -21,6 +21,7 @@ import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '..
 import { markStaticCurveTree } from '../../curve'
 import { dayNow } from '../../sky/dayCycle'
 import type { TerrainData } from '../../terrain/generate'
+import type { TerrainMaterial } from '../../terrain/material'
 import { seaFrozen } from '../../terrain/seaIce'
 import { worldSeaKind } from '../../terrain/settings'
 import type { WhaleSharkSea } from '../../water/whaleSharks/world'
@@ -33,7 +34,7 @@ import { FaunaBatch } from '../worldFauna/batch'
 import { randomStream, type Coat } from '../worldFauna/sculpt'
 import { seaSkin } from './skin'
 
-export interface SeaFamilyContext { data: TerrainData; game: Game }
+export interface SeaFamilyContext { data: TerrainData; game: Game; look?: TerrainMaterial }
 
 /** An animal that carries the tight force field. */
 export interface Shielded {
@@ -123,6 +124,8 @@ export class SeaFields {
 
 /** What a family's builder is given to sculpt into. */
 export interface SeaStage {
+  /** Silt and sand need the terrain's own colour at their position. */
+  look?: TerrainMaterial
   /** The game itself, for a splash (water/splash.ts). */
   game: Game
   group: THREE.Group
@@ -156,6 +159,8 @@ export interface SeaFrame {
 
 /** A family's animals. `P` is its plan. */
 export interface SeaCast<P> {
+  /** Rigid scenery drawn separately from the animal coat. */
+  sceneryTriangles?(level: number): number
   /** Called once the batch is built. In pieces, if it takes long (#866). */
   built?(): void | Generator<SliceStep, void>
   /**
@@ -184,6 +189,8 @@ export interface SeaCast<P> {
 }
 
 export interface SeaFamilyHandle<P> {
+  /** Borrowed by animals on the shore. The sea family owns its lifetime. */
+  readonly palette: Coat['palette']
   update(seconds: number): void
   dispose(): void
   /** After somebody shaped the world (cast.ts): where the seabed moved it plans again, with the animals it has, so it always stays. */
@@ -300,7 +307,7 @@ function* mount<P>(
     else drain(sculpt())
   }
   const later: SeaStage['later'] = sculpt => laterSteps(function* () { sculpt() })
-  const cast = yield* build({ game, group, coat, mobile, data, fields, later, laterSteps }, plan)
+  const cast = yield* build({ game, group, coat, mobile, data, fields, later, laterSteps, look: ctx.look }, plan)
   taken.drop = () => { cast.dispose(); putAway() }
   const coats = new LateJob(coatSteps())
   if (skins.length) {
@@ -391,10 +398,13 @@ function* mount<P>(
   })
 
   const handle: SeaFamilyHandle<P> = {
-    update,
+    palette, update,
     plan: current,
-    whereabouts: (animal, t) => disposed ? undefined : cast.whereabouts?.(animal, t, current()),
-    triangles: () => batch.triangles,
+    whereabouts: (animal, t) => {
+      const at = disposed ? undefined : cast.whereabouts?.(animal, t, current())
+      return at?.film && Number.isFinite(shown) ? { ...at, drawnAt: shown } : at
+    },
+    triangles: () => batch.triangles.map((n, i) => n + (cast.sceneryTriangles?.(i) ?? 0)),
     stays({ data: now }): true {
       const moved = !sameBed(data, now, worldLavaAltitude.value)
       data = now

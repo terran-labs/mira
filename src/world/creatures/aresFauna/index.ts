@@ -45,9 +45,9 @@ import { joint, materials, randomStream } from '../worldFauna/sculpt'
 import { aresColour, dustSkimmer } from './models/dustSkimmer'
 import { rustTumbler } from './models/rustTumbler'
 import type { SkimmerModel, SkimmerPose, TumblerModel, TumblerPose } from './models/types'
-import { planAresSteps, SKIMMERS, TUMBLERS, type AresPlan, type AresWorld } from './plan'
+import { ARES, planAresSteps, SKIMMERS, TUMBLERS, type AresPlan, type AresWorld } from './plan'
 import { joinRoll, overfly, parking, roundWay, type Driver, type Escort, type Park } from './traffic'
-import { newSkimmerState, newTumblerState, nightShare, skimmerPose, tumblerPose, type SkimmerState, type TumblerState } from './pose'
+import { newSkimmerState, newTumblerState, nightShare, skimmerPose, tumblerPose, tumblerSlope, turnAtMost, type SkimmerState, type TumblerState } from './pose'
 
 /** How far from a pad, a road's edge, a base and a monolith the animals' ground must lie, metres. */
 export const ARES_KEEP = { pad: 34, road: 9, base: 8, monolith: 6 } as const
@@ -445,7 +445,11 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
       const animal = tumblers[i], { root, state, drawn } = animal
       if (!frozen) {
         tumblerPose(plan, i, shown, land, state, gazing ? gaze : undefined, parks)
-        if (!snapped) joinRoll(state, root.position, parks, dt, land)
+        if (!snapped) {
+          joinRoll(state, root.position, parks, dt, land)
+          const yaw = turnAtMost(root.rotation.y, state.yaw, dt * ARES.tumbleTurn)
+          if (yaw !== state.yaw) { state.yaw = yaw; state.slope = tumblerSlope(state, land) }
+        }
       }
       const distance = dist2W(eye.x, eye.z, state.x, state.z) + (eye.y - state.y) ** 2
       root.visible = distance < (range * reach) ** 2
@@ -473,7 +477,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
       if (!frozen) {
         const ride = escort?.by === j ? escort : undefined
         const landed = !snapped && state.settle === 1
-        skimmerPose(plan, j, shown, hour, land, state, ride)
+        skimmerPose(plan, j, shown, hour, land, state, ride, snapped ? undefined : root.rotation.y, dt * ARES.flightTurn)
         if (!landed || state.settle < 1) overfly(state, vehicles, wrapSize, dt, land, snapped ? undefined : root.position)
       }
       const distance = dist2W(eye.x, eye.z, state.x, state.z) + (eye.y - state.y) ** 2

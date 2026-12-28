@@ -657,8 +657,15 @@ export function holdLensInOpen(
 const ease = (dt: number, rate: number) => 1 - Math.exp(-Math.max(0, dt) * rate)
 /** How fast the camera comes back from a link's arm to the player's own distance, per second: about two seconds, so nothing on screen jumps (#1065). */
 const LINK_ARM_EASE = 1.5
+/**
+ * How closely the camera follows the fall into a world down to a link's lens, per second. At 6 it was still up to 1.8 m short of the lens
+ * when the fall ended, and an eagle's wing tip was cut off in the first picture on a phone (27 December 2026).
+ */
+const LINK_FALL_EASE = 18
 /** How long the view takes to ease back from a link's lens of its own to the chase camera, seconds; and the nearest that lens's near plane comes, metres. */
 const LINK_POSE_EASE = 1.1, LINK_POSE_NEAR = 0.1
+/** A lens of its own further than this from the vehicle's camera, metres, is left by a cut. */
+const LINK_POSE_CUT = 60
 const clamp = THREE.MathUtils.clamp
 
 type CameraTerrain = Pick<Terrain, 'heightAt' | 'liquidHeightAt'> & Partial<Pick<Terrain, 'liquidKindAt' | 'viewHeightAt' | 'supportBelow' | 'hasLava' | 'isInsideCavernAt'>>
@@ -1385,15 +1392,26 @@ export class ChaseCamera implements System {
    * Stand the lens at a pose of its own, apart from the vehicle, each frame until it is let go: for a link's first picture
    * (#1065). The chase camera goes on underneath with its held line and arm, and
    * the view eases back to it when the pose is let go: by `releaseArm`, the pointer and the wheel. Under reduced motion it cuts.
-   * Called again, it moves the lens (it goes with an animal that walks). Only `?meet=` asks for this; nothing is saved.
+   * Called again, it moves the lens (it goes with an animal that walks). With `along`, a fall or an ease that is still on its way to the
+   * lens is carried with it: it trailed an eagle by five metres, and she was out of the first picture (27 December 2026). Only `?meet=` asks for this; nothing is saved.
    */
-  holdPose(pose: MeetPose | undefined): void {
+  holdPose(pose: MeetPose | undefined, along = false): void {
     if (!pose || !Number.isFinite(pose.x + pose.y + pose.z + pose.yaw + pose.pitch)) { this.dropPose(false); return }
     const near = Number.isFinite(pose.near) ? clamp(pose.near, 0.04, 0.5) : LINK_POSE_NEAR
     const held = this.linkPose
+    if (held && along) this.carry(pose.x - held.x, pose.y - held.y, pose.z - held.z)
     const fov = pose.fov !== undefined && pose.fov > 0 && pose.fov < 180 ? pose.fov : undefined
     if (held) { held.x = pose.x; held.y = pose.y; held.z = pose.z; held.yaw = pose.yaw; held.pitch = pose.pitch; held.near = near; held.fov = fov }
     else this.linkPose = { x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw, pitch: pose.pitch, near, fov, own: null }
+    this.linkPose!.under = pose.under
+  }
+  /** Move the camera on its way to a link's lens as far as that lens has just gone. */
+  private carry(dx: number, dy: number, dz: number): void {
+    const size = this.terrain.wrapSize, shot = this.cinematic
+    if (size) { dx -= Math.round(dx / size) * size; dz -= Math.round(dz / size) * size }
+    const by = this.linkPoseAt.set(dx, dy, dz)
+    if (shot) { this.game.camera.position.add(by); shot.position.add(by); shot.target.add(by); shot.look.add(by) }
+    else this.blend?.from.add(by)
   }
 
   /** Let the lens's own pose go: eased back to the chase camera from where it stands, or cut where motion is reduced or it was never shown. */
@@ -1405,7 +1423,9 @@ export class ChaseCamera implements System {
     // Under a shot (the fall into a world) it was not on screen: the shot goes on, and hands over to the chase camera.
     if (!own || this.cinematic) return
     const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
-    if (eased && !calm) {
+    // Out at sea or in the air beside an animal, with the vehicle on shore: a second's flight back over all that is no ease.
+    const far = camera.position.distanceTo(own.position) > LINK_POSE_CUT
+    if (eased && !calm && !far) {
       // From where the lens stands, as low as it stands: the floor of the ease rises with it (`update`).
       const low = Math.max(0, camera.position.y - surfaceHeight(this.terrain, camera.position.x, camera.position.z))
       this.blend = { from: camera.position.clone(), turn: camera.quaternion.clone(), fov: camera.fov, time: 0, length: LINK_POSE_EASE, own, linkClearance: low }
@@ -1417,7 +1437,7 @@ export class ChaseCamera implements System {
   }
 
   /** The lens a link's picture is held at, for the fall into a world to end there (Shell `descentPose`); null on every other visit. */
-  get linkLens(): { x: number; y: number; z: number; yaw: number; pitch: number } | null { return this.linkPose }
+  get linkLens(): { x: number; y: number; z: number; yaw: number; pitch: number; under?: true } | null { return this.linkPose }
 
   /** Let a link's picture go: the view follows the vehicle again, and the camera eases back to the player's distance. */
   releaseArm(): void {
@@ -2469,12 +2489,16 @@ export class ChaseCamera implements System {
     // so the world is bent about this frame's camera, not the last one's.
     this.direct(dt)
     if (this.cinematic) {
-      const camera = this.game.camera, c = this.cinematic, k = ease(dt, 2)
+      const camera = this.game.camera, c = this.cinematic, lens = this.linkPose
+      // Down to a link's lens it keeps up with the fall: at the ordinary ease it was still 28 m over the animal when the fall ended (#1065).
+      const k = ease(dt, lens ? LINK_FALL_EASE : 2)
+      // And may come as low as that lens stands, or a small animal is under the picture until the handover.
+      const rest = lens ? Math.min(camClearance.value, Math.max(0, lens.y - surfaceHeight(this.terrain, lens.x, lens.z))) : camClearance.value
       this.restoreVisibility()
       // Keep the shot above the ground even if the script asks for a point inside a hill.
-      const y = Math.max(c.position.y, surfaceHeight(this.terrain, c.position.x, c.position.z) + camClearance.value + 1)
+      const y = Math.max(c.position.y, surfaceHeight(this.terrain, c.position.x, c.position.z) + rest + (lens ? 0 : 1))
       camera.position.lerp(this.desired.set(c.position.x, y, c.position.z), k)
-      camera.position.y = Math.max(camera.position.y, surfaceHeight(this.terrain, camera.position.x, camera.position.z) + camClearance.value)
+      camera.position.y = Math.max(camera.position.y, surfaceHeight(this.terrain, camera.position.x, camera.position.z) + rest)
       c.look.lerp(c.target, k)
       // A far subject is drawn round the curve of the planet, below and nearer than its flat
       // position: aim at where it appears. No effect on a flat world or on close shots.

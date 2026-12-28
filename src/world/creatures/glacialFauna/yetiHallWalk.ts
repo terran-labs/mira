@@ -3,7 +3,9 @@ import { glacialFieldPhases } from '../../terrain/glacialFields'
 import type { yetiHallAccess } from '../../yetiCamp/cave/access'
 import { legDistance, legOn, turnOnSpot, type CreatureGroup, type CreatureLeg, type CreaturePath } from '../plan'
 import { coatRadius } from './yetiCrowd'
-import { misses, track, type Meadow } from './yetiForage'
+import { misses, track, trailPart, type Meadow } from './yetiForage'
+import { pathSeat, standPose, walkPose } from '../pose'
+import type { Resident } from './residents'
 import type { YetiGathering } from './yetiLife'
 import { YETI_MAX_SLOPE } from './yetiSpecies'
 
@@ -33,6 +35,80 @@ function journey(group: CreatureGroup, site: YetiGathering, hall: Hall, slot: nu
 }
 
 type Journey = ReturnType<typeof journey>
+
+/** Finish the dry part of the walk already in view. If the stroke itself caught
+ * the walker, take the shorter way out on the same track. */
+function toBank(one: Resident, clear: NonNullable<Hall['bank']>) {
+  const { pose, member, index } = one
+  const radius = coatRadius(index)
+  // A sleeve over the edge is no reason to walk into the river.
+  const caught = !clear(pose.x, pose.z, 0)
+  if (!caught && (!pose.moving || !clear(pose.x, pose.z, radius))) return
+  let best: CreaturePath | undefined
+  const outward = member.legs.find(leg => !leg.still)
+  for (const { path, still } of member.legs) {
+    if (still) continue
+    let first = -1, closest = .35
+    for (let k = 0; k < path.n; k++) {
+      const d = Math.hypot(path.x[k] - pose.x, path.z[k] - pose.z)
+      if (d < closest) { first = k; closest = d }
+    }
+    if (first < 0 || (!caught && path.hx[first]*pose.hx + path.hz[first]*pose.hz <= 0)) continue
+    let last = first
+    while (last + 1 < path.n) {
+      const dry = clear(path.x[last+1], path.z[last+1], radius + path.ds)
+      if (!caught && !dry) break
+      last++
+      if (caught && dry) break
+    }
+    if (last <= first || !clear(path.x[last], path.z[last], radius)) continue
+    // Keep the file in order. Those approaching the water stop short of
+    // the leader. Those caught in it leave room behind for the next coat.
+    if (caught || last < path.n - 1) {
+      const slot = visitors.indexOf(index)
+      const ahead = path === outward?.path ? slot : visitors.length - 1 - slot
+      const places = caught ? visitors.length - 1 - ahead : ahead
+      const gap = Math.ceil(places * 3.15 / path.ds)
+      if (caught) {
+        for (let k = 0; k < gap && last + 1 < path.n; k++) {
+          if (!clear(path.x[last+1], path.z[last+1], radius + path.ds)) break
+          last++
+        }
+      } else {
+        last -= gap
+        if (last <= first) continue
+      }
+    }
+    if (!best || (last-first)*path.ds < best.length) best = trailPart(path, first, last)
+  }
+  if (!best) return
+  const { scale, species } = member.spec
+  return legOn(best, species.walk, scale, Math.min(.84, species.walk.speed * scale), 0)
+}
+
+/** This belongs to the witness, never the world plan. Rejoin the file when it
+ * comes past again. The ordinary timetable also takes over out of sight. */
+export function waitAtBank(one: Resident, hall: Hall, blocked: boolean) {
+  const { x, z, hx, hz } = one.pose, start = { x, z, hx, hz }
+  const leg = blocked && hall.bank ? toBank(one, hall.bank) : undefined
+  const stop = leg ? pathSeat(leg.path, true, { ...start }) : start
+  let began: number | undefined
+  return (walker: Resident, shown: number) => {
+    const { pose, member, ground } = walker
+    if (!blocked && Math.hypot(pose.x-x, pose.z-z) < .2) return false
+    const t = Math.max(0, shown - (began ??= shown))
+    pose.graze = pose.rest = pose.drink = pose.look = 0
+    if (leg && t < span(leg)) walkPose(member, leg, t, start, ground, pose)
+    else {
+      standPose(member, stop, ground, pose)
+      pose.since = t - (leg ? span(leg) : 0)
+      pose.until = 60
+      pose.look = Math.min(1, pose.since / 2)
+    }
+    walker.activity = 'look'
+    return true
+  }
+}
 
 // Check a proposed start against the preceding walkers, including the
 // stationary ends. Rounding to a sample costs at most half a sample per
@@ -100,9 +176,11 @@ function* sharedSteps(journeys: Journey[], trails: Trail[], inward: number) {
   return { leave: tick(leave), arrive: tick(arrive) }
 }
 
-function timetable(journeys: Journey[], outward: number, inward: number, shared: {leave:number;arrive:number}) {
+function timetable(journeys: Journey[], outward: number, inward: number, shared: {leave:number;arrive:number}, shelter?: Hall['seats']) {
   return {
-    outward, inward, shared, active: false,
+    outward, inward, shared, active: false, blocked: !!shelter,
+    /** The three ways to the cave, for whatever has to stay off them. */
+    lanes: journeys.map(({ i, out }) => ({ i, path: out.path })),
     includes: (index: number) => visitors.includes(index),
     // Park even late arrivals clear of the return route. The normal
     // spawn query looks only one minute ahead. Give it both edges of
@@ -119,6 +197,13 @@ function timetable(journeys: Journey[], outward: number, inward: number, shared:
       }
     },
     install(group: CreatureGroup, dawn: number, dusk: number) {
+      if (shelter) {
+        visitors.forEach((i, slot) => {
+          const { x, z, hx, hz } = shelter[slot]
+          Object.assign(group.members[i], { x, z, hx, hz, legs: [] })
+        })
+        return
+      }
       for (const { i, out, back, sit, face } of journeys) {
         const legs: CreatureLeg[] = []
         const add = (leg: CreatureLeg, offset: number) => {
@@ -200,11 +285,19 @@ export function* hallTripSteps(group: CreatureGroup, site: YetiGathering, hall: 
     const seat = hall.seats[slot]
     if (radius > hall.halfWidth || 2.9 * spec.scale > hall.headroom) return
     let best: CreaturePath | undefined
-    let cost = Infinity
+    let cost = Infinity, cut = false
     for (const arc of approaches(site, approach(i), hall)) {
       yield
       const p = track(intoSeat(arc, seat), () => false, () => true, h, .52)
       if (!p) continue
+      // Half the distance between probes covers the curve between them.
+      if (hall.bank) {
+        let dry = true
+        for (let k = 0; k < p.n; k += 8) {
+          if (!hall.bank(p.x[k], p.z[k], radius + 4 * p.ds)) { dry = false; break }
+        }
+        if (!dry) { cut = true; continue }
+      }
       yield
       if (!misses(p, site.parking, 3.3 + spec.species.radius*spec.scale) ||
         !misses(p, h, 1.99 + radius) || lamps.some(l => !misses(p,l,radius+.34)) ||
@@ -238,6 +331,7 @@ export function* hallTripSteps(group: CreatureGroup, site: YetiGathering, hall: 
         if (!cost) break
       }
     }
+    if (!best && cut) return timetable([], 0, 0, { leave: 0, arrive: 0 }, hall.seats)
     if (!best) return
     yield
     journeys.push(journey(group, site, hall, slot, best, reverse, camp, village))

@@ -53,7 +53,7 @@ export function asItWasMade(ctx: WorldFaunaContext): WorldFaunaContext {
   const ground = madeGround(ctx.sampler), made = ground.data
   if (ground === ctx.sampler) return ctx
   const clear = ctx.asMade?.clear ?? madeClear(made)
-  return { ...ctx, ...faunaGround(ground, worldLavaAltitude.value), ...ctx.asMade, data: made, sampler: ground, clear, bare: ctx.bare && clear }
+  return { ...ctx, ...faunaGround(ground, worldLavaAltitude.value), ...ctx.asMade, data: made, sampler: ground, clear, bare: ctx.asMade?.bare ?? (ctx.bare && clear) }
 }
 
 /** The home the world was made with, or nothing where its ground has changed. `mount`: for a family about to be built from `ctx`. */
@@ -88,6 +88,11 @@ export function* homeSteps<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>): Ge
   return home
 }
 
+/** The original survey, including sites that cannot be used right now. The caller checks each site separately. */
+export function* laidHomes<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>) {
+  return (yield* homeSteps({ ...ctx, arrival: undefined }, { ...recipe, stands: () => true })).plan
+}
+
 /** Where a family lives, for another that keeps clear of it: nothing is mounted, and nobody's place in the first view is taken. */
 export function* livesAtSteps<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>): Generator<SliceStep, T | undefined> {
   const home = yield* madeHome(ctx, recipe, false)
@@ -117,10 +122,7 @@ export function keepsHome<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>, home
   return untouched(under) || !!staysHome(ctx, recipe, home)
 }
 
-/**
- * No tree of the made world on a disc. Rocks and logs are not asked about: Alpine and the basalt worlds have them, and no family
- * with a recipe here lives there. One that does needs the made world's own list of them, or two players could see two homes.
- */
+/** Forest fallback for contexts without scenery. Alpine supplies the original rocks and lodges through asMade.clear. */
 const madeClear = (made: TerrainData) => {
   const forest = forestOccupancy(made)
   return (x: number, z: number, radius: number): boolean => !forest.overlaps(x, z, radius)

@@ -23,7 +23,9 @@ import { keepInView } from '../terrain/madeGround'
 import { Arrival } from './arrival'
 import { BIGFOOT_CAST } from './bigfootAlpine'
 import { DRYLANDS_CAST } from './drylandFauna'
+import { FLAMINGOS } from './drylandFauna/flamingos'
 import { LIZARDS } from './drylandFauna/lizards'
+import { GOLDEN_TROUT } from './goldenTrout'
 import { GLACIAL_RESIDENTS_RECIPE, type GlacialResidentsHandle } from './glacialFauna'
 import { ICE_FAMILY } from './iceFauna'
 import type { Keepsakes } from './keepsakes'
@@ -31,6 +33,10 @@ import type { Whereabouts } from './meet'
 import type { CreatureGroup } from './plan'
 import { MIRE_CAST } from './mireFauna'
 import { manateeSteps } from './mireFauna/manatees'
+import { MONK_SEALS, type MonkFamily } from './monkSeals'
+import type { SeaFamilyHandle } from './seaFauna/family'
+import type { TropicSeaPlan } from './seaFauna/world'
+import { lilySteps } from './mireFauna/waterLife'
 import { CHIME_CAST } from './obsidianFauna/chimeSite'
 import { FIRE_GLASS_BIRDS } from './obsidianFauna/fireBirds'
 import { TROPIC_SEA_FAMILY } from './seaFauna'
@@ -40,6 +46,7 @@ import { VOLCANIC_CAST } from './volcanicFauna'
 import { gardenerSteps, type Gardeners } from './waft/garden'
 import { crossesWay, type Way } from './ways'
 import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext, type WorldFaunaHandle } from './worldFauna'
+import { MOUNTAIN_GOATS_CAST, type MountainGoatsHandle } from './worldFauna/goats'
 
 export interface CastMember {
   update(seconds: number): void
@@ -80,13 +87,14 @@ const MANATEES = { id: 'manatees', matches: MIRE_CAST.matches, create: manateeSt
 /** Every family, in mount order. A new family adds its import above and one entry here. The ice animals come after the Yeti
  * and the bears, whose homes they keep off. */
 export const CAST: readonly CastFamily[] = [
-  ALPINE_FAUNA_RECIPE, GLACIAL_RESIDENTS_RECIPE, ICE_FAMILY, VOLCANIC_CAST, DRYLANDS_CAST, LIZARDS, MIRE_CAST,
+  ALPINE_FAUNA_RECIPE, MOUNTAIN_GOATS_CAST, GLACIAL_RESIDENTS_RECIPE, ICE_FAMILY, VOLCANIC_CAST, DRYLANDS_CAST, LIZARDS, FLAMINGOS, MIRE_CAST,
   CHIME_CAST, FIRE_GLASS_BIRDS,
   WAFT,
   MANATEES,
-  TROPIC_SEA_FAMILY, TROPIC_SHORE_BIRDS,
+  { id: 'mire-water-life', matches: MIRE_CAST.matches, create: lilySteps },
+  TROPIC_SEA_FAMILY, MONK_SEALS, TROPIC_SHORE_BIRDS,
   ALPINE_SKY_FAMILY,
-  ALPINE_BIG_CAST, BIGFOOT_CAST,
+  ALPINE_BIG_CAST, BIGFOOT_CAST, GOLDEN_TROUT,
   ARES_CAST,
 ]
 
@@ -96,8 +104,11 @@ export interface CastHandle extends CastMember {
   /** The Alpine valley family's handle when it is mounted (its plans, for tools and the lab). */
   readonly alpine?: WorldFaunaHandle
   readonly elk?: ReturnType<typeof createAlpineBig>
+  readonly forest?: ReturnType<typeof import('./bigfootAlpine').createForestWalker>
   /** Glacial's Yeti family and polar bears when they are mounted (#1012), for tools. */
   readonly glacial?: GlacialResidentsHandle
+  /** Alpine's mountain goats when they are mounted (#820): their bands wear the trails on the hillside. */
+  readonly goats?: MountainGoatsHandle
   /** The first view, and which family lives in it (#863), for tools and tests. */
   readonly arrival: Arrival
   /** The families, for `reshapeCast`. */
@@ -118,14 +129,25 @@ export function hasCast(data: Pick<TerrainData, 'settings'>, cast: readonly Cast
   return false
 }
 
+/** A late arrival also surveys the original terrain. Reserve the neighbours' ground in both searches. */
+function reserve(ctx: WorldFaunaContext, free: NonNullable<WorldFaunaContext['clear']>): WorldFaunaContext {
+  const { clear, asMade, data: { made } } = ctx
+  const before = asMade?.clear
+  return {
+    ...ctx,
+    clear: (x, z, r) => (clear?.(x, z, r) ?? true) && free(x, z, r),
+    asMade: made ? {
+      ...asMade,
+      clear: (x, z, r) => free(x, z, r) && (before?.(x, z, r) ?? !forestOccupancy(made).overlaps(x, z, r)),
+    } : asMade,
+  }
+}
+
 /** The world as the families after the Yeti and the bears are given it: the ground those two live on, camp and all, is taken. */
 export function besideResidents(ctx: WorldFaunaContext, { plans }: GlacialResidentsHandle): WorldFaunaContext {
   const homes = [plans.yeti, ...plans.bears], { size } = ctx.data
-  return {
-    ...ctx,
-    clear: (x, z, r) => (ctx.clear?.(x, z, r) ?? true)
-      && !homes.some(home => home && Math.hypot(wrapDelta(x, home.x, size), wrapDelta(z, home.z, size)) < home.spec.home.radius + r),
-  }
+  return reserve(ctx, (x, z, r) => !homes.some(home => home &&
+    Math.hypot(wrapDelta(x, home.x, size), wrapDelta(z, home.z, size)) < home.spec.home.radius + r))
 }
 
 /** Keep the forest walk, including detours, outside the valley animals' walking
@@ -136,7 +158,15 @@ export function besideValley(ctx: Pick<WorldFaunaContext, 'data' | 'clear'>, gro
   const homes = groups.flatMap(({ grid, members }) => {
     // Include the reach of a lowered muzzle beyond the body centre.
     const reach = (m: typeof members[number]) => Math.max(1.15, m.spec.species.radius) * m.spec.scale
-    if (!grid) return members.map(m => ({ x: m.x, z: m.z, radius: reach(m) }))
+    // A fixed itinerary without a search grid still owns its whole walk.
+    // In particular the bears' den is ten metres beyond the rubbing tree.
+    if (!grid) return members.map(m => {
+      let radius = 0
+      for (const { path } of m.legs) for (let k = 0; k < path.n; k++) {
+        radius = Math.max(radius, Math.hypot(path.x[k] - m.x, path.z[k] - m.z))
+      }
+      return { x: m.x, z: m.z, radius: radius + reach(m) }
+    })
     const half = grid.n * grid.cell / 2
     return [{ x: grid.corner[0] + half, z: grid.corner[1] + half, radius: half + Math.max(...members.map(reach)) }]
   })
@@ -145,7 +175,9 @@ export function besideValley(ctx: Pick<WorldFaunaContext, 'data' | 'clear'>, gro
 }
 
 /** The world as one family is given it: each keeps off the whole walking ground, detours too, of those mounted before it. */
-function besideTheValley(world: WorldFaunaContext, family: CastFamily, alpine: WorldFaunaHandle | undefined, elk: CastHandle['elk']): WorldFaunaContext {
+function besideTheValley(world: WorldFaunaContext, family: CastFamily, alpine: WorldFaunaHandle | undefined, elk: CastHandle['elk'], seals?: MonkFamily): WorldFaunaContext {
+  // The birds keep this context for their next beach search, even when stays returns true.
+  if (family === TROPIC_SHORE_BIRDS && seals) return reserve(world, seals.clear)
   if (family !== ALPINE_BIG_CAST && family !== BIGFOOT_CAST) return world
   const taken = alpine ? [...alpine.creatures.groups, ...alpine.smallCreatures.groups] : []
   if (elk && family === BIGFOOT_CAST) taken.push(...elk.valley.plan.groups)
@@ -185,10 +217,12 @@ const residentsHomes = (glacial: GlacialResidentsHandle | undefined) =>
  */
 export function reshapeCast(old: CastHandle, ctx: WorldFaunaContext, spared: (asked: GroundTiles) => boolean, keep?: Keepsakes): CastHandle | undefined {
   const moved = new Set<Living>(), ground = noted(ctx), looked = new Map<CastFamily, GroundTiles>(), world = { ...ctx, arrival: old.arrival }
+  const seals = old.living.find(one => one.family === MONK_SEALS)?.member as MonkFamily | undefined
   // All of them are asked: each may keep the world it is shown. One that planned again to answer read other ground than before.
   for (const one of old.living) {
     const { family, member } = one, now = ground?.ask(), here = () => !!one.asked && spared(one.asked)
-    const stays = member.stays?.(besideTheValley(world, family, old.alpine, old.elk), here, spared) ?? here()
+    const current = family === ICE_FAMILY && old.glacial ? besideResidents(world, old.glacial) : world
+    const stays = member.stays?.(besideTheValley(current, family, old.alpine, old.elk, seals), here, spared) ?? here()
     if (!stays) moved.add(one)
     if (now && !now.empty) {
       looked.set(family, now)
@@ -204,8 +238,10 @@ export function reshapeCast(old: CastHandle, ctx: WorldFaunaContext, spared: (as
   const again = [...moved].some(({ member }) => !member.reseat), here = new Map<CastFamily, Living>()
   // Every animal's shield is drawn with one material, which goes with the last of them. Hold it while there may be none.
   acquireZorbShieldShared()
-  for (const one of old.living) {
-    if (again && !one.member.reseat) one.member.dispose()
+  // The seals borrow the reef's coat and turtle plan. Release them first if the reef will be replaced.
+  const replaceReef = again && old.living.some(one => one.family === TROPIC_SEA_FAMILY && !one.member.reseat)
+  for (const one of [...old.living].reverse()) {
+    if ((again && !one.member.reseat) || (replaceReef && one.family === MONK_SEALS)) one.member.dispose()
     else here.set(one.family, one)
   }
   const homes = residentsHomes(old.glacial), suited = old.living.map(one => one.family)
@@ -233,12 +269,14 @@ function* mount(ctx: WorldFaunaContext, suited: readonly CastFamily[], keep: Kee
   const arrival = ctx.arrival ?? new Arrival(ctx.data, ctx.sampler, ctx.clear, ctx.plants)
   let world: WorldFaunaContext = { ...ctx, arrival }
   let alpine: WorldFaunaHandle | undefined, elk: CastHandle['elk'], glacial: GlacialResidentsHandle | undefined, whole = false
-  const habitatOf = (family: CastFamily) => besideTheValley(world, family, alpine, elk)
+  const habitatOf = (family: CastFamily) =>
+    besideTheValley(world, family, alpine, elk, mounted.get(MONK_SEALS)?.member as MonkFamily | undefined)
   const made = (family: CastFamily) => {
     const habitat = habitatOf(family)
     // The tortoises chose their bank first. The glass flock must not land on their walk.
     if (family === FIRE_GLASS_BIRDS) return FIRE_GLASS_BIRDS.create(habitat, mounted.get(VOLCANIC_CAST)?.member)
     if (family === MANATEES) return manateeSteps(habitat, mounted.get(WAFT)?.member as Gardeners | undefined)
+    if (family === MONK_SEALS) return MONK_SEALS.create(habitat, mounted.get(TROPIC_SEA_FAMILY)?.member as SeaFamilyHandle<TropicSeaPlan> | undefined)
     return family.create(habitat)
   }
   const turn = (family: CastFamily) => family === GLACIAL_RESIDENTS_RECIPE ? 1e9 : family.arrival ?? 0
@@ -267,16 +305,16 @@ function* mount(ctx: WorldFaunaContext, suited: readonly CastFamily[], keep: Kee
     }
     whole = true
   } finally {
-    if (!whole) for (const { member } of mounted.values()) member.dispose()
+    if (!whole) for (const { member } of [...mounted.values()].reverse()) member.dispose()
   }
   ground?.settle()
   const living = suited.flatMap(family => mounted.get(family) ?? []), ids = living.map(one => one.family.id), members = living.map(one => one.member)
   if (!members.length) return undefined
   keepWays(living, ctx.data)
   return {
-    ids, alpine, elk, glacial, arrival, living,
+    ids, alpine, elk, glacial, goats: mounted.get(MOUNTAIN_GOATS_CAST)?.member as CastHandle['goats'], arrival, living, forest: mounted.get(BIGFOOT_CAST)?.member as CastHandle['forest'],
     update(seconds) { for (let i = 0; i < members.length; i++) members[i].update(seconds) },
-    dispose() { for (let i = 0; i < members.length; i++) members[i].dispose() },
+    dispose() { for (let i = members.length - 1; i >= 0; i--) members[i].dispose() },
     whereabouts(animal, t) {
       for (const member of members) {
         const at = member.whereabouts?.(animal, t)

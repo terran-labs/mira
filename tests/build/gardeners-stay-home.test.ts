@@ -25,7 +25,8 @@ import { NotingSampler, changedGround } from '../../src/world/terrain/groundTile
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import type { WaterIn } from '../../src/world/terrain/madeGround'
 import { mireLaid, mirePlants } from '../../src/world/terrain/mireFlora/planting'
-import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { openGround } from './homeGround'
 import { SCULPT } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 
@@ -39,8 +40,7 @@ async function marsh(seed: number) {
   snapSeaLevel()
   const make = (how?: GenerateOptions): TerrainData => {
     const data = generateTerrain(seed, currentTerrainSettings(), how ? { ...how, made: true } : {})
-    sealSeam(data)
-    if (data.made) sealSeam(data.made)
+    openGround(data)
     return data
   }
   const sampler = new HeightSampler(make()), sea = worldLavaAltitude.value, { size } = sampler.data

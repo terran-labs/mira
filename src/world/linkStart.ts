@@ -28,11 +28,16 @@ import type { Environment } from './Environment'
  * On the first draw that would sample the pad's horizon and longitude.
  * Settle the held lens once under cover after the room places the car.
  * Read the room's actual hour, including when another player chose it. */
-export function settleGeckoView(camera: { update(dt: number): void },
-  sky: Pick<Environment,'resumeVisualClock'|'update'>, terrain: Pick<Terrain,'showGeckoVisit'>) {
+export function settleVisitLight(camera: { update(dt: number): void },
+  sky: Pick<Environment,'resumeVisualClock'|'update'>) {
   camera.update(0)
   sky.resumeVisualClock(false)
   sky.update?.(0,0)
+}
+
+export function settleGeckoView(camera: { update(dt: number): void },
+  sky: Pick<Environment,'resumeVisualClock'|'update'>, terrain: Pick<Terrain,'showGeckoVisit'>) {
+  settleVisitLight(camera, sky)
   terrain.showGeckoVisit?.()
 }
 
@@ -85,6 +90,8 @@ export interface LinkStart {
   readonly card?: RecipeId
   /** True when the link begins on the seabed, where buoyant saved craft would float away (#1259). */
   readonly underwater?: boolean
+  /** True when this link's animal is met on the open sea, so the visit opens in a vehicle that floats. */
+  readonly afloat?: boolean
   /**
    * One line for a planet's card: who lives there. Only the link's planet, and only until its start is used. The card's button to them
    * leads to the planet's own public world, where they do live; a new world has a seed of its own, and may be without them.
@@ -99,7 +106,7 @@ export interface LinkStart {
   take(world: LinkWorld): MeetStart | undefined
   /**
    * The same start once more, before the player has seen it: somebody was heard from only after it was taken, and stands there, or the
-   * cover is about to lift, and plants that were set out only after it was taken stand there. The hour is left alone. Undefined unless the link's start was the one used, and when it is to stay as it is. Null when there is no room for
+   * cover is about to lift, and plants that were set out only after it was taken stand there. A goat visit may finish setting its hour if the chosen band changed. Undefined unless the link's start was the one used, and when it is to stay as it is. Null when there is no room for
    * one more beside the animal: then theirs is the start everybody has. As the cover lifts it is asked for once, and with nowhere
    * better the first answer stays.
    */
@@ -120,12 +127,21 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
   const destination = animal ?? direct?.vehicle
   if (raw && !destination) log(`[meet] "${raw}" is not a destination this link knows (${MEET_LINKS.join(', ')}); starting at the pad`)
   let taken = false, restored = false, used = false
+  // A different ledge may be half a world away. Keep the requested local hour with the
+  // final band, only for the visitor who opened the room, before anyone sees the world.
+  let goatHour: number | undefined
+  const lightAtBand = (world: LinkWorld, start?: MeetStart | null) => {
+    if (goatHour !== undefined && world.opens && start) {
+      world.setHour(planetHourFor(start.home, world.terrain.wrapSize ?? world.terrain.size, goatHour))
+    }
+  }
   // A room, a seed or a world in the link is the world it means, whichever that is. Else it is its planet's public one.
   const own = ['room', 'seed', 'world'].some(key => query.has(key)), its: MeetEntry | undefined = animal ? MEET[animal] : undefined
   const queriedPlanet = cleanRecipeId(query.get('planet')?.trim().toLowerCase())
   const planet = direct?.planet ?? (own || !its ? undefined : queriedPlanet ?? its.planet)
   const card = direct?.planet ?? (its && planet === its.planet ? planet : undefined)
   const underwater = its?.underwater && (!queriedPlanet || queriedPlanet === its.planet) ? true : undefined
+  const afloat = its?.afloat && (!queriedPlanet || queriedPlanet === its.planet) ? true : undefined
   /** Null: no room for one more. Undefined: the pad, or the start as it is. */
   type Found = { start: MeetStart | null | undefined }
   /** One question to the world, a view at a time where it can. */
@@ -143,6 +159,7 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
     let light = 'the hour is left alone, this room was already running'
     if (opens) {
       const hour = asked ?? start.hour ?? LINK_HOUR
+      if (animal === 'goat') goatHour = hour
       // They keep the hours of the sun over their home, so the one asked for may be elsewhere at the new hour: it is asked
       // again, and a second round settles what the first left.
       for (let round = 0; round < 2; round++) {
@@ -188,7 +205,7 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
   return {
     asks: destination !== undefined,
     geckoVisit: destination === 'mire-gecko',
-    direct, card, underwater,
+    direct, card, underwater, afloat,
     says: on => its && on === card && !taken ? `${its.lives} here.` : undefined,
     orSaved: saved => {
       // Restored already, the later of the two arrival paths asks again and is told the same.
@@ -203,9 +220,17 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
       if (!found) return undefined
       taken = true
       used = found.start !== undefined
+      lightAtBand(world, found.start)
       return found.start ?? undefined
     },
-    again: world => finish(world.lifting ? 'lifting' : 'again', world)?.start,
+    again(world) {
+      const start = finish(world.lifting ? 'lifting' : 'again', world)?.start
+      if (world.lifting) {
+        lightAtBand(world, start)
+        goatHour = undefined
+      }
+      return start
+    },
     look(world, again) {
       drop(going)
       going = begin(again ? world.lifting ? 'lifting' : 'again' : 'take', world)
