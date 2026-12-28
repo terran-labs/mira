@@ -176,7 +176,7 @@ function bask(seat:Move,t:number,i:number,alert=1):Move {
   if (seat.speed) return seat
   const still=t*.41+i*2.1
   const scan=within((t+5.75*i)%23,1,5,1.45)*.78*alert
-  return {...seat,rest:1-scan,scan,stage:'lie',tilt:.048*Math.sin(still),look:(.16+.53*scan)*Math.sin(still*.6),
+  return {...seat,rest:1-scan,scan,welcome:alert,stage:'lie',tilt:.048*Math.sin(still),look:(.16+.53*scan)*Math.sin(still*.6),
     nod:.06*Math.sin(still*.77)}
 }
 
@@ -524,8 +524,11 @@ export function play(s:Schedule,seconds:number,surfing:readonly number[]=[]) {
     else {
       // Finish any brief glance before the long stretch, with the chin
       // on the rock for a couple of breaths first.
-      const alert=runs && rank>=0 && clock<0 ? ease((-clock-28)/2) : 1
-      m=bask(s.rest(seconds,i),seconds,i,alert)
+      const until=Math.min(
+        runs && rank>=0 && clock<0 ? -clock-26 : Infinity,
+        circuit && lapRank>=0 && lapTime<0 ? -lapTime-26 : Infinity,
+        table && player>=0 && t<courtStart ? courtStart-25-player-t : Infinity)
+      m=bask(s.rest(seconds,i),seconds,i,ease((until-2)/6))
     }
     const result={...m}
     if (cheer && cast.includes(i)) {

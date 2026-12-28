@@ -36,7 +36,7 @@ export interface Move {
   lean?:number; joy:number; tilt:number; nod:number; look:number
   /** The speed its legs show, where that may not change as suddenly as its own. */
   pace?:number
-  h?:number; bed?:number
+  h?:number; bed?:number; welcome?:number
   stage?:'sleep'|'climb'|'lie'|'stretch'|'look'|'push'|'walk'|'run'|'shake'|'cool'|'play'|'fetch'
   rest?:number; stretch?:number; scan?:number; press?:number; curl?:number; flick?:number; peek?:number; climb?:number
   /** Seconds its stride is behind the clock, for the ground its legs showed and it did not cover. */

@@ -394,7 +394,9 @@ describe('Surfing a fallen paddle leaf',()=>{
     // it out along the fall line to leave only the carrying walk blocked.
     const approach={u:(o.plant.u+o.base.u)/2,v:(o.plant.v+o.base.v)/2}
     const walk={u:approach.u-1.2*Math.cos(o.uphill),v:approach.v-1.2*Math.sin(o.uphill)}
-    for (const [where,p] of Object.entries({crest:o.lip,laying:o.sweep[0],lane:middle,foot:o.foot,approach,walk,nearPlant:{u:o.plant.u*.7+o.base.u*.3,v:o.plant.v*.7+o.base.v*.3}})) {
+    const fromPlant=(f:number)=>({u:o.plant.u+(o.base.u-o.plant.u)*f,v:o.plant.v+(o.base.v-o.plant.v)*f})
+    for (const [where,p] of Object.entries({crest:o.lip,laying:o.sweep[0],lane:middle,foot:o.foot,approach,walk,
+      nearPlant:fromPlant(.3),besidePlant:fromPlant(.2),atPlant:fromPlant(.1)})) {
       const car={id:2,...world(site,p.u,p.v),y:height(p)+.6,beam:1,long:1.86,radius:2.18,
         heading:-Math.atan2(site.dz,site.dx)-o.uphill+Math.PI/2}
       const traffic=rideTraffic(site,o,ctx.data.size,height)
@@ -424,7 +426,7 @@ describe('Surfing a fallen paddle leaf',()=>{
       expect(crossings,where).toBe(0)
       expect(jump,where).toBeLessThanOrEqual(topSpeed/30+.001)
       expect(boardJump,where).toBeLessThan(o.fan.length*.2)
-      const clear=where==='walk' || where==='nearPlant'
+      const clear=where==='walk' || where.endsWith('Plant')
       expect(riding,where).toBe(clear)
       if (!clear) expect(waited,where).toBe(true)
     }

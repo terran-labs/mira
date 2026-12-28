@@ -635,6 +635,21 @@ describe('Desert lizards',()=>{
     expect(nearest).toBeGreaterThan(.22)
   })
 
+  it('settles back on the rock before stretching even with a Buggy at the rim',()=>{
+    const seed=hash2(1389,1,907400)
+    const plan=schedule(seed,{...site,seed},1024,[],seed)
+    const car={id:1,x:2.15,y:1,z:-5.85,beam:1,long:2}
+    const guest=visitor(footprints(site,[car],1024),[car])!
+    const m=play(plan,period+runStart-28)
+    const rust=m.runner
+    expect(m.curious).toContain(rust)
+    const seat=m.moves[rust]
+    const resting={...seat}
+    expect(inspect(plan,m,guest,rust,()=>true)).toBe(false)
+    expect(seat).toEqual(resting)
+    expect(seat.rest).toBe(1)
+  })
+
   it('rests between outings and always warms up before sprinting',()=>{
     let lying=0
     for (let t=0;t<period;t+=.5) lying+=play(games,t).moves.filter(m=>m.stage==='lie').length*.5

@@ -58,11 +58,18 @@ export function rideTraffic(site:Site,run:Run,size:number,height:(m:Move)=>numbe
       brake=Infinity
       last=-Infinity
     }
-    if (t>=home && !paused) {
+    if (t>=home && last<run.release+2 && !paused) {
       const at=run.plant
       const beside=footprints(site,cars,size,{u:at.u,v:at.v,y:height(at)})
       const landing={...at}
-      keepClear(landing,beside,run.fan.length*.5+.43)
+      // Stand the leaf at the same end of the bumper that the carrier
+      // walked around. The closest free edge can be on the far side.
+      const room=run.fan.length*.5+.43
+      for (const car of beside) {
+        const gap=clearance(car,at.u,at.v)
+        if (gap<room+.5) walkRound(run,landing,car,room,ease((room+.5-gap)/.5))
+      }
+      keepClear(landing,beside,room)
       run.putBeside(landing)
     }
     const first=last<lay-1.6

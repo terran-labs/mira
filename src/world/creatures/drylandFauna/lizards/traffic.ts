@@ -71,7 +71,7 @@ export function inspect(plan:Plan,match:Match,h:Guest,i:number,dry:(u:number,v:n
     pickup?:{pick:number;plant:Move}) {
   const m=match.moves[i], rank=match.curious.indexOf(i)
   const glance=angleDiff(Math.atan2(h.v-m.v,h.u-m.u)-m.heading)
-  const interest=h.visit
+  const interest=h.visit*(m.welcome??1)
   if (rank<0 || m.stage==='climb' || m.stage==='run' || m.stage==='play' || m.stage==='fetch') return false
   if (m.stage==='sleep') {
     if (!rank) m.peek=.8*interest*within(match.t%12,2,5,1)
@@ -228,7 +228,9 @@ export function stride(m:Move,previous:Move,dt:number,hulls:readonly Hull[],heig
   }
   keepClear(m,hulls,margin)
   const step=Math.hypot(m.u-previous.u,m.v-previous.v)
-  if (step>limit*.8 && !hulls.some(h=>clearance(h,previous.u,previous.v)<margin-.01)) {
+  // Allow the shield to act immediately when a vehicle enters the
+  // body. Expanding room for the leaf before pickup is still a walk.
+  if (step>limit*.8 && !hulls.some(h=>clearance(h,previous.u,previous.v)<Math.min(margin,bodyMargin)-.01)) {
     // Crossing a terrain triangle can change the grade part way
     // through a stride. Check the actual height at the shorter step.
     const y=height(previous)
