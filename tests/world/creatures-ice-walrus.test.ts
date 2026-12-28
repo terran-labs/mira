@@ -39,8 +39,17 @@ it('keeps the high and low detail skins on the same joints through a climb', () 
         const warm = new Set(batch.warmMeshes(new PerspectiveCamera()))
         const bodies = group.children.filter((c): c is SkinnedMesh => c instanceof SkinnedMesh && !warm.has(c))
         expect(bodies).toHaveLength(3)
+        // A change of detail must not scatter or replace the phone moustache.
+        let whiskers: number[] | undefined
         for (const body of bodies) {
-          const { skinIndex, skinWeight } = body.geometry.attributes
+          const { skinIndex, skinWeight, position, color } = body.geometry.attributes
+          const strands: number[] = []
+          for (let i = 0; i < color.count; i++) {
+            if (color.getX(i) < 0) strands.push(position.getX(i), position.getY(i), position.getZ(i))
+          }
+          expect(strands.length > 0).toBe(mobile)
+          if (whiskers) expect(strands).toEqual(whiskers)
+          whiskers = strands
           expect(body.skeleton.bones.length).toBeLessThanOrEqual(32)
           expect(body.skeleton.bones).toContain(m.ids.neck)
           for (let i = 0; i < skinWeight.count; i++) {

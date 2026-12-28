@@ -157,7 +157,7 @@ function shin(root:Group,coat:Sculpt,paint:Plumage,leg:ReturnType<typeof wader>)
     const skin=mix(slate,silver,.34+.31*hue)
     const joint=Math.max(1-smooth(Math.abs(p.y-h.y),.012,.036),1-smooth(p.y,.024,.061))
     return mix(mix(skin,ankle,.83*joint),paint.down,smooth(p.y,.539,.562))
-  },{rings:8,nearRings:10,steps:2,grain:6,fixedUp:[1,0,0]})
+  },{rings:coat.mobile?10:8,nearRings:10,farRings:coat.mobile?6:undefined,thinShin:true,steps:2,grain:6,fixedUp:[1,0,0]})
   coat.over(fixed(root,foot))
   // The web has a sole as well as a top. Its end curves in behind
   // each toe and the outer digits project beyond the membrane.
