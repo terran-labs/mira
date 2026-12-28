@@ -148,14 +148,18 @@ export function treeInsideKeepOut(data: Pick<TerrainData, 'trees' | 'size' | 'se
 
 /**
  * The same for a piece that is gone: true when a tree it kept off has room again. Whoever comes later has that tree, solid as it is.
- * `now`: the pieces still standing. It may say yes for a tree something else took away as well.
+ * `now`: the pieces still standing. It may say yes for a tree something else took away, never for one that stands.
  */
 export function treeComesBack(data: Pick<TerrainData, 'trees' | 'treePlan' | 'size' | 'seed'>, k: KeepOut, now: readonly KeepOut[]): boolean {
   const { size, seed } = data, trees = plannedTrees(data)
   if (trees === data.trees) return false
   const under = (piece: KeepOut) => (x: number, z: number, foot: number) => pieceGap(piece, x, z, size) < piece.r + foot + KEEP_OUT_CLEAR
+  const stands = (x: number, z: number) => {
+    for (let i = 0; i < data.trees.length; i += TREE_STRIDE) if (data.trees[i] === x && data.trees[i + 2] === z) return true
+    return false
+  }
   for (let i = 0; i < trees.length; i += TREE_STRIDE) {
-    if (treeStands(trees, i, seed, under(k)) && !now.some(piece => treeStands(trees, i, seed, under(piece)))) return true
+    if (treeStands(trees, i, seed, under(k)) && !now.some(piece => treeStands(trees, i, seed, under(piece))) && !stands(trees[i], trees[i + 2])) return true
   }
   return false
 }
