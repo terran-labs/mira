@@ -323,7 +323,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
       yield* batch.warmMeshes(_camera)
       yield toes.mesh
     },
-    update(dt: number, eye: Vec3Like, small: boolean, target = eye, frustum?: T.Frustum, arriving = false) {
+    update(dt: number, eye: Vec3Like, small: boolean, target = eye, frustum?: T.Frustum) {
       if (!remaining.done && game?.worldInView) void remaining.sliced(2)
       if (!bodies.done || !cast.length) return
       used = 0
@@ -425,9 +425,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
         perform(Math.floor(phase)%roles.length,beat,t,faceVehicle(turn,resident.close),resident.welcome,feet,c.dart,true,eye,fade)
       }
       wildlife.contact(dt, seconds)
-      // The covered link poses this bank before the camera leaves spawn.
-      // Only a live camera knows which bank is beyond its horizon.
-      batch.sync(!arriving)
+      batch.sync()
       lightBank(cast.length,stage,moss.centres,moss.wave.value)
       footShadows()
     },

@@ -4,6 +4,9 @@ import { bellies, isBelly, mouth, pulse, roles, scores, voiceKey } from '../../s
 import { placeFinds, searchFinds } from '../../src/world/guide/worldIndex'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
+import { planetHourFor, readLinkStart, settleGeckoView } from '../../src/world/linkStart'
+import { VisualDayClock } from '../../src/world/sky/visualDayClock'
+import { geckoVisit } from '../../src/world/terrain/mireFlora/geckoMeet'
 import { createGrove } from '../../src/world/terrain/mireFlora/grove'
 import { secondsPerBeat } from '../../src/world/terrain/mireFlora/geckoDance'
 import { performanceAt } from '../../src/world/terrain/mireFlora/geckos'
@@ -125,10 +128,10 @@ it('anchors climbers to actual plants and cave rock and makes every band searcha
   expect(scene.children).toHaveLength(0)
 })
 
-it('reuses the ground shadows for reflected light and leaves no pools at dawn', () => {
+it('keeps moss pools in shaded caves at noon and leaves none on the sunny bank', () => {
   const scene = new T.Scene(), before = skyAccessLight.night
   const grove = createGrove(scene,terrain('swamp'),()=>0,[])!
-  const g = grove.geckos, site = g.sites[0], shade = g.batch.groundMesh!
+  const g = grove.geckos, site = g.sites.find(s=>s.kind==='reef')!, shade = g.batch.groundMesh!
   try {
     skyAccessLight.night = 0
     g.update(.016,site,true)
@@ -146,20 +149,48 @@ it('reuses the ground shadows for reflected light and leaves no pools at dawn', 
     skyAccessLight.night = 0
     g.update(.016,site,true)
     expect(shade.count).toBe(day)
+    const cave = g.sites.find(s=>s.kind==='cave')!
+    g.update(.016,cave,true)
+    expect(shade.count).toBeGreaterThan(day)
   } finally { skyAccessLight.night = before; grove.dispose() }
 })
 
 it('keeps sites searchable before sculpting and seats a nearby band before uncovering it', async () => {
   const scene = new T.Scene()
-  const grove = createGrove(scene, terrain('swamp'), () => 0, [], undefined, undefined, undefined, undefined, true)!
+  const sampler = terrain('swamp')
+  const grove = createGrove(scene, sampler, () => 0, [], undefined, undefined, undefined, undefined, true)!
   const { geckos } = grove
   try {
     const site = geckos.sites.find(s => s.kind === 'reef')!
     expect(site).toBeDefined()
     expect(geckos.cast).toHaveLength(0)
     const warm = new Set([...grove.precompileMeshes(new T.PerspectiveCamera())].map(m => m.material))
+    const find = geckoVisit({ sampler, data:sampler.data, grove:{ geckos:()=>geckos.sites, waterAt:()=>0, grottos:[] } })
+    const visit = find()!, about = visit.about!()
+    const link = readLinkStart(new URLSearchParams('meet=mire-gecko'))
+    const size = sampler.data.size
+    let hour = 12
+    const start = link.take({opens:true, setHour:h=>{hour=h}, terrain:{size,
+      meetStart:()=>({ animal:visit, home:about.home, hour:about.hour, position:new T.Vector3(), heading:0,
+        look:0, note:'', beside:[] })}})
+    expect(link.geckoVisit && !!start).toBe(true)
     await geckos.cover(site, async () => {})
-    geckos.update(.016,site,true)
+    // The old camera is far inland at noon. The very first draw must
+    // already have the reef's local hour and bodies, without a second tick.
+    const eye = new T.Vector3(site.x+size/3,site.y,site.z)
+    const clock = new VisualDayClock()
+    clock.update(0,12,0,1)
+    clock.resume(true)
+    let litAt = NaN
+    settleGeckoView({update:()=>{ eye.copy(start!.animal) }}, {
+      resumeVisualClock:catchUp=>clock.resume(catchUp),
+      update:dt=>clock.update(1,hour-planetHourFor(eye.x,size,0),dt,1),
+    }, {showGeckoVisit:()=>{
+      litAt = clock.hour
+      geckos.update(0,eye,true)
+    }})
+    expect(litAt).toBeCloseTo(about.hour!,2)
+    expect(litAt>18 || litAt<6).toBe(true)
     expect(geckos.cast.filter(a => a.root.visible).length).toBeGreaterThanOrEqual(roles.length)
     expect(geckos.stages.find(s => s.site === site)?.pads.visible).toBe(true)
     geckos.finish()

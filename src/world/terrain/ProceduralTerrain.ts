@@ -545,6 +545,10 @@ export class ProceduralTerrain implements Terrain {
   get geckoConcert() { return this.mireFlora?.geckos?.concert }
   get geckoRaves() { return this.mireFlora?.geckos?.sites }
   prepareGeckoVisit() { return this.mireFlora.prepareGeckoVisit() }
+  showGeckoVisit() {
+    this.afterCamera()
+    this.mireFlora.update(0)
+  }
   private obsidianFlora!: ObsidianFlora
   private badlandsFlora!: BadlandsFlora
   /** Keep each vehicle's wheel and hull footprint for foliage contact. */

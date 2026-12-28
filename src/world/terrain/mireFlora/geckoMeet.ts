@@ -7,7 +7,7 @@ import { mireBlooms, mirePlants } from './planting'
 
 /** The first visitor may arrive before the grove has finished loading.
  * Find the same dry bank on the settled shore without building any bodies. */
-export function geckoVisit({ data, grove, sampler }: WorldFaunaContext) {
+export function geckoVisit({ data, grove, sampler }: Pick<WorldFaunaContext,'data'|'grove'|'sampler'>) {
   let early: readonly Circle[] | undefined
   return (): Whereabouts | undefined => {
     if (!grove || !isFeaturePermitted(resolveBiomeContext({settings:data.settings}),'fauna:mire-geckos')) return

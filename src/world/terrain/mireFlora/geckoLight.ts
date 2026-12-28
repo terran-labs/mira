@@ -80,7 +80,9 @@ export function mossLight() {
     const phase = new T.Vector3()
     type Stage = {site: Circle, pads: T.InstancedMesh, pools: T.Matrix4[]}
     return (count: number, stage: Stage | undefined, centres: number[], wave: T.Vector3) => {
-      night.value = skyAccessLight.night
+      // A cave stays shaded at noon. The same five moss patches keep
+      // their light inside it, while the bank follows the open sky.
+      night.value = stage?.site.kind === 'cave' ? Math.max(2/3,skyAccessLight.night) : skyAccessLight.night
       mesh.count = count
       if (!stage || !night.value) {
         for (const source of sources) source.value.w = 0
