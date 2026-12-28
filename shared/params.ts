@@ -345,7 +345,7 @@ export const spindrift = defineParam<number>({
 })
 export const seaDrift = defineParam<number>({
   id: 'weather.seaDrift', label: 'Low winding snow drift over a frozen sea (0 off, 1 on)', group: 'Weather', scope: 'client',
-  default: 0, min: 0, max: 1, step: 1,
+  default: 1, min: 0, max: 1, step: 1,
 })
 
 export const localizedThermals = defineParam<number>({
