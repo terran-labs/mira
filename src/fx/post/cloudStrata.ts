@@ -43,16 +43,17 @@ import { aerialLive, evalAerialInScope } from '../../world/sky/aerialPerspective
 import { ATMO_DEEP_COLUMN, atmoLive } from '../../world/sky/planetaryAtmo'
 import { nightClouds } from '../../world/weather/params'
 import { neutralWeatherTexture } from '../../world/weather/weatherMap'
+import { sharedTurn } from '../../world/weather/weatherStateNodes'
 import { MIRE_SPORE_VEIL, mireSporeVeilActive } from '../../world/weather/mireSporeVeil'
 import type { CloudInputs } from '../../world/Environment'
 import type { SunSource } from './PostChain'
 import { cloudAtlas } from './cloudAtlas'
 import { enableF16, fastPeriodicNoise3, useShaderF16 } from '../../core/shaderF16'
 import {
-  BASE_DIP, BASE_LIFT, OROGRAPHIC_DIP, SHEET_FLATTEN, SHELF_FROM, SHELF_SPAN, TOWER_RISE, TOWER_STRETCH, WEATHER_WARP, WIND_LEAN, columnExtremes, deckSlab, warpTiles,
+  BASE_DIP, BASE_LIFT, OROGRAPHIC_DIP, SHEET_FLATTEN, SHELF_FROM, SHELF_SPAN, TOWER_RISE, TOWER_STRETCH, WEATHER_WARP, WIND_LEAN, columnExtremes, deckSlab, warpTiles, widenSlab,
 } from './cloudColumns'
 import {
-  ATLAS_CELLS_PER_TILE, COVER_FILL, COVER_MOST, DEEP_REACH, DEEP_SHARE, KIND_TOP, LIFT_COVER, MOIST_TOP, MS_ATTENUATION, MS_ECCENTRICITY, PHASE_BACK, PHASE_BACK_SHARE, PHASE_CAP, PHASE_FORWARD, PHASE_SILVER, SIERRA_CLOUD_FILL, SILVER_CAP, SUN_LIFT, nightAmbientShare, deckThickness, layerLightShares, layerSunlight, octaveShare, strataAltitudes, strataFor, cloudNightScattering, cloudPalette, cloudStarlightFill, cloudStarlightViewShare, cloudZenith, fullNightMoonShare, sunriseGlowGain, type CloudPalette,
+  ATLAS_CELLS_PER_TILE, COVER_FILL, COVER_MOST, DEEP_REACH, DEEP_SHARE, KIND_TOP, liftScale, MOIST_TOP, MS_ATTENUATION, MS_ECCENTRICITY, PHASE_BACK, PHASE_BACK_SHARE, PHASE_CAP, PHASE_FORWARD, PHASE_SILVER, SIERRA_CLOUD_FILL, SILVER_CAP, SUN_LIFT, nightAmbientShare, deckThickness, layerLightShares, layerSunlight, octaveShare, strataAltitudes, strataFor, cloudNightScattering, cloudPalette, cloudStarlightFill, cloudStarlightViewShare, cloudZenith, fullNightMoonShare, sunriseGlowGain, type CloudPalette,
 } from './cloudLook'
 import { SKY_SUN_FROM, SKY_SUN_INV_SPAN, cloudGroundLight, skySunCurve } from './cloudSun'
 import {
@@ -468,10 +469,10 @@ export function cloudVolumeStrata(
     mireExtras: new Vector4(0, 1, 1, 0),
     // Issue 1053: all of the planet's air, as aerialPerspective.ts takes it.
     airR: new Vector3(), airM: new Vector3(), airGrade: new Vector4(),
-    // The sky's own sun over the clouds', as the steps of its curve, the sunlit ground's light, and the sun's height (cloudSun.ts).
+    // Issue 1053: the sky's own sun over the clouds', as the steps of its curve, the sunlit ground's light, and the sun's height (cloudSun.ts).
     skySun: new Vector4(), ground: new Vector3(), sunY: 0,
   }
-  const extremes = { version: -1, revision: -1, spread: NaN, kind: NaN, weather: NaN, slab: [0, 1] as [number, number] }
+  const extremes = { version: -1, revision: -1, spread: NaN, kind: NaN, weather: NaN, going: null as object | null, leg: NaN, slab: [0, 1] as [number, number] }
   const shares = { sun: 0, moon: 0 }
   const rgb: [number, number, number] = [0, 0, 0], sunVec: [number, number, number] = [0, 1, 0]
   const palette: CloudPalette = { lit: [1, 1, 1], shade: [1, 1, 1], shadeRatio: [1, 1, 1] }
@@ -520,9 +521,18 @@ export function cloudVolumeStrata(
       const held = clouds.weatherMap
       if (postCloudFogBridge.value > 0 && held) {
         const wAmt = Math.max(0, Math.min(1, postCloudWeather.value))
-        if (extremes.version !== held.version || extremes.revision !== held.revision || extremes.spread !== s.spread || extremes.kind !== s.usualKind || extremes.weather !== wAmt) {
+        // Travelling weather changes the map twice a second. Its slab only widens until the next build, a layout at a time.
+        const going = held.moving
+        const other = extremes.going !== going || extremes.version !== held.version || extremes.spread !== s.spread || extremes.kind !== s.usualKind || extremes.weather !== wAmt
+        if (going ? other || extremes.leg !== going.leg : other || extremes.revision !== held.revision) {
+          if (going) {
+            if (other) { extremes.slab[0] = Infinity; extremes.slab[1] = -Infinity }
+            // One leg on, the layout behind is the one that was ahead.
+            if (other || going.leg !== extremes.leg + 1) widenSlab(extremes.slab, going.columns[0], s.spread, s.usualKind, wAmt)
+            widenSlab(extremes.slab, going.columns[1], s.spread, s.usualKind, wAmt)
+          } else columnExtremes(held.map.data, s.spread, s.usualKind, wAmt, MOIST_TOP * wAmt, extremes.slab)
+          extremes.going = going; extremes.leg = going ? going.leg : NaN
           extremes.version = held.version; extremes.revision = held.revision; extremes.spread = s.spread; extremes.kind = s.usualKind; extremes.weather = wAmt
-          columnExtremes(held.map.data, s.spread, s.usualKind, wAmt, MOIST_TOP * wAmt, extremes.slab)
         }
         s.slabLow = extremes.slab[0]; s.slabHigh = extremes.slab[1]
       }
@@ -558,7 +568,7 @@ export function cloudVolumeStrata(
       s.driftTile.set(s.drift.x * s.driftScale, s.drift.y * s.driftScale)
       s.atlasCoverBase = s.cover * (1 - 0.9 * wAmt)
       s.atlasCoverScale = s.cover * 1.8 * wAmt
-      s.atlasLiftScale = wAmt * LIFT_COVER * Math.min(1, s.planetCover)
+      s.atlasLiftScale = liftScale(wAmt, s.planetCover, s.cover)
       s.atlasAnvilScale = s.strata.anvil * ANVIL_COVER
       s.atlasMoistScale = wAmt * MOIST_TOP
     }
@@ -648,11 +658,11 @@ export function cloudVolumeStrata(
     // The Mire keeps the dark sky of its own cloud look (#1321): neither light there, read each frame as that look is.
     const keepsDark = mireSporeVeilActive(clouds.look)
     if (options.skySun) {
-      const strength = keepsDark ? 0 : postCloudSun.value
-      if (sky && strength > 0) s.skySun.fromArray(skySunCurve(sky.params, sky.intensity)).multiplyScalar(strength)
+      const strength = keepsDark ? 0 : marchSetting(postCloudSun)
+      if (sky && strength > 0) s.skySun.fromArray(skySunCurve(sky.params, sky.intensity, clouds.worldSize)).multiplyScalar(strength)
       else s.skySun.set(0, 0, 0, 0)
     }
-    if (options.groundLight) cloudGroundLight(s.base, sky && !keepsDark ? postCloudGround.value : 0, s.ground)
+    if (options.groundLight) cloudGroundLight(s.base, sky && !keepsDark ? marchSetting(postCloudGround) : 0, s.ground)
     return s
   }
   type Frame = { renderId?: number }
@@ -764,7 +774,9 @@ export function cloudVolumeStrata(
   const noise = (point: N, period: N, invPeriod: N) => fastPeriodicNoise3(point, vec2(period), vec2(invPeriod), noiseFp32 as N)
 
   const billowed = (n: N): N => abs(n.mul(2).sub(1))
-  const evolve: N = time.mul(speed).mul(300)
+  // With weather.shared the noise turns over on the room's clock, the same for every player (#954). Look 2 alone: the
+  // room's turn wraps where the baked volumes repeat, and look 1's lattice noise does not repeat there and would jump.
+  const paged: N = time.mul(speed).mul(300), evolve: N = atlasLook ? sharedTurn(paged) : paged
   const square: N = vec2(cells, cells)
   const invSquare: N = vec2(invCells, invCells)
   const square2: N = square.mul(2), invSquare2: N = invSquare.mul(0.5)

@@ -347,6 +347,34 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
     } finally { renderSpy.mockRestore() }
   })
 
+  it("keeps the clouds' own lights from Cinematic to High, and never a graph that has them for a level without, nor the reverse (#1053)", () => {
+    setParam('post.cloudHandover', 0)
+    const lights = ['post.cloudSun', 'post.cloudGround'], scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(60, 1280 / 720, 0.1, 2000)
+    const renderSpy = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    try {
+      // How strong each light is at Cinematic and then at High: the levels' own, then one light at a time taken away or added.
+      for (const [from, to, rebuilds] of [[{}, {}, false], ...lights.flatMap(id => [[{}, { [id]: 0 }, true], [{ [id]: 0 }, {}, true]])] as [Record<string, number>, Record<string, number>, boolean][]) {
+        let level: QualityLevel = 4
+        const chain = new PostChain(
+          { quality: { get postTier() { return levelsForProfile('desktop')[level].postTier }, postBudget: 1, getQualityState: () => ({ level }) } },
+          { sunDirection: new THREE.Vector3(0.3, 0.5, -0.8).normalize(), clouds: makeStubClouds() },
+        )
+        const renderer = makeRenderer(1280, 720)
+        try {
+          applyPreset(4, 'desktop')
+          for (const [id, value] of Object.entries(from)) setParam(id, value)
+          chain.render(renderer, scene, camera)
+          level = 3
+          applyPreset(3, 'desktop')
+          // High has both lights by itself, whatever shape its clouds have.
+          for (const id of lights) expect(Number(params.get(id)!.value), id).toBeGreaterThan(0)
+          for (const [id, value] of Object.entries(to)) setParam(id, value)
+          expect(chain.needsLiveBuild(), JSON.stringify([from, to])).toBe(rebuilds)
+        } finally { chain.dispose() }
+      }
+    } finally { renderSpy.mockRestore() }
+  })
+
   it('draws manual Desktop Minimal (?gfx=0) on the single-sample base post chain while keeping ?post=off direct (#1252)', () => {
     const renderer = makeRenderer(1280, 720)
     const scene = new THREE.Scene()

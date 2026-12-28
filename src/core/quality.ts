@@ -333,9 +333,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Air glow in front of low cloud (#1053, cloudStrata.ts liftToAir): the default at every level. The row is here so
   // that a change by hand, which builds the cloud pass with or without it, is made behind the settings veil.
   'post.cloudAir': [D, D, D, D, D, D],
-  // The clouds' two other lights (#1053, cloudSun.ts), for the same reason.
-  'post.cloudSun': [D, D, D, D, D, D],
-  'post.cloudGround': [D, D, D, D, D, D],
+  // The sky's own sun and the sunlit ground's light on the clouds (#1053, src/fx/post/cloudSun.ts): wherever a computer draws
+  // the volumetric clouds. A change by hand rebuilds the cloud pass, so it is made behind the settings veil.
+  'post.cloudSun': [0, 0, 0, D, D, D],
+  'post.cloudGround': [0, 0, 0, D, D, D],
   // Cloud shadows on the ground (issue 386) follow the volumetric clouds they are cut from.
   'weather.cloudShadows': highOn,
   'post.flare': highOn,
@@ -513,6 +514,9 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   // Keep the current phone filters until measured on the reference device.
   'post.cloudUpsample': [0, 0, 0, 0, 0, 0],
   'post.cloudDetailFootprint': [0, 0, 0, 0, 0, 0],
+  // The clouds' two lights (#1053) are for computers: their cost on a phone has not been measured.
+  'post.cloudSun': [0, 0, 0, 0, 0, 0],
+  'post.cloudGround': [0, 0, 0, 0, 0, 0],
   'weather.cloudShadows': [0, 0, 0, 0, D, D],
   'post.motionBlur': [0, 0, 0, 0, 0, D],
   // Underwater murk focus: off on Mobile High so High drops 3 focus passes and shares
@@ -772,6 +776,15 @@ export const lobbyVehiclePreload = defineParam<boolean>({
  */
 export const entryTapPipelines = defineParam<boolean>({
   id: 'gfx.entryTapPipelines', label: 'Start building a world\'s shaders at the tap (after a reload)', group: 'Graphics',
+  scope: 'client', default: false,
+})
+/**
+ * #819. Move numbers that many places of the ground's shader share to neighbouring ones, by a few parts in a million, so a
+ * phone builds that shader sooner (ownNumbers.ts). Read once at start; ?ownNumbers=1 turns it on for a visit. Off on both
+ * channels while it is measured.
+ */
+export const groundOwnNumbersOn = defineParam<boolean>({
+  id: 'gfx.ownNumbers', label: 'Ground shader with a number of its own in each place (after a reload)', group: 'Graphics',
   scope: 'client', default: false,
 })
 const MANUAL_POST_IDS = ['post.bloom', 'post.shafts', 'post.flare', 'post.ao', 'post.contact', 'post.clouds', 'post.motionBlur', 'post.gi', 'post.heat', 'post.temporal'] as const
