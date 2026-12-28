@@ -1,0 +1,26 @@
+/**
+ * #926: photographs add detail to the ground, they do not repaint a hill. Gravel laid matt over Fire's glossy
+ * glass lost the sky's reflection and turned whole hillsides into black stains.
+ */
+import { describe, expect, it } from 'vitest'
+import { photoRoughness } from '../../src/world/terrain/pbrLayeredGround'
+import { matteDielectricSpecular } from '../../src/world/terrain/vegBlend'
+
+const laid = (photo: number, own: number) => photoRoughness(photo, own, Math.min, Math.max)
+/** How much of the sky ground of this roughness mirrors, 0 to 1. */
+const sky = matteDielectricSpecular
+const steps = (from: number, to: number) => Array.from({ length: 21 }, (_, i) => from + (to - from) * i / 20)
+
+describe('what a photograph does to the shine of the ground under it (#926)', () => {
+  it('leaves glossy ground its share of the sky, however matt the gravel on it is', () => {
+    for (const own of steps(0.1, 0.7)) for (const photo of steps(0.7, 1)) {
+      expect(sky(laid(photo, own)), `gravel ${photo} on ground ${own}`).toBeGreaterThan(sky(own) * 0.85)
+    }
+  })
+
+  it('leaves matt ground as matt as it was', () => {
+    for (const own of steps(0.73, 1)) for (const photo of steps(0.73, 1)) {
+      expect(sky(laid(photo, own)), `gravel ${photo} on ground ${own}`).toBe(0)
+    }
+  })
+})

@@ -90,6 +90,26 @@ export interface LayeredGroundResult {
   weight: GroundNode
 }
 
+/**
+ * The roughest a photograph may leave ground that is smoother than this without it.
+ *
+ * Matt ground gives up its share of the sky's reflection between 0.45 and 0.72 (`matteDielectricSpecular`, #1322).
+ * Broken rock laid matt over Fire's glass lost all of it and showed as a black stain with a torn edge on every hill.
+ * At 0.5 it keeps nine tenths, far too dull to shine. Ground that is rougher by itself keeps its own.
+ *
+ * The price: gravel over glossy ground reads the sky's reflection again, as that ground does without photographs. The
+ * 1 ms or so measured for the packs on a Pixel 11 Pro at Tropic's cliff was taken before this and is not all of it now.
+ */
+export const PHOTO_ROUGHEST = 0.5
+
+/**
+ * The roughness a photograph leaves: its own (`photo`), held to what the generated ground under it (`own`) allows.
+ * Written once for the shader and for the test.
+ */
+export function photoRoughness<T>(photo: T, own: T, min: (a: T, b: T | number) => T, max: (a: T, b: T | number) => T): T {
+  return min(max(photo, 0.3), max(own, PHOTO_ROUGHEST))
+}
+
 const LaidGround = struct({ colour: 'vec3', tilt: 'vec4', weight: 'float' }, 'LaidGround')
 
 type Role = typeof PACK_ROLE_WALL | typeof PACK_ROLE_LOOSE | typeof PACK_ROLE_SHORE | typeof PACK_ROLE_COVER
@@ -295,7 +315,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
       }
       // Roads and pads keep the generated colour and roughness. Mixed here so those large graphs are read once.
       colour.assign(mix(gen, laid, weight))
-      tilt.assign(vec4(clear ? laidTilt.xyz.mul(clear) : laidTilt.xyz, mix(genRough, laidTilt.w.clamp(0.3, 0.98), weight)))
+      tilt.assign(vec4(clear ? laidTilt.xyz.mul(clear) : laidTilt.xyz, mix(genRough, photoRoughness<GroundNode>(laidTilt.w, genRough, min, max), weight)))
     })
     return LaidGround(colour, tilt, weight)
   })().toVar()
