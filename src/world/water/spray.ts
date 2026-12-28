@@ -909,9 +909,9 @@ export class Spray {
     this.sim!.bodyEntry(position.x, position.y, position.z, velocity.x, velocity.y, velocity.z, waterSprayScale.value, halfBeam, mass)
   }
 
-  bodyFoam(position: T.Vector3, radius: number) {
+  bodyFoam(position: T.Vector3, radius: number, ring = false) {
     if (!waterSpray.value || this.liquid === 'lava') return
-    this.sim?.bodyFoam(position.x, position.y, position.z, radius)
+    this.sim?.bodyFoam(position.x, position.y, position.z, radius, ring)
   }
 
   impact(position: T.Vector3, speed: number) {

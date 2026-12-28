@@ -47,6 +47,7 @@ export const CREATURE_PLANS = {
   seaAngels: 17,
   mireManatees: 18,
   mirePadFrogs: 19,
+  goldenTrout: 27, // Room clock only. No visit record to transmit.
 } as const
 /** Glacial's residents (#1012): the Yeti who walk in the family's file, and the bears of each group. */
 export const YETI_WALKERS = 10

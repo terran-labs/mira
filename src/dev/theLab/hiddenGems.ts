@@ -21,6 +21,7 @@ const visits = {
   'bigfoot-home': ['Bigfoot’s home', 'Visit his clearing in the redwoods by daylight.'],
   elk: ['Elk Herd', 'Watch the calves follow their mother across an Alpine meadow.'],
   'black-bear': ['Black Bears', 'Watch two Alpine cubs take turns climbing onto their mother’s back.'],
+  'golden-trout': ['Golden Trout', 'Watch the rings spread as trout rise in the last light on Alpine’s lake.'],
   'polar-bear': ['Polar Bears', 'Meet a polar bear on the ice of Glacial.'],
   tortoise: ['Fire Tortoises', 'Catch up with the slowest locals on Fire.'],
   glasswing: ['Glasswings', 'Watch the low sun shine through a flock of Glasswings on Fire.'],
