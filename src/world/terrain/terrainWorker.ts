@@ -39,7 +39,7 @@ const caveJob = new CaveJob((message, transfer) => scope.postMessage(message, tr
 scope.onmessage = event => {
   if (!event.data) return
   if (event.data.kind === 'cavesOver') { caveJob.end(event.data.caves); return }
-  if (event.data.kind === 'caveFull') { caveJob.full(event.data.caves, event.data.index); return }
+  if (event.data.kind === 'caveFull') { caveJob.full(event.data.caves, event.data.index, event.data.hall); return }
   // Planet maps painted off the main thread for the lobby galaxy (#476: shares the terrain worker bundle).
   if (event.data.kind === 'planetMap') {
     const { key, id, seed, width, height, overrides, relief } = event.data

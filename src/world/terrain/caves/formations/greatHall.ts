@@ -14,12 +14,18 @@ function vault(c: CavernPlacement) {
   return hall
 }
 
+/** Skip the rock search entirely in small chambers. */
+export function hasHallSpace(c: CavernPlacement): boolean {
+  if (c.yetiSanctuary || c.magmaPool || c.kind === 'burrow') return false
+  const { radiusLong, radiusWide, height } = vault(c)
+  return radiusLong >= 12 && radiusWide >= 10 && height >= 10
+}
+
 /** Composition study. The free columns still need solid shells before release. */
 export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: BiomeWonderPalette, lod: WonderLod, rock: CavernRockMesh) {
-  if (c.yetiSanctuary || c.magmaPool || c.kind === 'burrow') return
+  if (!hasHallSpace(c)) return
   const hall = vault(c)
   const { radiusLong: a, radiusWide: b, height } = hall
-  if (a < 12 || b < 10 || height < 10) return
   const sample = rockSampler(rock)
   const random = rng(c.seed ^ 0x34b387a1)
   const tau = 2 * Math.PI

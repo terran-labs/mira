@@ -1037,9 +1037,9 @@ export class Caverns implements System {
     const c = entry.placement
     const finds = hasMinerals(c)
       ? planCaveFinds(this.sampler.data, c, volume) : []
-    if (wondersPlan && (wondersPlan.speleothems.length || finds.length || c.mineralPool)) {
+    if (wondersPlan && (wondersPlan.ready || (this.fromWorker && wondersPlan.waiting) || wondersPlan.speleothems.length || finds.length || c.mineralPool)) {
       if (!this.findMat) this.findMat = createCaveFindMaterial()
-      const builtWonders = new CavernWondersObject(wondersPlan, this.findMat, wx, wz, !this.lazyNear, undefined, finds, volume, near.rock)
+      const builtWonders = new CavernWondersObject(wondersPlan, this.findMat, wx, wz, !this.lazyNear, undefined, finds, volume, near.rock, this.fromWorker)
       if (builtWonders.drawCalls > 0) {
         wonders = builtWonders
       } else {

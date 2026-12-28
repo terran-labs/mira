@@ -9,10 +9,16 @@ import type { TerrainData } from '../generate'
 import type { TerrainWorkerLike } from '../terrainWorkerClient'
 import type { CavernPlacement } from './cavernShape'
 import type { CavernVolume } from './cavernVolume'
+import { caveDripstoneDensity, wonderLodForCurrentQuality } from './formations'
+import { canGrowHall, type HallSettings, type HallStone, type HallVolume } from './formations/hallStone'
 import type { CaveFull, CaveMessage, CavesOver } from './caveWorkerJob'
 
 /** A worker that has said nothing at all for this long (ms) is not waited for. */
 export const CAVES_SILENT_MS = 2000
+
+function sameSettings(a?: HallSettings, b?: HallSettings): boolean {
+  return a?.lod === b?.lod && a?.density === b?.density
+}
 
 let requests = 0
 /** A number for the caves of one request, never used twice. */
@@ -23,8 +29,9 @@ export class WorkerCaves {
   /** The caves still to come that nobody has built meanwhile. */
   private readonly coming: Set<number>
   /** At full detail: asked for and not here yet, and here. */
-  private readonly asked = new Set<number>()
-  private readonly full = new Map<number, CavernVolume>()
+  private readonly asked = new Map<number, HallSettings | undefined>()
+  private readonly full = new Map<number, HallVolume>()
+  private readonly late = new Map<number, (stone: HallStone) => void>()
   private heard = performance.now()
   private open = true
 
@@ -53,18 +60,40 @@ export class WorkerCaves {
    */
   wantFull(ground: TerrainData, a: CavernPlacement | null, b: CavernPlacement | null): void {
     const ia = a ? this.indexOf(ground, a) : -1, ib = b ? this.indexOf(ground, b) : -1
-    for (const i of this.asked) if (i !== ia && i !== ib) this.asked.delete(i)
+    for (const i of this.asked.keys()) if (i !== ia && i !== ib && !this.late.has(i)) this.asked.delete(i)
     for (const i of this.full.keys()) if (i !== ia && i !== ib) this.full.delete(i)
     this.ask(ia)
     this.ask(ib)
   }
 
+  private settings(index: number): HallSettings | undefined {
+    const density = caveDripstoneDensity.value
+    return density > 0 && canGrowHall(this.ground.caverns![index]) ? { density, lod: wonderLodForCurrentQuality() } : undefined
+  }
+
   private ask(index: number): void {
-    if (!this.open || index < 0 || this.asked.has(index) || this.full.has(index)) return
+    if (!this.open || index < 0 || this.full.has(index)) return
+    const hall = this.settings(index)
+    if (this.asked.has(index) && sameSettings(this.asked.get(index), hall)) return
     // It may have been idle until now: its silence counts from here.
     if (!this.asked.size) this.heard = performance.now()
-    this.asked.add(index)
-    this.worker.postMessage({ kind: 'caveFull', caves: this.caves, index } satisfies CaveFull)
+    this.asked.set(index, hall)
+    this.worker.postMessage({ kind: 'caveFull', caves: this.caves, index, hall } satisfies CaveFull)
+  }
+
+  /** Direct arrivals may need the page's collision rock before the full worker reply. */
+  whenHall(cave: CavernPlacement, show: (stone: HallStone) => void): () => void {
+    const i = this.indexOf(this.ground, cave)
+    if (!this.open || i < 0) return () => {}
+    const ready = this.full.get(i)?.hall
+    this.full.delete(i)
+    if (ready && sameSettings(ready, this.settings(i))) {
+      show(ready)
+      return () => {}
+    }
+    this.late.set(i, show)
+    this.ask(i)
+    return () => { if (this.late.get(i) === show) this.late.delete(i) }
   }
 
   /** This cave at full detail, if it has come. */
@@ -99,6 +128,7 @@ export class WorkerCaves {
     this.open = false
     this.coming.clear()
     this.asked.clear()
+    this.late.clear()
     this.worker.removeEventListener('message', this.hear)
     this.worker.removeEventListener('error', this.stop)
   }
@@ -111,7 +141,19 @@ export class WorkerCaves {
     if ('over' in said) this.stop()
     else if ('index' in said) {
       // Only what is still wanted, and once.
+      if (said.voxel === 1) {
+        const i = said.index!
+        if (!this.asked.has(i) || !sameSettings(said.hall, this.asked.get(i))) return
+        // Quality may change between the last physics step and this reply.
+        if (!sameSettings(said.hall, this.settings(i))) { this.ask(i); return }
+      }
       const wanted = (said.voxel === 1 ? this.asked : this.coming).delete(said.index!)
+      const show = said.voxel === 1 && this.late.get(said.index!)
+      if (show) {
+        this.late.delete(said.index!)
+        if ('volume' in said && said.volume?.hall) show(said.volume.hall)
+        return
+      }
       if (wanted && 'volume' in said) (said.voxel === 1 ? this.full : this.made).set(said.index!, said.volume!)
     }
   }

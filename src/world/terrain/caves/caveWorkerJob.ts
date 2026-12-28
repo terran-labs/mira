@@ -9,15 +9,16 @@
 import type { SliceStep } from '../../../core/sliced'
 import type { TerrainData } from '../generate'
 import { type CavernVolume, cavernVolumeSteps, nearestCavern, nearVoxel } from './cavernVolume'
+import { growHallStone, hallBuffers, type HallSettings, type HallVolume } from './formations/hallStone'
 import { adoptRealHoleState, realHoleState } from './realHoles'
 
 /** Metres to a voxel: 1 at full detail, 2 at the far level. */
 export type CaveVoxel = 1 | 2
 /** What the worker says about the caves of request `caves`, whose world is `world`. */
 export type CaveMessage = { caves: number; world: string } & (
-  | { index: number; voxel: CaveVoxel; volume: CavernVolume }
+  | { index: number; voxel: CaveVoxel; hall?: HallSettings; volume: HallVolume }
   /** This one failed: the page builds it. */
-  | { index: number; voxel: CaveVoxel; error: string }
+  | { index: number; voxel: CaveVoxel; hall?: HallSettings; error: string }
   /** Still at work. */
   | { working: true }
   /** No more of them will come. */
@@ -27,7 +28,7 @@ export type CaveMessage = { caves: number; world: string } & (
 export interface CavesOver { kind: 'cavesOver'; caves: number }
 
 /** A vehicle is on its way to this cave: mesh it at full detail. */
-export interface CaveFull { kind: 'caveFull'; caves: number; index: number }
+export interface CaveFull { kind: 'caveFull'; caves: number; index: number; hall?: HallSettings }
 
 /** Longest the worker stays deaf to other requests (ms). */
 const SLICE_MS = 16
@@ -54,7 +55,7 @@ interface World {
   world: string
   ground: TerrainData
   /** Caves still to mesh, by index: at full detail for a vehicle on its way, then all at the far level. */
-  full: number[]
+  full: { index: number; hall?: HallSettings }[]
   far: number[]
 }
 
@@ -76,10 +77,12 @@ export class CaveJob {
   }
 
   /** Mesh this cave at full detail, before any other still waiting. */
-  full(caves: number, index: number): void {
+  full(caves: number, index: number, hall?: HallSettings): void {
     const world = this.now
-    if (!world || world.caves !== caves || !world.ground.caverns?.[index] || world.full.includes(index)) return
-    world.full.push(index)
+    if (!world || world.caves !== caves || !world.ground.caverns?.[index]) return
+    const queued = world.full.find(q => q.index === index)
+    if (queued) queued.hall = hall
+    else world.full.push({ index, hall })
     this.run()
   }
 
@@ -105,20 +108,28 @@ export class CaveJob {
     setTimeout(turn)
   }
 
-  private say(of: World, what: { index: number; voxel: CaveVoxel; volume: CavernVolume } | { index: number; voxel: CaveVoxel; error: string } | { working: true }, transfer?: Transferable[]): void {
+  private say(of: World, what: { index: number; voxel: CaveVoxel; hall?: HallSettings; volume: HallVolume } | { index: number; voxel: CaveVoxel; hall?: HallSettings; error: string } | { working: true }, transfer?: Transferable[]): void {
     this.spoke = performance.now()
     this.post({ caves: of.caves, world: of.world, ...what }, transfer)
   }
 
   private *steps(world: World): Generator<SliceStep, void> {
     while (world.full.length || world.far.length) {
-      const voxel: CaveVoxel = world.full.length ? 1 : 2, index = (voxel === 1 ? world.full : world.far).shift()!
+      const request = world.full.shift()
+      const voxel: CaveVoxel = request ? 1 : 2, index = request?.index ?? world.far.shift()!
       try {
         const cave = world.ground.caverns![index]
         // The queue uses 1 for full detail even when the hall needs a larger cell.
-        const volume = yield* cavernVolumeSteps(world.ground, cave, voxel === 1 ? nearVoxel(cave) : voxel, SLICE_MS)
-        this.say(world, { index, voxel, volume }, buffersOf(volume))
-      } catch (error) { this.say(world, { index, voxel, error: String(error) }) }
+        const volume: HallVolume = yield* cavernVolumeSteps(world.ground, cave, voxel === 1 ? nearVoxel(cave) : voxel, SLICE_MS)
+        const transfer = buffersOf(volume)
+        if (request?.hall) {
+          yield
+          const hall = growHallStone(world.ground, cave, volume, request.hall)
+          volume.hall = hall ?? null
+          if (hall) transfer.push(...hallBuffers(hall))
+        }
+        this.say(world, { index, voxel, hall: request?.hall, volume }, transfer)
+      } catch (error) { this.say(world, { index, voxel, hall: request?.hall, error: String(error) }) }
       yield
     }
   }
