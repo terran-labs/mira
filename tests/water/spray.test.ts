@@ -24,6 +24,27 @@ const strips = (f: ReturnType<typeof foam>, kind: number) => {
 }
 
 describe('spray simulation', () => {
+  it('opens a running splash on both sides of the print and leaves no airborne trail', () => {
+    const mobile = sprayCapacity(0), sim = new SpraySim(mobile, { liquidHeightAt: () => 8 })
+    const a = new Float32Array(mobile.droplets * 4), b = new Float32Array(a.length)
+    sim.footfall(1, 8, 3, Math.PI / 2, -1, 4, 1)
+    let left = false, right = false
+    for (let frame = 1; frame <= 60; frame++) {
+      sim.step(1 / 60)
+      const count = sim.packDroplets(a, b)
+      for (let i = 0; i < count * 4; i += 4) {
+        if (b[i + 3] <= 0) continue
+        expect(a[i + 1]).toBeGreaterThan(8)
+        // Facing down the negative Z axis, no water should run ahead of the toes.
+        expect(a[i + 2]).toBeGreaterThan(3 - 4 * frame / 60)
+        if (a[i] < 1) left = true
+        if (a[i] > 1) right = true
+      }
+    }
+    expect(left && right).toBe(true)
+    expect(sim.dropletCount).toBe(0)
+  })
+
   it('keeps the floating foam on the swell while spray beside it still lands', () => {
     let height = 2
     const mobile = sprayCapacity(1)

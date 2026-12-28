@@ -1,5 +1,4 @@
 import type { Ground } from '../../worldFauna/sculpt'
-import { outing } from './company'
 import { outings, period, tagRound, within, type schedule } from './games'
 import { along, lane, type Point, type Slide } from './grove'
 import { world, type Site } from './habitat'
@@ -99,8 +98,9 @@ export function ripenAt(id:number,t:number) {
  * take wider turns. The slowest to join sometimes watches from the lip. */
 export function surfParty(games:ReturnType<typeof schedule>,cycle:number,slide:Slide):Invitation[] {
   const {pack,seed}=games
-  const party=outing(pack,seed,cycle,'surf',false)
-  const wait=(seed+cycle)%2===0
+  const turn=(seed+cycle)&1
+  const party=games.allOut(cycle) ? [2,3,0,1] : [2+turn,1-turn]
+  const wait=((seed+cycle)&2)===0
   let start=0
   return party.map((id,i)=>{
     const a=pack[id], outside=lane(id,slide.reverse)
@@ -167,7 +167,7 @@ export function leafOuting(site:Site,slide:Slide,games:ReturnType<typeof schedul
   }
   // The decision is a time in this outing. Replaying it needs no history
   // of the leaf, the vehicle or how far the last frame happened to get.
-  function sample(time:number,cycle:number,decision=Infinity,preview=false) {
+  function sample(time:number,_cycle:number,decision=Infinity,preview=false) {
     if (!preview) ripen(time)
     if (time>=end) return
     // Everyone starts home from the foot. A late arrival no longer
@@ -204,9 +204,9 @@ export function leafOuting(site:Site,slide:Slide,games:ReturnType<typeof schedul
     let move:Move
     if (time>=home) {
       move=time<release+2 ? cross(finish,plant,time-home,release-home)
-        : cross(plant,games.choice(cycle*7+outings).seats[id],time-release-2,end-release-2)
+        : cross(plant,games.waiting[id],time-release-2,end-release-2)
     } else if (again && t<lay) move=cross(finish,lip,time-back,ascent)
-    else if (t<leave) move=cross(games.choice(cycle*7).seats[id],plant,t,pick)
+    else if (t<leave) move=cross(games.waiting[id],plant,t,pick)
     else if(t<climb) move=cross(plant,base,t-leave,climb-leave)
     else if(t<lay) {
       move=cross(base,lip,t-climb,arrive-climb)

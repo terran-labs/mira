@@ -48,16 +48,39 @@ function seat(book:Book,turn:number) {
   return Math.atan2(v,u)-(turn%2)*Math.PI
 }
 
+/** Keep the twigs and stone by the jaw that will pick them up. */
+export function pickupAt(book:Book,turn:number,size:number) {
+  const a=seat(book,turn-1)+(turn%2)*Math.PI, r=1.1-.338*size
+  return {u:r*Math.cos(a),v:r*Math.sin(a)}
+}
+
 export function boardPlayer(book:Book,time:number,player:number,size:number) {
   const {active,step}=boardAt(book,time)
   const turn=Math.min(Math.max(0,active),book.turns.length-1)
   const from=seat(book,turn-1), delta=angleDiff(seat(book,turn)-from)
   const playing=active===turn
-  const f=playing ? clamp(step/1.6) : 1
+  const f=playing ? clamp((step-.4)/1.2) : 1
   const a=from+delta*ease(f)+player*Math.PI
+  if (time>=gridSeconds-5) {
+    // Both follow the perimeter to keep the last result legible.
+    // The first one then sweeps along the grid with the tail behind.
+    const s=clamp((time-gridSeconds+5)/3), finish=Math.atan2(-.53,.53)
+    const arc=angleDiff(finish-seat(book,turn))
+    const angle=a+arc*ease(s)
+    const radius=1.1-(player ? 0 : .35)*ease(s)
+    const sweep=clamp((time-gridSeconds+2)/2)
+    const m=sit(radius*Math.cos(angle),radius*Math.sin(angle),
+      angle+Math.PI+(player ? 0 : angleDiff(.54-finish-Math.PI)*ease(s)))
+    if (!player) {
+      m.v+=1.06*ease(sweep)
+      m.heading-=1.08*ease(sweep)
+    }
+    m.speed=radius*Math.abs(arc)*2*s*(1-s)+(player ? 0 : 3.18*sweep*(1-sweep))
+    return m
+  }
   const dx=Math.cos(a),dz=Math.sin(a)
   const m=sit(dx*1.1,dz*1.1,a+Math.PI)
-  m.speed=1.1*Math.abs(delta)*6*f*(1-f)/1.6
+  m.speed=1.1*Math.abs(delta)*6*f*(1-f)/1.2
   m.heading-=Math.sign(delta)*1.25*Math.sin(Math.PI*f)*Math.min(1,Math.abs(delta))
   if (playing && player===turn%2) {
     const cell=square(book.turns[turn])
@@ -69,7 +92,7 @@ export function boardPlayer(book:Book,time:number,player:number,size:number) {
     m.speed+=distance*6*(advance*(1-advance)/.88+back*(1-back)/.96)
     if (!cell.u && !cell.v && active===8) m.hop=.083*Math.sin(Math.PI*reach)
     const tap=ease((step-2.25)/.34)*ease((3-step)/.32)
-    m.nod=-.95*tap
+    m.nod=-.95*(tap+Math.sin(Math.PI*clamp(step/.4)))
     m.tilt=.23*Math.sin(Math.PI*reach)
   } else if (playing) {
     m.tilt=.24*Math.sin(Math.PI*step/turnSeconds)

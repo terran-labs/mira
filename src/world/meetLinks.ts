@@ -37,6 +37,7 @@ export const MEET = {
   bigfoot: { planet: 'alpine', lives: 'Bigfoot lives' },
   elk: { planet: 'alpine', lives: 'Elk live' },
   waft: { planet: 'swamp', lives: 'Two Wafts tend their garden' },
+  'desert-lizard': { planet: 'desert', lives: 'Desert lizards play' },
   'lizard-surf': { planet: 'desert', lives: 'Lizards ride fallen leaves' },
   'garden-eel': { planet: 'archipelago', lives: 'Garden eels live', underwater: true },
   octopus: { planet: 'archipelago', lives: 'A day octopus lives', underwater: true },

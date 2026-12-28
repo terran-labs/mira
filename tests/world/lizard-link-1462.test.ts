@@ -1,0 +1,84 @@
+import * as T from 'three/webgpu'
+import { sunSpatialScale } from '../../shared/params'
+import { beforeEach, describe, expect, it } from 'vitest'
+import type { Game } from '../../src/core/Game'
+import { drain } from '../../src/core/sliced'
+import { sunTimeOfDay } from '../../src/world/sky/skyParams'
+import { sunDayLength } from '../../src/world/sky/dayParams'
+import { setDayClock } from '../../src/world/sky/dayCycle'
+import { MEET_LATER, MEET_NEAREST, meetThrough } from '../../src/world/creatures/meet'
+import { PLANETS } from '../../src/world/planetRecipes'
+import { settingsForRecipe } from '../../src/world/planetMap'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { faunaGround } from '../../src/world/terrain/faunaGround'
+import { LIZARDS } from '../../src/world/creatures/drylandFauna/lizards'
+import { sharedTerrain } from './sharedTerrain'
+import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
+import { slabObstacles } from '../../src/world/creatures/drylandFauna/lizards/slab'
+
+beforeEach(()=>{
+  const hour=sunTimeOfDay.value,day=sunDayLength.value,scale=sunSpatialScale.value
+  sunSpatialScale.value=0
+  sunTimeOfDay.value=9
+  sunDayLength.value=0
+  return ()=>{ sunDayLength.value=day; sunTimeOfDay.value=hour; sunSpatialScale.value=scale }
+})
+
+// A start tested against sand alone could pass while every actual visit
+// fell back to the chase camera, with the Buggy hiding the family.
+describe('Arriving beside the oasis',()=>{
+  it.each([907400,558900,1,2,3])('sees across the deck from both links in Desert %i',seed=>{
+    const data=sharedTerrain(seed,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
+    const sampler=new HeightSampler(data),{stillWater}=faunaGround(sampler,0)
+    const scene=new T.Scene(),camera=new T.PerspectiveCamera()
+    let now=126
+    setDayClock(()=>now)
+    const fauna=drain(LIZARDS.create({data,sampler,stillWater,liquidHeightAt:stillWater,game:{scene,camera} as Game}))
+    try {
+      // Keep both the production solid grid and static list. Supply
+      // only the sampler, fauna and inactive scenery of other worlds.
+      const inactive={active:false}, marker:never[]=[]
+      const terrain:ProceduralTerrain=Object.assign(Object.create(ProceduralTerrain.prototype),{
+        data,fauna,version:1,moonMarker:{obstacles:()=>marker},
+        grottos:{solidWithin:()=>false},seabed:{kelpWithin:()=>false},
+        marsRocks:inactive,outcroppings:inactive,lakeFloor:inactive,
+        heightAt:sampler.heightAt.bind(sampler),normalAt:sampler.normalAt.bind(sampler),
+        liquidHeightAt:stillWater,liquidKindAt:()=>'water',
+      })
+      const discs=slabObstacles(data)!
+      const deck=discs.find(o=>o.deck)!, wall=discs.find(o=>!o.deck)!
+      expect(terrain.meetClear(deck.x,deck.z,.3)).toBe(false)
+      expect(terrain.meetClear(deck.x,deck.z,.3,deck.topY-.05)).toBe(false)
+      expect(terrain.meetClear(deck.x,deck.z,.3,deck.topY+.15)).toBe(true)
+      expect(terrain.meetClear(wall.x,wall.z,.3,wall.topY+.15)).toBe(false)
+      for(const name of ['desert-lizard','lizard-surf']) for(const aspect of [1600/900,915/412]) {
+        const say=seed+' '+name+' '+aspect
+        now=126-MEET_LATER
+        const parking=terrain.meetStart(name,aspect)?.position
+        if (!parking) throw Error('No place for the Buggy at '+say)
+        now=126
+        const start=terrain.meetStart(name,aspect,[],0,parking)
+        if (!start?.pose) throw Error('Chase camera instead of a meeting lens at '+say)
+        const eye=start.pose, guide=fauna.whereabouts!(start.follow??name,now)!
+        const distance=Math.hypot(eye.x-guide.x,eye.z-guide.z)
+        expect(distance,say).toBeGreaterThanOrEqual(MEET_NEAREST-.01)
+        expect(distance,say).toBeLessThanOrEqual(6)
+        const chest=guide.y+guide.tall!*.5
+        const body=meetThrough(eye,guide.x,chest,guide.z,aspect,data.size)
+        expect(body.ahead,say).toBeGreaterThan(0)
+        expect(Math.abs(body.at-.5),say).toBeLessThan(.45)
+        expect(Math.abs(body.up-.5),say).toBeLessThan(.45)
+        // Sample the line between lens and chest against the same
+        // solids, and the real footprint of the parked vehicle.
+        for (let i=0;i<=16;i++) {
+          const f=i/16, x=eye.x+(guide.x-eye.x)*f,z=eye.z+(guide.z-eye.z)*f
+          expect(terrain.meetClear(x,z,.15,eye.y+(chest-eye.y)*f),say).toBe(true)
+          expect(Math.hypot(parking.x-x,parking.z-z),say).toBeGreaterThan(2.6)
+        }
+      }
+    } finally {
+      fauna.dispose()
+      setDayClock(()=>Date.now()/1000)
+    }
+  })
+})

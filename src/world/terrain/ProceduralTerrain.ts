@@ -2782,11 +2782,18 @@ export class ProceduralTerrain implements Terrain {
    * The planters that are not in `data.trees` are asked where their colliders come from (`plantedSolids.ts`): a friend who joined
    * somebody at Fire's tortoises could be seated against a tree (25 December 2026).
    */
-  meetClear(x: number, z: number, r: number): boolean {
+  meetClear(x: number, z: number, r: number, rayY?: number): boolean {
     if (this.faunaClear?.(x, z, r) === false || plantedSolidWithin(x, z, r) || this.grottos.solidWithin(x, z, r) || this.seabed.kelpWithin(x, z, r)) return false
     const size = this.wrapSize
+    // Only sight lines may pass above the deck. Its wall still blocks them.
+    // The nearby grid returns wrapped float32 copies of the static discs.
+    const slabs = rayY === undefined ? undefined : slabObstacles(this.data)
     const within = (ox: number, oz: number, radius: number) =>
-      Math.hypot(size ? wrapDelta(x, ox, size) : ox - x, size ? wrapDelta(z, oz, size) : oz - z) < r + radius
+      Math.hypot(size ? wrapDelta(x, ox, size) : ox - x, size ? wrapDelta(z, oz, size) : oz - z) < r + radius &&
+      !slabs?.some(o => o.deck && o.topY + .04 < rayY! &&
+        (o.x === ox && o.z === oz && o.radius === radius ||
+          Math.fround(o.radius) === radius && Math.abs(wrapDelta(Math.fround(o.x), ox, size)) < 1e-6 &&
+          Math.abs(wrapDelta(Math.fround(o.z), oz, size)) < 1e-6))
     let open = true
     this.forEachSolidObstacleNear(x, z, r, (ox, oz, radius) => { if (open && within(ox, oz, radius)) open = false })
     return open && !this.staticObstacles().some(o => !o.airOnly && within(o.x, o.z, o.radius))
@@ -2799,7 +2806,7 @@ export class ProceduralTerrain implements Terrain {
     return {
       heightAt: (x, z) => this.heightAt(x, z), liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
       lavaAt: (x, z) => this.liquidKindAt(x, z) === 'lava', upAt: (x, z) => this.normalAt(x, z, up).y,
-      clear: (x, z, r) => this.meetClear(x, z, r), size: this.wrapSize, sunAt: (x, z) => sunWhere(x, z, this.wrapSize),
+      clear: (x, z, r, rayY) => this.meetClear(x, z, r, rayY), size: this.wrapSize, sunAt: (x, z) => sunWhere(x, z, this.wrapSize),
       ...(typeof rawVis === 'number' && Number.isFinite(rawVis) ? { waterVisibility: rawVis } : {}),
     }
   }
