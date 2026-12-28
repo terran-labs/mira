@@ -4,7 +4,7 @@ import type { SliceStep } from '../../../core/sliced'
 import { hash2 } from '../../terrain/noise'
 import { materializationPointOf } from '../../terrain/spawn'
 import { livesAtSteps, type HomeRecipe } from '../home'
-import type { Gardeners } from '../waft/garden'
+import type { Bed } from '../waft/plant'
 import type { WorldFaunaContext } from '../worldFauna'
 import { mireHomeSteps } from './bank'
 
@@ -20,10 +20,12 @@ export interface ManateePool {
 export const POOL_RADIUS = 12
 const clearance = 25 + POOL_RADIUS
 
-export function manateeHome(garden?: Gardeners['route']): HomeRecipe<ManateePool> {
+/** `garden`: where the gardeners work now. `laid`: where they worked when the world was made. The pool of the made world is chosen
+ * beside that one, or whoever joins after a stroke has moved them finds the family in another pool than those who were there. */
+export function manateeHome(garden?: Bed, laid = garden): HomeRecipe<ManateePool> {
   return {
     family: 'manatees',
-    plan: ctx => poolSteps(ctx, garden),
+    plan: ctx => poolSteps(ctx, ctx.data.made ? garden : laid, laid),
     stands(p, untouched, now) {
       return untouched(p.x,p.z,POOL_RADIUS) && now.clear?.(p.x,p.z,POOL_RADIUS) !== false &&
         (!garden || [garden.site,...garden.caps].every(q => wrapDistance(p.x,p.z,q.x,q.z,p.size) >= clearance))
@@ -33,7 +35,7 @@ export function manateeHome(garden?: Gardeners['route']): HomeRecipe<ManateePool
 
 /** Prefer shallow sheltered water with light enough to grow a bed of grass.
  * Survey from the starting point, sharing the bank's obstacle survey. */
-export function* poolSteps(ctx: WorldFaunaContext, garden?: Gardeners['route']): Generator<SliceStep, ManateePool | undefined> {
+export function* poolSteps(ctx: WorldFaunaContext, garden?: Bed, laid = garden): Generator<SliceStep, ManateePool | undefined> {
   const { sampler, data: { size, seed } } = ctx
   const { plan, free } = yield* mireHomeSteps(ctx)
   const start = materializationPointOf(sampler), water = worldLavaAltitude.value
@@ -55,7 +57,7 @@ export function* poolSteps(ctx: WorldFaunaContext, garden?: Gardeners['route']):
   }
   // A change to the bed need not displace a family that can still swim over it.
   if (ctx.data.made) {
-    const first = yield* livesAtSteps(ctx, { ...manateeHome(garden), stands: () => true })
+    const first = yield* livesAtSteps(ctx, { ...manateeHome(garden, laid), stands: () => true })
     if (first && Number.isFinite(bed(first.x, first.z))) return first
   }
   let best: ManateePool | undefined, score = Infinity

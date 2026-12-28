@@ -21,6 +21,7 @@ import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '..
 import { markStaticCurveTree } from '../../curve'
 import { dayNow } from '../../sky/dayCycle'
 import type { TerrainData } from '../../terrain/generate'
+import { sameValue } from '../../terrain/groundTiles'
 import type { TerrainMaterial } from '../../terrain/material'
 import { seaFrozen } from '../../terrain/seaIce'
 import { worldSeaKind } from '../../terrain/settings'
@@ -30,6 +31,7 @@ import type { Whereabouts } from '../meet'
 import { createCreatureShieldState, createShieldBounce, stepCreatureShield, type CreatureShieldState, type ShieldActor } from '../shield'
 import { CreatureShieldVisual } from '../shieldVisual'
 import type { SwimBody } from '../swim/pose'
+import { crossesWay, type Way } from '../ways'
 import { FaunaBatch } from '../worldFauna/batch'
 import { randomStream, type Coat } from '../worldFauna/sculpt'
 import { seaSkin } from './skin'
@@ -196,6 +198,8 @@ export interface SeaFamilyHandle<P> {
   /** After somebody shaped the world (cast.ts): where the seabed moved it plans again, with the animals it has, so it always stays. */
   stays(ctx: Pick<SeaFamilyContext, 'data'>): true
   round(): unknown
+  /** Every place on the bed a home asked for room, for a player who builds there (ways.ts). */
+  ways(): Iterable<Way>
   plan(): P
   whereabouts(animal: string, t: number): Whereabouts | undefined
   /** Triangles in the skinned animals at the near, middle and far levels. */
@@ -223,6 +227,9 @@ function sameBed({ heights: a }: TerrainData, { heights: b }: TerrainData, sea: 
   return true
 }
 
+/** A family's plan names every place it asked for room among the player's pieces, if it did. */
+interface SeaPlan { asked?: readonly Way[] }
+
 type SeaBuilder<P> = (stage: SeaStage, plan: P) => Generator<SliceStep, SeaCast<P>>
 
 /**
@@ -230,10 +237,10 @@ type SeaBuilder<P> = (stage: SeaStage, plan: P) => Generator<SliceStep, SeaCast<
  * A piece at a time (#866). Closed early or failing, it takes back what it had made.
  * `bones`: how many the largest animal in the stage's own batch has. A family that says so may leave its skins for later (`SeaStage.later`).
  */
-export const mountSeaFamily = <P>(ctx: SeaFamilyContext, name: string, planOf: (data: TerrainData, sea: WhaleSharkSea) => Generator<SliceStep, P>,
+export const mountSeaFamily = <P extends SeaPlan>(ctx: SeaFamilyContext, name: string, planOf: (data: TerrainData, sea: WhaleSharkSea) => Generator<SliceStep, P>,
   build: SeaBuilder<P>, bones = 0): Generator<SliceStep, SeaFamilyHandle<P>> => orTakenBack(taken => mount(taken, ctx, name, planOf, build, bones))
 
-function* mount<P>(
+function* mount<P extends SeaPlan>(
   taken: { drop: () => void }, ctx: SeaFamilyContext, name: string,
   planOf: (data: TerrainData, sea: WhaleSharkSea) => Generator<SliceStep, P>,
   build: SeaBuilder<P>, bones: number,
@@ -262,25 +269,30 @@ function* mount<P>(
   }
   // A brush stroke moves the bed under the same sea (#542). The animals live on by the plan they have while the next
   // one is made between frames, as the whale sharks do: in one go it held a frame for a tenth of a second and more.
-  let replanning: object | undefined
+  let replanning: Generator<SliceStep, void> | undefined
   const replan = (): void => {
     // Strokes made meanwhile are taken together when it is done.
     if (replanning) return
-    const mine = replanning = {}, on = data, s = seaNow()
-    const job = function* (): Generator<SliceStep, void> {
-      const making = planOf(on, s)
-      for (let step = making.next(); replanning === mine; step = making.next()) {
-        if (step.done) { plan = step.value; return }
-        yield step.value
-      }
-    }
-    void runSliced(job(), 3)
-      .catch(error => console.warn(`[cast] ${name}: its animals keep their old homes`, error))
-      .finally(() => {
-        if (replanning !== mine) return
-        replanning = undefined
-        if (!sameBed(on, data, s.sea)) replan()
-      })
+    const on = data, s = seaNow()
+    const mine: Generator<SliceStep, void> = replanning = (function* (): Generator<SliceStep, void> {
+      try {
+        const making = planOf(on, s)
+        for (let step = making.next(); replanning === mine; step = making.next()) {
+          if (step.done) { plan = step.value; break }
+          yield step.value
+        }
+      } catch (error) { console.warn(`[cast] ${name}: its animals keep their old homes`, error) }
+      if (replanning !== mine) return
+      replanning = undefined
+      if (!holds(on)) replan()
+    })()
+    void runSliced(mine, 3)
+  }
+  const ways = () => plan.asked ?? []
+  /** Whether the plan holds that was made on this ground: the bed is as it was, and so is every piece where a home asked for room. */
+  const holds = (on: TerrainData): boolean => {
+    const inTheWay = ({ built = [] }: TerrainData) => built.filter(piece => crossesWay(piece, ways(), data.size))
+    return sameBed(on, data, worldLavaAltitude.value) && sameValue(inTheWay(on), inTheWay(data))
   }
   yield* planSteps()
   yield
@@ -400,17 +412,22 @@ function* mount<P>(
 
   const handle: SeaFamilyHandle<P> = {
     palette, update,
-    plan: current, round: current,
+    plan: current, ways,
+    round() {
+      current()
+      while (replanning) drain(replanning)
+      return plan
+    },
     whereabouts: (animal, t) => {
       const at = disposed ? undefined : cast.whereabouts?.(animal, t, current())
       return at?.film && Number.isFinite(shown) ? { ...at, drawnAt: shown } : at
     },
     triangles: () => batch.triangles.map((n, i) => n + (cast.sceneryTriangles?.(i) ?? 0)),
     stays({ data: now }): true {
-      const moved = !sameBed(data, now, worldLavaAltitude.value)
+      const was = data
       data = now
       current()
-      if (moved) replan()
+      if (!holds(was)) replan()
       return true
     },
     dispose(): void {

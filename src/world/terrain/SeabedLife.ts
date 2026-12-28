@@ -483,7 +483,10 @@ const seabedSites = new WeakMap<BenthicLayout, SeabedSites>()
  */
 export function* worldSeabedSitesSteps(data: TerrainData, sea: number): Generator<SliceStep, SeabedSites> {
   // On shaped ground the lists are the made world's as the bed now carries them, which is quick to ask again (#542).
-  if (data.made) return yield* buildSeabedLifeLayoutSteps(data, sea, 1, false, true)
+  if (data.made) {
+    const life = yield* buildSeabedLifeLayoutSteps(data, sea, 1, false, true)
+    return { kelp: life.kelp, vents: life.vents, patches: Math.round(data.settings.look) === 3 ? sandPatches(life) : undefined }
+  }
   const reef = yield* worldReefLayoutSteps(data, sea)
   const cached = seabedSites.get(reef)
   if (cached) return cached

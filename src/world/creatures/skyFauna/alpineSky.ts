@@ -40,6 +40,7 @@ import { FaunaBatch } from '../worldFauna/batch'
 import { joint, materials, randomStream, smooth } from '../worldFauna/sculpt'
 import { multiLakeFaunaFrame } from '../worldFauna/species'
 import type { WorldFaunaContext } from '../worldFauna'
+import { roundThePieces, type Way } from '../ways'
 import { alpineAirSteps } from './ridge'
 import { RAPTOR_BONES } from './birds/raptor'
 import { goldenEagle } from './birds/goldenEagle'
@@ -199,6 +200,14 @@ interface Bird {
   seed: number
 }
 
+/** The tops the birds sit on, with room for a mate, and the open ground each is seen from (ridge.ts). */
+function* seatsOf({ perches }: FlightPlan): Generator<Way> {
+  for (const { x, z, watch } of perches) {
+    yield { x, z, radius: 6 }
+    if (watch) yield { x: x + watch.fx * 30, z: z + watch.fz * 30, radius: 3 }
+  }
+}
+
 type Sky = CastMember & { plan: FlightPlan; birds: readonly Bird[] }
 
 export function createAlpineSky(ctx: WorldFaunaContext): Sky {
@@ -218,14 +227,14 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   const frame = usesGlacialBasinPasses(ctx.data) ? sierraBasinFrame(ctx.data) : multiLakeFaunaFrame(ctx.data, ctx.sampler)
   const home = frame.lake.centre
   const survey = ctx.stillWater && ctx.grassy ? ctx : faunaGround(ctx.sampler, worldLavaAltitude.value)
-  const plan = yield* planAlpineSkySteps({
+  const { plan, displaced } = yield* roundThePieces(ctx, world => planAlpineSkySteps({
     seed, canopy: ALPINE_CANOPY,
     ground: (x, z) => ctx.sampler.heightAt(x, z),
     water: survey.stillWater,
-    clear: ctx.clear,
-    bare: ctx.bare,
+    clear: world.clear,
+    bare: world.bare,
     grassy: survey.grassy,
-  }, home, ctx.data)
+  }, home, ctx.data), seatsOf)
   yield
 
   const group = joint(scene, 'Alpine sky')
@@ -389,7 +398,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
 
   made.drop = dispose
   update(0)
-  return { update, dispose, whereabouts, plan, birds, round: () => plan }
+  return { update, dispose, whereabouts, plan, birds, displaced, ways: () => seatsOf(plan), round: () => plan }
 }
 
 /** The Alpine sky lives wherever the Alpine valley animals do. */

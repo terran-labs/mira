@@ -75,8 +75,13 @@ function planetOf(planet: string, seed: number) {
   return { plain, withPiece, context }
 }
 
+/** Two families look for their home in play, or when somebody asks after them. */
+const SEEKERS = ['bigfoot', 'booby']
 /** What each family does. */
-const rounds = (cast: CastHandle) => new Map(cast.living.map(({ family, member }) => [family.id, member.round()]))
+const rounds = (cast: CastHandle) => {
+  for (const animal of SEEKERS) cast.whereabouts(animal, NOON)
+  return new Map(cast.living.map(({ family, member }) => [family.id, member.round()]))
+}
 
 /** The first place two rounds differ, or undefined. A function both have says nothing of what an animal does. */
 function differs(a: unknown, b: unknown, at = ''): string | undefined {
@@ -105,6 +110,8 @@ function placesIn(round: unknown, out: Spot[] = [], seen = new Set<unknown>()): 
   if (ArrayBuffer.isView(round)) return out
   const { x, z } = round as { x?: unknown; z?: unknown }
   if (typeof x === 'number' && typeof z === 'number' && Number.isFinite(x + z)) out.push({ x, z })
+  // The ground of a home (home.ts `Grounds`): x, z and how far it reaches.
+  else if (Array.isArray(round) && round.length === 3 && round.every(n => typeof n === 'number' && Number.isFinite(n))) out.push({ x: round[0], z: round[1] })
   else if (ArrayBuffer.isView(x) && ArrayBuffer.isView(z)) {
     const xs = x as unknown as ArrayLike<number>, zs = z as unknown as ArrayLike<number>
     for (let i = 0; i < xs.length; i += 8) out.push({ x: xs[i], z: zs[i] })

@@ -75,6 +75,15 @@ const plantRoom = <S>(radius: (plant: S) => number): Room<S> => (plant, wide) =>
 /** A rock makes room for a piece at least as wide as itself. Built against a cliff or on a crag, a piece leaves it be. */
 const rockRoom: Room<{ radius: number }> = (rock, wide) => rock.radius <= wide ? wide + rock.radius : -1
 
+const unbuiltOf = new WeakMap<TerrainData, TerrainData>()
+/** This world without the player's pieces, its ground as it now is: what a plan reads that a piece counts for only where it stands (creatures/ways.ts). */
+export function unbuilt(data: TerrainData): TerrainData {
+  if (!data.built?.length) return data
+  let bare = unbuiltOf.get(data)
+  if (!bare) unbuiltOf.set(data, bare = { ...data, built: undefined })
+  return bare
+}
+
 /** Whether one of the player's pieces stands where this does (#542). */
 function builtOver<S extends Spot>(data: Pick<TerrainData, 'built' | 'size'>, thing: S, room: Room<S>): boolean {
   if (data.built) for (const k of data.built) if (pieceGap(k, thing.x, thing.z, data.size) < room(thing, k.r)) return true

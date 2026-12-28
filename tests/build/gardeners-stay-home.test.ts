@@ -10,11 +10,14 @@ import { params, worldLavaAltitude } from '../../shared/params'
 import { wrapCoord, wrapDelta } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import { initPhysics, RAPIER } from '../../src/core/physics'
+import { drain, finished } from '../../src/core/sliced'
 import { Arrival } from '../../src/world/creatures/arrival'
 import { createCast, reshapeCast } from '../../src/world/creatures/cast'
 import { homeOf } from '../../src/world/creatures/home'
 import { Keepsakes } from '../../src/world/creatures/keepsakes'
-import { WAFT_HOME } from '../../src/world/creatures/waft/plant'
+import { manateeHome } from '../../src/world/creatures/mireFauna/manateeSite'
+import type { Gardeners } from '../../src/world/creatures/waft/garden'
+import { laidBedSteps, WAFT_HOME, type Bed } from '../../src/world/creatures/waft/plant'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
@@ -33,8 +36,8 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 const done: (() => void)[] = []
 afterEach(() => { for (const end of done.splice(0).reverse()) end() })
 
-/** A marsh whose groves are laid again on every stroke, as the terrain does it. */
-async function marsh(seed: number) {
+/** A marsh whose groves are laid again on every stroke, as the terrain does it. `shaped`: as somebody finds it who comes after that. */
+async function marsh(seed: number, shaped?: GenerateOptions) {
   await initPhysics()
   applyPlanet('swamp', seed, { nameSeed: 1, resetWorld: true, fresh: true })
   snapSeaLevel()
@@ -43,7 +46,7 @@ async function marsh(seed: number) {
     openGround(data)
     return data
   }
-  const sampler = new HeightSampler(make()), sea = worldLavaAltitude.value, { size } = sampler.data
+  const sampler = new HeightSampler(make(shaped)), sea = worldLavaAltitude.value, { size } = sampler.data
   const water: WaterIn = (x, z, of) => lavaSurfaceAt(of.lava, wrapCoord(x, of.size), wrapCoord(z, of.size), sea)
   const grounds = new Map<TerrainData, HeightSampler>(), groundOf = (of: TerrainData) => grounds.get(of) ?? grounds.set(of, new HeightSampler(of)).get(of)!
   const game = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), isPaused: false, add() {}, remove() {} } as unknown as Game
@@ -96,7 +99,9 @@ async function marsh(seed: number) {
   const waft = () => cast.whereabouts('waft', 1_800_000_000)
   /** Where somebody who joins now finds them. */
   const joined = () => { const other = createCast(context())!, at = other.whereabouts('waft', 1_800_000_000); other.dispose(); return at }
-  return { size, sampler, grottos, make, shape, stands, home, lay, joined, stays: () => cast.living.find(one => one.family.id === 'waft')!.member.stays!(context(), () => true, () => true), waft }
+  const member = <T>(id: string) => cast.living.find(one => one.family.id === id)?.member as T | undefined
+  const bed = (): Bed | undefined => { const route = member<Gardeners>('waft')?.route; return route && { site: route.site, caps: route.caps } }
+  return { size, sampler, grottos, make, shape, stands, home, lay, joined, context, bed, pool: () => member<Gardeners>('manatees')?.round(), stays: () => cast.living.find(one => one.family.id === 'waft')!.member.stays!(context(), () => true, () => true), waft }
 }
 
 const stroke = (t: number, x: number, z: number, r: number, a: number, size: number) => ({ sculpt: [{ t, x: wrapCoord(x, size), z: wrapCoord(z, size), r, a }] }) as unknown as GenerateOptions
@@ -180,3 +185,27 @@ it('lays the groves anew when the sea moves, though every one of them comes out 
   expect(grottos.laid()).toEqual(before)
   expect(grottos.laid()).not.toBe(before)
 }, 30_000)
+
+/**
+ * The bug this catches: the manatees keep clear of the gardeners' bed. After a stroke had moved it, whoever joined chose the pool
+ * of the made world beside the new bed, and those who were there had chosen theirs beside the old one: one family in two pools.
+ */
+it.each([7, 90210, 373048])('leaves the manatees in one pool for everybody when the bed is dug away, on marsh %i', async seed => {
+  const { size, shape, home, bed, pool, context } = await marsh(seed), { site } = home().plan!, was = bed()
+  expect(was, 'gardeners at work').toBeDefined()
+  expect(pool(), 'manatees to watch').toBeDefined()
+  const spots = (of: Bed) => [of.site, ...of.caps].map(({ x, z }) => [x, z])
+
+  // Wherever they work now, the pool of the made world is the one beside the bed that was laid.
+  const made = context(), choose = (now?: Bed, laid?: Bed) => drain(finished(manateeHome(now, laid).plan(made)))
+  const free = choose()!, laid = { site: free, caps: [free] }, far = { site: { x: free.x + size / 2, z: free.z }, caps: [] }
+  expect(choose(laid)).not.toEqual(free)
+  expect(choose(far, laid)).toEqual(choose(laid))
+
+  const dug = stroke(SCULPT.carve, site.x, site.z, 20, 9, size)
+  shape(dug)
+  expect(spots(drain(laidBedSteps(context()))!), 'the bed as it was laid').toEqual(spots(was!))
+  const later = await marsh(seed, dug)
+  expect(later.bed() && spots(later.bed()!), 'the bed whoever joins finds').toEqual(bed() && spots(bed()!))
+  expect(later.pool(), 'the pool whoever joins finds').toEqual(pool())
+}, 60_000)

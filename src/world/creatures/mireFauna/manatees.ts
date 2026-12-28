@@ -17,6 +17,7 @@ import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMar
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { memberOf, type Whereabouts } from '../meet'
 import type { Gardeners } from '../waft/garden'
+import { laidBedSteps } from '../waft/plant'
 import type { WorldFaunaContext } from '../worldFauna'
 import type { CastMember } from '../cast'
 import { Arrival } from '../arrival'
@@ -64,7 +65,7 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
   let garden = waft?.route, water = worldLavaAltitude.value
   let grounds = new GroundTiles(data.size)
   function* survey(now: WorldFaunaContext) {
-    const recipe = manateeHome(garden)
+    const recipe = manateeHome(garden, now.data.made && waft ? yield* laidBedSteps(now) : garden)
     const { plan, asMade, asked } = yield* homeSteps(now, recipe)
     const first = asMade ? plan : yield* livesAtSteps(now, { ...recipe, stands: () => true })
     grounds = new GroundTiles(data.size)
