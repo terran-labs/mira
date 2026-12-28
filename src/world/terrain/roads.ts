@@ -2451,7 +2451,7 @@ export function finalizeRoads(data: TerrainData): void {
           }
           setRoadHeight(data, ix, iz, besideStreams(data, x, z, heights[idx], nextH))
         }
-        const mainLoop = buildSummitTurningLoop(main.points, 'volcano', main.surface)
+        const mainLoop = buildSummitTurningLoop(main.points, 'rim', rim.surface)
         if (mainLoop) {
           gradeClosureRoads(data, [mainLoop], 0)
           data.roads.push(mainLoop)

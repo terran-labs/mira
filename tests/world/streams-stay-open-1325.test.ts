@@ -64,17 +64,7 @@ describe('no road of the last road pass buries a stream (#1325)', () => {
         }
         p.run(d)
       } })
-      const terrain = generateTerrain(seed, currentTerrainSettings(), { passes })
-      const ground = played(terrain)
-      if (terrain.layout.massif === 3) {
-        const rims = terrain.roads.filter(r => r.kind === 'rim')
-        const volcs = terrain.roads.filter(r => r.kind === 'volcano')
-        const outcome = rims.length === 0 ? 'trimmed'
-          : rims.length >= 2 ? 'turning-loop'
-          : Math.hypot(rims[0].points[rims[0].points.length - 1].x - rims[0].points[0].x, rims[0].points[rims[0].points.length - 1].z - rims[0].points[0].z) < 1
-            ? 'route-2' : 'route-1'
-        process.stdout.write(`summit ${id} ${seed}: ${outcome} (rims=${rims.length}, volcs=${volcs.length})\n`)
-      }
+      const ground = played(generateTerrain(seed, currentTerrainSettings(), { passes }))
       for (const q of open) {
         expect(ground.heightAt(q.x, q.z), `river ${q.river} is filled in at ${q.x.toFixed(0)}, ${q.z.toFixed(0)}`).toBeLessThanOrEqual(q.y)
       }
