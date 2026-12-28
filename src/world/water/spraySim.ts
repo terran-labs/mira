@@ -829,12 +829,13 @@ export class SpraySim {
   }
 
   /** A mist puff with a given life, drawing nothing from the shared random sequence. */
-  private mistAt(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, floor: number, scale: number, life: number) {
+  private mistAt(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, floor: number, scale: number, life: number, close = false) {
     if (this.dropletCount >= this.cap.droplets) { this.refused++; return }
     const o = (this.dropletCount++) * D, d = this.droplets
     d[o + DX] = x; d[o + DY] = y; d[o + DZ] = z; d[o + DVX] = vx; d[o + DVY] = vy; d[o + DVZ] = vz
     d[o + DAGE] = 0; d[o + DLIFE] = life; d[o + DSIZE] = size * scale; d[o + DFLOOR] = this.surface(x, z, floor); d[o + DKIND] = 1
-    d[o + DSEED] = hashUnit(++this.drops); d[o + DSTRETCH] = 0
+    // Mist never stretches. Its spare channel lets a small puff fade at footfall distance.
+    d[o + DSEED] = hashUnit(++this.drops); d[o + DSTRETCH] = close ? 1 : 0
   }
 
   /** Impact speed for an entry: all of the vertical speed and part of the horizontal. */
@@ -870,16 +871,30 @@ export class SpraySim {
     const run = Math.min(1, Math.max(0, (speed - 1) / 3))
     const carry = Math.min(speed, 6), lift = .67 + .33 * run
     const count = 12 + Math.round(4 * run)
-    this.requested += 2 + count
+    const start = Math.floor(hashUnit(this.drops) * count)
+    const turn = Math.PI / 10, back = Math.sin(turn), out = Math.cos(turn)
+    this.requested += 3 + count
     for (let i = 0; i < 2 + count; i++) {
       if (this.random() > this.throttle) continue
-      const outer = (i & 1) === 0, sheet = i < 2
-      const along = carry * (sheet ? (outer ? .28 : .09) : .38 + .45 * this.random())
-      const across = side * (outer ? 1 : -1) * (sheet ? 1.78 : .28 + 1.45 * this.random())
-      const up = lift * (sheet ? 2.52 : 1.48 + .96 * this.random())
-      const radius = sheet ? .145 * lift : .002 + .003 * this.random()
-      this.drop(x, y, z, along*c + across*s, up, across*c - along*s, radius, y,
-        sheet ? SHEET : STREAK, scale, false, sheet ? 1 : 4 + 2*this.random(), sheet ? .15 : 2*up/GRAVITY)
+      const outer = (i & 1) === 0, sign = outer ? side : -side
+      if (i < 2) {
+        // Turn each lip outward by 18 degrees without changing its rise or speed.
+        const forward = carry * (outer ? .28 : .09)
+        const along = forward * out - 1.78 * back, across = sign * (1.78 * out + forward * back)
+        this.drop(x, y, z, along*c + across*s, 2.52*lift, across*c - along*s, .145*lift, y, SHEET, scale, false, 1, .15)
+        continue
+      }
+      const along = carry * (.38 + .45 * this.random()), across = sign * (.28 + 1.45 * this.random())
+      const up = lift * (1.48 + .96 * this.random())
+      // Sample the whole range of widths in each print, from fine threads to loose drops.
+      const rank = (i - 2 + start) % count
+      const jitter = (this.random() - .5) * .8
+      const width = (rank === 0 || rank === count - 1 ? rank : rank + jitter) / (count - 1)
+      const radius = .0009 + .0024 * width, stretch = 4 + width + this.random()
+      this.drop(x, y, z, along*c + across*s, up, across*c - along*s, radius, y, STREAK, scale, false, stretch, 2*up/GRAVITY)
+    }
+    if (hashUnit(this.drops) <= this.throttle) {
+      this.mistAt(x, y + .025, z, .12*carry*c, .32, -.12*carry*s, .046, y, scale, .13, true)
     }
   }
 
@@ -1498,7 +1513,9 @@ export class SpraySim {
         const sheet = kind === SHEET
         const above = d[o + DY] - d[o + DFLOOR]
         const landing = d[o + DVY] < 0 ? Math.max(0, above * 16) : 1
-        alpha = Math.min(1, age * 80, landing, (1 - ageFrac) * (sheet ? 3.5 : 5))
+        const remaining = Math.min(1, (1 - ageFrac) * 3)
+        const fade = sheet ? (1 - ageFrac) * 3.5 : remaining * remaining * (3 - 2 * remaining)
+        alpha = Math.min(1, age * 80, landing, fade)
         size = d[o + DSIZE] * (sheet ? Math.min(1, age * 13) : 1)
         flaggedAlpha = alpha
       } else {
