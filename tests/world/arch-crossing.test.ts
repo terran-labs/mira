@@ -517,17 +517,14 @@ describe('the sequence', () => {
   it('counts nothing for a pause while awaiting the build and at most one second for a stall', () => {
     for (const paused of [true, false]) {
       const { transit, step } = arrive(welcomed('ice:7:3').room, true)
-      const before = ARCH_ROOM_WAIT_MS - ARCH_GAP_MS + 100
-      runFrames(step, before)
       if (paused) transit.pauseClock()
       step(30)
-      expect(transit.arriving).toBe(paused)
-      if (paused) {
-        runFrames(step, ARCH_ROOM_WAIT_MS - before - 1)
-        expect(transit.arriving).toBe(true)
-        step(0.002)
-        expect(transit.lastHold?.how).toBe('arch')
-      }
+      expect(transit.arriving).toBe(true)
+      const charged = paused ? 0 : ARCH_GAP_MS
+      runFrames(step, ARCH_ROOM_WAIT_MS - charged - 1)
+      expect(transit.arriving).toBe(true)
+      step(0.002)
+      expect(transit.lastHold?.how).toBe('arch')
     }
   })
 
