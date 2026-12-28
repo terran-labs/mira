@@ -391,8 +391,13 @@ export function buildLakeFloorLayout(data: TerrainData, sampler: HeightSampler, 
 /** `buildLakeFloorLayout`, the shore's boulders and then one lake at a time (#866). */
 function* lakeFloorLayoutSteps(data: TerrainData, sampler: HeightSampler, basins?: readonly LakeBasinDescriptor[]): Generator<SliceStep, LakeFloorLayout> {
   if (basins || !data.made) return yield* layLakeFloor(data, sampler, basins ?? resolveLakeBasins(data))
-  const made = data.made
-  return standingFloor(sampler, yield* laidOnceSteps(sampler, 'lake floor', () => layLakeFloor(made, madeGround(sampler), resolveLakeBasins(made))))
+  return standingFloor(sampler, yield* originalLakeFloor(sampler))
+}
+
+/** The lodges that shaped the original herds' routes, even if a stroke removed one. */
+export function* originalLakeFloor(sampler: HeightSampler) {
+  const ground = madeGround(sampler), made = ground.data
+  return yield* laidOnceSteps(sampler, 'lake floor', () => layLakeFloor(made, ground, resolveLakeBasins(made)))
 }
 
 /** Whether the bed holds a log: its ground at the start, the middle and the end. */

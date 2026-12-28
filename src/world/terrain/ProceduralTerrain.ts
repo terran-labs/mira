@@ -65,7 +65,7 @@ import { NaturalArches } from './NaturalArches'
 import { MaterializationPad } from './MaterializationPad'
 import { BenthicReef } from './BenthicReef'
 import { SeabedLife } from './SeabedLife'
-import { LakeFloorScenery } from './LakeFloorScenery'
+import { LakeFloorScenery, originalLakeFloor } from './LakeFloorScenery'
 import { SunkenStructures } from './SunkenStructureSystem'
 import { sunkenGateForceAt } from './sunkenStructures'
 import { springCavePoolSurfaceAt } from './springCaveLayout'
@@ -106,7 +106,7 @@ import { attachTerrainPbrRenderer } from './pbrTerrainPacks'
 import { LOD_FAR, LOD_NEAR, type TerrainMeshes, type TriangleStats, createTerrainMeshes } from './mesh'
 import { rimRoadRadius } from './roads'
 import { alpineAscentActive, alpineAscentRoute, alpineLandscapeEnabled, alpineValleyActive, alpineValleyRoute } from './alpineValley'
-import { type WaterIn, madeGround, sameWorld } from './madeGround'
+import { type WaterIn, madeGround, madeWorld, sameWorld } from './madeGround'
 import { HeightSampler, sealSeam } from './sampler'
 import { currentSculpt, type SculptStamp } from './sculpt'
 import { currentKeepOut, currentScatter } from './scatter'
@@ -156,7 +156,7 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
 import { castSteps, hasCast, reshapeCast, type CastHandle } from '../creatures/cast'
-import type { WorldFaunaContext } from '../creatures/worldFauna'
+import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext } from '../creatures/worldFauna'
 import { leadsMoveBears } from '../creatures/glacialFauna/habitat'
 import { Keepsakes } from '../creatures/keepsakes'
 import { hasGlacialBasin } from './worldTraits'
@@ -514,7 +514,21 @@ export class ProceduralTerrain implements Terrain {
     const world = data.made ?? data
     const reserved = this.faunaReserved = [...chimeObstacles(world, 'steer'), ...singerClearings(world)]
     const free = (x: number, z: number, r: number) => reserved.every(p => (x - p.x) ** 2 + (z - p.z) ** 2 >= (r + p.radius) ** 2)
-    const woods = forestOccupancy(world), clear = this.faunaMade = (x: number, z: number, r: number) => !woods.overlaps(x, z, r) && free(x, z, r)
+    const woods = forestOccupancy(world)
+    const shapedAlpine = data.made && ALPINE_FAUNA_RECIPE.matches(world)
+    const original = shapedAlpine ? this.outcroppings?.original : undefined
+    let originalSolids: SceneryOccupancy | undefined
+    if (shapedAlpine) {
+      // A guest arriving after a stroke must choose the same first home as the host.
+      const occupied = new SceneryOccupancy(world.size)
+      originalSolids = occupied
+      const add = (x: number, z: number, radius: number) => occupied.register({ x, z, radius, clearance: 0, category: 'rock' })
+      for (const rock of this.marsRocks.originalObstacles()) add(rock.x, rock.z, rock.radius)
+      for (const rock of original?.obstacles ?? []) add(rock.x, rock.z, rock.radius)
+      for (const { anchor } of (yield* originalLakeFloor(this.sampler)).lodges) add(anchor.lodgeCenter.x, anchor.lodgeCenter.z, anchor.lodgeRadius + .6)
+    }
+    const clear = this.faunaMade = (x: number, z: number, r: number) =>
+      !woods.overlaps(x, z, r) && free(x, z, r) && !originalSolids?.overlaps(x, z, r)
     // Families outlive a stroke, so all they are given here answers for the world of the moment.
     const ground = this.faunaSampler ??= new NotingSampler(data)
     ground.data = data
@@ -540,7 +554,14 @@ export class ProceduralTerrain implements Terrain {
       ...faunaGround(ground, worldLavaAltitude.value),
       lakeHabitat: habitat,
       ...flora,
-      asMade: { ...flora.asMade, clear },
+      asMade: {
+        ...flora.asMade, clear,
+        ...(originalSolids && {
+          open: (x: number, z: number, r: number) => clear(x, z, r) && !original?.rockOver(x, z, r),
+          bare: (x: number, z: number, r: number) => clear(x, z, r) && !original?.drawnOver(x, z, r),
+          stillWater: faunaGround(madeWorld(ground), worldLavaAltitude.value).stillWater,
+        }),
+      },
       grove: flora.grove ?? {
         waterAt: this.plantWaterAt, grottos: this.grottos.laid(),
         clearShore: (x, z, r) => this.lakeFloor.clearShore(x, z, r),

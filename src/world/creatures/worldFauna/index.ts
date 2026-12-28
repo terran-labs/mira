@@ -313,7 +313,7 @@ export interface WorldFaunaContext {
   /** All planned plants before any client chooses what to draw. */
   plants?: readonly WorldPlant[]
   /** The same plants, and the ground free of them, as the world was made, where somebody may shape it: homes are chosen among these (home.ts). */
-  asMade?: Pick<WorldFaunaContext, 'grove' | 'plants' | 'clear'>
+  asMade?: Pick<WorldFaunaContext, 'grove' | 'plants' | 'clear' | 'open' | 'bare' | 'stillWater'>
   /** The open leads in a frozen sea (#892), planned before the animals. */
   leads?: LeadPlan | null
   /** The terrain's own look, for what an animal builds out of the ground. Labs and tests have none. */

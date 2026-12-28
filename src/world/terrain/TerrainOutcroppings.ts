@@ -25,7 +25,7 @@ import { freezeMatrix } from '../staticMatrix'
 import type { TerrainStaticObstacle } from '../Terrain'
 import type { TerrainData } from './generate'
 import { sameValue, type GroundTiles } from './groundTiles'
-import { asLaid, someOf } from './madeGround'
+import { asLaid, laidOnceSteps, madeWorld, someOf } from './madeGround'
 import { HeightSampler } from './sampler'
 import { snowKey } from './snowKey'
 import { type CavityField, cachedShade } from './cavity'
@@ -196,7 +196,24 @@ const touched = (it: TerrainOutcropping, changed: GroundTiles) => changed.touche
 const stonesStand = (lie: readonly GraniteInstance[], next: readonly GraniteInstance[], changed: GroundTiles) =>
   sameValue(lie, next, true) && !next.some(s => changed.touches(s.x, s.z, s.radius + 8))
 
+const obstacleRadius = (it: TerrainOutcropping, single: boolean) =>
+  single ? it.radius : it.archetype <= 1 ? Math.max(2.5, Math.min(it.sx, it.sz) * 0.56) : it.radius * 0.88 + 0.6
+
+function drawnOver(items: readonly TerrainOutcropping[], talus: readonly GraniteInstance[], size: number, x: number, z: number, radius: number): boolean {
+  for (const it of items) {
+    const dx = wrapDelta(x, it.x, size), dz = wrapDelta(z, it.z, size), s = Math.sin(it.yaw), c = Math.cos(it.yaw)
+    if (((dx * c - dz * s) / (it.sx + radius)) ** 2 + ((dx * s + dz * c) / (it.sz + radius)) ** 2 < 1) return true
+  }
+  return talus.some(stone => wrapDelta(x, stone.x, size) ** 2 + wrapDelta(z, stone.z, size) ** 2 < (stone.radius + radius) ** 2)
+}
+
 export class TerrainOutcroppings implements System {
+  /** The cliff plan on the unedited mountain. Only needed after a player shapes the ground. */
+  original?: {
+    obstacles: { x: number; z: number; radius: number }[]
+    drawnOver(x: number, z: number, radius: number): boolean
+    rockOver(x: number, z: number, radius: number): boolean
+  }
   readonly group = new THREE.Group()
   private readonly recipeAssets = new Map<string, RecipeAssets>()
   private activeRecipe: OutcropRecipe | null = null
@@ -291,13 +308,7 @@ export class TerrainOutcroppings implements System {
    * round, about half its width; this is its whole footprint, long side along the cliff. Asked while planning only.
    */
   drawnOver(x: number, z: number, radius: number): boolean {
-    const size = this.size
-    for (const batch of this.batches) for (const it of batch.items) {
-      const dx = wrapDelta(x, it.x, size), dz = wrapDelta(z, it.z, size), s = Math.sin(it.yaw), c = Math.cos(it.yaw)
-      if (((dx * c - dz * s) / (it.sx + radius)) ** 2 + ((dx * s + dz * c) / (it.sz + radius)) ** 2 < 1) return true
-    }
-    for (const stone of this.talusStones) if (wrapDelta(x, stone.x, size) ** 2 + wrapDelta(z, stone.z, size) ** 2 < (stone.radius + radius) ** 2) return true
-    return false
+    return drawnOver(this.items, this.talusStones, this.size, x, z, radius)
   }
 
   /** Whether a cliff's rock stands above the ground within `r` of a spot: all of it, where obstacles() has a circle in the middle (#820). */
@@ -436,23 +447,45 @@ export class TerrainOutcroppings implements System {
     yield
     const { standing: items, planned } = bands ? planBands(this.sampler, anchors) : { standing: anchors, planned: anchors }
     yield
-    const assets = recipe && items.length ? this.ensureRecipeAssets(recipe) : null
+    const assets = recipe && (items.length || (bands && asLaid(items).length)) ? this.ensureRecipeAssets(recipe) : null
     const variants = bands && assets ? yield* this.variantShellSteps(recipe, assets, items) : null
     const knobs = variants ? someOf(items, it => !!it.variant) : [], walls = variants ? someOf(items, it => !it.variant) : items
     /** What is left of some stones once those buried in a wall or a knob are out. */
-    const clearOfCliffs = function* (stones: GraniteInstance[]): Generator<SliceStep, GraniteInstance[]> {
+    const clearOfCliffs = function* (stones: readonly GraniteInstance[], fixed = false): Generator<SliceStep, GraniteInstance[]> {
       yield
-      const left = yield* outsideCliffsSteps(stones, walls, assets!.geometries[0], data.size)
+      const left = yield* outsideCliffsSteps(stones, fixed ? asLaid(walls) : walls, assets!.geometries[0], data.size)
       yield
-      return variants ? yield* outsideCliffsSteps(left, knobs, variants[0], data.size) : left
+      return variants ? yield* outsideCliffsSteps(left, fixed ? asLaid(knobs) : knobs, variants[0], data.size) : left
     }
     // Planted, then cleared of stones buried in any cliff (#821); survivors keep their poses. Planted from the
     // whole plan: only so many cliffs get stones, and one left out would pass its turn to another, whose new
     // boulders could land on a vehicle parked in a saved world (#1169).
-    const debris = bands && assets ? yield* clearOfCliffs(yield* plantTalusSteps(data, this.sampler, planned)) : []
+    const talus = bands && assets ? yield* plantTalusSteps(data, this.sampler, planned) : []
+    const debris = bands && assets ? yield* clearOfCliffs(talus) : []
     yield
     // A knob's own scree (#1033), kept out of the rock of every wall and knob.
-    const scree = variants ? yield* clearOfCliffs(plantKnobAprons(data, this.sampler, knobs, knobScreeShare.value)) : []
+    const aprons = variants ? plantKnobAprons(data, this.sampler, knobs, knobScreeShare.value) : []
+    const scree = variants ? yield* clearOfCliffs(aprons) : []
+    // Capture before adopt() combines old and new sites. A stone buried in the original wall
+    // must stay out of the original obstacle list even if the wall has since disappeared.
+    const ground = data.made && bands && assets ? madeWorld(this.sampler) : undefined
+    this.original = ground && assets ? yield* laidOnceSteps(this.sampler, `animal cliffs ${planned.length} ${knobScreeShare.value}`, function* () {
+      const cliffs = asLaid(items), originalWalls = asLaid(walls), originalKnobs = asLaid(knobs)
+      const loose = yield* clearOfCliffs(asLaid(talus), true)
+      const apron = variants ? yield* clearOfCliffs(asLaid(aprons), true) : []
+      const obstacles = cliffs.filter(it => it.solid).map(it => ({ x: it.x, z: it.z, radius: obstacleRadius(it, false) }))
+      for (const stone of [...apron, ...loose]) if (stone.solid) obstacles.push({ x: stone.x, z: stone.z, radius: stone.radius })
+      let shells: CliffRock[] | undefined
+      return {
+        obstacles,
+        drawnOver: (x: number, z: number, r: number) => drawnOver(cliffs, loose, ground.data.size, x, z, r),
+        rockOver(x: number, z: number, r: number) {
+          shells ??= [new CliffRock(originalWalls, assets.geometries[0], ground),
+            ...(variants ? [new CliffRock(originalKnobs, variants[0], ground)] : [])]
+          return shells.some(rock => rock.over(x, z, r))
+        },
+      }
+    }) : undefined
     const snow = snowKey(data)
     const kept = changed && recipe === this.activeRecipe && data.size === this.size && snow === this.snow ? changed : null
     if (kept && this.stands(items, debris, scree, kept)) {
@@ -616,7 +649,7 @@ export class TerrainOutcroppings implements System {
     const single = this.activeRecipe?.buttresses === 'single'
     for (const [i, it] of items.entries()) if (it.solid) {
       stand(it, it.variant && variants ? variants[0] : shellOf(it, i))
-      const radius = single ? it.radius : it.archetype <= 1 ? Math.max(2.5, Math.min(it.sx, it.sz) * 0.56) : it.radius * 0.88 + 0.6
+      const radius = obstacleRadius(it, single)
       this.solidObstaclesList.push({ x: it.x, z: it.z, radius, topY: it.topY })
     }
     for (const [stones, drawer] of [[this.knobStones, this.knobScree], [this.talusStones, this.talus]] as const) {
