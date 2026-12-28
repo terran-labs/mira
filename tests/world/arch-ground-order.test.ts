@@ -23,7 +23,11 @@ import type { Game } from '../../src/core/Game'
 import { emptyInput } from '../../src/core/Input'
 import { seaFloeBasins, seaLeadCount, seaLeadGreatCount, seaLeadPools } from '../../shared/seaLeadParams'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
-import { archWorldSea, archWorldSettings, asPlayed } from '../../src/world/arch/archGround'
+import { archOnPlanet, type ArchSeat, archWorldSea, archWorldSettings, asPlayed } from '../../src/world/arch/archGround'
+import { territories } from '../../src/world/creatures/drylandFauna/lizards/habitat'
+import { settleDesertFlora } from '../../src/world/terrain/biomeFlora/desertLayout'
+import { lavaSurfaceAt } from '../../src/world/terrain/lava'
+import { SCULPT, setSculptSource } from '../../src/world/terrain/sculpt'
 import { archGroundOf, archSite } from '../../src/world/arch/archLayout'
 import type { ArchSite } from '../../src/world/arch/contract'
 import { worldArch } from '../../src/world/arch/params'
@@ -34,7 +38,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { type BootGround, terrainKey } from '../../src/world/terrain/bootTerrain'
 import { applyRealHoleOpenings, serializeRealHoleState } from '../../src/world/terrain/caves/realHoles'
-import type { TerrainData } from '../../src/world/terrain/generate'
+import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -75,6 +79,54 @@ function firstWorld(game: object, seed: number, fresh: () => TerrainData): Groun
 }
 
 describe('world arch ground (#993)', () => {
+  it('keeps the same trees, desert plants and lizard runs when the sea moves the ring during a dig', async () => {
+    const seed = 1, recipe = 'desert'
+    applyPlanet(recipe, seed, { source: 'preset', fresh: true })
+    params.set(worldArch.def.id, true, 'preset')
+    params.set('terrain.treeCover', 1, 'preset')
+    params.set(worldLavaAltitude.def.id, 27, 'preset')
+    snapSeaLevel()
+    const settings = currentTerrainSettings()
+    const fresh = () => ({ ...sharedTerrain(seed, settings, { sealed: true }) })
+    const resident = ground(seed, fresh), visitor = ground(seed, fresh)
+    const sculpt = [{ t: SCULPT.carve, x: 210, z: 330, r: 16, a: 5 }]
+    // Let the real request decide whether to ask for the original ground too.
+    async function dig(page: Ground, lowerSea = false) {
+      const worker = Object.assign(new EventTarget(), {
+        postMessage({ key, arch, made }: { key: string; arch?: ArchSeat; made?: boolean }) {
+          if (!arch) return // The old worker also hears when its cave job ends.
+          const data = generateTerrain(seed, settings, { sculpt, made, arch: archOnPlanet(arch) })
+          if (data.made) asPlayed(data.made)
+          if (lowerSea) params.set(worldLavaAltitude.def.id, 0, 'preset')
+          worker.dispatchEvent(new MessageEvent('message', { data: { key, data } }))
+        },
+      })
+      Object.assign(page, { worker, building: 1, reshapeToken: 1 })
+      const steps = page.rebuildSteps(1)
+      await steps.next().value
+      steps.next()
+      steps.return(undefined)
+      const data = page.data.made!
+      const water = (x: number, z: number, world: TerrainData) => lavaSurfaceAt(world.lava, x, z, 0)
+      const { layout, space } = drain(settleDesertFlora(page.sampler, water))
+      const courts = drain(territories({ data, sampler: new HeightSampler(data), desertPlants: space,
+        liquidHeightAt: (x, z) => water(x, z, data) }))
+      return { site: data.worldArch, trees: data.trees, plants: layout.sites, courts }
+    }
+    setSculptSource(() => sculpt)
+    try {
+      const late = await dig(resident, true)
+      const corrected = await dig(resident), joined = await dig(visitor)
+      expect(late.site).not.toEqual(joined.site)
+      expect(joined.courts.length).toBeGreaterThan(0)
+      expect(corrected).toEqual(joined)
+    } finally {
+      setSculptSource(null)
+      resident.game.world.free()
+      visitor.game.world.free()
+    }
+  }, 60_000)
+
   it('keeps the same bears, Bigfoot walk and home for a resident and a visitor after a dig', () => {
     // The approach clips the edge of a redwood grove. A distant stroke leaves the grove alone.
     const seed = 1, recipe = 'alpine'
