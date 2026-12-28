@@ -318,7 +318,11 @@ export const streamBanksPass: TerrainPass = {
         }
       }
     }
-    for (const w of built) w.r.drops = findDrops(w.r.points)
+    for (const { r } of built) {
+      // A new list: whoever asked for the water's height before this step left the old heights compiled under the old one (lava.ts).
+      r.points = r.points.slice()
+      r.drops = findDrops(r.points)
+    }
     // The tile's first and last rows are one line of ground.
     for (let k = 0; k < n; k++) for (const [a, b] of [[k * n, k * n + n - 1], [k, (n - 1) * n + k]]) {
       const v = Math.abs(h[a] - before[a]) >= Math.abs(h[b] - before[b]) ? h[a] : h[b]
