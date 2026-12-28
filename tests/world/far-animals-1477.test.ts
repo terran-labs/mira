@@ -10,11 +10,13 @@ import { createGlacialResidents } from '../../src/world/creatures/glacialFauna'
 import { createIceFauna } from '../../src/world/creatures/iceFauna'
 import { atBank } from '../../src/world/creatures/obsidianFauna/fireBirds'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
+import { updateCurve } from '../../src/world/curve'
 import { applyPlanet } from '../../src/world/planets'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
+import { mountFloes } from '../../src/world/terrain/floes/mount'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { setSeaLeads } from '../../src/world/terrain/seaIce'
@@ -22,7 +24,7 @@ import { leadEdgeAt } from '../../src/world/terrain/seaLeads'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { sharedTerrain } from './sharedTerrain'
 
-// The bugs this file would catch (#1477): animals whose shaders the entry leaves for later although somebody stands
+// The bugs this file would catch (#1477): animals and ice floes whose shaders the entry leaves for later although somebody stands
 // beside them, that show before those shaders are there, or that stay away from a player who has reached them.
 
 const NOW = 1_800_000_000
@@ -99,6 +101,39 @@ it('leaves the small life under the ice and the seals\' polished ice for later o
     const track = scene.getObjectByName('Seal trail')!, seal = fauna.whereabouts('seal', NOW)!
     keepsTheRule(group('Seal trail'), { x: seal.x, y: seal.y + 3, z: seal.z }, data.size, () => track.visible, standAt)
   } finally { fauna.dispose() }
+})
+
+it('leaves the ice floes for later only where the planet hides every one of them', () => {
+  applyPlanet('ice', 526290)
+  snapSeaLevel()
+  const data = sharedTerrain(526290, currentTerrainSettings()), keeper = new LeadKeeper()
+  keeper.sync(data, 1, true)
+  setSeaLeads(true, (x, z) => leadEdgeAt(keeper.plan, x, z), null, keeper.plan)
+  const { scene, camera, systems, game, group } = stage()
+  const system = mountFloes(game, { leads: () => keeper.plan, seed: () => 526290, data: () => data, riders: () => [] }), { floes } = system
+  systems.push(system)
+  const shown = () => scene.children.some(mesh => mesh.name.startsWith('ice-floes') && mesh.visible)
+  const standAt = (at: Spot & { y: number }) => {
+    camera.position.set(at.x, at.y, at.z)
+    updateCurve(camera.position, data.size)
+    system.renderUpdate!(0, 0)
+  }
+  try {
+    expect([...system.precompileMeshes!()].length).toBeGreaterThan(0)
+    const slab = floes.arrival()!, home = { x: slab.x, y: slab.y + 3, z: slab.z }
+    // What the entry is told about a landing is what a frame there draws, from a driver's seat and from the air.
+    const said = new Set<boolean>()
+    for (const above of [3, 60]) for (let i = 0; i < 256; i++) {
+      const at = { x: (i % 16 / 16 - .5) * data.size, y: home.y + above, z: (Math.floor(i / 16) / 16 - .5) * data.size }
+      standAt(at)
+      expect(floes.drawnFrom(at), `${at.x}, ${at.y}, ${at.z}`).toBe(shown())
+      said.add(shown())
+    }
+    expect(said.size, 'some places see slabs and some do not').toBe(2)
+    standAt(home)
+    keepsTheRule(group('Ice floes'), home, data.size, shown, standAt)
+    console.info(`metres to the nearest slab from the start: ${floes.awayFrom({ x: 0, z: 0 }).toFixed(0)}`)
+  } finally { system.dispose!() }
 })
 
 it('leaves the bears\' fishing holes for later only where nobody can see them', () => {
