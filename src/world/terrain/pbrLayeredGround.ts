@@ -202,14 +202,13 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
       // along it. The seam between two beds falls on the generated bed line. No tap is added.
       // Where the cliff draws no beds (a phone below High) such a seam would rule level lines of its own: there the
       // pair changes with the place on the wall instead, up it and along it, and one copy fades into the next.
-      const bedShift = !!look.bedShift
-      const turns = fields.x.mul(4).add(fields.y.mul(vec2(3, bedShift ? 9 : 3))).toVar()
-      if (bedShift && (drawn || !bedded)) {
+      const turns = fields.x.mul(4).add(fields.y.mul(vec2(3, 9))).toVar()
+      if (drawn || !bedded) {
         const climb = dot(at, vec3(0.55, 0.7, 0.35)).div(look.tile[0])
         turns.y.addAssign(drawn ? select(drawn, float(0), climb) : climb)
       }
       const copies = turns.floor().toVar()
-      if (bedShift && bedded) copies.y.addAssign(drawn ? select(drawn, inBeds.floor().mul(5), float(0)) : inBeds.floor().mul(5))
+      if (bedded) copies.y.addAssign(drawn ? select(drawn, inBeds.floor().mul(5), float(0)) : inBeds.floor().mul(5))
       const betweens = turns.fract().toVar()
       // A wall is read from the sides it faces. Two sides averaged wash each other out, so the blend is
       // narrow (the normal's eighth power, less a twentieth), and a side with almost no weight is not read.
