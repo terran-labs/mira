@@ -7,7 +7,7 @@
  * and a guest whose saved spot is now inside a wall, a column, a tower or a foundation being left
  * there, wedged in geometry with no way out. And a deck stacked on another one hanging in the air, or a column of it
  * standing where a ramp arrives, in front of a door or in a pool. And a dome whose doorways point another way as soon
- * as the piece beside it makes them one base.
+ * as the piece beside it makes them one base. And a bridge in the air that walls off the ground under it.
  */
 import { beforeAll, describe, expect, it } from 'vitest'
 import { initPhysics, createWorld, type RAPIER } from '../../src/core/physics'
@@ -83,6 +83,17 @@ describe('what is solid in what a player built', () => {
     const second: BuildPiece = { ...ramp, id: 5, z: 9.6, x2: -8.5, z2: 9.6 }
     free(built(...tower, ramp, second), floors[1], [-12, -7.5], [-3, 3], 'where the first of two ramps arrives')
     free(built(...tower, ramp, second), floors[1], [-7.5, -3], [7, 9], 'where the second arrives')
+  })
+
+  it('a bridge in the air: the ground under it is open from side to side, but for its pillars', () => {
+    const span = (x2: number, y2: number, g: 0 | 1, y = y2): BuildPiece => ({ ...piece(1, 'span', -60, y, 0, g), x2, y2, z2: 0, g2: 0 })
+    const bridge = built(span(60, 12, 0)), along = Array.from({ length: 111 }, (_, i) => i - 55)
+    const pillars = along.filter(x => on(bridge, x, 0, 0))
+    expect(pillars).toContain(0)
+    expect(pillars.filter(x => [-30, 0, 30].every(at => Math.abs(x - at) > 2.5)), 'between them').toEqual([])
+    for (const x of [-50, -20, 20, 50]) free(bridge, 0, [x, x], [-12, 12], `somebody driving across under it at ${x}`)
+    // A ramp off the ground still goes all the way down at its sides.
+    expect(on(built(span(0, 12, 1, 0)), -48, 0, 4.4), 'beside the foot of a ramp').toBe(true)
   })
 
   // Both on one plaza, the deck reaching over the door or the water: a column of it would stand just there.
