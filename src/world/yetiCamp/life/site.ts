@@ -31,7 +31,7 @@ export function campClearing(size: number, plants: readonly WorldPlant[], trunks
 }
 
 /** The summit tarn, spring pools and rivers are separate from the resident survey's lakes. */
-function dry(data: Waters, x: number, z: number, radius: number): boolean {
+export function dry(data: Waters, x: number, z: number, radius: number): boolean {
   const { size, lava } = data
   const overlaps = (p: { x: number; z: number; radius: number }) =>
     wrapDelta(x, p.x, size) ** 2 + wrapDelta(z, p.z, size) ** 2 <= (radius + p.radius) ** 2

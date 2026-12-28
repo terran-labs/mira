@@ -1,31 +1,45 @@
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import * as T from 'three/webgpu'
 import { params } from '../../shared/params'
+import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import { faunaRange, faunaShield } from '../../shared/faunaParams'
+import { onZorbPulse } from '../../src/vehicles/zorb'
 import { drain } from '../../src/core/sliced'
 import type { Game, System } from '../../src/core/Game'
 import { qualityLevel, qualityProfile } from '../../src/core/quality'
 import { Arrival } from '../../src/world/creatures/arrival'
+import * as curve from '../../src/world/curve'
 import { MIRE_CAST, type MireFamily } from '../../src/world/creatures/mireFauna'
-import { planMire } from '../../src/world/creatures/mireFauna/bank'
+import { frogPads, planMire, rippleRest } from '../../src/world/creatures/mireFauna/bank'
 import { loafShift } from '../../src/world/creatures/mireFauna/models/capybara'
 import { ROUND } from '../../src/world/creatures/mireFauna/motion'
-import { disturbanceListeners } from '../../src/world/disturbance'
+import { disturbanceListeners, DISTURBANCE_LASER, emitDisturbance } from '../../src/world/disturbance'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planetRecipes'
 import { setDayClock } from '../../src/world/sky/dayCycle'
+import { sunDayLength, sunSpatialScale, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
+import { buildGrottoLayout } from '../../src/world/terrain/Grottos'
+import { createGrove, MIRE_LOD } from '../../src/world/terrain/mireFlora/grove'
+import { lobeGrove } from '../../src/world/terrain/mireFlora/lobeGrove'
 import { mirePlants } from '../../src/world/terrain/mireFlora/planting'
+import { LodField } from '../../src/world/lod/lodTransitions'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { worldSeaKind } from '../../src/world/terrain/settings'
-import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
+import { springCavePoolSurfaceAt } from '../../src/world/terrain/springCaveLayout'
+import { waterRiverLines } from '../../src/world/water/falls'
+import { orderFor, trackedAcrossWater } from '../../src/world/water/acrossSurface'
+import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
+import { forEachWildlife, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { wildlifeMarkSourceCount } from '../../src/world/wildlifeMarks'
 import { wrapCoord } from '../../shared/wrap'
 import { sharedTerrain } from './sharedTerrain'
 
 const mire = PLANETS.find(p => p.id === 'swamp')!
 const settings = settingsForRecipe(mire)
-const saved = [qualityProfile,qualityLevel,worldSeaKind].map(p => [p.def.id,p.value] as const)
+const saved = [qualityProfile,qualityLevel,worldSeaKind,faunaRange,faunaShield,sunDayLength,sunSpatialScale,sunTimeOfDay]
+  .map(p => [p.def.id,p.value] as const)
 afterEach(() => {
   setDayClock(() => Date.now()/1000)
   for (const [id,value] of saved) params.set(id,value)
@@ -99,7 +113,8 @@ it.each([373048,1,4242,90210])('keeps the Mire family in step on safe ground thr
         expect(link.hx*Math.cos(yaw)-link.hz*Math.sin(yaw),'the link has her facing elsewhere at '+t).toBeGreaterThan(.999)
       }
       scene.updateMatrixWorld(true)
-      maxDraws = Math.max(maxDraws,draws.filter(m => m.visible && m.name!=='Wildlife warm-up').length)
+      const light = scene.getObjectByName('Mire frog shade and glow')!
+      maxDraws = Math.max(maxDraws,draws.filter(m => m.visible && m.name!=='Wildlife warm-up').length+Number(light.visible))
       for (let i=0; i<roots.length; i++) {
         const root = roots[i], {x,y,z} = root.position
         const ground = sampler.heightAt(x,z)
@@ -150,6 +165,183 @@ it.each([373048,1,4242,90210])('keeps the Mire family in step on safe ground thr
       expect(run.scene.children).toHaveLength(0)
     }
     expect(registrations()).toEqual(before)
+  }
+})
+
+it('gives both visitors the same occupied Ripple Pads on the public Mire', () => {
+  params.set(worldSeaKind.def.id,1)
+  const data = sharedTerrain(canonicalSeed('swamp'),settings,{sealed:true})
+  const sampler = new HeightSampler(data), normal = new T.Vector3()
+  const ground = (x: number,z: number) => sampler.heightAt(x,z)
+  const rivers = waterRiverLines(data,sampler,0)
+  const seated = data.settings.riverSeating && !data.settings.waterwaysV2
+  const water = (x: number,z: number) => springCavePoolSurfaceAt(data.caves ?? [],x,z,
+    lavaSurfaceAt(data.lava,x,z,0,rivers,seated ? ground(x,z) : undefined))
+  const grottos = buildGrottoLayout(data,ground,(x,z)=>1-sampler.normalAt(x,z,normal).y,
+    water,(x,z)=>ground(x,z)<=water(x,z),1,0,.5)
+  function visit(mobile: boolean) {
+    params.set(qualityProfile.def.id,mobile ? 1 : 2)
+    params.set(qualityLevel.def.id,mobile ? 2 : 3)
+    const grove = createGrove(new T.Scene(),sampler,water,grottos)!
+    try {
+      const cups = grove.cups!.items
+      const ctx = {data,sampler,game:{} as Game,liquidHeightAt:water,grove:{waterAt:water,grottos}}
+      const { bank } = planMire(ctx)!
+      // A late visitor can find a driver's spring already bent.
+      if (mobile) for (const cup of cups) cup.leaves[2].tilt.setFromAxisAngle(new T.Vector3(0,0,1),.25)
+      const choose = frogPads(ctx,bank)
+      const places = choose(cups).slice(0,3)
+      expect(places.length).toBeGreaterThan(0)
+      expect(new Set(places).size).toBe(places.length)
+      const seats = places.map(i => {
+        expect(cups[i].p.kind).toBe('ripple')
+        return [0,1].map(end => rippleRest(cups[i],end,new T.Vector3()))
+      })
+      // A rebuilt grove can keep the same stems with one landing underwater.
+      const wet = seats[0][1].clone()
+      wet.x = wrapCoord(wet.x,data.size)
+      wet.z = wrapCoord(wet.z,data.size)
+      ctx.grove.waterAt = (x,z) => Math.hypot(x-wet.x,z-wet.z)<.01 ? wet.y+.01 : water(x,z)
+      expect(choose([...cups])).not.toContain(places[0])
+      return seats
+    } finally {
+      grove.dispose()
+    }
+  }
+  expect(visit(true)).toEqual(visit(false))
+})
+
+// Crowd all nine into drawing range, with the pads on the next image of
+// the bank. A pulse used to flash and sound a whole world from its frog.
+it.each([false,true])('keeps the bank frogs, limits draws and wraps the pad shield (mobile %s)', mobile => {
+  params.set(qualityProfile.def.id,mobile ? 1 : 2)
+  params.set(qualityLevel.def.id,mobile ? 2 : 3)
+  for (const p of [worldSeaKind,faunaShield,faunaRange]) params.set(p.def.id,1)
+  setDayClock(() => 1800000000)
+  const sampler = new HeightSampler(sharedTerrain(373048,settings)), {data} = sampler
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const game = {scene,camera,isPaused:false} as unknown as Game
+  let pads: ReturnType<typeof lobeGrove> | undefined
+  const tilt = new T.Quaternion()
+  const ctx = { game,sampler,data,arrival:new Arrival(data,sampler),liquidHeightAt:()=>0,
+    garden:{layout:()=>[],tend(){},lantern(){}},
+    grove:{grottos:[],waterAt:()=>pads ? -Infinity : 0,cups:()=>pads?.items,tiltAt:()=>tilt} }
+  const plan = planMire(ctx)!, {x,z} = plan.bank, y = plan.water
+  plan.frogs = [
+    {kind:'crown',x:x-4,y,z:z-4,yaw:0,scale:1},
+    {kind:'lantern',x:x-4,y,z:z+4,yaw:0,scale:1},
+  ]
+  camera.position.set(x,y+2,z)
+  const owners = vi.spyOn(curve,'setCurveOwner')
+  const family = drain(MIRE_CAST.create(ctx))
+  const light = scene.getObjectByName('Mire frog shade and glow') as T.InstancedMesh
+  const pivots = new Map(owners.mock.calls)
+  owners.mockRestore()
+  const drawn = () => family.roots.filter(r=>r.name.startsWith('Tree frog') && r.visible)
+  const count = () => {
+    let n = 0
+    forEachWildlife((_x,_y,_z,_r,_b,id) => { if (id==='mire-frog') n++ })
+    return n
+  }
+  const sound = new T.Vector3()
+  const off = onZorbPulse((_ball,centre)=>sound.copy(centre))
+  const material = new T.MeshBasicMaterial()
+  try {
+    expect(count()).toBe(6)
+    const bank = drawn().map(r=>r.position.clone())
+    expect(bank).toHaveLength(6)
+    // A vehicle leans the plant. At the same room time the frogs must
+    // turn with their leaves about the stem, even without a pad in view.
+    const facing = drawn().map(r=>r.quaternion.clone())
+    tilt.setFromAxisAngle(new T.Vector3(1,0,0),.24)
+    family.update(.5)
+    drawn().forEach((root,i)=>{
+      const stem = plan.frogs[Math.floor(i/3)]
+      const carried = bank[i].clone().sub(stem).applyQuaternion(tilt).add(stem)
+      expect(root.position.distanceTo(carried)).toBeLessThan(.0001)
+      expect(root.quaternion.angleTo(facing[i].premultiply(tilt))).toBeLessThan(.0001)
+    })
+    tilt.identity()
+    pads = lobeGrove(scene,[-5,0,5].map(d=>({kind:'ripple',x:x+data.size+3,y,z:z-data.size+d,
+      radius:4,yaw:0,scale:.83})),data.size,material,{field:new LodField(MIRE_LOD,1),masked:false})
+    family.update(1)
+    expect(count()).toBe(9)
+    expect(drawn()).toHaveLength(6)
+    expect(family.roots.filter(r=>/^Tree frog (lantern|crown)/.test(r.name)).map(r=>r.position)).toEqual(bank)
+    const rider = family.roots.find(r=>r.name==='Tree frog ripple 1')!
+    const at = rider.getWorldPosition(new T.Vector3())
+    camera.position.copy(at).y++
+    family.update(2)
+    expect(rider.visible).toBe(true)
+    // Detached coats and eyes at every distance must bend with their
+    // own blade, including across the seam. Bank frogs keep their bend.
+    const origins = new Set<T.Object3D>()
+    for (const root of family.roots.filter(r=>r.name.startsWith('Tree frog'))) {
+      const meshes = root.parent!.children.filter(m=>m instanceof T.SkinnedMesh && m.name.startsWith(root.name+','))
+      expect(meshes.length).toBeGreaterThan(0)
+      const pivot = pivots.get(meshes[0])
+      for (const mesh of meshes) expect(pivots.get(mesh)).toBe(pivot)
+      if (root.name.includes('ripple')) {
+        expect(pivot?.userData.rigidCurveRoot).toBe(true)
+        expect(pivot!.getWorldPosition(new T.Vector3()).distanceTo(root.getWorldPosition(new T.Vector3()))).toBeLessThan(5)
+        origins.add(pivot!)
+      } else expect(pivot).toBeUndefined()
+    }
+    expect(origins.size).toBe(3)
+    emitDisturbance(at.x,at.y,at.z,.1,9,DISTURBANCE_LASER)
+    family.update(2.02)
+    const flash = scene.getObjectByName('creature-zorb-shield')!
+    expect(flash.visible).toBe(true)
+    expect(flash.position.distanceTo(at)).toBeLessThan(rider.userData.shieldBounds.radius)
+    expect(sound).toEqual(flash.position)
+    // A distant caller used to be culled before its neighbours' leaves
+    // were in sight. Watch the actual far coats and the shared halo draw.
+    for (const p of [sunDayLength,sunSpatialScale,sunTimeOfDay]) params.set(p.def.id,0)
+    // Sorting before water always passes a generic transparency audit
+    // but lets the pond paint over the glow for a driver on the bank.
+    expect(trackedAcrossWater().get(light)).toBe('above')
+    expect(light.renderOrder).toBeGreaterThan(WATER_RENDER_ORDER)
+    expect(orderFor(light.renderOrder,true)).toBeLessThan(WATER_RENDER_ORDER)
+    const powers = light.geometry.attributes.frogLight
+    const callers = new Set<string>()
+    const start = 1800000000-family.plan!.offset
+    let clock = start
+    setDayClock(()=>clock)
+    camera.position.copy(at).y += 30
+    for (let j=0;j<120;j++) {
+      clock = start+j/8
+      family.update(3+j/8)
+      const speaking = drawn().filter(r=>r.getObjectByName('throat')!.userData.voice>0)
+      expect(speaking.length).toBeLessThanOrEqual(1)
+      if (!speaking.length) continue
+      const singer = speaking[0]
+      const coat = scene.getObjectByName(singer.name+', far coat')!
+      expect(coat.visible).toBe(true)
+      expect(coat.userData.frog).toBe(singer.getObjectByName('throat')!.userData)
+      expect(light.visible).toBe(true)
+      expect(light.count).toBe(1)
+      expect(powers.getX(0)).toBeGreaterThan(0)
+      if (singer.name.includes('ripple')) callers.add(singer.name)
+    }
+    expect(callers.size).toBeGreaterThan(1)
+    params.set(sunTimeOfDay.def.id,12)
+    for (let j=0;j<120;j++) {
+      clock = start+j/8
+      family.update(18+j/8)
+      expect(light.visible).toBe(false)
+    }
+    pads.dispose()
+    pads = undefined
+    family.update(34)
+    expect(count()).toBe(6)
+    expect(rider.visible).toBe(false)
+    expect(flash.visible).toBe(false)
+  } finally {
+    off()
+    family.dispose()
+    expect(trackedAcrossWater().has(light)).toBe(false)
+    pads?.dispose()
+    material.dispose()
   }
 })
 

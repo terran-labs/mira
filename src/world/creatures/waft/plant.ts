@@ -9,6 +9,7 @@ import { materializationPointOf } from '../../terrain/spawn'
 import { livesAtSteps, type HomeRecipe } from '../home'
 import { MIRE_HOME, mireHomeSteps } from '../mireFauna/bank'
 import type { WorldFaunaContext } from '../worldFauna'
+import { capAt } from './route'
 import { chooseGardenSteps, type GardenSpot } from './site'
 
 // Across the opening, back into the bed, and height in metres. The pair
@@ -103,4 +104,16 @@ export const WAFT_HOME: HomeRecipe<WaftPlan> = {
     for (let i = 0; i <= steps; i++) if (!untouched(eye.x + x * i / steps, eye.z + z * i / steps, 4)) return false
     return true
   },
+}
+
+/** A bed and the caps the two of them work on: all that a family keeping clear of them has to know. */
+export interface Bed { readonly site: { x: number; z: number }; readonly caps: readonly { x: number; z: number }[] }
+
+/** Their bed as the world was made, wherever they work now. */
+export function* laidBedSteps(ctx: WorldFaunaContext): Generator<SliceStep, Bed | undefined> {
+  const plan = ctx.garden && (yield* livesAtSteps(ctx, { ...WAFT_HOME, stands: () => true }))
+  if (!plan) return
+  const { seed, settings: { look } } = ctx.data, caps: Bed['caps'][number][] = []
+  for (const p of plan.plants) { caps.push(capAt(seed, look, plan.site, p).summit); yield }
+  return { site: plan.site, caps }
 }

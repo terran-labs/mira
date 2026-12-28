@@ -253,6 +253,13 @@ it('points the map and Search at the same beluga beyond the horizon and clears b
       expect(found[0]).toMatchObject({ x: at.x, z: at.z })
       expect(found[0].words).toContain('white whale')
     }
+    // Slow frames leave the drawn family behind the room's clock. A link's lens went by the clock, and she swam out of its picture.
+    clock += 2
+    fauna.update(55.1)
+    const mother = fauna.whereabouts('beluga:1', clock)!, drawn = mother.drawn!()!, shown = fauna.animals().find(a => a.name === 'Beluga 1')!
+    const off = (a: { x: number; z: number }) => Math.hypot(wrapDelta(a.x, shown.x, data.size), wrapDelta(a.z, shown.z, data.size))
+    expect(off(drawn)).toBeLessThan(.01)
+    expect(off(mother)).toBeGreaterThan(1)
     setSeaLeads(false, () => Infinity, null)
     expect(marks()).toHaveLength(0)
     expect(results()).toHaveLength(0)

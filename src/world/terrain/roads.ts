@@ -1696,7 +1696,7 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): { road
       profile(points, false, last.y, rejoinPt.y)
     } else {
       // Smooth G1-continuous summit teardrop staying within the 0.29*R overlook extent and
-      // u <= uSummit + 0.185*R so upper-flank spring-outlet caves (e.g. Alpine 7) stay clear (#1325).
+      // u <= uSummit + 0.185*R so upper-flank springs (e.g. Alpine 7) stay clear (#1325).
       points = [{ ...last }]
       u = uSummit; w = 0
       curve(uSummit - 0.01 * R, side * 0.143 * R, uSummit, side * 0.266 * R, uSummit + 0.055 * R, side * 0.289 * R)

@@ -11,23 +11,40 @@ import type { CastFamily, CastMember } from '../cast'
 import { memberOf, planWay, planWhereabouts, type Whereabouts } from '../meet'
 import type { CreaturePlan } from '../plan'
 import type { WorldFaunaContext } from '../worldFauna'
+import { roundThePieces, type Way } from '../ways'
 import { birdBodies, birdFrames } from './birdBodies'
 import type { CoolGround } from './birdTraffic'
 import { birdEncounter, NOTICE, sampleBirds } from './birdEncounter'
-import { glassBankSteps, type GlassBank } from './glassBank'
+import { glassBankSteps, perchOf, ROOSTS, type GlassBank } from './glassBank'
 import { glassFlight, gliderFrame } from './glassFlight'
 import { planEmberlings } from './pack'
+
+/** How far a Glasswing's open wing reaches from the middle of it, metres. */
+export const GLASSWING_REACH = 2.3
+/** A bird higher than this over the Emberling flies above the picture of it, metres. */
+const OVERHEAD = 3
+/** One that will be lower than that so soon counts as low already, seconds. */
+const LANDING = 3
+
+/** The bank they keep, with their roosts and the glass they walk on. */
+function* glassWays(bank?: GlassBank): Generator<Way> {
+  if (!bank) return
+  yield {x:bank.x,z:bank.z,radius:6}
+  for (const i of ROOSTS.keys()) yield {...perchOf(bank,i),radius:2.1}
+}
 
 export const FIRE_GLASS_BIRDS = {
   id:'fire-glass-birds',
   matches: data => isFeaturePermitted(resolveBiomeContext({ settings:data.settings }),'fauna:fire-glass-birds'),
   *create(ctx:WorldFaunaContext, herd?:CastMember & { plan?:CreaturePlan }): Generator<SliceStep,CastMember> {
-    const bank = yield* glassBankSteps(ctx,herd?.plan)
-    if (!bank) return {update(){},dispose(){}}
-    return atBank(ctx,bank,(x,z) => {
+    const {plan:bank, displaced} = yield* roundThePieces(ctx,world => glassBankSteps(world,herd?.plan),glassWays)
+    const keep = {displaced, round: () => bank}
+    if (!bank) return {...keep,update(){},dispose(){}}
+    const birds = atBank(ctx,bank,(x,z) => {
       const floor = ctx.sampler.heightAt(x,z)
       return floor>ctx.liquidHeightAt(x,z)+.2 && volcanicSoilShareAt(ctx.sampler,x,z,floor)>=.58
     })
+    return Object.assign(birds,keep,{ways: () => glassWays(bank)})
   },
 } satisfies CastFamily
 
@@ -78,16 +95,22 @@ export function atBank(ctx:WorldFaunaContext, bank:GlassBank, cool?:CoolGround) 
     if (disposed || !present || !faunaRange.value) return
     const runner = memberOf(animal,'emberling'), glider = memberOf(animal,'glasswing')
     const about = () => ({home:bank.x,way:[...roosts,...planWay(plan,0,t,land)],hour:17})
-    if (runner !== undefined) {
-      const at = planWhereabouts(plan,0,runner,t,land)
-      return at && { ...at,tall:.62*plan.groups[0].members[runner].spec.scale,keep:6,about }
-    }
-    if (glider===undefined || glider>=roosts.length) return
-    const flock = roosts.map((at,i) => {
+    if (runner === undefined && (glider===undefined || glider>=roosts.length)) return
+    const bird = (i:number,t:number) => {
       const f = gliderFrame()
-      glassFlight(bank,i,t,land,f,at)
+      glassFlight(bank,i,t,land,f,roosts[i])
       return {x:f.x,y:f.y-.45,z:f.z,hx:f.hx,hz:f.hz,tall:.95}
-    })
+    }
+    const flock = roosts.map((_,i) => bird(i,t))
+    if (runner !== undefined) {
+      // A Glasswing's open wing once stood between the lens and these small ones, and filled half the picture (27 December 2026).
+      // Only the low ones: counting those overhead gave the good places away, and a friend was left behind the one bird on the ground (27 December 2026).
+      const at = planWhereabouts(plan,0,runner,t,land)
+      if (!at) return
+      const low = flock.filter(({y},i) => y < at.y+OVERHEAD || bird(i,t+LANDING).y < at.y+OVERHEAD)
+      return { ...at,tall:.62*plan.groups[0].members[runner].spec.scale,keep:6,among:low.map(({x,z}) => ({x,z,wide:GLASSWING_REACH})),about }
+    }
+    if (glider===undefined) return
     return {...flock[glider],herd:flock.filter((_,i)=>i!==glider),keep:7,long:4,about}
   }
   function dispose() {

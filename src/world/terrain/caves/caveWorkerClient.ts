@@ -63,6 +63,8 @@ export class WorkerCaves {
   /** At full detail: asked for and not here yet, and here. */
   private readonly asked = new Map<number, HallSettings | undefined>()
   private readonly full = new Map<number, HallVolume>()
+  /** A stroke can replace a resident hall even when no vehicle is approaching it. */
+  private readonly replacing = new Set<number>()
   private readonly late = new Map<number, (stone: HallStone) => void>()
   private readonly covered = new Map<number, () => void>()
   private heard = performance.now()
@@ -93,10 +95,19 @@ export class WorkerCaves {
    */
   wantFull(ground: TerrainData, a: CavernPlacement | null, b: CavernPlacement | null): void {
     const ia = a ? this.indexOf(ground, a) : -1, ib = b ? this.indexOf(ground, b) : -1
-    for (const i of this.asked.keys()) if (i !== ia && i !== ib && !this.late.has(i) && !this.covered.has(i)) this.asked.delete(i)
-    for (const i of this.full.keys()) if (i !== ia && i !== ib) this.full.delete(i)
+    for (const i of this.asked.keys()) if (i !== ia && i !== ib && !this.replacing.has(i) && !this.late.has(i) && !this.covered.has(i)) this.asked.delete(i)
+    for (const i of this.full.keys()) if (i !== ia && i !== ib && !this.replacing.has(i)) this.full.delete(i)
     this.ask(ia)
     this.ask(ib)
+  }
+
+  /** Keep the normal full reply until the edited cave can replace the old one. */
+  holdForEdit(ground: TerrainData, cave: CavernPlacement): (() => void) | undefined {
+    const i = this.indexOf(ground, cave)
+    if (!this.open || i < 0 || !this.settings(i)) return
+    this.replacing.add(i)
+    this.ask(i)
+    return () => { this.replacing.delete(i) }
   }
 
   private settings(index: number): HallSettings | undefined {
@@ -155,7 +166,7 @@ export class WorkerCaves {
   }
 
   /** This cave at full detail, if it has come. */
-  takeFull(ground: TerrainData, cave: CavernPlacement): CavernVolume | undefined {
+  takeFull(ground: TerrainData, cave: CavernPlacement): HallVolume | undefined {
     const index = this.indexOf(ground, cave), volume = this.full.get(index)
     this.full.delete(index)
     return volume

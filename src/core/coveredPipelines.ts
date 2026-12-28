@@ -1,4 +1,7 @@
 import type { Mesh, Object3D, WebGPURenderer } from 'three/webgpu'
+import { recordEntryWarmIssue } from './diagnostics'
+import { shaderName } from './lateVehicleParts'
+import { droppedShaders } from './unseenShaders'
 
 const composites = new WeakSet<object>()
 const deferredMaterials = new WeakSet<object>()
@@ -37,7 +40,7 @@ export function registerCoveredPassNode(node: object | null | undefined) {
   }
 }
 
-interface RenderObject { object: { isQuadMesh?: boolean } & object; material?: { name?: string; type?: string } & object; pipeline: object; geometry: object; scene: object }
+interface RenderObject { object: { isQuadMesh?: boolean } & object; material?: { name?: string; type?: string; userData?: Record<string, unknown> } & object; pipeline: object; geometry: object; scene: object; dispose?(): void }
 interface CoveredBackend {
   device?: GPUDevice
   parallel?: unknown
@@ -104,7 +107,10 @@ export class CoveredPipelines {
   private readonly pending: Promise<void>[] = []
   needsConfirmation = false
   get pendingCount(): number { return this.pending.length }
-  private constructor(private readonly backend: CoveredBackend, private readonly clock: FrameClock, private readonly scene: object, private readonly confirmed: ConfirmedDraws, private readonly onProgress?: () => void) {}
+  private open = 0
+  /** Whether everything asked for so far that ready() waits for has been answered. */
+  get answered(): boolean { return this.open === 0 }
+  private constructor(private readonly backend: CoveredBackend, private readonly clock: FrameClock, private readonly scene: object, private readonly confirmed: ConfirmedDraws, private readonly renderer: WebGPURenderer, private readonly onProgress?: () => void) {}
 
   static forRenderer(renderer: WebGPURenderer, scene: object, onProgress?: () => void): CoveredPipelines | null {
     const backend = renderer.backend as unknown as CoveredBackend
@@ -113,7 +119,7 @@ export class CoveredPipelines {
       || typeof backend.draw !== 'function') return null
     let draws = rendererDraws.get(backend)
     if (!draws) { draws = new WeakMap(); rendererDraws.set(backend, draws) }
-    return new CoveredPipelines(backend, clock, scene, draws, onProgress)
+    return new CoveredPipelines(backend, clock, scene, draws, renderer, onProgress)
   }
 
   /** Request one invisible mesh's pipelines on the live post and shadow
@@ -148,9 +154,118 @@ export class CoveredPipelines {
     }
   }
 
-  /** For a tracked look, return true when its selected materials have submitted geometry. */
+  /**
+   * Ask for hidden meshes' pipelines after everything the entry waits for (#1477). They count neither towards ready()
+   * nor towards the confirmation draws. Something else first met in this draw is waited for like the rest.
+   * Returns the meshes asked for, without those that are detached or already visible, and when all of them are built.
+   */
+  askLast(meshes: Iterable<Mesh>, draw: () => void): { meshes: Mesh[]; ready: Promise<void> } {
+    const asked: Mesh[] = [], keep = new Set<Object3D>(), paths: Object3D[][] = []
+    for (const mesh of meshes) {
+      const path: Object3D[] = []
+      let parent: Object3D | null = mesh
+      while (parent && parent !== this.scene) { path.push(parent); parent = parent.parent }
+      if (!parent || path.every(o => o.visible)) continue
+      asked.push(mesh); paths.push(path)
+      for (const o of path) keep.add(o)
+    }
+    if (!asked.length) return { meshes: asked, ready: Promise.resolve() }
+    const hidden: Object3D[] = [], siblings: Object3D[] = [], opened = new Set<Object3D>(), culled = asked.map(mesh => mesh.frustumCulled)
+    const requests: Promise<unknown>[] = []
+    try {
+      for (const mesh of asked) mesh.frustumCulled = false
+      for (const path of paths) for (let i = path.length - 1, open = false; i >= 0; i--) {
+        const o = path[i]
+        if (!o.visible) { hidden.push(o); opened.add(o); o.visible = true }
+        open ||= opened.has(o)
+        // Opening a parent must never reveal a sleeping actor beside it.
+        if (open) for (const child of o.children) if (!keep.has(child) && child.visible) { siblings.push(child); child.visible = false }
+      }
+      this.run(true, draw, undefined, undefined, undefined, { has: object => (asked as object[]).includes(object), requests })
+    } finally {
+      asked.forEach((mesh, i) => { mesh.frustumCulled = culled[i] })
+      for (const o of hidden) o.visible = false
+      for (const o of siblings) o.visible = true
+    }
+    // A pipeline one of them shares with the first list was asked for there and may still be building.
+    return { meshes: asked, ready: Promise.all([...requests, ...this.pending]).then(() => {}) }
+  }
+
+  /** Which materials' pipelines are held back until askHeld(), by shaderName (#1477). Three leaves out what has no pipeline yet. */
+  hold: ((material: string | undefined) => boolean) | null = null
+  private held: { material: string; ask(requests: Promise<unknown>[]): boolean }[] = []
+
+  /** Three's own list of what it draws. What it has thrown away is not in it, and has no bindings left to ask with. */
+  private get drawn(): Set<RenderObject> | undefined {
+    return (this.renderer as unknown as { _objects?: { _renderObjects?: Set<RenderObject> } | null })._objects?._renderObjects
+  }
+
+  /**
+   * Ask for one held pipeline, on its own: whatever goes wrong here must never end an entry. Three replaces a render
+   * object when another look or graphics level changes its cache key, so the one met first may be gone. Another one may
+   * share its pipeline, and three never asks twice for one it has an entry for: then that one asks. Returns false when
+   * nobody has it any more. What replaced it has a pipeline of its own, which was held or built when it was drawn.
+   */
+  private askOne(material: string, first: RenderObject, pipeline: object, side: number | undefined, requests: Promise<unknown>[]): boolean {
+    const { drawn } = this
+    let wearer: RenderObject | undefined = first
+    if (drawn && !(drawn.has(first) && first.pipeline === pipeline)) {
+      wearer = undefined
+      for (const other of drawn) if (other.pipeline === pipeline) { wearer = other; break }
+    }
+    if (!wearer) {
+      droppedShaders.push(material)
+      if (droppedShaders.length > 200) droppedShaders.shift()
+      return false
+    }
+    // Three turns a two-sided transparent material's side for each of its two passes, and the request reads it.
+    const worn = wearer.material as { side?: number }, now = worn.side
+    worn.side = side
+    try { requestPipeline(this.backend, this.backend.createRenderPipeline, wearer, requests) } catch (error) {
+      recordEntryWarmIssue('Late shader request failed')
+      console.warn('Late shader request failed', material, error)
+      // Three would leave its wearers out for good. Thrown away, they are asked for anew when they are next drawn.
+      this.needsConfirmation = true
+      for (const other of [...drawn ?? []]) if (other.pipeline === pipeline) try { other.dispose?.() } catch { /* It is asked for anew all the same. */ }
+      return false
+    } finally { worn.side = now }
+    return true
+  }
+
+  /**
+   * Ask for what was held back. Those `needed` after all are waited for like the rest; the others count neither towards
+   * ready() nor towards the confirmation draws. Returns the others in the order asked, the `sooner` ones first, and when
+   * each is built.
+   */
+  askHeld(needed: (material: string) => boolean = () => false, sooner: (material: string) => boolean = () => false): { material: string; ready: Promise<void> }[] {
+    const held = this.held, first: Promise<unknown>[] = []
+    this.hold = null
+    this.held = []
+    const late = held.filter(({ material }) => !needed(material))
+    for (const part of held) if (!late.includes(part)) part.ask(first)
+    this.track(first)
+    return [...late.filter(({ material }) => sooner(material)), ...late.filter(({ material }) => !sooner(material))].flatMap(part => {
+      const requests: Promise<unknown>[] = []
+      return part.ask(requests) ? [{ material: part.material, ready: Promise.allSettled(requests).then(() => {}) }] : []
+    })
+  }
+
+  private track(requests: Promise<unknown>[], failure = 'Covered graphics pipeline failed'): void {
+    this.open += requests.length
+    for (const request of requests) this.pending.push(request.then(() => {
+      this.open--
+      this.onProgress?.()
+    }, error => {
+      this.open--
+      this.failed = true
+      this.onProgress?.()
+      console.warn(failure, error)
+    }))
+  }
+
+  /** For a tracked look, return true when its selected materials have submitted geometry. Reports null for what is held back. */
   run(discover: boolean, draw: () => void, track?: (object: object, material?: object) => boolean,
-    report?: (object: object, submitted: boolean) => void, only?: Mesh): boolean {
+    report?: (object: object, submitted: boolean | null) => void, only?: Mesh, late?: { has(object: object): boolean; requests: Promise<unknown>[] }): boolean {
     const { backend, scene } = this
     const create = backend.createRenderPipeline, submit = backend.draw
     const requests: Promise<unknown>[] = []
@@ -166,6 +281,14 @@ export class CoveredPipelines {
         // A one-shot texture generator can run inside the traversal. It needs its
         // pixels immediately. Only defer geometry from the world, its caster passes, and registered post passes.
         if (!isDeferred(object)) return create.call(this, object, promises)
+        if (late?.has(object.object)) return requestPipeline(this, create, object, late.requests)
+        const held = batch.hold && shaderName(object.object, object.material)
+        if (held && batch.hold!(held)) {
+          const { pipeline } = object, { side } = object.material as { side?: number }
+          batch.held.push({ material: held, ask: requests => batch.askOne(held, object, pipeline, side, requests) })
+          if (track?.(object.object, object.material)) report?.(object.object, null)
+          return
+        }
         if (track?.(object.object, object.material)) { missing = true; report?.(object.object, false) }
         // Three skips backend.draw while an asynchronous pipeline is pending. A cold
         // entry can therefore request the entire scene without issuing a single draw.
@@ -180,6 +303,7 @@ export class CoveredPipelines {
       }
       backend.draw = function (object, ...args) {
         if (!isDeferred(object)) return submit.call(this, object, ...args)
+        if (late?.has(object.object)) return
         const previous = batch.confirmed.get(object)
         if (!previous || previous.pipeline !== object.pipeline || previous.geometry !== object.geometry) batch.needsConfirmation = true
         if (track?.(object.object, object.material)) {
@@ -227,11 +351,7 @@ export class CoveredPipelines {
       backend.draw = submit
       // Handle rejections immediately, including when the outer entry times out
       // before a system finishes.
-      for (const request of requests) this.pending.push(request.then(() => { this.onProgress?.() }, error => {
-        this.failed = true
-        this.onProgress?.()
-        console.warn('Covered graphics pipeline failed', error)
-      }))
+      this.track(requests)
     }
     return matched && !missing
   }
@@ -240,12 +360,13 @@ export class CoveredPipelines {
    * Discover off-screen helper pass pipelines (SkyViewLut, SkyEnvironmentMap capture + GGX filter,
    * WaterRipples) asynchronously inside this batch during covered entry discovery, suppressing their
    * dummy draws so real full helper passes run once batch.ready() resolves (#151).
+   * In play the frame's serial stays (`newPose` false): what has already drawn this frame must not count it twice.
    */
-  runHelpers(draw: () => void): void {
+  runHelpers(draw: () => void, newPose = true): void {
     const { backend } = this
     const create = backend.createRenderPipeline, submit = backend.draw
     const requests: Promise<unknown>[] = []
-    this.clock.frameId++
+    if (newPose) this.clock.frameId++
     const batch = this
     backend.createRenderPipeline = function (object, promises) {
       batch.needsConfirmation = true
@@ -258,11 +379,7 @@ export class CoveredPipelines {
     finally {
       backend.createRenderPipeline = create
       backend.draw = submit
-      for (const request of requests) this.pending.push(request.then(() => { this.onProgress?.() }, error => {
-        this.failed = true
-        this.onProgress?.()
-        console.warn('Covered helper pipeline failed', error)
-      }))
+      this.track(requests, 'Covered helper pipeline failed')
     }
   }
 

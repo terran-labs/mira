@@ -15,7 +15,7 @@ import { waterSeaFrozen } from '../water/params'
 import { forestOccupancy } from './forest'
 import type { TerrainData } from './generate'
 import { HeightSampler } from './sampler'
-import { pieceGap, type KeepOut } from './scatter'
+import { keepOutKey, pieceGap, treeComesBack, treeInsideKeepOut, type KeepOut } from './scatter'
 import { worldSeaKind } from './settings'
 
 /** The liquid's surface at rest at (x, z), in the world given: the one standing, or the one it was made as. */
@@ -75,13 +75,22 @@ const plantRoom = <S>(radius: (plant: S) => number): Room<S> => (plant, wide) =>
 /** A rock makes room for a piece at least as wide as itself. Built against a cliff or on a crag, a piece leaves it be. */
 const rockRoom: Room<{ radius: number }> = (rock, wide) => rock.radius <= wide ? wide + rock.radius : -1
 
+const unbuiltOf = new WeakMap<TerrainData, TerrainData>()
+/** This world without the player's pieces, its ground as it now is: what a plan reads that a piece counts for only where it stands (creatures/ways.ts). */
+export function unbuilt(data: TerrainData): TerrainData {
+  if (!data.built?.length) return data
+  let bare = unbuiltOf.get(data)
+  if (!bare) unbuiltOf.set(data, bare = { ...data, built: undefined })
+  return bare
+}
+
 /** Whether one of the player's pieces stands where this does (#542). */
-function builtOver<S extends Spot>(data: TerrainData, thing: S, room: Room<S>): boolean {
+function builtOver<S extends Spot>(data: Pick<TerrainData, 'built' | 'size'>, thing: S, room: Room<S>): boolean {
   if (data.built) for (const k of data.built) if (pieceGap(k, thing.x, thing.z, data.size) < room(thing, k.r)) return true
   return false
 }
 /** Whether a piece reaches into this disc. */
-export const builtOn = (data: TerrainData, x: number, z: number, radius: number): boolean => builtOver(data, { x, z }, plantRoom(() => radius))
+export const builtOn = (data: Pick<TerrainData, 'built' | 'size'>, x: number, z: number, radius: number): boolean => builtOver(data, { x, z }, plantRoom(() => radius))
 
 const inTheWay = new WeakMap<TerrainData, Map<string, (piece: KeepOut) => boolean>>()
 /** Lets something in a world say which pieces it would make room for (`makesRoom`). `world`: the one it stands in, or a shaping of it. */
@@ -105,6 +114,19 @@ export const keepRocks = <S extends Spot & { radius: number }>(world: TerrainDat
 export function makesRoom(data: TerrainData, k: KeepOut): boolean {
   for (const asks of inTheWay.get(data.made ?? data)?.values() ?? []) if (asks(k)) return true
   return false
+}
+
+/**
+ * Whether a piece set down or taken away since this world was made has something in its way, or something
+ * to give back. `now`: the pieces standing (scatter.ts currentKeepOut). While a stroke's rebuild runs, a new piece
+ * is asked about among the animals still shown; those that take their place were planned without it.
+ * So build mode asks this once they all stand, and has the world made again only for a yes.
+ */
+export function pieceMissed(data: TerrainData, now: readonly KeepOut[]): boolean {
+  const was = data.built ?? [], name = (k: KeepOut) => keepOutKey([k])
+  const wasThere = new Set(was.map(name)), isThere = new Set(now.map(name))
+  return now.some(k => !wasThere.has(name(k)) && (treeInsideKeepOut(data, k) || makesRoom(data, k)))
+    || was.some(k => !isThere.has(name(k)) && (treeComesBack(data, k, now) || makesRoom(data, k)))
 }
 
 /** What one planted thing asks of ground that has changed under it. */

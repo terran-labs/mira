@@ -27,8 +27,8 @@ class Plant {
   pos: number[] = []
   uv: number[] = []
   color: number[] = []
-  leaf: number[] = []
-  warmth: number[] = []
+  // One input leaves room for both instance matrices above 1,024 plants (#1502).
+  leafWarmth: number[] = []
   indices: number[] = []
   grids: Grid[] = []
   feet: FootRing[] = []
@@ -43,7 +43,7 @@ class Plant {
     pointed = false,
     red: (t: number) => number = () => 0,
   ) {
-    const base = this.leaf.length
+    const base = this.pos.length / 3
     this.grids.push([base, cols, rows])
     for (let i = 0; i <= rows; i++)
       for (let j = 0; j <= cols; j++) {
@@ -53,8 +53,7 @@ class Plant {
           c = shade(t, u)
         this.pos.push(p.x, p.y, p.z)
         for (const ink of volcanicLight.frondShade) this.color.push(c * (1 + (ink - 1) * red(t)))
-        this.leaf.push(leaf)
-        this.warmth.push(heat(t, u))
+        this.leafWarmth.push(leaf, heat(t, u))
         this.uv.push(((k % 4) + 0.012 + 0.976 * u) / 4, (Math.floor(k / 4) + 0.012 + 0.976 * (1 - t)) / 2)
         if (i && j) {
           const d = base + i * (cols + 1) + j,
@@ -67,12 +66,12 @@ class Plant {
   }
   stem(path: Path, r: (t: number) => number, n: number, m: number, k: number = tile.bark, heat = 0, role?: HardRole) {
     if (role) this.measure?.record(role, path, r, .055)
-    if (role === 'trunk') this.feet.push({ first: this.leaf.length, sides: m, reach: 1, sink: 1 })
+    if (role === 'trunk') this.feet.push({ first: this.pos.length / 3, sides: m, reach: 1, sink: 1 })
     if (role === 'root') {
       // Ease the last third out and down so the soil meets a slender tip.
       for (let i = n; i > n / 2; i--) {
         const u = 2 * i / n - 1
-        this.feet.push({ first: this.leaf.length + i * (m + 1), sides: m, reach: 1 + 0.35 * u * u, sink: u * u * u })
+        this.feet.push({ first: this.pos.length / 3 + i * (m + 1), sides: m, reach: 1 + 0.35 * u * u, sink: u * u * u })
       }
     }
     // Parallel transport prevents the cross section flipping on tight curls.
@@ -131,8 +130,9 @@ class Plant {
   finish() {
     const g = new BufferGeometry()
     g.setIndex(this.indices)
-    for (const key of ['color', 'uv', 'leaf', 'warmth'] as const)
-      g.setAttribute(key, new Float32BufferAttribute(this[key], key === 'color' ? 3 : key === 'uv' ? 2 : 1))
+    g.setAttribute('color', new Float32BufferAttribute(this.color, 3))
+    g.setAttribute('uv', new Float32BufferAttribute(this.uv, 2))
+    g.setAttribute('leafWarmth', new Float32BufferAttribute(this.leafWarmth, 2))
     g.setAttribute('position', new Float32BufferAttribute(this.pos, 3))
     g.computeVertexNormals()
     closeTubes(g, this.grids)

@@ -1,7 +1,6 @@
 /**
  * Blocking invariants for #705 Phase 1:
- *  1. `cavernPass` preserves upstream carved spring outlets and still places mountain caverns
- *     and through-tunnels on Alpine 373048 and other worlds with carved outlets.
+ *  1. `cavernPass` places mountain caverns and through-tunnels on Alpine 373048.
  *  2. Seeded geological opening profiles (`arch`, `cleft`, `karst-ledge`, `terrace`, `catenary`,
  *     `burrow`) produce distinct, asymmetric cross-sections with exact `rockField`/`rockFieldColumn`
  *     parity and unobstructed vehicle drive corridors.
@@ -16,7 +15,6 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import {
   OPENING_PROFILES,
   deriveOpeningParams,
-  isSpringOutlet,
   rockField,
   rockFieldColumn,
   type CavernPlacement,
@@ -58,19 +56,15 @@ function syntheticCavern(profile: OpeningProfile, seed: number): CavernPlacement
   }
 }
 
-describe('#705 Phase 1: geological opening profiles & cavernPass coexistence', () => {
-  it('places mountain caverns/tunnels alongside the #572 carved spring outlet on Alpine 373048', () => {
+describe('#705 Phase 1: geological opening profiles', () => {
+  it('builds sound mountain caverns and tunnels on Alpine 373048', () => {
     applyPlanet('alpine', 373048)
     params.set(terrainCaves.def.id, 1)
     const data = generateTerrain(373048, currentTerrainSettings())
     sealSeam(data)
     const caverns = data.caverns ?? []
 
-    // #572 surveyed pilot stays at index 0 with outletPilot: true, and cavernPass no longer returns early.
     expect(caverns.length).toBeGreaterThan(1)
-    expect(caverns[0].outletPilot).toBe(true)
-    expect(isSpringOutlet(caverns[0])).toBe(true)
-    expect(caverns.some(c => !isSpringOutlet(c))).toBe(true)
 
     // Every cavern carries a seeded geological profile and builds clean finite geometry.
     for (const c of caverns) {
@@ -81,25 +75,16 @@ describe('#705 Phase 1: geological opening profiles & cavernPass coexistence', (
       for (let i = 0; i < vol.rock.positions.length; i++) expect(Number.isFinite(vol.rock.positions[i])).toBe(true)
       for (let i = 0; i < vol.rock.normals.length; i++) expect(Number.isFinite(vol.rock.normals[i])).toBe(true)
     }
-
-    // Alpine 417 never sets the #572-exclusive outletPilot flag.
-    applyPlanet('alpine', 417)
-    const a417 = generateTerrain(417, currentTerrainSettings())
-    expect((a417.caverns ?? []).some(c => c.outletPilot)).toBe(false)
   })
 
   it('produces distinct geological cross-sections across all 6 profiles with exact rockField/rockFieldColumn parity', () => {
     const seenAll = new Set<OpeningProfile>()
-    const seenOutlet = new Set<OpeningProfile>()
     for (let s = 1; s <= 40; s++) {
       for (const look of [0, 2, 3, 6]) {
         seenAll.add(deriveOpeningParams(s * 97, 'cavern', look).profile)
-        seenOutlet.add(deriveOpeningParams(s * 97, 'spring-outlet', look).profile)
       }
     }
     expect(seenAll.size).toBe(OPENING_PROFILES.length)
-    expect(seenOutlet.has('arch')).toBe(false)
-    expect(seenOutlet.size).toBeGreaterThanOrEqual(4)
 
     const sample: RockSample = { value: 0, skin: 0 }
     const colOut = new Float32Array(20)

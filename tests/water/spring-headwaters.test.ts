@@ -8,7 +8,7 @@ import { drapedRivers, receivingWater } from '../../src/world/water/falls'
 
 afterEach(() => applyPlanet('volcanic', 1))
 
-it('keeps the spring outlet wet from the headwater through the cave mouth across Archipelago, Alpine, and Volcanic seeds (#569)', () => {
+it('keeps every spring wet from its head to where its stream began, across Archipelago, Alpine, and Volcanic seeds (#569)', () => {
   const cases: readonly (readonly [string, number])[] = [
     ['archipelago', 8526],
     ['archipelago', 1],

@@ -51,7 +51,7 @@ function planted(material: THREE.MeshStandardNodeMaterial, instanced: Record<str
   const geometry = new THREE.CylinderGeometry(0.4, 0.5, 6, 6, 2).translate(0, 3, 0)
   const n = geometry.getAttribute('position').count
   const add = (name: string, size: number) => geometry.setAttribute(name, new THREE.BufferAttribute(new Float32Array(n * size).fill(0.4), size))
-  add('color', 3); add('leaf', 1); add('sap', 4); add('botanics', 2); add('warmth', 1); add('tissue', 4); add('pigment', 4); add('glow', 4); add('night', 2)
+  add('color', 3); add('leaf', 1); add('sap', 4); add('botanics', 2); add('leafWarmth', 2); add('tissue', 4); add('pigment', 4); add('glow', 4); add('night', 2)
   add('openPosition', 3); add('openNormal', 3); add('flesh', 4); add('flora', 4); add('motion', 4); add('vein', 3); add('bloomLight', 3)
   for (const [name, size] of Object.entries(instanced)) geometry.setAttribute(name, new THREE.InstancedBufferAttribute(new Float32Array(size), size))
   const mesh = new THREE.InstancedMesh(geometry, material, 1)
@@ -154,8 +154,8 @@ describe('trunks rooted in the ground (#1067)', () => {
     desert: { make: () => desertSurface(atlas(), false).mat, instanced: { lodFade }, glows: true },
     tropic: { make: () => createTropicLandMaterial(atlas(), false), instanced: { lodFade }, glows: true },
     fire: { make: () => {
-      const { material, leaf } = fireSurface(atlas(), false, new THREE.Vector3(0, 1, 0))
-      rootInGround(material, { layers: layerSets.fire, wood: attribute('leaf', 'float').oneMinus() })
+      const { material, leaf, wood } = fireSurface(atlas(), false, new THREE.Vector3(0, 1, 0))
+      rootInGround(material, { layers: layerSets.fire, wood })
       usePlantIrradiance(material)
       holdPlantAtNight(material, leaf)
       return material

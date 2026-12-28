@@ -5,7 +5,7 @@
  *  - Default-ON general rollout (`applyRealHoleOpenings`) opens all eligible dry caverns across
  *    Mire, Desert, Volcanic, Tropic, Alpine Rev 1/2, Glacial, and Moon while keeping `generateTerrain`
  *    unchanged and leaving flooded/liquid caverns (submerged sea/lake caves, coastal tide-grottos,
- *    magma-pool chambers, spring outlets) on their carved heightfield path.
+ *    magma-pool chambers) on their carved heightfield path.
  *  - Explicit opt-out (`setRealHoleTrial({ caverns: [], crossing: false })`) leaves heights and
  *    single-heightfield colliders untouched; explicit stacked-crossing fixture remains supported.
  *  - On Mire 944053 (cavern 2 + orthogonal stacked crossing), the hill stays uncarved while owned
@@ -32,7 +32,7 @@ import { safeResumePosition, type ResumeSnapshot } from '../../src/core/resume'
 import { reseatPosition } from '../../src/core/worldEntry'
 import { COLLIDER_MARGIN, createTerrainColliders, recenterTerrainColliders } from '../../src/world/terrain/collider'
 import { buildCavernVolume, createCavernVolumeStepper } from '../../src/world/terrain/caves/cavernVolume'
-import { FLOOR_LIFT, floorAt, isSpringOutlet, planDistance, rockField, rockFieldColumn, toWorld, tunnelEndS } from '../../src/world/terrain/caves/cavernShape'
+import { FLOOR_LIFT, floorAt, planDistance, rockField, rockFieldColumn, toWorld, tunnelEndS } from '../../src/world/terrain/caves/cavernShape'
 import { isSeaCavern } from '../../src/world/terrain/caves/seaCaveLayout'
 import {
   adoptRealHoleState,
@@ -80,7 +80,7 @@ describe('real terrain openings and stacked crossing rollout (#705)', () => {
     expect(state!.caverns.length).toBe(eligibleIndices.length)
     for (let i = 0; i < base.caverns!.length; i++) {
       const c = base.caverns![i]
-      if (isSeaCavern(c) || isSpringOutlet(c) || c.magmaPool) expect(c.realHole).toBeUndefined()
+      if (isSeaCavern(c) || c.magmaPool) expect(c.realHole).toBeUndefined()
       else expect(c.realHole).toBe(true)
     }
 
