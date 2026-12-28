@@ -81,6 +81,25 @@ function tweakpaneWithoutBitmap(): Plugin {
   }
 }
 
+/** three-mesh-bvh ships a second script per worker for its Blob retry. Vite already
+ * bundles each worker as a standalone IIFE. Reuse that output for the retry too.
+ * Dev still needs the package fallback because it serves unbundled ES modules. */
+function reuseBvhWorkers(): Plugin {
+  return {
+    name: 'mira-reuse-bvh-workers',
+    apply: 'build',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!/\/three-mesh-bvh\/src\/workers\/(Generate|Parallel)MeshBVHWorker\.js$/.test(id.replaceAll('\\', '/'))) return
+      const fallback = /new URL\(\s*'\.\/(\w+MeshBVH)\.bundled\.worker\.js',\s*import\.meta\.url\s*\)/
+      const name = code.match(fallback)?.[1]
+      if (!name) this.error('Review the three-mesh-bvh worker fallback after the dependency change.')
+      const url = `import workerUrl from './${name}.worker.js?worker&url'\n`
+      return { code: url + code.replace(fallback, 'new URL(workerUrl, import.meta.url)'), map: null }
+    },
+  }
+}
+
 /** Shown in the lobby as the build version: the nearest tag and commit, read at build time. */
 function buildLabel(): string {
   if (process.env.MIRA_RELEASE_VERSION) return process.env.MIRA_RELEASE_VERSION
@@ -210,7 +229,7 @@ export default defineConfig({
   // rapierWasmAsset: the physics engine's WebAssembly ships as its own hashed file, preloaded.
   // bootBytes: the startup set's byte total, written into index.html for the veil's progress bar.
   // Last: it measures the page as written, after every other plugin has changed it.
-  plugins: [glassNotices(), forgeEntry(), roomServer(), manualReload(), releaseFeed(), tweakpaneWithoutBitmap(), terrainBasisTranscoder(), rapierWasmAsset(), shareCardAsset(), archipelagoInviteAsset(), installIcons(), frozenCreationDocuments(), bootBytes()],
+  plugins: [glassNotices(), forgeEntry(), roomServer(), manualReload(), releaseFeed(), tweakpaneWithoutBitmap(), reuseBvhWorkers(), terrainBasisTranscoder(), rapierWasmAsset(), shareCardAsset(), archipelagoInviteAsset(), installIcons(), frozenCreationDocuments(), bootBytes()],
   server: {
     host: '127.0.0.1',
     port: 5173,
