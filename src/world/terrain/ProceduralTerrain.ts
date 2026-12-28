@@ -379,7 +379,7 @@ export class ProceduralTerrain implements Terrain {
     const at = this.game.time + share * FIXED_DT
     if (at >= this.animalsAt || at < this.animalsAt - FIXED_DT) this.animalsAt = at
     this.fauna?.update(this.animalsAt)
-    this.goatTrails?.update(this.fauna?.goats?.bands(), this.game.camera)
+    this.goatTrails?.update(this.fauna?.goats?.bands(), this.game.camera, this.game.worldInView)
   }
   private fauna?: CastHandle
   /**
@@ -635,7 +635,7 @@ export class ProceduralTerrain implements Terrain {
     }
     this.goatTrails ??= new GoatTrails(this.game.scene, this.sampler, { at: (x, z) => this.snowAt(x, z), sun: this.sunDirScratch })
     if (reshaped) this.goatTrails.snowMoved()
-    this.goatTrails.update(bands, this.game.camera, !reshaped && this.game.worldInView === false)
+    this.goatTrails.update(bands, this.game.camera, reshaped || this.game.worldInView)
   }
 
   private dropFauna(): void {

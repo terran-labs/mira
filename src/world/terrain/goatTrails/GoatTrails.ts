@@ -171,7 +171,7 @@ export class GoatTrails {
   snowMoved(): void { this.built = '' }
 
   /** Follow the goats' current bands, rebuilding the ribbon when they or the trail settings change. */
-  update(goats: GoatBands | undefined, camera: T.Camera, defer = false): void {
+  update(goats: GoatBands | undefined, camera: T.Camera, inView = true): void {
     const strength = goatTrailStrength.value
     this.strength.value = strength
     this.reach.value = goatTrailReach.value
@@ -179,7 +179,12 @@ export class GoatTrails {
     if (goats !== this.bands || key !== this.built) {
       this.bands = goats
       this.built = key
-      this.rebuild(camera, defer)
+      this.rebuild(camera, !inView)
+      return
+    }
+    if (this.ribbons && !this.ribbons.done) {
+      // A hidden rebuild after entry need not have another loading cover.
+      if (inView) void this.ribbons.sliced()
       return
     }
     this.place(camera)
@@ -241,6 +246,7 @@ export class GoatTrails {
       const mesh = this.spare.pop() ?? new T.Mesh(geometry, this.material)
       mesh.geometry = geometry
       mesh.name = 'goat trail'
+      mesh.visible = false
       mesh.receiveShadow = true
       mesh.castShadow = false
       mesh.frustumCulled = true

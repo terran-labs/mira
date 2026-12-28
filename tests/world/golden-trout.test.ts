@@ -1,4 +1,4 @@
-import { beforeAll, expect, it } from 'vitest'
+import { beforeAll, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import type { Game, System } from '../../src/core/Game'
 import { createCast } from '../../src/world/creatures/cast'
@@ -33,16 +33,17 @@ beforeAll(() => {
   falls = pools.find(p => p.drop)!
 })
 
-it.each(['normal', 'interrupted'])('knows the school early and shows the painted fish at the first draw after %s preparation', async mode => {
+it.each(['normal', 'interrupted', 'omitted'])('knows the school early and shows the painted fish with %s preparation', async mode => {
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(), systems = new Set<System>()
   camera.position.set(lake.x, lake.y + 1, lake.z)
-  const game = { scene, camera, worldInView: false, isPaused: true,
-    add: (s: System) => systems.add(s), remove: (s: System) => systems.delete(s) } as unknown as Game
+  const stage = { scene, camera, worldInView: false, isPaused: true,
+    add: (s: System) => systems.add(s), remove: (s: System) => systems.delete(s) }
+  const game = stage as unknown as Game
   const data = sampler.data, forest = forestOccupancy(data)
   const cast = createCast({ data, sampler, game, stillWater: water, liquidHeightAt: water,
     clear: (x, z, r) => !forest.overlaps(x, z, r) }, [GOLDEN_TROUT])!
   try {
-    const start = cast.whereabouts!('golden-trout', 0)!
+    const start = cast.whereabouts('golden-trout', 0)!
     expect(start.x).toBe(lake.view!.aim.x)
     const marks: number[] = [], fish: number[] = []
     forEachWildlifeMark(m => { if (m.kind === 'golden-trout') marks.push(m.x) })
@@ -54,7 +55,14 @@ it.each(['normal', 'interrupted'])('knows the school early and shows the painted
     const map = (sample.material as THREE.MeshStandardNodeMaterial).map as THREE.DataTexture
     expect(map.image.data!.every(v => v === 255)).toBe(true)
     if (mode === 'normal') await warm.warmCpuDuringBatch!(async () => {})
-    else cast.living[0].member.finishEntry!()
+    else if (mode === 'interrupted') cast.living[0].member.finishEntry!()
+    else {
+      stage.worldInView = true
+      await vi.waitFor(() => {
+        cast.update(1)
+        expect(scene.children.some(m => m.userData.articulatedFauna && m.visible)).toBe(true)
+      }, { timeout: 5000, interval: 10 })
+    }
     expect(map.image.data!.some(v => v !== 255)).toBe(true)
     const bodies = [...warm.precompileMeshes!()].filter(m => m.userData.articulatedFauna)
     expect(bodies).toHaveLength(3)
@@ -63,7 +71,7 @@ it.each(['normal', 'interrupted'])('knows the school early and shows the painted
       expect(mesh.material).toBe(sample.material)
       expect(Object.keys(mesh.geometry.attributes).sort()).toEqual(Object.keys(sample.geometry.attributes).sort())
     }
-    expect(cast.whereabouts!('golden-trout', 0)!.x).toBe(start.x)
+    expect(cast.whereabouts('golden-trout', 0)!.x).toBe(start.x)
   } finally { cast.dispose() }
   expect(systems.size).toBe(0)
   expect(scene.children).toHaveLength(0)

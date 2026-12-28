@@ -69,6 +69,8 @@ function* build(ctx: WorldFaunaContext, made: { drop(): void }) {
   const at = new Vector3()
   let last = -Infinity, frame = -Infinity
   function update(seconds: number) {
+    // Returning from the galaxy after a hidden rebuild can skip entry preparation.
+    if (!bodies.done && game.worldInView) void bodies.sliced()
     let arrived = false
     for (const home of homes) if (home.arrive()) arrived = true
     if (arrived) { schools = here(); last = -Infinity }
