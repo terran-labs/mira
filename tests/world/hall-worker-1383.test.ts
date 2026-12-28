@@ -34,7 +34,9 @@ async function driveAtColumn(object: CavernWondersObject, hall: NonNullable<Retu
   const before = h.world.colliders.len()
   // The tyres can stop on the apron without a rigid contact on the chassis.
   // First prove the identical approach crosses the centre without the stone.
-  function drive(yaw: number) {
+  const ray = new THREE.Raycaster()
+  const shaft = object.levelMeshes[0]
+  function drive(yaw: number, solid = false) {
     h.game.input.state.y = 0
     buggy.teleport(start.set(10 * Math.sin(yaw), floor.y + 1, 10 * Math.cos(yaw)), yaw)
     h.step(buggy, 40)
@@ -44,7 +46,16 @@ async function driveAtColumn(object: CavernWondersObject, hall: NonNullable<Retu
       h.game.input.state.y = Math.hypot(v.x, v.z) < 6 ? 1 : 0
       h.step(buggy)
       const p = buggy.body.translation()
-      closest = Math.min(closest, Math.hypot(p.x, p.z))
+      const distance = Math.hypot(p.x, p.z)
+      closest = Math.min(closest, distance)
+      // The shaft leans and has deep flutes. Its design radius is not
+      // its surface. Test the visible stone at the actual chassis height.
+      if (solid && distance < 2 * hall.width) {
+        ray.ray.origin.set(x, p.y, z)
+        ray.ray.direction.set(p.x, 0, p.z).normalize()
+        const hit = ray.intersectObject(shaft, false)[0]
+        expect(hit?.distance, `Inside column at ${yaw}, tick ${tick}`).toBeLessThan(distance)
+      }
     }
     return closest
   }
@@ -53,9 +64,8 @@ async function driveAtColumn(object: CavernWondersObject, hall: NonNullable<Retu
   object.attachStone(h.world, -x, -z)
   expect(h.world.colliders.len()).toBe(before + 1)
   for (const yaw of directions) {
-    const closest = drive(yaw)
+    const closest = drive(yaw, true)
     expect(closest, `Approach at ${yaw}`).toBeLessThan(10)
-    expect(closest, `Column at ${yaw}`).toBeGreaterThan(hall.width)
   }
   object.dispose()
   expect(h.world.colliders.len()).toBe(before)
@@ -101,7 +111,7 @@ it('keeps the same rooted stones when a driver changes detail on the way to a ha
       if (!src) { reject(new Error('Missing hall')); return }
       emit(structuredClone(m, { transfer }))
       resolve([src.positions, src.normals, src.indices, src.rockData, src.fill, src.mouth,
-        src.solid.vertices, src.solid.indices].every(a => a.byteLength === 0))
+        src.sand, src.solid.vertices, src.solid.indices].every(a => a.byteLength === 0))
     })
     job.start(1, 'desert', data)
     job.full(1, index, old)
@@ -111,7 +121,7 @@ it('keeps the same rooted stones when a driver changes detail on the way to a ha
   const got = page.takeFull(data, cave) as HallVolume
   const stone = got.hall!
   expect([stone.lod, stone.density]).toEqual([lod, density])
-  const material = new THREE.MeshBasicMaterial()
+  const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })
   const host = new THREE.Mesh(new THREE.BufferGeometry(), material)
   const object = new CavernWondersObject(planCavernWonders(data, cave, got), material, 0, 0, true, lod, [], got, host)
   const g = object.levelMeshes[0].geometry
