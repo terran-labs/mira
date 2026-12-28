@@ -262,6 +262,8 @@ export interface CavernPlacement {
   outletPilot?: true
   /** Reversible real-hole trial (#705, caves/realHoles.ts): hill stays uncarved; cave owns its terrain cells. */
   realHole?: true
+  /** True for the caves wholly under water, in a sea or a lake. */
+  submerged?: boolean
   /** Semantic role of this carved placement (`'cavern'` when omitted, #705). */
   kind?: CavernKind
   /** Seed-selected geological mouth and gallery cross-section profile (`'arch'` when omitted, #705). */
@@ -1072,6 +1074,16 @@ function geologicalWallRelief(
   return strataAmp * strataWave + ribWave
 }
 
+/**
+ * How far a wall's ledges and ribs stand out, 0 to 1, `hill` metres under the hill's surface. At the mouth of a cave
+ * under water they fade out toward the lip. Its rock is meshed at a metre and its ledges lie 2.4 m apart, so where
+ * they met the hill at a low angle the lip was drawn as a row of teeth (#1383). The other caves keep theirs: a land
+ * cave's lip is cut finely, and a tide grotto's or a magma chamber's reads as broken rock.
+ */
+function ledgesUnder(c: CavernPlacement, hill: number): number {
+  return c.submerged ? smoothstep(0.5, 4.5, hill) : 1
+}
+
 /** Air kept round the clear lane beyond its own size, m: the rock is meshed on a grid as wide as a metre, which rounds a corner off. */
 const LANE_AIR = 0.5
 
@@ -1229,7 +1241,7 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
     cavity = besideLane(cavity, cavity + lift * (c.yetiSanctuary ? .5 : 1) * (
       1.15 * fbm3(s * 0.085, y * 0.11, t * 0.085, c.seed, 3)
       + 0.3 * noise3(s * 0.31, y * 0.31, t * 0.31, c.seed + 977)
-      + geologicalWallRelief(c, s, t, y, strataCos, strataSin, ribStrength, portalProx)
+      + ledgesUnder(c, hill) * geologicalWallRelief(c, s, t, y, strataCos, strataSin, ribStrength, portalProx)
     ), across, y - floor)
   }
 
@@ -1600,7 +1612,7 @@ export function rockFieldColumn(
       cavity = besideLane(cavity, cavity + lift * (c.yetiSanctuary ? .5 : 1) * (
         1.15 * fbm3(s085, y * 0.11, t085, c.seed, 3)
         + 0.3 * noise3(s31, y * 0.31, t31, c.seed + 977)
-        + geologicalWallRelief(c, s, t, y, strataCos, strataSin, ribStrength, portalProx)
+        + ledgesUnder(c, hill) * geologicalWallRelief(c, s, t, y, strataCos, strataSin, ribStrength, portalProx)
       ), across, y - floor)
     }
     if (nearPillar) {
