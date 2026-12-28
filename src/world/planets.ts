@@ -23,7 +23,7 @@ export * from './planetRecipes'
 // Imported for their side effect: they register the sliders the recipes set.
 import './sky/skyParams'
 import './curve'
-import { KIND_ALPINE } from './terrain/settings'
+import { KIND_ALPINE, TERRAIN_PARAM_IDS } from './terrain/settings'
 import './weather/fog'
 import './weather/fogMap'
 import './weather/params'
@@ -70,9 +70,11 @@ export function randomSeed(): number {
 /**
  * Make the current world this planet: apply the recipe, then the seed, through the
  * registry, so sliders, the terrain and the network all see it. Returns the seed used.
+ * `fresh` makes a new Alpine; `currentGround` only orders the current Alpine ground, for a
+ * room known to stand on it, and leaves everything else to the room (#1481).
  */
 export function applyPlanet(
-  id: string, seed?: number, options: { size?: IslandSize; source?: ParamSource; nameSeed?: number; timeOfDay?: number; fresh?: boolean; resetWorld?: boolean } = {},
+  id: string, seed?: number, options: { size?: IslandSize; source?: ParamSource; nameSeed?: number; timeOfDay?: number; fresh?: boolean; currentGround?: boolean; resetWorld?: boolean } = {},
 ): number {
   // A newly rolled world gets a name of its own. A given seed (a link, a saved session)
   // keeps the name that seed has always given, unless the caller names it.
@@ -108,6 +110,7 @@ export function applyPlanet(
   Object.assign(values, recipe.values)
   const sierra = options.fresh && recipe.id === 'alpine'
   if (sierra) Object.assign(values, freshAlpineSettings())
+  else if (options.currentGround && recipe.id === 'alpine') Object.assign(values, currentAlpineGround())
   // Only apply an explicit ?gridStep=2 or ?gridStep=4 visit switch here; fresh worlds and public
   // rooms stay at 4 m by default so Desktop hosts never force 2 m onto joining phones (#1352).
   if (flashSwitches.gridStep !== null) {
@@ -127,6 +130,11 @@ export function applyPlanet(
 /** A new ordinary world runs its orbital day, including when entered from a frozen study. */
 export function freshAlpineSettings(): Record<string, ParamValue> {
   return { ...ALPINE_SIERRA_SETTINGS, 'sun.dayLength': params.get('sun.dayLength')!.def.default }
+}
+
+/** The settings of the current Alpine that shape its ground, without its light, weather or water. */
+export function currentAlpineGround(): Record<string, number> {
+  return Object.fromEntries(Object.entries(ALPINE_SIERRA_SETTINGS).filter(([id]) => TERRAIN_PARAM_IDS.has(id)))
 }
 
 let cachedPlanetLook: unknown = Symbol('uninit')
