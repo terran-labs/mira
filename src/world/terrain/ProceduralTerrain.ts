@@ -1769,7 +1769,8 @@ export class ProceduralTerrain implements Terrain {
    * True from such a change of the settings until its ground is in: they are the next world's already, and
    * whatever is worked out from both together would be of a world that never exists.
    */
-  get awaitsGround(): boolean { return this.spreadsSlowWork && (this.pending || (this.building !== 0 && this.groundOf !== this.building)) }
+  get awaitsGround(): boolean { return this.spreadsSlowWork && this.groundPending }
+  private get groundPending(): boolean { return this.pending || (this.building !== 0 && this.groundOf !== this.building) }
   /** The staged rebuild whose ground is in. */
   private groundOf = 0
   /**
@@ -3104,7 +3105,8 @@ export class ProceduralTerrain implements Terrain {
   /** Keep the live sea and ice levels here so deep-water animals clear as the sea moves. */
   mapColourKey(): string {
     const sea = seaLevel(), kind = worldSeaKind.value as number, ice = this.iceTop, version = this.mapVersion
-    const awaited = !this.ready && version === this.mapColourKeyVer
+    // Only keep the old world's key until the next ground arrives. A brush stroke can run while the sea moves.
+    const awaited = (this.staged || this.spreadsSlowWork) && this.groundPending && version === this.mapColourKeyVer
     if (!awaited && (
       version !== this.mapColourKeyVer || sea !== this.mapColourKeySea
       || kind !== this.mapColourKeyKind || ice !== this.mapColourKeyIce || this.leads.key !== this.mapColourKeyLeads

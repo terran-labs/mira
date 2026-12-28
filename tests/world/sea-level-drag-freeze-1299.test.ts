@@ -81,6 +81,22 @@ describe('sea level drag (#1299)', () => {
     if (!frozen) expect(terrain.mapGrid[0]).not.toBe(original[0])
   })
 
+  it('keeps animals clear during a stroke but holds the old world until the new ground arrives', () => {
+    const { terrain, advance } = maps(false)
+    const before = terrain.mapColourKey()
+    terrain.building = 1
+    params.set(worldLavaAltitude.def.id, -1, 'remote')
+    advance(GLIDE_SECONDS / 3)
+    const moving = terrain.mapColourKey()
+    expect(moving).not.toBe(before)
+    terrain.staged = true
+    advance(GLIDE_SECONDS / 3)
+    expect(terrain.mapColourKey()).toBe(moving)
+    terrain.groundOf = terrain.building
+    terrain.version++
+    expect(terrain.mapColourKey()).not.toBe(moving)
+  })
+
   it('still updates both pictures for a new world, a freeze and a change of sea kind', () => {
     const { frame, counts, terrain } = maps(false)
     terrain.version++
