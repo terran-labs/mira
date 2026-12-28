@@ -18,11 +18,21 @@ registerHooks({ load: (url, context, next) => url.endsWith('.css') ? { format: '
 const { buildArchShape } = await import('../../../src/world/arch/archShapes')
 
 const asked = process.argv.slice(2)
+if (!asked.length || asked.includes('slope')) {
+  const { rampCorners } = await import('../../../tests/world/archRampSlope')
+  for (const corner of rampCorners()) {
+    console.log('slope', corner)
+    const { stone, seen, upright } = corner
+    if (!(stone <= 0 && upright === 0 && Math.abs(seen - stone) < 0.001)) process.exitCode = 1
+  }
+}
+if (asked.length === 1 && asked[0] === 'slope') process.exit()
 const cases = asked.length ? asked : PLANETS.filter(p => !LOBBY_ORBIT_HIDDEN.has(p.id)).flatMap(({ id }) =>
   Array.from({ length: 40 }, (_, i) => id + ':' + (i ? canonicalSeed(id + ':' + i) : canonicalSeed(id))))
 if (!asked.length) cases.push('archipelago:8526:flood')
 const before: number[] = [], after: number[] = []
 for (const name of cases) {
+  if (name === 'slope') continue
   const [recipe, number, flood] = name.split(':')
   const world = { recipe, seed: Number(number), ...(flood && { spaceBases: 0 }) }
   const settings = archWorldSettings(world), data = asPlayed(generateTerrain(world.seed, settings))

@@ -11,10 +11,11 @@ import {
   BAR_CHAMFERS, ShapeBuilder, add, anchorY, bar, clamp, cross, level, mixc, monumentColours, mul, oculusFrame, rgb, sub,
 } from '../terrain/monumentShapes'
 import {
-  ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_RAMP_SLOPE,
+  ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH,
   ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_TERRACE_TREAD, ARCH_RING_RADIUS, ARCH_RING_CENTRE,
   ARCH_RING_CENTRE_Y, ARCH_SILL_HALF_WIDTH, archOpeningOutlineTop, archRampRun, archShore, archTerraceLifts, type ArchLook, type ArchStepPlate,
 } from './contract'
+import { RAMP_HALF, rampSections, rampX } from './archRamp'
 import { DEFAULT_ARCH_DESTINATIONS, type Stroke, biomeColour, glyphStrokes, textStrokes } from './archGlyphs'
 
 /** What a look needs to know of the world it stands on. */
@@ -294,68 +295,23 @@ function plate(k: Kit, text: string, cx: number, cy: number, z: number, side: 1 
   lay(k, strokes, size, at, lift + 0.05, n, { c: k.C.pale, gloss: 0.5 }, MARK_LETTER)
 }
 
-/** Keep the centre line's run. Where the land falls sideways, turn just the exposed part of the
- * foot down. Check between corners too, in case a crease in the ground crosses a panel. */
-function rampFoot(g: GroundFn, half: number, z: number, end: number): number[] {
-  const panels = 8, width = 2 * half / panels
-  const drops = Array<number>(panels + 1).fill(0)
-  for (let i = 0; i < panels; i++) {
-    const x = half - i * width
-    const drop = (t: number) => Math.max(0, end - g(x - t * width, z) + 0.15)
-    const a = drop(0), b = drop(1)
-    let sag = 0
-    for (let j = 1; j < 16; j++) sag = Math.max(sag, drop(j / 16) - a - (b - a) * j / 16)
-    drops[i] = Math.max(drops[i], a + sag)
-    drops[i + 1] = Math.max(drops[i + 1], b + sag)
-  }
-  return drops
-}
-
 /** A ramp from the deck at z0 down (or up) to the ground, `dir` +1 to the front, -1 to the back. */
 function ramp(k: Kit, z0: number, dir: 1 | -1, halfWidth: number): void {
   const g = k.ground
   const { length, end: yEnd } = archRampRun(out => g(0, z0 + dir * out))
-  const z1 = z0 + dir * length
-  const deep = Math.min(anchorY(g, 0, z0, halfWidth), anchorY(g, 0, z1, halfWidth))
-  // The frames ride a metre under the ramp's top so the section holds its own origin.
-  // Flanks battered out as they go down, so the ramp comes out of the ground as a bank and not a box.
-  const spread = 0.6 * (1 - deep)
-  const section: Profile = [[-halfWidth - spread, deep], [halfWidth + spread, deep], [halfWidth, 1], [-halfWidth, 1]]
+  const rows = rampSections(g, halfWidth, z0, dir, length, yEnd)
+  if (rows[1].z === z0) rows.splice(1, 1)
+  const frames = rows.map(row => along(row.y - 1, row.z))
+  const sections: Profile[] = rows.map(({ top, base, outer, y }) => [
+    [-outer, base - y + 1], [outer, base - y + 1],
+    ...top.map((h, i): P2 => [rampX(halfWidth, i), h - y + 1]),
+  ])
   const paint: Paint = { c: k.C.body, gloss: 0.26, course: 1 }
-  const drops = rampFoot(g, halfWidth, z1, yEnd), fall = Math.max(...drops)
-  if (fall > 0) {
-    // Take the bend out of the existing run, never past the cleared ground. A deeper corner
-    // starts turning down sooner. The buried end needs no cap or projecting skirt.
-    const toe = Math.max(4, fall / ARCH_RAMP_SLOPE)
-    const frames = [along(-1, z0)]
-    if (toe < length) frames.push(along(yEnd * (1 - toe / length) - 1, z1 - dir * toe))
-    frames.push(along(yEnd - 1, z1))
-    const profile = (foot: boolean): Profile => {
-      const base = foot ? halfWidth : halfWidth + spread
-      const bottom = Math.min(deep, -fall)
-      return [[-base, bottom], [base, bottom], ...drops.map((drop, i): P2 =>
-        [halfWidth * (1 - 2 * i / (drops.length - 1)), foot ? 1 - drop : 1])]
-    }
-    const first = k.b.idx.length, top = profile(false), foot = profile(true)
-    k.b.sweep(frames, top, () => paint, { sectionAt: i => i === frames.length - 1 ? foot : top })
-    k.seal()
-    // One solid from the same triangles. Rapier smooths the shared edges under the wheels.
-    if (k.detail === 0) k.b.solidMesh(first)
-    return
-  }
-  // The top is already buried. Keep the flared base inside that same width at the end.
-  const foot: Profile = [[-halfWidth, deep], [halfWidth, deep], [halfWidth, 1], [-halfWidth, 1]]
-  k.b.sweep([along(-1, z0), along(yEnd - 1, z1)], section, () => paint, { sectionAt: i => i ? foot : section, capEnd: true })
+  const first = k.b.idx.length
+  k.b.sweep(frames, sections[0], () => paint, { sectionAt: i => sections[i] })
   k.seal()
-  // One box under the ramp's top, turned about x to lie along it.
-  const run = Math.hypot(yEnd, length)
-  const turn = -dir * Math.asin(yEnd / run)
-  const half = 0.6
-  k.box(
-    [0, yEnd / 2 - Math.cos(turn) * half, (z0 + z1) / 2 - Math.sin(turn) * half],
-    [halfWidth, half, run / 2],
-    [Math.sin(turn / 2), 0, 0, Math.cos(turn / 2)],
-  )
+  // The bank carries wheels too. Rapier smooths the shared edges under them.
+  if (k.detail === 0) k.b.solidMesh(first)
 }
 
 /**
@@ -405,7 +361,7 @@ function footing(k: Kit, world: ArchWorld, halfWidth: number, back: number): num
     k.box([0, (deep + top) / 2, zc], [hw, (top - deep) / 2, hl])
   }
 
-  const half = Math.min(halfWidth, 7)
+  const half = Math.min(halfWidth, RAMP_HALF)
   for (const [dir, edge] of [[-1, back], [1, FORECOURT]] as const) {
     if (!world.wet) { ramp(k, dir * edge, dir, half); continue }
     // Run level until the ground comes up to within a metre of the deck: that is the shore. As wide as
