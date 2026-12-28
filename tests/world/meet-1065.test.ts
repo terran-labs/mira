@@ -214,7 +214,7 @@ describe('on Glacial', () => {
   /** Everybody of Glacial as the visitor first sees them, and a while on. */
   const everybody = (at: typeof worlds[number], t: number) => [...at.family.residents.yeti, ...at.family.residents.bears].flatMap(one => {
     const p = planWhereabouts(one.plan, one.group, one.index, t, one.ground)
-    return p ? [{ ...p, kind: one.kind }] : []
+    return p ? [{ ...p, kind: one.kind, index: one.index }] : []
   })
   const starts = (at: typeof worlds[number], start: MeetStart, animal: string, aspect: number) => {
     const { x, y, z } = start.position
@@ -285,8 +285,14 @@ describe('on Glacial', () => {
       for (const wait of [MEET_LATER, MEET_LATER + MEET_STAY]) for (const one of everybody(at, T + wait)) if (one.kind === 'yeti') {
         const shows = meetThrough(chasePose, one.x, one.y + 0.5, one.z, aspect, at.size)
         expect(shows.ahead, `${at.seed} at ${wait} s`).toBeGreaterThan(CAMP_APPROACH_MIN - 5)
-        expect(shows.at, `${at.seed} at ${wait} s`).toBeGreaterThan(0.25)
-        expect(shows.at, `${at.seed} at ${wait} s`).toBeLessThan(0.75)
+        // The musician leaves the hearth to play. Only the outward walk may take them past the middle half.
+        const { harp, yetiPlan } = at.family.plans, group = yetiPlan.groups[0]
+        const clock = ((T + wait + group.phase) % group.cycle + group.cycle) % group.cycle
+        const walking = harp && one.index === harp.player.index && group.members[one.index].legs.some(leg =>
+          leg.path === harp.player.out.path && clock >= leg.start && clock < leg.start + leg.pre + leg.move + leg.post)
+        const margin = walking ? 0 : .25
+        expect(shows.at, `${at.seed} at ${wait} s`).toBeGreaterThan(margin)
+        expect(shows.at, `${at.seed} at ${wait} s`).toBeLessThan(1 - margin)
       }
       // Verify the straight drive-up lane from the drop point to the camp opening is dry, smooth and clear.
       const len = Math.hypot(toX, toZ), ux = toX / len, uz = toZ / len
