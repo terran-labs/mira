@@ -24,7 +24,7 @@ import type { TerrainData } from '../../terrain/generate'
 import { glacialFloraPlanSteps } from '../../terrain/glacialFlora/glacialPlacement'
 import { clearCampViews } from '../../flora/campViews'
 import { campPlantings, glacialFootprint } from '../../terrain/glacialFlora/plantFootprints'
-import { sameValue } from '../../terrain/groundTiles'
+import { pieceTiles, sameValue, type GroundTiles } from '../../terrain/groundTiles'
 import type { WorldPlant } from '../plantClearance'
 import type { HeightSampler } from '../../terrain/sampler'
 import type { LeadPlan } from '../../terrain/seaLeads'
@@ -97,7 +97,13 @@ export function* settledPlanSteps(ctx: Pick<WorldFaunaContext, 'data' | 'sampler
   const { plan, displaced } = yield* roundThePieces(ctx, function* ({ data, sampler, clear, plants, leads }, built) {
     // Rounds found among the pieces are none for a plan without them, nor the other way about.
     const from = earlier?.plans, found = from && (built ? from.displaced && from.found : from.displaced ? from.unbuilt : from.found)
-    const plans = yield* residentPlanSteps(data, sampler, linger, clear, undefined, plants, leads, found ? { plans: { found }, untouched: earlier!.untouched } : undefined)
+    let known = found ? { plans: { found }, untouched: earlier!.untouched } : undefined
+    if (!known && built && unbuilt) {
+      // A moment ago they were found as if nothing were built, and a round no piece comes near is the same with the pieces there.
+      const pieces = pieceTiles(data.built ?? [], data.size)
+      known = { plans: { found: unbuilt }, untouched: (asked: GroundTiles) => !pieces.meets(asked) }
+    }
+    const plans = yield* residentPlanSteps(data, sampler, linger, clear, undefined, plants, leads, known)
     if (!built) unbuilt = plans.found
     return plans
   }, residentWays)

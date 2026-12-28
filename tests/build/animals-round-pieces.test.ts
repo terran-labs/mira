@@ -12,6 +12,7 @@ import { wrapCoord } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import { createCast, type CastHandle } from '../../src/world/creatures/cast'
 import { SEAT, type FlightPlan } from '../../src/world/creatures/flight/plan'
+import { GLACIAL_RESIDENTS_RECIPE } from '../../src/world/creatures/glacialFauna'
 import { buildGrid, legOn, prepareReturns, sideTrip, type CreatureGroup } from '../../src/world/creatures/plan'
 import { drain } from '../../src/core/sliced'
 import { crossesWay, pathWays, piecesChanged, type Way } from '../../src/world/creatures/ways'
@@ -21,6 +22,7 @@ import { snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import { NotingSampler, sameValue } from '../../src/world/terrain/groundTiles'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { builtOn, makesRoom } from '../../src/world/terrain/madeGround'
@@ -31,22 +33,24 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 const NOON = 1_800_000_000
 afterEach(() => setDayClock(() => Date.now() / 1000))
 
-/** A world with `pieces` built in it, and the animals somebody who arrives now meets there. */
-function world(planet: string, seed: number, made?: TerrainData, pieces: KeepOut[] = []): { data: TerrainData; cast: CastHandle } {
+/** A world with `pieces` built in it, and the animals somebody who arrives now meets there. `residents`: the Yetis and bears alone, who
+ * plan as if nothing were built first (ways.ts), with the ground they ask about noted as in the game or not. */
+function world(planet: string, seed: number, made?: TerrainData, pieces: KeepOut[] = [], residents?: 'noted' | 'unnoted'): { data: TerrainData; cast: CastHandle } {
   setDayClock(() => NOON)
   applyPlanet(planet, seed, { nameSeed: 1, resetWorld: true, fresh: true })
   snapSeaLevel()
   const data = generateTerrain(seed, currentTerrainSettings(), pieces.length ? { scatterKeepOut: pieces } : {})
   sealSeam(data)
   if (made) data.made = made
-  const sampler = new HeightSampler(data), forest = forestOccupancy(data), leads = new LeadKeeper(), sea = worldLavaAltitude.value
+  const sampler = residents === 'noted' ? new NotingSampler(data) : new HeightSampler(data), forest = forestOccupancy(data), leads = new LeadKeeper(), sea = worldLavaAltitude.value
   leads.sync(data, 1, planet === 'ice')
   const context = {
     data, sampler, leads: leads.plan, game: { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), isPaused: false, add() {}, remove() {} } as unknown as Game,
     clear: (x, z, r) => !forest.overlaps(x, z, r) && !builtOn(data, x, z, r),
+    ...(residents && { unbuilt: { clear: (x: number, z: number, r: number) => !forest.overlaps(x, z, r) } }),
     liquidHeightAt: (x, z) => lavaSurfaceAt(data.lava, wrapCoord(x, data.size), wrapCoord(z, data.size), sea),
   } as WorldFaunaContext
-  return { data, cast: createCast(context)! }
+  return { data, cast: createCast(context, residents && [GLACIAL_RESIDENTS_RECIPE])! }
 }
 
 const pieceAt = ({ x, z }: Way, size: number, r: number): KeepOut => ({ x: wrapCoord(x, size), z: wrapCoord(z, size), x2: wrapCoord(x, size), z2: wrapCoord(z, size), r })
@@ -76,6 +80,24 @@ it.each([['alpine', 6], ['ice', 6]] as const)('goes round a plaza on every famil
     next.dispose()
   }
   cast.dispose()
+}, 120_000)
+
+// The bug this catches: a walk kept from the search before the house counted, though the house reaches it. Whoever is there and whoever
+// joins would both keep it, so comparing the two (animals-same-for-all.test.ts) shows nothing.
+it('finds the same walks for the Yetis and bears whether it keeps those no house comes near or looks for every one afresh', () => {
+  const { data, cast } = world('ice', 6), ways = [...cast.glacial!.ways!()]
+  cast.dispose()
+  // On the Yetis' round, and on the bears', whose ways are named after theirs.
+  for (const share of [.1, .5, .9]) {
+    const piece = pieceAt(ways[Math.floor(ways.length * share)], data.size, 7), where = `a house at ${piece.x.toFixed(0)}, ${piece.z.toFixed(0)}`
+    const [kept, afresh] = (['noted', 'unnoted'] as const).map(how => {
+      const { cast } = world('ice', 6, data, [piece], how), { member } = cast.living[0], round = member.round()
+      expect(member.displaced, where).toBe(true)
+      cast.dispose()
+      return round
+    })
+    expect(sameValue(kept, afresh), where).toBe(true)
+  }
 }, 120_000)
 
 it('walks round a house on its way to somebody, though no round of theirs passes it', () => {

@@ -285,12 +285,14 @@ export function* reshapeCastSteps(old: CastHandle, ctx: WorldFaunaContext, asked
   } finally { releaseZorbShieldShared() }
 }
 
-/** A piece set down in somebody's way has the world made again, and they plan round it. */
+/** A piece set down in somebody's way has the world made again, and they plan round it. Those a piece left without a place walk nowhere,
+ * and are asked all the same: when it goes, they come home. */
 function keepWays(living: readonly Living[], data: TerrainData): void {
   for (const one of living) {
     const { family, member } = one
-    if (member.ways || member.grounds) keepInView(data, `${family.id} ways`, piece => member.displaced && one.asked ? pieceTouches(one.asked, piece)
-      : [member.ways, member.grounds].some(ground => ground && crossesWay(piece, ground.call(member), data.size)))
+    keepInView(data, `${family.id} ways`, !member.ways && !member.grounds && !member.displaced ? undefined
+      : piece => member.displaced && one.asked ? pieceTouches(one.asked, piece)
+        : [member.ways, member.grounds].some(ground => ground && crossesWay(piece, ground.call(member), data.size)))
   }
 }
 
