@@ -14,6 +14,7 @@ const { sin, cos, PI, pow } = Math,
 const up = new V(0, 1, 0),
   east = new V(1, 0, 0)
 const radial = (a: number) => new V(cos(a), 0, sin(a))
+const groundEdges = new WeakMap<BufferGeometry, number[]>()
 function offset(p: V, a: number, r: number, h: number) {
   return p.clone().addScaledVector(radial(a), r).addScaledVector(up, h)
 }
@@ -132,16 +133,18 @@ class Plant {
     g.computeVertexNormals()
     closeTubes(g, this.grids)
     g.computeBoundingSphere()
-    return Object.assign(g, { feet: this.feet })
+    if (this.feet.length) groundEdges.set(g, this.feet)
+    return g
   }
 }
 
 /** Extend only the open edges into the soil after measuring the standing tree.
  * Fire accepts slopes up to 0.62 m per metre. All instances share one mesh. */
-export function seatFireTree(g: ReturnType<typeof grow>) {
-  if (!g.feet.length) return
+export function seatFireTree(g: BufferGeometry) {
+  const feet = groundEdges.get(g)
+  if (!feet) return
   const pos = g.getAttribute('position')
-  for (const i of g.feet) pos.setY(i, -0.62 * Math.hypot(pos.getX(i), pos.getZ(i)))
+  for (const i of feet) pos.setY(i, -0.62 * Math.hypot(pos.getX(i), pos.getZ(i)))
   pos.needsUpdate = true
   g.computeBoundingBox()
   g.computeBoundingSphere()
