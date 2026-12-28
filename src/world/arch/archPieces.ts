@@ -14,7 +14,7 @@
  * from any height.
  */
 import { wrapDelta } from '../../../shared/wrap'
-import { SKIRT_LIP, SKIRT_MAX_DEPTH, SKIRT_SPREAD, pieceCenter, pieceKind, pieceRadius, previewPlan, type BuildPiece, type BuildWorld } from '../../build/playerBase'
+import { SKIRT_LIP, SKIRT_MAX_DEPTH, SKIRT_SPREAD, pieceCenter, pieceKind, pieceRadius, PlacementCache, type BuildPiece, type BuildWorld } from '../../build/playerBase'
 import { spaceBaseSolids } from '../architecture/baseFootprint'
 import { archClearingDiscs } from './archClearing'
 import type { ArchSite } from './contract'
@@ -52,6 +52,6 @@ export function pieceInArchWay(site: ArchSite, piece: BuildPiece, world: BuildWo
   const { reach } = wayOf(site), [ax, , az] = site.pose.p, at = pieceCenter(piece)
   // Nearly every piece is far from the arch, and costs one distance.
   if (Math.hypot(wrapDelta(at.x, ax, size), wrapDelta(at.z, az, size)) > reach + pieceRadius(piece) + BODY_PAST_RADIUS) return false
-  const placement = previewPlan(piece, world)
+  const placement = PlacementCache.geometry(piece, world)
   return !!placement && spaceBaseSolids(placement).some(b => inArchWay(site, b.x, b.z, size, b.r))
 }

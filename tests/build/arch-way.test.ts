@@ -96,6 +96,7 @@ function player(mine: Stands, saved: readonly BuildPiece[] = [], arch: () => Arc
   const met = (touches: (x: number, z: number) => boolean) => PIECES.filter(p => touches(p.x + 3, p.z + 2)).map(p => p.id)
   return {
     mode, inside, now, frame,
+    openBuild: (room: Room) => room.receive(net!.peer, JSON.stringify({ type: 'param', id: buildEveryone.def.id, value: true })),
     leave: (room: Room) => { room.receive(net!.peer, JSON.stringify({ type: 'leave' })); net = null; on(() => copy.onClose()) },
     /** Time passes in this player's game. */
     wait: (ms: number) => { for (let t = 0; t < ms; t += 50) { vi.advanceTimersByTime(50); frame() } },
@@ -207,12 +208,28 @@ describe('what a player built where the way through the arch is', () => {
     }
   })
 
+  it('names the hidden piece and the guest who built it when the host can remove it', () => {
+    const room = new Room('build', { now: () => Date.now() })
+    params.set(buildEveryone.def.id, true)
+    const host = player(worlds[0], [], () => ARCH), old = player(worlds[1])
+    host.join(room, 'host'); host.wait(300); host.openBuild(room)
+    old.join(room, 'jane')
+    old.wait(400); host.frame()
+    old.aim(AX, AZ); old.act()
+    old.wait(800); host.wait(800)
+    host.aim(AX, AZ, 'erase')
+    expect(host.inside.primary.disabled).toBe(false)
+    expect(host.inside.hint.textContent).toContain('landing pad jane built')
+    expect(host.inside.hint.textContent).toContain(ARCH_WAY_OPEN)
+  })
+
   it('is told to them on its place whatever is in hand, and can be taken away there', () => {
     const me = player(worlds[0], PIECES, () => ARCH)
     for (const tool of ['place', 'land', 'erase']) {
       me.aim(AX, AZ, tool)
       me.wait(6000)
-      expect(me.inside.hint.textContent, tool).toBe(ARCH_WAY_OPEN)
+      expect(me.inside.hint.textContent, tool).toContain(ARCH_WAY_OPEN)
+      if (tool === 'erase') expect(me.inside.hint.textContent).toContain('remove the landing pad.')
     }
     me.aim(BESIDE, AZ, 'erase')
     expect(me.inside.hint.textContent, 'on one that stands').not.toBe(ARCH_WAY_OPEN)
@@ -240,7 +257,7 @@ describe('what a player built where the way through the arch is', () => {
     expect(me.inside.standing()).toEqual([])
     me.aim(BESIDE, AZ, 'erase')
     me.wait(6000)
-    expect(me.inside.hint.textContent, 'on its place').toBe(ARCH_WAY_OPEN)
+    expect(me.inside.hint.textContent, 'on its place').toContain(ARCH_WAY_OPEN)
     me.aim(BESIDE, AZ)
     expect(me.inside.primary.disabled).toBe(false)
     expect(me.inside.hint.textContent).toContain('Click to build')
@@ -322,6 +339,7 @@ describe('what a player built where the way through the arch is', () => {
     params.set(buildEveryone.def.id, true)
     guest.aim(AX, AZ, 'erase')
     expect(guest.inside.hint.textContent).toMatch(/built this\. Only they/)
+    expect(guest.inside.hint.textContent).toContain(ARCH_WAY_OPEN)
     expect(guest.now.preview).toBeNull()
     guest.act()
     guest.wait(300); old.wait(300)
@@ -349,9 +367,16 @@ describe('a piece the ground has moved, with a car parked on it', () => {
 describe('which pieces are in the way', () => {
   const inWay = (piece: BuildPiece, arch = ARCH) => pieceInArchWay(arch, piece, WORLD, SIZE)
 
+  it('keeps the same dome out on both clients regardless of who draws domes', () => {
+    const dome = { ...pad(1, AX, AZ), k: 'seabed' }
+    for (const enabled of [true, false]) {
+      params.set(seabedDome.def.id, enabled)
+      expect(inWay(dome)).toBe(true)
+      expect(inWay({ ...dome, x: AX + 200 })).toBe(false)
+    }
+  })
+
   it('every kind there is, standing in the opening', () => {
-    // A seabed dome stands nowhere while its switch is off.
-    params.set(seabedDome.def.id, true)
     for (const kind of PIECE_KINDS) {
       const span = kind.form === 'span' ? { x2: AX, y2: GROUND, z2: AZ + 30, g2: 1 as const } : {}
       expect(inWay({ ...pad(1, AX, AZ), k: kind.id, seed: 7, ...span }), kind.id).toBe(true)

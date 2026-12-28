@@ -1996,11 +1996,15 @@ export class BuildMode {
     // Nothing is drawn where a piece is left out for the arch, so this says why. The remove tool still takes
     // it away, and says whose it is when it is not this player's. A piece in hand has its own answer for the
     // spot (propose): much of a whole base's circle is outside the way, and can be built on.
-    const tells = !this.rule && (this.tool === 'land' || this.tool === 'erase')
+    const tells = this.tool === 'erase' || (this.tool === 'land' && !this.rule)
     const under = tells && this.mayStand.length < this.now.p.length ? this.pieceUnder(hit) : null
-    if (under && !this.mayStand.includes(under)) text = ARCH_WAY_OPEN
+    const hidden = under && !this.mayStand.includes(under)
+    if (hidden && this.tool === 'land') text = ARCH_WAY_OPEN
     if (this.canEdit && this.described) { name = this.described.name; text = this.described.blurb }
-    if (this.notice) text = this.notice.text
+    if (hidden && this.tool === 'erase' && !this.described) {
+      if (!this.target) name = pieceKind(under.k)?.name ?? name
+      text += ' ' + ARCH_WAY_OPEN
+    } else if (this.notice) text = this.notice.text
     const state = `${name}|${text}|${action}|${can}`
     if (state === this.lastHint) return
     this.lastHint = state

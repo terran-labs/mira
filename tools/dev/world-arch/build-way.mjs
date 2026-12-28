@@ -475,7 +475,7 @@ async function run(size) {
     await page.waitForFunction(() => { const b = window.mira.build; return !b.notice && !!b.target && String(b.shownShape).startsWith('place|') }, null, { timeout: 15000 }).catch(() => {})
     await sleep(1500)
     const taken = await picture((now, LINE) => [
-      [now.arch, 'the arch is not up'], [now.tool === 'erase' && now.target === BLOCK, `${now.tool} on ${now.target}`], [now.hint === LINE && !now.notice, `the card says "${now.hint}"`], [!now.unread, now.unread],
+      [now.arch, 'the arch is not up'], [now.tool === 'erase' && now.target === BLOCK, `${now.tool} on ${now.target}`], [now.hint.includes(LINE) && now.hint.includes('remove the') && !now.notice, `the card says "${now.hint}"`], [!now.unread, now.unread],
       [now.action === 'Remove' && now.may, 'the Remove button rests'], [now.kept.join() === BLOCK && now.stands === 0, `saved ${now.kept}, standing ${now.stands}`],
       [now.marker?.visible, 'no lit ring on its place'], [now.marker?.clear >= 0.5, `${Math.round((now.marker?.clear ?? 0) * 100)} percent of the lit ring is over the floor`],
     ])

@@ -727,6 +727,11 @@ export class PlacementCache {
     return out
   }
 
+  /** Geometry for the room's arch clearance, including a dome this client does not draw. */
+  static geometry(piece: BuildPiece, world: BuildWorld): SpaceBasePlacement | null {
+    return new PlacementCache().island([piece], world)?.make() ?? null
+  }
+
   private island(members: BuildPiece[], world: BuildWorld): { key: string; make(): SpaceBasePlacement } | null {
     const first = members[0]
     const kind = pieceKind(first.k)!
