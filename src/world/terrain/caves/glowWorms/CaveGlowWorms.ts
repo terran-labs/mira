@@ -32,7 +32,7 @@ import type { GroundTiles } from '../../groundTiles'
 import { cavernStands } from '../cavernStands'
 import type { HeightSampler } from '../../sampler'
 import { smoothstep } from '../../noise'
-import { SPRING_MIRRORS, springDepths } from '../springBed'
+import { SPRING_MIRRORS, springSurfaces } from '../springBed'
 import type { HangingRoot } from '../formations/types'
 import { type CavernPlacement, centreline, chamberCentreS, floorAt, hasChamber, toWorld, tunnelEndS } from '../cavernShape'
 import {
@@ -399,7 +399,7 @@ export class CaveGlowWorms implements System {
   // roof density already limits the direct lights, so don't thin twice.
   private reflectSpring(colony: Colony, geometry: THREE.InstancedBufferGeometry): number {
     const { cavern, plan, group } = colony
-    const pool = cavern.mineralPool, depth = springDepths.get(cavern), eye = this.camera
+    const pool = cavern.mineralPool, depth = springSurfaces.get(cavern)?.depth, eye = this.camera
     if (!eye || !pool || !depth || !plan.springLights || !glowWormMirror.value) return 0
     const above = eye.position.y - pool.surface
     if (above <= 0.05) return 0

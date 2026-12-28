@@ -9,7 +9,7 @@
  * Pure TypeScript, deterministic (see ../noise.ts), shared by the terrain pass and the mesher.
  */
 import { smoothstep } from '../noise'
-import { fanBed, poolFloor, springFloors } from './springBed'
+import { fanBed, poolFloor, springSurface, springSurfaces } from './springBed'
 import { wrapDelta } from '../../../../shared/wrap'
 import { fbm3, noise3, smoothMax, smoothMin } from './field'
 
@@ -379,10 +379,14 @@ export function hasSpringFan(c: CavernPlacement): boolean {
   return p.radius >= 8 && c.chamberLong >= 12 && c.chamberWide >= 10 && c.chamberHeight >= 10
 }
 
+export function keepSpringSurface(was: CavernPlacement, now: CavernPlacement) {
+  if (hasSpringFan(now)) springSurfaces.set(now, springSurface(was))
+}
+
 // Shared by the rendered mesh, its Rapier triangles and the support query.
 // The floor eases back to the authored grade before the gallery walls.
 export function springBed(c: CavernPlacement, x: number, z: number, floor: number): number {
-  const faces = springFloors.get(c)
+  const faces = springSurfaces.get(c)?.floor
   if (!faces) return springProfile(c, x, z, floor)
   const p = c.mineralPool!
   if ((x - p.x) ** 2 + (z - p.z) ** 2 >= (p.radius / 0.64) ** 2) return floor

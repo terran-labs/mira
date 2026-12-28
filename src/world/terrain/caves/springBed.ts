@@ -16,7 +16,19 @@ export function poolDepthSampler(p: Float32Array, flow: Float32Array) {
     return mirrorDepth(flow, (x * bz - z * bx) * scale, (z * ax - x * az) * scale)
   }
 }
-export const springDepths = new WeakMap<CavernPlacement, ReturnType<typeof poolDepthSampler>>()
+
+// A retained hall can get its near mesh after the terrain has a new placement.
+// Both keys share the measurements. Neither holds the other placement alive.
+interface SpringSurface {
+  depth?: ReturnType<typeof poolDepthSampler>
+  floor?: Float32Array
+}
+export const springSurfaces = new WeakMap<CavernPlacement, SpringSurface>()
+export function springSurface(c: CavernPlacement): SpringSurface {
+  let surface = springSurfaces.get(c)
+  if (!surface) springSurfaces.set(c, surface = {})
+  return surface
+}
 
 // Invert the concentric mesh in springWater. Resolve the hit into its
 // two neighbouring spokes, then interpolate signed depth on the same
@@ -55,8 +67,6 @@ export function fanReach(c: CavernPlacement, u: number) {
 // The area below the waterline is small. Keep just those upward faces
 // instead of retaining a whole near mesh after a visit. The page receives
 // the same array from the worker and from the fallback.
-export const springFloors = new WeakMap<CavernPlacement, Float32Array>()
-
 export function poolFloor(c: CavernPlacement, faces: Float32Array, x: number, z: number) {
   const surface = c.mineralPool!.surface
   x = Math.fround(x - c.centreX)

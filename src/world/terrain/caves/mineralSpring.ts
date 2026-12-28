@@ -4,7 +4,7 @@ import { applyCurve } from '../../curve'
 import { rng } from '../noise'
 import type { CavernPlacement } from './cavernShape'
 import type { CavernVolume } from './cavernVolume'
-import { poolDepthSampler, springDepths, springFloors } from './springBed'
+import { poolDepthSampler, springSurface } from './springBed'
 import { springLight } from './rockMaterial'
 
 let shared: THREE.MeshStandardNodeMaterial | null = null
@@ -52,8 +52,9 @@ export function wetSpring(geometry: THREE.BufferGeometry, wet: Float32Array) {
 export function mineralSpring(c: CavernPlacement, volume: CavernVolume) {
   const { springPositions, springFlow, springNormals, springIndices } = volume.rock
   if (springPositions && springFlow && springNormals && springIndices) {
-    if (springFlow[2] === -1.5) springDepths.set(c, poolDepthSampler(springPositions, springFlow))
-    if (volume.rock.springFloor) springFloors.set(c, volume.rock.springFloor)
+    const surface = springSurface(c)
+    if (springFlow[2] === -1.5) surface.depth = poolDepthSampler(springPositions, springFlow)
+    if (volume.rock.springFloor) surface.floor = volume.rock.springFloor
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.BufferAttribute(springPositions, 3))
     geo.setAttribute('springFlow', new THREE.BufferAttribute(springFlow, 4))

@@ -1,19 +1,24 @@
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
-import { Vector3 } from 'three/webgpu'
+import { PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
 import { params, worldSeed } from '../../shared/params'
 import { canonicalNameSeed } from '../../shared/publicWorldIdentity'
-import { initPhysics } from '../../src/core/physics'
+import { createWorld, initPhysics } from '../../src/core/physics'
 import { ResumeSession, type ResumeSnapshot } from '../../src/core/resume'
 import { createVehicle } from '../../src/vehicles'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { generateTerrain } from '../../src/world/terrain/generate'
+import { changedGround } from '../../src/world/terrain/groundTiles'
+import { createTerrainMaterial } from '../../src/world/terrain/material'
+import { SCULPT } from '../../src/world/terrain/sculpt'
+import { Caverns } from '../../src/world/terrain/caves/Caverns'
+import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { applyRealHoleOpenings, supportBelowAt } from '../../src/world/terrain/caves/realHoles'
 import { cavernPoolAt, CLEAR_LANE_HALF, clearLaneDistance, hasSpringFan, springBed, toLocal } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
-import { POOL_RINGS, POOL_SIDES, springDepths } from '../../src/world/terrain/caves/springBed'
+import { POOL_RINGS, POOL_SIDES, springSurfaces } from '../../src/world/terrain/caves/springBed'
 import { mineralSpring } from '../../src/world/terrain/caves/mineralSpring'
 import { rockSampler } from '../../src/world/terrain/caves/formations/surface'
 import { harness } from '../vehicles2/harness'
@@ -50,7 +55,7 @@ it.each([['desert', 558900, 242, -25], ['swamp', 562949, 639, 399]] as const)(
     if (id === 'swamp') {
       // A reflected point must fade on the same triangle as the shore,
       // including the closing sector and both sides of each diagonal.
-      const depth = springDepths.get(cave)!
+      const depth = springSurfaces.get(cave)!.depth!
       const p = rock.springPositions!, flow = rock.springFlow!, faces = rock.springIndices!
       const count = POOL_SIDES * (2 * POOL_RINGS - 1)
       for (let k = 0; k < count * 3; k += 3) {
@@ -119,3 +124,68 @@ it.each([['desert', 558900, 242, -25], ['swamp', 562949, 639, 399]] as const)(
     }
   }, 20000,
 )
+
+it('keeps the Mire mirror and wet edge through distant brush strokes before and after the mesh arrives', () => {
+  vi.unstubAllGlobals()
+  const seed = 562949
+  applyPlanet('swamp', seed, { fresh: true, resetWorld: true, nameSeed: canonicalNameSeed('swamp') })
+  snapSeaLevel()
+  function ground(a: number) {
+    const sculpt = a ? [{ t: SCULPT.raise, x: -320, z: -320, r: 18, a }] : []
+    const data = generateTerrain(seed, currentTerrainSettings(), { sculpt })
+    sealSeam(data)
+    applyRealHoleOpenings(data)
+    return data
+  }
+  const old = ground(0), sampler = new HeightSampler(old)
+  const hall = (data: typeof old) => data.caverns!.find(c => Math.hypot(c.x - 639, c.z - 399) < 3)!
+  const c = hall(old)
+  const { x, z, surface, fallX, fallZ } = c.mineralPool!
+  const camera = new PerspectiveCamera()
+  camera.position.set(x + 900, surface + 2, z + 900)
+  const world = createWorld(9.81), look = createTerrainMaterial(), rock = createCaveRock(look)
+  const caves = new Caverns(new Scene(), world, sampler, camera, look, rock)
+  function stroke(a: number) {
+    const edited = ground(a), changed = changedGround(sampler.data, edited)!
+    expect(changed.empty).toBe(false)
+    sampler.data = edited
+    caves.rebuild(changed)
+    expect(hall(edited)).not.toBe(c)
+    return hall(edited)
+  }
+  function shore(placement: typeof c) {
+    const depth = springSurfaces.get(placement)?.depth
+    expect(depth).toBeDefined()
+    const length = Math.hypot(fallX - x, fallZ - z)
+    return Array.from({ length: 91 }, (_, i) => {
+      const wx = x - i * 0.1 * (fallX - x) / length, wz = z - i * 0.1 * (fallZ - z) / length
+      return {
+        reflection: depth!(wx - placement.centreX, wz - placement.centreZ),
+        floor: springBed(placement, wx, wz, surface),
+        wet: !!cavernPoolAt([placement], wx, wz, -Infinity),
+      }
+    })
+  }
+  try {
+    caves.update()
+    const first = stroke(3)
+    expect(springSurfaces.get(first)?.depth).toBeUndefined()
+    camera.position.set(x, surface + 2, z)
+    caves.syncColliders(x, z)
+    const mesh = caves.wonderMeshes().find(w => w.spring)?.spring
+    expect(mesh).toBeDefined()
+    const before = shore(c)
+    expect(before[0].wet).toBe(true)
+    expect(before.some(p => !p.wet)).toBe(true)
+    expect(shore(first)).toEqual(before)
+
+    const second = stroke(6)
+    expect(caves.wonderMeshes().some(w => w.spring === mesh)).toBe(true)
+    expect(shore(second)).toEqual(before)
+  } finally {
+    caves.dispose()
+    rock.dispose()
+    look.dispose()
+    world.free()
+  }
+}, 20_000)
