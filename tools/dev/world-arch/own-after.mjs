@@ -71,6 +71,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
+import { benchLobby, entryWarmth } from '../../hitch-bench.mjs'
 import { installShots, readPicture } from './drive-on.mjs'
 
 const RECORD = process.env.OWN_AFTER_RECORD
@@ -1531,6 +1532,16 @@ async function serveBuild(name, what) {
   return { name, url }
 }
 
+/** In the page. The level is marked incomplete throughout preparation, even on a successful entry. */
+function entryOutcome() {
+  const { game, shell } = window.mira, timing = window.miraStartup
+  if (timing?.deviceLost) return timing.deviceLost
+  if (game.incompleteEntryLevel != null && game.preparingWorld === false) return 'entry preparation stopped'
+  if (shell.transitioning) return false
+  if (!shell.playing && timing?.playRequestMs == null) return 'back in the lobby'
+  return shell.playing && typeof timing?.firstPlayableFrameMs === 'number' && 'playing'
+}
+
 /** One ordinary entry from the lobby, no arch, in two builds by turns: from the choice to play to play, and what the cover waited at its end. */
 async function entry(out, args, check) {
   const option = (name, usual) => { const i = args.indexOf(name); return i < 0 ? usual : Number(args.splice(i, 2)[1]) }
@@ -1551,23 +1562,46 @@ async function entry(out, args, check) {
       if (!runs.length) console.log(`BROWSER ${browser.version()}, ${phone ? "a phone's own" : 'desktop'}`)
     }
     const context = phone ? browser.contexts()[0] : await browser.newContext(SIZES.desktop), page = await context.newPage()
-    page.on('pageerror', e => errors.add(`${build.name}: ${e.message}`))
+    const said = new Set()
+    let interrupted, entering = false
+    const broken = new Promise(resolve => { interrupted = resolve })
+    page.on('pageerror', e => { said.add(e.message); if (entering) interrupted(e.message) })
+    page.on('console', m => {
+      const message = m.text()
+      if (m.type() === 'error' || (m.type() === 'warning' && /failed/i.test(message))) said.add(message)
+      if (entering && /^(Covered entry warm-up failed|World descent failed|World preparation failed)/.test(message)) interrupted(message)
+    })
+    // A page that stopped answering must not hold its own failure report open.
+    const diagnose = (...args) => Promise.race([page.evaluate(...args).catch(() => null), sleep(500).then(() => null)])
     try {
       await page.goto(`${build.url}/?${new URLSearchParams({ planet: world, seed, room: `ownentry${Date.now().toString(36)}`, vehicle: 'buggy', daydream: 0, gfx: level })}`, { timeout: 120000 })
       if (phone) await page.bringToFront()
-      // The lobby as a player finds it: drawn, its world built, nothing still loading (gl-error-probe.mjs waits for the same), then five seconds more.
-      await page.waitForFunction(() => { const { mira } = window; return mira?.game?.renderer?.backend && mira.game.startupFrames >= 3 && !mira.game.startupWarm && !mira.game.quality.isLoading && mira.terrain?.ready !== false && !!document.querySelector('.shell-play') }, null, { timeout: ENTER_LIMIT_MS, polling: 200 })
-        .catch(() => { throw new Error(`the ${build.name} lobby was not ready in ${ENTER_LIMIT_MS / 1000} s`) })
+      const lobby = await page.waitForFunction(benchLobby, 'entry', { timeout: 60000, polling: 200 })
+        .catch(async error => {
+          if (error.name !== 'TimeoutError') throw error
+          const state = await diagnose(benchLobby, 'describe')
+          throw new Error(`lobby not ready in 60 s. ${state ? JSON.stringify(state, (_, v) => v ?? null) : 'Page did not answer'}`)
+        })
+      const mode = await lobby.jsonValue()
       await sleep(5000)
       const busy = load()
       // The form's own button, as biome-sweep.mjs presses it: the dive when there is a galaxy to dive from.
+      entering = true
       const dive = await page.evaluate(() => { document.querySelector('.shell-play').click(); return window.mira.shell.dropping === true })
-      await page.waitForFunction(() => typeof window.miraStartup?.firstPlayableFrameMs === 'number' && window.mira.shell.playing && !window.mira.shell.transitioning, null, { timeout: ENTER_LIMIT_MS, polling: 100 })
-        .catch(() => { throw new Error(`${build.name}: not in play ${ENTER_LIMIT_MS / 1000} s after the press`) })
+      const outcome = await Promise.race([broken, page.waitForFunction(entryOutcome, null, { timeout: ENTER_LIMIT_MS, polling: 100 }).then(h => h.jsonValue())])
+      if (outcome !== 'playing') throw new Error(outcome)
       const told = await page.evaluate(entryTimes), at = await page.evaluate(() => { const { mira } = window, { governor } = mira.game.quality; return { phone: governor.mobile, level: governor.level, recipe: mira.planets.currentPlanet().id, arch: mira.params.get('world.arch')?.value ?? null } })
-      const run = { build: build.name, called, dive, load: busy, loadAfter: load(), ...at, ...told, wait: told.steps.find(s => s.name === 'covered work wait')?.ms ?? null }
+      const run = { build: build.name, called, lobby: mode, dive, load: busy, loadAfter: load(), ...at, ...told, wait: told.steps.find(s => s.name === 'covered work wait')?.ms ?? null }
       runs.push(run)
-      console.log(`ENTRY ${world} level ${level} ${build.name} ${called}: ${ms(run.playable)} from the choice to play to the first frame to drive in, ${ms(run.reveal)} to the world on show, covered work wait ${run.wait === null ? 'not a step of this build' : ms(run.wait)}, ${dive ? 'by the dive' : 'WITHOUT THE DIVE'}; load ${busy.toFixed(1)} before and ${run.loadAfter.toFixed(1)} after`)
+      for (const message of said) errors.add(`${build.name}: ${message}`)
+      console.log(`ENTRY ${world} level ${level} ${build.name} ${called} (${mode}): ${ms(run.playable)} from the choice to play to the first frame to drive in, ${ms(run.reveal)} to the world on show, covered work wait ${run.wait === null ? 'not a step of this build' : ms(run.wait)}, ${dive ? 'by the dive' : 'WITHOUT THE DIVE'}; load ${busy.toFixed(1)} before and ${run.loadAfter.toFixed(1)} after`)
+    } catch (error) {
+      const warm = entering && await diagnose(() => {
+        const { game, shell } = window.mira ?? {}
+        return [game?.entryQualityLevel, game?.incompleteEntryLevel, shell?.performanceSource?.diagnosticReport?.()]
+      })
+      const reasons = new Set([error.message, ...said, ...(warm ? entryWarmth(...warm).warmReasons : [])])
+      throw new Error(`${world} ${build.name} ${called}: ${[...reasons].join('\n')}`)
     } finally {
       if (phone) await page.close().catch(() => {}); else await context.close().catch(() => {})
     }
