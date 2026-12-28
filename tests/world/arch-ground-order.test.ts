@@ -179,11 +179,12 @@ describe('world arch ground (#993)', () => {
       trees.rebuildSteps().next()
       return page
     }
-    /** Every trunk solid round (x, z), as text. */
+    /** Every trunk solid round (x, z), as text: upright posts with a cone on top, and fallen logs (trees.ts `treeSolidsOf`). */
+    const { Capsule, Cone, Cylinder } = RAPIER.ShapeType, wood: readonly RAPIER.ShapeType[] = [Capsule, Cone, Cylinder]
     const trunks = (page: Ground, x: number, z: number) => {
       const at: string[] = []
       page.trees.syncColliders(x, z)
-      page.game.world.forEachCollider(c => { if (c.shape.type === RAPIER.ShapeType.Capsule) { const p = c.translation(); at.push([p.x, p.y, p.z].map(v => v.toFixed(2)).join(' ')) } })
+      page.game.world.forEachCollider(c => { if (wood.includes(c.shape.type)) { const p = c.translation(); at.push([p.x, p.y, p.z].map(v => v.toFixed(2)).join(' ')) } })
       return at.sort()
     }
     const page = wooded(), old = page.data.trees
@@ -249,7 +250,8 @@ describe('world arch ground (#993)', () => {
     pieces.next()
     const before = page.worldArchSite()
 
-    params.set(worldLavaAltitude.def.id, 15, 'preset')
+    // Over the ground the arch stands on, so that it has to move.
+    params.set(worldLavaAltitude.def.id, Math.ceil(before!.groundY) + 2, 'preset')
     snapSeaLevel()
     while (!pieces.next().done) { /* The rest of the world. */ }
     await Promise.resolve()
