@@ -126,8 +126,11 @@ export interface FissureTrace {
   minRise: number
   /** Summits closer than this are one mountain. */
   spacing: number
-  /** Share of mountains that stay black. */
-  barren: number
+  /** Share of mountains that stay black: of the grandest (a rise of `grand` metres or more), and of the least. */
+  barren: readonly [number, number]
+  grand: number
+  /** Share of fissures that run down a flank, where they face the country below; the rest follow a shoulder's crest. */
+  flank: number
   /** Share of the others with a second fissure on the far side of the summit. */
   twin: number
   /** A fissure's whole run, as a share of its mountain's radius, and its limits in metres. */
@@ -155,11 +158,11 @@ export interface FissureTrace {
 }
 export const FISSURE_TRACE: FissureTrace = {
   minHeight: 24, minRise: 16, spacing: 110,
-  barren: 0.46, twin: 0.3,
-  run: [0.55, 1.3], runLimits: [90, 420],
+  barren: [0.15, 0.7], grand: 90, flank: 0.6, twin: 0.3,
+  run: [0.8, 1.6], runLimits: [140, 520],
   segment: [36, 126], bridge: [9, 23], offset: [2, 10], cold: 0.22,
   leak: 0.5, leakHeat: 0.45, streams: [1, 3],
-  stream: [0.5, 1.4], streamLimits: [70, 340],
+  stream: [0.7, 1.8], streamLimits: [100, 480],
   step: 6, streamStep: 4, streamTurn: 0.22,
 }
 
@@ -314,7 +317,8 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
   let family = 0
   mountains.forEach((m, mi) => {
     const next = rng(subSeed(data.seed, 898) ^ hash2(Math.round(m.x), Math.round(m.z), data.seed | 0))
-    if (next() < TUNE.barren) return
+    // The grand mountains are the live ones; most small hills are cold.
+    if (next() < TUNE.barren[0] + (TUNE.barren[1] - TUNE.barren[0]) * (1 - smooth(TUNE.minRise, TUNE.grand, m.rise))) return
     // The highest shoulder: where the ground stays up longest going out from the summit.
     const shoulders = Array.from({ length: 16 }, (_, a) => {
       const dx = Math.cos(a * TAU / 16), dz = Math.sin(a * TAU / 16)
@@ -322,16 +326,19 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
       for (const r of [30, 60, 90, 130]) sum += h(m.x + dx * r, m.z + dz * r)
       return { a: a * TAU / 16, score: sum / 4 + next() * m.rise * 0.12 }
     }).sort((p, q) => q.score - p.score)
-    const first = shoulders[Math.floor(next() * 3)].a
+    // Along the crest of a high shoulder, or down a flank: there it faces the country below.
+    const flank = next() < TUNE.flank
+    const first = shoulders[flank ? 3 + Math.floor(next() * 13) : Math.floor(next() * 3)].a
     const headings = [first]
     if (next() < TUNE.twin) headings.push(first + Math.PI + (next() - 0.5) * 0.7)
-    for (const heading of headings) traceFissure(m, mi, heading, next)
+    for (const heading of headings) traceFissure(m, mi, heading, flank, next)
   })
 
-  function traceFissure(m: FissureMountain, mi: number, heading: number, next: () => number): void {
+  function traceFissure(m: FissureMountain, mi: number, heading: number, flank: boolean, next: () => number): void {
     const fam = family++
     const want = clamp(m.radius * between(TUNE.run, next()), TUNE.runLimits[0], TUNE.runLimits[1])
-    const ridge = 0.35 + next() * 0.65
+    // Above zero it leans towards the higher side and keeps to a crest; below, towards the lower and runs down.
+    const ridge = flank ? -(0.25 + next() * 0.5) : 0.35 + next() * 0.65
     const p1 = next() * TAU, p2 = next() * TAU, w1 = 0.011 + next() * 0.012, w2 = 0.031 + next() * 0.02
     let th = heading + (next() - 0.5) * 0.3
     let x = m.x + Math.cos(th) * (8 + next() * 22), z = m.z + Math.sin(th) * (8 + next() * 22)
@@ -344,7 +351,7 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
       soil = glass(x, z, y) < 0.6 ? soil + 1 : 0
       if (soil >= 3) break
       run.push({ x, z, y, open: soil === 0 && !onRoad(x, z, 11) && !nearLava(x, z, 12) })
-      // A rift wanders a little and leans towards the crest of the shoulder it runs on.
+      // A rift wanders a little and leans as its kind does.
       th += 0.035 * Math.sin(s * w1 + p1) + 0.02 * Math.sin(s * w2 + p2)
       const left = h(x + 14 * Math.cos(th + 0.5), z + 14 * Math.sin(th + 0.5))
       const right = h(x + 14 * Math.cos(th - 0.5), z + 14 * Math.sin(th - 0.5))
