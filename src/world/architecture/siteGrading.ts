@@ -332,11 +332,10 @@ export function gradedGround(g: SiteGrade): { x: number; z: number; r: number }[
   if (g.plinthRadius > 0) discs.push({ x: g.cx, z: g.cz, r: g.plinthRadius + g.plinthTaper })
   if (g.landing) discs.push({ x: g.landing.x, z: g.landing.z, r: g.landing.radius + LANDING_BLEND })
   for (const l of g.lanes) {
-    const r = l.halfWidth + LANE_SHOULDER + l.sideTaper, from = -8, to = l.length + 8, n = Math.ceil((to - from) / r)
-    for (let i = 0; i <= n; i++) {
-      const u = from + (to - from) * i / n
-      discs.push({ x: l.x + l.dx * u, z: l.z + l.dz * u, r })
-    }
+    const across = l.halfWidth + LANE_SHOULDER + l.sideTaper, from = -8, to = l.length + 8, n = Math.ceil((to - from) / across)
+    // Wide enough to hold the whole edge of the lane between one disc and the next.
+    const step = (to - from) / n, r = Math.hypot(across, step / 2)
+    for (let i = 0; i <= n; i++) discs.push({ x: l.x + l.dx * (from + step * i), z: l.z + l.dz * (from + step * i), r })
   }
   return discs
 }
