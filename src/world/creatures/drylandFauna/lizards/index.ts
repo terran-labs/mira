@@ -22,6 +22,7 @@ import { paddleStands } from './grove'
 import { paddleBed } from './paddles'
 import { surfCrew } from './surfCrew'
 import { edgeSand } from './surfSand'
+import { surfTrail } from './surfTrail'
 import { recordPaddleContacts } from '../../../terrain/sceneryFootprints'
 import { baskHeight, desert, territories, world, type Site } from './habitat'
 import { basilisk, scales } from './model'
@@ -43,6 +44,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   let materials:ReturnType<typeof courtMaterials>
   let standIns:ReturnType<typeof courtStandIns>
   let sand:ReturnType<typeof edgeSand> | undefined
+  let tracks:ReturnType<typeof surfTrail> | undefined
   const drop:(()=>void)[]=[]
   let disposed=false
   function dispose() {
@@ -151,13 +153,17 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       const reach=(mobile ? 48 : 78)*range
       const shown=range>0 && d<reach+(crew ? 70 : 24)
       arena.group.visible=range>0 && d<42*range
-      if (crew) sand?.begin()
+      if (crew) {
+        sand?.begin()
+        tracks?.begin(offsetX,offsetZ)
+      }
       // Vehicle ownership is independent of the camera and wildlife range.
       const cycle=Math.floor(t/period), local=t-cycle*period
       const vehicles=worldVehicles(),people=worldPeople()
       const cars=vehicles.length ? vehicles : people
       const riders=crew?.clock(local,cycle,cars,game.isPaused)
       if (!shown && t>=last && t-last<.2) {
+        if (crew) sand?.finish()
         arena.foam(t)
         for (const a of animals) a.root.visible=false
         return
@@ -166,10 +172,11 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       const guest=visitor(hulls,people)
       const continuous=t>=last && t-last<.2
       const match=play(games,t)
-      if (riders?.length) {
+      if (crew && riders?.length) {
+        crew.pose(local,cycle,cars,t-last,animals)
         for (const rider of riders) {
           const {run,decision}=rider
-          rider.trip=run.sample(local,cycle,decision)
+          if (shown) tracks?.draw(site,run,local,decision,rider.traffic.until)
           if (rider.trip) match.moves[run.id]=rider.trip.move
         }
         if (riders[0].trip) {
@@ -192,8 +199,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
           move.tilt+=.31*Math.sin((t-horn)*Math.PI/1.4)
           move.nod+=.36*Math.sin((t-horn)*Math.PI*4/1.4)
         }
-        if (rider && surf) surf.traffic.walk(rider,cars,a.drawn,t-last,surf.decision,local)
-        else {
+        if (!rider) {
           makeRoom(move,hulls)
           if (continuous && a.drawn) stride(move,a.drawn,t-last,hulls,height)
         }
@@ -219,12 +225,16 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
             p.slopeX+=(along*c+across*s-p.slopeX)*ride
             p.slopeZ+=(across*c-along*s-p.slopeZ)*ride
             y+=ride*(board.y-y+move.hop)
-            sand?.draw(t,board,rider.handling.length,turn,offsetX,offsetZ,riders?.length)
+            sand?.draw(i,t,board,rider.handling.length,turn,move.speed,offsetX,offsetZ)
           }
         }
         root.position.set(x,y,z)
         root.rotation.y=p.yaw
         rig.pose(p,rider?.handling,t)
+      }
+      if (crew) {
+        sand?.finish()
+        tracks?.finish()
       }
       arena.group.position.set(offsetX,0,offsetZ)
       arena.draw(match,animals,covered,hulls,t)
@@ -269,8 +279,9 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     materials=courtMaterials(mobile)
     standIns=courtStandIns(top,mobile,materials)
     if (groups.some(g=>g.crew)) {
-      sand=edgeSand(top,materials.stone,drawn)
-      drop.push(sand.dispose)
+      sand=edgeSand(top,materials.stone,drawn,mobile)
+      tracks=surfTrail(top,drawn,mobile,ctx.drawnGround)
+      drop.push(sand.dispose,tracks.dispose)
     }
     drop.push(standIns.dispose,materials.dispose,palette.dispose)
     for (const g of groups) g.batch.standIn(top,palette.fur,palette.polished,!mobile,32,drawn)
@@ -290,6 +301,11 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     yield* paddles.warm(game.camera)
     for (const g of groups) yield* g.batch.warmMeshes(game.camera)
     yield* standIns.meshes
+    if (sand && tracks) {
+      yield sand.grains
+      yield sand.shade
+      yield tracks.mesh
+    }
     yield* guards.warm()
   }
   const cover={

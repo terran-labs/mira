@@ -119,16 +119,16 @@ export function basilisk(root: T.Group, rider=false) {
   const shoulder=V()
   function pose(p: Pose, handling?:Handling, t=0) {
     onSand(frame,p)
-    const {hold=0,ride=0,turn=0,grip=0}=handling??{}
+    const {hold=0,ride=0,turn=0,grip=0,seated=0}=handling??{}
     fade?.begin(t,ride ? 'carve' : grip ? 'lift' : 'ground')
     const { phase, bob, tilt, joy } = p
     const up=ease(hold/.54), lean=Math.max(-1,Math.min(1,turn))
     const run=p.run*(1-ride),rise=p.rise+(1-p.rise)*up
     const crouch=grip*(1-up)*(1-ride)
-    const pitch=p.pitch+(1.2-p.pitch)*up+(.89-p.pitch-.12*Math.abs(lean))*ride+.55*crouch
+    const pitch=p.pitch+(1.2-p.pitch)*up+(.89-p.pitch-.12*Math.abs(lean))*ride+.77*crouch+.29*seated
     const glance=p.glance+ride*(1.2-.19*lean)
     const swing = Math.sin(phase)*run
-    hip.position.y = (6+9*rise)+bob+run*1.13*Math.abs(swing)+ride*(9.3-2.9*Math.abs(lean))
+    hip.position.y = (6+9*rise)+bob+run*1.13*Math.abs(swing)+ride*(9.3-2.9*Math.abs(lean))+1.9*crouch-8.1*seated
     const scoop=up*(1-ease((hold-.47)/.25))
     hip.rotation.set(p.lean+.37*lean+.32*scoop+.2*crouch,.19*swing*(1-up)-.17*lean,pitch,handling ? 'YXZ' : 'YZX')
     ribs.rotation.y = -.32*swing*(1-up)+.15*glance
@@ -157,14 +157,14 @@ export function basilisk(root: T.Group, rider=false) {
           // From the posed shoulder, so the lower arm still reaches
           // out over the rail while the upper arm lifts into the turn.
           placeOf(l.arm,frame,shoulder)
-          const reach=l.side*10.9, lift=lean*l.side
-          l.plant(x+(shoulder.x+1.2-l.side*2-x)*ride,
-            y+(shoulder.y+.6+4.4*lift-y)*ride,z+(shoulder.z+reach-z)*ride,
+          const reach=l.side*(10.9-5*seated), lift=lean*l.side
+          l.plant(x+(shoulder.x+1.2-l.side*2+5*seated-x)*ride,
+            y+(shoulder.y+.6+4.4*lift-7*seated-y)*ride,z+(shoulder.z+reach-z)*ride,
             wrist+(.25*lift-wrist)*ride,-1.44*l.side*ride,.52,1)
         } else l.plant(x,y,z,wrist,0,.92+.08*rise)
       } else {
         const x=l.foot.x+step*10
-        if (ride && contact) contact.stand(l,x,l.foot.z,ride)
+        if (ride && contact) contact.stand(l,x,l.foot.z,ride,seated)
         else l.plant(x,lift*(5+8*rise),l.foot.z,-lift*.51,0,.92)
       }
     }

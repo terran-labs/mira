@@ -20,6 +20,7 @@ import { territories, world } from '../../src/world/creatures/drylandFauna/lizar
 import { paddleGeometry, shedding } from '../../src/world/creatures/drylandFauna/lizards/paddles'
 import { descent, leafOuting, surfParty } from '../../src/world/creatures/drylandFauna/lizards/surf'
 import { surfCrew } from '../../src/world/creatures/drylandFauna/lizards/surfCrew'
+import { passage } from '../../src/world/creatures/drylandFauna/lizards/surfTrail'
 import { sharedTerrain } from './sharedTerrain'
 
 function slope() {
@@ -116,6 +117,52 @@ describe('Surfing a fallen paddle leaf',()=>{
       resetCreatureEvents()
       setCreatureRoom(undefined)
     }
+  })
+
+  it('leaves no groove beyond the point of a stop, or for a rider waiting at the crest',()=>{
+    const {outing:o}=slope()
+    const stop=o.launch+(o.stop-o.launch)*.35
+    for(const p of o.sweep) {
+      expect(passage(o,o.lay,0,p.time)).toBe(Infinity)
+      expect(passage(o,Infinity,0,p.time)).toBeCloseTo(o.launch+p.time)
+    }
+    const cut=o.sample(stop+.78,0,stop)!.move
+    const end=o.sweep.filter(p=>Number.isFinite(passage(o,stop,0,p.time))).at(-1)!
+    const step=Math.max(...o.sweep.slice(1).map((p,i)=>Math.hypot(p.u-o.sweep[i].u,p.v-o.sweep[i].v)))
+    expect(Math.hypot(cut.u-end.u,cut.v-end.v)).toBeLessThanOrEqual(step)
+  })
+
+  it('keeps a full leaf length between the four boards from pickup through the last turn and walk back',()=>{
+    const {site,slide,games,h,ctx}=slope()
+    const round=(3-site.seed%3)%3
+    const crew=surfCrew(site,slide,games,h,ctx.data.size,m=>{
+      const p=world(site,m.u,m.v)
+      return h(p.x,p.z)
+    },new Map())
+    drain(crew.prepare(round*period))
+    const starts=new Set(crew.riders.map(r=>r.run.launch))
+    expect(starts.size).toBe(4)
+    let min=Infinity, pair='', at=0, seated=false
+    for (let frame=0;frame<outings*tagRound*20;frame++) {
+      const time=frame/20
+      const riders=crew.clock(time,round,[],false)
+      crew.pose(time,round,[],1/20,[])
+      const boards:{x:number;z:number;id:number;length:number}[]=[]
+      for(const r of riders) {
+        const trip=r.trip!
+        if(!trip.carried) continue
+        const leaf=r.run.place(trip,h)!
+        seated ||= trip.handling.seated>.9
+        for(const other of boards) {
+          const space=Math.hypot(leaf.x-other.x,leaf.z-other.z)-Math.max(r.run.fan.length,other.length)
+          if(space<min) {min=space; pair=other.id+' and '+r.run.id; at=time}
+        }
+        boards.push({...leaf,id:r.run.id,length:r.run.fan.length})
+      }
+    }
+    console.info('Room between leaves beyond one length',{min,pair,at})
+    expect(min,pair+' at '+at).toBeGreaterThanOrEqual(0)
+    expect(seated).toBe(true)
   })
 
   it('uses the slope for speed, carves both ways and brakes to rest',()=>{

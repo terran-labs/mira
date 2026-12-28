@@ -98,6 +98,7 @@ export type Blade={ x:number; y:number; z:number; bearing:number; pitch:number; 
 export type Harvest={ elapsed:number; period:number; board?:Blade; hidden?:boolean }
 const fresh=new T.Color(0x949c76), young=new T.Color(0x737f69), stock=new T.Color(0x996035)
 const ripe=new T.Color(0xe6bc56), straw=new T.Color(0xcf8635)
+const turning=new T.Color(0xabbb70), cured=new T.Color(0xbb6c34)
 
 export function grounded(x:number,z:number,a:number,length:number,h:Ground):Blade {
   const c=Math.cos(a),s=Math.sin(a), d=.39*length
@@ -281,7 +282,12 @@ export function paddleBed(top:T.Group,fans:Fan[],size:number,h:Ground,mobile:boo
       }
       if (sink<1 && !trip?.hidden) {
         const loose=sink ? {...p,y:p.y-sink*1.75} : p
-        put(f,ground,loose,f.length,dry,tint.copy(young).lerp(fresh,.25+.65*f.age).lerp(ripe,dry).lerp(straw,sink),1-fall,0)
+        // The youngest tips retain sage. Old blades cure to copper.
+        // The colour travels with the same leaf through pickup and return.
+        const weather=ease((f.age-.5)/.32)
+        tint.copy(young).lerp(fresh,.25+.65*f.age).lerp(ripe,dry)
+        tint.lerp(turning,dry*(1-weather)).lerp(cured,dry*ease((f.age-.82)/.16)).lerp(straw,sink)
+        put(f,ground,loose,f.length,dry,tint,1-fall,0)
       }
       const rangeToFoot=Math.hypot(d,ground-eye.y)
       if (rangeToFoot<=reach) {

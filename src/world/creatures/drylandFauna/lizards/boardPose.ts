@@ -63,9 +63,9 @@ export function boardPose(root:T.Group,frame:T.Group,head:T.Group) {
     l.plant(x+(point.x-x)*f,y+(point.y-y)*f,z+(point.z-z)*f,wrist+(pitch-wrist)*f,yaw*f,1)
   }
 
-  function stand(l:Leg,x:number,z:number,f:number) {
+  function stand(l:Leg,x:number,z:number,f:number,seated:number) {
     const s=l.side
-    point.set(-4.7+s*2.4,0,s*13.6).sub(centre).applyQuaternion(toBlade)
+    point.set(-4.7+s*2.4+15*seated,0,s*(13.6-6*seated)).sub(centre).applyQuaternion(toBlade)
     point.y=bladeSurface(point.x,point.z,length)
     point.applyQuaternion(toBody).add(centre)
     l.plant(x+(point.x-x)*f,point.y*f,z+(point.z-z)*f,-.02*f,-s*.18*f,.92)

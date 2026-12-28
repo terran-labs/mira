@@ -42,7 +42,9 @@ function across(run:Run,car:WorldPerson,h:Hull,t:number) {
  * for a bot) speaks for it. A missed start always leaves the leaf up. */
 export function rideTraffic(site:Site,run:Run,size:number,height:(m:Move)=>number,together:readonly Run[]=[run]) {
   const firstDown=together.reduce((a,b)=>a.lay<=b.lay ? a : b)
-  const lastHome=Math.max(...together.map(r=>r.home))
+  // Keep the existing decisions until their last marks have faded.
+  // Even a second descent shares the first clearance's forty seconds.
+  const until=Math.min(firstDown.lay+39.95,Math.max(...together.map(r=>r.stop+r.repeat+20)))
   const startKey=creatureKey({plan,group:0,member:firstDown.id})
   const stopKey=creatureKey({plan,group:1,member:run.id})
   const {lay,launch,stop,repeat,home}=run
@@ -59,7 +61,7 @@ export function rideTraffic(site:Site,run:Run,size:number,height:(m:Move)=>numbe
     const first=last<lay-1.6
     const active=!paused && t!==last
     last=t
-    if (t<lay-1.6 || t>=home) return Infinity
+    if (t<lay-1.6 || t>=until) return Infinity
     const room=creatureRoom(), base=cycle*period, now=base+t
     const clear=room && currentCreatureEvent(startKey,now)?.start===base+firstDown.lay
     const halt=room && currentCreatureEvent(stopKey,now)
@@ -68,7 +70,7 @@ export function rideTraffic(site:Site,run:Run,size:number,height:(m:Move)=>numbe
     }
     const shift=repeat && t>=stop ? repeat : 0
     const local=t-shift
-    if (active && !reported && local>=lay-1.6 && local<stop && (!room || clear || t<lay)) {
+    if (t<home && active && !reported && local>=lay-1.6 && local<stop && (!room || clear || t<lay)) {
       const lane=footprints(site,cars,size,'sweep')
       let blocked=false
       for (const h of lane) {
@@ -83,7 +85,7 @@ export function rideTraffic(site:Site,run:Run,size:number,height:(m:Move)=>numbe
         if (room.speaksFor(car.id) && local+CREATURE_EVENT_LEAD<stop) {
           reported=true
           room.send({plan,group:1,member:run.id,kind:CREATURE_ASIDE,who:car.id,
-            start:base+Math.max(lay+shift,t+CREATURE_EVENT_LEAD),end:base+home+.1,
+            start:base+Math.max(lay+shift,t+CREATURE_EVENT_LEAD),end:base+until,
             x:toQuarters(car.x),z:toQuarters(car.z)})
           break
         }
@@ -97,7 +99,7 @@ export function rideTraffic(site:Site,run:Run,size:number,height:(m:Move)=>numbe
           }
           permission=true
           room.send({plan,group:0,member:run.id,kind:CREATURE_ASIDE,who:driver.id,
-            start:base+lay,end:base+lastHome+.1,x:toQuarters(driver.x),z:toQuarters(driver.z)})
+            start:base+lay,end:base+until,x:toQuarters(driver.x),z:toQuarters(driver.z)})
         }
       }
     }
@@ -119,8 +121,9 @@ export function rideTraffic(site:Site,run:Run,size:number,height:(m:Move)=>numbe
     }
     keepClear(m,hulls,margin)
     if (previous && dt>=0 && dt<.2) stride(m,previous,dt,hulls,height,margin)
+    return hulls
   }
-  return {signal,walk}
+  return {signal,walk,until}
 }
 
 /** Bend both walks around the same end of a parked vehicle. Choose

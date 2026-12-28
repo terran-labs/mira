@@ -9,6 +9,7 @@ import { blendBlade, grounded, seatBlade, type Blade, type Harvest } from './pad
 const pi=Math.PI
 const span=(a:Point,b:Point)=>Math.hypot(b.u-a.u,b.v-a.v)
 const seat=(p:Point,a:number)=>sit(p.u,p.v,a)
+export const brakeSeconds=(stop:number,at:number)=>Math.min(.78,Math.max(0,stop-at)*.44)
 
 /** Walk with a short push off and run down. A long crossing shouldn't
  * spend half its time shuffling, then cover the middle at a sprint. */
@@ -84,7 +85,7 @@ export function descent(site:Site,slide:Slide,foot:Point,h:Ground,carve?:number)
   return {at,duration:times[n],sweep}
 }
 
-export type Handling={hold:number; ride:number; turn:number; grip:number; length:number; board?:Blade}
+export type Handling={hold:number; ride:number; turn:number; grip:number; length:number; seated:number; board?:Blade}
 
 export type Invitation={id:number;delay:number;carve:number;again:boolean}
 
@@ -99,17 +100,20 @@ export function ripenAt(id:number,t:number) {
 export function surfParty(games:ReturnType<typeof schedule>,cycle:number,slide:Slide):Invitation[] {
   const {pack,seed}=games
   const party=outing(pack,seed,cycle,'surf',false)
-  const lead=pack[party[0]]
-  const close=party.some(i=>party.some(j=>i!==j && Math.abs(lane(i,false)-lane(j,false))<2))
   const wait=(seed+cycle)%2===0
-  const width=Math.min(.058*slide.length,close ? .76 : 1.28)
+  let start=0
   return party.map((id,i)=>{
     const a=pack[id], outside=lane(id,slide.reverse)
-    const delay=wait && i===party.length-1 ? 4.85+1.25*a.patience : .18*i
-    // Keep the turn inside the swept strip on either outside track.
-    const sign=Math.sign(close ? lane(Math.max(...party),slide.reverse) : outside)
-    const carve=sign*width*(.81+.12*a.creativity+.07*lead.boldness)
-    return {id,delay,carve,again:true}
+    if (i) start+=.19+.24*i+.28*a.patience
+    const delay=wait && i===party.length-1 ? 4.85+1.25*a.patience : start
+    // The two halves of the slope bow outwards. At the two smaller
+    // turns a board comes only 9/16 of that distance towards its neighbour.
+    const neighbour=party.some(j=>j!==id && Math.abs(lane(j,slide.reverse)-outside)<2)
+    const room=neighbour ? (id<2 ? .45 : .53) : (id<2 ? 1.18 : .83)
+    const carve=-Math.sign(outside)*Math.min(.042*slide.length,room)*(.76+.18*a.creativity+.16*a.boldness)
+    // On a full slope they wait for each other at the foot. A smaller
+    // party can fit another climb in before the games resume.
+    return {id,delay,carve,again:party.length<4}
   })
 }
 
@@ -176,7 +180,7 @@ export function leafOuting(site:Site,slide:Slide,games:ReturnType<typeof schedul
     const interrupt=again ? Math.max(lay,decision-repeat) : decision
     const blocked=interrupt<launch
     const braking=interrupt>=launch && interrupt<stop
-    const brake=braking ? Math.min(.78,(stop-interrupt)*.44) : 0
+    const brake=braking ? brakeSeconds(stop,interrupt) : 0
     const halt=braking ? interrupt+brake : stop
     const walk=blocked ? Math.max(launch+1.4,2*interrupt-lay+.5) : halt+handle
     // Reverse a partly completed set down. On a moving leaf, dig one
@@ -219,8 +223,12 @@ export function leafOuting(site:Site,slide:Slide,games:ReturnType<typeof schedul
     } else move=seat(finish,down)
     move.look+=ride*self.curiosity*.3*Math.sin(1.54*t)
     move.tilt+=ride*self.creativity*.17*glide.turn
-    const turn=glide.turn*(.8+.2*self.creativity)
-    const handling:Handling={hold,ride,turn,grip,length:fan.length}
+    // Honey settles onto the leaf for the last few feet, then gets up
+    // to lift it with both hands. A stop for a driver has its own pose.
+    const seated=id===0 && !blocked && !braking ? ride*within(t,stop-1.35,stop+1.25*scale,.68) : 0
+    const turn=glide.turn*(.52+.36*self.boldness+.39*self.creativity)*(1-.74*seated)
+    move.heading-=seated*.96
+    const handling:Handling={hold,ride,turn,grip,length:fan.length,seated}
     return {move,handling,bearing:yaw+glide.heading,carried:time>=pick && time<=release+2,
       onSlope:t>=lay && t<=walk,planting:ease((time-release-.48)/1.52)}
   }
