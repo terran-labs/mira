@@ -641,7 +641,8 @@ Cave mineral finds (#724, 15 December 2026; `caveFinds.ts`) replace the #662 sha
 five finds a cave (`FINDS_PER_CAVE`), one draw a cave in one shared pipeline (`cave-finds`), built
 with the cave's near detail. The pipeline is warmed with the cave materials through
 `Caverns.precompileMeshes`, except on phones at Medium and below outside Glacial, where the entry
-leaves it out. There, and for the pools' `cavern-spring` on every level, `Caverns.warmLate` asks for
+leaves it out unless the landing is within 280 m of a cave: that cave is in view during the fall, before
+anything can be prepared in the background. Where it is left out, and for the pools' `cavern-spring` on every level, `Caverns.warmLate` asks for
 it in the background after the landing: at once within 360 m of a cave, else after six seconds, and
 again after a change of level or world (#1130, 27 December 2026).
 Two discrete levels chosen by graphics level: LOD0 on desktop profiles, LOD1 on the mobile

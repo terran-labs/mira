@@ -753,6 +753,7 @@ export class Caverns implements System {
     this.cancelLate?.()
     this.cancelLate = null
     this.lateOwed = true
+    this.findsEntered = NaN
     this.lateWait = 0
     this.pendingFar.length = 0
     this.farWork = this.farNow = null
@@ -1885,7 +1886,9 @@ export class Caverns implements System {
     }
     // The caller has new targets to draw on: what it is not given here has to be asked for again.
     this.lateOwed = true
-    if (!this.findsLeftOut() && this.hasFinds()) yield this.findWarmMesh()
+    const leave = this.findsLeftOut() && !this.caveByLanding()
+    this.findsEntered = leave ? NaN : qualityLevel.value
+    if (!leave && this.hasFinds()) yield this.findWarmMesh()
   }
 
   /** Whether any cave of this world can show finds or dripstone. */
@@ -1895,10 +1898,26 @@ export class Caverns implements System {
     return planned.length > 0 && (dripstone || planned.some(hasMinerals))
   }
 
-  /** The lower phone levels enter without the finds' shader. Glacial can expose finds as its deferred
-   * caves finish under cover, so there it is prepared with the rest. */
+  /** The lower phone levels enter without the finds' shader, unless the landing is beside a cave
+   * (`caveByLanding`). Glacial can expose finds as its deferred caves finish under cover, so there it
+   * is prepared with the rest. */
   private findsLeftOut(): boolean {
     return this.sampler.data.settings.look !== LOOK_GLACIAL && resolvedQualityProfile() === 'mobile' && qualityLevel.value <= 2
+  }
+
+  /** Where the player lands, or stands while a new level is prepared. Set by the owner of the game (#1130). */
+  landing?: () => { readonly x: number; readonly z: number } | null
+  /** The landing is inside a cave's ring: its full detail, with the finds, is built for the fall and seen in it. */
+  private caveByLanding(): boolean {
+    const at = this.landing?.()
+    return !!at && this.caveWithin(at.x, at.z, PLAYER_RING)
+  }
+  private caveWithin(x: number, z: number, ring: number): boolean {
+    const { caverns, size } = this.sampler.data
+    return (caverns ?? []).some(c => {
+      const r = c.clearRadius + ring
+      return wrapDelta(x, c.centreX, size) ** 2 + wrapDelta(z, c.centreZ, size) ** 2 <= r * r
+    })
   }
 
   /**
@@ -1910,6 +1929,8 @@ export class Caverns implements System {
   private lateOwed = false
   /** The graphics level they were last asked for at: the governor can change it without a covered preparation. */
   private lateLevel = NaN
+  /** The level whose covered preparation included the finds. */
+  private findsEntered = NaN
   private lateWait = 0
   private cancelLate: (() => void) | null = null
 
@@ -1921,12 +1942,13 @@ export class Caverns implements System {
     const warm = this.warmBehind?.()
     if (!warm) { this.lateWait = 0; return }
     if (Number.isFinite(dt) && dt > 0) this.lateWait += dt
-    if (this.lateWait < LATE_SHADER_WAIT && !this.caveAhead()) return
+    // Beside a cave: the player is about to reach its full detail.
+    if (this.lateWait < LATE_SHADER_WAIT && !this.caveWithin(this.lastSyncX, this.lastSyncZ, LATE_SHADER_RING)) return
     this.lateOwed = false
     this.lateLevel = qualityLevel.value
     this.lateWait = 0
     const meshes: THREE.Mesh[] = []
-    if (this.findsLeftOut() && this.hasFinds()) meshes.push(this.findWarmMesh())
+    if (this.findsLeftOut() && this.findsEntered !== qualityLevel.value && this.hasFinds()) meshes.push(this.findWarmMesh())
     if (this.sampler.data.caverns?.some(c => c.mineralPool)) {
       // No entry prepares it, on any level: it shows only within 110 m of a pool.
       this.springWarm ??= springStandIn()
@@ -1935,15 +1957,6 @@ export class Caverns implements System {
     }
     this.cancelLate?.()
     this.cancelLate = meshes.length ? warm(meshes) : null
-  }
-
-  /** The player is about to reach the full detail of a cave. */
-  private caveAhead(): boolean {
-    const { caverns, size } = this.sampler.data
-    return (caverns ?? []).some(c => {
-      const r = c.clearRadius + LATE_SHADER_RING
-      return wrapDelta(this.lastSyncX, c.centreX, size) ** 2 + wrapDelta(this.lastSyncZ, c.centreZ, size) ** 2 <= r * r
-    })
   }
 
   private springWarm: THREE.Mesh | null = null

@@ -3,8 +3,9 @@
  *
  * The bug this catches: the lower phone levels enter without the cave finds' shader, to keep the entry
  * short, and nothing asked for it afterwards. The first cave to come into view stopped the picture while
- * it compiled. A stand-in whose attributes differ from the drawn mesh prepares another pipeline and
- * leaves the stop where it was, so the two are compared here.
+ * it compiled; beside a landing the cave is in view already during the fall, before anything can be asked
+ * for in the background, so there the entry prepares it. A stand-in whose attributes differ from the drawn
+ * mesh prepares another pipeline and leaves the stop where it was, so the two are compared here.
  */
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -51,15 +52,18 @@ it('asks for them in the background after the landing, as the meshes that will b
   const asked: THREE.Mesh[][] = []
   let landed = false
   caverns.warmBehind = () => landed ? meshes => { asked.push(meshes); return () => {} } : null
+  const entered = (at: { x: number; z: number }) => { caverns.landing = () => at; return [...caverns.precompileMeshes()].map(m => m.name) }
+  const names = (meshes: THREE.Mesh[]) => meshes.map(m => m.name)
   const drive = (seconds: number) => { for (let t = 0; t < seconds; t += 0.1) caverns.update(0.1) }
   try {
-    expect([...caverns.precompileMeshes()].map(m => m.name), 'the entry stays as short as it was').not.toContain('cave-finds-warm')
+    expect(entered(away), 'far from every cave the entry stays as short as it was').not.toContain('cave-finds-warm')
     caverns.syncColliders(cave.centreX, cave.centreZ)
     drive(30)
     expect(asked, 'nothing before the landing').toHaveLength(0)
     landed = true
     drive(0.1)
     expect(asked, 'at once beside a cave').toHaveLength(1)
+    expect(names(asked[0]), 'what the entry left out').toContain('cave-finds-warm')
     drive(30)
     expect(asked, 'and once').toHaveLength(1)
 
@@ -71,6 +75,13 @@ it('asks for them in the background after the landing, as the meshes that will b
     expect(asked, 'the first seconds are left alone').toHaveLength(1)
     drive(30)
     expect(asked, 'then again, for the new level').toHaveLength(2)
+
+    // The same level entered again, beside the cave: nothing of it is left for the fall or for later but its pool.
+    expect(entered({ x: cave.centreX, z: cave.centreZ }), 'a landing beside a cave').toContain('cave-finds-warm')
+    drive(30)
+    expect(asked).toHaveLength(3)
+    expect(names(asked[2]), 'the entry has prepared the finds').not.toContain('cave-finds-warm')
+    expect(asked[2], 'the pool stays with the background').toHaveLength(1)
 
     for (const mesh of asked[1]) {
       let root: THREE.Object3D = mesh
