@@ -1,12 +1,13 @@
 import { BufferGeometry, Float32BufferAttribute, type Vector3 } from 'three/webgpu'
 import type { TerrainData } from './generate'
-import { KIND_ALPINE } from './settings'
+import { KIND_ALPINE, KIND_VOLCANIC } from './settings'
 import { smoothstep } from './noise'
 
 /** The last metre of water elevation settles into the stationary ice edge. */
 export const ICE_WAVE_BLEND = 1
 
 export function alpineIceWaveScale(line: number, level: number): number {
+  if (line === -Infinity) return 0
   return Number.isFinite(line) ? smoothstep(0, ICE_WAVE_BLEND, line - level) : 1
 }
 
@@ -15,7 +16,9 @@ export function terrainSnowHeight(data: Pick<TerrainData, 'settings' | 'layout'>
   return line >= 2 ? 1e6 : data.layout.summitHeight * line
 }
 
-export function alpineIceLine(data: Pick<TerrainData, 'settings' | 'layout'>): number {
+/** A frozen world has ice at every inland water elevation, even below sea level. */
+export function alpineIceLine(data: Pick<TerrainData, 'settings' | 'layout'>, frozen = false): number {
+  if (frozen && data.settings.kind !== KIND_VOLCANIC) return -Infinity
   return data.settings.kind === KIND_ALPINE && data.settings.alpineIceLine === 1 && data.settings.snowLine < 2
     ? terrainSnowHeight(data)
     : Infinity
@@ -29,6 +32,7 @@ type WaterParts = { ice?: BufferGeometry; water?: BufferGeometry }
  * Whole lakes and reaches keep their existing geometry and the caller retains ownership.
  */
 export function splitWaterAtIceLine(geometry: BufferGeometry, line: number): WaterParts {
+  if (line === -Infinity) return { ice: geometry }
   if (!Number.isFinite(line)) return { water: geometry }
   geometry.computeBoundingBox()
   const bounds = geometry.boundingBox!
@@ -105,6 +109,7 @@ export function splitWaterAtIceLine(geometry: BufferGeometry, line: number): Wat
  * clipped geometry when straddling `line`, or `null` when wholly at/above `line`.
  */
 export function liquidFallSheetAtIceLine(geometry: BufferGeometry, line: number): BufferGeometry | null {
+  if (line === -Infinity) return null
   if (!Number.isFinite(line)) return geometry
   const { ice, water } = splitWaterAtIceLine(geometry, line)
   if (ice && ice !== geometry) ice.dispose()

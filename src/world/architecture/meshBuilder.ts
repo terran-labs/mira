@@ -1969,16 +1969,19 @@ function emitOgeeArch(
     }
   }
 
+  // Without a frame round it the ring stands on its piers and its halves meet over the crown. They used to stop short
+  // of each other there and start above the piers, which left a notch and two holes (#1461).
+  const rim = (rx: number, ry: number, u: number): [number, number] => pishtaq ? [outerHalfW, topY]
+    : [rx + frameWidth * 0.85 * Math.cos(u * Math.PI * 0.5), ry + frameWidth * 0.75 * Math.sin(u * Math.PI * 0.5)]
+
   for (const side of [-1, 1]) {
     for (let i = 0; i < curveSteps; i++) {
       const u0 = i / curveSteps, u1 = (i + 1) / curveSteps
       const [x0, y0] = archHalf(u0)
       const [x1, y1] = archHalf(u1)
       const ix0 = side * x0, ix1 = side * x1
-      const ox0 = pishtaq ? side * outerHalfW : side * (x0 + frameWidth * 0.85)
-      const ox1 = pishtaq ? side * outerHalfW : side * (x1 + frameWidth * 0.85)
-      const oy0 = pishtaq ? topY : y0 + frameWidth * 0.75
-      const oy1 = pishtaq ? topY : y1 + frameWidth * 0.75
+      const [rx0, oy0] = rim(x0, y0, u0), [rx1, oy1] = rim(x1, y1, u1)
+      const ox0 = side * rx0, ox1 = side * rx1
 
       if (side === 1) {
         m.addQuad('shell', pt(ix0, y0, -halfD), pt(ix0, y0, halfD), pt(ix1, y1, halfD), pt(ix1, y1, -halfD), true)
@@ -1997,6 +2000,7 @@ function emitOgeeArch(
         m.addQuad(spandrelRole, pt(sx0, oy0, fz), pt(ix0, y0, fz), pt(ix1, y1, fz), pt(sx1, oy1, fz), false)
         m.addQuad(spandrelRole, pt(ix0, y0, -fz), pt(sx0, oy0, -fz), pt(sx1, oy1, -fz), pt(ix1, y1, -fz), false)
       }
+      if (!pishtaq) m.addQuad('shell', pt(ox0, oy0, side * fz), pt(ox0, oy0, -side * fz), pt(ox1, oy1, -side * fz), pt(ox1, oy1, side * fz), false)
 
       if (lod <= 1) {
         for (const faceZ of [-1, 1]) {

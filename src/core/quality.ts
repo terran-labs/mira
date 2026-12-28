@@ -939,6 +939,10 @@ export const GOVERNOR = {
   cleanFactor: 1.1,
   /** Headroom when the display is faster than the target: frames must actually beat it. */
   cleanFactorFastDisplay: 0.85,
+  /** Allow desktop resolution to recover at a steady target cadence after a faster idle probe. */
+  cadenceTolerance: 0.02,
+  /** At one output pixel per CSS pixel or less, retry lost sharpness within four clean waits. */
+  maxRecoveryBackoff: 4,
   /** A rung undone within this time of climbing counts as a failed climb. */
   probationMs: 30000,
   /** Failed climbs double the wait for that rung up to this multiple of its base. */
@@ -1043,7 +1047,10 @@ export function buildLadder(level: QualityLevel, devicePixelRatio = 1, postActiv
   }
   // A chosen render resolution is held: only Auto sheds along the axis, and never under the profile's floor.
   if (renderResolution(resolution) === null) {
-    const floor = resolutionFloor(profile)
+    // Desktop High and above already shed internal pixels through TAAU. Shrinking
+    // the output below CSS size as well left a 2x display at 30% of native (#1459).
+    // A smaller display or an explicit ceiling still wins through startRatio.
+    const floor = profile === 'desktop' && dynamicTaau && budget.pixelRatio > 1 ? 1 : resolutionFloor(profile)
     for (const step of RESOLUTION_LADDER) if (step < start - 1e-9 && step >= floor - 1e-9) push(at(step, 0, 'resolution', minTaau))
     // The floor itself, where the axis has no step on it.
     if (floor < start - 1e-9 && (ladder.at(-1)?.pixelRatio ?? 0) > floor + 1e-9) push(at(floor, 0, 'resolution', minTaau))
@@ -1453,14 +1460,26 @@ export class QualityGovernor {
     return this.change('display')
   }
   /**
-   * Apply the player's fraction of native resolution, or restore the level's Auto start,
-   * keeping the current post budget.
+   * A manual fraction keeps the current post budget. Returning to desktop Auto
+   * starts the level afresh, leaving the level pin and mobile thermal relief alone.
    */
   setResolution(resolution: number | null): GovernorChange | null {
     const next = renderResolution(resolution)
     if (next === this.resolution) return null
     const from = this.settings
     this.resolution = next; this.ladder = this.ladderFor(this.level); this.postHeldOff = false; this.heldTerrainRadius = null
+    if (!this.mobile) {
+      // The same rung number can mean different things on the two ladders.
+      // Keep level probation separate from resolution changes.
+      for (const key of this.backoff.keys()) if (!key.endsWith(':level')) this.backoff.delete(key)
+      if (!this.probe?.key.endsWith(':level')) this.probe = null
+      // Manual native can use 0.55 TAAU. No Auto rung satisfies that ceiling,
+      // so mapRung would fall through to the lowest output ratio (#1459).
+      if (next === null) {
+        this.rung = this.startRung()
+        return this.change('manual', GOVERNOR.manualSettleMs)
+      }
+    }
     this.rung = this.mapRung({ ...from, pixelRatio: startRatio(this.level, this.devicePixelRatio, next, this.ratioCap()) })
     return this.change('manual', GOVERNOR.manualSettleMs)
   }
@@ -1628,7 +1647,13 @@ export class QualityGovernor {
     const target = this.targetMs
     const fastDisplay = this.paceMs > 0 && this.paceMs < target * 0.9
     const slow = w.p90 > target * GOVERNOR.slowFactor
-    const clean = w.clean <= target * (fastDisplay ? GOVERNOR.cleanFactorFastDisplay : GOVERNOR.cleanFactor)
+    // A 120 Hz idle probe can outlive the browser switching to 60 Hz in play.
+    // Trust sustained target-paced draws for desktop Auto rungs only. A slow
+    // GPU averaging 58 fps still needs real headroom on a fast display.
+    const paced = fastDisplay && !mobile && this.resolution === null && this.rung > 0 && target === 1000 / 60
+      && Math.abs(w.durationMs / w.frames - target) <= target * GOVERNOR.cadenceTolerance
+      && snapInterval(w.p10) === target
+    const clean = w.clean <= target * (fastDisplay && !paced ? GOVERNOR.cleanFactorFastDisplay : GOVERNOR.cleanFactor)
     this.slowMs = slow ? this.slowMs + w.durationMs : 0
     // On a phone headroom leaks away through a window that is neither clean nor slow and is lost only to a
     // slow one (MOBILE_RECOVERY). Elsewhere any window that is not clean ends it, as before.
@@ -1678,9 +1703,17 @@ export class QualityGovernor {
     return this.change(up ? 'level-climb' : 'level-drop')
   }
   private shed(): GovernorChange {
+    const nextStep = this.nextShedStep()
     const failedPostProbe = Boolean(this.probe && this.clock < this.probe.until && this.probe.key.endsWith(':post'))
     if (this.probe && this.clock < this.probe.until) {
-      const most = this.mobile && !this.probe.key.endsWith(':level') ? MOBILE_RECOVERY.maxRungBackoff : GOVERNOR.maxBackoff
+      let most: number = GOVERNOR.maxBackoff
+      if (!this.probe.key.endsWith(':level')) {
+        if (this.mobile) most = MOBILE_RECOVERY.maxRungBackoff
+        else if (nextStep && this.rung >= this.startRung()) {
+          const ratio = this.ladder[nextStep.rung].pixelRatio
+          if (ratio <= 1 && ratio < this.settings.pixelRatio) most = GOVERNOR.maxRecoveryBackoff
+        }
+      }
       this.backoff.set(this.probe.key, Math.min(most, (this.backoff.get(this.probe.key) ?? 1) * 2))
     }
     this.probe = null; this.changes++; this.calibrating = false
@@ -1688,7 +1721,6 @@ export class QualityGovernor {
       this.postHeldOff = true
       return this.change('shed')
     }
-    const nextStep = this.nextShedStep()
     if (nextStep) {
       this.rung = nextStep.rung
       this.postHeldOff = nextStep.postHeldOff

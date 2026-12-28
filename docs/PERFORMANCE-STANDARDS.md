@@ -401,7 +401,7 @@ On the phone and tablet profile (issue #445, 8 December 2026; `src/core/quality.
 - On a phone or tablet the governor's highest ratio for a level is lowered so the render buffer stays within that level's megapixels (`MOBILE_RENDER_MEGAPIXELS`: 0.9 at Minimal, Low and Medium, 1.4 at High, 1.9 at Cinematic, 2.4 at Ultra), never below the floor. Ordinary phones sit under it at every rung; it bites on an unfolded foldable, where a Medium boost drew about 1.8 MP. A render resolution chosen by hand is not capped. Owner-approved 23 December 2026 (#810), after a Pixel 11 Pro measured 3.09 ms saved at a 0.75 render scale.
 - While playing below High (Minimal, Low, Medium) interface glass keeps its dark translucent body and drops its blur (`gfx.glassBlur`, table above; `src/ui/hudFrost.ts`); High and above keep it, and the lobby keeps it at every level that allows frost. That covers both renderers of the glass: the stylesheets' `backdrop-filter`, and the glass drawn in the WebGPU frame on Android and for the Liquid style (`src/fx/post/GlassPost.ts`), whose two blur passes are not drawn while it is off. The switch is a uniform there, so a level change builds no shader and the blur fades over 240 ms. The owner, 23 December 2026 (#810): "re in-play hud blur - sounds like we should disable it on all layers below high", after the blur measured 1.84 ms on a Pixel 11 Pro.
 - A level drop the governor takes on frame times gives back up to two rungs of resolution (`LEVEL_DROP_RESTORE`), never the post budget. When the lower level starts at the terrain radius already reduced under pressure, only output resolution can recover on the second step. On high-DPR manual resolution with post effects shed, recovery restores internal TAAU sharpness before re-enabling post effects; while warm, mobile levels hold reduced terrain radius and continue recovering sharpness and resolution toward base. A thermal drop and a drop the player asks for keep what was shed, as before.
-- Recovery follows `MOBILE_RECOVERY`: a window counts as headroom when 93% of its frames are on time (95% elsewhere); headroom leaks away through a window that is neither clean nor slow and is lost only to a slow one; a resolution rung comes back after 6 s of headroom (10 s elsewhere); and a rung climb that keeps failing waits at most 4 times that (32 times elsewhere). A level climb keeps the shared rules.
+- Under `MOBILE_RECOVERY`, 93% of frames must be on time for a window to count as headroom (95% on desktop). A borderline window reduces the accumulated time. A slow window clears it. A phone retries a resolution step after 6 s of headroom and waits at most four times that after repeated failures. A level climb keeps the shared rules.
 - Mobile High draws no shafts in the planet's air (`sky.limbShafts`), and Mobile Medium draws no land shadows (`light.landShadow`) and no sun rays (`post.shafts`), so each level down sheds real work.
 - Apart from the two Pixel 11 Pro measurements quoted above (#810), none of these has been measured on a phone. The desktop profile's ladder, timings and presets are unchanged.
 
@@ -444,6 +444,16 @@ How the governor applies them:
   the lower of native resolution and the maximum automatic render scale. A manual percentage
   fixes the ratio at that share of native across levels, reloads and thermal entry. Auto
   quality can still reduce effects, bot load and graphics level.
+- **Returning to Auto on desktop** restores the current preset's starting resolution,
+  effects and terrain radius. Manual native resolution can reduce internal TAAU scale to
+  0.55, below Auto's minimum of 0.65. Auto discards the manual steps and their retry
+  delays. With dynamic TAAU, Desktop High and above keep at least one output pixel per
+  CSS pixel unless the display or an explicit ceiling limits the starting ratio (#1459).
+- **Desktop recovery** takes 10 seconds of headroom per step after a slowdown. When a
+  resolution increase fails and the ratio falls back to 1 or less below the preset,
+  Auto waits at most 40 seconds of headroom to retry. A faster loading probe can coexist
+  with steady 60 fps play. For steps within a level, Auto accepts a window whose fastest
+  tenth matches 60 Hz, mean is within 2% of target and 95th percentile is within 10%.
 - **Heat is heard before it is felt**, in the Mira app only. The app reports Android's thermal
   status (`src/core/thermal.ts`, `gfx.thermalGuard`, on by default); the governor stops level
   climbs at the hold status and drops a level at each step to the drop status and past it. A
