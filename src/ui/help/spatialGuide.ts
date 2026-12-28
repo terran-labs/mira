@@ -79,7 +79,7 @@ export function spatialGuide(touch: boolean, leftHanded: boolean, welcome: boole
         <h3>${touch ? `On the ${lookSide} side` : 'Camera'}</h3>
         <div>${touch
           ? gesture(tap, 'Double-tap', 'Ride mode', 'or two-finger tap') + gesture(zoom, 'Pinch', 'Zoom camera', 'or two-finger slide')
-          : gesture(tap, 'Press C', 'Change view', 'Cycle cameras') + gesture(zoom, 'Hold T', 'Quick Ride Scope', 'Scroll to zoom')}
+          : gesture(tap, 'Press C', 'Cycle cameras', 'Right-click for Ride') + gesture(zoom, 'Hold T', 'Quick Ride Scope', 'Scroll to zoom')}
         </div>
       </section>
       <section class="guide-tips">

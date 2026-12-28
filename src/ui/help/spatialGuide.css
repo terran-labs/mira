@@ -1,5 +1,5 @@
 /* The same top-layer dialog holds Search and its guide. The world supplies the backdrop. */
-html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide] {
+html .mira-shell.exploration-ui dialog.modal-card#lobby-spotlight[open][data-guide] {
   --edge: max(16px, min(5.13vw, 28px), env(safe-area-inset-left), env(safe-area-inset-right));
   --rule: linear-gradient(90deg, transparent, #ffffff24 15% 85%, transparent);
   --divider: linear-gradient(transparent, #ffffff40 18% 82%, transparent);
@@ -15,15 +15,19 @@ html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide] {
   border-radius: 0;
   background: linear-gradient(#04070cc7, #04070ca8 44%, #04070cd1);
   box-shadow: none;
-  -webkit-backdrop-filter: blur(2.5px);
-  backdrop-filter: blur(2.5px);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
   color: #f4f6f9;
   font: 400 12px/1.3 system-ui, sans-serif;
   letter-spacing: normal;
 }
-html .mira-shell.exploration-ui #lobby-spotlight[open][data-guide]::backdrop { background: transparent; }
-html .mira-shell.exploration-ui #lobby-spotlight[open][data-guide]::before,
-html .mira-shell.exploration-ui #lobby-spotlight[open][data-guide]::after { content: none; }
+html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::backdrop {
+  background: transparent;
+  -webkit-backdrop-filter: blur(2.5px);
+  backdrop-filter: blur(2.5px);
+}
+html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::before,
+html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide]::after { content: none; }
 .mira-shell:has(> #lobby-spotlight[open][data-guide]) :is(.pause-veil, .pause-actions) { display: none; }
 #lobby-spotlight[data-guide] > header {
   padding: max(42px, env(safe-area-inset-top)) var(--edge) 0;
@@ -39,6 +43,7 @@ html .mira-shell.exploration-ui #lobby-spotlight[open][data-guide]::after { cont
   text-shadow: 0 1px 8px #0009;
   color: inherit;
 }
+#lobby-spotlight[data-guide="welcome"] h2 { font-size: 12.5px; letter-spacing: .22em; }
 #lobby-spotlight[data-guide] header button {
   background: none;
   border: none;
@@ -104,6 +109,8 @@ html .mira-shell.exploration-ui #lobby-spotlight[open][data-guide]::after { cont
   width: min(100%, 440px);
 }
 .guide-cards section {
+  -webkit-backdrop-filter: blur(22px) saturate(1.16);
+  backdrop-filter: blur(22px) saturate(1.16);
   border-radius: 18px;
   background: linear-gradient(158deg, #ffffff0c, transparent 46%, #ffffff04), #080b10db;
   border: 1px solid #ffffff24;
