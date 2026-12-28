@@ -72,7 +72,7 @@ const fissureWidth = (z: Signal): Signal => {
 /** RGB is emitted light, W the reflectance of the striated crust and its chipped lip. */
 export function volcanicRifts(
   p: Signal, at: Signal, normal: Signal, glass: Signal, natural: Signal,
-  big: Signal, mid: Signal, grit: Signal, footprint: Signal,
+  big: Signal, mid: Signal, grit: Signal, footprint: Signal, daylight: () => Signal,
 ): Signal {
   return Fn(() => {
     const out = vec4(0, 0, 0, 1).toVar()
@@ -122,7 +122,7 @@ export function volcanicRifts(
         // (Straight pieces between thrown corners. A folded wave has its corners at equal distances: a lightning bolt.)
         const fold = (x: Signal): Signal => mix(throwOf(x.floor()), throwOf(x.floor().add(1)), x.fract()).sub(0.5)
         const aside = mix(throwOf(held), throwOf(held.add(1)), smoothstep(0.9, 1, level.fract())).sub(0.5).mul(2.2)
-          .add(fold(up.mul(0.29).add(mid)).mul(2.2)).add(fold(up.mul(0.9).add(5)).mul(0.5))
+          .add(fold(up.mul(0.29).add(mid)).mul(2.2)).add(fold(up.mul(0.9).add(5)).mul(0.5)).add(fold(up.mul(2.7)).mul(0.16))
         // The width changes slowly, over 15 to 50 m, and closes here and there.
         const wide = sin(up.mul(0.35)).mul(0.33).add(sin(up.mul(0.13).add(2)).mul(0.4)).add(0.5).clamp(0, 1).toVar()
         const dir = mix(toLine, across, wall).toVar()
@@ -130,7 +130,7 @@ export function volcanicRifts(
         // which breaks the field's straight 8 m pieces and is strongest where the crack is narrow.
         const halfWidth = mix(fissureWidth(f.z), wide.mul(1.2).add(0.05).mul(smoothstep(0.03, 0.3, heat)).mul(smoothstep(0.01, 0.04, wide)), wall).toVar()
         const s = mix(reach.mul(climb.mul(climb).add(1).sqrt()).negate(), f.xy.dot(across).negate().sub(aside), wall)
-          .add(grit.mul(float(0.5).sub(smoothstep(0.2, 1.1, halfWidth).mul(0.3)))).toVar()
+          .add(grit.mul(float(0.2).sub(smoothstep(0.2, 1.1, halfWidth).mul(0.1)))).toVar()
         const d = s.abs().add(refuse).toVar()
         const aa = pixel.mul(0.5).max(0.01).toVar()
         // A line thinner than a pixel keeps its light: far off it dims instead of holding one bright pixel.
@@ -147,14 +147,16 @@ export function volcanicRifts(
           .mul(mix(smoothstep(0.5, 0.9, halfWidth), 1, lava)).mul(smoothstep(0.15, 0.3, floorAt)).toVar()
         // Deep amber far inside, orange nearer the lip, dull red on the wall; lava from yellow at its source to red.
         const inside = mix(color(RIFT.molten), color(RIFT.core), smoothstep(0.55, 1, mix(floorAt, heat, lava)))
-        const fire = mix(color(RIFT.ember).mul(0.5), inside.mul(1.4), smoothstep(0.02, 0.6, floorAt)).mul(crust.mul(0.92).oneMinus())
+        const fire = mix(color(RIFT.ember).mul(0.35), inside.mul(1.4), smoothstep(0.02, 0.16, floorAt)).mul(crust.mul(0.92).oneMinus())
         // The lip: a dark edge with thickness round the opening.
         const lip = float(1).sub(smoothstep(halfWidth, halfWidth.add(aa).add(0.14), d)).toVar()
         out.w.mulAssign(float(1).sub(lip.mul(thin).mul(0.93)))
         // And its light on the rock beside it, some metres out from a wide part and falling off.
-        const spill = d.sub(halfWidth).max(0).div(halfWidth.mul(2.4).add(0.8)).negate().exp().mul(smoothstep(0.25, 1, halfWidth)).mul(open.oneMinus()).mul(0.16)
+        const day = daylight().toVar()
+        const spill = d.sub(halfWidth).max(0).div(halfWidth.mul(1.6).add(0.5)).negate().exp().mul(smoothstep(0.25, 1, halfWidth)).mul(open.oneMinus()).mul(smoothstep(14, 6, d)).mul(day.oneMinus()).mul(0.05)
         const breath = sin(time.mul(0.5).add(up.mul(0.05))).mul(0.07).add(0.93)
-        out.xyz.assign(fire.mul(open).add(color(RIFT.molten).mul(spill)).mul(thin).mul(heat.mul(0.6).add(0.55)).mul(breath))
+        // By day a dark seam with a hint of heat, never neon.
+        out.xyz.assign(fire.mul(open).mul(mix(1, 0.22, day)).add(color(RIFT.molten).mul(spill)).mul(thin).mul(heat.mul(0.6).add(0.55)).mul(breath))
       })
     })
     return out
