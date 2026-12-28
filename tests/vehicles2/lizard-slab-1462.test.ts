@@ -84,73 +84,86 @@ describe('Sandstone beside the lizards’ pond',()=>{
     }
   })
 
+  function drive(side:number,speed:number,deckOnly=false) {
+    const {game,terrain,world,step}=harness()
+    const clear=slabSolids({game,data:{} as TerrainData},[site])
+    const {ramp}=slabPlan(site)
+    const z=side*.68
+    // Aim a tyre at the shoulder. A centred bonnet straddles it,
+    // putting the other tyre on the opposite side of the channel.
+    const start=new Vector3(5.9,1.1,z+side*tyreGeometry(1).x)
+    const car=new MiraBuggy(game,terrain,start,Math.PI/2)
+    const input=game.input.state
+    try {
+      const solids:RAPIER.Collider[]=[]
+      world.forEachCollider(c=>{ if (!c.parent()) solids.push(c) })
+      // For the reference, expose the original deck on exactly the same
+      // approaches. Leave the inclined channel, car and driver alone.
+      if (deckOnly) for (const v of [-.68,.68]) {
+        const shoulder=solids.find(c=>c.containsPoint({x:3.27,y:.25,z:v}))
+        if (!shoulder) throw new Error('The drawn stone has no solid shoulder')
+        shoulder.setEnabled(false)
+      }
+      const rock=solids.find(c=>c.isEnabled() && c.containsPoint({x:deckOnly ? 3 : 3.27,y:.25,z}))
+      if (!rock) throw new Error('Missing contact surface')
+      if (!deckOnly) for (const p of rock.vertices().filter((_,i)=>i%3===2))
+        expect(side*p).toBeGreaterThanOrEqual(ramp.width/2-.00001)
+      step(car,Math.ceil(1.6/FIXED_DT))
+      const initial=car.body.translation().y
+      let hit=false, high=initial, closest=Infinity, approach=0
+      const advance=()=>{
+        step(car)
+        const p=car.body.translation()
+        closest=Math.min(closest,p.x)
+        high=Math.max(high,p.y)
+      }
+      // Set the approach speed once. From first contact the only
+      // controls are the driver's brake, then reverse.
+      car.body.setLinvel({x:-speed,y:0,z:0},true)
+      for (let i=0;!hit && i<2/FIXED_DT;i++) {
+        approach=-car.body.linvel().x
+        advance()
+        // The tread can stop the Buggy before the skid touches.
+        for (const {grounded,point} of car.getWheelEffects()) {
+          if (!grounded || point.y<=0) continue
+          const surface=rock.projectPoint(point,false)
+          if (surface && point.distanceTo(surface.point)<.005) hit=true
+        }
+        for (let j=0;j<car.body.numColliders();j++) {
+          const part=car.body.collider(j)
+          if (!part.isSensor() && rock.contactCollider(part,.005)) hit=true
+        }
+      }
+      input.brakes=true
+      for (let i=0;i<.8/FIXED_DT;i++) advance()
+      const stopped=car.body.translation().x
+      input.brakes=false
+      input.y=-.6
+      for (let i=0;i<1.6/FIXED_DT;i++) advance()
+      const finish=car.body.translation().x
+      const label=JSON.stringify({deckOnly,side,speed,approach,hit,rise:high-initial,closest,stopped,finish})
+      console.info('Buggy at the ramp',label)
+      expect(hit,'Buggy must reach the intended shoulder '+label).toBe(true)
+      expect(closest,label).toBeGreaterThan(ramp.foot.u)
+      expect(finish,label).toBeGreaterThan(stopped+1)
+      expect(car.omniTireContacts,label).toBe(0)
+      const q=new Quaternion().copy(car.body.rotation())
+      for (const wheel of car.getWaterWheels()) {
+        const hub=new Vector3(wheel.x,wheel.y,wheel.z).applyQuaternion(q)
+        expect(finish+hub.x-Math.hypot(wheel.radius,wheel.width/2),label).toBeGreaterThan(ramp.foot.u)
+      }
+      return {rise:high-initial,label}
+    } finally {
+      car.dispose()
+      clear()
+      world.free()
+    }
+  }
+
   it.each([[1,2],[-1,2],[1,6],[-1,6]])(
     'lets a Buggy back away from shoulder %i after approaching at %i m/s',(side,speed)=>{
-      const {game,terrain,world,step}=harness()
-      const clear=slabSolids({game,data:{} as TerrainData},[site])
-      const {ramp}=slabPlan(site)
-      const z=side*.68
-      // Aim a tyre at the shoulder. A centred bonnet straddles it,
-      // putting the other tyre on the opposite side of the channel.
-      const start=new Vector3(5.9,1.1,z+side*tyreGeometry(1).x)
-      const car=new MiraBuggy(game,terrain,start,Math.PI/2)
-      const input=game.input.state
-      try {
-        step(car,Math.ceil(1.6/FIXED_DT))
-        const solids:RAPIER.Collider[]=[]
-        world.forEachCollider(c=>{ if (!c.parent()) solids.push(c) })
-        const rock=solids.find(c=>c.containsPoint({x:3.27,y:.25,z}))
-        if (!rock) throw new Error('The drawn stone has no solid shoulder')
-        for (const p of rock.vertices().filter((_,i)=>i%3===2))
-          expect(side*p).toBeGreaterThanOrEqual(ramp.width/2-.00001)
-        const initial=car.body.translation().y
-        let hit=false, high=initial, closest=Infinity, approach=0
-        const advance=()=>{
-          step(car)
-          const p=car.body.translation()
-          closest=Math.min(closest,p.x)
-          high=Math.max(high,p.y)
-        }
-        // Set the approach speed once. From first contact the only
-        // controls are the driver's brake, then reverse.
-        car.body.setLinvel({x:-speed,y:0,z:0},true)
-        for (let i=0;!hit && i<2/FIXED_DT;i++) {
-          approach=-car.body.linvel().x
-          advance()
-          // The tread can stop the Buggy before the skid touches.
-          for (const {grounded,point} of car.getWheelEffects()) {
-            if (!grounded || point.y<=0) continue
-            const surface=rock.projectPoint(point,false)
-            if (surface && point.distanceTo(surface.point)<.005) hit=true
-          }
-          for (let j=0;j<car.body.numColliders();j++) {
-            const part=car.body.collider(j)
-            if (!part.isSensor() && rock.contactCollider(part,.005)) hit=true
-          }
-        }
-        input.brakes=true
-        for (let i=0;i<.8/FIXED_DT;i++) advance()
-        const stopped=car.body.translation().x
-        input.brakes=false
-        input.y=-.6
-        for (let i=0;i<1.6/FIXED_DT;i++) advance()
-        const finish=car.body.translation().x
-        const label=JSON.stringify({side,speed,approach,hit,rise:high-initial,closest,stopped,finish})
-        console.info('Buggy at the ramp',label)
-        expect(hit,'Buggy must reach the intended shoulder '+label).toBe(true)
-        expect(high-initial,label).toBeLessThanOrEqual(.15)
-        expect(closest,label).toBeGreaterThan(ramp.foot.u)
-        expect(finish,label).toBeGreaterThan(stopped+1)
-        expect(car.omniTireContacts,label).toBe(0)
-        const q=new Quaternion().copy(car.body.rotation())
-        for (const wheel of car.getWaterWheels()) {
-          const hub=new Vector3(wheel.x,wheel.y,wheel.z).applyQuaternion(q)
-          expect(finish+hub.x-Math.hypot(wheel.radius,wheel.width/2),label).toBeGreaterThan(ramp.foot.u)
-        }
-      } finally {
-        car.dispose()
-        clear()
-        world.free()
-      }
+      if (speed===6) drive(side,speed,true)
+      const {rise,label}=drive(side,speed)
+      expect(rise,label).toBeLessThanOrEqual(.15)
     })
 })
