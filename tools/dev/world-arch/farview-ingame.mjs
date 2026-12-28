@@ -4,6 +4,8 @@
  *   node tools/dev/world-arch/farview-ingame.mjs <out-dir> [--only alpine-into-desert,alpine-into-desert-night] [--tiers] [--eye] [--no-game] [--phone] [--shimmer] [--round] [--surface] [--clip] [--parked 40,25,10] [--strengths 0,0.5,1,2] [--shade] [--solid] [--motion]
  *
  * With $NEXUS_URL set it uses that server and starts none; with $NEXUS_OUT set it writes there.
+ * With --foot, park the buggy 8 and 25 m short of each ramp on Alpine, Desert, Ice and Fire.
+ * Add --phone for the same approaches on a phone.
  * Otherwise it starts the dev server, records its process id and stops that process at the end.
  *
  * Each pair is lit on purpose. Both worlds' clocks are stopped at an hour with the sun well up at its
@@ -133,7 +135,9 @@ const SOLID = has('--solid') || MOTION ? {
 function seedOf(world) { return { alpine: '373048', swamp: '562949', archipelago: '8526' }[world] }
 /** `--only` takes any two worlds, as near-into-far by recipe name, not only the usual three. */
 const HUE = has('--land-hue')
-const PAIRS = HUE ? [{ near: 'desert', far: 'alpine', drive: true }, { near: 'moon', far: 'alpine' }, { near: 'desert', far: 'alpine', phone: true }]
+const FOOT = has('--foot')
+const PAIRS = FOOT ? ['alpine', 'desert', 'ice', 'volcanic'].map(near => ({ near, far: near === 'desert' ? 'alpine' : 'desert' }))
+  : HUE ? [{ near: 'desert', far: 'alpine', drive: true }, { near: 'moon', far: 'alpine' }, { near: 'desert', far: 'alpine', phone: true }]
   : SHADE || SOLID ? [] : only?.map(name => USUAL.find(p => name === nameOf(p)) ?? { near: name.split('-into-')[0], far: name.split('-into-')[1].replace(/-(night|dusk)$/, ''), late: /-(night|dusk)$/.exec(name)?.[1] }) ?? USUAL
 /** How high the sun may stand at an arch, degrees: well up and not overhead by day, well under by night, just up at dusk. And the hours tried, best first. */
 const DAY = { up: [20, 62], hours: [15, 9.5, 14, 10.5, 12, 16, 8, 17, 7, 18, 6, 19, 5, 20, 4, 21, 3, 22, 2, 23, 1, 0] }
@@ -170,7 +174,7 @@ if (!STRENGTHS.every(x => x >= 0 && x <= 2)) throw new Error(`--strengths takes 
 /** Where the waves are when a surface is shown, radians: the same for every strength. */
 const BEAT = [0, 2.1, 4.4]
 /** A run of one kind of take alone. */
-const ALONE = ROUND !== null || SURFACE !== null || CLIP !== null
+const ALONE = FOOT || ROUND !== null || SURFACE !== null || CLIP !== null
 if (ALONE) { DRIVE.length = 0; EYE.length = 0 }
 /** How far the buggy may roll from where it was put before a take is of the wrong place, metres. */
 const SEAT_STRAY_M = 10
@@ -1076,6 +1080,21 @@ try {
         if (seen.shown === false) console.log(`NOTE ${label}: the opening is not drawn from this side`)
         return { placed, ...seen }
       })
+      if (FOOT) {
+        const feet = row.feet = await page.evaluate(async () => {
+          const { ARCH_DECK_FRONT, ARCH_DECK_BACK, ARCH_OPENING_HEIGHT, archRampRun, archCausewayFoot } = await import('/src/world/arch/contract.ts')
+          const terrain = window.mira.terrain, site = terrain.worldArchSite(), { p, n } = site.pose
+          return [1, -1].map(face => {
+            const ground = d => terrain.heightAt(p[0] + face * n[0] * d, p[2] + face * n[2] * d) - p[1] + ARCH_OPENING_HEIGHT / 2
+            const deck = face > 0 ? ARCH_DECK_FRONT : ARCH_DECK_BACK
+            const end = site.wet ? archCausewayFoot(deck, ground) : deck + archRampRun(d => ground(deck + d)).length
+            return { face, end }
+          })
+        })
+        for (const { face, end } of feet) for (const back of [8, 25]) {
+          await drive(`foot-${pair.near}-${phone ? 'phone' : 'desktop'}-${face > 0 ? 'front' : 'back'}-${back}m`, end + back, phone ? 0 : 2, face)
+        }
+      }
       const beside = []
       for (const [distance, [tier, label]] of pair.late ? DRIVE.filter(([d]) => d === 25) : DRIVE) {
         const got = await drive(`drive-${name}-${label}-${distance}m`, distance, tier, 1)
