@@ -407,6 +407,13 @@ try {
     }
     check('late join receives the host roster including its bots', JSON.stringify(rosters[0]) === JSON.stringify(rosters[1]), rosters)
   }
+  // The ten seconds the bots have to leave begin when both pages are playing (#1490). On a busy machine Bob is
+  // connected long before: his page was still preparing vehicles under its cover, at under one frame a second, and
+  // the bots had left the host while his list still named them. The limit for the bots stays as it is.
+  const joined = Date.now()
+  await Promise.all([['Alice', a], ['Bob', b]].map(([name, page]) => page.waitForFunction(() => window.mira?.shell?.playing && !window.mira.shell.transitioning, null, { timeout: 120000 })
+    .catch((error) => { throw new Error(`${name}'s page was not playing 120 s after both had joined: ${String(error?.message ?? error).split('\n')[0]}`) })))
+  console.log(`Both pages play ${((Date.now() - joined) / 1000).toFixed(1)} s after both had joined.`)
   // Preserve normal-default coverage above, then isolate the two-human scoring fixture.
   // Section 9 separately exercises the real manager and bot hit authority.
   await a.evaluate(() => window.mira.params.set('bots.count', 0))
