@@ -17,8 +17,8 @@ const url = process.env.MIRA_URL
 assert.ok(url, 'MIRA_URL is required')
 const out = 'tests/ui/artifacts/lobby-label-motion'
 await mkdir(out, { recursive: true })
-/** A flash: a name's opacity changing by more than this between two frames too close together for a fade (.35 s) to do it. */
-const FLASH = 0.6, FLASH_WITHIN = 0.135
+/** A flash: a name's opacity changing by more than this between two frames, and by more than a fade (.35 s) can do between them. */
+const FLASH = 0.6
 /** A cut: the opacity one layout call takes from a name or gives it. A fade is drawn between the calls, never inside one. */
 const CUT = 0.25
 /** A jump: a shown name moving on its own, beyond its planet, by more than this between two drawn frames, px. */
@@ -55,14 +55,16 @@ try {
       const opacities = () => Object.fromEntries([...document.querySelectorAll('.galaxy-label')].filter(chip => !chip.hidden)
         .map(chip => [chip.dataset.world, Number(getComputedStyle(chip).opacity)]))
       const record = before => {
-        const t = performance.now()
+        // `clock` is the time the fades run on: on a busy machine a frame is handled long after its
+        // own time, so two frames can look 50 ms apart here and be 250 ms apart for a fade (#1129).
+        const t = performance.now(), clock = document.timeline.currentTime
         const names = {}
         for (const chip of document.querySelectorAll('.galaxy-label')) {
           if (chip.hidden) continue
           const r = chip.getBoundingClientRect(), at = (chip.style.translate || '').split(' ').map(parseFloat)
           names[chip.dataset.world] = { opacity: Number(getComputedStyle(chip).opacity), box: [r.left, r.top, r.right, r.bottom], at, cls: chip.className }
         }
-        frames.push({ t, before, planets: { ...planets }, names })
+        frames.push({ t, clock, before, planets: { ...planets }, names })
       }
       // In the layout callback when it runs, so names and planets are from the same frame; on a
       // plain animation frame only when it did not (reduced motion holds the galaxy still).
@@ -91,8 +93,8 @@ try {
       for (const [id, now] of Object.entries(b.names)) {
         const was = a.names[id]
         if (!was) continue
-        const maxFade = 1 - (1 - Math.min(1, (dt + 0.03) / 0.35)) ** 2.2
-        if (dt < FLASH_WITHIN && Math.abs(now.opacity - was.opacity) > Math.max(FLASH, maxFade)) flashes.push(`${id} ${was.opacity.toFixed(2)} [${was.cls}] to ${now.opacity.toFixed(2)} [${now.cls}] in ${(dt * 1000).toFixed(0)} ms at frame ${i}`)
+        const faded = Math.max(0, b.clock - a.clock) / 1000, maxFade = 1 - (1 - Math.min(1, (faded + 0.03) / 0.35)) ** 2.2
+        if (Math.abs(now.opacity - was.opacity) > Math.max(FLASH, maxFade)) flashes.push(`${id} ${was.opacity.toFixed(2)} [${was.cls}] to ${now.opacity.toFixed(2)} [${now.cls}] in ${(faded * 1000).toFixed(0)} ms of the fade's own time at frame ${i}`)
         if (Math.min(now.opacity, was.opacity) >= SHOWN && now.at.length === 2 && was.at.length === 2 && a.planets[id] && b.planets[id]) {
           const step = Math.hypot((now.at[0] - was.at[0]) - (b.planets[id][0] - a.planets[id][0]), (now.at[1] - was.at[1]) - (b.planets[id][1] - a.planets[id][1]))
           if (step > JUMP) jumps.push(`${id} ${step.toFixed(0)} px at frame ${i}`)

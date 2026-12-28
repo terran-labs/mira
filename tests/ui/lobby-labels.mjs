@@ -121,6 +121,14 @@ try {
           rows.push({ orbitSeconds: t, closest, archipelago: describe(visible.find(p => p.id === 'archipelago')) })
         }
         await draw(0)
+        // From names at rest: one still fading from the last seek holds its old place and then leaps (#1129).
+        const begun = performance.now()
+        for (let last = '', since = begun; performance.now() - since < 1000;) {
+          if (performance.now() - begun > 15000) throw Error('The names never came to rest')
+          const state = chips.map(chip => `${chip.className} ${Number(getComputedStyle(chip).opacity) >= 0.5}`).join()
+          if (state !== last) { last = state; since = performance.now() }
+          await new Promise(requestAnimationFrame)
+        }
         // Reconstruct one-pixel crossings of the actual dock corner from the measured caption.
         const p = galaxy.screen.find(place => place.id === 'archipelago')
         const dock = shell.lobbySettings.dock.getBoundingClientRect().toJSON()
@@ -149,7 +157,7 @@ try {
       for (const [i, row] of trace.dockCorner.entries()) {
         const prior = trace.dockCorner[i - 1]
         assert.ok(row.shown, `${name}: caption stays visible while passing the dock corner`)
-        if (prior?.shown) assert.ok(Math.abs(row.left - prior.left) < 4, `${name}: no horizontal jump at the dock corner`)
+        if (prior?.shown) assert.ok(Math.abs(row.left - prior.left) < 4, `${name}: no horizontal jump at the dock corner (${prior.left.toFixed(1)} to ${row.left.toFixed(1)} at step ${i})`)
       }
     }
     // Reduced motion keeps the 0.35 s opacity cross-fades; wait for captions to settle after
@@ -201,13 +209,18 @@ try {
     })
     assert.ok(target, `${name}: a caption and its globe are both reachable`)
     const tap = ({ x, y }) => phone ? page.touchscreen.tap(x, y) : page.mouse.click(x, y)
-    const picks = () => page.evaluate(() => window.captionPicks)
+    // A busy page answers a tap when it can. Wait for the answer, then a moment more for one too many.
+    const picks = async (count = 0) => {
+      await page.waitForFunction(n => window.captionPicks.length >= n, count, { timeout: 5000 }).catch(() => {})
+      await page.waitForTimeout(150)
+      return page.evaluate(() => window.captionPicks)
+    }
     await tap(target.caption)
-    assert.deepEqual(await picks(), [target.id], `${name}: tap activates its caption exactly once`)
+    assert.deepEqual(await picks(1), [target.id], `${name}: tap activates its caption exactly once`)
     await tap(target.globe)
-    assert.deepEqual(await picks(), [target.id, target.id], `${name}: globe activates the same world`)
+    assert.deepEqual(await picks(2), [target.id, target.id], `${name}: globe activates the same world`)
     await page.locator(`.galaxy-label[data-world="${target.id}"]`).press('Enter')
-    assert.deepEqual(await picks(), Array(3).fill(target.id), `${name}: keyboard activates the caption`)
+    assert.deepEqual(await picks(3), Array(3).fill(target.id), `${name}: keyboard activates the caption`)
     await page.evaluate(() => document.activeElement.blur())
 
     // Dragging from text still pans the scene and does not select the caption.
@@ -227,13 +240,16 @@ try {
       if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [at] })
       else await page.mouse.move(at.x, at.y)
       await page.waitForTimeout(80)
-      // Mid-drag on a short phone landscape viewport (height <= 400), planets can briefly cross
-      // blockers/each other leaving 1 visible caption; still strictly enforce bounds and non-overlap.
-      check(await measure(), height <= 400 ? 1 : 2)
+      // While the view turns, names fade out and in at new places, so how many are up at one moment
+      // is chance (#1129). Those that are up stay on the screen and apart.
+      check(await measure(), 0)
     }
     if (cdp) await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
     else await page.mouse.up()
     assert.deepEqual(await picks(), Array(3).fill(target.id), `${name}: dragging selects nothing`)
+    // Once the drag is over the names come back.
+    await page.waitForFunction(() => [...document.querySelectorAll('.galaxy-label')]
+      .filter(chip => !chip.hidden && Number(getComputedStyle(chip).opacity) >= 0.5).length >= 2, null, { timeout: 10000 })
     await page.waitForFunction(yaw => Math.abs(window.mira.shell.galaxy.yaw - yaw) > 0.02, start.yaw, { timeout: 5000 })
 
     await page.evaluate(() => {
