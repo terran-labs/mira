@@ -2277,7 +2277,8 @@ export class ProceduralTerrain implements Terrain {
     this.starBlooms?.dispose()
     this.starBlooms = undefined
     if (watched) { this.replantBlooms?.(); yield }
-    this.biomeFlora.rebuild(); if (watched) yield
+    if (watched) { this.biomeFlora.reseat(); yield }
+    else this.biomeFlora.rebuild()
     this.marsRocks.rebuild(changed); if (watched) yield
     this.moonMarker.rebuild()
     this.rebuildAlienBase(); if (watched) yield
