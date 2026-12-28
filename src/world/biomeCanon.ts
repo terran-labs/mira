@@ -110,6 +110,7 @@ export type FaunaFeatureId =
   | 'fauna:alpine-sky'
   | 'fauna:alpine-bigfoot'
   | 'fauna:alpine-elk'
+  | 'fauna:golden-trout'
   | 'fauna:glacial-residents'
   | 'fauna:glacial-ice'
   | 'fauna:volcanic-cast'
@@ -321,6 +322,7 @@ export const BIOME_CANON: Readonly<Record<RecipeId, BiomeCanonRow>> = {
       'fauna:alpine-sky',
       'fauna:alpine-bigfoot',
       'fauna:alpine-elk',
+      'fauna:golden-trout',
       'fauna:abyssal-fauna',
       'fauna:whale-sharks',
       'fauna:space-crabs',
@@ -844,7 +846,7 @@ export function localHabitatSuitability(
     return { suitable: true, reason: 'mild liquid marine ocean' }
   }
 
-  if (feature === 'fauna:freshwater-shoals' || feature === 'flora:seabed-freshwater-flora') {
+  if (feature === 'fauna:freshwater-shoals' || feature === 'fauna:golden-trout' || feature === 'flora:seabed-freshwater-flora') {
     if (probe.bodyClass !== 'freshwater-lake' && probe.bodyClass !== 'river') {
       return { suitable: false, reason: 'requires freshwater lake or river' }
     }
@@ -983,6 +985,10 @@ export function defaultCanonPolicy(
 
     case 'flora:seabed-freshwater-flora':
       if (ctx.dry || !ctx.freshwater || ctx.seaFrozen) return false
+      break
+
+    case 'fauna:golden-trout':
+      if (!ctx.sierra || ctx.alpineRev < 2 || !ctx.freshwater || ctx.dry || ctx.seaFrozen) return false
       break
 
     case 'fauna:alpine-elk':
@@ -1178,6 +1184,7 @@ export const CANON_CAST_FEATURES: Readonly<Record<string, FaunaFeatureId>> = {
   'alpine-sky': 'fauna:alpine-sky',
   'alpine-bigfoot': 'fauna:alpine-bigfoot',
   'alpine-elk': 'fauna:alpine-elk',
+  'golden-trout': 'fauna:golden-trout',
   'glacial-residents': 'fauna:glacial-residents',
   'glacial-ice': 'fauna:glacial-ice',
   'volcanic-cast': 'fauna:volcanic-cast',
@@ -1234,6 +1241,7 @@ export const ALL_CANON_FEATURES: readonly BiomeCanonFeatureId[] = [
   'fauna:alpine-sky',
   'fauna:alpine-bigfoot',
   'fauna:alpine-elk',
+  'fauna:golden-trout',
   'fauna:glacial-residents',
   'fauna:glacial-ice',
   'fauna:volcanic-cast',

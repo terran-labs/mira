@@ -10,7 +10,7 @@ type Panel=keyof typeof panels
 // Centimetres from the snout. The jaw closes against the first five
 // sections. Keep the shoulders full and pinch the wrist of the tail.
 const profile=[
-  [0,-.28,-.28,0],[.28,.12,-.52,.72],[1,.62,-.78,1.21],[2.2,1.31,-1.09,1.68],
+  [0,-.31,-.31,0],[.19,.32,-.54,.8],[.86,.97,-.82,1.32],[2.2,1.48,-1.09,1.73],
   [3.7,1.94,-1.53,1.99],[5.5,2.54,-2.28,2.22],[7.6,3.12,-2.96,2.42],
   [10,3.61,-3.6,2.61],[14,4.02,-4.16,2.76],[18,4.17,-4.25,2.61],
   [21,4.06,-4.03,2.34],[25,3.59,-3.57,2.06],[29,2.83,-2.92,1.64],
@@ -18,7 +18,7 @@ const profile=[
   [38.6,1.37,-1.36,.195],[39.55,0,0,0],
 ]
 const mandible=[
-  [0,-.34,-.34,0],[.27,-.39,-.97,.76],[1,-.53,-1.35,1.11],
+  [0,-.34,-.34,0],[.19,-.39,-.97,.8],[1,-.53,-1.35,1.11],
   [2.2,-.87,-1.77,1.47],[3.7,-1.36,-2.12,1.73],[5.5,-1.68,-2.51,1.8],
   [7.6,-1.44,-2.74,1.49],[8.6,-2.2,-2.2,0],
 ]
@@ -88,7 +88,9 @@ export function goldenTroutGeometry(rig:ReturnType<typeof goldenTroutRig>,level:
   }
   function point([x,y,z]:Point,[a,b,t]:Weight,panel?:Panel,u=x/40,v=.5+y*.1,tint=0xffffff) {
     const id=positions.length/3
-    positions.push(.01*(x-22.5),.01*y,.01*z)
+    // Short, rounded snout. Carry the lips and nostrils with the skull.
+    const fore=x+.91*(1-smooth(x,0,5.6))
+    positions.push(.01*(fore-22.5),.01*y,.01*z)
     index.push(a,b,0,0)
     weights.push(1-t,t,0,0)
     uv.push(...(panel ? troutUV(panel,u,v) : [.985,.82]))
@@ -151,7 +153,8 @@ export function goldenTroutGeometry(rig:ReturnType<typeof goldenTroutRig>,level:
       const u=i/m,v=j/n
       const corner=smooth(u,.72,1)*(1-smooth(min(v,1-v),0,.21))
       const p=surface(u-corner*(panel==='paired' ? .119 : .055),v+corner*(.5-v)*.088)
-      const thickness=sign*(.039+(panel==='tail' ? .306 : .145)*(1-u)**2+.029*sin(PI*u)*cos(j*PI))
+      const taper=min(1,(1-u)*9,v*14,(1-v)*14)
+      const thickness=sign*(.006+taper*(.033+(panel==='tail' ? .306 : .145)*(1-u)**2+.029*sin(PI*u)*cos(j*PI)))
       for (let k=0;k<3;k++) p[k]+=axis[k]*thickness
       const support:Weight=hinge===base ? spine(p[0]) : [base,hinge,smooth(u,0,.75)]
       const q=point(p,support,panel,u,v)
@@ -224,5 +227,18 @@ export function goldenTroutGeometry(rig:ReturnType<typeof goldenTroutRig>,level:
   mesh.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
   mesh.setAttribute('color',new T.Float32BufferAttribute(colors,3))
   mesh.computeVertexNormals()
+  // The forehead loops are close together. Area weighting alone leaves
+  // their spacing visible in a reflection seen from directly upstream.
+  const normal=mesh.getAttribute('normal'), a=new T.Vector3(), b=new T.Vector3()
+  const count=steps*(profile.length-1)-1
+  const src=normal.clone()
+  for (let i=0;i<count;i++) for (let j=0;j<sides;j++) {
+    const k=i*sides+1+j
+    a.fromBufferAttribute(src,k).multiplyScalar(2)
+    if (i) a.add(b.fromBufferAttribute(src,k-sides))
+    if (i+1<count) a.add(b.fromBufferAttribute(src,k+sides))
+    a.normalize()
+    normal.setXYZ(k,a.x,a.y,a.z)
+  }
   return mesh
 }

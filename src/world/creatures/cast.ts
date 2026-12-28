@@ -21,6 +21,7 @@ import { Arrival } from './arrival'
 import { BIGFOOT_CAST } from './bigfootAlpine'
 import { DRYLANDS_CAST } from './drylandFauna'
 import { LIZARDS } from './drylandFauna/lizards'
+import { GOLDEN_TROUT } from './goldenTrout'
 import { GLACIAL_RESIDENTS_RECIPE, type GlacialResidentsHandle } from './glacialFauna'
 import { ICE_FAMILY } from './iceFauna'
 import type { Whereabouts } from './meet'
@@ -64,7 +65,7 @@ export const CAST: readonly CastFamily[] = [
   MANATEES,
   TROPIC_SEA_FAMILY, TROPIC_SHORE_BIRDS,
   ALPINE_SKY_FAMILY,
-  ALPINE_BIG_CAST, BIGFOOT_CAST,
+  ALPINE_BIG_CAST, BIGFOOT_CAST, GOLDEN_TROUT,
   ARES_CAST,
 ]
 

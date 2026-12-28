@@ -82,9 +82,20 @@ export function troutPigment() {
         wash((1-fade(u,0,.42))*.81,tail||dorsal ? 0x8b914e : 0xfcc353)
         if (panel!=='paired') wash(freckles(u*(tail ? 8 : 6),v*(tail ? 10 : 4))*.92,0x1d251b)
         light+=13*cos(ray*6.283)+9*sin(ray*12.566)+7*grain
-        const edge=Math.min(1-u,v*1.45)
+        const edge=1-u
         wash((1-fade(edge,.07,.15))*(tail ? .45 : .9),0x301e17)
         wash((1-fade(edge,.032,.068))*(tail ? .32 : 1),0xfff7cf)
+      }
+      // Continue the exact flank pattern across the overlapping wrist
+      // and the first three centimetres of the rays, then reveal the fins.
+      if (panel==='tail' && u<.58) {
+        const h=v*2-1
+        const x=36.45+u*(7.05+1.22*h*h)-.2*h*u
+        const y=h*(1.38+u*3.46)-.18*u+.22*u*sin(2*Math.PI*v)
+        const at=4*(Math.min(511,Math.floor(4+x*12.6))+width*Math.floor(64+y*12))
+        const k=fade(u,.31,.58)
+        r=lerp(data[at],r,k); g=lerp(data[at+1],g,k); b=lerp(data[at+2],b,k)
+        light*=k
       }
       const off=4*((j+top)*width+i+left)
       data[off]=r+light

@@ -36,6 +36,7 @@ export const MEET = {
   'rust-tumbler': { planet: 'ares', lives: 'Rust tumblers roll' },
   bigfoot: { planet: 'alpine', lives: 'Bigfoot lives' },
   elk: { planet: 'alpine', lives: 'Elk live' },
+  'golden-trout': { planet: 'alpine', lives: 'Golden trout rise' },
   waft: { planet: 'swamp', lives: 'Two Wafts tend their garden' },
   'garden-eel': { planet: 'archipelago', lives: 'Garden eels live', underwater: true },
   octopus: { planet: 'archipelago', lives: 'A day octopus lives', underwater: true },

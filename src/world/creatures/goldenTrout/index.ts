@@ -1,0 +1,100 @@
+import { Vector3 } from 'three/webgpu'
+import { nearestImage } from '../../../../shared/wrap'
+import { orTakenBack } from '../../../core/sliced'
+import { worldPeople, worldVehicles } from '../../people'
+import { dayNow } from '../../sky/dayCycle'
+import { daylightWhere, hourWhere } from '../../sky/hourWhere'
+import { alpineRevision } from '../../terrain/settings'
+import { hasAlpineFaunaHabitat } from '../../terrain/worldTraits'
+import { rippleField } from '../../water/ripples'
+import { bodyFoam, waterStep } from '../../water/splash'
+import { registerWildlifeMarkSource } from '../../wildlifeMarks'
+import { registerWildlifeSource } from '../../wildlifeRegistry'
+import type { CastFamily, CastMember } from '../cast'
+import type { WorldFaunaContext } from '../worldFauna'
+import { lastLight, troutAt } from './motion'
+import { troutHomes } from './plan'
+import { school } from './school'
+
+const id = 'golden-trout'
+
+function* build(ctx: WorldFaunaContext, made: { drop(): void }) {
+  const { game, data: { size } } = ctx
+  const pools = yield* troutHomes(ctx)
+  if (!pools.length) return { update() {}, dispose() {} }
+  const bodies = school(pools.reduce((n, p) => n + p.runs.length, 0))
+  const cleanup = [bodies.dispose]
+  const dispose = made.drop = () => { while (cleanup.length) cleanup.pop()!() }
+  yield
+  yield* bodies.build()
+  for (const mesh of bodies.meshes()) game.scene.add(mesh)
+  const warm = { precompileMeshes: bodies.meshes, precompileQualityMeshes: bodies.meshes, dispose() {} }
+  game.add?.(warm, 'Golden trout')
+  cleanup.push(() => game.remove?.(warm))
+
+  const schools = pools.map((pool, groupId) => ({
+    pool, mark: { kind: id, groupId, x: pool.x, z: pool.z } as const, home: () => pool,
+    fish: pool.runs.map(r => ({ x: r.x, z: r.z, y: pool.y, contact: false, out: false })),
+  }))
+  cleanup.push(registerWildlifeMarkSource(show => { for (const s of schools) show(s.mark) }))
+  cleanup.push(registerWildlifeSource(visit => {
+    for (const s of schools) for (const p of s.fish) {
+      visit(p.x, p.y, p.z, .25, 3, id, 'Golden Trout', true, 18, s.home)
+    }
+  }))
+
+  const at = new Vector3(), water = ctx.stillWater ?? ctx.liquidHeightAt
+  let last = -Infinity, frame = -Infinity
+  function update(seconds: number) {
+    const now = last === -Infinity || (!game.isPaused && seconds !== frame) ? dayNow() : last
+    const emit = now > last && now - last < .3
+    last = now
+    frame = seconds
+    const eye = game.camera.position
+    const cars = worldVehicles(), visitors = cars.length ? cars : worldPeople()
+    for (const { pool, fish } of schools) {
+      const ox = nearestImage(pool.x, eye.x, size) - pool.x, oz = nearestImage(pool.z, eye.z, size) - pool.z
+      if (Math.hypot(pool.x + ox - eye.x, pool.y - eye.y, pool.z + oz - eye.z) > 72) continue
+      const light = lastLight(hourWhere(pool.x, size, now), daylightWhere(pool.z, size, now).sunset)
+      for (let i = 0; i < fish.length; i++) {
+        const p = troutAt(pool, i, now, light, visitors, size, water)
+        if (!p) continue
+        const x = p.x + ox, z = p.z + oz, prev = fish[i]
+        const d = Math.hypot(x - eye.x, p.y - eye.y, z - eye.z)
+        const contact = p.y >= p.level - .048, out = p.air > .2
+        if (emit && d < 42 && ((contact && !prev.contact) || out !== prev.out)) {
+          at.set(x, p.level, z)
+          if (out !== prev.out) waterStep(game, at, p.yaw, i % 2 ? -1 : 1)
+          else rippleField.splash(x, z, .32, .23)
+          bodyFoam(game, at, out || prev.out ? .8 : .57, true)
+        }
+        prev.x = p.x
+        prev.y = p.y
+        prev.z = p.z
+        prev.out = out
+        prev.contact = contact
+        bodies.swim(p, x, z, d)
+        if (!pool.drop && i % 3 === 0 && d < 24) {
+          const r = pool.runs[i], drift = now * .31 + i
+          bodies.drift(r.x + .24 * r.dx - .24 * r.dz + .13 * Math.sin(drift), pool.y,
+            r.z + .24 * r.dz + .24 * r.dx + .13 * Math.cos(drift), drift)
+        }
+      }
+    }
+    bodies.flush()
+  }
+
+  const shore = pools.find(p => p.view)
+  const whereabouts: CastMember['whereabouts'] = name => {
+    if (name !== id || !shore?.view) return
+    const { view } = shore, r = shore.runs[0]
+    return { ...view.aim, hx: r.dz, hz: -r.dx, about: () => ({ view, way: [], home: shore.x, hour: 15 }) }
+  }
+  update(0)
+  return { update, dispose, whereabouts }
+}
+
+export const GOLDEN_TROUT: CastFamily = {
+  id, matches: data => hasAlpineFaunaHabitat(data) && alpineRevision(data.settings) >= 2,
+  create: ctx => orTakenBack(made => build(ctx, made)),
+}

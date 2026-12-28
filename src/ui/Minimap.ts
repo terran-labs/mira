@@ -1518,6 +1518,27 @@ export class Minimap {
       ctx.restore()
       return
     }
+    if (kind === 'golden-trout') {
+      ctx.scale(m, m)
+      ctx.strokeStyle = '#253138'
+      ctx.lineWidth = 2
+      ctx.beginPath()
+      ctx.moveTo(-7, 0)
+      ctx.quadraticCurveTo(-3, -6, 4, -.8)
+      ctx.lineTo(7, -3)
+      ctx.lineTo(7, 3)
+      ctx.lineTo(4, .8)
+      ctx.quadraticCurveTo(-3, 6, -7, 0)
+      ctx.stroke()
+      ctx.fillStyle = '#ffc445'
+      ctx.fill()
+      ctx.fillStyle = '#253138'
+      ctx.beginPath()
+      ctx.arc(-3.6, -.4, .85, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.restore()
+      return
+    }
     if (kind === 'beluga') {
       if (this.beluga) {
         ctx.scale(m, m)
