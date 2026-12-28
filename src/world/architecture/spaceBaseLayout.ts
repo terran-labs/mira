@@ -21,7 +21,7 @@ import { HeightSampler } from '../terrain/sampler'
 import { PAD_DECK_RADIUS } from '../terrain/roadConstants'
 import { generateWorldSpaceBase, selectSpaceBaseArchetype } from './archetypes'
 import type { SpaceBaseArchetypeId, SpaceBasePlan } from './grammar'
-import { applySiteGrade, maxGradeReach, planSiteGrade, type SiteGrade } from './siteGrading'
+import { applySiteGrade, gradedGround, maxGradeReach, planSiteGrade, type SiteGrade } from './siteGrading'
 
 import { districtFootprintClear, planDistrictSite, type ExpandSpaceBase } from './siteFootprint'
 
@@ -53,6 +53,8 @@ export interface SpaceBasePlacement {
   }
   /** Farthest ground the site grading touched (m): later passes keep their things clear of it. */
   readonly gradeRadius?: number
+  /** The ground that grading moved, as discs. Between them the hillside is as it was. */
+  readonly graded?: readonly { readonly x: number; readonly z: number; readonly r: number }[]
   /**
    * Some of its glass sits wholly under the sea (a seabed dome, #542): its glass is sorted against
    * the water from whichever side the camera is on, not drawn as if always above it.
@@ -265,7 +267,7 @@ export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
       }
       data.spaceBases.push({
         x, y, z, yaw, plan: { ...plan, arrivalDisc }, archetype: plan.archetype, look, seed,
-        footprintRadius: plan.footprintRadius, plinthRadius: grade.plinthRadius, gradeRadius: grade.radius,
+        footprintRadius: plan.footprintRadius, plinthRadius: grade.plinthRadius, gradeRadius: grade.radius, graded: gradedGround(grade),
         featured: {
           biome, design, x: landing.x, z: landing.z,
           heading: Math.atan2(landing.dx, landing.dz), spots, joined, ...terrace && { terrace },
@@ -469,7 +471,7 @@ export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
         footprintRadius,
         ...(fitted ? { plan: fitted } : {}),
         plinthRadius,
-        gradeRadius: bestSite.grade.radius,
+        gradeRadius: bestSite.grade.radius, graded: gradedGround(bestSite.grade),
       })
     }
 
