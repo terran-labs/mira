@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { retire } from '../../../../core/retire'
 import { groundColour } from '../../../../vehicles/effects/groundTone'
 import { GroundShade } from '../../groundShade'
 import type { Ground } from '../../worldFauna/sculpt'
@@ -70,7 +71,7 @@ export function edgeSand(top:T.Group,stone:T.Material,ground:Ground,mobile:boole
     shade.dispose()
     grains.removeFromParent()
     grains.geometry.dispose()
-    grains.dispose()
+    retire(grains)
   }
   return {grains,shade:shade.mesh,begin,draw,finish,dispose}
 }

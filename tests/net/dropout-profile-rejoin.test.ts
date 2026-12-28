@@ -434,6 +434,32 @@ describe('profile changes during a connection dropout (#949)', () => {
     }
   })
 
+  // Bug caught (#542): after a deploy everybody reconnects to a new room, and the first one back was taken for whoever started the world.
+  it('says on the way back whether the room it lost had this player down as who started its world', () => {
+    vi.useFakeTimers()
+    const h = makeRoomHarness()
+    const back = () => {
+      h.sockets.at(-1)!.drop(1006)
+      h.advance(2_000)
+      vi.advanceTimersByTime(500)
+      h.sockets.at(-1)!.openOnRoom()
+    }
+    const said = () => (JSON.parse(h.sockets.at(-1)!.sent.find((m): m is string => typeof m === 'string')!) as { startedWorld?: boolean }).startedWorld
+    try {
+      h.net.conn.open()
+      h.sockets[0].openOnRoom()
+      expect(said()).toBeUndefined()
+      back()
+      expect(said()).toBe(false)
+      // Whoever started it goes home with nothing built, so it is this player's now.
+      h.room.disconnect(h.observer)
+      back()
+      expect(said()).toBe(true)
+    } finally {
+      h.net.dispose()
+    }
+  })
+
   it('sends no redundant profile on clean rejoin, on startup deduplicated name, and preserves server rename on reload', () => {
     vi.useFakeTimers()
     const h = makeRoomHarness()

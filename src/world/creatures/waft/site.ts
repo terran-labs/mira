@@ -39,6 +39,9 @@ function distance(p: Point, a: Point, b: Point) {
  * room beyond its tyres. This is a place to stop, never a spawn point. */
 const halfBeam = 1.6, halfLength = 2.35
 
+/** Two caps to work, where a driver stops to watch, and the way in. */
+export type GardenSpot = ReturnType<typeof chooseGardenSteps> extends Generator<unknown, infer S> ? NonNullable<S> : never
+
 export function* chooseGardenSteps(seed: number, look: number, sites: readonly GrottoSite[],
   ground: Height, water: Height, clear: Clear = () => true, world?: Approach) {
   const dry = (x: number, z: number) => {

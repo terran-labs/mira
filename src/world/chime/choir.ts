@@ -3,7 +3,7 @@ import { wrapDistance } from '../../../shared/wrap'
 import type { WorldPerson } from '../people'
 import { chimeCue, type ChimeCue } from '../creatures/obsidianFauna/chimeEncounter'
 import { CHIME_INTAKE } from './singer'
-import type { ChimeSite } from './sites'
+import type { ChimeSite, ChoirSeat } from './sites'
 import { pitchOf, wordFor } from './figure'
 
 const REPLY_SECONDS = 4
@@ -12,16 +12,22 @@ const REPLY_SECONDS = 4
  * three spatial voices. The two children take turns leading the treble. */
 export class Choir {
   readonly chord: number[]
-  readonly seats
+  seats: readonly ChoirSeat[]
   pulse = 0
   private parkedAt = Infinity
   private greeted = false
   private echo?: { start: number; notes: number[] }
   private previous = -Infinity
-  constructor(readonly site: ChimeSite, readonly size: number, seed: number, index: number) {
+  constructor(public site: ChimeSite, readonly size: number, seed: number, index: number) {
     this.seats = site.sanctuary!.choir
     const [low, middle, high] = wordFor(seed, index).map(pitchOf)
     this.chord = [low / 2, middle, high < 440 ? high * 2 : high]
+  }
+
+  /** The same court on ground somebody has shaped (#542). */
+  settle(site: ChimeSite) {
+    this.site = site
+    this.seats = site.sanctuary!.choir
   }
 
   horn(now: number, at: Pick<WorldPerson,'x'|'y'|'z'> | undefined, hz: number) {

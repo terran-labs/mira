@@ -340,7 +340,7 @@ describe('materialize hold in networking', () => {
   it('keeps existing pose across a transient disconnect without requesting a fresh spawn', () => {
     const { net } = fixture()
     Object.assign(net, {
-      welcomed: true, wasHost: false, sessionDrops: 0, hostThroughDrop: false,
+      welcomed: true, wasHost: false, sessionDrops: 0, hostThroughDrop: false, game: {},
       arrivalSpawnNeeded: false, pendingPadStack: null,
       botKinds: new Map(), helloSent: true,
       leaveVoiceRoom: vi.fn(), noteDrop: vi.fn(), resetGear: vi.fn(),

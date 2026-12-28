@@ -15,17 +15,19 @@ export const slabObstacles = (data: TerrainData) => obstacles.get(data)
 
 /** Install with the visible rock. The survey reserves its footprint earlier.
  * Each site is well inside the tile. Both obstacle caches track this list
- * by identity so that rebuilding the same terrain retires the old sites. */
+ * by identity so that rebuilding the same terrain retires the old sites.
+ * `follow`: the same rock on the ground a brush has made anew. `add` and `remove`: a court that comes or goes (#542). */
 export function slabSolids(ctx: Pick<WorldFaunaContext,'game'|'data'>, sites: readonly Site[]) {
   const {data,game:{world:physics}} = ctx
-  const rocks: SlabObstacle[] = []
-  const pieces: RAPIER.Collider[] = []
-  for (const site of sites) {
+  const courts = new Map<Site, { rocks: SlabObstacle[]; pieces: RAPIER.Collider[] }>()
+  function place(site: Site) {
+    const rocks: SlabObstacle[] = [], pieces: RAPIER.Collider[] = []
+    courts.set(site, { rocks, pieces })
     const { solids, deck, ramp, wall } = slabPlan(site)
     rocks.push({x:site.x,z:site.z,radius:3.79,topY:site.y+deck,deck:true})
     for (const v of [-1.6,0,1.6])
       rocks.push({...world(site,-2.57,v),radius:1.06,topY:site.y+deck+wall.height})
-    if (!physics) continue // The drawing stand has no physics world.
+    if (!physics) return // The drawing stand has no physics world.
     const yaw = -Math.atan2(site.dz,site.dx) * .5
     function hull(points: number[]) {
       const shape = RAPIER.ColliderDesc.convexHull(new Float32Array(points))
@@ -63,10 +65,35 @@ export function slabSolids(ctx: Pick<WorldFaunaContext,'game'|'data'>, sites: re
       ])
     }
   }
-  obstacles.set(data,rocks)
-  return () => {
-    if (obstacles.get(data) === rocks) obstacles.delete(data)
+  function take({ pieces }: { pieces: RAPIER.Collider[] }) {
     for (const c of pieces) if (c.isValid()) physics.removeCollider(c,true)
+  }
+  for (const site of sites) place(site)
+  let on = data, rocks: SlabObstacle[]
+  const clear = () => { if (obstacles.get(on) === rocks) obstacles.delete(on) }
+  // A new list each time: whoever caches the obstacles goes by its identity.
+  const list = () => obstacles.set(on,rocks = [...courts.values()].flatMap(court => court.rocks))
+  list()
+  return {
+    follow(next: TerrainData) {
+      clear()
+      obstacles.set(on = next,rocks)
+    },
+    add(site: Site) {
+      place(site)
+      list()
+    },
+    remove(site: Site) {
+      const court = courts.get(site)
+      if (!court) return
+      take(court)
+      courts.delete(site)
+      list()
+    },
+    dispose() {
+      clear()
+      for (const court of courts.values()) take(court)
+    },
   }
 }
 

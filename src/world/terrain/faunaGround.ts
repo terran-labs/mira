@@ -4,29 +4,38 @@ import { terrainSnowHeight } from './alpineIce'
 import { zoneTop } from './elevationZones'
 import { lavaSurfaceAt } from './lava'
 import { paletteFor } from './palettes'
-import type { HeightSampler } from './sampler'
+import type { TerrainData } from './generate'
+import { HeightSampler } from './sampler'
 import { alpineRevision, isLandlocked } from './settings'
 import { classifySurface, sampleGrid } from './surface'
+
+function survey(data: TerrainData, waterline: number) {
+  const { settings, size } = data
+  const sea = isLandlocked(settings) ? -Infinity : waterline
+  let lines: ReturnType<typeof waterRiverLines>
+  return {
+    data, settings, size, sea, seated: settings.riverSeating && !settings.waterwaysV2, rev: alpineRevision(settings),
+    get rivers() { return lines ??= waterRiverLines(data, new HeightSampler(data), sea) },
+  }
+}
 
 /** The ground for a shared plan. Use the generated shore and elevation bands.
  * Waves, client snow settings and a cavity bake finishing must never move a seat.
  * A frozen lake still has a surface to clear. Landlocked worlds have no sea. */
 export function faunaGround(sampler: HeightSampler, waterline: number) {
-  const { data } = sampler
-  const { settings, size } = data
-  const sea = isLandlocked(settings) ? -Infinity : waterline
-  const seated = settings.riverSeating && !settings.waterwaysV2
-  const rev = alpineRevision(settings)
   const normal = { x: 0, y: 1, z: 0 }
-  let rivers: ReturnType<typeof waterRiverLines>
+  // Animals outlive a stroke of a brush (#542), so this answers for the ground the sampler has now.
+  let of: ReturnType<typeof survey> | undefined
+  const now = () => of?.data === sampler.data ? of : (of = survey(sampler.data, waterline))
 
   function stillWater(x: number, z: number) {
+    const { data, size, sea, seated, rivers } = now()
     const wx = wrapCoord(x, size), wz = wrapCoord(z, size)
-    rivers ??= waterRiverLines(data, sampler, sea)
     return lavaSurfaceAt(data.lava, wx, wz, sea, rivers, seated ? sampler.heightAt(wx, wz) : undefined)
   }
 
   function grassy(x: number, z: number) {
+    const { data, settings, size, sea, rev } = now()
     const height = sampler.heightAndNormalAt(x, z, normal)
     let padDist = Infinity
     for (const pad of data.layout.spawns) {

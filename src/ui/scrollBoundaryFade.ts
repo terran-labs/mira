@@ -1,7 +1,7 @@
 import './scroll-boundary-fade.css'
 
 const horizontal = '.update-table'
-const vertical = '.wi-body, .wi-sheet, .chat-log, .chat-pane-voice, .lobby-sheet-body, .about-updates, .lobby-panels > section, .in-play-about, .performance-body, .report-body'
+const vertical = '.wi-body, .wi-sheet, .chat-log, .chat-pane-voice, .lobby-sheet-body, .about-updates, .lobby-panels > section, .in-play-about, .performance-body, .report-body, [data-card-scroll]'
 const targets = `${horizontal}, ${vertical}`
 const ruleScrollers = '.wi-body, .chat-log, .chat-pane-voice, .wi-cards, .report-body, [data-scroll-header-body]'
 const edgeEpsilon = 0.5 // scroll offsets can be fractional while scroll extents are rounded

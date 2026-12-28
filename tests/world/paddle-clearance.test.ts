@@ -8,7 +8,7 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { GroundCover } from '../../src/world/terrain/groundcover'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { faunaGround } from '../../src/world/terrain/faunaGround'
-import { desertLayoutSteps } from '../../src/world/terrain/biomeFlora/desertLayout'
+import { buildDesertFloraLayout } from '../../src/world/terrain/biomeFlora/desertLayout'
 import { PlantSpace } from '../../src/world/terrain/plantSpace'
 import { LIZARDS } from '../../src/world/creatures/drylandFauna/lizards'
 import { world, type Site } from '../../src/world/creatures/drylandFauna/lizards/habitat'
@@ -31,7 +31,7 @@ it('keeps stones off the whole dry blade and clears the start, turns and foot of
   const h=(x:number,z:number)=>sampler.heightAt(x,z)
   const {stillWater}=faunaGround(sampler,0)
   const space=new PlantSpace(data.size)
-  drain(desertLayoutSteps(data,sampler,stillWater,undefined,{space}))
+  buildDesertFloraLayout(data,sampler,stillWater,undefined,{space})
   const cover=new GroundCover(scene,sampler,camera,()=>1,null,undefined,false)
   cover.sliceMs=Infinity
   cover.setLevel(3)

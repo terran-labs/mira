@@ -1,12 +1,15 @@
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import { Scene, type Mesh } from 'three/webgpu'
 import { params } from '../../shared/params'
+import { wrapDelta } from '../../shared/wrap'
 import { createWorld, initPhysics } from '../../src/core/physics'
 import { qualityLevel } from '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
-import { generateTerrain } from '../../src/world/terrain/generate'
+import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import { GroundTiles, changedGround } from '../../src/world/terrain/groundTiles'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { MIN_POND, SCULPT, pondRefusal, type SculptStamp } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { Volcanics } from '../../src/world/terrain/volcanics'
 import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
@@ -108,5 +111,90 @@ it.each(['archipelago', 'volcanic', 'alpine'])('keeps %s surfaces and ice solid 
   for (const [mesh, count] of disposed) {
     expect(count).toBe(1)
     expect(mesh.parent || trackedAcrossWater().has(mesh)).toBeFalsy()
+  }
+})
+
+// A brush stroke keeps the lakes and streams it did not touch (#542). Kept from the middle of a change of quality, they
+// would be the old level's beside the new one's, with seams where the two meet.
+it.each(['archipelago', 'volcanic', 'alpine'])('never mixes two levels on %s when a brush stroke lands in the middle of a quality step', async planet => {
+  applyPlanet(planet, 4)
+  level(3)
+  snapSeaLevel()
+  const data = generateTerrain(4, currentTerrainSettings())
+  sealSeam(data)
+  const sampler = new HeightSampler(data), world = createWorld(9.81)
+  const water = new Volcanics(new Scene(), sampler, undefined, undefined, undefined, undefined, world, true)
+  const pool = data.lava.pools[0], stroke = new GroundTiles(data.size)
+  stroke.mark(pool.x, pool.z)
+  try {
+    await water.warmCpuDuringBatch(async () => {})
+    level(1)
+    water.update()
+    for (let i = 0; i < 3; i++) water.renderUpdate(1 / 60)
+    expect(water['replacement'], 'still changing when the stroke lands').toBeDefined()
+    water.rebuild(stroke)
+    water.renderUpdate(1 / 60)
+    expect(water['replacement']).toBeUndefined()
+    const eager = new Volcanics(new Scene(), sampler)
+    try { expect(signature(water)).toEqual(signature(eager)) } finally { eager.dispose() }
+    expect(world.colliders.len()).toBe(water['meshes'].filter(m => m.collider).length)
+    // The change over, the next stroke keeps what it did not touch.
+    level(2)
+    water.update()
+    for (let i = 0; i < 300 && water['replacement']; i++) water.renderUpdate(1 / 60)
+    const before = new Set(water['meshes'].map(m => m.mesh))
+    water.rebuild(stroke)
+    const kept = water['meshes'].filter(m => before.has(m.mesh)).length
+    expect(kept).toBeGreaterThan(0)
+    expect(kept).toBeLessThan(before.size)
+  } finally {
+    water.dispose()
+    world.free()
+  }
+})
+
+/** A pond this world will hold, well away from all its other water. */
+function lonelyPond(data: TerrainData): SculptStamp | undefined {
+  const { lake, pools, rivers } = data.lava, half = data.size / 2
+  const discs = [...(lake ? [lake] : []), ...pools, ...rivers.flatMap(r => r.points.map(({ x, z }) => ({ x, z, radius: r.width })))]
+  for (let x = -half; x < half; x += 40) for (let z = -half; z < half; z += 40) {
+    if (discs.some(d => Math.hypot(wrapDelta(x, d.x, data.size), wrapDelta(z, d.z, data.size)) < d.radius + 120)) continue
+    if (!pondRefusal(data, x, z, MIN_POND)) return { t: SCULPT.pond, x, z, r: MIN_POND, a: 0 }
+  }
+}
+
+// The bug this catches: water on a dry meadow. A stroke swaps the ground some frames before its water is laid again. A change
+// of quality that finished in between took the new ground for the one it stood on, so the pond somebody undid was never missed.
+it.each(['archipelago', 'volcanic', 'alpine'])('takes an undone pond away on %s when a quality step ends before its water is laid again', async planet => {
+  applyPlanet(planet, 4)
+  level(3)
+  snapSeaLevel()
+  const made = generateTerrain(4, currentTerrainSettings())
+  sealSeam(made)
+  const pond = lonelyPond(made)
+  expect(pond, 'dry ground that holds a pond').toBeDefined()
+  const poured = generateTerrain(4, currentTerrainSettings(), { sculpt: [pond!], made: false })
+  sealSeam(poured)
+  poured.made = made
+  expect(poured.lava.pools.length).toBe(made.lava.pools.length + 1)
+  const sampler = new HeightSampler(poured), world = createWorld(9.81)
+  const water = new Volcanics(new Scene(), sampler, undefined, undefined, undefined, undefined, world, true)
+  try {
+    await water.warmCpuDuringBatch(async () => {})
+    level(1)
+    water.update()
+    for (let i = 0; i < 3; i++) water.renderUpdate(1 / 60)
+    expect(water['replacement'], 'still changing when the pond is undone').toBeDefined()
+    sampler.data = made
+    for (let i = 0; i < 300 && water['replacement']; i++) water.renderUpdate(1 / 60)
+    expect(water['replacement']).toBeUndefined()
+    water.rebuild(changedGround(poured, made))
+    water.renderUpdate(1 / 60)
+    const eager = new Volcanics(new Scene(), sampler)
+    try { expect(signature(water)).toEqual(signature(eager)) } finally { eager.dispose() }
+    expect(world.colliders.len()).toBe(water['meshes'].filter(m => m.collider).length)
+  } finally {
+    water.dispose()
+    world.free()
   }
 })
