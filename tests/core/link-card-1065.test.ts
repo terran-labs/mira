@@ -156,7 +156,7 @@ describe('the lobby a plain ?meet= link opens', () => {
     const galaxy = {
       active: true, live: true,
       options: { worlds: [{ id: 'ice' }] },
-      finishDivePresentation: vi.fn(),
+      finishDivePresentation: vi.fn(), drawAgain: vi.fn(),
       lookOf: () => ({ air: [0.6, 0.8, 1], airDepth: 1 }),
       choose: vi.fn(),
       present: { now: 1000 },

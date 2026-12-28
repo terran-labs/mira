@@ -449,7 +449,9 @@ How the governor applies them:
   behind a lobby that drew at 30 (4 December 2026, `tools/lobby-timeline.mjs`).
 - **The galaxy is drawn only while it can be seen.** Its last picture is the cloud over an entry. Once
   the shell has faded it out over the world, `Galaxy.restUnseen` stops its loop for the rest of the
-  fall; `home()` or the next flight starts it again (#904). What that saves on a phone is not measured.
+  fall; `home()` or the next flight starts it again (#904). On a Pixel 11 Pro entering Alpine, the longest
+  frame as the player gets the controls was 48, 51 and 64 ms with it, against 174 to 370 ms without
+  (28 December 2026): the browser then destroys the lobby's graphics contexts without waiting for its frames.
 - **Render resolution follows the player's setting** (6 December 2026, #412). On Auto, the
   governor starts at the level's pixel ratio and changes it with frame time and heat, up to
   the lower of native resolution and the maximum automatic render scale. A manual percentage
