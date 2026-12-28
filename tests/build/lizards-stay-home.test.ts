@@ -90,7 +90,7 @@ const told = ({ groups, fans, slides }: Life) => ({
   homes: groups.map(({ site }) => ({ slot: site.slot, at: at(site), rides: slides.has(site) })),
   fans: fans.map(at).sort(),
 })
-const rocks = (data: TerrainData) => (slabObstacles(data) ?? []).filter(o => o.deck).map(at)
+const rocks = (data: TerrainData) => (slabObstacles(data) ?? []).filter(o => o.deck).map(at).sort()
 
 it('leaves both families, their rock and every plant a stroke does not touch as they are', () => {
   const here = desert()
@@ -98,7 +98,7 @@ it('leaves both families, their rock and every plant a stroke does not touch as 
     const { size, scene, world } = here, first = told(here.lived()), { member } = here, { groups, fans, slides } = here.lived()
     expect(first.homes.length).toBe(2)
     expect(first.homes.some(home => home.rides)).toBe(true)
-    expect(rocks(here.plain)).toEqual(first.homes.map(home => home.at))
+    expect(rocks(here.plain)).toEqual(first.homes.map(home => home.at).sort())
     const grown = [...fans], solid = () => { const out: number[] = []; world.forEachCollider(c => { out.push(c.handle) }); return out }, stones = solid()
     expect(stones.length).toBeGreaterThan(0)
     const paint = () => { const out = new Set<unknown>(); scene.traverse(m => { if (m instanceof T.Mesh) out.add(m.material) }); return out }, worn = paint()
@@ -114,7 +114,7 @@ it('leaves both families, their rock and every plant a stroke does not touch as 
     expect(here.member).toBe(member)
     expect(told(here.lived())).toEqual(first)
     // The same stone, known to the new ground: whoever steers round it or drives on it finds it there.
-    expect(rocks(here.ground.data)).toEqual(first.homes.map(home => home.at))
+    expect(rocks(here.ground.data)).toEqual(first.homes.map(home => home.at).sort())
     expect(solid()).toEqual(stones)
     for (const { site } of groups) expect(paddleClearings(here.ground.data)!.overlaps(site.x, site.z, .1)).toBe(true)
 
@@ -149,7 +149,7 @@ it('leaves both families, their rock and every plant a stroke does not touch as 
     const was = at(home), stayed = first.homes.filter(h => h.at !== was)
     expect(now.homes).toEqual(expect.arrayContaining(stayed))
     expect(now.homes.map(h => h.at)).not.toContain(was)
-    expect(rocks(here.ground.data)).toEqual(now.homes.map(h => h.at))
+    expect(rocks(here.ground.data)).toEqual(now.homes.map(h => h.at).sort())
     const standing: number[] = []
     world.forEachCollider(c => { const p = c.translation(); standing.push(Math.min(...here.lived().groups.map(({ site }) => Math.hypot(site.x - p.x, site.z - p.z)))) })
     expect(standing.length).toBeGreaterThan(0)
@@ -179,7 +179,7 @@ it('publishes no rock for a court that has not come in yet, and then on the grou
     expect([rocks(here.ground.data), here.springs, here.world.colliders.len()]).toEqual([[], [], 0])
     pending[0]()
     for (let i = 1; i < 5; i++) member.update(.02 + i / 10)
-    expect(rocks(here.ground.data)).toEqual(groups.map(({ site }) => at(site)))
+    expect(rocks(here.ground.data)).toEqual(groups.map(({ site }) => at(site)).sort())
     expect(here.world.colliders.len()).toBeGreaterThan(0)
     expect(here.springs.length).toBe(here.lived().fans.length)
   } finally { here.stop() }
@@ -202,13 +202,13 @@ it('brings a court that moved in where nobody looks, and never under a vehicle',
   try {
     const first = told(here.lived()).homes.map(h => h.at), home = here.lived().groups[0].site
     const dig = { t: SCULPT.carve, place: { x: home.x, z: home.z }, r: 12, a: 5 }
-    expect(rocks(here.plain)).toEqual(first)
+    expect(rocks(here.plain)).toEqual([...first].sort())
     // Seen from far off, it is there at once.
     camera.position.set(0, 4000, 0)
     here.shape(dig)
     tick()
     const place = here.lived().groups.map(g => g.site).find(s => !first.includes(at(s)))!, stayed = first.filter(p => p !== at(home))
-    const all = () => [...rocks(here.ground.data)].sort(), both = [...stayed, at(place)].sort()
+    const all = () => rocks(here.ground.data), both = [...stayed, at(place)].sort()
     expect(all()).toEqual(both)
 
     // Undone under the eyes of whoever dug: back at once.
