@@ -1215,6 +1215,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     return out
   })().toVar()
   const bedWarp = (): GroundNode => vec3(terrainMidSlow.z, terrainMidSlow.x, terrainMid)
+  // Volcanic glass has no beds to throw: with the crack closed there (crackOpen) the step between two fault blocks
+  // was still cut into the relief, and the glass mirrored the sky along it as a thin white line (#898). So on Fire and
+  // Seam ground the throw goes with the share of glass. Every other world passes the uniform as it is.
+  const bedStyle = (): GroundNode => biomeKalraith || biomeSeam
+    ? vec4(uBedBreak.x, uBedBreak.y.mul(float(1).sub(curKalraithObs)), uBedBreak.z, uBedBreak.w)
+    : uBedBreak
   const makeBedNodes = (): void => {
     curBlock = curBed = curWide = curParting = null
     if (!bedBreakOn) return
@@ -1227,7 +1233,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const block = curBlock = onSteepRock(() => vec4(0, 0, 1, 0), () => [], () => bedBlockFn(p.mul(float(BED_BREAK.cell).div(uBedSeam.y)), uBedBreak.w))
     // Always worked out: the near beds are counted from it. Without a dip or a throw it moves nothing.
     const bed = curBed = onSteepRock(() => vec4(0, 0, 0, 0.5), () => [vec4(block), bedWarp(), worldFoot, vec3(surfaceNormal)],
-      (at, wave, foot, up) => bedMoveFn(at, p, uBedBreak, vec3(geologyRock.x, uBedSeam.y, foot), wave, up), true)
+      (at, wave, foot, up) => bedMoveFn(at, p, bedStyle(), vec3(geologyRock.x, uBedSeam.y, foot), wave, up), true)
     curWide = onSteepRock(() => vec2(0.5, 0), () => [vec4(bed), bedWarp(), worldFoot],
       (at, wave, foot) => bedWideFn(at, p, uBedBreak.w, vec3(geologyRock.x, uBedSeam.y, foot), wave))
     // Without near beds (a phone at Medium) the veins have no parting to share.
@@ -4143,6 +4149,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const roadWeather = biomeAscent && biomeSnow
         ? ascentRoadWeather(p.y, snowLine, surfaceNormal, roadDist, edge, big, mid, fine)
         : null
+      // Both Fire and the old Obsidian look use the same deposits as the root planner.
+      // (Read before the beds: a fault's throw fades with the glass, makeBedNodes.)
+      const volcanicGround = biomeKalraith || biomeSeam
+      curKalraithObs = volcanicGround ? exposedGlass(p.y, surfaceNormal.y, volcanic, makeKalraithObsidian()) : float(0)
       makeBedNodes()
       base = ground(p, surfaceNormal.y, volcanic, false, {
         beds: true, alpine: biomeAlpine, snow: biomeSnow, lava: biomeLava,
@@ -4250,9 +4260,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const effectiveGeo = geologyOn && !usePbrAlpine
       curGeo = effectiveGeo ? makeGeologyNodes(curGlacial ? curGlacial.held : curSnowNode, biomeAlpine, curRoadPad.paved, geoTier2, curAscentGranite?.w) : curGeo
       curMarsSignal = biomeMars ? makeMarsSignal(curSnowNode, base.rockAmount, curRoadPad.paved) : vec4(0, 0, 0, 0)
-      // Both Fire and the old Obsidian look use the same deposits as the root planner.
-      const volcanicGround = biomeKalraith || biomeSeam
-      curKalraithObs = volcanicGround ? exposedGlass(p.y, surfaceNormal.y, volcanic, makeKalraithObsidian()) : float(0)
       curRift = volcanicGround
         ? volcanicRifts(p, pN, surfaceNormal, curKalraithObs, natural, big, mid, fine, worldFoot, () => daylightAt(positionWorld, sunDaylight), tier >= 2 && !leanMobile)
         : vec4(0, 0, 0, 1)
