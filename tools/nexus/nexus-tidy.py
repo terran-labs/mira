@@ -45,6 +45,7 @@ in our home folder, or under its own name in the one of `space disk` (nexus_spac
 (SCRATCH, `scratch_hours`; `small_days` for what is small, `temp_hours` in ~/.tmp; see tidy_scratch), and checkouts that no job came back to. Then it
 measures our home folder for nexus_space.py.
 --look says what would go and removes nothing."""
+import contextlib
 import fcntl
 import fnmatch
 import functools
@@ -82,6 +83,7 @@ THIN_MOST = int(os.environ.get('NEXUS_TIDY_THIN_MOST') or 1000)  # in one run
 THIN_BYTES = int(os.environ.get('NEXUS_TIDY_THIN_BYTES') or 2 << 30)  # and of so many bytes
 THIN_FOR_S = float(os.environ.get('NEXUS_TIDY_THIN_FOR_S') or 600)  # and for so long: the worker ends a cleaning after 30 minutes, and the rest has the next run
 SCRATCH_FOR_S = float(os.environ.get('NEXUS_TIDY_SCRATCH_FOR_S') or 600)  # and so long for all folders of SCRATCH
+LEAVE_AT_ONCE = 1000  # asked for the last time under one lock: five seconds on Nexus
 THIN_AT_ONCE, THIN_BYTES_AT_ONCE = 100, 300 << 20  # until the old ones are replaced both lie on the disk
 TEXTS = {'.log', '.md', '.txt'}  # what a job said, however long
 BUNDLE = b'# v2 git bundle\n', b'# v3 git bundle\n'  # how one begins, whatever its name is
@@ -314,31 +316,70 @@ def archives():
     return {name: RESULTS / tgz for name, (_, tgz) in last.items()}
 
 
-def aside(p, going, asks, look, note=None):
-    """The last question about a thing and its move out of the way: (why it stays, where it is now). Both are one step for `add` and `keep`, which take the
-    same lock, so a job that comes to name it is either seen here, or finds it gone and is told so. What takes long is done outside: to read and to
-    hash before this, to delete after it. `note` writes down what goes, before it moves."""
-    if look:
-        return asks(), None
-    going.mkdir(exist_ok=True)
-    to = going / f'{p.name}.{time.time_ns()}'
-    with nexus_keep.locked():
-        if why := asks():
-            return why, None
-        if note:
-            note()
-        os.rename(p, to)
-    return '', to
+class Leaving:
+    """Things for which every question was answered. They are asked for the last time and moved out of the way together, as one step for `add` and `keep`, which
+    take the same lock: a job that comes to name one of them is either seen here, or finds it gone and is told so. What can change without a word to us is read
+    anew for that, once for all of them: the jobs with every script that they name, the links to our folders (3 seconds on Nexus) and what is open. What takes
+    long is done outside: to read and to hash before this, to delete after it."""
+
+    def __init__(self, base, going, look, done, linked=True):
+        self.base, self.going, self.look, self.done, self.linked, self.all, self.since = base, going, look, done, linked, [], 0
+
+    def add(self, p, files, asks, note, *more):
+        """`asks` says why it stays, from the list of what threads keep. `note` writes down what goes, before it moves. done(why, *more) hears how it ended."""
+        self.since = self.since if self.all else time.time()
+        self.all.append((p, files, asks, note, more))
+        if len(self.all) >= LEAVE_AT_ONCE or time.time() - self.since > 60:  # a run may be cut off, and the lock is not held for long
+            self.go()
+
+    def go(self):
+        these, self.all, gone = self.all, [], []
+        if not these:
+            return
+        asked.clear()
+        busy = in_use(self.base)
+        bad = 'lsof did not answer' if busy is None else ''
+        with contextlib.nullcontext() if self.look else nexus_keep.locked():
+            read.clear()
+            links.cache_clear()
+            try:
+                held = nexus_keep.kept()
+                if self.linked:
+                    links()  # here, because a search that fails would be made again for each of them
+            except (OSError, subprocess.SubprocessError, ValueError, KeyError) as e:
+                print(f'{len(these)} things stay: {type(e).__name__} {e}')
+                bad = 'an error'
+            for p, files, asks, note, more in these:
+                to = None
+                try:
+                    why = bad or ('in use' if p.name in busy else asks(held))
+                    if not why and not self.look:
+                        self.going.mkdir(exist_ok=True)
+                        note()
+                        to = self.going / f'{p.name}.{time.time_ns()}'
+                        os.rename(p, to)
+                except (OSError, subprocess.SubprocessError) as e:
+                    why, to = 'gone already' if isinstance(e, FileNotFoundError) else 'an error', None
+                    print(f'{p.name}: {e}')
+                gone.append((to, files, why, more))
+        for to, files, why, more in gone:
+            if to:
+                try:
+                    shutil.rmtree(to) if to.is_dir() and not to.is_symlink() else to.unlink()
+                except OSError as e:  # the next run removes what is left of it
+                    print(f'{to}: {e}')
+                time.sleep(REST_S * files / 8000)
+            self.done(why, *more)
 
 
-def tidy(p, archive, going, stays, now, look, late):
-    """Remove one folder, or say why it stays: (why, bytes). `late` says when a job that named one of them last ended, and is None when nobody has
+def tidy(p, archive, leaving, stays, now, late):
+    """Say why one folder stays, or let it go with the others. `late` says when a job that named one of them last ended, and is None when nobody has
     looked: then one that no archive holds stays."""
     if who_needs(p.name):
-        return 'named by a job', 0
+        return 'named by a job'
     last, held = newest(p)
     if time.time() - last < OLD_S:
-        return 'young', 0
+        return 'young'
     # Nobody makes a second copy of what no archive holds, and it was nearly all that was left here on 27 December 2026: 10 GiB. After two days it goes.
     spare, heads = late is not None and time.time() - max(last, late.get(f'{OUT.name}/{p.name}', 0)) > SCRATCH_S, {}
     if spare:
@@ -349,32 +390,26 @@ def tidy(p, archive, going, stays, now, look, late):
         own = (before[3] or ('named by a job' if wanted(OUT.name, p.name) or who_needs(p.name, just_now()) else 'commits that are nowhere else' if None in heads.values()
                              else 'a link leads to it' if f'{OUT.name}/{p.name}' in links() else ''))
         if own:
-            return own, 0
+            return own
     if not spare and (not archive or not archive.is_file()):
-        return 'no archive', 0
+        return 'no archive'
     if not spare and time.time() - archive.lstat().st_mtime < OLD_S:
-        return 'young', 0  # its job has just ended, however long ago it wrote the last picture
+        return 'young'  # its job has just ended, however long ago it wrote the last picture
     known = [last, len(held), archive.name if archive else '']
     lack = '' if spare or stays.get(p.name) == known else missing(held, archive)
     if not spare and (lack or stays.get(p.name) == known):
         now[p.name] = known
         if lack:
             print(f'{p.name} stays: {lack}')
-        return 'not all in the archive', 0
-    # Again, and last, because it can change while an archive is read.
-    busy = in_use()
-    if busy is None or p.name in busy:
-        return 'lsof did not answer' if busy is None else 'in use', 0
+        return 'not all in the archive'
     size, lines = sum(os.lstat(f).st_size for f in held.values()), had(heads, OUT)
 
-    def asks():
-        return ('named by a job' if who_needs(p.name, just_now()) or spare and wanted(OUT.name, p.name)
-                else 'changed meanwhile' if newest(p) != (last, held) or spare and look_into(p) != before else '')
-    why, to = aside(p, going, asks, look, lambda: noted(p.name, len(held), size, archive.name if archive and archive.is_file()
-                                                        else f'none: nobody used it for {SCRATCH_S / 3600:.0f} hours', lines))
-    if to:
-        shutil.rmtree(to)
-    return why, 0 if why else size
+    def asks(_):  # again, and last, because it can change while an archive is read
+        return ('named by a job' if who_needs(p.name, just_now()) or spare and wanted(OUT.name, p.name) else 'a link leads to it' if spare and f'{OUT.name}/{p.name}' in links()
+                else 'changed meanwhile' if newest(p) != (last, held) or spare and look_into(p) != before or not spare and not archive.is_file() else '')
+    leaving.add(p, len(held), asks, lambda: noted(p.name, len(held), size, archive.name if archive and archive.is_file()
+                                                  else f'none: nobody used it for {SCRATCH_S / 3600:.0f} hours', lines), size)
+    return ''
 
 
 def git(*args):
@@ -508,6 +543,28 @@ def tidy_builds(going, look):
         """Why it stays, for all that is quickly said."""
         return ('which ones were released cannot be told' if not out else 'out now' if p.name in live else 'marked with .keep' if (p / '.keep').exists()
                 else 'released' if p.name in out and time.time() - made[p] <= RELEASED_S else 'named by a job' if who_builds(p.name) else '')
+
+    def held_by(p):
+        size, files, own = 0, 0, ''
+        built = os.lstat(p / 'dist/build.json').st_ctime if (p / 'dist/build.json').exists() else 0
+        for d, folders, names in os.walk(p, onerror=fail):
+            if d == str(p) and 'node_modules' in folders:
+                folders.remove('node_modules')  # a clone of the store: some 8,000 files, and next to no bytes of its own
+            for f in [os.path.join(d, n) for n in names + [x for x in folders if os.path.islink(os.path.join(d, x))]]:
+                files, size = files + 1, size + os.lstat(f).st_size
+                own = own or (os.path.relpath(f, p) if os.lstat(f).st_ctime > built + OWN_S else '')
+        return size, files, own
+
+    def asks(p, was, _):
+        return stays(p) or ('in use' if f'{BUILDS.name}/{p.name}' in links() else 'asked for again' if os.lstat(p).st_mtime > made[p] else 'changed meanwhile' if held_by(p) != was else '')
+
+    def done(why, size):
+        nonlocal gone, freed
+        if why:
+            kept[why] = kept.get(why, 0) + 1
+        else:
+            gone, freed = gone + 1, freed + size
+    leaving, going_too = Leaving(BUILDS, going, look, done), 0
     free = []
     for p in old:
         why = stays(p)
@@ -517,7 +574,7 @@ def tidy_builds(going, look):
             free.append(p)
     for n, p in enumerate(free):
         why = ''
-        if time.time() - made[p] <= limit['builds_hours'] * 3600 and len(free) - n <= limit['builds_most'] and takes - freed / 2**30 <= limit['builds_gib']:
+        if time.time() - made[p] <= limit['builds_hours'] * 3600 and len(free) - n <= limit['builds_most'] and takes - going_too / 2**30 <= limit['builds_gib']:
             why = 'within the limits'
         else:
             busy = in_use(BUILDS)
@@ -529,18 +586,8 @@ def tidy_builds(going, look):
         # What nexus-build.sh put there it can put there again, and build.json was its last file. Anything later is somebody's own. By ctime,
         # which nobody can set: a file that `cp -p` or `rsync -a` puts there keeps the date of its original, and that is older than the build.
         # Without a build.json somebody packed all of it by hand.
-        def held_by():
-            size, files, own = 0, 0, ''
-            built = os.lstat(p / 'dist/build.json').st_ctime if (p / 'dist/build.json').exists() else 0
-            for d, folders, names in os.walk(p, onerror=fail):
-                if d == str(p) and 'node_modules' in folders:
-                    folders.remove('node_modules')  # a clone of the store: some 8,000 files, and next to no bytes of its own
-                for f in [os.path.join(d, n) for n in names + [x for x in folders if os.path.islink(os.path.join(d, x))]]:
-                    files, size = files + 1, size + os.lstat(f).st_size
-                    own = own or (os.path.relpath(f, p) if os.lstat(f).st_ctime > built + OWN_S else '')
-            return size, files, own
         try:
-            size, files, own = held_by()
+            size, files, own = was = held_by(p)
         except OSError as e:
             print(f'{p.name}: {e}')
             kept['an error'] = kept.get('an error', 0) + 1
@@ -549,19 +596,9 @@ def tidy_builds(going, look):
             print(f'{p.name} stays: {own} came after the build')
             kept['something of its own in it'] = kept.get('something of its own in it', 0) + 1
             continue
-        try:
-            why, to = aside(p, going, lambda: stays(p) or ('changed meanwhile' if os.lstat(p).st_mtime > made[p] or held_by() != (size, files, own) else ''),
-                            look, lambda: noted(f'mira-builds/{p.name}', files, size, f'nexus-build.sh {p.name}'))
-            if to:
-                shutil.rmtree(to)
-                time.sleep(REST_S)
-        except OSError as e:
-            print(f'{p.name}: {e}')
-            why = 'an error'
-        if why:
-            kept[why] = kept.get(why, 0) + 1
-            continue
-        gone, freed = gone + 1, freed + size
+        going_too += size
+        leaving.add(p, 8000, functools.partial(asks, p, was), functools.partial(noted, f'mira-builds/{p.name}', files, size, f'nexus-build.sh {p.name}'), size)
+    leaving.go()
     if not look:
         nexus_space.freed(BUILDS.name, freed / 2**30)
     print(f"{'would remove' if look else 'removed'} {gone} builds, {freed / 2**30:.2f} GiB, of {len(made)}, and stay: {kept or 'none'}")
@@ -995,6 +1032,20 @@ def tidy_scratch(look, late):
         if not look:
             shutil.rmtree(going, ignore_errors=True)
         limit = TEMP_S if area == '.tmp' else SCRATCH_S
+
+        def asks(area, p, before, held):
+            return ('named by a job' if wanted(area, p.name) else 'kept by a thread' if f'{area}/{p.name}' in held else 'a link leads to it' if f'{area}/{p.name}' in links()
+                    else 'changed meanwhile' if look_into(p) != before else '')  # nobody can set the date of a change, so its bundles are the same too
+
+        def done(why, name, size):
+            nonlocal count, freed
+            if why:
+                stay[why] = stay.get(why, 0) + 1
+                return
+            count, freed = count + 1, freed + size
+            if look:
+                print(f'would remove {name}, {size / 2**20:.1f} MB')
+        leaving = Leaving(top, going, look, done)
         loose = area in (OUT.name, BUILDS.name)
         for e in list(os.scandir(top)):
             if e.is_symlink() or e.name == going.name or e.name.startswith('.') and area != '.tmp' or loose and e.is_dir() or area == '.tmp' and any(fnmatch.fnmatch(e.name, c) for c in CACHES):
@@ -1017,17 +1068,9 @@ def tidy_scratch(look, late):
                     why = 'a link leads to it'
                 elif None in (heads := {b: heads_of(b) for b in bundles_in(e.path)}).values():
                     why = 'commits that are nowhere else'
-                elif (busy := in_use(top)) is None or e.name in busy:
-                    why = 'lsof did not answer' if busy is None else 'in use'
                 else:
-                    lines = had(heads, top)
-                    # Nobody can set the date at which something in it changed, so when that is the same, so are its bundles.
-                    why, to = aside(Path(e.path), going, lambda: 'named by a job' if wanted(area, e.name) else 'kept by a thread' if name in nexus_keep.kept()
-                                    else 'changed meanwhile' if look_into(e.path) != before else '', look,
-                                    lambda: noted(name, files, size, f'none: nobody used it for {limit / 3600:.0f} hours', lines))
-                    if to:
-                        shutil.rmtree(to) if to.is_dir() and not to.is_symlink() else to.unlink()
-                        time.sleep(REST_S * files / 8000)
+                    leaving.add(Path(e.path), files, functools.partial(asks, area, Path(e.path), before),
+                                functools.partial(noted, name, files, size, f'none: nobody used it for {limit / 3600:.0f} hours', had(heads, top)), name, size)
             except FileNotFoundError:
                 continue  # somebody else was quicker
             except OSError as error:
@@ -1037,10 +1080,7 @@ def tidy_scratch(look, late):
                 stay[why] = stay.get(why, 0) + 1
                 if why in ('a checkout in it', 'commits that are nowhere else', 'marked with .keep', 'locked'):
                     named.append((size, e.name))
-            else:
-                count, freed = count + 1, freed + size
-                if look:
-                    print(f'would remove {name}, {size / 2**20:.1f} MB')
+        leaving.go()
         if not look:
             shutil.rmtree(going, ignore_errors=True)
             nexus_space.freed(area, freed / 2**30)
@@ -1075,10 +1115,11 @@ def tidy_trees(look, late):
                else 'named by a job' if wanted(TREES.name, p.name)
                else 'its commit is on no branch here' if not on_a_branch(head) else '')
         if not why and not look:
-            # As aside() does it, but git moves it, because it knows where each one lies. It asks for changes once more before it deletes, but not for a
+            # As Leaving does it, but git moves it, because it knows where each one lies. It asks for changes once more before it deletes, but not for a
             # commit that came meanwhile, so that is asked here, where nobody looks for it any more. Git would move it into a folder that is in the way.
             to, at = top / f'.{p.name}.goes', p.name
             with nexus_keep.locked():
+                read.clear()
                 why = 'named by a job' if wanted(TREES.name, p.name) else 'git refused' if os.path.lexists(to) or ask_git('move', p, to) else ''
             if not why:
                 why = 'changed meanwhile' if head_of(to) != head else 'git refused' if ask_git('remove', to) else ''
@@ -1134,19 +1175,26 @@ def main():
         except (OSError, ValueError) as e:
             print(f'what the last jobs used cannot be told, so only what an archive holds goes: {type(e).__name__} {e}')
     packed = archives() if old else {}
+
+    def done(why, size):
+        nonlocal gone, freed
+        if why:
+            kept[why] = kept.get(why, 0) + 1
+        else:
+            gone, freed = gone + 1, freed + size
+    leaving = Leaving(OUT, going, look, done, linked=late is not None)
     for p in old:
         try:
             known = len(now)
-            why, size = tidy(p, packed.get(p.name), going, stays, now, look, late)
+            why = tidy(p, packed.get(p.name), leaving, stays, now, late)
             if len(now) > known and now[p.name] != stays.get(p.name) and not look:  # it took reading a whole archive, and a run may be cut off
                 note.write_text(json.dumps({**stays, **now}))
         except (OSError, subprocess.SubprocessError) as e:  # a file that went away meanwhile, a delete that is refused: this one, and not the others after it
             print(f'{p.name}: {e}')
             why = 'an error'
         if why:
-            kept[why] = kept.get(why, 0) + 1
-        else:
-            gone, freed = gone + 1, freed + size
+            done(why, 0)
+    leaving.go()
     for jid in [j for j, _, begin, *_ in jobs() if '' in begin][:3] if old else []:
         print(f'{jid} may read any folder, so none goes before it has ended')
     if not look:

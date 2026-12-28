@@ -98,6 +98,7 @@ small it is, and what is in `~/.tmp` after 24 hours. These stay as long as their
 - what is in use, and what a link of our home folder leads to, also one that says it from where it lies (`../bundles/x.tgz`).
 
 The last question and the move out of the way are one step for `add` and `keep`: a job added at that moment either keeps what it names, or is told that it is gone.
+The links, and the scripts that waiting jobs name, are read once more for it, so one that changed while the cleaning ran counts too. `add` waits up to five seconds for that.
 
 A checkout of ours in `~/mira-wt.noindex` goes too when no job came back to it for two days, unless it holds a change or a commit of its own. `add` says it
 when a job names something that has gone. Lane folders beside these are nobody's but their lane's: no rule touches them. A run spends ten minutes on all this,

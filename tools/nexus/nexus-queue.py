@@ -552,6 +552,9 @@ def say_what_went(text):
     named = {f'{a}/{n}' for a, n in re.findall(r'(?<![\w.-])(bundles|mira-in|npc-out|mira-tmp|mira-logs|mira-builds|mira-wt\.noindex)/([\w.~+@-]*\w)', text)}
     gone = {n for n in named if not (HOME / n).exists()}
     log = ROOT / 'tidied.tsv'
+    for n in sorted(n for n in gone if n.startswith('mira-wt.noindex/')):  # no job makes one there for another, and while one is being removed no line says so yet
+        print(f'~/{n} is not there. Make that checkout again, or this job fails', file=sys.stderr)
+    gone = {n for n in gone if not n.startswith('mira-wt.noindex/')}
     for n in sorted(gone & {line.split('\t')[1] for line in log.read_text(errors='replace').splitlines() if line.count('\t') > 3} if gone and log.exists() else ()):
         print(f'~/{n} is gone: nobody had used it for a while, and nexus-tidy.py removed it. Put it there again, or this job fails', file=sys.stderr)
 

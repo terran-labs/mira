@@ -73,11 +73,12 @@ ok 'but not one with commits that are nowhere else, or to which a link leads' '[
 ok 'a checkout that nothing came back to goes, and git knows it' '[ ! -e "$W/left" ] && ! G worktree list | grep -q "/left "'
 ok 'one with a change, one with a commit of its own, one that waits for its next job and one that a job named just now stay' '[ -e "$W/changed/a.txt" ] && [ -e "$W/came/.git" ] && [ -e "$W/own/.git" ] && [ -e "$W/waits/.git" ]'
 ok 'what went is written down, and nothing is left lying about' 'grep -q "	bundles/plain.tgz	1	90000	none: nobody used it" "$Q/tidied.tsv" && [ -z "$(ls -d "$B/.tidied" "$H/.tmp/.tidied" 2>/dev/null)" ]'
-queue add --by thread-one run $C 9-look -- 'tar -xf ~/bundles/plain.tgz; ls ~/bundles/kept.tgz ~/mira-wt.noindex/left' > "$H/a.txt"; ok 'who adds a job that names what went is told so' 'grep -q "^~/bundles/plain.tgz is gone: nobody had used it" "$H/a.txt" && grep -q "^~/mira-wt.noindex/left is gone: " "$H/a.txt" && ! grep -q "kept.tgz is gone" "$H/a.txt"'; rm "$Q"/waiting/*run*.json
+queue add --by thread-one run $C 9-look -- 'tar -xf ~/bundles/plain.tgz; ls ~/bundles/kept.tgz ~/mira-wt.noindex/left' > "$H/a.txt"; ok 'who adds a job that names what went is told so' 'grep -q "^~/bundles/plain.tgz is gone: nobody had used it" "$H/a.txt" && grep -q "^~/mira-wt.noindex/left is not there" "$H/a.txt" && ! grep -q "kept.tgz is gone" "$H/a.txt"'; rm "$Q"/waiting/*run*.json
 kill $USER_PID; wait $USER_PID 2>/dev/null; USER_PID=""; rm "$H/borrowed" "$H/rel" "$H/lane/rel" "$H/lane/two" "$Q/waiting/1.json"; queue keep --by thread-one --release bundles/kept.tgz -- done > /dev/null; chflags nouchg "$B/locked.tgz"; rm "$B/marked/.keep"; touch -t 202001010000 "$Q/done/0.json"; rm "$Q/scratch.json"
 for f in "$B/hashed.bundle" "$H/mira-out/hand-hashed/work.pack"; do mkdir -p "$(dirname "$f")"; G bundle create -q "$f" work; done; find "$H/mira-out/hand-hashed" -exec touch -t "$(date -v-1d +%Y%m%d%H%M)" {} +
-for n in joined refused taken; do G worktree add -q --detach "$W/$n" work; done; sleep 11
-python3 -I - "$HERE" 2>&1 <<'PY' | quiet > "$H/after.txt"
+for n in joined refused taken; do G worktree add -q --detach "$W/$n" work; done
+for f in by-link by-script; do heavy "$B/$f.tgz"; done; echo true > "$H/lane/run.sh"; job waiting 42 'bash ~/lane/run.sh'; sleep 11
+python3 -I - "$HERE" "$C" 2>&1 <<'PY' | quiet > "$H/after.txt"
 import fcntl, importlib.util, json, os, shutil, subprocess, sys
 spec = importlib.util.spec_from_file_location('tidy', f'{sys.argv[1]}/nexus-tidy.py'); t = importlib.util.module_from_spec(spec); spec.loader.exec_module(t)
 was = t.lately_used
@@ -85,13 +86,18 @@ def lately_used():  # a job that comes and goes once this has read who uses what
     said = was()
     (t.ROOT / 'done/30.json').write_text('{"args": ["x", "y", "--", "tar -xf ~/bundles/quick.tgz"]}')
     return said
+here, commit = sys.argv[1:3]
 t.lately_used, sys.argv = lately_used, ['nexus-tidy.py', '--all']
-# A job that is added while something it names is read for the last time, which is after everything else was asked.
+# A job that is added while something it names is read for the last time, which is after everything else was asked. And then somebody makes a link to another
+# thing, and a script of a job that waits already comes to name a third one: neither changes the thing or the record of the job.
 sha256 = t.nexus_keep.sha256
 def hashed(f):
     for n, name in enumerate(('hand-hashed/work.pack', 'bundles/hashed.bundle')):
         if str(f).endswith(name):
             (t.ROOT / f'waiting/{40 + n}.json').write_text(json.dumps({'args': ['x', 'y', '--', f'cat ~/{"mira-out/" * (not n)}{name}']}))
+            if n:
+                os.symlink(t.HOME / 'bundles/by-link.tgz', t.HOME / 'lane/current')
+                (t.HOME / 'lane/run.sh').write_text('tar -xf ~/bundles/by-script.tgz')
     return sha256(f)
 t.nexus_keep.sha256 = hashed
 # Each move is made while nobody else can have the lock that `add` takes, and each long delete while anybody can.
@@ -114,12 +120,17 @@ def runs(args, *a, **k):
         if what == 'remove' and p.endswith(('/.refused.goes', '/.taken.goes')):  # git refuses, and in place of the second one there is another folder
             open(f'{p}/own.txt', 'w').close()
             if 'taken' in p: os.mkdir(p.replace('.taken.goes', 'taken'))
+        if what == 'remove' and p.endswith('/.came.goes'):  # somebody adds a job that names it, and no line says yet that it went
+            r = run([sys.executable, '-I', f'{here}/nexus-queue.py', 'add', '--by', 'thread-one', 'run', commit, '9-late', '--', 'ls ~/mira-wt.noindex/came'], capture_output=True, text=True)
+            print(r.stderr)
     return run(args, *a, **k)
 os.rename, shutil.rmtree, subprocess.run = moves, deletes, runs
 t.main()
 PY
 ok 'what a job used that came and went while the cleaning ran stays' '[ -e "$B/quick.tgz" ]'
-ok 'and what a job names that was added at the last moment, and no line says that it went' '[ -e "$B/hashed.bundle" ] && [ -e "$H/mira-out/hand-hashed/work.pack" ] && [ -e "$Q/waiting/40.json" ] && [ -e "$Q/waiting/41.json" ] && ! grep -q "hashed" "$Q/tidied.tsv" "$Q/bundles-removed.tsv"'; rm -f "$Q/waiting/40.json" "$Q/waiting/41.json"
+ok 'and what a job names that was added at the last moment, and no line says that it went' '[ -e "$B/hashed.bundle" ] && [ -e "$H/mira-out/hand-hashed/work.pack" ] && [ -e "$Q/waiting/40.json" ] && [ -e "$Q/waiting/41.json" ] && ! grep -q "hashed" "$Q/tidied.tsv" "$Q/bundles-removed.tsv"'
+ok 'and one to which a link leads since that moment, and one that a script of a waiting job names since then' '[ -L "$H/lane/current" ] && [ -e "$B/by-link.tgz" ] && grep -q by-script "$H/lane/run.sh" && [ -e "$B/by-script.tgz" ] && ! grep -q "bundles/by-\(link\|script\)" "$Q/tidied.tsv"'
+ok 'who names a checkout while it is being removed is told that it is not there' 'grep -q "^~/mira-wt.noindex/came is not there" "$H/after.txt"'; rm -f "$Q"/waiting/4[012].json "$Q"/waiting/*run*.json
 ok 'a checkout in which somebody commits at the last moment is put back with that commit' '[ "$(git -C "$W/joined" log -1 --format=%s)" = "at the last moment" ] && G worktree list | grep -q "/joined "'
 ok 'one that git does not remove is put back, one move after the other' '[ -e "$W/refused/own.txt" ] && [ ! -e "$W/.refused.goes" ] && grep -q "^GIT move .refused.goes locked$" "$H/after.txt"'
 ok 'but not into a folder that is in its place now: then it is said where it lies' '[ -z "$(ls -A "$W/taken")" ] && [ -e "$W/.taken.goes/own.txt" ] && grep -q "^taken could not go (git refused) nor be put back in its place. It is .*/.taken.goes$" "$H/after.txt"'
