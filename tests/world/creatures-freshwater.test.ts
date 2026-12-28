@@ -261,7 +261,7 @@ it('draws the swimming otter and reports it to bots across a classic lake from t
     frame, undefined, habitat, terrain.size)
   try {
     const lake = fauna.freshwater!
-    const pose = evaluateRiverOtterPose(lake.otterHome!, lake.sunkenLogs[0], ground, water,
+    const pose = evaluateRiverOtterPose(lake.otterHome!, lake.otterLog, ground, water,
       30, 0, 1, undefined, newAquaticPose())
     camera.position.set(pose.x, pose.y + 1, pose.z + 2)
     fauna.update(1)

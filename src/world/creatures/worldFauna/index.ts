@@ -1721,7 +1721,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   update(0)
   /** `otter`, the grown one, and `otter:1`, the young one, on their own round of the lake: a link's lens swims along with one (#1065). */
   function whereabouts(animal: string, t: number): Whereabouts | undefined {
-    const { otterHome: home, sunkenLogs: [log] } = freshwater, which = memberOf(animal, 'otter')
+    const { otterHome: home, otterLog: log } = freshwater, which = memberOf(animal, 'otter')
     if (!home || which === undefined || which > 1) return undefined
     const at = OTTERS.map(({ phase, scale }) => {
       const { x, y, z, yaw } = evaluateRiverOtterPose(home, log, land, () => lakeWaterY, t, phase, scale, undefined, newAquaticPose())

@@ -86,7 +86,7 @@ async function atLake(seed: number) {
     creaturePose(beavers, 0, 0, t, ground, bankPose)
     creaturePose(beavers, 1, 0, t, surface, swim)
     for (const { phase, scale } of OTTERS) {
-      evaluateRiverOtterPose(habitat.otterHome!, habitat.sunkenLogs[0], ground, surface, t, phase, scale, undefined, otter)
+      evaluateRiverOtterPose(habitat.otterHome!, habitat.otterLog, ground, surface, t, phase, scale, undefined, otter)
       if (squared(swim, otter) + (swim.y-otter.y)**2 < .35**2) throw Error(`Beaver in otter at ${t} on ${seed}`)
     }
     for (let j = 0; j < bodies.length; j++) creaturePose(plan, 0, j, t, ground, bodies[j])
