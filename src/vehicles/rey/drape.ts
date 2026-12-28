@@ -223,11 +223,37 @@ export class ReyDrape {
     this.gravity.set(0, -1, 0).applyQuaternion(this.orientation)
     const safeGather = bounded(gather, 0, 1)
     const safeTail = bounded(tailDeflection, -1.5, 1.5)
+    const safeLift = bounded(tailLift, 0, 2)
     this.writeCape(speed, safeGather)
-    this.writeTail(speed, board, glide, safeTail, bounded(tailLift, 0, 2))
+    this.writeTail(speed, board, glide, safeTail, safeLift)
+    if (safeGather && safeLift > 1.15) this.drapeOverTail(safeGather, safeLift, safeTail)
     if (seat || flight) this.foldIntoSeat(seat, flight)
     this.position.needsUpdate = true
     this.object.geometry.computeVertexNormals()
+  }
+
+  /** The tail lifts the gathered linen off the back at the sill. Let the
+   * centre folds open over the tip and fall as it curls around the hip.
+   * Work in pelvis space so the arch follows the tail during the lean. */
+  private drapeOverTail(gather: number, lift: number, turn: number): void {
+    const { width, shoulder, drop } = this.detail
+    const arch = gather * smoothstep(lift, 1.15, 1.62) * (1 - smoothstep(Math.abs(turn), .52, 1.16))
+    const crest = smoothstep(lift, 1.52, 2)
+    const a = this.position
+    for (let col = 0; col <= width; col++) {
+      const u = 2 * col / width - 1
+      const weight = arch * (1 - smoothstep(Math.abs(u), .32, 1))
+      if (!weight) continue
+      for (let row = 1; row <= shoulder + drop; row++) {
+        const i = row * (width + 1) + col
+        const yoke = smoothstep(row / shoulder, .18, 1)
+        const down = Math.max(0, (row - shoulder) / drop)
+        this.point.set(0, weight * yoke * (.04 + .12 * crest) * (1 - down),
+          weight * yoke * lerp(.15 + .11 * crest, .38, down * (2 - down)))
+          .applyQuaternion(this.rig.pelvis.quaternion)
+        a.setXYZ(i, a.getX(i) + this.point.x, a.getY(i) + this.point.y, a.getZ(i) + this.point.z)
+      }
+    }
   }
 
   /** Pool the hem behind the hips, then curl the tail along the well.
