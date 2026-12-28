@@ -4,7 +4,7 @@ import { worldLavaAltitude } from '../../../../shared/params'
 import { nearestImage } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
-import { drain, orTakenBack, type SliceStep } from '../../../core/sliced'
+import { LateJob, orTakenBack, type SliceStep } from '../../../core/sliced'
 import { markStaticCurveTree } from '../../curve'
 import { worldVehicles } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
@@ -13,11 +13,13 @@ import { worldSeaKind } from '../../terrain/settings'
 import { registerWildlifeMarkSource } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import type { CastMember } from '../cast'
+import { allOf, homeSteps, keepsHome, type Grounds, type HomeRecipe } from '../home'
+import { keepsake } from '../keepsakes'
 import { memberOf, type Whereabouts } from '../meet'
 import { REEF_BONES } from '../seaFauna'
 import { newShielded, SeaFields, type SeaFrame } from '../seaFauna/family'
 import { seaSkin } from '../seaFauna/skin'
-import { isTropicSea, type TropicSeaPlan } from '../seaFauna/world'
+import { isTropicSea, turtleRoundsForBeach, type TropicSeaPlan } from '../seaFauna/world'
 import type { WorldFaunaContext } from '../worldFauna'
 import { FaunaBatch } from '../worldFauna/batch'
 import { randomStream } from '../worldFauna/sculpt'
@@ -43,31 +45,51 @@ export const MONK_SEALS = {
   },
 }
 
-export const monkHome = {
+function groundsOf(b: Beach): Grounds {
+  const crossing = point(b,8,-b.offshore/2)
+  return [[b.x,b.z,17], [crossing.x,crossing.z,b.offshore/2+7]]
+}
+
+export const monkHome: HomeRecipe<Beach> = {
   family:kind,
-  plan(ctx:WorldFaunaContext, reef?:Neighbours) {
-    return beachSteps(ctx,worldLavaAltitude.value,reef?.plan().turtles ?? [])
+  *plan(ctx) {
+    const sea = worldLavaAltitude.value
+    const turtles = yield* turtleRoundsForBeach(ctx.sampler,{sea,seaKind:worldSeaKind.value,frozen:seaFrozen()})
+    return yield* beachSteps(ctx,sea,turtles)
   },
-  stands(b:Beach, untouched:(x:number,z:number,r:number)=>boolean, ctx:WorldFaunaContext) {
-    const crossing = point(b,8,-b.offshore/2)
-    return b.size===ctx.data.size && untouched(b.x,b.z,17) && untouched(crossing.x,crossing.z,b.offshore/2+7)
+  stands(b, untouched, ctx) {
+    return b.size===ctx.data.size && allOf(groundsOf(b),untouched)
   },
 }
 
 function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Generator<SliceStep,MonkFamily> {
   const {game,data} = ctx, {camera,scene} = game
-  let beach = yield* monkHome.plan(ctx,reef)
+  // At entry the reef has already surveyed this bed. A player joining
+  // after a stroke also needs the original beach, on its own bed.
+  let home = yield* homeSteps({...ctx,arrival:undefined}, {
+    ...monkHome,
+    plan: where => reef && where.sampler===ctx.sampler
+      ? beachSteps(where,worldLavaAltitude.value,reef.plan().turtles)
+      : monkHome.plan(where),
+  })
+  let beach = home.plan
   const ground = (x:number,z:number) => ctx.sampler.heightAt(x,z)
   const mobile = resolvedQualityProfile()==='mobile'
   // The lagoon adds detail to seaSkin before warming it. Use that very
   // pair, since an undecorated copy would compile a separate coat.
-  const top = new Group(), palette = reef?.palette ?? seaSkin(mobile), batch = new FaunaBatch()
+  const top = new Group(), palette = reef?.palette ?? keepsake('coat',() => seaSkin(mobile)), batch = new FaunaBatch()
   top.name = 'Tropic monk seals'
   top.visible = false
   const fields = new SeaFields(scene,data.size,mobile)
   const frame:SeaFrame = {t:0,dt:0,now:NaN,view:{x:0,y:0,z:0,size:data.size,reach:1},vehicles:[],people:[],bodies:[]}
-  let trip:Visit | undefined, invite = beach && greeter(beach,ground)
-  let tracks:ReturnType<typeof sandTracks> | undefined
+  // A cached beach knows the original obstacles. Also check the current
+  // buildings before inviting the elder to cross the sand to a visitor.
+  function welcome(b: Beach) {
+    return greeter({...b,clear:(x,z,r) => b.clear(x,z,r) && (ctx.clear?.(x,z,r) ?? true)},ground)
+  }
+  let trip:Visit | undefined, invite = beach && welcome(beach)
+  let search: LateJob | undefined
+  const tracks = sandTracks(ground,mobile)
   let registered = false, disposed = false
   let unmark:()=>void = () => {}, unregister:()=>void = () => {}
   const seals = [] as ReturnType<typeof buildMonkSeal>[]
@@ -80,7 +102,7 @@ function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Ge
     if (disposed) return
     yield* batch.warmMeshes(camera)
     yield* fields.warm(camera)
-    if (tracks) yield tracks.mesh
+    yield tracks.mesh
   }
   const warmUp = {precompileMeshes:warm,precompileQualityMeshes:warm,dispose() {}}
   function dispose() {
@@ -89,7 +111,8 @@ function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Ge
     unregister()
     unmark()
     if (registered) game.remove(warmUp)
-    tracks?.dispose()
+    search?.drop()
+    tracks.dispose()
     fields.dispose()
     batch.dispose()
     top.removeFromParent()
@@ -98,22 +121,17 @@ function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Ge
   }
   made.drop = dispose
   const coat = {mobile,batch,palette,random:randomStream(data.seed)}
-  const forms = {adult:{},pup:{},elder:{}}
   for (const age of family) {
     yield
-    const seal = batch.alike(forms[age],() => buildMonkSeal(coat,age))
+    const seal = batch.alike(`monk seal ${age} ${mobile?'mobile':'desktop'}`,() => buildMonkSeal(coat,age))
     seals.push(seal)
     top.add(seal.root)
   }
   yield* batch.buildSteps(top,palette.fur,palette.polished,!mobile,ground,REEF_BONES)
   for (const child of top.children) if (child.name!=='Wildlife warm-up' && !child.name.endsWith(', near coat')) child.castShadow = false
-  function lay() {
-    tracks?.dispose()
-    tracks = beach && sandTracks(beach,ground,mobile)
-    if (tracks) top.add(tracks.mesh)
-    markStaticCurveTree(top)
-  }
-  lay()
+  if (beach) tracks.lay(beach)
+  top.add(tracks.mesh)
+  markStaticCurveTree(top)
   scene.add(top)
   if (typeof game.add==='function') {
     game.add(warmUp,top.name)
@@ -149,10 +167,8 @@ function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Ge
     if (!visible) return
     top.visible = true
     top.position.set(x,0,z)
-    if (tracks) {
-      tracks.move(x,z)
-      tracks.mesh.visible = Math.hypot(x-eye.x,z-eye.z)<40*range
-    }
+    tracks.move(x,z)
+    tracks.mesh.visible = Math.hypot(x-eye.x,z-eye.z)<40*range
     for (let i=0;i<seals.length;i++) {
       const {root,model} = seals[i], p = poses[i]
       const dx = p.x-b.x, dz = p.z-b.z
@@ -198,17 +214,29 @@ function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Ge
       emit(p.x,p.y,p.z,fits[i].radius,4,kind,i===1?'Monk seal pup':'Monk seal',true,i===2?14:4)
     }
   })
-  function reseat(next:WorldFaunaContext) {
+  const stays: CastMember['stays'] = (next, _spared, untouched) => {
     ctx = next
-    beach = drain(monkHome.plan(next,reef))
-    invite = beach && greeter(beach,ground)
+    // A second stroke during a search invalidates the unfinished plan.
+    // If an earlier stroke displaced them, undo can restore their first beach.
+    return !search && home.asMade && keepsHome({...next,arrival:undefined},monkHome,home,beach ? groundsOf(beach) : [],untouched)
+  }
+  function* move(next:WorldFaunaContext) {
+    home = yield* homeSteps({...next,arrival:undefined},monkHome)
+    beach = home.plan
+    invite = beach && welcome(beach)
     trip = undefined
     frame.now = NaN
-    lay()
+    if (beach) tracks.lay(beach)
     update(0)
+  }
+  function reseat(next:WorldFaunaContext) {
+    ctx = next
+    search?.drop()
+    const job = search = new LateJob(move(next))
+    void job.sliced(3).then(() => { if (search===job) search=undefined })
   }
   const clear = (x:number,z:number,r:number) => !beach || offBeach(beach,x,z,r)
   top.userData.fauna = {get beach(){return beach}, seals, poses, frame, update, triangles:batch.triangles}
   update(0)
-  return { update, dispose, whereabouts, clear, reseat }
+  return { update, dispose, whereabouts, clear, stays, reseat }
 }
