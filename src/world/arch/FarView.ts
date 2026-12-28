@@ -966,6 +966,7 @@ export class FarView {
     if (back) {
       this.requested = this.skyKey; this.requestId++ // an answer still on its way is for the other one
       if (this.dayShown) { this.dayFor = this.dayShown = { ...this.dayShown, dest: this.dest }; this.daySteps = this.day = null }
+      this.sun = this.dayShown?.sun ?? null // the other one's may have been handed in meanwhile
     }
     this.phase = back ? 'show' : 'swap'
     if (this.wanted) this.request()

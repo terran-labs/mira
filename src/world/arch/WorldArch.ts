@@ -530,6 +530,8 @@ export class WorldArch implements System {
       // The opening rides with the camera, so the view holds still on screen while the world
       // under the vehicle is replaced, and through the dissolve after.
       view.driveOn = this.filling && this.following
+      // Ground that comes only now brings its arch's place with it, and the sun is still the middle of the map's.
+      if (view.farSite && view.farSite !== this.farSunSite) this.followSun(step)
       view.update(camera, this.heldPose(), step)
       // The dissolve ended in that update, which leaves the opening whole and still riding with
       // the camera: it would be drawn in front of the vehicle for one frame.
