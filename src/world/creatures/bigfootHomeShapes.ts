@@ -213,10 +213,11 @@ function* hollow(m:Carving, h:Hollow, soil:Color, ground:Ground) {
     tone[0] *= 1-.26*weather
     tone[1] *= .98*(1+.13*weather)
     tone[2] *= .94*(1+.4*weather)
-    const moss = ease((1.21-y+.43*grain(a))*barkGroundBlend.value)
-    tone[0] *= 1-moss*(1-soil.r)
-    tone[1] += moss*(.45+soil.g)
-    tone[2] *= 1-moss*.57
+    const rise = h.y+y-ground(h.x+h.dz*x+h.dx*z,h.z-h.dx*x+h.dz*z)
+    const moss = (1-ease((rise+.1*grain(a))/1.37))*barkGroundBlend.value
+    tone[0] = blend(tone[0],soil.r,moss)
+    tone[1] = blend(tone[1],soil.g,moss)
+    tone[2] = blend(tone[2],soil.b,moss)
     const char = ease((step-5)/5)
     const rub = Math.exp(-((y-1.65)**2)*2.3)*sat(1-Math.abs(step-7)/2)
     const ash = (.84+.16*cos(19*x+1.6*sin(x*8)))*(.7+.3*ease(y))

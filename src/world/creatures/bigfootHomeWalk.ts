@@ -9,11 +9,11 @@ const blend = (p:Point,q:Point,t:number) => ({ x:p.x+(q.x-p.x)*t, z:p.z+(q.z-p.z
 /** The meadow grid predates the furnishings. At the hollow we need a
  * finer grid, including the doorway which is solid to cars. Search it
  * once while placing the home, then reuse the same footprints both ways. */
-export function* homeWalk(trail:BigfootTrail, site:BigfootHomeSite, end:Point, door=false) {
+export function* homeWalk(trail:BigfootTrail, site:Pick<BigfootHomeSite,'solids'|'hollow'>, end:Point, door=false) {
   const start = trail.group.stops[0]
   const { world, member } = trail
   const h = site.hollow, r = member.spec.species.radius
-  const stride = .4, n = 2*Math.ceil((distance(start,end)+6)/stride)+1
+  const stride = .32, n = 2*Math.ceil((distance(start,end)+9)/stride)+1
   const centre = (n*n-1)/2
   const at = (i:number) => ({ x:start.x+stride*(i%n-(n-1)/2), z:start.z+stride*(Math.floor(i/n)-(n-1)/2) })
   const clear = (p:Point) => {
@@ -37,6 +37,7 @@ export function* homeWalk(trail:BigfootTrail, site:BigfootHomeSite, end:Point, d
     return true
   }
 
+  if (!clear(end)) return
   const points:Point[] = [start]
   if (!line(start,end)) {
     const queue = [centre], prev = new Int32Array(n*n).fill(-1)
@@ -50,7 +51,7 @@ export function* homeWalk(trail:BigfootTrail, site:BigfootHomeSite, end:Point, d
       for (const k of [i+1,i-1,i+n,i-n,i+n+1,i+n-1,i-n-1,i-n+1]) {
         if (prev[k]>=0) continue
         const q = at(k)
-        if (distance(q,start)+distance(q,end)>distance(start,end)+11 || !clear(q) || !line(p,q)) continue
+        if (distance(q,start)+distance(q,end)>distance(start,end)+17 || !clear(q) || !line(p,q)) continue
         prev[k] = i
         queue.push(k)
       }
@@ -68,7 +69,7 @@ export function* homeWalk(trail:BigfootTrail, site:BigfootHomeSite, end:Point, d
   } else points.push(end)
 
   // Round each bend only as far as we still clear both sides of it.
-  const curve = [start]
+  const curve:Point[] = [start]
   for (let j=1;j<points.length-1;j++) {
     const a = points[j-1], b = points[j], c = points[j+1]
     let bend = [b]
@@ -103,6 +104,11 @@ export function* homeWalk(trail:BigfootTrail, site:BigfootHomeSite, end:Point, d
     const gait=member.spec.species.walk
     return legOn(p,gait,1,gait.speed,to)
   }
-  const stop = trail.group.stops.push({...end,activity:'rest'})-1
+  // Candidates do not change the plan. Only the chosen walk gets a stop.
+  const stop = trail.group.stops.length
   return [path(curve,stop),path(curve.reverse(),0)] as const
+}
+
+export function shelfPosition(h:NonNullable<BigfootHomeSite['hollow']>) {
+  return {x:h.x+.84*h.dx, z:h.z+.84*h.dz, dx:-h.dx, dz:-h.dz}
 }

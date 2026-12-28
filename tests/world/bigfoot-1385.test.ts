@@ -136,6 +136,29 @@ it('keeps the trunk rooted through each handover and leaves water to the terrain
   }
 })
 
+it.each([373048,856324,894493,4242])('reaches the shelf and exchanges one find each round wherever a hollow is built on %i', seed => {
+  const { trail,data } = valley(seed)
+  const site = drain(bigfootHomeSite(trail,data))!
+  if (!site.hollow) return
+  const day = drain(prepareHomeDay(trail,site,data.size))!
+  const walker = bigfootWalker(trail,data.size,day)
+  const { cycle, phase } = trail.group
+  let completed = 0
+  for (const w of day.windows) {
+    if (!Number.isFinite(w.shelf)) continue
+    const reach = cycle-phase+w.start+w.shelf
+    walker.advance(reach+1,[],[])
+    const before = day.places
+    expect(day.atShelf).toBeCloseTo(1)
+    walker.advance(reach+12,[],[])
+    expect(day.atShelf).toBeCloseTo(12)
+    expect(day.places.slice(0,3)).toContain(before[3])
+    expect(before.slice(0,3)).toContain(day.places[3])
+    completed++
+  }
+  expect(completed).toBeGreaterThan(0)
+})
+
 it('keeps a blocked find in hand and agrees with a late guest after the next exchange', () => {
   function observer() {
     const { trail, data } = valley(373048)

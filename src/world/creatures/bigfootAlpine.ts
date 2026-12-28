@@ -131,15 +131,28 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
       // The sightline can end in the river. Park part way back from
       // the water and let the normal arrival search check the footing.
       const entry = bank && {x:x+(bank.x-x)*.72,z:z+(bank.z-z)*.72}
-      const ex = bank ? x + (bank.x - x)*.39 : x
-      const ez = bank ? z + (bank.z - z)*.39 : z
-      const view = entry && {
-        entry, eye: { x: ex, y: world.ground(ex,ez)+2.1, z: ez }, aim: { x, y: y+1.9, z },
-      }
       return {
         x, y, z, hx: dx, hz: dz, tall: hollow ? 3.4 : 1, keep: 14, fixedLens: true,
         lensDistance: aspect => aspect < 1 ? 12 : 8,
-        about: () => ({ home: x, hour: 9.5, way: planWay(plan,0,t,world.ground), solids, view }),
+        about: () => {
+          const choice = { home: x, hour: 9.5, way: planWay(plan,0,t,world.ground), solids }
+          if (!entry || !bank) return choice
+          // The camera starts downhill on the bank. Test a line to each
+          // foot, not just the upper half of the arch above the crest.
+          const eye = { x:x+(bank.x-x)*.39, y:y+3.2, z:z+(bank.z-z)*.39 }
+          const rest = plan.groups[0].stops[0]
+          const at = Math.min(.46,1.95/Math.hypot(rest.x-x,rest.z-z))
+          const aim = { x:x+at*(rest.x-x), y:y+1.8, z:z+at*(rest.z-z) }
+          for (const p of [rest,{x,z}]) {
+            const floor = world.ground(p.x,p.z)
+            for(let i=1;i<=32;i++) {
+              const f=i/32
+              const ridge=world.ground(p.x+(eye.x-p.x)*f,p.z+(eye.z-p.z)*f)
+              eye.y=Math.max(eye.y,floor+(ridge-floor)/f+.58)
+            }
+          }
+          return { ...choice, view:{entry,eye,aim} }
+        },
       }
     }
     const at = planWhereabouts(plan, 0, 0, t, world.ground)

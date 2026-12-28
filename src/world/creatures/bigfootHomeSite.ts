@@ -7,7 +7,10 @@ import type { TerrainData } from '../terrain/generate'
 import { hash2 } from '../terrain/noise'
 import type { Giant } from './bigfootGrove'
 import { crownRadius, type BigfootTrail } from './bigfootTrail'
-import type { CreaturePath } from './plan'
+import type { CreatureLeg, CreaturePath } from './plan'
+import { homeWalk, shelfPosition } from './bigfootHomeWalk'
+
+type RoundTrip = readonly [CreatureLeg,CreatureLeg]
 
 type Point = { x: number; z: number }
 type Position = Point & { y: number }
@@ -15,6 +18,7 @@ export type HomeDisc = Point & { radius: number; low?: boolean }
 export type Facing = Position & { dx: number; dz: number }
 export interface BigfootHomeSite {
   hollow?: Facing & { tree: Giant; skirt: HomeDisc; cheeks: HomeDisc[]; approach: Position }
+  shelfWalk?: RoundTrip
   log: Facing
   stand: Position
   shore?: Position
@@ -140,7 +144,7 @@ function* sightline(tree: Giant, door: Position, angle: number, crowns: HomeDisc
 
 export function* bigfootHomeSite(trail: BigfootTrail, data: TerrainData, waterAt?: (x:number,z:number)=>number): Generator<void, BigfootHomeSite | undefined> {
   const { world, group, member } = trail, { ground } = world
-  const paths = trail.redwoods ? trail.paths : member.legs.map(l => l.path)
+  const paths = trail.redwoods ? [...trail.paths] : member.legs.map(l => l.path)
   const home = group.stops[0], room = member.spec.species.radius
   const seated = (p: Point): Position => ({ x:p.x, z:p.z, y:ground(p.x,p.z) })
   const solids: HomeDisc[] = []
@@ -151,7 +155,7 @@ export function* bigfootHomeSite(trail: BigfootTrail, data: TerrainData, waterAt
   // Do not move a planted tree or any part of his walk. The wider foot
   // belongs to the existing trunk, so test it against the paths separately.
   function* door() {
-    let dry: BigfootHomeSite['hollow']
+    let dry: {hollow:NonNullable<BigfootHomeSite['hollow']>; shelfWalk:RoundTrip} | undefined
     const crowns = trail.redwoods ? yield* nearCrowns(data,home) : []
     for (const tree of trail.redwoods ?? []) {
       if (gap(home,tree)>22) break
@@ -170,17 +174,21 @@ export function* bigfootHomeSite(trail: BigfootTrail, data: TerrainData, waterAt
         const approach = yield* sightline(tree,threshold,a,crowns,ground)
         if (!approach) continue
         const place = { ...threshold, dx, dz, tree, skirt, cheeks, approach }
+        // A view of the door is no guarantee of a way in. Check the
+        // return on foot before committing to this side of the tree.
+        const shelfWalk = yield* homeWalk(trail,{ hollow:place, solids:[...cheeks,skirt] },shelfPosition(place),true)
+        if (!shelfWalk) continue
         const shore = yield* shoreBy(tree,data,ground,waterAt)
-        if (shore) return { hollow:place, shore }
-        dry ??= place
+        if (shore) return { hollow:place, shelfWalk, shore }
+        dry ??= { hollow:place, shelfWalk }
         break
       }
     }
-    if (dry) return { hollow:dry, shore:undefined }
+    if (dry) return { ...dry, shore:undefined }
     const shore = yield* shoreBy(home,data,ground,waterAt)
-    return { hollow:undefined, shore }
+    return { hollow:undefined, shelfWalk:undefined, shore }
   }
-  const { hollow, shore } = yield* door()
+  const { hollow, shore, shelfWalk:direct } = yield* door()
   if (hollow) solids.push(...hollow.cheeks,hollow.skirt)
 
   // Rest and patrol stops first. If the trees enclose both, try beside
@@ -217,8 +225,21 @@ export function* bigfootHomeSite(trail: BigfootTrail, data: TerrainData, waterAt
     }
     return best
   }
-  const bank = yield* drum()
+  let bank = yield* drum()
+  let shelfWalk=direct
+  if (bank && direct && hollow && !bank.feet.every(p=>besidePath(direct[0].path,p,room))) {
+    // Keep the selected log if there is a way round the end of it.
+    // Otherwise reserve the original walk and take the next clear log.
+    const around=yield* homeWalk(trail,{hollow,solids:[...solids,...bank.feet]},shelfPosition(hollow),true)
+    if (around) shelfWalk=around
+    else {
+      paths.push(direct[0].path)
+      bank=yield* drum()
+      paths.pop()
+    }
+  }
   if (!bank) return
+  if (shelfWalk) paths.push(shelfWalk[0].path)
   solids.push(...bank.feet)
   // Plant from the path, one long arm to either side of a footfall.
   const plants: Facing[] = []
@@ -244,5 +265,5 @@ export function* bigfootHomeSite(trail: BigfootTrail, data: TerrainData, waterAt
     const terrain = grid.clearPath
     grid.clearPath = (path,r) => (terrain?.(path,r) ?? true) && solids.every(p => besidePath(path,p,r))
   }
-  return { hollow, log:bank.log, stand:bank.stand, shore, plants, solids }
+  return { hollow, shelfWalk, log:bank.log, stand:bank.stand, shore, plants, solids }
 }

@@ -2,7 +2,7 @@ import { wrapDelta } from '../../../shared/wrap'
 import type { WorldPerson } from '../people'
 import type { BigfootTrail } from './bigfootTrail'
 import type { BigfootHomeSite } from './bigfootHomeSite'
-import { homeWalk } from './bigfootHomeWalk'
+import { homeWalk, shelfPosition } from './bigfootHomeWalk'
 import { turnOnSpot, type CreatureLeg } from './plan'
 import { knocks, echoDelay } from './redwoodKnocks'
 import { walkPose, settlePose, type CreaturePose } from './pose'
@@ -30,11 +30,13 @@ export function shelfAfter(number:number) {
 export function* prepareHomeDay(trail:BigfootTrail, home:BigfootHomeSite, size:number) {
   if (!trail.redwoods) return
   const h=home.hollow, log=home.log, rest=trail.group.stops[0]
-  const door = h && {x:h.x+.84*h.dx, z:h.z+.84*h.dz, dx:-h.dx, dz:-h.dz}
-  const shelf = door && (yield* homeWalk(trail,home,door,true))
+  const door = h && shelfPosition(h)
+  const shelf = home.shelfWalk
+  if(door && shelf) trail.group.stops.push({...door,activity:'rest'})
   const bank = {...home.stand,dx:log.dx,dz:log.dz}
   const beside = Math.hypot(bank.x-rest.x,bank.z-rest.z)<.05
   const wood = beside ? undefined : yield* homeWalk(trail,home,bank)
+  if(wood) trail.group.stops.push({...bank,activity:'rest'})
   return new HomeDay(trail,home,size,door,shelf,bank,wood,beside)
 }
 
@@ -79,7 +81,7 @@ export class HomeDay {
     this.sync()
   }
 
-  private round(from:CreatureLeg,room:number,includeShelf:boolean):Window {
+  private round(from:CreatureLeg,includeShelf:boolean,includeLog=true):Window {
     const {member}=this.trail
     let bearing=last(from), duration=0, shelf=absent, log=absent
     const steps:CreatureLeg[]=[]
@@ -100,7 +102,7 @@ export class HomeDay {
       duration+=15
       walk(this.shelf[1])
     }
-    if (this.beside || this.wood) {
+    if (includeLog && (this.beside || this.wood)) {
       if (this.wood) walk(this.wood[0])
       turn(this.bank)
       log=duration
@@ -108,7 +110,6 @@ export class HomeDay {
       if (this.wood) walk(this.wood[1])
     }
     turn(last(from))
-    if (duration>room && includeShelf) return this.round(from,room,false)
     return {start:0,duration,shelf,log,steps,order:0}
   }
 
@@ -136,8 +137,11 @@ export class HomeDay {
       const base=from.start+span(from)
       const room=mod(next.start-base,group.cycle)-9
       const beforePatrol=group.stops[next.to].activity==='rest' && original.length>2
-      const visit=room>16 && (replace || !beforePatrol && (!patrol || original.length===2) && room>72)
-        ? this.round(from,room,replace || room>85) : undefined
+      let visit=room>16 && (replace || !beforePatrol && !patrol && room>72)
+        ? this.round(from,true) : undefined
+      // A long walk to the bank must not evict every trip to the shelf.
+      if(visit && visit.duration>room && this.shelf) visit=this.round(from,true,false)
+      if(visit && visit.duration>room) visit=this.round(from,false)
       const use=visit && visit.steps.length && visit.duration<=room
       if (!replace || !use) {
         legs.push(out,returned)
