@@ -5,6 +5,7 @@ import { flashSwitches } from '../../src/core/flashSwitches'
 import { bellies, isBelly, mouth, pulse, roles, scores, voiceKey } from '../../src/audio/geckoJam'
 import { placeFinds, searchFinds } from '../../src/world/guide/worldIndex'
 import { applyPlanet } from '../../src/world/planets'
+import { lodFadeSeconds } from '../../src/world/lod/lodTransitions'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { planetHourFor, readLinkStart, settleGeckoView } from '../../src/world/linkStart'
 import { VisualDayClock } from '../../src/world/sky/visualDayClock'
@@ -169,12 +170,13 @@ it('prepares the band once and covers a saved start or direct link beside it', a
       flashSwitches.meet = meet ? 'mire-gecko' : undefined
       const scene = new T.Scene(), camera = new T.PerspectiveCamera()
       const pending: { meshes: T.Mesh[], ready: () => void }[] = []
-      const game = { scene, camera, backend:'webgpu', worldInView:false, isPaused:false,
+      const game = { scene, camera, backend:'webgpu', worldInView:false, isPaused:false, landingSettled:false,
         warmHiddenMeshes(meshes:T.Mesh[], ready:()=>void) {
           pending.push({meshes,ready})
           return () => pending.pop()
         } }
-      const grove = createGrove(scene,sampler,()=>0,[],undefined,undefined,undefined,game as unknown as import('../../src/core/Game').Game,mode==='late')!
+      const defer = mode === 'late' || mode === 'camera' || mode === 'saved'
+      const grove = createGrove(scene,sampler,()=>0,[],undefined,undefined,undefined,game as unknown as import('../../src/core/Game').Game,defer)!
       try {
         const band = grove.geckos, stage = band.stages.find(s => s.site.kind === 'reef')!
         const visible = () => {
@@ -185,7 +187,11 @@ it('prepares the band once and covers a saved start or direct link beside it', a
         const driver = mode === 'saved' ? stage.site : undefined
         if (mode === 'camera') camera.position.set(stage.site.x,stage.site.y,stage.site.z)
         expect(requests(grove.precompileMeshes(camera,driver)),mode).toEqual(covered ? names : new Set())
-        if (covered) await band.cover(driver ?? (meet ? stage.site : camera.position),async()=>{})
+        if (defer) expect(band.cast).toHaveLength(0)
+        if (covered) {
+          await band.cover(driver ?? (meet ? stage.site : camera.position),async()=>{})
+          expect(band.ready).toBe(true)
+        }
         band.update(0,stage.site,true)
         expect(visible()).toEqual(covered ? names : new Set())
         expect(pending).toHaveLength(0)
@@ -194,7 +200,12 @@ it('prepares the band once and covers a saved start or direct link beside it', a
           expect(pending).toHaveLength(1)
           expect(band.cast).toHaveLength(0)
           const staged = pending[0].meshes.map(animalShader)
-          band.finish()
+          game.worldInView = true
+          band.update(.016,camera.position,true)
+          expect(band.cast).toHaveLength(0)
+          expect(band.meter.totalMs).toBe(0)
+          band.update(.016,stage.site,true)
+          expect(band.cast.length).toBeGreaterThan(0)
           expect(staged).toContainEqual(animalShader(stage.pads))
           const skins: T.Mesh[] = []
           scene.traverse(o => {
@@ -205,7 +216,11 @@ it('prepares the band once and covers a saved start or direct link beside it', a
         }
         game.worldInView = true
         band.update(.016,stage.site,true)
-        if (covered) { expect(pending).toHaveLength(0); continue }
+        if (covered) {
+          expect(pending).toHaveLength(0)
+          expect(visible()).toEqual(names)
+          continue
+        }
         expect(pending).toHaveLength(1)
         expect(requests(pending[0].meshes)).toEqual(names)
         expect(visible()).toEqual(new Set())
@@ -282,9 +297,32 @@ it('lands every climbing foot on the same plant surface after a jump or a slow a
     expect(distant).toBeDefined()
     const eye = distant.resident.root.position.clone()
     expect(distant.feet).toBeUndefined()
-    g.update(0,eye,false)
+    const reference = full.geckos.climbs[g.climbs.indexOf(distant)]
+    let seconds = 4
+    for (const band of [g,full.geckos]) vi.spyOn(band.concert,'clock').mockImplementation(() => ({ seconds, cheering:false }))
+    function tick(dt: number) {
+      seconds += dt
+      g.update(dt,eye,false)
+      full.geckos.update(dt,eye,false)
+      expect(distant.dart).toBe(reference.dart)
+      expect(distant.resident.root.position).toEqual(reference.resident.root.position)
+    }
+    // Make the first ray consume the frame's budget, even on a fast machine.
+    let time = 0
+    const meter = vi.spyOn(performance,'now').mockImplementation(() => time += 3)
+    const dt = lodFadeSeconds.value/8
+    try { tick(dt) } finally { meter.mockRestore() }
+    expect(distant.feet).toBeUndefined()
+    expect(distant.selected).toBe(false)
+    for (let i=0; i<10*perches.size && !distant.selected; i++) tick(dt)
     expect(distant.selected).toBe(true)
     expect(distant.feet).toHaveLength(4)
+    const fade = () => g.cast.find(a => a.root.visible && a.root.userData.afloat &&
+      a.root.position.distanceTo(distant.resident.root.position) < .001)!.root.userData.fade
+    expect(fade()).toBeGreaterThan(0)
+    expect(fade()).toBeLessThan(1)
+    tick(lodFadeSeconds.value)
+    expect(fade()).toBe(1)
 
     const shared = new Map<typeof distant.perch, typeof distant.feet>()
     for (const c of stems) {
