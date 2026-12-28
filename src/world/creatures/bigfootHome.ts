@@ -92,9 +92,11 @@ export function redwoodHome({ game, data, sampler, grove, groveAtlas }: WorldFau
   const moves: ReturnType<typeof movableFinds>[] = []
   const drift: ReturnType<typeof driftPollen>[] = []
   let built = false
+  let releaseShore: (() => void) | undefined
   const ground = (x:number,z:number) => sampler.heightAt(x,z)
   function* make(place: BigfootHomeSite,day?:HomeDay) {
     const bed=yield* pollenBed(place,ground,grove?.waterAt)
+    if (bed) releaseShore = grove?.clearShore?.(place.log.x+bed.x,place.log.z+bed.z,Math.max(...bed.radii))
     for (const [i,detail] of (['near','mid','far'] as const).entries()) {
       const { body,finds,ranges,pollen } = yield* carveHome(place,ground,detail,data.settings.look,phone)
       views[i].wood.geometry = body
@@ -158,6 +160,7 @@ export function redwoodHome({ game, data, sampler, grove, groveAtlas }: WorldFau
     },
     dispose() {
       job?.drop()
+      releaseShore?.()
       solids?.dispose()
       root.removeFromParent()
       for (const mesh of parts) {

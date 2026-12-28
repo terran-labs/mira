@@ -92,7 +92,17 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
           if (next.done) {
             home = next.value
             if (home) {
-              releaseFloor = keepGroveFloor(data,home.solids)
+              // Keep the first few paces in front of his resting place
+              // clear of tall fronds, without changing the walking grid.
+              const floor = [...home.solids]
+              if (home.hollow) {
+                const { x,z,approach } = home.hollow, rest = found.group.stops[0]
+                const dx = x+(approach.x-x)*.39-rest.x, dz = z+(approach.z-z)*.39-rest.z
+                const length = Math.hypot(dx,dz)
+                for (let i=0;i<Math.min(4,length);i++)
+                  floor.push({ x:rest.x+dx*i/length, z:rest.z+dz*i/length, radius:.65 })
+              }
+              releaseFloor = keepGroveFloor(data,floor)
               // The middle of the doorway stops a car, but a visitor can
               // see across the sill. Keep both jambs and the trunk opaque.
               const sill = home.hollow?.cheeks.slice(1,-1)

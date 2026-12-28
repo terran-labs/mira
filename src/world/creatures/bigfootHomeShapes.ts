@@ -203,7 +203,7 @@ function* hollow(m:Carving, h:Hollow, soil:Color, ground:Ground) {
   }
   // Carry the unwrapped coordinates through interpolation. The material
   // wraps inside the bark tile, including on the arch and at the shoulders.
-  function face(p:V, spoke:number, step = 0) {
+  function face(p:V, spoke:number, recess = 1) {
     const [x,y,z] = p
     const angle = Math.atan2(x,z+d)
     const a = Math.PI/2+turn-angle-tau*Math.round((spoke-angle)/tau)-.009*sourceY(y)
@@ -218,14 +218,7 @@ function* hollow(m:Carving, h:Hollow, soil:Color, ground:Ground) {
     tone[0] = blend(tone[0],soil.r,moss)
     tone[1] = blend(tone[1],soil.g,moss)
     tone[2] = blend(tone[2],soil.b,moss)
-    const char = ease((step-5)/5)
-    const rub = Math.exp(-((y-1.65)**2)*2.3)*sat(1-Math.abs(step-7)/2)
-    const ash = (.84+.16*cos(19*x+1.6*sin(x*8)))*(.7+.3*ease(y))
-    tone[0] = blend(tone[0]*(1+.42*rub),.245*ash,char)
-    tone[1] = blend(tone[1]*(1+.33*rub),.102*ash,char)
-    tone[2] = blend(tone[2]*(1+.15*rub),.049*ash,char)
-    const grainU = blend(a*6/tau,-x*.62,char)
-    return m.point(p,tone,tint*shade*(.5+.5*ease((y+.4)/1.8)),[20+grainU,(sourceY(y)-4.5)/4])
+    return m.point(p,tone,tint*shade*recess*(.5+.5*ease((y+.4)/1.8)),[20+a*6/tau,(sourceY(y)-4.5)/4])
   }
   function course(start:number,end:number,heights:number[],lo:number,hi:number) {
     m.grid(end-start,hi-lo,(k,j)=>face(outside(start+k,heights[lo+j]),tau*(start+k)/around))
@@ -278,20 +271,49 @@ function* hollow(m:Carving, h:Hollow, soil:Color, ground:Ground) {
   const cuts = Array.from({length:span+1},(_,j)=>arch(j))
   const profile = m.far ? [0,3,6,9,11] : !m.near ? [0,1,2,4,6,8,9,11]
     : [0,1,2,3,4,5,6,7,8,9,10,11]
-  for (const [start,end] of [[0,sides],[sides,sides+arc],[sides+arc,span]]) {
-    m.grid(end-start,profile.length-1,(i,j)=>{
-      const n = end-i, step = profile[j], p = cuts[n].row[step]
-      return face(p,0,step)
-    })
+  const lipStart = m.far ? 3 : 2, lipEnd = m.far ? 9 : 8
+  const first = profile.indexOf(lipStart), last = profile.indexOf(lipEnd)
+  m.grid(span,first,(i,j)=>face(cuts[span-i].row[profile[j]],0,j===first ? .36 : 1))
+
+  // Unroll the healed lip like a strip of bark. Measure both ways on the
+  // actual surface. Interpolating a trunk angle into the back wall's X
+  // coordinate used to pack several whole tiles into a finger's width.
+  const length = (a:V,b:V) => Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2])
+  const along = [0], across = [0]
+  for (let i=1;i<=span;i++) along.push(along[i-1]+length(cuts[i-1].row[5],cuts[i].row[5]))
+  const roll = cuts[sides].row
+  for (let j=1;j<roll.length;j++) across.push(across[j-1]+length(roll[j-1],roll[j]))
+  m.grid(span,last-first,(i,j)=>{
+    const k = span-i, step = profile[first+j], p = cuts[k].row[step]
+    const u = across[step]-across[lipStart], left = across[lipEnd]-across[step]
+    const healed = ease(u/.2), burnt = 1-ease(left/.23)
+    const rub = Math.exp(-((p[1]-1.65)**2)*2.3)*ease(u/.32)
+    const tone = between([.44,.31,.24],[.92+.27*rub,.73,.64],healed)
+    return m.point(p,between(tone,[.016,.025,.033],burnt),tint*(.54+.46*ease(p[1])),
+      [20+.54*u,along[k]*.33])
+  })
+  yield
+
+  // The short, cross-checked plates already in the atlas make the little
+  // blocks of charcoal. Break only the UVs at each repeat, never the wood.
+  function charred(cols:number,rows:number,position:(i:number,j:number)=>V) {
+    const tile = m.count(4,3,2)
+    for (let v=0;v<rows;v+=tile) for (let u=0;u<cols;u+=tile) {
+      const w = Math.min(tile,cols-u), h = Math.min(tile,rows-v)
+      m.grid(w,h,(i,j)=>{
+        const p = position(u+i,v+j), [x,y,z] = p
+        const rub = Math.exp(-5*(x-1.12)**2-9*(y-1.17)**2-4*(z+.59)**2)
+        const ash = (.72+.15*grain(2*x+z+.4*y))*(.5+.5*ease(y))
+        return m.point(p,[.016+.15*rub,.021+.049*rub,.026+.012*rub],ash,
+          barkUV('fir',i/w,j/h))
+      })
+    }
   }
-  for (let band=0;band<2;band++) {
-    m.grid(edge,sides,(i,j)=>{
-      const k = band*edge+i, top = cuts[sides+k]
-      const f = (rows[j]-rows[0])/(rows[sides]-rows[0])
-      const p = top.back(top.end[0],blend(rows[0],top.end[1],f))
-      return face(p,0,11)
-    })
-  }
+  charred(span,profile.length-1-last,(i,j)=>cuts[span-i].row[profile[last+j]])
+  charred(arc,sides,(i,j)=>{
+    const top = cuts[sides+i], f = (rows[j]-rows[0])/(rows[sides]-rows[0])
+    return top.back(top.end[0],blend(rows[0],top.end[1],f))
+  })
   yield
 }
 
