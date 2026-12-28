@@ -43,6 +43,8 @@ export interface TerrainLandmark {
   feature?: 'arch' | 'inland' | 'sea' | 'grotto' | Exclude<CavernKind, 'cavern'>
   /** Search distinguishes the alien court while both bases share the map layer. */
   baseKind?: 'alien'
+  /** The home shares the grove icon, but has a name of its own in Search. */
+  redwoodHome?: boolean
   /** Local references only. The map reads the same plans that carved these entrances. */
   passage?: CavernPlacement | SpringCavePlacement
   /** Optional world heading (radians about +Y, 0 facing -Z) for directional features such as launch ramps. */

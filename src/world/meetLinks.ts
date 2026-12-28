@@ -39,6 +39,7 @@ export const MEET = {
   'dust-skimmer': { planet: 'ares', lives: 'Dust skimmers glide' },
   'rust-tumbler': { planet: 'ares', lives: 'Rust tumblers roll' },
   bigfoot: { planet: 'alpine', lives: 'Bigfoot lives' },
+  'bigfoot-home': { planet: 'alpine', lives: 'Bigfoot lives' },
   elk: { planet: 'alpine', lives: 'Elk live' },
   'black-bear': { planet: 'alpine', lives: 'Black bears live' },
   waft: { planet: 'swamp', lives: 'Two Wafts tend their garden' },

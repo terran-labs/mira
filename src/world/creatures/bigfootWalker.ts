@@ -5,6 +5,7 @@ import {
 } from '../../../shared/creatureEvents'
 import { wrapDelta } from '../../../shared/wrap'
 import type { WorldPerson } from '../people'
+import type { HomeDay } from './bigfootDay'
 import type { BigfootTrail } from './bigfootTrail'
 import { hidingDepth } from './bigfootGrove'
 import { peekAt } from './bigfootGreeting'
@@ -30,7 +31,7 @@ export function approach(distance: number, visits: number) {
 
 interface Guest { x: number; z: number; since: number; last: number; visits: number; met: boolean }
 
-export function bigfootWalker(trail: BigfootTrail, size: number) {
+export function bigfootWalker(trail: BigfootTrail, size: number, day?: HomeDay) {
   const { plan, group, member, world } = trail
   const pose = newCreaturePose(member.spec.species.legs.length)
   const look = yetiLookAtRest(), state: CreatureTripState = {}
@@ -197,6 +198,7 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
     }
     last = t
     trail.sync()
+    const time = day?.travel(t,vehicles) ?? t
     if (state.trip && t >= state.trip.end) {
       const guest = state.visitor !== undefined && guests.get(state.visitor)
       if (guest && state.trip.gaze && t - guest.last < 1) guest.visits++
@@ -205,13 +207,14 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
     }
     followCreatureTrip(plan, key, 0, 0, t, state)
     const visiting = state.trip ? visitPose(group, state.trip, t, world.ground, pose) : -1
-    const purpose = visiting < 0 ? creaturePose(plan, 0, 0, t, world.ground, pose) : undefined
+    const purpose = visiting < 0 ? creaturePose(plan, 0, 0, time, world.ground, pose) : undefined
+    day?.sample(t,pose,visiting>=0)
     if (state.trip !== lastTrip) {
       lastTrip = state.trip
       hiding = lastTrip && trail.redwoods ? peekAt(lastTrip,trail.redwoods,member) : undefined
     }
     const lean = hiding?.poseAt(t,world.ground,pose) ?? 0
-    const check = t >= nextCheck
+    const check = t >= nextCheck && !day?.waiting && !day?.atHome
     if (check) {
       nextCheck = t + .2
       if (t >= awaiting && !state.pending && !(state.trip && t < state.trip.start)) makeRoom(t, vehicles, people)
@@ -289,9 +292,31 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
       : purpose === 'look' ? pose.moving ? 'Climbing the ridge' : 'Watching the stars'
       : purpose === 'graze' ? pose.moving ? 'Heading to the glade' : 'Foraging in the glade'
       : headingHome ? 'Wandering the redwoods' : 'Resting in the ferns'
+    cue.turn = 0
+    if (day) {
+      const at=day.atShelf, tap=day.atLog
+      const taking=smooth(day.handTime,-3.6,-2)*(1-smooth(day.handTime,.63,1.85))
+      const admire=smooth(at,.5,2)*(1-smooth(at,13.5,14.9))
+      const away=smooth(at,10.1,11.35)*(1-smooth(at,11.9,12.98))
+      const listen=smooth(tap,.05,1.35)*(1-smooth(tap,15.2,16.94))
+      const rap=smooth(day.knock,-.75,-.18)*(1-smooth(day.knock,1.42,2.3))*listen
+      cue.lean+=.37*taking+.57*rap
+      cue.nod+=admire*(.59-.51*away)-.24*taking+.14*listen
+      cue.turn=admire*(.46-1.02*away)+.34*(listen-rap)
+      const returned=day.knock-1.23-day.echo
+      const echo=smooth(returned,-.12,.36)*(1-smooth(returned,1.3,2.1))
+      look.tilt+=.12*admire+.19*(listen-rap)+.18*echo*listen
+      look.sit+=.13*taking+.21*rap
+      look.glance*=1-Math.max(admire,listen)
+      if(day.waiting) activity='Waiting for the path to clear'
+      else if(at>=0) activity=at<9?'Putting away a find':at<12?'Admiring the shelf':'Taking one more look'
+      else if(tap>=0) activity=rap?'Knocking on the hollow log':'Listening for the echo'
+      else if(day.atHome) activity='At home in the redwoods'
+      if(day.number%2 && day.site.hollow) look.wave=0
+    }
     look.turn = look.gaze.head
     look.stride = pose.stride
     look.pace = pose.speed / member.spec.species.walk.speed
   }
-  return { advance, pose, look, state, get activity() { return activity } }
+  return { advance, pose, look, state, day, get activity() { return activity } }
 }

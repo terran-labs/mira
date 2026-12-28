@@ -34,7 +34,7 @@ import { SPECIES, SPECIES_COUNT, TREE_STRIDE, forestKindsPlanted, plannedTrees }
 import { LOG_HEADINGS, REDWOOD_LOG, REDWOOD_STUMP, logHeading } from './forestKinds'
 import { redwoodStumpSize } from './redwoods/redwoodStump'
 import { GroveFerns, groveFernMaterial } from './groveFerns'
-import { groveFernSiteSteps } from './groveFernSites'
+import { groveFernSiteSteps, groveFloor } from './groveFernSites'
 import { shadowLight } from '../lowSunShadow'
 import { shadowQuality } from '../sky/skyParams'
 import { PlantShadowReach, PlantShadows, plantShadowMask, plantShadowReach } from './plantShadows'
@@ -697,6 +697,8 @@ export class Trees implements System {
   private ferns?: GroveFerns
   private fernMaterial?: THREE.MeshStandardNodeMaterial
   private coniferAtlasTexture?: THREE.DataTexture
+  /** Borrowed by the living hollow. The forest owns the paint and its updates. */
+  groveAtlas() { return this.coniferAtlasTexture ??= this.paintConiferAtlas() }
   private atlasWorker?: Worker
   private finerAtlas?: AtlasLevels
   private coniferMaterial?: THREE.MeshStandardNodeMaterial
@@ -1446,7 +1448,9 @@ export class Trees implements System {
       Number(params.get('light.landShadow')?.value ?? 0) > 0,
       Number(params.get('weather.cloudShadows')?.value ?? 0) > 0,
     )
+    const clearing = this.ferns && groveFloor(this.sampler.data)
     let changed = this.cullDirty || poseMoved || canopyDetail !== this.lastCanopyDetail
+      || clearing !== this.ferns?.clearing
       || mobile !== this.lastCanopyMobile
       || impostorShadows !== this.lastImpostorShadows
       || (!!this.conifers && (forestShadowReach !== this.lastForestReach
@@ -1478,7 +1482,7 @@ export class Trees implements System {
         impostorShadows,
       })
       if (this.flex.size) this.flex.draw(this.conifers)
-      this.ferns?.update(this.camera, hasFrustum ? this.frustumFor() : null, coniferMidReach.value)
+      this.ferns?.update(this.camera, hasFrustum ? this.frustumFor() : null, coniferMidReach.value, clearing)
     }
     this.cullDirty = false
     this.lastCanopyDetail = canopyDetail

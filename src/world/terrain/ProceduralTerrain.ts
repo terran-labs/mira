@@ -535,6 +535,11 @@ export class ProceduralTerrain implements Terrain {
       lakeHabitat: habitat,
       ...flora,
       asMade: { ...flora.asMade, clear },
+      grove: flora.grove ?? {
+        waterAt: this.plantWaterAt, grottos: this.grottos.laid(),
+        clearShore: (x, z, r) => this.lakeFloor.clearShore(x, z, r),
+      },
+      groveAtlas: () => this.trees.groveAtlas(),
       garden: this.grottos,
       leads: this.faunaLeads,
       look: this.look,
@@ -656,6 +661,7 @@ export class ProceduralTerrain implements Terrain {
   private landmarksGrottosRef: readonly unknown[] | null = null
   private landmarksSunkenRef: readonly unknown[] | null = null
   private landmarksSkyFloorRef: TerrainLandmark | null = null
+  private landmarksHomeRef?: { x: number; z: number }
   private landmarksSea = Number.NaN
   private landmarksIceLine = Number.NaN
 
@@ -1408,6 +1414,7 @@ export class ProceduralTerrain implements Terrain {
     this.monument.syncColliders(px, pz, otherBodies)
     this.spaceBases.syncColliders(px, pz, otherBodies)
     this.fauna?.glacial?.syncColliders?.(f.player.body, otherBodies)
+    this.fauna?.forest?.house.syncColliders(f.player.body, otherBodies)
     this.benthic.syncColliders(px, pz)
     this.sunken.syncColliders(px, pz)
     this.arches.syncColliders(px, pz)
@@ -3217,6 +3224,8 @@ export class ProceduralTerrain implements Terrain {
   yetiHarp() { return this.fauna?.glacial?.plans.harp ?? null }
 
   landmarks(): readonly TerrainLandmark[] {
+    const site = this.fauna?.forest?.home
+    const redwood = site?.hollow ?? site?.log
     const archesOn = Boolean(worldArches.value)
     const archsOn = Boolean(worldArchitecture.value)
     const sunkenSites = this.sunken.sites()
@@ -3231,6 +3240,7 @@ export class ProceduralTerrain implements Terrain {
       && sunkenSites === this.landmarksSunkenRef
       && grottoSites === this.landmarksGrottosRef
       && this.skyFloorMark === this.landmarksSkyFloorRef
+      && redwood === this.landmarksHomeRef
       && seaKey === this.landmarksSea
       && iceLine === this.landmarksIceLine
     ) return this.landmarksCache
@@ -3285,6 +3295,8 @@ export class ProceduralTerrain implements Terrain {
         })
       }
     }
+    if (redwood) out.push({ x: redwood.x, z: redwood.z, kind: 'grove', redwoodHome: true })
+    this.landmarksHomeRef = redwood
     this.landmarksCache = out
     this.landmarksVer = this.version
     this.landmarksArches = archesOn
@@ -3298,7 +3310,7 @@ export class ProceduralTerrain implements Terrain {
   }
 
   staticObstacles(): readonly TerrainStaticObstacle[] {
-    const camp = this.fauna?.glacial?.campObstacles?.()
+    const camp = this.fauna?.glacial?.campObstacles?.() ?? this.fauna?.forest?.house.obstacles
     const archesOn = Boolean(worldArches.value)
     const archsOn = Boolean(worldArchitecture.value)
     const marsRocksOn = this.marsRocks.active
@@ -3403,7 +3415,7 @@ export class ProceduralTerrain implements Terrain {
   ): void {
     const springs = Boolean(scenerySpringPhysics.value)
     const rocksOn = this.marsRocks.active
-    const camp = this.fauna?.glacial?.campObstacles?.()
+    const camp = this.fauna?.glacial?.campObstacles?.() ?? this.fauna?.forest?.house.obstacles
     const marker = this.moonMarker.obstacles()
     const outcroppingsOn = this.outcroppings.active
     const chimeOn = Boolean(chimePlates.value)

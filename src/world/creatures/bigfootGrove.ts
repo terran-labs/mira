@@ -6,7 +6,7 @@ import { dailyLightAt, hourWhere } from '../sky/hourWhere'
 import { cloudCoverage, sunDayEpoch, sunNightShare, sunTimeOfDay } from '../sky/skyParams'
 import { groveShade, SPECIES, TREE_STRIDE } from '../terrain/forest'
 import { freshwaterLakesOf } from '../terrain/forestLayout'
-import { stemCircle } from '../terrain/forestWood'
+import { FOOT_SINK, stemCircle } from '../terrain/forestWood'
 import { hash2 } from '../terrain/noise'
 import { SceneryCatalog } from '../terrain/sceneryCatalog'
 import { buildSolidObstacleGrid } from '../terrain/solidObstacleGrid'
@@ -16,7 +16,7 @@ import { buildGridSteps, legOn, prepareReturns, sideTrip, turnOnSpot,
 import type { WorldFaunaContext } from './worldFauna'
 
 type Point = { x: number; z: number }
-export type Giant = Point & { radius: number; bark: number }
+export type Giant = Point & { radius: number; bark: number; base: number; scale: number; hash: number }
 export const hidingDepth = (tree: Giant) => tree.radius + 1.85
 const span = (leg: CreatureLeg) => leg.pre + leg.move + leg.post
 const gap = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z)
@@ -31,8 +31,10 @@ export function* redwoodWalk(data: WorldFaunaContext['data'], ground: CreatureWo
   for (let i = 0; i < trees.length; i += TREE_STRIDE) {
     if (trees[i+4] !== SPECIES.redwood) continue
     const slot = data.treeOriginalSlots?.[i/TREE_STRIDE] ?? i/TREE_STRIDE
-    const stem = stemCircle(SPECIES.redwood, trees[i+3], hash2(slot, 7, data.seed), true)
-    giants.push({ x: trees[i], z: trees[i+2], radius: SceneryCatalog.redwood.foot.radius * stem.girth, bark: stem.radius })
+    const hash = hash2(slot, 7, data.seed), scale = trees[i+3]
+    const stem = stemCircle(SPECIES.redwood, scale, hash, true)
+    giants.push({ x: trees[i], z: trees[i+2], radius: SceneryCatalog.redwood.foot.radius * stem.girth,
+      bark: stem.radius, base: trees[i+1] - FOOT_SINK[SPECIES.redwood]*scale, scale, hash })
   }
   if (!giants.length) return
   yield
@@ -218,6 +220,9 @@ export function* redwoodWalk(data: WorldFaunaContext['data'], ground: CreatureWo
     }
     sync()
     yield* prepareReturns(group,0)
-    return { redwoods, group, plan: { groups: [group] }, world, member, line: { x,z }, sync, visitHour: () => 15 }
+    // Furnish the grove clear of every outing, even on days when the
+    // weather keeps the stargazing walk off the timetable.
+    const paths = [...new Set([...patrol, ...trips.flatMap(t => t.pair)].map(l => l.path))]
+    return { redwoods, paths, group, plan: { groups: [group] }, world, member, line: { x,z }, sync, visitHour: () => 15 }
   }
 }

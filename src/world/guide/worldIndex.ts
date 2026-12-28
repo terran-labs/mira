@@ -250,7 +250,8 @@ export function placeFinds(terrain: FindTerrain & Pick<Terrain, 'geckoRaves'>): 
     const y = l.passage?.y ?? terrain.heightAt(l.x, l.z)
     if (!Number.isFinite(l.x + y + l.z)) continue
     let name: string, group: FindGroup, words: string, radius: number
-    if (l.feature === 'arch') { name = 'Natural arch'; group = 'landmark'; words = 'stone bridge archway overpass crossing'; radius = 20 }
+    if (l.redwoodHome) { name = "Bigfoot's home"; group = 'landmark'; words = 'sasquatch hollow redwood forest knocking log'; radius = 8 }
+    else if (l.feature === 'arch') { name = 'Natural arch'; group = 'landmark'; words = 'stone bridge archway overpass crossing'; radius = 20 }
     else if (l.baseKind === 'alien') {
       name = 'Alien Base'; group = 'base'; words = 'far side far-side anomaly saucer scout manta craft ufo'; radius = 13
     } else if (l.kind === 'cavern') {

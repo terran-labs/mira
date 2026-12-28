@@ -17,6 +17,7 @@ const visits = {
   yeti: ['The Yeti Family', 'Visit the family at their camp on Glacial.'],
   'yeti-harp': ['The Ice Harp', 'Roll past five blades of ice on Glacial and each one rings. After dark a Yeti plays them.'],
   bigfoot: ['Bigfoot', 'Track down Alpine’s elusive forest giant.'],
+  'bigfoot-home': ['Bigfoot’s home', 'Visit his clearing in the redwoods by daylight.'],
   elk: ['Elk Herd', 'Watch the calves follow their mother across an Alpine meadow.'],
   'black-bear': ['Black Bears', 'Watch two Alpine cubs take turns climbing onto their mother’s back.'],
   'polar-bear': ['Polar Bears', 'Meet a polar bear on the ice of Glacial.'],

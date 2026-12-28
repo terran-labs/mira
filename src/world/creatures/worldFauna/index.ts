@@ -293,6 +293,7 @@ export interface WorldFaunaHandle {
 }
 
 export interface WorldFaunaContext {
+  groveAtlas?: () => THREE.Texture
   interiorVisible?: (placement: import('../../terrain/caves/cavernShape').CavernPlacement) => boolean
   data: TerrainData
   game: Game
@@ -321,6 +322,7 @@ export interface WorldFaunaContext {
     grottos: readonly GrottoSite[]
     cups?(): readonly MireCup[] | undefined
     tiltAt?(x: number, z: number): THREE.Quaternion | undefined
+    clearShore?: (x: number, z: number, radius: number) => () => void
   }
   /** The Waft need individual caps, changes of layout and a way to light the ones they tend. */
   garden?: Pick<Grottos, 'layout' | 'tend' | 'lantern'> & Partial<Pick<Grottos, 'plantGarden' | 'laid'>>

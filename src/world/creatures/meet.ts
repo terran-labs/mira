@@ -150,8 +150,8 @@ export interface MeetAbout {
   camp?: MeetCamp
   /** A fixed centre for dry parking even while the swimmers move. */
   pool?: { x: number; z: number; water: number }
-  /** Fixed obstacles known before the terrain finishes placing plants. */
-  solids?: readonly { x: number; z: number; radius: number }[]
+  /** A low obstacle like a pond keeps a car off it but leaves the lens above it clear. */
+  solids?: readonly { x: number; z: number; radius: number; low?: boolean }[]
   /** A place chosen for looking at it: where the vehicle is put, where the lens stands and what it looks at. */
   view?: { entry: { x: number; z: number }; eye: Place; aim: Place }
   /** For one that comes up in open water: where a visitor's hull rests to meet it, if they see the world from room time `t` on. */
@@ -798,7 +798,7 @@ function withSolids(ground: MeetGround, solids: MeetAbout['solids']): MeetGround
   if (!solids?.length) return ground
   const { size } = ground, near = (d: number) => size ? wrapCoord(d, size) : d
   return { ...ground, clear: (x, z, r) => !solids.some(p =>
-    Math.hypot(near(p.x - x), near(p.z - z)) < p.radius + r) && ground.clear?.(x, z, r) !== false }
+    (!p.low || r >= HULL) && Math.hypot(near(p.x - x), near(p.z - z)) < p.radius + r) && ground.clear?.(x, z, r) !== false }
 }
 
 /**
@@ -1685,7 +1685,7 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
     if (animal !== 'bigfoot') return
     // Seats share a rounded clock. The camera starts at the actual time the visitor asked.
     const path = Array.from({ length: 25 }, (_, i) => ask(arrival + i / 2) ?? met)
-    forestLens(ground, seat, met, path, [seat, ...others], aspect)
+    forestLens(withSolids(ground, its?.solids), seat, met, path, [seat, ...others], aspect)
   }
   if (spot && number !== undefined) {
     const shape = aspect ?? MEET_ASPECT, away = here.keep ?? MEET_BIG

@@ -1341,6 +1341,47 @@ export class LakeFloorScenery implements System {
     return this.layout
   }
 
+  /** A clearing can reach the bank after the lake is built. Keep the
+   * turtle's perch and submerged habitat. Only loose timber across the
+   * surface goes, with its colliders, until the clearing is released. */
+  clearShore(x: number, z: number, radius: number): () => void {
+    const mesh = this.logMesh, original = this.layout
+    if (!mesh) return () => {}
+    const perch = original.logs.find(l => l.anchor.baskSpot)
+    const size = this.sampler.data.size
+    const keep: number[] = []
+    const logs = original.logs.filter((log, i) => {
+      if (log.kind === 'halfSubmerged' && log !== perch) {
+        const dx = log.end.x-log.start.x, dz = log.end.z-log.start.z
+        const px = wrapDelta(log.start.x,x,size), pz = wrapDelta(log.start.z,z,size)
+        const t = clamp((px*dx+pz*dz)/Math.max(.001,dx*dx+dz*dz),0,1)
+        if (Math.hypot(px-t*dx,pz-t*dz) < radius+log.radius+.45) return false
+      }
+      keep.push(i)
+      return true
+    })
+    if (logs.length === original.logs.length) return () => {}
+    const cleared = { ...original, logs, habitat:{ ...original.habitat, sunkenLogs:logs.map(l => l.anchor) } }
+    // Reuse the warmed draw. Move all three instance attributes together
+    // so a neighbouring lake never borrows this one's water height.
+    const attributes = [mesh.instanceMatrix, mesh.instanceColor!,
+      mesh.geometry.getAttribute('aWaterY') as THREE.InstancedBufferAttribute]
+    const saved = attributes.map(a => a.clone())
+    const apply = (layout: LakeFloorLayout) => {
+      this.layout = layout
+      mesh.count = layout.logs.length
+      attributes.forEach((a,k) => {
+        for (let i=0;i<mesh.count;i++) a.copyAt(i,saved[k],layout === cleared ? keep[i] : i)
+        a.needsUpdate = true
+      })
+      const px = this.colliderSyncX
+      this.colliderSyncX = NaN
+      if (Number.isFinite(px)) this.syncColliders(px,this.colliderSyncZ)
+    }
+    apply(cleared)
+    return () => { if (this.layout === cleared && mesh === this.logMesh) apply(original) }
+  }
+
   obstacles(): readonly LakeFloorObstacle[] {
     return this.obstacleList
   }
