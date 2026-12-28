@@ -3214,6 +3214,8 @@ export class ProceduralTerrain implements Terrain {
     this.skyFloorMark = at && { x: at.x, z: at.z, kind: 'skyfloor', color: LANDMARK_DEFAULT_COLORS.skyfloor }
   }
 
+  yetiHarp() { return this.fauna?.glacial?.plans.harp ?? null }
+
   landmarks(): readonly TerrainLandmark[] {
     const archesOn = Boolean(worldArches.value)
     const archsOn = Boolean(worldArchitecture.value)
