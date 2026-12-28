@@ -49,6 +49,9 @@ s.OPEN.write_text('[[1, '); s.stays_open(); anew = json.loads(s.OPEN.read_text()
 ok('a damaged record is begun anew, and one that cannot be written does not end the worker', len(anew) == 1 and time.time() - anew[0][0] < 5 and lost == 'held')
 ran(*((9000 - i, 9000 - i - 0.5) for i in range(6000))); s.stays_open(); ok('and it does not grow for ever', len(json.loads(s.OPEN.read_text())) == 5000); s.OPEN.unlink(); s.said_last = ''
 s.SETTINGS.write_text('{"free_gib": 40}'); free(35); ok('each machine has limits of its own', '40 have to be' in s.stops())
+s.SETTINGS.write_text('{"free_gib": 290, "free_percent": 100, "word": "2026-12-27 22:18: free_gib=290, rests for the suite of v26.12.2711"}'); free(80)
+ok('a limit that somebody raised says when and for what', s.stops() == '80.0 of 298 GiB are free, and 290 have to be (set by hand on 2026-12-27 22:18: free_gib=290, rests for the suite of v26.12.2711)')
+s.SETTINGS.write_text('{"free_gib": 290, "free_percent": 100, "word": "2026-12-27 22:18: home_gib=100, a test"}'); ok('but not with words about another limit', s.stops() == '80.0 of 298 GiB are free, and 290 have to be')
 for text in ('{"free_gib": ', '[]', '{"free_gib": "many"}'):
     s.SETTINGS.write_text(text); ok(f'nothing starts while they cannot be read: {text}', 'cannot be read' in s.stops())
     s.news(s.stops(), 0, 0, lambda row: None)

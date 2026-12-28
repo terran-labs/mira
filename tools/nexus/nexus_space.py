@@ -92,6 +92,12 @@ def least(total):
     return min(limits()['free_gib'], limits()['free_percent'] / 100 * total)
 
 
+def by_hand():
+    """What somebody said who raised the limit. On 27 December 2026 the queue was held for a release suite that way, and three lanes read a full disk."""
+    said = settings()
+    return f" (set by hand on {said['word']})" if float(said.get('free_gib', 0)) > LIMITS['free_gib'] and 'free_' in str(said.get('word')) else ''
+
+
 def sizes():
     try:
         said = json.loads(SIZES.read_text())
@@ -108,7 +114,7 @@ def stops(running=(), stopped=False, up=0):
         (free, total), most, known = disk(), limits()['home_gib'], sizes()
         floor = least(total) + better
         if free < floor:
-            return f'{free:.1f} of {total:.0f} GiB are free, and {floor:.0f} have to be'
+            return f'{free:.1f} of {total:.0f} GiB are free, and {floor:.0f} have to be{by_hand()}'
         if ROOT.is_dir():  # where there is no queue, our home folder is somebody's own as well, and nobody measures it
             if time.time() - known.get('at', 0) < KNOWN_S:
                 if known['home'] > most - better:
@@ -117,7 +123,7 @@ def stops(running=(), stopped=False, up=0):
                 return 'our home folder ' + (f"was last measured at {time.strftime('%H:%M on %d %B', time.localtime(known['at']))}, and that is too long ago" if known else 'has never been measured')
         writes = sum(WRITES[k] for k in running)
         if running and free - writes < floor:
-            return f'{free:.1f} of {total:.0f} GiB are free, the {len(running)} that run may still write {writes}, and {floor:.0f} have to stay free'
+            return f'{free:.1f} of {total:.0f} GiB are free, the {len(running)} that run may still write {writes}, and {floor:.0f} have to stay free{by_hand()}'
     except (OSError, ValueError, KeyError, TypeError) as e:
         return f'what is free, or the limit for it, cannot be read ({type(e).__name__} {e})'
     return ''
