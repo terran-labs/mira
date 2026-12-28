@@ -28,8 +28,8 @@ const GROUND = 30, SIZE = 4096, KEY = 'alpine:7:3', WORLD = { look: 0, ground: (
 /** An arch on flat ground, driven through from north to south. */
 const archAt = (x: number, z: number): ArchSite => ({ pose: { p: [x, GROUND + ARCH_OPENING_HEIGHT * 0.5, z], n: [0, 0, 1], up: [0, 1, 0] }, groundY: GROUND, wet: false })
 const ARCH = archAt(100, -50), [AX, , AZ] = ARCH.pose.p
-/** The first spot beside the opening, on build mode's 2 m grid, where a landing pad and its foundation are clear of the way. */
-const BESIDE = Math.ceil((AX + archClearingDiscs(ARCH)[0].radius + 18.5) / 2) * 2
+/** The first spot beside the opening, on build mode's 2 m grid, where a landing pad, its foundation and its rim are clear of the way. */
+const BESIDE = Math.ceil((AX + archClearingDiscs(ARCH)[0].radius + 20.5) / 2) * 2
 
 const pad = (id: number, x: number, z: number, y = GROUND): BuildPiece => ({ id, k: 'pad', x, y, z, r: 0, s: 1, g: y === GROUND ? 1 : 0 })
 /** In the opening, in the corridor, a hundred metres over it, and just beside it. */
@@ -370,6 +370,11 @@ describe('a piece the ground has moved, with a car parked on it', () => {
 })
 
 describe('foundations and supports beside the arch', () => {
+  it('leaves room for the rim and apron a pad builds past its own radius', () => {
+    expect(pieceInArchWay(ARCH, pad(1, BESIDE - 2, AZ), WORLD, SIZE)).toBe(true)
+    expect(pieceInArchWay(ARCH, pad(1, BESIDE, AZ), WORLD, SIZE)).toBe(false)
+  })
+
   it('refuses raised pads whose foundations reach the opening or approach and keeps them in the save', () => {
     const raised = [0, 44].map((z, i) => ({ ...pad(i + 1, AX + 42, AZ + z, GROUND + 40), g: 1 as const }))
     const me = player(worlds[0], [], () => ARCH)

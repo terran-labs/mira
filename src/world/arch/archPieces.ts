@@ -13,8 +13,10 @@ import type { ArchSite } from './contract'
 /** What build mode says when the arch needs this spot. */
 export const ARCH_WAY_OPEN = 'The way through the arch stays open.'
 
+/** What a part builds past its planned radius, m: rails, sloped rims, and widest the apron of a deck set on another. */
+const TRIM = 2
 /** The furthest any piece's body reaches past its own radius, m: a foundation at its deepest. */
-const BODY_PAST_RADIUS = SKIRT_LIP + SKIRT_MAX_DEPTH * SKIRT_SPREAD
+const BODY_PAST_RADIUS = SKIRT_LIP + SKIRT_MAX_DEPTH * SKIRT_SPREAD + TRIM
 
 const ways = new WeakMap<ArchSite, { readonly discs: ReturnType<typeof archClearingDiscs>; readonly reach: number }>()
 
@@ -55,7 +57,7 @@ export function pieceInArchWay(site: ArchSite, piece: BuildPiece, world: BuildWo
   if (!pieceKind(p.k)) return false
   const plan = PlacementCache.geometry(p, world)
   if (!plan) return false
-  const blocks = (b: { x: number; z: number; r: number }) => inArchWay(site, b.x, b.z, size, b.r)
+  const blocks = (b: { x: number; z: number; r: number }) => inArchWay(site, b.x, b.z, size, b.r + TRIM)
   if (spaceBaseSolids(plan).some(blocks) || spaceBaseOverhangs(plan).some(blocks)) return true
   if (preview) preview.plan = plan
   return false
