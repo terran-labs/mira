@@ -28,11 +28,11 @@ export function shaderName(object: object, material: { name?: string; userData?:
 export const lateVehiclePartOwners = (material: string): readonly string[] => partOf(material) ?? []
 
 /** The player's own vehicle and every other one near `at`, by the name its model carries. Parked models are not in the scene. */
-export function vehiclesSeen(scene: Object3D, own: Object3D | undefined, at: { x: number; z: number }, size: number): Set<string> {
+export function vehiclesSeen(scene: Object3D, own: Object3D | undefined, at: { x: number; z: number }, size: number, within = SEEN): Set<string> {
   const seen = new Set<string>(), away = (d: number) => size > 0 ? Math.abs(d - size * Math.round(d / size)) : Math.abs(d)
   for (const object of scene.children) {
     const kind = /^(omega|cyber|rey)/.exec(object.name)?.[1]
-    if (kind && (object === own || Math.hypot(away(object.position.x - at.x), away(object.position.z - at.z)) < SEEN)) seen.add(kind)
+    if (kind && (object === own || Math.hypot(away(object.position.x - at.x), away(object.position.z - at.z)) < within)) seen.add(kind)
   }
   return seen
 }
@@ -42,15 +42,41 @@ export function isLateVehiclePart(material: string | undefined, seen: ReadonlySe
   return partOf(material)?.every(kind => !seen.has(kind)) ?? false
 }
 
-let waiting: { kinds: ReadonlySet<string>; ready: Promise<void> } | null = null
+/** By kind, when its parts can be drawn. */
+const waits = new Map<string, Promise<void>>()
+/** The kinds somebody waits for, or that stand in the world already, in the order they are to come. */
+let wanted: string[] = []
+const KINDS = ['cyber', 'omega', 'rey']
 
-/** These materials' shaders are on their way. Until then such a rider is not shown, and a switch to such a vehicle waits. */
+/** These materials' shaders are to come. Until then such a rider is not shown, and a switch to such a vehicle waits. */
 export function vehiclePartsAsked(materials: readonly string[], ready: Promise<void>): void {
-  const kinds = new Set(materials.flatMap(name => partOf(name) ?? []))
-  if (!kinds.size) return
-  const mine = waiting = { kinds, ready }
-  void ready.then(() => { if (waiting === mine) waiting = null })
+  for (const kind of new Set(materials.flatMap(name => partOf(name) ?? []))) {
+    const before = waits.get(kind)
+    const all: Promise<void> = (before ? Promise.all([before, ready]) : ready).then(() => {
+      if (waits.get(kind) !== all) return
+      waits.delete(kind)
+      wanted = wanted.filter(other => other !== kind)
+    })
+    waits.set(kind, all)
+  }
 }
 
-/** When this kind's parts can be drawn, or null when they can be now. */
-export function vehiclePartsWait(kind: string): Promise<void> | null { return waiting?.kinds.has(kind) ? waiting.ready : null }
+/** Somebody is about to see this kind. `first` when it is the player who waits for it. */
+export function wantVehicle(kind: string, first = false): void {
+  if (!waits.has(kind) || (first ? wanted[0] === kind : wanted.includes(kind))) return
+  wanted = first ? [kind, ...wanted.filter(other => other !== kind)] : [...wanted, kind]
+}
+
+/** Which of these parts' shaders comes first: those of the vehicles somebody waits for, then one kind whole after the other. */
+export function vehicleTurn(material: string): number {
+  const order = [...wanted, ...KINDS]
+  return Math.min(order.length, ...lateVehiclePartOwners(material).map(kind => order.indexOf(kind)).filter(at => at >= 0))
+}
+
+/** When this kind's parts can be drawn, or null when they can be now. Whoever asks wants to show one, so its parts come next. */
+export function vehiclePartsWait(kind: string, first = false): Promise<void> | null {
+  const ready = waits.get(kind)
+  if (!ready) return null
+  wantVehicle(kind, first)
+  return ready
+}
