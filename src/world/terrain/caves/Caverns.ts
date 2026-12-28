@@ -38,6 +38,7 @@ import { isSubmergedCavern } from './seaCaveLayout'
 import { type CavernVolume, type CavernVolumeStepper, buildCavernVolume, cavernVolumeSteps, createCavernVolumeStepper, nearestCavern, nearVoxel } from './cavernVolume'
 import type { WorkerCaves } from './caveWorkerClient'
 import { LOOK_GLACIAL } from '../glacialFields'
+import { LOOK_ARCHIPELAGO } from '../routeSurface'
 import { createCaveFindMaterial, planCaveFinds } from './caveFinds'
 import { COARSE_TILE, CaveSurface } from './caveSurface'
 import { type CavernWondersPlan, CavernWondersObject, caveDripstoneDensity, planCavernWonders } from './formations'
@@ -443,10 +444,11 @@ function* buildSplitRockGeometries(
   // water and the magma chambers went without while a band of rock hid their edge; with the band gone (#1383) their
   // stone met the hill in a straight cut. The Yeti's home dresses its own mouth in snow.
   const wrap = !placement.yetiSanctuary
-  // Under water and on Glacial the hill's ground is silt or snow, with no face of its own to show on an upright cut:
-  // it hung there like wet clay. There it lies over the brow, and the wall below shows the cave's beds or its
-  // banded ice (#1383).
-  const stoneWall = wrap && !placement.realHole && (submerged || sampler.data.settings.look === LOOK_GLACIAL)
+  // Under water, on Glacial and on Tropic the hill's ground is silt, snow or sand, with no face of its own to show on
+  // an upright cut: it hung there like wet clay. There it lies over the brow, and the wall below shows the cave's
+  // beds or its banded ice (#1383).
+  const look = sampler.data.settings.look
+  const stoneWall = wrap && !placement.realHole && (submerged || look === LOOK_GLACIAL || look === LOOK_ARCHIPELAGO)
   // Keep a stone interior even in short shelters. In a broad through
   // tunnel daylight reaches farther past the crown than in a tight bore.
   const covered = (placement.exitPortal ?? placement.length) - placement.portal
