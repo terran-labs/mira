@@ -167,7 +167,10 @@ def hold(what, said):
     """`space hold` and `space open`, one at a time. Nobody ends or replaces a hold that is not their own."""
     with open(ROOT / 'hold.lock', 'a') as turn:
         fcntl.flock(turn, fcntl.LOCK_EX)
-        now = held()
+        try:
+            now = held()
+        except (ValueError, TypeError) as e:
+            raise SystemExit(f'nothing was changed: {e}. Look at {HOLD}, and remove it when it is nobody\'s')
         until = f"{now['id']} holds the queue until {time.strftime('%H:%M', time.localtime(now['until']))}: {now['word']}" if now else ''
         if what == 'open':
             if now.get('id') == said:
@@ -363,8 +366,8 @@ def main(args, running=()):
             minutes = float(args[1])
         except ValueError:
             minutes = 0
-        if 0 < minutes <= HOLD_MOST:
-            return hold('hold', (minutes, ' '.join(args[3:])))
+        if 0 < minutes <= HOLD_MOST and (word := ' '.join(args[3:]).strip()):  # held() takes no hold without words
+            return hold('hold', (minutes, word))
     cut = args.index('--') if '--' in args else 0
     given = [a.partition('=') for a in args[1:cut]]
     try:
