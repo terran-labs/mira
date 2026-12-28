@@ -613,7 +613,7 @@ export class Shell implements System {
       || (this.game.holdDraws && Boolean(this.overlay && !this.overlay.hidden && this.overlay.style?.opacity !== '0'))
   }
 
-  constructor(private readonly game: Game, readonly audio: GameAudio, entryName?: string | null, private readonly previews = new PublicPreviews()) {
+  constructor(private readonly game: Game, readonly audio: GameAudio, entryName?: string | null, private readonly previews = new PublicPreviews(), private readonly straightIn = false) {
     // Covered while quality work runs behind a mounted veil (#719) or while a world prepares behind its loading cover (#1079).
     this.shaderCovered = () => this.isShaderCovered()
     setShaderCoveredPredicate(this.shaderCovered)
@@ -2457,6 +2457,7 @@ export class Shell implements System {
     const releaseAudio = this.audio.holdLoadingAudio()
     setNativeGameState(true, 'content')
     this.dropping = true
+    this.galaxy?.stopMaps?.()
     this.game.holdDraws = true
     this.overlay.inert = true
     // Stage the replacement terrain before publishing its recipe to world listeners.
@@ -2483,6 +2484,7 @@ export class Shell implements System {
       if (!entering) {
         setNativeGameState(false, 'none')
         this.overlay.inert = false
+        this.galaxy?.resumeMaps?.()
         releaseAudio()
       } else {
         try {
@@ -5589,6 +5591,8 @@ export class Shell implements System {
         }
       },
     })
+    // Straight into a world: its planets are painted when the player first opens the lobby.
+    if (this.straightIn) this.galaxy.stopMaps()
     this.element.classList.add('is-galaxy'); this.galaxy.enabled = true
     this.galaxyFor(this.panels.active || 'index')
   }
@@ -6930,9 +6934,9 @@ export interface EngineGate {
  * or shows the connection message after persistent failure, with Try again now. Nothing is lost
  * and the page never needs a reload.
  */
-export function createLobby(game: Game, gate: EngineGate, entryName?: string | null, onWaiting?: () => void, previews?: PublicPreviews): { shell: Shell; audio: GameAudio; ready(): void; dispose(): void } {
+export function createLobby(game: Game, gate: EngineGate, entryName?: string | null, onWaiting?: () => void, previews?: PublicPreviews, straightIn = false): { shell: Shell; audio: GameAudio; ready(): void; dispose(): void } {
   const audio = new GameAudio(game.camera)
-  const shell = new Shell(game, audio, entryName, previews)
+  const shell = new Shell(game, audio, entryName, previews, straightIn)
   const stack = shell.bottomStack
   const line = document.createElement('div')
   line.className = 'entry-warm-progress entry-wait liquid-glass'
