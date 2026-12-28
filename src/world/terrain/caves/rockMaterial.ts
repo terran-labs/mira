@@ -342,8 +342,10 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     If(archOn.not().and(inside.greaterThan(0.001)), () => {
       const ny = normalGeometry.y
       const dampFloor = smoothstep(0.28, 0.92, ny)
-      const seepage = smoothstep(0.36, 0.87, sin(p.x.mul(3.7).add(p.z.mul(2.7)).add(sin(p.y.mul(0.45))))
-        .mul(cos(p.y.mul(0.18).sub(p.x.mul(0.85)))).mul(0.5).add(0.5))
+      // Follow the rock's damp patina. Its dry beds interrupt the narrow
+      // vertical runs and the silt on the floor absorbs them (#1494).
+      const run = abs(sin(p.x.mul(1.73)).add(cos(p.z.mul(2.19)).mul(0.68)))
+      const seepage = smoothstep(0.71, 0.88, stone.roughness.add(run.mul(0.46))).oneMinus()
       const frostGlint = biomeA.y.mul(0.42)
       const wetW = dayCover.mul(dampFloor).mul(0.55).add(seepage.mul(0.66)).add(waterBounce.mul(0.35)).add(frostGlint).clamp(0, 1).mul(biomeB.w).mul(inside)
       baseRough.assign(mix(baseRough, float(0.19), wetW))
