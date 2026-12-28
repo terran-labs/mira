@@ -18,8 +18,9 @@ job() { echo "{\"id\": \"$2\", \"added\": 1, \"needs\": [], \"args\": [\"$C\", \
 for f in plain.tgz kept.tgz locked.tgz waits.tgz begins-1.tgz late.tgz linked.tgz open/a.tgz marked/a.tgz tree/a.tgz bare/a.tgz whole/deep/a.tgz inner/a.tgz; do heavy "$B/$f"; done
 echo 'node x.mjs' > "$B/small.sh"; touch "$B/marked/.keep"; mkdir "$B/tree/.git" "$B/bare/objects"; touch "$B/bare/HEAD"; chflags uchg "$B/locked.tgz"; ln -s "$B/linked.tgz" "$H/borrowed"; ln -s "$B/plain.tgz" "$B/a-link"
 queue keep --by thread-one bundles/kept.tgz -- 'for the phone' > "$H/keep.txt"; ok 'a file is kept by its old path in a folder that lies on the other disk' 'grep -q "^bundles/kept.tgz .* by thread-one" "$H/keep.txt"'
-G bundle create -q "$B/known.bundle" work; heavy "$H/w/noise"; O="$(mktemp -d)"; git init -q "$O"; cp "$H/w/noise" "$O/"; git -C "$O" add -A; git -C "$O" commit -q -m 'nowhere else'; git -C "$O" branch other; git -C "$O" bundle create -q "$B/only.bundle" other; cp "$B/only.bundle" "$B/inner/"
-cat "$H/w/noise" >> "$B/known.bundle"  # it is over the size, and git reads its heads all the same
+G bundle create -q "$B/known.bundle" work; cp "$B/known.bundle" "$B/kept.bundle"; cp "$B/known.bundle" "$B/half.bundle"; head -c 20 "$B/half.bundle" > "$H/half"; mv "$H/half" "$B/half.bundle"; echo x > "$M/a"; G add a; G commit -q -m 'held by no ref'; G bundle create -q "$B/loose.bundle" HEAD; G reset -q --hard work; heavy "$H/w/noise"; O="$(mktemp -d)"; git init -q "$O"; cp "$H/w/noise" "$O/"; git -C "$O" add -A; git -C "$O" commit -q -m 'nowhere else'; git -C "$O" branch other; git -C "$O" bundle create -q "$B/only.bundle" other; cp "$B/only.bundle" "$B/inner/"
+for b in known kept half loose; do cat "$H/w/noise" >> "$B/$b.bundle"; done  # each is over the size, and git reads its heads all the same
+queue keep --by thread-two bundles/kept.bundle -- 'another copy was removed on its word' > /dev/null
 job waiting 1 'tar -xf ~/bundles/waits.tgz; for n in 1 2; do tar -xf ~/bundles/begins-$n.tgz; done'; echo 'tar -xf $HOME/bundles/late.tgz' > "$H/late.sh"; job done 0 'bash ~/late.sh'; touch -t 203001010000 "$Q/done/0.json"
 heavy "$H/mira-in/data/a.bin"; heavy "$H/npc-out/sheet/a.png"; heavy "$H/mira-tmp/x.bin"; heavy "$H/mira-logs/long.log"; echo short > "$H/mira-logs/short.log"; heavy "$H/mira-builds/x-dist.tgz"; heavy "$H/.tmp/left/a"; echo little > "$H/.tmp/left-small"; heavy "$H/.tmp/tsx-501/a"; heavy "$H/mira-out/loose.png"
 heavy "$H/mira-out/hand/a.png"; heavy "$H/mira-out/hand-kept/a.png"; touch "$H/mira-out/hand-kept/.keep"
@@ -34,7 +35,9 @@ echo '{"id": "9"' > "$Q/waiting/9.json"; tidy > "$H/half.txt"; ok 'nor while the
 mv "$Q/keep.jsonl" "$H/list"; tidy > "$H/nolist.txt"; ok 'nor while the list of what threads keep is gone' '[ -e "$B/plain.tgz" ] && grep -q "^nothing is removed" "$H/nolist.txt"'; mv "$H/list" "$Q/keep.jsonl"
 tidy > "$H/said.txt"
 ok 'a large file that nobody used goes, and a folder with everything in it' '[ ! -e "$B/plain.tgz" ] && [ ! -e "$B/whole" ]'
-ok 'a bundle of commits goes when our clone has them on a branch' '[ ! -e "$B/known.bundle" ]'
+ok 'a bundle of commits goes when our clone has them on a branch, and the log has its sha256 and its commits' '[ ! -e "$B/known.bundle" ] && grep -q "	bundles/known.bundle	[0-9a-f]\{64\}	$C	refs/heads/work$" "$Q/bundles-removed.tsv" && [ "$(grep -c . "$Q/bundles-removed.tsv")" = 1 ]'
+ok 'but not when a thread keeps it' '[ -e "$B/kept.bundle" ]'
+ok 'nor when git cannot read it, or our clone has its commit under no ref' '[ -e "$B/half.bundle" ] && [ -e "$B/loose.bundle" ]'
 ok 'and stays when they are nowhere else, also inside a folder, and the log names it' '[ -e "$B/only.bundle" ] && [ -e "$B/inner/only.bundle" ] && grep "^bundles: " "$H/said.txt" | grep -q "look at these:.* only.bundle"'
 for x in "young.tgz:it is young" "small.sh:it is small and not two weeks old" "kept.tgz:a thread keeps it" "locked.tgz:somebody locked it" "waits.tgz:a waiting job names it" "begins-1.tgz:a waiting job names it by a variable" \
   "late.tgz:a script of a job that ended just now names it" "linked.tgz:a link leads to it" "a-link:it is a link" "open/a.tgz:somebody works in it" "marked/a.tgz:it is marked with .keep" "tree/a.tgz:it is a checkout" "bare/a.tgz:it is a bare one"; do

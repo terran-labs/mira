@@ -764,14 +764,28 @@ def wanted(area, name):
 
 @functools.lru_cache(None)
 def commits_here():
-    return set(git('rev-list', '--all').split()) | set(git('for-each-ref', '--format=%(objectname)').split())
+    """Every commit and tag that a ref of our clone holds. What only its HEAD holds does not count."""
+    refs = git('for-each-ref', '--format=%(objectname)')
+    r = subprocess.run(['git', '-C', str(REPO), 'rev-list', '--stdin'], input=refs, capture_output=True, text=True, timeout=120)
+    return set(refs.split()) | set(r.stdout.split()) if r.returncode == 0 else set()
 
 
-def only_copy(bundle):
-    """Whether this bundle holds a commit that our clone has on no branch, or cannot be read."""
+def heads_of(bundle):
+    """[(commit, ref)] of a bundle whose commits our clone holds, every one with all its files, or None: then it may be the only copy. A bundle that
+    git cannot read, or that names no commit, is no proof of anything either."""
     r = subprocess.run(['git', 'bundle', 'list-heads', str(bundle)], capture_output=True, text=True, errors='replace', timeout=60)
-    heads = {line.split()[0] for line in r.stdout.splitlines() if line.strip()}
-    return bool(r.returncode or not heads or heads - commits_here())
+    heads = [tuple(line.split(None, 1)) for line in r.stdout.splitlines() if line.strip()]
+    if r.returncode or not heads or any(len(h) != 2 or h[0] not in commits_here() for h in heads):
+        return None
+    with open(bundle, 'rb') as f:  # its own first lines say which commits it builds on: what lies before those is not in it
+        first = itertools.takewhile(lambda line: line.strip(), itertools.islice(f, 2000))
+        before = [m[1].decode() for line in first for m in [re.match(rb'-([0-9a-f]{40})', line)] if m and m[1].decode() in commits_here()]
+    whole = subprocess.run(['git', '-C', str(REPO), 'rev-list', '--objects', '--quiet', *{c for c, _ in heads}, '--not', *before], capture_output=True, timeout=120)
+    return heads if whole.returncode == 0 else None
+
+
+def bundles_in(path):
+    return [path] if path.endswith('.bundle') and os.path.isfile(path) else sorted(glob.iglob(f'{glob.escape(path)}/**/*.bundle', recursive=True)) if os.path.isdir(path) else []
 
 
 def tidy_scratch(look, late):
@@ -801,16 +815,19 @@ def tidy_scratch(look, late):
                     why = own
                 elif wanted(area, e.name):
                     why = 'named by a job'
-                elif any(only_copy(b) for b in ([e.path] if e.name.endswith('.bundle') else glob.iglob(f'{glob.escape(e.path)}/**/*.bundle', recursive=True))):
+                elif None in (heads := {b: heads_of(b) for b in bundles_in(e.path)}).values():
                     why = 'commits that are nowhere else'
                 elif name in links():
                     why = 'a link leads to it'
                 elif (busy := in_use(top)) is None or e.name in busy:
                     why = 'lsof did not answer' if busy is None else 'in use'
-                elif wanted(area, e.name) or name in nexus_keep.kept() or look_into(e.path) != before:  # once more, and last
+                elif wanted(area, e.name) or name in nexus_keep.kept() or {b: heads_of(b) for b in bundles_in(e.path)} != heads or look_into(e.path) != before:  # once more, and last
                     why = 'changed meanwhile'
                 elif not look:
                     noted(name, files, size, f'none: nobody used it for {limit / 3600:.0f} hours')
+                    if heads:  # from now on our clone may be the only one that has these, so it says which and under what name
+                        with open(ROOT / 'bundles-removed.tsv', 'a') as log:
+                            log.write(''.join(f"{time.strftime('%Y-%m-%d %H:%M:%S')}\t{os.path.relpath(b, top.parent)}\t{nexus_keep.sha256(b)}\t{c}\t{ref}\n" for b, said in heads.items() for c, ref in said))
                     going.mkdir(exist_ok=True)
                     aside = going / f'{e.name}.{time.time_ns()}'
                     os.rename(e.path, aside)

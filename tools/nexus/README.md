@@ -89,7 +89,9 @@ is in `~/.tmp` goes after 24 hours. These stay as long as their reason holds:
 
 - what a waiting or running job names. `~/bundles/$x` or `cd ~/bundles` keeps all of that folder until the job has run, so write the names out,
 - what a thread keeps (`keep`, below), what is locked, and a folder with a file `.keep` in it,
-- a git checkout, and a bundle with a commit that our clone has on no branch. The log of the worker names both,
+- a git checkout, and a `.bundle` that git cannot read or whose commits our clone does not hold, whole and under a ref. The log of the worker names both.
+  `~/mira-queue/bundles-removed.tsv` has the sha256 and the commits of each one that went. From then on our clone may be the only one that has them, so
+  no ref of `~/mira` goes and git cleans nothing there before each is shown to be on GitHub or in `~/mira-rescue`,
 - what is in use, and what a link of our home folder leads to.
 
 A checkout of ours in `~/mira-wt.noindex` goes too when no job came back to it for two days, unless it holds a change or a commit of its own. `add` says it
@@ -555,7 +557,7 @@ checkout of the commit:
     bash tools/nexus/tests/space.sh "$PWD/tools/nexus/nexus-queue.py"   # ends SPACE TEST PASS 49/49
     bash tools/nexus/tests/tidy.sh "$PWD/tools/nexus/nexus-queue.py"    # ends TIDY TEST PASS 90/90
     bash tools/nexus/tests/moved.sh "$PWD/tools/nexus/nexus-queue.py"   # ends MOVED TEST PASS 13/13
-    bash tools/nexus/tests/scratch.sh "$PWD/tools/nexus/nexus-queue.py" # ends SCRATCH TEST PASS 34/34
+    bash tools/nexus/tests/scratch.sh "$PWD/tools/nexus/nexus-queue.py" # ends SCRATCH TEST PASS 36/36
     bash tools/nexus/tests/thin.sh "$PWD/tools/nexus/nexus-queue.py"    # ends THIN TEST PASS 96/96
     bash tools/nexus/tests/fast.sh "$PWD/tools/nexus/nexus-queue.py"    # ends FAST TEST PASS 12/12
     bash tools/nexus/tests/pair.sh "$PWD/tools/nexus/nexus-queue.py"    # ends PAIR TEST PASS 13/13
