@@ -19,11 +19,13 @@ page, WebGL or WebGPU errors. Log every late build and its timing, including cov
 requests that finish after reveal.
 
 **Engineering choices.** Check every interval from one frame before the request through
-one frame after completion. Count adjacent long frames even across neighbouring spans.
+one frame after completion. An interval over 25 ms counts as a skipped refresh. This
+midpoint between one and two refreshes catches a 33.3 ms interval. Reject a second skip
+in the same span and adjacent skips even across neighbouring spans.
 Biomes measured 43 to 48 ms on the first landing frame of a Pixel 11 Pro without late
 builds. Print that frame separately. It has no exemption if a late build overlaps it.
-Time WebGL separately from error polling. When load prevents measuring late work, require
-a quiet rerun before accepting a production receipt.
+Time WebGL separately from error polling. Require a quiet rerun if load prevents measuring
+late work or the timing pass sees fewer late builds or undrawn async pipelines.
 
 ## Friday 25 December (about 10:00 AM PST): pitch moonshots before connected quota runs out
 

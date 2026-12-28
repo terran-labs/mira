@@ -345,7 +345,7 @@ test('late spans include both neighbours, every intermediate frame and adjacent 
   const span = shaderReport(sample, quiet).failures[0].span
   assert.deepEqual(span.intervalsMs, sample.frames)
   assert.equal(span.longestMs, 42)
-  assert.equal(span.over33, 1)
+  assert.equal(span.over25, 1)
   assert.equal(shaderReport(sample, quiet, true).failures.length, 0)
   for (const i of [0, 7]) {
     sample.frames.fill(16)
@@ -355,9 +355,40 @@ test('late spans include both neighbours, every intermediate frame and adjacent 
   sample.frames = [16, 16, 34, 35, 16, 16]
   sample.rows = [row(1, 1), row(4, 4)]
   assert.equal(shaderReport(sample, quiet).failures.length, 2)
+  sample.frames[2] = sample.frames[3] = 33.3
+  assert.equal(shaderReport(sample, quiet).failures.length, 2)
   sample.frames[2] = 16
   sample.frames[3] = 36
   assert.equal(shaderReport(sample, quiet).failures.length, 0)
+})
+
+test('one skipped refresh per item includes rounded double refreshes but excludes 25 ms', () => {
+  const rows = [{ request: { frame: 1 }, finish: { frame: 3 }, problem: '' }]
+  const check = frames => shaderReport({ rows, frames }, { before: 1, after: 1, cores: 8 })
+  for (const frames of [[16, 33.3, 33.3, 16, 16], [16, 33.3, 16.7, 33.3, 16]]) {
+    assert.equal(check(frames).failures[0].span.over25, 2)
+  }
+  const single = check([25, 25, 33.3, 25, 24.9])
+  assert.equal(single.failures.length, 0)
+  assert.equal(single.builds[0].span.over25, 1)
+  assert.equal(check([25, 25, 25, 25, 25]).builds[0].span.over25, 0)
+})
+
+test('WebGL timing must cover both the late build count and the undrawn async pipeline count', () => {
+  const machine = { before: 1, after: 1, cores: 8 }
+  const sample = kinds => ({
+    rows: kinds.map(kind => ({ kind, request: { frame: 1 }, finish: { frame: 1 }, problem: '' })),
+    frames: [16, 16, 16],
+  })
+  const full = sample(['pipeline', 'pipeline', 'pipeline', 'graph'])
+  const expected = shaderReport(full, machine, true).counts
+  for (const kinds of [['pipeline', 'graph', 'graph', 'graph'], ['pipeline', 'pipeline', 'pipeline'], []]) {
+    const report = shaderReport(sample(kinds), machine, false, expected)
+    assert.equal(probeVerdict(false, report.unmeasured).code, 3)
+    assert.match(report.lines[0], /UNMEASURED \(coverage\)/)
+    assert.deepEqual(JSON.parse(report.lines[1].slice('WebGL coverage '.length)), { errorPass: expected, timingPass: report.counts })
+  }
+  assert.equal(shaderReport(full, machine, false, expected).unmeasured, false)
 })
 
 test('a slow landing outside late work is informational, and empty work needs no quiet rerun', () => {

@@ -48,7 +48,7 @@ else for (const planet of planets) {
 for (const backend of backends) {
 // GL error polling serializes the driver. Repeat the same route on a fresh
 // page with only the build hooks for pacing. Both passes enforce draw safety.
-let errorPassBuilds = 0
+let errorCounts
 for (const errorPass of backend === 'webgl' ? [true, false] : [false]) {
 const label = (planets.length > 1 ? `${planet}/${backend}` : backend) + (errorPass ? '-errors' : '')
 const page = await browser.newPage(phone ? PHONE : { viewport: { width: 1440, height: 900 } })
@@ -224,13 +224,9 @@ const { log, lastError, gpuErrors, snapshot, waits, veilStillUp } = await page.e
 if (lastError) log.push({ phase: 'end', name: 'getError', error: lastError })
 errors.push(...gpuErrors)
 const load = { before, after: loadavg()[0], cores: availableParallelism() }
-const { failures, lines, builds, unmeasured: busy } = shaderReport(snapshot, load, errorPass)
-if (errorPass) errorPassBuilds = builds.length
-else if (errorPassBuilds && !builds.length) {
-  console.log(`${label}: UNMEASURED, timing pass did not reproduce late builds`)
-  unmeasured = true
-}
-unmeasured ||= busy
+const { failures, lines, counts, unmeasured: needsRerun } = shaderReport(snapshot, load, errorPass, errorCounts)
+if (errorPass) errorCounts = counts
+unmeasured ||= needsRerun
 const byPhase = {}
 for (const e of log) { const k = `${e.phase}: ${e.name} ${e.error}`; byPhase[k] = byPhase[k] ?? { count: 0, firstFrame: e.frame, centre: e.centre, playing: e.playing, transitioning: e.transitioning }; byPhase[k].count++; byPhase[k].lastFrame = e.frame; byPhase[k].lastTransitioning = e.transitioning }
 console.log(`${label}: entry (play, no transition) at frame ${entry.frame}, ${(entry.t / 1000).toFixed(1)} s after navigation; quality level ${quality}`)

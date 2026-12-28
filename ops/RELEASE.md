@@ -76,9 +76,10 @@ shared heavy slots, not the unit suite, were what made releases slow.
   visible builds, missing proof and page or graphics errors fail. The `built in play` count
   covers failures. WebGL repeats the route without per-call error polling for timing.
   Check every frame from one before each request through one after completion, including
-  any landing frame in that span. Allow at most 36 ms and no consecutive frames over
-  1/30 second. If load exceeds the core count during a timing run with late builds, the
-  probe prints `UNMEASURED` and exits 3. Run it again on a quiet machine. No receipt
+  any landing frame in that span. Allow at most one interval over 25 ms per span and none
+  over 36 ms. Consecutive intervals over 25 ms fail even across spans. If load exceeds the
+  core count during a timing run with late builds, or WebGL timing sees fewer late builds
+  or undrawn async pipelines than the error pass, the probe prints `UNMEASURED` and exits 3. Run it again on a quiet machine. No receipt
   can use that result. Zero late builds need no timing sample. The three extra reports
   retain their advisory role.
 - **A probe that never ends.** `tools/gl-error-probe.mjs` gives up after 40 minutes, prints

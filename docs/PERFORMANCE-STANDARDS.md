@@ -852,12 +852,14 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   promise and logs both ends of each late build, including requests made
   under cover that finish in view.
   Allow at most one skipped 60 Hz refresh per spaced item. Each frame from one before
-  the request through one after completion must take at most 36 ms. Two successive
-  intervals over 1/30 second fail even across two spans. Each record lists the intervals,
-  their maximum and the number over 1/30 second. The landing frame counts if it falls
+  the request through one after completion must take at most 36 ms. Count an interval
+  over 25 ms as a skip. Two skips in one span fail even when separated. Consecutive
+  skips fail even across spans. Each record lists the intervals, their maximum and
+  the skip count (`over25`). The landing frame counts if it falls
   inside a span. Otherwise its duration is informational.
   WebGL checks errors after every call, then repeats the route without per-call polling
-  to measure time. If the one minute load exceeds the core count before or after a timing
+  to measure time. Fewer late builds or undrawn async pipelines on the timing pass leave
+  timing unmeasured. If the one minute load exceeds the core count before or after a timing
   run with late builds, the probe requires a quiet rerun. Zero late builds need no timing
   sample. Build and error checks apply on every pass.
   The production tier then runs it once more at Ultra on WebGPU,

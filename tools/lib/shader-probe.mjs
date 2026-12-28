@@ -190,8 +190,11 @@ export function installShaderProbe(w = window) {
 }
 
 // The error pass polls GL after every call. Its frame intervals are diagnostic only.
-export function shaderReport({ rows, frames, openings = [] }, { before, after, cores }, errorPass = false) {
-  const unmeasured = !errorPass && rows.length > 0 && !(Math.max(before, after) <= cores)
+export function shaderReport({ rows, frames, openings = [] }, { before, after, cores }, errorPass = false, expected) {
+  const warm = rows.filter(r => r.kind === 'pipeline' && !r.problem).length
+  const counts = { builds: rows.length, pipelines: warm }
+  const incomplete = expected && (counts.builds < expected.builds || counts.pipelines < expected.pipelines)
+  const unmeasured = !errorPass && (incomplete || (rows.length > 0 && !(Math.max(before, after) <= cores)))
   function timing(point) {
     if (!point) return null
     const i = point.frame
@@ -204,37 +207,39 @@ export function shaderReport({ rows, frames, openings = [] }, { before, after, c
   for (const row of rows) {
     for (let i = row.request.frame - 1; i <= end(row); i++) covered.add(i)
   }
-  const long = i => covered.has(i) && frames[i] > 1000 / 30
+  // Halfway between one and two 60 Hz refreshes catches a rounded 33.3 ms interval.
+  const long = i => covered.has(i) && frames[i] > 25
   const builds = rows.map(row => {
     const request = timing(row.request), finish = timing(row.finish), nativeFinish = timing(row.nativeFinish)
     const firstFrame = request.frame - 1
     const lastFrame = end(row)
     const intervalsMs = []
-    let longestMs = 0, over33 = 0, hitch = false, problem = row.problem
+    let longestMs = 0, over25 = 0, hitch = false, problem = row.problem
     for (let i = firstFrame; i <= lastFrame; i++) {
       const ms = frames[i]
       intervalsMs.push(ms)
       if (!Number.isFinite(ms)) problem ||= 'missing frame evidence'
       longestMs = Math.max(longestMs, ms)
-      if (long(i)) over33++
-      if (ms > 36 || (long(i) && (long(i - 1) || long(i + 1)))) hitch = true
+      if (long(i)) over25++
+      if (ms > 36 || over25 > 1 || (long(i) && (long(i - 1) || long(i + 1)))) hitch = true
     }
     if (!errorPass && !unmeasured && hitch) problem ||= 'frame hitch'
-    const span = { firstFrame, lastFrame, intervalsMs, longestMs, over33, hitch }
+    const span = { firstFrame, lastFrame, intervalsMs, longestMs, over25, hitch }
     return { what: row.what, request, finish, ...(nativeFinish && { nativeFinish }), span, problem }
   })
   const failures = builds.filter(b => b.problem)
   const byPhase = {}
   for (const b of failures) (byPhase[b.request.phase] ??= []).push(b.what + ': ' + b.problem)
-  const warm = rows.filter(r => r.kind === 'pipeline' && !r.problem).length
-  const status = errorPass ? 'error pass only' : !rows.length ? 'no late work' : unmeasured ? 'UNMEASURED (load)' : 'measured'
+  const status = errorPass ? 'error pass only' : incomplete ? 'UNMEASURED (coverage)'
+    : !rows.length ? 'no late work' : unmeasured ? 'UNMEASURED (load)' : 'measured'
   const lines = [
     `late builds ${builds.length}, undrawn async pipelines ${warm}, failed ${failures.length}; frames ${status} ${JSON.stringify({ before, after, cores })}`,
+    ...(expected ? [`WebGL coverage ${JSON.stringify({ errorPass: expected, timingPass: counts })}`] : []),
     ...builds.map(b => `${b.problem || 'undrawn async warm-up'} ${JSON.stringify(b)}`),
     ...openings.map((i, index) => `landing ${index + 1} opening frame ${i}: ${frames[i]} ms, within late span ${covered.has(i)}`),
     `built in play ${failures.length} ${JSON.stringify(byPhase)}`,
   ]
-  return { builds, failures, lines, unmeasured }
+  return { builds, failures, lines, unmeasured, counts }
 }
 
 export function probeVerdict(failed, unmeasured) {

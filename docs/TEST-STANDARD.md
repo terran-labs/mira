@@ -100,9 +100,10 @@ What the code enforces about these (`tools/release-tiers.mjs`, read 24 December 
   and builds for visible or previously drawn objects. An async warm-up can pass only when the
   object stays excluded and undrawn until the promise resolves. A draw before completion fails.
   The probe logs late requests and finishes, even across reveal. From one frame before
-  each request through one after completion, any interval over 36 ms or two consecutive
-  intervals over 1/30 second fail. This includes a landing frame inside that span. The
-  WebGL error and timing passes run separately. Overloaded timing with late work blocks
+  each request through one after completion, allow at most one interval over 25 ms and
+  none over 36 ms. Adjacent intervals over 25 ms fail even across spans. Landing frames
+  inside a span count. WebGL timing must cover at least as many late builds and undrawn
+  async pipelines as the separate error pass. Overloaded timing with late work blocks
   the receipt until a quiet rerun. See section 6 of
   `docs/PERFORMANCE-STANDARDS.md` and the decision of 28 December 2026 (#1130, #1477).
 - `quality-frame-cost` fails on a page error or a WebGL error, and when it has not drawn all six levels
