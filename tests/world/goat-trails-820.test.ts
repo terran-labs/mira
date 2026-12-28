@@ -137,6 +137,28 @@ describe('goat trails', () => {
     expect(faint.pts).toEqual(crossed[0].pts)
   })
 
+  it('plants grass against the final map before drawing the same ribbons under cover', async () => {
+    const { data, sampler } = worlds.get(SEEDS[0])!
+    const trees = forestOccupancy(data)
+    const bands = planGoats(data, sampler, TUNING, (x, z, r) => !trees.overlaps(x, z, r))
+    const camera = new THREE.PerspectiveCamera()
+    const trails = new GoatTrails(new THREE.Scene(), sampler, { at: () => 0, sun: new THREE.Vector3(0, 1, 0) })
+    try {
+      trails.update(bands, camera, true)
+      const planted = trails.map!
+      expect(planted.empty).toBe(false)
+      trails.update(bands, camera)
+      expect(trails.triangles()).toBe(0)
+      await trails.warm(async () => {})
+      expect(trails.map).toBe(planted)
+      const triangles = trails.triangles()
+      expect(triangles).toBeGreaterThan(0)
+      trails.snowMoved()
+      trails.update(bands, camera)
+      expect(trails.triangles()).toBe(triangles)
+    } finally { trails.dispose() }
+  })
+
   it('knows the snow it crosses, and is built before it is seen', () => {
     // Half the hillside under snow: every point of the ribbon carries the share drawn where it lies.
     const at = (x: number) => x > 0 ? 1 : 0
