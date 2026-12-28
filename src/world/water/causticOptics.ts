@@ -41,7 +41,7 @@ export const CAUSTIC_LOOP_SECONDS = 64
  */
 export const CAUSTIC_FOCUS_REACH = 7
 /** Added under the square root: the brightest a fold may be is 1 / sqrt of this. */
-export const CAUSTIC_PIXEL_SOFT = 0.012, CAUSTIC_MAP_SOFT = 0.006
+export const CAUSTIC_PIXEL_SOFT = 0.012, CAUSTIC_MAP_SOFT = 0.014
 /** The most light a point may be given, as a multiple of the unfocused light. */
 export const CAUSTIC_PEAK = 7
 

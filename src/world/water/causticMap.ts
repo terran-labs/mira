@@ -101,7 +101,7 @@ export function causticMapLight(at: N, depth: N, footprint: N, distance: N): N {
     // Past the deep copy's depth the light goes on softening; the pixel's own size on the bed softens it too.
     const extra = max(depth.sub(CAUSTIC_MAP_DEEP), 0).mul(0.016)
     const sigma = footprint.mul(footprint).add(extra.mul(extra)).sqrt()
-    const lod = log2(max(sigma.mul(2.2 / texel), 1.5)).min(MOST_LEVEL).toVar()
+    const lod = log2(max(sigma.mul(2.2 / texel), 2.4)).min(MOST_LEVEL).toVar()
     const fine = floor(lod).toVar(), between = lod.sub(fine).toVar(), coarse = min(fine.add(1), MOST_LEVEL).toVar()
     const deep = smoothstep(0, 1, log(max(depth, 0.01).div(CAUSTIC_MAP_SHALLOW)).div(Math.log(CAUSTIC_MAP_DEEP / CAUSTIC_MAP_SHALLOW)).clamp(0, 1)).toVar()
     const copies = (uv: N, level: N): N => {
