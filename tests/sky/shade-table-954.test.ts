@@ -41,6 +41,8 @@ afterEach(() => {
 })
 /** A graphics level, as far as the sky goes: its number and its own sky settings. */
 function level(profile: 'desktop' | 'mobile', n: QualityLevel) {
+  // Alpine. The default world is Fire, and a volcanic sky takes neither the painted deck nor the table.
+  set('terrain.look', 2)
   set(qualityProfile.def.id, profile === 'mobile' ? 1 : 2)
   set(qualityLevel.def.id, n)
   for (const [id, value] of Object.entries(presetFor(n, profile))) if (id.startsWith('sky.')) set(id, value)

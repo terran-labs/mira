@@ -1006,7 +1006,7 @@ export function createEnvironment(
     weatherMap,
   }
   // The painted deck (sky.paintedDeck, issue 954) draws the same deck from the same sky where no level marches it.
-  sky.paintedDeck.source = { clouds, sunDirection, lightDirection, sunColor, horizonColor, eye: game.camera.position }
+  sky.paintedDeck.source = { clouds, sunDirection, lightDirection, sunColor, horizonColor, get eye() { return game.camera.position } }
   setDomePaintedDeck(sky.paintedDeck)
 
   // Rebind live shader texture nodes whenever weatherMap upgrades 128 -> 256 so neither

@@ -2581,7 +2581,8 @@ export class AlienSkyMesh extends Mesh {
       if (!cached) {
         // Construct the LUT shader before entering the dome's TSL stack. Otherwise r188
         // appends the LUT raymarch to the very fragment shader it replaces.
-        if (f.useViewLut) ensureViewLut()
+        if (f.useViewLut) ensureTable(f.shadeTable ? 'shadedSky' : 'sky')
+        else if (f.shadeTable) ensureTable('shade')
         cached = buildSkyColorNode(
           f.sunLookMode, f.includeIono, f.domeAuroraMask, f.includeLimbShafts, f.includeMarsCirrus, f.useViewLut,
           f.includePreethamFallback, f.includeLegacyStars, f.includeTexturedPlanets,
