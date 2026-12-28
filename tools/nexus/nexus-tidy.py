@@ -74,7 +74,24 @@ THIN_AT_ONCE = 5  # until the old ones are replaced both lie on the disk
 PICTURES = {'.avi', '.avif', '.bmp', '.gif', '.heic', '.jpeg', '.jpg', '.m4v', '.mkv', '.mov', '.mp4', '.png', '.tif', '.tiff', '.webm', '.webp'}
 OWN_S = float(os.environ.get('NEXUS_TIDY_OWN_S') or 60)  # a file that came this long after build.json is not the build's
 RUNNER, REPO = HOME / 'mira-runner', HOME / 'mira'  # their scripts write a job's own folder only
-AT_HOME = r'(?:~|\$HOME|\$\{HOME\}|' + '|'.join(re.escape(str(h)) for h in (HOME, REAL)) + ')'
+
+
+def moved():
+    """Our folders on another disk that a link right in our home folder leads to: since 27 December 2026 the lanes' older folders lie on a disk of
+    our own, and their old paths go on working. A link to something that is not ours, or to a file, is none."""
+    found = []
+    for e in os.scandir(REAL):
+        try:
+            if e.is_symlink() and e.is_dir() and e.stat().st_uid == os.getuid() and REAL not in (p := Path(os.path.realpath(e.path))).parents and p != REAL:
+                found.append(p)
+        except OSError:
+            continue  # it leads nowhere
+    return found
+
+
+# Our home folder under each of its names. On that other disk a folder has the name that it had at home, so the disk's own path is one more.
+HOMES = list(dict.fromkeys([HOME, REAL, *(p.parent for p in moved() if (REAL / p.name).is_symlink())]))
+AT_HOME = r'(?:~|\$HOME|\$\{HOME\}|' + '|'.join(re.escape(str(h)) for h in HOMES) + ')'
 ENDS = r'\.(?:sh|mjs|cjs|js|json|mts|ts|py|txt|tsv|csv|list)(?!\w)'
 NAME, WIDE = r'[\w./~${}-]', r'[\w./~${}*?,\[\]-]'
 # Each finds names that the others draw together. The first two begin only where a run of their letters begins: a list of numbers without
@@ -112,7 +129,7 @@ def filled(text):
 def texts_of(command):
     """The command and every file of our home folder that it names, and that those name, without quotes. None in the list for one
     that cannot be read, which may say anything. And which of them lie right in the queue's folder."""
-    texts, todo, seen, opened = [], [command], set(), set()
+    texts, todo, seen, opened, ours = [], [command], set(), set(), {REAL, *moved()}
     while todo:
         text = re.sub(r'\\\n|["\'`]', '', todo.pop())
         texts.append(text)
@@ -130,7 +147,7 @@ def texts_of(command):
                     continue
             for f in fits:
                 f = Path(os.path.realpath(f))
-                if f in seen or REAL not in f.parents or REAL / RUNNER.name in f.parents or REAL / REPO.name in f.parents or not os.path.isfile(f):
+                if f in seen or not ours & set(f.parents) or REAL / RUNNER.name in f.parents or REAL / REPO.name in f.parents or not os.path.isfile(f):
                     continue
                 seen.add(f)
                 try:
@@ -314,6 +331,8 @@ def links():
     # From the real folder: `find` does not go into a home folder that is a link itself, and says nothing of it.
     skip = [x for name in ('Library', OUT.name, BUILDS.name, 'mira-wt.noindex') for x in ('-path', str(REAL / name), '-o')]
     said = subprocess.run(['find', str(REAL), '-maxdepth', '4', '(', *skip[:-1], ')', '-prune', '-o', '-type', 'l', '-print'], capture_output=True, text=True, timeout=120).stdout
+    if there := moved():  # `find` does not follow the links to them, and one level of the four is the folder itself
+        said += subprocess.run(['find', *map(str, there), '-maxdepth', '3', '-type', 'l', '-print'], capture_output=True, text=True, timeout=120).stdout
     return {m[1] for link in said.splitlines() if os.path.islink(link) for m in [re.search(r'mira-builds/([^/]+)', os.readlink(link))] if m}
 
 

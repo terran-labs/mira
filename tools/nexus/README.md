@@ -75,6 +75,11 @@ file of our home folder that the command names. A script inside the commit is no
 stays. `~/mira-queue/tidied.tsv` says which archive has a folder that is gone, and `nexus-tidy.py` how to unpack it: do that
 in the command of a job that compares with an old picture. Held by `tests/tidy.sh`.
 
+**Older lane folders lie on a disk of our own**, and a link stands at their old place, since 27 December 2026. The cleaning follows a link right in our
+home folder when what it leads to is ours, and reads scripts and lists there as before, by either path. A `../` in a script there leads to that disk,
+where everything that stayed at home has a link too. The queue, its results, the builds, the packages and `~/mira-out` stay where they are: packages
+are clones, which work only within one disk. Held by `tests/moved.sh`.
+
 **Two jobs of one name never run at once**, here or on another Mac, because both write `~/mira-out/<name>`: on 25 December 2026 a before and after
 pair ran side by side and left two equal archives, a perfect comparison of one build with itself. Give each a name of its own and they run together.
 What an earlier job left in the folder is under `earlier/` in the next one's archive, and a line of the log says so: under `out/` is only what that
@@ -518,8 +523,8 @@ that the queue did not start as a job ahead of it; the line moves on meanwhile.
 ## Changing the runner
 
 Change it here, in `tools/nexus/`, never on Nexus alone. The tests run the queue in a throwaway
-home folder with stand-in scripts and touch nothing real. Our real home folder on Nexus moves to a disk of its own on
-27 December 2026, and its old path is a link from then on. `NEXUS_TEST_LINK=1` before a test gives it such a home: run
+home folder with stand-in scripts and touch nothing real. Our home folder may one day be a link to a disk of its own:
+since 27 December 2026 single folders in it are. `NEXUS_TEST_LINK=1` before a test gives it such a home: run
 `tidy`, `thin`, `keep`, `space` and `pair` both ways when a script compares paths or looks through the home folder,
 because `find` does not go into a link and a real path does not begin with the link's name. A job's own `$HOME` is
 the real path (`nexus-lib.sh`). Outside a job, call a script by its real path or from its own folder: a Node script that
@@ -533,6 +538,7 @@ checkout of the commit:
     bash tools/nexus/tests/alone-release.sh "$PWD/tools/nexus/nexus-queue.py"  # ends ALONE RELEASE TEST PASS 15/15
     bash tools/nexus/tests/space.sh "$PWD/tools/nexus/nexus-queue.py"   # ends SPACE TEST PASS 49/49
     bash tools/nexus/tests/tidy.sh "$PWD/tools/nexus/nexus-queue.py"    # ends TIDY TEST PASS 87/87
+    bash tools/nexus/tests/moved.sh "$PWD/tools/nexus/nexus-queue.py"   # ends MOVED TEST PASS 8/8
     bash tools/nexus/tests/thin.sh "$PWD/tools/nexus/nexus-queue.py"    # ends THIN TEST PASS 96/96
     bash tools/nexus/tests/fast.sh "$PWD/tools/nexus/nexus-queue.py"    # ends FAST TEST PASS 12/12
     bash tools/nexus/tests/pair.sh "$PWD/tools/nexus/nexus-queue.py"    # ends PAIR TEST PASS 13/13

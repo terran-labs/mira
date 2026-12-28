@@ -139,7 +139,7 @@ FAST_MORE_LOAD = os.cpu_count()
 FAST_ASKS_S = 900
 FAST_LIMIT_S = float(os.environ.get('NEXUS_FAST_LIMIT_S') or 300)
 # What starts several programs side by side has no place in the lane: a lone & (not && and not 2>&1), xargs -P, parallel.
-SIDE_BY_SIDE = re.compile(r'(?<![&>|<\\])&(?![&>\d])|\bxargs\b[^\n;|]*\s-P|\bparallel\b')
+SIDE_BY_SIDE = re.compile(r'(?<![&>|<\\])&(?![&>\d])|\bxargs\b[^\n;|]*\s-P|\bparallel(?![\w./-])')
 DAY_S = 24 * 3600
 SESSIONS = int(os.environ.get('NEXUS_SESSIONS') or 24)  # ssh sessions our account may hold before `wait` refuses one more
 SESSION_LOOK_S = float(os.environ.get('NEXUS_SESSION_LOOK_S') or 30)  # how often a wait looks whether its connection is still there
