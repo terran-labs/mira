@@ -277,6 +277,20 @@ export function* planTropicSeaSteps(data: TerrainData, s: WhaleSharkSea): Genera
   yield
   const eels = yield* homes(EEL_FIELDS, 3.6, .25)
   const dolphins = yield* planPodSteps(sea, DOLPHIN_POD)
+  const turtles = yield* turtleRounds(sea, floor)
+  const whaleSharks = live ? yield* planWorldWhaleSharkSteps(data, s, whaleSharkOptions()) : emptyWhaleSharkPlan({ seed: data.seed, size: data.size, sea: s.sea })
+  return { sea, bed: floor.bed, octopuses, corals, eels, puffers, dolphins, turtles, whaleSharks }
+}
+
+/** A beach search can need the routes on the original bed, or on a
+ * new bed while the mounted reef is still swimming its old rounds. */
+export function* turtleRoundsForBeach(sampler: HeightSampler, s: WhaleSharkSea) {
+  const { data } = sampler
+  const sea = yield* whaleSharkWorldSteps(data, s)
+  return yield* turtleRounds(sea, seaBedOf(data, sea, sampler))
+}
+
+function* turtleRounds(sea: SwimSea, floor: ReturnType<typeof seaBedOf>) {
   const turtles: PodPlan[] = []
   const rest = (x: number, z: number) => floor.open(x, z) && floor.bed.oceanDepthAt(x, z) <= REST_BED
   for (let i = 0; i < TURTLES; i++) {
@@ -285,6 +299,5 @@ export function* planTropicSeaSteps(data: TerrainData, s: WhaleSharkSea): Genera
     if (!round.members.length) break
     turtles.push(round)
   }
-  const whaleSharks = live ? yield* planWorldWhaleSharkSteps(data, s, whaleSharkOptions()) : emptyWhaleSharkPlan({ seed: data.seed, size: data.size, sea: s.sea })
-  return { sea, bed: floor.bed, octopuses, corals, eels, puffers, dolphins, turtles, whaleSharks }
+  return turtles
 }
