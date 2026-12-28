@@ -140,6 +140,8 @@ const WORKER_ASK_MARGIN = 500
  * the work in their first moment of driving.
  */
 const LATE_SHADER_WAIT = 6, LATE_SHADER_RING = PLAYER_RING + 80
+/** Metres from the eye within which a cave's pool is drawn, and from a landing within which the entry prepares it: the camera stands behind the vehicle. */
+const POOL_SEEN = 110, POOL_BY_LANDING = POOL_SEEN + 30
 /**
  * Beyond `clearRadius` (m), where a cave's switched-off tiles are let go of (#1130). Further out than
  * they are begun, so that driving along that edge does not make the same tiles again and again.
@@ -2010,7 +2012,7 @@ export class Caverns implements System {
           const pool = c.mineralPool
           if (entry.wonders.spring && pool) {
             const px = dx + pool.x - c.centreX, pz = dz + pool.z - c.centreZ
-            entry.wonders.spring.visible = rockOn && !seaFrozen() && px * px + pz * pz < 110 * 110
+            entry.wonders.spring.visible = rockOn && !seaFrozen() && px * px + pz * pz < POOL_SEEN * POOL_SEEN
           }
           if (entry.wonders.visible !== rockOn) entry.wonders.visible = rockOn
         }
@@ -2055,6 +2057,10 @@ export class Caverns implements System {
     const leave = this.findsLeftOut() && !this.caveByLanding()
     this.findsEntered = leave ? NaN : qualityLevel.value
     if (!leave && this.hasFinds()) yield this.findWarmMesh()
+    // A pool beside the landing is in the first picture: left for later, its shader was built in sight (#1477).
+    const pool = this.poolByLanding()
+    this.poolEntered = pool ? qualityLevel.value : NaN
+    if (pool) yield this.springWarmMesh()
   }
 
   /** Whether any cave of this world can show finds or dripstone. */
@@ -2078,6 +2084,11 @@ export class Caverns implements System {
     const at = this.landing?.()
     return !!at && this.caveWithin(at.x, at.z, PLAYER_RING)
   }
+  private poolByLanding(): boolean {
+    const at = this.landing?.(), { caverns, size } = this.sampler.data
+    return !!at && !seaFrozen() && (caverns ?? []).some(({ mineralPool: p }) => !!p
+      && wrapDelta(at.x, p.x, size) ** 2 + wrapDelta(at.z, p.z, size) ** 2 < POOL_BY_LANDING ** 2)
+  }
   private caveWithin(x: number, z: number, ring: number): boolean {
     const { caverns, size } = this.sampler.data
     return (caverns ?? []).some(c => {
@@ -2097,6 +2108,8 @@ export class Caverns implements System {
   private lateLevel = NaN
   /** The level whose covered preparation included the finds. */
   private findsEntered = NaN
+  /** The same for a pool. */
+  private poolEntered = NaN
   private lateWait = 0
   private cancelLate: (() => void) | null = null
 
@@ -2120,17 +2133,18 @@ export class Caverns implements System {
     this.lateWait = 0
     const meshes: THREE.Mesh[] = []
     if (this.findsLeftOut() && this.findsEntered !== qualityLevel.value && this.hasFinds()) meshes.push(this.findWarmMesh())
-    if (this.sampler.data.caverns?.some(c => c.mineralPool)) {
-      // No entry prepares it, on any level: it shows only within 110 m of a pool.
-      this.springWarm ??= springStandIn()
-      if (this.springWarm.parent !== this.group) this.group.add(this.springWarm)
-      meshes.push(this.springWarm)
-    }
+    // An entry prepares it only beside a pool, on any level: it shows from near by alone.
+    if (this.poolEntered !== qualityLevel.value && this.sampler.data.caverns?.some(c => c.mineralPool)) meshes.push(this.springWarmMesh())
     this.cancelLate?.()
     this.cancelLate = meshes.length ? warm(meshes) : null
   }
 
   private springWarm: THREE.Mesh | null = null
+  private springWarmMesh(): THREE.Mesh {
+    this.springWarm ??= springStandIn()
+    if (this.springWarm.parent !== this.group) this.group.add(this.springWarm)
+    return this.springWarm
+  }
   private findWarm: THREE.Mesh | null = null
   /** A one-triangle mesh carrying the finds' material and attributes, for precompilation only. */
   private findWarmMesh(): THREE.Mesh {
