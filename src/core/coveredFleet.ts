@@ -95,7 +95,10 @@ export async function stageCoveredFleet(
     async confirm() {
       if (!batch) return true
       await sweep(false)
-      return [...poses.keys()].every(key => confirmed.has(key) || (late.has(key) && !failed.has(key)))
+      const lost = [...poses.keys()].filter(key => !confirmed.has(key) && !(late.has(key) && !failed.has(key)))
+      // Which, and whether a draw of it failed or none was met at all: two looks can share one shader that is still held back.
+      if (lost.length) console.warn('Vehicle look did not submit', lost.map(key => `${key} (${failed.has(key) ? 'drawn without geometry' : 'not met'})`).join(', '))
+      return !lost.length
     },
   }
 }
