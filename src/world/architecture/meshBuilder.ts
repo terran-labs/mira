@@ -941,8 +941,11 @@ function emitRibbon(
   openTip: boolean,
   lod: SpaceBaseLod,
   localGroundY: ((lx: number, lz: number) => number) | undefined,
-  /** It comes up from the ground: its sides go down into it there, and its first section has no rails to drive in between. */
-  foot: boolean,
+  /**
+   * It comes up from the ground: its sides go down into it there, and its first section has no rails to drive in between.
+   * 'ground' where its spec says so, which may be uphill of the base's own level.
+   */
+  foot: boolean | 'ground',
 ): void {
   const pts = road.points
   const n = pts.length
@@ -991,11 +994,13 @@ function emitRibbon(
     // side-slopes never show a floating gap beneath the ramp edges (#552).
     let botY0 = p0[1] - thickness
     let botY1 = p1[1] - thickness
-    if (localGroundY && foot && i < 4 && (p0[1] < 3.2 || p1[1] < 3.2)) {
+    if (localGroundY && foot && i < 4) {
       const g0 = Math.min(localGroundY(lT0[0], lT0[2]), localGroundY(p0[0], p0[2]), localGroundY(rT0[0], rT0[2]))
       const g1 = Math.min(localGroundY(lT1[0], lT1[2]), localGroundY(p1[0], p1[2]), localGroundY(rT1[0], rT1[2]))
-      botY0 = Math.min(botY0, g0 - 0.8)
-      botY1 = Math.min(botY1, g1 - 0.8)
+      if (p0[1] < 3.2 || p1[1] < 3.2 || (foot === 'ground' && (p0[1] - g0 < 3.2 || p1[1] - g1 < 3.2))) {
+        botY0 = Math.min(botY0, g0 - 0.8)
+        botY1 = Math.min(botY1, g1 - 0.8)
+      }
     }
     const base = (edge: V3, center: readonly [number, number, number], y: number): V3 => [
       center[0] + (edge[0] - center[0]) * 0.88, y, center[2] + (edge[2] - center[2]) * 0.88,
@@ -1130,7 +1135,7 @@ function emitRamp(
   emitRibbon(
     m, road, r.thickness, false,
     r.curbHeight ?? 0.35, columnEvery(r, r.points.length), Boolean(r.glowRails),
-    Boolean(r.guardRails), r.railHeight ?? 1.15, Boolean(r.openTip), lod, localGroundY, r.groundEntry !== false,
+    Boolean(r.guardRails), r.railHeight ?? 1.15, Boolean(r.openTip), lod, localGroundY, r.groundEntry ? 'ground' : r.groundEntry !== false,
   )
 }
 
