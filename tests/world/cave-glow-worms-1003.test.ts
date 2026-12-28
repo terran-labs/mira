@@ -62,8 +62,14 @@ describe('cave glow worms (#1003)', () => {
     const hosts = (data.caverns ?? []).filter(c => cavernHostsGlowWorms(data, c)).sort((a, b) => a.clearRadius - b.clearRadius).slice(0, 2)
     let lights = 0, lit = 0
     for (const c of hosts) {
-      const colony = planGlowWorms(data, c, GLOW_WORM_LOOK)
-      if (!colony) continue
+      const original = planGlowWorms(data, c, GLOW_WORM_LOOK)
+      if (!original) continue
+      // Put a root directly under one of the lights. The colony must
+      // move off the skirt without losing lights or leaving the rock.
+      const root = { x: original.positions[0], z: original.positions[2], radius: 1 }
+      const colony = planGlowWorms(data, c, GLOW_WORM_LOOK, undefined, [root])!
+      expect(colony.count).toBe(original.count)
+      expect(Math.hypot(colony.positions[0] - root.x, colony.positions[2] - root.z)).toBeGreaterThan(root.radius)
       // Both are measured from the middle of the cavern.
       const { positions: p, indices } = buildCavernVolume(data, c, 1).rock
       const key = (x: number, y: number, z: number): string => `${Math.round(x * 50)},${Math.round(y * 50)},${Math.round(z * 50)}`
