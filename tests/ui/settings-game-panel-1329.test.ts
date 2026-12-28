@@ -71,7 +71,7 @@ describe('#1329 Settings & Game panel cleanup', () => {
     const label = { firstChild: null, textContent: '' } as unknown as HTMLElement
 
     bindPhoneHomeButton(button, label, lifetime.signal)
-    expect(label.textContent).toBe('Phone home')
+    expect(label.textContent).toBe('Phone Home')
     expect(classes.has('is-busy')).toBe(false)
     expect(attrs.get('aria-busy')).toBe('false')
 
@@ -83,7 +83,7 @@ describe('#1329 Settings & Game panel cleanup', () => {
 
     controller.state.busy = false
     controller.emit()
-    expect(label.textContent).toBe('Phone home')
+    expect(label.textContent).toBe('Phone Home')
     expect(button.disabled).toBe(false)
     expect(classes.has('is-busy')).toBe(false)
     expect(attrs.get('aria-busy')).toBe('false')
@@ -98,4 +98,20 @@ describe('#1329 Settings & Game panel cleanup', () => {
     expect(inspectorTs).not.toContain("'🚀'")
     expect(inspectorTs).toContain('wi-phone-home-icon')
   })
+})
+
+it('keeps the same Holodeck shadow when cards expand or hover and leaves room for it to fade', () => {
+  const glass = readFileSync('src/ui/glass.css', 'utf8')
+  const halo = readFileSync('src/ui/theme-halo.css', 'utf8')
+  const open = glass.match(/\.wi-card\.is-open:not\([^{]+\{[^}]*box-shadow:\s*([^;]+)/g)
+  const closed = glass.match(/\.wi-card:not\(\.is-open\),[^{}]+\{[^}]*box-shadow:\s*([^;]+)/g)
+  expect(open?.at(-1)).toContain('box-shadow: var(--holo-float-glow)')
+  expect(closed?.at(-1)).toContain('box-shadow: var(--holo-float-glow)')
+  expect(glass).not.toMatch(/\.wi-card:not\(\.is-open\):hover\s*\{[^}]*box-shadow:/)
+  expect(halo).toMatch(/\.wi-cards\s*\{[^}]*padding-block:\s*var\(--wi-shadow-bleed-y\)/)
+})
+
+it('removes the gradient between Game folds only', () => {
+  const halo = readFileSync('src/ui/theme-halo.css', 'utf8')
+  expect(halo).toMatch(/\.wi-card\[data-section="game"\] \.wi-group\s*\{[^}]*border-image: none/)
 })

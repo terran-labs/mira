@@ -101,7 +101,7 @@ const SETTINGS_ACTIONS = `<div class="wi-world-actions wi-settings-actions" role
   + `<button type="button" class="panel-action wi-json-btn" data-wi="paste-section" aria-label="Paste settings from JSON" data-tip="Paste settings from JSON">${jsonGlyph(APPLY_PATH)}</button>`
   + `</div></div>`
 
-const PHONE_HOME_READY = 'Phone home'
+const PHONE_HOME_READY = 'Phone Home'
 /** Inline vector UFO saucer with beacon signal arcs and beam for Phone home (#1329). */
 const PHONE_HOME_SVG = `<svg class="wi-phone-home-icon" viewBox="0 0 28 24" aria-hidden="true" focusable="false">`
   + `<path class="wi-ph-wave wi-ph-wave-2" d="M8.5 5.2a7.5 7.5 0 0 1 11 0"/>`
@@ -119,11 +119,10 @@ export function bindPhoneHomeButton(button: HTMLButtonElement, label: HTMLElemen
   // The visit can end before its acknowledgement finishes (e.g. a terrain rebuild).
   // Reserve a short cooldown for accepted calls, never across a world exit.
   let cooldown: ReturnType<typeof setTimeout> | undefined
-  let phase: ReturnType<typeof setTimeout> | undefined
-  let fade: Animation | undefined
+  let frame: number | undefined
   const stop = () => {
-    clearTimeout(phase)
-    fade?.cancel(); fade = undefined
+    if (frame !== undefined) cancelAnimationFrame(frame)
+    frame = undefined
     button.classList?.toggle('is-pressing', false)
     button.classList?.toggle('is-signalling', false)
   }
@@ -148,31 +147,33 @@ export function bindPhoneHomeButton(button: HTMLButtonElement, label: HTMLElemen
       button.classList?.toggle('is-pressing', false)
       button.classList?.toggle('is-signalling', true)
     }
-    if (!entering || !label.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (!entering || typeof requestAnimationFrame !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches) {
       setLiveText(label, busy ? PHONE_HOME_BUSY : PHONE_HOME_READY)
       if (busy) signalFriends()
       return
     }
     cooldown = setTimeout(() => { cooldown = undefined; sync() }, 5000)
     button.classList.toggle('is-pressing', true)
-    let remaining = PHONE_HOME_READY.length
-    const backspace = () => {
-      if (--remaining > 0) {
-        setLiveText(label, PHONE_HOME_READY.slice(0, remaining))
-        phase = setTimeout(backspace, 80)
-        return
+    // Craft preparation can delay a paint. Keep the cadence across normal frames,
+    // but advance only one character per paint and discard any accumulated lag.
+    const cadence = 26
+    let next = performance.now() + cadence
+    let remaining = PHONE_HOME_READY.length, typed = 0
+    const type = (now: number) => {
+      if (now >= next) {
+        next = now - next >= cadence ? now + cadence : next + cadence
+        if (remaining) {
+          setLiveText(label, PHONE_HOME_READY.slice(0, --remaining))
+          if (!remaining) next = now + 150
+        } else setLiveText(label, PHONE_HOME_BUSY.slice(0, ++typed))
       }
-      setLiveText(label, PHONE_HOME_BUSY)
-      // Craft preparation can stall the animation timeline. Finish on the same
-      // clock as the backspaces, restoring the fully opaque label before the beacon.
-      const duration = 240
-      fade = label.animate([{ opacity: 0 }, { opacity: 1 }], { duration, easing: 'ease-out' })
-      phase = setTimeout(() => {
-        fade?.cancel(); fade = undefined
+      if (typed < PHONE_HOME_BUSY.length) frame = requestAnimationFrame(type)
+      else {
+        frame = undefined
         signalFriends()
-      }, duration)
+      }
     }
-    phase = setTimeout(backspace, 1100)
+    frame = requestAnimationFrame(type)
   }
   signal.addEventListener('abort', () => { clearTimeout(cooldown); stop(); unsub() }, { once: true })
   const unsub = phoneHome.subscribe(sync)
@@ -2242,14 +2243,17 @@ export class Inspector {
       if (open) for (const grow of visibleGrows(body)) natural += Math.max(GROW_MIN_PX, contentHeight(grow)) - grow.clientHeight
       measured.set(card, { id: card.dataset.section!, open, closed, natural, closable: !this.busy(card) })
     }
-    const gap = parseFloat(getComputedStyle(stack).rowGap) || 0
+    const style = getComputedStyle(stack)
+    const gap = parseFloat(style.rowGap) || 0
+    // The shadow gutter is outside the space available to cards.
+    const available = stack.clientHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0)
     const order = this.openOrder.filter(id => cards.some(card => card.dataset.section === id))
     // The card opened last is never the one closed, on this fit or any later one (a refit after a
     // resize or a content change passes no card): otherwise a card that may not close (a chat
     // draft) left the newest card as the only one a refit could close.
-    const close = new Set(cardsToClose([...measured.values()], order, stack.clientHeight, gap, keep?.dataset.section ?? order.at(-1) ?? null))
+    const close = new Set(cardsToClose([...measured.values()], order, available, gap, keep?.dataset.section ?? order.at(-1) ?? null))
     for (const [card, fit] of measured) if (close.has(fit.id)) { this.toggle(card, false); fit.open = false }
-    const heights = shareHeights([...measured.values()], stack.clientHeight, gap)
+    const heights = shareHeights([...measured.values()], available, gap)
     for (const [card, fit] of measured) {
       const height = fit.open ? heights.get(fit.id) : undefined
       if (height === undefined) continue
