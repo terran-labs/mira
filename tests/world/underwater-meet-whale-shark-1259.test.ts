@@ -199,7 +199,7 @@ describe('underwater meet link: Tropic whale shark (#1259)', () => {
       // A shark that is drawn off its timetable, round somebody's car, takes the lens along, and the start stays by the timetable (#1426).
       const plan = seaPlan.whaleSharks!, planned = ask(T)!
       let aside = 0
-      const drawing = { currentPlan: () => plan, mapPositions: (fi: number) => familyPositions(plan, fi, waterTime()).map(p => ({ ...p, x: p.x + aside, y: p.y - aside / 4 })) }
+      const drawing = { currentPlan: () => plan, mapPositions: (fi: number) => familyPositions(plan, fi, waterTime()).map(p => ({ ...p, x: p.x + aside, y: p.y - aside / 4, yaw: Math.atan2(planned.hx, planned.hz) })) }
       expect(planned.drawn?.(), 'a place although nothing is drawn').toBeUndefined()
       setActiveWhaleSharks(drawing as unknown as WhaleSharks)
       const on = ask(T)!.drawn!()!
