@@ -32,7 +32,7 @@ function entry() {
   const shown = vi.fn()
   game.warmHiddenMeshes(hidden, shown)
   const settle = () => new Promise(done => setTimeout(done))
-  return { game, batch, built, ground, hidden, shown, settle, run: (turn: () => Promise<void>) => game.askLateShaders(batch, turn) as Promise<void> }
+  return { game, batch, built, ground, hidden, shown, settle, run: (turn: () => Promise<void>, far?: Mesh[]) => game.askLateShaders(batch, turn, far) as Promise<void> }
 }
 
 it('asks for every late shader while the entry still waits for others, one a turn (#1477)', async () => {
@@ -45,6 +45,24 @@ it('asks for every late shader while the entry still waits for others, one a tur
   for (const done of e.built.values()) done()
   await e.settle()
   expect(e.shown).toHaveBeenCalledTimes(1)
+})
+
+it('does not wait for a far thing that its owner has not hidden yet (#1477)', async () => {
+  const e = entry(), floe = new Mesh(), there = vi.fn()
+  floe.name = 'floe'
+  e.game.scene.add(floe)
+  e.game.warmHiddenMeshes([floe], there)
+  await e.run(async () => {}, [floe])
+  expect([...e.built.keys()], 'asked for, in its own turn').toEqual([e.ground, ...e.hidden, floe])
+  expect(e.game.distantMeshes.size).toBe(0)
+  expect(floe.visible, 'its owner decides about it').toBe(true)
+  e.built.get(e.ground)!()
+  await e.settle()
+  expect(e.batch.answered, 'the ground was all the entry had to wait for').toBe(true)
+  expect(there).not.toHaveBeenCalled()
+  for (const done of e.built.values()) done()
+  await e.settle()
+  expect(there).toHaveBeenCalledTimes(1)
 })
 
 it('goes on with the others when one cannot be asked for, and leaves that one to play (#1477)', async () => {

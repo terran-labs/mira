@@ -1201,8 +1201,10 @@ export class Game {
    * the queue later is warmed in play, as below. Three writes a shader's text at once and the dive is on screen
    * meanwhile, so each mesh gets a turn of its own, with those that wear the same shader. The entry never waits for this list: once everything it does wait
    * for is there (a fast computer, a second visit), what is left stays in the queue for play.
+   * `far` (leaveFar) is kept out of these draws as well: its owner may not have hidden it yet, and what a draw meets by
+   * itself counts as needed. That made Glacial wait two seconds for ice floes nobody could see.
    */
-  private async askLateShaders(batch: CoveredPipelines, turn: () => Promise<void>): Promise<void> {
+  private async askLateShaders(batch: CoveredPipelines, turn: () => Promise<void>, far: Iterable<THREE.Object3D> = []): Promise<void> {
     // A vehicle that came near under the cover is seen after all, and so is gear somebody took up.
     this.askHeldBack(batch, this.lateByName())
     for (const ring of lodRings) ring.askEarly(this.scene)
@@ -1213,8 +1215,10 @@ export class Game {
       if (batch.answered) return
       if (!this.distantMeshes.has(mesh)) continue // Let go of meanwhile.
       const same = [...this.distantMeshes.keys()].filter(other => other === mesh || wearsSame(other, mesh))
+      const leftOut = [...far].filter(o => o.visible)
       this.postChain?.setCovered?.(this.holdDraws || this.applyingQuality)
       try {
+        for (const o of leftOut) o.visible = false
         const { meshes, ready } = batch.askLast(same, () => runGuarded(this.renderer as unknown as GuardedRenderer,
           () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)))
         for (const asked of meshes) {
@@ -1227,7 +1231,10 @@ export class Game {
         // What failed stays in the queue for play. No single shader may end an entry.
         recordEntryWarmIssue('Late shader request failed')
         console.warn('Late shader request failed', mesh.name, error)
-      } finally { this.postChain?.setCovered?.(false) }
+      } finally {
+        for (const o of leftOut) o.visible = true
+        this.postChain?.setCovered?.(false)
+      }
     }
   }
 
@@ -2595,7 +2602,7 @@ export class Game {
       phaseAt = markPhase('fleetFar', phaseAt)
       if (this.lateShaders) {
         await yieldFrame('Preparing world')
-        await this.askLateShaders(batch, async () => { await nextFrame(); check() })
+        await this.askLateShaders(batch, async () => { await nextFrame(); check() }, far)
         phaseAt = markPhase('late shaders', phaseAt)
       }
       progress?.('Compiling graphics pipelines')
