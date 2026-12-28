@@ -96,7 +96,7 @@ import { own } from './farLight'
 import { FarShade, farHill } from './farShade'
 import { emptyFarStanding, FAR_SURFACE, type FarStanding } from './farStanding'
 import { FAR_DEPTH_SPAN, FAR_FINE_SIDE, FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, farPlanetRadius, farRecipe, farStarFrame, farWorldSteps, type FarWorld } from './farWorld'
-import type { FarWorldRequest, FarWorldResponse } from './farWorld.worker'
+import type { FarWorldRequest, FarWorldResponse } from './farWorldJob'
 import {
   FAR_LOW_RATE_INTERVAL, FAR_PAINT_GROW, FAR_PAINT_ROWS, FAR_PICTURE_SAMPLES, FAR_PLANE_SAMPLES, archFarAir, archFarPaint, archFarDetail, archFarExposure, archFarPixels, archFarRange, archShimmer, farPlaneWidth, farViewTargetBytes, farViewTier,
 } from './farViewParams'
@@ -1336,7 +1336,7 @@ export class FarView {
     if (this.useWorker) {
       try {
         this.worker ??= this.startWorker()
-        const message: FarWorldRequest = { id: ++this.requestId, dest, ...(site ? { site } : {}), ...(this.hour === undefined ? {} : { hour: this.hour }) }
+        const message: FarWorldRequest = { kind: 'farWorld', id: ++this.requestId, dest, ...(site ? { site } : {}), ...(this.hour === undefined ? {} : { hour: this.hour }) }
         this.worker.postMessage(message)
         return
       } catch { this.worker = null }
@@ -1346,7 +1346,7 @@ export class FarView {
   }
 
   private startWorker(): Worker {
-    const worker = new Worker(new URL('./farWorld.worker.ts', import.meta.url), { type: 'module' })
+    const worker = new Worker(new URL('../terrain/terrainWorker.ts', import.meta.url), { type: 'module' })
     worker.onmessage = (event: MessageEvent<FarWorldResponse>) => {
       const data = event.data
       if (data.id !== this.requestId || this.disposed) return
