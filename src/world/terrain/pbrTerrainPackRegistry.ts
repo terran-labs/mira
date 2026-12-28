@@ -17,7 +17,7 @@
  *    quarter of it. Its photograph must have no strong direction, because a slope that faces
  *    between two axes turns it diagonal. Rock keeps its generated colour and roughness, which the
  *    photograph only varies: each bed's own sheen is what separates the beds in low sun.
- *  - Copy `mean` and `wallRoughness` from the pack build (`--means` prints them without encoding),
+ *  - Copy `mean`, `wallRoughness` and `lean` from the pack build (`--means` prints them without encoding),
  *    set `tile` from the surface's measured size, and give every source an `even` in its recipe so
  *    no blotch repeats up a cliff.
  *  - Where a small tile on a tall cliff lines its copies up into stripes, set `bedShift`, so every
@@ -75,6 +75,11 @@ export interface LayeredGroundLook {
   readonly hue: PerRole<number>
   /** Strength of each layer's relief: 1 is the surface as it was measured. */
   readonly relief: PerRole<number>
+  /**
+   * The way each layer's photographed surface leans on average (red, green), printed by the pack build and taken off
+   * as it is read. Left in, it tips the whole hill: Desert's sandstone lit far walls up to a fifth brighter at noon.
+   */
+  readonly lean: PerRole<readonly [number, number]>
   /** Tile size of wall rock, then the broad and the close tile of each flat role. */
   readonly tile: readonly [number, readonly [number, number], readonly [number, number], readonly [number, number]]
   /** Every rock bed starts elsewhere in the wall's photograph: for a small tile on tall cliffs, whose copies would line up. */
@@ -141,6 +146,7 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
         share: [0, 0.8, 0.6, 0],
         hue: [0.05, 1, 1, 0.5],
         relief: [1.5, 1.4, 1.3, 1.2],
+        lean: [[-0.002, 0], [-0.006, 0.023], [0.004, 0.002], [0.001, 0.001]],
         tile: [3.4, [9, 2.2], [15, 3.6], [7, 2]],
         bedShift: true,
         shoreTop: [1.1, 2.6],
@@ -168,6 +174,7 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
         share: [0, 0.7, 0.7, 0],
         hue: [0.05, 1, 1, 1],
         relief: [1.4, 1.5, 1.4, 1.2],
+        lean: [[-0.002, 0.001], [-0.001, 0.004], [-0.043, -0.036], [0.08, 0.075]],
         tile: [3, [12, 4], [4.5, 1.5], [7, 2]],
         shoreTop: [0.6, 2.2],
         wallSlope: [0.2, 0.34],
@@ -198,6 +205,7 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
         share: [0, 0.2, 0.2, 0],
         hue: [0.05, 0.5, 0.5, 0.5],
         relief: [1.5, 1.4, 1.5, 1.3],
+        lean: [[-0.002, 0.001], [0.025, -0.012], [0.009, -0.001], [0.004, -0.002]],
         tile: [3.4, [6, 2], [6, 2.2], [7, 2]],
         bedShift: true,
         shoreTop: [0.8, 3],
@@ -225,6 +233,7 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
         share: [0, 0.2, 0.2, 0],
         hue: [0.05, 0.5, 0.5, 0.5],
         relief: [1.4, 1.4, 1.3, 1.2],
+        lean: [[-0.002, 0.001], [0.024, -0.013], [0.15, 0.147], [-0.111, -0.11]],
         tile: [2.6, [6, 2], [5.5, 1.6], [5.5, 1.6]],
         bedShift: true,
         shoreTop: [1.5, 4],
@@ -252,6 +261,7 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
         share: [0, 0.2, 0.3, 0],
         hue: [0.05, 0.5, 0.7, 0.5],
         relief: [1.5, 1.3, 1.2, 1.1],
+        lean: [[0.149, 0.147], [0.08, 0.087], [0.002, 0.006], [0.012, -0.002]],
         tile: [2.8, [7, 2], [7, 2.1], [8, 2.5]],
         shoreTop: [0.9, 2.6],
         wallSlope: [0.17, 0.31],

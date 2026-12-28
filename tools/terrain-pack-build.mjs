@@ -44,8 +44,8 @@
  *   node tools/terrain-pack-build.mjs /tmp/my-pack-sources --encoder /tmp/mira-pack-encoder
  *
  * Image reading uses this repository's own sharp (or one installed beside the encoder). The run
- * prints each file's bytes, each albedo layer's mean linear colour and each layer's average roughness, which
- * go in the pack's `mean` and (the wall's) `wallRoughness` in src/world/terrain/pbrTerrainPackRegistry.ts.
+ * prints each file's bytes, each albedo layer's mean linear colour, each layer's average roughness and its average lean,
+ * which go in the pack's `mean`, (the wall's) `wallRoughness` and `lean` in src/world/terrain/pbrTerrainPackRegistry.ts.
  */
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -115,6 +115,10 @@ function encodeArray(basis, slices, tier) {
     encoder.setCreateKTX2File(true)
     encoder.setTexType(1) // 2D array
     encoder.setMipGen(true)
+    // The smaller sizes are averaged as light, which the colours need. The normals share the file and the
+    // setting, so strong relief picks up a lean as it shrinks (up to 0.13). Do not switch it off with
+    // setMipSRGB(false) to cure that: far colours would darken by 1 to 14 percent.
+    // tests/world/terrain-pack-lean-926.test.ts holds what the lean may do to the light.
     encoder.setYFlip(false)
     // A linear file: the normal and roughness layers must read exact values, and the shader
     // decodes the albedo layers from sRGB itself.
@@ -202,7 +206,7 @@ async function main() {
   for (const tier of tiers) {
     const albedo = []
     const relief = []
-    const means = [], roughness = []
+    const means = [], roughness = [], leans = []
     for (const [i, layer] of recipe.layers.entries()) {
       const diff = findMap(sourceDir, layer.source, 'diff')
       const nor = findMap(sourceDir, layer.source, 'nor_gl')
@@ -245,10 +249,11 @@ async function main() {
       let sum = 0
       for (let k = 0; k < texels; k++) sum += out[k * 4 + 2]
       roughness.push(sum / texels / 255)
+      leans.push([0, 1].map(c => { let t = 0; for (let k = 0; k < texels; k++) t += out[k * 4 + c]; return t / texels / 127.5 - 1 }))
       albedo.push(d)
       relief.push(out)
     }
-    const printed = `mean [${means.map(m => `[${m.map(v => v.toFixed(3)).join(', ')}]`).join(', ')}], average roughness [${roughness.map(v => v.toFixed(3)).join(', ')}]`
+    const printed = `mean [${means.map(m => `[${m.map(v => v.toFixed(3)).join(', ')}]`).join(', ')}], average roughness [${roughness.map(v => v.toFixed(3)).join(', ')}], lean [${leans.map(l => `[${l.map(v => v.toFixed(3)).join(', ')}]`).join(', ')}]`
     if (args.means) { console.log(`TERRAIN PACK ${recipe.id} ${tier.name}: ${printed}`); continue }
     const t0 = performance.now()
     const file = encodeArray(basis, [...albedo, ...relief], tier)

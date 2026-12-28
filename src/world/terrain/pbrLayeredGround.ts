@@ -230,7 +230,9 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
         else colour()
         if (!to.tilt) return
         const nr: GroundNode = vec3(sampleNormRoughGrad(packNode, uv, dx, dy, int(packNormalLayer(role)))).toConst()
-        to.tilt.addAssign(part(vec4(plane.lean(nr.xy.mul(2).sub(1).toConst()), nr.z)))
+        // Its average lean comes off, so a photograph roughens a slope and never tips it.
+        const [red, green] = look.lean[role]
+        to.tilt.addAssign(part(vec4(plane.lean(nr.xy.mul(2).sub(vec2(1 + red, 1 + green)).toConst()), nr.z)))
       }
 
       for (const role of roles) {
