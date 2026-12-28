@@ -17,6 +17,9 @@ export type Plumage = typeof plumages[number]
 
 /** Root at the bed. A print is in the root frame, before any weight shift. */
 export interface FlamingoPose {
+  water?: number
+  feed?: number
+  tuck?: number
   stretch?: number
   salute?: number
   turn?: number
@@ -28,7 +31,7 @@ export interface FlamingoPose {
   prints?: readonly Print[]
 }
 
-const count=19, length=.0278, breast=.218, base=.815
+const count=19, length=.03058, breast=.218, base=.815
 const up=point(0,1), down=point(0,-1), across=point(0,0,1)
 const slate=color(0x53616e), silver=color(0x97a3a5), ankle=color(0xcf656b)
 
@@ -46,21 +49,32 @@ function spine(root: Group, body: Group) {
     if (p.x<.153 && p.y<.93) out.set(body,w)
     else links.weigh(p,w,out)
   }}
-  const previous=new Quaternion(),turn=new Quaternion()
-  function pose(stretch:number,yaw:number,pitch:number,tilt:number) {
+  const previous=new Quaternion(),turn=new Quaternion(),twist=new Quaternion()
+  function pose(stretch:number,yaw:number,pitch:number,tilt:number,feed:number,tuck:number) {
+    let height=base
     previous.identity()
     for(let i=0;i<count;i++) {
       const u=(i+.5)/count
       // Absolute tangent at each vertebra. The lower loop opens first, then
       // the upper one straightens. The head flags through the whole nape.
-      const sway=.91*Math.sin(2.22*Math.PI*u-.53)*(1-smooth(stretch,.16*u,.88+.12*u))
-      const bend=sway-.14*(1-u)-.014+pitch*smooth(u,.62,1)*.62
-      turn.setFromAxisAngle(up,-yaw*smooth(u,.29,1)*.81)
+      const sway=1.02*Math.sin(2.22*Math.PI*u-.53)*(1-smooth(stretch,.16*u,.88+.12*u))
+      const reach=sway-.14*(1-u)-.014+pitch*smooth(u,.62,1)*.62
+      // The inverted bill skims the surface. The feeding curve rolls
+      // forward from the breast, the sleeping arc curls over the back.
+      const dive=-1.16-2.10*smooth(u,0,.73)+.46*smooth(u,.73,1)
+      const curl=-.25+2.98*smooth(u,.04,.76)-2.32*smooth(u,.74,1)
+      const bend=reach+(dive-reach)*feed+(curl-reach)*tuck
+      height+=length*Math.cos(bend)
+      turn.setFromAxisAngle(up,-yaw*smooth(u,.29,1)*.81+.23*tuck)
       turn.multiply(neck[i].quaternion.setFromAxisAngle(across,bend))
+      // Roll around the local tangent so the bill lies back over the
+      // wing without asking the skull joint for a half turn.
+      if(tuck) turn.multiply(twist.setFromAxisAngle(up,Math.PI*tuck*smooth(u,.15,.97)))
       neck[i].quaternion.copy(previous).invert().multiply(turn)
       previous.copy(turn)
     }
-    head.rotation.set(tilt,-yaw,pitch,'YZX')
+    head.rotation.set(tilt,-yaw+(Math.PI+.23)*tuck,pitch-2.23*feed-.48*tuck,'YZX')
+    return height
     head.quaternion.premultiply(previous.invert())
   }
   return {head,hold,pose}
@@ -70,7 +84,7 @@ function torso(coat:Sculpt, paint:Plumage, sockets:Socket[]) {
   const {down,blush,coral}=paint
   const top=base+count*length
   const neck=Array.from({length:count-1},(_,i)=>{
-    const u=i/(count-1),r=.0265+.022*(1-u)**4+.006*u**6
+    const u=i/(count-1),r=.0212+.0273*(1-u)**4+.005*u**6
     return [breast,base+i*length,0,r,r*.95]
   })
   // Keep the last sections horizontal all the way up to the crown.
@@ -81,11 +95,11 @@ function torso(coat:Sculpt, paint:Plumage, sockets:Socket[]) {
     [.043,.723,0,.132,.122],[.106,.715,0,.111,.097],[.152,.714,0,.088,.078],
     [.183,.731,0,.072,.068],[.204,.758,0,.063,.059],[.215,.784,0,.055,.052],
     ...neck,
-    [breast,top-.031,0,.034,.032],[breast,top-.014,0,.044,.0375],
-    [breast,top,0,.05,.0435],[breast,top+.013,0,.052,.046],
-    [breast,top+.028,0,.049,.043],[breast,top+.041,0,.041,.036],
-    [breast,top+.052,0,.028,.026],[breast,top+.058,0,.016,.015],
-    [breast,top+.06,0,.002,.002],
+    [breast,top-.031,0,.031,.028],[breast+.003,top-.015,0,.042,.036],
+    [breast+.007,top-.004,0,.05,.041],[breast+.009,top+.01,0,.054,.044],
+    [breast+.009,top+.022,0,.053,.043],[breast+.006,top+.032,0,.047,.039],
+    [breast+.003,top+.041,0,.039,.033],[breast+.002,top+.046,0,.03,.026],
+    [breast,top+.049,0,.018,.016],[breast,top+.05,0,.002,.002],
   ],(p,h,f)=>{
     const throat=smooth(p.x,.06,.18)*(1-smooth(p.y,.73,1.28))
     const edge=.06*Math.cos(41*p.x-24*p.y+f*4)
@@ -167,7 +181,14 @@ export function* flamingo(ctx:Coat,root:Group,paint:Plumage) {
     pose(p:FlamingoPose) {
       const open=unit(p.salute)
       body.position.set(0,p.rise??0,p.shift??0)
-      spineRig.pose(unit(p.stretch),p.turn??0,p.pitch??0,p.tilt??0)
+      const height=spineRig.pose(unit(p.stretch),p.turn??0,p.pitch??0,p.tilt??0,unit(p.feed),unit(p.tuck))
+      // Set the submerged part of the bill by the actual depth. The
+      // ankle folds to take the weight without pulling either toe along.
+      if(p.feed) {
+        const dip=smooth(p.feed,.16,1)
+        const close=smooth(p.feed,.78,1)
+        body.position.y+=dip*(-.18+close*((p.water??.12)+.196-height))
+      }
       blink(unit(p.blink))
       tail.rotation.z=-.32*open
       for(let i=0;i<legs.length;i++) {

@@ -114,7 +114,7 @@ export interface MeetAbout {
   /** Fixed obstacles known before the terrain finishes placing plants. */
   solids?: readonly { x: number; z: number; radius: number }[]
   /** A place chosen for looking at it: where the vehicle is put, where the lens stands and what it looks at. */
-  view?: { entry: { x: number; z: number }; eye: Place; aim: Place }
+  view?: { entry: { x: number; z: number }; eye: Place; aim: Place; portrait?: Place }
 }
 
 /** A creature's height from its own skeleton: on four legs the head is carried a little above the shoulder, on two the body stands on the hips. */
@@ -456,7 +456,10 @@ const VIEW_GIRTH = .9, VIEW_UP = .53
  * is further, and never moves. Undefined where the ground does not leave room for it.
  */
 export function meetView(view: NonNullable<MeetAbout['view']>, bodies: readonly { x: number; z: number }[], ground: MeetGround, aspect: number = MEET_ASPECT): MeetSpot | undefined {
-  const { entry, eye, aim } = view, size = ground.size, near = (d: number) => size ? wrapCoord(d, size) : d
+  const { entry, aim } = view, size = ground.size, near = (d: number) => size ? wrapCoord(d, size) : d
+  // A narrow lens can look down a long row from one end. The car
+  // parks in the same place regardless of the visitor's screen.
+  const eye = aspect < 1 && view.portrait ? view.portrait : view.eye
   const x = near(entry.x), z = near(entry.z), y = footing(ground, x, z, EASY, MEET_BERTH)
   if (!Number.isFinite(y)) return undefined
   const dx = near(x - eye.x), dz = near(z - eye.z), room = Math.hypot(dx, dz) - HULL - HULL_ROOM / 2, high = eye.y - ground.heightAt(near(eye.x), near(eye.z))

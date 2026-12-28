@@ -27,6 +27,7 @@ export const MEET = {
   yeti: { planet: 'ice', lives: 'A Yeti family lives' },
   'polar-bear': { planet: 'ice', lives: 'Polar bears live' },
   tortoise: { planet: 'volcanic', lives: 'Tortoises live' },
+  flamingos: { planet: 'desert', lives: 'Flamingos dance' },
   glasswing: { planet: 'volcanic', lives: 'Glasswings roost' },
   emberling: { planet: 'volcanic', lives: 'Emberlings warm their feathers' },
   chime: { planet: 'volcanic', lives: 'A Chime sings' },

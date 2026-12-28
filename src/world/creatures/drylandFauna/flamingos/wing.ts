@@ -25,7 +25,7 @@ export function wing(body:Group,s:number) {
       1.45*fold+.89*open,'YXZ')
     mantle.rotation.z=1.42*fold+.89*open
     mantle.scale.x=1-.62*fold
-    hand.scale.set(1-.846*fold,1,1-.15*fold)
+    hand.scale.set(1-.89*fold,1,1-.24*fold)
   }
   return {s,mantle,hand,socket,pose}
 }
@@ -47,7 +47,7 @@ export function pinion(root:Group,coat:Sculpt,paint:Plumage,body:Group,w:ReturnT
   ],(p,h,f,t)=>{
     const tips=.5+.5*Math.cos(116*Math.abs(p.z)+12*p.x)
     return mix(mix(ruff,coral,.57+.28*h+.12*tips),blush,.42*smooth(p.x,.025,.138)+.34*(1-t))
-  },{axis,rings:9,nearRings:14,steps:2,grain:3.2})
+  },{axis,rings:9,nearRings:13,steps:2,grain:3.2})
 
   // Broad inner secondaries. A continuous, cambered underlayer keeps
   // light from leaking through the overlaps when the wrist turns.
@@ -59,7 +59,7 @@ export function pinion(root:Group,coat:Sculpt,paint:Plumage,body:Group,w:ReturnT
     [-.105,.751,.773*s,.002,.015],
   ],(p,h)=>mix(black,quill,.17+.14*h+.1*Math.cos(120*Math.abs(p.z)+14*p.x)),{axis,rings:6,steps:1,grain:3})
   for(let i=0;i<7;i++) {
-    if(mobile && i%2) continue
+    if(mobile && i%3) continue
     const u=i/6,z=.184+.255*u,x=-.232-.056*Math.sin(2.15*u)
     coat.loft([[-.105,.752,z*s,.007,.025],[-.177,.743,(z+.008)*s,.009,.036],
       [x+.017,.742,(z+.024)*s,.006,.032],[x,.741,(z+.031)*s,.001,.01]],
@@ -79,10 +79,12 @@ export function pinion(root:Group,coat:Sculpt,paint:Plumage,body:Group,w:ReturnT
   }
   coat.over(fan)
   for(let i=0;i<9;i++) {
+    const reach=(.14-.064*(i/8)**2+.014*Math.sin(1.14*i))*(.95+.1*coat.random())
+    const sweep=(.052+.031*(i/8))*(.94+.12*coat.random())
     if(mobile && i%3) continue
-    const z=.156+i*.05,reach=.14-.064*(i/8)**2+.014*Math.sin(1.14*i)
+    const z=.156+i*.05
     // Rounded coverts lap the black vanes on the front of the salute.
-    const y=.715+.02*(i/8),sweep=.052+.031*(i/8)
+    const y=.715+.02*(i/8)
     coat.loft([[.049,y+.036,z*s,.005,.018],[.006,y+.003,(z+sweep*.22)*s,.008,.039],
       [-reach*.48,y,(z+sweep*.56)*s,.008,.041],[-reach*.87,y+.003,(z+sweep*.88)*s,.005,.029],
       [-reach,y+.009,(z+sweep)*s,.001,.007]],
@@ -100,16 +102,16 @@ export function pinion(root:Group,coat:Sculpt,paint:Plumage,body:Group,w:ReturnT
     const streak=Math.cos(87*p.x-46*p.y)
     return mix(mix(ruff,coral,.58+.18*streak),mix(blush,down,.44+.23*h),
       smooth(h+.09*streak+.56*t,-.14,.77))
-  },{rings:9,nearRings:12,steps:2,fixedUp:[0,1,0],grain:3.4})
+  },{rings:9,nearRings:10,steps:2,fixedUp:[0,1,0],grain:3.4})
 
   // Long pale plumes trail over the vermilion shoulder, with fine tips
   // turned down towards the tail. Their roots stay on the shoulder blade.
   for(let i=0;i<10;i++) {
     if(mobile && i%3) continue
     const u=i/9,x=.065-.271*u,y=.80+.038*Math.sin(Math.PI*(u+.09))
-    const reach=.098+.073*u,z=.103+.044*Math.sin(Math.PI*(u+.12))
-    coat.loft([[x-reach,y-.111-.029*u+.009*Math.sin(i*2.2),z*.83*s,.001,.002],
-      [x-reach*.8,.006*Math.cos(i)+y-.061,z*s,.019,.01],[x-reach*.39,y-.028,(z-.019)*s,.029,.014],
+    const reach=.123+.03*u,z=.103+.04*Math.sin(Math.PI*(u+.12))
+    coat.loft([[x-reach,y-.103+.004*Math.sin(i*2.2),z*(.89-.68*u**3)*s,.008,.012],
+      [x-reach*.8,y-.083,z*(1-.51*u**3)*s,.027,.022],[x-reach*.39,y-.039,(z-.01)*s,.039,.019],
       [x,y-.009,(z-.045)*s,.009,.008]],
     (_p,h,f,t)=>mix(mix(blush,down,.56+.29*h),coral,(1-t)*(.23+.21*Math.cos(i*2))),
     {rings:6,steps:1,near:i%3?'only':true,grain:3.3})

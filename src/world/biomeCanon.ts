@@ -114,6 +114,7 @@ export type FaunaFeatureId =
   | 'fauna:glacial-ice'
   | 'fauna:volcanic-cast'
   | 'fauna:fire-glass-birds'
+  | 'fauna:desert-flamingos'
   | 'fauna:drylands-cast'
   | 'fauna:mire-cast'
   | 'fauna:ares-cast'
@@ -269,6 +270,7 @@ export const BIOME_CANON: Readonly<Record<RecipeId, BiomeCanonRow>> = {
       'flora:seabed-marine-flora',
     ]),
     fauna: set([
+      'fauna:desert-flamingos',
       'fauna:drylands-cast',
       'fauna:abyssal-fauna',
       'fauna:whale-sharks',
@@ -1000,6 +1002,7 @@ export function defaultCanonPolicy(
       if (ctx.dry || ctx.kind !== KIND_VOLCANIC) return false
       break
 
+    case 'fauna:desert-flamingos':
     case 'fauna:mire-cast':
     case 'fauna:waft':
       if (ctx.dry) return false
@@ -1183,6 +1186,7 @@ export const CANON_CAST_FEATURES: Readonly<Record<string, FaunaFeatureId>> = {
   'volcanic-cast': 'fauna:volcanic-cast',
   'fire-glass-birds': 'fauna:fire-glass-birds',
   'drylands-cast': 'fauna:drylands-cast',
+  'desert-flamingos': 'fauna:desert-flamingos',
   'desert-lizards': 'fauna:drylands-cast',
   'mire-cast': 'fauna:mire-cast',
   manatees: 'fauna:mire-cast',
@@ -1238,6 +1242,7 @@ export const ALL_CANON_FEATURES: readonly BiomeCanonFeatureId[] = [
   'fauna:glacial-ice',
   'fauna:volcanic-cast',
   'fauna:fire-glass-birds',
+  'fauna:desert-flamingos',
   'fauna:drylands-cast',
   'fauna:mire-cast',
   'fauna:ares-cast',

@@ -21,10 +21,10 @@ type BodySplasher = (at: Vector3, velocity: Vector3, halfBeam: number, mass: num
 const bodySplashers = new WeakMap<object, BodySplasher>()
 type BodyFoam = (at: Vector3, radius: number) => void
 const foam = new WeakMap<object, BodyFoam>()
-type Footfall = (at:Vector3, yaw:number, side:number) => void
+type Footfall = (at:Vector3, yaw:number, side:number, ringOnly?:boolean) => void
 const steps = new WeakMap<object, Footfall>()
-export function waterStep(game:object, at:Vector3, yaw:number, side:number) {
-  steps.get(game)?.(at,yaw,side)
+export function waterStep(game:object, at:Vector3, yaw:number, side:number, ringOnly=false) {
+  steps.get(game)?.(at,yaw,side,ringOnly)
 }
 
 /** WaterEffects, for its game: register its water spray for big bodies (null to clear). */
