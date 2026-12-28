@@ -197,8 +197,7 @@ export function* territories(ctx:Habitat) {
 
   // Fit the actual stone. Keep its centre on the ground when possible,
   // otherwise adjust the bed until the rim and the narrow ramp both fit.
-  function bank(pond:Pond,dx:number,dz:number,reach:number):Bank|undefined {
-    const x=pond.x-reach*dx,z=pond.z-reach*dz
+  function bank(pond:Pond,x:number,z:number,dx:number,dz:number):Bank|undefined {
     if (Math.max(Math.abs(x),Math.abs(z))>size/2-28) return
     const y=height(x,z)
     if (y<=water(x,z)+.08 || !free(x,z,4,y)) return
@@ -252,6 +251,8 @@ export function* territories(ctx:Habitat) {
   // First compare nearby banks around every pond. Search more closely if
   // two are hard to come by, or if the original pond still needs a home.
   const best=new Map<Pond,Bank>()
+  const direct=[0],angled=[0,.24,-.24,.47,-.47,.65,-.65]
+  const setbacks=[2.6,1.65,2.97,3.85],near=[2.99]
   for (let i=0;i<240;i++) {
     if (i>=32 && i%8===0) {
       const close=[...best.values()].filter(b=>b.gap<=3)
@@ -267,13 +268,21 @@ export function* territories(ctx:Habitat) {
         if (onPond(pond,pond.x-dx*m,pond.z-dz*m)) lo=m
         else hi=m
       }
-      for (const back of [2.6,1.65,2.97,3.85]) {
-        const old=best.get(pond)
-        if (back>3 && old && old.gap<=3) continue
-        yield
-        const choice=bank(pond,dx,dz,lo+SLAB_RIM+back)
-        if (!choice) continue
-        if (!old || (choice.gap<=3 && old.gap>3) || choice.cost<old.cost) best.set(pond,choice)
+      const edgeX=pond.x-lo*dx,edgeZ=pond.z-lo*dz
+      // In a steep basin aim along the bank a little. Pivot about the wet
+      // end of the path so its length stays the same as the slab turns.
+      for (const turn of i<32 ? direct : angled) {
+        const u=turn ? -Math.cos(a+turn) : dx,v=turn ? -Math.sin(a+turn) : dz
+        for (const back of turn ? near : setbacks) {
+          const old=best.get(pond)
+          if (back>3 && old && old.gap<=3) continue
+          yield
+          const reach=SLAB_RIM+back
+          const choice=bank(pond,edgeX-u*reach,edgeZ-v*reach,u,v)
+          if (!choice) continue
+          if (!old || (choice.gap<=3 && old.gap>3) || choice.cost<old.cost) best.set(pond,choice)
+        }
+        if (i>=32 && (best.get(pond)?.gap??Infinity)<=3) break
       }
     }
   }
