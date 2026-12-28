@@ -105,7 +105,7 @@ async function prepare(seed) {
     if (!wall || score > wall.score) wall = { score, x, y: l.points[i + 1], z, slope: +slope.toFixed(2), along: +along.toFixed(2) }
   }
   if (wall) found.steep = { ...close(wall.x, wall.y, wall.z), wall: [wall.slope, wall.along] }
-  const joined = f.lines.find((l) => l.joins >= 0)
+  const joined = f.lines.find((l, i) => l.joins >= 0 && f.lines[l.joins].parent !== i) // not the place where one stream changes sheet
   if (joined) { const p = joined.points, i = p.length - 4; found.join = close(p[i], p[i + 1], p[i + 2]) }
   let tip = null
   for (const l of f.lines) if (!l.stream) for (let i = 0; i < l.points.length; i += 4) if (!tip || l.points[i + 3] > tip.heat) tip = { heat: l.points[i + 3], l }
@@ -156,7 +156,7 @@ async function prepare(seed) {
     ctx.beginPath(); ctx.arc(px(m2.x), px(m2.z), m2.radius * N / size, 0, Math.PI * 2); ctx.stroke()
   })
   if (found.owner) { ctx.fillStyle = '#5f5'; ctx.fillRect(px(found.owner.camera[0]) - 3, px(found.owner.camera[2]) - 3, 6, 6) }
-  const streams = f.lines.filter((l) => l.stream).length
+  const streams = f.lines.filter((l) => l.stream && !f.lines[l.parent].stream).length
   return {
     poses: found, map: c.toDataURL('image/png').split(',')[1],
     // Is what was traced what the ground has? The loaded flag, and the texel of the texture under the hottest place.

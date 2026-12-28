@@ -24,6 +24,12 @@
  * metre wide stays sharp on texels eight metres across. The plain distance beside it catches the one
  * failure of that trick (between two lines the vectors cancel) and carries the wide warm glow.
  *
+ * The field has two sheets, because one cannot hold two lines that touch: where a stream leaves its
+ * fissure the nearest line changes from texel to texel, the filtered vectors disagree, and the stream
+ * is drawn torn from its source. So a fissure's segments lie on the first sheet and the streams on the
+ * second, and a stream that runs into another changes sheet half way. The ground reads both and draws
+ * the nearer line. Two sheets of 256 by 256 half floats are 1 MiB.
+ *
  * Heat is signed. Above zero the line is an open crack that glows from its depth. Below zero it is
  * lava at the surface: a leaking segment and the streams it feeds.
  *
@@ -43,6 +49,7 @@ import { sampleGrid, volcanicSoilShareAt } from './surface'
 export const FISSURE_N = 256
 /** The field knows a line out to this many texels from it. */
 export const FISSURE_REACH_CELLS = 5
+export const FISSURE_SHEETS = 2
 
 /**
  * Half the width in metres of a line whose heat is `heat` (signed, see the file note). One function
@@ -79,6 +86,8 @@ export interface FissureLine {
   parent: number
   /** The line a stream ends in, or -1. */
   joins: number
+  /** Which of the field's two sheets holds it. Lines that touch lie on different sheets (see the file note). */
+  sheet: 0 | 1
   /** x, y, z, heat (unsigned, 0..1) per point. */
   points: Float32Array
 }
@@ -88,7 +97,7 @@ export interface FireFissures {
   /** Metres per texel. */
   cell: number
   size: number
-  /** Four floats per texel, row major with z rows, texel (i, j) centred at -size/2 + (i + 0.5) * cell. */
+  /** Two sheets, one after the other. Four floats per texel, row major with z rows, texel (i, j) centred at -size/2 + (i + 0.5) * cell. */
   field: Float32Array
   lines: FissureLine[]
   mountains: FissureMountain[]
@@ -158,7 +167,7 @@ export interface FissureTrace {
 }
 export const FISSURE_TRACE: FissureTrace = {
   minHeight: 24, minRise: 16, spacing: 110,
-  barren: [0.15, 0.7], grand: 200, flank: 0.6, fissures: [1, 4],
+  barren: [0.1, 0.7], grand: 120, flank: 0.6, fissures: [1, 4],
   run: [0.8, 1.6], runLimits: [140, 520],
   segment: [36, 126], bridge: [9, 23], offset: [2, 10], cold: 0.22,
   leak: 0.5, leakHeat: 0.45, streams: [1, 3],
@@ -398,7 +407,7 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
         let ok = pts.every(p => neighbour(p.x, p.z, 2.5, line => lines[line].family === fam) < 0)
         for (let s = 0; ok && s + 1 < pts.length; s++) ok = !crosses(pts[s].x, pts[s].z, pts[s + 1].x, pts[s + 1].z, index)
         if (ok) {
-          lay({ kind: 'crack', stream: false, mountain: mi, family: fam, parent: -1, joins: -1, points: new Float32Array(0) }, pts)
+          lay({ kind: 'crack', stream: false, sheet: 0, mountain: mi, family: fam, parent: -1, joins: -1, points: new Float32Array(0) }, pts)
           laid.push({ index, pts, peak })
         }
       }
@@ -458,7 +467,7 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
             const d = Math.hypot(wrapDelta(other.points[s], tx, size), wrapDelta(other.points[s + 2], tz, size))
             if (d < bestD && other.points[s + 1] <= ty + 0.25) { bestD = d; best = s }
           }
-          if (best >= 0 && !crosses(x, z, tx + wrapDelta(other.points[best], tx, size), tz + wrapDelta(other.points[best + 2], tz, size), index)) {
+          if (best >= 0 && pts.length >= 13 && !crosses(x, z, tx + wrapDelta(other.points[best], tx, size), tz + wrapDelta(other.points[best + 2], tz, size), index)) {
             pts.push({ x: tx + wrapDelta(other.points[best], tx, size), z: tz + wrapDelta(other.points[best + 2], tz, size), y: Math.min(y, other.points[best + 1]), heat: 0 })
             joins = near
           }
@@ -478,21 +487,26 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
       const toe = joins >= 0 ? 1 : smooth(0, Math.min(6, total * 0.4), total - s)
       p.heat = clamp(fall * Math.exp(-run / cools) * toe, 0, 1)
     })
-    lay({ kind: 'flow', stream: true, mountain: mi, family: fam, parent, joins, points: new Float32Array(0) }, pts)
+    // It leaves its fissure on the second sheet. Where it runs into a stream of that same sheet its lower half changes sheet.
+    if (joins < 0 || lines[joins].sheet === 0) { lay({ kind: 'flow', stream: true, sheet: 1, mountain: mi, family: fam, parent, joins, points: new Float32Array(0) }, pts); return }
+    const mid = pts.length >> 1
+    const upper = lay({ kind: 'flow', stream: true, sheet: 1, mountain: mi, family: fam, parent, joins: index + 1, points: new Float32Array(0) }, pts.slice(0, mid + 1))
+    lay({ kind: 'flow', stream: true, sheet: 0, mountain: mi, family: fam, parent: upper, joins, points: new Float32Array(0) }, pts.slice(mid))
   }
 
   const t2 = performance.now()
-  const field = rasterise(lines, n, size)
+  const field = new Float32Array(FISSURE_SHEETS * n * n * 4)
+  for (let sheet = 0; sheet < FISSURE_SHEETS; sheet++) rasterise(lines, n, size, sheet, field.subarray(sheet * n * n * 4, (sheet + 1) * n * n * 4))
   return { n, cell, size, field, lines, mountains, ms: [t1 - t0, t2 - t1, performance.now() - t2] }
 }
 
 /** The field for a set of lines: see the file note for what a texel holds. */
-function rasterise(lines: readonly FissureLine[], n: number, size: number): Float32Array {
+function rasterise(lines: readonly FissureLine[], n: number, size: number, sheet: number, field: Float32Array): void {
   const cell = size / n, half = size / 2, reach = FISSURE_REACH_CELLS * cell
-  const field = new Float32Array(n * n * 4)
   for (let k = 0; k < n * n; k++) field[k * 4 + 3] = reach
   const wrapIdx = (i: number): number => i & (n - 1)
   for (const line of lines) {
+    if (line.sheet !== sheet) continue
     const sign = line.kind === 'flow' ? -1 : 1
     const p = line.points
     for (let s = 0; s + 4 < p.length; s += 4) {
@@ -513,7 +527,6 @@ function rasterise(lines: readonly FissureLine[], n: number, size: number): Floa
       }
     }
   }
-  return field
 }
 
 export interface FissureRead {
@@ -529,14 +542,19 @@ export function fissureAt(f: FireFissures, x: number, z: number, out: FissureRea
   const gx = (x + size / 2) / cell - 0.5, gz = (z + size / 2) / cell - 0.5
   const i0 = Math.floor(gx), j0 = Math.floor(gz), fx = gx - i0, fz = gz - j0
   const wrapIdx = (i: number): number => i & (n - 1)
-  let vx = 0, vz = 0, heat = 0, d = 0
-  for (let c = 0; c < 4; c++) {
-    const k = (wrapIdx(j0 + (c >> 1)) * n + wrapIdx(i0 + (c & 1))) * 4
-    const w = (c & 1 ? fx : 1 - fx) * (c >> 1 ? fz : 1 - fz)
-    vx += field[k] * w; vz += field[k + 1] * w; heat += field[k + 2] * w; d += field[k + 3] * w
+  let best = Infinity
+  for (let sheet = 0; sheet < FISSURE_SHEETS; sheet++) {
+    const base = sheet * n * n * 4
+    let vx = 0, vz = 0, heat = 0, d = 0
+    for (let c = 0; c < 4; c++) {
+      const k = base + (wrapIdx(j0 + (c >> 1)) * n + wrapIdx(i0 + (c & 1))) * 4
+      const w = (c & 1 ? fx : 1 - fx) * (c >> 1 ? fz : 1 - fz)
+      vx += field[k] * w; vz += field[k + 1] * w; heat += field[k + 2] * w; d += field[k + 3] * w
+    }
+    // The nearer line, measured from its own edge: the one the ground draws here.
+    const distance = Math.max(Math.hypot(vx, vz), d - FISSURE_PHANTOM * cell), edge = distance - fissureHalfWidth(heat)
+    if (edge < best) { best = edge; out.distance = distance; out.heat = heat }
   }
-  out.distance = Math.max(Math.hypot(vx, vz), d - FISSURE_PHANTOM * cell)
-  out.heat = heat
   return out
 }
 

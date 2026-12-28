@@ -1,5 +1,5 @@
 /** Exterior volcanic glass. Built only for Fire and old Obsidian saves. */
-import { Fn, If, color, float, max, mix, sin, smoothstep, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, color, float, max, mix, select, sin, smoothstep, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import * as THREE from 'three/webgpu'
 import { FISSURE_PHANTOM, FISSURE_WIDTH, type FireFissures } from './fireFissures'
 import { bankFissureSample, setBankFissureData } from './lavaBanks'
@@ -63,6 +63,24 @@ export function releaseFireFissures(by: unknown): void {
 /** The fissures the ground draws now (tests and diagnostics). */
 export function currentFireFissures(): FireFissures | null { return loaded }
 
+/**
+ * Metres along the ground from here to the line a texel `f` of the field tells of. The vector gives the
+ * true distance beside one line; the plain distance refuses the line the vectors of two neighbours would
+ * draw between them. The field measures in plan: on a wall a step towards the line also climbs, so the
+ * offset is stretched by the slope in its own direction and a line keeps its width along a cliff.
+ */
+const fissureDistance = (f: Signal, normal: Signal): Signal => {
+  const reach = f.xy.length()
+  const plan = max(reach, f.w.sub(uCell.mul(FISSURE_PHANTOM)))
+  const climb = normal.xz.dot(f.xy).div(max(reach, 0.001)).div(max(normal.y, 0.12))
+  return plan.mul(climb.mul(climb).add(1).sqrt())
+}
+/** Half the width of a line of signed heat `z`: fissureHalfWidth in fireFissures.ts. */
+const fissureWidth = (z: Signal): Signal => {
+  const heat = z.abs().min(1)
+  return mix(mix(FISSURE_WIDTH.crack[0], FISSURE_WIDTH.crack[1], heat), mix(FISSURE_WIDTH.flow[0], FISSURE_WIDTH.flow[1], heat), float(1).sub(smoothstep(-0.02, 0.02, z)))
+}
+
 /** RGB is emitted light, W the reflectance of the striated crust and its chipped lip. */
 export function volcanicRifts(
   p: Signal, at: Signal, normal: Signal, glass: Signal, natural: Signal,
@@ -89,23 +107,21 @@ export function volcanicRifts(
       // An open slope has none: under a low sun they drew it as a contour map (#898).
       out.w.addAssign(stria.mul(float(1).sub(openGlass(normal.y))).mul(rock).mul(float(1).sub(smoothstep(0.12, 0.3, pixel))))
     })
-    // The traced lines (#898): one read of the world's field, where the mountain has any.
+    // The traced lines (#898): the world's field, where the mountain has any. Two sheets, because lines that touch
+    // cannot share one (fireFissures.ts); the ground draws the nearer line, measured from its own edge.
     If(rock.greaterThan(0.001).and(uLoaded.greaterThan(0.5)), () => {
-      const f = bankFissureSample(vec2(p.x.add(uHalf), p.z.add(uHalf)).mul(uInvSize)).toVar()
-      const heat = f.z.abs().toVar()
-      If(heat.greaterThan(0.004), () => {
-        // The vector gives the true distance beside one line; the plain distance refuses the line the
-        // vectors of two neighbours would draw between them (fireFissures.ts).
-        const plan = max(f.xy.length(), f.w.sub(uCell.mul(FISSURE_PHANTOM)))
-        // The field measures in plan. On a wall a step towards the line also climbs: the offset is
-        // stretched by the slope in its own direction, so a line keeps its width along a cliff.
-        const climb = normal.xz.dot(f.xy).div(max(f.xy.length(), 0.001)).div(max(normal.y, 0.12))
-        const d = plan.mul(climb.mul(climb).add(1).sqrt()).toVar()
-        const lava = float(1).sub(smoothstep(-0.02, 0.02, f.z))
-        const halfWidth = mix(mix(FISSURE_WIDTH.crack[0], FISSURE_WIDTH.crack[1], heat), mix(FISSURE_WIDTH.flow[0], FISSURE_WIDTH.flow[1], heat), lava).toVar()
+      const uv = vec2(p.x.add(uHalf), p.z.add(uHalf)).mul(uInvSize).toVar()
+      const a = bankFissureSample(uv, 0).toVar(), b = bankFissureSample(uv, 1).toVar()
+      If(max(a.z.abs(), b.z.abs()).greaterThan(0.004), () => {
+        const da = fissureDistance(a, normal), db = fissureDistance(b, normal)
+        const wa = fissureWidth(a.z), wb = fissureWidth(b.z)
+        const second = db.sub(wb).lessThan(da.sub(wa))
+        const d = select(second, db, da).toVar(), halfWidth = select(second, wb, wa).toVar(), signed = select(second, b.z, a.z).toVar()
+        const heat = signed.abs().toVar()
+        const lava = float(1).sub(smoothstep(-0.02, 0.02, signed))
         const aa = pixel.mul(0.5).max(0.01).toVar()
         // A line thinner than a pixel keeps its light: it dims instead of vanishing.
-        const open = float(1).sub(smoothstep(halfWidth.sub(aa), halfWidth.add(aa), d)).mul(halfWidth.mul(2).div(aa).min(1)).toVar()
+        const open = float(1).sub(smoothstep(halfWidth.sub(aa), halfWidth.add(aa), d)).mul(halfWidth.mul(2).div(aa).min(1)).mul(smoothstep(0.004, 0.03, heat)).toVar()
         // Flat for the first look at the traces: a crack amber, lava from red where it has cooled to yellow at its source.
         const hot = mix(color(RIFT.molten), mix(color(RIFT.ember), color(RIFT.core), smoothstep(0.15, 0.9, heat)), lava)
         out.xyz.assign(hot.mul(open).mul(rock).mul(heat.mul(0.9).add(0.5)))

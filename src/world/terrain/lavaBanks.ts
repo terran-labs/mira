@@ -356,7 +356,7 @@ function prepareSources(sources: BankSources): PreparedSources {
 
 const half = (v: number) => THREE.DataUtils.toHalfFloat(v)
 const BYTE_TO_HALF = Uint16Array.from({ length: 256 }, (_, b) => half(b / 255))
-const NEAR_LAYER = 0, FAR_LAYER = 1, HISTORY_LAYER = 2, FISSURE_LAYER = 3, BANK_LAYERS = 4
+const NEAR_LAYER = 0, FAR_LAYER = 1, HISTORY_LAYER = 2, FISSURE_LAYER = 3, FISSURE_SHEETS = 2, BANK_LAYERS = 5
 /** A texel of the fissure layer that knows of no line: nothing to point at, and far from one (#898). */
 const NO_FISSURE = 1000
 
@@ -408,9 +408,9 @@ function writeHistoryIntoLayer(dst: Uint16Array, dstN: number, texels: Uint8Arra
   }
 }
 
-/** Fire's fissures (#898, fireFissures.ts) into layer 3: the field is already FIELD_N texels a side. */
+/** Fire's fissures (#898, fireFissures.ts) into layers 3 and 4, a sheet each: the field is already FIELD_N texels a side. */
 function writeFissuresIntoLayer(dst: Uint16Array, dstN: number, field: Float32Array | null): void {
-  const layerLen = dstN * dstN * 4, base = FISSURE_LAYER * layerLen
+  const layerLen = dstN * dstN * 4 * FISSURE_SHEETS, base = FISSURE_LAYER * dstN * dstN * 4
   if (!field || field.length !== layerLen) {
     const far = half(NO_FISSURE)
     for (let k = 0; k < layerLen; k += 4) { dst[base + k] = 0; dst[base + k + 1] = 0; dst[base + k + 2] = 0; dst[base + k + 3] = far }
@@ -911,7 +911,7 @@ class BankWindow {
 // What shaders read. One world is drawn at a time: its field publishes itself here, so the
 // terrain, the bank's rocks and anything else can ask without being handed the volcanic system.
 const blank = bankTexture(1)
-blank.image.data!.set([half(BANK_NEAR_REACH), 0, 0, 0, half(BANK_FAR_REACH), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, half(NO_FISSURE)])
+blank.image.data!.set([half(BANK_NEAR_REACH), 0, 0, 0, half(BANK_FAR_REACH), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, half(NO_FISSURE), 0, 0, 0, half(NO_FISSURE)])
 blank.name = 'Lava bank stand-in'
 blank.needsUpdate = true
 const bankMap = texture(blank) as N
@@ -933,9 +933,9 @@ export function setBankHistoryData(texels: Uint8Array | null, n: number): void {
   republishOwnLayers()
 }
 
-/** Publish Fire's fissures into layer 3 of the same texture (#898): no binding of their own (#772, #1262). */
+/** Publish Fire's fissures into layers 3 and 4 of the same texture (#898): no binding of their own (#772, #1262). */
 export function setBankFissureData(field: Float32Array | null): void {
-  fissureSource = field && field.length === FIELD_N * FIELD_N * 4 ? field : null
+  fissureSource = field && field.length === FIELD_N * FIELD_N * 4 * FISSURE_SHEETS ? field : null
   republishOwnLayers()
 }
 
@@ -957,9 +957,9 @@ function republishOwnLayers(): void {
   }
 }
 
-/** Fire's fissures at `uv` (the tile, 0..1): xy the vector to the nearest line, z its heat, w metres to it. */
-export function bankFissureSample(uv: N): N {
-  return bankRead(uv, FISSURE_LAYER)
+/** Fire's fissures at `uv` (the tile, 0..1) on one of their two sheets: xy the vector to the nearest line, z its heat, w metres to it. */
+export function bankFissureSample(uv: N, sheet: 0 | 1): N {
+  return bankRead(uv, FISSURE_LAYER + sheet)
 }
 
 /** Sample Fire's eruption history from layer 2 of `bankMap` without adding a fragment texture binding (#685, #772). */
@@ -1286,7 +1286,7 @@ export class LavaBankField {
       this.historyDirty = true
     } else {
       this.texture.addLayerUpdate(HISTORY_LAYER)
-      this.texture.addLayerUpdate(FISSURE_LAYER)
+      for (let sheet = 0; sheet < FISSURE_SHEETS; sheet++) this.texture.addLayerUpdate(FISSURE_LAYER + sheet)
       this.texture.needsUpdate = true
       this.historyDirty = false
     }
@@ -1309,12 +1309,12 @@ export class LavaBankField {
     this.far.flush(queue, gpuTex, this.uploadDest, this.uploadLayout, this.uploadSize, this.scratchRef)
     if (this.historyDirty) {
       const layerLen = FIELD_N * FIELD_N * 4
-      // The history and the fissures are neighbours: one write carries both layers.
-      const layerData = (this.texture.image.data as Uint16Array).subarray(HISTORY_LAYER * layerLen, (FISSURE_LAYER + 1) * layerLen)
+      // The history and the fissures are neighbours: one write carries all their layers.
+      const layerData = (this.texture.image.data as Uint16Array).subarray(HISTORY_LAYER * layerLen, (FISSURE_LAYER + FISSURE_SHEETS) * layerLen)
       this.uploadDest.texture = gpuTex
       this.uploadDest.origin.x = 0; this.uploadDest.origin.y = 0; this.uploadDest.origin.z = HISTORY_LAYER
       this.uploadLayout.offset = 0; this.uploadLayout.bytesPerRow = FIELD_ROW_BYTES; this.uploadLayout.rowsPerImage = FIELD_N
-      this.uploadSize.width = FIELD_N; this.uploadSize.height = FIELD_N; this.uploadSize.depthOrArrayLayers = 2
+      this.uploadSize.width = FIELD_N; this.uploadSize.height = FIELD_N; this.uploadSize.depthOrArrayLayers = 1 + FISSURE_SHEETS
       queue.writeTexture(this.uploadDest, layerData, this.uploadLayout, this.uploadSize)
       this.uploadSize.depthOrArrayLayers = 1
       this.historyDirty = false

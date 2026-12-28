@@ -102,8 +102,9 @@ describe("Fire's fissures", () => {
       expect(terrainChecksum(data)).toBe(before)
       expect(again.field).toEqual(f.field)
       expect(again.lines.map(l => [...l.points])).toEqual(f.lines.map(l => [...l.points]))
+      expect(f.field.byteLength / 2).toBeLessThanOrEqual(1024 * 1024) // as half floats on the card: 1 MiB at most
       for (const v of f.field) if (!Number.isFinite(v)) throw new Error(`seed ${seed}: a field value is not finite`)
-      const streams = f.lines.filter(l => l.stream).length
+      const streams = f.lines.filter(l => l.stream && !f.lines[l.parent].stream).length // a stream that changes sheet is two lines
       console.log(`seed ${seed}: ${f.mountains.length} mountains, ${f.lines.length - streams} fissure segments, ${streams} streams, traced in ${data.timings.fireFissures.toFixed(1)} ms (mountains, lines, field: ${f.ms.map(v => v.toFixed(1)).join(', ')}; again ${again.ms.map(v => v.toFixed(1)).join(', ')})`)
     }
     // Every one of the three has something to show; a dark planet would pass every other test here.
