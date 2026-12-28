@@ -631,14 +631,19 @@ function fall(world: BuildWorld, p: BuildPiece, radius: number): number {
   return Math.max(0, p.y - low)
 }
 
-function spanPrimitive(p: BuildPiece, toLocal: (x: number, y: number, z: number) => [number, number, number]): ArchPrimitive {
+type Local = [x: number, y: number, z: number]
+/** Of all the images of `at` on the wrapping world, the one nearest `to`, both in an island's own frame. */
+type Nearest = (at: Readonly<Local>, to: { x: number; z: number }) => Readonly<Local>
+
+function spanPrimitive(p: BuildPiece, toLocal: (x: number, y: number, z: number) => Local, nearest: Nearest): ArchPrimitive {
   // The lower end leads: a ramp's first point is its toe.
   const flip = (p.y2 ?? p.y) < p.y
   const a = flip ? { x: p.x2!, y: p.y2!, z: p.z2!, g: p.g2 ?? 1 } : { x: p.x, y: p.y, z: p.z, g: p.g }
   const b = flip ? { x: p.x, y: p.y, z: p.z, g: p.g } : { x: p.x2!, y: p.y2!, z: p.z2!, g: p.g2 ?? 1 }
-  const run = Math.hypot(b.x - a.x, b.z - a.z)
   const from = toLocal(a.x, a.y + (a.g ? 0.1 : 0.02), a.z)
-  const to = toLocal(b.x, b.y + (b.g ? 0.1 : 0.02), b.z)
+  // By its first end, not by the island's origin: with the origin half a planet away, the short way there differs for the two ends.
+  const to = nearest(toLocal(b.x, b.y + (b.g ? 0.1 : 0.02), b.z), { x: from[0], z: from[2] })
+  const run = Math.hypot(tileDelta(b.x, a.x), tileDelta(b.z, a.z))
   if (!a.g && !b.g && Math.abs(b.y - a.y) < 0.35) {
     return { kind: 'skybridge', from, to: [to[0], from[1], to[2]], halfWidth: RAMP.halfWidth, thickness: 0.95, pylons: Math.round(run / 30), guardRails: true, glowRails: true }
   }
@@ -648,25 +653,22 @@ function spanPrimitive(p: BuildPiece, toLocal: (x: number, y: number, z: number)
   }
 }
 
+/** Where a ramp or a bridge starts and ends. Nothing for other shapes. */
+const endsOf = (p: ArchPrimitive): readonly Readonly<Local>[] =>
+  p.kind === 'ramp' ? [p.points[0], p.points[p.points.length - 1]] : p.kind === 'skybridge' ? [p.from, p.to] : []
+
 /** Open the rails of every deck and roof where a route arrives, so a ramp never ends at a fence. */
-function openRails(primitives: ArchPrimitive[]): ArchPrimitive[] {
-  const ends: { x: number; y: number; z: number }[] = []
-  for (const p of primitives) {
-    if (p.kind === 'ramp') {
-      const a = p.points[0], b = p.points[p.points.length - 1]
-      ends.push({ x: a[0], y: a[1], z: a[2] }, { x: b[0], y: b[1], z: b[2] })
-    } else if (p.kind === 'skybridge') {
-      ends.push({ x: p.from[0], y: p.from[1], z: p.from[2] }, { x: p.to[0], y: p.to[1], z: p.to[2] })
-    }
-  }
+function openRails(primitives: ArchPrimitive[], nearest: Nearest): ArchPrimitive[] {
+  const ends = primitives.flatMap(endsOf)
   if (!ends.length) return primitives
   return primitives.map(p => {
     if (p.kind !== 'deck' && p.kind !== 'room') return p
     const reach = p.kind === 'deck' ? p.radius + 3 : Math.hypot(p.halfWidth, p.length * 0.5) + 3
     const top = p.kind === 'deck' ? p.y : p.y + p.ceilingHeight + 1.0
     const gaps: RailGap[] = ends
-      .filter(e => Math.abs(e.y - top) < 0.8 && Math.hypot(e.x - p.x, e.z - p.z) < reach)
-      .map(e => ({ x: e.x, z: e.z, radius: RAMP.halfWidth + 2.2 }))
+      .filter(e => Math.abs(e[1] - top) < 0.8).map(e => nearest(e, p))
+      .filter(([x, , z]) => Math.hypot(x - p.x, z - p.z) < reach)
+      .map(([x, , z]) => ({ x, z, radius: RAMP.halfWidth + 2.2 }))
     return gaps.length ? { ...p, railGaps: [...(p.railGaps ?? []), ...gaps] } : p
   })
 }
@@ -769,10 +771,17 @@ export class PlacementCache {
     const ox = origin.x, oz = origin.z
     const oy = spanOnly ? Math.min(origin.y, origin.y2 ?? origin.y) : origin.y
     const oyaw = spanOnly ? 0 : origin.r
-    const toLocal = (x: number, y: number, z: number): [number, number, number] => {
-      const c = Math.cos(oyaw), s = Math.sin(oyaw)
+    const cos = Math.cos(oyaw), sin = Math.sin(oyaw), half = buildTileSize() / 2
+    const toLocal = (x: number, y: number, z: number): Local => {
       const dx = tileDelta(x, ox), dz = tileDelta(z, oz)
-      return [dx * c - dz * s, y - oy, dx * s + dz * c]
+      return [dx * cos - dz * sin, y - oy, dx * sin + dz * cos]
+    }
+    const nearest: Nearest = (at, to) => {
+      const lx = at[0] - to.x, lz = at[2] - to.z
+      if (Math.hypot(lx, lz) < half) return at
+      // The world wraps along its own axes, not the island's.
+      const dx = tileDelta(lx * cos + lz * sin, 0), dz = tileDelta(lz * cos - lx * sin, 0)
+      return [to.x + dx * cos - dz * sin, at[1], to.z + dx * sin + dz * cos]
     }
     const depths = members.map(p => (p.g && pieceKind(p.k)!.make ? Math.round(fall(world, p, pieceRadius(p)) * 2) / 2 : 0))
     const fuse = !!buildFuse.value
@@ -788,8 +797,9 @@ export class PlacementCache {
         members.forEach((p, i) => {
           const k = pieceKind(p.k)!
           if (k.form === 'span') {
-            primitives.push(spanPrimitive(p, toLocal))
-            for (const [x, z] of [[p.x, p.z], [p.x2!, p.z2!]]) reach = Math.max(reach, Math.hypot(tileDelta(x, ox), tileDelta(z, oz)) + RAMP.halfWidth + 2)
+            const span = spanPrimitive(p, toLocal, nearest)
+            primitives.push(span)
+            for (const [x, , z] of endsOf(span)) reach = Math.max(reach, Math.hypot(x, z) + RAMP.halfWidth + 2)
             return
           }
           const s = pieceScale(p)
@@ -798,7 +808,7 @@ export class PlacementCache {
           for (const prim of made) primitives.push(p === origin ? prim : movePrimitive(prim, lx, ly, lz, p.r - oyaw))
           reach = Math.max(reach, Math.hypot(tileDelta(p.x, ox), tileDelta(p.z, oz)) + k.radius * s + (p.g ? depths[i] * SKIRT_SPREAD + 2 : 0))
         })
-        primitives = openRails(primitives)
+        primitives = openRails(primitives, nearest)
         const plan: SpaceBasePlan = {
           archetype: 'geodesic-overpass',
           title: 'Player base', subtitle: '',
