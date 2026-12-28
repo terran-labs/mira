@@ -7,7 +7,6 @@ import { WonderBuilder, indexCavernRockSurface, paletteForCavern, type BiomeWond
 import { type SpeleothemSite, buildSpeleothems, planSpeleothems } from './speleothems'
 import { buildGreatHall, hasHallSpace } from './greatHall'
 
-  waiting?: boolean
 export interface HallSettings { lod: WonderLod; density: number }
 
 /** Exactly the attributes of one draw with the vault material, including the ordinary drips. */
@@ -26,6 +25,7 @@ export type HallVolume = CavernVolume & { hall?: HallStone | null }
 
 export interface CavernWondersPlan {
   ready?: HallStone
+  waiting?: boolean
   rock?: CavernRockMesh
   placement: CavernPlacement
   palette: BiomeWonderPalette
