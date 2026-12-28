@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import type { CavernPlacement } from '../cavernShape'
-import { CavernWondersObject, paletteForCavern } from './index'
+import { buildCavernWondersGeometry, CavernWondersObject, paletteForCavern } from './index'
 import { rockSampler } from './surface'
 
 it('keeps a hanging root inside a thin return of the ceiling', () => {
@@ -18,7 +18,7 @@ it('keeps a hanging root inside a thin return of the ceiling', () => {
   expect(hit.y + hit.embed).toBeLessThan(9.03)
 })
 
-it('follows a creased vault as its daylight changes and releases only its own geometry', () => {
+function hangingPair() {
   const placement = { centreX: 0, centreZ: 0, dirX: 1, dirZ: 0, x: 0, z: 0, y: 0, length: 42, apron: 5 } as CavernPlacement
   const rock = {
     positions: new Float32Array([-3, 9, -3, 0, 12, -3, 3, 10, -3, -3, 9, 3, 0, 12, 3, 3, 10, 3]),
@@ -28,13 +28,53 @@ it('follows a creased vault as its daylight changes and releases only its own ge
     fill: new Float32Array(6).fill(0.5), mouth: new Float32Array(6).fill(0.4),
     ao: new Float32Array(6).fill(1), occlusion: new Float32Array(6).fill(0.7),
   }
-  const host = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial())
-  const release = vi.spyOn(host.material, 'dispose')
-  const finds = new THREE.MeshBasicMaterial()
-  const plan = {
+  return {
     placement, rock, palette: paletteForCavern(6, placement),
     speleothems: [{ kind: 'curtain' as const, x: 0, y: 12, z: 0, length: 3, radius: 0.4, light: 1, seed: 5 }],
   }
+}
+
+it('narrows from the shared saddle without a projecting ledge on either tip', () => {
+  const plan = hangingPair()
+  // A flat ceiling gives horizontal sections. Follow the actual triangles up
+  // from each pole so a change in the number of sides or rings is harmless.
+  for (let i = 1; i < plan.rock.positions.length; i += 3) plan.rock.positions[i] = 12
+  for (const lod of [0, 1, 2] as const) for (let seed = 0; seed < 251; seed += 11) {
+    plan.speleothems[0].seed = seed
+    const { positions: p, indices } = buildCavernWondersGeometry(plan, lod)
+    const above = Array.from({ length: p.length / 3 }, () => new Set<number>())
+    const tips = new Set(above.keys())
+    for (let k = 0; k < indices.length; k++) {
+      const i = indices[k], j = indices[k % 3 === 2 ? k - 2 : k + 1]
+      if (p[3 * j + 1] > p[3 * i + 1]) above[i].add(j)
+      if (p[3 * j + 1] <= p[3 * i + 1]) tips.delete(i)
+    }
+    expect(tips.size).toBe(2)
+    for (const tip of tips) {
+      let row = above[tip]
+      const widths = [0, 0, 0, 0]
+      while (row.size) {
+        const next = new Set<number>()
+        for (const i of row) for (const j of above[i]) next.add(j)
+        for (let k = 0; k < widths.length; k++) {
+          const a = k * Math.PI / widths.length
+          const along = Array.from(row, i => p[3 * i] * Math.cos(a) + p[3 * i + 2] * Math.sin(a))
+          const width = Math.max(...along) - Math.min(...along)
+          // Allow the depth of one flute, independent of the size of the stone.
+          expect(widths[k]).toBeLessThanOrEqual(width * 1.14)
+          widths[k] = width
+        }
+        row = next
+      }
+    }
+  }
+})
+
+it('follows a creased vault as its daylight changes and releases only its own geometry', () => {
+  const plan = hangingPair()
+  const host = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial())
+  const release = vi.spyOn(host.material, 'dispose')
+  const finds = new THREE.MeshBasicMaterial()
   for (const lod of [0, 1, 2] as const) {
     const group = new CavernWondersObject(plan, finds, 0, 0, true, lod, [], undefined, host)
     const mesh = group.levelMeshes[0]

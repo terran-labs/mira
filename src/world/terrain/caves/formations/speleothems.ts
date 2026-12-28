@@ -165,12 +165,11 @@ function emitDrip(
   const centre = sample(s.x, s.z, s.y, up, up ? 1.5 : 1.2)
   if (!centre) return false
   const sheet = s.kind === 'curtain'
-  const sides = [18, 9, 7][lod]
+  const sides = (sheet ? [18, 14, 8] : [18, 9, 7])[lod]
   const phase = (s.seed % 251) * (2 * Math.PI / 251)
   const r = s.radius
   const rim: RockHit[] = []
   const rx: number[] = [], rz: number[] = []
-  const ribs: number[] = []
   const flutes = lod === 0 ? 5 : 3
   for (let i = 0; i < sides; i++) {
     const a = i * Math.PI * 2 / sides + phase
@@ -185,7 +184,7 @@ function emitDrip(
     }
     if (!hit) return false
     rim.push(hit)
-    rx.push(dx); rz.push(dz); ribs.push(rib)
+    rx.push(dx); rz.push(dz)
   }
   const length = Math.max(0.55, s.length + dir * (s.y - centre.y))
   const triangle = (a: number, b: number, d: number) => {
@@ -224,28 +223,34 @@ function emitDrip(
     ring = row
   }
 
-  // Cut across a ceiling joint. The two halves close on the same edge,
-  // so the saddle between the drops is continuous even when seen from below.
+  // The saddle is two round sections with one common chord. Omit the
+  // chord on the way down from the roof, then walk it in opposite directions
+  // on the two lobes. The same corner indices carry the normals through.
   const tau = Math.PI * 2
   const half = Math.floor(sides / 2)
   const joint = Math.atan2(c.dirZ, c.dirX) + 0.48 * Math.sin(phase)
   const start = sheet ? (sides + Math.round((joint - phase) * sides / tau) % sides) % sides : 0
-  const angle = phase + start * tau / sides
+  const angle = sheet ? joint : phase
   const cs = Math.cos(angle), sn = Math.sin(angle)
-  const shoulder = sheet ? 0.24 : 0.085
+  const shoulder = sheet ? 0.255 : 0.085
+  const radius = r * (sheet ? 0.79 : 1.14)
+  const offset = radius * Math.cos(Math.PI / (half + 1))
+  const around = (i: number, side: number) => side === 0 ? tau * i / sides
+    : (2 * i + 1) * Math.PI / (half + 1) - side * Math.PI / 2
   ring = ring.slice(start).concat(ring.slice(0, start))
   if (sheet) {
-    for (const u of lod === 0 ? [0.08, shoulder] : [shoulder]) {
+    for (const u of lod === 2 ? [shoulder] : [0.095, shoulder]) {
       const row: number[] = []
       for (let i = 0; i < sides; i++) {
-        const a = Math.PI * (i < half ? i / half : 1 + (i - half) / (sides - half))
-        const across = Math.sin(a)
-        const fold = Math.sin(5 * across + phase) - Math.sin(phase)
-        const x = r * (Math.cos(a) * (0.88 - 2.1 * u + 0.3 * across * across) + 0.24 * fold)
-        const z = r * across * (1.96 - 1.8 * u)
-        const slope = (rim[(i + start) % sides].y - centre.y) * (0.47 - u * 1.8)
-        const y = centre.y + slope - u * length * (0.88 + 0.19 * Math.abs(across))
-        row.push(point(s.x + cs * x - sn * z, y, s.z + sn * x + cs * z, centre, u, fold))
+        const side = i < half ? 1 : -1
+        const a = around(i % half, side)
+        const x = radius * Math.cos(a), z = side * offset + radius * Math.sin(a)
+        const flare = u === shoulder ? 0 : 0.34
+        const k = (i + start) % sides
+        const dx = (cs * x - sn * z) * (1 - flare) + rx[k] * flare * 0.68
+        const dz = (sn * x + cs * z) * (1 - flare) + rz[k] * flare * 0.68
+        const y = centre.y - u * length + (rim[k].y - centre.y) * flare
+        row.push(point(s.x + dx, y, s.z + dz, centre, u, 0))
       }
       join(ring, row)
       ring = row
@@ -255,34 +260,37 @@ function emitDrip(
   // Narrow each lobe around its own bent axis, ending on a rounded cap.
   const drop = (first: number[], side: number) => {
     const n = first.length
-    const rows = (sheet ? [14, 5, 3] : [9, 5, 3])[lod]
+    const rows = (sheet ? [14, 6, 3] : [9, 5, 3])[lod]
     const spin = phase + side * 1.8
     const short = side < 0
     const height = length * (short ? 0.68 + 0.06 * Math.sin(phase) : 1)
-    const radius = r * (short ? 0.64 : sheet ? 0.79 : 1.14)
     const cap = Math.min(radius * 0.38, up ? 0.14 : 0.077)
-    const baseY = length * (sheet ? 0.32 : shoulder)
+    const baseY = length * shoulder
     let row = first
     let cx = s.x, cz = s.z
-    for (let j = 0; j < rows; j++) {
+    // For a fork the saddle already supplied row zero. Carry its exact
+    // section into the taper before introducing bend and fluting.
+    for (let j = sheet ? 1 : 0; j < rows; j++) {
       const t = Math.min(1, j / (rows - 2))
       const round = j === rows - 1
       const h = baseY + t * (height - cap - baseY) + (round ? 0.72 * cap : 0)
-      const bend = 0.14 * Math.sin(3.5 * t + spin) + 0.11 * t
-      const spread = side * (0.89 + 0.14 * t)
+      const bend = 0.14 * (Math.sin(3.5 * t + spin) - (sheet ? Math.sin(spin) : 0)) + 0.11 * t
+      const spread = side * (offset / r + 0.18 * t)
       cx = s.x + r * (cs * bend - sn * spread)
       cz = s.z + r * (sn * bend + cs * spread)
       const taper = Math.pow(1 - t, up ? 0.56 : 1.12)
       const width = round ? 0.69 * cap : cap + (radius - cap) * taper
-      const rings = 1 + 0.066 * Math.sin(21 * t + spin + 1.4 * Math.sin(5 * t))
+      const rings = 0.066 * Math.sin(21 * t + spin + 1.4 * Math.sin(5 * t))
+      const relief = (1 - t) * (sheet ? Math.min(1, 3 * t) : 1)
       const next: number[] = []
       for (let i = 0; i < n; i++) {
-        const a = angle + (sheet ? (side < 0 ? Math.PI : 0) - Math.PI / 2 + Math.PI / n : 0) + tau * i / n
+        const a = angle + around(i, side)
         const rib = Math.sin((n > 12 ? 5 : 3) * a + spin + 0.64 * t + 0.25 * Math.sin(2 * a))
-        const w = width * (1 + (rings - 1 + 0.14 * rib) * (1 - t))
+        const w = width * (1 + (rings + 0.14 * rib) * relief)
         const slope = sheet ? 0 : (rim[i].y - centre.y) * 0.33 * (1 - t) ** 2
         next.push(point(cx + w * Math.cos(a), centre.y + slope + dir * h, cz + w * Math.sin(a),
-          centre, h / height, rib))
+          centre, sheet ? shoulder + (1 - shoulder) * (h - baseY) / (height - baseY) : h / height,
+          sheet ? rib * Math.min(1, 3 * t) : rib))
       }
       join(row, next)
       row = next
