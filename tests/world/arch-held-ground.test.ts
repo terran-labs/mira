@@ -125,6 +125,12 @@ describe('the world arch on ground somebody shapes', () => {
     expect(joined.worldArchSite()).toEqual(place)
     expect(Buffer.from(joined.data.heights.buffer).equals(Buffer.from(t.data.heights.buffer))).toBe(true)
     expect(joined.data.shaped).toBe(true)
+    // The worker sent the ground for the saved seats too, as a page without the ring builds it.
+    params.set(worldArch.def.id, false, 'preset')
+    const unheld = loaded(seed).data.heights
+    for (const data of [t.data, joined.data]) {
+      expect(Buffer.from(data.withoutArch!.heights.buffer).equals(Buffer.from(unheld.buffer))).toBe(true)
+    }
   }, 60_000)
 
   it.each(['alpine', 'desert'])('%s: stays where it is, with its foot on the ground, over pits dug under it and 40 m beside it', async recipe => {

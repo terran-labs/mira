@@ -659,6 +659,11 @@ function openRails(primitives: ArchPrimitive[]): ArchPrimitive[] {
   })
 }
 
+/** Does the foot of a piece meet a level top? Use the same allowance for joining and for support. */
+export function onPieceTop(tops: ReturnType<typeof pieceTops>, x: number, y: number, z: number, size: number, slack: number): boolean {
+  return tops.some(t => Math.abs(y - t.y) < 0.8 && Math.hypot(tileDelta(x, t.x, size), tileDelta(z, t.z, size)) < t.r + slack)
+}
+
 /** Which pieces stand together: an island, and every other its bridges reach. For each piece, the index of the first of them. */
 export const standingTogether = (pieces: readonly BuildPiece[]): number[] => islands(pieces, true)
 
@@ -674,7 +679,7 @@ function islands(pieces: readonly BuildPiece[], bridged = false): number[] {
   const tops = pieces.map(p => solid(p) ? pieceTops(p) : [])
   const size = buildTileSize()
   const onTop = (x: number, y: number, z: number, j: number, slack: number) =>
-    tops[j].some(t => Math.abs(y - t.y) < 0.8 && Math.hypot(tileDelta(x, t.x, size), tileDelta(z, t.z, size)) < t.r + slack)
+    onPieceTop(tops[j], x, y, z, size, slack)
 
   for (let i = 0; i < pieces.length; i++) {
     const a = pieces[i]

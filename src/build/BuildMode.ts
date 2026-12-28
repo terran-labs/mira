@@ -55,7 +55,7 @@ import { blockedByVehicle, clearArrival, movedFrom, piecesToHold } from './vehic
 import { MADE_WITH_NOTHING, reshapeAsk, type MadeWith } from './reshapeAsk'
 import { bedHeight, brushwork, carriedBy, keepSeats, readSeats, reseated, reseatedToo, seatHeight, takeSeats, type Seats } from './seating'
 import './build-mode.css'
-import { ARCH_WAY_OPEN, inArchWay, pieceInArchWay } from '../world/arch/archPieces'
+import { ARCH_WAY_OPEN, inArchWay, pieceInArchWay, standingByArch } from '../world/arch/archPieces'
 import type { ArchSite } from '../world/arch/contract'
 import { setDryPockets } from '../world/water/dryPocket'
 import { waterWaveHeight } from '../world/water/params'
@@ -75,6 +75,9 @@ export interface BuildHost {
   groundHeld?(x: number, z: number): boolean
   /** Where this world's arch stands, or null: nothing is built in the way through it (arch/archPieces.ts). Absent: there is none. */
   arch?(): ArchSite | null
+  /** Absolute change in ground height from holding the way clear, and the original seating surface. */
+  archGroundChange?(): ((x: number, z: number) => number) | undefined
+  seatBeforeArch?(x: number, z: number, bed?: boolean): number | undefined
   /** The liquid at a point, and where it stands without its waves. Absent: no seabed dome is offered. */
   liquidKindAt?(x: number, z: number): 'water' | 'lava' | null
   liquidLevelAt?(x: number, z: number): number
@@ -843,7 +846,7 @@ export class BuildMode {
    */
   private clearOfArch(pieces: readonly BuildPiece[]): readonly BuildPiece[] {
     const arch = this.host.arch?.()
-    return arch ? pieces.filter(p => !pieceInArchWay(arch, p, this.world(), this.size)) : pieces
+    return arch ? standingByArch(arch, pieces, this.world(), this.size, this.host.archGroundChange?.()) : pieces
   }
 
   private refuse(text: string): void {
@@ -998,7 +1001,12 @@ export class BuildMode {
   }
 
   /** What a piece stands on: the ground or the water over it, and for a seabed dome the sea's floor. */
-  private readonly underneath = (x: number, z: number, bed?: boolean): number => bed ? this.host.heightAt(x, z) : this.surface(x, z)
+  private readonly drawnSurface = (x: number, z: number, bed?: boolean): number => bed ? this.host.heightAt(x, z) : this.surface(x, z)
+  private readonly savedSurface = (x: number, z: number, bed?: boolean): number =>
+    this.host.seatBeforeArch?.(x, z, bed) ?? this.drawnSurface(x, z, bed)
+
+  /** Neither making a seat nor following one can take a height from the ring's bank. */
+  private get underneath() { return this.host.arch?.() ? this.savedSurface : this.drawnSurface }
 
   private pick(groundOnly = false): Hit | null {
     const p = this.pointer
@@ -1082,7 +1090,9 @@ export class BuildMode {
     this.awaitingGuest = !!piece && this.host.arriving?.() === true
     this.parkedUnder = !!piece && !this.awaitingGuest && this.blockedByVehicle(piece)
     if (this.parkedUnder || this.awaitingGuest) return null
-    this.rule = piece && (this.roomRule(piece) ?? (this.clearOfArch([piece]).length ? this.guestRule('p', piece) : ARCH_WAY_OPEN))
+    const arch = this.host.arch?.()
+    this.rule = piece && (this.roomRule(piece) ?? (arch && pieceInArchWay(arch, piece, this.world(), this.size, this.host.archGroundChange?.())
+      ? ARCH_WAY_OPEN : this.guestRule('p', piece)))
     return this.rule ? null : piece
   }
 
@@ -1163,8 +1173,8 @@ export class BuildMode {
     this.cameBackTo = null
     let y = at.y
     // Only while they are still where the reload set them down.
-    const pieces = this.clearOfArch(this.now.p)
-    const lifted = pieces === this.now.p ? this.lifted : new Map([...this.lifted].filter(([, piece]) => this.clearOfArch([piece]).length))
+    const pieces = this.mayStand
+    const lifted = pieces === this.now.p ? this.lifted : new Map([...this.lifted].filter(([, piece]) => pieces.some(p => p.id === piece.id)))
     const by = saved && Math.hypot(wrapDelta(saved.x, at.x, this.size), wrapDelta(saved.z, at.z, this.size)) < 1 ? carriedBy(saved, lifted, pieces, this.size) : 0
     if (saved && by) {
       y = Math.max(saved.y + by, this.host.heightAt(at.x, at.z) + rest)

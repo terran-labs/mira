@@ -100,6 +100,7 @@ scope.onmessage = event => {
       if (world.treeOriginalSlots) transfer.push(world.treeOriginalSlots.buffer)
       if (world.treePlan) transfer.push(world.treePlan.buffer)
     }
+    if (data.withoutArch) transfer.push(data.withoutArch.heights.buffer)
     if (realHoles) transfer.push(...realHoleTransfers(realHoles))
     if (rtin) transfer.push(...rtinTransfers(rtin))
     const forCaves = caves !== undefined && data.caverns?.length ? keepForCaves(data) : null

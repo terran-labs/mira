@@ -350,6 +350,8 @@ export interface TerrainData {
    * moves only what it touches (madeGround.ts). Absent on a world nobody has shaped, which is its own.
    */
   made?: TerrainData
+  /** Player ground and water before the arch holds its way clear. Only needed for seating builds. */
+  withoutArch?: Pick<TerrainData, 'heights' | 'lava'>
   /** Trees, five numbers each: x, y, z, scale, species. Filled by the forest pass. */
   trees: Float32Array
   /** Each retained tree's accepted slot before grove compaction. Absent when slots are unchanged. */
@@ -428,7 +430,7 @@ export interface GenerateOptions {
   /** On a shaped world, make the unshaped one too (TerrainData.made): for whoever does not already hold it. */
   made?: boolean
   /** Find the arch on the untouched planet so the player passes hold its ground (#993). */
-  arch?: { readonly key: string; find(planet: TerrainData): ArchSite }
+  arch?: { readonly key: string; find(planet: TerrainData): ArchSite; finish(data: TerrainData): TerrainData }
   /** Called as each pass finishes, and during a long one, with its name: the terrain worker reports it is still at work (#840). */
   onPass?: (name: string) => void
 }
@@ -2115,6 +2117,19 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
         lastPlanet.arch = { key: arch.key, site }
         timings.worldArch = now() - from
         options.onPass?.('worldArch')
+      }
+      // A saved clearance belongs to the player's ground. Replay only the ground passes
+      // without the ring, from the same sealed planet. No second forest or scenery pass.
+      const { sculpt, paths, pathTuning } = options
+      if (sculpt?.length || paths?.r.length || paths?.s.length) {
+        const from = now(), original = structuredClone(data)
+        sealSeam(original)
+        const { after: edits } = splitPasses([], { sculpt, paths, pathTuning })
+        for (const pass of edits) pass.run(original)
+        const { heights, lava } = arch.finish(complete(original, []))
+        data.withoutArch = { heights, lava }
+        timings.withoutArch = now() - from
+        options.onPass?.('withoutArch')
       }
       data.worldArch = lastPlanet.arch.site
     }
