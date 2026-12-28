@@ -30,9 +30,11 @@ const toPlayer = new T.Vector3()
 type Ground = Pick<Terrain, 'heightAt' | 'renderHeightAt' | 'surfaceAt' | 'liquidHeightAt' | 'lookIndex' | 'onRegenerate'>
 type Sky = Pick<Environment, 'sunColor' | 'lightDirection' | 'horizonColor'> & { sunDirection?: T.Vector3 }
 
-/** Whether loose snow lies here to blow. Alpine's meadows and rock have none, nor has Glacial's bare slate (#1441). */
-function loose(ground: Ground, alpine: boolean, x: number, z: number) {
+/** Whether loose snow lies here to blow. Alpine's meadows and rock have none, nor has Glacial's bare slate (#1441).
+ * With `crossing`, also where it only blows across: a track or a road through the snow. */
+function loose(ground: Ground, alpine: boolean, x: number, z: number, crossing = false) {
   const kind = ground.surfaceAt?.(x, z)
+  if (crossing && (kind === 'track' || kind === 'road')) return true
   return alpine ? kind === 'snow' : kind === undefined || kind === 'snow' || kind === 'ice'
 }
 
@@ -110,7 +112,7 @@ class Gusts {
       const angle = heading + (random() - .5) * .46
       const dx = Math.cos(angle), dz = Math.sin(angle)
       const length = 9 + random() * 8, height = .48 + random() * .9
-      const line = this.line
+      const snowy = loose(ground, alpine, cx, cz), line = this.line
       for (let j = 0; j <= steps; j++) {
         const u = j / steps, along = length * (u - .5), bend = .46 * Math.sin(7 * u + phase * 23)
         const px = line[3 * j] = cx + dx * along - dz * bend, pz = line[3 * j + 2] = cz + dz * along + dx * bend
@@ -126,7 +128,7 @@ class Gusts {
         // The steeper of the two steps beside the point, so that a steep step fades at both of its ends.
         const steep = Math.max(j > 0 ? this.climb(i - 3, i) : 0, j < steps ? this.climb(i, i + 3) : 0)
         const rest = 1 - T.MathUtils.smoothstep(steep, lies, hangs)
-        const dry = rest > 0 && y >= (ground.liquidHeightAt?.(px, pz) ?? -Infinity) && loose(ground, alpine, px, pz)
+        const dry = snowy && rest > 0 && y >= (ground.liquidHeightAt?.(px, pz) ?? -Infinity) && loose(ground, alpine, px, pz, true)
         const k = index * vertices + 2 * j
         for (let edge = 0; edge < 2; edge++) {
           const rise = dry ? edge * height * (u * .36 + .64) : 0
@@ -288,9 +290,7 @@ export class Spindrift implements System {
 
   /** Crystals hang over a Glacial track as they do over the snow beside it; only bare rock has none. */
   private airborne(alpine: boolean, eye: T.Vector3) {
-    if (loose(this.ground, alpine, eye.x, eye.z)) return true
-    const kind = this.ground.surfaceAt?.(eye.x, eye.z)
-    return !alpine && (kind === 'track' || kind === 'road')
+    return loose(this.ground, alpine, eye.x, eye.z, !alpine)
   }
 
   update(dt: number) {
