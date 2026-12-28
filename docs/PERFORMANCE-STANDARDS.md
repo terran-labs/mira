@@ -156,6 +156,7 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | `sky.atmoRaySteps` | 4 | 4 | 6 | 8 | 10 | 12 |
 | `sky.viewLut` | 0 | 0 | 0 | 0 | 0 | 0 |
 | `sky.ionoLayers` | 0 | 0 | 4 | 6 | 8 | 8 |
+| `sky.volcanicSteps` | 0 | 0 | 6 | 8 | 10 | 12 |
 | `post.ao` | 0 | 0 | 0 | 0 | default | default |
 | `post.contact` | 0 | 0 | 0 | 0 | 0 | 0 |
 | `post.bloom` | 0 | 0 | 0 | default | default | default |
@@ -205,6 +206,8 @@ Volumetric fog (`post.volumetricFogSteps`, setting `post.volumetricFog`, issue #
 Land shadows (`light.landShadow`, issue #357, 5 December 2026; graduated to default 9 December 2026) are on at Medium and above on desktops and High and above on phones and tablets (`MOBILE_PRESET_OVERRIDES`), and off at Minimal and Low, which draw no sun shadows. Where on, every lit surface reads the terrain shade once (one bilinear four-channel half-float sample and two smoothsteps): the sun's shadow node takes the lesser of it and the cascades, and the hemisphere light's sky colour is scaled by the same read. The read is part of the light graph from the first time the setting is on in a page, and stays: that first time makes the sun's shadow node and the hemisphere light anew and rebuilds the lit materials behind the settings veil, as a change of `gfx.shadowQuality` does. After it, off is a uniform at 0, so a change between Low and Medium builds nothing for it; the cost is that a page which has had it on keeps the one read in its lit shaders at Minimal and Low, where its result is multiplied out (6 December 2026: making the lights anew at every crossing rebuilt every lit material, about 50 programs a crossing on WebGL 2 in desktop Chrome, some of them after the veil had lifted). A page that never has it on has it in no shader. The sea reads it at every level behind a uniform that is 0 while the setting is off, so the read is skipped. Each sweep also smooths two 256 by 256 fields on the main thread.
 
 The land shadow glides between sweeps (issue #416, 7 December 2026; `src/world/weather/terrainShade.ts`). The one terrain shade texture holds two sweeps, the one before in red and green and the latest in blue and alpha, and every reader mixes them by one uniform: no second texture and no extra sampler, because the Volcanic ground's shader at Ultra already uses all 16. The light must turn 0.33 degrees before the next sweep under a high sun, down to 0.085 degrees under a low one, with at least 200 ms down to 60 ms between sweeps. A sweep is done in six stages, one a frame (the sweep, four smoothing passes, the packing), and the new texture is copied in whole when the shadow has arrived at the latest sweep. Measured once in headless desktop Chrome (M2 Max, WebGPU, Cinematic, Alpine seed 4, built bundle, sun 8.6 to 7.8 degrees and sinking, 7 December 2026, `state.work` of the terrain shade): 12.8 ms of shade work over 171 frames, 0.075 ms a frame on average, 1.3 ms at most in one frame, 5 sweeps. Under a loaded machine the same run read 0.45 to 1.1 ms a frame, which is the machine and not evidence. Not measured on the reference phone.
+
+The volcanic skies over Fire and its obsidian country (`weather.volcanicSkyRegime`, issue #1373, 26 and 27 December 2026; `src/world/sky/volcanicNodes.ts`) are drawn in the sky's own shader: no draw, pass, render target, texture or sampler. Only the chosen sky's branch is in the graph, so choosing another rebuilds the dome behind the cover, and no other world's sky carries any of it. Everything else is a uniform and builds nothing: the level's detail (`sky.volcanicSteps`, a `PRESET_TABLE` row), the sky's settings and seed (`weather.volcanicSky*`, `weather.volcanicRing*`, `weather.volcanicLenticularCaps`, `weather.volcanicStormRate`, `weather.volcanicAshRays`), and the light, which is the land's own key, sky fill and ground bounce handed over once a frame on the CPU. The dry lightning plume marches the level's steps on the sky pixels its column covers, two 3D noise reads a step and three above 6 steps, and stops where the column is opaque. Minimal and Low take 0 steps: one flat layer with no 3D noise, a stroke with no forks, and the ring, the caps and the ash without their fine noise and shafts. From Medium up the step counts are the ones the first version took from `sky.atmoRaySteps`, and a phone takes 8 at most. The lighting adds a few multiplies a covered sky pixel. Its frame cost has not been measured on the reference phone or on an idle desktop.
 
 Blue sunsets (`sky.blueSunset`, a world setting, issue #449, 8 December 2026) add no texture, sampler, uniform or shader code: the setting changes the two tints the sky already takes as uniforms (`glowTint`, the twilight tint), worked out on the CPU when the sky's settings change.
 
@@ -384,6 +387,7 @@ Phone and tablet levels (`MOBILE_LEVELS`) and every row from the settings table 
 | `sky.atmoRaySteps` | 4 | 4 | 4 | 6 | 8 | 10 |
 | `sky.viewLut` | 1 | 1 | 1 | 1 | 0 | 0 |
 | `sky.ionoLayers` | 0 | 0 | 3 | 4 | 6 | 8 |
+| `sky.volcanicSteps` | 0 | 0 | 4 | 6 | 8 | 8 |
 | `post.ao` | 0 | 0 | 0 | 0 | 0 | default |
 | `post.contact` | 0 | 0 | 0 | 0 | 0 | default |
 | `post.temporal` | false | false | false | false | false | true |
@@ -451,6 +455,11 @@ How the governor applies them:
   the world; the idle lobby can still prepare retained vehicle and equipment looks. On
   the Fold8 the covered loop at 120 ticks a second held the main thread 40 to 50 per cent busy
   behind a lobby that drew at 30 (4 December 2026, `tools/lobby-timeline.mjs`).
+- **The galaxy is drawn only while it can be seen.** Its last picture is the cloud over an entry. Once
+  the shell has faded it out over the world, `Galaxy.restUnseen` stops its loop for the rest of the
+  fall; `home()` or the next flight starts it again (#904). On a Pixel 11 Pro entering Alpine, the longest
+  frame as the player gets the controls was 48, 51 and 64 ms with it, against 174 to 370 ms without
+  (28 December 2026): the browser then destroys the lobby's graphics contexts without waiting for its frames.
 - **Render resolution follows the player's setting** (6 December 2026, #412). On Auto, the
   governor starts at the level's pixel ratio and changes it with frame time and heat, up to
   the lower of native resolution and the maximum automatic render scale. A manual percentage
@@ -591,6 +600,22 @@ another 2 m cell. Beside Trade Wind Harbour's 58 pieces it takes 0.09 ms at the 
 percentile and 2.4 ms at worst over 2,500 redraws (Node on the Nexus Mac, an M3 Ultra busy with other jobs,
 25 December 2026). The read's cost under water, and any of this on a phone, is not measured yet.
 
+**Caustics from the water's optics (#1469, owner approved 27 December 2026).** Caustics are worked out from
+the waves in two forms, and a device draws the one it can carry (`src/world/water/causticOptics.ts`).
+Phones from Medium, a desktop at Medium, WebGL 2 and any device without a texture to spare use the
+per-pixel form (`causticPatternWaves` in `src/world/water/underwater.ts`): seven waves, no texture, no
+pass, and from Medium one step back along the ray (`water.causticRefine`). Low keeps the seven waves
+without that step. Minimal draws none. A desktop at High and above on WebGPU draws the traced map
+(`src/world/water/causticMap.ts`, `water.causticMap`): one pass a frame of a 288 by 288 grid, drawn
+twice, into one 1536 by 768 half-float target with its smaller sizes, about 12.6 MB. A lit shader reads
+that map as one sampled texture and no sampler, texel by texel, so the ground's 16 samplers of 16 are
+untouched (#1262). A desktop asks its adapter for 18 sampled textures instead of 17, and the map is
+compiled only where 18 were granted (`causticMapFits` in `src/core/textureBudget.ts`); a device granted
+16 or 17 keeps every sun cascade it had and uses the per-pixel form. `?textures=16` therefore turns the
+map off for a visit, and `?causticMap=0` and `?causticMap=1` hold it off or ask for it at every level. The choice between the forms is a uniform in shaders that hold both, so a change
+of level builds nothing, and the map's own pipeline is built behind the entry cover. Held by
+`tests/water/caustics-optics-1469.test.ts`. Frame cost has not been measured on any device.
+
 **Alpine redwoods (#1044, 24 December 2026).** Measured from the generated meshes at
 unit scale. Each cell gives triangles / vertices. Near includes the middle mesh and
 its extra detail. The game bakes the middle mesh for the distant picture. Only mature
@@ -671,9 +696,23 @@ existing draw. With the fill enabled, the game updates the direct-sun share for 
 nearby cavern per frame, and measures again only after the sun has moved by a degree
 (`Caverns.setSun`, `sunReach.ts`).
 
+Cave planning (#1383) checks the distance to roads and the caldera before measuring
+the exact footprint. A descent also checks changed ground for other hazards. If a route hits
+a fixed obstacle or lacks rock overhead, raising its floor cannot save it. Excess rock can
+still allow a shallower descent. The descent indexes fixed obstacles by grid square
+and tests their exact radii nearby. The Alpine forest survey shares the first hillside
+plan with the final cut before either pass alters the ground. Later sites stay separate.
+
 During play, caverns prepare their far meshes with the world and build their near meshes and
 colliders when the camera or a moving body approaches. Calls without a camera build eagerly
 (`#151`, 13 December 2026; `Caverns.ts`).
+
+The terrain worker builds the great hall (#1383) with the near cave and transfers its
+stone, separate collision mesh and floor shading. The stone shares the dripstone draw.
+At an ordinary landing outside the hall's reach there is no hall wait. On an arrival
+near a hall the cover can wait up to two seconds alongside the existing settle step.
+A late reply waits until the hall is out of sight or beyond 60 m and the vehicle is
+clear before the columns and their collision appear together.
 
 Cave mineral finds (#724, 15 December 2026; `caveFinds.ts`) replace the #662 shard scatter: two to
 five finds a cave (`FINDS_PER_CAVE`), one draw a cave in one shared pipeline (`cave-finds`), built
@@ -975,6 +1014,9 @@ bundle and a bitmap is a separate request and megabytes on a phone. What the bui
   into the page for the loading bar, and the build fails if the emitted files do not add up to
   it. The physics WebAssembly, dynamically imported chunks, worklets and workers are outside it
   and load behind the lobby.
+- **DDGI workers** (#1339) load only for the desktop WebGPU triangle tracing trial.
+  Isolated pages use the parallel worker and other pages use the single worker. In a
+  production build the Blob retry reuses the same compiled file for each worker.
 - **Third-party code is split under half a megabyte a file** (`vite.config.ts`: the `three`
   and `vendor` groups, `maxSize` 480,000 bytes), so the loading bar counts files as they
   finish; the game's own code stays one file because its circular imports ran in the wrong

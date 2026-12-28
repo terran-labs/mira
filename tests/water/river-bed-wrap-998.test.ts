@@ -162,9 +162,8 @@ describe('river stones across the edge of a wrapping world (#998)', () => {
     const materialSrc = readFileSync(resolve(import.meta.dirname, '../../src/world/terrain/material.ts'), 'utf8')
     expect(materialSrc).toMatch(/shadeRiverBed\(p,\s*out,\s*\{[\s\S]*?\bshaded:\s*pN\b/)
 
-    // Both precision paths use the shared receiver for river and sea caustics.
+    // River and sea caustics share one receiver, at one precision since #1469.
     const receiver = readFileSync(resolve(import.meta.dirname, '../../src/world/water/underwater.ts'), 'utf8')
-    expect(receiver).toContain('pXZ: shadeAt(p).xz')
     expect(receiver).toContain('const proj = shadeAt(p).xz.sub(causticSunShift')
   })
 

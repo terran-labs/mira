@@ -136,6 +136,22 @@ type Landed = { grade: SiteGrade; spots: { x: number; z: number }[]; open: boole
 /** Whether a landing has a side with open country to face, on the ground as its base would leave it (#1119). */
 export type Opens = (height: (x: number, z: number) => number, at: { x: number; z: number }, standing: readonly Standing[]) => boolean
 export type Standing = { x: number; z: number; top: number }
+/** Solid parts that stand close together, all of them within `r` of the middle. */
+export interface StandingSquare { readonly x: number; readonly z: number; readonly r: number; readonly parts: readonly Standing[] }
+
+/** A harbour stands in thousands of parts. In squares, whatever passes a square by need not ask each part in it. */
+export function inSquares(standing: readonly Standing[], side = 12): StandingSquare[] {
+  const squares = new Map<string, Standing[]>()
+  for (const p of standing) {
+    const key = `${Math.floor(p.x / side)},${Math.floor(p.z / side)}`, square = squares.get(key)
+    if (square) square.push(p); else squares.set(key, [p])
+  }
+  // The millimetre is for rounding: a square is only ever passed by when all of its parts are.
+  return [...squares.values()].map(parts => {
+    const x = (Math.floor(parts[0].x / side) + 0.5) * side, z = (Math.floor(parts[0].z / side) + 0.5) * side
+    return { x, z, r: side * Math.SQRT1_2 + 0.001, parts }
+  })
+}
 
 /** Every solid part of a plan, with its height above the pad where it has one to drive or stand under. */
 export function standingParts(plan: SpaceBasePlan, place: (x: number, z: number) => readonly [number, number], ground: number): Standing[] {
