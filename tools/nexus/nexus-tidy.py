@@ -391,7 +391,7 @@ def tidy(p, archive, leaving, stays, now, late):
                              else 'a link leads to it' if f'{OUT.name}/{p.name}' in links() else ''))
         if own:
             return own
-    if not spare and (not archive or not archive.is_file()):
+    if not spare and (not archive or not archive.is_file() or archive.is_symlink()):  # what a link leads to can change, and the link says nothing of it
         return 'no archive'
     if not spare and time.time() - archive.lstat().st_mtime < OLD_S:
         return 'young'  # its job has just ended, however long ago it wrote the last picture
