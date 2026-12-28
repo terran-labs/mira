@@ -86,7 +86,8 @@ export function surfCrew(site:Site,slide:Slide,games:ReturnType<typeof schedule>
   function pose(t:number,round:number,cars:readonly WorldPerson[],dt:number,previous:readonly {drawn?:Move}[]) {
     for (const r of riders) {
       r.trip=r.run.sample(t,round,r.decision)
-      if (r.trip) r.hulls=r.traffic.walk(r.trip,cars,previous[r.run.id]?.drawn,dt,r.decision,t)
+      // Before pickup the court still handles visitors and their cars.
+      if (r.trip && t>=r.run.pick) r.hulls=r.traffic.walk(r.trip,cars,previous[r.run.id]?.drawn,dt,r.decision,t)
     }
     if (riders[0]?.trip) makeSpace(riders)
   }

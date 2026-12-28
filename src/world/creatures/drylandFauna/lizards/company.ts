@@ -29,6 +29,10 @@ export function residents(seed:number,shore=true) {
 }
 export type Resident = ReturnType<typeof residents>[number]
 
+// Either experienced rider can lead a trip. Both are large enough to
+// follow on a phone even on the walk before they pick up a leaf.
+export const surfGuide=(a:Resident)=>a.coat.name==='rust' || a.coat.name==='indigo'
+
 function affinity(a:Resident,b:Resident) {
   return .3*Number(a.friend===b.id)+.2*Number(b.friend===a.id)+.34*b.social
 }
@@ -54,10 +58,11 @@ export function outing(pack:Resident[],seed:number,occasion:number,activity:Acti
   const others=pack.filter(a=>a!==first).sort((a,b)=>bids[b.id]-bids[a.id])
   const members=[first.id,others[0].id]
   if (activity==='surf') {
-    // Everyone joins in once in three rounds. On the others a friend
-    // sometimes comes too, but the pair who invited them always go.
+    // Everyone joins in once in three rounds. On a trip for two,
+    // a beginner invites the keenest guide to go with them.
     if ((occasion+seed)%3===0) members.push(others[1].id,others[2].id)
     else if (bids[others[1].id]>.98) members.push(others[1].id)
+    else if (!members.some(id=>surfGuide(pack[id]))) members[1]=others.find(surfGuide)!.id
   }
   if ((invite || activity==='run') && bids[others[1].id]>.98) members.push(others[1].id)
   return members

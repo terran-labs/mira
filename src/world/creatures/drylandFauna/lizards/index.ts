@@ -17,6 +17,7 @@ import { FaunaBatch } from '../../worldFauna/batch'
 import { joint, randomStream } from '../../worldFauna/sculpt'
 import { attention, clearance, footprints, inspect, makeRoom, stride, visitor } from './traffic'
 import { court, courtMaterials, courtStandIns } from './court'
+import { surfGuide } from './company'
 import { period, play, schedule } from './games'
 import { paddleStands } from './grove'
 import { paddleBed } from './paddles'
@@ -194,12 +195,14 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
         const move=match.moves[i]
         const surf=riders?.find(r=>r.run.id===i)
         const rider=surf?.trip
-        const visiting=!rider && guest && inspect(games,match,guest,i,dry)
+        const pickup=rider && surf && local<surf.run.pick ? surf.run : undefined
+        const onFoot=!rider || !!pickup
+        const visiting=onFoot && guest && inspect(games,match,guest,i,dry,pickup)
         if (t>=horn && t<horn+1.4) {
           move.tilt+=.31*Math.sin((t-horn)*Math.PI/1.4)
           move.nod+=.36*Math.sin((t-horn)*Math.PI*4/1.4)
         }
-        if (!rider) {
+        if (onFoot) {
           makeRoom(move,hulls)
           if (continuous && a.drawn) stride(move,a.drawn,t-last,hulls,height)
         }
@@ -248,30 +251,36 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       if (!crew || !slide) return
       const round=Math.floor(t/period), local=t-round*period
       const party=crew.at(round)
-      // The link follows a name for the entire visit. Choose the biggest
-      // rider on first sight, then keep that name even on a day at home.
+      // Give the lens a guide on this trip. Keep all four names fixed,
+      // even across a day at home, so a following camera never changes rider.
       if (!order) {
         const invited=new Set(party.map(r=>r.run.id))
-        order=animals.map(a=>a.self.id).sort((a,b)=>Number(invited.has(b))-Number(invited.has(a))
+        order=animals.map(a=>a.self.id).sort((a,b)=>Number(surfGuide(animals[b].self))-Number(surfGuide(animals[a].self))
+          || Number(invited.has(b))-Number(invited.has(a))
           || animals[b].self.coat.size-animals[a].self.coat.size)
       }
       const moves=play(games,t).moves
-      const herd=order.map(id=>{
+      const positions=order.map(id=>{
         const a=animals[id], rider=party.find(r=>r.run.id===id)
         const trip=rider?.run.sample(local,round,rider.decision,true)
         const move=trip?.move??moves[id]
-        const tall=(.28+.18*(trip?.handling.hold??0)+.055*(trip?.handling.ride??0))*a.self.coat.size
+        const board=trip?.handling, size=a.self.coat.size
+        const tall=(.28+.18*(board?.hold??0)+.055*(board?.ride??0))*size
+        const body=.9*size
+        const long=board ? body+(board.length-body)*Math.max(board.hold,board.ride) : body
         const p=a.p
         if (a.root.visible && Math.abs(t-last)<.06) {
-          return {x:p.x,y:p.y,z:p.z,hx:Math.cos(p.yaw),hz:-Math.sin(p.yaw),tall}
+          return {x:p.x,y:p.y,z:p.z,hx:Math.cos(p.yaw),hz:-Math.sin(p.yaw),tall,long}
         }
         const {x,z}=world(site,move.u,move.v),yaw=Math.atan2(site.dz,site.dx)+move.heading
-        return {x,y:height(move),z,hx:Math.cos(yaw),hz:Math.sin(yaw),tall}
+        return {x,y:height(move),z,hx:Math.cos(yaw),hz:Math.sin(yaw),tall,long}
       })
-      const [one]=herd.splice(which,1)
-      return {...one,herd,keep:7,long:1.5,roaming:true,about:()=>({
+      // The lens can switch to a neighbour facing it. Reserve the two
+      // smaller friends' space without offering them as camera subjects.
+      const herd=positions.slice(0,2).filter((_,i)=>i!==which)
+      return {...positions[which],herd,keep:7,roaming:true,about:()=>({
         home:site.x,hour:16.5,
-        way:[site,...[...Array.from({length:24},(_,i)=>circuit(i*Math.PI/12)),...(site.shelves??[])]
+        way:[site,...positions.slice(2),...[...Array.from({length:24},(_,i)=>circuit(i*Math.PI/12)),...(site.shelves??[])]
           .map(p=>world(site,p.u,p.v)),...slide.plants,...party.flatMap(({run})=>run.sweep.filter((_,i)=>i%8===0)
           .map(p=>world(site,p.u,p.v)))],
       })}

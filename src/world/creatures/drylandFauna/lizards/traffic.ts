@@ -68,14 +68,16 @@ type Guest=NonNullable<ReturnType<typeof visitor>>
 /** A curious scout advances first. Friends trail her by a few strides,
  * fan out to inspect the driver, then lose interest at different times.
  * No "first seen" timestamp: a reconnect can sample the same visit. */
-export function inspect(plan:Plan,match:Match,h:Guest,i:number,dry:(u:number,v:number)=>boolean) {
+export function inspect(plan:Plan,match:Match,h:Guest,i:number,dry:(u:number,v:number)=>boolean,
+    pickup?:{pick:number;plant:Move}) {
   const m=match.moves[i], self=plan.pack[i]
   const grid=match.game==='grid', free=match.t<outings*tagRound
   const turn=grid ? match.t-gridStart-8 : match.leg
   const invited=grid ? match.curious.filter(j=>!match.cast.includes(j)) : match.curious
   const rank=invited.indexOf(i)
-  const clock=turn-.92*rank
-  const end=tagRound-1.45*rank
+  const delay=(pickup ? .42 : .92)*rank
+  const clock=turn-delay
+  const end=pickup ? pickup.pick-delay : tagRound-1.45*rank
   if (rank<0 || !(grid || (free && match.slot%7%2===0)) || clock<=0 || clock>=end) return false
   const running=Math.hypot(h.du,h.dv)
   const follow=ease(running/1.5)
@@ -88,7 +90,7 @@ export function inspect(plan:Plan,match:Match,h:Guest,i:number,dry:(u:number,v:n
   const back=Math.atan2(-h.dv,-h.du)
   const angle=away+angleDiff(back-away)*follow+side*.56
   const u=h.u+radius*Math.cos(angle), v=h.v+radius*Math.sin(angle)
-  const visit=dry(u,v) ? h.visit : 0
+  const visit=dry(u,v) ? h.visit*(pickup ? ease(clock/.65) : 1) : 0
   if (!visit && !h.settle) return false
   const seat=sit(u,v,angle+Math.PI)
   seat.tilt=.27*Math.sin(3*clock+i)
@@ -96,8 +98,12 @@ export function inspect(plan:Plan,match:Match,h:Guest,i:number,dry:(u:number,v:n
   seat.look=.18*Math.sin(2*clock+i)
   seat.speed=running
   const first=plan.choice(match.slot+Number(grid)).seats[i]
-  const last=plan.choice(match.slot+1).seats[i]
-  const approach=clock<end/2 ? walk(first,seat,clock,5.6) : walk(seat,last,clock-end+5.6,5.6)
+  // An invited rider can still come and look before the leaf is ready.
+  // Finish the visit at the fallen leaf so both hands are free to lift it.
+  const last=pickup?.plant??plan.choice(match.slot+1).seats[i]
+  const turnAt=pickup ? Math.min(3.5,end*.45) : end/2
+  const approach=clock<turnAt ? walk(first,seat,clock,pickup ? turnAt : 5.6)
+    : pickup ? walk(seat,last,clock-turnAt,end-turnAt) : walk(seat,last,clock-end+5.6,5.6)
   // The ordinary outing can be on the far side of the pool. Stay near
   // the rocks while deciding, even if this lizard was due to race.
   const rest=h.settle ? walk(first,last,clock,end) : m

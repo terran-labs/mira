@@ -50,6 +50,7 @@ describe('Surfing a fallen paddle leaf',()=>{
     for(let round=0;round<6;round++) {
       const riders=a.clock(0,round,[],false)
       expect(riders.length).toBeGreaterThanOrEqual(2)
+      expect(riders.some(({run})=>run.id===2 || run.id===3),'A guide joins the public ride').toBe(true)
       const b=crew()
       drain(b.prepare(period*round+37))
       expect(b.riders.map(r=>r.run.id)).toEqual(riders.map(r=>r.run.id))
@@ -485,7 +486,12 @@ describe('Surfing a fallen paddle leaf',()=>{
       const ask=(t:number,who='lizard-surf'):Whereabouts|undefined=>system.whereabouts?.(who,t)
       const crew=scene.getObjectByName('Desert Lizards')!.userData.fauna.groups.find((g:{crew:unknown})=>g.crew)
       const here=ask(clock)!
-      expect(here.herd).toHaveLength(3)
+      expect(here.herd).toHaveLength(1)
+      const reserved=here.about!().way
+      for (const name of ['lizard-surf:2','lizard-surf:3']) {
+        const small=ask(clock,name)!
+        expect(reserved.some(p=>Math.hypot(p.x-small.x,p.z-small.z)<.01)).toBe(true)
+      }
       expect(ask(clock,'lizard-surf:4')).toBeUndefined()
       expect(memberOf('desert-lizard:1','lizard-surf')).toBeUndefined()
       const root=crew.animals[run.id].root
