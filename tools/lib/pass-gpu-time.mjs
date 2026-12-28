@@ -41,7 +41,8 @@ export async function passGpuTimes(page, { frames = 24 } = {}) {
     const ownDraw = Object.hasOwn(b, 'draw'), draw = b.draw
     /** The passes of the frame being drawn, in order. */
     let passes = []
-    const stamp = (_type, _uid, descriptor) => {
+    const stamp = (...args) => {
+      const descriptor = args.at(-1) // r188 dropped the leading query type.
       if (passes.length * 2 + 2 > count) throw Error('Too many passes for one timestamp sample')
       const target = renderer.getRenderTarget()
       const texture = target?.textures?.[0] ?? target?.texture

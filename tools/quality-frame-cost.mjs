@@ -121,7 +121,8 @@ export async function measureSnapshot({ dir = '.', browser: passedBrowser = null
             const read = pool && device.createBuffer({ size: 2048, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ })
             const init = b.initTimestampQuery
             let slots = 0
-            const stamp = (type, uid, descriptor) => {
+            const stamp = (...args) => {
+              const descriptor = args.at(-1) // r188 dropped the leading query type.
               if (slots >= pool.count) throw Error('Too many passes for this timestamp sample')
               descriptor.timestampWrites = { querySet: pool, beginningOfPassWriteIndex: slots++, endOfPassWriteIndex: slots++ }
             }
