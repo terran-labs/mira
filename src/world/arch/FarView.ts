@@ -2399,11 +2399,11 @@ export class FarView {
     // In the opening's frame: across, up, and through it.
     const across = dot(sight, this.uR).toVar(), up = dot(sight, this.uU).toVar(), out = max(dot(sight, this.uN).negate(), 1e-4).toVar()
     // From here on the sight line is the one that leans on the opening's surface. The light on that surface, and in `a` how much of the picture it covers, waits to be laid over it.
-    const onSurface: N = vec4(0, 0, 0, 0).toVar(), gather: N = float(1).toVar()
+    const onSurface: N = vec4(0, 0, 0, 0).toVar(), gather: N = float(1).toVar(), line: N = float(0).toVar()
     if (opening) If(this.uPool.y.greaterThan(0), () => {
       const surface = poolSurface(positionGeometry.xy, up, out, { pool: this.uPool, beat: this.uPoolBeat, grain: this.uPoolGrain, high: this.uPoolSky, low: this.uPoolHorizon, sun: this.uPoolSun, shine: this.uPoolShine })
       const lean: N = surface.lean.toVar()
-      onSurface.assign(vec4(surface.light, surface.cover)); gather.assign(surface.gather)
+      onSurface.assign(vec4(surface.light, surface.cover)); gather.assign(surface.gather); line.assign(surface.line)
       sight.addAssign(this.uR.mul(lean.x).add(this.uU.mul(lean.y))); across.addAssign(lean.x); up.addAssign(lean.y)
     })
     // One over how many times this sight line's length off the land lies that it meets. The sky's is 0.
@@ -2447,7 +2447,7 @@ export class FarView {
     // None of it feeds this world's glow, however strong it is set: over the far land too, only that land's own light may.
     const quiet: N = open.toVar()
     if (opening) If(this.uPool.y.greaterThan(0), () => {
-      light.assign(throughPool(light, { gather, cover: onSurface.a, light: onSurface.rgb }))
+      light.assign(throughPool(light, { gather, line, cover: onSurface.a, light: onSurface.rgb }, land.a))
       const measure = vec3(0.2126, 0.7152, 0.0722)
       quiet.assign((mix as N)(open, 1, clamp(dot(onSurface.rgb, measure).div(max(dot(light, measure), 1e-4)), 0, 1)))
     })

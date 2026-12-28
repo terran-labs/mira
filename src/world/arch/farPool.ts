@@ -105,7 +105,7 @@ export class FarPool {
 }
 
 /** What a pixel needs of the surface: how its sight line leans, across and up; how much it gathers the light that comes through; and the light that lies on it, over so much of the picture. */
-export interface PoolSurface { lean: N; gather: N; cover: N; light: N }
+export interface PoolSurface { lean: N; gather: N; line: N; cover: N; light: N }
 
 /** What the surface is drawn from, all of it this frame's: `pool` the lean and the strength; `beat` the waves'; `grain` metres a pixel at the opening; `high`, `low` this world's sky overhead and at its horizon; `sun` the way to it, across and up; `shine` its light. */
 export interface PoolLight { pool: N; beat: N; grain: N; high: N; low: N; sun: N; shine: N }
@@ -149,14 +149,18 @@ export function poolSurface(at: N, up: N, out: N, { pool, beat, grain, high, low
   return {
     lean: slope.mul((mix as N)(BENDS_IN_MIDDLE, 1, rim).mul(sill).mul(pool.x).mul(out)),
     gather: sine.mul(0.8).add(0.2).mul(GATHERS).mul(lit).add(1),
-    cover,
+    line, cover,
     light: sky.mul(cover).add(vec3(shine).mul(glint)),
   }
 }
 
 /** The picture's `light`, exposed, as it comes through the surface and with the surface's own light over it. */
-export function throughPool(light: N, { gather, cover, light: own }: Omit<PoolSurface, 'lean'>): N {
-  const behind: N = dot(light, vec3(0.2126, 0.7152, 0.0722)).toVar()
+export function throughPool(light: N, { gather, line, cover, light: own }: Omit<PoolSurface, 'lean'>, land: N): N {
+  const measure = vec3(0.2126, 0.7152, 0.0722), behind: N = dot(light, measure).toVar()
+  // Keep the reflection's brightness. Over land it takes the land's hue, fading back to the sky at the ridge and rim.
+  // A little white keeps the last few steps of the eight bit picture from colouring near black ground.
+  const d = 0.002, tinted = light.add(d).mul(dot(own, measure).div(behind.add(d)))
+  const reflected: N = (mix as N)(own, tinted, land.mul(float(1).sub(line)))
   const hidden: N = float(1).sub(cover).div(cover.mul(behind).mul(SHADES).add(1))
-  return light.mul(gather).mul(hidden).add(own.mul((mix as N)(POOL_OVER_DARK, 1, behind.div(behind.add(HALF_LIT)))))
+  return light.mul(gather).mul(hidden).add(reflected.mul((mix as N)(POOL_OVER_DARK, 1, behind.div(behind.add(HALF_LIT)))))
 }
