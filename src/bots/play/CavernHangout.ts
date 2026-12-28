@@ -269,7 +269,7 @@ export class CavernHangout {
   private session: Session | null = null
   private nextAt = INITIAL_DELAY_S
   /** An outing being thought about: the cave, the caves still to try, who has been looked up and who has a road there. */
-  private outing: { cavern: CavernPlacement; others: CavernPlacement[]; asked: Set<BotBrain>; able: BotBrain[] } | null = null
+  private outing: { cavern: CavernPlacement; others: CavernPlacement[]; asked: Set<BotBrain>; able: BotBrain[]; checking?: { brain: BotBrain; road: Generator<void, boolean, void> } } | null = null
   private readonly random: () => number
   private readonly scratchA: Point = { x: 0, z: 0 }
   private readonly scratchLoc = { s: 0, t: 0 }
@@ -462,6 +462,15 @@ export class CavernHangout {
     const { cavern, asked } = outing, { near, mouth, front } = wayTo(cavern, terrain)
     // One that was called to something else since it was looked up is no longer free.
     outing.able = outing.able.filter(brain => free.includes(brain))
+    if (outing.checking) {
+      const { brain, road } = outing.checking
+      if (free.includes(brain)) {
+        const result = road.next()
+        if (!result.done) return null
+        if (result.value) outing.able.push(brain)
+      } else road.return(false)
+      outing.checking = undefined
+    }
     const ranked = free
       .filter(brain => !asked.has(brain))
       .map(brain => {
@@ -478,7 +487,10 @@ export class CavernHangout {
       const p = brain.vehicle.body.translation()
       if (!brain.mind) outing.able.push(brain)
       else {
-        if (brain.mind.hasRoadTo({ x: near(front.x, p.x), y: cavern.y, z: near(front.z, p.z) })) outing.able.push(brain)
+        const road = brain.mind.hasRoadTo({ x: near(front.x, p.x), y: cavern.y, z: near(front.z, p.z) })
+        const result = road.next()
+        if (!result.done) { outing.checking = { brain, road }; return null }
+        if (result.value) outing.able.push(brain)
         if (outing.able.length < MOST_GUESTS && ranked.some(r => !asked.has(r.brain))) { this.nextAt = now + LOOK_UP_EVERY_S; return null }
       }
     }
