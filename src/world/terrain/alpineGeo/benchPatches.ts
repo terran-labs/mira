@@ -106,7 +106,7 @@ export interface BenchPatchOptions {
 export function findBenchPatches(grid: ShelfGrid, options: BenchPatchOptions, tuning: Partial<typeof BENCH_PATCHES> = {}): { patches: BenchPatch[]; links: BenchLink[] } {
   const T = { ...BENCH_PATCHES, ...tuning }
   const n = grid.resolution, m = n - 1, h = grid.heights, c = grid.cell, half = grid.size / 2
-  const wrap = (i: number) => ((i % m) + m) % m
+  const wrap = (i: number) => i >= 0 && i < m ? i : ((i % m) + m) % m
   const at = (i: number, j: number) => h[wrap(j) * n + wrap(i)]
   const N = m * m
   const blocked = options.blocked
@@ -214,10 +214,13 @@ export function findBenchPatches(grid: ShelfGrid, options: BenchPatchOptions, tu
     const k = q[a++], i = k % m, j = (k - i) / m
     for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
       if (!di && !dj) continue
-      const ii = wrap(i + di), jj = wrap(j + dj), r = jj * m + ii, step = c * Math.hypot(di, dj)
+      const ii = wrap(i + di), jj = wrap(j + dj), r = jj * m + ii
+      // A front cannot link to itself. Only measure a step that can extend it or meet another patch.
+      if (from[r] === from[k] || slope[r] > T.goatWalk || !open(r) || !dry(r)) continue
       const grade = Math.max(slope[r], stepGrade(at, i, j, di, dj, c))
-      if (grade > T.goatWalk || !open(r) || !dry(r)) continue
-      if (from[r] >= 0 && from[r] !== from[k]) {
+      if (grade > T.goatWalk) continue
+      const step = di && dj ? DD : D
+      if (from[r] >= 0) {
         // Two fronts meet: a corridor from from[k] to from[r].
         const p = from[k], s = from[r]
         if (Math.abs(meanY[p] - meanY[s]) < T.minLinkRise || run[k] + run[r] + step > T.maxLink) continue
@@ -228,7 +231,7 @@ export function findBenchPatches(grid: ShelfGrid, options: BenchPatchOptions, tu
         if (!prev || w < prev.worst) best.set(key, { worst: w, ka: lo === p ? origin[k] : origin[r], kb: lo === p ? origin[r] : origin[k] })
         continue
       }
-      if (from[r] >= 0 || run[k] + step > T.maxLink) continue
+      if (run[k] + step > T.maxLink) continue
       from[r] = from[k]; origin[r] = origin[k]; worst[r] = Math.max(worst[k], grade); run[r] = run[k] + step
       q[b++] = r
     }
