@@ -1,7 +1,8 @@
 import type { WebGPURenderer } from 'three/webgpu'
 import { expect, it, vi } from 'vitest'
 import { CoveredPipelines, registerCoveredComposite, registerCoveredPassNode } from '../../src/core/coveredPipelines'
-import { Group, Line2NodeMaterial, Mesh, Scene, WebGPUCoordinateSystem } from 'three/webgpu'
+import { BackSide, DoubleSide, FrontSide, Group, Line2NodeMaterial, Mesh, Scene, WebGPUCoordinateSystem } from 'three/webgpu'
+import { isLateVehiclePart, vehiclePartsAsked, vehiclePartsWait, vehiclesSeen } from '../../src/core/lateVehicleParts'
 import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
 import { SkyEnvironmentMap } from '../../src/world/sky/SkyEnvironmentMap'
 import { Ripples } from '../../src/world/water/ripples'
@@ -73,6 +74,59 @@ it('asks for hidden meshes last without making the entry wait for them or draw t
   built[3].done()
   await last.ready
   expect(whole).toBe(true)
+})
+
+it('holds back other vehicles\' own parts, asks for them last with the side they were met with, and never loses one (#1477)', async () => {
+  const scene = {}, asked: { name: string; side: number; done: () => void }[] = []
+  const create = vi.fn((item: { material: { name: string; side: number } }, pending: Promise<void>[] | null) => {
+    pending?.push(new Promise<void>(done => asked.push({ name: item.material.name, side: item.material.side, done })))
+  })
+  const backend = { device: {}, createRenderPipeline: create, draw: vi.fn() }
+  const renderer = { backend, _nodes: { nodeFrame: { frameId: 0 } } } as unknown as WebGPURenderer
+  const glass = { name: 'cyber-glass showroom 2', side: DoubleSide as number }, head = { name: 'rey-sculpt-head showroom 2', side: FrontSide as number }
+  const paint = { name: 'paint showroom 2', side: FrontSide as number }
+  const item = (material: typeof glass) => ({ scene, object: {}, geometry: {}, pipeline: {}, material })
+  const draw = () => {
+    // As three draws a two-sided transparent thing: its back, then its front.
+    glass.side = BackSide; backend.createRenderPipeline(item(glass), null)
+    glass.side = FrontSide; backend.createRenderPipeline(item(glass), null)
+    glass.side = DoubleSide
+    backend.createRenderPipeline(item(head), null); backend.createRenderPipeline(item(paint), null)
+  }
+  const names = () => asked.map(({ name, side }) => [name, side])
+
+  const batch = CoveredPipelines.forRenderer(renderer, scene)!
+  batch.hold = name => isLateVehiclePart(name, new Set(['buggy']))
+  batch.run(true, draw)
+  expect(names()).toEqual([[paint.name, FrontSide]])
+  // An Omega came near meanwhile: its rider's head is waited for, the Cyber's panes are not.
+  const parts = batch.askHeld(name => !isLateVehiclePart(name, new Set(['omega'])))
+  expect(names().slice(1)).toEqual([[head.name, FrontSide], [glass.name, BackSide], [glass.name, FrontSide]])
+  expect(glass.side, 'left as it was').toBe(DoubleSide)
+  vehiclePartsAsked(parts.materials, parts.ready)
+  let entry = false
+  const entered = batch.ready().then(ok => { entry = ok })
+  asked[0].done()
+  await new Promise(done => setTimeout(done))
+  expect(entry, 'the seen part is still building').toBe(false)
+  asked[1].done()
+  await entered
+  expect(entry).toBe(true)
+  expect([vehiclePartsWait('omega'), vehiclePartsWait('buggy')]).toEqual([null, null])
+  const wait = vehiclePartsWait('cyber')
+  expect(wait, 'a switch to it waits').not.toBeNull()
+  asked[2].done(); asked[3].done()
+  await wait
+  expect(vehiclePartsWait('cyber')).toBeNull()
+  expect(batch.askHeld().materials, 'each asked for once').toEqual([])
+})
+
+it('counts an Omega, Cyber or Rey near the landing and the player\'s own as seen, across the seam too (#1477)', () => {
+  const scene = new Scene(), own = new Group(), truck = new Group(), cyber = new Group()
+  own.name = 'rey-rig'; truck.name = 'omega-6x6'; cyber.name = 'cyber'
+  own.position.set(1000, 0, 0); truck.position.set(-1000, 0, 0); cyber.position.set(500, 0, 0)
+  scene.add(own, truck, cyber)
+  expect([...vehiclesSeen(scene, own, own.position, 2048)].sort()).toEqual(['omega', 'rey'])
 })
 
 it('requires the selected material to submit geometry before reusing a vehicle look', () => {

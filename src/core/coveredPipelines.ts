@@ -185,6 +185,33 @@ export class CoveredPipelines {
     return { meshes: asked, ready: Promise.all([...requests, ...this.pending]).then(() => {}) }
   }
 
+  /** Which materials' pipelines are held back until askHeld(), by name (#1477). Three leaves out what has no pipeline yet. */
+  hold: ((material: string | undefined) => boolean) | null = null
+  private held: { material: string; ask(requests: Promise<unknown>[]): void }[] = []
+
+  /**
+   * Ask for what was held back. Those `needed` after all are waited for like the rest; the others count neither towards
+   * ready() nor towards the confirmation draws. Returns the others, and when all of them are built.
+   */
+  askHeld(needed: (material: string) => boolean = () => false): { materials: string[]; ready: Promise<void> } {
+    const held = this.held, first: Promise<unknown>[] = [], last: Promise<unknown>[] = []
+    this.hold = null
+    this.held = []
+    const late = held.filter(({ material }) => !needed(material))
+    for (const part of held) if (!late.includes(part)) part.ask(first)
+    for (const part of late) part.ask(last)
+    this.track(first)
+    return { materials: late.map(part => part.material), ready: Promise.allSettled(last).then(() => {}) }
+  }
+
+  private track(requests: Promise<unknown>[]): void {
+    for (const request of requests) this.pending.push(request.then(() => { this.onProgress?.() }, error => {
+      this.failed = true
+      this.onProgress?.()
+      console.warn('Covered graphics pipeline failed', error)
+    }))
+  }
+
   /** For a tracked look, return true when its selected materials have submitted geometry. */
   run(discover: boolean, draw: () => void, track?: (object: object, material?: object) => boolean,
     report?: (object: object, submitted: boolean) => void, only?: Mesh, late?: { has(object: object): boolean; requests: Promise<unknown>[] }): boolean {
@@ -204,6 +231,16 @@ export class CoveredPipelines {
         // pixels immediately. Only defer geometry from the world, its caster passes, and registered post passes.
         if (!isDeferred(object)) return create.call(this, object, promises)
         if (late?.has(object.object)) return requestPipeline(this, create, object, late.requests)
+        if (batch.hold?.(object.material?.name)) {
+          // Three turns a two-sided transparent material's side for each of its two passes, and the request reads it.
+          const material = object.material as { name: string; side?: number }, side = material.side
+          batch.held.push({ material: material.name, ask: requests => {
+            const now = material.side
+            material.side = side
+            try { requestPipeline(backend, create, object, requests) } finally { material.side = now }
+          } })
+          return
+        }
         if (track?.(object.object, object.material)) { missing = true; report?.(object.object, false) }
         // Three skips backend.draw while an asynchronous pipeline is pending. A cold
         // entry can therefore request the entire scene without issuing a single draw.
@@ -266,11 +303,7 @@ export class CoveredPipelines {
       backend.draw = submit
       // Handle rejections immediately, including when the outer entry times out
       // before a system finishes.
-      for (const request of requests) this.pending.push(request.then(() => { this.onProgress?.() }, error => {
-        this.failed = true
-        this.onProgress?.()
-        console.warn('Covered graphics pipeline failed', error)
-      }))
+      this.track(requests)
     }
     return matched && !missing
   }

@@ -1,5 +1,6 @@
 import { lodRings, lodWarmers } from '../world/lod/lodWarm'
 import { CoveredPipelines } from './coveredPipelines'
+import { isLateVehiclePart, vehiclePartsAsked, vehiclesSeen } from './lateVehicleParts'
 import { KeptPipelines, type KeptWorker } from './keptPipelines'
 import { drawLobbyLook, LobbyWarm } from './lobbyWarm'
 import { stageCoveredFleet, warmCoveredFleet, type StageCoveredPose, type StagedCoveredFleet } from './coveredFleet'
@@ -1141,11 +1142,22 @@ export class Game {
     }
   }
 
+  private get lateShaders(): boolean { return this.backend === 'webgpu' && (!!flashSwitches.lateShaders || entryLateShaders.value) }
+  /** The entry's batch while other vehicles' parts may be held back in it. */
+  private holding: CoveredPipelines | null = null
+  private vehiclesSeen(): Set<string> {
+    const own = this.scene.userData.playerVehicleCache?.active as { object: THREE.Object3D; terrain?: { wrapSize?: number } } | undefined
+    return vehiclesSeen(this.scene, own?.object, own?.object.position ?? this.camera.position, own?.terrain?.wrapSize ?? 0)
+  }
+
   /**
    * Ask for everything in that queue under the entry's cover, after all shaders the entry waits for (#1477). What joins
    * the queue later is warmed in play, as below.
    */
   private askLateShaders(batch: CoveredPipelines): void {
+    // A vehicle that came near under the cover is seen after all.
+    const seen = this.vehiclesSeen(), parts = batch.askHeld(name => !isLateVehiclePart(name, seen))
+    vehiclePartsAsked(parts.materials, parts.ready)
     for (const system of this.systems) system.queueLateShaders?.((meshes, ready) => this.warmHiddenMeshes(meshes, ready))
     for (const ring of lodRings) ring.askEarly(this.scene)
     const queued = new Map(this.distantMeshes)
@@ -1931,6 +1943,10 @@ export class Game {
       }
     } finally {
       this.preparingWorld = false
+      // An entry cut short still owes the parts it held back.
+      const parts = this.holding?.askHeld()
+      this.holding = null
+      if (parts) vehiclePartsAsked(parts.materials, parts.ready)
       // A skin load or frame callback may settle after the overlay has gone.
       stop.abort()
       if (!(this.renderer as unknown as GuardedRenderer)._isDeviceLost) this.quality?.finishEntryLoad?.()
@@ -2491,6 +2507,12 @@ export class Game {
       const staging = this.systems.map(system => system.stageLongestMeshes?.()).filter(Boolean)
       if (staging.length) await withDeadline(Promise.all(staging), entrySliceMs.value)
       draw(undefined, 'settled')
+      // From here on other vehicles are asked for: the player's own parts were in the draw above.
+      if (this.lateShaders) {
+        const seen = this.vehiclesSeen()
+        batch.hold = name => isLateVehiclePart(name, seen)
+        this.holding = batch
+      }
       const nearStart = markPhase('worldPrimaryDiscovery', worldStart)
       const nearStaged = await stageFleet(true, batch)
       markPhase('nearStaging', nearStart)
@@ -2503,7 +2525,7 @@ export class Game {
       phaseAt = markPhase('alternatesDiscovery', phaseAt)
       const farStaged = await stageFleet(false, batch)
       phaseAt = markPhase('fleetFar', phaseAt)
-      if (this.backend === 'webgpu' && (flashSwitches.lateShaders || entryLateShaders.value)) {
+      if (this.lateShaders) {
         await yieldFrame('Preparing world')
         this.askLateShaders(batch)
         phaseAt = markPhase('late shaders', phaseAt)
