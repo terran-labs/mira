@@ -21,16 +21,18 @@ import { validateShaderMesh } from '../lib/shaderScope'
 import { runShader } from '../lib/shaderSum'
 
 const LOOKS = Object.keys(FLORA).map(Number)
+/** Seen from a cab as it grows, in metres: the owner's complaint. The turf and cushions below it are ground. */
+const TALL = 0.45
 /** Loose stones and fallen litter lie on the ground; every other kind is a plant. */
 const isPlant = (spec: LayerSpec) => !spec.motes && !spec.growsOnRock
 
 describe('tall ground plants stand at their full height while they come into reach', () => {
   // The glacial Alpine plants by the ground's own rules, so its plants are measured where they stand, below.
-  it('plants nothing over half a metre on any world that shrinks with distance', () => {
+  it('plants nothing near half a metre or over on any world that shrinks with distance', () => {
     for (const look of LOOKS) {
       const heights = coverHeights(look)
       FLORA[look].layers(100).forEach((spec, i) => {
-        if (isPlant(spec) && heights[i].capped > 0.5) expect(spec.stands, `look ${look} layer ${i}, ${heights[i].capped.toFixed(2)} m tall`).toBeDefined()
+        if (isPlant(spec) && heights[i].capped > TALL) expect(spec.stands, `look ${look} layer ${i}, ${heights[i].capped.toFixed(2)} m tall`).toBeDefined()
       })
     }
   })
@@ -79,8 +81,10 @@ describe('tall ground plants stand at their full height while they come into rea
           const leaf = spec.stands === 'leaves' ? shape.getY(i) : 0
           const out = away + (pos.getX(i) * foot.x / away + pos.getZ(i) * foot.z / away - away) * leaf
           const x = pos.getX(i) - foot.x / away * out, z = pos.getZ(i) - foot.z / away * out
-          // The widest things that open are a flower head and an umbel, about a quarter of a metre from their stem.
-          expect(Math.hypot(x, z), `${name} vertex ${i}`).toBeLessThan(0.27)
+          // The widest things that open about a foot are a flower head and a fern's leaflets, both over the ground.
+          // What names no foot is one stem in the plant's middle, whatever spreads from it: its root is there.
+          if (packed !== 0 && pos.getY(i) > 0) expect(Math.hypot(x, z), `${name} vertex ${i}`).toBeLessThan(0.27)
+          else if (pos.getY(i) <= 0.02 && plantTop(g) > 0.2) expect(Math.hypot(x, z), `${name} vertex ${i}, no foot`).toBeLessThan(0.1)
           const part = parts.get(packed) ?? { n: 0, x: 0, z: 0 }
           parts.set(packed, { n: part.n + 1, x: part.x + x, z: part.z + z })
         }
@@ -109,10 +113,10 @@ describe.each([['swamp', 562949], ['alpine', 894493], ['volcanic', 7]] as const)
       cover.sliceMs = Infinity
       cover.update(1 / 60)
       const layers = (cover as unknown as { layers: Drawn[] }).layers.filter((l) => l.kind !== 'motes')
-      // What is planted here, at the size it is planted: nothing over half a metre may shrink.
+      // What is planted here, at the size it is planted: nothing that tall may shrink.
       for (const [i, { spec, allBatches }] of layers.entries()) for (const b of allBatches) for (let k = 0; k < b.drawn; k++) {
         const tall = b.paramArr[k * 4 + 1] * plantTop(b.shape)
-        if (isPlant(spec) && tall > 0.5) { expect(spec.stands, `layer ${i}, ${tall.toFixed(2)} m tall`).toBeDefined(); break }
+        if (isPlant(spec) && tall > TALL) { expect(spec.stands, `layer ${i}, ${tall.toFixed(2)} m tall`).toBeDefined(); break }
       }
       const meshes = merge ? [cover.mergedDraw!.mesh] : layers.map((l) => l.allBatches[0].mesh)
       for (const mesh of meshes) expect(validateShaderMesh(mesh, { backends: merge ? ['wgsl'] : ['wgsl', 'glsl'] })).toEqual([])

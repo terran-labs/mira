@@ -1745,7 +1745,7 @@ function desertLayers(sparseOpen = false): LayerSpec[] {
       },
     },
     {
-      n: 80, spacing: 1.6, clumps: false, maxRoll22: 0.22, ...daisies(0.3, 7, 0.1, 0x7a7a3a, 0x5a2a10),
+      n: 80, spacing: 1.6, clumps: false, maxRoll22: 0.22, stands: 'leaves', ...daisies(0.3, 7, 0.1, 0x7a7a3a, 0x5a2a10),
       grow(c, h, out) {
         if (c.rock > 0.5) return
         const roll = unit(h, 22)
@@ -1797,7 +1797,7 @@ function volcanicLayers(): LayerSpec[] {
     },
     {
       // Anemones, in groves that share a colour, densest along the lava.
-      n: 48, spacing: 3.2, geometry: anemone(), ownRockRule: true, clumps: false,
+      n: 48, spacing: 3.2, geometry: anemone(), stands: 'stalks', ownRockRule: true, clumps: false,
       grow(c, h, out) {
         // Thin the growth on cooling banks. GroundCover checks the final root against the soil.
         if (c.rock > 0.9 && c.flow < 0.3) return
