@@ -854,6 +854,8 @@ function emitDeck(
         const aB0: V3 = [ax0, toeY0, az0]
         const aB1: V3 = [ax1, toeY1, az1]
         m.addQuad('deck', oT0, oT1, aB1, aB0, true)
+        // Over the edge of a deck it hangs in the open, where somebody below looks up at it.
+        if (d.apron && localGroundY && Math.max(toeY0 - localGroundY(ax0, az0), toeY1 - localGroundY(ax1, az1)) > 0.3) m.addQuad('shell', aB0, aB1, oB1, oB0, false)
       }
     }
 
