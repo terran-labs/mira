@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { animalShader } from '../lib/animalShader'
 import { afterEach, expect, it, vi } from 'vitest'
 import { flashSwitches } from '../../src/core/flashSwitches'
 import { bellies, isBelly, mouth, pulse, roles, scores, voiceKey } from '../../src/audio/geckoJam'
@@ -156,15 +157,16 @@ it('keeps moss pools in shaded caves at noon and leaves none on the sunny bank',
   } finally { skyAccessLight.night = before; grove.dispose() }
 })
 
-it('warms the band together after play except when a link opens on it', () => {
+it('prepares the band once under cover or in play and keeps the direct link ready', () => {
   const before = flashSwitches.meet, sampler = terrain('swamp')
   const names = new Set(['Mire moss','Mire scales','Gecko eyes','Animal ground shade'])
   const requests = (meshes: Iterable<T.Mesh>) => new Set([...meshes]
     .filter(m => (m.material as T.Material).name !== 'Animal ground shade' || m.geometry.hasAttribute('mossPool'))
     .map(m => (m.material as T.Material).name).filter(name => names.has(name)))
   try {
-    for (const meet of [undefined,'mire-gecko']) {
-      flashSwitches.meet = meet
+    for (const mode of ['late','fallback','meet']) {
+      const meet = mode === 'meet'
+      flashSwitches.meet = meet ? 'mire-gecko' : undefined
       const scene = new T.Scene(), camera = new T.PerspectiveCamera()
       const pending: { meshes: T.Mesh[], ready: () => void }[] = []
       const game = { scene, camera, backend:'webgpu', worldInView:false, isPaused:false,
@@ -172,7 +174,7 @@ it('warms the band together after play except when a link opens on it', () => {
           pending.push({meshes,ready})
           return () => pending.pop()
         } }
-      const grove = createGrove(scene,sampler,()=>0,[],undefined,undefined,undefined,game as unknown as import('../../src/core/Game').Game)!
+      const grove = createGrove(scene,sampler,()=>0,[],undefined,undefined,undefined,game as unknown as import('../../src/core/Game').Game,mode==='late')!
       try {
         const band = grove.geckos, stage = band.stages.find(s => s.site.kind === 'reef')!
         const visible = () => {
@@ -184,6 +186,20 @@ it('warms the band together after play except when a link opens on it', () => {
         band.update(0,stage.site,true)
         expect(visible()).toEqual(meet ? names : new Set())
         expect(pending).toHaveLength(0)
+        if (mode !== 'fallback') band.queueLateShaders((meshes,ready) => game.warmHiddenMeshes(meshes,ready!))
+        if (mode === 'late') {
+          expect(pending).toHaveLength(1)
+          expect(band.cast).toHaveLength(0)
+          const staged = pending[0].meshes.map(animalShader)
+          band.finish()
+          expect(staged).toContainEqual(animalShader(stage.pads))
+          const skins: T.Mesh[] = []
+          scene.traverse(o => {
+            if (o instanceof T.SkinnedMesh && o.name !== 'Wildlife warm-up') skins.push(o)
+          })
+          expect(skins.length).toBeGreaterThan(0)
+          for (const skin of skins) expect(staged,skin.name).toContainEqual(animalShader(skin))
+        }
         game.worldInView = true
         band.update(.016,stage.site,true)
         if (meet) { expect(pending).toHaveLength(0); continue }
@@ -193,6 +209,7 @@ it('warms the band together after play except when a link opens on it', () => {
         pending[0].ready()
         band.update(.016,stage.site,true)
         expect(visible()).toEqual(names)
+        expect(pending).toHaveLength(1)
         expect(stage.pads.userData.fade).toBeGreaterThan(0)
         expect(stage.pads.userData.fade).toBeLessThan(1)
         expect(band.cast[0].root.userData.fade).toBe(stage.pads.userData.fade)

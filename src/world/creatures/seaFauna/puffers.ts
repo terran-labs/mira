@@ -255,10 +255,11 @@ export function* sandCircles(stage: CircleStage, sand = stage.coat.batch!) {
     return base
   }
 
-  function inRange(eye: THREE.Vector3, plan: TropicSeaPlan) {
-    return plan.puffers.dwellers.some(d =>
-      wrapDistance(eye.x, eye.z, d.x, d.z, plan.bed.size) <= PUFFER_FAR * faunaRange.value + 1)
+  function untilShown(eye: THREE.Vector3, plan: TropicSeaPlan) {
+    let nearest = Infinity
+    for (const d of plan.puffers.dwellers) nearest = Math.min(nearest, wrapDistance(eye.x, eye.z, d.x, d.z, plan.bed.size))
+    return Math.max(0, nearest - (PUFFER_FAR * faunaRange.value + 1))
   }
 
-  return { update, visit, whereabouts, inRange, hide() { fish.forEach(hide) } }
+  return { update, visit, whereabouts, untilShown, hide() { fish.forEach(hide) } }
 }

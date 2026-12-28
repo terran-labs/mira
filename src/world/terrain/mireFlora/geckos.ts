@@ -1,6 +1,6 @@
 import { flashSwitches } from '../../../core/flashSwitches'
 import { meetAnimal } from '../../meetLinks'
-import type { Game } from '../../../core/Game'
+import type { Game, System } from '../../../core/Game'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { LOD_REFERENCE_FOV, lodFadeSeconds, lodViewFactor } from '../../lod/lodTransitions'
 import { faunaRange } from '../../../../shared/faunaParams'
@@ -326,8 +326,8 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
     if (now.length !== here.length || now.some((s,i) => s !== here[i])) here = now
   }
   const wildlife = geckoWildlife(game,residents,sites,size,resolvedQualityProfile() === 'mobile')
-  // A Meet visit opens on the band. Elsewhere let the live renderer prepare
-  // the hidden group after entry. Without parallel linking keep the covered draw.
+  // A Meet visit opens on the band. Elsewhere write the hidden meshes under
+  // cover and let the renderer finish them later if parallel linking is available.
   const deferred = !!game?.warmHiddenMeshes && meetAnimal(flashSwitches.meet) !== 'mire-gecko'
     && (game.backend !== 'webgl' || !!(game.renderer.backend as { parallel?: unknown }).parallel)
   let compiled = !deferred, arrival = compiled ? 1 : 0
@@ -337,6 +337,19 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
     yield* batch.warmMeshes(camera)
     yield toes.mesh
   }
+  const queueLateShaders: NonNullable<System['queueLateShaders']> = request => {
+    if (!game || compiled || cancelWarm) return
+    const matrix = new T.Matrix4().makeScale(.001,.001,.001)
+    cancelWarm = request([...bandMeshes(matrix,game.camera)], () => { compiled = true }, eye => {
+      const reach = faunaRange.value
+      let left = Infinity
+      for (const p of here) left = Math.min(left,wrapDistance(eye.x,eye.z,p.x,p.z,size)-(mobile ? 78 : 69)*reach)
+      for (const {host,resident} of climbs) if (host && !resident.gone) {
+        left = Math.min(left,wrapDistance(eye.x,eye.z,host.p.x,host.p.z,size)-(mobile ? 30 : 33)*reach)
+      }
+      return Math.max(0,left)
+    })
+  }
   // These discs belong to this grove. Fade their original vertex alpha,
   // leaving the shared animal shader and the cached footprints alone.
   const shades = [batch.groundMesh!, toes.mesh].map(mesh => {
@@ -345,7 +358,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
     return { colour, alpha }
   })
   return {
-    sites, stages, climbs, concert, searchMs, cast, batch, footShadows, meter,
+    sites, stages, climbs, concert, searchMs, cast, batch, footShadows, meter, queueLateShaders,
     /** Where somebody plays now. */
     get here() { return here },
     /**
@@ -387,10 +400,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
       if (!remaining.done && game?.worldInView) void remaining.sliced(2)
       if (!compiled) {
         wildlife.fields?.finishWarm()
-        if (!cancelWarm && game?.worldInView) {
-          const matrix = new T.Matrix4().makeScale(.001,.001,.001)
-          cancelWarm = game.warmHiddenMeshes([...bandMeshes(matrix,game.camera)], () => { compiled = true })
-        }
+        if (!cancelWarm && game?.worldInView) queueLateShaders(game.warmHiddenMeshes.bind(game))
         return
       }
       if (!bodies.done || !cast.length || (deferred && !band.done)) return

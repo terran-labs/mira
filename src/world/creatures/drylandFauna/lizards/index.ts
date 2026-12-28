@@ -3,6 +3,7 @@ import { uniform } from 'three/tsl'
 import { faunaDetail, faunaRange } from '../../../../../shared/faunaParams'
 import { nearestImage, wrapDistance } from '../../../../../shared/wrap'
 import { flashSwitches } from '../../../../core/flashSwitches'
+import type { System } from '../../../../core/Game'
 import { resolvedQualityProfile } from '../../../../core/quality'
 import { retire } from '../../../../core/retire'
 import { LateJob, orTakenBack, type SliceStep } from '../../../../core/sliced'
@@ -701,8 +702,19 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   function* warm() {
     if (!disposed && coverArrival()) yield* meshes()
   }
+  // The courts, both sizes of lizard and their shields already have their
+  // shader inputs. Only the models themselves need the work in play.
+  const queueLateShaders: NonNullable<System['queueLateShaders']> = request => {
+    if (disposed || compiled || cancelWarm) return
+    cancelWarm=request([...meshes()],()=>{ compiled=true },eye=>{
+      let left=paddles.untilShown(eye,ctx.desertPlantReach?.())
+      const reach=courtReach()/lodViewFactor(game.camera.fov)
+      for (const {site} of groups) left=Math.min(left,wrapDistance(eye.x,eye.z,site.x,site.z,size)-reach)
+      return Math.max(0,left)
+    })
+  }
   const cover={
-    precompileMeshes:warm,precompileQualityMeshes:warm,dispose(){},
+    precompileMeshes:warm,precompileQualityMeshes:warm,queueLateShaders,dispose(){},
     async warmCpuDuringBatch(yieldFrame:(label:string)=>Promise<void>) {
       if (disposed || !coverArrival()) return
       const asked=arriving
@@ -823,8 +835,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       for (const g of groups) if (!g.bodies.done) void g.bodies.sliced(2)
     }
     if (!compiled) {
-      if (!cancelWarm && playing)
-        cancelWarm=game.warmHiddenMeshes([...meshes()],()=>{ compiled=true })
+      if (!cancelWarm && playing) queueLateShaders(game.warmHiddenMeshes.bind(game))
       return
     }
     guards.finishWarm()

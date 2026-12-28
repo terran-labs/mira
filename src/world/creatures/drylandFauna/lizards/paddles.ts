@@ -1,7 +1,7 @@
 import * as T from 'three/webgpu'
 import { retire } from '../../../../core/retire'
 import { uploadChanged } from '../../../../fx/updateRanges'
-import { nearestImage } from '../../../../../shared/wrap'
+import { nearestImage, wrapDistance } from '../../../../../shared/wrap'
 import { lodViewFactor } from '../../../lod/lodTransitions'
 import { prevailingWindHeading, prevailingWindStrength } from '../../../weather/wind'
 import { PLANT_SHADOW_LAYER } from '../../../terrain/plantShadows'
@@ -331,5 +331,10 @@ export function paddleBed(top:T.Group,fans:readonly Fan[],size:number,h:Ground,m
       yield m
     }
   }
-  return {meshes,caster,harvest,draw,warm,springSites,dispose}
+  function untilShown(eye:T.Vector3,range=desertPlantReach(Infinity,mobile)) {
+    let nearest=Infinity
+    for (const f of fans) nearest=Math.min(nearest,wrapDistance(eye.x,eye.z,f.x,f.z,size))
+    return nearest-Math.max(range,DESERT_SHADOWS.value)-2
+  }
+  return {meshes,caster,harvest,draw,warm,untilShown,springSites,dispose}
 }
