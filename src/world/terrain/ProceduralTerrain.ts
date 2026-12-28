@@ -11,7 +11,7 @@ import { publishLandHulls, type PartingVehicle } from './landParting'
 import * as THREE from 'three/webgpu'
 import { params, worldLavaAltitude, worldSeed } from '../../../shared/params'
 import { onSeaSettled, seaLevel, seaLevelSpeed, seaSettled, snapSeaLevel } from '../seaLevel'
-import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
+import { nearestImage, wrapCoord, wrapDelta, wrapDistance } from '../../../shared/wrap'
 import { meetReply, meetSteps, type MeetGround, type MeetReply } from '../creatures/meet'
 import { dayNow } from '../sky/dayCycle'
 import { sunWhere } from '../sky/sunWhere'
@@ -114,6 +114,8 @@ import { carrySeamShift, resetSeamShift, seamShift } from './seamShift'
 import { Grottos } from './Grottos'
 import { createStarBlooms } from './starBloom/StarBlooms'
 import { MireFlora } from './mireFlora/MireFlora'
+import { mireWater } from './mireFlora/planting'
+import { LOOK_MIRE } from './SucculentGroves'
 import { ObsidianFlora } from './obsidianFlora/ObsidianFlora'
 import { BadlandsFlora } from './badlandsFlora/BadlandsFlora'
 import { BiomeFloraSystem, LOOK_DESERT } from './biomeFlora/BiomeFloraSystem'
@@ -364,6 +366,9 @@ export class ProceduralTerrain implements Terrain {
   /** The world the animals were planned in, and the open leads they were planned round. */
   private faunaData?: TerrainData
   private faunaLeads: LeadPlan | null = null
+  /** The water level the animals and the star-blooms were planned by. */
+  private faunaSea?: number
+  private bloomSea?: number
 
   /**
    * The leads were planned again under a world that stands: the sea moved, or the host changed how many there are. Where that
@@ -390,6 +395,41 @@ export class ProceduralTerrain implements Terrain {
     return body?.liquid === 'lava' || body?.frozen ? NaN : this.restSurface
   }
 
+  /**
+   * The Mire's water has settled at another level. The trees stay. The pads, lotuses and star-blooms are planted along the
+   * new shore, and the animals that live on them move in the same step behind the veil, as for somebody who joins now.
+   */
+  private replantShore(): void {
+    const data = this.data
+    const moved = () => !this.disposed && this.data === data && data.settings.look === LOOK_MIRE && seaSettled() &&
+      [this.mireFlora.plantedSea, this.bloomSea, this.faunaSea].some(planted => planted !== undefined && planted !== seaLevel())
+    if (!moved()) return
+    const apply = () => {
+      // Two changes can wait for one veil: the first plants for the level of that moment, and the second finds it done.
+      if (!moved()) return
+      // The mushrooms come back where they were, without the bed the Waft had planted: it looks for a dry one again.
+      this.grottos.rebuild()
+      this.mireFlora.rebuild()
+      this.starBlooms?.dispose()
+      this.starBlooms = this.bloomSea = undefined
+      this.refreshFauna()
+    }
+    if (this.game.quality) this.game.quality.preparePostChange('Moving the Mire plants', apply)
+    else apply()
+  }
+
+  /** Whether a vehicle stands within `radius` metres of a place. */
+  private readonly vehicleNear = (x: number, z: number, radius: number): boolean => {
+    const f = this.seam, size = this.data.size
+    if (!f) return false
+    const near = (body: RAPIER.RigidBody) => {
+      if (!body.isValid()) return false
+      const p = body.translation()
+      return wrapDistance(p.x, p.z, x, z, size) < radius
+    }
+    return near(f.player.body) || f.others().some(v => near(v.body))
+  }
+
   /** Fire's plants as every client plans them: base sea level (SEA_LEVEL = 0) and standard bank margin move no animal or friend's forest (#1247). */
   private *firePlants(): Generator<SliceStep, WorldPlant[]> {
     const { liquid, banks } = fireBaseGround(this.sampler)
@@ -414,6 +454,7 @@ export class ProceduralTerrain implements Terrain {
     this.fauna = undefined
     this.faunaData = this.data
     this.faunaLeads = this.leads.plan
+    this.faunaSea = seaLevel()
     this.faunaGround = undefined
     if (!hasCast(this.data)) return
     const started = performance.now()
@@ -501,6 +542,8 @@ export class ProceduralTerrain implements Terrain {
   // Undefined until the first world update after planting, null when no blooms grow.
   private starBlooms?: ReturnType<typeof createStarBlooms>
   private mireFlora!: MireFlora
+  get geckoConcert() { return this.mireFlora?.geckos?.concert }
+  get geckoRaves() { return this.mireFlora?.geckos?.sites }
   private obsidianFlora!: ObsidianFlora
   private badlandsFlora!: BadlandsFlora
   /** Keep each vehicle's wheel and hull footprint for foliage contact. */
@@ -657,7 +700,8 @@ export class ProceduralTerrain implements Terrain {
     const isFloraActive = () => !game.isPreEntry?.() && (!isCoveredIdle() || isEntryWarming())
     const ensureStarBlooms = () => {
       if (this.starBlooms !== undefined || !isFloraActive()) return
-      this.starBlooms = createStarBlooms(game.scene, this.sampler, this.plantWaterAt, this.grottos.layout(), undefined, game.world)
+      this.bloomSea = seaLevel()
+      this.starBlooms = createStarBlooms(game.scene, this.sampler, this.plantWaterAt, this.grottos.layout(), undefined, game.world, this.vehicleNear)
     }
     const prefetchFireFlora = (): Promise<typeof import('./fireFlora/FireFlora') | undefined> | undefined => {
       if (this.data.settings.look !== 0 || !isFloraActive()) return undefined
@@ -940,17 +984,25 @@ export class ProceduralTerrain implements Terrain {
     yield
     // Solid ice is dry for a vehicle. A mushroom still needs soil above the waterline,
     // even if a lead opens or freezes over after the first player arrives.
-    const grottoWater = (x: number, z: number) => this.waterBelowIce(x, z)
+    // The Mire's stay where level 0 puts them, for the trees stand round them.
+    const mire = () => this.data.settings.look === LOOK_MIRE, stillWater = mireWater(this.sampler)
+    const grottoWater = (x: number, z: number) => mire() ? stillWater(x, z) : this.waterBelowIce(x, z)
     this.grottos = new Grottos(game.scene, game.world, this.sampler, game.camera,
       grottoWater, (x, z) => this.sampler.heightAt(x, z) <= grottoWater(x, z), true,
       () => this.tropicFlora.canopySpace() ?? this.biomeFlora.canopySpace(), true)
     this.grottos.holdRebuild = replantComing
+    this.grottos.tideless = mire
     yield* this.grottos.rebuildSteps()
     game.add(this.grottos, 'Grottos')
     yield
     this.mireFlora = game.add(new MireFlora(game.scene, this.sampler, game.camera,
       isFloraActive, () => this.grottos.layout(),
-      this.plantWaterAt, () => this.sunDirScratch.y, game.world), 'Mire flora')
+      this.plantWaterAt, () => this.sunDirScratch.y, game.world,
+      () => this.seam?.player.state?.translation() ?? this.seam?.player.body.translation(), this.caverns, game,
+      (x,z) => this.renderHeightAt(x,z), () => {
+        ensureStarBlooms()
+        return this.starBlooms?.sites ?? []
+      }), 'Mire flora')
     yield
     this.obsidianFlora = game.add(new ObsidianFlora(game.scene, this.sampler, game.camera, isFloraActive, () => this.grottos.layout(),
       () => {
@@ -1089,6 +1141,7 @@ export class ProceduralTerrain implements Terrain {
       this.waterLevelMapVersion = -1
       this.ensureWaterLevelMap()
       this.tropicFlora.syncSeaLevel()
+      this.replantShore()
       if (this.biomeFlora.seaChanged && !desertChange) {
         const data = this.data
         desertChange = {}
@@ -1841,6 +1894,7 @@ export class ProceduralTerrain implements Terrain {
     this.sampler.data = this.data
     this.starBlooms?.dispose()
     this.starBlooms = null
+    this.bloomSea = undefined
     this.look.setSummit(this.summitHeight())
     this.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
     this.lightLake()

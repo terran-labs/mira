@@ -15,9 +15,7 @@ import { forEachWildlife, forEachWildlifeNear, wildlifeCompanyAt, wildlifeSource
 import { createCast } from '../../src/world/creatures/cast'
 import { Arrival } from '../../src/world/creatures/arrival'
 import { mireHome, planMire } from '../../src/world/creatures/mireFauna/bank'
-import { mireSites } from '../../src/world/terrain/mireFlora/grove'
-import { lobeSites } from '../../src/world/terrain/mireFlora/lobeSites'
-import { bloomSites } from '../../src/world/terrain/starBloom/StarBlooms'
+import { mireBlooms, mirePlants } from '../../src/world/terrain/mireFlora/planting'
 import { createWaftStudy } from '../../src/world/creatures/waft'
 import { createBody } from '../../src/world/creatures/waft/body'
 import { domeHeight } from '../../src/world/creatures/waft/cap'
@@ -309,10 +307,10 @@ it.each([canonicalSeed('swamp'), 90210, 4242, 373048, 1, 7, 17, 31])('keeps ever
   ctx.grove = { waterAt: water, grottos: garden.layout() }
   const wild = () => ({
     mushrooms: garden.layout(),
-    plants: mireSites(sampler, water, garden.layout()),
-    blooms: bloomSites(sampler, water, garden.layout()),
+    ...mirePlants(sampler, water, garden.layout()),
+    blooms: mireBlooms(sampler, water, garden.layout()),
   })
-  const before = structuredClone(wild()), lobes = lobeSites(sampler, water, garden.layout(), before.plants)
+  const before = structuredClone(wild())
   const alone = planMire({ ...ctx, garden: undefined, arrival: new Arrival(data, sampler, clear) })
   const resident = createGardener(ctx)
   try {
@@ -323,7 +321,7 @@ it.each([canonicalSeed('swamp'), 90210, 4242, 373048, 1, 7, 17, 31])('keeps ever
       if (p) expect(home.free(p.x, p.z, 0)).toBe(false)
     }
     // Its bed and the way in stay out from under the lobed plants' leaves (#568).
-    for (const p of lobes) expect(home.free(p.x + p.radius * .9, p.z, 0)).toBe(false)
+    for (const p of before.lobes) expect(home.free(p.x + p.radius * .9, p.z, 0)).toBe(false)
     expect(wild()).toEqual(before)
     const site = resident.route?.site
     if (seed === canonicalSeed('swamp')) expect(site && !garden.layout().includes(site)).toBe(true)
