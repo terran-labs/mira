@@ -7,6 +7,7 @@ import * as THREE from 'three/webgpu'
 import { attribute, cameraViewMatrix, diffuseColor, float, normalView, positionViewDirection, vec3, vec4 } from 'three/tsl'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
+import { lodWarmers } from '../../src/world/lod/lodWarm'
 import { qualityProfile } from '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
@@ -349,9 +350,16 @@ describe('trunks rooted in the ground (#1067)', () => {
     params.set(qualityProfile.def.id, 2)
     applyPlanet('archipelago', 8526)
     snapSeaLevel()
-    const ferns = new ArchipelagoFerns(new THREE.Scene(), new HeightSampler(sharedTerrain(8526, currentTerrainSettings())), new THREE.PerspectiveCamera())
+    const scene = new THREE.Scene(), warmed: THREE.Mesh[] = []
+    lodWarmers.set(scene, { worldInView: true, warmHiddenMeshes(meshes, ready) {
+      warmed.push(...meshes)
+      ready()
+      return () => {}
+    } })
+    const ferns = new ArchipelagoFerns(scene, new HeightSampler(sharedTerrain(8526, currentTerrainSettings())), new THREE.PerspectiveCamera())
     try {
-      const mesh = [...ferns.precompileMeshes()][0]
+      ferns.update()
+      const mesh = warmed[0]
       expect(mesh.geometry.getAttribute('lodFade'), 'the fern fades between its shapes').toBeDefined()
       for (const backend of ['webgpu', 'webgl2'] as const) {
         const { used, limit, names } = pixelInputs(mesh, backend)

@@ -2,6 +2,7 @@ import * as T from 'three/webgpu'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { nearestImage, wrapCoord, wrapDistance } from '../../../../shared/wrap'
 import { qualityBudget, qualityLevel, resolvedQualityProfile } from '../../../core/quality'
+import { LodRing } from '../../lod/lodRing'
 import { LOD_FADE_SHOWN, lodFadeValue } from '../../lod/lodFadeNode'
 import { LOD_REFERENCE_FOV, lodEdge, LodField, lodViewFactor, registerLodKind, solidMask } from '../../lod/lodTransitions'
 import { forestOccupancy } from '../forest'
@@ -79,14 +80,13 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
   const size = sampler.data.size
   const atlas = paint(802)
   const masked = solidMask(resolvedQualityProfile() === 'mobile')
-  const surface = bloomSurface(atlas, masked)
+  const surface = bloomSurface(atlas, false)
   const field = new LodField(STAR_BLOOM_LOD, sites.length)
   const tiers = levels.map(level => {
     const geometry = bloomGeometry(level)
     const pose = new T.InstancedBufferAttribute(new Float32Array(sites.length * 4), 4)
     geometry.setAttribute('bloomPose', pose)
     const fade = new T.InstancedBufferAttribute(new Float32Array(sites.length).fill(LOD_FADE_SHOWN), 1)
-    if (masked) geometry.setAttribute('lodFade', fade)
     const mesh = new T.InstancedMesh(geometry, surface.material, sites.length)
     mesh.userData.chainPatch = landChainPatch()
     mesh.name = 'Mire star-bloom ' + level
@@ -98,6 +98,18 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
     scene.add(mesh)
     return { mesh, pose, fade, count: 0, moved: false, changed: false, faded: false }
   })
+  const ring = new LodRing()
+  let edgeSurface: typeof surface | undefined
+  const edgeMaterial = () => (edgeSurface = bloomSurface(atlas, true)).material
+  const outer = tiers.map(tier => {
+    const mesh = ring.copy(tier.mesh, edgeMaterial)
+    mesh.userData.chainPatch = landChainPatch()
+    const pose = new T.InstancedBufferAttribute(new Float32Array(sites.length * 4), 4)
+    mesh.geometry.setAttribute('bloomPose', pose)
+    const fade = mesh.geometry.getAttribute('lodFade') as T.InstancedBufferAttribute
+    return { ...tier, mesh, pose, fade }
+  })
+  const both = [...tiers, ...outer]
   const physics = new AstraFloraPhysics(world, size)
   const shape = cachedAstraChainShape('mire:star-bloom', tiers[1].mesh.geometry)
   const wood = bloomStem()
@@ -142,8 +154,14 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
         surface.seconds.value += safeDt
         if (Number.isFinite(daylight)) surface.daylight.value = daylight
       }
+      ring.start(scene)
+      if (edgeSurface) {
+        edgeSurface.seconds.value = surface.seconds.value
+        edgeSurface.daylight.value = surface.daylight.value
+      }
+      const active = ring.ready ? both : tiers
       const validPlayer = player && Number.isFinite(player.x + player.y + player.z) ? player : undefined
-      for (const tier of tiers) {
+      for (const tier of active) {
         clearLandChainPatch(tier.mesh.userData.chainPatch)
         tier.count = 0
         tier.moved = tier.changed = tier.faded = false
@@ -159,12 +177,13 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
           p.response = T.MathUtils.damp(p.response, target, 1.8, safeDt)
           if (Math.abs(p.response - target) < .0001) p.response = target
         }
-        if (d > far) continue
+        if (d >= far) continue
         const level = field.step(index, d * zoom / p.scale, safeDt, reaches), mix = field.mix[index]
-        // The last stretch before the end of the reach shrinks a plant into the ground.
-        const scale = p.scale * lodEdge(d, far)
-        for (const leaving of masked && mix < 1 ? [false, true] : [false]) {
-          const tier = tiers[leaving ? field.from[index] : level]
+        const scale = p.scale, left = lodEdge(d, far, index)
+        const changing = ring.ready && masked && mix < 1
+        const batch = changing || (ring.ready && left < 1) ? outer : tiers
+        for (const leaving of changing ? [false, true] : [false]) {
+          const tier = batch[leaving ? field.from[index] : level]
           const { mesh, pose, fade } = tier
           const i = tier.count++
           showStemBend(mesh.userData.chainPatch, i, tilt, shape.neck, scale, root.set(x, p.y, z))
@@ -178,14 +197,14 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
             pose.setXYZW(i, p.yaw, scale, p.phase, p.response)
             tier.changed = true
           }
-          const share = masked ? lodFadeValue(mix, leaving) : LOD_FADE_SHOWN
+          const share = changing ? lodFadeValue(mix, leaving, left) : left
           if (fade.array[i] !== Math.fround(share)) {
             fade.array[i] = share
             tier.faded = true
           }
         }
       }
-      for (const { mesh, pose, fade, count, moved, changed, faded } of tiers) {
+      for (const { mesh, pose, fade, count, moved, changed, faded } of active) {
         mesh.visible = count > 0
         mesh.count = count
         if (moved) mesh.instanceMatrix.needsUpdate = true
@@ -194,6 +213,8 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
       }
     },
     dispose() {
+      for (const { mesh } of outer) clearLandChainPatch(mesh.userData.chainPatch)
+      ring.clear()
       physics.dispose()
       for (const { mesh } of tiers) {
         clearLandChainPatch(mesh.userData.chainPatch)

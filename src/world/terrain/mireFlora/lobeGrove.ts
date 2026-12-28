@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import { nearestImage } from '../../../../shared/wrap'
+import { LodRing } from '../../lod/lodRing'
 import { lodLevelMesh, placeLod, uploadLod, type LodLevelMesh } from '../../lod/lodInstances'
 import { lodEdge, type LodField } from '../../lod/lodTransitions'
 import { composeTiltedMatrix } from '../astraFloraPhysics'
@@ -39,11 +40,13 @@ function outline(trunk: T.BufferGeometry, blade: T.BufferGeometry, forks: readon
  * Measured by the whole tree, a Rain Catcher kept its near shape to 100 m and never reached its far one.
  */
 export function lobeGrove(scene: T.Scene, sites: LobeSite[], size: number, material: T.Material,
-  { field, masked }: { field: LodField; masked: boolean }, springs?: SpringFlora) {
+  { field, masked, edgeMaterial }: { field: LodField; masked: boolean; edgeMaterial?: () => T.Material }, springs?: SpringFlora) {
+  const ring = new LodRing()
   const meshes: LodLevelMesh[] = []
   function batch(name: string, geometry: T.BufferGeometry, capacity: number) {
-    const level = lodLevelMesh(geometry, material, capacity, name, { tinted: false, masked })
+    const level = lodLevelMesh(geometry, material, capacity, name, { tinted: false, masked: masked && !edgeMaterial })
     scene.add(level.mesh)
+    if (edgeMaterial) ring.add(level, edgeMaterial, masked)
     meshes.push(level)
     return level
   }
@@ -97,7 +100,7 @@ export function lobeGrove(scene: T.Scene, sites: LobeSite[], size: number, mater
   }
   const items = [...group('ripple', ripplePad), ...group('catcher', rainCatcher)].map((item, index) => ({ ...item, index }))
   const visible: typeof items = []
-  const m = new T.Matrix4(), foot = new T.Matrix4(), sphere = new T.Sphere()
+  const m = new T.Matrix4(), sphere = new T.Sphere()
   const warm = new T.InstancedMesh(meshes[0].mesh.geometry, material, 1)
   warm.name = 'Mire rain cups warm-up'
   warm.visible = warm.frustumCulled = false
@@ -117,6 +120,8 @@ export function lobeGrove(scene: T.Scene, sites: LobeSite[], size: number, mater
     },
     /** `far` is where the plants end, `zoom` the view's `lodViewFactor`. */
     update(dt: number, eye: Vec3Like, far: number, zoom = 1, frustum?: T.Frustum) {
+      ring.start(scene)
+      ring.reset()
       visible.length = 0
       for (const { mesh } of meshes) mesh.count = 0
       for (const item of items) {
@@ -136,15 +141,15 @@ export function lobeGrove(scene: T.Scene, sites: LobeSite[], size: number, mater
         sphere.copy(item.bounds).applyMatrix4(m).radius *= SWING
         if (frustum && !frustum.intersectsSphere(sphere)) continue
         field.step(index, distance * zoom / item.size, dt, reaches)
-        // The last stretch before the end of the reach draws the whole plant into its foot.
-        const left = lodEdge(distance, far)
-        foot.makeScale(left, left, left).setPosition(x * (1 - left), p.y * (1 - left), z * (1 - left))
-        placeLod(item.base, field, index, m.premultiply(foot), null)
-        for (const leaf of item.leaves) placeLod(item.cups, field, index, bladeMatrix(m, leaf, x, p.y, z).premultiply(foot), null)
+        const left = lodEdge(distance, far, index)
+        placeLod(item.base, field, index, m, null, left)
+        for (const leaf of item.leaves) placeLod(item.cups, field, index, bladeMatrix(m, leaf, x, p.y, z), null, left)
       }
       for (const level of meshes) uploadLod(level)
+      ring.upload()
     },
     dispose() {
+      ring.clear()
       warm.removeFromParent()
       warm.dispose()
       for (const { mesh } of meshes) {

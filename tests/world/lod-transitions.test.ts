@@ -14,7 +14,7 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { lodEdge, LodField, lodFadeSeconds, lodHysteresis, lodKinds, lodViewFactor, wantedLevel } from '../../src/world/lod/lodTransitions'
-import { LOD_FADE_SHOWN, lodFadeValue } from '../../src/world/lod/lodFadeNode'
+import { lodFadeValue } from '../../src/world/lod/lodFadeNode'
 import { LodSlots, lodWholeShape } from '../../src/world/lod/lodInstances'
 // Importing a system registers its kinds.
 import '../../src/world/terrain/tropicFlora/TropicFlora'
@@ -176,8 +176,8 @@ describe('level of detail transitions (#1015)', () => {
         slots.draw(i, left)
         if (!(left > 0)) continue
         const mix = field.mix[i]
-        drawn[field.level[i]].set(i, { left, share: mix < 1 ? lodFadeValue(mix, false) : LOD_FADE_SHOWN })
-        if (mix < 1) drawn[field.from[i]].set(i, { left, share: lodFadeValue(mix, true) })
+        drawn[field.level[i]].set(i, { left, share: lodFadeValue(mix, false, left) })
+        if (mix < 1) drawn[field.from[i]].set(i, { left, share: lodFadeValue(mix, true, left) })
       }
       slots.finish()
       for (const [k, mesh] of meshes.entries()) {
@@ -194,7 +194,7 @@ describe('level of detail transitions (#1015)', () => {
           drawn[k].delete(at.x)
           expect(at.y).toBe(height[at.x])
           expect(color.r).toBe(at.x)
-          expect(size.setFromMatrixScale(matrix).x).toBeCloseTo(plant.left, 5)
+          expect(size.setFromMatrixScale(matrix).x).toBeCloseTo(1, 5)
           expect(fade.getX(place)).toBeCloseTo(plant.share, 5)
           expect(places[k][at.x]).toBe(place)
         }

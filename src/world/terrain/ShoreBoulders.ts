@@ -7,6 +7,7 @@ import { qualityBudget, resolvedQualityProfile } from '../../core/quality'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { applyCurve, markStaticCurveTree } from '../curve'
 import { LOD_FADE_SHOWN, lodDitherKeep, lodFadeValue } from '../lod/lodFadeNode'
+import { LodRing } from '../lod/lodRing'
 import { lodLevelMesh, type LodLevelMesh, lodWholeShape, putLod, uploadLod } from '../lod/lodInstances'
 import { lodEdge, LodField, LOD_REFERENCE_FOV, lodViewFactor, registerLodKind, solidMask } from '../lod/lodTransitions'
 import { shadowLight } from '../lowSunShadow'
@@ -85,6 +86,7 @@ interface Batch {
   poses: THREE.Matrix4[]
   planes: THREE.Vector4[]
   levels: Level[]
+  outer: Level[]
   field: LodField
   /** Throws the boulders' shadows, whatever level is drawn. Cobbles throw none. */
   caster: LodLevelMesh | null
@@ -128,16 +130,22 @@ export class ShoreBoulders {
   private readonly sphere = new THREE.Sphere()
   private readonly slide = new THREE.Vector3()
   private readonly matrix = new THREE.Matrix4()
-  private readonly scale = new THREE.Vector3()
+  private readonly ring = new LodRing()
+  private readonly edgeMaterial: () => THREE.Material
   stats = { boulders: 0, cobbles: 0, solid: 0 }
 
   /** `chips`: draw the small stones as broken talus chips rather than rounded cobbles (#821). */
   constructor(parent: THREE.Object3D, private readonly chips = false,
     weathering?: { amount: () => number; tint: readonly [number, number, number] }) {
-    this.material = graniteMaterial(true, () =>
+    const create = () => graniteMaterial(true, () =>
       this.summit > 0 && zoneSnowOn.value > 0.5 ? this.summit * zoneSnowLine.value : this.snowHeight, weathering)
+    this.material = create()
+    this.edgeMaterial = () => {
+      const material = create()
+      material.maskNode = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
+      return material
+    }
     this.group.name = 'shore-boulders'
-    if (this.masked) this.material.maskNode = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
     freezeMatrix(this.group)
     parent.add(this.group)
   }
@@ -169,7 +177,7 @@ export class ShoreBoulders {
       const key = s.kind === 1 ? 8 : s.form
       let batch = this.batches.get(key)
       if (!batch) {
-        batch = { list: [], poses: [], planes: [], levels: [], field: new LodField(BOULDER_LOD, 0), caster: null, bound: 0 }
+        batch = { list: [], poses: [], planes: [], levels: [], outer: [], field: new LodField(BOULDER_LOD, 0), caster: null, bound: 0 }
         this.batches.set(key, batch)
       }
       batch.list.push(s)
@@ -190,10 +198,16 @@ export class ShoreBoulders {
         const geo = buildShoreStoneGeometry(detail, kind, form, this.chips)
         const site = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4)
         geo.setAttribute('aStoneSite', site)
-        const level = lodLevelMesh(geo, this.material, count, 'granite-' + (kind ? 'cobble' : form) + '-' + detail, { tinted: false, masked: this.masked })
+        const level = lodLevelMesh(geo, this.material, count, 'granite-' + (kind ? 'cobble' : form) + '-' + detail, { tinted: false, masked: false })
         freezeMatrix(level.mesh)
         this.group.add(level.mesh)
         levels.push({ ...level, site })
+        const mesh = this.ring.copy(level.mesh, this.edgeMaterial)
+        freezeMatrix(mesh)
+        const own = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4)
+        mesh.geometry.setAttribute('aStoneSite', own)
+        const fade = mesh.geometry.getAttribute('lodFade') as THREE.InstancedBufferAttribute
+        batch.outer.push({ mesh, cost: level.cost, site: own, fade })
         yield
       }
       const { position } = levels[0].mesh.geometry.attributes
@@ -260,7 +274,7 @@ export class ShoreBoulders {
     this.elapsed += Math.max(0, dt)
     camera.updateMatrixWorld()
     this.view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
-    if (!this.dirty && !this.fading && shoreShareNow() === this.lastShare && shoreNearNow() === this.lastNear
+    if (!this.ring.start(this.group) && !this.dirty && !this.fading && shoreShareNow() === this.lastShare && shoreNearNow() === this.lastNear
       && this.view.equals(this.lastView) && this.lastLight.distanceToSquared(shadowLight) < 1e-5) {
       this.elapsed = 0
       return
@@ -274,14 +288,16 @@ export class ShoreBoulders {
   /** Choose every stone's level and shadow for an eye. Without a view every stone in reach is drawn. */
   update(eye: { x: number; y: number; z: number }, dt = 0, fov = LOD_REFERENCE_FOV, frustum?: THREE.Frustum): void {
     if (!Number.isFinite(eye.x + eye.y + eye.z)) return
+    this.ring.start(this.group)
     const share = this.lastShare = shoreShareNow(), near = this.lastNear = shoreNearNow()
     const { matrix, sphere, slide } = this, zoom = lodViewFactor(fov), own = [0, 0]
     this.lastLight.copy(shadowLight)
     this.dirty = false
     this.fading = 0
-    for (const { list, levels, poses, planes, field, caster, bound } of this.batches.values()) {
+    for (const { list, levels, outer, poses, planes, field, caster, bound } of this.batches.values()) {
       const cobbles = list[0].kind === 1, reaches = field.kind.reaches()
       for (const l of levels) l.mesh.count = 0
+      if (this.ring.ready) for (const l of outer) l.mesh.count = 0
       if (caster) caster.mesh.count = 0
       field.begin()
       for (let i = 0; i < list.length; i++) {
@@ -289,7 +305,7 @@ export class ShoreBoulders {
         if (s.rank > share) continue
         const x = nearestImage(s.x, eye.x, this.size), z = nearestImage(s.z, eye.z, this.size)
         const distance = Math.hypot(x - eye.x, s.y - eye.y, z - eye.z), edge = Math.max(0, distance - s.radius)
-        const left = lodEdge(edge, cobbles ? SHORE_COBBLE_FAR : this.far)
+        const left = lodEdge(edge, cobbles ? SHORE_COBBLE_FAR : this.far, i)
         if (left <= 0) continue
         sphere.center.set(x, s.y, z)
         sphere.radius = bound * Math.max(s.sx, s.sy, s.sz)
@@ -304,21 +320,23 @@ export class ShoreBoulders {
         own[0] = s.solid ? Math.max(reaches[0], SOLID_NEAR * zoom / size) : reaches[0]
         own[1] = Math.max(own[0] * 1.2, reaches[1])
         const level = field.step(i, edge * zoom / size, dt, cobbles ? reaches : own), mix = field.mix[i], p = planes[i]
-        // The last stretch before the end of the reach shrinks a stone into the ground.
-        if (left < 1) matrix.scale(this.scale.setScalar(left))
-        for (const leaving of this.masked && mix < 1 ? BOTH : ONE) {
-          const to = levels[leaving ? field.from[i] : level], at = to.mesh.count
+        const changing = this.ring.ready && this.masked && mix < 1
+        const batch = changing || (this.ring.ready && left < 1) ? outer : levels
+        for (const leaving of changing ? BOTH : ONE) {
+          const to = batch[leaving ? field.from[i] : level], at = to.mesh.count
           to.site.setXYZW(at, p.x, p.z, p.w - p.x * x - p.z * z, s.waterY ?? 0)
-          putLod(to, matrix, null, lodFadeValue(mix, leaving))
+          putLod(to, matrix, null, changing ? lodFadeValue(mix, leaving, left) : left)
         }
       }
       this.fading += field.fading
       for (const level of levels) this.upload(level)
+      if (this.ring.ready) for (const level of outer) this.upload(level)
       if (caster) uploadLod(caster)
     }
   }
 
   clear(): void {
+    this.ring.clear()
     for (const mesh of this.precompileMeshes()) {
       this.group.remove(mesh)
       deferTextureDispose(mesh)

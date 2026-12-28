@@ -1,3 +1,4 @@
+import { lodWarmers } from '../world/lod/lodWarm'
 import { CoveredPipelines } from './coveredPipelines'
 import { KeptPipelines, type KeptWorker } from './keptPipelines'
 import { drawLobbyLook, LobbyWarm } from './lobbyWarm'
@@ -448,6 +449,7 @@ export class Game {
   constructor(public canvas: HTMLCanvasElement) {
     // From Game.ts running to here: the rest of the modules main.ts imports run.
     recordStartupPhase('run remaining modules to main()', startupTiming.phases.at(-1)?.endMs ?? 0)
+    lodWarmers.set(this.scene, this)
     this.observeRenderer = installRenderDiagnostics(this)
     this.quality.onTerrain = terrain => {
       this.markTerrainBuilt()
@@ -1107,23 +1109,47 @@ export class Game {
 
   // Late-built scenery warms one hidden surface per presented frame.
   // Each batch is owned by its system and can be withdrawn on a rebuild.
-  private readonly distantMeshes = new Set<THREE.Mesh>()
-  warmHiddenMeshes(meshes: THREE.Mesh[]): () => void {
-    for (const mesh of meshes) this.distantMeshes.add(mesh)
-    return () => { for (const mesh of meshes) this.distantMeshes.delete(mesh) }
+  private readonly distantMeshes = new Map<THREE.Mesh, Set<() => void>>()
+  warmHiddenMeshes(meshes: THREE.Mesh[], ready?: () => void): () => void {
+    const unique = new Set(meshes)
+    let remaining = unique.size, cancelled = false
+    const complete = () => {
+      if (!cancelled && !this.disposed && --remaining === 0) ready?.()
+    }
+    if (!remaining && ready) queueMicrotask(() => { if (!cancelled && !this.disposed) ready() })
+    for (const mesh of unique) {
+      let listeners = this.distantMeshes.get(mesh)
+      if (!listeners) this.distantMeshes.set(mesh, listeners = new Set())
+      if (ready) listeners.add(complete)
+    }
+    return () => {
+      cancelled = true
+      for (const mesh of unique) {
+        const listeners = this.distantMeshes.get(mesh)
+        if (!listeners || (ready && !listeners.delete(complete))) continue
+        if (!listeners.size) this.distantMeshes.delete(mesh)
+      }
+    }
   }
 
   // Only a presented world frame selects the diagnostic source. Covered preparation
   // may draw another graph, and switching chains can precede the next actual draw.
   private presentedWorldSurface: { readonly width: number; readonly height: number } | null = null
   private drawPresentedWorld(frameMs: number): void {
-    const hidden = this.distantMeshes?.size ? this.distantMeshes.values().next().value : undefined
+    const hidden = this.distantMeshes?.size ? this.distantMeshes.keys().next().value : undefined
     if (hidden) {
+      const listeners = this.distantMeshes.get(hidden)!
       this.distantMeshes.delete(hidden)
       const batch = CoveredPipelines.forRenderer(this.renderer, this.scene)
       const draw = () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
-      if (batch) batch.discoverHidden(hidden, draw)
-      else draw()
+      if (batch) {
+        batch.discoverHidden(hidden, draw)
+        // The live draw only submitted the request. A whole group may be
+        // exposed together once its last pipeline has finished compiling.
+        if (listeners.size) void batch.ready().then(ok => {
+          if (ok) for (const complete of listeners) complete()
+        })
+      } else draw()
     } else drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
     if (!this.postChain) renderRideHullDirectFallback(this.renderer, this.scene, this.camera)
     this.presentedWorldSurface = this.postChain?.drawnSceneTarget?.() ?? this.canvas
