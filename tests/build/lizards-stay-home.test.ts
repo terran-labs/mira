@@ -3,7 +3,8 @@
  *
  * The bugs this catches: a hollow dug anywhere sends both families to other ponds and builds their skins again in view;
  * a rock that stays drawn can be driven through, or one that went is still driven into; one plant dug up deals every
- * other a new place; a rock comes up through a parked truck, or out of nothing before a player's eyes.
+ * other a new place; a rock comes up through a parked truck, or out of nothing before a player's eyes; a court
+ * goes on in the middle of a plaza somebody built on it.
  */
 import * as T from 'three/webgpu'
 import { beforeAll, expect, it, vi } from 'vitest'
@@ -23,9 +24,10 @@ import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { faunaGround } from '../../src/world/terrain/faunaGround'
 import { forestOccupancy } from '../../src/world/terrain/forest'
-import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import { generateTerrain, type GenerateOptions, type TerrainData } from '../../src/world/terrain/generate'
 import { changedGround, NotingSampler } from '../../src/world/terrain/groundTiles'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
+import { builtOn, makesRoom } from '../../src/world/terrain/madeGround'
 import { sealSeam } from '../../src/world/terrain/sampler'
 import { paddleClearings } from '../../src/world/terrain/sceneryFootprints'
 import { SCULPT, type SculptKind } from '../../src/world/terrain/sculpt'
@@ -52,7 +54,7 @@ function desert(game: object = {}) {
     return {
       data, sampler: ground, ...faunaGround(ground, sea),
       game: { scene: top, camera: new T.PerspectiveCamera(), isPaused: false, ...(own && { world }), ...(own && game) } as unknown as Game,
-      clear: (x, z, r) => { ground.note(x, z); return !forest.overlaps(x, z, r) },
+      clear: (x, z, r) => { ground.note(x, z); return !forest.overlaps(x, z, r) && !builtOn(data, x, z, r) },
       liquidHeightAt: (x, z) => { ground.note(x, z); return lavaSurfaceAt(data.lava, wrapCoord(x, size), wrapCoord(z, size), sea) },
       ...(own && { desertSprings: sites => { const mine = springs = sites.map(at); return () => { if (springs === mine) springs = [] } } }),
     }
@@ -65,10 +67,13 @@ function desert(game: object = {}) {
     get springs() { return springs },
     /** The world with these strokes on it, and nothing else: none puts it back as it was made. */
     shape(...strokes: { t: SculptKind; place: Spot; r: number; a: number }[]) {
+      this.make(strokes.length ? { sculpt: strokes.map(({ t, place, r, a }) => ({ t, x: wrapCoord(place.x, size), z: wrapCoord(place.z, size), r, a })) } : undefined)
+    },
+    make(work?: GenerateOptions) {
       const old = ground.data
       let data: TerrainData
-      if (strokes.length) {
-        data = generateTerrain(SEED, settings, { sculpt: strokes.map(({ t, place, r, a }) => ({ t, x: wrapCoord(place.x, size), z: wrapCoord(place.z, size), r, a })) })
+      if (work) {
+        data = generateTerrain(SEED, settings, work)
         sealSeam(data)
         data.made = plain
       } else data = structuredClone(plain)
@@ -277,5 +282,29 @@ it('sends a court to another bank a slice at a time in play, where somebody who 
     await settle(2)
     expect(told(here.lived())).toEqual(first)
     expect(here.member).toBe(member)
+  } finally { here.stop() }
+}, 120_000)
+
+it('makes room for a piece somebody builds, and for nothing beside it', () => {
+  const here = desert()
+  try {
+    const first = told(here.lived()), { groups, fans } = here.lived(), home = groups[0].site
+    const piece = ({ x, z }: Spot, r: number) => ({ x, z, x2: x, z2: z, r })
+    const lone = fans.find(f => groups.every(({ site }) => wrapDistance(f.x, f.z, site.x, site.z, here.size) > 85))!
+    for (const spot of [home, lone, lone.landing]) expect(makesRoom(here.ground.data, piece(spot, 2))).toBe(true)
+
+    here.make({ scatterKeepOut: [piece(lone, 2)] })
+    expect(told(here.lived())).toEqual({ homes: first.homes, fans: first.fans.filter(f => f !== at(lone)) })
+    expect(here.joined()).toEqual(told(here.lived()))
+
+    here.make({ scatterKeepOut: [piece(home, 14)] })
+    const now = told(here.lived())
+    expect(now.homes.map(h => h.at)).not.toContain(at(home))
+    expect(now.homes).toEqual(expect.arrayContaining(first.homes.filter(h => h.at !== at(home))))
+    expect(rocks(here.ground.data)).toEqual(now.homes.map(h => h.at).sort())
+    expect(here.joined()).toEqual(now)
+
+    here.shape()
+    expect(told(here.lived())).toEqual(first)
   } finally { here.stop() }
 }, 120_000)
