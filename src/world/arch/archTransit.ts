@@ -132,6 +132,8 @@ export interface ArchTransitHooks {
   arrivalSite(): ArchArrivalSite
   /** The arch arrival could not be made: put the vehicle at this world's pad, keeping its modes. */
   seatAtPad(vehicle: TransitVehicle): void
+  /** The pad fallback used the old ground. Count the destination as entered before its heights arrive. */
+  enteredBeforeGround?(): void
   /**
    * The far view fills the screen (true, at the crossing) or hands back to the real world (false).
    * `front` is the side the driver went in by: true for this world's arch's front. `atOnce`: the
@@ -492,6 +494,7 @@ export class ArchTransit {
       // `place` seats at the pad itself when the far world has no arch.
       if (c.swappedAt) this.place(c, true)
       else {
+        this.hooks.enteredBeforeGround?.()
         this.unhold(c)
         try { this.hooks.seatAtPad(c.vehicle) } catch (error) { console.warn('World arch: pad seat failed', error) }
       }

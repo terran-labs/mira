@@ -35,7 +35,7 @@ import '../../src/world/water/params'
 import { sharedTerrain } from './sharedTerrain'
 
 type Ground = Pick<ProceduralTerrain, 'worldArchSite' | 'spreadSlowWork'> & {
-  data: TerrainData; prepared: Map<string, unknown>; seed: number; sampler: HeightSampler; trees: Pick<Trees, 'rebuildSteps' | 'syncColliders'>; game: { world: RAPIER.World }
+  colliders: RAPIER.Collider[]; data: TerrainData; prepared: Map<string, unknown>; seed: number; sampler: HeightSampler; trees: Pick<Trees, 'rebuildSteps' | 'syncColliders'>; game: { world: RAPIER.World }
   settleGround(): void; rebuildSteps(token: number): Generator<unknown>
   buildSteps(boot?: BootGround): Generator<unknown>; generate(): TerrainData; unsubscribe(): void; dispose(): void
   leads: LeadKeeper; pending: boolean; building: number; spreadsSlowWork: boolean; syncIce(): void
@@ -79,21 +79,37 @@ describe('world arch ground (#993)', () => {
     data.worldArch = whole.worldArchSite()
     staged.prepared.set(terrainKey(seed, settings), { data, seam: 0, ms: 1, realHoles: serializeRealHoleState(holes) })
     const world = staged.game.world
+    const floor = world.createCollider(RAPIER.ColliderDesc.cuboid(50, 1, 50).setTranslation(0, -1, 0))
+    staged.colliders = [floor]
+    const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, 1, 0))
+    world.createCollider(RAPIER.ColliderDesc.ball(1), body)
+    world.step()
+    body.sleep()
+    const height = body.translation().y
+    const onOldGround = () => {
+      world.step()
+      expect(floor.isEnabled()).toBe(true)
+      expect(body.isSleeping()).toBe(true)
+      expect(body.translation().y).toBe(height)
+    }
     staged.building = 1
     staged.spreadSlowWork(true, () => true)
     const cancelled = staged.rebuildSteps(1)
     const old = staged.data
-    while (!world.colliders.len() && !cancelled.next().done) { /* reach the first new chunks */ }
-    expect(world.colliders.len()).toBeGreaterThan(0)
+    while (world.colliders.len() === 2 && !cancelled.next().done) onOldGround()
+    expect(world.colliders.len()).toBeGreaterThan(2)
     expect(staged.data).toBe(old)
-    world.forEachCollider(c => expect(c.isEnabled()).toBe(false))
+    world.forEachCollider(c => { if (c !== floor && !c.parent()) expect(c.isEnabled()).toBe(false) })
     staged.spreadSlowWork(false)
-    expect(world.colliders.len()).toBe(0)
+    expect(world.colliders.len()).toBe(2)
+    onOldGround()
     cancelled.return(undefined)
 
     staged.spreadSlowWork(true, () => true)
     const crossing = staged.rebuildSteps(1)
-    while (staged.data === old && !crossing.next().done) { /* reach the swap */ }
+    while (!crossing.next().done && staged.data === old) onOldGround()
+    expect(floor.isValid()).toBe(false)
+    world.removeRigidBody(body)
     const solids = (page: Ground) => {
       const list: number[][] = []
       page.game.world.forEachCollider(c => {

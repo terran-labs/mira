@@ -1408,6 +1408,12 @@ async function main(): Promise<void> {
       heightAt: (x, z) => terrain.heightAt(x, z),
     }),
     seatAtPad: () => seatAfterRebuild(slot.current, terrain, true, 0),
+    // The switch already chose the world. Both rebuild listeners must preserve the live drive
+    // when its ground arrives, just as for a slider that changes the ground under a vehicle.
+    enteredBeforeGround: () => {
+      enteredWorld()
+      sessionNetwork?.noteArchEntry()
+    },
     // The far view fills the screen at the crossing and hands back to the real world on release.
     fillView: (on, destination, front, atOnce) => {
       const arch = archSlot.arch

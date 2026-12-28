@@ -3212,6 +3212,8 @@ export class NetClient implements System {
 
   /** True on the rebuild that brings a different world (see core/worldEntry.ts). */
   private readonly enteredWorld = createWorldEntry()
+  /** The arch's hold expired before the swap. The driver has already been placed. */
+  noteArchEntry(): void { this.enteredWorld() }
   /** Ground parameters and world identity the current gateway pairs belong to (#987). */
   private portalGroundKey = terrainGroundKey()
   private portalWorldKey = worldIdentity()

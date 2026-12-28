@@ -18,6 +18,7 @@ import * as THREE from 'three'
 import {
   applyCarry, archDestinationRoom, archHomeWorld, archReach, archSideOf, captureCarry, checkArchCrossing, createPlateStepper, inArchDoorway, secondsToArch,
 } from '../../src/world/arch/archCrossing'
+import { createWorldEntry } from '../../src/core/worldEntry'
 import { RoomBuild } from '../../src/build/roomBuild'
 import { archHour, archSun } from '../../src/world/arch/archClock'
 import { archWorldSettings } from '../../src/world/arch/archGround'
@@ -630,6 +631,23 @@ describe('the sequence', () => {
     expect(state.padSeats).toBe(1)
     expect(state.cameraHeld).toBe(false)
     expect(transit.lastHold?.how).toBe('pad')
+  })
+
+  it('does not start a second arrival when the ground comes after the hold limit', () => {
+    let world = 'near'
+    const entered = createWorldEntry(() => world)
+    const { state, transit, step } = rig({
+      begin: () => { world = 'far'; return true },
+      enteredBeforeGround: entered,
+    })
+    step(); step()
+    runFrames(step, ARCH_HOLD_LIMIT_MS + 100)
+    expect(state.type).toBe(DYNAMIC)
+    expect(state.padSeats).toBe(1)
+    step(0.1)
+    // A fresh entry here would reset the moving vehicle and place it on the new pad.
+    expect(entered()).toBe(false)
+    expect(transit.claimArrival()).toBe(true)
   })
 
   it('never holds a vehicle past the limit, whatever fails to happen', () => {
