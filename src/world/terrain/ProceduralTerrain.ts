@@ -2610,7 +2610,20 @@ export class ProceduralTerrain implements Terrain {
           yield step
           if (superseded()) return
         }
-      } else this.unpictured(() => { waterStands = this.volcanics.rebuild(changed) })
+      } else {
+        // The old water stands until a stroke's is whole. Overtaken, the rest of it is laid at once, as all of it was: it is this ground's.
+        const data = this.data, water = this.volcanics.reshapeSteps(changed)
+        try {
+          for (;;) {
+            let step!: IteratorResult<SliceStep, boolean>
+            this.unpictured(() => { step = water.next() })
+            if (step.done) { waterStands = step.value; break }
+            if (!asked) continue
+            yield step.value
+            if (superseded()) return
+          }
+        } finally { if (this.data === data) drain(water); else water.return(false) }
+      }
     } finally {
       longFrames.end('terrain.rebuild.volcanics', volcanicsStart)
     }

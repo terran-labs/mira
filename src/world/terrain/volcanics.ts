@@ -531,6 +531,15 @@ interface BodyMesh {
   worldUv: boolean; collider?: RAPIER.Collider; ice?: AlpineIceGround; lake?: boolean
 }
 
+/**
+ * Water that is laid while what it replaces still stands. `stay`: those of `meshes` that stand already and go on standing.
+ * `stood`: after a stroke, every body there was, by name, for `lay` to take (another quality takes none of them).
+ */
+interface Replacement {
+  steps: Generator<SliceStep, void>; meshes: BodyMesh[]; ice: AlpineIceGround; firstDraw: boolean
+  stay: Set<BodyMesh>; stood?: Map<string, BodyMesh[]>
+}
+
 interface PendingInland {
   revision: number
   hot: boolean
@@ -674,14 +683,12 @@ export class Volcanics implements System {
   private leadBuildQueued = false
   /** Lake, pools and rivers, with their canonical centres, culling bounds, and whether their uvs are world metres. */
   private meshes: BodyMesh[] = []
-  /** Every body's meshes by its name while a reshape lays the water again, until the body is laid and takes them back. */
-  private readonly stood = new Map<string, BodyMesh[]>()
   private readonly named = new Map<string, number>()
   /** The body being laid. */
   private laying = ''
   private alpineIceGround = new AlpineIceGround()
   // Keep connected lakes, ribbons and ice on one tessellation until the whole replacement fits together.
-  private replacement?: { steps: Generator<SliceStep, void>; meshes: BodyMesh[]; ice: AlpineIceGround; firstDraw: boolean }
+  private replacement?: Replacement
   inlandIceHeightAt(x: number, z: number, normal?: THREE.Vector3): number {
     // The lake and the ice ribbons meeting it are one surface for wheels and the camera.
     if (!this.laid && !this.replacement) return -Infinity
@@ -994,7 +1001,13 @@ export class Volcanics implements System {
    * reshape moved it (null: another world). Water on ground that did not move stays as it is, over a new
    * bed (#542), and where only some did, the lakes and streams elsewhere stay. True when all of it stayed.
    */
-  rebuild(changed: GroundTiles | null = null): boolean {
+  rebuild(changed: GroundTiles | null = null): boolean { return drain(this.reshapeSteps(changed)) }
+
+  /**
+   * `rebuild`, a piece at a time where a stroke moved some of the water: what stood stays until all of the new is laid. One
+   * stroke across a stream on Alpine held a frame for 283 ms at a phone's speed (#542). Everything else is one piece.
+   */
+  *reshapeSteps(changed: GroundTiles | null): Generator<SliceStep, boolean> {
     const data = this.sampler.data, was = this.laid, water = waterPlan(data), iceLine = alpineIceLine(data, seaFrozen())
     this.stonesMoved = changed && this.stonesMoved?.size === data.size ? this.stonesMoved.add(changed) : null
     const standing = changed && was && this.bed && !this.pendingInland && !this.replacement && was.gravity === worldGravity.value && was.speed === waterRiverMaxSpeed.value
@@ -1010,8 +1023,9 @@ export class Volcanics implements System {
       this.reground(changed)
       return true
     }
-    drain(this.surfaceSteps(false, changed && standing && sameValue({ ...standing, lava: null }, { ...water, lava: null }, true)
-      ? movedWater(standing.lava, data.lava, data.size)?.add(changed) : null))
+    const moved = changed && standing && sameValue({ ...standing, lava: null }, { ...water, lava: null }, true) ? movedWater(standing.lava, data.lava, data.size)?.add(changed) : null
+    if (moved) yield* this.surfaceSteps(false, moved)
+    else drain(this.surfaceSteps(false))
     return false
   }
 
@@ -1087,10 +1101,10 @@ export class Volcanics implements System {
    * (#542). True when it was laid.
    */
   private *lay(name: string, touched: boolean, make: () => Generator<SliceStep, void> | void): Generator<SliceStep, boolean> {
-    const stood = touched ? undefined : this.stood.get(name)
-    if (stood) {
-      this.stood.delete(name)
-      for (const m of stood) { this.meshes.push(m); if (m.ice) this.alpineIceGround.merge(m.ice) }
+    const next = this.replacement, stood = touched ? undefined : next?.stood?.get(name)
+    if (next && stood) {
+      next.stood!.delete(name)
+      for (const m of stood) { next.meshes.push(m); next.stay.add(m); if (m.ice) next.ice.merge(m.ice) }
       return false
     }
     this.laying = name
@@ -1179,20 +1193,36 @@ export class Volcanics implements System {
   /** Spend at most one body or a short slice of planning per drawn frame, independent of physics ticks. */
   private advanceReplacement(immediate = false): void {
     const next = this.replacement
-    if (!next) return
+    // A stroke's is laid with the rest of its ground (`reshapeSteps`).
+    if (!next || next.stood) return
     // The sea clipmap and apron already cost a frame of work on a level change.
     if (!immediate && next.firstDraw) { next.firstDraw = false; return }
     const start = performance.now(), count = next.meshes.length
     while (!next.steps.next().done) {
       if (!immediate && (next.meshes.length !== count || performance.now() - start >= 2)) return
     }
-    this.releaseInland(this.meshes)
+    this.showReplacement(next)
+  }
+
+  /** The new water in place of the old, all of it in one frame, but for the bodies that stay. */
+  private showReplacement(next: Replacement): void {
+    this.releaseInland(this.meshes.filter(m => !next.stay.has(m)))
     this.replacement = undefined
     this.meshes = next.meshes
     this.alpineIceGround = next.ice
     for (const item of this.meshes) {
+      if (next.stay.has(item)) continue
       item.collider?.setEnabled(true)
       this.mountInland(item)
+    }
+    if (next.stood) {
+      const laid = (kind: string) => this.meshes.some(m => m.body.startsWith(kind)), wears = (water: { material: THREE.Material } | null) => this.meshes.some(m => m.mesh.material === water?.material)
+      this.hasStillMesh = laid('still')
+      this.hasRiverMesh = laid('stream')
+      this.hasCalmLake = wears(this.calmLake)
+      this.hasAscentLake = wears(this.ascentLake)
+      this.emitters.clear()
+      this.placedVents = []
     }
     this.noteLaid()
     this.placedCamX = NaN
@@ -1257,19 +1287,22 @@ export class Volcanics implements System {
 
   /** `moved`: where the ground or the water of the same world is not as it was. Null: lay everything. */
   private *surfaceSteps(qualityOnly: boolean, moved: GroundTiles | null = null): Generator<SliceStep, void> {
-    this.laid = null
+    if (!moved) this.laid = null
     const data = this.sampler.data
     // Never defer the first visible set or carry surfaces into a different world.
     const replace = qualityOnly && this.deferInland && !this.skipVisual?.() && !this.pendingInland &&
       this.meshes.length > 0 && this.bedSource?.data === data && this.bedSource.heights === data.heights
-    this.clear(!!moved, replace)
-    try { yield* this.laySurfaces(qualityOnly, moved, replace) } finally {
-      // Whatever nobody took back is gone from this world.
-      for (const body of this.stood.values()) this.releaseInland(body)
-      this.stood.clear()
-    }
-    // A replacement is laid once it stands (`advanceReplacement`). A stroke before that lays everything.
-    if (!this.replacement) this.noteLaid()
+    this.clear(!!moved, replace || !!moved)
+    const steps = this.laySurfaces(qualityOnly, moved, replace), revision = this.warmRevision
+    try {
+      for (let step = steps.next(); !step.done; step = steps.next()) {
+        yield step.value
+        // Another quality or another world came between two pieces, and has laid this water too.
+        if (moved && this.warmRevision !== revision) return
+      }
+    } finally { steps.return() }
+    // A replacement is laid once it stands (`showReplacement`). A stroke before that lays everything.
+    if (!this.replacement && !moved) this.noteLaid()
   }
 
   /**
@@ -1282,7 +1315,7 @@ export class Volcanics implements System {
   }
 
   private *laySurfaces(qualityOnly: boolean, moved: GroundTiles | null, replace: boolean): Generator<SliceStep, void> {
-    if (!replace) setRiverBed(this.scene, [], 0, 0)
+    if (!replace && !moved) setRiverBed(this.scene, [], 0, 0)
     const data: TerrainData = this.sampler.data
     const ground: Ground = { size: data.size, heightAt: (x, z) => this.sampler.heightAt(x, z) }
 
@@ -1340,6 +1373,8 @@ export class Volcanics implements System {
     const seaMaterial = this.seaMaterial()
     if (moved) {
       this.leadWater?.setBed(this.bed)
+      if (this.hasCalmLake) { this.calmLake?.setBed(this.bed); this.calmLake?.setCanopy?.(data) }
+      if (this.hasAscentLake) this.ascentLake?.setBed(this.bed)
       this.reground(moved)
     }
     // A dry world (the Moon) has no sea, however deep its craters: draw none of it. Nor a landlocked
@@ -1382,14 +1417,26 @@ export class Volcanics implements System {
     this.bodyLevel = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
     const steps = this.inlandSteps(data, ground, this.bodyLevel, qualityOnly, moved)
     if (replace) {
-      this.replacement = { steps, meshes: [], ice: new AlpineIceGround(), firstDraw: true }
+      this.replacement = { steps, meshes: [], ice: new AlpineIceGround(), firstDraw: true, stay: new Set() }
       this.place()
+    } else if (moved) {
+      const stood = new Map<string, BodyMesh[]>()
+      for (const m of this.meshes) if (m.body) stood.set(m.body, [...stood.get(m.body) ?? [], m])
+      const next = this.replacement = { steps, meshes: [], ice: new AlpineIceGround(), firstDraw: false, stay: new Set<BodyMesh>(), stood }
+      try {
+        yield* steps
+        this.showReplacement(next)
+      } finally {
+        if (this.replacement === next) { this.replacement = undefined; this.releaseInland(next.meshes.filter(m => !next.stay.has(m))) }
+      }
     } else yield* steps
   }
 
   private *inlandSteps(data: TerrainData, ground: Ground, level: number, qualityOnly: boolean, moved: GroundTiles | null): Generator<SliceStep, void> {
     const lava = data.lava
     const hot = this.flowsAreLava
+    // Another tessellation of the same water: its banks, its bed and its mist stay as they are.
+    const finer = !!this.replacement && !moved
     // Issue 289 (previewParams.ts riverSeating): rivers lie in the ground under them across
     // their width, lava rivers are draped like water ones, and a ribbon carries the weights
     // that blend it into the still liquid it meets. Off, every ribbon is built as before.
@@ -1405,7 +1452,7 @@ export class Volcanics implements System {
     const iceLine = Math.fround(alpineIceLine(data, this.builtFrozen))
     // Frozen Alpine / ice worlds build alpineIceGround + Rapier trimesh colliders synchronously so
     // inlandIceHeightAt() is populated before the first physics step (#572).
-    const defer = this.deferInland && (!qualityOnly || !!this.replacement) && !moved && (iceLine === Infinity || hot)
+    const defer = this.deferInland && (!qualityOnly || finer) && !moved && (iceLine === Infinity || hot)
     // The frozen lakes and pools alone. They are all laid before the first stream.
     const bodies = this
     let lakes: AlpineIceGround | undefined
@@ -1425,7 +1472,7 @@ export class Volcanics implements System {
       const { ice, water } = worldUv
         ? (geometry.getAttribute('position').getY(0) >= iceLine ? { ice: geometry, water: undefined } : { ice: undefined, water: geometry })
         : splitWaterAtIceLine(geometry, iceLine)
-      if (!bodies.replacement) yield
+      yield
       // Clipping creates new vertices on the snowline. The terrain below
       // an intersection is not necessarily on the interpolated bed plane.
       if (ice && water) {
@@ -1446,9 +1493,10 @@ export class Volcanics implements System {
       if (ice && !laid) ice.dispose()
       if (ice && laid) {
         bakeIceShore(ice, worldUv && !spring ? bodies.sampler : undefined)
-        if (!bodies.replacement) yield
+        yield
         // Lake ice is flat and needs none. With them it would compile a shader of its own, apart from the sea's (#1019).
         if (!worldUv || spring) ice.computeVertexNormals()
+        yield
         const surface = new AlpineIceGround().add(ice), iceGround = bodies.replacement?.ice ?? bodies.alpineIceGround
         iceGround.merge(surface)
         const positions = ice.getAttribute('position')
@@ -1467,7 +1515,7 @@ export class Volcanics implements System {
       if (geometry !== ice && geometry !== water) geometry.dispose()
     }
     if (!hot) {
-      if (!this.replacement) {
+      if (!finer) {
         this.banks.setSources({ strips: [], discs: [], worldSize: data.size })
         this.stonesFor = null
         this.stonesJob?.drop()
@@ -1615,11 +1663,11 @@ export class Volcanics implements System {
           // the water composites what is behind it). Still below everything drawn over the water.
           yield* this.lay(name, touched, function* () {
             const ribbon = waterRibbon(ground, data.cell, seaLevel, seated, v2, item)
-            if (!bodies.replacement) yield
+            yield
             yield* add(ribbon, riverMaterial ?? bodies.newRiver.material, false, spacing, seated ? RIVER_OVER_STILL : 0)
           })
           this.hasRiverMesh = true
-          if (!this.replacement) yield
+          yield
         }
         const fell = yield* this.lay(`${name} falls`, touched, () => {
           for (const sheet of pieces.sheets) {
@@ -1645,7 +1693,7 @@ export class Volcanics implements System {
         beds.push(item.halfWidths ? { points: riverLine, width: r.width, halves: item.halfWidths } : { points: pieces.points, width: r.width })
         yield
       }
-      if (!this.replacement) setRiverBed(this.scene, beds, data.size, waterRiverMaxSpeed.value, data.settings.look)
+      if (!finer) setRiverBed(this.scene, beds, data.size, waterRiverMaxSpeed.value, data.settings.look)
       const falls = fallsFromRivers(drawn).filter(fall => fall.y < iceLine)
       if (level >= 3) falls.push(...cascadeSpraySources(drawn, iceLine))
       this.hasFalls = falls.length > 0
@@ -1774,6 +1822,7 @@ export class Volcanics implements System {
           return add(ribbon, this.lavaRiver.material, false, riverStep)
         })
         this.hasRiverMesh = true
+        yield
         continue
       }
       // The liquid centreline reaches the pool level. Drape only the edges onto the banks.
@@ -1788,9 +1837,10 @@ export class Volcanics implements System {
       yield* this.lay(name, !moved || streamOn(moved, r), () =>
         add(buildRiverSurface(ground, unseatedLine, r.width + 1.5, () => 0, riverStep, { minY: hotSeaLevel }), this.lavaRiver.material, false, riverStep))
       this.hasRiverMesh = true
+      yield
     }
     // Quality changes spacing, not the banks or the thousands of stones on them.
-    if (!this.replacement) {
+    if (!finer) {
       this.banks.setSources({ strips, discs, worldSize: data.size })
       this.stonesFor = null
     }
@@ -2357,12 +2407,13 @@ export class Volcanics implements System {
   }
 
   /**
-   * `keep`: through a reshape the sea and its leads stay, and the lakes and streams stand aside to be taken back (`lay`).
-   * `keepInland`: through a change of quality the lakes and streams stay until their replacement is whole.
+   * `keep`: through a reshape the sea and its leads stay.
+   * `keepInland`: through that and a change of quality the lakes and streams stay until their replacement is whole.
    */
   private clear(keep = false, keepInland = false): void {
     if (this.replacement) {
-      this.releaseInland(this.replacement.meshes)
+      const { meshes, stay } = this.replacement
+      this.releaseInland(meshes.filter(m => !stay.has(m)))
       this.replacement = undefined
     }
     this.warmRevision++
@@ -2387,15 +2438,6 @@ export class Volcanics implements System {
       }
     }
     if (keepInland) return
-    if (keep) {
-      const named = this.meshes.filter(m => m.body)
-      for (const m of named) {
-        const body = this.stood.get(m.body)
-        if (body) body.push(m)
-        else this.stood.set(m.body, [m])
-      }
-      this.meshes = this.meshes.filter(m => !m.body)
-    }
     this.releaseInland(this.meshes)
     this.alpineIceGround.clear()
     this.hasAscentLake = false

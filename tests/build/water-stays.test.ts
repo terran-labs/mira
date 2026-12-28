@@ -136,7 +136,7 @@ describe.each([['ice', 6], ['swamp', 5], ['alpine', 6], ['volcanic', 7]] as cons
     if (planet === 'ice') expect(view.leadClip, 'open leads').not.toBeNull()
     const freed = new Map<THREE.BufferGeometry, number>()
     const watch = () => { for (const { mesh: { geometry } } of view.meshes) if (!freed.has(geometry)) { freed.set(geometry, 0); geometry.addEventListener('dispose', () => freed.set(geometry, freed.get(geometry)! + 1)) } }
-    let now = made
+    let now = made, most = 0
     banksSeen(mine.water, dug)
     for (const [step, edit] of edits.entries()) {
       if (edit.level !== undefined && edit.level !== qualityLevel.value) {
@@ -149,7 +149,18 @@ describe.each([['ice', 6], ['swamp', 5], ['alpine', 6], ['volcanic', 7]] as cons
       const surfaces = [view.newSea, view.newRiver, view.lavaSea, view.lavaRiver, view.calmLake, view.ascentLake, view.leadWater].filter(w => !!w)
       const beds = surfaces.map(w => vi.spyOn(w, 'setBed'))
       mine.ground.data = now = next
-      mine.water.rebuild(changed)
+      // Between two pieces the old water stands, all of it, and its ice bears. The fifth time it is given up half way first.
+      let pieces = 0
+      for (const giveUp of step === 4 ? [true, false] : [false]) {
+        const job = mine.water.reshapeSteps(changed)
+        while (!job.next().done) {
+          pieces++
+          expect(view.meshes.length === before.length && view.meshes.every((m, i) => m === before[i]), `step ${step}: the old water stands`).toBe(true)
+          expect(before.every(m => m.mesh.parent === view.group && (m.collider?.isEnabled() ?? true)), `step ${step}: drawn and solid`).toBe(true)
+          if (giveUp && pieces === 6) job.return(false)
+        }
+      }
+      most = Math.max(most, pieces)
       for (const bed of beds) { expect(bed.mock.lastCall?.[0], `step ${step}: every surface lies over the new bed`).toBe(view.bed); bed.mockRestore() }
       const fresh = build(next)
       expect(standing(mine.water, mine.physics), `step ${step}`).toEqual(standing(fresh.water, fresh.physics))
@@ -170,6 +181,17 @@ describe.each([['ice', 6], ['swamp', 5], ['alpine', 6], ['volcanic', 7]] as cons
       if (planet === 'ice') expect(view.leadClip, 'the open leads stand').toBe(leads)
       fresh.done()
     }
+    expect(most, 'a stroke across a stream comes in pieces').toBeGreaterThan(4)
+    // Another picture quality in the middle of a stroke lays all of its water, and what was left of the stroke leaves that alone.
+    const half = world(edits[0]), job = mine.water.reshapeSteps(changedGround(now, half))
+    mine.ground.data = now = half
+    for (let i = 0; i < 6; i++) job.next()
+    qualityLevel.value = 0
+    mine.water.update()
+    while (!job.next().done) { /* the rest */ }
+    const newcomer = build(half)
+    expect(standing(mine.water, mine.physics), 'quality in the middle of a stroke').toEqual(standing(newcomer.water, newcomer.physics))
+    newcomer.done()
     // Nothing of it stays once the water itself runs otherwise.
     const before = view.meshes.map(m => m.mesh), gravity = worldGravity.value
     worldGravity.value = gravity * 0.5
