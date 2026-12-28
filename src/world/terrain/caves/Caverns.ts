@@ -1254,6 +1254,15 @@ export class Caverns implements System {
     return false
   }
 
+  /** Continue the same far volumes as a covered entry, including work already taken from the worker. */
+  *slowSteps(budgetMs = NON_URGENT_SLICE_BUDGET_MS): Generator<void> {
+    const rev = this.warmRevision
+    while (this.pendingFar.length || this.farWork) {
+      yield
+      if (rev !== this.warmRevision || this.buildPendingFar(budgetMs)) return
+    }
+  }
+
   private onlyWaiting(): boolean {
     return this.farNow === null && this.pendingFar.length > 0 && this.pendingFar.every(c => this.isComing(c))
   }

@@ -756,6 +756,7 @@ export class Volcanics implements System {
     private readonly deferInland = false,
     /** The caller runs `rebuildSteps()` itself, a piece at a time. */
     deferBuild = false,
+    private readonly leavesInland: () => boolean = () => false,
   ) {
     this.group.name = 'volcanics'
     this.newRiver.material.name = 'Inland water'
@@ -1188,34 +1189,34 @@ export class Volcanics implements System {
   }
 
   async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
-    await this.warmInland(yieldFrame)
+    for (const label of this.slowSteps()) await yieldFrame(label)
     // Where the lava is, round the arrival: all of it in the first frame of play stood still for 0.4 s on a phone (#1343).
     const at = this.camera?.position
     if (at && this.banksWanted) await new LateJob(this.banks.fillSteps(at.x, at.z)).covered(yieldFrame, 'Mapping lava banks')
   }
 
   /** Build deferred inland water, lava, and bank-stone meshes while entry pipelines compile (#151). */
-  private async warmInland(yieldFrame: (label: string) => Promise<void>): Promise<void> {
+  *slowSteps(): Generator<string, void> {
     const p = this.pendingInland
     if (!p) return
     const rev = p.revision
-    if (p.stills.length > 0) {
-      await yieldFrame(p.hot ? 'Building lava lakes' : 'Building inland water')
+    while (p.stills.length > 0) {
+      yield (p.hot ? 'Building lava lakes' : 'Building inland water')
       if (rev !== this.warmRevision || this.pendingInland !== p) return
-      while (p.stills.length > 0) this.buildPendingStill(p, p.stills.shift()!)
+      this.buildPendingStill(p, p.stills.shift()!)
     }
     while (p.waterRivers.length > 0) {
-      await yieldFrame('Building inland rivers')
+      yield ('Building inland rivers')
       if (rev !== this.warmRevision || this.pendingInland !== p) return
       this.buildPendingWaterRiver(p, p.waterRivers.shift()!)
     }
     while (p.lavaRivers.length > 0) {
-      await yieldFrame('Building lava rivers')
+      yield ('Building lava rivers')
       if (rev !== this.warmRevision || this.pendingInland !== p) return
       this.buildPendingLavaRiver(p, p.lavaRivers.shift()!)
     }
     if (p.needBankDress) {
-      await yieldFrame('Building lava banks')
+      yield ('Building lava banks')
       if (rev !== this.warmRevision || this.pendingInland !== p) return
       p.needBankDress = false
       this.makeBankDress()
@@ -2104,7 +2105,7 @@ export class Volcanics implements System {
     if (seaFrozen() !== this.builtFrozen || worldGravity.value !== this.builtGravity || waterRiverMaxSpeed.value !== this.builtRiverSpeed ||
       (!Object.is(level, this.builtSea) && seaSettled())) this.rebuild()
     else if (Math.round(qualityLevel.value) !== this.bodyLevel) this.rebuildSurfaces(true)
-    if (this.pendingInland && !this.skipVisual?.()) this.flushPendingInland()
+    if (this.pendingInland && !this.skipVisual?.() && !this.leavesInland()) this.flushPendingInland()
   }
 
   prepareWorldDraw(): void {
@@ -2119,7 +2120,7 @@ export class Volcanics implements System {
 
   renderUpdate(dt: number): void {
     if (this.skipVisual?.()) return
-    if (this.pendingInland) this.flushPendingInland()
+    if (this.pendingInland && !this.leavesInland()) this.flushPendingInland()
     if (this.replacement) this.advanceReplacement()
     const level = seaLevel()
     if (!this.cameraLed) this.place()
@@ -2229,7 +2230,7 @@ export class Volcanics implements System {
     if (cam && (this.ambient.on || flowsAreLava)) windDrift(cam.x, cam.y, cam.z, this.wind)
     if (this.banksWanted) {
       // A setting turned on in play (the first time): plant then.
-      this.makeBankDress(true)
+      if (!this.pendingInland) this.makeBankDress(true)
       if (this.camera) this.bankRocks?.update(dt, this.camera)
       if (this.camera) this.bankEmbers?.update(dt, this.banks.current, this.camera, dim, bankLightNow(), this.wind)
     }

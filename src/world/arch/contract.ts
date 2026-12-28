@@ -70,19 +70,21 @@ export function archRampRun(ground: (out: number) => number): { length: number; 
 /** How far past the deck a wet site's causeway runs at most, metres. */
 const ARCH_CAUSEWAY_REACH = 140
 /**
- * Where a wet site's causeway comes ashore, metres in front of the opening: the first place the ground
- * is within a metre of the deck, else as far as a causeway runs. `ground` is its height over the deck
- * so far straight out. The one walk: the stone is built by it (archShapes.ts `footing`) and the site
- * search measures by it (archLayout.ts), so the ground kept clear always reaches the stone's own foot.
+ * Where a wet site's causeway comes ashore, metres from the opening: the first place the ground is
+ * within a metre of the deck, else as far as a causeway runs. There is one off each end, because a
+ * driver leaves by the front and arrives by the back. `deck` is where that end's deck stops, `ground`
+ * its height over the deck so far straight out. The one walk: the stone is built by it (archShapes.ts
+ * `footing`), the far view draws by it (farMesh.ts) and the site search measures by it (archLayout.ts),
+ * so the ground kept clear always reaches the stone's own foot.
  */
-export function archShore(ground: (out: number) => number): number {
-  const last = ARCH_DECK_FRONT + ARCH_CAUSEWAY_REACH
-  for (let out = ARCH_DECK_FRONT + 2; out <= last; out += 2) if (ground(out) > -1) return out
+export function archShore(deck: number, ground: (out: number) => number): number {
+  const last = deck + ARCH_CAUSEWAY_REACH
+  for (let out = deck + 2; out <= last; out += 2) if (ground(out) > -1) return out
   return last
 }
-/** The foot of the ramp the causeway ends in, metres in front of the opening. */
-export function archCausewayFoot(ground: (out: number) => number): number {
-  const shore = archShore(ground)
+/** The foot of the ramp that causeway ends in, metres from the opening. */
+export function archCausewayFoot(deck: number, ground: (out: number) => number): number {
+  const shore = archShore(deck, ground)
   return shore + archRampRun(out => ground(shore + out)).length
 }
 /**
@@ -138,10 +140,10 @@ export interface ArchSite {
   readonly pose: PortalPose
   /** Ground height under the sill, metres. The plinth fills from here up to the opening's foot. */
   readonly groundY: number
-  /** True when the footing stands in liquid and the monolith needs its causeway. */
+  /** True when the footing stands in liquid and the monolith needs its causeways. */
   readonly wet: boolean
-  /** Wet sites only: how far in front of the opening the causeway's ramp has its foot, metres (`archCausewayFoot`). */
-  readonly causeway?: number
+  /** Wet sites only: how far in front of the opening and how far behind it the causeways' ramps have their feet, metres (`archCausewayFoot`). */
+  readonly causeways?: { readonly front: number; readonly back: number }
 }
 
 /** The arch as seen from one side: the site's own pose from the front, turned about from the back. */

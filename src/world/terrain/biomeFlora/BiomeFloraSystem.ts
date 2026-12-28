@@ -87,6 +87,8 @@ export class BiomeFloraSystem implements System {
     private readonly camera: T.Camera,
     private readonly liquidTop?: WaterIn,
     private readonly wet?: (x: number, z: number, world: TerrainData) => boolean,
+    /** True while whoever rebuilt the world plants them a piece at a time (`slowSteps`): `update` leaves them alone. */
+    private readonly leavesPlants: () => boolean = () => false,
   ) {
     this.group.name = 'biome-flora'
     this.warmGroup.name = 'biome-flora-warm'
@@ -348,16 +350,21 @@ export class BiomeFloraSystem implements System {
   }
 
   async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
+    for (const _ of this.slowSteps()) await yieldFrame('Desert flora')
+  }
+
+  /** What `rebuild` left to do, a piece before each yield: the atlas, the layout, the plants' shapes, the forest. */
+  *slowSteps(): Generator<void> {
     if (!this.pending || this.resources || !this.canActivate()) return
     const rev = this.revision
     const mobile = this.wantMobile()
     if (!this.surfaceStage || this.surfaceStage.mobile !== mobile) {
       this.ensureSurfaceStage(mobile)
-      await yieldFrame('Desert flora')
+      yield
       if (rev !== this.revision || this.disposed || this.resources) return
     }
     const layout = this.plannedLayout()
-    await yieldFrame('Desert flora')
+    yield
     if (rev !== this.revision || this.disposed || this.resources) return
     if (!layout.sites.length) {
       this.plant(mobile, layout)
@@ -367,7 +374,7 @@ export class BiomeFloraSystem implements System {
     for (let i = 0; i < species.length; i++) {
       variants.push(buildDesertVariant(species[i]))
       if (i === 1) {
-        await yieldFrame('Desert flora')
+        yield
         if (rev !== this.revision || this.disposed || this.resources) {
           for (const v of variants) { v.hero.dispose(); v.mid.dispose(); v.far.dispose() }
           return
@@ -386,7 +393,7 @@ export class BiomeFloraSystem implements System {
     }
     const mobile = this.wantMobile()
     if (this.resources && this.resources.mobile !== mobile) this.rebuild()
-    if (this.pending) this.plant(mobile)
+    if (this.pending && !this.leavesPlants()) this.plant(mobile)
     if (!this.resources) return
     const { surface, forest } = this.resources
     if (dt > 0) surface.daylight.value = T.MathUtils.smoothstep(terminatorLive.sun[1], -.055, .24)

@@ -47,12 +47,18 @@ export class UnseenSolids {
     this.world.colliders.forEach(c => { this.put(c) })
   }
 
-  /** Whatever scenery `make` makes sleeps. */
+  /** Whatever scenery `make` makes sleeps. Cheap enough for every frame: only what is made meanwhile is looked at. */
   during(make: () => void): void {
-    const before = new Set<number>()
-    this.world.colliders.forEach(c => { before.add(c.handle) })
-    make()
-    this.world.colliders.forEach(c => { if (!before.has(c.handle)) this.put(c) })
+    const { world } = this, create = world.createCollider, made: RAPIER.Collider[] = []
+    world.createCollider = (...of) => {
+      const collider = create.apply(world, of)
+      made.push(collider)
+      return collider
+    }
+    try { make() } finally {
+      world.createCollider = create
+      for (const c of made) if (c.isValid()) this.put(c)
+    }
   }
 
   /** The plants in the picture, as x, z by the world's own list. Null while they are not known: then nobody may be let go. */

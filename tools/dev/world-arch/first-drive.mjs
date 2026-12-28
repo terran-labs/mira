@@ -14,7 +14,7 @@
  * vehicle; this is the test doing it, and drive.json says so under `seated`.)
  *
  * Saves, eye behind the buggy: approach-60.png, approach-25.png and approach-08.png (metres in
- * front of the opening), far-2s.png (2.5 s after control returned), and drive.json with
+ * front of the opening), far-10s.png (10 s after control returned), and drive.json with
  * `window.mira.archTransit.lastHold`, the drive's trace, everything measured in the hold and every
  * console error. A screenshot stops the page while it is taken, so none is taken inside the hold
  * unless $ARCH_HOLD_FRAMES=1 asks for them (hold-begin.png, hold-NN.png): then the hold's time is
@@ -22,7 +22,8 @@
  * stops moving under throttle ends the run in five seconds with a STUCK line; if the vehicle never
  * crosses it saves what it has and exits non-zero.
  *
- * It prints where the hold went, one HOLD-PART line for each: the page's own work, the frames, the
+ * It prints how long the vehicle was held, the longest frame in that time and in the ten seconds after it, and when
+ * the last shader that nobody waited for was there. Then where the hold went, one HOLD-PART line for each: the page's own work, the frames, the
  * pipelines and shaders (with their names, and when the last of them were asked for), the room switch
  * with its slowest settings, the longest draws, each shader graph the page made, each stage of the
  * ground's rebuild, and the room. The SPEED line is the vehicle's own speed on either side; the ROAD line
@@ -58,13 +59,20 @@
  * it drove behind the picture, the longest frames and its height over what it stood on; FRAME lines the
  * same for each picture, with how light it is (darkest/mean/lightest, 0 to 255). The ON light lines say what lights the
  * car as it comes to the screen, and from where on the car, and the most either changed between two draws. It is a failure, with a
- * FAIL line and a non-zero exit, when the vehicle is never let go, falls, loses its speed at the plane, stops dead
- * against nothing, touches anything solid the picture does not show, or is put somewhere, held again or
+ * FAIL line and a non-zero exit, when the vehicle is never let go (Ice is apart, see below), falls, loses its speed at the
+ * plane, stops dead against nothing, touches anything solid the picture does not show, or is put somewhere, held again or
  * moved by anything but physics (drive-on.mjs). Lava and water that slow it or hold it are named and are no
  * failure: in-lava.png or in-water.png shows whether the picture has them. A clip shows how it looks and not how smooth it is: under
  * the film's clock the rest of the world is built between two of its frames.
  *
- * It is a failure too when the camera does not stand on the car as it did at the plane once the driver is let go; the
+ * Into a frozen sea with open water nobody is let go early: the picture shows that ice whole. An ON line says so, and the
+ * held crossing is judged instead, by its time, the speed, the camera and whether anything but physics moved the vehicle.
+ *
+ * It is a failure too when the vehicle does not come out where it went in, by the arch's own axes and with the road it drove in between
+ * taken away: the ON place line, or PLACE without --drive-on, says both places, what is left between them and what may be. The world is then
+ * watched for 2.5 s of physics, not of the clock, for a page that stalls takes few steps; ON watched says how much it was.
+ *
+ * And when the camera does not stand on the car as it did at the plane once the driver is let go; the
  * ON camera lines give both, and the length of its arm on either side. With --look the driver turns the view 50 degrees
  * aside and 14 down before the plane: seen straight from behind, a camera that starts again behind the car would pass.
  *
@@ -97,8 +105,8 @@ import { spawn, spawnSync } from 'node:child_process'
 import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { approachFrames, describeApproach, describeArrival, describeFrame, describeLeave, driveOffAgain, driveOnVerdict, frameLengths, inTheWay, installShots, readPicture, recordCrossing, roadLine, standSun, watchArrive, watchLeave } from './drive-on.mjs'
-import { between, describeParts, heightsVerdict, installProbe, watchHeights, watchWork } from './probe.mjs'
+import { approachFrames, describeApproach, describeArrival, describeFrame, describeLeave, driveOffAgain, driveOnVerdict, frameLengths, inTheWay, installShots, placeVerdict, readPicture, recordCrossing, roadLine, standSun, watchArrive, watchLeave } from './drive-on.mjs'
+import { askedAhead, between, describeHold, describeParts, heightsVerdict, installProbe, longestFrame, watchHeights, watchWork } from './probe.mjs'
 
 const nexusUrl = process.env.NEXUS_URL
 const out = path.resolve(process.argv.slice(2).find(a => !a.startsWith('--')) ?? process.env.NEXUS_OUT ?? 'first-drive')
@@ -114,6 +122,8 @@ const DAY = { up: [20, 62], hours: [15, 9.5, 14, 10.5, 12, 16, 8, 17, 7, 18, 6, 
 const NIGHT = { ...DAY, up: [-62, -20], hours: [0, 22, 2, 20, 4, 18, 6, 16, 8, 14, 10, 12] }
 const DRIVE_LIMIT_MS = 180000
 const HOLD_LIMIT_MS = 30000
+/** How long after the world is on show its frames are still judged: what nobody waited for comes in here. */
+const AFTER_MS = 10000
 // The hold's own limit, the dissolve and what is watched after it, with room for a slow machine.
 const DRIVE_ON_LIMIT_MS = 40000
 const PICTURE_WAIT_MS = 25000
@@ -171,10 +181,10 @@ function tick(command) {
   const t = vehicle.body.translation(), q = vehicle.body.rotation(), v = vehicle.body.linvel()
   const speed = Math.hypot(v.x, v.y, v.z)
   const report = {
-    pos: [t.x, t.y, t.z], speed, vy: v.y, arriving: mira.archTransit?.arriving === true, lastHold: mira.archTransit?.lastHold ?? null,
+    now: performance.now(), pos: [t.x, t.y, t.z], speed, vy: v.y, arriving: mira.archTransit?.arriving === true, lastHold: mira.archTransit?.lastHold ?? null,
     picture: mira.worldArch?.pictureSite?.() !== null, destination: mira.worldArch?.destination?.() ?? null,
     connected: window.miraChat?.net?.connected === true, recipe: mira.planets?.currentPlanet?.()?.id ?? null, site: !!site,
-    throttle: 0, on: window.__archOn ? { phase: window.__archOn.phase, done: window.__archOn.done } : null,
+    throttle: 0, on: window.__archOn ? { phase: window.__archOn.phase, done: window.__archOn.done, watched: window.__archOn.watched } : null,
   }
   if (command === 'look') { report.throttle = input.y; if (!site) return report }
   if (!site || command === 'release') { input.x = 0; input.y = 0; return report }
@@ -182,6 +192,7 @@ function tick(command) {
   const front = (t.x - p[0]) * n[0] + (t.z - p[2]) * n[2]
   const side = (t.x - p[0]) * n[2] - (t.z - p[2]) * n[0]
   report.front = front; report.side = side; report.distance = Math.hypot(t.x - p[0], t.z - p[2])
+  report.rise = t.y - p[1]; report.toward = v.x * n[0] + v.z * n[2]; report.aside = v.x * n[2] - v.z * n[0]
   if (command === 'look') return report
   if (command === 'wait') { input.x = 0; input.y = 0; return report }
   // First a point well out in front of the opening, then straight through it.
@@ -575,6 +586,14 @@ try {
   result.sunAfter = await sunUp()
   result.end = await page.evaluate(tick, 'release')
 
+  /** Whether the picture moved all through the hold, and for ten seconds after the world came on show, or as many of them as have passed. */
+  async function moved({ startedAt, released, drove }) {
+    const shown = startedAt + (drove?.shown ?? released), now = await page.evaluate(() => window.__archProbe.now()), afterMs = Math.min(AFTER_MS, now - shown)
+    const longest = (from, to) => page.evaluate(longestFrame, { from, to })
+    result.moved = { hold: { startedAt, released }, held: await longest(startedAt, startedAt + released), after: await longest(shown, shown + afterMs), afterMs, ahead: await page.evaluate(askedAhead) }
+    return describeHold(result.moved)
+  }
+
   /** The last five seconds of the way in, up to the plane. */
   async function approached(startedAt) {
     const length = 5000
@@ -584,7 +603,7 @@ try {
   async function drive() {
     const driveBy = Date.now() + DRIVE_LIMIT_MS
     const marks = [[60, 'approach-60'], [25, 'approach-25'], [8, 'approach-08']]
-    let movedAt = Date.now()
+    let movedAt = Date.now(), plane = null
     result.framesAt = {}
     const cdp = profiled ? await page.context().newCDPSession(page) : null
     if (cdp) await cdp.send('Profiler.enable')
@@ -592,7 +611,7 @@ try {
       last = await page.evaluate(tick, 'drive')
       if (result.trace.length < 2000) result.trace.push({ t: Date.now(), ...last, lastHold: undefined })
       if (last.arriving || last.lastHold) break
-      speedIn = last.speed
+      speedIn = last.speed; plane = last
       if (last.speed >= STUCK_SPEED || !(last.throttle > 0)) movedAt = Date.now()
       else if (Date.now() - movedAt > STUCK_MS) {
         await frame('STUCK')
@@ -615,7 +634,7 @@ try {
       if (cdp) await saveProfile(cdp)
       const { startedAt, released, drove } = last.lastHold
       const stretch = async (name, from, to) => describeParts(name, await page.evaluate(between, { from: startedAt + from, to: startedAt + to }), to - from)
-      result.partLines = [await approached(startedAt), ...await stretch('HOLD-PART', 0, released)]
+      result.partLines = [await approached(startedAt), ...await moved(last.lastHold), ...await stretch('HOLD-PART', 0, released)]
       if (drove) result.partLines.push(...await stretch('ON-PART', released, drove.shown), ...(await stretch('AFTER-PART', drove.shown, drove.shown + 2500)).filter(line => line.includes(' pipelines') || line.includes(' frames')))
       return
     }
@@ -636,11 +655,18 @@ try {
     // How it comes down off the far deck, before a screenshot stops anything.
     result.after = []
     const until = Date.now() + 2500
-    while (Date.now() < until) { const at = await page.evaluate(tick, 'look'); result.after.push({ t: Date.now(), pos: at.pos, vy: at.vy, speed: at.speed, front: at.front, side: at.side }); await sleep(40) }
-    await frame('far-2s')
+    while (Date.now() < until) { const at = await page.evaluate(tick, 'look'); result.after.push({ t: Date.now(), now: at.now, pos: at.pos, vy: at.vy, speed: at.speed, front: at.front, side: at.side, rise: at.rise, toward: at.toward, aside: at.aside }); await sleep(40) }
+    // Nobody counted the physics steps here. There were none in the hold, and at most what the clock left beside it and one frame's worth, 0.1 s.
+    const place = placeVerdict(plane, result.after[0], 0, (result.after[0].now - plane.now - last.lastHold.released) / 1000 + 0.1)
+    console.log(`PLACE ${place.line}`)
+    place.failures.forEach(fail)
+    // The shaders nobody waited for come in here. A screenshot stops the page, so it is taken after.
+    await sleep(AFTER_MS - 2500)
+    const movedLines = await moved(last.lastHold)
+    await frame('far-10s')
     const parts = await page.evaluate(between, { from: last.lastHold.startedAt, to: last.lastHold.startedAt + last.lastHold.released })
     result.holdParts = { ...parts, pipelines: parts.pipelines.slice(0, 600), modules: parts.modules.length }
-    result.partLines = [await approached(last.lastHold.startedAt), ...describeParts('HOLD-PART', parts, last.lastHold.released)]
+    result.partLines = [await approached(last.lastHold.startedAt), ...movedLines, ...describeParts('HOLD-PART', parts, last.lastHold.released)]
     // Pipelines the game still builds once the driver has control again are built in view.
     const later = await page.evaluate(between, { from: last.lastHold.startedAt + last.lastHold.released, to: last.lastHold.startedAt + last.lastHold.released + 2500 })
     result.partLines.push(...describeParts('AFTER-PART', later, 2500).filter(line => line.includes(' pipelines') || line.includes(' frames')))
@@ -666,7 +692,7 @@ try {
       console.log(wrong ? `ON real deck: NO STILL, ${wrong}` : 'ON real deck: put back by the test where it was let go, and driven off it again for deck-0.6s')
     }
     await savePictures(page, record.leftAt)
-    if (!failures.length) console.log('PASS the vehicle was let go behind the picture, and nothing but physics moved it until the world was on show')
+    if (!failures.length) console.log(record.leftAt === null ? 'PASS nobody is let go early into this world: the vehicle was held until it was on show, came out where and as it went in, and nothing but physics moved it for 2.5 s of physics after' : 'PASS the vehicle was let go behind the picture, and nothing but physics moved it until the world was on show')
   }
 
   /** The page's own work, and the functions that took most of it. */

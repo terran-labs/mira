@@ -435,6 +435,7 @@ export class TerrainOutcroppings implements System {
     // The world arch (#993) keeps its plinth and corridor. Absent while `world.arch` is off: the same list. A cliff it
     // takes keeps its place in the plan, as any that is left out does, and no loose rock is planted on the arch's ground.
     const items = data.worldArch ? outsideArchClearing(standing, data.worldArch, data.size) : standing
+    const gone = items === standing ? undefined : new Set(standing.filter(it => !items.includes(it)).map(at))
     yield
     const assets = recipe && items.length ? this.ensureRecipeAssets(recipe) : null
     const variants = bands && assets ? yield* this.variantShellSteps(recipe, assets, items) : null
@@ -449,7 +450,7 @@ export class TerrainOutcroppings implements System {
     // Planted, then cleared of stones buried in any cliff (#821); survivors keep their poses. Planted from the
     // whole plan: only so many cliffs get stones, and one left out would pass its turn to another, whose new
     // boulders could land on a vehicle parked in a saved world (#1169).
-    const debris = bands && assets ? yield* clearOfCliffs(yield* plantTalusSteps(data, this.sampler, planned)) : []
+    const debris = bands && assets ? yield* clearOfCliffs(yield* plantTalusSteps(data, this.sampler, planned, gone)) : []
     yield
     // A knob's own scree (#1033), kept out of the rock of every wall and knob.
     const scree = variants ? yield* clearOfCliffs(plantKnobAprons(data, this.sampler, knobs, knobScreeShare.value)) : []
