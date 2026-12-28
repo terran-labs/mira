@@ -289,7 +289,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
   },
   {
     id: 'dome', name: 'Geodesic dome', group: 'Structures', radius: 16,
-    blurb: 'A glass dome with four drive-through portals and a halo.',
+    blurb: 'A glass dome with four doorways to drive through and a halo.',
     icon: 'M3 19a9 9 0 0 1 18 0zM12 10v9M7.500 11.500l4.500 3 4.500-3M3 19h18',
     make: c => [...floor(c, 16 * c.s), {
       kind: 'dome', x: 0, y: 0.35, z: 0, radius: 13 * c.s, subdivisions: 2,
