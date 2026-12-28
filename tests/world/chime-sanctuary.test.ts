@@ -323,6 +323,16 @@ describe('Chime sanctuary', () => {
       ready()
       drums.update(.02)
       expect(shown()).toBeGreaterThan(0)
+
+      // A jump to the court under a new cover, before their shaders are there: that cover draws them all itself.
+      drums.rebuild()
+      drums.queueLateShaders(() => () => {})
+      drums.prepareCoveredDraw()
+      const plates = root.children.filter(o => o.getObjectByName('chime-plate'))
+      expect(plates.every(o => o.visible)).toBe(true)
+      camera.position.copy(far)
+      drums.update(.02)
+      expect(shown()).toBe(0)
     } finally { drums.dispose() }
   })
 

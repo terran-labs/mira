@@ -290,6 +290,8 @@ export class ChimePlates implements System {
     }
     // One made ahead for its shaders alone stays hidden: nothing would hide it again before the rest are there.
     if (!this.build?.done) return
+    // This draw prepares them all itself.
+    this.warming = false
     for (const s of this.standing) {
       s.plate.group.visible = true
       s.plate.prepareCovered()
