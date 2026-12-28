@@ -353,11 +353,12 @@ describe('Live Desert procedural vegetation (#802)', () => {
     applyPlanet('desert', 8021)
     snapSeaLevel()
     const settings = currentTerrainSettings(), plain = sharedTerrain(8021, settings), sampler = new HeightSampler(plain)
-    const sites = buildDesertFloraLayout(plain, sampler).sites, trees = sites.filter(s => s.species === 'Sunvault')
-    // One tree rides a hill, and a pond takes the place of another with whatever stands round it.
-    const up = trees[0], drowned = trees.find(t => Math.hypot(wrapDelta(t.x, up.x, plain.size), wrapDelta(t.z, up.z, plain.size)) > 120)!
-    const shaped = generateTerrain(8021, settings, { sculpt: [{ t: SCULPT.raise, x: up.x, z: up.z, r: 16, a: 4 }, { t: SCULPT.pond, x: drowned.x, z: drowned.z, r: 14, a: 4 }] })
-    const sys = new BiomeFloraSystem(scene, world, sampler, camera), meshes = () => [...sys.group.children] as THREE.InstancedMesh[]
+    const level = (x: number, z: number, land: typeof plain) => lavaSurfaceAt(land.lava, x, z, 0), dry = () => false
+    const sites = buildDesertFloraLayout(plain, sampler, level, dry).sites, trees = sites.filter(s => s.species === 'Sunvault')
+    // One tree rides a hill, and a few others make way for ponds with whatever stands round them.
+    const up = trees[0], drowned = trees.filter(t => Math.hypot(wrapDelta(t.x, up.x, plain.size), wrapDelta(t.z, up.z, plain.size)) > 120).slice(0, 5)
+    const shaped = generateTerrain(8021, settings, { sculpt: [{ t: SCULPT.raise, x: up.x, z: up.z, r: 16, a: 4 }, ...drowned.map(({ x, z }) => ({ t: SCULPT.pond, x, z, r: 24, a: 0 }))] })
+    const sys = new BiomeFloraSystem(scene, world, sampler, camera, level, dry), meshes = () => [...sys.group.children] as THREE.InstancedMesh[]
     /** Every tree of the plan is drawn where the plan has it, seen from beside it. */
     const drawn = (what: string) => {
       const at = new THREE.Matrix4(), plan = sys.layout().sites.filter(s => s.species === 'Sunvault')
@@ -382,8 +383,8 @@ describe('Live Desert procedural vegetation (#802)', () => {
     expect(sys.floraSprings, 'springs under a passing vehicle').toBe(springs)
 
     show(shaped)
-    expect(sys.layout().sites).toEqual(buildDesertFloraLayout(shaped, sampler).sites)
-    expect(sys.plantCount, 'the pond took a plant').toBeLessThan(sites.length)
+    expect(sys.layout().sites).toEqual(buildDesertFloraLayout(shaped, sampler, level, dry).sites)
+    expect(sys.plantCount, 'the ponds took a plant').toBeLessThan(sites.length)
     expect(sys.layout().sites.some(s => s.x === up.x && s.z === up.z && s.y > up.y + 2), 'a tree on the hill').toBe(true)
     drawn('after the strokes')
     show(plain)

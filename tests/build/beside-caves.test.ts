@@ -15,7 +15,7 @@ import { cavesAlone } from '../../src/world/terrain/caves/cavernStands'
 import { applyRealHoleOpenings, isRealHoleEligible } from '../../src/world/terrain/caves/realHoles'
 import { buildAccessGrids } from '../../src/world/terrain/caves/skyAccess'
 import { ACCESS_FADE_MS, setSkyAccessGrids, skyAccessHere, skyAccessTextureState } from '../../src/world/terrain/caves/skyAccessNodes'
-import { ACCESS_CELL } from '../../src/world/terrain/caves/skyAccessParams'
+import { ACCESS_CELL, gridDistanceAt } from '../../src/world/terrain/caves/skyAccessParams'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { changedGround, sameValue } from '../../src/world/terrain/groundTiles'
 import { sealSeam } from '../../src/world/terrain/sampler'
@@ -65,12 +65,15 @@ it('leaves every cave dark while the darkness of the one beside a stroke is work
   const shaped = opened([{ t: SCULPT.raise, x: wrapCoord(cave.centreX + cave.clearRadius + 34, made.size), z: cave.centreZ, r: 18, a: 6 }])
   const changed = changedGround(made, shaped)!
   expect(changed.empty, 'the stroke moved the ground').toBe(false)
-  // The place of each cave that is farthest from the sky.
-  const deep = grids.map(g => {
-    let k = 0
-    g.d.forEach((d, i) => { if (d > g.d[k]) k = i })
-    const s = g.s0 + (k % g.ns) * ACCESS_CELL, t = g.t0 + Math.floor(k / g.ns) * ACCESS_CELL
-    return [g.x + s * g.dirX - t * g.dirZ, g.baseY + g.roof[k] - 3, g.z + s * g.dirZ + t * g.dirX] as const
+  // The place farthest from the sky in each cave that goes well in.
+  const deep = grids.flatMap((g, cave) => {
+    let far = 0, at: [number, number, number] | undefined
+    for (let k = 0; k < g.d.length; k++) {
+      const s = g.s0 + (k % g.ns) * ACCESS_CELL, t = g.t0 + Math.floor(k / g.ns) * ACCESS_CELL
+      const p: [number, number, number] = [g.x + s * g.dirX - t * g.dirZ, g.baseY + g.roof[k] - 6, g.z + s * g.dirZ + t * g.dirX], d = gridDistanceAt(g, ...p)
+      if (d > far) { far = d; at = p }
+    }
+    return at && far > 20 ? [{ cave, at }] : []
   })
   const terrain = Object.assign(Object.create(ProceduralTerrain.prototype), { data: made, disposed: false, skyAccessOf: null, skyAccessDue: new Set<number>(), skyAccessMs: 0, game: { camera: { position: new Vector3() } } })
   const built = () => vi.waitFor(() => expect(terrain.skyAccessDue.size).toBe(0), { timeout: 30_000 })
@@ -78,12 +81,13 @@ it('leaves every cave dark while the darkness of the one beside a stroke is work
   try {
     terrain.buildSkyAccess()
     await built()
-    const settled = performance.now() + ACCESS_FADE_MS, light = () => deep.map(at => skyAccessHere(...at, settled)), dark = light()
+    const settled = performance.now() + ACCESS_FADE_MS, light = () => deep.map(p => skyAccessHere(...p.at, settled)), dark = light()
+    expect(deep.length, 'caves to look into').toBeGreaterThan(2)
     for (const at of dark) expect(at, 'a cave is dark').toBeLessThan(0.3)
 
     terrain.data = shaped
     terrain.buildSkyAccess(changed)
-    expect(terrain.skyAccessDue.size, 'caves to work out again').toBeGreaterThan(0)
+    expect(deep.some(p => terrain.skyAccessDue.has(p.cave)), 'one of them to work out again').toBe(true)
     expect(terrain.skyAccessDue.size, 'only those beside the stroke').toBeLessThan(grids.length)
     expect(light(), 'daylight in a cave while it is worked out').toEqual(dark)
     await built()
