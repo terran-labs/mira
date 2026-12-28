@@ -8,7 +8,7 @@
  * must shade as the underside of the crown, not flip to face the camera.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, atan, cameraViewMatrix, materialColor, positionGeometry, positionLocal, referenceAttribute, vec2, vec4, modelPosition, attribute, bumpMap, cameraPosition, cross, dFdx, dFdy, diffuseColor, float, length, mix, normalView, normalViewGeometry, normalWorld, normalize, positionView, positionViewDirection, positionWorld, smoothstep, texture, uniform, uv, vec3 } from 'three/tsl'
+import { Fn, If, atan, cameraViewMatrix, materialColor, positionGeometry, positionLocal, positionPrevious, vec2, vec4, modelPosition, attribute, bumpMap, cameraPosition, cross, dFdx, dFdy, diffuseColor, float, length, mix, normalView, normalViewGeometry, normalWorld, normalize, positionView, positionViewDirection, positionWorld, smoothstep, texture, uniform, uv, vec3 } from 'three/tsl'
 import type { Node } from 'three/webgpu'
 import { batchCurvePivot } from '../../curve'
 import { LEAF_TINT, SubsurfaceLighting, subsurfaceU } from '../surfaceLook'
@@ -122,9 +122,25 @@ export const coniferLeaf = Fn((_: unknown[], builder: { object: THREE.Object3D }
   builder.object instanceof THREE.Mesh && builder.object.geometry.hasAttribute('pineShoot')
     ? attribute('pineShoot', 'vec4').w : attribute('leaf', 'float'))
 
+// rootInGround wraps the prototype's setupPosition and reads the placed vertex afterwards.
+class DesktopConiferMaterial extends THREE.MeshStandardNodeMaterial {
+  override setupPosition(builder: THREE.NodeBuilder & { needsPreviousData(): boolean }) {
+    if (builder.object instanceof THREE.InstancedMesh && builder.object.geometry.hasAttribute('pineShoot')) {
+      // Widen the shoot in tree space. Asking for another instance matrix after
+      // instancing costs four more vertex locations, taking us from 15 to 19.
+      const distance = length(batchCurvePivot('instance').sub(cameraPosition))
+      const shift = attribute('pineShoot', 'vec4').xyz.mul(smoothstep(72, 132, distance)).toVar()
+      positionLocal.addAssign(shift)
+      if (builder.needsPreviousData()) positionPrevious.addAssign(shift)
+    }
+    return super.setupPosition(builder)
+  }
+}
+
 export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOptions | number = {}): THREE.MeshStandardNodeMaterial {
   const { relief = BARK_RELIEF, fade = false } = typeof options === 'number' ? { relief: options } : options
-  const material = new THREE.MeshStandardNodeMaterial({
+  const Material = fade && relief > 0 ? DesktopConiferMaterial : THREE.MeshStandardNodeMaterial
+  const material = new Material({
     vertexColors: true, roughness: 0.82, metalness: 0, side: THREE.DoubleSide,
     map: atlas, alphaTest: CONIFER_ALPHA_CUTOFF,
   })
@@ -138,15 +154,6 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
   // individual fragments left the near branches opaque at mesh removal.
   const root = Fn((_: unknown[], builder: { object: THREE.Object3D }) =>
     builder.object instanceof THREE.InstancedMesh ? batchCurvePivot('instance') : modelPosition)()
-  if (fade && relief > 0) {
-    const matrix = referenceAttribute('instanceMatrix', 'mat4') as unknown as Node<'mat4'>
-    material.positionNode = Fn((_: unknown[], builder: { object: THREE.Object3D }) => {
-      if (!(builder.object instanceof THREE.InstancedMesh) || !builder.object.geometry.hasAttribute('pineShoot')) return positionLocal
-      // Position is already instanced. Rotate and scale just the displacement.
-      const shift = matrix.mul(vec4(attribute('pineShoot', 'vec4').xyz, 0)).xyz
-      return positionLocal.add(shift.mul(smoothstep(72, 132, length(root.sub(cameraPosition)))))
-    })()
-  }
   // A browser allows a pixel shader 16 inputs and refuses to draw a plant that asks for more (#1067), so what this
   // one needs goes in a single input. The distance is the same all over a tree: it takes the whole number, in
   // eighths of a metre, and the leaf share the middle half of the fraction, clear of the next number. Beside them
