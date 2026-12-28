@@ -28,6 +28,7 @@ import { planCreatureSteps, type CreatureGroup, type CreatureWorld, type GroupSp
 import { plantClearance, type WorldPlant } from '../plantClearance'
 import { offRound } from '../../yetiCamp/life/site'
 import { nearOneCavern } from '../../terrain/caves/cavernLayout'
+import { planReachBoxes } from '../../terrain/caves/cavernShape'
 import { drain, type SliceStep } from '../../../core/sliced'
 import { riverEdgeDistance } from '../../terrain/forest'
 import { SEA_LEVEL, type TerrainData } from '../../terrain/generate'
@@ -117,6 +118,8 @@ export function* surveyResidentSteps(data: TerrainData, sampler: HeightSampler, 
   const reach = yield* laidOnceSteps(sampler, 'glacial-reach', () => drivableReachSteps(made, madeWorld(sampler)))
   yield
   const built = builtDiscs(data)
+  // The Yetis live beside the largest cave, inside the circle round all of it, so every cell of their ground asked how far each branch is.
+  const hollows = (data.caverns ?? []).map(c => ({ c, boxes: [] as number[][] }))
   const pads = data.layout.spawns
   const drawn = data.lava.rivers.filter(r => r.player), rivers = { ...data, lava: { ...data.lava, rivers: drawn } }
   const roadIn = (world: TerrainData, x: number, z: number) => {
@@ -136,7 +139,8 @@ export function* surveyResidentSteps(data: TerrainData, sampler: HeightSampler, 
     for (const b of built) if (apart(x, z, b.x, b.z) < b.r + r) return false
     if (drawn.length && riverEdgeDistance(rivers, wrapCoord(x, size), wrapCoord(z, size), 2 + r) < 2 + r) return false
     // A cavern's floor is walkable ground with a roof over it: the family lives at its mouth, not in it.
-    if (data.caverns?.some(c => nearOneCavern(data, c, x, z, 2 + r))) return false
+    const metres = Math.ceil(2 + r)
+    for (const { c, boxes } of hollows) if (nearOneCavern(data, c, x, z, 2 + r, undefined, boxes[metres] ??= planReachBoxes(c, metres))) return false
     return clear?.(x, z, r) ?? true
   }
   const land = (x: number, z: number) => sampler.heightAt(x, z)

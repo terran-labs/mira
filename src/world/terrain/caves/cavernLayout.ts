@@ -86,13 +86,17 @@ export function nearCavern(data: TerrainData, x: number, z: number, margin: numb
   return false
 }
 
-/** nearCavern for one placement; the cavern family's plan test in the terrain inset registry (#762). */
-export function nearOneCavern(data: TerrainData, c: CavernPlacement, x: number, z: number, margin: number, belowRoofAt?: number): boolean {
+/**
+ * nearCavern for one placement; the cavern family's plan test in the terrain inset registry (#762). `boxes`: `planReachBoxes` of
+ * this cave for `margin` or more, from somebody who asks thousands of times beside it. They never change the answer.
+ */
+export function nearOneCavern(data: TerrainData, c: CavernPlacement, x: number, z: number, margin: number, belowRoofAt?: number, boxes?: readonly number[]): boolean {
   if (!Number.isFinite(x + z + margin) || (belowRoofAt !== undefined && !Number.isFinite(belowRoofAt))) return false
   const dx = wrapDelta(x, c.centreX, data.size), dz = wrapDelta(z, c.centreZ, data.size)
   if (dx * dx + dz * dz > (c.clearRadius + margin) * (c.clearRadius + margin)) return false
   const cx = c.centreX - dx, cz = c.centreZ - dz
   toLocal(c, cx, cz, nearCavernLocal)
+  if (boxes && outsidePlanReach(boxes, nearCavernLocal.s, nearCavernLocal.t)) return false
   if (planDistance(c, nearCavernLocal.s, nearCavernLocal.t) >= margin) return false
   // From the entry portal to the exit portal (or chamber back), the hillside roofs the tunnel.
   // A vehicle on top of the mountain is in daylight.
