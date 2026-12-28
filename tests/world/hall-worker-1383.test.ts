@@ -195,8 +195,8 @@ it('keeps the same rooted stones when a driver changes detail on the way to a ha
   data.caverns = [cave]
   const visit = harness(9.81, false), camera = new THREE.PerspectiveCamera()
   Object.assign(visit.game, { camera, time: 1 })
-  const look = createTerrainMaterial(), rock = createCaveRock(look)
-  const caves = new Caverns(visit.game.scene, visit.world, new HeightSampler(data), camera, look, rock)
+  const terrainMaterial = createTerrainMaterial(), rock = createCaveRock(terrainMaterial)
+  const caves = new Caverns(visit.game.scene, visit.world, new HeightSampler(data), camera, terrainMaterial, rock)
   const worker = new WorkerCaves(port, 2, data, false)
   caves.fromWorker = worker
   visit.terrain.preparePortalCave = (x, y, z) => caves.preparePortalCave(x, y, z)
@@ -228,7 +228,7 @@ it('keeps the same rooted stones when a driver changes detail on the way to a ha
     worker.close()
     caves.dispose()
     rock.dispose()
-    look.dispose()
+    terrainMaterial.dispose()
     visit.world.free()
   }
 }, 30_000)
