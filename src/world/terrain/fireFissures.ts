@@ -172,6 +172,8 @@ export interface FissureTrace {
   hair: readonly [number, number]
   hairAngle: readonly [number, number]
   hairHeat: number
+  /** A crack of less than half the heat of one this hot thins out before it reaches it; lava outranks every crack. */
+  yieldTo: number
   /** Share of fissures that leak, the heat their hottest segment needs for it, and how many streams. */
   leak: number
   leakHeat: number
@@ -191,7 +193,7 @@ export const FISSURE_TRACE: FissureTrace = {
   run: [0.9, 1.5], runLimits: [140, 520],
   segment: [24, 150], kink: 0.35, bridge: [-14, 3], offset: [4, 14], cold: 0.15,
   fork: 0.75, forkAngle: [0.4, 0.75], forkRun: 0.55,
-  hairs: 3, hair: [6, 15], hairAngle: [0.6, 1.25], hairHeat: 0.3,
+  hairs: 3, hair: [6, 15], hairAngle: [0.6, 1.25], hairHeat: 0.3, yieldTo: 0.6,
   leak: 0.4, leakHeat: 0.45, streams: [1, 2],
   stream: [0.7, 1.8], streamLimits: [100, 480],
   step: 6, streamStep: 4, streamTurn: 0.22,
@@ -563,7 +565,11 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
           // A stretch set aside by more than its run's bend radius folds back on itself there, a knot of points a
           // metre apart: a point is kept only if it goes on along the run from the one before.
           const prev = pts[pts.length - 1]
-          if (prev && ((px - prev.x) * (b.x - a.x) + (pz - prev.z) * (b.z - a.z)) / tl < tl * 0.175) continue
+          if (prev && ((px - prev.x) * (b.x - a.x) + (pz - prev.z) * (b.z - a.z)) / tl < tl * 0.175) {
+            // The stretch still closes at its end, if the end itself is left out.
+            if (s === end) prev.heat = 0
+            continue
+          }
           pts.push({ x: px, z: pz, y: h(px, pz), heat })
         }
         const index = lines.length
@@ -710,6 +716,36 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
     const mid = pts.length >> 1
     const upper = lay({ kind: 'flow', stream: true, sheet: own, mountain: mi, family: fam, parent, joins: index + 1, points: new Float32Array(0) }, pts.slice(0, mid + 1))
     lay({ kind: 'flow', stream: true, sheet: own === 0 ? 1 : 0, mountain: mi, family: fam, parent: upper, joins, points: new Float32Array(0) }, pts.slice(mid))
+  }
+
+  // A crack ends before it reaches lava or a much hotter crack: it thins out to nothing two of the other's
+  // widths away. Without this a black crack lay across a stream of lava at noon. A line and what leaves it
+  // (a branch, a hairline, a stream) are left together, since those begin on it.
+  {
+    const hotAt: number[] = []
+    lines.forEach((l, li) => {
+      for (let s = 0; s < l.points.length; s += 4) {
+        const heat = l.points[s + 3]
+        if (l.kind === 'flow' ? heat > 0.05 : heat >= TUNE.yieldTo) hotAt.push(l.points[s], l.points[s + 2], 4 * fissureHalfWidth(l.kind === 'flow' ? -heat : heat), li, l.kind === 'flow' ? 2 : heat)
+      }
+    })
+    lines.forEach((l, li) => {
+      if (l.kind !== 'crack') return
+      for (let s = 0; s < l.points.length; s += 4) {
+        const heat = l.points[s + 3]
+        if (heat <= 0) continue
+        let keep = 1
+        for (let k = 0; k < hotAt.length; k += 5) {
+          const other = hotAt[k + 3]
+          // Lava outranks every crack; a hot crack only one of less than half its heat.
+          if (other === li || l.parent === other || lines[other].parent === li || heat * 2 > hotAt[k + 4]) continue
+          const dx = wrapDelta(l.points[s], hotAt[k], size), dz = wrapDelta(l.points[s + 2], hotAt[k + 1], size)
+          if (Math.abs(dx) > 12 || Math.abs(dz) > 12) continue
+          keep = Math.min(keep, smooth(hotAt[k + 2], hotAt[k + 2] + 6, Math.hypot(dx, dz)))
+        }
+        l.points[s + 3] = heat * keep
+      }
+    })
   }
 
   const t2 = performance.now()

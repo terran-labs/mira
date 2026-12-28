@@ -40,12 +40,13 @@ export const openGlassLighting = (up: Signal, glass: Signal, paved: Signal): (()
 /**
  * The floor of a fissure, three looks for the owner to choose from (#898): `?fissureFloor=open`, `skin` or `deep`.
  * `skin` and `lift` say how much dark skin lies on the melt from the walls inwards, `depth` how far below the lip the
- * floor lies (in half widths, times two), `narrow` how much of the width the melt keeps, `tears` how bright the tears are.
+ * floor lies (in half widths, times two), `narrow` how much of the width the melt keeps, `tears` how bright the tears are,
+ * `far` how much skin is taken off where a pixel holds the whole width, so a fissure is as bright from afar as close by.
  */
 export const FISSURE_FLOORS = {
-  open: { skin: 0.8, lift: -0.2, depth: 1.25, narrow: 1, tears: 0.5 },
-  skin: { skin: 1.5, lift: 0.4, depth: 1.25, narrow: 1, tears: 0.9 },
-  deep: { skin: 1.1, lift: 0.05, depth: 3.2, narrow: 1.8, tears: 0.6 },
+  open: { skin: 0.8, lift: -0.2, depth: 1.25, narrow: 1, tears: 0.5, far: 0 },
+  skin: { skin: 1.5, lift: 0.4, depth: 1.25, narrow: 1, tears: 0.9, far: 0.55 },
+  deep: { skin: 1.1, lift: 0.05, depth: 3.2, narrow: 1.8, tears: 0.6, far: 0.3 },
 } as const
 const pickedFloor = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('fissureFloor')
 const FLOOR = FISSURE_FLOORS[pickedFloor === 'open' || pickedFloor === 'deep' ? pickedFloor : 'skin']
@@ -169,25 +170,31 @@ export function volcanicRifts(
         // The floor is melt under a dark skin that grows from the walls inwards. One value says how much skin; it
         // is the leading voice at every distance, and all a pixel holds from afar or below the full ground (`plated`).
         // No pattern of closed pieces lies on it: grid, round patches and a trellis of plates all read as a tiling.
-        const skin: Signal = across1.oneMinus().mul(FLOOR.skin).add(FLOOR.lift).toVar()
+        const skin: Signal = across1.oneMinus().mul(FLOOR.skin).add(FLOOR.lift - FLOOR.far).toVar()
+        const streak = float(0).toVar()
         if (plated) If(pixel.lessThan(0.14), () => {
           // Close by the flow moves the skin: warped waves several metres long in the world, so that inside a crack
           // one or two metres wide they run along it (the under-lava glow is made the same way, lavaMedium.ts).
           const w: Signal = p.sub(sunk)
           const near = float(1).sub(smoothstep(0.05, 0.14, pixel))
           const flow = sin(w.x.mul(0.9).add(sin(w.z.mul(0.7).add(w.y.mul(0.8))).mul(1.3))).mul(sin(w.z.mul(0.8).sub(sin(w.x.mul(0.6).sub(w.y.mul(0.9))).mul(1.3)))).toVar()
+          // (The waves move the skin only where there is melt: at a wall they opened red windows in the rock.)
           // Now and then a loose raft in the middle, longer than wide.
           const raft = smoothstep(0.8, 0.9, sin(w.x.mul(0.61).add(w.z.mul(0.2)).add(w.y.mul(0.5))).mul(sin(w.z.mul(0.67).sub(w.x.mul(0.23)).add(w.y.mul(0.3)).add(1.7)))).mul(smoothstep(0.55, 0.8, across1))
           // A few long tears in the skin, along the flow: where the place across the width meets a level that
           // wanders along the crack. The two sides get different levels, and a tear ends where its own wave falls.
           const sideOf = toLine.dot(vec2(0.6, 0.8)).toVar()
           const level = sin(w.x.mul(0.53).sub(w.z.mul(0.71)).add(w.y.mul(0.6)).add(flow.mul(1.5)).add(sideOf.mul(1.7))).mul(0.3).add(0.45).add(sideOf.mul(across1.oneMinus()).mul(0.3))
-          const fine = pixel.add(0.025)
+          const fine = pixel.add(0.017)
           const tear = float(1).sub(smoothstep(fine, fine.mul(2), across1.sub(level).abs())).mul(smoothstep(-0.2, 0.3, sin(w.x.mul(0.31).add(w.z.mul(0.43)).add(w.y.mul(0.37)).add(2)))).mul(smoothstep(0.03, 0.12, across1))
-          skin.assign(mix(skin, skin.add(flow.mul(0.4)).max(raft.mul(1.1)).sub(tear.mul(FLOOR.tears)), near))
+            // Not all of one age: some are dull red.
+            .mul(sin(w.x.mul(0.27).sub(w.z.mul(0.19)).add(w.y.mul(0.2)).add(sideOf.mul(2))).mul(0.33).add(0.67))
+          skin.assign(mix(skin, skin.add(flow.mul(0.4).mul(smoothstep(0, 0.4, across1))).add(FLOOR.far).max(raft.mul(1.1)).sub(tear.mul(FLOOR.tears)), near))
+          // Open melt is not one flat yellow: slow darker streaks along the flow, orange in yellow, without edges.
+          streak.assign(flow.mul(0.15).add(0.15).mul(near))
         })
         // Dark where the skin is whole, hot where there is none, and every red and orange between.
-        const hot = skin.oneMinus().clamp(0, 1).toVar()
+        const hot = skin.oneMinus().clamp(0, 1).mul(streak.oneMinus()).toVar()
         const floor: Signal = mix(mix(tint(RIFT.ember).mul(0.1), tint(RIFT.ember).mul(0.9), smoothstep(0, 0.3, hot)), mix(tint(RIFT.molten), tint(RIFT.core).mul(1.15), smoothstep(0.6, 1, hot)), smoothstep(0.3, 0.6, hot))
         // The walls: rock going in, black at the top and dull red further down, lit from below. How far down the eye's
         // ray meets the wall is how far in from the lip it started, against how far it slips.
