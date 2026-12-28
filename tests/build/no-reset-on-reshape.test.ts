@@ -8,7 +8,7 @@
  *  - a ramp could be laid through the vehicle, and a foundation skirt could appear around it
  *    well past the piece's own radius;
  *  - a column of a deck came down on a vehicle parked two storeys below it, when the deck was set there or when the
- *    floor in between was taken away.
+ *    floor in between was taken away, and a pillar of a bridge on one parked far under it.
  */
 import { describe, expect, it, vi } from 'vitest'
 import { settleAfterReshape } from '../../src/core/worldEntry'
@@ -113,9 +113,12 @@ describe('no solid appears around a vehicle', () => {
     const span = piece({ id: 2, k: 'span', x: 0, y: 30, z: 0, r: 0, s: 1, g: 1, x2: 60, y2: 40, z2: 0, g2: 0 })
     expect(blockedByVehicle(span, [{ x: 30, y: 35, z: 1 }], 0, flat)).toBe(true)
     expect(blockedByVehicle(span, [{ x: 30, y: 35, z: 30 }], 0, flat)).toBe(false)
-    // Far under a high bridge is no obstacle.
+    // Far under a high bridge only its middle line is an obstacle, where its pillars come down, and not where a floor is under it.
     const bridge = piece({ id: 3, k: 'span', x: 0, y: 80, z: 0, r: 0, s: 1, g: 0, x2: 60, y2: 80, z2: 0, g2: 0 })
-    expect(blockedByVehicle(bridge, [{ x: 30, y: 30.9, z: 0 }], 0, flat)).toBe(false)
+    const plaza = piece({ id: 4, k: 'plaza', x: 30, y: 30, z: 0, r: 0, s: 1, g: 1 })
+    expect(blockedByVehicle(bridge, [{ x: 30, y: 30.9, z: 0 }], 0, flat)).toBe(true)
+    expect(blockedByVehicle(bridge, [{ x: 30, y: 30.9, z: 5 }], 0, flat)).toBe(false)
+    expect(blockedByVehicle(bridge, [{ x: 30, y: 30.9, z: 0 }], 0, flat, [plaza, bridge])).toBe(false)
   })
 
   it('counts a deck on columns down to the floor they stand on, and keeps that floor while a vehicle is under it', () => {
