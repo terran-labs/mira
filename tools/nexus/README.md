@@ -95,7 +95,8 @@ is in `~/.tmp` goes after 24 hours. These stay as long as their reason holds:
 - what is in use, and what a link of our home folder leads to.
 
 A checkout of ours in `~/mira-wt.noindex` goes too when no job came back to it for two days, unless it holds a change or a commit of its own. `add` says it
-when a job names something that has gone. Lane folders beside these are nobody's but their lane's: no rule touches them. Held by `tests/scratch.sh`.
+when a job names something that has gone. Lane folders beside these are nobody's but their lane's: no rule touches them. A run spends ten minutes on all this,
+and the rest goes with the next. `python3 nexus-tidy.py --look --all` names each thing that would go and removes nothing. Held by `tests/scratch.sh`.
 
 **Two jobs of one name never run at once**, here or on another Mac, because both write `~/mira-out/<name>`: on 25 December 2026 a before and after
 pair ran side by side and left two equal archives, a perfect comparison of one build with itself. Give each a name of its own and they run together.
