@@ -1,6 +1,7 @@
 /**
  * Stream banks (#816). The step that builds them runs after everything is placed, so the bugs it could bring are a base
- * left standing in the air, a road with a dam across it, and a stream that hangs further out than it did without it.
+ * left standing in the air, a road with a dam across it, a stream that hangs further out than it did without it, and one
+ * that runs dry where it was lowered and its bed was not.
  */
 import { afterAll, describe, expect, it } from 'vitest'
 import { shapedGround } from '../../src/world/architecture/baseFootprint'
@@ -8,7 +9,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { defaultPasses, generateTerrain, SPAWN_FLAT_RADIUS, type TerrainData } from '../../src/world/terrain/generate'
 import { ROAD_FLAT_HALF } from '../../src/world/terrain/roadConstants'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { currentTerrainSettings, defaultTerrainSettings } from '../../src/world/terrain/settings'
 import { drapedRivers } from '../../src/world/water/falls'
 
 afterAll(() => { applyPlanet('volcanic', 1) })
@@ -28,6 +29,15 @@ function hanging(data: TerrainData, ground: HeightSampler): number[] {
     }
     return metres
   })
+}
+
+/** The points of a stream that had water over the ground and stand dry since the banks were built. */
+function runDry(bare: TerrainData, data: TerrainData): string[] {
+  const was = new HeightSampler(bare), now = new HeightSampler(data)
+  return data.lava.rivers.flatMap((river, k) => river.points.flatMap((p, i) => {
+    const old = bare.lava.rivers[k].points[i]
+    return was.heightAt(old.x, old.z) < old.y && now.heightAt(p.x, p.z) >= p.y ? [`stream ${k} point ${i}`] : []
+  }))
 }
 
 describe('stream banks (#816)', () => {
@@ -50,6 +60,14 @@ describe('stream banks (#816)', () => {
     const before = hanging(bare, was), after = hanging(data, now), sum = (list: number[]) => list.reduce((a, b) => a + b, 0)
     expect(sum(before)).toBeGreaterThan(0)
     expect(sum(after)).toBeLessThan(sum(before))
+    expect(runDry(bare, data)).toEqual([])
     for (const [k, river] of data.lava.rivers.entries()) for (let i = 1; i < river.points.length; i++) expect(river.points[i].y, `stream ${k} climbs at point ${i}`).toBeLessThanOrEqual(river.points[i - 1].y + 1e-6)
+  })
+
+  // Each of these ran dry somewhere while the step lowered a stream without asking whether its bed could follow.
+  it.each([['alpine', 1], ['alpine', 349433], ['desert', 17], ['ice', 7], ['old fire', 4]] as const)('leaves water in every stream of %s %i', (planet, seed) => {
+    if (planet !== 'old fire') applyPlanet(planet, seed, { fresh: true, resetWorld: true })
+    const passes = defaultPasses(), settings = planet === 'old fire' ? defaultTerrainSettings() : currentTerrainSettings()
+    expect(runDry(generateTerrain(seed, settings, { passes: passes.filter(p => p.name !== 'streamBanks') }), generateTerrain(seed, settings, { passes }))).toEqual([])
   })
 })

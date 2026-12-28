@@ -15,7 +15,8 @@ describe('Alpine launch landforms', () => {
   it.each([[1, 1], [373048, 1], [1, 2], [373048, 2]])(
     'shapes seed %i with relief %i while preserving road shoulders, occupied arrivals and water beds', (seed, alpineRelief) => {
     const snapshot: { heights?: Float32Array; roadDist?: Float32Array } = {}
-    const passes = defaultPasses().map(pass => pass === alpineLandformPass ? {
+    // The stream banks step comes after the landform and moves the ground on purpose: this is about the landform alone.
+    const passes = defaultPasses().filter(pass => pass.name !== 'streamBanks').map(pass => pass === alpineLandformPass ? {
       name: pass.name,
       run(data: TerrainData) {
         snapshot.heights = data.heights.slice()

@@ -37,6 +37,8 @@ const SLACK = 0.05
 const EDGE = 0.25
 /** The line is walked in steps of this length, metres: a stream's own points lie up to 10 m apart, and on a slope the water hangs between them. */
 const STEP = 2
+/** The least water a stretch that had more is left with over its bed, metres. */
+const SHOAL = 0.3
 /** How far up and down the stream a bank runs out, metres. */
 const EASE = 12
 /** How often the streams are built again without the stretches that came out worse, before they are left as they were. */
@@ -165,6 +167,8 @@ interface Work {
   flow: Float64Array
   before: Float64Array
   frayed: Float64Array
+  /** How deep the plan lay over the ground at each step, metres. */
+  deep: Float64Array
   held: Uint8Array
   barred: Uint8Array
   taken: Uint8Array
@@ -207,7 +211,7 @@ function survey(data: TerrainData, r: LavaRiver, clear: (x: number, z: number, i
   }
   const was = r.points.map(p => p.y), drawn = drawnLine(data, r, line, was, ground), flow = drawn.slice()
   for (let i = count - 2; i >= 0; i--) flow[i] = Math.max(flow[i], flow[i + 1])
-  return { r, line, wet, crestTo, reach, was, drawn, flow, before: openness(line, drawn, ground, wet), frayed: hanging(data, r, line, ground), held, barred: new Uint8Array(count), taken, nearest, beside, seed: subSeed(data.seed, 91) }
+  return { r, line, wet, crestTo, reach, was, drawn, flow, before: openness(line, drawn, ground, wet), frayed: hanging(data, r, line, ground), deep: depths(line, was, ground), held, barred: new Uint8Array(count), taken, nearest, beside, seed: subSeed(data.seed, 91) }
 }
 
 function bankStream(data: TerrainData, work: Work, clear: (x: number, z: number, i: number) => number, base: Float32Array): void {
@@ -267,9 +271,16 @@ function hanging(data: TerrainData, r: LavaRiver, line: readonly Step[], ground:
   return air
 }
 
-/** Where a stream came out with more water in the air than it had, on either side: step numbers. `drawn`: at the edge the water is drawn to. */
-function spoilt(data: TerrainData, { r, line, wet, before, frayed }: Work, ground: HeightSampler, drawn: boolean): number[] {
-  const level = drawnLine(data, r, line, r.points.map(p => p.y), ground), out: number[] = []
+/** How deep a stream's plan lies over the ground at each step, metres. */
+const depths = (line: readonly Step[], plan: ArrayLike<number>, ground: HeightSampler): Float64Array => Float64Array.from(line, ({ x, z, at }) => mix(plan, at) - ground.heightAt(x, z))
+
+/**
+ * Where a stream came out with more water in the air than it had, on either side, or run aground, where it was lowered
+ * and the ground could not follow: step numbers. `drawn`: at the edge the water is drawn to.
+ */
+function spoilt(data: TerrainData, { r, line, wet, before, frayed, deep }: Work, ground: HeightSampler, drawn: boolean): number[] {
+  const plan = r.points.map(p => p.y), level = drawnLine(data, r, line, plan, ground), out: number[] = []
+  depths(line, plan, ground).forEach((d, i) => { if (d < Math.min(SHOAL, deep[i] - SLACK)) out.push(i) })
   if (drawn) {
     // The edge slides along with the bank, so a place is held against the worst within a step of it.
     const after = hanging(data, r, line, ground)

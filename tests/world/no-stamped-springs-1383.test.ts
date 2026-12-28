@@ -57,26 +57,28 @@ describe('streams start in open rock or in a real cave (#1383)', () => {
   for (const [id, seeds] of Object.entries(WORLDS)) for (const seed of [canonicalSeed(id), ...seeds]) {
     it(`${id} ${seed}`, () => {
       applyPlanet(id, seed, { fresh: true, resetWorld: true })
-      const open: { x: number; z: number; y: number; river: number }[] = []
-      const held: (Place & { side: number })[] = []
+      const open: { x: number; z: number; y: number; river: number; i: number }[] = []
+      const held: (Place & { side: number; i: number })[] = []
       const passes = defaultPasses().map(p => p.name !== 'connectRampRoads' ? p : { ...p, run(d: TerrainData) {
         const before = played(d)
-        for (const [river, r] of d.lava.rivers.entries()) for (const q of [...r.points, ...(r.source ? [{ ...r.source, y: r.source.surface }] : [])]) {
-          if (before.heightAt(q.x, q.z) < q.y) open.push({ x: q.x, z: q.z, y: q.y, river })
+        for (const [river, r] of d.lava.rivers.entries()) for (const [i, q] of [...r.points, ...(r.source ? [{ ...r.source, y: r.source.surface }] : [])].entries()) {
+          if (before.heightAt(q.x, q.z) < q.y) open.push({ x: q.x, z: q.z, y: q.y, river, i })
         }
         for (const [river, r] of d.lava.rivers.entries()) for (let i = 1; i + 1 < r.points.length; i++) {
           const q = r.points[i], dx = r.points[i + 1].x - r.points[i - 1].x, dz = r.points[i + 1].z - r.points[i - 1].z, l = Math.hypot(dx, dz) || 1
           const place = { x: q.x, z: q.z, y: q.y, river, wide: r.width * 0.5, sx: -dz / l, sz: dx / l }
-          for (const side of [-1, 1]) if (banked(before, place, side, 2)) held.push({ ...place, side })
+          for (const side of [-1, 1]) if (banked(before, place, side, 2)) held.push({ ...place, side, i })
         }
         p.run(d)
       } })
       const data = generateTerrain(seed, currentTerrainSettings(), { passes }), ground = played(data), at = { s: 0, t: 0 }
+      // The stream banks step (#816) lowers a stream along with its hill: each place is asked at the level its water has now.
+      const level = (q: { river: number; i: number; y: number }) => data.lava.rivers[q.river].points[q.i]?.y ?? q.y
       for (const q of open) {
-        expect(ground.heightAt(q.x, q.z), `river ${q.river} is filled in at ${q.x.toFixed(0)}, ${q.z.toFixed(0)}`).toBeLessThanOrEqual(q.y)
+        expect(ground.heightAt(q.x, q.z), `river ${q.river} is filled in at ${q.x.toFixed(0)}, ${q.z.toFixed(0)}`).toBeLessThanOrEqual(level(q))
       }
       for (const q of held) {
-        expect(banked(ground, q, q.side, 5), `river ${q.river} lost its bank at ${q.x.toFixed(0)}, ${q.z.toFixed(0)}`).toBe(true)
+        expect(banked(ground, { ...q, y: level(q) }, q.side, 5), `river ${q.river} lost its bank at ${q.x.toFixed(0)}, ${q.z.toFixed(0)}`).toBe(true)
       }
       const lines = drapedRivers(data.lava, ground, data.settings.dry ? -Infinity : 0, true), crossing = riverCrossing(data.lava)
       for (const [i, r] of data.lava.rivers.entries()) {
