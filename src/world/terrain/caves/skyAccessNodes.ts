@@ -185,7 +185,7 @@ export function skyAccessTextureState(): { texture: DataTexture; version: number
   return { texture: tex, version: tex.version, width: atlasWidth, height: atlasHeight }
 }
 
-/** Write one finished grid into its place and start its fade in. A texture upload, never a shader build. */
+/** Write one finished grid into its place. The first one there fades in; one worked out again takes over at once. A texture upload, never a shader build. */
 export function fillSkyAccess(index: number, grid: AccessGrid, now = performance.now()): void {
   const p = placed[index]
   if (!p || !atlasData || !atlasTex) return
@@ -198,7 +198,7 @@ export function fillSkyAccess(index: number, grid: AccessGrid, now = performance
     atlasData[dst + 3] = h(grid.terrain?.passage[src] ?? 1)
   }
   atlasTex.needsUpdate = true
-  p.readyAt = Number.isFinite(now) ? now : 0
+  if (!p.grid) p.readyAt = Number.isFinite(now) ? now : 0
   p.grid = grid
 }
 

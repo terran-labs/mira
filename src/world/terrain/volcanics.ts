@@ -607,6 +607,7 @@ export class Volcanics implements System {
       },
       // No clinker lobe in a spring outlet's or a lava cave's mouth or lane (#705).
       blocked: (x, z) => nearCavern(data, x, z, 4),
+      world: data,
     }, data.seed, this.stonesMoved)
     // Ground that moved while these were planted is still to come.
     if (this.sampler.data === data) this.stonesMoved = new GroundTiles(data.size)

@@ -14,6 +14,7 @@ import {
 } from './minimapLayers'
 import { WhaleSharkMarks } from './whaleSharkMarks'
 import { WildlifeMarks } from './wildlifeMarks'
+import { BASE_STAR, MapBases } from './mapBases'
 import { MapCutaways } from './mapCutaways'
 import { MapOpenWater } from './mapOpenWater'
 
@@ -477,6 +478,7 @@ export class Minimap {
   private readonly wildlifeMarks = new WildlifeMarks()
   private readonly cutaways = new MapCutaways()
   private readonly openWater = new MapOpenWater()
+  private readonly bases = new MapBases()
   private readonly seaPlace: MarkPlace = { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }
   private readonly wildlifePlace: MarkPlace = { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }
   // Build wildlife silhouettes once with the map, before play.
@@ -804,6 +806,7 @@ export class Minimap {
     const labels = ['Minimap centred on your vehicle.', this.northUp ? 'North is up.' : 'The map turns with the camera.']
     if (mapSelf.value) labels.push('Your marker is white.')
     if (mapCutaway.value) labels.push('Dark channels trace underground passages.')
+    if (showLandmark('base') || showLandmark('sanctuary')) labels.push('Arrows beside a base mark the ways in.')
     if (mapZorb.value) labels.push('Circles mark vehicles in Zorb mode.')
     if (mapRim.value) labels.push('Indicators at the edge point to off-map players and bots.')
     if (mapNorth.value) labels.push('N on the ring marks north.')
@@ -944,6 +947,9 @@ export class Minimap {
     // Open water first, under the cave cutaways and every mark; same centre as the ground picture.
     this.openWater.draw(ctx, this.terrain, cx, cz, size, this.turn, UNITS, RIM, this.width)
     this.cutaways.draw(ctx, cx, cz, size, this.turn, UNITS, RIM)
+    // Compares three numbers and a list, and makes paths only when somebody has built or the map changed size.
+    this.bases.prepare(this.terrain, this.width, BASE_STAR * this.markScale * this.width / UNITS)
+    this.bases.draw(ctx, cx, cz, size, this.turn, UNITS, RIM)
     const unitsPerMetre = UNITS / size, rimDistance = RIM_UNITS * (size * (1 / UNITS)), farthest = size * Math.SQRT1_2
     const halfSize = size * 0.5
     // Lay out, then order by priority (people, the hill, bots; nearer first) without allocating.
@@ -1308,7 +1314,7 @@ export class Minimap {
     const kind = s.landmark
     if (kind === 'base' || kind === 'sanctuary') {
       // Tier 1: ~1.35x bright architectural 8-point citadel / diamond-star beacon with dark outline.
-      const R = (kind === 'sanctuary' ? 9.6 : 9.4) * m
+      const R = (kind === 'sanctuary' ? BASE_STAR : 9.4) * m
       const D = (kind === 'sanctuary' ? 7.2 : 6.9) * m * Math.SQRT1_2
       const v = (kind === 'sanctuary' ? 4.4 : 4.2) * m
       // cos(22.5 deg) and sin(22.5 deg) constants for the 8 inner star valleys (zero trig per frame).
