@@ -24,6 +24,7 @@ import { clearShaderCoveredPredicate, markShaderReveal, setShaderCoveredPredicat
 import { frozenResourceURL } from '../core/frozenResources'
 import { LobbyAddress } from './LobbyAddress'
 import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from '../core/roomAddress'
+import { onCurrentAlpineGround } from '../core/alpineRooms'
 import { PublicPreviews, isNamedWorldRoom, publicRoomFor } from '../core/publicWorlds'
 import { modeChoices, modeName } from './modeAvailability'
 import { GEAR_LABELS, type GearRack, type GearId } from '../gear/Gear'
@@ -416,7 +417,7 @@ export class Shell implements System {
   handWorkOf?: (planetId: string, seed: number, nameSeed: number | undefined) => HandWork
   onCancelPreconnect?: () => void
   onLeaveWorld?: () => void
-  onSwitchPublicWorld?: (recipeId: string, timeOfDay?: number, address?: string, preset?: { seed: number; nameSeed: number }) => boolean
+  onSwitchPublicWorld?: (recipeId: string, timeOfDay?: number, address?: string, preset?: { seed: number; nameSeed: number }, currentGround?: boolean) => boolean
   onPrivateTwin?: (recipeId: string, worldCode: string) => void
   private readonly twins = lobbyTwinsEnabled()
   private twinChooser?: HTMLDialogElement
@@ -1126,20 +1127,29 @@ export class Shell implements System {
     // "tapping anywhere left of the panels ... should, of course, close the panels"), and does
     // nothing else: the touch never reaches the game, so no shot and no steer. Only a tap: a
     // drag, or a touch that started inside the panels, closes nothing.
-    let outside: { id: number; x: number; y: number; at: number } | null = null
+    let outside: { id: number; x: number; y: number; at: number; scrolls: boolean } | null = null
     // All touch screens (phones, foldables, tablets) show Close controls and allow tapping any
     // non-button area outside the open controls to close them and return to driving.
     // On a laptop's desktop layout a finger does the same; its mouse captures the cursor there instead (#972).
     const panelsUp = () => (this.touch.layout || this.touch.inUse) && this.playing && this.inspector.open && !this.worldInUse()
-    const beside = (event: PointerEvent) => {
+    /** Whether a press is beside the panels; 'scroll' when the list has the touch and may still scroll by it. */
+    const beside = (event: PointerEvent): boolean | 'scroll' => {
       const target = event.target
       if (!(target instanceof Element)) return false
+      // Chrome hands a finger that only came near a button to that button. Left of the cards' drawn
+      // edge it closes the panels all the same (#1463). The width handle there is not among these.
+      if (event.pointerType === 'touch' && this.inspector.element.contains(target) && target.closest('.wi-cards, .rail-command, .rail-foot, .panels-close')) {
+        const card = target.closest('.wi-card') ?? [...cards.querySelectorAll('.wi-card')].find(card => card.clientWidth) ?? command
+        if (event.clientX < card.getBoundingClientRect().left) return 'scroll'
+      }
       // The inspector extends below Close panels. Its bare layout boxes are backdrop.
       if (target === this.inspector.element || target === command || target === foot) return true
       if (target === cards) {
-        // Only the scroller's empty content area. A native scrollbar owns its gutter.
-        const left = cards.getBoundingClientRect().left + cards.clientLeft
-        return event.clientX >= left && event.clientX < left + cards.clientWidth
+        // The list's empty area, and any point off the list that Chrome handed to it. A native
+        // scrollbar owns its gutter.
+        const box = cards.getBoundingClientRect(), x = event.clientX - box.left - cards.clientLeft
+        const off = event.clientX < box.left || event.clientX >= box.right || event.clientY < box.top || event.clientY >= box.bottom
+        return off ? 'scroll' : x >= 0 && x < cards.clientWidth
       }
       // Never swallow taps on another interactive button or control (including Close controls itself).
       if (target.closest('button, a, input, select, textarea, label, [role="button"]')) return false
@@ -1147,11 +1157,17 @@ export class Shell implements System {
     }
     const swallow = (event: Event) => { event.stopImmediatePropagation(); if (event.cancelable) event.preventDefault() }
     window.addEventListener('pointerdown', event => {
-      outside = panelsUp() && beside(event) ? { id: event.pointerId, x: event.clientX, y: event.clientY, at: performance.now() } : null
+      const press = panelsUp() && beside(event)
+      outside = press ? { id: event.pointerId, x: event.clientX, y: event.clientY, at: performance.now(), scrolls: press === 'scroll' } : null
       if (outside) swallow(event)
     }, { capture: true, signal })
     for (const type of ['pointermove', 'touchstart', 'touchmove', 'touchend', 'mousedown', 'mouseup', 'click'] as const) {
-      window.addEventListener(type, event => { if (outside) swallow(event) }, { capture: true, passive: false, signal })
+      window.addEventListener(type, event => {
+        if (!outside) return
+        // Refusing the start or a move of a touch would keep it from scrolling the list.
+        if (outside.scrolls && (type === 'touchstart' || type === 'touchmove')) event.stopImmediatePropagation()
+        else swallow(event)
+      }, { capture: true, passive: false, signal })
     }
     window.addEventListener('pointerup', event => {
       const tap = outside; if (!tap || tap.id !== event.pointerId) return
@@ -2602,6 +2618,10 @@ export class Shell implements System {
       if (game) { game.style.transition = 'none'; game.style.filter = skip ? 'none' : 'blur(12px) brightness(1.3)' }
       this.overlay.style.transition = `opacity ${skip ? 0.2 : 0.6}s ease-out`
       if (this.started && recordStartupReveal()) markShaderReveal()
+      // Faded out, the galaxy is drawn for nobody (#904). Its own event, not a time: a slow frame moves the fade.
+      this.overlay.addEventListener('transitionend', event => {
+        if (event.target === this.overlay && event.propertyName === 'opacity') galaxy.restUnseen()
+      }, { signal: skipping.signal })
       this.overlay.style.opacity = '0'
       await frame()
       if (game && !skip) { game.style.transition = `filter ${(length * 0.7 / 1000).toFixed(2)}s cubic-bezier(.1,.6,.3,1)`; game.style.filter = 'none' }
@@ -2934,6 +2954,7 @@ export class Shell implements System {
         status.textContent = 'Updating graphics settings'
         await this.game.prepareManualQuality(apply, this.qualityCheckSignal ?? this.abort.signal,
           phase => { status.textContent = phase })
+        if (!this.abort.signal.aborted) await this.ground?.settleHalls?.()
       }
     } finally {
       veil.remove()
@@ -4325,14 +4346,16 @@ export class Shell implements System {
     if (this.started) {
       this.stopAttract()
       this.biomeBanner.close(false)
+      // Decided once: the dive orders the same ground the switch then applies (#1481).
+      const currentGround = onCurrentAlpineGround(anySeat ? row.room : address)
       const switchWorld = () => {
-        if (!this.onSwitchPublicWorld?.(recipeId, timeOfDay, anySeat ? undefined : address, preset)) {
+        if (!this.onSwitchPublicWorld?.(recipeId, timeOfDay, anySeat ? undefined : address, preset, currentGround)) {
           this.say('This session cannot switch public planets.'); return false
         }
         if (!flight) this.galaxy?.setSurfaceWorld(recipeId)
         return true
       }
-      if (flight) void this.descent(recipeId, switchWorld, preset.seed, false)
+      if (flight) void this.descent(recipeId, switchWorld, preset.seed, currentGround)
       else void this.enterWithoutFlight(switchWorld, true)
       return true
     }

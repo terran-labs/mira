@@ -213,6 +213,8 @@ export interface Terrain {
   setPadArrivalGlow?(strength: number): void
   /** Make the ground solid at the final link, save or pad position before revealing it. */
   prepareArrivalColliders?(x: number, z: number): void
+  /** Wait under cover only when the landing or current vehicle can see a great hall. */
+  settleHalls?(at?: { x: number; z: number }): Promise<void> | undefined
   /** A safe place to spawn player `index`. Deterministic for a given seed. */
   spawnPoint(index: number): SpawnPoint
   /**
@@ -303,8 +305,7 @@ export interface Terrain {
   surfaceAt?(x: number, z: number): SurfaceKind
   /**
    * What the ground is made of at a point with its height (#724): 'rock' inside any cave (cavern of
-   * every kind), where the heightfield alone would name the hill's ground; otherwise
-   * `surfaceAt`. For tyre marks, sound, grip, impacts and dust.
+   * every kind), or the bed below an ice sheet. For tyre marks, sound, grip, impacts and dust.
    */
   groundAt?(x: number, y: number, z: number): SurfaceKind
   /**
@@ -316,6 +317,8 @@ export interface Terrain {
    * True on the fixed frozen sea at contact height, excluding land ice and drifting slabs.
    */
   isSeaIceAt?(x: number, z: number, y?: number): boolean
+  /** Level of the frozen sea, including over submerged contacts hidden from liquid queries. */
+  readonly iceSurfaceLevel?: number
   /** True inside any enclosed space at (x, y, z): a cavern of any kind (#724). */
   isInsideEnclosureAt?(x: number, y: number, z: number): boolean
   /**

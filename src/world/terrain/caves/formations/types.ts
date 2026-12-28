@@ -2,15 +2,18 @@ import * as THREE from 'three/webgpu'
 import {
   CLEAR_LANE_HALF,
   CLEAR_LANE_TOP,
+  FLOOR_LIFT,
   type CavernBranch,
   type CavernPlacement,
   branchPlanDistance,
   clearLaneDistance,
   floorAt,
+  springBed,
   toLocal,
   tunnelEndS,
 } from '../cavernShape'
 import type { CavernVolume } from '../cavernVolume'
+import type { HeightSampler } from '../../sampler'
 import type { FindGeometryData } from '../caveFinds'
 
 export interface RGB {
@@ -195,11 +198,18 @@ export class WonderBuilder {
 
 const _loc = { s: 0, t: 0 }
 
+/** The heightfield of a cut tunnel is the intact hill overhead. Its rock
+ * floor meets the exterior at the mouth, where the lower surface wins. */
+export function laneFloor(c: CavernPlacement, x: number, z: number, planned: number, terrain: number): number {
+  const surface = c.realHole ? Math.min(terrain, springBed(c, x, z, planned + FLOOR_LIFT)) : terrain
+  return Math.max(planned, surface)
+}
+
 /**
  * Strict `#705` vertex-level clear-lane and turnaround-room check for cavern interior wonders.
  * Returns true if ANY vertex from `startFloatIndex` onward intrudes into:
  *  - the main bore or any side branch clear lane (`CLEAR_LANE_HALF + extraMargin`) between
- *    `floor + 0.35 m` and `floor + CLEAR_LANE_TOP + 0.45 m`,
+ *    the underbody and the roof, including the planned floor's relief allowance,
  *  - a dead-end chamber's turnaround room (handled inside `clearLaneDistance`), or
  *  - a cavern's recessed magma pool.
  */
@@ -208,7 +218,31 @@ export function verticesReachClearLane(
   pos: readonly number[],
   startFloatIndex: number,
   extraSideMargin = 0.45,
+  ground?: HeightSampler,
 ): boolean {
+  return laneScale(c, pos, startFloatIndex, extraSideMargin, ground) === 0
+}
+
+/** Keep the roof seam fixed and lift both lobes together. The horizontal
+ * footprint stays put, so the tightest vertex sets the scale in one pass. */
+export function fitHangingStone(
+  c: CavernPlacement, pos: number[], start: number, ground: HeightSampler,
+  anchorY: (i: number) => number,
+): boolean {
+  const scale = laneScale(c, pos, start, 0.45, ground, anchorY)
+  if (scale < 1 / 3) return false
+  if (scale < 1) for (let i = start; i < pos.length; i += 3) {
+    const y = pos[i + 1]
+    pos[i + 1] = y + Math.max(0, anchorY(i) - y) * (1 - scale)
+  }
+  return true
+}
+
+function laneScale(
+  c: CavernPlacement, pos: readonly number[], startFloatIndex: number, extraSideMargin: number,
+  ground?: HeightSampler, anchorY?: (i: number) => number,
+): number {
+  let scale = 1
   const endS = tunnelEndS(c)
   const laneHalf = CLEAR_LANE_HALF + extraSideMargin
   const mp = c.magmaPool
@@ -220,17 +254,27 @@ export function verticesReachClearLane(
     const wz = pos[i + 2] + c.centreZ
     if (mp) {
       const mdx = wx - mp.x, mdz = wz - mp.z
-      if (mdx * mdx + mdz * mdz < mpRSq) return true
+      if (mdx * mdx + mdz * mdz < mpRSq) return 0
     }
     toLocal(c, wx, wz, _loc)
     const sc = _loc.s < -c.apron ? -c.apron : _loc.s > endS ? endS : _loc.s
-    const floor = floorAt(c, sc)
-    // Low flush features below 0.32 m (rimstone pool lip) stay strictly under Leviathan UNDER_GAP (0.45 m);
-    // high ceiling features above CLEAR_LANE_TOP + 0.45 m stay strictly clear of Leviathan roof.
-    if (wy < floor + 0.32 || wy > floor + CLEAR_LANE_TOP + 0.45) continue
-    if (clearLaneDistance(c, _loc.s, _loc.t) < laneHalf) return true
+    const planned = floorAt(c, sc)
+    if (!anchorY && wy < planned + 0.32) continue
+    // The original 45 cm allowance already covers the rock floor's lift.
+    // A carved shoulder can rise farther into the lane (#1383, Alpine 7).
+    const limit = planned + CLEAR_LANE_TOP + 0.45
+    const floor = ground ? laneFloor(c, wx, wz, planned, ground.heightAt(wx, wz)) : planned
+    if (wy > limit && wy > floor + CLEAR_LANE_TOP) continue
+    if (clearLaneDistance(c, _loc.s, _loc.t) >= laneHalf) continue
+    // Do not revive sites already excluded by the original placement rule.
+    if (!anchorY || wy <= limit) return 0
+    // Allow for rounding when the mesh is packed into floats.
+    const top = floor + CLEAR_LANE_TOP + 0.001
+    const roof = anchorY(i)
+    if (roof <= top) return 0
+    scale = Math.min(scale, (roof - top) / (roof - wy))
   }
-  return false
+  return scale
 }
 
 /**

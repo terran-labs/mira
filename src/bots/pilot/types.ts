@@ -52,7 +52,11 @@ export interface Route {
 }
 
 /** Plans a route for one profile. Returns null only when the start itself is unusable. */
+export type RoutePlan = Generator<void, Route | null, void>
+
 export interface Navigator {
+  /** Live navigators queue work for the next rendered frame. */
+  plan?(from: NavPoint, to: NavPoint, profile: NavProfile): RoutePlan
   route(from: NavPoint, to: NavPoint, profile: NavProfile): Route | null
   /** True when this profile may stand at (x, z): inside the world, dry enough, not a cliff. */
   passable(x: number, z: number, profile: NavProfile): boolean

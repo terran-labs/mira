@@ -1247,10 +1247,13 @@ async function main(): Promise<void> {
   }
   // The place it will ask for is looked for beforehand, in pieces, while the cover is still down.
   shell.onSettleWorldArrival = () => {
-    if (preparedArrival) return
-    const placement = linkHold ? sessionNetwork?.settleAsCoverLifts() : undefined
-    if (!linkStart.geckoVisit) return placement
-    return Promise.resolve(placement).then(() => terrain.prepareGeckoVisit?.())
+    const link = !preparedArrival && linkHold ? sessionNetwork?.settleAsCoverLifts() : undefined
+    // A link has already placed the vehicle. A resume has yet to do so. Never consume either here.
+    const p = !preparedArrival && !linkHold && saved && sessionResume?.canRestore() ? saved.p : undefined
+    const hall = terrain.settleHalls?.(p ? { x: p[0], z: p[2] } : undefined)
+    const placed = link && hall ? Promise.all([link, hall]).then(() => {}) : link ?? hall
+    if (preparedArrival || !linkStart.geckoVisit) return placed
+    return Promise.resolve(placed).then(() => terrain.prepareGeckoVisit?.())
   }
   shell.onPrepareWorldArrival = () => {
     const first = !preparedArrival
@@ -1286,7 +1289,7 @@ async function main(): Promise<void> {
     preconnectRoom(target.room, linkStart.asks)
   }
   shell.onCancelPreconnect = () => { closePreconnectedSocket() }
-  shell.onSwitchPublicWorld = (recipe, timeOfDay, address, preset): boolean => {
+  shell.onSwitchPublicWorld = (recipe, timeOfDay, address, preset, currentGround): boolean => {
     if (!joined || !sessionNetwork || !joinedRoom || (!isDefaultRoom(joinedRoom) && !exactPublicRoom(joinedRoom))) return false
     const next = joinRoom(address ?? DEFAULT_ROOM, recipe)
     if (address && (next.recipe !== recipe || !exactPublicRoom(next.room))) return false
@@ -1305,6 +1308,7 @@ async function main(): Promise<void> {
       applyPlanet(recipe, seed, {
         nameSeed, source: 'preset',
         fresh: claiming,
+        currentGround,
         resetWorld: true,
         ...(timeOfDay !== undefined ? { timeOfDay } : {}),
       })
