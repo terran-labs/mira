@@ -1298,7 +1298,7 @@ export class ChaseCamera implements System {
   /** The planet's radius as the camera arm is laid over it, or Infinity where the arm is straight. */
   private armRadius(): number {
     const mode = normalizeCameraMode(camMode.value)
-    return rigidCurve.value && (mode === CAMERA_MODE.orbit || mode === CAMERA_MODE.ride) ? curveRadius(this.terrain.size, curveParam.value) : Infinity
+    return rigidCurve.value && (mode === CAMERA_MODE.orbit || mode === CAMERA_MODE.ride) ? chaseRadius(this.terrain.size) : Infinity
   }
 
   /**

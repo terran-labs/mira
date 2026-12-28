@@ -8,6 +8,7 @@
  *
  * No three.js imports: this runs in the room server and in tests.
  */
+import { confirmedRoomCreator } from '../../core/confirmedRoomCreator'
 import { defineParam } from '../../../shared/params'
 import { canonicalSeed } from '../../../shared/publicWorldIdentity'
 import { LOBBY_ORBIT_HIDDEN, PLANETS, planetById } from '../planetRecipes'
@@ -20,6 +21,7 @@ export const worldArch = defineParam<boolean>({
   group: 'World',
   scope: 'world',
   default: false,
+  get hidden(): boolean { return !worldArch.value && !confirmedRoomCreator() },
 })
 
 /**
@@ -29,18 +31,21 @@ export const worldArch = defineParam<boolean>({
  */
 export const archLook = defineParam({
   id: 'arch.look', label: 'World arch look: 0, 1, 2', group: 'Graphics', scope: 'client',
+  get hidden() { return !worldArch.value },
   default: 2, min: 0, max: 2, step: 1,
 })
 
 /** How much of its world's weather lies on the stone: 0 clean, 1 as designed, 2 heavy. */
 export const archWeathering = defineParam({
   id: 'arch.weathering', label: 'World arch weathering', group: 'Graphics', scope: 'client',
+  get hidden() { return !worldArch.value },
   default: 1, min: 0, max: 2, step: 0.05,
 })
 
 /** How strongly the light grazes the inner face of the opening: 0 none, 1 as designed. */
 export const archLight = defineParam({
   id: 'arch.light', label: 'World arch inner light', group: 'Graphics', scope: 'client',
+  get hidden() { return !worldArch.value },
   default: 1, min: 0, max: 2, step: 0.05,
 })
 

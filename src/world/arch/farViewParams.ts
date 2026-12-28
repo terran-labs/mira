@@ -4,6 +4,7 @@
  * `arch.farView` is the one a quality level owns (its rows are in `src/core/quality.ts`); the rest
  * are the look, the player's to keep. No three.js imports.
  */
+import { worldArch } from './params'
 import { defineParam } from '../../../shared/params'
 import { FAR_LAYERS, FAR_LAYERS_BYTES, FAR_LAYERS_HEIGHT, FAR_LAYERS_SLICES, FAR_LAYERS_WIDTH, FAR_SPARE_BYTES } from './farLayers'
 import { FAR_VIEW_LIVE, FAR_VIEW_LOW_RATE, FAR_VIEW_PAINTED, type FarViewTier } from './contract'
@@ -14,32 +15,38 @@ import { FAR_VIEW_LIVE, FAR_VIEW_LOW_RATE, FAR_VIEW_PAINTED, type FarViewTier } 
  */
 export const archFarView = defineParam({
   id: 'arch.farView', label: 'World arch far view: 0 painted, 1 low rate, 2 live', group: 'Graphics', scope: 'client',
+  get hidden() { return !worldArch.value },
   default: FAR_VIEW_LIVE, min: FAR_VIEW_PAINTED, max: FAR_VIEW_LIVE, step: 1,
 })
 /** Metres from the arch inside which the far view is generated and drawn. Beyond it: nothing. */
 export const archFarRange = defineParam({
   id: 'arch.farRange', label: 'World arch: far view range (m)', group: 'Graphics', scope: 'client',
+  get hidden() { return !worldArch.value },
   default: 420, min: 60, max: 1200, step: 10,
 })
 /** Strength of the destination's own haze in the far view (1 as the game draws it there, 0 none). */
 export const archFarAir = defineParam({
   id: 'arch.farAir', label: 'World arch: far world haze', group: 'Graphics', scope: 'client',
+  get hidden() { return !worldArch.value },
   default: 1, min: 0, max: 3, step: 0.05,
 })
 /** Strength of the grain the far ground's shader adds between its coarse samples. Its rock's own layers are not part of it. */
 export const archFarDetail = defineParam({
   id: 'arch.farDetail', label: 'World arch: far ground detail', group: 'Graphics', scope: 'client',
+  get hidden() { return !worldArch.value },
   default: 1, min: 0, max: 2, step: 0.05,
 })
 /** Brightness of the far view against the near world. */
 export const archFarExposure = defineParam({
   id: 'arch.farExposure', label: 'World arch: far view brightness', group: 'Graphics', scope: 'client',
+  get hidden() { return !worldArch.value },
   default: 1, min: 0.2, max: 3, step: 0.05,
 })
 
 /** Strength of the opening's own surface: its slow swells and the sky and sun on them (farPool.ts), and the light that runs over it when a vehicle leaves through it. 0: none, and the picture is untouched. */
 export const archShimmer = defineParam({
   id: 'arch.shimmer', label: 'World arch: shimmer in the opening', group: 'Graphics', scope: 'client',
+  get hidden() { return !worldArch.value },
   default: 1, min: 0, max: 2, step: 0.05,
 })
 
@@ -51,6 +58,7 @@ export const archShimmer = defineParam({
  */
 export const archFarPaint = defineParam({
   id: 'arch.farPaint', label: 'World arch: painted far view, 1 four samples, 0 light', group: 'Graphics', scope: 'client',
+  get hidden() { return !worldArch.value },
   default: 1, min: 0, max: 1, step: 1,
 })
 /**
@@ -59,6 +67,7 @@ export const archFarPaint = defineParam({
  */
 export const archFarPixels = defineParam({
   id: 'arch.farPixels', label: 'World arch: widest far picture (px)', group: 'Graphics', scope: 'client',
+  get hidden() { return !worldArch.value },
   default: 512, min: 128, max: 1280, step: 64,
 })
 /** How much larger each way the one-sample picture is than the one it is smoothed down to. */

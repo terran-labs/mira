@@ -1301,6 +1301,7 @@ export class Shell implements System {
     }) as EventListener, { signal })
     const unsubscribeInterface = params.onChange(id => {
       if (id === interfaceMode.def.id) this.syncPanels()
+      if (id === 'world.arch') this.inspector.rebuild()
       if ((id === skyPlanetTooltips.def.id && !skyPlanetTooltips.value) ||
           (id === nameplateMode.def.id && nameplateMode.value === 2) ||
           (id === interfaceMode.def.id && interfaceMode.value === 2)) this.skyTooltip?.hide()

@@ -3113,15 +3113,16 @@ export class PostChain {
       // Roll highlights into the existing hot limit without clipping each channel separately.
       // The knee starts above threshold so ordinary lamps retain their colour and brightness.
       const sampleExposed = (p: N) => {
-        const mask = step(depth.sample(p).level(float(0)).r, float(0.99995)).toVar()
-        // Nor does sky seen through an opening, which the opening marks (glowMark.ts). A world without one has no such read.
-        if (glowMarks) If(glowMarked.greaterThan(0), () => { mask.mulAssign(min(scenePass.getTextureNode('output').sample(p).level(float(0)).a, float(1))) })
+        const mask = step(depth.sample(p).level(float(0)).r, float(0.99995))
+        // Only a marked opening needs a writable mask for the sky beyond it.
+        const skyMask = glowMarks ? mask.toVar() : mask
+        if (glowMarks) If(glowMarked.greaterThan(0), () => { skyMask.mulAssign(min(scenePass.getTextureNode('output').sample(p).level(float(0)).a, float(1))) })
         const rgb = color.sample(p).level(float(0)).rgb.mul(u.exposure).toVar()
         const peak = max(rgb.r, max(rgb.g, rgb.b)).toVar()
         const shoulder = hot.mul(0.25)
         const excess = peak.sub(hot.sub(shoulder)).max(0).toVar()
         const compressed = peak.sub(excess).add(excess.mul(shoulder).div(excess.add(shoulder).max(1e-5)))
-        return rgb.mul(compressed.div(peak.max(1e-5))).mul(mask)
+        return rgb.mul(compressed.div(peak.max(1e-5))).mul(skyMask)
       }
       // High and Medium share a graph. Use the existing device profile for its budget,
       // so changing level cannot leave a phone pyramid cached on desktop High.
