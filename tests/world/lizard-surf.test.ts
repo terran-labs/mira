@@ -1,6 +1,6 @@
 import * as T from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
-import type { Game } from '../../src/core/Game'
+import type { Game, System } from '../../src/core/Game'
 import { drain } from '../../src/core/sliced'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { MEET_LATER, MEET_NEAREST, meetReply, meetThrough, memberOf, type Whereabouts } from '../../src/world/creatures/meet'
@@ -466,6 +466,43 @@ describe('Surfing a fallen paddle leaf',()=>{
     } finally {
       resetCreatureEvents()
       setCreatureRoom(undefined)
+    }
+  })
+
+  it.each([false,true])('prepares a distant family before the camera leaves the pad only for a visit (linked %s)',async linked=>{
+    const {ctx,site}=slope()
+    const clock=1798420346.747 // The throw at the end of the first phone visit.
+    setDayClock(()=>clock)
+    const scene=new T.Scene(),camera=new T.PerspectiveCamera()
+    camera.position.set(site.x+Math.min(1000,ctx.data.size*.4),site.y+1,site.z)
+    let cover!:System
+    const entry={scene,camera,worldInView:false,add:(s:System)=>{cover=s}}
+    const game=entry as unknown as Game
+    const system=drain(LIZARDS.create({...ctx,game}))
+    try {
+      const groups=scene.getObjectByName('Desert Lizards')!.userData.fauna.groups
+      const family=groups.find((g:{crew:unknown})=>g.crew)
+      const before=linked ? system.whereabouts?.('lizard-surf',clock) : undefined
+      await cover.warmCpuDuringBatch!(async()=>{})
+      expect(family.bodies.done).toBe(linked)
+      if (!linked) return
+      expect(groups.every((g:typeof family)=>g===family || !g.bodies.done)).toBe(true)
+      if (!before) throw Error('Missing guide for the public link')
+      const tracks=({root}:{root:T.Group})=>root.visible && root.getObjectByName('eyes') &&
+        Math.hypot(root.position.x-before.x,root.position.y-before.y,root.position.z-before.z)<.01
+      expect(family.animals.some(tracks)).toBe(true)
+      system.update(.1)
+      expect(family.animals.some(tracks)).toBe(true)
+      camera.position.set(before.x,before.y+1,before.z+4)
+      entry.worldInView=true
+      system.update(.2)
+      expect(family.animals.some(tracks)).toBe(true)
+      camera.position.x+=500
+      system.update(.3)
+      expect(family.animals.some(tracks)).toBe(false)
+    } finally {
+      system.dispose()
+      setDayClock(()=>Date.now()/1000)
     }
   })
 

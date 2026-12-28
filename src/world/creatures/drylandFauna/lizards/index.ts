@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import { faunaDetail, faunaRange } from '../../../../../shared/faunaParams'
 import { nearestImage, wrapDistance } from '../../../../../shared/wrap'
+import { flashSwitches } from '../../../../core/flashSwitches'
 import { resolvedQualityProfile } from '../../../../core/quality'
 import { LateJob, orTakenBack, type SliceStep } from '../../../../core/sliced'
 import { CREATURE_SOUND_SLAP, emitCreatureSound, onWildlifeHorn } from '../../../creatureSounds'
@@ -11,7 +12,7 @@ import { dayNow } from '../../../sky/dayCycle'
 import { waterStep } from '../../../water/splash'
 import { registerWildlifeSource } from '../../../wildlifeRegistry'
 import { guardBodies } from '../../volcanicFauna/guards'
-import { memberOf, type Whereabouts } from '../../meet'
+import { meetAnimal, memberOf, type Whereabouts } from '../../meet'
 import type { WorldFaunaContext } from '../../worldFauna'
 import { FaunaBatch } from '../../worldFauna/batch'
 import { joint, randomStream } from '../../worldFauna/sculpt'
@@ -25,9 +26,38 @@ import { surfCrew } from './surfCrew'
 import { edgeSand } from './surfSand'
 import { surfTrail } from './surfTrail'
 import { recordPaddleContacts } from '../../../terrain/sceneryFootprints'
-import { baskHeight, circuit, desert, territories, world, type Site } from './habitat'
+import { baskHeight, circuit, desert, shoulders, territories, world, type Site } from './habitat'
 import { basilisk, scales } from './model'
 import { newPose, stand, type Move, type Strike } from './motion'
+
+// These small court props are below the vehicle's clearance checks but
+// high enough to hide a lizard. Prefer the open side of the guide, now
+// and as the lens follows. Leave distance and safe parking to meet.ts.
+function courtView(site:Site):NonNullable<Whereabouts['lensCost']> {
+  const props=[-1,1].flatMap(s=>[
+    {...world(site,s*1.48,2),radius:.54,reach:1.55}, // throwing boards
+    {...world(site,s*2.42,0),radius:.36,reach:3.6},  // stacked stones
+  ])
+  for (const {u,v} of site.shelves??shoulders)
+    props.push({...world(site,u,v),radius:.77,reach:.9})
+  return (angle,back,looks)=>{
+    const dx=Math.sin(angle),dz=Math.cos(angle)
+    let worst=0
+    for (let i=0;i<looks.length;i++) {
+      const p=looks[i]
+      const weight=i<=6 ? 1 : .45
+      if (worst>=weight) break
+      for (const rock of props) {
+        const x=rock.x-p.x,z=rock.z-p.z
+        const along=x*dx+z*dz
+        if (along<=0 || along>=rock.reach || along>=back) continue
+        const across=Math.abs(x*dz-z*dx)
+        if (across<rock.radius) worst=Math.max(worst,weight*(1-across/rock.radius))
+      }
+    }
+    return 2.6*worst
+  }
+}
 
 function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,{
   update:(seconds:number)=>void;dispose:()=>void;whereabouts?:(name:string,t:number)=>Whereabouts|undefined
@@ -141,7 +171,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     drop.push(hear,registerWildlifeSource(visit=>{
       for (const {p,self} of animals) visit(p.x,p.y+.11*self.coat.size,p.z,.4*self.coat.size,3.4,'desert-lizards','Desert Lizards · Lizard Games',true,attention,mark)
     }))
-    function update(t:number) {
+    function update(t:number,arriving=false) {
       now=t
       const eye=game.camera.position
       offsetX=nearestImage(site.x,eye.x,size)-site.x
@@ -152,8 +182,8 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       reaches[1]=16*range
       const zoom=lodViewFactor(game.camera.fov)
       const reach=(mobile ? 48 : 78)*range
-      const shown=range>0 && d<reach+(crew ? 70 : 24)
-      arena.group.visible=range>0 && d<42*range
+      const shown=range>0 && (arriving || d<reach+(crew ? 70 : 24))
+      arena.group.visible=range>0 && (arriving || d<42*range)
       if (crew) {
         sand?.begin()
         tracks?.begin(offsetX,offsetZ)
@@ -211,7 +241,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
         stand(p,site,move,t+i*.029,ground,ctx.liquidHeightAt,shown && t>last && t-last<.2 ? hit : undefined)
         const x=p.x+offsetX,z=p.z+offsetZ
         const dist=Math.hypot(x-eye.x,p.y-eye.y,z-eye.z)
-        root.visible=shown && dist<reach
+        root.visible=shown && (arriving || dist<reach)
         if (!root.visible) continue
         const board=rider && surf?.run.place(rider,drawn)
         root.userData.level=wantedLevel(dist*zoom,reaches,root.userData.level ?? -1,lodHysteresis.value)
@@ -247,6 +277,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     // A visitor follows a real rider even between trips, when the slope
     // is empty. Parking must leave room on the run and by the fans.
     let order:number[]|undefined
+    let lensCost:Whereabouts['lensCost']
     function surfing(which:number,t:number):Whereabouts|undefined {
       if (!crew || !slide) return
       const round=Math.floor(t/period), local=t-round*period
@@ -269,8 +300,8 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
         const body=.9*size
         const long=board ? body+(board.length-body)*Math.max(board.hold,board.ride) : body
         const p=a.p
-        if (a.root.visible && Math.abs(t-last)<.06) {
-          return {x:p.x,y:p.y,z:p.z,hx:Math.cos(p.yaw),hz:-Math.sin(p.yaw),tall,long}
+        if (a.root.visible && Math.abs(t-last)<.25) {
+          return {x:p.x,y:a.root.position.y,z:p.z,hx:Math.cos(p.yaw),hz:-Math.sin(p.yaw),tall,long}
         }
         const {x,z}=world(site,move.u,move.v),yaw=Math.atan2(site.dz,site.dx)+move.heading
         return {x,y:height(move),z,hx:Math.cos(yaw),hz:Math.sin(yaw),tall,long}
@@ -278,7 +309,8 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       // The lens can switch to a neighbour facing it. Reserve the two
       // smaller friends' space without offering them as camera subjects.
       const herd=positions.slice(0,2).filter((_,i)=>i!==which)
-      return {...positions[which],herd,keep:7,roaming:true,about:()=>({
+      lensCost??=courtView(site)
+      return {...positions[which],herd,keep:7,roaming:true,lensCost,about:()=>({
         home:site.x,hour:16.5,
         way:[site,...positions.slice(2),...[...Array.from({length:24},(_,i)=>circuit(i*Math.PI/12)),...(site.shelves??[])]
           .map(p=>world(site,p.u,p.v)),...slide.plants,...party.flatMap(({run})=>run.sweep.filter((_,i)=>i%8===0)
@@ -288,6 +320,13 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     return {site,animals,batch,bodies,games,crew,get arena(){return arena},update,surfing}
   }
   const groups:ReturnType<typeof group>[]=[]
+  // The car and eye may still be at the pad when the cover asks for
+  // bodies. A solo fallback may even finish placing the car after warmup.
+  let arriving:typeof groups[number]|undefined
+  function destination(name?:string) {
+    if (name==='lizard-surf') return groups.find(g=>g.crew)
+    if (name==='desert-lizard' && sites.length) return groups[0]
+  }
   // Only the shader inputs need to exist for the covered GPU draw.
   const stage=new LateJob((function*():Generator<SliceStep,void>{
     palette=scales(mobile)
@@ -327,6 +366,18 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     precompileMeshes:warm,precompileQualityMeshes:warm,dispose(){},
     async warmCpuDuringBatch(yieldFrame:(label:string)=>Promise<void>) {
       if (disposed) return
+      const asked=!!arriving
+      if (!game.worldInView) arriving??=destination(meetAnimal(flashSwitches.meet))
+      if (arriving) {
+        const home=arriving
+        await home.bodies.covered(yieldFrame,'Building desert lizards',2)
+        if (!disposed) {
+          home.update(game.isPaused ? last : dayNow(),true)
+          home.batch.sync()
+          console.info('[meet] Desert lizards ready under cover',asked ? 'after the start request' : 'from the link before the start request')
+        }
+        return
+      }
       const local=worldPeople()[0] ?? ctx.data.layout.spawns[0]
       const eye=game.camera.position
       for (const {site,bodies} of groups) {
@@ -348,9 +399,11 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     for (const g of groups) {
       if (!g.bodies.done && game.worldInView) void g.bodies.sliced(2)
       if (!g.bodies.done) continue
-      g.update(last)
+      g.update(last,g===arriving)
       g.batch.sync()
     }
+    // The first visible update comes after the link has moved the camera.
+    if (game.worldInView) arriving=undefined
     paddles.draw(last,game.camera,ctx.desertPlantReach?.())
     guards.update(dt,seconds,[],top.position)
   }
@@ -361,7 +414,9 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   function whereabouts(name:string,t:number) {
     const which=memberOf(name,'lizard-surf')
     if (which===undefined || which>3) return
-    return groups.find(g=>g.crew)?.surfing(which,t)
+    const home=destination('lizard-surf')
+    if (game.worldInView===false) arriving=home
+    return home?.surfing(which,t)
   }
   return {update,dispose,whereabouts}
 }
