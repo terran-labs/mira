@@ -14,27 +14,37 @@ made() {
   echo "NEXUS CAPTURE DONE abc rc=0 wall=1s checkout=fresh out=$O/$1" > "$Q/results/$1.txt"; find "$O/$1" "$Q/results/$1.tgz" -exec touch -t "$(date -v-7H +%Y%m%d%H%M)" {} +
 }
 mkdir "$H/bundles"; echo packed > "$H/bundles/x-dist.tgz"; python3 -I "$NEW" keep --by thread-one bundles/x-dist.tgz -- 'without a list of what is kept nothing goes' > /dev/null 2>&1
-for n in nobody by-home by-disk by-cd by-star by-var by-inner; do made "$n"; done
+for n in nobody by-home by-disk by-cd by-star by-var by-inner by-first by-second; do made "$n"; done
 # The moved folder, as steward-move-in leaves it: the real one there, a link here, and links the other way for what stayed here.
 mkdir -p "$D/lane/lists" "$D/lane/kit/try"; ln -s "$D/lane" "$H/lane"; ln -s "$O" "$D/mira-out"; ln -s /usr/share "$H/not-ours"
 echo 'ls ~/mira-out/by-home' > "$D/lane/home.sh"; echo 'ls ~/mira-out/by-disk' > "$D/lane/disk.sh"; echo 'bash inner.sh; ls ~/mira-out/by-cd' > "$D/lane/cd.sh"; echo 'ls ~/mira-out/by-inner' > "$D/lane/inner.sh"
 echo '["by-star"]' > "$D/lane/lists/star-1.json"; echo '["by-var"]' > "$D/lane/lists/var-1.json"
 job() { echo "{\"id\": \"$1\", \"args\": [\"abc\", \"p$1\", \"--\", \"$2\"]}" > "$Q/waiting/$1.json"; }
-job 1 'bash ~/lane/home.sh'; job 2 "bash $D/lane/disk.sh"; job 3 'cd ~/lane && bash cd.sh && bash ~/lane/inner.sh'; job 4 "node a.mjs $D/lane/lists/star-*.json"; job 5 "L=$D/lane/lists; cat \$L/var-1.json"
+job 1 'bash ~/lane/home.sh'; job 2 "bash $D/lane/disk.sh"; job 3 'cd ~/lane && bash cd.sh'; job 4 "node a.mjs $D/lane/lists/star-*.json"; job 5 "L=$D/lane/lists; cat \$L/var-1.json"
+# One script called from two folders, and each of them has another list for it.
+for n in first second; do mkdir "$D/lane/$n"; echo "by-$n" > "$D/lane/$n/names.txt"; done; echo 'for n in $(cat names.txt); do ls ~/mira-out/shots/$n; done; cat names.txt' > "$H/walk.sh"; echo 'cd ~/lane/second && bash ~/walk.sh' > "$H/other.sh"
+job 6 'bash ~/other.sh; cd ~/lane/first && bash ~/walk.sh'
 tidy > "$H/out.txt"
+ok 'only what is ours counts as moved: not a link to a folder of the system' '[ "$(python3 -I -c "import runpy, sys; print(*runpy.run_path(sys.argv[1])[\"moved\"]())" "$HERE/nexus-tidy.py" 2>/dev/null | tail -1)" = "$D/lane" ]'
 ok 'a folder that nobody names goes' '[ ! -e "$O/nobody" ] && grep -q "^removed 1 folders" "$H/out.txt"'
 ok 'what a script in the moved folder names stays, by its old path' '[ -e "$O/by-home" ]'
 ok 'and by its path on the other disk' '[ -e "$O/by-disk" ]'
 ok 'and after a cd into it, also behind a second script' '[ -e "$O/by-cd" ] && [ -e "$O/by-inner" ]'
+ok 'and in the list that a script finds in the folder it is called from, for each of two callers' '[ -e "$O/by-first" ] && [ -e "$O/by-second" ]'
 ok 'and in lists there, by a star and by a variable' '[ -e "$O/by-star" ] && [ -e "$O/by-var" ]'
-rm "$Q"/waiting/*.json; for n in by-home by-disk by-cd by-star by-var by-inner; do find "$O/$n" -exec touch -t "$(date -v-7H +%Y%m%d%H%M)" {} +; done; tidy > "$H/out.txt"
-ok 'and goes when the jobs have gone' 'grep -q "^removed 6 folders" "$H/out.txt"'
+rm "$Q"/waiting/*.json; for n in by-home by-disk by-cd by-star by-var by-inner by-first by-second; do find "$O/$n" -exec touch -t "$(date -v-7H +%Y%m%d%H%M)" {} +; done; tidy > "$H/out.txt"
+ok 'and goes when the jobs have gone' 'grep -q "^removed 8 folders" "$H/out.txt"'
 # Builds: one from which a checkout in the moved folder borrows its packages stays, and one that nobody uses goes.
 git init -q "$M"; commit() { git -C "$M" commit -q --allow-empty -m "$1" && git -C "$M" rev-parse HEAD; }
 built() { local b="$B/${1:0:9}"; mkdir -p "$b/dist" "$b/node_modules"; echo "$1" > "$b/dist/build.json"; touch -t "$(date -v-13H +%Y%m%d%H%M)" "$b/dist/build.json" "$b"; }
 A=$(commit ledger); git -C "$M" checkout -q -b release/beta-1; mkdir "$M/release-notes"; { echo "1 $A"; for n in $(seq 30); do echo "$n" | shasum | cut -c1-40; done; } > "$M/release-notes/betas.tsv"; echo > "$M/release-notes/history.tsv"
 git -C "$M" add -A; commit released > /dev/null; git -C "$M" checkout -q -b work; PLAIN=$(commit plain); LENT=$(commit lent); OLD_COPY=$(commit copy); for c in "$PLAIN" "$LENT" "$OLD_COPY"; do built "$c"; done
-ln -s "$B/${LENT:0:9}/node_modules" "$D/lane/kit/try/node_modules"; mkdir -p "$D/.not-moved-yet/other"; ln -s "$B/${OLD_COPY:0:9}/node_modules" "$D/.not-moved-yet/other/node_modules"; tidy > "$H/b.txt"
+ln -s "$B/${LENT:0:9}/node_modules" "$D/lane/kit/try/node_modules"; mkdir -p "$D/.not-moved-yet/other"; ln -s "$B/${OLD_COPY:0:9}/node_modules" "$D/.not-moved-yet/other/node_modules"
+mkdir "$H/closed"; for shut in "$D/lane/kit" "$H/closed"; do
+  chmod 000 "$shut"; tidy > "$H/b-shut.txt"; chmod 700 "$shut"
+  ok "none goes while a folder cannot be searched for links, and the log names it: $(basename "$shut")" '[ "$(ls "$B" | wc -l)" -eq 3 ] && grep -q "^builds: .*$(basename "$shut").*Permission denied" "$H/b-shut.txt"'
+done
+tidy > "$H/b.txt"
 ok 'a build that a checkout in the moved folder borrows from stays' '[ -e "$B/${LENT:0:9}/dist/build.json" ]'
 ok 'one that nobody uses goes, also when an outdated copy on the other disk still points at it' '[ ! -e "$B/${PLAIN:0:9}" ] && [ ! -e "$B/${OLD_COPY:0:9}" ] && grep -q "^removed 2 builds" "$H/b.txt"'
 [ "$F" = 0 ] && echo "MOVED TEST PASS $T/$T" || { echo "MOVED TEST FAIL $((T - F))/$T"; cat "$H/out.txt" "$H/b.txt"; exit 1; }

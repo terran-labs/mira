@@ -129,11 +129,16 @@ def filled(text):
 def texts_of(command):
     """The command and every file of our home folder that it names, and that those name, without quotes. None in the list for one
     that cannot be read, which may say anything. And which of them lie right in the queue's folder."""
-    texts, todo, seen, opened, ours = [], [command], set(), set(), {REAL, *moved()}
+    # A script runs in the folder from which it is called, so it is read together with the folders its callers went to, and once more when
+    # another caller comes from somewhere else. `seen` holds the text of each file and the folders it was read for.
+    def plain(text):
+        return re.sub(r'\\\n|["\'`]', '', text)
+
+    texts, seen, opened, ours = [plain(command)], {}, set(), {REAL, *moved()}
+    todo = [(texts[0], set())]
     while todo:
-        text = re.sub(r'\\\n|["\'`]', '', todo.pop())
-        texts.append(text)
-        beside = [HOME / f for f in re.findall(r'\bcd\s+' + AT_HOME + r'/([\w./-]+)', text)]
+        text, called_in = todo.pop()
+        beside = called_in | {HOME / f for f in re.findall(r'\bcd\s+' + AT_HOME + r'/([\w./-]+)', text)}
         for name in {name for t in [text, *filled(text)] for pattern in FILES for name in pattern.findall(t)}:
             # `~/lists/$n.json` and `~/lists/*.json` can be any of the files that fit, and all of those are read. Too many are a no.
             whole = re.sub('^' + AT_HOME + '/+', lambda _: f'{HOME}/', name)
@@ -147,13 +152,17 @@ def texts_of(command):
                     continue
             for f in fits:
                 f = Path(os.path.realpath(f))
-                if f in seen or not ours & set(f.parents) or REAL / RUNNER.name in f.parents or REAL / REPO.name in f.parents or not os.path.isfile(f):
+                if f in seen and beside <= seen[f][1] or not ours & set(f.parents) or REAL / RUNNER.name in f.parents or REAL / REPO.name in f.parents or not os.path.isfile(f):
                     continue
-                seen.add(f)
                 try:
-                    if f.stat().st_size > 1 << 22 or len(seen) > 500:
-                        raise OSError
-                    todo.append(f.read_text(errors='replace'))
+                    if f not in seen:
+                        seen[f] = '', set()
+                        if f.stat().st_size > 1 << 22 or len(seen) > 500:
+                            raise OSError
+                        seen[f] = plain(f.read_text(errors='replace')), set()
+                        texts.append(seen[f][0])
+                    seen[f][1].update(beside)
+                    todo.append((seen[f][0], set(seen[f][1])))
                     if f.parent == Path(os.path.realpath(ROOT)):
                         opened.add(f.name)
                 except OSError:
@@ -325,14 +334,25 @@ def released():
     return {c[:9] for c in said['betas'] | said['history'] | set(git('rev-list', '--first-parent', '--since=30.days', *refs).split())}
 
 
+def find(*args):
+    """What `find` prints. An error when there is something it could not look into, because a link in there may be the one that counts. That
+    something went away meanwhile is none: on 27 December 2026 two of ten searches met a browser's temporary folder that had just gone."""
+    r = subprocess.run(['find', *args], capture_output=True, text=True, timeout=120)
+    said = r.stderr.splitlines()
+    unread = [line for line in said if not line.endswith(': No such file or directory')]
+    if unread or r.returncode and not said:
+        raise OSError(f"the links to them could not all be found, so none goes: {unread[0] if unread else f'find ended with {r.returncode}'}")
+    return r.stdout
+
+
 @functools.lru_cache(None)
 def links():
     """Builds that a link of our home folder points to: a checkout made by hand may borrow a build's packages."""
     # From the real folder: `find` does not go into a home folder that is a link itself, and says nothing of it.
     skip = [x for name in ('Library', OUT.name, BUILDS.name, 'mira-wt.noindex') for x in ('-path', str(REAL / name), '-o')]
-    said = subprocess.run(['find', str(REAL), '-maxdepth', '4', '(', *skip[:-1], ')', '-prune', '-o', '-type', 'l', '-print'], capture_output=True, text=True, timeout=120).stdout
+    said = find(str(REAL), '-maxdepth', '4', '(', *skip[:-1], ')', '-prune', '-o', '-type', 'l', '-print')
     if there := moved():  # `find` does not follow the links to them, and one level of the four is the folder itself
-        said += subprocess.run(['find', *map(str, there), '-maxdepth', '3', '-type', 'l', '-print'], capture_output=True, text=True, timeout=120).stdout
+        said += find(*map(str, there), '-maxdepth', '3', '-type', 'l', '-print')
     return {m[1] for link in said.splitlines() if os.path.islink(link) for m in [re.search(r'mira-builds/([^/]+)', os.readlink(link))] if m}
 
 
