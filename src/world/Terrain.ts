@@ -213,6 +213,8 @@ export interface Terrain {
   setPadArrivalGlow?(strength: number): void
   /** Make the ground solid at the final link, save or pad position before revealing it. */
   prepareArrivalColliders?(x: number, z: number): void
+  /** Wait under cover only when the landing or current vehicle can see a great hall. */
+  settleHalls?(at?: { x: number; z: number }): Promise<void> | undefined
   /** A safe place to spawn player `index`. Deterministic for a given seed. */
   spawnPoint(index: number): SpawnPoint
   /**

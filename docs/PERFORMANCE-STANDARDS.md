@@ -447,6 +447,11 @@ How the governor applies them:
   the world; the idle lobby can still prepare retained vehicle and equipment looks. On
   the Fold8 the covered loop at 120 ticks a second held the main thread 40 to 50 per cent busy
   behind a lobby that drew at 30 (4 December 2026, `tools/lobby-timeline.mjs`).
+- **The galaxy is drawn only while it can be seen.** Its last picture is the cloud over an entry. Once
+  the shell has faded it out over the world, `Galaxy.restUnseen` stops its loop for the rest of the
+  fall; `home()` or the next flight starts it again (#904). On a Pixel 11 Pro entering Alpine, the longest
+  frame as the player gets the controls was 48, 51 and 64 ms with it, against 174 to 370 ms without
+  (28 December 2026): the browser then destroys the lobby's graphics contexts without waiting for its frames.
 - **Render resolution follows the player's setting** (6 December 2026, #412). On Auto, the
   governor starts at the level's pixel ratio and changes it with frame time and heat, up to
   the lower of native resolution and the maximum automatic render scale. A manual percentage
@@ -667,9 +672,23 @@ existing draw. With the fill enabled, the game updates the direct-sun share for 
 nearby cavern per frame, and measures again only after the sun has moved by a degree
 (`Caverns.setSun`, `sunReach.ts`).
 
+Cave planning (#1383) checks the distance to roads and the caldera before measuring
+the exact footprint. A descent also checks changed ground for other hazards. If a route hits
+a fixed obstacle or lacks rock overhead, raising its floor cannot save it. Excess rock can
+still allow a shallower descent. The descent indexes fixed obstacles by grid square
+and tests their exact radii nearby. The Alpine forest survey shares the first hillside
+plan with the final cut before either pass alters the ground. Later sites stay separate.
+
 During play, caverns prepare their far meshes with the world and build their near meshes and
 colliders when the camera or a moving body approaches. Calls without a camera build eagerly
 (`#151`, 13 December 2026; `Caverns.ts`).
+
+The terrain worker builds the great hall (#1383) with the near cave and transfers its
+stone, separate collision mesh and floor shading. The stone shares the dripstone draw.
+At an ordinary landing outside the hall's reach there is no hall wait. On an arrival
+near a hall the cover can wait up to two seconds alongside the existing settle step.
+A late reply waits until the hall is out of sight or beyond 60 m and the vehicle is
+clear before the columns and their collision appear together.
 
 Cave mineral finds (#724, 15 December 2026; `caveFinds.ts`) replace the #662 shard scatter: two to
 five finds a cave (`FINDS_PER_CAVE`), one draw a cave in one shared pipeline (`cave-finds`), built

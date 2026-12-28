@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { DataUtils, GLSLNodeBuilder, Object3D, Scene, WebGPURenderer, WGSLNodeBuilder } from 'three/webgpu'
+import { DataUtils, GLSLNodeBuilder, type Mesh, type MeshStandardNodeMaterial, Object3D, PerspectiveCamera, Scene, WebGPURenderer, WGSLNodeBuilder } from 'three/webgpu'
 import { float, vec2 } from 'three/tsl'
 import { params } from '../../shared/params'
 import { lavaBankEmbers, lavaBankMargin, lavaBankRocks, lavaBankStyle } from '../../shared/previewParams'
@@ -23,6 +23,7 @@ import { GroundTiles, changedGround } from '../../src/world/terrain/groundTiles'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { Volcanics } from '../../src/world/terrain/volcanics'
+import { lodWarmers } from '../../src/world/lod/lodWarm'
 
 // A river 8 m wide running east along z = 0 at height 10, and a pool of radius 6 at (0, 60).
 const sources: BankSources = {
@@ -572,6 +573,47 @@ describe('lobes and clinker', () => {
     }
   })
 
+  // The masked edge of the stones is built under the entry's cover (#1477). A stroke that threw its material or its last
+  // mesh away would build it again in front of the player.
+  it('asks for no new edge shader when a stroke empties a pool, an undo fills it, or lava outgrows the meshes', () => {
+    const size = 1024, ground: BankGround = { ...channel, size }, none: BankSources = { strips: [], discs: [], worldSize: size }
+    const scene = new Scene(), asked: Mesh[] = [], camera = new PerspectiveCamera()
+    lodWarmers.set(scene, { worldInView: true, warmHiddenMeshes: (meshes, ready) => { asked.push(...meshes); ready(); return () => {} } })
+    camera.position.set(0, 30, 40); camera.lookAt(0, 10, 0); camera.updateMatrixWorld()
+    const rocks = new LavaBankRocks(scene), masked = (m: Mesh) => !!(m.material as MeshStandardNodeMaterial).maskNode
+    const edges = () => (rocks.group.children as Mesh[]).filter(masked)
+    rocks.rebuild({ ...sources, worldSize: size }, ground, 7)
+    const [covered] = [...rocks.precompileMeshes()].filter(masked), first = edges(), surface = covered.material as MeshStandardNodeMaterial
+    expect(first).toContain(covered)
+    let lost = 0
+    const disposed = [...first, surface] as unknown as { addEventListener(type: 'dispose', listener: () => void): void }[]
+    for (const thing of disposed) thing.addEventListener('dispose', () => { lost++ })
+    rocks.update(1 / 60, camera)
+    expect(asked.every(mesh => mesh.material === surface), 'play starts the ring with what the entry built').toBe(true)
+    const before = asked.length
+    expect(before).toBeGreaterThan(0)
+
+    for (const now of [none, { ...sources, worldSize: size }, none, { ...sources, worldSize: size }]) {
+      drain(rocks.rebuildSteps(now, ground, 7, new GroundTiles(size)))
+      rocks.update(1 / 60, camera)
+      expect(rocks.planted > 0).toBe(now !== none)
+      expect(edges(), 'the same edge meshes').toEqual(first)
+    }
+    expect([asked.length - before, lost]).toEqual([0, 0])
+
+    // More lava than the meshes hold: new meshes, on the shader already built.
+    const long = { half: 4, points: Array.from({ length: 60 }, (_, i) => ({ ...sources.strips[0].points[0], x: -480 + i * 16, z: 200 })) }
+    const stones = rocks.planted
+    drain(rocks.rebuildSteps({ strips: [...sources.strips, long], discs: sources.discs, worldSize: size }, { ...ground, heightAt: (x, z) => channel.heightAt(x, z > 100 ? z - 200 : z) }, 7, new GroundTiles(size)))
+    expect(rocks.planted, 'past the tenth to spare').toBeGreaterThan(stones * 1.1 + 64)
+    rocks.update(1 / 60, camera)
+    expect(edges().some(mesh => first.includes(mesh))).toBe(false)
+    expect(edges().concat(asked).every(mesh => mesh.material === surface)).toBe(true)
+    expect(lost, 'the old edge waits until a new one holds the shader (retire.ts)').toBe(0)
+    rocks.dispose()
+    clearRetired()
+  })
+
   it('keeps up with one stroke after another while the stones of the first are still being planted', async () => {
     applyPlanet('volcanic', 4)
     snapSeaLevel()
@@ -624,11 +666,12 @@ describe('lobes and clinker', () => {
 
   // The covered preparation plants a few stand-in stones so the shader is built early, then plants the world's own.
   // Freed in the swap, the stand-ins took the shader with them, and the first stone the player saw built it again
-  // in play (#1058).
-  it('keeps the stand-in stones until the real ones hold their shader', () => {
+  // in play (#1058). The masked edge stones have a shader of their own, and need the same (#1477).
+  it.each(['whole', 'edge'])('keeps the %s stand-in stones until the real ones hold their shader', which => {
     const rocks = new LavaBankRocks(new Object3D())
     rocks.rebuild({ strips: [], discs: [{ x: 0, z: 0, radius: 2, surface: 1 }], worldSize: 64 }, { size: 64, heightAt: () => 0, roadDistanceAt: () => 1e6 }, 1)
-    const [standIn] = rocks.precompileMeshes()
+    const prepared = () => [...rocks.precompileMeshes()].filter(m => !!(m.material as MeshStandardNodeMaterial).maskNode === (which === 'edge'))
+    const [standIn] = prepared()
     let freed = false
     standIn.addEventListener('dispose' as never, () => { freed = true })
     const shader = { usedTimes: 1 }, drawn = { object: standIn }
@@ -638,6 +681,10 @@ describe('lobes and clinker', () => {
     }
     rocks.rebuild({ strips: sources.strips, discs: [], worldSize: 0 }, channel, 7)
     expect(rocks.planted).toBeGreaterThan(60)
+    const [real] = prepared()
+    expect(real.material, 'the same surface, or its shader is built again').toBe(standIn.material)
+    expect(real.receiveShadow).toBe(standIn.receiveShadow)
+    expect(Object.keys(real.geometry.attributes).sort()).toEqual(Object.keys(standIn.geometry.attributes).sort())
     for (let i = 0; i < RETIRE_FRAMES; i++) freeRetired(renderer)
     expect(freed).toBe(false)
     shader.usedTimes = 2 // a real stone has drawn with it

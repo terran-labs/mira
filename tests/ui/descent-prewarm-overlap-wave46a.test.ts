@@ -49,7 +49,7 @@ function makeFlightShell(worlds: Partial<GalaxyWorld>[], groundPrepare?: ReturnT
     handWorkOf: (planet: string, seed: number, name?: number) => ({ of: `${planet}:${seed}:${name}` }),
     ground: groundPrepare ? { staged: false, prepare: groundPrepare } : { staged: false },
     galaxyWorlds: worlds,
-    overlay: { inert: false, style: { removeProperty: vi.fn() } },
+    overlay: Object.assign(new EventTarget(), { inert: false, style: { removeProperty: vi.fn() } }),
     audio: makeAudio(),
     element: { classList: { add: vi.fn(), remove: vi.fn() } },
     galaxy,
