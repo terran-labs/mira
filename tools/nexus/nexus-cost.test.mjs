@@ -37,8 +37,8 @@ globalThis.setTimeout = (run, _ms, ...args) => wait(run, 0, ...args)
 // more when it holds a cube refresh. Builds: plain; newer (1 ms dearer); old (does not know the look);
 // bare (no reflection cube); stuck (never refreshes); flaky (refreshes every other frame); capped (skips every
 // other frame until the rig lifts the cap); drift (every visit half as dear again); refusing (the device refuses two
-// things in every block at High); sour (it refuses one thing while the world loads); silent (it refuses the pines while the world
-// loads, and from then on they are left out at High without a word); blind (its draws pass the watch by).
+// things in every block at High); sour (it refuses one thing while the world loads); silent (it refuses the pines and shrubs while the
+// world loads, and from then on they are left out at High without a word); blind (its objects pass the watch by).
 put('tools/node_modules/playwright-core/index.js', `
 const MARCH = [0, 0, 1, 3, 4, 5]
 let visits = 0
@@ -63,15 +63,26 @@ const world = (build) => {
     },
   }
   visits++
+  // As in three.js: an object whose pipeline is not ready is never handed to the draw call.
   class Backend {
-    get(pipeline) { return { error: pipeline === 'refused' } }
-    draw() {}
+    get(pipeline) { return pipeline }
+    draw(item) { if (item.pipeline.error) return }
     compute() {}
   }
-  const backend = game.renderer = { backend: new Backend() }
+  class Pipelines {
+    get(item) { return { pipeline: item.pipeline } }
+    isReady(item) { return Boolean(item.pipeline.pipeline) }
+  }
+  const renderer = game.renderer = { backend: new Backend(), _pipelines: new Pipelines() }
+  const items = {}
+  const show = (name, pipeline) => { const item = items[name] ??= { object: { name }, pipeline }; if (renderer._pipelines.isReady(item)) renderer.backend.draw(item) }
   globalThis.requestAnimationFrame = (next) => {
-    if (build !== 'blind') backend.backend.draw({ object: { name: 'ground' }, pipeline: 'good' })
-    if (build === 'silent' && game.level === 3) backend.backend.draw({ object: { name: 'pines' }, pipeline: 'refused' })
+    if (build !== 'blind') show('ground', { pipeline: {} })
+    if (build === 'silent' && game.level === 3) {
+      show('pines', { error: true }) // built in the background
+      show('shrubs', { error: true, pipeline: {} }) // built at once
+      show('moss', {}) // still waiting, and nobody says why
+    }
     next()
   }
   return { mira: { game, params, shell: { playing: true, transitioning: false } } }
@@ -251,11 +262,12 @@ test('graphics errors come before a high load, a high load before a missed refre
 })
 
 // Bug: three.js says once that a pipeline was refused and then leaves the object out in silence. Refused while the world loaded,
-// the pines were missing at every later visit, and nothing was heard there.
+// the pines were missing at every later visit, and nothing was heard there. A watch on the draw call saw the shrubs, refused at once, but
+// not the pines, refused in the background: those are never handed to it.
 test('a level that leaves something out since an earlier refusal is refused too', () => {
   const run = cost('plain', 'silent', ['--rounds', '5', '--levels', '2,3'])
   assert.equal(run.status, 5, run.stderr)
-  assert.match(run.stdout, /\nGRAPHICS ERRORS\. High: B 0 in 5 of 5 runs and not drawn: pines; before the first level: B 5 in 5 of 5 runs\. /)
+  assert.match(run.stdout, /\nGRAPHICS ERRORS\. High: B 0 in 5 of 5 runs and not drawn: pines, shrubs, moss \(never ready\); before the first level: B 5 in 5 of 5 runs\. /)
   assert.equal(run.summary['3.gpu'].verdict, 'REFUSED: graphics errors')
   assert.equal(run.summary['2.gpu'].change.length, 5)
 })
@@ -268,11 +280,11 @@ test('an error before the first level is named as that and marks no row', () => 
   for (const row of rowsOf(run)) assert.match(row, /^\| Medium \|/)
 })
 
-// Bug: the game wraps its own draw call. A watch behind that wrapper saw no draw at all and reported that nothing was left out.
-test('a watch that saw no draw ends the run instead of calling it clean', () => {
+// Bug: a watch in the wrong place saw nothing at all and reported that nothing was left out.
+test('a watch that saw no object ends the run instead of calling it clean', () => {
   const run = cost('plain', 'blind', ['--rounds', '5', '--levels', '2'])
   assert.equal(run.status, 1)
-  assert.match(run.stderr, /no draw was seen, so what is left out is not known/)
+  assert.match(run.stderr, /no object was seen, so what is left out is not known/)
   assert.equal(run.summary, null)
 })
 
