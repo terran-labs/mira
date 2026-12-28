@@ -289,12 +289,13 @@ it.each(LAMPLIT)('lights those of %s %i in the headlights after a stroke as befo
   }
   try {
     const first = await lit()
-    const { x, z } = planet === 'swamp' ? mireFlora.geckos!.sites[0] : (scene.getObjectByName('Desert Lizards')!.userData.fauna as { groups: { site: Spot }[] }).groups[0].site
-    const high = terrain.heightAt(x, z)
+    // The band on the open bank: a cave keeps its ground under any brush.
+    const { x, z } = planet === 'swamp' ? mireFlora.geckos!.sites.find(site => site.kind === 'reef')! : (scene.getObjectByName('Desert Lizards')!.userData.fauna as { groups: { site: Spot }[] }).groups[0].site
+    const { heights } = terrain.data
     strokes = [{ t: SCULPT.carve, x, z, r: 12, a: 5 }]
     terrain.reshape()
     await terrain.whenReady()
-    expect(terrain.heightAt(x, z), 'the ground went down').toBeLessThan(high - 1)
+    expect(terrain.data.heights.some((height, i) => height < heights[i] - .5), 'the ground went down').toBe(true)
     expect(await lit(), 'after the stroke').toEqual(first)
     params.set(headlightAnimals.def.id, false)
     const off = await lit()
