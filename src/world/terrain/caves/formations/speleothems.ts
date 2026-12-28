@@ -6,12 +6,11 @@
  * volcanic basalt, glacial icicles, sandstone ochre, mossy slate).
  *
  * Strict #705 clearance:
- *  - Ceiling stalactites clamp their length so their lowest tip always clears `CLEAR_LANE_TOP`
- *    by at least 0.75 m over driving lanes.
- *  - Stalagmites and flowstone curtains stand strictly outside `CLEAR_LANE_HALF` and every
- *    turnaround room, verified vertex-by-vertex with rollback before committing.
+ *  - Hanging stone clears the higher of the planned floor and the driven ground.
+ *  - Check every vertex, including the roof seams, before accepting a formation.
  */
 import { rng } from '../../noise'
+import type { HeightSampler } from '../../sampler'
 import type { CavernRockMesh } from '../cavernVolume'
 import { type RockHit, type RockSampler, rockSampler } from './surface'
 import {
@@ -31,6 +30,7 @@ import {
   type WonderLod,
   lerpRGB,
   scaleRGB,
+  fitHangingStone,
   verticesReachClearLane,
 } from './types'
 
@@ -158,8 +158,9 @@ export function planSpeleothems(
  * through the shoulder so grazing light continues across the join. */
 function emitDrip(
   bd: WonderBuilder, s: SpeleothemSite, pal: BiomeWonderPalette, lod: WonderLod,
-  sample: RockSampler, c: CavernPlacement,
+  sample: RockSampler, c: CavernPlacement, ground: HeightSampler,
 ): boolean {
+  const startFloat = bd.pos.length
   const up = s.kind === 'stalagmite'
   const dir = up ? 1 : -1
   const centre = sample(s.x, s.z, s.y, up, up ? 1.5 : 1.2)
@@ -302,20 +303,22 @@ function emitDrip(
     drop(ring.slice(0, half + 1), 1)
     drop([...ring.slice(half), ring[0]], -1)
   } else drop(ring, 0)
-  return true
+  if (up) return !verticesReachClearLane(c, bd.pos, startFloat, 0.45, ground)
+  const free = startFloat + 2 * sides * 3
+  return fitHangingStone(c, bd.pos, startFloat, ground, i => i < free ? bd.pos[i + 1] : centre.y)
 }
 
 export function buildSpeleothems(
   bd: WonderBuilder, c: CavernPlacement, sites: readonly SpeleothemSite[],
-  pal: BiomeWonderPalette, lod: WonderLod, rock?: CavernRockMesh,
+  pal: BiomeWonderPalette, lod: WonderLod, rock?: CavernRockMesh, ground?: HeightSampler,
 ): number {
-  if (!rock || !sites.length) return 0
+  if (!rock || !ground || !sites.length) return 0
   const sample = rockSampler(rock)
   let built = 0
   for (let i = 0; i < sites.length; i += lod === 2 ? 2 : 1) {
     const cp = bd.checkpoint()
     const start = bd.roots.length
-    if (!emitDrip(bd, sites[i], pal, lod, sample, c) || verticesReachClearLane(c, bd.pos, cp.pos)) {
+    if (!emitDrip(bd, sites[i], pal, lod, sample, c, ground)) {
       bd.rollback(cp)
       continue
     }
