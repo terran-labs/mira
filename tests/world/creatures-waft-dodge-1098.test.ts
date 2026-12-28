@@ -6,7 +6,7 @@ import { planGarden } from '../../src/world/creatures/waft/route'
 import { LOOK_MIRE } from '../../src/world/terrain/SucculentGroves'
 
 const plants = [-3, 3].map((x, variant) => ({ x, y: .2, z: 0, scale: .49, tone: .5, variant, yaw: .9 }))
-const sites = [{ x: 0, z: 0, style: 0, species: 1, plants }]
+const sites = [{ x: 0, z: 0, style: 0, species: 1, plants, index: 0 }]
 
 it.each(['near', 'phone'] as const)('lets a car through the cap without snapping the %s skin', detail => {
   const route = planGarden(42, LOOK_MIRE, sites, () => .2, () => -.2)!

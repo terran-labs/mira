@@ -771,6 +771,7 @@ export function* vetPlanSteps(plan: WhaleSharkPlan, step = 2): Generator<SliceSt
   return plan
 }
 
+interface Fault { t: number; member: number; event: WhaleSharkEvent | null; leg: WhaleSharkLeg | null }
 /** The first place a member is out of its water, with what put it there. Null when the whole cycle is sound. */
 export function firstFault(plan: WhaleSharkPlan, fi: number, step: number, pose = newPose()):
   { t: number; member: number; event: WhaleSharkEvent | null; leg: WhaleSharkLeg | null } | null {

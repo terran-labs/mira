@@ -1,6 +1,7 @@
 import { growTimber, timberOf } from '../timber'
 import * as T from 'three/webgpu'
 import { nearestImage } from '../../../../shared/wrap'
+import { retire } from '../../../core/retire'
 import { qualityBudget, resolvedQualityProfile } from '../../../core/quality'
 import { lodLevelMesh, lodWholeShape, placeLod, uploadLod, type LodLevelMesh } from '../../lod/lodInstances'
 import { lodEdge, LodField, lodViewFactor, registerLodKind } from '../../lod/lodTransitions'
@@ -164,7 +165,8 @@ export class BiomeFloraForest {
     for (const shape of this.casters) shape.dispose()
     for (const set of this.batches) for (const { mesh } of set) {
       mesh.removeFromParent()
-      mesh.dispose()
+      // Not disposed at once: the shader goes with its last mesh, and the plants of a stroke would compile it again in view (#542).
+      retire(mesh)
       mesh.geometry.dispose()
     }
   }

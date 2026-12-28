@@ -102,6 +102,10 @@ describe('who may moderate', () => {
     expect(canModerate(creator, guest, 'public')).toEqual({ ok: true, reason: 'creator' })
     expect(canModerate(host, creator, 'private')).toEqual({ ok: false, reason: 'target-creator' })
     expect(canModerate(host, host, 'private').reason).toBe('self')
+    // Whoever started the world is not put out of it by somebody keeping its host seat warm.
+    const starter = { ...guest, builder: true }
+    expect(canModerate(host, starter, 'private')).toEqual({ ok: false, reason: 'target-builder' })
+    expect(canModerate(creator, starter, 'private').ok).toBe(true)
   })
   it('refuses a forged eject or mute from a non-moderator, and a plain host\'s in a public world', () => {
     make('friends')

@@ -10,35 +10,72 @@ import { markStaticCurveTree } from '../../curve'
 import { worldPeople, worldVehicles } from '../../people'
 import { onSeaSettled, seaLevel } from '../../seaLevel'
 import { dayNow } from '../../sky/dayCycle'
+import { sameWorld } from '../../terrain/madeGround'
 import { seaFrozen } from '../../terrain/seaIce'
 import { worldSeaKind } from '../../terrain/settings'
-import { plantedTropicFlora, tropicFloraAt } from '../../terrain/tropicFlora/tropicLayout'
+import { plantedTropicFlora, settleTropicFlora, tropicFloraAt } from '../../terrain/tropicFlora/tropicLayout'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
+import type { CastMember } from '../cast'
+import { allOf, homeSteps, keepsHome, type Grounds, type Home, type HomeRecipe } from '../home'
 import { newShielded, SeaFields, type SeaFrame } from '../seaFauna/family'
 import { isTropicSea } from '../seaFauna/world'
 import type { WorldFaunaContext } from '../worldFauna'
+import { keepsake } from '../keepsakes'
 import { FaunaBatch, type ShieldEllipsoid } from '../worldFauna/batch'
 import { materials, randomStream } from '../worldFauna/sculpt'
-import { gliders } from './flight'
+import { gliders, skySweep } from './flight'
 import { beside, dancer, glider, notices, tern, type Resident } from './motion'
-import { couples, findShore, type Shore } from './shore'
+import { circuit, couples, findShore, type Shore } from './shore'
 
 /** The bones of the bird that has the most, for the shader all of them share. */
 export const BIRD_BONES = 23
 type Bird = ReturnType<typeof dancer | typeof tern | typeof glider>
 
+function feathers(mobile: boolean) {
+  const palette = materials(mobile, true)
+  // The hair map mottles the white feathers and puts a blue cast on them.
+  // Keep its colour and relief on the brown wings and the crown markings.
+  // The material still multiplies this light by the feather's own paint.
+  const paint = vertexColor()
+  const white = smoothstep(.4, .66, min(paint.r, min(paint.g, paint.b)))
+  palette.fur.colorNode = mix(materialColor.rgb, vec3(1.18, 1.02, .94), white)
+  if (palette.fur.bumpMap) palette.fur.normalNode = mix(materialNormal, normalViewGeometry, white).normalize()
+  return palette
+}
+
+/** One of each shape is sculpted. The others have joints of their own and wear its feathers. */
+const SHAPES = ['booby', 'booby hen', 'tern', 'frigatebird'] as const
+
+/** The sand they stand on, a visitor's place on it, and all that the tern and the frigatebirds fly over. */
+const groundsOf = ({ pairs, park, perch, lagoon, sky }: Shore): Grounds => [
+  ...pairs.flat().map(({ x, z }) => [x, z, 2] as const), [park.x, park.z, 6], [perch.x, perch.z, 2],
+  [lagoon.x, lagoon.z, circuit + 1], [sky.x, sky.z, skySweep + 1],
+]
+/** Their beach, found in the world as it was made (home.ts): a hill raised elsewhere leaves them on it. */
+const BEACH: HomeRecipe<Shore> = {
+  family: 'shore birds',
+  *plan(ctx) {
+    const sea = worldLavaAltitude.value
+    yield* settleTropicFlora(ctx.data, sea)
+    return yield* findShore(ctx, sea)
+  },
+  stands: (shore, untouched) => allOf(groundsOf(shore), untouched),
+}
+
 function create(ctx: WorldFaunaContext) {
-  const { data, game, sampler } = ctx
+  const { game, sampler } = ctx
+  // The world as it is now. They take nobody's place in the first view, so they are not asked about it.
+  let now: WorldFaunaContext = { ...ctx, arrival: undefined }, { data } = ctx
   const { scene, camera } = game, { size } = data
   const mobile = resolvedQualityProfile() === 'mobile'
   let disposed = false
-  let sea = NaN, shore: Shore | undefined, introduced = false
+  let sea = NaN, shore: Shore | undefined, home: Home<Shore> | undefined, introduced = false
   let pending: Promise<void> | undefined
   let settled = worldLavaAltitude.value
-  let search: ReturnType<typeof findShore> | undefined
+  let search: Generator<SliceStep, Home<Shore>> | undefined
   const stop = onSeaSettled(() => { settled = worldLavaAltitude.value })
   function available() {
-    return !disposed && sampler.data === data && worldSeaKind.value === 1 && !seaFrozen()
+    return !disposed && sameWorld(sampler.data, data) && worldSeaKind.value === 1 && !seaFrozen()
   }
   function current(level: number) {
     return available() && level === settled && level === worldLavaAltitude.value && level === seaLevel()
@@ -49,7 +86,7 @@ function create(ctx: WorldFaunaContext) {
 
   // A covered link can finish a running search. The suspended job then
   // sees a different iterator and cannot replace this result.
-  function* advance(steps: ReturnType<typeof findShore>, visiting: boolean) {
+  function* advance(steps: NonNullable<typeof search>, visiting: boolean): Generator<SliceStep, void> {
     while (steps === search) {
       if (!visiting && !current(sea)) {
         sea = NaN
@@ -59,18 +96,18 @@ function create(ctx: WorldFaunaContext) {
       const step = steps.next()
       if (step.done) {
         search = undefined
-        shore = step.value
+        home = step.value
+        shore = home.plan
         introduced = !game.worldInView
         return
       }
-      yield
+      yield step.value
     }
   }
   function begin(target: number) {
     sea = target
-    shore = undefined
-    search = findShore(ctx, target)
-    return search
+    shore = home = undefined
+    return search = homeSteps(now, BEACH)
   }
   function prepare() {
     if (!current(settled) || sea === settled) return pending
@@ -82,14 +119,7 @@ function create(ctx: WorldFaunaContext) {
   }
 
   let placed: Shore | undefined
-  const group = new Group(), batch = new FaunaBatch(), palette = materials(mobile, true)
-  // The hair map mottles the white feathers and puts a blue cast on them.
-  // Keep its colour and relief on the brown wings and the crown markings.
-  // The material still multiplies this light by the feather's own paint.
-  const paint = vertexColor()
-  const white = smoothstep(.4, .66, min(paint.r, min(paint.g, paint.b)))
-  palette.fur.colorNode = mix(materialColor.rgb, vec3(1.18, 1.02, .94), white)
-  if (palette.fur.bumpMap) palette.fur.normalNode = mix(materialNormal, normalViewGeometry, white).normalize()
+  const group = new Group(), batch = new FaunaBatch(), palette = keepsake('coat', () => feathers(mobile))
   group.name = 'Tropic shore birds'
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
   batch.standIn(group, palette.fur, palette.polished, !mobile, BIRD_BONES, ground)
@@ -112,20 +142,20 @@ function create(ctx: WorldFaunaContext) {
   let residents: ReturnType<typeof resident>[] = [], roots: Group[] = []
   // Sculpted while the entry's shaders compile (#1113), a bird at a time.
   const bodies = new LateJob((function* (): Generator<SliceStep, void> {
-    const coat = { mobile, batch, palette, random: randomStream(data.seed ^ 1171) }
-    // One of each shape is sculpted. The others have joints of their own and wear its feathers.
-    const male = {}, female = {}, whiteTern = {}, sailor = {}
+    const [male, female, whiteTern, sailor] = SHAPES
     const birds: Bird[] = []
+    // Each draws from a stream of its own: one that wears a finished shape draws fewer numbers, and the next bird must not notice.
+    const coat = () => ({ mobile, batch, palette, random: randomStream(data.seed ^ (1171 + birds.length * 977)) })
     for (let i = 0; i < couples; i++) {
-      birds.push(batch.alike(male, () => dancer(coat, false, i)))
+      birds.push(batch.alike(male, () => dancer(coat(), false, i)))
       yield
-      birds.push(batch.alike(female, () => dancer(coat, true, i)))
+      birds.push(batch.alike(female, () => dancer(coat(), true, i)))
       yield
     }
-    birds.push(batch.alike(whiteTern, () => tern(coat)))
+    birds.push(batch.alike(whiteTern, () => tern(coat())))
     yield
     for (let i = 0; i < gliders; i++) {
-      birds.push(batch.alike(sailor, () => glider(coat, i)))
+      birds.push(batch.alike(sailor, () => glider(coat(), i)))
       yield
     }
     group.add(...birds.map(b => b.root))
@@ -304,7 +334,17 @@ function create(ctx: WorldFaunaContext) {
     const p = plan()
     return introduced && p ? beside(p, animal, size) : undefined
   }
-  return { get roots() { return roots }, triangles: batch.triangles, plan, prepare, update, dispose, whereabouts }
+  /** After a brush stroke (#542). Where their own beach was shaped they look for another, and come to it unseen. */
+  const stays: CastMember['stays'] = (after, _spared, untouched) => {
+    now = { ...after, arrival: undefined }
+    data = after.data
+    if (search || (home && !keepsHome(now, BEACH, home, shore ? groundsOf(shore) : [], untouched))) {
+      shore = home = search = undefined
+      sea = NaN
+    }
+    return true
+  }
+  return { get roots() { return roots }, triangles: batch.triangles, plan, prepare, update, stays, dispose, whereabouts }
 }
 
 export const TROPIC_SHORE_BIRDS = { id: 'tropic-shore-birds', matches: isTropicSea, create } as const

@@ -77,7 +77,7 @@ describe('Sandstone beside the lizards’ pond',()=>{
         }
       }
     } finally {
-      clear()
+      clear.dispose()
       expect(world.colliders.len()).toBe(before)
       expect(slabObstacles(data)).toBeUndefined()
       world.free()
@@ -155,7 +155,7 @@ describe('Sandstone beside the lizards’ pond',()=>{
       return {rise:high-initial,label}
     } finally {
       car.dispose()
-      clear()
+      clear.dispose()
       world.free()
     }
   }

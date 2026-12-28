@@ -3,6 +3,7 @@ import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { archPierPositions } from '../archLayout'
 import { nearCavern } from '../caves/cavernLayout'
 import { SPAWN_BLEND_RADIUS, type TerrainData } from '../generate'
+import { laidOnceSteps, madeGround, standing, type WaterIn } from '../madeGround'
 import { hash2, smoothstep, subSeed } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from '../roadConstants'
@@ -83,20 +84,45 @@ function riverEdgeDistance(data: TerrainData, x: number, z: number, within: numb
   return best
 }
 
+/** `unfiltered` keeps the plants that cut through one another. `space` is the plants already standing; these are seated into it. */
+interface DesertOptions { unfiltered?: boolean; space?: PlantSpace }
+type WetIn = (x: number, z: number, world: TerrainData) => boolean
+
+/** What was laid on the world as it was made, as the ground now carries it. */
+function carriedDesert(now: HeightSampler, laid: DesertFloraLayout, water?: WaterIn): DesertFloraLayout {
+  if (!now.data.made) return laid
+  return { ...laid, sites: standing(now, water ?? (() => 0), [...laid.sites], () => ({ radius: 2.2, up: 0.78, dry: 1.1, road: ROAD_CLEAR })) }
+}
+
+function layOnMade(now: HeightSampler, water?: WaterIn, wet?: WetIn, options?: DesertOptions) {
+  const ground = madeGround(now), made = ground.data
+  return layDesertFlora(made, ground, water && ((x, z) => water(x, z, made)), wet && ((x, z) => wet(x, z, made)), options)
+}
+
+/** The plants and the room they took as the world was made, which the mushrooms are laid round (madeGround.ts). */
+export function* settleDesertFlora(now: HeightSampler, water?: WaterIn, wet?: WetIn): Generator<SliceStep, { space: PlantSpace; layout: DesertFloraLayout }> {
+  const laid = yield* laidOnceSteps(now, 'desert', function* () {
+    const space = new PlantSpace(now.data.size)
+    return { space, layout: yield* layOnMade(now, water, wet, { space }) }
+  })
+  return { space: laid.space, layout: carriedDesert(now, laid.layout, water) }
+}
+
+/** A Desert world's plants, on its ground as it now is (madeGround.ts). */
+export function buildDesertFloraLayout(_data: TerrainData, now: HeightSampler, water?: WaterIn, wet?: WetIn, options?: DesertOptions): DesertFloraLayout {
+  return options ? carriedDesert(now, drain(layOnMade(now, water, wet, options)), water) : drain(settleDesertFlora(now, water, wet)).layout
+}
+
 /**
  * Compute deterministic Desert vegetation groves and drivable-corridor plant sites.
  * Returns an empty layout immediately for any non-Desert biome (`look !== LOOK_DESERT`).
  */
-export function buildDesertFloraLayout(...args: Parameters<typeof desertLayoutSteps>): DesertFloraLayout {
-  return drain(desertLayoutSteps(...args))
-}
-
-export function* desertLayoutSteps(
+function* layDesertFlora(
   data: TerrainData,
   sampler: HeightSampler,
   liquidTop?: (x: number, z: number) => number,
   wet?: (x: number, z: number) => boolean,
-  options: { unfiltered?: boolean; space?: PlantSpace } = {},
+  options: DesertOptions = {},
 ): Generator<SliceStep, DesertFloraLayout> {
   if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'flora:desert-flora')) return EMPTY_LAYOUT
 

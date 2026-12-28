@@ -27,6 +27,7 @@ import { spaceBaseDiscs, spaceBaseSolids } from '../architecture/baseFootprint'
 import { curveParam, planetRadius } from '../curve'
 import type { TerrainData } from '../terrain/generate'
 import { SPAWN_FLAT_RADIUS } from '../terrain/generate'
+import { madeWorld } from '../terrain/madeGround'
 import { hash2, subSeed } from '../terrain/noise'
 import { SceneryOccupancy, structuralOccupancy } from '../terrain/sceneryOccupancy'
 import type { HeightSampler } from '../terrain/sampler'
@@ -130,7 +131,8 @@ export class Arrival {
 
   constructor(private readonly data: TerrainData, private readonly sampler: HeightSampler, private readonly clear: Clear = () => true,
     plants: readonly WorldPlant[] = []) {
-    const start = materializationPointOf(sampler)
+    // The view the world was made with: a hill somebody raises later turns no family out of its home (#542, home.ts).
+    const start = materializationPointOf(madeWorld(sampler))
     this.x = start.x
     this.z = start.z
     // The heading is an angle, and engines differ in its last bit. A plan may not, so it is rounded.
@@ -179,6 +181,7 @@ export class Arrival {
 
   /** Whether a disc keeps off the pad, every road, everything built and the way a vehicle first drives. */
   open(x: number, z: number, radius: number): boolean {
+    this.sampler.note(x, z)
     const { ahead, side } = this.from(x, z)
     const off = side < 0 ? -side : side
     if (ahead > -radius && ahead < PATH_LONG && off < PATH + radius) return false

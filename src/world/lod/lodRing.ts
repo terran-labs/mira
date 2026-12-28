@@ -47,16 +47,14 @@ export class LodRing {
     if (!this.cancel) {
       const game = lodWarmer(parent)
       if (!game?.worldInView) return false
-      const warm: T.Mesh[] = []
+      const warm = new Map<MakeMaterial, T.Mesh>()
       for (const { mesh, make } of this.copies) {
-        if (!this.materials.has(make)) {
-          this.materials.set(make, make())
-          warm.push(mesh)
-        }
+        if (!this.materials.has(make)) this.materials.set(make, make())
+        if (!warm.has(make)) warm.set(make, mesh)
         mesh.material = this.materials.get(make)!
         parent.add(mesh)
       }
-      this.cancel = game.warmHiddenMeshes(warm, () => { this.compiled = true })
+      this.cancel = game.warmHiddenMeshes([...warm.values()], () => { this.compiled = true })
     }
     if (!this.compiled) return false
     for (const { inner, outer } of this.pairs) inner.ring = outer
@@ -72,18 +70,34 @@ export class LodRing {
     if (this.ready) for (const { outer } of this.pairs) uploadLod(outer)
   }
 
-  clear(): void {
+  /** A stroke can remove the last plant. Pending discovery still needs its
+   * hidden instance and its place in the scene, even if the bed is empty. */
+  hide(): void {
+    for (const { mesh } of this.copies) {
+      mesh.visible = false
+      mesh.count = this.ready ? 0 : 1
+    }
+  }
+
+  /** Leaving a world withdraws pending work. Its keeper can reuse the same
+   * materials and meshes on the next arrival. */
+  leave(): void {
     this.cancel?.()
     this.cancel = undefined
     for (const { inner } of this.pairs) inner.ring = undefined
+    this.ready = this.compiled = false
+    this.hide()
+    for (const { mesh } of this.copies) mesh.removeFromParent()
+  }
+
+  clear(): void {
+    this.leave()
     for (const { mesh } of this.copies) {
-      mesh.removeFromParent()
       deferTextureDispose(mesh)
       deferTextureDispose(mesh.geometry)
     }
     for (const material of this.materials.values()) deferTextureDispose(material)
     this.materials.clear()
     this.copies.length = this.pairs.length = 0
-    this.ready = this.compiled = false
   }
 }

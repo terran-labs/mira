@@ -591,7 +591,7 @@ export function rainRule(): RainRule | null {
 
 /** The weather map at run time: built for the terrain, rebuilt in place when it regenerates. */
 export function createWeatherMap(
-  terrain: Pick<Terrain, 'size' | 'heightAt' | 'onRegenerate'>,
+  terrain: Pick<Terrain, 'size' | 'heightAt' | 'onRegenerate' | 'regeneratedByReshape'>,
   wantCells?: () => number,
 ): WeatherMap {
   const resolveCells = (): number => {
@@ -759,7 +759,8 @@ export function createWeatherMap(
   }
   let api: WeatherMap | null = null
   build(cells)
-  const unsubscribeTerrain = terrain.onRegenerate?.(() => build()) ?? (() => {})
+  // Land shaped in play keeps its weather until the new map is whole (#542). A world nobody has seen yet is built at once.
+  const unsubscribeTerrain = terrain.onRegenerate?.(() => { if (terrain.regeneratedByReshape?.()) change(resolveCells(), false, true); else build() }, true) ?? (() => {})
   // The settings lay the same world's weather out again, in place.
   const unsubscribeSetting = params.onChange(id => {
     if (id === weatherSynoptic.def.id || id === weatherOrographic.def.id) change()

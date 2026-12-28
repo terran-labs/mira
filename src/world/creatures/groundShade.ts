@@ -16,6 +16,7 @@ import { faunaShade } from '../../../shared/faunaParams'
 import { retire } from '../../core/retire'
 import { nightVisNode } from '../terrain/bioGlow'
 import { skyAccessLight } from '../terrain/caves/skyAccessNodes'
+import { keepsake } from './keepsakes'
 import { scenery, type Ground } from './worldFauna/sculpt'
 
 type N = any // TSL's arithmetic nodes are dynamically typed.
@@ -134,17 +135,20 @@ export class GroundShade {
     const geometry = shadeGeometry(r => DARKEST * (1 - r * r) ** 1.25), n = Math.max(1, Math.ceil(plans.length / ROOM)) * ROOM
     this.dark = new THREE.InstancedBufferAttribute(new Float32Array(n), 1).setUsage(THREE.StreamDrawUsage)
     geometry.setAttribute('aShade', this.dark)
-    const material = scenery(new THREE.MeshBasicNodeMaterial({
-      name: 'Animal ground shade', transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
-    }), mobile)
-    const strength: N = uniform(faunaShade.value).onFrameUpdate(() => faunaShade.value)
-    // The shade is painted. Dim its colour with the snow at night, as for the polar bears.
-    const light: N = uniform(1).onFrameUpdate(() => 1 - .95 * skyAccessLight.night)
-    const skin: N = vertexColor()
-    material.colorNode = vec3(skin.rgb).mul(light)
-    // In every shade, though only some are veiled, so that one shader draws them all.
-    const night: N = float(1).sub((nightVisNode as N).mul(uniform(veiled ? 1 : 0)))
-    material.opacityNode = float(skin.a).mul(attribute('aShade', 'float') as N).mul(strength).min(1).mul(night)
+    const material = keepsake(veiled ? 'veiled ground shade' : 'ground shade', () => {
+      const made = scenery(new THREE.MeshBasicNodeMaterial({
+        name: 'Animal ground shade', transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
+      }), mobile)
+      const strength: N = uniform(faunaShade.value).onFrameUpdate(() => faunaShade.value)
+      // The shade is painted. Dim its colour with the snow at night, as for the polar bears.
+      const light: N = uniform(1).onFrameUpdate(() => 1 - .95 * skyAccessLight.night)
+      const skin: N = vertexColor()
+      made.colorNode = vec3(skin.rgb).mul(light)
+      // In every shade, though only some are veiled, so that one shader draws them all.
+      const night: N = float(1).sub((nightVisNode as N).mul(uniform(veiled ? 1 : 0)))
+      made.opacityNode = float(skin.a).mul(attribute('aShade', 'float') as N).mul(strength).min(1).mul(night)
+      return made
+    })
     this.mesh = new THREE.InstancedMesh(geometry, material, n)
     this.mesh.count = Math.max(1, plans.length)
     this.mesh.name = 'Animal ground shade'

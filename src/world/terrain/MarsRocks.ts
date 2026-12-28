@@ -33,6 +33,9 @@ import type { TerrainStaticObstacle } from '../Terrain'
 import { nearCavern } from './caves/cavernLayout'
 import { forestOccupancy } from './forest'
 import type { TerrainData } from './generate'
+import { sameValue, type GroundTiles } from './groundTiles'
+import { snowKey } from './snowKey'
+import { laidOnce, madeGround, settled } from './madeGround'
 import { hash2, lerp, subSeed } from './noise'
 import { weatheredGranite } from './graniteBoulders/weathered'
 import { graniteMaterial } from './graniteBoulders/surface'
@@ -44,7 +47,7 @@ import { SceneryOccupancy, structuralOccupancy } from './sceneryOccupancy'
 import { sierraBasinFrame } from './glacialBasinFrame'
 import { recordSierraErraticContacts } from './sceneryFootprints'
 import { sierraPad, sierraWorldPoint } from './forestLayout'
-import { ShoreBoulders } from './ShoreBoulders'
+import { ShoreBoulders, type GraniteInstance } from './ShoreBoulders'
 import { arrivalLaneClears, shoreBoulderSteps } from './shoreBoulderLayout'
 import { drain, type SliceStep } from '../../core/sliced'
 import { hasBasaltRegolith, hasGlacialBasin } from './worldTraits'
@@ -122,8 +125,13 @@ type ErraticInletSeat = { yaw: number; kind: 'wet-lead' | 'dry-face' }
 
 export const glacialErraticClearsArrival = arrivalLaneClears
 
+/** A glacial basin's erratic boulders, on its ground as it now is (madeGround.ts). */
+export function plantGlacialErratics(data: TerrainData, now: HeightSampler): MarsRock[] {
+  return settled(now, laidOnce(now, 'erratics', () => layGlacialErratics(data.made ?? data, madeGround(now))), ROAD_FLAT_HALF + 3.2)
+}
+
 /** Deterministic glacial erratic boulder placement for glacial basins, after forest & structures. */
-export function plantGlacialErratics(data: TerrainData, sampler: HeightSampler): MarsRock[] {
+function layGlacialErratics(data: TerrainData, sampler: HeightSampler): MarsRock[] {
   if (!hasGlacialBasin(data)) return []
   const seed = subSeed(data.seed, 762), out: MarsRock[] = []
   const size = data.size, half = size / 2
@@ -383,6 +391,8 @@ export class MarsRocks implements System {
   private disposed = false
   /** Total Mars rocks planted for the current world (0 on non-Mars or when preview is off). */
   planted = 0
+  /** What stands, as laid out: compared before a reshape rebuilds any of it. */
+  private laid: { rocks: readonly MarsRock[]; stones: readonly GraniteInstance[]; recipe: string | undefined; snow: string } | null = null
   /** Total solid physics boulders active for the current world. */
   solidPlanted = 0
 
@@ -440,23 +450,27 @@ export class MarsRocks implements System {
     this.shoreBoulders?.setDrawDistance(far)
   }
 
-  rebuild(): void {
-    drain(this.rebuildSteps())
+  /** `changed`: where a reshape moved the ground (null: another world). The same rocks on ground that did not move stay (#542). */
+  rebuild(changed: GroundTiles | null = null): void {
+    drain(this.rebuildSteps(changed))
   }
 
-  *rebuildSteps(): Generator<SliceStep, void> {
+  *rebuildSteps(changed: GroundTiles | null = null): Generator<SliceStep, void> {
     if (this.disposed) return
-    this.clear()
     const data = this.sampler.data
+    const recipe = DEFAULT_ROCK_RECIPES.find((r) => r.matches(data))
+    const rocks = recipe ? recipe.plant(data, this.sampler) : []
+    yield
+    const stones = yield* shoreBoulderSteps(data, this.sampler, rocks)
+    const laid = { rocks, stones, recipe: recipe?.groupName, snow: snowKey(data) }
+    if (changed && this.laid && this.size === data.size && sameValue(this.laid, laid, true)
+      && ![...rocks, ...stones].some(r => changed.touches(r.x, r.z, r.radius + 8))) return
+    this.clear(!!changed)
+    this.laid = laid
     this.size = data.size
     this.lastCamX = NaN
     this.lastCamZ = NaN
-
-    const recipe = DEFAULT_ROCK_RECIPES.find((r) => r.matches(data))
-    const rocks = recipe ? recipe.plant(data, this.sampler) : []
     this.planted = rocks.length
-    yield
-    const stones = yield* shoreBoulderSteps(data, this.sampler, rocks)
     this.lastActive = Boolean(recipe || stones.length)
     this.group.name = recipe?.groupName ?? (stones.length ? 'shore-boulders' : 'mars-basalt-rocks')
     const granite = recipe === GLACIAL_ERRATIC_ROCK_RECIPE
@@ -817,7 +831,8 @@ export class MarsRocks implements System {
     }
   }
 
-  private clear(): void {
+  private clear(keepShore = false): void {
+    this.laid = null
     for (let i = 0; i < this.colliders.length; i++) {
       const c = this.colliders[i].collider
       if (c.isValid()) this.world.removeCollider(c, true)
@@ -836,7 +851,7 @@ export class MarsRocks implements System {
       retire(...b.fine, ...b.coarse)
     }
     this.blocks = []
-    this.shoreBoulders?.clear()
+    this.shoreBoulders?.clear(keepShore)
     this.planted = 0
     this.solidPlanted = 0
   }

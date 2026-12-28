@@ -30,7 +30,11 @@ const { sin, cos, PI } = Math
 const tau = PI * 2
 const up = new T.Vector3(0, 1, 0)
 const colors = [0x21ffcf, 0xffac45, 0x86ff61, 0xc48aff, 0x43dbff, 0xfb8acc, 0xffdb79]
-type Host = { p: Plant; tilt: T.Quaternion; tiers: { mesh: T.InstancedMesh }[] }
+/** A plant as it stands now: `tilt` is the wind's and the wheels' doing. */
+type Item = { p: Plant; tilt: T.Quaternion; tiers: { mesh: T.InstancedMesh }[] }
+/** A plant the world was made with. `gone` while the ground does not take it: whoever climbs it waits for it to come back. */
+type Host = Item & { laid: Plant; gone: boolean }
+const placeOf = (p: Plant) => p.kind + p.x + ',' + p.z
 
 /** A curious climber stops at the end away from the visiting hull. */
 export function climbProgress(current: number, dt: number, time: number, fromHull?: number, toHull?: number) {
@@ -73,7 +77,11 @@ function* plantFeet(perch: Perch, plant: T.Mesh) {
   return offsets
 }
 
-export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host[],
+/**
+ * The bands, their audiences and the climbers. They are dealt by the plants the world was made with, all of them, so a stroke
+ * that takes one plant or one bank (#542) changes nobody else, for a player who joins later too. `water`: by that world.
+ */
+export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: readonly Pick<Host, 'laid' | 'tiers'>[],
   prepared: { circles: Circle[]; searchMs: number }, water: Water,
   caves?: Pick<import('../caves/Caverns').Caverns, 'watchInterior'>, game?: Game) {
   const { size, seed } = sampler.data
@@ -82,10 +90,11 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
   const stop = sites.flatMap(site => site.wall && caves
     ? [caves.watchInterior(site.wall.cave, rock => fitWall(site, rock, water))] : [])
   const random = rng(seed ^ 1388)
+  const hosts: Host[] = laid.map(h => ({ ...h, p: h.laid, tilt: new T.Quaternion(), gone: false }))
   const pathsByHost: { perch: Perch; host?: Host; site?: Circle; phase: number }[] = []
   for (const site of sites) if (site.wall) pathsByHost.push({ site, perch: site.wall, phase: random() * tau })
   const plant = new T.Matrix4(), start = new T.Vector3(), end = new T.Vector3()
-  for (const host of items) {
+  for (const host of hosts) {
     const paths = host.tiers[0].mesh.geometry.userData.perches as Perch[] | undefined
     if (!paths?.length || random() > .42) continue
     const perch = paths[Math.floor(random() * paths.length)], phase = random() * tau
@@ -299,6 +308,16 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
     return { index, site, pads, players, fans, hanging, pools: moss.pools[index], followGround }
   })
   const residents = [...stages.flatMap(s => [...s.players,...s.fans].map(p => p.resident)), ...climbs.map(c => c.resident)]
+  let here: readonly Circle[] = sites
+  /** Everybody whose bank or plant is gone waits out of sight, and nothing meets them. */
+  function settle() {
+    for (const s of stages) for (const { resident } of [...s.players,...s.fans]) resident.gone = !!s.site.gone
+    for (const c of climbs) c.resident.gone = !!(c.host ? c.host.gone : c.site?.gone)
+    for (const r of residents) if (r.gone) { r.root.visible = false; r.close = undefined }
+    // The guide asks for its places again only when the list is another one.
+    const now = sites.filter(s => !s.gone)
+    if (now.length !== here.length || now.some((s,i) => s !== here[i])) here = now
+  }
   const wildlife = geckoWildlife(game,residents,sites,size,resolvedQualityProfile() === 'mobile')
   // A Meet visit opens on the band. Elsewhere let the live renderer prepare
   // the hidden group after entry. Without parallel linking keep the covered draw.
@@ -320,11 +339,26 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
   })
   return {
     sites, stages, climbs, concert, searchMs, cast, batch, footShadows, meter,
+    /** Where somebody plays now. */
+    get here() { return here },
+    /**
+     * The plants as the ground now takes them, whenever they are planted again on the same world. The bands live on, for
+     * building them afresh would draw their skins and moss for the first time in view. `settleBands` has said which stay.
+     */
+    seat(items: readonly Item[]) {
+      const standing = new Map(items.map(item => [placeOf(item.p),item]))
+      for (const host of hosts) {
+        const item = standing.get(placeOf(host.laid))
+        host.gone = !item
+        if (item) { host.p = item.p; host.tilt = item.tilt }
+      }
+      settle()
+    },
     get ready() { return compiled && (remaining.done || (bodies.done && band.done && feet.done)) },
     finish() { remaining.now() },
     async cover(eye: Vec3Like, yieldFrame: (label: string) => Promise<void>) {
       const nearby = (p: Vec3Like) => wrapDistance(p.x,p.z,eye.x,eye.z,size) < 100
-      const atBand = sites.some(nearby)
+      const atBand = here.some(nearby)
       const local = climbs.filter(c => nearby(c.host?.p ?? c.perch.start))
       if (atBand || local.length) await bodies.covered(yieldFrame,'Mire geckos',4)
       if (atBand) {
@@ -374,6 +408,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
         if (!item) continue
         const {site,pads} = item
         pads.visible = false
+        if (site.gone) continue
         const x = nearestImage(site.x,eye.x,size), z = nearestImage(site.z,eye.z,size)
         const distance = Math.hypot(x-eye.x,z-eye.z,site.y-eye.y)
         if (distance >= nearest || (frustum && !frustum.intersectsSphere(bounds.set(base.set(x,site.y,z),6)))) continue
@@ -412,7 +447,10 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
       candidates.length = 0
       for (const c of climbs) {
         const {host,phase,perch,resident} = c
-        if (host && !c.feet) continue
+        if (resident.gone || (host && !c.feet)) {
+          c.selected = false
+          continue
+        }
         const origin = host?.p ?? perch.start
         const x = nearestImage(origin.x,eye.x,size), z = nearestImage(origin.z,eye.z,size)
         if (host) {
