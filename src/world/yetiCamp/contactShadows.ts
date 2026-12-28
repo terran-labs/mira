@@ -5,6 +5,7 @@ import { activeVehicles } from '../../vehicles/Vehicle'
 import type { Rey } from '../../vehicles/rey/Rey'
 import { REY_SCULPT_SOLE_Y, REY_SCULPT_SOLE_Z } from '../../vehicles/rey/sculptForms'
 import type { GlacialResidentsHandle } from '../creatures/glacialFauna'
+import { keepsake } from '../creatures/keepsakes'
 import type { CreaturePose } from '../creatures/pose'
 import { applyCurve } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
@@ -16,13 +17,8 @@ import { snowGrid, type SnowSurface } from './fire/warmth'
 const capacity = 96
 const smooth = THREE.MathUtils.smoothstep
 
-export function createContactShadows(ground: Ground, surface: SnowSurface | undefined,
-  family: GlacialResidentsHandle, scene: THREE.Scene, size: number) {
-  const { hearth, approach: a } = family.plans.gathering!
-  const { g, p, vertices, pitch, height, followSnow } = snowGrid(ground, SPAN / 2, surface, capacity * 9)
-  const uv = g.getAttribute('uv')
-  const weight = new THREE.BufferAttribute(new Float32Array(p.count).fill(1), 1)
-  g.setAttribute('contactWeight', weight)
+/** The shade and the sheet it is drawn from, which every camp paints over. A family made again after a brush stroke keeps both (keepsakes.ts). */
+function shadePaint() {
   const bytes = new Uint8Array(SIDE * SIDE)
   const map = new THREE.DataTexture(bytes, SIDE, SIDE, THREE.RedFormat, THREE.UnsignedByteType)
   map.minFilter = map.magFilter = THREE.LinearFilter
@@ -36,6 +32,17 @@ export function createContactShadows(ground: Ground, surface: SnowSurface | unde
   // Neutral absorption, including on very dark snow. A painted blue shows through at night.
   material.colorNode = vec3(0)
   material.opacityNode = contact.add(mask.mul(.78).sub(contact).mul(fire)).mul(attribute('contactWeight', 'float')).mul(fade)
+  return { bytes, map, fire, fade, material, dispose() { material.dispose(); map.dispose() } }
+}
+
+export function createContactShadows(ground: Ground, surface: SnowSurface | undefined,
+  family: GlacialResidentsHandle, scene: THREE.Scene, size: number) {
+  const { hearth, approach: a } = family.plans.gathering!
+  const { g, p, vertices, pitch, height, followSnow } = snowGrid(ground, SPAN / 2, surface, capacity * 9)
+  const uv = g.getAttribute('uv')
+  const weight = new THREE.BufferAttribute(new Float32Array(p.count).fill(1), 1)
+  g.setAttribute('contactWeight', weight)
+  const paint = keepsake('camp shade', shadePaint), { bytes, map, fire, fade, material } = paint
   const mesh = new THREE.Mesh(g, material)
   mesh.name = 'Camp contact shadows'
   registerAcrossWater(mesh, 'above')
@@ -160,8 +167,7 @@ export function createContactShadows(ground: Ground, surface: SnowSurface | unde
       unregisterAcrossWater(mesh)
       mesh.removeFromParent()
       g.dispose()
-      material.dispose()
-      map.dispose()
+      paint.dispose()
     },
   }
 }

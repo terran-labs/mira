@@ -1,10 +1,12 @@
 import * as T from 'three/webgpu'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
+import { retire } from '../../../core/retire'
 import { nearestImage, wrapDistance } from '../../../../shared/wrap'
 import { qualityBudget, qualityLevel, resolvedQualityProfile } from '../../../core/quality'
 import { LodRing } from '../../lod/lodRing'
 import { LOD_FADE_SHOWN, lodFadeValue } from '../../lod/lodFadeNode'
 import { LOD_REFERENCE_FOV, lodEdge, LodField, lodViewFactor, registerLodKind, solidMask } from '../../lod/lodTransitions'
+import type { WaterIn } from '../madeGround'
 import type { HeightSampler, Vec3Like } from '../sampler'
 import type { RAPIER } from '../../../core/physics'
 import { AstraFloraPhysics, cachedAstraChainShape } from '../astraFloraPhysics'
@@ -13,8 +15,11 @@ import { bloomGeometry, bloomStem } from './bloomGeometry'
 import { mireEdges } from '../mireFlora/mireEdges'
 import { MIRE_PHONE_REACH, MIRE_DESKTOP_REACH } from '../mireFlora/reach'
 import { bloomSurface, paintVeins } from './bloomSurface'
-import type { Site, WaterLevel } from './bloomSites'
+import type { Site } from './bloomSites'
 import { mireBlooms } from '../mireFlora/planting'
+
+/** The most clusters, and plants in one (bloomSites.ts). */
+const CLUSTERS = 36, CLUSTER = 4, MOST = CLUSTERS * CLUSTER
 
 export { bloomSites } from './bloomSites'
 
@@ -29,49 +34,89 @@ export const STAR_BLOOM_LOD = registerLodKind({
 })
 
 /**
- * Construct only on world entry. All tiers share one shader, atlas and clock.
- * `parked` says whether a vehicle stands within some metres of a place. The shore is planted again when the water level
- * changes, and a bloom that comes up under a vehicle is not solid until it has driven off. It stands there for everybody:
- * a place left empty for a vehicle would be a bloom that a friend who joins later has and the others have not.
+ * The atlas and material, kept by whoever makes the blooms so a world made again draws them with
+ * the meshes already compiled. Shaping the ground makes the world again in play (#542). New ones each time
+ * would build their shaders in view: an instanced mesh shares its own with no other.
  */
-export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: WaterLevel,
-  grottos: readonly Site[], paint = paintVeins, world?: RAPIER.World, parked?: (x: number, z: number, radius: number) => boolean) {
-  const sites = mireBlooms(sampler, water, grottos)
-  if (!sites.length) return null
-  const size = sampler.data.size
-  const atlas = paint(802)
-  const masked = solidMask(resolvedQualityProfile() === 'mobile')
-  const surface = bloomSurface(atlas, false)
-  const field = new LodField(STAR_BLOOM_LOD, sites.length)
-  const tiers = levels.map(level => {
+export type BloomSkin = ReturnType<typeof bloomSkin>
+export function freeBloomSkin(skin: BloomSkin | undefined): void {
+  if (!skin) return
+  for (const { mesh } of skin.outer) clearLandChainPatch(mesh.userData.chainPatch)
+  skin.ring.clear()
+  skin.edges.dispose()
+  for (const { mesh } of skin.beds) {
+    clearLandChainPatch(mesh.userData.chainPatch)
+    mesh.removeFromParent()
+    retire(mesh)
+    mesh.geometry.dispose()
+  }
+  skin.surface.material.dispose()
+  deferTextureDispose(skin.atlas)
+}
+
+/** One mesh a level, with room for `most` plants. */
+function bedsFor({ material }: ReturnType<typeof bloomSurface>, most: number) {
+  return levels.map(level => {
     const geometry = bloomGeometry(level)
-    const pose = new T.InstancedBufferAttribute(new Float32Array(sites.length * 4), 4)
+    const pose = new T.InstancedBufferAttribute(new Float32Array(most * 4), 4)
     geometry.setAttribute('bloomPose', pose)
-    const fade = new T.InstancedBufferAttribute(new Float32Array(sites.length).fill(LOD_FADE_SHOWN), 1)
-    const mesh = new T.InstancedMesh(geometry, surface.material, sites.length)
+    const fade = new T.InstancedBufferAttribute(new Float32Array(most).fill(LOD_FADE_SHOWN), 1)
+    const mesh = new T.InstancedMesh(geometry, material, most)
     mesh.userData.chainPatch = landChainPatch()
     mesh.name = 'Mire star-bloom ' + level
     mesh.receiveShadow = true
     // The batch can straddle a tile boundary. Cull each plant by range below.
     mesh.frustumCulled = false
-    mesh.visible = false
-    mesh.count = 0
-    scene.add(mesh)
     return { mesh, pose, fade, count: 0, moved: false, changed: false, faded: false }
   })
+}
+
+function bloomSkin(atlas: ReturnType<typeof paintVeins>, masked: boolean) {
+  const surface = bloomSurface(atlas, false)
+  const beds = bedsFor(surface, MOST)
   const ring = new LodRing()
-  const edges = mireEdges()
-  const edgeSurface = bloomSurface(atlas, true)
-  const edgeMaterial = edges.prepare(edgeSurface.material)
-  const outer = tiers.map(tier => {
+  const edges = mireEdges(), edge = bloomSurface(atlas, true)
+  const edgeMaterial = edges.prepare(edge.material)
+  const outer = beds.map(tier => {
     const mesh = ring.copy(tier.mesh, edgeMaterial)
     mesh.userData.chainPatch = landChainPatch()
-    const pose = new T.InstancedBufferAttribute(new Float32Array(sites.length * 4), 4)
+    const pose = new T.InstancedBufferAttribute(new Float32Array(MOST * 4), 4)
     mesh.geometry.setAttribute('bloomPose', pose)
     const fade = mesh.geometry.getAttribute('lodFade') as T.InstancedBufferAttribute
     return { ...tier, mesh, pose, fade }
   })
-  const both = [...tiers, ...outer]
+  return { atlas, masked, surface, beds, outer, both: [...beds, ...outer], ring, edge, edges }
+}
+
+/**
+ * Construct only on world entry. All tiers share one shader, atlas and clock.
+ * `parked` says whether a vehicle stands within some metres of a place. The shore is planted again when the water level
+ * changes, and a bloom that comes up under a vehicle is not solid until it has driven off. It stands there for everybody:
+ * a place left empty for a vehicle would be a bloom that a friend who joins later has and the others have not.
+ */
+export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: WaterIn,
+  grottos: readonly Site[], paint = paintVeins, world?: RAPIER.World, parked?: (x: number, z: number, radius: number) => boolean,
+  kept?: { skin?: BloomSkin }) {
+  const sites = mireBlooms(sampler, water, grottos)
+  if (!sites.length) return null
+  const size = sampler.data.size
+  const masked = solidMask(resolvedQualityProfile() === 'mobile')
+  const fresh = () => bloomSkin(paint(802), masked)
+  if (kept?.skin && kept.skin.masked !== masked) { freeBloomSkin(kept.skin); kept.skin = undefined }
+  const skin = kept ? kept.skin ??= fresh() : fresh()
+  const { surface, beds: tiers, ring, outer, both } = skin
+  const field = new LodField(STAR_BLOOM_LOD, sites.length)
+  for (const { mesh, pose, fade } of both) {
+    // Whatever stood here before is laid anew.
+    pose.array.fill(0)
+    fade.array.fill(LOD_FADE_SHOWN)
+    pose.needsUpdate = fade.needsUpdate = true
+    mesh.visible = false
+  }
+  for (const { mesh } of tiers) {
+    mesh.count = 0
+    scene.add(mesh)
+  }
   const physics = new AstraFloraPhysics(world, size)
   const shape = cachedAstraChainShape('mire:star-bloom', tiers[1].mesh.geometry)
   const wood = bloomStem()
@@ -119,8 +164,8 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
       }
       for (const p of under) if (!parked!(p.x, p.z, UNDER)) under.delete(p)
       ring.start(scene)
-      edgeSurface.seconds.value = surface.seconds.value
-      edgeSurface.daylight.value = surface.daylight.value
+      skin.edge.seconds.value = surface.seconds.value
+      skin.edge.daylight.value = surface.daylight.value
       const active = ring.ready ? both : tiers
       const validPlayer = player && Number.isFinite(player.x + player.y + player.z) ? player : undefined
       for (const tier of active) {
@@ -175,18 +220,11 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
       }
     },
     dispose() {
-      for (const { mesh } of outer) clearLandChainPatch(mesh.userData.chainPatch)
-      ring.clear()
-      edges.dispose()
+      for (const { mesh } of both) clearLandChainPatch(mesh.userData.chainPatch)
+      ring.hide()
       physics.dispose()
-      for (const { mesh } of tiers) {
-        clearLandChainPatch(mesh.userData.chainPatch)
-        mesh.removeFromParent()
-        mesh.dispose()
-        mesh.geometry.dispose()
-      }
-      surface.material.dispose()
-      deferTextureDispose(atlas)
+      for (const { mesh } of tiers) mesh.removeFromParent()
+      if (!kept) freeBloomSkin(skin)
     },
   }
 }

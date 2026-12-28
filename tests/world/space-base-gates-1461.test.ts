@@ -46,3 +46,29 @@ it.each([907400, 42, 7, 1])('keeps gates out of elevated driving surfaces in see
   check(generateWorldSpaceBase('pavilion-hangar', 7, seed))
   check(buildArrivalCourtPlan(2, seed, () => 0))
 })
+
+// An arch without a frame round it had a notch in its crown and two holes in its shoulders: over some of its opening no
+// stone stood above the curve. Asked from straight above, along the whole opening.
+it('closes the stone over every unframed arch', () => {
+  let asked = 0
+  for (const id of DESERT_SANCTUARY_IDS) {
+    const plan = generateWorldSpaceBase(id, 1, 907400)
+    for (const gate of plan.primitives) {
+      if (gate.kind !== 'ogee-arch' || gate.pishtaq !== false) continue
+      const { positions, indices } = buildSpaceBaseGeometry({ ...plan, primitives: [gate] }, 0, false).meshes.shell
+      const ray = new Ray(new Vector3(), new Vector3(0, -1, 0)), a = new Vector3(), b = new Vector3(), c = new Vector3(), hit = new Vector3()
+      for (let i = -9; i <= 9; i++) {
+        const across = i / 10 * gate.halfSpan
+        ray.origin.set(gate.x + across * Math.cos(gate.yaw), 100, gate.z - across * Math.sin(gate.yaw))
+        let top = -Infinity, under = Infinity
+        for (let k = 0; k < indices.length; k += 3) {
+          a.fromArray(positions, 3 * indices[k]); b.fromArray(positions, 3 * indices[k + 1]); c.fromArray(positions, 3 * indices[k + 2])
+          if (ray.intersectTriangle(a, b, c, false, hit)) { top = Math.max(top, hit.y); under = Math.min(under, hit.y) }
+        }
+        expect(top - under, `${id}: stone over the opening, ${across.toFixed(1)} m from its middle`).toBeGreaterThan(gate.frameWidth * 0.4)
+      }
+      asked++
+    }
+  }
+  expect(asked).toBeGreaterThan(0)
+})

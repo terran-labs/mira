@@ -51,6 +51,8 @@ export const DDGI_NEAR_BUDGET_PROBES = 20
 export const DDGI_FAR_BUDGET_PROBES = 12
 export const DDGI_MAX_PROBES_PER_FRAME = DDGI_NEAR_BUDGET_PROBES + DDGI_FAR_BUDGET_PROBES // 32
 export const DDGI_RAYS_PER_PROBE = 48
+/** How far a probe looks for what shuts out the sky, metres, near cascade and far. */
+export const DDGI_OCCLUSION_REACH = [8.5, 36] as const
 
 const INV_PI = 1 / Math.PI
 const GOLDEN_ANGLE = Math.PI * (Math.sqrt(5) - 1)
@@ -163,6 +165,17 @@ export interface DdgiCascadeState {
 export function ddgiMod(v: number, n: number): number {
   const r = v % n
   return r < 0 ? r + n : r
+}
+
+/** A cascade's probes by how near the camera they stand, for work the player should see done first. */
+function nearestFirst(c: DdgiCascadeState): { physIdx: number; gx: number; gz: number; d2: number }[] {
+  const [nx, ny, nz] = c.counts, hx = nx >> 1, hy = ny >> 1, hz = nz >> 1
+  const ordered: { physIdx: number; gx: number; gz: number; d2: number }[] = []
+  for (let gz = 0; gz < nz; gz++) for (let gy = 0; gy < ny; gy++) for (let gx = 0; gx < nx; gx++) {
+    const { physIdx } = logicalToPhysicalProbe(gx, gy, gz, c.scrollMod, c.counts)
+    ordered.push({ physIdx, gx, gz, d2: (gx - hx) ** 2 + (gy - hy) ** 2 + (gz - hz) ** 2 })
+  }
+  return ordered.sort((a, b) => a.d2 - b.d2)
 }
 
 export function logicalToPhysicalProbe(
@@ -648,6 +661,22 @@ export class ToroidalDDGI implements System {
     resetDdgiBufferToNeutral()
   }
 
+  /**
+   * Trace again, soon and from nothing, the probes that `changed` ground can shade, nearest the camera first. Every other
+   * probe keeps its light: thrown away with the rest, all of it would flash at each stroke of a brush (#542).
+   */
+  refreshNear(changed: (x: number, z: number, reach: number) => boolean): void {
+    for (const c of this.cascades) {
+      // Nothing is lit yet: the first frame does all of it.
+      if (!c.anchorCell) continue
+      for (const { physIdx, gx, gz } of nearestFirst(c)) {
+        if (c.dirtySet[physIdx] || !changed(c.anchor[0] + gx * c.spacing, c.anchor[2] + gz * c.spacing, DDGI_OCCLUSION_REACH[c.index])) continue
+        c.dirtySet[physIdx] = 1
+        c.dirtyQueue.push(physIdx)
+      }
+    }
+  }
+
   /** System per-frame hook called by `Game`. */
   update(_dt: number): void {
     if (this.disposed) return
@@ -824,19 +853,7 @@ export class ToroidalDDGI implements System {
         ddgiMod(newCell[2], nz),
       ]
       // Prioritize camera-nearest probes first so local GI converges in the first frames.
-      const hx = nx >> 1, hy = ny >> 1, hz = nz >> 1
-      const ordered: { physIdx: number; d2: number }[] = []
-      for (let gz = 0; gz < nz; gz++) {
-        for (let gy = 0; gy < ny; gy++) {
-          for (let gx = 0; gx < nx; gx++) {
-            const { physIdx } = logicalToPhysicalProbe(gx, gy, gz, c.scrollMod, c.counts)
-            const d2 = (gx - hx) ** 2 + (gy - hy) ** 2 + (gz - hz) ** 2
-            ordered.push({ physIdx, d2 })
-          }
-        }
-      }
-      ordered.sort((a, b) => a.d2 - b.d2)
-      for (let i = 0; i < ordered.length; i++) markDirtyPhys(ordered[i].physIdx)
+      for (const { physIdx } of nearestFirst(c)) markDirtyPhys(physIdx)
     } else {
       const dx = newCell[0] - c.anchorCell[0]
       const dy = newCell[1] - c.anchorCell[1]
@@ -953,7 +970,7 @@ export class ToroidalDDGI implements System {
     const maxReloc = sp * 0.55
     const maxRayDist = c.index === 0 ? sp * 16 : sp * 12
     const maxDistMoment = sp * 1.6
-    const occReach = c.index === 0 ? 8.5 : 36.0
+    const occReach = DDGI_OCCLUSION_REACH[c.index]
     const occMin = c.index === 0 ? 0.55 : 2.0
 
     const { gx, gy, gz } = physicalToLogicalProbe(physIdx, c.scrollMod, c.counts)

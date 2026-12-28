@@ -72,7 +72,10 @@ import { nightVisNode } from './bioGlow'
 import type { TerrainData } from './generate'
 import { GROTTO_BUILD, GROTTO_HEIGHT, GROTTO_LODS, GROTTO_STYLES, GROTTO_VARIANTS, buildGrottoShroom, buildGrottoContactShape, grottoStemRadius, type GrottoContactProfile } from './grottoShapes'
 import { GROTTO_SPECIES, grottoSpeciesFor, shuffled } from './grottoSpecies'
+import { sameValue } from './groundTiles'
+import { laidOnceSteps, madeGround, standing, type WaterIn } from './madeGround'
 import { hash2 } from './noise'
+import { ROAD_FLAT_HALF } from './roadConstants'
 import type { HeightSampler } from './sampler'
 import { clearMushroomTrips, triggerMushroomTrip } from './sanctuaryVisit'
 
@@ -107,6 +110,8 @@ export interface GrottoPlant {
 /** `style` is the formation (0 elder grove, 1 fairy ring, 2 table stand); `species` an index into GROTTO_SPECIES. */
 export interface GrottoSite {
   x: number; z: number; style: number; species: number; plants: GrottoPlant[]
+  /** Its place in the world's list as laid, whichever of the others still stand. */
+  index: number
   /** Mushrooms and young mushrooms the layout planted here, before any was removed for cutting through another kind (issue 1016). */
   planned?: number
   youngPlanned?: number
@@ -247,7 +252,7 @@ export function* grottoLayoutSteps(
     if (plants.length >= 4) {
       let young = 0
       for (const p of plants) if (p.scale < SOLID_SCALE) p.youngRank = young++
-      sites.push({ x, z, style, species: kind, plants, planned: plants.length, youngPlanned: young })
+      sites.push({ x, z, style, species: kind, plants, index: sites.length, planned: plants.length, youngPlanned: young })
     }
   }
   // Resolve clashes after planting so the stand count, species and original rolls stay fixed.
@@ -274,6 +279,18 @@ export function* grottoLayoutSteps(
     }
   }
   return sites
+}
+
+/** The grottos as shaped ground now carries them: each mushroom rides up, sinks or goes on its own. */
+export function standingGrottos(now: HeightSampler, water: WaterIn, laid: GrottoSite[]): GrottoSite[] {
+  if (!now.data.made) return laid
+  return laid.flatMap(site => {
+    const girth = GROTTO_SPECIES[site.species].girth
+    const plants = standing(now, water, site.plants, p => ({
+      radius: SceneryCatalog.mushroom.radius * p.scale * girth, up: 0.9, dry: 1.2, road: ROAD_FLAT_HALF + SceneryCatalog.mushroom.radius * p.scale * girth, trees: SceneryCatalog.mushroom.clearance,
+    }))
+    return plants.length ? [{ ...site, plants }] : []
+  })
 }
 
 /**
@@ -421,20 +438,35 @@ export class Grottos implements System {
   private icy = false
   private readonly lanterns = [uniform(new THREE.Vector4(0, 0, 0, 0)), uniform(new THREE.Vector4(0, 0, 0, 0))]
   private tended: readonly GrottoPlant[] = []
+  /** The gardeners' own bed: as it was planted, and as shaped ground now carries it. */
+  private bed?: GrottoSite
   private planted?: GrottoSite
 
   /** Add one tended bed after the wild grottos have seeded the marsh.
-   * Keep it out of layout() and the landmarks so it moves no wild plants. */
-  plantGarden(site: GrottoSite): boolean {
-    if (!this.footprints || this.planted) return false
-    this.planted = site
-    this.addStand(site, this.stands.length)
+   * Keep it out of layout() and the landmarks so it moves no wild plants.
+   * There is one: another takes its place, and none takes it away. */
+  plantGarden(site?: GrottoSite): boolean {
+    if (this.bed && site && sameValue(this.bed, site)) return true
+    if (this.bed) {
+      this.bed = undefined
+      this.rebuild()
+    }
+    if (!site || !this.footprints) return false
+    this.bed = site
+    this.standBed()
     return true
+  }
+
+  private standBed(): void {
+    // What the ground no longer takes is gone from it, as from the wild ones.
+    this.planted = this.bed && standingGrottos(this.sampler, this.liquidTop, [this.bed])[0]
+    if (this.planted) this.addStand(this.planted)
   }
 
   /** Keep the two working caps even when a screen thins the young. */
   tend(plants: readonly GrottoPlant[]): void {
-    this.tended = plants
+    // By their place: whoever tends them may remember them from before the groves were last laid.
+    this.tended = plants.flatMap(({ x, z }) => this.stands.flatMap(s => s.site.plants.filter(p => p.x === x && p.z === z)))
     this.lastUpdX = NaN
     this.prepareGarden()
   }
@@ -470,6 +502,7 @@ export class Grottos implements System {
   private readonly tilt = new THREE.Quaternion()
   private readonly angle = new THREE.Euler()
   private sites: GrottoSite[] = []
+  private laidSites: GrottoSite[] = []
   footprints?: SceneryOccupancy
   /** Placed grotto stand positions for minimap exploration markers (#557). */
   grottoSites(): readonly GrottoSite[] { return this.sites }
@@ -500,8 +533,8 @@ export class Grottos implements System {
     private readonly world: RAPIER.World,
     private readonly sampler: HeightSampler,
     private readonly camera: THREE.Camera | undefined,
-    private readonly liquidTop: (x: number, z: number) => number,
-    private readonly wet: (x: number, z: number) => boolean,
+    private readonly liquidTop: WaterIn,
+    private readonly wet: (x: number, z: number, world: TerrainData) => boolean,
     private readonly lazyStands = false,
     private readonly canopy?: () => PlantSpace | undefined,
     defer = false,
@@ -781,6 +814,9 @@ export class Grottos implements System {
   /** What is planted now, for capture tools and tests. */
   layout(): readonly GrottoSite[] { return this.sites }
 
+  /** Every grotto the world was made with, for plantings that keep clear of them: brush strokes take none away (madeGround.ts). */
+  laid(): readonly GrottoSite[] { return this.laidSites }
+
   /** A dependent planting can put the whole change behind the loading veil. */
   onLayoutChange?: (replant: () => boolean) => void
   private layoutPending = false
@@ -824,8 +860,8 @@ export class Grottos implements System {
     this.planetMaxScale = 0
     for (const s of this.stands) for (const mesh of s.allMeshes) { this.group.remove(mesh); retire(mesh) }
     this.stands = []
-    this.sites = []
-    this.planted = undefined
+    this.sites = this.laidSites = []
+    this.bed = this.planted = undefined
     this.tended = []
     this.footprints = undefined
     this.count = 0
@@ -1003,7 +1039,7 @@ export class Grottos implements System {
     }
   }
 
-  private addStand(site: GrottoSite, index: number): void {
+  private addStand(site: GrottoSite): void {
     const data = this.sampler.data, look = data.settings.look
     const style = site.style, kind = grottoSpeciesFor(site.species, look), m = kind.marking
     const tone = (c: readonly [number, number, number]): THREE.Color => new THREE.Color(c[0], c[1], c[2])
@@ -1011,7 +1047,7 @@ export class Grottos implements System {
       stem: tone(kind.stem), cap: tone(kind.cap), rim: tone(kind.rim), gill: tone(kind.gill), glow: tone(kind.glow), mark: tone(kind.mark),
       marking: new THREE.Vector4(m.spots, m.bands, m.ribs, m.speckle),
       // Each stand's marks fall in their own part of the noise, so two stands of one species are not marked alike.
-      pattern: new THREE.Vector4(unit(hash2(index, 89, data.seed), 0) * 40, kind.bandRate, kind.ribCount, 0),
+      pattern: new THREE.Vector4(unit(hash2(site.index, 89, data.seed), 0) * 40, kind.bandRate, kind.ribCount, 0),
     }
     // Read each root's colour and slope once, without a terrain texture.
     const phases = this.icy ? glacialFieldPhases(data.seed) : null
@@ -1050,15 +1086,28 @@ export class Grottos implements System {
     this.unbuiltPhysicsCount++
   }
 
+  /** The stands as the world was made with them: brush strokes deal none of them afresh (madeGround.ts). */
+  private *lay(treatment: number): Generator<SliceStep, GrottoSite[]> {
+    const made = madeGround(this.sampler), n = new THREE.Vector3(), seed = worldGrottoSeed.value, density = worldGrottoDensity.value
+    const liquid = (x: number, z: number) => this.liquidTop(x, z, made.data), wet = (x: number, z: number) => this.wet(x, z, made.data)
+    return yield* laidOnceSteps(this.sampler, `grottos ${treatment} ${seed} ${density}`, () => grottoLayoutSteps(
+      made.data, (x, z) => made.heightAt(x, z), (x, z) => 1 - made.normalAt(x, z, n).y, liquid, wet, treatment, seed, density,
+      this.canopy?.() ?? canopySpace(made.data, seaLevel(), { sampler: made, liquid, wet }),
+    ))
+  }
+
   private *plant(): Generator<SliceStep, void> {
-    this.clear()
+    const sea = this.builtSeaQ
     this.recordBuiltSettings()
-    this.syncX = this.syncZ = NaN
-    const treatment = Math.round(worldGrottos.value)
-    if (treatment < 1) { this.group.visible = false; return }
-    const data = this.sampler.data
+    const treatment = Math.round(worldGrottos.value), data = this.sampler.data
     const variant = grottoVariantFor(resolveBiomeContext({ settings: data.settings }))
-    if (variant === 'none') { this.group.visible = false; return }
+    // Laid before anything is cleared away: a stroke's planting may run in pieces between drawn frames (#542).
+    const laid = treatment < 1 || variant === 'none' ? [] : yield* this.lay(treatment)
+    yield
+    const { bed, tended, laidSites: before } = this
+    this.clear()
+    this.syncX = this.syncZ = NaN
+    if (treatment < 1 || variant === 'none') { this.group.visible = false; return }
     const ice = variant === 'frost-crystal'
     // A change of planet can keep the seed. Discard frosted shades on the way out too.
     if (data.seed !== this.builtSeed || ice !== this.icy) {
@@ -1071,14 +1120,13 @@ export class Grottos implements System {
       this.icy = ice
       this.setFinish(ice)
     }
-    const n = new THREE.Vector3()
-    this.sites = yield* grottoLayoutSteps(
-      data, (x, z) => this.sampler.heightAt(x, z), (x, z) => 1 - this.sampler.normalAt(x, z, n).y,
-      this.liquidTop, this.wet, treatment, worldGrottoSeed.value, worldGrottoDensity.value,
-      this.canopy?.() ?? canopySpace(data, seaLevel(), { sampler: this.sampler, liquid: this.liquidTop, wet: this.wet }),
-    )
-    yield
-    if (!this.sites.length) { this.group.visible = false; return }
+    // The same groves on ground somebody shaped (#542): whoever tends one goes on doing it, in the bed planted for them.
+    // Not where the sea has moved: a bed that was dry may have no dry way in, though every grove came out the same.
+    const again = Object.is(sea, this.builtSeaQ) && sameValue(before, laid)
+    this.laidSites = again ? before : laid
+    if (again) this.bed = bed
+    this.sites = standingGrottos(this.sampler, this.liquidTop, this.laidSites)
+    if (!this.sites.length && !this.bed) { this.group.visible = false; return }
     this.footprints = new SceneryOccupancy(data.size)
     const flex = scenerySpringPhysics.value > 0 && this.builtUpgrade > 0
     this.builtFlex = flex
@@ -1086,7 +1134,8 @@ export class Grottos implements System {
       this.springs = new SpringFlora(this.world, data.size)
       if (!flex) this.contacts = new SceneryOccupancy(data.size)
     }
-    this.sites.forEach((site, index) => this.addStand(site, index))
+    this.sites.forEach(site => this.addStand(site))
+    this.standBed()
 
     if (!this.lazyStands) {
       for (let i = 0; i < this.stands.length; i++) {
@@ -1114,6 +1163,7 @@ export class Grottos implements System {
       this.ensureStandVisual(this.stands[nearestIdx], 0)
     }
 
+    if (again) this.tend(tended)
     this.group.visible = this.stands.length > 0
     markStaticCurveTree(this.group)
     this.update()

@@ -4,9 +4,10 @@ import { homeIn, multiLakeFaunaFrame, SIERRA_DEER_FAMILY } from '../../creatures
 import { SIERRA_SMALL_GROUPS } from '../../creatures/worldFauna/speciesSmall'
 import { nearCavern } from '../caves/cavernLayout'
 import { freshwaterLakesOf, isMultiLakeWorld } from '../forestLayout'
+import { asLaid, laidOnce, madeGround, settled, skirtLeft } from '../madeGround'
 import { hash2 } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
-import { ROAD_SHOULDER } from '../roadConstants'
+import { ROAD_FLAT_HALF, ROAD_SHOULDER } from '../roadConstants'
 import type { HeightSampler } from '../sampler'
 import type { TerrainOutcropping } from '../TerrainOutcroppings'
 import { seatKnob } from './meadow'
@@ -31,13 +32,30 @@ const LEAST_FACE = 16
 const MIN_SLOPE = Math.tan(6 * Math.PI / 180)
 const MAX_SLOPE = Math.tan(16 * Math.PI / 180)
 
-export function composeBands(sampler: HeightSampler, anchors: TerrainOutcropping[]): TerrainOutcropping[] {
-  return planBands(sampler, anchors).standing
-}
-
 /** The cliffs that stand, and the whole plan with the places of those the ground does not back: loose rock
  * is planted from the plan (TerrainOutcroppings), so a cliff left out never moves a stone (#1169). */
-export function planBands(sampler: HeightSampler, anchors: TerrainOutcropping[]): { standing: TerrainOutcropping[]; planned: TerrainOutcropping[] } {
+export interface BandPlan { standing: TerrainOutcropping[]; planned: TerrainOutcropping[] }
+
+export function composeBands(now: HeightSampler, anchors: TerrainOutcropping[]): TerrainOutcropping[] {
+  return planBands(now, anchors).standing
+}
+
+/**
+ * The cliff bands, on the ground as it now is (madeGround.ts): composed round the outcrops the world was
+ * made with, and the plan is that world's. Each cliff that stands is the caller's own copy: the ground baked
+ * for one is written on it (contact.ts), and on the planting every stroke starts from it would pass for the
+ * ground of the next world.
+ */
+export function planBands(now: HeightSampler, anchors: TerrainOutcropping[]): BandPlan {
+  const laid = asLaid(anchors) as TerrainOutcropping[]
+  const plan = laidOnce(now, `cliffs ${laid.length}`, () => layBands(madeGround(now), laid))
+  const cliffs = settled(now, plan.standing, ROAD_FLAT_HALF + 6, skirtLeft)
+  // In place: `asLaid` knows this list.
+  for (let i = 0; i < cliffs.length; i++) cliffs[i] = { ...cliffs[i] }
+  return { standing: cliffs, planned: plan.planned }
+}
+
+function layBands(sampler: HeightSampler, anchors: TerrainOutcropping[]): BandPlan {
   const data = sampler.data
   const { size, resolution, heights, cell, seed } = data
   const height = (x: number, z: number) => sampler.heightAt(x, z)

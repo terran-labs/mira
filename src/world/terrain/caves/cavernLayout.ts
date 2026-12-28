@@ -265,7 +265,7 @@ function surveyHillsides(data: TerrainData, existing: readonly CavernPlacement[]
       }
       // The usual pad-facing choice can discard the only hillside facing a base.
       if (reach) {
-        const meadow = bestWelcomeMeadow(data, s, cand, reach)
+        const meadow = bestWelcomeMeadow(data, s, cand, reach, -10000 - bestScore)
         if (meadow && planVillageHall(data, s, cand)) {
           score = -10000 - meadow.score
         }

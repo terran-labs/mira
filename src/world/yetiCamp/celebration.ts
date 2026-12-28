@@ -27,7 +27,8 @@
 import * as THREE from 'three/webgpu'
 import { attribute, uniform } from 'three/tsl'
 import type { CelebrationCycle } from '../creatures/celebrations'
-import { createFestiveKnitMaterial, type FestiveKnitMaterialHandle } from '../creatures/festiveKnit'
+import { createFestiveKnitMaterial } from '../creatures/festiveKnit'
+import { keepsake } from '../creatures/keepsakes'
 import { useAnimalLight } from '../creatures/worldFauna/coatLight'
 import { randomStream, scenery, type Ground } from '../creatures/worldFauna/sculpt'
 import { railX, railZ, shelterFront, sleds, stakes, stoneX, stoneZ } from './layout'
@@ -710,17 +711,34 @@ function addCelebrationTreeEasterEgg(
   }
 }
 
+/** The knit, the timber and the lamps of the festive camp. They outlive a brush stroke (keepsakes.ts), so a new holiday or a new camp only sets their colours. */
+function campPaint(mobile: boolean, cycle: CelebrationCycle) {
+  const night = uniform(.75), tint = uniform(new THREE.Color(0xffb85c))
+  const knit = createFestiveKnitMaterial(mobile, cycle, { bakedGlow: true })
+  const structure = scenery(new THREE.MeshStandardNodeMaterial({
+    name: 'Festive camp structure',
+    side: THREE.DoubleSide,
+    vertexColors: true,
+    roughness: .92,
+  }), mobile)
+  useAnimalLight(structure)
+  structure.emissiveNode = attribute('color', 'vec3').mul(tint).mul(attribute('lit', 'float')).mul(night).mul(2.1)
+  const lamps = scenery(new THREE.MeshStandardNodeMaterial({
+    name: 'Festive camp glow',
+    side: THREE.DoubleSide,
+    vertexColors: true,
+    roughness: .35,
+  }), mobile)
+  lamps.emissiveNode = attribute('color', 'vec3').mul(night.mul(1.35).add(.65))
+  return { night, tint, knit, structure, lamps, dispose() { knit.dispose(); structure.dispose(); lamps.dispose() } }
+}
+
 export function createCampCelebration({ seed, mobile, ground, initialCycle, onRebuild }: CampCelebrationOptions): CampCelebrationHandle {
   const root = new THREE.Group()
   root.name = 'Yeti camp celebration'
 
   const phase = 2 * PI * randomStream(seed ^ 0x1264)()
-  const uNightGlow = uniform(.75)
-  const uInteriorTint = uniform(new THREE.Color(0xffb85c))
-
-  let knitMat: FestiveKnitMaterialHandle | null = null
-  let frameMat: THREE.MeshStandardNodeMaterial | null = null
-  let glowMat: THREE.MeshStandardNodeMaterial | null = null
+  let paint: ReturnType<typeof campPaint> | null = null
 
   let levelMeshes: (THREE.Mesh[] | undefined)[] = [undefined, undefined, undefined]
   let activeCycle: CelebrationCycle | null = null
@@ -728,31 +746,9 @@ export function createCampCelebration({ seed, mobile, ground, initialCycle, onRe
   let triangleCounts = [0, 0, 0]
 
   function ensureMaterials(cycle: CelebrationCycle): void {
-    uInteriorTint.value.setHex(cycle.palette.glow)
-    if (!knitMat) {
-      knitMat = createFestiveKnitMaterial(mobile, cycle, { bakedGlow: true })
-    } else {
-      knitMat.applyCelebration(cycle)
-    }
-    if (!frameMat) {
-      frameMat = scenery(new THREE.MeshStandardNodeMaterial({
-        name: 'Festive camp structure',
-        side: THREE.DoubleSide,
-        vertexColors: true,
-        roughness: .92,
-      }), mobile)
-      useAnimalLight(frameMat)
-      frameMat.emissiveNode = attribute('color', 'vec3').mul(uInteriorTint).mul(attribute('lit', 'float')).mul(uNightGlow).mul(2.1)
-    }
-    if (!glowMat) {
-      glowMat = scenery(new THREE.MeshStandardNodeMaterial({
-        name: 'Festive camp glow',
-        side: THREE.DoubleSide,
-        vertexColors: true,
-        roughness: .35,
-      }), mobile)
-      glowMat.emissiveNode = attribute('color', 'vec3').mul(uNightGlow.mul(1.35).add(.65))
-    }
+    paint ??= keepsake('festive camp', () => campPaint(mobile, cycle))
+    paint.tint.value.setHex(cycle.palette.glow)
+    paint.knit.applyCelebration(cycle)
   }
 
   function clearGeometry(): void {
@@ -861,10 +857,11 @@ export function createCampCelebration({ seed, mobile, ground, initialCycle, onRe
     }
 
     const meshes: THREE.Mesh[] = []
+    const { knit: wool, structure, lamps } = paint!
     const pairs: readonly [string, MergedBucket, THREE.Material][] = [
-      [`Yeti camp festive knit ${detail}`, knit, knitMat!.material],
-      [`Yeti camp festive structure ${detail}`, frame, frameMat!],
-      [`Yeti camp festive glow ${detail}`, glow, glowMat!],
+      [`Yeti camp festive knit ${detail}`, knit, wool.material],
+      [`Yeti camp festive structure ${detail}`, frame, structure],
+      [`Yeti camp festive glow ${detail}`, glow, lamps],
     ]
     let tris = 0
     for (const [name, bucket, mat] of pairs) {
@@ -874,8 +871,8 @@ export function createCampCelebration({ seed, mobile, ground, initialCycle, onRe
       const mesh = new THREE.Mesh(g, mat)
       mesh.name = name
       mesh.visible = false
-      mesh.castShadow = !mobile && detail > 0 && mat !== glowMat
-      mesh.receiveShadow = !mobile && mat !== glowMat
+      mesh.castShadow = !mobile && detail > 0 && mat !== lamps
+      mesh.receiveShadow = !mobile && mat !== lamps
       root.add(mesh)
       meshes.push(mesh)
     }
@@ -924,22 +921,18 @@ export function createCampCelebration({ seed, mobile, ground, initialCycle, onRe
       if ((cycle?.id ?? null) !== (activeCycle?.id ?? null)) {
         rebuild(cycle, true)
       }
-      if (!activeCycle) return
+      if (!activeCycle || !paint) return
       // Gentle warm breathing on the lanterns & interior hut glow (stronger at dusk/night, still cozy by day).
       const pulse = 1 + .055 * sin(seconds * 2.6 + phase)
-      uNightGlow.value = (.38 + .82 * night) * pulse
+      paint.night.value = (.38 + .82 * night) * pulse
       if (shownDetail !== detail) applyDetail(detail)
     },
     dispose() {
       clearGeometry()
       root.removeFromParent()
       root.clear()
-      knitMat?.dispose()
-      frameMat?.dispose()
-      glowMat?.dispose()
-      knitMat = null
-      frameMat = null
-      glowMat = null
+      paint?.dispose()
+      paint = null
       activeCycle = null
     },
   }

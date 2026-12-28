@@ -11,6 +11,7 @@ import { outdoorMinimum } from './alpineCliffs/surface'
 import { nearCavern } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
 import { MARS_SITE_LIMIT, MARS_SKIRT, SCREE_UNITS_PER_METRE, marsBeds } from './marsBeds'
+import { laidOnceSteps, madeGround, settled, skirtLeft } from './madeGround'
 import { LOOK_MARS, MARS_COLORS, MARS_RIPPLE_SLOPE_HI, MARS_RIPPLE_SLOPE_LO, MARS_WIND } from './marsRegolith'
 import { marsBasalt, marsRockRoughness, marsTalusSignal, marsWallColour, marsWallRelief } from './marsStrata'
 import { paletteFor } from './palettes'
@@ -31,9 +32,16 @@ export function plantMarsButtes(data: TerrainData, sampler: HeightSampler): Terr
   return drain(plant(data, sampler))
 }
 
+/** A Mars world's buttes, on its ground as it now is (madeGround.ts): a brush moves the wall it reaches, never the search. */
 function* plant(data: TerrainData, sampler: HeightSampler): Generator<SliceStep, TerrainOutcropping[]> {
+  if (!enabled(data)) return []
+  const made = madeGround(sampler)
+  const laid = yield* laidOnceSteps(sampler, 'mars buttes', () => lay(made === sampler ? data : made.data, made))
+  return settled(sampler, laid, ROAD_SHOULDER + 6, skirtLeft)
+}
+
+function* lay(data: TerrainData, sampler: HeightSampler): Generator<SliceStep, TerrainOutcropping[]> {
   const sites: TerrainOutcropping[] = []
-  if (!enabled(data)) return sites
   // Includes space bases, monuments, architecture, arches, insets and pads.
   const occupied = structuralOccupancy(data)
   const seed = subSeed(data.seed, 895)
