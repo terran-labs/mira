@@ -6,12 +6,13 @@
  * spires, the plinth, and each road as a string of discs along its centreline. Everything between
  * them is open ground.
  *
- * Scenery, bots and animals read this. Passes that shape the heightfield (caves, cliffs, landforms) keep the
- * full disc, so no terrain moves.
+ * Scenery, bots and animals read this, and caves beside the largest districts (`clearOfBase`). Passes that shape the
+ * heightfield (caves elsewhere, cliffs, landforms) keep the full disc, so no terrain moves.
  */
 import type { ArchPrimitive, SpaceBasePlan } from './grammar'
 import type { SpaceBasePlacement } from './spaceBaseLayout'
 import { columnEvery, skybridgeCenterline } from './roadRibbon'
+import { wrapDelta } from '../../../shared/wrap'
 
 /** `top` is the world height (m) of what stands on it. `road`: the height of the road it is a piece of. */
 export interface BaseDisc { readonly x: number; readonly z: number; readonly r: number; readonly top: number; readonly road?: number }
@@ -273,6 +274,25 @@ export function spaceBaseRoadClear(base: SpaceBasePlacement, reach: number): { x
     ...spaceBaseDiscs(base).map(d => ({ x: d.x, z: d.z, r: d.r + reach + 14 })),
     ...featured ? [{ x: featured.x, z: featured.z, r: 32 + reach }, ...featured.spots.map(p => ({ x: p.x, z: p.z, r: 28 + reach }))] : [],
   ]
+}
+
+const kept = new WeakMap<SpaceBasePlacement, { reach: number; discs: readonly Pick<BaseDisc, 'x' | 'z' | 'r'>[] }>()
+
+/**
+ * Whether a cave may open at (x, z), `margin` metres or more from a base, on a world `size` metres round. The wider search
+ * for room put a district 400 m from middle to edge where there had been a base of 80 m, and most of that circle is hillside
+ * nobody touched: kept off all of it, the caves were gone (28 December 2026: 640 on 104 worlds, 650 before). There they keep
+ * off its parts and the ground it moved. Every other base keeps the circle it always had, or its caves would move too.
+ */
+export function clearOfBase(base: SpaceBasePlacement, x: number, z: number, margin: number, size: number): boolean {
+  let known = kept.get(base)
+  if (!known) {
+    const discs = base.caveGround ? [...spaceBaseBare(base), ...base.caveGround] : shapedGround(base)
+    known = { discs, reach: Math.max(...discs.map(d => Math.hypot(wrapDelta(d.x, base.x, size), wrapDelta(d.z, base.z, size)) + d.r)) }
+    kept.set(base, known)
+  }
+  const away = (cx: number, cz: number, r: number) => wrapDelta(x, cx, size) ** 2 + wrapDelta(z, cz, size) ** 2 >= r * r
+  return away(base.x, base.z, known.reach + margin) || known.discs.every(d => away(d.x, d.z, d.r + margin))
 }
 
 const overhead = new WeakMap<SpaceBasePlacement, readonly BaseDisc[]>()
