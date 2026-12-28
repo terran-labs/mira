@@ -172,10 +172,10 @@ export function warmUp(seat:Move,t:number,i:number):Move {
   return m
 }
 
-function bask(seat:Move,t:number,i:number):Move {
+function bask(seat:Move,t:number,i:number,alert=1):Move {
   if (seat.speed) return seat
   const still=t*.41+i*2.1
-  const scan=within((t+5.75*i)%23,1,5,1.45)*.78
+  const scan=within((t+5.75*i)%23,1,5,1.45)*.78*alert
   return {...seat,rest:1-scan,scan,stage:'lie',tilt:.048*Math.sin(still),look:(.16+.53*scan)*Math.sin(still*.6),
     nod:.06*Math.sin(still*.77)}
 }
@@ -224,26 +224,36 @@ function race(time:number,rank:number,creativity:number,reverse:boolean) {
 function ramp(s:Schedule,seat:Move,finish:Move,t:number,duration:number,back=false) {
   const {head,foot}=s.rock.ramp
   const bearing=back ? Math.PI : 0
-  const lip=sit(head.u,head.v,bearing),sand=sit(foot.u,foot.v,bearing)
   const angle=Math.atan2(finish.v,finish.u)
   const bend=Math.abs(angle)>.3
   const onRock=bend ? 6 : duration*.56, down=bend ? 3.5 : duration*.30
   const clock=back ? duration-t : t
   let m:Move
-  if (clock<=onRock) m=back ? walk(lip,seat,onRock-clock,onRock) : walk(seat,lip,clock,onRock)
-  else if (clock<=onRock+down) {
-    const f=(clock-onRock)/down
-    m=sit(head.u+(foot.u-head.u)*ease(f),0,bearing)
-    m.speed=(foot.u-head.u)*6*f*(1-f)/down
+  // Do not stop at the lip. Two walkers less than two seconds apart
+  // used to stop on the same stone. Match the ramp velocity at both ends.
+  const speed=(foot.u-head.u)/down
+  if (clock<=onRock) {
+    const f=clamp(clock/onRock), k=ease(f), tail=speed*onRock
+    const du=head.u-seat.u, dv=head.v-seat.v
+    const u=seat.u+du*k-tail*f*f*(1-f), v=seat.v+dv*k
+    const dx=du*6*(1-f)+tail*(3*f-2), dz=dv*6*(1-f)
+    const heading=bearing+Math.atan2(dz,dx)
+    m=sit(u,v,seat.heading+angleDiff(heading-seat.heading)*ease(clock/1.3))
+    m.speed=f*Math.hypot(dx,dz)/onRock
+  } else if (clock<=onRock+down) {
+    m=sit(head.u+speed*(clock-onRock),0,bearing)
+    m.speed=speed
   } else {
     const span=duration-onRock-down, f=clamp((clock-onRock-down)/span)
-    const k=ease(f), dr=Math.hypot(finish.u,finish.v)-foot.u, r=foot.u+dr*k
+    const k=ease(f), dr=Math.hypot(finish.u,finish.v)-foot.u
+    const r=foot.u+dr*k+speed*span*f*(1-f)**2
     // The tangent reverses on the way home. A returning swimmer
     // already faces the rock and should walk straight up the ramp.
     const turn=angleDiff(finish.heading-bearing)
     const heading=bearing+turn*k+Math.sign(angle)*1.44*Math.sin(Math.PI*f)*clamp(Math.abs(angle))
     m=sit(r*Math.cos(angle*k),r*Math.sin(angle*k),heading)
-    m.speed=Math.hypot(angle*r,dr)*6*f*(1-f)/span
+    const rate=6*f*(1-f)/span
+    m.speed=Math.hypot(angle*r*rate,dr*rate+speed*(1-f)*(1-3*f))
   }
   return {...m,stage:'walk' as const}
 }
@@ -502,7 +512,12 @@ export function play(s:Schedule,seconds:number,surfing:readonly number[]=[]) {
       m=outingMove(s,i,rank,at+runStart+rank*1.7,clock,reverse,false)
     else if (table && player>=0 && t>=courtStart-25-player && t<restStart+11)
       m=tableMove(s,i,player,cycle,t-courtStart,helpers)
-    else m=bask(s.rest(seconds,i),seconds,i)
+    else {
+      // Finish any brief glance before the long stretch, with the chin
+      // on the rock for a couple of breaths first.
+      const alert=runs && rank>=0 && clock<0 ? ease((-clock-28)/2) : 1
+      m=bask(s.rest(seconds,i),seconds,i,alert)
+    }
     const result={...m}
     if (cheer && cast.includes(i)) {
       result.joy=cheer

@@ -69,7 +69,8 @@ describe('Surfing a fallen paddle leaf',()=>{
     drain(a.prepare(0))
     const seen=new Set<number>()
     let together=false, watching=false,secondRun=false
-    for(let round=0;round<6;round++) {
+    // Include the rarer four together. A pair may take separate climbs.
+    for(let round=0;round<=Math.max(5,fullTrip(games));round++) {
       const riders=a.clock(0,round,[],false)
       expect(riders.length).toBeGreaterThanOrEqual(2)
       expect(riders.some(({run})=>run.id===2 || run.id===3),'A guide joins the public ride').toBe(true)

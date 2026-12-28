@@ -58,6 +58,13 @@ export function rideTraffic(site:Site,run:Run,size:number,height:(m:Move)=>numbe
       brake=Infinity
       last=-Infinity
     }
+    if (t>=home && !paused) {
+      const at=run.plant
+      const beside=footprints(site,cars,size,{u:at.u,v:at.v,y:height(at)})
+      const landing={...at}
+      keepClear(landing,beside,run.fan.length*.5+.43)
+      run.putBeside(landing)
+    }
     const first=last<lay-1.6
     const active=!paused && t!==last
     last=t

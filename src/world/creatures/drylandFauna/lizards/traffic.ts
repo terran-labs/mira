@@ -229,8 +229,12 @@ export function stride(m:Move,previous:Move,dt:number,hulls:readonly Hull[],heig
   keepClear(m,hulls,margin)
   const step=Math.hypot(m.u-previous.u,m.v-previous.v)
   if (step>limit*.8 && !hulls.some(h=>clearance(h,previous.u,previous.v)<margin-.01)) {
-    const distance=Math.hypot(step,height(m)-height(previous))
-    if (distance>limit) {
+    // Crossing a terrain triangle can change the grade part way
+    // through a stride. Check the actual height at the shorter step.
+    const y=height(previous)
+    for (let i=0;i<3;i++) {
+      const distance=Math.hypot(m.u-previous.u,m.v-previous.v,height(m)-y)
+      if (distance<=limit) break
       const k=limit/distance
       m.u=previous.u+(m.u-previous.u)*k
       m.v=previous.v+(m.v-previous.v)*k

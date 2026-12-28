@@ -143,6 +143,7 @@ export function basilisk(root: T.Group, rider=false) {
     fade.begin(t,ride ? 'carve' : grip ? 'lift' : p.curl ? 'sleep' : p.climb ? 'climb' : 'ground')
     const { phase, bob, tilt, joy, curl } = p
     const nap=sleepers[p.bed], side=nap.side, bend=side*curl
+    const rest=p.rest*(1-curl)
     const up=ease(hold/.54), lean=Math.max(-1,Math.min(1,turn))
     const run=p.run*(1-ride),rise=p.rise+(1-p.rise)*up
     const crouch=grip*(1-up)*(1-ride)
@@ -152,6 +153,9 @@ export function basilisk(root: T.Group, rider=false) {
     hip.position.x=-4.6*curl
     hip.position.z=-5.4*bend
     hip.position.y = .88*curl+(6+9*rise)+bob+run*1.13*Math.abs(swing)+ride*(9.3-2.9*Math.abs(lean))+1.9*crouch-8.1*seated
+    // Let the belly take the weight. Keep the small breath in the
+    // throat without lifting the back off the rock on every inhale.
+    hip.position.y+=(4.23-hip.position.y)*rest
     const scoop=up*(1-ease((hold-.47)/.25))
     hip.rotation.set(p.lean+.37*lean+.32*scoop+.2*crouch,.19*swing*(1-up)-.17*lean,pitch,handling ? 'YXZ' : 'YZX')
     hip.rotation.y+=.14*bend
@@ -166,15 +170,18 @@ export function basilisk(root: T.Group, rider=false) {
     head.rotation.x+=.23*bend
     // At rest the wrists slip sideways and the chin drops between
     // them. A push-up opens the collar while both hands stay put.
-    const rest=p.rest*(1-curl)
-    neck.rotation.z+=.23*p.scan+.16*p.stretch-.23*rest
-    head.rotation.z+=.15*p.scan+.19*p.stretch-.10*rest
+    neck.rotation.z+=.23*p.scan+.16*p.stretch-.28*rest
+    head.rotation.z+=.15*p.scan+.19*p.stretch-.058*rest
     chin.rotation.z=-.62*p.stretch
     fan.scale.set(1,1-.56*rest-.27*p.stretch+.51*p.press,1+3.75*p.press)
-    blink(Math.max(curl*(1-.84*p.peek),1-Math.abs(p.blink)*17,.58*rest,.76*p.stretch))
+    const peek=ease((Math.sin(p.restPhase*.47+nap.turn)-.9)*10)
+    blink(Math.max(curl*(1-.84*p.peek),1-Math.abs(p.blink)*17,(.59-.5*peek)*rest,.76*p.stretch))
     for (const [i,b] of tail.entries()) {
       b.rotation.z = i ? (i===2 ? -.047 : 0) : -pitch+(.11-run*.09)*(1-rise)-.1*rise
       b.rotation.z+=((i===0 ? -.17 : i===1 ? .062 : i===2 ? .047 : i===5 ? -.075 : 0))*curl
+      // Follow the taper of the tail to keep the tip on the stone.
+      const low=i===0 ? .17-pitch : i===1 ? -.087 : i===2 ? -.029 : i===3 ? -.011 : 0
+      b.rotation.z+=(low-b.rotation.z)*rest
       const turn=nap.trail[i]-(i ? nap.trail[i-1] : .14)
       b.rotation.y = turn*bend+.25*p.flick*Math.sin(phase*.47-i*.63)+(1-p.curl)*(.065+.21*run+.19*joy)*(Math.sin(phase-i*.86)*run+Math.sin(p.restPhase-i*.86)*(1-run))
     }
@@ -199,7 +206,7 @@ export function basilisk(root: T.Group, rider=false) {
       } else if (l.fore) {
         const x=(l.foot.x+step*5+8.1*p.stretch-3.1*rest-1.7*p.scan)*(1-rise)+(16+step*3)*rise
         const y=lift*5+26*rise
-        const z=(l.foot.z+l.side*(3.8*rest-2.8*p.scan))*(1-rise)+8*l.side*rise
+        const z=(l.foot.z+l.side*(5.5*rest-2.8*p.scan))*(1-rise)+8*l.side*rise
         const wrist=-lift*.51*(1-rise)-.84*rise
         if (grip && contact && handling?.board) {
           contact.grasp(l,x,y,z,wrist,grip)
@@ -211,13 +218,13 @@ export function basilisk(root: T.Group, rider=false) {
           l.plant(x+(shoulder.x+1.2-l.side*2+5*seated-x)*ride,
             y+(shoulder.y+.6+4.4*lift-7*seated-y)*ride,z+(shoulder.z+reach-z)*ride,
             wrist+(.25*lift-wrist)*ride,-1.44*l.side*ride,.52,1)
-        } else l.plant(x,y,z,wrist,-l.side*.64*rest,.92+.08*rise)
+        } else l.plant(x,y,z,wrist+.11*rest,-l.side*.87*rest,.92+.08*rise,.27*rest)
       } else {
         const reach=l.side>0 ? p.stretch : 0
         const x=l.foot.x+step*10-11.7*reach
-        const z=l.foot.z+l.side*(4.5*rest-3*reach)
+        const z=l.foot.z+l.side*(6.1*rest-3*reach)
         if (ride && contact) contact.stand(l,x,l.foot.z,ride,seated)
-        else l.plant(x,lift*(5+8*rise),z,-lift*.51,-l.side*(.79*rest+2.16*reach),.92)
+        else l.plant(x,lift*(5+8*rise),z,.073*rest-lift*.51,-l.side*(.96*rest+2.16*reach),.92,.24*rest)
       }
     }
   }

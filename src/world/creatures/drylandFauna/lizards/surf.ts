@@ -1,6 +1,8 @@
 import type { Ground } from '../../worldFauna/sculpt'
 import { outings, period, tagRound, within, type schedule } from './games'
-import { along, lane, type Point, type Slide } from './grove'
+import type { Point, Slide } from './grove'
+import { along, bend, descent, lane } from './descent'
+export { descent } from './descent'
 import { world, type Site } from './habitat'
 import { angleDiff, clamp, ease, sit, type Move } from './motion'
 import { blendBlade, grounded, seatBlade, type Blade, type Harvest } from './paddles'
@@ -23,65 +25,6 @@ function cross(a:Move,b:Move,t:number,duration:number) {
   const move=sit(a.u+f*(b.u-a.u),a.v+f*(b.v-a.v),heading)
   move.speed=d*clamp(k)/(duration-ramp)
   return move
-}
-
-/** Integrate the fall of the sand along the actual S, once. Between
- * samples the board has constant acceleration, so seeking to a room
- * time takes one lookup and never depends on previous frames. */
-export function descent(site:Site,slide:Slide,foot:Point,h:Ground,carve?:number) {
-  const {length,uphill}=slide
-  // The largest sweep is toward the middle of the clear strip.
-  const lateral=(foot.v-slide.foot.v)*Math.cos(uphill)-(foot.u-slide.foot.u)*Math.sin(uphill)
-  const width=carve??(lateral<0 ? -1 : 1)*Math.min(1.45,.062*length)
-  // A companion may be following a parallel track on the opposite
-  // side. Lean into the actual turn, regardless of the starting lane.
-  const sign=Math.sign(width)
-  function trace(f:number) {
-    const a=pi*f
-    const side=width*Math.sin(3*a)*Math.sin(a)
-    const slope=width*pi*(2*Math.sin(4*a)-Math.sin(2*a))/length
-    const turn=sign*(Math.cos(4*a)-.25*Math.cos(2*a))
-    const point=along(foot,uphill,length*(1-f),side)
-    return {point,heading:uphill+pi-Math.atan(slope),turn}
-  }
-  const n=Math.ceil(length*4)
-  const times=[0], speeds=[0], distances=[0]
-  const start=trace(0).point
-  let prev=world(site,start.u,start.v)
-  let height=h(prev.x,prev.z)
-  // The preflight check sweeps the actual bends, including both ends.
-  const sweep=[{...start,y:height,time:0}]
-  for(let i=1;i<=n;i++) {
-    const {point}=trace(i/n), p=world(site,point.u,point.v)
-    const y=h(p.x,p.z), drop=height-y
-    const ds=Math.hypot(p.x-prev.x,p.z-prev.z,drop)
-    const v=speeds[i-1]
-    // A small push to launch, then gravity less the sand dragged along
-    // the edge. Let the heel dig in over the last few metres.
-    const energy=v*v+19.62*(drop-.033*ds)-.48*v*v*ds+(i===1 ? 1 : 0)
-    if (!(energy>0)) return
-    const next=Math.min(3.25,Math.sqrt(energy),Math.sqrt(3.2*length*(1-i/n)))
-    distances.push(ds)
-    speeds.push(next)
-    times.push(times[i-1]+2*ds/(v+next))
-    sweep.push({...point,y,time:times[i]})
-    prev=p
-    height=y
-  }
-  function at(t:number) {
-    let a=0,b=n
-    while(b>a+1) {
-      const i=(a+b)>>1
-      if(times[i]<t) a=i
-      else b=i
-    }
-    const dt=times[b]-times[a], f=clamp((t-times[a])/dt)
-    const speed=speeds[a]+f*(speeds[b]-speeds[a])
-    const s=.5*f*dt*(speeds[a]+speed)/distances[b]
-    const {point,heading,turn}=trace((a+s)/n)
-    return {point,heading,speed,turn:turn*clamp(speed/2)}
-  }
-  return {at,duration:times[n],sweep}
 }
 
 export type Handling={hold:number; ride:number; turn:number; grip:number; length:number; seated:number; board?:Blade}
@@ -109,8 +52,7 @@ export function surfParty(games:ReturnType<typeof schedule>,cycle:number,slide:S
     // The two halves of the slope bow outwards. At the two smaller
     // turns a board comes only 9/16 of that distance towards its neighbour.
     const neighbour=party.some(j=>j!==id && Math.abs(lane(j,slide.reverse)-outside)<2)
-    const room=neighbour ? (id<2 ? .45 : .53) : (id<2 ? 1.18 : .83)
-    const carve=-Math.sign(outside)*Math.min(.042*slide.length,room)*(.76+.18*a.creativity+.16*a.boldness)
+    const carve=bend(a,slide,neighbour)
     // On a full slope they wait for each other at the foot. A smaller
     // party can fit another climb in before the games resume.
     return {id,delay,carve,again:party.length<4}
@@ -160,6 +102,18 @@ export function leafOuting(site:Site,slide:Slide,games:ReturnType<typeof schedul
   upright.pitch=1.27+.12*self.patience
   upright.roll=0
   upright.y+=fan.length*.44*Math.sin(upright.pitch)
+  // A parked car may cover the patch where this leaf fell. Keep the
+  // last step, both hands and the upright blade on the same free patch.
+  let returnTo=plant
+  function putBeside(at:Move) {
+    if (at.u===returnTo.u && at.v===returnTo.v) return
+    returnTo=at
+    const p=slide.harvest[id]
+    const {x,z}=world(site,p.u+at.u-plant.u,p.v+at.v-plant.v)
+    upright.x=x
+    upright.z=z
+    upright.y=grounded(x,z,fan.direction,fan.length,h).y+fan.length*.44*Math.sin(upright.pitch)
+  }
   function ripen(t:number) {
     harvest.elapsed=ripenAt(id,t)
     harvest.board=t>release+2 ? upright : undefined
@@ -203,8 +157,8 @@ export function leafOuting(site:Site,slide:Slide,games:ReturnType<typeof schedul
     const grip=(stay ? touch : ease((t-walk+2.6*scale)/(.6*scale)))*within(time,pick-.8,release+2.8,.6)
     let move:Move
     if (time>=home) {
-      move=time<release+2 ? cross(finish,plant,time-home,release-home)
-        : cross(plant,games.waiting[id],time-release-2,end-release-2)
+      move=time<release+2 ? cross(finish,returnTo,time-home,release-home)
+        : cross(returnTo,games.waiting[id],time-release-2,end-release-2)
     } else if (again && t<lay) move=cross(finish,lip,time-back,ascent)
     else if (t<leave) move=cross(games.waiting[id],plant,t,pick)
     else if(t<climb) move=cross(plant,base,t-leave,climb-leave)
@@ -261,5 +215,5 @@ export function leafOuting(site:Site,slide:Slide,games:ReturnType<typeof schedul
     trip.handling.board=harvest.board
     return harvest.board
   }
-  return {id,fan,harvest,ripen,sample,place,pick,climb,lay,launch,stop,back,repeat,home,release,plant,base,lip,foot,uphill,sweep:path.sweep}
+  return {id,fan,harvest,ripen,putBeside,sample,place,pick,climb,lay,launch,stop,back,repeat,home,release,plant,base,lip,foot,uphill,sweep:path.sweep}
 }
