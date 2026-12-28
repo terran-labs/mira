@@ -124,9 +124,12 @@ const BREACH_REACH = 7
 /** Meshed skin under a grid cell of the same surface sits this far below it, out of its way. */
 const UNDERLAP = 0.08
 /** How strongly a magma pool lights the rock of its chamber (#1028). The cracks in the rock stay brighter. */
-export const MAGMA_LIGHT = 1.2
-/** The pool's light ends this many pool radii from its middle, so the far wall and the upper vault stay dark (#724). */
-export const MAGMA_LIGHT_REACH = 4
+export const MAGMA_LIGHT = 2
+/**
+ * The pool's light fades from the first to the second number of pool radii from its middle. The nearest wall
+ * of a chamber stands about 2.5 of them away, the far wall 8, which with the upper vault stays dark (#724).
+ */
+export const MAGMA_LIGHT_REACH = [3, 6.5] as const
 
 /**
  * Exact local `#428` cavity AO (`cavity.ts`) over a cavern's uncarved hill patch using a 2D prefix
@@ -850,10 +853,10 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
                 const dx = world.x - mp.x, dy = y - mp.surface, dz = world.z - mp.z
                 const d = Math.hypot(dx, dy, dz), r2 = mp.radius * mp.radius
                 const facing = -(dx * nX + dy * nY + dz * nZ) / Math.max(0.5, d)
-                if (facing > 0 && d < mp.radius * MAGMA_LIGHT_REACH) {
+                if (facing > 0 && d < mp.radius * MAGMA_LIGHT_REACH[1]) {
                   // A lying disc shines up more than sideways, and weaker with the square of the distance.
                   let light = facing * (0.5 + 0.5 * Math.max(0, dy) / Math.max(0.5, d)) * r2 / (r2 + d * d)
-                    * smoothstep(mp.radius * MAGMA_LIGHT_REACH, mp.radius * 2, d)
+                    * smoothstep(mp.radius * MAGMA_LIGHT_REACH[1], mp.radius * MAGMA_LIGHT_REACH[0], d)
                   if (light > 0.002) {
                     light *= poolSeen(gx, gy, gz)
                     // Broad patches only: the glow has one value per metre of rock and smears anything narrow.

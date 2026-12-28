@@ -212,7 +212,7 @@ describe('#705 Phase 3: Deep volcano interior chambers and catenary lava tubes',
         // The pool lights the rock that faces it (#1028); the far wall, the upper vault and rock that
         // cannot see it stay dark, or the chamber reads as one orange flood (#724).
         const mp = c.magmaPool
-        let lit = 0
+        let lit = 0, far = 0
         for (let i = 0; i < vol.rock.glow.length; i++) {
           if (vol.rock.glow[i] === 0 || vol.rock.skin[i] >= 0.5) continue
           const lx = vol.rock.positions[i * 3], ly = vol.rock.positions[i * 3 + 1], lz = vol.rock.positions[i * 3 + 2]
@@ -222,7 +222,8 @@ describe('#705 Phase 3: Deep volcano interior chambers and catenary lava tubes',
           expect(mp, `${planet} ${seed} wall glow without a pool`).toBeDefined()
           const dx = lx + c.centreX - mp!.x, dy = ly - mp!.surface, dz = lz + c.centreZ - mp!.z, d = Math.hypot(dx, dy, dz)
           lit = Math.max(lit, vol.rock.glow[i])
-          expect(d, `${planet} ${seed} wall glow far from its pool`).toBeLessThan(mp!.radius * MAGMA_LIGHT_REACH)
+          if (d > mp!.radius * 5) far = Math.max(far, vol.rock.glow[i])
+          expect(d, `${planet} ${seed} wall glow far from its pool`).toBeLessThan(mp!.radius * MAGMA_LIGHT_REACH[1])
           expect(dx * vol.rock.normals[i * 3] + dy * vol.rock.normals[i * 3 + 1] + dz * vol.rock.normals[i * 3 + 2], `${planet} ${seed} lit rock turned from its pool`).toBeLessThan(0.01)
           if (vol.rock.glow[i] < 0.02) continue
           for (let q = 0.25; q < 0.8; q += 0.05) {
@@ -233,6 +234,7 @@ describe('#705 Phase 3: Deep volcano interior chambers and catenary lava tubes',
         }
         if (mp) {
           expect(lit, `${planet} ${seed} the pool lights its chamber`).toBeGreaterThan(0.05)
+          expect(far, `${planet} ${seed} far wall and upper vault`).toBeLessThan(lit * 0.25)
           // The 4 m ground never stands over both the rock's floor and the lava: a black slit at the pool's edge.
           const floor = new Map<string, number[]>(), { positions: p, indices: ix } = vol.rock
           const X = mp.x - c.centreX, Z = mp.z - c.centreZ, rim = mp.radius + 3
