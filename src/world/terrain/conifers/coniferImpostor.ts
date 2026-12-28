@@ -58,6 +58,8 @@ export interface ImpostorVariant {
   near?: number
   /** Baked upright (bakeImpostors): it fades in over the first half of the band, ahead of its mesh leaving. */
   upright?: boolean
+  /** How full the picture's crown is drawn, 1 for as baked (ConiferVariantDef.fill). */
+  fill?: number
   /** Block origin in the atlas, in blocks. */
   col: number
   row: number
@@ -397,6 +399,10 @@ export interface TwigEdges {
   tiles: readonly (SprayTile | undefined)[]
   /** 0 for the plain edge, 1 for full twigs. */
   strength: () => number
+  /** How much light and shade the same spray draws inside the crown (#1498). */
+  shade: () => number
+  /** On top of each kind's own fill, for all of them. */
+  fill: () => number
 }
 /** Length of one spray along a bough in the tree's own metres, and how far a bough falls a metre out. */
 const TWIG_LENGTH = 2.4
@@ -438,6 +444,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   const pick = (f: (v: ImpostorVariant) => number): THREE.Node<'float'> => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let node: any = float(f(table[0]))
+    if (table.every(v => f(v) === f(table[0]))) return node
     for (let i = 1; i < table.length; i++) node = form.z.greaterThan(i - 0.5).select(float(f(table[i])), node)
     return node as THREE.Node<'float'>
   }
@@ -448,7 +455,6 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   const meshReach = table.some(v => (v.near ?? 0) > 0) ? max(near, pick(v => v.near ?? 0)) : near
   // Every pictured tree's impostor is whole by the middle of the band, where its 3D mesh starts
   // to leave (coniferMaterial.ts leavesLate), so one of the two forms is always solid (#1109).
-  const upright = table.some(v => v.upright) ? pick(v => v.upright ? 1 : 0) : float(0)
   const riseBand = band.mul(0.5)
 
   // Three baked views round the true direction, blended by barycentric weight, so the
@@ -469,6 +475,8 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   const twigAt = twigs ? varyingProperty('vec2', 'vImpostorTwigAt') : null
   const twigHow = twigs ? varyingProperty('vec4', 'vImpostorTwigHow') : null
   const twigStrength = twigs ? uniform(twigs.strength()).onRenderUpdate(() => twigs.strength()) : null
+  const twigShade = twigs ? uniform(twigs.shade()).onRenderUpdate(() => twigs.shade()) : null
+  const allFill = twigs ? uniform(twigs.fill()).onRenderUpdate(() => twigs.fill()) : float(1)
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   material.positionNode = Fn((_: unknown[], builder: any) => {
@@ -547,9 +555,9 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     // Texels per pixel, for keeping the outline as full in small mips as at full size.
     const pixels = radius.mul(height).mul(2 * pictureExtent(atlas.frame)).div(dist).mul(400)
     const level = max(float(0), log2(float(atlas.frame).div(max(pixels, 1))))
-    // The upright bake fills gaps between sprays. A gain of 0.68 gives
-    // it a cutoff near 0.74 at handover. Keep the distant mip boost.
-    const gain = level.mul(0.15).add(1).mul(upright.mul(-0.32).add(1))
+    // The bake closes gaps between sprays. A kind's fill below 1 opens them again:
+    // 0.68 cuts at 0.74 at the handover. Keep the distant mip boost.
+    const gain = level.mul(0.15).add(1).mul(pick(v => v.fill ?? (v.upright ? 0.68 : 1))).mul(allFill)
     whole.assign(vec4(shownShare, yaw, gain, form.w))
     if (twigs) {
       const levels = twigs.sprays.mipmaps as unknown as { data: ArrayLike<number>; width: number }[] | undefined
@@ -583,13 +591,8 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   // Twigs need an edge wider than the one texel the bake gives. The normal picture's alpha is the same
   // coverage, so there it is read one mip down: a wider, softer edge for no read of its own.
   const normalTex = blend(atlas.normal, twigHow?.w)
-  // The meshes' instance tint, warm-shifted as coniferForest.ts sets it.
-  material.colorNode = colorTex.rgb.mul(vec3(tint, tint.mul(0.98), tint.mul(0.94)))
-  // Mips average coverage away; give it back so a far crown stays solid.
-  // Masked by the screen-door dither in maskNode (never opacity, #1158), arriving over the first
-  // half of the handover band while the 3D mesh stays solid (#1109).
-  material.maskNode = fade.greaterThanEqual(ditherThreshold())
-  material.opacityNode = twigs ? Fn(() => {
+  // One spray read serves the edge, the gaps and the shade between the leaves.
+  const twig = twigs ? (() => {
     // Leaf texels only: a trunk keeps its plain edge.
     const how = twigHow!.z.mul(smoothstep(0.35, 0.65, normalTex.z))
     // Sprays run out from the trunk and down, mirrored end to end and side to side so nothing jumps
@@ -599,8 +602,18 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     const along = mirror(out.add(sin(y.mul(1.9 * TWIG_LENGTH)).mul(0.31)).add(yawV.mul(1.7)) as THREE.Node<'float'>)
     const side = mirror(y.add(out.mul(TWIG_FALL)).mul(twigTile!.z.div(twigTile!.w)) as THREE.Node<'float'>)
     const spray = texture(twigs.sprays, twigTile!.xy.add(vec2(along, side).mul(twigTile!.zw))).a
-    return mix(colorTex.a, normalTex.a, how).mul(coverageGain).add(spray.sub(twigHow!.y).mul(twigHow!.x).mul(how))
-  })() : colorTex.a.mul(coverageGain)
+    return { how, lean: spray.sub(twigHow!.y).mul(how) }
+  })() : null
+  // The meshes' instance tint, warm-shifted as coniferForest.ts sets it. A leaf of the spray is
+  // lighter than the picture and a gap darker, which leaves the crown's mean as baked (#1498).
+  const leaves = colorTex.rgb.mul(vec3(tint, tint.mul(0.98), tint.mul(0.94)))
+  material.colorNode = twig ? leaves.mul(twig.lean.mul(twigShade!).add(1)) : leaves
+  // Mips average coverage away; give it back so a far crown stays solid.
+  // Masked by the screen-door dither in maskNode (never opacity, #1158), arriving over the first
+  // half of the handover band while the 3D mesh stays solid (#1109).
+  material.maskNode = fade.greaterThanEqual(ditherThreshold())
+  material.opacityNode = twig ? mix(colorTex.a, normalTex.a, twig.how).mul(coverageGain).add(twig.lean.mul(twigHow!.x))
+    : colorTex.a.mul(coverageGain)
   material.alphaTest = CONIFER_ALPHA_CUTOFF
   // Multisampled desktop targets resolve partial needle coverage; single-sample mobile (views === 2)
   // skips alphaToCoverage so WGSL omits per-pixel fwidth + smoothstep across hundreds of quads (#1193).
