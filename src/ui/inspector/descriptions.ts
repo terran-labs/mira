@@ -204,6 +204,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'world.crabBurrowMark': 'How dark the mark is that a beach crab leaves in the sand when it burrows. 0 leaves no mark.',
   'terrain.alpineValleyPilot': 'Opens the treeless Alpine foothill-to-summit valley, mica-lit granite faces, and raised bedrock lookout turnout on Alpine seed 373048.',
   'terrain.alpineAscent': 'Adds detailed forest, granite and snow to Alpine. Seed 373048 also includes the mountain drive.',
+  'terrain.grassTone': 'How bright the grass blades of an Alpine meadow are. At 1 they are a darker green than the ground they grow from; at 2 they are as bright as the turf under them.',
   'terrain.alpineRelief': 'Shapes the ground around the starting pad in Alpine Ascent. Changing this can shift the ground under a parked vehicle.',
   'capture.farObjects': 'Offline capture override for far-object draw reach in metres (landmarks, trees, arches, grottos, caves, rocks). 0 keeps ordinary tier limits.',
   'capture.shadowFar': 'Offline capture override for sun-shadow cascade reach in metres. 0 keeps the ordinary 1,000 m cap.',
