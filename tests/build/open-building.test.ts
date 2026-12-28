@@ -157,7 +157,7 @@ describe('who may build', () => {
   const here = { seed: 4242, nameSeed: 77 }
 
   it('starts closed for whoever comes while an emptied public planet still keeps its world, and whoever had opened it may say so again', () => {
-    for (const wait of [PUBLIC_EMPTY_MS - 5000, PUBLIC_EMPTY_MS + 5000]) for (const returns of [false, true]) {
+    for (const wait of [PUBLIC_EMPTY_MS - 5000, PUBLIC_EMPTY_MS + 5000]) for (const says of [undefined, false, true]) {
       room = new Room('public-ice', { now: () => clock })
       const host = visit('Host', here)
       open(host)
@@ -167,10 +167,12 @@ describe('who may build', () => {
       expect(room.snapshot().params[buildEveryone.def.id]).toBe(true)
       room.disconnect(host.peer)
       for (let t = 0; t < wait; t += 1000) { clock += 1000; room.tick() }
-      const next = visit('Next', { seed: 9, nameSeed: 9 }, '', undefined, { startedWorld: returns }, { [buildEveryone.def.id]: true })
-      const seed = wait < PUBLIC_EMPTY_MS ? here.seed : 9
-      expect(room.snapshot().params, `${wait} ms, returns ${returns}`).toMatchObject({ ...closed, 'world.seed': seed, [buildEveryone.def.id]: returns })
-      expect(next.welcome.params[buildEveryone.def.id] ?? false).toBe(returns)
+      const next = visit('Next', { seed: 9, nameSeed: 9 }, '', undefined, { startedWorld: says }, { [buildEveryone.def.id]: true })
+      const seed = wait < PUBLIC_EMPTY_MS ? here.seed : 9, returns = says === true, what = `${wait} ms, says ${says}`
+      // Somebody new says nothing of it and builds here at once. Somebody cut off from a world another started waits for them.
+      expect(next.copy.isBuilder, what).toBe(says !== false)
+      expect(room.snapshot().params, what).toMatchObject({ ...closed, 'world.seed': seed, [buildEveryone.def.id]: returns })
+      expect(next.welcome.params[buildEveryone.def.id] ?? false, what).toBe(returns)
     }
   })
 
