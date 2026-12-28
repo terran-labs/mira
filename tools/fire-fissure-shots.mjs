@@ -38,7 +38,7 @@ const seeds = flag('seeds', '333581,805284').split(',').map(Number)
 const sizes = flag('sizes', 'desktop').split(',')
 const hours = flag('hours', '22.97,12').split(',').map(Number)
 const countOnly = process.argv.includes('--count-only')
-const poses = flag('poses', 'owner,grand,far,near,above,steep,end').split(',')
+const poses = flag('poses', 'owner,lip,foot,grand,far,near,above,steep').split(',')
 const overrides = flag('set', '').split(',').filter(Boolean).map((pair) => pair.split(':'))
 await mkdir(out, { recursive: true })
 setTimeout(() => { console.log('fire-fissure-shots: deadline reached, giving up'); process.exit(2) }, 25 * 60 * 1000).unref()
@@ -56,7 +56,39 @@ async function prepare(seed) {
   const lengthOf = (l) => { let sum = 0; for (let i = 0; i + 4 < l.points.length; i += 4) sum += Math.hypot(l.points[i + 4] - l.points[i], l.points[i + 6] - l.points[i + 2]); return sum }
   const per = f.mountains.map((m, mi) => f.lines.filter((l) => l.mountain === mi).reduce((sum, l) => sum + lengthOf(l), 0))
   const mi = per.indexOf(Math.max(...per)), m = f.mountains[mi]
-  const found = { owner: null, grand: null, far: null, near: null, above: null, steep: null, join: null, end: null }
+  const found = { owner: null, grand: null, lip: null, foot: null, far: null, near: null, above: null, steep: null, join: null, end: null }
+  {
+    // The closest a player comes: on the plain where a great fissure comes down. On the owner's world the one in
+    // the middle of his view; elsewhere the hottest. `lip` stands 9 m off its lowest wide place and looks across
+    // at it; `foot` stands there and looks up along it. The car is parked behind and to one side, out of the way.
+    const aim = seed === 333581 ? [256, 87] : null
+    let line = null, score = -Infinity
+    f.lines.forEach((l) => {
+      if (l.stream) return
+      let peak = 0, near = Infinity
+      for (let i = 0; i < l.points.length; i += 4) { peak = Math.max(peak, l.points[i + 3]); if (aim) near = Math.min(near, Math.hypot(l.points[i] - aim[0], l.points[i + 2] - aim[1])) }
+      const sc = aim ? -near : peak * l.points.length
+      if (sc > score) { score = sc; line = l }
+    })
+    if (line) {
+      const q = line.points
+      // Its lowest place that is still wide.
+      let low = -1
+      for (let i = 0; i < q.length; i += 4) if (q[i + 3] > 0.3 && (low < 0 || q[i + 1] < q[low + 1])) low = i
+      if (low < 0) low = q.length - 4
+      const other = low >= 8 ? low - 8 : Math.min(q.length - 4, low + 8)
+      let ox = q[low] - q[other], oz = q[low + 2] - q[other + 2]
+      // Away from the wall: the way the ground falls there.
+      const gx = t.heightAt(q[low] + 4, q[low + 2]) - t.heightAt(q[low] - 4, q[low + 2]), gz = t.heightAt(q[low], q[low + 2] + 4) - t.heightAt(q[low], q[low + 2] - 4)
+      if (Math.hypot(gx, gz) > 0.4) { ox = -gx; oz = -gz }
+      const ol = Math.hypot(ox, oz) || 1; ox /= ol; oz /= ol
+      const sx = q[low] + ox * 9, sz = q[low + 2] + oz * 9, sy = t.heightAt(sx, sz)
+      const car = [sx + ox * 10 - oz * 9, t.heightAt(sx + ox * 10 - oz * 9, sz + oz * 10 + ox * 9), sz + oz * 10 + ox * 9]
+      found.lip = { car, yaw: Math.atan2(-ox, -oz), camera: [sx, sy + 1.7, sz], look: [q[low], q[low + 1] + 2, q[low + 2]], fov: 60, subject: [+q[low].toFixed(1), +q[low + 1].toFixed(1), +q[low + 2].toFixed(1)] }
+      const up = Math.max(0, low - 4 * Math.min(12, Math.floor(low / 4)))
+      found.foot = { car, yaw: Math.atan2(-ox, -oz), camera: [sx - oz * 3, sy + 1.7, sz + ox * 3], look: [q[up], q[up + 1], q[up + 2]], fov: 60 }
+    }
+  }
   {
     // The eye of tools/fissure-view.ts: the lowest dry ground 170 to 250 m from the grandest mountain, looking at
     // its middle. The planet is small: at 250 m the ground has already bent 54 m down, and the aim goes with it.
