@@ -17,13 +17,13 @@ import { generateTerrain } from '../../../src/world/terrain/generate'
 registerHooks({ load: (url, context, next) => url.endsWith('.css') ? { format: 'module', source: 'export {}', shortCircuit: true } : next(url, context) })
 const { buildArchShape } = await import('../../../src/world/arch/archShapes')
 
-const { bankDepths, rampCorners } = await import('../../../tests/world/archRampSlope')
+const { bankDepths, rampCorners, slopeGround, hollowGround } = await import('../../../tests/world/archRampSlope')
 const asked = process.argv.slice(2)
 if (!asked.length || asked.includes('slope')) {
-  for (const corner of rampCorners()) {
-    console.log('slope', corner)
+  for (const ground of [slopeGround, hollowGround]) for (const corner of rampCorners(ground)) {
+    console.log(ground.name, corner)
     const { stone, seen, upright } = corner
-    if (!(stone <= 0 && upright === 0 && Math.abs(seen - stone) < 0.001)) process.exitCode = 1
+    if (!(corner.depth >= 0 && stone <= 0 && upright === 0 && Math.abs(seen - stone) < 0.001)) process.exitCode = 1
   }
 }
 if (asked.length === 1 && asked[0] === 'slope') process.exit()
@@ -48,7 +48,7 @@ for (const name of cases) {
     const run = archRampRun(d => ground(0, dir * (start + d))), z = dir * (start + run.length)
     const depths = bankDepths(shape, ground, dir * start, z)
     banks.push(...depths)
-    if (Math.min(...depths) < 0) exposed.add(name)
+    if (Math.min(...depths) < 0) { exposed.add(name); process.exitCode = 1 }
     let old = -Infinity, now = -Infinity
     for (const { position: v, index } of shape.lods) {
       let span = 0
