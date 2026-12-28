@@ -1483,7 +1483,7 @@ export class ProceduralTerrain implements Terrain {
   /** The ice sheet's top on solid ice, or -Infinity when the sea is open. */
   private iceTop = -Infinity
   /** Open leads in the frozen sea (#892): the plan, and the ice top on the terrain's grid (null with no leads, when the ice is the flat slab). */
-  private readonly leads = new LeadKeeper()
+  private leads = new LeadKeeper()
   /** The walls at the edges of `leads.plan`: ground shaped in a lead cuts its shelf again, and leaves them as they are. */
   private leadWalls: { plan: LeadPlan; tiles: WallTile[] } | null = null
   /** Plan the leads again when the world, the settled sea level or their shape changes, and hand them to the ice, the map and the animals. */
@@ -1492,12 +1492,21 @@ export class ProceduralTerrain implements Terrain {
   }
   /** The leads just planned, handed on. In pieces for the first world (#866). */
   private *handOverLeads(): Generator<SliceStep, void> {
-    const { plan, tops } = this.leads
-    const shelf = tops ? yield* shelfGeometrySteps(this.data, plan, tops) : null
-    if (this.leadWalls?.plan !== plan) this.leadWalls = { plan, tiles: tops ? yield* leadWallTilesSteps(plan) : [] }
-    setSeaLeads(Boolean(tops), (x, z) => leadEdgeAt(plan, x, z), shelf, plan, this.leadWalls.tiles)
-    this.liquidCacheCount = 0
-    this.replanBears()
+    const publish = yield* this.leadSteps(this.data, this.leads)
+    publish()
+  }
+  /** The shelf and walls can be cut ahead of time. Publish them only with their ground. */
+  private *leadSteps(data: TerrainData, leads: LeadKeeper): Generator<SliceStep, () => void> {
+    const { plan, tops } = leads
+    const shelf = tops ? yield* shelfGeometrySteps(data, plan, tops) : null
+    const tiles = this.leadWalls?.plan === plan ? this.leadWalls.tiles : tops ? yield* leadWallTilesSteps(plan) : []
+    return () => {
+      this.leads = leads
+      this.leadWalls = { plan, tiles }
+      setSeaLeads(Boolean(tops), (x, z) => leadEdgeAt(plan, x, z), shelf, plan, tiles)
+      this.liquidCacheCount = 0
+      this.replanBears()
+    }
   }
   /** The ice top at (x, z): the sheet, shelving down into each open lead (-Infinity under open water or with no frozen sea). */
   private iceTopHere(x: number, z: number): number {
@@ -1507,8 +1516,8 @@ export class ProceduralTerrain implements Terrain {
     const top = iceTopAt(this.data, tops, x, z) + lift
     return top < this.iceTop - LEAD_WATER_EPS ? top : this.iceTop
   }
-  private seaIsIce(): boolean {
-    return seaFrozen() && this.data.settings.dry <= 0 && !isLandlocked(this.data.settings) && (worldSeaKind.value as number) === 1
+  private seaIsIce(data = this.data): boolean {
+    return seaFrozen() && data.settings.dry <= 0 && !isLandlocked(data.settings) && (worldSeaKind.value as number) === 1
   }
   /** Keep the ice with the heightfield's window and the sea level, or remove it. */
   private syncIce(): void {
@@ -2092,6 +2101,25 @@ export class ProceduralTerrain implements Terrain {
   }
   private serial = 0
 
+  /** Keep the old ground live right up to the swap. Only the worker's finished openings are
+   * safe to use ahead of time. Closing terrainColliderSteps removes all its parked chunks. */
+  private *crossingGround(data: TerrainData, site: ArchSite, atOnce: boolean): Generator<SliceStep, {
+    colliders: RAPIER.Collider[]; publishIce?: () => void
+  } | undefined> {
+    let publishIce: (() => void) | undefined
+    if (this.seaIsIce(data) && (!data.shaped || data.made)) {
+      const leads = new LeadKeeper(), previous = data.worldArch
+      data.worldArch = site
+      try {
+        yield* leads.syncSteps(data, this.version + 1, true)
+        publishIce = yield* this.leadSteps(data, leads)
+      } finally { data.worldArch = previous }
+    }
+    const [x, , z] = atOnce ? site.pose.p : [0, 0, 0], { cell } = data
+    const colliders = yield* terrainColliderSteps(this.game.world, data, Math.round(x / cell) * cell, Math.round(z / cell) * cell, true)
+    return { colliders, publishIce }
+  }
+
   private *rebuildSteps(token: number, atOnce = false): Generator<SliceStep> {
     this.fireRefresh?.drop()
     const superseded = () => token !== 0 && this.building !== token
@@ -2141,6 +2169,27 @@ export class ProceduralTerrain implements Terrain {
       yield
       if (superseded()) return
       mark = performance.now()
+    }
+    let parked: { colliders: RAPIER.Collider[]; publishIce?: () => void } | undefined
+    if (token && !asked && worldArch.value && this.crossingCovered?.() && ready?.realHoles && !realHoleTrial()) {
+      const site = ready.data.worldArch ?? this.worldArchKnown(archSeaNow(), ready.data)
+      if (site) {
+        adoptRealHoleState(ready.data, ready.realHoles)
+        const steps = this.crossingGround(ready.data, site, atOnce)
+        const cancel = () => { steps.return(undefined) }
+        try {
+          this.finishPart = cancel
+          for (;;) {
+            const step = steps.next()
+            if (step.done) { parked = step.value; break }
+            yield step.value
+            if (superseded()) return
+          }
+        } finally {
+          if (this.finishPart === cancel) this.finishPart = undefined
+          cancel()
+        }
+      }
     }
     // New ground under the sea: no glide across it, the sea simply stands at the setting.
     this.replacing = true
@@ -2195,7 +2244,7 @@ export class ProceduralTerrain implements Terrain {
     const forest = crossing ? this.trees.rebuildSteps() : undefined
     const colliderStart = longFrames.start()
     try {
-      this.unseen?.sleepAll()
+      this.unseen?.sleepAll(parked && new Set(parked.colliders))
       if (reshaping) this.colliders = reshapeTerrainColliders(this.game.world, this.colliders, this.data, this.colliderX, this.colliderZ)
       else {
         if (this.colliders) for (const c of this.colliders) this.game.world.removeCollider(c, true)
@@ -2203,7 +2252,8 @@ export class ProceduralTerrain implements Terrain {
         const [x, , z] = (atOnce && this.worldArchSite()?.pose.p) || [0, 0, 0], { cell } = this.data
         this.colliderX = Math.round(x / cell) * cell
         this.colliderZ = Math.round(z / cell) * cell
-        this.colliders = createTerrainColliders(this.game.world, this.data, this.colliderX, this.colliderZ)
+        this.colliders = parked?.colliders ?? createTerrainColliders(this.game.world, this.data, this.colliderX, this.colliderZ)
+        if (parked) for (const c of parked.colliders) c.setEnabled(true)
       }
       this.unseen?.stopMouths(this.data)
       forest?.next()
@@ -2215,6 +2265,7 @@ export class ProceduralTerrain implements Terrain {
     this.mapHold = !reshaping ? -1 : this.mapHold < 0 ? this.version : this.mapHold
     this.version++
     // After the version moves on, or the leads would be planned again at the next step.
+    parked?.publishIce?.()
     this.iceDirty = true; this.syncIce()
     console.info(`terrain regenerated: seed ${this.seed}, ${this.lastGenerateMs.toFixed(0)} ms${ready ? ' off the main thread' : ''}`)
     // Its listeners are told, with the ground it replaced (regeneratedByReshape, groundRiseAt).
@@ -3442,12 +3493,12 @@ export class ProceduralTerrain implements Terrain {
   private findWorldArch(sea: ArchSea): ArchSite {
     return this.worldArchKnown(sea) ?? archSite(this.worldArchGround(sea), this.worldArchRecipe(), this.data.seed)
   }
-  private worldArchRecipe(): string { return recipeIdForLook(Math.round(this.data.settings.look)) ?? 'volcanic' }
+  private worldArchRecipe(data = this.data): string { return recipeIdForLook(Math.round(data.settings.look)) ?? 'volcanic' }
   /** The place already found under everything the search reads: by the far view's worker, or while the sea moved in play. */
-  private worldArchKnown(sea: ArchSea): ArchSite | undefined {
+  private worldArchKnown(sea: ArchSea, data = this.data): ArchSite | undefined {
     // A trial of other cave openings changes the ground under the same settings.
     if (realHoleTrial()) return undefined
-    const key = ProceduralTerrain.worldArchKey(this.worldArchRecipe(), this.data.seed, this.data.settings, sea)
+    const key = ProceduralTerrain.worldArchKey(this.worldArchRecipe(data), data.seed, data.settings, sea)
     return [this.worldArchFound, this.worldArchMoved].find(found => found?.key === key)?.site
   }
   private worldArchGround(sea: ArchSea): ArchGround {

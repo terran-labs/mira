@@ -318,6 +318,7 @@ function* chunkWindowSteps(
   meta: ChunkGridMeta,
   centreX: number,
   centreZ: number,
+  parked = false,
 ): Generator<SliceStep, void> {
   if (!Number.isFinite(centreX) || !Number.isFinite(centreZ)) return
   const { data, specs, active } = meta
@@ -377,6 +378,7 @@ function* chunkWindowSteps(
       }
       if (!col) {
         col = createChunkCollider(world, data, spec, tx, tz)
+        if (parked) col.setEnabled(false)
         listChanged = true
       }
       map.set(k, col)
@@ -457,7 +459,7 @@ export function reshapeTerrainColliders(
 }
 
 /** `createTerrainColliders`, a piece at a time. Closed early, it takes back the colliders it had made. */
-export function* terrainColliderSteps(world: RAPIER.World, data: TerrainData, cx = 0, cz = 0): Generator<SliceStep, RAPIER.Collider[]> {
+export function* terrainColliderSteps(world: RAPIER.World, data: TerrainData, cx = 0, cz = 0, parked = false): Generator<SliceStep, RAPIER.Collider[]> {
   const state = realHoleState(data)
   if (!state) return [createTerrainCollider(world, data, cx, cz)]
   const specs = getChunkSpecs(data, state)
@@ -467,7 +469,7 @@ export function* terrainColliderSteps(world: RAPIER.World, data: TerrainData, cx
   const meta: ChunkGridMeta = { data, specs, active }
   let whole = false
   try {
-    yield* chunkWindowSteps(world, out, meta, cx, cz)
+    yield* chunkWindowSteps(world, out, meta, cx, cz, parked)
     whole = true
   } finally {
     if (!whole) for (const map of active) for (const collider of map.values()) world.removeCollider(collider, false)

@@ -43,8 +43,8 @@ export class UnseenSolids {
   constructor(private readonly world: RAPIER.World) {}
 
   /** Just before new ground is made: nothing that stands on the old may be met on the new. */
-  sleepAll(): void {
-    this.world.colliders.forEach(c => { this.put(c) })
+  sleepAll(ground?: ReadonlySet<RAPIER.Collider>): void {
+    this.world.colliders.forEach(c => { if (!ground?.has(c)) this.put(c) })
   }
 
   /** Whatever scenery `make` makes sleeps. Cheap enough for every frame: only what is made meanwhile is looked at. */
