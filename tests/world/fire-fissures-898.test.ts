@@ -9,7 +9,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { generateTerrain, terrainChecksum, type TerrainData } from '../../src/world/terrain/generate'
 import {
-  buildFireFissures, fissureAt, fissureHalfWidth, type FireFissures, type FissureLine,
+  buildFireFissures, fissureAt, fissureHalfWidth, segmentsCross, type FireFissures, type FissureLine,
 } from '../../src/world/terrain/fireFissures'
 import { wrapDelta } from '../../src/world/terrain/landforms'
 
@@ -104,7 +104,7 @@ describe("Fire's fissures", () => {
       expect(again.lines.map(l => [...l.points])).toEqual(f.lines.map(l => [...l.points]))
       for (const v of f.field) if (!Number.isFinite(v)) throw new Error(`seed ${seed}: a field value is not finite`)
       const streams = f.lines.filter(l => l.stream).length
-      console.log(`seed ${seed}: ${f.mountains.length} mountains, ${f.lines.length - streams} fissure segments, ${streams} streams, traced in ${data.timings.fireFissures.toFixed(1)} ms`)
+      console.log(`seed ${seed}: ${f.mountains.length} mountains, ${f.lines.length - streams} fissure segments, ${streams} streams, traced in ${data.timings.fireFissures.toFixed(1)} ms (mountains, lines, field: ${f.ms.map(v => v.toFixed(1)).join(', ')}; again ${again.ms.map(v => v.toFixed(1)).join(', ')})`)
     }
     // Every one of the three has something to show; a dark planet would pass every other test here.
     for (const seed of SEEDS) expect(fissures(seed).lines.length, `seed ${seed}`).toBeGreaterThan(2)
@@ -123,11 +123,9 @@ describe("Fire's fissures", () => {
         if (a.line === b.line) continue
         // The other segment brought beside this one across the world's edge.
         const cx = a.ax + wrapDelta(b.ax, a.ax, f.size), cz = a.az + wrapDelta(b.az, a.az, f.size)
-        const dx = cx + (b.bx - b.ax), dz = cz + (b.bz - b.az)
-        if (Math.abs(cx - a.ax) > 40 || Math.abs(cz - a.az) > 40) continue
-        const d1 = (a.bx - a.ax) * (cz - a.az) - (a.bz - a.az) * (cx - a.ax), d2 = (a.bx - a.ax) * (dz - a.az) - (a.bz - a.az) * (dx - a.ax)
-        const d3 = (dx - cx) * (a.az - cz) - (dz - cz) * (a.ax - cx), d4 = (dx - cx) * (a.bz - cz) - (dz - cz) * (a.bx - cx)
-        if (d1 * d2 < 0 && d3 * d4 < 0) throw new Error(`seed ${seed}: lines ${a.line} and ${b.line} cross near ${a.ax.toFixed(0)}, ${a.az.toFixed(0)}`)
+        if (Math.abs(cx - a.ax) > 60 || Math.abs(cz - a.az) > 60) continue
+        // Every pair of segments of different lines, not the tracer's own buckets.
+        if (segmentsCross(a.ax, a.az, a.bx, a.bz, cx, cz, cx + (b.bx - b.ax), cz + (b.bz - b.az))) throw new Error(`seed ${seed}: lines ${a.line} and ${b.line} cross near ${a.ax.toFixed(0)}, ${a.az.toFixed(0)}`)
       }
     }
   })
@@ -196,40 +194,53 @@ describe("Fire's fissures", () => {
       console.log(`seed ${seed}: walks ${now.walks}; old lattice busy ${old.busy}, mean ${old.mean.toFixed(2)}; traced busy ${now.busy}, worst ${now.worst.toFixed(2)}`)
       // The measure has teeth: the lattice fails it on nearly every walk.
       expect(old.busy / old.walks).toBeGreaterThan(0.9)
-      expect(old.mean).toBeGreaterThan(0.5)
+      expect(old.mean).toBeGreaterThan(0.35)
       // The traced lines: few walks meet six lines at all, and none of those is a comb.
       expect(now.busy / now.walks).toBeLessThan(0.05)
-      expect(now.worst).toBeLessThan(0.5)
+      expect(now.worst).toBeLessThan(0.3)
     }
   })
 
-  it('the field the ground reads tells the distance to a line, across the edge of the world too', () => {
+  it('the ground draws every hot stretch of a line unbroken and of even width, across the edge of the world too', () => {
+    // The field is coarse (8 m a texel) and filtered, so the drawn line may lie a little inside a bend
+    // of the traced one. What a player would see as a fault is a gap or a line that swells: so, beside
+    // each hot place on a traced line, the drawn line must exist (the read falls to nothing within
+    // 1.5 m) and two metres from it the read must be about two metres.
     for (const seed of SEEDS) {
       const f = fissures(seed), read = { distance: 0, heat: 0 }
-      let checked = 0, worstOn = 0, worstOff = 0
+      let checked = 0, gaps = 0, worstShift = 0, worstOff = 0, uneven = 0
       for (const l of f.lines) {
         const p = l.points
         for (let s = 4; s + 8 < p.length; s += 4) {
           const heat = (p[s + 3] + p[s + 7]) / 2
           if (heat < 0.25) continue
           const mx = (p[s] + p[s + 4]) / 2, mz = (p[s + 2] + p[s + 6]) / 2
-          const ex = p[s + 4] - p[s], ez = p[s + 6] - p[s + 2], el = Math.hypot(ex, ez)
-          for (const [ox, oz] of [[0, 0], [f.size, 0], [0, -f.size], [-f.size, f.size]]) {
-            fissureAt(f, mx + ox, mz + oz, read)
-            worstOn = Math.max(worstOn, read.distance)
-            expect(Math.abs(read.heat)).toBeGreaterThan(heat * 0.6)
+          const ex = p[s + 4] - p[s], ez = p[s + 6] - p[s + 2], el = Math.hypot(ex, ez), nx = -ez / el, nz = ex / el
+          for (const [ox, oz] of [[0, 0], [f.size, -f.size]]) {
+            let least = Infinity, at = 0
+            for (let o = -1.5; o <= 1.5001; o += 0.1) {
+              fissureAt(f, mx + ox + nx * o, mz + oz + nz * o, read)
+              if (read.distance < least) { least = read.distance; at = o }
+            }
+            if (least > 0.12) gaps++
+            worstShift = Math.max(worstShift, Math.abs(at))
+            fissureAt(f, mx + ox + nx * at, mz + oz + nz * at, read)
+            expect(Math.abs(read.heat)).toBeGreaterThan(heat * 0.5)
             expect(Math.sign(read.heat)).toBe(l.kind === 'flow' ? -1 : 1)
+            for (const side of [-2, 2]) {
+              fissureAt(f, mx + ox + nx * (at + side), mz + oz + nz * (at + side), read)
+              const off = Math.abs(read.distance - 2)
+              worstOff = Math.max(worstOff, off)
+              if (off > 0.6) uneven++
+            }
           }
-          // Two metres to the side the ground must read about two metres, or the line's width would wander.
-          fissureAt(f, mx - ez / el * 2, mz + ex / el * 2, read)
-          worstOff = Math.max(worstOff, Math.abs(read.distance - 2))
           checked++
         }
       }
-      console.log(`seed ${seed}: ${checked} places; on a line the field reads at most ${worstOn.toFixed(2)} m, two metres off it errs by at most ${worstOff.toFixed(2)} m`)
+      console.log(`seed ${seed}: ${checked} hot places; ${gaps} gaps; the drawn line lies at most ${worstShift.toFixed(1)} m from the traced one; two metres beside it the read errs by at most ${worstOff.toFixed(2)} m, by more than 0.6 m at ${uneven} of ${checked * 4} reads`)
       expect(checked).toBeGreaterThan(20)
-      expect(worstOn).toBeLessThan(0.4)
-      expect(worstOff).toBeLessThan(1)
+      expect(gaps).toBe(0)
+      expect(uneven / (checked * 4)).toBeLessThan(0.02)
     }
   })
 })

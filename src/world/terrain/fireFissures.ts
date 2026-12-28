@@ -39,7 +39,7 @@ import { LOOK_KALRAITH, LOOK_OBSIDIAN } from './regionalGeology'
 import { HeightSampler } from './sampler'
 import { sampleGrid, volcanicSoilShareAt } from './surface'
 
-/** Texels per side of the field, the size of the bank fields it shares a texture with (lavaBanks.ts). */
+/** Texels per side of the field, the size of the bank fields it shares a texture with (lavaBanks.ts). A power of two: indices wrap by a mask. */
 export const FISSURE_N = 256
 /** The field knows a line out to this many texels from it. */
 export const FISSURE_REACH_CELLS = 5
@@ -92,9 +92,22 @@ export interface FireFissures {
   field: Float32Array
   lines: FissureLine[]
   mountains: FissureMountain[]
+  /** Milliseconds spent finding mountains, tracing lines and writing the field, for profiling. */
+  ms: [number, number, number]
 }
 
 const TAU = Math.PI * 2
+
+/**
+ * Do a-b and c-d cross at a point inside both? A meeting at an end of either (a stream leaving its
+ * fissure, or running into another stream) is not a crossing: one part in ten thousand of a segment.
+ */
+export function segmentsCross(ax: number, az: number, bx: number, bz: number, cx: number, cz: number, dx: number, dz: number): boolean {
+  const rx = bx - ax, rz = bz - az, sx = dx - cx, sz = dz - cz, det = rx * sz - rz * sx
+  if (Math.abs(det) < 1e-12) return false
+  const t = ((cx - ax) * sz - (cz - az) * sx) / det, u = ((cx - ax) * rz - (cz - az) * rx) / det
+  return t > 1e-4 && t < 1 - 1e-4 && u > 1e-4 && u < 1 - 1e-4
+}
 const between = (pair: readonly [number, number], t: number): number => pair[0] + (pair[1] - pair[0]) * t
 const clamp = (x: number, lo: number, hi: number): number => (x < lo ? lo : x > hi ? hi : x)
 const smooth = (lo: number, hi: number, x: number): number => {
@@ -137,6 +150,8 @@ export interface FissureTrace {
   /** Metres between traced points of a fissure and of a stream. */
   step: number
   streamStep: number
+  /** The most a stream may turn in one step, radians: 0.22 at 4 m is a bend 18 m in radius. */
+  streamTurn: number
 }
 export const FISSURE_TRACE: FissureTrace = {
   minHeight: 24, minRise: 16, spacing: 110,
@@ -145,7 +160,7 @@ export const FISSURE_TRACE: FissureTrace = {
   segment: [36, 126], bridge: [9, 23], offset: [2, 10], cold: 0.22,
   leak: 0.5, leakHeat: 0.45, streams: [1, 3],
   stream: [0.5, 1.4], streamLimits: [70, 340],
-  step: 6, streamStep: 4,
+  step: 6, streamStep: 4, streamTurn: 0.22,
 }
 
 type Pt = { x: number; z: number; y: number; heat: number }
@@ -159,7 +174,7 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
   const sampler = new HeightSampler(data)
   const h = (x: number, z: number): number => sampler.heightAt(x, z)
   const xs = (i: number): number => -half + (i + 0.5) * cell
-  const wrapIdx = (i: number): number => ((i % n) + n) % n
+  const wrapIdx = (i: number): number => i & (n - 1)
   const cellOf = (x: number): number => wrapIdx(Math.floor((x + half) / cell))
 
   // --- Where a line may lie -------------------------------------------------------------------
@@ -181,6 +196,7 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
   const glass = (x: number, z: number, y: number): number => 1 - volcanicSoilShareAt(sampler, x, z, y)
 
   // --- Mountains ------------------------------------------------------------------------------
+  const t0 = performance.now()
   const hc = new Float32Array(n * n)
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) hc[j * n + i] = h(xs(i), xs(j))
   const win = Math.max(2, Math.round(40 / cell))
@@ -225,6 +241,8 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
     mountains.push(m)
   }
 
+  const t1 = performance.now()
+
   // --- Keeping lines apart --------------------------------------------------------------------
   const lines: FissureLine[] = []
   /** Every laid segment, bucketed by field texel, for the exact crossing test: ax, az, bx, bz, line. */
@@ -241,8 +259,8 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
       if (k !== lastK) { visit(k); lastK = k }
     }
   }
-  /** Does a-b properly cross a segment of any line but `self` (and `also`)? Shared end points do not count. */
-  const crosses = (ax: number, az: number, bx: number, bz: number, self: number, also = -1): boolean => {
+  /** Does a-b cross a segment of any line but `self`? Meeting a line at an end of either segment is not a crossing. */
+  const crosses = (ax: number, az: number, bx: number, bz: number, self: number): boolean => {
     let hit = false
     visitSegCells(ax, az, bx, bz, k0 => {
       if (hit) return
@@ -252,13 +270,10 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
         if (!list) continue
         for (const s of list) {
           const line = segs[s + 4]
-          if (line === self || line === also) continue
+          if (line === self) continue
           // Bring the other segment beside this one across the wrap.
           const cx = ax + wrapDelta(segs[s], ax, size), cz = az + wrapDelta(segs[s + 1], az, size)
-          const dx = cx + (segs[s + 2] - segs[s]), dz = cz + (segs[s + 3] - segs[s + 1])
-          const d1 = (bx - ax) * (cz - az) - (bz - az) * (cx - ax), d2 = (bx - ax) * (dz - az) - (bz - az) * (dx - ax)
-          const d3 = (dx - cx) * (az - cz) - (dz - cz) * (ax - cx), d4 = (dx - cx) * (bz - cz) - (dz - cz) * (bx - cx)
-          if (d1 * d2 < 0 && d3 * d4 < 0) { hit = true; break }
+          if (segmentsCross(ax, az, bx, bz, cx, cz, cx + (segs[s + 2] - segs[s]), cz + (segs[s + 3] - segs[s + 1]))) { hit = true; break }
         }
       }
     })
@@ -389,20 +404,28 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
     const index = lines.length
     const e = TUNE.streamStep
     const pts: Pt[] = [{ x: from.x, z: from.z, y: from.y, heat: from.heat }]
-    let x = from.x, z = from.z, y = from.y, dx = 0, dz = 0, flat = 0, soil = 0, joins = -1, length = 0
+    let x = from.x, z = from.z, y = from.y, low = from.y, dx = 0, dz = 0, flat = 0, soil = 0, joins = -1, length = 0
     const fall = from.heat, cools = want * (0.5 + next() * 0.3)
     while (length < want) {
       const gx = (h(x + e, z) - h(x - e, z)) / (2 * e), gz = (h(x, z + e) - h(x, z - e)) / (2 * e)
       const slope = Math.hypot(gx, gz)
       flat = slope < 0.035 ? flat + 1 : 0
       if (flat >= 4 || slope < 1e-4) break
-      // Lava keeps a little of its heading, then the fall line takes it.
-      let nx = dx * 0.5 - gx / slope * 0.5, nz = dz * 0.5 - gz / slope * 0.5
-      let nl = Math.hypot(nx, nz) || 1
-      nx /= nl; nz /= nl
-      if (h(x + nx * e, z + nz * e) > y - 0.01) { nx = -gx / slope; nz = -gz / slope; nl = 1 }
+      // Lava has weight: it swings towards the fall line by so much a step and no more. That keeps its
+      // bends wider than the field's texels, which a line must be for the ground to draw it unbroken.
+      let nx = -gx / slope, nz = -gz / slope
+      if (dx !== 0 || dz !== 0) {
+        let turn = Math.atan2(nz, nx) - Math.atan2(dz, dx)
+        turn -= TAU * Math.round(turn / TAU)
+        // The ground wants it back the way it came: a hollow, where it stays.
+        if (Math.abs(turn) > 2.3) break
+        const a = Math.atan2(dz, dx) + clamp(turn, -TUNE.streamTurn, TUNE.streamTurn)
+        nx = Math.cos(a); nz = Math.sin(a)
+      }
       const tx = x + nx * e, tz = z + nz * e, ty = h(tx, tz)
-      if (ty > y - 0.01 || ty < 2) break
+      // Its swing may carry it a hand's breadth up a bank, never more above the lowest it has been.
+      if (ty > low + 0.2 || ty < 2) break
+      low = Math.min(low, ty)
       if (onRoad(tx, tz, 12) || nearPad(tx, tz)) break
       soil = glass(tx, tz, ty) < 0.5 ? soil + 1 : 0
       if (soil >= 3) break
@@ -418,14 +441,14 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
             const d = Math.hypot(wrapDelta(other.points[s], tx, size), wrapDelta(other.points[s + 2], tz, size))
             if (d < bestD && other.points[s + 1] <= ty + 0.25) { bestD = d; best = s }
           }
-          if (best >= 0 && !crosses(x, z, tx + wrapDelta(other.points[best], tx, size), tz + wrapDelta(other.points[best + 2], tz, size), index, near)) {
+          if (best >= 0 && !crosses(x, z, tx + wrapDelta(other.points[best], tx, size), tz + wrapDelta(other.points[best + 2], tz, size), index)) {
             pts.push({ x: tx + wrapDelta(other.points[best], tx, size), z: tz + wrapDelta(other.points[best + 2], tz, size), y: Math.min(y, other.points[best + 1]), heat: 0 })
             joins = near
           }
         }
         break
       }
-      if (crosses(x, z, tx, tz, index, far ? -1 : parent) || nearLava(tx, tz, 6)) break
+      if (crosses(x, z, tx, tz, index) || nearLava(tx, tz, 6)) break
       dx = nx; dz = nz; x = tx; z = tz; y = ty; length += e
       pts.push({ x, z, y, heat: 0 })
     }
@@ -440,7 +463,9 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
     lay({ kind: 'flow', stream: true, mountain: mi, family: fam, parent, joins, points: new Float32Array(0) }, pts)
   }
 
-  return { n, cell, size, field: rasterise(lines, n, size), lines, mountains }
+  const t2 = performance.now()
+  const field = rasterise(lines, n, size)
+  return { n, cell, size, field, lines, mountains, ms: [t1 - t0, t2 - t1, performance.now() - t2] }
 }
 
 /** The field for a set of lines: see the file note for what a texel holds. */
@@ -448,7 +473,7 @@ function rasterise(lines: readonly FissureLine[], n: number, size: number): Floa
   const cell = size / n, half = size / 2, reach = FISSURE_REACH_CELLS * cell
   const field = new Float32Array(n * n * 4)
   for (let k = 0; k < n * n; k++) field[k * 4 + 3] = reach
-  const wrapIdx = (i: number): number => ((i % n) + n) % n
+  const wrapIdx = (i: number): number => i & (n - 1)
   for (const line of lines) {
     const sign = line.kind === 'flow' ? -1 : 1
     const p = line.points
@@ -485,7 +510,7 @@ export function fissureAt(f: FireFissures, x: number, z: number, out: FissureRea
   const { n, cell, size, field } = f
   const gx = (x + size / 2) / cell - 0.5, gz = (z + size / 2) / cell - 0.5
   const i0 = Math.floor(gx), j0 = Math.floor(gz), fx = gx - i0, fz = gz - j0
-  const wrapIdx = (i: number): number => ((i % n) + n) % n
+  const wrapIdx = (i: number): number => i & (n - 1)
   let vx = 0, vz = 0, heat = 0, d = 0
   for (let c = 0; c < 4; c++) {
     const k = (wrapIdx(j0 + (c >> 1)) * n + wrapIdx(i0 + (c & 1))) * 4
