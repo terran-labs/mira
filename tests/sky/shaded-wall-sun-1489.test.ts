@@ -4,7 +4,7 @@
  */
 import { expect, it } from 'vitest'
 import * as T from 'three/webgpu'
-import { vec3 } from 'three/tsl'
+import { normalViewGeometry, vec3 } from 'three/tsl'
 import { SUN_WALL_DARK, SUN_WALL_LIT, TerminatorSunLight, setSunWall } from '../../src/world/sky/terminatorNodes'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 
@@ -16,9 +16,9 @@ it('takes the sun off a wall turned away from it and leaves level ground its eve
 })
 
 it('names the ground\'s own smooth normal, not the relief\'s', () => {
-  const material = createTerrainMaterial() as unknown as { __miraSunWall?: { normal: unknown }; headlightBaseNormal: unknown; normalNode: unknown }
-  expect(material.__miraSunWall?.normal).toBe(material.headlightBaseNormal)
-  expect(material.__miraSunWall?.normal).not.toBe(material.normalNode)
+  const material = createTerrainMaterial().material as unknown as { __miraSunWall?: { normal: unknown }; normalNode: unknown }
+  expect(material.__miraSunWall?.normal).toBe(normalViewGeometry)
+  expect(material.normalNode).not.toBe(normalViewGeometry)
 })
 
 it('asks that normal in the shader of a surface that names one, and in no other', () => {
