@@ -7,7 +7,7 @@ import { paddleClearings } from '../../../terrain/sceneryFootprints'
 import type { WorldFaunaContext } from '../../worldFauna'
 import type { Ground } from '../../worldFauna/sculpt'
 import { world, type Site } from './habitat'
-import { slabPlan, type SlabPlan } from './slabPlan'
+import { insideRim, slabPlan, type SlabPlan } from './slabPlan'
 
 const obstacles = new WeakMap<TerrainData, TerrainStaticObstacle[]>()
 export const slabObstacles = (data: TerrainData) => obstacles.get(data)
@@ -63,9 +63,15 @@ const {sin,cos} = Math
 const blend = T.MathUtils.lerp
 const clamp = (x: number) => Math.max(0,Math.min(1,x))
 
+/** Drifts at the foot and scratches on the deck share one transparent draw. */
+export function sandSheet() {
+  return {positions:[] as number[],colors:[] as number[],indices:[] as number[],soil:[] as number[]}
+}
+
 /** A single skin across the broken beds. Each station carries a stack
  * of ledges. The partings dip, die out and resume across a joint. */
-export function* sandstoneSteps(site: Site, plan: SlabPlan, ground: Ground, fine: boolean, mobile: boolean) {
+export function* sandstoneSteps(site: Site, plan: SlabPlan, ground: Ground, fine: boolean, mobile: boolean,
+  sheet?: ReturnType<typeof sandSheet>, data?: TerrainData) {
   const {outline,deck,ramp,wall,lip,sand} = plan
   const p: number[] = [], c: number[] = [], faces: number[] = []
   const palette = paletteFor(1)
@@ -150,9 +156,9 @@ export function* sandstoneSteps(site: Site, plan: SlabPlan, ground: Ground, fine
       const w=clamp((height-cut)*40+.18)
       const retreat=loss*w
       const swell=ledge+(.16*roll-.07-.1*j+.017*sin(34*s+height*9))*(1-.68*lift)-retreat
-      const sand=1-clamp((h-wash-.045)*8)
+      const foot=1-clamp((h-wash)*7)
       return point(u+du*swell,h,v+dv*swell,pale+.13*ripple,
-        (1-(1-ao)*(.32+.68*part))*(1-.44*j),sand)
+        (1-(1-ao)*(.32+.68*part))*(1-.44*j)*(1-.16*foot),.16*foot)
     })
     if (last.length) strip(last,ring,false)
     last=ring
@@ -201,17 +207,20 @@ export function* sandstoneSteps(site: Site, plan: SlabPlan, ground: Ground, fine
 
   // A pair of narrow fissures across the grain. The soft sides taper
   // away in the sand, leaving the walking surface intact.
+  // The upper beds can be missing on either side of the ramp.
+  const rim=edge.map((_,i)=>({u:p[(topFirst+i)*3],v:p[(topFirst+i)*3+2]}))
   if (fine) for (const [x,z,du,dv] of [[2.93,1.01,-1.31,.38],[-.77,-2.97,.57,1.43]]) {
     let prev:number[]=[]
     for (let k=0;k<=19;k++) {
       const t=k/19
       const u=x+t*du, v=z+t*dv+.026*sin(18*t)+.048*sin(8*t+seed)+.011*sin(41*t)
       const width=.019*(1.04-t)
+      if (!insideRim(rim,u*1.04,v*1.04)) { prev=[]; continue }
       const row=[-1,0,1].map(q=>{
         const a=u+q*dv*width,b=v-q*du*width
         return point(a,surface(a,b).h+(q ? .004 : .0015),b,.61,q ? .99 : .41,.1)
       })
-      if (k) strip(prev,row,false)
+      if (prev.length) strip(prev,row,false)
       prev=row
     }
   }
@@ -278,20 +287,38 @@ export function* sandstoneSteps(site: Site, plan: SlabPlan, ground: Ground, fine
   const under=flight.map(j=>point(toe+.053,ramp.foot.h-.095,p[j*3+2],.54,.94,1))
   strip(under,flight,false)
 
-  // Debris and a sinuous apron of wind-blown sand. Let the foot of
-  // the apron run under the terrain instead of leaving a hard joint.
-  let previous:number[] = []
-  for (const t of [0,.23,.68,1]) {
-    const line = edge.map(({u,v,du,dv,s,wash})=>{
-      const lee = .5+.5*sin(s*5+.7*sin(8*s)+seed)
-      const run = -.04+t*(.11+.31*lee)
-      const x=u+run*du, z=v+run*dv
-      const base = world(site,x,z)
-      const h = blend(wash,ground(base.x,base.z)-site.y,t)+(.045+.18*lee)*(1-t)**2-.059*t
-      return point(x,h,z,.72,.75+.25*t,.78+.22*t)
+  // Ground slopes and mineral content come from beneath the drift.
+  // Vary the depth in the lee of broken beds, then feather the last
+  // few centimetres into the terrain, including both sides of the cut.
+  if (sheet) {
+    const {positions,colors,indices,soil}=sheet
+    const n=edge.length
+    const slopes=edge.map(({u,v})=>{
+      const {x,z}=world(site,u,v)
+      const up=1/Math.hypot(1,ground(x-.5,z)-ground(x+.5,z),ground(x,z-.5)-ground(x,z+.5))
+      if (!data) return {up,mask:0}
+      const ix=Math.round((x+data.size/2)/data.cell), iz=Math.round((z+data.size/2)/data.cell)
+      return {up,mask:data.volcanic?.[iz*data.resolution+ix]??0}
     })
-    if (previous.length) strip(line,previous,false)
-    previous=line
+    for (const t of [0,.22,.42,.64,.83,1]) {
+      for (const [i,{u,v,s,j}] of edge.entries()) {
+        const lee=.5+.5*sin(s*5+.7*sin(8*s)+seed)
+        const lip=clamp(Math.min(i,n-i-1)/count)
+        const run=-.18+t*(.52+.16*lee+.04*j)
+        const x=u+run*cos(s), z=v+run*sin(s)
+        const q=world(site,x,z)
+        const base=ground(q.x,q.z)-site.y
+        const dune=lip*(.035+.105*lee+.056*j)*(1-t)**2
+        const k=positions.length/3
+        positions.push(x,base+.008+(data ? dune : 0),z)
+        const shade=data ? .73+.27*T.MathUtils.smoothstep(t,.19,.72) : .09
+        const opacity=(data ? .94 : .28)*lip*(1-T.MathUtils.smoothstep(t,.25,1))
+        colors.push(shade,shade,shade,opacity)
+        soil.push(slopes[i].up,slopes[i].mask,1)
+        if (i && t) indices.push(k-n-1,k-n,k-1,k-n,k,k-1)
+      }
+      yield
+    }
   }
 
   // Break the face into joint-bounded blocks. A thick heel and a

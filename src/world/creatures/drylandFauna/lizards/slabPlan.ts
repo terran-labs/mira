@@ -9,7 +9,7 @@ type Point = { u: number; v: number }
 type Sun = { x: number; y: number; z: number }
 const at = (u: number, v: number, h = deck) => ({ u, v, h })
 
-function inside(edge: readonly Point[], u: number, v: number) {
+export function insideRim(edge: readonly Point[], u: number, v: number) {
   let odd = false
   for (let i = 0, j = edge.length - 1; i < edge.length; j = i++) {
     const a = edge[j], b = edge[i]
@@ -64,7 +64,7 @@ export function slabPlan(site: Pick<Site,'seed'|'y'|'dx'|'dz'> & { rampY?: numbe
       if (u > ramp.foot.u) return undefined
       return deck + (ramp.foot.h - deck) * (u - ramp.head.u) / (ramp.foot.u - ramp.head.u)
     }
-    if (!inside(outline,u,v) || (u < wall.u && Math.abs(v) < wall.maxV)) return undefined
+    if (!insideRim(outline,u,v) || (u < wall.u && Math.abs(v) < wall.maxV)) return undefined
     return deck
   }
   // The inner buttress has a run of holds facing the court. Enter

@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { attribute, positionGeometry, vec3 } from 'three/tsl'
+import { attribute, float, mix, normalView, positionGeometry, vec3 } from 'three/tsl'
 import { faunaDetail, faunaRange } from '../../../../../shared/faunaParams'
 import { drain } from '../../../../core/sliced'
 import { stoneLook } from '../../../terrain/BenthicReef'
@@ -9,25 +9,35 @@ import { LodField, registerLodKind } from '../../../lod/lodTransitions'
 import type { WorldFaunaContext } from '../../worldFauna'
 import { joint, scenery, type Ground } from '../../worldFauna/sculpt'
 import { contact, square } from './board'
-import { restStart, type Match } from './games'
+import type { Match } from './games'
 import type { Site } from './habitat'
 import { hammockSteps } from './hammocks'
-import { ease } from './motion'
-import { sandstoneSteps } from './slab'
+import { angleDiff, ease } from './motion'
+import { sandSheet, sandstoneSteps } from './slab'
 import { slabPlan } from './slabPlan'
-import { basalt, pebbleCount, quartz, riverStone, stones, type Cargo } from './stones'
+import { pebbleCount, riverStone, stones, type Cargo } from './stones'
 import type { Hull } from './traffic'
 
 const sides=[-1,1]
-const rimCount=24, ringCount=5
+const rimCount=24, twigCount=10
 const levels=registerLodKind({
   id:'desert.lizardHome',levels:['near','far'],transition:'dither',shadow:'level',
   reaches:()=>[(faunaDetail.value ? 19 : 13)*Math.max(.1,faunaRange.value)],
 })
 
-export function courtMaterials(mobile:boolean) {
+export function courtMaterials(mobile:boolean,look?:WorldFaunaContext['look']) {
   const sand=scenery(new T.MeshStandardNodeMaterial({vertexColors:true,roughness:1,transparent:true,depthWrite:false}),mobile)
+  if (look) {
+    // The drifts sample the same world fields as the pond bank.
+    // The grid strokes (soil.z = 0) keep the deck's own grit.
+    const soil=attribute<'vec3'>('aSoil','vec3')
+    const earth=look.openGround(soil.x,soil.y,false)
+    sand.colorNode=mix(vec3(1),vec3(earth.col),soil.z)
+    sand.roughnessNode=mix(float(1),earth.roughness,soil.z)
+    sand.normalNode=mix(normalView,earth.normal(normalView),soil.z).normalize()
+  }
   const stone=scenery(new T.MeshStandardNodeMaterial({roughness:.92}),mobile)
+  const wood=scenery(new T.MeshStandardNodeMaterial({vertexColors:true,roughness:1}),mobile)
   const bed=scenery(new T.MeshStandardNodeMaterial({vertexColors:true,roughness:1,side:T.DoubleSide}),mobile)
   const pebble=scenery(new T.MeshStandardNodeMaterial({vertexColors:true,roughness:.93}),mobile)
   // The Desert arches' sediment, pits and grain at hand scale. The
@@ -40,7 +50,7 @@ export function courtMaterials(mobile:boolean) {
   rock.roughnessNode=layer.roughness
   rock.normalNode=layer.normal()
   for (const m of [bed,rock,pebble]) m.maskNode=lodDitherKeep(attribute<'float'>('lodFade','float'))
-  return {sand,stone,rock,bed,pebble,dispose(){ sand.dispose(); stone.dispose(); rock.dispose(); bed.dispose(); pebble.dispose() }}
+  return {sand,stone,wood,rock,bed,pebble,dispose(){ sand.dispose(); stone.dispose(); wood.dispose(); rock.dispose(); bed.dispose(); pebble.dispose() }}
 }
 
 function carving(shape:T.BufferGeometry,material:T.Material,count:number,name:string,mobile:boolean) {
@@ -54,19 +64,85 @@ function carving(shape:T.BufferGeometry,material:T.Material,count:number,name:st
 function scratches(shape:T.BufferGeometry,material:T.Material,mobile:boolean) {
   const mesh=new T.Mesh(shape,material)
   mesh.receiveShadow=!mobile
-  mesh.userData.waterSortExempt='Scratched into dry sand on the sandstone deck'
+  mesh.userData.waterSortExempt='Dry sand on the deck and against the foot of the rock'
   return mesh
 }
+
+// A snapped twig with one worn fork. Local X runs along the bark,
+// local Z gives the bow, so each instance can bend a little differently.
+function twigShape() {
+  const p:number[]=[], c:number[]=[], indices:number[]=[]
+  const sides=7
+  function limb(rows:number[][]) {
+    const start=p.length/3
+    for (const [i,[x,z,r]] of rows.entries()) {
+      const first=p.length/3
+      for (let j=0;j<sides;j++) {
+        const a=j*2*Math.PI/sides
+        const stripped=i===0 || i===rows.length-1
+        const k=stripped ? 1.6 : .84+.21*Math.sin(9*j+3*i)
+        p.push(x+(stripped ? .004*Math.sin(5*j) : 0),r*Math.cos(a),z+r*Math.sin(a))
+        c.push(k,k*(stripped ? 1.39 : 1),k*(stripped ? 1.67 : .92))
+        const a0=first+j,b0=first+(j+1)%sides
+        if (i) indices.push(a0-sides,b0-sides,a0,b0-sides,b0,a0)
+      }
+    }
+    const end=p.length/3-sides
+    for (let j=1;j<sides-1;j++) indices.push(start,start+j+1,start+j,end,end+j,end+j+1)
+  }
+  limb([[-.15,.012,.012],[-.14,.011,.017],[-.084,-.004,.016],[0,0,.014],
+    [.053,.011,.017],[.088,.009,.012],[.144,-.004,.011],[.15,-.005,.008]])
+  limb([[.043,.009,.011],[.06,.034,.009],[.078,.048,.005]])
+  const shape=new T.BufferGeometry()
+  shape.setAttribute('position',new T.Float32BufferAttribute(p,3))
+  shape.setAttribute('color',new T.Float32BufferAttribute(c,3))
+  shape.setIndex(indices)
+  shape.computeVertexNormals()
+  return shape
+}
+
+// One mouthful. The sticks open like scissors at the jaw's last dip.
+function twigPairs(mesh:T.InstancedMesh,seed:number) {
+  const stick=new T.Object3D()
+  const sizes=Array.from({length:twigCount},(_,i)=>{
+    const t=(seed&511)+i*7.31
+    return {length:(i%2 ? .88 : 1.03)+.056*Math.sin(t),bend:1+.28*Math.cos(t),
+      skew:.095*Math.sin(3*t),bark:new T.Color(0x693517).lerp(new T.Color(0xc69250),.28+.27*Math.sin(t*5))}
+  })
+  mesh.count=0
+  return (i:number,x:number,y:number,z:number,angle:number,opening:number)=>{
+    for (let j=0;j<2;j++) {
+      const {length,bend,skew,bark}=sizes[i+j]
+      stick.position.set(x,y+(j-.5)*.028,z)
+      stick.rotation.y=angle+(j ? -1 : 1)*opening+skew
+      stick.scale.set(length,1,bend)
+      stick.updateMatrix()
+      mesh.setMatrixAt(mesh.count,stick.matrix)
+      mesh.setColorAt(mesh.count++,bark)
+    }
+  }
+}
+
+// Each place in the heap is the end of one piece's slide.
+const stash=[
+  {u:-.19,v:1.37,h:.031,angle:.26},{u:.36,v:1.32,h:.027,angle:.23},
+  {u:.06,v:1.45,h:.032,angle:-.38},{u:.51,v:1.54,h:.025,angle:.67},
+  {u:-.14,v:1.58,h:.031,angle:-.34},{u:.26,v:1.65,h:.026,angle:.06},
+  {u:.04,v:1.32,h:.058,angle:.71},{u:.35,v:1.48,h:.041,angle:-.36},
+  {u:.06,v:1.54,h:.066,angle:.46},
+]
 
 // Precompile the exact layouts and instance capacities used by both sites.
 export function courtStandIns(top:T.Group,mobile:boolean,materials:ReturnType<typeof courtMaterials>) {
   const strip=new T.PlaneGeometry()
   strip.setAttribute('color',new T.BufferAttribute(new Float32Array(16),4))
+  strip.setAttribute('aSoil',new T.BufferAttribute(new Float32Array(12),3))
   const face=new T.PlaneGeometry()
   face.setAttribute('color',new T.BufferAttribute(new Float32Array(12),3))
   const grooves=scratches(strip,materials.sand,mobile)
-  const stones=[ringCount,rimCount].map(count=>{
-    const mesh=new T.InstancedMesh(new T.PlaneGeometry(),materials.stone,count)
+  const stones=[twigCount,rimCount].map(count=>{
+    const mesh=new T.InstancedMesh(count===twigCount ? twigShape() : new T.PlaneGeometry(),
+      count===twigCount ? materials.wood : materials.stone,count)
     mesh.setColorAt(0,new T.Color())
     mesh.castShadow=mesh.receiveShadow=count!==rimCount && !mobile
     return mesh
@@ -90,14 +166,24 @@ export function courtStandIns(top:T.Group,mobile:boolean,materials:ReturnType<ty
 export function court(...args:Parameters<typeof courtSteps>) { return drain(courtSteps(...args)) }
 
 export function* courtSteps(top:T.Group,site:Site,ground:Ground,mobile:boolean,materials:ReturnType<typeof courtMaterials>,
-  _drawn?:WorldFaunaContext['drawnGround'],_ctx?:WorldFaunaContext) {
+  _drawn?:WorldFaunaContext['drawnGround'],ctx?:WorldFaunaContext) {
   const plan=slabPlan(site)
+  const twigs=new T.InstancedMesh(twigShape(),materials.wood,twigCount)
+  twigs.name='Dry twigs'
+  twigs.receiveShadow=twigs.castShadow=!mobile
+  twigs.frustumCulled=twigs.visible=false
+  const sticks=twigPairs(twigs,site.seed)
+  for (let i=0;i<9;i+=2) {
+    const pile=stash[i]
+    sticks(i,pile.u,plan.deck+pile.h,pile.v,pile.angle,.18)
+  }
+  const sheet=sandSheet()
   // A cancelled late build leaves no partial home in the scene.
   const shapes=[]
   for (const fine of [true,false]) {
-    const rock=yield* sandstoneSteps(site,plan,ground,fine,mobile)
+    const rock=yield* sandstoneSteps(site,plan,ground,fine,mobile,fine ? sheet : undefined,ctx?.look ? ctx.data : undefined)
     yield
-    const bed=yield* hammockSteps(plan,fine,mobile)
+    const bed=yield* hammockSteps(plan,fine,mobile,twigs)
     shapes.push({rock,bed,fine})
     yield
   }
@@ -115,7 +201,7 @@ export function* courtSteps(top:T.Group,site:Site,ground:Ground,mobile:boolean,m
       field.add(mesh)
       mesh.visible=fine
     }
-    return {parts,pebbles:rocks.mesh,settle:bed.settle}
+    return {parts,pebbles:rocks.mesh,settle:bed.settle,showHeap:bed.showHeap}
   })
   let last=0
   function view(metric:number) {
@@ -135,7 +221,7 @@ export function* courtSteps(top:T.Group,site:Site,ground:Ground,mobile:boolean,m
       }
     }
   }
-  const positions:number[]=[], colors:number[]=[], indices:number[]=[]
+  const {positions,colors,indices,soil}=sheet
   const tint=new T.Color()
   // The transparent shoulders borrow the terrain colour. Split the
   // cross strokes at each intersection so the trench has one bottom.
@@ -153,6 +239,7 @@ export function* courtSteps(top:T.Group,site:Site,ground:Ground,mobile:boolean,m
         positions.push(u,deck+.001+(lip ? pile*taper : j===0 ? 0 : .003),v)
         tint.set(j===0 ? 0x663512 : 0xefbe6b)
         colors.push(tint.r,tint.g,tint.b,(j===0 ? .98 : lip ? .77 : 0)*taper)
+        soil.push(1,0,0)
         if (i && j>-2) indices.push(k-6,k,k-1,k-6,k-5,k)
       }
     }
@@ -164,6 +251,7 @@ export function* courtSteps(top:T.Group,site:Site,ground:Ground,mobile:boolean,m
   const geometry=new T.BufferGeometry()
   geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3))
   geometry.setAttribute('color',new T.Float32BufferAttribute(colors,4))
+  geometry.setAttribute('aSoil',new T.Float32BufferAttribute(soil,3))
   geometry.setIndex(indices)
   geometry.computeVertexNormals()
   const grooves=scratches(geometry,materials.sand,mobile)
@@ -204,15 +292,8 @@ export function* courtSteps(top:T.Group,site:Site,ground:Ground,mobile:boolean,m
       rims.instanceColor!.needsUpdate=true
     }
   }
-  // A ring is real open stonework. One instanced draw, only during a game.
-  const rings=new T.InstancedMesh(new T.TorusGeometry(.106,.029,8,24).rotateX(-Math.PI/2),stone,ringCount)
-  rings.name='Ivory noughts'
-  rings.setColorAt(0,tint.set(quartz))
-  const meshes=[grooves,rings,...forms.flatMap(f=>f.parts.map(p=>p.mesh))]
-  rings.receiveShadow=rings.castShadow=!mobile
-  rings.frustumCulled=false
-  rings.visible=false
-  field.add(rings,grooves)
+  const meshes=[grooves,twigs,...forms.flatMap(f=>f.parts.map(p=>p.mesh))]
+  field.add(twigs,grooves)
   let count=0
   function put(x:number,y:number,z:number,a:number,b:number,c:number,color:number,tilt=0,yaw=0) {
     obj.position.set(x,y,z)
@@ -233,48 +314,91 @@ export function* courtSteps(top:T.Group,site:Site,ground:Ground,mobile:boolean,m
       pebbles.instanceColor!.needsUpdate=true
     }
   }
-  const arrange=stones(plan,put)
+  const arrange=stones(plan,put,forms[0].pebbles.geometry.getAttribute('position'))
+  const {sin,cos,PI}=Math
+  const lerp=T.MathUtils.lerp
+  const turnTo=(from:number,to:number,t:number)=>from+angleDiff(to-from)*t
+  function pebble(i:number,x:number,y:number,z:number,yaw:number) {
+    put(x,y,z,.099+.006*sin(i),.024,.082+.007*cos(i),i%4===1 ? 0xf5dfb7 : 0xe8d2aa,0,yaw)
+  }
+  function heap() {
+    for (let i=1;i<stash.length;i+=2) {
+      const {u,v,h,angle}=stash[i]
+      pebble(i,u,deck+h,v,angle)
+    }
+  }
   arrange(()=>undefined)
+  heap()
   finish()
-  function draw(m:Match & Cargo,animals:{root:T.Group;rig:{jaw:T.Group}}[],away:boolean,_hulls:readonly Hull[],_time:number) {
+  type Player={root:T.Group;rig:{jaw:T.Group}}
+  function grid(m:Match & Cargo,animals:Player[]) {
+    const {active,step,pickups,sweep}=m
+    // The remaining pieces stay in the heap in shorter games.
+    for (const [i,pile] of stash.entries()) {
+      const cell=m.book.turns[i]
+      const start=pickups?.[i]
+      let x=pile.u,y=deck+pile.h,z=pile.v,angle=pile.angle,opening=.18
+      if (cell!==undefined && start) {
+        const {u,v}=square(cell)
+        const stick=i%2===0
+        const pickup=Math.atan2(start.u,start.v)
+        // Face the nearest end of the twig toward the final square.
+        // The grip can pass through ±π as the lizard turns around.
+        const approach=cell===4 ? square(m.book.turns[i+1]??0) : {u,v}
+        const aligned=PI*Math.round(Math.atan2(approach.u,approach.v)/PI)+.11*sin(3*i+plan.seed)
+        const laid=stick ? .79+.061*cos(2*i) : 0
+        const high=stick ? .026 : .021
+        x=start.u; y=deck+high; z=start.v; angle=pickup
+        if (i<active || (i===active && step>=contact+.16)) {
+          // The tail comes up the +u edge. The lowest row goes first,
+          // and each piece slides to its own place beside the board.
+          const t=sweep ? ease((sweep.progress-.24-.47*v-.06*u)/.5) : 0
+          x=lerp(u,pile.u,t)
+          z=lerp(v,pile.v,t)
+          y=deck+lerp(high,pile.h,t)+.024*sin(Math.PI*t)
+          angle=turnTo(aligned,pile.angle,t)
+          opening=lerp(laid,.18,t)
+        } else if (i===active && step>.14) {
+          const jaw=animals[m.cast[i%2]]?.rig.jaw
+          if (jaw) {
+            field.worldToLocal(jaw.getWorldPosition(point))
+            // The jaw's X axis points along the muzzle. Project its
+            // transverse grip into the court so both sticks turn with it.
+            const e=jaw.matrixWorld.elements
+            const held=Math.atan2(-e[0]*site.dx-e[2]*site.dz,e[0]*site.dz-e[2]*site.dx)
+            const lift=ease((step-.14)/.14), lower=ease((step-contact+.11)/.14)
+            const nudge=ease((step-contact)/.16)
+            x=lerp(lerp(x,point.x,lift),u+.014*(1-nudge),lower)
+            z=lerp(lerp(z,point.z,lift),v-.01*(1-nudge),lower)
+            y=lerp(y,Math.max(y,point.y),lift*(1-lower))
+            angle=turnTo(turnTo(pickup,held,lift),aligned,ease((step-contact+.2)/.36))
+            opening=lerp(.18,laid,ease((step-contact+.12)/.26))
+          }
+        }
+      }
+      if (i%2) pebble(i,x,y,z,angle)
+      else sticks(i,x,y,z,angle,opening)
+    }
+  }
+  function draw(m:Match & Cargo,animals:Player[],_away:boolean,_hulls:readonly Hull[],_time:number) {
     if (!group.visible) return
     count=0
-    for (const form of forms) form.settle(m.beds)
+    const playing=!!m.pickups
+    for (const form of forms) {
+      form.settle(m.beds)
+      form.showHeap(!playing)
+    }
     arrange(i=>{
       const animal=animals[i]
       return animal?.root.visible ? field.worldToLocal(animal.rig.jaw.getWorldPosition(point)) : undefined
     },m.pins,m)
-    rings.count=0
-    if (m.game==='grid' && !away) {
-      const turn=m.active
-      if (m.placed===turn && turn<m.book.turns.length) {
-        const player=animals[m.cast[turn%2]]
-        field.worldToLocal(player.rig.jaw.getWorldPosition(point))
-        const size=.052*ease(m.step*4)
-        put(point.x,point.y,point.z,size,size*.64,size,turn%2 ? quartz : basalt)
-      }
-      // The pebble opens into the mark at contact. Leave the last
-      // position on the sand long enough to read even a nine-turn draw.
-      const fade=ease((restStart-m.t)/.9)
-      for (let i=0;i<m.placed;i++) {
-        const {u,v}=square(m.book.turns[i])
-        const k=fade*(i===turn ? .3+.7*ease((m.step-contact)/.23) : 1)
-        const h=deck+.029
-        if (i%2) {
-          obj.position.set(u,h,v)
-          obj.rotation.set(0,0,0)
-          obj.scale.setScalar(k)
-          obj.updateMatrix()
-          rings.setColorAt(rings.count,tint.set(quartz))
-          rings.setMatrixAt(rings.count++,obj.matrix)
-        } else for (const side of sides) put(u,h,v,.158*k,.026*k,.031*k,basalt,0,side*.785)
-      }
-      if (rings.count) {
-        rings.instanceMatrix.needsUpdate=true
-        rings.instanceColor!.needsUpdate=true
-      }
-    }
-    rings.visible=rings.count>0
+    twigs.visible=playing
+    twigs.count=0
+    if (playing) {
+      grid(m,animals)
+      twigs.instanceMatrix.needsUpdate=true
+      twigs.instanceColor!.needsUpdate=true
+    } else heap()
     finish()
   }
   function* warm() { yield* meshes; yield rims }
