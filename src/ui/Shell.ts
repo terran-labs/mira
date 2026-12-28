@@ -74,7 +74,7 @@ import { Galaxy, GALAXY_MAX, compactLandscapeSky, pickLobbyTarget, shortLandscap
 import { lobbyQualityPolicy } from './galaxy/lobbyQuality'
 import { deviceClassSync } from '../core/device'
 import { onThermal, setNativeGameState, thermalStatus } from '../core/thermal'
-import { CAPTION_INSET, captionBlocked, captionNeedsSnap, captionKey, captionLayout, captionMove, captionOptions, compactCaptionReturn, dockButtonBounds, preferPrevious, type CaptionCandidate, type CaptionOption, type CaptionSize, type CaptionSpace, type LabelPlace, type ScreenBox } from './galaxy/labels'
+import { CAPTION_INSET, captionBlocked, captionFadeHeld, captionNeedsSnap, captionKey, captionLayout, captionMove, captionOptions, compactCaptionReturn, dockButtonBounds, preferPrevious, type CaptionCandidate, type CaptionOption, type CaptionSize, type CaptionSpace, type LabelPlace, type ScreenBox } from './galaxy/labels'
 import { captionScale } from './galaxy/captionScale'
 import { glowColour } from './galaxy/hoverGlow'
 import { lobbyLook } from '../world/lobbyLook'
@@ -218,6 +218,8 @@ const CAPTION_FADE_MS = 400
  * two names ever overlapping at >= 0.5 opacity.
  */
 const CAPTION_BLOCK_MS = 220
+/** On slow frames a fade is drawn later than the clock says: how long past its time a name may still finish it, ms. */
+const CAPTION_LATE_MS = 1500
 /** A planet that moves further than this in one layout has leapt, px: orbits move a few px a frame. */
 const CAPTION_TELEPORT_PX = 40
 /** A clamped or fallback anchor can jump even when its globe barely moves. */
@@ -5270,7 +5272,7 @@ export class Shell implements System {
           const box = this.drawnBox(id, chip)
           if (box && oldSafe(box) && !this.captionOccupied(id, box, undefined, 0, false, short)) {
             const prev = this.captionReserve.get(id)
-            this.captionReserve.set(id, { box, until: prev?.until ?? now + CAPTION_FADE_MS, blockUntil: prev?.blockUntil ?? now + CAPTION_BLOCK_MS })
+            this.captionReserve.set(id, { box, until: prev?.until ?? now + CAPTION_FADE_MS, blockUntil: prev?.blockUntil ?? now + CAPTION_BLOCK_MS, late: prev?.late ?? now + CAPTION_LATE_MS })
           } else if (box) chip.classList.add('is-reanchoring')
           chip.classList.remove('is-reflowing')
           chip.classList.remove('is-caption-arriving')
@@ -5574,7 +5576,7 @@ export class Shell implements System {
       const move = captionMove(!!from, safe, fading ? (until ?? now) - now : undefined)
       if (move === 'fade' && from) {
         if (!fading) {
-          this.captionReserve.set(id, { box: from, until: now + CAPTION_FADE_MS, blockUntil: now + CAPTION_BLOCK_MS })
+          this.captionReserve.set(id, { box: from, until: now + CAPTION_FADE_MS, blockUntil: now + CAPTION_BLOCK_MS, late: now + CAPTION_LATE_MS })
           chip.classList.remove('is-caption-arriving')
           chip.classList.add('is-reflowing')
         }
@@ -5595,7 +5597,7 @@ export class Shell implements System {
   /** Each planet's screen position on the last layout, to tell an orbit from a leap. */
   private readonly planetDrawn = new Map<string, { x: number; y: number; dx: number; dy: number }>()
   /** Drawn boxes held for names that are fading out or waiting to move, until fade and half-opacity deadlines. */
-  private readonly captionReserve = new Map<string, { box: ScreenBox; until: number; blockUntil: number }>()
+  private readonly captionReserve = new Map<string, { box: ScreenBox; until: number; blockUntil: number; late: number; underHalf?: boolean }>()
   /** A name's box where it is drawn now: its last placement's size at its drawn position. */
   private drawnBox(id: string, chip: HTMLButtonElement): ScreenBox | undefined {
     const placement = this.lastPlacement.get(id), at = this.chipDrawn.get(chip)
@@ -5607,6 +5609,12 @@ export class Shell implements System {
   private drawnReservations(now: number): Map<string, ScreenBox> {
     const out = new Map<string, ScreenBox>()
     for (const [id, held] of this.captionReserve) {
+      // A fade runs on drawn frames: where they come slowly it is still half way when its time is
+      // over, and the name would be cut (#1129). Reading its opacity makes the browser work out
+      // styles, so that is done once at each deadline and then every 50 ms, not every layout.
+      const due = held.until <= now || !held.underHalf && held.blockUntil <= now
+      const chip = due && now < held.late ? this.galaxyChips?.get(id) : undefined
+      if (chip && !chip.hidden) captionFadeHeld(held, now, Number(getComputedStyle(chip).opacity))
       if (held.until <= now) this.captionReserve.delete(id)
       else if (held.blockUntil > now) out.set(id, held.box)
     }
