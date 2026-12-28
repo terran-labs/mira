@@ -130,8 +130,14 @@ bash "$HERE/nexus-build.sh" "${M_N[3]}" > "$H/b-wanted.txt" 2>&1; ok 'one that i
 rm "$Q/space.json" "$H/mira-runner/limits.json"
 # A released one goes a day later like any other. What is out now stays, whatever its age: the live production, the last two betas, the tip of the last branch.
 for c in "${OUT_NOW[@]}" "$LATER"; do git -C "$M" branch -q "out-${c:0:9}" "$c"; built "$c" 40; done; MARKED=$(commit marked); built "$MARKED"; touch "$B/${MARKED:0:9}/.keep"; touch -t "$(date -v-13H +%Y%m%d%H%M)" "$B/${MARKED:0:9}"
+HAND=$(commit hand); mkdir "$B/${HAND:0:9}"; echo mine > "$B/${HAND:0:9}/notes.md"; touch -t "$(date -v-5d +%Y%m%d%H%M)" "$B/${HAND:0:9}/notes.md" "$B/${HAND:0:9}"
+# Three tags that are newer than any release branch take no branch its place among the last three, and one branch without its ledgers stops all of it.
+for n in 1 2 3; do git -C "$M" tag "release-900$n" "$(GIT_COMMITTER_DATE="$(($(date +%s) + n * 3600)) +0000" git -C "$M" commit-tree -m "tagged $n" "HEAD^{tree}" < /dev/null)"; done
+git -C "$M" branch -q release/beta-2 "$(git -C "$M" commit-tree -m bare "$(git -C "$M" mktree < /dev/null)" < /dev/null)"; NEXUS_TIDY_RELEASED_S=60 tidy > "$H/b-bare.txt"; git -C "$M" branch -q -D release/beta-2
+ok 'none goes while one of the last three release branches does not say what was released' 'there "$IN_LEDGER" && there "$ON_BRANCH" && grep -q "^removed 0 builds" "$H/b-bare.txt" && grep -q "^which commits were released cannot be read" "$H/b-bare.txt"'
 NEXUS_TIDY_RELEASED_S=60 tidy > "$H/b-day.txt"; ok 'a released build goes a day after it was made or last asked for' '! there "$IN_LEDGER" && ! there "$ON_BRANCH"'
 ok 'the live production, the last two betas and the tip of the last release branch stay' 'there "${OUT_NOW[0]}" && there "${OUT_NOW[1]}" && there "${OUT_NOW[2]}" && there "$LATER" && grep -q "out now.: 4[,}]" "$H/b-day.txt"'
+ok 'and one that somebody packed by hand, however old it is' '[ -e "$B/${HAND:0:9}/notes.md" ] && grep -q "^${HAND:0:9} stays: notes.md came after the build" "$H/b-day.txt"'
 ok 'and one with a file .keep in it' 'there "$MARKED" && grep -q "marked with .keep.: 1[,}]" "$H/b-day.txt"'
 # A folder whose job has just ended stays, however old its files are.
 made ended-now; touch "$R/ended-now.tgz"; tidy > "$H/ended.txt"; ok 'the folder of a job that has just ended stays, however old its files are' '[ -e "$O/ended-now" ]'; old ended-now; tidy > /dev/null; ok 'and goes ten minutes later' '[ ! -e "$O/ended-now" ]'

@@ -4,6 +4,7 @@ asked that it never comes to that again.
   nexus-queue.py space                                              what is free, what our home folder holds, the limits, and what waits
   nexus-queue.py space set <limit>=<number>... -- <whose word>      change limits of this machine. They stand in ~/mira-runner/limits.json
   nexus-queue.py space tell <thread id>                             who hears it when the jobs stop, and when they go on
+  nexus-queue.py space disk <folder>                                the folder on a disk of our own in which our folders may lie as well
   nexus-queue.py space pass <job id> <whose word>                   let this one job start all the same
 
 A new job starts only while so much of the disk is free, whoever fills it: `free_gib`, or `free_percent` of a disk so small that this is less.
@@ -62,6 +63,20 @@ def moved():
         except OSError:
             continue  # it leads nowhere
     return found
+
+
+def homes():
+    """Where our folders may lie: in our home folder, and in that on a disk of our own which `own_disk` in limits.json names."""
+    own = settings().get('own_disk')
+    fits = isinstance(own, str) and os.path.isdir(own) and os.path.realpath(own) == own and os.stat(own).st_uid == os.getuid()
+    return [Path(os.path.realpath(HOME)), *([Path(own)] if fits else [])]
+
+
+def lies(name):
+    """Where this folder of ours really is when a cleaning may remove something in it, or None. It has its own name right in one of homes(). A link to
+    anything else, also to another folder of ours, would bring what lies there under the wrong rule."""
+    real = Path(os.path.realpath(HOME / name))
+    return real if real.is_dir() and real in [home / name for home in homes()] else None
 
 
 def disk():
@@ -228,6 +243,7 @@ def show(running=()):
     print('limits:', ' '.join(f'{k}={v:g}' for k, v in limits().items()), '' if settings() else '(nobody has changed any)')
     if settings().get('word'):
         print('last changed', settings()['word'])
+    print('our folders may lie in', ' and '.join(map(str, homes())))
     print('told:', settings().get('tell') or 'NOBODY. Name a thread with: space tell <thread id>')
     print(f'STOPPED: {stops(running)}' if stops(running) else 'jobs may start')
 
@@ -238,6 +254,12 @@ def main(args, running=()):
         return show(running)
     if args[0] == 'tell' and len(args) == 2 and len(args[1]) >= 8:
         change({'tell': args[1]})
+        return show(running)
+    if args[0] == 'disk' and len(args) == 2:
+        change({'own_disk': os.path.realpath(args[1])})
+        if len(homes()) < 2:
+            change({'own_disk': None})
+            raise SystemExit(f'{args[1]} is no folder of ours, so our folders may lie in our home folder only')
         return show(running)
     cut = args.index('--') if '--' in args else 0
     given = [a.partition('=') for a in args[1:cut]]
