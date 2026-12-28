@@ -36,7 +36,7 @@ import { cssGlassLine, glassShaderSelected, liquidEligible, liquidSelected, rest
 import { glassStyle } from './ui/inspector/params'
 import { params, worldNameSeed, worldSeed } from '../shared/params'
 import { buildModeEnabled } from '../shared/previewParams'
-import { BuildMode } from './build/BuildMode'
+import { BuildMode, buildWorkLight } from './build/BuildMode'
 import { STAND, WAY_CELL, WAY_REACH, WayOut, climbOf } from './build/wayOut'
 import { buildKey, landFor, landInPlay } from './build/landStore'
 import { pathsFor, pathsInPlay } from './build/pathStore'
@@ -1573,6 +1573,7 @@ async function main(): Promise<void> {
     cardOpen: () => shell.cardShown('build'),
     buildCamera: (reach, middle) => {
       game.input.brakesLocked = reach !== null
+      environment.workLight = reach ? buildWorkLight.value : 1
       if (reach) {
         cameraBeforeBuild = camMode.value
         // On a phone the drive stick flies this camera over the ground (TouchControls.steerElsewhere).

@@ -159,6 +159,10 @@ export interface BuildHost {
 const cameraComesOn = defineParam<boolean>({
   id: 'build.camera', label: 'Build camera comes on when you start building', group: 'Build', scope: 'client', default: true,
 })
+/** The night's least brightness while the build camera is on: seen from 100 m up on a phone, the ground was nearly black (#542, 28 December 2026). */
+export const buildWorkLight = defineParam<number>({
+  id: 'build.workLight', label: 'Light to build by at night, times the night\'s own least', group: 'Build', scope: 'client', default: 2, min: 1, max: 6, step: 0.25,
+})
 const STORE = 'mira.build.v1:'
 /** The least time between two remakings of the world for ground other players shape, painted or paved, s: each costs this device a stretch of slower frames. */
 const othersGround = defineParam<number>({
