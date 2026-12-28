@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import { planResidents, Residents } from '../../src/world/creatures/glacialFauna/residents'
 import { coatRadius } from '../../src/world/creatures/glacialFauna/yetiCrowd'
+import { harpStayAt } from '../../src/world/creatures/glacialFauna/yetiHarpWalk'
 import { bodiesOverlap } from '../../src/world/creatures/plan'
 import { sunDayLength } from '../../src/world/sky/skyParams'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -34,9 +35,14 @@ it.each([526290, 58])('keeps every Glacial walker and seat separate through traf
     // Replay dusk, then join the same camp with a parked car before dawn.
     // The driver leaves five seconds before the first Yeti turns to leave.
     const depart = Math.min(...group.members.filter(m => m.legs.length).map(({ legs: [leg] }) => (leg.turn ?? leg).start))
-    for (let tick = -2400; tick <= 5000; tick++) {
-      const morning = tick > 2600
-      const t = (morning ? tick - 3000 : tick) * dt
+    // A musician may still be playing at the original seat check. Follow the
+    // return and the turn into the seat before replaying the morning traffic.
+    const dusk = 2600
+    const music = plans.harp && harpStayAt(group, plans.harp, start + dusk * dt)
+    const home = music ? Math.ceil((music.to + music.player.coming + 1 - start) / dt) : dusk
+    for (let tick = -2400; tick <= home + 2400; tick++) {
+      const morning = tick > home
+      const t = (morning ? tick - home - 400 : tick) * dt
       const shown = morning ? dawn + depart + t : start + t
       const across = !morning && t < 50 ? ((t - 2) % 20 - 4) * 9 : 0
       const along = morning ? -5.2 + Math.max(0, t + 5) * 1.5
@@ -87,7 +93,15 @@ it.each([526290, 58])('keeps every Glacial walker and seat separate through traf
           occupied.add(j)
         }
       }
-      if (tick === 2600) expect(occupied.size).toBe(seats.length)
+      if (tick === dusk && music) {
+        const player = music.player, pose = family.yeti[player.index].pose
+        expect(occupied.has(player.index)).toBe(false)
+        expect(occupied.size + 1).toBe(seats.length)
+        expect(family.harp?.playing).toBe(true)
+        expect(pose.moving).toBe(false)
+        expect(Math.hypot(pose.x - player.x, pose.z - player.z)).toBeLessThan(.1)
+      }
+      if (tick === home) expect(occupied.size).toBe(seats.length)
     }
     expect({ walked, stepped, outside, left, turned }).toEqual({ walked: true, stepped: true, outside: true, left: true, turned: true })
     family.dispose()
