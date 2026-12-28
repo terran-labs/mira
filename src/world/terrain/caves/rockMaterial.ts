@@ -273,9 +273,12 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         const parting = smoothstep(0.09, 0.0, abs(fract(strataCoord.mul(0.55)).sub(0.5)))
         // Universal subtle sedimentary bedding contrast + recessed parting lines.
         const strataGain = float(0.81).add(bandBroad.mul(0.25)).add(bandFine.mul(0.11)).sub(parting.mul(0.22))
-        rockCol.mulAssign(mix(float(1), strataGain, inside))
+        // Dripstone grew after the beds formed. The embedded rim has
+        // the host's skin value, so its bands meet the roof unchanged.
+        const bedding = inside.mul(float(1).sub(a0.negate().clamp(0, 1))).toVar()
+        rockCol.mulAssign(mix(float(1), strataGain, bedding))
         // Layered sandstone and terracotta canyon bands on Desert, Badlands, and Mars.
-        const canyonW = biomeA.w.mul(inside).toVar()
+        const canyonW = biomeA.w.mul(bedding).toVar()
         If(canyonW.greaterThan(0.001), () => {
           const canyonTone = mix(biomeB.xyz.mul(0.72), biomeB.xyz.mul(1.22), bandBroad.mul(0.65).add(bandFine.mul(0.35)))
           const wallMask = float(1).sub(smoothstep(0.55, 0.92, ny)).mul(0.55).add(0.45)
