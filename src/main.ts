@@ -1242,7 +1242,7 @@ async function main(): Promise<void> {
     preconnectRoom(target.room, linkStart.asks)
   }
   shell.onCancelPreconnect = () => { closePreconnectedSocket() }
-  shell.onSwitchPublicWorld = (recipe, timeOfDay, address, preset): boolean => {
+  shell.onSwitchPublicWorld = (recipe, timeOfDay, address, preset, currentGround): boolean => {
     if (!joined || !sessionNetwork || !joinedRoom || (!isDefaultRoom(joinedRoom) && !exactPublicRoom(joinedRoom))) return false
     const next = joinRoom(address ?? DEFAULT_ROOM, recipe)
     if (address && (next.recipe !== recipe || !exactPublicRoom(next.room))) return false
@@ -1260,6 +1260,7 @@ async function main(): Promise<void> {
       applyPlanet(recipe, seed, {
         nameSeed, source: 'preset',
         fresh: claiming,
+        currentGround,
         resetWorld: true,
         ...(timeOfDay !== undefined ? { timeOfDay } : {}),
       })
