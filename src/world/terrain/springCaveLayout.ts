@@ -7,7 +7,7 @@ import { defineParam } from '../../../shared/params'
 import { wrapDelta } from '../../../shared/wrap'
 import { type TerrainData, type TerrainPass, SPAWN_BLEND_RADIUS } from './generate'
 import { hasSpringHeadwaterSupport } from './hydrology'
-import { findDrops, RIVER_LAVA_DEPTH, type LavaRiver } from './lava'
+import { findDrops, RIVER_DRAPE_DEPTH, RIVER_LAVA_DEPTH, type LavaRiver, type LavaRiverPoint } from './lava'
 import { perlin, rng, smoothstep, subSeed } from './noise'
 import { distanceToPolyline, normalize2, visitNearPolyline } from './raster'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
@@ -148,27 +148,75 @@ function sampleSurfaceAlongRiver(pts: readonly { x: number; y: number; z: number
   return Math.min(pts[0].y, pts[pts.length - 1].y)
 }
 
+/** Farthest a pool may lie behind the start of its stream, metres, as far as the surveyed hollows go. */
+const SEAT_REACH = 27
+/** Turns off the stream's own bearing to try for a pool, radians. */
+const SEAT_TURNS = [0, 0.5, -0.5, 1, -1, 1.5, -1.5]
+
+/**
+ * Where a spring with no surveyed hollow holds its pool. The whole pool and a cell of level water lie behind the point
+ * where the stream starts to fall, so its rim meets the stream at one level on every side. With the fall starting
+ * inside the rim the pool stood up to 19 m out over its own stream (#1383). Of the places clear of roads and other
+ * water it takes the one that needs the least new rock round the rim, then the nearest and the straightest.
+ */
+function seatPool(data: TerrainData, ground: HeightSampler, river: LavaRiver, radius: number, level: number): { x: number; z: number } | undefined {
+  const { cell, lava } = data
+  const [mouth, next] = river.points
+  const [dx, dz] = normalize2(next.x - mouth.x, next.z - mouth.z)
+  const still = [...lava.pools, ...lava.rivers.flatMap(r => r.source ? [r.source, r.pool] : [r.pool]), ...(lava.lake ? [lava.lake] : [])]
+  const rest = river.points.slice(1)
+  const clear = (x: number, z: number): boolean => data.size / 2 - Math.max(Math.abs(x), Math.abs(z)) > radius + cell * 2
+    && !data.roads.some(r => distanceToPolyline(r.points, r.closed, x, z) < ROAD_SHOULDER_EDGE + radius)
+    && !data.layout.spawns.some(s => Math.hypot(x - s.x, z - s.z) < SPAWN_BLEND_RADIUS + radius)
+    && !still.some(p => Math.hypot(x - p.x, z - p.z) < p.radius + radius + cell)
+    && !lava.rivers.some(r => r !== river && r.points.length > 1 && distanceToPolyline(r.points, false, x, z) < r.width / 2 + radius + cell)
+    && (rest.length < 2 || distanceToPolyline(rest, false, x, z) >= radius + cell)
+  let seat: { x: number; z: number } | undefined, least = Infinity
+  for (const turn of SEAT_TURNS) {
+    const c = Math.cos(turn), s = Math.sin(turn), outX = dx * c - dz * s, outZ = dx * s + dz * c
+    for (let back = radius + cell; back <= SEAT_REACH; back += 3) {
+      const x = mouth.x - outX * back, z = mouth.z - outZ * back
+      if (!clear(x, z)) continue
+      let low = 0
+      for (let k = 0; k < 16; k++) {
+        const rx = Math.cos(k * Math.PI / 8), rz = Math.sin(k * Math.PI / 8)
+        // The way out is meant to be low.
+        if (rx * outX + rz * outZ > 0.8) continue
+        low += Math.max(0, level + 0.4 - ground.heightAt(x + rx * (radius + 1.5), z + rz * (radius + 1.5))) / 16
+      }
+      const deep = Math.max(0, ground.heightAt(x, z) - level - 8)
+      const cost = low + deep * 0.08 + (back - radius) * 0.05 + Math.abs(turn) * 0.4
+      if (cost < least) { least = cost; seat = { x, z } }
+    }
+  }
+  return seat
+}
+
 function connectSpring(data: TerrainData, ground: HeightSampler, river: LavaRiver, cave?: SpringCavePlacement): void {
+  const { cell, heights, resolution, size } = data
+  const radius = cave?.poolRadius ?? Math.max(river.width * 0.8, cell * 2)
+  let seat: { x: number; z: number } | undefined = cave && { x: cave.poolX, z: cave.poolZ }
+  if (!cave) {
+    // A stream is drawn no more than RIVER_DRAPE_DEPTH over its ground. The pool takes that level, or it stands over it.
+    const levelAt = (p: LavaRiverPoint) => Math.max(river.pool.surface + 0.05, Math.min(p.y, ground.heightAt(p.x, p.z) + RIVER_DRAPE_DEPTH))
+    seat = seatPool(data, ground, river, radius, levelAt(river.points[0]))
+    // No room behind the start, beside a road: the stream starts a little farther down.
+    for (let k = 0; k < 3 && !seat && river.points.length > 5; k++) {
+      river.points.shift()
+      seat = seatPool(data, ground, river, radius, levelAt(river.points[0]))
+    }
+    // Still none: the pool lies on the start itself, at the level the stream has a cell past the rim.
+    const level = seat ? levelAt(river.points[0]) : Math.min(levelAt(river.points[0]), sampleSurfaceAlongRiver(river.points, radius + cell))
+    for (const p of river.points) { if (p.y <= level) break; p.y = level }
+  }
   const mouth = river.points[0]
   const next = river.points[1]
   const [dx, dz] = normalize2(next.x - mouth.x, next.z - mouth.z)
-  const radius = cave?.poolRadius ?? Math.max(river.width * 0.8, data.cell * 2)
-  const backDist = Math.max(0, radius - 0.5)
-  const source = {
-    x: cave?.poolX ?? mouth.x - dx * backDist,
-    z: cave?.poolZ ?? mouth.z - dz * backDist,
-    radius,
-    surface: mouth.y,
-  }
-  if (!cave && data.roads.some(r => distanceToPolyline(r.points, r.closed, source.x, source.z) < ROAD_SHOULDER_EDGE + radius)) {
-    source.x = mouth.x
-    source.z = mouth.z
-  }
+  const source = { x: seat?.x ?? mouth.x, z: seat?.z ?? mouth.z, radius, surface: mouth.y }
   river.source = source
   const head = { x: source.x, z: source.z, y: source.surface }
   const inside = { x: head.x + (mouth.x - head.x) * 0.25, z: head.z + (mouth.z - head.z) * 0.25, y: head.y }
-  const hasConnector = head.x !== mouth.x || head.z !== mouth.z
-  if (hasConnector) river.points.unshift(head, inside)
+  if (seat) river.points.unshift(head, inside)
   const bounds = river.bounds
   bounds.minX = Math.min(bounds.minX, head.x)
   bounds.maxX = Math.max(bounds.maxX, head.x)
@@ -176,9 +224,8 @@ function connectSpring(data: TerrainData, ground: HeightSampler, river: LavaRive
   bounds.maxZ = Math.max(bounds.maxZ, head.z)
   river.drops = findDrops(river.points)
 
-  const { cell, heights, resolution, size } = data
-  const [outX, outZ] = hasConnector ? normalize2(mouth.x - head.x, mouth.z - head.z) : [dx, dz]
-  const length = Math.hypot(head.x - mouth.x, head.z - mouth.z)
+  const [outX, outZ] = seat ? normalize2(mouth.x - head.x, mouth.z - head.z) : [dx, dz]
+  const length = seat ? Math.hypot(head.x - mouth.x, head.z - mouth.z) : radius + cell
   const rise = ground.heightAt(head.x - radius * outX, head.z - radius * outZ) - head.y
   const cleft = data.settings.kind === KIND_VOLCANIC || rise > 0.5 * (radius + length)
   river.headwater = { kind: cleft ? 'cleft' : 'tarn', mouth, dirX: outX, dirZ: outZ }
@@ -188,7 +235,8 @@ function connectSpring(data: TerrainData, ground: HeightSampler, river: LavaRive
   // out into a tarn. Keep the water disc's edge buried even on the low side of a slope.
   const half = Math.max(cell, cave?.outletHalfWidth ?? river.width / 2)
   const seed = cave?.seed ?? data.seed
-  visitNearPolyline(data, [head, mouth], false, radius + cell * 2, (i, distance) => {
+  const lipAt = { x: head.x + outX * length, z: head.z + outZ * length }
+  visitNearPolyline(data, [head, lipAt], false, radius + cell * 2, (i, distance) => {
     const road = smoothstep(ROAD_SHOULDER_EDGE, ROAD_SHOULDER_EDGE + cell, data.roadDist[i])
     if (road === 0) return
     const x = wrapDelta(head.x, (i % resolution) * cell - size / 2, size)
@@ -199,7 +247,12 @@ function connectSpring(data: TerrainData, ground: HeightSampler, river: LavaRive
     const side = Math.abs(across) * (cleft ? 1.25 : 1)
     const pool = Math.hypot(side, along) / radius
     const throat = distance / half
-    const edge = Math.min(pool, throat)
+    let edge = Math.min(pool, throat)
+    if (!cave) {
+      // The bank runs from the pool into its stream in one bend, with no corner where the two meet.
+      const h = Math.min(1, Math.max(0, 0.5 + (throat - pool) / 0.8))
+      edge = throat + (pool - throat) * h - 0.4 * h * (1 - h)
+    }
     const bank = Math.max(0, edge - 0.6)
     const cut = 1 - smoothstep(1.05, (cleft ? 1.75 : 2.1) + fracture * 0.35, edge)
     const depth = RIVER_LAVA_DEPTH + (cave?.outletHalfWidth ? 1 - smoothstep(0, 0.85, pool) : 0)
@@ -207,8 +260,9 @@ function connectSpring(data: TerrainData, ground: HeightSampler, river: LavaRive
     const old = heights[i]
     if (bed < old) {
       heights[i] += (bed - old) * cut * road
-    } else if (along < length && distance > half && pool > 0.65) {
-      // Seal a low saddle without damming the downhill channel or lifting a road.
+    } else if (along < length && (!cave || (distance > half && pool > 0.65))) {
+      // Seal a low saddle without damming the downhill channel or lifting a road. A pool with no surveyed hollow
+      // also gets its bed and the lip its stream leaves by.
       const rim = head.y + 0.65 + 0.25 * fracture
       const weight = 1 - smoothstep(radius + cell, radius + cell * 2, distance)
       heights[i] += Math.max(0, Math.min(bed, rim) - old) * weight * road
