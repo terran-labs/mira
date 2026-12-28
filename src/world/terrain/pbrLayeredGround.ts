@@ -95,12 +95,14 @@ export interface LayeredGroundResult {
  *
  * Matt ground gives up its share of the sky's reflection between 0.45 and 0.72 (`matteDielectricSpecular`, #1322).
  * Broken rock laid matt over Fire's glass lost all of it and showed as a black stain with a torn edge on every hill.
- * At 0.5 it keeps nine tenths, far too dull to shine. Ground that is rougher by itself keeps its own.
+ * At 0.4 it keeps the whole share. At 0.5 a glass slope still stood 22 percent too dark at dusk within 14 m, and
+ * brighter gravel did not mend that; the noon glare on that slope is no larger at 0.4 than at 0.5. Ground that is
+ * rougher by itself keeps its own.
  *
  * The price: gravel over glossy ground reads the sky's reflection again, as that ground does without photographs. The
  * 1 ms or so measured for the packs on a Pixel 11 Pro at Tropic's cliff was taken before this and is not all of it now.
  */
-export const PHOTO_ROUGHEST = 0.5
+export const PHOTO_ROUGHEST = 0.4
 
 /**
  * The roughness a photograph leaves: its own (`photo`), held to what the generated ground under it (`own`) allows.
