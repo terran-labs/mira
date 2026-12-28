@@ -1115,6 +1115,11 @@ The method that produced section 1 and 2, and the one a new measurement is compa
   five frames when available. The GPU queue probe measures time until JavaScript observes
   completion. It includes scheduling delays. Players can add `?hitchTrace=1` and export
   the same frame evidence from Settings > Diagnostics.
+- Missed refreshes: for every gap between frames that ends within the window after the reveal,
+  Math.round(gap in ms * 60 / 1000) - 1, never below 0, added up. The gap that crosses the reveal
+  counts whole. Windows: the first second and the first three seconds. Allowed over the version on
+  mira.cc, average of at least two visits each: 2 and 3. Print the number of gaps over 25 ms beside
+  it.
 - **A release** is measured paired against the one before (`ops/RELEASE-PERFORMANCE.md`:
   `tools/perf-baseline.mjs`, AB, BA, AB rounds, medians with the spread) and the table goes in
   the notes under Performance. A single run hours apart on the shared machine reflects its load,
