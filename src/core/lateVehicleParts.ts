@@ -12,7 +12,12 @@ const INSTANCED = 'instanced vehicle surface'
 const PARTS: Record<string, readonly string[]> = {
   'rey-sculpt-head': ['omega', 'rey'], 'rey-drape': ['omega', 'rey'], glass: ['omega'], 'cyber-glass': ['cyber'], [INSTANCED]: ['omega', 'cyber'],
 }
-/** Metres: a vehicle nearer than this at the landing is seen, so its parts belong under the cover. None drives further than this in the second they take. */
+/**
+ * Metres: a vehicle nearer than this at the landing is seen, so its parts belong under the cover. None drives further than this in the second they take.
+ * Known and on purpose (#1477): another player's Cyber, Omega or Rey that already stands further off at the landing is not hidden, and lacks its panes,
+ * arms or head for the second or two until they are built. Its parts go first of all vehicles (Game.leaveHeldBack). At that distance nobody makes them
+ * out, and hiding a vehicle people can meet would be the worse fault.
+ */
 const SEEN = 300
 
 const partOf = (material: string | undefined): readonly string[] | undefined => PARTS[(material ?? '').replace(/ showroom \d$/, '')]
