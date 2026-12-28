@@ -15,7 +15,8 @@
  *   must stay as it is for both, and the console must say the link did nothing.
  * - shared: `planet=alpine&arch=1`, the planet's shared world. The same.
  *
- * The ring's own file must be asked for by the first page and by none of the others.
+ * The ring's own files must be asked for by the first page and by none of the others, and the world in the
+ * ring must come from the worker, not from slices of the first page's frames.
  *
  * It prints one PASS or FAIL line for each and exits non-zero on a failure. Every wait has a limit.
  */
@@ -73,7 +74,7 @@ const browser = process.env.NEXUS_CDP ? await chromium.connectOverCDP(process.en
 /** Open `query` in a browser profile of its own and wait until the player has control. */
 async function enter(name, query) {
   const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage(), said = [], files = []
-  page.on('request', r => { if (/\/assets\/[^/?]*WorldArch[^/?]*\.js/.test(r.url())) files.push(r.url().split('/').pop()) })
+  page.on('request', r => { if (/\/assets\/[^/?]*(WorldArch|farWorldJob)[^/?]*\.js/.test(r.url())) files.push(r.url().split('/').pop()) })
   page.on('pageerror', e => result.errors.push(`${name}: ${e.message}`))
   page.on('console', m => { if (m.text().includes('?arch=1')) said.push(m.text()); if (m.text().startsWith('world arch: the entry waited')) console.log(`WAIT ${name}: ${m.text()}`); if (m.text().startsWith('world arch: the entry built')) console.log(`BUILT ${name}: ${m.text()}`); if (m.type() === 'error') result.errors.push(`${name}: ${m.text()}`) })
   await page.addInitScript({ content: `(${watchEntry})(${installShots})` })
@@ -105,7 +106,8 @@ try {
     console.log(`FIRST in play ${(first.at / 1000).toFixed(1)} s after the page opened, load ${result.load.toFixed(0)}: ${JSON.stringify(first)}`)
     console.log(`REBUILDS of the ground once the page was running: ${before} before that frame, ${after.length} after it`)
     check(first.stands, 'the arch stands in the first frame drawn in play')
-    check(files.length > 0, `its own file was downloaded: ${files.join(' ') || 'none'}`)
+    check(files.length > 0, `its own files were downloaded: ${files.join(' ') || 'none'}`)
+    check(first.sliced === false && first.generationMs > 0, `the worker made the next world: ${first.generationMs} ms`)
     check(first.ready && first.clear, 'the picture of the next world is whole in that frame')
     check(after.length === 0 && !seen.broken, `nothing is built again or taken away in the ${WATCH_MS / 1000} s after it${seen.broken ? `: ${JSON.stringify(seen.broken)}` : ''}`)
     check(said.length === 0, `the console does not say the link did nothing${said.length ? `: ${said.join(' ')}` : ''}`)

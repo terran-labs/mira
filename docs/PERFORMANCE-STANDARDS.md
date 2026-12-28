@@ -436,7 +436,7 @@ Measured on one desktop on 25 December 2026: an Apple M3 Ultra, headless Chrome 
 | Ten times a second (Medium and High) | 10.69 ms | +0.15 ms | 2.1 MB |
 | Every frame (Cinematic and Ultra; measured at High) | 11.73 ms | +1.18 ms | 8.5 MB |
 
-What a player downloads for it, from two production builds on 25 December 2026, beta v26.12.2507 and the same with the arch, gzip: with the setting off, 21 KB more at the start (2,913,541 to 2,934,736 bytes; the crossing's own code, the ring's place on the map and the settings). With it on, 64 KB more for the ring and the view, and 244 KB for the worker that builds the next world, asked for when the view is first made. A first load with and without an arch has not been timed.
+What a player downloads for it, from two production builds on 25 December 2026, beta v26.12.2507 and the same with the arch, gzip: with the setting off, 21 KB more at the start (2,913,541 to 2,934,736 bytes; the crossing's own code, the ring's place on the map and the settings). With it on, 64 KB more for the ring and the view, and 244 KB for the worker that built the next world, asked for when the view was first made. Since 28 December 2026 that work runs in the terrain worker the game has already fetched, with one small file more. A first load with and without an arch has not been timed.
 
 The view of the next world also holds 6.0 MB of ground, shapes and tables, made in a worker in 477 ms. Desert has few trees. A wooded far world draws at most 2,600 plants in the same one draw: Alpine's public world has 580 in its picture, 38,737 triangles, and that has not been timed. Painting it anew when its sun has moved cost at most 0.49 ms of GPU in any one frame. Not measured: any phone, the ring's cost on a world's first load, and the crossing's length on a quiet machine. The setting stays off until a phone's first load has been measured with and without a ring.
 
@@ -1028,6 +1028,10 @@ bundle and a bitmap is a separate request and megabytes on a phone. What the bui
 - **DDGI workers** (#1339) load only for the desktop WebGPU triangle tracing trial.
   Isolated pages use the parallel worker and other pages use the single worker. In a
   production build the Blob retry reuses the same compiled file for each worker.
+- **The world in a world arch is built by the game's terrain worker** (#993). The ring's view starts an
+  instance of its own, which loads the few extra steps as a separate file at the first request. A worker
+  file of its own shipped the whole planet generator again, about 1 MB. Workers are ES modules for this
+  (`worker.format` in `vite.config.ts`).
 - **Third-party code is split under half a megabyte a file** (`vite.config.ts`: the `three`
   and `vendor` groups, `maxSize` 480,000 bytes), so the loading bar counts files as they
   finish; the game's own code stays one file because its circular imports ran in the wrong

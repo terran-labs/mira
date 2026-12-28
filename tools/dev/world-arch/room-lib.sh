@@ -47,6 +47,8 @@ arch_serve() {
   _logs=$1
   echo "== build"
   if limit "${ARCH_BUILD_S:-900}" npx vite build >"$_logs/build.log" 2>&1; then echo "PASS build"; else tail -20 "$_logs/build.log"; echo "FAIL build"; return 1; fi
+  # The upload list a release writes: no source maps. One of them over 25 MiB and the local Workers runtime answers nothing.
+  printf '*.map\n' > dist/.assetsignore
   _port=${NEXUS_PORT:-$((8800 + $$ % 400))}
   ARCH_STATE="$_logs/room-state"
   echo "== Workers runtime on port $_port"

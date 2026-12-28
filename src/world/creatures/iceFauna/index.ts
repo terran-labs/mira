@@ -51,7 +51,7 @@ import { sealTrail } from './sealTrail'
 import { smallLife } from './smallLife'
 import { approach, forget, glance, newAttention, type Attention } from './attention'
 import { iceSkin } from './skin'
-import { LEAD_FILES, crossingPenguinAt, planLeadCrossings, type LeadCrossing } from './leadPenguins'
+import { LEAD_FILES, crossingPenguinAt, crossingWays, planLeadCrossings, type LeadCrossing } from './leadPenguins'
 import { leadDepthAt, narwhalAt, narwhalBreath, narwhalShoreward, narwhalVisit, NARWHAL_SPEED, nextNarwhalBlow, nextNarwhalMeeting, planNarwhalsSteps, type NarwhalPod } from './narwhals'
 import { currentSeaLeads, seaFrozen, seaLeadRevision } from '../../terrain/seaIce'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
@@ -66,8 +66,9 @@ import { seaLevel } from '../../seaLevel'
 import type { Arrival } from '../arrival'
 import type { WorldPlant } from '../plantClearance'
 import { MEET_BIG, type Whereabouts } from '../meet'
+import type { Way } from '../ways'
 import { buildFox, buildNarwhal, buildPenguin, buildSeal, type FoxPose, type IceModel, type PenguinPose, type SealPose, type WhalePose } from './models'
-import { FOXES, NEAR_PENGUINS, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, planIceSteps, type IcePlan, type IceWorld } from './plan'
+import { FOXES, NEAR_PENGUINS, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, iceWays, planIceSteps, type IcePlan, type IceWorld } from './plan'
 import { FOX_OUT, foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, newWhalePose, penguinAt, sealAt, type IceBody } from './pose'
 
 export interface IceFaunaContext {
@@ -87,6 +88,8 @@ export interface IceFaunaHandle {
   /** After somebody shaped the world (cast.ts): their bodies fit any plan, so they plan again where they are, and are never made again. */
   stays(ctx: IceFaunaContext, spared: () => boolean): boolean
   reseat(ctx: IceFaunaContext): void
+  /** The ground they walk and lie on, for a player who builds there (ways.ts). */
+  ways(): Iterable<Way>
   /** The plan as it stands, for tools, the lab and tests. */
   plan(): IcePlan
   /** Where the first penguin, seal or fox is at room time `t`, and where the narwhals next show themselves (`cast.ts`). */
@@ -774,6 +777,10 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
       current()
       small.replan()
       loose = false
+    },
+    *ways() {
+      yield* iceWays(current())
+      for (const crossing of crossings) yield* crossingWays(crossing)
     },
     dispose(): void {
       if (active === handle) active = null

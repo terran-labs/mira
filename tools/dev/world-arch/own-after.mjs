@@ -1492,6 +1492,7 @@ async function serveBuild(name, what) {
   })
   if (made.status !== 0) throw new Error(`the ${name} build failed: ${(made.stderr || made.stdout).slice(-1500)}`)
   const dir = made.stdout.trim().split('\n').at(-1), port = await new Promise((ok, fail) => { const s = createServer(); s.once('error', fail); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => ok(port)) }) })
+  await writeFile(path.join(dir, 'dist', '.assetsignore'), '*.map\n')
   let log = ''
   const child = spawn(process.execPath, ['tools/dry-run-server.mjs', '--dir', dir, '--port', String(port), '--ip', '127.0.0.1'], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, CI: '1', WRANGLER_SEND_METRICS: 'false' } })
   for (const from of [child.stdout, child.stderr]) from.on('data', d => { log += d })

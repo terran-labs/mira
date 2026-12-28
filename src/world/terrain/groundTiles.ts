@@ -6,6 +6,7 @@
  * a stroke. Each system therefore asks two things before it rebuilds: is what I would build the same
  * (sameValue), and did the ground under it change (GroundTiles)? If neither did, it keeps what stands.
  */
+import { wrapCoord } from '../../../shared/wrap'
 import { drain, type SliceStep } from '../../core/sliced'
 import type { TerrainData } from './generate'
 import type { LavaFeatures, LavaPool } from './lava'
@@ -101,6 +102,17 @@ export function* changedGroundSteps(old: TerrainData | null | undefined, next: T
         for (let v = -2; v <= 2; v += 2) for (let u = -2; u <= 2; u += 2) out.mark(x + u * cell, z + v * cell)
       }
       if (j % 64 === 63) yield
+    }
+  }
+  // A piece is no ground, but what stood where one now is, or where one was, is planted afresh.
+  const was = old.built ?? [], now = next.built ?? []
+  for (const [these, those] of [[was, now], [now, was]]) for (const k of these) {
+    if (those.some(o => sameValue(o, k))) continue
+    const bx = wrapCoord(k.x2 - k.x, next.size), bz = wrapCoord(k.z2 - k.z, next.size), reach = k.r + 8
+    const steps = Math.ceil(Math.hypot(bx, bz) / 16)
+    for (let i = 0; i <= steps; i++) for (let v = -reach; v < reach + 16; v += 16) for (let u = -reach; u < reach + 16; u += 16) {
+      const t = steps ? i / steps : 0
+      out.mark(k.x + bx * t + u, k.z + bz * t + v)
     }
   }
   return out

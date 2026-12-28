@@ -38,7 +38,7 @@ import { HeightAboveGround } from './heightAboveGround'
 import { altitudeAboveSea } from './altitude'
 import { distanceText, speedUnit, speedValue } from './units'
 import type { PerformanceSource } from '../core/performance'
-import { SavedWorldStore, SAVED_WORLDS_KEY, savedName, savedWorldIsNewer, savedWorldPlan, worldIdentity, type SavedWorld } from './galaxy/savedWorlds'
+import { SavedWorldStore, VillageStore, SAVED_WORLDS_KEY, savedName, savedWorldIsNewer, savedWorldPlan, worldIdentity, type SavedWorld } from './galaxy/savedWorlds'
 import { forgetNewerWorld, noteNewerWorld } from '../core/newerLink'
 import { SavedMoons } from './galaxy/SavedMoons'
 import type { Game, System } from '../core/Game'
@@ -65,7 +65,7 @@ import { createdPublicRoom, exactPublicBase, exactPublicRoom, MEET_ROOM_SOFT_CAP
 import { BIOME_CHOICE_NAMES, RECIPE_IDS, cleanRecipeId, type RecipeId } from '../../shared/recipes'
 import { lookupPublicWorld, PublicWorldError } from '../net/publicWorlds'
 import { parallelRoomName } from '../net/parallel'
-import { linkedPublicSlot, PublicDirectoryFeed } from './galaxy/publicDirectory'
+import { linkedPublicSlot, PublicDirectoryFeed, rankedRoomJoinable } from './galaxy/publicDirectory'
 import { proposeNewWorld, type ClaimedPublicWorld, type createNewWorldForMe, type NewWorldProposal } from './galaxy/newWorldForMe'
 import { extraPlanetName, publicPlanetIdentity } from '../../shared/publicPlanetNames'
 import { nextTwinControl, twinWorldCode, type TwinAction } from './galaxy/twinActions'
@@ -414,7 +414,7 @@ export class Shell implements System {
   private alpineSwitchRoom?: string
   onPreconnect?: (galaxyId: string) => void
   /** What this player has made by hand in a world they are not in yet (#542). */
-  handWorkOf?: (planetId: string, seed: number, nameSeed: number | undefined) => HandWork
+  handWorkOf?: (planetId: string, seed: number) => HandWork
   onCancelPreconnect?: () => void
   onChooseWorld?: () => void
   onLeaveWorld?: () => void
@@ -2545,7 +2545,7 @@ export class Shell implements System {
    * into the follow camera's own place behind the vehicle, which takes over from there. A
    * player who has seen it before gets a quicker drop; a tap, click or key lands at once.
    */
-  private async descent(galaxyId: string, underLight?: () => void | boolean, exactSeed?: number, freshAlpine = this.isFreshAlpineSelection(galaxyId), exactName?: number): Promise<void> {
+  private async descent(galaxyId: string, underLight?: () => void | boolean, exactSeed?: number, freshAlpine = this.isFreshAlpineSelection(galaxyId)): Promise<void> {
     if (this.dropping) return
     const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     const game = document.getElementById('game'), root = this.element, camera = this.cinematic, galaxy = this.galaxy!
@@ -2563,7 +2563,7 @@ export class Shell implements System {
     // terrain worker preparation (when switching planets/seeds) with the galaxy dive.
     // Runs strictly after Play / planet tap, never in the idle lobby (#151).
     this.game.prefetchEntryFleet?.()
-    this.prepareDescentTerrain(galaxyId, exactSeed, freshAlpine, exactName)
+    this.prepareDescentTerrain(galaxyId, exactSeed, freshAlpine)
     // The browser's shader compilers are idle for the whole dive. With gfx.entryTapPipelines on, hand
     // them what this planet's last entry asked for (#904). Off by default: this does nothing.
     this.game.requestTapPipelines?.(galaxyId.split('~')[0], exactSeed ?? this.galaxyWorlds.find(w => w.id === galaxyId)?.seed)
@@ -4101,6 +4101,15 @@ export class Shell implements System {
   private readonly savedWorlds = new SavedWorldStore(() => params.all().map(p => p.def))
   private savedMoons?: SavedMoons
   private savedList?: HTMLElement
+  private readonly villages = new VillageStore(() => params.all().map(p => p.def))
+  private villageNoted = { sign: '', at: 0 }
+  /** Build mode has kept what the player made in this world. The way back to it is written down when that is news, and at most once a minute. */
+  keepVillage(stands: boolean): void {
+    const sign = `${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}:${stands}`, at = Date.now()
+    if (sign === this.villageNoted.sign && at - this.villageNoted.at < 60_000) return
+    this.villageNoted = { sign, at }
+    try { this.villages.note(params.snapshot('world'), stands) } catch { /* A full or forbidden store loses the way back, never the session. */ }
+  }
   private saveWorld(): void {
     try {
       const result = this.savedWorlds.save(params.snapshot('world'))
@@ -4162,20 +4171,20 @@ export class Shell implements System {
     })
   }
   private savedEntering = false
-  private async enterSavedWorld(entry: SavedWorld): Promise<void> {
+  private async enterSavedWorld(entry: SavedWorld, store: SavedWorldStore = this.savedWorlds): Promise<void> {
     if (this.dropping || this.savedEntering) return
     this.savedOutcomeStop?.()
     let applied = false, deferred = false, release: (() => void) | undefined, releaseAudio: (() => void) | undefined
     try {
       // Read again: another tab may have deleted or changed the record after rendering it.
-      const latest = this.savedWorlds.read().entries.find(saved => saved.id === entry.id)
+      const latest = store.read().entries.find(saved => saved.id === entry.id)
       if (!latest) { this.say('That saved world is no longer available.'); this.refreshSavedWorlds(); return }
       // Saved by a newer Mira (#1036): not opened on lowered ground. The update notice offers the reload.
       if (savedWorldIsNewer(latest)) { noteNewerWorld(); return }
       const plan = savedWorldPlan(latest, params.all().map(p => p.def))
       const allowed = () => worldIdentity(plan) === worldIdentity(params.snapshot('world')) || (canEditWorld() && !(this.invited && !this.started))
       if (!allowed()) { this.say('This room controls its world settings. The saved world was not applied.'); return }
-      if (this.deferEntry?.(() => { void this.enterSavedWorld(entry) })) {
+      if (this.deferEntry?.(() => { void this.enterSavedWorld(entry, store) })) {
         deferred = true
         this.chooseFirst(() => params.applySnapshot(plan, 'local'), true)
         return
@@ -4414,7 +4423,7 @@ export class Shell implements System {
     if (flight) {
       // The claim is a known new target. Borrow the globe for the flight, then restore its public map.
       const release = recipe === 'alpine' ? this.galaxy?.savedWorldTarget(recipe, world.seed, freshAlpineSettings(), address) : undefined
-      try { await this.descent(recipe, join, world.seed, recipe === 'alpine', world.nameSeed) } finally { release?.() }
+      try { await this.descent(recipe, join, world.seed, recipe === 'alpine') } finally { release?.() }
     } else {
       this.galaxy?.setSurfaceWorld(recipe)
       await this.enterWithoutFlight(join, true)
@@ -4948,6 +4957,15 @@ export class Shell implements System {
       },
       meet: recipe => { if (!this.openingPublicWorld) void this.enterPublicInstance({ room: publicRoomFor(recipe), recipeId: recipe, slot: 1, joinable: true }, true) },
       enter: row => { if (!this.openingPublicWorld) void this.enterPublicInstance(row) },
+      villageName: recipe => { const village = this.villages.of(recipe); return village && savedName(village) },
+      village: (recipe, rows) => {
+        const village = this.villages.of(recipe)
+        if (!village || this.openingPublicWorld) return
+        // Friends may be there still: with them, and not in a copy of it.
+        const there = rows.find(row => row.recipeId === recipe && row.seed === village.seed && rankedRoomJoinable(row))
+        if (there) void this.enterPublicInstance(there)
+        else void this.enterSavedWorld(village, this.villages)
+      },
       newWorld: recipe => {
         const selected = this.selectedBiome
         if (selected?.recipe !== recipe || !banner.open || !this.publicDirectoryVisible() ||
@@ -5774,7 +5792,7 @@ export class Shell implements System {
   private linksTop = 0
   /** The worlds the galaxy shows, each with the seed and name picking it leads to. */
   private galaxyWorlds: GalaxyWorld[] = []
-  private prepareDescentTerrain(galaxyId: string, exactSeed: number | undefined, sierra: boolean, exactName?: number): void {
+  private prepareDescentTerrain(galaxyId: string, exactSeed: number | undefined, sierra: boolean): void {
     const prepare = (this.ground as { prepare?(seed: number, settings?: TerrainSettings, work?: HandWork): Promise<void> } | undefined)?.prepare
     if (typeof prepare !== 'function') return
     const world = this.galaxyWorlds?.find(w => w.id === galaxyId)
@@ -5795,7 +5813,7 @@ export class Shell implements System {
       }
     }
     // Its own hills, roads and plants, never those of the world left behind: made with those, it is made a second time under the dive.
-    const work = this.handWorkOf?.(targetId, targetSeed, exactSeed === undefined ? world.nameSeed : exactName)
+    const work = this.handWorkOf?.(targetId, targetSeed)
     // A waiting tap has already built this world.
     if (targetSeed === worldSeed.value && terrainKey(targetSeed, target, work) === terrainKey(targetSeed, currentTerrainSettings())) return
     void prepare.call(this.ground, targetSeed, target as TerrainSettings, work)

@@ -8,7 +8,7 @@
  * ice or none) and level, and its sky, sun and air from the scattering model the sky is drawn
  * with (`sky/skyMath.ts`).
  *
- * Pure: no three.js, no DOM. It runs in `farWorld.worker.ts` off the main thread, and as a
+ * Pure: no three.js, no DOM. It runs in `farWorldJob.ts` off the main thread, and as a
  * generator (`farWorldSteps`) that yields between the terrain passes and between bands of rows
  * where there is no worker. Every array in the result is transferable.
  */

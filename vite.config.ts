@@ -241,6 +241,8 @@ export default defineConfig({
   // Keep worker URLs relative to their package, including the range worker's nested workers.
   optimizeDeps: { exclude: ['three-mesh-bvh'] },
   worker: {
+    // The terrain worker loads the world arch's far world as a file of its own, and only when asked.
+    format: 'es',
     rolldownOptions: {
       output: {
         // Keep the SolarForge-only planet worker under assets/lab/ so deployed size reporting stays clear.
