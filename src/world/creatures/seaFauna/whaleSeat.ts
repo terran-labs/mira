@@ -24,6 +24,11 @@ const HULLS = 8.4, ROWS = 3, ROUND = .8
  * sky (27 December 2026). The hull stays inside or outside her circle, no further round than `SWING` radians: in her way she would dive under it.
  */
 const GLOW = -.2, SWING = .6
+/**
+ * And no further than this from where her eye comes to rest, metres at full size. She leans to the middle of her circle, so to a visitor
+ * outside it she leaned away, and was a tenth smaller than from inside (27 December 2026).
+ */
+const EYE_OFF = 27
 /** The end of her snout, metres along her at full size. */
 const SNOUT = 14
 /** The longest she is watched ahead for, seconds, and the step. */
@@ -76,6 +81,10 @@ export function whaleSeat(site: WhaleSite, size: number, sea: number, t: number)
     if (s >= up + WATCHED[when]) break
   }
   if (seen) { aim.divideScalar(seen); shows /= seen } else aim.set(her.x, sea + 1, her.z)
+  if (seen && night) {
+    const x = nearestImage(aim.x, her.x, size), z = nearestImage(aim.z, her.z, size), closer = Math.min(1, EYE_OFF * site.scale / Math.hypot(guest.x - x, guest.z - z))
+    guest.x = x + (guest.x - x) * closer; guest.z = z + (guest.z - z) * closer
+  }
   const dx = guest.x - her.x, dz = guest.z - her.z
   const near = Math.hypot(dx, dz), places: { x: number; z: number }[] = []
   for (let row = 0; row < ROWS; row++) {

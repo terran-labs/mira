@@ -36,7 +36,7 @@ import { forestOccupancy } from '../../src/world/terrain/forest'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { sunWhere } from '../../src/world/sky/sunWhere'
 import { wrapDelta } from '../../shared/wrap'
-import type { MeetPose } from '../../src/world/Terrain'
+import type { MeetPose, MeetStart } from '../../src/world/Terrain'
 import { createVehicle } from '../../src/vehicles'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { params, worldLavaAltitude } from '../../shared/params'
@@ -160,10 +160,11 @@ describe('underwater meet link: Tropic whale shark (#1259)', () => {
       const wrong: string[] = []
       let bent = 0, slid = 0, looks = 0, narrowest = Infinity
       for (const [label, aspect] of [['desktop', 1.6], ['phone', 390 / 844]] as const) for (let i = 0; i < 12; i++) {
-        const now = T + i * 211, say = `${label}, ${i}`, start = meetReply('whale-shark', ask, now, ground, aspect), pose = start?.pose, car = start?.position
+        const now = T + i * 211, say = `${label}, ${i}`, start = meetReply('whale-shark', ask, now, ground, aspect) as MeetStart | undefined, pose = start?.pose, car = start?.position
         if (!start || !pose?.turn || !car) { wrong.push(`${say}: no lens that turns with her`); continue }
         const who = start.follow ?? 'whale-shark', first = ask(now + MEET_LATER, who)!
         let lens: MeetPose = pose, freed = 0
+        const bad = new Map<string, number>(), note = (what: string, s: number) => { if (!bad.has(what)) bad.set(what, s) }
         const hold = linkCameraHold({ armHeld: true, holdArm() {}, holdLine() {}, releaseArm() { freed++ }, holdPose(p) { if (p) lens = { ...p } } }, () => data.size, {
           ground: ground.heightAt, ceiling: () => sea - .3, clear: ground.clear,
         })
@@ -175,7 +176,7 @@ describe('underwater meet link: Tropic whale shark (#1259)', () => {
         for (let f = 0; f <= 1200; f++) {
           const at = ask(now + MEET_LATER + f / 20, who)!
           hold.step(.05, 1, car.x, car.z, false, at)
-          if (!hold.held || freed) { wrong.push(`${say}: let go after ${f / 20} s`); break }
+          if (!hold.held || freed) { note('let go', f / 20); break }
           if (f % 10) continue
           looks++
           bent = Math.max(bent, Math.acos(Math.max(-1, Math.min(1, at.hx * first.hx + at.hz * first.hz))))
@@ -184,13 +185,15 @@ describe('underwater meet link: Tropic whale shark (#1259)', () => {
           // Seen from off her nose to a little behind abreast, a body is never one fin: at least half its length shows.
           const off = nose(lens, at)
           narrowest = Math.min(narrowest, Math.sin(off))
-          if (off > 1.9 || Math.sin(off) < .5) wrong.push(`${say}: seen from ${(off * 180 / Math.PI).toFixed(0)} degrees off her nose after ${f / 20} s`)
-          if (Math.hypot(wrapDelta(lens.x, car.x, data.size), wrapDelta(lens.z, car.z, data.size)) < 2.2) wrong.push(`${say}: the lens is in the vehicle after ${f / 20} s`)
-          if (lens.y > sea - .29) wrong.push(`${say}: the lens is out of the water after ${f / 20} s`)
+          if (off > 1.9 || Math.sin(off) < .5) note(`seen from ${off > 1.9 ? 'behind' : 'before'} her${ground.clear?.(lens.x, lens.z, 3) === false ? ', a rock beside the lens' : ''}`, f / 20)
+          if (Math.hypot(wrapDelta(lens.x, car.x, data.size), wrapDelta(lens.z, car.z, data.size)) < 2.2) note('the lens is in the vehicle', f / 20)
+          if (lens.y > sea - .29) note('the lens is out of the water', f / 20)
         }
+        // Each fault once, with the second it begins, so that every moment is told of.
+        for (const [what, s] of bad) wrong.push(`${say}: ${what} after ${s} s`)
       }
       console.info('[whale shark] looks, her own turn, a sliding lens off her nose at the worst, least share of her length', looks, bent.toFixed(2), slid.toFixed(2), narrowest.toFixed(2))
-      expect(wrong.slice(0, 12)).toEqual([])
+      expect(wrong).toEqual([])
       expect(slid, 'she never turned her tail to a lens that slides, so this proves nothing').toBeGreaterThan(1.9)
 
       // A shark that is drawn off its timetable, round somebody's car, takes the lens along, and the start stays by the timetable (#1426).

@@ -44,6 +44,11 @@ export const LINK_TURN_FOLLOW = 3, LINK_TURN_CATCH = 2
  * animal may get from a lens that is held up before that lens is let go.
  */
 const LINK_TURN_FASTEST = 45, LINK_TURN_CUT = 30, LINK_TURN_LOST = 4
+/**
+ * Something solid in such a lens's way: how fast it goes round it, metres a second beside the animal's own pace, and how far off its
+ * straight way it looks for room, radians, and how long it keeps to one side of it at least, seconds. It once waited behind a rock until a whale shark had turned her tail to it (27 December 2026).
+ */
+const LINK_TURN_ROUND = 6, LINK_TURN_ASIDE = [.5, 1, 1.5, 2] as const, LINK_TURN_KEEP = 2
 
 /** What a link's hold asks of the chase camera. */
 export interface LinkCameraRig {
@@ -103,6 +108,8 @@ export function linkCameraHold(camera: LinkCameraRig, wrap: () => number = () =>
     placed?: number; spot?: { x: number; z: number }
     /** Turning with its animal: how far round it has gone, radians, how far the lens is off its place, and where the animal was a frame ago. */
     round?: number; gap?: { x: number; y: number; z: number }; last?: LinkSubject
+    /** The side on which it goes round what is in its way, kept until it is past it. */
+    aside?: 1 | -1; since?: number
   } | undefined
   /** The lens as it is to stand: where motion is reduced, further off along the line from the animal's feet, which stay where they were in the picture. */
   const stand = (planned: MeetPose, still: boolean, a?: { x: number; y: number; z: number }): MeetPose => {
@@ -125,20 +132,40 @@ export function linkCameraHold(camera: LinkCameraRig, wrap: () => number = () =>
     const ox = near(pose.x - from.x), oy = pose.y - from.y, oz = near(pose.z - from.z), c = Math.cos(round), s = Math.sin(round)
     const gap = held.gap ??= { x: 0, y: 0, z: 0 }, last = held.last, lens = held.lens
     held.last = { x: at.x, y: at.y, z: at.z }
+    // How far it may go in this frame while something is, or has been, in its way.
+    let reach = LINK_TURN_ROUND * dt
     // The room's clock settled: what is drawn goes there smoothly, and so does the lens.
     if (last && lens) {
       const mx = near(at.x - last.x), my = at.y - last.y, mz = near(at.z - last.z), far = Math.hypot(mx, my, mz)
-      if (far > LINK_TURN_CUT) gap.x = gap.y = gap.z = 0
+      if (far > LINK_TURN_CUT) { gap.x = gap.y = gap.z = 0; held.aside = undefined }
       else if (far > LINK_TURN_FASTEST * dt + .1) { gap.x -= mx; gap.y -= my; gap.z -= mz }
+      else reach += far * 1.5
     }
     const kept = Math.exp(-dt * LINK_TURN_CATCH)
     gap.x *= kept; gap.y *= kept; gap.z *= kept
     let x = at.x + ox * c + oz * s + gap.x, y = at.y + oy + gap.y, z = at.z + oz * c - ox * s + gap.z
-    if (lens && (world.clear?.(x, z, LINK_POSE_GIRTH) === false || car && Math.hypot(near(x - car.x), near(z - car.z)) < LINK_POSE_HULL)) {
-      // Something solid in the way: it waits where it is, and what it falls behind is made up afterwards.
-      gap.x += near(lens.x - x); gap.y += lens.y - y; gap.z += near(lens.z - z)
-      x = lens.x; y = lens.y; z = lens.z
-    }
+    const solid = (x: number, z: number) => world.clear?.(x, z, LINK_POSE_GIRTH) === false || car !== undefined && Math.hypot(near(x - car.x), near(z - car.z)) < LINK_POSE_HULL
+    const put = (tx: number, tz: number) => { gap.x += near(tx - x); gap.z += near(tz - z); x = tx; z = tz }
+    const mx = lens ? near(x - lens.x) : 0, mz = lens ? near(z - lens.z) : 0, far = Math.hypot(mx, mz)
+    // Held up a moment ago, it goes back to its place at that pace too, and never flies there.
+    if (lens && held.aside && far > reach) put(lens.x + mx * reach / far, lens.z + mz * reach / far)
+    if (lens && solid(x, z)) {
+      // Something solid in the way: it goes round on one side of it, or waits where it is. What it falls behind is made up afterwards.
+      const way = Math.atan2(mx, mz), step = Math.min(far, reach)
+      const room = (side: 1 | -1) => {
+        const angle = LINK_TURN_ASIDE.find(by => !solid(lens.x + Math.sin(way + side * by) * step, lens.z + Math.cos(way + side * by) * step))
+        return angle === undefined ? undefined : side * angle
+      }
+      // The side that asks for the smaller detour, and then that one as long as it leads on: in a pocket between two rocks it swayed.
+      held.since = (held.since ?? 0) + dt
+      const side = held.aside, one = side === -1 ? undefined : room(1), two = side === 1 ? undefined : room(-1)
+      let by = one === undefined || two !== undefined && -two < one ? two : one
+      if (by === undefined && side && held.since > LINK_TURN_KEEP) by = room(-side as 1 | -1)
+      const now = by === undefined ? side ?? 1 : by > 0 ? 1 : -1
+      if (now !== side) { held.aside = now; held.since = 0 }
+      if (by === undefined) put(lens.x, lens.z)
+      else put(lens.x + Math.sin(way + by) * step, lens.z + Math.cos(way + by) * step)
+    } else if (Math.hypot(gap.x, gap.z) < .5) held.aside = undefined
     const floor = world.ground?.(x, z), ceil = world.ceiling?.(x, z)
     if (floor !== undefined && Number.isFinite(floor)) y = Math.max(y, floor + LINK_POSE_CLEAR)
     if (ceil !== undefined && Number.isFinite(ceil)) y = Math.min(y, ceil)
