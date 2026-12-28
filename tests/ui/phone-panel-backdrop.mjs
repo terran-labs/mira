@@ -8,6 +8,7 @@ const shots = process.env.MIRA_FRAME_DIR || 'tests/ui/artifacts/phone-panel-back
 await mkdir(shots, { recursive: true })
 // Chrome hands a touch beside a button to that button's list, Safari to what is under it (#1463).
 const engines = { safari: () => webkit.launch(), chrome: () => chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist'] }) }
+const wrong = [] // told at the end, so that one run shows every place
 for (const [engine, launch] of Object.entries(engines)) {
 const browser = await launch()
 try {
@@ -68,44 +69,53 @@ try {
         assert.deepEqual(await page.evaluate(() => { window.endBackdropProbe(); return window.backdropEvents }), [])
         await page.screenshot({ path: shots + '/' + engine + '-' + width + '-' + where + '.png' })
       }
-      // A fingertip is about 20 px wide, and a touch from a script is a point unless told otherwise.
+      // A touch from a script is a point unless told otherwise; a fingertip is 20 to 40 px wide.
       const cdp = engine === 'chrome' ? await page.context().newCDPSession(page) : undefined
-      const finger = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, radiusX: 10, radiusY: 10, id: 1 }] })
-      const tap = async (x, y) => {
+      const finger = (type, x, y, radius) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, radiusX: radius, radiusY: radius, id: 1 }] })
+      const tap = async (x, y, radius) => {
         if (!cdp) return page.touchscreen.tap(x, y)
-        await finger('touchStart', x, y); await finger('touchEnd', x, y)
+        await finger('touchStart', x, y, radius); await finger('touchEnd', x, y, radius)
       }
-      // The strip left of the panels, "anywhere" (the owner, 26 November 2026): beside a card,
-      // beside the gap between two, and beside Close controls.
-      const list = rail.locator('.wi-cards')
-      const missed = []
-      for (const row of ['card', 'gap', 'close']) for (const part of [0.2, 0.5, 0.85]) {
-        await open()
-        await close.waitFor()
-        await page.waitForTimeout(400) // the rail comes to rest
-        const card = await rail.locator('.wi-card[data-section=game]').boundingBox(), button = await close.boundingBox()
-        const x = Math.round((await list.boundingBox()).x * part)
-        const y = Math.round(row === 'card' ? card.y + card.height / 2 : row === 'gap' ? card.y + card.height + 4 : button.y + button.height / 2)
-        await tap(x, y)
-        if (!await rail.waitFor({ state: 'hidden', timeout: 5000 }).then(() => true, () => false)) missed.push(`${row} at ${x}, ${y}`)
+      const list = rail.locator('.wi-cards'), game = rail.locator('.wi-card[data-section=game]')
+      const opened = () => rail.locator('.wi-card.is-open').evaluateAll(cards => cards.map(card => card.dataset.section).join())
+      const rest = async () => { await open(); await page.waitForTimeout(400) }
+      // "Anywhere left of the panels" (the owner, 26 November 2026), up to the cards' drawn edge,
+      // whichever button Chrome hands the touch to. On the cards every button does its own work.
+      for (const radius of cdp ? [10, 20] : [0]) for (const row of ['Game card', 'Close controls']) for (const off of [-18, -14, -10, -6, -2, 2, 10]) {
+        await rest()
+        const edge = (await game.boundingBox()).x, box = await (row === 'Game card' ? game.locator('> .wi-head') : close).boundingBox()
+        const x = Math.round(edge + off), before = await opened()
+        const card = off > 0 && row === 'Game card'
+        await tap(x, Math.round(box.y + box.height / 2), radius)
+        const did = card
+          ? await rail.locator('.wi-card[data-section=game].is-open').waitFor({ timeout: 5000 }).then(() => 'opens the card', () => 'leaves the card closed')
+          : await rail.waitFor({ state: 'hidden', timeout: 5000 }).then(() => 'closes', () => 'stays open')
+        await rest()
+        const after = await opened()
+        console.log(`TAP ${engine} ${width} finger ${radius} ${row} x ${x} (cards from ${edge}): ${did}, open before "${before}", after "${after}"`)
+        if (did !== (card ? 'opens the card' : 'closes') || !card && after !== before) wrong.push(`${engine} ${width}, finger ${radius}, ${row}, x ${x}: ${did}, open before "${before}", after "${after}"`)
+        // An open card stands alone on a phone: its title brings the list back.
+        if (after) { await rail.locator('.wi-card.is-open > .wi-head').first().tap(); await close.waitFor() }
       }
-      assert.deepEqual(missed, [], `${engine} ${width}: a tap left of the panels closes them`)
       if (cdp) {
-        // A finger that scrolls the list, from its empty edge too, closes and opens nothing.
-        await open()
-        await header.tap()
-        await rail.locator('.wi-card[data-section=world].is-open').waitFor()
-        await page.waitForTimeout(400)
+        // A finger that scrolls the list, from just beside the cards too, closes and opens nothing.
+        // On its side a phone is too low for the list.
+        await page.setViewportSize({ width: 740, height: 300 })
+        await rest()
         const room = await list.evaluate(el => el.scrollHeight - el.clientHeight)
-        assert.ok(room > 40, `an open World card scrolls the list (${room} px)`)
-        const box = await list.boundingBox(), x = Math.round(box.x + box.width / 2), y = Math.round(box.y + box.height * 0.7)
-        await finger('touchStart', x, y)
-        for (let i = 1; i <= 10; i++) { await finger('touchMove', x, y - i * 15); await page.waitForTimeout(16) }
-        await finger('touchEnd', x, y - 150)
-        await page.waitForTimeout(400)
-        assert.ok(await list.evaluate(el => el.scrollTop) > 20, 'the list scrolled')
-        assert.ok(await rail.isVisible(), 'scrolling the list leaves the panels open')
-        assert.ok(await rail.locator('.wi-card[data-section=world].is-open').count(), 'and the card it began on')
+        assert.ok(room > 20, `the list has more than fits (${room} px)`)
+        const box = await list.boundingBox(), edge = (await game.boundingBox()).x
+        const y = Math.round(box.y + box.height * 0.8), up = Math.min(120, Math.round(box.height * 0.7))
+        for (const x of [Math.round(box.x + box.width / 2), Math.round(edge) - 6]) {
+          await list.evaluate(el => { el.scrollTop = 0 })
+          await finger('touchStart', x, y, 10)
+          for (let i = 1; i <= 10; i++) { await finger('touchMove', x, y - i * up / 10, 10); await page.waitForTimeout(16) }
+          await finger('touchEnd', x, y - up, 10)
+          await page.waitForTimeout(400)
+          const by = await list.evaluate(el => Math.round(el.scrollTop)), shown = await rail.isVisible(), after = await opened()
+          console.log(`SCROLL ${engine} ${width} from x ${x} (list from ${box.x}, cards from ${edge}): ${by} of ${room} px, panels ${shown ? 'open' : 'closed'}, open card "${after}"`)
+          if (by <= 10 || !shown || after) wrong.push(`${engine} ${width}, a finger from x ${x}: scrolls the list ${by} px, panels ${shown ? 'open' : 'closed'}, open card "${after}"`)
+        }
       }
     } else {
       await page.mouse.click(5, height / 2)
@@ -116,3 +126,4 @@ try {
   }
 } finally { await browser.close() }
 }
+assert.deepEqual(wrong, [], 'a tap left of the cards closes the panels and does nothing else, and a finger still scrolls the list')
