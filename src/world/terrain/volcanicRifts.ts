@@ -46,19 +46,22 @@ export const openGlassLighting = (up: Signal, glass: Signal, paved: Signal, dark
  * The floor of a fissure: the look the owner chose of three (#898, "Deep ember"). `skin` and `lift` say how much dark
  * skin lies on the melt from the walls inwards, `depth` how far below the lip the floor lies (in half widths, times
  * two), `narrow` how much of the width the melt keeps, `tears` how bright the tears are, `walls` how strongly the melt
- * lights the walls above it.
+ * lights the walls above it (0.4 with the wall measured from the right lip gives the light 1.6 gave measured from
+ * the wrong one: the same peak and the same sum across the opening, worked out, then held against the owner's card).
  */
-const FLOOR = { skin: 0.9, lift: -0.25, depth: 4.5, narrow: 2.4, tears: 0.4, walls: 1.6 } as const
+const FLOOR = { skin: 0.9, lift: -0.25, depth: 4.5, narrow: 2.4, tears: 0.4, walls: 0.4 } as const
 /**
  * Below the full ground (a phone at Medium) the floor lies at the lip and there are no walls, to save the page its
  * shader text: so the floor's whole heat filled the whole width, a bright yellow band flat as paint where the full
  * ground shows dark rock with heat far down. There the skin is thicker by `lift` instead, which costs no text: the
- * heat falls off from the middle and is gone a third of the way out, and the middle is ember, not yellow. `soft` is
+ * heat falls off from the middle and is gone a fifth of the way out, and the middle is ember, not yellow. `soft` is
  * the edge's softness in pixels (half of it to either side), a pixel wider than on the full ground. `dayWall` is how
  * much of its colour the opening keeps by day outside the melt: with no wall to catch the light the crack itself
  * must be the dark thing, darker than the rock beside it.
  */
-const LEAN = { lift: 0.35, soft: 1, dayWall: 0.25 } as const
+const LEAN = { lift: 0.6, soft: 1, dayWall: 0.25 } as const
+/** How much of its colour a cold opening keeps by day (a hot one keeps less: it is deep, and its floor glows). */
+const COLD_DAY = 0.6
 /** `?fissureFloor=off` draws no fissures at all: to tell a fault of theirs from one of the ground under them. */
 const FISSURES_OFF = flashSwitches.fissures0
 
@@ -228,7 +231,8 @@ export function volcanicRifts(
         // By night the opening and its lip are black. By day the far wall catches the light, most at its top, the
         // floor keeps a little, and the lip is only shaded: a crack by day is rock with depth, never black ink.
         // The crust of a stream at the surface is rock in daylight: the lava ends, then a hand's width of scorched lip.
-        const inDay = mix(plated ? down.oneMinus().mul(0.5).add(0.1) : float(LEAN.dayWall), mix(float(0.3), float(0.75), lava), smoothstep(0, 0.3, floorAt))
+        // A cold opening is shaded rock by day, not a void: on a wall a wide cold arm read as a hole in the mountain.
+        const inDay = mix(float(COLD_DAY), mix(plated ? down.oneMinus().mul(0.5).add(0.1) : float(LEAN.dayWall), mix(float(0.3), float(0.75), lava), smoothstep(0, 0.3, floorAt)), smoothstep(0.1, 0.45, heat))
         out.w.mulAssign(float(1).sub(thin.mul(open.mul(mix(float(0.93), inDay.oneMinus(), day)).add(lip.sub(open).max(0).mul(mix(float(0.93), float(0.55), day))))))
         // Its light on the rock beside it: it runs out to nothing by itself, a few metres from a wide part and well
         // inside the field's reach. None by day.
