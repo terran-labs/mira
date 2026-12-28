@@ -167,11 +167,14 @@ try {
     await page.waitForTimeout(450)
     // With reduced motion the worlds stand still and the names must come to rest.
     if (reducedMotion === 'reduce') await namesAtRest(page)
+    // Where the worlds move, names come and go: two were up just now, and how many are at a given
+    // moment is chance (#1129). Those that are up stay on the screen and apart.
+    const least = reducedMotion === 'reduce' ? 2 : 0
     const resting = await measure()
-    check(resting)
+    check(resting, least)
     await page.waitForTimeout(400)
     const later = await measure()
-    check(later)
+    check(later, least)
     if (reducedMotion === 'reduce') {
       assert.deepEqual(later.map(chip => chip.id), resting.map(chip => chip.id), `${name}: resting captions stay visible`)
       const pixel = 1 / await page.evaluate(() => devicePixelRatio)
