@@ -12,8 +12,8 @@ const TRUNK = .5
 /** One card of needles lets half through, seen square on; a card is met at any angle, which halves what it shows. */
 const CARD = Math.LN2 / 2
 
-/** For one tree shape: how fast a view fades in each cell, per metre. */
-export type Boughs = Float32Array
+/** For one tree shape: how fast a view fades in each cell, per metre, and how far out any needles hang, metres at unit scale. */
+export interface Boughs { cells: Float32Array; reach: number }
 
 /** Counted once for a shape, from its near mesh: the base crown and what a near tree adds. */
 export function boughsOf(...meshes: (BufferGeometry | null | undefined)[]): Boughs {
@@ -36,15 +36,18 @@ export function boughsOf(...meshes: (BufferGeometry | null | undefined)[]): Boug
       }
     }
   }
+  let reach = TRUNK
   for (let r = 0; r < OUT; r++) {
     const volume = Math.PI * CELL * CELL * (2 * r + 1) / ROUND * CELL
-    for (let k = 0; k < ROUND * UP; k++) cells[k * OUT + r] *= CARD / volume
+    for (let k = 0; k < ROUND * UP; k++) if (cells[k * OUT + r]) { cells[k * OUT + r] *= CARD / volume; reach = (r + 1) * CELL }
   }
-  return cells
+  return { cells, reach }
 }
 function cellOf(x: number, y: number, z: number): number {
-  const out = Math.floor(Math.hypot(x, z) / CELL), up = Math.floor(y / CELL)
-  if (out >= OUT || up < 0 || up >= UP) return -1
+  const up = Math.floor(y / CELL)
+  if (up < 0 || up >= UP) return -1
+  const out = Math.floor(Math.sqrt(x * x + z * z) / CELL)
+  if (out >= OUT) return -1
   const turn = Math.floor((Math.atan2(z, x) / (2 * Math.PI) + 1) * ROUND) % ROUND
   return (up * ROUND + turn) * OUT + out
 }
@@ -58,16 +61,18 @@ export function behindBoughs(trees: readonly Stood[], from: Point, to: Point, ne
   let lost = 0
   for (const tree of trees) {
     // From the tree's foot, and how near the line passes it.
-    const x = near(from.x - tree.x), z = near(from.z - tree.z), reach = OUT * CELL * tree.girth
-    const k = flat ? Math.max(0, Math.min(1, -(x * dx + z * dz) / flat)) : 0
-    const off = Math.hypot(x + dx * k, z + dz * k)
-    if (off >= reach) continue
-    if (off < TRUNK * tree.girth) return 1
-    const cos = Math.cos(tree.yaw), sin = Math.sin(tree.yaw), y = from.y - tree.y, steps = Math.max(1, Math.ceil(long / .3))
+    const x = near(from.x - tree.x), z = near(from.z - tree.z), reach = tree.boughs.reach * tree.girth
+    const closest = flat ? -(x * dx + z * dz) / flat : 0, k = Math.max(0, Math.min(1, closest)), offX = x + dx * k, offZ = z + dz * k, off = offX * offX + offZ * offZ
+    if (off >= reach * reach) continue
+    if (off < (TRUNK * tree.girth) ** 2) return 1
+    // Only the part of the line under this tree is walked.
+    const aside = (x + dx * closest) ** 2 + (z + dz * closest) ** 2, half = flat ? Math.sqrt(Math.max(0, reach * reach - aside) / flat) : 1
+    const start = Math.max(0, closest - half), part = Math.min(1, closest + half) - start
+    const cos = Math.cos(tree.yaw), sin = Math.sin(tree.yaw), y = from.y - tree.y, steps = Math.max(1, Math.ceil(part * long / .3))
     for (let i = 0; i < steps; i++) {
-      const s = (i + .5) / steps, px = (x + dx * s) / tree.girth, pz = (z + dz * s) / tree.girth
+      const s = start + part * (i + .5) / steps, px = (x + dx * s) / tree.girth, pz = (z + dz * s) / tree.girth
       const cell = cellOf(px * cos - pz * sin, (y + dy * s) / tree.height, px * sin + pz * cos)
-      if (cell >= 0) lost += tree.boughs[cell] * long / steps / tree.girth
+      if (cell >= 0) lost += tree.boughs.cells[cell] * part * long / steps / tree.girth
     }
     if (lost > 4) return 1
   }
