@@ -192,6 +192,28 @@ describe('undo while others build', () => {
     for (const who of [host, sam]) expect(new Set(who.xs())).toEqual(new Set([0, 100]))
   })
 
+  it('gives back to a friend what the host had taken from them, one piece or the whole world', () => {
+    const host = player('Host', HOST), sam = player('Sam', SAM)
+    const leave = (who: Player, stays: (x: number) => boolean) => { who.on(() => { (who.mode as unknown as { commit(p: unknown): void }).commit(who.mode.pieces.filter(p => stays(p.x))) }); play(3000, host, sam) }
+    const take = (who: Player, x: number) => leave(who, at => at !== x)
+    open(host); play(200, host, sam)
+    // Enough that all of it would go to the room as one whole build (WHOLE_ABOVE).
+    for (let i = 0; i < 70; i++) host.build(-1500 + i * 30, 600)
+    play(3000, host, sam)
+    sam.build(100); sam.build(200); play(1500, host, sam)
+    const all = host.xs().length
+    take(host, 100)
+    host.undo(); play(1500, host, sam)
+    expect(sam.xs().length).toBe(all)
+    leave(host, () => false)
+    expect(sam.xs()).toEqual([])
+    host.undo(); play(6000, host, sam)
+    for (const who of [host, sam]) expect(new Set(who.xs()).size).toBe(all)
+    // Theirs again, so they can take it away, and still nothing of the host's.
+    take(sam, 100); take(sam, 200); take(sam, -1500)
+    for (const who of [host, sam]) { expect(who.xs()).not.toContain(100); expect(who.xs()).not.toContain(200); expect(who.xs()).toContain(-1500) }
+  })
+
   it('takes a piece the room refuses off the screen, with no step left to undo', () => {
     const host = player('Host', HOST), sam = player('Sam', SAM)
     open(host); host.build(0); play(1000, host, sam)
