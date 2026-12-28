@@ -17,7 +17,9 @@
 // B did not hold a setting of its own (that level's comparison is withheld), or because a forced refresh did not
 // happen in every frame (no number is reported).
 // Exit 4: unmeasured, because the box's load went above its cores. No number is reported then.
-// Exit 5: graphics errors at one level or more, refused there. It goes before 3.
+// Exit 5: graphics errors at one level or more, refused there.
+// With more than one reason 5 goes before 4 and 4 before 3: a graphics error is still there on a quiet box, a high load is not.
+// Every reason is printed.
 import { execFileSync } from 'node:child_process'
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { cpus, homedir, loadavg } from 'node:os'
@@ -266,23 +268,18 @@ const mark = [cube && 'worst case', paramsB && `B alone has ${JSON.stringify(par
 const marked = (name) => mark ? `${name} (${mark})` : name
 const GRAPHICS = 'REFUSED: graphics errors'
 const marks = { ...(cube ? { worstCase: true } : {}), ...(paramsB ? { paramsB } : {}) }
-// Ordinary frames, or a mix, under the name of a worst case: no number at all, as for a load above the cores.
-if (cube && !cubes.whole) {
-  const why = `REFUSED: a reflection cube refresh was asked for in every frame and held in ${cubes.captured} of ${cubes.frames} counted, or some frames were not counted, so this run gives no number.`
-  const text = [...lines.slice(0, -2), why].join('\n')
+// Where the whole run is worth no number: ordinary frames, or a mix, under the name of a worst case, or a box above its cores.
+// Every reason is printed and kept, whichever gives the exit code.
+const over = loads.filter((l) => l > cores).length, none = {}
+if (cube && !cubes.whole) none.refused = `REFUSED: a reflection cube refresh was asked for in every frame and held in ${cubes.captured} of ${cubes.frames} counted, or some frames were not counted, so this run gives no number.`
+if (over && !smoke) none.unmeasured = `UNMEASURED: the load was above the ${cores} cores at ${over} of ${loads.length} readings, so this run gives no number. Run it again when the box is quieter.`
+const graphics = errorLevels.length ? `REFUSED: graphics errors at ${errorLevels.map(plainName).join(', ')}, so no figure is given there. The raw times are in cost.json, marked notUsable. Running it again does not help: find the error first.` : null
+if (Object.keys(none).length) {
+  const text = [...lines.slice(0, -2), ...Object.values(none), ...(graphics ? [graphics] : [])].join('\n')
   writeFileSync(join(out, 'cost.md'), text + '\n')
-  writeFileSync(join(out, 'summary.json'), JSON.stringify({ refused: why }, null, 1))
+  writeFileSync(join(out, 'summary.json'), JSON.stringify({ ...none, ...(graphics ? { gpuErrors: Object.fromEntries(errorLevels.map((l) => [l, spoiled[l]])) } : {}) }, null, 1))
   report(text)
-  process.exit(3)
-}
-const over = loads.filter((l) => l > cores).length
-if (over && !smoke) {
-  const why = `UNMEASURED: the load was above the ${cores} cores at ${over} of ${loads.length} readings, so this run gives no number. Run it again when the box is quieter.`
-  const text = [lines[0], lines[1], '', why].join('\n')
-  writeFileSync(join(out, 'cost.md'), text + '\n')
-  writeFileSync(join(out, 'summary.json'), JSON.stringify({ unmeasured: why }, null, 1))
-  report(text)
-  process.exit(4)
+  process.exit(graphics ? 5 : none.unmeasured ? 4 : 3)
 }
 let refused = false
 const summary = {}, refusedAt = new Set() // the levels whose GPU time the control refused
@@ -345,8 +342,8 @@ for (const level of levels) {
 lines.push('', 'gpu is the span from the first pass to the last by GPU timestamp. script and total also carry the processor load of other people on the box: read gpu first.')
 if (refused) lines.push('', 'REFUSED: the same build disagreed with itself on GPU time by more than the measured noise. Run it again when the box is quieter.')
 if (notInEffect) lines.push('', `REFUSED: B did not hold a setting of its own at ${notInEffect}, so nothing is compared there.`)
-if (errorLevels.length) lines.push('', `REFUSED: graphics errors at ${errorLevels.map(plainName).join(', ')}, so no figure is given there. The raw times are in cost.json, marked notUsable. Running it again does not help: find the error first.`)
+if (graphics) lines.push('', graphics)
 writeFileSync(join(out, 'cost.md'), lines.join('\n') + '\n')
 writeFileSync(join(out, 'summary.json'), JSON.stringify(summary, null, 1))
 report(lines.join('\n'))
-process.exit(errorLevels.length ? 5 : refused || notInEffect ? 3 : 0)
+process.exit(graphics ? 5 : refused || notInEffect ? 3 : 0)
