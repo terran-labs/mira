@@ -257,8 +257,8 @@ describe('SpaceBaseSystem lazy distant LOD1/LOD2 & mover-aware collider streamin
     stand(700)
     const system = new SpaceBaseSystem(scene, world, sampler, camera, true)
     // A fifth of a millisecond goes by at every look at the clock, so a frame's share is the same few pieces on any machine.
-    let clock = 0
-    const now = vi.spyOn(performance, 'now').mockImplementation(() => clock += 0.2)
+    let clock = 0, look = 0.2
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => clock += look)
     try {
       const root = scene.getObjectByName('space-bases')!.children[0]
       const shown = () => root.children.filter(o => o.visible && o.name.includes('-solid-lod')).map(o => +o.name.slice(-1))
@@ -293,6 +293,19 @@ describe('SpaceBaseSystem lazy distant LOD1/LOD2 & mover-aware collider streamin
       while (seen()[0] !== 1 && waits < 2000) { system.update(0.016); expect(seen()).toHaveLength(1); waits++ }
       expect(waits).toBeGreaterThan(3)
       expect(waits).toBeLessThan(2000)
+
+      // At a jet's pace on a slow device it is not ready. Then it is made at once, before anybody can touch it.
+      look = 3
+      stand(700); system.rebuild(); system.syncColliders(camera.position.x, camera.position.z)
+      const onTheWay: number[] = []
+      for (let away = 650; away > 0; away -= 50) {
+        stand(away)
+        system.update(0.016); system.syncColliders(camera.position.x, camera.position.z)
+        const left = camera.position.x - target.x - r, solids = membershipsAt(world, target.x, target.y, target.z).length
+        if (left <= 120) expect(solids, `${left} m off`).toBeGreaterThan(0)
+        else if (left < 260) onTheWay.push(solids)
+      }
+      expect(onTheWay).toContain(0)
     } finally {
       now.mockRestore()
       system.dispose()
