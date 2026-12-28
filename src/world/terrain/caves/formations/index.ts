@@ -8,7 +8,6 @@ import type { CavernRockMesh, CavernVolume } from '../cavernVolume'
 import { isSubmergedCavern } from '../seaCaveLayout'
 import { buildFindGeometry, type CaveFind, type FindGeometryData } from '../caveFinds'
 import { mineralSpring } from '../mineralSpring'
-import { trackDripstone } from './wash'
 import {
   type BiomeWonderPalette,
   WonderBuilder,
@@ -114,6 +113,7 @@ function meshOf(g: FindGeometryData, material: THREE.Material, name: string): TH
 export class CavernWondersObject extends THREE.Group {
   readonly spring?: ReturnType<typeof mineralSpring>
   readonly levelMeshes: THREE.Mesh[] = []
+  readonly hangingRoots: Readonly<WonderBuilder['hangingRoots']>
   readonly triangles: number
   readonly drawCalls: number
   readonly level: WonderLod
@@ -135,6 +135,7 @@ export class CavernWondersObject extends THREE.Group {
     this.level = lod
     const builder = new WonderBuilder()
     const stone = buildCavernWondersGeometry(plan, lod, builder)
+    this.hangingRoots = builder.hangingRoots
     // The crystals still use the finds pipeline. Dripstone shares the vault's
     // compiled pipeline and per-draw sun, mouth sky and spring bounce.
     if (host && stone.triangles) {
@@ -147,7 +148,6 @@ export class CavernWondersObject extends THREE.Group {
       g.setAttribute('caveFill', new THREE.Float32BufferAttribute(submerged ? builder.fill.length : builder.fill, 1))
       g.setAttribute('caveMouth', new THREE.Float32BufferAttribute(submerged ? builder.mouth.length : builder.mouth, 1))
       mesh.userData = host.userData
-      trackDripstone(this, plan.placement, mesh)
       this.add(mesh)
       this.levelMeshes.push(mesh)
     }

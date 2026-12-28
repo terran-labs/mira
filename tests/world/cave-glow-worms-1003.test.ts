@@ -220,6 +220,16 @@ describe('cave glow worms (#1003)', () => {
     await begun.warmCpuDuringBatch(async () => {})
     expect(begun.built.map(b => b.rise), 'a player who starts in a cave watches its lights come on').toEqual([1])
     begun.dispose()
+
+    // A late mesh must not keep the entry cover up. Once in range the
+    // lights still come on, even if that mesh never arrives (#1383).
+    const late = new CaveGlowWorms(new THREE.Scene(), { data: { ...data, caverns: [host] } } as unknown as HeightSampler,
+      camera, undefined, undefined, undefined, () => undefined)
+    await late.warmCpuDuringBatch(async () => { throw new Error('waiting under cover for an unbuilt roof') })
+    expect(late.built).toHaveLength(0)
+    late.update(1 / 60)
+    expect(late.built[0]?.lights).toBeGreaterThan(0)
+    late.dispose()
   }, 120000)
 
   it('are drawn at every level on desktop and phone, and default the same on both channels', () => {

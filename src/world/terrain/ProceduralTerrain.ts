@@ -915,7 +915,7 @@ export class ProceduralTerrain implements Terrain {
     yield
     // The caves that can hold a colony, and the materials. The colonies are planned later, a few milliseconds a frame.
     this.glowWorms = game.add(new CaveGlowWorms(game.scene, this.sampler, game.camera, (x, z) => this.liquidLevelAt(x, z),
-      () => game.renderer.toneMappingExposure, () => this.playerMotion()), 'Cave glow worms')
+      () => game.renderer.toneMappingExposure, () => this.playerMotion(), c => this.caverns.hangingRoots(c)), 'Cave glow worms')
     yield
     this.rtin = game.add(new RtinTerrain(game.scene, this.sampler, game.camera as THREE.PerspectiveCamera | undefined,
       () => this.clip?.look.material ?? null, () => this.clip?.field.farReach.value ?? 0,

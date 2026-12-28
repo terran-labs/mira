@@ -21,6 +21,9 @@ export interface RGB {
 
 export const WONDER_MODE_STONE = 0
 
+/** Horizontal extent of an attached skirt in the cave's local metres. */
+export interface HangingRoot { x: number; z: number; radius: number }
+
 export type WonderLod = 0 | 1 | 2
 
 export interface BiomeWonderPalette {
@@ -124,6 +127,7 @@ export class WonderBuilder {
   readonly fill: number[] = []
   readonly mouth: number[] = []
   readonly roots: number[] = []
+  readonly hangingRoots: HangingRoot[] = []
   readonly pos: number[] = []
   readonly col: number[] = []
   readonly att: number[] = []

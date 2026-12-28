@@ -314,9 +314,20 @@ export function buildSpeleothems(
   let built = 0
   for (let i = 0; i < sites.length; i += lod === 2 ? 2 : 1) {
     const cp = bd.checkpoint()
+    const start = bd.roots.length
     if (!emitDrip(bd, sites[i], pal, lod, sample, c) || verticesReachClearLane(c, bd.pos, cp.pos)) {
       bd.rollback(cp)
       continue
+    }
+    // Only reserve the roof under skirts that survived the lane and rock checks.
+    const { kind, x, z } = sites[i]
+    if (kind !== 'stalagmite') {
+      let radiusSq = 0
+      for (let k = start; k < bd.roots.length; k += 5) {
+        const p = bd.roots[k]
+        radiusSq = Math.max(radiusSq, (bd.pos[p] - x) ** 2 + (bd.pos[p + 2] - z) ** 2)
+      }
+      bd.hangingRoots.push({ x, z, radius: Math.sqrt(radiusSq) })
     }
     built++
   }

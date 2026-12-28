@@ -788,6 +788,12 @@ export class Caverns implements System {
     return out
   }
 
+  /** The colony can use a bare roof immediately. An unbuilt roof is still unknown. */
+  hangingRoots(c: CavernPlacement): CavernWondersObject['hangingRoots'] | undefined {
+    const entry = this.entries.find(e => e.placement === c)
+    return entry?.near ? entry.wonders?.hangingRoots ?? [] : undefined
+  }
+
   private *buildLevelMeshes(
     volume: CavernVolume,
     placement: CavernPlacement,
