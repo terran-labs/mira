@@ -167,6 +167,24 @@ describe('a staged terrain rebuild', () => {
     expect(solid()).toEqual([10, 20, 30, 40])
   }, 60_000)
 
+  it('keeps the sheet and its exit slope solid when a dig reuses the ice behind the crossing picture', async () => {
+    await initPhysics()
+    const world = createWorld(9.81)
+    try {
+      const ice = [0, 5].map(x => world.createCollider(RAPIER.ColliderDesc.cuboid(2, 1, 2).setTranslation(x, 5000, 0)))
+      const rock = world.createCollider(RAPIER.ColliderDesc.ball(1))
+      // A dig away from the leads leaves the same ice colliders in place.
+      const t = page({ game: { world }, ice, syncIce() {}, colliders: [], building: 1, reshapeToken: 1, prepare() {} })
+      t.unseen = new UnseenSolids(world)
+      const steps = t.rebuildSteps(1)
+      steps.next() // wait for the heights
+      steps.next() // adopt them
+      expect(rock.isEnabled()).toBe(false)
+      for (const c of ice) expect(c.isEnabled()).toBe(true)
+      steps.return(undefined)
+    } finally { world.free() }
+  })
+
   it('lets the camera follow the sea at every pause of an Archipelago crossing', async () => {
     await initPhysics()
     const before = params.snapshot('world')

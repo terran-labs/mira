@@ -2469,7 +2469,9 @@ export class ProceduralTerrain implements Terrain {
     const forest = crossing ? this.trees.rebuildSteps() : undefined
     const colliderStart = longFrames.start()
     try {
-      this.unseen?.sleepAll(parked && new Set(parked.colliders))
+      // A dig can keep whole ground chunks and the same ice sheet and exit slopes.
+      // They must still carry the driver while the picture hides the scenery.
+      this.unseen?.sleepAll(new Set([...this.ice, ...(reshaping ? this.colliders : parked?.colliders ?? [])]))
       if (reshaping) this.colliders = reshapeTerrainColliders(this.game.world, this.colliders, this.data, this.colliderX, this.colliderZ)
       else {
         if (this.colliders) for (const c of this.colliders) this.game.world.removeCollider(c, true)
