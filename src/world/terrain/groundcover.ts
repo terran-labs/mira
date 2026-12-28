@@ -524,25 +524,26 @@ export const sierraUndergrowth = defineParam({
 
 /**
  * Alpine's olive grass (#1080). The lake meadow's blades were a darker, colder green than the turf they stand in, on
- * soil darkened to match them. 0 is that look. 1 gives every blade OLIVE_BLADE in place of its green tint, and halves
- * how far the soil under it is darkened. Fitted to the paint of the lake meadow's own clumps and swards, so it is
- * for them alone: other plants, other worlds and Alpine worlds from before the lake valley do not read it.
+ * soil darkened to match them. 0 is that look. 1 brings the average blade to OLIVE_BLADE and halves how far the soil
+ * under it is darkened. Every blade is multiplied by the same colour, so dry, middling and moist ground still differ.
+ * Fitted to the paint of the lake meadow's own clumps and swards, so it is for them alone: other plants, other worlds
+ * and Alpine worlds from before the lake valley do not read it.
  */
 export const grassTone = defineParam({
   id: 'terrain.grassTone', label: 'Alpine olive grass', group: 'Terrain', scope: 'world', default: 0, min: 0, max: 1, step: 0.05,
 })
 /** Linear red, green and blue on the blade's own paint. Above 1 lifts it: plant tints are floats from here to the shader. */
 export const OLIVE_BLADE = [1.3, 0.95, 1.6] as const
+/** What today's greens average, counted from the grass planted at twelve places: revised lake worlds, then the first ones. */
+const MEADOW_GREEN = [[0.5208, 0.651, 0.3981], [0.7253, 0.8203, 0.5393]] as const
 const NO_SHADE = new THREE.Color(1, 1, 1)
-/** `setTint` for the lake meadow's grass, moved toward OLIVE_BLADE by `olive`. The plant's own light and dark stays. */
-function setGrassTint(plant: Plant, hex: number, vary: number, hash: number, olive: number): void {
+/** `setTint` for the lake meadow's grass, then `olive` over it. Without one the tint is today's. */
+function setGrassTint(plant: Plant, hex: number, vary: number, hash: number, olive: readonly number[] | null): void {
   setTint(plant, hex, vary, hash)
-  if (!(olive > 0)) return
-  const { r, g, b } = plant
-  setTint(plant, 0xffffff, vary, hash)
-  plant.r = r + (plant.r * OLIVE_BLADE[0] - r) * olive
-  plant.g = g + (plant.g * OLIVE_BLADE[1] - g) * olive
-  plant.b = b + (plant.b * OLIVE_BLADE[2] - b) * olive
+  if (!olive) return
+  plant.r *= olive[0]
+  plant.g *= olive[1]
+  plant.b *= olive[2]
 }
 
 /** The ids above with their six values by graphics level, in the shape the level's preset table takes. */
@@ -3686,8 +3687,9 @@ export class GroundCover implements System {
     // woodland moss so the turf bed reads earthy forest green rather than brown mud or neon lawn (#762).
     shadeTint.value.setHex(revisedAlpine ? 0x4b783c : glacial ? 0xc4bc90 : flora.shade)
     // Lake worlds from before the revision keep their soil: it is already as light as the half taken off here.
-    const olive = glacial && Math.round(data.settings.look) === LOOK_ALPINE ? grassTone.value : 0
-    if (revisedAlpine) shadeTint.value.lerp(NO_SHADE, 0.5 * olive)
+    const tone = glacial && Math.round(data.settings.look) === LOOK_ALPINE ? grassTone.value : 0
+    if (revisedAlpine) shadeTint.value.lerp(NO_SHADE, 0.5 * tone)
+    const olive = tone > 0 ? MEADOW_GREEN[revisedAlpine ? 0 : 1].map((green, c) => 1 + (OLIVE_BLADE[c] / green - 1) * tone) : null
     // A level that grows nothing builds no layers and leaves the ground unshaded. Night
     // life the device or the room has turned off is not built either.
     const nightLife = this.budget.nightlife * terrainNightLife.value
@@ -3974,7 +3976,7 @@ export class GroundCover implements System {
               plant.scale = heath ? 1.45 + 0.4 * unit(hash, 2) : ((revisedAlpine ? 1.04 : 1.05) + 0.48 * unit(hash, 2)) * (0.72 + 0.28 * cover)
               setGrassTint(plant, heath ? (unit(hash, 6) < 0.5 ? 0xf0ecdc : 0xe4eed6)
                 : revisedAlpine ? (floor.dry > 0.55 ? 0xd6dab4 : floor.dry > 0.3 ? 0xc8dab0 : 0xbad2a8)
-                : floor.dry > 0.55 ? 0xf0e6c0 : floor.dry > 0.3 ? 0xe2ecc8 : 0xd8ecc4, 0.16, hash, heath ? 0 : olive)
+                : floor.dry > 0.55 ? 0xf0e6c0 : floor.dry > 0.3 ? 0xe2ecc8 : 0xd8ecc4, 0.16, hash, heath ? null : olive)
               return 0
             }
             if (spec.forestFloor === 'under' || spec.forestFloor === 'litter') {

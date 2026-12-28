@@ -7,8 +7,9 @@
  * Alpine world from before the lake valley, whose meadow is another plant with its own paint.
  *
  * The bugs this catches: a slider that does nothing until the world is loaded again, a value of 0 that is not
- * exactly today's meadow, a saved lake world left in the old colour, and a change that spills onto another plant or
- * another world's grass or soil.
+ * exactly today's meadow, a saved lake world left in the old colour or fitted to another revision's greens, a meadow
+ * whose dry and moist ground turn one flat colour, and a change that spills onto another plant or another world's
+ * grass or soil.
  */
 import { PerspectiveCamera, Scene } from 'three/webgpu'
 import { afterEach, expect, it } from 'vitest'
@@ -47,9 +48,9 @@ function look(cover: GroundCover): Look {
 }
 
 /** The same meadow at each setting, changed while the world is open. */
-function looks(tones: number[], level = 3): Look[] {
+function looks(tones: number[], level = 3, resolution?: number): Look[] {
   snapSeaLevel()
-  const data = sharedTerrain(SEED, currentTerrainSettings()), start = data.layout.spawns[0], camera = new PerspectiveCamera()
+  const data = sharedTerrain(SEED, currentTerrainSettings(), resolution ? { resolution } : undefined), start = data.layout.spawns[0], camera = new PerspectiveCamera()
   camera.position.set(start.x, 20, start.z)
   const cover = new GroundCover(new Scene(), new HeightSampler(data), camera)
   try {
@@ -58,19 +59,22 @@ function looks(tones: number[], level = 3): Look[] {
     return tones.map(tone => { params.set(grassTone.def.id, tone); cover.update(); cover.update(); return look(cover) })
   } finally { cover.dispose() }
 }
-/** The olive tint times one plant's own light or dark. */
-const olive = ([r, g, b]: number[]) => Math.abs(r / g - OLIVE_BLADE[0] / OLIVE_BLADE[1]) < 1e-5 && Math.abs(b / g - OLIVE_BLADE[2] / OLIVE_BLADE[1]) < 1e-5
+const mean = (tints: number[][], c: number) => tints.reduce((sum, tint) => sum + tint[c], 0) / tints.length
 
 it.each([[2, 'new'], [1, 'saved, revision 1'], [0, 'saved, before revisions']])('turns the grass of a lake world olive, and only the grass (revision %i, %s)', (revision) => {
   applyPlanet('alpine', SEED, { fresh: true, nameSeed: 1 })
   params.set('terrain.alpineRevision', revision)
   const [today, half, full, back] = looks([0, 0.5, 1, 0])
-  for (const kind of ['clumps', 'swards'] as const) {
-    expect(today[kind].length).toBeGreaterThan(100)
-    expect(today[kind].some(olive)).toBe(false)
-    expect(full[kind].length).toBe(today[kind].length)
-    expect(full[kind].every(olive)).toBe(true)
-    today[kind].forEach((tint, i) => tint.forEach((v, c) => expect(half[kind][i][c]).toBeCloseTo((v + full[kind][i][c]) / 2, 5)))
+  for (const c of [0, 1, 2]) {
+    // The average blade lands on the olive, and every blade gets there by the same factor, so none loses its own green.
+    expect(Math.abs(mean([...full.clumps, ...full.swards], c) / OLIVE_BLADE[c] - 1)).toBeLessThan(0.1)
+    const gain = full.clumps[0][c] / today.clumps[0][c]
+    for (const kind of ['clumps', 'swards'] as const) {
+      expect(today[kind].length).toBeGreaterThan(100)
+      expect(full[kind].length).toBe(today[kind].length)
+      expect(Math.max(...today[kind].map((tint, i) => Math.abs(full[kind][i][c] / tint[c] / gain - 1)))).toBeLessThan(1e-5)
+      expect(Math.max(...today[kind].map((tint, i) => Math.abs(half[kind][i][c] / tint[c] / ((1 + gain) / 2) - 1)))).toBeLessThan(1e-5)
+    }
   }
   expect(today.rest.length).toBeGreaterThan(100)
   expect(full.rest).toEqual(today.rest)
@@ -82,6 +86,6 @@ it.each([[2, 'new'], [1, 'saved, revision 1'], [0, 'saved, before revisions']])(
 it.each([...RECIPE_IDS.filter(id => id !== 'alpine'), 'alpine before the lake valley', 'a lake world in the isles look'])('leaves %s alone', (world) => {
   applyPlanet(world.includes('lake') ? 'alpine' : world, SEED, { fresh: !world.startsWith('alpine'), nameSeed: 1 })
   if (world.startsWith('a lake')) params.set('terrain.look', 3)
-  const [today, full] = looks([0, 1], 1)
+  const [today, full] = looks([0, 1], 1, world.includes('lake') ? undefined : 257)
   expect(full).toEqual(today)
 }, 60_000)
