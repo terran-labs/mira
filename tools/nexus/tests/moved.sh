@@ -44,7 +44,10 @@ mkdir "$H/closed"; for shut in "$D/lane/kit" "$H/closed"; do
   chmod 000 "$shut"; tidy > "$H/b-shut.txt"; chmod 700 "$shut"
   ok "none goes while a folder cannot be searched for links, and the log names it: $(basename "$shut")" '[ "$(ls "$B" | wc -l)" -eq 3 ] && grep -q "^builds: .*$(basename "$shut").*Permission denied" "$H/b-shut.txt"'
 done
-tidy > "$H/b.txt"
+# The same words from `find`, and only the number at its end says whether it went on after them: a folder that has just gone is no reason to stop.
+mkdir "$H/bin"; printf '#!/bin/bash\n/usr/bin/find "$@"; echo "find: $HOME/.tmp/browser: No such file or directory" >&2; exit "$FIND_ENDS"\n' > "$H/bin/find"; chmod 700 "$H/bin/find"
+FIND_ENDS=2 PATH="$H/bin:$PATH" tidy > "$H/b-cut.txt"; ok 'nor when the search was cut off, whatever it had said before' '[ "$(ls "$B" | wc -l)" -eq 3 ] && grep -q "^builds: .*find ended with 2" "$H/b-cut.txt"'
+FIND_ENDS=1 PATH="$H/bin:$PATH" tidy > "$H/b.txt"
 ok 'a build that a checkout in the moved folder borrows from stays' '[ -e "$B/${LENT:0:9}/dist/build.json" ]'
 ok 'one that nobody uses goes, also when an outdated copy on the other disk still points at it' '[ ! -e "$B/${PLAIN:0:9}" ] && [ ! -e "$B/${OLD_COPY:0:9}" ] && grep -q "^removed 2 builds" "$H/b.txt"'
 [ "$F" = 0 ] && echo "MOVED TEST PASS $T/$T" || { echo "MOVED TEST FAIL $((T - F))/$T"; cat "$H/out.txt" "$H/b.txt"; exit 1; }

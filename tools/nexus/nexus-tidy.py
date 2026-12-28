@@ -336,11 +336,12 @@ def released():
 
 def find(*args):
     """What `find` prints. An error when there is something it could not look into, because a link in there may be the one that counts. That
-    something went away meanwhile is none: on 27 December 2026 two of ten searches met a browser's temporary folder that had just gone."""
+    something went away meanwhile is none: on 27 December 2026 two of ten searches met a browser's temporary folder that had just gone. `find` goes on
+    then and ends with 1. With any other number, or a signal, it was cut off, and what it had said before that explains nothing."""
     r = subprocess.run(['find', *args], capture_output=True, text=True, timeout=120)
     said = r.stderr.splitlines()
     unread = [line for line in said if not line.endswith(': No such file or directory')]
-    if unread or r.returncode and not said:
+    if unread or r.returncode not in (0, 1) or r.returncode == 1 and not said:
         raise OSError(f"the links to them could not all be found, so none goes: {unread[0] if unread else f'find ended with {r.returncode}'}")
     return r.stdout
 
