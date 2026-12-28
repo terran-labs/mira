@@ -81,7 +81,7 @@ describe('Glacial cold-load recovery invariants (#1424)', () => {
     applyPlanet('ice', 526290, { nameSeed: 1 })
     const data = generateTerrain(526290, currentTerrainSettings())
     const caverns = data.caverns ?? []
-    expect(caverns.length).toBe(10)
+    expect(caverns.length).toBe(9)
     const yeti = caverns.find(c => c.yetiSanctuary)!
     expect(yeti).toBeTruthy()
     expect(yeti.kind).toBe('through-tunnel')
@@ -92,8 +92,8 @@ describe('Glacial cold-load recovery invariants (#1424)', () => {
     expect(yeti.clearRadius).toBeCloseTo(69.0, 2)
     const hash = createHash('sha256').update(JSON.stringify(caverns)).digest('hex').slice(0, 16)
     // The snapshot includes the outer ground patches after road grading and ridge smoothing.
-    // All ten cavern placements and the sanctuary's 1 m collider are unchanged.
-    expect(hash).toBe('5c8254f532c46f92')
+    // The tenth, a stamped spring cave, went with #1383. The other nine kept every value, one by one.
+    expect(hash).toBe('73730e5db6b0e87d')
   })
 
   it('defers distant Yeti sanctuary 1 m near build at spawn and materializes it synchronously on ?meet=yeti arrival', () => {

@@ -85,7 +85,7 @@ describe('Connected mountain caves', () => {
       const { data } = buildWorld(planet, seed)
       for (const c of data.caverns ?? []) {
         expect(c.shelter || isBurrow(c), planet).toBeFalsy()
-        if (isSeaCavern(c) || c.yetiSanctuary || c.kind === 'spring-outlet') continue
+        if (isSeaCavern(c) || c.yetiSanctuary) continue
         expect(c.branches?.length ?? 0, planet).toBeGreaterThanOrEqual(2)
         expect(c.loops?.length ?? 0, planet).toBeGreaterThan(0)
         if (c.through) expect(c.exitPortal!, planet).toBeGreaterThan(c.portal)

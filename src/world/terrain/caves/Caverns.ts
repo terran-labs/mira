@@ -826,7 +826,6 @@ export class Caverns implements System {
     wx: number,
     wz: number,
     visible = true,
-    outletPilot = false,
     submerged = false,
     addToGroup = true,
   ): Generator<void, CavernLevel> {
@@ -834,13 +833,12 @@ export class Caverns implements System {
     // With terrain.clipmap active on both Desktop and Mobile, reuse caveRock.material with skin=1
     // and pre-carve #428 cavity AO so cold entry avoids compiling a redundant 144 KB non-clipmap
     // fragment_terrain pipeline (#151, #662) while matching surrounding cliff shading seamlessly.
-    const useCaveRock = terrainClipmap.value > 0 && !outletPilot
+    const useCaveRock = terrainClipmap.value > 0
     const useCavityAO = terrainCavityAO.value > 0.5
     const receiveShadow = !isMobile
     // Every world's carved caverns wear the terrain's own ground graph on their floor and outer rock
     // (the clipmap's material, as insets: one shared pipeline), so a cave's rim matches its hill's
-    // texture, shadow and fog on every planet (#762). This also gives the Alpine outlet its cliff
-    // bands and snow (#572) without compiling a second terrain shader just for the outlet.
+    // texture, shadow and fog on every planet (#762).
     const meshGround = this.groundMaterial()
     const ground = meshGround
       ? new THREE.Mesh(yield* insetGeometry('cavern-ground', volume.ground.positions, volume.ground.normals, volume.ground.indices, this.sampler, wx, wz, volume.ground.ao), meshGround)
@@ -855,7 +853,7 @@ export class Caverns implements System {
     } else {
       rockGeo = rockGeometry(volume, useCavityAO, submerged)
     }
-    if (placement.realHole && !submerged && !outletPilot && (!meshGround || placement.yetiSanctuary)) {
+    if (placement.realHole && !submerged && (!meshGround || placement.yetiSanctuary)) {
       shadeEntrance(rockGeo, placement)
     }
     if (placement.yetiSanctuary) shapeYetiVault(rockGeo, placement)
@@ -1049,7 +1047,7 @@ export class Caverns implements System {
     wz: number,
   ): Generator<void, PreparedNearMeshes> {
     const submerged = isSubmergedCavern(entry.placement)
-    const near = yield* this.buildLevelMeshes(volume, entry.placement, nearVoxel(entry.placement), wx, wz, !this.lazyNear, Boolean(entry.placement.outletPilot), submerged, false)
+    const near = yield* this.buildLevelMeshes(volume, entry.placement, nearVoxel(entry.placement), wx, wz, !this.lazyNear, submerged, false)
     this.interiorFits.get(middleOf(entry.placement))?.(near.rock)
     const sunShare = entry.far.ground.userData.caveSunShare
     if (sunShare !== undefined) {
@@ -1217,7 +1215,7 @@ export class Caverns implements System {
 
   private addFarEntry(c: CavernPlacement, farVol: CavernVolume): CavernEntry {
     this.stats.ms += farVol.ms
-    const far = drain(this.buildLevelMeshes(farVol, c, 2, c.centreX, c.centreZ, true, Boolean(c.outletPilot), isSubmergedCavern(c)))
+    const far = drain(this.buildLevelMeshes(farVol, c, 2, c.centreX, c.centreZ, true, isSubmergedCavern(c)))
     this.interiorFits.get(middleOf(c))?.(far.rock)
     const farTris = (farVol.ground.indices.length + farVol.rock.indices.length) / 3
     this.stats.far += farTris
@@ -1413,7 +1411,7 @@ export class Caverns implements System {
       for (let i = 0; i < caverns.length; i++) {
         if (i === nearestIdx) continue
         const yetiNear = Boolean(caverns[i].yetiSanctuary && nearSpawn(caverns[i]))
-        if (yetiNear || (caverns[i].outletPilot && !this.groundMaterial())) yield* this.farEntrySteps(caverns[i], yetiNear)
+        if (yetiNear) yield* this.farEntrySteps(caverns[i], yetiNear)
         else this.pendingFar.push(caverns[i])
       }
     } else {
