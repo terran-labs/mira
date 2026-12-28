@@ -89,11 +89,11 @@ export interface NodeLobbyPopulation {
 
 export interface NodePublicWorldClaims {
   reserve(proposal: unknown, now: number): Promise<CreatedPublicWorld | string>
-  forSocket(room: string, now: number): { world: CreatedPublicWorld; pending: boolean } | 'joining' | null
-  forGuest(room: string, now: number): CreatedPublicWorld | null
+  forSocket(room: string, now: number): { world: CreatedPublicWorld; pending: boolean } | null
+  forGuest(room: string): CreatedPublicWorld | null
   consume(room: string, attempt: unknown, now: number): Promise<boolean>
-  canReport(room: string, players: number, held: number, now: number): boolean
-  retire(room: string): Promise<void>
+  canReport(room: string, players: number, held: number): boolean
+  seen(room: string, now: number, nameSeed?: unknown): Promise<void>
 }
 
 export interface NodeRoomServiceDeps {
@@ -258,7 +258,8 @@ export function createNodeRoomService(deps: NodeRoomServiceDeps, options: NodeRo
         const players = Number(r.players ?? 0)
         const held = typeof r.held === 'number' ? r.held : undefined
         const created = createdPublicRoom?.(roomId)
-        if (created && publicWorlds && !publicWorlds.canReport(roomId, players, held ?? 0, now)) return
+        if (created && publicWorlds && !publicWorlds.canReport(roomId, players, held ?? 0)) return
+        if (created) await publicWorlds?.seen(roomId, now, r.nameSeed)
         registry.report(
           roomId,
           players,
@@ -270,7 +271,6 @@ export function createNodeRoomService(deps: NodeRoomServiceDeps, options: NodeRo
           r.nameSeed as number | boolean | undefined,
         )
         registry.reportPublicSearch?.(roomId, r.searchPrefixes as readonly string[] | undefined, now, MAX_ROOM_PLAYERS)
-        if (created && publicWorlds && !registry.entry(roomId)) await publicWorlds.retire(roomId)
         population?.report(roomId, (r.populationKeys as Iterable<string> | undefined) ?? [], now)
       })
       reporters.set(room.name, reporter)
@@ -361,7 +361,7 @@ export function createNodeRoomService(deps: NodeRoomServiceDeps, options: NodeRo
     }
     if (req.method === 'GET') {
       const room = parseRequestUrl(req.url)?.searchParams.get('room') ?? ''
-      const world = publicWorlds.forGuest(room, Date.now())
+      const world = publicWorlds.forGuest(room)
       send(world ? 200 : 404, world)
       return
     }
@@ -517,7 +517,7 @@ export function createNodeRoomService(deps: NodeRoomServiceDeps, options: NodeRo
             openingWorld = false
           }
           if (ws.readyState !== WsClass.OPEN) return
-          if (!allowed || !created || Date.now() >= created.world.expiresAt) {
+          if (!allowed) {
             ws.close(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
             return
           }
@@ -591,9 +591,8 @@ export function createNodeRoomService(deps: NodeRoomServiceDeps, options: NodeRo
         const exact = exactPublicRoom?.(asked) ?? null
         if (exact && createdPublicRoom?.(exact)) {
           const target = publicWorlds?.forSocket(exact, Date.now()) ?? null
-          if (target === 'joining') ws.close(CLOSE_BUSY, 'busy')
-          else if (!target) ws.close(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
-          else attach(ws, exact, roomChannel, true, target)
+          if (!target) ws.close(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
+          else attach(ws, exact, roomChannel, false, target)
           return
         }
         if (!exact || (exact !== base && !registry?.publicInUse(exact, Date.now()))) {

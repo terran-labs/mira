@@ -16,7 +16,7 @@ import { legalPage } from './legalPages'
 import { CLOSE_BUSY, CLOSE_RELEASE, CLOSE_ROOM_UNAVAILABLE, MAX_ROOM_PLAYERS, PROTOCOL_VERSION, parseJson, releaseOf, type PlayerInfo } from '../shared/protocol'
 import {
   ASSIGN_PATIENCE_MS, ASSIGN_SLOW_MS, type AssignRequest, FLAG_TRUST_MS,
-  isAnyPublicRoom, isPublicBase, isPublicRoom, OFF_CACHE_MS, PUBLIC_BASE, PUBLIC_ROOM_HEADER, RELEASE_HEADER, releaseRoomId, UNNAMED_RELEASE,
+  isAnyPublicRoom, isPublicBase, isPublicRoom, OFF_CACHE_MS, plainRoomName, PUBLIC_BASE, PUBLIC_ROOM_HEADER, RELEASE_HEADER, releaseRoomId, UNNAMED_RELEASE,
   PRESENCE_TTL_MS, RoomRegistry, type RegistryEntry, STALE_MS,
 } from './registry'
 import {
@@ -333,8 +333,9 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     headers.set(GEO_HEADER, geoHeader(geoOf((req as Request & { cf?: unknown }).cf, channelOf(url.hostname))))
     const asked = url.searchParams.get('room') ?? ''
     // A client on another release than this deployment's is seated with its own release only
-    // (#836). This comes before every public-room rule: seats, overflow and created public
-    // worlds belong to the current release, and an off-release room is its release's only one.
+    // (#836), in the room of the same name. Every tab open during a deploy becomes one of these as
+    // it reconnects, so an exact public address must lead to the same planet (#1443): seating it
+    // under a shortened name told the player the planet they were driving on was gone.
     headers.delete(RELEASE_HEADER)
     // A client that names no release is a build from before this rule: a tab left open since,
     // or an old pinned page. It is on some other release by definition, so it is seated with
@@ -348,9 +349,9 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     if (!current && publicHost(url.hostname)) return busy()
     // The room object is told both releases on every seat, and judges for itself (seatRefusal).
     if (current) headers.set(RELEASE_HEADER, `${theirs} ${current}`)
-    if (current && theirs !== current) {
-      return env.ROOMS.get(env.ROOMS.idFromName(releaseRoomId(roomName(asked), theirs))).fetch(new Request(req, { headers }))
-    }
+    const apart = current && theirs !== current ? theirs : null
+    const seatIn = (room: string) => env.ROOMS
+      .get(env.ROOMS.idFromName(apart ? releaseRoomId(room, apart) : room)).fetch(new Request(req, { headers }))
     const exactBase = exactPublicBase(asked)
     if (exactBase) {
       const exact = exactPublicRoom(asked)
@@ -360,26 +361,35 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
         if (target === 'busy') return busy()
         if (!target) return socketRefusal(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
         headers.set(PUBLIC_WORLD_HEADER, JSON.stringify(target))
-      } else if (exact !== exactBase) {
+      } else if (exact !== exactBase && !apart) {
         const active = await publicRoomInUse(env, exact)
         if (active === null) return busy()
         if (!active) return socketRefusal(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
       }
       headers.set(PUBLIC_ROOM_HEADER, exact)
-      return env.ROOMS.get(env.ROOMS.idFromName(exact)).fetch(new Request(req, { headers }))
+      return seatIn(exact)
     }
     const name = roomName(asked)
+    // Another release's players go back to the numbered planet each was on. Sent to the base
+    // together, two full planets would not fit in it. The directory seats nobody else there.
+    if (apart && isPublicBase(name) && url.searchParams.get('assign') === '1') {
+      const prefer = url.searchParams.get('prefer')
+      if (prefer !== name && prefer !== url.searchParams.get('full') && isPublicRoom(prefer, name)) {
+        headers.set(PUBLIC_ROOM_HEADER, prefer)
+        return seatIn(prefer)
+      }
+    }
     // Public room overflow: only clients that ask (assign=1) and only with the master switch at "runtime".
-    if (isPublicBase(name) && url.searchParams.get('assign') === '1' && env.PUBLIC_OVERFLOW === 'runtime') {
+    if (!apart && isPublicBase(name) && url.searchParams.get('assign') === '1' && env.PUBLIC_OVERFLOW === 'runtime') {
       const softCap = url.searchParams.get('meet') === '1' ? MEET_ROOM_SOFT_CAP : undefined
       const seat = await assignPublic(env, name, url.searchParams.get('prefer'), url.searchParams.get('full'), softCap)
       if (seat === null) return busy()
       if (seat !== name) {
         headers.set(PUBLIC_ROOM_HEADER, seat)
-        return env.ROOMS.get(env.ROOMS.idFromName(seat)).fetch(new Request(req, { headers }))
+        return seatIn(seat)
       }
     }
-    return env.ROOMS.get(env.ROOMS.idFromName(name)).fetch(new Request(req, { headers }))
+    return seatIn(name)
   }
   // Client crash and health reports (src/net/analytics.ts): small, rate limited, never awaited.
   if (url.pathname === '/e') return clientPost(req, url, env)
@@ -467,14 +477,19 @@ let flag: { on: boolean; at: number } | null = null
 export function forgetOverflowCache(): void { flag = null }
 
 async function publicWorldSocket(env: Env, room: string): Promise<{ world: CreatedPublicWorld; pending: boolean } | 'busy' | null> {
-  try {
-    const url = new URL('https://registry/public-world-socket')
-    url.searchParams.set('room', room)
-    const response = await env.ROOMS.get(env.ROOMS.idFromName(REGISTRY_ID))
-      .fetch(new Request(url, { signal: AbortSignal.timeout(ASSIGN_PATIENCE_MS) }))
-    if (response.ok) return await response.json() as { world: CreatedPublicWorld; pending: boolean }
-    if (response.status === 404) return null
-  } catch { /* A registry interruption is retryable at the same exact address. */ }
+  const url = new URL('https://registry/public-world-socket')
+  url.searchParams.set('room', room)
+  // A deploy restarts the directory while everyone reconnects, and clients up to v26.12.2707 leave
+  // the planet at the third busy answer, about a second in (#1443). So it is asked again here first.
+  for (let tries = 0; tries < 3; tries++) {
+    if (tries) await new Promise(resolve => setTimeout(resolve, 200 * tries))
+    try {
+      const response = await env.ROOMS.get(env.ROOMS.idFromName(REGISTRY_ID))
+        .fetch(new Request(url, { signal: AbortSignal.timeout(ASSIGN_PATIENCE_MS) }))
+      if (response.ok) return await response.json() as { world: CreatedPublicWorld; pending: boolean }
+      if (response.status === 404) return null
+    } catch { /* A registry interruption is retryable at the same exact address. */ }
+  }
   return 'busy'
 }
 
@@ -1394,7 +1409,6 @@ export class RoomDO {
       const headers = { 'cache-control': 'no-store' }
       if (path === '/public-world-socket') {
         const target = worlds.forSocket(room, Date.now())
-        if (target === 'joining') return new Response(null, { status: 503, headers })
         return target ? Response.json(target, { headers }) : new Response(null, { status: 404, headers })
       }
       if (path === '/public-world-claim') {
@@ -1402,7 +1416,7 @@ export class RoomDO {
         return new Response(null, { status: await worlds.consume(room, attempt, Date.now()) ? 204 : 409, headers })
       }
       if (req.method === 'GET') {
-        const world = worlds.forGuest(room, Date.now())
+        const world = worlds.forGuest(room)
         return world ? Response.json(world, { headers }) : new Response(null, { status: 404, headers })
       }
       const proposal = cleanPublicWorldProposal(await req.json().catch(() => null))
@@ -1468,15 +1482,16 @@ export class RoomDO {
       if (body && typeof body.room === 'string' && typeof body.players === 'number') {
         const now = Date.now()
         const held = typeof body.held === 'number' ? body.held : 0
-        const worlds = createdPublicRoom(body.room) ? await this.publicWorlds(registry) : null
-        if (worlds && !worlds.canReport(body.room, body.players, held, now)) return new Response(null, { status: 204 })
+        const plain = plainRoomName(body.room)
+        const worlds = createdPublicRoom(plain) ? await this.publicWorlds(registry) : null
+        if (worlds && plain === body.room && !worlds.canReport(body.room, body.players, held)) return new Response(null, { status: 204 })
+        await worlds?.seen(plain, now, body.nameSeed)
         const durability = registry.report(body.room, body.players, now, body.recipeId, body.active, body.held, body.seed, body.nameSeed)
         registry.reportPublicSearch(body.room, body.searchPrefixes, now, MAX_ROOM_PLAYERS)
         const entry = registry.entry(body.room)
         this.noteChannel(body.room, body.players, body.channel)
         this.presenceSnapshot(registry)
         if (durability === 'save') await this.saveOccupancy(body.room, entry, now)
-        if (worlds && !entry) await worlds.retire(body.room)
         const activeCount = entry ? (entry.active ?? entry.players) : 0
         await this.recordPopulation(body.room, activeCount, body.populationKeys, Date.now())
       }
@@ -1556,7 +1571,10 @@ export class RoomDO {
         if (rel !== undefined && rel !== (this.release ?? mine)) { try { ws.close(CLOSE_RELEASE, 'release') } catch { /* already gone */ } }
       }
     }
-    const requireOccupied = name.includes('#') && exactPublicRoom(url.searchParams.get('room') ?? '') === name
+    // Only a numbered planet of the current release is refused when empty: its player is seated on
+    // another copy of the same ground. A made planet has no other copy, and the directory vouched for
+    // it; another release's room starts empty for the first of its players to come back (#1443).
+    const requireOccupied = !createdWorld && !release && name.includes('#') && exactPublicRoom(url.searchParams.get('room') ?? '') === name
     const pt = readPlayersTodayDigest(req.headers.get(PLAYERS_TODAY_HEADER))
     server.serializeAttachment({
       room: name, channel, at: Date.now(), ...(requireOccupied ? { requireOccupied: true } : {}),
@@ -1594,7 +1612,7 @@ export class RoomDO {
       const result = await this.env.ROOMS.get(this.env.ROOMS.idFromName(REGISTRY_ID))
         .fetch(new Request(url, { method: 'POST', body: hello.claim }))
       if (ws.readyState !== 1) return
-      if (!result.ok || Date.now() >= att.createdWorld.expiresAt) {
+      if (!result.ok) {
         ws.close(CLOSE_ROOM_UNAVAILABLE, 'room unavailable')
         return
       }
@@ -1808,7 +1826,7 @@ export class RoomDO {
       // (Room's analytics comment lists every ending).
       this.endRosterSessions()
       const created = this.snapshot?.createdWorld
-      if (created) await this.reporter.report({ room: created.room, players: 0, held: 0, recipeId: created.recipeId }, created.seed)
+      if (created) await this.reporter.report({ room: this.release ? releaseRoomId(created.room, this.release) : created.room, players: 0, held: 0, recipeId: created.recipeId }, created.seed)
     }
     logEvent('room_cleanup', { room: this.tag(), reason: 'holds_expired' })
     if (this.state.storage.delete) await this.state.storage.delete('room')

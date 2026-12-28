@@ -99,7 +99,7 @@ import { Inspector } from './inspector/Inspector'
 import { buggyForwardHeld, FocusHud, omegaRideDriveTelemetry } from './inspector/FocusHud'
 import { bindSwitch, switchWord } from './inspector/switch'
 import { RaceHud, type RaceRole } from './RaceHud'
-import { DEFAULT_SKIN, DEFAULT_TRIM, isBotId, MAX_NAME_LENGTH, MODE_KOTH, type RaceState } from '../../shared/protocol'
+import { DEFAULT_SKIN, DEFAULT_TRIM, MAX_NAME_LENGTH, MODE_KOTH, type RaceState } from '../../shared/protocol'
 import { diagnostics, interfaceMode } from './inspector/params'
 import { confirmedMapAdmin, mapNorthUp, mapVisible as showMinimap } from './minimapLayers'
 import { effectiveMapShow } from '../../shared/mapParams'
@@ -2301,8 +2301,8 @@ export class Shell implements System {
   private dropping = false
   private leftWorld = false
   /**
-   * The player-made public planet this player was the last to leave. The room service retires it then, so
-   * there is nothing to return to: the lobby offers the standing planet of that kind instead (#974).
+   * The player-made public planet the room service said is gone, when asked on the way back. It keeps one for a
+   * week after the last person left (#1443). After that the lobby offers the standing planet of that kind (#974).
    */
   private retiredRoom?: string
   private get returnIsGone(): boolean {
@@ -2311,8 +2311,8 @@ export class Shell implements System {
   }
   private askingReturn = false
   /**
-   * Go back to the world this player left. The others may have left a player-made planet since, which retires it
-   * too (#1131), so ask the room service first. With no answer in time, go back anyway.
+   * Go back to the world this player left. A player-made planet may be gone after a long time in the lobby
+   * (#1131), so ask the room service first. With no answer in time, go back anyway.
    */
   private goBack(enter: () => void): void {
     const room = this.sessionNet()?.room
@@ -3004,10 +3004,8 @@ export class Shell implements System {
       this.leftWorld = true
       clearMushroomTrips()
       this.onLeaveWorld?.()
-      const net = this.sessionNet()
-      // Bots do not keep a planet: with no other person here, leaving retires one a player made.
-      this.retiredRoom = net && createdPublicRoom(net.room) && [...net.players.keys()].every(id => id === net.id || isBotId(id)) ? net.room : undefined
-      net?.leaveWorld()
+      this.retiredRoom = undefined
+      this.sessionNet()?.leaveWorld()
       void this.ascent()
     }
     else this.element.querySelector<HTMLButtonElement>(this.userPaused ? '.pause-exit' : '.exit-world')?.focus({ preventScroll: true })
@@ -4195,9 +4193,11 @@ export class Shell implements System {
       const request = this.biomeEntryPending = new AbortController()
       try {
         preset = await lookupPublicWorld(address, request.signal)
-      } catch {
+      } catch (error) {
         if (!request.signal.aborted && this.selectedBiome === selected && this.biomeBanner.open) {
-          const message = 'That public planet is no longer available. Try refreshing the list.'
+          const message = error instanceof PublicWorldError && error.code === 'unavailable'
+            ? 'That public planet is no longer available. Try refreshing the list.'
+            : 'That public planet could not be reached. Please try again.'
           if (!this.biomeBanner.showEntryNotice(row.room, message)) this.say(message)
         }
         return false
