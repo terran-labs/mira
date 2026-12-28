@@ -782,6 +782,40 @@ function* buildSplitRockGeometries(
   return { rockGeo, outerGeo, lipShadow }
 }
 
+/** A lip further than this from its hill's cut edge is not that edge's, metres. The far level's corners are 2 m apart. */
+const EDGE_REACH = 1.5
+
+/**
+ * Give the hill's cut edge the slope of the lip that goes on from it (#1364). The two are different meshes, and the lip's
+ * corners lie anywhere but on the cut: between them it had turned 12 to 19 degrees from the hill already, and a low sun
+ * drew that step as a bright line round the arch. Now the hill turns down over its last metre, and the light runs on.
+ */
+function* bendToLip(hill: THREE.BufferGeometry, rim: Uint32Array, lip: THREE.BufferGeometry): Generator<void> {
+  const at = hill.getAttribute('position').array, frame = hill.getAttribute('insetFrame').array as Float32Array
+  const p = lip.getAttribute('position').array, n = lip.getAttribute('insetFrame').array, ix = lip.getIndex()!.array
+  const q = new THREE.Vector3(), near = new THREE.Vector3(), hit = new THREE.Vector3(), w = new THREE.Vector3(), t = new THREE.Triangle()
+  let done = 0
+  for (const v of new Set(rim)) {
+    if (++done % 16 === 0) yield
+    q.fromArray(at, v * 3)
+    let best = EDGE_REACH * EDGE_REACH, face = -1
+    for (let i = 0; i < ix.length; i += 3) {
+      const a = ix[i] * 3
+      if (Math.abs(p[a] - q.x) > 5 || Math.abs(p[a + 1] - q.y) > 5 || Math.abs(p[a + 2] - q.z) > 5) continue
+      t.a.fromArray(p, a); t.b.fromArray(p, ix[i + 1] * 3); t.c.fromArray(p, ix[i + 2] * 3)
+      const far = t.closestPointToPoint(q, near).distanceToSquared(q)
+      if (far < best) { best = far; face = i; hit.copy(near) }
+    }
+    if (face < 0) continue
+    t.a.fromArray(p, ix[face] * 3); t.b.fromArray(p, ix[face + 1] * 3); t.c.fromArray(p, ix[face + 2] * 3)
+    if (!t.getBarycoord(hit, w)) continue
+    q.set(0, 0, 0)
+    for (const [k, share] of [w.x, w.y, w.z].entries()) for (const [d, axis] of (['x', 'y', 'z'] as const).entries()) q[axis] += n[ix[face + k] * 4 + d] * share
+    if (q.lengthSq() < 1e-6) continue
+    q.normalize().toArray(frame, v * 4)
+  }
+}
+
 export class Caverns implements System {
   private readonly group = new THREE.Group()
   private readonly entries: CavernEntry[] = []
@@ -1015,6 +1049,7 @@ export class Caverns implements System {
       const split = yield* buildSplitRockGeometries(volume, placement, this.sampler, wx, wz, useCavityAO, submerged)
       rockGeo = split.rockGeo
       outerGeo = split.outerGeo
+      if (outerGeo && volume.rim) yield* bendToLip(ground.geometry, volume.rim, outerGeo)
       lipShadow = split.lipShadow
     } else {
       rockGeo = rockGeometry(volume, useCavityAO, submerged)

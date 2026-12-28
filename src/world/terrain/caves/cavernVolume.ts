@@ -111,6 +111,8 @@ export interface CavernVolume {
   ground: CavernGroundMesh
   rock: CavernRockMesh
   collider: { vertices: Float32Array; indices: Uint32Array }
+  /** A land cave's cut edge in its hill: corners of `ground`, two to an edge (realHoles.ts). */
+  rim?: Uint32Array
   /** Milliseconds spent sampling the field and meshing it, for the report. */
   ms: number
 }
@@ -989,6 +991,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             ground: realGround,
             rock,
             collider: { vertices: rock.positions.slice(), indices: rock.indices.slice() },
+            ...(rim?.length ? { rim: rim.slice() } : {}),
             ms: totalMs + (performance.now() - sliceStart),
           }
           return result
