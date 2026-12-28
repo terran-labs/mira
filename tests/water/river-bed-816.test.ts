@@ -69,7 +69,7 @@ describe('spring and cascade edges', () => {
     const points = Array.from({ length: 21 }, (_, x) => ({ x: x * 2, y: 10 - x * 0.02, z: 0 }))
     const g = buildRiverSurface({ heightAt: (_, z) => z > 4.2 ? 4 : z < -4.2 ? 12 : 9 }, points, 10.5, () => 1, 1.5,
       { bankTucked: true, waterBanks: { cell: 4, carvedHead: false }, halfWidths: points.map(() => ({ left: 4, right: 4 })) })
-    const weights = g.getAttribute('confluence'), across = g.getAttribute('uv'), held = [], open = [], core = []
+    const weights = g.getAttribute('confluence'), across = g.getAttribute('uv'), held: number[] = [], open: number[] = [], core: number[] = []
     for (let i = 0; i < weights.count; i++) (across.getX(i) < -3.9 ? held : across.getX(i) > 3.9 ? open : core).push(weights.getY(i))
     expect(Math.min(...held, ...core)).toBe(1)
     expect(Math.max(...open)).toBe(0)
