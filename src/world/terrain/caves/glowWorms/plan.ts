@@ -194,8 +194,14 @@ export function* planGlowWormSteps(
   // jitter so a worm moving off a root never lands on an existing light.
   const places: number[] = []
   const displaced: number[] = []
-  const overlaps = (x: number, z: number, reach: number) =>
-    roots?.some(r => (x - r.x) ** 2 + (z - r.z) ** 2 < (r.radius + reach) ** 2)
+  const clearance = (x: number, z: number) => {
+    let gap = Infinity
+    if (!roots) return gap
+    for (const r of roots) {
+      gap = Math.min(gap, Math.sqrt((x - r.x) ** 2 + (z - r.z) ** 2) - r.radius - GLOW_REACH)
+    }
+    return gap
+  }
   let work = 0
   const ns = Math.ceil((e.sMax - e.sMin) / CELL), nt = Math.ceil((e.tMax - e.tMin) / CELL)
   for (let i = 0; i < ns && pos.length < GLOW_WORM_MAX * 3; i++) {
@@ -209,7 +215,8 @@ export function* planGlowWormSteps(
         const s = s0 + (hash(i, j, seed + 61) - 0.5) * CELL
         const t = t0 + (hash(i, j, seed + 62) - 0.5) * CELL
         const { x, z } = toWorld(c, s, t, _w)
-        if (!overlaps(x - c.centreX, z - c.centreZ, GLOW_REACH + OFF_ROCK)) places.push(s, t)
+        const gap = clearance(x - c.centreX, z - c.centreZ) - OFF_ROCK
+        if (gap >= 0) places.push(s, t, gap)
       }
       // Drifts: a slow noise picks which stretches of roof are taken at all, a finer one gathers
       // the lights inside a drift into knots.
@@ -238,7 +245,8 @@ export function* planGlowWormSteps(
         const nx = _roof.ns * c.dirX - _roof.nt * c.dirZ, ny = _roof.nu, nz = _roof.ns * c.dirZ + _roof.nt * c.dirX
         // The wash follows the roof, so stop it short of any skirt covering the roof.
         const lx = x - c.centreX + nx * OFF_ROCK, lz = z - c.centreZ + nz * OFF_ROCK
-        if (overlaps(lx, lz, GLOW_REACH)) displaced.push(pos.length / 3)
+        // Feather the edge over a cell so the untouched lights have no hard border either.
+        if (roots?.length && clearance(lx, lz) < CELL * hash(i, j * 4 + k, seed + 63)) displaced.push(pos.length / 3)
         const r1 = hash(i * 8 + k, j * 8 + 3, seed + 31), r2 = hash(i * 8 + 5, j * 8 + k, seed + 32)
         // Most are faint and a few are brilliant, as stars are (a hungry larva burns brighter).
         const bright = 0.06 + 0.94 * r1 ** 4
@@ -255,22 +263,24 @@ export function* planGlowWormSteps(
   if (count === 0) return null
   yield
 
-  // Move each displaced light to the nearest free sample in plan. Test the
-  // actual roof only when needed. If a tiny roof has no free place left,
-  // keep the original light there rather than extinguishing the colony.
+  // A common clearance packs the nearest places into a bright ring. Give
+  // each worm its own margin, sampled by area across one drift. On a small
+  // roof, any free sheltered spot beyond the glow's reach will do.
   for (const i of displaced) {
+    const margin = look.drift * Math.sqrt(hash(i, count, seed + 64))
     while (places.length) {
-      let best = 0, distance = Infinity
-      for (let j = 0; j < places.length; j += 2) {
+      let best = -1, distance = Infinity
+      for (let j = 0; j < places.length; j += 3) {
+        if (places[j + 2] < margin) continue
         const d = (places[j] - plan[2 * i]) ** 2 + (places[j + 1] - plan[2 * i + 1]) ** 2
         if (d < distance) { best = j; distance = d }
       }
       work += 4 + Math.ceil(places.length / 128)
       if (work >= 400) { work = 0; yield }
+      if (best < 0) best = 3 * Math.floor(hash(i, places.length, seed + 65) * (places.length / 3))
       const s = places[best], t = places[best + 1]
-      places[best] = places[places.length - 2]
-      places[best + 1] = places[places.length - 1]
-      places.length -= 2
+      for (let k = 0; k < 3; k++) places[best + k] = places[places.length - 3 + k]
+      places.length -= 3
       const shelter = glowWormShelter(c, s, t)
       if (shelter <= 0 || planDistance(c, s, t) > -0.4) continue
       const { x, z } = toWorld(c, s, t, _w)
