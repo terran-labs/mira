@@ -7,10 +7,12 @@
  * and a guest whose saved spot is now inside a wall, a column, a tower or a foundation being left
  * there, wedged in geometry with no way out. And a deck stacked on another one hanging in the air, or a column of it
  * standing where a ramp arrives, in front of a door or in a pool. And a dome whose doorways point another way as soon
- * as the piece beside it makes them one base. And a bridge that walls off the valley under it.
+ * as the piece beside it makes them one base. And a bridge that walls off the valley under it. And a village built up a
+ * slope whose upper floors have an open ring round them to drop a wheel into, whose bridge has no rails where it leaves
+ * the hill, and whose towers end above the ground.
  */
 import { beforeAll, describe, expect, it } from 'vitest'
-import { initPhysics, createWorld, type RAPIER } from '../../src/core/physics'
+import { initPhysics, createWorld, RAPIER } from '../../src/core/physics'
 import { builtSolidAt } from '../../src/build/builtSolid'
 import { PlacementCache, STOREY, type BuildPiece, type BuildSave } from '../../src/build/playerBase'
 import { attachSpaceBaseCollider, buildSpaceBaseGeometry, solidParts } from '../../src/world/architecture/meshBuilder'
@@ -25,8 +27,8 @@ const save = (...pieces: BuildPiece[]): BuildSave => ({ v: 1, n: pieces.length +
 
 /** The colliders the game makes for these pieces on flat ground at 0, as SpaceBaseSystem attaches them. */
 const built = (...pieces: BuildPiece[]): RAPIER.Collider[] => builtOn(ground, ...pieces)
-function builtOn(ground: (x: number) => number, ...pieces: BuildPiece[]): RAPIER.Collider[] {
-  const world = createWorld(-9.81)
+const builtOn = (ground: (x: number) => number, ...pieces: BuildPiece[]) => builtIn(createWorld(-9.81), ground, ...pieces)
+function builtIn(world: RAPIER.World, ground: (x: number) => number, ...pieces: BuildPiece[]): RAPIER.Collider[] {
   return new PlacementCache().placements(save(...pieces), { look: 0, ground }).flatMap(p => {
     const geometry = buildSpaceBaseGeometry(p.plan!, 1, true, (x, z) => ground(p.x + x * Math.cos(p.yaw) + z * Math.sin(p.yaw)) - p.y)
     return solidParts(attachSpaceBaseCollider(world, geometry, { x: p.x, y: p.y, z: p.z }, p.yaw))
@@ -34,6 +36,14 @@ function builtOn(ground: (x: number) => number, ...pieces: BuildPiece[]): RAPIER
 }
 /** A vehicle standing on a floor at height `floor`. */
 const on = (colliders: RAPIER.Collider[], x: number, floor: number, z: number) => builtSolidAt(colliders, x, floor + REST, z, REST)
+
+/** How far it is to the first solid thing of these pieces, on ground at 0 unless told otherwise, up to `far`. */
+function sight(pieces: BuildPiece[], over = ground): (from: [number, number, number], to: [number, number, number], far: number) => number {
+  const world = createWorld(-9.81)
+  builtIn(world, over, ...pieces)
+  world.step()
+  return ([x, y, z], [dx, dy, dz], far) => world.castRay(new RAPIER.Ray({ x, y, z }, { x: dx, y: dy, z: dz }), far, true)?.timeOfImpact ?? Infinity
+}
 
 /** No column within these bounds, so a vehicle can pass. */
 function free(colliders: RAPIER.Collider[], floor: number, xs: [number, number], zs: [number, number], what: string): void {
@@ -98,6 +108,40 @@ describe('what is solid in what a player built', () => {
     open(builtOn(hills, piece(1, 'pad', -70, 12, 0), piece(2, 'pad', 70, 12, 0), span(12.25, 60, 12.25, 0)), 'one from hill to hill')
     // A ramp off the ground still goes all the way down at its sides, where its road is 3.3 m up.
     expect(on(built(span(0, 0, 18, 1)), -49, 0, 4.4), 'beside the foot of a ramp').toBe(true)
+  })
+
+  // What a piece is must not depend on which one of its base was laid first, or lies lowest.
+  it.each([['pad', 14], ['plaza', 26], ['dome', 16], ['garden', 14], ['hangar', 22], ['onion', 15]])('a %s uphill of the first pad has the rim it has alone', (k, r) => {
+    const up = piece(2, k, 14 + r, 0.5, 0), alone = sight([up]), joined = sight([piece(1, 'pad', 0, 0, 0), up])
+    for (const a of [-1, -0.5, 0, 0.5, 1]) for (const out of [0.3, 0.9, 1.5]) {
+      const from: [number, number, number] = [up.x + Math.cos(a) * (r + out), 3, Math.sin(a) * (r + out)]
+      const floor = 3 - joined(from, [0, -1, 0], 10)
+      expect(floor, `${out} m past the edge, at ${a}`).toBeCloseTo(3 - alone(from, [0, -1, 0], 10), 3)
+      expect(floor, `${out} m past the edge, at ${a}`).toBeGreaterThan(0.75 - 0.71)
+    }
+  })
+
+  it('a small pad on a terrace has a rim to drive on by, as on a plaza', () => {
+    const pad = (floor: number): BuildPiece => ({ ...piece(2, 'pad', 0, floor, 0, 0), s: 0.5 })
+    for (const [k, floor] of [['plaza', 0.25], ['terrace', STOREY]] as const) {
+      const step = floor + 3 - sight([piece(1, k, 0, 0, 0), pad(floor)])([7.4, floor + 3, 0], [0, -1, 0], 10) - floor
+      expect(step, `on a ${k}`).toBeGreaterThan(0.05)
+      expect(step, `on a ${k}`).toBeLessThan(0.22)
+    }
+  })
+
+  it('a bridge from hill to hill has rails from end to end', () => {
+    const hills = (x: number) => Math.abs(x) > 50 ? 12 : 0
+    const bridge: BuildPiece = { ...piece(3, 'span', -56, 12.25, 0, 0), x2: 56, y2: 12.25, z2: 0, g2: 0 }
+    const look = sight([piece(1, 'pad', -70, 12, 0), piece(2, 'pad', 70, 12, 0), bridge], hills)
+    for (const x of [-52, -46, -30, 30, 46, 52]) for (const side of [-1, 1]) {
+      expect(look([x, 13.1, 0], [0, 0, side], 12), `at ${x}, side ${side}`).toBeLessThan(8)
+    }
+  })
+
+  it.each([['spire', 6], ['minaret', 5], ['ogee', 10]])('a %s at the top of a row of pads goes down to the ground', (k, r) => {
+    const row = [0, 1, 2, 3].map(i => piece(i + 1, 'pad', i * 20, i * 0.6, 0)), at = 60 + 14 + r + 0.9
+    expect(sight([...row, piece(5, k, at, 2.4, 0)])([at + 15, 0.5, 0], [-1, 0, 0], 13)).toBeLessThan(13)
   })
 
   // Both on one plaza, the deck reaching over the door or the water: a column of it would stand just there.

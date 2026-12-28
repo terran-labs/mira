@@ -267,6 +267,8 @@ export interface DeckSpec {
   readonly thickness: number
   readonly yaw?: number
   readonly columns?: number
+  /** Give it the sloped rim to drive on by, however high it stands in its base. Without this only a floor at the base's own level has one. */
+  readonly apron?: boolean
   readonly glowRim?: boolean
   /** Add futuristic stanchion + glowing top rail along exposed elevated deck perimeters. */
   readonly guardRails?: boolean
@@ -413,6 +415,8 @@ export interface SpireSpec {
   readonly orreryRadius?: number
   readonly leanX?: number
   readonly leanZ?: number
+  /** It stands on the ground, so it goes down into it however high it stands in its base. */
+  readonly terrainFooting?: boolean
 }
 
 /**
@@ -505,6 +509,8 @@ export interface OgeeArchSpec {
   readonly lantern?: boolean
   /** Optional slight horseshoe pinch near the springline. */
   readonly horseshoe?: boolean
+  /** It stands on the ground, so its piers go down into it however high it stands in its base. */
+  readonly terrainFooting?: boolean
 }
 
 /** Tall, slender fluted Arabian Nights minaret sky-spire with cantilevered lantern balconies & onion cupola (#546). */
@@ -521,6 +527,8 @@ export interface MinaretSpireSpec {
   readonly balconies: number
   readonly haloRings: number
   readonly finialHeight?: number
+  /** It stands on the ground, so it goes down into it however high it stands in its base. */
+  readonly terrainFooting?: boolean
 }
 
 /** Procedural 8-fold or 12-fold Islamic girih geometric star filigree rosette (zero bitmaps, #546). */
