@@ -44,7 +44,7 @@ import { groundIsHeld } from './world/terrain/heldGround'
 import { pondRefusal, setSculptSource } from './world/terrain/sculpt'
 import { roomBuild } from './build/roomBuild'
 import { Quaternion, Vector3 } from 'three/webgpu'
-import { currentKeepOut, scatterKindsFor, setScatterKeepOutSource, setScatterSource, treeInsideKeepOut } from './world/terrain/scatter'
+import { currentKeepOut, scatterKindsFor, setScatterKeepOutSource, setScatterSource, treeComesBack, treeInsideKeepOut } from './world/terrain/scatter'
 import { makesRoom, pieceMissed } from './world/terrain/madeGround'
 import { hasGroundFlora } from './world/terrain/flora'
 import { currentTerrainSettings } from './world/terrain/settings'
@@ -1551,7 +1551,10 @@ async function main(): Promise<void> {
     scatterKinds: () => scatterKindsFor((terrain as { data?: TerrainData }).data ?? { trees: new Float32Array(0) }, hasGroundFlora(currentTerrainSettings().look)),
     solo: () => roomHumans() === 0,
     // Both read the world as it stands (scatter.ts, sculpt.ts); no answer before there is one.
-    standsIn: footprint => { const data = (terrain as { data?: TerrainData }).data; return !!data && (treeInsideKeepOut(data, footprint) || makesRoom(data, footprint)) },
+    standsIn: (footprint, gone) => {
+      const data = (terrain as { data?: TerrainData }).data
+      return !!data && ((gone ? treeComesBack(data, footprint, currentKeepOut()) : treeInsideKeepOut(data, footprint)) || makesRoom(data, footprint))
+    },
     pondRefusal: (x, z, r) => { const data = (terrain as { data?: TerrainData }).data; return data ? pondRefusal(data, x, z, r) : null },
     room: roomBuild,
     // The body, not the drawn vehicle: a reload has only just put it back, and the drawing follows at the next frame.

@@ -144,8 +144,9 @@ export interface BuildHost {
    * Whether anything the world put here would make room for a piece on this ground (its footprint): a tree
    * (scatter.ts treeInsideKeepOut), or a giant plant, a coral, a rock or a family of animals at home
    * (madeGround.ts makesRoom). True means the world has to be made again for it to go. Absent: never asked.
+   * `gone`: a piece stood here and is taken away, and the question is whether any of that comes back.
    */
-  standsIn?(footprint: { x: number; z: number; x2: number; z2: number; r: number }): boolean
+  standsIn?(footprint: { x: number; z: number; x2: number; z2: number; r: number }, gone: boolean): boolean
   /** Why the world would pour no pond here with this brush width, or null where it would (sculpt.ts pondRefusal). */
   pondRefusal?(x: number, z: number, r: number): PondRefusal | null
   /** The player's vehicle: how far its body centre rides above what its wheels stand on, m. */
@@ -758,7 +759,7 @@ export class BuildMode {
     const ground = `${this.shown}|${sculptKey(this.now.s)}|${pathsKey(this.now.r)}|${scatterKey(this.now.c)}`
     const standsIn = this.host.standsIn
     // The player's own strokes have already asked, after the brush's pause (reshapeSoon).
-    const { ask, made } = reshapeAsk(this.madeWith, ground, this.shown ? this.standing() : [], standsIn && (f => standsIn(f)), force, !this.theirs.size)
+    const { ask, made } = reshapeAsk(this.madeWith, ground, this.shown ? this.standing() : [], standsIn && ((f, gone) => standsIn(f, gone)), force, !this.theirs.size)
     this.madeWith = made
     if (force) this.host.reshape?.()
     else if (ask === 'soon') this.reshapeSoon()
@@ -797,9 +798,8 @@ export class BuildMode {
    * once pieces change the world regenerates for them to step aside:
    *  - painted trees: always, as before;
    *  - what the world itself put there: only when some of it stands where a piece that was not there before
-   *    (placed, moved or scaled: `before` is the pieces as they were) now is. A piece set down
-   *    in an open meadow regenerates nothing. A piece taken away asks only where animals went round
-   *    it: anything else it kept off comes back at the next generation.
+   *    (placed, moved or scaled: `before` is the pieces as they were) now is, or comes back where one was
+   *    taken away. In an open meadow neither regenerates anything.
    * In company outside a room that carries builds, nothing is asked for: there no build is in
    * play. In a room that carries builds this is decided in one place, by one rule, whoever built it
    * (askReshape).
@@ -810,9 +810,10 @@ export class BuildMode {
     const standsIn = this.host.standsIn
     if (!standsIn || !this.host.solo()) return
     const now = this.now.p
-    for (const piece of [...now.filter(p => !before.includes(p)), ...before.filter(p => !now.includes(p))]) {
+    for (const [these, those] of [[now, before], [before, now]]) for (const piece of these) {
+      if (those.includes(piece)) continue
       const footprint = pieceFootprint(piece)
-      if (footprint && standsIn(footprint)) { this.reshapeSoon(); return }
+      if (footprint && standsIn(footprint, these === before)) { this.reshapeSoon(); return }
     }
   }
 

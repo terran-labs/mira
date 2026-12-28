@@ -15,7 +15,7 @@ import { waterSeaFrozen } from '../water/params'
 import { forestOccupancy } from './forest'
 import type { TerrainData } from './generate'
 import { HeightSampler } from './sampler'
-import { keepOutKey, pieceGap, treeInsideKeepOut, type KeepOut } from './scatter'
+import { keepOutKey, pieceGap, treeComesBack, treeInsideKeepOut, type KeepOut } from './scatter'
 import { worldSeaKind } from './settings'
 
 /** The liquid's surface at rest at (x, z), in the world given: the one standing, or the one it was made as. */
@@ -125,8 +125,8 @@ export function makesRoom(data: TerrainData, k: KeepOut): boolean {
 export function pieceMissed(data: TerrainData, now: readonly KeepOut[]): boolean {
   const was = data.built ?? [], name = (k: KeepOut) => keepOutKey([k])
   const wasThere = new Set(was.map(name)), isThere = new Set(now.map(name))
-  return [...now.filter(k => !wasThere.has(name(k))), ...was.filter(k => !isThere.has(name(k)))]
-    .some(k => treeInsideKeepOut(data, k) || makesRoom(data, k))
+  return now.some(k => !wasThere.has(name(k)) && (treeInsideKeepOut(data, k) || makesRoom(data, k)))
+    || was.some(k => !isThere.has(name(k)) && (treeComesBack(data, k, now) || makesRoom(data, k)))
 }
 
 /** What one planted thing asks of ground that has changed under it. */

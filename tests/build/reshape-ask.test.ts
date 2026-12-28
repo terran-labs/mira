@@ -2,11 +2,12 @@
  * When a change to the build in a room asks the world to regenerate (#542, src/build/reshapeAsk.ts).
  *
  * The bugs this catches: a covered rebuild of the world on every screen for every piece set down
- * in a room, meadow or not; a tree left standing through a deck because nothing asked; and a host
- * and a guest deciding differently, so one of them drives round a tree the other does not have.
+ * in a room, meadow or not; a tree left standing through a deck because nothing asked; a host
+ * and a guest deciding differently, so one of them drives round a tree the other does not have; and the
+ * same after a deck is taken out of a wood, where whoever comes later has its trees again.
  */
 import { describe, expect, it } from 'vitest'
-import { MADE_WITH_NOTHING, reshapeAsk, type MadeWith } from '../../src/build/reshapeAsk'
+import { MADE_WITH_NOTHING, mark, reshapeAsk, type MadeWith } from '../../src/build/reshapeAsk'
 import { pieceFootprint, type BuildPiece } from '../../src/build/playerBase'
 import type { TerrainData } from '../../src/world/terrain/generate'
 import { keepInView, pieceMissed } from '../../src/world/terrain/madeGround'
@@ -38,8 +39,17 @@ describe('asking the world to regenerate for a room\'s build', () => {
     expect(asks([[pad(1, 0, 0)], [pad(1, 0, 0), wooded], [pad(1, 0, 0), wooded], [pad(1, 0, 0), wooded, pad(3, 80, 0)]])).toBe(1)
   })
 
-  it('a piece taken away asks for nothing', () => {
+  it('a piece taken away from a meadow asks for nothing, one taken out of a wood once', () => {
     expect(asks([[pad(1, 0, 0), pad(2, 80, 0)], [pad(1, 0, 0)]])).toBe(0)
+    // The first ask is for the piece going up in the wood.
+    expect(asks([[pad(1, 0, 0), pad(2, 500, 500)], [pad(1, 0, 0)], [pad(1, 0, 0)]])).toBe(2)
+  })
+
+  it('says of each footprint whether its piece is there or gone', () => {
+    const asked: [number, boolean][] = []
+    const last: MadeWith = { ground: GROUND, pieces: new Map([[mark(pad(1, 0, 0)), pad(1, 0, 0)]]) }
+    reshapeAsk(last, GROUND, [pad(2, 80, 0)], (f, gone) => { asked.push([f.x, gone]); return false })
+    expect(asked).toEqual([[80, false], [0, true]])
   })
 
   it('the host and a guest decide alike: the same pieces as new objects, with other ids, give the same answer', () => {
