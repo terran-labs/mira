@@ -194,17 +194,21 @@ export class CoveredPipelines {
 
   /**
    * Ask for what was held back. Those `needed` after all are waited for like the rest; the others count neither towards
-   * ready() nor towards the confirmation draws. Returns the others, and when all of them are built.
+   * ready() nor towards the confirmation draws. Returns the others in the order asked, the `sooner` ones first, and when
+   * each is built.
    */
-  askHeld(needed: (material: string) => boolean = () => false): { materials: string[]; ready: Promise<void> } {
-    const held = this.held, first: Promise<unknown>[] = [], last: Promise<unknown>[] = []
+  askHeld(needed: (material: string) => boolean = () => false, sooner: (material: string) => boolean = () => false): { material: string; ready: Promise<void> }[] {
+    const held = this.held, first: Promise<unknown>[] = []
     this.hold = null
     this.held = []
     const late = held.filter(({ material }) => !needed(material))
     for (const part of held) if (!late.includes(part)) part.ask(first)
-    for (const part of late) part.ask(last)
     this.track(first)
-    return { materials: late.map(part => part.material), ready: Promise.allSettled(last).then(() => {}) }
+    return [...late.filter(({ material }) => sooner(material)), ...late.filter(({ material }) => !sooner(material))].map(part => {
+      const requests: Promise<unknown>[] = []
+      part.ask(requests)
+      return { material: part.material, ready: Promise.allSettled(requests).then(() => {}) }
+    })
   }
 
   private track(requests: Promise<unknown>[], failure = 'Covered graphics pipeline failed'): void {
@@ -220,9 +224,9 @@ export class CoveredPipelines {
     }))
   }
 
-  /** For a tracked look, return true when its selected materials have submitted geometry. */
+  /** For a tracked look, return true when its selected materials have submitted geometry. Reports null for what is held back. */
   run(discover: boolean, draw: () => void, track?: (object: object, material?: object) => boolean,
-    report?: (object: object, submitted: boolean) => void, only?: Mesh, late?: { has(object: object): boolean; requests: Promise<unknown>[] }): boolean {
+    report?: (object: object, submitted: boolean | null) => void, only?: Mesh, late?: { has(object: object): boolean; requests: Promise<unknown>[] }): boolean {
     const { backend, scene } = this
     const create = backend.createRenderPipeline, submit = backend.draw
     const requests: Promise<unknown>[] = []
@@ -247,6 +251,7 @@ export class CoveredPipelines {
             material.side = side
             try { requestPipeline(backend, create, object, requests) } finally { material.side = now }
           } })
+          if (track?.(object.object, object.material)) report?.(object.object, null)
           return
         }
         if (track?.(object.object, object.material)) { missing = true; report?.(object.object, false) }

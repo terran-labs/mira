@@ -128,7 +128,7 @@ export function recordStartupPrecompile(durationMs: number): void {
   startupTiming.entryPrecompileMs ??= durationMs
 }
 
-type WarmIssue = 'GPU device lost during entry' | 'Pipeline compilation failed' | 'Vehicle look did not submit' | 'Entry warm-up timed out' | 'GPU completion timed out' | 'Entry warm-up failed' | 'GPU completion failed' | 'System warm-up failed' | 'Bot warm draw failed' | 'Player vehicle warm-up failed'
+type WarmIssue = 'GPU device lost during entry' | 'Pipeline compilation failed' | 'Vehicle look did not submit' | 'Entry warm-up timed out' | 'GPU completion timed out' | 'Entry warm-up failed' | 'GPU completion failed' | 'System warm-up failed' | 'Bot warm draw failed' | 'Player vehicle warm-up failed' | 'Gear effect not ready in time'
 const warmIssues = new Map<WarmIssue, { count: number; lastSystem?: number }>()
 
 /** Session totals use fixed labels. A thrown error can contain private URLs. */

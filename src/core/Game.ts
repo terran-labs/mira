@@ -1,5 +1,6 @@
 import { lodRings, lodWarmers } from '../world/lod/lodWarm'
 import { CoveredPipelines } from './coveredPipelines'
+import { gearAsked, gearAtWork, gearWearing, isLateGear, type GearPiece } from './lateGear'
 import { isLateVehiclePart, lateVehiclePartOwners, vehiclePartsAsked, vehiclesSeen } from './lateVehicleParts'
 import { noteUnseen, noteUnseenMesh, unseenShaders, type UnseenShader } from './unseenShaders'
 import { KeptPipelines, type KeptWorker } from './keptPipelines'
@@ -289,6 +290,8 @@ export interface System {
    * after all others and the entry does not wait for them (gfx.lateShaders, #1477).
    */
   queueLateShaders?(warm: (meshes: THREE.Mesh[], ready?: () => void) => () => void): void
+  /** Gear that somebody could use near the player now. Its shaders belong to what an entry waits for (#1477). */
+  nearGear?(): Iterable<GearPiece>
   /** World-space fixtures that depend on the vehicle currently being prepared. */
   precompileVehicleMeshes?(vehicleRoot?: THREE.Object3D): Iterable<THREE.Mesh>
   /** Already-planted scenery a live quality change can reveal at this camera. */
@@ -1148,11 +1151,29 @@ export class Game {
   private get lateShaders(): boolean { return this.backend === 'webgpu' && (flashSwitches.lateShaders === null ? entryLateShaders.value : flashSwitches.lateShaders === 1) }
   /** For browser checks: what was asked for unseen, and whether it was. */
   get unseenShaders(): readonly UnseenShader[] { return unseenShaders }
-  /** The entry's batch while other vehicles' parts may be held back in it. */
+  /** The entry's batch while other vehicles' parts and gear may be held back in it. */
   private holding: CoveredPipelines | null = null
   private vehiclesSeen(): Set<string> {
     const own = this.scene.userData.playerVehicleCache?.active as { object: THREE.Object3D; terrain?: { wrapSize?: number } } | undefined
     return vehiclesSeen(this.scene, own?.object, own?.object.position ?? this.camera.position, own?.terrain?.wrapSize ?? 0)
+  }
+  /** Whether nobody can see this shader's wearer at the landing, by who and what is there now. */
+  private lateByName(): (material: string | undefined) => boolean {
+    const seen = this.vehiclesSeen(), near = new Set<GearPiece>()
+    for (const system of this.systems) for (const piece of system.nearGear?.() ?? []) near.add(piece)
+    gearAtWork(this.scene, near)
+    return material => isLateVehiclePart(material, seen) || isLateGear(material, near)
+  }
+  /** Ask for what the entry held back and does not wait for. Gear goes first: a player can call it up at once. */
+  private askHeldBack(batch: CoveredPipelines, late: (material: string) => boolean = () => true): void {
+    const asked = batch.askHeld(material => !late(material), material => gearWearing(material).length > 0)
+    const gear = asked.filter(({ material }) => gearWearing(material).length), parts = asked.filter(part => !gear.includes(part))
+    gearAsked(gear)
+    vehiclePartsAsked(parts.map(({ material }) => material), Promise.all(parts.map(({ ready }) => ready)).then(() => {}))
+    for (const { material } of asked) {
+      const owner = [...gearWearing(material), ...lateVehiclePartOwners(material)].join(', ')
+      noteUnseen({ name: material, material, owner, hidden: true, inPlay: false })
+    }
   }
 
   /**
@@ -1162,10 +1183,8 @@ export class Game {
    * for is there (a fast computer, a second visit), what is left stays in the queue for play.
    */
   private async askLateShaders(batch: CoveredPipelines, turn: () => Promise<void>): Promise<void> {
-    // A vehicle that came near under the cover is seen after all.
-    const seen = this.vehiclesSeen(), parts = batch.askHeld(name => !isLateVehiclePart(name, seen))
-    vehiclePartsAsked(parts.materials, parts.ready)
-    for (const material of parts.materials) noteUnseen({ name: material, material, owner: lateVehiclePartOwners(material).join(', '), hidden: true, inPlay: false })
+    // A vehicle that came near under the cover is seen after all, and so is gear somebody took up.
+    this.askHeldBack(batch, this.lateByName())
     for (const ring of lodRings) ring.askEarly(this.scene)
     for (const system of this.systems) system.queueLateShaders?.((meshes, ready) => this.warmHiddenMeshes(meshes, ready))
     for (const mesh of [...this.distantMeshes.keys()]) {
@@ -1958,10 +1977,10 @@ export class Game {
       }
     } finally {
       this.preparingWorld = false
-      // An entry cut short still owes the parts it held back.
-      const parts = this.holding?.askHeld()
+      // An entry cut short still owes what it held back.
+      const { holding } = this
       this.holding = null
-      if (parts) vehiclePartsAsked(parts.materials, parts.ready)
+      if (holding) this.askHeldBack(holding)
       // A skin load or frame callback may settle after the overlay has gone.
       stop.abort()
       if (!(this.renderer as unknown as GuardedRenderer)._isDeviceLost) this.quality?.finishEntryLoad?.()
@@ -2522,10 +2541,9 @@ export class Game {
       const staging = this.systems.map(system => system.stageLongestMeshes?.()).filter(Boolean)
       if (staging.length) await withDeadline(Promise.all(staging), entrySliceMs.value)
       draw(undefined, 'settled')
-      // From here on other vehicles are asked for: the player's own parts were in the draw above.
+      // From here on other vehicles and gear are asked for: the player's own parts and what is in sight were in the draw above.
       if (this.lateShaders) {
-        const seen = this.vehiclesSeen()
-        batch.hold = name => isLateVehiclePart(name, seen)
+        batch.hold = this.lateByName()
         this.holding = batch
       }
       const nearStart = markPhase('worldPrimaryDiscovery', worldStart)
