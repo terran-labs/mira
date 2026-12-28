@@ -52,6 +52,21 @@ export function slabSolids(ctx: Pick<WorldFaunaContext,'game'|'data'>, sites: re
     }
     hull([ramp.head,ramp.foot].flatMap(({u,h}) =>
       [-1,1].flatMap(s => [u,h,s*ramp.width/2,u,-.52,s*ramp.width/2])))
+    // The four spurs and their low toes project beyond the surveyed
+    // rim. One smooth convex flank on each side runs back into the
+    // cliff, so a tyre cannot enter the seams between the stones.
+    const inside=ramp.width/2
+    const toe=Math.min(.47,ramp.foot.h+.22)
+    for (const s of [-1,1]) {
+      const profile=(y:number,nose:number,outer:number)=>[
+        2.61,y,s*inside, nose-.07,y,s*inside, nose,y,s*.45,
+        nose,y,s*.65, outer,y,s*.97, 3.31,y,s*1.15, 2.68,y,s*1.53,
+      ]
+      hull([
+        ...profile(-.52,3.91,3.53), ...profile(toe,3.91,3.53),
+        ...profile(.49,3.67,3.45), ...profile(deck,3.47,3.38),
+      ])
+    }
   }
   obstacles.set(data,rocks)
   return () => {
