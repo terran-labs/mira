@@ -1,4 +1,4 @@
-import { hudScanAllowed, scanHud } from '../hudScan'
+import { hudScanStrip, scanHud } from '../hudScan'
 import type { SpotlightResult } from '../galaxy/LobbySpotlight'
 import { formatInt } from '../formatNumber'
 import { bindMuteButton } from '../muteToggle'
@@ -22,7 +22,7 @@ import { CAMERA_MODE_CHOICES, normalizeCameraMode } from '../../core/cameraModes
 import { GLASS_LIQUID, params, worldGravity, type ParamValue } from '../../../shared/params'
 import { isMergedWorld, recipeIdForLook } from '../../../shared/recipes'
 import { applyPreset, matchPreset, presetsFor } from '../../../shared/presets'
-import { canEditWorld, resetWorld } from '../worldPermissions'
+import { canEditWorld, resetRefusal, resetWorld } from '../worldPermissions'
 import { buildTree, migrateOpenCards, CARD_ORDER, INVERTED_SWITCH_IDS, RETIRED_CARDS, describe, shownDef, shownValue, storedValue, switchDisplayState, exportDefs, exportSection, exportWorld, fraction, limits, parseWorld, pasteSummary, show, type GroupNode, type PropertyDef, type SectionNode } from './model'
 import './params'
 import { createDayPause, dayToPosition, fillDayLengthRow, showDay } from './dayLength'
@@ -383,6 +383,8 @@ export interface ExtraCardOptions {
   fill?(): void
   /** Called when the card body becomes visible inside an open inspector (to flush deferred DOM). */
   onOpen?(): void
+  /** False: a card left open is closed on the next visit (Build, which would start a visit building). */
+  remember?: boolean
 }
 interface ExtraCard extends ExtraCardOptions { id: string; card: HTMLElement; summary(): string }
 
@@ -671,10 +673,8 @@ export class Inspector {
     this.visibilityInitialized = true
     this.shown = value
     const shell = this.flagged
-    const sweep = animate && cursorChange && shell && shell.matches('.is-playing:not(.glass-lite, .is-paused, .is-live-photo)')
-      && !document.documentElement.classList.contains('glass-lite')
-      && hudScanAllowed(document.documentElement.dataset, shell.dataset, reduced)
-      && typeof KeyframeEffect !== 'undefined' && 'pseudoElement' in KeyframeEffect.prototype
+    const strip = shell && !phone && !reduced && (value || cursorChange) && hudScanStrip(shell)
+    const sweep = animate && cursorChange && strip
     if (!sweep || !this.scan) {
       this.scan?.cancel()
       this.scan = undefined
@@ -711,7 +711,7 @@ export class Inspector {
     if (phone && value) this.arrive()
     // Hold the transparent endpoint until the finish handler hides the panel.
     // Otherwise Liquid can present the resting opacity for one frame as Chat closes.
-    if (sweep) this.scan = scanHud(shell, this.element, value)
+    if (sweep && shell) this.scan = scanHud(shell, this.element, value, sweep)
     const motion = this.scan?.motion ?? this.element.animate(value ? frames : [...frames].reverse(), {
       duration, easing: phone && !value ? 'cubic-bezier(.4,0,.8,.4)' : 'cubic-bezier(.2,.8,.2,1)',
       fill: value ? 'none' : 'forwards',
@@ -751,7 +751,8 @@ export class Inspector {
     const key = this.options.rememberOpen
     // A search opens every card with a match; that is not the player's choice.
     if (!key || this.element.classList.contains('is-searching')) return
-    try { localStorage.setItem(key, JSON.stringify([...this.restoring, ...this.openOrder])) } catch { /* Storage is optional. */ }
+    const kept = this.openOrder.filter(id => this.extras.get(id)?.remember !== false)
+    try { localStorage.setItem(key, JSON.stringify([...this.restoring, ...kept])) } catch { /* Storage is optional. */ }
   }
 
   setPlayerName(name: string): void { this.nameInput.value = name }
@@ -1135,6 +1136,8 @@ export class Inspector {
     this.dirty = false
     this.build()
   }
+  /** Whether a card is open in the stack, on screen or not. */
+  isCardOpen(id: string): boolean { return this.openOrder.includes(id) }
   /** Spotlight links to live in-world rows without taking a control out of the sidebar. */
   addSearchSettings(results: SpotlightResult[], show: (card: string, query: string) => void): void {
     this.ensureBuilt()
@@ -2220,6 +2223,8 @@ export class Inspector {
     // A growing region (the chat log) keeps its distance from its end through the measuring
     // below, which briefly gives it its default height and lets the browser clamp its scroll.
     const grows = [...stack.querySelectorAll<HTMLElement>('.wi-card.is-open [data-card-grow]')].filter(el => el.getClientRects().length > 0).map(el => ({ el, fromEnd: el.scrollHeight - el.scrollTop - el.clientHeight }))
+    // A list that scrolls inside its card (Build's) loses its place while it is measured at full height.
+    const lists = [...stack.querySelectorAll<HTMLElement>('.wi-card.is-open [data-card-scroll]')].map(el => ({ el, top: el.scrollTop }))
     // Measure every card at its own height: last fit's sizes come off first.
     for (const card of cards) if (card.classList.contains('is-sized')) { card.style.removeProperty('flex'); card.classList.remove('is-sized') }
     const measured = new Map<HTMLElement, FitCard>()
@@ -2256,6 +2261,7 @@ export class Inspector {
       if (height < fit.natural - 0.5 || visibleGrows(card).length > 0) { card.style.flex = `0 0 ${height}px`; card.classList.add('is-sized') }
     }
     for (const { el, fromEnd } of grows) el.scrollTop = el.scrollHeight - el.clientHeight - fromEnd
+    for (const { el, top } of lists) if (el.scrollTop !== top) el.scrollTop = top
     // Only a card the player has just opened is scrolled to; a fold opening inside a card
     // leaves the stack where the player put it.
     if (reveal && keep?.classList.contains('is-open') && keep.isConnected) this.revealAfterMotion(keep)
@@ -2473,7 +2479,7 @@ export class Inspector {
         const label = button.querySelector('span') ?? button
         if (!this.armed) { label.textContent = 'Confirm'; button.classList.add('is-warning'); this.armed = setTimeout(() => { this.armed = undefined; label.textContent = 'Reset'; button.classList.remove('is-warning') }, 4000); break }
         clearTimeout(this.armed); this.armed = undefined; label.textContent = 'Reset'; button.classList.remove('is-warning')
-        this.say(resetWorld() ? 'World reset to its defaults.' : 'The host has locked this world.'); break
+        this.say(resetWorld() ? 'World reset to its defaults.' : resetRefusal()); break
       }
     }
   }

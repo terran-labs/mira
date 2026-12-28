@@ -98,8 +98,20 @@ export class PlantShadows {
     this.widest = Math.max(this.widest, k.radius * Math.max(girth, height))
   }
 
+  /** Refill the same kinds after a terrain stroke without replacing the casters. */
+  replant(): void {
+    for (const kind of this.kinds) {
+      kind.count = kind.picked.length = 0
+      if (kind.mesh) { kind.mesh.count = 0; kind.mesh.visible = false }
+    }
+    this.numbers.length = this.tilts.length = this.widest = 0
+    this.cells.clear()
+    this.lastReach = -1
+    this.stats.casters = this.stats.triangles = this.stats.draws = 0
+  }
+
   /** After the last plant: make the casters. */
-  ready(worldSize: number): void {
+  ready(worldSize: number, room = 0): void {
     this.worldSize = worldSize || 1e9 // a lab without a round world
     worldSize = this.worldSize
     this.cellsPerSide = Math.max(1, Math.round(worldSize / CELL))
@@ -111,8 +123,9 @@ export class PlantShadows {
       else this.cells.set(key, [i])
     }
     for (const k of this.kinds) {
-      if (!k.count) continue
-      const mesh = k.mesh = new THREE.InstancedMesh(k.geometry, k.material, k.count)
+      if (!k.count || (k.mesh && k.mesh.instanceMatrix.count >= k.count)) continue
+      if (k.mesh) { k.mesh.removeFromParent(); retire(k.mesh) }
+      const mesh = k.mesh = new THREE.InstancedMesh(k.geometry, k.material, Math.max(k.count, room))
       mesh.name = `${k.name} shadow`
       mesh.layers.set(PLANT_SHADOW_LAYER)
       mesh.castShadow = mesh.receiveShadow = true
@@ -212,9 +225,7 @@ export class PlantShadows {
   /** Forget every plant and kind. Geometry and materials are the plant system's own. */
   clear(): void {
     for (const { mesh } of this.kinds) { mesh?.removeFromParent(); retire(mesh) }
-    this.kinds.length = this.numbers.length = this.tilts.length = this.widest = 0
-    this.cells.clear()
-    this.lastReach = -1
-    this.stats.casters = this.stats.triangles = this.stats.draws = 0
+    this.kinds.length = 0
+    this.replant()
   }
 }

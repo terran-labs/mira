@@ -188,6 +188,12 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // High read one drawn texture of all three instead.
   'water.riverStones': [1, 2, D, D, D, D],
   'water.caustics': [0, D, D, D, D, D],
+  // How the caustics are worked out (#1469). Low reads the surface's focus straight above each pixel;
+  // from Medium each pixel steps once back along its ray, which sharpens the folds. From High a desktop
+  // on WebGPU with a texture to spare traces the light into a map every frame (water/causticMap.ts);
+  // a phone never does (MOBILE_PRESET_OVERRIDES), and neither does WebGL 2.
+  'water.causticRefine': [0, 0, 1, 1, 1, 1],
+  'water.causticMap': [0, 0, 0, 1, 1, 1],
   // The shade under decks and ice in the caustics (#1085, water/sunCover.ts): one filtered read per
   // wet pixel with caustics on it, and only near something registered as cover.
   'water.causticCover': [0, 0, D, D, D, D],
@@ -284,6 +290,11 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // for each one its ray crosses. Read only with sky.ionosphereAurora on and only on a night with
   // an aurora. Minimal and Low draw no aurora at all (AURORA_MIN_LEVEL, src/world/sky/aurora.ts).
   'sky.ionoLayers': [0, 0, 4, 6, 8, 8],
+  // The volcanic skies over Fire (src/world/sky/volcanicNodes.ts, issue 1373): the plume's march steps,
+  // each two or three 3D noise reads on the sky pixels the column covers. Minimal and Low take the flat
+  // plume with none, and drop the forks, the fine lanes, the curls and the shafts. From Medium up the
+  // counts are the ones the first version borrowed from sky.atmoRaySteps, so no level pays more.
+  'sky.volcanicSteps': [0, 0, 6, 8, 10, 12],
   // Shafts in the planet's air (src/world/sky/atmoNodes.ts, issue 387): each step of a sky ray
   // under the cloud deck reads the land's shade at its two ends and, under cloud, the weather map
   // once: at most three texture reads a step on sky pixels (8 to 12 steps at High to Ultra on
@@ -430,6 +441,8 @@ export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TA
  * raymarched clouds at Cinematic and Ultra.
  */
 const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
+  // A phone keeps the per-pixel caustics at every level: no extra pass, no extra texture (#1469).
+  'water.causticMap': [0, 0, 0, 0, 0, 0],
   // A phone keeps its glow worms at every level: a thinner sky, reflected in water from Medium
   // as on a desktop (half the picture is in the water), with less silk.
   'gfx.glowWormShare': [0.2, 0.3, 0.45, 0.6, 0.8, D],
@@ -483,6 +496,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'sky.atmoRaySteps': [4, 4, 4, 6, 8, 10],
   'sky.viewLut': [1, 1, 1, 1, 0, 0],
   'sky.ionoLayers': [0, 0, 3, 4, 6, 8],
+  // A phone's plume never took more than 8 steps (issue 1373).
+  'sky.volcanicSteps': [0, 0, 4, 6, 8, 8],
   // Minimal has the chain on a phone, for its upscaler (#1041).
   'post.on': [true, true, true, true, true, true],
   'post.temporal': [false, false, false, false, false, true],
@@ -1790,7 +1805,7 @@ export class QualityGovernor {
   }
 }
 
-export interface QualityTerrain { setRenderQuality?(options: { level: 0 | 1 | 2; quality: QualityLevel; drawDistance: number; detail: number; groundCover: boolean }): void; onRegenerate?(listener: () => void): () => void }
+export interface QualityTerrain { setRenderQuality?(options: { level: 0 | 1 | 2; quality: QualityLevel; drawDistance: number; detail: number; groundCover: boolean }): void; onRegenerate?(listener: () => void): () => void; regeneratedByReshape?(): boolean }
 export interface FrameMetrics { fps: number; frameMs: number; physicsMs: number; drawCalls: number; triangles: number; firstFrameMs: number | null
   /** World draws so far, and whether a frame-rate cap is pacing play: then frameMs is the interval between draws, not between animation frames (Game.step). */
   draws?: number; paced?: boolean

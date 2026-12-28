@@ -10,6 +10,7 @@ import type { CreatureMember, CreaturePath } from '../creatures/plan'
 import { newCreaturePose, pathSeat, walkPose } from '../creatures/pose'
 import { coatRadius } from '../creatures/glacialFauna/yetiCrowd'
 import { YETI_MAX_SLOPE } from '../creatures/glacialFauna/yetiSpecies'
+import { keepsake } from '../creatures/keepsakes'
 import type { WorldFaunaContext } from '../creatures/worldFauna'
 import { applyCurve } from '../curve'
 import type { GroundPatch } from '../terrain/groundPatch'
@@ -289,7 +290,7 @@ export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, members:
   // layout ready for warmup and listen for the clock starting again.
   let tracks = trackGeometry(ctx, site, members, hall, !!syncCamp)
   if (!tracks) return
-  const mesh = new THREE.Mesh(tracks.geometry, snowIndent(webgpu, warmth))
+  const mesh = new THREE.Mesh(tracks.geometry, keepsake('yeti tracks', () => snowIndent(webgpu, warmth), warmth))
   mesh.name = 'Yeti foraging trails'
   mesh.visible = tracks.runs.length > 0
   camp.add(mesh)
@@ -316,6 +317,7 @@ export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, members:
 
   const surface = ctx.drawnGround
   return {
+    mesh,
     update(distance: number, eye: THREE.Vector3) {
       if (!tracks?.runs.length) return
       const { reach, runs, seat } = tracks

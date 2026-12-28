@@ -26,7 +26,9 @@
 import {
   FOOT_RING, ROAD_DIST_CAP, SPAWN_BLEND_RADIUS, SPAWN_FLAT_RADIUS, SPAWN_LEVEL, type TerrainData, type TerrainPass, approachMeander, rimRadius,
 } from './generate'
+import { wrapDelta } from '../../../shared/wrap'
 import { ALPINE_VALLEY_START, alpineAscentActive, alpineValleyActive, isLegacyAlpineSave } from './alpineValley'
+import { spaceBaseRoadClear } from '../architecture/baseFootprint'
 import { nearCavern } from './caves/cavernLayout'
 import { CAVERN_REACH } from './caves/cavernShape'
 import { hash2, perlin, rng, smoothstep, subSeed } from './noise'
@@ -1333,12 +1335,9 @@ function closeArcEndsWithLoops(
   const cell = data.cell
   // 0 = full ROAD_CLEARANCE (strict, always used on volcanic), 1 = shoulder-clear, 2 = carriageway-clear
   // (used only when an existing fording/spillway arc end itself sits near a stream, verified not to bury it).
-  const clearOfPostLandmarks = (x: number, z: number, riverMode: 0 | 1 | 2): boolean => {
-    for (let i = 0; i < spaceBases.length; i++) {
-      const sb = spaceBases[i]
-      const lim = Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + ROAD_FLAT_HALF + ROAD_SHOULDER + 8
-      if (sq(x - sb.x) + sq(z - sb.z) < lim * lim) return false
-    }
+  type Disc = { x: number; z: number; r: number }
+  const clearOfPostLandmarks = (x: number, z: number, riverMode: 0 | 1 | 2, bases: readonly Disc[]): boolean => {
+    for (const d of bases) if (sq(wrapDelta(x, d.x, data.size)) + sq(wrapDelta(z, d.z, data.size)) < d.r * d.r) return false
     if (nearCavern(data, x, z, ROAD_FLAT_HALF + 8)) return false
     if (lavaLake && arc.kind !== 'rim') {
       const lakeLim = lavaLake.radius + ROAD_FLAT_HALF + ROAD_SHOULDER + 2
@@ -1397,7 +1396,7 @@ function closeArcEndsWithLoops(
     return false
   }
 
-  const buildEndLoop = (isStart: boolean): Road | null => {
+  const buildEndLoop = (isStart: boolean, bases: readonly Disc[]): Road | null => {
     const endIdx = isStart ? 0 : n - 1
     const stepDir = isStart ? 1 : -1
     const p0 = pts[endIdx]
@@ -1457,7 +1456,7 @@ function closeArcEndsWithLoops(
                 if (j > 0 && j < count) {
                   if (Math.abs(x) > half - 22 || Math.abs(z) > half - 22) { ok = false; break }
                   if (rayDist2D(x - vx, z - vz, sx, sz) < clearance) { ok = false; break }
-                  if (!clearOfPostLandmarks(x, z, riverMode)) { ok = false; break }
+                  if (!clearOfPostLandmarks(x, z, riverMode, bases)) { ok = false; break }
                   if (checkAvoid && avoidBoxes.length > 0 && pointNearBoxes(avoidBoxes, x, z, avoidDist)) { ok = false; break }
                 }
                 // On the flat summit rim, interpolate smoothly between the two rim heights so the
@@ -1494,8 +1493,13 @@ function closeArcEndsWithLoops(
     return null
   }
 
-  const startLoop = buildEndLoop(true)
-  const endLoop = buildEndLoop(false)
+  // Clear of the whole circle round a base first. A district's reaches some 400 m, takes in roads that were there before it,
+  // and left both ends of one running out into the snow (Glacial 42, 27 December 2026): then clear of the parts themselves.
+  const circles = spaceBases.map(sb => ({ x: sb.x, z: sb.z, r: Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + ROAD_FLAT_HALF + ROAD_SHOULDER + 8 }))
+  const parts = spaceBases.flatMap(sb => spaceBaseRoadClear(sb, ROAD_FLAT_HALF + ROAD_SHOULDER))
+  const endLoopOf = (isStart: boolean) => buildEndLoop(isStart, circles) ?? (parts.length ? buildEndLoop(isStart, parts) : null)
+  const startLoop = endLoopOf(true)
+  const endLoop = endLoopOf(false)
   if (startLoop) loops.push(startLoop)
   if (endLoop) loops.push(endLoop)
   return loops

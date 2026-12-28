@@ -7,6 +7,9 @@
  * Determinism rule: a terrain must be a pure function of its seed and its world parameters,
  * so every player in a room generates the identical world locally and nothing is downloaded.
  */
+import type { SpaceBasePlacement } from './architecture/spaceBaseLayout'
+import type { BaseArrivalCue } from './architecture/SpaceBaseSystem'
+import type { Passage } from '../build/builtPassage'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
 import type { SliceStep } from '../core/sliced'
@@ -15,6 +18,8 @@ import type { SpringCavePlacement } from './terrain/springCaveLayout'
 import type { CavernKind, CavernPlacement } from './terrain/caves/cavernShape'
 import type { MapSurface } from './terrain/mapColours'
 import type { SurfaceKind } from './terrain/surface'
+import type { SculptStamp } from './terrain/sculpt'
+import type { PlayerPaths } from './terrain/playerPaths'
 import type { SurfBreak } from '../../shared/water/surfBreaks'
 import type { FloeView } from './terrain/floes/Floes'
 import type { IcePlace, IcePose, IceSeat, Quat, Vec3 } from './terrain/floes/place'
@@ -208,6 +213,8 @@ export interface Terrain {
   setPadArrivalGlow?(strength: number): void
   /** Make the ground solid at the final link, save or pad position before revealing it. */
   prepareArrivalColliders?(x: number, z: number): void
+  /** Wait under cover only when the landing or current vehicle can see a great hall. */
+  settleHalls?(at?: { x: number; z: number }): Promise<void> | undefined
   /** A safe place to spawn player `index`. Deterministic for a given seed. */
   spawnPoint(index: number): SpawnPoint
   /**
@@ -225,14 +232,18 @@ export interface Terrain {
   meetClear?(x: number, z: number, r: number): boolean
   /**
    * Height of the lava (or sea) surface at a world position, or -Infinity where there is
-   * none. Vehicles use it for buoyancy.
+   * none. Vehicles use it for buoyancy. `y`, when given, is the height of the point asking:
+   * inside a seabed dome's air pocket (water/dryPocket.ts) it reads the moonpool's surface
+   * below it, so the point is dry. Callers that decide whether something is in the liquid pass it.
    */
-  liquidHeightAt?(x: number, z: number): number
+  liquidHeightAt?(x: number, z: number, y?: number): number
   /**
    * The same surface without the moving waves: where the water stands at rest. For route
    * planning, which caches it per cell, and cheaper than liquidHeightAt.
    */
-  liquidLevelAt?(x: number, z: number): number
+  liquidLevelAt?(x: number, z: number, y?: number): number
+  /** What none of its waves stands over at (x, z), in any weather, or -Infinity where there is none. */
+  liquidCrestAt?(x: number, z: number): number
   /** Vertical speed of the liquid surface (its waves) at (x, z), m/s; 0 where it is still. */
   liquidVerticalSpeedAt?(x: number, z: number): number
   /** Unit upward normal of the active liquid wave surface at (x, z), written into `out`. */
@@ -294,8 +305,7 @@ export interface Terrain {
   surfaceAt?(x: number, z: number): SurfaceKind
   /**
    * What the ground is made of at a point with its height (#724): 'rock' inside any cave (cavern of
-   * every kind), where the heightfield alone would name the hill's ground; otherwise
-   * `surfaceAt`. For tyre marks, sound, grip, impacts and dust.
+   * every kind), or the bed below an ice sheet. For tyre marks, sound, grip, impacts and dust.
    */
   groundAt?(x: number, y: number, z: number): SurfaceKind
   /**
@@ -307,6 +317,8 @@ export interface Terrain {
    * True on the fixed frozen sea at contact height, excluding land ice and drifting slabs.
    */
   isSeaIceAt?(x: number, z: number, y?: number): boolean
+  /** Level of the frozen sea, including over submerged contacts hidden from liquid queries. */
+  readonly iceSurfaceLevel?: number
   /** True inside any enclosed space at (x, y, z): a cavern of any kind (#724). */
   isInsideEnclosureAt?(x: number, y: number, z: number): boolean
   /**
@@ -319,7 +331,39 @@ export interface Terrain {
    * once the new heights and collider exist. Use it to re-seat vehicles. Returns unsubscribe.
    * During a staged rebuild the drawn meshes, sea and plants follow over the next frames.
    */
-  onRegenerate?(listener: () => void): () => void
+  /**
+   * `picture`: the listener only draws a picture of the ground (a fog or weather map). A stroke of a
+   * build brush tells it a few frames later than the rest, on a frame of its own (#542). The work it
+   * returns is then done in slices; a listener that is told of another world does its own.
+   */
+  onRegenerate?(listener: () => void | Iterable<undefined>, picture?: boolean): () => void
+  /** Build mode (#542): the architectural look, and the bases a player built in this world. */
+  baseLook?(): number
+  setPlayerBases?(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue): void
+  /** Whether a vehicle with its body centre here, `rest` above its wheels, is in the solid parts of what players built (#542, builtSolid.ts). */
+  builtSolidAt?(x: number, y: number, z: number, rest: number): boolean
+  /** Floors and walls of everything built here, for finding a way past it; null where nothing stands. */
+  builtPassage?(): Passage | null
+  setBasePreview?(placement: SpaceBasePlacement | null): void
+  moveBasePreview?(x: number, y: number, z: number, yaw: number): void
+  /** Whether the ground now standing is this world's, at its settings now, with exactly this hand shaping and these paths (#542). */
+  madeWith?(sculpt: readonly SculptStamp[], paths: PlayerPaths): boolean
+  /** Regenerate the ground in place after the player shaped it by hand (sculpt.ts). */
+  reshape?(): void
+  /**
+   * True when the regeneration the `onRegenerate` listeners are being told of (or the last one)
+   * was a reshape of the same world: a player's brush, road, river, plants or pieces. It is not
+   * a rebuild of the world: nothing is seated, reset or cleared for it (AGENTS.md, "nothing but
+   * physics moves a player for where they drove").
+   */
+  regeneratedByReshape?(): boolean
+  /**
+   * How far the bare ground at (x, z) rose in that reshape, m (negative where it fell). Known
+   * only while the listeners run; 0 otherwise.
+   */
+  groundRiseAt?(x: number, z: number): number
+  /** Whether that reshape moved ground within `reach` metres of (x, z). True for all of it while nobody is being told of one. */
+  groundMovedNear?(x: number, z: number, reach: number): boolean
   /** During onRegenerate, request one clearance check per body once this rebuild's rocks stand. */
   afterRockRebuild?(body: RAPIER.RigidBody, check: () => void): void
   /**

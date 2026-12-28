@@ -1,3 +1,4 @@
+import type { SliceStep } from '../../../../core/sliced'
 import { isFeaturePermitted, resolveBiomeContext } from '../../../biomeCanon'
 import { hash2 } from '../../../terrain/noise'
 import { plantStack, PlantSpace } from '../../../terrain/plantSpace'
@@ -31,11 +32,14 @@ const corridor={id:'path',bands:[
   {y0:-.16,y1:1.1,hx:0,hz:0,hr:1,sx:0,sz:0,sr:0},
 ]}
 
+export interface Stands { fans:Fan[]; slides:Map<Site,Slide> }
+
 /** Two pairs by each home, then scattered stands on the open sand. Read the
- * original canopy without adding to it when this world is replanted. */
-export function* paddleStands(ctx:Land, homes:Site[]) {
+ * original canopy without adding to it when this world is replanted. With
+ * plants already `standing`, only the homes given are planted, round those. */
+export function* paddleStands(ctx:Land, homes:readonly Site[], standing?:Stands):Generator<SliceStep,Stands> {
   const {data,sampler,desertPlants}=ctx
-  const fans:Fan[]=[], slides=new Map<Site,Slide>()
+  const fans:Fan[]=[], slides=new Map(standing?.slides)
   if (!isFeaturePermitted(resolveBiomeContext({settings:data.settings}),'flora:desert-flora')) return {fans,slides}
   const water=ctx.stillWater??ctx.liquidHeightAt, clear=ctx.bare??ctx.clear
   const taken=structuralOccupancy(data), planted=new PlantSpace(data.size)
@@ -160,7 +164,9 @@ export function* paddleStands(ctx:Land, homes:Site[]) {
       if (grove) { plant(grove.plants); break }
     }
   }
+  if (standing) plant(standing.fans)
   for (const home of homes) yield* atHome(home)
+  if (standing) return {fans,slides}
   const span=Math.min(data.size*.44,data.layout.islandRadius*.86)
   for (let i=0;i<168 && fans.length<21;i++) {
     if (i%6===0) yield

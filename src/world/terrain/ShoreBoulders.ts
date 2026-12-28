@@ -3,6 +3,7 @@ import * as THREE from 'three/webgpu'
 import { attribute } from 'three/tsl'
 import { terrainSierraShoreNear, terrainSierraShoreStones } from '../../../shared/previewParams'
 import { nearestImage } from '../../../shared/wrap'
+import { retire } from '../../core/retire'
 import { qualityBudget, resolvedQualityProfile } from '../../core/quality'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { applyCurve, markStaticCurveTree } from '../curve'
@@ -165,7 +166,15 @@ export class ShoreBoulders {
   }
 
   *rebuildSteps(stones: readonly GraniteInstance[], size: number, sampler?: HeightSampler): Generator<SliceStep, void> {
-    this.clear()
+    // The shore, scree and talus can each lose and regain whole groups on
+    // undo. Keep their shape, shadow and fade buffers together.
+    const counts = new Map<number, number>()
+    for (const s of stones) {
+      const key = s.kind === 1 ? 8 : s.form
+      counts.set(key, (counts.get(key) ?? 0) + 1)
+    }
+    const fits = [...counts].every(([key, n]) => (this.batches.get(key)?.levels[0]?.mesh.instanceMatrix.count ?? 0) >= n)
+    this.clear(fits && size === this.size)
     this.size = size
     // Same switch as the ground shader. Keep the no-snow sentinel even on
     // a world with elevation zones, and preserve legacy shelf snow.
@@ -192,8 +201,12 @@ export class ShoreBoulders {
     }
 
     for (const batch of this.batches.values()) {
-      const { list, levels } = batch, count = list.length, { form, kind } = list[0]
-      batch.field = new LodField(kind === 1 ? COBBLE_LOD : BOULDER_LOD, count)
+      const { list, levels } = batch
+      if (!list.length) continue
+      const { form, kind } = list[0]
+      batch.field = new LodField(kind === 1 ? COBBLE_LOD : BOULDER_LOD, list.length)
+      if (levels.length) continue
+      const count = Math.ceil(list.length * 1.1) + 8
       for (const detail of kind === 1 ? [1, 0] : [3, 1, 0]) {
         const geo = buildShoreStoneGeometry(detail, kind, form, this.chips)
         const site = new THREE.InstancedBufferAttribute(new Float32Array(count * 4), 4)
@@ -229,7 +242,7 @@ export class ShoreBoulders {
     markStaticCurveTree(this.group)
   }
 
-  *precompileMeshes(): Iterable<THREE.Mesh> {
+  *precompileMeshes(): Iterable<THREE.InstancedMesh> {
     for (const { levels, caster } of this.batches.values()) {
       for (const level of levels) yield level.mesh
       if (caster) yield caster.mesh
@@ -295,6 +308,7 @@ export class ShoreBoulders {
     this.dirty = false
     this.fading = 0
     for (const { list, levels, outer, poses, planes, field, caster, bound } of this.batches.values()) {
+      if (!list.length) continue
       const cobbles = list[0].kind === 1, reaches = field.kind.reaches()
       for (const l of levels) l.mesh.count = 0
       if (this.ring.ready) for (const l of outer) l.mesh.count = 0
@@ -335,16 +349,27 @@ export class ShoreBoulders {
     }
   }
 
-  clear(): void {
+  clear(keepMeshes = false): void {
+    this.stats = { boulders: 0, cobbles: 0, solid: 0 }
+    this.dirty = true
+    if (keepMeshes) {
+      this.ring.hide()
+      for (const batch of this.batches.values()) {
+        batch.list.length = batch.poses.length = batch.planes.length = 0
+      }
+      for (const mesh of this.precompileMeshes()) {
+        mesh.visible = false
+        mesh.count = 0
+      }
+      return
+    }
     this.ring.clear()
     for (const mesh of this.precompileMeshes()) {
       this.group.remove(mesh)
-      deferTextureDispose(mesh)
+      retire(mesh)
       deferTextureDispose(mesh.geometry)
     }
     this.batches.clear()
-    this.stats = { boulders: 0, cobbles: 0, solid: 0 }
-    this.dirty = true
   }
 
   dispose(): void {

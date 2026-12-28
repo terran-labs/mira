@@ -68,7 +68,7 @@ function* buildVillage(
   yield
   const seed = data.seed ^ 0x1272f
   const stones = yield* hearthSteps({ seed, mobile: true, ground })
-  const fire = createCampFire({ seed, mobile, ground, stones, worldSize: size, light })
+  const fire = createCampFire({ seed, mobile, ground, stones, worldSize: size, place: 'cave', light })
   fire.tint.value.setScalar(0) // The hearth has no world position until mounted.
   made.drop = () => { fire.dispose(); village.dispose() }
   yield

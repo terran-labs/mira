@@ -1,6 +1,7 @@
 import type { CoordinateSystem, PerspectiveCamera, Mesh, Scene } from 'three/webgpu'
 import type { System } from '../../../core/Game'
 import type { RAPIER } from '../../../core/physics'
+import type { SliceStep } from '../../../core/sliced'
 import { LOOK_BADLANDS } from '../routeSurface'
 import type { HeightSampler } from '../sampler'
 import type { createGrove } from './grove'
@@ -47,6 +48,14 @@ export class BadlandsFlora implements System {
     this.ready = true
   }
 
+  /** On ground a player has shaped (#542). Plants still being made are begun again. */
+  *reseatSteps(): Generator<SliceStep, void> {
+    if (!this.grove) return this.rebuild()
+    yield* this.grove.reseatSteps(this.sampler, this.discs())
+  }
+
+  private discs() { return this.keepOut().map(d => ({ x: d.x, z: d.z, radius: d.radius ?? GROTTO_ROOM })) }
+
   private startLoad(): Promise<void> | undefined {
     if (!this.ready) return this.loading
     const { settings } = this.sampler.data
@@ -57,7 +66,7 @@ export class BadlandsFlora implements System {
     const task = import('./grove').then(({ createGrove }) => {
       if (revision !== this.revision) return
       if (!this.entered()) { this.ready = true; return }
-      this.grove = createGrove(this.scene, this.sampler, this.keepOut().map(d => ({ x: d.x, z: d.z, radius: d.radius ?? GROTTO_ROOM })), this.world)
+      this.grove = createGrove(this.scene, this.sampler, this.discs(), this.world)
     }).catch(err => {
       if (revision === this.revision) {
         this.ready = true
