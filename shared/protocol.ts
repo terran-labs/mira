@@ -10,6 +10,7 @@
  *
  * No browser or Node dependencies: the client, the Node server and the Worker share it.
  */
+import type { CloudRecord } from './cloudMotion'
 import { MAX_WORLD_VEHICLES, params } from './params'
 import type { ReportReasonId, ReportStatus } from './report'
 import { MAX_VOICE_JSON_BYTES, VOICE_SDP_MESSAGES, type VoiceChannel, type VoiceEndReason, type VoiceIceServer } from './voice'
@@ -923,6 +924,8 @@ export type ServerMessage =
       params: Record<string, ParamWireValue>
       game: GameState
       serverTime: number
+      /** Where the room's clouds are (#871): its record, or null while nobody has moved their sliders. Absent from older rooms. */
+      clouds?: CloudRecord | null
       race?: RaceState | null
       /** This room understands a ram reported for a bot (`ram.bot`). Absent from older rooms. */
       botRams?: true
@@ -987,6 +990,8 @@ export type ServerMessage =
   /** Player `from` let go of a horn sent with `hold`, `end` ms after it began (#1039). The room sends it for them if they cannot. */
   | { type: 'horn'; from: number; end: number }
   | { type: 'race'; race: RaceState | null }
+  /** Somebody moved a slider that moves the clouds (#871): where they were at that moment, and what moves them since. */
+  | { type: 'clouds'; record: CloudRecord }
   | { type: 'game'; game: GameState; event?: TagEvent; actor?: number; target?: number
       /** event 'host': the previous host and why it changed. event 'mute': the new state. */
       from?: number; reason?: 'left' | 'away' | 'ejected'; muted?: boolean }

@@ -14,6 +14,7 @@ import { type FogMap, fogAllDay, fogBanks, fogCoast, fogValley } from './fogMap'
 import { atmosphereValue, weatherCapCloud } from './params'
 import type { WeatherMap } from './weatherMap'
 import { type DriftLaw, type WeatherDeck, type WeatherFrame, type WeatherState, createWeatherState } from './weatherState'
+import { cloudMotion } from './roomClouds'
 import { showWeather } from './weatherStateNodes'
 import { type WindFrame, currentWindFrame, prevailingWindBaseHeading, weatherTime } from './wind'
 
@@ -59,6 +60,7 @@ export function createWorldWeather({ terrain, clouds, weatherMap, fog }: Weather
     stepFog: budgetMs => fog.step?.(budgetMs) ?? false,
     show: state => showWeather(state, own),
     now: weatherTime,
+    motion: cloudMotion,
     frame() {
       const strata = strataFor(clouds.look ?? 2, clouds.atmosphere)
       frame.map = weatherMap.map; frame.moving = weatherMap.moving; frame.fog = fog.map; frame.air = Math.max(0, atmosphereValue())
