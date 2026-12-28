@@ -458,6 +458,7 @@ export class Inspector {
   private beforeSearch?: { cards: boolean[]; folds: boolean[] }
   private pendingQuery = ''
   private settingsFilter = ''
+  private settingsTarget?: string
   /** Set while a search writes, so the phone layout pass runs once at its end, not once per card. */
   private syncing = false
   private searchFrame = 0
@@ -588,6 +589,10 @@ export class Inspector {
     }, { signal })
     const searchInput = this.element.querySelector<HTMLInputElement>('.wi-search')!
     const syncSearch = () => {
+      if (this.settingsTarget) {
+        this.rows.get(this.settingsTarget)?.row.classList.remove('wi-search-target')
+        this.settingsTarget = undefined
+      }
       if (searchInput.value !== this.settingsFilter) this.settingsFilter = ''
       this.pendingQuery = searchInput.value
       if (this.searchFrame) return
@@ -1147,14 +1152,15 @@ export class Inspector {
           for (let node = current.parentElement; node && node !== this.element; node = node.parentElement) {
             if (node instanceof HTMLDetailsElement) node.open = true
           }
+          this.settingsTarget = id
+          current.classList.add('wi-search-target')
           current.scrollIntoView({ block: 'center' })
-          // On touch the rail may have just returned to the page. Let the dialog's
-          // tap finish before focusing the control, unless the player has moved on.
-          const previous = document.activeElement
-          requestAnimationFrame(() => {
-            if (this.settingsFilter !== query || (document.activeElement !== previous && document.activeElement !== document.body)) return
-            this.rows.get(id)?.row.querySelector<HTMLElement>('input:enabled, select:enabled, button:enabled')?.focus({ preventScroll: true })
-          })
+          // Some touch browsers leave focus on the page when asked to focus a slider.
+          current.querySelector<HTMLElement>('input:enabled, select:enabled, button:enabled')?.focus({ preventScroll: true })
+          if (!current.contains(document.activeElement)) {
+            current.tabIndex = -1
+            current.focus({ preventScroll: true })
+          }
         },
       })
     }
@@ -1434,6 +1440,7 @@ export class Inspector {
     if (def.id === 'post.gi') def = { ...def, label: 'Global illumination (GI)' }
     if (def.id === 'post.giRadius') def = { ...def, label: 'GI light reach (m)' }
     const row = document.createElement('div'); row.className = 'wi-row'; row.dataset.id = def.id
+    if (this.settingsTarget === def.id) row.classList.add('wi-search-target')
     const label = document.createElement('span'); label.className = 'wi-label'
     const output = document.createElement('output')
     const param = params.get(def.id)!, choices = explicitChoices ?? choicesOf(def)
