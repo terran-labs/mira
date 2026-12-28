@@ -95,8 +95,9 @@ it('leaves the small life under the ice and the seals\' polished ice for later o
     vi.restoreAllMocks()
     const which = fauna.plan().seals.findIndex(seal => seal.haulOut)
     expect(which, 'a seal rests beside open water').toBeGreaterThanOrEqual(0)
-    const track = scene.getObjectByName('Seal trail')!, [x, z] = fauna.plan().seals[which].a
-    keepsTheRule(group('Seal trail'), { x, y: sampler.heightAt(x, z) + 3, z }, data.size, () => track.visible, standAt)
+    // The seal lies on the frozen sea, far above the ground under it.
+    const track = scene.getObjectByName('Seal trail')!, seal = fauna.whereabouts('seal', NOW)!
+    keepsTheRule(group('Seal trail'), { x: seal.x, y: seal.y + 3, z: seal.z }, data.size, () => track.visible, standAt)
   } finally { fauna.dispose() }
 })
 

@@ -1200,9 +1200,10 @@ export class Game {
     for (const ring of lodRings) ring.askEarly(this.scene)
     for (const system of this.systems) system.queueLateShaders?.((meshes, ready) => this.warmHiddenMeshes(meshes, ready))
     for (const mesh of [...this.distantMeshes.keys()]) {
+      if (!this.distantMeshes.has(mesh)) continue // Asked for with one before it: no turn is spent on it.
       if (!batch.answered) await turn()
       if (batch.answered) return
-      if (!this.distantMeshes.has(mesh)) continue // Let go of meanwhile, or asked for with one before it.
+      if (!this.distantMeshes.has(mesh)) continue // Let go of meanwhile.
       const same = [...this.distantMeshes.keys()].filter(other => other === mesh || wearsSame(other, mesh))
       this.postChain?.setCovered?.(this.holdDraws || this.applyingQuality)
       try {
