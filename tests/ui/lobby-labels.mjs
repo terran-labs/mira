@@ -4,6 +4,7 @@ import '../../tools/lib/legacy-env.mjs'
 import { chromium } from 'playwright-core'
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
+import { namesAtRest } from './lib/namesAtRest.mjs'
 
 const url = process.env.MIRA_URL
 assert.ok(url, 'MIRA_URL is required')
@@ -156,16 +157,8 @@ try {
     await page.waitForFunction(() => [...document.querySelectorAll('.galaxy-label')]
       .filter(chip => !chip.hidden && !chip.classList.contains('is-reflowing') && Number(getComputedStyle(chip).opacity) >= 0.5).length >= 2, null, { timeout: 10000 })
     await page.waitForTimeout(450)
-    // With reduced motion the worlds stand still and the names must come to rest. A name waits
-    // CAPTION_SHOW_HOLD_MS (Shell.ts) before it even starts to fade in, so they are at rest only once
-    // none has come or gone for longer than that wait and its fade together (#1129: Alpine arrived
-    // between the two readings below). Names that never come to rest fail here.
-    if (reducedMotion === 'reduce') await page.waitForFunction(() => {
-      const state = [...document.querySelectorAll('.galaxy-label')].filter(chip => !chip.hidden)
-        .map(chip => `${chip.dataset.world} ${Number(getComputedStyle(chip).opacity) >= 0.5} ${chip.classList.contains('is-reflowing')}`).join()
-      if (window.__names?.state !== state) window.__names = { state, since: performance.now() }
-      return performance.now() - window.__names.since > 1000
-    }, null, { timeout: 15000 })
+    // With reduced motion the worlds stand still and the names must come to rest.
+    if (reducedMotion === 'reduce') await namesAtRest(page)
     const resting = await measure()
     check(resting)
     await page.waitForTimeout(400)
