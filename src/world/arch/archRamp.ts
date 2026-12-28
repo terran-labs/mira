@@ -60,11 +60,14 @@ export function rampSections(g: (x: number, z: number) => number, half: number, 
     }
     return { z, y, top, outer, base }
   })
+  if (looseStone(rows, half, g) === null) return rows
   // At a short foot the bend can coincide with the deck. Put it before
   // the first loose strip, still on grade. Only the last span turns down.
   // Sinking a shared corner can uncover a gap in the next panel.
+  // The bend can move, but the ground samples are fixed to the run.
+  const samples: Float64Array[] = []
   for (let pass = 0; pass <= RAMP_PANELS; pass++) {
-    const cut = looseStone(rows, half, g)
+    const cut = looseStone(rows, half, g, samples)
     if (cut === null) break
     if (typeof cut === 'number') {
       const a = rows[0], b = rows[1].z === start ? rows[2] : rows[1], t = (cut - start) / (b.z - start)
@@ -80,46 +83,63 @@ export function rampSections(g: (x: number, z: number) => number, half: number, 
 
 type Section = { z: number; y: number; top: number[]; outer: number; base: number }
 
+// At quarter-metre spacing a narrow gap can look joined, or a tip buried.
+// Check the same ground at small offsets too before dismissing a ramp.
+const CHECK = [1e-5, 0.025, -0.025, 0.05, -0.05], FIT = [1e-5]
+
 /** Walk outwards across the road and banks. An exposed strip can widen over
- * a dip but must meet some stone in the previous strip. Return a new bend
- * if necessary, otherwise the drops at the foot that bury all loose strips. */
-function looseStone(rows: Section[], half: number, ground: (x: number, z: number) => number): number[] | number | null {
+ * a dip but must meet some stone in the previous strip. A suspect ramp gets
+ * a finer walk to set the bend and the drops needed at the foot. */
+function looseStone(rows: Section[], half: number, ground: (x: number, z: number) => number, fine?: Float64Array[]): number[] | number | null {
   const xs = [rows[0].outer, ...rows[0].top.map((_, i) => rampX(half, i)), -rows[0].outer]
   const heights = rows.map(r => [r.base, ...r.top, r.base])
-  const density = 10 // samples per metre, checked at twice this density on the solid
+  const density = fine ? 10 : 4, levels = fine ? FIT : CHECK
   const last = Math.ceil(xs[0] * 2 * density)
   const over = new Float64Array(last + 1), panel = new Uint8Array(last + 1)
-  const attached = new Uint8Array(last + 1).fill(1)
-  const start = rows[0].z, bend = rows[1].z, run = rows[2].z - start, count = Math.ceil(Math.abs(run) * density)
+  const x = new Float64Array(last + 1), u = new Float64Array(last + 1)
+  for (let j = 0, i = 0; j <= last; j++) {
+    x[j] = xs[0] * (1 - 2 * j / last)
+    if (x[j] < xs[i + 1]) i++
+    panel[j] = i
+    u[j] = (xs[i] - x[j]) / (xs[i] - xs[i + 1])
+  }
+  const joined = levels.map(() => new Uint8Array(last + 1).fill(1))
+  const start = rows[0].z, bend = rows[1].z, run = rows[2].z - start, count = Math.ceil(Math.abs(run) * (fine ? 20 : 4))
   let drops: number[] | null = null
   for (let m = 0; m <= count; m++) {
     const z = start + run * m / count
     const k = m / count < (bend - start) / run ? 1 : 2
     const a = heights[k - 1], b = heights[k], t = (z - rows[k - 1].z) / (rows[k].z - rows[k - 1].z)
-    for (let j = 0, i = 0; j <= last; j++) {
-      const x = xs[0] * (1 - 2 * j / last)
-      if (x < xs[i + 1]) i++
-      // Both meshes split each panel from the near right to the far left.
-      const u = (xs[i] - x) / (xs[i] - xs[i + 1]), diagonal = Math.min(t, u)
-      const y = a[i] * (1 - Math.max(t, u)) + a[i + 1] * (u - diagonal) + b[i] * (t - diagonal) + b[i + 1] * diagonal
-      over[j] = y - ground(x, z)
-      panel[j] = i
+    let line = fine?.[m]
+    if (fine && !line) {
+      line = fine[m] = new Float64Array(last + 1)
+      for (let j = 0; j <= last; j++) line[j] = ground(x[j], z)
     }
-    for (let j = 0; j <= last;) {
-      if (!(over[j] > 1e-5)) { attached[j++] = 0; continue }
-      const from = j
-      let joins = false
-      while (j <= last && over[j] > 1e-5) { if (attached[j]) joins = true; j++ }
-      if (joins) { attached.fill(1, from, j); continue }
-      // Leave room to sink the foot. A bend right at the gap would
-      // take a very large drop to make even a small difference there.
-      if (bend === start || Math.abs(bend - start) > Math.abs(z - start) * 0.75) return (start + z) / 2
-      drops ??= xs.map(() => 0)
-      for (let p = from; p < j; p++) {
-        // Lowering both far corners by h lowers the strip by t * h.
-        const i = panel[p], sink = (over[p] + Math.min(0.1, Math.abs(z - bend) * 0.1)) / t
-        drops[i] = Math.max(drops[i], sink)
-        drops[i + 1] = Math.max(drops[i + 1], sink)
+    for (let j = 0; j <= last; j++) {
+      // Both meshes split each panel from the near right to the far left.
+      const i = panel[j], w = u[j], diagonal = Math.min(t, w)
+      const y = a[i] * (1 - Math.max(t, w)) + a[i + 1] * (w - diagonal) + b[i] * (t - diagonal) + b[i + 1] * diagonal
+      over[j] = y - (line ? line[j] : ground(x[j], z))
+    }
+    for (let l = 0; l < levels.length; l++) {
+      const attached = joined[l], clearance = levels[l]
+      for (let j = 0; j <= last;) {
+        if (!(over[j] > clearance)) { attached[j++] = 0; continue }
+        const from = j
+        let joins = false
+        while (j <= last && over[j] > clearance) { if (attached[j]) joins = true; j++ }
+        if (joins) { attached.fill(1, from, j); continue }
+        if (!fine) return start // On the first walk only the presence of a gap matters.
+        // Leave room to sink the foot. A bend right at the gap would
+        // take a very large drop to make even a small difference there.
+        if (bend === start || Math.abs(bend - start) > Math.abs(z - start) * 0.75) return (start + z) / 2
+        drops ??= xs.map(() => 0)
+        for (let p = from; p < j; p++) {
+          // Lowering both far corners by h lowers the strip by t * h.
+          const i = panel[p], sink = (over[p] + Math.min(0.1, Math.abs(z - bend) * 0.1)) / t
+          drops[i] = Math.max(drops[i], sink)
+          drops[i + 1] = Math.max(drops[i + 1], sink)
+        }
       }
     }
   }
