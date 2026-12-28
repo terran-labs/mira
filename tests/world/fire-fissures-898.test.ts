@@ -216,7 +216,8 @@ describe("Fire's fissures", () => {
         const p = l.points
         for (let s = 4; s + 8 < p.length; s += 4) {
           const heat = (p[s + 3] + p[s + 7]) / 2
-          if (heat < 0.25) continue
+          // Where it is wide. A thin part that the coarse field loses reads as the crack closing, which it does anyway.
+          if (fissureHalfWidth(l.kind === 'flow' ? -heat : heat) < 0.45) continue
           const mx = (p[s] + p[s + 4]) / 2, mz = (p[s + 2] + p[s + 6]) / 2
           const ex = p[s + 4] - p[s], ez = p[s + 6] - p[s + 2], el = Math.hypot(ex, ez), nx = -ez / el, nz = ex / el
           for (const [ox, oz] of [[0, 0], [f.size, -f.size]]) {

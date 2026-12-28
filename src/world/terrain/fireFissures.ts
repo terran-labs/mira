@@ -255,6 +255,8 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const k = j * n + i, y = hc[k]
     if (y < TUNE.minHeight || y < top[k]) continue
+    // On a level top every texel is as high as the highest: one of them is the summit, not all (each costs a ring of heights).
+    if (hc[j * n + wrapIdx(i - 1)] >= y || hc[wrapIdx(j - 1) * n + i] >= y) continue
     const x = xs(i), z = xs(j)
     const rise = y - ring(x, z, 100)
     if (rise < TUNE.minRise) continue
