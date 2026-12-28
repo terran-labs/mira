@@ -413,8 +413,10 @@ const TWIG_LAYERS = [{ turn: 0.17, size: 1 }, { turn: -0.78, size: 0.86 }] as co
 /** How far a spray may turn from its layer, both ways together, and how much it overhangs its brick. */
 const TWIG_TURN = 1.5
 const TWIG_GROW = 1.15
+/** The most a spray may be fainter than the next, so that the gaps between them are of all sizes. */
+const TWIG_VARY = 0.4
 /** Mean alpha of both layers together where one spray's own is `mean`; the overhang adds a fifth. */
-export const twigMean = (mean: number): number => 1 - (1 - Math.min(1, mean * 1.2)) ** 2
+export const twigMean = (mean: number): number => 1 - (1 - Math.min(1, mean * 1.2 * (1 - TWIG_VARY / 2))) ** 2
 /** The most of the alpha a spray may add or take. */
 const TWIG_REACH = 0.8
 
@@ -621,6 +623,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
       const uv = vec2(du.mul(ct).add(dv.mul(st)), dv.mul(ct).sub(du.mul(st)).div(aspect).mul(step(0.5, own.y).mul(2).sub(1)))
       // The rim of every spray is clear, so holding the read inside the tile draws nothing beyond it.
       return texture(twigs.sprays, twigTile!.xy.add(uv.div(TWIG_GROW).add(0.5).clamp(0.01, 0.99).mul(twigTile!.zw))).level(twigAt!.z).a
+        .mul(fract(own.y.mul(2)).mul(-TWIG_VARY).add(1))
     })
     const spray = max(layers[0], layers[1])
     return { how, lean: spray.sub(twigHow!.y).mul(how) }
@@ -648,7 +651,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     return normalize(cameraViewMatrix.mul(vec4(normalize(world), 0)).xyz)
   })()
   if (glow) material.emissiveNode = glow(normalTex.a)
-  useFoliageLighting(material, normalTex.z)
+  useFoliageLighting(material, normalTex.z, false)
   if (glow) holdPlantAtNight(material, normalTex.z)
   return material
 }
