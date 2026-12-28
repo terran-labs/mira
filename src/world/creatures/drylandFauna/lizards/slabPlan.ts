@@ -3,6 +3,7 @@ import type { Site } from './habitat'
 /** Metres in the site's frame. +u faces water, h is always relative to site.y.
  * The lower nose of the stock Buggy is .041 m above its .69 m rest height. */
 export const SLAB_RIM = 3.2, RAMP_FOOT = 3.9
+export const CAIRN_COUNTS = [3,4,3,5,3,4] as const
 const deck = .73
 type Point = { u: number; v: number }
 type Sun = { x: number; y: number; z: number }
@@ -89,7 +90,7 @@ export function slabPlan(site: Pick<Site,'seed'|'y'|'dx'|'dz'> & { rampY?: numbe
     return !shade(spot,du,dv,wall.back,wall.u,wall.maxV,0,wall.height)
       && !shade(spot,du,dv,wall.u,lip.u,lip.half,lip.low,lip.high)
   }
-  const lane = { ball:at(-1.55,-2), first:at(.91,-2), counts:[3,4,3,5,3,4] }
+  const lane = { ball:at(-1.55,-2), first:at(.91,-2), counts:CAIRN_COUNTS }
   const sand = { ...at(0,0), radius:.96 }
   const solids = [
     { rim:outline, low:-.52, high:deck },
