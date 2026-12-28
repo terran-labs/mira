@@ -901,7 +901,7 @@ export class Volcanics implements System {
         this.bed.size === data.size && this.bed.texture.image.width === data.resolution - 1 &&
         seaSettled() && Object.is(this.bed.reference, seaLevel())) return this.bed
 
-    const bed = buildBedTexture(data, seaLevel())
+    const bed = buildBedTexture(data, seaLevel(), this.bed && source ? { bed: this.bed, heights: source.heights } : undefined)
     // Conservative cell minima let clipmap rings wholly buried under land skip draws.
     const nCells = this.minGroundCells
     const grid = this.minGroundGrid ?? (this.minGroundGrid = new Float32Array(nCells * nCells))

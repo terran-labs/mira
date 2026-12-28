@@ -70,6 +70,16 @@ export class GroundTiles {
     return false
   }
 
+  /** These places and all that touch them: `SIDE` rows of `SIDE`, 1 where a place is one of them. */
+  widened(): Uint8Array {
+    const out = new Uint8Array(SIDE * SIDE)
+    for (let z = 0; z < SIDE; z++) for (let x = 0; x < SIDE; x++) {
+      if (!this.on[z * SIDE + x]) continue
+      for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) out[wrap(z + j) * SIDE + wrap(x + i)] = 1
+    }
+    return out
+  }
+
   has(x: number, z: number): boolean { return this.on[this.at(z) * SIDE + this.at(x)] === 1 }
   get empty(): boolean { return !this.on.includes(1) }
 
@@ -181,9 +191,12 @@ const bitsOf = (v: Float32Array | Uint32Array): Int32Array => new Int32Array(v.b
 /** True when changed ground, or ground beside it, was or is at or under `level`: a shore moved. */
 export function movedShore(changed: GroundTiles, data: TerrainData, level: number): boolean {
   if (changed.lowest <= level) return true
-  const n = data.resolution, half = data.size / 2, beside = data.size / SIDE
-  for (let j = 0, k = 0; j < n; j++) for (let i = 0; i < n; i++, k++) {
-    if (data.heights[k] <= level && changed.touches(i * data.cell - half, j * data.cell - half, beside)) return true
+  // Only the ground of those places is read: asking of every sample in the world took 20 ms at a phone's speed, twice a stroke (#542).
+  const n = data.resolution, near = changed.widened(), perSample = SIDE * data.cell / data.size
+  const column = Int32Array.from({ length: n }, (_, i) => wrap(Math.floor(i * perSample)))
+  for (let j = 0; j < n; j++) {
+    const row = column[j] * SIDE
+    for (let i = 0, k = j * n; i < n; i++, k++) if (near[row + column[i]] && data.heights[k] <= level) return true
   }
   return false
 }
