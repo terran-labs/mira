@@ -83,9 +83,10 @@ it('does not wait for a far thing at the entry, and waits for the same thing nea
   const enter = async (metres: number) => {
     const scene = new THREE.Scene(), home = new THREE.Group(), done = new Map<object, () => void>(), order: string[] = []
     const mesh = (name: string) => Object.assign(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial({ name })), { name })
-    const ground = mesh('ground'), tent = mesh('tent'), twin = Object.assign(new THREE.Mesh(tent.geometry, tent.material), { name: 'twin' }), sled = mesh('sled')
+    const ground = mesh('ground'), hearth = mesh('hearth'), tent = mesh('tent'), twin = Object.assign(new THREE.Mesh(tent.geometry, tent.material), { name: 'twin' }), sled = mesh('sled')
     home.visible = false
-    home.add(tent, twin, sled); scene.add(ground, home)
+    // The hearth is prepared with the world, as the Yeti camp's is, and opens the group it shares with the far things.
+    home.add(tent, twin, sled, hearth); scene.add(ground, home)
     const far = new FarGroup('home', () => [tent, twin, sled], () => metres, () => false)
     const backend = {
       device: { queue: { onSubmittedWorkDone: async () => {} } }, draw() {},
@@ -95,7 +96,7 @@ it('does not wait for a far thing at the entry, and waits for the same thing nea
       if ((object as THREE.Mesh).isMesh && object.layers.mask && !done.has(object)) backend.createRenderPipeline({ object, scene, material: (object as THREE.Mesh).material, geometry: (object as THREE.Mesh).geometry, pipeline: {} } as never, null)
     })
     const game = Object.assign(Object.create(Game.prototype), {
-      systems: [{ precompileMeshes: () => [tent, twin, sled], farGroups: () => [far] }], scene, backend: 'webgpu', camera: new THREE.PerspectiveCamera(), distantMeshes: new Map(),
+      systems: [{ precompileMeshes: () => [tent, twin, sled, hearth], farGroups: () => [far] }], scene, backend: 'webgpu', camera: new THREE.PerspectiveCamera(), distantMeshes: new Map(),
       postChain: { render }, confirmedVehicleLooks: () => new Set(), drawVehicleLook: () => true,
       quality: { governor: { level: 3, auto: false }, renderPreset: (level: number) => ({ level }), markVehicleShadingWarmed() {} },
       renderer: { render() {}, _nodes: { nodeFrame: { frameId: 0 } }, backend },
@@ -105,13 +106,14 @@ it('does not wait for a far thing at the entry, and waits for the same thing nea
     await vi.advanceTimersByTimeAsync(200)
     expect(entered, 'the ground is still to come').toBe(false)
     done.get(ground)!()
+    done.get(hearth)!()
     await vi.advanceTimersByTimeAsync(200)
     const before = entered
     for (const object of [tent, twin, sled]) done.get(object)!()
     await vi.advanceTimersByTimeAsync(200)
-    return { before, entered, order, ready: far.ready, hidden: !home.visible, left: game.distantMeshes.size }
+    return { before, entered, order, ready: far.ready, hidden: !home.visible, left: game.distantMeshes.size, shown: tent.visible && twin.visible && sled.visible }
   }
   const late = await enter(300)
-  expect(late).toEqual({ before: true, entered: true, order: ['ground', 'tent', 'twin', 'sled'], ready: true, hidden: true, left: 0 })
+  expect(late).toEqual({ before: true, entered: true, order: ['ground', 'hearth', 'tent', 'twin', 'sled'], ready: true, hidden: true, left: 0, shown: true })
   expect(await enter(100)).toMatchObject({ before: false, entered: true, ready: true, hidden: true, left: 0 })
 })

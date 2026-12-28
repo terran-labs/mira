@@ -2122,6 +2122,7 @@ export class Game {
       const drawRanges: SavedDrawRange[] = []
       const seenRanges = new Set<THREE.BufferGeometry>()
       const layerMasks: number[] = []
+      const leftOut: THREE.Object3D[] = []
       try {
         const expose = (meshes?: Iterable<THREE.Object3D>) => {
           if (!meshes) return
@@ -2148,6 +2149,8 @@ export class Game {
           expose(longest)
           for (const mesh of longest) if (mesh.frustumCulled) { mesh.frustumCulled = false; culled.push(mesh) }
         }
+        // Something near can open the parent it shares with a far thing. That must not put the far thing in this draw (#1477).
+        for (const mesh of far) if (mesh.visible) { leftOut.push(mesh); mesh.visible = false }
         if (omit) for (const unit of omit) {
           layerMasks.push(unit.layers.mask)
           unit.layers.disableAll()
@@ -2168,6 +2171,7 @@ export class Game {
       } finally {
         this.postChain?.setCovered?.(false)
         if (omit) for (let i = 0; i < layerMasks.length; i++) omit[i].layers.mask = layerMasks[i]
+        for (const mesh of leftOut) mesh.visible = true
         for (let j = hidden.length - 1; j >= 0; j--) hidden[j].visible = false
         restorePrecompileDrawRanges(drawRanges)
         for (const o of culled) o.frustumCulled = true
