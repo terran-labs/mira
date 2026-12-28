@@ -27,7 +27,7 @@ function maps(frozen: boolean) {
   const terrain = Object.assign(Object.create(ProceduralTerrain.prototype), {
     data: { size: 2048, settings: { look: 1, kind: 1, dry: 0, snowLine: 2 }, layout: { summitHeight: 10 },
       roadDist: [], lava: { rivers: [], pools: [], lake: null } },
-    sampler: { heightAt: () => -10 }, version: 1, mapHold: -1, leads, iceTop: frozen ? 0 : -Infinity,
+    sampler: { heightAt: () => -10 }, version: 1, building: 0, pending: false, mapHold: -1, leads, iceTop: frozen ? 0 : -Infinity,
     waterRivers, heightAt: () => -10, viewHeightAt: undefined, liquidKindAt: undefined, summit: undefined,
   })
   const image = { width: 64, height: 64, data: new Uint8Array(64 * 64 * 4) }
