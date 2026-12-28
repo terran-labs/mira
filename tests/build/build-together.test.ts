@@ -69,6 +69,8 @@ function player(name: string, token: string, store = new Map<string, string>(), 
     floors: [] as number[],
     /** The Build card in the side panel, whether it is open, and whether its camera flies. */
     card: false, open: false, flying: false, holds: true,
+    /** A base of this world waits for a vehicle (#1507). */
+    waits: false,
     /** How high the ground is, for this player's version of the game, and whether it has caught up with their brush. */
     ground, made: true,
     /** What this browser was told of the village here each time it kept one: whether anything stands. */
@@ -86,7 +88,7 @@ function player(name: string, token: string, store = new Map<string, string>(), 
       me.standing = placements.map(p => p.y)
       me.floors = placements.flatMap(p => p.plan!.primitives.flatMap(q => q.kind === 'deck' ? Math.round((p.y + q.y) * 100) / 100 : [])).sort((a, b) => a - b)
     }, setPreview: () => {}, movePreview: () => {},
-    onWorldRebuilt: run => { rebuilt.push(run); return () => {} }, 
+    onWorldRebuilt: run => { rebuilt.push(run); return () => {} }, basesWait: () => me.waits,
     card: body => { me.card = body !== null; if (!body) me.open = false }, cardOpen: () => me.open,
     buildCamera: reach => { me.flying = reach !== null }, buildCameraHolds: () => me.holds, moveCamera: () => {}, aimCamera: () => {},
     solo: () => !net, reshape: () => { me.reshaped++ }, vehicle: () => me.vehicle, others: () => me.bots, bots: () => me.bots, worldSize: () => 4096,
@@ -535,6 +537,16 @@ describe('a guest\'s own card', () => {
     expect(kept(host).pieces).toHaveLength(2)
     park(200); play(300, host)
     expect(host.me.floors).toEqual([pad, second])
+  })
+
+  it('says why something else was refused while a change waits, and then what it waits for again', () => {
+    const { host } = tower(), says = (line: string) => expect(host.dock.hint.textContent).toContain(line)
+    host.me.waits = true; play(300, host)
+    says('A column would come down on a vehicle')
+    host.on(() => (host.mode as unknown as { refuse(line: string): void }).refuse('There is no room here.')); play(3000, host)
+    says('There is no room here.')
+    play(3000, host)
+    says('A column would come down on a vehicle')
   })
 })
 
