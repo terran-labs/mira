@@ -33,7 +33,7 @@ import { markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import { pitchOf, plateTuning, wordFor, type PlateNote } from './figure'
 import { chimeStage } from '../../audio/song/chimeStage'
-import { resonanceStones, stoneMaterials, stoneSolids } from './stone'
+import { resonanceStones, stoneSolids } from './stone'
 import { PLATE_HALF, buildPlateGeometry, createChimeLook, type ChimeLook } from './look'
 import { chimeAshGrains, chimeGlow, chimeGrainPlates, chimePlates } from './params'
 import { CHIME_INTAKE } from './singer'
@@ -82,7 +82,6 @@ export class ChimePlates implements System {
   private cancelWarm?: () => void
   private standing: Standing[] = []
   private words: number[][] = []
-  private stoneLook?: ReturnType<typeof stoneMaterials>
   private court?: ReturnType<typeof resonanceStones>
   private courtSite = -1
   private size = 0
@@ -216,8 +215,7 @@ export class ChimePlates implements System {
       this.standing.push({ ...place, y: at.y, plate, near: false, distance: Infinity, said: NaN })
       if (master) {
         yield
-        this.stoneLook ??= stoneMaterials()
-        this.court = resonanceStones(site, this.stoneLook)
+        this.court = resonanceStones(site, this.look.plate)
         this.court.group.visible = false
         this.courtSite = s
         this.root.add(this.court.group)
@@ -235,7 +233,7 @@ export class ChimePlates implements System {
   }
 
   // The vault was often the last pipeline to finish on a cold Fire entry.
-  // Both stone and brass use it. Start one with the ground before the fleet.
+  // Stone, brass and every drum use it. Start one with the ground before the fleet.
   *precompileLongestMeshes(): Iterable<THREE.Mesh> {
     if (this.court) yield this.court.meshes[0]
   }
@@ -348,8 +346,6 @@ export class ChimePlates implements System {
     this.unsubscribeTerrain?.()
     this.unsubscribeParam()
     this.clear()
-    this.stoneLook?.dispose()
-    this.stoneLook = undefined
     this.look?.dispose()
     this.look = null
     this.root.parent?.remove(this.root)
