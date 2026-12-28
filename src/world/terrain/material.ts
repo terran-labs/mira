@@ -3349,7 +3349,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     } else {
       material.setupLightingModel = rich && curGlacial
         ? curGlacial.setupLightingModel
-        : biomeKalraith || biomeSeam ? openGlassLighting(vec3(surfaceNormal).y, curKalraithObs, curRoadPad.paved, () => curRift.w.min(1))
+        : biomeKalraith || biomeSeam ? openGlassLighting(vec3(surfaceNormal).y, curKalraithObs, curRoadPad.paved)
         : THREE.MeshStandardNodeMaterial.prototype.setupLightingModel
       delete (material as unknown as { __miraSubsurface?: unknown }).__miraSubsurface
     }
@@ -3556,8 +3556,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const withGlass = (r: GroundNode): GroundNode => {
       if (!biomeKalraith && !biomeSeam) return r
       const polish = curKalraithObs.mul(float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))))
-      // Inside a fissure's dark lip the glass is rough: a polished lip mirrored the noon sky as white bevels (#898).
-      const cut = curRift.w.sub(1).mul(select(curRift.w.lessThan(1), 2, 0.33)).add(biomeSeam ? 0.41 : 0.13)
+      const cut = curRift.w.sub(1).mul(0.33).add(biomeSeam ? 0.41 : 0.13)
       return float(r).sub(polish.mul(cut)).max(0.11)
     }
     if (!rich) {

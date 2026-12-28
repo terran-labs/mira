@@ -41,6 +41,7 @@ const countOnly = process.argv.includes('--count-only')
 const poses = flag('poses', 'owner,lip,foot,cliff,steep,grand,far,near,above').split(',')
 // One of the three floors offered to the owner (volcanicRifts.ts FISSURE_FLOORS): open, skin or deep.
 const floorLook = flag('floor', '')
+const localHours = process.argv.includes('--local')
 const overrides = flag('set', '').split(',').filter(Boolean).map((pair) => pair.split(':'))
 await mkdir(out, { recursive: true })
 setTimeout(() => { console.log('fire-fissure-shots: deadline reached, giving up'); process.exit(2) }, 25 * 60 * 1000).unref()
@@ -312,6 +313,17 @@ try {
         for (const hour of hours) {
           await page.evaluate((hour) => window.mira.params.set('sun.timeOfDay', hour), hour)
           await ticks(page, 150)
+          // The hour asked for is the planet's; a place has its own (the lip stood at dusk at "noon"). With --local the
+          // planet's hour is moved until the camera's own hour is the one asked for.
+          if (localHours) {
+            const readLocal = () => page.evaluate(async () => (await import('/src/world/sky/localHour.ts')).localSolarHour.value)
+            const local = await readLocal()
+            if (!Number.isFinite(local)) throw new Error('--local: the page does not tell the camera\'s hour')
+            const moved = ((hour + hour - local) % 24 + 24) % 24
+            await page.evaluate((h) => window.mira.params.set('sun.timeOfDay', h), moved)
+            await ticks(page, 150)
+            row.localHours = [...(row.localHours ?? []), `${name} ${hour}: was ${local.toFixed(2)}, planet hour set to ${moved.toFixed(2)}, now ${(await readLocal()).toFixed(2)}`]
+          }
           // The first frame after a change of hour is softer than the rest: thrown away.
           await page.screenshot()
           await ticks(page, 20)
