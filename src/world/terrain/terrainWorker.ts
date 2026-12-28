@@ -17,7 +17,7 @@ import type { TerrainSettings } from './settings'
 import { buildRtinChunks } from './rtin/rtinMesh'
 import { type RtinRequest, rtinTransfers } from './rtin/rtinWorkerClient'
 import { insetHoleCells } from './terrainInsets'
-import { type CaveFull, CaveJob, type CavesOver, keepForCaves } from './caves/caveWorkerJob'
+import { type CaveFull, CaveJob, type CavesFromPage, type CavesOver, keepForCaves } from './caves/caveWorkerJob'
 import { applyRealHoleOpenings, realHoleTransfers, serializeRealHoleState } from './caves/realHoles'
 
 interface PlanetMapRequest {
@@ -38,10 +38,11 @@ interface PlanetMapRequest {
  * The rest is what a player made by hand (#542); `made`: send the unshaped world too.
  */
 interface Request { kind?: undefined; key: string; seed: number; settings: TerrainSettings; rtinLevels?: number[]; caves?: number; sculpt?: SculptStamp[]; paths?: unknown; pathTuning?: PathTuning; scatter?: ScatterStamp[]; scatterKeepOut?: KeepOut[]; made?: boolean }
-const scope = self as unknown as { onmessage: ((event: MessageEvent<Request | RtinRequest | PlanetMapRequest | CavesOver | CaveFull>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
+const scope = self as unknown as { onmessage: ((event: MessageEvent<Request | RtinRequest | PlanetMapRequest | CavesFromPage | CavesOver | CaveFull>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
 const caveJob = new CaveJob((message, transfer) => scope.postMessage(message, transfer))
 scope.onmessage = event => {
   if (!event.data) return
+  if (event.data.kind === 'cavesFromPage') { caveJob.fromPage(event.data); return }
   if (event.data.kind === 'cavesOver') { caveJob.end(event.data.caves); return }
   if (event.data.kind === 'caveFull') { caveJob.full(event.data.caves, event.data.index); return }
   // Planet maps painted off the main thread for the lobby galaxy (#476: shares the terrain worker bundle).

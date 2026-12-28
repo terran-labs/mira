@@ -244,3 +244,23 @@ describe('what a stroke changed', () => {
     expect(sameValue({ a: 1 }, { a: 1, more: 2 }, true)).toBe(false)
   })
 })
+
+it('still knows the stone that hangs in a cave a stroke never touched, for the glow worms beside it', () => {
+  applyPlanet('alpine', SEED, { fresh: true })
+  snapSeaLevel()
+  const old = made = world(), cave = old.caverns![0], ground = new HeightSampler(old), look = createTerrainMaterial()
+  const caverns = new Caverns(new THREE.Scene(), new RAPIER.World({ x: 0, y: -9.81, z: 0 }), ground, camera, look, createCaveRock(look))
+  try {
+    caverns.update(0)
+    caverns.syncColliders(cave.centreX, cave.centreZ)
+    const roots = caverns.hangingRoots(cave)
+    expect(roots, 'a roof built close by').toBeDefined()
+    const far = cave.centreX > 0 ? cave.centreX - 1000 : cave.centreX + 1000
+    ground.data = world([{ t: SCULPT.raise, x: far, z: cave.centreZ, r: 18, a: 4 }])
+    caverns.rebuild(changedGround(old, ground.data))
+    // The new ground has caves of its own making, at the same places.
+    const now = ground.data.caverns!.find(c => c.centreX === cave.centreX && c.centreZ === cave.centreZ)!
+    expect(now).not.toBe(cave)
+    expect(caverns.hangingRoots(now)).toEqual(roots)
+  } finally { caverns.dispose() }
+}, 60_000)

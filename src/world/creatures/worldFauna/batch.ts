@@ -265,6 +265,8 @@ export class FaunaBatch {
   private readonly ahead = new THREE.Vector3()
   /** The soft shade under those of its animals that stand on the ground. */
   private shade: GroundShade | undefined
+  /** The existing ground pass, for animals that also cast light onto the bank. */
+  get groundMesh() { return this.shade?.mesh }
   /** Triangles in the near, middle and far levels, all animals, for the record. */
   readonly triangles = [0, 0, 0]
 

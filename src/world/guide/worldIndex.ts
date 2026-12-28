@@ -238,8 +238,12 @@ const SLAB_WORDS = 'sheet glacier pack drift drifting iceberg berg'
 export type FindTerrain = Pick<Terrain, 'size' | 'heightAt'> & Partial<Pick<Terrain, 'wrapSize' | 'landmarks' | 'geography' | 'liquidLevelAt' | 'liquidKindAt' | 'liquidBodyAt' | 'isInsideEnclosureAt' | 'materializationPoint' | 'seaLeads' | 'isSeaIceAt' | 'seaFloes' | 'floeTopAt'>>
 
 /** The fixed places of a world. Call again when the terrain regenerates. */
-export function placeFinds(terrain: FindTerrain): WorldFind[] {
+export function placeFinds(terrain: FindTerrain & Pick<Terrain, 'geckoRaves'>): WorldFind[] {
   const out: WorldFind[] = []
+  for (const { x, y, z, kind } of terrain.geckoRaves ?? []) {
+    out.push({ id: 'geckos:' + x + ':' + z, name: 'Gecko Rave', kind: kind === 'reef' ? 'Gecko reef' : 'Cave jam',
+      group: 'creature', words: CREATURE_WORDS + ' geckos lizard music dancing beatbox moss ' + kind, x, y, z, radius: 8 })
+  }
   for (const g of terrain.geography?.() ?? []) {
     const [kind, group, words] = GEOGRAPHY[g.kind]
     out.push({ id: `place:${g.kind}:${Math.round(g.x)}:${Math.round(g.z)}`, name: g.name, kind, group, words, x: g.x, y: g.y, z: g.z, radius: g.radius, over: g.kind !== 'waterfall' && g.kind !== 'lavafall' })

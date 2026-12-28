@@ -16,6 +16,7 @@ import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitSteps, advanceVis
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { creatureRoom, followCreatureTrip, proposeCreatureTrip, sendChosenTrip, type CreatureTripState } from '../events'
 import { ASIDE_NEAR, ASIDE_SPEED, CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_VISIT } from '../../../../shared/creatureEvents'
+import { PoseFade } from '../fade'
 import { applyCreatureLegs, applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
 import {
   absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState, createShieldBounce, stepCreatureShield,
@@ -27,7 +28,8 @@ import type { TerrainData } from '../../terrain/generate'
 import type { Grottos, GrottoSite } from '../../terrain/Grottos'
 import type { TerrainMaterial } from '../../terrain/material'
 import type { HeightSampler } from '../../terrain/sampler'
-import type { mireSites } from '../../terrain/mireFlora/grove'
+import type { Circle } from '../../terrain/mireFlora/geckoSites'
+import type { MirePlants } from '../../terrain/mireFlora/planting'
 import type { LavaBankField } from '../../terrain/lavaBanks'
 import type { LeadPlan } from '../../terrain/seaLeads'
 import type { WorldPlant } from '../plantClearance'
@@ -117,7 +119,7 @@ function wake(root: THREE.Group, mobile: boolean, whose: string) {
 type Pose = (phase: number, curiosity: number, turn: number, seconds: number, depth: number, people?: readonly WorldPerson[]) => number | void
 interface Watcher {
   /** How far it looks up, eats and rests, and which way its head is turned, as shown. None while it is out of sight. */
-  heed?: number; meal?: number; ease?: number; way?: number
+  heed?: number; meal?: number; ease?: number; way?: number; leave?: number
   quietSince?: number
   visit?: number
   dive?: number
@@ -169,6 +171,7 @@ interface Small extends Traveller {
   index: number
   root: THREE.Group
   pose: CreaturePose
+  fade?: PoseFade
   shade: THREE.Mesh
   phase: number
   range: number
@@ -242,7 +245,7 @@ const SWIM = 1.7, VEER = 1.4
 const angle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
 
 /** Out of sight it forgets who was near, and has no way to go back to its plan when it is next seen. */
-function unwatch(animal: Watcher): void { animal.quietSince = animal.heed = animal.meal = animal.ease = animal.way = undefined }
+function unwatch(animal: Watcher): void { animal.quietSince = animal.heed = animal.meal = animal.ease = animal.way = animal.leave = undefined }
 
 interface Actor extends Traveller {
   root: THREE.Group
@@ -291,6 +294,10 @@ export interface WorldFaunaHandle {
 }
 
 export interface WorldFaunaContext {
+  /** Read only. A return to the same terrain must find the same free ground. */
+  desertPlants?: import('../../terrain/plantSpace').PlantSpace
+  desertPlantReach?: () => number
+  desertSprings?: (sites: readonly import('../../terrain/astraFloraPhysics').SpringPlantSite[]) => () => void
   interiorVisible?: (placement: import('../../terrain/caves/cavernShape').CavernPlacement) => boolean
   data: TerrainData
   game: Game
@@ -311,9 +318,14 @@ export interface WorldFaunaContext {
   arrival?: Arrival
   /**
    * The marsh grove, for animals that live on its plants or plan round it. `grottos`: where they were laid (Grottos.laid).
-   * `plants`: the giants as they stand; without them they are planted afresh by `waterAt`.
+   * `plants`, `lobes`: the giants as they stand; without them they are planted afresh by `waterAt`.
+   * `geckos`: where the bands play now, once the grove has found them.
    */
-  grove?: { grottos: readonly GrottoSite[]; waterAt: WaterIn; plants?: ReturnType<typeof mireSites> }
+  grove?: {
+    grottos: readonly GrottoSite[]; waterAt: WaterIn
+    plants?: MirePlants['plants']; lobes?: MirePlants['lobes']
+    geckos?: () => readonly Circle[] | undefined
+  }
   /** The Waft need individual caps, changes of layout and a way to light the ones they tend. */
   garden?: Pick<Grottos, 'layout' | 'tend' | 'lantern'> & Partial<Pick<Grottos, 'plantGarden' | 'laid'>>
   /** All planned plants before any client chooses what to draw. */
@@ -780,7 +792,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         root.rotation.y = aPose.yaw
         body.rotation.z = aPose.pitch
         body.rotation.x = aPose.roll
-        look.pace = aPose.pace
+        // Its pace stays as it is: the stroke is the clock times the pace, and that clock is a big number (#1148).
         look.submerged = aPose.submerged
         look.rest = aPose.rest
         look.play = aPose.play
@@ -1270,10 +1282,12 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       const alert = deer.heed = calmly(deer.heed,Math.max(.75*pose.look,curiosity),MIND*dt)
       const rest = deer.ease = calmly(deer.ease,pose.rest,MIND*dt)
       const turn = deer.way = calmly(deer.way,curiosity > .02 ? toward : scan,TURN*dt)
+      // While she walks there is nothing left until she steps off, and as she arrives it is the whole stop at once.
+      const leaving = deer.leave = calmly(deer.leave,1-THREE.MathUtils.smoothstep(pose.until,1,3),MIND*dt)
       deer.animate(shown%3600+phase,{
         feed, alert, turn, rest,
         drink: Math.min(feed, pose.drink), waterY: lakeWaterY,
-        gait: pose.gait, since: pose.since, until: pose.until,
+        gait: pose.gait, since: pose.since, until: pose.until, leaving,
         pace: Math.min(1,pose.speed/cruise), stride: pose.stride, play,
       })
       applyCreatureLegs(deer.rig, member, pose)
@@ -1374,6 +1388,9 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         feed, alert, turn, rest,
         pace: Math.min(1,pose.speed/cruise), stride: pose.stride, play,
       }
+      // A car stops it in the middle of a hop, or drives off while it is on its way back: it lands before it stands.
+      const fade = animal.fade ??= new PoseFade(model.turns ?? [model.rig.trunk],[],pose.feet)
+      fade.begin(shown,animal.passage.course)
       model.posture(pose,member,look)
       if (following) animal.passage.limitStep(root.position,pose,member.spec.species.fast.speed*member.spec.scale*dt)
       if (!paused) syncShield(animal,pose.x,pose.y,pose.z,pose.yaw,false,dt,simTime,vehicles,mobile || distance > 40*40)
@@ -1382,6 +1399,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       animal.shade.rotation.set(pose.roll,0,pose.pitch)
       const t = shown+phase
       model.animate(t,look)
+      fade.carry()
       applyCreatureLegs(model.rig,member,pose)
       if (model.paddle) {
         const depth = surface(pose.x,pose.z) - pose.y

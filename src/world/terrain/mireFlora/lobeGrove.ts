@@ -109,7 +109,7 @@ export function lobeBeds(sites: readonly LobeSite[], material: T.Material, maske
 }
 
 /** The trunk and all its cups use one level, chosen by the size of a leaf. */
-export function lobeGrove(scene: T.Scene, sites: LobeSite[], size: number, material: T.Material,
+export function lobeGrove(scene: T.Scene, sites: readonly LobeSite[], size: number, material: T.Material,
   { field, masked, edgeMaterial, beds }: {
     field: LodField; masked: boolean; edgeMaterial?: () => T.Material; beds?: ReturnType<typeof lobeBeds>
   }, springs?: SpringFlora) {

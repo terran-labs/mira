@@ -66,6 +66,8 @@ export interface SpawnPoint {
  */
 export interface MeetPose {
   x: number; y: number; z: number; yaw: number; pitch: number; near: number
+  /** Vertical field of view in degrees while holding a wide-screen visit. */
+  fov?: number
   /** How many times as far from the animal the lens stands where motion is reduced. */
   still?: number
   /** True when the lens stays anchored over a stationary site (such as a sand circle) instead of sliding with the animal (#1259). */
@@ -401,6 +403,9 @@ export interface Terrain {
   setSkyFloor?(at: { x: number; z: number } | null): void
   /** Named mountains, lakes, islands and falls (#1155), the same on every client. Cached until regeneration. */
   geography?(): readonly GeographyPlace[]
+  prepareGeckoVisit?(): Promise<void>
+  showGeckoVisit?(): void
+  readonly geckoRaves?: readonly { x: number; y: number; z: number; kind: 'reef' | 'cave' }[]
   /** Exact chamber landmark, queried only for a room-confirmed creator. */
   mapSanctum?(cave: CavernPlacement): { x: number; z: number } | null
   /** Static obstacle cylinders (monuments, caves, arch piers/crowns, bases) for bot pathing. */

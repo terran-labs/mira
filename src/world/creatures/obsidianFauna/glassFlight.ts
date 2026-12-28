@@ -43,7 +43,9 @@ export function glassFlight(bank: GlassBank, i: number, time: number, ground: Cr
   frame.y = home+.06+.31*GLIDER_SIZE+climb+clear*fly
   frame.airborne = air>0
   frame.roll = -.49*fly*Math.sin(Math.PI*u)
-  frame.pitch = .27*air*Math.cos(Math.PI*u)
+  // Nose up on the way out and down on the way home. A bird that only makes room for a car stays level: between two
+  // rounds it is at the end of one and the start of the next.
+  frame.pitch = .27*fly*Math.cos(Math.PI*u)
   const stretch = ease((t-21-i*.18)/1.8)*ease((27+i*.13-t)/2)
   const spread = Math.max(ease((t-.45-i*.15)/1.4)*ease((18+i*.16-t)/1.7),open,air)
   const beat = Math.sin(tau*(time*.94+i*.13))

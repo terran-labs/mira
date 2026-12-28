@@ -141,10 +141,11 @@ for (const mode of ['desktop', 'phone']) {
     if (!touch) assert.ok(await foley.evaluate(row => row.contains(document.activeElement)))
     assert.equal(await rail.locator('[data-section=world]').isVisible(), false)
     await press(header.locator('.rail-search-clear'))
-    await rail.locator('[data-section=world]').waitFor()
     assert.equal(await search.inputValue(), '')
-    assert.equal(await rail.locator('.wi-search-target').count(), 0)
+    // The X keeps the empty field focused, so the categories stand in for the cards until it is left (#1458).
     await search.blur()
+    await rail.locator('[data-section=world]').waitFor()
+    assert.equal(await rail.locator('.wi-search-target').count(), 0)
     if (!touch) {
       await page.keyboard.press('Control+f')
       assert.ok(await search.evaluate(el => el === document.activeElement), 'Ctrl+F reaches the search')

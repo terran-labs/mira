@@ -8,7 +8,7 @@
  * must shade as the underside of the crown, not flip to face the camera.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, atan, cameraViewMatrix, materialColor, positionGeometry, vec2, vec4, modelPosition, attribute, bumpMap, cameraPosition, cross, dFdx, dFdy, diffuseColor, float, length, mix, normalView, normalViewGeometry, normalWorld, normalize, positionView, positionViewDirection, positionWorld, smoothstep, texture, uniform, uv, vec3 } from 'three/tsl'
+import { Fn, If, atan, cameraViewMatrix, materialColor, positionGeometry, positionLocal, referenceAttribute, vec2, vec4, modelPosition, attribute, bumpMap, cameraPosition, cross, dFdx, dFdy, diffuseColor, float, length, mix, normalView, normalViewGeometry, normalWorld, normalize, positionView, positionViewDirection, positionWorld, smoothstep, texture, uniform, uv, vec3 } from 'three/tsl'
 import type { Node } from 'three/webgpu'
 import { batchCurvePivot } from '../../curve'
 import { LEAF_TINT, SubsurfaceLighting, subsurfaceU } from '../surfaceLook'
@@ -132,6 +132,15 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
   // individual fragments left the near branches opaque at mesh removal.
   const root = Fn((_: unknown[], builder: { object: THREE.Object3D }) =>
     builder.object instanceof THREE.InstancedMesh ? batchCurvePivot('instance') : modelPosition)()
+  if (fade && relief > 0) {
+    const matrix = referenceAttribute('instanceMatrix', 'mat4') as unknown as Node<'mat4'>
+    material.positionNode = Fn((_: unknown[], builder: { object: THREE.Object3D }) => {
+      if (!(builder.object instanceof THREE.InstancedMesh) || !builder.object.geometry.hasAttribute('pineShoot')) return positionLocal
+      // Position is already instanced. Rotate and scale just the displacement.
+      const shift = matrix.mul(vec4(attribute('pineShoot', 'vec3'), 0)).xyz
+      return positionLocal.add(shift.mul(smoothstep(72, 132, length(root.sub(cameraPosition)))))
+    })()
+  }
   // A browser allows a pixel shader 16 inputs and refuses to draw a plant that asks for more (#1067), so what this
   // one needs goes in a single input. The distance is the same all over a tree: it takes the whole number, in
   // eighths of a metre, and the leaf share the middle half of the fraction, clear of the next number. Beside them

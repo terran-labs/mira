@@ -24,7 +24,7 @@ import { Grottos, worldGrottoSeed } from '../../src/world/terrain/Grottos'
 import { NotingSampler, changedGround } from '../../src/world/terrain/groundTiles'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import type { WaterIn } from '../../src/world/terrain/madeGround'
-import { mireLaid, mireSites } from '../../src/world/terrain/mireFlora/grove'
+import { mireLaid, mirePlants } from '../../src/world/terrain/mireFlora/planting'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { SCULPT } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -58,7 +58,7 @@ async function marsh(seed: number) {
     return {
       data, game, sampler: ground, clear: (x, z, r) => { ground.note(x, z); return !forest.overlaps(x, z, r) },
       liquidHeightAt: (x, z) => { ground.note(x, z); return water(x, z, data) }, garden: grottos,
-      grove: { waterAt: water, grottos: laid, plants: mireSites(ground, water, laid) }, asMade: { grove: { waterAt: water, grottos: laid, plants: mireLaid(ground, water, laid) } },
+      grove: { waterAt: water, grottos: laid, ...mirePlants(ground, water, laid) }, asMade: { grove: { waterAt: water, grottos: laid, ...mireLaid(ground, water, laid) } },
     }
   }
   /** One stroke, or none: true when the animals live on, false when they are made afresh. */
