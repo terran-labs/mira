@@ -422,7 +422,10 @@ describe('where a frozen sea has water', () => {
       expect(leads.tops).toEqual(iceTopGrid(its.data, leads.plan))
       const fresh = createSeaIceColliders(createWorld(-9.81), its.data, 0, 0, leads.plan.sea, leads.tops)
       expect(its.ice.map(c => c.vertices())).toEqual(fresh.map(c => c.vertices()))
-    } finally { world.free() }
+      surfaceSeaIceFriction.value = 0.5
+      its.syncIce()
+      expect(its.ice.some(c => Math.abs(c.friction() - 0.5) < 1e-6), 'the host makes the ice less slippery').toBe(true)
+    } finally { world.free(); surfaceSeaIceFriction.value = surfaceSeaIceFriction.def.default }
   })
 
   it('Omega climbs the submerged hill on Lunoix IX from rest under throttle (#1471)', () => {

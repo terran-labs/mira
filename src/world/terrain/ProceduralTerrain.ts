@@ -10,7 +10,7 @@ import { shaderF16Enabled } from '../../core/shaderF16'
 import { type TerrainSnowQuery, evalTerrainSnowCover, glacialHeldCover } from './snowCover'
 import { publishLandHulls, type PartingVehicle } from './landParting'
 import * as THREE from 'three/webgpu'
-import { params, worldLavaAltitude, worldSeed } from '../../../shared/params'
+import { params, surfaceSeaIceFriction, worldLavaAltitude, worldSeed } from '../../../shared/params'
 import { onSeaSettled, seaLevel, seaLevelSpeed, seaSettled, snapSeaLevel } from '../seaLevel'
 import { nearestImage, wrapCoord, wrapDelta, wrapDistance } from '../../../shared/wrap'
 import { meetPlain, meetReply, meetSteps, type MeetGround, type MeetReply, type Whereabouts } from '../creatures/meet'
@@ -1613,8 +1613,10 @@ export class ProceduralTerrain implements Terrain {
   private iceX = NaN
   private iceZ = NaN
   private iceSea = NaN
-  /** Points a side of the grid it was built on; 0 before there is any. */
+  /** The grid it was built on, points a side and metres apart, and how slippery it is; no points before there is any. */
   private iceGrid = 0
+  private iceCell = 0
+  private iceSlip = 0
   /** The ice sheet's top on solid ice, or -Infinity when the sea is open. */
   private iceTop = -Infinity
   /** Open leads in the frozen sea (#892): the plan, and the ice top on the terrain's grid (null with no leads, when the ice is the flat slab). */
@@ -1657,8 +1659,9 @@ export class ProceduralTerrain implements Terrain {
     this.syncLeads(frozen)
     const sea = frozen ? seaLevel() : NaN
     const tops = this.leads.tops, plannedAt = tops ? this.leads.plan.sea : null
+    const { resolution, cell } = this.data, slip = surfaceSeaIceFriction.value
     // Nothing else goes into it: a stroke that cut none of it afresh (LeadKeeper.tops) leaves it as solid as it was (#1504).
-    if (this.iceGrid === this.data.resolution && frozen === this.iceFrozen && tops === this.iceBuiltTops && (!frozen || (this.colliderX === this.iceX && this.colliderZ === this.iceZ))) {
+    if (resolution === this.iceGrid && cell === this.iceCell && slip === this.iceSlip && frozen === this.iceFrozen && tops === this.iceBuiltTops && (!frozen || (this.colliderX === this.iceX && this.colliderZ === this.iceZ))) {
       if (!frozen || sea === this.iceSea) return
       // Only the sea moved (a glide): the same ice, carried with it. What sleeps on it has to feel it go.
       if (this.ice.length) {
@@ -1668,7 +1671,7 @@ export class ProceduralTerrain implements Terrain {
         return
       }
     }
-    this.iceGrid = this.data.resolution
+    this.iceGrid = resolution; this.iceCell = cell; this.iceSlip = slip
     this.iceFrozen = frozen
     this.iceBuiltTops = tops
     this.iceX = this.colliderX; this.iceZ = this.colliderZ; this.iceSea = sea
