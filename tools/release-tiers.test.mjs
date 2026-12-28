@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { installShaderProbe, shaderReport } from './lib/shader-probe.mjs'
+import { installShaderProbe, probeVerdict, shaderReport } from './lib/shader-probe.mjs'
 import { serveStable } from './serve-stable.mjs'
 import {
   MIN_PRODUCTION_TIMEOUT_S,
@@ -173,6 +173,12 @@ test('parseBrowserChecks catches truncated runs like 26/51 even on exit 0', () =
 
 test('parseGlErrorProbe requires both webgl and webgpu clean lines and marker', () => {
   const clean = [
+    'webgl-errors: GL errors by phase {}',
+    'webgl-errors: late builds 0, undrawn async pipelines 0, failed 0; frames error pass only {}',
+    'webgl-errors: built in play 0 {}',
+    'webgl-errors: page errors 0 []',
+    'webgl: late builds 0, undrawn async pipelines 0, failed 0; frames no late work {}',
+    'webgpu: late builds 0, undrawn async pipelines 0, failed 0; frames no late work {}',
     'webgl: entry at frame 42',
     'webgl: GL errors by phase {}',
     'webgl: built in play 0 {}',
@@ -185,6 +191,8 @@ test('parseGlErrorProbe requires both webgl and webgpu clean lines and marker', 
   ].join('\n')
   assert.deepEqual(parseGlErrorProbe(clean, 0), { ok: true, counted: '2/2 backends clean (0 GL errors, 0 built in play)', cleanBackends: 2 })
 
+  assert.equal(parseGlErrorProbe(clean.replaceAll('webgl-errors:', 'skipped:'), 0).ok, false)
+  assert.equal(parseGlErrorProbe(clean.replace('webgl-errors: GL errors by phase {}', 'webgl-errors: GL errors by phase {bad}'), 0).ok, false)
   const missingWebGpu = clean.split('\n').filter((l) => !l.startsWith('webgpu:')).join('\n')
   assert.equal(parseGlErrorProbe(missingWebGpu, 0).ok, false)
   assert.equal(parseGlErrorProbe(clean.replace('webgl: built in play 0 {}', 'webgl: built in play 1 {"play":["p"]}'), 0).ok, false)
@@ -231,15 +239,28 @@ async function lateBuild(mode, load = 1) {
   page.__shaderProbe.attach()
   const frame = (ms = 16) => { now += ms; tick() }
   frame(); frame(); frame()
-  shell.playing = mode !== 'covered'
+  shell.playing = !mode.includes('covered')
   frame()
   if (mode !== 'landing') frame()
-  if (mode === 'visible') object.parent = scene
+  if (mode === 'visible' || mode === 'covered visible') object.parent = scene
+  if (mode === 'second landing') {
+    page.__originLook = 1
+    page.mira.params = { get: () => ({ value: page.look }) }
+    page.look = 1
+    page.__phase = 'second world'
+    frame()
+    shell.playing = false
+    frame()
+    page.look = 2
+    shell.playing = true
+    frame()
+  }
   const ready = renderer.compileAsync(object)
   frame(mode === 'landing' || mode === 'request hitch' ? 48 : 16)
   shell.playing = true
-  gpu.resolve()
-  await gpu.promise
+  if (mode === 'rejected') gpu.reject(new Error('GPU compile failed'))
+  else gpu.resolve()
+  await gpu.promise.catch(() => { /* Rejection must appear in the report. */ })
   if (mode.includes('cache')) {
     const copy = { ...ro, object: { name: 'same mesh', visible: mode === 'visible cache', parent: scene } }
     if (mode === 'unrelated cache') copy.pipeline = {}
@@ -260,15 +281,19 @@ async function lateBuild(mode, load = 1) {
   }
   frame(mode === 'adjacent' ? 35 : mode === 'finish hitch' ? 37 : 16)
   frame()
-  const report = shaderReport(page.__shaderProbe.snapshot(), { before: 1, after: load, cores: 8 })
-  const output = ['webgl', 'webgpu'].flatMap(label =>
-    ['GL errors by phase {}', ...report.lines, 'page errors 0 []'].map(line => label + ': ' + line))
+  const sample = page.__shaderProbe.snapshot(), machine = { before: 1, after: load, cores: 8 }
+  const report = shaderReport(sample, machine)
+  const output = ['webgl-errors', 'webgl', 'webgpu'].flatMap(label => {
+    const pass = label === 'webgl-errors' ? shaderReport(sample, machine, true) : report
+    return ['GL errors by phase {}', ...pass.lines, 'page errors 0 []'].map(line => label + ': ' + line)
+  })
   // Even an accidental success exit and clean marker cannot rescue a failed build.
-  return { ...report, ok: parseGlErrorProbe([...output, 'GL ERROR PROBE: clean'].join('\n'), 0).ok }
+  const parsed = parseGlErrorProbe([...output, 'GL ERROR PROBE: clean'].join('\n'), 0)
+  return { ...report, ...parsed }
 }
 
 test('the production receipt accepts logged, undrawn async work only through its last promise', async () => {
-  for (const mode of ['hidden', 'covered', 'landing']) {
+  for (const mode of ['hidden', 'covered', 'second landing']) {
     const report = await lateBuild(mode)
     assert.equal(report.ok, true, mode)
     assert.equal(report.builds.length, 4)
@@ -277,10 +302,13 @@ test('the production receipt accepts logged, undrawn async work only through its
     assert.equal(report.builds[0].request.exposed, mode !== 'covered')
     assert.equal(report.builds[0].finish.exposed, true)
     assert.ok(report.builds[0].finish.ms > report.builds[0].request.ms)
-    assert.equal(report.builds[0].request.adjacentMs[1], mode === 'landing' ? 48 : 16)
+    if (mode === 'second landing') {
+      assert.ok(report.lines.includes('landing 2 opening frame 7: 16 ms, within late span true'))
+    }
   }
-  for (const mode of ['visible', 'draw', 'shared', 'mount', 'sync', 'unfinished']) {
-    assert.equal((await lateBuild(mode, 12)).ok, false, mode)
+  for (const mode of ['visible', 'covered visible', 'draw', 'shared', 'mount', 'sync', 'unfinished', 'rejected']) {
+    assert.equal((await lateBuild(mode)).ok, false, mode)
+    assert.ok((await lateBuild(mode, 12)).failures.length, mode)
   }
   assert.ok(TIER_FILES.includes('tools/lib/shader-probe.mjs'))
 })
@@ -295,14 +323,47 @@ test('a hidden graph can reuse only its exact async pipeline without a fresh nat
 })
 
 test('a late request or finish fails on a quiet frame hitch, with overloaded samples labelled', async () => {
-  for (const mode of ['request hitch', 'finish hitch', 'adjacent']) {
+  for (const mode of ['request hitch', 'finish hitch', 'adjacent', 'landing']) {
     const quiet = await lateBuild(mode)
     assert.equal(quiet.ok, false, mode)
     assert.equal(quiet.failures[0].problem, 'frame hitch')
     const busy = await lateBuild(mode, 9)
-    assert.equal(busy.ok, true)
+    assert.equal(busy.ok, false)
+    assert.match(busy.reason, /run again on a quiet machine/)
+    const verdict = probeVerdict(false, busy.unmeasured)
+    assert.equal(verdict.code, 3)
+    assert.doesNotMatch(verdict.marker, /clean/)
     assert.match(busy.lines[0], /UNMEASURED/)
   }
+})
+
+test('late spans include both neighbours, every intermediate frame and adjacent pairs across builds', () => {
+  const row = (first, last) => ({ request: { frame: first }, finish: { frame: last }, problem: '' })
+  const sample = { rows: [row(1, 6)], frames: [16, 16, 16, 42, 16, 16, 16, 16] }
+  const quiet = { before: 1, after: 1, cores: 8 }
+  const span = shaderReport(sample, quiet).failures[0].span
+  assert.deepEqual(span.intervalsMs, sample.frames)
+  assert.equal(span.longestMs, 42)
+  assert.equal(span.over33, 1)
+  assert.equal(shaderReport(sample, quiet, true).failures.length, 0)
+  for (const i of [0, 7]) {
+    sample.frames.fill(16)
+    sample.frames[i] = 37
+    assert.equal(shaderReport(sample, quiet).failures.length, 1)
+  }
+  sample.frames = [16, 16, 34, 35, 16, 16]
+  sample.rows = [row(1, 1), row(4, 4)]
+  assert.equal(shaderReport(sample, quiet).failures.length, 2)
+  sample.frames[2] = 16
+  sample.frames[3] = 36
+  assert.equal(shaderReport(sample, quiet).failures.length, 0)
+})
+
+test('a slow landing outside late work is informational, and empty work needs no quiet rerun', () => {
+  const report = shaderReport({ rows: [], frames: [47], openings: [0] }, { before: 12, after: 1, cores: 8 })
+  assert.match(report.lines[1], /landing 1 opening frame 0: 47 ms, within late span false/)
+  assert.equal(probeVerdict(false, report.unmeasured).code, 0)
+  assert.equal(probeVerdict(true, true).code, 1)
 })
 
 test('the extra probe runs name what they built, and never read an unfinished run as clean', () => {

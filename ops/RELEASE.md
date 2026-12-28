@@ -74,11 +74,16 @@ shared heavy slots, not the unit suite, were what made releases slow.
   A covered request that finishes in play appears too. Only async work on an undrawn object
   kept out of play until completion may pass. Synchronous work in view, premature draws,
   visible builds, missing proof and page or graphics errors fail. The `built in play` count
-  covers failures. After the first landing frame, a late request or finish must fit in 36 ms
-  and avoid consecutive frames over 1/30 second. Load above the core count makes only the
-  timing verdict unmeasured. The three extra reports retain their advisory role.
+  covers failures. WebGL repeats the route without per-call error polling for timing.
+  Check every frame from one before each request through one after completion, including
+  any landing frame in that span. Allow at most 36 ms and no consecutive frames over
+  1/30 second. If load exceeds the core count during a timing run with late builds, the
+  probe prints `UNMEASURED` and exits 3. Run it again on a quiet machine. No receipt
+  can use that result. Zero late builds need no timing sample. The three extra reports
+  retain their advisory role.
 - **A probe that never ends.** `tools/gl-error-probe.mjs` gives up after 40 minutes, prints
-  `GL ERROR PROBE: gave up` and exits 2. In the required probe that fails the tier. In one of the three reports it reads `LOOK AT THIS: did not finish` and
+  `GL ERROR PROBE: gave up` and exits 2. That fails the required check. In one of the three
+  reports it reads `LOOK AT THIS: did not finish` and
   fails nothing; the Auto report's limit is 4 minutes (#961).
 - **Frame cost: errors block, timings report** (the owner took the timings out of the verdict;
   the coordinator ruled that errors keep blocking; both 24 December 2026, #1103).

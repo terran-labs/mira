@@ -3,13 +3,16 @@ export function installShaderProbe(w = window) {
   const events = [], frames = [], pending = new Set(), drawn = new WeakSet()
   const groups = new WeakMap(), compiling = new WeakMap()
   const asyncPipelines = new WeakMap()
+  const openings = []
   let current, discovery, last, opening, world
   function exposed() {
     const { game, shell } = w.mira ?? {}
     if (!shell || (['loading', 'second world'].includes(w.__phase) && (!shell.playing || shell.transitioning))) return false
-    const next = w.__phase === 'second world' ? 2 : 1
-    if (world !== next) { world = next; opening = frames.length }
-    return !(game.applyingQuality === true && shell.qualityVeil?.isConnected && shell.qualityVeil.matches('.quality-change-veil'))
+    // The first world can still be on screen while the lobby opens.
+    const next = w.__phase === 'second world' && w.mira.params.get('terrain.look').value !== w.__originLook ? 2 : 1
+    if (world !== next) { world = next; opening = frames.length; openings.push(opening) }
+    if (game.applyingQuality === true && shell.qualityVeil?.isConnected && shell.qualityVeil.matches('.quality-change-veil')) return false
+    return true
   }
   // A camera turn can expose a culled object. Require actual scene exclusion in
   // addition to the submission record, including at the end of the discovery draw.
@@ -181,40 +184,61 @@ export function installShaderProbe(w = window) {
         : batch.problem || (!finish ? 'unfinished build' : '')
       rows.push({ kind, what, request, finish, nativeFinish, problem })
     }
-    return { rows, frames, covered: events.filter(e => !e.request.exposed && !['loading', 'second world'].includes(e.request.phase)).length }
+    return { rows, frames, openings, covered: events.filter(e => !e.request.exposed && !['loading', 'second world'].includes(e.request.phase)).length }
   }
   w.__shaderProbe = { attach, native, snapshot }
 }
 
-// Frame intervals bracket the request and completion, even when a covered
-// request finishes in play. Use the game's long-frame threshold (longFrames.ts).
-export function shaderReport({ rows, frames }, { before, after, cores }) {
-  const measured = Math.max(before, after) <= cores
+// The error pass polls GL after every call. Its frame intervals are diagnostic only.
+export function shaderReport({ rows, frames, openings = [] }, { before, after, cores }, errorPass = false) {
+  const unmeasured = !errorPass && rows.length > 0 && !(Math.max(before, after) <= cores)
   function timing(point) {
     if (!point) return null
     const i = point.frame
-    const ms = [frames[i - 1], frames[i], frames[i + 1]]
-    const long = n => n > 1000 / 30
-    const adjacent = (i - 1 !== point.opening && long(ms[0])) || long(ms[2])
-    const hitch = i !== point.opening && (ms[1] > 36 || (long(ms[1]) && adjacent))
-    return { ...point, adjacentMs: ms, hitch }
+    return { ...point, adjacentMs: [frames[i - 1], frames[i], frames[i + 1]] }
   }
+  // Join adjacent spans before judging consecutive long frames. A pair can
+  // straddle the last neighbour of one build and the first of the next.
+  const covered = new Set()
+  const end = row => row.finish ? row.finish.frame + 1 : frames.length - 1
+  for (const row of rows) {
+    for (let i = row.request.frame - 1; i <= end(row); i++) covered.add(i)
+  }
+  const long = i => covered.has(i) && frames[i] > 1000 / 30
   const builds = rows.map(row => {
     const request = timing(row.request), finish = timing(row.finish), nativeFinish = timing(row.nativeFinish)
-    const exposed = [request, finish, nativeFinish].filter(p => p?.exposed)
-    let problem = row.problem
-    if (exposed.some(p => p.adjacentMs.some(ms => !Number.isFinite(ms)))) problem ||= 'missing frame evidence'
-    if (measured && exposed.some(p => p.hitch)) problem ||= 'frame hitch'
-    return { what: row.what, request, finish, ...(nativeFinish && { nativeFinish }), problem }
+    const firstFrame = request.frame - 1
+    const lastFrame = end(row)
+    const intervalsMs = []
+    let longestMs = 0, over33 = 0, hitch = false, problem = row.problem
+    for (let i = firstFrame; i <= lastFrame; i++) {
+      const ms = frames[i]
+      intervalsMs.push(ms)
+      if (!Number.isFinite(ms)) problem ||= 'missing frame evidence'
+      longestMs = Math.max(longestMs, ms)
+      if (long(i)) over33++
+      if (ms > 36 || (long(i) && (long(i - 1) || long(i + 1)))) hitch = true
+    }
+    if (!errorPass && !unmeasured && hitch) problem ||= 'frame hitch'
+    const span = { firstFrame, lastFrame, intervalsMs, longestMs, over33, hitch }
+    return { what: row.what, request, finish, ...(nativeFinish && { nativeFinish }), span, problem }
   })
   const failures = builds.filter(b => b.problem)
   const byPhase = {}
   for (const b of failures) (byPhase[b.request.phase] ??= []).push(b.what + ': ' + b.problem)
   const warm = rows.filter(r => r.kind === 'pipeline' && !r.problem).length
+  const status = errorPass ? 'error pass only' : !rows.length ? 'no late work' : unmeasured ? 'UNMEASURED (load)' : 'measured'
   const lines = [
-    `late builds ${builds.length}, undrawn async pipelines ${warm}, allowed ${builds.length - failures.length}, failed ${failures.length}; frames ${measured ? 'measured' : 'UNMEASURED (load)'} ${JSON.stringify({ before, after, cores })}`,
+    `late builds ${builds.length}, undrawn async pipelines ${warm}, failed ${failures.length}; frames ${status} ${JSON.stringify({ before, after, cores })}`,
     ...builds.map(b => `${b.problem || 'undrawn async warm-up'} ${JSON.stringify(b)}`),
+    ...openings.map((i, index) => `landing ${index + 1} opening frame ${i}: ${frames[i]} ms, within late span ${covered.has(i)}`),
     `built in play ${failures.length} ${JSON.stringify(byPhase)}`,
   ]
-  return { builds, failures, lines }
+  return { builds, failures, lines, unmeasured }
+}
+
+export function probeVerdict(failed, unmeasured) {
+  if (failed) return { marker: 'GL ERROR PROBE: FAILED', code: 1 }
+  if (unmeasured) return { marker: 'GL ERROR PROBE: UNMEASURED, run again on a quiet machine', code: 3 }
+  return { marker: 'GL ERROR PROBE: clean', code: 0 }
 }

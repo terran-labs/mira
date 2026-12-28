@@ -843,11 +843,15 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   async request if it creates no new native shader or program. The probe follows that
   promise and logs both ends of each late build, including requests made
   under cover that finish in view.
-  For each exposed request and finish after the first landing frame, the frame must take
-  at most 36 ms and must not be one of two consecutive frames over 1/30 second. The probe
-  logs the neighbouring animation frame intervals. If the one minute load exceeds the core
-  count before or after a backend run, it marks timings unmeasured. All build and error
-  checks still apply.
+  Allow at most one skipped 60 Hz refresh per spaced item. Each frame from one before
+  the request through one after completion must take at most 36 ms. Two successive
+  intervals over 1/30 second fail even across two spans. Each record lists the intervals,
+  their maximum and the number over 1/30 second. The landing frame counts if it falls
+  inside a span. Otherwise its duration is informational.
+  WebGL checks errors after every call, then repeats the route without per-call polling
+  to measure time. If the one minute load exceeds the core count before or after a timing
+  run with late builds, the probe requires a quiet rerun. Zero late builds need no timing
+  sample. Build and error checks apply on every pass.
   The production tier then runs it once more at Ultra on WebGPU,
   dropping the post effects and bringing them back as automatic quality does on a slow machine, and
   once more at High on a trip of its own: a hovercraft in Glacial, the lobby, down into Tropic and

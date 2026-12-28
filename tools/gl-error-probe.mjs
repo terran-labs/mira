@@ -20,7 +20,7 @@
 // steps (#961). It prints what each step built in view, and only reports. Every other pass names a
 // level, which stops Auto, so none could see the grass and mist rebuild at a level change (#943).
 import { availableParallelism, loadavg } from 'node:os'
-import { installShaderProbe, shaderReport } from './lib/shader-probe.mjs'
+import { installShaderProbe, probeVerdict, shaderReport } from './lib/shader-probe.mjs'
 import { chromium } from 'playwright-core'
 import { serveStable } from './serve-stable.mjs'
 import { checkProfile, PHONE } from './lib/phone-page.mjs'
@@ -40,17 +40,21 @@ const seed = second ? 406384 : 4, vehicle = second ? 'hovercraft' : 'buggy'
 // The whole run is bounded: a page that stops answering must not hold a release or a heavy slot.
 const LIMIT_MIN = process.env.MIRA_PROBE_AUTO ? 4 : 40
 setTimeout(() => { console.log(`GL ERROR PROBE: gave up after ${LIMIT_MIN} minutes`); process.exit(2) }, LIMIT_MIN * 60 * 1000).unref()
-let failed = false
+let failed = false, unmeasured = false
 const app = await serveStable({ dir, port: 0 })
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 if (process.env.MIRA_PROBE_AUTO) await autoPass()
 else for (const planet of planets) {
 for (const backend of backends) {
-const label = planets.length > 1 ? `${planet}/${backend}` : backend
+// GL error polling serializes the driver. Repeat the same route on a fresh
+// page with only the build hooks for pacing. Both passes enforce draw safety.
+let errorPassBuilds = 0
+for (const errorPass of backend === 'webgl' ? [true, false] : [false]) {
+const label = (planets.length > 1 ? `${planet}/${backend}` : backend) + (errorPass ? '-errors' : '')
 const page = await browser.newPage(phone ? PHONE : { viewport: { width: 1440, height: 900 } })
 const before = loadavg()[0]
 await page.addInitScript(installShaderProbe)
-await page.addInitScript(() => {
+await page.addInitScript((pollGL) => {
   const log = window.__glErrors = []
   window.__phase = 'loading'
   const proto = WebGL2RenderingContext.prototype
@@ -73,6 +77,7 @@ await page.addInitScript(() => {
   }
   const builds = new Set(['createShader', 'compileShader', 'createProgram', 'linkProgram'])
   for (const name of Object.getOwnPropertyNames(proto)) {
+    if (!pollGL && !builds.has(name)) continue
     if (name === 'getError' || name === 'constructor') continue
     const d = Object.getOwnPropertyDescriptor(proto, name)
     if (!d || typeof d.value !== 'function') continue
@@ -80,6 +85,7 @@ await page.addInitScript(() => {
     proto[name] = function (...args) {
       if (builds.has(name)) window.__shaderProbe.native(name, this.canvas.className)
       const r = f.apply(this, args)
+      if (!pollGL) return r
       const e = proto.getError.call(this)
       const inPhase = log.filter((x) => x.phase === window.__phase).length
       if (e !== 0 && inPhase < 400) {
@@ -89,7 +95,7 @@ await page.addInitScript(() => {
       return r
     }
   }
-})
+}, errorPass)
 const errors = []
 page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
 page.on('pageerror', (e) => errors.push(e.message))
@@ -149,7 +155,7 @@ await page.evaluate((asPlayed) => { window.__phase = 'play'; const { params, gam
 await page.waitForTimeout(5000)
 // Settled: which named materials draw, and with a linked program, over 30 frames.
 const NAMES = ['paint showroom 1', 'Smooth tyres and chrome rings showroom 1', 'Stators showroom 1', 'Shocks showroom 1', 'Suspension arms showroom 1']
-const drawn = await page.evaluate(async (names) => {
+const drawn = !errorPass ? {} : await page.evaluate(async (names) => {
   const b = window.mira.game.renderer.backend, gl = b.gl, draw = b.draw, seen = {}
   // Linked programs are a WebGL question; on WebGPU the build counts below cover it.
   if (!gl) return seen
@@ -186,7 +192,12 @@ await phase('switch back to buggy', () => window.mira.swapVehicle('buggy'))
 } else {
   // As a player does it: the lobby, a tap on the planet, the flight down, then driving. In the hovercraft, whose glass
   // the live beta built in the second world (24 December 2026).
-  const look = await page.evaluate(() => { window.__phase = 'second world'; window.mira.shell.openMenu(); return window.mira.params.get('terrain.look').value })
+  const look = await page.evaluate(() => {
+    window.__originLook = window.mira.params.get('terrain.look').value
+    window.__phase = 'second world'
+    window.mira.shell.openMenu()
+    return window.__originLook
+  })
   await page.waitForTimeout(3000)
   await page.evaluate((id) => window.mira.shell.tapWorld(id), second)
   const arrived = await page.waitForFunction((was) => window.mira.params.get('terrain.look').value !== was && window.mira.shell.playing && !window.mira.shell.transitioning, look, { timeout: 120000 }).then(() => true, () => false)
@@ -202,16 +213,24 @@ await phase('switch back to buggy', () => window.mira.swapVehicle('buggy'))
   if (arrived) console.log(`${label}: second world entered: ${second} (look ${to.look}, seed ${to.seed}), ${await page.evaluate(() => window.mira.player.kind)}, throttle held 30 s, ended ${Math.round(Math.hypot(to.x - from.x, to.z - from.z))} m from the start`)
 }
 // Leave a full neighbour on each side of the last completion.
-const { log, gpuErrors, snapshot, waits, veilStillUp } = await page.evaluate(async () => {
+const { log, lastError, gpuErrors, snapshot, waits, veilStillUp } = await page.evaluate(async () => {
   for (let i = 0; i < 3; i++) await new Promise(r => requestAnimationFrame(r))
   return {
+    lastError: window.mira.game.renderer.backend.gl?.getError(),
     log: window.__glErrors, gpuErrors: window.__gpuErrors, snapshot: window.__shaderProbe.snapshot(),
     waits: window.__qualityWaits, veilStillUp: !!window.mira.shell.qualityVeil?.isConnected,
   }
 })
+if (lastError) log.push({ phase: 'end', name: 'getError', error: lastError })
 errors.push(...gpuErrors)
 const load = { before, after: loadavg()[0], cores: availableParallelism() }
-const { failures, lines } = shaderReport(snapshot, load)
+const { failures, lines, builds, unmeasured: busy } = shaderReport(snapshot, load, errorPass)
+if (errorPass) errorPassBuilds = builds.length
+else if (errorPassBuilds && !builds.length) {
+  console.log(`${label}: UNMEASURED, timing pass did not reproduce late builds`)
+  unmeasured = true
+}
+unmeasured ||= busy
 const byPhase = {}
 for (const e of log) { const k = `${e.phase}: ${e.name} ${e.error}`; byPhase[k] = byPhase[k] ?? { count: 0, firstFrame: e.frame, centre: e.centre, playing: e.playing, transitioning: e.transitioning }; byPhase[k].count++; byPhase[k].lastFrame = e.frame; byPhase[k].lastTransitioning = e.transitioning }
 console.log(`${label}: entry (play, no transition) at frame ${entry.frame}, ${(entry.t / 1000).toFixed(1)} s after navigation; quality level ${quality}`)
@@ -224,11 +243,13 @@ if (veilStillUp || log.length || failures.length || errors.length || Object.valu
 await page.close()
 }
 }
+}
 await browser.close()
 await app.close?.()
 if (process.env.MIRA_PROBE_AUTO) { console.log('AUTO PASS: finished'); process.exit(0) }
-console.log(failed ? 'GL ERROR PROBE: FAILED' : 'GL ERROR PROBE: clean')
-process.exit(failed ? 1 : 0)
+const verdict = probeVerdict(failed, unmeasured)
+console.log(verdict.marker)
+process.exit(verdict.code)
 
 /** Every step Auto can take in play from Cinematic on a phone, each forced once (#961). Prints one line of JSON. */
 async function autoPass() {

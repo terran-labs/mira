@@ -99,9 +99,11 @@ What the code enforces about these (`tools/release-tiers.mjs`, read 24 December 
 - The production `gl-error-probe` rejects page and graphics errors, synchronous builds in play
   and builds for visible or previously drawn objects. An async warm-up can pass only when the
   object stays excluded and undrawn until the promise resolves. A draw before completion fails.
-  The probe logs late requests and finishes, even across reveal. After the opening landing
-  frame, a request or finish frame over 36 ms or in a pair over 1/30 second each fails on a
-  quiet machine. Above the core count, load invalidates timing alone. See section 6 of
+  The probe logs late requests and finishes, even across reveal. From one frame before
+  each request through one after completion, any interval over 36 ms or two consecutive
+  intervals over 1/30 second fail. This includes a landing frame inside that span. The
+  WebGL error and timing passes run separately. Overloaded timing with late work blocks
+  the receipt until a quiet rerun. See section 6 of
   `docs/PERFORMANCE-STANDARDS.md` and the decision of 28 December 2026 (#1130, #1477).
 - `quality-frame-cost` fails on a page error or a WebGL error, and when it has not drawn all six levels
   on both backends. Its timings are a report.

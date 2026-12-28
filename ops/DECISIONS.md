@@ -6,8 +6,9 @@ One entry per owner decision: date, what was decided, why, and what it changes.
 
 **Decided** by the owner on question card `0e324a7c`. After reveal, allow async shader
 warm-ups only for undrawn objects excluded from play until their promises resolve.
-Check actual renderer submissions. Never exempt a name, a distance or an object that a
-camera turn could expose.
+Allow at most one skipped 60 Hz refresh per spaced item, at most 36 ms, never on adjacent
+frames. Keep visible and blocking compiles failing. Check the renderer's draw record,
+log every late build and prove the gate rejects a visible build with a negative test.
 
 **Why.** A hidden cave stand-in can prepare a shader without drawing it. A visible mesh
 such as the lava bank stones must never trigger that work in play.
@@ -15,9 +16,14 @@ such as the lava bank stones must never trigger that work in play.
 **What it changes.** The production probe fails synchronous compilation after reveal,
 visible or previously drawn builds, exposure or drawing before completion, and uncaught
 page, WebGL or WebGPU errors. Log every late build and its timing, including covered
-requests that finish after reveal. Check request and finish frames after the opening
-landing frame for a maximum of 36 ms and no consecutive long frames. Report overloaded
-timings as unmeasured. Keep the production receipt rules.
+requests that finish after reveal.
+
+**Engineering choices.** Check every interval from one frame before the request through
+one frame after completion. Count adjacent long frames even across neighbouring spans.
+Biomes measured 43 to 48 ms on the first landing frame of a Pixel 11 Pro without late
+builds. Print that frame separately. It has no exemption if a late build overlaps it.
+Time WebGL separately from error polling. When load prevents measuring late work, require
+a quiet rerun before accepting a production receipt.
 
 ## Friday 25 December (about 10:00 AM PST): pitch moonshots before connected quota runs out
 
