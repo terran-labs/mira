@@ -1,26 +1,32 @@
 import * as T from 'three/webgpu'
+import { retire } from '../../core/retire'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { lodWholeShape, uploadLod, type LodLevelMesh } from './lodInstances'
 import { lodWarmer } from './lodWarm'
 
-type MakeMaterial = () => T.Material
+/** How the ring gets its masked material: made at the first play frame and thrown away with the ring, or the owner's own. */
+type EdgeMaterial = (() => T.Material) | T.Material
 
 /**
  * Opaque solids keep their early depth rejection. Only instances losing pixels
  * use the extra draw. Share vertex data, never the streams of packed instances.
  * Keep the extra meshes out of the scene and the covered warmup until play.
+ *
+ * That builds the masked shader in play, about a second after the reveal. An owner whose edges are in sight that
+ * early hands over a material of its own instead, puts one edge mesh in its covered preparation and keeps the
+ * material for as long as it lives: a rebuild then plants new meshes on the shader already built (#1477).
  */
 export class LodRing {
-  private readonly copies: { mesh: T.InstancedMesh; make: MakeMaterial }[] = []
-  private readonly materials = new Map<MakeMaterial, T.Material>()
+  private readonly copies: { mesh: T.InstancedMesh; make: EdgeMaterial }[] = []
+  private readonly materials = new Map<EdgeMaterial, T.Material>()
   private readonly pairs: { inner: LodLevelMesh; outer: LodLevelMesh }[] = []
   private cancel?: () => void
   private compiled = false
   ready = false
 
-  copy(source: T.InstancedMesh, make: MakeMaterial): T.InstancedMesh {
+  copy(source: T.InstancedMesh, make: EdgeMaterial): T.InstancedMesh {
     const count = source.instanceMatrix.count
-    const mesh = new T.InstancedMesh(lodWholeShape(source.geometry, count), source.material, count)
+    const mesh = new T.InstancedMesh(lodWholeShape(source.geometry, count), typeof make === 'function' ? source.material : make, count)
     mesh.name = source.name + ' edge'
     mesh.receiveShadow = source.receiveShadow
     mesh.frustumCulled = source.frustumCulled
@@ -32,7 +38,7 @@ export class LodRing {
   }
 
   /** For batches written by placeLod. */
-  add(inner: LodLevelMesh, make: MakeMaterial, handover: boolean): LodLevelMesh {
+  add(inner: LodLevelMesh, make: EdgeMaterial, handover: boolean): LodLevelMesh {
     inner.handover = handover
     const mesh = this.copy(inner.mesh, make)
     const fade = mesh.geometry.getAttribute('lodFade') as T.InstancedBufferAttribute
@@ -50,7 +56,7 @@ export class LodRing {
       const warm: T.Mesh[] = []
       for (const { mesh, make } of this.copies) {
         if (!this.materials.has(make)) {
-          this.materials.set(make, make())
+          this.materials.set(make, typeof make === 'function' ? make() : make)
           warm.push(mesh)
         }
         mesh.material = this.materials.get(make)!
@@ -76,12 +82,14 @@ export class LodRing {
     this.cancel?.()
     this.cancel = undefined
     for (const { inner } of this.pairs) inner.ring = undefined
-    for (const { mesh } of this.copies) {
+    for (const { mesh, make } of this.copies) {
       mesh.removeFromParent()
-      deferTextureDispose(mesh)
+      // The owner's material outlives this ring: its shader goes over to the next mesh (retire.ts).
+      if (typeof make === 'function') deferTextureDispose(mesh)
+      else retire(mesh)
       deferTextureDispose(mesh.geometry)
     }
-    for (const material of this.materials.values()) deferTextureDispose(material)
+    for (const [make, material] of this.materials) if (typeof make === 'function') deferTextureDispose(material)
     this.materials.clear()
     this.copies.length = this.pairs.length = 0
     this.ready = this.compiled = false

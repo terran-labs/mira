@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { DataUtils, GLSLNodeBuilder, Object3D, WebGPURenderer, WGSLNodeBuilder } from 'three/webgpu'
+import { DataUtils, GLSLNodeBuilder, type MeshStandardNodeMaterial, Object3D, WebGPURenderer, WGSLNodeBuilder } from 'three/webgpu'
 import { float, vec2 } from 'three/tsl'
 import { params } from '../../shared/params'
 import { lavaBankEmbers, lavaBankMargin, lavaBankRocks, lavaBankStyle } from '../../shared/previewParams'
@@ -513,11 +513,12 @@ describe('lobes and clinker', () => {
 
   // The covered preparation plants a few stand-in stones so the shader is built early, then plants the world's own.
   // Freed in the swap, the stand-ins took the shader with them, and the first stone the player saw built it again
-  // in play (#1058).
-  it('keeps the stand-in stones until the real ones hold their shader', () => {
+  // in play (#1058). The masked edge stones have a shader of their own, and need the same (#1477).
+  it.each(['whole', 'edge'])('keeps the %s stand-in stones until the real ones hold their shader', which => {
     const rocks = new LavaBankRocks(new Object3D())
     rocks.rebuild({ strips: [], discs: [{ x: 0, z: 0, radius: 2, surface: 1 }], worldSize: 64 }, { size: 64, heightAt: () => 0, roadDistanceAt: () => 1e6 }, 1)
-    const [standIn] = rocks.precompileMeshes()
+    const prepared = () => [...rocks.precompileMeshes()].filter(m => !!(m.material as MeshStandardNodeMaterial).maskNode === (which === 'edge'))
+    const [standIn] = prepared()
     let freed = false
     standIn.addEventListener('dispose' as never, () => { freed = true })
     const shader = { usedTimes: 1 }, drawn = { object: standIn }
@@ -527,6 +528,10 @@ describe('lobes and clinker', () => {
     }
     rocks.rebuild({ strips: sources.strips, discs: [], worldSize: 0 }, channel, 7)
     expect(rocks.planted).toBeGreaterThan(60)
+    const [real] = prepared()
+    expect(real.material, 'the same surface, or its shader is built again').toBe(standIn.material)
+    expect(real.receiveShadow).toBe(standIn.receiveShadow)
+    expect(Object.keys(real.geometry.attributes).sort()).toEqual(Object.keys(standIn.geometry.attributes).sort())
     for (let i = 0; i < RETIRE_FRAMES; i++) freeRetired(renderer)
     expect(freed).toBe(false)
     shader.usedTimes = 2 // a real stone has drawn with it
