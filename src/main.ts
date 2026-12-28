@@ -19,7 +19,7 @@ import { initializeFrozenResources } from './core/frozenResources'
 import { ResumeSession, RESUME_KEY } from './core/resume'
 import { applyStartWorld, refuseNewerLink } from './core/startWorld'
 import { createWorldEntry, freshVehicle, seatAfterRebuild } from './core/worldEntry'
-import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, freshAlpineWorldCode, randomSeed } from './world/planets'
+import { applyPlanet, currentPlanet, encodeWorld, freshAlpineWorldCode, randomSeed } from './world/planets'
 import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
 import { lobbyTwinsEnabled } from './core/twinPreview'
 import { privateTwinURL } from './ui/galaxy/privateTwinInvite'
@@ -755,7 +755,7 @@ async function main(): Promise<void> {
     const botKinds = bots.remote && sessionNetwork
       ? Array.from(sessionNetwork.players.values()).filter(player => player.bot).map(player => player.kind)
       : bots.vehicles.map(bot => bot.kind)
-    return diagnosticReport(game.quality.getPerformanceSnapshot(), slot.current.kind, botKinds, currentWorldName(), currentPlanet().label,
+    return diagnosticReport(game.quality.getPerformanceSnapshot(), slot.current.kind, botKinds, shell.placeName(), currentPlanet().label,
       sessionNetwork?.diagnosticLine(), game.quality.levelChanges, audio.musicReportLine, game.diagnosticRenderSize()) + '\n' + gpuResourceLine(game.renderer.info) + '\n' + glassDiagnostics() + '\n' + screenEdgesLine() +
       // Refraction copies the frame mid-pass; not yet measured on a phone (world/water/refraction.ts).
       '\nWater refraction: ' + refractionState(game.renderer) +

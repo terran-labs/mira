@@ -1326,33 +1326,75 @@ function closeArcEndsWithLoops(
   const spaceBases = data.spaceBases ?? []
   const caverns = data.caverns ?? []
   const isVolcanic = data.settings.kind === KIND_VOLCANIC
-  const lavaRivers = isVolcanic ? data.lava.rivers : []
-  const lavaPools = isVolcanic ? data.lava.pools : []
-  const riverClear = ROAD_FLAT_HALF + ROAD_SHOULDER + 14.5 // > lava.ts ROAD_CLEARANCE (35.1 m)
-  const clearOfPostLandmarks = (x: number, z: number): boolean => {
+  const lavaRivers = data.lava.rivers
+  const lavaPools = data.lava.pools
+  const lavaLake = data.lava.lake
+  const strictRiverClear = ROAD_FLAT_HALF + ROAD_SHOULDER + 14.5 // > lava.ts ROAD_CLEARANCE (35.1 m)
+  const cell = data.cell
+  // 0 = full ROAD_CLEARANCE (strict, always used on volcanic), 1 = shoulder-clear, 2 = carriageway-clear
+  // (used only when an existing fording/spillway arc end itself sits near a stream, verified not to bury it).
+  const clearOfPostLandmarks = (x: number, z: number, riverMode: 0 | 1 | 2): boolean => {
     for (let i = 0; i < spaceBases.length; i++) {
       const sb = spaceBases[i]
       const lim = Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + ROAD_FLAT_HALF + ROAD_SHOULDER + 8
       if (sq(x - sb.x) + sq(z - sb.z) < lim * lim) return false
     }
     if (nearCavern(data, x, z, ROAD_FLAT_HALF + 8)) return false
+    if (lavaLake && arc.kind !== 'rim') {
+      const lakeLim = lavaLake.radius + ROAD_FLAT_HALF + ROAD_SHOULDER + 2
+      if (sq(x - lavaLake.x) + sq(z - lavaLake.z) < lakeLim * lakeLim) return false
+    }
     for (let i = 0; i < lavaRivers.length; i++) {
       const r = lavaRivers[i]
       const b = r.bounds
-      if (x >= b.minX - riverClear && x <= b.maxX + riverClear && z >= b.minZ - riverClear && z <= b.maxZ + riverClear) {
-        if (withinPolyline(r.points, false, x, z, riverClear)) return false
+      const rClear = isVolcanic || riverMode === 0
+        ? strictRiverClear
+        : riverMode === 1
+          ? ROAD_FLAT_HALF + ROAD_SHOULDER + r.width * 0.5 + 2
+          : ROAD_FLAT_HALF + r.width * 0.5 + 3
+      if (x >= b.minX - rClear && x <= b.maxX + rClear && z >= b.minZ - rClear && z <= b.maxZ + rClear) {
+        if (withinPolyline(r.points, false, x, z, rClear)) return false
       }
       if (r.source) {
-        const srcLim = ROAD_FLAT_HALF + ROAD_SHOULDER + r.source.radius + 1.5
+        const srcLim = (riverMode === 2 ? ROAD_FLAT_HALF + 3 : ROAD_FLAT_HALF + ROAD_SHOULDER + 1.5) + r.source.radius
         if (sq(x - r.source.x) + sq(z - r.source.z) < srcLim * srcLim) return false
       }
     }
     for (let i = 0; i < lavaPools.length; i++) {
       const p = lavaPools[i]
-      const lim = p.radius + ROAD_FLAT_HALF + ROAD_SHOULDER + 2
+      const lim = p.radius + (riverMode === 2 ? ROAD_FLAT_HALF + 3 : ROAD_FLAT_HALF + ROAD_SHOULDER + 2)
       if (sq(x - p.x) + sq(z - p.z) < lim * lim) return false
     }
     return true
+  }
+
+  const loopBuriesStream = (loopPts: readonly RoadPoint[]): boolean => {
+    const reach = ROAD_FLAT_HALF + ROAD_SHOULDER
+    for (let i = 0; i < lavaRivers.length; i++) {
+      const r = lavaRivers[i]
+      const wet = r.width * 0.5
+      const checkLim = reach + wet + cell + 1
+      for (let j = 0; j < r.points.length; j++) {
+        const q = r.points[j]
+        let bestD2 = checkLim * checkLim
+        let bestY = 0
+        for (let k = 0; k < loopPts.length - 1; k++) {
+          const a = loopPts[k], b = loopPts[k + 1]
+          const dx = b.x - a.x, dz = b.z - a.z, len2 = dx * dx + dz * dz
+          let t = len2 > 0 ? ((q.x - a.x) * dx + (q.z - a.z) * dz) / len2 : 0
+          t = t < 0 ? 0 : t > 1 ? 1 : t
+          const d2 = sq(a.x + dx * t - q.x) + sq(a.z + dz * t - q.z)
+          if (d2 < bestD2) { bestD2 = d2; bestY = a.y + (b.y - a.y) * t }
+        }
+        if (bestD2 >= checkLim * checkLim) continue
+        const h0 = s.heightAt(q.x, q.z)
+        if (h0 >= q.y) continue
+        const d = Math.max(0, Math.sqrt(bestD2) - 1)
+        const w = smoothstep(reach, ROAD_FLAT_HALF, d)
+        if (h0 + (bestY - h0) * w >= q.y - 0.15) return true
+      }
+    }
+    return false
   }
 
   const buildEndLoop = (isStart: boolean): Road | null => {
@@ -1360,85 +1402,91 @@ function closeArcEndsWithLoops(
     const stepDir = isStart ? 1 : -1
     const p0 = pts[endIdx]
     const signs = arc.kind === 'rim' ? [1] : [1, -1]
-    const scales = arc.kind === 'rim' ? [1.0, 0.82] : [1.25, 1.0, 0.85, 0.68, 0.55]
-    const spans = arc.kind === 'rim' ? [loopRadius * 2.5] : [loopRadius * 2.5, loopRadius * 1.8, loopRadius * 1.4]
-    // First pass avoids other roads cleanly; fallback relaxes road keepout near junctions
-    // so an open spillway end is never left unconnected (#1325).
-    for (const checkAvoid of [true, false]) {
-      const maxCurv = checkAvoid ? 0.12 : 0.145
-      for (const targetSpan of spans) {
-        let rejoinIdx = endIdx
-        let acc = 0
-        while (rejoinIdx + stepDir >= 1 && rejoinIdx + stepDir <= n - 2 && acc < targetSpan) {
-          const cur = pts[rejoinIdx]
-          const nxt = pts[rejoinIdx + stepDir]
-          acc += Math.sqrt(sq(nxt.x - cur.x) + sq(nxt.z - cur.z))
-          rejoinIdx += stepDir
-        }
-        if (rejoinIdx === endIdx) continue
-        const q = pts[rejoinIdx]
-        const [ix, iz] = normalize2(q.x - p0.x, q.z - p0.z)
-        // Radial outward vector from volcano centre, orthogonalised to chord I.
-        let nx = p0.x - vx
-        let nz = p0.z - vz
-        const proj = nx * ix + nz * iz
-        nx -= proj * ix
-        nz -= proj * iz
-        ;[nx, nz] = normalize2(nx, nz)
-        for (const sign of signs) {
-          for (const sc of scales) {
-            const bulge = loopRadius * sc
-            const c1x = p0.x + sign * nx * bulge + ix * (loopRadius * 0.28)
-            const c1z = p0.z + sign * nz * bulge + iz * (loopRadius * 0.28)
-            const c2x = q.x + sign * nx * bulge - ix * (loopRadius * 0.28)
-            const c2z = q.z + sign * nz * bulge - iz * (loopRadius * 0.28)
-            const approxLen =
-              Math.sqrt(sq(c1x - p0.x) + sq(c1z - p0.z)) +
-              Math.sqrt(sq(c2x - c1x) + sq(c2z - c1z)) +
-              Math.sqrt(sq(q.x - c2x) + sq(q.z - c2z))
-            const count = Math.max(10, Math.ceil(approxLen / STEP))
-            const loopPts: RoadPoint[] = []
-            let ok = true
-            for (let j = 0; j <= count; j++) {
-              const t = j / count
-              const u = 1 - t
-              const a = u * u * u
-              const b = 3 * u * u * t
-              const c = 3 * u * t * t
-              const d = t * t * t
-              const x = j === 0 ? p0.x : j === count ? q.x : a * p0.x + b * c1x + c * c2x + d * q.x
-              const z = j === 0 ? p0.z : j === count ? q.z : a * p0.z + b * c1z + c * c2z + d * q.z
-              if (j > 0 && j < count) {
-                if (Math.abs(x) > half - 22 || Math.abs(z) > half - 22) { ok = false; break }
-                if (rayDist2D(x - vx, z - vz, sx, sz) < clearance) { ok = false; break }
-                if (!clearOfPostLandmarks(x, z)) { ok = false; break }
-                if (checkAvoid && avoidBoxes.length > 0 && pointNearBoxes(avoidBoxes, x, z, avoidDist)) { ok = false; break }
+    const riverModes: readonly (0 | 1 | 2)[] = isVolcanic ? [0] : [0, 1, 2]
+    for (const riverMode of riverModes) {
+      const scales = arc.kind === 'rim'
+        ? (riverMode === 0 ? [1.0, 0.82] : [1.0, 0.82, 0.65])
+        : [1.25, 1.0, 0.85, 0.68, 0.55]
+      const spans = arc.kind === 'rim'
+        ? (riverMode === 0 ? [loopRadius * 2.5] : [loopRadius * 2.5, loopRadius * 1.8])
+        : [loopRadius * 2.5, loopRadius * 1.8, loopRadius * 1.4]
+      for (const checkAvoid of [true, false]) {
+        const maxCurv = checkAvoid ? 0.12 : 0.145
+        for (const targetSpan of spans) {
+          let rejoinIdx = endIdx
+          let acc = 0
+          while (rejoinIdx + stepDir >= 1 && rejoinIdx + stepDir <= n - 2 && acc < targetSpan) {
+            const cur = pts[rejoinIdx]
+            const nxt = pts[rejoinIdx + stepDir]
+            acc += Math.sqrt(sq(nxt.x - cur.x) + sq(nxt.z - cur.z))
+            rejoinIdx += stepDir
+          }
+          if (rejoinIdx === endIdx) continue
+          const q = pts[rejoinIdx]
+          const [ix, iz] = normalize2(q.x - p0.x, q.z - p0.z)
+          // Radial outward vector from volcano centre, orthogonalised to chord I.
+          let nx = p0.x - vx
+          let nz = p0.z - vz
+          const proj = nx * ix + nz * iz
+          nx -= proj * ix
+          nz -= proj * iz
+          ;[nx, nz] = normalize2(nx, nz)
+          for (const sign of signs) {
+            for (const sc of scales) {
+              const bulge = loopRadius * sc
+              const c1x = p0.x + sign * nx * bulge + ix * (loopRadius * 0.28)
+              const c1z = p0.z + sign * nz * bulge + iz * (loopRadius * 0.28)
+              const c2x = q.x + sign * nx * bulge - ix * (loopRadius * 0.28)
+              const c2z = q.z + sign * nz * bulge - iz * (loopRadius * 0.28)
+              const approxLen =
+                Math.sqrt(sq(c1x - p0.x) + sq(c1z - p0.z)) +
+                Math.sqrt(sq(c2x - c1x) + sq(c2z - c1z)) +
+                Math.sqrt(sq(q.x - c2x) + sq(q.z - c2z))
+              const count = Math.max(10, Math.ceil(approxLen / STEP))
+              const loopPts: RoadPoint[] = []
+              let ok = true
+              for (let j = 0; j <= count; j++) {
+                const t = j / count
+                const u = 1 - t
+                const a = u * u * u
+                const b = 3 * u * u * t
+                const c = 3 * u * t * t
+                const d = t * t * t
+                const x = j === 0 ? p0.x : j === count ? q.x : a * p0.x + b * c1x + c * c2x + d * q.x
+                const z = j === 0 ? p0.z : j === count ? q.z : a * p0.z + b * c1z + c * c2z + d * q.z
+                if (j > 0 && j < count) {
+                  if (Math.abs(x) > half - 22 || Math.abs(z) > half - 22) { ok = false; break }
+                  if (rayDist2D(x - vx, z - vz, sx, sz) < clearance) { ok = false; break }
+                  if (!clearOfPostLandmarks(x, z, riverMode)) { ok = false; break }
+                  if (checkAvoid && avoidBoxes.length > 0 && pointNearBoxes(avoidBoxes, x, z, avoidDist)) { ok = false; break }
+                }
+                // On the flat summit rim, interpolate smoothly between the two rim heights so the
+                // turnaround loop stays level on the summit shelf without dipping over the outer slope.
+                const y = j === 0 ? p0.y
+                  : j === count ? q.y
+                  : arc.kind === 'rim' ? p0.y + (q.y - p0.y) * t
+                  : s.heightAt(x, z)
+                if (!dryOrMars && arc.kind !== 'rim' && j > 0 && j < count && y < 2.0) { ok = false; break }
+                if (dryOrMars && arc.kind !== 'rim' && j > 0 && j < count && y < -62.0) { ok = false; break }
+                loopPts.push({ x, y, z })
               }
-              // On the flat summit rim, interpolate smoothly between the two rim heights so the
-              // turnaround loop stays level on the summit shelf without dipping over the outer slope.
-              const y = j === 0 ? p0.y
-                : j === count ? q.y
-                : arc.kind === 'rim' ? p0.y + (q.y - p0.y) * t
-                : s.heightAt(x, z)
-              if (!dryOrMars && arc.kind !== 'rim' && j > 0 && j < count && y < 2.0) { ok = false; break }
-              if (dryOrMars && arc.kind !== 'rim' && j > 0 && j < count && y < -62.0) { ok = false; break }
-              loopPts.push({ x, y, z })
+              if (!ok) continue
+              profile(loopPts, false, p0.y, q.y)
+              // Verify pinned junctions held within 0.5 m and vertical curvature stays smooth.
+              if (Math.abs(loopPts[0].y - p0.y) > 0.5 || Math.abs(loopPts[loopPts.length - 1].y - q.y) > 0.5) continue
+              if (riverMode === 2 && loopBuriesStream(loopPts)) continue
+              let smooth = true
+              for (let j = 0; j < loopPts.length - 4; j++) {
+                const d0 = Math.sqrt(sq(loopPts[j + 2].x - loopPts[j].x) + sq(loopPts[j + 2].z - loopPts[j].z))
+                const d1 = Math.sqrt(sq(loopPts[j + 4].x - loopPts[j + 2].x) + sq(loopPts[j + 4].z - loopPts[j + 2].z))
+                if (d0 < 1 || d1 < 1) continue
+                const g0 = (loopPts[j + 2].y - loopPts[j].y) / d0
+                const g1 = (loopPts[j + 4].y - loopPts[j + 2].y) / d1
+                if (Math.abs(g1 - g0) > maxCurv) { smooth = false; break }
+              }
+              if (!smooth) continue
+              return { ...(arc.surface && { surface: arc.surface }), kind: arc.kind, closed: false, width: ROAD_WIDTH, points: loopPts, fords: [] }
             }
-            if (!ok) continue
-            profile(loopPts, false, p0.y, q.y)
-            // Verify pinned junctions held within 0.5 m and vertical curvature stays smooth.
-            if (Math.abs(loopPts[0].y - p0.y) > 0.5 || Math.abs(loopPts[loopPts.length - 1].y - q.y) > 0.5) continue
-            let smooth = true
-            for (let j = 0; j < loopPts.length - 4; j++) {
-              const d0 = Math.sqrt(sq(loopPts[j + 2].x - loopPts[j].x) + sq(loopPts[j + 2].z - loopPts[j].z))
-              const d1 = Math.sqrt(sq(loopPts[j + 4].x - loopPts[j + 2].x) + sq(loopPts[j + 4].z - loopPts[j + 2].z))
-              if (d0 < 1 || d1 < 1) continue
-              const g0 = (loopPts[j + 2].y - loopPts[j].y) / d0
-              const g1 = (loopPts[j + 4].y - loopPts[j + 2].y) / d1
-              if (Math.abs(g1 - g0) > maxCurv) { smooth = false; break }
-            }
-            if (!smooth) continue
-            return { ...(arc.surface && { surface: arc.surface }), kind: arc.kind, closed: false, width: ROAD_WIDTH, points: loopPts, fords: [] }
           }
         }
       }
@@ -1899,6 +1947,138 @@ function gradeClosureRoads(data: TerrainData, roads: readonly Road[], bankReach 
   }
 }
 
+/** Slope of the hillside a stream cuts for itself, metres up a metre out (lava.ts, the canyon rule). */
+const STREAM_CANYON_SLOPE = 0.58
+/** How far from the water that is looked at, metres: a canyon 35 m deep. */
+const STREAM_CANYON_REACH = 60
+/** Width of the crest beside the water where the ground falls away behind it, metres. */
+const STREAM_BANK = 5
+
+/**
+ * Ground about to be put back where a road is taken out, with the streams that were laid while the road
+ * was there left as they are (#1383). A stream can begin in a road's cutting or run along its fill. The
+ * cutting filled to the old hill buried a spring under 23 m of ground, and a fill taken away would leave
+ * the water without its bank. `was` is the ground as it stands, `back` the ground from before the road.
+ */
+function besideStreams(data: TerrainData, x: number, z: number, was: number, back: number): number {
+  if (was === back) return back
+  let next = back
+  const hold = (d: number, surface: number) => {
+    // Under the water nothing moves. Beside it a hill rises no steeper than the stream's own canyon,
+    const open = d <= 0 ? was : surface + 0.25 + d * STREAM_CANYON_SLOPE
+    if (next > was) next = Math.min(next, Math.max(was, open))
+    // and where a road's fill was the bank, that bank stays: a crest STREAM_BANK wide, then down at the same slope.
+    else next = Math.max(next, Math.min(was, surface + 1.2 - Math.max(0, d - STREAM_BANK) * STREAM_CANYON_SLOPE))
+  }
+  for (const r of data.lava.rivers) {
+    const wet = r.width * 0.5, b = r.bounds, pad = wet + STREAM_CANYON_REACH
+    if (x < b.minX - pad || x > b.maxX + pad || z < b.minZ - pad || z > b.maxZ + pad) continue
+    for (let i = 0; i + 1 < r.points.length; i++) {
+      const p = r.points[i], q = r.points[i + 1], dx = q.x - p.x, dz = q.z - p.z, len2 = dx * dx + dz * dz
+      const t = len2 > 0 ? Math.max(0, Math.min(1, ((x - p.x) * dx + (z - p.z) * dz) / len2)) : 0
+      hold(Math.hypot(p.x + dx * t - x, p.z + dz * t - z) - wet, p.y + (q.y - p.y) * t)
+    }
+    if (r.source) hold(Math.hypot(r.source.x - x, r.source.z - z) - r.source.radius, r.source.surface)
+  }
+  return next
+}
+
+/**
+ * True when a candidate late-added road leg (including its shoulder and optional bankReach
+ * embankment) would raise ground over a stream/source/pool or cut away its bank (#1325).
+ * The road gives way to the stream; routes that encroach are refused rather than clipped.
+ */
+function legEncroachesWater(data: TerrainData, leg: readonly RoadPoint[], bankReach: number): boolean {
+  if (leg.length < 2) return false
+  const rivers = data.lava.rivers
+  const pools = data.lava.pools
+  const lake = data.lava.lake
+  if (rivers.length === 0 && pools.length === 0 && !lake) return false
+
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
+  for (let i = 0; i < leg.length; i++) {
+    const p = leg[i]
+    if (p.x < minX) minX = p.x
+    if (p.x > maxX) maxX = p.x
+    if (p.z < minZ) minZ = p.z
+    if (p.z > maxZ) maxZ = p.z
+  }
+
+  const reach = ROAD_FLAT_HALF + ROAD_SHOULDER
+  const cell = data.cell
+  const maxCheck = Math.max(reach + cell + 2, bankReach + cell + STREAM_BANK + 1)
+
+  const nearestOnLeg = (wx: number, wz: number): { d: number; y: number } => {
+    let bestD2 = Infinity
+    let bestY = 0
+    for (let s = 0; s < leg.length - 1; s++) {
+      const a = leg[s], b = leg[s + 1]
+      const dx = b.x - a.x, dz = b.z - a.z, len2 = dx * dx + dz * dz
+      let t = len2 > 0 ? ((wx - a.x) * dx + (wz - a.z) * dz) / len2 : 0
+      t = t < 0 ? 0 : t > 1 ? 1 : t
+      const d2 = sq(a.x + dx * t - wx) + sq(a.z + dz * t - wz)
+      if (d2 < bestD2) {
+        bestD2 = d2
+        bestY = a.y + (b.y - a.y) * t
+      }
+    }
+    return { d: Math.sqrt(bestD2), y: bestY }
+  }
+
+  // Summit caldera lake sits inside crater walls; only keep the road deck outside the rim.
+  if (lake) {
+    const lPad = lake.radius + ROAD_FLAT_HALF + 2
+    if (lake.x >= minX - lPad && lake.x <= maxX + lPad && lake.z >= minZ - lPad && lake.z <= maxZ + lPad) {
+      if (nearestOnLeg(lake.x, lake.z).d < lPad) return true
+    }
+  }
+
+  const hits = (wx: number, wz: number, wy: number, wet: number): boolean => {
+    const pad = wet + maxCheck
+    if (wx < minX - pad || wx > maxX + pad || wz < minZ - pad || wz > maxZ + pad) return false
+    const { d, y: roadY } = nearestOnLeg(wx, wz)
+    const edgeD = d - wet - cell
+    if (edgeD < reach + 2) return true
+    if (bankReach > reach) {
+      if (edgeD < bankReach + 1) {
+        const b = Math.max(0, edgeD)
+        const fillH = roadY - Math.max(0, b - ROAD_FLAT_HALF) * 0.78
+        if (fillH > wy - 2.0) return true
+      }
+      const bankEdgeD = d - wet - STREAM_BANK - cell
+      if (bankEdgeD < bankReach + 1) {
+        const b = Math.max(0, bankEdgeD)
+        const cutH = roadY + Math.max(0, b - ROAD_FLAT_HALF) * 0.78
+        if (cutH < wy + 1.5) return true
+      }
+    }
+    return false
+  }
+
+  for (let i = 0; i < pools.length; i++) {
+    const p = pools[i]
+    if (hits(p.x, p.z, p.surface, p.radius)) return true
+  }
+  for (let i = 0; i < rivers.length; i++) {
+    const r = rivers[i]
+    const wet = r.width * 0.5
+    if (r.source && hits(r.source.x, r.source.z, r.source.surface, r.source.radius)) return true
+    const rPad = wet + maxCheck
+    const rb = r.bounds
+    if (rb.maxX + rPad < minX || rb.minX - rPad > maxX || rb.maxZ + rPad < minZ || rb.minZ - rPad > maxZ) continue
+    const rPts = r.points
+    for (let j = 0; j < rPts.length; j++) {
+      const p = rPts[j]
+      if (hits(p.x, p.z, p.y, wet)) return true
+      if (j + 1 < rPts.length) {
+        const q = rPts[j + 1]
+        if (hits((p.x + q.x) * 0.5, (p.z + q.z) * 0.5, (p.y + q.y) * 0.5, wet)) return true
+      }
+    }
+  }
+  return false
+}
+
 /**
  * Finalize the road network AFTER space bases, caverns (including Yeti halls and mountain
  * tunnels), and sea caves have chosen their sites (#1325):
@@ -2005,11 +2185,14 @@ export function finalizeRoads(data: TerrainData): void {
         roadDist[idx] = ROAD_DIST_CAP
         nextH = preHeights[idx]
       }
-      setRoadHeight(data, ix, iz, nextH)
+      setRoadHeight(data, ix, iz, besideStreams(data, x, z, heights[idx], nextH))
     }
   }
 
   // 2. Close massif summit rim into a continuous loop (when alpineAscentPass does not own it).
+  // Order: route 1 (rejoin main) -> route 2 (summit teardrop back to last) -> small flat turning
+  // loop on the summit's own ground without the wide bank -> trim rim back to its last junction.
+  // Every route must keep streams and pools clear; worlds without stream conflicts stay identical (#1325).
   const v = data.layout.volcano
   if (massifRim && !alpineAscentActive(data)) {
     const { uSummit, side, hand, R, last, shelfSkew, footStation, landing } = massifRim
@@ -2017,7 +2200,10 @@ export function finalizeRoads(data: TerrainData): void {
     const apex = pts[pts.length - 1]
     const sideX = -hand * v.gentleZ * side
     const sideZ = hand * v.gentleX * side
+    const bankReach = Math.min(48, R * 0.16)
     const caverns = data.caverns ?? []
+    const spaceBases = data.spaceBases ?? []
+    const dryOrMars = data.settings.dry > 0 || hasMarsOceans(data.settings)
     const overCavernGround = (x: number, z: number): boolean => {
       if (caverns.length === 0) return false
       const ix = (x + half) / c, iz = (z + half) / c
@@ -2027,6 +2213,16 @@ export function finalizeRoads(data: TerrainData): void {
       }
       return false
     }
+    const overSpaceBase = (x: number, z: number): boolean => {
+      for (let i = 0; i < spaceBases.length; i++) {
+        const sb = spaceBases[i]
+        const lim = Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + ROAD_FLAT_HALF + ROAD_SHOULDER + 8
+        if (sq(x - sb.x) + sq(z - sb.z) < lim * lim) return true
+      }
+      return false
+    }
+
+    // Route 1: exact original single best rejoin onto `main`, now also checked against streams.
     let rejoinPt: RoadPoint | null = null
     let rejoinScore = Infinity
     const minRejoinIdx = Math.max(8, Math.floor(main.points.length * 0.25))
@@ -2044,6 +2240,7 @@ export function finalizeRoads(data: TerrainData): void {
       const sc = dApex + dy * 1.5
       if (sc < rejoinScore) { rejoinScore = sc; rejoinPt = mp }
     }
+
     let newLeg: RoadPoint[] | null = null
     if (rejoinPt) {
       const cand: RoadPoint[] = [{ ...apex }]
@@ -2070,9 +2267,11 @@ export function finalizeRoads(data: TerrainData): void {
       }
       if (!blocked) {
         profile(cand, false, apex.y, rejoinPt.y)
-        newLeg = cand
+        if (!legEncroachesWater(data, cand, bankReach)) newLeg = cand
       }
     }
+
+    // Route 2: exact original summit teardrop back to `last`, now also checked against streams.
     if (!newLeg) {
       const cand: RoadPoint[] = [{ ...apex }]
       let u = uSummit + 0.06 * R, w = side * 0.29 * R
@@ -2112,10 +2311,153 @@ export function finalizeRoads(data: TerrainData): void {
         cand[j].y = targetY + Math.max(-2, Math.min(2, cand[j].y - targetY)) * 0.25
       }
       profile(cand, false, apex.y, last.y)
-      newLeg = cand
+      if (!legEncroachesWater(data, cand, bankReach)) newLeg = cand
     }
-    pts.push(...newLeg.slice(1))
-    gradeClosureRoads(data, [{ kind: 'rim', closed: false, width: ROAD_WIDTH, points: newLeg, fords: [] }], Math.min(48, R * 0.16))
+
+    if (newLeg) {
+      pts.push(...newLeg.slice(1))
+      gradeClosureRoads(data, [{ kind: 'rim', closed: false, width: ROAD_WIDTH, points: newLeg, fords: [] }], bankReach)
+    } else {
+      // Option 3: small turning loop on the summit's own flat ground WITHOUT the wide bank (bankReach = 0),
+      // checked against streams, caves and space bases; pushed as its own Road joining `rim` cleanly.
+      const buildSummitTurningLoop = (host: readonly RoadPoint[], hostKind: Road['kind'], surface?: Road['surface']): Road | null => {
+        if (host.length < 10) return null
+        const endPt = host[host.length - 1]
+        const prevPt = host[host.length - 2]
+        const [tx, tz] = normalize2(endPt.x - prevPt.x, endPt.z - prevPt.z)
+        for (const maxRelief of [7.5, 11.0]) {
+          for (const targetSpan of [56, 44, 34]) {
+            let rejoinIdx = host.length - 1
+            let acc = 0
+            while (rejoinIdx > 2 && acc < targetSpan) {
+              acc += Math.sqrt(sq(host[rejoinIdx].x - host[rejoinIdx - 1].x) + sq(host[rejoinIdx].z - host[rejoinIdx - 1].z))
+              rejoinIdx--
+            }
+            const q = host[rejoinIdx]
+            const [ix, iz] = normalize2(q.x - endPt.x, q.z - endPt.z)
+            // Try bulging inward onto the flat summit shelf (toward volcano centre) first, then outward.
+            let nx = v.x - endPt.x, nz = v.z - endPt.z
+            const proj = nx * ix + nz * iz
+            nx -= proj * ix; nz -= proj * iz
+            ;[nx, nz] = normalize2(nx, nz)
+            for (const sign of [1, -1]) {
+              for (const bulge of [22, 18, 14]) {
+                const c1x = endPt.x + tx * (bulge * 0.45) + sign * nx * (bulge * 0.75)
+                const c1z = endPt.z + tz * (bulge * 0.45) + sign * nz * (bulge * 0.75)
+                const c2x = q.x - ix * (bulge * 0.25) + sign * nx * (bulge * 1.05)
+                const c2z = q.z - iz * (bulge * 0.25) + sign * nz * (bulge * 1.05)
+                const approx =
+                  Math.sqrt(sq(c1x - endPt.x) + sq(c1z - endPt.z)) +
+                  Math.sqrt(sq(c2x - c1x) + sq(c2z - c1z)) +
+                  Math.sqrt(sq(q.x - c2x) + sq(q.z - c2z))
+                const cnt = Math.max(10, Math.ceil(approx / STEP))
+                const cand: RoadPoint[] = [{ ...endPt }]
+                let ok = true
+                for (let j = 1; j <= cnt; j++) {
+                  const t = j / cnt, u = 1 - t
+                  const a = u * u * u, b = 3 * u * u * t, cc = 3 * u * t * t, d = t * t * t
+                  const rx = j === cnt ? q.x : a * endPt.x + b * c1x + cc * c2x + d * q.x
+                  const rz = j === cnt ? q.z : a * endPt.z + b * c1z + cc * c2z + d * q.z
+                  const ry = j === cnt ? q.y : endPt.y + (q.y - endPt.y) * t
+                  if (j < cnt) {
+                    if (Math.abs(rx) > half - 22 || Math.abs(rz) > half - 22) { ok = false; break }
+                    if (overCavernGround(rx, rz) || overSpaceBase(rx, rz)) { ok = false; break }
+                    if (!dryOrMars && ry < 2.0) { ok = false; break }
+                    if (dryOrMars && ry < -62.0) { ok = false; break }
+                    if (Math.abs(ry - s.heightAt(rx, rz)) > maxRelief) { ok = false; break }
+                  }
+                  cand.push({ x: rx, z: rz, y: ry })
+                }
+                if (!ok) continue
+                profile(cand, false, endPt.y, q.y)
+                if (Math.abs(cand[0].y - endPt.y) > 0.5 || Math.abs(cand[cand.length - 1].y - q.y) > 0.5) continue
+                if (legEncroachesWater(data, cand, 0)) continue
+                let smooth = true
+                for (let j = 0; j < cand.length - 4; j++) {
+                  const d0 = Math.sqrt(sq(cand[j + 2].x - cand[j].x) + sq(cand[j + 2].z - cand[j].z))
+                  const d1 = Math.sqrt(sq(cand[j + 4].x - cand[j + 2].x) + sq(cand[j + 4].z - cand[j + 2].z))
+                  if (d0 < 1 || d1 < 1) continue
+                  const g0 = (cand[j + 2].y - cand[j].y) / d0
+                  const g1 = (cand[j + 4].y - cand[j + 2].y) / d1
+                  if (Math.abs(g1 - g0) > 0.14) { smooth = false; break }
+                }
+                if (!smooth) continue
+                return { ...(surface && { surface }), kind: hostKind, closed: false, width: ROAD_WIDTH, points: cand, fords: [] }
+              }
+            }
+          }
+        }
+        return null
+      }
+
+      const turnLoop = buildSummitTurningLoop(pts, 'rim', rim.surface)
+      if (turnLoop) {
+        gradeClosureRoads(data, [turnLoop], 0)
+        data.roads.push(turnLoop)
+      } else {
+        // Option 4: if no turning loop fits at `apex`, trim `rim` back to its junction `last`
+        // (restoring untouched ground guarded by besideStreams) and turn `main` at `last`.
+        const rimIdx = data.roads.indexOf(rim)
+        if (rimIdx >= 0) data.roads.splice(rimIdx, 1)
+        const rimDirty = new Set<number>()
+        for (let si = 0; si < pts.length - 1; si++) {
+          const a = pts[si], bPt = pts[si + 1]
+          const minX = Math.max(0, Math.floor((Math.min(a.x, bPt.x) - reach + half) / c))
+          const maxX = Math.min(nMax, Math.ceil((Math.max(a.x, bPt.x) + reach + half) / c))
+          const minZ = Math.max(0, Math.floor((Math.min(a.z, bPt.z) - reach + half) / c))
+          const maxZ = Math.min(nMax, Math.ceil((Math.max(a.z, bPt.z) + reach + half) / c))
+          const dx = bPt.x - a.x, dz = bPt.z - a.z, len2 = dx * dx + dz * dz
+          for (let iz = minZ; iz <= maxZ; iz++) {
+            const z = -half + iz * c
+            for (let ix = minX; ix <= maxX; ix++) {
+              const x = -half + ix * c
+              let t = len2 > 0 ? ((x - a.x) * dx + (z - a.z) * dz) / len2 : 0
+              t = t < 0 ? 0 : t > 1 ? 1 : t
+              if (sq(a.x + dx * t - x) + sq(a.z + dz * t - z) <= r2) rimDirty.add(iz * n + ix)
+            }
+          }
+        }
+        const surviving = data.roads.filter(r => r.kind !== 'ramp')
+        const survivingBoxes = surviving.map(makeRoadBox)
+        const heights = data.heights, roadDist = data.roadDist
+        for (const idx of rimDirty) {
+          if (Math.abs(heights[idx] - postHeights[idx]) >= 1e-4) continue
+          const ix = idx % n, iz = (idx - ix) / n
+          const x = -half + ix * c, z = -half + iz * c
+          let bestD2 = r2, bestY = 0
+          for (let bi = 0; bi < survivingBoxes.length; bi++) {
+            const rb = survivingBoxes[bi]
+            if (x < rb.minX - reach || x > rb.maxX + reach || z < rb.minZ - reach || z > rb.maxZ + reach) continue
+            const rPts = rb.road.points
+            const segs = rb.road.closed ? rPts.length : rPts.length - 1
+            for (let si = 0; si < segs; si++) {
+              const a = rPts[si], bPt = rPts[si + 1 < rPts.length ? si + 1 : 0]
+              const dx = bPt.x - a.x, dz = bPt.z - a.z, len2 = dx * dx + dz * dz
+              let t = len2 > 0 ? ((x - a.x) * dx + (z - a.z) * dz) / len2 : 0
+              t = t < 0 ? 0 : t > 1 ? 1 : t
+              const d2 = sq(a.x + dx * t - x) + sq(a.z + dz * t - z)
+              if (d2 < bestD2) { bestD2 = d2; bestY = a.y + (bPt.y - a.y) * t }
+            }
+          }
+          let nextH: number
+          if (bestD2 < r2) {
+            const d = Math.sqrt(bestD2)
+            const w = d <= ROAD_FLAT_HALF ? 1 : smoothstep(reach, ROAD_FLAT_HALF, d)
+            roadDist[idx] = d
+            nextH = preHeights[idx] + (bestY - preHeights[idx]) * w
+          } else {
+            roadDist[idx] = ROAD_DIST_CAP
+            nextH = preHeights[idx]
+          }
+          setRoadHeight(data, ix, iz, besideStreams(data, x, z, heights[idx], nextH))
+        }
+        const mainLoop = buildSummitTurningLoop(main.points, 'rim', rim.surface)
+        if (mainLoop) {
+          gradeClosureRoads(data, [mainLoop], 0)
+          data.roads.push(mainLoop)
+        }
+      }
+    }
   }
 
   // 3. Close spillway-opened foot and rim arcs with turnaround loops on still-free ground.

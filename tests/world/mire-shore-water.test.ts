@@ -13,6 +13,8 @@ import { ROUND } from '../../src/world/creatures/mireFauna/motion'
 import { createWorld, initPhysics } from '../../src/core/physics'
 import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, seaSettled, setSeaClock, snapSeaLevel } from '../../src/world/seaLevel'
+import { lodWarmers } from '../../src/world/lod/lodWarm'
+import { MIRE_PHONE_REACH } from '../../src/world/terrain/mireFlora/reach'
 import { stem } from '../../src/world/terrain/mireFlora/sites'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -190,6 +192,56 @@ it('shares the public Mire floors across cameras and keeps the music clear of pl
   }
   expect(await visit(true)).toEqual(await visit(false))
 },120_000)
+
+it('withdraws pending plant draws when the shore moves and shows each new root once', async () => {
+  setSeaClock(() => clock)
+  applyPlanet('swamp', 1)
+  params.set(qualityProfile.def.id, 1)
+  snapSeaLevel()
+  const host = build(), { terrain } = host, { scene } = terrain['game']
+  const waiting = new Set<() => void>()
+  const previous: T.Mesh[] = []
+  lodWarmers.set(scene, { worldInView: true, warmHiddenMeshes(meshes, ready) {
+    expect(meshes.every(m => !m.visible)).toBe(true)
+    previous.push(...meshes)
+    waiting.add(ready)
+    return () => waiting.delete(ready)
+  } })
+  try {
+    for (const level of [0, 2]) {
+      params.set(worldLavaAltitude.def.id, level)
+      clock += 10
+      expect(seaSettled()).toBe(true)
+      await planted(host)
+      expect(waiting.size).toBe(0)
+      expect(previous.every(m => !m.parent)).toBe(true)
+      const grove = terrain['mireFlora']['grove']!, blooms = terrain['starBlooms']!
+      const roots = [grove.sites.find(p => p.floating)!, grove.cups!.items[0].p, blooms.sites[0]]
+      const draw = () => {
+        for (const p of roots) {
+          const eye = new T.Vector3(p.x, p.y, p.z + MIRE_PHONE_REACH * .99)
+          grove.update(.016, eye, 1)
+          blooms.update(.016, eye, undefined, 1)
+          const copies: boolean[] = []
+          scene.traverseVisible(m => {
+            if (!(m instanceof T.InstancedMesh) || !/^Mire (flora |star-bloom |.* base)/.test(m.name)) return
+            const a = m.instanceMatrix.array
+            for (let i = 0; i < m.count * 16; i += 16) {
+              if (Math.hypot(a[i + 12] - p.x, a[i + 14] - p.z) < .001) copies.push(m.name.endsWith(' edge'))
+            }
+          })
+          expect(copies).toEqual([waiting.size === 0])
+        }
+      }
+      draw()
+      expect(waiting.size).toBeGreaterThan(0)
+      if (level === 0) continue // Change the water with all three rings still waiting.
+      for (const ready of waiting) ready()
+      waiting.clear()
+      draw()
+    }
+  } finally { terrain.dispose() }
+}, 30_000)
 
 it('lets a vehicle drive out of a star-bloom that came up under it, and is solid after that', () => {
   applyPlanet('swamp', 1); snapSeaLevel()
