@@ -116,7 +116,7 @@ describe('the world\'s own trees under build mode', () => {
     const built = generateTerrain(SEED, settings(), { ...OPTS, scatterKeepOut: [low, upper] })
     expect(treeComesBack(built, low, [])).toBe(true)
     expect(treeComesBack(built, upper, [low]), 'the upper floor alone').toBe(false)
-    expect(treeComesBack(plain, low, []), 'nothing was taken').toBe(false)
+    expect(treeComesBack(plain, low, []), 'it still stands').toBe(false)
   })
 
   it('keeps every generated tree off the built pieces, and leaves the rest', () => {
