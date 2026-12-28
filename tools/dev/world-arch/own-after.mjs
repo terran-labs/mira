@@ -53,7 +53,7 @@
  * worlds: a change of world with no arch anywhere: Alpine to Fire, Fire to Ice and back to Fire, picked in the lobby by the room's
  *   host, never a reload. First the build that is served here, then `before`, a commit or an address, for something to compare with. Desktop.
  *   In Fire every ash plate stands in the scene, its solids are awake and inside the shape that is drawn, and the physics world holds
- *   no slab and no foot but theirs. In Ice there are none of either. There the leads are open water with a hole in the solid ice, the
+ *   no other plate solids. In Ice there are none. There the leads are open water with a hole in the solid ice, the
  *   ice between them is whole, and every bear stands on ice or land, by the water's own answer, and meets no water on its round.
  *   <build>-<1 to 3>-<world>.png: a row of plates; open water with a bear, or one of each where no bear is near any. How much of a thing
  *   can be seen is measured and not worked out: the pixels that change when it is taken out of the scene and change back with it.
@@ -649,27 +649,36 @@ function installWorlds() {
   /** Degrees between two directions. */
   const apartBy = (a, b) => Math.acos(Math.max(-1, Math.min(1, a.dot(b)))) * 180 / Math.PI
   const plates = () => {
-    const { standing, root } = chime(), is = (a, b) => typeof a === 'number' && Math.abs(a - b) < 1e-3
+    const { standing, root, solids, court } = chime(), is = (a, b) => typeof a === 'number' && Math.abs(a - b) < 1e-3
+    // Current plates stand on a single cylinder. Older comparison builds have a slab and a foot.
+    const drums = Array.isArray(solids)
     let slabs = 0, feet = 0
     // A slab and a foot have a size of their own (chime/ChimePlates.ts), so one that another world left behind is counted too.
     game.world.forEachCollider(c => {
+      if (drums) {
+        // Half of the table and skirt together, with the radii of the row and court drums (chime/sites.ts).
+        if (is(c.halfHeight(), (0.77 + 2) / 2) && [1.2, 1.4, 1.45, 2.42].some(r => is(c.radius(), r))) slabs++
+        return
+      }
       const half = c.halfExtents()
       if (half) slabs += is(half.x, 1.14) && is(half.y, 0.06) && is(half.z, 1.14)
       else feet += is(c.halfHeight(), 0.21) && is(c.radius(), 0.5)
     })
     const list = standing.map(s => {
       const box = boxOf(s), middle = box.getCenter(new V()), half = box.getSize(new V()).multiplyScalar(0.5)
-      const live = s.colliders.filter(c => c.isValid()), slab = live.find(c => c.halfExtents()), foot = live.find(c => c !== slab), face = faceOf(s)
+      const colliders = drums ? [solids[s.site]?.[s.index]] : s.colliders
+      const live = colliders.filter(c => c?.isValid()), slab = drums ? live[0] : live.find(c => c.halfExtents()), foot = live.find(c => c !== slab), face = faceOf(s)
       const way = (c, x, y, z) => new V(x, y, z).applyQuaternion(c.rotation())
       // How far the top of the slab's middle lies from the drawn face's, and how far the slab is turned from it; the foot is round and stands upright.
-      const up = slab && way(slab, 0, slab.halfExtents().y, 0), at = slab?.translation()
+      const up = slab && way(slab, 0, drums ? slab.halfHeight() : slab.halfExtents().y, 0), at = slab?.translation()
       const beside = slab ? Math.hypot(near(at.x + up.x - face.middle.x), at.y + up.y - face.middle.y, near(at.z + up.z - face.middle.z)) : Infinity
-      const turned = slab && foot ? Math.max(apartBy(way(slab, 1, 0, 0), face.right), apartBy(way(slab, 0, 0, 1), face.ahead), apartBy(way(foot, 0, 1, 0), new V(0, 1, 0))) : Infinity
+      // A cylinder is symmetric about its vertical axis.
+      const turned = drums && slab ? apartBy(way(slab, 0, 1, 0), new V(0, 1, 0)) : slab && foot ? Math.max(apartBy(way(slab, 1, 0, 0), face.right), apartBy(way(slab, 0, 0, 1), face.ahead), apartBy(way(foot, 0, 1, 0), new V(0, 1, 0))) : Infinity
       // How far the middle of a solid lies outside the shape.
       const off = live.map(c => { const t = c.translation(); return Math.max(Math.abs(near(t.x - middle.x)) - half.x, Math.abs(t.y - middle.y) - half.y, Math.abs(near(t.z - middle.z)) - half.z) })
-      return { at: [s.x, s.y, s.z].map(round), site: s.site, there: inScene(s.plate.near), solid: s.colliders.length === 2 && s.colliders.every(c => c.isValid() && c.isEnabled()), off: Math.max(...off), beside, turned }
+      return { at: [s.x, s.y, s.z].map(round), site: s.site, there: inScene(s.plate.near), solid: live.length === (drums ? 1 : 2) && live.every(c => c.isEnabled()), off: live.length ? Math.max(...off) : Infinity, beside, turned }
     })
-    return { list, kept: root.children.length, slabs, feet, ice: !!terrain.ice, leads: terrain.leads.plan.count }
+    return { list, kept: root.children.filter(child => child !== court?.group).length, drums, slabs, feet, ice: !!terrain.ice, leads: terrain.leads.plan.count }
   }
 
   const sea = () => terrain.iceSurfaceLevel
@@ -1436,9 +1445,9 @@ function judgePlates(check, called, p) {
   const off = most('off'), beside = most('beside'), turned = most('turned')
   check(n > 0 && n % 4 === 0, `${called}: ${n} plates stand, at ${new Set(p.list.map(s => s.site)).size} places`)
   check(n > 0 && p.list.every(s => s.there) && p.kept === n, `${called}: every one of them is in the scene, and nothing else is kept with them (${p.kept})`)
-  check(n > 0 && !asleep && off <= 0, `${called}: both solids of every plate are awake and inside the shape that is drawn (${asleep} asleep or gone, ${off <= 0 ? 'none outside' : `one ${off.toFixed(2)} m outside`})`)
-  check(n > 0 && beside <= 0.02 && turned <= 1, `${called}: every slab lies in the face that is drawn and is turned with it (at most ${beside.toFixed(3)} m and ${turned.toFixed(2)} degrees apart, 0.02 and 1 allowed)`)
-  check(p.slabs === n && p.feet === n, `${called}: the physics world holds the slab and the foot of each and no others (${p.slabs} and ${p.feet})`)
+  check(n > 0 && !asleep && off <= 0, `${called}: the solids of every plate are awake and inside the shape that is drawn (${asleep} asleep or gone, ${off <= 0 ? 'none outside' : `one ${off.toFixed(2)} m outside`})`)
+  check(n > 0 && beside <= 0.02 && turned <= 1, `${called}: each solid meets the drawn face and has the correct orientation (at most ${beside.toFixed(3)} m and ${turned.toFixed(2)} degrees apart, 0.02 and 1 allowed)`)
+  check(p.slabs === n && p.feet === (p.drums ? 0 : n), `${called}: the physics world holds only the expected plate solids (${p.slabs} ${p.drums ? 'drums' : 'slabs'}, ${p.feet} feet)`)
   check(!p.ice && !p.leads, `${called}: nothing of the ice and its leads is left`)
 }
 
