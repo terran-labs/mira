@@ -2723,15 +2723,18 @@ export function buildRiverSurface(
  * over it as a shelf in the air. It spills to the ground over its last ring instead. `lip` says
  * where on the rim: everywhere but where a river crosses it (falls.ts riverCrossing), whose bed
  * is under the surface by design and whose ribbon meets the disc there at its level.
+ *
+ * `outlet` says where a stream leaves a spring's pool (#816). The ribbon is whole by the time it reaches the rim, and
+ * falls away below it: there the disc thins out over its last ring, or its edge is a round line across the stream.
  */
-export function buildStillSurface(ground: { heightAt(x: number, z: number): number }, x: number, y: number, z: number, radius: number, spacing = 3, lip?: (x: number, z: number) => boolean, calm = false, minY = -Infinity): THREE.BufferGeometry {
+export function buildStillSurface(ground: { heightAt(x: number, z: number): number }, x: number, y: number, z: number, radius: number, spacing = 3, lip?: (x: number, z: number) => boolean, calm = false, minY = -Infinity, outlet?: (x: number, z: number) => boolean): THREE.BufferGeometry {
   // Vertex count is about pi r^2 / s^2.
   const s = Math.max(spacing, Math.sqrt((Math.PI * radius * radius) / MAX_STILL_VERTICES))
   const rings = Math.max(2, Math.ceil(radius / s))
   const positions: number[] = [x, y, z]
   const uvs: number[] = [x, z]
   const bed: number[] = [ground.heightAt(x, z)]
-  const index: number[] = []
+  const index: number[] = [], thinned: number[] = []
   let previous = [0]
   let vertCount = 1
   for (let r = 1; r <= rings; r++) {
@@ -2744,6 +2747,7 @@ export function buildStillSurface(ground: { heightAt(x: number, z: number): numb
       const a = i * stepA
       const px = x + Math.cos(a) * rr, pz = z + Math.sin(a) * rr
       const g = ground.heightAt(px, pz)
+      if (r === rings && outlet?.(px, pz)) thinned.push(vertCount)
       ring[i] = vertCount++
       positions.push(px, isOuter && lip!(px, pz) ? Math.max(minY, Math.min(y, g + RIVER_EDGE_CLEARANCE)) : y, pz)
       uvs.push(px, pz)
@@ -2768,6 +2772,7 @@ export function buildStillSurface(ground: { heightAt(x: number, z: number): numb
   // Settled inland attributes so still lakes and pools share the river water and lava pipelines.
   const confluence = new Float32Array(vertCount * 2)
   confluence.fill(1)
+  for (const i of thinned) confluence[2 * i + 1] = 0
   const edge = new Float32Array(vertCount)
   edge.fill(1e4)
   geometry.setAttribute('confluence', new THREE.BufferAttribute(confluence, 2))

@@ -24,6 +24,7 @@
  */
 import { createPfbmRow, createPperlinRow, fillPperlinRow, hash2, perlin, pfbm, pfbmAtX, phash2, pperlin, pperlinAtX, preparePfbmRow, preparePperlinRow, pridged, ridged, rng, smoothstep, subSeed, type PperlinRow } from './noise'
 import { type LavaFeatures, type Vent, summitLakeDepth, LAKE_DEPTH, lavaPass, ventsPass } from './lava'
+import { streamBanksPass } from './streamBanks'
 import { forestKindsPlanted, forestPass, onCliffFace, TREE_STRIDE } from './forest'
 import { sierraBasinPass } from './glacialBasin'
 import { usesGlacialBasinPasses } from './worldTraits'
@@ -1981,7 +1982,7 @@ export const ridgeSmoothPass: TerrainPass = {
  * import this one: resolving at call time keeps the import cycle harmless.
  */
 export function defaultPasses(): TerrainPass[] {
-  return [shapePass, alpineGeomorphPass, ridgeSmoothSnapshotPass, roadsPass, ridgeSmoothPostRoadSnapshotPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, connectRampRoadsPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, forestPass, ridgeSmoothPass]
+  return [shapePass, alpineGeomorphPass, ridgeSmoothSnapshotPass, roadsPass, ridgeSmoothPostRoadSnapshotPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, connectRampRoadsPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, streamBanksPass, forestPass, ridgeSmoothPass]
 }
 
 /**

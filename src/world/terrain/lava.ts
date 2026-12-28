@@ -838,38 +838,6 @@ function planRiversV2(data: TerrainData, s: HeightSampler, lake: LavaLake): Plan
   return accepted
 }
 
-/** Most a stream's bed and banks are built up where the hill falls away beside it, metres. */
-const BED_FILL = 8
-/** Most a stream's water may lie over the lowest ground beside it, metres. */
-const STREAM_STAND = 5
-
-/**
- * Lower a stream wherever the hill falls away beside it, to a height its banks can be built up to (#816). Along a slope
- * the bed followed the ground under its own middle, so the water lay up to 25 m over the ground at its downhill edge.
- * A point on a ford stays where the road is (`fixed`), and no point goes below what the ones after it need to run on.
- */
-function lowerToBanks(points: LavaRiverPoint[], ground: HeightSampler, wetHalf: number, fixed: (p: LavaRiverPoint) => boolean): void {
-  const n = points.length, least = new Float64Array(n)
-  let need = points[n - 1].y
-  for (let i = n - 1; i >= 0; i--) {
-    const p = points[i], held = fixed(p)
-    need = held ? Math.max(need, p.y) : need + 0.012
-    least[i] = held ? p.y : Math.min(p.y, need)
-  }
-  let last = Infinity
-  for (let i = 0; i < n; i++) {
-    const p = points[i], a = points[Math.max(0, i - 1)], b = points[Math.min(n - 1, i + 1)]
-    const [dx, dz] = normalize2(b.x - a.x, b.z - a.z)
-    let low = Infinity
-    // The first points belong to the spring or the lake the stream leaves.
-    if (i > 2) for (const side of [-1, 1]) for (const out of [wetHalf * 0.6, wetHalf, wetHalf + 2]) {
-      low = Math.min(low, ground.heightAt(p.x - dz * side * out, p.z + dx * side * out))
-    }
-    p.y = Math.min(p.y, Math.max(least[i], Math.min(last - 0.012, low + STREAM_STAND)))
-    last = p.y
-  }
-}
-
 /**
  * First-principles dual-bank river channel carve (#569 Pillar 1).
  *
@@ -1014,7 +982,7 @@ function carveRiverChannelV2(
 
     // 2. Both-side natural bank containment on low cross-sloped flanks.
     const bankStart = localWetHalf - (steepBanks ? Math.min(cell * 0.28, localWetHalf * 0.28) : 0.15)
-    if (roadProtect <= 0) { finishSeam(); continue }
+    if (d <= bankStart || roadProtect <= 0) { finishSeam(); continue }
 
     // A steep Alpine or Volcanic reach still needs shoulders. Keep the original mask on
     // legacy saves and cap new fill so an exposed cliff cannot grow a dam.
@@ -1046,13 +1014,6 @@ function carveRiverChannelV2(
 
     const bankNoise = 0.5 + 0.5 * perlin(vx * 0.045, vz * 0.045, bankSeed)
     const bankCrest = surface + 1.2 + 0.35 * bankNoise
-    // Where the hill already lies below the bed, build the bed up too. Left alone it dropped the foot of the downhill
-    // bank from under the water's edge, and the water hung in the air there (#816).
-    if (d < localWetHalf + 0.9) {
-      const floorHere = bedTarget + Math.max(0, bankCrest - bedTarget) * smoothstep(bankStart, localWetHalf + 0.9, d)
-      if (h[i] < floorHere) h[i] += Math.min(BED_FILL, floorHere - h[i]) * containMask
-    }
-    if (d <= bankStart) { finishSeam(); continue }
     const deficit = steepBanks ? Math.min(2 * cell, bankCrest - h[i]) : bankCrest - h[i]
     if (deficit <= 0) { finishSeam(); continue }
 
@@ -1194,11 +1155,6 @@ export const lavaPass: TerrainPass = {
         }
         bed = Math.min(target, bed - (plan.seaMouth ? 0.012 : 0.05))
         points.push({ x: p.x, y: bed + RIVER_LAVA_DEPTH, z: p.z })
-      }
-      if (v2) {
-        const pad = FORD_HALF + 20
-        lowerToBanks(points, s, CHANNEL_HALF * Math.sqrt(RIVER_LAVA_DEPTH / CHANNEL_DEPTH), p => fording && fordableRoadBoxes.some(b =>
-          p.x > b.minX - pad && p.x < b.maxX + pad && p.z > b.minZ - pad && p.z < b.maxZ + pad && b.points.some(q => sq(q.x - p.x) + sq(q.z - p.z) < pad * pad)))
       }
       if (!plan.seaMouth && !plan.tributary && plan.endSurface !== undefined) {
         pool.surface = Math.min(pool.surface, plan.endSurface)

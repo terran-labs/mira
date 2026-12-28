@@ -423,6 +423,8 @@ interface PendingStillBody {
   useLip: boolean
   calm: boolean
   minY: number
+  /** A spring's pool, whose stream leaves over its rim. */
+  spring?: boolean
 }
 
 interface PendingWaterRiver {
@@ -495,6 +497,7 @@ interface PendingInland {
   stillSpacing: number
   riverStep: number
   lip?: (x: number, z: number) => boolean
+  outlet?: (x: number, z: number) => boolean
   stillAt?: (x: number, z: number) => number
   riverMaterial?: THREE.Material
   stills: PendingStillBody[]
@@ -926,7 +929,7 @@ export class Volcanics implements System {
   private buildPendingStill(p: PendingInland, body: PendingStillBody): void {
     const geom = buildStillSurface(
       p.ground, body.x, body.y, body.z, body.radius, body.spacing,
-      body.useLip ? p.lip : undefined, body.calm, body.minY,
+      body.useLip ? p.lip : undefined, body.calm, body.minY, body.spring ? p.outlet : undefined,
     )
     this.addMesh(geom, p.hot ? this.lavaStill.material : this.newStill.material, true, body.spacing, 0, p.hot)
     this.hasStillMesh = true
@@ -1142,6 +1145,7 @@ export class Volcanics implements System {
     // Seated, a lake's or pool's rim lies on the ground where its lip is low, but for a river's way in or out.
     const crossing = riverCrossing(lava)
     const lip = seated ? (x: number, z: number) => !crossing(x, z) : undefined
+    const outlet = seated ? crossing : undefined
     // Mesh spacing for lakes, pools and rivers: fine enough near the player's level of detail to
     // carry their waves (see surface.ts WaveSource). Quality 0 Minimal .. 5 Ultra.
     const stillSpacing = [4, 3, 2, 1.5, 1, 0.75][level]
@@ -1218,11 +1222,11 @@ export class Volcanics implements System {
       // Water: still surfaces with the bed under them, rivers at their true surface.
       // Skip inland pool or lake discs submerged at/below ocean sea level (#518).
       const still = this.newStill.material
-      const queueStill = function* (x: number, y: number, z: number, radius: number, useLip: boolean, calm: boolean): Generator<SliceStep, void> {
+      const queueStill = function* (x: number, y: number, z: number, radius: number, useLip: boolean, calm: boolean, spring = false): Generator<SliceStep, void> {
         if (defer) {
-          pendingStills.push({ x, y, z, radius, spacing: stillSpacing, useLip, calm, minY: seaLevel })
+          pendingStills.push({ x, y, z, radius, spacing: stillSpacing, useLip, calm, minY: seaLevel, spring })
         } else {
-          yield* add(buildStillSurface(ground, x, y, z, radius, stillSpacing, useLip ? lip : undefined, calm, seaLevel), still, true)
+          yield* add(buildStillSurface(ground, x, y, z, radius, stillSpacing, useLip ? lip : undefined, calm, seaLevel, spring ? outlet : undefined), still, true)
           bodies.hasStillMesh = true
         }
       }
@@ -1289,10 +1293,10 @@ export class Volcanics implements System {
           // same still-water material as the tarns they feed.
           const discR = v2 ? c.poolRadius + 0.85 : c.poolRadius
           if (calmLakes) {
-            yield* add(buildStillSurface(ground, c.poolX, c.surfaceY, c.poolZ, discR, stillSpacing, undefined, false, seaLevel), calmLake(), true)
+            yield* add(buildStillSurface(ground, c.poolX, c.surfaceY, c.poolZ, discR, stillSpacing, undefined, false, seaLevel, outlet), calmLake(), true)
             this.hasStillMesh = true
           } else {
-            yield* queueStill(c.poolX, c.surfaceY, c.poolZ, discR, false, v2)
+            yield* queueStill(c.poolX, c.surfaceY, c.poolZ, discR, false, v2, true)
           }
           yield
         }
@@ -1301,10 +1305,10 @@ export class Volcanics implements System {
         if (!p || !aboveSea(p.surface)) continue
         if (caves.some(c => c.poolRadius > 0 && c.poolX === p.x && c.poolZ === p.z)) continue
         if (calmLakes) {
-          yield* add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip, false, seaLevel), calmLake(), true)
+          yield* add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip, false, seaLevel, outlet), calmLake(), true)
           this.hasStillMesh = true
         } else {
-          yield* queueStill(p.x, p.surface, p.z, p.radius, true, false)
+          yield* queueStill(p.x, p.surface, p.z, p.radius, true, false, true)
         }
         yield
       }
@@ -1400,6 +1404,7 @@ export class Volcanics implements System {
           stillSpacing,
           riverStep,
           lip,
+          outlet,
           riverMaterial,
           stills: pendingStills,
           waterRivers: pendingRivers,

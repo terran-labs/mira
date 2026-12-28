@@ -51,6 +51,19 @@ describe('spring and cascade edges', () => {
     g.dispose()
   })
 
+  it("ends a spring's pool where its stream begins, not in a round edge across it", () => {
+    const g = buildStillSurface({ heightAt: () => 0 }, 0, 3, 0, 9, 2, undefined, true, -Infinity, x => x > 6)
+    const p = g.getAttribute('position'), weights = g.getAttribute('confluence')
+    let ended = 0
+    for (let i = 0; i < p.count; i++) {
+      const out = p.getX(i) > 6 && Math.hypot(p.getX(i), p.getZ(i)) > 8.9
+      if (out) ended++
+      expect(weights.getY(i)).toBe(out ? 0 : 1)
+    }
+    expect(ended).toBeGreaterThan(2)
+    g.dispose()
+  })
+
   it('aerates the foot of a chute even without a detached sheet', () => {
     const y = (x: number) => Math.max(0, Math.min(24, 36 - x))
     const points = Array.from({ length: 51 }, (_, x) => ({ x, y: y(x), z: 0 }))
