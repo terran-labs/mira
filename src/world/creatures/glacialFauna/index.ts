@@ -1188,7 +1188,7 @@ export const GLACIAL_RESIDENTS_RECIPE: WorldFaunaRecipe = {
   *ahead(ctx) {
     // They have planned already, to learn whether they stay. Those who go though they could stay have not.
     const known = planned.get(ctx.data)
-    let plans = known?.leads === ctx.leads ? known.plans : undefined
+    let plans = known && known.leads === ctx.leads ? known.plans : undefined
     if (!plans) yield* planAhead(ctx, 'residents', function* () { return plans = yield* settledPlanSteps(ctx, residentLinger.value) })
     if (plans) yield* yetiCampAhead(ctx, plans)
   },
