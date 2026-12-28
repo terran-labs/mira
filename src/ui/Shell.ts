@@ -190,6 +190,7 @@ import { drawShotWatermark } from './shotWatermark'
 import { ReportSheet, chatOnPage } from './report/ReportSheet'
 import { REPORT_ICON } from './report/sheetHtml'
 import { Lessons, type TipInput, type TipLine } from './help/lessons'
+import { welcomeOnEntry } from './help/spatialGuide'
 import { keyFor } from './help/bindings'
 import { keycap } from './keycap'
 import { nearestImage, wrapDelta } from '../../shared/wrap'
@@ -509,6 +510,8 @@ export class Shell implements System {
   private readonly lobbySpotlight: LobbySpotlight
   /** Search is open over a world: driving is held until it closes (openSearch). */
   private searchInPlay = false
+  private welcomePaused = false
+  private firstEntry?: 'automatic' | 'manual'
   /** Dimensional portal is open over a world: driving and panels are held until it closes (#1367). */
   private portalInPlay = false
   private logoStudyEscape?: (event: KeyboardEvent) => boolean
@@ -654,7 +657,7 @@ export class Shell implements System {
       </div>
       <div class="pause-utility">
         <button type="button" class="pause-exit liquid-glass" aria-haspopup="dialog">${pauseIcon(LEAVE_WORLD_ICON)}<span>Exit world</span></button>
-        <button type="button" class="pause-about liquid-glass" aria-haspopup="dialog" aria-label="Welcome and how to play">${pauseIcon(WELCOME_ICON)}<span>Welcome</span></button>
+        <button type="button" class="pause-about liquid-glass" aria-haspopup="dialog" aria-label="Help and controls">${pauseIcon(WELCOME_ICON)}<span>Help</span></button>
         <button type="button" class="pause-switch liquid-glass" aria-haspopup="dialog">${pauseVehicleIcon()}<span>Switch Vehicles</span></button>
         <button type="button" class="pause-report liquid-glass" aria-haspopup="dialog" aria-label="Report a bug" data-tip="Report a bug">${pauseIcon(REPORT_ICON)}<span class="pause-long">Report a bug</span></button>
         <button type="button" class="pause-daydream liquid-glass" aria-label="Start Daydream" data-tip="Start Daydream">${pauseIcon(DAYDREAM_ICON)}<span class="pause-long">Daydream</span></button>
@@ -837,7 +840,7 @@ export class Shell implements System {
       ${switchHtml('rail-bots-near', 'Materialize near player')}
       ${switchHtml('rail-diagnostics', 'Connection diagnostics')}
       <div class="rail-banished" hidden></div>
-      <div class="card-actions rail-actions rail-session-actions"><button type="button" class="panel-action rail-invite">Invite players</button><button type="button" class="panel-action rail-about" aria-haspopup="dialog">Welcome &amp; how to play</button></div>
+      <div class="card-actions rail-actions rail-session-actions"><button type="button" class="panel-action rail-invite">Invite players</button><button type="button" class="panel-action rail-about" aria-haspopup="dialog">About Mira</button></div>
     </div>`
     players.querySelector('.rail-player-body')!.prepend(this.element.querySelector('.hud-scoreboard')!)
     // Players-card rows open the player panel, beside the sidebar (src/ui/players).
@@ -966,11 +969,18 @@ export class Shell implements System {
     })
     this.element.querySelector('.galaxy-ui')!.append(this.lobbySettings.dock, this.lobbySettings.versionDock)
     this.lobbySpotlight = new LobbySpotlight(this.element, signal, {
+      touch: () => this.touch.layout || this.touch.inUse,
+      leftHanded: () => Boolean(params.get('touch.leftHanded')?.value),
       closed: () => {
         if (this.galaxy?.backdrop === SHEET_BACKDROP) this.galaxy.backdrop = 1
         if (this.searchInPlay) {
           // Back to the world as after the guide: driving resumes on the next press, nothing held over.
           this.searchInPlay = false
+          if (this.welcomePaused && this.userPaused) {
+            if (this.pauseControl) this.pauseControl.resume('user')
+            else this.applyPause(false, null)
+          }
+          this.welcomePaused = false
           this.game.input.suspended = this.userPaused || this.menuVisible || this.inviteOpen || this.exitAsking || this._livePhotoOpen || Boolean(this.portalInPlay)
           this.touch.enabled = !this.game.input.suspended
           this.syncPanels()
@@ -1189,7 +1199,8 @@ export class Shell implements System {
     // sits just under the wordmark, and the galaxy leaves it that band (updateBand).
     this.element.querySelector('.galaxy-ui')!.prepend(this.updateNotice.banner)
     foot.append(this.updateNotice.chip)
-    this.element.querySelector('.pause-about')!.addEventListener('click', () => this.openAbout(), { signal })
+    const pauseHelp = this.element.querySelector<HTMLButtonElement>('.pause-about')!
+    pauseHelp.addEventListener('click', () => this.openSearch(pauseHelp, 'pause'), { signal })
     this.element.querySelector('.pause-daydream')!.addEventListener('click', () => this.startDaydreamFromPause(), { signal })
     this.element.querySelector('.pause-switch')!.addEventListener('click', () => this.openVehicleSwitcher(), { signal })
     // The pause actions sit beside the veil so their clicks never also resume.
@@ -2234,6 +2245,7 @@ export class Shell implements System {
   }
   /** The session starts: the name is kept and the choices that cannot change in play are fixed. */
   private begin(automatic = false): void {
+    this.firstEntry = automatic ? 'automatic' : 'manual'
     longFrames.event('Join world')
     // A world the player chose replaces the link that could not be opened (#1036). One the tab resumed
     // by itself does not: Reload still takes them to what they asked for.
@@ -2807,6 +2819,11 @@ export class Shell implements System {
     this.sayApart()
     this.element.querySelector<HTMLElement>('.hud-navigation')!.hidden = false
     this.touchPanels = false; this.syncPanels()
+    if (this.firstEntry) {
+      const automatic = this.firstEntry === 'automatic'
+      this.firstEntry = undefined
+      welcomeOnEntry(this.touch.layout || this.touch.inUse, automatic, () => this.openSearch(this.element, 'welcome'))
+    }
   }
   get lobbyGlassContextLost() { return this.galaxy?.glassContextLost === true }
   refreshLobbyGlass() { this.galaxy?.refreshGlass() }
@@ -3611,8 +3628,9 @@ export class Shell implements System {
    * the guide does: every held key and the throttle are let go first (Input.releaseHeld), the cursor
    * is freed and touch controls rest; closing gives them back (the spotlight's closed()).
    */
-  private openSearch(opener: HTMLElement): boolean {
-    if (this.lobbySpotlight.open || this.transitioning || this.creationOpen || this.element.querySelector('dialog[open]')) return false
+  private openSearch(opener: HTMLElement, guide?: 'welcome' | 'pause'): boolean {
+    if (guide && !this.playing) return false
+    if (this.lobbySpotlight.open || (this.transitioning && guide !== 'welcome') || this.creationOpen || this.element.querySelector('dialog[open]')) return false
     if (this.menuVisible) {
       // The lobby's own overlay is inert under the invite or a descent; in a world it always is.
       if (this.overlay.inert || this.biomeBanner?.open || this.planetCardEntry || this.lobbySettings.isOpen) return false
@@ -3631,8 +3649,14 @@ export class Shell implements System {
     this.game.input.suspended = true
     this.game.input.poll()
     this.touch.enabled = false
-    this.audio.cue('click')
-    this.lobbySpotlight.show(opener)
+    if (guide !== 'welcome') this.audio.cue('click')
+    if (guide === 'welcome' && !this.userPaused) {
+      this.welcomePaused = true
+      if (this.pauseControl) this.pauseControl.pause('user')
+      else this.applyPause(true, 'user')
+    }
+    if (guide) this.lobbySpotlight.showHelp(guide, opener)
+    else this.lobbySpotlight.show(opener)
     return true
   }
   private keydown(event: KeyboardEvent): void {
