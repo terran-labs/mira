@@ -285,6 +285,13 @@ it.each(['alpine', 'ice'])('keeps distant %s ridges in twilight through first li
       expect((sky + key) * snowGain * renderer.toneMappingExposure / Math.PI).toBeLessThan(1)
     }
     expect(ambientScaleAt(eye, eye)).toBe(1)
+
+    // A dark midnight camera must not flatten the day side to the night floor.
+    params.set('weather.auroraFrequency', 0)
+    params.set('sun.timeOfDay', 24 - 24 * camera.position.x / SIZE)
+    env.update!(1, 0)
+    expect(terminatorLive.sun[1]).toBeLessThan(AMBIENT_HEIGHTS[0])
+    expect(ambientAt(AMBIENT_HEIGHTS[2])).toBeGreaterThan(ambientAt(AMBIENT_HEIGHTS[0]))
   } finally { env.dispose?.(); params.applySnapshot(saved) }
 })
 
