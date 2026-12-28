@@ -32,6 +32,20 @@ describe('bench ground (#820)', () => {
   it('a world without shelves or ledges bakes no mask', () => {
     expect(bakeBenchGround(grid(false))).toBeNull()
   })
+  it('keeps the strongest crest across both world seams and leaves the meadow beyond it alone', () => {
+    const g = grid(true), n = RES - 1
+    g.heights.fill(50)
+    g.heights[(n - 1) * RES + n - 1] = 58
+    g.heights[3] = 56
+    const { data } = bakeBenchGround(g)!
+    const crest = (i: number, j: number) => data[4 * (j * n + i) + 1]
+    expect(crest(0, 0)).toBe(255) // Both slopes reach this corner.
+    expect(crest(0, 1)).toBe(255) // Rock across the seam still reaches this cell.
+    expect(crest(1, 1)).toBeGreaterThan(0)
+    expect(crest(1, 1)).toBeLessThan(255) // Only the gentler slope is in reach.
+    expect(crest(0, 2)).toBe(0)
+    expect(crest(n - 1, 0)).toBe(0) // The rock itself is too steep for a meadow.
+  })
   it('the mask sits on the bench, riser uphill and lip downhill', () => {
     const baked = bakeBenchGround(grid(true))!
     expect(baked.n).toBe(RES - 1)

@@ -71,7 +71,7 @@ function bake(grid: BenchGrid): BenchGround | null {
   const signed = new Float32Array(n * n).fill(BENCH_RANGE)
   const floor = new Float32Array(n * n).fill(NaN)
   const across = new Uint8Array(n * n)
-  const wrap = (v: number) => ((v % n) + n) % n
+  const wrap = (v: number) => v >= 0 && v < n ? v : ((v % n) + n) % n
   const h = grid.heights, res = grid.resolution
   const height = (i: number, j: number) => h[wrap(j) * res + wrap(i)]
   const groundAt = (x: number, z: number) => height(Math.round((x + half) / cell), Math.round((z + half) / cell))
@@ -118,12 +118,13 @@ function bake(grid: BenchGrid): BenchGround | null {
     }
   }
 
-  // Gradient per cell, then the steepest gradient within CREST_REACH of each gentle cell.
+  // Keep the gradient rounded to the same precision as the heights.
   const grad = new Float32Array(n * n)
   for (let j = 0; j < n; j++) {
+    const row = j * res, above = wrap(j - 1) * res, below = wrap(j + 1) * res
     for (let i = 0; i < n; i++) {
-      const gx = (height(i + 1, j) - height(i - 1, j)) / (2 * cell)
-      const gz = (height(i, j + 1) - height(i, j - 1)) / (2 * cell)
+      const gx = (h[row + wrap(i + 1)] - h[row + wrap(i - 1)]) / (2 * cell)
+      const gz = (h[below + i] - h[above + i]) / (2 * cell)
       grad[j * n + i] = Math.sqrt(gx * gx + gz * gz)
     }
   }
@@ -136,18 +137,23 @@ function bake(grid: BenchGrid): BenchGround | null {
       data[4 * at] = Math.round(Math.min(1, Math.max(0, (s + BENCH_RANGE) / (2 * BENCH_RANGE))) * 255)
       data[4 * at + 3] = across[at]
       if (floor[at] === floor[at] && height(i, j) > floor[at] + 1.5) data[4 * at + 2] = 255
-      // A shelf's surroundings are drivable ground; a ledge's are the steep rock itself, right up to its edge.
-      if (grad[at] >= CREST_GENTLE || s < (across[at] > 0 ? 0 : BENCH_RANGE * 0.5)) continue
-      let steep = 0
+      // Only steep rock can make a crest. Its byte increases with slope, so taking the
+      // largest byte gives the same result as finding the steepest neighbour first.
+      const steep = grad[at]
+      if (steep <= 0.55) continue
+      const crest = Math.min(1, (steep - 0.55) / 0.35)
+      const strength = Math.round(crest * crest * (3 - 2 * crest) * 255)
       for (let dj = -r; dj <= r; dj++) {
+        const row = wrap(j + dj) * n
         for (let di = -r; di <= r; di++) {
           if (di * di + dj * dj > r * r) continue
-          const g = grad[wrap(j + dj) * n + wrap(i + di)]
-          if (g > steep) steep = g
+          const to = row + wrap(i + di)
+          // Protect the drivable margin of a shelf, but only the tread of a narrow ledge.
+          if (grad[to] >= CREST_GENTLE || signed[to] < (across[to] > 0 ? 0 : BENCH_RANGE * 0.5)) continue
+          const green = 4 * to + 1
+          if (strength > data[green]) data[green] = strength
         }
       }
-      const crest = Math.min(1, Math.max(0, (steep - 0.55) / 0.35))
-      data[4 * at + 1] = Math.round(crest * crest * (3 - 2 * crest) * 255)
     }
   }
   return { n, data }
