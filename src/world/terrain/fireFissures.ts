@@ -95,34 +95,63 @@ export interface FireFissures {
 }
 
 const TAU = Math.PI * 2
+const between = (pair: readonly [number, number], t: number): number => pair[0] + (pair[1] - pair[0]) * t
 const clamp = (x: number, lo: number, hi: number): number => (x < lo ? lo : x > hi ? hi : x)
 const smooth = (lo: number, hi: number, x: number): number => {
   const t = clamp((x - lo) / (hi - lo), 0, 1)
   return t * t * (3 - 2 * t)
 }
 
-/** Odds and sizes. Lengths are metres on the ground. */
-const TUNE = {
+/**
+ * How the lines are traced: the counts, odds and lengths in one place, so a look can differ in its
+ * tracing as well as its shading. Lengths are metres on the ground; a pair is least and most.
+ */
+export interface FissureTrace {
   /** A summit lower than this above the sea is not a mountain. */
-  minHeight: 24,
+  minHeight: number
   /** It must stand this far above the ground about 100 m away. */
-  minRise: 16,
+  minRise: number
   /** Summits closer than this are one mountain. */
-  spacing: 110,
+  spacing: number
   /** Share of mountains that stay black. */
-  barren: 0.46,
+  barren: number
   /** Share of the others with a second fissure on the far side of the summit. */
-  twin: 0.3,
-  /** Share of fissures that leak. */
-  leak: 0.5,
-  step: 6,
-  streamStep: 4,
-} as const
+  twin: number
+  /** A fissure's whole run, as a share of its mountain's radius, and its limits in metres. */
+  run: readonly [number, number]
+  runLimits: readonly [number, number]
+  /** One segment of a fissure, and the rock bridge to the next. */
+  segment: readonly [number, number]
+  bridge: readonly [number, number]
+  /** How far a segment steps aside from the one before. */
+  offset: readonly [number, number]
+  /** Share of segments that are nearly cold. */
+  cold: number
+  /** Share of fissures that leak, the heat their hottest segment needs for it, and how many streams. */
+  leak: number
+  leakHeat: number
+  streams: readonly [number, number]
+  /** A stream's run, as a share of its mountain's radius, and its limits in metres. */
+  stream: readonly [number, number]
+  streamLimits: readonly [number, number]
+  /** Metres between traced points of a fissure and of a stream. */
+  step: number
+  streamStep: number
+}
+export const FISSURE_TRACE: FissureTrace = {
+  minHeight: 24, minRise: 16, spacing: 110,
+  barren: 0.46, twin: 0.3,
+  run: [0.55, 1.3], runLimits: [90, 420],
+  segment: [36, 126], bridge: [9, 23], offset: [2, 10], cold: 0.22,
+  leak: 0.5, leakHeat: 0.45, streams: [1, 3],
+  stream: [0.5, 1.4], streamLimits: [70, 340],
+  step: 6, streamStep: 4,
+}
 
 type Pt = { x: number; z: number; y: number; heat: number }
 
 /** Trace a generated world's fissures, or null when the world is not Fire. */
-export function buildFireFissures(data: TerrainData): FireFissures | null {
+export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSURE_TRACE): FireFissures | null {
   const look = data.settings.look
   if (look !== LOOK_KALRAITH && look !== LOOK_OBSIDIAN) return null
   const size = data.size, half = size / 2
@@ -286,7 +315,7 @@ export function buildFireFissures(data: TerrainData): FireFissures | null {
 
   function traceFissure(m: FissureMountain, mi: number, heading: number, next: () => number): void {
     const fam = family++
-    const want = clamp(m.radius * (0.55 + next() * 0.75), 90, 420)
+    const want = clamp(m.radius * between(TUNE.run, next()), TUNE.runLimits[0], TUNE.runLimits[1])
     const ridge = 0.35 + next() * 0.65
     const p1 = next() * TAU, p2 = next() * TAU, w1 = 0.011 + next() * 0.012, w2 = 0.031 + next() * 0.02
     let th = heading + (next() - 0.5) * 0.3
@@ -318,11 +347,11 @@ export function buildFireFissures(data: TerrainData): FireFissures | null {
     while (at < run.length - 4) {
       if (!run[at].open) { at++; continue }
       let end = at
-      const most = Math.round((36 + next() * 90) / TUNE.step)
+      const most = Math.round(between(TUNE.segment, next()) / TUNE.step)
       while (end + 1 < run.length && run[end + 1].open && end - at < most) end++
       const count = end - at + 1
       const u = (at + end) / 2 / run.length
-      const cold = next() < 0.22
+      const cold = next() < TUNE.cold
       const peak = clamp((0.4 + 0.6 * Math.sin(Math.PI * Math.pow(u, 0.8))) * (0.6 + next() * 0.45) * (cold ? 0.3 : 1), 0.1, 1)
       if (count >= 5) {
         const pts: Pt[] = []
@@ -341,18 +370,18 @@ export function buildFireFissures(data: TerrainData): FireFissures | null {
           laid.push({ index, pts, peak })
         }
       }
-      shift += side * (2 + next() * 8)
-      at = end + 1 + Math.round((9 + next() * 14) / TUNE.step)
+      shift += side * between(TUNE.offset, next())
+      at = end + 1 + Math.round(between(TUNE.bridge, next()) / TUNE.step)
     }
     if (!leaks || !laid.length) return
     // The hottest segment leaks: it and its streams are lava at the surface.
     const source = laid.reduce((a, b) => (b.peak > a.peak ? b : a))
-    if (source.peak < 0.45) return
+    if (source.peak < TUNE.leakHeat) return
     lines[source.index].kind = 'flow'
-    const streams = 1 + Math.floor(next() * 2.6)
+    const streams = Math.min(TUNE.streams[1], Math.floor(between([TUNE.streams[0], TUNE.streams[1] + 1], next())))
     for (let s = 0; s < streams; s++) {
       const from = source.pts[Math.round((0.25 + 0.5 * (s + next()) / streams) * (source.pts.length - 1))]
-      traceStream(from, source.index, mi, fam, clamp(m.radius * (0.5 + next() * 0.9), 70, 340), next)
+      traceStream(from, source.index, mi, fam, clamp(m.radius * between(TUNE.stream, next()), TUNE.streamLimits[0], TUNE.streamLimits[1]), next)
     }
   }
 

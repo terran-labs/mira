@@ -11,6 +11,12 @@
  *   far     the mountain with the most traced line, from open ground outside its foot
  *   near    the same mountain's hottest line from 14 m away at the height of a driver's eyes
  *   above   the same mountain from 260 m up, to compare with the map
+ *   steep   close on the place where a line lies most along a wall, nearest the owner's camera when the world is his
+ *   join    close on a stream running into another
+ *   end     close on the end of the hottest fissure segment, where it pinches out
+ *
+ * The three close views stand the camera 13 m off on the lowest ground round the place, 2.5 m up.
+ * They are for judging the drawing, and a car need not reach them; the car stays parked at `far`.
  *
  * Beside the frames it writes `<seed>-map.png`, a plan of the whole world drawn in the page from the
  * same data the ground reads (height as grey, cracks amber, lava red to yellow by heat, mountains
@@ -31,7 +37,7 @@ const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTM
 const seeds = flag('seeds', '333581').split(',').map(Number)
 const sizes = flag('sizes', 'desktop').split(',')
 const hours = flag('hours', '22.97,12').split(',').map(Number)
-const poses = flag('poses', 'owner,far,near,above').split(',')
+const poses = flag('poses', 'owner,far,near,above,steep,join,end').split(',')
 const overrides = flag('set', '').split(',').filter(Boolean).map((pair) => pair.split(':'))
 await mkdir(out, { recursive: true })
 setTimeout(() => { console.log('fire-fissure-shots: deadline reached, giving up'); process.exit(2) }, 25 * 60 * 1000).unref()
@@ -49,7 +55,7 @@ function prepare(seed) {
   const lengthOf = (l) => { let sum = 0; for (let i = 0; i + 4 < l.points.length; i += 4) sum += Math.hypot(l.points[i + 4] - l.points[i], l.points[i + 6] - l.points[i + 2]); return sum }
   const per = f.mountains.map((m, mi) => f.lines.filter((l) => l.mountain === mi).reduce((sum, l) => sum + lengthOf(l), 0))
   const mi = per.indexOf(Math.max(...per)), m = f.mountains[mi]
-  const found = { owner: null, far: null, near: null, above: null }
+  const found = { owner: null, far: null, near: null, above: null, steep: null, join: null, end: null }
   if (seed === 333581) found.owner = { car: [284.1, 20.0, 28.9], yaw: Math.PI - 0.29, camera: [286.5, 21.5, 20.9], look: [284.1 - 2.4 * 12, 21.6, 28.9 + 8 * 12], fov: 55 }
   if (m && per[mi] > 0) {
     // The side its lines lie on, then out to open ground a car can stand on.
@@ -74,6 +80,33 @@ function prepare(seed) {
     found.near = { car: [best.x, best.y, best.z], yaw: Math.atan2(-(hot.x - best.x), -(hot.z - best.z)), camera: [best.x, best.y + 1.7, best.z], look: [hot.x, hot.y, hot.z], fov: 60, park: [best.x + (best.x - hot.x) * 0.6, best.z + (best.z - hot.z) * 0.6] }
     found.above = { car: found.far.car, yaw: found.far.yaw, camera: [m.x + dx * 40, m.y + 260, m.z + dz * 40 + 1], look: [m.x + dx * 40, m.y, m.z + dz * 40], fov: 60 }
   }
+  /** A close view of a place on a line: from the lowest ground 13 m round it. */
+  const close = (x, y, z) => {
+    let best = null
+    for (let a = 0; a < 12; a++) {
+      const cx = x + 13 * Math.cos(a * Math.PI / 6), cz = z + 13 * Math.sin(a * Math.PI / 6), cy = t.heightAt(cx, cz)
+      if (!best || cy < best[1]) best = [cx, cy, cz]
+    }
+    return { car: found.far?.car ?? [x, y, z], yaw: found.far?.yaw ?? 0, camera: [best[0], best[1] + 2.5, best[2]], look: [x, y, z], fov: 60, stay: true, subject: [+x.toFixed(1), +y.toFixed(1), +z.toFixed(1)] }
+  }
+  // Where a line lies most along a wall: steep ground, and the line running across the fall.
+  let wall = null
+  for (const l of f.lines) for (let i = 4; i + 4 < l.points.length; i += 4) {
+    if (l.points[i + 3] < 0.3) continue
+    const x = l.points[i], z = l.points[i + 2]
+    const gx = (t.heightAt(x + 2, z) - t.heightAt(x - 2, z)) / 4, gz = (t.heightAt(x, z + 2) - t.heightAt(x, z - 2)) / 4, slope = Math.hypot(gx, gz)
+    const ex = l.points[i + 4] - l.points[i - 4], ez = l.points[i + 6] - l.points[i - 2], el = Math.hypot(ex, ez) || 1
+    const along = slope > 0 ? 1 - Math.abs(ex * gx + ez * gz) / (el * slope) : 0
+    const own = found.owner ? Math.hypot(x - found.owner.camera[0], z - found.owner.camera[2]) : 0
+    const score = slope * (0.3 + along) - own / 2000
+    if (!wall || score > wall.score) wall = { score, x, y: l.points[i + 1], z, slope: +slope.toFixed(2), along: +along.toFixed(2) }
+  }
+  if (wall) found.steep = { ...close(wall.x, wall.y, wall.z), wall: [wall.slope, wall.along] }
+  const joined = f.lines.find((l) => l.joins >= 0)
+  if (joined) { const p = joined.points, i = p.length - 4; found.join = close(p[i], p[i + 1], p[i + 2]) }
+  let tip = null
+  for (const l of f.lines) if (!l.stream) for (let i = 0; i < l.points.length; i += 4) if (!tip || l.points[i + 3] > tip.heat) tip = { heat: l.points[i + 3], l }
+  if (tip) { const p = tip.l.points; found.end = close(p[4], p[5], p[6]) }
   // The view is held by a system that runs after the chase camera, so the game goes on round it.
   window.fissureRig = { pose: null }
   const hold = {
@@ -166,7 +199,7 @@ try {
         await ticks(page, 150)
         const stood = await page.evaluate(() => { const p = window.mira.player.body.translation(), v = window.mira.player.body.linvel(); return { at: [+p.x.toFixed(1), +p.y.toFixed(1), +p.z.toFixed(1)], speed: +Math.hypot(v.x, v.y, v.z).toFixed(2) } })
         const off = Math.hypot(stood.at[0] - pose.car[0], stood.at[2] - pose.car[2])
-        if (off > 6) throw new Error(`${name}: the car stands ${off.toFixed(1)} m from where it was placed, at ${stood.at}`)
+        if (!pose.stay && off > 6) throw new Error(`${name}: the car stands ${off.toFixed(1)} m from where it was placed, at ${stood.at}`)
         await page.evaluate((p) => { window.fissureRig.pose = p }, pose)
         for (const hour of hours) {
           await page.evaluate((hour) => window.mira.params.set('sun.timeOfDay', hour), hour)
@@ -176,7 +209,7 @@ try {
           await ticks(page, 20)
           const file = `${seed}-${name}-${hour >= 6 && hour < 18 ? 'noon' : 'night'}-${size}.png`
           await page.screenshot({ path: `${out}/${file}` })
-          row.frames.push({ file, pose: name, hour, car: stood.at, speed: stood.speed, camera: pose.camera, look: pose.look.map((v) => +v.toFixed(1)) })
+          row.frames.push({ file, pose: name, hour, car: stood.at, speed: stood.speed, camera: pose.camera.map((v) => +v.toFixed(1)), look: pose.look.map((v) => +v.toFixed(1)), ...(pose.wall ? { slopeAndAlong: pose.wall } : {}) })
         }
       }
     } catch (err) { row.errors.push(`capture: ${err.message}`.slice(0, 500)) }

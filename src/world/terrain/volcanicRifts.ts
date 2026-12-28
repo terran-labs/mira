@@ -96,7 +96,11 @@ export function volcanicRifts(
       If(heat.greaterThan(0.004), () => {
         // The vector gives the true distance beside one line; the plain distance refuses the line the
         // vectors of two neighbours would draw between them (fireFissures.ts).
-        const d = max(f.xy.length(), f.w.sub(uCell.mul(FISSURE_PHANTOM))).toVar()
+        const plan = max(f.xy.length(), f.w.sub(uCell.mul(FISSURE_PHANTOM)))
+        // The field measures in plan. On a wall a step towards the line also climbs: the offset is
+        // stretched by the slope in its own direction, so a line keeps its width along a cliff.
+        const climb = normal.xz.dot(f.xy).div(max(f.xy.length(), 0.001)).div(max(normal.y, 0.12))
+        const d = plan.mul(climb.mul(climb).add(1).sqrt()).toVar()
         const lava = float(1).sub(smoothstep(-0.02, 0.02, f.z))
         const halfWidth = mix(mix(FISSURE_WIDTH.crack[0], FISSURE_WIDTH.crack[1], heat), mix(FISSURE_WIDTH.flow[0], FISSURE_WIDTH.flow[1], heat), lava).toVar()
         const aa = pixel.mul(0.5).max(0.01).toVar()
