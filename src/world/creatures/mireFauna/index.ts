@@ -60,7 +60,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   top.name = 'Mire wildlife'
   scene.add(top)
   const skin = keepsake('frog skin',() => treeFrogSkin(mobile))
-  const light = frogLight(mobile)
+  const light = keepsake('frog light',() => frogLight(mobile))
   top.add(light.mesh)
   const frogBatch = new FaunaBatch()
   // Until `dispose` can take it all back.
