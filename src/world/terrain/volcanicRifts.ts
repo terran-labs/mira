@@ -147,8 +147,10 @@ export function volcanicRifts(
         // between the jumps a folded line with corners, not a wave. Both lips take the same course, as torn pieces do.
         // (Straight pieces between thrown corners. A folded wave has its corners at equal distances: a lightning bolt.)
         const fold = (x: Signal): Signal => mix(throwOf(x.floor()), throwOf(x.floor().add(1)), x.fract()).sub(0.5)
-        const aside = mix(throwOf(held), throwOf(held.add(1)), smoothstep(0.9, 1, level.fract())).sub(0.5).mul(2.2)
-          .add(fold(up.mul(0.29).add(mid)).mul(2.2)).add(fold(up.mul(0.9).add(5)).mul(0.5)).add(fold(up.mul(2.7)).mul(0.16))
+        // (The finest fold, 16 cm, and the ragged lip are left to the full ground: a phone's pixel holds neither.)
+        const coarse = mix(throwOf(held), throwOf(held.add(1)), smoothstep(0.9, 1, level.fract())).sub(0.5).mul(2.2)
+          .add(fold(up.mul(0.29).add(mid)).mul(2.2)).add(fold(up.mul(0.9).add(5)).mul(0.5))
+        const aside = plated ? coarse.add(fold(up.mul(2.7)).mul(0.16)) : coarse
         // The width changes slowly, over 15 to 50 m, and closes here and there.
         const wide = sin(up.mul(0.35)).mul(0.33).add(sin(up.mul(0.13).add(2)).mul(0.4)).add(0.5).clamp(0, 1).toVar()
         const dir = mix(toLine, across, wall).toVar()
@@ -159,8 +161,8 @@ export function volcanicRifts(
         // What a pixel covers along the ground: at a flat angle several times its own size. The edge is as soft as
         // that, and the ragged lip gives way to it, or a bend seen from the foot shows teeth along both edges.
         const aa = pixel.mul(0.5).div(facing.max(0.3)).max(0.01).toVar()
-        const s = mix(reach.mul(climb.mul(climb).add(1).sqrt()).negate(), f.xy.dot(across).negate().sub(aside), wall)
-          .add(grit.mul(float(0.2).sub(smoothstep(0.2, 1.1, halfWidth).mul(0.1))).mul(float(1).sub(smoothstep(0.03, 0.12, aa)))).toVar()
+        const smoothLip: Signal = mix(reach.mul(climb.mul(climb).add(1).sqrt()).negate(), f.xy.dot(across).negate().sub(aside), wall)
+        const s = (plated ? smoothLip.add(grit.mul(float(0.2).sub(smoothstep(0.2, 1.1, halfWidth).mul(0.1))).mul(float(1).sub(smoothstep(0.03, 0.12, aa)))) : smoothLip).toVar()
         const d = s.abs().add(refuse).toVar()
         // A line thinner than a pixel keeps its light: far off it dims instead of holding one bright pixel.
         const thin = halfWidth.mul(2).div(aa).min(1).mul(smoothstep(0.004, 0.03, heat)).mul(rock)
@@ -215,10 +217,12 @@ export function volcanicRifts(
         // The lip: one dark edge with thickness round the opening, broader by day, when the dark must carry the crack
         // (not round lava at the surface: there it was a black blot wider than the stream).
         const day = daylight().toVar()
-        const lip = float(1).sub(smoothstep(halfWidth, halfWidth.mul(day.mul(0.5).mul(lava.oneMinus()).add(1)).add(aa).add(0.14), d)).toVar()
+        // (Its width goes by the pixel itself, not by the softness at a flat angle, which spread it into a blot.)
+        const lip = float(1).sub(smoothstep(halfWidth, halfWidth.mul(day.mul(0.5).mul(lava.oneMinus()).add(1)).add(pixel.mul(0.5)).add(0.14), d)).toVar()
         // By night the opening and its lip are black. By day the far wall catches the light, most at its top, the
         // floor keeps a little, and the lip is only shaded: a crack by day is rock with depth, never black ink.
-        const inDay = mix(down.oneMinus().mul(0.5).add(0.1), float(0.3), smoothstep(0, 0.3, floorAt))
+        // The crust of a stream at the surface is rock in daylight: the lava ends, then a hand's width of scorched lip.
+        const inDay = mix(down.oneMinus().mul(0.5).add(0.1), mix(float(0.3), float(0.75), lava), smoothstep(0, 0.3, floorAt))
         out.w.mulAssign(float(1).sub(thin.mul(open.mul(mix(float(0.93), inDay.oneMinus(), day)).add(lip.sub(open).max(0).mul(mix(float(0.93), float(0.55), day))))))
         // Its light on the rock beside it: it runs out to nothing by itself, a few metres from a wide part and well
         // inside the field's reach. None by day.

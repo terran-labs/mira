@@ -630,6 +630,9 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
       for (let k = 0; k < most; k++) {
         const i = 4 + Math.floor(next() * (l.pts.length - 9)), p = l.pts[i], q = l.pts[i + 1]
         if (Math.abs(i - last) < 4 || p.heat < 0.2) continue
+        // None on a wall: there the ground makes a crack's course from the height, and a short line across the fall
+        // came out as a closed diamond. (It is traced all the same and only not laid, so every other line keeps its dice.)
+        const onWall = Math.hypot(h(p.x + 3, p.z) - h(p.x - 3, p.z), h(p.x, p.z + 3) - h(p.x, p.z - 3)) / 6 > 0.84
         let a = Math.atan2(q.z - p.z, q.x - p.x) + (next() < 0.5 ? Math.PI : 0) + (next() < 0.5 ? -1 : 1) * between(TUNE.hairAngle, next())
         const length = between(TUNE.hair, next()), steps = Math.max(2, Math.round(length / 3)), heat = Math.min(TUNE.hairHeat, p.heat * 0.55)
         const pts: Pt[] = [{ x: p.x, z: p.z, y: p.y, heat }]
@@ -644,6 +647,7 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
         }
         if (!ok) continue
         last = i
+        if (onWall) continue
         lay({ kind: 'crack', stream: false, sheet: l.sheet === 0 ? 1 : 0, mountain: mi, family: fam, parent: l.index, joins: -1, points: new Float32Array(0) }, pts)
       }
     }
