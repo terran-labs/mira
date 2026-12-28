@@ -39,7 +39,7 @@ export function lightAt(site:Site,size:number,t:number) {
 
 export function schedule(seed:number,site?:Site,size?:number,harvest?:readonly {u:number;v:number}[]) {
   const home=site??{x:0,y:0,z:0,dx:1,dz:0,seed,shore:true}
-  const slot=(site as Site & {slot?:0|1} | undefined)?.slot??0
+  const slot=site?.slot??0
   const pack=residents(seed,slot===0), rock=slabPlan(home)
   const sun=(t:number)=>size ? lightAt(home,size,t) : {x:1,y:.7,z:0,hour:9,up:Infinity,left:Infinity}
   const fits=(from:number,to:number)=>{
@@ -97,7 +97,7 @@ export function schedule(seed:number,site?:Site,size?:number,harvest?:readonly {
     const curious=outing(pack,seed,cycle,'visit',true)
     const luck=hash2(seed,cycle,1462)
     const gather=luck%3===1
-    const find:Find=(luck>>4)%3===0 ? 'stick' : (luck&2) ? 'stone' : 'leaf'
+    const find:Find=(luck>>>4)%3===0 ? 'stick' : (luck&2) ? 'stone' : 'leaf'
     return {game,players,runners,curious,gather,find,reverse:!!(luck&1),around:!gather && luck%5===0}
   }
   function round(cycle:number) {
@@ -252,6 +252,43 @@ function rideWalk(s:Schedule,i:number,at:number,local:number) {
   return t<12 ? ramp(s,home,s.waiting[i],t,12,true) : t<16 ? cool(home,t-12,i) : undefined
 }
 
+type FindPlace={kind:Find;u:number;v:number;h:number}
+
+/** After the far bend a second runner can pick up a find beside the
+ * ramp. Retrace the ramp with the find in the jaw. Leaves go into the
+ * crossing at the front of an empty lower sling. */
+function bringHome(s:Schedule,i:number,kind:Find,time:number,start:number,
+    anchor:Move,fetch:(Find|undefined)[]) {
+  const bed=s.rock.beds[i%2 ? 0 : 2]
+  const mend=kind==='leaf', size=s.pack[i].coat.size
+  const target=mend ? {u:bed.u+.179,v:bed.v+.23*Math.sin(bed.heading)}
+    : kind==='stone' ? {u:.71,v:1.55} : {u:.88,v:1.42}
+  const a=mend ? Math.PI : Math.PI/2
+  const set=sit(target.u-.34*size*Math.cos(a),target.v-.34*size*Math.sin(a),a)
+  const home=s.rest(start+32,i)
+  if (time>=28) return cool(home,time-28,i)
+  if (time>=21) return walk(set,home,time-21,7)
+  if (time>=1 && time<19.7) fetch[i]=kind
+  const m=time<2 ? {...anchor} : time<15 ? ramp(s,set,anchor,time-2,13,true) : {...set}
+  m.stage='fetch'
+  m.nod=-.89*(within(time,0,2,.87)+within(time,19,20.6,.62))
+  m.flick=within(time,11,13.9,.7)
+  if (mend && time>=15) {
+    const reach=within(time,15,21,1.8)
+    m.h=s.rock.deck+reach*(bed.h+.067-s.rock.deck-.11*size)
+    m.climb=within(time,15,18.1,1.2)-within(time,19.9,21,.5)
+  }
+  return m
+}
+
+/** A driver can invite one warm lizard down when its route is clear
+ * of other appointments. The route starts and ends at its own seat. */
+export function extraRun(s:Schedule,match:Match,i:number,t:number,start:number) {
+  const local=t-start
+  if (local<0 || local>=54) return
+  match.moves[i]=outingMove(s,i,0,start+26,local-26,false,false)
+}
+
 // One bowler crosses to the lane while the other circles behind.
 // Each takes the place just vacated before the next roll.
 function bowlPlayer(time:number,player:number) {
@@ -268,12 +305,14 @@ function bowlPlayer(time:number,player:number) {
 }
 
 function stones(s:Schedule,cycle:number,players:number[],time:number) {
+  if (time<0 || time>=gridSeconds) {
+    return {pins:s.roll(cycle,false,-1),bowl:0,rebuild:undefined,helpers:[] as Move[]}
+  }
   const bowl=time<5 ? time : time-5
   const pins=s.roll(cycle,time>=5,clamp((bowl-1.22)/2)*2).slice()
   const fresh=s.roll(cycle,false,-1)
   let rebuild:Restore|undefined
   const helpers=[bowlPlayer(10,0),bowlPlayer(10,1)]
-  if (time<0 || time>=gridSeconds) return {pins:fresh,bowl,rebuild,helpers}
   if (time>3.64) {
     const ball=pins[0]
     const f=ease((bowl-3.64)/1.36)
@@ -305,7 +344,7 @@ function tableMove(s:Schedule,i:number,rank:number,cycle:number,time:number,help
   if (time< -11-rank) return warmUp(seat,time+25+rank,i)
   const book=s.books[Math.floor(cycle/2)&7]
   const at=(t:number)=>game==='grid' ? boardPlayer(book,t,rank,s.pack[i].coat.size)
-    : t<10 ? bowlPlayer(t,rank) : helpers[rank]
+    : t<10 ? bowlPlayer(t,rank) : helpers[rank]??bowlPlayer(10,rank)
   if (time<0) return walk(seat,at(0),time+11+rank,11+rank)
   if (time<gridSeconds) return {...at(time),stage:'play' as const}
   const home=s.rest(start+gridSeconds+11,i)
@@ -362,8 +401,8 @@ function hammock(s:Schedule,i:number,seconds:number,light:ReturnType<typeof ligh
 export function play(s:Schedule,seconds:number,surfing:readonly number[]=[]) {
   const cycle=Math.floor(seconds/period), t=seconds-cycle*period
   const at=cycle*period, light=s.sun(seconds)
-  const {players,runners,curious,reverse,around,game:turn}=s.round(cycle)
-  const runs=s.fits(at+runStart-26,at+runStart+chaseSeconds+20)
+  const {players,runners,curious,reverse,around,gather,find:kind,game:turn}=s.round(cycle)
+  const runs=s.fits(at+runStart-26,at+runStart+chaseSeconds+(gather ? 34 : 20))
   const table=s.fits(at+courtStart-26,at+restStart+11)
   const leg=t-runStart
   const racing=runs && leg>=0 && leg<chaseSeconds+1.7
@@ -382,6 +421,16 @@ export function play(s:Schedule,seconds:number,surfing:readonly number[]=[]) {
   const sound=game==='bowling' && pins[0].hit>=0 && Math.abs(bowl-1.22-pins[0].hit)<.18 ? CREATURE_SOUND_CLATTER
     : joy ? CREATURE_SOUND_GIGGLE : 0
   const beds=[0,0,0,0], fetch:(Find|undefined)[]=[undefined,undefined,undefined,undefined]
+  // A find waits for the second runner, clear of the track of the first.
+  const pickup=runStart+1.7+chaseSeconds
+  let find:FindPlace|undefined
+  if (runs && gather && leg>=-26 && t<pickup+1) {
+    find={kind,u:4.46-.338*s.pack[runners[1]].coat.size,v:0,h:s.rock.ramp.foot.h+.022}
+  }
+  if (runs && gather && kind==='leaf' && t>=pickup+19.7 && t<pickup+36) {
+    const bed=s.rock.beds[runners[1]%2 ? 0 : 2]
+    find={kind,u:bed.u+.179,v:bed.v+.23*Math.sin(bed.heading),h:bed.h+.067}
+  }
   const moves=s.pack.map(({id:i})=>{
     const bed=hammock(s,i,seconds,light,beds)
     if (bed) return bed
@@ -390,7 +439,10 @@ export function play(s:Schedule,seconds:number,surfing:readonly number[]=[]) {
     const ride=surfing.includes(i) ? rideWalk(s,i,seconds-trip,trip) : undefined
     let m:Move
     if (ride) m=ride
-    else if (runs && rank>=0 && clock>=-26 && clock<chaseSeconds+17)
+    else if (runs && gather && rank===1 && clock>=chaseSeconds && clock<chaseSeconds+32) {
+      const anchor=race(chaseSeconds,rank,s.pack[i].creativity,reverse)
+      m=bringHome(s,i,kind,clock-chaseSeconds,at+pickup,anchor,fetch)
+    } else if (runs && rank>=0 && clock>=-26 && clock<chaseSeconds+17)
       m=outingMove(s,i,rank,at+runStart+rank*1.7,clock,reverse,around)
     else if (table && player>=0 && t>=courtStart-25-player && t<restStart+11)
       m=tableMove(s,i,player,cycle,t-courtStart,helpers)
@@ -403,6 +455,6 @@ export function play(s:Schedule,seconds:number,surfing:readonly number[]=[]) {
     return result
   })
   return {game,t,cycle,moves,cast,curious,runner,leg,pins,bowl,book,...board,joy,sound,
-    light,beds,fetch,rebuild}
+    light,beds,fetch,rebuild,find}
 }
 export type Match=ReturnType<typeof play>

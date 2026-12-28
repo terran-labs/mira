@@ -1,13 +1,17 @@
 import * as T from 'three/webgpu'
-import { describe, expect, it } from 'vitest'
+import { sunSpatialScale } from '../../shared/params'
+import { beforeEach, describe, expect, it } from 'vitest'
 import type { Game, System } from '../../src/core/Game'
 import { flashSwitches } from '../../src/core/flashSwitches'
 import { drain } from '../../src/core/sliced'
 import { setWorldPeople } from '../../src/world/people'
+import { sunTimeOfDay } from '../../src/world/sky/skyParams'
+import { sunDayLength } from '../../src/world/sky/dayParams'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { MEET_LATER, MEET_NEAREST, meetReply, meetThrough, memberOf, type Whereabouts } from '../../src/world/creatures/meet'
 import { CREATURE_LIVE_PER_PERSON, creatureTripFits, type CreatureEvent } from '../../shared/creatureEvents'
 import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
+import { slabPlan } from '../../src/world/creatures/drylandFauna/lizards/slabPlan'
 import { rideTraffic } from '../../src/world/creatures/drylandFauna/lizards/rideTraffic'
 import { clearance, footprints, topSpeed } from '../../src/world/creatures/drylandFauna/lizards/traffic'
 import type { Move } from '../../src/world/creatures/drylandFauna/lizards/motion'
@@ -26,6 +30,15 @@ import { surfCrew } from '../../src/world/creatures/drylandFauna/lizards/surfCre
 import { passage } from '../../src/world/creatures/drylandFauna/lizards/surfTrail'
 import { sharedTerrain } from './sharedTerrain'
 
+// A steering or pickup check must not accidentally watch a sleeping family.
+beforeEach(()=>{
+  const hour=sunTimeOfDay.value,day=sunDayLength.value,scale=sunSpatialScale.value
+  sunSpatialScale.value=0
+  sunTimeOfDay.value=9
+  sunDayLength.value=0
+  return ()=>{ sunDayLength.value=day; sunTimeOfDay.value=hour; sunSpatialScale.value=scale }
+})
+
 function slope() {
   const data=sharedTerrain(558900,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
   const sampler=new HeightSampler(data),{stillWater}=faunaGround(sampler,0)
@@ -33,7 +46,7 @@ function slope() {
   const {slides}=drain(paddleStands(ctx,drain(territories(ctx))))
   const [site,slide]=[...slides][0]
   const h=(x:number,z:number)=>sampler.heightAt(x,z)
-  const games=schedule(site.seed,site)
+  const games=schedule(site.seed,site,ctx.data.size,slide.harvest)
   const outing=leafOuting(site,slide,games,h,{id:2,carve:slide.reverse ? 1.45 : -1.45,delay:0,again:false})!
   return {ctx,site,slide,h,games,outing}
 }
@@ -518,7 +531,7 @@ describe('Surfing a fallen paddle leaf',()=>{
     }
   })
 
-  it('keeps the actual phone sightline clear of the pins after bowling',()=>{
+  it('keeps the actual phone sightline clear of the cairns after bowling',()=>{
     const {ctx,site,h}=slope()
     const clock=1798421843.301 // Rust was behind the pins when the cover lifted.
     const camera=new T.PerspectiveCamera(),scene=new T.Scene()
@@ -543,7 +556,7 @@ describe('Surfing a fallen paddle leaf',()=>{
         const f=((pin.x-guide.x)*dx+(pin.z-guide.z)*dz)/(dx*dx+dz*dz)
         if (f<=0 || f>=1) continue
         const chest=guide.y+guide.tall!*.4
-        if (chest+(eye.y-chest)*f>h(pin.x,pin.z)+.36) continue
+        if (chest+(eye.y-chest)*f>site.y+slabPlan(site).deck+.36) continue
         expect(Math.hypot(pin.x-guide.x-dx*f,pin.z-guide.z-dz*f),'pin '+i).toBeGreaterThan(.086)
       }
     } finally {

@@ -9,19 +9,19 @@ import { markStaticCurveTree } from '../../../curve'
 import { lodHysteresis, lodViewFactor, wantedLevel } from '../../../lod/lodTransitions'
 import { worldPeople, worldVehicles } from '../../../people'
 import { dayNow } from '../../../sky/dayCycle'
-import { waterStep } from '../../../water/splash'
+import { shedWater, waterStep } from '../../../water/splash'
 import { registerWildlifeSource } from '../../../wildlifeRegistry'
 import { guardBodies } from '../../volcanicFauna/guards'
 import { meetAnimal, memberOf, type Whereabouts } from '../../meet'
 import type { WorldFaunaContext } from '../../worldFauna'
 import { FaunaBatch } from '../../worldFauna/batch'
 import { joint, randomStream } from '../../worldFauna/sculpt'
-import { attention, clearance, footprints, inspect, makeRoom, stride, visitor } from './traffic'
+import { attention, clearance, footprints, inspect, makeRoom, revs, stride, visitor, warm } from './traffic'
 import { slabSolids } from './slab'
 import { court, courtMaterials, courtStandIns } from './court'
 import { rack } from './bowling'
 import { surfGuide, type Resident } from './company'
-import { period, play, schedule, type Match } from './games'
+import { extraRun, period, play, schedule, within, type Match } from './games'
 import { paddleStands } from './grove'
 import { paddleBed } from './paddles'
 import { surfCrew } from './surfCrew'
@@ -203,6 +203,8 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       return ground(x,z)>ctx.liquidHeightAt(x,z)+.035 && (!ctx.bare || ctx.bare(x,z,.55))
     }
     let horn=-Infinity, last=-Infinity, lastSound=0, now=0
+    const revving=revs()
+    let dash=-Infinity, scout=-1
     const reaches=[0,0]
     const mark=()=>site
     const at=new T.Vector3()
@@ -242,17 +244,39 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       const vehicles=worldVehicles(),people=worldPeople()
       const cars=vehicles.length ? vehicles : people
       const riders=crew?.clock(local,cycle,cars,game.isPaused)
-      if (!shown && t>=last && t-last<.2) {
+      const hulls=footprints(site,cars,size)
+      const rev=!game.isPaused && revving(t,hulls,cars,people)
+      if (!shown && !rev && t>=last && t-last<.2) {
         if (crew) sand?.finish()
         arena.foam(t)
         for (const a of animals) a.root.visible=false
         return
       }
-      const hulls=footprints(site,cars,size)
       const guest=visitor(hulls,people)
       const continuous=t>=last && t-last<.2
       const walkers=crew && local>=period-36 ? crew.at(cycle+1) : riders
       const match=play(games,t,walkers?.map(r=>r.run.id))
+      if (rev) {
+        horn=t
+        if (warm(match) && games.fits(t,t+54) && t>=dash+54) {
+          // Check the full visit including the walk home. A visitor must
+          // never cancel the lift of a leaf or a stone already in play.
+          const next=local+54>=period-35 ? crew?.at(cycle+1) : undefined
+          const id=match.curious.find(i=>{
+            if (match.moves[i].stage!=='lie') return false
+            if ((local<104 && riders?.some(r=>r.run.id===i)) || next?.some(r=>r.run.id===i)) return false
+            const running=games.round(cycle).runners.includes(i)
+            return local+54<(running ? 108 : 128) || local>(running ? 180 : 205)
+          })
+          if (id!==undefined) { dash=t; scout=id }
+        }
+      }
+      if (t<dash || !warm(match)) scout=-1
+      if (scout>=0) extraRun(games,match,scout,t,dash)
+      if (match.find && match.find.u>games.rock.ramp.foot.u) {
+        const {x,z}=world(site,match.find.u,match.find.v)
+        match.find.h=drawn(x,z)-site.y+.023
+      }
       if (crew && riders?.length) {
         crew.pose(local,cycle,cars,t-last,animals)
         for (const rider of riders) {
@@ -277,10 +301,18 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
         const rider=surf?.trip
         const pickup=rider && surf && local<surf.run.pick ? surf.run : undefined
         const onFoot=!rider || !!pickup
-        const visiting=onFoot && guest && inspect(games,match,guest,i,dry,pickup)
-        if (t>=horn && t<horn+1.4) {
-          move.tilt+=.31*Math.sin((t-horn)*Math.PI/1.4)
-          move.nod+=.36*Math.sin((t-horn)*Math.PI*4/1.4)
+        const visiting=onFoot && guest && (scout!==i || t>=dash+54) && inspect(games,match,guest,i,dry,pickup)
+        if (t>=horn && t<horn+5 && !rider) {
+          const k=within(t-horn,0,5,.65)
+          if (move.curl) move.peek=k*.78
+          else {
+            move.tilt+=.31*k
+            if (warm(match) && (move.stage==='lie' || move.stage==='push')) {
+              move.rest=(move.rest??0)*(1-k)
+              move.press=k*(.5-.5*Math.cos((t-horn)*Math.PI*1.2))
+              move.nod+=move.press*.48
+            } else move.nod+=.42*k
+          }
         }
         if (onFoot) {
           makeRoom(move,hulls)
@@ -314,6 +346,11 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
         root.position.set(x,y,z)
         root.rotation.y=p.yaw
         rig.pose(p,rider?.handling,t)
+        if (p.flick && continuous && t>last && !p.wet && Math.floor(t*9)!==Math.floor(last*9)) {
+          const side=Math.cos(p.phase*.47-6*.63)>0 ? 1 : -1
+          rig.tailTip.getWorldPosition(at)
+          shedWater(game,at,p.yaw+side*Math.PI/2,p.flick)
+        }
       }
       if (crew) {
         sand?.finish()

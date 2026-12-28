@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { sunSpatialScale } from '../../shared/params'
 import { initPhysics } from '../../src/core/physics'
 import { setVehicleDeflector, setWorldPeople, setWorldVehicles } from '../../src/world/people'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
@@ -6,9 +7,9 @@ import { Omega } from '../../src/vehicles/omega/Omega'
 import { harness } from '../vehicles2/harness'
 import { period, gridStart, courtStart, runStart, chaseSeconds, restStart, pace } from '../../src/world/creatures/drylandFauna/lizards/games'
 import { court, courtMaterials } from '../../src/world/creatures/drylandFauna/lizards/court'
-import { footprints, inspect, makeRoom, stride, visitor, topSpeed } from '../../src/world/creatures/drylandFauna/lizards/traffic'
+import { revs, footprints, inspect, makeRoom, stride, visitor, topSpeed } from '../../src/world/creatures/drylandFauna/lizards/traffic'
 import { world } from '../../src/world/creatures/drylandFauna/lizards/habitat'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { qualityProfile } from '../../src/core/quality'
 import { wildlifeHorn } from '../../src/world/creatureSounds'
@@ -29,6 +30,15 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { sharedTerrain } from './sharedTerrain'
 
+// A steering or pickup check must not accidentally watch a sleeping family.
+beforeEach(()=>{
+  const hour=sunTimeOfDay.value,day=sunDayLength.value,scale=sunSpatialScale.value
+  sunSpatialScale.value=0
+  sunTimeOfDay.value=9
+  sunDayLength.value=0
+  return ()=>{ sunDayLength.value=day; sunTimeOfDay.value=hour; sunSpatialScale.value=scale }
+})
+
 const games=schedule(5)
 const site={x:0,y:1,z:0,dx:1,dz:0,seed:5,shore:true}
 
@@ -37,8 +47,8 @@ describe('Desert lizards',()=>{
     const previous=[sunTimeOfDay.value,sunDayLength.value]
     const home=schedule(site.seed,site,1024)
     try {
-      params.set(sunDayLength.def.id,0)
-      params.set(sunTimeOfDay.def.id,0)
+      sunDayLength.value=0
+      sunTimeOfDay.value=0
       for (const t of [10,runStart+2,courtStart+2,1746090423]) {
         const night=play(home,t)
         expect(night.beds).toEqual([1,1,1,1])
@@ -49,7 +59,7 @@ describe('Desert lizards',()=>{
         expect(home.canSurf(Math.floor(t/period))).toBe(false)
       }
       for (const hour of [9,12]) {
-        params.set(sunTimeOfDay.def.id,hour)
+        sunTimeOfDay.value=hour
         const day=play(home,50)
         expect(new Set(day.moves.map(m=>m.u+','+m.v)).size).toBe(4)
         const free=home.rock.spots.filter(p=>home.rock.lit(p,day.light)===(hour===9))
@@ -57,16 +67,16 @@ describe('Desert lizards',()=>{
         expect(best.length).toBe(Math.min(4,free.length))
         expect(day.beds).toEqual([0,0,0,0])
       }
-      params.set(sunDayLength.def.id,1200)
-      const anchor=1746090423
+      sunDayLength.value=1200
+      const anchor=1200*1500000
       const local=home.sun(anchor)
       const dawn=anchor-local.up
       const early=play(home,dawn+2)
       expect(early.moves.some(m=>m.stretch && m.stretch>.7)).toBe(true)
       expect(play(home,dawn+23).beds).toEqual([0,0,0,0])
     } finally {
-      params.set(sunDayLength.def.id,previous[1])
-      params.set(sunTimeOfDay.def.id,previous[0])
+      sunDayLength.value=previous[1]
+      sunTimeOfDay.value=previous[0]
     }
   })
 
@@ -449,6 +459,28 @@ describe('Desert lizards',()=>{
     }
   })
 
+  it('answers a sustained rev or a pull away once, never a tap, a pause or an absent car',()=>{
+    const go=revs()
+    const p={id:1,x:6,y:2,z:0,driving:true,vx:0}
+    const sample=(t:number)=>go(t,footprints(site,[p],1024),[p],[p])
+    expect(sample(0)).toBe(false)
+    expect(sample(.4)).toBe(false)
+    expect(sample(.4)).toBe(false)
+    p.driving=false
+    expect(sample(.7)).toBe(false)
+    p.driving=true
+    for (const t of [.8,1.2,1.55]) expect(sample(t)).toBe(false)
+    expect(sample(1.61)).toBe(true)
+    p.vx=5
+    expect(sample(1.8)).toBe(false)
+    p.vx=0
+    expect(sample(45)).toBe(false)
+    p.vx=4.5
+    expect(sample(45.4)).toBe(true)
+    p.x=35
+    for(let i=0;i<20;i++) expect(sample(90+i*.1)).toBe(false)
+  })
+
   it('chooses the same guest for a tied pair seen in opposite orders',()=>{
     const people=[{id:2,x:7,y:1,z:0},{id:1,x:-7,y:1,z:0}]
     const guest=()=>visitor(footprints(site,people,1024),people)?.id
@@ -513,7 +545,7 @@ describe('Desert lizards',()=>{
     const companions=starts.map(m=>m.cast.map(i=>roster[i].coat))
     expect(new Set(companions.map(c=>c.join())).size).toBeGreaterThan(1)
     expect(play(games,runStart+2)).toEqual(starts[0])
-    expect(starts.every(m=>m.moves.some(a=>a.stage==='lie'))).toBe(true)
+    expect(starts.every(m=>m.moves.filter(a=>a.stage==='run').length<4)).toBe(true)
   })
 
   it('rests between outings and always warms up before sprinting',()=>{
