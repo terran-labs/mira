@@ -3971,7 +3971,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   material.emissiveNode = buildBaseEmissive()
   const applyDdgi = () => {
     if (!biomeDdgi) return
-    const ddgi = sampleDdgiNode(p, surfaceNormal, true).toVar()
+    // Five metres under its hill a cave's mouth has no outdoor light to throw back; its own stone further in has none either.
+    const ddgi = sampleDdgiNode(p, surfaceNormal, true, clipmap ? float(1).sub(smoothstep(1.5, 5, clipmap.under)) : null).toVar()
     const baseAo = (material.aoNode ?? float(1)) as GroundNode
     material.aoNode = skipInNormalsPrePass(baseAo.mul(ddgi.w), float(1))
     const baseEm = (material.emissiveNode ?? vec3(0)) as GroundNode
