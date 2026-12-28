@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { uniform } from 'three/tsl'
 import { faunaDetail, faunaRange } from '../../../../../shared/faunaParams'
 import { nearestImage, wrapDistance } from '../../../../../shared/wrap'
 import { flashSwitches } from '../../../../core/flashSwitches'
@@ -6,7 +7,8 @@ import { resolvedQualityProfile } from '../../../../core/quality'
 import { LateJob, orTakenBack, type SliceStep } from '../../../../core/sliced'
 import { CREATURE_SOUND_SLAP, emitCreatureSound, onWildlifeHorn } from '../../../creatureSounds'
 import { markStaticCurveTree } from '../../../curve'
-import { lodHysteresis, lodViewFactor, wantedLevel } from '../../../lod/lodTransitions'
+import { lodDitherKeep } from '../../../lod/lodFadeNode'
+import { lodFadeSeconds, lodHysteresis, lodViewFactor, wantedLevel } from '../../../lod/lodTransitions'
 import { worldPeople, worldVehicles } from '../../../people'
 import { dayNow } from '../../../sky/dayCycle'
 import { shedWater, waterStep } from '../../../water/splash'
@@ -30,7 +32,7 @@ import { paddleBed } from './paddles'
 import { surfCrew } from './surfCrew'
 import { edgeSand } from './surfSand'
 import { surfTrail } from './surfTrail'
-import { recordPaddleContacts } from '../../../terrain/sceneryFootprints'
+import { paddleClearings, recordPaddleContacts } from '../../../terrain/sceneryFootprints'
 import { circuit, desert, territories, world, type Site } from './habitat'
 import { basilisk, scales } from './model'
 import { newPose, stand, type Move, type Strike } from './motion'
@@ -154,9 +156,11 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   let tracks:ReturnType<typeof surfTrail> | undefined
   const drop:(()=>void)[]=[]
   let disposed=false
+  let cancelWarm:(()=>void)|undefined
   function dispose() {
     if (disposed) return
     disposed=true
+    cancelWarm?.()
     for (const fn of drop) fn()
     stage.drop()
     top.removeFromParent()
@@ -165,15 +169,28 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   made.drop=dispose
   const paddles=paddleBed(top,fans,size,drawn,mobile)
   drop.push(paddles.dispose)
-  if (fans.length || sites.length) {
-    const runs=Array.from(slides,([home,{foot,uphill,length}])=>{
-      const a=Math.atan2(home.dz,home.dx)+uphill
-      return {...world(home,foot.u,foot.v),dx:Math.cos(a),dz:Math.sin(a),length}
-    })
-    drop.push(recordPaddleContacts(ctx.data,fans,runs))
+  const runs=Array.from(slides,([home,{foot,uphill,length}])=>{
+    const a=Math.atan2(home.dz,home.dx)+uphill
+    return {...world(home,foot.u,foot.v),dx:Math.cos(a),dz:Math.sin(a),length}
+  })
+  drop.push(recordPaddleContacts(ctx.data,fans,runs))
+  // Keep stones and grass out from the start, even on a slow renderer.
+  const clear=paddleClearings(ctx.data)
+  for (const site of sites) clear?.register({x:site.x,z:site.z,radius:4,clearance:0,category:'rock'})
+  function reveal() {
+    top.visible=true
     drop.push(slabSolids(ctx,sites))
+    if (fans.length && ctx.desertSprings) drop.push(ctx.desertSprings(paddles.springSites(ground)))
   }
-  if (fans.length && ctx.desertSprings) drop.push(ctx.desertSprings(paddles.springSites(ground)))
+  // A visible rebuild must keep the plants in place. On WebGL without
+  // parallel linking the live queue cannot request a hidden pipeline.
+  const link=meetAnimal(flashSwitches.meet)
+  let compiled=!game.warmHiddenMeshes || (game.worldInView && game.isPreEntry?.()===false) ||
+    link==='desert-lizard' || link==='lizard-surf' ||
+    (game.backend==='webgl' && !(game.renderer.backend as {parallel?:unknown}).parallel)
+  const arrival=uniform(compiled ? 1 : 0)
+  top.visible=false
+  if (compiled) reveal()
   yield
   // All residents share a shape. Fit it once, before the first one is shown.
   const bounds=Array.from({length:4},()=>({offsetX:0,offsetY:0,rx:0,ry:0,rz:0,radius:0}))
@@ -271,7 +288,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       const shown=range>0 && (arriving || d<reach+(crew ? 70 : 24))
       arena.group.visible=arriving || d*zoom<140*Math.max(1,range)
       arena.group.position.set(offsetX,0,offsetZ)
-      arena.view(d*zoom)
+      arena.view(d*zoom,arrival.value)
       if (crew) {
         sand?.begin()
         tracks?.begin(offsetX,offsetZ)
@@ -496,6 +513,9 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     }
     return homeVisit
   }
+  // The feet and boards have their own geometry but share the shade
+  // program with other animals. Fade these discs' vertex alpha only.
+  const shades:{colour:T.BufferAttribute|T.InterleavedBufferAttribute;alpha:number[]}[]=[]
   // Only the shader inputs need to exist for the covered GPU draw.
   const stage=new LateJob((function*():Generator<SliceStep,void>{
     palette=scales(mobile)
@@ -508,6 +528,16 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     }
     drop.push(standIns.dispose,materials.dispose,palette.dispose)
     for (const g of groups) g.batch.standIn(top,palette.fur,palette.polished,!mobile,32,drawn)
+    if (!compiled) {
+      const mask=lodDitherKeep(arrival)
+      for (const m of [palette.fur,palette.polished,materials.stone,materials.wood,...paddles.meshes.map(m=>m.material)])
+        m.maskNode=mask
+      for (const mesh of [sand?.shade,...groups.map(g=>g.batch.groundMesh)]) {
+        if (!mesh) continue
+        const colour=mesh.geometry.getAttribute('color')
+        shades.push({colour,alpha:Array.from({length:colour.count},(_,i)=>colour.getW(i))})
+      }
+    }
     markStaticCurveTree(top)
   })())
   for (const site of sites) {
@@ -518,11 +548,11 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   }
   const guards=guardBodies(game,groups.flatMap(g=>g.animals),size,mobile)
   drop.push(guards.dispose)
-  function* warm() {
-    if (disposed) return
+  function* meshes() {
     stage.now()
     yield* paddles.warm(game.camera)
-    for (const g of groups) yield* g.batch.warmMeshes(game.camera)
+    // Both packs use the same two coats, bone count and contact shader.
+    if (groups.length) yield* groups[0].batch.warmMeshes(game.camera)
     yield* standIns.meshes
     if (sand && tracks) {
       yield sand.grains
@@ -531,10 +561,29 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     }
     yield* guards.warm()
   }
+  function nearby({site}:typeof groups[number]) {
+    const local=worldPeople()[0] ?? ctx.data.layout.spawns[0]
+    const eye=game.camera.position
+    return wrapDistance(site.x,site.z,eye.x,eye.z,size)<200 ||
+      (local && wrapDistance(site.x,site.z,local.x,local.z,size)<200)
+  }
+  // A reload can place the car after the survey. Decide at the covered
+  // draw, using the same two positions as the CPU preparation below.
+  function coverArrival() {
+    if (!compiled && !cancelWarm && (arriving || groups.some(nearby))) {
+      compiled=true
+      arrival.value=1
+      reveal()
+    }
+    return compiled
+  }
+  function* warm() {
+    if (!disposed && coverArrival()) yield* meshes()
+  }
   const cover={
     precompileMeshes:warm,precompileQualityMeshes:warm,dispose(){},
     async warmCpuDuringBatch(yieldFrame:(label:string)=>Promise<void>) {
-      if (disposed) return
+      if (disposed || !coverArrival()) return
       const asked=arriving
       const home=asked ?? (!game.worldInView ? destination(meetAnimal(flashSwitches.meet)) : undefined)
       if (home) {
@@ -548,13 +597,8 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
         // actual request for a start supersedes the nearby court.
         if (asked || disposed) return
       }
-      const local=worldPeople()[0] ?? ctx.data.layout.spawns[0]
-      const eye=game.camera.position
-      for (const {site,bodies} of groups) {
-        if (wrapDistance(site.x,site.z,eye.x,eye.z,size)<200 ||
-            (local && wrapDistance(site.x,site.z,local.x,local.z,size)<200))
-          await bodies.covered(yieldFrame,'Building desert lizards',2)
-      }
+      for (const g of groups) if (nearby(g))
+        await g.bodies.covered(yieldFrame,'Building desert lizards',2)
     },
   }
   game.add?.(cover,'Desert lizards')
@@ -562,12 +606,37 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   let last=-Infinity, previous=-Infinity
   function update(seconds:number) {
     if (disposed) return
-    guards.finishWarm()
     const dt=Number.isFinite(previous) && !game.isPaused ? Math.min(.1,Math.max(0,seconds-previous)) : 0
     if (last===-Infinity || (!game.isPaused && seconds!==previous)) last=dayNow()
+    // The initial update can precede the shell attaching its entry state.
+    const playing=game.worldInView && previous!==-Infinity && !game.isPreEntry?.()
     previous=seconds
+    if (playing) for (const g of groups) if (!g.bodies.done) void g.bodies.sliced(2)
+    if (!compiled) {
+      if (!cancelWarm && playing)
+        cancelWarm=game.warmHiddenMeshes([...meshes()],()=>{ compiled=true })
+      return
+    }
+    guards.finishWarm()
+    if (arrival.value<1) {
+      if (!top.visible) {
+        if (!playing || dt<=0 || groups.some(g=>!g.bodies.done)) return
+        // A fast driver can beat a busy queue. Never create a rock
+        // through their chassis, even if the last shader just finished.
+        const car=worldPeople()[0]
+        if (car && sites.some(s=>wrapDistance(s.x,s.z,car.x,car.z,size)<4+(car.radius??2))) return
+        reveal()
+      }
+      const seconds=lodFadeSeconds.value
+      arrival.value=seconds>0 ? Math.min(1,arrival.value+dt/seconds) : 1
+      materials.sand.opacity=arrival.value
+      if (tracks) tracks.mesh.material.opacity=arrival.value
+      for (const {colour,alpha} of shades) {
+        for (let i=0;i<alpha.length;i++) colour.setW(i,alpha[i]*arrival.value)
+        colour.needsUpdate=true
+      }
+    }
     for (const g of groups) {
-      if (!g.bodies.done && game.worldInView) void g.bodies.sliced(2)
       if (!g.bodies.done) continue
       g.update(last,g===arriving)
       g.batch.sync()
