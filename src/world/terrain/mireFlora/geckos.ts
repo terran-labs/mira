@@ -104,14 +104,20 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
     end.copy(perch.end).applyMatrix4(plant)
     if (dryPath(start,end,water)) pathsByHost.push({ host, perch, phase })
   }
+  // Every instance of a plant kind shares its local perches. Keep partial fits
+  // with the shape too, so another plant can resume at the next ray.
   const contacts = new Map<Perch,number[][]>()
+  const fitting = new Map<Perch,LateJob>()
+  const approach = 100
   const climbs: (typeof pathsByHost[number] & {
     selected: boolean; rank: number; dart: number; matrix: T.Matrix4
-    feet?: number[][]; resident: ReturnType<typeof geckoResident>
+    readonly feet?: number[][]; resident: ReturnType<typeof geckoResident>
   })[] = []
   for (const c of pathsByHost) {
     const origin = c.host?.p ?? c.perch.start
-    climbs.push({ ...c, selected:false, rank:0, dart:0, matrix:new T.Matrix4(), resident: geckoResident(origin.x, origin.y, origin.z, .68*(c.host?.p.scale ?? 1)) })
+    climbs.push({ ...c, selected:false, rank:0, dart:0, matrix:new T.Matrix4(),
+      get feet() { return contacts.get(c.perch) },
+      resident: geckoResident(origin.x, origin.y, origin.z, .68*(c.host?.p.scale ?? 1)) })
   }
   const candidates: typeof climbs = []
   const mobile = resolvedQualityProfile() === 'mobile'
@@ -160,17 +166,19 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
       }
     }
   })()))
-  function* fitFeet(c: typeof climbs[number]) {
-    if (!c.host || c.feet) return
-    if (!contacts.has(c.perch)) {
-      const mesh = c.host.tiers[0].mesh
-      contacts.set(c.perch,yield* plantFeet(c.perch,new T.Mesh(mesh.geometry,mesh.material)))
+  function fitFeet({host,perch}: typeof climbs[number]) {
+    if (!host || contacts.has(perch)) return
+    let job = fitting.get(perch)
+    if (!job) {
+      const mesh = host.tiers[0].mesh
+      job = new LateJob(measured((function* () {
+        contacts.set(perch,yield* plantFeet(perch,new T.Mesh(mesh.geometry,mesh.material)))
+        fitting.delete(perch)
+      })()))
+      fitting.set(perch,job)
     }
-    c.feet = contacts.get(c.perch)
+    return job
   }
-  const feet = new LateJob(measured((function* () {
-    for (const c of climbs) yield* fitFeet(c)
-  })()))
   const toes = new GroundShade(Array.from({length: roles.length*4}, () =>
     ({ x:0, z:0, long:.17, wide:.142, low:0, close:1.3 })),ground,mobile)
   top.add(toes.mesh)
@@ -263,7 +271,6 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
   // One shared time budget for the work left after the cover.
   const remaining = new LateJob((function* () {
     yield* bodies.steps()
-    yield* feet.steps()
     yield* band.steps()
   })())
   const crowd = crowdPlayers(moss,root)
@@ -354,22 +361,23 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
       }
       settle()
     },
-    get ready() { return compiled && (remaining.done || (bodies.done && band.done && feet.done)) },
-    finish() { remaining.now() },
+    get ready() { return compiled && bodies.done && band.done },
+    finish() {
+      remaining.now()
+      for (const c of climbs) fitFeet(c)?.now()
+    },
     async cover(eye: Vec3Like, yieldFrame: (label: string) => Promise<void>) {
-      const nearby = (p: Vec3Like) => wrapDistance(p.x,p.z,eye.x,eye.z,size) < 100
-      const atBand = here.some(nearby)
-      const local = climbs.filter(c => nearby(c.host?.p ?? c.perch.start))
+      const distance = (p: Vec3Like) => wrapDistance(p.x,p.z,eye.x,eye.z,size)
+      const atBand = here.some(p => distance(p) < approach)
+      const fromEye = (c: typeof climbs[number]) => distance(c.host?.p ?? c.perch.start)
+      const local = climbs.filter(c => !c.resident.gone && fromEye(c) < approach).sort((a,b) => fromEye(a)-fromEye(b))
       if (atBand || local.length) await bodies.covered(yieldFrame,'Mire geckos',4)
       if (atBand) {
         await band.covered(yieldFrame,'Gecko band',4)
         await concert.cover(eye,yieldFrame)
       }
       // Only the actual host shapes beside the arrival need their contact rays now.
-      for (const c of local) {
-        const fit = new LateJob(measured(fitFeet(c)))
-        await fit.covered(yieldFrame,'Climbing geckos',4)
-      }
+      for (const c of local) await fitFeet(c)?.covered(yieldFrame,'Climbing geckos',4)
     },
     *warm(matrix: T.Matrix4, camera: T.Camera) {
       if (wildlife.fields) yield* wildlife.fields.warm()
@@ -445,9 +453,10 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
       used = Math.max(used,roles.length)
       const range = (mobile ? 30 : small ? 18 : 33)*faunaRange.value
       candidates.length = 0
+      let next: typeof climbs[number] | undefined, closest = approach
       for (const c of climbs) {
         const {host,phase,perch,resident} = c
-        if (resident.gone || (host && !c.feet)) {
+        if (resident.gone) {
           c.selected = false
           continue
         }
@@ -469,6 +478,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
         base.lerpVectors(perch.start,perch.end,c.dart).applyMatrix4(parent)
         resident.root.position.copy(base)
         const d = Math.hypot(base.x-eye.x,base.y-eye.y,base.z-eye.z)
+        if (host && d < closest && !c.feet) { next = c; closest = d }
         const held = c.selected
         c.selected = false
         if (d>=range || (frustum && !frustum.intersectsSphere(bounds.set(base,1.3)))) continue
@@ -479,6 +489,8 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
       candidates.sort((a,b) => a.rank-b.rank)
       for (const c of candidates) {
         if (used >= cast.length) break
+        // A camera jump can skip the approach. Never draw a climber with guessed feet.
+        fitFeet(c)?.now()
         const {host,phase,perch,resident,feet,matrix} = c
         c.selected = true
         base.copy(resident.root.position)
@@ -497,6 +509,11 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
         const fade = arrival*(1-T.MathUtils.smoothstep(distance,range*.78,range))
         perform(Math.floor(phase)%roles.length,beat,t,faceVehicle(turn,resident.close),resident.welcome,feet,c.dart,true,eye,fade)
       }
+      if (next && !next.feet) {
+        const until = performance.now()+4
+        const job = fitFeet(next)
+        if (job) for (const _ of job.steps()) if (performance.now() >= until) break
+      }
       wildlife.contact(dt, seconds)
       batch.sync()
       lightBank(cast.length,stage,moss.centres,moss.wave.value)
@@ -507,7 +524,8 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
       remaining.drop()
       bodies.drop()
       band.drop()
-      feet.drop()
+      for (const job of fitting.values()) job.drop()
+      fitting.clear()
       for (const off of stop) off()
       concert.dispose()
       wildlife.dispose()
