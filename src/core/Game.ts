@@ -1152,23 +1152,28 @@ export class Game {
 
   /**
    * Ask for everything in that queue under the entry's cover, after all shaders the entry waits for (#1477). What joins
-   * the queue later is warmed in play, as below.
+   * the queue later is warmed in play, as below. Three writes a shader's text at once and the dive is on screen
+   * meanwhile, so each mesh gets a turn of its own.
    */
-  private askLateShaders(batch: CoveredPipelines): void {
+  private async askLateShaders(batch: CoveredPipelines, turn: () => Promise<void>): Promise<void> {
     // A vehicle that came near under the cover is seen after all.
     const seen = this.vehiclesSeen(), parts = batch.askHeld(name => !isLateVehiclePart(name, seen))
     vehiclePartsAsked(parts.materials, parts.ready)
-    for (const system of this.systems) system.queueLateShaders?.((meshes, ready) => this.warmHiddenMeshes(meshes, ready))
     for (const ring of lodRings) ring.askEarly(this.scene)
-    const queued = new Map(this.distantMeshes)
-    if (!queued.size) return
-    this.postChain?.setCovered?.(this.holdDraws || this.applyingQuality)
-    try {
-      const { meshes, ready } = batch.askLast(queued.keys(), () => runGuarded(this.renderer as unknown as GuardedRenderer,
-        () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)))
-      for (const mesh of meshes) this.distantMeshes.delete(mesh)
-      void ready.then(() => { for (const mesh of meshes) for (const complete of queued.get(mesh)!) complete() })
-    } finally { this.postChain?.setCovered?.(false) }
+    for (const system of this.systems) system.queueLateShaders?.((meshes, ready) => this.warmHiddenMeshes(meshes, ready))
+    for (const mesh of [...this.distantMeshes.keys()]) {
+      await turn()
+      const listeners = this.distantMeshes.get(mesh)
+      if (!listeners) continue // Let go of meanwhile.
+      this.postChain?.setCovered?.(this.holdDraws || this.applyingQuality)
+      try {
+        const { meshes, ready } = batch.askLast([mesh], () => runGuarded(this.renderer as unknown as GuardedRenderer,
+          () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)))
+        if (!meshes.length) continue
+        this.distantMeshes.delete(mesh)
+        void ready.then(() => { for (const complete of listeners) complete() })
+      } finally { this.postChain?.setCovered?.(false) }
+    }
   }
 
   // Three builds the material graph synchronously even when the GPU compiles
@@ -2527,7 +2532,7 @@ export class Game {
       phaseAt = markPhase('fleetFar', phaseAt)
       if (this.lateShaders) {
         await yieldFrame('Preparing world')
-        this.askLateShaders(batch)
+        await this.askLateShaders(batch, async () => { await nextFrame(); check() })
         phaseAt = markPhase('late shaders', phaseAt)
       }
       progress?.('Compiling graphics pipelines')
