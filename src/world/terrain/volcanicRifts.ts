@@ -55,6 +55,8 @@ export const FISSURE_FLOORS = {
 } as const
 const pickedFloor = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('fissureFloor')
 const FLOOR = FISSURE_FLOORS[pickedFloor === 'open' || pickedFloor === 'deep' ? pickedFloor : 'skin']
+/** `?fissureFloor=off` draws no fissures at all: to tell a fault of theirs from one of the ground under them. */
+const FISSURES_OFF = pickedFloor === 'off'
 
 const uLoaded = uniform(0), uInvSize = uniform(1 / 1024), uHalf = uniform(512), uCell = uniform(4)
 let loaded: FireFissures | null = null
@@ -121,7 +123,7 @@ export function volcanicRifts(
     // cannot share one (fireFissures.ts); the ground draws the nearer line, measured from its own edge.
     // Not on far ground: where the widest fissure is under a pixel there is nothing to see and nothing is read.
     // It fades over the last third of that distance, so no line switches off.
-    If(rock.greaterThan(0.001).and(uLoaded.greaterThan(0.5)).and(pixel.lessThan(FISSURE_WIDTH.crack[1] * 2)), () => {
+    if (!FISSURES_OFF) If(rock.greaterThan(0.001).and(uLoaded.greaterThan(0.5)).and(pixel.lessThan(FISSURE_WIDTH.crack[1] * 2)), () => {
       const uv = vec2(p.x.add(uHalf), p.z.add(uHalf)).mul(uInvSize).toVar()
       const a = bankFissureSample(uv, 0).toVar(), b = bankFissureSample(uv, 1).toVar()
       If(max(a.z.abs(), b.z.abs()).greaterThan(0.004), () => {
@@ -156,7 +158,7 @@ export function volcanicRifts(
         const view = cameraPosition.sub(p).normalize().toVar(), facing = view.dot(normal).toVar()
         // What a pixel covers along the ground: at a flat angle several times its own size. The edge is as soft as
         // that, and the ragged lip gives way to it, or a bend seen from the foot shows teeth along both edges.
-        const aa = pixel.mul(0.5).div(facing.max(0.15)).max(0.01).toVar()
+        const aa = pixel.mul(0.5).div(facing.max(0.3)).max(0.01).toVar()
         const s = mix(reach.mul(climb.mul(climb).add(1).sqrt()).negate(), f.xy.dot(across).negate().sub(aside), wall)
           .add(grit.mul(float(0.2).sub(smoothstep(0.2, 1.1, halfWidth).mul(0.1))).mul(float(1).sub(smoothstep(0.03, 0.12, aa)))).toVar()
         const d = s.abs().add(refuse).toVar()
@@ -168,8 +170,9 @@ export function volcanicRifts(
         // through the opening shines from the floor; at a slant the near wall hides it and shows its own dull red.
         // The floor lies below the lip (a stream of lava at the surface). Its border and its pattern are both
         // moved by the eye's direction, so the far wall shows and the near lip cuts the floor off.
-        const sunk: Signal = view.sub(normal.mul(facing)).mul(halfWidth.mul(2 * FLOOR.depth).min(2.4 * FLOOR.depth)).div(max(0.2, facing)).mul(lava.oneMinus()).toVar()
-        const slip: Signal = sunk.xz.dot(dir).toVar()
+        // (Not below the full ground: there the floor lies at the lip, which saves the phone page its text.)
+        const sunk: Signal = plated ? view.sub(normal.mul(facing)).mul(halfWidth.mul(2 * FLOOR.depth).min(2.4 * FLOOR.depth)).div(max(0.2, facing)).mul(lava.oneMinus()).toVar() : vec3(0)
+        const slip: Signal = plated ? sunk.xz.dot(dir).toVar() : float(0)
         const floorAt = float(1).sub(s.sub(slip).abs().add(refuse).div(max(halfWidth, 0.02))).clamp(0, 1).toVar()
         // Across the width: 1 in the middle, 0 at the walls (`FLOOR.narrow` keeps the melt to the middle).
         const inner = FLOOR.narrow > 1 ? floorAt.mul(FLOOR.narrow).sub(FLOOR.narrow - 1).max(0) : floorAt
@@ -205,16 +208,17 @@ export function volcanicRifts(
         const floor: Signal = mix(mix(tint(RIFT.ember).mul(0.1), mix(tint(RIFT.ember), tint(RIFT.molten), 0.5), smoothstep(0, 0.3, hot)), mix(tint(RIFT.molten), tint(RIFT.core).mul(1.15), smoothstep(0.6, 1, hot)), smoothstep(0.3, 0.6, hot))
         // The walls: rock going in, black at the top and dull red further down, lit from below. How far down the eye's
         // ray meets the wall is how far in from the lip it started, against how far it slips.
-        const down: Signal = halfWidth.sub(s.abs()).div(max(slip.abs(), 0.02)).clamp(0, 1)
+        // Lava at the surface has no wall above it.
+        const down: Signal = plated ? halfWidth.sub(s.abs()).div(max(slip.abs(), 0.02)).clamp(0, 1).mul(lava.oneMinus()).toVar() : float(0)
         const side: Signal = mix(tint(RIFT.ember), tint(RIFT.molten), 0.3).mul(down.mul(down).mul(FLOOR.walls))
-        const fire: Signal = mix(side, floor, smoothstep(0, 0.3, floorAt))
+        const fire: Signal = plated ? mix(side, floor, smoothstep(0, 0.3, floorAt)) : floor
         // The lip: one dark edge with thickness round the opening, broader by day, when the dark must carry the crack
         // (not round lava at the surface: there it was a black blot wider than the stream).
         const day = daylight().toVar()
         const lip = float(1).sub(smoothstep(halfWidth, halfWidth.mul(day.mul(0.5).mul(lava.oneMinus()).add(1)).add(aa).add(0.14), d)).toVar()
         // By night the opening and its lip are black. By day the far wall catches the light, most at its top, the
         // floor keeps a little, and the lip is only shaded: a crack by day is rock with depth, never black ink.
-        const inDay = mix(down.oneMinus().mul(0.5).add(0.1), float(0.16), smoothstep(0, 0.3, floorAt))
+        const inDay = mix(down.oneMinus().mul(0.5).add(0.1), float(0.3), smoothstep(0, 0.3, floorAt))
         out.w.mulAssign(float(1).sub(thin.mul(open.mul(mix(float(0.93), inDay.oneMinus(), day)).add(lip.sub(open).max(0).mul(mix(float(0.93), float(0.55), day))))))
         // Its light on the rock beside it: it runs out to nothing by itself, a few metres from a wide part and well
         // inside the field's reach. None by day.
@@ -223,7 +227,7 @@ export function volcanicRifts(
         const out1 = reach.mul(climb.mul(climb).add(1).sqrt()).add(refuse).sub(halfWidth).max(0).div(halfWidth.mul(2).add(0.3)).oneMinus().max(0)
         const spill: Signal = out1.mul(out1).mul(smoothstep(0.25, 1, halfWidth)).mul(open.oneMinus())
           .mul(day.oneMinus()).mul(0.06)
-        const breath = sin(time.mul(0.5).add(up.mul(0.05))).mul(0.07).add(0.93)
+        const breath = plated ? sin(time.mul(0.5).add(up.mul(0.05))).mul(0.07).add(0.93) : float(1)
         // By day the melt still reads as hot from 30 m, amber, at six tenths of the night's light.
         out.xyz.assign(fire.mul(open).mul(mix(float(1), float(0.6), day)).add(tint(RIFT.molten).mul(spill)).mul(thin).mul(heat.mul(0.6).add(0.55)).mul(breath))
       })

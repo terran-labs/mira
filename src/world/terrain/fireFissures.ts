@@ -722,11 +722,18 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
   // widths away. Without this a black crack lay across a stream of lava at noon. A line and what leaves it
   // (a branch, a hairline, a stream) are left together, since those begin on it.
   {
-    const hotAt: number[] = []
+    // The hot places in squares of 16 m, so a point asks only the nine squares round it.
+    const hotAt: number[] = [], side = Math.ceil(size / 16), squares = new Map<number, number[]>()
+    const square = (x: number, z: number): number => ((Math.floor((z + size / 2) / 16) % side + side) % side) * side + (Math.floor((x + size / 2) / 16) % side + side) % side
     lines.forEach((l, li) => {
       for (let s = 0; s < l.points.length; s += 4) {
         const heat = l.points[s + 3]
-        if (l.kind === 'flow' ? heat > 0.05 : heat >= TUNE.yieldTo) hotAt.push(l.points[s], l.points[s + 2], 4 * fissureHalfWidth(l.kind === 'flow' ? -heat : heat), li, l.kind === 'flow' ? 2 : heat)
+        if (!(l.kind === 'flow' ? heat > 0.05 : heat >= TUNE.yieldTo)) continue
+        const key = square(l.points[s], l.points[s + 2])
+        let list = squares.get(key)
+        if (!list) squares.set(key, list = [])
+        list.push(hotAt.length)
+        hotAt.push(l.points[s], l.points[s + 2], 4 * fissureHalfWidth(l.kind === 'flow' ? -heat : heat), li, l.kind === 'flow' ? 2 : heat)
       }
     })
     lines.forEach((l, li) => {
@@ -735,7 +742,7 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
         const heat = l.points[s + 3]
         if (heat <= 0) continue
         let keep = 1
-        for (let k = 0; k < hotAt.length; k += 5) {
+        for (let oz = -16; oz <= 16; oz += 16) for (let ox = -16; ox <= 16; ox += 16) for (const k of squares.get(square(l.points[s] + ox, l.points[s + 2] + oz)) ?? []) {
           const other = hotAt[k + 3]
           // Lava outranks every crack; a hot crack only one of less than half its heat.
           if (other === li || l.parent === other || lines[other].parent === li || heat * 2 > hotAt[k + 4]) continue
