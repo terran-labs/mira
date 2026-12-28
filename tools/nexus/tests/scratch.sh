@@ -155,8 +155,21 @@ said['from'] = now - 2 * 86400; note.write_text(json.dumps(said)); print('short 
 use('22', 3, 'x'); (done / '22.json').write_text('[1'); os.utime(done / '22.json', (now, now - 3 * 86400)); note.unlink(); print('dark', days('bundles/used.sh'))
 for n in ('21', '22'): (done / f'{n}.json').unlink()
 note.unlink()
+b, packs = t.HOME / 'bundles', t.HOME / 'mira-builds'; (b / 'other.sh').write_text('x'); (b / 'list.json').write_text('"a line of shader text",\n' * 250000 + '"~/bundles/used.sh"')
+def when(name): return round((now - used[name]) / 86400) if name in used else 'never'
+use('23', 3, 'node ~/bundles/list.json'); used = t.lately_used(); print('large', (b / 'list.json').stat().st_size > 5e6, when('bundles/used.sh'), when('bundles/other.sh'))
+said = json.loads(note.read_text()); said['used']['bundles/other.sh'] = now; said.pop('rule'); note.write_text(json.dumps(said)); used = t.lately_used(); print('old rule', when('bundles/other.sh'))
+t.READ_MOST = 1 << 22; note.unlink(); used = t.lately_used(); print('too large', when('bundles/other.sh'))
+for n, age in (('old', 6), ('new', 3), ('named', 6)): (packs / f'pack-{n}.tgz').write_text('x'); os.utime(packs / f'pack-{n}.tgz', (now, now - age * 86400)); (b / f'pack-{n}.tgz').write_text('x'); os.utime(b / f'pack-{n}.tgz', (now, now - age * 86400))
+(done / '23.json').unlink(); note.unlink(); use('24', 1, 'for n in 1 2; do tar -xf ~/mira-builds/pack-$n.tgz; tar -xf ~/bundles/pack-$n.tgz; done; ls ~/mira-builds/pack-named.tgz'); used = t.lately_used()
+print('packs', *[when(f'mira-builds/pack-{n}.tgz') for n in ('old', 'new', 'named')], 'elsewhere', when('bundles/pack-old.tgz'))
+for p in (b / 'other.sh', b / 'list.json', *packs.glob('pack-*'), *b.glob('pack-*'), done / '24.json', note): p.unlink()
 PY
-ok 'a use counts for fourteen days, the later one of two, and all are read again when the notes do not reach so far' '[ "$(grep -v ended "$H/used.txt" | tr "\n" " ")" = "first 5 later of two 5 short note 9 dark 3 " ]'
+ok 'a use counts for fourteen days, the later one of two, and all are read again when the notes do not reach so far' '[ "$(grep -v ended "$H/used.txt" | head -4 | tr "\n" " ")" = "first 5 later of two 5 short note 9 dark 3 " ]'
+ok 'a list of 5 MB that an ended job names is read: what it names was used, and nothing else' 'grep -q "^large True 3 never$" "$H/used.txt"'
+ok 'notes that were made by an older rule are not used' 'grep -q "^old rule never$" "$H/used.txt"'
+ok 'and when one is too large even for that, everything may have been used' 'grep -q "^too large 3$" "$H/used.txt"'
+ok 'a script that names packs beside the builds by the start of their names keeps those of the last four days, and each that it names in full' 'grep -q "^packs never 1 1 elsewhere 1$" "$H/used.txt"'
 # A result goes a week after its last change, unless somebody keeps it, a waiting job needs it, or it has what nobody can make again.
 R="$Q/results"; id() { echo "1220-10000$1-capture-aaaaaaaa$1"; }; LOST=$(G commit-tree 'HEAD^{tree}' -m 'on no branch' < /dev/null)
 for n in 1 2 3 4 5 6 7 8; do rm -rf "$H/t"; mkdir -p "$H/t/out"; echo log > "$H/t/log.txt"; [ $n != 7 ] || cp "$B/only.bundle" "$H/t/out/work.dat"; tar -C "$H/t" -czf "$R/$(id $n).tgz" log.txt out; job done "$(id $n)" 'node a.mjs'; done

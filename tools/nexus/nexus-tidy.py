@@ -96,6 +96,10 @@ REST_S = float(os.environ.get('NEXUS_TIDY_REST_S') or 3)  # after some 8,000 fil
 # The folders that hold things for a job. In ~/mira-out and ~/mira-builds these are the loose files: their folders have rules of their own.
 SCRATCH = ('bundles', 'mira-in', 'npc-out', 'mira-tmp', 'mira-logs', 'mira-builds', 'mira-out', '.tmp')
 TREES = HOME / 'mira-wt.noindex'
+# What lies loose beside the builds is packed from one of them and can be packed again. A script that names such packs by the start of their names only
+# (`pixel-$n-dist.tgz`) counts as a use of one for four days after it was written: on 28 December 2026 135 packs lay there, and none had ever gone.
+PACK_S = float(os.environ.get('NEXUS_TIDY_PACK_S') or 4 * 24 * 3600)
+RULE = 2  # raise this when what counts as a use changes: the notes of the old rule are not used then
 PICTURES = {'.avi', '.avif', '.bmp', '.gif', '.heic', '.jpeg', '.jpg', '.m4v', '.mkv', '.mov', '.mp4', '.png', '.tif', '.tiff', '.webm', '.webp'}
 OWN_S = float(os.environ.get('NEXUS_TIDY_OWN_S') or 60)  # a file that came this long after build.json is not the build's
 RUNNER, REPO = HOME / 'mira-runner', HOME / 'mira'  # their scripts write a job's own folder only
@@ -112,6 +116,10 @@ NAME, WIDE = r'[\w./~${}-]', r'[\w./~${}*?,\[\]-]'
 # spaces or a picture in base64 is one run, and a search from every letter of it would take hours for a file of 4 MB. The third begins at
 # every path at home, and so looks 300 letters far: a list of ten thousand pictures in one line would take it twenty seconds otherwise.
 FILES = [re.compile(p + ENDS) for p in (f'(?<!{NAME}){NAME}+', f'(?<!{WIDE}){WIDE}*', f'{AT_HOME}/{WIDE}{{0,300}}')]
+# How large a file that an ended job names may be to be read. For one that waits or runs the limit is 4 MB, because those are read while `add` waits, and
+# what cannot be read keeps everything only until that job has ended. On 28 December 2026 one that had ended named three lists of 5 MB, and with the same
+# limit for it nothing of anybody would have gone for two days. 30 MB took nine seconds that day.
+READ_MOST = 32 << 20
 OWN = r'(?:NEXUS_OUT|MIRA_CHECK_OUT)'  # a job's own folder, and so the way to those beside it
 read = {}
 
@@ -140,9 +148,9 @@ def filled(text):
     return done
 
 
-def texts_of(command):
+def texts_of(command, most=1 << 22):
     """The command and every file of our home folder that it names, and that those name, without quotes. None in the list for one
-    that cannot be read, which may say anything. And which of them lie right in the queue's folder."""
+    that cannot be read or is larger than `most`, which may say anything. And which of them lie right in the queue's folder."""
     # A script runs in the folder from which it is called, so it is read together with the folders its callers went to, and once more when
     # another caller comes from somewhere else. `seen` holds the text of each file and the folders it was read for.
     def plain(text):
@@ -171,7 +179,7 @@ def texts_of(command):
                 try:
                     if f not in seen:
                         seen[f] = '', set()
-                        if f.stat().st_size > 1 << 22 or len(seen) > 500:
+                        if f.stat().st_size > most or len(seen) > 500:
                             raise OSError
                         seen[f] = plain(f.read_text(errors='replace')), set()
                         texts.append(seen[f][0])
@@ -916,6 +924,14 @@ def reaches(area, text):
     return {n.rstrip('.') for n in re.findall(rf'(?:(?<=/){at}|(?<![\w.-]){at}(?=/))(?![\w.-])(?:/+([\w.~+@,-]*))?', text)}
 
 
+def written(p):
+    """When a file was written last, and now for one that is not there: then nothing is said about it."""
+    try:
+        return p.lstat().st_mtime
+    except OSError:
+        return time.time()
+
+
 def lately_used():
     """{'<folder>/<name>': when a job that named it last ended}, for SCRATCH and the checkouts. What a lane's jobs use every day is no scratch, however
     long ago it was written. Each ended job is read once, and scratch.json has the rest. It says for which folders and since when, and when that is not
@@ -925,7 +941,7 @@ def lately_used():
     try:
         said = json.loads(note.read_text())
         first, since, used = float(said['from']), float(said['upto']), {k: float(v) for k, v in said['used'].items()}
-        if first > begun - back or since > begun or set(said['areas']) != set(there):
+        if first > begun - back or since > begun or set(said['areas']) != set(there) or said.get('rule') != RULE:
             raise ValueError
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         first, used = begun - back, {}
@@ -942,7 +958,7 @@ def lately_used():
         texts, last = set(), max(at for at, _ in some)
         for at, f in some:
             try:
-                texts.update(texts_of('\n'.join(map(str, json.loads(f.read_text()).get('args', []))))[0])
+                texts.update(texts_of('\n'.join(map(str, json.loads(f.read_text()).get('args', []))), READ_MOST)[0])
             except (OSError, ValueError, TypeError, AttributeError):
                 texts.add(None)
             if None in texts:
@@ -952,13 +968,14 @@ def lately_used():
         words = {w for t in texts for word in re.findall(r'[\w.~+@,-]+', t) for w in (word, word.rstrip('.,'))}
         for area, names in there.items():
             begin = tuple({b for t in texts for b in reaches.__wrapped__(area, t)} - {''})
-            named = [n for n in names if n in words or n.startswith(begin) or not re.fullmatch(r'[\w.~+@,-]+', n) and any(n in t for t in texts)]
+            named = [n for n in names if n in words or n.startswith(begin) and (area != BUILDS.name or last - written(BUILDS / n) < PACK_S)
+                     or not re.fullmatch(r'[\w.~+@,-]+', n) and any(n in t for t in texts)]
             used.update({k: max(used.get(k, 0), last) for k in (f'{area}/{n}' for n in named)})
     if dark:
         print(f'{len(dark)} ended jobs cannot be read in full, such as {dark[-1]}, and may have used anything')
     used = {k: at for k, at in used.items() if begun - at < back}
     draft = note.with_name(f'.scratch.json.{os.getpid()}')
-    draft.write_text(json.dumps({'from': first, 'upto': begun - 60, 'areas': sorted(there), 'used': used}))
+    draft.write_text(json.dumps({'rule': RULE, 'from': first, 'upto': begun - 60, 'areas': sorted(there), 'used': used}))
     os.replace(draft, note)
     return used
 
