@@ -29,8 +29,9 @@ const forward = new T.Vector3()
 const toPlayer = new T.Vector3()
 type Ground = Pick<Terrain, 'heightAt' | 'renderHeightAt' | 'surfaceAt' | 'liquidHeightAt' | 'lookIndex' | 'onRegenerate' | 'iceSurfaceLevel'>
 /** Trial for #1505, for pictures only. Shape 0 lays today's strips, 1 lays them on the sea ice as well, and 2 lays low
- * winding drift while the eye is over the frozen sea. Lengths and widths in metres. */
-export const driftTrial = { shape: 0, strength: 1.5, phoneStrength: 1.8, length: 9, width: 1.3, spread: 1.6, clear: 6 }
+ * winding drift while the eye is over the frozen sea. Lengths, widths and the rise of the high edge in metres. `thin` is the
+ * least share of its weight a veil may have, and `hole` the least a place along it may have. */
+export const driftTrial = { shape: 0, strength: 1.7, phoneStrength: 2.4, length: 10, width: 2.8, spread: 2, rise: .4, thin: .6, hole: .4, clear: 6 }
 // Drift on the flat: slots further apart, lanes along the wind, and gust fronts that run down them. The shader draws the
 // same number of threads on every piece from end to end, so a strip is laid as short veils, not as one long ribbon.
 const snake = { pitch: 10, phonePitch: 8, lane: 5, front: 63, bend: 1.5, turns: .24, veils: 3, hurry: 2.6 }
@@ -136,11 +137,11 @@ class Gusts {
     const cx = middle * dx - winding(middle) * dz, cz = middle * dz + winding(middle) * dx, snowy = loose(ground, alpine, cx, cz)
     for (let n = 0; n < snake.veils; n++) {
       const centre = middle + reach * ((n + .5) / snake.veils - .5 + (own() - .5) * .2), length = driftTrial.length * (.7 + own() * .6)
-      const width = driftTrial.width * (.6 + own() * .8), height = .1 + own() * .25
-      const aside = (own() - .5) * 2 * driftTrial.spread, lean = (own() - .5) * .16, thick = force * (.35 + .65 * own())
+      const width = driftTrial.width * (.6 + own() * .8), height = .1 + own() * driftTrial.rise
+      const aside = (own() - .5) * 2 * driftTrial.spread, lean = (own() - .5) * .16, thick = force * T.MathUtils.lerp(driftTrial.thin, 1, own())
       const at = (s: number) => winding(s) + aside + lean * (s - centre)
       // Thin places along the veil, and nothing at its ends.
-      const body = [0, .4 + .6 * own(), .4 + .6 * own(), .4 + .6 * own(), 0]
+      const place = () => T.MathUtils.lerp(driftTrial.hole, 1, own()), body = [0, place(), place(), place(), 0]
       // A slightly different moment and pattern for each. It stays inside the second in which a gust draws nothing.
       const moment = mod(phase + (n - 1) * .012, 1)
       for (let edge = 0; edge < 2; edge++) {
