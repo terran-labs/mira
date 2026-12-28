@@ -110,12 +110,12 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
   const fitting = new Map<Perch,LateJob>()
   const approach = 100
   const climbs: (typeof pathsByHost[number] & {
-    selected: boolean; rank: number; dart: number; matrix: T.Matrix4
+    selected: boolean; rank: number; dart: number; reveal: number; matrix: T.Matrix4
     readonly feet?: number[][]; resident: ReturnType<typeof geckoResident>
   })[] = []
   for (const c of pathsByHost) {
     const origin = c.host?.p ?? c.perch.start
-    climbs.push({ ...c, selected:false, rank:0, dart:0, matrix:new T.Matrix4(),
+    climbs.push({ ...c, selected:false, rank:0, dart:0, reveal:1, matrix:new T.Matrix4(),
       get feet() { return contacts.get(c.perch) },
       resident: geckoResident(origin.x, origin.y, origin.z, .68*(c.host?.p.scale ?? 1)) })
   }
@@ -477,7 +477,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
       used = Math.max(used,roles.length)
       const range = (mobile ? 30 : small ? 18 : 33)*faunaRange.value
       candidates.length = 0
-      let next: typeof climbs[number] | undefined, closest = approach
+      let next: typeof climbs[number] | undefined, closest = approach, urgent = false
       for (const c of climbs) {
         const {host,phase,perch,resident} = c
         if (resident.gone) {
@@ -502,10 +502,21 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
         base.lerpVectors(perch.start,perch.end,c.dart).applyMatrix4(parent)
         resident.root.position.copy(base)
         const d = Math.hypot(base.x-eye.x,base.y-eye.y,base.z-eye.z)
-        if (host && d < closest && !c.feet) { next = c; closest = d }
         const held = c.selected
         c.selected = false
-        if (d>=range || (frustum && !frustum.intersectsSphere(bounds.set(base,1.3)))) continue
+        const visible = d < range && (!frustum || frustum.intersectsSphere(bounds.set(base,1.3)))
+        // A jump can skip the approach. Keep moving on the room clock while
+        // fitting the closest visible perch ahead of any offscreen work.
+        if (host && !c.feet) {
+          c.reveal = visible ? 0 : 1
+          if (visible === urgent ? d < closest : visible) {
+            next = c
+            closest = d
+            urgent = visible
+          }
+          continue
+        }
+        if (!visible) continue
         c.rank = c===stage?.hanging ? -1 : held ? d*.91 : d
         c.matrix.copy(parent)
         candidates.push(c)
@@ -513,8 +524,6 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
       candidates.sort((a,b) => a.rank-b.rank)
       for (const c of candidates) {
         if (used >= cast.length) break
-        // A camera jump can skip the approach. Never draw a climber with guessed feet.
-        fitFeet(c)?.now()
         const {host,phase,perch,resident,feet,matrix} = c
         c.selected = true
         base.copy(resident.root.position)
@@ -530,10 +539,14 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
         const t = seconds+phase
         const turn = gaze.lengthSq()<225 ? -.83*gaze.normalize().dot(right) : .17*sin(t)
         const distance = Math.hypot(base.x-eye.x,base.y-eye.y,base.z-eye.z)
-        const fade = arrival*(1-T.MathUtils.smoothstep(distance,range*.78,range))
+        if (c.reveal < 1 && !game?.isPaused) {
+          const span = lodFadeSeconds.value
+          c.reveal = span > 0 ? Math.min(1,c.reveal+dt/span) : 1
+        }
+        const fade = arrival*c.reveal*(1-T.MathUtils.smoothstep(distance,range*.78,range))
         perform(Math.floor(phase)%roles.length,beat,t,faceVehicle(turn,resident.close),resident.welcome,feet,c.dart,true,eye,fade)
       }
-      if (next && !next.feet && game?.landingSettled !== false) {
+      if (next && (urgent || game?.landingSettled !== false)) {
         const until = performance.now()+2
         const job = fitFeet(next)
         if (job) for (const _ of job.steps()) if (performance.now() >= until) break
