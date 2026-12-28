@@ -53,7 +53,8 @@ function material() {
       const rim = float(1).sub(smoothstep(0, 0.13, depth))
       const spine = float(1).sub(smoothstep(0, 0.085, edge))
       const core = depth.mul(depth)
-      const glass = tint.mul(tint).mul(profile.y).add(tint.mul(core.mul(1.4).add(0.18)))
+      const pigment = vec3(tint)
+      const glass = pigment.mul(pigment).mul(profile.y).add(pigment.mul(core.mul(1.4).add(0.18)))
       const glint = rim.mul(0.9).add(spine.mul(1.55)).add(fresnel.mul(0.6))
       // Only the outward faces contribute. Blending through the back would
       // double the highlights and make their order depend on the bearing.
