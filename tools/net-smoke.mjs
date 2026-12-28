@@ -380,7 +380,7 @@ async function rejoined(hostBefore) {
 
 try {
   const a = await open('Alice')
-  await a.waitForFunction(() => window.miraNet?.connected, null, { timeout: 30000 })
+  await a.waitForFunction(() => window.miraNet?.connected, null, { timeout: 120000 })
   check('new room defaults to Explore', await a.evaluate(() => window.miraNet.game.mode === 2 && window.miraNet.game.it === 0))
   // The host keeps the bots it asked for whatever its frame rate (bots.keepCount, v26.11.1713):
   // on a loaded test machine the pacer otherwise judges the first bot costly and allows none
@@ -393,7 +393,11 @@ try {
   if (!hadBots) console.log('No host bot arrived before the late join. Checking human admission only.')
   const b = await open('Bob')
   const both = (fn, arg) => Promise.all([a.evaluate(fn, arg), b.evaluate(fn, arg)])
-  await Promise.all([a, b].map((p) => p.waitForFunction(() => window.miraNet?.connected && [...window.miraNet.players.values()].filter(p => !p.bot).length === 2, null, { timeout: 30000 })))
+  // On 27 December 2026, at a load of 74, this took longer than the 30 s it had here (#1490). How long it takes is printed instead.
+  const bobOpened = Date.now()
+  await Promise.all([['Alice', a], ['Bob', b]].map(([name, page]) => page.waitForFunction(() => window.miraNet?.connected && [...window.miraNet.players.values()].filter(p => !p.bot).length === 2, null, { timeout: 120000 })
+    .catch((error) => { throw new Error(`${name}'s page did not have two players 120 s after Bob's had opened: ${String(error?.message ?? error).split('\n')[0]}`) })))
+  console.log(`Both have joined ${((Date.now() - bobOpened) / 1000).toFixed(1)} s after Bob's page had opened.`)
   const [idA, idB] = await both(() => window.miraNet.id)
   ids.set('Alice', idA); ids.set('Bob', idB)
   const humanViews = await both(() => [...window.miraNet.players.values()].filter(p => !p.bot))
