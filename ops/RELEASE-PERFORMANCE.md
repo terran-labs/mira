@@ -32,6 +32,8 @@ tools/heavy.sh node tools/quality-frame-cost.mjs <frozen-checkout>
 
 Desktop Chrome measures all six presets on one page per backend at 1280 x 720, DPR 1. Alpine seed 4 stays at 23:00 so other vehicles cast headlight pools. Four mixed bots are parked with their drivers paused. Each preset runs in two interleaved blocks (60 frames settle, 96 sampled frames total).
 
+23:00 is the planet's clock. The table's first line also gives the hour and the sun's height where the camera stands. `MIRA_FRAME_COST_PARAMS='{"id":1}'` holds a setting at every level: the tool sets it again after each change of level, reads it back before and after timing, and ends with an error and no table when it did not hold (`#1482`).
+
 ## Full 30-cell matrix (`tools/performance-check.mjs`)
 
 Running all 30 scene x tier cells exceeds `heavy.sh`'s default 1800 s timeout and is refused unless you either raise the timeout or split into disjoint shards into one shared directory:
