@@ -8,7 +8,7 @@
  */
 import {
   BUILD_EDIT_ADDS, BUILD_EDIT_DROPS, BUILD_GUESTS_PART, BUILD_HALVES, BUILD_LIMITS, MAX_BUILD_AUTHORS,
-  buildTypes, buildWeight, cleanBuildItem, cleanBuildKey, cleanBuildRows, guestLimit, guestRefusal, liftedPiece,
+  buildText, buildTypes, buildWeight, cleanBuildItem, cleanBuildKey, cleanBuildRows, guestLimit, guestRefusal, liftedPiece,
   type BuildHalf, type BuildRefusal, type BuildRow, type BuildType, type GuestRules, type WireLift, type WirePiece,
 } from '../shared/buildState'
 
@@ -24,9 +24,12 @@ const CROWD = MAX_BUILD_AUTHORS - 1
 const CROWD_KEY = 'crowd'
 /** Numbers set aside in storage at a time, so a room that wakes never gives one out again. */
 const RESERVE = 256
+/** How many items taken from friends the room can still give back to them. */
+const TAKEN = 1024
 
 export interface EditBy { key: string; name: string; builder: boolean }
-export interface EditDone { n: number; a: number; add: unknown[]; drop: number[]; lift: WireLift[] }
+/** `as`: the maker of each item added, where some of them are not `a`'s. */
+export interface EditDone { n: number; a: number; add: unknown[]; as?: number[]; drop: number[]; lift: WireLift[] }
 /** What the room knows that the book does not: where people are, and the settings. */
 export interface EditRules extends Omit<GuestRules, 'others'> { sharePercent: number }
 
@@ -51,6 +54,11 @@ export class BuildBook {
    * item has one of these and is not here offers it again, instead of taking it for removed.
    */
   lost: readonly [from: number, to: number] = [0, 0]
+  /**
+   * What whoever started the world took away of others' work, the latest last. Put back as it was, by an undo, it is
+   * theirs again: as the builder's own its maker could never take it away. A restart forgets this, and nothing else.
+   */
+  private readonly taken: { half: BuildHalf; text: string; key: string }[] = []
 
   constructor(readonly w: string) {}
 
@@ -119,11 +127,26 @@ export class BuildBook {
     const a = by.builder ? 0 : add.length ? this.place(by) : known
     if (add.length || drop.length || lifted.size) this.rev[half]++
     if (drop.length || lifted.size) this.rows[half] = rows.filter(r => !wanted.has(r.n)).map(r => lifted.has(r.n) ? { ...r, d: lifted.get(r.n) } : r)
+    if (by.builder) {
+      for (const r of drop) if (r.a !== 0 && this.authors[r.a]?.key) this.taken.push({ half, text: buildText(half, r.d), key: this.authors[r.a].key })
+      this.taken.splice(0, this.taken.length - TAKEN)
+    }
     const n = this.next
-    const made = add.map(d => this.number(half, d, a))
+    const made = add.map(d => this.number(half, d, by.builder ? this.makerOf(half, d) : a))
     this.rows[half].push(...made)
     const lift = [...lifted].filter(([at]) => !wanted.has(at)).map(([at, p]): WireLift => p.y2 === undefined ? [at, p.y] : [at, p.y, p.y2])
-    return { n, a, add: made.map(r => r.d), drop: drop.map(r => r.n), lift }
+    return { n, a, add: made.map(r => r.d), ...(made.some(r => r.a !== a) ? { as: made.map(r => r.a) } : {}), drop: drop.map(r => r.n), lift }
+  }
+
+  /** Whose an item is that whoever started the world adds: the friend's they had taken it from, else their own. */
+  private makerOf(half: BuildHalf, d: unknown): number {
+    const text = buildText(half, d)
+    for (let i = this.taken.length - 1; i >= 0; i--) {
+      if (this.taken[i].half !== half || this.taken[i].text !== text) continue
+      const [{ key }] = this.taken.splice(i, 1)
+      return Math.max(0, this.authors.findIndex(author => author.key === key))
+    }
+    return 0
   }
 
   private number(half: BuildHalf, d: unknown, a: number): BuildRow {

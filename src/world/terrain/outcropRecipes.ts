@@ -110,7 +110,7 @@ export function plantAlpineOutcroppings(data: TerrainData, now: HeightSampler): 
 
 function* plantingSteps(data: TerrainData, now: HeightSampler): Generator<SliceStep, TerrainOutcropping[]> {
   const laid = yield* laidOnceSteps(now, 'outcrops', () => layAlpineOutcroppings(data.made ?? data, madeGround(now)))
-  return settled(now, laid, ROAD_FLAT_HALF + 6, skirtLeft)
+  return settled(now, 'outcrops', laid, ROAD_FLAT_HALF + 6, skirtLeft)
 }
 function* layAlpineOutcroppings(data: TerrainData, sampler: HeightSampler): Generator<SliceStep, TerrainOutcropping[]> {
   if (!hasGlacialLandform(data) || !isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'geology:alpine-outcrops')) return []

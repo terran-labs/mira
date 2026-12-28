@@ -38,22 +38,22 @@ export interface ReshapeAsk {
  * Decide the ask for the build now in play.
  * `force`: ask regardless (another world, or no room carrying builds).
  * `own`: the host's own edit coming round. Its ground, paths and plants have already asked, after
- * the brush's pause, so only a tree under a new piece asks, and after the same pause.
- * `treeIn`: whether a tree stands in a footprint (scatter.ts treeInsideKeepOut). Absent: never.
+ * the brush's pause, so only something standing under a new piece asks, and after the same pause.
+ * `standsIn`: whether anything in a footprint would make room for a piece (BuildHost.standsIn). Absent: never.
  */
 export function reshapeAsk(
   last: MadeWith, ground: string, standing: readonly BuildPiece[],
-  treeIn: ((footprint: { x: number; z: number; x2: number; z2: number; r: number }) => boolean) | undefined,
+  standsIn: ((footprint: { x: number; z: number; x2: number; z2: number; r: number }) => boolean) | undefined,
   force = false, own = false,
 ): ReshapeAsk {
   const marks = standing.map(mark)
   const made: MadeWith = { ground, pieces: new Set(marks) }
   if (force) return { ask: 'now', made }
   if (ground !== last.ground && !own) return { ask: 'now', made }
-  const wooded = !!treeIn && standing.some((piece, i) => {
+  const inTheWay = !!standsIn && standing.some((piece, i) => {
     if (last.pieces.has(marks[i])) return false
     const footprint = pieceFootprint(piece)
-    return !!footprint && treeIn(footprint)
+    return !!footprint && standsIn(footprint)
   })
-  return { ask: wooded ? (own ? 'soon' : 'now') : 'no', made }
+  return { ask: inTheWay ? (own ? 'soon' : 'now') : 'no', made }
 }

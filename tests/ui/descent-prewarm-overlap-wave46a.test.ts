@@ -46,7 +46,7 @@ function makeFlightShell(worlds: Partial<GalaxyWorld>[], groundPrepare?: ReturnT
   })
   const shell = Object.assign(Object.create(Shell.prototype), {
     game: { holdDraws: false, prefetchEntryFleet: vi.fn() },
-    handWorkOf: (planet: string, seed: number, name?: number) => ({ of: `${planet}:${seed}:${name}` }),
+    handWorkOf: (planet: string, seed: number) => ({ of: `${planet}:${seed}` }),
     ground: groundPrepare ? { staged: false, prepare: groundPrepare } : { staged: false },
     galaxyWorlds: worlds,
     overlay: Object.assign(new EventTarget(), { inert: false, style: { removeProperty: vi.fn() } }),
@@ -93,7 +93,7 @@ describe('Wave 46A Shell.prepareDescentTerrain off-thread worker overlap (#151)'
     // Immediately kicks off off-thread worker generation BEFORE galaxy.descend() resolves.
     expect(groundPrepare).toHaveBeenCalledOnce()
     const [prepSeed, prepSettings, work] = groundPrepare.mock.calls[0]
-    expect(work).toEqual({ of: 'volcanic:91234:7' })
+    expect(work).toEqual({ of: 'volcanic:91234' })
     expect(prepSeed).toBe(91234)
     expect(prepSettings).toBeDefined()
 

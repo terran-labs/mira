@@ -18,7 +18,7 @@ import { createSurface as badlandsSurface } from '../../src/world/terrain/badlan
 import { BarkMaterial, barkForm, fillBarkToGround, groundTones, holdPlantAtNight, lightBarkAtNight } from '../../src/world/terrain/barkGround'
 import { desertSurface } from '../../src/world/terrain/biomeFlora/biomeFloraMaterial'
 import { ClipmapField, GroundReader } from '../../src/world/terrain/clipmapField'
-import { coniferMaterial, trunkFoot } from '../../src/world/terrain/conifers/coniferMaterial'
+import { coniferLeaf, coniferMaterial, trunkFoot } from '../../src/world/terrain/conifers/coniferMaterial'
 import { SPECIES } from '../../src/world/terrain/forest'
 import { FootColour } from '../../src/world/terrain/footColour'
 import { ConiferForest, CONIFER_VARIANTS } from '../../src/world/terrain/conifers/coniferForest'
@@ -108,9 +108,12 @@ describe('trunks rooted in the ground (#1067)', () => {
   // the widest trunks in the game kept a hard line at the ground.
   it('roots every Alpine trunk by its own width, and spares low boughs', () => {
     const atWidth = (g: THREE.BufferGeometry) => {
-      const at = g.getAttribute('position'), leaf = g.getAttribute('leaf')
+      const at = g.getAttribute('position'), shoot = g.getAttribute('pineShoot'), leaf = g.getAttribute('leaf')
       let widest = 0
-      for (let i = 0; i < at.count; i++) if (at.getY(i) < 0.4 && leaf.getX(i) < 0.5) widest = Math.max(widest, Math.hypot(at.getX(i), at.getZ(i)))
+      for (let i = 0; i < at.count; i++) {
+        const weight = shoot ? shoot.getW(i) : leaf.getX(i)
+        if (at.getY(i) < 0.4 && weight < 0.5) widest = Math.max(widest, Math.hypot(at.getX(i), at.getZ(i)))
+      }
       return widest
     }
     const planted = CONIFER_VARIANTS.map((_, variant) => ({ x: variant * 40, y: 0, z: 0, yaw: 0, girth: 1, height: 1, tint: 1, variant }))
@@ -145,7 +148,7 @@ describe('trunks rooted in the ground (#1067)', () => {
     }])),
     conifer: { make: () => {
       const m = coniferMaterial(atlas(), { fade: true })
-      rootInGround(m, { layers: layerSets.trees, wood: attribute('leaf', 'float').oneMinus(), trunk: trunkFoot })
+      rootInGround(m, { layers: layerSets.trees, wood: coniferLeaf().oneMinus(), trunk: trunkFoot })
       return m
     } },
     desert: { make: () => desertSurface(atlas(), false).mat, instanced: { lodFade }, glows: true },
