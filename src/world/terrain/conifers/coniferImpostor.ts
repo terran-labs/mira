@@ -419,6 +419,8 @@ const TWIG_GROW = 1.15
 const TWIG_VARY = 0.4
 /** Light on the leaves of a spray, and in the shade between them. */
 const TWIG_SHADE = { deep: 0.4, lit: 1.25 }
+/** How much of a crown is leaves in front: there the two above cancel out. For where the leaves are too small to draw. */
+const TWIG_FRONT = (1 - TWIG_SHADE.deep) / (TWIG_SHADE.lit - TWIG_SHADE.deep)
 /** Mean alpha of both layers together where one spray's own is `mean`; the overhang adds a fifth. */
 export const twigMean = (mean: number): number => 1 - (1 - Math.min(1, mean * 1.2 * (1 - TWIG_VARY / 2))) ** 2
 /** The most of the alpha a spray may add or take. */
@@ -663,7 +665,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   })()
   if (glow) material.emissiveNode = glow(normalTex.a)
   // The leaves in front carry the sheen, not the shade between them.
-  useFoliageLighting(material, normalTex.z, twig ? mix(float(1), front!, twig.how).mul(twigSheen!) : float(0))
+  useFoliageLighting(material, normalTex.z, twig ? mix(float(TWIG_FRONT), front!, twig.how).mul(twigSheen!) : float(0))
   if (glow) holdPlantAtNight(material, normalTex.z)
   return material
 }
