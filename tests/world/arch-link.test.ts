@@ -177,7 +177,8 @@ describe('somebody who asks to enter before the first world stands', () => {
       enter(card: () => void = () => {}) { card(); link.join(own()) },
     }
   }
-  const ice = () => { applyPlanet('ice', canonicalSeed('ice'), { nameSeed: canonicalNameSeed('ice') }) }
+  /** A planet's card in the lobby (Shell.ts): it puts every shared setting back to its default first. */
+  const ice = () => { applyPlanet('ice', canonicalSeed('ice'), { nameSeed: canonicalNameSeed('ice'), source: 'preset', resetWorld: true }) }
 
   it.each<[string, string, string | null, (() => void) | undefined, boolean]>([
     ['a room named in the lobby', 'arch=1', 'our-own', undefined, true],

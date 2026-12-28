@@ -22,6 +22,8 @@ export class ArchLink {
   private raised = false
   /** What an early tap set, until the entry itself: a guess, and nobody's choice. */
   private guess: boolean | null = null
+  /** Turned off by hand in the lobby. A planet picked there puts the setting back to its default too, and that is no such choice. */
+  private refused = false
 
   constructor(private asked: boolean, private readonly say: (line: string) => void = line => console.info(line)) {}
 
@@ -29,6 +31,7 @@ export class ArchLink {
   start(query: URLSearchParams, recipe: string, resumed: boolean): void {
     if (resumed) this.asked = false
     if (!this.asked) return
+    params.onChange((id, value, source) => { if (id === worldArch.def.id && source === 'local') this.refused = value === false })
     const room = roomFromQuery(query)
     // The same question `join` in main.ts asks: a seed with no room opens a private room of that world.
     if (joinRoom(room, recipe).recipe === null || (isDefaultRoom(room) && namesItsOwnWorld(query, worldSeed.value))) this.raise()
@@ -51,9 +54,8 @@ export class ArchLink {
   join(own: boolean): void {
     if (!this.asked) return
     if (own) {
-      if (!this.raised || this.guess === false) this.raise()
-      // Turned off by hand in the lobby.
-      else if (!worldArch.value) this.asked = false
+      if (this.refused) this.asked = false
+      else if (!worldArch.value) this.raise()
       return
     }
     // The player chose a shared world in the lobby after all. It must not be opened with an arch for everyone.
