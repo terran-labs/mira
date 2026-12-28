@@ -104,12 +104,16 @@ describe('Omega sculpted meshes mounted', () => {
       const hull = body.object.getObjectByName('omega-body')!
       body.object.updateMatrixWorld(true)
       const ray = new THREE.Raycaster(new THREE.Vector3(-2, .1, -.3), new THREE.Vector3(1, 0, 0), 0, 1.23)
+      // The inside pull projects beyond the skin toward Rey's thigh.
+      const pull = new THREE.Raycaster(new THREE.Vector3(-.75, .155, -.2), new THREE.Vector3(1, 0, 0), 0, .12)
       const roof = body.sculptedParts!.panels[0]
       const home = roof.position.clone()
       expect(ray.intersectObject(hull, true).length).toBeGreaterThan(0)
+      expect(pull.intersectObject(hull, true).length).toBeGreaterThan(0)
       body.setDriverDoor(1)
       expect(roof.position).toEqual(home)
       expect(ray.intersectObject(hull, true)).toHaveLength(0)
+      expect(pull.intersectObject(hull, true)).toHaveLength(0)
       body.setDriverDoor(0)
       expect(ray.intersectObject(hull, true).length).toBeGreaterThan(0)
     } finally { body.dispose() }

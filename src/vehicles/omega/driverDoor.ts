@@ -1,14 +1,18 @@
 import * as T from 'three/webgpu'
 // The front shut lines on the Class A shell. Leave the rocker, roof rail,
 // pillars and floor fixed. The runner first clears the paint, then slides aft.
-export const DRIVER_DOOR = { front: -.96, rear: .16, sill: -.405, belt: .48, inner: -.755 }
-const { front, rear, sill, belt, inner } = DRIVER_DOOR
-const planes = [[0, inner, -1], [1, sill, 1], [1, belt, -1], [2, front, 1], [2, rear, -1]]
+const shell = { front: -.96, rear: .16, sill: -.405, belt: .48, inner: -.755 }
+// Both the stock armrest and the sculpted pull project into the cabin.
+// Take the lining with the door, stopping above the fixed seat cushion.
+const lining = { front: -.55, rear: .20, sill: -.05, belt: .48, inner: -.64 }
+const outboard = -.375, travel = shell.rear - shell.front + .04
 
 /** The baked hull is triangle soup. Cut long faces (especially the inner tub)
  * on the actual jambs, preserving UVs, normals and paint IDs at the cuts.
  * Pack the moving vertices together so the door costs no extra draw. */
-export function cutDriverDoor(group: T.Group): void {
+export function cutDriverDoor(group: T.Group, part: 'shell' | 'lining'): void {
+  const { front, rear, sill, belt, inner } = part === 'shell' ? shell : lining
+  const planes = [[0, inner, -1], [1, sill, 1], [1, belt, -1], [2, front, 1], [2, rear, -1]]
   for (const mesh of group.children) {
     if (!(mesh instanceof T.Mesh)) continue
     const geometry: T.BufferGeometry = mesh.geometry
@@ -72,7 +76,7 @@ export function cutDriverDoor(group: T.Group): void {
         for (let k = 0; k < size; k++) interpolated[j * size + k] = T.MathUtils.lerp(get(a, k), get(b, k), t)
       })
       let offset = 0
-      for (const part of [fixed, moving]) for (const i of part) {
+      for (const indices of [fixed, moving]) for (const i of indices) {
         for (let k = 0; k < size; k++) data[offset++] = get(i, k)
       }
       geometry.setAttribute(name, new T.BufferAttribute(data, size))
@@ -82,7 +86,7 @@ export function cutDriverDoor(group: T.Group): void {
     geometry.morphTargetsRelative = true
     geometry.morphAttributes.position = [0, 2].map(axis => {
       const delta = new Float32Array((fixed.length + moving.length) * 3)
-      for (let i = 0; i < moving.length; i++) delta[(fixed.length + i) * 3 + axis] = axis === 0 ? -.295 : rear - front + .04
+      for (let i = 0; i < moving.length; i++) delta[(fixed.length + i) * 3 + axis] = axis === 0 ? outboard : travel
       return new T.BufferAttribute(delta, 3)
     })
     mesh.updateMorphTargets()
@@ -100,7 +104,7 @@ export function mountDriverDoor(body: T.Group) {
     slide(amount: number) {
       const out = T.MathUtils.smoothstep(amount, 0, .32)
       const aft = T.MathUtils.smoothstep(amount, .22, 1)
-      offset.set(-.295 * out, 0, (rear - front + .04) * aft)
+      offset.set(outboard * out, 0, travel * aft)
       for (const weights of panels) {
         weights[0] = out
         weights[1] = aft

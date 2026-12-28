@@ -572,10 +572,10 @@ export class OmegaBody {
       // Cached draws must retain the original fixed pane sources for sorting.
       const fixedPanes = [...detachGlass(parts), ...detachGlass(cabin)]
       mergeStatic(parts, true)
-      cutDriverDoor(parts)
+      cutDriverDoor(parts, 'shell')
       finishInstruments?.(parts)
       mergeStatic(cabin, true)
-      cutDriverDoor(cabin)
+      cutDriverDoor(cabin, 'lining')
       for (const part of [...cabin.children]) {
         part.name = cabinBatchName
         parts.add(part)
