@@ -4854,7 +4854,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       hasSea = !!data && !data.settings.dry && !isLandlocked(data.settings)
       basins = []
       if (data) {
-        const ice = Math.fround(alpineIceLine(data))
+        const ice = Math.fround(alpineIceLine(data, waterSeaFrozen.value))
         for (const b of [data.lava?.lake, ...(data.lava?.pools ?? [])]) {
           if (b && Math.fround(b.surface) >= ice) basins.push(new THREE.Vector4(b.x, b.z, b.radius, b.surface))
         }

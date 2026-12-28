@@ -59,8 +59,9 @@ export function* mapColourSteps(data: TerrainData, sampler: Pick<HeightSampler, 
   const summit = Math.max(1, data.layout.summitHeight), invSummit = 1 / summit
   const out = new Uint32Array(n * n), normal = new Vector3()
   const seaLevel = sea.sea, seaLava = sea.lava, seaFrozen = sea.frozen, snowLine = sea.snow
-  const lakeColor = data.settings.kind === KIND_VOLCANIC ? 0xff7a1a : mixHex(pal.seaDeep, pal.seaShallow, 0.6)
   const frozenColor = mixHex(SEA_ICE.old, SEA_ICE.floe, 0.5)
+  const lakeColor = data.settings.kind === KIND_VOLCANIC ? 0xff7a1a
+    : seaFrozen && layers?.ice !== false ? frozenColor : mixHex(pal.seaDeep, pal.seaShallow, 0.6)
   const roadColor = mixHex(pal.roadLight, pal.roadLine, 0.35)
   const roadReach = ROAD_WIDTH * 0.65, invRoadReach = 1 / roadReach
   const hasRoad = data.roadDist.length > 0

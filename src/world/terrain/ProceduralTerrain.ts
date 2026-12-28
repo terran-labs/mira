@@ -1065,7 +1065,7 @@ export class ProceduralTerrain implements Terrain {
       }
       // The sea kind only recolours: no regeneration.
       if (id === worldSeaKind.def.id || id === waterSeaFrozen.def.id) {
-        if (id === worldSeaKind.def.id) this.lightLake()
+        this.lightLake()
         this.waterLevelMapVersion = -1
         this.waterLevelMapBuild++
         clearWaterLevelMap()
@@ -2232,7 +2232,7 @@ export class ProceduralTerrain implements Terrain {
     if (body.frozen) return -Infinity
     const rest = this.restSurface
     const scale = body.kind === 'inland'
-      ? alpineIceWaveScale(alpineIceLine(this.data), rest)
+      ? alpineIceWaveScale(alpineIceLine(this.data, waterSeaFrozen.value), rest)
       : this.seaCavernWaveScale(x, z)
     return rest + scale * liquidWaveOffset(body, x, z, rest - this.restGround)
   }
@@ -2243,7 +2243,7 @@ export class ProceduralTerrain implements Terrain {
     if (!body || body.frozen) return 0
     // The sea also rises or falls as a whole while it glides to a new level.
     const scale = body.kind === 'inland'
-      ? alpineIceWaveScale(alpineIceLine(this.data), this.restSurface)
+      ? alpineIceWaveScale(alpineIceLine(this.data, waterSeaFrozen.value), this.restSurface)
       : this.seaCavernWaveScale(x, z)
     return scale * liquidWaveSpeed(body, x, z, this.restSurface - this.restGround) + (body.kind === 'sea' ? seaLevelSpeed() : 0)
   }
@@ -2407,7 +2407,7 @@ export class ProceduralTerrain implements Terrain {
     this.bodies.sea.liquid = seaKind === 0 ? 'lava' : 'water'
     this.bodies.sea.frozen = seaFrozen
     this.bodies.inland.liquid = resolveBiomeContext({ settings: this.data.settings, sea, seaKind }).hasMoltenInland ? 'lava' : 'water'
-    this.bodies.inland.frozen = false
+    this.bodies.inland.frozen = seaFrozen && this.bodies.inland.liquid === 'water'
     this.ensureInlandBounds()
   }
 
@@ -2493,6 +2493,12 @@ export class ProceduralTerrain implements Terrain {
   }
 
   private restLevelAt(x: number, z: number, cellGround?: number): number {
+    // The sampled river can extend past the last ribbon triangle at a bank.
+    // Never let bots or rain effects find liquid in that margin.
+    if (waterSeaFrozen.value && this.data.settings.kind !== KIND_VOLCANIC) {
+      const sea = this.seaHere()
+      return this.waterBelowIce(x, z, cellGround) > sea ? -Infinity : sea
+    }
     const ice = this.inlandIceHeightAt(x, z)
     if (ice > -Infinity && ice > this.sampler.heightAt(x, z)) return -Infinity
     return this.waterBelowIce(x, z, cellGround)
@@ -2635,6 +2641,10 @@ export class ProceduralTerrain implements Terrain {
   }
   /** Velocity of the water or lava at (x, z), m/s: rivers flow, the sea, lake and pools do not. */
   liquidFlowAt(x: number, z: number, out: { x: number; z: number }): { x: number; z: number } {
+    if (waterSeaFrozen.value && this.data.settings.kind !== KIND_VOLCANIC) {
+      out.x = out.z = 0
+      return out
+    }
     const size = this.data.size, half = size * 0.5
     const wx = x >= -half && x < half ? x : wrapCoord(x, size)
     const wz = z >= -half && z < half ? z : wrapCoord(z, size)
@@ -2659,7 +2669,7 @@ export class ProceduralTerrain implements Terrain {
     const rivers = this.data.lava.rivers
     if (this.data.settings.dry > 0 || (worldSeaKind.value as number) !== 1 || rivers.length === 0) return 0
     const sea = this.seaHere()
-    const iceLine = Math.fround(alpineIceLine(this.data))
+    const iceLine = Math.fround(alpineIceLine(this.data, waterSeaFrozen.value))
     let bestD2 = 9025 // 95^2
     const size = this.data.size, half = size * 0.5
     const px = p.x, py = p.y, pz = p.z
@@ -2847,13 +2857,13 @@ export class ProceduralTerrain implements Terrain {
     // The sea and inland ice line decide which peaks, lakes and drops are exposed; whole metres are enough.
     const wet = this.data.settings.dry <= 0
     const sea = wet ? this.seaHere() : -Infinity
-    const iceLine = Math.fround(alpineIceLine(this.data))
-    const key = `${this.version}:${Number.isFinite(sea) ? Math.round(sea) : 'dry'}:${worldSeaKind.value}:${Number.isFinite(iceLine) ? Math.round(iceLine) : 'inf'}`
+    const iceLine = Math.fround(alpineIceLine(this.data, waterSeaFrozen.value))
+    const key = `${this.version}:${Number.isFinite(sea) ? Math.round(sea) : 'dry'}:${worldSeaKind.value}:${Math.round(iceLine)}`
     if (key !== this.geographyKey) {
       this.geographyKey = key
-      const ctx = resolveBiomeContext({ settings: this.data.settings, layout: this.data.layout, sea, seaKind: worldSeaKind.value as number })
+      const ctx = resolveBiomeContext({ settings: this.data.settings, layout: this.data.layout, sea, seaKind: worldSeaKind.value as number, seaFrozen: waterSeaFrozen.value })
       const liquid = ctx.hasMoltenLava ? 'lava' : (wet && !ctx.marsOceans) || this.data.inlandLakes?.length ? 'water' : null
-      this.geographyCache = geographyOf({ data: this.data, heightAt: (x, z) => this.sampler.heightAt(x, z), sea, liquid })
+      this.geographyCache = geographyOf({ data: this.data, heightAt: (x, z) => this.sampler.heightAt(x, z), sea, liquid, seaFrozen: waterSeaFrozen.value })
     }
     return this.geographyCache
   }
@@ -2876,7 +2886,7 @@ export class ProceduralTerrain implements Terrain {
     const grottoSites = this.grottos.grottoSites()
     const sea = this.data.settings.dry <= 0 ? this.seaHere() : -Infinity
     const seaKey = Number.isFinite(sea) ? Math.round(sea * 10) : -Infinity
-    const iceLine = Math.fround(alpineIceLine(this.data))
+    const iceLine = Math.fround(alpineIceLine(this.data, waterSeaFrozen.value))
     if (
       this.version === this.landmarksVer
       && archesOn === this.landmarksArches
@@ -2921,7 +2931,7 @@ export class ProceduralTerrain implements Terrain {
       }
     }
     // Tier 3: Minor local features (only exposed unfrozen hot spring pools, #1296 P1; launch ramps & overlooks).
-    const landmarkCtx = resolveBiomeContext({ settings: this.data.settings, layout: this.data.layout, sea, seaKind: worldSeaKind.value as number })
+    const landmarkCtx = resolveBiomeContext({ settings: this.data.settings, layout: this.data.layout, sea, seaKind: worldSeaKind.value as number, seaFrozen: waterSeaFrozen.value })
     for (const p of this.data.lava.pools) {
       if (isHotSpringExposed(landmarkCtx, p)) out.push({ x: p.x, z: p.z, kind: 'spring', color: LANDMARK_DEFAULT_COLORS.spring })
     }
@@ -3167,7 +3177,7 @@ export class ProceduralTerrain implements Terrain {
 
   private needsWaterLevelMap(): boolean {
     this.ensureInlandBounds()
-    return waterLevelMapWanted(this.volcanics.flowsAreLava, this.hasWaterSea(), this.hasInland)
+    return waterLevelMapWanted(this.volcanics.flowsAreLava, this.hasWaterSea(), this.hasInland && !waterSeaFrozen.value)
   }
 
   private hasWaterSea(): boolean {
