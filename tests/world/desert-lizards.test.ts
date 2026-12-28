@@ -106,6 +106,31 @@ describe('Desert lizards',()=>{
     }
   })
 
+  it.each([9,22])('has a lizard already on its rock or in bed when the cover opens at %i h',async hour=>{
+    sunTimeOfDay.value=hour
+    const data=sharedTerrain(907400,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
+    const sampler=new HeightSampler(data),{stillWater}=faunaGround(sampler,0)
+    const scene=new T.Scene(),camera=new T.PerspectiveCamera()
+    camera.position.set(0,1000,0)
+    let cover!:System
+    const game={scene,camera,worldInView:false,add:(s:System)=>{cover=s}} as unknown as Game
+    const clock=period*4+105
+    setDayClock(()=>clock)
+    const system=drain(LIZARDS.create({data,sampler,stillWater,liquidHeightAt:stillWater,game}))
+    try {
+      const spot=system.whereabouts?.('desert-lizard',clock)
+      if (!spot) throw Error('Family missing on the owner’s pond')
+      await cover.warmCpuDuringBatch!(async()=>{})
+      system.update(1)
+      const home=scene.getObjectByName('Desert Lizards')!.userData.fauna.groups[0]
+      expect(home.bodies.done).toBe(true)
+      expect(home.animals.some(({root}:{root:T.Group})=>root.visible &&
+        root.position.distanceTo(new T.Vector3(spot.x,spot.y,spot.z))<.01)).toBe(true)
+      if(hour===22) for(const {p} of home.animals) expect(p.curl).toBe(1)
+      expect(system.whereabouts?.('desert-lizard:4',clock)).toBeUndefined()
+    } finally { system.dispose(); setDayClock(()=>Date.now()/1000) }
+  })
+
   it.each([0,1])('opens beside court %i with its players ready and distant work deferred',async index=>{
     const data=sharedTerrain(558900,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
     const sampler=new HeightSampler(data), {stillWater}=faunaGround(sampler,0)

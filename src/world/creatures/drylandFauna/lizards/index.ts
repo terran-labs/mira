@@ -16,7 +16,8 @@ import { meetAnimal, memberOf, type Whereabouts } from '../../meet'
 import type { WorldFaunaContext } from '../../worldFauna'
 import { FaunaBatch } from '../../worldFauna/batch'
 import { joint, randomStream } from '../../worldFauna/sculpt'
-import { attention, clearance, footprints, inspect, makeRoom, revs, stride, visitor, warm } from './traffic'
+import { attention, clearance, footprints, inspect, makeRoom, revs, stride, visitor, warm as warmedUp } from './traffic'
+import { slabPlan } from './slabPlan'
 import { slabSolids } from './slab'
 import { court, courtMaterials, courtStandIns } from './court'
 import { rack } from './bowling'
@@ -28,7 +29,7 @@ import { surfCrew } from './surfCrew'
 import { edgeSand } from './surfSand'
 import { surfTrail } from './surfTrail'
 import { recordPaddleContacts } from '../../../terrain/sceneryFootprints'
-import { circuit, desert, shoulders, territories, world, type Site } from './habitat'
+import { circuit, desert, territories, world, type Site } from './habitat'
 import { basilisk, scales } from './model'
 import { newPose, stand, type Move, type Strike } from './motion'
 
@@ -56,13 +57,13 @@ export function surfVisit(pack:readonly Resident[],at:ReturnType<typeof surfCrew
   return {order,offers:delay[order[0]]===delay[order[1]] ? 2 : 1}
 }
 
-// The pins stand between games. During a throw leave a clear view
-// through the gaps where pins have fallen or been taken away.
+// A fallen cairn no longer blocks the lens. It becomes a landmark
+// again when the last pebble returns to its place.
 function standingPins(match:Match) {
   let mask=0
   for (let i=1;i<match.pins.length;i++) {
     const p=match.pins[i]
-    if (!p.removed && (p.fall<.5 || match.bowl>=3.64+.5/1.84)) mask|=1<<i
+    if (!p.removed && (p.fall<.5 || (match.rebuild?.target===i && match.rebuild.progress>.6))) mask|=1<<i
   }
   return mask
 }
@@ -71,12 +72,12 @@ function standingPins(match:Match) {
 // high enough to hide a lizard. Prefer the open side of the guide, now
 // and as the lens follows. Leave distance and safe parking to meet.ts.
 function courtView(site:Site):NonNullable<Whereabouts['lensCost']> {
-  const props:{x:number;z:number;radius:number;reach:number;pin?:number}[]=[-1,1].flatMap(s=>[
-    {...world(site,s*1.48,2),radius:.54,reach:1.55}, // throwing boards
-    {...world(site,s*2.42,0),radius:.36,reach:3.6},  // stacked stones
-  ])
-  for (const {u,v} of site.shelves??shoulders)
-    props.push({...world(site,u,v),radius:.77,reach:.9})
+  const plan=slabPlan(site)
+  const props:{x:number;z:number;radius:number;reach:number;pin?:number}[]=[]
+  for (const bed of plan.beds) if (!bed.upper)
+    for (const {u,v} of bed.anchors) props.push({...world(site,u,v),radius:.2,reach:2.2})
+  for (let v=plan.wall.minV;v<=plan.wall.maxV;v+=.28)
+    props.push({...world(site,plan.wall.u,v),radius:.43,reach:6})
   for (let i=1;i<=6;i++) {
     const {u,v}=rack(i)
     props.push({...world(site,u,v),radius:.28,reach:2.4,pin:1<<i})
@@ -94,7 +95,7 @@ function courtView(site:Site):NonNullable<Whereabouts['lensCost']> {
         const along=x*dx+z*dz
         if (along<=0 || along>=rock.reach || along>=back) continue
         const across=Math.abs(x*dz-z*dx)
-        // Anywhere across a standing pin hides the head. Feather the
+        // Anywhere across a standing cairn hides the head. Feather the
         // cost outside it, leaving room for the guide to turn.
         const solid=rock.pin ? .11 : 0
         if (across<rock.radius) worst=Math.max(worst,weight*Math.min(1,(rock.radius-across)/(rock.radius-solid)))
@@ -258,7 +259,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       const match=play(games,t,walkers?.map(r=>r.run.id))
       if (rev) {
         horn=t
-        if (warm(match) && games.fits(t,t+54) && t>=dash+54) {
+        if (warmedUp(match) && games.fits(t,t+54) && t>=dash+54) {
           // Check the full visit including the walk home. A visitor must
           // never cancel the lift of a leaf or a stone already in play.
           const next=local+54>=period-35 ? crew?.at(cycle+1) : undefined
@@ -271,7 +272,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
           if (id!==undefined) { dash=t; scout=id }
         }
       }
-      if (t<dash || !warm(match)) scout=-1
+      if (t<dash || !warmedUp(match)) scout=-1
       if (scout>=0) extraRun(games,match,scout,t,dash)
       if (match.find && match.find.u>games.rock.ramp.foot.u) {
         const {x,z}=world(site,match.find.u,match.find.v)
@@ -307,7 +308,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
           if (move.curl) move.peek=k*.78
           else {
             move.tilt+=.31*k
-            if (warm(match) && (move.stage==='lie' || move.stage==='push')) {
+            if (warmedUp(match) && (move.stage==='lie' || move.stage==='push')) {
               move.rest=(move.rest??0)*(1-k)
               move.press=k*(.5-.5*Math.cos((t-horn)*Math.PI*1.2))
               move.nod+=move.press*.48
@@ -364,13 +365,21 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     // is empty. Parking must leave room on the run and by the fans.
     let visit:ReturnType<typeof surfVisit>|undefined
     let lensCost:Whereabouts['lensCost']
-    function surfing(which:number,t:number):(Whereabouts & {pinsUp:number})|undefined {
-      if (!crew || !slide) return
+    // Keep each name on one resident for the whole visit. The home
+    // link favours a guide still on the rock when a party is away.
+    let family:ReturnType<typeof surfVisit>|undefined
+    function locate(which:number,t:number,slope:boolean):(Whereabouts & {pinsUp:number})|undefined {
+      if (slope && (!crew || !slide)) return
       const round=Math.floor(t/period), local=t-round*period
-      const party=crew.at(round)
-      visit??=surfVisit(games.pack,crew.at,t)
-      const {order,offers}=visit
-      const match=play(games,t,(local>=period-36 ? crew.at(round+1) : party).map(r=>r.run.id))
+      const party=crew?.at(round)??[]
+      const match=play(games,t,(crew && local>=period-36 ? crew.at(round+1) : party).map(r=>r.run.id))
+      if (slope && crew) visit??=surfVisit(games.pack,crew.at,t)
+      else if (!family) {
+        const away=(id:number)=>Number(local<88 && party.some(r=>r.run.id===id))
+        const order=[2,3].sort((a,b)=>away(a)-away(b))
+        family={order:[...order,1,0],offers:away(order[0])===away(order[1]) ? 2 : 1}
+      }
+      const {order,offers}=(slope ? visit : family)!
       const positions=order.map(id=>{
         const a=animals[id], rider=party.find(r=>r.run.id===id)
         const trip=rider?.run.sample(local,round,rider.decision,true)
@@ -389,14 +398,18 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       // Reserve space for everyone, even those not offered to the lens.
       const herd=positions.slice(0,offers).filter((_,i)=>i!==which)
       lensCost??=courtView(site)
-      return {...positions[which],herd,keep:7,roaming:true,lensCost,pinsUp:standingPins(match),about:()=>({
-        home:site.x,hour:16.5,
-        way:[site,...positions.slice(offers),...[...Array.from({length:24},(_,i)=>circuit(i*Math.PI/12)),...(site.shelves??[])]
-          .map(p=>world(site,p.u,p.v)),...slide.plants,...party.flatMap(({run})=>run.sweep.filter((_,i)=>i%8===0)
-          .map(p=>world(site,p.u,p.v)))],
-      })}
+      const asleep=match.beds[order[which]]>.1
+      const best=asleep ? {hx:site.dx,hz:site.dz} : undefined
+      return {...positions[which],herd,keep:7,roaming:true,lensCost,best,
+        lensUp:asleep ? .68 : undefined,pinsUp:standingPins(match),about:()=>({
+          home:site.x,hour:slope ? 16.5 : 9,
+          way:[site,...positions.slice(offers),...[...Array.from({length:24},(_,i)=>circuit(i*Math.PI/12)),
+            ...games.rock.spots,games.rock.ramp.foot].map(p=>world(site,p.u,p.v)),
+            ...(slide?.plants??[]),...party.flatMap(({run})=>run.sweep.filter((_,i)=>i%8===0)
+              .map(p=>world(site,p.u,p.v)))],
+        })}
     }
-    return {site,animals,batch,bodies,games,crew,get arena(){return arena},update,surfing}
+    return {site,animals,batch,bodies,games,crew,get arena(){return arena},update,locate}
   }
   const groups:ReturnType<typeof group>[]=[]
   // The car and eye may still be at the pad when the cover asks for
@@ -492,11 +505,12 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   if (!game.add) for (const g of groups) g.bodies.now()
   update(0)
   function whereabouts(name:string,t:number) {
-    const which=memberOf(name,'lizard-surf')
+    const slope=memberOf(name,'lizard-surf')
+    const which=slope??memberOf(name,'desert-lizard')
     if (which===undefined || which>3) return
-    const home=destination('lizard-surf')
+    const home=destination(slope===undefined ? 'desert-lizard' : 'lizard-surf')
     if (game.worldInView===false) arriving=home
-    return home?.surfing(which,t)
+    return home?.locate(which,t,slope!==undefined)
   }
   return {update,dispose,whereabouts}
 }
