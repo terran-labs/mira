@@ -757,9 +757,12 @@ def lately_used():
     return used
 
 
+at_first = []  # the jobs that waited or ran when this began: one that has ended meanwhile used its things just now
+
+
 def wanted(area, name):
     """The job that waits or runs and may use this, or None. One that cannot be read may use anything."""
-    return next((jid for jid, _, _, text, unsure, _ in jobs() if unsure or name in text or name.startswith(tuple(reaches(area, text)))), None)
+    return next((jid for jid, _, _, text, unsure, _ in [*jobs(), *at_first] if unsure or name in text or name.startswith(tuple(reaches(area, text)))), None)
 
 
 @functools.lru_cache(None)
@@ -857,14 +860,17 @@ def tidy_trees(look):
     waits = {Path(f.read_text().strip()).name for f in top.glob('kept/*.ready')} if top.is_dir() else set()
     count, stay = 0, {}
     for p in sorted(top.iterdir()) if top.is_dir() else ():
-        if p.name in ('kept', '.keep') or p.name in waits or p.is_symlink() or not (p / '.git').is_file() or time.time() - p.lstat().st_mtime < SCRATCH_S:
+        if p.name in ('kept', '.keep') or p.name in waits or p.is_symlink() or not (p / '.git').is_file():
             continue
         where = Path((p / '.git').read_text().partition('gitdir:')[2].strip())
-        r = subprocess.run(['git', '-C', str(p), 'status', '--porcelain', '--ignored'], capture_output=True, text=True, errors='replace', timeout=120)
+        if any(time.time() - f.lstat().st_mtime < SCRATCH_S for f in (p, where / 'HEAD', where / 'index') if f.exists()):
+            continue
+        # Without its optional locks: git would write its index anew, and the checkout would look used.
+        r = subprocess.run(['git', '--no-optional-locks', '-C', str(p), 'status', '--porcelain', '--ignored'], capture_output=True, text=True, errors='replace', timeout=120)
         more = [line for line in r.stdout.splitlines() if line.strip() != '!! node_modules/']
         busy = in_use(top)
         why = ('git cannot read it' if r.returncode else 'something of its own in it' if more else 'lsof did not answer' if busy is None else 'in use' if p.name in busy
-               else 'named by a job' if wanted(TREES.name, p.name) else 'young' if any(time.time() - f.lstat().st_mtime < SCRATCH_S for f in (where / 'HEAD', where / 'index') if f.exists())
+               else 'named by a job' if wanted(TREES.name, p.name)
                else 'its commit is on no branch here' if not on_a_branch(subprocess.run(['git', '-C', str(p), 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip() or 'none') else '')
         if not why and not look:
             r = subprocess.run(['git', '-C', str(REPO), 'worktree', 'remove', str(p)], capture_output=True, text=True, timeout=300)
@@ -907,6 +913,7 @@ def main():
     kept, gone, freed, now, late = {}, 0, 0, {}, None
     if whole:
         try:
+            at_first.extend(jobs())
             late = lately_used()
         except (OSError, ValueError) as e:
             print(f'what the last jobs used cannot be told, so only what an archive holds goes: {type(e).__name__} {e}')
