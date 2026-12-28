@@ -964,6 +964,13 @@ export function inlandWaterFor(world: Parameters<typeof waterBodiesOf>[0], sea: 
     .map(b => ({ x: b.center!.x, z: b.center!.z, radius: b.radius!, surface: b.elevation }))
 }
 
+/**
+ * How steep Glacial's snow may find a land cave's lip (#1364, #1441): at least LIP_SNOW.edge and LIP_SNOW.metre more with
+ * every metre under the hill, whatever the lip's own mesh says. It lets go of the snow through all that the cliffs behind
+ * hold, powder on the shelves, then a cap on each bed, then bare slate, and LIP_SNOW.wander moves each of these borders.
+ */
+const LIP_SNOW = { edge: 0.16, metre: 0.165, wander: 0.8 } as const
+
 export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapField').ClipmapField['nodes']>, sharedRoadField?: RoadField): TerrainMaterial {
   const surfaceNormal = clipmap?.normal ?? normalGeometry
   const summit = uniform(200)
@@ -4214,6 +4221,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const tilt = float(1).sub(face.y.abs().div(face.length().max(1e-9))).toVar()
         If(naturalLand.greaterThan(0.001), () => {
           if (clipmap && !leanMobile) If(s.greaterThan(0.01).and(s.lessThan(0.92)), () => { s.assign(mix(s, clipmap.nativeSlope(p.xz), clipmap.native)) })
+          // A cave's lip asks its hill at the cut and its own slope only further down: by its own from the start, the snow
+          // ended where the mesh did, and bare rock lay round a Glacial mouth like cut paper (#1364).
+          if (clipmap) If(clipmap.steeper.greaterThan(0.001), () => {
+            const hill = s.sub(leanMobile ? clipmap.steeper : clipmap.steeper.mul(float(1).sub(clipmap.native)))
+            const under = clipmap.under.add(float(mid).add(float(fine).mul(0.35)).mul(LIP_SNOW.wander))
+            s.assign(min(s, max(hill, under.mul(LIP_SNOW.metre).add(LIP_SNOW.edge))))
+          })
           s.assign(max(s, tilt.mul(smoothstep(0.34, 0.50, tilt)).mul(smoothstep(60, 140, camDist))))
         })
         return s

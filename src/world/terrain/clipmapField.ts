@@ -888,14 +888,19 @@ export class ClipmapField {
       })
       return out
     })()
-    /** What a surface over a cave's mouth still is of its hill, as one varying: the atlas's share, and how open to the sky. */
+    /**
+     * What a surface over a cave's mouth still is of its hill, as one varying: the atlas's share, how open to the sky, how
+     * much steeper it stands, and how far it lies under the hill. All other land carries (1, 1, 0, 0).
+     */
     const lip = Fn(() => {
-      const out = vec2(1, 1).toVar()
+      const out = vec4(1, 1, 0, 0).toVar()
       If(isInset, () => {
         const share = insetFrame.w.sub(insetFrame.w.mul(0.5).floor().mul(2)).clamp(0, 1).toVar()
-        const under = elevation.sub(positionGeometry.y).max(0)
-        out.assign(select(insetFrame.w.lessThan(0), vec2(0, float(1).sub(smoothstep(0.1, 0.8, under))),
-          vec2(share, inset.greaterThan(2.5).select(share, float(1)))))
+        const under = elevation.sub(positionGeometry.y).max(0).toVar()
+        const steeper = shaded.y.sub(insetFrame.xyz.normalize().y).max(0).toVar()
+        // The cave's piece of hill too: its cut edge turns in behind the lip, and what shows of it holds the hill's snow.
+        out.assign(select(insetFrame.w.lessThan(0), vec4(0, float(1).sub(smoothstep(0.1, 0.8, under)), steeper, under),
+          vec4(share, inset.greaterThan(2.5).select(share, float(1)), inset.lessThan(1.5).select(steeper.mul(share), float(0)), under)))
       })
       return out
     })().toVarying('vClipNative')
@@ -946,6 +951,10 @@ export class ClipmapField {
       native: lip.x,
       /** How much of its hill a cave's lip still is: 1 on all other land, near and far, and 0 where the lip has turned into the mouth. */
       open: lip.y,
+      /** On a land cave's lip and the cut edge of its hill: how much steeper they stand than the hill, one minus the normal's y. */
+      steeper: lip.z,
+      /** How far a cave's surface lies under its uncut hill, metres. */
+      under: lip.w,
       hasMicro: () => this.hasMicro(),
       onMicroEnable: (listener: () => void) => this.onMicroEnable(listener),
     }
