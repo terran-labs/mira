@@ -41,7 +41,7 @@ import { isSubmergedCavern } from './seaCaveLayout'
 import { type CavernVolume, type CavernVolumeStepper, buildCavernVolume, cavernVolumeSteps, createCavernVolumeStepper, nearestCavern, nearVoxel } from './cavernVolume'
 import type { WorkerCaves } from './caveWorkerClient'
 import { LOOK_GLACIAL } from '../glacialFields'
-import { createCaveFindMaterial, planCaveFinds } from './caveFinds'
+import { caveFindsSteps, createCaveFindMaterial } from './caveFinds'
 import { COARSE_TILE, CaveSurface } from './caveSurface'
 import { overlapsColumn, waitForHalls } from './formations/hallArrival'
 import type { HallVolume } from './formations/hallStone'
@@ -1050,7 +1050,9 @@ export class Caverns implements System {
     wx: number,
     wz: number,
   ): Generator<void, PreparedNearMeshes> {
-    const submerged = isSubmergedCavern(entry.placement)
+    const submerged = isSubmergedCavern(entry.placement), c = entry.placement
+    // Before any mesh is made: given up between two of them, nothing is left behind.
+    const finds = hasMinerals(c) ? yield* caveFindsSteps(this.sampler.data, c, volume) : []
     const near = yield* this.buildLevelMeshes(volume, entry.placement, nearVoxel(entry.placement), wx, wz, !this.lazyNear, submerged, false)
     this.interiorFits.get(middleOf(entry.placement))?.(near.rock)
     const sunShare = entry.far.ground.userData.caveSunShare
@@ -1064,9 +1066,6 @@ export class Caverns implements System {
       near.rock.userData.caveMouthSky = mouthSky
     }
     let wonders: CavernWondersObject | null = null
-    const c = entry.placement
-    const finds = hasMinerals(c)
-      ? planCaveFinds(this.sampler.data, c, volume) : []
     if (wondersPlan && (wondersPlan.ready || (this.fromWorker && wondersPlan.waiting) || wondersPlan.speleothems.length || finds.length || c.mineralPool)) {
       if (!this.findMat) this.findMat = createCaveFindMaterial()
       const builtWonders = new CavernWondersObject(wondersPlan, this.findMat, wx, wz, !this.lazyNear, undefined, finds, volume, near.rock, this.fromWorker)
