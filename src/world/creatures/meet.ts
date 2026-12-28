@@ -1343,18 +1343,18 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
     const portrait = (aspect ?? MEET_ASPECT) < 1
     const back = lilies ? (portrait ? 2.25 : 1.42) : portrait ? 6.1 : 2.95
     const aim = first.y + (first.tall ?? 1) * .5
-    // In portrait the two ends of an arc fit side by side from just
-    // above the pond. Stand across the midpoint between lips and flower.
+    // Look down through the ripples in portrait so a bright reflection
+    // cannot hide the trio. Centre the view between lips and flower.
     // Both fish take their turns on the room clock, at most 10 s apart.
     if (portrait && animal === 'archerfish') {
       const water = about.pool.water
       const tx = first.x+.57*first.hx, tz = first.z+.57*first.hz
-      const span = Math.max(2.55,1.04/(aspect ?? MEET_ASPECT))
+      const span = Math.max(2.15,.98/(aspect ?? MEET_ASPECT))
       for (const side of [1,-1]) {
         const x = near(tx-side*first.hz*span), z = near(tz+side*first.hx*span)
-        const y = Math.max(water+.57,ground.liquidHeightAt(x,z)+.28,ground.heightAt(x,z)+LINK_POSE_CLEAR)
+        const y = Math.max(water+1.98,ground.liquidHeightAt(x,z)+.28,ground.heightAt(x,z)+LINK_POSE_CLEAR)
         const eye = {x,y,z}
-        if (!Number.isFinite(y) || y > water+1.3 || off(park,eye) < CROWD_LENS || off(park,eye) > LINK_POSE_FAR ||
+        if (!Number.isFinite(y) || y > water+2.4 || off(park,eye) < CROWD_LENS || off(park,eye) > LINK_POSE_FAR ||
             others.some(p => off(p,eye) < CROWD_LENS) || ground.clear?.(x,z,LINK_POSE_GIRTH) === false ||
             !sight(ground,eye,first,aim-first.y,LINK_POSE_GIRTH)) continue
         spot.pose = { ...eye, yaw:Math.atan2(-side*first.hz,side*first.hx), pitch:Math.atan2(water+.18-y,span),

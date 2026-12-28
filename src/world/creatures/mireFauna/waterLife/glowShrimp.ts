@@ -1,3 +1,4 @@
+import type { Vector3 } from 'three/webgpu'
 import { along, mix, ramp, swimmer, type Pigment, type Point } from './skin'
 
 const { sin, cos, abs, PI, round } = Math
@@ -14,7 +15,7 @@ const silica: Pigment = [.72,.65,.44,.21]
 const feeler: Pigment = [.77,.76,.53,.42]
 const claw: Pigment = [.93,.54,.145,.67]
 
-export function glowShrimp(level?: number) {
+export function glowShrimp(level?: number, eye?: Vector3) {
   const { root, joint, skin, cut, solid, glass, detail: d, loft, blade, oval, finish } = swimmer(level)
   const thorax = joint(root,'Carapace')
   const arch = joint(thorax,'Abdomen',.8,.47)
@@ -49,13 +50,13 @@ export function glowShrimp(level?: number) {
 
   // Only the small organ under the carapace carries light. The narrow
   // intestinal thread visible through the abdomen is ordinary pigment.
-  loft(solid,shell,(u,a) => {
+  const lamp = joint(thorax,'Light organ',2.465,.185)
+  loft(solid,skin(lamp),(u,a) => {
     const warm = sin(u*PI)**2.6
     return [.19+.68*warm,.102+.246*warm,.019+.029*warm,.47,warm]
   },d(12,5,3),d(9,6,5),(u,a) => {
-    // At distance the lamp must still cover a sample, even seen head on.
-    const r = d(1,1.18,3.9)*sin(PI*u)**.79*(.59+.63*u+.105*cos(a*3)+.12*sin(11*u))
-    return [2.465+d(3.45,3.45,4.72)*(u-.5),.185+.245*cos(1.52*PI*u)+.515*r*cos(a),.425*r*sin(a)]
+    const r = d(1,1.18,1.18)*sin(PI*u)**.79*(.59+.63*u+.105*cos(a*3)+.12*sin(11*u))
+    return [.74+3.45*u,.185+d(.245,.245,.074)*cos(1.52*PI*u)+.515*r*cos(a),.425*r*sin(a)]
   })
   blade(solid,shell,[.237,.20,.073,.54],[
     [-5.45,-1.06,0,0],[-3.45,-.02,0,.035],[-1.28,1.18,0,.059],[.54,.63,0,.079],[2.62,.1,0,0],
@@ -129,6 +130,13 @@ export function glowShrimp(level?: number) {
     arms.push({side,antenna,wrist,tips,paddle})
   }
   return finish((phase,turn,act) => {
+    // Even a shrimp beside the lens may use the cheapest skin when its
+    // neighbours have the close slots. Enlarge only by actual distance.
+    if (eye) {
+      const far = ramp(root.position.distanceTo(eye),5,7)
+      const girth = mix(1,3.9/1.18,far)
+      lamp.scale.set(mix(1,4.72/3.45,far),girth,girth)
+    }
     thorax.rotation.z = -.136*act
     arch.rotation.y = .21*turn+.041*sin(phase)
     bend.rotation.y = .33*turn+.058*sin(phase-.9)

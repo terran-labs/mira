@@ -27,26 +27,31 @@ function scales(id: string, near: number, middle: number) {
   return registerLodKind({id,levels:['near','middle','far'],transition:'dither',shadow:'none',
     reaches: () => [near, Math.max(near+.45,middle*faunaRange.value)]})
 }
-const shrimpSkin = {form:glowShrimp,name:'Glow shrimp',centimetres:15,glass:true,levels:scales('mire.glowShrimp',1.05,3.6)}
+const shrimpLevels = scales('mire.glowShrimp',1.05,3.6)
 // The amber of Mire's lantern hearts, in linear light.
 const amber = new Color(0xff9026)
 const scalesSkin = {form:archerfish,name:'Archerfish',centimetres:30,glass:false,levels:scales('mire.archerfish',1.95,6.8)}
 
-function resident(p: Pool, i: number) {
+function resident(p: Pool, i: number, surface: WorldFaunaContext['liquidHeightAt']) {
   const cloud: WildlifeMark = {kind:'glow-shrimp',x:p.x,z:p.z,groupId:2*i}
   const school: WildlifeMark = {kind:'archerfish',x:p.x+p.dx*SCHOOL,z:p.z+p.dz*SCHOOL,groupId:2*i+1}
-  const group = {...cloud,y:p.water-.46}, trio = {...school,y:p.water-.245}
-  return {p, cloud,school,swim:lilySwim(i),group:()=>group,trio:()=>trio}
+  const group = {...cloud,y:p.water-.46}, trio = {...school,y:p.water-.083}
+  return {p, cloud,school,swim:lilySwim(i,surface),group:()=>group,trio:()=>trio}
 }
 
 /** The map, Search and the room know every pool before its first skin
  * is made. Only one pool can be in range, so they share five meshes. */
 export function* lilySteps(ctx: WorldFaunaContext) {
   const {game,data} = ctx
-  let pools = (yield* lilyPools(ctx)).map(resident)
+  const populate = (p: Pool, i: number) => resident(p,i,ctx.liquidHeightAt)
+  let pools = (yield* lilyPools(ctx)).map(populate)
   const top = new Group(), base = new Vector3()
   top.name = 'Among the lilies'
-  const shrimp = new SwimDraw(shrimpSkin,SHRIMP,top), fish = new SwimDraw(scalesSkin,3,top)
+  const shrimp = new SwimDraw({
+    form: level => glowShrimp(level,game.camera.position),
+    name:'Glow shrimp',centimetres:15,glass:true,levels:shrimpLevels,
+  },SHRIMP,top)
+  const fish = new SwimDraw(scalesSkin,3,top)
   const play = waterPlay(top,(x,z) => ctx.sampler.heightAt(x,z))
   const meshes = [...shrimp.meshes,...fish.meshes,...play.meshes]
   const bodies = new LateJob((function* (): Generator<SliceStep,void> {
@@ -87,7 +92,7 @@ export function* lilySteps(ctx: WorldFaunaContext) {
       pools = []
       pending = new LateJob((function* () {
         const grove = ctx.grove && ctx.garden ? {...ctx.grove,grottos:ctx.garden.layout()} : ctx.grove
-        pools = (yield* lilyPools({...ctx,grove})).map(resident)
+        pools = (yield* lilyPools({...ctx,grove})).map(populate)
         last = -Infinity
       })())
       void pending.sliced()
@@ -114,7 +119,7 @@ export function* lilySteps(ctx: WorldFaunaContext) {
       // From a low seat the reflected sky swamps a lamp just two pixels
       // wide. Compensate only across the surface at night, smoothly with
       // distance. A diver beside the same cloud sees its ordinary light.
-      const across = ramp(eye.y-water,0,.65)*ramp(base.distanceTo(eye),4,12)
+      const across = ramp(eye.y-water,0,.65)*ramp(base.distanceTo(eye),5,12)
       const pulse = Math.sin((now+p.phase)*Math.PI/3)
       shrimp.lamp.value.copy(amber).multiplyScalar(1 + night*(.37+.33*pulse+across*(11+3*pulse)))
       shrimp.sync(swim.shrimp,eye,data.size,dt,reach)

@@ -106,7 +106,11 @@ function place(p: Pool, a: Animal, x: number, z: number) {
 
 // The two outer fish water opposite sides of the stem together on
 // the third pass. The middle one can always turn to greet a visitor.
-export function lilySwim(group: number) {
+export function lilySwim(group: number, surface?: (x: number, z: number) => number) {
+  function waterAt(p: Pool, x: number, z: number) {
+    const y = surface?.(x,z) ?? p.water
+    return Number.isFinite(y) ? y : p.water
+  }
   const shrimp = Array.from({length:SHRIMP},animal), fish = Array.from({length:3},archer)
   const wheel = invitation(group,0), visit = invitation(group,1)
   function sample(p: Pool, now: number, cars: readonly WorldPerson[], respond = true) {
@@ -169,10 +173,16 @@ export function lilySwim(group: number) {
       a.roll = .094*sin(pulse)
       a.act = ramp(a.time,-1,-.09)*(1-ramp(a.time,.86,1.55))
       a.length = .30-.012*side
-      const atLip = p.water-.069*a.length/.30
-      // Leave space for a trough over the dorsal fin. Only the rising
-      // mouth breaks the surface when the fish waters the flower.
-      const y = mix(p.water-.245+.017*cos(pulse),atLip,a.act)
+      // The wave at each shoulder sets the swimming depth.
+      // At full lift the head puts the lip 13 cm forward and 7.55 cm up
+      // on a 30 cm fish. Meet the water there, even on a sloping wave.
+      const scale = a.length/.30
+      let y = waterAt(p,a.x,a.z) - (.083+.004*cos(pulse))*scale
+      if (a.act > 0) {
+        const reach = .13*scale
+        const lip = waterAt(p,a.x+reach*cos(a.yaw),a.z-reach*sin(a.yaw))
+        y = mix(y,lip-.0755*scale,a.act)
+      }
       depthBelow(p,a,y,cars)
       if (y-a.y > .012 || !a.visible) a.time = -10
     }

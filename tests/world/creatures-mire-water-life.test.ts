@@ -3,12 +3,14 @@ import { PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
 import { CREATURE_ASIDE, CREATURE_PLANS, CREATURE_VISIT } from '../../shared/creatureEvents'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import { buildWaves, waveOffset, wavePhases } from '../../shared/water/waves'
 import { wrapDistance } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import { drain } from '../../src/core/sliced'
 import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
 import { meetReply, meetThrough } from '../../src/world/creatures/meet'
 import { lilySteps } from '../../src/world/creatures/mireFauna/waterLife'
+import { archerfish } from '../../src/world/creatures/mireFauna/waterLife/archerfish'
 import { lilySwim, PERIOD } from '../../src/world/creatures/mireFauna/waterLife/motion'
 import type { Pool } from '../../src/world/creatures/mireFauna/waterLife/pool'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -47,6 +49,43 @@ it('keeps the cloud and the trio in their own lanes, clear of a parked hull thro
   console.info('Lily pools', {samples,hidden,inside,contacts,worst})
   expect({hidden,inside,contacts}).toEqual({hidden:0,inside:0,contacts:0})
   expect(worst).toBeLessThan(.5)
+})
+
+it('keeps each archerfish just under the moving surface and starts the arc at the waterline', () => {
+  const waves = buildWaves({tileSize:home.size, height:.58, length:16, direction:1.15, gravity:9.81, seed:canonicalSeed('swamp')})
+  const period = Math.max(...waves.components.map(c => 2*Math.PI/c.omega))
+  const phases: number[] = []
+  const surface = (x: number,z: number) => home.water+waveOffset(waves,phases,x,z)
+  const swim = lilySwim(0,surface)
+  const rig = archerfish(), point = new Vector3()
+  let shallow = Infinity, deep = -Infinity, lipError = 0, streams = 0
+  for (let frame=0; frame<=Math.ceil(period*30); frame++) {
+    const t = frame/30
+    wavePhases(waves,t,phases)
+    swim.sample(home,start+t,[],false)
+    for (const a of swim.fish) {
+      rig.root.position.set(a.x,a.y,a.z)
+      rig.root.rotation.set(a.roll,a.yaw,a.pitch,'YZX')
+      rig.root.scale.setScalar(a.length/30)
+      rig.pose(a.phase,a.turn,a.act)
+      // Check the top of the back and the dorsal fin in the posed skin.
+      for (const [x,y] of [[-.4,4.46],[-4.43,5.31]]) {
+        rig.bones[0].localToWorld(point.set(x,y,0))
+        const depth = surface(point.x,point.z)-point.y
+        if (a.time < 0 || a.time > .63) shallow = Math.min(shallow,depth)
+        deep = Math.max(deep,depth)
+      }
+      if (a.time >= 0 && a.time <= .63) {
+        rig.bones[1].localToWorld(point.set(9.06,.52,0))
+        lipError = Math.max(lipError,Math.abs(surface(point.x,point.z)-point.y))
+        streams++
+      }
+    }
+  }
+  expect(shallow).toBeGreaterThanOrEqual(0)
+  expect(deep).toBeLessThanOrEqual(.1)
+  expect(streams).toBeGreaterThan(0)
+  expect(lipError).toBeLessThan(.005)
 })
 
 it('gives a late visitor the same wave and bonnet arc, and drops them on a fresh welcome', () => {
