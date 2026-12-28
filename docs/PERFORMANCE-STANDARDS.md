@@ -642,7 +642,7 @@ five finds a cave (`FINDS_PER_CAVE`), one draw a cave in one shared pipeline (`c
 with the cave's near detail. The pipeline is warmed with the cave materials through
 `Caverns.precompileMeshes`, except on phones at Medium and below outside Glacial, where the entry
 leaves it out. There, and for the pools' `cavern-spring` on every level, `Caverns.warmLate` asks for
-it in the background after the landing: at once within 500 m of a cave, else after six seconds, and
+it in the background after the landing: at once within 360 m of a cave, else after six seconds, and
 again after a change of level or world (#1130, 27 December 2026).
 Two discrete levels chosen by graphics level: LOD0 on desktop profiles, LOD1 on the mobile
 profile. Measured on 40 caves of Alpine 373048, Volcanic 3, Desert 1, Archipelago 7 and

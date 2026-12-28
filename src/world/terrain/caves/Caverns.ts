@@ -126,8 +126,13 @@ const MOVER_BUILD_MARGIN = 160
  * nearly three left when the page begins.
  */
 const WORKER_ASK_MARGIN = 500
-/** Seconds of driving before a shader the entry left out is asked for, where no cave is near (#1130). */
-const LATE_SHADER_WAIT = 6
+/**
+ * Seconds of driving before a shader the entry left out is asked for, and beyond `clearRadius` (m) where it
+ * is asked for at once (#1130). That is 80 m before full detail can be drawn: two seconds for a fast car.
+ * Four landings in five lie within 500 m of a cave, so a wider ring would give nearly everybody
+ * the work in their first moment of driving.
+ */
+const LATE_SHADER_WAIT = 6, LATE_SHADER_RING = PLAYER_RING + 80
 /**
  * Beyond `clearRadius` (m), where a cave's switched-off tiles are let go of (#1130). Further out than
  * they are begun, so that driving along that edge does not make the same tiles again and again.
@@ -1923,7 +1928,7 @@ export class Caverns implements System {
     const meshes: THREE.Mesh[] = []
     if (this.findsLeftOut() && this.hasFinds()) meshes.push(this.findWarmMesh())
     if (this.sampler.data.caverns?.some(c => c.mineralPool)) {
-      // No entry prepares it, on any level: few worlds have a pool, and few visits begin beside one.
+      // No entry prepares it, on any level: it shows only within 110 m of a pool.
       this.springWarm ??= springStandIn()
       if (this.springWarm.parent !== this.group) this.group.add(this.springWarm)
       meshes.push(this.springWarm)
@@ -1932,11 +1937,11 @@ export class Caverns implements System {
     this.cancelLate = meshes.length ? warm(meshes) : null
   }
 
-  /** The player is as near a cave as where its full detail is first asked for. */
+  /** The player is about to reach the full detail of a cave. */
   private caveAhead(): boolean {
     const { caverns, size } = this.sampler.data
     return (caverns ?? []).some(c => {
-      const r = c.clearRadius + WORKER_ASK_MARGIN
+      const r = c.clearRadius + LATE_SHADER_RING
       return wrapDelta(this.lastSyncX, c.centreX, size) ** 2 + wrapDelta(this.lastSyncZ, c.centreZ, size) ** 2 <= r * r
     })
   }
