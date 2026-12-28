@@ -634,6 +634,28 @@ describe('Desert lizards',()=>{
     expect(nearest).toBeGreaterThan(.22)
   })
 
+  it.each([558900,907400])('keeps returning swimmers and the two players clear beside the game on %i',seed=>{
+    const family=hash2(1389,0,seed)
+    const plan=schedule(family,{...site,seed:family,slot:1},undefined,undefined,hash2(1389,1,seed))
+    let closest=Infinity, overlap='', finds=0
+    for(let cycle=0;cycle<16;cycle++) {
+      const start=cycle*period
+      for(let frame=-120;frame<(restStart+7-courtStart)*10;frame++) {
+        const at=courtStart+frame/10, m=play(plan,start+at)
+        if (m.fetch.some(Boolean)) finds++
+        for (const [i,a] of m.moves.entries()) for(let j=0;j<i;j++) {
+          const b=m.moves[j], y=(p:typeof a)=>p.h??plan.rock.topAt(p.u,p.v)??0
+          const gap=Math.hypot(a.u-b.u,a.v-b.v,y(a)-y(b))
+          if(gap>=closest) continue
+          closest=gap
+          overlap=JSON.stringify({cycle,at,i,j,a:[a.u,a.v,a.stage],b:[b.u,b.v,b.stage]})
+        }
+      }
+    }
+    expect(finds).toBeGreaterThan(0)
+    expect(closest,overlap).toBeGreaterThan(.22)
+  })
+
   it('keeps the second walker clear while the first crosses the ramp lip',()=>{
     const home=schedule(site.seed,site,1024)
     const {head,foot,width}=home.rock.ramp

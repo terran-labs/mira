@@ -235,8 +235,12 @@ function ramp(s:Schedule,seat:Move,finish:Move,t:number,duration:number,back=fal
   if (clock<=onRock) {
     const f=clamp(clock/onRock), k=ease(f), tail=speed*onRock
     const du=head.u-seat.u, dv=head.v-seat.v
-    const u=seat.u+du*k-tail*f*f*(1-f), v=seat.v+dv*k
-    const dx=du*6*(1-f)+tail*(3*f-2), dz=dv*6*(1-f)
+    // Coming back to the far shoulder, go round the pebble player's
+    // side of the grid. The sideways step and its speed vanish at
+    // both ends, preserving the velocity into the cut.
+    const arc=back && !bend && seat.v>1.5 && seat.u>0 && seat.u<1.4 ? 7.6 : 0
+    const u=seat.u+du*k-tail*f*f*(1-f)+arc*f*f*(1-f)*(1-f), v=seat.v+dv*k
+    const dx=du*6*(1-f)+tail*(3*f-2)+2*arc*(1-f)*(1-2*f), dz=dv*6*(1-f)
     const heading=bearing+Math.atan2(dz,dx)
     m=sit(u,v,seat.heading+angleDiff(heading-seat.heading)*ease(clock/1.3))
     m.speed=f*Math.hypot(dx,dz)/onRock
@@ -321,7 +325,9 @@ function bringHome(s:Schedule,i:number,kind:Find,time:number,start:number,
   const mend=kind==='leaf', size=s.pack[i].coat.size
   const target=mend ? {u:bed.u+.179,v:bed.v+.23*Math.sin(bed.heading)}
     : kind==='stone' ? {u:.71,v:1.55} : {u:.88,v:1.42}
-  const a=mend ? Math.PI : Math.PI/2
+  // Set a find down from outside the ring of players. Its place
+  // stays fixed while a player stoops for the next pair of twigs.
+  const a=mend ? Math.PI : -2.16
   const set=sit(target.u-.34*size*Math.cos(a),target.v-.34*size*Math.sin(a),a)
   const home=s.rest(start+32,i)
   if (time>=28) return cool(home,time-28,i)
@@ -329,7 +335,9 @@ function bringHome(s:Schedule,i:number,kind:Find,time:number,start:number,
     // Step along the wall before crossing the court. The direct line
     // from the lower sling runs through the waiting bowler.
     const roundBowler=mend && set.v<0 && home.v>0
-    return walk(set,home,time-21,7,roundBowler ? {u:set.u,v:home.v} : undefined)
+    const via=roundBowler ? {u:set.u,v:home.v} :
+      !mend && home.v<0 ? {u:2.04,v:.62} : undefined
+    return walk(set,home,time-21,7,via)
   }
   if (time>=1 && time<19.7) fetch[i]=kind
   const m=time<2 ? {...anchor} : time<15 ? ramp(s,set,anchor,time-2,13,true) : {...set}
@@ -412,10 +420,21 @@ function tableMove(s:Schedule,i:number,rank:number,cycle:number,time:number,help
   const book=s.books[Math.floor(cycle/2)&7]
   const at=(t:number)=>game==='grid' ? boardPlayer(book,t,rank,s.pack[i].coat.size)
     : t<10 ? bowlPlayer(t,rank) : helpers[rank]??bowlPlayer(10,rank)
-  if (time<0) return walk(seat,at(0),time+11+rank,11+rank)
+  // Be in place before the swimmers return over the ramp head.
+  // The second player sets out first, leaving room to cross.
+  if (time<0) {
+    // The line to the bowling mark passes through the waiting player's
+    // seat. Approach from the wall side, as does the pebble player.
+    const around=rank===(game==='grid' ? 1 : 0) ? {u:-.8,v:1.5} : undefined
+    return walk(seat,at(0),time+11+rank,5.2-rank,around)
+  }
   if (time<gridSeconds) return {...at(time),stage:'play' as const}
   const home=s.rest(start+gridSeconds+11,i)
-  if (time<gridSeconds+7) return walk(at(gridSeconds),home,time-gridSeconds,7)
+  if (time<gridSeconds+7) {
+    // After the sweep, watch the other player set off before crossing.
+    const wait=game==='grid' && rank===0 ? 2.4 : 0
+    return walk(at(gridSeconds),home,time-gridSeconds-wait,7-wait)
+  }
   return cool(home,time-gridSeconds-7,i)
 }
 
