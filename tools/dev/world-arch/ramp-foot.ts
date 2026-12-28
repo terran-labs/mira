@@ -1,6 +1,7 @@
 /**
  * npx tsx tools/dev/world-arch/ramp-foot.ts [recipe:seed ...]
  * With no arguments, build 40 planets per public world and one flooded coast. Run that on Nexus.
+ * Use --part 1/4 through --part 4/4 for independent runs. The first also checks the synthetic slopes.
  * Measure the actual last edges of the three meshes, including the ground between vertices.
  */
 import { registerHooks } from 'node:module'
@@ -20,7 +21,21 @@ const { buildArchShape } = await import('../../../src/world/arch/archShapes')
 
 const { bankDepths, loosePatches, rampCorners, slopeGround, hollowGround } = await import('../../../tests/world/archRampSlope')
 const asked = process.argv.slice(2)
-if (!asked.length || asked.includes('slope')) {
+let part = 1, count = 1
+if (asked.includes('--part')) {
+  const match = asked.length === 2 && asked[0] === '--part' && /^([1-9]\d*)\/([1-9]\d*)$/.exec(asked[1])
+  if (!match || Number(match[1]) > Number(match[2])) throw Error('Use --part i/n with 1 <= i <= n, without recipe names')
+  part = Number(match[1])
+  count = Number(match[2])
+  asked.length = 0
+}
+const cases = asked.length ? asked : PLANETS.filter(p => !LOBBY_ORBIT_HIDDEN.has(p.id)).flatMap(({ id }) =>
+  Array.from({ length: 40 }, (_, i) => id + ':' + (i ? canonicalSeed(id + ':' + i) : canonicalSeed(id))))
+if (!asked.length) cases.push('archipelago:8526:flood')
+if (count > cases.length) throw Error('More parts than worlds')
+const worlds = cases.filter((_, i) => i % count === part - 1)
+if (count > 1) console.log('Part', part + '/' + count, worlds.length, 'worlds')
+if ((!asked.length && part === 1) || asked.includes('slope')) {
   // The road bridges a drop from a flush deck, or just brushes a narrow crest.
   // Either way it must keep its grade over the hollow.
   const drop = (d: number) => -Math.min(4, Math.max(0, d))
@@ -45,14 +60,11 @@ if (!asked.length || asked.includes('slope')) {
   }
 }
 if (asked.length === 1 && asked[0] === 'slope') process.exit()
-const cases = asked.length ? asked : PLANETS.filter(p => !LOBBY_ORBIT_HIDDEN.has(p.id)).flatMap(({ id }) =>
-  Array.from({ length: 40 }, (_, i) => id + ':' + (i ? canonicalSeed(id + ':' + i) : canonicalSeed(id))))
-if (!asked.length) cases.push('archipelago:8526:flood')
 const banks: number[] = [], exposed = new Set<string>()
 const patches: number[] = [], loose = new Set<string>()
 const before: number[] = [], after: number[] = []
 let changed = 0, deepest = -Infinity, where = ''
-for (const name of cases) {
+for (const name of worlds) {
   if (name === 'slope') continue
   const [recipe, number, flood] = name.split(':')
   const world = { recipe, seed: Number(number), ...(flood && { spaceBases: 0 }) }
