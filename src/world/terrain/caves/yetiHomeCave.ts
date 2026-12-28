@@ -10,8 +10,9 @@
  * Pure TypeScript with zero Three.js, DOM, or Rapier imports; deterministic across hosts/workers.
  */
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
+import { drain } from '../../../core/sliced'
 import { SEA_LEVEL, type TerrainData } from '../generate'
-import { DRIVE_SLOPE, drivableReach, iceOrLand, reachable, publicYetiMeadow, type Reach, evaluateMeadowVista, scoreCampVista, yetiStructureClearance } from '../../creatures/glacialFauna/yetiVista'
+import { drivableReach, floodSteps, iceOrLand, reachable, reachNode, publicYetiMeadow, type Reach, evaluateMeadowVista, scoreCampVista, yetiStructureClearance } from '../../creatures/glacialFauna/yetiVista'
 import { YETI_MAX_SLOPE } from '../../creatures/glacialFauna/yetiSpecies'
 import { LOOK_GLACIAL } from '../glacialFields'
 import { smoothstep } from '../noise'
@@ -125,34 +126,20 @@ function levelledYard(data: TerrainData, c: CavernPlacement, x: number, z: numbe
 }
 
 /**
- * Whether anybody can still drive off a yard once it is level, which is whether they can drive to it. On a steep side it ends
- * in a bank all round: the hillside was reached, the shelf cut into it was not, and the family camped half a kilometre from
- * its own great hall. One Glacial world in twenty did that until 27 December 2026. Steps as `drivableReach` does, on its nodes.
+ * Whether anybody can still drive between a yard and the landing pad once the yard is level. On a steep side it ends in a bank
+ * all round: the hillside was reached, the shelf cut into it was not, and the family camped half a kilometre from its own great
+ * hall. One Glacial world in twenty did that until 27 December 2026. It drives the whole way, for ground beside the yard may be
+ * reached only over the hillside the yard takes away.
  */
 function yardOpens(data: TerrainData, land: (x: number, z: number) => number, reach: Reach, c: CavernPlacement, x: number, z: number, y: number, raise: number, outX: number, outZ: number): boolean {
-  const shoulder = yardShoulder(raise), { step, half } = reach, room = ARRIVAL_R + shoulder + 2 * step
-  const node = (v: number) => Math.floor((v + half) / step)
-  const i0 = node(Math.min(x, x + LANE * outX) - room), j0 = node(Math.min(z, z + LANE * outZ) - room)
-  const across = node(Math.max(x, x + LANE * outX) + room) - i0 + 1, down = node(Math.max(z, z + LANE * outZ) + room) - j0 + 1
-  const heights = new Float32Array(across * down), seen = new Uint8Array(across * down), queue = [(node(z) - j0) * across + node(x) - i0]
-  heights[queue[0]] = y
-  seen[queue[0]] = 1
-  for (let head = 0; head < queue.length; head++) {
-    const k = queue[head], i = k % across, j = (k - i) / across
-    for (let d = 0; d < 4; d++) {
-      const ni = i + (d === 0 ? 1 : d === 1 ? -1 : 0), nj = j + (d === 2 ? 1 : d === 3 ? -1 : 0), m = nj * across + ni
-      if (ni < 0 || nj < 0 || ni >= across || nj >= down || seen[m]) continue
-      const wx = -half + (i0 + ni + .5) * step, wz = -half + (j0 + nj + .5) * step, before = land(wx, wz)
-      const level = levelledYard(data, c, x, z, outX, outZ, y, shoulder, wx, wz, gridRoadDist(data, wx, wz), before), h = iceOrLand(level ?? before)
-      // A little under what can be driven: the ground is laid on a grid, not on the formula.
-      if (Math.abs(h - heights[k]) > .9 * DRIVE_SLOPE * step) continue
-      if (level === undefined && reachable(reach, data.size, wx, wz)) return true
-      seen[m] = 1
-      heights[m] = h
-      queue.push(m)
-    }
+  const { n, step, half } = reach, shoulder = yardShoulder(raise), room = ARRIVAL_R + shoulder, ground = reach.ground.slice()
+  const from = (a: number, b: number) => Math.floor((Math.min(a, b) - room + half) / step), to = (a: number, b: number) => Math.floor((Math.max(a, b) + room + half) / step)
+  for (let j = from(z, z + LANE * outZ); j <= to(z, z + LANE * outZ); j++) for (let i = from(x, x + LANE * outX); i <= to(x, x + LANE * outX); i++) {
+    const wx = -half + (i + .5) * step, wz = -half + (j + .5) * step
+    const level = levelledYard(data, c, x, z, outX, outZ, y, shoulder, wx, wz, gridRoadDist(data, wx, wz), land(wx, wz))
+    if (level !== undefined) ground[reachNode(reach, data.size, wx, wz)] = iceOrLand(level)
   }
-  return false
+  return drain(floodSteps(ground, n, step, reachNode(reach, data.size, x, z), reach.pad))[reach.pad] === 1
 }
 
 /** Test the same meadow and visitor lane before and after the ordinary cave pass. */

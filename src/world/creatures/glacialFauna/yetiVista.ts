@@ -24,8 +24,8 @@ export const publicYetiMeadow = (seed: number) => seed === 526290
 
 /** The steepest a vehicle is asked to climb to reach a home, rise over run. */
 export const DRIVE_SLOPE = .5
-/** What can be driven to from the pad: a node per FLOOD_STEP metres, 1 where a vehicle can get. */
-export interface Reach { n: number; step: number; half: number; open: Uint8Array }
+/** What can be driven to from the pad: a node per FLOOD_STEP metres, 1 where a vehicle can get, with the ground it was asked of and the pad's own node. */
+export interface Reach { n: number; step: number; half: number; ground: Float32Array; pad: number; open: Uint8Array }
 
 /** The ground a vehicle or a bear meets: the land, or the top of the frozen sea, whichever is higher. */
 export const iceOrLand = (h: number) => h > SEA_LEVEL ? h : SEA_LEVEL
@@ -36,42 +36,45 @@ export function drivableReach(data: TerrainData, sampler: HeightSampler): Reach 
 
 export function* drivableReachSteps(data: TerrainData, sampler: HeightSampler): Generator<SliceStep, Reach> {
   const half = data.size / 2, n = Math.max(8, Math.floor(data.size / FLOOD_STEP)), step = data.size / n
-  const height = new Float32Array(n * n)
+  const ground = new Float32Array(n * n), start = data.layout.spawns[0] ?? { x: 0, z: 0 }
   for (let j = 0; j < n; j++) {
     if (j && j % 16 === 0) yield
-    for (let i = 0; i < n; i++) height[j * n + i] = iceOrLand(sampler.heightAt(-half + (i + .5) * step, -half + (j + .5) * step))
+    for (let i = 0; i < n; i++) ground[j * n + i] = iceOrLand(sampler.heightAt(-half + (i + .5) * step, -half + (j + .5) * step))
   }
-  const open = new Uint8Array(n * n)
-  const start = data.layout.spawns[0] ?? { x: 0, z: 0 }
-  const at = (x: number, z: number) => {
-    const i = Math.min(n - 1, Math.max(0, Math.floor((wrapCoord(x, data.size) + half) / step)))
-    const j = Math.min(n - 1, Math.max(0, Math.floor((wrapCoord(z, data.size) + half) / step)))
-    return j * n + i
-  }
-  const queue = new Int32Array(n * n)
+  const pad = reachNode({ n, step, half }, data.size, start.x, start.z)
+  return { n, step, half, ground, pad, open: yield* floodSteps(ground, n, step, pad) }
+}
+
+/** Every node that can be driven to from `from`, or as many as it takes to find `to`. */
+export function* floodSteps(ground: Float32Array, n: number, step: number, from: number, to = -1): Generator<SliceStep, Uint8Array> {
+  const open = new Uint8Array(n * n), queue = new Int32Array(n * n), most = DRIVE_SLOPE * step
   let head = 0, tail = 0
-  queue[tail++] = at(start.x, start.z)
-  open[queue[0]] = 1
-  const most = DRIVE_SLOPE * step
-  while (head < tail) {
+  queue[tail++] = from
+  open[from] = 1
+  while (head < tail && !(to >= 0 && open[to])) {
     if (head % 4096 === 0) yield
     const k = queue[head++], i = k % n, j = (k - i) / n
     // The world wraps, so a node on one edge neighbours the one on the other.
     for (let d = 0; d < 4; d++) {
       const ni = (i + (d === 0 ? 1 : d === 1 ? n - 1 : 0)) % n, nj = (j + (d === 2 ? 1 : d === 3 ? n - 1 : 0)) % n
       const m = nj * n + ni
-      if (open[m] || Math.abs(height[m] - height[k]) > most) continue
+      if (open[m] || Math.abs(ground[m] - ground[k]) > most) continue
       open[m] = 1
       queue[tail++] = m
     }
   }
-  return { n, step, half, open }
+  return open
+}
+
+/** The flood's node a place stands on. */
+export function reachNode(reach: Pick<Reach, 'n' | 'step' | 'half'>, size: number, x: number, z: number): number {
+  const i = Math.min(reach.n - 1, Math.max(0, Math.floor((wrapCoord(x, size) + reach.half) / reach.step)))
+  const j = Math.min(reach.n - 1, Math.max(0, Math.floor((wrapCoord(z, size) + reach.half) / reach.step)))
+  return j * reach.n + i
 }
 
 export function reachable(reach: Reach, size: number, x: number, z: number): boolean {
-  const i = Math.min(reach.n - 1, Math.max(0, Math.floor((wrapCoord(x, size) + reach.half) / reach.step)))
-  const j = Math.min(reach.n - 1, Math.max(0, Math.floor((wrapCoord(z, size) + reach.half) / reach.step)))
-  return reach.open[j * reach.n + i] === 1
+  return reach.open[reachNode(reach, size, x, z)] === 1
 }
 
 /** Minimum edge-to-edge clearance (m) from secondary architectures (launch ramps, overlooks, kickers). */
