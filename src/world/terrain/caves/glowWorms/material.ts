@@ -263,8 +263,9 @@ export function createGlowWormMaterial(): THREE.MeshBasicNodeMaterial {
           const local = hit.sub(centre).add(aPos).add(vec3(0, pool.select(float(0), float(0.04)), 0)).add(side.mul(wander))
           const stretch = glance.mul(1.2).add(1.1).toVar()
           // For still water the shore fade is already in own. Keep the core's
-          // brightness as the ripple stretches, about 40% at grazing incidence.
-          const gain = pool.select(glance.mul(0.47).add(0.1), fresnel.mul(open).div(stretch))
+          // brightness as the ripple stretches. Give the faint reflections
+          // seen from the bank more weight without changing the sea caves.
+          const gain = pool.select(glance.mul(0.47).add(0.26), fresnel.mul(open).div(stretch))
           const lit = awake.mul(own).mul(gain).mul(u.extra.z).mul(pow(float(GLOW_WORM_CORE).div(core).min(1), POINT_FADE)).toVar()
           const half = core.mul(glareSize(lit)).mul(nearer)
           out.xyz.assign(local.add(side.mul(corner.x).add(upward.mul(corner.y).mul(stretch)).mul(half.mul(2))))

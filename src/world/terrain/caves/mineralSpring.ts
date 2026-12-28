@@ -178,16 +178,18 @@ function createSpringMaterial(): THREE.MeshStandardNodeMaterial {
   const mirror = smoothstep(0.1, 2.3, abs(f.y.add(cross.mul(0.27)).add(rings.mul(0.32)))).oneMinus()
     .mul(smoothstep(-9, -1, f.x)).mul(fresnel).mul(rings.mul(0.26).add(swell.mul(0.08)).add(0.43))
   const glints = smoothstep(0.58, 1, threads.mul(0.77).add(streak.mul(0.23)))
-  const shine = mirror.mul(shore).mul(tea.oneMinus()).add(film.mul(glints).mul(0.22))
+  const shine = mirror.mul(shore).add(film.mul(glints).mul(0.22))
   const seep = smoothstep(0.2, 4.2, radius).oneMinus()
   mat.colorNode = mix(silt, vec3(0.014, 0.005, 0.0018), tea)
     .add(springLight.mul(deep).mul(rings.mul(0.085).add(0.41)).mul(mix(float(1), seep.mul(0.31), tea)))
   mat.emissiveNode = reflected.mul(wall.oneMinus())
-    .add(vec3(0.79, 0.63, 0.41).mul(shine))
+    .add(mix(vec3(0.79, 0.63, 0.41), vec3(0.045, 0.19, 0.1), tea).mul(shine))
   mat.roughnessNode = foam.mul(0.28).add(ripples.mul(0.035)).add(0.11).sub(tea.mul(0.04))
   const opacity = mix(fresnel.mul(0.48).add(0.33).add(spray), foam.mul(0.52), fall).mul(f.w)
   const sheet = glints.mul(0.26).add(0.13).mul(f.w)
-  const absorption = mix(float(0.42).add(deep.mul(0.62)), float(0.96), tea)
+  // The phone lights the rock under the pool directly. Let that beam
+  // through only at the shallow edge of the Mire's dark water.
+  const absorption = mix(float(0.42).add(deep.mul(0.62)), float(1), tea)
   mat.opacityNode = mix(mix(opacity, sheet, film), edge.mul(absorption), pool)
   applyCurve(mat)
   return mat
