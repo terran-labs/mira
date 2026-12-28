@@ -37,6 +37,7 @@ const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTM
 const seeds = flag('seeds', '333581,805284').split(',').map(Number)
 const sizes = flag('sizes', 'desktop').split(',')
 const hours = flag('hours', '22.97,12').split(',').map(Number)
+const countOnly = process.argv.includes('--count-only')
 const poses = flag('poses', 'owner,grand,near,above,steep,end').split(',')
 const overrides = flag('set', '').split(',').filter(Boolean).map((pair) => pair.split(':'))
 await mkdir(out, { recursive: true })
@@ -208,6 +209,18 @@ try {
     page.on('pageerror', (err) => row.errors.push(`pageerror: ${err.message}`))
     page.on('console', (m) => { if (m.type() === 'error' && !/status of 405/.test(m.text())) row.errors.push(`console: ${m.text()}`.slice(0, 300)) })
     await page.routeWebSocket(/\/ws/, (socket) => socket.close())
+    // Every shader the page hands to the card, by the length of its text: the measure of what the fissures cost
+    // in shader text against the lattice they replace (run the same on the older commit with --count-only).
+    await page.addInitScript(() => {
+      window.shaderTexts = []
+      const proto = globalThis.GPUDevice?.prototype
+      if (!proto) return
+      const make = proto.createShaderModule
+      proto.createShaderModule = function (d) {
+        if (typeof d?.code === 'string') window.shaderTexts.push({ bytes: d.code.length, stage: d.code.includes('@fragment') ? 'fragment' : d.code.includes('@vertex') ? 'vertex' : 'other', fissures: d.code.includes('Lava bank') })
+        return make.call(this, d)
+      }
+    })
     try {
       await page.goto(`${base}?autoplay=1&vehicle=omega&planet=volcanic&seed=${seed}&gfx=${gfx}&daydream=0`)
       await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning && window.mira.game.tick > 30, null, { timeout: 240000 })
@@ -223,6 +236,12 @@ try {
         for (const el of document.body.querySelectorAll('*')) if (!el.contains(canvas) && el !== canvas) el.style.visibility = 'hidden'
       }, overrides)
       await page.waitForFunction(() => window.mira.player.object.userData.materializing !== true && window.mira.terrain.ready !== false, null, { timeout: 120000 })
+      await ticks(page, 60)
+      row.shaders = await page.evaluate(() => {
+        const all = window.shaderTexts ?? []
+        return { modules: all.length, bytes: all.reduce((sum, m) => sum + m.bytes, 0), largest: [...all].sort((a, b) => b.bytes - a.bytes).slice(0, 8).map((m) => `${m.stage} ${m.bytes}`) }
+      })
+      if (countOnly) throw new Error('count only: no pictures asked for')
       const made = await page.evaluate(prepare, seed)
       row.traced = made.traced; row.drawn = made.drawn; row.perMountain = made.perMountain
       row.world = await page.evaluate(() => ({ seed: window.mira.terrain.data.seed, look: window.mira.terrain.data.settings.look, size: window.mira.terrain.data.size }))
@@ -261,7 +280,7 @@ try {
   await browser.close()
 }
 for (const r of report) {
-  console.log(`${r.seed} ${r.size} gfx ${r.gfx} ${r.profile} ${r.backend} world ${JSON.stringify(r.world)} traced ${JSON.stringify(r.traced)} drawn ${JSON.stringify(r.drawn)} frames ${r.frames.length} errors ${r.errors.length}`)
+  console.log(`${r.seed} ${r.size} gfx ${r.gfx} ${r.profile} ${r.backend} world ${JSON.stringify(r.world)} shaders ${JSON.stringify(r.shaders)} traced ${JSON.stringify(r.traced)} drawn ${JSON.stringify(r.drawn)} frames ${r.frames.length} errors ${r.errors.length}`)
   for (const e of r.errors.slice(0, 8)) console.log(`  ${e}`)
 }
 const failed = report.some((r) => r.errors.length || !r.frames.length)
