@@ -8,10 +8,14 @@ import { registerLodKind } from '../../../lod/lodTransitions'
 import { worldVehicles } from '../../../people'
 import { seaSettled } from '../../../seaLevel'
 import { dayNow } from '../../../sky/dayCycle'
+import { GroundTiles } from '../../../terrain/groundTiles'
 import { seaFrozen } from '../../../terrain/seaIce'
 import { worldSeaKind } from '../../../terrain/settings'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../../wildlifeMarks'
 import { registerWildlifeSource } from '../../../wildlifeRegistry'
+import { Arrival } from '../../arrival'
+import type { CastMember } from '../../cast'
+import { homeSteps, livesAtSteps } from '../../home'
 import { SwimDraw } from '../../iceFauna/smallLife/draw'
 import type { Whereabouts } from '../../meet'
 import type { WorldFaunaContext } from '../../worldFauna'
@@ -19,7 +23,7 @@ import { chorus } from '../motion'
 import { archerfish } from './archerfish'
 import { glowShrimp } from './glowShrimp'
 import { lilySwim, SHRIMP } from './motion'
-import { lilyPools, RANGE, SCHOOL, type Pool } from './pool'
+import { LILY_HOME, padStands, RANGE, SCHOOL, type Pool } from './pool'
 import { ramp } from './skin'
 import { waterPlay } from './spray'
 
@@ -43,8 +47,18 @@ function resident(p: Pool, i: number, surface: WorldFaunaContext['liquidHeightAt
  * is made. Only one pool can be in range, so they share five meshes. */
 export function* lilySteps(ctx: WorldFaunaContext) {
   const {game,data} = ctx
-  const populate = (p: Pool, i: number) => resident(p,i,ctx.liquidHeightAt)
-  let pools = (yield* lilyPools(ctx)).map(populate)
+  const surface = (x: number, z: number) => ctx.liquidHeightAt(x,z)
+  const populate = (p: Pool & { slot: number }) => resident(p,p.slot,surface)
+  let grounds = new GroundTiles(data.size)
+  function* survey(next: WorldFaunaContext) {
+    const {plan,asMade} = yield* homeSteps(next,LILY_HOME)
+    // Listen for undo at the lost pads too.
+    const original = asMade ? [] : yield* livesAtSteps(next,{...LILY_HOME, stands: () => true})
+    grounds = new GroundTiles(data.size)
+    for (const p of [...plan ?? [],...original ?? []]) grounds.cover(p.x,p.z,5)
+    return plan ?? []
+  }
+  let pools = (yield* survey(ctx)).map(populate)
   const top = new Group(), base = new Vector3()
   top.name = 'Among the lilies'
   const shrimp = new SwimDraw({
@@ -82,20 +96,41 @@ export function* lilySteps(ctx: WorldFaunaContext) {
     }
   })
 
+  // Every pool shares the same draws, even after losing the last pad.
+  // Keep an untouched pool swimming while the lost one is being replaced.
+  const stays: CastMember['stays'] = (after, _spared, untouched) => {
+    ctx = after
+    return (!pending || pending.done) && untouched(grounds) && pools.every(({p}) => padStands(p,after))
+  }
+  function reseat(after: WorldFaunaContext) {
+    ctx = after
+    pending?.drop()
+    water = worldLavaAltitude.value
+    pools = pools.filter(({p}) => p.water === water && padStands(p,after))
+    const arrival = after.arrival && new Arrival(after.data,after.sampler,after.clear,after.plants)
+    pending = new LateJob((function* () {
+      const next = {...after,arrival}
+      const plan = yield* survey(next)
+      pools = plan.map(p => {
+        const kept = pools.find(row => row.cloud.groupId === 2*p.slot && row.p.x === p.x && row.p.z === p.z &&
+          row.p.dx === p.dx && row.p.dz === p.dz)
+        if (!kept) return populate(p)
+        kept.p = p
+        return kept
+      })
+      last = -Infinity
+    })())
+    if (game.worldInView) void pending.sliced()
+    else pending.now()
+  }
+
   function update(seconds: number) {
     if (disposed) return
     live = top.visible = false
     if (worldSeaKind.value !== 1 || seaFrozen() || !seaSettled() || faunaRange.value <= 0) return
     if (water !== worldLavaAltitude.value) {
-      water = worldLavaAltitude.value
-      pending?.drop()
-      pools = []
-      pending = new LateJob((function* () {
-        const grove = ctx.grove && ctx.garden ? {...ctx.grove,grottos:ctx.garden.layout()} : ctx.grove
-        pools = (yield* lilyPools({...ctx,grove})).map(populate)
-        last = -Infinity
-      })())
-      void pending.sliced()
+      const grove = ctx.grove && ctx.garden ? {...ctx.grove,grottos:ctx.garden.layout()} : ctx.grove
+      reseat({...ctx,grove})
     }
     if (!pools.length || (game.isPaused && !Number.isFinite(last) && Number.isFinite(now))) return
     const advance = !Number.isFinite(last) || (!game.isPaused && seconds > last)
@@ -153,7 +188,7 @@ export function* lilySteps(ctx: WorldFaunaContext) {
     play.dispose()
     top.removeFromParent()
   }
-  const handle = { update,dispose,whereabouts,bodies,get pools() { return pools },
+  const handle = { update,dispose,whereabouts,bodies,stays,reseat,get pools() { return pools },
     triangles: (level: number) => shrimp.triangles(level)+fish.triangles(level) }
   top.userData.fauna = handle
   update(0)

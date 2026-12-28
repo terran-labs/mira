@@ -122,7 +122,7 @@ export function* prepareGrove(sampler: HeightSampler, water: WaterIn, grottos: r
     const t = performance.now()
     const part = search.next()
     searchMs += performance.now() - t
-    if (part.done) return { sites, lobes, enabled: true, circles: part.value, searchMs }
+    if (part.done) return { sites, lobes, enabled: true, circles: part.value, searchMs, flowers, drawn }
     yield
   }
 }
@@ -212,8 +212,9 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
     }
   })
   const field = new LodField(MIRE_LOD, items.length)
-  if (own.geckos) own.geckos.reseat(items)
-  else own.geckos = createGeckos(scene, sampler, prepared.enabled ? items : [], prepared, here, caves, game)
+  const keptGeckos = own.geckos
+  own.geckos ??= createGeckos(scene, sampler, prepared.enabled ? items : [], prepared, here, caves, game)
+  if (keptGeckos || sampler.data.made) own.geckos.reseat(items, { sampler, level, lobes })
   const geckos = own.geckos
   if (!defer) geckos.finish()
   const physics = new AstraFloraPhysics(world, size)

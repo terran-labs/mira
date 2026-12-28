@@ -43,6 +43,7 @@ export interface MirePlan {
   rise?: Bank
   water: number
   frogs: FrogPlant[]
+  padOrder?: Site[]
   offset: number
 }
 
@@ -95,36 +96,39 @@ export function rippleRest({ p, leaves }: MireCup, end: number, out: Vector3) {
   return out
 }
 
-// Rank dry pads by proximity to water, then the bank. Missing the shore
-// on all eight rays used to leave the public Mire without a single rider.
-export function frogPads(ctx: WorldFaunaContext, bank: Site) {
-  const { sampler, grove, data: { size } } = ctx
-  const choices = new WeakMap<readonly MireCup[], number[]>()
-  const lip = new Vector3()
-  function dry(cup: MireCup, end: number) {
-    const { x, y, z } = rippleRest(cup,end,lip)
-    return grove && y > grove.waterAt(wrapCoord(x,size),wrapCoord(z,size),sampler.data)
-  }
+// Rank the original ripple plants once. Digging a new shore must not
+// reorder the frogs on the other side of the world.
+function padOrder({sampler, grove, data: {size}}: WorldFaunaContext, bank: Site, pads: readonly Site[]) {
   function shore(p: Site) {
-    if (!grove) return Infinity
-    for (const r of [8,16,32,64]) for (const [dx,dz] of AROUND) {
+    if (grove) for (const r of [8,16,32,64]) for (const [dx,dz] of AROUND) {
       const x = wrapCoord(p.x+r*dx,size), z = wrapCoord(p.z+r*dz,size)
       if (sampler.heightAt(x,z) < grove.waterAt(x,z,sampler.data)) return r
     }
     return Infinity
   }
+  return pads.map(({x,z}) => ({x,z,water:shore({x,z}),distance:wrapDelta(bank.x,x,size)**2+wrapDelta(bank.z,z,size)**2}))
+    .sort((a,b) => a.water===b.water ? a.distance-b.distance : a.water-b.water)
+    .map(({x,z}) => ({x,z}))
+}
+
+export function frogPads(ctx: WorldFaunaContext, bank: Site, original?: readonly Site[]) {
+  const choices = new WeakMap<readonly MireCup[], number[]>()
+  const lip = new Vector3()
+  function dry(cup: MireCup, end: number) {
+    const { sampler, grove, data: { size } } = ctx
+    const { x, y, z } = rippleRest(cup,end,lip)
+    return grove && y > grove.waterAt(wrapCoord(x,size),wrapCoord(z,size),sampler.data)
+  }
   return (cups: readonly MireCup[]) => {
     const known = choices.get(cups)
     if (known) return known
-    const pads = cups.flatMap((cup, index) => {
-      const { p } = cup
-      if (p.kind !== 'ripple' || !dry(cup,0) || !dry(cup,1)) return []
-      const water = shore(p)
-      const distance = wrapDelta(bank.x,p.x,size)**2+wrapDelta(bank.z,p.z,size)**2
-      return [{ index, water, distance }]
-    })
-    pads.sort((a,b) => a.water===b.water ? a.distance-b.distance || a.index-b.index : a.water-b.water)
-    const order = pads.map(p => p.index)
+    const dryPads = cups.flatMap((cup,index) => cup.p.kind === 'ripple' && dry(cup,0) && dry(cup,1) &&
+      ctx.clear?.(cup.p.x,cup.p.z,cup.p.radius) !== false ? [{ index, p:cup.p }] : [])
+    if (!original?.length) original = padOrder(ctx,bank,dryPads.map(item => item.p))
+    // Reserve each occupied seat first, even if an earlier one vanished.
+    const slots = original.map(({x,z}) => dryPads.find(item => item.p.x === x && item.p.z === z)?.index)
+    const spare = slots.slice(3).filter(i => i !== undefined)
+    const order = slots.slice(0,3).map(i => i ?? spare.shift() ?? -1)
     choices.set(cups,order)
     return order
   }
@@ -228,14 +232,15 @@ interface MireHome {
   pads: readonly (Site & { scale: number })[]
   plan?: MirePlan
 }
-// An arrival is one cast's view of one ground, so it stands for both.
-const homes = new WeakMap<Arrival, MireHome>()
+// A retained cast can keep its arrival while the ground or water changes.
+const homes = new WeakMap<Arrival, { data: WorldFaunaContext['data']; water: number; grove: WorldFaunaContext['grove']; home: MireHome }>()
 /** The home, a row of the ground at a time (#866). A survey closed early leaves nothing behind. */
 export function* mireHomeSteps(ctx: WorldFaunaContext): Generator<SliceStep, MireHome> {
   const known = ctx.arrival && homes.get(ctx.arrival)
-  if (known) return known
+  const { data, grove } = ctx, water = worldLavaAltitude.value
+  if (known && known.data === data && known.water === water && known.grove === grove) return known.home
   const home = yield* surveyMire(ctx)
-  if (ctx.arrival && ctx.garden) homes.set(ctx.arrival, home)
+  if (ctx.arrival && ctx.garden) homes.set(ctx.arrival, { data, water, grove, home })
   return home
 }
 export function mireHome(ctx: WorldFaunaContext): MireHome {
@@ -380,7 +385,8 @@ function* surveyMire(ctx: WorldFaunaContext): Generator<SliceStep, MireHome> {
   if (ctx.garden) for (const p of [bank,lawn,rise]) {
     if (p) reserved.register({ x:p.x, z:p.z, category:'wildlife', radius:9, clearance:0 })
   }
-  const plan = { bank, ...(lawn ? { lawn } : {}), ...(rise ? { rise } : {}), water, frogs, offset: hash2(863,8,seed) % 120 }
+  const plan = { bank, ...(lawn ? { lawn } : {}), ...(rise ? { rise } : {}), water, frogs, offset: hash2(863,8,seed) % 120,
+    padOrder: padOrder(ctx,bank,lobes.filter(p => p.kind === 'ripple')) }
   return { free, pads, plan }
 }
 
