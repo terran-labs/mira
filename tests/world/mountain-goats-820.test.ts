@@ -121,8 +121,8 @@ function inside(goat: CreaturePose, scale: number, { at, f, up, r, size }: Retur
   return deepest
 }
 
-// The owner's own hillside, one with several carved shelves, and the one where the owner met a herd in a meadow.
-const SEEDS = [894493, 2024, 349433]
+// Public Alpine for the kid's visit, then several carved shelves and the meadow where the owner met a herd.
+const SEEDS = [373048, 2024, 349433]
 const worlds = new Map<number, ReturnType<typeof world>>()
 beforeAll(initPhysics)
 beforeAll(() => { for (const seed of SEEDS) worlds.set(seed, world(seed)) }, 120_000)
@@ -539,7 +539,7 @@ it('are not driven through while their field takes them to a place they heard of
 // The bug: a goat about to stop 2.6 m short of a friend's parked car rose two metres into the air there, on one of two screens. It was taken to
 // go straight on, at its pace, for as long as its field looks ahead.
 it('stay on the ground when they stop short of a parked Buggy, and go over one that is parked across their way', () => {
-  const { data, sampler, clear } = worlds.get(894493)!, { plan } = planGoats(data, sampler, TUNING, clear), band = plan.groups[0], epoch = Math.ceil(1.8e9 / band.cycle) * band.cycle - band.phase
+  const { data, sampler, clear } = worlds.get(SEEDS[0])!, { plan } = planGoats(data, sampler, TUNING, clear), band = plan.groups[0], epoch = Math.ceil(1.8e9 / band.cycle) * band.cycle - band.phase
   const pose = newCreaturePose(4), wraps = (from: number, to: number) => wrapDelta(from, to, data.size), end = { x: 0, z: 0, hx: 1, hz: 0 }, { beam, long } = BUGGY
   let short = 0, across = 0
   for (const [m, member] of band.members.entries()) for (const [l, leg] of member.legs.entries()) {
@@ -576,7 +576,7 @@ it('stay on the ground when they stop short of a parked Buggy, and go over one t
 
 it('put no hoof somewhere else at once as their field picks them up and sets them down, whatever they were doing', () => {
   // On level ground, at any moment of a band's round. In frames this short no hoof goes far, so one that is drawn elsewhere in the next has jumped.
-  const { data, sampler, clear } = worlds.get(894493)!, { plan } = planGoats(data, sampler, TUNING, clear), epoch = 1_800_000_000, dt = 1 / 240
+  const { data, sampler, clear } = worlds.get(SEEDS[0])!, { plan } = planGoats(data, sampler, TUNING, clear), epoch = 1_800_000_000, dt = 1 / 240
   const own = newCreaturePose(4), pose = newCreaturePose(4), was = newCreaturePose(4), ownWas = newCreaturePose(4), { members, cycle } = plan.groups[0]
   // As the game has it, across the edge of the map.
   const wraps = (from: number, to: number) => wrapDelta(from, to, data.size)
