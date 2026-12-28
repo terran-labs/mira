@@ -194,7 +194,7 @@ it('warms the skin before play, builds after entry, and releases the whole famil
   const before = wildlifeSourceCount(), sea = worldSeaKind.value
   params.set(worldSeaKind.def.id, 1)
   const start = performance.now()
-  const family = drain(manateeSteps(ctx, { route: waft, update() {}, dispose() {} }))
+  const family = drain(manateeSteps(ctx, { route: waft, update() {}, dispose() {}, round: () => undefined }))
   const released = new Set<T.BufferGeometry>()
   try {
     const opening = performance.now() - start
@@ -410,7 +410,7 @@ it('cancels a local visit on an empty welcome and refuses a visitor on dry groun
 it('keeps the far skin together across a tile seam and holds a paused visitor through a garden survey', async () => {
   const { ctx, waft, ground } = marsh(562949)
   if (!waft) throw Error('Missing garden')
-  const gardeners = { route: waft, update() {}, dispose() {} }
+  const gardeners = { route: waft, update() {}, dispose() {}, round: () => undefined }
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   const game = { scene, camera, worldInView: false, isPaused: false }
   ctx.game = game as unknown as Game
@@ -500,7 +500,7 @@ it('leaves the Buggy on dry ground while the manatee lens dives, then releases i
   ctx.game = { scene, camera } as Game
   const kind = worldSeaKind.value
   params.set(worldSeaKind.def.id, 1)
-  const family = drain(manateeSteps(ctx, { route: waft, update() {}, dispose() {} }))
+  const family = drain(manateeSteps(ctx, { route: waft, update() {}, dispose() {}, round: () => undefined }))
   try {
     const size = ctx.data.size, time = 960 + 15 - family.home!.phase
     const land = { size, heightAt: ground, liquidHeightAt: ctx.liquidHeightAt, lavaAt: () => false,
@@ -511,7 +511,7 @@ it('leaves the Buggy on dry ground while the manatee lens dives, then releases i
       meetReply(name, ask, time, land, aspect, others, slot, mine) }
     for (const [still, aspect] of [[false, 1.6], [false, 390 / 844], [true, 390 / 844]] as const) {
       const world = { terrain, aspect, opens: false, setHour() {} }
-      const link = readLinkStart(url, () => {})
+      const link = readLinkStart(url, () => {}, false, () => 0)
       const placed = link.take(world)
       if (!placed) throw Error('No shore parking')
       const start = link.again({ ...world, lifting: true, mine: placed.position })
@@ -545,10 +545,11 @@ it('leaves the Buggy on dry ground while the manatee lens dives, then releases i
       expect(hold.posed).toBe(true)
       expect(eye!.y).toBeLessThan(family.home!.water)
       expect(eye!.y).toBeGreaterThanOrEqual(ground(eye!.x, eye!.z) + LINK_POSE_CLEAR)
-      expect(Math.abs(eye!.x - pose.x) < 1e-6).toBe(still)
+      // It goes along with her, also for who asked for less motion: she would swim out of a picture that stands. There it does not turn.
+      expect(Math.hypot(eye!.x - pose.x, eye!.z - pose.z)).toBeGreaterThan(.05)
       frame(time + 1, true)
       expect(released && !hold.held).toBe(true)
-      const reload = readLinkStart(url, () => {}, true)
+      const reload = readLinkStart(url, () => {}, true, () => 0)
       expect(reload.orSaved(() => true)).toBe(true)
       expect(reload.take(world)).toBeUndefined()
     }

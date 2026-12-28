@@ -6,6 +6,7 @@ import {
 } from '../../terrain/caves/cavernShape'
 import { findYetiHomeCavern } from '../../terrain/caves/yetiHomeCave'
 import { planCaveVillagers } from '../../creatures/glacialFauna/caveVillagers'
+import { dry } from '../life/site'
 import { approachPosts, planInteriorVillage } from './layout'
 
 /** Available to resident planning before the scenery or physics bodies exist.
@@ -77,6 +78,11 @@ export function yetiHallAccess(data: TerrainData, sampler: Pick<HeightSampler, '
     if (seats.length === 3) break
   }
   seats.sort((a, b) => b.offset - a.offset)
-  return { lane, sillIndex, sill: lane[sillIndex], halfWidth: CLEAR_LANE_HALF,
+  // Only the open approach crosses a player's water. A river above the hall is on its roof.
+  const rivers = data.lava.rivers.filter(r => r.player), pools = data.lava.pools.filter(p => p.player)
+  const poured = { size: data.size, lava: { rivers, pools, lake: null } }
+  const bank = rivers.length || pools.length ? (x: number, z: number, r: number) =>
+    inside(x, z) || dry(poured, x, z, r) : undefined
+  return { bank, lane, sillIndex, sill: lane[sillIndex], halfWidth: CLEAR_LANE_HALF,
     headroom: CLEAR_LANE_TOP - FLOOR_LIFT, hearth, seats, inside, floorAt, clear }
 }

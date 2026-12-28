@@ -2,8 +2,15 @@ import { afterEach, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import { faunaShade } from '../../shared/faunaParams'
-import { footprintOf, GroundShade, GROUND_SHADE_ORDER } from '../../src/world/creatures/groundShade'
+import { footprintOf, GroundShade, GROUND_SHADE_ORDER, SHADE, shadeKeeps } from '../../src/world/creatures/groundShade'
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
+import { BIOME_LOOKS, gradeFor } from '../../src/fx/post/looks'
+import { postToneMap } from '../../src/fx/post/params'
+import { dimAmount } from '../../src/world/sky/dimLight'
+import { autoExposure, luminance } from '../../src/world/sky/skyMath'
+import { skyAutoExposure, skyExposure } from '../../src/world/sky/skyParams'
+import { skyAccessLight } from '../../src/world/terrain/caves/skyAccessNodes'
+import { CAVE_MIN_TINT, caveMinimum, exposedForShown, nightGroundMinimum, openGroundTarget } from '../../src/world/terrain/caves/skyAccessParams'
 
 afterEach(() => { params.set(faunaShade.def.id, 1) })
 
@@ -165,4 +172,18 @@ it('can be seen round a body lying on the ground, and is fainter under one on lo
   })
   expect(standing.close).toBeLessThan(.75)
   expect(standing.close).toBeGreaterThan(.2)
+})
+
+it('is darker than the ground it lies on at 22 h', () => {
+  // Painted, not lit, it kept its daylight colour, and every hoof stood in a faint orange glow (25 December 2026).
+  const before = skyAccessLight.night
+  skyAccessLight.night = dimAmount(-.5) // the sun is far below the horizon
+  try {
+    const g = gradeFor(BIOME_LOOKS.alpine, 1, { contrast: 0, saturation: 1, warmth: 0 })
+    // The least the ground shows at night, and the shade with the eye as wide open as it goes.
+    const least = exposedForShown(openGroundTarget(nightGroundMinimum.def.default, caveMinimum.def.default),
+      { gain: luminance(g.gain), lift: luminance(g.lift), contrast: g.contrast }, Number(postToneMap.def.default))
+    const exposure = skyExposure.def.default * autoExposure(1e-9, skyAutoExposure.def.default)
+    SHADE.forEach((paint, c) => expect(paint * shadeKeeps() * exposure, 'red green blue'.split(' ')[c]).toBeLessThan(least * CAVE_MIN_TINT[c]))
+  } finally { skyAccessLight.night = before }
 })

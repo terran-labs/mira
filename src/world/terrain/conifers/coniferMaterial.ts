@@ -69,18 +69,34 @@ export interface ConiferMaterialOptions {
   relief?: number
   /** Dissolve into the impostors beyond CONIFER_FADE.near (the forest's mesh trees). */
   fade?: boolean
+  /** Several axes in one mesh. Follow each limb's own lengthwise UVs. */
+  grainFromUV?: boolean
 }
 
 // Desktop relief only. The inset is the repeating part of the bark tile,
 // excluding soil. Explicit mips are safe in the per-pixel distance branch.
 // `place` is the point in the tree's own frame, as the pixel stage has it.
-function closeRedwoodBark(atlas: THREE.Texture, place: Node<'vec3'>) {
+// Only the hollow mixes long, unwrapped bark coordinates with atlas
+// coordinates on its leaves and log. Take derivatives before wrapping,
+// otherwise every tile edge samples the coarsest mip of the whole tree.
+function hollowPaint(atlas: THREE.Texture) {
+  const [x,y] = barkUV('redwood',0,0), [u,v] = barkUV('redwood',1,1)
+  const tiled = uv().x.greaterThan(2)
+  const tile = uv().sub(vec2(20,0)), size = vec2(u-x,v-y)
+  const flat = tiled.select(tile.mul(size),uv())
+  const st = tiled.select(tile.fract().mul(size).add(vec2(x,y)),uv())
+  const colour = texture(atlas,st).grad(dFdx(flat),dFdy(flat))
+  return { st, colour, tiled }
+}
+
+function closeRedwoodBark(atlas: THREE.Texture, place: Node<'vec3'>, grainFromUV = false) {
   const [x, y] = barkUV('redwood', 0, 0)
   const [u, v] = barkUV('redwood', 1, 1)
   return Fn(() => {
-    const colour = materialColor.toVar()
+    const hollow = grainFromUV ? hollowPaint(atlas) : null
+    const colour = (hollow?.colour ?? materialColor).toVar()
     const d2 = positionView.dot(positionView)
-    const st = uv()
+    const st = hollow?.st ?? uv()
     If(st.x.greaterThanEqual(x).and(st.y.lessThanEqual(v)).and(d2.lessThan(25)), () => {
       const origin = vec2(x, y), size = vec2(u - x, v - y)
       const tile = st.sub(origin).div(size)
@@ -89,7 +105,8 @@ function closeRedwoodBark(atlas: THREE.Texture, place: Node<'vec3'>) {
       // give roughly 9 cm ropes at the stem and 12 cm round the flare.
       const turn = atan(p.z, p.x).sub(p.y.mul(0.009)).mul(13 / (2 * Math.PI))
       const trunk = vec2(turn, p.y.mul(0.36))
-      const ropeUV = p.x.abs().greaterThan(3.2).select(tile.mul(vec2(2, 3)), trunk)
+      const along = tile.mul(vec2(2, 3))
+      const ropeUV = grainFromUV ? along : p.x.abs().greaterThan(3.2).select(along, trunk)
       const rope = texture(atlas, ropeUV.fract().mul(size).add(origin)).level(float(0))
       const threads = tile.mul(vec2(8, 13)).add(vec2(rope.g.mul(0.15), 0))
       const fibre = texture(atlas, threads.fract().mul(size).add(origin)).level(float(0))
@@ -164,18 +181,22 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
   const leaf = (packed ? packed.fract().sub(0.25).mul(2).clamp() : coniferLeaf()) as Node<'float'>
   // Foliage keeps the baked crown normal. Bark takes relief from its own painted plates:
   // dark fissures read as recessed, so a trunk catches light on its ridges up close.
+  const hollow = typeof options !== 'number' && options.grainFromUV ? hollowPaint(atlas) : null
   if (relief > 0) {
-    material.colorNode = closeRedwoodBark(atlas, (carried?.xyz ?? positionGeometry) as Node<'vec3'>)
-    const barkRelief = bumpMap(texture(atlas, uv()).g, float(relief), normalViewGeometry)
+    material.colorNode = closeRedwoodBark(atlas, (carried?.xyz ?? positionGeometry) as Node<'vec3'>,
+      typeof options !== 'number' && options.grainFromUV)
+    const barkRelief = bumpMap(texture(atlas, hollow?.st ?? uv()).g, float(relief), normalViewGeometry)
     material.normalNode = leaf.greaterThan(0.5).select(normalViewGeometry, barkRelief)
   } else {
     material.normalNode = normalViewGeometry
+    if (hollow) material.colorNode = hollow.colour
   }
   // Every scatter pattern goes in the mask, so the leaf texture is never read inside a branch
   // that changes from pixel to pixel; there, sky showed through the crown (ditherThreshold, #1158).
   // Mobile (relief === 0) skips per-pixel positionView derivatives in sprayOpacity, fading only
   // the inner core shell against its existing crown normal (#1193).
-  material.opacityNode = sprayOpacity(atlas, leaf, relief === 0)
+  const spray = sprayOpacity(atlas, leaf, relief === 0)
+  material.opacityNode = hollow ? hollow.tiled.select(float(1),spray) : spray
   // Evaluate the screen-door dither threshold once per fragment and reuse it for both eye clearance
   // and mesh-to-impostor hand-over (#1193).
   const threshold = ditherThreshold().toVar()

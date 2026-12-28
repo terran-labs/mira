@@ -49,6 +49,8 @@ export interface BootTerrain {
   worker: Worker | null | undefined
   /** The world, or null when the terrain must generate it itself. Never rejects. */
   result: Promise<TerrainResult | null>
+  /** Main thread clock when this request delivered ground, even if nobody was waiting yet. */
+  readyMs?: number
   /** True once the worker has said anything at all. */
   heard(): boolean
   /**
@@ -91,7 +93,10 @@ export function startBootTerrain(seed: number, timeoutMs = WORKER_TIMEOUT_MS, id
     // Released: whatever became of the request, nobody is waiting for it.
     if (!open) return null
     open = false
-    if ('data' in result) return result
+    if ('data' in result) {
+      boot.readyMs = performance.now()
+      return result
+    }
     if ('broken' in result) {
       // Either way this instance is ended: its job is abandoned and must not run on. An error is
       // "never this visit"; a timeout is only "none yet" and leaves no late answer behind.

@@ -240,12 +240,13 @@ export class CoveredPipelines {
    * Discover off-screen helper pass pipelines (SkyViewLut, SkyEnvironmentMap capture + GGX filter,
    * WaterRipples) asynchronously inside this batch during covered entry discovery, suppressing their
    * dummy draws so real full helper passes run once batch.ready() resolves (#151).
+   * In play the frame's serial stays (`newPose` false): what has already drawn this frame must not count it twice.
    */
-  runHelpers(draw: () => void): void {
+  runHelpers(draw: () => void, newPose = true): void {
     const { backend } = this
     const create = backend.createRenderPipeline, submit = backend.draw
     const requests: Promise<unknown>[] = []
-    this.clock.frameId++
+    if (newPose) this.clock.frameId++
     const batch = this
     backend.createRenderPipeline = function (object, promises) {
       batch.needsConfirmation = true

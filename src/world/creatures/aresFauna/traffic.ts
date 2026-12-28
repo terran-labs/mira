@@ -207,7 +207,11 @@ export function joinRoll(p: Position & { yaw: number; speed: number }, from: Pos
     const d = hypot(x - from.x, z - from.z, y - from.y)
     if (d <= step + 1e-9) {
       p.x = x; p.y = y; p.z = z
-      p.yaw = atan2(-dz, dx); p.speed = d / dt
+      // Face the way it rolls, but only ahead. When a car's stop moves the arc, the catch-up can lead
+      // back down the path: a ball gives way for that moment without turning right round (#1148).
+      const way = atan2(-dz, dx)
+      if (cos(way - p.yaw) > 0) p.yaw = way
+      p.speed = d / dt
       return
     }
     scale *= .995 * step / d

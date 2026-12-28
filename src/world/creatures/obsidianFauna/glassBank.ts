@@ -38,13 +38,16 @@ export function perchOf(bank: GlassBank, i: number) {
 export function* glassBankSteps(ctx: Omit<WorldFaunaContext,'game'>, herd?: CreaturePlan): Generator<SliceStep, GlassBank | undefined> {
   const { data, sampler, arrival } = ctx
   const { size, seed, lava, settings } = data
+  // The singer's home is where the world was made with it, housed or not (chimeSite.ts): put away for a player's piece, it does not send
+  // the birds to another bank, where whoever comes after the piece is gone would not find them (#542).
+  const words = data.made ?? data
   // Usually cached by the terrain. A standalone cast must not drain the court survey here.
-  yield* chimeSearchSteps(data)
-  const singer = singerPlace(data)
+  yield* chimeSearchSteps(words)
+  const singer = singerPlace(words)
   yield
   const {liquid} = fireBaseGround(sampler)
   yield
-  const keep = [...plateClearings(data), ...singerClearings(data)]
+  const keep = [...plateClearings(words), ...singerClearings(words)]
   if (herd) {
     const [a,b] = herd.groups[0].stops
     keep.push({ x:(a.x+b.x)/2, z:(a.z+b.z)/2, radius:5+Math.hypot(a.x-b.x,a.z-b.z)/2 })

@@ -96,6 +96,40 @@ describe('Core underwater lake-floor ecosystem (#762)', () => {
     }
   })
 
+  it('clears a shoreline log and its solid together, then restores both without losing the turtle perch', () => {
+    const world = new RAPIER.World({ x: 0, y: 0, z: 0 })
+    const scene = new THREE.Scene()
+    let floor: LakeFloorScenery | undefined
+    try {
+      for (const seed of SIERRA_SEEDS) {
+        floor?.dispose()
+        floor = new LakeFloorScenery(scene, world, sierraWorld(seed, 1).sampler)
+        const { logs } = floor.currentLayout()
+        const perch = logs.find(l => l.anchor.baskSpot)!
+        const timber = logs.find(l => l.kind === 'halfSubmerged' && l !== perch && l.radius >= .30)
+        if (!timber) continue
+        const x = (timber.start.x+timber.end.x)/2, z = (timber.start.z+timber.end.z)/2
+        const mesh = floor.group.getObjectByName('Lake floor fallen logs') as THREE.InstancedMesh
+        floor.syncColliders(x,z)
+        const solids = world.colliders.len(), matrices = mesh.instanceMatrix.array.slice()
+        const restore = floor.clearShore(x,z,1)
+        expect(floor.currentLayout().logs).not.toContain(timber)
+        expect(floor.habitat()?.sunkenLogs).toContain(perch.anchor)
+        expect(mesh.count).toBe(floor.currentLayout().logs.length)
+        expect(world.colliders.len()).toBeLessThan(solids)
+        restore()
+        expect(mesh.count).toBe(logs.length)
+        expect(mesh.instanceMatrix.array).toEqual(matrices)
+        expect(world.colliders.len()).toBe(solids)
+        return
+      }
+      throw Error('No solid shoreline timber to exercise')
+    } finally {
+      floor?.dispose()
+      world.free()
+    }
+  })
+
   it('draws every log and the lodge with one opaque material, so there is one build to make', () => {
     const { sampler } = sierraWorld(373048, 1)
     for (const profile of [2, 1] as const) {

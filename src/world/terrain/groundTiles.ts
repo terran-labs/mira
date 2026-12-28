@@ -11,6 +11,7 @@ import { drain, type SliceStep } from '../../core/sliced'
 import type { TerrainData } from './generate'
 import type { LavaFeatures, LavaPool } from './lava'
 import { HeightSampler } from './sampler'
+import type { KeepOut } from './scatter'
 
 /** Tiles along each side: 32 m each on a 2 km world. */
 const SIDE = 64
@@ -107,16 +108,24 @@ export function* changedGroundSteps(old: TerrainData | null | undefined, next: T
   // A piece is no ground, but what stood where one now is, or where one was, is planted afresh.
   const was = old.built ?? [], now = next.built ?? []
   for (const [these, those] of [[was, now], [now, was]]) for (const k of these) {
-    if (those.some(o => sameValue(o, k))) continue
-    const bx = wrapCoord(k.x2 - k.x, next.size), bz = wrapCoord(k.z2 - k.z, next.size), reach = k.r + 8
-    const steps = Math.ceil(Math.hypot(bx, bz) / 16)
-    for (let i = 0; i <= steps; i++) for (let v = -reach; v < reach + 16; v += 16) for (let u = -reach; u < reach + 16; u += 16) {
-      const t = steps ? i / steps : 0
-      out.mark(k.x + bx * t + u, k.z + bz * t + v)
-    }
+    if (!those.some(o => sameValue(o, k))) markPiece(out, k)
   }
   return out
 }
+
+/** The ground a piece stands on, and what is planted beside it. */
+function markPiece(out: GroundTiles, k: KeepOut): GroundTiles {
+  const bx = wrapCoord(k.x2 - k.x, out.size), bz = wrapCoord(k.z2 - k.z, out.size), reach = k.r + 8
+  const steps = Math.ceil(Math.hypot(bx, bz) / 16)
+  for (let i = 0; i <= steps; i++) for (let v = -reach; v < reach + 16; v += 16) for (let u = -reach; u < reach + 16; u += 16) {
+    const t = steps ? i / steps : 0
+    out.mark(k.x + bx * t + u, k.z + bz * t + v)
+  }
+  return out
+}
+
+/** Whether a plan that asked about this ground hangs on a piece: the same answer the piece gets as changed ground, once it is in the world. */
+export const pieceTouches = (asked: GroundTiles, piece: KeepOut): boolean => markPiece(new GroundTiles(asked.size), piece).meets(asked)
 
 /**
  * True when two plain values hold the same numbers, text, lists and records, however deep. With
@@ -212,9 +221,16 @@ export class NotingSampler extends HeightSampler {
     return this.asked = new GroundTiles(this.data.size)
   }
   settle(): void { this.noting = false }
-  /** Make something, and list what it asked about by itself: whoever is noted now asked about that too. No list while nobody is. */
-  *during<T>(make: () => Generator<SliceStep, T>): Generator<SliceStep, { made: T; asked?: GroundTiles }> {
-    if (!this.noting) return { made: yield* make() }
+  /**
+   * Make something, and list what it asked about by itself: whoever is noted now asked about that too. No list while nobody is,
+   * unless `always`: a search in play may then list what others ask between its slices as well.
+   */
+  *during<T>(make: () => Generator<SliceStep, T>, always = false): Generator<SliceStep, { made: T; asked?: GroundTiles }> {
+    if (!this.noting) {
+      if (!always) return { made: yield* make() }
+      const asked = this.ask()
+      try { return { made: yield* make(), asked } } finally { if (this.asked === asked) this.settle() }
+    }
     const all = this.asked, asked = this.asked = new GroundTiles(this.data.size)
     try { return { made: yield* make(), asked } } finally { this.asked = all.add(asked) }
   }

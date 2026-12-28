@@ -11,6 +11,7 @@ import type { KeepOut, ScatterStamp } from './scatter'
 import { parsePaths, hasPaths, type PathTuning } from './playerPaths'
 import '../../core/clientDefaults'
 import type { FarWorldRequest } from '../arch/farWorldJob'
+import type { LabTerrainRequest } from '../../dev/theLab/planetWorkerClient'
 import type { ParamValue } from '../../../shared/params'
 import { paintPlanetMap } from '../planetMap'
 import { generateTerrain } from './generate'
@@ -42,7 +43,7 @@ interface PlanetMapRequest {
  * The rest is what a player made by hand (#542); `made`: send the unshaped world too.
  */
 interface Request { kind?: undefined; key: string; seed: number; settings: TerrainSettings; rtinLevels?: number[]; caves?: number; sculpt?: SculptStamp[]; paths?: unknown; pathTuning?: PathTuning; scatter?: ScatterStamp[]; scatterKeepOut?: KeepOut[]; made?: boolean; arch?: ArchSeat }
-const scope = self as unknown as { onmessage: ((event: MessageEvent<Request | FarWorldRequest | RtinRequest | PlanetMapRequest | CavesFromPage | CavesOver | CaveFull>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
+const scope = self as unknown as { onmessage: ((event: MessageEvent<Request | LabTerrainRequest | FarWorldRequest | RtinRequest | PlanetMapRequest | CavesFromPage | CavesOver | CaveFull>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
 const caveJob = new CaveJob((message, transfer) => scope.postMessage(message, transfer))
 scope.onmessage = event => {
   if (!event.data) return
@@ -52,6 +53,13 @@ scope.onmessage = event => {
     void import('../arch/farWorldJob')
       .then(({ answerFarWorld }) => answerFarWorld(request, (message, transfer) => scope.postMessage(message, transfer)))
       .catch(error => scope.postMessage({ id: request.id, error: String(error) }))
+    return
+  }
+  if (event.data.kind === 'labTerrain') {
+    const { request } = event.data
+    void import('../../dev/theLab/planetWorker')
+      .then(({ buildLabTerrain }) => buildLabTerrain(request))
+      .catch(error => scope.postMessage({ ...('id' in request && { id: request.id }), error: String(error) }))
     return
   }
   if (event.data.kind === 'cavesFromPage') { caveJob.fromPage(event.data); return }

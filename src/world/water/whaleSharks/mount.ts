@@ -19,6 +19,7 @@ import { sameValue } from '../../terrain/groundTiles'
 import { seaFrozen } from '../../terrain/seaIce'
 import { worldSeaKind } from '../../terrain/settings'
 import { waterTime } from '../seaWaves'
+import { worldVehicles, type WorldPerson } from '../../people'
 import { emptyPlan, type WhaleSharkPlan } from './plan'
 import { setActiveWhaleSharks } from './active'
 import { planWorldWhaleSharkSteps, replanWhaleSharksSteps, whaleSharkOptions } from './world'
@@ -83,8 +84,13 @@ export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System
     return plan
   }
   const current = () => drain(prepare())
+  // Read the bodies once per step for the whole school. worldVehicles
+  // itself reuses its array. Keep our order independent of who is local.
+  let traffic: readonly WorldPerson[] = []
   const sharks = new WhaleSharks(game.scene, {
     plan: current,
+    vehicles: () => traffic,
+    selfId: hooks.selfId,
     roomTime: () => waterTime(),
     eye: out => hooks.vehicle(out),
     view: out => out.copy(game.camera.position),
@@ -114,8 +120,16 @@ export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System
       await runSliced(prepare())
       if (plan.families.length) await runSliced(warmSharkPoses(plan, waterTime()))
     },
-    fixedUpdate: (dt: number) => { if (!game.isPaused) sharks.fixedUpdate(dt) },
-    renderUpdate: (dt: number) => { if (!game.isPaused) sharks.update(dt) },
+    fixedUpdate: (dt: number) => {
+      if (game.isPaused) return
+      traffic = worldVehicles()
+      sharks.fixedUpdate(dt)
+    },
+    renderUpdate: (dt: number) => {
+      if (game.isPaused) return
+      traffic = worldVehicles()
+      sharks.update(dt)
+    },
     dispose: () => {
       setActiveWhaleSharks(null)
       sharks.dispose()

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { drain, runSliced, type SliceStep } from '../../src/core/sliced'
+import { runSliced, type SliceStep } from '../../src/core/sliced'
 import { ConiferForest } from '../../src/world/terrain/conifers/coniferForest'
 import { Trees } from '../../src/world/terrain/trees'
 
@@ -46,7 +46,7 @@ describe('the far conifers baked between the frames of a crossing', () => {
         yield step
       }
     }
-    await runSliced(watched(), 1000)
+    await runSliced(watched())
     expect(trees.baked).toBe(true)
     expect(seen.drawn).toBeGreaterThan(0)
     expect(seen.blank).toBe(0)
@@ -54,8 +54,10 @@ describe('the far conifers baked between the frames of a crossing', () => {
 
   it('leaves every tree a mesh when the shaders are not there, and not a blank picture', () => {
     const { renderer, seen } = standIn(), trees = forest()
-    // Run to its end at once, nothing it waits for has come.
-    drain(trees.bakeSteps(renderer, 16))
+    // A cancelled crossing stops the painter while its first shaders are outstanding.
+    const painting = trees.bakeSteps(renderer, 16)
+    expect(painting.next().done).toBe(false)
+    painting.return()
     expect(trees.baked).toBe(false)
     expect(seen.drawn).toBe(0)
     // The next cover bakes it.
@@ -68,15 +70,15 @@ describe('the far conifers baked between the frames of a crossing', () => {
   // behind it and drew every tree a second time, in the driver's frames, to throw it away.
   it('draws nothing more once a cover has baked them, and keeps what the cover made', async () => {
     const { renderer, seen } = standIn(), conifers = forest()
-    const trees = Object.assign(Object.create(Trees.prototype), { renderer: () => renderer, conifers }) as { bakeConifers(inPieces: boolean): Generator<SliceStep> }
-    const job = trees.bakeConifers(true)
+    const trees = Object.assign(Object.create(Trees.prototype), { renderer: () => renderer, conifers, patches: [] }) as Trees
+    const job = trees.slowSteps()
     expect(job.next().done).toBe(false)
     expect(job.next().done).toBe(false)
-    drain(trees.bakeConifers(false))
+    trees.prepareCoveredDraw()
     const made = conifers.group.getObjectByName('Conifer impostors'), drawn = seen.drawn
     expect(made).toBeDefined()
     expect(drawn).toBeGreaterThan(0)
-    await runSliced(job, 1000)
+    await runSliced(job)
     expect(seen.drawn).toBe(drawn)
     expect(conifers.group.getObjectByName('Conifer impostors')).toBe(made)
   }, 60_000)

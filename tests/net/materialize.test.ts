@@ -80,6 +80,23 @@ describe('materialize hold in networking', () => {
     expect(net.probePlayerMaterialization(60, 0)).toBeNull()
   })
 
+  it('leaves a start on the sea at the surface when a wave passes over it, and one on the bed on the bed (#1065)', () => {
+    // The bug: the crest was higher than the start chosen a moment before, and the Hovercraft was set on the bottom, 58 m down.
+    const start = (y: number, bed: number) => {
+      const { net, player } = fixture(), teleport = vi.fn()
+      Object.assign(player, { teleport, restHeight: () => 1.2 })
+      Object.assign(net, { kind: 'hovercraft', slot: 0, ctx: { ...net.ctx, terrain: {
+        size: 2048, wrapSize: 2048, heightAt: () => bed, liquidKindAt: () => 'water', liquidHeightAt: () => 0.6, normalAt: () => ({ y: 1 }),
+        spawnPoint: () => ({ position: { x: 300, y: 4, z: 300 }, heading: 0 }),
+      } } })
+      net.placePlayerAtMaterialization({ position: { x: 2, y, z: 3 }, heading: 0 }, [])
+      return teleport.mock.calls[0][0].y
+    }
+    expect(start(0, -58)).toBeGreaterThan(0)
+    expect(start(-57, -58)).toBeCloseTo(-56.8)
+    expect(start(-0.8, -2)).toBeCloseTo(-0.8)
+  })
+
   it('lands clear of a player and a bot it has heard from but does not draw yet (#1197)', () => {
     const { net } = fixture()
     const pad = { x: 100, y: 2, z: 100 }, place = vi.fn(() => pad)

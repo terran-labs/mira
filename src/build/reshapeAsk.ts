@@ -7,8 +7,9 @@
  * world, under a cover, for every piece anyone set down. So the ask is made only when it changes
  * something a player would see:
  *  - the shaped ground, the paths or the painted plants are not what they were; or
- *  - a piece that was not standing at the last pass has a tree in its footprint.
- * A piece set down in an open meadow asks for nothing, and neither does a piece taken away: the
+ *  - a piece that was not standing at the last pass has a tree in its footprint, or an animal's way; or
+ *  - a piece that was is gone from ground some animals went round it on: they come home.
+ * A piece set down in an open meadow asks for nothing, and neither does one taken away from there: the
  * trees it kept off come back at the next generation.
  *
  * Everything here is read from what the room holds and the world as generated, the same on every
@@ -20,10 +21,10 @@ import { pieceFootprint, type BuildPiece } from './playerBase'
 export interface MadeWith {
   /** The shaped ground, paths and painted plants, as one key. */
   readonly ground: string
-  /** A mark for each piece then standing. */
-  readonly pieces: ReadonlySet<string>
+  /** Each piece then standing, by its mark. */
+  readonly pieces: ReadonlyMap<string, BuildPiece>
 }
-export const MADE_WITH_NOTHING: MadeWith = { ground: '', pieces: new Set() }
+export const MADE_WITH_NOTHING: MadeWith = { ground: '', pieces: new Map() }
 
 /** The same for a piece on every screen: pieces arrive from a room as new objects each time. */
 export const mark = (p: BuildPiece) => `${p.k}|${p.x}|${p.y}|${p.z}|${p.s}|${p.x2 ?? ''}|${p.z2 ?? ''}`
@@ -39,21 +40,20 @@ export interface ReshapeAsk {
  * `force`: ask regardless (another world, or no room carrying builds).
  * `own`: the host's own edit coming round. Its ground, paths and plants have already asked, after
  * the brush's pause, so only something standing under a new piece asks, and after the same pause.
- * `standsIn`: whether anything in a footprint would make room for a piece (BuildHost.standsIn). Absent: never.
+ * `standsIn`: whether anything in a footprint would make room for a piece, or makes room for the one there (BuildHost.standsIn). Absent: never.
  */
 export function reshapeAsk(
   last: MadeWith, ground: string, standing: readonly BuildPiece[],
   standsIn: ((footprint: { x: number; z: number; x2: number; z2: number; r: number }) => boolean) | undefined,
   force = false, own = false,
 ): ReshapeAsk {
-  const marks = standing.map(mark)
-  const made: MadeWith = { ground, pieces: new Set(marks) }
+  const made: MadeWith = { ground, pieces: new Map(standing.map(piece => [mark(piece), piece])) }
   if (force) return { ask: 'now', made }
   if (ground !== last.ground && !own) return { ask: 'now', made }
-  const inTheWay = !!standsIn && standing.some((piece, i) => {
-    if (last.pieces.has(marks[i])) return false
+  const inTheWay = !!standsIn && [[made, last], [last, made]].some(([these, those]) => [...these.pieces].some(([key, piece]) => {
+    if (those.pieces.has(key)) return false
     const footprint = pieceFootprint(piece)
     return !!footprint && standsIn(footprint)
-  })
+  }))
   return { ask: inTheWay ? (own ? 'soon' : 'now') : 'no', made }
 }
