@@ -1387,7 +1387,7 @@ async function main(): Promise<void> {
       archStagedBefore = terrain.staged === true
       terrain.staged = true
       ;(terrain as { stagedAtOnce?: boolean }).stagedAtOnce = true
-      ;(terrain as { spreadSlowWork?: (on: boolean) => void }).spreadSlowWork?.(true)
+      ;(terrain as { spreadSlowWork?: (on: boolean, covered: () => boolean) => void }).spreadSlowWork?.(true, () => archSlot.arch?.covers === true)
       // Behind a held picture the time is the rebuild's, and once the driver is let go it is the driver's.
       terrain.stagedBudgetMs = () => (archTransit?.arriving ? ARCH_HOLD_SLICE_MS : ARCH_DRIVE_SLICE_MS)
       sessionNetwork.switchRoom(room, () => {

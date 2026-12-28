@@ -286,7 +286,8 @@ export class GlacialFlora implements System {
 
   /** `plan`, made a few rows at a time (#866). It is laid out by the switch as it stood at the start, and remembers
    * that: a room's own setting that comes between two pieces is then a change like any other (`layoutChanged`). */
-  *planSteps(): Generator<SliceStep, readonly PlacedGlacialPlant[]> {
+  *planSteps(replant = false): Generator<SliceStep, readonly PlacedGlacialPlant[]> {
+    if (replant) this.planned = undefined
     if (this.planned) return this.planned
     const groves = glacialGroves.value
     const plants = yield* glacialFloraPlanSteps(this.sampler, { grottos: this.grottos?.(), changed: this.onCampMoves })
@@ -295,6 +296,7 @@ export class GlacialFlora implements System {
       this.plannedGroves = groves
       this.planned = plants
     }
+    if (replant) this.restart()
     return this.planned
   }
 
