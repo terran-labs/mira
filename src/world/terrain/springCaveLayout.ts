@@ -233,7 +233,7 @@ function connectSpring(data: TerrainData, ground: HeightSampler, river: LavaRive
   // Cut only the wet core and a bank transition. The uphill rock and both shoulders keep
   // their own relief and material. A steep bank narrows toward the bed, a bench spreads
   // out into a tarn. Keep the water disc's edge buried even on the low side of a slope.
-  const half = Math.max(cell, cave?.outletHalfWidth ?? river.width / 2)
+  const half = Math.max(cell, river.width / 2)
   const seed = cave?.seed ?? data.seed
   const lipAt = { x: head.x + outX * length, z: head.z + outZ * length }
   visitNearPolyline(data, [head, lipAt], false, radius + cell * 2, (i, distance) => {
@@ -247,12 +247,9 @@ function connectSpring(data: TerrainData, ground: HeightSampler, river: LavaRive
     const side = Math.abs(across) * (cleft ? 1.25 : 1)
     const pool = Math.hypot(side, along) / radius
     const throat = distance / half
-    let edge = Math.min(pool, throat)
-    if (!cave) {
-      // The bank runs from the pool into its stream in one bend, with no corner where the two meet.
-      const h = Math.min(1, Math.max(0, 0.5 + (throat - pool) / 0.8))
-      edge = throat + (pool - throat) * h - 0.4 * h * (1 - h)
-    }
+    // The bank runs from the pool into its stream in one bend, with no corner where the two meet.
+    const h = Math.min(1, Math.max(0, 0.5 + (throat - pool) / 0.8))
+    const edge = throat + (pool - throat) * h - 0.4 * h * (1 - h)
     const bank = Math.max(0, edge - 0.6)
     const cut = 1 - smoothstep(1.05, (cleft ? 1.75 : 2.1) + fracture * 0.35, edge)
     const depth = RIVER_LAVA_DEPTH + (cave?.outletHalfWidth ? 1 - smoothstep(0, 0.85, pool) : 0)
