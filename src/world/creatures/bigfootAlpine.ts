@@ -256,10 +256,8 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
       walker.advance(shown, worldPeople(), vehicles)
     }
     // The log, the clearing and the colliders wait with the visible house.
-    if ((pending || home) && hollow.mayDraw(eye)) {
-      if (pending) placeHome(trail)
-      if (home) house.update(home,dt,walker.day)
-    }
+    if (pending && hollow.ready) placeHome(trail)
+    if (home && hollow.mayDraw(eye)) house.update(home,dt,walker.day)
     const x = nearestImage(pose.x, eye.x, size), z = nearestImage(pose.z, eye.z, size)
     const distance = Math.hypot(x - eye.x, pose.y - eye.y, z - eye.z)
     const range = (mobile ? 84 : 148) * faunaRange.value

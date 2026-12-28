@@ -1,6 +1,7 @@
 import { PerspectiveCamera, Scene } from 'three/webgpu'
 import { afterEach, expect, it, vi } from 'vitest'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import * as diagnostics from '../../src/core/diagnostics'
 import type { FarGroup } from '../../src/core/farGroup'
 import type { Game, System } from '../../src/core/Game'
 import { drain } from '../../src/core/sliced'
@@ -126,13 +127,17 @@ it('keeps a site found in play private until the hollow can be drawn', async () 
     game.worldInView = true
     walker.update(1)
     await vi.waitFor(() => expect(walker.trail).toBeDefined(), { timeout: 6000 })
+    const { log } = walker.walker!.day!.site
+    game.camera.position.set(log.x + 50, log.y, log.z)
+    const issue = vi.spyOn(diagnostics, 'recordEntryWarmIssue')
     walker.update(2)
+    expect(issue).not.toHaveBeenCalled()
     expect(walker.home).toBeUndefined()
     expect(walker.house.obstacles).toBeUndefined()
     expect(walker.whereabouts('bigfoot-home', 2)).toBeUndefined()
     finish()
     walker.update(3)
-    const { log } = walker.home!
+    expect(walker.home?.log).toBe(log)
     expect(hollow.unseenFrom([log])).toBe(false)
     expect(walker.whereabouts('bigfoot-home', 3)).toBeDefined()
   } finally { walker.dispose() }
