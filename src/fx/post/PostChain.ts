@@ -1634,8 +1634,9 @@ export class PostChain {
     if (raw.cloudsOn) {
       if (!latched.cloudsOn || raw.cloudLook !== latched.cloudLook) return false
       // A level without a shape keeps the clouds of the level above it, which look better and are already built: Cinematic's
-      // shaped clouds stay through an automatic step down to High. Never the reverse, and never one shape for another.
-      if (raw.cloudShape && (raw.cloudShape !== latched.cloudShape || raw.cloudSoftEdge !== latched.cloudSoftEdge)) return false
+      // shaped clouds stay through an automatic step down to High. Never the reverse, and never one shape for another. A see-through
+      // edge the lower level has too few steps to draw may stay too: how deep it goes is read live, down to none.
+      if (raw.cloudShape && (raw.cloudShape !== latched.cloudShape || (raw.cloudSoftEdge && !latched.cloudSoftEdge))) return false
       if (raw.cloudScale > latched.cloudScale + 1e-4 || raw.cloudSteps > latched.cloudSteps || raw.cloudLightTaps > latched.cloudLightTaps) return false
       if ((raw.cloudHighRes && !latched.cloudHighRes) || (raw.cloudTemporal && !latched.cloudTemporal)) return false
       if (raw.cloudChromaClamp !== latched.cloudChromaClamp || raw.cloudAdaptive !== latched.cloudAdaptive || raw.cloudSkySun !== latched.cloudSkySun || raw.cloudGroundLight !== latched.cloudGroundLight) return false
