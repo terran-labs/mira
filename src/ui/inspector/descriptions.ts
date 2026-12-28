@@ -164,7 +164,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'map.landmarks': 'Show wrecks, monuments and groves on the map and rim. Show cave passages inside the map.',
   'map.minorFeatures': 'Shows nearby local features (hot spring pools, launch ramps, and surf breaks) on the minimap.',
   'map.players': 'Shows other players and computer drivers on the minimap.',
-  'post.shadowToe': 'Lets you see what shaded slopes and trees are made of by day, on the worlds whose colours turn shade nearly black. Sunlit ground, snow, sky, dusk, night and caves stay as they are. 0 brings back the nearly black shade; 1 opens it the most.',
+  'post.shadowToe': 'Lets you see what shaded slopes and trees are made of by day. Fire and Alpine gain the most, Desert only in its blackest rock, and the Mire looks the same at noon. Sunlit ground, snow, sky, dusk, night and deep caves stay as they are; rock in daylight under a hole in a cave roof gets slightly darker. 0 brings back the nearly black shade; 1 opens it the most.',
   // Clouds seen from altitude (issue 646).
   'post.cloudLayerApproach': 'How gradually the high streaky cloud layers fade away as you fly toward them, in metres. They are gone at their own height and whole this far above or below it, the same going up and coming down, so they never snap in or out.',
   'post.cloudFromGround': 'How visible all the clouds are while you are low, near the ground. 1 is the normal look; lower makes the sky clearer, higher makes cloud denser.',

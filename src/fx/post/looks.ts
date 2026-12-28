@@ -96,8 +96,9 @@ export function preserveBlueHaloCpu(display: RGB, hdr: RGB, strength: number): R
 export const TOE_FULL = 0.5
 /**
  * post.shadowToe as it applies now (#1080). It is gone where the dusk floor begins (dimLight.ts, about 20 degrees),
- * so dusk and the owner's night level (#715) stay as they are, and it fades with the open sky at the camera, so
- * caves keep the darkness the owner set.
+ * so dusk and the owner's night level (#715) stay as they are. It fades with the open sky at the camera, so deep
+ * caves stay as they are too. Under a skylight it is on, and rock that daylight reaches there gets slightly darker:
+ * the cave minimum added to it is sized through the eased curve (caves/skyAccessNodes.ts caveMinimumRadiance).
  */
 export function shadowToeNow(setting: number, sunY: number, openSky = 1): number {
   if (!(setting > 0) || !Number.isFinite(sunY) || !Number.isFinite(openSky)) return 0
