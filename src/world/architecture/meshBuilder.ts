@@ -792,7 +792,10 @@ function emitDeck(
   // Keep LOD0 and LOD1 polygon counts identical on drivable decks so LOD0 rims & railings match the LOD1 Rapier collider.
   const sides = deckSideCount(d, lod)
   const yTop = y, yBot = y - thickness
-  const isGroundPlaza = innerRadius <= 0.2 && y > 0.08 && y <= 0.65
+  // By its height in the base alone, a floor laid uphill of the first one lost its rim: an open ring 1.6 m wide was left
+  // between it and its foundation (#542). What a player lays asks for the rim.
+  const isGroundPlaza = d.apron ?? (innerRadius <= 0.2 && y > 0.08 && y <= 0.65)
+  const toe = d.apron ? yTop - 0.4 : -0.15
   const apronR = radius + 2.0
   for (let i = 0; i < sides; i++) {
     const a0 = yaw + (i / sides) * Math.PI * 2
@@ -824,8 +827,8 @@ function emitDeck(
       if (isGroundPlaza) {
         const ax0 = x + c0 * apronR, az0 = z + s0 * apronR
         const ax1 = x + c1 * apronR, az1 = z + s1 * apronR
-        const g0 = localGroundY ? Math.min(-0.15, localGroundY(ax0, az0) - 0.12) : -0.15
-        const g1 = localGroundY ? Math.min(-0.15, localGroundY(ax1, az1) - 0.12) : -0.15
+        const g0 = localGroundY ? Math.min(toe, localGroundY(ax0, az0) - 0.12) : toe
+        const g1 = localGroundY ? Math.min(toe, localGroundY(ax1, az1) - 0.12) : toe
         const toeY0 = Math.max(yTop - 0.70, g0)
         const toeY1 = Math.max(yTop - 0.70, g1)
         const aB0: V3 = [ax0, toeY0, az0]
@@ -938,7 +941,7 @@ function emitRibbon(
   openTip: boolean,
   lod: SpaceBaseLod,
   localGroundY: ((lx: number, lz: number) => number) | undefined,
-  /** It comes up from the ground, and carries its sides down into it there. */
+  /** It comes up from the ground: its sides go down into it there, and its first section has no rails to drive in between. */
   foot: boolean,
 ): void {
   const pts = road.points
@@ -1026,7 +1029,7 @@ function emitRibbon(
     // Keep the fitted footprint through a join where the deck replaces the ribbon top.
     // The donor approach still defines the opening in the recipient's guard.
     m.addGuardApproach(i, road.approach[i])
-    const groundEntryFlare = !closed && i === 0 && (p0[1] <= 0.45 || (localGroundY ? p0[1] - localGroundY(p0[0], p0[2]) <= 0.55 : false))
+    const groundEntryFlare = foot && !closed && i === 0 && (p0[1] <= 0.45 || (localGroundY ? p0[1] - localGroundY(p0[0], p0[2]) <= 0.55 : false))
     if (guardRails && !groundEntryFlare && !(openTip && i === count - 1)) {
       const outwardX = r0[0] + r1[0], outwardZ = r0[1] + r1[1]
       const adjacent: [number, number, number] = [i, closed ? (i + count - 1) % count : i - 1, closed ? (i + 1) % count : i + 1]
@@ -1671,7 +1674,7 @@ function emitSpire(
   const { x, y, z, baseRadius, height, fins, haloRings, leanX = 0, leanZ = 0 } = s
   const shaftSides = lod === 0 ? 14 : lod === 1 ? 10 : lod === 2 ? 8 : 6
   // Anchor ground spire bases deep into terrain so outer spires never float on steep slopes.
-  const baseY = y <= 1.5 ? footingBottomY(x, z, y - 5.0, localGroundY) : y - 1.2
+  const baseY = s.terrainFooting || y <= 1.5 ? footingBottomY(x, z, y - 5.0, localGroundY) : y - 1.2
   m.addCylinder('shell', x, baseY, z, baseRadius * 1.08, baseRadius * 0.16, y + height * 0.88 - baseY, shaftSides, true, leanX, leanZ)
   m.addCylinder('glow', x + leanX * 0.88, y + height * 0.84, z + leanZ * 0.88, baseRadius * 0.32, 0.05, height * 0.18, Math.max(6, shaftSides - 2), false, leanX * 0.12, leanZ * 0.12)
 
@@ -2034,7 +2037,7 @@ function emitOgeeArch(
   for (const side of [-1, 1]) {
     const pierCenterX = side * (halfSpan + frameWidth * 0.5)
     const [fx, , fz] = pt(pierCenterX, 0, 0)
-    const pierBot = y <= 1.5 ? footingBottomY(fx, fz, y - 1.5, localGroundY) : y - 1.5
+    const pierBot = a.terrainFooting || y <= 1.5 ? footingBottomY(fx, fz, y - 1.5, localGroundY) : y - 1.5
     const pierTop = y + springY
     const pierH = Math.max(0.2, pierTop - pierBot)
     m.addBox('shell', fx, pierBot + pierH * 0.5, fz, frameWidth * 0.5, pierH * 0.5, halfD, yaw, true)
@@ -2152,7 +2155,7 @@ function emitMinaret(
   const { x, y, z, baseRadius, height, flutes, balconies, haloRings, finialHeight = height * 0.16 } = s
 
   const plinthH = Math.min(6.0, height * 0.14)
-  const baseY = y <= 1.5 ? footingBottomY(x, z, y - 5.5, localGroundY) : y - 1.5
+  const baseY = s.terrainFooting || y <= 1.5 ? footingBottomY(x, z, y - 5.5, localGroundY) : y - 1.5
   m.addCylinder('shell', x, baseY, z, baseRadius * 1.48, baseRadius * 1.28, y + plinthH - baseY, lod <= 1 ? 8 : 6, true)
   if (lod <= 2) {
     m.addTorusRing('accent', x, y + plinthH, z, baseRadius * 1.30, 0.22, lod === 0 ? 12 : 8, 5)
