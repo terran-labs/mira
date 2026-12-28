@@ -79,6 +79,7 @@ SMALL_THIN_S = float(os.environ.get('NEXUS_TIDY_SMALL_THIN_S') or nexus_space.li
 THIN_MOST = int(os.environ.get('NEXUS_TIDY_THIN_MOST') or 1000)  # in one run
 THIN_BYTES = int(os.environ.get('NEXUS_TIDY_THIN_BYTES') or 2 << 30)  # and of so many bytes
 THIN_FOR_S = float(os.environ.get('NEXUS_TIDY_THIN_FOR_S') or 600)  # and for so long: the worker ends a cleaning after 30 minutes, and the rest has the next run
+SCRATCH_FOR_S = float(os.environ.get('NEXUS_TIDY_SCRATCH_FOR_S') or 600)  # and so long for all folders of SCRATCH
 THIN_AT_ONCE, THIN_BYTES_AT_ONCE = 100, 300 << 20  # until the old ones are replaced both lie on the disk
 TEXTS = {'.log', '.md', '.txt'}  # what a job said, however long
 SCRATCH_S = float(os.environ.get('NEXUS_TIDY_SCRATCH_S') or nexus_space.limits()['scratch_hours'] * 3600)
@@ -378,7 +379,9 @@ def links():
     said = find(str(REAL), '-maxdepth', '4', '(', *skip[:-1], ')', '-prune', '-o', '-type', 'l', '-print')
     if there := [p for p in moved() if p.name not in passed]:  # `find` does not follow the links to them, and one level of the four is the folder itself
         said += find(*map(str, there), '-maxdepth', '3', '-type', 'l', '-print')
-    return {m[1] for link in said.splitlines() if os.path.islink(link) for m in [re.search('/((?:' + '|'.join(map(re.escape, SCRATCH)) + ')/[^/]+)', os.readlink(link))] if m}
+    # Each place in it that may be one of ours: a job's own folder can hold a home folder of its own, `mira-out/<job>/mira-builds/<name>`.
+    ours = re.compile('(?=/((?:' + '|'.join(map(re.escape, SCRATCH)) + ')/[^/]+))')
+    return {name for link in said.splitlines() if os.path.islink(link) for name in ours.findall(os.readlink(link))}
 
 
 @functools.lru_cache(None)
@@ -767,34 +770,38 @@ def wanted(area, name):
 
 @functools.lru_cache(None)
 def commits_here():
-    """Every commit and tag that a ref of our clone holds. What only its HEAD holds does not count."""
+    """Every commit and tag that a ref of our clone holds, and none unless all that they need is there too. What only its HEAD holds does not count."""
     refs = git('for-each-ref', '--format=%(objectname)')
-    r = subprocess.run(['git', '-C', str(REPO), 'rev-list', '--stdin'], input=refs, capture_output=True, text=True, timeout=120)
-    return set(refs.split()) | set(r.stdout.split()) if r.returncode == 0 else set()
+    ask = lambda *how: subprocess.run(['git', '-C', str(REPO), 'rev-list', *how, '--stdin'], input=refs, capture_output=True, text=True, timeout=600)
+    whole, commits = ask('--objects', '--quiet'), ask()
+    return set(refs.split()) | set(commits.stdout.split()) if whole.returncode == commits.returncode == 0 else set()
 
 
 def heads_of(bundle):
-    """[(commit, ref)] of a bundle whose commits our clone holds, every one with all its files, or None: then it may be the only copy. A bundle that
-    git cannot read, or that names no commit, is no proof of anything either."""
-    r = subprocess.run(['git', 'bundle', 'list-heads', str(bundle)], capture_output=True, text=True, errors='replace', timeout=60)
-    heads = [tuple(line.split(None, 1)) for line in r.stdout.splitlines() if line.strip()]
-    if r.returncode or not heads or any(len(h) != 2 or h[0] not in commits_here() for h in heads):
-        return None
-    with open(bundle, 'rb') as f:  # its own first lines say which commits it builds on: what lies before those is not in it
-        first = itertools.takewhile(lambda line: line.strip(), itertools.islice(f, 2000))
-        before = [m[1].decode() for line in first for m in [re.match(rb'-([0-9a-f]{40})', line)] if m and m[1].decode() in commits_here()]
-    whole = subprocess.run(['git', '-C', str(REPO), 'rev-list', '--objects', '--quiet', *{c for c, _ in heads}, '--not', *before], capture_output=True, timeout=120)
-    return heads if whole.returncode == 0 else None
+    """[(commit, ref)] of a bundle whose commits our clone holds, or None: then it may be the only copy. One that is cut off, or that names no commit,
+    is no proof of anything either. Its first lines say what is in it, and it is read here because there are thousands of them."""
+    heads = []
+    with open(bundle, 'rb') as f:
+        if f.readline(100) not in (b'# v2 git bundle\n', b'# v3 git bundle\n'):
+            return None
+        while (line := f.readline(5000)) != b'\n':
+            if m := re.fullmatch(rb'([0-9a-f]{40}) (\S.*)\n', line):
+                heads.append((m[1].decode(), m[2].decode(errors='replace')))
+            elif not re.fullmatch(rb'(?:-[0-9a-f]{40}\b.*|@.*)\n', line):  # what it builds on, and what git must be able to do
+                return None
+        if f.read(4) != b'PACK':
+            return None
+    return heads if heads and all(c in commits_here() for c, _ in heads) else None
 
 
 def bundles_in(path):
-    return [path] if path.endswith('.bundle') and os.path.isfile(path) else sorted(glob.iglob(f'{glob.escape(path)}/**/*.bundle', recursive=True)) if os.path.isdir(path) else []
+    return [path] if os.path.isfile(path) and path.endswith('.bundle') else sorted(os.path.join(d, n) for d, _, names in os.walk(path) for n in names if n.endswith('.bundle'))
 
 
 def tidy_scratch(look, late):
     """What lies in the folders of SCRATCH and nobody used for two days: written, changed, or named by a job. Small things stay two weeks. It never takes
     a checkout, what a thread keeps, what is locked or marked with .keep, a commit that is nowhere else, or what a waiting job may use."""
-    held = nexus_keep.kept()
+    held, began = nexus_keep.kept(), time.time()
     for area in SCRATCH:
         top = Path(os.path.realpath(HOME / area))
         if not top.is_dir():
@@ -808,6 +815,9 @@ def tidy_scratch(look, late):
             if e.is_symlink() or e.name == going.name or e.name.startswith('.') and area != '.tmp' or loose and e.is_dir() or area == '.tmp' and any(fnmatch.fnmatch(e.name, c) for c in CACHES):
                 continue
             name, why = f'{area}/{e.name}', ''
+            if not look and time.time() - began > SCRATCH_FOR_S:
+                stay['their turn comes with the next run'] = stay.get('their turn comes with the next run', 0) + 1
+                continue
             try:
                 before = last, size, files, own = look_into(e.path, limit)
                 if time.time() - max(last, late.get(name, 0)) < (limit if size > HEAVY or area == '.tmp' else max(SMALL_S, limit)):

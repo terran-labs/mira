@@ -182,7 +182,7 @@ def thinned(*a):
     was(*a)
 
 
-t.thinned = thinned
+t.thinned, t.THIN_AT_ONCE = thinned, 5
 sys.argv = ['nexus-tidy.py', '--all']
 t.main()
 PY
@@ -190,4 +190,4 @@ RC=$?; ok 'a run that is cut off at the seventh has put five in place, measured 
 NEXUS_TIDY_THIN_FOR_S=0.000001 tidy > "$H/budget.txt"; ok 'one whose time is up ends with what it has begun' '[ "$(thin_ones)" = $((WAS + 6)) ] && grep -q "their turn comes with the next run" "$H/budget.txt"'
 tidy > "$H/rest.txt"; ok 'and the next one does the rest, with nothing left lying about' '! ls "$R" | grep -q "^${P}2.*tgz" && ! grep -q "their turn" "$H/rest.txt" && [ -z "$(ls -A "$R" | grep "^\..*thin")" ]'
 export HOME="$REAL_HOME"; chflags -R nouchg "${H:?}/"
-if [ "$F" = 0 ]; then rm -rf "${H:?}"; echo "THIN TEST PASS $T/$T"; else echo "THIN TEST FAIL $((T - F))/$T"; exit 1; fi
+if [ "$F" = 0 ]; then rm -rf "${H:?}"; echo "THIN TEST PASS $T/$T"; else echo "THIN TEST FAIL $((T - F))/$T"; tail -n 20 "$H/killed.txt" "$H/budget.txt" "$H/rest.txt" | cut -c1-600; exit 1; fi

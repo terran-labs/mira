@@ -129,7 +129,7 @@ ok 'and no more than the limit asks for, also before our home folder is measured
 bash "$HERE/nexus-build.sh" "${M_N[3]}" > "$H/b-wanted.txt" 2>&1; ok 'one that is asked for again is a new one from then on' '[ "$(tail -1 "$H/b-wanted.txt")" = "$B/${M_N[3]:0:9}" ] && [ $(($(date +%s) - $(stat -f %m "$B/${M_N[3]:0:9}"))) -lt 60 ]'
 rm "$Q/space.json" "$H/mira-runner/limits.json"
 # A released one goes a day later like any other. What is out now stays, whatever its age: the live production, the last two betas, the tip of the last branch.
-for c in "${OUT_NOW[@]}" "$LATER"; do git -C "$M" branch -q "out-${c:0:9}" "$c"; built "$c" 40; done; MARKED=$(commit marked); built "$MARKED"; touch "$B/${MARKED:0:9}/.keep"
+for c in "${OUT_NOW[@]}" "$LATER"; do git -C "$M" branch -q "out-${c:0:9}" "$c"; built "$c" 40; done; MARKED=$(commit marked); built "$MARKED"; touch "$B/${MARKED:0:9}/.keep"; touch -t "$(date -v-13H +%Y%m%d%H%M)" "$B/${MARKED:0:9}"
 NEXUS_TIDY_RELEASED_S=60 tidy > "$H/b-day.txt"; ok 'a released build goes a day after it was made or last asked for' '! there "$IN_LEDGER" && ! there "$ON_BRANCH"'
 ok 'the live production, the last two betas and the tip of the last release branch stay' 'there "${OUT_NOW[0]}" && there "${OUT_NOW[1]}" && there "${OUT_NOW[2]}" && there "$LATER" && grep -q "out now.: 4[,}]" "$H/b-day.txt"'
 ok 'and one with a file .keep in it' 'there "$MARKED" && grep -q "marked with .keep.: 1[,}]" "$H/b-day.txt"'
@@ -155,4 +155,4 @@ rm -f "$Q"/waiting/*.json "$Q"/running/*.json; cp "$HERE"/*.py "$H/mira-runner/"
 python3 -I "$H/mira-runner/nexus-queue.py" work --hours 0.1 --memory 40 > "$H/work.log" 2>&1; wait
 ok 'the worker starts it' '[ ! -e "$O/late" ] && [ ! -e "$O/open" ] && grep -q "^removed" "$H/work.log"'
 export HOME="$REAL_HOME"
-chflags -R nouchg "$H/"; if [ "$F" = 0 ]; then rm -rf "$H"; echo "TIDY TEST PASS $T/$T"; else echo "TIDY TEST FAIL $((T - F))/$T"; exit 1; fi
+chflags -R nouchg "$H/"; if [ "$F" = 0 ]; then rm -rf "$H"; echo "TIDY TEST PASS $T/$T"; else echo "TIDY TEST FAIL $((T - F))/$T"; tail -n 20 "$H"/b-look.txt "$H"/b.txt "$H"/b-day.txt | cut -c1-600; exit 1; fi
