@@ -24,6 +24,7 @@ import { makeRoom } from './passing'
 import { elkKinds, planValley } from './plan'
 import { elkPose, herdClock, newFrame, type Frame, type Gaze } from './pose'
 import { MEET_BIG, memberOf, planWay, planWhereabouts, type Whereabouts } from '../meet'
+import { waysOf } from '../ways'
 
 export { ALPINE_BIG_SOUNDS } from './pose'
 
@@ -56,7 +57,7 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
   const { plan, elk: index } = valley
   const frames = plan.groups.map(group => group.members.map(() => newFrame()))
   const group = plan.groups[index]
-  if (!group) return { valley, frames, update() {}, dispose() {}, whereabouts: () => undefined }
+  if (!group) return { valley, frames, update() {}, dispose() {}, whereabouts: () => undefined, ways: () => waysOf() }
 
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
   const clockAt = (t: number) => herdClock(t, hourWhere(valley.sites.elk!.x, data.size, t), effectiveDayLength())
@@ -203,7 +204,8 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
       about: () => ({ home: valley.sites.elk!.x, way: planWay(route ?? plan, route ? 0 : index, clock, ground) }),
     }
   }
-  const handle = { valley, frames, update, dispose, whereabouts }
+  // Where a player builds on their way, they plan round it (ways.ts).
+  const handle = { valley, frames, update, dispose, whereabouts, ways: () => waysOf({ groups: [group] }) }
   top.userData.fauna = handle
   try {
     if (!warming || worn || game.worldInView === undefined) bodies.now()

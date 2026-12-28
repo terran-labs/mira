@@ -90,8 +90,8 @@ type WetIn = (x: number, z: number, world: TerrainData) => boolean
 
 /** What was laid on the world as it was made, as the ground now carries it. */
 function carriedDesert(now: HeightSampler, laid: DesertFloraLayout, water?: WaterIn): DesertFloraLayout {
-  if (!now.data.made) return laid
-  return { ...laid, sites: standing(now, water ?? (() => 0), [...laid.sites], () => ({ radius: 2.2, up: 0.78, dry: 1.1, road: ROAD_CLEAR })) }
+  const sites = standing(now, 'desert', water ?? (() => 0), laid.sites as DesertFloraSite[], () => ({ radius: 2.2, up: 0.78, dry: 1.1, road: ROAD_CLEAR }))
+  return sites === laid.sites ? laid : { ...laid, sites }
 }
 
 function layOnMade(now: HeightSampler, water?: WaterIn, wet?: WetIn, options?: DesertOptions) {

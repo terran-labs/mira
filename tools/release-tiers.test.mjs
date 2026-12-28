@@ -31,6 +31,7 @@ import {
   describeContentDifference,
   receiptTools,
   TIER_FILES,
+  lastCaveReport,
   parseCaveDriveReport,
   finishProductionTier,
   formatReportRow,
@@ -1372,6 +1373,20 @@ test('the cave drive report is counted from its table and never decides the tier
   const faulty = table.replace('| 4 | 20 | 0 | 9 |', '| 4 | 20 | 3 | 9 |')
   assert.deepEqual(parseCaveDriveReport(faulty, 1), { ok: false, counted: '2 worlds, 80 drives, 3 stopped short' })
   assert.equal(parseCaveDriveReport('Error: Cannot find module', 1).ok, false)
+
+  // A world with fewer mouths than the report before it is worth a look, though every mouth left can be driven into.
+  const was = { commit: 'a'.repeat(40), output: table.replace('| alpine 7 | 9.81 | 12 |', '| alpine 7 | 9.81 | 14 |') }
+  assert.deepEqual(parseCaveDriveReport(table, 0, was), { ok: false, counted: '2 worlds, 80 drives, 0 stopped short, fewer cave mouths than aaaaaaaaa: alpine 7 12, was 14' })
+  assert.equal(parseCaveDriveReport(was.output, 0, { ...was, output: table }).ok, true)
+  const dir = mkdtempSync(join(tmpdir(), 'mira-cave-kept-'))
+  try {
+    const keep = (of, finished) => writeFileSync(join(dir, `cave-drive-report-${of.repeat(40)}.json`), JSON.stringify({ commit: of.repeat(40), finished, output: of }))
+    keep('a', '2026-12-26T02:00:00-0800'); keep('b', '2026-12-27T02:00:00-0800'); keep('c', '2026-12-28T02:00:00-0800')
+    assert.equal(lastCaveReport('c'.repeat(40), dir).output, 'b')
+    assert.equal(lastCaveReport('d'.repeat(40), join(dir, 'none')), null)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 
   const passing = { tier: 'production', passed: true, checks: [{ name: 'browser-core', ok: true, counted: '5/5' }] }
   const summary = formatSummary({ ...passing, reports: [{ name: 'cave-drive-report', ...parseCaveDriveReport(faulty, 1) }] })

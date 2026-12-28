@@ -17,7 +17,7 @@ import { forestOccupancy, onCliffFace } from '../forest'
 import { SEA_LEVEL, type TerrainData } from '../generate'
 import { lavaSurfaceAt } from '../lava'
 import { clamp01, fbm, hash2, smoothstep, subSeed } from '../noise'
-import { laidOnceSteps, madeGround, standing } from '../madeGround'
+import { keepPlants, laidOnceSteps, madeGround, standing } from '../madeGround'
 import { distanceToPolylineCapped } from '../raster'
 import { ROAD_FLAT_HALF } from '../roadConstants'
 import { LOOK_BADLANDS } from '../routeSurface'
@@ -127,8 +127,10 @@ export function* badlandsSiteSteps(data: TerrainData, now: HeightSampler, keepOu
   if (Math.round(data.settings.look) !== LOOK_BADLANDS) return { sites: [], laid: [] }
   const made = madeGround(now), own = made === now
   const laid = yield* laidOnceSteps(now, `badlands plants ${keepOut.map(d => `${d.x},${d.z},${d.radius}`).join()}`, () => lay(own ? data : made.data, made, keepOut))
+  // Here too, or a world nobody has shaped yet would hold a piece with a juniper through its floor.
+  keepPlants(data, 'badlands', laid, p => p.radius + WATER_CLEAR)
   if (own) return { sites: laid, laid }
-  const sites = standing(now, (x, z, world) => lavaSurfaceAt(world.lava, x, z, SEA_LEVEL), laid, p => ({
+  const sites = standing(now, 'badlands', (x, z, world) => lavaSurfaceAt(world.lava, x, z, SEA_LEVEL), laid, p => ({
     radius: p.radius + WATER_CLEAR, up: SHAPE[p.kind].level, dry: DRY_HEIGHT, road: ROAD_FLAT_HALF + p.radius + data.cell + (SHAPE[p.kind].tall ? 3 : .5),
   }))
   // One that was carried stands on another slope: its foot is cut again.

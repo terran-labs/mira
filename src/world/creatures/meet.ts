@@ -11,7 +11,7 @@
  * and the lens stands on the vehicle's side of it, since both turn their heads to a visitor (`meetFind`).
  */
 import { MAX_WORLD_VEHICLES } from '../../../shared/params'
-import { wrapCoord } from '../../../shared/wrap'
+import { wrapCoord, wrapDistance } from '../../../shared/wrap'
 import { LINK_POSE_CLEAR, LINK_POSE_FAR, LINK_POSE_GIRTH } from '../../core/linkCamera'
 import { drain, type SliceStep } from '../../core/sliced'
 import { Vector3 } from 'three/webgpu'
@@ -1195,28 +1195,47 @@ export type MeetReply = MeetStart | (MeetAnswer & { position?: undefined })
 export function meetReply(animal: string, ask: (t: number, name?: string) => Whereabouts | undefined, now: number, ground: MeetGround, aspect?: number, others?: readonly Place[], slot?: number, mine?: { x: number; z: number }): MeetReply | undefined {
   return drain(meetSteps(animal, ask, now, ground, aspect, others, slot, mine))
 }
+
+/** Keep the original five rows first. If rocks or slopes leave too few spots,
+ * add the perimeter of each larger square around the middle row. */
+function* cyberGrid(): Generator<[number, number]> {
+  for (let row = 0; row < 5; row++) {
+    for (const column of [0, -1, 1, -2, 2]) yield [row, column]
+  }
+  for (let ring = 3; ring * FIRST_ROOM <= SEAT_FAR; ring++) {
+    for (let i = -ring; i <= ring; i++) {
+      yield [2 + ring, i]
+      yield [2 - ring, i]
+      if (Math.abs(i) < ring) {
+        yield [2 + i, ring]
+        yield [2 + i, -ring]
+      }
+    }
+  }
+}
+
 /** The plain south of the shield volcano on public Mars. Park in rows facing the
  * mountain. Filter the terrain before indexing by server slot so every screen
  * agrees on the parking order even before the other vehicles are visible. */
 function cyberStart(ground: MeetGround, others: readonly Place[], slot: number, mine?: { x: number; z: number }): MeetReply {
   const heading = -Math.PI / 8, dx = Math.sin(heading), dz = Math.cos(heading)
   const home = -160, anchor = { x: home, y: ground.heightAt(home, 100), z: 100 }
-  const places: Vector3[] = []
-  for (let row = 0; row < 5 && places.length < SEATS + 4; row++) {
-    for (const column of [0, -1, 1, -2, 2]) {
-      const x = home + (row * dx + column * dz) * FIRST_ROOM
-      const z = anchor.z + (row * dz - column * dx) * FIRST_ROOM
-      const y = footing(ground, x, z, BENCH, MEET_BERTH)
-      if (Number.isFinite(y)) places.push(new Vector3(x, y, z))
-    }
+  const free: Vector3[] = []
+  let count = 0, position: Vector3 | undefined
+  for (const [row, column] of cyberGrid()) {
+    const x = home + (row * dx + column * dz) * FIRST_ROOM
+    const z = anchor.z + (row * dz - column * dx) * FIRST_ROOM
+    const y = footing(ground, x, z, BENCH, MEET_BERTH)
+    if (!Number.isFinite(y) || y <= ground.liquidHeightAt(x, z)) continue
+    // Number dry places before checking peers. Every twelfth place belongs
+    // to the same slot, so a blocked car never takes another slot's start.
+    const own = count++ % SEATS === slot
+    if (others.some(car => wrapDistance(x, z, car.x, car.z, ground.size ?? 0) < APART)) continue
+    const p = new Vector3(x, y, z)
+    free.push(p)
+    if (own && (!position || (mine && wrapDistance(x, z, mine.x, mine.z, ground.size ?? 0) < 1))) position = p
+    if (position && count >= (mine ? SEATS * 2 : SEATS + 4)) break
   }
-  const distance = (a: Vector3, b: { x: number; z: number }) => {
-    const delta = (d: number) => ground.size ? wrapCoord(d, ground.size) : d
-    return Math.hypot(delta(a.x - b.x), delta(a.z - b.z))
-  }
-  const free = places.filter(p => others.every(car => distance(p, car) >= APART))
-  const position = (mine && free.find(p => distance(p, mine) < 1))
-    ?? (free.includes(places[slot]) ? places[slot] : free[0])
   const answer = { animal: anchor, home, hour: 10 }
   if (!position) return answer
   return { ...answer, position, heading, look: heading, beside: free.filter(p => p !== position), note: 'facing the Martian shield volcano' }

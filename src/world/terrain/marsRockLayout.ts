@@ -96,7 +96,7 @@ function filterMarsRocksForFinalRoads(
 /** A Mars world's loose rocks, on its ground as it now is (madeGround.ts). `unfiltered` keeps those a finished road runs into. */
 export function plantMarsRocks(data: TerrainData, now: HeightSampler, options?: { unfiltered?: boolean }): MarsRock[] {
   const laid = laidOnce(now, options?.unfiltered ? 'mars rocks, all' : 'mars rocks', () => layMarsRocks(data.made ?? data, madeGround(now), options))
-  return settled(now, laid, MARS_ROCK_ROAD_CLEAR)
+  return settled(now, 'mars rocks', laid, MARS_ROCK_ROAD_CLEAR)
 }
 
 /**
