@@ -24,6 +24,7 @@ import { clearShaderCoveredPredicate, markShaderReveal, setShaderCoveredPredicat
 import { frozenResourceURL } from '../core/frozenResources'
 import { LobbyAddress } from './LobbyAddress'
 import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from '../core/roomAddress'
+import { onCurrentAlpineGround } from '../core/alpineRooms'
 import { PublicPreviews, isNamedWorldRoom, publicRoomFor } from '../core/publicWorlds'
 import { modeChoices, modeName } from './modeAvailability'
 import { GEAR_LABELS, type GearRack, type GearId } from '../gear/Gear'
@@ -413,7 +414,7 @@ export class Shell implements System {
   onPreconnect?: (galaxyId: string) => void
   onCancelPreconnect?: () => void
   onLeaveWorld?: () => void
-  onSwitchPublicWorld?: (recipeId: string, timeOfDay?: number, address?: string, preset?: { seed: number; nameSeed: number }) => boolean
+  onSwitchPublicWorld?: (recipeId: string, timeOfDay?: number, address?: string, preset?: { seed: number; nameSeed: number }, currentGround?: boolean) => boolean
   onPrivateTwin?: (recipeId: string, worldCode: string) => void
   private readonly twins = lobbyTwinsEnabled()
   private twinChooser?: HTMLDialogElement
@@ -4306,14 +4307,16 @@ export class Shell implements System {
     if (this.started) {
       this.stopAttract()
       this.biomeBanner.close(false)
+      // Decided once: the dive orders the same ground the switch then applies (#1481).
+      const currentGround = onCurrentAlpineGround(anySeat ? row.room : address)
       const switchWorld = () => {
-        if (!this.onSwitchPublicWorld?.(recipeId, timeOfDay, anySeat ? undefined : address, preset)) {
+        if (!this.onSwitchPublicWorld?.(recipeId, timeOfDay, anySeat ? undefined : address, preset, currentGround)) {
           this.say('This session cannot switch public planets.'); return false
         }
         if (!flight) this.galaxy?.setSurfaceWorld(recipeId)
         return true
       }
-      if (flight) void this.descent(recipeId, switchWorld, preset.seed, false)
+      if (flight) void this.descent(recipeId, switchWorld, preset.seed, currentGround)
       else void this.enterWithoutFlight(switchWorld, true)
       return true
     }
