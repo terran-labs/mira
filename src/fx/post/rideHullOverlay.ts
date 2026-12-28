@@ -15,8 +15,8 @@
 import * as THREE from 'three/webgpu'
 import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import {
-  Fn, If, abs, clamp, float, getViewPosition, max, min, renderOutput,
-  smoothstep, step, texture, uniform, uv, vec2, vec3, vec4,
+  Fn, If, abs, clamp, float, getViewPosition, int, ivec2, max, min, renderOutput,
+  smoothstep, step, texture, textureSize, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { RIDE_HULL_LAYER, rideOpacity, rideOverlayState } from '../../vehicles/effects/rideOverlayState'
 import { registerCoveredPassNode } from '../../core/coveredPipelines'
@@ -123,6 +123,18 @@ function createRideOverlayUniforms(dummyColor: THREE.DataTexture, dummyDepth: TH
 
 export type RideOverlayUniforms = ReturnType<typeof createRideOverlayUniforms>
 
+// Three r188 leaves the implicit dimensions of a depth sample inside a typed Fn
+// at zero in WGSL. Every pixel then reads the top-left texel, so turning past a
+// roof pillar switches the whole hull's occlusion. Read the live size here and
+// clamp the contour taps at the texture border, including after a resize (#1452).
+function rideDepthSampler(u: RideOverlayUniforms) {
+  return Fn(([at]: [N]) => {
+    const size = vec2(textureSize(u.depthTex, int(0))).toConst()
+    const pixel = ivec2(clamp(at.mul(size), vec2(0), size.sub(1)))
+    return u.depthTex.load(pixel).r
+  }, { at: 'vec2', return: 'float' })
+}
+
 export interface RideCompositeOptions {
   /** World scene depth sampler at UV (omitted in ?post=off direct fallback where no scene depth exists). */
   sampleSceneDepth?: (at: N) => N
@@ -166,8 +178,6 @@ export function buildRideOverlayLayerNode(
 ): N {
   const projInv = opts.projInv ?? u.projInv
   const invExposure = float(opts.invExposure ?? 1)
-  // Both ride-hull-color and ride-hull-depth use ClampToEdgeWrapping (and WebGPU depth textureLoad
-  // already clamps via tsl_coord_clampS_clampT_2d), so explicit clamp(at, 0, 1) is redundant (#151).
   const sampleCol = (at: N): N => (u.colorTex as N).sample(at).level(float(0))
   const atHull = (depth: N) => {
     if (!opts.cloudAtHull && !opts.waterAtHull) return { cloud: vec4(0), water: float(1) }
@@ -188,7 +198,7 @@ export function buildRideOverlayLayerNode(
     // never reuses a stale WGSL nodeUniform binding for u.depthTex or u.colorTex while still
     // emitting textureLoad + textureDimensions once per pipeline instead of 14x inline.
     const sampleColA = Fn(([at]: [N]) => (u.colorTex as N).sample(at).level(float(0)).a, { at: 'vec2', return: 'float' })
-    const sampleDep = Fn(([at]: [N]) => (u.depthTex as N).sample(at).level(float(0)).r, { at: 'vec2', return: 'float' })
+    const sampleDep = rideDepthSampler(u)
     const foldDepthIfHit = Fn(([curD, aNbr, pNbr]: [N, N, N]) => {
       const out = float(curD).toVar()
       If(aNbr.greaterThan(0.5), () => { out.assign(closerDepth(out, sampleDep(pNbr))) })
@@ -367,7 +377,7 @@ export function buildRideFallbackFragmentNode(
   const sampleCol = (at: N): N => (u.colorTex as N).sample(at).level(float(0))
   return Fn(() => {
     const sampleColA = Fn(([at]: [N]) => (u.colorTex as N).sample(at).level(float(0)).a, { at: 'vec2', return: 'float' })
-    const sampleDep = Fn(([at]: [N]) => (u.depthTex as N).sample(at).level(float(0)).r, { at: 'vec2', return: 'float' })
+    const sampleDep = rideDepthSampler(u)
     const res = vec4(0, 0, 0, 0).toVar()
     const p = uv().toVar()
     const rideC = sampleCol(p).toVar()
