@@ -32,6 +32,7 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import { pitchOf, plateTuning, wordFor, type PlateNote } from './figure'
+import { choirChord } from './choir'
 import { chimeStage } from '../../audio/song/chimeStage'
 import { resonanceStones, stoneMaterials, stoneSolids } from './stone'
 import { PLATE_HALF, buildPlateGeometry, createChimeLook, type ChimeLook } from './look'
@@ -68,7 +69,7 @@ export function wordSchedule(word: readonly number[], index: number, phase: numb
 
 /** `up`: its ground takes it. One that is not up is neither drawn nor solid. */
 interface Place { x: number; y: number; z: number; site: number; index: number; up: boolean }
-interface Standing extends Place { plate: AshPlate; near: boolean; distance: number; said: number }
+interface Standing extends Place { plate: AshPlate; pitch?: number; near: boolean; distance: number; said: number }
 
 export class ChimePlates implements System {
   private readonly root = new THREE.Group()
@@ -204,7 +205,8 @@ export class ChimePlates implements System {
       const { site: s, index } = place, site = sites[s], at = site.plates[index]
       const master = site.sanctuary && index === SITE_PLATES - 1
       // Even a horn at the start of a rest must find loose ash by the end of the intake.
-      const plate = new AshPlate(this.look, tuning, this.geometries[index], s * SITE_PLATES + index,
+      const drum = site.sanctuary && !master ? { index, pitch: choirChord(this.words[s])[index] } : undefined
+      const plate = new AshPlate(this.look, drum ? { ...tuning, drum } : tuning, this.geometries[index], s * SITE_PLATES + index,
         master ? CHIME_INTAKE : undefined)
       plate.group.position.set(at.x, at.y, at.z)
       plate.group.rotation.y = site.yaw
@@ -212,7 +214,7 @@ export class ChimePlates implements System {
       plate.group.visible = false
       freezeMatrix(plate.group)
       this.root.add(plate.group)
-      this.standing.push({ ...place, plate, near: false, distance: Infinity, said: NaN })
+      this.standing.push({ ...place, plate, pitch: drum?.pitch, near: false, distance: Infinity, said: NaN })
       if (master) {
         yield
         this.stoneLook ??= stoneMaterials()
@@ -303,15 +305,15 @@ export class ChimePlates implements System {
       // Told once a change, not once a frame.
       let said = cycle * WORD_SECONDS + this.schedule.offset
       const { x, z } = this.ground[s.site]
-      if (choir && x === choir.site.x && z === choir.site.z) {
-        if (s.index === SITE_PLATES - 1) {
-          const figure = choir.writing(now)
-          said = figure.at
-          if (said !== s.said) {
-            this.schedule.notes.length = 0
-            for (const hz of figure.notes) this.schedule.notes.push({ hz, gain: 1 })
-          }
-        } else if (this.schedule.notes.length) this.schedule.notes[0].hz = choir.chord[s.index]
+      // The outer skins can be seen beyond earshot, before the choir registers.
+      if (s.pitch && this.schedule.notes.length) this.schedule.notes[0].hz = s.pitch
+      if (s.index === SITE_PLATES - 1 && choir && x === choir.site.x && z === choir.site.z) {
+        const figure = choir.writing(now)
+        said = figure.at
+        if (said !== s.said) {
+          this.schedule.notes.length = 0
+          for (const hz of figure.notes) this.schedule.notes.push({ hz, gain: 1 })
+        }
       }
       if (said !== s.said) {
         s.said = said
