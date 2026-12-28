@@ -2952,6 +2952,7 @@ export class Shell implements System {
         status.textContent = 'Updating graphics settings'
         await this.game.prepareManualQuality(apply, this.qualityCheckSignal ?? this.abort.signal,
           phase => { status.textContent = phase })
+        if (!this.abort.signal.aborted) await this.ground?.settleHalls?.()
       }
     } finally {
       veil.remove()

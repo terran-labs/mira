@@ -1200,10 +1200,13 @@ async function main(): Promise<void> {
   }
   // The place it will ask for is looked for beforehand, in pieces, while the cover is still down.
   shell.onSettleWorldArrival = () => {
-    if (preparedArrival) return
-    const placement = linkHold ? sessionNetwork?.settleAsCoverLifts() : undefined
-    if (!linkStart.geckoVisit) return placement
-    return Promise.resolve(placement).then(() => terrain.prepareGeckoVisit?.())
+    const link = !preparedArrival && linkHold ? sessionNetwork?.settleAsCoverLifts() : undefined
+    // A link has already placed the vehicle. A resume has yet to do so. Never consume either here.
+    const p = !preparedArrival && !linkHold && saved && sessionResume?.canRestore() ? saved.p : undefined
+    const hall = terrain.settleHalls?.(p ? { x: p[0], z: p[2] } : undefined)
+    const placed = link && hall ? Promise.all([link, hall]).then(() => {}) : link ?? hall
+    if (preparedArrival || !linkStart.geckoVisit) return placed
+    return Promise.resolve(placed).then(() => terrain.prepareGeckoVisit?.())
   }
   shell.onPrepareWorldArrival = () => {
     const first = !preparedArrival
