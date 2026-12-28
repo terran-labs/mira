@@ -118,6 +118,33 @@ function currentRenderReference(renderer: THREE.Renderer): THREE.RenderTarget | 
   return (renderer as unknown as { getCanvasTarget?(): THREE.RenderTarget | null }).getCanvasTarget?.() ?? null
 }
 
+/**
+ * How many samples a pixel the scene is drawn with decides how a shader declares the frame's depth:
+ * `texture_depth_2d` for one, `texture_depth_multisampled_2d` for more. The post chain draws the scene
+ * with one. With the effects off it goes straight to the canvas, on a computer with four. three files a
+ * material's shader text under a key without the samples, and asks a material for its key once per
+ * version. So the text for one was used again for four, the GPU refused it, and lamp beams, lamp glare
+ * and sprites were gone until the effects came back (#1446). A depth copy therefore adds the samples to
+ * its materials' key, and a change gives those materials a new version. No quality level draws without
+ * the chain and a phone's canvas has one sample, so this happens only when a player on a computer
+ * switches the effects by hand.
+ */
+let manySamples = false
+const depthReaders = new Set<WeakRef<THREE.Material>>()
+const knownReaders = new WeakSet<THREE.Material>()
+
+/** Told before the scene is drawn: the samples a pixel it will be drawn with. */
+export function sceneDrawnWithSamples(samples: number): void {
+  const many = samples > 1
+  if (many === manySamples) return
+  manySamples = many
+  for (const ref of depthReaders) {
+    const material = ref.deref()
+    if (material) material.needsUpdate = true
+    else depthReaders.delete(ref)
+  }
+}
+
 /** The frame's colour, copied at most once per (render target, renderId) when `gate` says so. */
 export class GatedViewportTexture extends THREE.ViewportTextureNode {
   gate: Gate = allowed
@@ -159,6 +186,20 @@ export class GatedViewportTexture extends THREE.ViewportTextureNode {
 /** The frame's depth, copied at most once per (render target, renderId) when `gate` says so. */
 export class GatedViewportDepthTexture extends THREE.ViewportDepthTextureNode {
   gate: Gate = allowed
+
+  override customCacheKey(): number {
+    return super.customCacheKey() + (manySamples ? 1 : 0)
+  }
+
+  /** three calls this for every material that reads the copy, when its text is written and when it is drawn. */
+  override updateReference(state: THREE.NodeBuilder | THREE.NodeFrame): unknown {
+    const material = state.material
+    if (material && !knownReaders.has(material)) {
+      knownReaders.add(material)
+      depthReaders.add(new WeakRef(material))
+    }
+    return super.updateReference(state)
+  }
 
   override getTextureForReference(reference: THREE.RenderTarget | null = null): THREE.Texture {
     if (reference === null) return super.getTextureForReference(null)

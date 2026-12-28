@@ -7,6 +7,7 @@ import { flashSwitches, rendererAntialias } from './flashSwitches'
 import { installPresentLate } from './presentLate'
 import { BlankFrameRecorder } from './blankFrames'
 import { LossRecorder } from './lossRecord'
+import { sceneDrawnWithSamples } from './midPassCopy'
 import { FrameCanary } from './frameCanary'
 import { FrameProbe } from './frameProbe'
 import { refractionState } from '../world/water/refraction'
@@ -2535,6 +2536,7 @@ export class Game {
   setPostChain(chain: Game['postChain']): void {
     this.postChain = chain
     if (chain) disposeSharedRideHullFallback()
+    else sceneDrawnWithSamples(this.renderer.samples)
     this.quality.governor.canClimbVisible = level => {
       const last = this.quality.levelChanges.at(-1)
       if (last?.from !== level) return false

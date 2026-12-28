@@ -14,6 +14,7 @@ import type { GlassPost } from './GlassPost'
 import { registerCoveredPassNode } from '../../core/coveredPipelines'
 import { sceneGIContext } from './sceneGIContext'
 import { longFrames } from '../../core/longFrames'
+import { sceneDrawnWithSamples } from '../../core/midPassCopy'
 /**
  * The in-game post chain: what turns the rendered world into the picture.
  *
@@ -957,6 +958,8 @@ export class PostChain {
     // separates the look alone (base) from a chain that draws effects (lite, full).
     const effects = drawsEffects(tier)
     this.tier = tier
+    // Off draws straight to the canvas, with its samples (core/midPassCopy.ts, #1446).
+    sceneDrawnWithSamples(tier === 'off' ? renderer.samples : 1)
     // Anything the governor could shed: everything but the colour look itself. Sun rays count
     // only where the level draws them here; at Minimal and Low the sky draws its cheap form,
     // which nothing sheds.
