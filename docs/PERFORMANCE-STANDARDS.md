@@ -800,7 +800,9 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   (#1130, #1477, 28 December 2026). Keep it hidden or detached until compilation succeeds.
   Turning the camera must never expose it. The probe checks actual renderer submissions,
   including draws that use a pending pipeline on another mesh. A name, distance or visibility
-  flag alone proves nothing. It logs both ends of each late build, including requests made
+  flag alone proves nothing. A hidden graph can reuse the exact pipeline of a proven
+  async request if it creates no new native shader or program. The probe follows that
+  promise and logs both ends of each late build, including requests made
   under cover that finish in view.
   For each exposed request and finish after the first landing frame, the frame must take
   at most 36 ms and must not be one of two consecutive frames over 1/30 second. The probe

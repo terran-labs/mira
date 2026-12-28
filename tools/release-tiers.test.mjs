@@ -212,6 +212,10 @@ async function lateBuild(mode, load = 1) {
   const renderer = {
     backend, _nodes: { getForRender() { backend.createNodeBuilder().build() } },
     _pipelines: { getForRender(item) {
+      if (item !== ro) {
+        if (mode === 'cache plus module') page.__shaderProbe.native('createShaderModule')
+        return item.pipeline
+      }
       page.__shaderProbe.native('createShaderModule')
       backend.createRenderPipeline(item, [])
     } },
@@ -221,7 +225,7 @@ async function lateBuild(mode, load = 1) {
       return outer.promise
     },
   }
-  const page = { mira: { game: { renderer, scene }, shell }, __phase: 'loading',
+  const page = { mira: { game: { renderer, scene, nextDistantMesh: o => o }, shell }, __phase: 'loading',
     requestAnimationFrame(fn) { tick = fn }, performance: { now: () => now } }
   installShaderProbe(page)
   page.__shaderProbe.attach()
@@ -236,6 +240,14 @@ async function lateBuild(mode, load = 1) {
   shell.playing = true
   gpu.resolve()
   await gpu.promise
+  if (mode.includes('cache')) {
+    const copy = { ...ro, object: { name: 'same mesh', visible: mode === 'visible cache', parent: scene } }
+    if (mode === 'unrelated cache') copy.pipeline = {}
+    page.mira.game.nextDistantMesh(copy.object)
+    renderer._nodes.getForRender(copy)
+    renderer._pipelines.getForRender(copy)
+    if (mode === 'draw cache') backend.draw(copy, info)
+  }
   if (mode === 'draw') backend.draw(ro, info)
   if (mode === 'shared') backend.draw({ object: {}, pipeline: ro.pipeline }, info)
   if (mode === 'mount') object.parent = scene
@@ -271,6 +283,15 @@ test('the production receipt accepts logged, undrawn async work only through its
     assert.equal((await lateBuild(mode, 12)).ok, false, mode)
   }
   assert.ok(TIER_FILES.includes('tools/lib/shader-probe.mjs'))
+})
+
+test('a hidden graph can reuse only its exact async pipeline without a fresh native build', async () => {
+  const report = await lateBuild('cache')
+  assert.equal(report.ok, true)
+  assert.match(report.builds.at(-1).what, /async cache hit/)
+  for (const mode of ['unrelated cache', 'cache plus module', 'visible cache', 'draw cache']) {
+    assert.equal((await lateBuild(mode)).ok, false, mode)
+  }
 })
 
 test('a late request or finish fails on a quiet frame hitch, with overloaded samples labelled', async () => {

@@ -2,6 +2,7 @@
 export function installShaderProbe(w = window) {
   const events = [], frames = [], pending = new Set(), drawn = new WeakSet()
   const groups = new WeakMap(), compiling = new WeakMap()
+  const asyncPipelines = new WeakMap()
   let current, discovery, last, opening, world
   function exposed() {
     const { game, shell } = w.mira ?? {}
@@ -125,9 +126,20 @@ export function installShaderProbe(w = window) {
       owner.getForRender = function (ro, ...args) {
         const previous = current
         current = ro
-        try { return get.call(this, ro, ...args) }
-        finally {
-          // A graph that hit a pipeline cache must never borrow a later request.
+        try {
+          const result = get.call(this, ro, ...args)
+          // Three may build the graph, then return the very same pipeline
+          // another hidden object requested. No new shader or link is allowed.
+          if (owner === _pipelines && result && result === ro.pipeline && groups.has(ro)) {
+            const rows = groups.get(ro), source = asyncPipelines.get(result)
+            if (source && !source.batch.problem && rows.every(row => row.kind === 'graph')) {
+              for (const row of rows) row.what += ' (async cache hit from ' + source.what + ')'
+              watch(rows, ro, source.promises)
+            }
+          }
+          return result
+        } finally {
+          // Never let a later request claim an unrelated graph.
           if (owner === _pipelines) groups.delete(ro)
           current = previous
         }
@@ -145,13 +157,18 @@ export function installShaderProbe(w = window) {
       return node
     }
     b.createRenderPipeline = function (ro, promises) {
-      record('pipeline', ro)
+      const event = record('pipeline', ro)
       const start = promises?.length
       const result = pipeline.call(this, ro, promises)
       const rows = groups.get(ro)
       groups.delete(ro)
       const added = promises?.slice(start)
-      if (added?.length && added.every(p => typeof p?.then === 'function') && (b.device || b.parallel)) watch(rows, ro, added)
+      if (added?.length && added.every(p => typeof p?.then === 'function') && (b.device || b.parallel)) {
+        watch(rows, ro, added)
+        if (ro.pipeline && !rows.some(row => row.sync)) {
+          asyncPipelines.set(ro.pipeline, { promises: added, batch: event.batch, what: event.what })
+        }
+      }
       return result
     }
   }
