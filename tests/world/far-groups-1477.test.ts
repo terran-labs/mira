@@ -69,6 +69,14 @@ it('never leaves its solid things invisible beside a player, and logs that as a 
   handle.dispose()
 })
 
+it('asks for the nearest far thing first, whatever order the world keeps them in', () => {
+  const group = (name: string, metres: number, shown = false) => new FarGroup(name, () => [Object.assign(new THREE.Mesh(), { name })], () => metres, () => shown)
+  const game = Object.assign(Object.create(Game.prototype), { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), distantMeshes: new Map(),
+    systems: [{ farGroups: () => [group('gone', Infinity), group('far', 900), group('in sight', 500, true)] }, {}, { farGroups: () => [group('near', 240), group('middle', 400)] }] })
+  game.leaveFar()
+  expect([...game.distantMeshes.keys()].map(mesh => mesh.name)).toEqual(['near', 'middle', 'far', 'gone'])
+})
+
 it('does not wait for a far thing at the entry, and waits for the same thing nearby (#1477)', async () => {
   vi.useFakeTimers()
   vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 1))

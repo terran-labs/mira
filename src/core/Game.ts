@@ -1167,13 +1167,12 @@ export class Game {
     gearAtWork(this.scene, near)
     return material => isLateVehiclePart(material, seen) || isLateGear(material, near)
   }
-  /** Leave the shaders of far things nobody sees from this landing for the end of the entry's list. Returns whose they are. */
+  /** Leave the shaders of far things nobody sees from this landing for the end of the entry's list, the nearest first. Returns whose they are. */
   private leaveFar(): Set<THREE.Object3D> {
     const own = this.scene.userData.playerVehicleCache?.active as { object: THREE.Object3D } | undefined
     const eyes = own ? [this.camera.position, own.object.position] : [this.camera.position], left = new Set<THREE.Object3D>()
-    for (const system of this.systems) for (const group of system.farGroups?.() ?? []) {
-      if (group.unseenFrom(eyes)) for (const mesh of group.leave((meshes, ready) => this.warmHiddenMeshes(meshes, ready))) left.add(mesh)
-    }
+    const groups = this.systems.flatMap(system => [...system.farGroups?.() ?? []]).filter(group => group.unseenFrom(eyes)).map(group => ({ group, metres: group.from(eyes) }))
+    for (const { group } of groups.sort((a, b) => a.metres - b.metres)) for (const mesh of group.leave((meshes, ready) => this.warmHiddenMeshes(meshes, ready))) left.add(mesh)
     return left
   }
   /** Ask for what the entry held back and does not wait for. Gear goes first: a player can call it up at once. */

@@ -43,6 +43,11 @@ export class FarGroup {
     return eyes.every(eye => this.away(eye) >= entryFarAway.value && !this.shown(eye))
   }
 
+  /** Metres from the nearest of these places. Never NaN, so that groups can be put in order by it. */
+  from(eyes: readonly Place[]): number {
+    return Math.min(Number.MAX_VALUE, ...eyes.map(this.away))
+  }
+
   /** Called by the entry: hand the shaders over to be asked for last. Returns whose. */
   leave(warm: Warm): Mesh[] {
     this.cancel?.()
