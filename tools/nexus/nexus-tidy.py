@@ -314,6 +314,23 @@ def archives():
     return {name: RESULTS / tgz for name, (_, tgz) in last.items()}
 
 
+def aside(p, going, asks, look, note=None):
+    """The last question about a thing and its move out of the way: (why it stays, where it is now). Both are one step for `add` and `keep`, which take the
+    same lock, so a job that comes to name it is either seen here, or finds it gone and is told so. What takes long is done outside: to read and to
+    hash before this, to delete after it. `note` writes down what goes, before it moves."""
+    if look:
+        return asks(), None
+    going.mkdir(exist_ok=True)
+    to = going / f'{p.name}.{time.time_ns()}'
+    with nexus_keep.locked():
+        if why := asks():
+            return why, None
+        if note:
+            note()
+        os.rename(p, to)
+    return '', to
+
+
 def tidy(p, archive, going, stays, now, look, late):
     """Remove one folder, or say why it stays: (why, bytes). `late` says when a job that named one of them last ended, and is None when nobody has
     looked: then one that no archive holds stays."""
@@ -348,19 +365,16 @@ def tidy(p, archive, going, stays, now, look, late):
     busy = in_use()
     if busy is None or p.name in busy:
         return 'lsof did not answer' if busy is None else 'in use', 0
-    if who_needs(p.name):
-        return 'named by a job', 0
-    size = sum(os.lstat(f).st_size for f in held.values())
-    if newest(p) != (last, held) or spare and (look_into(p) != before or wanted(OUT.name, p.name) or who_needs(p.name, just_now())):
-        return 'changed meanwhile', 0
-    if not look:
-        with open(ROOT / 'tidied.tsv', 'a') as log:  # written first: a folder that is half gone can still be found
-            log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}\t{p.name}\t{len(held)}\t{size}\t{archive.name if archive and archive.is_file() else f'none: nobody used it for {SCRATCH_S / 3600:.0f} hours'}\n")
-        had(heads, OUT)
-        aside = going / f'{p.name}.{time.time_ns()}'
-        os.rename(p, aside)
-        shutil.rmtree(aside)
-    return '', size
+    size, lines = sum(os.lstat(f).st_size for f in held.values()), had(heads, OUT)
+
+    def asks():
+        return ('named by a job' if who_needs(p.name, just_now()) or spare and wanted(OUT.name, p.name)
+                else 'changed meanwhile' if newest(p) != (last, held) or spare and look_into(p) != before else '')
+    why, to = aside(p, going, asks, look, lambda: noted(p.name, len(held), size, archive.name if archive and archive.is_file()
+                                                        else f'none: nobody used it for {SCRATCH_S / 3600:.0f} hours', lines))
+    if to:
+        shutil.rmtree(to)
+    return why, 0 if why else size
 
 
 def git(*args):
@@ -515,8 +529,8 @@ def tidy_builds(going, look):
         # What nexus-build.sh put there it can put there again, and build.json was its last file. Anything later is somebody's own. By ctime,
         # which nobody can set: a file that `cp -p` or `rsync -a` puts there keeps the date of its original, and that is older than the build.
         # Without a build.json somebody packed all of it by hand.
-        size, files, own = 0, 0, ''
-        try:
+        def held_by():
+            size, files, own = 0, 0, ''
             built = os.lstat(p / 'dist/build.json').st_ctime if (p / 'dist/build.json').exists() else 0
             for d, folders, names in os.walk(p, onerror=fail):
                 if d == str(p) and 'node_modules' in folders:
@@ -524,6 +538,9 @@ def tidy_builds(going, look):
                 for f in [os.path.join(d, n) for n in names + [x for x in folders if os.path.islink(os.path.join(d, x))]]:
                     files, size = files + 1, size + os.lstat(f).st_size
                     own = own or (os.path.relpath(f, p) if os.lstat(f).st_ctime > built + OWN_S else '')
+            return size, files, own
+        try:
+            size, files, own = held_by()
         except OSError as e:
             print(f'{p.name}: {e}')
             kept['an error'] = kept.get('an error', 0) + 1
@@ -532,18 +549,18 @@ def tidy_builds(going, look):
             print(f'{p.name} stays: {own} came after the build')
             kept['something of its own in it'] = kept.get('something of its own in it', 0) + 1
             continue
-        if not look:
-            try:
-                with open(ROOT / 'tidied.tsv', 'a') as log:
-                    log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}\tmira-builds/{p.name}\t{files}\t{size}\tnexus-build.sh {p.name}\n")
-                aside = going / f'{p.name}.{time.time_ns()}'
-                os.rename(p, aside)
-                shutil.rmtree(aside)
-            except OSError as e:
-                print(f'{p.name}: {e}')
-                kept['an error'] = kept.get('an error', 0) + 1
-                continue
-            time.sleep(REST_S)
+        try:
+            why, to = aside(p, going, lambda: stays(p) or ('changed meanwhile' if os.lstat(p).st_mtime > made[p] or held_by() != (size, files, own) else ''),
+                            look, lambda: noted(f'mira-builds/{p.name}', files, size, f'nexus-build.sh {p.name}'))
+            if to:
+                shutil.rmtree(to)
+                time.sleep(REST_S)
+        except OSError as e:
+            print(f'{p.name}: {e}')
+            why = 'an error'
+        if why:
+            kept[why] = kept.get(why, 0) + 1
+            continue
         gone, freed = gone + 1, freed + size
     if not look:
         nexus_space.freed(BUILDS.name, freed / 2**30)
@@ -823,10 +840,13 @@ def astray(name):
     return f'nothing in {name} is removed, because it lies neither in our home folder nor under its own name on the disk of `space disk`'
 
 
-def noted(name, files, size, why):
-    """Written before something goes, so that what is half gone can still be found."""
+def noted(name, files, size, why, lines=''):
+    """Written before something goes, so that what is half gone can still be found. `lines` are those of had()."""
     with open(ROOT / 'tidied.tsv', 'a') as log:
         log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}\t{name}\t{files}\t{size}\t{why}\n")
+    if lines:
+        with open(ROOT / 'bundles-removed.tsv', 'a') as log:
+            log.write(lines)
 
 
 def look_into(p, enough=None):
@@ -934,7 +954,7 @@ def read_bundle(bundle, *as_it_is):
             for old in (pack, index):
                 old.unlink(missing_ok=True)
             # With a name of its own for the pack nothing is put into our clone. `--fix-thin` adds what the pack builds on, and that is asked for as well.
-            r = subprocess.run(['git', '-C', str(REPO), 'index-pack', '--stdin', '--fix-thin', '--threads=2', str(pack)], stdin=f, capture_output=True, timeout=600)
+            r = subprocess.run(['git', '-C', str(REPO), '-c', 'pack.writeReverseIndex=false', 'index-pack', '--stdin', '--fix-thin', '--threads=2', str(pack)], stdin=f, capture_output=True, timeout=600)
             said = index.read_bytes() if r.returncode == 0 else b''
         finally:
             for old in (pack, index):
@@ -957,10 +977,8 @@ def bundles_in(path):
 
 
 def had(heads, top):
-    """Written before bundles go: from now on our clone may be the only one that has their commits, so it says which and under what name."""
-    if heads:
-        with open(ROOT / 'bundles-removed.tsv', 'a') as log:
-            log.write(''.join(f"{time.strftime('%Y-%m-%d %H:%M:%S')}\t{os.path.relpath(b, top.parent)}\t{nexus_keep.sha256(b)}\t{c}\t{ref}\n" for b, said in heads.items() for c, ref in said))
+    """What is written down before bundles go: from then on our clone may be the only one that has their commits, so it says which and under what name."""
+    return ''.join(f"{time.strftime('%Y-%m-%d %H:%M:%S')}\t{os.path.relpath(b, top.parent)}\t{nexus_keep.sha256(b)}\t{c}\t{ref}\n" for b, said in heads.items() for c, ref in said)
 
 
 def tidy_scratch(look, late):
@@ -1001,16 +1019,15 @@ def tidy_scratch(look, late):
                     why = 'commits that are nowhere else'
                 elif (busy := in_use(top)) is None or e.name in busy:
                     why = 'lsof did not answer' if busy is None else 'in use'
-                elif wanted(area, e.name) or name in nexus_keep.kept() or {b: heads_of(b) for b in bundles_in(e.path)} != heads or look_into(e.path) != before:  # once more, and last
-                    why = 'changed meanwhile'
-                elif not look:
-                    noted(name, files, size, f'none: nobody used it for {limit / 3600:.0f} hours')
-                    had(heads, top)
-                    going.mkdir(exist_ok=True)
-                    aside = going / f'{e.name}.{time.time_ns()}'
-                    os.rename(e.path, aside)
-                    shutil.rmtree(aside) if aside.is_dir() else aside.unlink()
-                    time.sleep(REST_S * files / 8000)
+                else:
+                    lines = had(heads, top)
+                    # Nobody can set the date at which something in it changed, so when that is the same, so are its bundles.
+                    why, to = aside(Path(e.path), going, lambda: 'named by a job' if wanted(area, e.name) else 'kept by a thread' if name in nexus_keep.kept()
+                                    else 'changed meanwhile' if look_into(e.path) != before else '', look,
+                                    lambda: noted(name, files, size, f'none: nobody used it for {limit / 3600:.0f} hours', lines))
+                    if to:
+                        shutil.rmtree(to) if to.is_dir() and not to.is_symlink() else to.unlink()
+                        time.sleep(REST_S * files / 8000)
             except FileNotFoundError:
                 continue  # somebody else was quicker
             except OSError as error:
@@ -1038,6 +1055,9 @@ def tidy_trees(look, late):
         return print(astray(TREES.name))
     waits = {Path(f.read_text().strip()).name for f in top.glob('kept/*.ready')} if top else set()
     count, stay = 0, {}
+
+    def ask_git(what, *args):
+        return subprocess.run(['git', '-C', str(REPO), 'worktree', what, *map(str, args)], capture_output=True, text=True, timeout=300).returncode
     for p in sorted(top.iterdir()) if top else ():
         if p.name in ('kept', '.keep') or p.name in waits or p.is_symlink() or not (p / '.git').is_file():
             continue
@@ -1052,8 +1072,13 @@ def tidy_trees(look, late):
                else 'named by a job' if wanted(TREES.name, p.name)
                else 'its commit is on no branch here' if not on_a_branch(subprocess.run(['git', '-C', str(p), 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip() or 'none') else '')
         if not why and not look:
-            r = subprocess.run(['git', '-C', str(REPO), 'worktree', 'remove', str(p)], capture_output=True, text=True, timeout=300)
-            why = '' if r.returncode == 0 else 'git refused'
+            # As aside() does it, but git moves it, because it knows where each one lies. It asks for changes once more before it deletes.
+            to = top / f'.{p.name}.goes'
+            with nexus_keep.locked():
+                why = 'named by a job' if wanted(TREES.name, p.name) else 'git refused' if ask_git('move', p, to) else ''
+            if not why and ask_git('remove', to):
+                why = 'git refused'
+                ask_git('move', to, p)
         if why:
             stay[why] = stay.get(why, []) + [p.name]
         else:

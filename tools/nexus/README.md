@@ -97,6 +97,8 @@ small it is, and what is in `~/.tmp` after 24 hours. These stay as long as their
   no ref of `~/mira` goes and git cleans nothing there before each is shown to be on GitHub or in `~/mira-rescue`,
 - what is in use, and what a link of our home folder leads to, also one that says it from where it lies (`../bundles/x.tgz`).
 
+The last question and the move out of the way are one step for `add` and `keep`: a job added at that moment either keeps what it names, or is told that it is gone.
+
 A checkout of ours in `~/mira-wt.noindex` goes too when no job came back to it for two days, unless it holds a change or a commit of its own. `add` says it
 when a job names something that has gone. Lane folders beside these are nobody's but their lane's: no rule touches them. A run spends ten minutes on all this,
 and the rest goes with the next. `python3 nexus-tidy.py --look --all` names each thing that would go and removes nothing. Held by `tests/scratch.sh`.

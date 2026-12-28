@@ -74,9 +74,10 @@ ok 'a checkout that nothing came back to goes, and git knows it' '[ ! -e "$W/lef
 ok 'one with a change, one with a commit of its own, one that waits for its next job and one that a job named just now stay' '[ -e "$W/changed/a.txt" ] && [ -e "$W/came/.git" ] && [ -e "$W/own/.git" ] && [ -e "$W/waits/.git" ]'
 ok 'what went is written down, and nothing is left lying about' 'grep -q "	bundles/plain.tgz	1	90000	none: nobody used it" "$Q/tidied.tsv" && [ -z "$(ls -d "$B/.tidied" "$H/.tmp/.tidied" 2>/dev/null)" ]'
 queue add --by thread-one run $C 9-look -- 'tar -xf ~/bundles/plain.tgz; ls ~/bundles/kept.tgz' > "$H/a.txt"; ok 'who adds a job that names what went is told so' 'grep -q "^~/bundles/plain.tgz is gone: nobody had used it" "$H/a.txt" && ! grep -q "kept.tgz is gone" "$H/a.txt"'; rm "$Q"/waiting/*run*.json
-kill $USER_PID; wait $USER_PID 2>/dev/null; USER_PID=""; rm "$H/borrowed" "$H/rel" "$H/lane/rel" "$H/lane/two" "$Q/waiting/1.json"; queue keep --by thread-one --release bundles/kept.tgz -- done > /dev/null; chflags nouchg "$B/locked.tgz"; rm "$B/marked/.keep"; touch -t 202001010000 "$Q/done/0.json"; rm "$Q/scratch.json"; sleep 11
+kill $USER_PID; wait $USER_PID 2>/dev/null; USER_PID=""; rm "$H/borrowed" "$H/rel" "$H/lane/rel" "$H/lane/two" "$Q/waiting/1.json"; queue keep --by thread-one --release bundles/kept.tgz -- done > /dev/null; chflags nouchg "$B/locked.tgz"; rm "$B/marked/.keep"; touch -t 202001010000 "$Q/done/0.json"; rm "$Q/scratch.json"
+for f in "$B/hashed.bundle" "$H/mira-out/hand-hashed/work.pack"; do mkdir -p "$(dirname "$f")"; G bundle create -q "$f" work; done; find "$H/mira-out/hand-hashed" -exec touch -t "$(date -v-1d +%Y%m%d%H%M)" {} +; sleep 11
 python3 -I - "$HERE" 2>&1 <<'PY' | quiet > "$H/after.txt"
-import importlib.util, sys
+import fcntl, importlib.util, json, os, shutil, subprocess, sys
 spec = importlib.util.spec_from_file_location('tidy', f'{sys.argv[1]}/nexus-tidy.py'); t = importlib.util.module_from_spec(spec); spec.loader.exec_module(t)
 was = t.lately_used
 def lately_used():  # a job that comes and goes once this has read who uses what
@@ -84,9 +85,35 @@ def lately_used():  # a job that comes and goes once this has read who uses what
     (t.ROOT / 'done/30.json').write_text('{"args": ["x", "y", "--", "tar -xf ~/bundles/quick.tgz"]}')
     return said
 t.lately_used, sys.argv = lately_used, ['nexus-tidy.py', '--all']
+# A job that is added while something it names is read for the last time, which is after everything else was asked.
+sha256 = t.nexus_keep.sha256
+def hashed(f):
+    for n, name in enumerate(('hand-hashed/work.pack', 'bundles/hashed.bundle')):
+        if str(f).endswith(name):
+            (t.ROOT / f'waiting/{40 + n}.json').write_text(json.dumps({'args': ['x', 'y', '--', f'cat ~/{"mira-out/" * (not n)}{name}']}))
+    return sha256(f)
+t.nexus_keep.sha256 = hashed
+# Each move is made while nobody else can have the lock that `add` takes, and each long delete while anybody can.
+rename, rmtree, run = os.rename, shutil.rmtree, subprocess.run
+def free():
+    with open(t.nexus_keep.LOCK, 'a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        return True
+def said(what, name): print(f'{what} {os.path.basename(str(name))} {"free" if free() else "locked"}')
+def moves(a, b): said('MOVE', a); rename(a, b)
+def deletes(p, *a, **k): said('DELETE', p); rmtree(p, *a, **k)
+def runs(args, *a, **k):
+    if 'worktree' in args: said('GIT ' + args[4], args[5])
+    return run(args, *a, **k)
+os.rename, shutil.rmtree, subprocess.run = moves, deletes, runs
 t.main()
 PY
 ok 'what a job used that came and went while the cleaning ran stays' '[ -e "$B/quick.tgz" ]'
+ok 'and what a job names that was added at the last moment, and no line says that it went' '[ -e "$B/hashed.bundle" ] && [ -e "$H/mira-out/hand-hashed/work.pack" ] && [ -e "$Q/waiting/40.json" ] && [ -e "$Q/waiting/41.json" ] && ! grep -q "hashed" "$Q/tidied.tsv" "$Q/bundles-removed.tsv"'; rm -f "$Q/waiting/40.json" "$Q/waiting/41.json"
+ok 'nobody can add a job between the last question and the move, and everybody can while things are deleted' '[ "$(grep -c "^MOVE .* locked$" "$H/after.txt")" -ge 5 ] && grep -q "^GIT move came locked$" "$H/after.txt" && grep -q "^GIT remove .came.goes free$" "$H/after.txt" && ! grep -q "^\(MOVE\|GIT move\) .* free$\|^\(DELETE\|GIT remove\) .* locked$" "$H/after.txt"'
 ok 'and each goes when its reason has gone' '[ -z "$(cd "$B" && ls -d from-home.tgz from-lane.tgz by-two.tgz kept.tgz locked.tgz waits.tgz begins-1.tgz late.tgz linked.tgz open marked 2>/dev/null)" ] && [ -e "$B/tree/a.tgz" ]'
 NEXUS_TIDY_SMALL_S=1 tidy > "$H/small.txt"; ok 'small ones go after their longer time' '[ ! -e "$B/small.sh" ] && [ ! -e "$H/mira-logs/short.log" ]'
 # The numbers of our home folder count what lies behind the links, once.
