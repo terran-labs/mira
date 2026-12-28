@@ -18,8 +18,9 @@ import { FaunaBatch } from '../../worldFauna/batch'
 import { joint, randomStream } from '../../worldFauna/sculpt'
 import { attention, clearance, footprints, inspect, makeRoom, stride, visitor } from './traffic'
 import { court, courtMaterials, courtStandIns } from './court'
-import { surfGuide } from './company'
-import { period, play, schedule } from './games'
+import { rack } from './bowling'
+import { surfGuide, type Resident } from './company'
+import { period, play, schedule, type Match } from './games'
 import { paddleStands } from './grove'
 import { paddleBed } from './paddles'
 import { surfCrew } from './surfCrew'
@@ -30,29 +31,72 @@ import { baskHeight, circuit, desert, shoulders, territories, world, type Site }
 import { basilisk, scales } from './model'
 import { newPose, stand, type Move, type Strike } from './motion'
 
+// Only the first question chooses the lens. After the last descent of
+// this trip, look ahead once, without advancing a leaf or the room clock.
+export function surfVisit(pack:readonly Resident[],at:ReturnType<typeof surfCrew>['at'],t:number) {
+  const round=Math.floor(t/period)
+  const delay=pack.map(()=>Infinity)
+  function consider(cycle:number) {
+    const local=t-cycle*period
+    for (const {run,decision} of at(cycle)) {
+      if (!surfGuide(pack[run.id])) continue
+      const offset=local>=run.stop ? run.repeat : 0
+      const launch=run.launch+offset
+      if (local>=run.stop+offset || decision<=Math.max(local,launch)) continue
+      delay[run.id]=Math.max(0,launch-local)
+    }
+  }
+  consider(round)
+  if (!delay.some(Number.isFinite)) consider(round+1)
+  const order=pack.map(a=>a.id).sort((a,b)=>Number(surfGuide(pack[b]))-Number(surfGuide(pack[a]))
+    || (delay[a]===delay[b] ? pack[b].coat.size-pack[a].coat.size : delay[a]-delay[b]))
+  // Either face is fine when both guides are on their leaves together.
+  // Otherwise the camera must not trade a rider for a friend at home.
+  return {order,offers:delay[order[0]]===delay[order[1]] ? 2 : 1}
+}
+
+// The pins stand between games. During a throw leave a clear view
+// through the gaps where pins have fallen or been taken away.
+function standingPins(match:Match) {
+  let mask=0
+  for (let i=1;i<match.pins.length;i++) {
+    const p=match.pins[i]
+    if (!p.removed && (p.fall<.5 || match.bowl>=3.64+.5/1.84)) mask|=1<<i
+  }
+  return mask
+}
+
 // These small court props are below the vehicle's clearance checks but
 // high enough to hide a lizard. Prefer the open side of the guide, now
 // and as the lens follows. Leave distance and safe parking to meet.ts.
 function courtView(site:Site):NonNullable<Whereabouts['lensCost']> {
-  const props=[-1,1].flatMap(s=>[
+  const props:{x:number;z:number;radius:number;reach:number;pin?:number}[]=[-1,1].flatMap(s=>[
     {...world(site,s*1.48,2),radius:.54,reach:1.55}, // throwing boards
     {...world(site,s*2.42,0),radius:.36,reach:3.6},  // stacked stones
   ])
   for (const {u,v} of site.shelves??shoulders)
     props.push({...world(site,u,v),radius:.77,reach:.9})
+  for (let i=1;i<=6;i++) {
+    const {u,v}=rack(i)
+    props.push({...world(site,u,v),radius:.28,reach:2.4,pin:1<<i})
+  }
   return (angle,back,looks)=>{
     const dx=Math.sin(angle),dz=Math.cos(angle)
     let worst=0
     for (let i=0;i<looks.length;i++) {
-      const p=looks[i]
+      const p:typeof looks[number] & {pinsUp?:number}=looks[i]
       const weight=i<=6 ? 1 : .45
       if (worst>=weight) break
       for (const rock of props) {
+        if (rock.pin && !((p.pinsUp??0)&rock.pin)) continue
         const x=rock.x-p.x,z=rock.z-p.z
         const along=x*dx+z*dz
         if (along<=0 || along>=rock.reach || along>=back) continue
         const across=Math.abs(x*dz-z*dx)
-        if (across<rock.radius) worst=Math.max(worst,weight*(1-across/rock.radius))
+        // Anywhere across a standing pin hides the head. Feather the
+        // cost outside it, leaving room for the guide to turn.
+        const solid=rock.pin ? .11 : 0
+        if (across<rock.radius) worst=Math.max(worst,weight*Math.min(1,(rock.radius-across)/(rock.radius-solid)))
       }
     }
     return 2.6*worst
@@ -276,25 +320,19 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     }
     // A visitor follows a real rider even between trips, when the slope
     // is empty. Parking must leave room on the run and by the fans.
-    let order:number[]|undefined
+    let visit:ReturnType<typeof surfVisit>|undefined
     let lensCost:Whereabouts['lensCost']
-    function surfing(which:number,t:number):Whereabouts|undefined {
+    function surfing(which:number,t:number):(Whereabouts & {pinsUp:number})|undefined {
       if (!crew || !slide) return
       const round=Math.floor(t/period), local=t-round*period
       const party=crew.at(round)
-      // Give the lens a guide on this trip. Keep all four names fixed,
-      // even across a day at home, so a following camera never changes rider.
-      if (!order) {
-        const invited=new Set(party.map(r=>r.run.id))
-        order=animals.map(a=>a.self.id).sort((a,b)=>Number(surfGuide(animals[b].self))-Number(surfGuide(animals[a].self))
-          || Number(invited.has(b))-Number(invited.has(a))
-          || animals[b].self.coat.size-animals[a].self.coat.size)
-      }
-      const moves=play(games,t).moves
+      visit??=surfVisit(games.pack,crew.at,t)
+      const {order,offers}=visit
+      const match=play(games,t)
       const positions=order.map(id=>{
         const a=animals[id], rider=party.find(r=>r.run.id===id)
         const trip=rider?.run.sample(local,round,rider.decision,true)
-        const move=trip?.move??moves[id]
+        const move=trip?.move??match.moves[id]
         const board=trip?.handling, size=a.self.coat.size
         const tall=(.28+.18*(board?.hold??0)+.055*(board?.ride??0))*size
         const body=.9*size
@@ -306,13 +344,12 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
         const {x,z}=world(site,move.u,move.v),yaw=Math.atan2(site.dz,site.dx)+move.heading
         return {x,y:height(move),z,hx:Math.cos(yaw),hz:Math.sin(yaw),tall,long}
       })
-      // The lens can switch to a neighbour facing it. Reserve the two
-      // smaller friends' space without offering them as camera subjects.
-      const herd=positions.slice(0,2).filter((_,i)=>i!==which)
+      // Reserve space for everyone, even those not offered to the lens.
+      const herd=positions.slice(0,offers).filter((_,i)=>i!==which)
       lensCost??=courtView(site)
-      return {...positions[which],herd,keep:7,roaming:true,lensCost,about:()=>({
+      return {...positions[which],herd,keep:7,roaming:true,lensCost,pinsUp:standingPins(match),about:()=>({
         home:site.x,hour:16.5,
-        way:[site,...positions.slice(2),...[...Array.from({length:24},(_,i)=>circuit(i*Math.PI/12)),...(site.shelves??[])]
+        way:[site,...positions.slice(offers),...[...Array.from({length:24},(_,i)=>circuit(i*Math.PI/12)),...(site.shelves??[])]
           .map(p=>world(site,p.u,p.v)),...slide.plants,...party.flatMap(({run})=>run.sweep.filter((_,i)=>i%8===0)
           .map(p=>world(site,p.u,p.v)))],
       })}

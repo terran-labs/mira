@@ -15,7 +15,8 @@ import { PLANETS } from '../../src/world/planetRecipes'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { faunaGround } from '../../src/world/terrain/faunaGround'
-import { LIZARDS } from '../../src/world/creatures/drylandFauna/lizards'
+import { LIZARDS, surfVisit } from '../../src/world/creatures/drylandFauna/lizards'
+import { rack } from '../../src/world/creatures/drylandFauna/lizards/bowling'
 import { schedule, period, tagRound, outings } from '../../src/world/creatures/drylandFauna/lizards/games'
 import { paddleStands } from '../../src/world/creatures/drylandFauna/lizards/grove'
 import { territories, world } from '../../src/world/creatures/drylandFauna/lizards/habitat'
@@ -517,12 +518,68 @@ describe('Surfing a fallen paddle leaf',()=>{
     }
   })
 
+  it('keeps the actual phone sightline clear of the pins after bowling',()=>{
+    const {ctx,site,h}=slope()
+    const clock=1798421843.301 // Rust was behind the pins when the cover lifted.
+    const camera=new T.PerspectiveCamera(),scene=new T.Scene()
+    camera.position.set(site.x,site.y+1,site.z)
+    setDayClock(()=>clock)
+    const system=drain(LIZARDS.create({...ctx,game:{scene,camera} as Game}))
+    try {
+      const normal={x:0,y:1,z:0}
+      const ground={heightAt:h,size:ctx.data.size,liquidHeightAt:ctx.stillWater,lavaAt:()=>false,
+        upAt:(x:number,z:number)=>ctx.sampler.normalAt(x,z,normal).y}
+      const ask=(t:number,who='lizard-surf')=>system.whereabouts?.(who,t)
+      const aspect=390/844
+      const parking=meetReply('lizard-surf',ask,clock-MEET_LATER,ground,aspect)?.position
+      if (!parking) throw Error('No place for the visiting Buggy')
+      const start=meetReply('lizard-surf',ask,clock,ground,aspect,[],0,parking)
+      if (!start?.pose) throw Error('No view at the court')
+      const eye=start.pose
+      const guide=ask(clock,start.follow)!
+      const dx=eye.x-guide.x,dz=eye.z-guide.z
+      for (let i=1;i<=6;i++) {
+        const {u,v}=rack(i),pin=world(site,u,v)
+        const f=((pin.x-guide.x)*dx+(pin.z-guide.z)*dz)/(dx*dx+dz*dz)
+        if (f<=0 || f>=1) continue
+        const chest=guide.y+guide.tall!*.4
+        if (chest+(eye.y-chest)*f>h(pin.x,pin.z)+.36) continue
+        expect(Math.hypot(pin.x-guide.x-dx*f,pin.z-guide.z-dz*f),'pin '+i).toBeGreaterThan(.086)
+      }
+    } finally {
+      system.dispose()
+      setDayClock(()=>Date.now()/1000)
+    }
+  })
+
+  it('offers the next descent, including repeats and late visits after the last run',()=>{
+    const {ctx,site,h,games,slide}=slope()
+    const crew=surfCrew(site,slide,games,h,ctx.data.size,()=>0,new Map())
+    for (let round=0;round<12;round++) {
+      const runs=[round,round+1].flatMap(cycle=>crew.at(cycle).flatMap(({run})=>{
+        if (run.id!==2 && run.id!==3) return []
+        return (run.repeat ? [0,run.repeat] : [0]).map(offset=>({
+          id:run.id,from:cycle*period+run.launch+offset,to:cycle*period+run.stop+offset,
+        }))
+      }))
+      for (const t of [round*period,...runs.filter(r=>r.to<(round+1)*period).map(r=>r.to+.01)]) {
+        const next=runs.filter(r=>r.to>t)
+        if (!next.length) continue
+        const first=Math.max(t,Math.min(...next.map(r=>r.from)))
+        const {order,offers}=surfVisit(games.pack,crew.at,t)
+        for (const id of order.slice(0,offers))
+          expect(next.some(r=>r.id===id && r.from<=first && first<r.to)).toBe(true)
+      }
+    }
+  })
+
   it('frames a rider on the public slope and cannot mistake the court link for the ride',()=>{
     const {ctx,site,h,games,slide}=slope()
     const round=(3-site.seed%3)%3
     const rust=surfParty(games,round,slide).find(a=>a.id===2)!
     const run=leafOuting(site,slide,games,h,rust)!
-    const clock=period*round+(run.launch+run.stop)/2
+    const other=leafOuting(site,slide,games,h,surfParty(games,round,slide).find(a=>a.id===3)!)!
+    const clock=period*round+(Math.max(run.launch,other.launch)+Math.min(run.stop,other.stop))/2
     setDayClock(()=>clock)
     const scene=new T.Scene(),camera=new T.PerspectiveCamera()
     camera.position.set(site.x,site.y+1,site.z)
