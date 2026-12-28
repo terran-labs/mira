@@ -20,6 +20,7 @@ import { resolvedQualityProfile } from '../../../core/quality'
 import { stoneLook } from '../BenthicReef'
 import { KALRAITH_OBSIDIAN_COLORS as glass } from '../regionalGeology'
 import { terrainLook } from '../settings'
+import { magmaLightCompiled, magmaLightOnRock } from './magmaLight'
 import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import type { GroundNode as N, TerrainMaterial } from '../material'
 import { caveBounce, caveBounceGround, caveBounceKnee, caveMouthSky, caveMouthSkyGain } from './caveBounce'
@@ -378,6 +379,8 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         const dusk = float(1).sub(smoothstep(.02, .35, sunOnGround.g).mul(biomeA.y).mul(.75))
           .add(float(1).sub(dayCover).mul(blend).mul(2.1))
         out.assign(glowHue.mul(g).mul(pulse).mul(distFade).mul(tint).mul(dusk))
+        // What a magma pool throws on the rock is light, not a glow of the rock (#1028).
+        if (magmaLightCompiled(hot())) magmaLightOnRock(out, glow, caveLight.z, light)
       })
     })
     if (hot()) {

@@ -124,10 +124,10 @@ const BREACH_REACH = 7
 /** Meshed skin under a grid cell of the same surface sits this far below it, out of its way. */
 const UNDERLAP = 0.08
 /**
- * How strongly a magma pool lights the rock of its chamber (#1028). Weak on purpose: the night's exposure
- * lifts it, and on pictures the rock beside the pool was one flat orange plate at midnight from 0.6 on.
+ * How strongly a magma pool lights the rock of its chamber (#1028). The shader lays it on the rock's own
+ * colour and relief (magmaLight.ts). At 0 the mesh and the shader are the ones without it.
  */
-export const MAGMA_LIGHT = 0.35
+export const MAGMA_LIGHT = 0.6
 /**
  * The pool's light fades from the first to the second number of pool radii from its middle. The nearest wall
  * of a chamber stands about 2.5 of them away, the far wall 8, which with the upper vault stays dark (#724).
@@ -874,14 +874,14 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
                     * smoothstep(mp.radius * MAGMA_LIGHT_REACH[1], mp.radius * MAGMA_LIGHT_REACH[0], d)
                   if (light > 0.002) {
                     light *= poolSeen(gx, gy, gz)
-                    // The glow carries no grain of the rock and would paint an even wall flat. So hollows stay
-                    // darker and ridges catch more, with patches of 2 to 4 m over both. Nothing narrower:
-                    // there is one value per metre of rock, and it smears the rest.
+                    // Hollows stay darker and ridges catch more, with patches of 2 to 4 m over both. Nothing
+                    // narrower: there is one value per metre of rock. The rock's grain is the shader's.
                     light *= Math.min(1.5, Math.max(0.15, 0.85 - 1.1 * reliefAt(gx, gy, gz)))
                       * Math.max(0.2, 0.75 + 0.5 * noise3(s * 0.27, y * 0.31, t * 0.27, c.seed + 1028)
                         + 0.3 * noise3(s * 0.52, y * 0.6, t * 0.52, c.seed + 1029))
+                    // Negative: light that falls on the rock, where a positive glow is the ground's own.
+                    if (MAGMA_LIGHT * light > 0) vGlow[v] = -Math.min(0.85, volcanicGlow * depthFactor * MAGMA_LIGHT * light)
                   }
-                  vGlow[v] = Math.min(0.85, volcanicGlow * depthFactor * MAGMA_LIGHT * Math.max(0, light))
                 }
               }
             }

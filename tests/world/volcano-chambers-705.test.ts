@@ -221,11 +221,14 @@ describe('#705 Phase 3: Deep volcano interior chambers and catenary lava tubes',
           if (ly - floorAt(c, Math.max(0, Math.min(c.length, ls.s))) < 1.5) continue
           expect(mp, `${planet} ${seed} wall glow without a pool`).toBeDefined()
           const dx = lx + c.centreX - mp!.x, dy = ly - mp!.surface, dz = lz + c.centreZ - mp!.z, d = Math.hypot(dx, dy, dz)
-          lit = Math.max(lit, vol.rock.glow[i])
-          if (d > mp!.radius * 5) far = Math.max(far, vol.rock.glow[i])
+          // Below 0: light that falls on the rock. A wall that glowed by itself would be one flat orange plate.
+          expect(vol.rock.glow[i], `${planet} ${seed} a wall that glows by itself`).toBeLessThan(0)
+          const arrives = -vol.rock.glow[i]
+          lit = Math.max(lit, arrives)
+          if (d > mp!.radius * 5) far = Math.max(far, arrives)
           expect(d, `${planet} ${seed} wall glow far from its pool`).toBeLessThan(mp!.radius * MAGMA_LIGHT_REACH[1])
           expect(dx * vol.rock.normals[i * 3] + dy * vol.rock.normals[i * 3 + 1] + dz * vol.rock.normals[i * 3 + 2], `${planet} ${seed} lit rock turned from its pool`).toBeLessThan(0.01)
-          if (vol.rock.glow[i] < MAGMA_LIGHT * 0.01) continue
+          if (arrives < MAGMA_LIGHT * 0.01) continue
           for (let q = 0.25; q < 0.8; q += 0.05) {
             const x = lx + c.centreX - dx * q, z = lz + c.centreZ - dz * q, y = ly + (mp!.surface + 1 - ly) * q
             toLocal(c, x, z, ls)
