@@ -38,7 +38,7 @@ import { params, worldNameSeed, worldSeed } from '../shared/params'
 import { buildModeEnabled } from '../shared/previewParams'
 import { BuildMode } from './build/BuildMode'
 import { STAND, WAY_CELL, WAY_REACH, WayOut, climbOf } from './build/wayOut'
-import { landFor, landInPlay } from './build/landStore'
+import { buildKey, landFor, landInPlay } from './build/landStore'
 import { pathsFor, pathsInPlay } from './build/pathStore'
 import { groundIsHeld } from './world/terrain/heldGround'
 import { pondRefusal, setSculptSource } from './world/terrain/sculpt'
@@ -266,7 +266,6 @@ async function main(): Promise<void> {
   const firstVisit = source === 'fresh' && !query.has('forge') && isDefaultRoom(roomFromQuery(query)) ? new FirstVisit(previews) : undefined
   // What was made by hand in a world is part of what it is generated from (#542), so it is told
   // before the first world is asked for: a saved base's hills come up with it, not after it.
-  const buildKey = (): string => `${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`
   setSculptSource(() => landInPlay(buildKey(), roomHumans(), roomBuild))
   setPathsSource(() => pathsInPlay(buildKey(), roomHumans(), roomBuild))
   setScatterSource(() => scatterInPlay(buildKey(), roomHumans(), roomBuild))
@@ -469,8 +468,8 @@ async function main(): Promise<void> {
       : null
 
     // Another world is made with its own hills, roads and plants (#542).
-    shell.handWorkOf = (planet, seed, name) => {
-      const key = `${planet}:${seed}:${name}`
+    shell.handWorkOf = (planet, seed) => {
+      const key = buildKey(planet, seed)
       return { sculpt: landFor(key), paths: pathsFor(key), scatter: scatterFor(key), keepOut: keepOutFor(key) }
     }
     if (straightIn) firstWorld.hurry()
@@ -1522,7 +1521,7 @@ async function main(): Promise<void> {
     liquidLevelAt: terrain.liquidLevelAt ? (x, z) => terrain.liquidLevelAt!(x, z) : undefined,
     liquidCrestAt: terrain.liquidCrestAt ? (x, z) => terrain.liquidCrestAt!(x, z) : undefined,
     look: () => terrain.baseLook?.() ?? 0,
-    worldKey: () => `${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`,
+    worldKey: () => buildKey(),
     playing: () => buildModeEnabled.value && shell.playing && !shell.transitioning && !game.input.suspended,
     // A touch-first device keeps its sticks and taps to place. A laptop with a touchscreen builds with the mouse.
     touch: () => matchMedia('(pointer: coarse)').matches,
