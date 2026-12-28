@@ -30,7 +30,7 @@ In the release notes, put the table under `### Performance` with `#### Frame cos
 tools/heavy.sh node tools/quality-frame-cost.mjs <frozen-checkout>
 ```
 
-Desktop Chrome measures all six presets on one page per backend at 1280 x 720, DPR 1. Alpine seed 4 stays at 23:00 so other vehicles cast headlight pools. Four mixed bots are parked with their drivers paused. Each preset runs in two interleaved blocks (60 frames settle, 96 sampled frames total).
+Desktop Chrome measures all six presets on one page per backend at 1280 x 720, DPR 1. Alpine seed 4 stays at 23:00 on the planet's clock so that tables stay comparable. Where the camera stands it is 18:28 and dusk, and the run on v26.12.2711 counted no headlight pools, so the table does not show what headlights cost at night (`#1482`). Four mixed bots are parked with their drivers paused. Each preset runs in two interleaved blocks (60 frames settle, 96 sampled frames total).
 
 23:00 is the planet's clock. The table's first line also gives the hour and the sun's height where the camera stands. `MIRA_FRAME_COST_PARAMS='{"id":1}'` holds a setting at every level: the tool sets it again after each change of level, reads it back before and after timing, and ends with an error and no table when it did not hold (`#1482`).
 

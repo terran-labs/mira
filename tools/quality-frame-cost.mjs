@@ -32,7 +32,7 @@ async function assertHeld(page, wanted, where) {
   if (lost.length) throw Error(`A setting did not hold ${where}, so nothing is reported. ${lost.join('; ')}`)
 }
 
-/** Measure settled night frame cost on a built checkout or frozen snapshot across backends and quality levels. */
+/** Measure settled dusk frame cost on a built checkout or frozen snapshot across backends and quality levels. */
 export async function measureSnapshot({ dir = '.', browser: passedBrowser = null, backends = DEFAULT_BACKENDS, levels = DEFAULT_LEVELS, params: extraParams = {}, sky = false } = {}) {
   const release = await readFile(join(dir, 'dist/build.json'), 'utf8').then(JSON.parse).catch(() => ({}))
   const app = await serveStable({ dir, port: 0 })
