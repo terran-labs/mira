@@ -464,7 +464,9 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   // Every pictured tree's impostor is whole by the middle of the band, where its 3D mesh starts
   // to leave (coniferMaterial.ts leavesLate), so one of the two forms is always solid (#1109).
   const upright = table.some(v => v.upright) ? pick(v => v.upright ? 1 : 0) : float(0)
-  const riseBand = band.mul(0.5)
+  // On phones fill the picture in the first quarter. The mesh still holds
+  // until halfway, so an approaching pine spends less time stippled.
+  const riseBand = band.mul(views === 2 ? 0.25 : 0.5)
 
   // Three baked views round the true direction, blended by barycentric weight, so the
   // image turns smoothly as you pass instead of snapping every 22 degrees.
