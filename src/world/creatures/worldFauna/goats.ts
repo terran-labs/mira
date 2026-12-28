@@ -164,8 +164,8 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
 
   const tuning: GoatTuning = { bands: goatBands.value, scurry: goatScurry.value, linger: goatLinger.value, pace: goatPace.value }
   let recipe = goatHome(tuning)
-  let home = yield* homeSteps({ ...ctx, arrival: undefined }, recipe)
-  let bands = home.plan!
+  let habitat = yield* homeSteps({ ...ctx, arrival: undefined }, recipe)
+  let bands = habitat.plan!
   let search: LateJob | undefined
   yield
   /** The band the bodies stand in for, and the image of the world it is seen in. */
@@ -357,8 +357,8 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
       search?.drop()
       search = undefined
       recipe = goatHome(tuning)
-      home = homeOf({ ...ctx, arrival: undefined }, recipe)
-      bands = home.plan!
+      habitat = homeOf({ ...ctx, arrival: undefined }, recipe)
+      bands = habitat.plan!
       band = -1
     }
     let nearest = -1, best = Infinity
@@ -695,14 +695,14 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
   // before handing it to the animals, their map marks and their trails together.
   const stays: CastMember['stays'] = (after, _spared, untouched) => {
     ctx = { ...after, arrival: undefined }
-    return !search && !!bands.homes.length && keepsHome(ctx, recipe, home, ranges(bands), untouched)
+    return !search && !!bands.homes.length && keepsHome(ctx, recipe, habitat, ranges(bands), untouched)
   }
   function reseat(after: WorldFaunaContext) {
     ctx = { ...after, arrival: undefined }
     search?.drop()
     search = new LateJob((function* () {
-      home = yield* homeSteps(ctx, recipe)
-      bands = home.plan!
+      habitat = yield* homeSteps(ctx, recipe)
+      bands = habitat.plan!
       band = -1
       search = undefined
     })())
