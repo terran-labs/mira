@@ -70,6 +70,9 @@ function checkTail(rig: ReyRig, omega: Omega) {
     rig.object.updateMatrixWorld(true)
     omega.object.updateWorldMatrix(true, false)
     toCabin.copy(omega.object.matrixWorld).invert().multiply(rig.object.matrixWorld)
+    const slide = omega.craft.driverDoorOffset!
+    door.min.set(-1.02, -.42, -.8).add(slide)
+    door.max.set(-.835, .479, .12).add(slide)
     box.makeEmpty()
     for (const { face, i } of boot) {
       body.getVertexPosition(index.getX(i), face.a)
@@ -387,11 +390,10 @@ describe('Rey in the cabin and on foot', () => {
       const knee = new T.Vector3()
       const clearance = () => {
         tail()
-        // The widest part of the closed door is 1.02 m from centre.
-        // Keep a knee radius clear of it until the leg comes over the sill.
+        // Compare against the moving door, including its outward travel.
         for (const leg of [rey.rig.leftLeg, rey.rig.rightLeg]) {
-          omega.object.worldToLocal(leg.knee.getWorldPosition(knee))
-          if (knee.y < .52 && knee.y > -.38 && knee.x > -1.08 && knee.x < -.82) {
+          omega.object.worldToLocal(leg.knee.getWorldPosition(knee)).sub(omega.craft.driverDoorOffset!)
+          if (knee.z > -1 && knee.z < .2 && knee.y < .52 && knee.y > -.38 && knee.x > -1.08 && knee.x < -.82) {
             throw Error('Knee through door at ' + knee.toArray() + ', hips at ' +
               omega.object.worldToLocal(rey.rig.object.position.clone()).toArray())
           }

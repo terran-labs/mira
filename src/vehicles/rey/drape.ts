@@ -78,6 +78,9 @@ export class ReyDrape {
   private clearance = 0
   private tow = 0
   private tailTurn = 0
+  private turnVelocity = 0
+  private tailRise = 0
+  private lastSpeed = 0
 
   constructor(private readonly rig: Pick<ReyRig, 'object' | 'pelvis' | 'torso'>, level: 0 | 1) {
     this.detail = DETAIL[level]
@@ -169,6 +172,9 @@ export class ReyDrape {
     this.clearance = source.clearance
     this.tow = source.tow
     this.tailTurn = source.tailTurn
+    this.turnVelocity = source.turnVelocity
+    this.tailRise = source.tailRise
+    this.lastSpeed = source.lastSpeed
   }
 
   update(p: ReyPoseInput, gather = 0, tailDeflection = 0, tailLift = 0, seat = 0, flight = 0): void {
@@ -191,7 +197,21 @@ export class ReyDrape {
     this.drift = lerp(this.drift, clamp(-crossFlow * 0.011 - steer * 0.05 + bank * 0.045, -0.22, 0.22), ease)
     this.tow = lerp(this.tow, Number(p.towed), ease)
     this.clearance = lerp(this.clearance, crouch * 0.14, ease)
-    this.tailTurn = lerp(this.tailTurn, -steer * (0.06 + board * 0.19) - crossFlow * 0.007, ease)
+    // A damped tail overshoots when the turn stops. Substep the spring so
+    // a low frame rate cannot amplify the tip instead of damping it.
+    const target = clamp(-steer * .25 - crossFlow * .009, -.32, .32)
+    if (p.reset) {
+      this.tailTurn = target
+      this.turnVelocity = this.tailRise = 0
+      this.lastSpeed = speed
+    }
+    const h = dt / 4
+    for (let i = 0; i < 4; i++) {
+      this.turnVelocity += ((target - this.tailTurn) * 154 - 14 * this.turnVelocity) * h
+      this.tailTurn += this.turnVelocity * h
+    }
+    this.tailRise = clamp(this.tailRise * Math.exp(-7 * dt) + (speed - this.lastSpeed) * .034, -.16, .2)
+    this.lastSpeed = speed
     this.phase = (this.phase + dt * (2.2 + Math.min(7, speed * 0.36))) % (2 * Math.PI)
 
     // Solve in torso/pelvis space, then write both surfaces into the same rig-local buffer.
@@ -309,8 +329,8 @@ export class ReyDrape {
     const { rings, sides } = this.detail
     const tipX = this.tailTurn + Math.sin(this.phase - 1.5) * (0.043 + Math.min(0.04, speed * 0.005))
     const midX = this.tailTurn * 0.48 + Math.sin(this.phase) * 0.052
-    const tipY = -0.565 + 0.14 * glide
-    const tipZ = 0.455 + 0.09 * board + 0.10 * glide
+    const tipY = -.565 + .14 * glide + this.tailRise + .12 * this.lift
+    const tipZ = .455 + .09 * board + .10 * glide + .13 * this.lift
     const rootY = -0.043, rootZ = 0.115
     let frame = this.pelvisMatrix
     if (deflection !== 0 || lift !== 0) {
