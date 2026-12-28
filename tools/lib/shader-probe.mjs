@@ -3,8 +3,16 @@ export function installShaderProbe(w = window) {
   const events = [], frames = [], pending = new Set(), drawn = new WeakSet()
   const groups = new WeakMap(), compiling = new WeakMap()
   const asyncPipelines = new WeakMap()
+  // Equal material names need not share a GPU pipeline. IDs are per page.
+  const pipelineIds = new WeakMap()
+  let serial = 0
+  function identify(rows, pipeline) {
+    if (!pipeline) return
+    if (!pipelineIds.has(pipeline)) pipelineIds.set(pipeline, ++serial)
+    for (const row of rows) row.pipelineId = pipelineIds.get(pipeline)
+  }
   const openings = []
-  let current, discovery, last, opening, world
+  let current, discovery, last, opening, world, lastDraw, heldRequests
   function exposed() {
     const { game, shell } = w.mira ?? {}
     if (!shell || (['loading', 'second world'].includes(w.__phase) && (!shell.playing || shell.transitioning))) return false
@@ -47,13 +55,17 @@ export function installShaderProbe(w = window) {
     }
     return event
   }
-  function watch(rows, ro, promises) {
+  function watch(rows, ro, promises, held = false) {
     const object = ro?.object
     const outer = compiling.get(object)
     const batch = { object, pipeline: ro?.pipeline }
     for (const row of rows) row.batch = batch
     if (!object) batch.problem = 'unattributed async build'
     else if (drawn.has(object)) batch.problem = 'already drawn'
+    else if (lastDraw?.hidden.has(object)) {
+      batch.via = 'askLast'
+      lastDraw.batches.push(batch)
+    } else if (held && excluded(object)) batch.via = 'askHeld'
     else if (object !== discovery && !(outer && excluded(object))) batch.problem = 'no hidden discovery or detached compile'
     pending.add(batch)
     // discoverHidden temporarily opens a hidden path within this synchronous traversal.
@@ -82,6 +94,60 @@ export function installShaderProbe(w = window) {
     const { _nodes, _pipelines } = renderer
     const draw = b.draw, pipeline = b.createRenderPipeline, builder = b.createNodeBuilder
     if (exposed()) throw new Error('Shader probe attached after reveal')
+    // Entry can stop early and replay held requests without calling askLateShaders.
+    // Observe each batch once. Neither the entry nor its awaits grant permission.
+    const observed = new WeakSet()
+    for (const name of ['askLateShaders', 'askHeldBack']) {
+      const enter = game[name]
+      if (!enter) continue
+      game[name] = function (batch, ...args) {
+        if (!observed.has(batch)) {
+          observed.add(batch)
+          observeBatch(batch)
+        }
+        return enter.call(this, batch, ...args)
+      }
+    }
+    function observeBatch(batch) {
+      const { askLast, askHeld } = batch
+      if (askLast) batch.askLast = function (meshes, draw) {
+        const list = [...meshes]
+        const scope = { hidden: new Set(list.filter(excluded)), batches: [] }
+        let result
+        try {
+          result = askLast.call(this, list, () => {
+            const previous = lastDraw
+            lastDraw = scope
+            try { return draw() } finally { lastDraw = previous }
+          })
+          return result
+        } finally {
+          // The traversal temporarily exposes paths. Require the runtime to
+          // confirm each accepted mesh and close its path again on return.
+          const asked = new Set(result?.meshes)
+          for (const tracked of scope.batches) {
+            if (!asked.has(tracked.object)) tracked.problem ||= 'not accepted by askLast'
+            inspect(tracked)
+          }
+        }
+      }
+      if (askHeld) batch.askHeld = function (...args) {
+        // Only a replay using this exact promise list qualifies. A predicate
+        // or incidental render inside askHeld must not inherit its scope.
+        const originals = new Map()
+        for (const part of this.held ?? []) {
+          const ask = part.ask
+          originals.set(part, ask)
+          part.ask = function (requests) {
+            const previous = heldRequests
+            heldRequests = requests
+            try { return ask.call(this, requests) } finally { heldRequests = previous }
+          }
+        }
+        try { return askHeld.apply(this, args) }
+        finally { for (const [part, ask] of originals) part.ask = ask }
+      }
+    }
     const select = game.nextDistantMesh
     game.nextDistantMesh = function (...args) {
       const mesh = select.apply(this, args)
@@ -135,9 +201,17 @@ export function installShaderProbe(w = window) {
           // another hidden object requested. No new shader or link is allowed.
           if (owner === _pipelines && result && result === ro.pipeline && groups.has(ro)) {
             const rows = groups.get(ro), source = asyncPipelines.get(result)
-            if (source && !source.batch.problem && rows.every(row => row.kind === 'graph')) {
-              for (const row of rows) row.what += ' (async cache hit from ' + source.what + ')'
-              watch(rows, ro, source.promises)
+            identify(rows, result)
+            if (rows.every(row => row.kind === 'graph')) {
+              // A graph alone proves nothing. Three must return this exact
+              // pipeline and confirm that the backend can already draw it.
+              if (_pipelines.isReady?.(ro) && !b.get?.(result)?.error) {
+                for (const row of rows) row.kind = 'graph_only'
+              }
+              if (source && !source.batch.problem) {
+                for (const row of rows) row.what += ' (async cache hit from ' + source.what + ')'
+                watch(rows, ro, source.promises)
+              }
             }
           }
           return result
@@ -162,12 +236,19 @@ export function installShaderProbe(w = window) {
     b.createRenderPipeline = function (ro, promises) {
       const event = record('pipeline', ro)
       const start = promises?.length
-      const result = pipeline.call(this, ro, promises)
+      // A held call bypasses getForRender. Three may have replaced the
+      // original wearer, so use the render object actually handed to us.
+      const previous = current
+      const held = !!heldRequests && heldRequests === promises && !previous && !!ro.pipeline
+      current = ro
+      let result
+      try { result = pipeline.call(this, ro, promises) } finally { current = previous }
       const rows = groups.get(ro)
+      identify(rows, ro.pipeline)
       groups.delete(ro)
       const added = promises?.slice(start)
       if (added?.length && added.every(p => typeof p?.then === 'function') && (b.device || b.parallel)) {
-        watch(rows, ro, added)
+        watch(rows, ro, added, held)
         if (ro.pipeline && !rows.some(row => row.sync)) {
           asyncPipelines.set(ro.pipeline, { promises: added, batch: event.batch, what: event.what })
         }
@@ -177,12 +258,14 @@ export function installShaderProbe(w = window) {
   }
   function snapshot() {
     const rows = []
-    for (const { kind, what, request, batch, sync, rejected, nativeFinish } of events) {
+    for (const { kind, what, pipelineId, request, batch, sync, rejected, nativeFinish } of events) {
       const finish = batch?.finish ?? (!batch ? request : null)
       if (!request.exposed && !finish?.exposed && !nativeFinish?.exposed && !(batch && !finish && exposed())) continue
-      const problem = rejected ? 'compile rejected' : sync || !batch ? 'sync or unpaired build'
+      const problem = rejected ? 'compile rejected'
+        : kind === 'graph_only' && !batch ? 'graph reuse lacks verified async origin'
+        : sync || !batch ? 'sync or unpaired build'
         : batch.problem || (!finish ? 'unfinished build' : '')
-      rows.push({ kind, what, request, finish, nativeFinish, problem })
+      rows.push({ kind, what, pipelineId, request, finish, nativeFinish, via: batch?.via, problem })
     }
     return { rows, frames, openings, covered: events.filter(e => !e.request.exposed && !['loading', 'second world'].includes(e.request.phase)).length }
   }
@@ -225,9 +308,11 @@ export function shaderReport({ rows, frames, openings = [] }, { before, after, c
     }
     if (!errorPass && !unmeasured && hitch) problem ||= 'frame hitch'
     const span = { firstFrame, lastFrame, intervalsMs, longestMs, over25, hitch }
-    return { what: row.what, request, finish, ...(nativeFinish && { nativeFinish }), span, problem }
+    return { kind: row.kind, via: row.via, pipelineId: row.pipelineId, what: row.what, request, finish,
+      ...(nativeFinish && { nativeFinish }), span, problem }
   })
   const failures = builds.filter(b => b.problem)
+  const graphOnly = builds.filter(b => b.kind === 'graph_only').length
   const byPhase = {}
   for (const b of failures) (byPhase[b.request.phase] ??= []).push(b.what + ': ' + b.problem)
   const status = errorPass ? 'error pass only' : incomplete ? 'UNMEASURED (coverage)'
@@ -235,7 +320,8 @@ export function shaderReport({ rows, frames, openings = [] }, { before, after, c
   const lines = [
     `late builds ${builds.length}, undrawn async pipelines ${warm}, failed ${failures.length}; frames ${status} ${JSON.stringify({ before, after, cores })}`,
     ...(expected ? [`WebGL coverage ${JSON.stringify({ errorPass: expected, timingPass: counts })}`] : []),
-    ...builds.map(b => `${b.problem || 'undrawn async warm-up'} ${JSON.stringify(b)}`),
+    ...(graphOnly ? [`graph_only ${graphOnly}`] : []),
+    ...builds.map(b => `${b.problem || (b.kind === 'graph_only' ? 'graph_only' : 'undrawn async warm-up')} ${JSON.stringify(b)}`),
     ...openings.map((i, index) => `landing ${index + 1} opening frame ${i}: ${frames[i]} ms, within late span ${covered.has(i)}`),
     `built in play ${failures.length} ${JSON.stringify(byPhase)}`,
   ]

@@ -220,7 +220,7 @@ async function lateBuild(mode, load = 1) {
   }
   const renderer = {
     backend, _nodes: { getForRender() { backend.createNodeBuilder().build() } },
-    _pipelines: { getForRender(item) {
+    _pipelines: { isReady: () => mode !== 'pending cache', getForRender(item) {
       if (item !== ro) {
         if (mode === 'cache plus module') page.__shaderProbe.native('createShaderModule')
         return item.pipeline
@@ -273,14 +273,14 @@ async function lateBuild(mode, load = 1) {
   if (mode === 'draw') backend.draw(ro, info)
   if (mode === 'shared') backend.draw({ object: {}, pipeline: ro.pipeline }, info)
   if (mode === 'mount') object.parent = scene
-  frame(mode === 'adjacent' ? 34 : 16)
+  frame(mode === 'adjacent' ? 34 : mode === 'cache hitch' ? 37 : mode === 'cache skips' ? 33.3 : 16)
   if (mode !== 'unfinished') {
     outer.resolve()
     await ready
     object.parent = scene
     backend.draw(ro, info)
   }
-  frame(mode === 'adjacent' ? 35 : mode === 'finish hitch' ? 37 : 16)
+  frame(mode === 'adjacent' ? 35 : mode === 'finish hitch' ? 37 : mode === 'cache skips' ? 33.3 : 16)
   frame()
   const sample = page.__shaderProbe.snapshot(), machine = { before: 1, after: load, cores: 8 }
   const report = shaderReport(sample, machine)
@@ -321,6 +321,34 @@ test('a hidden graph can reuse only its exact async pipeline without a fresh nat
   for (const mode of ['unrelated cache', 'cache plus module', 'visible cache', 'draw cache']) {
     assert.equal((await lateBuild(mode)).ok, false, mode)
   }
+})
+
+test('graph_only requires a ready pipeline and no new GPU work, and never clears a safety failure', async () => {
+  const report = await lateBuild('cache')
+  assert.deepEqual(report.builds.map(b => b.kind), ['graph', 'createShaderModule', 'pipeline', 'createRenderPipelineAsync', 'graph_only'])
+  assert.ok(report.lines.includes('graph_only 1'))
+  assert.ok(report.builds[2].pipelineId)
+  assert.equal(report.builds[2].pipelineId, report.builds.at(-1).pipelineId)
+  assert.equal(report.counts.pipelines, 1)
+  for (const mode of ['cache plus module', 'pending cache']) {
+    assert.ok(!(await lateBuild(mode)).builds.some(b => b.kind === 'graph_only'), mode)
+  }
+  for (const mode of ['unrelated cache', 'visible cache', 'draw cache']) {
+    const failed = await lateBuild(mode)
+    if (mode === 'unrelated cache') assert.notEqual(failed.builds[2].pipelineId, failed.builds.at(-1).pipelineId)
+    assert.ok(failed.failures.some(b => b.kind === 'graph_only'), mode)
+    assert.equal(failed.ok, false)
+  }
+})
+
+test('graph_only keeps the frame cap, skipped refresh and load checks', async () => {
+  for (const mode of ['cache hitch', 'cache skips']) {
+    const report = await lateBuild(mode)
+    assert.ok(report.failures.some(b => b.kind === 'graph_only' && b.problem === 'frame hitch'), mode)
+  }
+  const busy = await lateBuild('cache', 9)
+  assert.equal(busy.unmeasured, true)
+  assert.equal(busy.ok, false)
 })
 
 test('a late request or finish fails on a quiet frame hitch, with overloaded samples labelled', async () => {
