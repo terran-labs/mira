@@ -300,24 +300,25 @@ export function* goatPlanSteps(data: TerrainData, sampler: HeightSampler, tuning
   // Benches the mountain has of its own, read off the height grid: the best of each patch of eight cells by
   // eight, asked only for room enough for a band, not for a hillside a goat could walk all over.
   yield
-  const n = data.resolution, { heights, cell } = data, wide = 8
+  const n = data.resolution, { cell } = data, wide = 8
+  const height = (k: number) => sampler.sample(k % n, Math.floor(k / n))
   const rise = (k: number) => {
-    const dx = heights[k + 1] - heights[k - 1], dz = heights[k + n] - heights[k - n]
+    const dx = height(k + 1) - height(k - 1), dz = height(k + n) - height(k - n)
     return Math.sqrt(dx * dx + dz * dz) / (2 * cell)
   }
   for (let j = 3; j + wide + 3 <= n; j += wide) for (let i = 3; i + wide + 3 <= n; i += wide) {
-    if (!(heights[(j + 4) * n + i + 4] > .8 * lowest)) continue
+    if (!(sampler.sample(i + 4, j + 4) > .8 * lowest)) continue
     let best = 0, at = -1
     for (let b = 0; b < wide; b += 2) for (let a = 0; a < wide; a += 2) {
       const k = (j + b) * n + i + a
-      if (!(heights[k] > lowest) || rise(k) > .5) continue
+      if (!(height(k) > lowest) || rise(k) > .5) continue
       let room = 0
       for (let v = -2; v <= 2; v++) for (let u = -2; u <= 2; u++) if (rise(k + v * n + u) <= GOAT_MAX_SLOPE) room++
       if (room > best) { best = room; at = k }
     }
     if (best < 9) continue
     const x = (at % n) * cell - half, z = Math.floor(at / n) * cell - half
-    if (!grassy(x, z, heights[at])) add(x, z, best / 25 + .5 * luck(at, 4))
+    if (!grassy(x, z, height(at))) add(x, z, best / 25 + .5 * luck(at, 4))
   }
   spots.sort((a, b) => b.score - a.score || a.order - b.order)
   yield

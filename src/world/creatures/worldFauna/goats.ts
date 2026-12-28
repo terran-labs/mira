@@ -42,7 +42,8 @@ import { CreatureShieldVisual } from '../shieldVisual'
 import { VISIT_FAR, VISIT_NEAR, planVisit, visitPlay, visitPose, type CreatureVisit } from '../visit'
 import { FaunaBatch, type ShieldEllipsoid } from './batch'
 import type { DeerLook } from './deer'
-import { GOAT_MEMBERS, goatLedgesOf, goatPlanSteps, highLedgesOf, planGoats, type GoatBands, type GoatTuning } from './goatHabitat'
+import { GOAT_MEMBERS, goatLedgesOf, goatPlanSteps, highLedgesOf, type GoatBands, type GoatTuning } from './goatHabitat'
+import { allOf, homeOf, homeSteps, keepsHome, type Grounds, type HomeRecipe } from '../home'
 import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext } from './index'
 import { sculptGoat } from './mountainGoat'
 import { joint, materials, randomStream, type Ground } from './sculpt'
@@ -97,6 +98,16 @@ interface Goat extends CreatureTripState {
   lastPulse: number
 }
 
+const ranges = (bands: GoatBands): Grounds => bands.homes.map(({ x, z, radius }) => [x, z, radius])
+
+export function goatHome(tuning: GoatTuning): HomeRecipe<GoatBands> {
+  return {
+    family: `mountain goats ${tuning.bands} ${tuning.scurry} ${tuning.linger} ${tuning.pace}`,
+    plan: ({ data, sampler, open, clear }) => goatPlanSteps(data, sampler, tuning, open ?? clear),
+    stands: (bands, untouched) => allOf(ranges(bands), untouched),
+  }
+}
+
 export interface MountainGoatsHandle extends CastMember {
   /** The bands, planned afresh when a goat setting changes. */
   bands(): GoatBands
@@ -142,9 +153,8 @@ export function mountainGoatSteps(ctx: WorldFaunaContext): Generator<SliceStep, 
 }
 
 function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<SliceStep, MountainGoatsHandle> {
-  const { game, data, sampler } = ctx, { scene, camera } = game, { size } = data
-  const land: Ground = (x, z) => sampler.heightAt(x, z)
-  const clear = ctx.open ?? ctx.clear
+  const { game } = ctx, { scene, camera } = game, { size } = ctx.data
+  const land: Ground = (x, z) => ctx.sampler.heightAt(x, z)
   /** The ground as a mouth finds it. While a shield is being fitted that is level, wherever in the world the body is. */
   let level: number | undefined
   const grass: Ground = (x, z) => level ?? land(x, z)
@@ -153,7 +163,10 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
   const mobile = resolvedQualityProfile() === 'mobile', seed = worldSeed.value
 
   const tuning: GoatTuning = { bands: goatBands.value, scurry: goatScurry.value, linger: goatLinger.value, pace: goatPace.value }
-  let bands = yield* goatPlanSteps(data, sampler, tuning, clear)
+  let recipe = goatHome(tuning)
+  let home = yield* homeSteps({ ...ctx, arrival: undefined }, recipe)
+  let bands = home.plan!
+  let search: LateJob | undefined
   yield
   /** The band the bodies stand in for, and the image of the world it is seen in. */
   let band = -1, offX = 0, offZ = 0
@@ -341,7 +354,11 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
   function gather(eye: THREE.Vector3, range: number, frozen: boolean): boolean {
     if (!frozen && (tuning.bands !== goatBands.value || tuning.scurry !== goatScurry.value || tuning.linger !== goatLinger.value || tuning.pace !== goatPace.value)) {
       tuning.bands = goatBands.value; tuning.scurry = goatScurry.value; tuning.linger = goatLinger.value; tuning.pace = goatPace.value
-      bands = planGoats(data, sampler, tuning, clear)
+      search?.drop()
+      search = undefined
+      recipe = goatHome(tuning)
+      home = homeOf({ ...ctx, arrival: undefined }, recipe)
+      bands = home.plan!
       band = -1
     }
     let nearest = -1, best = Infinity
@@ -368,7 +385,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
       if (game.worldInView) void bodies.sliced()
       return
     }
-    const eye = camera.position
+    const eye = ctx.game.camera.position
     if (!Number.isFinite(eye.x + eye.y + eye.z)) return
     if (shieldWarmPending) { shieldWarmPending = false; for (const spare of shieldPool) spare.resetForPool() }
     const initialized = Number.isFinite(shown), rawDt = seconds - last, paused = Boolean(game.isPaused)
@@ -663,7 +680,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
     const which = disposed ? undefined : memberOf(animal, 'goat')
     if (which === undefined) return undefined
     if (met?.bands !== bands) {
-      const carved = [...goatLedgesOf(data), ...highLedgesOf(data)], onOne = bands.homes.map(home => carved.some(at => at.x === home.x && at.z === home.z))
+      const carved = [...goatLedgesOf(ctx.data), ...highLedgesOf(ctx.data)], onOne = bands.homes.map(home => carved.some(at => at.x === home.x && at.z === home.z))
       const all = bands.homes.map((_, g) => g), order = [...all.filter(g => onOne[g]), ...all.filter(g => !onOne[g])], grown = GOAT_MEMBERS.map((_, i) => i).filter(i => i !== CURIOUS)
       met = { bands, order, names: order.flatMap((_, k) => grown.map(i => `goat:${k * GOATS_PER_BAND + i}`)).slice(1) }
     }
@@ -674,9 +691,28 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
     }
   }
 
+  // All bands wear the same four bodies. Finish a new round between frames
+  // before handing it to the animals, their map marks and their trails together.
+  const stays: CastMember['stays'] = (after, _spared, untouched) => {
+    ctx = { ...after, arrival: undefined }
+    return !search && !!bands.homes.length && keepsHome(ctx, recipe, home, ranges(bands), untouched)
+  }
+  function reseat(after: WorldFaunaContext) {
+    ctx = { ...after, arrival: undefined }
+    search?.drop()
+    search = new LateJob((function* () {
+      home = yield* homeSteps(ctx, recipe)
+      bands = home.plan!
+      band = -1
+      search = undefined
+    })())
+    if (game.worldInView) void search.sliced()
+    else search.now()
+  }
   function dispose() {
     if (disposed) return
     disposed = true
+    search?.drop()
     bodies.drop()
     unregisterMarks(); unregisterWildlife(); unhear()
     top.removeFromParent()
@@ -700,7 +736,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
   // Standalone drawings and simulations have no game entry to run the covered job.
   if (!warming || !('worldInView' in game)) yield* bodies.steps()
   update(0)
-  return { update, dispose, bands: () => bands, whereabouts }
+  return { update, dispose, stays, reseat, bands: () => bands, whereabouts }
 }
 
 /** Wherever Alpine's valley animals live, its goats live above them. */

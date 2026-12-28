@@ -1,5 +1,6 @@
 import { alpineIceLine } from '../../terrain/alpineIce'
 import { findDrops } from '../../terrain/lava'
+import { MAX_RIVERS } from '../../terrain/playerPaths'
 import { waterRiverLines } from '../../water/falls'
 import { meetView, type MeetAbout } from '../meet'
 import type { WorldFaunaContext } from '../worldFauna'
@@ -36,6 +37,12 @@ function open(ctx: Habitat, run: Run, lake?: number) {
   return true
 }
 
+const LAKES = 2, SHOAL = 27, LANES = [-1.65, -.55, .55, 1.65] as const
+// One school serves every later course of the rivers, including springs
+// painted after arrival. Each cascade can claim at most one pool per river.
+export const troutCapacity = (ctx: Habitat) =>
+  LAKES * SHOAL + LANES.length * ((ctx.data.made ?? ctx.data).lava.rivers.length + MAX_RIVERS)
+
 export function* troutHomes(ctx: Habitat) {
   const { data, sampler, clear } = ctx, water = ctx.stillWater ?? ctx.liquidHeightAt
   const ice = alpineIceLine(data), homes: Pool[] = []
@@ -61,7 +68,7 @@ export function* troutHomes(ctx: Habitat) {
       const view = { eye, aim, entry: out(lo + 8.8) }
       if (!meetView(view, [aim], ground, .46) || !meetView(view, [aim], ground)) continue
       const runs: Run[] = []
-      for (let row = 0; row < 6 && runs.length < 27; row++) {
+      for (let row = 0; row < 6 && runs.length < SHOAL; row++) {
         yield
         // Stagger the shallows like overlapping scales. Neighbours can
         // turn broadside in the same instant without touching tails.
@@ -70,7 +77,7 @@ export function* troutHomes(ctx: Habitat) {
           const across = col * 2.96 + .94 * Math.sin(4 * row) + .12 * Math.sin(3 * col + row)
           const run = { x: p.x - oz * across, z: p.z + ox * across, dx: -oz, dz: ox, length: .41 + .1 * Math.abs(Math.sin(runs.length * 4)) }
           if (open(ctx, run, y)) runs.push(run)
-          if (runs.length === 27) break
+          if (runs.length === SHOAL) break
         }
       }
       if (runs.length < 24 || Math.hypot(runs[0].x - aim.x, runs[0].z - aim.z) > 2.8) continue
@@ -78,7 +85,7 @@ export function* troutHomes(ctx: Habitat) {
       homes.push({ ...aim, y, runs, view })
       break
     }
-    if (homes.length === 2) break
+    if (homes.length === LAKES) break
   }
 
   // At the foot of a real cascade, find the last ledge that can be cleared
@@ -95,7 +102,7 @@ export function* troutHomes(ctx: Habitat) {
         const dx = (lip.x - foot.x) / d, dz = (lip.z - foot.z) / d
         const x = foot.x + .62 * dx, z = foot.z + .62 * dz
         const runs: Run[] = []
-        for (const s of [-1.65, -.55, .55, 1.65]) {
+        for (const s of LANES) {
           const run = { x: x - dz * s, z: z + dx * s, dx, dz, length: .46 }
           const climb = water(run.x + dx, run.z + dz) - water(run.x - dx, run.z - dz)
           if (climb > .55 && climb < 2 && open(ctx, run)) runs.push(run)
