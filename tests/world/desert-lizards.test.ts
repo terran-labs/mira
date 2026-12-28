@@ -22,6 +22,8 @@ import { drain } from '../../src/core/sliced'
 import type { Game, System } from '../../src/core/Game'
 import { LIZARDS } from '../../src/world/creatures/drylandFauna/lizards'
 import { slabObstacles } from '../../src/world/creatures/drylandFauna/lizards/slab'
+import { meetThrough, meetView } from '../../src/world/creatures/meet'
+import { slabPlan } from '../../src/world/creatures/drylandFauna/lizards/slabPlan'
 import { square, matchbook, winner, contact, turnSeconds } from '../../src/world/creatures/drylandFauna/lizards/board'
 import { play, schedule, warmUp } from '../../src/world/creatures/drylandFauna/lizards/games'
 import { paddleStands } from '../../src/world/creatures/drylandFauna/lizards/grove'
@@ -176,7 +178,39 @@ describe('Desert lizards',()=>{
           const open=homes.find((g:{site:{slot:number}})=>g.site.slot===bank)
           expect(open.bodies.done).toBe(true)
           const subject=system.whereabouts?.('desert-lizard',clock)
-          expect(subject?.about?.().view?.entry).toEqual(open.site.approach)
+          const original=subject?.about?.().view
+          expect(original?.entry).toEqual(open.site.approach)
+          if (!original || !subject || seed===2) continue
+          const bodies=[subject,...(subject.herd??[])]
+          const ground={heightAt:sampler.heightAt.bind(sampler),liquidHeightAt:stillWater,
+            lavaAt:()=>false,upAt:()=>1,size:data.size}
+          const {site}=open, {beds}=slabPlan(site)
+          for (const aspect of [390/844,1080/2090,.4]) {
+            camera.aspect=aspect
+            const view=system.whereabouts!('desert-lizard',clock)!.about!().view!
+            const before=meetView(original,bodies,ground,aspect)?.pose
+            const eye=meetView(view,bodies,ground,aspect)?.pose
+            if (!before || !eye) throw Error('Missing night view')
+            const spans=(pose:NonNullable<typeof eye>)=>beds.map(b=>b.anchors.map(a=>{
+              const p=world(site,a.u,a.v)
+              return meetThrough(pose,p.x,site.y+a.h,p.z,aspect,data.size)
+            }))
+            const prior=spans(before),after=spans(eye)
+            const width=(ends:typeof prior[number])=>Math.abs(ends[0].at-ends[1].at)
+            const whole=(ends:typeof prior[number])=>ends.every(p=>p.ahead>0 && p.at>0 && p.at<1 && p.up>0 && p.up<1)
+            const count=after.filter(whole).length
+            expect([2,4]).toContain(count)
+            after.forEach((ends,i)=>{
+              if (!whole(ends)) {
+                expect(ends.every(p=>p.at<0)||ends.every(p=>p.at>1)).toBe(true)
+                return
+              }
+              if (count===2) {
+                expect(beds[i].v*site.approach.side).toBeGreaterThan(0)
+                expect(width(ends)).toBeGreaterThan(width(prior[i]))
+              } else if (whole(prior[i])) expect(width(ends)).toBeGreaterThanOrEqual(width(prior[i]))
+            })
+          }
         } finally { system.dispose() }
       }
     } finally {

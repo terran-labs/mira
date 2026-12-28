@@ -17,7 +17,7 @@ import { daylightWhere } from '../../../sky/hourWhere'
 import { shedWater, waterStep } from '../../../water/splash'
 import { registerWildlifeSource } from '../../../wildlifeRegistry'
 import { guardBodies } from '../../volcanicFauna/guards'
-import { meetAnimal, memberOf, type Whereabouts } from '../../meet'
+import { MEET_LENS, meetAnimal, memberOf, type Whereabouts } from '../../meet'
 import type { WorldFaunaContext } from '../../worldFauna'
 import type { CastMember } from '../../cast'
 import { holding, keepsake } from '../../keepsakes'
@@ -69,10 +69,30 @@ export function surfVisit(pack:readonly Resident[],at:ReturnType<typeof surfCrew
   return {order,offers:delay[order[0]]===delay[order[1]] ? 2 : 1}
 }
 
-function bunkView(site:Site,rock:ReturnType<typeof slabPlan>) {
+function bunkView(site:Site,rock:ReturnType<typeof slabPlan>,aspect=1,guide?:number) {
   const entry=site.approach
   if (!entry) return
   const bunk=rock.beds[entry.side<0 ? 0 : 2]
+  // If the guides are nearest, their usual portrait framing cuts off the
+  // far stack. Aim midway between the outer ropes without stepping back.
+  if (guide!==undefined && aspect<1 && rock.beds[guide].v===bunk.v) {
+    const u=2.3,v=3.72,back=u-bunk.u
+    const edge=Math.max(...bunk.anchors.map(a=>Math.abs(a.v)))
+    const near=Math.atan2(v-edge,back),far=Math.atan2(v+edge,back)
+    if (Math.tan((far-near)/2)<.9*aspect*MEET_LENS) {
+      const centre=v-back*Math.tan((near+far)/2)
+      return {entry,fov:39,
+        eye:{...world(site,u,entry.side*v),y:site.y+1.96},
+        aim:{...world(site,bunk.u,entry.side*centre),y:site.y+bunk.h+.32},
+        subjects:[-edge,edge].map(end=>({...world(site,bunk.u,end),long:0})),
+      }
+    }
+    // Narrower still, frame just the near pair, closer and whole.
+    return {entry,fov:39,
+      eye:{...world(site,1.55,entry.side*4.06),y:site.y+2.15},
+      aim:{...world(site,bunk.u,bunk.v+entry.side*.16),y:site.y+bunk.h+.32},
+    }
+  }
   return {entry,fov:39,
     eye:{...world(site,2.65,entry.side*3.63),y:site.y+1.96},
     aim:{...world(site,bunk.u,bunk.v),y:site.y+bunk.h+.32},
@@ -567,7 +587,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
         lensUp:asleep ? .68 : onDeck ? .8 : positions[which].tall<.3 ? .46 : undefined,pinsUp:standingPins(match),about:()=>({
           home:site.x,hour:slope ? clock.guide===undefined ? surfHour(site,size,t-clock.offset) : 11 : 9,
           view:slope && clock.byPlant && slide ? plantView(site,slide,ground) :
-            inBeds ? bunkView(site,games.rock) :
+            inBeds ? bunkView(site,games.rock,game.camera.aspect,order[0]) :
             !slope && !asleep ? sunView(site,games.rock,positions,match,
               play(games,t+6,walkers.map(r=>r.run.id)),order) : undefined,
           way:[site,...positions.slice(offers),...[...Array.from({length:24},(_,i)=>circuit(i*Math.PI/12)),
