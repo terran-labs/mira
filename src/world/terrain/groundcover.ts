@@ -523,19 +523,26 @@ export const sierraUndergrowth = defineParam({
 })
 
 /**
- * How much of its own colour today's Alpine grass keeps (#1080). Its blades are painted as bright as the turf they
- * stand in, then a tint given to each plant takes about 40 percent of that away: 1 is that tint, 2 is no tint.
+ * Alpine's olive grass (#1080). The lake meadow's blades were a darker, colder green than the turf they stand in, on
+ * soil darkened to match them. 0 is that look. 1 gives every blade OLIVE_BLADE in place of its green tint, and halves
+ * how far the soil under it is darkened. Fitted to the paint of the lake meadow's own clumps and swards, so it is
+ * for them alone: other plants, other worlds and Alpine worlds from before the lake valley do not read it.
  */
 export const grassTone = defineParam({
-  id: 'terrain.grassTone', label: 'Alpine grass brightness', group: 'Terrain', scope: 'world', default: 1, min: 1, max: 2, step: 0.05,
+  id: 'terrain.grassTone', label: 'Alpine olive grass', group: 'Terrain', scope: 'world', default: 0, min: 0, max: 1, step: 0.05,
 })
-/** `setTint` for Alpine grass, moved toward white by `tone` (grassTone). The plant's own light and dark stays. */
-function setGrassTint(plant: Plant, hex: number, vary: number, hash: number, tone: number): void {
+/** Linear red, green and blue on the blade's own paint. Above 1 lifts it: plant tints are floats from here to the shader. */
+export const OLIVE_BLADE = [1.3, 0.95, 1.6] as const
+const NO_SHADE = new THREE.Color(1, 1, 1)
+/** `setTint` for the lake meadow's grass, moved toward OLIVE_BLADE by `olive`. The plant's own light and dark stays. */
+function setGrassTint(plant: Plant, hex: number, vary: number, hash: number, olive: number): void {
   setTint(plant, hex, vary, hash)
-  if (!(tone > 1)) return
-  const { r, g, b } = plant, t = Math.min(1, tone - 1)
+  if (!(olive > 0)) return
+  const { r, g, b } = plant
   setTint(plant, 0xffffff, vary, hash)
-  plant.r = r + (plant.r - r) * t; plant.g = g + (plant.g - g) * t; plant.b = b + (plant.b - b) * t
+  plant.r = r + (plant.r * OLIVE_BLADE[0] - r) * olive
+  plant.g = g + (plant.g * OLIVE_BLADE[1] - g) * olive
+  plant.b = b + (plant.b * OLIVE_BLADE[2] - b) * olive
 }
 
 /** The ids above with their six values by graphics level, in the shape the level's preset table takes. */
@@ -2992,7 +2999,7 @@ fn coverTerrainShadeF16(baseCol : vec3<f32>, dIn : f32, nearIn : f32, shadeTint 
 `)
 
 /** The ground's tint under dense growth, and how strongly it is applied. */
-const shadeTint = uniform(new THREE.Color(1, 1, 1)).setGroup(renderGroup)
+export const shadeTint = uniform(new THREE.Color(1, 1, 1)).setGroup(renderGroup)
 interface CoverTexBackend {
   isWebGPUBackend?: boolean
   device?: {
@@ -3678,6 +3685,9 @@ export class GroundCover implements System {
     // On revised Alpine worlds, shift the ground shade beneath dense grass toward natural deep
     // woodland moss so the turf bed reads earthy forest green rather than brown mud or neon lawn (#762).
     shadeTint.value.setHex(revisedAlpine ? 0x4b783c : glacial ? 0xc4bc90 : flora.shade)
+    // Lake worlds from before the revision keep their soil: it is already as light as the half taken off here.
+    const olive = glacial && Math.round(data.settings.look) === LOOK_ALPINE ? grassTone.value : 0
+    if (revisedAlpine) shadeTint.value.lerp(NO_SHADE, 0.5 * olive)
     // A level that grows nothing builds no layers and leaves the ground unshaded. Night
     // life the device or the room has turned off is not built either.
     const nightLife = this.budget.nightlife * terrainNightLife.value
@@ -3794,7 +3804,6 @@ export class GroundCover implements System {
     const edgePeriod = Math.max(1, Math.round(data.size / 48))
     const edgeScale = edgePeriod / data.size
     const underAmount = sierraUndergrowth.value
-    const alpineTone = revisedAlpine ? grassTone.value : 1
     // The waterline drifts reach six metres up the bank where the level affords the undergrowth
     // (cover.undergrowth 0.7 and up), four on phone Medium.
     // The waterline grid is 0.6 m; below High it is thinned below the 0.8 m grid's density, so phone
@@ -3944,7 +3953,7 @@ export class GroundCover implements System {
               plant.scale = (revisedAlpine ? 1.14 : 1.15) + 0.44 * unit(hash, 2)
               setGrassTint(plant, revisedAlpine
                 ? (floor.dry > 0.55 ? 0xd4dbb4 : 0xc2d8ae)
-                : (floor.dry > 0.5 ? 0xece4c0 : 0xdcecc6), 0.16, hash, alpineTone)
+                : (floor.dry > 0.5 ? 0xece4c0 : 0xdcecc6), 0.16, hash, olive)
               return 0
             }
             if (spec.forestFloor === 'sward') {
@@ -3965,7 +3974,7 @@ export class GroundCover implements System {
               plant.scale = heath ? 1.45 + 0.4 * unit(hash, 2) : ((revisedAlpine ? 1.04 : 1.05) + 0.48 * unit(hash, 2)) * (0.72 + 0.28 * cover)
               setGrassTint(plant, heath ? (unit(hash, 6) < 0.5 ? 0xf0ecdc : 0xe4eed6)
                 : revisedAlpine ? (floor.dry > 0.55 ? 0xd6dab4 : floor.dry > 0.3 ? 0xc8dab0 : 0xbad2a8)
-                : floor.dry > 0.55 ? 0xf0e6c0 : floor.dry > 0.3 ? 0xe2ecc8 : 0xd8ecc4, 0.16, hash, heath ? 1 : alpineTone)
+                : floor.dry > 0.55 ? 0xf0e6c0 : floor.dry > 0.3 ? 0xe2ecc8 : 0xd8ecc4, 0.16, hash, heath ? 0 : olive)
               return 0
             }
             if (spec.forestFloor === 'under' || spec.forestFloor === 'litter') {
@@ -4136,7 +4145,7 @@ export class GroundCover implements System {
               ? (lush > 0 && shore.bank < 0.4 ? (floor.dry > 0.55 ? 0xd8d8b2 : floor.dry > 0.3 ? 0xcad8ae : 0xbad0a6)
                 : shore.bank > 0.3 || floor.dry < 0.40 ? 0xbcd2a8 : 0xd2d6b2)
               : (lush > 0 && shore.bank < 0.4 ? (floor.dry > 0.55 ? 0xf2e6c0 : floor.dry > 0.3 ? 0xe2ecc4 : 0xd6ecc0)
-                : shore.bank > 0.4 || floor.dry < 0.32 ? 0xdce4cc : 0xe6dcc4), 0.18, hash, alpineTone)
+                : shore.bank > 0.4 || floor.dry < 0.32 ? 0xdce4cc : 0xe6dcc4), 0.18, hash, olive)
             return shade
           }
         : forestFloor && !spec.motes
@@ -4327,7 +4336,7 @@ export class GroundCover implements System {
   private lakeWorld = false
   private plantedMeadowGrass = 1
   private plantedSierraUnder = 1
-  private plantedGrassTone = 1
+  private plantedGrassTone = 0
 
   private slidersChanged(): boolean {
     return groundCover.value !== this.plantedCover
