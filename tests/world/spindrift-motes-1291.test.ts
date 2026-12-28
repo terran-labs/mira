@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { params, seaDrift, spindrift } from '../../shared/params'
 import { presetFor } from '../../src/core/quality'
@@ -6,7 +6,11 @@ import { LOOK_ALPINE } from '../../src/world/terrain/settings'
 import { LOOK_GLACIAL } from '../../src/world/terrain/glacialFields'
 import { waterSortOf } from '../../src/world/water/acrossSurface'
 import { snowClearance, Spindrift } from '../../src/world/weather/Spindrift'
-import { prevailingWindHeading } from '../../src/world/weather/wind'
+import { prevailingWindHeading, setWeatherClock } from '../../src/world/weather/wind'
+
+// The wind turns with the clock, and strips are laid along it.
+setWeatherClock(() => 1505)
+afterAll(() => setWeatherClock(() => Date.now() / 1000))
 
 const original = spindrift.value, drift = seaDrift.value
 afterEach(() => {
