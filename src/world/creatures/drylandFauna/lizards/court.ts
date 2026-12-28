@@ -109,7 +109,7 @@ export function* courtSteps(top:T.Group,site:Site,ground:Ground,mobile:boolean,m
   const forms=shapes.map(({rock,bed,fine})=>{
     const stone=carving(rock,materials.rock,1,'Wind-cut sandstone',mobile)
     const grass=carving(bed.geometry,materials.bed,1,'Plaited grass',mobile)
-    const rocks=carving(riverStone(fine,mobile),materials.pebble,pebbleCount,'Court pebbles',mobile)
+    const rocks=carving(riverStone(fine,mobile,plan.seed),materials.pebble,pebbleCount,'Court pebbles',mobile)
     const parts=[stone,grass,rocks]
     for (const {mesh} of parts) {
       field.add(mesh)

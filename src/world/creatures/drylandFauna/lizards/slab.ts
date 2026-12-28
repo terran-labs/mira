@@ -362,26 +362,38 @@ export function* sandstoneSteps(site: Site, plan: SlabPlan, ground: Ground, fine
   block(-2.4,0,.786,lip.half,deck+lip.low,deck+lip.high,-.14,.071,.017)
   block(-2.51,-.14,.69,.89,deck+lip.high-.14,deck+lip.high+.11,-.21,-.137,.078)
   yield
-  // The ties bite into a narrow waist at each split end of the shelf.
+  // Each horn grows from the rib and narrows to a groove for the tie.
+  // Height, centre along u, reach and half width of each worn section.
+  const horn=[
+    [-.365,-.456,.166,.086],[-.34,-.414,.265,.128],[-.29,-.363,.352,.157],
+    [-.225,-.325,.412,.173],[-.155,-.32,.446,.17],[-.114,-.3,.425,.148],
+    [-.086,-.242,.355,.129],[-.069,-.114,.212,.107],[-.055,-.023,.103,.081],
+    [-.037,0,.073,.073],[.026,0,.072,.072],[.042,0,.078,.077],
+    [.058,-.004,.09,.087],[.073,-.006,.092,.091],[.09,-.007,.085,.084],
+    [.108,-.009,.068,.068],[.121,-.011,.042,.042],[.126,-.012,.021,.021],
+  ]
+  const around=fine ? mobile ? 16 : 22 : 9
   for (const bed of plan.beds) {
     for (const {u,h,v} of bed.anchors) {
-      const sign=Math.sign(v)
-      block(u-.42,v,.49,.165,h-.305,h-.024,.176,-sign*.16,-sign*.034)
+      const key=seed+v*4.35+h*8
+      const tilt=.18*sin(key)
       let last:number[]=[]
-      const rows=[[-.22,.155],[-.09,.119],[-.047,.081],[-.028,.069],
-        [.029,.067],[.053,.09],[.087,.082],[.114,.048]]
-      for (const [dy,r] of rows) {
-        const row=corners.map(([a,b])=>{
-          const run=dy<-.04 ? (dy+.04)*1.32 : 0
-          const cut=clamp((dy-.03)*13)
-          return point(u+run+r*a+cut*.043,h+dy+cut*(.039*b*sign+.023*a),
-            v+r*b,.64+.18*a+.12*b,dy<-.06 ? .79 : .94,.13)
+      for (const [i,[dy,offset,rx,rz]] of horn.entries()) {
+        if (!fine && i%2 && i!==9) continue
+        const neck=clamp((Math.abs(dy)-.037)*27)
+        const row=Array.from({length:around},(_,j)=>{
+          const angle=j*tau/around
+          const a=cos(angle), b=sin(angle)
+          const r=1+neck*(.045*sin(3*angle+key)+.038*cos(2*angle-key))
+          const y=dy+neck*rz*(tilt*b+.07*a)
+          return point(u+offset+rx*a*r,h+y,v+rz*b*r,
+            .66+.086*sin(24*y+key)+.07*a,.84+.13*neck+.045*b,.1)
         })
         if (last.length) strip(last,row)
-        else cap(row,point(u-.24,h+dy,v,.4,.73),true)
+        else cap(row,point(u+offset,h+dy-.012,v,.31,.59),true)
         last=row
       }
-      cap(last,point(u+.042,h+.119,v,.74,1,.24))
+      cap(last,point(u-.012,h+.128,v,.7,.98,.1))
     }
     yield
   }
