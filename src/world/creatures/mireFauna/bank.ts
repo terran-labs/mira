@@ -144,7 +144,11 @@ function vegetation({data, sampler, grove}: WorldFaunaContext, water: number) {
 }
 
 // Share the original bank and wild plant reservations for the lifetime of this cast.
-interface MireHome { free(x: number, z: number, r: number): boolean; plan?: MirePlan }
+interface MireHome {
+  free(x: number, z: number, r: number): boolean
+  pads: readonly (Site & { scale: number })[]
+  plan?: MirePlan
+}
 const homes = new WeakMap<WorldFaunaContext, MireHome>()
 export function mireHome(ctx: WorldFaunaContext): MireHome {
   return drain(mireHomeSteps(ctx))
@@ -259,7 +263,8 @@ function* surveyMire(ctx: WorldFaunaContext): Generator<SliceStep, MireHome> {
       if (fits(bank)) { best=bank; score=distance }
     }
   }
-  if (!best) return { free, plan: undefined }
+  const pads = plants.filter(p => p.floating)
+  if (!best) return { free, pads }
   const bank = best
   const distance = (p: Site) => wrapDelta(bank.x,p.x,size)**2 + wrapDelta(bank.z,p.z,size)**2
   // The lowest leaf a frog hops to is a little over a plant's own scale up, and no more than 2.5 of it out from the stem (motion.ts).
@@ -290,5 +295,5 @@ function* surveyMire(ctx: WorldFaunaContext): Generator<SliceStep, MireHome> {
     if (p) reserved.register({ x:p.x, z:p.z, category:'wildlife', radius:9, clearance:0 })
   }
   const plan = { bank, ...(lawn ? { lawn } : {}), ...(rise ? { rise } : {}), water, frogs, offset: hash2(863,8,seed) % 120 }
-  return { free, plan }
+  return { free, pads, plan }
 }

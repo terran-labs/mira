@@ -10,8 +10,8 @@ const profile = [
   [2.8,.18,1.06,.97], [4.13,.24,.91,.88], [5.04,.4,.61,.55], [5.66,.55,0,0],
 ]
 const edges = [-5.25,-4.2,-3.12,-2.03,-.54,.69,1.73]
-const silica: Pigment = [.49,.83,.72,.36]
-const feeler: Pigment = [.6,.73,.46,.64]
+const silica: Pigment = [.72,.65,.44,.21]
+const feeler: Pigment = [.77,.76,.53,.42]
 const claw: Pigment = [.93,.54,.145,.67]
 
 export function glowShrimp(level?: number) {
@@ -39,7 +39,7 @@ export function glowShrimp(level?: number) {
     const joint = edges.includes(stations[round(u*(stations.length-1))])
     const fleck = .5+.5*cos(29*a+13*x)
     const band = joint ? d(.83,.57,.36)*fleck : .057*fleck
-    return [mix(.35,.98,band),mix(.76,.49,band),mix(.68,.13,band),.159+.36*band]
+    return [mix(.74,.98,band),mix(.84,.59,band),mix(.79,.24,band),.012+.32*band]
   },stations.length-2,d(14,8,5),(u,a) => {
     const at = stations[round(u*(stations.length-1))]
     const x = at + .19*sin(a)**2 * ramp(at,-5.85,-4.71)*(1-ramp(at,1.8,3.5))
@@ -50,10 +50,11 @@ export function glowShrimp(level?: number) {
   // Only the small organ under the carapace carries light. The narrow
   // intestinal thread visible through the abdomen is ordinary pigment.
   loft(solid,shell,(u,a) => {
-    const warm = sin(u*PI)**1.3
-    return [.34+.57*warm,.174+.19*warm,.045,.47,warm]
+    const warm = sin(u*PI)**2.6
+    return [.19+.68*warm,.102+.246*warm,.019+.029*warm,.47,warm]
   },d(12,5,3),d(9,6,5),(u,a) => {
-    const r = sin(PI*u)**.79*(.59+.63*u+.105*cos(a*3)+.12*sin(11*u))
+    // At distance the lamp must still cover a sample, even seen head on.
+    const r = d(1,1.18,3.35)*sin(PI*u)**.79*(.59+.63*u+.105*cos(a*3)+.12*sin(11*u))
     return [.74+3.45*u,.185+.245*cos(1.52*PI*u)+.515*r*cos(a),.425*r*sin(a)]
   })
   blade(solid,shell,[.237,.20,.073,.54],[
@@ -98,6 +99,7 @@ export function glowShrimp(level?: number) {
         oval(solid,shell,[.255,.156,.042,.47],[x+.14,y-.31*h,side*w*.96],[.054,.062,.037],2,4)
       }
     }
+    // Ochre reflected from the belly falls across the bases of the feet.
     const wrist = joint(thorax,'Picking legs',3.7,-.48,side*.4)
     const tips = joint(wrist,'Pincers',.78,-1.13,side*.66)
     const fingers = skin(shell,cut(wrist,[3.75,-.55,.5*side],[.11,-1,.45*side],.56),
@@ -107,7 +109,7 @@ export function glowShrimp(level?: number) {
       const end = x+2.25-.91*i, low = -2.71+.15*cos(i*2)
       const hold = i < 2 ? fingers : shell
       const wristX = mix(x,end,.79)
-      blade(glass,hold,silica,[[x,-.14,side*.32,0],[x+.05,-.81,.77*side,.099],
+      blade(glass,hold,(u) => [.84,.53+.17*u,.22+.29*u,.26-.08*u],[[x,-.14,side*.32,0],[x+.05,-.81,.77*side,.099],
         [x+.29-.23*i,-1.38,1.13*side,.079],[wristX,low+.69,z,.067],[end,low,z,0]],
         d(i < 2 ? 11 : 8,4,2),d(i < 2 ? 5 : 4,3,3))
       if (i < 2) for (const fork of [-1,1]) {

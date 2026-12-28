@@ -1478,6 +1478,32 @@ export class Minimap {
     ctx.globalAlpha = fade
     ctx.lineJoin = 'round'
     ctx.lineCap = 'round'
+    if (kind === 'glow-shrimp' || kind === 'archerfish') {
+      ctx.scale(m, m)
+      ctx.strokeStyle = '#192f30'
+      ctx.lineWidth = 1.6
+      ctx.beginPath()
+      if (kind === 'glow-shrimp') {
+        ctx.fillStyle = '#ffb34c'
+        for (let i = -1; i <= 1; i++) {
+          const x = 3.4 * i, y = i ? 1 : -2
+          ctx.moveTo(x + 1.7, y)
+          ctx.arc(x, y, 1.7, 0, Math.PI * 2)
+        }
+      } else {
+        ctx.fillStyle = '#cce2e2'
+        ctx.moveTo(-5, -2)
+        ctx.lineTo(-2.8, 0)
+        ctx.quadraticCurveTo(.4, -5, 5, -1)
+        ctx.quadraticCurveTo(2, 4.7, -2.8, .5)
+        ctx.lineTo(-5, 2)
+        ctx.closePath()
+      }
+      ctx.stroke()
+      ctx.fill()
+      ctx.restore()
+      return
+    }
     if (kind === 'dolphin' || kind === 'manatee') {
       const icon = kind === 'manatee' ? this.manatee : this.dolphin
       if (icon) {

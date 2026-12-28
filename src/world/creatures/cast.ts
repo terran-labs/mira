@@ -27,6 +27,7 @@ import type { Whereabouts } from './meet'
 import type { CreatureGroup } from './plan'
 import { MIRE_CAST } from './mireFauna'
 import { manateeSteps } from './mireFauna/manatees'
+import { lilySteps } from './mireFauna/waterLife'
 import { CHIME_CAST } from './obsidianFauna/chimeSite'
 import { FIRE_GLASS_BIRDS } from './obsidianFauna/fireBirds'
 import { TROPIC_SEA_FAMILY } from './seaFauna'
@@ -62,6 +63,7 @@ export const CAST: readonly CastFamily[] = [
   CHIME_CAST, FIRE_GLASS_BIRDS,
   WAFT,
   MANATEES,
+  { id: 'mire-water-life', matches: MIRE_CAST.matches, create: lilySteps },
   TROPIC_SEA_FAMILY, TROPIC_SHORE_BIRDS,
   ALPINE_SKY_FAMILY,
   ALPINE_BIG_CAST, BIGFOOT_CAST,

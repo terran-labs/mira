@@ -18,7 +18,8 @@ function flank(x: number, y: number) {
 // Each saddle has its own length and leans towards the tail. Rings follow
 // the edges all the way round the back, even on the small silhouette.
 const markings = [
-  [-9.77,.75,-.79], [-5.9,1.58,-.062], [-.92,1.44,-.23], [3.68,1.13,-.37], [7.88,.78,-.23],
+  [-9.54,.64,-.79,.26], [-5.9,1.38,-.062,.51], [-.92,1.27,-.23,.69],
+  [3.68,.98,-.37,.46], [7.88,.68,-.23,.33],
 ]
 
 export function archerfish(level?: number) {
@@ -32,11 +33,11 @@ export function archerfish(level?: number) {
   const hide = skin(head, cut(trunk,[6,0,0],back,2), cut(loin,[-1,0,0],back,3.3),
     cut(stock,[-6,0,0],back,2.8), cut(fan,[-10.3,0,0],back,1.7))
   const rows: number[][] = [[-10.98,0]]
-  for (const [centre,w,tip] of markings) {
-    const edge = d(.18,.28,.32)
-    rows.push([centre-w-edge,0,tip,1],[centre-w,1,tip,1])
+  for (const [centre,w,tip,taper] of markings) {
+    const edge = .5+.32*taper
+    rows.push([centre-w-edge,0,tip,taper],[centre-w,1,tip,taper])
     if (level === 0) rows.push([centre,1,tip,0])
-    rows.push([centre+w,1,tip,-1],[centre+w+edge,0,tip,-1])
+    rows.push([centre+w,1,tip,-taper],[centre+w+edge,0,tip,-taper])
   }
   rows.push([9.85,0],[11.3,0],[12.7,0],[13.7,0],[14.5,0],[14.89,0],[15,0])
   const rowAt = (u: number) => rows[Math.round(u*(rows.length-1))]
@@ -54,7 +55,7 @@ export function archerfish(level?: number) {
     const [at,,tip=0,edge=0] = rowAt(u)
     const up = cos(a), k = 1 - ramp(up,tip-.09,tip+.48)
     const bow = (.22*sin(at*.67)+.15)*(1-up*up)*ramp(at,-10.88,-8.61)
-    const x = at + .59*k*edge + (tip ? bow : 0)
+    const x = at + k*edge + (tip ? bow : 0)
     const [top,bottom,w] = along(profile,x)
     return [x,mix(bottom,top,.5+.5*up),w*sin(a)]
   })
