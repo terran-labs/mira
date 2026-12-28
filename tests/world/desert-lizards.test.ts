@@ -6,6 +6,7 @@ import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { harness } from '../vehicles2/harness'
 import { period, gridStart, courtStart, circuitStart, runStart, chaseSeconds, restStart, pace } from '../../src/world/creatures/drylandFauna/lizards/games'
+import { hammockSteps } from '../../src/world/creatures/drylandFauna/lizards/hammocks'
 import { court, courtMaterials } from '../../src/world/creatures/drylandFauna/lizards/court'
 import { revs, footprints, inspect, makeRoom, stride, visitor, topSpeed } from '../../src/world/creatures/drylandFauna/lizards/traffic'
 import { world } from '../../src/world/creatures/drylandFauna/lizards/habitat'
@@ -45,6 +46,21 @@ const games=schedule(5)
 const site={x:0,y:1,z:0,dx:1,dz:0,seed:5,shore:true}
 
 describe('Desert lizards',()=>{
+  it('updates the weave when a sleeper settles or leaves, and holds it when paused',()=>{
+    const slings=drain(hammockSteps(games.rock,false,true))
+    const position=slings.geometry.getAttribute('position') as T.BufferAttribute
+    try {
+      const empty=position.version
+      slings.settle([1,0,0,1])
+      const asleep=position.version
+      expect(asleep).toBeGreaterThan(empty)
+      slings.settle([1,0,0,1])
+      expect(position.version).toBe(asleep)
+      slings.settle()
+      expect(position.version).toBeGreaterThan(asleep)
+    } finally { slings.geometry.dispose() }
+  })
+
   it('settles four separate beds at night, wakes with a stretch and seeks shade in a fixed noon',()=>{
     const previous=[sunTimeOfDay.value,sunDayLength.value]
     const home=schedule(site.seed,site,1024)

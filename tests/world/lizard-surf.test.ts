@@ -27,7 +27,7 @@ import { territories, world } from '../../src/world/creatures/drylandFauna/lizar
 import { paddleGeometry, shedding } from '../../src/world/creatures/drylandFauna/lizards/paddles'
 import { descent, leafOuting, surfParty } from '../../src/world/creatures/drylandFauna/lizards/surf'
 import { surfCrew } from '../../src/world/creatures/drylandFauna/lizards/surfCrew'
-import { passage } from '../../src/world/creatures/drylandFauna/lizards/surfTrail'
+import { passage, surfTrail } from '../../src/world/creatures/drylandFauna/lizards/surfTrail'
 import { sharedTerrain } from './sharedTerrain'
 
 // A steering or pickup check must not accidentally watch a sleeping family.
@@ -177,6 +177,24 @@ describe('Surfing a fallen paddle leaf',()=>{
       resetCreatureEvents()
       setCreatureRoom(undefined)
     }
+  })
+
+  it('sends the groove as it forms and fades, but never repeats an unchanged frame',()=>{
+    const {site,outing:run,h}=slope(),trail=surfTrail(new T.Group(),h,false,undefined)
+    const colour=trail.mesh.geometry.getAttribute('color') as T.BufferAttribute
+    function draw(t:number) {
+      trail.begin(0,0)
+      trail.draw(site,run,t,Infinity,Infinity)
+      trail.finish()
+      return colour.version
+    }
+    try {
+      const empty=draw(run.launch)
+      const moving=draw(run.stop)
+      expect(moving).toBeGreaterThan(empty)
+      expect(draw(run.stop)).toBe(moving)
+      expect(draw(run.stop+1)).toBeGreaterThan(moving)
+    } finally { trail.dispose() }
   })
 
   it('leaves no groove beyond the point of a stop, or for a rider waiting at the crest',()=>{

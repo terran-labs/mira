@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { uploadChanged } from '../../../../fx/updateRanges'
 import { groundColour } from '../../../../vehicles/effects/groundTone'
 import { GROUND_SHADE_ORDER } from '../../groundShade'
 import type { WorldFaunaContext } from '../../worldFauna'
@@ -25,7 +26,7 @@ export function surfTrail(top:T.Group,ground:Ground,mobile:boolean,drawn:WorldFa
   const rows=101, cols=5, capacity=4*rows*cols
   const g=new T.BufferGeometry(), indices:number[]=[]
   const points=new T.BufferAttribute(new Float32Array(3*capacity),3)
-  const colours=new T.BufferAttribute(new Float32Array(4*capacity),4).setUsage(T.DynamicDrawUsage)
+  const colours=new T.BufferAttribute(new Float32Array(4*capacity),4).setUsage(T.StreamDrawUsage)
   const [r,gold,b]=groundColour(1,'sand')
   for(let i=0;i<capacity;i++) {
     const j=i%cols, k=i-cols
@@ -103,7 +104,7 @@ export function surfTrail(top:T.Group,ground:Ground,mobile:boolean,drawn:WorldFa
     if(changed) g.computeVertexNormals()
     if(!mesh.visible) return
     g.setDrawRange(0,count*(rows-1)*(cols-1)*6)
-    colours.needsUpdate=true
+    uploadChanged(colours,count*rows*cols)
   }
   // The covered draw needs a normal attribute even before the first ride.
   g.setAttribute('normal',new T.BufferAttribute(new Float32Array(capacity*3),3))

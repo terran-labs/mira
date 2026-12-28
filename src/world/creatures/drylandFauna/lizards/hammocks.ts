@@ -139,20 +139,22 @@ export function* hammockSteps(plan: SlabPlan, fine: boolean, mobile: boolean, he
     yield
   }
   const geometry = new T.BufferGeometry()
-  const positions = new T.Float32BufferAttribute(p,3).setUsage(T.DynamicDrawUsage)
+  const positions = new T.Float32BufferAttribute(p,3).setUsage(T.StreamDrawUsage)
   geometry.setAttribute('position',positions)
   geometry.setAttribute('color',new T.Float32BufferAttribute(c,3))
   geometry.setIndex(indices)
   geometry.computeVertexNormals()
   const last = [0,0,0,0]
   function settle(load?: readonly number[]) {
+    let changed=false
     for (let i=0;i<4;i++) {
       const w=load?.[i] ?? 0
       if (w===last[i]) continue
       last[i]=w
       for (let j=first[i];j<first[i+1];j++) positions.setY(j,p[j*3+1]-weight[j]*w)
-      positions.needsUpdate=true
+      changed=true
     }
+    if(changed) positions.needsUpdate=true
   }
   function showHeap(visible:boolean) { geometry.setDrawRange(0,visible ? geometry.index!.count : fabric) }
   return {geometry,settle,showHeap}
