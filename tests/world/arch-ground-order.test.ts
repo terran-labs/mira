@@ -34,7 +34,7 @@ import { Trees } from '../../src/world/terrain/trees'
 import '../../src/world/water/params'
 import { sharedTerrain } from './sharedTerrain'
 
-type Ground = Pick<ProceduralTerrain, 'worldArchSite'> & {
+type Ground = Pick<ProceduralTerrain, 'worldArchSite' | 'spreadSlowWork'> & {
   data: TerrainData; prepared: Map<string, unknown>; seed: number; sampler: HeightSampler; trees: Pick<Trees, 'rebuildSteps' | 'syncColliders'>; game: { world: RAPIER.World }
   settleGround(): void; rebuildSteps(token: number): Generator<unknown>
   buildSteps(boot?: BootGround): Generator<unknown>; generate(): TerrainData; unsubscribe(): void; dispose(): void
@@ -66,6 +66,52 @@ function firstWorld(game: object, seed: number, fresh: () => TerrainData): Groun
 }
 
 describe('world arch ground (#993)', () => {
+  it('ice: a cancelled crossing leaves no new ground, a finished one has the same ice and solids as a whole rebuild', () => {
+    const seed = canonicalSeed('ice')
+    applyPlanet('ice', seed, { source: 'preset', fresh: true })
+    params.set(worldArch.def.id, true, 'preset')
+    snapSeaLevel()
+    const settings = currentTerrainSettings()
+    const fresh = () => structuredClone(sharedTerrain(seed, settings, { sealed: true }))
+    const whole = ground(seed, fresh), staged = ground(seed, fresh)
+    whole.rebuildSteps(0).next()
+    const data = fresh(), holes = applyRealHoleOpenings(data)!
+    data.worldArch = whole.worldArchSite()
+    staged.prepared.set(terrainKey(seed, settings), { data, seam: 0, ms: 1, realHoles: serializeRealHoleState(holes) })
+    const world = staged.game.world
+    staged.building = 1
+    staged.spreadSlowWork(true, () => true)
+    const cancelled = staged.rebuildSteps(1)
+    const old = staged.data
+    while (!world.colliders.len() && !cancelled.next().done) { /* reach the first new chunks */ }
+    expect(world.colliders.len()).toBeGreaterThan(0)
+    expect(staged.data).toBe(old)
+    world.forEachCollider(c => expect(c.isEnabled()).toBe(false))
+    staged.spreadSlowWork(false)
+    expect(world.colliders.len()).toBe(0)
+    cancelled.return(undefined)
+
+    staged.spreadSlowWork(true, () => true)
+    const crossing = staged.rebuildSteps(1)
+    while (staged.data === old && !crossing.next().done) { /* reach the swap */ }
+    const solids = (page: Ground) => {
+      const list: number[][] = []
+      page.game.world.forEachCollider(c => {
+        const { x, y, z } = c.translation()
+        expect(c.isEnabled()).toBe(true)
+        list.push([c.shapeType(), x, y, z])
+      })
+      return list.sort()
+    }
+    expect(staged.data).toBe(data)
+    expect(staged.worldArchSite()).toEqual(whole.worldArchSite())
+    expect(staged.leads.tops?.every((height, i) => height === whole.leads.tops?.[i])).toBe(true)
+    expect(solids(staged)).toEqual(solids(whole))
+    crossing.return(undefined)
+    world.free()
+    whole.game.world.free()
+  }, 60_000)
+
   it.each(offered)('%s: the arch stands in one place on first load, on a rebuild and from the worker', recipe => {
     const seed = canonicalSeed(recipe)
     applyPlanet(recipe, seed, { source: 'preset', fresh: true })

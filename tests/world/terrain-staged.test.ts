@@ -63,7 +63,7 @@ describe('a staged terrain rebuild', () => {
   /** A ProceduralTerrain that rebuilds its ground and nothing else, but for what `over` gives it. */
   function page(over: object) {
     const settings = currentTerrainSettings(), fresh = () => structuredClone(sharedTerrain(7, settings, { sealed: true }))
-    const quiet = new Proxy({}, { get: (_, name) => name === 'slowSteps' ? function* () {} : () => {} }), data = fresh(), noStone: TerrainStaticObstacle[] = []
+    const quiet = new Proxy({}, { get: (_, name) => name === 'slowSteps' || name === 'rebuildSteps' ? function* () {} : () => {} }), data = fresh(), noStone: TerrainStaticObstacle[] = []
     const names = ['look', 'volcanics', 'monument', 'spaceBases', 'spawnPad', 'benthic', 'seabed', 'sunken', 'badlandsFlora', 'obsidianFlora', 'arches', 'caverns', 'glowWorms', 'rtin',
       'cascadeFerns', 'tropicFlora', 'grottos', 'mireFlora', 'biomeFlora', 'marsRocks', 'outcroppings', 'lakeFloor', 'glacialFlora', 'marsPebbles', 'cover']
     return Object.assign(Object.create(ProceduralTerrain.prototype), {
@@ -160,6 +160,49 @@ describe('a staged terrain rebuild', () => {
     unseen.hiding = false
     expect(unseen.wake(null, 0)).toBe(true)
     expect(solid()).toEqual([10, 20, 30, 40])
+  }, 60_000)
+
+  it('shows a whole rock with its solids even when the crossing picture leaves halfway through it', async () => {
+    await initPhysics()
+    const rebuild = (how: 'whole' | 'covered' | 'interrupted') => {
+      const world = createWorld(9.81), high = 5000
+      const drawn: number[] = []
+      const outcroppings = {
+        *rebuildSteps() {
+          for (const x of [10, 20]) {
+            drawn.push(x)
+            world.createCollider(RAPIER.ColliderDesc.ball(1).setTranslation(x, high, 0))
+            yield
+          }
+        },
+        rebuild() { for (const _ of this.rebuildSteps()) { /* all at once */ } },
+      }
+      const t = page({ game: { world }, outcroppings, building: 1, prepare() {} })
+      const unseen = t.unseen = new UnseenSolids(world)
+      if (how !== 'whole') t.spreadSlowWork(true, () => true)
+      const steps = t.rebuildSteps(1)
+      while (!drawn.length && !steps.next().done) { /* reach the rocks */ }
+      if (how === 'interrupted') {
+        expect(drawn).toEqual([10])
+        t.spreadSlowWork(false)
+        expect(drawn).toEqual([10, 20])
+        steps.return(undefined)
+      } else for (const _ of steps) { /* finish the crossing */ }
+      const rocks: number[] = []
+      unseen.hiding = false
+      unseen.wake(null, 0)
+      world.forEachCollider(c => {
+        if (c.translation().y !== high) return
+        expect(c.isEnabled()).toBe(true)
+        rocks.push(c.translation().x)
+      })
+      world.free()
+      return { drawn, rocks: rocks.sort() }
+    }
+    const whole = rebuild('whole')
+    expect(whole).toEqual({ drawn: [10, 20], rocks: [10, 20] })
+    expect(rebuild('covered')).toEqual(whole)
+    expect(rebuild('interrupted')).toEqual(whole)
   }, 60_000)
 
   /**
