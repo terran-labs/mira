@@ -110,10 +110,6 @@ export interface TintControls {
 
 export type PlayerTint = TintPair & { skin?: string }
 export type TintKey = keyof PlayerTint
-const skinTones = [
-  ['Gecko Orange', DEFAULT_SKIN], ['Sand', '#e7b676'], ['Leaf', '#83bb43'],
-  ['Lagoon', '#21bfad'], ['Orchid', '#aa79e6'], ['Coral', '#eb5975'],
-] as const
 
 /** Shared player colour controls used by the Game card and V switcher modal. */
 export function createTintControls(options: TintControlsOptions): TintControls {
@@ -139,23 +135,6 @@ export function createTintControls(options: TintControlsOptions): TintControls {
     tint.append(swatch)
     inputs.push(input)
   }
-  const tones = document.createElement('div')
-  tones.className = 'wi-skin-tones'
-  tones.setAttribute('role', 'group')
-  tones.setAttribute('aria-label', 'Skin Tone presets')
-  const presets = skinTones.map(([name, color]) => {
-    const button = document.createElement('button')
-    button.type = 'button'
-    button.title = name
-    button.setAttribute('aria-label', name)
-    const chip = document.createElement('span')
-    chip.setAttribute('style', 'background-color: ' + color)
-    button.append(chip)
-    button.addEventListener('click', () => options.onColor('skin', color), listenerOpts)
-    tones.append(button)
-    return button
-  })
-  tint.append(tones)
   if (options.onRandomize || options.onOpenPalette) {
     const actions = document.createElement('span')
     actions.className = 'wi-tint-actions'
@@ -182,7 +161,6 @@ export function createTintControls(options: TintControlsOptions): TintControls {
   }
   const sync = (colors: PlayerTint) => {
     const skin = colors.skin ?? DEFAULT_SKIN
-    presets.forEach((button, i) => button.setAttribute('aria-pressed', String(skinTones[i][1] === skin)))
     const active = typeof document !== 'undefined' ? document.activeElement : null
     for (const input of inputs) {
       const key = input.dataset.tint as TintKey
