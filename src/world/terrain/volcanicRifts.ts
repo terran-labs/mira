@@ -15,7 +15,7 @@ export function exposedGlass(height: Signal, up: Signal, rock: Signal, flow: Sig
 /** How open to the sky glass lies that stands `up` (its normal's height): 0 on a sheared face, 1 on an open slope. */
 const openGlass = (up: Signal): Signal => smoothstep(GLASS_OPEN[0], GLASS_OPEN[1], up)
 
-/** Holds down the sun's own highlight on open glass, and nothing else: the sky, the lamps and the daylight stay as they are. */
+/** Holds down the sun's own highlight on glass, and nothing else: the sky, the lamps and the daylight stay as they are. */
 class OpenGlassLighting extends THREE.PhysicalLightingModel {
   constructor(private readonly kept: Signal) { super() }
 
@@ -28,8 +28,8 @@ class OpenGlassLighting extends THREE.PhysicalLightingModel {
 }
 
 /** The lighting of ground that carries `glass`; a road is swept, and `paved` keeps its shine. */
-export const openGlassLighting = (up: Signal, glass: Signal, paved: Signal): THREE.NodeMaterial['setupLightingModel'] => Object.assign(
-  () => new OpenGlassLighting(float(1).sub(openGlass(up).mul(glass).mul(float(1).sub(paved)).mul(1 - GLASS_FLASH))),
+export const openGlassLighting = (up: Signal, glass: Signal, paved: Signal): (() => THREE.PhysicalLightingModel) => Object.assign(
+  () => new OpenGlassLighting(float(1).sub(mix(1 - GLASS_FLASH.sheared, 1 - GLASS_FLASH.open, openGlass(up)).mul(glass).mul(float(1).sub(paved)))),
   // Lets the sun's node skip ground turned away from it, as it does for the standard material (terminatorNodes.ts).
   { frontFacesOnly: true },
 )
