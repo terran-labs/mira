@@ -123,8 +123,8 @@ describe('the air pocket answers only a query that asks from inside it', () => {
     expect(new PlacementCache().placements(DOME, { look: 0, ground: () => 0 })).toHaveLength(1)
   })
 
-  it('is the same on beta and production: off', () => {
-    expect(seabedDome.def.default).toBe(false)
+  it('is the same on beta and production: on', () => {
+    expect(seabedDome.def.default).toBe(true)
     expect((seabedDome.def as { betaDefault?: unknown }).betaDefault).toBeUndefined()
   })
 })

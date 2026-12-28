@@ -1067,8 +1067,14 @@ export class BuildMode {
 
   /** Why this world has no room for a piece, in the card's words, or null. Without one, for the piece in hand wherever it goes. */
   private roomRule(piece: Parameters<typeof pieceWeight>[0] = { k: this.kind.id }): string | null {
+    if (pieceKind(piece.k)?.seabed && this.domesWith() > MAX_DRY_POCKETS) return `This world has all ${MAX_DRY_POCKETS} seabed domes it can keep dry. Remove one to build another.`
     const counts = pieceWeight(piece), left = MAX_PIECES - piecesCount(this.now.p)
     return counts <= left ? null : left > 0 ? `This counts as ${counts} pieces, and this world has room for ${left} more.` : 'This world is full. Remove a piece to build another.'
+  }
+
+  /** How many seabed domes would stand here with these as well: by default, with one more. */
+  private domesWith(more: readonly { k: string }[] = [{ k: 'seabed' }]): number {
+    return [...this.now.p, ...more].filter(p => pieceKind(p.k)?.seabed).length
   }
 
   /** True for a player building in a world somebody else started. */
@@ -1427,6 +1433,7 @@ export class BuildMode {
     if (!pieces.length) { this.refuse('This base stands under the sea. Set it down in deep water.'); return }
     const count = piecesCount(pieces), { used, most } = this.guest ? this.host.room!.allowance('piece') : { used: piecesCount(this.now.p), most: MAX_PIECES }
     if (used + count > most) { this.refuse(`This base counts as ${count} pieces, and there is room for ${Math.max(0, most - used)} more here.`); return }
+    if (pieces.some(p => pieceKind(p.k)?.seabed) && this.domesWith(pieces) > MAX_DRY_POCKETS) { this.refuse(`This world can keep ${MAX_DRY_POCKETS} seabed domes dry, and with this base it would have more.`); return }
     if (this.host.arriving?.()) { this.refuse('Someone is just arriving. One moment.'); return }
     if (pieces.some(p => this.blockedByVehicle(p))) { this.refuse('A vehicle is in the way. Set it down somewhere else, or wait until it is clear.'); return }
     for (const p of pieces) { const why = this.guestRule('p', p); if (why) { this.refuse(why); return } }
