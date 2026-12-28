@@ -5,6 +5,7 @@ import * as diagnostics from '../../src/core/diagnostics'
 import type { FarGroup } from '../../src/core/farGroup'
 import type { Game, System } from '../../src/core/Game'
 import { drain } from '../../src/core/sliced'
+import { groveFloor } from '../../src/world/terrain/groveFernSites'
 import { createForestWalker } from '../../src/world/creatures/bigfootAlpine'
 import { createCast } from '../../src/world/creatures/cast'
 import { GOLDEN_TROUT } from '../../src/world/creatures/goldenTrout'
@@ -137,14 +138,31 @@ it('keeps a site found in play private until the hollow can be drawn', async () 
     game.camera.lookAt(log.x, log.y, log.z)
     game.camera.updateMatrixWorld()
     const issue = vi.spyOn(diagnostics, 'recordEntryWarmIssue')
-    walker.update(2)
+    // Start work after the first landing, then hand back the controls.
+    // The second pause must stop scheduled slices too, with no partial site.
+    const day = walker.walker!.day!
+    const clearing = game.scene.getObjectByName('Redwood hollow')!
+    vi.useFakeTimers()
+    try {
+      walker.update(2)
+      const work = walker.house.stage(day.site,day)
+      expect(work.steps().next().done).toBe(false)
+      game.landingSettled = false
+      await vi.advanceTimersByTimeAsync(50)
+      walker.update(2.1)
+      expect(work.done).toBe(false)
+      expect(clearing.visible).toBe(false)
+      expect(groveFloor(ctx.data)).toBeUndefined()
+      expect(walker.house.obstacles).toBeUndefined()
+      game.landingSettled = true
+      await vi.advanceTimersByTimeAsync(100)
+      expect(work.done).toBe(true)
+    } finally { vi.useRealTimers() }
     expect(issue).not.toHaveBeenCalled()
     expect(walker.home).toBeUndefined()
     expect(walker.house.obstacles).toBeUndefined()
     expect(walker.whereabouts('bigfoot-home', 2)).toBeUndefined()
     finish()
-    const day = walker.walker!.day!
-    await vi.waitFor(() => expect(walker.house.stage(day.site,day).done).toBe(true))
     walker.update(2.5)
     expect(walker.home).toBeUndefined()
     expect(walker.house.obstacles).toBeUndefined()

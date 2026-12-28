@@ -4,7 +4,7 @@ import { resolvedQualityProfile } from '../../core/quality'
 import { faunaRange } from '../../../shared/faunaParams'
 import { nearestImage } from '../../../shared/wrap'
 import { retire } from '../../core/retire'
-import { LateJob } from '../../core/sliced'
+import { LateJob, nextFrame, type SliceStep } from '../../core/sliced'
 import { applyCurve, markStaticCurveTree } from '../curve'
 import { lodDitherKeep, lodFadeValue } from '../lod/lodFadeNode'
 import { LodField, lodViewFactor, registerLodKind, wantedLevel } from '../lod/lodTransitions'
@@ -39,6 +39,24 @@ function sample() {
   g.setIndex([0,1,2])
   g.computeVertexNormals()
   return g
+}
+
+/** The landing can settle twice, once for the view and again when control
+ * returns. Check each slice, including jobs already running at handover. */
+export function homeJob(game: WorldFaunaContext['game'], work: Generator<SliceStep,void>) {
+  return new LateJob((function* () {
+    try {
+      for (;;) {
+        if (game.worldInView && game.landingSettled === false) {
+          yield nextFrame()
+          continue
+        }
+        const step = work.next()
+        if (step.done) return
+        yield step.value
+      }
+    } finally { work.return() }
+  })())
 }
 
 export function redwoodHome({ game, data, sampler, grove, groveAtlas }: WorldFaunaContext) {
@@ -100,8 +118,8 @@ export function redwoodHome({ game, data, sampler, grove, groveAtlas }: WorldFau
   const inRange = (place:BigfootHomeSite) => distance(place) < HOLLOW_RANGE * faunaRange.value
   type Shape = { body:T.BufferGeometry; finds?:T.BufferGeometry; pollen:number; move:ReturnType<typeof movableFinds> }
 
-  // Nothing in this parcel owns a live mesh, a reservation or a collider
-  // until the frame that publishes it. A stroke may supersede it at any yield.
+  // Carve off scene. The view, reservations and colliders must change
+  // together, even if another stroke interrupts the carving.
   function prepare(place:BigfootHomeSite, day?:HomeDay) {
     const first = wantedLevel(distance(place)*lodViewFactor(camera.fov),levels.reaches(),-1,0)
     const bounds = new T.Box3()
@@ -117,8 +135,8 @@ export function redwoodHome({ game, data, sampler, grove, groveAtlas }: WorldFau
         bounds.union(geometry.boundingBox!)
       }
     }
-    const entry = new LateJob(carve(first))
-    const more = new LateJob((function* () {
+    const entry = homeJob(game,carve(first))
+    const more = homeJob(game,(function* () {
       for (let i=0;i<views.length;i++) if (i!==first) {
         yield* carve(i)
         mount(i,parts[i]!)

@@ -6,7 +6,7 @@ import { FarGroup } from '../../core/farGroup'
 import { flashSwitches } from '../../core/flashSwitches'
 import { resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
-import { drain, LateJob, orTakenBack, runSliced } from '../../core/sliced'
+import { drain, LateJob, orTakenBack } from '../../core/sliced'
 import { markStaticCurveTree } from '../curve'
 import { worldPeople, worldVehicles } from '../people'
 import { dayNow } from '../sky/dayCycle'
@@ -17,7 +17,7 @@ import { keepGroveFloor, type GroveFloor } from '../terrain/groveFernSites'
 import { hasAlpineFaunaHabitat } from '../terrain/worldTraits'
 import { bigfootMaterials, bigfootSpecies, bigfootSteps } from './bigfoot'
 import { redwoodSurvey, type RedwoodSurvey } from './bigfootGrove'
-import { HOLLOW_RANGE, redwoodHome } from './bigfootHome'
+import { HOLLOW_RANGE, homeJob, redwoodHome } from './bigfootHome'
 import { bigfootHomeSite, type BigfootHomeSite } from './bigfootHomeSite'
 import { guardWalker } from './bigfootShield'
 import { bigfootGround, bigfootPlacement, bigfootSeed, bigfootSliceMs, forestView, type BigfootTrail } from './bigfootTrail'
@@ -80,7 +80,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
   // Rank the same sites once. No walking grid or path search for a distant
   // arrival. An edited world may need both the original and the new survey.
   let survey: RedwoodSurvey
-  let entry: LateJob | undefined
+  let entry: LateJob | undefined, planning: LateJob | undefined
   // A log can stand by the patrol stop (25 m), beside a route (32 m)
   // or beyond a doorway (22 m to the tree, its flare, 22 m and the log).
   const possible = (eye: { x: number; z: number }) => !survey?.tried.length ||
@@ -153,13 +153,12 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     const here = now
     const valid = () => !disposed && here === now && sameWorld(here.sampler.data, data)
     const ranked = survey
-    const steps = homeSteps(here, ranked ? { ...TRAIL, plan: ctx => bigfootPlacement(ctx,ranked) } : TRAIL)
-    while (valid() && !selected) {
-      const step = steps.next()
-      if (step.done) selected = step.value
-      else yield
+    if (!selected) {
+      const recipe = ranked ? { ...TRAIL, plan: (ctx: WorldFaunaContext) => bigfootPlacement(ctx,ranked) } : TRAIL
+      const result = yield* homeSteps(here,recipe)
+      if (!valid()) return
+      selected = result
     }
-    if (!valid()) return
     survey = undefined
     if (!selected?.plan) { removeHome(); return }
     // A fallback log and its pollen can lie outside the saved walk.
@@ -293,7 +292,8 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     const settled = game.worldInView && game.landingSettled !== false
     if (!started && settled && !game.isPaused) {
       started = true
-      void runSliced(search(), bigfootSliceMs).catch(error => console.warn('Bigfoot trail search failed', error))
+      planning = homeJob(game,search())
+      void planning.sliced(bigfootSliceMs)
     }
     if (!trail || !walker) {
       if (home) house.update(0)
@@ -357,6 +357,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     now = { ...after, arrival: undefined }
     data = after.data
     survey = undefined
+    planning?.drop()
     entry?.drop()
     entry = undefined
     releaseFloor?.()
@@ -398,6 +399,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     releaseBody()
   }
   function releaseBody() {
+    planning?.drop()
     entry?.drop()
     stopHearing()
     restorePath?.()
