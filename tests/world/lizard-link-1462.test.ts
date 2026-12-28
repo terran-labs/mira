@@ -11,6 +11,7 @@ import { PLANETS } from '../../src/world/planetRecipes'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { faunaGround } from '../../src/world/terrain/faunaGround'
+import { period } from '../../src/world/creatures/drylandFauna/lizards/games'
 import { LIZARDS } from '../../src/world/creatures/drylandFauna/lizards'
 import { sharedTerrain } from './sharedTerrain'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
@@ -23,6 +24,15 @@ beforeEach(()=>{
   sunDayLength.value=0
   return ()=>{ sunDayLength.value=day; sunTimeOfDay.value=hour; sunSpatialScale.value=scale }
 })
+
+// The posed model runs from the snout to 8.4 cm past the last tail joint.
+function ends(a:T.Object3D,eye:Parameters<typeof meetThrough>[0],aspect:number,size:number) {
+  const project=(joint:string,x:number)=>{
+    const p=a.getObjectByName(joint)!.localToWorld(new T.Vector3(x,0,0))
+    return meetThrough(eye,p.x,p.y,p.z,aspect,size)
+  }
+  return [project('head',10),project('whip 6',-8.4)]
+}
 
 // A start tested against sand alone could pass while every actual visit
 // fell back to the chase camera, with the Buggy hiding the family.
@@ -86,14 +96,8 @@ describe('Arriving beside the oasis',()=>{
             a.position.x-p.x,a.position.z-p.z)<.01)).sort((a,b)=>distance(a)-distance(b))
           expect(pair,say).toHaveLength(2)
           expect(distance(pair[0]),say).toBeCloseTo(Math.min(...residents.map(distance)),2)
-          // Measure the actual posed animal. The model runs from x=35
-          // on the snout to x=-56, 8.4 cm past the last tail joint.
           for(const a of pair) {
-            const project=(joint:string,x:number)=>{
-              const p=a.getObjectByName(joint)!.localToWorld(new T.Vector3(x,0,0))
-              return meetThrough(eye,p.x,p.y,p.z,aspect,data.size)
-            }
-            const nose=project('head',10),tail=project('whip 6',-8.4)
+            const [nose,tail]=ends(a,eye,aspect,data.size)
             for(const point of [nose,tail]) {
               expect(point.ahead,say).toBeGreaterThan(0)
               expect(Math.abs(point.at-.5),say).toBeLessThan(.5)
@@ -103,6 +107,7 @@ describe('Arriving beside the oasis',()=>{
               const share=Math.abs(nose.at-tail.at)
               console.info('Nearest',say,a.name,distance(a),share)
               if(aspect<1) expect(share,say).toBeGreaterThanOrEqual(1/6)
+              if(aspect===16/9) expect(share,say).toBeGreaterThanOrEqual(1/9)
             }
           }
         }
@@ -124,6 +129,31 @@ describe('Arriving beside the oasis',()=>{
           const f=i/16, x=eye.x+(guide.x-eye.x)*f,z=eye.z+(guide.z-eye.z)*f
           expect(terrain.meetClear(x,z,.15,eye.y+(chest-eye.y)*f),say).toBe(true)
           expect(Math.hypot(parking.x-x,parking.z-z),say).toBeGreaterThan(2.6)
+        }
+      }
+      if (seed===907400) {
+        // A held view cannot follow a resident who goes for a swim.
+        // Keep at least one whole lizard on screen through the changeover.
+        for(const aspect of screens) for(let t=0;t<period;t+=period/24) {
+          now=t-MEET_LATER
+          const parked=terrain.meetStart('desert-lizard',aspect)?.position
+          now=t
+          const start=parked && terrain.meetStart('desert-lizard',aspect,[],0,parked)
+          if(!start?.position || !start.pose) throw Error('No home view at '+t+' on '+aspect)
+          const eye=start.pose
+          camera.position.set(eye.x,eye.y,eye.z)
+          for(const age of [0,6]) {
+            now=t+age
+            fauna.update(now)
+            let widest=0
+            scene.traverseVisible(a=>{
+              if(!/^Desert lizard [0-3]$/.test(a.name)) return
+              const [nose,tail]=ends(a,eye,aspect,data.size)
+              if([nose,tail].every(p=>p.ahead>0 && p.at>0 && p.at<1 && p.up>0 && p.up<1))
+                widest=Math.max(widest,Math.abs(nose.at-tail.at))
+            })
+            expect(widest,'No whole resident at '+now+' on '+aspect).toBeGreaterThan(0)
+          }
         }
       }
       if (seed===907400 || seed===558900) {

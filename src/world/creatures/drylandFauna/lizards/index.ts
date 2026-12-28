@@ -79,7 +79,7 @@ function sunView(site:Site, rock:ReturnType<typeof slabPlan>, positions:readonly
   const shoulder=entry.side<0 ? 0 : 1
   const {u,v}=rock.spots[shoulder]
   const eye=world(site,u+1,v+entry.side*2.32)
-  return {entry,eye:{...eye,y:level+1.4},subjects:[a.p,b.p],
+  return {entry,fov:39,eye:{...eye,y:level+1.4},subjects:[a.p,b.p],
     aim:{...world(site,(a.u+b.u)/2,(a.v+b.v)/2),y:level+.09}}
 }
 
