@@ -69,15 +69,15 @@ export const CONIFER_VARIANTS: readonly ConiferVariantDef[] = [
   { form: 'young', fitted: true, twig: 'young', seed: 4, stem: YOUNG_STEM },
   { form: 'hemlock', fitted: true, twig: 'fir', seed: 8, stem: PINE_STEM },
   // Bank broadleaves: a small alder and a thicket.
-  { form: 'alder', twig: 'alder', stems: 1, seed: 9, stem: ALDER_STEM },
+  { form: 'alder', fitted: true, twig: 'alder', stems: 1, seed: 9, stem: ALDER_STEM },
   { form: 'alderShrub', twig: 'alder', seed: 11, stem: ALDER_STEM },
   // Treeline krummholz: a low wind-flagged mat with one leader on the collider's axis.
   { form: 'krumMat', twig: 'fir', seed: 12, stem: KRUM_STEM },
   // Riparian broadleaves on the lake's banks and islets (Track 1, riparianTree.ts): an aspen, a
   // cottonwood and a willow leaning over the water. They stand on conifer stems (FIR_STEM).
-  { form: 'aspen', twig: 'aspen', seed: 13, stem: FIR_STEM },
-  { form: 'cottonwood', twig: 'aspen', seed: 15, stem: FIR_STEM },
-  { form: 'willow', twig: 'willow', seed: 16, stem: FIR_STEM },
+  { form: 'aspen', fitted: true, twig: 'aspen', seed: 13, stem: FIR_STEM },
+  { form: 'cottonwood', fitted: true, twig: 'aspen', seed: 15, stem: FIR_STEM },
+  { form: 'willow', fitted: true, twig: 'willow', seed: 16, stem: FIR_STEM },
   // A tall ragged Sierra pine among the firs and hemlocks (Track 1).
   { form: 'sierraPine', fitted: true, twig: 'sierra', seed: 17, stem: FIR_STEM },
   // Coast redwoods (#1044), 62 m at unit scale: a giant with a broken top and a second leader, a
