@@ -796,7 +796,7 @@ const PLANT_FLOATS = 16
 /** Floats per shape vertex in the merged shape buffer: position, colour and aShape, a vec4 each. */
 const SHAPE_FLOATS = 12
 
-export interface CoverEntry { batch: Batch; shape: THREE.BufferGeometry; reach: number }
+export interface CoverEntry { batch: Batch; shape: THREE.BufferGeometry; reach: number; stands?: LayerSpec['stands'] }
 
 /**
  * Every plant batch of a world in one draw call instead of one per shape: 12 to 17 draws a frame
@@ -834,6 +834,8 @@ export class MergedCover {
   private readonly verts: Int32Array
   private readonly shapeAt: Int32Array
   private readonly reaches: Float64Array
+  /** Per batch, how it leaves at the end of its reach (standing). */
+  private readonly stands: Float64Array
   /** Per batch: where its plants were sorted round (the camera then), and the farthest plant from there. */
   private readonly centre: Float64Array
   private readonly farR: Float64Array
@@ -860,6 +862,7 @@ export class MergedCover {
     const n = entries.length
     this.plantAt = new Int32Array(n); this.verts = new Int32Array(n); this.shapeAt = new Int32Array(n)
     this.reaches = new Float64Array(n)
+    this.stands = new Float64Array(n)
     this.centre = new Float64Array(n * 2); this.farR = new Float64Array(n)
     this.keyStart = new Int32Array(n * (KEYS + 1))
     this.keyLow = new Float32Array(n * KEYS); this.keyHigh = new Float32Array(n * KEYS)
@@ -880,7 +883,8 @@ export class MergedCover {
     this.shapes = new THREE.StorageBufferAttribute(new Float32Array(Math.max(1, shapeVerts) * SHAPE_FLOATS), 4)
     this.fill(entries)
     // Rows: (first vertex, first plant, vertices per plant, first shape vertex); unused rows
-    // start past any vertex. Reach rows: the row's layer's reach terms, as attributeInputs makes them.
+    // start past any vertex. Reach rows: the row's layer's reach terms, as attributeInputs makes them,
+    // and how its plants leave (standing).
     this.rows = Array.from({ length: MAX_COVER_ROWS }, () => new THREE.Vector4(1e9, 0, 1, 0))
     this.reachRows = Array.from({ length: MAX_COVER_ROWS }, () => new THREE.Vector4(1, 5, 1 / 0.47, 0))
     // TSL's array elements are dynamically typed, as everywhere the shaders here index one.
@@ -919,6 +923,8 @@ export class MergedCover {
       drawnReach: reachScale.mul(reachRow.x) as unknown as CoverF,
       invBandReach: invReachScale.mul(reachRow.y) as unknown as CoverF,
       invFarReach: invReachScale.mul(reachRow.z) as unknown as CoverF,
+      // Only a world with plants that stand asks: every other world's shader text is what it was.
+      ...(entries.some((e) => e.stands) ? { stands: reachRow.w as unknown as CoverF } : {}),
     }
     // A name no other meadow has, kept for this one's life (#1247). three builds one graph for each name
     // and hands it, buffers included, to every material that gives the same one. The graph here holds
@@ -953,8 +959,9 @@ export class MergedCover {
     this.batches = entries.map((e) => e.batch)
     const shapeArr = this.shapes.array as Float32Array
     shapeArr.fill(0)
-    entries.forEach(({ batch, shape: g, reach }, i) => {
+    entries.forEach(({ batch, shape: g, reach, stands }, i) => {
       this.reaches[i] = reach
+      this.stands[i] = standing(stands)
       batch.merged = (b) => this.take(i, b)
       const index = g.index, pos = g.getAttribute('position'), col = g.getAttribute('color'), sh = g.getAttribute('aShape')
       for (let v = 0; v < this.verts[i]; v++) {
@@ -1088,7 +1095,7 @@ export class MergedCover {
       if (row + 1 > written) written = row + 1
       const reach = this.reaches[i]
       rows[row].set(first, this.plantAt[i] + from, this.verts[i], this.shapeAt[i])
-      reachRows[row].set(reach, 5 / reach, 1 / (0.47 * reach), 0)
+      reachRows[row].set(reach, 5 / reach, 1 / (0.47 * reach), this.stands[i])
       first += (to - from) * this.verts[i]
       row++
     }
@@ -2562,10 +2569,49 @@ interface CoverInputs {
   /** Where this vertex's blade reads the track map, from the plant's middle (packTrackFoot). */
   trackFoot: CoverF
   drawnReach: CoverF; invBandReach: CoverF; invFarReach: CoverF
+  /** How the plant leaves at the end of its reach (standing); absent where every plant shrinks. */
+  stands?: CoverF
+}
+
+/** LayerSpec.stands as the shader reads it: 1 leaning leaves, 0 upright stalks, -1 shrinks to its root. */
+const standing = (stands: LayerSpec['stands']): number => (stands === 'leaves' ? 1 : stands === 'stalks' ? 0 : -1)
+
+/**
+ * A plant that stands (LayerSpec.stands) comes in over the last fifth of the treadmill's reach before its
+ * own end, at its full height all the way: first as slivers in the colour of the ground, which open
+ * to their width, then in its own colour, and its glow comes last, so no dot of light swells on the way
+ * in. Each pair is where that part starts and ends, as shares of that fifth from the plant's end.
+ */
+const ARRIVE_WIDTH = [0, 0.7] as const, ARRIVE_COLOUR = [0.2, 1.2] as const, ARRIVE_GLOW = [0.6, 1.5] as const
+/** What a plant that does not stand has come: past every part above. */
+const ARRIVED = 9
+
+/**
+ * The size of a plant drawn `d` metres from the eye, nearer than `goneAt` where it ends, and for plants
+ * that stand how far in it has come (0 at its end, 1 a fifth of the reach nearer). A plant that stands has its
+ * full size wherever it is drawn. Statements of the vertex stage; exported so that a test can run them.
+ */
+export function plantSize({ full, d, goneAt, dReach, invBandReach, glow, stands }: Record<'full' | 'd' | 'goneAt' | 'dReach' | 'invBandReach' | 'glow', GroundNode> & { stands?: GroundNode }): { size: GroundNode; come: GroundNode | null } {
+  const fadeStart = goneAt.sub(dReach.mul(0.2)).toVar()
+  const size = float(full).toVar()
+  // ~75% of visible grass tufts lie closer than fadeStart: skip fade Hermite there.
+  const shrink = () => { size.mulAssign(invHermite(d, fadeStart, invBandReach)) }
+  const come = stands ? float(ARRIVED).toVar() : null
+  if (come) {
+    If(stands.greaterThan(-0.5), () => { come.assign(goneAt.sub(d).mul(invBandReach)) }).ElseIf(d.greaterThan(fadeStart), shrink)
+  } else {
+    If(d.greaterThan(fadeStart), shrink)
+  }
+  // All three vertices of a detail blade carry the same negative glow marker.
+  // Shrink them together at the plant origin using the current eye distance.
+  If(glow.lessThan(0), () => {
+    size.mulAssign(hermite(detailEnd.sub(d), 0, 1 / 5))
+  })
+  return { size, come }
 }
 
 /** One layer's batches drawn by instancing: plant data per instance, the shape per vertex, the reach as constants. */
-function attributeInputs(reach: number): CoverInputs {
+function attributeInputs(reach: number, stands?: LayerSpec['stands']): CoverInputs {
   return {
     origin: attribute<'vec3'>('aOrigin', 'vec3'),
     param: attribute<'vec4'>('aParam', 'vec4'),
@@ -2578,16 +2624,18 @@ function attributeInputs(reach: number): CoverInputs {
     drawnReach: reachScale.mul(reach),
     invBandReach: invReachScale.mul(5 / reach),
     invFarReach: invReachScale.mul(1 / (0.47 * reach)),
+    // A uniform, so leaves and stalks are one shader text and one pipeline.
+    ...(stands ? { stands: uniform(standing(stands)) as unknown as CoverF } : {}),
   }
 }
 
-function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: THREE.Texture | null = null): THREE.MeshStandardNodeMaterial {
-  return coverMaterialFrom(attributeInputs(reach), look, coverMap)
+function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: THREE.Texture | null = null, stands?: LayerSpec['stands']): THREE.MeshStandardNodeMaterial {
+  return coverMaterialFrom(attributeInputs(reach, stands), look, coverMap, stands ? `:${stands}` : '')
 }
 
-/** `ownName` is added to the shader's name when `inputs` read buffers that belong to this material alone (MergedCover). */
+/** `ownName` is added to the shader's name when `inputs` read buffers that belong to this material alone (MergedCover), or when its plants stand. */
 function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, coverMap: THREE.Texture | null = null, ownName = ''): THREE.MeshStandardNodeMaterial {
-  const { origin, param, plantTint, groundAttr, local, baseColor, shape, trackFoot } = inputs
+  const { origin, param, plantTint, groundAttr, local, baseColor, shape, trackFoot, stands } = inputs
   const sway = shape.x
   const tintMix = shape.y
   const glow = shape.z
@@ -2601,8 +2649,11 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
   // behind, outside the horizontal cone, or past goneAt to zero size (>60% of the 360-degree treadmill).
   const { drawnReach, invBandReach, invFarReach } = inputs
   const invShadeSpan = invReachScale.mul(1 / (0.45 * SHADE_REACH))
-  const sizeDist = Fn(() => {
-    const out = vec2(0, 0).toVar()
+  // Its size and its distance, and for plants that stand how far in they have come (ARRIVE_WIDTH).
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const sizeDist: any = Fn(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const out: any = stands ? vec3(0, 0, 0).toVar() : vec2(0, 0).toVar()
     const viewOrigin = cameraViewMatrix.mul(vec4(origin, 1)).toVar()
     const inView = viewOrigin.z.lessThanEqual(2.5).and(viewOrigin.x.abs().lessThanEqual(viewOrigin.z.negate().max(0).mul(1.85).add(5.0)))
     If(inView, () => {
@@ -2611,24 +2662,18 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
       const d2 = viewOrigin.xyz.dot(viewOrigin.xyz).toVar()
       If(d2.lessThan(goneAt.mul(goneAt)), () => {
         const d = d2.sqrt().toVar()
-        const fadeStart = goneAt.sub(dReach.mul(0.2)).toVar()
-        const sz = float(param.y).toVar()
-        // ~75% of visible grass tufts lie closer than fadeStart: skip fade Hermite there.
-        If(d.greaterThan(fadeStart), () => {
-          sz.mulAssign(invHermite(d, fadeStart, invBandReach))
-        })
-        // All three vertices of a detail blade carry the same negative glow marker.
-        // Shrink them together at the plant origin using the current eye distance.
-        If(glow.lessThan(0), () => {
-          sz.mulAssign(hermite(detailEnd.sub(d), 0, 1 / 5))
-        })
-        out.assign(vec2(sz, d))
+        const { size: sz, come } = plantSize({ full: param.y, d, goneAt, dReach, invBandReach, glow, stands })
+        out.assign(come ? vec3(sz, d, come) : vec2(sz, d))
       })
     })
     return out
   })().toVar()
-  const size = sizeDist.x
-  const dist = sizeDist.y
+  /** How far one part of a standing plant's arrival has come at this vertex, 0 to 1. */
+  const arrived = ([from, to]: readonly [number, number]) => hermite(sizeDist.z, from, 1 / (to - from))
+  /** `share` of a plant's own colour or glow, held back while a standing plant comes in. */
+  const held = (share: GroundNode, part: readonly [number, number]): GroundNode => (stands ? share.mul(arrived(part)) : share)
+  const size = sizeDist.x as CoverF
+  const dist = sizeDist.y as CoverF
   const tipness = sway.min(1).toVar()
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0, side: THREE.DoubleSide })
   // Named so a pipeline built for it can be told from any other's (tools/veg-blend-shots.mjs).
@@ -2643,7 +2688,23 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
     If(sz.greaterThan(0.001), () => {
       const c = cos(param.x).toVar()
       const s = sin(param.x).toVar()
-      out.assign(vec3(local.x.mul(c).add(local.z.mul(s)), local.y, local.z.mul(c).sub(local.x.mul(s))).mul(sz))
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      let at: any = local
+      if (stands) {
+        // Narrowed about its own axis at this height: an upright stalk's is over its foot, and a leaf's lies
+        // in the upright plane through the plant's middle and its foot, which it leans out along.
+        at = vec3(local).toVar()
+        If(sizeDist.z.lessThan(ARRIVE_WIDTH[1]), () => {
+          const foot = trackFootNode(trackFoot).toVar()
+          const away = foot.length().max(1e-4).toVar()
+          const along = foot.div(away).toVar()
+          const flat = vec2(local.x, local.z).toVar()
+          const axis = along.mul(mix(away, flat.dot(along), tintMix.mul(stands))).toVar()
+          const thin = mix(axis, flat, arrived(ARRIVE_WIDTH)).toVar()
+          at.assign(vec3(thin.x, local.y, thin.y))
+        })
+      }
+      out.assign(vec3(at.x.mul(c).add(at.z.mul(s)), at.y, at.z.mul(c).sub(at.x.mul(s))).mul(sz))
     })
     return out
   })().toVar()
@@ -2831,7 +2892,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
               })
             })
           }
-          out.assign(vec4(own, local.y.mul(sz), float(1).sub(far.mul(0.55)), dense))
+          out.assign(vec4(own, local.y.mul(sz), held(float(1).sub(far.mul(0.55)), ARRIVE_COLOUR), dense))
         })
         return out
       })())
@@ -2874,7 +2935,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
             const dReach = drawnReach.toVar()
             const far = float(0).toVar()
             If(dist.greaterThan(dReach.mul(0.45)), () => { far.assign(hermite(dist, dReach.mul(0.45), invFarReach)) })
-            const showMine = own.mul(float(1).sub(far.mul(0.55)))
+            const showMine = held(own.mul(float(1).sub(far.mul(0.55))), ARRIVE_COLOUR)
             col.assign(mix(soilCol, mine, showMine))
           })
           const h = local.y.mul(sz).toVar()
@@ -2933,7 +2994,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
       const dReach = drawnReach.toVar()
       const far = float(0).toVar()
       If(dist.greaterThan(dReach.mul(0.45)), () => { far.assign(hermite(dist, dReach.mul(0.45), invFarReach)) })
-      const g = glow.mul(float(1).sub(far)).toVar()
+      const g = held(glow.mul(float(1).sub(far)), ARRIVE_GLOW).toVar()
       If(g.greaterThan(0.001), () => {
         const rawMine = baseColor.mul(mix(vec3(1), plantTint, tintMix)).toVar()
         const mine = vec3(rawMine).toVar()
@@ -3840,14 +3901,15 @@ export class GroundCover implements System {
     const boulderProx = (shoreField || multiLakeShoreAt) ? sierraShoreBoulderProximity(data) : null
     const boulderHit: ShoreBoulderProximity = { inside: false, rim: 0 }
     this.layers = specs.map((spec, i) => {
-      // Layers on the same grid share a material: it depends only on the treadmill's reach.
+      // Layers on the same grid share a material: it depends only on the treadmill's reach and on how its plants leave.
       const reach = spec.n * spec.spacing * 0.5
       let m: THREE.Material | undefined = spec.motes
         ? (this.flyLook ??= data.settings.look === MIRE_LOOK ? mireFlyMaterial() : fireflyMaterial(reach, reachScale))
-        : this.material.find((x) => x.userData.reach === reach)
+        : this.material.find((x) => x.userData.reach === reach && x.userData.stands === spec.stands)
       if (!m) {
-        const made = coverMaterial(reach, this.look, this.coverTex)
+        const made = coverMaterial(reach, this.look, this.coverTex, spec.stands)
         made.userData.reach = reach
+        made.userData.stands = spec.stands
         this.material.push(made)
         m = made
       }
@@ -4257,7 +4319,7 @@ export class GroundCover implements System {
       this.layers.forEach((layer, i) => {
         if (layer.kind === 'motes') return
         const spec = specs[i], reach = spec.n * spec.spacing * 0.5
-        for (const batch of layer.allBatches) entries.push({ batch, shape: batch.shape, reach })
+        for (const batch of layer.allBatches) entries.push({ batch, shape: batch.shape, reach, stands: spec.stands })
       })
       if (kept?.adopt(entries)) { this.merged = kept; kept = null }
       else if (entries.length > 0) {

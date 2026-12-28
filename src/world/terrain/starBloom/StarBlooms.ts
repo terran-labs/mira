@@ -3,6 +3,7 @@ import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { retire } from '../../../core/retire'
 import { nearestImage, wrapCoord, wrapDistance } from '../../../../shared/wrap'
 import { qualityBudget, qualityLevel, resolvedQualityProfile } from '../../../core/quality'
+import { LodRing } from '../../lod/lodRing'
 import { LOD_FADE_SHOWN, lodFadeValue } from '../../lod/lodFadeNode'
 import { LOD_REFERENCE_FOV, lodEdge, LodField, lodViewFactor, registerLodKind, solidMask } from '../../lod/lodTransitions'
 import { forestOccupancy } from '../forest'
@@ -16,6 +17,7 @@ import type { RAPIER } from '../../../core/physics'
 import { AstraFloraPhysics, cachedAstraChainShape } from '../astraFloraPhysics'
 import { clearLandChainPatch, landChainPatch, showStemBend } from '../chainSlots'
 import { bloomGeometry, bloomStem } from './bloomGeometry'
+import { MIRE_PHONE_REACH, MIRE_DESKTOP_REACH } from '../mireFlora/reach'
 import { bloomSurface, paintVeins } from './bloomSurface'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
@@ -89,9 +91,11 @@ export const STAR_BLOOM_LOD = registerLodKind({
  * the meshes already compiled. Shaping the ground makes the world again in play (#542). New ones each time
  * would build their shaders in view: an instanced mesh shares its own with no other.
  */
-export interface BloomSkin { masked: boolean; atlas: ReturnType<typeof paintVeins>; surface: ReturnType<typeof bloomSurface>; beds: ReturnType<typeof bedsFor> }
+export type BloomSkin = ReturnType<typeof bloomSkin>
 export function freeBloomSkin(skin: BloomSkin | undefined): void {
   if (!skin) return
+  for (const { mesh } of skin.outer) clearLandChainPatch(mesh.userData.chainPatch)
+  skin.ring.clear()
   for (const { mesh } of skin.beds) {
     clearLandChainPatch(mesh.userData.chainPatch)
     mesh.removeFromParent()
@@ -103,13 +107,12 @@ export function freeBloomSkin(skin: BloomSkin | undefined): void {
 }
 
 /** One mesh a level, with room for `most` plants. */
-function bedsFor({ material }: ReturnType<typeof bloomSurface>, most: number, masked: boolean) {
+function bedsFor({ material }: ReturnType<typeof bloomSurface>, most: number) {
   return levels.map(level => {
     const geometry = bloomGeometry(level)
     const pose = new T.InstancedBufferAttribute(new Float32Array(most * 4), 4)
     geometry.setAttribute('bloomPose', pose)
     const fade = new T.InstancedBufferAttribute(new Float32Array(most).fill(LOD_FADE_SHOWN), 1)
-    if (masked) geometry.setAttribute('lodFade', fade)
     const mesh = new T.InstancedMesh(geometry, material, most)
     mesh.userData.chainPatch = landChainPatch()
     mesh.name = 'Mire star-bloom ' + level
@@ -120,6 +123,23 @@ function bedsFor({ material }: ReturnType<typeof bloomSurface>, most: number, ma
   })
 }
 
+function bloomSkin(atlas: ReturnType<typeof paintVeins>, masked: boolean) {
+  const surface = bloomSurface(atlas, false)
+  const beds = bedsFor(surface, MOST)
+  const ring = new LodRing()
+  let edge: typeof surface | undefined
+  const edgeMaterial = () => (edge = bloomSurface(atlas, true)).material
+  const outer = beds.map(tier => {
+    const mesh = ring.copy(tier.mesh, edgeMaterial)
+    mesh.userData.chainPatch = landChainPatch()
+    const pose = new T.InstancedBufferAttribute(new Float32Array(MOST * 4), 4)
+    mesh.geometry.setAttribute('bloomPose', pose)
+    const fade = mesh.geometry.getAttribute('lodFade') as T.InstancedBufferAttribute
+    return { ...tier, mesh, pose, fade }
+  })
+  return { atlas, masked, surface, beds, outer, both: [...beds, ...outer], ring, get edge() { return edge } }
+}
+
 /** Construct only on world entry. All tiers share one shader, atlas and clock. */
 export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: WaterIn,
   grottos: readonly Site[], paint = paintVeins, world?: RAPIER.World, kept?: { skin?: BloomSkin }) {
@@ -127,17 +147,19 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
   if (!sites.length) return null
   const size = sampler.data.size
   const masked = solidMask(resolvedQualityProfile() === 'mobile')
-  const fresh = (): BloomSkin => { const atlas = paint(802), surface = bloomSurface(atlas, masked); return { masked, atlas, surface, beds: bedsFor(surface, MOST, masked) } }
+  const fresh = () => bloomSkin(paint(802), masked)
   if (kept?.skin && kept.skin.masked !== masked) { freeBloomSkin(kept.skin); kept.skin = undefined }
   const skin = kept ? kept.skin ??= fresh() : fresh()
-  const { surface, beds: tiers } = skin
+  const { surface, beds: tiers, ring, outer, both } = skin
   const field = new LodField(STAR_BLOOM_LOD, sites.length)
-  for (const { mesh, pose, fade } of tiers) {
+  for (const { mesh, pose, fade } of both) {
     // Whatever stood here before is laid anew.
     pose.array.fill(0)
     fade.array.fill(LOD_FADE_SHOWN)
     pose.needsUpdate = fade.needsUpdate = true
     mesh.visible = false
+  }
+  for (const { mesh } of tiers) {
     mesh.count = 0
     scene.add(mesh)
   }
@@ -177,7 +199,7 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
       if (!Number.isFinite(eye.x + eye.y + eye.z)) return
       const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
       const small = resolvedQualityProfile() === 'mobile' || qualityLevel.value <= 2
-      const far = small ? 105 : 220
+      const far = small ? MIRE_PHONE_REACH : MIRE_DESKTOP_REACH
       view.small = small
       view.detail = qualityBudget(resolvedQualityProfile()).detail
       const reaches = STAR_BLOOM_LOD.reaches(), zoom = lodViewFactor(fov)
@@ -185,8 +207,15 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
         surface.seconds.value += safeDt
         if (Number.isFinite(daylight)) surface.daylight.value = daylight
       }
+      ring.start(scene)
+      const edgeSurface = skin.edge
+      if (edgeSurface) {
+        edgeSurface.seconds.value = surface.seconds.value
+        edgeSurface.daylight.value = surface.daylight.value
+      }
+      const active = ring.ready ? both : tiers
       const validPlayer = player && Number.isFinite(player.x + player.y + player.z) ? player : undefined
-      for (const tier of tiers) {
+      for (const tier of active) {
         clearLandChainPatch(tier.mesh.userData.chainPatch)
         tier.count = 0
         tier.moved = tier.changed = tier.faded = false
@@ -202,12 +231,13 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
           p.response = T.MathUtils.damp(p.response, target, 1.8, safeDt)
           if (Math.abs(p.response - target) < .0001) p.response = target
         }
-        if (d > far) continue
+        if (d >= far) continue
         const level = field.step(index, d * zoom / p.scale, safeDt, reaches), mix = field.mix[index]
-        // The last stretch before the end of the reach shrinks a plant into the ground.
-        const scale = p.scale * lodEdge(d, far)
-        for (const leaving of masked && mix < 1 ? [false, true] : [false]) {
-          const tier = tiers[leaving ? field.from[index] : level]
+        const scale = p.scale, left = lodEdge(d, far, index)
+        const changing = ring.ready && masked && mix < 1
+        const batch = changing || (ring.ready && left < 1) ? outer : tiers
+        for (const leaving of changing ? [false, true] : [false]) {
+          const tier = batch[leaving ? field.from[index] : level]
           const { mesh, pose, fade } = tier
           const i = tier.count++
           showStemBend(mesh.userData.chainPatch, i, tilt, shape.neck, scale, root.set(x, p.y, z))
@@ -221,14 +251,14 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
             pose.setXYZW(i, p.yaw, scale, p.phase, p.response)
             tier.changed = true
           }
-          const share = masked ? lodFadeValue(mix, leaving) : LOD_FADE_SHOWN
+          const share = changing ? lodFadeValue(mix, leaving, left) : left
           if (fade.array[i] !== Math.fround(share)) {
             fade.array[i] = share
             tier.faded = true
           }
         }
       }
-      for (const { mesh, pose, fade, count, moved, changed, faded } of tiers) {
+      for (const { mesh, pose, fade, count, moved, changed, faded } of active) {
         mesh.visible = count > 0
         mesh.count = count
         if (moved) mesh.instanceMatrix.needsUpdate = true
@@ -237,6 +267,8 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
       }
     },
     dispose() {
+      for (const { mesh } of both) clearLandChainPatch(mesh.userData.chainPatch)
+      ring.hide()
       physics.dispose()
       for (const { mesh } of tiers) mesh.removeFromParent()
       if (!kept) freeBloomSkin(skin)

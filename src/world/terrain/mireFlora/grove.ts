@@ -6,6 +6,7 @@ import { retire } from '../../../core/retire'
 import { nearestImage, wrapCoord } from '../../../../shared/wrap'
 import type { RAPIER } from '../../../core/physics'
 import { qualityBudget, qualityLevel, resolvedQualityProfile } from '../../../core/quality'
+import { LodRing } from '../../lod/lodRing'
 import { lodLevelMesh, placeLod, uploadLod, type LodLevelMesh } from '../../lod/lodInstances'
 import { LOD_REFERENCE_FOV, lodEdge, LodField, lodViewFactor, registerLodKind, solidMask } from '../../lod/lodTransitions'
 import {
@@ -28,8 +29,9 @@ import { padMovers } from '../padMovers'
 import { paintVeins, surface } from './surface'
 import type { FloraWheels } from '../springFlora'
 import { lobeSites } from './lobeSites'
+import { MIRE_PHONE_REACH, MIRE_DESKTOP_REACH } from './reach'
 import { lobeSurface } from './lobeSurface'
-import { lobeGrove } from './lobeGrove'
+import { lobeBeds, lobeGrove } from './lobeGrove'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 
@@ -83,11 +85,14 @@ export function mireSites(now: HeightSampler, water: WaterIn, grottos: readonly 
 }
 
 /** The rain catchers and ripple pads, laid round the giants and the blooms the marsh was made with. `giants`: those standing, where the caller has them. */
-export function mireLobes(now: HeightSampler, water: WaterIn, grottos: readonly Site[], giants?: ReturnType<typeof mireSites>) {
+function lobePlan(now: HeightSampler, water: WaterIn, grottos: readonly Site[], giants?: ReturnType<typeof mireSites>) {
   const made = madeGround(now), level: Water = (x, z) => water(x, z, made.data)
-  if (now === made) return lobeSites(now, level, grottos, giants ?? mireSites(now, water, grottos))
-  const laid = laidOnce(now, `mire cups ${roundStands(grottos)}`, () => lobeSites(made, level, grottos, mireLaid(now, water, grottos)))
-  return standing(now, water, laid, p => ({ radius: p.radius, up: .985, dry: 2, road: ROAD_FLAT_HALF + p.radius + 2, trees: 2 }))
+  return laidOnce(now, `mire cups ${roundStands(grottos)}`, () =>
+    lobeSites(made, level, grottos, (made === now && giants) || mireLaid(now, water, grottos)))
+}
+
+export function mireLobes(now: HeightSampler, water: WaterIn, grottos: readonly Site[], giants?: ReturnType<typeof mireSites>) {
+  return standing(now, water, lobePlan(now, water, grottos, giants), p => ({ radius: p.radius, up: .985, dry: 2, road: ROAD_FLAT_HALF + p.radius + 2, trees: 2 }))
 }
 
 export function mirePlantStack(p: Plant) {
@@ -188,26 +193,63 @@ export const MIRE_LOD = registerLodKind({
   reaches: () => [(view.small ? 18 : 40) * view.detail, (view.small ? 50 : 105) * view.detail],
 })
 
-/** The atlas and materials, kept by MireFlora across worlds made again: see BloomSkin (StarBlooms.ts). */
+/** Both sets of meshes live as long as their materials. A stroke moves or
+ * hides instances. Undo can restore every plant on the original ground. */
 export interface GroveSkin {
   atlas: ReturnType<typeof paintVeins>; masked: boolean
   skin: ReturnType<typeof surface>; afloat: ReturnType<typeof surface>; cups?: ReturnType<typeof lobeSurface>
+  ring: LodRing
+  batches: Map<Kind, { levels: LodLevelMesh[]; bounds: T.Sphere }>
+  lobes?: ReturnType<typeof lobeBeds>
+  warmMeshes: T.InstancedMesh[]
   free(): void
 }
-function groveSkin(masked: boolean): GroveSkin {
-  const atlas = paintVeins(802), skin = surface(atlas, masked)
-  // Pads and lotuses ride the drawn water, which the land plants' shader has no need to read.
-  const own: GroveSkin = {
-    atlas, masked, skin, afloat: surface(atlas, masked, skin),
-    free: () => { for (const material of [skin.material, own.afloat.material, own.cups]) material?.dispose(); deferTextureDispose(atlas) },
+
+function groveSkin(masked: boolean, plan: readonly Plant[]): GroveSkin {
+  const atlas = paintVeins(802), skin = surface(atlas, false)
+  // Only the floating plants need the drawn water. Both masks share the solid clock.
+  const afloat = surface(atlas, false, skin), ring = new LodRing()
+  const landEdge = () => surface(atlas, true, undefined, skin).material
+  const waterEdge = () => surface(atlas, true, skin).material
+  const batches: GroveSkin['batches'] = new Map()
+  for (const kind of species) {
+    const capacity = plan.filter(p => p.kind === kind).length
+    if (!capacity) continue
+    const floats = kind === 'lotus' || kind === 'pad'
+    const mat = (floats ? afloat : skin).material
+    const tiers = ([0, 1, 2] as const).map(i => lodLevelMesh(i === 0 ? growTimber(grow, kind) : grow(kind, i, 802), mat, capacity,
+      'Mire flora ' + kind + ' ' + levels[i], { tinted: false, masked: false }))
+    const shape = tiers[0].mesh.geometry
+    shape.computeBoundingSphere()
+    batches.set(kind, { levels: tiers, bounds: shape.boundingSphere! })
+    for (const b of tiers) ring.add(b, floats ? waterEdge : landEdge, masked)
   }
-  return own
+  return {
+    atlas, masked, skin, afloat, batches, ring, warmMeshes: [],
+    free() {
+      ring.clear()
+      this.lobes?.free()
+      for (const mesh of this.warmMeshes) { mesh.removeFromParent(); retire(mesh) }
+      for (const batch of batches.values()) for (const { mesh } of batch.levels) {
+        mesh.removeFromParent()
+        retire(mesh)
+        mesh.geometry.dispose()
+      }
+      for (const material of [skin.material, afloat.material, this.cups]) material?.dispose()
+      deferTextureDispose(atlas)
+    },
+  }
 }
-/** The skin kept from the last grove, unless this one is drawn another way. */
-function claimSkin(kept: { skin?: GroveSkin } | undefined, masked: boolean): GroveSkin {
-  if (!kept) return groveSkin(masked)
-  if (kept.skin && kept.skin.masked !== masked) { kept.skin.free(); kept.skin = undefined }
-  return kept.skin ??= groveSkin(masked)
+
+function claimSkin(kept: { skin?: GroveSkin } | undefined, masked: boolean, plan: readonly Plant[]): GroveSkin {
+  if (!kept) return groveSkin(masked, plan)
+  const old = kept.skin
+  if (old && (old.masked !== masked || species.some(kind =>
+    plan.filter(p => p.kind === kind).length > (old.batches.get(kind)?.levels[0].mesh.instanceMatrix.count ?? 0)))) {
+    old.free()
+    kept.skin = undefined
+  }
+  return kept.skin ??= groveSkin(masked, plan)
 }
 
 export function createGrove(scene: T.Scene, sampler: HeightSampler, level: WaterIn, grottos: readonly Site[],
@@ -217,20 +259,12 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
   const here: Water = (x, z) => level(x, z, sampler.data)
   const size = sampler.data.size
   const masked = solidMask(resolvedQualityProfile() === 'mobile')
-  const own = claimSkin(kept, masked), { atlas, skin, afloat } = own, floats = (kind: Kind) => kind === 'lotus' || kind === 'pad'
-  const batches = new Map<Kind, { levels: LodLevelMesh[]; bounds: T.Sphere }>()
-  for (const kind of species) {
-    const capacity = sites.filter(p => p.kind === kind).length
-    if (!capacity) continue
-    const mat = (floats(kind) ? afloat : skin).material
-    const tiers = ([0, 1, 2] as const).map(i => lodLevelMesh(i === 0 ? growTimber(grow, kind) : grow(kind, i, 802), mat, capacity,
-      'Mire flora ' + kind + ' ' + levels[i], { tinted: false, masked }))
-    const shape = tiers[0].mesh.geometry
-    shape.computeBoundingSphere()
-    batches.set(kind, { levels: tiers, bounds: shape.boundingSphere! })
-    for (const b of tiers) scene.add(b.mesh)
-  }
+  const plan = sampler.data.made ? mireLaid(sampler, level, grottos) : sites
+  const own = claimSkin(kept, masked, plan)
+  const { atlas, skin, afloat, ring, batches, warmMeshes } = own
   const all = [...batches.values()].flatMap(b => b.levels)
+  for (const { mesh } of all) scene.add(mesh)
+  for (const mesh of warmMeshes) scene.add(mesh)
   const items = sites.map((p, index) => {
     const { levels: tiers, bounds } = batches.get(p.kind)!
     return {
@@ -279,6 +313,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
     })
   }
   const lobes = mireLobes(sampler, level, grottos, sites)
+  const plannedLobes = sampler.data.made ? lobePlan(sampler, level, grottos) : lobes
   const feet = new SceneryOccupancy(size)
   for (const { kind, x, z, scale } of [...sites, ...lobes]) {
     if (kind in FOOT) feet.register({ x, z, radius: FOOT[kind as keyof typeof FOOT] * scale, clearance: 0, category: kind })
@@ -287,7 +322,13 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
     x, y, z, radius: (kind === 'ripple' ? .74 : 1.1) * scale,
     height: (kind === 'ripple' ? 1.6 : 5.7) * scale,
   })), springPlants)
-  const cups = lobes.length ? lobeGrove(scene, lobes, size, own.cups ??= lobeSurface(atlas, skin, masked), { field: new LodField(MIRE_LOD, lobes.length), masked }, physics.floraSprings) : null
+  if (plannedLobes.length && !own.lobes) {
+    own.cups ??= lobeSurface(atlas, skin, false)
+    own.lobes = lobeBeds(plannedLobes, own.cups, masked, () => lobeSurface(atlas, skin, true))
+  }
+  const cups = plannedLobes.length ? lobeGrove(scene, lobes, size, own.cups!, {
+    field: new LodField(MIRE_LOD, lobes.length), masked, beds: own.lobes,
+  }, physics.floraSprings) : null
   const CELL = 32
   const cellsPerSide = Math.max(1, Math.round(size / CELL))
   const half = size * 0.5
@@ -303,7 +344,6 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
   }
   const ordered: typeof items = []
   const matrix = new T.Matrix4(), sphere = new T.Sphere()
-  const warmMeshes: T.InstancedMesh[] = []
   const warmPos = new T.Vector3(), warmQuat = new T.Quaternion(), warmScale = new T.Vector3(0.001, 0.001, 0.001)
   return {
     sites, skin, afloat, cups, feet,
@@ -348,10 +388,12 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
         skin.daylight.value = T.MathUtils.clamp(sun * 5, 0, 1)
       }
       const small = resolvedQualityProfile() === 'mobile' || qualityLevel.value <= 2
-      const far = small ? 111 : 210, farSq = far * far
+      const far = small ? MIRE_PHONE_REACH : MIRE_DESKTOP_REACH, farSq = far * far
       view.small = small
       view.detail = qualityBudget(resolvedQualityProfile()).detail
       const reaches = MIRE_LOD.reaches(), zoom = lodViewFactor(fov)
+      ring.start(scene)
+      ring.reset()
       for (const b of all) b.mesh.count = 0
       ordered.length = 0
       const visit = (list: typeof items) => {
@@ -362,7 +404,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
           item.z = nearestImage(p.z, eye.z, size)
           if (item.pad) { item.x += item.pad.ox; item.z += item.pad.oz }
           item.d = (item.x - eye.x) ** 2 + (item.z - eye.z) ** 2 + (p.y - eye.y) ** 2
-          if (item.d <= farSq) ordered.push(item)
+          if (item.d < farSq) ordered.push(item)
         }
       }
       const span = Math.ceil((far + 16) / CELL)
@@ -391,28 +433,26 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
           // At rest here: the drawn waves lift it where it is drawn (surface.ts).
           if (dt > 0) item.y = water + .035
         }
-        // The last stretch before the end of the reach shrinks a plant into the ground or the water.
-        const scale = p.scale * lodEdge(distance, far)
+        const scale = p.scale
         composeTiltedMatrix(matrix, x, item.y - .12 * (pad?.sink ?? 0), z, p.yaw + (pad?.turn ?? 0), scale, scale, scale, item.tilt)
         if (frustum && !frustum.intersectsSphere(sphere.copy(item.bounds).applyMatrix4(matrix))) continue
         field.step(item.index, distance * zoom / item.size, dt, reaches)
-        placeLod(item.tiers, field, item.index, matrix, null)
+        placeLod(item.tiers, field, item.index, matrix, null, lodEdge(distance, far, item.index))
       }
       for (const b of all) uploadLod(b)
+      ring.upload()
     },
     dispose() {
       cups?.dispose()
       physics.dispose()
-      for (const warmMesh of warmMeshes.splice(0)) {
-        warmMesh.removeFromParent()
-        retire(warmMesh)
-      }
+      if (!kept) return own.free()
+      ring.hide()
+      for (const mesh of warmMeshes) mesh.removeFromParent()
       for (const { mesh } of all) {
+        mesh.visible = false
+        mesh.count = 0
         mesh.removeFromParent()
-        retire(mesh)
-        mesh.geometry.dispose()
       }
-      if (!kept) own.free()
     },
   }
 }

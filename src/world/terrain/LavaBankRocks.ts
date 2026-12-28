@@ -29,6 +29,7 @@ import { lavaBankRocks } from '../../../shared/previewParams'
 import { nearestImage } from '../../../shared/wrap'
 import { applyCurve, markStaticCurveTree } from '../curve'
 import { lodDitherKeep } from '../lod/lodFadeNode'
+import { LodRing } from '../lod/lodRing'
 import { lodLevelMesh, type LodLevelMesh, placeLod, uploadLod } from '../lod/lodInstances'
 import { lodEdge, LodField, lodViewFactor, registerLodKind, solidMask } from '../lod/lodTransitions'
 import { hash2 } from './noise'
@@ -277,7 +278,7 @@ export class LavaBankRocks {
   private readonly frustum = new THREE.Frustum()
   private readonly sphere = new THREE.Sphere()
   private readonly matrix = new THREE.Matrix4()
-  private readonly scale = new THREE.Vector3()
+  private readonly ring = new LodRing()
   /** Stones planted for the world now drawn, whatever share of them shows. */
   planted = 0
 
@@ -286,11 +287,15 @@ export class LavaBankRocks {
     // Every stone carries its own place, so nothing here moves: kept out of the per-render matrix walk (staticMatrix.ts).
     freezeMatrix(this.group)
     parent.add(this.group)
+    this.material = this.stoneMaterial(false)
+  }
+
+  private stoneMaterial(masked: boolean) {
     const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.7, metalness: 0 })
     material.name = 'Lava bank stones'
     if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'underwater'
     useAdaptiveRoughEnvironment(material, 0.84)
-    if (this.masked) material.maskNode = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
+    if (masked) material.maskNode = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
     const p = positionWorld as N
     // Hoist per-stone camera distance to a vertex varying so bankGround, fine-noise fade, and rockFade
     // share one vertex sqrt() instead of a per-fragment length().
@@ -332,7 +337,7 @@ export class LavaBankRocks {
       return bank.light.mul(1.15).mul(rockFade)
     })(), vec3(0))
     applyCurve(material)
-    this.material = material
+    return material
   }
 
   /** Throw away the stones and plant them for a world. */
@@ -386,7 +391,8 @@ export class LavaBankRocks {
     if (planted.length > this.room) this.shapes ??= [3, 1].map(bankStoneGeometry)
     yield
     // From here on in one piece: the stones drawn are all the old ones or all the new.
-    if (!planted.length || planted.length > this.room) this.clear()
+    if (planted.length > this.room || (!planted.length && !moved)) this.clear()
+    else if (!moved) this.ring.leave()
     this.size = ground.size
     this.banks = banks
     this.blocks = blocks
@@ -394,23 +400,33 @@ export class LavaBankRocks {
     this.poses = poses
     this.planted = planted.length
     this.lastShare = -1
-    if (!planted.length) return
+    if (!planted.length) {
+      // A stroke can drain the last pool. Keep both levels for undo.
+      for (const { mesh } of this.levels) { mesh.visible = false; mesh.count = 0 }
+      this.ring.hide()
+      this.lastDrawn = 0
+      return
+    }
     this.field = new LodField(LAVA_STONE_LOD, planted.length)
     if (this.levels.length) return
     // Some to spare, so a river somebody pours or a bank they shape does not make the meshes again.
     this.room = Math.ceil(planted.length * 1.1) + 64
+    const edgeMaterial = () => this.stoneMaterial(true)
     this.levels = this.shapes!.map((shape, k) =>
-      lodLevelMesh(shape.clone(), this.material, this.room, `Lava bank stones ${LAVA_STONE_LOD.levels[k]}`, { tinted: false, masked: this.masked }))
-    for (const { mesh } of this.levels) {
+      lodLevelMesh(shape.clone(), this.material, this.room, `Lava bank stones ${LAVA_STONE_LOD.levels[k]}`, { tinted: false, masked: false }))
+    for (const level of this.levels) {
+      const { mesh } = level
       mesh.receiveShadow = resolvedQualityProfile() !== 'mobile'
       freezeMatrix(mesh)
       this.group.add(mesh)
+      freezeMatrix(this.ring.add(level, edgeMaterial, this.masked).mesh)
     }
     markStaticCurveTree(this.group)
   }
 
   /** Both levels, for the covered preparation. One with no stone in reach gets a stone to draw; the next update puts back what is really there. */
   *precompileMeshes(): Iterable<THREE.Mesh> {
+    if (!this.planted) return
     for (const { mesh } of this.levels) {
       if (!mesh.count) {
         mesh.setMatrixAt(0, this.matrix.fromArray(this.poses))
@@ -426,13 +442,13 @@ export class LavaBankRocks {
   /** Choose each stone's level for the camera. Returns the stones drawn. */
   update(dt: number, camera: THREE.Camera): number {
     const { x, y, z } = camera.position
-    if (!this.levels.length || !Number.isFinite(x + y + z)) return this.lastDrawn
+    if (!this.planted || !Number.isFinite(x + y + z)) return this.lastDrawn
     this.elapsed += Math.max(0, Math.min(0.1, dt))
     const { field, view, frustum, sphere, matrix, size } = this
     const share = rockShareNow(), reaches = LAVA_STONE_LOD.reaches()
     view.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     // A hand-over runs on the clock, so it is drawn to its end with a still camera too.
-    if (!field.fading && share === this.lastShare && reaches[0] === this.lastReach && view.equals(this.lastView)) {
+    if (!this.ring.start(this.group) && !field.fading && share === this.lastShare && reaches[0] === this.lastReach && view.equals(this.lastView)) {
       this.elapsed = 0
       return this.lastDrawn
     }
@@ -441,6 +457,7 @@ export class LavaBankRocks {
     this.lastView.copy(view)
     frustum.setFromProjectionMatrix(view, camera.coordinateSystem, camera.reversedDepth)
     const zoom = lodViewFactor((camera as THREE.PerspectiveCamera).fov)
+    this.ring.reset()
     for (const { mesh } of this.levels) mesh.count = 0
     field.begin()
     let drawn = 0
@@ -455,25 +472,26 @@ export class LavaBankRocks {
         if (s.rank > share) continue
         const sx = s.x + bx - b.x, sz = s.z + bz - b.z, radius = stoneRadius(s)
         const distance = Math.hypot(sx - x, s.y - y, sz - z)
-        // The last stretch before the end of its reach shrinks a stone into the ground.
-        const left = lodEdge(distance, Math.min(ROCK_FAR, radius * ROCK_FAR_PER_RADIUS))
+        const left = lodEdge(distance, Math.min(ROCK_FAR, radius * ROCK_FAR_PER_RADIUS), i)
         if (left <= 0) continue
         sphere.center.set(sx, s.y, sz)
         sphere.radius = radius * ROCK_BOUND
         if (!frustum.intersectsSphere(sphere)) continue
         field.step(i, distance * zoom / radius, this.elapsed, reaches)
-        matrix.fromArray(this.poses, i * 16).scale(this.scale.setScalar(left)).setPosition(sx, s.y, sz)
-        placeLod(this.levels, field, i, matrix, null)
+        matrix.fromArray(this.poses, i * 16).setPosition(sx, s.y, sz)
+        placeLod(this.levels, field, i, matrix, null, left)
         drawn++
       }
     }
     for (const level of this.levels) uploadLod(level)
+    this.ring.upload()
     this.elapsed = 0
     this.lastDrawn = drawn
     return drawn
   }
 
   private clear(): void {
+    this.ring.clear()
     for (const { mesh } of this.levels) {
       this.group.remove(mesh)
       mesh.geometry.dispose()

@@ -457,7 +457,7 @@ export class TerrainOutcroppings implements System {
     }
     // A wall fitted to its ground is cut before anything comes down.
     const levels = recipe && fitsSites(recipe) ? prepared?.levels ?? (yield* fitSites(recipe, this.sampler, items)) : undefined
-    const raised = this.raise({ data, recipe, items, debris, scree, assets, variants, snow, levels })
+    const raised = this.raise({ data, recipe, items, debris, scree, assets, variants, snow, levels }, !!kept)
     if (inView) drain(raised)
     else yield* raised
   }
@@ -466,9 +466,9 @@ export class TerrainOutcroppings implements System {
   private *raise({ data, recipe, items, debris, scree, assets, variants, snow, levels }: {
     data: TerrainData; recipe: OutcropRecipe | null; items: TerrainOutcropping[]; debris: GraniteInstance[]; scree: GraniteInstance[]
     assets: RecipeAssets | null; variants: THREE.BufferGeometry[] | null; snow: string; levels?: THREE.BufferGeometry[][]
-  }): Generator<SliceStep, void> {
+  }, keepStones: boolean): Generator<SliceStep, void> {
     const procedural = !!recipe && usesButtresses(recipe), bands = recipe?.buttresses === 'bands'
-    this.clear()
+    this.clear(keepStones)
     this.size = data.size
     this.activeRecipe = recipe
     this.items = items
@@ -572,7 +572,7 @@ export class TerrainOutcroppings implements System {
   /** The knobs' scree has a drawer of its own: it takes their weathered tone, which the cliffs' talus does not. */
   private *screeSteps(scree: GraniteInstance[]): Generator<SliceStep, void> {
     this.knobStones = scree
-    if (!scree.length) { this.knobScree?.clear(); return }
+    if (!scree.length) { this.knobScree?.clear(true); return }
     this.knobScree ??= new ShoreBoulders(this.scene, true, { amount: () => meadowRockTone.value, tint: WEATHERED_TINT })
     this.knobScree.group.name = 'granite-knob-scree'
     yield* this.knobScree.rebuildSteps(scree, this.sampler.data.size, this.sampler)
@@ -580,7 +580,7 @@ export class TerrainOutcroppings implements System {
 
   private *talusSteps(debris: GraniteInstance[]): Generator<SliceStep, void> {
     this.talusStones = debris
-    if (!debris.length) { this.talus?.clear(); return }
+    if (!debris.length) { this.talus?.clear(true); return }
     this.talus ??= new ShoreBoulders(this.scene, true)
     this.talus.group.name = 'granite-talus'
     yield* this.talus.rebuildSteps(debris, this.sampler.data.size, this.sampler)
@@ -1032,11 +1032,11 @@ export class TerrainOutcroppings implements System {
     return this.precompileMeshes()
   }
 
-  private clear(): void {
-    this.talus?.clear()
+  private clear(keepStones = false): void {
+    this.talus?.clear(keepStones)
     this.talusStones = []
     this.items = []
-    this.knobScree?.clear()
+    this.knobScree?.clear(keepStones)
     this.knobStones = []
     this.cliffView = null
     this.contacts = null

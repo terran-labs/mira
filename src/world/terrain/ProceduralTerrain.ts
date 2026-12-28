@@ -1984,6 +1984,7 @@ export class ProceduralTerrain implements Terrain {
     if (!old || old.seed !== this.data.seed || old.size !== this.data.size) resetSeamShift()
     if (!reshaping) {
       this.mireFlora?.clear()
+      this.bloomSkin.skin?.ring.leave()
       this.badlandsFlora?.clear()
     }
     this.sampler.data = this.data
@@ -2166,7 +2167,7 @@ export class ProceduralTerrain implements Terrain {
     this.glowWorms.rebuild(changed); if (watched) yield
     this.rtin.rebuild(); if (watched) yield
     this.buildSkyAccess(changed); if (watched) yield
-    this.cascadeFerns.rebuild(); if (watched) yield
+    this.cascadeFerns.rebuild(watched); if (watched) yield
     // The great trees first: the mushrooms are seated against them, and every other plant against the mushrooms (#1016).
     yield* this.tropicFlora.planSteps()
     this.tropicFlora.rebuild(); if (watched) yield
