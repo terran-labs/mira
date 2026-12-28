@@ -17,9 +17,9 @@ import { generateTerrain } from '../../../src/world/terrain/generate'
 registerHooks({ load: (url, context, next) => url.endsWith('.css') ? { format: 'module', source: 'export {}', shortCircuit: true } : next(url, context) })
 const { buildArchShape } = await import('../../../src/world/arch/archShapes')
 
+const { bankDepths, rampCorners } = await import('../../../tests/world/archRampSlope')
 const asked = process.argv.slice(2)
 if (!asked.length || asked.includes('slope')) {
-  const { rampCorners } = await import('../../../tests/world/archRampSlope')
   for (const corner of rampCorners()) {
     console.log('slope', corner)
     const { stone, seen, upright } = corner
@@ -30,6 +30,7 @@ if (asked.length === 1 && asked[0] === 'slope') process.exit()
 const cases = asked.length ? asked : PLANETS.filter(p => !LOBBY_ORBIT_HIDDEN.has(p.id)).flatMap(({ id }) =>
   Array.from({ length: 40 }, (_, i) => id + ':' + (i ? canonicalSeed(id + ':' + i) : canonicalSeed(id))))
 if (!asked.length) cases.push('archipelago:8526:flood')
+const banks: number[] = [], exposed = new Set<string>()
 const before: number[] = [], after: number[] = []
 for (const name of cases) {
   if (name === 'slope') continue
@@ -45,6 +46,9 @@ for (const name of cases) {
     const edge = dir > 0 ? ARCH_DECK_FRONT : ARCH_DECK_BACK
     const start = site.wet ? archShore(edge, d => ground(0, dir * d)) : edge
     const run = archRampRun(d => ground(0, dir * (start + d))), z = dir * (start + run.length)
+    const depths = bankDepths(shape, ground, dir * start, z)
+    banks.push(...depths)
+    if (Math.min(...depths) < 0) exposed.add(name)
     let old = -Infinity, now = -Infinity
     for (const { position: v, index } of shape.lods) {
       let span = 0
@@ -66,7 +70,7 @@ for (const name of cases) {
     for (let i = -350; i <= 350; i++) old = Math.max(old, run.end - ground(i / 50, z))
     before.push(Math.max(0, old))
     after.push(Math.max(0, now))
-    console.log(name, dir > 0 ? 'front' : 'back', old.toFixed(3), now.toFixed(3), 'm', shape.triangles)
+    console.log(name, dir > 0 ? 'front' : 'back', old.toFixed(3), now.toFixed(3), 'm', shape.triangles, 'bank depths', depths.map(d => d.toFixed(3)))
     if (!(now <= 0.05)) process.exitCode = 1
   }
 }
@@ -75,3 +79,4 @@ for (const [label, heights] of Object.entries({ before, after })) {
   const m = heights.length / 2
   console.log(label, heights.length, 'ends, proud in metres, median', (heights[m - 1] + heights[m]) / 2, 'worst', heights.at(-1))
 }
+console.log('Banks exposed', banks.filter(d => d < 0).length, 'of', banks.length, 'on', exposed.size, 'worlds, least depth', Math.min(...banks), 'm')

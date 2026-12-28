@@ -3,6 +3,30 @@ import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_OPENING_HEIGHT, archRampRun } fro
 import { buildFarDeck } from '../../src/world/arch/farMesh'
 import { FAR_FINE_CELL, FAR_FINE_SIDE, type FarWorld } from '../../src/world/arch/farWorld'
 
+/** Least ground cover along each outside edge of the bank, including both ends. */
+export function bankDepths(shape: ReturnType<typeof buildArchShape>, ground: (x: number, z: number) => number, start: number, end: number): number[] {
+  const { position: v, index } = shape.lods[0]
+  const dir = Math.sign(end - start)
+  return [-10, 10].map(x => {
+    let depth = Infinity, from = Infinity, to = -Infinity
+    for (let i = 0; i < index.length; i++) {
+      const a = index[i] * 3, b = index[i % 3 === 2 ? i - 2 : i + 1] * 3
+      if (v[a] !== x || v[b] !== x) continue
+      const z = v[a + 2], dz = v[b + 2] - z
+      if (dir * dz <= 0 || dir * (z - start) < -0.001 || dir * (z + dz - end) > 0.001) continue
+      from = Math.min(from, dir * z)
+      to = Math.max(to, dir * (z + dz))
+      const count = Math.ceil(Math.abs(dz) * 2)
+      for (let j = 0; j <= count; j++) {
+        const y = v[a + 1] + (v[b + 1] - v[a + 1]) * j / count + ARCH_OPENING_HEIGHT / 2
+        depth = Math.min(depth, ground(x, z + dz * j / count) - y)
+      }
+    }
+    if (Math.abs(from - dir * start) > 0.001 || Math.abs(to - dir * end) > 0.001) throw Error('Missing ramp bank')
+    return depth
+  })
+}
+
 export const slopeGround = (x: number) => 0.1 * x - 1.65
 
 /** A cross slope exposes a vertical triangle when just one end of the bank is flared. */
