@@ -25,7 +25,7 @@ import type { GroundNode as N, TerrainMaterial } from '../material'
 import { caveBounce, caveBounceGround, caveBounceKnee, caveMouthSky, caveMouthSkyGain } from './caveBounce'
 import { outdoorMinimum } from '../alpineCliffs/surface'
 import { caveFillFollowsAccess } from './skyAccessParams'
-import { caveInside, caveMinimumRadiance, caveSkyAccess } from './skyAccessNodes'
+import { caveInside, caveMinimumRadiance, caveSkyAccess, skyAccessLight } from './skyAccessNodes'
 import { addCaveHeadlight } from './caveHeadlight'
 
 /** Skin weight where the clipmap takes over the entire surface. */
@@ -36,6 +36,18 @@ export const OUTER_ROCK_ISO = 0.14
  * was half as bright by day as by night. At 1.2 its vault is about a third brighter at noon than at midnight.
  */
 export const ICE_DAYLIGHT = 1.2
+/** How much of the ice's own light on the floor one unit of sunlight makes up for. */
+const ICE_FLOOR_SUN = 0.8
+/**
+ * What the day adds to the ice's own light, as multiples of it: x on walls and vault, y on the floor. `sun` is the sunlight on open
+ * ground, `exposure` the picture's exposure now and `nightExposure` the one it has in full night. A low sun gives the ice little
+ * light while the sky still holds the exposure down, so both keep at least the brightness of the night. The floor asks for less the
+ * more sun it gets, and for next to none at noon, so a lamp stands out on it. Both are 0 in full night.
+ */
+export function iceDaylight(sun: number, exposure: number, nightExposure: number, out = new THREE.Vector2()): THREE.Vector2 {
+  const held = nightExposure / Math.max(exposure, 0.02) - 1
+  return out.set(Math.max(0, ICE_DAYLIGHT * sun, held), Math.max(0, held - ICE_FLOOR_SUN * sun))
+}
 
 /** Procedural cave-rock biome profile (#805). */
 export interface CaveRockBiomeProfile {
@@ -113,6 +125,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const lavaGlow = uniform(1).setGroup(renderGroup), clock = uniform(0).setGroup(renderGroup)
   // Sunlight on the ground outside (#602, light.caveBounce), set once a frame for every cave.
   const sunOnGround = uniform(new THREE.Color(0, 0, 0)).setGroup(renderGroup)
+  const iceDayValue = new THREE.Vector2()
+  const iceDay = uniform(iceDayValue).setGroup(renderGroup).onRenderUpdate((frame) => iceDaylight(sunOnGround.value.g,
+    (frame.renderer as { toneMappingExposure?: number } | null)?.toneMappingExposure ?? 1, skyAccessLight.nightExposure, iceDayValue))
   const outsideGround = uniform(new THREE.Vector3(1, 1, 1)).setGroup(renderGroup)
   const skyLight = uniform(new THREE.Vector3(0, 0, 0)).setGroup(renderGroup)
   const groundShare = uniform(caveBounceGround.value).setGroup(renderGroup)
@@ -433,8 +448,8 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     out.addAssign(diffuseColor.rgb.div(light.max(0.32)).mul(vec3(.24, .29, .33)).mul(indirect))
     // Ice scatters cool skylight between the lantern pools, even where
     // their warm contribution cancels the blue of the shaft.
-    // By day the sun comes through the ice as well (#1028): on the walls and the vault, not on the floor, and nothing at night.
-    const throughIce = sunOnGround.g.mul(within).mul(float(1).sub(normalGeometry.y.clamp(0, 1))).mul(ICE_DAYLIGHT)
+    // By day the sun comes through the ice as well (#1028): on the walls and the vault, and nothing at night.
+    const throughIce = mix(iceDay.x, iceDay.y, normalGeometry.y.clamp(0, 1)).mul(within)
     out.addAssign(vec3(.013, .022, .035).mul(frost).mul(fill).mul(inside).mul(form).mul(throughIce.add(1)))
     If(fill.greaterThan(0.001).and(bounce.greaterThan(0)).and(waterBounce.lessThan(0.5)), () => {
       // The rock's own colour, before the baked darkening with depth (`light`, down to 0.38): that
