@@ -1089,7 +1089,13 @@ async function main() {
     /** As the host picks another world: the lobby, a tap on its globe, the flight down. Then until the ground has stood for three seconds with no veil. */
     const changeTo = async (page, called, recipe) => {
       await page.evaluate(() => { window.__stage.pose = null; window.mira.shell.openMenu() })
-      await page.evaluate(({ room, seed }) => { const { shell } = window.mira; shell.previews.show(room, { seed, nameSeed: 1 }, Date.now() + 36e5); shell.paintPublicPreviews() }, { room: `public-${recipe}`, seed: SEEDS[recipe] })
+      await page.evaluate(({ id, seed }) => {
+        // What a tap lands on is what the globe holds (Shell.applyGalaxyWorld).
+        const { shell } = window.mira, globe = shell.galaxyWorlds.find(w => w.id === id)
+        globe.nameSeed = 1
+        shell.galaxy?.setSeed(id, seed)
+        globe.seed = seed
+      }, { id: recipe, seed: SEEDS[recipe] })
       await sleep(3000)
       const begun = Date.now(), dive = await page.evaluate(id => { const { shell } = window.mira; return shell.tapWorld(id) && shell.dropping === true }, recipe)
       await page.waitForFunction(id => { const { shell, planets, terrain } = window.mira; return planets.currentPlanet().id === id && shell.playing && !shell.transitioning && terrain.ready !== false }, recipe, { timeout: ENTER_LIMIT_MS, polling: 200 })
