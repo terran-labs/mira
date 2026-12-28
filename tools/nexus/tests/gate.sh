@@ -5,7 +5,7 @@
 # with stand-in scripts; the busy cores come from a stand-in iostat that reads the idle percentage from a file.
 . "$(dirname "$0")/own-folder.sh"
 NEW="$1"; H="$(mktemp -d)"; REAL_HOME="$HOME"
-export NEXUS_FAST_SLOTS=0  # the fast lane has its own test
+export NEXUS_FAST_SLOTS=0 NEXUS_RELEASE_QUIET_S=0  # the fast lane and the quiet for a release's suite have their own tests
 export HOME="$H" PATH="$H/bin:$PATH"; mkdir -p "$H/bin" "$H/mira-runner" "$H/mira-queue/waiting"
 unset NEXUS_BUSY_LIMIT NEXUS_LOAD_LIMIT
 printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 %%s 1 1 1\\n" "$(cat "%s/idle")"\n' "$H" > "$H/bin/iostat"; chmod +x "$H/bin/iostat"

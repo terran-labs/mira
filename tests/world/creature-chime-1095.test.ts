@@ -432,7 +432,7 @@ it('keeps the singer on the wildlife list as it steps aside and removes it on le
   expect(actor.whereabouts('chime')).toBeUndefined()
 })
 
-it('protects a singer from a fast car even off camera and hides it with the plates or under lava', () => {
+it('protects an off-screen singer only within draw range, with wildlife on and the plates above lava', () => {
   const scene = new Scene(), camera = new PerspectiveCamera()
   camera.position.set(300,2,0)
   const game = { scene, camera, add() {}, remove() {} } as unknown as Game
@@ -440,7 +440,7 @@ it('protects a singer from a fast car even off camera and hides it with the plat
   const place = { x:0, y:4, z:0, yaw:0, site:0 }
   const actor = mountChime(game, { heightAt: () => 4 }, 2048, place, { liquidHeightAt: () => lava })
   const car = { id:7, x:0, y:5, z:6, vx:0, vz:-20, radius:1.5 }
-  const before = chimePlates.value
+  const before = chimePlates.value, range = faunaRange.value
   const hits: number[] = []
   const found = () => creatureFinds([forEachWildlife],place,2048).some(f => f.live === 'fire-chime')
   setWorldVehicles(() => [car])
@@ -449,6 +449,13 @@ it('protects a singer from a fast car even off camera and hides it with the plat
     actor.update(0)
     car.z = 1.5
     actor.update(.225)
+    expect(hits).toHaveLength(0)
+    camera.position.set(12,2,0)
+    params.set(faunaRange.def.id,0)
+    actor.update(1)
+    expect(hits).toHaveLength(0)
+    params.set(faunaRange.def.id,range)
+    actor.update(2)
     expect(hits).toHaveLength(1)
     expect(hits[0]).toBeGreaterThan(0)
     camera.position.set(1,5,2)
@@ -471,6 +478,7 @@ it('protects a singer from a fast car even off camera and hides it with the plat
     setWorldVehicles(() => [])
     setVehicleDeflector(() => false)
     params.set(chimePlates.def.id,before)
+    params.set(faunaRange.def.id,range)
     actor.dispose()
   }
   expect(scene.getObjectByName('creature-zorb-shield')).toBeUndefined()

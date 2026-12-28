@@ -12,7 +12,7 @@
 import * as THREE from 'three/webgpu'
 import type { Game, System } from '../../core/Game'
 import { qualityProfile } from '../../core/quality'
-import { drain } from '../../core/sliced'
+import { drain, LateJob } from '../../core/sliced'
 import { CAST, hasCast, type CastFamily, type CastMember } from '../../world/creatures/cast'
 import { MEET_ANIMALS } from '../../world/meetLinks'
 import { placeOf } from '../../world/creatures/chain'
@@ -135,13 +135,26 @@ export function homesOf(family: CastFamily): string[] {
 /** Who is looked for only when a visitor asks for them: whoever a link can name, and the boobies, whose beach is found by theirs. */
 const ASKED = [...MEET_ANIMALS, 'booby']
 
+/**
+ * The manatees and the glass birds are sculpted once the world is in view, two milliseconds a frame so that a driver
+ * feels nothing. Here nobody is driving, and that would be seconds of an empty stand: during `frames` it is done at once.
+ */
+function sculptNow(frames: () => void): void {
+  const { sliced } = LateJob.prototype
+  LateJob.prototype.sliced = function (this: LateJob) { this.now(); return Promise.resolve() }
+  try { frames() } finally { LateJob.prototype.sliced = sliced }
+}
+
 /** One family of animals, mounted as a world mounts it. */
 async function mountFamily(id: string, world: string, phone: boolean) {
   const { data, sampler, leads } = groundOf(world), scene = new THREE.Group(), camera = new THREE.PerspectiveCamera()
   const family = CAST.find(each => each.id === id)
   if (!family?.matches(data)) throw new Error(`${world} has no ${id}`)
   const covers: Partial<System>[] = []
-  const game = { scene, camera, isPaused: false, add(system: System) { covers.push(system) }, remove() {} } as unknown as Game
+  const game = {
+    scene, camera, isPaused: false, worldInView: false, add(system: System) { covers.push(system) }, remove() {},
+    quality: { preparePostChange(_label: string, apply: () => void) { apply() } },
+  }
   // No hull comes near them here, so nobody needs a force field.
   faunaShield.value = 0
   const profile = qualityProfile as { value: number }, before = profile.value
@@ -149,7 +162,7 @@ async function mountFamily(id: string, world: string, phone: boolean) {
   setDayClock(() => clock)
   profile.value = phone ? 1 : 2
   try {
-    const made = family.create({ data, sampler, game, liquidHeightAt: () => 0, leads: leads.plan })
+    const made = family.create({ data, sampler, game: game as unknown as Game, liquidHeightAt: () => 0, leads: leads.plan })
     // The game makes a large family a piece a frame. Here nobody is driving meanwhile.
     const cast: CastMember = Symbol.iterator in made ? drain(made) : made
     for (const name of ASKED) cast.whereabouts?.(name, EPOCH)
@@ -157,6 +170,16 @@ async function mountFamily(id: string, world: string, phone: boolean) {
     for (const cover of covers) await cover.warmCpuDuringBatch?.(async () => {})
     /** Bring everybody to time `t` of the room's clock. A step longer than play ever takes makes a family read the clock afresh. */
     const run = (t: number, dt = 1) => { clock = t; seconds += dt; setDayClock(() => clock); cast.update(seconds) }
+    if (!drawnBy(scene).size) {
+      game.worldInView = true
+      sculptNow(() => {
+        // One frame to be sculpted in, one for the birds' glass to have been drawn before it, and one to be seen in.
+        for (let frame = 1; frame <= 3; frame++) {
+          run(EPOCH + frame / 60, 1 / 60)
+          scene.traverse(node => { if (node.name === 'Wildlife glass warm-up') (node.onAfterRender as () => void)() })
+        }
+      })
+    }
     return { cast, scene, camera, sampler, run }
   } finally { profile.value = before }
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { Mesh, PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
+import { Mesh, PerspectiveCamera, Scene, SkinnedMesh, Vector3 } from 'three/webgpu'
+import { updateCurve } from '../../src/world/curve'
 import type { Game } from '../../src/core/Game'
 import { initPhysics, createWorld } from '../../src/core/physics'
 import { ChimePlates } from '../../src/world/chime/ChimePlates'
@@ -22,6 +23,32 @@ import { chimeCue } from '../../src/world/creatures/obsidianFauna/chimeEncounter
 const settings = (id: string) => settingsForRecipe(PLANETS.find(p => p.id === id)!)
 
 describe('Chime sanctuary', () => {
+  it('draws all five singers again after the court goes over the horizon', () => {
+    // A small planet puts the horizon inside the normal draw distance.
+    const size = 128, home = { x:0, y:0, z:0, yaw:0, site:0 }
+    const seats = (['adult','elder','adult','child','child'] as const).map((age,i) => ({ ...home, x:i*3, age }))
+    const choir = new Choir({ ...home, plates:[], sanctuary:{ stones:[], choir:seats } }, size, 982014, 0)
+    const scene = new Scene(), camera = new PerspectiveCamera()
+    const game = { scene, camera, add() {}, remove() {} } as unknown as Game
+    const cast = mountChime(game, { heightAt: () => 0 }, size, home, { choir })
+    function drawn(z: number, time: number) {
+      camera.position.set(0,1,z)
+      updateCurve(camera.position,size)
+      cast.update(time)
+      const nearby = scene.children.filter(o => o.name.startsWith('Chime ') && o.visible)
+      expect(nearby).toHaveLength(5) // Still in range, even behind the curve.
+      return nearby.filter(o => o.children.some(m => m instanceof SkinnedMesh && m.visible)).length
+    }
+    try {
+      expect(drawn(8,1)).toBe(5)
+      expect(drawn(60,2)).toBe(0)
+      expect(drawn(8,3)).toBe(5)
+    } finally {
+      cast.dispose()
+      updateCurve(new Vector3(),0)
+    }
+  })
+
   it('never builds a sanctuary or a tribe on Alpine or Glacial', () => {
     for (const id of ['alpine','ice']) {
       const data = generateTerrain(1, settings(id))
