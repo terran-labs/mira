@@ -4,7 +4,7 @@ import { generateWorldSpaceBase } from './archetypes'
 import { fitSpaceBaseDistrict, layDistrict } from './districtLayout'
 import type { FeaturedDesign } from './featuredBase'
 import type { SpaceBasePlan } from './grammar'
-import { districtFootprintClear, givesLanding, planDistrictSite, standingParts, type Opens } from './siteFootprint'
+import { districtFootprintClear, givesLanding, inSquares, planDistrictSite, standingParts, type Opens } from './siteFootprint'
 import { planShoreLanding } from './shoreLanding'
 import { applySiteGrade, gradeAt, planSiteGrade, type SiteGrade } from './siteGrading'
 import { isRoadFord } from '../../bots/nav/fords'
@@ -213,7 +213,7 @@ export function fitFeaturedSite(
   /** The same base, with its landing on a terrace of its own that looks out to sea, where one is to be had (#1251). */
   const facingSea = (seated: ReturnType<typeof seat>): ReturnType<typeof seat> => {
     const { grade, plan, x, y, z, yaw } = seated, cos = Math.cos(yaw), sin = Math.sin(yaw)
-    const standing = standingParts(plan, (u, v) => [x + u * cos + v * sin, z - u * sin + v * cos], y)
+    const standing = inSquares(standingParts(plan, (u, v) => [x + u * cos + v * sin, z - u * sin + v * cos], y))
     // Not the ground the base itself shaped, nor any under its roads or water. Allowing the outer
     // taper bank to blend down onto dry beach sand (height > sea) lets coastal bluffs meet the
     // beach naturally while the level terrace deck itself stays well above sea level (#1251).
@@ -221,7 +221,7 @@ export function fitFeaturedSite(
     const free = (u: number, v: number) => Math.abs(u) < half && Math.abs(v) < half
       && sampler.heightAt(u, v) > sea - 0.5 && (!available || available(u, v))
       && gradeAt(grade, u, v).w === 0 && !(lane && Math.hypot(u - lane.x, v - lane.z) < lane.radius + 10)
-      && !standing.some(p => Math.abs(p.x - u) < 7 && Math.abs(p.z - v) < 7)
+      && !standing.some(s => Math.abs(s.x - u) < 7 + s.r && Math.abs(s.z - v) < 7 + s.r && s.parts.some(p => Math.abs(p.x - u) < 7 && Math.abs(p.z - v) < 7))
     const landing = planShoreLanding(sampler, { x, z }, standing, sea, free, at => joins({ grade: at.grade, at }), working)
     if (!landing) return seated
     applySiteGrade(data, landing.grade)
