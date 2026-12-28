@@ -44,6 +44,7 @@ const FLOOR_LEFT: Point = [-.59, -.49, -.49]
 const FLOOR_RIGHT: Point = [-.32, -.49, -.49]
 const INSIDE: Point = [-.62, -.36, -.395]
 const TRAILING: Point = [-1.09, -.49, -.11]
+const HEEL: Point = [-.32, -.49, -.14]
 const WHEEL_LEFT: Point = [-.62, .36, -.16]
 const WHEEL_RIGHT: Point = [-.28, .36, -.16]
 
@@ -65,7 +66,7 @@ function transferBeats(groundLeft: number, groundRight: number): readonly Beat[]
     { time: 1.05, hips: [-.935, -.075, -.235], yaw: -1.53, duck: .14,
       leftBoot: INSIDE, rightBoot: TRAILING, leftHand: WHEEL_LEFT, rightHand: JAMB },
     { time: 1.28, hips: [-.46, -.09, -.22], yaw: -1.57, duck: -.47,
-      leftBoot: FLOOR_LEFT, rightBoot: [-.54, -.31, -.14], leftHand: WHEEL_LEFT, rightHand: [-.41, .27, -.12] },
+      leftBoot: FLOOR_LEFT, rightBoot: HEEL, leftHand: WHEEL_LEFT, rightHand: [-.41, .27, -.12] },
     { time: 1.48, hips: OMEGA_SEAT, yaw: 0, duck: .08,
       leftBoot: FLOOR_LEFT, rightBoot: FLOOR_RIGHT, leftHand: WHEEL_LEFT, rightHand: WHEEL_RIGHT },
     { time: DURATION, hips: OMEGA_SEAT, yaw: 0, duck: 0,
@@ -463,7 +464,7 @@ export class OmegaTransfer {
     // the seat. The usual high step would bring the cuff up into the tail.
     const crossing = from === TRAILING && to !== from
     const reach = crossing ? 1 - (1 - t) ** 2 : t
-    const swing = from === to ? 0 : (crossing ? .045 : .16) * Math.sin(Math.PI * reach)
+    const swing = from === to ? 0 : (crossing || from === HEEL ? .045 : .16) * Math.sin(Math.PI * reach)
     this.target(from, to, reach, swing)
     this.bootRotation.copy(this.rig.object.quaternion)
     this.point.add(this.soleOffset.copy(SOLE_TO_ANKLE).applyQuaternion(this.bootRotation))
