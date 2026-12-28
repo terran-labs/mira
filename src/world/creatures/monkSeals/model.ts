@@ -37,7 +37,7 @@ function mantle(kind: MonkCoat): Paint {
   const pup = kind === 'pup'
   const dorsal = color(pup ? 0x292629 : 0x665b53)
   const side = color(pup ? 0x463c38 : 0x9c9691)
-  const cream = color(pup ? 0x675949 : 0xede1c9)
+  const cream = pup ? color(0x675949) : color(0xffc796).multiplyScalar(1.16)
   return (p, top) => {
     const { x, y, z } = p
     const cheek = smooth(x, .674, .848)
@@ -121,36 +121,38 @@ export function buildMonkSeal(ctx: Coat, kind: MonkCoat = 'adult'): IceModelBuil
     const round = pup ? 1 + .045 * (1 - smooth(x, .4, .73)) : 1
     return [x, y, 0, h*round, w*round]
   })
-  skin.loft(profile, paint, { fixedUp: up, rings: 30, nearRings: 38, steps: 2 })
+  const extra = pup ? .012 : 0
+  // The arm stays under the hide. Stitch each flattened paddle to a
+  // single opening in the ribs so the rim moves with the breathing chest.
+  const sockets = sides.map(s => ({
+    at:new V(.346,-.112,s*(.28 + extra)), way:new V(.29,-.37,s), along:.108, across:.061,
+  }))
+  skin.loft(profile, paint, { fixedUp: up, rings: 30, nearRings: 38, steps: 2, sockets })
 
   const flank = new V()
   const blade = color(pup ? 0x332d2b : 0x615954)
-  const arms = sides.map(s => {
-    const extra = pup ? .012 : 0
-    const elbow = joint(shoulder, 'elbow' + s, .13, -.109, s*(.272 + extra))
-    const wrist = joint(elbow, 'wrist' + s, -.048, -.072, s*.152)
+  const arms = sides.map((s,i) => {
+    const elbow = joint(shoulder, 'elbow' + s, .11, -.106, s*(.238 + extra))
+    const wrist = joint(elbow, 'wrist' + s, -.028, -.075, s*.186)
     const ankle = joint(heel, 'ankle' + s, -.176, -.067, s*.079)
     const web = joint(ankle, 'web', -.147, -.069, s*.055)
-    const out = new V(0, -.32, s)
     const fore = strand(root, hide, [
-      {bone: elbow, at: new V(.35, -.109, s*(.302 + extra)), way: out, soft:.074},
+      {bone: elbow, at: new V(.35, -.124, s*(.342 + extra)), way: sockets[i].way, soft:.092},
       {bone: wrist, at: new V(.302, -.181, s*(.424 + extra)), way: new V(-1, -.25, s*.7), soft:.079},
     ])
-    // Bury the first section 6 cm inside the flank and leave almost normally.
-    // The paddle starts to sweep back only once the elbow has cleared the ribs.
     const hand = [
-      [.351,-.093,.207,.075,.089],[.35,-.114,.277,.069,.085],
-      [.343,-.139,.339,.057,.078],[.33,-.159,.388,.049,.069],
-      [.302,-.181,.424,.04,.067],[.247,-.208,.465,.035,.077],
+      [.347,-.143,.353,.033,.087],[.334,-.162,.39,.031,.081],
+      [.302,-.181,.424,.031,.079],[.247,-.208,.465,.031,.082],
       [.172,-.235,.501,.028,.087],[.082,-.253,.536,.02,.078],
       [.018,-.255,.557,.013,.057],[-.018,-.251,.565,.005,.019],
     ]
-    skin.over(fore).loft(hand.map(([x,y,z,h,w]) => [x,y,s*(z+extra),h,w]), (p,top,side,t) => {
+    skin.over(fore).limb(sockets[i],hand.map(([x,y,z,h,w]) => [x,y,s*(z+extra),h,w]), (p,top,side,t) => {
       // Give the web a pillowed leading edge and five shallow digit ridges.
       const groove = .5 + .5*Math.cos(5*Math.PI*side)
       p.y += .003*top*groove*smooth(t,.49,.8)
       p.x += .008*(1-groove)*smooth(t,.75,1)
-      return mix(paint(flank.copy(p),Math.max(-.3,p.y/.315),side,t), blade, smooth(t,.07,.5))
+      const rootTint = paint(flank.copy(p), (p.y+.015)/.29,side,t)
+      return mix(rootTint, blade, smooth(t,-.16,.35))
         .multiplyScalar(1 - .29*(1-groove)*smooth(t,.5,.9))
     }, { rings: 14, nearRings: 20, steps: 2, fixedUp: up })
     for (let i=-2; i<=2; i++) {
@@ -225,8 +227,7 @@ export function buildMonkSeal(ctx: Coat, kind: MonkCoat = 'adult'): IceModelBuil
       skin.oval([.14*Math.sin(i*5),.01*i,.09*Math.sin(i*2)], [.018,.012,.022],0xb99669,0,5,'only')
     }
   }
-  // Carry the flank normal across the elbow. The normal turns with the paddle
-  // from the second ring out, leaving the fold under the shoulder in shade.
+  // Soften the transition into the hind fans.
   skin.finish(false, ({attributes:{position, normal, uv}}) => {
     // Negative UVs address scutes and luminous suckers on the lagoon
     // material. The seals use only the unpatterned skin.
@@ -240,13 +241,6 @@ export function buildMonkSeal(ctx: Coat, kind: MonkCoat = 'adult'): IceModelBuil
         n.fromBufferAttribute(normal,i).lerp(rib,t).normalize()
         normal.setXYZ(i,n.x,n.y,n.z)
       }
-      if (Math.abs(x-.35) > .14 || Math.abs(y+.112) > .108 || Math.abs(z)<.17) continue
-      const r = Math.hypot((x-.35)/.115,(y+.112)/.09)
-      const depth = Math.abs(z) - (.304 + (pup ? .012 : 0) - .36*(x-.35) - 1.6*y*y)
-      const blend = (1 - smooth(r,.84,1.22))*(1 - smooth(depth,.009,.09))
-      rib.set(.36,3.2*y,Math.sign(z)).normalize()
-      n.fromBufferAttribute(normal,i).lerp(rib,blend).normalize()
-      normal.setXYZ(i,n.x,n.y,n.z)
     }
   })
 
@@ -273,8 +267,8 @@ export function buildMonkSeal(ctx: Coat, kind: MonkCoat = 'adult'): IceModelBuil
       nares.scale.y = 1 - .94*p.submerged
       for (const {s,elbow,wrist,ankle,web} of arms) {
         const lift = s < 0 ? p.foreL : p.foreR
-        elbow.rotation.set(-s*.63*lift,s*1.62*lift,0,'YXZ')
-        wrist.rotation.set(-s*.55*lift,s*.18*lift,1.52*lift,'YXZ')
+        elbow.rotation.set(-s*.56*lift,s*1.34*lift,0,'YXZ')
+        wrist.rotation.set(-s*.61*lift,s*.44*lift,1.52*lift,'YXZ')
         ankle.rotation.y = .41*beat + s*.21*p.fan
         web.rotation.x = s*(.42*beat - .16*p.fan)
       }

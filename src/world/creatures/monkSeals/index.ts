@@ -175,9 +175,15 @@ function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Ge
       const tall = i===1?.28:.55
       return {x:p.x,y:p.y-tall/2,z:p.z,hx:p.hx,hz:p.hz,tall}
     })
-    const lens = point(b,1.45,5.4), centre = point(b,0,.4)
-    const view = {entry:point(b,-2,11),eye:{...lens,y:ground(lens.x,lens.z)+.82},
-      aim:{...centre,y:ground(centre.x,centre.z)+.33}}
+    // Look over the grass from the landward shoulder. In portrait the
+    // pair lies lengthwise in the frame, with room for both turns.
+    const bed = ground(b.x,b.z)
+    const view = {
+      entry:point(b,-2,11),
+      eye:{...point(b,1.51,2.5),y:bed+2.25},
+      portraitEye:{...point(b,1.1,.65),y:bed+4.95},
+      aim:{...point(b,.03,.8),y:bed+.3},
+    }
     return {...group[index],long:index===1?1.14:2.2,keep:8,within:14,herd:group.filter((_,i)=>i!==index),
       about:()=>({home:b.x,hour:12,way:group,view})}
   }

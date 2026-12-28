@@ -2,7 +2,7 @@ import { PerspectiveCamera, Scene } from 'three/webgpu'
 import { beforeAll, expect, it } from 'vitest'
 import { worldLavaAltitude } from '../../shared/params'
 import { drain } from '../../src/core/sliced'
-import { meetReply, type MeetGround } from '../../src/world/creatures/meet'
+import { meetReply, meetThrough, type MeetGround } from '../../src/world/creatures/meet'
 import { MONK_SEALS } from '../../src/world/creatures/monkSeals'
 import { seaSkin } from '../../src/world/creatures/seaFauna/skin'
 import { beachSteps, point, type Beach } from '../../src/world/creatures/monkSeals/beach'
@@ -47,8 +47,13 @@ it('opens the public beach visit within reach of the curious seal on both screen
     for (const aspect of [1.6,390/844]) {
       // The first player already has a fallback parking spot when the cover lifts.
       const start = meetReply('monk-seals',ask,now,ground,aspect,[],0,{x:b.x-23,z:b.z+8})
-      expect(start?.position).toBeDefined()
-      const {x,z} = start!.position!
+      if (!start?.position || !start.pose) throw new Error('Missing beach view')
+      for (const after of [0,6]) for (const i of [0,1]) {
+        const p = sealAt(b,i,now+after,height,[])
+        const {at,up,ahead} = meetThrough(start.pose,p.x,p.y,p.z,aspect,b.size)
+        expect(ahead>0 && at>0 && at<1 && up>0 && up<1).toBe(true)
+      }
+      const {x,z} = start.position
       expect(Math.hypot(x-b.x,z-b.z)).toBeGreaterThanOrEqual(8)
       expect(Math.hypot(x-b.x,z-b.z)).toBeLessThanOrEqual(15)
       expect(greeter(b,height)(now,[{id:1,x,z,y:height(x,z)+.65,hull:2.25}])).toBeDefined()
