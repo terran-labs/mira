@@ -1,4 +1,4 @@
-import { If, color, float, max, min, mix, mx_noise_float, pow, sin, smoothstep, vec3 } from 'three/tsl'
+import { If, color, float, max, min, mix, mx_noise_float, pow, sin, smoothstep, vec2, vec3 } from 'three/tsl'
 import type { GroundNode } from './material'
 import {
   MARS_BASALT_ROUGHNESS, MARS_BEDS, MARS_COLORS, MARS_CROSS, MARS_DUST_ROUGHNESS, MARS_FINE_AMP,
@@ -46,17 +46,31 @@ function smoothBedRelief(phase: GroundNode): GroundNode {
 }
 
 /** Bed-offset conjugate vertical fracture network cutting across sedimentary sandstone and ironstone walls. */
-function conjugateJointMask(pN: GroundNode, bedId: GroundNode, mid: GroundNode, fine: GroundNode, worldFoot: GroundNode): GroundNode {
+function conjugateJointMask(pN: GroundNode, bedId: GroundNode, mid: GroundNode, fine: GroundNode,
+  worldFoot: GroundNode, relief?: { depth: GroundNode; slab: GroundNode }): GroundNode {
   const warpJ = mid.mul(0.72).add(fine.mul(0.42)).toVar()
+  const groove = (axis: GroundNode, warp: number, shift: number, radius: number, feather: GroundNode) => {
+    const phase = axis.add(warpJ.mul(warp))
+    const across = sin(phase.add(bedId.mul(shift))).abs()
+    const mask = float(1).sub(smoothstep(float(radius), float(radius).add(feather), across))
+    if (!relief) return mask
+    // Measure before the joint jumps between beds. On a cliff, follow the
+    // straight axis across both shoulders so little bends in a long crack
+    // cannot switch its depth on and off. Fallen beds expose a narrow core.
+    const fade = (coordinate: GroundNode, width: GroundNode) => {
+      const step = vec2(coordinate.dFdx(), coordinate.dFdy()).length()
+      return float(1).sub(smoothstep(width.div(3), width.div(1.5), step))
+    }
+    const cliff = fade(axis, feather.add(2 * radius)).mul(relief.depth)
+    const stone = fade(phase, float(2 * radius)).mul(relief.depth)
+    return mask.mul(mix(cliff, stone, relief.slab))
+  }
   const jW = max(float(0.095), worldFoot.mul(0.85)).toVar()
-  const u1 = sin(pN.x.mul(1.05).add(pN.z.mul(0.62)).add(warpJ.mul(2.3)).add(bedId.mul(1.73))).abs()
-  const u2 = sin(pN.x.mul(-0.54).add(pN.z.mul(0.96)).sub(warpJ.mul(2.0)).add(bedId.mul(2.41))).abs()
-  const j1 = float(1).sub(smoothstep(float(0.018), float(0.018).add(jW), u1))
-  const j2 = float(1).sub(smoothstep(float(0.018), float(0.018).add(jW), u2))
+  const j1 = groove(pN.x.mul(1.05).add(pN.z.mul(0.62)), 2.3, 1.73, 0.018, jW)
+  const j2 = groove(pN.x.mul(-0.54).add(pN.z.mul(0.96)), -2, 2.41, 0.018, jW)
   // Secondary tighter vertical cleavage on exposed resistant faces.
   const jW2 = max(float(0.11), worldFoot.mul(1.2)).toVar()
-  const u3 = sin(pN.x.mul(2.15).sub(pN.z.mul(1.45)).add(warpJ.mul(3.1)).add(bedId.mul(3.17))).abs()
-  const j3 = float(1).sub(smoothstep(float(0.015), float(0.015).add(jW2), u3))
+  const j3 = groove(pN.x.mul(2.15).sub(pN.z.mul(1.45)), 3.1, 3.17, 0.015, jW2)
   return max(max(j1, j2.mul(0.72)), j3.mul(0.48))
 }
 
@@ -121,9 +135,13 @@ export function marsWallColour(out: GroundNode, wall: GroundNode, camDist: Groun
 }
 
 export function marsWallRelief(height: GroundNode, wallRock: GroundNode, dist: GroundNode,
-  { p, pN, big, mid, fine, ms, worldFoot, resolved }: BedInputs) {
-  const wallN = max(wallRock, ms.w).toVar()
-  If(wallN.greaterThan(0.02).and(dist.lessThan(180)), () => {
+  { p, pN, big, mid, fine, ms, worldFoot, resolved }: BedInputs, bedOffset: GroundNode) {
+  const wallWeight = max(wallRock, ms.w).toVar()
+  const onset = 0.02
+  If(wallWeight.greaterThan(onset).and(dist.lessThan(180)), () => {
+    // The apron crosses this cutoff within a triangle. Start at zero height
+    // and slope so the relief derivative cannot draw the cutoff in the sand.
+    const wallN = wallWeight.mul(smoothstep(onset, 0.08, wallWeight)).toVar()
     const bedCoordN = p.y.mul(MARS_BEDS.perMetre).add(big.mul(MARS_BEDS.big)).add(mid.mul(MARS_BEDS.mid))
     const unevenN = bedCoordN.add(sin(bedCoordN.mul(MARS_BEDS.uneven.k).add(MARS_BEDS.uneven.p)).mul(MARS_BEDS.uneven.a)).toVar()
     // Macro stepped sandstone ledges (C-infinity profile keeps dFdx/dFdy clean on steep bevels).
@@ -141,7 +159,13 @@ export function marsWallRelief(height: GroundNode, wallRock: GroundNode, dist: G
     const jointResN = resolved(0.92).mul(invHermite(dist, 42, 1 / 78)).toVar()
     If(jointResN.greaterThan(0.002), () => {
       const hardBedN = hermite(sin(unevenN.mul(2.15).add(0.6)), -0.35, 1 / 0.95).mul(0.65).add(0.35)
-      const seamGroove = conjugateJointMask(pN, unevenN.floor(), mid, fine, worldFoot)
+      // The joint shifts at each bed boundary. Ease its depth to zero there so the height
+      // derivative never crosses a step. As on Fire, keep only colour once a pixel spans 8 cm.
+      const withinBed = unevenN.fract().toVar()
+      const edge = min(withinBed, float(1).sub(withinBed))
+      const depth = smoothstep(0, 0.12, edge).mul(float(1).sub(smoothstep(0.02, 0.08, worldFoot))).toVar()
+      const slab = smoothstep(0.01, 0.1, bedOffset)
+      const seamGroove = conjugateJointMask(pN, unevenN.floor(), mid, fine, worldFoot, { depth, slab })
         .mul(jointResN).mul(hardBedN).mul(ms.w.mul(0.40).add(0.60)).mul(wallN)
       height.subAssign(seamGroove.mul(0.15))
     })

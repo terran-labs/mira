@@ -7,6 +7,7 @@ import { crownPetal, farCrownBud } from './crownPetals'
 export const species = ['spire', 'crown', 'lantern', 'lotus', 'pad'] as const
 export type Kind = typeof species[number]
 export type Tier = 0 | 1 | 2
+export type Perch = { start: T.Vector3; end: T.Vector3; normal: T.Vector3 }
 const { sin, cos, PI, abs } = Math
 const tau = 2 * PI
 const color = (hex: number, gain = 1) => new T.Color(hex).multiplyScalar(gain)
@@ -28,6 +29,7 @@ interface Sample {
 
 // Distances in metres. Each specimen becomes a single indexed instancing source.
 export function grow(kind: Kind, tier: Tier, seed: number, measure?: HardParts) {
+  const perches: Perch[] = []
   const pick = (hero: number, mid: number, far: number) => [hero, mid, far][tier]
   /** Light in a petal's veins that comes and goes along them, so no vein is lit from end to end. The far petals are too coarse to hold that: theirs is even, and as much. */
   const broken = (s: number, t: number, i: number) =>
@@ -65,6 +67,13 @@ export function grow(kind: Kind, tier: Tier, seed: number, measure?: HardParts) 
     const axis = (v: number) => polar(v * 3.9, (tall ? .55 : .22) * sin(PI * v), v * neck - .18)
     const girth = (v: number) => (tall ? .48 : .34) + .77 * (1 - v) ** 6 + .45 * v ** 5
     measure?.record('trunk', axis, girth, .19)
+    if (tier === 0) {
+      for (const angle of [0, PI]) {
+        // Climb one of the actual spiral ribs below the first leaf.
+        const ridge = (v: number) => polar(angle + 2 * v, girth(v) * 1.19, 0).add(axis(v))
+        perches.push({ start: ridge(.21), end: ridge(tall ? .29 : .28), normal: polar(angle + .49, 1, 0) })
+      }
+    }
     // The coarse rings cut across the ridges. Restore the lost girth between ribs.
     patch(pick(64, 32, 12), pick(19, 11, 5), (u, v) => {
       const rib = (.5 + .5 * cos(8 * tau * u)) ** 2
@@ -141,6 +150,14 @@ export function grow(kind: Kind, tier: Tier, seed: number, measure?: HardParts) 
           night: f > .4 || i % 3 === 0 ? -broken(s, t, i) * (f > .4 ? 1 : Math.max(0, flesh)) : 0,
           spill: Math.max(0, f - .55) / .45 * (1 - t) ** 2,
         }
+      }
+      if (tier === 0 && (tall ? i >= 12 && i < 16 : i >= 14 && i < 18)) {
+        // The raised keel of the real blade, sampled at its mesh vertices.
+        const start = petal(.25, 7 / 12).p, end = petal(.25, 9 / 12).p
+        const across = petal(.3125, 7 / 12).p.sub(petal(.1875, 7 / 12).p)
+        const normal = across.cross(end.clone().sub(start)).normalize()
+        if (normal.y < 0) normal.negate()
+        perches.push({ start, end, normal })
       }
       if (!tall && tier > 0) crownPetal(tier === 2, petal, { pos, pigment, glow, tissue, index })
       else patch(pick(16, 8, 2), tier === 0 ? 12 : 6, petal, 'tip')
@@ -245,6 +262,7 @@ export function grow(kind: Kind, tier: Tier, seed: number, measure?: HardParts) 
     }
   }
   const geo = new T.BufferGeometry()
+  geo.userData.perches = perches
   geo.setIndex(index)
   for (const [name, data] of Object.entries({ position: pos, pigment, glow, tissue }))
     geo.setAttribute(name, new T.Float32BufferAttribute(data, name === 'position' ? 3 : 4))

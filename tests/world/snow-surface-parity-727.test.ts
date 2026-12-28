@@ -13,7 +13,6 @@ import { terrainSnowHeight } from '../../src/world/terrain/alpineIce'
 import { cachedCavity, sampleCavity } from '../../src/world/terrain/cavity'
 import { ZONE_ASPECT, ZONE_BANDS, zoneTop } from '../../src/world/terrain/elevationZones'
 import { LOOK_GLACIAL, glacialFieldPhases, sampleGlacialField } from '../../src/world/terrain/glacialFields'
-import { smoothstep } from '../../src/world/terrain/noise'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import {
   SNOW_SURFACE_THRESHOLD,
@@ -21,6 +20,7 @@ import {
   classicSnowCover,
   evalTerrainSnowCover,
   fastNoise3Cpu,
+  glacialHeldCover,
   mxPerlinNoise2Cpu,
   mxPerlinNoise3Cpu,
   zoneSnowCover,
@@ -189,7 +189,7 @@ describe('snow surface parity with terrain shader (#727)', () => {
     }
   })
 
-  it('keeps Glacial aligned with its shader: zero snow, opaline glaciers as ice, bare highlands as regolith/rock', () => {
+  it('names Glacial ground as its shader draws it: snow, opal ice, and slate where it is too steep for either', () => {
     const n = new THREE.Vector3()
     const settings = settingsForRecipe(glacialRecipe)
     expect(settings.look).toBe(LOOK_GLACIAL)
@@ -199,40 +199,38 @@ describe('snow surface parity with terrain shader (#727)', () => {
       const sampler = new HeightSampler(data)
       const phases = glacialFieldPhases(seed)
       const sh = terrainSnowHeight(data)
-      let iceCount = 0
-      let bareCount = 0
+      const count = { snow: 0, ice: 0, rock: 0 }
 
-      for (let x = -720; x <= 720; x += 80) {
-        for (let z = -720; z <= 720; z += 80) {
+      for (let x = -720; x <= 720; x += 40) {
+        for (let z = -720; z <= 720; z += 40) {
           const y = sampler.heightAndNormalAt(x, z, n)
           if (y <= 1) continue
           const rd = sampleGrid(data, data.roadDist, x, z)
           if (rd < 12) continue
-          const cover = evalTerrainSnowCover(makeSnowQuery({
+          const field = sampleGlacialField(x, z, data.size, phases)
+          const query = makeSnowQuery({
             x, y, z, nx: n.x, ny: n.y, nz: n.z,
-            look: LOOK_GLACIAL, snowHeight: sh, summit: data.layout.summitHeight,
-            roadDist: rd,
-          }))
-          // Glacial forces snowLine = 1e6 in material.ts, so drawn snow is always 0.
-          expect(cover).toBe(0)
-          const glacialIce = sampleGlacialField(x, z, data.size, phases) * smoothstep(0, 1, y)
-          const surf = classifySurface({
-            look: LOOK_GLACIAL, slope: 1 - n.y, height: y, sea: 0, lavaSea: false,
-            snowHeight: sh, volcanic: 0, roadDist: rd, madeRoad: false,
-            snowCover: cover, glacialIce,
+            look: LOOK_GLACIAL, snowHeight: sh, summit: data.layout.summitHeight, roadDist: rd,
+            glacialField: field, glacialLand: 1,
           })
-          expect(surf).not.toBe('snow')
-          if (glacialIce >= 0.5) {
-            expect(surf).toBe('ice')
-            iceCount++
-          } else {
-            expect(surf).toBe(1 - n.y > 0.27 ? 'rock' : 'regolith')
-            bareCount++
-          }
+          const held = glacialHeldCover(query), cover = evalTerrainSnowCover(query)
+          expect(cover).toBeCloseTo(held * (1 - field), 10)
+          const slope = 1 - n.y
+          const surf = classifySurface({
+            look: LOOK_GLACIAL, slope, height: y, sea: 0, lavaSea: false,
+            snowHeight: sh, volcanic: 0, roadDist: rd, madeRoad: false,
+            snowCover: cover, glacialIce: held * field,
+          })
+          const at = `seed ${seed} (${x},${z}) slope ${slope.toFixed(2)} field ${field.toFixed(2)}`
+          if (slope <= 0.16) expect(surf, at).toBe(field >= 0.5 ? 'ice' : 'snow')
+          if (slope >= 0.5) expect(surf, at).toBe('rock')
+          expect(['snow', 'ice', 'rock'], at).toContain(surf)
+          count[surf as keyof typeof count]++
         }
       }
-      expect(iceCount).toBeGreaterThan(0)
-      expect(bareCount).toBeGreaterThan(0)
+      expect(count.snow, `seed ${seed}`).toBeGreaterThan(50)
+      expect(count.ice, `seed ${seed}`).toBeGreaterThan(50)
+      expect(count.rock, `seed ${seed}`).toBeGreaterThan(5)
     }
   })
 

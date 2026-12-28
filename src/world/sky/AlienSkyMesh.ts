@@ -163,7 +163,7 @@ const celestialAtlasUvFn = Fn(([direction, disk, spin, slotIdx]: [N, N, N, N]) =
 const celestialBodyDiscF16 = wgslFn(`
 fn celestialBodyDiscF16(
   curCol : vec3<f32>, direction : vec3<f32>, disk : vec4<f32>, color : vec4<f32>,
-  light : vec3<f32>, phase : f32, Fex : vec3<f32>, bg : vec3<f32>,
+  light : vec3<f32>, phase : f32, Fex : vec3<f32>, bg : vec3<f32>, behind : vec3<f32>, glare : vec3<f32>, sun : vec4<f32>,
   flags : vec4<f32>, vis : f32, bodyMeta : vec4<f32>, texSample : vec4<f32>, soft : vec2<f32>
 ) -> vec3<f32> {
   let along = dot(direction, disk.xyz);
@@ -253,15 +253,24 @@ fn celestialBodyDiscF16(
   }
   let nightLift = f16(soft.y) * (1.0h - min(lit, 1.0h));
   let surface = albedo * (lit * 0.97h + fill + nightLift) + vec3<f16>(0.23h, 0.52h, 0.86h) * rim + twilightScatter + lavaGlow;
-  let bgH = vec3<f16>(clamp(bg, vec3<f32>(0.0), vec3<f32>(65000.0)));
-  let throughAir = mix(bgH, surface, clamp(vec3<f16>(Fex) * f16(vis), vec3<f16>(0.0h), vec3<f16>(1.0h)));
-  let curH = vec3<f16>(clamp(curCol, vec3<f32>(0.0), vec3<f32>(65000.0)));
-  return vec3<f32>(curH + (throughAir - curH) * (limb * f16(openAmt)));
+  // The sun's glare and rays are in front of the globe too, until the globe covers the sun itself: then nothing
+  // is left to glare. sun is its direction and the sine of its radius.
+  let sunAlong = dot(disk.xyz, sun.xyz);
+  let sunApart = select(2.0, sqrt(max(0.0, 1.0 - sunAlong * sunAlong)), sunAlong > 0.0);
+  let front = bg + glare * smoothstep(disk.w - sun.w, disk.w + sun.w, sunApart);
+  let bgH = vec3<f16>(clamp(front, vec3<f32>(0.0), vec3<f32>(65000.0)));
+  // The globe hides only what is behind the air (issue 1061). A mix with bg also took away the sky's own
+  // light, which is in front of it, and cut a dark hole in the day where a moon is unlit.
+  let behindH = vec3<f16>(clamp(behind, vec3<f32>(0.0), vec3<f32>(65000.0)));
+  let throughAir = bgH + (surface - behindH) * clamp(vec3<f16>(Fex) * f16(vis), vec3<f16>(0.0h), vec3<f16>(1.0h));
+  // In full precision: the sun's own disc is about 60000 here, where half floats step by 32, so covering it in f16
+  // left the rounding behind and the sun shone through the moon.
+  return mix(curCol, vec3<f32>(throughAir), f32(limb) * openAmt);
 }
 `)
 
 /** Pure leaf WGSL helper for celestial body disc + surface shading (shared across all MAX_CELESTIAL_BODIES slots). */
-const celestialBodyDiscFp32Fn = Fn(([curCol, direction, disk, color, light, phase, Fex, bg, flags, vis, bodyMeta, texSample, soft]: [N, N, N, N, N, N, N, N, N, N, N, N, N]) => {
+const celestialBodyDiscFp32Fn = Fn(([curCol, direction, disk, color, light, phase, Fex, bg, behind, glare, sun, flags, vis, bodyMeta, texSample, soft]: [N, N, N, N, N, N, N, N, N, N, N, N, N, N, N, N]) => {
   const out = vec3(curCol).toVar()
   const skyNeedOn = flags.x.greaterThan(0.5)
   const openAmt = flags.y
@@ -353,14 +362,18 @@ const celestialBodyDiscFp32Fn = Fn(([curCol, direction, disk, color, light, phas
     If(shine.greaterThan(0), () => { fill.assign(earthshineNode(n, disk.xyz, phase, shine, lit)) })
     const nightLift = soft.y.mul(float(1).sub(min(lit, 1)))
     const surface = albedo.mul(lit.mul(0.97).add(fill).add(nightLift)).add(vec3(0.23, 0.52, 0.86).mul(rim)).add(twilightScatter).add(lavaGlow)
-    // Air remains in front of the opaque globe. Background stars disappear even on its night side.
-    const throughAir = mix(bg, surface, vis.mul(Fex))
+    // Air stays in front of the opaque globe: only the night behind it is hidden. See the f16 copy above.
+    // The sun's glare and rays stay in front too, until the globe covers the sun.
+    const sunAlong = dot(disk.xyz, sun.xyz).toVar()
+    const sunApart = select(sunAlong.greaterThan(0), sqrt(max(0, float(1).sub(sunAlong.mul(sunAlong)))), 2)
+    const front = max(bg.add(glare.mul(smoothstep(disk.w.sub(sun.w), disk.w.add(sun.w), sunApart))), 0)
+    const throughAir = front.add(surface.sub(behind).mul(vis.mul(Fex)))
     out.addAssign(throughAir.sub(out).mul(limb.mul(openAmt)))
   })
   return out
 }, {
   curCol: 'vec3', direction: 'vec3', disk: 'vec4', color: 'vec4', light: 'vec3',
-  phase: 'float', Fex: 'vec3', bg: 'vec3', flags: 'vec4', vis: 'float', bodyMeta: 'vec4', texSample: 'vec4', soft: 'vec2', return: 'vec3',
+  phase: 'float', Fex: 'vec3', bg: 'vec3', behind: 'vec3', glare: 'vec3', sun: 'vec4', flags: 'vec4', vis: 'float', bodyMeta: 'vec4', texSample: 'vec4', soft: 'vec2', return: 'vec3',
 })
 
 /**
@@ -373,13 +386,13 @@ const bodyTerminatorU = uniform(bodyTerminatorValue).setGroup(renderGroup).onRen
   bodyTerminatorValue.set(0.135 * Math.max(0, skyBodyTerminatorSoftness.value - 1), Math.max(0, skyBodyNightLift.value)))
 
 const callCelestialBodyDisc = (
-  curCol: N, direction: N, disk: N, color: N, light: N, phase: N, Fex: N, bg: N, flags: N, vis: N, bodyMeta: N, texSample: N,
+  curCol: N, direction: N, disk: N, color: N, light: N, phase: N, Fex: N, bg: N, behind: N, glare: N, sun: N, flags: N, vis: N, bodyMeta: N, texSample: N,
 ): N => Fn((_: unknown[], builder: N) => {
   if (useShaderF16(builder)) {
     enableF16(builder)
-    return celestialBodyDiscF16({ curCol, direction, disk, color, light, phase, Fex, bg, flags, vis, bodyMeta, texSample, soft: bodyTerminatorU }) as N
+    return celestialBodyDiscF16({ curCol, direction, disk, color, light, phase, Fex, bg, behind, glare, sun, flags, vis, bodyMeta, texSample, soft: bodyTerminatorU }) as N
   }
-  return celestialBodyDiscFp32Fn(curCol, direction, disk, color, light, phase, Fex, bg, flags, vis, bodyMeta, texSample, bodyTerminatorU)
+  return celestialBodyDiscFp32Fn(curCol, direction, disk, color, light, phase, Fex, bg, behind, glare, sun, flags, vis, bodyMeta, texSample, bodyTerminatorU)
 })()
 
 /** The sky's cloud layer settings, as nodes. AlienSkyMesh passes its uniforms. */
@@ -1063,6 +1076,19 @@ export class AlienSkyMesh extends Mesh {
   readonly volcanicVent = uniform(new Vector4(0, 0, 0, 0))
   readonly volcanicSpire = uniform(new Vector3())
   readonly volcanicStorm = uniform(new Vector4(0, 0, 4, 0))
+  /**
+   * What lights a volcanic sky (#1373, volcanicLight in src/world/weather/volcanicSky.ts), each frame:
+   * the key (the sun, or the night's moon or starlight) as the radiance of white cloud facing it, with
+   * the glow's gain in w; its direction; the sky's fill with the cloud's density in w; the ground's
+   * bounce with the grey share of the inspect view in w.
+   */
+  readonly volcanicKey = uniform(new Vector4(0, 0, 0, 1))
+  readonly volcanicKeyDir = uniform(new Vector3(0, 1, 0))
+  readonly volcanicFill = uniform(new Vector4(0, 0, 0, 1))
+  readonly volcanicBounce = uniform(new Vector4(0, 0, 0, 0))
+  /** The ring's axis with its lane phase in w, and (ring brightness, caps in the stack, ash shafts, 0). */
+  readonly volcanicRing = uniform(new Vector4(0.25, 0.84, 0.51, 0))
+  readonly volcanicLook = uniform(new Vector4(1, 3, 1, 0))
   readonly cloudGlacialDaylight = uniform(0)
   readonly cloudGlacialSheets = uniform(0)
   /** Mire Bioluminescent Spore-Veil dome cloud uniforms (#1321): (stretch, bellyContrast, riftStrength, 0), strictly 0 outside Mire. */
@@ -1566,6 +1592,8 @@ export class AlienSkyMesh extends Mesh {
       const openSky = open.greaterThan(0.5)
       const raysStrength = (this.rays.strength as N).mul(this.raysOn).toVar()
       const sundiscColor = vec3(0.0).toVar() as N
+      // The disc alone. It is behind the moons and planets; the glare added to it in sundiscColor is in front (#1061).
+      const sunItself = vec3(0.0).toVar() as N
       const night = vec3(0.0).toVar() as N
       const texColor = vec3(0.0).toVar() as N
       If(skyNeed, () => {
@@ -1613,6 +1641,7 @@ export class AlienSkyMesh extends Mesh {
         const sundisc = clamp(cosTheta.sub(sunAngularDiameterCos).mul(spaceSunU.mul(190000.0).add(50000.0).mul((this.sunDisc as N).y)), 0.0, 1.0).mul(this.showSunDisc).toVar() as N
         If(sundisc.greaterThan(0.0), () => {
           sundiscColor.assign(min(select(atmoOn, atmoU.extra.z, vSunE).mul(Fex), 80.0).mul(760.0).mul(sundisc).mul(open).mul(this.marsDiscDim))
+          sunItself.assign(sundiscColor)
         })
         // The sun as a light in the sky (sky.sunLook), after the lobby's (src/ui/galaxy/Galaxy.ts): a
         // core, a bloom, a wide haze and rays, by the angle from it. Compile-time prune inactive sun looks.
@@ -1759,6 +1788,7 @@ export class AlienSkyMesh extends Mesh {
           const clear = mix(vec3(1), vec3(0.016, 0.071, 0.29), amount.mul(upper))
           night.mulAssign(clear)
           sundiscColor.mulAssign(clear)
+          sunItself.mulAssign(clear)
         }
         texColor.assign(graded.add(sundiscColor.mul(airOnly)).add(night))
         if (includeLegacyIceHalo) {
@@ -1909,6 +1939,9 @@ export class AlienSkyMesh extends Mesh {
         // Compute slot-invariant terms once before the body loop and delegate per-body disc,
         // aureole, and globe shading to one typed WGSL helper instead of unrolling 8 inline copies.
         const bodyBg = graded.add(night).toVar()
+        // What the sun adds in the air and in the eye: its glow, the ice halo and the cheap rays, without its own disc.
+        const bodyGlare = beforeBodies.sub(bodyBg).sub(sunItself.mul(airOnly)).toVar()
+        const bodySun: N = (vec4 as N)(sunDir, sqrt(max(float(1).sub(sunAngularDiameterCos.mul(sunAngularDiameterCos)), 1e-8))).toVar()
         const bodyVis = select(terminatorOn, mix(float(1), sunTerms.w, air), hermite(skyY, -0.015, 1 / 0.095).mul(sunTerms.w)).toVar()
         const bodyHorizon: N = select(atmoOn, atmoU.light.z, float(0)).toVar()
         const bodyAureole: N = select(skyNeed.and(openSky).and(optics.w.greaterThan(0)), opticalAir.mul(optics.w).mul(airOnly), float(0)).toVar()
@@ -1940,9 +1973,9 @@ export class AlienSkyMesh extends Mesh {
                   texSample.assign(texture(planetAtlas!, atlasUv).level(float(0)))
                 })
               })
-              texColor.assign(callCelestialBodyDisc(texColor, direction, disk, col, lp.xyz, lp.w, Fex, bodyBg, bodyFlags, bodyVis, meta, texSample))
+              texColor.assign(callCelestialBodyDisc(texColor, direction, disk, col, lp.xyz, lp.w, Fex, bodyBg, night, bodyGlare, bodySun, bodyFlags, bodyVis, meta, texSample))
             } else {
-              texColor.assign(callCelestialBodyDisc(texColor, direction, disk, col, lp.xyz, lp.w, Fex, bodyBg, bodyFlags, bodyVis, meta, zeroTexSample))
+              texColor.assign(callCelestialBodyDisc(texColor, direction, disk, col, lp.xyz, lp.w, Fex, bodyBg, night, bodyGlare, bodySun, bodyFlags, bodyVis, meta, zeroTexSample))
             }
           })
         })
@@ -2012,7 +2045,10 @@ export class AlienSkyMesh extends Mesh {
         // A build flag, not a shader test: at 0 this block is not in the graph and the one below is as shipped.
         if (volcanic) {
           If((this.volcanicVent as N).w.greaterThan(0).and(openSky), () => {
-            volcanicDeck(volcanic, texColor, direction, sunDir, this.volcanicVent, this.volcanicSpire, this.volcanicStorm, this.starExposure, noise)
+            volcanicDeck(volcanic, texColor, direction, sunDir, this.volcanicVent, this.volcanicSpire, this.volcanicStorm, this.starExposure, noise, {
+              key: this.volcanicKey, keyDir: this.volcanicKeyDir, fill: this.volcanicFill, bounce: this.volcanicBounce,
+              ring: this.volcanicRing, look: this.volcanicLook,
+            })
           })
         } else if (includePaintedDeck) If((this.paintedDeck.mode as N).greaterThan(0.5).and(coverage.greaterThan(0.0)).and(this.cloudVisibility.greaterThan(0)), () => {
           // The deck at its own opacity. Every look term below reads this, never the faded share: a solid cloud

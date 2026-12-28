@@ -435,6 +435,37 @@ describe('Omega sculpted meshes mounted', () => {
     }
   })
 
+  // Bug caught: a rival's tail lamps go out as you fall back, because the distant lamp is far thinner than a phone's dot (#1015).
+  it.each(BUILDS)('%s: distant tail lamps fill their opening, glow at night and answer the brake', async (_name, id) => {
+    const [base, delta] = await loadOmegaShape(id)
+    const h = harness()
+    const truck = new Omega(h.game, h.terrain, new THREE.Vector3(0, 2, 0), 0, id)
+    try {
+      truck.mountSculpted(base, undefined, delta)
+      for (const level of [1, 2]) {
+        const meshes: THREE.Mesh[] = []
+        truck.craft.object.getObjectByName(`${truck.craft.object.name}-lod${level}`)!.traverse(o => { if (o instanceof THREE.Mesh) meshes.push(o) })
+        const mesh = meshes.find(m => mergedSurfaces.has(m.material as THREE.Material))!
+        const surfaces = mergedSurfaces.get(mesh.material as THREE.Material)! as THREE.MeshStandardMaterial[]
+        expect(surfaces.length).toBeLessThanOrEqual(PALETTE_SLOTS)
+        const slot = mesh.geometry.getAttribute('surfaceId'), at = mesh.geometry.getAttribute('position')
+        const lens = surfaces.findIndex(m => m.name === 'farlens')
+        let inner = Infinity, outer = -Infinity
+        for (let i = 0; i < at.count; i++) if (Math.round(slot.getX(i)) === lens && at.getX(i) > 0) { inner = Math.min(inner, at.getX(i)); outer = Math.max(outer, at.getX(i)) }
+        expect(outer - inner).toBeGreaterThan(0.09)
+        for (const name of ['farlens', 'farbar']) {
+          const lamp = surfaces.find(m => m.name === name)!
+          const light = (brake: boolean, on = true) => { truck.craft.setLights(brake, on, 1); return lamp.emissive.r * lamp.emissiveIntensity }
+          expect(light(false)).toBeGreaterThan(0)
+          expect(light(true)).toBeGreaterThan(light(false))
+          expect(light(false, false)).toBe(0)
+        }
+      }
+    } finally {
+      truck.dispose()
+    }
+  })
+
   it.each(BUILDS)('%s: dressed distant roofs move and restore in one draw across cached mounts', async (_name, id) => {
     const [base, delta] = await loadOmegaShape(id)
     const h = harness()

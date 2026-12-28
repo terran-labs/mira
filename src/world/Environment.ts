@@ -16,7 +16,7 @@ import { localSolarHour } from './sky/localHour'
 import * as THREE from 'three/webgpu'
 import { Fn, If, Loop, array, clamp, floor, ivec2, step, textureLoad, vec4, cameraPosition, context, cos, dot, float, getCurrentStack, interleavedGradientNoise, max, min, mix, normalWorld, normalize, positionWorld, pow, reference, renderGroup, screenCoordinate, setCurrentStack, sin, smoothstep as smoothstepNode, texture, uniform, vec2, vec3, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../core/shaderF16'
-import { AMBIENT_HEIGHTS, LIGHT_KEYS, brightestSunHeight, keyHeight, limbClearance, skyGradeHeight, starFrame, terminatorLive, terminatorSpread, duskLiftAtSun } from './sky/terminator'
+import { AMBIENT_HEIGHTS, LIGHT_KEYS, ambientAt, brightestSunHeight, keyHeight, limbClearance, skyGradeHeight, starFrame, terminatorLive, terminatorSpread, duskLiftAtSun, SUN_SET_HEIGHT } from './sky/terminator'
 import { TerminatorSkyLight, TerminatorSunLight, caveFogFloorAt, fogScaleAt, shadowTrust } from './sky/terminatorNodes'
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
 import { captureShadowFar, effectiveShadowFar } from '../core/captureLimits'
@@ -79,7 +79,7 @@ import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, fogLighting, upda
 import { horizonHaze } from './weather/haze'
 import { curveFactor, curveOffset, getWorldLowest, lowestHeight, setWorldLowest } from './curve'
 import { wrapDelta } from '../../shared/wrap'
-import { discharge, volcanicSky } from './weather/volcanicSky'
+import { discharge, GLOW_REFERENCE_EXPOSURE, ringAxis, seedShift, skySeed, volcanicLight, volcanicSky } from './weather/volcanicSky'
 import { seaLevel } from './seaLevel'
 import { advanceCloudDrift } from './weather/clouds'
 import { WEATHER_PICTURE_READERS, createWeatherMap, weatherMapTargetCells, type WeatherMap } from './weather/weatherMap'
@@ -91,7 +91,7 @@ import { sunDayEpoch } from './sky/dayParams'
 import { effectiveDayLength } from './sky/dayCycle'
 import { qualityLevel, resolvedQualityProfile } from '../core/quality'
 import { currentTemporalDitherOffset } from '../fx/post/aoFilter'
-import { worldSeed } from '../../shared/params'
+import { volcanicAshRays, volcanicLenticularCaps, volcanicRingBrightness, volcanicRingTilt, volcanicSkyDensity, volcanicSkyGlow, volcanicSkyLight, volcanicSkySeed, worldSeed } from '../../shared/params'
 import { onCaptureClock } from '../core/clock'
 
 /** Share of an aurora's light that reaches the ground as sky light: about a third of the moon's. */
@@ -1432,8 +1432,13 @@ export function createEnvironment(
       volcanicAnchor(peak, sky.volcanicSpire.value)
       sky.volcanicVent.value.w = airVis * (1 - smoothstep(0.72, 1.1, camera.y / Math.max(1, P.skyAtmoHeight.value)))
       const pulse = regime === 3 ? discharge(roomNow, worldSeed.value) : null
-      const steps = Math.min(resolvedQualityProfile() === 'mobile' ? 8 : 12, Math.round(P.skyAtmoRaySteps.value))
-      sky.volcanicStorm.value.set(pulse?.flash ?? 0, pulse?.channel ?? 0, Math.max(2, steps), worldSeed.value % 97)
+      // The level's own row (sky.volcanicSteps): 0 is the flat sky of Minimal and Low. A phone never takes more than 8.
+      const steps = Math.min(resolvedQualityProfile() === 'mobile' ? 8 : 12, Math.max(0, Math.round(P.skyVolcanicSteps.value)))
+      const own = volcanicSkySeed.value
+      sky.volcanicStorm.value.set(pulse?.flash ?? 0, pulse?.channel ?? 0, steps, skySeed() % 97)
+      ringAxis(sky.volcanicRing.value, volcanicRingTilt.value, own)
+      // x is the ring's brightness, set below once the frame's exposure is known.
+      sky.volcanicLook.value.set(sky.volcanicLook.value.x, Math.round(volcanicLenticularCaps.value), Math.max(0, volcanicAshRays.value), seedShift(own))
     }
     if (!regime) lastRelief = undefined
     const dayLength = effectiveDayLength()
@@ -1499,7 +1504,7 @@ export function createEnvironment(
       if (!snowLineParam) snowLineParam = params.get('terrain.snowLine')
       const summit = Math.max(1, terrainShade.maxCeiling)
       const cold = freezingAir(Number(snowLineParam?.value ?? 2), game.camera.position.y / summit)
-      // Cirrus is ice cloud: it rings the sun on any world with air, cold or not, when a Sun Dog window is active (#671).
+      // Cirrus is ice cloud, but only a cold world has a Sun Dog window for it to ring the sun in (#671, #1467).
       const cirrusIce = air > 0 && volumetricClouds && postCloudLook.value > 0 && clouds.coverage > 0 && clouds.density > 0
         ? Math.min(1, strataFor(lookIdx, air).cirrus * postCloudCirrus.value * Math.min(1, marchSetting(postClouds)))
         : 0
@@ -1899,6 +1904,15 @@ export function createEnvironment(
     // Written only when the slider moves, so the underwater look can still set its own.
     if (lightSkyReflection.value !== reflectionSet) { reflectionSet = lightSkyReflection.value; scene.environmentIntensity = reflectionSet }
     hemi.intensity = 1
+    if (regime) {
+      // The volcanic sky's cloud and ash take the lights the land takes, once those are final for the frame.
+      volcanicLight({ key: sky.volcanicKey.value, fill: sky.volcanicFill.value, bounce: sky.volcanicBounce.value },
+        light.color, hemi.color, hemi.groundColor, liveExposure,
+        volcanicSkyLight.value, volcanicSkyGlow.value, volcanicSkyDensity.value, Math.round(P.skyVolcanicInspect.value))
+      sky.volcanicKeyDir.value.copy(lightDirection)
+      // The ring is lit in space, so only the eye's adaptation changes how bright it reads.
+      sky.volcanicLook.value.x = Math.max(0, volcanicRingBrightness.value) * Math.min(2, Math.max(0.2, liveExposure / GLOW_REFERENCE_EXPOSURE))
+    }
     horizonColor.setRGB(m[0], m[1], m[2], THREE.LinearSRGBColorSpace)
     if (terminator) {
       // The sky light's luminance at three sun heights, by the sums above. Cached while sky
@@ -1953,6 +1967,26 @@ export function createEnvironment(
       for (let i = 1; i < AMBIENT_HEIGHTS.length; i++) tl.ambientKeys[i] = cachedAmbientRaw[i]
       keyRgb[0] = hemi.color.r; keyRgb[1] = hemi.color.g; keyRgb[2] = hemi.color.b
       tl.camAmbient = luminance(keyRgb)
+      // At twilight the three-key curve already mixes in daylight where the camera's
+      // actual sky is still dark (#1457). Dividing that estimate by the measured fill
+      // amplified even a ridge with its sun below the cutoff. Meter both ends on the
+      // same curve, keeping the night key and the camera's own light unchanged.
+      if (tl.skyGradeHeight < 0 && sun[1] > AMBIENT_HEIGHTS[0]) {
+        const here = ambientAt(sun[1], tl.ambientKeys, tl.softness)
+        if (here > tl.camAmbient) {
+          // Only the excess above night is daylight. The exposure meter can see
+          // the bright limb before the local sky does, especially over Glacial.
+          const floor = tl.ambientKeys[0]
+          const excess = Math.min(1, (here - tl.camAmbient) / Math.max(here - floor, 1e-6))
+          // Below the curve's twilight onset, fade back to the original keys.
+          // At full night the camera can be darker than the night key itself.
+          const twilight = smoothstep(AMBIENT_HEIGHTS[0], -0.2, sun[1])
+          const reduction = twilight * smoothstep(0, SUN_SET_HEIGHT, tl.skyGradeHeight) * excess
+          for (let i = 1; i < AMBIENT_HEIGHTS.length; i++) {
+            tl.ambientKeys[i] -= Math.max(0, tl.ambientKeys[i] - floor) * reduction
+          }
+        }
+      }
     } else ambientKeysReady = false
     // What the cloud strata light themselves with (src/fx/post/cloudStrata.ts).
     cloudSky.params = sp

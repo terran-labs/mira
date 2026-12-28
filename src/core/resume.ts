@@ -3,7 +3,7 @@ import { DEFAULT_SKIN } from '../../shared/protocol'
 import { longFrames } from './longFrames'
 import { endRestoredOverlap, holdRestoredOverlap } from './restoredOverlap'
 import { Vector3, Quaternion } from 'three/webgpu'
-import { params, worldSeed, type ParamValue } from '../../shared/params'
+import { params, worldSeed, worldNameSeed, type ParamValue } from '../../shared/params'
 import type { Game, System } from './Game'
 import type { Vehicle } from '../vehicles/Vehicle'
 import type { VehicleKind } from '../vehicles'
@@ -177,10 +177,14 @@ interface ResumeOptions {
   network?: ResumeNetwork
   /** Lobby exit retires the old pose. Only active play may write another snapshot. */
   canSave?: () => boolean
+  /** The player's own camera mode while something borrows the camera (build mode), else null. */
+  cameraMode?: () => number | null
   storage?: Pick<Storage, 'setItem'>
   /** Original play entry query (or live reader), retained even while the lobby hides the address. */
   entrySearch?: string | (() => string)
   toast?: (message: string) => void
+  /** The vehicle is back, at its saved spot (`at`) or on the ground that has risen over it. What the player built there may have moved too (BuildMode.cameBack). */
+  onRestored?: (at: { x: number; y: number; z: number }) => void
 }
 
 const UP = new Vector3(0, 1, 0)
@@ -283,6 +287,7 @@ export class ResumeSession implements System {
       if (o.game.world) holdRestoredOverlap(o.game.world, o.player)
       // Reset both interpolation endpoints to the restored pose.
       o.player.postPhysics(0); o.player.postPhysics(0)
+      o.onRestored?.({ x: s.p[0], y: s.p[1], z: s.p[2] })
       o.game.input.state.special = s.special
       o.player.input.special = s.special
       o.player.wingsOpen = s.wingsOpen
@@ -353,10 +358,10 @@ export class ResumeSession implements System {
     const saved: ResumeSnapshot = {
       version: 1, savedAt: Date.now(), room: this.currentRoom(), seed: worldSeed.value,
       entrySeed, entryWorld,
-      wasHost: this.hostSeat, world: this.world,
+      wasHost: this.hostSeat, world: { ...this.world, 'world.nameSeed': worldNameSeed.value },
       kind: o.player.kind, colors: o.player.colors, p: state.p, q: state.q, v: state.v, w: state.w, ice: o.terrain.icePlace?.(o.player) ?? undefined,
       wingsOpen: o.player.wingsOpen, special: o.game.input.state.special, zorbed: Boolean(o.player.zorbed),
-      cameraMode: normalizeCameraMode(Number((this.cameraModeParam ?? params.get('camera.mode'))?.value ?? 0)), timeOfDay: currentHour(),
+      cameraMode: normalizeCameraMode(Number(o.cameraMode?.() ?? (this.cameraModeParam ?? params.get('camera.mode'))?.value ?? 0)), timeOfDay: currentHour(),
     }
     try { (o.storage ?? sessionStore())?.setItem(RESUME_KEY, JSON.stringify(saved)) } catch { /* Private browsing and full storage must not stop play. */ }
     longFrames.end('session.autosave', start)

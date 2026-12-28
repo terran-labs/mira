@@ -34,9 +34,10 @@ describe('the grottos', () => {
       coming = false
       grottos.update()
       expect(grottos.layout()).not.toBe(before)
-      // The rebuild itself never waits.
+      // The rebuild itself never waits. (The same grottos laid again are the same list, #542, so it is asked for others.)
       const second = grottos.layout()
       coming = true
+      params.set(worldGrottoSeed.def.id, worldGrottoSeed.value + 1)
       grottos.rebuild()
       expect(grottos.layout()).not.toBe(second)
     } finally { grottos.dispose(); world.free() }

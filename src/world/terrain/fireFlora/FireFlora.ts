@@ -2,12 +2,13 @@ import { timberSite, timberOf, growTimber } from '../timber'
 import * as T from 'three/webgpu'
 import { attribute, positionGeometry, smoothstep } from 'three/tsl'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
+import { retire } from '../../../core/retire'
 import { nearestImage } from '../../../../shared/wrap'
 import type { RAPIER } from '../../../core/physics'
 import { qualityBudget, qualityLevel, resolvedQualityProfile } from '../../../core/quality'
 import { applyCurve, curveDrop } from '../../curve'
 import { LOD_FADE_SHOWN, lodDitherKeep, lodFadeValue } from '../../lod/lodFadeNode'
-import { lodLevelMesh, putLod, uploadLod } from '../../lod/lodInstances'
+import { lodLevelMesh, lodWholeShape, putLod, uploadLod, type LodLevelMesh } from '../../lod/lodInstances'
 import { fireFarDots, lodEdge, LodField, lodHysteresis, lodViewFactor, registerLodKind } from '../../lod/lodTransitions'
 import { seaLevel } from '../../seaLevel'
 import {
@@ -24,7 +25,7 @@ import type { BankSources } from '../lavaBanks'
 import type { HeightSampler } from '../sampler'
 import { rootInGround, usePlantIrradiance } from '../vegBlend'
 import { firePlantAboveSea, fireSites } from './layout'
-import { grow, species, type Level } from './plants'
+import { grow, seatFireTree, species, type Level } from './plants'
 import { atlas, bakedLights, FIRE_FLORA_NIGHT_BOUNCE, fireSurface } from './surface'
 
 const levels = ['hero', 'mid', 'far'] as const
@@ -114,6 +115,156 @@ export function buildFireFloraPhysics(
   return physics
 }
 
+/**
+ * What Fire flora draws with, apart from where the plants stand: the leaf atlas, the surface and
+ * impostor materials, the plant shapes and the baked impostor views. None of it depends on the
+ * ground, so it outlives a rebuild of the plants. Reshaping the land in build mode rebuilds them
+ * on every stroke, and a new material each time was a pipeline built in view (#542, #408).
+ *
+ * One kit is kept per renderer, device class and terrain (the terrain owns the sun vector). When
+ * its last user is disposed it waits a short while for the rebuild that usually follows, then
+ * frees its GPU memory.
+ */
+interface FireKit {
+  readonly renderer: T.WebGPURenderer
+  readonly mobile: boolean
+  readonly sun: T.Vector3
+  readonly map: T.Texture
+  readonly surface: ReturnType<typeof fireSurface>
+  /** Plant shapes by species, then level of detail. */
+  readonly geometries: T.BufferGeometry[][]
+  /** How far each kind's nearest shape reaches, measured before its roots went into the soil. */
+  readonly crowns: readonly T.Sphere[]
+  /** Each kind's meshes while no plants stand in them. A stroke's plants take the last ones' (`takeLevels`). */
+  readonly spare: (LodLevelMesh[] | undefined)[]
+  readonly baked: ReturnType<typeof bakeFireImpostors>
+  /** The size its views were baked at (`fireFarDots`). */
+  readonly dots: number
+  readonly uniforms: { near: { value: number }; band: { value: number }; worldSize: { value: number }; far: { value: number } }
+  readonly farMaterial: T.MeshStandardNodeMaterial
+  users: number
+  release: ReturnType<typeof setTimeout> | null
+}
+
+/** How long an unused kit waits for the plants to be rebuilt before it is freed, ms. */
+const KIT_GRACE_MS = 20_000
+let currentKit: FireKit | null = null
+
+function disposeKit(kit: FireKit): void {
+  if (kit.release !== null) clearTimeout(kit.release)
+  kit.release = null
+  if (currentKit === kit) currentKit = null
+  kit.farMaterial.dispose()
+  kit.baked.dispose()
+  kit.surface.material.dispose()
+  for (const levels of kit.spare) freeLevels(levels)
+  for (const levels of kit.geometries) for (const geometry of levels) geometry.dispose()
+  deferTextureDispose(kit.map)
+}
+
+function claimKit(renderer: T.WebGPURenderer, mobile: boolean, sun: T.Vector3, size: number): FireKit {
+  let kit = currentKit
+  const dots = fireFarDots.value
+  if (kit && (kit.renderer !== renderer || kit.mobile !== mobile || kit.sun !== sun || kit.dots !== dots)) {
+    // A different world or device class: the old kit goes once nothing draws with it.
+    if (kit.users === 0) disposeKit(kit)
+    currentKit = kit = null
+  }
+  if (!kit) {
+    const prepare = (material: T.MeshStandardNodeMaterial, batch?: 'instance') => {
+      if (mobile) material.userData.leanFog = 'fx'
+      usePlantIrradiance(material)
+      Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
+      applyCurve(material, batch)
+    }
+    const map = atlas(802, mobile)
+    const surface = fireSurface(map, mobile, sun)
+    // Fronds droop below the crown. Use reach so each leaflet trails with its stalk.
+    surface.material.positionNode = landChainPosition(smoothstep(2, 4.5, positionGeometry.xz.length()))
+    rootInGround(surface.material, { layers: { fire: true }, wood: attribute('leaf', 'float').oneMinus() })
+    prepare(surface.material, 'instance')
+    const crowns: T.Sphere[] = []
+    const geometries = species.map((kind) => {
+      const levels: Level[] = kind === 'rosette' ? [0, 1, 2] : [0, 1]
+      return levels.map((lod) => {
+        const geometry = lod === 0 ? growTimber(grow, kind) : grow(kind, lod, 802)
+        // Buried tips must not promote a tree to a closer level or pull it into view.
+        if (lod === 0) crowns.push(geometry.boundingSphere!.clone())
+        if (kind === 'araucaria' || kind === 'fern') seatFireTree(geometry)
+        return geometry
+      })
+    })
+    const baked = bakeFireImpostors(renderer, geometries.slice(0, 3).map((levels) => levels[0]), map, dots, bakedLights(map))
+    // Classify each root once on the CPU: a tree is a mesh, an impostor, or both while one hands
+    // over to the other, and then each pixel belongs to one of the two. Keep a single night floor
+    // fill inside `holdPlantAtNight` matching near meshes (0.55 warm ground bounce, 0.8 leaf fill,
+    // #1015 + #1317) rather than stacking an unconditional emissive floor on top.
+    const uniforms = { near: { value: 0 }, band: { value: 1 }, worldSize: { value: size }, far: { value: 0 } }
+    const farMaterial = fireImpostorMaterial(
+      baked,
+      uniforms,
+      mobile ? 2 : 3,
+      lodDitherKeep(attribute<'float'>('lodFade', 'float')),
+      surface.flatLight,
+      { bounce: FIRE_FLORA_NIGHT_BOUNCE, leafFill: 0.8 },
+    )
+    prepare(farMaterial)
+    currentKit = kit = { renderer, mobile, sun, map, surface, geometries, crowns, spare: [], baked, dots, uniforms, farMaterial, users: 0, release: null }
+  }
+  if (kit.release !== null) { clearTimeout(kit.release); kit.release = null }
+  kit.uniforms.worldSize.value = size
+  kit.uniforms.far.value = 0
+  kit.users++
+  return kit
+}
+
+function releaseKit(kit: FireKit): void {
+  kit.users = Math.max(0, kit.users - 1)
+  if (kit.users > 0) return
+  if (currentKit !== kit) { disposeKit(kit); return }
+  kit.release = setTimeout(() => { kit.release = null; if (kit.users === 0) disposeKit(kit) }, KIT_GRACE_MS)
+  ;(kit.release as { unref?: () => void }).unref?.()
+}
+
+function freeLevels(levels: readonly LodLevelMesh[] | undefined): void {
+  for (const { mesh } of levels ?? []) {
+    mesh.removeFromParent()
+    // Freed only once its replacement has drawn: disposed here, the shader would go with it and be built again in play.
+    retire(mesh)
+    mesh.geometry.dispose()
+  }
+}
+
+/**
+ * One kind's meshes with room for `count` plants: the last plants' if they have it. With their hand-overs they fill
+ * more vertex buffers than three can share a shader across (core/retire.ts), so new ones would each build theirs in
+ * view at every stroke of a player's brush (#542).
+ */
+function takeLevels(kit: FireKit, i: number, count: number): LodLevelMesh[] {
+  const had = kit.spare[i]
+  kit.spare[i] = undefined
+  if (had && had[0].mesh.instanceMatrix.count >= count) return had
+  freeLevels(had)
+  const kind = species[i]
+  return kit.geometries[i].map((shape, lod) => {
+    // The kit's own shape carries no hand-overs: two sets of plants can draw it at once.
+    const level = lodLevelMesh(lodWholeShape(shape, 1), kit.surface.material, Math.ceil(count * 1.2), 'Fire ' + kind + ' ' + levels[lod], { tinted: false })
+    if (kind === 'fern' || kind === 'cycad') level.mesh.userData.chainPatch = landChainPatch()
+    return level
+  })
+}
+
+/** Plants are gone: their meshes wait for the next ones. */
+function leaveLevels(kit: FireKit, i: number, left: LodLevelMesh[]): void {
+  for (const { mesh } of left) {
+    mesh.removeFromParent()
+    mesh.visible = false
+    mesh.count = 0
+  }
+  freeLevels(kit.spare[i])
+  kit.spare[i] = left
+}
+
 export function createFireFlora(
   scene: T.Scene,
   renderer: T.WebGPURenderer,
@@ -128,38 +279,14 @@ export function createFireFlora(
   if (!sites.length) return null
   const size = sampler.data.size
   const mobile = resolvedQualityProfile() === 'mobile'
-  const map = atlas(802, mobile)
-  const surface = fireSurface(map, mobile, sun)
-  function prepare(material: T.MeshStandardNodeMaterial, batch?: 'instance') {
-    if (mobile) material.userData.leanFog = 'fx'
-    usePlantIrradiance(material)
-    Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
-    applyCurve(material, batch)
-  }
-  // Fronds droop below the crown. Use reach so each leaflet trails with its stalk.
-  surface.material.positionNode = landChainPosition(smoothstep(2, 4.5, positionGeometry.xz.length()))
-  rootInGround(surface.material, { layers: { fire: true }, wood: attribute('leaf', 'float').oneMinus() })
-  prepare(surface.material, 'instance')
-  const tiers = species.map((kind) => {
-    const meshed: Level[] = kind === 'rosette' ? [0, 1, 2] : [0, 1]
-    const count = Math.max(1, sites.filter((p) => p.kind === kind).length)
-    return meshed.map((lod) => {
-      const geometry = lod === 0 ? growTimber(grow, kind) : grow(kind, lod, 802)
-      const level = lodLevelMesh(geometry, surface.material, count, 'Fire ' + kind + ' ' + levels[lod], {
-        tinted: false,
-      })
-      if (kind === 'fern' || kind === 'cycad') level.mesh.userData.chainPatch = landChainPatch()
-      scene.add(level.mesh)
-      return level
-    })
+  // Materials, shapes and impostor views are kept across rebuilds of the plants (FireKit above).
+  const kit = claimKit(renderer, mobile, sun, size)
+  const surface = kit.surface
+  const tiers = species.map((kind, i) => {
+    const level = takeLevels(kit, i, Math.max(1, sites.filter((p) => p.kind === kind).length))
+    for (const { mesh } of level) scene.add(mesh)
+    return level
   })
-  const baked = bakeFireImpostors(
-    renderer,
-    tiers.slice(0, 3).map((group) => group[0].mesh.geometry),
-    map,
-    fireFarDots.value,
-    bakedLights(map),
-  )
   const farGeometry = impostorGeometry(sites.length)
   const trees = farGeometry.getAttribute('tree') as T.InstancedBufferAttribute
   const forms = farGeometry.getAttribute('form') as T.InstancedBufferAttribute
@@ -168,20 +295,8 @@ export function createFireFlora(
   trees.setUsage(T.StreamDrawUsage)
   forms.setUsage(T.StreamDrawUsage)
   shares.setUsage(T.StreamDrawUsage)
-  const far = { value: 0 }
-  // Classify each root once on the CPU: a tree is a mesh, an impostor, or both while one hands
-  // over to the other, and then each pixel belongs to one of the two. Keep a single night floor
-  // fill inside `holdPlantAtNight` matching near meshes (0.55 warm ground bounce, 0.8 leaf fill,
-  // #1015 + #1317) rather than stacking an unconditional emissive floor on top.
-  const farMaterial = fireImpostorMaterial(
-    baked,
-    { near: { value: 0 }, band: { value: 1 }, worldSize: { value: size }, far },
-    mobile ? 2 : 3,
-    lodDitherKeep(attribute<'float'>('lodFade', 'float')),
-    surface.flatLight,
-    { bounce: FIRE_FLORA_NIGHT_BOUNCE, leafFill: 0.8 },
-  )
-  prepare(farMaterial)
+  const far = kit.uniforms.far
+  const farMaterial = kit.farMaterial
   const impostors = new T.Mesh(farGeometry, farMaterial)
   impostors.name = 'Fire canopy impostors'
   impostors.frustumCulled = false
@@ -202,7 +317,7 @@ export function createFireFlora(
     p,
     index,
     variant: species.indexOf(p.kind),
-    size: (tiers[species.indexOf(p.kind)][0].mesh.geometry.boundingSphere!.radius * p.scale) / TREE,
+    size: (kit.crowns[species.indexOf(p.kind)].radius * p.scale) / TREE,
     x: p.x,
     z: p.z,
     d: 0,
@@ -382,7 +497,7 @@ export function createFireFlora(
           }
           // Draw no trunk behind the driver.
           // Enclose both the upright and curved positions, including the crown.
-          const crown = tiers[entry.variant][0].mesh.geometry.boundingSphere!
+          const crown = kit.crowns[entry.variant]
           const drop = Math.abs(curveDrop(entry.x, entry.z))
           bounds.center.set(entry.x, p.y + crown.center.y * p.scale - drop * 0.5, entry.z)
           bounds.radius = (crown.radius + Math.hypot(crown.center.x, crown.center.z)) * p.scale + drop * 0.5 + 1
@@ -470,28 +585,24 @@ export function createFireFlora(
       physics.dispose()
       if (warmMesh) {
         warmMesh.removeFromParent()
-        warmMesh.dispose()
+        retire(warmMesh)
         warmMesh = null
       }
       if (warmImpostor) {
         warmImpostor.removeFromParent()
+        retire(warmImpostor)
         warmImpostor = null
       }
       if (warmImpostorGeo) {
         warmImpostorGeo.dispose()
         warmImpostorGeo = null
       }
-      for (const { mesh } of batches) {
-        mesh.removeFromParent()
-        mesh.dispose()
-        mesh.geometry.dispose()
-      }
+      tiers.forEach((left, i) => leaveLevels(kit, i, left))
       impostors.removeFromParent()
-      farMaterial.dispose()
+      retire(impostors)
       farGeometry.dispose()
-      baked.dispose()
-      surface.material.dispose()
-      deferTextureDispose(map)
+      // The materials, meshes, shapes, impostor views and atlas belong to the kit, which outlives this.
+      releaseKit(kit)
     },
   }
 }

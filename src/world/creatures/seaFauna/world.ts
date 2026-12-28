@@ -115,10 +115,12 @@ export function isTropicSea(data: Pick<TerrainData, 'settings'>): boolean {
 // Face the first deepening water, even when the arrival points inland.
 // Probe land with the height field alone. Only the lip needs a sea query.
 function* firstWater(sampler: HeightSampler, sea: SwimSea, start: ReturnType<typeof materializationPointOf>) {
-  let hx = -Math.sin(start.heading), hz = -Math.cos(start.heading), distance = 151
+  // Worked out where it is read, so read it once.
+  const { heading } = start
+  let hx = -Math.sin(heading), hz = -Math.cos(heading), distance = 151
   for (let deg = -180; deg < 180; deg++) {
     if (deg % 12 === 0) yield
-    const yaw = -start.heading + deg * Math.PI / 180
+    const yaw = -heading + deg * Math.PI / 180
     const dx = Math.sin(yaw), dz = -Math.cos(yaw)
     for (let r = 1; r < distance; r++) {
       const x = start.x + dx*r, z = start.z + dz*r

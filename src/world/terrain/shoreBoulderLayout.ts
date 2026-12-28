@@ -17,6 +17,7 @@ import { nearCavern } from './caves/cavernLayout'
 import { forestOccupancy } from './forest'
 import type { TerrainData } from './generate'
 import type { MarsRock } from './marsRockLayout'
+import { asLaid, laidOnceSteps, madeGround, settled } from './madeGround'
 import { hash2, lerp, perlin, smoothstep, subSeed } from './noise'
 import { distanceToPolylineCapped } from './raster'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
@@ -883,26 +884,31 @@ export const DEFAULT_SHORE_BOULDER_RECIPES: readonly ShoreBoulderRecipe[] = [
   MULTILAKE_SHORE_BOULDER_RECIPE,
 ]
 
-/** Plant shoreline boulders & cobbles for the active biome recipe (or `[]` when none matches). */
+/**
+ * Plant shoreline boulders & cobbles for the active biome recipe (or `[]` when none matches), on the
+ * ground as it now is (madeGround.ts): laid round the rocks the world was made with.
+ */
 export function plantShoreBoulders(
   data: TerrainData,
-  sampler: HeightSampler,
+  now: HeightSampler,
   existingRocks: readonly MarsRock[] = [],
   recipes: readonly ShoreBoulderRecipe[] = DEFAULT_SHORE_BOULDER_RECIPES,
 ): ShoreBoulder[] {
-  return drain(shoreBoulderSteps(data, sampler, existingRocks, recipes))
+  return drain(shoreBoulderSteps(data, now, existingRocks, recipes))
 }
 
 /** `plantShoreBoulders`, in pieces where the recipe has them (#866). */
 export function* shoreBoulderSteps(
   data: TerrainData,
-  sampler: HeightSampler,
+  now: HeightSampler,
   existingRocks: readonly MarsRock[] = [],
   recipes: readonly ShoreBoulderRecipe[] = DEFAULT_SHORE_BOULDER_RECIPES,
 ): Generator<SliceStep, ShoreBoulder[]> {
-  for (const recipe of recipes) {
-    if (!recipe.matches(data)) continue
-    return recipe.steps ? yield* recipe.steps(data, sampler, existingRocks) : recipe.plant(data, sampler, existingRocks)
-  }
-  return []
+  const recipe = recipes.find(r => r.matches(data))
+  if (!recipe) return []
+  const rocks = asLaid(existingRocks), world = data.made ?? data, ground = madeGround(now)
+  const laid = yield* laidOnceSteps(now, `shore ${rocks.length}`, function* () {
+    return recipe.steps ? yield* recipe.steps(world, ground, rocks) : recipe.plant(world, ground, rocks)
+  })
+  return settled(now, laid, ROAD_FLAT_HALF + 2)
 }

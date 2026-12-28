@@ -81,6 +81,25 @@ function tweakpaneWithoutBitmap(): Plugin {
   }
 }
 
+/** three-mesh-bvh ships a second script per worker for its Blob retry. Vite already
+ * bundles each worker as a standalone IIFE. Reuse that output for the retry too.
+ * Dev still needs the package fallback because it serves unbundled ES modules. */
+function reuseBvhWorkers(): Plugin {
+  return {
+    name: 'mira-reuse-bvh-workers',
+    apply: 'build',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!/\/three-mesh-bvh\/src\/workers\/(Generate|Parallel)MeshBVHWorker\.js$/.test(id.replaceAll('\\', '/'))) return
+      const fallback = /new URL\(\s*'\.\/(\w+MeshBVH)\.bundled\.worker\.js',\s*import\.meta\.url\s*\)/
+      const name = code.match(fallback)?.[1]
+      if (!name) this.error('Review the three-mesh-bvh worker fallback after the dependency change.')
+      const url = `import workerUrl from './${name}.worker.js?worker&url'\n`
+      return { code: url + code.replace(fallback, 'new URL(workerUrl, import.meta.url)'), map: null }
+    },
+  }
+}
+
 /** Shown in the lobby as the build version: the nearest tag and commit, read at build time. */
 function buildLabel(): string {
   if (process.env.MIRA_RELEASE_VERSION) return process.env.MIRA_RELEASE_VERSION
@@ -210,7 +229,7 @@ export default defineConfig({
   // rapierWasmAsset: the physics engine's WebAssembly ships as its own hashed file, preloaded.
   // bootBytes: the startup set's byte total, written into index.html for the veil's progress bar.
   // Last: it measures the page as written, after every other plugin has changed it.
-  plugins: [glassNotices(), forgeEntry(), roomServer(), manualReload(), releaseFeed(), tweakpaneWithoutBitmap(), terrainBasisTranscoder(), rapierWasmAsset(), shareCardAsset(), archipelagoInviteAsset(), installIcons(), frozenCreationDocuments(), bootBytes()],
+  plugins: [glassNotices(), forgeEntry(), roomServer(), manualReload(), releaseFeed(), tweakpaneWithoutBitmap(), reuseBvhWorkers(), terrainBasisTranscoder(), rapierWasmAsset(), shareCardAsset(), archipelagoInviteAsset(), installIcons(), frozenCreationDocuments(), bootBytes()],
   server: {
     host: '127.0.0.1',
     port: 5173,
@@ -219,6 +238,8 @@ export default defineConfig({
     proxy: { '/presence': { target: `http://127.0.0.1:${roomPort}` }, '/public-worlds': { target: `http://127.0.0.1:${roomPort}` }, '/public-rooms': { target: `http://127.0.0.1:${roomPort}` }, '^/e(\\?|$)': { target: `http://127.0.0.1:${roomPort}` }, '/ws': { target: `ws://127.0.0.1:${roomPort}`, ws: true } },
     hmr: origin ? { protocol: 'wss', host: origin.hostname, clientPort: Number(origin.port || 443) } : undefined,
   },
+  // Keep worker URLs relative to their package, including the range worker's nested workers.
+  optimizeDeps: { exclude: ['three-mesh-bvh'] },
   worker: {
     rolldownOptions: {
       output: {
@@ -272,6 +293,7 @@ export default defineConfig({
             includeDependenciesRecursively: false,
             priority: 25,
           },
+          { name: 'ddgi-bvh', test: /node_modules[\\/]three-mesh-bvh[\\/]/, includeDependenciesRecursively: false, priority: 26 },
           { name: 'vendor', test: /node_modules[\\/](?!three[\\/])/, maxSize: 480_000, priority: 20 },
           // Coalesce game startup modules that SolarForge also imports into one shared chunk so index.html stays at ~15 startup requests instead of 100+ fragments.
           {
@@ -296,9 +318,10 @@ export default defineConfig({
     // Keep default concurrency on the M2's performance cores (6 workers on 12-core M2) rather than
     // oversubscribing E-cores; tools/heavy.sh still caps ordinary builder slots at 2 (#706).
     maxWorkers: defaultWorkers,
-    // Keep full per-file isolation (zero cross-file singleton/material-cache flakes) while
-    // persisting Vite's transform cache and source-hashed read-only terrain fixtures across runs (#706).
-    fsModuleCache: true,
+    // Keep full per-file isolation (zero cross-file singleton/material-cache flakes) while keeping
+    // source-hashed read-only terrain fixtures across runs (#706). Vite's transform cache stays off:
+    // it is kept per worktree and never cleared, had grown to 88 GB, and a full run was no faster with it (#1063).
+    fsModuleCache: false,
     globalSetup: ['./tests/global-setup-terrain-cache.ts'],
     // A timeout is there to stop a hung test, not to time one: vitest's 5 s default failed
     // world generation tests at a machine load of 45 with nothing wrong (AGENTS.md, testing:

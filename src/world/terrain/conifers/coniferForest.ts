@@ -132,6 +132,7 @@ interface Built {
   /** Untrimmed redwood cards transferred by the worker for the first bake only. */
   picture?: RawMesh
   flatShadow?: THREE.BufferGeometry
+  desktopPine?: THREE.BufferGeometry
   base: THREE.BufferGeometry; detail: THREE.BufferGeometry | null; radius: number; centerY: number
   /** Tight horizontal bounding radius and vertical span at unit scale, for exact shadow-reach culling (#1193). */
   horizRadius: number; minY: number; maxY: number; top: number
@@ -179,6 +180,38 @@ function flatSprays(base: THREE.BufferGeometry): THREE.BufferGeometry {
   const flat = new THREE.BufferGeometry()
   for (const [name, attribute] of Object.entries(base.attributes)) flat.setAttribute(name, attribute)
   return flat.setIndex(out)
+}
+
+/** Give the desktop pine's single-face shoots enough width to read together
+ * on each bough. Keep the original vertices for the near tree, shadow and bake.
+ * The folded leader and wood have no displacement. */
+export function desktopPineShoots(base: THREE.BufferGeometry): THREE.BufferGeometry {
+  const p = base.getAttribute('position'), leaf = base.getAttribute('leaf')
+  const index = base.index!.array
+  const shift = new THREE.BufferAttribute(new Float32Array(p.count * 3), 3)
+  const root = new THREE.Vector3(), tip = new THREE.Vector3(), edge = new THREE.Vector3()
+  const delta = new THREE.Vector3(), along = new THREE.Vector3()
+  for (let k = 0; k < index.length; k += 3) {
+    // pineBough writes a pair of corners at the root and another at the tip.
+    const a = index[k]
+    if (leaf.getX(a) !== 1 || index[k + 1] !== a + 2 || index[k + 2] !== a + 3
+      || index[k + 3] !== a || index[k + 4] !== a + 3 || index[k + 5] !== a + 1) continue
+    root.fromBufferAttribute(p, a).lerp(edge.fromBufferAttribute(p, a + 1), 0.5)
+    tip.fromBufferAttribute(p, a + 2).lerp(edge.fromBufferAttribute(p, a + 3), 0.5)
+    along.subVectors(tip, root)
+    for (let j = 0; j < 4; j++) {
+      const end = j >= 2
+      delta.fromBufferAttribute(p, a + j).sub(end ? tip : root)
+      // Fill the fork more than the tip so the outer needles stay separate.
+      delta.multiplyScalar(end ? 0.82 : 1.25).addScaledVector(along, end ? 0.34 : -0.29)
+      shift.setXYZ(a + j, delta.x, delta.y, delta.z)
+    }
+    k += 3
+  }
+  const tree = new THREE.BufferGeometry()
+  for (const [name, attribute] of Object.entries(base.attributes)) tree.setAttribute(name, attribute)
+  tree.setIndex(base.index)
+  return tree.setAttribute('pineShoot', shift)
 }
 
 const built = new Map<boolean, Built[]>()
@@ -244,7 +277,7 @@ export function bakeForestPictures(renderer: THREE.WebGPURenderer, pictured: Bui
 // One forest exists at a time. Its uniforms and the impostor material are shared by every
 // forest of the session so a rebuilt world reuses compiled pipelines.
 const UNIFORMS: ImpostorUniforms = { near: { value: 140 }, band: { value: 15 }, worldSize: { value: 0 }, far: { value: 2000 } }
-let impostorCache: { key: string; atlas: ImpostorAtlas; material?: THREE.MeshStandardNodeMaterial } | undefined
+let impostorCache: { key: string; sprays: THREE.Texture; variants: number; atlas: ImpostorAtlas; material?: THREE.MeshStandardNodeMaterial; receiveShadow?: boolean } | undefined
 
 const CELL = 32
 /** Detail fade band, metres, and how far the near radius may move per update. */
@@ -331,12 +364,14 @@ export class ConiferForest {
   stats = { hero: 0, mid: 0, midShadow: 0, far: 0, impostors: 0, triangles: 0 }
 
   constructor(trees: readonly PlantedConifer[], private readonly worldSize: number,
-    readonly material: THREE.MeshStandardNodeMaterial, private readonly deep = true) {
+    readonly material: THREE.MeshStandardNodeMaterial, private readonly deep = true, redwoods = false) {
     // A world with no upright tree (no redwood) draws and bakes the twelve variants it always
     // had: the same atlas, texel for texel, and none of the redwoods' atlas memory. Upright
     // variants are last in the table, so every index a tree carries stays good.
+    // `redwoods`: the world was made with some, whether or not a player has left any standing (#542). So the
+    // set never changes while a world is shaped, and a log left behind by the last giant still has its mesh.
     const all = coniferVariants(deep)
-    this.grove = trees.some(t => CONIFER_VARIANTS[t.variant]?.upright)
+    this.grove = redwoods || trees.some(t => CONIFER_VARIANTS[t.variant]?.upright)
     this.variants = this.grove ? all : all.slice(0, CONIFER_VARIANTS.findIndex(def => def.upright))
     this.group.name = 'Alpine conifers'
     this.count = trees.length
@@ -381,7 +416,9 @@ export class ConiferForest {
       const detail = make(v.detail ?? v.base, material, v.detail ? Math.min(n, 48) : 1, `Conifer ${i} detail`, false)
       detail.userData.coniferDetail = true
       this.hero.push(detail)
-      this.mid.push(make(v.base, material, n, `Conifer ${i} base`, false))
+      const pine = !mobile && CONIFER_VARIANTS[i].form === 'sierraPine'
+      const base = pine ? v.desktopPine ??= desktopPineShoots(v.base) : v.base
+      this.mid.push(make(base, material, n, `Conifer ${i} base`, false))
       const fir = ['fir', 'old', 'young', 'hemlock'].includes(CONIFER_VARIANTS[i].form)
       const caster = mobile && fir && n ? v.flatShadow ??= flatSprays(v.base) : v.base
       this.midShadow.push(make(caster, material, n, `Conifer ${i} base shadow`, true))
@@ -412,7 +449,20 @@ export class ConiferForest {
 
   get baked(): boolean { return !!this.impostor }
 
-  /** The session's pictures serve any forest with the same key. */
+  /**
+   * Draw the far trees from the pictures the last forest was baked to: nothing is drawn or compiled, so it is
+   * safe in view. A forest planted again under a player's brush (#542) has no cover to bake behind; without this
+   * its far trees stayed meshes, thousands of them, until the next world. Any pictures of these variants serve,
+   * at whatever size they were baked: the next covered draw bakes what the settings ask for by then.
+   */
+  takeUpPictures(): boolean {
+    if (this.impostor || !impostorCache?.material) return !!this.impostor
+    if (impostorCache.sprays !== this.material.map || impostorCache.variants !== this.variants.length) return false
+    this.drawFar(impostorCache.material, impostorCache.receiveShadow)
+    return true
+  }
+
+  /** What a bake depends on; the session's pictures serve any forest with the same key. */
   private pictureKey(frame: number, views: 2 | 3): string {
     // The sprays texture's version is in the key: a finer atlas swapped in rebakes.
     const sprays = this.material.map!
@@ -422,11 +472,17 @@ export class ConiferForest {
   /** True when the pictures this forest needs are painted already: `bake` then only places its trees. */
   picturesReady(frame: number, views: 2 | 3): boolean { return impostorCache?.key === this.pictureKey(frame, views) }
 
-  /** Bake (or reuse) the impostor atlas and build the one far draw. Call behind the cover, unless `picturesReady`. */
+  /** Whether the far trees have no pictures yet, or pictures of another size than is asked for now. */
+  needsBake(frame: number, views: 2 | 3): boolean { return !this.impostor || !this.picturesReady(frame, views) }
+
+  /**
+   * Bake (or reuse) the impostor atlas and build the one far draw, unless it stands already. Call behind the
+   * cover, unless `picturesReady`.
+   */
   bake(renderer: THREE.WebGPURenderer, frame: number, prepare?: (material: THREE.MeshStandardNodeMaterial) => void, views: 2 | 3 = 3, receiveShadow = true): void {
-    if (this.impostor) return
-    const sprays = this.material.map!
-    const key = this.pictureKey(frame, views)
+    if (!this.needsBake(frame, views)) return
+    const sprays = this.material.map!, key = this.pictureKey(frame, views)
+    this.unbake()
     if (!impostorCache || impostorCache.key !== key) {
       impostorCache?.atlas.dispose()
       impostorCache?.material?.dispose()
@@ -436,8 +492,18 @@ export class ConiferForest {
       const atlas = bakeForestPictures(renderer, pictured, sprays, frame, upright)
       // A variant with a far mesh is a picture only past its own reach.
       pictured.forEach((v, i) => { if (v.farReach > 0) atlas.variants[i].near = v.farReach })
-      impostorCache = { key, atlas }
+      impostorCache = { key, sprays, variants: this.variants.length, atlas }
     }
+    if (!impostorCache.material) {
+      const twigs: TwigEdges = { sprays, tiles: impostorCache.atlas.variants.map((_, v) => CONIFER_VARIANTS[v].twig), strength: () => coniferTwigEdges.value }
+      impostorCache.material = impostorMaterial(impostorCache.atlas, this.uniforms, views, undefined, twigs)
+      prepare?.(impostorCache.material)
+    }
+    this.drawFar(impostorCache.material, impostorCache.receiveShadow = receiveShadow)
+  }
+
+  /** The one draw of every tree past the mesh reach, each a picture turned to the camera. */
+  private drawFar(material: THREE.MeshStandardNodeMaterial, receiveShadow = true): void {
     const geometry = impostorGeometry(this.count)
     const tree = geometry.getAttribute('tree') as THREE.InstancedBufferAttribute
     const form = geometry.getAttribute('form') as THREE.InstancedBufferAttribute
@@ -450,12 +516,6 @@ export class ConiferForest {
       pictures++
     }
     geometry.instanceCount = pictures
-    if (!impostorCache.material) {
-      const twigs: TwigEdges = { sprays, tiles: impostorCache.atlas.variants.map((_, v) => CONIFER_VARIANTS[v].twig), strength: () => coniferTwigEdges.value }
-      impostorCache.material = impostorMaterial(impostorCache.atlas, this.uniforms, views, undefined, twigs)
-      prepare?.(impostorCache.material)
-    }
-    const material = impostorCache.material
     this.impostor = new THREE.Mesh(geometry, material)
     this.impostor.name = 'Conifer impostors'
     this.impostor.frustumCulled = false
@@ -484,7 +544,10 @@ export class ConiferForest {
   *warmMeshes(camera: THREE.Camera): Iterable<THREE.Mesh> {
     if (!this.warm.length) {
       const v = this.variants[0]
-      for (const [geometry, material, shadow] of [[v.base, this.material, true], [v.base, this.material, false]] as const) {
+      const passes: [THREE.BufferGeometry, THREE.Material, boolean][] = [[v.base, this.material, true], [v.base, this.material, false]]
+      const pine = this.mid.find(mesh => mesh.geometry.hasAttribute('pineShoot'))
+      if (pine) passes.push([pine.geometry, this.material, false])
+      for (const [geometry, material, shadow] of passes) {
         const mesh = new THREE.InstancedMesh(geometry, material, 1)
         mesh.name = 'Conifer warm-up'
         mesh.visible = false
@@ -790,7 +853,8 @@ export class ConiferForest {
 
   dispose(): void {
     for (const list of [this.hero, this.mid, this.midShadow, this.far, this.warm]) {
-      for (const mesh of list) mesh.dispose()
+      // Out of the scene with the group below; freed once the next forest has drawn with the same programs.
+      retire(...list)
       list.length = 0
     }
     this.cells.clear()

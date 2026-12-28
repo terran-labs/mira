@@ -18,7 +18,7 @@ import { ANGELS, CLUSTERS, COD, planNursery, type Point } from './nursery'
  * white whales supply their home on worlds which carry them too. */
 export function smallLife(ctx: IceFaunaContext, group: Group,
   leads: () => LeadPlan | null, narwhals: () => NarwhalPod | null, whiteWhales: () => Point | null) {
-  const { game, data } = ctx
+  const { game } = ctx
   let prior: LeadPlan | null | undefined, white: Point | null | undefined
   let kind = NaN, at = NaN, epoch = -1, swim: SmallSwim | undefined
   let habitable = false
@@ -47,7 +47,7 @@ export function smallLife(ctx: IceFaunaContext, group: Group,
       prior = plan
       white = beluga
       kind = worldSeaKind.value
-      const home = planNursery(data,plan,ctx.arrival,narwhals(),beluga)
+      const home = planNursery(ctx.data,plan,ctx.arrival,narwhals(),beluga)
       // The residents own the room's lamp visits, even across a beluga replan.
       habitable = !!home
       if (home) {
@@ -67,6 +67,8 @@ export function smallLife(ctx: IceFaunaContext, group: Group,
   }
 
   return {
+    /** After somebody shaped the bed (`IceFaunaHandle.reseat`): look for the nursery again, with the same bodies. */
+    replan() { prior = undefined },
     triangles: (level: number) => angels.triangles(level)+cod.triangles(level),
     animals: () => habitable && swim ? [...angels.animals(swim.angels),...cod.animals(swim.school)] : [],
     update(t: number, dt: number, eye: Vector3, reach: number) {
@@ -76,8 +78,8 @@ export function smallLife(ctx: IceFaunaContext, group: Group,
         for (const mesh of meshes) mesh.visible = false
         return
       }
-      angels.sync(live.angels,eye,data.size,dt,reach)
-      cod.sync(live.school,eye,data.size,dt,reach)
+      angels.sync(live.angels,eye,ctx.data.size,dt,reach)
+      cod.sync(live.school,eye,ctx.data.size,dt,reach)
     },
     visit(t: number, visit: WildlifeVisitor) {
       const live = place(t)

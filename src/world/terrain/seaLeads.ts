@@ -593,6 +593,23 @@ export function shelfSampler(data: TerrainData, plan: LeadPlan): (x: number, z: 
   return (x, z) => iceTopAt(data, at, x, z)
 }
 
+/**
+ * The ice top after somebody shaped the ground from `was` to `now` (#542), asked only where the ground changed. Null when
+ * none of that is in a lead or a cell from its edge: `tops` and the shelf cut from it are still right.
+ */
+export function reshapeIceTop(was: TerrainData, now: TerrainData, plan: LeadPlan, tops: Float32Array): Float32Array | null {
+  const n = now.resolution, cell = now.cell, half = now.size / 2
+  let out: Float32Array | null = null
+  for (let i = 0; i < tops.length; i++) {
+    if (was.heights[i] === now.heights[i]) continue
+    const x = -half + (i % n) * cell, z = -half + Math.floor(i / n) * cell
+    if (leadEdgeAt(plan, x, z) >= cell) continue
+    out ??= tops.slice()
+    out[i] = iceVertex(now, plan, i, x, z)
+  }
+  return out
+}
+
 /** The ice top at (x, z), interpolated on the collider's own triangles over `grid`. */
 export function iceTopAt(data: TerrainData, grid: Float32Array | ((i: number) => number), x: number, z: number): number {
   const n = data.resolution, cell = data.cell, half = data.size / 2, size = data.size

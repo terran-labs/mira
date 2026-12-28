@@ -10,6 +10,7 @@ import { forestOccupancy, SPECIES, TREE_STRIDE } from '../terrain/forest'
 import { ALPINE_CROWN_RADIUS } from '../terrain/alpineCanopy'
 import { freshwaterLakesOf, SIERRA_WILLOW_RADIUS } from '../terrain/forestLayout'
 import { lavaSurfaceAt } from '../terrain/lava'
+import { sameWorld } from '../terrain/madeGround'
 import { hash2 } from '../terrain/noise'
 import { ROAD_FLAT_HALF } from '../terrain/roadConstants'
 import { SceneryOccupancy, type Footprint } from '../terrain/sceneryOccupancy'
@@ -460,10 +461,10 @@ function* chooseWalk(ctx: Habitat, water: number) {
 /** The sampler changes worlds before the old cast is disposed. Leave the
  * next world to its own cast. A changed shore needs a fresh search. */
 export function* bigfootPlacement(ctx: Habitat) {
-  while (ctx.sampler.data === ctx.data) {
+  while (sameWorld(ctx.sampler.data, ctx.data)) {
     const water = forestWater(ctx)
     const search = chooseWalk(ctx, water)
-    while (ctx.sampler.data === ctx.data && forestWater(ctx) === water) {
+    while (sameWorld(ctx.sampler.data, ctx.data) && forestWater(ctx) === water) {
       const step = search.next()
       if (step.done) return step.value
       yield

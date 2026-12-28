@@ -729,7 +729,7 @@ export class Omega extends Vehicle {
     const posNow = b.translation()
     const liqKind = this.terrain.liquidKindAt?.(posNow.x, posNow.z) ?? null
     this.underwaterSeal = (liqKind === 'water' || liqKind === 'lava')
-      && (this.terrain.liquidHeightAt?.(posNow.x, posNow.z) ?? -Infinity) > posNow.y + SEAL_SILL
+      && (this.terrain.liquidHeightAt?.(posNow.x, posNow.z, posNow.y) ?? -Infinity) > posNow.y + SEAL_SILL
     this.sealAhead = false
     const lookahead = omegaSealLookahead.value
     if (lookahead > 0 && this.roofOpen > 0 && !this.underwaterSeal && this.terrain.liquidHeightAt) {
@@ -1024,6 +1024,7 @@ export class Omega extends Vehicle {
         continue
       }
       const yaw = this.steer[i] = smoothWheelSteer(this.steer[i], groundYaw, dt)
+      if (target) this.wheelSupportBody = target
       grounded++
       if (wheel.front) frontGrounded++; else rearGrounded++
       this.drop[i] = clamp(dist - radius, 0, travel + droop)
@@ -1171,7 +1172,7 @@ export class Omega extends Vehicle {
     this.accel = pushed / m
     this.instrumentDrive = appliedDrive / (m * G0 * MOTOR.pull)
     this.bump = bump
-    const inLiquid = (liqKind === 'water' || liqKind === 'lava') && (this.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity) > p.y + OMEGA.groundY
+    const inLiquid = (liqKind === 'water' || liqKind === 'lava') && (this.terrain.liquidHeightAt?.(p.x, p.z, p.y) ?? -Infinity) > p.y + OMEGA.groundY
     const roofGrounded = grounded === 0 && r11 < 0.25 && (
       p.y - this.terrain.heightAt(p.x, p.z) <= 1.6
       || this.rays.cast(this.game.world, ORIGIN.set(p.x, p.y, p.z), FWD.set(0, -1, 0), 1.6, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, BODY_GROUPS, b, CLIMB_SLOT) !== null

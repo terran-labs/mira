@@ -14,7 +14,7 @@ import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planetRecipes'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
-import { mireSites } from '../../src/world/terrain/mireFlora/grove'
+import { mirePlants } from '../../src/world/terrain/mireFlora/planting'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { worldSeaKind } from '../../src/world/terrain/settings'
@@ -159,8 +159,8 @@ it.each([373048,1,4242,90210])('keeps the Mire family in step on safe ground thr
 it.each([13,16])('seats every frog on a plant that grows, on its own side of the seam, seed %i',seed => {
   const sampler = new HeightSampler(sharedTerrain(seed,settings)), {data} = sampler
   const waterAt = (x: number, z: number) => lavaSurfaceAt(data.lava,x,z,0)
-  const grottos = [{x:40,z:-60}]
-  const grown = new Set(mireSites(sampler,waterAt,grottos).map(p => p.kind+wrapCoord(p.x,data.size).toFixed(3)+','+wrapCoord(p.z,data.size).toFixed(3)))
+  const grottos = [{x:40,z:-60,style:0,species:0,plants:[],index:0}]
+  const grown = new Set(mirePlants(sampler,waterAt,grottos).plants.map(p => p.kind+wrapCoord(p.x,data.size).toFixed(3)+','+wrapCoord(p.z,data.size).toFixed(3)))
   const {frogs,bank} = planMire({sampler,data,game:{} as Game,liquidHeightAt:waterAt,grove:{waterAt,grottos}})!
   expect(frogs.length).toBeGreaterThan(0)
   for (const p of frogs) {

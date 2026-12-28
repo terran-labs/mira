@@ -28,6 +28,7 @@ export function gripAt(terrain: Terrain, x: number, z: number, y?: number): numb
   // Water below a slab can be within the wet margin even when the tyre is on solid ice.
   if (Number.isFinite(slab) && slab > 0) return surfaceIceSlabGrip.value * slab
   let raw: number | undefined
+  let underSheet = false
   if (terrain.isSeaIceAt?.(x, z, y)) {
     raw = seaIceGrip.value
   } else {
@@ -35,19 +36,22 @@ export function gripAt(terrain: Terrain, x: number, z: number, y?: number): numb
     const surfaceAt = terrain.surfaceAt
     const kind = groundAt !== undefined ? groundAt.call(terrain, x, y!, z) : surfaceAt !== undefined ? surfaceAt.call(terrain, x, z) : undefined
     raw = kind !== undefined ? surfaceGrip[kind]?.value : 1
+    // Surface queries hide water under an intact sheet. Only the submerged bed gets wet.
+    underSheet = (kind === 'sand' || kind === 'rock') && y !== undefined && y < (terrain.iceSurfaceLevel ?? -Infinity)
   }
   let g = Number.isFinite(raw) && raw > 0 ? raw : 1
-  const liquidKindAt = terrain.liquidKindAt
-  if (liquidKindAt !== undefined && liquidKindAt.call(terrain, x, z) === 'water') {
-    let wet = true
+  const liquid = terrain.liquidKindAt?.(x, z)
+  let wet = underSheet && liquid === null
+  if (liquid === 'water') {
+    wet = true
     if (y !== undefined && Number.isFinite(y) && typeof terrain.liquidHeightAt === 'function') {
-      const waterY = terrain.liquidHeightAt(x, z)
+      const waterY = terrain.liquidHeightAt(x, z, y)
       wet = Number.isFinite(waterY) && y <= waterY + WET_CONTACT_MARGIN
     }
-    if (wet) {
-      const w = wetGrip.value
-      if (Number.isFinite(w) && w > 0) g *= w
-    }
+  }
+  if (wet) {
+    const w = wetGrip.value
+    if (Number.isFinite(w) && w > 0) g *= w
   }
   return g
 }

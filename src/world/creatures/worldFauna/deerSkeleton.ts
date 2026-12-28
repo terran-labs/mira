@@ -151,7 +151,7 @@ export function deerMotion(root: THREE.Group, b: DeerSkeleton, lip: THREE.Vector
     // After a mouthful the doe chews on the way up. One ear stays on
     // the sound behind her while the other follows the direction she looks.
     const listening = kind === 'doe' ? (1-pace) *
-      (1-smooth(alert,.36,.94)) * (1-smooth(look.until ?? 0,1,3)) : 0
+      (1-smooth(alert,.36,.94)) * (look.leaving ?? 1) : 0
     const bite = (sipping ? .17 : 1) * Math.max(dip,.41*rest,.82*listening)
     const swallow = buck ? smooth(look.until ?? 0, 1, 2) * (1 - smooth(look.until ?? 0, 2, 3)) : 0
     jaw.rotation.set(.024 * bite * Math.cos(chew), .021 * bite * Math.sin(chew),

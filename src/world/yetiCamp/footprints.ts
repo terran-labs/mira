@@ -10,6 +10,7 @@ import type { CreatureMember, CreaturePath } from '../creatures/plan'
 import { newCreaturePose, pathSeat, walkPose } from '../creatures/pose'
 import { coatRadius } from '../creatures/glacialFauna/yetiCrowd'
 import { YETI_MAX_SLOPE } from '../creatures/glacialFauna/yetiSpecies'
+import { keepsake } from '../creatures/keepsakes'
 import type { WorldFaunaContext } from '../creatures/worldFauna'
 import { applyCurve } from '../curve'
 import type { GroundPatch } from '../terrain/groundPatch'
@@ -163,8 +164,8 @@ function snowAt(ctx: Snow) {
     const y = ctx.sampler.heightAt(x, z)
     if (access && access.floorAt(x, z) < y) return false
     if (y <= ctx.liquidHeightAt(x, z) || ctx.sampler.normalAt(x, z, normal).y < minY) return false
-    if (sampleGlacialField(x, z, size, phases) < .5) return false
-    return !glacialFissure(x, z, size, phases)
+    // Ground this gentle holds snow wherever the glacier does not run (glacialGround.ts), and only its ice cracks.
+    return sampleGlacialField(x, z, size, phases) < .5 || !glacialFissure(x, z, size, phases)
   }
 }
 
@@ -289,7 +290,7 @@ export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, members:
   // layout ready for warmup and listen for the clock starting again.
   let tracks = trackGeometry(ctx, site, members, hall, !!syncCamp)
   if (!tracks) return
-  const mesh = new THREE.Mesh(tracks.geometry, snowIndent(webgpu, warmth))
+  const mesh = new THREE.Mesh(tracks.geometry, keepsake('yeti tracks', () => snowIndent(webgpu, warmth), warmth))
   mesh.name = 'Yeti foraging trails'
   mesh.visible = tracks.runs.length > 0
   camp.add(mesh)
@@ -316,6 +317,7 @@ export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, members:
 
   const surface = ctx.drawnGround
   return {
+    mesh,
     update(distance: number, eye: THREE.Vector3) {
       if (!tracks?.runs.length) return
       const { reach, runs, seat } = tracks

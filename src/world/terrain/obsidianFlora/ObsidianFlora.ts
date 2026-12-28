@@ -54,6 +54,17 @@ export class ObsidianFlora implements System {
     ObsidianFlora.prefetch(this.laid)
   }
 
+  /** The ground of this world was shaped, now (#542). The plants it has go on standing until `reseatSteps`; any still being made are begun again there. */
+  shaped() {
+    if (this.grove) this.built = this.laid = this.sampler.data
+  }
+
+  *reseatSteps(): Generator<SliceStep, void> {
+    const { grove } = this
+    if (!grove || this.built !== this.sampler.data) return this.rebuild()
+    yield* grove.reseatSteps(this.sampler, this.grottos(), this.ground?.())
+  }
+
   // The first world draw can outrun a dynamic import started at entry. Fetch
   // only the code with the terrain. Site planning still waits for entry.
   private static prefetched?: Promise<typeof import('./grove')>

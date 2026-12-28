@@ -44,7 +44,7 @@ import { clipmapNodes } from './clipmap'
 import { bentGrazing, curveFactor, curveInverseRadius } from '../curve'
 import { NO_BED, type WaterBed } from './bed'
 import { ICE_WAVE_BLEND } from '../terrain/alpineIce'
-import { cameraInWaterNode, liquidDaylightNode } from './daylight'
+import { cameraInPocketNode, cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { airFogOf, waterFogComposerOf, waterSurfaceMaterials } from './underwater'
 import { mediumHere, seaUnderAtLensVar, undersideVisibility, undersideVisibilityCpu, useLensSeaVertex, waterlineProbe } from './drawnSurface'
 import { REFRACT_DEPTH, refractThrough, refractionOn, sceneCopyNodes, waterSceneCopy } from './refraction'
@@ -572,7 +572,7 @@ const chopSlotFn = Fn(([along, across, k, cOff, sOff, phase, slope, keep, warp]:
   phase: 'float', slope: 'float', keep: 'float', warp: 'float', return: 'vec3',
 })
 
-const chopSlotF16 = wgslFn(`
+const chopSlotF16 = wgslFn(compact(`
 fn chopSlotF16(along : f32, across : f32, k : f32, cOff : f32, sOff : f32, phase : f32, slope : f32, keep : f32, warp : f32) -> vec3<f32> {
   let sl = f16(slope);
   let kp = f16(keep);
@@ -582,7 +582,7 @@ fn chopSlotF16(along : f32, across : f32, k : f32, cOff : f32, sOff : f32, phase
   let c = f16(cos(arg)) * sl * kp;
   return vec3<f32>(f32(c * f16(cOff)), f32(c * f16(sOff)), f32(lost));
 }
-`)
+`))
 
 const callChopSlot = (along: N, across: N, k: N, cOff: N, sOff: N, phase: N, slope: N, keep: N, warp: N): N => Fn((_: unknown[], builder: N) => {
   if (useShaderF16(builder)) {
@@ -682,7 +682,7 @@ fn waterCrestLightF16(
 `)
 
 const FOAM_LIN = new THREE.Color(FOAM)
-const waterBodyLiftedF16 = wgslFn(`
+const waterBodyLiftedF16 = wgslFn(compact(`
 fn waterBodyLiftedF16(
   path : f32, opticalOn : f32,
   shallowCol : vec3<f32>, deepCol : vec3<f32>, bodyRates : vec3<f32>,
@@ -712,7 +712,7 @@ fn waterBodyLiftedF16(
   let foamCol = vec3<f16>(${FOAM_LIN.r.toFixed(5)}h, ${FOAM_LIN.g.toFixed(5)}h, ${FOAM_LIN.b.toFixed(5)}h);
   return vec3<f32>(mix(lifted, foamCol, f16(foam) * 0.9h));
 }
-`)
+`))
 
 const waterRoughnessF16 = wgslFn(`
 fn waterRoughnessF16(
@@ -1993,7 +1993,9 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   // depthWrite = false, mask both faces symmetrically against the per-pixel medium so submerged
   // cameras never see distant outside wave tops through the underside while split-waterline
   // frames keep each face visible on its own side (#702).
-  const inWaterSurface = mediumHere(cameraInWaterNode, 1)
+  // In a seabed dome (#542) the camera is under the sea and above the moonpool at once: each pixel
+  // of a surface is then seen from the side the camera is on, by height (step: 1 when above it).
+  const inWaterSurface = mix(mediumHere(cameraInWaterNode, 1), float(1).sub(step(positionWorld.y, cameraPosition.y)), cameraInPocketNode)
   const inAirSurface = float(1).sub(inWaterSurface)
   const inUndersideSurface = undersideVisibility(inWaterSurface)
   material.opacityNode = Fn(() => {
