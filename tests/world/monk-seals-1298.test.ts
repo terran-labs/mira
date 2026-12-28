@@ -1,6 +1,10 @@
+import { PerspectiveCamera, Scene } from 'three/webgpu'
 import { beforeAll, expect, it } from 'vitest'
 import { worldLavaAltitude } from '../../shared/params'
 import { drain } from '../../src/core/sliced'
+import { meetReply, type MeetGround } from '../../src/world/creatures/meet'
+import { MONK_SEALS } from '../../src/world/creatures/monkSeals'
+import { seaSkin } from '../../src/world/creatures/seaFauna/skin'
 import { beachSteps, point, type Beach } from '../../src/world/creatures/monkSeals/beach'
 import { loop, sealAt } from '../../src/world/creatures/monkSeals/round'
 import { greeter } from '../../src/world/creatures/monkSeals/visit'
@@ -12,20 +16,48 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { sharedTerrain } from './sharedTerrain'
 
+let world: WorldFaunaContext, reef: ReturnType<typeof planTropicSea>
 let b: Beach, other: Beach, height: (x:number,z:number)=>number
 beforeAll(() => {
   applyPlanet('archipelago',8526,{nameSeed:1,fresh:true})
   const data = sharedTerrain(8526,currentTerrainSettings()), sampler = new HeightSampler(data)
   const forest = forestOccupancy(data), sea = worldLavaAltitude.value
   const clear = (x:number,z:number,r:number) => !forest.overlaps(x,z,r)
-  const ctx = {data,sampler,clear} as WorldFaunaContext
-  const {turtles} = planTropicSea(data,{sea,seaKind:1,frozen:false})
-  b = drain(beachSteps(ctx,sea,turtles))!
+  const game = {scene:new Scene(),camera:new PerspectiveCamera()}
+  world = {data,sampler,clear,game} as unknown as WorldFaunaContext
+  reef = planTropicSea(data,{sea,seaKind:1,frozen:false})
+  const {turtles} = reef
+  b = drain(beachSteps(world,sea,turtles))!
   expect(b).toBeDefined()
-  other = drain(beachSteps(ctx,sea,turtles))!
+  other = drain(beachSteps(world,sea,turtles))!
   expect([other.x,other.z]).toEqual([b.x,b.z])
   height = (x,z) => sampler.heightAt(x,z)
 },10000)
+
+it('opens the public beach visit within reach of the curious seal on both screens', () => {
+  const palette = seaSkin(false)
+  const family = drain(MONK_SEALS.create(world,{plan:()=>reef,palette}))
+  const ground: MeetGround = {
+    size:b.size,clear:world.clear,heightAt:height,liquidHeightAt:()=>b.sea,lavaAt:()=>false,
+    upAt:(x,z)=>world.sampler.normalAt(x,z,{x:0,y:1,z:0}).y,
+  }
+  const ask = (t:number) => family.whereabouts?.('monk-seals',t)
+  const now = 1_800_000_000
+  try {
+    for (const aspect of [1.6,390/844]) {
+      // The first player already has a fallback parking spot when the cover lifts.
+      const start = meetReply('monk-seals',ask,now,ground,aspect,[],0,{x:b.x-23,z:b.z+8})
+      expect(start?.position).toBeDefined()
+      const {x,z} = start!.position!
+      expect(Math.hypot(x-b.x,z-b.z)).toBeGreaterThanOrEqual(8)
+      expect(Math.hypot(x-b.x,z-b.z)).toBeLessThanOrEqual(15)
+      expect(greeter(b,height)(now,[{id:1,x,z,y:height(x,z)+.65,hull:2.25}])).toBeDefined()
+    }
+  } finally {
+    family.dispose()
+    palette.dispose()
+  }
+})
 
 it.each([20,30,60])('keeps the same family on the strand and clear of a parked Buggy at %i fps', fps => {
   const parked = point(b,-2,11)

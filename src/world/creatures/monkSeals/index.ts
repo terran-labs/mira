@@ -29,7 +29,7 @@ import { greeter, type Visit } from './visit'
 
 const kind = 'monk-seals'
 const family = ['adult','pup','elder','adult'] as const
-type Neighbours = { plan(): TropicSeaPlan }
+type Neighbours = { plan(): TropicSeaPlan; palette: ReturnType<typeof seaSkin> }
 export interface MonkFamily extends CastMember {
   clear(x:number,z:number,r:number):boolean
   reseat(ctx:WorldFaunaContext):void
@@ -59,7 +59,9 @@ function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Ge
   let beach = yield* monkHome.plan(ctx,reef)
   const ground = (x:number,z:number) => ctx.sampler.heightAt(x,z)
   const mobile = resolvedQualityProfile()==='mobile'
-  const top = new Group(), palette = seaSkin(mobile), batch = new FaunaBatch()
+  // The lagoon adds detail to seaSkin before warming it. Use that very
+  // pair, since an undecorated copy would compile a separate coat.
+  const top = new Group(), palette = reef?.palette ?? seaSkin(mobile), batch = new FaunaBatch()
   top.name = 'Tropic monk seals'
   top.visible = false
   const fields = new SeaFields(scene,data.size,mobile)
@@ -92,7 +94,7 @@ function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Ge
     batch.dispose()
     top.removeFromParent()
     retire(top)
-    palette.dispose()
+    if (!reef) palette.dispose()
   }
   made.drop = dispose
   const coat = {mobile,batch,palette,random:randomStream(data.seed)}
@@ -176,7 +178,7 @@ function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Ge
     const lens = point(b,1.45,5.4), centre = point(b,0,.4)
     const view = {entry:point(b,-2,11),eye:{...lens,y:ground(lens.x,lens.z)+.82},
       aim:{...centre,y:ground(centre.x,centre.z)+.33}}
-    return {...group[index],long:index===1?1.14:2.2,keep:8,herd:group.filter((_,i)=>i!==index),
+    return {...group[index],long:index===1?1.14:2.2,keep:8,within:14,herd:group.filter((_,i)=>i!==index),
       about:()=>({home:b.x,hour:12,way:group,view})}
   }
   unmark = registerWildlifeMarkSource(emit => {

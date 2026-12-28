@@ -184,6 +184,8 @@ export interface SeaCast<P> {
 }
 
 export interface SeaFamilyHandle<P> {
+  /** Borrowed by animals on the shore. The sea family owns its lifetime. */
+  readonly palette: Coat['palette']
   update(seconds: number): void
   dispose(): void
   plan(): P
@@ -356,7 +358,7 @@ function* mount<P>(
   })
 
   const handle: SeaFamilyHandle<P> = {
-    update,
+    palette, update,
     plan: current,
     whereabouts: (animal, t) => disposed ? undefined : cast.whereabouts?.(animal, t, current()),
     triangles: () => batch.triangles,

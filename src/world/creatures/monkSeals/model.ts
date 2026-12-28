@@ -227,7 +227,10 @@ export function buildMonkSeal(ctx: Coat, kind: MonkCoat = 'adult'): IceModelBuil
   }
   // Carry the flank normal across the elbow. The normal turns with the paddle
   // from the second ring out, leaving the fold under the shoulder in shade.
-  skin.finish(false, ({attributes:{position, normal}}) => {
+  skin.finish(false, ({attributes:{position, normal, uv}}) => {
+    // Negative UVs address scutes and luminous suckers on the lagoon
+    // material. The seals use only the unpatterned skin.
+    uv.array.fill(0)
     const n = new V(), rib = new V()
     for (let i=0; i<position.count; i++) {
       const x = position.getX(i), y = position.getY(i), z = position.getZ(i)

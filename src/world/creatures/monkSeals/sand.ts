@@ -22,6 +22,9 @@ export function sandTracks(b: Beach, ground: Ground, mobile: boolean) {
   })
   const shape = mergeGeometries(lanes)
   for (const g of lanes) g.dispose()
+  // GroundShade uses only position and colour. A normal here would
+  // change the vertex layout and ask WebGPU for another pipeline.
+  shape.deleteAttribute('normal')
   const shade = new GroundShade([undefined],ground,mobile,false,shape)
   const {mesh} = shade
   mesh.name = 'Belly and flipper marks in damp sand'

@@ -1366,8 +1366,12 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
     const looks = LOOKS.map(later => ask(now + later) ?? first), best = meetView(about.view, looks.flatMap(at => [at, ...at.herd ?? []]), ground, aspect)
     if (best) {
       const aim = about.view.aim, cars = others.filter(one => off(one, aim) < CROWD_REACH)
-      if (number === undefined || !number && !cars.length && !mine) return reply(aim, best, 'where it is seen best from')
       const herd = looks.flatMap(at => [at, ...at.herd ?? []]).map(({ x, z }) => ({ x, z }))
+      // The second check under cover can keep a distant fallback bay.
+      // Prefer the reserved bay if it lets the animal reach a lone visitor.
+      const inReach = here.within !== undefined && best.distance <= here.within &&
+        herd.every(one => off(one, best) >= MEET_HERD)
+      if (number === undefined || !number && !cars.length && (!mine || inReach)) return reply(aim, best, 'where it is seen best from')
       const own = ownSeat({ met: { ...aim, hx: first.hx, hz: first.hz, herd }, its: about, firsts: [MEET_ASPECT, MEET_PHONE].flatMap(shape => { const one = meetView(about.view!, herd, ground, shape); return one ? [{ ...one, shape }] : [] }), alone: best.pose, number, settle, stand: [here, ...here.herd ?? []], mine, spot: best, away: MEET_BIG, cars: others, crowd: cars.length ? { cars, lenses: [] } : undefined, aspect: aspect ?? MEET_ASPECT, ground })
       const seat = own.near ?? own.far()
       return seat ? reply(aim, seat.spot, `where it is seen best from${seat.how}`, undefined, about, seat.beside) : reply(aim, best, 'where it is seen best from')
