@@ -11,7 +11,8 @@ import './core/legacyWindowNames'
 import { recipeIdForLook } from '../shared/recipes'
 import { installCrashReporting, installPerfReporting, recordRoomEntry, reportCrash, reportEvent, setReportContext } from './net/analytics'
 import { perfFacts } from './net/deviceFacts'
-import { levelNumber, qualityLevel } from './core/quality'
+import { levelNumber, qualityLevel, resolvedQualityProfile } from './core/quality'
+import { deviceClassSync } from './core/device'
 import { physicsLoadEvents, setPhysicsRetryNotice } from './core/physicsWasm'
 import { PhysicsGate } from './core/physicsGate'
 import { initPhysics } from './core/physics'
@@ -545,6 +546,11 @@ async function main(): Promise<void> {
     // 2-Cascade Toroidal DDGI outdoor global illumination (#1339): runs after camera & terrain updates,
     // no-op when gfx.ddgi is 0 (Mobile Medium/Low/Minimal, Desktop <= Medium, or ?ddgi=0).
     ddgi = game.add(new ToroidalDDGI(), 'Outdoor GI (DDGI)')
+    // Opt-in geometry trial. Ordinary DDGI and forced low-tier visits retain the CPU tracer.
+    if (flashSwitches.ddgi1 && deviceClassSync() === 'desktop') {
+      ddgi.enableCompute(game.renderer, game.scene,
+        () => isWebGPU() && resolvedQualityProfile() === 'desktop' && levelNumber(qualityLevel.value) >= 3)
+    }
     const ddgiVehicles: DdgiVehicleProxy[] = []
     const ddgiHeadlights: DdgiHeadlightProxy[] = []
     const ddgiFwd = new Vector3()
