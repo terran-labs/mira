@@ -5,7 +5,7 @@ import { LOOK_MIRE } from '../SucculentGroves'
 import { centreline, chamberCentreS, floorAt, groundBefore, hasChamber, hasLiftedRockFloor, rockField, toLocal, toWorld } from '../caves/cavernShape'
 import { isSubmergedCavern } from '../caves/seaCaveLayout'
 import { forestOccupancy } from '../forest'
-import { madeGround, roadCame, type WaterIn } from '../madeGround'
+import { builtOn, keepPlants, madeGround, roadCame, type WaterIn } from '../madeGround'
 import { ROAD_FLAT_HALF } from '../roadConstants'
 import type { HeightSampler } from '../sampler'
 import { structuralOccupancy } from '../sceneryOccupancy'
@@ -23,7 +23,7 @@ export interface Circle {
   ground: Water
   canStand?: (x: number, z: number, radius: number) => boolean
   wall?: Perch & { cave: CavernPlacement; meshId?: number; fitMs?: number }
-  /** Somebody has dug, poured, paved or planted here since the world was made: nobody plays until it is undone. */
+  /** Somebody has dug, poured, paved, planted or built here since the world was made: nobody plays until it is undone. */
   gone?: boolean
 }
 
@@ -35,11 +35,12 @@ const RINGS = [0, danceFloorRadius, GATHERING].flatMap(r => Array.from({ length:
  */
 export function settleBands(now: HeightSampler, water: WaterIn, sites: readonly Circle[]): void {
   const made = madeGround(now), reefs = sites.filter(site => site.kind === 'reef')
+  keepPlants(now.data, 'gecko bands', reefs, () => GATHERING)
   if (made === now) { for (const site of reefs) site.gone = false; return }
   const trees = forestOccupancy(now.data), treesWere = forestOccupancy(made.data)
   for (const site of reefs) {
     const { x, z } = site
-    site.gone = roadCame(now, x, z, ROAD_FLAT_HALF + GATHERING)
+    site.gone = roadCame(now, x, z, ROAD_FLAT_HALF + GATHERING) || builtOn(now.data, x, z, GATHERING)
       || trees.overlaps(x, z, GATHERING) && !treesWere.overlaps(x, z, GATHERING)
       || RINGS.some(([dx, dz]) => {
         const px = x + dx, pz = z + dz, h = now.heightAt(px, pz)

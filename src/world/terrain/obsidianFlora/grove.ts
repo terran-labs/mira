@@ -111,7 +111,7 @@ function* plantedSteps(sampler: HeightSampler, grottos: readonly GrottoSite[], g
   const bare = Math.max(LAVA_CLEAR, bankMarginNow())
   const sites = ground && (made !== sampler || bare > LAVA_CLEAR) ? clearOfBanks(laid, p => p.radius, bare, ground.banks) : laid
   const water = (x: number, z: number, now: typeof world) => ground ? fireBaseGround({ data: now }).liquid(x, z) : lavaSurfaceAt(now.lava, x, z, SEA_LEVEL)
-  return standing(sampler, water, sites, p => ({
+  return standing(sampler, 'obsidian', water, sites, p => ({
     radius: p.radius, up: p.kind === 'fern' || p.kind === 'moss' ? 0.82 : 0.87, dry: SHORE_CLEAR, road: ROAD_FLAT_HALF + p.radius,
   }))
 }

@@ -215,6 +215,18 @@ export function seabedDepthNeeded(waveHeight: number): number {
   return SEABED.floor + SEABED.domeR + SEABED.clearAbove + Math.max(0, waveHeight)
 }
 
+/**
+ * Whether no cave, arch or base stands where a seabed dome would, or in the run up to its ramp whichever way it is
+ * turned. Set down in a sea cave, its ramp ended at a rock wall and nothing could drive in (27 December 2026).
+ */
+export function seabedOpen(x: number, z: number, held: (x: number, z: number) => boolean): boolean {
+  if (held(x, z)) return false
+  for (const r of [SEABED.wellR, SEABED.deckR, SEABED.toeZ + 14]) for (let k = 0; k < 24; k++) {
+    if (held(x + r * Math.cos(k * Math.PI / 12), z + r * Math.sin(k * Math.PI / 12))) return false
+  }
+  return true
+}
+
 /** The air pocket inside each seabed dome in a save, in world coordinates. */
 export function seabedPockets(pieces: readonly BuildPiece[]): DryPocket[] {
   const out: DryPocket[] = []
@@ -277,7 +289,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
   },
   {
     id: 'dome', name: 'Geodesic dome', group: 'Structures', radius: 16,
-    blurb: 'A glass dome with four drive-through portals and a halo.',
+    blurb: 'A glass dome with four doorways to drive through and a halo.',
     icon: 'M3 19a9 9 0 0 1 18 0zM12 10v9M7.500 11.500l4.500 3 4.500-3M3 19h18',
     make: c => [...floor(c, 16 * c.s), {
       kind: 'dome', x: 0, y: 0.35, z: 0, radius: 13 * c.s, subdivisions: 2,
@@ -386,7 +398,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
   },
   {
     id: 'gate', name: 'Race gate', group: 'Course', radius: 9, fixedSize: true,
-    blurb: 'Two or more make a course. Drive through them in the order you placed them and the clock runs.',
+    blurb: 'Two or more make a timed course, driven in the order you placed them.',
     icon: 'M5 20V7a7 7 0 0 1 14 0v13M9 20V8a3 3 0 0 1 6 0v12M3 20h18',
     // The opening matches GATE_HALF_SPAN in course.ts, which times the drive through it.
     make: () => [{ kind: 'arch', x: 0, y: 0, z: 0, yaw: 0, halfSpan: 7.0, height: 11, thickness: 1.3, sweep: 0.6, glowSpine: true, terrainFooting: true }],
@@ -402,7 +414,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
   },
   {
     id: 'landing', name: 'Landing ramp', group: 'Course', radius: 21, fixedSize: true,
-    blurb: 'A wide, gentle slope with no rails to clip. Face it toward a kicker and come down on it.',
+    blurb: 'A wide, gentle slope with no rails. Face it toward a kicker and come down on it.',
     icon: 'M3 19h18L6 9v10M10 6l-3 1 1-3',
     make: c => [{
       kind: 'ramp', halfWidth: 7.6, thickness: 0.95, curbHeight: 0.25, supportEvery: 3, glowRails: true, guardRails: false,
@@ -619,14 +631,19 @@ function fall(world: BuildWorld, p: BuildPiece, radius: number): number {
   return Math.max(0, p.y - low)
 }
 
-function spanPrimitive(p: BuildPiece, toLocal: (x: number, y: number, z: number) => [number, number, number]): ArchPrimitive {
+type Local = [x: number, y: number, z: number]
+/** Of all the images of `at` on the wrapping world, the one nearest `to`, both in an island's own frame. */
+type Nearest = (at: Readonly<Local>, to: { x: number; z: number }) => Readonly<Local>
+
+function spanPrimitive(p: BuildPiece, toLocal: (x: number, y: number, z: number) => Local, nearest: Nearest): ArchPrimitive {
   // The lower end leads: a ramp's first point is its toe.
   const flip = (p.y2 ?? p.y) < p.y
   const a = flip ? { x: p.x2!, y: p.y2!, z: p.z2!, g: p.g2 ?? 1 } : { x: p.x, y: p.y, z: p.z, g: p.g }
   const b = flip ? { x: p.x, y: p.y, z: p.z, g: p.g } : { x: p.x2!, y: p.y2!, z: p.z2!, g: p.g2 ?? 1 }
-  const run = Math.hypot(b.x - a.x, b.z - a.z)
   const from = toLocal(a.x, a.y + (a.g ? 0.1 : 0.02), a.z)
-  const to = toLocal(b.x, b.y + (b.g ? 0.1 : 0.02), b.z)
+  // By its first end, not by the island's origin: with the origin half a planet away, the short way there differs for the two ends.
+  const to = nearest(toLocal(b.x, b.y + (b.g ? 0.1 : 0.02), b.z), { x: from[0], z: from[2] })
+  const run = Math.hypot(tileDelta(b.x, a.x), tileDelta(b.z, a.z))
   if (!a.g && !b.g && Math.abs(b.y - a.y) < 0.35) {
     return { kind: 'skybridge', from, to: [to[0], from[1], to[2]], halfWidth: RAMP.halfWidth, thickness: 0.95, pylons: Math.round(run / 30), guardRails: true, glowRails: true }
   }
@@ -636,28 +653,28 @@ function spanPrimitive(p: BuildPiece, toLocal: (x: number, y: number, z: number)
   }
 }
 
+/** Where a ramp or a bridge starts and ends. Nothing for other shapes. */
+const endsOf = (p: ArchPrimitive): readonly Readonly<Local>[] =>
+  p.kind === 'ramp' ? [p.points[0], p.points[p.points.length - 1]] : p.kind === 'skybridge' ? [p.from, p.to] : []
+
 /** Open the rails of every deck and roof where a route arrives, so a ramp never ends at a fence. */
-function openRails(primitives: ArchPrimitive[]): ArchPrimitive[] {
-  const ends: { x: number; y: number; z: number }[] = []
-  for (const p of primitives) {
-    if (p.kind === 'ramp') {
-      const a = p.points[0], b = p.points[p.points.length - 1]
-      ends.push({ x: a[0], y: a[1], z: a[2] }, { x: b[0], y: b[1], z: b[2] })
-    } else if (p.kind === 'skybridge') {
-      ends.push({ x: p.from[0], y: p.from[1], z: p.from[2] }, { x: p.to[0], y: p.to[1], z: p.to[2] })
-    }
-  }
+function openRails(primitives: ArchPrimitive[], nearest: Nearest): ArchPrimitive[] {
+  const ends = primitives.flatMap(endsOf)
   if (!ends.length) return primitives
   return primitives.map(p => {
     if (p.kind !== 'deck' && p.kind !== 'room') return p
     const reach = p.kind === 'deck' ? p.radius + 3 : Math.hypot(p.halfWidth, p.length * 0.5) + 3
     const top = p.kind === 'deck' ? p.y : p.y + p.ceilingHeight + 1.0
     const gaps: RailGap[] = ends
-      .filter(e => Math.abs(e.y - top) < 0.8 && Math.hypot(e.x - p.x, e.z - p.z) < reach)
-      .map(e => ({ x: e.x, z: e.z, radius: RAMP.halfWidth + 2.2 }))
+      .filter(e => Math.abs(e[1] - top) < 0.8).map(e => nearest(e, p))
+      .filter(([x, , z]) => Math.hypot(x - p.x, z - p.z) < reach)
+      .map(([x, , z]) => ({ x, z, radius: RAMP.halfWidth + 2.2 }))
     return gaps.length ? { ...p, railGaps: [...(p.railGaps ?? []), ...gaps] } : p
   })
 }
+
+/** Shelves whose pieces make a place worth finding again. A ramp, a race gate or a fountain by itself does not. */
+const WORTH_FINDING: ReadonlySet<string> = new Set(['Foundations', 'Structures', 'Landmarks', 'Whole bases'])
 
 /** Which pieces stand together: an island, and every other its bridges reach. For each piece, the index of the first of them. */
 export const standingTogether = (pieces: readonly BuildPiece[]): number[] => islands(pieces, true)
@@ -740,7 +757,7 @@ export class PlacementCache {
           const plan = first.c ? { ...generated, palette: ARCH_PALETTES[first.c] } : generated
           return {
             x: first.x, y: first.y, z: first.z, yaw: first.r, archetype: kind.archetype!, look: world.look, seed,
-            footprintRadius: plan.footprintRadius, plinthRadius: 0, plan,
+            footprintRadius: plan.footprintRadius, plinthRadius: 0, plan, landmark: true,
           }
         },
       }
@@ -754,10 +771,17 @@ export class PlacementCache {
     const ox = origin.x, oz = origin.z
     const oy = spanOnly ? Math.min(origin.y, origin.y2 ?? origin.y) : origin.y
     const oyaw = spanOnly ? 0 : origin.r
-    const toLocal = (x: number, y: number, z: number): [number, number, number] => {
-      const c = Math.cos(oyaw), s = Math.sin(oyaw)
+    const cos = Math.cos(oyaw), sin = Math.sin(oyaw), half = buildTileSize() / 2
+    const toLocal = (x: number, y: number, z: number): Local => {
       const dx = tileDelta(x, ox), dz = tileDelta(z, oz)
-      return [dx * c - dz * s, y - oy, dx * s + dz * c]
+      return [dx * cos - dz * sin, y - oy, dx * sin + dz * cos]
+    }
+    const nearest: Nearest = (at, to) => {
+      const lx = at[0] - to.x, lz = at[2] - to.z
+      if (Math.hypot(lx, lz) < half) return at
+      // The world wraps along its own axes, not the island's.
+      const dx = tileDelta(lx * cos + lz * sin, 0), dz = tileDelta(lz * cos - lx * sin, 0)
+      return [to.x + dx * cos - dz * sin, at[1], to.z + dx * sin + dz * cos]
     }
     const depths = members.map(p => (p.g && pieceKind(p.k)!.make ? Math.round(fall(world, p, pieceRadius(p)) * 2) / 2 : 0))
     const fuse = !!buildFuse.value
@@ -773,8 +797,9 @@ export class PlacementCache {
         members.forEach((p, i) => {
           const k = pieceKind(p.k)!
           if (k.form === 'span') {
-            primitives.push(spanPrimitive(p, toLocal))
-            for (const [x, z] of [[p.x, p.z], [p.x2!, p.z2!]]) reach = Math.max(reach, Math.hypot(tileDelta(x, ox), tileDelta(z, oz)) + RAMP.halfWidth + 2)
+            const span = spanPrimitive(p, toLocal, nearest)
+            primitives.push(span)
+            for (const [x, , z] of endsOf(span)) reach = Math.max(reach, Math.hypot(x, z) + RAMP.halfWidth + 2)
             return
           }
           const s = pieceScale(p)
@@ -783,7 +808,7 @@ export class PlacementCache {
           for (const prim of made) primitives.push(p === origin ? prim : movePrimitive(prim, lx, ly, lz, p.r - oyaw))
           reach = Math.max(reach, Math.hypot(tileDelta(p.x, ox), tileDelta(p.z, oz)) + k.radius * s + (p.g ? depths[i] * SKIRT_SPREAD + 2 : 0))
         })
-        primitives = openRails(primitives)
+        primitives = openRails(primitives, nearest)
         const plan: SpaceBasePlan = {
           archetype: 'geodesic-overpass',
           title: 'Player base', subtitle: '',
@@ -797,6 +822,7 @@ export class PlacementCache {
           x: ox, y: oy, z: oz, yaw: oyaw, archetype: 'geodesic-overpass', look: world.look, seed: seedOf(origin),
           footprintRadius: reach, plinthRadius: 0, plan,
           ...(members.some(p => pieceKind(p.k)!.seabed) ? { underSea: true } : {}),
+          ...(members.some(p => WORTH_FINDING.has(pieceKind(p.k)!.group)) ? { landmark: true } : {}),
         }
       },
     }

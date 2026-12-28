@@ -1,19 +1,40 @@
-/** The sanctuary is two instanced draws. The vault and its collision
- * segments use the same endpoints, leaving the road through it open. */
+/** The sanctuary is two draws, stone and brass, in the drums' own shader (look.ts). The vault and
+ * its collision segments use the same endpoints, leaving the road through it open. */
 import * as T from 'three/webgpu'
 import { nearestImage } from '../../../shared/wrap'
-import { applyCurve } from '../curve'
+import { retire } from '../../core/retire'
+import type { SliceStep } from '../../core/sliced'
+import { STONE_UV, createPlateDraw } from './look'
 import type { ChimeSite } from './sites'
 
 type Piece = { centre: T.Vector3; turn: T.Quaternion; radius: number; height: number }
 const up = new T.Vector3(0, 1, 0)
 
-export function stoneMaterials() {
-  const dark = new T.MeshStandardNodeMaterial({ color: 0x302837, roughness: .36, metalness: .36 })
-  const gold = new T.MeshStandardNodeMaterial({ color: 0xffc875, emissive: 0xff842c, roughness: .25 })
-  applyCurve(dark, 'instance')
-  applyCurve(gold, 'instance')
-  return { dark, gold, dispose() { dark.dispose(); gold.dispose() } }
+const STONE = new T.Color(0x302837), BRASS = new T.Color(0xffc875), BRASS_LIGHT = new T.Color(0xff842c)
+
+/** `shape` once for each row, as one geometry with the drums' attributes. A few rows a step: a far court is made during play. */
+function* baked(shape: T.BufferGeometry, rows: readonly T.Matrix4[]): Generator<SliceStep, T.BufferGeometry> {
+  const from = shape.getAttribute('position'), normals = shape.getAttribute('normal'), index = shape.getIndex()
+  const n = from.count, corners = index?.count ?? n, total = n * rows.length
+  const position = new Float32Array(total * 3), normal = new Float32Array(total * 3), order: number[] = []
+  const v = new T.Vector3(), turn = new T.Matrix3()
+  for (const [r, matrix] of rows.entries()) {
+    if (r % 8 === 0) yield
+    turn.getNormalMatrix(matrix)
+    for (let i = 0; i < n; i++) {
+      v.fromBufferAttribute(from, i).applyMatrix4(matrix).toArray(position, (r*n + i) * 3)
+      v.fromBufferAttribute(normals, i).applyMatrix3(turn).normalize().toArray(normal, (r*n + i) * 3)
+    }
+    for (let i = 0; i < corners; i++) order.push(r*n + (index ? index.getX(i) : i))
+  }
+  yield
+  const geometry = new T.BufferGeometry()
+  geometry.setAttribute('position', new T.BufferAttribute(position, 3))
+  geometry.setAttribute('normal', new T.BufferAttribute(normal, 3))
+  geometry.setAttribute('uv', new T.BufferAttribute(new Float32Array(total * 2).fill(STONE_UV), 2))
+  geometry.setIndex(order)
+  geometry.computeBoundingSphere()
+  return geometry
 }
 
 function archOf(site: ChimeSite) {
@@ -43,7 +64,10 @@ export function stoneSolids(site: ChimeSite, solid: (piece: Piece) => void) {
   for (const piece of vault(site)) solid(piece)
 }
 
-export function resonanceStones(site: ChimeSite, { dark, gold }: ReturnType<typeof stoneMaterials>) {
+export type ChimeCourt = ReturnType<typeof resonanceStones> extends Generator<unknown, infer C> ? C : never
+
+/** `material` is the drums' (look.ts), with the planet's curve in it. */
+export function* resonanceStones(site: ChimeSite, material: T.Material) {
   const { stones } = site.sanctuary!
   const group = new T.Group()
   group.name = 'Chime Sanctuary'
@@ -92,19 +116,26 @@ export function resonanceStones(site: ChimeSite, { dark, gold }: ReturnType<type
     beam(arch(a,0),arch(a+.005,0),.51,true)
   }
   const shape = new T.CylinderGeometry(1,1,1,8)
-  // Keep the basalt faceted in geometry. Both materials can then use
-  // the same pipeline, with smooth normals on the thin brass bands.
+  // Keep the basalt faceted in geometry. Both can then use the same
+  // pipeline, with smooth normals on the thin brass bands.
   const facets = shape.toNonIndexed()
   facets.computeVertexNormals()
-  function instances(rows: T.Matrix4[], material: T.MeshStandardNodeMaterial) {
-    const mesh = new T.InstancedMesh(material === dark ? facets : shape,material,rows.length)
-    rows.forEach((matrix,i) => mesh.setMatrixAt(i,matrix))
-    mesh.castShadow = material === dark
+  function drawn(name: string, geometry: T.BufferGeometry, colour: T.Color, roughness: number, metalness: number) {
+    const mesh = new T.Mesh(geometry, material), look = createPlateDraw()
+    mesh.name = name
+    look.skin.set(colour.r, colour.g, colour.b, roughness)
+    look.shine.w = metalness
+    mesh.userData.chime = look
     mesh.receiveShadow = true
     group.add(mesh)
-    return mesh
+    return { mesh, look }
   }
-  const meshes = [instances(rock,dark), instances(light,gold)]
+  const stone = drawn('chime-court-stone', yield* baked(facets, rock), STONE, .36, .36)
+  const brass = drawn('chime-court-brass', yield* baked(shape, light), BRASS, .25, 0)
+  stone.mesh.castShadow = true
+  facets.dispose()
+  shape.dispose()
+  const meshes = [stone.mesh, brass.mesh]
   group.position.copy(pivot)
   let level = 0
   return {
@@ -115,13 +146,17 @@ export function resonanceStones(site: ChimeSite, { dark, gold }: ReturnType<type
       group.visible = group.position.distanceToSquared(eye) < 420**2
       // Reach 95 percent in half a second at any frame rate.
       level += (pulse - level) * (1 - Math.exp(-6 * dt))
-      gold.emissiveIntensity = .12 + level * (.54 + .12*Math.sin(seconds*11))
+      const glow = .12 + level * (.54 + .12*Math.sin(seconds*11)), { shine } = brass.look
+      shine.x = BRASS_LIGHT.r * glow
+      shine.y = BRASS_LIGHT.g * glow
+      shine.z = BRASS_LIGHT.b * glow
     },
     dispose() {
       group.removeFromParent()
-      for (const mesh of meshes) mesh.dispose()
-      facets.dispose()
-      shape.dispose()
+      for (const mesh of meshes) {
+        retire(mesh)
+        mesh.geometry.dispose()
+      }
     },
   }
 }

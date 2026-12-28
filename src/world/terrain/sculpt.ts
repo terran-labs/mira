@@ -69,10 +69,11 @@ const POND_DIG = 10, POND_DIG_SHARE = 0.6
 /**
  * What stands in a pond's reach keeps its ground, and the water laps round it: up to this share of the
  * pond, its firm ground (hold over FIRM) at least this far out of the water, m. Ground held back from
- * a deeper dig than this, m, would be left as a wall. At least a fifth of the circle must be water,
- * or the pour would look like nothing happened.
+ * a deeper dig than this, m, would be left as a wall.
  */
-const POND_ISLAND = 0.5, FIRM = 0.98, ISLAND_DRY = 0.3, ISLAND_DIG = 5, POND_WET = 0.2
+const POND_ISLAND = 0.5, FIRM = 0.98, ISLAND_DRY = 0.3, ISLAND_DIG = 5
+/** The least part of a pond's circle that must be water, or the pour would look like nothing happened. */
+export const POND_WET = 0.2
 /** Less than this is not digging, m. */
 const TOUCHED = 0.05
 /**
@@ -319,9 +320,14 @@ export function pondPass(stamps: readonly SculptStamp[]): TerrainPass {
   return { name: 'ponds', run: data => applyPonds(data, stamps) }
 }
 
-/** Ground round a lake keeps at least this far over its water, m, out to this far past the lake's edge, m. */
+/**
+ * Ground round a lake keeps at least this far over its water, m, out to this far past the lake's edge, m. Its bed may be
+ * dug, down to a bank of this rise per metre from there: held straight up to the shore, a dug pool ended in a wall under
+ * water that no wheel climbs, and in a waterline of straight pieces.
+ */
 const SHORE_KEEP = 0.5
 const SHORE_REACH = 12
+const SHORE_BANK = POND_BANK
 
 /**
  * Give back what the brushes may not take: the ground under what stands on it, the beds and banks of
@@ -347,9 +353,9 @@ function keepNatural(data: TerrainData, before: Float32Array): void {
       const row = wrap(iz) * n
       for (let ix = Math.floor(cx) - span; ix <= Math.ceil(cx) + span; ix++) {
         const d = Math.hypot(ix - cx, iz - cz) * cell
-        if (d < inner || d > outer) continue
+        if (d > outer) continue
         const i = row + wrap(ix)
-        const least = Math.min(before[i], lake.surface + SHORE_KEEP)
+        const least = Math.min(before[i], lake.surface + SHORE_KEEP - Math.max(0, inner - d) * SHORE_BANK)
         if (heights[i] < least) heights[i] = least
       }
     }

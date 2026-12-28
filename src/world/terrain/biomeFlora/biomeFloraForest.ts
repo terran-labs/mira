@@ -3,7 +3,7 @@ import * as T from 'three/webgpu'
 import { nearestImage } from '../../../../shared/wrap'
 import { retire } from '../../../core/retire'
 import { qualityBudget, resolvedQualityProfile } from '../../../core/quality'
-import { lodLevelMesh, lodWholeShape, placeLod, uploadLod, type LodLevelMesh } from '../../lod/lodInstances'
+import { addFade, lodLevelMesh, lodWholeShape, placeLod, uploadLod, type LodLevelMesh } from '../../lod/lodInstances'
 import { lodEdge, LodField, lodViewFactor, registerLodKind } from '../../lod/lodTransitions'
 import { composeTiltedMatrix } from '../astraFloraPhysics'
 import { PlantShadows } from '../plantShadows'
@@ -12,6 +12,10 @@ import type { DesertFloraSite } from './desertLayout'
 import { grow, species } from './desertSpecies'
 
 const tiers = ['hero', 'mid', 'far'] as const
+
+export function desertBatchSize(count: number): number {
+  return Math.ceil(count * 1.25) + 8
+}
 
 export function desertPlantReach(range:number,mobile:boolean) {
   return Math.min(range,mobile ? 320 : 760)
@@ -73,48 +77,69 @@ export class BiomeFloraForest {
   readonly shadows: PlantShadows
   /** Plants part way through a change of level: while any are, update with a still camera too. */
   get fading() { return this.field.fading }
-  private readonly field: LodField
+  private field = new LodField(DESERT_LOD, 0)
   private readonly casters: T.BufferGeometry[] = []
+  private readonly casts: number[]
   private readonly batches: LodLevelMesh[][] = []
+  /** By species: how many plants its meshes have room for. */
+  private readonly room: number[]
+  private sites: readonly DesertFloraSite[] = []
   private readonly plants: Plant[] = []
   private readonly visible: Plant[] = []
   private readonly sphere = new T.Sphere()
 
   constructor(
-    group: T.Group,
-    private readonly sites: readonly DesertFloraSite[],
+    private readonly group: T.Group,
+    sites: readonly DesertFloraSite[],
     private readonly size: number,
-    material: T.Material,
-    variants: readonly DesertVariant[] = buildDesertVariants(),
+    private readonly material: T.Material,
+    private readonly variants: readonly DesertVariant[] = buildDesertVariants(),
   ) {
-    for (const v of variants) {
-      const count = Math.max(1, sites.filter(s => s.species === v.species).length)
-      const set = tiers.map(t => lodLevelMesh(v[t], material, count, v.species + ' ' + t))
-      for (const b of set) group.add(b.mesh)
-      this.batches.push(set)
-    }
-    this.field = new LodField(DESERT_LOD, sites.length)
     this.shadows = new PlantShadows(group, DESERT_SHADOWS)
     const phone = resolvedQualityProfile() === 'mobile'
-    const casts = variants.map(v => {
-      const shape = lodWholeShape(phone ? v.far : v.mid, Math.max(1, sites.length))
+    this.casts = variants.map(v => {
+      const shape = lodWholeShape(phone ? v.far : v.mid, 1)
       this.casters.push(shape)
       return this.shadows.kind(v.species, shape, material)
     })
+    this.room = variants.map(() => 0)
+    this.plant(sites)
+  }
+
+  /**
+   * Stand these plants in place of the ones there. The meshes stay (#542): with motion vectors their data fills nine vertex
+   * buffers, one past what three can share a shader's description over (retire.ts), so each new mesh is described afresh in view.
+   * Each has a quarter and eight more to spare from the start, for a pond that takes one tree lets others stand there. Only a species
+   * that outgrows that gets new meshes.
+   */
+  plant(sites: readonly DesertFloraSite[]): void {
+    this.variants.forEach((v, i) => {
+      const count = Math.max(1, sites.filter(s => s.species === v.species).length), old = this.batches[i]
+      if (count <= this.room[i]) return
+      const room = this.room[i] = desertBatchSize(count)
+      if (old) for (const { mesh } of old) { mesh.removeFromParent(); retire(mesh) }
+      const set = this.batches[i] = tiers.map(t => lodLevelMesh(v[t], this.material, room, v.species + ' ' + t))
+      for (const b of set) this.group.add(b.mesh)
+      addFade(this.casters[i], room)
+    })
+    this.sites = sites
+    this.field = new LodField(DESERT_LOD, sites.length)
+    this.plants.length = this.tilts.length = 0
+    this.shadows.replant()
     for (const s of sites) {
       const batches = this.batches[species.indexOf(s.species)]
       const bounds = batches[0].mesh.geometry.boundingSphere!
       const matrix = new T.Matrix4().makeRotationY(s.yaw).scale(new T.Vector3(s.girth, s.height, s.girth))
       const tilt = new T.Quaternion()
       this.tilts.push(tilt)
-      this.shadows.plant(casts[species.indexOf(s.species)], s.x, s.y, s.z, s.yaw, s.girth, s.height, tilt)
+      this.shadows.plant(this.casts[species.indexOf(s.species)], s.x, s.y, s.z, s.yaw, s.girth, s.height, tilt)
       this.plants.push({
         index: this.plants.length, batches, matrix, color: new T.Color(.85 + .24 * s.tint, .97, 1.1 - .32 * s.tint),
         center: bounds.center.clone().applyMatrix4(matrix),
         radius: bounds.radius * Math.max(s.height, s.girth), distance: 0, size: Math.max(s.height, s.girth), tilt,
       })
     }
-    this.shadows.ready(size)
+    this.shadows.ready(this.size, Math.max(...this.room))
   }
 
   wood(name: typeof species[number]) { return timberOf(grow, name) }

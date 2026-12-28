@@ -8,7 +8,7 @@ import { archPierPositions } from '../archLayout'
 import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from '../glacialFields'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import { glacialPlantingSurvey, lavaSurfaceAt } from '../lava'
-import { carried, laidOnceSteps, madeGround, roundStands, type Footing, type WaterIn } from '../madeGround'
+import { carried, keepPlants, laidOnceSteps, madeGround, roundStands, type Footing, type WaterIn } from '../madeGround'
 import { fbm, hash2, rng, lerp, smoothstep, subSeed } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from '../roadConstants'
@@ -136,8 +136,12 @@ export function* glacialFloraPlanSteps(now: HeightSampler, options: PlanOptions 
   if (!isFeaturePermitted(resolveBiomeContext({ settings: now.data.settings }), 'flora:glacial-flora')) return []
   // Read once: a room's setting may arrive between two pieces, and half a plan of each is neither.
   const groves = glacialGroves.value >= 0.5, made = madeGround(now)
-  if (made === now || options.unfiltered) return yield* layGlacialFlora(made, options, groves)
-  const laid = yield* laidOnceSteps(now, `ice ${groves} ${roundStands(options.grottos)}`, () => layGlacialFlora(made, { grottos: options.grottos }, groves))
+  if (options.unfiltered) return yield* layGlacialFlora(made, options, groves)
+  const own = made === now
+  const laid = own ? yield* layGlacialFlora(made, options, groves)
+    : yield* laidOnceSteps(now, `ice ${groves} ${roundStands(options.grottos)}`, () => layGlacialFlora(made, { grottos: options.grottos }, groves))
+  keepPlants(now.data, 'ice', laid, () => GLACIAL_RIVER_MARGIN)
+  if (own) return laid
   // Always copies: the family clears its camp's view by moving these, and the next stroke starts from the same list.
   const plants: PlacedGlacialPlant[] = [], places: number[] = []
   for (let i = 0; i < laid.length; i++) {
@@ -272,24 +276,26 @@ function* standSteps(sampler: HeightSampler, options: PlanOptions, groves: boole
 
   const out: PlacedGlacialPlant[] = []
   const n = { x: 0, y: 1, z: 0 }
-  const random = rng(seed)
-  // Every plant's place comes off one run of dice, so one plant more would move all that come after it. What
-  // grows in a yard therefore rolls its own and is added last, and the rest of the planet stays as it was: the
-  // Yeti family plans its walk round these trunks.
+  // Every cell rolls its own dice (#1383). They once came off a single run for the whole planet, and a plant more or
+  // less in one place moved all that came after it: the Yeti family plans its walk round these plants. What grows in
+  // a yard is added last.
   const yard: PlacedGlacialPlant[] = []
-  const yardDice = (x: number, z: number, cx: number, cz: number, salt: number) => within(yards, x, z) ? rng(hash2(cx, cz, seed ^ salt)) : null
+  // Its cell's number: who stays where a world has too many, and who seeds a shelf first. No plant's turn hangs on another's.
+  const turns = new Map<PlacedGlacialPlant, number>()
+  const byTurn = (a: PlacedGlacialPlant, b: PlacedGlacialPlant): number => turns.get(a)! - turns.get(b)!
+  const keep = (p: PlacedGlacialPlant, turn: number, inYard: boolean): void => { turns.set(p, turn); (inYard ? yard : out).push(p) }
   // Grow a bell on the sheltered side of a clump. Recheck its own footprint
   // so a permitted parent can never reach across a pad or graded approach.
-  function chimes(x: number, z: number, angle: number, distance: number, own: (() => number) | null) {
+  function chimes(x: number, z: number, angle: number, distance: number, dice: () => number, turn: number, inYard: boolean) {
     x = wrapCoord(x + Math.cos(angle) * distance, size)
     z = wrapCoord(z + Math.sin(angle) * distance, size)
     const y = sampler.heightAt(x, z)
     if (y < seaDatum + GLACIAL_SEA_CLEAR_HEIGHT || y > flowerCeiling || isExcluded(x, z, y)) return
     // A bell of a clump outside never came up in a yard.
-    if (!own && within(yards, x, z)) return
+    if (!inYard && within(yards, x, z)) return
     sampler.normalAt(x, z, n)
     if (n.y < 0.82) return
-    const dice = own ?? random, height = 0.73 + 0.47 * dice()
+    const height = 0.73 + 0.47 * dice()
     const bell: PlacedGlacialPlant = {
       kind: 'chimes',
       x,
@@ -300,7 +306,7 @@ function* standSteps(sampler: HeightSampler, options: PlanOptions, groves: boole
       height,
       tint: 0.91 + 0.17 * dice(),
     }
-    if (!within(built, x, z)) (own ? yard : out).push(bell)
+    if (!within(built, x, z)) keep(bell, turn, inYard)
   }
   const reachSq = (data.layout.islandRadius * 1.28) ** 2
 
@@ -312,7 +318,7 @@ function* standSteps(sampler: HeightSampler, options: PlanOptions, groves: boole
     for (let cx = 0; cx < treeCells; cx++) {
       const h = hash2(cx, cz, seed)
       const x = -half + (cx + 0.16 + 0.68 * unit(h)) * treeSpacing
-      const z = -half + (cz + 0.16 + 0.68 * random()) * treeSpacing
+      const z = -half + (cz + 0.16 + 0.68 * unit(hash2(cx, cz, seed + 5))) * treeSpacing
       if (x * x + z * z > reachSq) continue
 
       // Sweeping organic stand bands across rocky lunar-frost ridges & valley flanks
@@ -336,13 +342,13 @@ function* standSteps(sampler: HeightSampler, options: PlanOptions, groves: boole
 
       const h2 = hash2(cx, cz, seed + 31)
       const scale = lerp(0.74, 1.32, unit(h2))
-      const own = yardDice(x, z, cx, cz, 0x7961), dice = own ?? random, clear = !within(built, x, z)
-      if (own && !clear) continue
+      if (within(built, x, z)) continue
+      const turn = hash2(cx, cz, seed ^ 0x7961), dice = rng(turn), inYard = within(yards, x, z)
       const girth = scale * lerp(0.88, 1.14, dice())
       const yaw = dice() * Math.PI * 2
       const tint = lerp(0.9, 1.08, unit(hash2(cx, cz, seed + 53)))
 
-      if (clear) (own ? yard : out).push({
+      keep({
         x,
         y: y - 0.35 * scale,
         z,
@@ -351,8 +357,8 @@ function* standSteps(sampler: HeightSampler, options: PlanOptions, groves: boole
         height: scale,
         tint,
         kind: 'bristlecone',
-      })
-      if (dice() < 0.3) chimes(x, z, yaw + 2.4, 4.6, own)
+      }, turn, inYard)
+      if (dice() < 0.3) chimes(x, z, yaw + 2.4, 4.6, dice, turn, inYard)
     }
   }
 
@@ -362,9 +368,11 @@ function* standSteps(sampler: HeightSampler, options: PlanOptions, groves: boole
   for (let cz = 0; cz < flowerCells; cz++) {
     if ((cz & 15) === 15) yield
     for (let cx = 0; cx < flowerCells; cx++) {
+      // 279 here and 0x72ff below start the flowers' dice. Any numbers would do for one meadow or another; these two leave
+      // the flowers round the Yetis' fires as they were, on eight worlds, when each cell got its own dice (#1383).
       const h = hash2(cx, cz, seed ^ 0x4c4f5455) // 'LOTU'
       const x = -half + (cx + 0.15 + 0.7 * unit(h)) * flowerSpacing
-      const z = -half + (cz + 0.15 + 0.7 * random()) * flowerSpacing
+      const z = -half + (cz + 0.15 + 0.7 * unit(hash2(cx, cz, seed + 279))) * flowerSpacing
       if (x * x + z * z > reachSq) continue
 
       const colony = fbm(x * 0.0068 - 5.7, z * 0.0068 + 13.4, seed ^ 0x2468, 3)
@@ -388,13 +396,13 @@ function* standSteps(sampler: HeightSampler, options: PlanOptions, groves: boole
 
       const h2 = hash2(cx, cz, seed + 89)
       const scale = lerp(0.8, 1.38, unit(h2))
-      const own = yardDice(x, z, cx, cz, 0x7262), dice = own ?? random, clear = !within(built, x, z)
-      if (own && !clear) continue
+      if (within(built, x, z)) continue
+      const turn = hash2(cx, cz, seed ^ 0x72ff), dice = rng(turn), inYard = within(yards, x, z)
       const girth = scale * lerp(0.92, 1.12, dice())
       const yaw = dice() * Math.PI * 2
       const tint = lerp(0.92, 1.08, unit(hash2(cx, cz, seed + 107)))
 
-      if (clear) (own ? yard : out).push({
+      keep({
         x,
         y: y - 0.1 * scale,
         z,
@@ -403,20 +411,15 @@ function* standSteps(sampler: HeightSampler, options: PlanOptions, groves: boole
         height: scale,
         tint,
         kind: 'sunrose',
-      })
-      if (dice() < 0.72) chimes(x, z, yaw, 3.1 * scale, own)
+      }, turn, inYard)
+      if (dice() < 0.72) chimes(x, z, yaw, 3.1 * scale, dice, turn, inYard)
     }
   }
 
   // Thin large worlds across the whole map instead of cutting off the last rows.
   if (out.length > GLACIAL_MAX_PLANTS) {
-    for (let i = 0; i < GLACIAL_MAX_PLANTS; i++) {
-      const j = i + Math.floor(random() * (out.length - i))
-      const swap = out[i]
-      out[i] = out[j]
-      out[j] = swap
-    }
-    // Shuffled, so the yards' share can come off the end without baring any one place.
+    // In the order of their turns, so the yards' share can come off the end without baring any one place.
+    out.sort(byTurn)
     out.length = Math.max(0, GLACIAL_MAX_PLANTS - yard.length)
   }
   // Groves (#1056). The grid plan above is today's, and its total is the budget: the same plants,
@@ -428,7 +431,7 @@ function* standSteps(sampler: HeightSampler, options: PlanOptions, groves: boole
     // The original sunrose colonies locate low snow shelves. Keep isolated
     // flowers there as possible hearts, leaving dense stands to the main pass.
     const shelves = out.filter(p => p.kind === 'sunrose' && p.y < seaDatum + G.shelfHeight &&
-      sampleGlacialField(p.x, p.z, size, phases) > .9 && sampler.normalAt(p.x, p.z, n).y > .99)
+      sampleGlacialField(p.x, p.z, size, phases) > .9 && sampler.normalAt(p.x, p.z, n).y > .99).sort(byTurn)
     out.length = 0
     const groveSeed = subSeed(seed, 0x67726f76) // 'grov'
     const heightAt = (x: number, z: number) => sampler.heightAt(x, z)
@@ -554,7 +557,7 @@ function* standSteps(sampler: HeightSampler, options: PlanOptions, groves: boole
       const { x, z } = shelves[i]
       if (!spacing.fits(x, z, G.shelfGap) || shelves.some(p => p !== shelves[i] &&
         wrapDelta(x, p.x, size) ** 2 + wrapDelta(z, p.z, size) ** 2 < 12 ** 2)) continue
-      const roll = hash2(i, 43, groveSeed)
+      const roll = hash2(turns.get(shelves[i])!, 43, groveSeed)
       if (!flower(x, z, roll)) continue
       const end = Math.min(limit, out.length + 1 + (roll & 1))
       const site = { id: roll, x, z, radius: G.shelfRadius, vigor: 1 }

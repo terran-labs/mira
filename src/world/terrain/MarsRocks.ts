@@ -35,7 +35,7 @@ import { forestOccupancy } from './forest'
 import type { TerrainData } from './generate'
 import { sameValue, type GroundTiles } from './groundTiles'
 import { snowKey } from './snowKey'
-import { laidOnce, madeGround, settled } from './madeGround'
+import { asLaid, laidOnce, madeGround, settled } from './madeGround'
 import { hash2, lerp, subSeed } from './noise'
 import { weatheredGranite } from './graniteBoulders/weathered'
 import { graniteMaterial } from './graniteBoulders/surface'
@@ -127,7 +127,7 @@ export const glacialErraticClearsArrival = arrivalLaneClears
 
 /** A glacial basin's erratic boulders, on its ground as it now is (madeGround.ts). */
 export function plantGlacialErratics(data: TerrainData, now: HeightSampler): MarsRock[] {
-  return settled(now, laidOnce(now, 'erratics', () => layGlacialErratics(data.made ?? data, madeGround(now))), ROAD_FLAT_HALF + 3.2)
+  return settled(now, 'erratics', laidOnce(now, 'erratics', () => layGlacialErratics(data.made ?? data, madeGround(now))), ROAD_FLAT_HALF + 3.2)
 }
 
 /** Deterministic glacial erratic boulder placement for glacial basins, after forest & structures. */
@@ -431,6 +431,13 @@ export class MarsRocks implements System {
     dressWindRock(mat)
     applyCurve(mat)
     return mat
+  }
+
+  /** The original obstacle discs before a player moved the ground beneath them. */
+  *originalObstacles() {
+    if (!this.laid) return
+    for (const rock of asLaid(this.laid.rocks)) if (rock.solid) yield { x: rock.x, z: rock.z, radius: rock.radius + .45 }
+    for (const stone of asLaid(this.laid.stones)) if (stone.solid) yield { x: stone.x, z: stone.z, radius: stone.radius + .3 }
   }
 
   /** Large solid rocks for bot navigation and obstacle avoidance. */

@@ -326,6 +326,20 @@ export function sampleSiteGrade(s: HeightSampler, g: SiteGrade): (x: number, z: 
   }
 }
 
+/** All the ground a grade moves, as discs: its pad, its terraces, its landing, and each lane out to the end of its banks. */
+export function gradedGround(g: SiteGrade): { x: number; z: number; r: number }[] {
+  const discs = g.terraces.map(t => ({ x: t.x, z: t.z, r: t.r + t.taper }))
+  if (g.plinthRadius > 0) discs.push({ x: g.cx, z: g.cz, r: g.plinthRadius + g.plinthTaper })
+  if (g.landing) discs.push({ x: g.landing.x, z: g.landing.z, r: g.landing.radius + LANDING_BLEND })
+  for (const l of g.lanes) {
+    const across = l.halfWidth + LANE_SHOULDER + l.sideTaper, from = -8, to = l.length + 8, n = Math.ceil((to - from) / across)
+    // Wide enough to hold the whole edge of the lane between one disc and the next.
+    const step = (to - from) / n, r = Math.hypot(across, step / 2)
+    for (let i = 0; i <= n; i++) discs.push({ x: l.x + l.dx * (from + step * i), z: l.z + l.dz * (from + step * i), r })
+  }
+  return discs
+}
+
 /** Writes a planned grading into the heightfield: pad, terraces and lanes, then the ramp cuts. */
 export function applySiteGrade(data: TerrainData, g: SiteGrade): void {
   const n = data.resolution, period = n - 1, heights = data.heights

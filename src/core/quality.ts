@@ -213,6 +213,8 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // one must be for its full coat (tufts and wet eyes, two draws) and where the plain distant form begins.
   'fauna.residentNear': [0, 0, 8, 16, 20, 26],
   'fauna.residentMid': [14, 20, 32, 55, 70, 90],
+  // Mountain goats of the nearest band (issue 820): fewer goats at the lowest levels, never plainer ones.
+  'fauna.goatsDrawn': [2, 3, 4, 4, 4, 4],
   // The Badlands' plants (#864, src/world/terrain/badlandsFlora/): most triangles drawn, and how far.
   'flora.badlandsTriangles': [12000, 18000, 45000, 85000, 130000, 180000],
   'flora.badlandsReach': [0.5, 0.6, 0.8, 1, 1.15, 1.3],
@@ -383,6 +385,8 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // the reach of the fine boulder form. Both set instance counts and block levels, so a change of
   // level builds nothing.
   'terrain.sierraShoreStones': [0.3, 0.5, 0.75, D, D, D],
+  // Thin the cover near the granite shelf edges. No extra terrain shader.
+  'terrain.benchGround': [0, 0, D, D, D, D],
   'terrain.sierraShoreNear': [15, 25, 40, D, D, D],
   // Ground cover. The numbers are Vegetation's COVER_LEVELS rows (src/world/terrain/groundcover.ts);
   // the shared amount, terrain.groundCover, is a world parameter and is not touched.
@@ -787,14 +791,23 @@ export const entryTapPipelines = defineParam<boolean>({
   id: 'gfx.entryTapPipelines', label: 'Start building a world\'s shaders at the tap (after a reload)', group: 'Graphics',
   scope: 'client', default: false,
 })
+/** Whether every entry works as `entryLateShaders` says, on both channels: the one place to turn it off (#1477). */
+export const LATE_SHADERS = true
 /**
- * #819. Move numbers that many places of the ground's shader share to neighbouring ones, by a few parts in a million, so a
- * phone builds that shader sooner (ownNumbers.ts). Read once at start; ?ownNumbers=1 turns it on for a visit. Off on both
- * channels while it is measured.
+ * #1477. Shaders of things nobody sees from the landing (finds and pools deep in caves, the thinning edge of far plants and
+ * stones) are asked for last under the entry's cover, and the entry does not wait for them. Off, they are asked for during
+ * play, one at a time. The owner allowed it on 28 December 2026 within these bounds: nothing visible is ever built in play, a
+ * warm-up costs at most one skipped refresh (36 ms), and never two in adjacent frames.
+ * Read at each entry; ?lateShaders=0 and ?lateShaders=1 decide it for a visit.
  */
-export const groundOwnNumbersOn = defineParam<boolean>({
-  id: 'gfx.ownNumbers', label: 'Ground shader with a number of its own in each place (after a reload)', group: 'Graphics',
-  scope: 'client', default: false,
+export const entryLateShaders = defineParam<boolean>({
+  id: 'gfx.lateShaders', label: 'Build shaders nobody sees at the landing last, without waiting', group: 'Graphics',
+  scope: 'client', default: LATE_SHADERS,
+})
+/** #1477. Metres: things that stand this far from the landing, and are not in the picture there, are prepared last too. Two seconds at the fastest vehicle's 112 m/s. */
+export const entryFarAway = defineParam({
+  id: 'gfx.lateFar', label: 'Distance from which unseen things are prepared last (m)', group: 'Graphics',
+  scope: 'client', default: 224, min: 150, max: 2000, step: 1,
 })
 const MANUAL_POST_IDS = ['post.bloom', 'post.shafts', 'post.flare', 'post.ao', 'post.contact', 'post.clouds', 'post.motionBlur', 'post.gi', 'post.heat', 'post.temporal'] as const
 

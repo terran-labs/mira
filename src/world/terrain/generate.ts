@@ -39,7 +39,7 @@ import { type ArchitecturePlacement, architecturePass, connectRampRoadsPass } fr
 import { type SpaceBasePlacement, spaceBasesPass } from '../architecture/spaceBaseLayout'
 import { type SpringCavePlacement, springCavesPass } from './springCaveLayout'
 import { archipelagoCascadesPass } from './archipelagoCascades'
-import type { CavernPlacement } from './caves/cavernShape'
+import type { CavernPlacement, CaveRoom } from './caves/cavernShape'
 import type { WaterBody } from '../water/waterBody'
 import { type InlandLake, inlandLakesPass } from './inlandLakes'
 import type { MarsRock } from './marsRockLayout'
@@ -49,7 +49,9 @@ import { seaCavesPass } from './caves/seaCaveLayout'
 import { alpineTurnoutPass } from './alpineTurnout'
 import { alpineAscentPass, type AlpineAscentRegion } from './alpineAscent'
 import { alpineLandformPass } from './alpineLandform'
-import { alpineGeomorphPass } from './alpineGeo/pass'
+import { alpineGeomorphPass, graniteShelvesPass, benchPatchesPass } from './alpineGeo/pass'
+import type { GraniteShelf } from './alpineGeo/shelves'
+import type { BenchLink, BenchPatch } from './alpineGeo/benchPatches'
 import { type BaselineTerrainSnapshot, type Road, roadsPass } from './roads'
 import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, LOOK_ALPINE, alpineRevision, hasMarsOceans, isLandlocked, massifArchetype, terrainCellStep, type TerrainSettings } from './settings'
 import { crownHeight, crownReach, hasGlassCrown, massifRelief } from './massif'
@@ -350,6 +352,8 @@ export interface TerrainData {
    * moves only what it touches (madeGround.ts). Absent on a world nobody has shaped, which is its own.
    */
   made?: TerrainData
+  /** The ground the player's pieces cover: what stood there has made room for them (madeGround.ts). */
+  built?: readonly KeepOut[]
   /** Trees, five numbers each: x, y, z, scale, species. Filled by the forest pass. */
   trees: Float32Array
   /** Each retained tree's accepted slot before grove compaction. Absent when slots are unchanged. */
@@ -369,6 +373,17 @@ export interface TerrainData {
   caves?: SpringCavePlacement[]
   /** The prototype cavern cut into a hillside, with the ground it replaced. See caves/cavernLayout.ts. */
   caverns?: CavernPlacement[]
+  /** Room the large caves leave free behind the springs (springCaveLayout.ts), while the ground is made. */
+  springRooms?: CaveRoom[]
+  /** Drivable granite shelves and their approaches (#820, alpineGeo/shelves.ts). */
+  graniteShelves?: GraniteShelf[]
+  /** Goat ledges (#820): narrow benches on steep rock, the same shape as graniteShelves. */
+  goatLedges?: GraniteShelf[]
+  /** Per grid cell, 1 where a shelf floor or approach must stay clear of trees and rocks (#820). */
+  graniteShelfClear?: Uint8Array
+  /** Level treads above the meadow and the ramps joining them, read from the finished ground (#820, alpineGeo/benchPatches.ts): where goats live. */
+  benchPatches?: BenchPatch[]
+  benchLinks?: BenchLink[]
   /** Original exclusion shapes for the seeded Fire groves. No terrain buffers. */
   firePlantingSites?: CavernPlacement[]
   /** Rock transforms on the original Martian surface, shared by drawing and collision. */
@@ -1852,7 +1867,7 @@ export const ridgeSmoothPass: TerrainPass = {
         for (let along = -24; along <= 56; along += 8) {
           protectWriteDisk(a.terraceX + along * a.outX, a.terraceZ + along * a.outZ, 20)
         }
-      } else if (c.shelter || c.outletPilot !== undefined) {
+      } else if (c.shelter) {
         protectWriteDisk(c.centreX, c.centreZ, c.clearRadius + 28)
       }
     }
@@ -1912,7 +1927,7 @@ export const ridgeSmoothPass: TerrainPass = {
     // cells using the exact same writeback predicate so cavern roofs weld flush beneath smoothed
     // slopes and real-hole pre-carve restoration stays bit-exact against uncarved neighbours.
     for (const c of caverns) {
-      if (c.yetiSanctuary || c.shelter || c.outletPilot !== undefined) continue
+      if (c.yetiSanctuary || c.shelter) continue
       const g = c.ground
       if (!g) continue
       for (let dz = 0; dz < g.nz; dz++) {
@@ -1946,63 +1961,65 @@ export const ridgeSmoothPass: TerrainPass = {
       }
     }
 
-    // Re-apply the #917 cliff-face cull against smoothed heights without making `heights`
-    // depend on `treeCover` or mutating `data.treePlan`, keeping every surviving tree off
-    // cliff faces and seated on any smoothed height delta (#1383) while preserving original
-    // slots and planner occupancy verbatim.
-    if (data.trees.length > 0) {
-      const trees = data.trees
-      const count = trees.length / TREE_STRIDE
-      const slots = data.treeOriginalSlots
-      const sampleFrom = (grid: Float32Array, wx: number, wz: number): number => {
-        let gx = (wx + half) / cell, gz = (wz + half) / cell
-        gx = gx < 0 ? 0 : gx > period - 0.0001 ? period - 0.0001 : gx
-        gz = gz < 0 ? 0 : gz > period - 0.0001 ? period - 0.0001 : gz
-        const ix = Math.floor(gx), iz = Math.floor(gz)
-        const fx = gx - ix, fz = gz - iz
-        const r0 = iz * n, r1 = (iz + 1) * n
-        const h00 = grid[r0 + ix], h10 = grid[r0 + ix + 1]
-        const h01 = grid[r1 + ix], h11 = grid[r1 + ix + 1]
-        return fx + fz <= 1
-          ? h00 + (h10 - h00) * fx + (h01 - h00) * fz
-          : h11 + (h01 - h11) * (1 - fx) + (h10 - h11) * (1 - fz)
-      }
-      const sampleAt = (wx: number, wz: number): number => sampleFrom(heights, wx, wz)
-      const plan = data.treePlan
-      const keepIdx = new Uint16Array(count)
-      let kept = 0
-      for (let i = 0; i < count; i++) {
-        const at = i * TREE_STRIDE
-        const x = trees[at], z = trees[at + 2]
-        const dh = preSmooth ? sampleFrom(heights, x, z) - sampleFrom(preSmooth, x, z) : 0
-        const nextY = dh !== 0 ? trees[at + 1] + dh : trees[at + 1]
-        if (onCliffFace(sampleAt, x, nextY, z)) continue
-        if (dh !== 0) {
-          trees[at + 1] = nextY
-          if (plan) {
-            const origSlot = slots ? slots[i] : i
-            const planAt = origSlot * TREE_STRIDE
-            if (planAt + 1 < plan.length) plan[planAt + 1] = nextY
-          }
-        }
-        keepIdx[kept++] = i
-      }
-      if (kept < count) {
-        if (!data.treePlan) data.treePlan = trees.slice()
-        const nextTrees = new Float32Array(kept * TREE_STRIDE)
-        const nextSlots = new Uint16Array(kept)
-        for (let i = 0; i < kept; i++) {
-          const srcIdx = keepIdx[i]
-          const srcAt = srcIdx * TREE_STRIDE
-          const dstAt = i * TREE_STRIDE
-          for (let k = 0; k < TREE_STRIDE; k++) nextTrees[dstAt + k] = trees[srcAt + k]
-          nextSlots[i] = slots ? slots[srcIdx] : srcIdx
-        }
-        data.trees = nextTrees
-        data.treeOriginalSlots = nextSlots
+    if (preSmooth) reseatTrees(data, preSmooth)
+  },
+}
+
+// Apply the #917 cliff cull and reseat the original tree slots on the finished terrain.
+// A shelf can change the steepness and height under a tree as well as clearing its tread.
+function reseatTrees(data: TerrainData, before: Float32Array): void {
+  const { heights, resolution: n, cell, graniteShelfClear } = data, half = data.size / 2, period = n - 1
+  const trees = data.trees
+  const count = trees.length / TREE_STRIDE
+  const slots = data.treeOriginalSlots
+  const sampleFrom = (grid: Float32Array, wx: number, wz: number): number => {
+    let gx = (wx + half) / cell, gz = (wz + half) / cell
+    gx = gx < 0 ? 0 : gx > period - 0.0001 ? period - 0.0001 : gx
+    gz = gz < 0 ? 0 : gz > period - 0.0001 ? period - 0.0001 : gz
+    const ix = Math.floor(gx), iz = Math.floor(gz)
+    const fx = gx - ix, fz = gz - iz
+    const r0 = iz * n, r1 = (iz + 1) * n
+    const h00 = grid[r0 + ix], h10 = grid[r0 + ix + 1]
+    const h01 = grid[r1 + ix], h11 = grid[r1 + ix + 1]
+    return fx + fz <= 1
+      ? h00 + (h10 - h00) * fx + (h01 - h00) * fz
+      : h11 + (h01 - h11) * (1 - fx) + (h10 - h11) * (1 - fz)
+  }
+  const sampleAt = (wx: number, wz: number): number => sampleFrom(heights, wx, wz)
+  const plan = data.treePlan
+  const keepIdx = new Uint16Array(count)
+  let kept = 0
+  for (let i = 0; i < count; i++) {
+    const at = i * TREE_STRIDE
+    const x = trees[at], z = trees[at + 2]
+    if (graniteShelfClear?.[Math.round((z + half) / cell) * n + Math.round((x + half) / cell)]) continue
+    const dh = sampleFrom(heights, x, z) - sampleFrom(before, x, z)
+    const nextY = dh !== 0 ? trees[at + 1] + dh : trees[at + 1]
+    if (onCliffFace(sampleAt, x, nextY, z)) continue
+    if (dh !== 0) {
+      trees[at + 1] = nextY
+      if (plan) {
+        const origSlot = slots ? slots[i] : i
+        const planAt = origSlot * TREE_STRIDE
+        if (planAt + 1 < plan.length) plan[planAt + 1] = nextY
       }
     }
-  },
+    keepIdx[kept++] = i
+  }
+  if (kept < count) {
+    if (!data.treePlan) data.treePlan = trees.slice()
+    const nextTrees = new Float32Array(kept * TREE_STRIDE)
+    const nextSlots = new Uint16Array(kept)
+    for (let i = 0; i < kept; i++) {
+      const srcIdx = keepIdx[i]
+      const srcAt = srcIdx * TREE_STRIDE
+      const dstAt = i * TREE_STRIDE
+      for (let k = 0; k < TREE_STRIDE; k++) nextTrees[dstAt + k] = trees[srcAt + k]
+      nextSlots[i] = slots ? slots[srcIdx] : srcIdx
+    }
+    data.trees = nextTrees
+    data.treeOriginalSlots = nextSlots
+  }
 }
 
 /**
@@ -2010,7 +2027,7 @@ export const ridgeSmoothPass: TerrainPass = {
  * import this one: resolving at call time keeps the import cycle harmless.
  */
 export function defaultPasses(): TerrainPass[] {
-  return [shapePass, alpineGeomorphPass, ridgeSmoothSnapshotPass, roadsPass, ridgeSmoothPostRoadSnapshotPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, connectRampRoadsPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, forestPass, ridgeSmoothPass]
+  return [shapePass, alpineGeomorphPass, ridgeSmoothSnapshotPass, roadsPass, ridgeSmoothPostRoadSnapshotPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, connectRampRoadsPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, forestPass, ridgeSmoothPass, graniteShelvesPass, benchPatchesPass]
 }
 
 /**
@@ -2073,6 +2090,10 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
         }
         seaCavesPass.run(forestGround)
         cavernPass.run(data, undefined, first)
+      } else if (pass === graniteShelvesPass && terrainSettings.kind === KIND_ALPINE && terrainSettings.alpineShelves === 1 && data.trees.length) {
+        const before = data.heights.slice()
+        pass.run(data)
+        if (data.graniteShelves?.length || data.goatLedges?.length) reseatTrees(data, before)
       } else if (pass === forestPass && forestGround) forestPass.plant(forestGround, data)
       else pass.run(data, options.onPass && (() => options.onPass!(pass.name)))
       timings[pass.name] = now() - t

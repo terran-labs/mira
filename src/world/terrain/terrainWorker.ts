@@ -9,6 +9,7 @@ import type { SculptStamp } from './sculpt'
 import type { KeepOut, ScatterStamp } from './scatter'
 import { parsePaths, hasPaths, type PathTuning } from './playerPaths'
 import '../../core/clientDefaults'
+import type { LabTerrainRequest } from '../../dev/theLab/planetWorkerClient'
 import type { ParamValue } from '../../../shared/params'
 import { paintPlanetMap } from '../planetMap'
 import { generateTerrain } from './generate'
@@ -30,6 +31,8 @@ interface PlanetMapRequest {
   overrides?: Record<string, ParamValue>
   /** Also paint the half-size ground height (planetMap.ts PlanetRelief, #747). */
   relief?: boolean
+  /** Its landing, when another map of the same world has it: finding it generates the whole world (#1477). */
+  site?: [number, number, number]
 }
 
 /**
@@ -38,10 +41,17 @@ interface PlanetMapRequest {
  * The rest is what a player made by hand (#542); `made`: send the unshaped world too.
  */
 interface Request { kind?: undefined; key: string; seed: number; settings: TerrainSettings; rtinLevels?: number[]; caves?: number; sculpt?: SculptStamp[]; paths?: unknown; pathTuning?: PathTuning; scatter?: ScatterStamp[]; scatterKeepOut?: KeepOut[]; made?: boolean }
-const scope = self as unknown as { onmessage: ((event: MessageEvent<Request | RtinRequest | PlanetMapRequest | CavesFromPage | CavesOver | CaveFull>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
+const scope = self as unknown as { onmessage: ((event: MessageEvent<Request | LabTerrainRequest | RtinRequest | PlanetMapRequest | CavesFromPage | CavesOver | CaveFull>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
 const caveJob = new CaveJob((message, transfer) => scope.postMessage(message, transfer))
 scope.onmessage = event => {
   if (!event.data) return
+  if (event.data.kind === 'labTerrain') {
+    const { request } = event.data
+    void import('../../dev/theLab/planetWorker')
+      .then(({ buildLabTerrain }) => buildLabTerrain(request))
+      .catch(error => scope.postMessage({ ...('id' in request && { id: request.id }), error: String(error) }))
+    return
+  }
   if (event.data.kind === 'cavesFromPage') { caveJob.fromPage(event.data); return }
   if (event.data.kind === 'cavesOver') { caveJob.end(event.data.caves); return }
   if (event.data.kind === 'caveFull') { caveJob.full(event.data.caves, event.data.index, event.data.hall); return }
@@ -52,7 +62,7 @@ scope.onmessage = event => {
       const map = paintPlanetMap(id, seed, width, height, overrides, undefined, relief === true)
       const transfer: Transferable[] = [map.data.buffer]
       if (map.relief) transfer.push(map.relief.data.buffer)
-      scope.postMessage({ key, width: map.width, height: map.height, site: map.site, data: map.data, ...(map.relief ? { relief: map.relief } : {}) }, transfer)
+      scope.postMessage({ key, width: map.width, height: map.height, site: event.data.site ?? map.site, data: map.data, ...(map.relief ? { relief: map.relief } : {}) }, transfer)
     } catch (error) {
       scope.postMessage({ key, error: String(error) })
     }

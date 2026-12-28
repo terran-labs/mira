@@ -161,7 +161,7 @@ function cacheFor(device: DeviceLike): Map<string, CachedShaderModule> {
 }
 
 /**
- * `rewrite`, where given, may hand the device another text than three wrote for a program (ownNumbers.ts, #819). The key is
+ * `rewrite`, where given, may hand the device another text than three wrote for a program (skyVariables.ts, #1477). The key is
  * made from what the device gets, so whoever keeps texts seen at the device finds the same module under them later.
  */
 export function installShaderModuleCache(renderer: THREE.WebGPURenderer, rewrite?: (code: string, stage?: string, name?: string) => string): void {

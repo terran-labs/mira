@@ -22,10 +22,10 @@ import { distanceToPolylineCapped } from '../raster'
 import { INSET_CARVE_ROAD_CLEAR } from '../terrainInsets'
 import { HeightSampler } from '../sampler'
 import { wrapDelta } from '../../../../shared/wrap'
-import { shapedGround } from '../../architecture/baseFootprint'
+import { clearOfBase } from '../../architecture/baseFootprint'
 import {
   CAVERN_REACH, FLOOR_MARGIN, PIT_EDGE, type CavernArchetype, type CavernPlacement,
-  centreline, chamberCentreS, deriveOpeningParams, floorAt, groundBefore, hasChamber, isSpringOutlet, magmaBasinDrop, springBed, outsidePlanReach, planDistance, planReachBoxes, planReachWindow, toLocal, toWorld,
+  centreline, chamberCentreS, deriveOpeningParams, floorAt, groundBefore, hasChamber, magmaBasinDrop, springBed, outsidePlanReach, planDistance, planReachBoxes, planReachWindow, toLocal, toWorld, clearOfCaves
 } from './cavernShape'
 import { findVolcanoChambers } from './volcanoChambers'
 import { approachRefusedAt, reachableMouthFloor, searchPoints } from './mouthApproach'
@@ -156,7 +156,7 @@ function clearOfEverything(data: TerrainData, x: number, z: number): boolean {
   if (data.monument && !far(data.monument.x, data.monument.z, data.monument.radius + 60)) return false
   for (const a of data.architectures ?? []) if (!far(a.x, a.z, a.radius * a.scale + 60)) return false
   for (const a of data.arches ?? []) if (!far(a.x, a.z, a.halfSpan + 60)) return false
-  for (const sb of data.spaceBases ?? []) if (shapedGround(sb).some(d => !far(d.x, d.z, d.r + 50))) return false
+  for (const sb of data.spaceBases ?? []) if (!clearOfBase(sb, x, z, 50, size)) return false
   for (const cave of data.caves ?? []) if (!far(cave.x, cave.z, cave.clearRadius + 50)) return false
   return true
 }
@@ -215,9 +215,9 @@ function surveyHillsides(data: TerrainData, existing: readonly CavernPlacement[]
       if (floor === null) continue
       cand.y = floor
 
-      if (existing.length > 0) {
+      if (existing.length > 0 || data.springRooms?.length) {
         toWorld(cand, midOff, bend * 0.5, w)
-        if (!clearOfExistingCaverns(existing, w.x, w.z, candClearRadius, data.size)) continue
+        if (!clearOfCaves(data, existing, w.x, w.z, candClearRadius, 40)) continue
       }
 
       // Open, falling ground in front of the mouth, and a mouth that is not on a knife edge.
@@ -411,20 +411,6 @@ const TIGHT_BORE_FALLBACK_SPEC: TunnelArchetypeSpec = {
   maxGrade: 0.11,
 }
 
-function clearOfExistingCaverns(
-  existing: readonly CavernPlacement[],
-  cx: number, cz: number, clearRadius: number, size: number,
-): boolean {
-  for (let i = 0; i < existing.length; i++) {
-    const ex = existing[i]
-    const minD = ex.clearRadius + clearRadius + 40
-    const dx = wrapDelta(cx, ex.centreX, size)
-    const dz = wrapDelta(cz, ex.centreZ, size)
-    if (dx * dx + dz * dz < minD * minD) return false
-  }
-  return true
-}
-
 /**
  * Scan mountain ridges separating two valley floors for a valley-to-valley through-tunnel matching
  * `spec`, verifying drivable grade, rock overburden across the ridge (and over any mid-mountain
@@ -548,7 +534,7 @@ function findThroughTunnel(
         const mid = L * 0.5
         toWorld(cand, mid, bend * 0.5, w)
         const candCX = w.x, candCZ = w.z
-        if (!clearOfExistingCaverns(existing, candCX, candCZ, clearRadius, data.size)) continue
+        if (!clearOfCaves(data, existing, candCX, candCZ, clearRadius, 40)) continue
 
         // Verify solid rock overburden across the full interior ridge and over any cathedral chamber.
         let ok = true
@@ -843,12 +829,7 @@ export function carveCavern(data: TerrainData, c: CavernPlacement, survey = fals
   c.ground = { ix0, iz0, nx, nz, heights, volcanic }
 
   const local = { s: 0, t: 0 }
-  // Keep the original banks close to carved spring outlets. A wide excavated ring leaves
-  // a suspended strip of restored hillside when viewed from the fall.
-  const isOutlet = isSpringOutlet(c)
   const crossing = !survey && c.kind === 'through-tunnel' && c.loops?.length && !c.yetiSanctuary && !isPreSierraSavedAlpine(data.settings)
-  const floorMargin = isOutlet ? 1 : FLOOR_MARGIN
-  const pitEdge = isOutlet ? 6 : PIT_EDGE
   // Nearly every cell of this square is far from the cavity; the boxes answer those (#840).
   const near = planReachBoxes(c, CAVERN_REACH)
   const [jx0, jz0, jx1, jz1] = planReachWindow(c, near, cell, half, ix0, iz0, ix1, iz1)
@@ -878,9 +859,8 @@ export function carveCavern(data: TerrainData, c: CavernPlacement, survey = fals
       // The floor inside, the pit's side out to PIT_EDGE, then a shallow ring that fades out.
       // No ring where the hill is no higher than the floor: nothing is roofed over there.
       const floor = springBed(c, wx, wz, floorAt(c, local.s)) - magmaBasinDrop(c, wx, wz)
-      const ring = isOutlet ? before
-        : before - RING_DEPTH * smoothstep(CAVERN_REACH, PIT_EDGE, d) * smoothstep(0.15, 1.5, before - floor)
-      const target = floor + (ring - floor) * smoothstep(floorMargin, pitEdge, d)
+      const ring = before - RING_DEPTH * smoothstep(CAVERN_REACH, PIT_EDGE, d) * smoothstep(0.15, 1.5, before - floor)
+      const target = floor + (ring - floor) * smoothstep(FLOOR_MARGIN, PIT_EDGE, d)
       // Only ever downward: the cut never raises ground, so nothing is buried by it.
       if (target < before) data.heights[i] = target
       // Dark, damp rock underfoot once inside either open portal.
@@ -962,7 +942,6 @@ function carveMarsNetworks(data: TerrainData, sampler: HeightSampler, placed: Ca
     }
   }
   for (const site of survey.caverns ?? []) {
-    if (isSpringOutlet(site)) continue
     let c = site
     if (site.kind === 'burrow' || !site.loops?.length || (site.branches?.length ?? 0) < 2) {
       c = { ...site, kind: site.through ? 'through-tunnel' : 'cavern' }
@@ -984,8 +963,6 @@ function carveMarsNetworks(data: TerrainData, sampler: HeightSampler, placed: Ca
 export const cavernPass = {
   name: 'caverns',
   run(data: TerrainData, _working?: () => void, forestSite?: CavernPlacement | null): void {
-    // Preserve any cliff-carved spring outlets placed upstream by springCavesPass (#572, #705)
-    // and still place mountain caverns, volcano chambers, branches, and legacy burrows clear of them.
     const placed: CavernPlacement[] = data.caverns ? data.caverns.slice() : []
     if (!data.settings.caves) {
       data.caverns = placed

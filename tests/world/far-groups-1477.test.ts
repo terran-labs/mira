@@ -1,0 +1,122 @@
+import * as THREE from 'three/webgpu'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { faunaRange } from '../../shared/faunaParams'
+import { params } from '../../shared/params'
+import { startupReportLines } from '../../src/core/diagnostics'
+import { FarGroup } from '../../src/core/farGroup'
+import { Game, type System } from '../../src/core/Game'
+import { entryFarAway, qualityProfile } from '../../src/core/quality'
+import type { GlacialResidentsHandle } from '../../src/world/creatures/glacialFauna'
+import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
+import { LOOK_GLACIAL } from '../../src/world/terrain/glacialFields'
+import { createYetiCamp } from '../../src/world/yetiCamp'
+
+const saved = { range: faunaRange.value, profile: qualityProfile.value }
+beforeEach(() => { params.set(qualityProfile.def.id, 1); faunaRange.value = .6 })
+afterEach(() => { params.set(qualityProfile.def.id, saved.profile); faunaRange.value = saved.range; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
+
+/** One tent as a far group, 15 m across, drawn from 270 m. */
+function tent() {
+  const mesh = Object.assign(new THREE.Mesh(), { name: 'tent' }), eye = new THREE.Vector3()
+  const far = new FarGroup('Tent', () => [mesh], at => Math.abs(at.x) - 15, at => Math.abs(at.x) < 270)
+  return { far, mesh, eye, stand: (metres: number) => eye.setX(metres), seen: () => Math.abs(eye.x) < 270 && far.mayDraw(eye) }
+}
+
+it('leaves a thing for later only where nobody at the landing can see it or reach it soon', () => {
+  const { far, eye, stand } = tent()
+  stand(295)
+  expect(far.unseenFrom([eye])).toBe(true)
+  expect(far.unseenFrom([eye, new THREE.Vector3(40, 0, 0)]), 'the vehicle stands beside it').toBe(false)
+  stand(260)
+  expect(far.unseenFrom([eye]), 'drawn from there').toBe(false)
+  const hidden = new FarGroup('Hidden', () => [], () => entryFarAway.value - 10, () => false)
+  expect(hidden.unseenFrom([eye]), 'hidden, but two seconds away').toBe(false)
+})
+
+it('keeps it out of the picture until its shaders are there, and shows it then', () => {
+  const { far, mesh, stand, seen } = tent(), withdraw = vi.fn()
+  let built = () => {}
+  expect(far.leave((_meshes, ready) => { built = ready; return withdraw })).toEqual([mesh])
+  stand(200)
+  expect(seen()).toBe(false)
+  built()
+  expect(seen()).toBe(true)
+  far.leave(() => withdraw)
+  far.dispose()
+  expect(withdraw, 'a world that goes takes back what it asked for').toHaveBeenCalledOnce()
+})
+
+it('never leaves a solid thing invisible beside a player, and logs that as a fault', () => {
+  const { far, stand, seen } = tent(), fault = vi.spyOn(console, 'error').mockImplementation(() => {})
+  far.leave(() => () => {})
+  stand(110)
+  expect([seen(), seen()]).toEqual([true, true])
+  expect(fault).toHaveBeenCalledOnce()
+  expect(startupReportLines().join('\n')).toContain('Far scenery not ready in time')
+})
+
+it('never leaves the Yeti camp for later: it is drawn from far off, and a driver must not see it appear. The frost before its harp can wait', () => {
+  const camera = new THREE.PerspectiveCamera(), systems: System[] = [], hearth = { x: 1022, y: 15, z: 4 }
+  camera.position.set(-1026 + 600, hearth.y, hearth.z)
+  const game = { scene: new THREE.Scene(), camera, world: {}, isPaused: false, add: (system: System) => { systems.push(system) }, remove: vi.fn() }
+  const ctx = { game, data: { size: 2048, settings: { look: LOOK_GLACIAL } }, sampler: { heightAt: () => hearth.y } } as unknown as WorldFaunaContext
+  const family = { group: new THREE.Group(), plans: { yeti: hearth, gathering: { seed: 526290, phase: 0, hearth, approach: { x: 1, z: 0 }, seats: [] }, harp: { x: 1040, y: hearth.y, z: 4, hx: 1, hz: 0 } },
+    shownSeconds: NaN, gatheringState: 'present', gatheringMargin: Infinity, residents: { yeti: [] }, update() {}, dispose() {} } as unknown as GlacialResidentsHandle
+  const handle = createYetiCamp(ctx, family), camp = systems.find(s => s.precompileMeshes)!
+  expect([...camp.precompileMeshes!()].length).toBeGreaterThan(0)
+  const late = systems.flatMap(s => [...(s.farGroups?.() ?? [])] as FarGroup[])
+  expect(late.map(group => group.name)).toEqual(['Ice harp frost'])
+  expect(late[0].unseenFrom([camera.position]), 'nobody near the camp').toBe(true)
+  expect(late[0].unseenFrom([camera.position, new THREE.Vector3(960, hearth.y, 4)]), 'a vehicle stands 80 m from the harp').toBe(false)
+  expect(late[0].leave(() => () => {}).map(mesh => mesh.name), 'the blades and the sled are seen from afar').toEqual(['Ice harp frost'])
+  handle.dispose()
+})
+
+it('asks for the nearest far thing first, whatever order the world keeps them in', () => {
+  const group = (name: string, metres: number, shown = false) => new FarGroup(name, () => [Object.assign(new THREE.Mesh(), { name })], () => metres, () => shown)
+  const game = Object.assign(Object.create(Game.prototype), { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), distantMeshes: new Map(),
+    systems: [{ farGroups: () => [group('gone', Infinity), group('far', 900), group('in sight', 500, true)] }, {}, { farGroups: () => [group('near', 240), group('middle', 400)] }] })
+  game.leaveFar()
+  expect([...game.distantMeshes.keys()].map(mesh => mesh.name)).toEqual(['near', 'middle', 'far', 'gone'])
+})
+
+it('does not wait for a far thing at the entry, and waits for the same thing nearby (#1477)', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 1))
+  const enter = async (metres: number) => {
+    const scene = new THREE.Scene(), home = new THREE.Group(), done = new Map<object, () => void>(), order: string[] = []
+    const mesh = (name: string) => Object.assign(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial({ name })), { name })
+    const ground = mesh('ground'), hearth = mesh('hearth'), tent = mesh('tent'), twin = Object.assign(new THREE.Mesh(tent.geometry, tent.material), { name: 'twin' }), sled = mesh('sled')
+    home.visible = false
+    // The hearth is prepared with the world, as the Yeti camp's is, and opens the group it shares with the far things.
+    home.add(tent, twin, sled, hearth); scene.add(ground, home)
+    const far = new FarGroup('home', () => [tent, twin, sled], () => metres, () => false)
+    const backend = {
+      device: { queue: { onSubmittedWorkDone: async () => {} } }, draw() {},
+      createRenderPipeline({ object }: { object: THREE.Mesh }, pending: Promise<void>[] | null) { order.push(object.name); pending?.push(new Promise<void>(resolve => done.set(object, resolve))) },
+    }
+    const render = () => scene.traverseVisible(object => {
+      if ((object as THREE.Mesh).isMesh && object.layers.mask && !done.has(object)) backend.createRenderPipeline({ object, scene, material: (object as THREE.Mesh).material, geometry: (object as THREE.Mesh).geometry, pipeline: {} } as never, null)
+    })
+    const game = Object.assign(Object.create(Game.prototype), {
+      systems: [{ precompileMeshes: () => [tent, twin, sled, hearth], farGroups: () => [far] }], scene, backend: 'webgpu', camera: new THREE.PerspectiveCamera(), distantMeshes: new Map(),
+      postChain: { render }, confirmedVehicleLooks: () => new Set(), drawVehicleLook: () => true,
+      quality: { governor: { level: 3, auto: false }, renderPreset: (level: number) => ({ level }), markVehicleShadingWarmed() {} },
+      renderer: { render() {}, _nodes: { nodeFrame: { frameId: 0 } }, backend },
+    })
+    let entered = false
+    void game.precompile().then(() => { entered = true })
+    await vi.advanceTimersByTimeAsync(200)
+    expect(entered, 'the ground is still to come').toBe(false)
+    done.get(ground)!()
+    done.get(hearth)!()
+    await vi.advanceTimersByTimeAsync(200)
+    const before = entered
+    for (const object of [tent, twin, sled]) done.get(object)!()
+    await vi.advanceTimersByTimeAsync(200)
+    return { before, entered, order, ready: far.ready, hidden: !home.visible, left: game.distantMeshes.size, shown: tent.visible && twin.visible && sled.visible }
+  }
+  const late = await enter(300)
+  expect(late).toEqual({ before: true, entered: true, order: ['ground', 'hearth', 'tent', 'twin', 'sled'], ready: true, hidden: true, left: 0, shown: true })
+  expect(await enter(100)).toMatchObject({ before: false, entered: true, ready: true, hidden: true, left: 0 })
+})

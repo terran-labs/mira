@@ -291,6 +291,33 @@ it('rolls around a parked Buggy and flies over its roof without moving it', () =
   }
 })
 
+/** The most any animal's heading passes the turn it may make in a frame, over a run of frames. */
+function turnWatch(animals: THREE.Object3D[]) {
+  const was = animals.map(a => a.rotation.y)
+  return (dt: number, when: string) => animals.forEach((animal, i) => {
+    const turn = Math.abs(Math.atan2(Math.sin(animal.rotation.y - was[i]), Math.cos(animal.rotation.y - was[i])))
+    if (turn > (i < TUMBLERS ? ARES.tumbleTurn : ARES.flightTurn) * dt + 1e-6) throw Error(`${animal.name} turned ${(turn * 180 / Math.PI).toFixed(0)} degrees in one frame, ${when}`)
+    was[i] = animal.rotation.y
+  })
+}
+
+// Seed 373048, the moments of #1148: a skimmer's way of flying passes opposite to its way of resting as it lands
+// (second 71), and by day it all but stands still and flies back (second 949). The body turned round in one frame.
+it.each([68, 946])('turns a skimmer no faster than it can as it lands or doubles back, from second %i', from => {
+  const { camera, clock, fauna, ground, roots } = build(373048, 2, START + from)
+  try {
+    const { site } = fauna.plan!, dt = 1 / 60
+    camera.position.set(site.x, ground(site.x, site.z) + 6, site.z + 20)
+    fauna.update(1)
+    const turned = turnWatch(roots())
+    for (let frame = 1; frame <= 6 / dt; frame++) {
+      clock.now = START + from + frame * dt
+      fauna.update(1 + frame * dt)
+      turned(dt, `second ${(from + frame * dt).toFixed(2)}`)
+    }
+  } finally { fauna.dispose() }
+})
+
 // The existing checks on the unimpeded round allow 1 and 3 m in 0.1 s.
 // Hold those same limits in three dimensions at every frame around a car.
 it.each(['brakes', 'leaves', 'lands', 'lifts'] as const)('keeps moving continuously as a Buggy %s', action => {
@@ -305,6 +332,7 @@ it.each(['brakes', 'leaves', 'lands', 'lifts'] as const)('keeps moving continuou
     const mid = Math.ceil(noon / plan.cycle) * plan.cycle + roll.start + roll.delay[2] + ARES.furl + roll.travel / 2
     const previous = animals.map(a => a.position.clone())
     const dt = 1 / 60
+    let turned: ReturnType<typeof turnWatch> | undefined
     for (let frame = 0; frame <= 6 / dt; frame++) {
       const elapsed = frame * dt, t = elapsed - 3
       clock.now = air ? noon + elapsed : mid + t
@@ -323,6 +351,8 @@ it.each(['brakes', 'leaves', 'lands', 'lifts'] as const)('keeps moving continuou
       }
       camera.position.set(car.x - 6, car.y + 4, car.z)
       fauna.update(1 + elapsed)
+      if (turned) turned(dt, `${t.toFixed(2)} s from the middle`)
+      else turned = turnWatch(animals)
       for (const [i, animal] of animals.entries()) {
         const travel = animal.position.distanceTo(previous[i]), limit = i < TUMBLERS ? 10 : 30
         if (frame && travel > limit * dt + 1e-6) throw Error(animal.name + ' jumped ' + travel.toFixed(3) + ' m in one frame')

@@ -12,6 +12,7 @@ import { faunaRange, faunaShield, residentNear } from '../../shared/faunaParams'
 import { drain } from '../../src/core/sliced'
 import { groundOf, shown } from '../../src/dev/theLab/animalStand'
 import { CAST } from '../../src/world/creatures/cast'
+import { createWaftStudy } from '../../src/world/creatures/waft'
 import { setWorldPeople, setWorldVehicles, type WorldPerson } from '../../src/world/people'
 import { faunaGround } from '../../src/world/terrain/faunaGround'
 import { seaLevel } from '../../src/world/seaLevel'
@@ -69,10 +70,12 @@ async function mount(id: string, world: string, somebody: string) {
   }
   if (id !== 'desert-lizards') camera.position.set(0, 90, 0)
   draw(0, 1)
-  // The birds of Fire get their bodies once the world is in view and their glass has been drawn.
+  // The birds of Fire get their bodies once the world is in view and their glass has been drawn. The Alpine valley is drawn only from near by.
   const drawn = () => { const of = scene.getObjectByName(somebody)?.parent; return !!of && shown(of) }
   for (const until = performance.now() + 5000; !drawn() && performance.now() < until;) {
     game.worldInView = true
+    const body = scene.getObjectByName(somebody)
+    if (body) body.getWorldPosition(camera.position).y += 4
     scene.traverse(node => { if (/glass warm-up$/.test(node.name)) (node as unknown as { onAfterRender(): void }).onAfterRender() })
     draw(0)
     await new Promise(resolve => setTimeout(resolve, 1))
@@ -180,6 +183,41 @@ it.each(Object.entries(SNAPPED))('%s: nobody turns over from one picture to the 
   dispose()
   expect(sights, 'moments at which their animal was in sight').toBeGreaterThan(0)
   expect(found).toEqual([])
+})
+
+it('keeps the Waft’s hood and hem flowing as a visitor crosses behind the stand', () => {
+  const study = createWaftStudy(1098, 'near'), visitor = new THREE.Vector3(), point = new THREE.Vector3()
+  const skins = ['Waft folded mantle', 'Waft eyes and hands'].map(name => {
+    const mesh = study.root.getObjectByName(name) as THREE.SkinnedMesh
+    return { mesh, last: Array.from({ length: mesh.geometry.attributes.position.count }, () => new THREE.Vector3()) }
+  })
+  // Every vertex in the gardener's frame, leaving out her flight. Allow the same travel per second at each rate.
+  function pass(hz: number, speed: number) {
+    let peak = 0
+    for (let frame = 0; frame <= hz; frame++) {
+      const offset = frame / hz - .5
+      if (speed) {
+        visitor.set(speed * offset, 2, -3)
+        study.update(107 + offset, visitor)
+      } else {
+        // The sweep's slow visitor passes behind just as she looks away.
+        const t = 109.294 + offset, angle = 1.1 + 5 * THREE.MathUtils.smoothstep(t, 104, 116)
+        visitor.set(3 * Math.sin(angle), 2, 3 * Math.cos(angle))
+        study.update(t, visitor)
+      }
+      study.root.updateMatrixWorld(true)
+      for (const { mesh, last } of skins) for (let i = 0; i < last.length; i++) {
+        mesh.getVertexPosition(i, point)
+        if (frame) peak = Math.max(peak, point.distanceToSquared(last[i]))
+        last[i].copy(point)
+      }
+    }
+    expect.soft(Math.sqrt(peak), `${speed || 'slow'} at ${hz} fps`).toBeLessThanOrEqual(UNSEEN * 60 / hz)
+  }
+  try {
+    pass(60, 0)
+    for (const hz of [20, 30, 60]) for (const speed of [-16, 16]) pass(hz, speed)
+  } finally { study.dispose() }
 })
 
 it('tells a snap from a fast turn', () => {
