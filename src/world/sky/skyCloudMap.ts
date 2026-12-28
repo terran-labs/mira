@@ -22,18 +22,12 @@ import {
 import { Fn, If, abs, dot, float, max, select, sqrt, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import { curveFactor } from '../curve'
+import { skyMapMode } from './skyMapMode'
 import { createPaintedDeck, deckPlacement, type DeckPlacement, type PaintedDeckSource } from './paintedDeck'
 
 type N = any // TSL node
 
-export type SkyMapMode = 0 | 1 | 2 | 3 | 4
-/** The half of the trial this page runs, from its address, read once. */
-export const skyMapMode: SkyMapMode = (() => {
-  // The address the page was opened with: the game may have rewritten its own by the time this file loads.
-  const opened = typeof performance === 'undefined' ? undefined : performance.getEntriesByType?.('navigation')[0]?.name
-  const asked = opened?.startsWith('http') ? new URL(opened).searchParams.get('skyMap') : null
-  return asked === '1' ? 1 : asked === '2' ? 2 : asked === '3' ? 3 : asked === '4' ? 4 : 0
-})()
+export { skyMapMode, type SkyMapMode } from './skyMapMode'
 
 export const SKY_MAP_SIZE = 512
 /** Pieces a map is painted in: about one map a second at 60 frames. */

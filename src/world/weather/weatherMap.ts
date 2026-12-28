@@ -18,6 +18,7 @@
  * milliseconds. Nothing is shipped as an image. With `weather.systemSpeed` the lows, fronts and storm cells
  * travel over the land as well (movingWeather.ts), and a small pass draws the map as they go (weatherPass.ts).
  */
+import { skyMapMode } from '../sky/skyMapMode'
 import * as THREE from 'three/webgpu'
 import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import { params } from '../../../shared/params'
@@ -60,7 +61,7 @@ export const WEATHER_PICTURE_READERS: readonly string[] = [
   'sky.paintedDeck', // the clouds painted on the sky dome, and with them their shade (src/world/sky/paintedDeck.ts)
 ]
 /** Whether anything on the GPU reads the map's picture. Mist, falling weather and wet ground do not: they come from the CPU. */
-export const weatherPictureRead = (): boolean => WEATHER_PICTURE_READERS.some(id => Number(params.get(id)?.value ?? 0) > 0)
+export const weatherPictureRead = (): boolean => skyMapMode > 0 || WEATHER_PICTURE_READERS.some(id => Number(params.get(id)?.value ?? 0) > 0)
 
 /**
  * Target WeatherMap resolution (#151): 128x128 when nothing on the GPU reads the map (4x fewer
