@@ -116,6 +116,12 @@ function closeRedwoodBark(atlas: THREE.Texture, place: Node<'vec3'>) {
   })()
 }
 
+// The desktop pine carries its leaf weight alongside the shoot displacement.
+// Both the crown and the trunk's blend into the ground need the same weight.
+export const coniferLeaf = Fn((_: unknown[], builder: { object: THREE.Object3D }) =>
+  builder.object instanceof THREE.Mesh && builder.object.geometry.hasAttribute('pineShoot')
+    ? attribute('pineShoot', 'vec4').w : attribute('leaf', 'float'))
+
 export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOptions | number = {}): THREE.MeshStandardNodeMaterial {
   const { relief = BARK_RELIEF, fade = false } = typeof options === 'number' ? { relief: options } : options
   const material = new THREE.MeshStandardNodeMaterial({
@@ -137,7 +143,7 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
     material.positionNode = Fn((_: unknown[], builder: { object: THREE.Object3D }) => {
       if (!(builder.object instanceof THREE.InstancedMesh) || !builder.object.geometry.hasAttribute('pineShoot')) return positionLocal
       // Position is already instanced. Rotate and scale just the displacement.
-      const shift = matrix.mul(vec4(attribute('pineShoot', 'vec3'), 0)).xyz
+      const shift = matrix.mul(vec4(attribute('pineShoot', 'vec4').xyz, 0)).xyz
       return positionLocal.add(shift.mul(smoothstep(72, 132, length(root.sub(cameraPosition)))))
     })()
   }
@@ -145,10 +151,10 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
   // one needs goes in a single input. The distance is the same all over a tree: it takes the whole number, in
   // eighths of a metre, and the leaf share the middle half of the fraction, clear of the next number. Beside them
   // is the point in the tree's own frame, for the close bark.
-  const both = fade ? length(root.sub(cameraPosition)).mul(8).floor().add(attribute('leaf', 'float').mul(0.5).add(0.25)) : null
+  const both = fade ? length(root.sub(cameraPosition)).mul(8).floor().add(coniferLeaf().mul(0.5).add(0.25)) : null
   const carried = both && relief > 0 ? vec4(positionGeometry, both).toVarying('vPlaceLeafRange') : null
   const packed = (carried ? carried.w : both?.toVarying('vLeafRange') ?? null) as Node<'float'> | null
-  const leaf = (packed ? packed.fract().sub(0.25).mul(2).clamp() : attribute('leaf', 'float')) as Node<'float'>
+  const leaf = (packed ? packed.fract().sub(0.25).mul(2).clamp() : coniferLeaf()) as Node<'float'>
   // Foliage keeps the baked crown normal. Bark takes relief from its own painted plates:
   // dark fissures read as recessed, so a trunk catches light on its ridges up close.
   if (relief > 0) {

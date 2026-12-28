@@ -587,6 +587,12 @@ another 2 m cell. Beside Trade Wind Harbour's 58 pieces it takes 0.09 ms at the 
 percentile and 2.4 ms at worst over 2,500 redraws (Node on the Nexus Mac, an M3 Ultra busy with other jobs,
 25 December 2026). The read's cost under water, and any of this on a phone, is not measured yet.
 
+**Desktop Sierra pines (#1493).** The middle mesh stores the leaf weight in the fourth
+component of the shoot displacement. Its five vertex buffers leave three of WebGPU's
+eight for tint and the current and previous tree matrices at Cinematic and Ultra.
+The shader test allocates 1,025 trees so the matrices exceed the 64 KiB uniform buffer
+limit even with only two trees in view.
+
 **Alpine redwoods (#1044, 24 December 2026).** Measured from the generated meshes at
 unit scale. Each cell gives triangles / vertices. Near includes the middle mesh and
 its extra detail. The game bakes the middle mesh for the distant picture. Only mature
