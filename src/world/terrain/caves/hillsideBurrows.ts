@@ -589,13 +589,14 @@ export function extendCavernDescent(
   const runs = [longRun, longRun - 16, longRun - 32, 34, 24]
   const grades = [0.20, 0.14, 0.08, 0.04]
   const bendScales = [1, 1.85]
-  const pocketTiers = [
-    { radius: 18.5, height: 13.5 },
-    { radius: 15.5, height: 11.2 },
-  ]
-
   for (const run of runs) {
     if (run < 20) continue
+    // For a fixed run, signed bend and pocket, changing grade only changes
+    // the floor. Remember which footprints cannot work at a smaller drop.
+    const pocketTiers = [
+      { radius: 18.5, height: 13.5, blocked: new Set<number>() },
+      { radius: 15.5, height: 11.2, blocked: new Set<number>() },
+    ]
     for (const grade of grades) {
       for (const bendScale of bendScales) {
         for (const side of [firstSide, -firstSide]) {
@@ -612,6 +613,7 @@ export function extendCavernDescent(
           if (floorAt(baseC, baseC.length) < minimumFloor) continue
 
           for (const pt of pocketTiers) {
+            if (pt.blocked.has(side * bend)) continue
             const c: CavernPlacement = { ...baseC }
             const pocket: CavernBranch = {
               startS: levelS,
@@ -640,6 +642,7 @@ export function extendCavernDescent(
             for (let ls = originalEnd; ls <= endSOf(pocket) + pocket.pocketRadius + 4 && covered; ls += 2) {
               planReachSpan(near, ls, span, c, 3)
               if (span[0] > span[1]) continue
+              const floor = floorAt(c, ls)
               for (let lt = original.bend - reachT; lt <= original.bend + reachT; lt += 2) {
                 if (lt < span[0] || lt > span[1]) continue
                 const distance = planDistance(c, ls, lt)
@@ -647,10 +650,13 @@ export function extendCavernDescent(
                 toWorld(c, ls, lt, world)
                 const inPocket = branchPlanDistance(pocket, ls, lt) <= 3
                 const headroom = inPocket ? pocket.pocketHeight : c.tunnelHeight
-                const cover = sampler.heightAt(world.x, world.z) - floorAt(c, ls)
+                const cover = sampler.heightAt(world.x, world.z) - floor
                 if (inPocket && cover < minPocketCover) minPocketCover = cover
-                if (cover < headroom + 6 || cover > 260
-                  || !clearOfWorldHazards(data, world.x, world.z, false, BURROW_ROAD_CLEARANCE)) {
+                // Too much cover can improve when the floor rises. Too
+                // little cannot, and the same plan still hits the same hazards.
+                if (cover > 260) { covered = false; break }
+                if (cover < headroom + 6 || !clearOfWorldHazards(data, world.x, world.z, false, BURROW_ROAD_CLEARANCE)) {
+                  pt.blocked.add(side * bend)
                   covered = false
                   break
                 }
