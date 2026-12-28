@@ -225,8 +225,9 @@ describe("Fire's fissures", () => {
       expect(old.busy / old.walks).toBeGreaterThan(0.9)
       expect(old.mean).toBeGreaterThan(0.35)
       // And by the very rule the traced lines are held to: a spacing met three times or more, on most of its walks.
-      expect(old.worst).toBeGreaterThanOrEqual(0.3)
-      expect(old.combs / old.walks).toBeGreaterThan(0.5)
+      // (Measured: a comb on 703 of 720, 814 of 828 and 755 of 774 walks, the worst at 0.81 to 0.88.)
+      expect(old.worst).toBeGreaterThan(0.6)
+      expect(old.combs / old.walks).toBeGreaterThan(0.9)
       // The traced lines: few walks meet six lines at all, and none of those is a comb.
       expect(now.busy / now.walks).toBeLessThan(0.05)
       expect(now.worst).toBeLessThan(0.3)
