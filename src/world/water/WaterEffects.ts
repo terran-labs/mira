@@ -115,7 +115,8 @@ export class WaterEffects implements System {
     // A breaching whale shark (#717) splashes as a vehicle of its mass and beam would.
     setBodySplash(game,(at,vel,beam,mass)=>this.spray.bodyEntry(at,vel,beam,mass),
       (at,radius,ring)=>this.spray.bodyFoam(at,radius,ring),
-      (at,yaw,side)=>{
+      (at,yaw,side,ringOnly)=>{
+        if (ringOnly) { this.ripples.splash(at.x,at.z,.15,.1); return }
         // Small feet kick a fan backwards. A vehicle entry would throw a two metre crown.
         this.ripples.splash(at.x,at.z,.26,.19)
         const c=Math.cos(yaw), s=Math.sin(yaw)

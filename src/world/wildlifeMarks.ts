@@ -10,6 +10,7 @@ export type WildlifeMarkKind = 'deer' | 'goat' | 'bear' | 'elk' | 'seal' | 'yeti
   | 'dolphin'
   | 'manatee'
   | 'chime'
+  | 'flamingos'
   | 'glasswing' | 'emberling'
   | 'waft'
   | 'gecko'

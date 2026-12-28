@@ -528,6 +528,8 @@ export class Minimap {
   // A capybara standing, seen from the side: blunt square muzzle, small ear, barrel body, short legs (#863).
   private readonly capybara = typeof Path2D === 'undefined' ? null : new Path2D(
     'M-7.6 -.6 Q-7 -3.2 -3 -3.4 L3 -3.6 L3.6 -4.8 L4.8 -4.6 L5 -3.6 Q7.8 -3.4 8.2 -1.6 L8.2 .4 Q7 1.6 5 1.6 L4.6 5 L3 5 L2.8 2.6 L-3.2 2.8 L-3.4 5 L-5 5 L-5.4 2.6 Q-7.8 2 -7.6 -.6Z')
+  private readonly flamingos = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-8 0 Q-4 -2 1 0 C5 0 -2 -5 2 -8 Q6 -11 8 -6 L7 -4 L5 -6 C1 -7 5 -2 4 1 Q3 4 0 4 L0 9 L-1.5 9 L-1.5 4 Q-6 4 -8 0Z')
   private readonly glasswing = typeof Path2D === 'undefined' ? null : new Path2D(
     'M0 -2 Q-3 -6 -10 -4 L-4 0 L-1 1 L0 5 L1 1 L4 0 L10 -4 Q3 -6 0 -2Z')
   private readonly emberling = typeof Path2D === 'undefined' ? null : new Path2D(
@@ -1643,16 +1645,16 @@ export class Minimap {
       ctx.restore()
       return
     }
-    if (kind === 'glasswing' || kind === 'emberling') {
+    if (kind === 'glasswing' || kind === 'emberling' || kind === 'flamingos') {
       const icon = this[kind]
       if (icon) {
         ctx.scale(m, m)
         // The two flocks can share a bank. Leave room for the other silhouette.
-        ctx.translate(0, kind === 'glasswing' ? -5 : 6)
+        if (kind !== 'flamingos') ctx.translate(0, kind === 'glasswing' ? -5 : 6)
         ctx.lineWidth = 2.2
         ctx.strokeStyle = 'rgba(33, 19, 32, .9)'
         ctx.stroke(icon)
-        ctx.fillStyle = kind === 'glasswing' ? '#ffc6ee' : '#ff9e4a'
+        ctx.fillStyle = kind === 'flamingos' ? '#ff8094' : kind === 'glasswing' ? '#ffc6ee' : '#ff9e4a'
         ctx.fill(icon)
       }
       ctx.restore()

@@ -155,7 +155,14 @@ export interface MeetAbout {
   /** A low obstacle like a pond keeps a car off it but leaves the lens above it clear. */
   solids?: readonly { x: number; z: number; radius: number; low?: boolean }[]
   /** A place chosen for looking at it: where the vehicle is put, where the lens stands and what it looks at. */
-  view?: { entry: { x: number; z: number }; eye: Place; aim: Place; portraitEye?: Place }
+  view?: {
+    entry: { x: number; z: number }; eye: Place; aim: Place
+    /** Frame the beach itself even while its seals swim away. */
+    portraitEye?: Place
+    /** Look down a row of birds and leave room for each body. */
+    portrait?: Place
+    halfWidth?: number
+  }
   /** For one that comes up in open water: where a visitor's hull rests to meet it, if they see the world from room time `t` on. */
   seat?(t: number): MeetSeat
 }
@@ -525,7 +532,8 @@ const VIEW_GIRTH = .9, VIEW_UP = .53
  */
 export function meetView(view: NonNullable<MeetAbout['view']>, bodies: readonly { x: number; z: number }[], ground: MeetGround, aspect: number = MEET_ASPECT): MeetSpot | undefined {
   const { entry, aim } = view, size = ground.size, near = (d: number) => size ? wrapCoord(d, size) : d
-  const eye = aspect < 1 && view.portraitEye ? view.portraitEye : view.eye
+  const portrait = view.portraitEye ?? view.portrait
+  const eye = aspect < 1 && portrait ? portrait : view.eye
   const x = near(entry.x), z = near(entry.z), y = footing(ground, x, z, EASY, MEET_BERTH)
   if (!Number.isFinite(y)) return undefined
   const dx = near(x - eye.x), dz = near(z - eye.z), room = Math.hypot(dx, dz) - HULL - HULL_ROOM / 2, high = eye.y - ground.heightAt(near(eye.x), near(eye.z))
@@ -539,7 +547,8 @@ export function meetView(view: NonNullable<MeetAbout['view']>, bodies: readonly 
     if (showsHull(tried, spot, aspect, size)) continue
     pose = tried
     if (view.portraitEye || bodies.every(body => {
-      const { at, ahead } = meetThrough(tried, body.x, aim.y, body.z, aspect, size), half = VIEW_GIRTH / (2 * ahead * MEET_LENS * aspect)
+      const { at, ahead } = meetThrough(tried, body.x, aim.y, body.z, aspect, size)
+      const half = (view.halfWidth ?? VIEW_GIRTH) / (2 * ahead * MEET_LENS * aspect)
       return ahead > 1 && at - half > .02 && at + half < .98
     })) break
   }

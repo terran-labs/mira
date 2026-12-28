@@ -22,6 +22,7 @@ import { ARES_CAST } from './aresFauna'
 import { Arrival } from './arrival'
 import { BIGFOOT_CAST } from './bigfootAlpine'
 import { DRYLANDS_CAST } from './drylandFauna'
+import { FLAMINGOS } from './drylandFauna/flamingos'
 import { LIZARDS } from './drylandFauna/lizards'
 import { GOLDEN_TROUT } from './goldenTrout'
 import { GLACIAL_RESIDENTS_RECIPE, type GlacialResidentsHandle } from './glacialFauna'
@@ -81,7 +82,7 @@ const MANATEES = { id: 'manatees', matches: MIRE_CAST.matches, create: manateeSt
 /** Every family, in mount order. A new family adds its import above and one entry here. The ice animals come after the Yeti
  * and the bears, whose homes they keep off. */
 export const CAST: readonly CastFamily[] = [
-  ALPINE_FAUNA_RECIPE, MOUNTAIN_GOATS_CAST, GLACIAL_RESIDENTS_RECIPE, ICE_FAMILY, VOLCANIC_CAST, DRYLANDS_CAST, LIZARDS, MIRE_CAST,
+  ALPINE_FAUNA_RECIPE, MOUNTAIN_GOATS_CAST, GLACIAL_RESIDENTS_RECIPE, ICE_FAMILY, VOLCANIC_CAST, DRYLANDS_CAST, LIZARDS, FLAMINGOS, MIRE_CAST,
   CHIME_CAST, FIRE_GLASS_BIRDS,
   WAFT,
   MANATEES,
