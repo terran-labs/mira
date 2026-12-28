@@ -31,6 +31,7 @@ import { noise3 } from './field'
 import { wrapDelta } from '../../../../shared/wrap'
 import { createSurfaceNetsStepper, fieldGradient, type NetMesh, type SurfaceNetsStepper } from './surfaceNets'
 import { borderStrip, realHoleOwnSurface, realHoleSkinFor } from './realHoles'
+import { growSpring, type SpringPatch } from './springGeometry'
 
 export interface CavernGroundMesh {
   positions: Float32Array
@@ -42,7 +43,7 @@ export interface CavernGroundMesh {
   indices: Uint32Array
 }
 
-export interface CavernRockMesh {
+export interface CavernRockMesh extends SpringPatch {
   positions: Float32Array
   normals: Float32Array
   volcanic: Float32Array
@@ -983,6 +984,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           // closeMouth writes the turned lip at the end of the list.
           if (skin && strip) realGround.indices.set(strip.indices, skin.indices.length)
           if (rim?.length) closeMouth(realGround, rim, row)
+          if (voxel === nearVoxel(c) && c.mineralPool) growSpring(c, rock)
           assertFiniteArrays(realGround.positions, realGround.normals, rock.positions, rock.normals, rock.glow)
           stage = 5
           result = {

@@ -9,6 +9,7 @@
  * Pure TypeScript, deterministic (see ../noise.ts), shared by the terrain pass and the mesher.
  */
 import { smoothstep } from '../noise'
+import { fanBed } from './springBed'
 import { wrapDelta } from '../../../../shared/wrap'
 import { fbm3, noise3, smoothMax, smoothMin } from './field'
 
@@ -369,12 +370,30 @@ export function cavernMagmaPoolSurfaceAt(
   return y
 }
 
+/** A side pocket with its own solid floor. The main tunnel and small mineral
+ * pools keep the original bed. The fall bearing already points at the wall. */
+export function hasSpringFan(c: CavernPlacement): boolean {
+  const p = c.mineralPool
+  if (!p || !c.realHole || !c.branches?.length || c.magmaPool || c.yetiSanctuary || c.kind === 'burrow') return false
+  if ((c.volcanicGlow ?? 0) > 0 || (c.through && c.chamberWide >= 19 && c.chamberLong >= 21)) return false
+  return p.radius >= 8 && c.chamberLong >= 12 && c.chamberWide >= 10 && c.chamberHeight >= 10
+}
+
 // Shared by the rendered mesh, its Rapier triangles and the support query.
 // The floor eases back to the authored grade before the gallery walls.
 export function springBed(c: CavernPlacement, x: number, z: number, floor: number): number {
   const p = c.mineralPool
   if (!p) return floor
   const dx = x - p.x, dz = z - p.z
+  if (hasSpringFan(c)) {
+    if (dx * dx + dz * dz >= 18 ** 2) return floor
+    const { s, t } = toLocal(c, x, z, { s: 0, t: 0 })
+    const axisX = (p.fallX - p.x) / (0.56 * p.radius)
+    const axisZ = (p.fallZ - p.z) / (0.56 * p.radius)
+    const u = dx * axisX + dz * axisZ
+    const v = dz * axisX - dx * axisZ
+    return p.surface + fanBed(c, u, v, clearLaneDistance(c, s, t) - CLEAR_LANE_HALF, floor - p.surface)
+  }
   if (dx * dx + dz * dz >= p.radius ** 2) return floor
   const bankNoise = noise3(dx * 0.32, 1, dz * 0.32, c.seed)
   const d = Math.hypot(dx, dz) / (p.radius * (0.86 + bankNoise * 0.14))
@@ -389,10 +408,14 @@ export function cavernPoolAt(caverns: readonly CavernPlacement[], x: number, z: 
   for (let i = 0; i < caverns.length; i++) {
     const c = caverns[i], p = c.magmaPool ?? c.mineralPool
     if (!p || p.surface <= above) continue
-    if ((x - p.x) ** 2 + (z - p.z) ** 2 < p.radius ** 2) {
-      hit = c
-      above = p.surface
-    }
+    const d2 = (x - p.x) ** 2 + (z - p.z) ** 2
+    if (d2 >= Math.max(18 ** 2, p.radius ** 2)) continue
+    if (hasSpringFan(c)) {
+      const s = (x - c.x) * c.dirX + (z - c.z) * c.dirZ
+      if (springBed(c, x, z, floorAt(c, s) + FLOOR_LIFT) >= p.surface) continue
+    } else if (d2 >= p.radius ** 2) continue
+    hit = c
+    above = p.surface
   }
   return hit
 }

@@ -23,9 +23,42 @@ export function springStandIn(): THREE.Mesh {
   return mesh
 }
 
+/** Wet and dry patches each include contact darkening. Keep the stronger
+ * gain once, including when the worker replaces the provisional hall. */
+export function wetSpring(geometry: THREE.BufferGeometry, wet: Float32Array) {
+  const data = geometry.getAttribute('cavernData'), fill = geometry.getAttribute('caveFill')
+  for (let k = 0; k < wet.length; k += 3) {
+    const i = wet[k], gain = wet[k+1]
+    data.setXY(i, -wet[k+2], data.getY(i) * gain)
+    fill.setX(i, fill.getX(i) * gain)
+  }
+  data.needsUpdate = fill.needsUpdate = true
+  return (sand: Float32Array) => {
+    const dry = sand.slice()
+    let k = 0
+    for (let j = 0; j < dry.length; j += 2) {
+      while (k < wet.length && wet[k] < dry[j]) k += 3
+      if (wet[k] === dry[j]) dry[j+1] = Math.min(1, dry[j+1] / wet[k+1])
+    }
+    return dry
+  }
+}
+
 // One transparent surface for the basin, falling ribbons and fine spray.
 // Coordinates stay local to the cave so ripples survive world wrapping.
 export function mineralSpring(c: CavernPlacement, volume: CavernVolume) {
+  const { springPositions, springFlow, springNormals, springIndices } = volume.rock
+  if (springPositions && springFlow && springNormals && springIndices) {
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(springPositions, 3))
+    geo.setAttribute('springFlow', new THREE.BufferAttribute(springFlow, 4))
+    geo.setAttribute('normal', new THREE.BufferAttribute(springNormals, 3))
+    geo.setIndex(new THREE.BufferAttribute(springIndices, 1))
+    const mesh = new THREE.Mesh(geo, springMaterial())
+    mesh.name = 'cavern-spring'
+    mesh.visible = false
+    return mesh
+  }
   const p = c.mineralPool!
   const x = p.x - c.centreX, z = p.z - c.centreZ
   const fx = p.fallX - c.centreX, fz = p.fallZ - c.centreZ
@@ -98,13 +131,17 @@ function createSpringMaterial(): THREE.MeshStandardNodeMaterial {
   mat.forceSinglePass = true
   const f = attribute('springFlow', 'vec4')
   const radius = f.xy.length()
-  const fall = f.z.clamp(0, 1)
+  // The wall spring shares this pipeline. Negative modes mark its pool
+  // (-1) and surface film (-2 minus height). Neither emits light.
+  const wall = f.z.negate().clamp(0, 1)
+  const height = mix(f.z, f.z.negate().sub(1), wall)
+  const fall = height.clamp(0, 1)
   const swell = sin(f.x.mul(7).add(time).add(sin(f.y.mul(5).sub(time))))
   const cross = sin(f.y.mul(13).add(f.x.mul(4)).sub(time.mul(1.7)).add(swell))
   const ripples = sin(radius.mul(18).sub(time.mul(5)).add(sin(f.x.mul(3).add(f.y.mul(2)))))
   const spray = float(1).sub(smoothstep(0.1, 2.1, radius.add(swell.mul(0.25)))).mul(ripples.mul(0.13).add(0.5))
-  const streak = sin(f.x.mul(47).add(f.y.mul(31)).add(f.z.mul(3)).add(time.mul(17)))
-  const threads = sin(f.z.mul(7).add(f.y.mul(19)).add(time.mul(26)))
+  const streak = sin(f.x.mul(47).add(f.y.mul(31)).add(height.mul(3)).add(time.mul(17)))
+  const threads = sin(height.mul(7).add(f.y.mul(19)).add(time.mul(26)))
   const foam = mix(spray, streak.mul(0.23).add(threads.mul(0.16)).add(0.61), fall)
   const facing = abs(normalView.dot(positionViewDirection)).clamp(0, 1)
   const fresnel = pow(float(1).sub(facing), 4)
@@ -121,7 +158,7 @@ function createSpringMaterial(): THREE.MeshStandardNodeMaterial {
   mat.colorNode = mix(mineral, vec3(0.54, 0.68, 0.7), foam)
   // Pale rock reflected in the steep ripples under the falling water.
   const glint = pow(fresnel.add(slope.x).clamp(0, 1), 3)
-  mat.emissiveNode = vec3(0.12, 0.18, 0.22).mul(glint.mul(0.48).add(caustic.mul(0.09)).add(spray.mul(0.32)).add(foam.mul(0.24)))
+  mat.emissiveNode = vec3(0.12, 0.18, 0.22).mul(glint.mul(0.48).add(caustic.mul(0.09)).add(spray.mul(0.32)).add(foam.mul(0.24))).mul(wall.oneMinus())
   mat.roughnessNode = foam.mul(0.28).add(ripples.mul(0.035)).add(0.11)
   mat.opacityNode = mix(fresnel.mul(0.48).add(0.33).add(spray), foam.mul(0.52), fall).mul(f.w)
   applyCurve(mat)

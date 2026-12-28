@@ -1,310 +1,257 @@
-import { rng, smoothstep } from '../noise'
-import {
-  CLEAR_LANE_HALF, CLEAR_LANE_TOP, clearLaneDistance, floorAt, hasLiftedRockFloor, springBed,
-  toLocal, type CavernPlacement,
-} from './cavernShape'
+import { smoothstep as ease } from '../noise'
+import { CLEAR_LANE_HALF, clearLaneDistance, floorAt, FLOOR_LIFT, hasSpringFan, springBed, toLocal, type CavernPlacement } from './cavernShape'
 import type { CavernRockMesh } from './cavernVolume'
-import { rockSampler, type RockHit } from './formations/surface'
-import type { WonderLod } from './formations/types'
 
-interface Surface {
-  positions: Float32Array
-  normals: Float32Array
-  indices: Uint32Array
+const { abs, cos, exp, hypot, max, min, sin } = Math
+const bell = (d: number) => exp(-d * d)
+const scalar = ['volcanic', 'skin', 'occlusion', 'ao', 'fill', 'mouth', 'glow'] as const
+
+/** The worker transfers the typed arrays alongside the rest of the rock. */
+export interface SpringPatch {
+  springWet?: Float32Array
+  springPositions?: Float32Array
+  springFlow?: Float32Array
+  springIndices?: Uint32Array
+  springNormals?: Float32Array
 }
 
-export interface SpringGeometry {
-  stone: Surface & { cavernData: Float32Array; caveFill: Float32Array; caveMouth: Float32Array }
-  water: Surface & { springFlow: Float32Array }
-}
-
-const tau = 2 * Math.PI
-const ease = (t: number) => smoothstep(0, 1, t)
-
-// Plain arrays throughout. In particular, importing the spring in the cave
-// worker must not import a renderer. Adjacent strips share their vertices.
-class Skin {
-  pos: number[] = []
-  idx: number[] = []
-  vertex(x: number, y: number, z: number) {
-    this.pos.push(x, y, z)
-    return this.pos.length / 3 - 1
+/** Split shared edges only once, including edges on the boundary of the fan.
+ * The two triangles incident on each new vertex cost two additional faces.
+ * Use a common resolution on both profiles so a quality switch never moves a wheel. */
+function refine(rock: CavernRockMesh, importance: (i: number, j: number, p: Float32Array) => number) {
+  const count = rock.skin.length
+  const capacity = count + 1220
+  function grow(a: Float32Array, stride = 1) {
+    const b = new Float32Array(capacity * stride)
+    b.set(a)
+    return b
   }
-  join(a: number, b: number, count: number) {
-    for (let i = 1; i < count; ++i) {
-      this.idx.push(a + i - 1, b + i - 1, a + i, a + i, b + i - 1, b + i)
-    }
-  }
-  finish(): Surface {
-    const p = new Float32Array(this.pos), n = new Float32Array(p.length)
-    for (let i = 0; i < this.idx.length; i += 3) {
-      const a = this.idx[i] * 3, b = this.idx[i + 1] * 3, c = this.idx[i + 2] * 3
-      const x = p[b] - p[a], y = p[b + 1] - p[a + 1], z = p[b + 2] - p[a + 2]
-      const u = p[c] - p[a], v = p[c + 1] - p[a + 1], w = p[c + 2] - p[a + 2]
-      for (let j = i; j < i + 3; ++j) {
-        const k = this.idx[j] * 3
-        n[k] += y * w - z * v
-        n[k + 1] += z * u - x * w
-        n[k + 2] += x * v - y * u
+  const p = grow(rock.positions, 3), n = grow(rock.normals, 3)
+  const attributes = scalar.map(key => grow(rock[key]))
+  let size = count, faces = rock.indices
+  for (let pass = 0; pass < 3 && size < capacity; pass++) {
+    const scores = new Map<number, number>()
+    const key = (a: number, b: number) => min(a, b) * capacity + max(a, b)
+    for (let i = 0; i < faces.length; i += 3) {
+      for (let k = 0; k < 3; k++) {
+        const a = faces[i + k], b = faces[i + (k + 1) % 3]
+        if (a > b) continue
+        const score = importance(3 * a, 3 * b, p)
+        if (score > 1) scores.set(key(a, b), score)
       }
     }
-    for (let k = 0; k < n.length; k += 3) {
-      const len = Math.hypot(n[k], n[k + 1], n[k + 2])
-      if (!len) n[k + 1] = 1
-      else { n[k] /= len; n[k + 1] /= len; n[k + 2] /= len }
+    if (!scores.size) break
+    const edges = [...scores.keys()].sort((a, b) => scores.get(b)! - scores.get(a)!).slice(0, capacity - size)
+    const mid = new Map<number, number>()
+    for (const edge of edges) {
+      const a = Math.floor(edge / capacity), b = edge % capacity
+      const i = size++
+      mid.set(edge, i)
+      for (let k = 0; k < 3; k++) {
+        p[3*i+k] = (p[3*a+k] + p[3*b+k]) / 2
+        n[3*i+k] = (n[3*a+k] + n[3*b+k]) / 2
+      }
+      const norm = hypot(n[3*i], n[3*i+1], n[3*i+2]) || 1
+      for (let k = 0; k < 3; k++) n[3*i+k] /= norm
+      for (const field of attributes) field[i] = (field[a] + field[b]) / 2
     }
-    return { positions: p, normals: n, indices: new Uint32Array(this.idx) }
+    const next: number[] = []
+    for (let i = 0; i < faces.length; i += 3) {
+      let a = faces[i], b = faces[i+1], c = faces[i+2]
+      let d = mid.get(key(a,b)), e = mid.get(key(b,c)), f = mid.get(key(c,a))
+      if (!d && !e && !f) next.push(a,b,c)
+      else if (d && e && f) next.push(a,d,f, d,b,e, f,e,c, d,e,f)
+      else {
+        // Rotate until AB is split and CA is whole.
+        while (!d || f) {
+          ;[a,b,c] = [b,c,a]
+          ;[d,e,f] = [e,f,d]
+        }
+        if (e) next.push(a,d,c, d,e,c, d,b,e)
+        else next.push(a,d,c, d,b,c)
+      }
+    }
+    faces = new Uint32Array(next)
+  }
+  rock.positions = p.slice(0, size * 3)
+  rock.normals = n.slice(0, size * 3)
+  rock.indices = faces
+  scalar.forEach((key, k) => { rock[key] = attributes[k].slice(0, size) })
+}
+
+/** Follow the branch from the low lip back towards the hall. The wet run
+ * braids out and rejoins, without raising the floor of the turnaround. */
+function outlet(c: CavernPlacement) {
+  const pool = c.mineralPool!
+  const source = toLocal(c, pool.x, pool.z, { s: 0, t: 0 })
+  const branch = c.branches!.reduce((a, b) => a.pocketRadius > b.pocketRadius ? a : b)
+  const u = -branch.dirS, v = -branch.dirT
+  const phase = (c.seed & 255) * 0.02454
+  return (s: number, t: number) => {
+    const x = s - source.s, y = t - source.t
+    const along = x * u + y * v
+    if (along < 3) return 0
+    const bend = sin(along * 0.24 + phase) * 1.65 + sin(along * 0.51) * 0.55
+    const w = 0.9 + 0.34 * sin(along * 0.41 + phase)
+    const d = y * u - x * v - bend
+    const stream = 1 - ease(0, 1.85, abs(d) - w * 0.55)
+    const arm = (1 - ease(0, 1.25, abs(d - 3.2 * sin(along * 0.235)))) * 0.74
+    return max(stream, arm) * ease(3, 5, along) * ease(branch.length + 3, branch.length - 1, along)
   }
 }
 
-/** The carved floor and its water level remain the sole support and liquid
- * queries. Thin deposits grow on top of that floor and have no collider. */
-export function buildSpringGeometry(c: CavernPlacement, rock: CavernRockMesh, lod: WonderLod): SpringGeometry | undefined {
-  const p = c.mineralPool
-  if (!p) return
-  const random = rng(c.seed ^ 1383), sample = rockSampler(rock)
-  const stone = new Skin(), water = new Skin()
-  const data: number[] = [], fill: number[] = [], mouth: number[] = [], flow: number[] = []
-  const rimNormals: number[] = []
-  const x = p.x - c.centreX, z = p.z - c.centreZ, y = p.surface
-  const reach = Math.hypot(p.fallX - p.x, p.fallZ - p.z)
-  const dx = (p.fallX - p.x) / reach, dz = (p.fallZ - p.z) / reach
-  const rockPoint = (a: number, b: number, h: number, hit: RockHit, wet: number, weld = 0) => {
-    const i = stone.vertex(a, h, b)
-    data.push(-wet, hit.light, hit.glow, hit.volcanic)
-    fill.push(hit.fill)
-    mouth.push(hit.mouth)
-    if (weld) rimNormals.push(i * 3, hit.nx, hit.ny, hit.nz, weld)
-    return i
-  }
-  // In the basin the first two components are offsets from the impact.
-  // For a strand they give the signed offset and its full physical width.
-  const drop = (a: number, b: number, h: number, u: number, v: number, mode: number, alpha: number) => {
-    flow.push(u, v, mode, alpha)
-    return water.vertex(a, h, b)
-  }
+/** Grow calcite directly on the cave's own triangles before making the
+ * collider. Wetness is applied to the existing rock material after AO. */
+export function growSpring(c: CavernPlacement, rock: CavernRockMesh) {
+  if (!hasSpringFan(c)) return
+  const pool = c.mineralPool!
+  const x = pool.x - c.centreX, z = pool.z - c.centreZ
+  const dx = (pool.fallX - pool.x) / (0.56 * pool.radius)
+  const dz = (pool.fallZ - pool.z) / (0.56 * pool.radius)
+  const tall = c.kind !== 'volcano-chamber'
+  const height = tall ? 8.35 : 5.52
+  const sign = tall ? -1 : 1
+  const phase = (c.seed & 255) * 0.02454
+  const run = outlet(c)
+  refine(rock, (i, j, p) => {
+    const a = (p[i] + p[j]) * 0.5 - x
+    const b = (p[i+2] + p[j+2]) * 0.5 - z
+    const h = (p[i+1] + p[j+1]) * 0.5 - pool.surface
+    if (h < -1 || h > height + 1 || abs(a) > 16 || abs(b) > 16) return 0
+    const u = a * dx + b * dz, v = sign * (b * dx - a * dz)
+    if (u < 6 || u > 14.5 || abs(v) > 7) return 0
+    const width = 6.5 - 4.8 * h / height
+    if (abs(v + 1.8 * h / height) > width) return 0
+    const target = h < 1.6 ? 0.42 : h > height - 1 ? 0.32 : 0.51
+    return hypot(p[i]-p[j], p[i+1]-p[j+1], p[i+2]-p[j+2]) / target
+  })
+  const { positions: p, normals: n, indices } = rock
+  const mask = new Float32Array(rock.skin.length)
+  const patch: number[] = []
+  const film = new Float32Array(rock.skin.length)
   const local = { s: 0, t: 0 }
-  const lane = (a: number, b: number) => {
-    toLocal(c, a + c.centreX, b + c.centreZ, local)
-    return clearLaneDistance(c, local.s, local.t) - CLEAR_LANE_HALF
+  for (let i = 0; i < p.length; i += 3) {
+    const h = p[i+1] - pool.surface
+    if (h < -1 || h > height + 1.5 || rock.skin[i/3] > 0.001) continue
+    const wx = p[i] + c.centreX, wz = p[i+2] + c.centreZ
+    const { s, t } = toLocal(c, wx, wz, local)
+    const grade = floorAt(c, s) + FLOOR_LIFT
+    const floor = ease(0.3, 0.84, n[i+1]) * ease(2.5, 1.6, h)
+    let wet = run(s,t) * floor
+    const u = (p[i]-x)*dx + (p[i+2]-z)*dz, v = sign * ((p[i+2]-z)*dx - (p[i]-x)*dz)
+    if (u > -10 && u < 16 && abs(v) < 13) {
+      const clearance = clearLaneDistance(c, s, t) - CLEAR_LANE_HALF
+      const bed = springBed(c, wx, wz, grade)
+      const bank = ease(0.38, -0.02, bed - pool.surface)
+      const foot = ease(6, 10, u) * ease(7.5, 5, abs(v)) * ease(15, 13, u)
+      const fall = ease(height, 0, h)
+      const seam = h - height + 0.14*(v+1.8) + 0.052*sin(4*v + phase)
+      const axis = v + 1.8 - fall * 1.65 + 0.13*sin(1.3*h + phase)
+      const width = 1.5 + (tall ? 3.45 : 5.1) * fall
+      const face = ease(6, 8.4, u) * ease(15, 13, u) * ease(1.24, 0.54, (abs(axis) + 0.12*sin(4*v+2*h)) / width)
+        * ease(0.71, 0.06, seam) * ease(0.12, 1.1, h) * ease(0.28, 2.1, clearance)
+      const flute = axis / (1.35 - 0.45*fall)
+      const fold = 1.24*bell((flute+0.5)/1.58) + 0.87*bell((flute-1.95)/0.83) + 0.59*bell((flute+3.2)/0.75)
+      const ribs = 0.13*sin(6.1*flute + sin(2.3*flute) + 0.37*h) + 0.08*sin(3.9*flute + phase)
+      const lip = ease(1.25, 0.57, abs(v+1.8)) * (0.5*bell((seam-0.24)/0.33) - 0.36*bell((seam+0.21)/0.2))
+      // Narrow runs stay on the rock down to the toes. Break up the weaker
+      // lobe before it meets the two stronger ones.
+      const groove = bell((flute + 0.53 + 0.15*sin(h*1.6))/0.39)
+        + 0.74*bell((flute - 1.6)/0.29) * ease(height, 2, h)
+        + 0.53*bell((flute + 2.76)/0.32) * ease(3.1, 1.4, h)
+      film[i/3] = (face + floor*foot*ease(0, 0.36, bed-pool.surface)) * groove
+      const grow = face * (0.22 + fold + ribs * ease(height, height-1.8, h) * (0.76+0.48*sin(flute+h)) + lip) * (1-floor)
+      p[i] += grow * (0.24*n[i] - 0.76*dx)
+      p[i+2] += grow * (0.24*n[i+2] - 0.76*dz)
+      p[i+1] += floor * (bed-p[i+1]) + grow * 0.15*n[i+1]
+      mask[i/3] = min(1, floor * (bank + foot + 0.8) + face * 2)
+      wet = max(wet, floor * max(bank, foot * 0.84), face * (0.76 + 0.18*cos(6*flute)))
+    }
+    if (wet > 0) patch.push(i/3, 1 - 0.4*wet, wet)
   }
-
-  // Follow the intersection with the *drawn* bed. On the wet side the
-  // lip can rise out of a few centimetres of water. On the dry side the
-  // drapes follow the bank back under rock. Leave the approach open.
-  const sides = [88, 44, 24][lod], phase = random() * tau, skew = random() * tau
-  const folds = 7 + Math.floor(random() * 6)
-  const hasFloor = c.realHole || hasLiftedRockFloor(c)
-  const shelf = hasFloor && p.radius > 8 && !c.through
-  const fx = p.fallX - c.centreX, fz = p.fallZ - c.centreZ
-  const pool = (a: number, b: number, depth: number) =>
-    drop(a, b, y, a - fx, b - fz, 0, ease(depth / 0.14))
-  const centre = pool(x, z, 0.85)
-  let last = -1, lastPool = -1, lastFilm = -1
-  const bank = lod === 0 ? [0, 0.21, 0.32, 0.40, 0.54, 0.72, 0.81, 0.9, 1] : [0, 0.25, 0.4, 0.61, 0.81, 1]
-  for (let i = 0; i <= sides; ++i) {
-    const angle = tau * (i % sides) / sides
-    const ca = Math.cos(angle), sa = Math.sin(angle)
-    const ax = dx * ca - dz * sa, az = dz * ca + dx * sa
-    const floor = (r: number) => sample(x + r * ax, z + r * az, y, true, 2)
-    // In cold caves the terrain grid carries the pool. Use its spring
-    // profile for the shallows, leaving an open shore without a rock lip.
-    const bed = (r: number) => {
-      if (hasFloor) {
-        const hit = floor(r)
-        if (hit) return hit.y
-      }
-      const wx = p.x + r * ax, wz = p.z + r * az
-      toLocal(c, wx, wz, local)
-      return springBed(c, wx, wz, floorAt(c, local.s))
-    }
-    let lo = 0, hi = p.radius
-    for (let j = 0; j < 9; ++j) {
-      const r = (lo + hi) * 0.5
-      if (bed(r) < y - 0.06) lo = r
-      else hi = r
-    }
-    const edge = hasFloor ? floor(lo) : null
-    const bent = folds * angle + phase + 0.87 * Math.sin(3 * angle + skew) + 0.5 * Math.sin(5 * angle)
-    const scallop = Math.sqrt(0.51 + 0.5 * Math.cos(bent))
-    const lobe = 0.5 + 0.22 * Math.sin(3 * angle + skew) + 0.28 * Math.cos(2 * angle + phase)
-    const r = lo + (0.055 - 0.13 * scallop) * (0.65 + lobe)
-    const clearance = lane(x + ax * r, z + az * r)
-    const size = ease((ca + 0.74 + (0.42 * lobe)) / 0.72) * ease((lobe + 0.05) / 0.44)
-    const drape = Math.pow(0.5 + 0.5 * Math.cos(bent * 2 + Math.sin(angle * 7)), 3)
-    const outer = (0.35 + 0.54 * lobe + 0.19 * scallop + 0.25 * drape) * size
-    const spill = ease((0.42 - lobe) * 6) * size
-    const crown = 0.022 + (0.044 + 0.035 * scallop) * (1 - spill) * ease((clearance + 2) / 2)
-    const width = 0.26 + outer
-    const apron = r - 0.32 * width
-    const inner = pool(x + ax * (apron - 0.3), z + az * (apron - 0.3), y - bed(apron - 0.3))
-    pool(x + ax * lo, z + az * lo, y - bed(lo))
-    pool(x + ax * hi * 1.09, z + az * hi * 1.09, 0)
-    if (lastPool >= 0) {
-      water.idx.push(centre, inner, lastPool)
-      water.join(lastPool, inner, 3)
-    }
-    lastPool = inner
-    if (!edge || lo < 0.65 || size < 0.04) { last = lastFilm = -1; continue }
-    const first = stone.pos.length / 3
-    let film = -1, filmCount = 0
-    for (const f of bank) {
-      const radius = apron + f * width
-      const a = x + ax * radius, b = z + az * radius, hit = floor(radius) ?? edge
-      const step = shelf ? 0.032 * ease((f - 0.52) * 7) * ease((0.95 - f) * 7) * lobe : 0
-      const top = y + crown * size - (0.09 + 0.035 * scallop) * ease((f - 0.36) * (3.5 - drape)) + step
-      const base = hit.y - hit.embed
-      const join = ease(f / 0.29) * ease((1 - f) / 0.24) * ease(size / 0.48)
-      const h = base + (Math.min(top, Math.max(hit.y, y) + 0.105) - base) * join
-      rockPoint(a, b, h, hit, join, 1 - join)
-      if (shelf && f >= 0.25 && f <= 0.81 && spill > 0.2) {
-        const k = drop(a, b, h + 0.002, a - fx, b - fz, -1, spill * join)
-        if (film < 0) film = k
-        filmCount++
-      }
-    }
-    if (last >= 0) stone.join(last, first, bank.length)
-    if (lastFilm >= 0 && film >= 0) water.join(lastFilm, film, filmCount)
-    lastFilm = film
-    last = first
-  }
-
-  // Trace a shallow, sinuous fold back from the outlet. Its outer rows
-  // inherit the actual vaulted surface, including its shading normals.
-  const sign = random() < 0.5 ? -1 : 1
-  const roof = (a: number, b: number) => sample(a, b, y + 4, false, 32)
-  const hit = roof(fx, fz)
-  if (hit && hit.y > y + 4) {
-    const split = hasFloor && !c.through && hit.y > y + 8
-    const span = split ? 2.9 : 1.45 + random() * 0.65
-    const depth = 0.6 + random() * 0.43
-    const along = (u: number, v: number) => {
-      const bend = u * 0.18 * Math.sin(skew + v * 2.2) + v * 0.17 * Math.cos(phase + v)
-      return [fx + dx * (u + bend) - dz * v, fz + dz * (u + bend) + dx * v]
-    }
-    const fold = (u: number, v: number) => {
-      const [a, b] = along(u, v)
-      const host = roof(a, b)
-      if (!host) return
-      const l = (u + 0.84) / (span + 0.84)
-      const distance = v / span
-      const lip = Math.exp(-((v - 0.22 * Math.sin(u * 2.1)) ** 2) * 1.65)
-      const rib = Math.pow(0.5 + 0.5 * Math.cos(8 * v + u * 0.4 + phase), 3)
-      const skirt = ease(l * 3) * ease((1 - l) * 1.63) * ease((1 - Math.abs(distance)) * 1.38)
-      const relief = depth * skirt * (0.18 + 0.25 * rib + 0.88 * lip + 0.43 * Math.exp(-((v - sign * 1.24) ** 2) * 5))
-      const h = host.y + host.embed * (1 - skirt) - Math.min(relief, Math.max(0, host.y - y - CLEAR_LANE_TOP - 0.4))
-      return {a, b, h, host, skirt}
-    }
-    const rows = [14, 8, 6][lod], cols = [24, 14, 9][lod]
-    const grid: number[][] = []
-    for (let i = 0; i <= rows; i++) {
-      const row: number[] = []
-      for (let j = 0; j <= cols; j++) {
-        const q = fold(-0.84 + (span + 0.84) * i / rows, span * (2 * j / cols - 1))
-        row.push(q ? rockPoint(q.a, q.b, q.h, q.host, q.skirt, 1 - ease(q.skirt * 2)) : -1)
-        const previous = grid[i - 1]
-        if (!i || !j || row[j] < 0 || row[j - 1] < 0 || previous[j] < 0 || previous[j - 1] < 0) continue
-        stone.join(previous[j - 1], row[j - 1], 2)
-      }
-      grid.push(row)
-    }
-
-    // Look for a downhill route on a rib of the fold. Walk actual grid
-    // edges so the narrow sheet follows precisely the mesh used at this tier.
-    const run: number[] = []
-    const height = (i: number) => stone.pos[i * 3 + 1]
-    if (split) {
-      let longest = 0
-      for (let j = 1; j < cols; j++) {
-        const side = (2 * j / cols - 1) * span * sign
-        if (side < 0.85 || side > 1.68) continue
-        for (const direction of [-1, 1]) {
-          const path: number[] = []
-          for (let row = 1; row < rows; row++) {
-            const id = grid[direction > 0 ? row : rows - row][j]
-            if (id < 0 || data[4 * id] > -0.22) { path.length = 0; continue }
-            if (path.length && height(id) >= height(path[path.length - 1])) path.length = 0
-            path.push(id)
-            const score = path.length > 1 ? height(path[0]) - height(id) + 0.08 * path.length : 0
-            if (score > longest) {
-              longest = score
-              run.splice(0, run.length, ...path)
-            }
-          }
-        }
-      }
-    }
-
-    // Thin sheets accelerate and contract. Below the split each daughter
-    // keeps its own part of the original width, with air between strands.
-    const ribbon = (count: number, path: (t: number) => number[]) => {
-      let prev = -1
-      for (let j = 0; j <= count; ++j) {
-        const [a, h, b, w, alpha] = path(j / count)
-        const next = water.pos.length / 3
-        for (const side of [-1, -0.54, 0.54, 1]) {
-          drop(a - dz * w * 0.5 * side, b + dx * w * 0.5 * side, h, side, w, 1, Math.abs(side) === 1 ? 0 : alpha)
-        }
-        if (prev >= 0) water.join(prev, next, 4)
-        prev = next
-      }
-    }
-    for (let stream = 0; stream < (run.length ? 2 : 1); stream++) {
-      const lip = stream ? run[run.length - 1] : grid[Math.round(rows * 0.92 / (span + 0.84))][Math.floor(cols / 2)]
-      if (lip < 0) continue
-      const startX = stone.pos[3 * lip], startZ = stone.pos[3 * lip + 2]
-      const width = stream ? 0.21 : split ? 1.08 : 0.52 + random() * 0.27
-      // The smaller run takes a longer route along the rock before it
-      // clears the lower lip. Follow the stone at every intermediate row.
-      if (stream) ribbon(run.length - 1, t => {
-        const id = run[Math.round(t * (run.length - 1))]
-        return [stone.pos[id * 3], height(id) - 0.032, stone.pos[id * 3 + 2], width * (1.26 - 0.26 * t), 0.64 * ease(t * 4)]
-      })
-      const free = height(lip) + (stream ? -0.032 : 0.075)
-      const travel = stream ? 0.08 : 0.23
-      const splitAt = stream ? 0.67 : 0.49
-      const curve = (f: number, lateral: number, share: number, alpha: number) => {
-        const w = width / Math.sqrt(1 + 4.8 * f)
-        const u = travel * Math.sqrt(f)
-        const a = startX - dx * u, b = startZ - dz * u
-        return [a - dz * w * lateral, free + (y - free) * f, b + dx * w * lateral, w * share, alpha]
-      }
-      ribbon(lod === 0 ? 8 : 5, t => curve(t * splitAt, 0, 1, 0.73))
-      const threads = stream ? 2 : [5, 3, 2][lod]
-      for (let i = 0; i < threads; i++) {
-        const centre = (i + 0.5) / threads - 0.5
-        const part = 0.64 + 0.32 * random()
-        ribbon([8, 5, 4][lod], t => curve(splitAt + (1 - splitAt) * t, centre, (1 - (1 - part) * ease(t * 4)) / threads, 0.74 - 0.28 * t))
-      }
-      // Low scalloped crown around the landing. Keep the splash close
-      // to the width of this stream, even on broad shelves.
-      const a = startX - dx * travel, b = startZ - dz * travel
-      const count = lod === 0 ? 22 : 12
-      let prev = -1
-      for (let k = 0; k <= count; k++) {
-        const angle = (k % count) * tau / count
-        const r = width * (0.28 + 0.062 * Math.cos(3 * angle + phase))
-        const next = water.pos.length / 3
-        for (const f of [0, 1]) {
-          const u = r * (1 + f * 0.63)
-          drop(a + u * Math.cos(angle), b + u * Math.sin(angle), y + f * width * (0.18 + 0.11 * Math.sin(7 * angle + skew)), 0, 0, 2, (1 - f) * 0.74)
-        }
-        if (prev >= 0) water.join(prev, next, 2)
-        prev = next
-      }
+  rock.springWet = new Float32Array(patch)
+  const acc = new Float32Array(n.length)
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = 3*indices[i], b = 3*indices[i+1], d = 3*indices[i+2]
+    if (!mask[a/3] && !mask[b/3] && !mask[d/3]) continue
+    const x1=p[b]-p[a], y1=p[b+1]-p[a+1], z1=p[b+2]-p[a+2]
+    const x2=p[d]-p[a], y2=p[d+1]-p[a+1], z2=p[d+2]-p[a+2]
+    for (const k of [a,b,d]) {
+      acc[k] += y1*z2-z1*y2
+      acc[k+1] += z1*x2-x1*z2
+      acc[k+2] += x1*y2-y1*x2
     }
   }
+  for (let i=0; i<n.length; i+=3) {
+    const k = mask[i/3]
+    if (!k) continue
+    const len = hypot(acc[i],acc[i+1],acc[i+2]) || 1
+    for (let j=i;j<i+3;j++) n[j] += k * (acc[j]/len - n[j])
+    const length = hypot(n[i], n[i+1], n[i+2]) || 1
+    for (let j=i;j<i+3;j++) n[j] /= length
+  }
+  springWater(c, rock, film)
+}
 
-  const mineral = stone.finish()
-  const n = mineral.normals
-  for (let i = 0; i < rimNormals.length; i += 5) {
-    const k = rimNormals[i], share = rimNormals[i + 4]
-    for (let j = 0; j < 3; j++) n[k + j] += (rimNormals[i + j + 1] - n[k + j]) * share
-    const scale = 1 / Math.max(0.0001, Math.hypot(n[k], n[k + 1], n[k + 2]))
-    for (let j = 0; j < 3; j++) n[k + j] *= scale
+/** The floor clips this surface at the waterline. Its outside row lies
+ * under dry stone. The wet film above it follows the rock normals. */
+function springWater(c: CavernPlacement, rock: CavernRockMesh, film: Float32Array) {
+  const pool = c.mineralPool!
+  const x = pool.x - c.centreX, z = pool.z - c.centreZ
+  const dx = (pool.fallX - pool.x) / (pool.radius * 0.56)
+  const dz = (pool.fallZ - pool.z) / (pool.radius * 0.56)
+  const p: number[] = [], flow: number[] = [], n: number[] = [], faces: number[] = []
+  const rings = 6, sides = 32
+  for (let row = 0; row <= rings; row++) {
+    const r = row * 11.9 / rings
+    for (let j = 0; j < (row ? sides : 1); j++) {
+      const a = 2 * Math.PI * j / sides
+      const u = 3.4 + r*cos(a), v = r*sin(a)/1.12 + (c.kind === 'volcano-chamber' ? 0.4 : -0.4)
+      const px = x + u*dx - v*dz, pz = z + u*dz + v*dx
+      const i = p.length / 3, next = i + (j === sides-1 ? 1-sides : 1)
+      p.push(px, pool.surface, pz)
+      n.push(0,1,0)
+      const depth = pool.surface - springBed(c, px+c.centreX, pz+c.centreZ,
+        floorAt(c, toLocal(c, px+c.centreX, pz+c.centreZ, { s: 0, t: 0 }).s) + FLOOR_LIFT)
+      flow.push(u - 6.5, v + 1, -1, row === rings ? 0 : 0.62 + 0.38*ease(0,0.49,depth))
+      if (row === 1) faces.push(0,next,i)
+      else if (row > 1) faces.push(i-sides,next,i, i-sides,next-sides,next)
+    }
   }
-  return {
-    stone: { ...mineral, cavernData: new Float32Array(data), caveFill: new Float32Array(fill), caveMouth: new Float32Array(mouth) },
-    water: { ...water.finish(), springFlow: new Float32Array(flow) },
+  // Include whole vertex fans, fading to zero at every outside edge.
+  // A hard stop halfway through a fan would show an isolated bright triangle.
+  const uses = new Uint16Array(film.length)
+  for (const index of rock.indices) uses[index]++
+  const selected = new Set<number>()
+  let remaining = 690
+  const candidates: number[] = []
+  for (let i = 0; i < film.length; i++) if (film[i] > 0.035) candidates.push(i)
+  for (const i of candidates.sort((a, b) => film[b] - film[a])) {
+    if (remaining < uses[i]) break
+    selected.add(i)
+    remaining -= uses[i]
   }
+  const remap = new Map<number, number>()
+  function vertex(i: number) {
+    const known = remap.get(i)
+    if (known !== undefined) return known
+    const j = p.length / 3
+    remap.set(i, j)
+    for (let k = 3*i; k < 3*i+3; k++) {
+      p.push(rock.positions[k] + rock.normals[k]*0.012)
+      n.push(rock.normals[k])
+    }
+    const a = rock.positions[3*i]-x, b = rock.positions[3*i+2]-z
+    flow.push(b*dx-a*dz, a*dx+b*dz, -2-max(0,rock.positions[3*i+1]-pool.surface),
+      selected.has(i) ? min(0.83, film[i]) : 0)
+    return j
+  }
+  for (let k = 0; k < rock.indices.length; k += 3) {
+    const a = rock.indices[k], b = rock.indices[k+1], d = rock.indices[k+2]
+    if (selected.has(a) || selected.has(b) || selected.has(d)) faces.push(vertex(a), vertex(b), vertex(d))
+  }
+  rock.springPositions = new Float32Array(p)
+  rock.springNormals = new Float32Array(n)
+  rock.springIndices = new Uint32Array(faces)
+  rock.springFlow = new Float32Array(flow)
 }
