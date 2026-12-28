@@ -56,7 +56,7 @@ const plantedHeight = Fn((_: unknown[], builder: any) => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const columns = matrix.setup(builder) as any
   return columns.nodes ? columns.nodes[1].y : columns.mul(vec4(0, 1, 0, 0)).y
-})()
+})() as Node<'float'>
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const farFrom = (uniform(-1e9) as any).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => (object?.userData.coniferFrom ? CONIFER_FADE.near.value : -1e9)) as Node<'float'>
 /**
@@ -153,7 +153,7 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
   const distance = length(root.sub(cameraPosition))
   const risen = distance.greaterThanEqual(CONIFER_FADE.near.add(CONIFER_FADE.band.mul(0.5)))
   const advance = farNear.sub(pineScale.mul(plantedHeight)).max(0)
-  const range = distance.add(pineScale.greaterThan(0).and(risen).select(advance, 0))
+  const range = distance.add(pineScale.greaterThan(0).and(risen).select(advance, float(0)))
   const both = fade ? range.mul(8).floor().add(attribute('leaf', 'float').mul(0.5).add(0.25)) : null
   const carried = both && relief > 0 ? vec4(positionGeometry, both).toVarying('vPlaceLeafRange') : null
   const packed = (carried ? carried.w : both?.toVarying('vLeafRange') ?? null) as Node<'float'> | null
