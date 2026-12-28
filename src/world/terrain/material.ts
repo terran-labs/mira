@@ -78,7 +78,7 @@ import {
 } from './macroRelief'
 import { caveAccessAt, daylightAt, setSunWall } from '../sky/terminatorNodes'
 import { caveInside, caveMinimumRadiance, setTerrainSkyHeight } from './caves/skyAccessNodes'
-import { graniteSurfaceNodes, outdoorMinimum } from './alpineCliffs/surface'
+import { CRACK, graniteSurfaceNodes, outdoorMinimum } from './alpineCliffs/surface'
 import { SNOW_SHARE, SNOW_TINT, subsurfaceU, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
 import { waterSeaFrozen } from '../water/params'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
@@ -4054,7 +4054,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     biomeKalraith, biomeBadlands, biomeGlacial, biomeGranitic && resolvedQualityProfile() === 'mobile', bedBreakOn, bedBlocks, biomeDdgi,
     biomeLayeredPack ? 1 + TERRAIN_PBR_PACK_IDS.indexOf(biomeLayeredPack) : 0,
   ]
-  const surfaceKey = () => switches().map(Number).join('') + (includeBasalt ? ':basalt' : '')
+  const surfaceKey = () => switches().map(Number).join('') + (includeBasalt ? ':basalt' : '') + (CRACK.old ? ':crack' : '')
   /** Have three look at the material again, under the key of what it is built from now. */
   const redraw = () => {
     programKey = `terrain:${surfaceKey()}${clipmap?.hasMicro?.() ? ':micro' : ''}${biomeGranitic && biomePbrRocks ? `:pbr${pbrPackVersion('alpine')}` : ''}${biomeLayeredPack ? `:${biomeLayeredPack}${pbrPackVersion(biomeLayeredPack)}` : ''}`
@@ -4327,6 +4327,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     applyLightingModel()
     redraw()
   }
+  CRACK.builds.push(() => rebuild())
   const syncMarsRealism = () => {
     uMarsRealism.value = marsRealismActive(currentLook, terrainMarsRealism.value) ? 1 : 0
   }

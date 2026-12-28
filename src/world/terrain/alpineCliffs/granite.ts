@@ -6,7 +6,7 @@ import {
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
 import { terrainCavityAO } from '../../../../shared/previewParams'
 import { contactTable } from './contact'
-import { graniteSurfaceNodes, outdoorMinimum } from './surface'
+import { CRACK, graniteSurfaceNodes, outdoorMinimum } from './surface'
 import { meadowRockTone, WEATHERED_TINT } from './meadow'
 import type { GroundNode } from '../material'
 import { applyCurve } from '../../curve'
@@ -73,14 +73,19 @@ export function createGranite(mobile: boolean): OutcropMaterialBundle {
     const dressed = mix(mix(aged, color(0x4a4032), soil.max(hollow.mul(0.6)).mul(0.85)), color(0x35501f), turf.mul(0.8))
     return select(meadow, dressed, rock)
   }
-  const surface = graniteSurfaceNodes(shadeAt(positionWorld), up, n, summit, line, snowOn, mobile, float(1), mix(float(1), cavity, wall), dress)
-  const cavityOn = uniform(0).setGroup(renderGroup).onRenderUpdate(() => Number(terrainCavityAO.value > 0.5))
-  material.aoNode = skipInNormalsPrePass(mix(float(1), sample.w, cavityOn.mul(float(1).sub(wall))), float(1))
-  material.colorNode = skipInNormalsPrePass(surface.colour, vec3(0.5))
-  material.roughnessNode = skipInNormalsPrePass(surface.roughness, float(1))
-  material.userData.ownNightMinimum = true
-  material.emissiveNode = skipInNormalsPrePass(outdoorMinimum(n).floor, vec3(0))
-  material.normalNode = surface.normal
+  const build = () => {
+    const surface = graniteSurfaceNodes(shadeAt(positionWorld), up, n, summit, line, snowOn, mobile, float(1), mix(float(1), cavity, wall), dress)
+    const cavityOn = uniform(0).setGroup(renderGroup).onRenderUpdate(() => Number(terrainCavityAO.value > 0.5))
+    material.aoNode = skipInNormalsPrePass(mix(float(1), sample.w, cavityOn.mul(float(1).sub(wall))), float(1))
+    material.colorNode = skipInNormalsPrePass(surface.colour, vec3(0.5))
+    material.roughnessNode = skipInNormalsPrePass(surface.roughness, float(1))
+    material.userData.ownNightMinimum = true
+    material.emissiveNode = skipInNormalsPrePass(outdoorMinimum(n).floor, vec3(0))
+    material.normalNode = surface.normal
+    material.needsUpdate = true
+  }
+  build()
+  CRACK.builds.push(build)
   applyCurve(material)
   return { material, bakeContacts: bake, rebakeContacts: rebake, bakeContactShade: bakeShade, syncTerrain(data) { summit.value = zoneTop(data) } }
 }
