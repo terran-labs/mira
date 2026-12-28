@@ -97,7 +97,7 @@ export function* settledPlanSteps(ctx: Pick<WorldFaunaContext, 'data' | 'sampler
   const { plan, displaced } = yield* roundThePieces(ctx, function* ({ data, sampler, clear, plants, leads }, built) {
     // Rounds found among the pieces are none for a plan without them, nor the other way about.
     const from = earlier?.plans, found = from && (built ? from.displaced && from.found : from.displaced ? from.unbuilt : from.found)
-    const plans = yield* residentPlanSteps(data, sampler, linger, clear, undefined, plants, leads, found && { plans: { found }, untouched: earlier!.untouched })
+    const plans = yield* residentPlanSteps(data, sampler, linger, clear, undefined, plants, leads, found ? { plans: { found }, untouched: earlier!.untouched } : undefined)
     if (!built) unbuilt = plans.found
     return plans
   }, residentWays)
