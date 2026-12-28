@@ -4,6 +4,8 @@ import { applyCurve } from '../../curve'
 import { rng } from '../noise'
 import type { CavernPlacement } from './cavernShape'
 import type { CavernVolume } from './cavernVolume'
+import { springFloors } from './springBed'
+import { springLight } from './rockMaterial'
 
 let shared: THREE.MeshStandardNodeMaterial | null = null
 /** One material for every spring, so its shader is built once and can be prepared before a pool is near (#1130). */
@@ -50,6 +52,7 @@ export function wetSpring(geometry: THREE.BufferGeometry, wet: Float32Array) {
 export function mineralSpring(c: CavernPlacement, volume: CavernVolume) {
   const { springPositions, springFlow, springNormals, springIndices } = volume.rock
   if (springPositions && springFlow && springNormals && springIndices) {
+    if (volume.rock.springFloor) springFloors.set(c, volume.rock.springFloor)
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.BufferAttribute(springPositions, 3))
     geo.setAttribute('springFlow', new THREE.BufferAttribute(springFlow, 4))
@@ -133,10 +136,13 @@ function createSpringMaterial(): THREE.MeshStandardNodeMaterial {
   const f = attribute('springFlow', 'vec4')
   const radius = f.xy.length()
   // The wall spring shares this pipeline. Negative modes mark its pool
-  // (-1) and surface film (-2 minus height). Neither emits light.
+  // (-1) and surface film (-2 minus height). The pool carries depth in
+  // metres where the other surfaces carry opacity.
   const wall = f.z.negate().clamp(0, 1)
   const height = mix(f.z, f.z.negate().sub(1), wall)
   const fall = height.clamp(0, 1)
+  const pool = wall.mul(fall.oneMinus())
+  const deep = smoothstep(0, 0.4, f.w).mul(pool)
   const swell = sin(f.x.mul(7).add(time).add(sin(f.y.mul(5).sub(time))))
   const cross = sin(f.y.mul(13).add(f.x.mul(4)).sub(time.mul(1.7)).add(swell))
   const ripples = sin(radius.mul(18).sub(time.mul(5)).add(sin(f.x.mul(3).add(f.y.mul(2)))))
@@ -156,12 +162,15 @@ function createSpringMaterial(): THREE.MeshStandardNodeMaterial {
   const lattice = sin(bed.x.mul(5).add(swell)).add(sin(bed.y.mul(8).add(cross))).mul(0.5)
   const caustic = pow(abs(lattice), 7).mul(float(1).sub(fall))
   const mineral = vec3(0.01, 0.035, 0.036).mul(caustic.mul(0.8).add(0.78))
-  mat.colorNode = mix(mineral, vec3(0.54, 0.68, 0.7), foam)
+  mat.colorNode = mix(mix(mineral, vec3(0.54, 0.68, 0.7), foam), mineral.mul(0.38), deep)
   // Pale rock reflected in the steep ripples under the falling water.
   const glint = pow(fresnel.add(slope.x).clamp(0, 1), 3)
-  mat.emissiveNode = vec3(0.12, 0.18, 0.22).mul(glint.mul(0.48).add(caustic.mul(0.09)).add(spray.mul(0.32)).add(foam.mul(0.24))).mul(wall.oneMinus())
+  const reflected = vec3(0.12, 0.18, 0.22).mul(glint.mul(0.48).add(caustic.mul(0.09)).add(spray.mul(0.32)).add(foam.mul(0.24)))
+  const shore = smoothstep(0, 0.14, f.w).mul(pool)
+  mat.emissiveNode = reflected.mul(wall.oneMinus()).add(springLight.mul(shore.mul(0.16).add(deep.mul(0.095))))
   mat.roughnessNode = foam.mul(0.28).add(ripples.mul(0.035)).add(0.11)
-  mat.opacityNode = mix(fresnel.mul(0.48).add(0.33).add(spray), foam.mul(0.52), fall).mul(f.w)
+  const opacity = mix(fresnel.mul(0.48).add(0.33).add(spray), foam.mul(0.52), fall).mul(f.w)
+  mat.opacityNode = mix(opacity, shore.mul(0.54).add(deep.mul(0.38)), pool)
   applyCurve(mat)
   return mat
 }

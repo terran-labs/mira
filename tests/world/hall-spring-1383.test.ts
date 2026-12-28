@@ -11,8 +11,9 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { applyRealHoleOpenings, supportBelowAt } from '../../src/world/terrain/caves/realHoles'
-import { cavernPoolAt, hasSpringFan } from '../../src/world/terrain/caves/cavernShape'
+import { cavernPoolAt, hasSpringFan, springBed } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
+import { mineralSpring } from '../../src/world/terrain/caves/mineralSpring'
 import { rockSampler } from '../../src/world/terrain/caves/formations/surface'
 import { harness } from '../vehicles2/harness'
 
@@ -30,13 +31,34 @@ it.each([['desert', 558900, 242, -25], ['swamp', 562949, 639, 399]] as const)(
     const cave = data.caverns!.find(c => Math.hypot(c.x - mx, c.z - mz) < 3)!
     expect(hasSpringFan(cave)).toBe(true)
     const { x, z, surface } = cave.mineralPool!
-    const { rock, collider } = buildCavernVolume(data, cave)
+    const volume = buildCavernVolume(data, cave)
+    const { rock, collider } = volume
     expect(rock.springIndices?.length).toBeGreaterThan(0)
+    // A positive neighbour would put lava orange along the cold shoreline.
+    expect(rock.glow.some(g => g < 0)).toBe(true)
+    expect(rock.glow.every(g => g <= 0)).toBe(true)
     expect(Buffer.from(new Uint8Array(collider.vertices.buffer)).equals(Buffer.from(new Uint8Array(rock.positions.buffer)))).toBe(true)
     expect(Buffer.from(new Uint8Array(collider.indices.buffer)).equals(Buffer.from(new Uint8Array(rock.indices.buffer)))).toBe(true)
-    const floor = rockSampler(rock)(x - cave.centreX, z - cave.centreZ, surface, true, 1)!.y
+    const sample = rockSampler(rock)
+    const floor = sample(x - cave.centreX, z - cave.centreZ, surface, true, 1)!.y
     expect(floor).toBeLessThan(surface)
     expect(cavernPoolAt([cave], x, z, -Infinity)).toBe(cave)
+    // Follow a wheel from the centre to dry rock once the near mesh arrives.
+    // Wet tyres and spray must switch at the solid floor's waterline.
+    const water = mineralSpring(cave, volume)
+    water.geometry.dispose()
+    const { fallX, fallZ } = cave.mineralPool!
+    const distance = Math.hypot(fallX - x, fallZ - z)
+    let dry = false
+    for (let d = 0; d < 9; d += 0.1) {
+      const wx = x - d * (fallX - x) / distance, wz = z - d * (fallZ - z) / distance
+      const hit = sample(wx - cave.centreX, wz - cave.centreZ, surface, true, 1)!
+      const wet = hit.y < surface
+      expect(!!cavernPoolAt([cave], wx, wz, -Infinity)).toBe(wet)
+      if (!wet) { dry = true; break }
+      expect(springBed(cave, wx, wz, surface)).toBeCloseTo(hit.y, 5)
+    }
+    expect(dry).toBe(true)
     const ground = new HeightSampler(data)
     const { game, terrain, world } = harness(9.81, false)
     Object.assign(terrain, { data, size: data.size, wrapSize: data.size })

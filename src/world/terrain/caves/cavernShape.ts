@@ -9,7 +9,7 @@
  * Pure TypeScript, deterministic (see ../noise.ts), shared by the terrain pass and the mesher.
  */
 import { smoothstep } from '../noise'
-import { fanBed } from './springBed'
+import { fanBed, poolFloor, springFloors } from './springBed'
 import { wrapDelta } from '../../../../shared/wrap'
 import { fbm3, noise3, smoothMax, smoothMin } from './field'
 
@@ -382,6 +382,16 @@ export function hasSpringFan(c: CavernPlacement): boolean {
 // Shared by the rendered mesh, its Rapier triangles and the support query.
 // The floor eases back to the authored grade before the gallery walls.
 export function springBed(c: CavernPlacement, x: number, z: number, floor: number): number {
+  const faces = springFloors.get(c)
+  if (!faces) return springProfile(c, x, z, floor)
+  const p = c.mineralPool!
+  if ((x - p.x) ** 2 + (z - p.z) ** 2 >= (p.radius / 0.64) ** 2) return floor
+  return poolFloor(c, faces, x, z) ?? Math.max(p.surface, springProfile(c, x, z, floor))
+}
+
+// Always mesh from the profile, even when a previous visit left a near
+// floor ready for wheel and water queries on the page.
+export function springProfile(c: CavernPlacement, x: number, z: number, floor: number): number {
   const p = c.mineralPool
   if (!p) return floor
   const dx = x - p.x, dz = z - p.z
@@ -396,7 +406,7 @@ export function springBed(c: CavernPlacement, x: number, z: number, floor: numbe
     const u = dx * axisX + dz * axisZ
     const v = dz * axisX - dx * axisZ
     const bed = p.surface + fanBed(c, u, v, clearLaneDistance(c, s, t) - CLEAR_LANE_HALF, floor - p.surface)
-    return floor + (bed - floor) * smoothstep(0, 1, inside)
+    return floor + (bed - floor) * smoothstep(0, 0.6, inside)
   }
   if (dx * dx + dz * dz >= p.radius ** 2) return floor
   const bankNoise = noise3(dx * 0.32, 1, dz * 0.32, c.seed)
@@ -413,7 +423,7 @@ export function cavernPoolAt(caverns: readonly CavernPlacement[], x: number, z: 
     const c = caverns[i], p = c.magmaPool ?? c.mineralPool
     if (!p || p.surface <= above) continue
     const d2 = (x - p.x) ** 2 + (z - p.z) ** 2
-    if (d2 >= Math.max(18 ** 2, p.radius ** 2)) continue
+    if (d2 >= (p.radius / 0.64) ** 2) continue
     if (hasSpringFan(c)) {
       const s = (x - c.x) * c.dirX + (z - c.z) * c.dirZ
       if (springBed(c, x, z, floorAt(c, s) + FLOOR_LIFT) >= p.surface) continue
