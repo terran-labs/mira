@@ -51,7 +51,45 @@ export function circuit(angle: number) {
 type Habitat = Pick<WorldFaunaContext,'data'|'sampler'|'clear'|'bare'|'stillWater'|'liquidHeightAt'|'desertPlants'>
 type Pond = {x:number; z:number; surface:number; radius:number}
 type Bank = {site:Site; pond:Pond; cost:number; gap:number}
+// A level deck must clear a bumper on the high side of the bank and
+// stay visible from the car on the low side. Allow 3 cm for chipped stone.
+const minRim=.58,maxRim=1
 const line=Array.from({length:97},(_,i)=>circuit(i*Math.PI/48))
+
+// Between crossings with the ground mesh the height varies linearly.
+// Include the horizontal, vertical and diagonal edges of each cell.
+function bedHeight(site:Site,cell:number,size:number,height:(x:number,z:number)=>number,
+    low:number,high:number,rims:Shelf[][],deck:number) {
+  function sample(x:number,z:number) {
+    const floor=height(x,z)
+    low=Math.max(low,floor+minRim-deck)
+    high=Math.min(high,floor+maxRim-deck)
+  }
+  function through(a:number,b:number,x:number,z:number,dx:number,dz:number) {
+    for (let grid=(Math.floor(Math.min(a,b)/cell)+1)*cell;grid<Math.max(a,b);grid+=cell) {
+      const t=(grid-a)/(b-a)
+      sample(x+t*dx,z+t*dz)
+    }
+  }
+  for (const rim of rims) {
+    // The first edge spans the mouth of the ramp. Leave it open.
+    let {x,z}=world(site,rim[0].u,rim[0].v)
+    sample(x,z)
+    for (let i=rim.length-1;i>0;i--) {
+      const {u,v}=rim[i]
+      const px=site.x+u*site.dx-v*site.dz,pz=site.z+u*site.dz+v*site.dx
+      sample(px,pz)
+      const dx=px-x,dz=pz-z
+      through(x+size/2,px+size/2,x,z,dx,dz)
+      through(z+size/2,pz+size/2,x,z,dx,dz)
+      through(x+z+size,px+pz+size,x,z,dx,dz)
+      if (low>high) return
+      x=px
+      z=pz
+    }
+  }
+  return Math.min(high,Math.max(low,site.y))
+}
 
 const room={id:'sandstone',bands:[
   {y0:-.4,y1:2.35,hx:0,hz:0,hr:1,sx:0,sz:0,sr:0},
@@ -75,6 +113,11 @@ export function* territories(ctx:Habitat) {
   const water=ctx.stillWater??ctx.liquidHeightAt
   const height=(x:number,z:number)=>sampler.heightAt(x,z)
   const dry=(x:number,z:number)=>height(x,z)>water(x,z)
+  // The ranking determines which side of the pond each family gets.
+  // Fit both broken edges before ranking so neither can lose its footing.
+  const seeds=[hash2(1389,1,seed),hash2(1389,0,seed)]
+  const plans=seeds.map(seed=>slabPlan({seed,y:0,dx:1,dz:0}))
+  const rims=plans.flatMap(({outline})=>[outline,outline.map(({u,v})=>({u,v:-v}))])
   const flock=yield* reserved(ctx)
   const taken=structuralOccupancy(data)
   const clear=(x:number,z:number,r:number)=>ctx.clear?.(x,z,r)!==false && ctx.bare?.(x,z,r)!==false
@@ -153,7 +196,7 @@ export function* territories(ctx:Habitat) {
   }
 
   // Fit the actual stone. Keep its centre on the ground when possible,
-  // otherwise bed it just low enough for the narrow ramp to meet the bank.
+  // otherwise adjust the bed until the rim and the narrow ramp both fit.
   function bank(pond:Pond,dx:number,dz:number,reach:number):Bank|undefined {
     const x=pond.x-reach*dx,z=pond.z-reach*dz
     if (Math.max(Math.abs(x),Math.abs(z))>size/2-28) return
@@ -171,7 +214,9 @@ export function* territories(ctx:Habitat) {
       high=Math.min(high,h+.30)
       if (low>high) return
     }
-    site.y=Math.min(high,Math.max(low,y))
+    const bed=bedHeight(site,data.cell,size,height,low,high,rims,plans[0].deck)
+    if (bed===undefined) return
+    site.y=bed
     let lo=RAMP_FOOT,hi=SLAB_RIM+4
     if (!onPond(pond,x+hi*dx,z+hi*dz)) return
     for (let k=0;k<12;k++) {
@@ -215,7 +260,6 @@ export function* territories(ctx:Habitat) {
     for (const pond of ponds) {
       if (i>=32 && (best.get(pond)?.gap??Infinity)<=3) continue
       if (!onPond(pond,pond.x,pond.z)) continue
-      yield
       const a=i*2.399963+seed%137,dx=-Math.cos(a),dz=-Math.sin(a)
       let lo=0,hi=pond.radius
       for (let j=0;j<12;j++) {
@@ -226,6 +270,7 @@ export function* territories(ctx:Habitat) {
       for (const back of [2.6,1.65,2.97,3.85]) {
         const old=best.get(pond)
         if (back>3 && old && old.gap<=3) continue
+        yield
         const choice=bank(pond,dx,dz,lo+SLAB_RIM+back)
         if (!choice) continue
         if (!old || (choice.gap<=3 && old.gap>3) || choice.cost<old.cost) best.set(pond,choice)
@@ -237,7 +282,7 @@ export function* territories(ctx:Habitat) {
   for (const {site} of choices) {
     if (sites.some(s=>Math.hypot(s.x-site.x,s.z-site.z)<48)) continue
     const slot=sites.length===0 ? 0 : 1
-    sites.push({...site,slot,seed:hash2(1389,1-slot,seed)})
+    sites.push({...site,slot,seed:seeds[slot]})
     if (sites.length===2) break
   }
   return sites
