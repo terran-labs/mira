@@ -34,7 +34,7 @@ const sunCurve = () => skySunCurve(currentSkyParams(), sunIntensity.value, SIZE)
 const HEIGHTS = Array.from({ length: 401 }, (_, i) => -1 + i / 200)
 
 describe("the sky's own sun on clouds (#1053)", () => {
-  it('never darkens a cloud, leaves dusk and night alone, and moves with the sun without a step, on every world', () => {
+  it('never darkens a cloud, leaves night alone, and moves with the sun without a step, on every world', () => {
     for (const { id } of PLANETS) {
       applyPlanet(id, 1, { source: 'preset' })
       const curve = [...sunCurve()]

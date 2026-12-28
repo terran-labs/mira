@@ -29,7 +29,7 @@ import { SUN_LIFT, layerSunlight } from './cloudLook'
 
 /**
  * Sines of the sun's height the ratio is worked out at. Between them its logarithm runs straight, so it moves with the
- * sun and never steps. It is 1 at the horizon and below: dusk and night clouds keep the light they have.
+ * sun and never steps. It is 1 at the horizon and below: night clouds keep the light they have, and dusk's take a little more.
  */
 export const SKY_SUN_KEYS = [0.09, 0.3, 0.6, 0.87] as const
 export const SKY_SUN_FROM = [0, 0.09, 0.3, 0.6] as const
