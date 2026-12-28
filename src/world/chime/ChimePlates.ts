@@ -33,7 +33,7 @@ import { markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import { pitchOf, plateTuning, wordFor, type PlateNote } from './figure'
 import { chimeStage } from '../../audio/song/chimeStage'
-import { resonanceStones, stoneSolids } from './stone'
+import { resonanceStones, stoneSolids, type ChimeCourt } from './stone'
 import { PLATE_HALF, buildPlateGeometry, createChimeLook, type ChimeLook } from './look'
 import { chimeAshGrains, chimeGlow, chimeGrainPlates, chimePlates } from './params'
 import { CHIME_INTAKE } from './singer'
@@ -82,7 +82,7 @@ export class ChimePlates implements System {
   private cancelWarm?: () => void
   private standing: Standing[] = []
   private words: number[][] = []
-  private court?: ReturnType<typeof resonanceStones>
+  private court?: ChimeCourt
   private courtSite = -1
   private size = 0
   private seed = NaN
@@ -215,7 +215,7 @@ export class ChimePlates implements System {
       this.standing.push({ ...place, y: at.y, plate, near: false, distance: Infinity, said: NaN })
       if (master) {
         yield
-        this.court = resonanceStones(site, this.look.plate)
+        this.court = yield* resonanceStones(site, this.look.plate)
         this.court.group.visible = false
         this.courtSite = s
         this.root.add(this.court.group)

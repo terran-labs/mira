@@ -3,6 +3,7 @@
 import * as T from 'three/webgpu'
 import { nearestImage } from '../../../shared/wrap'
 import { retire } from '../../core/retire'
+import type { SliceStep } from '../../core/sliced'
 import { STONE_UV, createPlateDraw } from './look'
 import type { ChimeSite } from './sites'
 
@@ -11,25 +12,27 @@ const up = new T.Vector3(0, 1, 0)
 
 const STONE = new T.Color(0x302837), BRASS = new T.Color(0xffc875), BRASS_LIGHT = new T.Color(0xff842c)
 
-/** `shape` once for each row, as one geometry with the drums' attributes. */
-function baked(shape: T.BufferGeometry, rows: readonly T.Matrix4[]): T.BufferGeometry {
+/** `shape` once for each row, as one geometry with the drums' attributes. A few rows a step: a far court is made during play. */
+function* baked(shape: T.BufferGeometry, rows: readonly T.Matrix4[]): Generator<SliceStep, T.BufferGeometry> {
   const from = shape.getAttribute('position'), normals = shape.getAttribute('normal'), index = shape.getIndex()
   const n = from.count, corners = index?.count ?? n, total = n * rows.length
-  const position = new Float32Array(total * 3), normal = new Float32Array(total * 3), order = new Uint32Array(corners * rows.length)
+  const position = new Float32Array(total * 3), normal = new Float32Array(total * 3), order: number[] = []
   const v = new T.Vector3(), turn = new T.Matrix3()
-  rows.forEach((matrix, r) => {
+  for (const [r, matrix] of rows.entries()) {
+    if (r % 8 === 0) yield
     turn.getNormalMatrix(matrix)
     for (let i = 0; i < n; i++) {
       v.fromBufferAttribute(from, i).applyMatrix4(matrix).toArray(position, (r*n + i) * 3)
       v.fromBufferAttribute(normals, i).applyMatrix3(turn).normalize().toArray(normal, (r*n + i) * 3)
     }
-    for (let i = 0; i < corners; i++) order[r*corners + i] = r*n + (index ? index.getX(i) : i)
-  })
+    for (let i = 0; i < corners; i++) order.push(r*n + (index ? index.getX(i) : i))
+  }
+  yield
   const geometry = new T.BufferGeometry()
   geometry.setAttribute('position', new T.BufferAttribute(position, 3))
   geometry.setAttribute('normal', new T.BufferAttribute(normal, 3))
   geometry.setAttribute('uv', new T.BufferAttribute(new Float32Array(total * 2).fill(STONE_UV), 2))
-  geometry.setIndex(new T.BufferAttribute(order, 1))
+  geometry.setIndex(order)
   geometry.computeBoundingSphere()
   return geometry
 }
@@ -61,8 +64,10 @@ export function stoneSolids(site: ChimeSite, solid: (piece: Piece) => void) {
   for (const piece of vault(site)) solid(piece)
 }
 
+export type ChimeCourt = ReturnType<typeof resonanceStones> extends Generator<unknown, infer C> ? C : never
+
 /** `material` is the drums' (look.ts), with the planet's curve in it. */
-export function resonanceStones(site: ChimeSite, material: T.Material) {
+export function* resonanceStones(site: ChimeSite, material: T.Material) {
   const { stones } = site.sanctuary!
   const group = new T.Group()
   group.name = 'Chime Sanctuary'
@@ -125,8 +130,8 @@ export function resonanceStones(site: ChimeSite, material: T.Material) {
     group.add(mesh)
     return { mesh, look }
   }
-  const stone = drawn('chime-court-stone', baked(facets, rock), STONE, .36, .36)
-  const brass = drawn('chime-court-brass', baked(shape, light), BRASS, .25, 0)
+  const stone = drawn('chime-court-stone', yield* baked(facets, rock), STONE, .36, .36)
+  const brass = drawn('chime-court-brass', yield* baked(shape, light), BRASS, .25, 0)
   stone.mesh.castShadow = true
   facets.dispose()
   shape.dispose()
