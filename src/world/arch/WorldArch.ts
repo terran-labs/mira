@@ -32,7 +32,7 @@ import { RAPIER } from '../../core/physics'
 import { headingOf } from '../../core/worldEntry'
 import { showsSky } from '../../fx/post/glowMark'
 import { orthonormalPortalFrame } from '../../gear/portal/portalMath'
-import type { PublicPreviews } from '../../core/publicWorlds'
+import type { ArchSeats } from './archSeats'
 import { ArchPreviews } from './archPreviews'
 import { ARCH_PREPARE_RANGE } from './archTransit'
 import { nearestImage, wrapDistance } from '../../../shared/wrap'
@@ -101,7 +101,7 @@ export interface WorldArchOptions {
   world(): { recipe: string; name: string; seed: number }
   /** The private home world this room's group came from, when there is one (`archHomeWorld`). */
   home?(): ArchDestination | null
-  publicPreviews?(): PublicPreviews | undefined
+  publicPreviews?(): ArchSeats | undefined
   /** The hour of day a player who crossed to it now would find there. Absent: the hour its recipe opens at. */
   hour?(destination: ArchDestination): number
   /** Warm a destination's room and ground (the crossing's `prepare`). */

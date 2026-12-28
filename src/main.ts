@@ -26,7 +26,7 @@ import { lobbyTwinsEnabled } from './core/twinPreview'
 import { privateTwinURL } from './ui/galaxy/privateTwinInvite'
 import { createNewWorldForMe } from './ui/galaxy/newWorldForMe'
 import { PublicPreviews, canonicalNameSeed, joinRoom, namesItsOwnWorld, proposesNamedAlpine, publicRoomFor } from './core/publicWorlds'
-import { type PublicPlanetSeeds, PUBLIC_EMPTY_MS, createdPublicRoom, exactPublicRoom, publicRoomAddress } from '../shared/publicRooms'
+import { type PublicPlanetSeeds, createdPublicRoom, exactPublicRoom, publicRoomAddress } from '../shared/publicRooms'
 import { createPublicWorld, publicWorldClaim, resolvePublicWorldLink } from './net/publicWorlds'
 import { twinWorldCode } from './ui/galaxy/twinActions'
 import { ParallelUniverses, gameOnScreen, holdVeil, moveVeilLine, nextPlanetLine } from './ui/parallelUniverse'
@@ -72,7 +72,7 @@ import { Game } from './core/Game'
 import { createNoticeAction } from './core/noticeAction'
 import { showStartFailure, startupTiming } from './core/diagnostics'
 import { canCreateWebGL2, startFailure } from './core/graphicsSupport'
-import { botColors, closePreconnectedSocket, net, preconnectRoom, ROOM_FULL_STATUS, startNetworking } from './net'
+import { botColors, closePreconnectedSocket, loadSavedPublicSeat, net, preconnectRoom, ROOM_FULL_STATUS, startNetworking } from './net'
 import { floeAuthority } from './net/floeSync'
 import { mountWhaleSharks } from './world/water/whaleSharks/mount'
 import { floeStartSteps, mountFloes, type FloeWorld } from './world/terrain/floes/mount'
@@ -120,6 +120,7 @@ import { archWorldSea, archWorldSettings } from './world/arch/archGround'
 import { ARCH_DRIVE_SLICE_MS, ARCH_HOLD_SLICE_MS, ArchTransit, keepPicks, withoutVeil } from './world/arch/archTransit'
 import type { ArchDestination, ArchSite, PortalPose } from './world/arch/contract'
 import { ArchLink } from './world/arch/archLink'
+import { ArchSeats } from './world/arch/archSeats'
 import { ArchSlot } from './world/arch/archSlot'
 import { worldArch } from './world/arch/params'
 import { UnseenCars } from './world/arch/unseenCars'
@@ -1317,6 +1318,7 @@ async function main(): Promise<void> {
   // The private home world left by the arch, remembered across further crossings (archHomeWorld).
   type ArchHome = ArchDestination & PublicPlanetSeeds
   let archHome: ArchHome | null = null
+  let archSeats: ArchSeats | undefined
   // That world's clock as it was read there: with it the hour in its room is known from anywhere.
   let archHomeDay: { hour: number; epoch: number; length: number } | null = null
   /** The hour of day a driver who crossed to `destination` now would find there, and brings to an empty room. */
@@ -1333,7 +1335,8 @@ async function main(): Promise<void> {
     home: archHomeNow,
     publicPreviews: () => {
       const room = joinedRoom ?? saved?.room
-      return room && (isDefaultRoom(room) || exactPublicRoom(room)) ? previews : undefined
+      if (!room || !(isDefaultRoom(room) || exactPublicRoom(room))) return undefined
+      return archSeats ??= new ArchSeats(previews, loadSavedPublicSeat)
     },
     hour: archHourNow,
     prepare: destination => archTransit?.prepare(destination),
@@ -1382,7 +1385,7 @@ async function main(): Promise<void> {
     step: dir => archSlot.arch?.step(dir),
     prepare: destination => {
       const room = archRoom(destination)
-      if (room) preconnectRoom(room)
+      if (room) preconnectRoom(room, false, destination.preferredRoom ?? null)
       // The far ground's heights, off the main thread, ahead of the crossing: from the settings the
       // switch below leaves in the registry, or the rebuild would not find them (archGround.ts).
       const work = shell.handWorkOf?.(destination.recipe, destination.seed, undefined)
@@ -1403,9 +1406,7 @@ async function main(): Promise<void> {
       sessionNetwork.announceArchPose()
       // Before the room and the world change: the seed this room truly holds.
       const leaving = sessionNetwork.actualRoomName ?? joinedRoom
-      if (leaving === publicRoomFor(currentPlanet().id)) {
-        previews.show(leaving, { seed: worldSeed.value, nameSeed: worldNameSeed.value }, Date.now() + PUBLIC_EMPTY_MS)
-      }
+      if (leaving) archSeats?.remember(currentPlanet().id, leaving, { seed: worldSeed.value, nameSeed: worldNameSeed.value })
       archHome = archHomeNow()
       if (archHome?.recipe === currentPlanet().id) archHomeDay = { hour: sunTimeOfDay.value, epoch: sunDayEpoch.value, length: effectiveDayLength() }
       joinedRoom = room
@@ -1422,7 +1423,7 @@ async function main(): Promise<void> {
         params.set(worldSpaceBases.def.id, settings.spaceBases, 'preset')
         // The far world has its arch too, so the way back exists. An occupied room's own world still wins on welcome.
         params.set(worldArch.def.id, true, 'preset')
-      }, true)
+      }, true, destination.preferredRoom ?? null)
       sessionResume?.resetForWorldSwitch(() => lobbyAddress.playURL().search)
       return true
     },

@@ -717,7 +717,7 @@ export class NetClient implements System {
     this.trim = cleanColor(ctx.colors?.trim) ?? DEFAULT_TRIM
     this.bots = ctx.bots ?? null
     if (this.bots) this.bots.remote = true
-    this.assignedRoom = this.loadAssignedSeat(this.ctx.room)
+    this.assignedRoom = loadSavedPublicSeat(this.ctx.room)
     this.conn = new Connection(() => this.wsUrl())
     this.chat = new ChatChannel({
       selfId: () => this.id,
@@ -1242,7 +1242,7 @@ export class NetClient implements System {
    * Closes the current socket cleanly, tears down per-room state, runs `beforeOpen` so world
    * parameters apply before the new hello without leaking to the old room, and connects.
    */
-  switchRoom(nextRoom: string, beforeOpen?: () => void, byArch = false): void {
+  switchRoom(nextRoom: string, beforeOpen?: () => void, byArch = false, preferred?: string | null): void {
     this.closeRoom()
     this.chat?.clearPendingEcho()
     this.ctx.proposeAlpineCreation = false
@@ -1302,7 +1302,7 @@ export class NetClient implements System {
     this.ctx.room = nextRoom
     this.ctx.meet = false
     this.ctx.meetFallbackRoom = undefined
-    this.assignedRoom = this.loadAssignedSeat(nextRoom)
+    this.assignedRoom = preferred === undefined ? loadSavedPublicSeat(nextRoom) : preferred
     this.uiDirty = true
     this.resetLocalMatchState(true)
     beforeOpen?.()
@@ -1311,17 +1311,6 @@ export class NetClient implements System {
 
   private publicSeatKey(room: string): string {
     return `mira.publicSeat.${canonicalRoom(room)}`
-  }
-
-  private loadAssignedSeat(room: string): string | null {
-    if (!isDefaultRoom(room)) return null
-    const base = canonicalRoom(room)
-    try {
-      const saved = sessionStorage.getItem(this.publicSeatKey(base))
-      return saved && (saved === base || saved.startsWith(`${base}#`)) ? saved : null
-    } catch {
-      return null
-    }
   }
 
   private saveAssignedSeat(base: string, seat: string): void {
@@ -4817,7 +4806,7 @@ function playerName(): string {
 /** The running client, for UI code (a lock button, a colour picker) and automated checks. */
 export let net: NetClient | null = null
 
-function loadSavedPublicSeat(room: string): string | null {
+export function loadSavedPublicSeat(room: string): string | null {
   if (!isDefaultRoom(room)) return null
   const base = canonicalRoom(room)
   try {
@@ -4847,8 +4836,8 @@ export function roomWsUrl(room: string, assignedRoom: string | null = loadSavedP
 }
 
 /** Start the room WebSocket handshake early after Play is clicked, overlapping the galaxy dive (#151). */
-export function preconnectRoom(room: string, meet = false): boolean {
-  return preconnectRoomSocket(roomWsUrl(room, undefined, null, meet))
+export function preconnectRoom(room: string, meet = false, preferred?: string | null): boolean {
+  return preconnectRoomSocket(roomWsUrl(room, preferred, null, meet))
 }
 
 export { closePreconnectedSocket }

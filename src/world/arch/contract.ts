@@ -129,6 +129,8 @@ export interface ArchDestination {
   readonly seed: number
   /** A public planet or private home's name, kept with its terrain seed. */
   readonly nameSeed?: number
+  /** The public seat pictured, if the connection should ask to return to one. */
+  readonly preferredRoom?: string
   /** `world.spaceBases` of a private home world, read while the player stood in it. Unset: as a public world is played. */
   readonly spaceBases?: number
 }

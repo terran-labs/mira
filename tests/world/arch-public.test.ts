@@ -1,10 +1,43 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { PUBLIC_EMPTY_MS, type PublicRoomSummary } from '../../shared/publicRooms'
+import { PUBLIC_EMPTY_MS, type PublicRoomAvailability, type PublicRoomSummary } from '../../shared/publicRooms'
 import { PublicPreviews } from '../../src/core/publicWorlds'
+import { roomWsUrl } from '../../src/net'
+import { ArchSeats } from '../../src/world/arch/archSeats'
 import { ArchPreviews } from '../../src/world/arch/archPreviews'
 import type { ArchDestination } from '../../src/world/arch/contract'
 
-afterEach(() => { vi.useRealTimers() })
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+
+it('shows and requests the same numbered public planet on a return, including a hand-picked seat', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('location', new URL('https://mira.cc/'))
+  const base = 'public-ice', second = base + '#2'
+  const first = { seed: 11, nameSeed: 12 }, home = { seed: 21, nameSeed: 22 }
+  for (const manual of [false, true]) {
+    let saved: string | null = manual ? null : second
+    const previews = new PublicPreviews(() => ({ ...first }))
+    const seats = new ArchSeats(previews, () => saved)
+    if (manual) seats.remember('ice', second, home)
+    const shown: ArchDestination[] = []
+    const view = new ArchPreviews(seats, planet => shown.push(planet), async (_signal, recipe, seat): Promise<PublicRoomAvailability> => ({
+      version: 1, kind: 'availability', recipeId: 'ice', generatedAt: Date.now(), ttlMs: 1000,
+      addresses: [seat!, base + '#1'],
+      rows: [first, home].map((pair, i) => ({
+        ...pair, recipeId: 'ice' as const, room: i ? seat! : 'public-' + recipe, slot: i + 1, players: 1,
+        active: 1, held: 0, capacity: 8, availableSeats: 7, joinable: true,
+      })),
+    }))
+    view.select('ice')
+    if (manual) expect(shown.at(-1)?.seed).toBe(home.seed)
+    await vi.advanceTimersByTimeAsync(0)
+    saved = base
+    view.approach(true)
+    const pictured = shown.at(-1)!
+    expect(pictured).toEqual({ recipe: 'ice', ...home, preferredRoom: second })
+    expect(new URL(roomWsUrl(base, pictured.preferredRoom)).searchParams.get('prefer')).toBe(second)
+    view.close()
+  }
+})
 
 it('shows the public planet just left, refreshes on a later approach and ignores an answer during the drive', async () => {
   vi.useFakeTimers()
@@ -14,7 +47,7 @@ it('shows the public planet just left, refreshes on a later approach and ignores
   previews.show('public-ice', home, until)
   const shown: ArchDestination[] = []
   const answers: ((summary: PublicRoomSummary) => void)[] = []
-  const view = new ArchPreviews(previews, planet => shown.push(planet),
+  const view = new ArchPreviews(new ArchSeats(previews, () => null), planet => shown.push(planet),
     () => new Promise<PublicRoomSummary>(resolve => answers.push(resolve)))
   const answer = async (pair: typeof home) => {
     answers.shift()!({ version: 1, generatedAt: Date.now(), ttlMs: PUBLIC_EMPTY_MS, byRecipe: [],

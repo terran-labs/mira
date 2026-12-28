@@ -338,7 +338,7 @@ export class ArchTransit {
   prepare(destination: ArchDestination): void {
     if (this.crossing || this.onward) return
     const known = this.preparedFor
-    if (known && known.recipe === destination.recipe && known.seed === destination.seed) return
+    if (known && known.recipe === destination.recipe && known.seed === destination.seed && known.preferredRoom === destination.preferredRoom) return
     this.preparedFor = destination
     try { this.hooks.prepare?.(destination) } catch (error) { console.warn('World arch: prepare failed', error) }
   }
@@ -456,7 +456,7 @@ export class ArchTransit {
     const body = vehicle.body
     const carry = captureCarry(face, { pos: body.translation(), rot: body.rotation(), linvel: body.linvel(), angvel: body.angvel() })
     if (!carry) return
-    const prepared = this.preparedFor !== null && this.preparedFor.recipe === destination.recipe && this.preparedFor.seed === destination.seed
+    const prepared = this.preparedFor !== null && this.preparedFor.recipe === destination.recipe && this.preparedFor.seed === destination.seed && this.preparedFor.preferredRoom === destination.preferredRoom
     let begun = false
     this.beginning = true
     try { begun = this.hooks.begin(destination) } catch (error) { console.warn('World arch: the switch failed to start', error) }
