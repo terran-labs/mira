@@ -71,9 +71,10 @@ export function captionMove(changed: boolean, oldSafe: boolean, fadeRemaining?: 
 }
 
 /** Keep a fading name's deadlines ahead of `now` while it is still drawn: its own until it is gone, its neighbours' until it is under half. */
-export function captionFadeHeld(held: { until: number; blockUntil: number }, now: number, opacity: number): void {
+export function captionFadeHeld(held: { until: number; blockUntil: number; underHalf?: boolean }, now: number, opacity: number): void {
   const next = now + 50
-  if (opacity >= .5) held.blockUntil = Math.max(held.blockUntil, next)
+  held.underHalf = opacity < .5
+  if (!held.underHalf) held.blockUntil = Math.max(held.blockUntil, next)
   if (opacity >= .05) held.until = Math.max(held.until, next)
 }
 

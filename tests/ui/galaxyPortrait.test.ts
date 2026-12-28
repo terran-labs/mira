@@ -396,7 +396,7 @@ describe('lobby portrait framing and subtle orbital traces', () => {
   })
 
   it('lets a name finish a fade that slow frames drew late, and frees its place once it is gone', () => {
-    const held = { until: 400, blockUntil: 220 }
+    const held: { until: number; blockUntil: number; underHalf?: boolean } = { until: 400, blockUntil: 220 }
     captionFadeHeld(held, 230, .7) // still over half: neighbours wait, and so does its own end
     expect(held.blockUntil).toBeGreaterThan(230)
     expect(held.until).toBe(400)

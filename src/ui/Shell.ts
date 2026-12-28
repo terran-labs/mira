@@ -5530,7 +5530,7 @@ export class Shell implements System {
   /** Each planet's screen position on the last layout, to tell an orbit from a leap. */
   private readonly planetDrawn = new Map<string, { x: number; y: number; dx: number; dy: number }>()
   /** Drawn boxes held for names that are fading out or waiting to move, until fade and half-opacity deadlines. */
-  private readonly captionReserve = new Map<string, { box: ScreenBox; until: number; blockUntil: number; late: number }>()
+  private readonly captionReserve = new Map<string, { box: ScreenBox; until: number; blockUntil: number; late: number; underHalf?: boolean }>()
   /** A name's box where it is drawn now: its last placement's size at its drawn position. */
   private drawnBox(id: string, chip: HTMLButtonElement): ScreenBox | undefined {
     const placement = this.lastPlacement.get(id), at = this.chipDrawn.get(chip)
@@ -5543,8 +5543,10 @@ export class Shell implements System {
     const out = new Map<string, ScreenBox>()
     for (const [id, held] of this.captionReserve) {
       // A fade runs on drawn frames: where they come slowly it is still half way when its time is
-      // over, and the name would be cut (#1129). Its opacity is read only once a deadline has passed.
-      const chip = held.blockUntil <= now && now < held.late ? this.galaxyChips?.get(id) : undefined
+      // over, and the name would be cut (#1129). Reading its opacity makes the browser work out
+      // styles, so that is done once at each deadline and then every 50 ms, not every layout.
+      const due = held.until <= now || !held.underHalf && held.blockUntil <= now
+      const chip = due && now < held.late ? this.galaxyChips?.get(id) : undefined
       if (chip && !chip.hidden) captionFadeHeld(held, now, Number(getComputedStyle(chip).opacity))
       if (held.until <= now) this.captionReserve.delete(id)
       else if (held.blockUntil > now) out.set(id, held.box)
