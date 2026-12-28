@@ -12,12 +12,13 @@ import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { homeGround } from './homeGround'
 import { sharedTerrain } from '../world/sharedTerrain'
 
 function marsh(seed: number) {
   applyPlanet('swamp', seed, { resetWorld: true, fresh: true, nameSeed: 1 })
   snapSeaLevel()
-  const data = sharedTerrain(seed, currentTerrainSettings())
+  const { made: data } = homeGround(sharedTerrain(seed, currentTerrainSettings()))
   const game = { scene: new Scene(), camera: new PerspectiveCamera(), isPaused: false } as unknown as Game
   return { game, data, sampler: new HeightSampler(data), liquidHeightAt: () => 0 }
 }

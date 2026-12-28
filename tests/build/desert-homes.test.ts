@@ -8,10 +8,11 @@ import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planetRecipes'
 import { faunaGround } from '../../src/world/terrain/faunaGround'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { homeGround } from './homeGround'
 import { sharedTerrain } from '../world/sharedTerrain'
 
 it('takes the flamingos off a blocked shore at once and returns the same flock on undo',()=>{
-  const made=sharedTerrain(558900,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!),{sealed:true})
+  const {made}=homeGround(sharedTerrain(558900,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!)))
   const scene=new Scene(),game={scene,camera:new PerspectiveCamera()} as Game
   const keep=new Keepsakes()
   const context=(blocks?:{x:number;z:number}[])=>{

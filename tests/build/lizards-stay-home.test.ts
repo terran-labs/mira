@@ -26,7 +26,7 @@ import { forestOccupancy } from '../../src/world/terrain/forest'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { changedGround, NotingSampler } from '../../src/world/terrain/groundTiles'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
-import { sealSeam } from '../../src/world/terrain/sampler'
+import { openGround } from './homeGround'
 import { paddleClearings } from '../../src/world/terrain/sceneryFootprints'
 import { SCULPT, type SculptKind } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -44,7 +44,7 @@ function desert(game: object = {}) {
   applyPlanet('desert', SEED, { nameSeed: 1, resetWorld: true, fresh: true })
   snapSeaLevel()
   const settings = currentTerrainSettings(), plain = generateTerrain(SEED, settings), sea = worldLavaAltitude.value, { size } = plain
-  sealSeam(plain)
+  openGround(plain)
   const { world } = harness(9.81, false), scene = new T.Scene(), keep = new Keepsakes(), ground = new NotingSampler(plain)
   let springs: string[] = []
   const context = (top = scene): WorldFaunaContext => {
@@ -69,7 +69,7 @@ function desert(game: object = {}) {
       let data: TerrainData
       if (strokes.length) {
         data = generateTerrain(SEED, settings, { sculpt: strokes.map(({ t, place, r, a }) => ({ t, x: wrapCoord(place.x, size), z: wrapCoord(place.z, size), r, a })) })
-        sealSeam(data)
+        openGround(data)
         data.made = plain
       } else data = structuredClone(plain)
       ground.data = data

@@ -10,7 +10,8 @@ import type { Game } from '../../src/core/Game'
 import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
-import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { openGround } from './homeGround'
 import { SCULPT } from '../../src/world/terrain/sculpt'
 import { seaFrozen } from '../../src/world/terrain/seaIce'
 import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
@@ -27,8 +28,7 @@ function world(planet: string, seed: number) {
   const settings = { ...currentTerrainSettings() }
   const make = (hill?: { x: number; z: number; r: number; a: number }): TerrainData => {
     const data = generateTerrain(seed, settings, hill ? { sculpt: [{ t: SCULPT.raise, ...hill }], made: true } : {})
-    if (data.made) sealSeam(data.made)
-    sealSeam(data)
+    openGround(data)
     return data
   }
   const sea = { sea: seaLevel(), seaKind: worldSeaKind.value, frozen: seaFrozen() }, options = whaleSharkOptions(), before = make()

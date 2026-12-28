@@ -36,7 +36,7 @@ import { NotingSampler, changedGround, type GroundTiles } from '../../src/world/
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { mireLaid, mirePlants } from '../../src/world/terrain/mireFlora/planting'
-import { sealSeam } from '../../src/world/terrain/sampler'
+import { openGround } from './homeGround'
 import { SCULPT } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { forEachWildlifeMark, type WildlifeMark } from '../../src/world/wildlifeMarks'
@@ -62,7 +62,7 @@ function world(planet: string, seed: number) {
   let made: TerrainData | undefined
   const make = (how?: GenerateOptions): TerrainData => {
     const data = generateTerrain(seed, currentTerrainSettings(), how)
-    sealSeam(data)
+    openGround(data)
     if (made) data.made = made
     else made = data
     return data

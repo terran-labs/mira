@@ -13,7 +13,7 @@ import { faunaGround } from '../../src/world/terrain/faunaGround'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { changedGround, NotingSampler } from '../../src/world/terrain/groundTiles'
-import { sealSeam } from '../../src/world/terrain/sampler'
+import { openGround } from './homeGround'
 import { SCULPT, type SculptStamp } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 
@@ -22,7 +22,7 @@ it('keeps the high trail through a distant stroke and reuses the same goats when
   applyPlanet('alpine', seed, { nameSeed: 1, resetWorld: true, fresh: true })
   snapSeaLevel()
   const settings = currentTerrainSettings(), made = generateTerrain(seed, settings)
-  sealSeam(made)
+  openGround(made)
   const sampler = new NotingSampler(made), scene = new THREE.Scene()
   const game = { scene, camera: new THREE.PerspectiveCamera(), isPaused: false, add() {}, remove() {} } as unknown as Game
   function context(): WorldFaunaContext {
@@ -33,7 +33,7 @@ it('keeps the high trail through a distant stroke and reuses the same goats when
   let cast = createCast(context(), [MOUNTAIN_GOATS_CAST, ALPINE_BIG_CAST, GOLDEN_TROUT], keep)!
   const paint = (stamp: SculptStamp) => {
     const data = generateTerrain(seed, settings, { sculpt: [stamp] })
-    sealSeam(data)
+    openGround(data)
     data.made = made
     const changed = changedGround(sampler.data, data)!
     sampler.data = data
