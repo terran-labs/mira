@@ -63,8 +63,8 @@ export interface SpawnPoint {
  */
 export interface MeetPose {
   x: number; y: number; z: number; yaw: number; pitch: number; near: number
-  /** Vertical field of view in degrees while holding a wide-screen visit. */
-  fov?: number
+  /** Vertical field of view in degrees while holding a wide-screen visit, and while holding one on an upright screen. */
+  fov?: number; uprightFov?: number
   /** How many times as far from the animal the lens stands where motion is reduced. */
   still?: number
   /** True when the lens stays anchored over a stationary site (such as a sand circle) instead of sliding with the animal (#1259). */

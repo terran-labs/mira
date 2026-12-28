@@ -86,6 +86,8 @@ interface Found extends Place {
   lensCost?(angle: number, back: number, looks: NonNullable<Whereabouts['looks']>): number
   /** It lives among trees: a lens pays for the boughs before it, and another of its family is met while they cover it. */
   openly?: true
+  /** The narrowest its picture may be drawn, in degrees from top to bottom, on a wide screen and on an upright one (`closeUp`). */
+  close?: { wide: number; upright: number }
   /** Which of its `looks`, the first and the last, are most likely the visitor's first seconds (`meetSteps` says, for one met `openly`). */
   visit?: readonly [number, number]
   /** Signed angles from its face towards its work, in order of preference, in radians. */
@@ -365,8 +367,9 @@ function sight(ground: MeetGround, eye: Place, to: Place, over: number, girth?: 
   return true
 }
 
-function lensTangent(fov: number | undefined, aspect: number) {
-  return fov !== undefined && aspect >= 1 && fov > 0 && fov < 180 ? Math.tan(fov * Math.PI / 360) : MEET_LENS
+function lensTangent(pose: { fov?: number; uprightFov?: number }, aspect: number) {
+  const fov = aspect >= 1 ? pose.fov : pose.uprightFov
+  return fov !== undefined && fov > 0 && fov < 180 ? Math.tan(fov * Math.PI / 360) : MEET_LENS
 }
 
 /** Where a point shows through a lens: its share of the width from the left and of the height from the bottom, and how far before the lens it is, metres. */
@@ -374,7 +377,7 @@ export function meetThrough(pose: MeetPose, x: number, y: number, z: number, asp
   const dx = size ? wrapCoord(x - pose.x, size) : x - pose.x, dz = size ? wrapCoord(z - pose.z, size) : z - pose.z, dy = y - pose.y
   const along = -Math.sin(pose.yaw) * dx - Math.cos(pose.yaw) * dz, across = Math.cos(pose.yaw) * dx - Math.sin(pose.yaw) * dz
   const c = Math.cos(pose.pitch), s = Math.sin(pose.pitch), ahead = along * c + dy * s
-  const lens = lensTangent(pose.fov, aspect)
+  const lens = lensTangent(pose, aspect)
   return { at: .5 + across / (2 * ahead * lens * aspect), up: .5 + (dy * c - along * s) / (2 * ahead * lens), ahead }
 }
 
@@ -392,13 +395,13 @@ function showsHull(pose: MeetPose, at: Place, aspect: number, size?: number): bo
  * behind it, 0 neither. By the angle its disc covers, since it is asked of every lens that is tried. `by` is how far the lens has gone
  * with an animal that walks: there it keeps out of the vehicle, and what else it passes on the way counts as 1.
  */
-function bars(pose: { x: number; z: number; yaw: number; fov?: number }, car: { x: number; z: number }, aspect: number, back: number, size?: number, by?: { x: number; z: number }): 0 | 1 | 2 {
+function bars(pose: { x: number; z: number; yaw: number; fov?: number; uprightFov?: number }, car: { x: number; z: number }, aspect: number, back: number, size?: number, by?: { x: number; z: number }): 0 | 1 | 2 {
   let dx = car.x - pose.x - (by?.x ?? 0), dz = car.z - pose.z - (by?.z ?? 0)
   if (size) { dx = wrapCoord(dx, size); dz = wrapCoord(dz, size) }
   const off = Math.hypot(dx, dz)
   if (off < CROWD_LENS) return by && off > HULL + HULL_ROOM / 2 ? 1 : 2
   const along = -Math.sin(pose.yaw) * dx - Math.cos(pose.yaw) * dz, across = Math.cos(pose.yaw) * dx - Math.sin(pose.yaw) * dz
-  if (Math.abs(Math.atan2(across, along)) > Math.atan(lensTangent(pose.fov, aspect) * aspect) + Math.asin(HULL / off)) return 0
+  if (Math.abs(Math.atan2(across, along)) > Math.atan(lensTangent(pose, aspect) * aspect) + Math.asin(HULL / off)) return 0
   return !by && off < back + HULL ? 2 : 1
 }
 /** How far round an animal has turned from the way it faced, radians. */
@@ -554,7 +557,7 @@ export function meetView(view: NonNullable<MeetAbout['view']>, bodies: readonly 
   const x = near(entry.x), z = near(entry.z), y = footing(ground, x, z, EASY, MEET_BERTH)
   if (!Number.isFinite(y)) return undefined
   const dx = near(x - eye.x), dz = near(z - eye.z), room = Math.hypot(dx, dz) - HULL - HULL_ROOM / 2, high = eye.y - ground.heightAt(near(eye.x), near(eye.z))
-  const lens = lensTangent(view.fov, aspect)
+  const lens = lensTangent(view, aspect)
   const turned = aspect < 1 ? 0 : Math.atan((.5 - LENS_AT) * 2 * lens * aspect), spot = { x, y, z }
   let pose: MeetPose | undefined
   for (let back = 0; back <= room; back += .5) {
@@ -693,6 +696,40 @@ function openViews(ground: MeetGround, animal: Whereabouts, aspect: number): num
   }
   return open
 }
+/** A wide screen's right is covered by the panel past this share of its width. */
+const PANEL = .72
+/**
+ * The same lens with a narrower field, for a family that stands small in its picture (`close`): the eye stays where it is, and the new
+ * picture is cut out of the old one, so nothing can come into it that was not there. As narrow as wanted where the animal and all of
+ * its family who were whole stay whole over the first seconds of the visit, and wider for a family that stands further apart.
+ */
+function closeUp(pose: MeetPose, animal: Whereabouts, aspect: number, size?: number): MeetPose {
+  const { close, looks = [animal], tall = 0, visit: [from, to] = VISIT_NOW } = animal
+  if (!close) return pose
+  const near = (d: number) => size ? wrapCoord(d, size) : d, upright = aspect < 1, [low, high] = wholeIn(aspect)
+  const times = looks.filter((_, i) => i >= from && i <= to && i % 2 === 0)
+  /** Who of the family is whole in it at each of those moments, and whether left of the panel. */
+  const who = (lens: MeetPose) => (times.length ? times : [animal]).map(now => {
+    const y = now.y ?? animal.y, eye = { ...lens, x: lens.x + near(now.x - animal.x), y: lens.y + y - animal.y, z: lens.z + near(now.z - animal.z) }
+    return [{ ...now, y, tall }, ...now.herd ?? []].map(({ x, z, y: feet = y, hx = 0, hz = 0, tall: height = tall }) => {
+      const at = [-.7, .7].flatMap(end => [0, height].map(over => meetThrough(eye, eye.x + near(x - eye.x) + hx * height * end, feet + over, eye.z + near(z - eye.z) + hz * height * end, aspect)))
+      return !at.every(one => one.ahead > .3 && one.at > .02 && one.at < .98 && one.up > low && one.up < high) ? 0 : !upright && at.some(one => one.at > PANEL) ? 1 : 2
+    })
+  })
+  const before = who(pose), dx = near(pose.x - animal.x), dz = near(pose.z - animal.z), wide = Math.atan(MEET_LENS * aspect), tallest = Math.atan(MEET_LENS)
+  for (let fov = upright ? close.upright : close.wide; fov < 78; fov += 4) {
+    const lens = Math.tan(fov * Math.PI / 360), turned = upright ? 0 : Math.atan((.5 - LENS_AT) * 2 * lens * aspect)
+    const pitch = Math.atan2(animal.y - pose.y, Math.hypot(dx, dz) * Math.cos(turned)) - Math.atan((footOf(aspect) - .5) * 2 * lens)
+    if (Math.abs(pitch - pose.pitch) + Math.atan(lens) > tallest) continue
+    for (const aside of [0, 3, -3, 6, -6, 9, -9, 12, -12, 16, -16]) {
+      const yaw = Math.atan2(dx, dz) - turned + aside * Math.PI / 180, off = yaw - pose.yaw
+      if (Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) + Math.atan(lens * aspect) > wide) continue
+      const tried: MeetPose = { ...pose, yaw, pitch, ...(upright ? { uprightFov: fov } : { fov }) }, after = who(tried)
+      if (before.every((all, i) => all.every((one, k) => after[i][k] >= one))) return tried
+    }
+  }
+  return pose
+}
 /** Every how many of its `looks` a family's picture is asked about; and past what angle off the way its face looks a lens sees an animal's back, radians. */
 const JUDGED = 3, BACK = 100 * Math.PI / 180
 /** What a picture costs that never holds the animal with its `company`: more than a vehicle behind them (`IN_MINE`), since two whole go before that. */
@@ -711,7 +748,7 @@ function companyIn(ground: MeetGround, pose: MeetPose, animal: Whereabouts, aspe
   if (!company) return 1
   const times = looks?.length ? looks.filter((_, i) => i % JUDGED === 0) : [animal], [low, high] = wholeIn(aspect)
   let sum = 0
-  const cos = Math.cos(pose.yaw), sin = Math.sin(pose.yaw), wide = lensTangent(pose.fov, aspect) * aspect
+  const cos = Math.cos(pose.yaw), sin = Math.sin(pose.yaw), wide = lensTangent(pose, aspect) * aspect
   for (const [i, now] of times.entries()) {
     if (sum + times.length - i <= atLeast * times.length) return 0
     // The lens goes with the animal it was made for.
@@ -1767,6 +1804,8 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
   const covers = (seen: Whereabouts, pose?: MeetPose) => pose ? coveredBy(ground, seen, pose) : 0
   /** For the console, so that a picture and a number can be laid side by side. */
   const said = (seen: Whereabouts, pose?: MeetPose) => seen.openly && pose ? `, ${Math.round(covers(seen, pose) * 100)} % behind boughs` : ''
+  /** The picture as it is drawn. Every place was chosen by the whole field, of which this is a part. */
+  const drawn = (seat: MeetSpot, seen: Whereabouts): MeetSpot => seat.pose && seen.close ? { ...seat, pose: closeUp(seat.pose, seen, aspect ?? MEET_ASPECT, ground.size) } : seat
   const find = function* (name: string, met: Whereabouts, its: MeetAbout | undefined) {
     const seen = lookedAt(name, met), crowd = yield* crowdAt(met, (car, shape) => lensBy(car, seen, shape))
     const apart = crowd && (yield* findSteps(seen, ground, aspect, its, crowd))
@@ -1893,7 +1932,7 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
       const { met, its, spot } = which, seen = lookedAt(which.name, met)
       const told = (one: Seated) => {
         frame(one.spot)
-        return reply(met, one.spot, `${one.spot.distance.toFixed(0)} m from it${one.spot.pose ? '' : ', from behind the vehicle'}${which.name === animal ? '' : first.instead ? ', met in its place' : ', met in place of its neighbour'}${one.how}${said(seen, one.spot.pose)}`, which.name, its, one.beside)
+        return reply(met, drawn(one.spot, seen), `${one.spot.distance.toFixed(0)} m from it${one.spot.pose ? '' : ', from behind the vehicle'}${which.name === animal ? '' : first.instead ? ', met in its place' : ', met in place of its neighbour'}${one.how}${said(seen, one.spot.pose)}`, which.name, its, one.beside)
       }
       // Somebody who stands by another band looks at that one, not at the one met here; and whoever stands by one at any of its grown ones.
       const elsewhere: SeatLens[] = []
@@ -1927,5 +1966,5 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
   if (!spot || silent) return { animal: { x: here.x, y: here.y, z: here.z }, home, hour }
   frame(spot)
   const how = `${spot.pose ? '' : spot.seen ? ', from behind the vehicle' : ', where the ground may hide it'}${best.name === animal ? '' : first.instead ? ', met in its place' : ', met in place of its neighbour'}${row ? ', in a row with those there' : ''}${said(lookedAt(best.name, met), spot.pose)}`
-  return reply(met, spot, `${spot.distance.toFixed(0)} m from it${how}`, best.name, its, row)
+  return reply(met, drawn(spot, lookedAt(best.name, met)), `${spot.distance.toFixed(0)} m from it${how}`, best.name, its, row)
 }

@@ -495,6 +495,30 @@ describe('the camera of a link', () => {
     } finally { end() }
   })
 
+  it('takes an upright screen its own angle, and gives it back when leaving the link', () => {
+    const { chase, lens, dt, end } = parked()
+    try {
+      const normal = lens.fov, both = { ...visit, fov: 47, uprightFov: 62 }
+      for (const aspect of [PHONE, DESKTOP, PHONE]) {
+        chase.holdPose(both)
+        lens.aspect = aspect
+        chase.update(dt)
+        expect(lens.fov).toBe(aspect < 1 ? 62 : 47)
+        const point = new THREE.Vector3(0, 0, -7), expected = meetThrough(both, point.x, point.y, point.z, aspect)
+        lens.updateMatrixWorld()
+        expect(point.project(lens).y).toBeCloseTo(expected.up * 2 - 1, 10)
+      }
+      chase.releaseArm()
+      let last = lens.fov
+      for (let i = 0; i < 90; i++) {
+        chase.update(dt)
+        expect(Math.abs(lens.fov - last)).toBeLessThan(1)
+        last = lens.fov
+      }
+      expect(lens.fov).toBe(normal)
+    } finally { end() }
+  })
+
   it('leaves the ordinary lens and projection intact every frame of a visit without a field of view', () => {
     const { chase, lens, dt, end } = parked()
     try {

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { meetReply, type MeetGround, type Whereabouts } from '../../src/world/creatures/meet'
+import { meetReply, meetThrough, type MeetGround, type Whereabouts } from '../../src/world/creatures/meet'
 import { behindBoughs, boughsOf, type Stood } from '../../src/world/terrain/conifers/boughs'
 import { CONIFER_VARIANTS } from '../../src/world/terrain/conifers/coniferVariants'
 import { coniferVariants } from '../../src/world/terrain/conifers/coniferForest'
@@ -41,4 +41,25 @@ it('meets a cub in the open while boughs hide the mother, and the mother while n
   if (!open?.position || !hidden?.position) throw Error('no start on a flat meadow')
   expect(open.pose && open.follow).toBe('black-bear')
   expect(hidden.pose && hidden.follow).toBe('black-bear:1')
+})
+
+// On a computer the family stood a tenth of the picture high and dark under the firs, and had to be looked for (28 December 2026).
+it('draws a family that stands together closer, from the same place, and never leaves one of them out for it', () => {
+  const flat = { heightAt: () => 0, liquidHeightAt: () => -Infinity, lavaAt: () => false, upAt: () => 1 } satisfies MeetGround
+  const family = (apart: number, close: Whereabouts['close']) => (_t: number, name = 'black-bear'): Whereabouts => {
+    const all = [0, 1, 2].map(i => ({ x: i * apart, y: 0, z: i, hx: 0, hz: 1, tall: i ? .65 : 1.14 })), i = name === 'black-bear' ? 0 : Number(name.slice(-1))
+    return { ...all[i], herd: all.filter((_, k) => k !== i), keep: 8, long: 1.95, company: 2, openly: true, close, about: () => ({ home: 0, way: [] }) }
+  }
+  for (const aspect of [1.6, 390 / 844]) for (const apart of [1.2, 2.5, 5]) {
+    const shot = (margin: number, close?: Whereabouts['close']) => {
+      const start = meetReply('black-bear', family(apart, close), 0, flat, aspect)
+      if (!start?.position || !start.pose) throw Error('no lens on a flat meadow')
+      const { pose } = start, all = family(apart, close)(0), whole = [all, ...all.herd!].map(one => [0, one.tall!].every(up => { const at = meetThrough(pose, one.x, up, one.z!, aspect); return Math.min(at.at, 1 - at.at, at.up, 1 - at.up) > margin }))
+      return { pose, whole, high: meetThrough(pose, 0, 1.14, 0, aspect).up - meetThrough(pose, 0, 0, 0, aspect).up }
+    }
+    const far = shot(aspect < 1 ? .33 : .1), near = shot(0, { wide: 47, upright: 62 }), say = `${apart} m apart on ${aspect}`
+    expect([near.pose.x, near.pose.y, near.pose.z], say).toEqual([far.pose.x, far.pose.y, far.pose.z])
+    expect(near.whole.map((one, i) => one || !far.whole[i]), say).toEqual([true, true, true])
+    if (apart < 2) expect(near.high / far.high, say).toBeGreaterThan(aspect < 1 ? 1.1 : 1.25)
+  }
 })

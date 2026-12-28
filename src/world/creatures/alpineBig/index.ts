@@ -291,8 +291,9 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
       // with the chosen animal and give two arrivals the same parking spot.
       return {
         ...family[bear], herd: family.filter((_, i) => i !== bear),
-        keep: MEET_BIG, long: bear ? .95 : 1.95, company: 2, openly: true,
-        about: () => ({ home: valley.sites.bears!.x, way: planWay(plan, bears, time, ground) }),
+        keep: MEET_BIG, long: bear ? .95 : 1.95, company: 2, openly: true, close: { wide: 47, upright: 62 },
+        // Their round is the room's clock and not the sun's, so the hour is free: noon, when the firs' shade is shortest.
+        about: () => ({ home: valley.sites.bears!.x, hour: 12, way: planWay(plan, bears, time, ground) }),
       }
     }
     const which = memberOf(animal, 'elk')
