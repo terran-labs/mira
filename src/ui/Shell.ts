@@ -413,7 +413,7 @@ export class Shell implements System {
   private alpineSwitchRoom?: string
   onPreconnect?: (galaxyId: string) => void
   /** What this player has made by hand in a world they are not in yet (#542). */
-  handWorkOf?: (planetId: string, seed: number, nameSeed: number | undefined) => HandWork
+  handWorkOf?: (planetId: string, seed: number) => HandWork
   onCancelPreconnect?: () => void
   onLeaveWorld?: () => void
   onSwitchPublicWorld?: (recipeId: string, timeOfDay?: number, address?: string, preset?: { seed: number; nameSeed: number }) => boolean
@@ -2527,7 +2527,7 @@ export class Shell implements System {
    * into the follow camera's own place behind the vehicle, which takes over from there. A
    * player who has seen it before gets a quicker drop; a tap, click or key lands at once.
    */
-  private async descent(galaxyId: string, underLight?: () => void | boolean, exactSeed?: number, freshAlpine = this.isFreshAlpineSelection(galaxyId), exactName?: number): Promise<void> {
+  private async descent(galaxyId: string, underLight?: () => void | boolean, exactSeed?: number, freshAlpine = this.isFreshAlpineSelection(galaxyId)): Promise<void> {
     if (this.dropping) return
     const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     const game = document.getElementById('game'), root = this.element, camera = this.cinematic, galaxy = this.galaxy!
@@ -2545,7 +2545,7 @@ export class Shell implements System {
     // terrain worker preparation (when switching planets/seeds) with the galaxy dive.
     // Runs strictly after Play / planet tap, never in the idle lobby (#151).
     this.game.prefetchEntryFleet?.()
-    this.prepareDescentTerrain(galaxyId, exactSeed, freshAlpine, exactName)
+    this.prepareDescentTerrain(galaxyId, exactSeed, freshAlpine)
     // The browser's shader compilers are idle for the whole dive. With gfx.entryTapPipelines on, hand
     // them what this planet's last entry asked for (#904). Off by default: this does nothing.
     this.game.requestTapPipelines?.(galaxyId.split('~')[0], exactSeed ?? this.galaxyWorlds.find(w => w.id === galaxyId)?.seed)
@@ -4396,7 +4396,7 @@ export class Shell implements System {
     if (flight) {
       // The claim is a known new target. Borrow the globe for the flight, then restore its public map.
       const release = recipe === 'alpine' ? this.galaxy?.savedWorldTarget(recipe, world.seed, freshAlpineSettings(), address) : undefined
-      try { await this.descent(recipe, join, world.seed, recipe === 'alpine', world.nameSeed) } finally { release?.() }
+      try { await this.descent(recipe, join, world.seed, recipe === 'alpine') } finally { release?.() }
     } else {
       this.galaxy?.setSurfaceWorld(recipe)
       await this.enterWithoutFlight(join, true)
@@ -5765,7 +5765,7 @@ export class Shell implements System {
   private linksTop = 0
   /** The worlds the galaxy shows, each with the seed and name picking it leads to. */
   private galaxyWorlds: GalaxyWorld[] = []
-  private prepareDescentTerrain(galaxyId: string, exactSeed: number | undefined, sierra: boolean, exactName?: number): void {
+  private prepareDescentTerrain(galaxyId: string, exactSeed: number | undefined, sierra: boolean): void {
     const prepare = (this.ground as { prepare?(seed: number, settings?: TerrainSettings, work?: HandWork): Promise<void> } | undefined)?.prepare
     if (typeof prepare !== 'function') return
     const world = this.galaxyWorlds?.find(w => w.id === galaxyId)
@@ -5786,7 +5786,7 @@ export class Shell implements System {
       }
     }
     // Its own hills, roads and plants, never those of the world left behind: made with those, it is made a second time under the dive.
-    const work = this.handWorkOf?.(targetId, targetSeed, exactSeed === undefined ? world.nameSeed : exactName)
+    const work = this.handWorkOf?.(targetId, targetSeed)
     // A waiting tap has already built this world.
     if (targetSeed === worldSeed.value && terrainKey(targetSeed, target, work) === terrainKey(targetSeed, currentTerrainSettings())) return
     void prepare.call(this.ground, targetSeed, target as TerrainSettings, work)
