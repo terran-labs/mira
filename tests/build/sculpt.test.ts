@@ -13,7 +13,7 @@ import { settingsForRecipe } from '../../src/world/planetMap'
 import { wrapCoord } from '../../shared/wrap'
 import { sealSeam } from '../../src/world/terrain/sampler'
 import { defaultTerrainSettings } from '../../src/world/terrain/settings'
-import { SCULPT, applyPonds, applySculpt, parseSculpt, pondRefusal, pondSearch, searchPond, sculptKey, type SculptStamp } from '../../src/world/terrain/sculpt'
+import { POND_WET, SCULPT, applyPonds, applySculpt, parseSculpt, pondRefusal, pondSearch, searchPond, sculptKey, type SculptStamp } from '../../src/world/terrain/sculpt'
 
 function flat(n = 65, cell = 4): TerrainData {
   return { resolution: n, cell, size: (n - 1) * cell, heights: new Float32Array(n * n).fill(10) } as unknown as TerrainData
@@ -155,7 +155,7 @@ describe('a poured pond', () => {
       const before = d.heights.slice(), n = d.resolution, half = d.size / 2
       expect(pondRefusal(d, 100, 0, r), label).toBeNull()
       applyPonds(d, [{ t: SCULPT.pond, x: 100, z: 0, r, a: 0 }])
-      expect(wet(d, 100, 0, r), label).toBeGreaterThan(0.2)
+      expect(wet(d, 100, 0, r), label).toBeGreaterThan(POND_WET)
       let steepest = 0
       for (let i = 1; i < n - 1; i++) for (let j = 1; j < n - 1; j++) {
         const k = i * n + j
@@ -187,7 +187,7 @@ describe('a poured pond', () => {
       const yes = pondRefusal(d, x, z, 24) === null
       applyPonds(d, [{ t: SCULPT.pond, x, z, r: 24, a: 0 }])
       expect(d.lava.pools.length - own, `${Math.round(x)}, ${Math.round(z)}`).toBe(yes ? 1 : 0)
-      if (yes) { poured++; expect(wet(d, wrapCoord(x, d.size), wrapCoord(z, d.size), 24)).toBeGreaterThan(0.2) }
+      if (yes) { poured++; expect(wet(d, wrapCoord(x, d.size), wrapCoord(z, d.size), 24)).toBeGreaterThan(POND_WET) }
       d.lava.pools.length = own
       d.heights.set(keep)
     }

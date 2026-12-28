@@ -69,10 +69,11 @@ const POND_DIG = 10, POND_DIG_SHARE = 0.6
 /**
  * What stands in a pond's reach keeps its ground, and the water laps round it: up to this share of the
  * pond, its firm ground (hold over FIRM) at least this far out of the water, m. Ground held back from
- * a deeper dig than this, m, would be left as a wall. At least a fifth of the circle must be water,
- * or the pour would look like nothing happened.
+ * a deeper dig than this, m, would be left as a wall.
  */
-const POND_ISLAND = 0.5, FIRM = 0.98, ISLAND_DRY = 0.3, ISLAND_DIG = 5, POND_WET = 0.2
+const POND_ISLAND = 0.5, FIRM = 0.98, ISLAND_DRY = 0.3, ISLAND_DIG = 5
+/** The least part of a pond's circle that must be water, or the pour would look like nothing happened. */
+export const POND_WET = 0.2
 /** Less than this is not digging, m. */
 const TOUCHED = 0.05
 /**
