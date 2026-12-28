@@ -72,7 +72,7 @@ import {
   BUTTRESS_HEIGHT, CRAG_FREQUENCY, CRAG_HEIGHT, MACRO_FADE, MACRO_FROM, MACRO_FULL, MACRO_GAIN, MACRO_TO, SPECULAR_AA_CAP, SPECULAR_AA_GAIN,
   STRATA_BIG, STRATA_FREQUENCY, STRATA_HEIGHT, STRATA_MID, STRATA_RATE,
 } from './macroRelief'
-import { caveAccessAt, daylightAt } from '../sky/terminatorNodes'
+import { caveAccessAt, daylightAt, setSunWall } from '../sky/terminatorNodes'
 import { caveInside, caveMinimumRadiance, setTerrainSkyHeight } from './caves/skyAccessNodes'
 import { graniteSurfaceNodes, outdoorMinimum } from './alpineCliffs/surface'
 import { SNOW_SHARE, SNOW_TINT, subsurfaceU, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
@@ -3377,11 +3377,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // or Mobile Cinematic/Ultra; snowless worlds and Mobile <= High keep standard PhysicalLightingModel
   // (retaining bright snow albedo + blue shadow tint via curSnowShadowAmt).
   const useSnowSss = () => biomeSnow && !leanMobile
+  // The land's own smooth normal, before any relief: what the headlights (#1278) and the sun (#1489) ask first.
+  const baseHeadlightNormal: GroundNode = clipmap?.viewNormal ?? normalViewGeometry
   const applyLightingModel = () => {
     if (useSnowSss()) {
-      useSubsurfaceLighting(material, base.snow.mul(float(1).sub(curRoadPad.paved)).mul(SNOW_SHARE), SNOW_TINT, true)
+      const snow = base.snow.mul(float(1).sub(curRoadPad.paved))
+      useSubsurfaceLighting(material, snow.mul(SNOW_SHARE), SNOW_TINT, true)
+      setSunWall(material, { normal: baseHeadlightNormal, keeps: snow })
     } else {
       const glowing = rich && curGlacial && !leanMobile
+      setSunWall(material, { normal: baseHeadlightNormal, keeps: glowing ? curGlacial!.held : null })
       material.setupLightingModel = rich && curGlacial
         ? curGlacial.setupLightingModel
         : biomeKalraith || biomeSeam ? openGlassLighting(vec3(surfaceNormal).y, curKalraithObs, curRoadPad.paved)
@@ -3466,7 +3471,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   material.userData.ownNightMinimum = true
   // Expose the unperturbed geometric normal so grazing vehicle headlights blend cleanly without
   // screen-space bump-normal zebra/diffractive streaks (#1278).
-  const baseHeadlightNormal: GroundNode = clipmap?.viewNormal ?? normalViewGeometry
   ;(material as unknown as { headlightBaseNormal?: GroundNode }).headlightBaseNormal = baseHeadlightNormal
   const caveGroundMinimum: GroundNode = Fn(() => {
     const out = vec3(0).toVar()
