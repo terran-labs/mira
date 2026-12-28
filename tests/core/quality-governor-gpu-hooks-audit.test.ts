@@ -109,8 +109,9 @@ describe('QualityGovernor and QualityController non-finite guards', () => {
       removeEventListener() {},
     }
     const q = new QualityController()
-    ;(globalThis as unknown as { window: { devicePixelRatio: number; removeEventListener(): void; dispatchEvent(): boolean } }).window = {
+    ;(globalThis as unknown as { window: { devicePixelRatio: number; addEventListener(): void; removeEventListener(): void; dispatchEvent(): boolean } }).window = {
       devicePixelRatio: 1,
+      addEventListener() {},
       removeEventListener() {},
       dispatchEvent() { return true },
     }
