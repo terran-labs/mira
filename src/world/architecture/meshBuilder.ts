@@ -150,6 +150,7 @@ class MeshCollector {
   private readonly solids: [number, number][] = []
   private readonly guardPos: number[] = []
   private readonly guardIdx: number[] = []
+  private readonly rails: GuardRail[] = []
   private readonly shellPos: number[] = []
   private readonly shellIdx: number[] = []
   /** While set, colliding triangles go to the two-sided shell collider (dome glass, #542). */
@@ -212,8 +213,6 @@ class MeshCollector {
     if (this.clearanceOnly) return
     for (const [a, b, c] of triangles) this.guards.addSurface(this.clearance.owner, a, b, c, section)
   }
-
-  private readonly rails: GuardRail[] = []
 
   *emitGuards(lod: SpaceBaseLod): Generator<SliceStep, void> {
     const edges = this.guards.exposedEdges()
