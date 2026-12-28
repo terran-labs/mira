@@ -380,17 +380,22 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
       const flare = rise.mul(float(2).sub(rise)).mul(.86).add(.14)
       const lateral = q.x.div(flare).toVar()
       If(lateral.abs().lessThan(1), () => {
-        // Round the lip over each tear, then feather the outer quarter on all three edges.
-        const n = mx_fractal_noise_float(vec3(lateral.mul(2.6).add(seed.mul(26)), ageFrac.mul(.6), seed.mul(9)), 1, 2, .5).toVar()
-        const arch = float(1).sub(lateral.mul(lateral)).max(0).sqrt()
-        const lip = arch.mul(.35).add(.63).sub(smoothstep(-.04, .54, n).mul(.31))
+        // Eight rounded fingers. Noise shifts their spacing and the seed picks one
+        // of the inner gaps where the sheet tears almost down to the toes.
+        const n = mx_fractal_noise_float(vec3(lateral.mul(6.55).add(seed.mul(26)), ageFrac.mul(.42), seed.mul(9)), 2, 2, .21).toVar()
+        const phase = lateral.mul(4).add(n.mul(.15))
+        const finger = float(.5).sub(cos(phase.mul(2 * Math.PI)).mul(.5)).toVar()
+        const tip = sin(lateral.mul(9.96).add(seed.mul(42)).add(n)).mul(.225).add(.775)
+        const gap = seed.mul(5).floor().sub(2).mul(.25)
+        const base = smoothstep(.035, .185, lateral.sub(gap).abs()).mul(.30).add(.14).add(n.mul(.08))
+        const lip = mix(base, tip, finger)
         const height = rise.div(lip).toVar()
-        const film = float(1).sub(smoothstep(.75, 1, height.max(lateral.abs())))
-        const rim = smoothstep(.42, .79, height)
-        const threads = smoothstep(-.3, .36, n.negate().sub(ageFrac.mul(.12)))
-        const foam = rim.max(threads.mul(.68)).toVar()
+        const film = float(1).sub(smoothstep(.90, 1, height.max(lateral.abs())))
+        const rim = smoothstep(.74, .91, height)
+        const threads = smoothstep(.23, .54, n).mul(finger)
+        const foam = rim.max(threads.mul(.72)).toVar()
         const colour = mix(mix(tint, vec3(.45,.79,.93), .6), vec3(1.18,1.20,1.22), foam)
-        const alpha = film.mul(foam.mul(.73).add(.24)).mul(b.w).mul(smoothstep(0,.17,rise))
+        const alpha = film.mul(foam.mul(.82).add(.12)).mul(b.w).mul(smoothstep(0,.17,rise))
         out.assign(vec4(colour, alpha.mul(smoothstep(.55, 1.1, vDist))))
       })
     }).ElseIf(foot, () => {
