@@ -43,7 +43,7 @@ export function hudGrain(x: number, y: number) {
     const distance = early * (1 - progress) - (1 - late) * progress
     const t = clamp(.5 + distance / .14)
     const detail = start.detail + (end.detail - start.detail) * progress
-    const spark = clamp((detail - .6) / .3) * .65 + .85 * pixel ** 5
+    const spark = clamp((detail - .6) / .3) * .8 + 1.15 * pixel ** 3
     return { coverage: t * t * (3 - 2 * t), light: clamp(spark) * clamp(1 - Math.abs(distance) / .14) * Math.sin(Math.PI * progress) }
   }
 }
@@ -122,12 +122,14 @@ export function scanHud(shell: HTMLElement, rail: HTMLElement, show: boolean, im
   }
   const motion = rail.animate({ opacity: [1, 1], visibility: ['visible', 'visible'] }, timing)
   layers.push(motion)
-  const size = `${frames * 100}% ${height}px`
+  // Sample two CSS pixels inside each frame. Otherwise bilinear filtering
+  // borrows the preceding frame's opaque right edge after the left edge is gone.
+  const size = `calc(${frames * 100}% + ${frames * 4}px) 256px`
   let row = 0
   function dissolve(el: HTMLElement, left: boolean) {
     if (el.hidden) return
     const y = ++row * 53 % height
-    const position = [`0% ${y}px`, `100% ${y}px`]
+    const position = [`calc(0% - 2px) ${y}px`, `calc(100% + 2px) ${y}px`]
     if (left) position.reverse()
     const mask = left ? `${images.mask}, linear-gradient(black,black)` : images.mask
     layers.push(el.animate({
