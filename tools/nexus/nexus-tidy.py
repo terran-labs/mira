@@ -1058,6 +1058,9 @@ def tidy_trees(look, late):
 
     def ask_git(what, *args):
         return subprocess.run(['git', '-C', str(REPO), 'worktree', what, *map(str, args)], capture_output=True, text=True, timeout=300).returncode
+
+    def head_of(p):
+        return subprocess.run(['git', '-C', str(p), 'rev-parse', 'HEAD'], capture_output=True, text=True, timeout=60).stdout.strip() or 'none'
     for p in sorted(top.iterdir()) if top else ():
         if p.name in ('kept', '.keep') or p.name in waits or p.is_symlink() or not (p / '.git').is_file():
             continue
@@ -1067,22 +1070,30 @@ def tidy_trees(look, late):
         # Without its optional locks: git would write its index anew, and the checkout would look used.
         r = subprocess.run(['git', '--no-optional-locks', '-C', str(p), 'status', '--porcelain', '--ignored'], capture_output=True, text=True, errors='replace', timeout=120)
         more = [line for line in r.stdout.splitlines() if line.strip() != '!! node_modules/']
-        busy = in_use(top)
+        busy, head = in_use(top), head_of(p)
         why = ('git cannot read it' if r.returncode else 'something of its own in it' if more else 'lsof did not answer' if busy is None else 'in use' if p.name in busy
                else 'named by a job' if wanted(TREES.name, p.name)
-               else 'its commit is on no branch here' if not on_a_branch(subprocess.run(['git', '-C', str(p), 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip() or 'none') else '')
+               else 'its commit is on no branch here' if not on_a_branch(head) else '')
         if not why and not look:
-            # As aside() does it, but git moves it, because it knows where each one lies. It asks for changes once more before it deletes.
-            to = top / f'.{p.name}.goes'
+            # As aside() does it, but git moves it, because it knows where each one lies. It asks for changes once more before it deletes, but not for a
+            # commit that came meanwhile, so that is asked here, where nobody looks for it any more. Git would move it into a folder that is in the way.
+            to, at = top / f'.{p.name}.goes', p.name
             with nexus_keep.locked():
-                why = 'named by a job' if wanted(TREES.name, p.name) else 'git refused' if ask_git('move', p, to) else ''
-            if not why and ask_git('remove', to):
-                why = 'git refused'
-                ask_git('move', to, p)
-        if why:
+                why = 'named by a job' if wanted(TREES.name, p.name) else 'git refused' if os.path.lexists(to) or ask_git('move', p, to) else ''
+            if not why:
+                why = 'changed meanwhile' if head_of(to) != head else 'git refused' if ask_git('remove', to) else ''
+                if why:
+                    with nexus_keep.locked():
+                        if os.path.lexists(p) or ask_git('move', to, p):
+                            at = to.name
+                            print(f'{p.name} could not go ({why}) nor be put back in its place. It is {to}')
+                else:
+                    noted(f'{TREES.name}/{p.name}', 0, 0, f'git worktree add --detach {p} {head}')
+            if why:
+                stay[why] = stay.get(why, []) + [at]
+        elif why:
             stay[why] = stay.get(why, []) + [p.name]
-        else:
-            count += 1
+        count += not why
     print(f"{'would remove' if look else 'removed'} {count} checkouts, and stay: {stay or 'none'}")
 
 

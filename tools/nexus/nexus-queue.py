@@ -549,7 +549,7 @@ def needs_of(job, said):
 
 def say_what_went(text):
     """Tell whoever adds a job which of the things it names nexus-tidy.py has removed: it would fail when its turn comes."""
-    named = {f'{a}/{n}' for a, n in re.findall(r'(?<![\w.-])(bundles|mira-in|npc-out|mira-tmp|mira-logs|mira-builds)/([\w.~+@-]*\w)', text)}
+    named = {f'{a}/{n}' for a, n in re.findall(r'(?<![\w.-])(bundles|mira-in|npc-out|mira-tmp|mira-logs|mira-builds|mira-wt\.noindex)/([\w.~+@-]*\w)', text)}
     gone = {n for n in named if not (HOME / n).exists()}
     log = ROOT / 'tidied.tsv'
     for n in sorted(gone & {line.split('\t')[1] for line in log.read_text(errors='replace').splitlines() if line.count('\t') > 3} if gone and log.exists() else ()):
