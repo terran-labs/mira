@@ -54,15 +54,16 @@ import {
   time, uniform, vec2, vec3, vec4, wgslFn, positionWorld,
 } from 'three/tsl'
 import { enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
+import { FarGroup } from '../../core/farGroup'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { defineParam } from '../../../shared/params'
-import { wrapDelta } from '../../../shared/wrap'
+import { wrapDelta, wrapDistance } from '../../../shared/wrap'
 import { effectiveSubsystemCeiling } from '../../core/captureLimits'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { qualityLevel, resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
-import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
+import { applyCurve, horizonState, lowestHeight, markStaticCurveTree, overHorizonFrom } from '../curve'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { solidGeometry } from './BenthicReef'
 import { glacialFieldPhases, sampleGlacialField } from './glacialFields'
@@ -524,6 +525,9 @@ export class Grottos implements System {
   private moverSyncTick = 0
   private lastMoverCount = 0
   private drawDistance = 600
+  /** Left for later where no grotto is drawn from the landing (#1477). */
+  private readonly late = new FarGroup('Grotto mushrooms', () => this.precompileMeshes(), eye => this.away(eye), eye => this.drawnFrom(eye), 'there')
+  private lateOpen = true
   /** Mushrooms drawn now, and stands in view, for diagnostics and the capture tools. */
   count = 0
   inView = 0
@@ -1179,6 +1183,22 @@ export class Grottos implements System {
     return this.precompileMeshes()
   }
 
+  farGroups(): Iterable<FarGroup> { return [this.late] }
+  /** Metres over the ground to the nearest stand. Before they are planted nobody knows, so it counts as near. */
+  private away(eye: { x: number; z: number }): number {
+    if (Number.isNaN(this.builtTreatment)) return 0
+    const size = this.sampler.data.size
+    return this.stands.reduce((least, s) => Math.min(least, wrapDistance(s.x, s.z, eye.x, eye.z, size) - s.boundRadius), Infinity)
+  }
+  /** Whether a frame from there draws any of them: the range and the horizon of `update`, for a world that may not have been drawn yet. */
+  private drawnFrom(eye: { x: number; y: number; z: number }): boolean {
+    const { size, heights } = this.sampler.data, lowest = lowestHeight(heights)
+    return this.stands.some(s => {
+      const x = eye.x + wrapDelta(eye.x, s.x, size), z = eye.z + wrapDelta(eye.z, s.z, size)
+      return Math.hypot(x - eye.x, z - eye.z) < this.drawDistance && !overHorizonFrom(eye, size, lowest, x, z, 14, s.groundY + 12)
+    })
+  }
+
   private readonly colPos = { x: 0, y: 0, z: 0 }
 
   /** Keep each collider on the tile image nearest the player (`keepSeam()`), lazily building nearby stands. */
@@ -1470,6 +1490,8 @@ export class Grottos implements System {
     const proj0 = cam ? cam.projectionMatrix.elements[0] : NaN
     const hs = horizonState()
     const hsInvR = hs.invR
+    const open = !c || this.late.mayDraw(c)
+    if (open !== this.lateOpen) { this.lateOpen = open; this.lastUpdX = NaN }
     if (c && this.lean.size === 0
       && c.x === this.lastUpdX && c.y === this.lastUpdY && c.z === this.lastUpdZ
       && (!cq || (cq.x === this.lastUpdQx && cq.y === this.lastUpdQy && cq.z === this.lastUpdQz && cq.w === this.lastUpdQw))
@@ -1614,7 +1636,7 @@ export class Grottos implements System {
       const allMeshes = s.allMeshes
       for (let mi = 0; mi < allMeshes.length; mi++) {
         const mesh = allMeshes[mi]
-        const wantVis = standInFrustum && mesh.count > 0
+        const wantVis = open && standInFrustum && mesh.count > 0
         if (mesh.visible !== wantVis) mesh.visible = wantVis
         if (wantVis && (mesh.position.x !== x || mesh.position.z !== z)) { mesh.position.set(x, 0, z); mesh.updateMatrix() }
         if (wantVis) count += mesh.count
@@ -1684,6 +1706,7 @@ export class Grottos implements System {
   }
 
   dispose(): void {
+    this.late.dispose()
     this.clear()
     for (const g of this.geometries.values()) g.dispose()
     this.geometries.clear()

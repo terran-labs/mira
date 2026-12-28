@@ -23,6 +23,7 @@ import {
   positionLocal, positionPrevious, positionView, positionViewDirection, positionWorld, sin, smoothstep, time, uniform, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
+import { FarGroup } from '../../core/farGroup'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
@@ -51,6 +52,7 @@ import { SpringFlora, type FloraWheels } from './springFlora'
 import { chainShape, plantChain, plantChainContact, type ChainShape } from './plantChain'
 import { curveOntoSpring } from './mushroomBendNode'
 import { defineParam } from '../../../shared/params'
+import { wrapDistance } from '../../../shared/wrap'
 
 const PATCHES = 8
 /** Spatial-bucket collider streaming radii around player (px, pz), matching Trees/SeabedLife (#151, #445). */
@@ -813,6 +815,9 @@ export class BenthicReef implements System {
   private lastCullR = NaN
   private lastCullMargin = NaN
   private cullDirty = true
+  /** Left for later at a landing far from the sea (#1477). The range is the longest that `update` draws a patch from. */
+  private readonly late = new FarGroup('Reef stone', () => this.precompileMeshes(), eye => this.away(eye), eye => this.away(eye) < Math.min(260, Math.max(140, waterClarity.value * 4.5)), 'there')
+  private lateOpen = true
   private readonly unregisterPrePassSkip: () => void
   private colliders: HeldCollider[] = []
   private colliderSpecs: readonly BenthicCollider[] = []
@@ -1348,6 +1353,14 @@ export class BenthicReef implements System {
     return this.precompileMeshes()
   }
 
+  farGroups(): Iterable<FarGroup> { return [this.late] }
+  /** Metres over the ground to the nearest patch. Before the reef is laid nobody knows, so it counts as near. */
+  private away(eye: { x: number; z: number }): number {
+    if (!this.built) return 0
+    const size = this.sampler.data.size
+    return this.patches.reduce((least, p) => Math.min(least, wrapDistance(p.sx, p.sz, eye.x, eye.z, size) - p.sr), Infinity)
+  }
+
   /** Keep each collider on the tile image nearest the player (`keepSeam()`), streaming nearby specs when enabled. */
   syncColliders(px: number, pz: number): void {
     if (this.disposed || !Number.isFinite(px + pz)) return
@@ -1604,6 +1617,7 @@ export class BenthicReef implements System {
       const hadSync = this.streamColliders && Number.isFinite(this.lastSyncX) && Number.isFinite(this.lastSyncZ)
       this.rebuild()
       if (hadSync) this.syncColliders(this.lastSyncX, this.lastSyncZ)
+      if (!this.late.ready) for (const p of this.patches) p.mesh.visible = false
       return
     }
     const isMobile = resolvedQualityProfile() === 'mobile'
@@ -1611,6 +1625,12 @@ export class BenthicReef implements System {
     if (!this.group.visible || !this.camera) return
     const c = this.camera.position
     if (!Number.isFinite(c.x + c.y + c.z)) return
+    const open = this.late.mayDraw(c)
+    if (open !== this.lateOpen) { this.lateOpen = open; this.cullDirty = true }
+    if (!open) {
+      for (const p of this.patches) p.mesh.visible = false
+      return
+    }
     const q = this.camera.quaternion
     const size = this.sampler.data.size
     const halfSize = size * 0.5
@@ -1712,6 +1732,7 @@ export class BenthicReef implements System {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.late.dispose()
     this.clear()
     this.lastSyncX = NaN
     this.lastSyncZ = NaN
