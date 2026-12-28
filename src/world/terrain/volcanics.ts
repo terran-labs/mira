@@ -208,8 +208,7 @@ function waterOn(changed: GroundTiles, data: TerrainData): boolean {
   const disc = (d: Parameters<typeof poolOn>[1]) => poolOn(changed, d)
   return disc(lake) || pools.some(disc) || rivers.some(r => streamOn(changed, r))
     || (data.caves ?? []).some(c => c.poolRadius > 0 && changed.touches(c.poolX, c.poolZ, c.poolRadius + BANK_REACH))
-    // A cave's spring pool is water of its own, except on a frozen world, where it gets an ice lid here.
-    || (data.caverns ?? []).some(c => disc(c.magmaPool) || (seaFrozen() && disc(c.mineralPool)))
+    || (data.caverns ?? []).some(c => disc(c.magmaPool))
 }
 
 /** Shift a mesh by whole tiles in x and z, keeping its world-metre uvs continuous. */
