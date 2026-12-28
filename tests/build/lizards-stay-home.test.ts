@@ -242,7 +242,7 @@ it('brings a court that moved in where nobody looks, and never under a vehicle',
   }
 }, 120_000)
 
-it('looks for another bank a slice at a time in play, and finds what somebody who joins finds', async () => {
+it('sends a court to another bank a slice at a time in play, where somebody who joins finds it too', async () => {
   const camera = new T.PerspectiveCamera(), here = desert({ worldInView: true, camera, add() {}, remove() {} })
   camera.position.set(0, 4000, 0)
   let clock = 0
@@ -252,22 +252,27 @@ it('looks for another bank a slice at a time in play, and finds what somebody wh
     const { member } = here, first = told(here.lived()), home = here.lived().groups[0].site, stayed = first.homes.filter(h => h.at !== at(home))
     const dig = { t: SCULPT.carve, place: { x: home.x, z: home.z }, r: 12, a: 5 }
     here.shape(dig)
-    // Gone in the frame of the stroke, and nothing was searched for in it.
+    // Gone in the frame of the stroke, and nobody is made in it.
     expect(told(here.lived()).homes).toEqual(stayed)
     expect(rocks(here.ground.data)).toEqual(stayed.map(h => h.at))
     here.member.update(clock += .02)
-    // A second stroke before the first one's search has ended.
+    // A second stroke before the family has come.
     const hill = { t: SCULPT.raise, place: { x: home.x + 600, z: home.z }, r: 20, a: 5 }
     here.shape(dig, hill)
     expect(told(here.lived()).homes).toEqual(stayed)
     await settle(2)
-    const moved = told(here.lived())
+    const moved = told(here.lived()), rock = rocks(here.ground.data)
     expect(moved).toEqual(here.joined())
-    // While the next stroke's search runs, the court that has moved stands where it is.
-    const rock = rocks(here.ground.data)
-    here.shape(dig, hill, { ...hill, a: 3 })
-    expect(told(here.lived())).toEqual(moved)
-    expect(rocks(here.ground.data)).toEqual(rock)
+    // A pond dug far away is no reason to leave the bank it has moved to, in the frame of the stroke or later.
+    const spots = Array.from({ length: 200 }, (_, i) => ({ x: here.size * (i / 200 - .5), z: here.size * (((i * 73) % 200) / 200 - .5) }))
+    const room = (p: Spot) => Math.min(...[...here.lived().groups.map(g => g.site), ...here.lived().fans].map(s => wrapDistance(s.x, s.z, p.x, p.z, here.size)))
+    here.shape(dig, hill, { t: SCULPT.pond, place: spots.reduce((a, b) => (room(b) > room(a) ? b : a)), r: 24, a: 0 })
+    for (let i = 0; i < 40; i++) {
+      expect(told(here.lived())).toEqual(moved)
+      expect(rocks(here.ground.data)).toEqual(rock)
+      here.member.update(clock += .02)
+      await new Promise(resolve => setTimeout(resolve, 1))
+    }
     here.shape()
     await settle(2)
     expect(told(here.lived())).toEqual(first)
