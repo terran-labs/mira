@@ -767,7 +767,7 @@ function installWorlds() {
     return !game.world.castRay({ origin: eye, dir: way }, Math.max(0.1, far - 3), true, NO_SENSORS)
   }
   /**
-   * A picture, and how many pixels of it each of `things` is: `{ what, root, least, places }`. Its `root` is taken out of the scene and
+   * A picture, and how many pixels of it each of `things` is. Its `root` (or just the children matching `only`) is taken out of the scene and
    * put back, and a pixel is the thing's when it changes both ways and is then as it was. `places()`: a box for each one of them; without, all of it.
    */
   const picture = async (name, view) => {
@@ -786,10 +786,11 @@ function installWorlds() {
       const within = (v, most) => Math.round(Math.max(0, Math.min(most, v)))
       return corners.some(c => c.z > 1) ? [0, 0, 0, 0] : [within(Math.min(...xs), w), within(Math.min(...ys), h), within(Math.max(...xs), w), within(Math.max(...ys), h)]
     }) ?? [[0, 0, w, h]])
-    for (const [i, { root }] of things.entries()) {
-      const { parent } = root
-      root.removeFromParent()
-      try { await stage.frames(16); without.push(await grab(`${name}-without-${i}`)) } finally { parent.add(root) }
+    for (const [i, { root, only }] of things.entries()) {
+      const hidden = only ? root.children.filter(only) : [root], parent = only ? root : root.parent
+      if (!hidden.length) rects[i] = rects[i].map(() => [0, 0, 0, 0])
+      for (const part of hidden) part.removeFromParent()
+      try { await stage.frames(16); without.push(await grab(`${name}-without-${i}`)) } finally { for (const part of hidden) parent.add(part) }
     }
     await stage.frames(16)
     const again = await grab(`${name}-again`), a = colours(first), c = colours(again)
@@ -843,6 +844,7 @@ function installWorlds() {
   const icePictures = async name => {
     const life = residents(), all = pieces(), water = waterThing(), told = [], lone = []
     const rank = life ? life.residents.bears.filter(b => b.index === 0).map(b => ({ b, lead: leadBy(b.pose.x, b.pose.z, all) })).sort((p, q) => p.lead.edge - q.lead.edge) : []
+    if (!rank.length) return [{ name, ok: false, said: 'no bear to photograph' }]
     /** From behind a bear, with the nearest open water beyond it. */
     const behind = ({ b }, out, up, turn, things) => () => {
       const { x, y, z } = b.pose, lead = leadBy(x, z, all), far = Math.hypot(lead.x - x, lead.z - z) || 1, way = Math.atan2(lead.x - x, lead.z - z) + turn
@@ -851,7 +853,19 @@ function installWorlds() {
       return { eye, target: new V(x + (lead.x - x) / far * on, y + 0.6, z + (lead.z - z) / far * on), things }
     }
     const group = ({ b }) => life.residents.bears.filter(o => o.group === b.group)
-    const bearThing = one => ({ what: 'bears', root: life.group, least: 80, places: () => group(one).map(({ pose: { x, y, z } }) => ({ min: { x: x - 1.4, y, z: z - 1.4 }, max: { x: x + 1.4, y: y + 1.9, z: z + 1.4 } })) })
+    const bearThing = one => ({
+      what: 'bears', root: life.group, least: 80,
+      // Leave the shade and fishing hole in both pictures. Neither proves the bear was drawn.
+      only: mesh => mesh.visible && mesh.isSkinnedMesh && /polar bear.* coat$/i.test(mesh.name),
+      places: () => {
+        // Glacial residents draw the whole family on the copy of its home nearest the camera.
+        const home = life.plans.bears[one.b.group], eye = lens.position
+        const dx = near(home.x - eye.x) - (home.x - eye.x), dz = near(home.z - eye.z) - (home.z - eye.z)
+        return group(one).map(({ pose: { x, y, z } }) => ({
+          min: { x: x + dx - 1.4, y, z: z + dz - 1.4 }, max: { x: x + dx + 1.4, y: y + 1.9, z: z + dz + 1.4 },
+        }))
+      },
+    })
     const angles = [[9, 5, 0.3], [9, 5, -0.3], [12, 9, 0.3], [12, 9, -0.3], [16, 14, 0.4], [16, 14, -0.4], [12, 9, 0], [20, 20, 0]]
     for (const one of rank) lone.push(...angles.slice(0, 4).map(a => behind(one, ...a, [bearThing(one)])))
     if (water && rank[0]?.lead.edge < 140) {
@@ -864,7 +878,9 @@ function installWorlds() {
       return sight(eye, { x, y: sea() + 0.3, z }) ? { eye, target: new V(x, sea(), z), things: [water] } : null
     }))
     told.push({ name: `${name}-water`, ...await show(`${name}-water`, shores) })
-    if (rank.length) { stage.pose = () => ({ eye: new V(rank[0].b.pose.x + 20, rank[0].b.pose.y + 20, rank[0].b.pose.z), target: new V(rank[0].b.pose.x, rank[0].b.pose.y, rank[0].b.pose.z), fov: 50 }); await stage.frames(30); told.push({ name: `${name}-bear`, ...await show(`${name}-bear`, lone) }) }
+    stage.pose = () => ({ eye: new V(rank[0].b.pose.x + 20, rank[0].b.pose.y + 20, rank[0].b.pose.z), target: new V(rank[0].b.pose.x, rank[0].b.pose.y, rank[0].b.pose.z), fov: 50 })
+    await stage.frames(30)
+    told.push({ name: `${name}-bear`, ...await show(`${name}-bear`, lone) })
     return told
   }
   window.__own = { plates, ice, bears, platesPicture, icePictures }
