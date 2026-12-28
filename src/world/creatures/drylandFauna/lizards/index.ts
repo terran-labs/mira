@@ -59,6 +59,29 @@ export function surfVisit(pack:readonly Resident[],at:ReturnType<typeof surfCrew
   return {order,offers:delay[order[0]]===delay[order[1]] ? 2 : 1}
 }
 
+// Look across the two shoulders of the ramp from the pond side of the
+// approach. The inner seats are in shade at noon. A runner crossing
+// the rock must not pull the lens away from the pair that stayed.
+function sunView(site:Site, rock:ReturnType<typeof slabPlan>, positions:readonly {x:number;y:number;z:number}[], match:Match, order:number[]) {
+  const entry=site.approach
+  if (!entry) return
+  const level=site.y+rock.deck
+  const atHome=positions.map((p,i)=>{
+    const dx=p.x-site.x,dz=p.z-site.z
+    const u=dx*site.dx+dz*site.dz,v=dz*site.dx-dx*site.dz
+    const move=match.moves[order[i]]
+    return {p,u,v,rest:move.stage==='lie' || move.stage==='stretch' || move.stage==='look' || move.stage==='push'}
+  }).filter(a=>Math.hypot(a.u,a.v)<3.2 && Math.abs(a.p.y-level)<.15)
+  atHome.sort((a,b)=>Number(b.rest)-Number(a.rest) || b.u-a.u)
+  if (atHome.length<2) return
+  const [a,b]=atHome
+  const shoulder=entry.side<0 ? 0 : 1
+  const {u,v}=rock.spots[shoulder]
+  const eye=world(site,u+1,v+entry.side*2.32)
+  return {entry,eye:{...eye,y:level+1.4},subjects:[a.p,b.p],
+    aim:{...world(site,(a.u+b.u)/2,(a.v+b.v)/2),y:level+.09}}
+}
+
 // A fallen cairn no longer blocks the lens. It becomes a landmark
 // again when the last pebble returns to its place.
 function standingPins(match:Match) {
@@ -438,7 +461,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
           view:bunk && entry ? {entry,
             eye:{...world(site,2.65,entry.side*3.63),y:site.y+1.96},
             aim:{...world(site,bunk.u,bunk.v),y:site.y+bunk.h+.32},
-          } : undefined,
+          } : !slope && !asleep ? sunView(site,games.rock,positions,match,order) : undefined,
           way:[site,...positions.slice(offers),...[...Array.from({length:24},(_,i)=>circuit(i*Math.PI/12)),
             ...games.rock.spots,games.rock.ramp.foot].map(p=>world(site,p.u,p.v)),
             ...(slide?.plants??[]),...party.flatMap(({run})=>run.sweep.filter((_,i)=>i%8===0)

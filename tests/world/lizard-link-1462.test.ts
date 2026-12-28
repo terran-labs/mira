@@ -6,7 +6,7 @@ import { drain } from '../../src/core/sliced'
 import { sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { sunDayLength } from '../../src/world/sky/dayParams'
 import { setDayClock } from '../../src/world/sky/dayCycle'
-import { MEET_LATER, MEET_NEAREST, meetThrough } from '../../src/world/creatures/meet'
+import { MEET_LATER, MEET_NEAREST, meetThrough, meetView } from '../../src/world/creatures/meet'
 import { PLANETS } from '../../src/world/planetRecipes'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -28,6 +28,16 @@ beforeEach(()=>{
 // fell back to the chase camera, with the Buggy hiding the family.
 describe('Arriving beside the oasis',()=>{
   const screens=[1600/900,915/412,390/844]
+  it('keeps framing the whole family unless the visit names a pair',()=>{
+    const view={entry:{x:0,z:16},eye:{x:0,y:1.4,z:3},aim:{x:0,y:.1,z:0}}
+    const ground={heightAt:()=>0,liquidHeightAt:()=>-Infinity,lavaAt:()=>false,upAt:()=>1}
+    const pair=[{x:-.34,z:0},{x:.34,z:0}], all=[...pair,{x:2.4,z:0}]
+    const family=meetView(view,all,ground,390/844)
+    expect(family?.pose?.z).toBeGreaterThan(view.eye.z)
+    expect(family).toEqual(meetView({...view,subjects:all},pair,ground,390/844))
+    expect(meetView({...view,subjects:pair},all,ground,390/844)?.pose?.z).toBe(view.eye.z)
+  })
+
   it.each([907400,558900,1,2,3])('sees across the deck from both links in Desert %i',seed=>{
     const data=sharedTerrain(seed,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
     const sampler=new HeightSampler(data),{stillWater}=faunaGround(sampler,0)
@@ -60,9 +70,42 @@ describe('Arriving beside the oasis',()=>{
         now=126
         const start=terrain.meetStart(name,aspect,[],0,parking)
         if (!start?.position || !start.pose) throw Error('Chase camera instead of a meeting lens at '+say)
-        const eye=start.pose, guide=fauna.whereabouts!(start.follow??name,now)!
+        const eye=start.pose
+        if(name==='desert-lizard') {
+          expect(start.follow,say).toBeUndefined()
+          camera.position.set(eye.x,eye.y,eye.z)
+          fauna.update(now)
+          const residents:T.Object3D[]=[]
+          scene.traverse(a=>{if(a.visible && /^Desert lizard [0-3]$/.test(a.name)) residents.push(a)})
+          const distance=(a:T.Object3D)=>Math.hypot(a.position.x-eye.x,a.position.z-eye.z)
+          const pair=residents.sort((a,b)=>distance(a)-distance(b)).slice(0,2)
+          expect(pair,say).toHaveLength(2)
+          // Measure the actual posed animal. The model runs from x=35
+          // on the snout to x=-56, 8.4 cm past the last tail joint.
+          for(const a of pair) {
+            const project=(joint:string,x:number)=>{
+              const p=a.getObjectByName(joint)!.localToWorld(new T.Vector3(x,0,0))
+              return meetThrough(eye,p.x,p.y,p.z,aspect,data.size)
+            }
+            const nose=project('head',10),tail=project('whip 6',-8.4)
+            for(const point of [nose,tail]) {
+              expect(point.ahead,say).toBeGreaterThan(0)
+              expect(Math.abs(point.at-.5),say).toBeLessThan(.5)
+              expect(Math.abs(point.up-.5),say).toBeLessThan(.44)
+            }
+            if(a===pair[0]) {
+              const share=Math.abs(nose.at-tail.at)
+              console.info('Nearest',say,a.name,distance(a),share)
+              if(aspect<1) expect(share,say).toBeGreaterThanOrEqual(1/6)
+            }
+          }
+        }
+        const names=name==='desert-lizard' ? [name,name+':1',name+':2',name+':3'] : [start.follow??name]
+        const guides=names.map(n=>fauna.whereabouts!(n,now)!)
+        const off=(a:{x:number;z:number})=>Math.hypot(eye.x-a.x,eye.z-a.z)
+        const guide=guides.sort((a,b)=>off(a)-off(b))[0]
         const distance=Math.hypot(eye.x-guide.x,eye.z-guide.z)
-        expect(distance,say).toBeGreaterThanOrEqual(MEET_NEAREST-.01)
+        expect(distance,say).toBeGreaterThanOrEqual((name==='desert-lizard' ? 2.5 : MEET_NEAREST)-.01)
         expect(distance,say).toBeLessThanOrEqual(6)
         const chest=guide.y+guide.tall!*.5
         const body=meetThrough(eye,guide.x,chest,guide.z,aspect,data.size)
