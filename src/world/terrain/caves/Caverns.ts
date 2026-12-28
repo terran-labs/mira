@@ -40,6 +40,7 @@ import { LOOK_GLACIAL } from '../glacialFields'
 import { createCaveFindMaterial, planCaveFinds } from './caveFinds'
 import { COARSE_TILE, CaveSurface } from './caveSurface'
 import { type CavernWondersPlan, CavernWondersObject, caveDripstoneDensity, planCavernWonders } from './formations'
+import { springStandIn } from './mineralSpring'
 import { terrainCavityAO, terrainClipmap } from '../../../../shared/previewParams'
 import { type CaveRock, caveRockGeometry, OUTER_ROCK_ISO } from './rockMaterial'
 import { cavernSunShare } from './sunReach'
@@ -125,6 +126,13 @@ const MOVER_BUILD_MARGIN = 160
  * nearly three left when the page begins.
  */
 const WORKER_ASK_MARGIN = 500
+/**
+ * Seconds of driving before a shader the entry left out is asked for, and beyond `clearRadius` (m) where it
+ * is asked for at once (#1130). That is 80 m before full detail can be drawn: two seconds for a fast car.
+ * Four landings in five lie within 500 m of a cave, so a wider ring would give nearly everybody
+ * the work in their first moment of driving.
+ */
+const LATE_SHADER_WAIT = 6, LATE_SHADER_RING = PLAYER_RING + 80
 /**
  * Beyond `clearRadius` (m), where a cave's switched-off tiles are let go of (#1130). Further out than
  * they are begun, so that driving along that edge does not make the same tiles again and again.
@@ -742,6 +750,11 @@ export class Caverns implements System {
 
   private clear(): void {
     this.warmRevision++
+    this.cancelLate?.()
+    this.cancelLate = null
+    this.lateOwed = true
+    this.findsEntered = NaN
+    this.lateWait = 0
     this.pendingFar.length = 0
     this.farWork = this.farNow = null
     this.dropPendingBuild()
@@ -1875,14 +1888,82 @@ export class Caverns implements System {
       yield entry.far.rock
       yield* outerOf(entry.far.rock)
     }
-    // Glacial can expose finds as its deferred caves finish under cover.
-    // Include their one triangle in discovery even on lower phone tiers.
-    if (this.sampler.data.settings.look !== LOOK_GLACIAL && resolvedQualityProfile() === 'mobile' && qualityLevel.value <= 2) return
-    const planned = this.sampler.data.caverns ?? []
-    const dripstone = caveDripstoneDensity.value > 0 && this.sampler.data.settings.look !== 0
-    if (planned.length && (dripstone || planned.some(hasMinerals))) yield this.findWarmMesh()
+    // The caller has new targets to draw on: what it is not given here has to be asked for again.
+    this.lateOwed = true
+    const leave = this.findsLeftOut() && !this.caveByLanding()
+    this.findsEntered = leave ? NaN : qualityLevel.value
+    if (!leave && this.hasFinds()) yield this.findWarmMesh()
   }
 
+  /** Whether any cave of this world can show finds or dripstone. */
+  private hasFinds(): boolean {
+    const planned = this.sampler.data.caverns ?? []
+    const dripstone = caveDripstoneDensity.value > 0 && this.sampler.data.settings.look !== 0
+    return planned.length > 0 && (dripstone || planned.some(hasMinerals))
+  }
+
+  /** The lower phone levels enter without the finds' shader, unless the landing is beside a cave
+   * (`caveByLanding`). Glacial can expose finds as its deferred caves finish under cover, so there it
+   * is prepared with the rest. */
+  private findsLeftOut(): boolean {
+    return this.sampler.data.settings.look !== LOOK_GLACIAL && resolvedQualityProfile() === 'mobile' && qualityLevel.value <= 2
+  }
+
+  /** Where the player lands, or stands while a new level is prepared. Set by the owner of the game (#1130). */
+  landing?: () => { readonly x: number; readonly z: number } | null
+  /** The landing is inside a cave's ring: its full detail, with the finds, is built for the fall and seen in it. */
+  private caveByLanding(): boolean {
+    const at = this.landing?.()
+    return !!at && this.caveWithin(at.x, at.z, PLAYER_RING)
+  }
+  private caveWithin(x: number, z: number, ring: number): boolean {
+    const { caverns, size } = this.sampler.data
+    return (caverns ?? []).some(c => {
+      const r = c.clearRadius + ring
+      return wrapDelta(x, c.centreX, size) ** 2 + wrapDelta(z, c.centreZ, size) ** 2 <= r * r
+    })
+  }
+
+  /**
+   * Prepares hidden meshes' shaders in the background (Game.warmHiddenMeshes). Null while the player has
+   * not landed in a world they can see. Set by the owner of the game (#1130).
+   */
+  warmBehind?: () => ((meshes: THREE.Mesh[]) => () => void) | null
+  /** Shaders left out of the covered preparation are still to be asked for. */
+  private lateOwed = false
+  /** The graphics level they were last asked for at: the governor can change it without a covered preparation. */
+  private lateLevel = NaN
+  /** The level whose covered preparation included the finds. */
+  private findsEntered = NaN
+  private lateWait = 0
+  private cancelLate: (() => void) | null = null
+
+  /**
+   * Ask for what the entry left out, before a cave needs it: at once beside a cave, else when the first
+   * seconds of driving are over. The first finds in view otherwise stop the picture while they compile (#1130).
+   */
+  private warmLate(dt: number): void {
+    const warm = this.warmBehind?.()
+    if (!warm) { this.lateWait = 0; return }
+    if (Number.isFinite(dt) && dt > 0) this.lateWait += dt
+    // Beside a cave: the player is about to reach its full detail.
+    if (this.lateWait < LATE_SHADER_WAIT && !this.caveWithin(this.lastSyncX, this.lastSyncZ, LATE_SHADER_RING)) return
+    this.lateOwed = false
+    this.lateLevel = qualityLevel.value
+    this.lateWait = 0
+    const meshes: THREE.Mesh[] = []
+    if (this.findsLeftOut() && this.findsEntered !== qualityLevel.value && this.hasFinds()) meshes.push(this.findWarmMesh())
+    if (this.sampler.data.caverns?.some(c => c.mineralPool)) {
+      // No entry prepares it, on any level: it shows only within 110 m of a pool.
+      this.springWarm ??= springStandIn()
+      if (this.springWarm.parent !== this.group) this.group.add(this.springWarm)
+      meshes.push(this.springWarm)
+    }
+    this.cancelLate?.()
+    this.cancelLate = meshes.length ? warm(meshes) : null
+  }
+
+  private springWarm: THREE.Mesh | null = null
   private findWarm: THREE.Mesh | null = null
   /** A one-triangle mesh carrying the finds' material and attributes, for precompilation only. */
   private findWarmMesh(): THREE.Mesh {
@@ -1927,6 +2008,7 @@ export class Caverns implements System {
       this.caveRock.lavaGlow.value = Math.max(0, Math.min(2, worldSpringCaveGlow.value))
     }
     if (!this.cameraLed) this.place()
+    if (this.lateOwed || this.lateLevel !== qualityLevel.value) this.warmLate(dt)
   }
 
   /** Round-robin cursor: at most one cavern's sun share is worked out a frame. */
@@ -2016,7 +2098,9 @@ export class Caverns implements System {
 
   dispose(): void {
     this.clear()
-    retire(this.findWarm)
+    retire(this.findWarm, this.springWarm)
+    this.springWarm?.geometry.dispose()
+    this.springWarm = null
     this.findMat?.dispose()
     this.findWarm?.geometry.dispose()
     this.findMat = null
