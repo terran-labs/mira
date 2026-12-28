@@ -27,7 +27,9 @@ it('keeps the walruses on sound ice and moves the same bodies when a hill covers
   const ground = new NotingSampler(made), scene = new Scene(), keep = new Keepsakes()
   const context = (sampler: NotingSampler, stage: Scene): WorldFaunaContext => ({
     game: { scene: stage, camera: new PerspectiveCamera() } as unknown as Game,
-    sampler, data: sampler.data, leads, liquidHeightAt: () => leads.sea,
+    sampler, data: sampler.data, leads,
+    // On Glacial only the open leads offer liquid water. The rivers and lakes are ice.
+    liquidHeightAt: (x, z) => leadEdgeAt(leads, x, z) < 0 ? leads.sea : -Infinity,
   })
   setSeaLeads(true, (x, z) => leadEdgeAt(leads, x, z), null, leads)
   let cast = createCast(context(ground, scene), [ICE_FAMILY], keep)!

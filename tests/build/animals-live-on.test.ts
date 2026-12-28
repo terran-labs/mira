@@ -13,13 +13,15 @@ import type { Game } from '../../src/core/Game'
 import { ALPINE_BIG_CAST } from '../../src/world/creatures/alpineBig'
 import { Arrival } from '../../src/world/creatures/arrival'
 import type { BigfootTrail } from '../../src/world/creatures/bigfootTrail'
-import { createCast, reshapeCast, type CastHandle } from '../../src/world/creatures/cast'
+import { besideResidents, createCast, reshapeCast, type CastHandle } from '../../src/world/creatures/cast'
 import { DRYLAND_HOME } from '../../src/world/creatures/drylandFauna/plan'
 import { homeOf, type HomeRecipe } from '../../src/world/creatures/home'
 import type { IceFaunaHandle } from '../../src/world/creatures/iceFauna'
 import { holding, keepsake, Keepsakes } from '../../src/world/creatures/keepsakes'
 import { MIRE_HOME } from '../../src/world/creatures/mireFauna/bank'
+import { MONK_SEALS, type MonkFamily } from '../../src/world/creatures/monkSeals'
 import type { TropicSeaPlan } from '../../src/world/creatures/seaFauna/world'
+import { TROPIC_SHORE_BIRDS } from '../../src/world/creatures/tropicBirds'
 import type { Shore } from '../../src/world/creatures/tropicBirds/shore'
 import { TORTOISES } from '../../src/world/creatures/volcanicFauna/plan'
 import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext } from '../../src/world/creatures/worldFauna'
@@ -240,6 +242,12 @@ it('plans the penguins, the seals and the foxes again where they are, with the b
   const moved = stroke(SCULPT.carve, { x: file.brow[0], z: file.brow[1] }, 20, 6), next = reshapeCast(cast, context(scene), asked => !moved.meets(asked))!, joined = createCast(context())!
   expect(ice(next)).toBe(ice(cast))
   expect(ice(next).plan()).toEqual(ice(joined).plan())
+  // A newcomer surveys the original world before checking the changed bank.
+  const residents = joined.glacial!
+  const survey = besideResidents({ ...context(), asMade: { clear: () => true } }, residents)
+  for (const home of [residents.plans.yeti, ...residents.plans.bears]) if (home) {
+    expect(survey.asMade!.clear!(home.x, home.z, 1), 'the original survey must leave the residents their ground').toBe(false)
+  }
   if (next.glacial === cast.glacial) expect(meshes(scene)).toEqual(bodies)
   joined.dispose()
   next.dispose()
@@ -270,6 +278,11 @@ it.each(LATE)('leaves those of %s %i who look for a home in play (%s) where they
   const other = found(next)
   expect(other).not.toEqual(home)
   expect(other).toEqual(found(createCast(context())!))
+  if (id === TROPIC_SHORE_BIRDS.id && other) {
+    const seals = next.living.find(one => one.family === MONK_SEALS)!.member as MonkFamily
+    const beach = (one(next) as ReturnType<typeof TROPIC_SHORE_BIRDS.create>).plan()!
+    for (const seat of beach.pairs.flat()) expect(seals.clear(seat.x, seat.z, 1), 'the dancers leave room for the seals').toBe(true)
+  }
 }, 120_000)
 
 it('plans the homes on the Tropic sea bed again when the bed moves, between frames and with the bodies they have', async () => {
