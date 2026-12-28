@@ -125,14 +125,25 @@ export function hasCast(data: Pick<TerrainData, 'settings'>, cast: readonly Cast
   return false
 }
 
+/** A late arrival also surveys the original terrain. Reserve the neighbours' ground in both searches. */
+function reserve(ctx: WorldFaunaContext, free: NonNullable<WorldFaunaContext['clear']>): WorldFaunaContext {
+  const { clear, asMade, data: { made } } = ctx
+  const before = asMade?.clear
+  return {
+    ...ctx,
+    clear: (x, z, r) => (clear?.(x, z, r) ?? true) && free(x, z, r),
+    asMade: made ? {
+      ...asMade,
+      clear: (x, z, r) => free(x, z, r) && (before?.(x, z, r) ?? !forestOccupancy(made).overlaps(x, z, r)),
+    } : asMade,
+  }
+}
+
 /** The world as the families after the Yeti and the bears are given it: the ground those two live on, camp and all, is taken. */
 export function besideResidents(ctx: WorldFaunaContext, { plans }: GlacialResidentsHandle): WorldFaunaContext {
   const homes = [plans.yeti, ...plans.bears], { size } = ctx.data
-  return {
-    ...ctx,
-    clear: (x, z, r) => (ctx.clear?.(x, z, r) ?? true)
-      && !homes.some(home => home && Math.hypot(wrapDelta(x, home.x, size), wrapDelta(z, home.z, size)) < home.spec.home.radius + r),
-  }
+  return reserve(ctx, (x, z, r) => !homes.some(home => home &&
+    Math.hypot(wrapDelta(x, home.x, size), wrapDelta(z, home.z, size)) < home.spec.home.radius + r))
 }
 
 /** Keep the forest walk, including detours, outside the valley animals' walking
@@ -160,7 +171,9 @@ export function besideValley(ctx: Pick<WorldFaunaContext, 'data' | 'clear'>, gro
 }
 
 /** The world as one family is given it: each keeps off the whole walking ground, detours too, of those mounted before it. */
-function besideTheValley(world: WorldFaunaContext, family: CastFamily, alpine: WorldFaunaHandle | undefined, elk: CastHandle['elk']): WorldFaunaContext {
+function besideTheValley(world: WorldFaunaContext, family: CastFamily, alpine: WorldFaunaHandle | undefined, elk: CastHandle['elk'], seals?: MonkFamily): WorldFaunaContext {
+  // The birds keep this context for their next beach search, even when stays returns true.
+  if (family === TROPIC_SHORE_BIRDS && seals) return reserve(world, seals.clear)
   if (family !== ALPINE_BIG_CAST && family !== BIGFOOT_CAST) return world
   const taken = alpine ? [...alpine.creatures.groups, ...alpine.smallCreatures.groups] : []
   if (elk && family === BIGFOOT_CAST) taken.push(...elk.valley.plan.groups)
@@ -200,11 +213,12 @@ const residentsHomes = (glacial: GlacialResidentsHandle | undefined) =>
  */
 export function reshapeCast(old: CastHandle, ctx: WorldFaunaContext, spared: (asked: GroundTiles) => boolean, keep?: Keepsakes): CastHandle | undefined {
   const moved = new Set<Living>(), ground = noted(ctx), looked = new Map<CastFamily, GroundTiles>(), world = { ...ctx, arrival: old.arrival }
+  const seals = old.living.find(one => one.family === MONK_SEALS)?.member as MonkFamily | undefined
   // All of them are asked: each may keep the world it is shown. One that planned again to answer read other ground than before.
   for (const one of old.living) {
     const { family, member } = one, now = ground?.ask(), here = () => !!one.asked && spared(one.asked)
     const current = family === ICE_FAMILY && old.glacial ? besideResidents(world, old.glacial) : world
-    const stays = member.stays?.(besideTheValley(current, family, old.alpine, old.elk), here, spared) ?? here()
+    const stays = member.stays?.(besideTheValley(current, family, old.alpine, old.elk, seals), here, spared) ?? here()
     if (!stays) moved.add(one)
     if (now && !now.empty) {
       looked.set(family, now)
@@ -243,14 +257,8 @@ function* mount(ctx: WorldFaunaContext, suited: readonly CastFamily[], keep: Kee
   const arrival = ctx.arrival ?? new Arrival(ctx.data, ctx.sampler, ctx.clear, ctx.plants)
   let world: WorldFaunaContext = { ...ctx, arrival }
   let alpine: WorldFaunaHandle | undefined, elk: CastHandle['elk'], glacial: GlacialResidentsHandle | undefined, whole = false
-  const habitatOf = (family: CastFamily) => {
-    const habitat = besideTheValley(world, family, alpine, elk)
-    const sand = mounted.get(MONK_SEALS)?.member as MonkFamily | undefined
-    if (family === TROPIC_SHORE_BIRDS && sand) {
-      return { ...habitat, clear: (x: number, z: number, r: number) => sand.clear(x, z, r) && (habitat.clear?.(x, z, r) ?? true) }
-    }
-    return habitat
-  }
+  const habitatOf = (family: CastFamily) =>
+    besideTheValley(world, family, alpine, elk, mounted.get(MONK_SEALS)?.member as MonkFamily | undefined)
   const made = (family: CastFamily) => {
     const habitat = habitatOf(family)
     // The tortoises chose their bank first. The glass flock must not land on their walk.
