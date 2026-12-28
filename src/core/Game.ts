@@ -359,6 +359,8 @@ const LATE_BUILD_SECONDS = 2
 const FAST_LANDING = 50
 /** Milliseconds in view after which a landing counts as settled, whatever is still being built. */
 const SETTLED_AT_LAST = 1500
+/** Milliseconds before a flight in ends from which no late shader starts: most take about this long on a phone, and would still be building at the wheel. */
+const BEFORE_CONTROLS = 600
 
 /**
  * The scene never moves, so its own matrix is not recomposed each frame. In three r187 a node that
@@ -1215,8 +1217,8 @@ export class Game {
   private get lateList(): LateShaderList {
     return this.leftForLater ??= new LateShaderList({
       building: () => this.distantGoing ?? 0,
-      due: () => this.distantMeshes?.size > 0 && (this.distantVisibleMs ?? 0) >= 1000,
-      within: () => (this.distantVisibleMs ?? 0) >= 1000 ? Infinity : this.ownSpeed() * LATE_BUILD_SECONDS,
+      due: () => this.distantMeshes?.size > 0 && !this.quietLanding,
+      within: () => this.quietLanding ? this.ownSpeed() * LATE_BUILD_SECONDS : Infinity,
     })
   }
   /** Hand on what the entry held back and does not wait for. The list decides about whose turn it is. */
@@ -1286,9 +1288,21 @@ export class Game {
   private distantVisibleMs: number | null = null
   private distantGap = 0
   private distantGoing = 0
+  /** When the flight in from the galaxy should give the player the controls. Null without a flight: a link gives picture and controls at once. */
+  private flightEnds: number | null = null
+  /**
+   * The picture is there, and the player gets the controls in `ms` (#1477). A flight has two moments that must stay smooth, so the
+   * quiet second counts once from the picture and once more from the controls. In between is the time to build in.
+   */
+  flyIn(ms: number): void { this.flightEnds = ms > 0 ? performance.now() + ms : null }
+  /** Whether shaders wait that nobody needs yet: for a second after the picture and after the controls, and just before the controls. */
+  private get quietLanding(): boolean {
+    return (this.distantVisibleMs ?? 0) < 1000 || (this.flightEnds != null && performance.now() > this.flightEnds - BEFORE_CONTROLS)
+  }
   /**
    * Whether the landing is over, for work that can wait but not for ever (#1477): building what nobody can see or reach yet.
-   * False for the first second in view, and for up to half a second more while a shader is being built. Never false behind
+   * False for the first second in view, and for up to half a second more while a shader is being built. After a flight in from
+   * the galaxy it is false once more in the same way from the moment the player gets the controls. Never false behind
    * the cover, where everything may be built, nor for a vehicle so fast that it could be there before the work is done.
    */
   get landingSettled(): boolean {
@@ -1304,8 +1318,11 @@ export class Game {
       this.distantGap = 0
       return
     }
-    if (this.distantVisibleMs < SETTLED_AT_LAST) this.distantVisibleMs += sinceDraw
-    if (this.distantVisibleMs < 1000) return
+    if (this.flightEnds != null && this.view() === 'playing') {
+      this.flightEnds = null
+      this.distantVisibleMs = 0
+    } else if (this.distantVisibleMs < SETTLED_AT_LAST) this.distantVisibleMs += sinceDraw
+    if (this.quietLanding) return
     // One at a time: not beside another, and after what the entry left for later that stands nearer or that somebody waits for.
     if (this.lateShaders && (this.lateList.ahead || this.distantGoing)) return
     if (this.distantGap > 0) {

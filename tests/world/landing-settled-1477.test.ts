@@ -57,6 +57,61 @@ describe('Game.landingSettled', () => {
   })
 })
 
+describe('A flight in from the galaxy', () => {
+  /** The game drawing 60 frames a second, with one far thing asked for that nobody needs yet. */
+  function flight(ms: number | null) {
+    let now = 50_000, view = 'lobby'
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const scene = new THREE.Scene(), mesh = new THREE.Mesh()
+    scene.userData.playerVehicleCache = { active: { object: new THREE.Object3D(), body: { linvel: () => ({ x: 0, y: 0, z: 0 }) } } }
+    const game = Object.assign(Object.create(Game.prototype), { scene, distantVisibleMs: null, distantGoing: 0, distantMeshes: new Map([[mesh, []]]), view: () => view })
+    for (const name of ['worldInView', 'lateShaders']) Object.defineProperty(game, name, { value: true })
+    if (ms !== null) game.flyIn(ms)
+    const start = now
+    /** Draws until the far thing gets its turn or `until` ms after the picture. Returns when it did, or null. */
+    const turn = (until: number) => { while (now - start < until) { now += 1000 / 60; if (game.nextDistantMesh(1000 / 60)) return now - start } return null }
+    return { turn, game, controls() { view = 'playing' } }
+  }
+  afterEach(() => { vi.restoreAllMocks() })
+
+  it('builds between the picture and the controls, but nothing that would still be building at the wheel', () => {
+    const early = flight(2400).turn(2400)
+    expect(early).toBeGreaterThan(990)
+    expect(early).toBeLessThan(1200)
+    const late = flight(2400)
+    late.game.distantMeshes.clear()
+    late.turn(1810)
+    late.game.distantMeshes.set(new THREE.Mesh(), [])
+    expect(late.turn(2400), 'too late to be through in time').toBe(null)
+  })
+  it('is quiet for one more second from the controls, and then goes on', () => {
+    const { turn, game, controls } = flight(1500)
+    expect(turn(1500)).toBe(null)
+    controls()
+    expect(turn(2450)).toBe(null)
+    expect(game.landingSettled, 'the same for caves and the village').toBe(false)
+    expect(turn(2700)).not.toBe(null)
+    expect(game.landingSettled).toBe(true)
+  })
+  it('counts from the controls also when the player cuts the flight short', () => {
+    const { turn, controls } = flight(2400)
+    turn(300)
+    controls()
+    expect(turn(1250)).toBe(null)
+    expect(turn(1500)).not.toBe(null)
+  })
+  it('changes nothing for a link, whose picture and controls come together', () => {
+    for (const ms of [null, 0]) {
+      const { turn, controls } = flight(ms)
+      turn(60)
+      controls()
+      const at = turn(3000)
+      expect(at).toBeGreaterThan(990)
+      expect(at).toBeLessThan(1200)
+    }
+  })
+})
+
 describe('A distant cave at the landing', () => {
   function island() {
     applyPlanet('archipelago', 42, { nameSeed: 1 })
