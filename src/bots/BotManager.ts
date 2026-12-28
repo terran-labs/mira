@@ -17,8 +17,7 @@ import { flatDistXZ, HUMAN_CLEAR_RADIUS, resolveMaterializationSpot, SPAWN_CLEAR
 import { Daydream } from './Daydream'
 import { Mind } from './mind/Mind'
 import { createPilot } from './pilot'
-import { createNavigator, pointsOfInterest, type PointOfInterest } from './nav'
-import type { Navigator } from './pilot/types'
+import { createNavigator, pointsOfInterest, type PointOfInterest, type GridNavigator } from './nav'
 import type { BotGearHooks } from './gear'
 import { BotRaces, type BotRaceHooks } from './races'
 import type { RaceState } from '../../shared/protocol'
@@ -253,7 +252,7 @@ export class BotManager implements System {
     this.raceUnderway = state?.phase === 'countdown' || state?.phase === 'running'
     this.races.apply(state)
   }
-  readonly navigator: Navigator & { dispose?(): void }
+  readonly navigator: GridNavigator
   /** Places worth driving to, found once per world and shared by every mind. */
   private sights: PointOfInterest[] | null = null
   private readonly places = () => this.sights ??= pointsOfInterest(this.terrain)
@@ -267,7 +266,7 @@ export class BotManager implements System {
     // Owned here so the composition root needs no extra wiring: this manager already holds
     // the player, the terrain and every vehicle a daydreaming driver might tail.
     // One route planner per terrain, shared by every mind: its caches are megabytes.
-    this.navigator = createNavigator(terrain)
+    this.navigator = createNavigator(terrain, { sliced: this.paced })
     this.races = new BotRaces(terrain, this.navigator, this.places)
     this.offWorld = terrain.onRegenerate?.(() => {
       // A reshape (#542) edits the ground of the same world: the bots stay, each where it is.
@@ -1040,6 +1039,7 @@ export class BotManager implements System {
   /** Reconcile outside the physics iterator so removing bots cannot skip another body's step. */
   update(dt = 0) {
     if (this.disposed) return
+    this.navigator.advanceRoutes()
     this.daydream.update(dt)
     if (this.remote || this.suspendDiagnosticPacing) return
     // The host's count is an upper bound; the level's budget and what this device was measured

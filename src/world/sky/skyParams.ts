@@ -71,6 +71,15 @@ export const skyPaintedDeckSoftness = defineParam({ id: 'sky.paintedDeckSoftness
  * takes a step for each one its ray crosses, on a night with an aurora only. 0 draws the
  * dome's auroras instead. Set per quality level.
  */
+/**
+ * How much of a volcanic sky a level draws (#1373, src/world/sky/volcanicNodes.ts): the plume's march
+ * steps. At 0 the plume is one flat layer with no 3D noise, the lightning has no forks, and the ring,
+ * the caps and the ash drop their fine noise and shafts. Above 6 each sky adds its finest detail. A
+ * uniform: a level change builds nothing. Set per quality level.
+ */
+export const skyVolcanicSteps = defineParam({ id: 'sky.volcanicSteps', label: 'Volcanic sky detail (0 flat, plume steps)', group: 'Graphics', scope: 'client', default: 8, min: 0, max: 12, step: 1 })
+/** Inspect a volcanic sky: 1 shows the sun, moon and sky light alone on grey cloud, 2 the vent glow, embers and strokes alone. */
+export const skyVolcanicInspect = defineParam({ id: 'sky.volcanicInspect', label: 'Volcanic sky inspect (0 off, 1 light only, 2 glow only)', group: 'Graphics', scope: 'client', default: 0, min: 0, max: 2, step: 1 })
 export const skyIonoLayers = defineParam({ id: 'sky.ionoLayers', label: 'Ionosphere aurora layers (0 dome aurora)', group: 'Graphics', scope: 'client', default: 6, min: 0, max: 8, step: 1 })
 
 // Sun ----------------------------------------------------------------------------------

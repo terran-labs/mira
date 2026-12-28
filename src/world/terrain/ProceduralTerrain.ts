@@ -41,7 +41,7 @@ import { LampCaves, type LampCave } from './caves/lampCave'
 import { LampIces, type LampIce } from './lampIce'
 import { createTerrainColliders, recenterTerrainColliders, reshapeTerrainColliders, terrainColliderSteps } from './collider'
 import { adoptRealHoleState, applyRealHoleOpenings, realHoleTrial, supportBelowAt } from './caves/realHoles'
-import { createSeaIceCollider, raiseSeaIceCollider, seaFrozen, seaLeadRevision, setSeaLeads, updateSeaLeadSlots } from './seaIce'
+import { createSeaIceColliders, raiseSeaIceCollider, seaFrozen, seaLeadRevision, setSeaLeads, updateSeaLeadSlots } from './seaIce'
 import { LeadKeeper } from './leadKeeper'
 import { LEAD_WATER_EPS, NO_SEA_LEVEL, leadEdgeAt, leadWallTilesSteps, shelfGeometrySteps, iceTopAt, type LeadPlan, type WallTile } from './seaLeads'
 import { activeFloeView, activeFloes } from './floes/mount'
@@ -1569,8 +1569,8 @@ export class ProceduralTerrain implements Terrain {
     otherBodies.length = 0
   }
 
-  /** The frozen sea's slab, when the sea is frozen; see seaIce.ts. */
-  private ice: RAPIER.Collider | null = null
+  /** The frozen sheet and any submerged exit slopes. */
+  private ice: RAPIER.Collider[] = []
   private iceFrozen = false
   private iceX = NaN
   private iceZ = NaN
@@ -1595,7 +1595,7 @@ export class ProceduralTerrain implements Terrain {
     this.liquidCacheCount = 0
     this.replanBears()
   }
-  /** The ice top at (x, z): the sheet, shelving down into each open lead (-Infinity under open water or with no frozen sea). */
+  /** The sheet slopes into each lead and can dip below the bed. No frozen sea gives -Infinity. */
   private iceTopHere(x: number, z: number): number {
     if (!(this.iceTop > -Infinity)) return -Infinity
     const { tops, lift } = this.leads
@@ -1606,6 +1606,12 @@ export class ProceduralTerrain implements Terrain {
   private seaIsIce(): boolean {
     return seaFrozen() && this.data.settings.dry <= 0 && !isLandlocked(this.data.settings) && (worldSeaKind.value as number) === 1
   }
+
+  /** A submerged lead shelf is the drivable bottom. A wheel below the sheet also sees the bed. */
+  private onSheet(top: number, y?: number): boolean {
+    return this.data.settings.look !== LOOK_GLACIAL ||
+      (top === this.iceTop && (y === undefined || y >= top - LEAD_WATER_EPS))
+  }
   /** Keep the ice with the heightfield's window and the sea level, or remove it. */
   private syncIce(): void {
     const frozen = this.seaIsIce()
@@ -1615,8 +1621,8 @@ export class ProceduralTerrain implements Terrain {
     if (!this.iceDirty && frozen === this.iceFrozen && tops === this.iceBuiltTops && (!frozen || (this.colliderX === this.iceX && this.colliderZ === this.iceZ))) {
       if (!frozen || sea === this.iceSea) return
       // Only the sea moved (a glide): the same ice, carried with it. What sleeps on it has to feel it go.
-      if (this.ice) {
-        raiseSeaIceCollider(this.ice, sea, plannedAt)
+      if (this.ice.length) {
+        for (const ice of this.ice) raiseSeaIceCollider(ice, sea, plannedAt)
         this.game.world.forEachRigidBody(wakeSleeper)
         this.iceSea = this.iceTop = sea
         return
@@ -1626,10 +1632,11 @@ export class ProceduralTerrain implements Terrain {
     this.iceFrozen = frozen
     this.iceBuiltTops = tops
     this.iceX = this.colliderX; this.iceZ = this.colliderZ; this.iceSea = sea
-    if (this.ice) { this.game.world.removeCollider(this.ice, true); this.ice = null }
+    for (const ice of this.ice) this.game.world.removeCollider(ice, true)
+    this.ice.length = 0
     if (frozen) {
-      this.ice = createSeaIceCollider(this.game.world, this.data, this.colliderX, this.colliderZ, sea, tops ?? undefined)
-      if (plannedAt !== null) raiseSeaIceCollider(this.ice, sea, plannedAt)
+      this.ice = createSeaIceColliders(this.game.world, this.data, this.colliderX, this.colliderZ, plannedAt ?? sea, tops)
+      if (plannedAt !== null) for (const ice of this.ice) raiseSeaIceCollider(ice, sea, plannedAt)
     }
     this.iceTop = frozen ? sea : -Infinity
   }
@@ -1703,11 +1710,14 @@ export class ProceduralTerrain implements Terrain {
    * What the ground is made of at (x, z): the CPU's reading of the rules the material draws
    * with (see surface.ts). Two grid reads, a height and a normal; no allocation.
    */
-  surfaceAt(x: number, z: number): SurfaceKind {
+  surfaceAt(x: number, z: number, contactY?: number): SurfaceKind {
     // One combined height + normal lookup instead of separate heightAt/normalAt calls.
     const height = this.sampler.heightAndNormalAt(x, z, this.surfaceNormal)
-    // A frozen sea is ice underfoot: the tyre marks, sound and grip all read it as ice.
-    if (height < this.iceTopHere(x, z) || height < this.inlandIceHeightAt(x, z)) return 'ice'
+    if (height < this.inlandIceHeightAt(x, z)) return 'ice'
+    // The lead's downhill ramp shares a grid with the sheet, but drives like the wet bed.
+    // A two-dimensional query still sees solid ice above a submerged contact.
+    const top = this.iceTopHere(x, z)
+    if (height < top && this.onSheet(top, contactY)) return 'ice'
     const data = this.data
     const size = data.size
     const look = data.settings.look
@@ -1763,7 +1773,8 @@ export class ProceduralTerrain implements Terrain {
       const liqY = this.liquidHeightAt(x, z)
       q.waterDepth = Number.isFinite(liqY) && liqY > height ? liqY - height : 0
     } else {
-      q.waterDepth = 0
+      // Water queries deliberately hide the sea beneath an intact sheet from bots and boats.
+      q.waterDepth = look === LOOK_GLACIAL ? Math.max(0, this.iceTop - height) : 0
     }
     q.volcanicSoil = look === LOOK_KALRAITH || look === LOOK_OBSIDIAN ? volcanicSoilShareAt(this.sampler, x, z, height) : undefined
     const rev = alpineRevision(data.settings)
@@ -2538,7 +2549,7 @@ export class ProceduralTerrain implements Terrain {
     }
     // On an ice floe (#1019) the wheel is on ice, not on the seabed far below it.
     if (this.iceTop > -Infinity && activeFloes()?.under(x, y, z)) return 'ice'
-    return this.surfaceAt(x, z)
+    return this.surfaceAt(x, z, y)
   }
 
   /** Tyre grip on a slab adrift as a share of level slab grip, 0 where there is none (#1019, Floes.gripOn). */
@@ -2554,6 +2565,7 @@ export class ProceduralTerrain implements Terrain {
     if (y !== undefined && insideEnclosureAt(this.data, x, y, z)) return false
     const top = this.iceTopHere(x, z)
     if (!(top > -Infinity)) return false
+    if (!this.onSheet(top, y)) return false
     if (y !== undefined && Number.isFinite(y) && Math.abs(y - top) > 1.5) return false
     const size = this.data.size, half = size * 0.5
     const wx = x >= -half && x < half ? x : wrapCoord(x, size)
@@ -3999,7 +4011,8 @@ export class ProceduralTerrain implements Terrain {
       for (const c of this.colliders) this.game.world.removeCollider(c, false)
       this.colliders.length = 0
     }
-    if (this.ice) { this.game.world.removeCollider(this.ice, false); this.ice = null }
+    for (const ice of this.ice) this.game.world.removeCollider(ice, false)
+    this.ice.length = 0
     updateSeaLeadSlots(new Float64Array(0), new Int32Array(1), 0, 0, 0, 0)
     setSeaLeads(false, () => Infinity, null)
     if (getActiveSurfBreaks().breaks === this.activeSurfBreaks) setActiveSurfBreaks([], 2048)
