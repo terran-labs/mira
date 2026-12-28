@@ -6,10 +6,10 @@ import { rng } from '../../../terrain/noise'
 import { LOOK_NAMES } from '../../../terrain/palettes'
 import { seaTint } from '../../../water/whaleSharks/WhaleSharks'
 import { color, mix, smooth } from '../../worldFauna/sculpt'
+import { tintSeaSkin } from '../skin'
 
-// The two animals share one filtered sheet. Negative U below -1 marks
-// the patches that use it. The interval (-1, 0) belongs to the octopus's
-// arms. The rest of the batch keeps its own colours.
+// The two animals share one filtered sheet at U in (-2, -1). The octopus's
+// arms use (-1, 0) and the turtle's shell and scales start below -4.
 const size = 256
 
 // Project both flanks in the straight, uninflated pose. The tail and the
@@ -87,13 +87,13 @@ export function reefPaint(material: THREE.MeshStandardNodeMaterial) {
   map.minFilter = THREE.LinearMipmapLinearFilter
   map.generateMipmaps = true
   map.needsUpdate = true
-  material.colorNode = Fn(() => {
+  tintSeaSkin(material, Fn(() => {
     const p = uv(), at = vec2(p.x.negate().sub(1),p.y).toVar()
     const dx = at.dFdx().toVar(), dy = at.dFdy().toVar()
     const tint = vec3(1).toVar()
-    If(p.x.lessThan(-1), () => { tint.assign(texture(map,at).grad(dx,dy).rgb) })
+    If(p.x.lessThan(-1).and(p.x.greaterThan(-2)), () => { tint.assign(texture(map,at).grad(dx,dy).rgb) })
     return tint
-  })()
+  })())
   // Only the rims carry light. Their coordinates are bound to the skin,
   // so a curl, a colour change and a different mesh all keep the same row.
   const glow = uniform(whaleSharkGlow.value).onFrameUpdate(() => whaleSharkGlow.value)

@@ -35,9 +35,9 @@ import { timberOf, timberSite } from '../../src/world/terrain/timber'
 import { grow as growIce } from '../../src/world/terrain/glacialFlora/glacialSpecies'
 import { glacialFootprint } from '../../src/world/terrain/glacialFlora/plantFootprints'
 import { grottoWithin } from '../../src/world/terrain/Grottos'
-import { MIRE_LOD, mireSites } from '../../src/world/terrain/mireFlora/grove'
+import { MIRE_LOD } from '../../src/world/terrain/mireFlora/grove'
+import { mirePlants } from '../../src/world/terrain/mireFlora/planting'
 import { lobeGrove } from '../../src/world/terrain/mireFlora/lobeGrove'
-import { lobeSites } from '../../src/world/terrain/mireFlora/lobeSites'
 import { LodField } from '../../src/world/lod/lodTransitions'
 import { grow as growMire } from '../../src/world/terrain/mireFlora/flora'
 import { plantChain, plantChainReach } from '../../src/world/terrain/plantChain'
@@ -51,6 +51,7 @@ import { VISIT_FAR, VISIT_NEAR } from '../../shared/creatureEvents'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { cleanRecipeId, type RecipeId } from '../../shared/recipes'
+import { createGrove } from '../../src/world/terrain/mireFlora/grove'
 import { forEachWildlife, wildlifeCompanyAt } from '../../src/world/wildlifeRegistry'
 import { wrapDelta, wrapDistance } from '../../shared/wrap'
 import { sharedTerrain } from './sharedTerrain'
@@ -95,7 +96,7 @@ function plantOut(planet: RecipeId, sampler: HeightSampler, liquidHeightAt: (x: 
     post(p.x, p.z, site.radius, p.kind)
   }
   const swamp = grottos && planet === 'swamp' ? grottos : undefined
-  const crowns = swamp ? mireSites(sampler, liquidHeightAt, swamp) : [], lobes = swamp ? lobeSites(sampler, liquidHeightAt, swamp, crowns) : []
+  const { plants: crowns, lobes } = swamp ? mirePlants(sampler, liquidHeightAt, swamp) : { plants: [], lobes: [] }
   for (const p of crowns) {
     const site = { x: p.x, y: p.y, z: p.z, yaw: p.yaw, girth: p.scale, scale: p.scale, radius: 4.1 * p.scale, shape: cachedAstraChainShape('mire:' + p.kind, growMire(p.kind, 1, 802)), soft: p.floating, tilt: new THREE.Quaternion() }
     const wood = timberOf(growMire, p.kind)
@@ -163,6 +164,12 @@ function worldOf(planet: RecipeId) {
   // The shore birds look for their beach during the covered warm-up, once the plants stand.
   async function warm() {
     if (planet === 'archipelago') tropicFloraAt(data, seaLevel())
+    // Geckos register through the plants they climb, outside the animal cast.
+    const grove = planet==='swamp' && grottos && createGrove(game.scene,sampler,liquidHeightAt,grottos)
+    if (grove && fauna) {
+      const dispose = fauna.dispose.bind(fauna)
+      fauna.dispose = () => { grove.dispose(); dispose() }
+    }
     for (const system of systems) await system.warmCpuDuringBatch?.(async () => {})
   }
   return { fauna, ground, size: data.size, plates, solids, camp, open, warm }

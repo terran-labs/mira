@@ -23,8 +23,7 @@ import { buildTropicFloraLayout } from '../../src/world/terrain/tropicFlora/trop
 import { buildDesertFloraLayout } from '../../src/world/terrain/biomeFlora/desertLayout'
 import { buildSpaceCrabLayout } from '../../src/world/terrain/SpaceCrabs'
 import { fernSites } from '../../src/world/terrain/ArchipelagoFerns'
-import { mireSites } from '../../src/world/terrain/mireFlora/grove'
-import { bloomSites } from '../../src/world/terrain/starBloom/StarBlooms'
+import { mireBlooms, mirePlants } from '../../src/world/terrain/mireFlora/planting'
 import { fireBaseGround, fireSites } from '../../src/world/terrain/fireFlora/layout'
 import { obsidianSites } from '../../src/world/terrain/obsidianFlora/grove'
 import { hasGlassCountry } from '../../src/world/terrain/obsidianFlora/country'
@@ -57,7 +56,7 @@ function planted(data: TerrainData): Named {
   const sea = data.settings.dry > 0 ? -Infinity : 0
   const made = data.made ?? data, g = new HeightSampler(made)
   const laid = buildGrottoLayout(made, (x, z) => g.heightAt(x, z), (x, z) => 1 - g.normalAt(x, z, n).y, (x, z) => level(x, z, made), wet, 1, 0, 0.5)
-  const grottos = standingGrottos(s, level, laid)
+  const grottos = standingGrottos(s, level, laid), mire = mirePlants(s, level, laid)
   const { instances } = buildBenthicLayout(data, sea), reef: Spot[] = []
   for (let i = 0; i < instances.length; i += BENTHIC_STRIDE) reef.push({ x: instances[i], y: instances[i + 1], z: instances[i + 2], scale: instances[i + 3], yaw: instances[i + 4], kind: instances[i + 5] } as Spot)
   const bed = buildSeabedLifeLayout(data, sea, 1, false, true)
@@ -75,8 +74,8 @@ function planted(data: TerrainData): Named {
   }, { size: data.size, heightAt: (x, z) => s.heightAt(x, z), roadDistanceAt: road }, data.seed)
   return {
     'mushroom grottos': grottos.flatMap(g => g.plants),
-    'mire giants': mireSites(s, level, laid),
-    'star blooms': bloomSites(s, level, laid),
+    'mire giants': [...mire.plants], 'mire cups': [...mire.lobes],
+    'star blooms': mireBlooms(s, level, laid),
     'fire plants': fireSites(s, hot.liquid, hot.banks),
     'glass plants': hasGlassCountry(data) ? obsidianSites(s, laid, hot) : [],
     'badlands plants': Math.round(data.settings.look) === LOOK_BADLANDS ? badlandsPlantSites(data, s) : [],

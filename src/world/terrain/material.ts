@@ -3508,10 +3508,23 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const distVis = invHermite(dCam, 6, 1 / 29)
           const amount = lse.mul(grainVisibility).mul(distVis).mul(uResponse).toVar()
           If(amount.greaterThan(0.001), () => {
-            const cellAt = pN.mul(45).floor().mul(0.731)
-            const sn = mx_noise_float(cellAt.add(0.37)).toVar()
+            // One round point to a lit column of ground 22 mm wide (#1430). A column and not a cube, which a slope
+            // cuts at a corner and leaves a sliver of.
+            const at = pN.xz.mul(45).toVar(), cell = at.floor().toVar()
+            const sn = mx_noise_float(vec3(cell.x, 0, cell.y).mul(0.731).add(0.37)).toVar()
             If(sn.greaterThan(0.42), () => {
-              s.assign(hermite(sn, 0.42, 12.5).mul(amount))
+              // A grain of 3 mm, never much under a pixel: it grows with the pixel, and fills its column by
+              // the distance where the glitter fades out. Its place in the column is its own.
+              const foot = footSq.sqrt().mul(45).toVar()
+              const radius = foot.mul(foot.mul(2.4).add(0.6)).max(0.14).toVar()
+              const place = cell.mul(0.7549).add(cell.yx.mul(0.5698)).fract().sub(0.5).mul(float(1).sub(radius.mul(2)).max(0))
+              // Along the ground, so it is round on a slope too.
+              const d = at.sub(cell).sub(0.5).sub(place).toVar()
+              const rise = d.dot(surfaceNormal.xz).div(surfaceNormal.y.max(0.2)).toVar()
+              const inside = radius.sub(d.dot(d).add(rise.mul(rise)).sqrt()).div(foot).add(0.5).clamp(0, 1)
+              // What it lost in size it gets back in strength, but never past 0.4: a grain smoother than that sends
+              // the sun past the eye, and its middle goes darker than its rim.
+              s.assign(hermite(sn, 0.42, 12.5).mul(amount).div(radius.mul(radius).mul(Math.PI).min(1)).min(0.4).mul(inside))
             })
           })
         })

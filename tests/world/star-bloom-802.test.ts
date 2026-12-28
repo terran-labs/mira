@@ -157,12 +157,12 @@ describe('Mire star-blooms', () => {
     const { sampler, water } = mire()
     const scene = new T.Scene(), atlas = new T.CanvasTexture({} as HTMLCanvasElement), paint = vi.fn(() => atlas)
     const kept: { skin?: BloomSkin } = {}
-    const first = createStarBlooms(scene, sampler, water, [], paint, undefined, kept)!, meshes = [...scene.children]
+    const first = createStarBlooms(scene, sampler, water, [], paint, undefined, undefined, kept)!, meshes = [...scene.children]
     first.update(1, first.sites.at(-1)!, undefined, 1)
     const dispose = vi.spyOn(first.surface.material, 'dispose')
     first.dispose()
     expect(scene.children).toHaveLength(0)
-    const again = createStarBlooms(scene, sampler, water, [], paint, undefined, kept)!
+    const again = createStarBlooms(scene, sampler, water, [], paint, undefined, undefined, kept)!
     expect(scene.children, 'the meshes, whose shaders are built').toEqual(meshes)
     expect(again.surface.material).toBe(first.surface.material)
     expect(paint).toHaveBeenCalledOnce()

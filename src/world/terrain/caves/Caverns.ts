@@ -112,6 +112,7 @@ function reaches(normal: THREE.Vector2, box: THREE.Box3, dx: number, dz: number)
   return normal.x * x + normal.y * z >= -12
 }
 
+const middleOf = (c: CavernPlacement): string => `${c.centreX},${c.centreZ}`
 function hasMinerals(c: CavernPlacement): boolean {
   return Boolean(c.hasCrystals && !c.yetiSanctuary && !c.volcanicGlow && !c.magmaPool)
 }
@@ -685,6 +686,18 @@ export class Caverns implements System {
     return true
   }
 
+  /** By the cave's middle: a stroke hands over the same caves as new objects (#542). */
+  private readonly interiorFits = new Map<string, (rock: THREE.Mesh) => void>()
+
+  /** Fit small residents when rock is prepared, before it enters the scene. */
+  watchInterior(placement: CavernPlacement, fit: (rock: THREE.Mesh) => void) {
+    const cave = middleOf(placement)
+    this.interiorFits.set(cave, fit)
+    const entry = this.entries.find(e => middleOf(e.placement) === cave)
+    if (entry) fit(entry.near?.rock ?? entry.far.rock)
+    return () => { if (this.interiorFits.get(cave) === fit) this.interiorFits.delete(cave) }
+  }
+
   private disposePrepared(prepared: PreparedNearMeshes | null): void {
     if (!prepared) return
     prepared.near.ground.geometry.dispose()
@@ -1016,6 +1029,7 @@ export class Caverns implements System {
   ): Generator<void, PreparedNearMeshes> {
     const submerged = isSubmergedCavern(entry.placement)
     const near = yield* this.buildLevelMeshes(volume, entry.placement, nearVoxel(entry.placement), wx, wz, !this.lazyNear, Boolean(entry.placement.outletPilot), submerged, false)
+    this.interiorFits.get(middleOf(entry.placement))?.(near.rock)
     const sunShare = entry.far.ground.userData.caveSunShare
     if (sunShare !== undefined) {
       near.ground.userData.caveSunShare = sunShare
@@ -1175,6 +1189,7 @@ export class Caverns implements System {
   private addFarEntry(c: CavernPlacement, farVol: CavernVolume): CavernEntry {
     this.stats.ms += farVol.ms
     const far = drain(this.buildLevelMeshes(farVol, c, 2, c.centreX, c.centreZ, true, Boolean(c.outletPilot), isSubmergedCavern(c)))
+    this.interiorFits.get(middleOf(c))?.(far.rock)
     const farTris = (farVol.ground.indices.length + farVol.rock.indices.length) / 3
     this.stats.far += farTris
     const top = far.ground.geometry.boundingBox!.max.y

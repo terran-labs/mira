@@ -26,7 +26,7 @@ import { fireFootprint } from '../../src/world/terrain/fireFlora/plantFootprints
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { generateTerrain, type GenerateOptions, type TerrainData } from '../../src/world/terrain/generate'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
-import { mireLaid, mireSites } from '../../src/world/terrain/mireFlora/grove'
+import { mireLaid, mirePlants } from '../../src/world/terrain/mireFlora/planting'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { SCULPT } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -45,7 +45,7 @@ function world(planet: string, seed: number, how?: GenerateOptions): WorldFaunaC
   const clear = (x: number, z: number, r: number) => !forest.overlaps(x, z, r)
   const { liquid, banks } = fireBaseGround(sampler), asMade = { plants: planet === 'volcanic' ? fireLaid(sampler).map(fireFootprint) : [] }
   const flora = planet === 'volcanic' ? { plants: data.made ? fireSites(sampler, liquid, banks, FIRE_BANK_MARGIN).map(fireFootprint) : asMade.plants, asMade }
-    : planet === 'swamp' ? { grove: { waterAt: water, grottos: [], plants: mireSites(sampler, water, []) }, asMade: { grove: { waterAt: water, grottos: [], plants: mireLaid(sampler, water, []) } } } : {}
+    : planet === 'swamp' ? { grove: { waterAt: water, grottos: [], ...mirePlants(sampler, water, []) }, asMade: { grove: { waterAt: water, grottos: [], ...mireLaid(sampler, water, []) } } } : {}
   const game = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), isPaused: false, add() {}, remove() {} } as unknown as Game
   return { data, sampler, clear, game, liquidHeightAt: (x, z) => water(x, z, data), arrival: new Arrival(data, sampler, clear), ...flora }
 }
