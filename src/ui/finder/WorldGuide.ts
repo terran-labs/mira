@@ -68,6 +68,7 @@ export class WorldGuide {
   private marks: ReturnType<NonNullable<Terrain['landmarks']>> | undefined
   /** The open water `places` was made from (Terrain.seaLeadRevision). */
   private leads: number | undefined
+  private raves?: Terrain['geckoRaves']
 
   pick(find: WorldFind): void {
     this.actions.picked(this.waypoint.toggle(find, this.size))
@@ -91,7 +92,10 @@ export class WorldGuide {
     this.heading = heading
     // A settled sea at another height, or a setting, moves landmarks in a world that is otherwise the same.
     const marks = this.terrain?.landmarks?.(), leads = this.terrain?.seaLeadRevision?.()
-    if (marks !== this.marks || leads !== this.leads) { this.marks = marks; this.leads = leads; this.places = null; this.moved = true }
+    const raves = this.terrain?.geckoRaves
+    if (marks !== this.marks || leads !== this.leads || raves !== this.raves) {
+      this.marks = marks; this.leads = leads; this.raves = raves; this.places = null; this.moved = true
+    }
     if (this.stale || this.moved) {
       this.keepIfStillThere(!this.stale)
       this.stale = this.moved = false

@@ -1,37 +1,154 @@
 import * as T from 'three/webgpu'
+import { attribute, float, mix, normalView, positionGeometry, vec3 } from 'three/tsl'
+import { faunaDetail, faunaRange } from '../../../../../shared/faunaParams'
+import { drain } from '../../../../core/sliced'
+import { stoneLook } from '../../../terrain/BenthicReef'
+import { lodDitherKeep, lodFadeValue } from '../../../lod/lodFadeNode'
+import { lodLevelMesh } from '../../../lod/lodInstances'
+import { LodField, registerLodKind } from '../../../lod/lodTransitions'
 import type { WorldFaunaContext } from '../../worldFauna'
 import { joint, scenery, type Ground } from '../../worldFauna/sculpt'
-import { clearance, type Hull } from './traffic'
-import { ease } from './motion'
-import { world, shoulders, ledge, type Site } from './habitat'
-import { rack } from './bowling'
-import { courtStart, gridStart, restStart, toss, type Match } from './games'
-import { contact, square } from './board'
+import { contact, restingPieces, square } from './board'
+import type { Match } from './games'
+import type { Site } from './habitat'
+import { hammockSteps } from './hammocks'
+import { angleDiff, ease } from './motion'
+import { sandSheet, sandstoneSteps } from './slab'
+import { slabPlan } from './slabPlan'
+import { pebbleCount, riverStone, stones, type Cargo } from './stones'
+import type { Hull } from './traffic'
 
-const jade=0x12c1a1, coral=0xf76026, quartz=0xffedae, basalt=0x2a2234
 const sides=[-1,1]
+const rimCount=24, twigCount=10
+const levels=registerLodKind({
+  id:'desert.lizardHome',levels:['near','far'],transition:'dither',shadow:'level',
+  reaches:()=>[(faunaDetail.value ? 19 : 13)*Math.max(.1,faunaRange.value)],
+})
 
-export function courtMaterials(mobile:boolean) {
+export function courtMaterials(mobile:boolean,look?:WorldFaunaContext['look']) {
   const sand=scenery(new T.MeshStandardNodeMaterial({vertexColors:true,roughness:1,transparent:true,depthWrite:false}),mobile)
+  if (look) {
+    // The drifts sample the same world fields as the pond bank.
+    // The grid strokes (soil.z = 0) keep the deck's own grit.
+    const soil=attribute<'vec3'>('aSoil','vec3')
+    const earth=look.openGround(soil.x,soil.y,false)
+    sand.colorNode=mix(vec3(1),vec3(earth.col),soil.z)
+    sand.roughnessNode=mix(float(1),earth.roughness,soil.z)
+    sand.normalNode=mix(normalView,earth.normal(normalView),soil.z).normalize()
+  }
   const stone=scenery(new T.MeshStandardNodeMaterial({roughness:.92}),mobile)
-  return {sand,stone,dispose(){ sand.dispose(); stone.dispose() }}
+  const wood=scenery(new T.MeshStandardNodeMaterial({vertexColors:true,roughness:1}),mobile)
+  const bed=scenery(new T.MeshStandardNodeMaterial({vertexColors:true,roughness:1,side:T.DoubleSide}),mobile)
+  const pebble=scenery(new T.MeshStandardNodeMaterial({vertexColors:true,roughness:.93}),mobile)
+  // The Desert arches' sediment, pits and grain at hand scale. The
+  // narrow laminations follow one plane through the face and the deck.
+  const rock=scenery(new T.MeshStandardNodeMaterial({vertexColors:true,side:T.DoubleSide}),mobile)
+  sand.name='Lizard court sand and scratches'
+  stone.name='Lizard foam and loose grains'
+  wood.name='Lizard game twigs'
+  bed.name='Lizard hammock weave'
+  pebble.name='Lizard cairns and game stones'
+  rock.name='Lizard sandstone ledge'
+  const p=positionGeometry
+  const layer=stoneLook(p,{scale:3,bedAt:vec3(p.x.mul(.46),p.y.mul(2.25),p.z.mul(.39)),
+    relief:.38,bedding:.68,silt:.42})
+  rock.colorNode=layer.gain.add(layer.anchor)
+  rock.roughnessNode=layer.roughness
+  rock.normalNode=layer.normal()
+  for (const m of [bed,rock,pebble]) m.maskNode=lodDitherKeep(attribute<'float'>('lodFade','float'))
+  return {sand,stone,wood,rock,bed,pebble,dispose(){ sand.dispose(); stone.dispose(); wood.dispose(); rock.dispose(); bed.dispose(); pebble.dispose() }}
 }
 
-// Match the instance buffer lengths, colour attributes and shadows of the
-// real draws without carving a distant court during world entry.
-const boardCount=2, pebbleCount=64, rimCount=24, ringCount=5
+function carving(shape:T.BufferGeometry,material:T.Material,count:number,name:string,mobile:boolean) {
+  const {mesh,fade}=lodLevelMesh(shape,material,count,name,{tinted:true})
+  mesh.receiveShadow=mesh.castShadow=!mobile
+  mesh.count=count
+  mesh.visible=true
+  return {mesh,fade:fade!}
+}
+
+function scratches(shape:T.BufferGeometry,material:T.Material,mobile:boolean) {
+  const mesh=new T.Mesh(shape,material)
+  mesh.receiveShadow=!mobile
+  mesh.userData.waterSortExempt='Dry sand on the deck and against the foot of the rock'
+  return mesh
+}
+
+// A snapped twig with one worn fork. Local X runs along the bark,
+// local Z gives the bow, so each instance can bend a little differently.
+function twigShape() {
+  const p:number[]=[], c:number[]=[], indices:number[]=[]
+  const sides=7
+  function limb(rows:number[][]) {
+    const start=p.length/3
+    for (const [i,[x,z,r]] of rows.entries()) {
+      const first=p.length/3
+      for (let j=0;j<sides;j++) {
+        const a=j*2*Math.PI/sides
+        const stripped=i===0 || i===rows.length-1
+        const k=stripped ? 1.6 : .84+.21*Math.sin(9*j+3*i)
+        p.push(x+(stripped ? .004*Math.sin(5*j) : 0),r*Math.cos(a),z+r*Math.sin(a))
+        c.push(k,k*(stripped ? 1.39 : 1),k*(stripped ? 1.67 : .92))
+        const a0=first+j,b0=first+(j+1)%sides
+        if (i) indices.push(a0-sides,b0-sides,a0,b0-sides,b0,a0)
+      }
+    }
+    const end=p.length/3-sides
+    for (let j=1;j<sides-1;j++) indices.push(start,start+j+1,start+j,end,end+j,end+j+1)
+  }
+  limb([[-.15,.012,.012],[-.14,.011,.017],[-.084,-.004,.016],[0,0,.014],
+    [.053,.011,.017],[.088,.009,.012],[.144,-.004,.011],[.15,-.005,.008]])
+  limb([[.043,.009,.011],[.06,.034,.009],[.078,.048,.005]])
+  const shape=new T.BufferGeometry()
+  shape.setAttribute('position',new T.Float32BufferAttribute(p,3))
+  shape.setAttribute('color',new T.Float32BufferAttribute(c,3))
+  shape.setIndex(indices)
+  shape.computeVertexNormals()
+  return shape
+}
+
+// One mouthful. The sticks open like scissors at the jaw's last dip.
+function twigPairs(mesh:T.InstancedMesh,seed:number) {
+  const stick=new T.Object3D()
+  const sizes=Array.from({length:twigCount},(_,i)=>{
+    const t=(seed&511)+i*7.31
+    return {length:(i%2 ? .88 : 1.03)+.056*Math.sin(t),bend:1+.28*Math.cos(t),
+      skew:.095*Math.sin(3*t),bark:new T.Color(0x693517).lerp(new T.Color(0xc69250),.28+.27*Math.sin(t*5))}
+  })
+  mesh.count=0
+  return (i:number,x:number,y:number,z:number,angle:number,opening:number)=>{
+    for (let j=0;j<2;j++) {
+      const {length,bend,skew,bark}=sizes[i+j]
+      stick.position.set(x,y+(j-.5)*.028,z)
+      stick.rotation.y=angle+(j ? -1 : 1)*opening+skew
+      stick.scale.set(length,1,bend)
+      stick.updateMatrix()
+      mesh.setMatrixAt(mesh.count,stick.matrix)
+      mesh.setColorAt(mesh.count++,bark)
+    }
+  }
+}
+
+const pieceHeight=(i:number)=>i%2 ? .022 : .028
+
+// Precompile the exact layouts and instance capacities used by both sites.
 export function courtStandIns(top:T.Group,mobile:boolean,materials:ReturnType<typeof courtMaterials>) {
   const strip=new T.PlaneGeometry()
   strip.setAttribute('color',new T.BufferAttribute(new Float32Array(16),4))
-  const grooves=new T.Mesh(strip,materials.sand)
-  grooves.receiveShadow=!mobile
-  const stones=[boardCount,pebbleCount,ringCount,rimCount].map(count=>{
-    const mesh=new T.InstancedMesh(new T.PlaneGeometry(),materials.stone,count)
+  strip.setAttribute('aSoil',new T.BufferAttribute(new Float32Array(12),3))
+  const face=new T.PlaneGeometry()
+  face.setAttribute('color',new T.BufferAttribute(new Float32Array(12),3))
+  const grooves=scratches(strip,materials.sand,mobile)
+  const stones=[twigCount,rimCount].map(count=>{
+    const mesh=new T.InstancedMesh(count===twigCount ? twigShape() : new T.PlaneGeometry(),
+      count===twigCount ? materials.wood : materials.stone,count)
     mesh.setColorAt(0,new T.Color())
     mesh.castShadow=mesh.receiveShadow=count!==rimCount && !mobile
     return mesh
   })
-  const meshes=[grooves,...stones]
+  const meshes=[grooves,...stones,carving(face,materials.bed,1,'Weave',mobile).mesh,
+    carving(face.clone(),materials.rock,1,'Sandstone',mobile).mesh,
+    carving(face.clone(),materials.pebble,pebbleCount,'Pebbles',mobile).mesh]
   for (const mesh of meshes) {
     mesh.visible=mesh.frustumCulled=false
     top.add(mesh)
@@ -45,18 +162,66 @@ export function courtStandIns(top:T.Group,mobile:boolean,materials:ReturnType<ty
   }}
 }
 
-/** The courts share stone and sand materials. A low ridge on each side of a
- * darker trench makes a scratch legible even in overhead sun. */
-export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean,materials:ReturnType<typeof courtMaterials>,drawn?:WorldFaunaContext['drawnGround']) {
-  const group=joint(top,'Lizard Games')
-  const field=joint(group,'Sand court',site.x,0,site.z)
-  field.rotation.y=-Math.atan2(site.dz,site.dx)
-  const sand=(u:number,v:number)=>{
-    const {x,z}=world(site,u,v)
-    return ground(x,z)
+export function court(...args:Parameters<typeof courtSteps>) { return drain(courtSteps(...args)) }
+
+export function* courtSteps(top:T.Group,site:Site,ground:Ground,mobile:boolean,materials:ReturnType<typeof courtMaterials>,
+  _drawn?:WorldFaunaContext['drawnGround'],ctx?:WorldFaunaContext) {
+  const plan=slabPlan(site)
+  const twigs=new T.InstancedMesh(twigShape(),materials.wood,twigCount)
+  twigs.name='Dry twigs'
+  twigs.receiveShadow=twigs.castShadow=!mobile
+  twigs.frustumCulled=twigs.visible=false
+  const sticks=twigPairs(twigs,site.seed)
+  for (let i=0;i<restingPieces.length;i+=2) {
+    const {u,v,angle}=restingPieces[i]
+    sticks(i,u,plan.deck+pieceHeight(i),v,angle,.18)
   }
-  const positions:number[]=[], colors:number[]=[], indices:number[]=[]
-  const tint=new T.Color(), relief:number[]=[]
+  const sheet=sandSheet()
+  // A cancelled late build leaves no partial home in the scene.
+  const shapes=[]
+  for (const fine of [true,false]) {
+    const rock=yield* sandstoneSteps(site,plan,ground,fine,mobile,fine ? sheet : undefined,ctx?.look ? ctx.data : undefined)
+    yield
+    const bed=yield* hammockSteps(plan,fine,mobile,twigs)
+    shapes.push({rock,bed,fine})
+    yield
+  }
+  const group=joint(top,'Lizard Games')
+  const field=joint(group,'Sand court',site.x,site.y,site.z)
+  field.rotation.y=-Math.atan2(site.dz,site.dx)
+  const {deck}=plan
+  const detail=new LodField(levels,1)
+  const forms=shapes.map(({rock,bed,fine})=>{
+    const stone=carving(rock,materials.rock,1,'Wind-cut sandstone',mobile)
+    const grass=carving(bed.geometry,materials.bed,1,'Plaited grass',mobile)
+    const rocks=carving(riverStone(fine,mobile,plan.seed),materials.pebble,pebbleCount,'Court pebbles',mobile)
+    const parts=[stone,grass,rocks]
+    for (const {mesh} of parts) {
+      field.add(mesh)
+      mesh.visible=fine
+    }
+    return {parts,pebbles:rocks.mesh,settle:bed.settle,showHeap:bed.showHeap}
+  })
+  let last=0
+  function view(metric:number,arrival=1) {
+    detail.begin()
+    if (!group.visible) return
+    const now=performance.now()/1000
+    const level=detail.step(0,metric,Math.min(.1,now-last))
+    last=now
+    const mix=detail.mix[0]
+    for (let i=0;i<forms.length;i++) {
+      const value=lodFadeValue(mix,i!==level,arrival)
+      for (const {mesh,fade} of forms[i].parts) {
+        mesh.visible=i===level || (mix<1 && i===detail.from[0])
+        if (!mesh.visible || fade.array[0]===value) continue
+        fade.array.fill(value)
+        fade.needsUpdate=true
+      }
+    }
+  }
+  const {positions,colors,indices,soil}=sheet
+  const tint=new T.Color()
   // The transparent shoulders borrow the terrain colour. Split the
   // cross strokes at each intersection so the trench has one bottom.
   function line(x:number,z:number,b:number,d:number,width=.036,cap:'both'|'start'|'end'|'none'='both') {
@@ -68,11 +233,12 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean,materia
         const w=width*(j*.5+.046*Math.sin(i*2.2))*taper
         const u=x+f*(b-x)+w*(z-d)/len, v=z+f*(d-z)+w*(b-x)/len
         const k=positions.length/3
-        positions.push(u,0,v)
         const lip=Math.abs(j)===1
-        relief.push(.004+(lip ? .005*taper : 0))
-        tint.set(j===0 ? 0x351907 : 0xe5a85c)
-        colors.push(tint.r,tint.g,tint.b,(j===0 ? .94 : lip ? .32 : 0)*taper)
+        const pile=.013+.003*Math.sin(9*u+21*v)+.002*j
+        positions.push(u,deck+.001+(lip ? pile*taper : j===0 ? 0 : .003),v)
+        tint.set(j===0 ? 0x663512 : 0xefbe6b)
+        colors.push(tint.r,tint.g,tint.b,(j===0 ? .98 : lip ? .77 : 0)*taper)
+        soil.push(1,0,0)
         if (i && j>-2) indices.push(k-6,k,k-1,k-6,k-5,k)
       }
     }
@@ -80,44 +246,15 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean,materia
   for (const s of sides) {
     line(.2*s,-.64,.2*s,.64)
     for (const [a,b] of [[-.68,-.2],[-.2,.2],[.2,.68]]) line(a,.2*s,b,.2*s,.036,a<-.2 ? 'start' : b>.2 ? 'end' : 'none')
-    line(-1.76,-2+s*.49,1.84,-2+s*.49,.046)
-    for (let i=0;i<36;i++) {
-      const a=i*Math.PI/18, b=(i+1)*Math.PI/18
-      line(s*1.48+.56*Math.cos(a),2+.56*Math.sin(a),s*1.48+.56*Math.cos(b),2+.56*Math.sin(b),.031,'none')
-    }
-    for (let i=0;i<4;i++) line(2.24+i*.087,s*.48,2.21+i*.087,s*.72,.019)
-    line(2.15,s*.51,2.61,s*.68,.018)
   }
-  line(-1.59,-2.45,-1.59,-1.55)
   const geometry=new T.BufferGeometry()
-  const patch={spacing:0,relief:0,morph:0}
   geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3))
   geometry.setAttribute('color',new T.Float32BufferAttribute(colors,4))
+  geometry.setAttribute('aSoil',new T.Float32BufferAttribute(soil,3))
   geometry.setIndex(indices)
   geometry.computeVertexNormals()
-  const grooves=new T.Mesh(geometry,materials.sand)
+  const grooves=scratches(geometry,materials.sand,mobile)
   const stone=materials.stone
-  const pebble=new T.SphereGeometry(1,mobile ? 20 : 28,mobile ? 12 : 18)
-  const points=pebble.attributes.position
-  for (let i=0;i<points.count;i++) {
-    const x=points.getX(i),y=points.getY(i),z=points.getZ(i)
-    const k=1+.071*Math.sin(x*4+z*2)*Math.cos(3*y-z)+.04*x*y
-    points.setXYZ(i,x*k,y*k,z*k)
-  }
-  pebble.computeVertexNormals()
-  const pebbles=new T.InstancedMesh(pebble,stone,pebbleCount)
-  pebbles.name='Court pebbles'
-  // Pierced, rounded sandstone slabs. The high ends face outwards.
-  const slab=new T.Shape()
-  slab.moveTo(-.34,-.265); slab.lineTo(.34,-.265)
-  slab.quadraticCurveTo(.4,-.265,.4,-.2); slab.lineTo(.4,.2)
-  slab.quadraticCurveTo(.4,.265,.34,.265); slab.lineTo(-.34,.265)
-  slab.quadraticCurveTo(-.4,.265,-.4,.2); slab.lineTo(-.4,-.2)
-  slab.quadraticCurveTo(-.4,-.265,-.34,-.265)
-  const hole=new T.Path()
-  hole.absarc(0,0,.128,0,Math.PI*2,true)
-  slab.holes.push(hole)
-  const boards=new T.InstancedMesh(new T.ExtrudeGeometry(slab,{depth:.057,bevelThickness:.013,bevelSize:.013,bevelSegments:2,curveSegments:10}).rotateX(-Math.PI/2),stone,boardCount)
   const obj=new T.Object3D(), point=new T.Vector3()
   // The shared wave field carries the wake. These tiny, broken rims
   // of froth stay legible even where a whole foot is below one texel.
@@ -154,157 +291,120 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean,materia
       rims.instanceColor!.needsUpdate=true
     }
   }
-  // A ring is real open stonework. One instanced draw, only during a game.
-  const rings=new T.InstancedMesh(new T.TorusGeometry(.106,.029,8,24).rotateX(-Math.PI/2),stone,ringCount)
-  rings.name='Ivory noughts'
-  rings.setColorAt(0,tint.set(quartz))
-  const meshes=[grooves,boards,pebbles,rings]
-  for (const mesh of meshes) {
-    mesh.receiveShadow=!mobile
-    mesh.castShadow=mesh!==grooves && !mobile
-    mesh.frustumCulled=false
-    field.add(mesh)
-  }
+  const meshes=[grooves,twigs,...forms.flatMap(f=>f.parts.map(p=>p.mesh))]
+  field.add(twigs,grooves)
   let count=0
   function put(x:number,y:number,z:number,a:number,b:number,c:number,color:number,tilt=0,yaw=0) {
     obj.position.set(x,y,z)
     obj.scale.set(a,b,c)
     obj.rotation.set(0,yaw,tilt,'YZX')
     obj.updateMatrix()
-    pebbles.setMatrixAt(count,obj.matrix)
-    pebbles.setColorAt(count++,tint.set(color))
-  }
-  function rock(x:number,z:number,h:number,r:number,color:number) {
-    put(x,sand(x,z)+h,z,r,r,r,color)
-  }
-  // The terrain mesh changes as the camera approaches. Re-seat the
-  // scratches and the fixed stones together when its local patch changes.
-  function settle() {
-    const p=geometry.attributes.position
-    for (let i=0;i<p.count;i++) {
-      p.setY(i,sand(p.getX(i),p.getZ(i))+relief[i]+.017*patch.morph)
+    tint.set(color)
+    for (const {pebbles} of forms) {
+      pebbles.setMatrixAt(count,obj.matrix)
+      pebbles.setColorAt(count,tint)
     }
-    p.needsUpdate=true
-    geometry.computeVertexNormals()
-    geometry.computeBoundingSphere()
-    count=0
-    for (let i=0;i<2;i++) {
-      const s=sides[i]
-      obj.position.set(s*1.48,sand(s*1.48,2)+.105,2)
-      obj.rotation.set(0,0,s*.225)
-      obj.scale.setScalar(1)
-      obj.updateMatrix()
-      boards.setMatrixAt(i,obj.matrix)
-      boards.setColorAt(i,tint.set(0xc46b33))
-    }
-    for (const s of sides) {
-      const u=s*1.78
-      const top=sand(s*1.48,2)+.172, ground=sand(u,2)
-      put(u,(top+ground)/2,2,.114,(top-ground)*.56,.21,0x85492a)
-    }
-    for (const [i,{u,v}] of (site.shelves ?? shoulders).entries())
-      put(u,sand(u,v)-ledge.buried,v,ledge.width,ledge.height,ledge.depth,
-        [0x9c6040,0xbb7446,0x99563a,0xc88755][i])
-    boards.instanceMatrix.needsUpdate=true
+    count++
   }
-  settle()
-  const fixed=count
-  // The stones are scenery. A tyre can scatter them but can never
-  // apply an impulse to a chassis. Rebuild only on a fresh round.
-  const strikes=new Float64Array(9).fill(-Infinity)
-  let previous=''
-  function topple(id:number,x:number,z:number,r:number,hulls:readonly Hull[],time:number) {
-    if (strikes[id]===-Infinity && hulls.some(h=>clearance(h,x,z)<r)) strikes[id]=time
-    return Number.isFinite(strikes[id]) ? ease((time-strikes[id])*3.4) : 0
+  function finish() {
+    for (const {pebbles} of forms) {
+      pebbles.count=count
+      pebbles.instanceMatrix.needsUpdate=true
+      pebbles.instanceColor!.needsUpdate=true
+    }
   }
-  function draw(m:Match,animals:{root:T.Group;rig:{jaw:T.Group}}[],away:boolean,hulls:readonly Hull[],time:number) {
-    const runner=animals[m.runner]
-    const carry=!away && m.game==='chase' && m.cast.length>1 && runner.root.visible && runner.root.userData.visiting===undefined
-    group.visible ||= carry
+  const arrange=stones(plan,put,forms[0].pebbles.geometry.getAttribute('position'))
+  const {sin,cos,PI}=Math
+  const lerp=T.MathUtils.lerp
+  const turnTo=(from:number,to:number,t:number)=>from+angleDiff(to-from)*t
+  function pebble(i:number,x:number,y:number,z:number,yaw:number) {
+    put(x,y,z,.099+.006*sin(i),.024,.082+.007*cos(i),i%4===1 ? 0xb9a589 : 0xb39c83,0,yaw)
+  }
+  function restingStones() {
+    for (let i=1;i<restingPieces.length;i+=2) {
+      const {u,v,angle}=restingPieces[i]
+      pebble(i,u,deck+pieceHeight(i),v,angle)
+    }
+  }
+  arrange(()=>undefined)
+  restingStones()
+  finish()
+  type Player={root:T.Group;rig:{jaw:T.Group}}
+  function grid(m:Match & Cargo,animals:Player[]) {
+    const {active,step,pickups,sweep}=m
+    // Unplayed pieces stay on their own side even during the sweep.
+    for (const [i,rest] of restingPieces.entries()) {
+      const cell=m.book.turns[i]
+      const start=pickups?.[i]
+      let x=rest.u,y=deck+pieceHeight(i),z=rest.v,angle=rest.angle,opening=.18
+      if (cell!==undefined && start) {
+        const {u,v}=square(cell)
+        const stick=i%2===0
+        // Face the nearest end of the twig toward the final square.
+        // The grip can pass through ±π as the lizard turns around.
+        const approach=cell===4 ? square(m.book.turns[i+1]??0) : {u,v}
+        const aligned=PI*Math.round(Math.atan2(approach.u,approach.v)/PI)+.11*sin(3*i+plan.seed)
+        const laid=stick ? .79+.061*cos(2*i) : 0
+        if (i<active || (i===active && step>=contact+.16)) {
+          // The tail comes up the +u edge. The lowest row goes first,
+          // and each piece slides to its own place beside the board.
+          const t=sweep ? ease((sweep.progress-.24-.47*v-.06*u)/.5) : 0
+          x=lerp(u,rest.u,t)
+          z=lerp(v,rest.v,t)
+          y+=.024*sin(Math.PI*t)
+          angle=turnTo(aligned,rest.angle,t)
+          opening=lerp(laid,.18,t)
+        } else if (i===active && step>.14) {
+          const jaw=animals[m.cast[i%2]]?.rig.jaw
+          if (jaw) {
+            field.worldToLocal(jaw.getWorldPosition(point))
+            // The jaw's X axis points along the muzzle. Project its
+            // transverse grip into the court so both sticks turn with it.
+            const e=jaw.matrixWorld.elements
+            const held=Math.atan2(-e[0]*site.dx-e[2]*site.dz,e[0]*site.dz-e[2]*site.dx)
+            const lift=ease((step-.14)/.14), lower=ease((step-contact+.11)/.14)
+            const nudge=ease((step-contact)/.16)
+            x=lerp(lerp(start.u,point.x,lift),u+.014*(1-nudge),lower)
+            z=lerp(lerp(start.v,point.z,lift),v-.01*(1-nudge),lower)
+            y=lerp(y,Math.max(y,point.y),lift*(1-lower))
+            angle=turnTo(turnTo(rest.angle,held,lift),aligned,ease((step-contact+.2)/.36))
+            opening=lerp(.18,laid,ease((step-contact+.12)/.26))
+          }
+        }
+      }
+      if (i%2) pebble(i,x,y,z,angle)
+      else sticks(i,x,y,z,angle,opening)
+    }
+  }
+  function draw(m:Match & Cargo,animals:Player[],_away:boolean,_hulls:readonly Hull[],_time:number) {
     if (!group.visible) return
-    if (drawn?.patchAt(site.x,site.z,4,patch)) settle()
-    count=fixed
-    const round=m.cycle+'/'+m.game+(m.game==='bowling' && m.t>=courtStart+5 ? '/second' : '')
-    if (round!==previous) { strikes.fill(-Infinity); previous=round }
-    for (const s of sides) {
-      const x=2.42*s, h=sand(x,0)
-      const f=topple(s>0 ? 7 : 8,x,0,.24,hulls,time)
-      for (let i=0;i<4;i++) {
-        const r=.237-.039*i, u=x+.021*Math.sin(i)+s*i*.211*f, v=.31*Math.sin(i*4)*f
-        const y=h+.089+i*(.21-.018*i)
-        put(u,y+(sand(u,v)+r*.5-y)*f+.18*Math.sin(Math.PI*f),v,r,r*.51,r*.79,
-          [0x74442e,0xc58554,0x9c6645,0x5d9481][i],.042*i+f*3.12,.91*i)
-      }
+    count=0
+    const playing=!!m.pickups
+    for (const form of forms) {
+      form.settle(m.beds)
+      form.showHeap(!playing)
     }
-    const bowling=m.game==='bowling', reset=bowling ? ease((m.bowl-3.64)*1.84) : 1
-    for (const [i,p] of m.pins.entries()) {
-      if (!i) {
-        const u=p.u+(-1.55-p.u)*reset,v=p.v+(-2.025-p.v)*reset
-        rock(u,v,.124+.15*Math.sin(reset*Math.PI),p.r,jade)
-        continue
-      }
-      if (p.removed) continue
-      const start=rack(i)
-      const hit=topple(i,p.u,p.v,.11,hulls,time)
-      const u=p.u+(start.u-p.u)*reset+hit*.36
-      const v=p.v+(start.v-p.v)*reset+hit*(p.v+2)*1.6
-      const fall=Math.max(hit,p.fall*(1-reset)), tilt=-fall*1.57, yaw=hit ? 0 : p.yaw
-      const h=sand(u,v)+.148-.063*fall+.096*Math.sin(Math.PI*fall)
-      const dx=Math.cos(yaw)*Math.sin(-tilt),dz=-Math.sin(yaw)*Math.sin(-tilt)
-      put(u-.026*dx,h,v-.026*dz,.086,.142,.086,quartz,tilt,yaw)
-      put(u+.105*dx,h+.147*Math.cos(tilt),v+.105*dz,.052,.061,.052,coral,tilt,yaw)
-    }
-    if (m.game==='toss') {
-      const a=toss(m.flight-.75,m.side,m.miss)
-      const from=sand(1.99*m.side,2), to=sand(-1.48*m.side,2)
-      const level=m.miss && m.flight>2.2 ? sand(a.u,a.v) : from+(to-from)*a.f
-      put(a.u,level+a.height,2,.076,.076,.076,m.side>0 ? jade : coral)
-    }
-    rings.count=0
-    if (m.game==='grid' && !away) {
-      const turn=m.active
-      if (m.placed===turn && turn<m.book.turns.length) {
-        const player=animals[m.cast[turn%2]]
-        field.worldToLocal(player.rig.jaw.getWorldPosition(point))
-        const size=.052*ease(m.step*4)
-        put(point.x,point.y,point.z,size,size*.64,size,turn%2 ? quartz : basalt)
-      }
-      // The pebble opens into the mark at contact. Leave the last
-      // position on the sand long enough to read even a nine-turn draw.
-      const fade=ease((restStart-m.t)/.9)
-      for (let i=0;i<m.placed;i++) {
-        const {u,v}=square(m.book.turns[i])
-        const k=fade*(i===turn ? .3+.7*ease((m.step-contact)/.23) : 1)
-        const h=sand(u,v)+.029
-        if (i%2) {
-          obj.position.set(u,h,v)
-          obj.rotation.set(0,0,0)
-          obj.scale.setScalar(k)
-          obj.updateMatrix()
-          rings.setColorAt(rings.count,tint.set(quartz))
-          rings.setMatrixAt(rings.count++,obj.matrix)
-        } else for (const side of sides) put(u,h,v,.158*k,.026*k,.031*k,basalt,0,side*.785)
-      }
-      if (rings.count) {
-        rings.instanceMatrix.needsUpdate=true
-        rings.instanceColor!.needsUpdate=true
-      }
-    }
-    rings.visible=rings.count>0
-    if (carry) {
-      field.worldToLocal(runner.rig.jaw.getWorldPosition(point))
-      put(point.x,point.y,point.z,.03,.024,.028,coral,.2)
-    }
-    pebbles.count=count
-    pebbles.instanceMatrix.needsUpdate=true
-    pebbles.instanceColor!.needsUpdate=true
+    arrange(i=>{
+      const animal=animals[i]
+      return animal?.root.visible ? field.worldToLocal(animal.rig.jaw.getWorldPosition(point)) : undefined
+    },m.pins,m)
+    twigs.visible=playing
+    twigs.count=0
+    if (playing) {
+      grid(m,animals)
+      twigs.instanceMatrix.needsUpdate=true
+      twigs.instanceColor!.needsUpdate=true
+    } else restingStones()
+    finish()
   }
   function* warm() { yield* meshes; yield rims }
   function dispose() {
-    for (const mesh of meshes) mesh.geometry.dispose()
+    for (const mesh of meshes) {
+      mesh.geometry.dispose()
+      if (mesh instanceof T.InstancedMesh) mesh.dispose()
+    }
     rims.removeFromParent(); rims.geometry.dispose(); rims.dispose()
-    boards.dispose(); pebbles.dispose(); rings.dispose()
     group.removeFromParent()
   }
-  return { group,draw,warm,dispose,strike,foam }
+  return { group,draw,warm,dispose,strike,foam,view }
 }

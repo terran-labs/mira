@@ -27,6 +27,12 @@ const toPlayer = new T.Vector3()
 type Ground = Pick<Terrain, 'heightAt' | 'renderHeightAt' | 'surfaceAt' | 'liquidHeightAt' | 'lookIndex' | 'onRegenerate'>
 type Sky = Pick<Environment, 'sunColor' | 'lightDirection' | 'horizonColor'> & { sunDirection?: T.Vector3 }
 
+/** Whether loose snow lies here to blow. Alpine's meadows and rock have none, nor has Glacial's bare slate (#1441). */
+function loose(ground: Ground, alpine: boolean, x: number, z: number) {
+  const kind = ground.surfaceAt?.(x, z)
+  return alpine ? kind === 'snow' : kind === undefined || kind === 'snow' || kind === 'ice'
+}
+
 /** Keep the stretch from the chase camera to the player clear. Ease back to
  * the usual foreground when framing a landscape or looking away from the car. */
 export function snowClearance(camera: T.Camera, player?: T.Vector3) {
@@ -93,7 +99,7 @@ class Gusts {
       const angle = heading + (random() - .5) * .46
       const dx = Math.cos(angle), dz = Math.sin(angle)
       const length = 9 + random() * 8, height = .48 + random() * .9
-      const snowy = !alpine || ground.surfaceAt?.(cx, cz) === 'snow'
+      const snowy = loose(ground, alpine, cx, cz)
       for (let j = 0; j <= steps; j++) {
         const u = j / steps, along = length * (u - .5), bend = .46 * Math.sin(7 * u + phase * 23)
         const px = cx + dx * along - dz * bend, pz = cz + dz * along + dx * bend
@@ -263,6 +269,13 @@ export class Spindrift implements System {
     return spindrift.value > 0 && (look === LOOK_GLACIAL || look === LOOK_ALPINE)
   }
 
+  /** Crystals hang over a Glacial track as they do over the snow beside it; only bare rock has none. */
+  private airborne(alpine: boolean, eye: T.Vector3) {
+    if (loose(this.ground, alpine, eye.x, eye.z)) return true
+    const kind = this.ground.surfaceAt?.(eye.x, eye.z)
+    return !alpine && (kind === 'track' || kind === 'road')
+  }
+
   update(dt: number) {
     const eye = this.game.camera.position
     const look = this.ground.lookIndex?.()
@@ -272,7 +285,7 @@ export class Spindrift implements System {
     const water = enabled ? this.ground.liquidHeightAt?.(eye.x, eye.z) ?? -Infinity : -Infinity
     const above = eye.y - height
     const onSnow = enabled && above > -1 && above < 40 && eye.y > water &&
-      (!alpine || this.ground.surfaceAt?.(eye.x, eye.z) === 'snow')
+      this.airborne(alpine, eye)
     this.snow.value = onSnow ? Math.min(1, this.snow.value + dt * 2) : Math.max(0, this.snow.value - dt * 2)
     this.ribbons.visible = this.motes.visible = enabled && this.snow.value > 0 && eye.y > water
     if (!this.motes.visible) return

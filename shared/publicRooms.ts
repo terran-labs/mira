@@ -16,7 +16,15 @@ export const PUBLIC_ROOM_PAGE_SIZE = 24
 export const PUBLIC_ROOM_TTL_MS = 45_000
 export const PUBLIC_ROOM_AVAILABILITY_TTL_MS = 30_000
 
-export interface PublicRoomRow {
+/** Public rooms stay on the same planet through brief disconnects. */
+export const PUBLIC_EMPTY_MS = 15_000
+
+export interface PublicPlanetSeeds {
+  seed: number
+  nameSeed: number
+}
+
+export interface PublicRoomRow extends Partial<PublicPlanetSeeds> {
   room: string
   recipeId: RecipeId
   slot: number
@@ -25,7 +33,7 @@ export interface PublicRoomRow {
   held: number
   capacity: number
   joinable: boolean
-  /** The displayed name of a player-created public instance. */
+  /** The live name, including any host rename. */
   name?: string
 }
 
@@ -89,6 +97,8 @@ export interface PublicRoomAvailability {
 }
 
 export interface PublicRoomSummary {
+  /** Empty base rooms still within their return window. Never counted as occupied. */
+  returning?: (PublicPlanetSeeds & { recipeId: RecipeId; until: number })[]
   version: 1
   generatedAt: number
   ttlMs: number

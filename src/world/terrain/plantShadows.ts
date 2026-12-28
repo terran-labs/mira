@@ -20,7 +20,7 @@ import { retire } from '../../core/retire'
 import { shadowLight } from '../lowSunShadow'
 import { shadowQuality } from '../sky/skyParams'
 import { composeTiltedMatrix } from './astraFloraPhysics'
-import { ditherThreshold } from './conifers/coniferImpostor'
+import { ditherThreshold } from '../lod/ditherThreshold'
 import { shadowSlide, slidSphereInView } from './shadowInView'
 
 /** Drawn by the sun's shadow cameras (Environment.ts) and by no other. */

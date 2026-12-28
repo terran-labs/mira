@@ -11,7 +11,7 @@ function body(u:number,v:number,ball=false) {
 }
 export type Stone=ReturnType<typeof body>
 
-// A toppling pin projects a capsule onto the sand. Resolve contacts
+// A toppling stack projects a capsule onto the sand. Resolve contacts
 // between the nearest points on both spines, including the moving tip.
 function contact(a:Stone,b:Stone,t:number) {
   const al=.079*a.fall, bl=.079*b.fall
@@ -55,6 +55,10 @@ function roll(aim:number,left?:Stone[]) {
     for (const b of bodies) {
       b.u+=b.du/120; b.v+=b.dv/120
       if (b===ball && b.hit<0 && b.u>=1.81) { b.du=0; b.dv=0 }
+      // Drag grows in the sand at the lip. Keep even the widest
+      // scatter on top of the stone where a lizard can retrieve it.
+      if (b.u>2.12) { b.u=2.12; b.du=Math.min(0,-b.du*.24) }
+      if (b.v< -2.66) { b.v=-2.66; b.dv=Math.max(0,-b.dv*.24) }
       if (b.hit>=0) {
         b.du*=.976; b.dv*=.976
         if (b!==ball) b.fall=ease((t-b.hit)*4)
@@ -74,7 +78,7 @@ function roll(aim:number,left?:Stone[]) {
 }
 
 /** Resolve the two balls once, on demand, even on a late join. The
- * second roll aims at the standing pins unless the first cleared them. */
+ * second roll aims at the stacks left standing after the first roll. */
 export function bowling(seed:number) {
   let key=NaN
   let rolls:Stone[][][]=[]
@@ -91,11 +95,16 @@ export function bowling(seed:number) {
       const aim=sign*[0,.016,.074,.13,.19,.265,.34,.49][(bits>>>1)%8]
       const first=roll(aim), end=first[120]
       const standing=end.slice(1).filter(p=>p.hit<0)
-      // Aim through the closest remaining pin. Correct for the longer
+      // Aim through the closest remaining stack. Correct for the longer
       // diagonal to the back row when only one corner is left.
       const target=standing[0]
       const follow=target ? (target.v+2)*2.46/(target.u+1.55) : -sign*.16
-      rolls=[first,roll(follow,standing.length ? end : undefined)]
+      const second=roll(follow,end)
+      // Keep the actual scatter from the first ball, even on a strike.
+      // A fallen stack no longer blocks the second ball.
+      for (const frame of second) for (let i=1;i<=6;i++)
+        if (frame[i].removed) frame[i]=end[i]
+      rolls=[first,second]
     }
     return rolls[Number(second)][Math.round(Math.min(2,t)*60)]
   }

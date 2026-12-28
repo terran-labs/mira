@@ -17,7 +17,7 @@ import { deferTextureDispose } from '../../core/textureLifecycle'
 import { Fn, If, attribute, dot, float, fract, inverseSqrt, mix, positionGeometry, positionWorld, smoothstep, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { fastFractalNoise3, fastNoise3 } from '../../core/shaderF16'
 import { createSoftDepthTexture, particleLightingNodes, softParticleDepthFactor } from '../../fx/softDepth'
-import { worldGravity } from '../../../shared/params'
+import { surfaceSeaIceFriction, worldGravity } from '../../../shared/params'
 import { setRiverBed } from '../water/riverBed'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { nearestImage, wrapCoord } from '../../../shared/wrap'
@@ -568,6 +568,7 @@ export class Volcanics implements System {
   /** The height field under every water surface, rebuilt with the terrain. */
   private bed: WaterBed | null = null
   private bedSource: { data: TerrainData; heights: Float32Array } | null = null
+  private builtFrozen = seaFrozen()
   private builtGravity = worldGravity.value
   /** Quality level the clipmap and the lake, pool and river meshes were built for. */
   private bodyLevel = -1
@@ -1065,6 +1066,7 @@ export class Volcanics implements System {
     if (!replace) setRiverBed(this.scene, [], 0, 0)
     const ground: Ground = { size: data.size, heightAt: (x, z) => this.sampler.heightAt(x, z) }
 
+    this.builtFrozen = seaFrozen()
     this.builtGravity = worldGravity.value
     this.builtRiverSpeed = waterRiverMaxSpeed.value
     const palette = paletteFor(data.settings.look)
@@ -1146,17 +1148,17 @@ export class Volcanics implements System {
     // carry their waves (see surface.ts WaveSource). Quality 0 Minimal .. 5 Ultra.
     const stillSpacing = [4, 3, 2, 1.5, 1, 0.75][level]
     const riverStep = [4, 3, 2.5, 2, 1.5, 1][level]
-    const iceLine = Math.fround(alpineIceLine(data))
+    const iceLine = Math.fround(alpineIceLine(data, this.builtFrozen))
     this.newRiver.setIceLine(iceLine)
     // Frozen Alpine / ice worlds build alpineIceGround + Rapier trimesh colliders synchronously so
     // inlandIceHeightAt() is populated before the first physics step (#572).
-    const defer = this.deferInland && (!qualityOnly || !!this.replacement) && !(Number.isFinite(iceLine) && !hot)
+    const defer = this.deferInland && (!qualityOnly || !!this.replacement) && (iceLine === Infinity || hot)
     // The frozen lakes and pools alone. They are all laid before the first stream.
     const lakeIce = new AlpineIceGround()
     const bodies = this
     // Splitting at the ice line, the drift along the shore and the solid ice are each a piece of their own (#866).
     const add = function* (geometry: THREE.BufferGeometry, material: THREE.Material, worldUv: boolean, spacing = stillSpacing, order = 0): Generator<SliceStep, void> {
-      if (!Number.isFinite(iceLine) || hot) {
+      if (iceLine === Infinity || hot) {
         bodies.addMesh(geometry, material, worldUv, spacing, order, hot)
         return
       }
@@ -1197,7 +1199,7 @@ export class Volcanics implements System {
         const collider = bodies.world?.createCollider(
           RAPIER.ColliderDesc.trimesh(Float32Array.from(positions.array), indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
             .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
-            .setFriction(INLAND_ICE_FRICTION),
+            .setFriction(bodies.builtFrozen ? surfaceSeaIceFriction.value : INLAND_ICE_FRICTION),
         )
         if (collider) markTerrainFloor(collider)
         bodies.addMesh(ice, worldUv ? bodies.seaIce : bodies.riverIce, false, spacing, 0, hot, collider)
@@ -1281,6 +1283,12 @@ export class Volcanics implements System {
           yield* queueStill(p.x, p.surface, p.z, p.radius, true, false)
         }
         yield
+      }
+      // Cave springs normally supply their own liquid disc, curtain and spray.
+      // Keep the carved basin and give it the same solid lid as an outdoor pool.
+      if (this.builtFrozen) for (const c of data.caverns ?? []) {
+        const p = c.mineralPool
+        if (p && aboveSea(p.surface)) yield* queueStill(p.x, p.surface, p.z, p.radius, false, false)
       }
       const caves = data.caves ?? []
       for (const c of caves) {
@@ -1892,7 +1900,7 @@ export class Volcanics implements System {
     const level = seaLevel()
     // Gravity, river speed and a settled sea level are baked into the rivers and pools; the
     // clipmap's layout follows the quality level.
-    if (worldGravity.value !== this.builtGravity || waterRiverMaxSpeed.value !== this.builtRiverSpeed ||
+    if (seaFrozen() !== this.builtFrozen || worldGravity.value !== this.builtGravity || waterRiverMaxSpeed.value !== this.builtRiverSpeed ||
       (!Object.is(level, this.builtSea) && seaSettled())) this.rebuild()
     else if (Math.round(qualityLevel.value) !== this.bodyLevel) this.rebuildSurfaces(true)
     if (this.pendingInland && !this.skipVisual?.()) this.flushPendingInland()

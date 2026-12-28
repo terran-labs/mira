@@ -1024,6 +1024,7 @@ export class Omega extends Vehicle {
         continue
       }
       const yaw = this.steer[i] = smoothWheelSteer(this.steer[i], groundYaw, dt)
+      if (target) this.wheelSupportBody = target
       grounded++
       if (wheel.front) frontGrounded++; else rearGrounded++
       this.drop[i] = clamp(dist - radius, 0, travel + droop)

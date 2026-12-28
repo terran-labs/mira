@@ -166,8 +166,8 @@ export interface GalaxyOptions {
   bannerTop?(): number | undefined
   /** The open card's top as drawn (its resting top less its lift), for the selected view's heading choice. */
   bannerDrawnTop?(): number | undefined
-  /** Measure the new card layout synchronously. True when an open card needs the new fit immediately. */
-  measureOpenBannerOnResize?(): boolean
+  /** Measure the new layout synchronously. True when an open card or orientation rotation needs the new fit immediately. */
+  measureOpenBannerOnResize?(rotated?: boolean): boolean
   landscapeSky?(): ReturnType<typeof compactLandscapeSky>
   /** Visible lobby controls in host CSS pixels, already measured for caption placement. */
   overviewBlockers?(): readonly ScreenBox[] | undefined
@@ -218,12 +218,44 @@ export function portraitBannerFitTop(drawnTop: number, sceneBottom: number, bann
   return sceneBottom + 16 <= bannerTop ? drawnTop : bannerTop
 }
 
-/** Match the compact biome rail, including its column width when closed. */
+/** Match the compact biome rail column geometry when the right-side details banner is open (#1444). */
 export function compactLandscapeSky(width: number, height: number, coarse: boolean, safeTop: number, safeRight: number) {
   if (width <= height || height > 480 || width > (coarse ? 1024 : 900)) return undefined
   const railWidth = Math.min(360, Math.max(220, width * 0.44))
   // The short-screen notice has one 48px row between its top inset and the 12px lower gap.
   return { width: width - railWidth - Math.max(10, safeRight) - 8, top: Math.max(12, safeTop) + 60 }
+}
+
+export interface ShortLandscapeLayout {
+  readonly sky: ReturnType<typeof compactLandscapeSky>
+  readonly frame: readonly [number, number, number]
+  /** Horizontal center in CSS pixels for the fallback logo mark when shifted beside an open rail, or undefined when centered. */
+  readonly skyCenterPx: number | undefined
+}
+
+/**
+ * Framing for short landscape viewports (`height <= 480`). Both the Mira logo and 3D galaxy stay
+ * strictly centered (`frame[0] = 0.5`, `sky = undefined`) by default; only while a planetary
+ * details banner owns the compact right rail does the sky shift left to frame beside it (#1444).
+ */
+export function shortLandscapeLayout(
+  width: number, height: number, scale: number,
+  compactSky: ReturnType<typeof compactLandscapeSky>,
+  bannerOpen: boolean,
+): ShortLandscapeLayout {
+  if (bannerOpen && compactSky) {
+    const skyCenter = compactSky.width / 2
+    return {
+      sky: compactSky,
+      frame: [skyCenter / width, 0.5, Math.min(scale, compactSky.width / height * 0.85)],
+      skyCenterPx: skyCenter,
+    }
+  }
+  return {
+    sky: undefined,
+    frame: [0.5, 0.5, scale],
+    skyCenterPx: undefined,
+  }
 }
 
 /**
@@ -3121,7 +3153,7 @@ export class Galaxy {
       if (rotated) this.recheckOnRotation()
       this.hostWidth = w
       this.hostHeight = h
-      const measuredBanner = changed && this.options.measureOpenBannerOnResize?.() === true
+      const measuredBanner = changed && this.options.measureOpenBannerOnResize?.(rotated) === true
       const snapBannerFit = measuredBanner && (rotated || this.reduced.matches)
       if ((this.resize() || snapBannerFit) && this.active && !document.hidden) {
         cancelAnimationFrame(this.frame)
@@ -4438,6 +4470,7 @@ export class Galaxy {
     const lensGoal = landscapeOverview ? 1 : 0
     const frameOmega = c2Omega(cameraEaseTime.value)
     const frameDt = Math.min(0.25, Math.max(0, elapsed))
+    const prevLens = this.landscapeLens
     // The lens change belongs to opening/closing the overview, not to orbit speed.
     let lensMoves = false
     if (snapBannerFit || this.reduced.matches || behindVeil) {
@@ -4456,6 +4489,7 @@ export class Galaxy {
         lensMoves = true
       }
     }
+    const lensChanged = lensMoves || prevLens !== this.landscapeLens
     const view = this.landscapeLens > 0
       ? shortLandscapeOrbitView({ yaw: this.yaw, pitch: this.pitch, reach: this.reach, target: this.target }, this.landscapeLens)
       : liveView
@@ -4583,11 +4617,22 @@ export class Galaxy {
     const towardWorld = this.chosen >= 0 || this.flight !== undefined
     const squeezeGoal = towardWorld ? 0 : 1
     this.squeezeShare = Math.abs(this.squeezeShare - squeezeGoal) < 0.001 ? squeezeGoal : mix(this.squeezeShare, squeezeGoal, perFrame(0.18, elapsed))
-    const squeezeWanted = skyWidth ?? (this.hostWidth < this.hostHeight && portraitSqueeze.value > 0 ? this.hostWidth : undefined)
-    const squeezeWidth = this.squeezeShare > 0 ? squeezeWanted : undefined
-    this.drawnSqueezeWidth = squeezeWidth
+    const portraitSqueezeWidth = this.hostWidth < this.hostHeight && portraitSqueeze.value > 0 ? this.hostWidth : undefined
+    const landscapeSqueeze = !portraitSqueezeWidth && (skyWidth !== undefined || this.landscapeLens > 0)
+    // While shifting left for the compact landscape rail (and back on close), size the symmetric
+    // sky column to the live Sun X and weight the squeeze by landscapeLens so orbits never pancake
+    // on frame 1 or snap on close (#1444).
+    const landscapeSqueezeWidth = landscapeSqueeze
+      ? Math.min(this.hostWidth, Math.max(skyWidth ?? 0, 2 * this.hostWidth * this.framing[0]))
+      : undefined
+    const squeezeWanted = landscapeSqueezeWidth ?? portraitSqueezeWidth
+    const effectiveSqueezeShare = landscapeSqueeze ? this.squeezeShare * this.landscapeLens : this.squeezeShare
+    const squeezeWidth = effectiveSqueezeShare > 0 ? squeezeWanted : undefined
+    this.drawnSqueezeWidth = skyWidth ?? portraitSqueezeWidth
     let orbitTransform = lobbyOrbitTransform(places, view, this.hostWidth, this.hostHeight, this.framing, squeezeWidth)
-    if (squeezeWidth !== undefined && this.squeezeShare < 1) orbitTransform = { ...orbitTransform, horizontal: 1 - (1 - orbitTransform.horizontal) * this.squeezeShare }
+    if (squeezeWidth !== undefined && effectiveSqueezeShare < 1) {
+      orbitTransform = { ...orbitTransform, horizontal: 1 - (1 - orbitTransform.horizontal) * effectiveSqueezeShare }
+    }
     const horizontalCompression = orbitTransform.horizontal, orbitAxisX = orbitTransform.axisX, orbitAxis = orbitTransform.axis
     // The continuous opening (opening.ts): held at the point of light while loading, then by the clock.
     // The lowest graphics level holds the lobby still, as reduced motion does: no opening there.
@@ -4656,7 +4701,7 @@ export class Galaxy {
     const drawnPositions = lobbyDrawnPositions(places, view, orbitTransform, this.orbitCompression, squeezeWidth !== undefined)
     for (const [i, place] of places.entries()) place.position = drawnPositions[i]
     // Settled: the framing within framingMoves' 0.001 of its goal, even while that goal creeps as the view follows.
-    const mark = this.stepMark(elapsed, still, view, usableTop, places, arrival, framingLag === 0)
+    const mark = this.stepMark(elapsed, still, view, usableTop, places, arrival, framingLag === 0, lensChanged, !framingMoves && !lensChanged)
     this.markView = view; this.markPlaced = mark.placement; this.markBox = mark.box
     const visibleWipe = import.meta.env.DEV ? mix(1, mark.wipe, this.markStudyBlend.dissolve) : mark.wipe
     this.markShown = mark.placement ? mark.opacity * visibleWipe * reveal.mark * (1 - this.dive) : 0
@@ -5220,12 +5265,13 @@ export class Galaxy {
   private overviewMarkHeight = 0
   private markBox: WordmarkBox | null | undefined
   private readonly markSamples = new Float64Array(36)
-  private wordmarkDiscs(places: readonly OrbitPlace[], arrival: Float32Array, view: ReturnType<typeof poseView>, halfShort: number): WordmarkDisc[] {
+  private wordmarkDiscs(places: readonly OrbitPlace[], arrival: Float32Array, view: ReturnType<typeof poseView>, halfShort: number, useRailScreen = true): WordmarkDisc[] {
     const width = this.hostWidth, height = this.hostHeight
     const visible = ({ x, y, radius }: WordmarkDisc) =>
       radius > 0 && x + radius > 0 && x - radius < width && y + radius > 0 && y - radius < height
-    // The landscape rail displaces globes after the mark has been placed. Use its last drawn screen.
-    if (this.landscapeLens > 0 && this.overviewMarkWidth === width && this.overviewMarkHeight === height && this.screen.length) {
+    // The landscape rail displaces globes after the mark has been placed. Use its last drawn screen
+    // once settled at full rail lens; mid-transition project the live framing directly.
+    if (useRailScreen && this.landscapeLens >= 1 && this.overviewMarkWidth === width && this.overviewMarkHeight === height && this.screen.length) {
       const panChange = this.detailsPanShown - this.screenDetailsPan
       const discs = this.screen.filter(disc => disc.visible)
       return (panChange === 0 ? discs : discs.map(disc => ({ ...disc, y: disc.y - panChange }))).filter(visible)
@@ -5250,7 +5296,7 @@ export class Galaxy {
    * rig that trails the camera, how large it is on screen, and whether it is still moving
    * (the rig catching up, or the fade in), which keeps frames coming.
    */
-  private stepMark(elapsed: number, still: boolean, view: ReturnType<typeof poseView>, usableTop: number, orbits: readonly OrbitPlace[], arrival: Float32Array, framingSettled: boolean): { mode: number; placement: ReturnType<typeof placeWordmark> | null; box?: WordmarkBox; pixelsPerUnit: number; cssPixelsPerUnit: number; opacity: number; wipe: number; moving: boolean; layout: { box: PixelRect; level: number } | undefined } {
+  private stepMark(elapsed: number, still: boolean, view: ReturnType<typeof poseView>, usableTop: number, orbits: readonly OrbitPlace[], arrival: Float32Array, framingSettled: boolean, lensChanged = false, useRailScreen = true): { mode: number; placement: ReturnType<typeof placeWordmark> | null; box?: WordmarkBox; pixelsPerUnit: number; cssPixelsPerUnit: number; opacity: number; wipe: number; moving: boolean; layout: { box: PixelRect; level: number } | undefined } {
     const sunZ = Math.max(0.001, -(view.eye[0] * view.forward[0] + view.eye[1] * view.forward[1] + view.eye[2] * view.forward[2]))
     const sunScreenY = -(view.eye[0] * view.up[0] + view.eye[1] * view.up[1] + view.eye[2] * view.up[2]) / (sunZ * view.tan)
     const halfShort = Math.min(this.hostWidth, this.hostHeight) * this.framing[2] / 2
@@ -5265,7 +5311,7 @@ export class Galaxy {
     const mode = study || (overview && this.markStudyActive) ? 7 : placementOf(wordmarkPlacement.value), layout = this.options.logo?.()
     // Whether wordmarkDiscs below reads the short landscape rail's drawn globes (the layout drawn last frame at this size).
     const railDiscs = this.landscapeLens >= 1 && this.overviewMarkWidth === this.hostWidth && this.overviewMarkHeight === this.hostHeight && this.screen.length > 0
-    const discs = overview || mode >= 4 ? this.wordmarkDiscs(orbits, arrival, view, halfShort) : []
+    const discs = overview || mode >= 4 ? this.wordmarkDiscs(orbits, arrival, view, halfShort, useRailScreen) : []
     const pan = overview ? this.detailsPanShown : 0
     const markHeight = layout?.box.height ?? 0
     // Track the unpanned midpoint, then apply half of the pan already drawn on the globes.
@@ -5372,12 +5418,13 @@ export class Galaxy {
     }
     const atRest = !dragging && this.selectedBiome === undefined && !this.returnTo &&
       Math.abs(this.pitch - (this.overviewHome?.pitch ?? REST.pitch)) < 0.02
+    const landscapeShifting = lensChanged && !dragging && !this.selectionManual && !this.markRiseLayoutStale
     if (overview && halfShort > 0) {
       if (this.returningHome) {
         // Solve the resting rise at the return destination pose rather than holding a stale
         // pre-exit rise, so the fading-in wordmark never snaps when returningHome settles (#791).
         this.overviewMarkRise = this.layoutRestRise(mode, layout.box, system, correction, usableTop, orbits, arrival, this.returnTo!.to)
-      } else if (atRest || this.overviewMarkRise === 0 || lift > 0) {
+      } else if (atRest || landscapeShifting || this.overviewMarkRise === 0 || lift > 0) {
         const target = (frameY - anchor) / halfShort * view.tan
         this.overviewMarkRise = wordmarkRiseToViewY(base, view, target, ASPECT, this.markSamples)
       }

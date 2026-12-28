@@ -6,17 +6,19 @@
   max-height: min(46dvh, 460px); padding: 12px 6px 8px; color: var(--s3-ink);
 }
 .mira-shell .world-finder[hidden], .mira-shell .world-finder [hidden] { display: none !important; }
-/* The empty field's categories lie over the cards, so opening them moves nothing. */
-.mira-shell.exploration-ui .world-inspector .world-finder.is-over {
-  position: absolute; z-index: 5; left: 0; right: 0; top: calc(var(--wi-head) + 2px + 7px);
+/* Empty Search owns the cards' space. Scroll chips and rows together even on short phones. */
+.mira-shell.exploration-ui .world-inspector:not(.is-single) > .world-finder.is-browsing + .wi-cards {
+  display: none;
 }
+.mira-shell.exploration-ui .world-inspector .world-finder.is-browsing {
+  flex: 0 1 auto; max-height: none; overflow: hidden auto; overscroll-behavior: contain;
+}
+.mira-shell .world-finder.is-browsing > * { flex: none; }
 html[data-glass-material] .mira-shell.exploration-ui .world-inspector .world-finder.world-finder {
   background: rgb(14 15 18 / .82); border: 1px solid var(--s3-line);
   -webkit-backdrop-filter: var(--panel-material-filter, blur(20px)); backdrop-filter: var(--panel-material-filter, blur(20px));
 }
-/* Over the cards it covers their text, so it is all but solid. */
-html[data-glass-material] .mira-shell.exploration-ui .world-inspector .world-finder.world-finder.is-over { background: rgb(16 17 20 / .98); }
-html[data-glass-material] .mira-shell.exploration-ui[data-ui-frost="off"] .world-inspector .world-finder.world-finder:not(.is-over) {
+html[data-glass-material] .mira-shell.exploration-ui[data-ui-frost="off"] .world-inspector .world-finder.world-finder {
   background: rgb(14 14 15 / .94); -webkit-backdrop-filter: none; backdrop-filter: none;
 }
 .mira-shell .world-finder h3 { margin: 0 10px; font: 500 11.5px/1.2 system-ui, sans-serif; letter-spacing: .18em; text-transform: uppercase; color: var(--s3-dim); }
@@ -53,7 +55,7 @@ html .mira-shell.exploration-ui .world-inspector.is-single > .world-finder { dis
 /* The room under the top row that the cards keep on a tall desktop (exploration.css, "Room under the top row") goes to whichever comes first. */
 @media (min-height: 701px) and (min-width: 701px) {
   .mira-shell.exploration-ui .world-inspector .world-finder { margin-top: calc(var(--edge-top) - 7px); }
-  .mira-shell.exploration-ui .world-inspector:not(.lobby-settings) > .world-finder:not([hidden], .is-over) + .wi-cards { margin-top: 0; }
+  .mira-shell.exploration-ui .world-inspector:not(.lobby-settings) > .world-finder:not([hidden]) + .wi-cards { margin-top: 0; }
 }
 
 /* The chip: one line, the clear button a full thumb wide. */
