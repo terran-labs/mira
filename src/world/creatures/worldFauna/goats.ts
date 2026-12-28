@@ -743,7 +743,11 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
   // Standalone drawings and simulations have no game entry to run the covered job.
   if (!warming || !('worldInView' in game)) yield* bodies.steps()
   update(0)
-  return { update, dispose, stays, reseat, bands: () => bands, whereabouts }
+  return {
+    update, dispose, stays, reseat, bands: () => bands, whereabouts,
+    *grounds() { for (const home of places.homes) yield* home.grounds() },
+    round: () => places.homes.map(home => home.reserved),
+  }
 }
 
 /** Wherever Alpine's valley animals live, its goats live above them. */

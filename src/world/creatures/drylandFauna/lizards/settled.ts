@@ -15,7 +15,7 @@ import { lavaSurfaceAt } from '../../../terrain/lava'
 import { carried, keepInView, keepPlants, type WaterIn } from '../../../terrain/madeGround'
 import { ROAD_FLAT_HALF } from '../../../terrain/roadConstants'
 import { pieceGap } from '../../../terrain/scatter'
-import { allOf, asItWasMade, homeSteps, untouchedIn, type Grounds, type HomeRecipe } from '../../home'
+import { allOf, asItWasMade, homeSteps, REACH, untouchedIn, type Grounds, type HomeRecipe } from '../../home'
 import type { WorldFaunaContext } from '../../worldFauna'
 import { along, paddleStands, type Fan, type Point, type Slide, type Stands } from './grove'
 import { courtBanks, world, type Site } from './habitat'
@@ -92,10 +92,15 @@ export const sameSpot = (a: Site, b: Site): boolean => a.x === b.x && a.z === b.
 
 /** What a piece set down in the world has to be asked against: everything that stands, and what was laid and may come back. */
 function inView({ data }: WorldFaunaContext, laid: Laid, { sites, fans, slides }: Pick<Settled, 'sites' | 'fans' | 'slides'>): void {
-  const grounds = [[laid.sites, laid.slides], [sites, slides]] as const
+  // Taken away again, a piece may give them back a bank they would rather have than the one they moved to.
+  const passed = laid.sites.flatMap((home, i) => {
+    const banks = [home, ...laid.spare[i]], at = banks.findIndex(bank => sites.some(site => sameSpot(site, bank)))
+    return at < 0 ? banks : banks.slice(0, at)
+  })
+  const grounds = [[laid.sites, laid.slides], [sites, slides], [passed, laid.slides]] as const
   keepInView(data, 'lizard courts', piece => grounds.some(([homes, rides]) => homes.some(site =>
     [...courtGround(site), ...approachGround(site), ...(rides.has(site) ? slideGround(site, rides.get(site)!) : [])]
-      .some(([x, z, radius]) => pieceGap(piece, x, z, data.size) < piece.r + radius))))
+      .some(([x, z, radius]) => pieceGap(piece, x, z, data.size) < piece.r + radius + REACH))))
   const plants = [...laid.fans, ...fans]
   keepPlants(data, 'paddle plants', plants, () => 1.6)
   keepPlants(data, 'paddle leaves', plants.map(fan => fan.landing), () => .85)

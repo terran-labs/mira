@@ -388,7 +388,7 @@ function create(ctx: WorldFaunaContext) {
     }
     return true
   }
-  return { get roots() { return roots }, triangles: batch.triangles, plan, prepare, update, stays, dispose, whereabouts }
+  return { get roots() { return roots }, triangles: batch.triangles, plan, prepare, update, stays, dispose, whereabouts, round: () => shore }
 }
 
 export const TROPIC_SHORE_BIRDS = { id: 'tropic-shore-birds', matches: isTropicSea, create } as const

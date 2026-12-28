@@ -794,8 +794,8 @@ export class BuildMode {
    *  - painted trees: always, as before;
    *  - what the world itself put there: only when some of it stands where a piece that was not there before
    *    (placed, moved or scaled: `before` is the pieces as they were) now is. A piece set down
-   *    in an open meadow regenerates nothing. A piece taken away asks for nothing either: what
-   *    it kept off comes back at the next generation.
+   *    in an open meadow regenerates nothing. A piece taken away asks only where animals went round
+   *    it: anything else it kept off comes back at the next generation.
    * In company outside a room that carries builds, nothing is asked for: there no build is in
    * play. In a room that carries builds this is decided in one place, by one rule, whoever built it
    * (askReshape).
@@ -805,8 +805,8 @@ export class BuildMode {
     if (this.now.c.some(stamp => stamp.k === SCATTER.trees)) { this.reshapeSoon(); return }
     const standsIn = this.host.standsIn
     if (!standsIn || !this.host.solo()) return
-    for (const piece of this.now.p) {
-      if (before.includes(piece)) continue
+    const now = this.now.p
+    for (const piece of [...now.filter(p => !before.includes(p)), ...before.filter(p => !now.includes(p))]) {
       const footprint = pieceFootprint(piece)
       if (footprint && standsIn(footprint)) { this.reshapeSoon(); return }
     }

@@ -518,7 +518,8 @@ export class ProceduralTerrain implements Terrain {
       : (flora.plants ?? []).flatMap(p => [p.x, p.reach, p.z, p.trunkRadius])
     const forest = forestOccupancy(data), solid = new SceneryOccupancy(data.size)
     for (let i = 0; i < rocks.length; i += 3) solid.register({ x: rocks[i], z: rocks[i + 2], radius: rocks[i + 1], clearance: 0, category: 'rock' })
-    this.faunaClear = (x: number, z: number, r: number) => !forest.overlaps(x, z, r) && !solid.overlaps(x, z, r) && !builtOn(data, x, z, r)
+    const natural = (x: number, z: number, r: number) => !forest.overlaps(x, z, r) && !solid.overlaps(x, z, r)
+    this.faunaClear = (x: number, z: number, r: number) => natural(x, z, r) && !builtOn(data, x, z, r)
     // Reserve both paths and the glass for herd planning even if the host hides the plates, and as the world was
     // made with them: no brush stroke moves them (#542). The visitor camera sees through empty paths and checks
     // the actual plates through the solid obstacle list.
@@ -543,6 +544,24 @@ export class ProceduralTerrain implements Terrain {
     // Families outlive a stroke, so all they are given here answers for the world of the moment.
     const ground = this.faunaSampler ??= new NotingSampler(data)
     ground.data = data
+    /** The ground they are given, by what counts as solid: with the player's pieces, and without (WorldFaunaContext.unbuilt). */
+    const solids = (solid: () => NonNullable<WorldFaunaContext['clear']>) => {
+      const clear: NonNullable<WorldFaunaContext['clear']> = (x, z, r) => {
+        ground.note(x, z)
+        return solid()(x, z, r) && this.faunaReserved.every(p => (x - p.x) ** 2 + (z - p.z) ** 2 >= (r + p.radius) ** 2)
+      }
+      return {
+        clear,
+        open: (x: number, z: number, r: number) => {
+          ground.note(x, z, r)
+          return clear(x, z, r) && !this.outcroppings?.rockOver(x, z, r)
+        },
+        bare: (x: number, z: number, r: number) => {
+          ground.note(x, z)
+          return solid()(x, z, r) && !this.outcroppings?.drawnOver(x, z, r)
+        },
+      }
+    }
     const context: WorldFaunaContext = {
       interiorVisible: placement => this.caverns.interiorVisible(placement),
       data,
@@ -550,18 +569,8 @@ export class ProceduralTerrain implements Terrain {
       sampler: ground,
       liquidHeightAt: (x, z) => { ground.note(x, z); return this.liquidHeightAt(x, z) },
       lavaBanks: this.volcanics.banks,
-      clear: (x, z, r) => {
-        ground.note(x, z)
-        return (this.faunaClear?.(x, z, r) ?? true) && this.faunaReserved.every(p => (x - p.x) ** 2 + (z - p.z) ** 2 >= (r + p.radius) ** 2)
-      },
-      open: (x, z, r) => {
-        ground.note(x, z, r)
-        return context.clear!(x, z, r) && !this.outcroppings?.rockOver(x, z, r)
-      },
-      bare: (x, z, r) => {
-        ground.note(x, z)
-        return (this.faunaClear?.(x, z, r) ?? true) && !this.outcroppings?.drawnOver(x, z, r)
-      },
+      ...solids(() => this.faunaClear ?? natural),
+      ...(data.built?.length && { unbuilt: solids(() => natural) }),
       ...faunaGround(ground, worldLavaAltitude.value),
       lakeHabitat: habitat,
       ...(data.settings.look === LOOK_DESERT && {

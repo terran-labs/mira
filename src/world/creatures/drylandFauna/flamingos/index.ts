@@ -34,7 +34,7 @@ function* flock(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   const choices=yield* laidHomes(ctx,FLAMINGO_HOME)
   const site=rankedHome(ctx,choices??[],poolGrounds)
   const original=choices?.[0]
-  if(!original) return {update(){},dispose(){},stays:()=>true,reseat(){}}
+  if(!original) return {update(){},dispose(){},stays:()=>true,reseat(){},round:()=>undefined}
   const {game,data:{seed,size}}=ctx
   const land=(x:number,z:number)=>ctx.sampler.heightAt(x,z)
   const clear=(x:number,z:number,r:number)=>ctx.clear?.(x,z,r)??true
@@ -208,6 +208,7 @@ function* flock(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   return {update,whereabouts:animal=>beside?.(animal),dispose,
     stays(now,_spared,untouched){ return settle(now,untouched) },
     reseat(now){ settle(now) },
+    grounds:site.grounds,round:()=>site.reserved && poolGrounds(site.reserved),
   }
 }
 

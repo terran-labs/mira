@@ -193,7 +193,9 @@ export function* lilySteps(ctx: WorldFaunaContext) {
     play.dispose()
     top.removeFromParent()
   }
-  const handle = { update,dispose,whereabouts,bodies,stays,reseat,get pools() { return pools },
+  const handle = { update,dispose,whereabouts,bodies,stays,reseat,
+    *grounds() { for (const home of homes) yield* home.grounds() },
+    round:() => homes.map(home => home.reserved?.p),get pools() { return pools },
     triangles: (level: number) => shrimp.triangles(level)+fish.triangles(level) }
   top.userData.fauna = handle
   update(0)

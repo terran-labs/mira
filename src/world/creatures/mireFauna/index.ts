@@ -43,6 +43,7 @@ export interface MireFamily {
   dispose(): void
   whereabouts?(animal: string, t: number): Whereabouts | undefined
   stays(ctx: WorldFaunaContext): true | undefined
+  round(): unknown
 }
 
 function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<SliceStep, MireFamily> {
@@ -54,7 +55,8 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     ctx = now
     return staysHome(now,MIRE_HOME,living)
   }
-  if (!plan) return { roots:[],triangles:[],update() {},dispose() {},stays,whereabouts: name=>name==='mire-gecko' ? visit() : undefined }
+  const round = () => plan
+  if (!plan) return { roots:[],triangles:[],update() {},dispose() {},stays,round,whereabouts: name=>name==='mire-gecko' ? visit() : undefined }
   yield
 
   const mobile = resolvedQualityProfile() === 'mobile'
@@ -356,7 +358,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     }
     return {...at,y,hx:Math.cos(yaw),hz:-Math.sin(yaw),tall:CAPYBARA_TALL*scale,herd,about}
   }
-  const handle = {plan,roots,triangles,update,dispose,whereabouts,stays}
+  const handle = {plan,roots,triangles,update,dispose,whereabouts,stays,round}
   top.userData.fauna = handle
   return handle
 }

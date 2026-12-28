@@ -851,7 +851,8 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     return true
   }
   // Another family may be made again beside them. They have nothing to plan for that.
-  return {update,dispose,whereabouts,stays,reseat(now:WorldFaunaContext) { stays(now,()=>false) }}
+  return {update,dispose,whereabouts,stays,reseat(now:WorldFaunaContext) { stays(now,()=>false) },
+    round:()=>{ const {sites,fans,slides}=settle(land,laid); return {sites,fans,slides:[...slides.values()]} }}
 }
 
 export const LIZARDS={

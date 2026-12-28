@@ -26,7 +26,8 @@ export const FROST_AHEAD = 2.95, FROST_HALF = 2.4
 /** Where the player stands in the harp's frame: a little to the low side, a step behind the blades. */
 export const PLAYER_ACROSS = -.4, PLAYER_BEHIND = 1.05
 /** Walkers and side trips keep this far from the cradle's middle, and from the middle of the frost. */
-const CRADLE = 1.75, FROST = 2.9
+export const CRADLE = 1.75
+const FROST = 2.9
 
 export interface HarpSite {
   /** Under the middle of the cradle. */

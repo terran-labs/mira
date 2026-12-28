@@ -31,7 +31,7 @@ export const TROUT_HOME: HomeRecipe<Pool[]> = {
 function* build(ctx: WorldFaunaContext, made: { drop(): void }) {
   const { game, data: { size } } = ctx
   const pools = yield* laidHomes(ctx, TROUT_HOME)
-  if (!pools?.length) return { update() {}, dispose() {}, stays: () => true, reseat() {} }
+  if (!pools?.length) return { update() {}, dispose() {}, stays: () => true, reseat() {}, round: () => [] }
   const bodies = school(troutCapacity(ctx))
   const cleanup = [bodies.dispose]
   const dispose = made.drop = () => { while (cleanup.length) cleanup.pop()!() }
@@ -120,7 +120,11 @@ function* build(ctx: WorldFaunaContext, made: { drop(): void }) {
   }
   function reseat(after: WorldFaunaContext) { stays(after, () => false, () => false) }
   update(0)
-  return { update, dispose, stays, reseat, whereabouts }
+  return {
+    update, dispose, stays, reseat, whereabouts,
+    *grounds() { for (const home of homes) yield* home.grounds() },
+    round: () => homes.map(home => home.reserved?.pool),
+  }
 }
 
 export const GOLDEN_TROUT: CastFamily = {

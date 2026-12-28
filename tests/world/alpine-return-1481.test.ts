@@ -117,14 +117,14 @@ describe('coming back to a public Alpine', () => {
     expect((await tap(world, { anySeat: true })).asked).toEqual([key])
   })
 
-  it('does as before for a room on the old ground, a room it has not been in, and a first entry', async () => {
+  it('does as before for a room on the old ground and a room it has not been in; a first entry builds the current ground at once', async () => {
     const now = currentWorld(), before = oldWorld()
     const oldKey = visited('public-alpine#4', before)
     expect((await tap(before, { room: 'public-alpine#4', slot: 4 })).asked).toEqual([oldKey])
     const key = visited('public-alpine#5', now)
     expect((await tap(now, { room: 'public-alpine#6', slot: 6 })).asked).toEqual([oldKey, key])
     applyPlanet('ice', 4, { resetWorld: true })
-    expect((await tap(now, { room: 'public-alpine#5', slot: 5, started: false })).asked).toEqual([oldKey, key])
+    expect((await tap(now, { room: 'public-alpine#5', slot: 5, started: false })).asked).toEqual([key])
   })
 
   it('ends on the room\'s ground at the cost of one more build when the room was opened again on the old one', async () => {

@@ -11,10 +11,11 @@ import type { CastFamily, CastMember } from '../cast'
 import { memberOf, planWay, planWhereabouts, type Whereabouts } from '../meet'
 import type { CreaturePlan } from '../plan'
 import type { WorldFaunaContext } from '../worldFauna'
+import { roundThePieces, type Way } from '../ways'
 import { birdBodies, birdFrames } from './birdBodies'
 import type { CoolGround } from './birdTraffic'
 import { birdEncounter, NOTICE, sampleBirds } from './birdEncounter'
-import { glassBankSteps, type GlassBank } from './glassBank'
+import { glassBankSteps, perchOf, ROOSTS, type GlassBank } from './glassBank'
 import { glassFlight, gliderFrame } from './glassFlight'
 import { planEmberlings } from './pack'
 
@@ -25,16 +26,25 @@ const OVERHEAD = 3
 /** One that will be lower than that so soon counts as low already, seconds. */
 const LANDING = 3
 
+/** The bank they keep, with their roosts and the glass they walk on. */
+function* glassWays(bank?: GlassBank): Generator<Way> {
+  if (!bank) return
+  yield {x:bank.x,z:bank.z,radius:6}
+  for (const i of ROOSTS.keys()) yield {...perchOf(bank,i),radius:2.1}
+}
+
 export const FIRE_GLASS_BIRDS = {
   id:'fire-glass-birds',
   matches: data => isFeaturePermitted(resolveBiomeContext({ settings:data.settings }),'fauna:fire-glass-birds'),
   *create(ctx:WorldFaunaContext, herd?:CastMember & { plan?:CreaturePlan }): Generator<SliceStep,CastMember> {
-    const bank = yield* glassBankSteps(ctx,herd?.plan)
-    if (!bank) return {update(){},dispose(){}}
-    return atBank(ctx,bank,(x,z) => {
+    const {plan:bank, displaced} = yield* roundThePieces(ctx,world => glassBankSteps(world,herd?.plan),glassWays)
+    const keep = {displaced, round: () => bank}
+    if (!bank) return {...keep,update(){},dispose(){}}
+    const birds = atBank(ctx,bank,(x,z) => {
       const floor = ctx.sampler.heightAt(x,z)
       return floor>ctx.liquidHeightAt(x,z)+.2 && volcanicSoilShareAt(ctx.sampler,x,z,floor)>=.58
     })
+    return Object.assign(birds,keep,{ways: () => glassWays(bank)})
   },
 } satisfies CastFamily
 

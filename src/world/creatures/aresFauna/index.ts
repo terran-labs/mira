@@ -47,6 +47,7 @@ import { rustTumbler } from './models/rustTumbler'
 import type { SkimmerModel, SkimmerPose, TumblerModel, TumblerPose } from './models/types'
 import { ARES, planAresSteps, SKIMMERS, TUMBLERS, type AresPlan, type AresWorld } from './plan'
 import { joinRoll, overfly, parking, roundWay, type Driver, type Escort, type Park } from './traffic'
+import { roundThePieces, type Way } from '../ways'
 import { newSkimmerState, newTumblerState, nightShare, skimmerPose, tumblerPose, tumblerSlope, turnAtMost, type SkimmerState, type TumblerState } from './pose'
 
 /** How far from a pad, a road's edge, a base and a monolith the animals' ground must lie, metres. */
@@ -107,6 +108,10 @@ export interface AresFaunaHandle {
   dispose(): void
   /** The playground and timetable, for tools and tests; absent where no open desert lies near the pad. */
   plan?: AresPlan
+  /** The ground they play on, moved away from a piece or not, and what every page has to agree on (creatures/cast.ts). */
+  displaced?: boolean
+  ways?(): Iterable<Way>
+  round(): unknown
   whereabouts?(animal: string, t: number): Whereabouts | undefined
   /** Triangles of one animal of each kind in its near, middle and far levels. */
   triangles: { tumbler: readonly number[]; skimmer: readonly number[] }
@@ -140,14 +145,14 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   }
   const land = (x: number, z: number) => sampler.heightAt(x, z)
   const arrival = ctx.arrival ?? new Arrival(data, sampler, ctx.clear)
-  const world: AresWorld = {
+  const playground = (plan: AresPlan | undefined): Way[] => plan ? [plan.site] : []
+  const { plan: found, displaced } = yield* roundThePieces({ ...ctx, arrival }, ({ clear }) => planAresSteps({
     seed: data.seed, ground: land,
     liquid: ctx.stillWater ?? ctx.liquidHeightAt,
-    clear: aresKeepOut(data, (x, z, r) => arrival.open(x, z, r) && (ctx.clear?.(x, z, r) ?? true)),
+    clear: aresKeepOut(data, (x, z, r) => arrival.open(x, z, r) && (clear?.(x, z, r) ?? true)),
     windX: data.layout.windX, windZ: data.layout.windZ,
-  }
-  const found = isAresWorld(data) ? yield* planAresSteps(world, arrival) : undefined
-  if (!found) return { update() {}, dispose() {}, triangles: { tumbler: [0, 0, 0], skimmer: [0, 0, 0] } }
+  }, arrival), playground)
+  if (!found) return { update() {}, dispose() {}, displaced, round: () => undefined, triangles: { tumbler: [0, 0, 0], skimmer: [0, 0, 0] } }
   const plan = found, site = plan.site
 
   let ready = false
@@ -607,7 +612,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   if (warming) game.add(warmUp, 'Ares wildlife warm-up')
   if (!warming || worn) bodies.now()
   update(0)
-  const handle: AresFaunaHandle = { update, dispose, plan, triangles, whereabouts }
+  const handle: AresFaunaHandle = { update, dispose, plan, triangles, whereabouts, displaced, ways: () => playground(plan), round: () => plan }
   // Capture tools and the lab find the plan here; the cast keeps only update and dispose.
   top.userData.fauna = handle
   return handle

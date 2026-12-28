@@ -30,7 +30,8 @@ import { makeRoom } from './passing'
 import { bearKinds, elkKinds, planValley, type ValleyPlan } from './plan'
 import { bearPose, elkPose, herdClock, newFrame, prepareBear, type Frame, type Gaze } from './pose'
 import { MEET_BIG, memberOf, planWay, planWhereabouts, type Whereabouts } from '../meet'
-import { waysOf } from '../ways'
+import { roundsOf } from '../ways'
+import { sameValue } from '../../terrain/groundTiles'
 
 export { ALPINE_BIG_SOUNDS } from './pose'
 
@@ -80,10 +81,13 @@ export const VALLEY_HOME: HomeRecipe<ValleyPlan> = {
   stands: (valley, untouched) => allOf(grounds(valley), untouched),
 }
 
+/** Where they live as the world was made, beside the deer: a piece or a stroke there sends them away, and nowhere else. */
+const valleyOf = (ctx: WorldFaunaContext) => homeOf({ ...ctx, arrival: undefined }, { ...VALLEY_HOME, stands: () => true }).plan!
+
 export function createAlpineBig(ctx: WorldFaunaContext) {
   const { game, data } = ctx
   const { scene, camera } = game
-  const valley = homeOf({ ...ctx, arrival: undefined }, { ...VALLEY_HOME, stands: () => true }).plan!
+  const valley = valleyOf(ctx)
   const { plan, elk: index, bears } = valley
   const discs = grounds(valley)
   // The two groups share a batch, but losing the den must not take the elk or their marks with it.
@@ -102,10 +106,16 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
     }
     return true
   }
-  function reseat(now: WorldFaunaContext) { stays(now, () => false, () => false) }
+  /** The deer may have moved onto their valley, or off a better one: then they are made again there. */
+  function reseat(now: WorldFaunaContext) {
+    if (!sameValue(valleyOf(now).sites, valley.sites)) return false
+    stays(now, () => false, () => false)
+  }
+  const round = () => ({ sites: valley.sites, plan: roundsOf(plan), elk: elkHome.reserved, bears: bearHome.reserved })
+  function* homes() { yield* elkHome.grounds(); yield* bearHome.grounds() }
   const frames = plan.groups.map(group => group.members.map(() => newFrame()))
   const group = plan.groups[index]
-  if (!plan.groups.length) return { valley, frames, stays: () => true, reseat() {}, update() {}, dispose() {}, whereabouts: () => undefined, ways: () => waysOf() }
+  if (!plan.groups.length) return { valley, frames, stays: () => true, reseat, update() {}, dispose() {}, whereabouts: () => undefined, grounds: homes, round }
 
   const ground = (x: number, z: number) => ctx.sampler.heightAt(x, z)
   const clockAt = (t: number) => herdClock(t, hourWhere(valley.sites.elk!.x, data.size, t), effectiveDayLength())
@@ -311,8 +321,7 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
       about: () => ({ home: valley.sites.elk!.x, hour: 12, way: planWay(route ?? plan, route ? 0 : index, clock, ground) }),
     }
   }
-  // Where a player builds on their way, they plan round it (ways.ts).
-  const handle = { valley, frames, stays, reseat, update, dispose, whereabouts, ways: () => waysOf(plan) }
+  const handle = { valley, frames, stays, reseat, update, dispose, whereabouts, grounds: homes, round }
   top.userData.fauna = handle
   try {
     if (!warming || worn || game.worldInView === undefined) bodies.now()

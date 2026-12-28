@@ -33,7 +33,7 @@ import { BEAR_FROM_YETI, RESIDENT_PAD_CLEAR, bearHomeSteps, fishingHole, iceOrLa
 import { yetiHallAccess } from '../../yetiCamp/cave/access'
 import { waitAtBank, type Hall, type HallTrip } from './yetiHallWalk'
 import { campRoundSteps, localRound } from './yetiRound'
-import type { HarpSite } from './yetiHarpWalk'
+import { CRADLE, type HarpSite } from './yetiHarpWalk'
 import { HarpTurn } from './yetiHarpPlay'
 import { harpTuning } from '../../yetiCamp/life/harpTune'
 import { campContact, campPassage, reserveSeats, seatFamily } from './yetiPassage'
@@ -41,6 +41,8 @@ import { coatRadius, yetiCrowd, type Disc } from './yetiCrowd'
 import { atFire, type YetiGathering, type YetiPoint } from './yetiLife'
 import { YETI_BASE_MIN_EDGE } from './yetiVista'
 import { yetiGroup } from './yetiSpecies'
+import { pathWays, roundThePieces, waysOf, type Way } from '../ways'
+import type { WorldFaunaContext } from '../worldFauna'
 import { campClearing, dry, gatheringSiteSteps, nearbySiteSteps } from '../../yetiCamp/life/site'
 
 export interface ResidentPlans {
@@ -59,6 +61,9 @@ export interface ResidentPlans {
   shores: ResidentSurvey['shores']
   /** The rounds as they were found, and how long they linger: the next plan takes over what still holds. */
   found: { rounds: FoundRounds; linger: number }
+  /** They go round a piece (ways.ts `roundThePieces`). `unbuilt`: the rounds found before that, as if nothing were built. */
+  displaced?: boolean
+  unbuilt?: ResidentPlans['found']
   /** One plan per room record key. A group with no home is present and empty, so indices hold. */
   yetiPlan: CreaturePlan
   bearPlan: CreaturePlan
@@ -67,6 +72,37 @@ export interface ResidentPlans {
 }
 
 const nobody = (spec: GroupSpec): CreatureGroup => ({ id: spec.id, stops: [], members: [], cycle: 60, phase: 0 })
+
+/** Metres round the hearth that the camp lies on: its back wall stands nearly nine away. */
+export const CAMP = 13
+
+/** All the ground they walk and rest on, the evening at the harp and the visit to the hall too, whether or not the day is long enough for them. */
+export function* residentWays({ yetiPlan, bearPlan, gathering, holes, harp, hall }: ResidentPlans): Generator<Way> {
+  yield* waysOf(yetiPlan, bearPlan)
+  // The camp and the holes in the ice, whoever is at them.
+  if (gathering) yield { x: gathering.hearth.x, z: gathering.hearth.z, radius: CAMP }
+  for (const hole of holes) if (hole) yield { x: hole.x, z: hole.z, radius: 1 }
+  if (harp) {
+    const { player: { index, out, back } } = harp
+    yield { x: harp.x, z: harp.z, radius: CRADLE }
+    for (const { path } of [out, back]) yield* pathWays(path, coatRadius(index))
+  }
+  if (hall) for (const { i, path } of hall.trip.lanes) yield* pathWays(path, coatRadius(i))
+}
+
+/** Everybody's plan in a world a player may have built in. `earlier`: the one they live by, for the rounds in it that still hold. */
+export function* settledPlanSteps(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | 'clear' | 'unbuilt' | 'plants' | 'leads'>, linger = 1,
+  earlier?: { plans: ResidentPlans; untouched: EarlierRounds['untouched'] }): Generator<SliceStep, ResidentPlans> {
+  let unbuilt: ResidentPlans['found'] | undefined
+  const { plan, displaced } = yield* roundThePieces(ctx, function* ({ data, sampler, clear, plants, leads }, built) {
+    // Rounds found among the pieces are none for a plan without them, nor the other way about.
+    const from = earlier?.plans, found = from && (built ? from.displaced && from.found : from.displaced ? from.unbuilt : from.found)
+    const plans = yield* residentPlanSteps(data, sampler, linger, clear, undefined, plants, leads, found && { plans: { found }, untouched: earlier!.untouched })
+    if (!built) unbuilt = plans.found
+    return plans
+  }, residentWays)
+  return Object.assign(plan, { displaced, unbuilt: displaced ? unbuilt : undefined })
+}
 
 /** Plan everyone. Pure: the same world and settings give the same residents on every client. */
 export function planResidents(...args: Parameters<typeof residentPlanSteps>): ResidentPlans {
@@ -213,22 +249,25 @@ export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, li
  * whoever goes on by the old plan takes them from the new one (`walkBy`). The walk to the hall is compared by its times, for on a
  * short day nobody takes it and it is in no round.
  */
-export function samePlans(a: ResidentPlans, b: ResidentPlans): boolean {
-  a.syncCamp?.(); b.syncCamp?.()
+export const samePlans = (a: ResidentPlans, b: ResidentPlans): boolean => sameValue(livesBy(a), livesBy(b))
+/** What `samePlans` compares. */
+export function livesBy(p: ResidentPlans) {
+  p.syncCamp?.()
   const group = ({ grid, ...g }: CreatureGroup) => ({ ...g, grid: grid && { ...grid, clearPath: !!grid.clearPath, even: !!grid.even } })
-  const facts = (p: ResidentPlans) => ({
+  return {
     homes: [p.yeti, ...p.bears].map(h => h && [h.x, h.z, h.kind, h.spec.home]),
     groups: [...p.yetiPlan.groups, ...p.bearPlan.groups].map(group), gathering: p.gathering, rest: p.campRest, holes: p.holes,
     harp: p.harp,
     hall: p.hall && [p.hall.access.seats, p.hall.trip.outward, p.hall.trip.inward, p.hall.trip.shared],
-  })
-  return sameValue(facts(a), facts(b))
+  }
 }
 
 /** Go on by `plans` on the world `next`, its equal, was planned on. */
 export function walkBy(plans: ResidentPlans, next: ResidentPlans): void {
   plans.shores = next.shores
   plans.found = next.found
+  plans.unbuilt = next.unbuilt
+  plans.displaced = next.displaced
   for (const plan of ['yetiPlan', 'bearPlan'] as const) for (const [g, { grid }] of plans[plan].groups.entries()) {
     if (!grid) continue
     const fresh = next[plan].groups[g].grid

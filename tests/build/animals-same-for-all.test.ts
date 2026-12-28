@@ -1,0 +1,170 @@
+/**
+ * Everybody in a world somebody builds in meets the same animals (#542).
+ *
+ * The bug this catches: a family planned round a house by whoever arrives after it stands, and left on its old round for
+ * those who saw it go up, or the other way about when the house is taken away. Two friends side by side then watch the
+ * same fox in two places. So for each family one house goes up on its round and one at the rim of it: either the world is
+ * made again for the house (`makesRoom`), or it changes nothing for somebody who arrives later. The same goes for
+ * taking it away, for a cast that has lived through every house before.
+ */
+import * as THREE from 'three/webgpu'
+import { afterAll, afterEach, describe, expect, it } from 'vitest'
+import { worldLavaAltitude } from '../../shared/params'
+import { wrapCoord } from '../../shared/wrap'
+import type { Game } from '../../src/core/Game'
+import { CAST, createCast, reshapeCast, type CastHandle } from '../../src/world/creatures/cast'
+import { Keepsakes } from '../../src/world/creatures/keepsakes'
+import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
+import { applyPlanet } from '../../src/world/planets'
+import { snapSeaLevel } from '../../src/world/seaLevel'
+import { setDayClock } from '../../src/world/sky/dayCycle'
+import { fireBaseGround, fireLaid, fireSites, FIRE_BANK_MARGIN } from '../../src/world/terrain/fireFlora/layout'
+import { fireFootprint } from '../../src/world/terrain/fireFlora/plantFootprints'
+import { forestOccupancy } from '../../src/world/terrain/forest'
+import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import { NotingSampler, changedGround, movedThings } from '../../src/world/terrain/groundTiles'
+import { lavaSurfaceAt } from '../../src/world/terrain/lava'
+import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
+import { builtOn, makesRoom } from '../../src/world/terrain/madeGround'
+import { mireLaid, mirePlants } from '../../src/world/terrain/mireFlora/planting'
+import { TREE_STRIDE, treeInsideKeepOut, type KeepOut } from '../../src/world/terrain/scatter'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { openGround } from './homeGround'
+
+const NOON = 1_800_000_000
+afterEach(() => setDayClock(() => Date.now() / 1000))
+
+/** A planet, and its animals as somebody meets them who is there (`ground` follows the world) or who arrives now (a ground of their own). */
+function planetOf(planet: string, seed: number) {
+  setDayClock(() => NOON)
+  applyPlanet(planet, seed, { nameSeed: 1, resetWorld: true, fresh: true })
+  snapSeaLevel()
+  const plain = openGround(generateTerrain(seed, currentTerrainSettings())), sea = worldLavaAltitude.value, leads = new LeadKeeper()
+  leads.sync(plain, 1, planet === 'ice')
+  /** Every version of it holds the same made one, as in the game. */
+  const withPiece = (piece: KeepOut): TerrainData => {
+    const data = openGround(generateTerrain(seed, currentTerrainSettings(), { scatterKeepOut: [piece] }))
+    data.made = plain
+    return data
+  }
+  const water = (x: number, z: number, of: TerrainData) => lavaSurfaceAt(of.lava, wrapCoord(x, of.size), wrapCoord(z, of.size), sea)
+  const plantsOf = (sampler: NotingSampler): Partial<WorldFaunaContext> => {
+    const { liquid, banks } = fireBaseGround(sampler)
+    if (planet === 'volcanic') {
+      const asMade = { plants: fireLaid(sampler).map(fireFootprint) }
+      return { plants: sampler.data.made ? fireSites(sampler, liquid, banks, FIRE_BANK_MARGIN).map(fireFootprint) : asMade.plants, asMade }
+    }
+    if (planet !== 'swamp') return {}
+    return { grove: { waterAt: water, grottos: [], ...mirePlants(sampler, water, []) }, asMade: { grove: { waterAt: water, grottos: [], ...mireLaid(sampler, water, []) } } }
+  }
+  const context = (sampler: NotingSampler, scene: THREE.Scene): WorldFaunaContext => {
+    const { data } = sampler, forest = forestOccupancy(data)
+    const solids = (free: (x: number, z: number, r: number) => boolean) => {
+      const clear = (x: number, z: number, r: number) => { sampler.note(x, z, r); return !forest.overlaps(x, z, r) && free(x, z, r) }
+      return { clear, open: clear, bare: clear }
+    }
+    return {
+      data, sampler, leads: leads.plan,
+      // Before the first view: the bodies wait, and a plan is all that is asked for here.
+      game: { scene, camera: new THREE.PerspectiveCamera(), isPaused: false, worldInView: false, add() {}, remove() {} } as unknown as Game,
+      liquidHeightAt: (x, z) => { sampler.note(x, z); return water(x, z, data) },
+      ...solids((x, z, r) => !builtOn(data, x, z, r)), ...(data.built?.length && { unbuilt: solids(() => true) }),
+      ...plantsOf(sampler),
+    } as WorldFaunaContext
+  }
+  return { plain, withPiece, context }
+}
+
+/** What each family does. */
+const rounds = (cast: CastHandle) => new Map(cast.living.map(({ family, member }) => [family.id, member.round()]))
+
+/** The first place two rounds differ, or undefined. A function in one says nothing of what an animal does, and is an error. */
+function differs(a: unknown, b: unknown, at = ''): string | undefined {
+  if (typeof a === 'function' || typeof b === 'function') return `${at} is a function`
+  if (Object.is(a, b) || a === b) return undefined
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) return `${at}: ${String(a)}, not ${String(b)}`
+  if (a instanceof Map || a instanceof Set) return b instanceof Map || b instanceof Set ? differs([...a], [...b], at) : `${at}: another kind`
+  for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    const found = differs((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key], `${at}.${key}`)
+    if (found) return found
+  }
+  return undefined
+}
+const strangers = (there: CastHandle, arriving: Map<string, unknown>) => {
+  const mine = rounds(there)
+  return [...new Set([...mine.keys(), ...arriving.keys()])].flatMap(id => {
+    const how = !mine.has(id) || !arriving.has(id) ? 'is there for one of them only' : differs(mine.get(id), arriving.get(id))
+    return how ? [`${id}${how}`] : []
+  })
+}
+
+type Spot = { x: number; z: number }
+/** Every place a round names, however deep: a home, a stop, each step of a path. */
+function placesIn(round: unknown, out: Spot[] = [], seen = new Set<unknown>()): Spot[] {
+  if (typeof round !== 'object' || !round || seen.has(round)) return out
+  seen.add(round)
+  if (ArrayBuffer.isView(round)) return out
+  const { x, z } = round as { x?: unknown; z?: unknown }
+  if (typeof x === 'number' && typeof z === 'number' && Number.isFinite(x + z)) out.push({ x, z })
+  else if (ArrayBuffer.isView(x) && ArrayBuffer.isView(z)) {
+    const xs = x as unknown as ArrayLike<number>, zs = z as unknown as ArrayLike<number>
+    for (let i = 0; i < xs.length; i += 8) out.push({ x: xs[i], z: zs[i] })
+  }
+  for (const value of round instanceof Map ? round.values() : Object.values(round)) placesIn(value, out, seen)
+  return out
+}
+
+/** A house in the middle of a round, and one that stands a stride outside the place farthest from there. */
+function houses(places: Spot[], size: number): [string, KeepOut][] {
+  const r = 7, mid = places[places.length >> 1], reach = (p: Spot) => Math.hypot(wrapCoord(p.x - mid.x, size), wrapCoord(p.z - mid.z, size))
+  const far = places.reduce((a, b) => reach(b) > reach(a) ? b : a), d = reach(far), out = d ? 1 + (r + 2) / d : 1
+  const at = (x: number, z: number): KeepOut => ({ x: wrapCoord(x, size), z: wrapCoord(z, size), x2: wrapCoord(x, size), z2: wrapCoord(z, size), r })
+  return [['on it', at(mid.x, mid.z)], ['at its rim', at(mid.x + wrapCoord(far.x - mid.x, size) * out, mid.z + wrapCoord(far.z - mid.z, size) * out)]]
+}
+
+const WORLDS = [['alpine', 6], ['ice', 6], ['volcanic', 7], ['obsidian', 7], ['desert', 5], ['badlands', 5], ['swamp', 5], ['archipelago', 5], ['ares', 4]] as const
+const met = new Set<string>()
+
+describe('a house among the animals', () => {
+  it.each(WORLDS)('gives everybody the same animals on %s %i, once it stands and once it is gone', (planet, seed) => {
+    const { plain, withPiece, context } = planetOf(planet, seed), scene = new THREE.Scene(), keep = new Keepsakes()
+    const arrive = (data: TerrainData) => {
+      const cast = createCast(context(new NotingSampler(data), new THREE.Scene()))!, theirs = rounds(cast)
+      cast.dispose()
+      return theirs
+    }
+    const ground = new NotingSampler(plain), first = arrive(plain), wrong: string[] = []
+    let now = context(ground, scene), cast = createCast(now, undefined, keep)!
+    /** The world is made again as it now stands, as main.ts does it. */
+    const reshape = (next: TerrainData) => {
+      const moved = changedGround(ground.data, next)!, before = now
+      ground.data = next
+      now = context(ground, scene)
+      moved.add(movedThings(before.data.trees, next.trees, TREE_STRIDE, next.size)).add(movedThings(plants(before), plants(now), 4, next.size))
+      cast = reshapeCast(cast, now, asked => !moved.meets(asked), keep)!
+    }
+    const plants = (ctx: WorldFaunaContext) => (ctx.grove?.plants?.map(p => [p.x, p.y, p.z, p.scale]) ?? ctx.plants?.map(p => [p.x, p.reach, p.z, p.trunkRadius]) ?? []).flat()
+    expect(strangers(cast, first), 'before anything is built').toEqual([])
+    for (const [id, round] of first) {
+      const places = placesIn(round)
+      if (!places.length) continue
+      met.add(id)
+      for (const [where, piece] of houses(places, plain.size)) {
+        const say = (when: string) => (who: string) => `a house ${where} of ${id}, ${when}: ${who}`
+        const built = withPiece(piece), theirs = arrive(built)
+        // Nothing asked: those who are there go on as they were. The next stroke anywhere makes the world again with the house in it.
+        const asks = () => treeInsideKeepOut(ground.data, piece) || makesRoom(ground.data, piece)
+        if (!asks()) wrong.push(...strangers(cast, theirs).map(say('unasked')))
+        reshape(built)
+        wrong.push(...strangers(cast, theirs).map(say('standing')))
+        if (!asks()) wrong.push(...strangers(cast, first).map(say('gone, unasked')))
+        reshape(plain)
+        wrong.push(...strangers(cast, first).map(say('gone')))
+      }
+    }
+    cast.dispose()
+    expect(wrong).toEqual([])
+  }, 240_000)
+
+  afterAll(() => { expect(CAST.map(family => family.id).filter(id => !met.has(id)), 'families nobody met').toEqual([]) })
+})

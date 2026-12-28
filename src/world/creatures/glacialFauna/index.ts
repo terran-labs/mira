@@ -57,7 +57,6 @@ import { keepsake } from '../keepsakes'
 import { FaunaBatch } from '../worldFauna/batch'
 import { joint, materials, randomStream, scenery } from '../worldFauna/sculpt'
 import type { WorldFaunaContext, WorldFaunaHandle, WorldFaunaRecipe } from '../worldFauna'
-import { waysOf, type Way } from '../ways'
 import { SEA_LEVEL, type TerrainData } from '../../terrain/generate'
 import { sameValue } from '../../terrain/groundTiles'
 import type { LeadPlan } from '../../terrain/seaLeads'
@@ -65,7 +64,7 @@ import { waterSeaFrozen } from '../../water/params'
 import { BEAR_FAMILIES, bearSlide } from './bearFamily'
 import { iceOrLand, leadsMoveBears, type EarlierRounds } from './habitat'
 import { bearLookAtRest, polarBear, type BearLook } from './polarBear'
-import { planResidents, residentPlanSteps, Residents, samePlans, walkBy, type Resident, type ResidentPlans } from './residents'
+import { CAMP, livesBy, Residents, residentWays, samePlans, settledPlanSteps, walkBy, type Resident, type ResidentPlans } from './residents'
 import { yetiLookAtRest, yetiSteps, type Yeti, type YetiLook } from './yeti'
 import { carryPose, ride, transferTime } from './yetiCarry'
 import { coatRadius } from './yetiCrowd'
@@ -180,8 +179,6 @@ const planned = new WeakMap<TerrainData, {
   leads: LeadPlan | null | undefined; plans: ResidentPlans; waiting: ReturnType<Residents['crossing']>
 }>()
 
-/** Metres round the hearth that the camp lies on: its back wall stands nearly nine away. */
-const CAMP = 13
 /** The heights that were read once, as the family was built: under its camp and its fishing holes, and along the bears' ways, where they slide. */
 function footings(plans: ResidentPlans, ground: CreatureGround): number[] {
   const out: number[] = [], camp = plans.gathering?.hearth
@@ -220,7 +217,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
   const known = planned.get(data)
   planned.delete(data)
   const same = known && known.leads === ctx.leads ? known : undefined
-  const plans = same?.plans ?? (yield* residentPlanSteps(data, sampler, residentLinger.value, ctx.clear, undefined, ctx.plants, ctx.leads))
+  const plans = same?.plans ?? (yield* settledPlanSteps(ctx, residentLinger.value))
   const standing = footings(plans, land)
   let leads = ctx.leads
   const residents = new Residents(plans, sampler, wrapSize, same?.waiting)
@@ -1085,7 +1082,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
   }
   function stays(now: WorldFaunaContext, spared: () => boolean, untouched?: EarlierRounds['untouched']): boolean {
     if (leadsMoveBears(plans.shores, leads, now.leads) || !spared()) {
-      const next = planResidents(now.data, now.sampler, residentLinger.value, now.clear, undefined, now.plants, now.leads, untouched && { plans, untouched })
+      const next = drain(settledPlanSteps(now, residentLinger.value, untouched && { plans, untouched }))
       if (!samePlans(plans, next) || !sameValue(standing, footings(plans, land))) {
         const waiting = offset[0].near && Number.isFinite(shown) ? residents.crossing(next) : undefined
         planned.set(now.data, { leads: now.leads, plans: next, waiting })
@@ -1097,14 +1094,8 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     leads = now.leads
     return true
   }
-  function* ways(): Generator<Way> {
-    yield* waysOf(plans.yetiPlan, plans.bearPlan)
-    // The camp and the holes in the ice, whoever is at them.
-    if (gathering) yield { x: gathering.hearth.x, z: gathering.hearth.z, radius: CAMP }
-    for (const hole of plans.holes) if (hole) yield { x: hole.x, z: hole.z, radius: 1 }
-  }
   return {
-    update, dispose, stays, ways, residents, plans, group, harp: mallet,
+    update, dispose, stays, ways: () => residentWays(plans), round: () => livesBy(plans), get displaced() { return !!plans.displaced }, residents, plans, group, harp: mallet,
     get shownSeconds() { return shown },
     get gatheringMargin() { return gatheringMargin },
     get gatheringState(): GlacialResidentsHandle['gatheringState'] {

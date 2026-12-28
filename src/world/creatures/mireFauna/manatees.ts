@@ -65,10 +65,12 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
   let grounds = new GroundTiles(data.size)
   function* survey(now: WorldFaunaContext) {
     const recipe = manateeHome(garden)
-    const { plan, asMade } = yield* homeSteps(now, recipe)
+    const { plan, asMade, asked } = yield* homeSteps(now, recipe)
     const first = asMade ? plan : yield* livesAtSteps(now, { ...recipe, stands: () => true })
     grounds = new GroundTiles(data.size)
     for (const p of [plan,first]) if (p) grounds.cover(p.x,p.z,POOL_RADIUS)
+    // Away from home, whoever comes later looks over all of that ground again.
+    if (!asMade && asked) grounds.add(asked)
     return plan
   }
   let home = yield* survey(ctx)
@@ -258,7 +260,7 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
     if (safe) garden = next
     else refresh(true)
   }
-  const handle = { update, stays, rebind, dispose, roots, bodies, whereabouts, triangles: batch.triangles, get home() { return home } }
+  const handle = { update, stays, rebind, dispose, roots, bodies, whereabouts, round: () => home, triangles: batch.triangles, get home() { return home } }
   top.userData.fauna = handle
   update(0)
   return handle

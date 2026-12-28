@@ -389,7 +389,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
 
   made.drop = dispose
   update(0)
-  return { update, dispose, whereabouts, plan, birds }
+  return { update, dispose, whereabouts, plan, birds, round: () => plan }
 }
 
 /** The Alpine sky lives wherever the Alpine valley animals do. */

@@ -14,7 +14,7 @@ import { drain, finished, type SliceStep } from '../../core/sliced'
 import { faunaGround } from '../terrain/faunaGround'
 import { forestOccupancy } from '../terrain/forest'
 import type { TerrainData } from '../terrain/generate'
-import { GroundTiles, sameValue } from '../terrain/groundTiles'
+import { GroundTiles, NotingSampler, pieceTouches, sameValue } from '../terrain/groundTiles'
 import { lavaSurfaceAt } from '../terrain/lava'
 import { keepInView, madeGround, roadCame } from '../terrain/madeGround'
 import { ROAD_FLAT_HALF } from '../terrain/roadConstants'
@@ -38,6 +38,8 @@ export interface Home<T> {
   readonly plan: T | undefined
   /** False once its ground changed and it was planned on the world as it now is. */
   readonly asMade: boolean
+  /** All the ground a home that is not as made was looked for on: a piece anywhere on it could make another the best. */
+  readonly asked?: GroundTiles
 }
 
 interface Kept { for: unknown; plan: unknown; taken: Arrival['taken'] }
@@ -45,6 +47,8 @@ const kept = new WeakMap<TerrainData, Map<string, Kept>>()
 
 /** Metres between two looks at a home's ground: no sample of the height field is missed. */
 const LOOK = 2
+/** How far outside a disc a piece still counts as standing on it, metres: `untouchedIn` looks a step past the rim, and a step round each look. */
+export const REACH = 2 * LOOK
 /** How near a new road may come to the ground a family uses, metres from the middle of the road. */
 const ROAD = ROAD_FLAT_HALF + 4
 
@@ -61,7 +65,7 @@ function* madeHome<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>, mount: bool
   const { sampler } = ctx, ground = madeGround(sampler), made = ground.data, own = ground === sampler
   let homes = kept.get(made)
   if (!homes) kept.set(made, homes = new Map())
-  const wants = [worldLavaAltitude.value, seaFrozen(), !!ctx.arrival, ctx.asMade?.plants ?? ctx.asMade?.grove]
+  const wants = [worldLavaAltitude.value, seaFrozen(), !!ctx.arrival, ctx.asMade?.plants ?? ctx.asMade?.grove, ctx.beside]
   let home = homes.get(recipe.family)
   if ((own && mount) || !home || !sameValue(home.for, wants)) {
     const world = asItWasMade(ctx), arrival = own && mount ? ctx.arrival : ctx.arrival && new Arrival(made, ground, world.clear)
@@ -74,16 +78,21 @@ function* madeHome<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>, mount: bool
   return { plan, asMade: true }
 }
 
-/** A piece set down on a home has the world made again (BuildHost.standsIn), and the family finds another. */
-function inView<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>, { plan }: Home<T>): void {
-  keepInView(ctx.data, recipe.family, plan && (piece =>
-    !recipe.stands(plan, (x, z, radius) => pieceGap(piece, x, z, ctx.data.size) >= piece.r + radius, ctx)))
+/** A piece set down on a home has the world made again (BuildHost.standsIn), and the family finds another. One that has moved looks
+ * again for any piece where it looked before, since whoever comes later looks there with that piece in place. */
+function inView<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>, { plan, asMade, asked }: Home<T>): void {
+  keepInView(ctx.data, recipe.family, !asMade && asked ? piece => pieceTouches(asked, piece) : plan && (piece =>
+    !recipe.stands(plan, (x, z, radius) => pieceGap(piece, x, z, ctx.data.size) >= piece.r + radius + REACH, ctx)))
 }
 
 export const homeOf = <T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>): Home<T> => drain(homeSteps(ctx, recipe))
 /** `homeOf`, in the pieces its recipe plans in (#866). */
 export function* homeSteps<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>): Generator<SliceStep, Home<T>> {
-  const home: Home<T> = (yield* madeHome(ctx, recipe, true)) ?? { plan: yield* finished(recipe.plan(ctx)), asMade: false }
+  const { sampler } = ctx, look = function* (): Generator<SliceStep, Home<T>> {
+    return (yield* madeHome(ctx, recipe, true)) ?? { plan: yield* finished(recipe.plan(ctx)), asMade: false }
+  }
+  const { made, asked } = sampler instanceof NotingSampler ? yield* sampler.during(look, true) : { made: yield* look(), asked: undefined }
+  const home = made.asMade ? made : { ...made, asked }
   inView(ctx, recipe, home)
   return home
 }
@@ -114,12 +123,15 @@ export const allOf = (grounds: Grounds, untouched: Untouched): boolean => ground
 
 /**
  * Whether a family keeps its home through a stroke, for one that looks for it in play, long after it was mounted: what its
- * search read was not noted (groundTiles.ts), so it is asked for the `grounds` it stands on. Any it was left on is still its home.
+ * search read was not noted (groundTiles.ts), so it is asked for the `grounds` it stands on. One that has moved is asked for all the
+ * ground it was looked for on: whoever comes later looks there again.
  */
 export function keepsHome<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>, home: Home<T>, grounds: Grounds, untouched: (asked: GroundTiles) => boolean): boolean {
-  const under = new GroundTiles(ctx.data.size)
+  const under = home.asMade ? new GroundTiles(ctx.data.size) : home.asked ?? new GroundTiles(ctx.data.size)
   for (const [x, z, radius] of grounds) under.cover(x, z, radius)
-  return untouched(under) || !!staysHome(ctx, recipe, home)
+  if (!untouched(under)) return !!staysHome(ctx, recipe, home)
+  inView(ctx, recipe, home)
+  return true
 }
 
 /** Forest fallback for contexts without scenery. Alpine supplies the original rocks and lodges through asMade.clear. */

@@ -195,6 +195,7 @@ export interface SeaFamilyHandle<P> {
   dispose(): void
   /** After somebody shaped the world (cast.ts): where the seabed moved it plans again, with the animals it has, so it always stays. */
   stays(ctx: Pick<SeaFamilyContext, 'data'>): true
+  round(): unknown
   plan(): P
   whereabouts(animal: string, t: number): Whereabouts | undefined
   /** Triangles in the skinned animals at the near, middle and far levels. */
@@ -399,7 +400,7 @@ function* mount<P>(
 
   const handle: SeaFamilyHandle<P> = {
     palette, update,
-    plan: current,
+    plan: current, round: current,
     whereabouts: (animal, t) => {
       const at = disposed ? undefined : cast.whereabouts?.(animal, t, current())
       return at?.film && Number.isFinite(shown) ? { ...at, drawnAt: shown } : at

@@ -48,7 +48,7 @@ export const CHIME_CAST: CastFamily = {
   matches: data => isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'fauna:chime'),
   *create(ctx) {
     const place = singerPlace(ctx.data.made ?? ctx.data)
-    if (!place) return { update() {}, dispose() {} }
+    if (!place) return { update() {}, dispose() {}, round: () => undefined }
     // A brush stroke never moves its home (chime/sites.ts). The ground carries it and its choir up or down, or puts them
     // away until it is mended, and the bodies stay: made again in play, they would build their shaders in view (#542).
     const court = chimeSites(ctx.data.made ?? ctx.data)[place.site]
@@ -61,6 +61,7 @@ export const CHIME_CAST: CastFamily = {
     mounted.settle(now.y, now.site)
     return Object.assign(mounted, {
       stays: (later: WorldFaunaContext) => sameValue(home(later.data), now),
+      round: () => now,
       reseat(later: WorldFaunaContext) {
         now = home(later.data)
         mounted.settle(now.y, now.site)

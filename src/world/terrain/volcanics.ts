@@ -1250,6 +1250,8 @@ export class Volcanics implements System {
       markStaticCurveTree(mesh)
     }
     if (this.warmInlandMesh) swap(this.warmInlandMesh)
+    if (this.moonpoolWarm) swap(this.moonpoolWarm)
+    for (const mesh of this.moonpools) swap(mesh)
     for (const { mesh } of this.meshes) swap(mesh)
     if (this.replacement) for (const { mesh } of this.replacement.meshes) swap(mesh)
   }
@@ -1283,8 +1285,6 @@ export class Volcanics implements System {
   private *laySurfaces(qualityOnly: boolean, moved: GroundTiles | null, replace: boolean): Generator<SliceStep, void> {
     if (!replace) setRiverBed(this.scene, [], 0, 0)
     const data: TerrainData = this.sampler.data
-    // A water world with the seabed dome on compiles the moonpool's water at entry (#542).
-    this.warmMoonpool(seabedDome.value && !data.settings.dry && (worldSeaKind.value as number) !== 0)
     const ground: Ground = { size: data.size, heightAt: (x, z) => this.sampler.heightAt(x, z) }
 
     this.builtFrozen = seaFrozen()
@@ -1331,6 +1331,8 @@ export class Volcanics implements System {
       })
       if (!this.singingOcean) selectSea(this.ocean ??= createWaterSurface('sea'))
     }
+    // A water world with the seabed dome on compiles the moonpool's water at entry (#542).
+    this.warmMoonpool(seabedDome.value && !data.settings.dry && (worldSeaKind.value as number) !== 0)
     setWaterSplitBed(this.bed)
     this.ambient.setBed(this.bed)
     // Every surface shows the shared field for its body (liquidWaves.ts): what floats and what is

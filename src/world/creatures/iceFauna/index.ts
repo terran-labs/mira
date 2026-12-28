@@ -69,7 +69,7 @@ import { canReturn } from '../returnHome'
 import { GroundTiles } from '../../terrain/groundTiles'
 import type { WorldFaunaContext } from '../worldFauna'
 import { MEET_BIG, memberOf, type Whereabouts } from '../meet'
-import type { Way } from '../ways'
+import { roundThePieces, type Way } from '../ways'
 import { buildFox, buildNarwhal, buildPenguin, buildSeal, type FoxPose, type IceModel, type PenguinPose, type SealPose, type WhalePose } from './models'
 import { FOXES, NEAR_PENGUINS, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, iceWays, planIceSteps, type IcePlan, type IceWorld } from './plan'
 import { FOX_OUT, newBody, newFoxPose, newPenguinPose, newSealPose, newWhalePose, penguinAt, sealAt, type IceBody } from './pose'
@@ -88,6 +88,8 @@ export interface IceFaunaHandle {
   reseat(ctx: WorldFaunaContext): void
   /** The ground they walk and lie on, for a player who builds there (ways.ts). */
   ways(): Iterable<Way>
+  readonly displaced: boolean
+  round(): unknown
   /** The plan as it stands, for tools, the lab and tests. */
   plan(): IcePlan
   /** Where the first penguin, seal or fox is at room time `t`, and where the narwhals next show themselves (`cast.ts`). */
@@ -208,52 +210,78 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   // A replacement bank may have been found after the cast stopped noting
   // terrain reads. Ask about that ground explicitly on the next stroke.
   let bankGround = new GroundTiles(data.size)
-  function* findBank(reshaped = false): Generator<SliceStep, void> {
-    slabs = leadsNow?.count ? yield* floeHomesSteps(leadsNow, data.seed, data, pod) : undefined
-    family = yield* planBelugaSteps(data, world, leadsNow, pod, slabs?.plan, ctx.arrival)
-    bankGround = new GroundTiles(data.size)
-    waiting = undefined
-    if (!leadsNow?.count) { haul = null; return }
+  /** They go round a piece somebody built (ways.ts). */
+  let displaced = false
+  type Rounds = { plan: IcePlan; crossings: LeadCrossing[]; pod: NarwhalPod | null }
+  type Shore = { slabs?: FloeHomes; family: BelugaHome | null; bank?: Bank; watched: GroundTiles }
+  /** The whales' water and the walruses' bank, by the rounds of the others. `now`: the world, with or without what is built in it. */
+  function* seekShore(now: WorldFaunaContext, ice: IceWorld, { plan, crossings, pod }: Rounds, reshaped: boolean): Generator<SliceStep, Shore> {
+    const slabs = leadsNow?.count ? yield* floeHomesSteps(leadsNow, data.seed, data, pod) : undefined
+    const family = yield* planBelugaSteps(data, ice, leadsNow, pod, slabs?.plan, ctx.arrival), watched = new GroundTiles(data.size)
+    if (!leadsNow?.count) return { slabs, family, watched }
     const recipe = walrusRecipe(plan, crossings, pod, slabs?.plan, family)
-    const here = { ...ctx, arrival: undefined, leads: leadsNow }
+    const here = { ...now, arrival: undefined, leads: leadsNow }
     if (!reshaped) banks = (yield* laidHomes(here, recipe)) ?? []
     // Watch the rejected banks too. Undo may make an earlier one usable again.
     const bank = banks.find(b => {
-      bankGround.cover(b.x, b.z, WALRUS_ROOM)
+      watched.cover(b.x, b.z, WALRUS_ROOM)
       return recipe.fits(b, here)
     })
-    if (bank && haul && haul.x === bank.x && haul.z === bank.z) {
+    return { slabs, family, bank, watched }
+  }
+  function takeShore({ bank, ...shore }: Shore, reshaped: boolean): void {
+    ({ slabs, family, watched: bankGround } = shore)
+    waiting = undefined
+    const here = { ...ctx, arrival: undefined, leads: leadsNow }
+    if (!leadsNow?.count) haul = null
+    else if (bank && haul && haul.x === bank.x && haul.z === bank.z) {
       Object.assign(haul, haulOut(here, bank))
     } else if (reshaped) {
       haul = null
       waiting = bank
     } else haul = bank ? haulOut(here, bank) : null
   }
+  function* waysIn({ files, seals, foxes }: IcePlan, crossings: readonly LeadCrossing[], bank?: Pick<Bank, 'x' | 'z'>): Generator<Way> {
+    yield* iceWays({ files, seals, foxes })
+    for (const crossing of crossings) yield* crossingWays(crossing)
+    if (bank) yield { x: bank.x, z: bank.z, radius: WALRUS_ROOM }
+  }
   const settled = () => (seaFrozen() ? (currentSeaLeads()?.sea ?? worldLavaAltitude.value) : -Infinity)
   function* replan(reshaped = false): Generator<SliceStep, void> {
     // Should the leads move between two pieces, `current` finds it and plans once more.
     const frozen = seaFrozen()
-    const leads = frozen ? currentSeaLeads() : null
+    const leads = leadsNow = frozen ? currentSeaLeads() : null
     key = frozen ? (leads?.sea ?? worldLavaAltitude.value) : -Infinity
     leadKey = seaLeadRevision()
     frozenKey = frozen
+    const settled = yield* roundThePieces(ctx, function* (now) {
+      const ice = iceWorldOf(data, sampler, key, now.clear, leads, frozen)
+      // Penguins that cross the open leads (leadPenguins.ts), planned from the leads by query.
+      const crossings = frozen ? planLeadCrossings(ice, leads) : []
+      yield
+      const plan = yield* planIceSteps(ice, crossings, now.arrival, now.plants)
+      yield
+      // The narwhal pod: its home found in the plan by query; none when no water is wide and deep enough.
+      const pod = frozen ? (yield* planNarwhalsSteps(ice, leads, data.cell)) : null
+      yield
+      return { plan, crossings, pod, shore: yield* seekShore(now, ice, { plan, crossings, pod }, reshaped) }
+    }, ({ plan, crossings, shore }) => waysIn(plan, crossings, shore.bank))
+    // Whoever they meet in play is met on the ground as it is, pieces and all.
     world = iceWorldOf(data, sampler, key, clear, leads, frozen)
-    // Penguins that cross the open leads (leadPenguins.ts), planned from the leads by query.
-    crossings = frozen ? planLeadCrossings(world, leads) : []
-    yield
-    plan = yield* planIceSteps(world, crossings, ctx.arrival, ctx.plants)
-    yield
-    // The narwhal pod: its home found in the plan by query; none when no water is wide and deep enough.
-    pod = frozen ? (yield* planNarwhalsSteps(world, leads, data.cell)) : null
-    leadsNow = leads
-    yield
-    yield* findBank(reshaped)
+    ;({ plan, crossings, pod } = settled.plan)
+    displaced = settled.displaced
+    takeShore(settled.plan.shore, reshaped)
   }
   /** They planned again by themselves, so the ground their mounting asked about is no longer all of it. */
   let loose = false
   const current = (): IcePlan => {
     if (settled() !== key || seaLeadRevision() !== leadKey || seaFrozen() !== frozenKey) { drain(replan()); loose = true }
-    else if (slabs && !currentFloeHomes(slabs)) { drain(findBank()); loose = true }
+    else if (slabs && !currentFloeHomes(slabs)) {
+      // Another bank can lie under a piece, or an earlier one come free of it: that is for everybody's rounds together.
+      if (data.built?.length) drain(replan())
+      else takeShore(drain(seekShore(ctx, world, { plan, crossings, pod }, false)), false)
+      loose = true
+    }
     return plan
   }
   yield* replan()
@@ -833,7 +861,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     })).concat(small.animals(), walruses.animals()),
     stays(now, spared, untouched): boolean {
       if (loose || !spared() || (untouched && !untouched(bankGround))) return false
-      if (haul && now.clear?.(haul.x, haul.z, WALRUS_ROOM) === false) return false
+      if (haul && (displaced ? now : now.unbuilt ?? now).clear?.(haul.x, haul.z, WALRUS_ROOM) === false) return false
       ctx = now
       ;({ data, sampler, clear } = now)
       world = iceWorldOf(data, sampler, world.ice, clear, leadsNow)
@@ -847,9 +875,11 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       small.replan()
       loose = false
     },
-    *ways() {
-      yield* iceWays(current())
-      for (const crossing of crossings) yield* crossingWays(crossing)
+    ways: () => waysIn(current(), crossings, haul ?? waiting),
+    get displaced() { return displaced },
+    round() {
+      const { files, seals, foxes } = current(), bank = haul ?? waiting
+      return { files, seals, foxes, crossings, pod, belugas: family, walruses: bank && [bank.x, bank.z, bank.nx, bank.nz] }
     },
     dispose(): void {
       if (active === handle) active = null

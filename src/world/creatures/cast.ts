@@ -15,7 +15,7 @@ import { drain, finished, type SliceStep } from '../../core/sliced'
 import { acquireZorbShieldShared, releaseZorbShieldShared } from '../../vehicles/zorb'
 import { forestOccupancy } from '../terrain/forest'
 import type { TerrainData } from '../terrain/generate'
-import { NotingSampler, sameValue, type GroundTiles } from '../terrain/groundTiles'
+import { NotingSampler, pieceTouches, sameValue, type GroundTiles } from '../terrain/groundTiles'
 import { CANON_CAST_FEATURES, isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 import { ALPINE_BIG_CAST, type createAlpineBig } from './alpineBig'
 import { ARES_CAST } from './aresFauna'
@@ -59,17 +59,31 @@ export interface CastMember {
    * `untouched` the same of any part of that ground, for one whose plan has parts that can be kept.
    */
   stays?(ctx: WorldFaunaContext, spared: () => boolean, untouched: (asked: GroundTiles) => boolean): boolean | undefined
-  /** Plan again on the world as it now is, for a family whose bodies fit any plan. One without this is made again when it cannot stay. */
-  reseat?(ctx: WorldFaunaContext): void
-  /** The ground its animals walk and rest on as they live now, for a player who builds on it (ways.ts). A family with a home rule (home.ts) needs none. */
+  /** Plan again on the world as it now is, for a family whose bodies fit any plan: false where they do not fit this one. A family without this is made again when it cannot stay. */
+  reseat?(ctx: WorldFaunaContext): void | false
+  /**
+   * What its animals do, by the room clock: the plan in plain values, without a pose and without anybody's arrival. Away, with no
+   * place left, is a round too, and so is a home somebody's vehicle keeps them from for a while. Everybody in a world has to get the
+   * same one, whether they watched it being built or came later (tests/build/animals-same-for-all.test.ts); the game never asks.
+   */
+  round(): unknown
+  /**
+   * Which pieces are in their way, in one of three manners. A family with a home rule (home.ts) needs none of them.
+   * `ways`: the ground its animals walk and rest on, for a family that plans round the pieces (ways.ts `roundThePieces`), and
+   * `displaced` once it does: from then on it is asked again for every piece on the ground its plan read.
+   * `grounds`: the ground that decides between the homes it can have (returnHome.ts).
+   */
   ways?(): Iterable<Way>
+  readonly displaced?: boolean
+  grounds?(): Iterable<Way>
 }
 
-/** A family that is mounted, and the ground its plan asked about, where that was noted (groundTiles.ts). */
+/** A family that is mounted, the ground its plan asked about, where that was noted (groundTiles.ts), and the neighbours it was planned beside. */
 interface Living {
   readonly family: CastFamily
   readonly member: CastMember
   asked?: GroundTiles
+  beside?: WorldFaunaContext['beside']
 }
 
 export interface CastFamily {
@@ -98,7 +112,7 @@ export const CAST: readonly CastFamily[] = [
   ARES_CAST,
 ]
 
-export interface CastHandle extends CastMember {
+export interface CastHandle extends Omit<CastMember, 'round'> {
   /** The mounted families' ids, in mount order, for tools and tests. */
   readonly ids: readonly string[]
   /** The Alpine valley family's handle when it is mounted (its plans, for tools and the lab). */
@@ -131,11 +145,12 @@ export function hasCast(data: Pick<TerrainData, 'settings'>, cast: readonly Cast
 
 /** A late arrival also surveys the original terrain. Reserve the neighbours' ground in both searches. */
 function reserve(ctx: WorldFaunaContext, free: NonNullable<WorldFaunaContext['clear']>): WorldFaunaContext {
-  const { clear, asMade, data: { made } } = ctx
+  const { clear, unbuilt, asMade, data: { made } } = ctx
   const before = asMade?.clear
   return {
     ...ctx,
     clear: (x, z, r) => (clear?.(x, z, r) ?? true) && free(x, z, r),
+    unbuilt: unbuilt && { ...unbuilt, clear: (x, z, r) => (unbuilt.clear?.(x, z, r) ?? true) && free(x, z, r) },
     asMade: made ? {
       ...asMade,
       clear: (x, z, r) => free(x, z, r) && (before?.(x, z, r) ?? !forestOccupancy(made).overlaps(x, z, r)),
@@ -145,17 +160,23 @@ function reserve(ctx: WorldFaunaContext, free: NonNullable<WorldFaunaContext['cl
 
 /** The world as the families after the Yeti and the bears are given it: the ground those two live on, camp and all, is taken. */
 export function besideResidents(ctx: WorldFaunaContext, { plans }: GlacialResidentsHandle): WorldFaunaContext {
-  const homes = [plans.yeti, ...plans.bears], { size } = ctx.data
-  return reserve(ctx, (x, z, r) => !homes.some(home => home &&
-    Math.hypot(wrapDelta(x, home.x, size), wrapDelta(z, home.z, size)) < home.spec.home.radius + r))
+  const beside = [plans.yeti, ...plans.bears].flatMap(home => home ? [{ x: home.x, z: home.z, radius: home.spec.home.radius }] : [])
+  return { ...reserve(ctx, offGrounds(beside, ctx.data.size)), beside }
 }
+
+const offGrounds = (homes: NonNullable<WorldFaunaContext['beside']>, size: number) => (x: number, z: number, r: number): boolean =>
+  !homes.some(h => Math.hypot(wrapDelta(x, h.x, size), wrapDelta(z, h.z, size)) < h.radius + r)
 
 /** Keep the forest walk, including detours, outside the valley animals' walking
  * grounds. Their visits use the same grids. Current poses depend on arrival time. */
 export function besideValley(ctx: Pick<WorldFaunaContext, 'data' | 'clear'>, groups: CreatureGroup[]): NonNullable<WorldFaunaContext['clear']> {
   const { data } = ctx
-  const clear = ctx.clear ?? ((x, z, r) => !forestOccupancy(data).overlaps(x, z, r))
-  const homes = groups.flatMap(({ grid, members }) => {
+  const clear = ctx.clear ?? ((x, z, r) => !forestOccupancy(data).overlaps(x, z, r)), free = offGrounds(walkingGrounds(groups), data.size)
+  return (x, z, r) => clear(x, z, r) && free(x, z, r)
+}
+
+function walkingGrounds(groups: CreatureGroup[]): NonNullable<WorldFaunaContext['beside']> {
+  return groups.flatMap(({ grid, members }) => {
     // Include the reach of a lowered muzzle beyond the body centre.
     const reach = (m: typeof members[number]) => Math.max(1.15, m.spec.species.radius) * m.spec.scale
     // A fixed itinerary without a search grid still owns its whole walk.
@@ -170,8 +191,6 @@ export function besideValley(ctx: Pick<WorldFaunaContext, 'data' | 'clear'>, gro
     const half = grid.n * grid.cell / 2
     return [{ x: grid.corner[0] + half, z: grid.corner[1] + half, radius: half + Math.max(...members.map(reach)) }]
   })
-  return (x, z, r) => clear(x, z, r) && !homes.some(h =>
-    Math.hypot(wrapDelta(x, h.x, data.size), wrapDelta(z, h.z, data.size)) < h.radius + r)
 }
 
 /** The world as one family is given it: each keeps off the whole walking ground, detours too, of those mounted before it. */
@@ -181,9 +200,10 @@ function besideTheValley(world: WorldFaunaContext, family: CastFamily, alpine: W
   if (family !== ALPINE_BIG_CAST && family !== BIGFOOT_CAST) return world
   const taken = alpine ? [...alpine.creatures.groups, ...alpine.smallCreatures.groups] : []
   if (elk && family === BIGFOOT_CAST) taken.push(...elk.valley.plan.groups)
-  const { data, asMade } = world
+  const { data, asMade, unbuilt } = world
   return {
-    ...world, clear: besideValley(world, taken),
+    ...world, beside: walkingGrounds(taken), clear: besideValley(world, taken),
+    unbuilt: unbuilt && { ...unbuilt, clear: besideValley({ data, clear: unbuilt.clear }, taken) },
     asMade: asMade && { ...asMade, clear: besideValley({ data: data.made ?? data, clear: asMade.clear }, taken) },
   }
 }
@@ -205,10 +225,6 @@ export function* castSteps(ctx: WorldFaunaContext, cast: readonly CastFamily[] =
   const suited = cast.filter(family => familyPermitted(family, ctx.data))
   return yield* mount(ctx, suited, keep, new Map(), new Map(), () => false)
 }
-
-/** The ground each resident of Glacial lives on: the ice animals keep off it. */
-const residentsHomes = (glacial: GlacialResidentsHandle | undefined) =>
-  glacial && [glacial.plans.yeti, ...glacial.plans.bears].map(home => home && [home.x, home.z, home.spec.home.radius])
 
 /**
  * The same cast on a world somebody has shaped (#542). Whoever still has their home as it was lives on, and nothing of
@@ -244,35 +260,41 @@ export function reshapeCast(old: CastHandle, ctx: WorldFaunaContext, spared: (as
     if ((again && !one.member.reseat) || (replaceReef && one.family === MONK_SEALS)) one.member.dispose()
     else here.set(one.family, one)
   }
-  const homes = residentsHomes(old.glacial), suited = old.living.map(one => one.family)
+  const suited = old.living.map(one => one.family)
   try {
     // All of it at once: nobody is to see the world without them.
-    return drain(mount(again ? ctx : world, suited, keep, here, looked, (one, glacial) => moved.has(one) || !sameValue(homes, residentsHomes(glacial))))
+    return drain(mount(ctx, suited, keep, here, looked, one => moved.has(one), again ? undefined : old.arrival.taken))
   } finally { releaseZorbShieldShared() }
 }
 
-/** A piece set down where somebody walks has the world made again, and they plan round it. */
+/** A piece set down in somebody's way has the world made again, and they plan round it. */
 function keepWays(living: readonly Living[], data: TerrainData): void {
-  for (const { family, member } of living) if (member.ways) keepInView(data, `${family.id} ways`, piece => crossesWay(piece, member.ways!(), data.size))
+  for (const one of living) {
+    const { family, member } = one
+    if (member.ways || member.grounds) keepInView(data, `${family.id} ways`, piece => member.displaced && one.asked ? pieceTouches(one.asked, piece)
+      : [member.ways, member.grounds].some(ground => ground && crossesWay(piece, ground.call(member), data.size)))
+  }
 }
 
 const noted = ({ sampler }: WorldFaunaContext) => sampler instanceof NotingSampler ? sampler : undefined
 
 /**
  * Mount `suited`, all but those `here` already. `looked`: ground that was asked about before a family is made, and that its plan
- * hangs on too. `unsettled`: whether one that is here has to plan again.
+ * hangs on too. `unsettled`: whether one that is here has to plan again. One does as well when a neighbour it keeps off lives somewhere
+ * else now. `taken`: the place in the first view, where whoever has it lives on.
  */
 function* mount(ctx: WorldFaunaContext, suited: readonly CastFamily[], keep: Keepsakes | undefined, here: ReadonlyMap<CastFamily, Living>,
-  looked: ReadonlyMap<CastFamily, GroundTiles>, unsettled: (one: Living, glacial: GlacialResidentsHandle | undefined) => boolean): Generator<SliceStep, CastHandle | undefined> {
+  looked: ReadonlyMap<CastFamily, GroundTiles>, unsettled: (one: Living) => boolean, taken?: Arrival['taken']): Generator<SliceStep, CastHandle | undefined> {
   if (!suited.length) return undefined
   const mounted = new Map<CastFamily, Living>(), ground = noted(ctx), first = ground?.ask()
-  const arrival = ctx.arrival ?? new Arrival(ctx.data, ctx.sampler, ctx.clear, ctx.plants)
+  // As if nothing were built: a piece in the first view counts once it stands in somebody's way (ways.ts), and for that family alone.
+  const arrival = ctx.arrival ?? new Arrival(ctx.data, ctx.sampler, (ctx.unbuilt ?? ctx).clear, ctx.plants)
+  arrival.taken ??= taken
   let world: WorldFaunaContext = { ...ctx, arrival }
   let alpine: WorldFaunaHandle | undefined, elk: CastHandle['elk'], glacial: GlacialResidentsHandle | undefined, whole = false
   const habitatOf = (family: CastFamily) =>
     besideTheValley(world, family, alpine, elk, mounted.get(MONK_SEALS)?.member as MonkFamily | undefined)
-  const made = (family: CastFamily) => {
-    const habitat = habitatOf(family)
+  const made = (family: CastFamily, habitat: WorldFaunaContext) => {
     // The tortoises chose their bank first. The glass flock must not land on their walk.
     if (family === FIRE_GLASS_BIRDS) return FIRE_GLASS_BIRDS.create(habitat, mounted.get(VOLCANIC_CAST)?.member)
     if (family === MANATEES) return manateeSteps(habitat, mounted.get(WAFT)?.member as Gardeners | undefined)
@@ -285,14 +307,20 @@ function* mount(ctx: WorldFaunaContext, suited: readonly CastFamily[], keep: Kee
       yield
       let one = here.get(family)
       try {
+        const habitat = habitatOf(family), { beside } = habitat
+        if (one?.member.reseat && (unsettled(one) || !sameValue(one.beside, beside))) {
+          one.asked = ground?.ask()
+          one.beside = beside
+          if (one.member.reseat(habitat) === false) {
+            one.member.dispose()
+            one = undefined
+          } else if (first) one.asked?.add(first)
+        }
         if (!one) {
-          const asked = ground?.ask(), before = looked.get(family), make = () => made(family)
-          one = { family, asked, member: yield* keep ? keep.makeSteps(family.id, make) : finished(make()) }
+          const asked = ground?.ask(), before = looked.get(family), make = () => made(family, habitat)
+          one = { family, asked, beside, member: yield* keep ? keep.makeSteps(family.id, make) : finished(make()) }
           if (first) asked?.add(first)
           if (before) asked?.add(before)
-        } else if (one.member.reseat && unsettled(one, glacial)) {
-          one.asked = ground?.ask()
-          one.member.reseat(habitatOf(family))
         }
         mounted.set(family, one)
         if (family === ALPINE_BIG_CAST) elk = one.member as CastHandle['elk']

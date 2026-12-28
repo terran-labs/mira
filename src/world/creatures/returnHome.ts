@@ -2,7 +2,8 @@ import { Frustum, Matrix4, Sphere } from 'three/webgpu'
 import { nearestImage, wrapDistance } from '../../../shared/wrap'
 import { worldPeople, worldVehicles } from '../people'
 import { GroundTiles } from '../terrain/groundTiles'
-import { allOf, untouchedIn, type Grounds } from './home'
+import { allOf, REACH, untouchedIn, type Grounds } from './home'
+import type { Way } from './ways'
 import type { WorldFaunaContext } from './worldFauna'
 
 const seen = new Frustum(), view = new Matrix4(), room = new Sphere()
@@ -42,6 +43,13 @@ export function rankedHome<T>(ctx: WorldFaunaContext, choices: readonly T[], gro
   return {
     get here() { return present?.place },
     get reserved() { return wanted?.place },
+    /** Where a piece decides which home it is: on the one they have, and on every one before it (CastMember.grounds). */
+    *grounds(): Generator<Way> {
+      for (const one of ranked) {
+        for (const [x, z, r] of one.discs) yield { x, z, radius: r + REACH }
+        if (one === wanted) return
+      }
+    },
     check(now: WorldFaunaContext, spared?: (tiles: GroundTiles) => boolean) {
       ctx = now
       if (spared?.(tiles) && !fits) return false

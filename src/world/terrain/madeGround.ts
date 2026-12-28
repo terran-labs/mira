@@ -76,12 +76,12 @@ const plantRoom = <S>(radius: (plant: S) => number): Room<S> => (plant, wide) =>
 const rockRoom: Room<{ radius: number }> = (rock, wide) => rock.radius <= wide ? wide + rock.radius : -1
 
 /** Whether one of the player's pieces stands where this does (#542). */
-function builtOver<S extends Spot>(data: TerrainData, thing: S, room: Room<S>): boolean {
+function builtOver<S extends Spot>(data: Pick<TerrainData, 'built' | 'size'>, thing: S, room: Room<S>): boolean {
   if (data.built) for (const k of data.built) if (pieceGap(k, thing.x, thing.z, data.size) < room(thing, k.r)) return true
   return false
 }
 /** Whether a piece reaches into this disc. */
-export const builtOn = (data: TerrainData, x: number, z: number, radius: number): boolean => builtOver(data, { x, z }, plantRoom(() => radius))
+export const builtOn = (data: Pick<TerrainData, 'built' | 'size'>, x: number, z: number, radius: number): boolean => builtOver(data, { x, z }, plantRoom(() => radius))
 
 const inTheWay = new WeakMap<TerrainData, Map<string, (piece: KeepOut) => boolean>>()
 /** Lets something in a world say which pieces it would make room for (`makesRoom`). `world`: the one it stands in, or a shaping of it. */

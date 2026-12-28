@@ -237,5 +237,5 @@ function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Ge
   const clear = (x:number,z:number,r:number) => !beaches || beaches.every(b => offBeach(b,x,z,r))
   top.userData.fauna = {get beach(){return beach}, seals, poses, frame, update, triangles:batch.triangles}
   update(0)
-  return { update, dispose, whereabouts, clear, stays, reseat }
+  return { update, dispose, whereabouts, clear, stays, reseat, grounds: home.grounds, round: () => home.reserved && groundsOf(home.reserved) }
 }
