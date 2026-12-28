@@ -1766,7 +1766,7 @@ export abstract class Vehicle implements System {
    * `teleportPose` nothing is clamped or zeroed, because any correction would be a jump the driver
    * sees. The caller's turn must already leave the hull clear of the ground.
    */
-  carryPose(turn: THREE.Matrix4): void {
+  carryThrough(turn: THREE.Matrix4): void {
     const e = turn.elements
     for (let i = 0; i < 16; i++) if (!Number.isFinite(e[i])) return
     const t = this.body.translation(), r = this.body.rotation(), lv = this.body.linvel(), av = this.body.angvel()

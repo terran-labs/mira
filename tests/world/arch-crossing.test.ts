@@ -321,7 +321,7 @@ describe('the sequence', () => {
         bodyType: () => state.type, setBodyType: (t) => { state.type = t },
       },
       bottomOffset: 0.9,
-      carryPose(turn) {
+      carryThrough(turn) {
         const rot = new THREE.Quaternion().setFromRotationMatrix(turn)
         state.pos.applyMatrix4(turn); state.rot.premultiply(rot); state.lin.applyQuaternion(rot); state.ang.applyQuaternion(rot); state.teleports++
       },
@@ -740,7 +740,8 @@ describe('what the picture over the screen does not show', () => {
     for (const iz of [15, 16]) for (const ix of [15, 16]) owned[iz * cells + ix] = 1
     adoptRealHoleState(data, { owned, caverns: [0], skins: [[0, {
       positions: new Float32Array(0), normals: new Float32Array(0), indices: new Uint32Array(0), boundaryVertices: new Uint8Array(0),
-      changedCells: 4, ringCells: 0, loopEdges: new Uint32Array(0), insetCells: { ix0: 15, iz0: 15, cellsX: 2, cellsZ: 2, cells: new Uint8Array(4).fill(1) },
+      changedCells: 4, ringCells: 0, loopEdges: new Uint32Array(0), rimEdges: new Uint32Array(0),
+      insetCells: { ix0: 15, iz0: 15, cellsX: 2, cellsZ: 2, cells: new Uint8Array(4).fill(1) },
     }]] })
     unseen.sleepAll()
     createTerrainColliders(world, data)

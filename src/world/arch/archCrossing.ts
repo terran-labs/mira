@@ -187,13 +187,25 @@ export function inArchDoorway(arch: PortalPose, pos: Vec3Like, reach = 8): boole
   return archRingGap(p[0], p[1]) >= 0 && p[1] >= SILL - ARCH_SILL_SLACK && Math.abs(p[2]) <= reach
 }
 
-/** A pad also sends a teleport flag. Only a moving exit through the opening gets a lead-in.
- * On the plane itself either direction can be the exit, but sideways motion cannot. */
+// One interval at net.sendRate's minimum (5 Hz in net/params.ts), plus a slow frame:
+// Game runs at most MAX_STEPS_PER_FRAME (5) physics steps at FIXED_HZ (50).
+const ARCH_EXIT_SECONDS = 1 / 5 + 5 / 50
+
+/** A pad also sends a teleport flag. Only a moving exit through the opening gets a lead-in. */
 export function exitingArch(arch: PortalPose | null, pos: Vec3Like, velocity: Vec3Tuple): boolean {
-  if (!arch || !inArchDoorway(arch, pos)) return false
+  if (!arch || !finite3(pos) || !velocity.every(Number.isFinite)) return false
   const speed = dotTuple(velocity, arch.n)
   const side = dotTuple([pos.x - arch.p[0], pos.y - arch.p[1], pos.z - arch.p[2]], arch.n)
-  return Number.isFinite(speed) && speed !== 0 && side * speed >= 0
+  // On the plane either direction can be the exit. Keep the doorway allowance for slow exits.
+  if (speed === 0 || side * speed < 0) return false
+  if (inArchDoorway(arch, pos)) return true
+  // A fast vehicle can already be well clear of the ring by the first send.
+  const seconds = side / speed
+  return seconds <= ARCH_EXIT_SECONDS && inArchDoorway(arch, {
+    x: pos.x - velocity[0] * seconds,
+    y: pos.y - velocity[1] * seconds,
+    z: pos.z - velocity[2] * seconds,
+  })
 }
 
 /**

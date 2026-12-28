@@ -1244,7 +1244,7 @@ export class ChaseCamera implements System {
    * camera has nothing to catch up on.
    *
    * `turn` is a rotation and a translation, no scale, from the world before the move to the world
-   * after it. Call it once, right after the vehicle's own carry (Vehicle.carryPose or teleportPose)
+   * after it. Call it once, right after the vehicle's own carry (Vehicle.carryThrough or teleportPose)
    * in the same step: it takes that move as accounted for, so the teleport reset does not fire. A
    * teleport without a carry still resets as before. Post history is the caller's to keep or drop.
    *

@@ -76,8 +76,8 @@ export interface TransitBody {
 export interface TransitVehicle {
   readonly body: TransitBody
   readonly bottomOffset?: number
-  /** Move the body, its velocity and its drawn poses by a rotation and a translation (`Vehicle.carryPose`). */
-  carryPose(turn: THREE.Matrix4): void
+  /** Move the body, its velocity and its drawn poses by a rotation and a translation (`Vehicle.carryThrough`). */
+  carryThrough(turn: THREE.Matrix4): void
 }
 
 /** What the far side offers once its ground is built. */
@@ -501,12 +501,12 @@ export class ArchTransit {
     _from.compose(_pos.set(at.x, at.y, at.z), _rot.set(facing.x, facing.y, facing.z, facing.w).normalize(), _one).invert()
     _turn.compose(_pos.set(out.pos.x, out.pos.y, out.pos.z), _rot.set(out.rot.x, out.rot.y, out.rot.z, out.rot.w), _one).multiply(_from)
     if (moving) this.unhold(c)
-    // `carryPose` turns the velocities with the rest, so they are handed to it from before the turn.
+    // `carryThrough` turns the velocities with the rest, so they are handed to it from before the turn.
     _rot.setFromRotationMatrix(_turn).invert()
     if (moving) { _lin.set(out.linvel.x, out.linvel.y, out.linvel.z); _ang.set(out.angvel.x, out.angvel.y, out.angvel.z) } else { _lin.set(0, 0, 0); _ang.set(0, 0, 0) }
     body.setLinvel(_lin.applyQuaternion(_rot), true)
     body.setAngvel(_ang.applyQuaternion(_rot), true)
-    c.vehicle.carryPose(_turn)
+    c.vehicle.carryThrough(_turn)
     try { this.hooks.onCarry?.(_turn, exit) } catch (error) { console.warn('World arch: the camera was not carried', error) }
     if (!moving) return true
     const truth = site?.pose

@@ -43,7 +43,7 @@ function rig(carry: 'carried' | 'reset' = 'carried') {
       setLinvel: (v: Vector3) => { lin.set(v.x, v.y, v.z) }, setAngvel: (v: Vector3) => { ang.set(v.x, v.y, v.z) },
       bodyType: () => state.type, setBodyType: (type: number) => { state.type = type },
     },
-    carryPose(turn: Matrix4) {
+    carryThrough(turn: Matrix4) {
       const rot = new Quaternion().setFromRotationMatrix(turn)
       for (const [p, q] of [[at, facing], [object.position, object.quaternion]] as const) { p.applyMatrix4(turn); q.premultiply(rot).normalize() }
       lin.applyQuaternion(rot); ang.applyQuaternion(rot)

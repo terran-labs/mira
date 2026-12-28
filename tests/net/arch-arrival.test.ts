@@ -13,6 +13,7 @@ import { encodeState } from '../../shared/protocol'
 import { exitingArch } from '../../src/world/arch/archCrossing'
 import type { PortalPose, Vec3Tuple } from '../../src/world/arch/contract'
 import { NetClient } from '../../src/net'
+import { netSendRate } from '../../src/net/params'
 import { ServerClock } from '../../src/net/Clock'
 import { createVehicle } from '../../src/vehicles'
 import { emptyInputLike } from './helpers'
@@ -30,7 +31,7 @@ beforeAll(async () => { await RAPIER.init() })
 beforeEach(() => vi.clearAllMocks())
 
 /** Someone parked beyond the arch, in the room when player 2 comes. The door is at x 0, and the way out of it is along x. */
-function watcher(watcherAt = 20, start = 0) {
+function watcher(watcherAt = 20, start = 0, speed = SPEED) {
   const arch: PortalPose = { p: [0, 5, 0], n: [1, 0, 0], up: [0, 1, 0] }
   const arrivedByArch = (at: { x: number; y: number; z: number }, v: Vec3Tuple) => exitingArch(arch, at, v)
   const cloud = vi.fn(), sound = vi.fn()
@@ -53,9 +54,9 @@ function watcher(watcherAt = 20, start = 0) {
     velHistX: [], velHistY: [], velHistZ: [], velHistHead: 0, velHistCount: 0, preVel: [0, 0, 0],
   })
   /** Where the vehicle truly is: let go at the door at 0 ms. */
-  const truth = (ms: number) => start + SPEED * ms / 1000
+  const truth = (ms: number) => start + speed * ms / 1000
   const state = (ms: number) => encodeState({
-    id: 2, t: EPOCH + ms / 1000, p: [truth(ms), 5, 0], q: [0, 0, 0, 1], v: [SPEED, 0, 0], w: [0, 0, 0], input: emptyInputLike(), ...(ms === 0 ? { teleported: true } : {}),
+    id: 2, t: EPOCH + ms / 1000, p: [truth(ms), 5, 0], q: [0, 0, 0, 1], v: [speed, 0, 0], w: [0, 0, 0], input: emptyInputLike(), ...(ms === 0 ? { teleported: true } : {}),
   })
   const x = (): number | undefined => net.remotes.get(2)?.vehicle.body.translation().x
   /** Half a second of it, and where the copy was at every moment it could be drawn. A physics step comes `late` ms after the first state does. */
@@ -75,11 +76,40 @@ function watcher(watcherAt = 20, start = 0) {
 
 describe('a vehicle that comes out of the arch, seen from beyond it', () => {
   it('materializes a teleported pad arrival in a room with a ring without extrapolating backwards', () => {
-    const { net, state, cloud, sound } = watcher(20, 100)
+    const { net, state, cloud, sound } = watcher(20, 100, 0)
     net.onState(state(0))
     expect(cloud).toHaveBeenCalledOnce()
     expect(sound).toHaveBeenCalledWith('materialize', { x: 100, y: 5, z: 0 })
     expect(net.remotes.get(2).buffer.leadIn).toBe(false)
+  })
+
+  it('gives the first state a lead-in even when the sender has already cleared the ring', () => {
+    const { net, state, cloud, sound } = watcher(20, 10, 100) // 100 m/s after one interval at 10 Hz
+    net.onState(state(0))
+    expect(cloud).not.toHaveBeenCalled()
+    expect(sound).not.toHaveBeenCalled()
+    expect(net.remotes.get(2).buffer.leadIn).toBe(true)
+  })
+
+  it('recognizes late sends from both faces up to the fleet speed clamp', () => {
+    const { arrivedByArch } = watcher()
+    // Vehicle.localSafety halves speeds above 500 m/s.
+    for (const speed of [10, 50, 100, 500]) for (const direction of [-1, 1]) {
+      const vx = speed * direction
+      for (const hz of [10, netSendRate.def.min!]) for (const intervals of [0, 1, 1.5]) {
+        const x = vx * intervals / hz
+        expect(arrivedByArch({ x, y: 5, z: 0 }, [vx, 0, 0]), `${vx} m/s, ${intervals} intervals at ${hz} Hz`).toBe(true)
+      }
+    }
+  })
+
+  it('checks the opening at the plane, including the sill, and rejects old crossings', () => {
+    const { arrivedByArch } = watcher()
+    const at = { x: 20, y: 5, z: 0 }
+    expect(arrivedByArch(at, [100, 0, 100])).toBe(false)
+    expect(arrivedByArch(at, [100, 70, 0])).toBe(false)
+    expect(arrivedByArch({ ...at, z: 20 }, [100, 0, 100])).toBe(true)
+    expect(arrivedByArch({ ...at, x: 40 }, [100, 0, 0])).toBe(false)
   })
 
   it('recognizes either exit face and rejects stationary, sideways and incoming vehicles', () => {

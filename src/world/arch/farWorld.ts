@@ -2,9 +2,8 @@
  * World arch (#993): a coarse true copy of the world on the other side of the arch.
  *
  * The far view draws another world as it really is. This file makes the data for that picture
- * from the same generator the world itself is built with (`generateTerrain` through
- * `settingsForRecipe`, as the lobby's globes are in `planetMap.ts`): the same heights at about
- * 129 samples a side and at the world's own 4 m round the arch, what stands on it
+ * from the same terrain passes as the world itself, with its own `archWorldSettings`:
+ * 129 samples a side and a finer grid around the arch, what stands on it
  * (`farStanding.ts`), the ground's colour from the world's own palette, its sea (water, lava,
  * ice or none) and level, and its sky, sun and air from the scattering model the sky is drawn
  * with (`sky/skyMath.ts`).
@@ -19,7 +18,7 @@ import type { PlanetRecipe } from '../planetRecipes'
 import { ATMO_EYE_HEIGHT, atmoMarch, createAtmoState, planetarySkyRadiance, updateAtmoState, type AtmoState } from '../sky/planetaryAtmo'
 import { starFrame } from '../sky/terminator'
 import { settingsForRecipe } from '../planetMap'
-import { generateTerrain, passesForWorld, type TerrainData, type TerrainPass } from '../terrain/generate'
+import { generateTerrain, passesForWorld, terrainPassRunner, type TerrainData, type TerrainPass } from '../terrain/generate'
 import { TREE_STRIDE } from '../terrain/forest'
 import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from '../terrain/glacialFields'
 import { paletteFor, SEA_ICE } from '../terrain/palettes'
@@ -49,12 +48,12 @@ export const FAR_SKY_AZ = 48
 export const FAR_SKY_EL = 14
 
 /**
- * The finer ground round the far arch: samples a side and metres between them. The coarse copy's
- * 16 m samples read as soft blobs right in front of the opening, where the eye is; this ring is the
- * world's own ground at its own 4 m spacing, for the 512 m square round the arch.
+ * The finer ground around the arch reaches 432 m along each axis. Fire's narrow peaks fall
+ * between 16 m samples well beyond the old 256 m edge. Sampling every 6 m keeps the peaks
+ * in view without doubling the number of vertices along each side.
  */
-export const FAR_FINE_SIDE = 129
-export const FAR_FINE_CELL = 4
+export const FAR_FINE_SIDE = 145
+export const FAR_FINE_CELL = 6
 /** Metres at the ring's edge over which it eases onto the coarse ground. */
 const FAR_FINE_EASE = 32
 
@@ -427,9 +426,10 @@ function* terrainSteps(seed: number, settings: ReturnType<typeof settingsForReci
   data.settings.dry = generationDry
   timings.layout = now() - t
   yield 'layout'
+  const runPass = terrainPassRunner(data)
   for (const pass of passesForWorld(data)) {
     t = now()
-    pass.run(data)
+    runPass(pass)
     timings[pass.name] = now() - t
     yield pass.name
   }
@@ -470,7 +470,7 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
     data.heights[i] = full.heights[from]; data.volcanic[i] = full.volcanic[from]; data.roadDist[i] = full.roadDist[from]
   }
 
-  // The finer ring: the same ground on a 4 m lattice about the arch. At its edge it eases onto the
+  // The finer ring samples the full ground about the arch. At its edge it eases onto the
   // copy, so the two meet without a step.
   const fine: FarFine = { cx: site.pose.p[0], cz: site.pose.p[2], heights: new Float32Array(FAR_FINE_SIDE * FAR_FINE_SIDE), colors: new Uint8Array(FAR_FINE_SIDE * FAR_FINE_SIDE * 4), rocks: new Uint8Array(FAR_FINE_SIDE * FAR_FINE_SIDE * 4) }
   const fineHalf = (FAR_FINE_SIDE - 1) / 2, reach = fineHalf * FAR_FINE_CELL

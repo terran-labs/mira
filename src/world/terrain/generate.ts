@@ -2045,6 +2045,32 @@ let lastPlanet: { key: string; data: TerrainData } | null = null
 /** Forget it, so the next world is generated whole (tests compare the two). */
 export function forgetPlanet(): void { lastPlanet = null }
 
+/** Keep the forest's planning ground across passes, including when the arch yields between them. */
+export function terrainPassRunner(data: TerrainData): (pass: TerrainPass, working?: () => void) => void {
+  const terrainSettings = data.settings
+  let forestGround: TerrainData | undefined
+  return (pass, working) => {
+    // The multi-lake forest seeds its groves on the original lake banks.
+    // Keep the planning surface local to generation, out of the worker result.
+    if (pass === cavernPass && terrainSettings.caves && terrainSettings.treeCover > 0 &&
+        alpineRevision(terrainSettings) >= 2 && forestKindsPlanted(data)) {
+      forestGround = surveyCavernSites(data)
+      // Snapshot pre-finalization roads/roadDist onto forestGround so connectRampRoadsPass does not
+      // mutate the multi-lake forest planning surface or renumber treeOriginalSlots (#1325, #1383).
+      forestGround.roadDist = data.roadDist.slice()
+      forestGround.roads = data.roads.map(r => ({ ...r, points: r.points.slice() }))
+      const cliff = findMultiLakeCliffShelter(forestGround, forestGround.inlandLakes ?? [])
+      if (cliff) {
+        carveCavern(forestGround, cliff)
+        forestGround.caverns!.push(cliff)
+      }
+      seaCavesPass.run(forestGround)
+    }
+    if (pass === forestPass && forestGround) forestPass.plant(forestGround, data)
+    else pass.run(data, working)
+  }
+}
+
 export function generateTerrain(seed: number, settings: TerrainSettings, options: GenerateOptions = {}): TerrainData {
   // The planet size setting picks the tile, 1024 to 4096 m in 256 m steps (shared/protocol.ts
   // tileSize, which the room server uses too), at 4 m (default) or 2 m cells (terrain.gridStep).
@@ -2058,27 +2084,10 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
   const base = options.passes ?? passesForWorld({ settings: terrainSettings })
   const { planet, after } = options.passes ? { planet: base, after: [] } : splitPasses(base, options)
   const run = (data: TerrainData, passes: readonly TerrainPass[]): void => {
-    let forestGround: TerrainData | undefined
+    const runPass = terrainPassRunner(data)
     for (const pass of passes) {
       t = now()
-      // The multi-lake forest seeds its groves on the original lake banks.
-      // Keep the planning surface local to generation, out of the worker result.
-      if (pass === cavernPass && terrainSettings.caves && terrainSettings.treeCover > 0 &&
-          alpineRevision(terrainSettings) >= 2 && forestKindsPlanted(data)) {
-        forestGround = surveyCavernSites(data)
-        // Snapshot pre-finalization roads/roadDist onto forestGround so connectRampRoadsPass does not
-        // mutate the multi-lake forest planning surface or renumber treeOriginalSlots (#1325, #1383).
-        forestGround.roadDist = data.roadDist.slice()
-        forestGround.roads = data.roads.map(r => ({ ...r, points: r.points.slice() }))
-        const cliff = findMultiLakeCliffShelter(forestGround, forestGround.inlandLakes ?? [])
-        if (cliff) {
-          carveCavern(forestGround, cliff)
-          forestGround.caverns!.push(cliff)
-        }
-        seaCavesPass.run(forestGround)
-      }
-      if (pass === forestPass && forestGround) forestPass.plant(forestGround, data)
-      else pass.run(data, options.onPass && (() => options.onPass!(pass.name)))
+      runPass(pass, options.onPass && (() => options.onPass!(pass.name)))
       timings[pass.name] = now() - t
       options.onPass?.(pass.name)
     }

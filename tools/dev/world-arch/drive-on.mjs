@@ -132,7 +132,7 @@ export function recordCrossing({ approach, on, dissolve, look = null }) {
     if (transit.arriving || transit.drivingOn || r.leftAt !== null) {
       const from = body.translation(), to = args[0]
       const by = String(new Error().stack).split('\n').slice(2, 6).map(line => line.trim().replace(/^at /, '').replace(/\s*\(.*$/, '')).join(' < ')
-      const seam = by.includes('shiftBy'), crossing = transit.arriving && by.includes('carryPose')
+      const seam = by.includes('shiftBy'), crossing = transit.arriving && by.includes('carryThrough')
       if (!crossing) note(seam ? 'seam' : 'moved', by, `${Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z).toFixed(2)} m`)
       if (!transit.arriving) last = null
     }
@@ -260,7 +260,7 @@ export async function driveOffAgain({ like, name, limit }) {
   const Matrix = lens.matrixWorld.constructor, Vector = lens.position.constructor, Turn = lens.quaternion.constructor
   const pose = ({ at, turn }) => new Matrix().compose(new Vector(...at), new Turn(...turn).normalize(), new Vector(1, 1, 1))
   const turn = pose(from).multiply(pose(shots.stand(car)).invert())
-  car.carryPose(turn)
+  car.carryThrough(turn)
   const [x, y, z] = from.going, [a, b, c] = from.spin, { p, n } = site.pose, side = Math.sign(there.front) || -1
   car.body.setLinvel({ x, y, z }, true)
   car.body.setAngvel({ x: a, y: b, z: c }, true)
