@@ -419,6 +419,11 @@ export { OUTER_ROCK_ISO }
 
 /** Rock this close to a cave's floor line is its floor, metres. */
 const MOUTH_FLOOR = 1.5
+/**
+ * The slope a mouth's floor is painted with just behind the hill's edge, rise over run, and how far in it is level. The way
+ * in is reckoned from the hill's height over the floor, the root of twice that: a hill rises over its mouth ever steeper.
+ */
+const BANK_TILT = 0.6, BANK_REACH = 5
 
 /**
  * Split the rock mesh along a smooth per-vertex iso-contour (`outerScore == OUTER_ROCK_ISO`)
@@ -646,17 +651,23 @@ function* buildSplitRockGeometries(
     if (cover) cover[i] = vi >= baseCount ? 1 : 1 - smoothstep(OUTER_ROCK_ISO, 2 * OUTER_ROCK_ISO, outerScore[vi])
     if (oLight) oLight[i] = lightF[vi]
     // The floor of a land cave's mouth crosses the hill's own ground in front of it. In the open the two are one
-    // surface and take one light: the hill's daylight and slope, down to 1.5 m under the hill.
+    // surface and take one light: the hill's daylight, down to 1.5 m under the hill, and the hill's slope. The ground is
+    // painted by its slope, so the floor's own comes in slowly behind the crossing: half a metre down it is a gentle
+    // bank's, and level some metres further in. In one step it drew a red line across the grey of Fire's mouths.
     if (!cover || !placement.realHole || oNor[i3 + 1] <= 0.3) continue
     const x = oPos[i3] + wx, y = oPos[i3 + 1], z = oPos[i3 + 2] + wz
     if (y > floorAt(placement, toLocal(placement, x, z, local).s) + MOUTH_FLOOR) continue
-    const open = smoothstep(0.3, 0.8, oNor[i3 + 1]) * (1 - smoothstep(0, 1.5, sampler.heightAt(x, z) - y))
-    if (open <= 0) continue
-    cover[i] *= 1 - open
+    const under = Math.max(0, sampler.heightAt(x, z) - y), inward = Math.sqrt(2 * under)
+    if (inward >= BANK_REACH) continue
+    const level = smoothstep(0.3, 0.8, oNor[i3 + 1]), clear = 1 - cover[i]
+    cover[i] *= 1 - level * (1 - smoothstep(0, 1.5, under))
     terrainNormalAt(sampler.data, x, z, hillNormal, 0)
-    for (let k = 0; k < 3; k++) oNor[i3 + k] += (hillNormal[k] - oNor[i3 + k]) * open
-    const l = Math.hypot(oNor[i3], oNor[i3 + 1], oNor[i3 + 2])
-    for (let k = 0; k < 3; k++) oNor[i3 + k] /= l
+    const steep = Math.max(1e-6, Math.hypot(hillNormal[0], hillNormal[2]) / hillNormal[1])
+    const bank = clear * Math.min(1, BANK_TILT * Math.sqrt(1 - inward / BANK_REACH) / steep)
+    const lean = level * (1 + (bank - 1) * smoothstep(0, 0.5, under)), up = oNor[i3 + 1]
+    for (const k of [0, 2]) oNor[i3 + k] = (oNor[i3 + k] / up) * (1 - lean) + (hillNormal[k] / hillNormal[1]) * lean
+    const l = Math.hypot(oNor[i3], 1, oNor[i3 + 2])
+    oNor[i3] /= l; oNor[i3 + 1] = 1 / l; oNor[i3 + 2] /= l
   }
   const outerGeo = yield* insetGeometry('cavern-outer-rock', oPos, oNor, outerIdx, sampler, wx, wz, oAo, cover, oLight, wrap && Boolean(placement.realHole))
   if (!wrap) return { rockGeo, outerGeo }

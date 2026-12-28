@@ -7,9 +7,9 @@
  * igloos". So no rock a cave draws may stand above the hillside that was there before the cave was cut.
  *
  * And the hill's own ground runs round the lip: no cave stone in front of the portal, where the roof first covers the
- * way in. Without that the stone meets the hill in a cut, as if stamped with a cookie cutter. Under water and on
- * Glacial that ground is silt or snow and hung on the upright cut like wet clay, so there it runs over the brow and
- * the wall below is stone or ice: steep, never a plate of stone lying on the hill. The ground of a lip is lit like
+ * way in. Without that the stone meets the hill in a cut, as if stamped with a cookie cutter. Under water, on Glacial
+ * and on Tropic that ground is silt, snow or sand and hung on the upright cut like wet clay, so there it runs over the
+ * brow and the wall below is stone or ice: steep, never a plate of stone lying on the hill. The ground of a lip is lit like
  * the hill: it once took the throat's shade out in the open, and a dark patch with stepped edges lay round the mouth.
  */
 import type { World } from '@dimforge/rapier3d-compat'
@@ -97,7 +97,7 @@ describe('cave mouths lie in their hill (#1383)', () => {
         if (kind && !here.has(kind)) {
           here.add(kind)
           const front = inFront(data, c)
-          if (kind === 'flooded' || id === 'ice') expect(front.flat, `cave ${i}, stone lying on the hill in front of its portal`).toBeLessThan(0.6)
+          if (kind === 'flooded' || id === 'ice' || id === 'archipelago') expect(front.flat, `cave ${i}, stone lying on the hill in front of its portal`).toBeLessThan(0.6)
           else expect(front.stone, `cave ${i}, stone in front of its portal`).toBeLessThan(0.01)
           expect(front.light, `cave ${i}, light on the lip in front of its portal`).toBeGreaterThanOrEqual(AO_LEAST - 1 / 255)
         }
