@@ -143,6 +143,27 @@ function makeBaseSource(overrides: Partial<DdgiWorldSource> = {}): DdgiWorldSour
 }
 
 describe('2-cascade toroidal DDGI math, budgets, and physical bounce (#1339)', () => {
+  it('discards delayed triangle hits when a planet changes during readback', async () => {
+    const gi = new ToroidalDDGI()
+    const source = makeBaseSource()
+    gi.step(0, 3, 0, source)
+    let finish!: (hits: Float32Array) => void
+    const pending = new Promise<Float32Array>(resolve => { finish = resolve })
+    let disposed = false
+    Object.assign(gi, { tracer: {
+      origins: new Float32Array(128),
+      trace: () => pending,
+      dispose: () => { disposed = true },
+    } })
+    gi.step(0, 3, 0, source)
+    gi.invalidateAll()
+    finish(new Float32Array(32 * 48 * 8).fill(1))
+    await pending
+    expect(disposed).toBe(true)
+    expect(gi.step(100, 3, 0, source, 0).probesUpdated).toBe(0)
+    gi.dispose()
+  })
+
   it('fits strictly within the 10 MiB fixed VRAM budget and covers ~24 m near / ~160 m far extents', () => {
     expect(DDGI_VRAM_BYTES).toBeLessThanOrEqual(10 * 1024 * 1024)
     expect(DDGI_VRAM_BYTES).toBeLessThan(2.5 * 1024 * 1024)
@@ -234,6 +255,28 @@ describe('2-cascade toroidal DDGI math, budgets, and physical bounce (#1339)', (
     expect(sSeam.nearInvalidated).toBe(0)
     expect(sSeam.farInvalidated).toBe(0)
     expect(ddgi.cascades[0].anchor[0] - anchorBefore).toBeCloseTo(2048, 5)
+    ddgi.dispose()
+  })
+
+  it('keeps the light everywhere else when somebody shapes the ground, and has it right beside the change within a second (#542)', () => {
+    const ddgi = new ToroidalDDGI(), src = makeBaseSource()
+    ddgi.warmUp(0, 4, 0, src, 150)
+    const lit = ddgiGpuState.data.slice(), [near, far] = ddgi.cascades
+    // A steep hill 40 m off: out of the near probes' sight, in the middle of some of the far ones.
+    const hill = { x: 40, z: 0, r: 16 }, flat = src.heightAt
+    src.heightAt = (x, z) => flat(x, z) + Math.max(0, 30 * (1 - Math.hypot(x - hill.x, z - hill.z) / hill.r))
+    ddgi.refreshNear((x, z, reach) => Math.hypot(x - hill.x, z - hill.z) < hill.r + reach)
+    expect(ddgiGpuState.data.every((v, i) => Object.is(v, lit[i])), 'no light is thrown away').toBe(true)
+    expect(near.dirtyQueue).toHaveLength(0)
+    expect(far.dirtyQueue.length).toBeGreaterThan(0)
+    expect(far.dirtyQueue.length, 'only those by the hill').toBeLessThan(DDGI_PROBES_PER_CASCADE / 2)
+    ddgi.warmUp(0, 4, 0, src, 60)
+    expect(far.dirtyQueue, 'done within a second').toHaveLength(0)
+    // The probe in the middle of the hill, 4 m or so up, is in the ground now, and is told so.
+    const gx = Math.round((hill.x - far.anchor[0]) / far.spacing), gz = Math.round((hill.z - far.anchor[2]) / far.spacing)
+    const gy = Math.round((2 - far.anchor[1]) / far.spacing), { physIdx } = logicalToPhysicalProbe(gx, gy, gz, far.scrollMod, far.counts)
+    const state = (data: Float32Array) => data[(DDGI_PROBES_PER_CASCADE + physIdx) * DDGI_PROBE_STRIDE_VEC4 * 4 + 3]
+    expect(state(ddgiGpuState.data)).not.toBe(state(lit))
     ddgi.dispose()
   })
 

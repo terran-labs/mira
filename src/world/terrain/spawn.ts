@@ -372,9 +372,15 @@ export function designedArrival(sampler: HeightSampler): { x: number; z: number;
  */
 export function materializationPointOf(sampler: HeightSampler): SpawnSpot {
   const { x, z, heading: designed, rule } = designedArrival(sampler)
-  const heading = rule === 'route' ? designed : rule === 'base' ? baseHeading(sampler, baseApproach(sampler)!)
-    : welcomeHeading(sampler, x, z, designed)
-  return { x, y: sampler.heightAt(x, z) + SPAWN_CLEARANCE, z, heading }
+  return {
+    x, y: sampler.heightAt(x, z) + SPAWN_CLEARANCE, z,
+    // The open view takes a look all round, so only whoever asks which way it faces pays for that. A hint that wanted
+    // the place alone cost every brush stroke 22 ms on a phone (#542).
+    get heading() {
+      return rule === 'route' ? designed : rule === 'base' ? baseHeading(sampler, baseApproach(sampler)!)
+        : welcomeHeading(sampler, x, z, designed)
+    },
+  }
 }
 
 /**

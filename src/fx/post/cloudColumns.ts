@@ -15,6 +15,7 @@
  * old base and 1 the old top. With every setting at 0 each function returns what stage 1 drew.
  */
 import { KIND_TOP, MOIST_TOP } from './cloudLook'
+import type { ColumnTable } from '../../world/weather/movingWeather'
 
 const clamp01 = (x: number): number => Math.max(0, Math.min(1, x))
 
@@ -120,6 +121,32 @@ export function columnExtremes(data: ArrayLike<number>, spread: number, usualKin
   out[0] = Math.max(slab[0], low - EXTREME_MARGIN) + 0
   out[1] = Math.min(slab[1], high + EXTREME_MARGIN)
   return out
+}
+
+/** While weather travels the slab grows in whole steps this large, in deck thicknesses, so it moves rarely and then holds. */
+export const SLAB_STEP = 0.05
+
+/**
+ * Widen `slab` to hold every column of one layout of travelling weather, margin and all. It never narrows: where the
+ * march starts and how long it is place every sample, so a slab that followed the weather would make the clouds crawl.
+ * Start from [Infinity, -Infinity]. What is shown between two layouts stays inside the margin of the two.
+ */
+export function widenSlab(slab: [number, number], table: ColumnTable, spread: number, usualKind: number, weather: number, moistTop = MOIST_TOP * weather): [number, number] {
+  const { least, most } = table, w = clamp01(weather), span: ColumnSpan = { base: 0, top: 0, rise: 0 }, widest = deckSlab(spread)
+  let low = Infinity, high = -Infinity
+  for (let key = 0; key < least.length; key++) {
+    if (least[key] > most[key]) continue
+    const k = usualKind + ((key >> 8) / 255 - usualKind) * w, m = (key & 255) / 255
+    // Lift only ever lowers a column: its lowest base is at the most lift, its highest top at the least.
+    columnSpan(k, m, spread, moistTop, span, (most[key] / 255) * w)
+    if (span.base < low) low = span.base
+    if (least[key] !== most[key]) columnSpan(k, m, spread, moistTop, span, (least[key] / 255) * w)
+    if (span.top > high) high = span.top
+  }
+  if (!(high > low)) { slab[0] = Math.min(slab[0], widest[0]); slab[1] = Math.max(slab[1], widest[1]); return slab }
+  slab[0] = Math.min(slab[0], Math.max(widest[0], Math.floor((low - EXTREME_MARGIN) / SLAB_STEP) * SLAB_STEP)) + 0
+  slab[1] = Math.max(slab[1], Math.min(widest[1], Math.ceil((high + EXTREME_MARGIN) / SLAB_STEP) * SLAB_STEP))
+  return slab
 }
 
 /** The most the grid of noise tiles is sheared by the warp: metres across per metre along. */

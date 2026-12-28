@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { postFroxelBeamKeep } from '../../src/fx/post/params'
+import { postBeamSum, postFroxelBeamKeep } from '../../src/fx/post/params'
 import { froxelBeamKeep, froxelLampsActive, setFroxelBeamShare, setFroxelLampsActive, setFroxelVolumeEnabled } from '../../src/fx/post/froxelLamps'
 import { createConeBatch, createConeHaze, setConeHandoff, writeVehicleCones } from '../../src/vehicles/effects/cones'
 import { lampPoseFor } from '../../src/vehicles/effects/lamps'
@@ -28,9 +28,10 @@ function coneLight(degrees: number, share: number, keep: number, depth = 0): num
   return (mesh.geometry.getAttribute('coneColour') as THREE.InstancedBufferAttribute).getX(0)
 }
 
-const setting = postFroxelBeamKeep.value
-beforeEach(() => { postFroxelBeamKeep.value = 0 })
-afterEach(() => { postFroxelBeamKeep.value = setting; setConeHandoff(0); setFroxelBeamShare(1); setFroxelLampsActive(false); setFroxelVolumeEnabled(false) })
+// A part of the cone is kept only where the volume draws the beams itself: a summed beam is whole from the side.
+const setting = postFroxelBeamKeep.value, summed = postBeamSum.value
+beforeEach(() => { postFroxelBeamKeep.value = 0; postBeamSum.value = 0 })
+afterEach(() => { postFroxelBeamKeep.value = setting; postBeamSum.value = summed; setConeHandoff(0); setFroxelBeamShare(1); setFroxelLampsActive(false); setFroxelVolumeEnabled(false) })
 
 describe('a beam seen from the side keeps part of its cone (#860)', () => {
   it('keeps none at 0, so the volume has the whole beam', () => {

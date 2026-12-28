@@ -8,6 +8,7 @@ import { archPierPositions } from '../archLayout'
 import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from '../glacialFields'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import { glacialPlantingSurvey, lavaSurfaceAt } from '../lava'
+import { carried, laidOnceSteps, madeGround, roundStands, type Footing, type WaterIn } from '../madeGround'
 import { fbm, hash2, rng, lerp, smoothstep, subSeed } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from '../roadConstants'
@@ -126,15 +127,41 @@ export function isGlacialWorld(data: Pick<TerrainData, 'settings'>): boolean {
  * Plan all Glacial flora placements deterministically from the world terrain and seed.
  * Returns an empty list immediately on any non-Glacial world.
  */
-export function planGlacialFlora(ground: HeightSampler, options: PlanOptions = {}): PlacedGlacialPlant[] {
-  return drain(glacialFloraPlanSteps(ground, options))
+export function planGlacialFlora(now: HeightSampler, options: PlanOptions = {}): PlacedGlacialPlant[] {
+  return drain(glacialFloraPlanSteps(now, options))
 }
 
 /** `planGlacialFlora`, a few rows at a time (#866). */
-export function* glacialFloraPlanSteps(ground: HeightSampler, options: PlanOptions = {}): Generator<SliceStep, PlacedGlacialPlant[]> {
-  if (!isFeaturePermitted(resolveBiomeContext({ settings: ground.data.settings }), 'flora:glacial-flora')) return []
+export function* glacialFloraPlanSteps(now: HeightSampler, options: PlanOptions = {}): Generator<SliceStep, PlacedGlacialPlant[]> {
+  if (!isFeaturePermitted(resolveBiomeContext({ settings: now.data.settings }), 'flora:glacial-flora')) return []
   // Read once: a room's setting may arrive between two pieces, and half a plan of each is neither.
-  const groves = glacialGroves.value >= 0.5
+  const groves = glacialGroves.value >= 0.5, made = madeGround(now)
+  if (made === now || options.unfiltered) return yield* layGlacialFlora(made, options, groves)
+  const laid = yield* laidOnceSteps(now, `ice ${groves} ${roundStands(options.grottos)}`, () => layGlacialFlora(made, { grottos: options.grottos }, groves))
+  // Always copies: the family clears its camp's view by moving these, and the next stroke starts from the same list.
+  const plants: PlacedGlacialPlant[] = [], places: number[] = []
+  for (let i = 0; i < laid.length; i++) {
+    const p = carriedPlant(now, laid[i])
+    if (p) { plants.push(p); places.push(i) }
+  }
+  const move = campPlantings.get(laid[0])?.move
+  if (move && plants.length) campPlantings.set(plants[0], {
+    plants, changed: options.changed,
+    move: (i, x, z) => { const p = move(places[i], x, z); return p && carriedPlant(now, p) },
+  })
+  return plants
+}
+
+const plantWater: WaterIn = (x, z, world) => lavaSurfaceAt(world.lava, x, z, SEA_LEVEL)
+const footing = (p: PlacedGlacialPlant): Footing =>
+  ({ radius: GLACIAL_RIVER_MARGIN, up: p.kind === 'bristlecone' ? 0.72 : p.kind === 'chimes' ? 0.82 : 0.78, dry: 0.6, road: GLACIAL_ROAD_CLEAR })
+/** A plant laid on the world as it was made, as shaped ground now carries it (madeGround.ts). */
+function carriedPlant(now: HeightSampler, laid: PlacedGlacialPlant): PlacedGlacialPlant | null {
+  const rise = carried(now, plantWater, laid.x, laid.z, footing(laid))
+  return rise === null ? null : { ...laid, y: laid.y + rise }
+}
+
+function* layGlacialFlora(ground: HeightSampler, options: PlanOptions, groves: boolean): Generator<SliceStep, PlacedGlacialPlant[]> {
   const base = baselineTerrainOf(ground.data)
   const baseGround = base?.heights && base.roadDist
     ? new HeightSampler({ ...ground.data, heights: base.heights, roadDist: base.roadDist })

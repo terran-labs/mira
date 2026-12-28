@@ -1,6 +1,6 @@
 import { wordmarkSvg } from './brand/logo'
 import { qrSvg } from './QrCode'
-import { isDefaultRoom } from '../core/roomAddress'
+import { isDefaultRoom, roomLabel } from '../core/roomAddress'
 import { inviteAddress } from './LobbyAddress'
 import { createdPublicRoom, exactPublicRoom } from '../../shared/publicRooms'
 import { publicPlanetIdentity } from '../../shared/publicPlanetNames'
@@ -46,7 +46,7 @@ export class InviteView {
       const title=open?'Join this world':'Join this room'
       this.titleEl.textContent=title;this.element.setAttribute('aria-label',title)
       this.generatedTitle = created ? generatedTitle : undefined
-      this.roomEl.textContent=this.generatedTitle || (planet ? planet.name : open ? 'Public room' : room)
+      this.roomEl.textContent=this.generatedTitle || (planet ? planet.name : open ? 'Public room' : roomLabel(room))
     } else if (generatedTitle !== this.generatedTitle && createdPublicRoom(room)) {
       this.generatedTitle = generatedTitle
       this.roomEl.textContent = generatedTitle || 'Public room'

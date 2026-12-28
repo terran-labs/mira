@@ -107,6 +107,25 @@ const heard = (peer: FakePeer) => peer.all('creature').map(m => decodeCreatureEv
 describe('creature records in the room', () => {
   beforeEach(() => { clock = 1_800_000_000_000; room = new Room('test', { now: () => clock }) })
 
+  it('gives a late visitor the same launch and brake when a bot pulls across a leaf ride', () => {
+    const host = join('Host'), other = join('Guest'), bot = BOT_ID_BASE + 2
+    const start = now() + 1.5
+    const ride = trip(host.id, { plan: CREATURE_PLANS.lizardSurf, group: 0, member: 2,
+      kind: CREATURE_ASIDE, start, end: start + 22 })
+    propose(host.peer, ride)
+    clock += 7000
+    place(host.peer, HERE, [0, 0, 4], bot, true)
+    const stop = { ...ride, group: 1, who: bot, start: now() + CREATURE_EVENT_LEAD }
+    offer(other.peer, stop)
+    expect(heard(host.peer)).toEqual([ride])
+    offer(host.peer, stop)
+    expect(heard(other.peer)).toEqual([ride, stop])
+    clock += 3000
+    expect(join('Late').peer.all('welcome')[0]!.creatures!.map(decodeCreatureEvent)).toEqual([ride, stop])
+    clock += 20000
+    expect(join('Next').peer.all('welcome')[0]!.creatures).toEqual([])
+  })
+
   it('gives the Mars flock one course and replays it and the parked detour to a newcomer', () => {
     const a = join('Driver'), b = join('Parked')
     place(a.peer, HERE, [5, 0, 0])

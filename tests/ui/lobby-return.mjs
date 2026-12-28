@@ -72,7 +72,8 @@ try {
       if (!known) continue
       await page.locator(`.galaxy-label[data-world="${world}"]`).dispatchEvent('click')
       await page.locator('.planet-card.is-pinned.is-shown .pc-enter').click()
-      await waitForState(page, `playing on ${world}`, () => { const s = document.querySelector('.mira-shell'); return s.classList.contains('is-playing') && !s.classList.contains('is-descending') }, undefined, 40)
+      // 120 s: on a loaded machine (27 December 2026, load 30 to 56) 24 entries took 5.6 to 79 s from the click, none stuck.
+      await waitForState(page, `playing on ${world}`, () => { const s = document.querySelector('.mira-shell'); return s.classList.contains('is-playing') && !s.classList.contains('is-descending') }, undefined, 120)
       await page.waitForTimeout(1500)
       // Every frame from the exit until the lobby rests: the name's opacity and centre.
       await page.evaluate(() => {

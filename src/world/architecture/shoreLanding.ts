@@ -16,11 +16,11 @@
  */
 import type { HeightSampler } from '../terrain/sampler'
 import { CHASE_STAND } from '../../core/chaseStand'
-import { wrapCoord, wrapDelta } from '../../../shared/wrap'
+import { wrapCoord } from '../../../shared/wrap'
 import { curveParam } from '../curveParam'
 import { PAD_DECK_RADIUS } from '../terrain/roadConstants'
 import { MAX_WORLD_VEHICLES } from '../../../shared/params'
-import { laneDrives, standsLevel, type Standing } from './siteFootprint'
+import { laneDrives, standsLevel, type StandingSquare } from './siteFootprint'
 import { gradeSpares, sampleSiteGrade, type SiteGrade } from './siteGrading'
 
 export interface ShoreLanding {
@@ -118,6 +118,10 @@ const LEAST_SEA = 2.2, FALLBACK_SEA = 1.7
 const CLOSE_LOOKS = 180, FLOODS = 6
 
 type Ground = (x: number, z: number) => number
+/** What a look out to sea has to give: land for so many metres ahead of the car, nothing this many degrees high, and so many degrees of sea. */
+interface Needs { readonly shore: number; readonly wall: number; readonly sea: number }
+/** A look that failed one of its needs. Which one does not matter: it was given up there. */
+const REFUSED = { shown: 0, shore: 0, wall: 90 }
 
 /**
  * Exact chase camera eye height at arrival over `ground`, mirroring ChaseCamera.ts's smartArmLift and
@@ -151,19 +155,27 @@ export function arrivalChaseCamY(ground: Ground, x: number, z: number, y: number
 /**
  * What a driver sees of the sea along a heading from eye position `(x, eye, z)`: how many degrees of it
  * show, how near it comes, and the highest the ground stands. The ground bends away as it is drawn, so
- * a sea past the horizon does not count.
+ * a sea past the horizon does not count. With `needs`, a look that cannot meet them any more is given up at once.
  */
-export function seaAlong(height: Ground, x: number, z: number, eye: number, dx: number, dz: number, sea: number, bend: number, coarse = false, from = 6):
+export function seaAlong(height: Ground, x: number, z: number, eye: number, dx: number, dz: number, sea: number, bend: number, coarse = false, from = 6, needs?: Needs):
   { shown: number; shore: number; wall: number } {
   let sky = -90, shown = 0, shore = Infinity, wall = -90
   for (let d = from; d <= 330; d += coarse ? 6 : Math.max(2, d * 0.03)) {
     const ground = height(x + dx * d, z + dz * d)
-    if (ground < sea && shore === Infinity) shore = d
+    if (ground < sea && shore === Infinity) {
+      shore = d
+      if (needs && d - CHASE_STAND.behind < needs.shore) return REFUSED
+    }
     const wet = ground < sea - 0.2
     const angle = Math.atan2((wet ? sea : ground) - d * d * bend - eye, d) * DEG
+    if (needs && angle >= needs.wall && d <= WALL_REACH + CHASE_STAND.behind) return REFUSED
     if (d <= WALL_REACH + CHASE_STAND.behind && angle > wall) wall = angle
     if (angle > sky) {
-      if (wet) shown += angle - Math.max(sky, -40)
+      if (wet) {
+        // No sea shows higher than its own horizon, so what the ground before it hides is lost for good.
+        if (needs && shown === 0 && Math.atan(-2 * Math.sqrt(Math.max(0, eye - sea) * bend)) * DEG - Math.max(sky, -40) < needs.sea - 1e-6) return REFUSED
+        shown += angle - Math.max(sky, -40)
+      }
       sky = angle
     }
   }
@@ -176,13 +188,13 @@ export function seaAlong(height: Ground, x: number, z: number, eye: number, dx: 
  */
 export function seaFromChaseCamera(
   height: Ground, x: number, z: number, y: number, carDx: number, carDz: number, sea: number, bend: number,
-  coarse = false, camY?: number, rayDx = carDx, rayDz = carDz,
+  coarse = false, camY?: number, rayDx = carDx, rayDz = carDz, needs?: Needs,
 ): { shown: number; shore: number; wall: number; camY: number } | null {
   const eye = camY ?? arrivalChaseCamY(height, x, z, y, carDx, carDz)
   if (eye === null) return null
   const camX = x - carDx * CHASE_STAND.behind, camZ = z - carDz * CHASE_STAND.behind
   // Start marching just past the vehicle's nose (11 m from the chase camera = 1.75 m ahead of car centre).
-  const res = seaAlong(height, camX, camZ, eye, rayDx, rayDz, sea, bend, coarse, 11)
+  const res = seaAlong(height, camX, camZ, eye, rayDx, rayDz, sea, bend, coarse, 11, needs)
   return { shown: res.shown, shore: res.shore - CHASE_STAND.behind, wall: res.wall, camY: eye }
 }
 
@@ -269,22 +281,28 @@ function smooth(edge0: number, edge1: number, x: number): number {
 /**
  * Exact heightfield-triangle sampler over the central arrival pad (`plinthRadius = PAD_LEVEL` plus
  * the two off-diagonal disc corners). Matches the full landing on every forward ray and along the
- * chase camera arm with zero Map allocation during the coarse scan.
+ * chase camera arm. The pad's own nodes are graded once per seat, everything past them is read as it lies.
  */
 function fastPad(world: HeightSampler, cx: number, cz: number, y: number): Ground {
   const { size, cell, resolution, heights } = world.data
   const half = size * 0.5, period = resolution - 1, diag = 2 * cell
-  const padReach = PAD_LEVEL + PAD_TAPER
+  const padReach = PAD_LEVEL + PAD_TAPER, reach = Math.ceil(padReach / cell), side = 2 * reach + 1
+  const x0 = Math.round((wrapCoord(cx, size) + half) / cell) - reach, z0 = Math.round((wrapCoord(cz, size) + half) / cell) - reach
+  const pad = new Float64Array(side * side)
+  for (let b = 0; b < side; b++) {
+    for (let a = 0; a < side; a++) {
+      const h = heights[((z0 + b + period) % period) * resolution + (x0 + a + period) % period]
+      const ddx = (a - reach) * cell, ddz = (b - reach) * cell, d = Math.hypot(ddx, ddz)
+      const pinned = (ddx === diag && ddz === -diag) || (ddx === -diag && ddz === diag)
+      const w = d > padReach ? 0 : d <= PAD_LEVEL ? 1 : 1 - smooth(PAD_LEVEL, padReach, d)
+      pad[b * side + a] = pinned ? Math.fround(y) : w > 0 ? Math.fround(h + (y - h) * w) : h
+    }
+  }
   const node = (ix: number, iz: number): number => {
-    const ux = ix === period ? 0 : ix, uz = iz === period ? 0 : iz
-    const h = heights[uz * resolution + ux]
-    const ddx = wrapDelta(cx, ux * cell - half, size), ddz = wrapDelta(cz, uz * cell - half, size)
-    const d = Math.hypot(ddx, ddz)
-    if (d > padReach) return h
-    if ((Math.abs(ddx - diag) < 0.5 && Math.abs(ddz + diag) < 0.5)
-      || (Math.abs(ddx + diag) < 0.5 && Math.abs(ddz - diag) < 0.5)) return Math.fround(y)
-    const w = d <= PAD_LEVEL ? 1 : 1 - smooth(PAD_LEVEL, padReach, d)
-    return w > 0 ? Math.fround(h + (y - h) * w) : h
+    let a = ix - x0, b = iz - z0
+    if (a < 0) a += period; else if (a >= period) a -= period
+    if (b < 0) b += period; else if (b >= period) b -= period
+    return a < side && b < side ? pad[b * side + a] : heights[(iz === period ? 0 : iz) * resolution + (ix === period ? 0 : ix)]
   }
   return (x, z) => {
     const gx = (wrapCoord(x, size) + half) / cell, gz = (wrapCoord(z, size) + half) / cell
@@ -323,7 +341,7 @@ function spotNormalOk(ground: Ground, x: number, z: number): boolean {
  * place shows enough sea: the landing on the base's own lane stays.
  */
 export function planShoreLanding(
-  world: HeightSampler, court: { x: number; z: number }, standing: readonly Standing[], sea: number,
+  world: HeightSampler, court: { x: number; z: number }, standing: readonly StandingSquare[], sea: number,
   free: (x: number, z: number) => boolean, joins: (landing: ShoreLanding) => boolean, working?: () => void,
 ): ShoreLanding | null {
   const bend = curveParam.def.default * Math.sqrt(Math.PI) / world.data.size
@@ -331,10 +349,23 @@ export function planShoreLanding(
   const snap = (v: number) => Math.round(v / cell) * cell
   const natural = (x: number, z: number) => world.heightAt(x, z)
   const ways = Array.from({ length: RING }, (_, i) => ({ dx: -Math.sin(i * 2 * Math.PI / RING), dz: -Math.cos(i * 2 * Math.PI / RING) }))
-  const baseBlocked = (x: number, z: number, dx: number, dz: number) => standing.some(s => {
-    const u = s.x - x, v = s.z - z, ahead = u * dx + v * dz
-    return ahead > 0 && ahead < WALL_REACH && Math.abs(u * dz - v * dx) < Math.max(ASIDE, ahead * Math.tan(27 / DEG))
+  const spread = Math.tan(27 / DEG)
+  const baseBlocked = (x: number, z: number, dx: number, dz: number) => standing.some(({ x: sx, z: sz, r, parts }) => {
+    const far = (sx - x) * dx + (sz - z) * dz + r
+    if (far < 0 || far - 2 * r > WALL_REACH || Math.abs((sx - x) * dz - (sz - z) * dx) - r > Math.max(ASIDE, far * spread)) return false
+    return parts.some(s => {
+      const u = s.x - x, v = s.z - z, ahead = u * dx + v * dz
+      return ahead > 0 && ahead < WALL_REACH && Math.abs(u * dz - v * dx) < Math.max(ASIDE, ahead * spread)
+    })
   })
+  // The grade's own nodes, asked again for every wing and every place beside this one.
+  const asked = new Map<number, boolean>(), nodeKey = (x: number, z: number) => Math.round(x / cell) * 65536 + Math.round(z / cell)
+  const freeNode = (x: number, z: number): boolean => {
+    const key = nodeKey(x, z)
+    let is = asked.get(key)
+    if (is === undefined) asked.set(key, is = free(x, z))
+    return is
+  }
   const wingsFitRoughly = (cx: number, cz: number, y: number, dx: number, dz: number, layout: WingLayout): boolean => {
     for (const [lat, fwd, r] of layout.flanks) {
       const wx = cx - dz * lat + dx * fwd, wz = cz + dx * lat + dz * fwd
@@ -354,7 +385,8 @@ export function planShoreLanding(
     { from: NEAREST, to: FALLBACK_FARTHEST, step: 10, arcStep: 10, minSea: FALLBACK_SEA },
   ]
   for (const pass of passes) {
-    const seen = new Set<string>()
+    const seen = new Set<number>()
+    const ahead: Needs = { shore: WATER_FROM, wall: WALL, sea: pass.minSea }, beside: Needs = { shore: WATER_FROM * 0.75, wall: WALL, sea: 0 }
     const places: { cx: number; cz: number; y: number; way: number; sea: number; slope: number; cut: number }[] = []
     for (let out = pass.from; out <= pass.to; out += pass.step) {
       working?.()
@@ -362,12 +394,13 @@ export function planShoreLanding(
       for (let k = 0; k < around; k++) {
         const a = k * 2 * Math.PI / around
         const cx = snap(court.x + out * Math.cos(a)), cz = snap(court.z + out * Math.sin(a))
-        const key = `${cx},${cz}`
+        const key = nodeKey(cx, cz)
         if (seen.has(key)) continue
         seen.add(key)
         const h = natural(cx, cz)
-        if (h < sea + LOWEST || h > sea + HIGHEST || !free(cx, cz)) continue
-        if (standing.some(p => (p.x - cx) ** 2 + (p.z - cz) ** 2 < (PAD_LEVEL + 10) ** 2)) continue
+        if (h < sea + LOWEST || h > sea + HIGHEST || !freeNode(cx, cz)) continue
+        if (standing.some(s => (s.x - cx) ** 2 + (s.z - cz) ** 2 < (PAD_LEVEL + 10 + s.r) ** 2
+          && s.parts.some(p => (p.x - cx) ** 2 + (p.z - cz) ** 2 < (PAD_LEVEL + 10) ** 2))) continue
 
         // Refuse cliff-foot pockets immediately: gentle coastal slopes only (#1251).
         let rise16 = 0, rise28 = 0
@@ -383,13 +416,13 @@ export function planShoreLanding(
         const seaWays: number[] = []
         for (let way = 0; way < RING; way += 2) {
           const { dx, dz } = ways[way]
-          if (baseBlocked(cx, cz, dx, dz)) continue
-          if (
+          // The sea first: four heights, where the base takes a walk round all of it.
+          if ((
             natural(cx + dx * 32, cz + dz * 32) < sea
             || natural(cx + dx * 56, cz + dz * 56) < sea
             || natural(cx + dx * 88, cz + dz * 88) < sea
             || natural(cx + dx * 124, cz + dz * 124) < sea
-          ) seaWays.push(way)
+          ) && !baseBlocked(cx, cz, dx, dz)) seaWays.push(way)
         }
         if (!seaWays.length) continue
 
@@ -401,15 +434,14 @@ export function planShoreLanding(
           if (padStats.maxCut > MAX_GRADE_CUT || padStats.maxSlope > MAX_BANK_SLOPE) continue
           const tryWay = (way: number): number => {
             const { dx, dz } = ways[way]
-            if (baseBlocked(cx, cz, dx, dz)) return -1
             const camY = arrivalChaseCamY(ground, cx, cz, y, dx, dz)
             if (camY === null) return -1
-            const c = seaFromChaseCamera(ground, cx, cz, y, dx, dz, sea, bend, true, camY)
+            const c = seaFromChaseCamera(ground, cx, cz, y, dx, dz, sea, bend, true, camY, dx, dz, ahead)
             if (!c || c.shown < pass.minSea || c.shore < WATER_FROM || c.wall >= WALL) return -1
             const left = ways[(way - CONE + RING) % RING], right = ways[(way + CONE) % RING]
-            const l = seaFromChaseCamera(ground, cx, cz, y, dx, dz, sea, bend, true, camY, left.dx, left.dz)
+            const l = seaFromChaseCamera(ground, cx, cz, y, dx, dz, sea, bend, true, camY, left.dx, left.dz, beside)
             if (!l || l.wall >= WALL || l.shore < WATER_FROM * 0.75) return -1
-            const r = seaFromChaseCamera(ground, cx, cz, y, dx, dz, sea, bend, true, camY, right.dx, right.dz)
+            const r = seaFromChaseCamera(ground, cx, cz, y, dx, dz, sea, bend, true, camY, right.dx, right.dz, beside)
             if (!r || r.wall >= WALL || r.shore < WATER_FROM * 0.75) return -1
             // Check wide desktop horizontal FOV (+-45 deg) so no cliff wall enters the frame edge.
             const wLeft = ways[(way - WIDE_CONE + RING) % RING], wRight = ways[(way + WIDE_CONE) % RING]
@@ -428,6 +460,7 @@ export function planShoreLanding(
           if (bestWay >= 0) {
             for (const delta of [-1, 1]) {
               const neighbor = (bestWay + delta + RING) % RING
+              if (baseBlocked(cx, cz, ways[neighbor].dx, ways[neighbor].dz)) continue
               const avg = tryWay(neighbor)
               if (avg > bestShown) { bestWay = neighbor; bestShown = avg }
             }
@@ -449,7 +482,7 @@ export function planShoreLanding(
       for (const layout of WING_LAYOUTS) {
         if (!wingsFitRoughly(cx, cz, y, dx, dz, layout)) continue
         const grade = balconyGrade(cx, cz, y, dx, dz, layout, cell)
-        if (!gradeSpares(world.data, grade, free)) continue
+        if (!gradeSpares(world.data, grade, freeNode)) continue
         checked++
         // Verify on the exact heightfield triangles the grade will leave.
         const ground = sampleSiteGrade(world, grade)

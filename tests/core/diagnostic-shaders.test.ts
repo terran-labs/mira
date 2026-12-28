@@ -137,7 +137,7 @@ describe('second world loading screen counts as behind cover (#1079)', () => {
   }
 
   function makeShell() {
-    const overlay = { hidden: false, inert: false, style: { opacity: '', transition: '', removeProperty(prop: string) { if (prop === 'opacity') this.opacity = ''; if (prop === 'transition') this.transition = '' } } }
+    const overlay = Object.assign(new EventTarget(), { hidden: false, inert: false, style: { opacity: '', transition: '', removeProperty(prop: string) { if (prop === 'opacity') this.opacity = ''; if (prop === 'transition') this.transition = '' } } })
     const galaxy = Object.assign(Object.create(Galaxy.prototype), {
       active: true,
       gl: { isContextLost: () => false },

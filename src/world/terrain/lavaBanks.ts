@@ -287,6 +287,30 @@ interface PreparedSources {
 
 const preparedCache = new WeakMap<BankSources, PreparedSources>()
 
+/** A piece of ground, by its middle and half its sides, metres. */
+interface Ground { cx: number; cz: number; hx: number; hz: number }
+
+/** The ground under lava that is in one of these and not in the other: what somebody poured, moved or dried up (#542). */
+function changedLava(was: BankSources, now: BankSources): Ground[] {
+  type Point = BankStrip['points'][number]
+  const same = (a: Point | undefined, b: Point | undefined) => !!a && !!b && a.x === b.x && a.y === b.y && a.z === b.z
+  const changed: Ground[] = []
+  for (const [some, others] of [[was, now], [now, was]]) {
+    for (const { x, z, radius, surface } of some.discs) {
+      if (!others.discs.some(o => o.x === x && o.z === z && o.radius === radius && o.surface === surface)) changed.push({ cx: x, cz: z, hx: radius, hz: radius })
+    }
+    for (const { points, half } of some.strips) {
+      const twin = others.strips.find(o => o.half === half && same(o.points[0], points[0]))?.points
+      for (let i = 0; i + 1 < points.length; i++) {
+        const a = points[i], b = points[i + 1]
+        if (twin && same(a, twin[i]) && same(b, twin[i + 1])) continue
+        changed.push({ cx: (a.x + b.x) / 2, cz: (a.z + b.z) / 2, hx: Math.abs(b.x - a.x) / 2 + half, hz: Math.abs(b.z - a.z) / 2 + half })
+      }
+    }
+  }
+  return changed
+}
+
 function prepareSources(sources: BankSources): PreparedSources {
   const cached = preparedCache.get(sources)
   if (cached) return cached
@@ -660,6 +684,40 @@ class BankWindow {
     this.halfway = false
     if (changed) this.commitDirty()
     return written
+  }
+  /**
+   * Write again only the tiles that `changed` lava reaches, where the window stands (#542). Returns the texels written.
+   * One that stands nowhere yet, or that would be mostly new, is cleared, and the next `update` writes it whole.
+   */
+  renew(sources: BankSources, changed: readonly Ground[]): number {
+    const { cell, reach, ox, oz } = this, size = sources.worldSize, side = FIELD_N / TILE, half = this.span / 2
+    const stale = new Uint8Array(side * side)
+    let count = 0, whole = !Number.isFinite(ox)
+    for (const { cx, cz, hx, hz } of changed) {
+      if (whole) break
+      // In a world this small more than one copy of it could reach the window.
+      if (size > 0 && size <= 2 * (half + reach + Math.max(hx, hz))) { whole = true; break }
+      let x = cx - (ox * cell + half), z = cz - (oz * cell + half)
+      if (size > 0) { x -= size * Math.round(x / size); z -= size * Math.round(z / size) }
+      const tile = (at: number) => Math.floor((at + half) / (cell * TILE))
+      const x0 = Math.max(0, tile(x - hx - reach)), x1 = Math.min(side - 1, tile(x + hx + reach))
+      const z0 = Math.max(0, tile(z - hz - reach)), z1 = Math.min(side - 1, tile(z + hz + reach))
+      for (let tz = z0; tz <= z1; tz++) for (let tx = x0; tx <= x1; tx++) if (!stale[tz * side + tx]) { stale[tz * side + tx] = 1; count++ }
+    }
+    if (whole || count > stale.length / 2) { this.clear(); return 0 }
+    if (!count) return 0
+    const prepared = prepareSources(sources)
+    let anew = false
+    for (let tz = 0; tz < side; tz++) for (let tx = 0; tx < side; tx++) {
+      if (!stale[tz * side + tx]) continue
+      const ix = ox + tx * TILE, iz = oz + tz * TILE, ix1 = ix + TILE - 1, iz1 = iz + TILE - 1
+      this.collectStrip(prepared, ix, iz, ix1, iz1)
+      if (!this.stamp(prepared, ix, iz, ix1, iz1)) continue
+      this.markWorldRect(ix, iz, ix1, iz1)
+      anew = true
+    }
+    if (anew) this.commitDirty()
+    return count * TILE * TILE
   }
   /** Gather discs and pre-sliced river chunks overlapping a strip into reusable scratch arrays. */
   private collectStrip(prepared: PreparedSources, ix0: number, iz0: number, ix1: number, iz1: number): void {
@@ -1233,10 +1291,17 @@ export class LavaBankField {
   private readonly boundUpload = (renderer: { backend?: unknown }) => this.upload(renderer)
   get active(): boolean { return this.sources.strips.length + this.sources.discs.length > 0 }
   get current(): BankSources { return this.sources }
-  setSources(sources: BankSources): void {
+  /** What lies round the camera is kept, but for the ground near lava that changed: a brush stroke far from any costs nothing (#542). Returns the texels written. */
+  setSources(sources: BankSources): number {
+    const was = this.sources
     this.sources = sources
     prepareSources(sources)
-    this.near.clear(); this.far.clear()
+    if (was.worldSize !== sources.worldSize) { this.near.clear(); this.far.clear(); return 0 }
+    const start = longFrames.start(), changed = changedLava(was, sources)
+    if (!changed.length) return 0
+    const written = this.near.renew(sources, changed) + this.far.renew(sources, changed)
+    if (written > 0) longFrames.end('terrain.lavaBanks', start)
+    return written
   }
   /** Sync layer 2 (Fire's eruption history, #685) whenever the loaded history changes. */
   syncHistory(): void {

@@ -38,6 +38,7 @@ import {
   type CreatureShieldState, type ShieldActor,
 } from '../shield'
 import { CreatureShieldVisual } from '../shieldVisual'
+import { keepsake } from '../keepsakes'
 import { FaunaBatch } from '../worldFauna/batch'
 import type { WorldFaunaContext } from '../worldFauna'
 import { joint, materials, randomStream } from '../worldFauna/sculpt'
@@ -111,6 +112,14 @@ export interface AresFaunaHandle {
   triangles: { tumbler: readonly number[]; skimmer: readonly number[] }
 }
 
+function aresCoat(mobile: boolean) {
+  const palette = materials(mobile)
+  palette.fur.name = 'Ares wildlife coat'
+  palette.fur.colorNode = aresColour()
+  palette.polished.name = 'Ares wildlife gloss'
+  return palette
+}
+
 const newShield = (radius: number): Shielded => ({
   shieldState: createCreatureShieldState(), shieldRadius: radius, shieldRx: radius, shieldRy: radius * .7, shieldRz: radius, shieldOffsetX: 0, shieldOffsetY: radius * .6,
 })
@@ -145,10 +154,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   const mobile = resolvedQualityProfile() === 'mobile'
   const top = joint(scene, 'Ares wildlife')
   freezeMatrix(top)
-  const palette = materials(mobile)
-  palette.fur.name = 'Ares wildlife coat'
-  palette.fur.colorNode = aresColour()
-  palette.polished.name = 'Ares wildlife gloss'
+  const palette = keepsake('coat', () => aresCoat(mobile))
   const batch = new FaunaBatch()
   const tumblers: Tumbler[] = [], skimmers: Skimmer[] = []
   const triangles: AresFaunaHandle['triangles'] = { tumbler: [], skimmer: [] }
@@ -159,13 +165,13 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   const bodies = new LateJob((function* (): Generator<SliceStep, void> {
     for (let i = 0; i < TUMBLERS; i++) {
       const root = joint(top, TUMBLER_NAMES[i])
-      const model = yield* batch.alikeSteps(rustTumbler, () => rustTumbler({ mobile, palette, batch, random: randomStream(data.seed ^ (0x7ab1 + i * 0x9e3)) }, root))
+      const model = yield* batch.alikeSteps('tumbler', () => rustTumbler({ mobile, palette, batch, random: randomStream(data.seed ^ (0x7ab1 + i * 0x9e3)) }, root))
       yield
       tumblers.push({ root, model, state: newTumblerState(), drawn: { curl: 0, roll: 0, stride: 0, trot: 0, stand: 0, yaw: 0, pitch: 0, blink: 0 }, eased: false, peek: 0, ...newShield(.42) })
     }
     for (let j = 0; j < SKIMMERS; j++) {
       const root = joint(top, SKIMMER_NAMES[j])
-      const model = yield* batch.alikeSteps(dustSkimmer, () => dustSkimmer({ mobile, palette, batch, random: randomStream(data.seed ^ (0x51c3 + j * 0x9e3)) }, root))
+      const model = yield* batch.alikeSteps('skimmer', () => dustSkimmer({ mobile, palette, batch, random: randomStream(data.seed ^ (0x51c3 + j * 0x9e3)) }, root))
       yield
       skimmers.push({ root, model, state: newSkimmerState(), drawn: { ripple: 0, amplitude: 0, bank: 0, settle: 0, look: 0, blink: 0 }, ...newShield(.9) })
     }
@@ -229,6 +235,8 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     markStaticCurveTree(top)
     ready = true
   })())
+  // Made again after a brush stroke (#542), they wear the shapes they had, and nobody sees them go and come.
+  const worn = batch.expect(['tumbler', 'skimmer'])
 
   // One pooled force field, warmed under the loading cover with the coats.
   const MAX_POOLED_SHIELDS = 2
@@ -593,7 +601,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   }
 
   if (warming) game.add(warmUp, 'Ares wildlife warm-up')
-  else bodies.now()
+  if (!warming || worn) bodies.now()
   update(0)
   const handle: AresFaunaHandle = { update, dispose, plan, triangles, whereabouts }
   // Capture tools and the lab find the plan here; the cast keeps only update and dispose.

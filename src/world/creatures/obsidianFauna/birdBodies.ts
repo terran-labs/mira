@@ -17,6 +17,7 @@ import { applyCreaturePose, trunkHeight } from '../rig'
 import { guardBodies } from '../volcanicFauna/guards'
 import { volcanicMaterials } from '../volcanicFauna/models/parts'
 import type { WorldFaunaContext } from '../worldFauna'
+import { keepsake } from '../keepsakes'
 import { FaunaBatch, shieldBetween, type ShieldEllipsoid } from '../worldFauna/batch'
 import { useAnimalLight } from '../worldFauna/coatLight'
 import { joint, randomStream, scenery } from '../worldFauna/sculpt'
@@ -67,6 +68,15 @@ function glassFilm(mobile: boolean) {
   return film
 }
 
+/** Feathers and glass. */
+function birdCoats(mobile: boolean) {
+  const palette = volcanicMaterials(mobile), glass = glassFilm(mobile)
+  return { palette,glass,
+    /** Drawn under a cover once, so its shaders are there: also for the birds made again on a world somebody has shaped (#542). */
+    drawn:false,
+    dispose() { glass.dispose(); palette.dispose() } }
+}
+
 /** Only three specks and a ground shade go into the covered entry. The full birds wait for play. */
 export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: ReturnType<typeof birdFrames>) {
   const { game,data,sampler } = ctx, { camera } = game
@@ -79,23 +89,21 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
   const films: {mesh:T.SkinnedMesh; root:T.Group; order:(left:boolean)=>void}[] = []
   const lamps = new Map<T.Group,T.Object3D>()
   let guards: ReturnType<typeof guardBodies> | undefined
-  const palette = volcanicMaterials(mobile)
-  const glass = glassFilm(mobile)
+  const coats = keepsake('coat',() => birdCoats(mobile)), { palette,glass } = coats
   // The emberling coat and the glasswing film both read the light from the first bone.
   const reflect = (root:T.Group, height:number) => fireLightFor(root, sampler, height, game.renderer, ctx.lavaBanks, top.position)
   // The visible skins share the batch's padded skeleton length. A transparent
   // material on an ordinary mesh or a shorter skeleton would warm the wrong shader.
   batch.standIn(top,palette.fur,palette.polished,!mobile,22,ground)
-  const coats = [...batch.warmMeshes(camera)]
-  for (const mesh of coats) if (mesh instanceof T.SkinnedMesh) mesh.userData.articulatedFauna = true
-  const pane = (coats[0] as T.SkinnedMesh).clone()
+  const specks = [...batch.warmMeshes(camera)]
+  for (const mesh of specks) if (mesh instanceof T.SkinnedMesh) mesh.userData.articulatedFauna = true
+  const pane = (specks[0] as T.SkinnedMesh).clone()
   pane.material = glass
   pane.name = 'Wildlife glass warm-up'
   top.add(pane)
   registerAcrossWater(pane,'above')
   game.scene.add(top)
-  let covered = false
-  pane.onAfterRender = () => { covered = true }
+  pane.onAfterRender = () => { coats.drawn = true }
   function* warm() {
     yield* batch.warmMeshes(camera)
     yield pane
@@ -104,7 +112,7 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
   game.add(cover,'Fire glass bird warm-up')
   let requested = false
   // Shell can run just the apply callback during a transition. Only an
-  // actual draw sets covered. Until then another quality pass may be needed.
+  // actual draw sets `drawn`. Until then another quality pass may be needed.
   const applied = () => { requested = false }
   const bodies = new LateJob(build())
   function* build(): Generator<SliceStep,void> {
@@ -179,7 +187,7 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
   function draw(time:number,dt:number,seconds:number,vehicles:readonly WorldPerson[]) {
     // A layout change can finish after the entry sweep. Keep the group hidden
     // until the new glass has been drawn by the quality pass as well.
-    if (!covered && game.worldInView && !game.isApplyingQuality && !game.quality.isUltraCapturing && !requested) {
+    if (!coats.drawn && game.worldInView && !game.isApplyingQuality && !game.quality.isUltraCapturing && !requested) {
       requested = true
       game.quality.preparePostChange('Preparing glass wings',applied)
     }
@@ -187,7 +195,7 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
       if (game.worldInView) void bodies.sliced()
       return
     }
-    if (!guards || !covered) return
+    if (!guards || !coats.drawn) return
     const eye = camera.position
     top.position.set(nearestImage(bank.x,eye.x,data.size)-bank.x,0,nearestImage(bank.z,eye.z,data.size)-bank.z)
     const range = faunaRange.value
@@ -232,8 +240,7 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
     films.length = 0
     top.removeFromParent()
     batch.dispose()
-    glass.dispose()
-    palette.dispose()
+    coats.dispose()
     retire(top)
     top.clear()
   }

@@ -159,7 +159,8 @@ describe('the portal cut', () => {
 
   it('places headlights in shelter inside the chamber, with daylight above it and before the portal', () => {
     const { data, ground } = world('volcanic', 3, 1)
-    const c = data.caverns![0], w = { x: 0, z: 0 }
+    // One that ends in its chamber: a tunnel right through a hill ends in daylight.
+    const c = data.caverns!.find(c => !c.through)!, w = { x: 0, z: 0 }
     toWorld(c, c.length, centreline(c, c.length), w)
     const lampY = ground.heightAt(w.x, w.z) + 1
     expect(nearCavern(data, w.x, w.z, 0, lampY)).toBe(true)

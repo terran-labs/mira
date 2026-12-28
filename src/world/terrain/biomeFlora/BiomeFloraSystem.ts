@@ -1,27 +1,29 @@
 import { timberSite } from '../timber'
 import * as T from 'three/webgpu'
 import type { System } from '../../../core/Game'
+import { retire } from '../../../core/retire'
 import { effectiveSubsystemCeiling } from '../../../core/captureLimits'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import type { RAPIER } from '../../../core/physics'
 import { qualityLevel, resolvedQualityProfile } from '../../../core/quality'
 import { viewState } from '../../../core/renderOptions'
 import { LOD_FADE_SHOWN } from '../../lod/lodFadeNode'
-import { terminatorLive } from '../../sky/terminator'
 import {
   AstraFloraPhysics,
   cachedAstraChainShape,
   type SolidTrunkSite,
   type SpringPlantSite,
 } from '../astraFloraPhysics'
+import type { TerrainData } from '../generate'
+import type { WaterIn } from '../madeGround'
 import type { HeightSampler } from '../sampler'
 import { desertAtlas, SIZE } from './biomeFloraAtlas'
-import { BiomeFloraForest, buildDesertVariant, emptyStats, type DesertVariant } from './biomeFloraForest'
-import { desertSurface } from './biomeFloraMaterial'
+import { BiomeFloraForest, buildDesertVariant, desertPlantReach, emptyStats, type DesertVariant } from './biomeFloraForest'
+import { desertDaylight, desertSurface } from './biomeFloraMaterial'
 import { drain, type SliceStep } from '../../../core/sliced'
 import { seaLevel } from '../../seaLevel'
 import { PlantSpace } from '../plantSpace'
-import { desertLayoutSteps, LOOK_DESERT, type DesertFloraLayout } from './desertLayout'
+import { LOOK_DESERT, settleDesertFlora, type DesertFloraLayout } from './desertLayout'
 import { species } from './desertSpecies'
 
 export { LOOK_DESERT } from './desertLayout'
@@ -45,6 +47,7 @@ export class BiomeFloraSystem implements System {
   readonly group = new T.Group()
   private readonly warmGroup = new T.Group()
   private readonly physics: AstraFloraPhysics
+  private fans?: AstraFloraPhysics
   private resources?: {
     atlas: ReturnType<typeof desertAtlas>
     surface: ReturnType<typeof desertSurface>
@@ -79,11 +82,11 @@ export class BiomeFloraSystem implements System {
 
   constructor(
     scene: T.Scene,
-    world: RAPIER.World | undefined,
+    private readonly world: RAPIER.World | undefined,
     private readonly sampler: HeightSampler,
     private readonly camera: T.Camera,
-    private readonly liquidTop?: (x: number, z: number) => number,
-    private readonly wet?: (x: number, z: number) => boolean,
+    private readonly liquidTop?: WaterIn,
+    private readonly wet?: (x: number, z: number, world: TerrainData) => boolean,
   ) {
     this.group.name = 'biome-flora'
     this.warmGroup.name = 'biome-flora-warm'
@@ -95,6 +98,7 @@ export class BiomeFloraSystem implements System {
   }
 
   get active() { return !!this.resources }
+  get reach() { return desertPlantReach(this.drawDistance,this.wantMobile()) }
   get plantCount() { return this.currentLayout.sites.length }
   get floraSprings() { return this.physics.floraSprings }
   get atlasInfo() {
@@ -111,6 +115,22 @@ export class BiomeFloraSystem implements System {
   syncColliders(px: number, pz: number): void { this.physics.syncColliders(px, pz) }
   stepSprings(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[]): void {
     this.physics.stepSprings(body, dt, extraBodies)
+    this.fans?.stepSprings(body, dt, extraBodies)
+  }
+
+  /** Planned after the canopy. A change of forest detail must not remove
+   * the fans or reset their springs under a passing vehicle. */
+  registerFans(sites: readonly SpringPlantSite[]): () => void {
+    const size = this.sampler.data.size
+    this.fans?.dispose()
+    const stand = new AstraFloraPhysics(this.world, size)
+    this.fans = stand
+    stand.setSites(size, [], sites)
+    return () => {
+      if (this.fans !== stand) return
+      stand.dispose()
+      this.fans = undefined
+    }
   }
 
   setDrawDistance(metres: number): void {
@@ -153,8 +173,7 @@ export class BiomeFloraSystem implements System {
     if (this.planting?.data === data && this.planting.sea === sea) return
     this.planting = undefined
     if (data.settings.look !== LOOK_DESERT) return
-    const space = new PlantSpace(data.size)
-    const layout = yield* desertLayoutSteps(data, this.sampler, this.liquidTop, this.wet, { space })
+    const { space, layout } = yield* settleDesertFlora(this.sampler, this.liquidTop, this.wet)
     // A gliding sea can change even during a synchronous drain. Finish the current
     // draw with this plan and replace it once the water settles.
     if (this.sampler.data === data) this.planting = { data, sea, space, layout }
@@ -182,7 +201,17 @@ export class BiomeFloraSystem implements System {
     return this.planting!.layout
   }
 
+  /** Plant again on the ground as it now is. A stroke of a player's brush is watched (#542), so the painted skin and its compiled material stay. */
   rebuild(): void {
+    this.revision++
+    const { resources } = this
+    this.pending = !this.disposed && this.sampler.data.settings.look === LOOK_DESERT
+    this.release(this.pending)
+    if (this.pending && resources) this.surfaceStage = { atlas: resources.atlas, surface: resources.surface, mobile: resources.mobile }
+  }
+
+  /** The planet is out of sight, behind the galaxy: nothing of it stays in memory. */
+  private leave(): void {
     this.revision++
     this.release()
     this.pending = !this.disposed && this.sampler.data.settings.look === LOOK_DESERT
@@ -212,7 +241,7 @@ export class BiomeFloraSystem implements System {
   private clearWarmMeshes(): void {
     for (const mesh of this.warmMeshes) {
       mesh.removeFromParent()
-      mesh.dispose()
+      retire(mesh)
     }
     this.warmMeshes.length = 0
     this.warmGeometry?.dispose()
@@ -225,12 +254,8 @@ export class BiomeFloraSystem implements System {
     this.currentLayout = prebuiltLayout ?? this.plannedLayout()
     this.drawnSea = this.planting?.sea
     if (!this.plantCount) {
-      if (this.surfaceStage) {
-        this.clearWarmMeshes()
-        this.surfaceStage.surface.mat.dispose()
-        deferTextureDispose(this.surfaceStage.atlas.atlas)
-        this.surfaceStage = undefined
-      }
+      // The skin waits: a player who cleared every plant can paint some back, in view.
+      this.clearWarmMeshes()
       return
     }
     const stage = this.surfaceStage && this.surfaceStage.mobile === mobile
@@ -301,7 +326,7 @@ export class BiomeFloraSystem implements System {
   prepareCoveredDraw(): void {
     if (!this.pending && !this.resources && !this.surfaceStage) return
     if (!this.canActivate()) {
-      if (this.resources || this.surfaceStage) this.rebuild()
+      if (this.resources || this.surfaceStage) this.leave()
       return
     }
     const mobile = this.wantMobile()
@@ -373,7 +398,7 @@ export class BiomeFloraSystem implements System {
     if (!this.pending && !this.resources && !this.surfaceStage) return
     // A Desert can be selected behind the galaxy before the first drive.
     if (!this.canActivate()) {
-      if (this.resources || this.surfaceStage) this.rebuild()
+      if (this.resources || this.surfaceStage) this.leave()
       return
     }
     const mobile = this.wantMobile()
@@ -381,7 +406,7 @@ export class BiomeFloraSystem implements System {
     if (this.pending) this.plant(mobile)
     if (!this.resources) return
     const { surface, forest } = this.resources
-    if (dt > 0) surface.daylight.value = T.MathUtils.smoothstep(terminatorLive.sun[1], -.055, .24)
+    if (dt > 0) surface.daylight.value = desertDaylight()
 
     forest.shadows.update(this.camera, true, this.dirty)
     this.camera.updateMatrixWorld()
@@ -399,14 +424,16 @@ export class BiomeFloraSystem implements System {
     this.elapsed = 0
   }
 
-  private release() {
+  private release(keepSkin = false) {
     this.physics.clear()
     this.clearWarmMeshes()
     this.resources?.forest.dispose()
-    this.resources?.surface.mat.dispose()
-    deferTextureDispose(this.resources?.atlas.atlas)
+    if (!keepSkin) {
+      this.resources?.surface.mat.dispose()
+      deferTextureDispose(this.resources?.atlas.atlas)
+    }
     this.resources = undefined
-    if (this.surfaceStage) {
+    if (this.surfaceStage && !keepSkin) {
       this.surfaceStage.surface.mat.dispose()
       deferTextureDispose(this.surfaceStage.atlas.atlas)
       this.surfaceStage = undefined
@@ -417,6 +444,8 @@ export class BiomeFloraSystem implements System {
 
   dispose(): void {
     this.disposed = true
+    this.fans?.dispose()
+    this.fans = undefined
     this.revision++
     this.pending = false
     this.warmedForEntry = false

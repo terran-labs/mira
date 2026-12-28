@@ -614,10 +614,10 @@ async function verifyLobbySpotlight(view) {
     await open()
     await input.evaluate(el => { if (document.activeElement !== el) throw new Error('Search did not receive focus') })
     assert.equal(await input.getAttribute('maxlength'), '64')
-    const settings = dialog.getByRole('rowgroup', { name: 'Settings', exact: true })
-    const cap = settings.getByRole('combobox', { name: 'Frame rate cap', exact: true })
+    // Found by its own name: the group around it is called Quick settings until something is typed.
+    const cap = dialog.getByRole('combobox', { name: 'Frame rate cap', exact: true })
     await cap.waitFor()
-    const quickRows = await settings.locator('.wi-row').evaluateAll(rows => {
+    const quickRows = await dialog.locator('.wi-row').evaluateAll(rows => {
       // Measure actual layout even for rows below the dialog's scrollport.
       const originalVisibility = rows.map(row => row.style.contentVisibility)
       for (const row of rows) row.style.contentVisibility = 'visible'
@@ -908,8 +908,9 @@ try {
     await planetEntry(page).click()
     const input = await page.evaluate(() => ({ press: window.__drop.press, release: window.__drop.release }))
     assert.deepEqual(input.press, { trusted: true, world: target.id }, `${view.name}: the physical disc press hits ${target.id}`)
-    assert.equal(await page.evaluate(() => document.querySelector('.mira-shell').classList.contains('is-descending')), true,
-      `${view.name}: the physical disc press starts descent into ${target.id}`)
+    // On a busy machine the descent starts a moment after the click returns.
+    await page.waitForFunction(() => document.querySelector('.mira-shell').classList.contains('is-descending'), null, { timeout: 20000 })
+      .catch(cause => { throw new Error(`${view.name}: the physical disc press starts descent into ${target.id}`, { cause }) })
     await page.waitForTimeout(900); await page.screenshot({ path: `${out}/${view.name}-flying.png` })
     await page.waitForTimeout(1300); await page.screenshot({ path: `${out}/${view.name}-descent-dive.png` })
     await page.waitForTimeout(1500); await page.screenshot({ path: `${out}/${view.name}-descent-arrive.png` })

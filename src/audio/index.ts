@@ -1,4 +1,4 @@
-import { nearestImage } from '../../shared/wrap'
+import { nearestImage, wrapDelta } from '../../shared/wrap'
 import { UnderwaterAmbience, type UnderwaterAcousticExtras } from './UnderwaterAmbience'
 import { newWaterProperties } from '../world/water/waterProperties'
 import { CavernAcoustics, cavernAcousticsAt, cavernWindAttenuation, seaCaveEnclosureAt, thermalVentProximityAt, type CavernSample } from './CavernAcoustics'
@@ -179,7 +179,7 @@ const SPEECH_AUDIBLE_GAIN = 0.03
 export function cameraSubmersion(position: Position, terrain?: Pick<AudioTerrain, 'liquidHeightAt' | 'liquidKindAt'>): number {
   if (!terrain || !finitePos(position)) return 0
   if (terrain.liquidKindAt && !terrain.liquidKindAt(position.x, position.z)) return 0
-  const liquid = terrain.liquidHeightAt?.(position.x, position.z) ?? -Infinity
+  const liquid = terrain.liquidHeightAt?.(position.x, position.z, position.y) ?? -Infinity
   return Number.isFinite(liquid) && liquid > position.y ? liquid - position.y : 0
 }
 // Owner's rule, 15 November 2026: no audio files ship. The generated score (src/audio/score)
@@ -254,6 +254,8 @@ export class GameAudio implements System {
   private readonly loadingListeners = new Set<(held: boolean) => void>()
   private worldOut?: GainNode
   private music?: GainNode
+  private scoreBus?: GainNode
+  private geckoMix = 0
   private labMusic?: GainNode
   private effects?: GainNode
   private engineBus?: GainNode
@@ -626,7 +628,9 @@ export class GameAudio implements System {
     this.worldBus = context.createGain(); this.worldBus.connect(this.airMix.filter)
     this.remoteBus = context.createGain(); this.remoteBus.connect(this.airMix.filter)
     // The score first: it is what the lobby plays, so it should be the first thing ready.
-    this.score = new Score(context, this.music, scoreSeed.value || worldSeed.value)
+    this.scoreBus = context.createGain()
+    this.scoreBus.connect(this.music)
+    this.score = new Score(context, this.scoreBus, scoreSeed.value || worldSeed.value)
     this.score.setMatch(this.match)
     this.unlockCost.score = lap()
     await breathe(); if (this.disposed || this.pending !== context) return
@@ -975,7 +979,7 @@ export class GameAudio implements System {
     if (this.musicSilenced) {
       if (this.score) this.scoreTimer = setTimeout(() => { if (!this.disposed && this.musicSilenced && this.score) { this.score.dispose(); this.score = undefined } }, 400)
     } else if (!this.score) {
-      this.score = new Score(context, this.music, scoreSeed.value || worldSeed.value)
+      this.score = new Score(context, this.scoreBus!, scoreSeed.value || worldSeed.value)
       this.score.setMatch(this.match)
       this.score.setActive(true, crossfade.value)
     }
@@ -1127,8 +1131,6 @@ export class GameAudio implements System {
     this.speechCount++
     this.syncPausedClock()
     let attached = true
-    const listenerPosition = this.position
-    const getWorldSize = () => this.worldSize()
     const source = context.createMediaStreamSource(stream)
     // Chromium can leave a received track silent in Web Audio until a media element
     // consumes it (crbug.com/933677). The element stays muted in both channels.
@@ -1172,9 +1174,10 @@ export class GameAudio implements System {
         for (let i = 0; i < samples.length; i++) energy += samples[i] * samples[i]
         return energy / samples.length
       },
-      position(point?: Position, channel: VoiceChannel = 'spatial', muted = false) {
+      position: (point?: Position, channel: VoiceChannel = 'spatial', muted = false) => {
         const now = context.currentTime
-        if (muted || voiceVolume.value === 0 || (channel === 'spatial' && !point)) {
+        const listener = this.speechListener
+        if (muted || voiceVolume.value === 0 || (channel === 'spatial' && (!point || !listener))) {
           if (targetGain !== undefined) {
             gain.gain.cancelScheduledValues(now)
             gain.gain.setValueAtTime(0, now)
@@ -1192,15 +1195,14 @@ export class GameAudio implements System {
 
         let level = voiceVolume.value * SPEECH_MAX_GAIN
         const full = level
-        if (channel === 'spatial' && point) {
+        if (channel === 'spatial' && point && listener) {
           if (!finitePos(point)) return
-          const size = getWorldSize()
-          const sx = size > 0 && Number.isFinite(listenerPosition.x) ? nearestImage(point.x, listenerPosition.x, size) : point.x
-          const sz = size > 0 && Number.isFinite(listenerPosition.z) ? nearestImage(point.z, listenerPosition.z, size) : point.z
-          panner.positionX.value = sx
-          panner.positionY.value = point.y
-          panner.positionZ.value = sz
-          const dx = sx - listenerPosition.x, dy = point.y - listenerPosition.y, dz = sz - listenerPosition.z
+          const size = this.worldSize()
+          const dx = wrapDelta(listener.x, point.x, size), dy = point.y - listener.y, dz = wrapDelta(listener.z, point.z, size)
+          // Web Audio still listens at the camera for world sounds. Give it the direction heard from the speech listener.
+          panner.positionX.value = this.position.x + dx
+          panner.positionY.value = this.position.y + dy
+          panner.positionZ.value = this.position.z + dz
           const distance = Math.sqrt(dx * dx + dy * dy + dz * dz)
           const tail = 1 - unit((distance - SPEECH_NEAR_DISTANCE) / (voiceRange.value - SPEECH_NEAR_DISTANCE))
           // Smoothstep gives both the near plateau and the outer edge a gentle slope.
@@ -1235,13 +1237,18 @@ export class GameAudio implements System {
     return Number.isFinite(size) && size > 0 ? size : 0
   }
 
-  /** Metres between the listener, which is the camera, and the player's own vehicle, the short way round the world: 0 with no vehicle. */
+  /** An animal link can follow a creature indefinitely. Nearby conversation stays with the driver (#1434). */
+  private get speechListener(): Position | undefined {
+    const here = this.camera?.userData?.animalLens ? this.local?.object.position : this.position
+    return here && finitePos(here) ? here : undefined
+  }
+
+  /** Metres the room must allow for a speech listener away from the vehicle (Stationary or photo camera). */
   get listenerReach(): number {
-    const own = this.local?.object.position, here = this.position
-    if (!own || !finitePos(own) || !finitePos(here)) return 0
+    const own = this.local?.object.position, here = this.speechListener
+    if (!own || !here || own === here || !finitePos(own)) return 0
     const size = this.worldSize()
-    const x = size > 0 ? nearestImage(own.x, here.x, size) : own.x, z = size > 0 ? nearestImage(own.z, here.z, size) : own.z
-    return Math.hypot(x - here.x, own.y - here.y, z - here.z)
+    return Math.hypot(wrapDelta(here.x, own.x, size), own.y - here.y, wrapDelta(here.z, own.z, size))
   }
 
   private output(position?: Position, bus: AudioNode = this.effects!): { node: AudioNode; dispose: () => void } {
@@ -1559,6 +1566,7 @@ export class GameAudio implements System {
     const hz = this.score?.hornHz ?? HORN_HZ
     chimeStage.part?.choir?.horn(dayNow(), worldPeople()[0], hz)
     this.hornDownAt = performance.now()
+    this.terrain?.geckoConcert?.honk()
     if (this.local) wildlifeHorn(this.local.object.position)
     if (running) this.holdHorn(OWN_HORN, hz, this.hornVoice?.() ?? 0, HORN_LONGEST)
     this.terrain?.alienBase?.flight.honk(hz)
@@ -1820,7 +1828,7 @@ export class GameAudio implements System {
     const previous = this.rollingSample
     if (refresh) {
       const { x, y, z } = contact
-      const wet = terrain.liquidKindAt?.(x, z) && (terrain.liquidHeightAt?.(x, z) ?? -Infinity) > y
+      const wet = terrain.liquidKindAt?.(x, z) && (terrain.liquidHeightAt?.(x, z, y) ?? -Infinity) > y
       // Heightfield colors do not describe a bridge deck or the surface inside a cave.
       const ground = wet ? undefined : terrain.heightAt?.(x, z)
       const inside = terrain.isInsideEnclosureAt ? terrain.isInsideEnclosureAt(x, y, z) : terrain.isInsideCavernAt?.(x, y, z)
@@ -1901,7 +1909,7 @@ export class GameAudio implements System {
       out.topSpeed=omegaSpeed.value*(om.build?.speed ?? 1)
       let sub=0
       if(this.terrain?.liquidKindAt?.(p.x,p.z)==='water'){
-        const surf=this.terrain.liquidHeightAt?.(p.x,p.z)??-Infinity
+        const surf=this.terrain.liquidHeightAt?.(p.x,p.z,p.y)??-Infinity
         if(Number.isFinite(surf))sub=THREE.MathUtils.clamp((surf-p.y)/1.5,0,1)
       }
       out.submerged=sub
@@ -1944,7 +1952,7 @@ export class GameAudio implements System {
     const p=v.object.position
     // Check liquidKindAt first so dry ground skips liquidHeightAt wave evaluation and avoids a second kind query.
     const rawKind=this.terrain?.liquidKindAt?.(p.x,p.z)??null
-    const liquid=rawKind?(this.terrain?.liquidHeightAt?.(p.x,p.z)??-Infinity):-Infinity
+    const liquid=rawKind?(this.terrain?.liquidHeightAt?.(p.x,p.z,p.y)??-Infinity):-Infinity
     // A thick gloop going into lava, a splash going into a sea, lake or river: when the vehicle's
     // own bottom (where its origin rests above what carries it, Vehicle.restHeight) reaches the
     // surface, whatever its height (issue 498).
@@ -1981,7 +1989,7 @@ export class GameAudio implements System {
     let sea=liquid,inWater=false
     if(r){
       const zKind=this.terrain?.liquidKindAt?.(c.x,c.z)??null
-      if(zKind==='water'){sea=this.terrain?.liquidHeightAt?.(c.x,c.z)??-Infinity;inWater=Number.isFinite(sea)}
+      if(zKind==='water'){sea=this.terrain?.liquidHeightAt?.(c.x,c.z,c.y)??-Infinity;inWater=Number.isFinite(sea)}
     }else if(rawKind==='water'){
       inWater=Number.isFinite(sea)
     }
@@ -2161,6 +2169,15 @@ export class GameAudio implements System {
     this.engine!.update(this.motion, this.enabled, now, transmission)
     const q = this.rotation
     const qx = q.x, qy = q.y, qz = q.z, qw = q.w
+    const concert = this.terrain?.geckoConcert
+    const mix = this.enabled && concert && this.music && !this.musicSilenced && !this.silenced
+      ? concert.listen(this.context, this.music, this.position, 1 - 2 * (qy * qy + qz * qz),
+          2 * (qx * qz - qw * qy), localAlive && this.motion.speed < .7)
+      : 0
+    if (mix !== this.geckoMix) {
+      this.geckoMix = mix
+      this.scoreBus?.gain.setTargetAtTime((1 - mix) ** 2, now, .16)
+    }
     const rotChanged = qx !== this.lastCamQx || qy !== this.lastCamQy || qz !== this.lastCamQz || qw !== this.lastCamQw
     if (rotChanged) {
       this.lastCamQx = qx; this.lastCamQy = qy; this.lastCamQz = qz; this.lastCamQw = qw

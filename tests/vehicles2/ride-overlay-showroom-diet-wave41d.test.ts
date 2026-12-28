@@ -35,6 +35,15 @@ function wgslTextureUse(fragment: string) {
 function expectExplicitSampling(fragment: string, label: string): void {
   expect(fragment, `${label}: implicit texture sample`).not.toMatch(/\btextureSample\s*\(/)
   expect(fragment, `${label}: samples its textures`).toContain('textureSampleLevel')
+
+  // An unassigned WGSL private vector defaults to zero. When used to scale the
+  // depth UV this makes a single corner decide visibility for every yaw (#1452).
+  for (const [, size] of fragment.matchAll(/var\s*<private>\s+(\w+)\s*:\s*vec2<u32>\s*;/g)) {
+    if (new RegExp(`textureLoad\\([^;]*\\b${size}\\b`).test(fragment)) {
+      expect(fragment, `${label}: depth coordinates must not collapse to the corner`)
+        .toMatch(new RegExp(`\\b${size}\\s*=`))
+    }
+  }
 }
 
 describe('Wave 41D: rideHullOverlay & showroom shader diet (#151, #445)', () => {

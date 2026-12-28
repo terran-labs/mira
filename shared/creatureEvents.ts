@@ -45,6 +45,7 @@ export const CREATURE_PLANS = {
   aresFauna: 15, aresTumblers: 16,
   seaAngels: 17,
   mireManatees: 18,
+  lizardSurf: 23,
 } as const
 /** Glacial's residents (#1012): the Yeti who walk in the family's file, and the bears of each group. */
 export const YETI_WALKERS = 10
@@ -80,6 +81,9 @@ export const CREATURE_PLAN_SHAPES: Readonly<Record<number, readonly number[]>> =
   [CREATURE_PLANS.aresTumblers]: [5],
   // One invitation moves a whole group towards a parked vehicle's lamps.
   [CREATURE_PLANS.seaAngels]: [1, 1],
+  // The first rider in each departure holds its clearance. Each rider
+  // keeps an independent stop until the walk back from the slope.
+  [CREATURE_PLANS.lizardSurf]: [4, 4],
 }
 
 /** How far ahead of the room clock a sender starts a trip, seconds, so it reaches everyone first. */
@@ -273,7 +277,7 @@ export function decodeCreatureEvent(raw: unknown): CreatureEvent | null {
     if (speed < 100 || speed > 4500) return null
     return { ...e, course: [fromX as number, fromZ as number] }
   }
-  if (plan === CREATURE_PLANS.aresTumblers && kind !== CREATURE_ASIDE) return null
+  if ((plan === CREATURE_PLANS.aresTumblers || plan === CREATURE_PLANS.lizardSurf) && kind !== CREATURE_ASIDE) return null
   if (!saysFrom(plan, kind)) return raw.length === 9 ? e : null
   // It walks no further than a goat in somebody's way ever needs to, and breaks off only what came before it.
   if (raw.length !== 12 || !Number.isInteger(fromX) || !Number.isInteger(fromZ)) return null

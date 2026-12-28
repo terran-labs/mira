@@ -18,7 +18,7 @@ function extent(axis: number, sign: number): number {
 }
 // Match the single precision points used by Rapier.
 const BUGGY_BEAM = Math.fround(Math.max(extent(0, 1), extent(0, -1)))
-const BUGGY_NOSE = Math.fround(extent(2, -1) + SKID_ROCKER + SKID_LIP)
+export const BUGGY_NOSE = Math.fround(extent(2, -1) + SKID_ROCKER + SKID_LIP)
 const BUGGY_TAIL = Math.fround(extent(2, 1))
 
 export function extendsBeyondBuggy(beam: number, nose: number, tail: number): boolean {

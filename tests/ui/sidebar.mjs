@@ -87,6 +87,26 @@ for (const mode of ['desktop', 'phone']) {
 
     // Search finds each section, and the vehicle controls by what a player would type.
     const header = rail.locator('.rail-command'), search = header.locator('.wi-search')
+    // Empty Search replaces the stack. A floating finder used to cover Game (#1458).
+    const finder = rail.locator('.world-finder')
+    const cards = rail.locator('.wi-cards > .wi-card:visible')
+    const prior = await cards.count()
+    assert.ok(prior > 0)
+    await press(search)
+    await finder.waitFor({ state: 'visible' })
+    assert.equal(await cards.count(), 0, `${mode}: categories replace sidebar cards`)
+    assert.ok(!meets(await header.evaluate(el => el.getBoundingClientRect().toJSON()),
+      await finder.evaluate(el => el.getBoundingClientRect().toJSON())), `${mode}: Search stays clear of categories`)
+    const peaks = finder.getByRole('button', { name: 'Peaks', exact: true })
+    await press(peaks)
+    assert.equal(await peaks.getAttribute('aria-pressed'), 'true')
+    assert.ok(await finder.locator('.finder-row:visible, .finder-note:visible').count(), `${mode}: category answers`)
+    assert.equal(await cards.count(), 0)
+    await search.focus()
+    await search.blur()
+    await finder.waitFor({ state: 'hidden' })
+    assert.equal(await cards.count(), prior, `${mode}: blur restores the stack`)
+
     async function findBySearch(query, selector) {
       await search.fill(query)
       // Search coalesces input within a frame. A card still visible from the
@@ -110,6 +130,22 @@ for (const mode of ['desktop', 'phone']) {
     await findBySearch('vehicle', '.wi-vehicle-picker')
     await findBySearch('', '.wi-search')
     await search.blur()
+    // Picking a global result must leave the slider in view without another search (#1454).
+    await page.keyboard.press('/')
+    const spotlight = page.locator('#lobby-spotlight')
+    await spotlight.locator('.wi-search').fill('surface micro')
+    await press(spotlight.getByRole('button', { name: /Surface micro-foley volume/ }))
+    assert.equal(await search.inputValue(), 'surface micro')
+    const foley = rail.locator('[data-id="audio.surfaceFoley"]')
+    assert.ok(await foley.isVisible() && await foley.evaluate(row => row.matches('.wi-search-target')))
+    if (!touch) assert.ok(await foley.evaluate(row => row.contains(document.activeElement)))
+    assert.equal(await rail.locator('[data-section=world]').isVisible(), false)
+    await press(header.locator('.rail-search-clear'))
+    assert.equal(await search.inputValue(), '')
+    // The X keeps the empty field focused, so the categories stand in for the cards until it is left (#1458).
+    await search.blur()
+    await rail.locator('[data-section=world]').waitFor()
+    assert.equal(await rail.locator('.wi-search-target').count(), 0)
     if (!touch) {
       await page.keyboard.press('Control+f')
       assert.ok(await search.evaluate(el => el === document.activeElement), 'Ctrl+F reaches the search')

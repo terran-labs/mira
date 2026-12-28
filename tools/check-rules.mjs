@@ -10,7 +10,7 @@ const omega = new Set(['base', 'standard', 'behemoth', 'leviathan', 'tracks']
 const guarded = /^(?:src\/core\/|tools\/lib\/|tests\/helpers\/|tools\/(?:bench-abba|check-rules)\.mjs$)/
 const binary = /^(?:src|public)\/.*\.(?:glb|fbx|blend|mp4|mov|webm|avi|gif)$/i
 // Match tests/core/agents-docs-hygiene.test.ts so both CI checks protect against truncation.
-const GUIDE_BYTES = { root: 12 * 1024, scoped: 8 * 1024, map: 8 * 1024 }
+const GUIDE_BYTES = { root: 4 * 1024, scoped: 8 * 1024, map: 8 * 1024 }
 
 // Match bare paths, Markdown links, inline code and path#export references.
 // Installed runner commands and external URLs aren't checkout paths.

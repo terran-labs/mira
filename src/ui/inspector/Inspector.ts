@@ -22,7 +22,7 @@ import { CAMERA_MODE_CHOICES, normalizeCameraMode } from '../../core/cameraModes
 import { GLASS_LIQUID, params, worldGravity, type ParamValue } from '../../../shared/params'
 import { isMergedWorld, recipeIdForLook } from '../../../shared/recipes'
 import { applyPreset, matchPreset, presetsFor } from '../../../shared/presets'
-import { canEditWorld, resetWorld } from '../worldPermissions'
+import { canEditWorld, resetRefusal, resetWorld } from '../worldPermissions'
 import { buildTree, migrateOpenCards, CARD_ORDER, INVERTED_SWITCH_IDS, RETIRED_CARDS, describe, shownDef, shownValue, storedValue, switchDisplayState, exportDefs, exportSection, exportWorld, fraction, limits, parseWorld, pasteSummary, show, type GroupNode, type PropertyDef, type SectionNode } from './model'
 import './params'
 import { createDayPause, dayToPosition, fillDayLengthRow, showDay } from './dayLength'
@@ -40,7 +40,7 @@ import { cardsToClose, shareHeights, type FitCard } from './cardFit'
 import './me-card.css'
 import { restorePlayerName, savedPlayerName, savePlayerName } from '../playerName'
 import { gravityPresets } from './gravity'
-import { bindSearchState, rankedActions, settingWords, PHONE_HOME_BUSY, type SearchAction } from '../searchVocabulary'
+import { bindSearchState, rankedActions, searchText, settingsTerms, settingWords, PHONE_HOME_BUSY, type SearchAction } from '../searchVocabulary'
 import { phoneHome } from '../../world/ufo/phoneHome'
 /** The master volume's parameter, whose row carries the mute button (#747). */
 const MASTER_VOLUME_ID = 'audio.master'
@@ -101,7 +101,7 @@ const SETTINGS_ACTIONS = `<div class="wi-world-actions wi-settings-actions" role
   + `<button type="button" class="panel-action wi-json-btn" data-wi="paste-section" aria-label="Paste settings from JSON" data-tip="Paste settings from JSON">${jsonGlyph(APPLY_PATH)}</button>`
   + `</div></div>`
 
-const PHONE_HOME_READY = 'Phone home'
+const PHONE_HOME_READY = 'Phone Home'
 /** Inline vector UFO saucer with beacon signal arcs and beam for Phone home (#1329). */
 const PHONE_HOME_SVG = `<svg class="wi-phone-home-icon" viewBox="0 0 28 24" aria-hidden="true" focusable="false">`
   + `<path class="wi-ph-wave wi-ph-wave-2" d="M8.5 5.2a7.5 7.5 0 0 1 11 0"/>`
@@ -119,11 +119,10 @@ export function bindPhoneHomeButton(button: HTMLButtonElement, label: HTMLElemen
   // The visit can end before its acknowledgement finishes (e.g. a terrain rebuild).
   // Reserve a short cooldown for accepted calls, never across a world exit.
   let cooldown: ReturnType<typeof setTimeout> | undefined
-  let phase: ReturnType<typeof setTimeout> | undefined
-  let fade: Animation | undefined
+  let frame: number | undefined
   const stop = () => {
-    clearTimeout(phase)
-    fade?.cancel(); fade = undefined
+    if (frame !== undefined) cancelAnimationFrame(frame)
+    frame = undefined
     button.classList?.toggle('is-pressing', false)
     button.classList?.toggle('is-signalling', false)
   }
@@ -148,31 +147,33 @@ export function bindPhoneHomeButton(button: HTMLButtonElement, label: HTMLElemen
       button.classList?.toggle('is-pressing', false)
       button.classList?.toggle('is-signalling', true)
     }
-    if (!entering || !label.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (!entering || typeof requestAnimationFrame !== 'function' || matchMedia('(prefers-reduced-motion: reduce)').matches) {
       setLiveText(label, busy ? PHONE_HOME_BUSY : PHONE_HOME_READY)
       if (busy) signalFriends()
       return
     }
     cooldown = setTimeout(() => { cooldown = undefined; sync() }, 5000)
     button.classList.toggle('is-pressing', true)
-    let remaining = PHONE_HOME_READY.length
-    const backspace = () => {
-      if (--remaining > 0) {
-        setLiveText(label, PHONE_HOME_READY.slice(0, remaining))
-        phase = setTimeout(backspace, 80)
-        return
+    // Craft preparation can delay a paint. Keep the cadence across normal frames,
+    // but advance only one character per paint and discard any accumulated lag.
+    const cadence = 26
+    let next = performance.now() + cadence
+    let remaining = PHONE_HOME_READY.length, typed = 0
+    const type = (now: number) => {
+      if (now >= next) {
+        next = now - next >= cadence ? now + cadence : next + cadence
+        if (remaining) {
+          setLiveText(label, PHONE_HOME_READY.slice(0, --remaining))
+          if (!remaining) next = now + 150
+        } else setLiveText(label, PHONE_HOME_BUSY.slice(0, ++typed))
       }
-      setLiveText(label, PHONE_HOME_BUSY)
-      // Craft preparation can stall the animation timeline. Finish on the same
-      // clock as the backspaces, restoring the fully opaque label before the beacon.
-      const duration = 240
-      fade = label.animate([{ opacity: 0 }, { opacity: 1 }], { duration, easing: 'ease-out' })
-      phase = setTimeout(() => {
-        fade?.cancel(); fade = undefined
+      if (typed < PHONE_HOME_BUSY.length) frame = requestAnimationFrame(type)
+      else {
+        frame = undefined
         signalFriends()
-      }, duration)
+      }
     }
-    phase = setTimeout(backspace, 1100)
+    frame = requestAnimationFrame(type)
   }
   signal.addEventListener('abort', () => { clearTimeout(cooldown); stop(); unsub() }, { once: true })
   const unsub = phoneHome.subscribe(sync)
@@ -382,6 +383,8 @@ export interface ExtraCardOptions {
   fill?(): void
   /** Called when the card body becomes visible inside an open inspector (to flush deferred DOM). */
   onOpen?(): void
+  /** False: a card left open is closed on the next visit (Build, which would start a visit building). */
+  remember?: boolean
 }
 interface ExtraCard extends ExtraCardOptions { id: string; card: HTMLElement; summary(): string }
 
@@ -457,6 +460,8 @@ export class Inspector {
   private pasteTitle?: string
   private beforeSearch?: { cards: boolean[]; folds: boolean[] }
   private pendingQuery = ''
+  private settingsFilter = ''
+  private settingsTarget?: string
   /** Set while a search writes, so the phone layout pass runs once at its end, not once per card. */
   private syncing = false
   private searchFrame = 0
@@ -587,6 +592,11 @@ export class Inspector {
     }, { signal })
     const searchInput = this.element.querySelector<HTMLInputElement>('.wi-search')!
     const syncSearch = () => {
+      if (this.settingsTarget) {
+        this.rows.get(this.settingsTarget)?.row.classList.remove('wi-search-target')
+        this.settingsTarget = undefined
+      }
+      if (searchInput.value !== this.settingsFilter) this.settingsFilter = ''
       this.pendingQuery = searchInput.value
       if (this.searchFrame) return
       this.search(this.pendingQuery)
@@ -743,7 +753,8 @@ export class Inspector {
     const key = this.options.rememberOpen
     // A search opens every card with a match; that is not the player's choice.
     if (!key || this.element.classList.contains('is-searching')) return
-    try { localStorage.setItem(key, JSON.stringify([...this.restoring, ...this.openOrder])) } catch { /* Storage is optional. */ }
+    const kept = this.openOrder.filter(id => this.extras.get(id)?.remember !== false)
+    try { localStorage.setItem(key, JSON.stringify([...this.restoring, ...kept])) } catch { /* Storage is optional. */ }
   }
 
   setPlayerName(name: string): void { this.nameInput.value = name }
@@ -1127,8 +1138,10 @@ export class Inspector {
     this.dirty = false
     this.build()
   }
+  /** Whether a card is open in the stack, on screen or not. */
+  isCardOpen(id: string): boolean { return this.openOrder.includes(id) }
   /** Spotlight links to live in-world rows without taking a control out of the sidebar. */
-  addSearchSettings(results: SpotlightResult[], show: (card: string) => void): void {
+  addSearchSettings(results: SpotlightResult[], show: (card: string, query: string) => void): void {
     this.ensureBuilt()
     const indexed = new Set(results.map(item => item.id))
     for (const [id, { def, row }] of this.rows) {
@@ -1138,16 +1151,22 @@ export class Inspector {
       results.push({
         kind: 'setting', id, label: row.querySelector('.wi-label')?.textContent?.trim() || def.label, detail: def.group,
         keywords: `${id} ${row.dataset.where ?? ''} ${describe(def)}`,
-        activate: () => {
-          this.clearSearch()
-          show(card)
+        activate: (query = '') => {
+          show(card, query)
           const current = this.rows.get(id)?.row
           if (!current) return
           for (let node = current.parentElement; node && node !== this.element; node = node.parentElement) {
             if (node instanceof HTMLDetailsElement) node.open = true
           }
-          current.querySelector<HTMLElement>('input:enabled, select:enabled, button:enabled')?.focus({ preventScroll: true })
+          this.settingsTarget = id
+          current.classList.add('wi-search-target')
           current.scrollIntoView({ block: 'center' })
+          // Some touch browsers leave focus on the page when asked to focus a slider.
+          current.querySelector<HTMLElement>('input:enabled, select:enabled, button:enabled')?.focus({ preventScroll: true })
+          if (!current.contains(document.activeElement)) {
+            current.tabIndex = -1
+            current.focus({ preventScroll: true })
+          }
         },
       })
     }
@@ -1158,7 +1177,7 @@ export class Inspector {
     this.ensureBuilt()
     id = RETIRED_CARDS[id] ?? id
     const card = this.element.querySelector<HTMLElement>(`.wi-card[data-section="${id}"]`)
-    if (!card || card.classList.contains('is-open')) return
+    if (!card || card.classList.contains('is-open') || card.classList.contains('is-search-hidden')) return
     // The panels are still growing into view: land on the card without a second motion.
     if (this.single) { this.showOnly(card); return }
     if (this.options.oneOpen?.()) this.openOnly(card)
@@ -1427,6 +1446,7 @@ export class Inspector {
     if (def.id === 'post.gi') def = { ...def, label: 'Global illumination (GI)' }
     if (def.id === 'post.giRadius') def = { ...def, label: 'GI light reach (m)' }
     const row = document.createElement('div'); row.className = 'wi-row'; row.dataset.id = def.id
+    if (this.settingsTarget === def.id) row.classList.add('wi-search-target')
     const label = document.createElement('span'); label.className = 'wi-label'
     const output = document.createElement('output')
     const param = params.get(def.id)!, choices = explicitChoices ?? choicesOf(def)
@@ -2205,6 +2225,8 @@ export class Inspector {
     // A growing region (the chat log) keeps its distance from its end through the measuring
     // below, which briefly gives it its default height and lets the browser clamp its scroll.
     const grows = [...stack.querySelectorAll<HTMLElement>('.wi-card.is-open [data-card-grow]')].filter(el => el.getClientRects().length > 0).map(el => ({ el, fromEnd: el.scrollHeight - el.scrollTop - el.clientHeight }))
+    // A list that scrolls inside its card (Build's) loses its place while it is measured at full height.
+    const lists = [...stack.querySelectorAll<HTMLElement>('.wi-card.is-open [data-card-scroll]')].map(el => ({ el, top: el.scrollTop }))
     // Measure every card at its own height: last fit's sizes come off first.
     for (const card of cards) if (card.classList.contains('is-sized')) { card.style.removeProperty('flex'); card.classList.remove('is-sized') }
     const measured = new Map<HTMLElement, FitCard>()
@@ -2221,14 +2243,17 @@ export class Inspector {
       if (open) for (const grow of visibleGrows(body)) natural += Math.max(GROW_MIN_PX, contentHeight(grow)) - grow.clientHeight
       measured.set(card, { id: card.dataset.section!, open, closed, natural, closable: !this.busy(card) })
     }
-    const gap = parseFloat(getComputedStyle(stack).rowGap) || 0
+    const style = getComputedStyle(stack)
+    const gap = parseFloat(style.rowGap) || 0
+    // The shadow gutter is outside the space available to cards.
+    const available = stack.clientHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0)
     const order = this.openOrder.filter(id => cards.some(card => card.dataset.section === id))
     // The card opened last is never the one closed, on this fit or any later one (a refit after a
     // resize or a content change passes no card): otherwise a card that may not close (a chat
     // draft) left the newest card as the only one a refit could close.
-    const close = new Set(cardsToClose([...measured.values()], order, stack.clientHeight, gap, keep?.dataset.section ?? order.at(-1) ?? null))
+    const close = new Set(cardsToClose([...measured.values()], order, available, gap, keep?.dataset.section ?? order.at(-1) ?? null))
     for (const [card, fit] of measured) if (close.has(fit.id)) { this.toggle(card, false); fit.open = false }
-    const heights = shareHeights([...measured.values()], stack.clientHeight, gap)
+    const heights = shareHeights([...measured.values()], available, gap)
     for (const [card, fit] of measured) {
       const height = fit.open ? heights.get(fit.id) : undefined
       if (height === undefined) continue
@@ -2238,6 +2263,7 @@ export class Inspector {
       if (height < fit.natural - 0.5 || visibleGrows(card).length > 0) { card.style.flex = `0 0 ${height}px`; card.classList.add('is-sized') }
     }
     for (const { el, fromEnd } of grows) el.scrollTop = el.scrollHeight - el.clientHeight - fromEnd
+    for (const { el, top } of lists) if (el.scrollTop !== top) el.scrollTop = top
     // Only a card the player has just opened is scrolled to; a fold opening inside a card
     // leaves the stack where the player put it.
     if (reveal && keep?.classList.contains('is-open') && keep.isConnected) this.revealAfterMotion(keep)
@@ -2285,6 +2311,15 @@ export class Inspector {
     this.moving.delete(card); card.classList.remove('is-moving')
     card.querySelector<HTMLElement>('.wi-body')!.hidden = !card.classList.contains('is-open')
   }
+  /** Run the filter before focusing a result, even if another keystroke is queued. */
+  filterSettings(query: string): void {
+    const input = this.element.querySelector<HTMLInputElement>('.wi-search')!
+    if (this.searchFrame) { cancelAnimationFrame(this.searchFrame); this.searchFrame = 0 }
+    this.lastWords = ''
+    this.settingsFilter = input.value = query.trim()
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.blur()
+  }
   clearSearch(): void {
     const search = this.element.querySelector<HTMLInputElement>('.wi-search')
     if (search) {
@@ -2300,8 +2335,9 @@ export class Inspector {
   }
   private activateSearchAction(action: SearchAction): void {
     if (action.disabled?.()) return
+    const query = this.pendingQuery.trim()
     this.clearSearch()
-    action.activate()
+    action.activate(query)
   }
   private renderSearchActions(query: string): number {
     this.actionBindings?.abort()
@@ -2340,16 +2376,17 @@ export class Inspector {
     return actions.length
   }
   private search(query: string): void {
-    const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+    const words = (this.settingsFilter ? searchText(query) : query.trim().toLowerCase()).split(/\s+/).filter(Boolean)
     const key = words.join(' ')
     const active = words.length > 0
     if (key === this.lastWords && this.element.classList.contains('is-searching') === active) return
     this.lastWords = key
-    const actionHits = this.renderSearchActions(active ? query.trim() : '')
+    const actionHits = this.renderSearchActions(active && !this.settingsFilter ? query.trim() : '')
+    const settingsCommand = !!this.settingsFilter && settingsTerms.some(term => term.startsWith(key))
     // Toggle a dedicated class instead of `[hidden]` because WebKit invalidates `:has(... [hidden])` across the shell (~30 ms per row).
     const hide = (el: HTMLElement, hidden: boolean) => { if (el.classList.contains('is-search-hidden') !== hidden) el.classList.toggle('is-search-hidden', hidden) }
     const haystack = (el: HTMLElement, make: () => string) => { let text = this.hay.get(el); if (text === undefined) { text = make().toLowerCase(); this.hay.set(el, text) } return text }
-    const brief = key.length > 0 && key.length < 3
+    const brief = !this.settingsFilter && key.length > 0 && key.length < 3
     const matches = (text: string) => brief ? text === key : words.every(word => text.includes(word))
     // A search opens whatever holds a match. Remember how things were, and put them back after.
     const cards = [...this.element.querySelectorAll<HTMLElement>('.wi-card')], folds = [...this.element.querySelectorAll<HTMLDetailsElement>('details.wi-group')]
@@ -2361,36 +2398,32 @@ export class Inspector {
     try {
       for (const card of cards) {
         const heading = haystack(card, () => `${card.querySelector('h3')?.textContent ?? ''} ${card.dataset.aliases ?? ''}`)
-        const headingHit = words.length > 0 && matches(heading)
+        const headingHit = active && (matches(heading) || (settingsCommand &&
+          (card.dataset.section === 'performance' || this.element.classList.contains('lobby-settings'))))
         let cardHits = headingHit ? 1 : 0
         for (const control of card.querySelectorAll<HTMLElement>('[data-search]')) {
-          if (control.closest('.wi-group.is-absent')) { hide(control, true); continue }
+          if (control.closest('.wi-group.is-absent')) { hide(control, active); continue }
           // Phone Home already has a command. Avoid an identical second button below.
           const duplicate = control === this.phoneHomeButton && this.matchedSearchActions.some(a => a.id === 'phone-home')
           const hit = !duplicate && (headingHit || matches(haystack(control, () => `${control.dataset.search} ${control.textContent}`)))
           hide(control, words.length > 0 && !hit)
           if (hit && !control.hidden) cardHits++
         }
+        // Lobby rows may sit directly in a card. Count each row once, then reveal all
+        // enclosing groups, including nested ones such as Sound > Audio.
+        for (const row of card.querySelectorAll<HTMLElement>('.wi-row[data-id]')) {
+          if (active && row.closest('.wi-group.is-absent')) continue
+          const def = this.rows.get(row.dataset.id!)?.def
+          if (!def) continue
+          const hit = headingHit || (brief ? def.label.toLowerCase() === key : matches(haystack(row, () =>
+            `${def.label} ${row.querySelector('.wi-label')?.textContent ?? ''} ${def.group} ${def.lobbyGroup ?? ''} ${def.id} ${row.dataset.where ?? ''} ${describe(def)} ${settingWords(def.id)}`)))
+          hide(row, active && !hit)
+          if (hit && !row.hidden) cardHits++
+        }
         for (const fold of card.querySelectorAll<HTMLElement>('.wi-group:not(.is-absent)')) {
-          let hits = 0
-          // A group inside a group (Liquid glass in Interface) counts towards both; its rows are
-          // not searched while the group is absent.
-          // High-res distance is a hand-built .wi-row with data-search and no parameter ID.
-          // It was matched above and counts with the other hand-built controls below.
-          for (const row of fold.querySelectorAll<HTMLElement>('.wi-row[data-id]')) {
-            if (row.closest('.wi-group.is-absent')) continue
-            const def = this.rows.get(row.dataset.id!)?.def
-            if (!def) continue
-            const hit = headingHit || (brief ? def.label.toLowerCase() === key : matches(haystack(row, () =>
-              `${def.label} ${def.group} ${def.id} ${row.dataset.where ?? ''} ${describe(def)} ${settingWords(def.id)}`)))
-            hide(row, words.length > 0 && !hit); if (hit) hits++
-          }
-          // Controls built by hand in a section (the vehicle picker and Name in Game > Me) match by
-          // their data-search words, set above: a match keeps their section showing and open.
-          if (words.length) for (const control of fold.querySelectorAll<HTMLElement>(':scope > [data-search]')) if (!control.classList.contains('is-search-hidden') && !control.hidden) hits++
-          hide(fold, words.length > 0 && hits === 0)
-          if (fold instanceof HTMLDetailsElement && words.length && fold.open !== hits > 0) fold.open = hits > 0
-          if (!fold.parentElement?.closest('.wi-group')) cardHits += hits
+          const hit = active && !!fold.querySelector(':is(.wi-row[data-id], [data-search]):not(.is-search-hidden, [hidden], .is-absent *)')
+          hide(fold, active && !hit)
+          if (fold instanceof HTMLDetailsElement && active && fold.open !== hit) fold.open = hit
         }
         hide(card, words.length > 0 && cardHits === 0)
         if (words.length && card.classList.contains('is-open') !== cardHits > 0) this.toggle(card, cardHits > 0)
@@ -2448,7 +2481,7 @@ export class Inspector {
         const label = button.querySelector('span') ?? button
         if (!this.armed) { label.textContent = 'Confirm'; button.classList.add('is-warning'); this.armed = setTimeout(() => { this.armed = undefined; label.textContent = 'Reset'; button.classList.remove('is-warning') }, 4000); break }
         clearTimeout(this.armed); this.armed = undefined; label.textContent = 'Reset'; button.classList.remove('is-warning')
-        this.say(resetWorld() ? 'World reset to its defaults.' : 'The host has locked this world.'); break
+        this.say(resetWorld() ? 'World reset to its defaults.' : resetRefusal()); break
       }
     }
   }

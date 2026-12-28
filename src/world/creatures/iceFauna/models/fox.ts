@@ -1,5 +1,6 @@
 import { Group, Quaternion, Vector3 as V, type BufferGeometry } from 'three/webgpu'
 import { Chain, placeOf } from '../../chain'
+import { PoseFade } from '../../fade'
 import { solveLimb } from '../../rig'
 import { fixed, strand } from '../../worldFauna/skin'
 import { groom } from '../../worldFauna/groom'
@@ -258,8 +259,10 @@ export const buildFox: IceBuilder<FoxPose> = (ctx, scale = 1) => {
   suit.oval([.33,.073,.008],[.009,.007,.009],0xe3f4ff,0,6,true)
   suit.finish(true, winterCoat(ctx))
   const target = new V(), pad = new V(), inverse = new Quaternion()
+  const fade = new PoseFade([body,haunch,shoulders,neck,head,dock,brush,curl,end,...ears.map(e=>e.ear)],
+    [body.position],legs.map(l=>l.goal.at),.35)
   return {root,model:{
-    length:.85,stand:STAND,nose,halfExtents:new V(.56,.25,.16),
+    length:.85,stand:STAND,nose,halfExtents:new V(.56,.25,.16),fade,
     pose(p,t) {
       const sleep = unit(p.curl), free = 1-sleep
       const leap = free*unit(p.pounce), bow = free*unit(p.playBow)
@@ -307,8 +310,9 @@ export const buildFox: IceBuilder<FoxPose> = (ctx, scale = 1) => {
           pad.z -= s*.038*leap
           goal.at.lerp(pad,leap+sleep)
         }
-        solveLimb(leg,root,leg.spec,goal)
       }
+      fade.carry()
+      for (const leg of legs) solveLimb(leg,root,leg.spec,leg.goal)
     },
   }}
 }

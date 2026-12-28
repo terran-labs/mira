@@ -19,7 +19,8 @@ import { LOOK_GLACIAL, PLANET_ROAD_SURFACES } from './routeSurface'
 import { PALETTES } from './palettes'
 import { isLegacyAlpineSave } from './alpineValley'
 import { nearCavern } from './caves/cavernLayout'
-import { spaceBaseDiscs } from '../architecture/baseFootprint'
+import { DiscGrid } from './discGrid'
+import { spaceBaseDiscs, spaceBaseRoadClear } from '../architecture/baseFootprint'
 import { finalizeRoads, recordBaselineTerrain, type Road, type RoadPoint } from './roads'
 import { HeightSampler } from './sampler'
 
@@ -1008,6 +1009,42 @@ function profileConnector(pts: RoadPoint[], startY: number, endY: number): void 
 }
 
 /**
+ * The test that keeps ramp connectors clear of space bases, caverns and cave mouths. Built once for
+ * all the searches of a world: they ask it tens of thousands of times, nearly always far from all of them.
+ * Once is enough: the pass that searches adds roads and pads, never a base or a cavern.
+ */
+function rampLandmarkTest(data: TerrainData): (x: number, z: number) => boolean {
+  const { size } = data
+  const reach = ROAD_FLAT_HALF + ROAD_SHOULDER
+  // `cavity`: inside this disc only the ground over the cave itself is refused.
+  const grid = new DiscGrid<{ x: number; z: number; r2: number; cavity: boolean }>(size)
+  const keepOut = (x: number, z: number, r: number, cavity = false) => grid.add(x, z, r, { x, z, r2: r * r, cavity })
+
+  for (const sb of data.spaceBases ?? []) for (const d of spaceBaseRoadClear(sb, reach)) keepOut(d.x, d.z, d.r)
+  for (const c of data.caverns ?? []) {
+    const yeti = c.yetiSanctuary
+    keepOut(c.centreX, c.centreZ, c.clearRadius + reach + (yeti ? 36 : 20), !yeti)
+    // Keep clear of entry and exit cave mouth aprons so connectors never build a cliff before a mouth.
+    keepOut(c.x - c.dirX * c.apron, c.z - c.dirZ * c.apron, c.apron + reach + 26)
+    if (c.through) {
+      const ea = c.exitApron ?? c.apron
+      keepOut(c.x + c.dirX * (c.length + ea), c.z + c.dirZ * (c.length + ea), ea + reach + 26)
+    }
+    if (yeti) keepOut(yeti.hearthX, yeti.hearthZ, 48 + reach)
+  }
+
+  return (x, z) => {
+    const discs = grid.near(x, z)
+    for (let i = 0; i < discs.length; i++) {
+      const d = discs[i]
+      const wx = wrapDelta(x, d.x, size), wz = wrapDelta(z, d.z, size)
+      if (wx * wx + wz * wz < d.r2 && (!d.cavity || nearCavern(data, x, z, reach + 24))) return false
+    }
+    return true
+  }
+}
+
+/**
  * Trace a graded terrain-following continuation from the outer end of a ramp runway
  * smoothly into the existing road network (or a specified target point for island loops),
  * so ramp runways never terminate in bare terrain or box canyons (#1325, #1324).
@@ -1023,6 +1060,7 @@ function planRampConnector(
   poolGrid: LiquidGrid | null,
   piers: readonly ArchPier[],
   targetRoads: readonly { points: readonly RoadPoint[]; closed: boolean }[],
+  clearOfWorldLandmarks: (x: number, z: number) => boolean,
   explicitGoal?: RoadPoint,
 ): RoadPoint[] | null {
   const half = data.size * 0.5
@@ -1035,68 +1073,12 @@ function planRampConnector(
   const minCenterY = dry ? -62.0 : 1.8
   const minEdgeY = dry ? -62.5 : 1.3
   const caves = data.caves ?? []
-  const spaceBases = data.spaceBases ?? []
-  const caverns = data.caverns ?? []
 
   const clearOfSpawns = (x: number, z: number): boolean => {
     for (let i = 0; i < data.layout.spawns.length; i++) {
       const p = data.layout.spawns[i]
       const wx = wrapDelta(x, p.x, data.size), wz = wrapDelta(z, p.z, data.size)
       if (wx * wx + wz * wz < spawnClearR2) return false
-    }
-    return true
-  }
-
-  const spaceBaseClearDiscs: { x: number; z: number; r2: number }[] = []
-  for (let i = 0; i < spaceBases.length; i++) {
-    const sb = spaceBases[i]
-    for (const d of spaceBaseDiscs(sb)) {
-      const lim = d.r + reach + 14
-      spaceBaseClearDiscs.push({ x: d.x, z: d.z, r2: lim * lim })
-    }
-    if (sb.featured) {
-      const flim = 32 + reach
-      spaceBaseClearDiscs.push({ x: sb.featured.x, z: sb.featured.z, r2: flim * flim })
-      const slim = 28 + reach
-      const slim2 = slim * slim
-      for (let j = 0; j < sb.featured.spots.length; j++) {
-        const sp = sb.featured.spots[j]
-        spaceBaseClearDiscs.push({ x: sp.x, z: sp.z, r2: slim2 })
-      }
-    }
-  }
-
-  const clearOfWorldLandmarks = (x: number, z: number): boolean => {
-    for (let i = 0; i < spaceBaseClearDiscs.length; i++) {
-      const disc = spaceBaseClearDiscs[i]
-      const wx = wrapDelta(x, disc.x, data.size), wz = wrapDelta(z, disc.z, data.size)
-      if (wx * wx + wz * wz < disc.r2) return false
-    }
-    for (let i = 0; i < caverns.length; i++) {
-      const c = caverns[i]
-      const cr = c.clearRadius + reach + (c.yetiSanctuary ? 36 : 20)
-      const cx = wrapDelta(x, c.centreX, data.size), cz = wrapDelta(z, c.centreZ, data.size)
-      if (cx * cx + cz * cz < cr * cr) {
-        if (c.yetiSanctuary) return false
-        if (nearCavern(data, x, z, reach + 24)) return false
-      }
-      // Keep clear of entry and exit cave mouth aprons so connectors never build a cliff before a mouth.
-      const emx = c.x - c.dirX * c.apron, emz = c.z - c.dirZ * c.apron
-      const elim = c.apron + reach + 26
-      const ex = wrapDelta(x, emx, data.size), ez = wrapDelta(z, emz, data.size)
-      if (ex * ex + ez * ez < elim * elim) return false
-      if (c.through) {
-        const ea = c.exitApron ?? c.apron
-        const xmx = c.x + c.dirX * (c.length + ea), xmz = c.z + c.dirZ * (c.length + ea)
-        const xlim = ea + reach + 26
-        const xx = wrapDelta(x, xmx, data.size), xz = wrapDelta(z, xmz, data.size)
-        if (xx * xx + xz * xz < xlim * xlim) return false
-      }
-      if (c.yetiSanctuary) {
-        const hlim = 48 + reach
-        const hx = wrapDelta(x, c.yetiSanctuary.hearthX, data.size), hz = wrapDelta(z, c.yetiSanctuary.hearthZ, data.size)
-        if (hx * hx + hz * hz < hlim * hlim) return false
-      }
     }
     return true
   }
@@ -1108,12 +1090,15 @@ function planRampConnector(
     for (const tr of targetRoads) {
       for (let i = 0; i < tr.points.length; i++) {
         const p = tr.points[i]
-        if (!clearOfSpawns(p.x, p.z) || !clearOfWorldLandmarks(p.x, p.z)) continue
+        // Only a point within the road's width can win, so ask that first.
         const d = Math.hypot(p.x - fromPt.x, p.z - fromPt.z)
-        if (d < nearD) { nearD = d; nearPt = p }
+        if (d > ROAD_WIDTH || d >= nearD) continue
+        if (!clearOfSpawns(p.x, p.z) || !clearOfWorldLandmarks(p.x, p.z)) continue
+        nearD = d
+        nearPt = p
       }
     }
-    if (nearPt && nearD <= ROAD_WIDTH) {
+    if (nearPt) {
       return nearD < 1 ? [] : [fromPt, { ...nearPt }]
     }
   }
@@ -1129,13 +1114,13 @@ function planRampConnector(
       for (let i = 0; i < tr.points.length; i += step) {
         const p = tr.points[i]
         if (Math.abs(p.x) > half - 24 || Math.abs(p.z) > half - 24) continue
-        if (!clearOfSpawns(p.x, p.z) || !clearOfWorldLandmarks(p.x, p.z)) continue
         if (p.y < minCenterY) continue
         const dx = p.x - fromPt.x, dz = p.z - fromPt.z
         const dist = Math.hypot(dx, dz)
         if (dist < 14 || dist > 860) continue
         const dy = Math.abs(p.y - fromPt.y)
         if (dy > dist * (MAX_GRADE * 0.85)) continue
+        if (!clearOfSpawns(p.x, p.z) || !clearOfWorldLandmarks(p.x, p.z)) continue
         const align = (dx * fromDirX + dz * fromDirZ) / dist
         // Prefer the shortest clean join to the road network with a light forward-corridor preference.
         const score = dist * (1.08 - 0.12 * align) + dy * 2.5
@@ -2177,6 +2162,7 @@ export const connectRampRoadsPass: TerrainPass = {
       archPierPositions(arch).map(p => ({ x: p.x, z: p.z, radius: arch.pierRadius })),
     )
     const placed = data.architectures ?? []
+    const landmarksClear = rampLandmarkTest(data)
     const endPointOf = (p: RampRoadPlan): RoadPoint => ({
       x: p.ox + p.dx * p.end,
       y: p.y1,
@@ -2208,7 +2194,7 @@ export const connectRampRoadsPass: TerrainPass = {
       const entryPlan = entry.plan
       const entryEnd = endPointOf(entryPlan)
       const entryConn = planRampConnector(
-        data, s, entryEnd, entryPlan.dx, entryPlan.dz, site, others, poolGrid, archPiers, targetRoads,
+        data, s, entryEnd, entryPlan.dx, entryPlan.dz, site, others, poolGrid, archPiers, targetRoads, landmarksClear,
       )
 
       if (entryConn !== null) {
@@ -2221,7 +2207,7 @@ export const connectRampRoadsPass: TerrainPass = {
           const revPlan = reverse.plan
           const revEnd = endPointOf(revPlan)
           const revConn = planRampConnector(
-            data, s, revEnd, revPlan.dx, revPlan.dz, site, others, poolGrid, archPiers, localTargets,
+            data, s, revEnd, revPlan.dx, revPlan.dz, site, others, poolGrid, archPiers, localTargets, landmarksClear,
           )
           if (revConn !== null) {
             const conns = revConn.length >= 2 ? [...entryConns, revConn] : entryConns
@@ -2229,7 +2215,7 @@ export const connectRampRoadsPass: TerrainPass = {
           }
           // If reverse cannot join the network directly, try looping reverse back to entryEnd.
           const loopConn = planRampConnector(
-            data, s, revEnd, revPlan.dx, revPlan.dz, site, others, poolGrid, archPiers, [], entryEnd,
+            data, s, revEnd, revPlan.dx, revPlan.dz, site, others, poolGrid, archPiers, [], landmarksClear, entryEnd,
           )
           if (loopConn && loopConn.length >= 2) {
             if (tryCommit([entryPlan, revPlan], [...entryConns, loopConn])) continue
@@ -2240,7 +2226,7 @@ export const connectRampRoadsPass: TerrainPass = {
           const landPlan = landing.plan
           const landEnd = endPointOf(landPlan)
           const landConn = planRampConnector(
-            data, s, landEnd, landPlan.dx, landPlan.dz, site, others, poolGrid, archPiers, localTargets,
+            data, s, landEnd, landPlan.dx, landPlan.dz, site, others, poolGrid, archPiers, localTargets, landmarksClear,
           )
           if (landConn !== null) {
             const conns = landConn.length >= 2 ? [...entryConns, landConn] : entryConns
@@ -2257,14 +2243,14 @@ export const connectRampRoadsPass: TerrainPass = {
         const revPlan = reverse.plan
         const revEnd = endPointOf(revPlan)
         const revConn = planRampConnector(
-          data, s, revEnd, revPlan.dx, revPlan.dz, site, others, poolGrid, archPiers, targetRoads,
+          data, s, revEnd, revPlan.dx, revPlan.dz, site, others, poolGrid, archPiers, targetRoads, landmarksClear,
         )
         if (revConn !== null) {
           const conns = revConn.length >= 2 ? [revConn] : []
           if (tryCommit([revPlan], conns)) continue
         }
         const loopConn = planRampConnector(
-          data, s, revEnd, revPlan.dx, revPlan.dz, site, others, poolGrid, archPiers, [], entryEnd,
+          data, s, revEnd, revPlan.dx, revPlan.dz, site, others, poolGrid, archPiers, [], landmarksClear, entryEnd,
         )
         if (loopConn && loopConn.length >= 2) {
           if (tryCommit([entryPlan, revPlan], [loopConn])) continue
@@ -2278,7 +2264,7 @@ export const connectRampRoadsPass: TerrainPass = {
         const sz = entryPlan.oz + entryPlan.dz * shortEnd
         const shortPlan: RampRoadPlan = { ...entryPlan, end: shortEnd, y1: s.heightAt(sx, sz) }
         const shortConn = planRampConnector(
-          data, s, endPointOf(shortPlan), shortPlan.dx, shortPlan.dz, site, others, poolGrid, archPiers, targetRoads,
+          data, s, endPointOf(shortPlan), shortPlan.dx, shortPlan.dz, site, others, poolGrid, archPiers, targetRoads, landmarksClear,
         )
         if (shortConn !== null) {
           const conns = shortConn.length >= 2 ? [shortConn] : []
@@ -2392,7 +2378,7 @@ export const connectRampRoadsPass: TerrainPass = {
                 const entry = planRampRoad(data, s, cand, placed, -1, 0, false, poolGrid, archPiers)
                 if (!entry || entry.end - entry.start < 32) continue
                 const entryConn = planRampConnector(
-                  data, s, endPointOf(entry), entry.dx, entry.dz, cand, placed, poolGrid, archPiers, targetRoads,
+                  data, s, endPointOf(entry), entry.dx, entry.dz, cand, placed, poolGrid, archPiers, targetRoads, landmarksClear,
                 )
                 if (entryConn === null) continue
                 const conns = entryConn.length >= 2 ? [entryConn] : []

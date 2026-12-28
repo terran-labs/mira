@@ -10,7 +10,21 @@ export function publicRecipeOf(room: string | null | undefined): string | null {
   return m ? m[1] : null
 }
 
-/** FNV-1a, 32 bits. */
+/** A fresh seed for a newly picked planet. Not used for generation itself, so Math.random is fine. */
+export function randomSeed(): number {
+  return 1 + Math.floor(Math.random() * 999998)
+}
+
+/** A fresh name seed, for a newly rolled world. Not used for generation, so Math.random is fine. */
+export function randomNameSeed(): number {
+  return 1 + Math.floor(Math.random() * 999999998)
+}
+
+export function randomPublicPlanet() {
+  return { seed: randomSeed(), nameSeed: randomNameSeed() }
+}
+
+/** FNV-1a, 32 bits. Stable reference worlds for legacy links and offline tools. */
 function hash(text: string): number {
   let h = 0x811c9dc5
   for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0 }
