@@ -50,7 +50,8 @@ function turnOf({ kind, part, reach }: Waiting, covered: boolean): number {
  */
 export class LateShaderList {
   private line: Waiting[] = []
-  private readonly underWay = new Set<Promise<void>>()
+  /** Those being built, and since when. */
+  private readonly underWay = new Map<Promise<void>, number>()
   private needed: (() => number) | null = null
 
   constructor(private readonly elsewhere: Elsewhere = { building: () => 0, due: () => false, within: () => Infinity }) {}
@@ -58,7 +59,15 @@ export class LateShaderList {
   /** Whether one is being built now. */
   get building(): boolean { return this.underWay.size > 0 }
   /** Resolves once those being built now are there. */
-  finished(): Promise<unknown> { return Promise.all(this.underWay) }
+  finished(): Promise<unknown> { return Promise.all(this.underWay.keys()) }
+  /**
+   * Milliseconds until each of those being built has been at it for `ms`: how long waiting for them makes sense. A short one is
+   * there by then. One that is not is long, and the end of an entry would wait for it in vain.
+   */
+  worthWaiting(ms: number): number {
+    const now = performance.now()
+    return Math.max(0, ...[...this.underWay.values()].map(since => since + ms - now))
+  }
 
   /** Whether anything is still to be built. */
   get busy(): boolean { return this.building || this.line.length > 0 }
@@ -98,7 +107,7 @@ export class LateShaderList {
       item.done()
       this.pump()
     })
-    this.underWay.add(built)
+    this.underWay.set(built, performance.now())
     return requests
   }
 

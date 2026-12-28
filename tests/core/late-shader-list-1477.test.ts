@@ -66,6 +66,25 @@ it('takes only the places the entry leaves free, gear first, and leaves nothing 
   expect(l.inPlay).toEqual([])
 })
 
+it('is worth waiting for at the end of an entry only while a short one could still come', async () => {
+  const l = line()
+  expect(l.list.worthWaiting(300), 'nothing is built').toBe(0)
+  l.add('far', 'hollow', 'inside')
+  let needed = 1
+  l.list.cover(() => needed)
+  expect(l.building()).toEqual(['hollow', 'inside'])
+  now += 390
+  expect(l.list.worthWaiting(300), 'two long ones').toBe(0)
+  l.add('gear', ROPE)
+  await l.done('inside')
+  expect(l.building()).toEqual(['hollow', ROPE])
+  now += 100
+  expect(l.list.worthWaiting(300), 'the rope may be there soon').toBe(200)
+  needed = 0
+  await l.done(ROPE)
+  expect(l.list.worthWaiting(300), 'the hollow alone is not').toBe(0)
+})
+
 it('builds one at a time in play, back to back: gear, vehicles nobody drives, far things without a place', async () => {
   const l = line()
   l.add('far', 'crabs', 'geckos'); l.add('gear', SHIELD); l.add('vehicles', HEAD, PANES)
