@@ -1,0 +1,483 @@
+/**
+ * Fire's fissures and lava lines (#898): where the mountains glow, traced once per world on the
+ * real ground. This replaces the lattice of joints that covered every mountain alike.
+ *
+ * What is traced, and why it reads as a volcano:
+ *
+ * 1. Mountains are found on the finished height field (a summit that stands clear of the ground
+ *    round it). Many get nothing at all: most of a volcano is black at night.
+ * 2. A fissure starts beside a summit and runs along the mountain's highest shoulder, the way a rift
+ *    zone does. It is laid as offset segments with rock bridges between them. Each segment is a
+ *    long lens: hottest and widest in its middle, pinched to nothing at both ends.
+ * 3. Where a fissure leaks, a stream runs from it by steepest descent over the actual heights, so it
+ *    follows the gullies. Streams that meet join and go on as one; no two lines ever cross. A stream
+ *    cools along its way and ends.
+ *
+ * The result is kept twice. `lines` holds every polyline with its heat (tests, the map, anyone who
+ * wants the truth). `field` is one small grid over the whole tile that wraps with the world, read
+ * once per pixel by the ground and once per survey by the animals (fireLight.ts):
+ *
+ *   (x, z of the vector from the texel to the nearest point of a line, heat there, metres to it)
+ *
+ * The vector is the part that matters. Beside a straight line it changes linearly with position, so
+ * the filtered read gives the distance to the line exactly, however coarse the grid: a line half a
+ * metre wide stays sharp on texels eight metres across. The plain distance beside it catches the one
+ * failure of that trick (between two lines the vectors cancel) and carries the wide warm glow.
+ *
+ * Heat is signed. Above zero the line is an open crack that glows from its depth. Below zero it is
+ * lava at the surface: a leaking segment and the streams it feeds.
+ *
+ * Nothing here changes relief, roads, pads, lava or plants: the pass reads them and writes only
+ * `data.fireFissures`. Only Fire and old Obsidian worlds have any; the rest get null and pay nothing.
+ */
+import type { TerrainData, TerrainPass } from './generate'
+import { SPAWN_BLEND_RADIUS } from './generate'
+import { wrapDelta } from './landforms'
+import { hash2, rng, subSeed } from './noise'
+import { distanceToPolylineCapped } from './raster'
+import { LOOK_KALRAITH, LOOK_OBSIDIAN } from './regionalGeology'
+import { HeightSampler } from './sampler'
+import { sampleGrid, volcanicSoilShareAt } from './surface'
+
+/** Texels per side of the field, the size of the bank fields it shares a texture with (lavaBanks.ts). */
+export const FISSURE_N = 256
+/** The field knows a line out to this many texels from it. */
+export const FISSURE_REACH_CELLS = 5
+
+/**
+ * Half the width in metres of a line whose heat is `heat` (signed, see the file note). One function
+ * for the ground, the animals' light and the tests.
+ */
+export const FISSURE_WIDTH = { crack: [0.1, 0.8], flow: [0.22, 1.25] } as const
+export function fissureHalfWidth(heat: number): number {
+  const [thin, wide] = heat < 0 ? FISSURE_WIDTH.flow : FISSURE_WIDTH.crack
+  const h = Math.min(1, Math.abs(heat))
+  return h <= 0 ? 0 : thin + (wide - thin) * h
+}
+
+export interface FissureMountain {
+  x: number
+  z: number
+  /** Summit height. */
+  y: number
+  /** How far out its flanks run. */
+  radius: number
+  /** Height the summit stands above the ground round it. */
+  rise: number
+}
+
+export interface FissureLine {
+  /** `crack`: an open segment of a fissure. `flow`: a leaking segment or a stream of lava. */
+  kind: 'crack' | 'flow'
+  /** True for a stream that runs downhill; false for a segment of a fissure. */
+  stream: boolean
+  /** Index into `mountains`. */
+  mountain: number
+  /** The fissure this line belongs to: its segments and its streams share one number. */
+  family: number
+  /** A stream's source line, or -1. */
+  parent: number
+  /** The line a stream ends in, or -1. */
+  joins: number
+  /** x, y, z, heat (unsigned, 0..1) per point. */
+  points: Float32Array
+}
+
+export interface FireFissures {
+  n: number
+  /** Metres per texel. */
+  cell: number
+  size: number
+  /** Four floats per texel, row major with z rows, texel (i, j) centred at -size/2 + (i + 0.5) * cell. */
+  field: Float32Array
+  lines: FissureLine[]
+  mountains: FissureMountain[]
+}
+
+const TAU = Math.PI * 2
+const clamp = (x: number, lo: number, hi: number): number => (x < lo ? lo : x > hi ? hi : x)
+const smooth = (lo: number, hi: number, x: number): number => {
+  const t = clamp((x - lo) / (hi - lo), 0, 1)
+  return t * t * (3 - 2 * t)
+}
+
+/** Odds and sizes. Lengths are metres on the ground. */
+const TUNE = {
+  /** A summit lower than this above the sea is not a mountain. */
+  minHeight: 24,
+  /** It must stand this far above the ground about 100 m away. */
+  minRise: 16,
+  /** Summits closer than this are one mountain. */
+  spacing: 110,
+  /** Share of mountains that stay black. */
+  barren: 0.46,
+  /** Share of the others with a second fissure on the far side of the summit. */
+  twin: 0.3,
+  /** Share of fissures that leak. */
+  leak: 0.5,
+  step: 6,
+  streamStep: 4,
+} as const
+
+type Pt = { x: number; z: number; y: number; heat: number }
+
+/** Trace a generated world's fissures, or null when the world is not Fire. */
+export function buildFireFissures(data: TerrainData): FireFissures | null {
+  const look = data.settings.look
+  if (look !== LOOK_KALRAITH && look !== LOOK_OBSIDIAN) return null
+  const size = data.size, half = size / 2
+  const n = FISSURE_N, cell = size / n
+  const sampler = new HeightSampler(data)
+  const h = (x: number, z: number): number => sampler.heightAt(x, z)
+  const xs = (i: number): number => -half + (i + 0.5) * cell
+  const wrapIdx = (i: number): number => ((i % n) + n) % n
+  const cellOf = (x: number): number => wrapIdx(Math.floor((x + half) / cell))
+
+  // --- Where a line may lie -------------------------------------------------------------------
+  const { lake, pools, rivers } = data.lava
+  const nearLava = (x: number, z: number, margin: number): boolean => {
+    if (lake && Math.hypot(wrapDelta(x, lake.x, size), wrapDelta(z, lake.z, size)) < lake.radius + margin) return true
+    for (const p of pools) if (Math.hypot(wrapDelta(x, p.x, size), wrapDelta(z, p.z, size)) < p.radius + margin) return true
+    for (const r of rivers) {
+      const b = r.bounds, pad = margin + r.width
+      if (b && (x < b.minX - pad || x > b.maxX + pad || z < b.minZ - pad || z > b.maxZ + pad)) continue
+      if (distanceToPolylineCapped(r.points, false, x, z, margin + r.width * 0.5) < Infinity) return true
+    }
+    return false
+  }
+  const nearPad = (x: number, z: number): boolean =>
+    data.layout.spawns.some(p => Math.hypot(wrapDelta(x, p.x, size), wrapDelta(z, p.z, size)) < SPAWN_BLEND_RADIUS + 20)
+  const onRoad = (x: number, z: number, margin: number): boolean => sampleGrid(data, data.roadDist, x, z) < margin
+  /** Bare glass: the ground only shows a line there (volcanicRifts.ts). */
+  const glass = (x: number, z: number, y: number): number => 1 - volcanicSoilShareAt(sampler, x, z, y)
+
+  // --- Mountains ------------------------------------------------------------------------------
+  const hc = new Float32Array(n * n)
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) hc[j * n + i] = h(xs(i), xs(j))
+  const win = Math.max(2, Math.round(40 / cell))
+  const rowMax = new Float32Array(n * n), top = new Float32Array(n * n)
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    let m = -Infinity
+    for (let d = -win; d <= win; d++) m = Math.max(m, hc[j * n + wrapIdx(i + d)])
+    rowMax[j * n + i] = m
+  }
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    let m = -Infinity
+    for (let d = -win; d <= win; d++) m = Math.max(m, rowMax[wrapIdx(j + d) * n + i])
+    top[j * n + i] = m
+  }
+  const ring = (x: number, z: number, r: number): number => {
+    let sum = 0
+    for (let a = 0; a < 12; a++) sum += h(x + r * Math.cos(a * TAU / 12), z + r * Math.sin(a * TAU / 12))
+    return sum / 12
+  }
+  const found: FissureMountain[] = []
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const k = j * n + i, y = hc[k]
+    if (y < TUNE.minHeight || y < top[k]) continue
+    const x = xs(i), z = xs(j)
+    const rise = y - ring(x, z, 100)
+    if (rise < TUNE.minRise) continue
+    found.push({ x, z, y, radius: 0, rise })
+  }
+  found.sort((a, b) => b.y - a.y || a.x - b.x || a.z - b.z)
+  const mountains: FissureMountain[] = []
+  for (const m of found) {
+    if (mountains.length >= 48) break
+    if (mountains.some(o => Math.hypot(wrapDelta(m.x, o.x, size), wrapDelta(m.z, o.z, size)) < TUNE.spacing)) continue
+    // Its flanks end where the ground round it stops falling away.
+    let r = 60, last = ring(m.x, m.z, 60)
+    for (; r < 420; r += 20) {
+      const next = ring(m.x, m.z, r + 20)
+      if (next > last - 0.6 || next < 3) break
+      last = next
+    }
+    m.radius = r
+    mountains.push(m)
+  }
+
+  // --- Keeping lines apart --------------------------------------------------------------------
+  const lines: FissureLine[] = []
+  /** Every laid segment, bucketed by field texel, for the exact crossing test: ax, az, bx, bz, line. */
+  const segs: number[] = []
+  const buckets = new Map<number, number[]>()
+  /** The line that owns each texel within reach of it (line index + 1), and its family and kind. */
+  const owner = new Int32Array(n * n)
+  const visitSegCells = (ax: number, az: number, bx: number, bz: number, visit: (k: number) => void): void => {
+    const steps = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / (cell * 0.5)))
+    let lastK = -1
+    for (let s = 0; s <= steps; s++) {
+      const t = s / steps
+      const k = cellOf(az + (bz - az) * t) * n + cellOf(ax + (bx - ax) * t)
+      if (k !== lastK) { visit(k); lastK = k }
+    }
+  }
+  /** Does a-b properly cross a segment of any line but `self` (and `also`)? Shared end points do not count. */
+  const crosses = (ax: number, az: number, bx: number, bz: number, self: number, also = -1): boolean => {
+    let hit = false
+    visitSegCells(ax, az, bx, bz, k0 => {
+      if (hit) return
+      const ci = k0 % n, cj = (k0 / n) | 0
+      for (let dj = -1; dj <= 1 && !hit; dj++) for (let di = -1; di <= 1 && !hit; di++) {
+        const list = buckets.get(wrapIdx(cj + dj) * n + wrapIdx(ci + di))
+        if (!list) continue
+        for (const s of list) {
+          const line = segs[s + 4]
+          if (line === self || line === also) continue
+          // Bring the other segment beside this one across the wrap.
+          const cx = ax + wrapDelta(segs[s], ax, size), cz = az + wrapDelta(segs[s + 1], az, size)
+          const dx = cx + (segs[s + 2] - segs[s]), dz = cz + (segs[s + 3] - segs[s + 1])
+          const d1 = (bx - ax) * (cz - az) - (bz - az) * (cx - ax), d2 = (bx - ax) * (dz - az) - (bz - az) * (dx - ax)
+          const d3 = (dx - cx) * (az - cz) - (dz - cz) * (ax - cx), d4 = (dx - cx) * (bz - cz) - (dz - cz) * (bx - cx)
+          if (d1 * d2 < 0 && d3 * d4 < 0) { hit = true; break }
+        }
+      }
+    })
+    return hit
+  }
+  /** The nearest other line's texel within `cells` of (x, z): its line index, or -1. `skip` tests a line index. */
+  const neighbour = (x: number, z: number, cells: number, skip: (line: number) => boolean): number => {
+    const ci = cellOf(x), cj = cellOf(z), k = Math.ceil(cells)
+    let best = -1, bestD = cells * cell
+    for (let dj = -k; dj <= k; dj++) for (let di = -k; di <= k; di++) {
+      const i = wrapIdx(ci + di), j = wrapIdx(cj + dj)
+      const line = owner[j * n + i] - 1
+      if (line < 0 || skip(line)) continue
+      const d = Math.hypot(wrapDelta(xs(i), x, size), wrapDelta(xs(j), z, size))
+      if (d < bestD) { bestD = d; best = line }
+    }
+    return best
+  }
+  const lay = (line: FissureLine, pts: Pt[]): number => {
+    const index = lines.length
+    line.points = new Float32Array(pts.length * 4)
+    pts.forEach((p, s) => { line.points.set([p.x, p.y, p.z, p.heat], s * 4) })
+    lines.push(line)
+    for (let s = 0; s + 1 < pts.length; s++) {
+      const a = pts[s], b = pts[s + 1], at = segs.length
+      segs.push(a.x, a.z, b.x, b.z, index)
+      visitSegCells(a.x, a.z, b.x, b.z, k => {
+        let list = buckets.get(k)
+        if (!list) buckets.set(k, list = [])
+        list.push(at)
+        owner[k] = index + 1
+      })
+    }
+    return index
+  }
+
+  // --- Fissures and their streams -------------------------------------------------------------
+  let family = 0
+  mountains.forEach((m, mi) => {
+    const next = rng(subSeed(data.seed, 898) ^ hash2(Math.round(m.x), Math.round(m.z), data.seed | 0))
+    if (next() < TUNE.barren) return
+    // The highest shoulder: where the ground stays up longest going out from the summit.
+    const shoulders = Array.from({ length: 16 }, (_, a) => {
+      const dx = Math.cos(a * TAU / 16), dz = Math.sin(a * TAU / 16)
+      let sum = 0
+      for (const r of [30, 60, 90, 130]) sum += h(m.x + dx * r, m.z + dz * r)
+      return { a: a * TAU / 16, score: sum / 4 + next() * m.rise * 0.12 }
+    }).sort((p, q) => q.score - p.score)
+    const first = shoulders[Math.floor(next() * 3)].a
+    const headings = [first]
+    if (next() < TUNE.twin) headings.push(first + Math.PI + (next() - 0.5) * 0.7)
+    for (const heading of headings) traceFissure(m, mi, heading, next)
+  })
+
+  function traceFissure(m: FissureMountain, mi: number, heading: number, next: () => number): void {
+    const fam = family++
+    const want = clamp(m.radius * (0.55 + next() * 0.75), 90, 420)
+    const ridge = 0.35 + next() * 0.65
+    const p1 = next() * TAU, p2 = next() * TAU, w1 = 0.011 + next() * 0.012, w2 = 0.031 + next() * 0.02
+    let th = heading + (next() - 0.5) * 0.3
+    let x = m.x + Math.cos(th) * (8 + next() * 22), z = m.z + Math.sin(th) * (8 + next() * 22)
+    // The whole run first, 6 m a step; `open` is false where a road, lava or a pad breaks it.
+    const run: { x: number; z: number; y: number; open: boolean }[] = []
+    let soil = 0
+    for (let s = 0; s < want; s += TUNE.step) {
+      const y = h(x, z)
+      if (y < 2 || nearPad(x, z)) break
+      soil = glass(x, z, y) < 0.6 ? soil + 1 : 0
+      if (soil >= 3) break
+      run.push({ x, z, y, open: soil === 0 && !onRoad(x, z, 11) && !nearLava(x, z, 12) })
+      // A rift wanders a little and leans towards the crest of the shoulder it runs on.
+      th += 0.035 * Math.sin(s * w1 + p1) + 0.02 * Math.sin(s * w2 + p2)
+      const left = h(x + 14 * Math.cos(th + 0.5), z + 14 * Math.sin(th + 0.5))
+      const right = h(x + 14 * Math.cos(th - 0.5), z + 14 * Math.sin(th - 0.5))
+      th += clamp((left - right) * 0.03, -0.07, 0.07) * ridge
+      x += TUNE.step * Math.cos(th); z += TUNE.step * Math.sin(th)
+    }
+    while (run.length && !run[run.length - 1].open) run.pop()
+    if (run.length < 6) return
+
+    // Offset segments with rock bridges between them, stepping to one side as real rifts do.
+    const side = next() < 0.5 ? -1 : 1
+    const leaks = next() < TUNE.leak
+    let shift = 0, at = 0
+    const laid: { index: number; pts: Pt[]; peak: number }[] = []
+    while (at < run.length - 4) {
+      if (!run[at].open) { at++; continue }
+      let end = at
+      const most = Math.round((36 + next() * 90) / TUNE.step)
+      while (end + 1 < run.length && run[end + 1].open && end - at < most) end++
+      const count = end - at + 1
+      const u = (at + end) / 2 / run.length
+      const cold = next() < 0.22
+      const peak = clamp((0.4 + 0.6 * Math.sin(Math.PI * Math.pow(u, 0.8))) * (0.6 + next() * 0.45) * (cold ? 0.3 : 1), 0.1, 1)
+      if (count >= 5) {
+        const pts: Pt[] = []
+        for (let s = at; s <= end; s++) {
+          const a = run[Math.max(0, s - 1)], b = run[Math.min(run.length - 1, s + 1)]
+          const tl = Math.hypot(b.x - a.x, b.z - a.z) || 1
+          const px = run[s].x - (b.z - a.z) / tl * shift, pz = run[s].z + (b.x - a.x) / tl * shift
+          const t = (s - at) / (count - 1)
+          pts.push({ x: px, z: pz, y: h(px, pz), heat: peak * Math.pow(Math.sin(Math.PI * t), 0.7) })
+        }
+        const index = lines.length
+        let ok = pts.every(p => neighbour(p.x, p.z, 2.5, line => lines[line].family === fam) < 0)
+        for (let s = 0; ok && s + 1 < pts.length; s++) ok = !crosses(pts[s].x, pts[s].z, pts[s + 1].x, pts[s + 1].z, index)
+        if (ok) {
+          lay({ kind: 'crack', stream: false, mountain: mi, family: fam, parent: -1, joins: -1, points: new Float32Array(0) }, pts)
+          laid.push({ index, pts, peak })
+        }
+      }
+      shift += side * (2 + next() * 8)
+      at = end + 1 + Math.round((9 + next() * 14) / TUNE.step)
+    }
+    if (!leaks || !laid.length) return
+    // The hottest segment leaks: it and its streams are lava at the surface.
+    const source = laid.reduce((a, b) => (b.peak > a.peak ? b : a))
+    if (source.peak < 0.45) return
+    lines[source.index].kind = 'flow'
+    const streams = 1 + Math.floor(next() * 2.6)
+    for (let s = 0; s < streams; s++) {
+      const from = source.pts[Math.round((0.25 + 0.5 * (s + next()) / streams) * (source.pts.length - 1))]
+      traceStream(from, source.index, mi, fam, clamp(m.radius * (0.5 + next() * 0.9), 70, 340), next)
+    }
+  }
+
+  function traceStream(from: Pt, parent: number, mi: number, fam: number, want: number, next: () => number): void {
+    const index = lines.length
+    const e = TUNE.streamStep
+    const pts: Pt[] = [{ x: from.x, z: from.z, y: from.y, heat: from.heat }]
+    let x = from.x, z = from.z, y = from.y, dx = 0, dz = 0, flat = 0, soil = 0, joins = -1, length = 0
+    const fall = from.heat, cools = want * (0.5 + next() * 0.3)
+    while (length < want) {
+      const gx = (h(x + e, z) - h(x - e, z)) / (2 * e), gz = (h(x, z + e) - h(x, z - e)) / (2 * e)
+      const slope = Math.hypot(gx, gz)
+      flat = slope < 0.035 ? flat + 1 : 0
+      if (flat >= 4 || slope < 1e-4) break
+      // Lava keeps a little of its heading, then the fall line takes it.
+      let nx = dx * 0.5 - gx / slope * 0.5, nz = dz * 0.5 - gz / slope * 0.5
+      let nl = Math.hypot(nx, nz) || 1
+      nx /= nl; nz /= nl
+      if (h(x + nx * e, z + nz * e) > y - 0.01) { nx = -gx / slope; nz = -gz / slope; nl = 1 }
+      const tx = x + nx * e, tz = z + nz * e, ty = h(tx, tz)
+      if (ty > y - 0.01 || ty < 2) break
+      if (onRoad(tx, tz, 12) || nearPad(tx, tz)) break
+      soil = glass(tx, tz, ty) < 0.5 ? soil + 1 : 0
+      if (soil >= 3) break
+      const far = length > FISSURE_REACH_CELLS * 0.5 * cell
+      // Another stream close by: this one runs into it and ends. Any other line: it stops short.
+      const near = neighbour(tx, tz, 2.5, line => line === index || (line === parent && !far) || (lines[line].family === fam && !lines[line].stream && !far))
+      if (near >= 0) {
+        const other = lines[near]
+        if (other.stream && lines.length > index - 0) {
+          // Its nearest point becomes this stream's last.
+          let best = -1, bestD = Infinity
+          for (let s = 0; s < other.points.length; s += 4) {
+            const d = Math.hypot(wrapDelta(other.points[s], tx, size), wrapDelta(other.points[s + 2], tz, size))
+            if (d < bestD && other.points[s + 1] <= ty + 0.25) { bestD = d; best = s }
+          }
+          if (best >= 0 && !crosses(x, z, tx + wrapDelta(other.points[best], tx, size), tz + wrapDelta(other.points[best + 2], tz, size), index, near)) {
+            pts.push({ x: tx + wrapDelta(other.points[best], tx, size), z: tz + wrapDelta(other.points[best + 2], tz, size), y: Math.min(y, other.points[best + 1]), heat: 0 })
+            joins = near
+          }
+        }
+        break
+      }
+      if (crosses(x, z, tx, tz, index, far ? -1 : parent) || nearLava(tx, tz, 6)) break
+      dx = nx; dz = nz; x = tx; z = tz; y = ty; length += e
+      pts.push({ x, z, y, heat: 0 })
+    }
+    if (pts.length < 7) return
+    // Cooling along the way; a stream that ends on its own dies out over its last metres.
+    const total = pts.length - 1
+    pts.forEach((p, s) => {
+      const run = s * e
+      const toe = joins >= 0 ? 1 : smooth(0, Math.min(6, total * 0.4), total - s)
+      p.heat = clamp(fall * Math.exp(-run / cools) * toe, 0, 1)
+    })
+    lay({ kind: 'flow', stream: true, mountain: mi, family: fam, parent, joins, points: new Float32Array(0) }, pts)
+  }
+
+  return { n, cell, size, field: rasterise(lines, n, size), lines, mountains }
+}
+
+/** The field for a set of lines: see the file note for what a texel holds. */
+function rasterise(lines: readonly FissureLine[], n: number, size: number): Float32Array {
+  const cell = size / n, half = size / 2, reach = FISSURE_REACH_CELLS * cell
+  const field = new Float32Array(n * n * 4)
+  for (let k = 0; k < n * n; k++) field[k * 4 + 3] = reach
+  const wrapIdx = (i: number): number => ((i % n) + n) % n
+  for (const line of lines) {
+    const sign = line.kind === 'flow' ? -1 : 1
+    const p = line.points
+    for (let s = 0; s + 4 < p.length; s += 4) {
+      const ax = p[s], az = p[s + 2], ex = p[s + 4] - ax, ez = p[s + 6] - az, len2 = ex * ex + ez * ez
+      const i0 = Math.floor((ax + Math.min(0, ex) - reach + half) / cell - 0.5), i1 = Math.ceil((ax + Math.max(0, ex) + reach + half) / cell - 0.5)
+      const j0 = Math.floor((az + Math.min(0, ez) - reach + half) / cell - 0.5), j1 = Math.ceil((az + Math.max(0, ez) + reach + half) / cell - 0.5)
+      for (let jj = j0; jj <= j1; jj++) for (let ii = i0; ii <= i1; ii++) {
+        // Texel centres in the segment's own frame, so a line across the tile's edge is one line.
+        const px = -half + (ii + 0.5) * cell - ax, pz = -half + (jj + 0.5) * cell - az
+        const t = len2 > 0 ? clamp((px * ex + pz * ez) / len2, 0, 1) : 0
+        const vx = ex * t - px, vz = ez * t - pz, d = Math.hypot(vx, vz)
+        const k = (wrapIdx(jj) * n + wrapIdx(ii)) * 4
+        if (d >= field[k + 3]) continue
+        field[k] = vx; field[k + 1] = vz
+        // Full heat near the line, none at the edge of what the field knows, so the read is smooth there.
+        field[k + 2] = sign * (p[s + 3] + (p[s + 7] - p[s + 3]) * t) * (1 - smooth(reach - 2 * cell, reach - cell, d))
+        field[k + 3] = d
+      }
+    }
+  }
+  return field
+}
+
+export interface FissureRead {
+  /** Metres to the nearest line, as the ground reads it. */
+  distance: number
+  /** Signed heat of that line there: above zero an open crack, below zero lava at the surface. */
+  heat: number
+}
+
+/** The filtered read the ground shader makes, at a world position. */
+export function fissureAt(f: FireFissures, x: number, z: number, out: FissureRead = { distance: 0, heat: 0 }): FissureRead {
+  const { n, cell, size, field } = f
+  const gx = (x + size / 2) / cell - 0.5, gz = (z + size / 2) / cell - 0.5
+  const i0 = Math.floor(gx), j0 = Math.floor(gz), fx = gx - i0, fz = gz - j0
+  const wrapIdx = (i: number): number => ((i % n) + n) % n
+  let vx = 0, vz = 0, heat = 0, d = 0
+  for (let c = 0; c < 4; c++) {
+    const k = (wrapIdx(j0 + (c >> 1)) * n + wrapIdx(i0 + (c & 1))) * 4
+    const w = (c & 1 ? fx : 1 - fx) * (c >> 1 ? fz : 1 - fz)
+    vx += field[k] * w; vz += field[k + 1] * w; heat += field[k + 2] * w; d += field[k + 3] * w
+  }
+  out.distance = Math.max(Math.hypot(vx, vz), d - FISSURE_PHANTOM * cell)
+  out.heat = heat
+  return out
+}
+
+/**
+ * Between two lines the filtered vectors cancel and would draw a third. The filtered plain distance
+ * is never short by more than this share of a texel, so it bounds the vector's answer from below.
+ */
+export const FISSURE_PHANTOM = 0.72
+
+/** As a generation pass: after every pass that moves the ground. */
+export const fireFissuresPass: TerrainPass = {
+  name: 'fireFissures',
+  run(data) {
+    data.fireFissures = buildFireFissures(data)
+  },
+}
