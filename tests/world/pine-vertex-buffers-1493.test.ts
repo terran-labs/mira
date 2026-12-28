@@ -11,6 +11,8 @@ import { applyPlanet } from '../../src/world/planets'
 import { ArchipelagoFerns, buildFernGeometry } from '../../src/world/terrain/ArchipelagoFerns'
 import { growPlant as growBadlands } from '../../src/world/terrain/badlandsFlora/plants'
 import { createSurface as badlandsSurface } from '../../src/world/terrain/badlandsFlora/surface'
+import { desertBatchSize } from '../../src/world/terrain/biomeFlora/biomeFloraForest'
+import { MAX_DESERT_PLANTS } from '../../src/world/terrain/biomeFlora/desertLayout'
 import { grow as growDesert } from '../../src/world/terrain/biomeFlora/desertSpecies'
 import { desertSurface } from '../../src/world/terrain/biomeFlora/biomeFloraMaterial'
 import { solidGeometry } from '../../src/world/terrain/BenthicReef'
@@ -179,7 +181,9 @@ async function checkPlants(world: ReturnType<typeof createWorld>, sampler: Heigh
   try {
     await checkLayout('Grove fern', fern, leaves, 4096, true)
     await checkOtherBiomes(scene, sampler, map)
-    await edge('Desert flora', growDesert('Sunvault', 1, 802), desertSurface(map, false).mat, true)
+    // Above 1,024 slots Desert would need nine buffers. Allow every grove to plant
+    // a single species and include the room the forest reserves for edits.
+    await edge('Desert flora', growDesert('Sunvault', 1, 802), desertSurface(map, false).mat, true, desertBatchSize(MAX_DESERT_PLANTS))
     await edge('Tropic lagoon', growTropic(2, 1), createTropicLagoonMaterial(map, false), true, MAX_TROPIC_LAGOON)
     // With planting deferred, select the woodland finish that normally comes from the world.
     mushrooms['setFinish'](false)
