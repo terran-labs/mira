@@ -11,6 +11,7 @@ export function buildHallFloor(
   hall: Site & { radiusLong: number; radiusWide: number }, focus: Site, joint: Site, sign: number,
 ) {
   const start = bd.idx.length
+  const debris: { x: number; z: number; radius: number }[] = []
   const random = rng(c.seed ^ 0x67134ca)
   const pool = c.mineralPool
   const poolSite = pool && toLocal(c, pool.x, pool.z, { s: 0, t: 0 })
@@ -71,12 +72,12 @@ export function buildHallFloor(
     return false
   }
 
-  function shelf(s: number, t: number, radius: number, rise: number, tilt: number, slab: boolean) {
+  function shelf(s: number, t: number, radius: number, rise: number, tilt: number) {
     if (poolSite && pool && Math.hypot(s - poolSite.s, t - poolSite.t) < pool.radius + radius) return false
     const centre = ground(s, t)
     if (!centre) return false
     const cp = bd.checkpoint()
-    const n = (slab ? [8, 6, 5] : [10, 7, 5])[lod]
+    const n = [8, 6, 5][lod]
     const rows = lod === 0 ? 4 : 3
     const u = Math.cos(tilt), v = Math.sin(tilt)
     let prev = -1
@@ -86,15 +87,15 @@ export function buildHallFloor(
       for (let i = 0; i < n; i++) {
         const a = 2 * Math.PI * i / n
         const r = radius * (1 + 0.12 * Math.sin(3 * a + tilt) + 0.09 * Math.cos(5 * a))
-          * (slab ? 1 - 0.49 * f ** 3 : 1 - 0.72 * f)
-        const l = r * Math.cos(a), w = r * Math.sin(a) * (slab ? 0.71 : 0.42)
+          * (1 - 0.49 * f ** 3)
+        const l = r * Math.cos(a), w = r * Math.sin(a) * 0.71
         const hit = ground(s + l * u - w * v, t + l * v + w * u)
         if (!hit || Math.abs(hit.y - centre.y) > 0.32 * radius) {
           bd.rollback(cp)
           return false
         }
-        const h = slab ? f * (0.86 + 0.22 * Math.cos(a + tilt)) : Math.sin(f * 1.4)
-        vertex(hit, j ? rise * h : -hit.embed, slab ? 0 : f * 0.42)
+        const h = f * (0.86 + 0.22 * Math.cos(a + tilt))
+        vertex(hit, j ? rise * h : -hit.embed, 0)
         if (prev < 0) continue
         const next = (i + 1) % n
         bd.idx.push(prev + i, at + i, prev + next, prev + next, at + i, at + next)
@@ -102,21 +103,17 @@ export function buildHallFloor(
       prev = at
     }
     toWorld(c, s, t, point)
-    const tip = vertex(centre, rise, slab ? 0 : 0.5)
+    debris.push({ x: point.x - c.centreX, z: point.z - c.centreZ, radius: radius * 0.85 })
+    const tip = vertex(centre, rise, 0)
     for (let i = 0; i < n; i++) bd.idx.push(prev + i, tip, prev + (i + 1) % n)
     return true
   }
 
   const run = channel()
-  let swells = 0, stones = 0
+  let stones = 0
   const { radiusLong: a, radiusWide: b } = hall
-  // Low overlapping fans at the edges of the turning room, elongated along the wall.
-  for (let i = 0; i < 12; i++) {
-    const u = (i % 6 - 2.5) * 0.25 + random() * 0.09
-    const d = sign * (i < 6 ? 1 : -1) * Math.sqrt(1 - u * u)
-    if (shelf(hall.s + a * u, hall.t + b * d * (0.48 + random() * 0.2),
-      2.4 + random() * 2, 0.05 + random() * 0.1, -u * d + random() * 0.3, false)) swells++
-  }
+  // Keep the seeded rockfall positions after removing twelve low fans.
+  for (let i = 0; i < 12 * 5; i++) random()
   // Each fall has a broken slab at its centre and two smaller pieces ravelled out below it.
   for (let i = 0; i < 8; i++) {
     const u = (i % 3 - 1) * 0.47 + random() * 0.12
@@ -129,8 +126,8 @@ export function buildHallFloor(
       const ds = j ? (j === 1 ? 1 : -1) * (0.55 + random()) : 0
       const dt = side * j * (0.4 + random() * 0.65)
       const height = r * (0.38 + random() * 0.56)
-      if (i < [8, 6, 4][lod] && shelf(s + ds, t - dt, r, height, tilt + j * 0.8, true)) stones++
+      if (i < [8, 6, 4][lod] && shelf(s + ds, t - dt, r, height, tilt + j * 0.8)) stones++
     }
   }
-  return { run, swells, stones, triangles: (bd.idx.length - start) / 3 }
+  return { run, debris, stones, triangles: (bd.idx.length - start) / 3 }
 }

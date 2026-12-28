@@ -12,6 +12,7 @@ import { mineralSpring } from '../mineralSpring'
 import { WonderBuilder, paletteForCavern, type WonderLod } from './types'
 import { buildSpeleothems } from './speleothems'
 import { HallArrival } from './hallArrival'
+import { shadeSand } from './hallSand'
 import { canGrowHall, planStone, type CavernWondersPlan, type HallStone, type HallVolume } from './hallStone'
 
 export type { CavernWondersPlan } from './hallStone'
@@ -118,6 +119,7 @@ export class CavernWondersObject extends THREE.Group {
   private tileZ = 0
   hangingRoots: Readonly<WonderBuilder['hangingRoots']>
   readonly hall?: HallArrival
+  private restoreSand?: () => void
   triangles: number
   readonly drawCalls: number
   level: WonderLod
@@ -140,6 +142,7 @@ export class CavernWondersObject extends THREE.Group {
     this.level = lod
     const ready = host && plan.ready
     this.solid = ready?.solid
+    if (ready && host) this.restoreSand = shadeSand(host.geometry, ready.sand)
     const builder = new WonderBuilder()
     const local = ready ? undefined : buildCavernWondersGeometry(plan, lod, builder)
     this.hangingRoots = ready?.hangingRoots ?? builder.hangingRoots
@@ -179,6 +182,8 @@ export class CavernWondersObject extends THREE.Group {
       this.hall = new HallArrival(worker, plan.placement, stone => {
         const old = mesh.geometry
         this.solid = stone.solid
+        this.restoreSand?.()
+        this.restoreSand = shadeSand(host.geometry, stone.sand)
         if (this.world) this.attachStone(this.world, this.tileX, this.tileZ)
         mesh.name = `cavern-dripstone-lod${stone.lod}`
         mesh.geometry = geometryOf(stone, mesh.name)
@@ -220,6 +225,8 @@ export class CavernWondersObject extends THREE.Group {
     this.collider = undefined
     this.world = undefined
     this.hall?.dispose()
+    this.restoreSand?.()
+    this.restoreSand = undefined
     this.spring?.geometry.dispose()
     this.spring?.material.dispose()
     for (const m of this.levelMeshes) m.geometry.dispose()

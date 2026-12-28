@@ -6,12 +6,14 @@ import { isSeaCavern } from '../seaCaveLayout'
 import { isFeaturePermitted, resolveBiomeContext } from '../../../biomeCanon'
 import { WonderBuilder, indexCavernRockSurface, paletteForCavern, type BiomeWonderPalette, type WonderLod } from './types'
 import { type SpeleothemSite, buildSpeleothems, planSpeleothems } from './speleothems'
-import { buildGreatHall, hasHallSpace } from './greatHall'
+import { buildGreatHall, hallVault, hasHallSpace } from './greatHall'
+import { hallSand } from './hallSand'
 
 export interface HallSettings { lod: WonderLod; density: number }
 
 /** Exactly the attributes of one draw with the vault material, including the ordinary drips. */
 export interface HallStone extends HallSettings {
+  sand: Float32Array
   solid: SurfaceMesh
   feet: { x: number; z: number; radius: number }[]
   /** Local bounds of the new formations alone. The ordinary drips span the whole cave. */
@@ -80,10 +82,11 @@ export function growHallStone(data: TerrainData, c: CavernPlacement, volume: Cav
   return {
     bounds, lod, density, positions, normals, indices, speleothems, hangingRoots: bd.hangingRoots,
     solid: hall.solid, feet: hall.feet,
+    sand: hallSand(c, plan.rock, hallVault(c), hall.feet.concat(hall.floor.debris)),
     rockData: new Float32Array(bd.rockData), fill: new Float32Array(bd.fill), mouth: new Float32Array(bd.mouth),
   }
 }
 
 export function hallBuffers(h: HallStone): ArrayBuffer[] {
-  return [h.positions, h.normals, h.indices, h.rockData, h.fill, h.mouth, h.solid.vertices, h.solid.indices].map(a => a.buffer as ArrayBuffer)
+  return [h.positions, h.normals, h.indices, h.rockData, h.fill, h.mouth, h.sand, h.solid.vertices, h.solid.indices].map(a => a.buffer as ArrayBuffer)
 }
