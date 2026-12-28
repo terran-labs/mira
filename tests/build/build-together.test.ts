@@ -66,6 +66,8 @@ function player(name: string, token: string, store = new Map<string, string>(), 
     card: false, open: false, flying: false, holds: true,
     /** How high the ground is, for this player's version of the game, and whether it has caught up with their brush. */
     ground, made: true,
+    /** What this browser was told of the village here each time it kept one: whether anything stands. */
+    told: [] as boolean[],
     /** How much it climbs for every metre east. */
     slope: 0,
     /** Where the sea stands at rest, and how far the wave now passing is over that. */
@@ -74,7 +76,7 @@ function player(name: string, token: string, store = new Map<string, string>(), 
   const rebuilt: (() => void)[] = []
   const host: BuildHost = {
     canvas: new El() as never, camera: new THREE.PerspectiveCamera(), room: copy,
-    heightAt: x => me.ground + x * me.slope, groundMadeWith: () => me.made, liquidHeightAt: () => me.sea + me.wave, liquidLevelAt: () => me.sea, liquidCrestAt: () => me.sea + 1.2, look: () => 0, worldKey: () => me.key, playing: () => true, touch: () => false,
+    heightAt: x => me.ground + x * me.slope, groundMadeWith: () => me.made, liquidHeightAt: () => me.sea + me.wave, liquidLevelAt: () => me.sea, liquidCrestAt: () => me.sea + 1.2, look: () => 0, worldKey: () => me.key, kept: stands => { me.told.push(stands) }, playing: () => true, touch: () => false,
     setPlayerBases: placements => { me.standing = placements.map(p => p.y) }, setPreview: () => {}, movePreview: () => {},
     onWorldRebuilt: run => { rebuilt.push(run); return () => {} }, 
     card: body => { me.card = body !== null; if (!body) me.open = false }, cardOpen: () => me.open,
@@ -190,6 +192,18 @@ describe('undo while others build', () => {
     play(1500, host, sam)
     sam.undo(); sam.redo(); play(1500, host, sam)
     for (const who of [host, sam]) expect(new Set(who.xs())).toEqual(new Set([0, 100]))
+  })
+
+  it('tells the lobby where a village stands while it does, on the device of whoever started the world and no other', () => {
+    const host = player('Host', HOST), sam = player('Sam', SAM)
+    open(host); play(200, host, sam)
+    sam.build(200); play(3000, host, sam)
+    expect(host.me.told.at(-1), "a friend's piece alone").toBe(true)
+    host.on(() => { (host.mode as unknown as { commit(p: unknown): void }).commit([]) }); play(3000, host, sam)
+    expect(host.me.told.at(-1), 'emptied again').toBe(false)
+    host.brush(400, 0); play(3000, host, sam)
+    expect(host.me.told.at(-1), 'a hill and no piece').toBe(true)
+    expect(sam.me.told).toEqual([])
   })
 
   it('gives back to a friend what the host had taken from them, one piece or the whole world', () => {

@@ -1523,6 +1523,7 @@ async function main(): Promise<void> {
     liquidCrestAt: terrain.liquidCrestAt ? (x, z) => terrain.liquidCrestAt!(x, z) : undefined,
     look: () => terrain.baseLook?.() ?? 0,
     worldKey: () => buildKey(),
+    kept: stands => shell.keepVillage(stands),
     playing: () => buildModeEnabled.value && shell.playing && !shell.transitioning && !game.input.suspended,
     // A touch-first device keeps its sticks and taps to place. A laptop with a touchscreen builds with the mouse.
     touch: () => matchMedia('(pointer: coarse)').matches,

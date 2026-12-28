@@ -82,6 +82,8 @@ export interface BuildHost {
   look(): number
   /** Names the world, so each world keeps its own save. */
   worldKey(): string
+  /** This browser has just kept what the player made in this world. `stands`: whether there is anything of it. */
+  kept?(stands: boolean): void
   /** True while the player is in a world and no menu is open. */
   playing(): boolean
   touch(): boolean
@@ -475,6 +477,7 @@ export class BuildMode {
       } catch { /* A full or forbidden store loses the save, never the session. */ }
     }
     keepMakers(this.key, this.parts(this.now), this.makers)
+    this.host.kept?.(p.length + s.length + c.length + pathItems(r).length > 0)
   }
 
   /** What others built is kept a moment after they stop, not at every stroke. This keeps it now, when it is still waiting. */
