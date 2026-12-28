@@ -7,7 +7,7 @@
  * an object-group uniform stayed frozen at its first upload in r187. With the gate off
  * (shape.w 0) every caller selects its old value and nothing here reaches the picture.
  */
-import { ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilter, RepeatWrapping, RGBAFormat, Vector2, Vector3, Vector4 } from 'three/webgpu'
+import { ClampToEdgeWrapping, DataTexture, DataUtils, HalfFloatType, LinearFilter, RepeatWrapping, RGBAFormat, Vector2, Vector3, Vector4, type Texture } from 'three/webgpu'
 import { Break, Fn, If, Loop, abs, acos, atan, clamp, dot, exp, float, inverseSqrt, length, max, min, mix, pow, renderGroup, select, smoothstep, sqrt, texture, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { stampSwappableTexture } from '../../core/textureLifecycle'
@@ -280,15 +280,15 @@ export const spaceSunU: N = liveU(0, () => atmoShade.crisp)
  * Hand the shader the sky's shade map (weather/skyShade.ts) and the cloud cover map.
  * A swap of textures, never a shader build. Null for none.
  */
-export function setAtmoShadeMaps(shade: DataTexture | null, weather: DataTexture | null): void {
+export function setAtmoShadeMaps(shade: DataTexture | null, weather: Texture | null): void {
   const s = shade ?? blankHalf, w = weather ?? blankByte
   if (shadeNode.value !== s) shadeNode.value = s
   if (weatherNode.value !== w) weatherNode.value = w
 }
 
 /** Currently bound limb-shaft shade and weather textures (for tests). */
-export function getAtmoShadeMaps(): { shade: DataTexture; weather: DataTexture } {
-  return { shade: shadeNode.value as DataTexture, weather: weatherNode.value as DataTexture }
+export function getAtmoShadeMaps(): { shade: DataTexture; weather: Texture } {
+  return { shade: shadeNode.value as DataTexture, weather: weatherNode.value as Texture }
 }
 
 let atmoLutVersion = 0

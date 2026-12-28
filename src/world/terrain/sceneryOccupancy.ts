@@ -1,3 +1,4 @@
+import { onGraniteShelf, type ShelfMaskWorld } from './alpineGeo/shelfKeepOut'
 import { wrapDelta } from '../../../shared/wrap'
 
 import { SPAWN_BLEND_RADIUS, type TerrainData } from './generate'
@@ -42,6 +43,7 @@ export class SceneryOccupancy<T extends Footprint = Footprint> {
       this.terrainRes = terrain.resolution
       this.terrainSize = terrain.size
       this.terrainRoadDist = terrain.roadDist
+      if (terrain.graniteShelfClear) this.shelfWorld = terrain
     } else {
       this.terrainHalf = 0
       this.terrainInvCell = 0
@@ -93,6 +95,8 @@ export class SceneryOccupancy<T extends Footprint = Footprint> {
   reserveInsets(data: TerrainData): void {
     this.insets = data
   }
+  /** The world whose granite shelves keep scenery out (#820), set from the terrain at construction. */
+  private shelfWorld: ShelfMaskWorld | undefined
 
   overlaps(x: number, z: number, radius: number, clearance = 0): boolean {
     const roadDist = this.terrainRoadDist
@@ -109,6 +113,8 @@ export class SceneryOccupancy<T extends Footprint = Footprint> {
       if (iz < 0) iz = 0; else if (iz >= resolution) iz = resolution - 1
       if (roadDist[iz * resolution + ix] < ROAD_FLAT_HALF + radius + clearance) return true
     }
+    // Granite shelves and their approaches stay open (#820); no mask, no change.
+    if (this.shelfWorld && onGraniteShelf(this.shelfWorld, x, z, radius + clearance)) return true
     if (this.insets && underInsetRoof(this.insets, x, z, radius + clearance)) return true
     if (this.count === 0) return false
     const n = this.cells

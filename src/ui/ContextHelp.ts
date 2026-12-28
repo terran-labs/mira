@@ -61,6 +61,8 @@ export interface HelpState {
   readonly flight: boolean
   /** Flip upright would act now (Vehicle.canFlip). */
   readonly canFlip: boolean
+  /** Lift me out would act now: there is no way to drive out (Vehicle.canLift). */
+  readonly canLift?: boolean
   /** Sunk in lava or water: what floats this vehicle out (PlayHints.sunk). */
   readonly sunk: 'zorb' | 'wings' | null
   /** Driven and going nowhere, where the Zorb would roll it clear (PlayHints.wedged). */
@@ -103,6 +105,7 @@ const CAPS_ZORB = ['ZORB'] as const
 const CAPS_WINGS = ['WINGS'] as const
 const CAPS_U = ['U'] as const
 const CAPS_FLIP = ['FLIP'] as const
+const CAPS_LIFT = ['LIFT'] as const
 const CAPS_G = ['G'] as const
 const CAPS_GRAPPLE = ['GRAPPLE'] as const
 
@@ -161,8 +164,10 @@ export function helpEntries(s: HelpState): HelpEntry[] {
   }
   if (s.sunk === 'zorb') out.push({ id: 'zorb', kind: 'prompt', priority: 21, caps: s.touch ? CAPS_ZORB : CAPS_Z, text: s.touch ? 'Floats you out' : 'Zorb floats you out', action: 'zorb' })
   else if (s.sunk === 'wings') out.push({ id: 'wings', kind: 'prompt', priority: 21, caps: s.touch ? CAPS_WINGS : CAPS_SPACE, text: s.touch ? 'Lift you out' : 'Wings lift you out' })
-  else if (s.wedged) out.push({ id: 'zorb', kind: 'prompt', priority: 21, caps: s.touch ? CAPS_ZORB : CAPS_Z, text: s.touch ? 'Rolls you clear' : 'Zorb rolls you clear', action: 'zorb' })
+  // Shut in with no way to drive out (#542), Lift me out below is the answer: a ball may not clear the walls.
+  else if (s.wedged && !(s.canLift && (s.touch || s.locked))) out.push({ id: 'zorb', kind: 'prompt', priority: 21, caps: s.touch ? CAPS_ZORB : CAPS_Z, text: s.touch ? 'Rolls you clear' : 'Zorb rolls you clear', action: 'zorb' })
   if (s.canFlip && (s.touch || s.locked)) out.push({ id: 'flip', kind: 'prompt', priority: 22, caps: s.touch ? CAPS_FLIP : CAPS_U, text: s.touch ? 'Sets you upright' : 'Flip upright', action: 'flip' })
+  else if (s.canLift && (s.touch || s.locked)) out.push({ id: 'lift', kind: 'prompt', priority: 22, caps: s.touch ? CAPS_LIFT : CAPS_U, text: s.touch ? 'Lifts you out' : 'Lift me out', action: 'flip' })
   if (s.whaleSharkInvite && !s.grappleAttached) out.push({ id: 'whale-shark-tow', kind: 'prompt', priority: 23, caps: s.touch ? CAPS_GRAPPLE : CAPS_G, text: 'Hook on for a tow' })
   if (s.kind === 'hovercraft' && !s.zorbed && s.subMode) {
     if (s.subMode === 'sub') out.push({ id: 'hovercraft.trim', kind: 'keys', priority: 31, caps: s.touch ? CAPS_ARROWS : CAPS_EQ, text: 'Surface / dive' })

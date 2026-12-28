@@ -101,10 +101,15 @@ export interface FlashSwitches {
   /** ?ddgi=0 / ?ddgi=1: disable or force 2-cascade toroidal DDGI outdoor GI (#1339). */
   ddgi0: boolean
   ddgi1: boolean
+  /** ?causticMap=0 / ?causticMap=1: keep the traced caustic map off, or ask for it at every level a capable desktop draws (#1469). */
+  causticMap0: boolean
+  causticMap1: boolean
   /** Physical heightfield cell spacing override for this visit (2 m or 4 m, #1352). */
   gridStep: 2 | 4 | null
-  /** The ground's shader with fewer places sharing one number (#819, ownNumbers.ts). */
-  ownNumbers: boolean
+  /** The sky's shader with its variables where three writes them (#1477, skyVariables.ts). */
+  skyVars0: boolean
+  /** Shaders nobody sees at the landing: asked for last under the cover, not waited for, or not. Null leaves gfx.lateShaders to decide (#1477). */
+  lateShaders: 0 | 1 | null
   /** ?capture=1: filming (tools/cinema.mjs). Hides every element but the canvas; read once at start. */
   capture: boolean
   /** Not flash switches, but named in the same report line so every switch that is on is named. */
@@ -170,8 +175,11 @@ export function readFlashSwitches(search: string): FlashSwitches {
     tapPipes: on(q, 'tapPipes') ? 1 : on(q, 'tapPipes', '0') ? 0 : null,
     ddgi0: on(q, 'ddgi', '0'),
     ddgi1: on(q, 'ddgi', '1'),
+    causticMap0: on(q, 'causticMap', '0'),
+    causticMap1: on(q, 'causticMap', '1'),
     gridStep: gridStep === '2' ? 2 : gridStep === '4' ? 4 : null,
-    ownNumbers: on(q, 'ownNumbers'),
+    skyVars0: on(q, 'skyVars', '0'),
+    lateShaders: on(q, 'lateShaders') ? 1 : on(q, 'lateShaders', '0') ? 0 : null,
     capture: on(q, 'capture'),
     gfx: graphicsOverride(search),
     meet: q.get('meet') || undefined,
@@ -188,6 +196,8 @@ export function pinnedParams(s: FlashSwitches): Record<string, ParamValue> {
   if (s.shading0) out['gfx.vehicleShading'] = 0
   if (s.ddgi0) out['gfx.ddgi'] = 0
   else if (s.ddgi1) out['gfx.ddgi'] = 1
+  if (s.causticMap0) out['water.causticMap'] = 0
+  else if (s.causticMap1) out['water.causticMap'] = 1
   if (s.lowRest) Object.assign(out, LOW_REST)
   return out
 }
@@ -227,8 +237,11 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   if (s.tapPipes !== null) out.push('tapPipes=' + s.tapPipes)
   if (s.ddgi0) out.push('ddgi=0')
   if (s.ddgi1) out.push('ddgi=1')
+  if (s.causticMap0) out.push('causticMap=0')
+  if (s.causticMap1) out.push('causticMap=1')
   if (s.gridStep) out.push('gridStep=' + s.gridStep)
-  if (s.ownNumbers) out.push('ownNumbers=1')
+  if (s.skyVars0) out.push('skyVars=0')
+  if (s.lateShaders !== null) out.push('lateShaders=' + s.lateShaders)
   if (s.capture) out.push('capture=1')
   if (s.gfx !== undefined) out.push('gfx=' + s.gfx)
   if (s.meet !== undefined) out.push('meet=' + s.meet)
@@ -274,7 +287,7 @@ export interface Pin { value: ParamValue; by: string }
 export function pins(s: FlashSwitches = flashSwitches): Record<string, Pin> {
   const held: Record<string, Pin> = {}
   if (shadowsGated) held['gfx.shadowQuality'] = { value: 0, by: 'device gate: sun shadows not yet proven on this device' }
-  const by = (id: string) => id === 'gfx.shadowQuality' ? 'shadows=0' : id === 'gfx.vehicleShading' ? 'shading=0' : id === 'gfx.ddgi' ? (s.ddgi0 ? 'ddgi=0' : 'ddgi=1') : 'lowrest=1'
+  const by = (id: string) => id === 'gfx.shadowQuality' ? 'shadows=0' : id === 'gfx.vehicleShading' ? 'shading=0' : id === 'gfx.ddgi' ? (s.ddgi0 ? 'ddgi=0' : 'ddgi=1') : id === 'water.causticMap' ? (s.causticMap0 ? 'causticMap=0' : 'causticMap=1') : 'lowrest=1'
   for (const [id, value] of Object.entries(s === flashSwitches ? flashPins : pinnedParams(s))) held[id] = { value, by: 'link switch ?' + by(id) }
   return held
 }

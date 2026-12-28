@@ -38,15 +38,17 @@ import {
   type CreatureShieldState, type ShieldActor,
 } from '../shield'
 import { CreatureShieldVisual } from '../shieldVisual'
+import { keepsake } from '../keepsakes'
 import { FaunaBatch } from '../worldFauna/batch'
 import type { WorldFaunaContext } from '../worldFauna'
 import { joint, materials, randomStream } from '../worldFauna/sculpt'
 import { aresColour, dustSkimmer } from './models/dustSkimmer'
 import { rustTumbler } from './models/rustTumbler'
 import type { SkimmerModel, SkimmerPose, TumblerModel, TumblerPose } from './models/types'
-import { planAresSteps, SKIMMERS, TUMBLERS, type AresPlan, type AresWorld } from './plan'
+import { ARES, planAresSteps, SKIMMERS, TUMBLERS, type AresPlan, type AresWorld } from './plan'
 import { joinRoll, overfly, parking, roundWay, type Driver, type Escort, type Park } from './traffic'
-import { newSkimmerState, newTumblerState, nightShare, skimmerPose, tumblerPose, type SkimmerState, type TumblerState } from './pose'
+import { roundThePieces, type Way } from '../ways'
+import { newSkimmerState, newTumblerState, nightShare, skimmerPose, tumblerPose, tumblerSlope, turnAtMost, type SkimmerState, type TumblerState } from './pose'
 
 /** How far from a pad, a road's edge, a base and a monolith the animals' ground must lie, metres. */
 export const ARES_KEEP = { pad: 34, road: 9, base: 8, monolith: 6 } as const
@@ -106,9 +108,21 @@ export interface AresFaunaHandle {
   dispose(): void
   /** The playground and timetable, for tools and tests; absent where no open desert lies near the pad. */
   plan?: AresPlan
+  /** The ground they play on, moved away from a piece or not, and what every page has to agree on (creatures/cast.ts). */
+  displaced?: boolean
+  ways?(): Iterable<Way>
+  round(): unknown
   whereabouts?(animal: string, t: number): Whereabouts | undefined
   /** Triangles of one animal of each kind in its near, middle and far levels. */
   triangles: { tumbler: readonly number[]; skimmer: readonly number[] }
+}
+
+function aresCoat(mobile: boolean) {
+  const palette = materials(mobile)
+  palette.fur.name = 'Ares wildlife coat'
+  palette.fur.colorNode = aresColour()
+  palette.polished.name = 'Ares wildlife gloss'
+  return palette
 }
 
 const newShield = (radius: number): Shielded => ({
@@ -131,24 +145,21 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   }
   const land = (x: number, z: number) => sampler.heightAt(x, z)
   const arrival = ctx.arrival ?? new Arrival(data, sampler, ctx.clear)
-  const world: AresWorld = {
+  const playground = (plan: AresPlan | undefined): Way[] => plan ? [plan.site] : []
+  const { plan: found, displaced } = yield* roundThePieces({ ...ctx, arrival }, ({ clear }) => planAresSteps({
     seed: data.seed, ground: land,
     liquid: ctx.stillWater ?? ctx.liquidHeightAt,
-    clear: aresKeepOut(data, (x, z, r) => arrival.open(x, z, r) && (ctx.clear?.(x, z, r) ?? true)),
+    clear: aresKeepOut(data, (x, z, r) => arrival.open(x, z, r) && (clear?.(x, z, r) ?? true)),
     windX: data.layout.windX, windZ: data.layout.windZ,
-  }
-  const found = isAresWorld(data) ? yield* planAresSteps(world, arrival) : undefined
-  if (!found) return { update() {}, dispose() {}, triangles: { tumbler: [0, 0, 0], skimmer: [0, 0, 0] } }
+  }, arrival), playground)
+  if (!found) return { update() {}, dispose() {}, displaced, round: () => undefined, triangles: { tumbler: [0, 0, 0], skimmer: [0, 0, 0] } }
   const plan = found, site = plan.site
 
   let ready = false
   const mobile = resolvedQualityProfile() === 'mobile'
   const top = joint(scene, 'Ares wildlife')
   freezeMatrix(top)
-  const palette = materials(mobile)
-  palette.fur.name = 'Ares wildlife coat'
-  palette.fur.colorNode = aresColour()
-  palette.polished.name = 'Ares wildlife gloss'
+  const palette = keepsake('coat', () => aresCoat(mobile))
   const batch = new FaunaBatch()
   const tumblers: Tumbler[] = [], skimmers: Skimmer[] = []
   const triangles: AresFaunaHandle['triangles'] = { tumbler: [], skimmer: [] }
@@ -159,13 +170,13 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   const bodies = new LateJob((function* (): Generator<SliceStep, void> {
     for (let i = 0; i < TUMBLERS; i++) {
       const root = joint(top, TUMBLER_NAMES[i])
-      const model = yield* batch.alikeSteps(rustTumbler, () => rustTumbler({ mobile, palette, batch, random: randomStream(data.seed ^ (0x7ab1 + i * 0x9e3)) }, root))
+      const model = yield* batch.alikeSteps('tumbler', () => rustTumbler({ mobile, palette, batch, random: randomStream(data.seed ^ (0x7ab1 + i * 0x9e3)) }, root))
       yield
       tumblers.push({ root, model, state: newTumblerState(), drawn: { curl: 0, roll: 0, stride: 0, trot: 0, stand: 0, yaw: 0, pitch: 0, blink: 0 }, eased: false, peek: 0, ...newShield(.42) })
     }
     for (let j = 0; j < SKIMMERS; j++) {
       const root = joint(top, SKIMMER_NAMES[j])
-      const model = yield* batch.alikeSteps(dustSkimmer, () => dustSkimmer({ mobile, palette, batch, random: randomStream(data.seed ^ (0x51c3 + j * 0x9e3)) }, root))
+      const model = yield* batch.alikeSteps('skimmer', () => dustSkimmer({ mobile, palette, batch, random: randomStream(data.seed ^ (0x51c3 + j * 0x9e3)) }, root))
       yield
       skimmers.push({ root, model, state: newSkimmerState(), drawn: { ripple: 0, amplitude: 0, bank: 0, settle: 0, look: 0, blink: 0 }, ...newShield(.9) })
     }
@@ -229,6 +240,8 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     markStaticCurveTree(top)
     ready = true
   })())
+  // Made again after a brush stroke (#542), they wear the shapes they had, and nobody sees them go and come.
+  const worn = batch.expect(['tumbler', 'skimmer'])
 
   // One pooled force field, warmed under the loading cover with the coats.
   const MAX_POOLED_SHIELDS = 2
@@ -437,7 +450,11 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
       const animal = tumblers[i], { root, state, drawn } = animal
       if (!frozen) {
         tumblerPose(plan, i, shown, land, state, gazing ? gaze : undefined, parks)
-        if (!snapped) joinRoll(state, root.position, parks, dt, land)
+        if (!snapped) {
+          joinRoll(state, root.position, parks, dt, land)
+          const yaw = turnAtMost(root.rotation.y, state.yaw, dt * ARES.tumbleTurn)
+          if (yaw !== state.yaw) { state.yaw = yaw; state.slope = tumblerSlope(state, land) }
+        }
       }
       const distance = dist2W(eye.x, eye.z, state.x, state.z) + (eye.y - state.y) ** 2
       root.visible = distance < (range * reach) ** 2
@@ -465,7 +482,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
       if (!frozen) {
         const ride = escort?.by === j ? escort : undefined
         const landed = !snapped && state.settle === 1
-        skimmerPose(plan, j, shown, hour, land, state, ride)
+        skimmerPose(plan, j, shown, hour, land, state, ride, snapped ? undefined : root.rotation.y, dt * ARES.flightTurn)
         if (!landed || state.settle < 1) overfly(state, vehicles, wrapSize, dt, land, snapped ? undefined : root.position)
       }
       const distance = dist2W(eye.x, eye.z, state.x, state.z) + (eye.y - state.y) ** 2
@@ -593,9 +610,9 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   }
 
   if (warming) game.add(warmUp, 'Ares wildlife warm-up')
-  else bodies.now()
+  if (!warming || worn) bodies.now()
   update(0)
-  const handle: AresFaunaHandle = { update, dispose, plan, triangles, whereabouts }
+  const handle: AresFaunaHandle = { update, dispose, plan, triangles, whereabouts, displaced, ways: () => playground(plan), round: () => plan }
   // Capture tools and the lab find the plan here; the cast keeps only update and dispose.
   top.userData.fauna = handle
   return handle

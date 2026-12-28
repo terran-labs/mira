@@ -133,6 +133,20 @@ describe('shared audio parameters for #1355', () => {
 })
 
 describe('SurfaceMicroFoley (#1355)', () => {
+  it('stays silent by default until the player turns up the volume', () => {
+    expect(surfaceFoleyVolume.def.default).toBe(0)
+    const { ctx } = makeMockAudioContext(48000)
+    const foley = new SurfaceMicroFoley(ctx, ctx.createGain())
+    const rolling = { surface: 'snow', speed: 18, slide: 4, rollingContact: 1 }
+    expect(foley.update(rolling)).toMatchObject({ textureGain: 0, grainGain: 0 })
+    expect(foley.connected).toBe(false)
+
+    params.set(surfaceFoleyVolume.def.id, 0.7)
+    expect(foley.update(rolling).grainGain).toBeGreaterThan(0)
+    expect(foley.connected).toBe(true)
+    foley.dispose()
+  })
+
   it('classifies and acoustically separates snow, sand/regolith, volcanic gravel, and wet shore', () => {
     expect(classifyFoleyFamily('snow')).toBe('snow')
     expect(classifyFoleyFamily('sand')).toBe('sand')
@@ -141,7 +155,7 @@ describe('SurfaceMicroFoley (#1355)', () => {
     expect(classifyFoleyFamily('glass')).toBe('gravel')
     expect(classifyFoleyFamily('mud')).toBe('wet')
 
-    const common = { speed: 18, slide: 4.5, rollingContact: 1, airborne: false, submerged: 0, transmission: 1 }
+    const common = { speed: 18, slide: 4.5, rollingContact: 1, airborne: false, submerged: 0, transmission: 1, level: 0.7 }
     const snow = surfaceMicroFoleyMix({ ...common, surface: 'snow' })
     const sand = surfaceMicroFoleyMix({ ...common, surface: 'sand' })
     const gravel = surfaceMicroFoleyMix({ ...common, surface: 'rock' })
@@ -171,6 +185,7 @@ describe('SurfaceMicroFoley (#1355)', () => {
   })
 
   it('produces identical micro-foley across vehicle kinds (generic surface contract)', () => {
+    params.set(surfaceFoleyVolume.def.id, 0.7)
     const { ctx } = makeMockAudioContext(48000)
     const out = ctx.createGain()
     const engines = ['buggy', 'omega', 'cyber', 'jet', 'hovercraft'].map(kind => ({
@@ -196,6 +211,7 @@ describe('SurfaceMicroFoley (#1355)', () => {
   })
 
   it('silences when muted, zero volume, airborne, submerged, zorbed, or stationary, and ignores musicMuted', () => {
+    params.set(surfaceFoleyVolume.def.id, 0.7)
     const base = { surface: 'rock', speed: 20, slide: 5, rollingContact: 1, airborne: false, submerged: 0 }
     expect(surfaceMicroFoleyMix({ ...base, airborne: true }).grainGain).toBe(0)
     expect(surfaceMicroFoleyMix({ ...base, submerged: 0.5 }).grainGain).toBe(0)
@@ -218,6 +234,7 @@ describe('SurfaceMicroFoley (#1355)', () => {
   })
 
   it('produces finite crackle buffer samples and obeys Nyquist + zero-leak dispose', () => {
+    params.set(surfaceFoleyVolume.def.id, 0.7)
     for (const rate of [48000, 32000, 24000, 8000]) {
       const { ctx, createdNodes, createdSources, filters } = makeMockAudioContext(rate)
       const out = ctx.createGain()

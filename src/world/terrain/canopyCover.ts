@@ -64,7 +64,10 @@ export function* canopyCoverSteps(data: CanopyWorld): Generator<SliceStep, Float
 
 function* canopyFieldSteps(data: CanopyWorld): Generator<SliceStep, Float32Array> {
   const n = data.resolution - 1, cell = data.cell, half = data.size * 0.5
-  const wrap = (i: number) => ((i % n) + n) % n
+  // Which cell a position a few cells past either edge is: a remainder for each read was most of the bake.
+  const pad = 16, round = new Int32Array(n + 2 * pad)
+  for (let i = 0; i < round.length; i++) round[i] = (((i - pad) % n) + n) % n
+  const wrap = (i: number) => i >= -pad && i < n + pad ? round[i + pad] : ((i % n) + n) % n
   const raw = new Float32Array(n * n)
   const t = data.trees
   for (let i = 0; i < t.length; i += TREE_STRIDE) {
@@ -75,8 +78,10 @@ function* canopyFieldSteps(data: CanopyWorld): Generator<SliceStep, Float32Array
     const cx = (t[i] + half) / cell, cz = (t[i + 2] + half) / cell
     const reach = Math.ceil(r / cell) + 1
     const ix0 = Math.floor(cx) - reach, iz0 = Math.floor(cz) - reach
+    const past = (r / cell) ** 2 * 1.001
     for (let iz = iz0; iz <= iz0 + 2 * reach + 1; iz++) {
       for (let ix = ix0; ix <= ix0 + 2 * reach + 1; ix++) {
+        if ((ix - cx) ** 2 + (iz - cz) ** 2 > past) continue
         const d = Math.hypot(ix - cx, iz - cz) * cell
         if (d >= r) continue
         // A crown shades most at its trunk and fades to its drip line.
@@ -90,10 +95,11 @@ function* canopyFieldSteps(data: CanopyWorld): Generator<SliceStep, Float32Array
   const out = new Float32Array(n * n)
   for (let z = 0; z < n; z++) {
     if ((z & 127) === 0) yield
+    const a = wrap(z - 1) * n, b = z * n, c = wrap(z + 1) * n
     for (let x = 0; x < n; x++) {
-      let sum = 0
-      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) sum += raw[wrap(z + dz) * n + wrap(x + dx)]
-      out[z * n + x] = Math.min(1, sum / 9 * 1.6)
+      const l = x > 0 ? x - 1 : n - 1, r = x < n - 1 ? x + 1 : 0
+      const sum = raw[a + l] + raw[a + x] + raw[a + r] + raw[b + l] + raw[b + x] + raw[b + r] + raw[c + l] + raw[c + x] + raw[c + r]
+      out[b + x] = Math.min(1, sum / 9 * 1.6)
     }
   }
   // A grove's floor is litter from trunk to trunk, not a disc under each crown. Only the squares of

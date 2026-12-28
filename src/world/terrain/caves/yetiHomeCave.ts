@@ -10,8 +10,9 @@
  * Pure TypeScript with zero Three.js, DOM, or Rapier imports; deterministic across hosts/workers.
  */
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
+import { drain } from '../../../core/sliced'
 import { SEA_LEVEL, type TerrainData } from '../generate'
-import { drivableReach, reachable, publicYetiMeadow, type Reach, evaluateMeadowVista, scoreCampVista, yetiStructureClearance } from '../../creatures/glacialFauna/yetiVista'
+import { drivableReach, floodSteps, iceOrLand, reachable, reachNode, publicYetiMeadow, type Reach, evaluateMeadowVista, scoreCampVista, yetiStructureClearance, YETI_ARCH_CLEAR, YETI_MONUMENT_CLEAR } from '../../creatures/glacialFauna/yetiVista'
 import { YETI_MAX_SLOPE } from '../../creatures/glacialFauna/yetiSpecies'
 import { LOOK_GLACIAL } from '../glacialFields'
 import { smoothstep } from '../noise'
@@ -19,7 +20,7 @@ import { distanceToPolylineCapped } from '../raster'
 import { HeightSampler } from '../sampler'
 import {
   type CavernChamber, type CavernPlacement, type CavernSkylight, type YetiCaveSanctuary,
-  centreline, floorAt, FLOOR_LIFT, groundBefore, isSpringOutlet, toLocal, toWorld, tunnelEndS,
+  centreline, floorAt, FLOOR_LIFT, groundBefore, toLocal, toWorld, tunnelEndS,
 } from './cavernShape'
 import { recomputeCavernBounds } from './hillsideBurrows'
 import { isSeaCavern } from './seaCaveLayout'
@@ -50,7 +51,7 @@ export function cavernOpeningArea(c: CavernPlacement): number {
 
 /** True when a cavern is a dry land cave eligible to host the Glacial Yeti civilization. */
 export function isDryGlacialHomeCandidate(c: CavernPlacement): boolean {
-  return !isSpringOutlet(c) && !isSeaCavern(c) && !c.magmaPool && !c.shelter && c.y > SEA_LEVEL + 3
+  return !isSeaCavern(c) && !c.magmaPool && !c.shelter && c.y > SEA_LEVEL + 3
 }
 
 /** Find the cavern upgraded as the Glacial Yeti home sanctuary, if any. */
@@ -92,8 +93,57 @@ function clearOfWaterAndBuilt(data: TerrainData, x: number, z: number, radius: n
   return true
 }
 
-/** Test the same meadow and visitor lane before and after the ordinary cave pass. */
-export function bestWelcomeMeadow(data: TerrainData, sampler: HeightSampler, c: CavernPlacement, reach: Reach) {
+/** The yard outside the mouth: level this far round its fire, this far round the cars at the end of the lane, and this far along it, m. */
+const YARD_R = 21, ARRIVAL_R = 27, LANE = 58
+const yardWidth = (along: number) => YARD_R + (ARRIVAL_R - YARD_R) * smoothstep(24, 42, along)
+/** The most a yard may stand over the floor of its cave, m. */
+const YARD_OVER = 2
+/** The bank from the level ground to the hillside, m, wider where the yard has to be raised. */
+const yardShoulder = (raise: number) => 14.5 + 1.5 * raise
+
+/**
+ * The ground at a point once a yard is levelled at height `y`, or undefined where the yard does not reach. The one rule for
+ * the levelling itself and for asking beforehand what it would leave.
+ */
+function levelledYard(data: TerrainData, c: CavernPlacement, x: number, z: number, outX: number, outZ: number, y: number, shoulder: number, wx: number, wz: number, road: number, before: number): number | undefined {
+  const vx = wx - x, vz = wz - z
+  const along = Math.max(0, Math.min(LANE, vx * outX + vz * outZ))
+  const dist = Math.hypot(wx - (x + along * outX), wz - (z + along * outZ))
+  const width = yardWidth(along)
+  if (dist >= width + shoulder) return
+  // Never disturb the hillside rock roof over the cave portal or chimney.
+  const portalGuard = smoothstep(c.portal - 6, c.portal - 16, (wx - c.x) * c.dirX + (wz - c.z) * c.dirZ)
+  if (portalGuard <= 0) return
+  // Leave the level road untouched. Finish the blend before the
+  // nearest possible seat or tyre at the edge of the clearing.
+  const roadGuard = smoothstep(10, 15, road)
+  if (roadGuard <= 0) return
+  const w = (1 - smoothstep(width, width + shoulder, dist)) * portalGuard * roadGuard
+  // A level approach hides the fire behind the buggy. Let the drive
+  // rise toward the family, levelling out before the parking circle.
+  const dip = Math.min(2.1, y - SEA_LEVEL - 2) * smoothstep(15, 44, along)
+  return before + (y - dip - before) * w
+}
+
+/**
+ * Whether anybody can still drive between a yard and the landing pad once the yard is level. On a steep side it ends in a bank
+ * all round: the hillside was reached, the shelf cut into it was not, and the family camped half a kilometre from its own great
+ * hall. Three Glacial worlds in 81 did that until 27 December 2026. It drives the whole way, for ground beside the yard may be
+ * reached only over the hillside the yard takes away.
+ */
+function yardOpens(data: TerrainData, land: (x: number, z: number) => number, reach: Reach, c: CavernPlacement, x: number, z: number, y: number, raise: number, outX: number, outZ: number): boolean {
+  const { n, step, half } = reach, shoulder = yardShoulder(raise), room = ARRIVAL_R + shoulder, ground = reach.ground.slice()
+  const from = (a: number, b: number) => Math.floor((Math.min(a, b) - room + half) / step), to = (a: number, b: number) => Math.floor((Math.max(a, b) + room + half) / step)
+  for (let j = from(z, z + LANE * outZ); j <= to(z, z + LANE * outZ); j++) for (let i = from(x, x + LANE * outX); i <= to(x, x + LANE * outX); i++) {
+    const wx = -half + (i + .5) * step, wz = -half + (j + .5) * step
+    const level = levelledYard(data, c, x, z, outX, outZ, y, shoulder, wx, wz, gridRoadDist(data, wx, wz), land(wx, wz))
+    if (level !== undefined) ground[reachNode(reach, data.size, wx, wz)] = iceOrLand(level)
+  }
+  return drain(floodSteps(ground, n, step, reachNode(reach, data.size, x, z), reach.pad))[reach.pad] === 1
+}
+
+/** Test the same meadow and visitor lane before and after the ordinary cave pass. Only a yard that scores over `least` is of use to the caller. */
+export function bestWelcomeMeadow(data: TerrainData, sampler: HeightSampler, c: CavernPlacement, reach: Reach, least = -Infinity) {
   const land = (x: number, z: number) => sampler.heightAt(x, z)
   let winner: { x: number; y: number; z: number; outX: number; outZ: number; score: number } | undefined
   for (const distance of [56, 50, 60, 44, 40]) {
@@ -103,6 +153,8 @@ export function bestWelcomeMeadow(data: TerrainData, sampler: HeightSampler, c: 
     const access = reachable(reach, data.size, x, z) ? 0 : -800
     const meadow = evaluateMeadowVista(data, land, x, z)
     const gap = yetiStructureClearance(data, x, z)
+    // Where its floor stands high over the meadow, the yard is raised for a bank people can walk up.
+    const level = Math.max(y, SEA_LEVEL + 4, floorAt(c, 0) + FLOOR_LIFT - riseLimit(distance, data.cell))
     for (const angle of [0, .25, -.25, .5, -.5, .75, -.75, 1, -1, 1.3, -1.3, 1.55, -1.55, 1.8, -1.8, 2, -2]) {
       const co = Math.cos(angle), si = Math.sin(angle)
       const outX = -c.dirX * co + c.dirZ * si, outZ = -c.dirZ * co - c.dirX * si
@@ -117,9 +169,15 @@ export function bestWelcomeMeadow(data: TerrainData, sampler: HeightSampler, c: 
       const view = scoreCampVista(data, land, { x, y, z }, { x: outX, z: outZ })
       // A cave without a perfect vista still gets the safest available yard.
       if (Math.abs(angle) > 1 && (!meadow.spaceBase || view < 4)) continue
-      const framing = Number.isFinite(view) ? view : -400 + Math.min(gap.archEdge, gap.monumentEdge) * .1
-      const score = access + (meadow.spaceBase ? 8 : 0) + meadow.score + framing - Math.abs(angle) * 3 - delta * .35 - Math.max(0, meadow.nearRise45 - 10)
-      if (!winner || score > winner.score) winner = { x, y: Math.max(y, SEA_LEVEL + 4), z, outX, outZ, score }
+      // Where no yard keeps the full distance from ramps and the monument, the one that comes nearest to it, before any view.
+      const short = Math.max(0, YETI_ARCH_CLEAR - gap.archEdge) + Math.max(0, YETI_MONUMENT_CLEAR - gap.monumentEdge)
+      const framing = Number.isFinite(view) ? view : -400 + Math.min(gap.archEdge, gap.monumentEdge) * .1 - 2 * short
+      let score = access + (meadow.spaceBase ? 8 : 0) + meadow.score + framing - Math.abs(angle) * 3 - delta * .35 - Math.max(0, meadow.nearRise45 - 10)
+      if (score <= (winner?.score ?? least)) continue
+      // Better a yard with nothing to look at, or a finer search, than one nobody can drive to, or that stands over the cave's
+      // floor: the snow is graded up to a mouth, and down to one it ends at the edge of the cut.
+      if (level > floorAt(c, 0) + FLOOR_LIFT + YARD_OVER || !yardOpens(data, land, reach, c, x, z, level, level - Math.max(y, SEA_LEVEL + 4), outX, outZ)) score -= 600
+      if (score > (winner?.score ?? least)) winner = { x, y: Math.max(y, SEA_LEVEL + 4), z, outX, outZ, score }
     }
   }
   return winner
@@ -296,16 +354,14 @@ function gradeWelcomeTerrace(
   placed: readonly CavernPlacement[],
 ): void {
   const n = data.resolution, cell = data.cell, half = data.size / 2
-  const flatR = 21
   // Leave a second row at 52 m, 24 degrees either side of centre,
   // including the footprint of the car. Otherwise the twelfth driver
   // can end up behind a cliff on the far side of the camp.
-  const arrivalR = 27
-  const shoulder = 14.5 + 1.5 * raise
-  const blendR = arrivalR + shoulder
+  const shoulder = yardShoulder(raise)
+  const blendR = ARRIVAL_R + shoulder
   // Extend the gentle snowy bench along the visitor approach lane (0..58 m along +out) so the
   // outdoor hearth, seats, parking stop, and camera lookback all sit smoothly under tan(7 deg).
-  const laneLen = 58
+  const laneLen = LANE
   const minX = Math.min(tx, tx + laneLen * outX) - blendR
   const maxX = Math.max(tx, tx + laneLen * outX) + blendR
   const minZ = Math.min(tz, tz + laneLen * outZ) - blendR
@@ -320,27 +376,10 @@ function gradeWelcomeTerrace(
     const wz = -half + iz * cell
     for (let ix = ix0; ix <= ix1; ix++) {
       const wx = -half + ix * cell
-      const vx = wx - tx, vz = wz - tz
-      const along = Math.max(0, Math.min(laneLen, vx * outX + vz * outZ))
-      const px = tx + along * outX, pz = tz + along * outZ
-      const dist = Math.hypot(wx - px, wz - pz)
-      const width = flatR + (arrivalR - flatR) * smoothstep(24, 42, along)
-      if (dist >= width + shoulder) continue
-      // Never disturb the hillside rock roof over the cave portal or chimney.
-      const dx = wx - c.x, dz = wz - c.z
-      const portalGuard = smoothstep(c.portal - 6, c.portal - 16, dx * c.dirX + dz * c.dirZ)
-      if (portalGuard <= 0) continue
-      // Leave the level road untouched. Finish the blend before the
-      // nearest possible seat or tyre at the edge of the clearing.
-      const roadGuard = smoothstep(10, 15, data.roadDist[iz * n + ix])
-      if (roadGuard <= 0) continue
-      const w = (1 - smoothstep(width, width + shoulder, dist)) * portalGuard * roadGuard
-      const idx = iz * n + ix
-      const before = data.heights[idx]
-      // A level approach hides the fire behind the buggy. Let the drive
-      // rise toward the family, levelling out before the parking circle.
-      const dip = Math.min(2.1, targetY - SEA_LEVEL - 2) * smoothstep(15, 44, along)
-      data.heights[idx] = before + (targetY - dip - before) * w
+      const idx = iz * n + ix, before = data.heights[idx]
+      const after = levelledYard(data, c, tx, tz, outX, outZ, targetY, shoulder, wx, wz, data.roadDist[idx], before)
+      if (after === undefined) continue
+      data.heights[idx] = after
       save(ix, iz, data.heights[idx])
     }
   }

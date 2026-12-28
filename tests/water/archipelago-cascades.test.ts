@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
+import { lodWarmers } from '../../src/world/lod/lodWarm'
 import { lodFadeSeconds } from '../../src/world/lod/lodTransitions'
 import { applyPlanet } from '../../src/world/planets'
 import { ArchipelagoFerns, buildFernGeometry, FERN_LOD, fernSites } from '../../src/world/terrain/ArchipelagoFerns'
@@ -128,6 +129,10 @@ describe('Archipelago stepped cascades and giant fern groves (#571)', () => {
 
     // Desktop profile: full atmosphere fog, near shadow casting, receiveShadow enabled.
     params.set(qualityProfile.def.id, 2)
+    lodWarmers.set(scene, { worldInView: true, warmHiddenMeshes(_meshes, ready) {
+      ready()
+      return () => {}
+    } })
     const desktopFerns = new ArchipelagoFerns(scene, ground, camera)
     const desktopMeshes = [...desktopFerns.precompileMeshes()]
     expect(desktopMeshes.length).toBeGreaterThanOrEqual(4)
@@ -160,12 +165,14 @@ describe('Archipelago stepped cascades and giant fern groves (#571)', () => {
     camera.fov = 90
     // The approach can still be finishing its middle to near fade when
     // the camera turns back. No crown may vanish while either fade completes.
-    const levels = desktopMeshes.slice(0, 3) as THREE.InstancedMesh[]
+    const solid = desktopMeshes.slice(0, 3) as THREE.InstancedMesh[]
+    const fades = firstStand.parent!.children.filter(m => m.name.endsWith(' edge')).slice(0, 3) as THREE.InstancedMesh[]
+    const levels = [...solid, ...fades]
     const pose = new THREE.Matrix4()
     let middle = false
-    for (let frame = 0; frame <= levels.length * 2; frame++) {
+    for (let frame = 0; frame <= solid.length * 2; frame++) {
       desktopFerns.update(frame ? lodFadeSeconds.value / 2 : 0)
-      middle ||= levels[1].visible
+      middle ||= solid[1].visible || fades[1].visible
       const coverage = new Map<string, number>()
       for (const mesh of levels) if (mesh.visible) {
         const fade = mesh.geometry.getAttribute('lodFade')

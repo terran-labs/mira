@@ -83,8 +83,9 @@ export function paintVeins(seed: number): T.Texture {
 // (lodTransitions.solidMask) hands a plant over from one shape to the next pixel by pixel.
 // `land` is given for the pads and lotuses: a material of their own, on the land plants' clock and daylight, that rides
 // the water. Only they pay for reading it.
-export function surface(atlas: T.Texture, masked: boolean, land?: { seconds: T.UniformNode<'float', number>; daylight: T.UniformNode<'float', number> }) {
-  const seconds = land?.seconds ?? uniform(0), daylight = land?.daylight ?? uniform(1)
+type Clock = { seconds: T.UniformNode<'float', number>; daylight: T.UniformNode<'float', number> }
+export function surface(atlas: T.Texture, masked: boolean, land?: Clock, clock: Clock | undefined = land) {
+  const seconds = clock?.seconds ?? uniform(0), daylight = clock?.daylight ?? uniform(1)
   const material = new BarkMaterial({ side: T.DoubleSide })
   material.name = land ? 'Mire floating foliage' : 'Mire foliage'
   material.userData.foliage = true

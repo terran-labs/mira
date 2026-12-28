@@ -4,6 +4,8 @@ import { wrapDelta } from '../../../../shared/wrap'
 import { nearCavern } from '../caves/cavernLayout'
 import { nearEnclosurePlan } from '../caves/enclosurePlan'
 import { SPAWN_BLEND_RADIUS, type TerrainData } from '../generate'
+import { lavaSurfaceAt } from '../lava'
+import { builtOn, keepPlants, standing } from '../madeGround'
 import { fbm, hash2, rng, subSeed } from '../noise'
 import { distanceToPolyline } from '../raster'
 import { ROAD_FLAT_HALF } from '../roadConstants'
@@ -78,6 +80,9 @@ export const MAX_TROPIC_CANOPY = 1100
 export const MAX_TROPIC_COVES = 44
 export const MAX_TROPIC_LAGOON = 420
 
+/** The ground a tall plant's foot takes, m. */
+const CANOPY_ROOM = 2.4
+
 interface SettledTropicFlora { sea: number; space: PlantSpace; layout: Readonly<TropicFloraLayout> }
 const settled = new WeakMap<TerrainData, SettledTropicFlora>()
 
@@ -87,13 +92,23 @@ export function plantedTropicFlora(data: TerrainData, sea: number): Readonly<Tro
   return known?.sea === sea ? known.layout : undefined
 }
 
-/** The plants, the mushrooms and the shore birds share one plan. Only the latest waterline of each terrain is kept. */
+/**
+ * The plants, the mushrooms and the shore birds share one plan. Only the latest waterline of each terrain is kept.
+ * On ground somebody has shaped, `space` is the room the plants took as the world was made: the mushrooms are laid there too (madeGround.ts).
+ */
 export function* settleTropicFlora(data: TerrainData, sea: number): Generator<SliceStep, SettledTropicFlora> {
   const known = settled.get(data)
   if (known?.sea === sea) return known
-  const space = new PlantSpace(data.size)
-  const layout = yield* tropicLayoutSteps(data, sea, 1, false, { space })
-  const plan = { sea, space, layout }
+  let plan: SettledTropicFlora
+  if (data.made) {
+    const laid = yield* settleTropicFlora(data.made, sea)
+    plan = { sea, space: laid.space, layout: carriedTropic(data, laid.layout, sea) }
+  } else {
+    const space = new PlantSpace(data.size)
+    const layout = yield* layTropicFlora(data, sea, 1, false, { space })
+    announce(data, layout)
+    plan = { sea, space, layout }
+  }
   settled.set(data, plan)
   return plan
 }
@@ -102,10 +117,31 @@ export function tropicFloraAt(data: TerrainData, sea: number): Readonly<TropicFl
   return drain(settleTropicFlora(data, sea)).layout
 }
 
+/** Lets build mode ask whether one of them stands where a piece goes. */
+function announce(made: TerrainData, laid: Readonly<TropicFloraLayout>): void {
+  keepPlants(made, 'tropic canopy', laid.canopy, () => CANOPY_ROOM)
+  keepPlants(made, 'tropic lagoon', laid.lagoon, p => p.radius)
+}
+
+/** What was laid on the world as it was made, as the ground now carries it. */
+function carriedTropic(data: TerrainData, laid: Readonly<TropicFloraLayout>, sea: number): TropicFloraLayout {
+  if (!data.made) return laid
+  const now = new HeightSampler(data)
+  return {
+    ...laid,
+    canopy: standing(now, 'tropic canopy', (x, z, world) => lavaSurfaceAt(world.lava, x, z, sea), laid.canopy, () => ({ radius: CANOPY_ROOM, up: 0.8, dry: 0.95, road: TROPIC_ROAD_CLEAR })),
+    lagoon: laid.lagoon.filter(p => !builtOn(data, p.x, p.z, p.radius) && hasLagoonDepth(now, sea, p.x, p.z, p.radius) && !(lavaSurfaceAt(data.lava, p.x, p.z, sea) > sea) && sampleGrid(data, data.roadDist, p.x, p.z) >= TROPIC_ROAD_CLEAR + p.radius),
+  }
+}
+
 /**
- * Compute deterministic Tropic land groves and sheltered lagoon lotus/lily pad gardens.
- * Returns empty immediately on non-Tropic or dry worlds.
+ * `unfiltered` returns every tree the layout planted, clashes included (the census's "before").
+ * `canopyOnly` skips the lagoon gardens, for a caller that wants the trees alone.
+ * `space` is the plants already standing; the surviving canopy is seated into it.
  */
+interface TropicOptions { unfiltered?: boolean; canopyOnly?: boolean; space?: PlantSpace }
+
+/** A Tropic world's groves and lagoon gardens, on its ground as it now is (madeGround.ts). */
 export function buildTropicFloraLayout(...args: Parameters<typeof tropicLayoutSteps>): TropicFloraLayout {
   return drain(tropicLayoutSteps(...args))
 }
@@ -115,12 +151,25 @@ export function* tropicLayoutSteps(
   sea = 0,
   seaKind = 1,
   seaFrozen = false,
-  /**
-   * `unfiltered` returns every tree the layout planted, clashes included (the census's "before").
-   * `canopyOnly` skips the lagoon gardens, for a caller that wants the trees alone.
-   * `space` is the plants already standing; the surviving canopy is seated into it.
-   */
-  options: { unfiltered?: boolean; canopyOnly?: boolean; space?: PlantSpace } = {},
+  options: TropicOptions = {},
+): Generator<SliceStep, TropicFloraLayout> {
+  const plain = seaKind === 1 && !seaFrozen && !options.unfiltered && !options.canopyOnly && !options.space
+  const laid = data.made && plain ? (yield* settleTropicFlora(data.made, sea)).layout
+    : yield* layTropicFlora(data.made ?? data, sea, seaKind, seaFrozen, options)
+  if (!data.made && plain) announce(data, laid)
+  return carriedTropic(data, laid, sea)
+}
+
+/**
+ * Compute deterministic Tropic land groves and sheltered lagoon lotus/lily pad gardens.
+ * Returns empty immediately on non-Tropic or dry worlds.
+ */
+function* layTropicFlora(
+  data: TerrainData,
+  sea: number,
+  seaKind: number,
+  seaFrozen: boolean,
+  options: TropicOptions,
 ): Generator<SliceStep, TropicFloraLayout> {
   const empty: TropicFloraLayout = { canopy: [], lagoon: [], coveCount: 0, openCorridorShare: 1, canopyPlanned: 0 }
   if (
@@ -288,7 +337,7 @@ export function* tropicLayoutSteps(
   const canopyPlanned = canopy.length
   // A tree that cuts another kind may slide clear, onto ground the layout would have planted and
   // no closer to any other canopy tree than the layout's own spacing.
-  let standing = canopy
+  let seated = canopy
   if (!options.unfiltered) {
     const stems = stemSpacing<TropicCanopySite>([], worldSize, spacingOf, 4.5)
     for (let i = 0; i < canopy.length; i++) {
@@ -305,11 +354,11 @@ export function* tropicLayoutSteps(
         return { ...site, x, y: y - 0.12, z }
       },
     }
-    standing = yield* seatSteps(canopy, landKinds.tropic, site => site.kind, tropicCanopyStack,
+    seated = yield* seatSteps(canopy, landKinds.tropic, site => site.kind, tropicCanopyStack,
       options.space ?? new PlantSpace(worldSize), slide)
   }
   const openShare = eligibleLandCells > 0 ? 1 - plantedLandCells / eligibleLandCells : 1
-  if (options.canopyOnly) return { canopy: standing, lagoon: [], coveCount: 0, openCorridorShare: openShare, canopyPlanned }
+  if (options.canopyOnly) return { canopy: seated, lagoon: [], coveCount: 0, openCorridorShare: openShare, canopyPlanned }
 
   // ---------------------------------------------------------------------------
   // 2. FLOATING LAGOON FLORA: Tidewheel and Moonfire
@@ -442,7 +491,7 @@ export function* tropicLayoutSteps(
     }
   }
 
-  return { canopy: standing, lagoon, coveCount, openCorridorShare: openShare, canopyPlanned }
+  return { canopy: seated, lagoon, coveCount, openCorridorShare: openShare, canopyPlanned }
 }
 
 /** Use the same clearance while the tide is moving as when planting the settled shoreline. */

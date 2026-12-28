@@ -62,7 +62,7 @@ function flight() {
     startReturn: vi.fn(),
   })
   const shell = Object.assign(Object.create(Shell.prototype), {
-    game: { holdDraws: false }, ground: { staged: false }, overlay: { inert: false, style: { removeProperty: vi.fn() } },
+    game: { holdDraws: false }, ground: { staged: false }, overlay: Object.assign(new EventTarget(), { inert: false, style: { removeProperty: vi.fn() } }),
     audio: loadingAudio(), element: { classList: { add: vi.fn(), remove: vi.fn() } }, galaxy, abort: new AbortController(),
     descentPose: vi.fn(() => vi.fn()), waitForEntryWorld: vi.fn(async () => {}),
     warmEntryGraphics: vi.fn(async () => {}), releaseCursor: vi.fn(), closeMenu: vi.fn(), showHelp: vi.fn(),
@@ -170,6 +170,62 @@ it('returns a cancelled world switch to a usable lobby without preparing or reve
   expect(shell.audio.release).toHaveBeenCalledOnce()
 })
 
+it('stops drawing the galaxy once it has faded out over the world, and draws it again for the lobby (#904)', async () => {
+  const { shell, galaxy, page } = flight()
+  // As the real loop: one frame asks for the next while anything of it could be seen.
+  let frames = 0
+  galaxy.loop = () => { if (!galaxy.drawn) return; frames++; galaxy.frame = requestAnimationFrame(galaxy.loop) }
+  galaxy.present = { now: 600, resume: vi.fn() }
+  vi.spyOn(galaxy, 'descend').mockImplementation(async () => { galaxy.diving = true; return true })
+  const drawnIn = async (ms: number) => { const before = frames; await vi.advanceTimersByTimeAsync(ms); return frames - before }
+  const faded = (target: EventTarget, propertyName: string) => target.dispatchEvent(Object.assign(new Event('transitionend'), { propertyName }))
+  galaxy.loop()
+  // The fall is interrupted just after the fade.
+  let interrupted = false
+  shell.descentPose = vi.fn(() => () => { if (interrupted) throw new Error('interrupted') })
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  shell.say = vi.fn()
+  const arriving = shell.descent('desert', () => true)
+  await vi.advanceTimersByTimeAsync(300)
+  expect(shell.overlay.style.opacity).toBe('0')
+  expect(await drawnIn(160)).toBeGreaterThan(5)
+  faded(shell.overlay, 'filter')
+  expect(await drawnIn(160)).toBeGreaterThan(5)
+  faded(shell.overlay, 'opacity')
+  expect(await drawnIn(320)).toBe(0)
+  // Nothing else may start it while it cannot be seen: a resize or a return to the tab calls the loop itself.
+  galaxy.loop(); page.hidden = true; galaxy.loop(); page.hidden = false; galaxy.loop()
+  expect(await drawnIn(160)).toBe(0)
+  interrupted = true
+  await vi.advanceTimersByTimeAsync(16)
+  await arriving
+  // Shell called home(): the lobby is back, on one loop only, and its clocks do not jump.
+  expect(shell.overlay.inert).toBe(false)
+  expect(galaxy.present.resume).toHaveBeenCalledOnce()
+  const back = await drawnIn(160)
+  expect(back).toBeGreaterThan(5)
+  expect(back).toBeLessThanOrEqual(11)
+  // A late event of the old fade must not switch the lobby off.
+  faded(shell.overlay, 'opacity')
+  expect(await drawnIn(160)).toBeGreaterThan(5)
+})
+
+it('draws the galaxy again for the next flight, in or out (#904)', () => {
+  for (const go of ['descend', 'ascend', 'home'] as const) {
+    const { galaxy } = flight()
+    galaxy.present = { now: 600, resume: vi.fn() }
+    galaxy.loop = vi.fn(); galaxy.diving = true
+    galaxy.restUnseen()
+    expect(galaxy.drawn, go).toBe(false)
+    if (go === 'home') galaxy.home(); else galaxy[go]('no such world')
+    expect(galaxy.drawn, go).toBe(true)
+  }
+  // Only a galaxy that has flown down to a world rests: the lobby never does.
+  const { galaxy } = flight()
+  galaxy.restUnseen()
+  expect(galaxy.drawn).toBe(true)
+})
+
 it('takes gesture-only input immediately and joins from the lobby form once the flight is covered', () => {
   const { shell } = flight()
   vi.stubGlobal('matchMedia', () => ({ matches: false }))
@@ -256,13 +312,13 @@ it('keeps the ejected notice up until the player is back to read it', () => {
 
 it('keeps the default Alpine row title after entering a generated room', () => {
   const alpine = { id: 'alpine', recipe: 'alpine', label: 'Alpine', seed: canonicalSeed('alpine'), nameSeed: canonicalNameSeed('alpine') }
-  const shell = { galaxyWorlds: [alpine] } as unknown as Shell
+  const shell = { galaxyWorlds: [alpine], previews: { get: () => ({ seed: 7456, nameSeed: 6789 }) } } as unknown as Shell
   const name = (room: PublicRoomRow) => Shell.prototype['publicPlanetName'].call(shell, room)
   const anchor: PublicRoomRow = {
     recipeId: 'alpine', room: 'public-alpine', slot: 1,
     players: 1, active: 1, held: 0, capacity: 12, joinable: true,
   }
-  const canonicalTitle = worldName(alpine.nameSeed, alpine.seed)
+  const canonicalTitle = worldName(6789, 7456)
   const generatedSeeds = { seed: 42318, nameSeed: 88432 }
   const generatedTitle = worldName(generatedSeeds.nameSeed, generatedSeeds.seed)
   const generated: PublicRoomRow = {
@@ -444,6 +500,30 @@ it('draws distant waterfall mist through the main camera chain before a pinned e
   expect(other.layers.mask).toBe(1)
   expect(game.holdDraws).toBe(false)
   mist.clear()
+})
+
+it('builds the hidden mist of a world without falls together with the world, not in a draw before it (#1477)', async () => {
+  const mist: { made?: WaterfallMist } = {}
+  const { shell, entering } = entry([{
+    drawEntryMist: draw => mist.made!.drawCovered(draw),
+    precompileMeshes: () => [mist.made!.coveredMesh!],
+  }], async () => {})
+  const game = shell.game
+  game.camera = new PerspectiveCamera()
+  mist.made = new WaterfallMist(game.scene)
+  mist.made.set([], 2048)
+  mist.made.update(0, 0, 0)
+  const puff = mist.made.coveredMesh!, other = new Mesh()
+  game.scene.add(other)
+  const draws: { puff: boolean; world: boolean; covered: boolean }[] = []
+  game.postChain = { render: () => { draws.push({ puff: puff.visible, world: other.layers.mask !== 0, covered: !!game.holdDraws }) } }
+  await vi.advanceTimersByTimeAsync(16_000)
+  await entering
+  expect(draws.length).toBeGreaterThan(0)
+  expect(draws.every(draw => draw.world), 'no draw leaves the world out').toBe(true)
+  expect(draws.some(draw => draw.puff && draw.covered), 'its shaders are built under the cover').toBe(true)
+  expect(puff.visible).toBe(false)
+  mist.made.clear()
 })
 
 it('keeps a slow WebGL discovery and confirmation covered while both advance', async () => {
@@ -952,6 +1032,7 @@ it('paces confirmation draws with GPU drains and caps relief pre-warming at ther
     systems: [],
     scene,
     backend: 'webgpu',
+    camera: new PerspectiveCamera(), distantMeshes: new Map(),
     postChain,
     quality: {
       governor: { level: 3, auto: true, levelPinned: false },
@@ -1009,6 +1090,7 @@ it('overlaps warmCpuDuringBatch with WebGPU batch.ready(), emits Compiling graph
     systems: [system],
     scene,
     backend: 'webgpu',
+    camera: new PerspectiveCamera(), distantMeshes: new Map(),
     postChain,
     quality: { governor: { level: 3, auto: false, levelPinned: true } },
     renderer: {
@@ -1125,6 +1207,7 @@ it('skips unused shade=0 Low fleet warming during Medium+ cold entry while keepi
       systems: [{ drawCoveredLowFleet }],
       scene,
       backend: 'webgpu',
+      camera: new PerspectiveCamera(), distantMeshes: new Map(),
       postChain,
       quality: {
         governor: { level: entryLevel, auto: true, levelPinned: false },
@@ -1215,6 +1298,7 @@ it('keeps Desktop High relief warming on entry shading so Auto High->Medium->Min
       systems: [],
       scene,
       backend: 'webgpu',
+      camera: new PerspectiveCamera(), distantMeshes: new Map(),
       postChain,
       quality: {
         governor: { level: 3, auto: true, levelPinned: false },
@@ -1324,6 +1408,7 @@ it('dispatches WebGPU relief PostChain discovery ahead of small systems and dist
     systems: [fleetSystem, smallSystem],
     scene,
     backend: 'webgpu',
+    camera: new PerspectiveCamera(), distantMeshes: new Map(),
     postChain,
     confirmedVehicleLooks: () => new Set<string>(),
     drawVehicleLook: vi.fn(() => true),
@@ -1402,6 +1487,7 @@ it('pre-dispatches both shed and lower relief PostChain targets on unpinned Auto
     systems: [fleet],
     scene,
     backend: 'webgpu',
+    camera: new PerspectiveCamera(), distantMeshes: new Map(),
     postChain,
     confirmedVehicleLooks: () => new Set<string>(),
     drawVehicleLook: vi.fn(() => true),
@@ -1569,6 +1655,7 @@ it('skips full-fleet Minimal relief sweep when Minimal shares the base PostChain
       }],
       scene,
       backend: 'webgpu',
+      camera: new PerspectiveCamera(), distantMeshes: new Map(),
       postChain,
       quality: {
         governor: { level: 3, auto: true, levelPinned: false },

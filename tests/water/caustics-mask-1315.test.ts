@@ -245,7 +245,7 @@ describe('dry-ground caustics masking near rivers, waterfalls, and elevated lake
     const f16 = build(THREE.WGSLNodeBuilder, true)
     const f32 = build(THREE.WGSLNodeBuilder, false)
     const glsl = build(THREE.GLSLNodeBuilder, false)
-    expect(f16).toContain('applyCausticF16')
+    expect(f16).toContain('causticPatternWaves')
     expect(f16).toContain('inlandDepth')
     expect(f32).toContain('inlandDepth')
     expect(glsl).toContain('inlandDepth')

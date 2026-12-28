@@ -1,12 +1,13 @@
 import { BufferGeometry, Float32BufferAttribute, type Vector3 } from 'three/webgpu'
 import type { TerrainData } from './generate'
-import { KIND_ALPINE } from './settings'
+import { KIND_ALPINE, KIND_VOLCANIC } from './settings'
 import { smoothstep } from './noise'
 
 /** The last metre of water elevation settles into the stationary ice edge. */
 export const ICE_WAVE_BLEND = 1
 
 export function alpineIceWaveScale(line: number, level: number): number {
+  if (line === -Infinity) return 0
   return Number.isFinite(line) ? smoothstep(0, ICE_WAVE_BLEND, line - level) : 1
 }
 
@@ -15,7 +16,9 @@ export function terrainSnowHeight(data: Pick<TerrainData, 'settings' | 'layout'>
   return line >= 2 ? 1e6 : data.layout.summitHeight * line
 }
 
-export function alpineIceLine(data: Pick<TerrainData, 'settings' | 'layout'>): number {
+/** A frozen world has ice at every inland water elevation, even below sea level. */
+export function alpineIceLine(data: Pick<TerrainData, 'settings' | 'layout'>, frozen = false): number {
+  if (frozen && data.settings.kind !== KIND_VOLCANIC) return -Infinity
   return data.settings.kind === KIND_ALPINE && data.settings.alpineIceLine === 1 && data.settings.snowLine < 2
     ? terrainSnowHeight(data)
     : Infinity
@@ -29,6 +32,7 @@ type WaterParts = { ice?: BufferGeometry; water?: BufferGeometry }
  * Whole lakes and reaches keep their existing geometry and the caller retains ownership.
  */
 export function splitWaterAtIceLine(geometry: BufferGeometry, line: number): WaterParts {
+  if (line === -Infinity) return { ice: geometry }
   if (!Number.isFinite(line)) return { water: geometry }
   geometry.computeBoundingBox()
   const bounds = geometry.boundingBox!
@@ -105,6 +109,7 @@ export function splitWaterAtIceLine(geometry: BufferGeometry, line: number): Wat
  * clipped geometry when straddling `line`, or `null` when wholly at/above `line`.
  */
 export function liquidFallSheetAtIceLine(geometry: BufferGeometry, line: number): BufferGeometry | null {
+  if (line === -Infinity) return null
   if (!Number.isFinite(line)) return geometry
   const { ice, water } = splitWaterAtIceLine(geometry, line)
   if (ice && ice !== geometry) ice.dispose()
@@ -128,7 +133,17 @@ export class AlpineIceGround {
 
   clear(): void { this.cells.clear() }
 
-  add(geometry: BufferGeometry): void {
+  /** Everything `other` holds too: a lake or stream that stayed through a reshape (#542). */
+  merge(other: AlpineIceGround): this {
+    for (const [key, from] of other.cells) {
+      const cell = this.cells.get(key)
+      if (cell) cell.push(...from)
+      else this.cells.set(key, from.slice())
+    }
+    return this
+  }
+
+  add(geometry: BufferGeometry): this {
     const p = geometry.getAttribute('position')
     const index = geometry.getIndex()
     for (let i = 0; i < (index?.count ?? p.count); i += 3) {
@@ -150,6 +165,7 @@ export class AlpineIceGround {
         }
       }
     }
+    return this
   }
 
   heightAt(x: number, z: number, normal?: Vector3): number {
@@ -179,6 +195,24 @@ export class AlpineIceGround {
 
 /** Metres a stream's ice passes below a frozen lake's, so the two never share a depth. */
 export const STREAM_TUCK = 0.05
+
+/** Metres over which a spring pool's ice thins out toward its rim. */
+const POOL_THIN = 1.6
+
+/**
+ * Let a spring pool's ice thin to nothing at the rim of its disc, over the stream's own ice, which runs on under it to
+ * the pool's middle: the two are one sheet with no line across it (#1383). `edge` is the stream ice's clearance from
+ * its bank, read against the distance from its middle (`uv.x`), which on a pool is a place in the world.
+ */
+export function thinPoolIce(ice: BufferGeometry): void {
+  const p = ice.getAttribute('position'), uv = ice.getAttribute('uv'), edge = ice.getAttribute('edge')
+  // buildStillSurface stores the centre first and the outer ring last.
+  const x = p.getX(0), z = p.getZ(0), radius = Math.hypot(p.getX(p.count - 1) - x, p.getZ(p.count - 1) - z)
+  for (let i = 0; i < p.count; i++) {
+    const share = Math.min(0.98, Math.max(0, (radius - Math.hypot(p.getX(i) - x, p.getZ(i) - z)) / POOL_THIN))
+    edge.setX(i, 1.25 + Math.max(0.4, Math.abs(uv.getX(i))) * share / (1 - share))
+  }
+}
 
 /**
  * End a frozen stream at the lakes it runs out of and into (#829). Its ribbon is carried on over

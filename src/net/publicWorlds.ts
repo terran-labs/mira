@@ -1,4 +1,5 @@
-import { createdPublicRoom } from '../../shared/publicRooms'
+import { PUBLIC_EMPTY_MS, createdPublicRoom } from '../../shared/publicRooms'
+import { randomPublicPlanet } from '../../shared/publicWorldIdentity'
 import type { RecipeId } from '../../shared/recipes'
 import { sessionStore } from '../core/safeStorage'
 import { randomNameSeed } from '../world/worldName'
@@ -29,6 +30,16 @@ export class PublicWorldError extends Error {
   constructor(readonly code: PublicWorldErrorCode) {
     super('The public world request could not be completed.')
   }
+}
+
+/**
+ * The world a page offers a planet's public room when it connects. The room takes it only if nobody
+ * is there. After `awayMs` cut off the room has let its planet go, so a new one is offered, as on
+ * any visit (#1464). Not while a base this player built stands on the one they are looking at
+ * (`ownBase`): a dropped connection is no visit, and it would take the ground from under it (#542).
+ */
+export function publicOffer(shown: PublicWorldSeeds, awayMs: number, ownBase: boolean): PublicWorldSeeds {
+  return awayMs >= PUBLIC_EMPTY_MS && !ownBase ? randomPublicPlanet() : shown
 }
 
 async function publicWorldRequest(path: string, init: RequestInit): Promise<unknown> {

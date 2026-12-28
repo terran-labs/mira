@@ -1,3 +1,4 @@
+import { worldLavaAltitude } from '../../../../shared/params'
 import { wrapDelta } from '../../../../shared/wrap'
 import { drain, type SliceStep } from '../../../core/sliced'
 import type { TerrainData } from '../../terrain/generate'
@@ -8,6 +9,7 @@ import { legOn, turnOnSpot, type CreaturePlan, type GaitSpec, type MemberSpec } 
 import type { CreatureGround } from '../pose'
 import { plantClearance, type WorldPlant } from '../plantClearance'
 import { SHORT_DRIVE, type Arrival } from '../arrival'
+import type { HomeRecipe } from '../home'
 import { tortoiseLegs } from './models/basaltTortoise'
 
 interface Point { x: number; z: number }
@@ -51,6 +53,8 @@ function* warmBank(data: TerrainData, land: CreatureGround, sea: number,
   /** `inView` is for a home in a base's own yard. Anywhere, `Arrival` keeps it off all that is built and the way a vehicle first drives. */
   const allowed = (p: Point, offRoad = 12 + margin, inView = false, room = margin) => {
     if (Math.max(Math.abs(p.x), Math.abs(p.z)) > half - room - cell) return false
+    // Asked although a road or a plant may decide: whoever notes what this plan read hears of the places it passed over (#542).
+    land(p.x, p.z)
     const road = data.roadDist[Math.round((p.z + half) / cell) * resolution + Math.round((p.x + half) / cell)]
     if (road < offRoad + cell * diagonal) return false
     for (const pad of data.layout.spawns) if (distance2(p, pad) < square(26 + room)) return false
@@ -66,6 +70,7 @@ function* warmBank(data: TerrainData, land: CreatureGround, sea: number,
   const dry = (x: number, z: number, y: number) => y > lavaSurfaceAt(data.lava, x, z, sea) + .75
   const safe = (a: Point, b: Point, offRoad?: number, inView = false, room = margin) => {
     const length = Math.sqrt(distance2(a, b)), hx = (b.x - a.x) / length, hz = (b.z - a.z) / length
+    land(a.x, a.z); land(b.x, b.z)
     // So much free round every point of the walk is room enough past its ends. The older homes keep as much again there, and stay where they are.
     const close = room < margin, at = (on: number) => allowed({ x: a.x + hx * on, z: a.z + hz * on }, offRoad, inView, room)
     if (close && !(at(0) && at(length))) return false
@@ -190,4 +195,15 @@ export function* planVolcanicSteps(data: TerrainData, land: CreatureGround, sea:
   }
   const stops = bank.map(p => ({ ...p, activity: 'rest' as const }))
   return { groups: [{ id: 0, stops, members, cycle: 2 * half, phase: hash2(0, 3, data.seed) / 0x100000000 * half }] }
+}
+
+/** Where they live, in a world somebody may have shaped (home.ts). */
+export const TORTOISES: HomeRecipe<CreaturePlan> = {
+  family: 'basalt tortoises',
+  plan: ({ data, sampler, clear, arrival, plants }) => planVolcanicSteps(data, (x, z) => sampler.heightAt(x, z), worldLavaAltitude.value, clear, arrival, plants),
+  stands({ groups: [{ stops: [a, b] }] }, untouched) {
+    const steps = Math.ceil(Math.sqrt(distance2(a, b)) / 4)
+    for (let i = 0; i <= steps; i++) if (!untouched(a.x + (b.x - a.x) * i / steps, a.z + (b.z - a.z) * i / steps, 7.5)) return false
+    return true
+  },
 }

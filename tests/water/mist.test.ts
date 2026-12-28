@@ -1,5 +1,5 @@
 import { BackSide, DoubleSide, Group, type InstancedBufferGeometry, Mesh } from 'three/webgpu'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WaterfallMist, fallsFromRivers, waterfallMist } from '../../src/world/water/mist'
 
 describe('WaterfallMist', () => {
@@ -7,7 +7,7 @@ describe('WaterfallMist', () => {
     waterfallMist.value = waterfallMist.def.default
   })
 
-  it('keeps the submitted plume for unchanged falls and removes it when the last fall disappears', () => {
+  it('keeps the submitted plume for unchanged falls and shows nothing once the last fall disappears', () => {
     const group = new Group(), mist = new WaterfallMist(group)
     const fall = { x: 4, y: 0, z: 1, height: 12 }
     mist.set([fall], 2048)
@@ -18,7 +18,33 @@ describe('WaterfallMist', () => {
     expect(group.children[0]).toBe(plume)
     expect(plume.material).toBe(material)
     mist.set([], 2048)
+    mist.update(0.1, 4, 1)
+    expect(group.children.filter(child => child.visible)).toHaveLength(0)
+    mist.clear()
     expect(group.children).toHaveLength(0)
+  })
+
+  // Found building the first river of a world (#542): its waterfall built a shader in view.
+  it('a world without falls has the mist of its first one ready, and never shows it', () => {
+    const group = new Group(), mist = new WaterfallMist(group)
+    mist.set([], 2048)
+    // The world's covered draw shows it (tests/ui/covered-entry.test.ts): it gets no draw of its own first (#1477).
+    const draw = vi.fn()
+    mist.drawCovered(draw)
+    expect(draw).not.toHaveBeenCalled()
+    mist.update(0.1, 0, 0)
+    expect(mist.coveredMesh!.visible).toBe(false)
+    const puff = mist.coveredMesh!, material = puff.material
+    const attributes = Object.keys(puff.geometry.attributes)
+    mist.set([{ x: 4, y: 0, z: 1, height: 12 }], 2048)
+    mist.update(0.1, 0, 0)
+    expect(mist.coveredMesh!.visible).toBe(true)
+    // What was built behind the veil is what draws: the same mesh, material and inputs. A copy of
+    // any of them is a new shader to the renderer.
+    expect(mist.coveredMesh).toBe(puff)
+    expect(puff.material).toBe(material)
+    expect(Object.keys(puff.geometry.attributes)).toEqual(attributes)
+    expect(puff.geometry.getAttribute('mistOrigin').getX(0)).toBe(4)
   })
 
   // #943: each level change made a new material, so the mist's shader was built in view.

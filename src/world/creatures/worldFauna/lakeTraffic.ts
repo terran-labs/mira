@@ -66,7 +66,7 @@ export function* besideDeer(herd: CreatureGroup, { home }: GroupSpec, size: numb
 
 /** Both otters trace the same figure eight with different phases. Its
  * largest half spans along and across the log are 5.2 and 1.55 metres. */
-export function besideOtters({ otterHome: home, sunkenLogs: [log] }: ResolvedFreshwaterHabitat, size: number): Clear {
+export function besideOtters({ otterHome: home, otterLog: log }: ResolvedFreshwaterHabitat, size: number): Clear {
   if (!home) return () => true
   const cx = log ? (log.start.x + log.end.x) / 2 : home.x
   const cz = log ? (log.start.z + log.end.z) / 2 : home.z

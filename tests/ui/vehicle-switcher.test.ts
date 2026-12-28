@@ -146,9 +146,13 @@ it('switches to the chosen vehicle in place and mounts config + palette controls
   const swatches = tintWrap!.children.filter(c => c.className === 'wi-swatch')
   expect(swatches.map(s => s.children[1]?.textContent)).toEqual(['Body', 'Accent', 'Trim', 'Skin Tone'])
   expect(swatches.map(s => s.children[0]?.value)).toEqual([resumedTint.body, resumedTint.accent, resumedTint.trim, '#ef7719'])
-  const tones = tintWrap!.children.find(c => c.className === 'wi-skin-tones')!
-  expect(tones.children[0].attrs['aria-pressed']).toBe('true')
-  tones.children[1].listeners.click[0]()
+  expect(tintWrap!.children.some(c => c.className === 'wi-skin-tones')).toBe(false)
+  const skin = swatches[3].children[0]
+  expect(swatches[3].tag).toBe('label')
+  expect(skin.type).toBe('color')
+  expect(skin.dataset.tint).toBe('skin')
+  skin.value = '#e7b676'
+  skin.listeners.input[0]()
   expect(shell.setTint).toHaveBeenCalledWith('skin', '#e7b676')
   const actions = tintWrap!.children.find(c => c.className === 'wi-tint-actions')!
   expect(actions.children.map(c => c.className)).toEqual(['wi-randomize', 'wi-palette'])

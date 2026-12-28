@@ -7,7 +7,7 @@
  * By day, or with `bases.nightLights` at 0, a fragment pays one comparison.
  *
  * The beacon needs to know where each base's tallest point is: one per-object uniform read from
- * the base root's `userData` (`BEACON_KEY`).
+ * the base root's `userData` (`BEACON_KEY`), as the build-in sweep reads its own (baseArrival.ts).
  */
 import * as THREE from 'three/webgpu'
 import { Fn, If, cos, float, mix, normalLocal, positionLocal, sin, smoothstep, uniform, vec2, vec3 } from 'three/tsl'
@@ -47,7 +47,7 @@ export function nightLevel(daylight: number): number {
 
 /**
  * Light to add to the solid material's emissive. `tone` is the vertex colour and `emissive`
- * the role's own glow strength (`aSurface.z`): the landing lights are the glow inlays that
+ * the role's own glow strength (its surface's third number): the landing lights are the glow inlays that
  * face up, so no vertex data is added for them.
  */
 export function nightSolidGlow(

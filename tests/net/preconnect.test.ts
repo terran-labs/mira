@@ -150,7 +150,7 @@ describe('non-visual room WebSocket preconnect during galaxy descent (#151)', ()
       const shell = Object.assign(Object.create(Shell.prototype), {
         game: { holdDraws: false, prefetchEntryFleet: vi.fn() },
         ground: { staged: false, ready: true },
-        overlay: { inert: false, style: { removeProperty: vi.fn() } },
+        overlay: Object.assign(new EventTarget(), { inert: false, style: { removeProperty: vi.fn() } }),
         audio: { holdLoadingAudio: vi.fn(() => release), cutLoadingFade: vi.fn() },
         element: { classList: { add: vi.fn(), remove: vi.fn() } },
         galaxy,

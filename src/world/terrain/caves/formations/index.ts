@@ -1,21 +1,21 @@
 import * as THREE from 'three/webgpu'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../../../core/physics'
 import { defineParam } from '../../../../../shared/params'
 import { qualityLevel, resolvedQualityProfile } from '../../../../core/quality'
 import { freezeMatrix } from '../../../staticMatrix'
 import type { TerrainData } from '../../generate'
 import type { CavernPlacement } from '../cavernShape'
-import type { CavernVolume } from '../cavernVolume'
+import type { WorkerCaves } from '../caveWorkerClient'
+import { isSubmergedCavern } from '../seaCaveLayout'
 import { buildFindGeometry, type CaveFind, type FindGeometryData } from '../caveFinds'
 import { mineralSpring } from '../mineralSpring'
-import {
-  type BiomeWonderPalette,
-  WonderBuilder,
-  type WonderLod,
-  indexCavernRockSurface,
-  paletteForCavern,
-} from './types'
-import { type SpeleothemSite, buildSpeleothems, planSpeleothems } from './speleothems'
-import { isFeaturePermitted, resolveBiomeContext } from '../../../biomeCanon'
+import { WonderBuilder, paletteForCavern, type WonderLod } from './types'
+import { buildSpeleothems } from './speleothems'
+import { HallArrival } from './hallArrival'
+import { shadeSand } from './hallSand'
+import { canGrowHall, planStone, type CavernWondersPlan, type HallStone, type HallVolume } from './hallStone'
+
+export type { CavernWondersPlan } from './hallStone'
 
 export {
   WONDER_MODE_STONE,
@@ -33,12 +33,6 @@ export const caveDripstoneDensity = defineParam({
 
 export interface CavernWondersCounts {
   speleothems: number
-}
-
-export interface CavernWondersPlan {
-  placement: CavernPlacement
-  palette: BiomeWonderPalette
-  speleothems: SpeleothemSite[]
 }
 
 export interface BuiltCavernWondersGeometry extends FindGeometryData {
@@ -61,44 +55,52 @@ export function wonderLodForCurrentQuality(): WonderLod {
 export function planCavernWonders(
   data: TerrainData,
   c: CavernPlacement,
-  volume: CavernVolume,
+  volume: HallVolume,
 ): CavernWondersPlan {
-  const palette = paletteForCavern(data.settings.look, c)
-  // Calcite in hot basalt/obsidian passages reads as a luminous orange spike
-  // under lava bounce. Leave molten vaults as exposed host rock (#1296).
-  const density = caveDripstoneDensity.value
-  const hotChamber = (c.volcanicGlow ?? 0) > 0 || Boolean(c.magmaPool)
-  if (density <= 0 || hotChamber || !isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'geology:cave-dripstone')) {
-    return { placement: c, palette, speleothems: [] }
+  const ready = volume.hall
+  if (ready && ready.lod === wonderLodForCurrentQuality() && ready.density === caveDripstoneDensity.value) {
+    return { placement: c, palette: paletteForCavern(data.settings.look, c), speleothems: [], ready }
   }
-  const buckets = indexCavernRockSurface(c, volume)
-  const sites = planSpeleothems(c, buckets)
-  return { placement: c, palette, speleothems: sites.filter(site => site.seed / 0x100000000 < density) }
+  const plan = planStone(data, c, volume, caveDripstoneDensity.value)
+  plan.waiting = volume.hall !== null && !!plan.rock && canGrowHall(c)
+  return plan
 }
 
 export function buildCavernWondersGeometry(
   plan: CavernWondersPlan,
   lod: WonderLod,
+  builder = new WonderBuilder(),
 ): BuiltCavernWondersGeometry {
-  const bd = new WonderBuilder()
+  const bd = builder
   const c = plan.placement
   const pal = plan.palette
 
-  const speleothems = buildSpeleothems(bd, c, plan.speleothems, pal, lod)
+  const speleothems = buildSpeleothems(bd, c, plan.speleothems, pal, lod, plan.rock, plan.ground)
   return { ...bd.data(), counts: { speleothems } }
 }
 
-function meshOf(g: FindGeometryData, material: THREE.Material, name: string): THREE.Mesh {
+function geometryOf(g: FindGeometryData | HallStone, name: string): THREE.BufferGeometry {
   const geo = new THREE.BufferGeometry()
   geo.name = name
   geo.setAttribute('position', new THREE.BufferAttribute(g.positions, 3))
   geo.setAttribute('normal', new THREE.BufferAttribute(g.normals, 3))
-  geo.setAttribute('color', new THREE.BufferAttribute(g.colors, 3))
-  geo.setAttribute('findAttr', new THREE.BufferAttribute(g.attrs, 4))
+  if ('rockData' in g) {
+    // Float32BufferAttribute copies even when passed a Float32Array. Keep the worker's storage.
+    geo.setAttribute('cavernData', new THREE.BufferAttribute(g.rockData, 4))
+    geo.setAttribute('caveFill', new THREE.BufferAttribute(g.fill, 1))
+    geo.setAttribute('caveMouth', new THREE.BufferAttribute(g.mouth, 1))
+  } else {
+    geo.setAttribute('color', new THREE.BufferAttribute(g.colors, 3))
+    geo.setAttribute('findAttr', new THREE.BufferAttribute(g.attrs, 4))
+  }
   geo.setIndex(new THREE.BufferAttribute(g.indices, 1))
   geo.computeBoundingSphere()
   geo.computeBoundingBox()
-  const mesh = new THREE.Mesh(geo, material)
+  return geo
+}
+
+function meshOf(g: FindGeometryData | HallStone, material: THREE.Material, name: string): THREE.Mesh {
+  const mesh = new THREE.Mesh(geometryOf(g, name), material)
   mesh.name = name
   mesh.castShadow = false
   mesh.receiveShadow = resolvedQualityProfile() !== 'mobile'
@@ -110,9 +112,17 @@ function meshOf(g: FindGeometryData, material: THREE.Material, name: string): TH
 export class CavernWondersObject extends THREE.Group {
   readonly spring?: ReturnType<typeof mineralSpring>
   readonly levelMeshes: THREE.Mesh[] = []
-  readonly triangles: number
+  private solid?: HallStone['solid']
+  private collider?: RAPIER.Collider
+  private world?: RAPIER.World
+  private tileX = 0
+  private tileZ = 0
+  hangingRoots: Readonly<WonderBuilder['hangingRoots']>
+  readonly hall?: HallArrival
+  private restoreSand?: () => void
+  triangles: number
   readonly drawCalls: number
-  readonly level: WonderLod
+  level: WonderLod
   readonly counts: CavernWondersCounts
 
   constructor(
@@ -123,23 +133,66 @@ export class CavernWondersObject extends THREE.Group {
     visible: boolean,
     lod: WonderLod = wonderLodForCurrentQuality(),
     finds: CaveFind[] = [],
-    volume?: CavernVolume,
+    volume?: HallVolume,
+    host?: THREE.Mesh,
+    worker?: WorkerCaves | null,
   ) {
     super()
     this.name = 'cavern-wonders'
     this.level = lod
-    const stone = buildCavernWondersGeometry(plan, lod)
-    const g = finds.length ? buildFindGeometry(finds, lod === 0 ? 0 : 1, stone) : stone
-    this.counts = stone.counts
+    const ready = host && plan.ready
+    this.solid = ready?.solid
+    if (ready && host) this.restoreSand = shadeSand(host.geometry, ready.sand)
+    const builder = new WonderBuilder()
+    const local = ready ? undefined : buildCavernWondersGeometry(plan, lod, builder)
+    this.hangingRoots = ready?.hangingRoots ?? builder.hangingRoots
+    this.counts = { speleothems: ready?.speleothems ?? local!.counts.speleothems }
+    const stoneTris = ready ? ready.indices.length / 3 : local!.triangles
+    // A reload inside a hall can need solid rock before the worker answers.
+    // Keep the usual dripstones until the complete draw can replace them.
+    const wait = worker && plan.waiting
+    if (host && (stoneTris || wait)) {
+      const mesh = meshOf(ready ?? local!, host.material as THREE.Material, `cavern-dripstone-lod${lod}`)
+      if (!ready) {
+        const g = mesh.geometry
+        g.deleteAttribute('color')
+        g.deleteAttribute('findAttr')
+        const submerged = isSubmergedCavern(plan.placement)
+        g.setAttribute('cavernData', new THREE.Float32BufferAttribute(builder.rockData, 4))
+        g.setAttribute('caveFill', new THREE.Float32BufferAttribute(submerged ? builder.fill.length : builder.fill, 1))
+        g.setAttribute('caveMouth', new THREE.Float32BufferAttribute(submerged ? builder.mouth.length : builder.mouth, 1))
+      }
+      mesh.userData = host.userData
+      this.add(mesh)
+      this.levelMeshes.push(mesh)
+    }
+    const g = finds.length ? buildFindGeometry(finds, lod === 0 ? 0 : 1, host ? undefined : local) : host ? null : local
     if (volume && plan.placement.mineralPool) {
       this.spring = mineralSpring(plan.placement, volume)
       this.add(this.spring)
     }
-    this.triangles = g.triangles
-    if (g.triangles > 0) {
+    this.triangles = (g?.triangles ?? 0) + (host ? stoneTris : 0)
+    if (g && g.triangles > 0) {
       const mesh = meshOf(g, material, `cavern-wonders-lod${lod}`)
       this.add(mesh)
       this.levelMeshes.push(mesh)
+    }
+    if (host && worker?.whenHall && (wait || ready)) {
+      const mesh = this.levelMeshes[0]
+      this.hall = new HallArrival(worker, plan.placement, stone => {
+        const old = mesh.geometry
+        this.solid = stone.solid
+        this.restoreSand?.()
+        this.restoreSand = shadeSand(host.geometry, stone.sand)
+        if (this.world) this.attachStone(this.world, this.tileX, this.tileZ)
+        mesh.name = `cavern-dripstone-lod${stone.lod}`
+        mesh.geometry = geometryOf(stone, mesh.name)
+        this.triangles += (stone.indices.length - old.index!.count) / 3
+        old.dispose()
+        this.level = stone.lod
+        this.hangingRoots = stone.hangingRoots
+        this.counts.speleothems = stone.speleothems
+      }, ready, plan.deferred)
     }
     this.drawCalls = this.levelMeshes.length + Number(!!this.spring)
     this.visible = visible
@@ -148,9 +201,35 @@ export class CavernWondersObject extends THREE.Group {
     this.updateMatrixWorld(true)
   }
 
+  get hasColumns(): boolean { return !!this.solid }
+
+  /** Prepared meshes have no collision until the near cave is actually installed. */
+  attachStone(world: RAPIER.World, x: number, z: number): void {
+    this.world = world
+    this.tileX = x
+    this.tileZ = z
+    if (!this.solid) return
+    const { vertices, indices } = this.solid
+    const next = world.createCollider(RAPIER.ColliderDesc.trimesh(vertices, indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
+      .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(1).setTranslation(x, 0, z))
+    if (this.collider?.isValid()) world.removeCollider(this.collider, true)
+    this.collider = next
+  }
+
+  placeStone(x: number, z: number): void {
+    this.tileX = x
+    this.tileZ = z
+    this.collider?.setTranslation({ x, y: 0, z })
+  }
+
   dispose(): void {
+    if (this.collider?.isValid()) this.world?.removeCollider(this.collider, true)
+    this.collider = undefined
+    this.world = undefined
+    this.hall?.dispose()
+    this.restoreSand?.()
+    this.restoreSand = undefined
     this.spring?.geometry.dispose()
-    this.spring?.material.dispose()
     for (const m of this.levelMeshes) m.geometry.dispose()
   }
 }

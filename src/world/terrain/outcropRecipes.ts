@@ -22,6 +22,8 @@ import { nearCavern } from './caves/cavernLayout'
 import { ZONE_BANDS, zoneTop } from './elevationZones'
 import { plannedTrees, TREE_STRIDE } from './forest'
 import type { TerrainData } from './generate'
+import { laidOnceSteps, madeGround, settled, skirtLeft } from './madeGround'
+import { onGraniteShelf } from './alpineGeo/shelfKeepOut'
 import { hash2, lerp, subSeed } from './noise'
 import { distanceToPolylineCapped } from './raster'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
@@ -102,11 +104,16 @@ function buildTreeGrid(trees: Float32Array, size: number) {
  * granite cliff-wall assemblies and monumental 3D outcroppings for Alpine revision 1.
  * Strictly returns `[]` for revision 0 and non-Alpine worlds.
  */
-export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSampler): TerrainOutcropping[] {
-  return drain(plantingSteps(data, sampler))
+/** An Alpine world's outcrops, on its ground as it now is (madeGround.ts). */
+export function plantAlpineOutcroppings(data: TerrainData, now: HeightSampler): TerrainOutcropping[] {
+  return drain(plantingSteps(data, now))
 }
 
-function* plantingSteps(data: TerrainData, sampler: HeightSampler): Generator<SliceStep, TerrainOutcropping[]> {
+function* plantingSteps(data: TerrainData, now: HeightSampler): Generator<SliceStep, TerrainOutcropping[]> {
+  const laid = yield* laidOnceSteps(now, 'outcrops', () => layAlpineOutcroppings(data.made ?? data, madeGround(now)))
+  return settled(now, 'outcrops', laid, ROAD_FLAT_HALF + 6, skirtLeft)
+}
+function* layAlpineOutcroppings(data: TerrainData, sampler: HeightSampler): Generator<SliceStep, TerrainOutcropping[]> {
   if (!hasGlacialLandform(data) || !isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'geology:alpine-outcrops')) return []
 
   const seed = subSeed(data.seed, 7629)
@@ -176,6 +183,8 @@ function* plantingSteps(data: TerrainData, sampler: HeightSampler): Generator<Sl
     const x = wrapCoord(rawX, size)
     const z = wrapCoord(rawZ, size)
     const radius = Math.max(sx, sz) * 1.12
+    // Granite shelves and their approaches stay open (#820).
+    if (onGraniteShelf(data, x, z, radius)) return null
 
     // Keep clear of spawn pad (+15 m beyond keepOut, and clear of the full 53 m arrival shelf).
     if (Math.hypot(wrapDelta(x, pad.x, size), wrapDelta(z, pad.z, size)) < padMinDist + radius) return null

@@ -20,7 +20,7 @@ import { generateTerrain, type TerrainData } from '../../src/world/terrain/gener
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { createTerrainColliders } from '../../src/world/terrain/collider'
-import { type CavernPlacement, centreline, floorAt, isSpringOutlet, toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { type CavernPlacement, centreline, floorAt, toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { isCoastalGrotto, isSubmergedCavern } from '../../src/world/terrain/caves/seaCaveLayout'
 import { supportBelowAt } from '../../src/world/terrain/caves/realHoles'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
@@ -122,7 +122,7 @@ export function terrainMouths(planet: string, seed: number): { mouths: Mouth[]; 
 }
 
 /** A real vehicle on the real terrain and cave colliders, settled at local `s0` facing into the cave or out of it. */
-function rig(m: Mouth, kind: VehicleKind, config: number, gravity: number, s0: number, y0: number, intoCave: boolean, cross = false) {
+export function rig(m: Mouth, kind: VehicleKind, config: number, gravity: number, s0: number, y0: number, intoCave: boolean, cross = false) {
   const exit = m.exit
   const h = harness(gravity, false)
   const c = m.cave
@@ -213,11 +213,10 @@ export const EXIT_REACH = 26
 const EXIT_START_IN = 4
 
 /**
- * The caves a driver can walk in and out of: every kind but the sea's, which are full of water,
- * and spring outlets, which a stream runs out of over a falls.
+ * The caves a driver can walk in and out of: every kind but the sea's, which are full of water.
  */
 export function dryMouth(m: Mouth): boolean {
-  return !seaOnly(m.cave) && !isSpringOutlet(m.cave)
+  return !seaOnly(m.cave)
 }
 
 /**

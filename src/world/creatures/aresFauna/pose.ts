@@ -25,6 +25,15 @@ const ease = (x: number) => { const k = clamp01(x); return k * k * (3 - 2 * k) }
 const mod = (x: number, d: number) => ((x % d) + d) % d
 /** From angle a toward b by the short way. */
 const turnTo = (a: number, b: number, k: number) => a + atan2(sin(b - a), cos(b - a)) * k
+/**
+ * The heading one frame on: `want` itself when it is within `step` of the last one drawn, else that much of the way.
+ * The timetable can ask for any turn in no time: a car's stop moves a tumbler's arc, a skimmer all but stands still
+ * and flies back the way it came. No animal turns its body round in a frame for it (#1148).
+ */
+export function turnAtMost(was: number, want: number, step: number): number {
+  const left = atan2(sin(want - was), cos(want - was))
+  return abs(left) <= step ? want : was + (left < 0 ? -step : step)
+}
 
 export type Ground = (x: number, z: number) => number
 
@@ -127,6 +136,12 @@ function flatState(plan: AresPlan, index: number, i: number, at: number, out: Fl
   return out
 }
 
+/** Its tilt along the sand for the heading it has. A ball has none. */
+export function tumblerSlope({ x, z, yaw, curl }: TumblerState, ground: Ground): number {
+  const fx = cos(yaw), fz = -sin(yaw)
+  return atan((ground(x + fx * .4, z + fz * .4) - ground(x - fx * .4, z - fz * .4)) / .8) * (1 - curl)
+}
+
 /**
  * Tumbler `i` at room time `t`. `gaze`, when given, is something worth a look (a vehicle going
  * by): a standing tumbler turns its head to it, and `peek` says a piled one may open enough to
@@ -157,8 +172,7 @@ export function tumblerPose(plan: AresPlan, i: number, t: number, ground: Ground
   }
   out.speed = hi > lo ? sqrt((flat.x - bx) ** 2 + (flat.z - bz) ** 2) / (hi - lo) : 0
   out.y = ground(x, z)
-  const fx = cos(yaw), fz = -sin(yaw)
-  out.slope = atan((ground(x + fx * .4, z + fz * .4) - ground(x - fx * .4, z - fz * .4)) / .8) * (1 - out.curl)
+  out.slope = tumblerSlope(out, ground)
   // Looking about: a slow sweep with holds, each on its own beat.
   const beat = local * .9 + i * 1.7
   out.lookYaw = .6 * sin(beat) * ease(abs(sin(beat * .5)) * 2.2) * look
@@ -273,9 +287,10 @@ export function escortArc(plan: AresPlan, start: number, who: number, v: Driver)
 }
 
 /**
- * Skimmer at room time t, including any arc alongside a passing driver.
+ * Skimmer at room time t, including any arc alongside a passing driver. `was`, when given, is the heading it was
+ * last drawn at, and `step` the most it may turn from there.
  */
-export function skimmerPose(plan: AresPlan, j: number, t: number, hour: number, ground: Ground, out: SkimmerState, ride?: Escort): SkimmerState {
+export function skimmerPose(plan: AresPlan, j: number, t: number, hour: number, ground: Ground, out: SkimmerState, ride?: Escort, was?: number, step = 0): SkimmerState {
   const night = nightShare(hour), me = plan.skimmers[j]
   const D = ride ? .02 : .3
   skimmerSpot(plan, j, t - D, night, spot, ride)
@@ -287,9 +302,12 @@ export function skimmerPose(plan: AresPlan, j: number, t: number, hour: number, 
   const v1x = spot.x - x0, v1z = spot.z - z0, v2x = x2 - spot.x, v2z = z2 - spot.z
   const speed = sqrt((x2 - x0) ** 2 + (z2 - z0) ** 2) / (2 * D)
   const settle = ease((night - .92) / .08)
-  const facing = heading(me.inX, me.inZ)
-  const flying = speed > .02 ? heading(x2 - x0, z2 - z0) : facing
-  const yaw = turnTo(flying, facing, ease((night - .7) / .3))
+  // From the way it flies to the way it will rest. Mix the two directions, not the angle between them: that
+  // changes sides as they pass opposite, and the body jumped with it. Flight counts for less as it dies away (#1148).
+  const rest = ease((night - .7) / .3), fly = (1 - rest) / (2 * D * max(speed, .2))
+  const wayX = (x2 - x0) * fly + me.inX * rest, wayZ = (z2 - z0) * fly + me.inZ * rest
+  const want = wayX || wayZ ? heading(wayX, wayZ) : heading(me.inX, me.inZ)
+  const yaw = was === undefined ? want : turnAtMost(was, want, step)
   // Bank into the turn: the heading's rate, by how fast it is going.
   const a1 = atan2(v1z, v1x), a2 = atan2(v2z, v2x)
   const rate = speed > .2 ? atan2(sin(a2 - a1), cos(a2 - a1)) / D : 0

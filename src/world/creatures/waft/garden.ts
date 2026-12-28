@@ -11,22 +11,23 @@ import { worldVehicles } from '../../people'
 import { seaSettled } from '../../seaLevel'
 import { dayNow } from '../../sky/dayCycle'
 import type { GrottoSite } from '../../terrain/Grottos'
-import { materializationPointOf } from '../../terrain/spawn'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { Arrival } from '../arrival'
+import { homeOf, homeSteps, staysHome } from '../home'
+import { keepsake } from '../keepsakes'
 import { memberOf, type Whereabouts } from '../meet'
 import type { WorldFaunaContext } from '../worldFauna'
 import { bodySteps, type createBody } from './body'
-import { plantBedSteps } from './plant'
+import { WAFT_HOME } from './plant'
 import { CROWN_HEIGHT } from './rig'
-import { COMPANION, planGardenSteps, type planGarden } from './route'
+import { COMPANION, gardenRouteSteps, type gardenRoute } from './route'
 
 // A tilted disc can disappear into a ridge, cutting the light in a
 // straight line. Follow the drawn terrain on its own cell diagonals.
 // Only the centre of the falloff moves between grid crossings.
-function groundLight(ctx: WorldFaunaContext, light: ReturnType<typeof createBody>['light']) {
+function groundLight(ctx: WorldFaunaContext, light: ReturnType<typeof createBody>['light'], which: number) {
   const { drawnGround, sampler } = ctx
   const cell = ctx.data.cell || .5, radius = 2.75
   const pitch = cell / 2 ** Math.max(0, Math.round(Math.log2(cell / .5)))
@@ -35,14 +36,17 @@ function groundLight(ctx: WorldFaunaContext, light: ReturnType<typeof createBody
   geometry.rotateX(-Math.PI / 2)
   const vertices = geometry.getAttribute('position')
   const patch = { spacing: 0, relief: 0, morph: 0 }
-  const centre = uniform(new Vector2()), strength = uniform(0)
-  const mat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending,
-    polygonOffset: true, polygonOffsetFactor: -2 })
-  const delta = positionGeometry.xz.sub(centre)
-  const fade = delta.dot(delta).div(radius * radius).oneMinus().max(0)
-  mat.colorNode = light
-  mat.opacityNode = fade.mul(fade).mul(strength)
-  applyCurve(mat)
+  const lit = keepsake('ground light ' + which, () => {
+    const centre = uniform(new Vector2()), strength = uniform(0)
+    const mat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: AdditiveBlending,
+      polygonOffset: true, polygonOffsetFactor: -2 })
+    const delta = positionGeometry.xz.sub(centre)
+    const fade = delta.dot(delta).div(radius * radius).oneMinus().max(0)
+    mat.colorNode = light
+    mat.opacityNode = fade.mul(fade).mul(strength)
+    applyCurve(mat)
+    return { mat, centre, strength, dispose() { mat.dispose() } }
+  }, light), { mat, centre, strength } = lit
   const pool = new Mesh(geometry, mat)
   pool.name = 'Waft ground light'
   pool.frustumCulled = false
@@ -64,7 +68,7 @@ function groundLight(ctx: WorldFaunaContext, light: ReturnType<typeof createBody
     vertices.needsUpdate = true
     geometry.computeBoundingSphere()
   }
-  return { pool, follow }
+  return { pool, follow, dispose() { geometry.dispose(); lit.dispose() } }
 }
 
 /** The two gardeners share the same geometry and a path. The botanical
@@ -78,7 +82,10 @@ export interface Gardeners {
   dispose(): void
   whereabouts?(animal: string, t: number): Whereabouts | undefined
   root?: Object3D
-  readonly route?: ReturnType<typeof planGarden>
+  readonly route?: ReturnType<typeof gardenRoute>
+  /** Whether a brush stroke leaves them at their work (cast.ts). */
+  stays?(ctx: WorldFaunaContext): boolean | undefined
+  round(): unknown
 }
 
 /** `createGardener`, a piece at a time (#866). Closed early, it takes back what it had made. */
@@ -86,7 +93,7 @@ export const gardenerSteps = (ctx: WorldFaunaContext): Generator<SliceStep, Gard
 
 function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<SliceStep, Gardeners> {
   const { data, game, sampler, garden } = ctx
-  if (!garden) return { update() {}, dispose() {} }
+  if (!garden) return { update() {}, dispose() {}, stays: () => true as const, round: () => undefined }
   const { scene, camera } = game
   const mobile = resolvedQualityProfile() === 'mobile'
   const levels = [mobile ? 'phone' : 'near', 'middle', 'far'] as const
@@ -96,25 +103,34 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   made.drop = () => { garden.tend([]); first.dispose(); second.dispose() }
   second.root.name = 'Waft companion'
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
-  const water = ctx.grove?.waterAt ?? ctx.liquidHeightAt
+  // The world as it was at the last stroke. The groves may be laid anew long after they were mounted, and then they choose on this one.
+  let now = ctx, moved = false
+  const water = (x: number, z: number) => now.grove ? now.grove.waterAt(x, z, now.data) : now.liquidHeightAt(x, z)
+  // The groves as they were laid. A brush stroke changes which of them stand, and is no change of layout (`stays` answers for it).
+  const laid = () => garden.laid?.() ?? garden.layout()
+  let living = yield* homeSteps(ctx, WAFT_HOME)
+  yield
   let sites: ReturnType<typeof garden.layout> | undefined
   let settling: { layout: ReturnType<typeof garden.layout>; until: number } | undefined
-  let active: ReturnType<typeof planGarden>
+  let active: ReturnType<typeof gardenRoute> | undefined
   let last = NaN, held = dayNow(), pending = true, located = false, disposed = false
   let visit: CreatureEvent | undefined
 
-  function* survey(from: WorldFaunaContext, layout: readonly GrottoSite[]) {
-    return (yield* plantBedSteps(from, layout)) ?? (yield* planGardenSteps(data.seed, data.settings.look, layout, ground, water, ctx.clear, {
-      size: data.size, arrival: materializationPointOf(sampler), roads: data.roads,
-    }))
+  // Take the groves as they are laid now, and go to work at the home chosen among them.
+  function* settle(layout: readonly GrottoSite[]) {
+    sites = layout
+    const { plan } = living
+    active = plan && (!plan.planted || garden!.plantGarden?.(plan.site)) ? yield* gardenRouteSteps(data.seed, data.settings.look, plan, ground, water) : undefined
+    // Ground dug away under their bed: they work in a wild grove now, and nobody keeps the old one.
+    if (!plan?.planted) garden!.plantGarden?.()
+    garden!.tend(active?.plants ?? [])
   }
 
   // A visit or Search can ask before the first frame of a new layout.
   const currentRoute = () => {
     if (disposed) return
-    const layout = garden.layout()
+    const layout = laid()
     if (sites !== layout) {
-      let from = ctx
       if (sites && garden.plantGarden && ctx.grove && layout.length) {
         // Grottos have already removed the old caps. Don't send Search
         // there or survey every intermediate position of a dragged slider.
@@ -127,22 +143,21 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
         if (!seaSettled() || performance.now() < settling.until) return
         // A late joiner starts with these grottos, today's water and an
         // unclaimed arrival. Keep the mounted capybaras on their own plan.
-        from = { ...ctx, grove: { ...ctx.grove, grottos: layout }, arrival: new Arrival(data, sampler, ctx.clear) }
+      }
+      if (sites) {
+        const grove = now.grove && { waterAt: now.grove.waterAt, grottos: layout }
+        living = homeOf({ ...now, grove, asMade: now.asMade && { ...now.asMade, grove }, arrival: new Arrival(now.data, now.sampler, now.clear) }, WAFT_HOME)
+        moved = true
       }
       settling = undefined
-      sites = layout
-      active = drain(survey(from, sites))
-      garden.tend(active?.plants ?? [])
+      drain(settle(layout))
       visit = undefined
       located = false
       pending = true
     }
     return active
   }
-  yield
-  sites = garden.layout()
-  active = yield* survey(ctx, sites)
-  garden.tend(active?.plants ?? [])
+  yield* settle(laid())
   yield
 
   function whereabouts(animal: string, t: number): Whereabouts | undefined {
@@ -169,13 +184,13 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     }
   }
 
-  const residents = [first, second].map(body => {
-    const { pool, follow } = groundLight(ctx, body.light)
+  const residents = [first, second].map((body, i) => {
+    const { pool, follow, dispose } = groundLight(ctx, body.light, i)
     body.inner.visible = body.mantle.visible = pool.visible = false
     registerAcrossWater(pool, 'above')
     markStaticCurveTree(body.root)
     scene.add(body.root, pool)
-    return { body, pool, follow, point: new Vector3(), patch: new Vector3(), light: 0 }
+    return { body, pool, follow, dispose, point: new Vector3(), patch: new Vector3(), light: 0 }
   })
   const warm = () => residents.flatMap(({ body, pool }) => [body.inner, body.mantle, pool])
   const warming = { precompileMeshes: warm, precompileQualityMeshes: warm, dispose() {} }
@@ -279,15 +294,19 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     unmark()
     garden!.tend([])
     game.remove(warming)
-    for (const [i, { body, pool }] of residents.entries()) {
+    for (const [i, { body, pool, dispose }] of residents.entries()) {
       garden!.lantern(0, 0, 0, 0, i)
       unregisterAcrossWater(pool)
       pool.removeFromParent()
       retire(body.root, pool)
-      pool.material.dispose()
-      pool.geometry.dispose()
+      dispose()
       body.dispose()
     }
   }
-  return { update, dispose, whereabouts, root: first.root, get route() { return currentRoute() } }
+  // Whoever noted what the first plan read knows nothing of a home chosen since: a stroke on that ground has them made afresh.
+  const stays = (next: WorldFaunaContext) => {
+    now = next
+    return staysHome(next, WAFT_HOME, living) ?? (moved ? false : undefined)
+  }
+  return { update, dispose, whereabouts, stays, round: () => living.plan, root: first.root, get route() { return currentRoute() } }
 }

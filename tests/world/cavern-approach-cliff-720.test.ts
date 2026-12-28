@@ -24,7 +24,7 @@ import { snapSeaLevel } from '../../src/world/seaLevel'
 import { generateTerrain, SEA_LEVEL } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { centreline, isSpringOutlet, toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { centreline, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { isCoastalGrotto, isSubmergedCavern } from '../../src/world/terrain/caves/seaCaveLayout'
 import {
   APPROACH_CLIFF_REACH, MAX_APPROACH_GRADE, MAX_APPROACH_STEP_SLOPE, approachDrivable, reachableFloor,
@@ -56,7 +56,7 @@ describe('cavern mouth approach stays free of cliff drops and blocking walls out
     sealSeam(data)
     const ground = new HeightSampler(data)
     const spawn = data.layout.spawns[0]
-    const dry = (data.caverns ?? []).filter(c => !isSubmergedCavern(c) && !isCoastalGrotto(c) && !isSpringOutlet(c))
+    const dry = (data.caverns ?? []).filter(c => !isSubmergedCavern(c) && !isCoastalGrotto(c))
     expect(dry.length).toBeGreaterThanOrEqual(5)
 
     dry.sort((a, b) =>
@@ -120,7 +120,7 @@ describe('cavern mouth approach stays free of cliff drops and blocking walls out
 
       for (let i = 0; i < (data.caverns ?? []).length; i++) {
         const c = data.caverns![i]
-        if (isSubmergedCavern(c) || isCoastalGrotto(c) || isSpringOutlet(c)) continue
+        if (isSubmergedCavern(c) || isCoastalGrotto(c)) continue
         const physics = new RAPIER.World({ x: 0, y: 0, z: 0 })
         createTerrainCollider(physics, data, c.centreX, c.centreZ)
         const { collider } = buildCavernVolume(data, c, 1)

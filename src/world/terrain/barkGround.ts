@@ -29,6 +29,7 @@ import { outdoorMinimum } from './alpineCliffs/surface'
 import { seaLevel } from '../seaLevel'
 import { paletteFor } from './palettes'
 import { lightLeaf } from './surfaceLook'
+import { addPoolHeadlightDiffuse } from '../../vehicles/effects/poolLight'
 
 /** How far bark takes the colour of its ground. */
 export const barkGroundBlend = defineParam<number>({
@@ -119,8 +120,12 @@ export function holdPlantAtNight(material: T.MeshStandardNodeMaterial, leaf: N, 
   const make = material.setupLightingModel
   material.setupLightingModel = function (this: T.MeshStandardNodeMaterial, ...args) {
     const model = make.apply(this, args), indirect = model.indirect
+    const tagged = model as { hasPoolHeadlight?: boolean }
+    const needsPool = !tagged.hasPoolHeadlight
+    if (needsPool) tagged.hasPoolHeadlight = true
     model.indirect = function (this: T.PhysicalLightingModel, builder: T.NodeBuilder) {
       indirect.call(this, builder)
+      if (needsPool) addPoolHeadlightDiffuse(builder)
       fillBarkToGround(builder, mix(float(1), leafFill, float(leaf).clamp(0, 1)), form ?? paintForm(), groundBounce)
     }
     return model
@@ -139,6 +144,7 @@ export function plantIndirectSpecular(model: T.PhysicalLightingModel, builder: T
 
 /** The standard lighting for a plant, with bark lit at night as above. By day it adds nothing. */
 export class NightBarkLighting extends T.PhysicalLightingModel {
+  readonly hasPoolHeadlight = true
   constructor(
     private readonly night: N,
     private readonly wood: N,
@@ -157,6 +163,7 @@ export class NightBarkLighting extends T.PhysicalLightingModel {
   override indirectSpecular(builder: T.NodeBuilder): void { plantIndirectSpecular(this, builder) }
   override indirect(builder: T.NodeBuilder): void {
     super.indirect(builder)
+    addPoolHeadlightDiffuse(builder)
     if (this.wood) fillBarkToGround(builder, this.wood, this.form, this.groundBounce)
   }
 }

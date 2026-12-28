@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { attribute, diffuseColor, mix, positionGeometry, smoothstep, uniform, vec3 } from 'three/tsl'
+import { keepsake } from '../../creatures/keepsakes'
 import { scenery, type Ground } from '../../creatures/worldFauna/sculpt'
 import { FLOOR_LIFT, type CavernPlacement } from '../../terrain/caves/cavernShape'
 import { rng } from '../../terrain/noise'
@@ -195,6 +196,39 @@ function pool(c: Camp, lamp: ApproachLamp, centre: THREE.Vector3, base: THREE.Ve
   })
 }
 
+/** The posts and the light they throw on the snow. Neither hangs on the ground, so they outlive a brush stroke (keepsakes.ts). */
+function lanternPaint(mobile: boolean) {
+  const motion = attribute('pendant', 'vec4')
+  const warmth = uniform(0)
+  const swing = uniform(new THREE.Vector2())
+  const breeze = uniform(new V())
+  const timber = scenery(new THREE.MeshStandardNodeMaterial({
+    name: 'Yeti approach lanterns', vertexColors: true, side: THREE.DoubleSide, roughness: .88,
+  }), mobile)
+  timber.positionNode = positionGeometry.add(breeze.mul(motion.xy.dot(swing)))
+  timber.emissiveNode = vec3(1.48, .43, .048).mul(motion.z)
+    .add(diffuseColor.rgb.mul(vec3(1, .78, .48)).mul(motion.w).mul(warmth))
+  const wash = scenery(new THREE.MeshBasicNodeMaterial({
+    name: 'Lantern light on snow', transparent: true, depthWrite: false,
+    fog: false, polygonOffset: true, polygonOffsetFactor: -1,
+    blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.OneFactor,
+    blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+  }), mobile)
+  // Multiply the snow already in the frame, retaining its ripples and
+  // contrast. Draw before the footprints and contact shadows.
+  wash.lights = false
+  const intensity = uniform(0)
+  const patch = attribute('color', 'vec3')
+  const r2 = patch.xy.dot(patch.xy)
+  const fade = r2.oneMinus().clamp().div(r2.mul(12).add(1))
+  // Fade over a few centimetres on the lit side. Only the lee of the stones
+  // casts a wider shadow. The unlit pool needs no surface normals.
+  const front = smoothstep(-.8, .05, attribute('facing', 'float'))
+  const contact = smoothstep(0, mix(.019, .0015, front), r2.add(patch.z))
+  wash.colorNode = vec3(50, 24, 6).mul(intensity).mul(fade.mul(fade)).mul(contact)
+  return { timber, wash, warmth, swing, breeze, intensity, dispose() { timber.dispose(); wash.dispose() } }
+}
+
 export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, seed: number,
   mobile: boolean, heightAt: Ground) {
   const home = cave.yetiSanctuary!
@@ -261,41 +295,14 @@ export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, s
   geometry.boundingSphere!.radius += .2
   const offset = geometry.boundingSphere!.center.clone().applyAxisAngle(new V(0, 1, 0), Math.atan2(dirX, dirZ))
   const centre = new V()
-  const motion = attribute('pendant', 'vec4')
-  const warmth = uniform(0)
-  const swing = uniform(new THREE.Vector2())
-  const breeze = uniform(new V())
-  const timber = scenery(new THREE.MeshStandardNodeMaterial({
-    name: 'Yeti approach lanterns', vertexColors: true, side: THREE.DoubleSide, roughness: .88,
-  }), mobile)
-  timber.positionNode = positionGeometry.add(breeze.mul(motion.xy.dot(swing)))
-  timber.emissiveNode = vec3(1.48, .43, .048).mul(motion.z)
-    .add(diffuseColor.rgb.mul(vec3(1, .78, .48)).mul(motion.w).mul(warmth))
+  const paint = keepsake('approach lights', () => lanternPaint(mobile)), { timber, wash, warmth, swing, breeze, intensity } = paint
   const posts = new THREE.Mesh(geometry, timber)
   posts.name = 'Lantern posts'
   posts.receiveShadow = !mobile
 
-  const wash = scenery(new THREE.MeshBasicNodeMaterial({
-    name: 'Lantern light on snow', transparent: true, depthWrite: false,
-    fog: false, polygonOffset: true, polygonOffsetFactor: -1,
-    blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.OneFactor,
-    blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
-  }), mobile)
-  // Multiply the snow already in the frame, retaining its ripples and
-  // contrast. Draw before the footprints and contact shadows.
-  wash.lights = false
-  const intensity = uniform(0)
-  const patch = attribute('color', 'vec3')
-  const r2 = patch.xy.dot(patch.xy)
-  const fade = r2.oneMinus().clamp().div(r2.mul(12).add(1))
-  // Fade over a few centimetres on the lit side. Only the lee of the stones
-  // casts a wider shadow. The unlit pool needs no surface normals.
   const surface = pools.frame.geometry()
   surface.deleteAttribute('normal')
   surface.setAttribute('facing', new THREE.Float32BufferAttribute(poolFacing, 1))
-  const front = smoothstep(-.8, .05, attribute('facing', 'float'))
-  const contact = smoothstep(0, mix(.019, .0015, front), r2.add(patch.z))
-  wash.colorNode = vec3(50, 24, 6).mul(intensity).mul(fade.mul(fade)).mul(contact)
   const light = new THREE.Mesh(surface, wash)
   light.name = 'Lantern pools'
   light.renderOrder = -1
@@ -318,8 +325,7 @@ export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, s
     },
     dispose() {
       unregisterAcrossWater(light)
-      timber.dispose()
-      wash.dispose()
+      paint.dispose()
     },
   }
 }

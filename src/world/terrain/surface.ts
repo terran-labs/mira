@@ -66,8 +66,8 @@ export interface SurfaceInput {
    */
   snowCover?: number
   /**
-   * Opaline glacier coverage `[0, 1]` on Glacial worlds (`sampleGlacialField`, #727).
-   * Glacial draws zero snow (`snowLine = 1e6`) and paints opaline ice over cratered lunar regolith.
+   * Opal ice drawn here, `[0, 1]`, on Glacial worlds: the glacier's field times what the slope holds (#727, #1441).
+   * `snowCover` is the snow beside it; a cliff has neither and is bare slate.
    */
   glacialIce?: number
 }
@@ -96,7 +96,8 @@ export function classifySurface(i: SurfaceInput): SurfaceKind {
   // Submerged water beds (inland mountaintop lakes, pools, rivers and ocean beds alike):
   // treat as soft bed sediment instead of snow or bare rock so submerged tyres leave clear
   // tracks and raise rich silt plumes everywhere underwater (#517).
-  if ((i.waterDepth ?? 0) > 0.05 && !i.lavaSea) {
+  const depth = i.waterDepth ?? (i.look === ICE ? i.sea - i.height : 0)
+  if ((i.look === ICE ? depth > 0 : depth > 0.05) && !i.lavaSea) {
     if (i.slope > 0.55) return 'rock'
     if (i.look === SWAMP) return 'mud'
     if (i.look === 0 || i.look === OBSIDIAN || i.look === 6 || i.look === MOON) return 'dust'
@@ -104,10 +105,11 @@ export function classifySurface(i: SurfaceInput): SurfaceKind {
   }
   const zonedAlpine = i.look === ALPINE && (i.alpineRev ?? 0) >= 1
   const zonedTop = zonedAlpine && (i.zoneTop ?? 0) > 0 ? i.zoneTop! : 0
-  // Glacial (`look === ICE`) forces `snowLine = 1e6` in material.ts and paints opaline ice over lunar
-  // highlands rather than snow (#727). When `glacialIce` is supplied, follow the shader's exact field.
+  // Glacial lies under snow and opal ice wherever its slope holds them (glacialGround.ts, #1441). When
+  // `glacialIce` is supplied, follow the shader: whichever of the two covers more, or bare slate.
   if (i.look === ICE && i.glacialIce !== undefined) {
-    if (i.glacialIce >= 0.5) return 'ice'
+    const snow = i.snowCover ?? 0
+    if (snow + i.glacialIce >= SNOW_SURFACE_THRESHOLD) return i.glacialIce >= snow ? 'ice' : 'snow'
     return i.slope > 0.27 ? 'rock' : 'regolith'
   }
   // Snow lies where the terrain shader draws snow cover (#727): exact mirrored mask when `snowCover`

@@ -21,6 +21,8 @@ import {
 } from '../../../../shared/whaleSharkParams'
 import { BENTHIC_STRIDE, worldReefLayoutSteps } from '../../terrain/benthic'
 import type { TerrainData } from '../../terrain/generate'
+import { changedGroundSteps, movedShore, sameValue } from '../../terrain/groundTiles'
+import { unbuilt } from '../../terrain/madeGround'
 import { HeightSampler } from '../../terrain/sampler'
 import { hasMarsOceans } from '../../terrain/settings'
 import { hasMarineEcosystem } from '../../terrain/worldTraits'
@@ -98,6 +100,8 @@ export function whaleSharkWorldOf(data: TerrainData, s: WhaleSharkSea): WhaleSha
 
 /** `whaleSharkWorldOf`, a few rows of the sea at a time. */
 export function* whaleSharkWorldSteps(data: TerrainData, s: WhaleSharkSea): Generator<SliceStep, WhaleSharkWorld> {
+  // A house on the reef takes corals away. The swimmers' rounds go by the reef that was laid, or whoever came later met others (#542).
+  data = unbuilt(data)
   const size = data.size
   const sea = s.sea
   const canonAllowed = isFeaturePermitted(
@@ -203,10 +207,9 @@ export function* whaleSharkWorldSteps(data: TerrainData, s: WhaleSharkSea): Gene
   }
 
   const oceanDepthAt = (x: number, z: number): number => {
-    if (isInlandWaterAt(data, x, z, sea)) return 0
-    const bed = Math.max(sampler.heightAt(x, z), obstacles.at(x, z))
-    const d = sea - bed
-    return d > 0 && Number.isFinite(d) ? d : 0
+    // Dry ground first: it answers for most of a world, and costs far less than asking every lake and river.
+    const d = sea - Math.max(sampler.heightAt(x, z), obstacles.at(x, z))
+    return d > 0 && Number.isFinite(d) && !isInlandWaterAt(data, x, z, sea) ? d : 0
   }
   return { seed: data.seed, size, sea, oceanDepthAt, sites }
 }
@@ -230,9 +233,17 @@ export function planWorldWhaleSharks(data: TerrainData, s: WhaleSharkSea, o: Wha
 
 /** Cached plans per TerrainData so mountWhaleSharks and Tropic sea meet links share one plan (#1259). */
 const worldPlanCache = new WeakMap<TerrainData, Map<string, WhaleSharkPlan>>()
+const planKey = (data: TerrainData, s: WhaleSharkSea, o: WhaleSharkPlanOptions) =>
+  `${s.sea}|${tropicWhaleLength.value}|${o.families}|${o.cycle}|${o.cruise}|${o.minDepth}|${o.adultLength}|${o.breaches}|${data.settings.look}|${data.settings.dry}`
+function keepPlan(data: TerrainData, key: string, plan: WhaleSharkPlan): void {
+  let byKey = worldPlanCache.get(data)
+  if (!byKey) worldPlanCache.set(data, byKey = new Map())
+  byKey.set(key, plan)
+}
 
 /** The local swimmers and the migrating families consult the same settled chart. */
 export function* planWorldWhaleSharkSteps(data: TerrainData, s: WhaleSharkSea, o: WhaleSharkPlanOptions): Generator<SliceStep, WhaleSharkPlan> {
+  data = unbuilt(data)
   const live = s.seaKind === 1 && !s.frozen && data.settings.dry <= 0 && hasMarineEcosystem(data)
     && isFeaturePermitted(resolveBiomeContext({ settings: data.settings, layout: data.layout, sea: s.sea, seaKind: s.seaKind, seaFrozen: s.frozen }), 'fauna:whale-sharks')
   if (!live) {
@@ -240,9 +251,8 @@ export function* planWorldWhaleSharkSteps(data: TerrainData, s: WhaleSharkSea, o
     yield* chartPassages(data, empty)
     return empty
   }
-  const cacheKey = `${s.sea}|${tropicWhaleLength.value}|${o.families}|${o.cycle}|${o.cruise}|${o.minDepth}|${o.adultLength}|${o.breaches}|${data.settings.look}|${data.settings.dry}`
-  let byKey = worldPlanCache.get(data)
-  const hit = byKey?.get(cacheKey)
+  const cacheKey = planKey(data, s, o)
+  const hit = worldPlanCache.get(data)?.get(cacheKey)
   if (hit) return hit
   const world = yield* whaleSharkWorldSteps(data, s)
   const site = Math.round(data.settings.look) === RECIPE_IDS.indexOf('archipelago')
@@ -252,7 +262,23 @@ export function* planWorldWhaleSharkSteps(data: TerrainData, s: WhaleSharkSea, o
   plan.watch = reserve
   yield* vetPlanSteps(plan)
   yield* chartPassages(data, plan)
-  if (!byKey) worldPlanCache.set(data, byKey = new Map())
-  byKey.set(cacheKey, plan)
+  keepPlan(data, cacheKey, plan)
   return plan
+}
+
+/**
+ * The plan of a world somebody has shaped since `plan` was made on `from` (#542): `plan` itself while no
+ * shore or sea bed moved, or while the families would swim the same routes.
+ */
+export function* replanWhaleSharksSteps(plan: WhaleSharkPlan, from: TerrainData, data: TerrainData, s: WhaleSharkSea, o: WhaleSharkPlanOptions): Generator<SliceStep, WhaleSharkPlan> {
+  const moved = yield* changedGroundSteps(from, data)
+  yield
+  if (moved && !movedShore(moved, data, s.sea + 1)) {
+    yield* chartPassages(data, plan)
+    if (plan.families.length) keepPlan(unbuilt(data), planKey(data, s, o), plan)
+    return plan
+  }
+  yield
+  const next = yield* planWorldWhaleSharkSteps(data, s, o)
+  return sameValue(plan, next) ? plan : next
 }
