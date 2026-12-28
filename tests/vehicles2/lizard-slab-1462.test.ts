@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { Quaternion, Vector3 } from 'three/webgpu'
 import { FIXED_DT, initPhysics, type RAPIER } from '../../src/core/physics'
-import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
+import { MiraBuggy, tyreGeometry } from '../../src/vehicles/MiraBuggy'
 import type { TerrainData } from '../../src/world/terrain/generate'
 import { drain } from '../../src/core/sliced'
 import { sandSheet, sandstoneSteps, slabObstacles, slabSolids } from '../../src/world/creatures/drylandFauna/lizards/slab'
@@ -90,7 +90,10 @@ describe('Sandstone beside the lizards’ pond',()=>{
       const clear=slabSolids({game,data:{} as TerrainData},[site])
       const {ramp}=slabPlan(site)
       const z=side*.68
-      const car=new MiraBuggy(game,terrain,new Vector3(5.9,1.1,z),Math.PI/2)
+      // Aim a tyre at the shoulder. A centred bonnet straddles it,
+      // putting the other tyre on the opposite side of the channel.
+      const start=new Vector3(5.9,1.1,z+side*tyreGeometry(1).x)
+      const car=new MiraBuggy(game,terrain,start,Math.PI/2)
       const input=game.input.state
       try {
         step(car,Math.ceil(1.6/FIXED_DT))
@@ -114,12 +117,14 @@ describe('Sandstone beside the lizards’ pond',()=>{
         for (let i=0;!hit && i<2/FIXED_DT;i++) {
           approach=-car.body.linvel().x
           advance()
+          // The tread can stop the Buggy before the skid touches.
+          for (const {grounded,point} of car.getWheelEffects())
+            if (grounded && point.y>0 && point.distanceTo(rock.projectPoint(point,false).point)<.005) hit=true
           for (let j=0;j<car.body.numColliders();j++) {
             const part=car.body.collider(j)
             if (!part.isSensor() && rock.contactCollider(part,.005)) hit=true
           }
         }
-        expect(hit,'Buggy must reach the intended shoulder').toBe(true)
         input.brakes=true
         for (let i=0;i<.8/FIXED_DT;i++) advance()
         const stopped=car.body.translation().x
@@ -127,8 +132,9 @@ describe('Sandstone beside the lizards’ pond',()=>{
         input.y=-.6
         for (let i=0;i<1.6/FIXED_DT;i++) advance()
         const finish=car.body.translation().x
-        const label=JSON.stringify({side,speed,approach,rise:high-initial,closest,stopped,finish})
+        const label=JSON.stringify({side,speed,approach,hit,rise:high-initial,closest,stopped,finish})
         console.info('Buggy at the ramp',label)
+        expect(hit,'Buggy must reach the intended shoulder '+label).toBe(true)
         expect(high-initial,label).toBeLessThanOrEqual(.15)
         expect(closest,label).toBeGreaterThan(ramp.foot.u)
         expect(finish,label).toBeGreaterThan(stopped+1)
