@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import { afterEach, expect, it, vi } from 'vitest'
+import { flashSwitches } from '../../src/core/flashSwitches'
 import { bellies, isBelly, mouth, pulse, roles, scores, voiceKey } from '../../src/audio/geckoJam'
 import { placeFinds, searchFinds } from '../../src/world/guide/worldIndex'
 import { applyPlanet } from '../../src/world/planets'
@@ -153,6 +154,51 @@ it('keeps moss pools in shaded caves at noon and leaves none on the sunny bank',
     g.update(.016,cave,true)
     expect(shade.count).toBeGreaterThan(day)
   } finally { skyAccessLight.night = before; grove.dispose() }
+})
+
+it('warms the band together after play except when a link opens on it', () => {
+  const before = flashSwitches.meet, sampler = terrain('swamp')
+  const names = new Set(['Mire moss','Mire scales','Gecko eyes','Animal ground shade'])
+  const requests = (meshes: Iterable<T.Mesh>) => new Set([...meshes]
+    .filter(m => (m.material as T.Material).name !== 'Animal ground shade' || m.geometry.hasAttribute('mossPool'))
+    .map(m => (m.material as T.Material).name).filter(name => names.has(name)))
+  try {
+    for (const meet of [undefined,'mire-gecko']) {
+      flashSwitches.meet = meet
+      const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+      const pending: { meshes: T.Mesh[], ready: () => void }[] = []
+      const game = { scene, camera, backend:'webgpu', worldInView:false, isPaused:false,
+        warmHiddenMeshes(meshes:T.Mesh[], ready:()=>void) {
+          pending.push({meshes,ready})
+          return () => pending.pop()
+        } }
+      const grove = createGrove(scene,sampler,()=>0,[],undefined,undefined,undefined,game as unknown as import('../../src/core/Game').Game)!
+      try {
+        const band = grove.geckos, stage = band.stages.find(s => s.site.kind === 'reef')!
+        const visible = () => {
+          const drawn: T.Mesh[] = []
+          scene.traverseVisible(m => { if (m instanceof T.Mesh) drawn.push(m) })
+          return requests(drawn)
+        }
+        expect(requests(grove.precompileMeshes(camera))).toEqual(meet ? names : new Set())
+        band.update(0,stage.site,true)
+        expect(visible()).toEqual(meet ? names : new Set())
+        expect(pending).toHaveLength(0)
+        game.worldInView = true
+        band.update(.016,stage.site,true)
+        if (meet) { expect(pending).toHaveLength(0); continue }
+        expect(pending).toHaveLength(1)
+        expect(requests(pending[0].meshes)).toEqual(names)
+        expect(visible()).toEqual(new Set())
+        pending[0].ready()
+        band.update(.016,stage.site,true)
+        expect(visible()).toEqual(names)
+        expect(stage.pads.userData.fade).toBeGreaterThan(0)
+        expect(stage.pads.userData.fade).toBeLessThan(1)
+        expect(band.cast[0].root.userData.fade).toBe(stage.pads.userData.fade)
+      } finally { grove.dispose() }
+    }
+  } finally { flashSwitches.meet = before }
 })
 
 it('keeps sites searchable before sculpting and seats a nearby band before uncovering it', async () => {

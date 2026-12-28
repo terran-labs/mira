@@ -1,6 +1,8 @@
+import { flashSwitches } from '../../../core/flashSwitches'
+import { meetAnimal } from '../../meetLinks'
 import type { Game } from '../../../core/Game'
 import { resolvedQualityProfile } from '../../../core/quality'
-import { LOD_REFERENCE_FOV, lodViewFactor } from '../../lod/lodTransitions'
+import { LOD_REFERENCE_FOV, lodFadeSeconds, lodViewFactor } from '../../lod/lodTransitions'
 import { faunaRange } from '../../../../shared/faunaParams'
 import { bandSeat, bandSize, coat, fanCount } from './geckoCompany'
 import { neutral } from './geckoPoses'
@@ -112,7 +114,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
   const cast: ReturnType<typeof sculptGecko> extends Generator<unknown,infer Actor> ? Actor[] : never = []
   let under = sites[0]
   const ground = (x: number,z: number) => under?.ground(x,z) ?? 0
-  // Match the final skeleton's 24 matrices in the covered shader warm-up.
+  // Match the final skeleton's 24 matrices in both shader warm-ups.
   batch.standIn(top,palette.fur,palette.polished,!mobile,24,ground)
   const lightBank = palette.moss.ground(batch.groundMesh!)
   const meter = { longestMs: 0, totalMs: 0 }
@@ -298,9 +300,27 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
   })
   const residents = [...stages.flatMap(s => [...s.players,...s.fans].map(p => p.resident)), ...climbs.map(c => c.resident)]
   const wildlife = geckoWildlife(game,residents,sites,size,resolvedQualityProfile() === 'mobile')
+  // A Meet visit opens on the band. Elsewhere let the live renderer prepare
+  // the hidden group after entry. Without parallel linking keep the covered draw.
+  const deferred = !!game?.warmHiddenMeshes && meetAnimal(flashSwitches.meet) !== 'mire-gecko'
+    && (game.backend !== 'webgl' || !!(game.renderer.backend as { parallel?: unknown }).parallel)
+  let compiled = !deferred, arrival = compiled ? 1 : 0
+  let cancelWarm: (() => void) | undefined
+  function* bandMeshes(matrix: T.Matrix4, camera: T.Camera) {
+    yield moss.warm(matrix)
+    yield* batch.warmMeshes(camera)
+    yield toes.mesh
+  }
+  // These discs belong to this grove. Fade their original vertex alpha,
+  // leaving the shared animal shader and the cached footprints alone.
+  const shades = [batch.groundMesh!, toes.mesh].map(mesh => {
+    const colour = mesh.geometry.getAttribute('color')
+    const alpha = Array.from({length:colour.count}, (_,i) => colour.getW(i))
+    return { colour, alpha }
+  })
   return {
     sites, stages, climbs, concert, searchMs, cast, batch, footShadows, meter,
-    get ready() { return remaining.done || (bodies.done && band.done && feet.done) },
+    get ready() { return compiled && (remaining.done || (bodies.done && band.done && feet.done)) },
     finish() { remaining.now() },
     async cover(eye: Vec3Like, yieldFrame: (label: string) => Promise<void>) {
       const nearby = (p: Vec3Like) => wrapDistance(p.x,p.z,eye.x,eye.z,size) < 100
@@ -317,15 +337,30 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
         await fit.covered(yieldFrame,'Climbing geckos',4)
       }
     },
-    *warm(matrix: T.Matrix4, _camera: T.Camera) {
+    *warm(matrix: T.Matrix4, camera: T.Camera) {
       if (wildlife.fields) yield* wildlife.fields.warm()
-      yield moss.warm(matrix)
-      yield* batch.warmMeshes(_camera)
-      yield toes.mesh
+      if (compiled) yield* bandMeshes(matrix, camera)
     },
     update(dt: number, eye: Vec3Like, small: boolean, target = eye, frustum?: T.Frustum) {
       if (!remaining.done && game?.worldInView) void remaining.sliced(2)
-      if (!bodies.done || !cast.length) return
+      if (!compiled) {
+        wildlife.fields?.finishWarm()
+        if (!cancelWarm && game?.worldInView) {
+          const matrix = new T.Matrix4().makeScale(.001,.001,.001)
+          cancelWarm = game.warmHiddenMeshes([...bandMeshes(matrix,game.camera)], () => { compiled = true })
+        }
+        return
+      }
+      if (!bodies.done || !cast.length || (deferred && !band.done)) return
+      if (arrival < 1) {
+        if (game?.isPaused || !(dt > 0)) return
+        const seconds = lodFadeSeconds.value
+        arrival = seconds > 0 ? Math.min(1,arrival+dt/seconds) : 1
+        for (const {colour,alpha} of shades) {
+          for (let i=0;i<alpha.length;i++) colour.setW(i,alpha[i]*arrival)
+          colour.needsUpdate = true
+        }
+      }
       used = 0
       zoom = lodViewFactor(game?.camera?.fov ?? LOD_REFERENCE_FOV)
       for (const actor of cast) actor.root.visible = false
@@ -351,7 +386,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
         if (!game?.isPaused) stage.followGround(nearest)
         mossWave(beat, moss.wave.value)
         const {site,pads,players} = stage, {x,z} = pads.position
-        const fade = 1-T.MathUtils.smoothstep(nearest,reach*.8,reach)
+        const fade = arrival*(1-T.MathUtils.smoothstep(nearest,reach*.8,reach))
         under = site
         moss.detail(pads,nearest)
         pads.visible = true
@@ -421,7 +456,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
         const t = seconds+phase
         const turn = gaze.lengthSq()<225 ? -.83*gaze.normalize().dot(right) : .17*sin(t)
         const distance = Math.hypot(base.x-eye.x,base.y-eye.y,base.z-eye.z)
-        const fade = 1-T.MathUtils.smoothstep(distance,range*.78,range)
+        const fade = arrival*(1-T.MathUtils.smoothstep(distance,range*.78,range))
         perform(Math.floor(phase)%roles.length,beat,t,faceVehicle(turn,resident.close),resident.welcome,feet,c.dart,true,eye,fade)
       }
       wildlife.contact(dt, seconds)
@@ -430,6 +465,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
       footShadows()
     },
     dispose() {
+      cancelWarm?.()
       remaining.drop()
       bodies.drop()
       band.drop()
