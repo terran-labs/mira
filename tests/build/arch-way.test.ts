@@ -16,6 +16,7 @@ import { params } from '../../shared/params'
 import { BuildMode, type BuildHost } from '../../src/build/BuildMode'
 import { PIECE_KINDS, PlacementCache, parseSave, pieceAsSaved, pieceRadius, STOREY, seabedDome, serializeSave, type BuildPiece } from '../../src/build/playerBase'
 import { RoomBuild } from '../../src/build/roomBuild'
+import { floorsToKeep } from '../../src/build/vehicleGuard'
 import { RAPIER, createWorld, initPhysics } from '../../src/core/physics'
 import { archClearingDiscs } from '../../src/world/arch/archClearing'
 import { ARCH_WAY_OPEN, pieceInArchWay, standingByArch } from '../../src/world/arch/archPieces'
@@ -380,6 +381,37 @@ describe('a piece the ground has moved, with a car parked on it', () => {
     me.now.vehicle = { x: 900, y: GROUND + 1, z: 900 }
     me.wait(500)
     expect(heights()).toEqual([GROUND - 2, floor])
+  })
+})
+
+describe('an arch turned on beside a car parked under two decks', () => {
+  /** Two wide decks beside the approach, the upper one hung out past the lower, which reaches across the way. */
+  const lower: BuildPiece = { ...terrace(1, 20), z: AZ + 60, s: 1.8 }, upper: BuildPiece = { ...terrace(2, 48), y: GROUND + 12, z: AZ + 60, s: 1.8, g: 0 }
+  const under = { x: AX + 33, y: GROUND + 1, z: AZ + 60 }
+
+  it('opens the way for its driver and for everybody else alike', () => {
+    expect(floorsToKeep([lower, upper], [upper], [under], SIZE), 'a floor the car would keep').toEqual([lower])
+    const parked = player(worlds[0], [lower, upper]), other = player(worlds[1], [lower, upper])
+    parked.now.vehicle = under
+    for (const p of [parked, other]) {
+      expect(ids(p.inside.standing())).toEqual([1, 2])
+      p.turn(ARCH)
+      p.wait(500)
+      expect(ids(p.inside.standing())).toEqual([2])
+      expect(p.mode.pieces).toHaveLength(2)
+    }
+    expect(parked.now.placements).toEqual(other.now.placements)
+  })
+
+  it('takes what rested on that floor too, though nothing of it is in the way itself', () => {
+    const third: BuildPiece = { ...terrace(3, 32), y: GROUND + STOREY, z: AZ + 60, s: 0.6, g: 0 }, roof: BuildPiece = { ...upper, y: GROUND + 2 * STOREY }
+    expect(pieceInArchWay(ARCH, third, WORLD, SIZE)).toBe(false)
+    const parked = player(worlds[0], [lower, third, roof]), other = player(worlds[1], [lower, third, roof])
+    parked.now.vehicle = { ...under, y: GROUND + STOREY + 1, x: AX + 32 }
+    expect(floorsToKeep([lower, third, roof], [roof], [parked.now.vehicle], SIZE), 'a floor the car would keep').toEqual([third])
+    for (const p of [parked, other]) { p.turn(ARCH); p.wait(500) }
+    expect(ids(other.inside.standing())).toEqual([2])
+    expect(ids(parked.inside.standing())).toEqual([2])
   })
 })
 

@@ -869,7 +869,22 @@ export class BuildMode {
   private standing(): readonly BuildPiece[] {
     if (!this.held.size) return this.kept.length ? [...this.mayStand, ...this.kept] : this.mayStand
     const from = movedFrom(this.placed ?? [], this.now.p)
-    return [...this.mayStand.flatMap(p => this.held.has(p.id) ? from.get(p) ?? [] : p), ...this.kept]
+    return [...this.mayStand.flatMap(p => {
+      if (!this.held.has(p.id)) return p
+      const was = from.get(p)
+      return was ? this.pastArch([was]) : []
+    }), ...this.kept]
+  }
+
+  /**
+   * Of the pieces that would stay for a vehicle, those the arch lets stand, asked among the whole build: one may
+   * be out only for the hidden deck it rests on. The way through is open for everybody in the room, whoever is
+   * parked beside it: a car on a floor that goes falls, as it does off any other.
+   */
+  private pastArch(staying: readonly BuildPiece[]): readonly BuildPiece[] {
+    if (!staying.length) return staying
+    const may = new Set(this.clearOfArch([...this.now.p, ...staying]))
+    return staying.filter(p => may.has(p))
   }
 
   /**
@@ -1253,7 +1268,7 @@ export class BuildMode {
   private keeping(bots = this.host.bots?.() ?? []): readonly BuildPiece[] {
     if (!this.shown || !this.placed) return []
     const own = this.host.vehicle?.()
-    return floorsToKeep(this.placed, this.mayStand, [...(own ? [own] : []), ...bots], this.size)
+    return this.pastArch(floorsToKeep(this.placed, this.mayStand, [...(own ? [own] : []), ...bots], this.size))
   }
 
   /** Lets waiting pieces in as their ground clears, and says in the card what they wait for. */
