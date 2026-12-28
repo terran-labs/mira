@@ -51,7 +51,7 @@ function keepsTheRule(group: FarGroup, home: Spot & { y: number }, size: number,
   const fault = vi.spyOn(console, 'error').mockImplementation(() => {})
   const far = farFrom(group, size)
   expect(far, `${group.name}: some landing is far enough`).toBeDefined()
-  expect(wrapDistance(far!.x, far!.z, home.x, home.z, size)).toBeGreaterThanOrEqual(entryFarAway.value)
+  expect(wrapDistance(far!.x, far!.z, home.x, home.z, size)).toBeGreaterThanOrEqual(entryFarAway.value - 100)
   expect(group.unseenFrom([{ ...far!, y: 20 }, home]), `${group.name}: a vehicle stands beside it`).toBe(false)
   let built = () => {}
   expect(group.leave((_meshes, ready) => { built = ready; return () => {} }).length).toBeGreaterThan(0)

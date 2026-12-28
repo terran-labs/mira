@@ -13,6 +13,8 @@ type Warm = (meshes: Mesh[], ready: () => void) => () => void
  * Either way it is a fault, and logged.
  */
 type Early = 'there' | 'hidden'
+/** Metres within which a driver has to see a solid thing. */
+const SEEN_BY_A_DRIVER = 120
 
 /**
  * Things that stand together, far from most landings, with shaders nothing near wears (#1477). At each landing the entry
@@ -35,7 +37,7 @@ export class FarGroup {
    * is too early: for solid things from where a driver has to see them, for small ones from where they are drawn at all.
    */
   constructor(readonly name: string, private readonly meshes: () => Iterable<Mesh>,
-    private readonly away: (eye: Place) => number, private readonly shown: (eye: Place) => boolean, private readonly early: Early, private readonly close = 120) {}
+    private readonly away: (eye: Place) => number, private readonly shown: (eye: Place) => boolean, private readonly early: Early, private readonly close = SEEN_BY_A_DRIVER) {}
 
   /** Whether their shaders are there, or were never left for later. */
   get ready(): boolean { return !this.waiting }
@@ -57,9 +59,12 @@ export class FarGroup {
     return !this.waiting
   }
 
-  /** Nobody at these places can see them, or reach them before their shaders are there. */
+  /**
+   * Nobody at these places can see them, or reach them before their shaders are there. `entryFarAway` leaves the time to
+   * drive up to a solid thing. What is drawn from 20 m only, such as a frog, leaves as much time from 100 m nearer.
+   */
   unseenFrom(eyes: readonly Place[]): boolean {
-    return eyes.every(eye => this.away(eye) >= entryFarAway.value && !this.shown(eye))
+    return eyes.every(eye => this.away(eye) >= entryFarAway.value - Math.max(0, SEEN_BY_A_DRIVER - this.close) && !this.shown(eye))
   }
 
   /** Metres from the nearest of these places. Never NaN, so that groups can be put in order by it. */

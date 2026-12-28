@@ -31,6 +31,9 @@ it('leaves a thing for later only where nobody at the landing can see it or reac
   expect(far.unseenFrom([eye]), 'drawn from there').toBe(false)
   const hidden = new FarGroup('Hidden', () => [], () => entryFarAway.value - 10, () => false, 'there')
   expect(hidden.unseenFrom([eye]), 'hidden, but two seconds away').toBe(false)
+  // A frog drawn from 20 m: as much way to drive before it has to be there as to a tent.
+  const frog = (metres: number) => new FarGroup('Frog', () => [], () => metres, () => false, 'hidden', 20).unseenFrom([eye])
+  expect([entryFarAway.value - 99, entryFarAway.value - 101].map(frog)).toEqual([true, false])
 })
 
 it('keeps it out of the picture until its shaders are there, and shows it then', () => {
