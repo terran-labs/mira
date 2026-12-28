@@ -13,16 +13,19 @@ import { bakeCanopyCover, packRoadCanopy } from '../../src/world/terrain/canopyC
 import { ClipmapField, SMOOTH_FLAG, packClipmap } from '../../src/world/terrain/clipmapField'
 import { MICRO_FLAG, reliefExclusions } from '../../src/world/terrain/clipmapMicro'
 import { COLLIDER_MARGIN, createTerrainCollider, heightfieldDesc } from '../../src/world/terrain/collider'
-import { MAX_TREES, MIN_PLANT_HEIGHT, ROAD_CLEARANCE, SPECIES, TREE_STRIDE, desertCactusShare, forestPass } from '../../src/world/terrain/forest'
+import { MAX_TREES, MIN_PLANT_HEIGHT, ROAD_CLEARANCE, SPECIES, TREE_STRIDE, desertCactusShare, forestPass, onCliffFace } from '../../src/world/terrain/forest'
 import { SPAWN_BLEND_RADIUS, generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import { crownReach, hasGlassCrown } from '../../src/world/terrain/massif'
 import { fbm, hash2, smoothstep, subSeed } from '../../src/world/terrain/noise'
 import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
 import { PAD_VEGETATION_CLEAR } from '../../src/world/terrain/roadConstants'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { permitsRoot } from '../../src/world/terrain/surface'
 import { SceneryCatalog } from '../../src/world/terrain/sceneryCatalog'
 import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { KIND_ALPINE, KIND_DESERT, currentTerrainSettings } from '../../src/world/terrain/settings'
 import { PAD_SURFACE_RADIUS } from '../../src/world/terrain/roadConstants'
+import { spaceBaseDiscs } from '../../src/world/architecture/baseFootprint'
 
 function referenceHeightfieldCols(data: TerrainData, margin: number, shiftX: number, shiftZ: number): Float32Array {
   const n = data.resolution
@@ -84,6 +87,55 @@ function referencePackClipmapNoCavity(data: TerrainData): { rgba: Float32Array; 
   const heights = data.heights, volcanic = data.volcanic, roadDist = data.roadDist
   const canopy = bakeCanopyCover(data)
   const twoCell = 2 * data.cell, rangeM1 = 1023, halfOffset = 0.5 * rangeM1
+  const cell = data.cell, halfSize = data.size * 0.5, invCell = 1 / cell
+  const v = data.layout.volcano
+  const rim = hasGlassCrown(data.layout, data.settings) ? crownReach(v) + twoCell : -1
+  const waterWelded = new Uint8Array(n * n)
+  const markDisk = (wx: number, wz: number, radius: number) => {
+    const cx = (wx + halfSize) * invCell, cz = (wz + halfSize) * invCell
+    const r = radius * invCell, r2 = r * r
+    for (let iz = Math.floor(cz - r); iz <= Math.ceil(cz + r); iz++) {
+      const dz = iz - cz
+      if (dz * dz > r2) continue
+      const z = ((iz % n) + n) % n
+      for (let ix = Math.floor(cx - r); ix <= Math.ceil(cx + r); ix++) {
+        const dx = ix - cx
+        if (dx * dx + dz * dz <= r2) waterWelded[z * n + (((ix % n) + n) % n)] = 1
+      }
+    }
+  }
+  const markSeg = (ax: number, az: number, bx: number, bz: number, radius: number) => {
+    const gax = (ax + halfSize) * invCell, gaz = (az + halfSize) * invCell
+    const gbx = (bx + halfSize) * invCell, gbz = (bz + halfSize) * invCell
+    const r = radius * invCell, r2 = r * r
+    const dx = gbx - gax, dz = gbz - gaz, len2 = dx * dx + dz * dz
+    for (let iz = Math.floor(Math.min(gaz, gbz) - r); iz <= Math.ceil(Math.max(gaz, gbz) + r); iz++) {
+      const z = ((iz % n) + n) % n
+      const pz = iz - gaz
+      for (let ix = Math.floor(Math.min(gax, gbx) - r); ix <= Math.ceil(Math.max(gax, gbx) + r); ix++) {
+        const px = ix - gax
+        const t = len2 > 1e-9 ? Math.max(0, Math.min(1, (px * dx + pz * dz) / len2)) : 0
+        const qx = px - dx * t, qz = pz - dz * t
+        if (qx * qx + qz * qz <= r2) waterWelded[z * n + (((ix % n) + n) % n)] = 1
+      }
+    }
+  }
+  const maxSpan = data.size * 0.25
+  for (const rv of data.lava?.rivers ?? []) {
+    const rw = rv.width * 0.5 + 8
+    const pts = rv.points
+    if (pts.length === 1) markDisk(pts[0].x, pts[0].z, rw)
+    else for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i]
+      if (Math.abs(b.x - a.x) > maxSpan || Math.abs(b.z - a.z) > maxSpan) { markDisk(a.x, a.z, rw); markDisk(b.x, b.z, rw) }
+      else markSeg(a.x, a.z, b.x, b.z, rw)
+    }
+    if (rv.pool && rv.pool.radius > 0) markDisk(rv.pool.x, rv.pool.z, rv.pool.radius + 8)
+    if (rv.source && rv.source.radius > 0) markDisk(rv.source.x, rv.source.z, rv.source.radius + 8)
+  }
+  for (const l of data.inlandLakes ?? []) if (l.radius > 0) markDisk(l.x, l.z, l.radius + 10)
+  if (data.lava?.lake && data.lava.lake.radius > 0) markDisk(data.lava.lake.x, data.lava.lake.z, data.lava.lake.radius + 10)
+  for (const p of data.lava?.pools ?? []) if (p.radius > 0) markDisk(p.x, p.z, p.radius + 8)
   for (let z = 0; z < n; z++) {
     const zRow = z * row
     const zmRow = (z === 0 ? n - 1 : z - 1) * row
@@ -100,7 +152,8 @@ function referencePackClipmapNoCavity(data: TerrainData): { rgba: Float32Array; 
       const nz = heights[zmRow + x] - heights[zpRow + x]
       const norm = Math.abs(nx) + twoCell + Math.abs(nz)
       const halfScale = (0.5 / norm) * rangeM1
-      const smooth = roadDist[i] > 20
+      const radius = Math.hypot(x * data.cell - data.size / 2 - v.x, z * data.cell - data.size / 2 - v.z)
+      const smooth = roadDist[i] > 20 && radius > rim && waterWelded[zN + x] === 0
       rgba[k + 3] = Math.round(halfOffset + nx * halfScale) + 1024 * Math.round(halfOffset + nz * halfScale) + (smooth ? SMOOTH_FLAG : 0)
       if (!smooth) {
         for (let j = -1; j <= 1; j++) {
@@ -165,8 +218,8 @@ function referenceForestPass(data: TerrainData): Float32Array {
   const lakeEdgeR2 = lake ? (lake.radius + 5) * (lake.radius + 5) : 0
   const caves = (data.caves ?? []).map(c => ({ x: c.x, z: c.z, r2: c.clearRadius * c.clearRadius }))
   for (const sb of data.spaceBases ?? []) {
-    const sr = sb.footprintRadius + 6
-    caves.push({ x: sb.x, z: sb.z, r2: sr * sr })
+    if (sb.featured) caves.push({ x: sb.featured.x, z: sb.featured.z, r2: 36 * 36 })
+    for (const d of spaceBaseDiscs(sb)) caves.push({ x: d.x, z: d.z, r2: (d.r + 6) ** 2 })
   }
   const archPiers: { x: number; z: number; pr2: number }[] = []
   for (const a of data.arches ?? []) {
@@ -267,6 +320,7 @@ function referenceForestPass(data: TerrainData): Float32Array {
       const i = Math.round((z + half) * invCell) * data.resolution + Math.round((x + half) * invCell)
       if (data.roadDist[i] < ROAD_CLEARANCE) continue
       if (respectVolcanic && data.volcanic[i] > 0.75) continue
+      if (species !== SPECIES.crystal && !permitsRoot(s, x, z)) continue
       if (lake && y < lakeSurfacePad && (x - lake.x) ** 2 + (z - lake.z) ** 2 < lakeEdgeR2) continue
       let clear = true
       for (let si = 0; si < spawns.length; si++) {
@@ -290,7 +344,12 @@ function referenceForestPass(data: TerrainData): Float32Array {
       if (out.length >= MAX_TREES * TREE_STRIDE) break
     }
   }
-  return new Float32Array(out)
+  // #917: the shipped pass takes trees off cliff faces after placement; the reference does the same.
+  const culled: number[] = []
+  for (let at = 0; at < out.length; at += TREE_STRIDE) {
+    if (!onCliffFace((px, pz) => s.heightAt(px, pz), out[at], out[at + 1], out[at + 2])) culled.push(...out.slice(at, at + TREE_STRIDE))
+  }
+  return new Float32Array(culled)
 }
 
 describe('Wave 45C/46D clipmap, collider, and forest bit-exact acceleration (#151)', () => {
@@ -349,9 +408,11 @@ describe('Wave 45C/46D clipmap, collider, and forest bit-exact acceleration (#15
   })
 
   it('produces bit-exact reliefExclusions, packClipmap, and fused ClipmapField.relief across river worlds, non-pow2 grids, and unsealed seam maxima', () => {
+    // The reference packer knows neither cave mouths nor a base's paved ground.
+    const plain = { caves: 0, spaceBases: 0 }
     for (const planet of ['archipelago', 'volcanic', 'alpine'] as const) {
       applyPlanet(planet, 4)
-      const data = generateTerrain(4, { ...currentTerrainSettings(), caves: 0 }, { resolution: 129 })
+      const data = generateTerrain(4, { ...currentTerrainSettings(), ...plain }, { resolution: 129 })
       expect(reliefExclusions(data), `${planet} reliefExclusions`).toEqual(referenceReliefExclusions(data))
 
       const expected = referencePackClipmapNoCavity(data)
@@ -369,7 +430,7 @@ describe('Wave 45C/46D clipmap, collider, and forest bit-exact acceleration (#15
 
     // Non-power-of-two grid (resolution: 51 -> n = 50) exercises the non-pow2 modulo branches.
     applyPlanet('volcanic', 4)
-    const nonPow2 = generateTerrain(4, { ...currentTerrainSettings(), caves: 0 }, { resolution: 51 })
+    const nonPow2 = generateTerrain(4, { ...currentTerrainSettings(), ...plain }, { resolution: 51 })
     expect(nonPow2.resolution - 1).toBe(50)
     expect(reliefExclusions(nonPow2), 'non-pow2 reliefExclusions').toEqual(referenceReliefExclusions(nonPow2))
     const expectedNonPow2 = referencePackClipmapNoCavity(nonPow2)
@@ -384,7 +445,7 @@ describe('Wave 45C/46D clipmap, collider, and forest bit-exact acceleration (#15
 
     // Verify fused relief scan still catches an unsealed seam maximum on row n or col n.
     applyPlanet('archipelago', 4)
-    const unsealed = generateTerrain(4, { ...currentTerrainSettings(), caves: 0 }, { resolution: 65 })
+    const unsealed = generateTerrain(4, { ...currentTerrainSettings(), ...plain }, { resolution: 65 })
     unsealed.heights[unsealed.resolution * (unsealed.resolution - 1) + 7] = 987.5
     const field = new ClipmapField()
     try {
@@ -396,7 +457,7 @@ describe('Wave 45C/46D clipmap, collider, and forest bit-exact acceleration (#15
   })
 
   it('matches pre-45C referenceForestPass bit-for-bit across Alpine, Desert, and Volcanic biomes', () => {
-    for (const planet of ['archipelago', 'desert', 'volcanic', 'obsidian'] as const) {
+    for (const planet of ['alpine', 'desert', 'volcanic', 'obsidian'] as const) {
       applyPlanet(planet, 4)
       const data = generateTerrain(4, { ...currentTerrainSettings(), treeCover: 0.5 }, { resolution: 129 })
       const expected = referenceForestPass(data)

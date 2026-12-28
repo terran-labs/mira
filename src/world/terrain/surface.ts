@@ -11,6 +11,9 @@ import { wrapCoord } from '../../../shared/wrap'
 import { ZONE_BANDS } from './elevationZones'
 import type { TerrainData } from './generate'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
+import { kalraithObsidianZone, ROOT_SOIL, volcanicSoilShare } from './regionalGeology'
+import { terrainTriangle } from './rockCover'
+import type { HeightSampler } from './sampler'
 import { SNOW_SURFACE_THRESHOLD } from './snowCover'
 
 export const SURFACE_KINDS = [
@@ -50,6 +53,8 @@ export interface SurfaceInput {
   waterDepth?: number
   /** Optional 0..1 regional obsidian glass share on Kalraith (look 0, #690). */
   obsidianZone?: number
+  /** Full soil reading at a wheel, including the drawn slope and basalt mask. */
+  volcanicSoil?: number
   /** Alpine revision (`terrain.alpineRevision`): >= 1 uses Sierra zoned elevation bands and turfed banks (#762, #794). */
   alpineRev?: number
   /** Reference summit height (`zoneTop(data)`) for zoned Alpine elevation bands (#762, #794). */
@@ -61,8 +66,8 @@ export interface SurfaceInput {
    */
   snowCover?: number
   /**
-   * Opaline glacier coverage `[0, 1]` on Glacial worlds (`sampleGlacialField`, #727).
-   * Glacial draws zero snow (`snowLine = 1e6`) and paints opaline ice over cratered lunar regolith.
+   * Opal ice drawn here, `[0, 1]`, on Glacial worlds: the glacier's field times what the slope holds (#727, #1441).
+   * `snowCover` is the snow beside it; a cliff has neither and is bare slate.
    */
   glacialIce?: number
 }
@@ -72,6 +77,8 @@ const DESERT = 1, ALPINE = 2, ARCHIPELAGO = 3, ICE = 4, OBSIDIAN = 5, MOON = 7, 
 
 /** The bare ground of each look, away from cliffs, snow, shore and roads. */
 const BASE: readonly SurfaceKind[] = ['dust', 'sand', 'grass', 'grass', 'ice', 'glass', 'dust', 'regolith', 'mud', 'dust']
+/** What a look's open ground is made of, away from cliffs, snow, shore and roads. */
+export function baseGround(look: number): SurfaceKind { return BASE[look] ?? 'dust' }
 const HALF_ROAD_WIDTH = ROAD_WIDTH * 0.5
 const INV_BASALT_SLOPE = 1 / 0.17
 
@@ -97,10 +104,11 @@ export function classifySurface(i: SurfaceInput): SurfaceKind {
   }
   const zonedAlpine = i.look === ALPINE && (i.alpineRev ?? 0) >= 1
   const zonedTop = zonedAlpine && (i.zoneTop ?? 0) > 0 ? i.zoneTop! : 0
-  // Glacial (`look === ICE`) forces `snowLine = 1e6` in material.ts and paints opaline ice over lunar
-  // highlands rather than snow (#727). When `glacialIce` is supplied, follow the shader's exact field.
+  // Glacial lies under snow and opal ice wherever its slope holds them (glacialGround.ts, #1441). When
+  // `glacialIce` is supplied, follow the shader: whichever of the two covers more, or bare slate.
   if (i.look === ICE && i.glacialIce !== undefined) {
-    if (i.glacialIce >= 0.5) return 'ice'
+    const snow = i.snowCover ?? 0
+    if (snow + i.glacialIce >= SNOW_SURFACE_THRESHOLD) return i.glacialIce >= snow ? 'ice' : 'snow'
     return i.slope > 0.27 ? 'rock' : 'regolith'
   }
   // Snow lies where the terrain shader draws snow cover (#727): exact mirrored mask when `snowCover`
@@ -138,9 +146,31 @@ export function classifySurface(i: SurfaceInput): SurfaceKind {
       return 'dust'
     }
   }
-  // Kalraith regional obsidian provinces classify flat volcanic glass as 'glass', while Martian soil stays 'dust' (#690).
-  if (i.look === 0 && (i.obsidianZone ?? 0) > 0.55) return 'glass'
+  if (i.volcanicSoil !== undefined) return i.volcanicSoil < 0.5 ? 'glass' : 'dust'
+  if ((i.look === 0 || i.look === OBSIDIAN) && i.obsidianZone !== undefined) {
+    return volcanicSoilShare(i.height, 1 - i.slope, i.volcanic, i.obsidianZone) < 0.5 ? 'glass' : 'dust'
+  }
   return BASE[i.look] ?? 'dust'
+}
+
+const triangles = new WeakMap<TerrainData, ReturnType<typeof terrainTriangle>>()
+
+/** A collider face can be level while the renderer still shows a cliff at its foot.
+ * Read the same three corners as the clipmap, including the basalt under the root. */
+export function volcanicSoilShareAt(sampler: HeightSampler, x: number, z: number, y = sampler.heightAt(x, z)): number {
+  const { data } = sampler
+  let read = triangles.get(data)
+  if (!read) {
+    read = terrainTriangle(data)
+    triangles.set(data, read)
+  }
+  const { slope, basalt } = read(x, z)
+  return volcanicSoilShare(y, 1 - slope, basalt, kalraithObsidianZone(x, z, data.size))
+}
+
+export function permitsRoot(sampler: HeightSampler, x: number, z: number): boolean {
+  const look = sampler.data.settings.look
+  return (look !== 0 && look !== OBSIDIAN) || volcanicSoilShareAt(sampler, x, z) >= ROOT_SOIL
 }
 
 let lastGridCell = -1

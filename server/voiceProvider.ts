@@ -18,7 +18,7 @@ export interface VoiceProvider {
   /** Publish the browser's local track `mid` as `trackName`; returns the SFU's answer. */
   publish(sessionId: string, offer: string, mid: string, trackName: string): Promise<string>
   /** Subscribe to remote tracks; returns the SFU's offer and the mid given each track. */
-  subscribe(sessionId: string, tracks: { sessionId: string; trackName: string }[]): Promise<{ offer: string; tracks: VoiceSubscription[] }>
+  subscribe(sessionId: string, tracks: { sessionId: string; trackName: string }[], timeoutMs?: number): Promise<{ offer: string; tracks: VoiceSubscription[] }>
   renegotiate(sessionId: string, answer: string): Promise<void>
   /** Close tracks by mid without an SDP exchange. */
   close(sessionId: string, mids: string[]): Promise<void>
@@ -46,6 +46,12 @@ const ID = /^[A-Za-z0-9_-]{8,128}$/
 const RTC = 'https://rtc.live.cloudflare.com/v1'
 /** No provider call may hold a negotiation longer than this. */
 const CALL_MS = 10_000
+/**
+ * A newly-published speaker's first subscription can be held by the SFU until their browser
+ * finishes ICE/DTLS (#1255). Aborting at 10 s tears down their session mid-handshake on slow
+ * relay/cellular paths; allow past Cloudflare's 30 s inactivity window instead.
+ */
+export const VOICE_CONNECT_CALL_MS = 35_000
 
 /**
  * The four values the Worker needs, from its environment, or null when any is missing or the
@@ -64,9 +70,9 @@ export function voiceConfig(env: Record<string, unknown>): VoiceConfig | null {
 export class CloudflareRealtime implements VoiceProvider {
   constructor(private readonly config: VoiceConfig, private readonly fetcher: typeof fetch = (...a) => fetch(...a)) {}
 
-  private async call(op: string, method: string, url: string, token: string, body?: unknown): Promise<unknown> {
+  private async call(op: string, method: string, url: string, token: string, body?: unknown, timeoutMs = CALL_MS): Promise<unknown> {
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), CALL_MS)
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
     let response: Response
     let text = ''
     try {
@@ -78,7 +84,7 @@ export class CloudflareRealtime implements VoiceProvider {
       })
       text = await response.text().catch(() => '')
     } catch {
-      throw new VoiceProviderError(op, 0)
+      throw new VoiceProviderError(op, 0, controller.signal.aborted ? 'timeout' : undefined)
     } finally {
       clearTimeout(timer)
     }
@@ -113,10 +119,10 @@ export class CloudflareRealtime implements VoiceProvider {
     return sdp
   }
 
-  async subscribe(sessionId: string, tracks: { sessionId: string; trackName: string }[]): Promise<{ offer: string; tracks: VoiceSubscription[] }> {
+  async subscribe(sessionId: string, tracks: { sessionId: string; trackName: string }[], timeoutMs?: number): Promise<{ offer: string; tracks: VoiceSubscription[] }> {
     const json = await this.call('subscribe', 'POST', this.sfu(`/sessions/${encodeURIComponent(sessionId)}/tracks/new`), this.config.appSecret, {
       tracks: tracks.map(t => ({ location: 'remote', sessionId: t.sessionId, trackName: t.trackName })),
-    }) as TracksResponse | null
+    }, timeoutMs) as TracksResponse | null
     const sdp = json?.sessionDescription?.sdp
     const out: VoiceSubscription[] = []
     if (Array.isArray(json?.tracks)) {

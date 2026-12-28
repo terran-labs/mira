@@ -5,7 +5,8 @@
  * Keys 1 to 9 pick directly (no key cycles: the owner's call, 17 November 2026); a gamepad's
  * D-pad left and right step back and forward. Only gear
  * the host allows is on the rack, so with the Grapple off the rack holds just Plasma Tag and
- * nothing changes for anyone. The HUD chip and touch button belong to the UX lane: they read
+ * nothing changes for anyone. The portal pair also needs the player's own setting, off by
+ * default (`gear.gatewayGun`, #1038); no key, button or step reaches it otherwise. The HUD chip and touch button belong to the UX lane: they read
  * `current`, `label` and `list()` and call `select` or `next`.
  *
  * Key hints and touch buttons read `controls()` (see GearControls) and never reach into the
@@ -24,7 +25,7 @@ import { bungeeAllowed } from './bungee/params'
 import { yoinkAllowed } from './yoink/params'
 import { bigRedAllowed } from './bigRedParams'
 import { pesterAllowed } from './pester/params'
-import { portalAllowed } from './portal/params'
+import { gatewayGunOffered, portalAllowed } from './portal/params'
 import { displayUnits, distanceText } from '../ui/units'
 import { lasersAllowed } from './params'
 
@@ -97,8 +98,10 @@ export interface GearSystems {
 const NO_ACTIONS: readonly GearAction[] = Object.freeze([])
 
 const ORDER: GearId[] = ['beam', 'red', 'pester', 'bungee', 'yoink', 'portal']
-const ALLOWED_PARAMS = [lasersAllowed, bigRedAllowed, pesterAllowed, bungeeAllowed, yoinkAllowed, portalAllowed] as const
-const ALLOWED: Record<GearId, { value: boolean }> = { beam: lasersAllowed, bungee: bungeeAllowed, yoink: yoinkAllowed, red: bigRedAllowed, pester: pesterAllowed, portal: portalAllowed }
+/** The room allows portals and this player has asked for the tool that opens them (#1038). */
+const portalOffered = { get value() { return portalAllowed.value && gatewayGunOffered.value } }
+const ALLOWED_PARAMS = [lasersAllowed, bigRedAllowed, pesterAllowed, bungeeAllowed, yoinkAllowed, portalOffered] as const
+const ALLOWED: Record<GearId, { value: boolean }> = { beam: lasersAllowed, bungee: bungeeAllowed, yoink: yoinkAllowed, red: bigRedAllowed, pester: pesterAllowed, portal: portalOffered }
 const DIGIT_RE = /^Digit([1-9])$/
 
 export class GearRack implements System {
@@ -138,6 +141,7 @@ export class GearRack implements System {
         id === lasersAllowed.def.id || id === bigRedAllowed.def.id
         || id === pesterAllowed.def.id || id === bungeeAllowed.def.id
         || id === yoinkAllowed.def.id || id === portalAllowed.def.id
+        || id === gatewayGunOffered.def.id
       ) this.notifyIfChanged()
     })
   }
@@ -145,7 +149,7 @@ export class GearRack implements System {
   private listMask = -1
   private cachedList: GearId[] = ['beam']
 
-  /** Gear the host allows, in rack order. Never empty: the tag beam stands in. */
+  /** Gear the host allows and the player has on, in rack order. Never empty: the tag beam stands in. */
   list(): GearId[] {
     let mask = 0
     for (let i = 0; i < ORDER.length; i++) if (ALLOWED_PARAMS[i].value) mask |= 1 << i

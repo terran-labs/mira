@@ -16,6 +16,27 @@ export function rankedRoomJoinable(room: RankedPublicRoom): boolean {
   return room.joinable && room.availableSeats > 0 && room.players + room.held < room.capacity
 }
 
+/**
+ * The room of the planet's own public world a visitor's link leads to (`?meet=`, #1065), as far as the list knows: the first that is
+ * not full, the order the server fills them in (server/registry.ts PublicSeats). Never one a player made, whose land has a seed of its
+ * own. It names the world on the button; the server gives the seat.
+ */
+export function linkedPublicSlot(base: string, rows: readonly RankedPublicRoom[], softCap?: number): number {
+  const crowded = (row: RankedPublicRoom) =>
+    !rankedRoomJoinable(row) || (softCap !== undefined && row.players + row.held >= softCap)
+  const canonical = rows.filter(row => row.slot <= MAX_PUBLIC_ROOMS && row.room === publicRoomId(base, row.slot))
+  // Under a viral burst (24+ rooms live), page 1 lists joinable higher-slot rooms before full lower slots;
+  // if slot 1 was pushed off page 1 while higher joinable canonical rooms fill the page, name the lowest of those.
+  if (rows.length >= PUBLIC_ROOM_PAGE_SIZE && canonical.length > 0 && !canonical.some(row => row.slot === 1)) {
+    const open = canonical.filter(row => !crowded(row)).sort((a, b) => a.slot - b.slot)
+    if (open.length > 0) return open[0].slot
+  }
+  const full = new Set(canonical.filter(crowded).map(row => row.room))
+  let slot = 1
+  while (full.has(publicRoomId(base, slot))) slot++
+  return slot
+}
+
 /** Follow the server order within each group. Occupancy can change while paging. */
 export function mergeRankedPublicRooms(previous: readonly RankedPublicRoom[], incoming: readonly RankedPublicRoom[]): RankedPublicRoom[] {
   const rooms = new Map(previous.map(room => [room.room, room]))

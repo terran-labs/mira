@@ -5,7 +5,7 @@
  * Pure TypeScript with zero Three.js, DOM, or Rapier imports so generation matches identically
  * across Web Workers, headless tests, hosts, and guests.
  *
- * Active only when `data.settings.spaceBases >= 1` (`world.spaceBases`, default 0).
+ * Active only when `data.settings.spaceBases >= 1` (`world.spaceBases`, default 2).
  * When 0, does nothing and leaves terrain untouched.
  */
 import { recipeIdForLook, type RecipeId } from '../../../shared/recipes'
@@ -14,6 +14,7 @@ import { featured, type FeaturedDesign } from './featuredBase'
 import { fitFeaturedSite } from './fitFeaturedSite'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { SPAWN_BLEND_RADIUS, type TerrainData, type TerrainPass } from '../terrain/generate'
+import { poolLayoutDiscs } from '../terrain/lava'
 import { hash2, rng, smoothstep, subSeed } from '../terrain/noise'
 import { normalize2, withinPolyline } from '../terrain/raster'
 import { HeightSampler } from '../terrain/sampler'
@@ -43,9 +44,20 @@ export interface SpaceBasePlacement {
     readonly x: number
     readonly z: number
     readonly heading: number
+    /** Level places clear of the base for everyone who arrives, the approach itself first. */
+    readonly spots: readonly { readonly x: number; readonly z: number }[]
+    /** The ground levelled for a landing that stands apart from the base, with its bank (#1251). It faces its heading for the sea there. */
+    readonly terrace?: { readonly x: number; readonly z: number; readonly r: number }
+    /** Whether wheels can drive from it to the old pad and the mountain. Where not, everyone arrives at the pad. */
+    readonly joined: boolean
   }
   /** Farthest ground the site grading touched (m): later passes keep their things clear of it. */
   readonly gradeRadius?: number
+  /**
+   * Some of its glass sits wholly under the sea (a seabed dome, #542): its glass is sorted against
+   * the water from whichever side the camera is on, not drawn as if always above it.
+   */
+  readonly underSea?: boolean
 }
 
 const unit = (bits: number): number => (bits >>> 0) / 4294967296
@@ -67,7 +79,7 @@ function sampleRoadDist(data: TerrainData, x: number, z: number): number {
   return data.roadDist[iz * data.resolution + ix]
 }
 
-function liquidClear(data: TerrainData, x: number, z: number, pad: number): boolean {
+function liquidClear(data: TerrainData, pools: ReturnType<typeof poolLayoutDiscs>, x: number, z: number, pad: number): boolean {
   const size = data.size
   const v = data.layout.volcano
   const lake = data.lava.lake
@@ -83,7 +95,6 @@ function liquidClear(data: TerrainData, x: number, z: number, pad: number): bool
     const r = v.radius * 0.96 + pad * 0.5
     if (dx * dx + dz * dz < r * r) return false
   }
-  const pools = data.lava.pools
   for (let i = 0; i < pools.length; i++) {
     const p = pools[i]
     const dx = wrapDelta(x, p.x, size)
@@ -206,7 +217,7 @@ export const spaceBasesPass = createSpaceBasesPass()
 
 /** The optional expansion runs against each candidate terrain and leaves ordinary worlds unchanged. */
 export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
-  return { name: 'spaceBases', run(data) {
+  return { name: 'spaceBases', run(data, working) {
     if (!(data.settings.spaceBases && data.settings.spaceBases >= 1)) {
       data.spaceBases = []
       return
@@ -218,9 +229,10 @@ export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
     const half = size * 0.5
     const dry = data.settings.dry > 0
     const look = Math.max(0, Math.min(9, Math.round(data.settings.look)))
+    const pools = poolLayoutDiscs(data)
     const groundFree = (x: number, z: number): boolean => {
       if (sampleRoadDist(data, x, z) < 8) return false
-      if (!liquidClear(data, x, z, 4)) return false
+      if (!liquidClear(data, pools, x, z, 4)) return false
       const mon = data.monument
       if (mon && Math.hypot(wrapDelta(x, mon.x, size), wrapDelta(z, mon.z, size)) < mon.radius + 8) return false
       for (const a of data.architectures ?? []) if (Math.hypot(wrapDelta(x, a.x, size), wrapDelta(z, a.z, size)) < a.radius + 6) return false
@@ -239,11 +251,11 @@ export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
       const seed = data.seed === canonicalSeed(biome) ? 42 : data.seed
       const available = (x: number, z: number) => groundFree(x, z) && L.spawns.every(p =>
         Math.hypot(wrapDelta(x, p.x, size), wrapDelta(z, p.z, size)) > SPAWN_BLEND_RADIUS)
-      const site = fitFeaturedSite(data, design, dry ? -Infinity : 0, seed, available)
+      const site = fitFeaturedSite(data, design, dry ? -Infinity : 0, seed, available, working)
       if (!site) return
-      const { x, y, z, yaw, plan, grade } = site
-      const lane = grade.lanes[0], landing = grade.landing
-      if (!landing) return
+      const { x, y, z, yaw, plan, grade, spots, joined, terrace } = site
+      const landing = grade.landing
+      if (!landing || !spots) return
       const dx = landing.x - x, dz = landing.z - z
       const c = Math.cos(yaw), s = Math.sin(yaw)
       const arrivalDisc = {
@@ -254,7 +266,7 @@ export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
         footprintRadius: plan.footprintRadius, plinthRadius: grade.plinthRadius, gradeRadius: grade.radius,
         featured: {
           biome, design, x: landing.x, z: landing.z,
-          heading: Math.atan2(lane.dx, lane.dz),
+          heading: Math.atan2(landing.dx, landing.dz), spots, joined, ...terrace && { terrace },
         },
       })
       return
@@ -339,7 +351,7 @@ export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
             }
           }
           if (roadHit) continue
-          if (!liquidClear(data, cx, cz, plinthRadius + tier.liqPad)) continue
+          if (!liquidClear(data, pools, cx, cz, plinthRadius + tier.liqPad)) continue
 
           // Clear of monument, natural arches, spring caves, secondary architectures, and sibling space bases
           const mon = data.monument

@@ -49,12 +49,16 @@ const aboutPicture = (f: string) =>
   ACTIVE_WELCOME_WEBP.some((id) => f === `public/welcome/${id}-1280.webp`)
 
 /**
- * Biome KTX2 PBR terrain packs & Hero Cliff Kit normal/AO arrays (#762, ops/DECISIONS.md):
- * compiled compressed texture arrays imported via Vite ?url from src/assets/terrain/ and
- * src/assets/terrain/cliffs/, lazy-loaded only when entering a biome that declares them.
- * Validated by tools/check-shipped-assets.mjs and tools/build-size-check.mjs.
+ * Biome KTX2 PBR terrain packs (#762, ops/DECISIONS.md): compiled compressed texture arrays
+ * imported via Vite ?url from src/assets/terrain/, lazy-loaded only when entering a biome that
+ * declares them. Validated by tools/check-shipped-assets.mjs and tools/build-size-check.mjs.
+ *
+ * art/terrain/cliffs/alpine-cliff-maps.ktx2 is the retired hero cliff kit's normal and AO array
+ * (#957), kept as source material beside its four GLBs. Nothing imports that folder and the build
+ * does not copy it, so it never ships.
  */
-const terrainPbrPack = (f: string) => /^src\/assets\/terrain\/(?:cliffs\/)?[a-z0-9-]+\.ktx2$/.test(f)
+const terrainPbrPack = (f: string) =>
+  /^src\/assets\/terrain\/[a-z0-9-]+\.ktx2$/.test(f) || f === 'art/terrain/cliffs/alpine-cliff-maps.ktx2'
 
 const tracked = (): string[] =>
   execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).split('\0').filter((f) => IMAGE.test(f))

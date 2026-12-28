@@ -8,6 +8,7 @@ import { deviceClassSync, type DeviceClass } from './device'
 import { type AdapterProbe, gpuDeadlineMs, graphicsOverride, probeAdapter } from './renderOptions'
 import { adaptiveTerrainDetail, autoTerrainDetail, defineParam, MAX_WORLD_BOTS, params, sanitize, terrainLodRadius, terrainLodMaxStep, type ParamValue } from '../../shared/params'
 import { TERRAIN_LOD_RADII } from '../../shared/terrainLod'
+import '../fx/gi/ddgiParams'
 import { PerformanceHistory, RECOMMENDATION_IGNORE_KEY } from './performanceHistory'
 import type { PerformanceBots, PerformanceEnvironment, PerformanceSnapshot } from './performance'
 import type { WebGPURenderer } from 'three/webgpu'
@@ -83,7 +84,7 @@ export interface LevelBudget {
  * level (the owner: the automatic system sets the pixel ratio by itself).
  */
 export const LEVELS: readonly LevelBudget[] = [
-  { name: 'Minimal', pixelRatio: 1, targetFps: 30, shadows: 0, shading: 0, particles: 240, bots: 2, drawDistance: 700, detail: 0.5, groundCover: false, effectsRate: 0.25, cheapShield: true, uiFrost: false, postTier: 'off' },
+  { name: 'Minimal', pixelRatio: 1, targetFps: 30, shadows: 0, shading: 0, particles: 240, bots: 2, drawDistance: 700, detail: 0.5, groundCover: false, effectsRate: 0.25, cheapShield: true, uiFrost: false, postTier: 'base' },
   { name: 'Low', pixelRatio: 1, targetFps: 30, shadows: 0, shading: 0, particles: 960, bots: 4, drawDistance: 1400, detail: 0.75, groundCover: true, effectsRate: 0.5, cheapShield: false, uiFrost: true, postTier: 'base' },
   { name: 'Medium', pixelRatio: 1, targetFps: 60, shadows: 1, shading: 1, particles: 960, bots: 4, drawDistance: 1400, detail: 0.75, groundCover: true, effectsRate: 0.5, cheapShield: false, uiFrost: true, postTier: 'lite' },
   { name: 'High', pixelRatio: 1.25, targetFps: 60, shadows: 1, shading: 2, particles: 1600, bots: 6, drawDistance: 2200, detail: 0.9, groundCover: true, effectsRate: 1, cheapShield: false, uiFrost: true, postTier: 'lite' },
@@ -97,7 +98,7 @@ export const LEVELS: readonly LevelBudget[] = [
  * clearcoat vehicles, water detail, and ground cover.
  */
 export const MOBILE_LEVELS: readonly LevelBudget[] = [
-  { name: 'Minimal', pixelRatio: 0.8, targetFps: 30, shadows: 0, shading: 0, particles: 180, bots: 2, drawDistance: 600, detail: 0.5, groundCover: false, effectsRate: 0.25, cheapShield: true, uiFrost: false, postTier: 'off' },
+  { name: 'Minimal', pixelRatio: 0.8, targetFps: 30, shadows: 0, shading: 0, particles: 180, bots: 2, drawDistance: 600, detail: 0.5, groundCover: false, effectsRate: 0.25, cheapShield: true, uiFrost: false, postTier: 'base' },
   { name: 'Low', pixelRatio: 0.85, targetFps: 30, shadows: 0, shading: 0, particles: 480, bots: 4, drawDistance: 1000, detail: 0.65, groundCover: true, effectsRate: 0.4, cheapShield: false, uiFrost: true, postTier: 'base' },
   { name: 'Medium', pixelRatio: 0.9, targetFps: 60, shadows: 1, shading: 2, particles: 720, bots: 4, drawDistance: 1200, detail: 0.75, groundCover: true, effectsRate: 0.5, cheapShield: false, uiFrost: true, postTier: 'lite' },
   { name: 'High', pixelRatio: 1.25, targetFps: 60, shadows: 1, shading: 2, particles: 1000, bots: 6, drawDistance: 1600, detail: 0.8, groundCover: true, effectsRate: 0.8, cheapShield: false, uiFrost: true, postTier: 'lite' },
@@ -150,15 +151,30 @@ const off4: PresetRow = [0, 0, 0, 0, D, D]
 const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'gfx.shadowQuality': [0, 0, 1, 1, 2, 3],
   'gfx.vehicleShading': [0, 0, 1, 2, 3, 3],
+  // 2-cascade toroidal DDGI outdoor global illumination (#1339): active on Desktop High/Cinematic/Ultra,
+  // off on Desktop Minimal/Low/Medium and across all Mobile levels (MOBILE_PRESET_OVERRIDES) so phones
+  // pay 0.0 ms and compile zero DDGI shader code.
+  'gfx.ddgi': [0, 0, 0, D, D, D],
+  // Blur behind the interface glass while playing (src/ui/hudFrost.ts, issue 810): the owner, "disable it
+  // on all layers below high". Read by the stylesheets and by the shader glass; a uniform there, so a
+  // change of level builds nothing.
+  'gfx.glassBlur': [false, false, false, D, D, D],
   // Other vehicles in full detail within this many metres (src/vehicles/skins/mergeStatic.ts):
   // weak levels keep 30, capable ones see full detail further out. Higher levels set by measurement.
   'vehicle.detailNear': [30, 30, 45, 70, 90, 110],
   // Other vehicles cast shadows within this many metres (src/vehicles/skins/mergeStatic.ts).
   'vehicle.shadowFar': [0, 0, 35, 45, 70, 110],
+  // Plants of every kind cast shadows within this many metres (src/world/terrain/plantShadows.ts).
+  // Low and Minimal draw no sun shadows; their value is for a player who turns those on by hand.
+  // High's 90 is the owner's choice (24 December 2026, #1007): a low sun's long shadows are there before you arrive.
+  'light.plantShadowReach': [60, 60, 60, 90, 100, 130],
   'lava.particleBudget': [240, 960, 960, 1600, 2400, 4800],
   // Share of Plasma Thunder's charge funnel drawn (src/gear/chargeField.ts): fewer motes orbit
   // the same orb at lower levels. This uniform needs no material rebuild.
   'thunder.chargeDetail': [0.35, 0.5, 0.7, 0.85, 1, 1],
+  // Share of the light volumes gear plasma throws on the world (src/gear/plasma/PlasmaLights.ts, issue
+  // 825). Each reads the frame's depth, so none at Minimal and Low, where soft ground discs stand in.
+  'fx.plasma.lightDetail': [0, 0, 0.35, 0.6, 1, 1],
   'water.ripples': [false, true, true, true, true, true],
   'water.rippleSize': [64, 64, 96, 128, 128, 256],
   'water.spray': [false, true, true, true, true, true],
@@ -168,7 +184,13 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Fine ripple streaks in the Alpine lake's reflections (surface.ts, issue 762): one more noise per
   // near lake pixel, so High and up only. The phone path never draws them.
   'water.lakeStreaks': [0, 0, 0, D, D, D],
+  // River bed stones (#816, water/riverBed.ts): how many sizes are drawn near the camera. Phones up to
+  // High read one drawn texture of all three instead.
+  'water.riverStones': [1, 2, D, D, D, D],
   'water.caustics': [0, D, D, D, D, D],
+  // The shade under decks and ice in the caustics (#1085, water/sunCover.ts): one filtered read per
+  // wet pixel with caustics on it, and only near something registered as cover.
+  'water.causticCover': [0, 0, D, D, D, D],
   'water.sunPath': [0, 0.35, 0.75, D, D, D],
   'water.seabedLife': [0, 0, 0.45, 0.75, D, D],
   // Whale shark families (issue 717, src/world/water/whaleSharks/): none at Minimal; the near
@@ -177,18 +199,42 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // scaled by the level, and the shade under each planted hoof is drawn from High.
   'fauna.range': [0.5, 0.6, 0.8, 1, 1, 1.2],
   'fauna.detail': [0, 0, 0, 1, 1, 1],
+  // The Murmur's birds (issue 1094, src/world/murmur/): the instance count of one prebuilt mesh, so
+  // a change of level builds nothing. A starting guess, to be corrected by measurement.
+  'murmur.birds': [600, 1200, 2400, 4000, 6000, 10000],
+  // Glacial's Yeti family and polar bears (issue 1012, src/world/creatures/glacialFauna/): every one is
+  // always drawn, because the family is the same for everyone in a room. A level decides only how close
+  // one must be for its full coat (tufts and wet eyes, two draws) and where the plain distant form begins.
+  'fauna.residentNear': [0, 0, 8, 16, 20, 26],
+  'fauna.residentMid': [14, 20, 32, 55, 70, 90],
+  // The Badlands' plants (#864, src/world/terrain/badlandsFlora/): most triangles drawn, and how far.
+  'flora.badlandsTriangles': [12000, 18000, 45000, 85000, 130000, 180000],
+  'flora.badlandsReach': [0.5, 0.6, 0.8, 1, 1.15, 1.3],
   'water.whaleSharkDrawn': [0, 2, 4, 6, 6, 6],
   'water.whaleSharkNear': [0, 0, 40, 60, 60, 60],
   'water.whaleSharkMid': [90, 90, 120, 160, 160, 160],
+  // Ice floes (src/world/terrain/floes, issue 1019): every floe is drawn at every level, because a
+  // vehicle can hit it; these choose which of its three builds. Minimal and Low never draw the near one.
+  'water.floeNear': [0, 0, 60, 120, 200, 300],
+  'water.floeMid': [120, 160, 240, 400, 600, 900],
   'water.whaleSharkFar': [220, 220, 260, 320, 320, 320],
   'water.whaleSharkBubbles': [0, 0, 0.34, 1, 1, 1],
+  // The whales' sky floor (issue 1089, src/world/seabed/skyFloor/): the centre stone alone at Minimal;
+  // the horizon ring as well at Low, the whole coral chart from Medium. Five draws at most, and one
+  // for the lights that rise from the centre stone, which lead there at every level.
+  'water.skyFloor': [0, 1, 1, 1, 1, 1],
+  'water.skyFloorDetail': [0, 0, 1, 1, 1, 1],
+  'water.skyFloorLights': [100, 140, 180, D, D, D],
   // The Mire's night glow under water (issue 402): fog-node work only while the lens is in the
   // Mire's water after dark. The two levels with the least to spare keep the dark water.
   'water.mireNightGlow': [0, 0, D, D, D, D],
+  // A base's landing lights, beacon and warm glass after dusk (issue 542): emissive work in the
+  // base materials it already draws, behind one uniform. The lowest level keeps dark bases.
+  'bases.nightLights': [0, D, D, D, D, D],
   // Wet lens droplets (src/world/water/waterline.ts): off by default across every level for now.
   'water.lensDrops': [0, 0, 0, 0, 0, 0],
   'water.surfacingDetail': [0, 0, 0.55, 0.75, 1, 1],
-  'terrain.clipmapSpacing': [4, 4, 2, 2, 1, 0.5],
+  'terrain.clipmapSpacing': [4, 4, 2, 1, 1, 0.5],
   // Enabled clipmaps start at this radius (cells) and outer-cell limit (metres, zero uncapped).
   'terrain.lodRadius': [32, 32, 48, 64, 80, 96],
   'terrain.lodMaxStep': [0, 0, 64, 32, 16, 16],
@@ -202,13 +248,18 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Cliff geology (issue 448, terrain/cliffGeology.ts): 0 none, 1 the beds, 2 with partings, dust, ribs and
   // grain in colour and roughness. Read only with terrain.cliffGeology on.
   'terrain.cliffGeologyDetail': [0, 0, 1, 2, 2, 2],
+  // Bed breakup (issue 898, terrain/bedBreakup.ts): faults, dips and bed packages on cliffs. Every desktop level draws them;
+  // a phone draws them only where it can pay (MOBILE_PRESET_OVERRIDES).
+  'terrain.bedBreakup': [D, D, D, D, D, D],
   'terrain.detailNormal': [0, D, D, D, D, D],
   'terrain.surfaceResponse': [0, D, D, D, D, D],
   'terrain.macroColour': [0, D, D, D, D, D],
   'terrain.accent': [0, D, D, D, D, D],
   'light.bounce': [0, D, D, D, D, D],
   'light.skyReflection': [0, D, D, D, D, D],
-  'post.on': [false, true, true, true, true, true],
+  // Minimal draws as Low does, one sample a pixel into the chain's own target (#1252). Straight to the
+  // canvas it was four samples, and every shader of the world was built a second time for it at entry.
+  'post.on': [true, true, true, true, true, true],
   // Every level has sun rays: Minimal and Low draw the sky's cheap form (src/fx/post/sunburst.ts).
   'post.shafts': [D, D, D, D, D, D],
   // Fog banks (src/world/weather/fogMap.ts): off at Minimal, one sample at Low, three above.
@@ -231,18 +282,27 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'sky.viewLut': [0, 0, 0, 0, 0, 0],
   // Layers the aurora's shell is cut into (src/world/sky/ionosphere.ts): a sky pixel takes a step
   // for each one its ray crosses. Read only with sky.ionosphereAurora on and only on a night with
-  // an aurora. Minimal and Low keep the dome's auroras.
+  // an aurora. Minimal and Low draw no aurora at all (AURORA_MIN_LEVEL, src/world/sky/aurora.ts).
   'sky.ionoLayers': [0, 0, 4, 6, 8, 8],
   // Shafts in the planet's air (src/world/sky/atmoNodes.ts, issue 387): each step of a sky ray
-  // reads the land's shadow and the weather map, two more reads a step on every sky pixel. None
-  // at Minimal, Low and Medium, whose sky takes few steps. Default is 1.
+  // under the cloud deck reads the land's shade at its two ends and, under cloud, the weather map
+  // once: at most three texture reads a step on sky pixels (8 to 12 steps at High to Ultra on
+  // desktop; Cinematic and Ultra only on phones at 8 to 10 steps). Default is 1.
   'sky.limbShafts': [0, 0, 0, D, D, D],
+  // The arrival's cloud (src/vehicles/effects/Materialize.ts): the coarse cloud at Minimal, the full
+  // one with its second layer of noise from High. The phone profile stops at the standard cloud.
+  'materialize.detail': [0, 1, 1, 2, 2, 2],
+  // The arrival's light on the ground round it: an added glow on a 13 by 13 quad that follows the
+  // terrain. From High on desktop, as shipped, and from Medium on the phone profile (#1029).
+  'materialize.groundFlash': [0, 0, 0, 1, 1, 1],
   'post.bloom': highOn,
   'post.heat': [0, 0, 0, 0, 0, 0],
   'post.temporal': [false, false, false, false, true, true],
   // Medium and High default to Zero-MRT TAAU at 0.75x with lighter volumetric clouds
   // (0.35x / 16 steps) while Cinematic and Ultra stay at native 1.0x and full 0.5x / 24 steps.
   'post.taauScale': [D, D, D, D, 1, 1],
+  // The upscaler on a level that draws no effects: phones only, below (#1041).
+  'post.upscaleAlone': [false, false, false, false, false, false],
   'post.ao': off4,
   // Screen-space contact shadows disabled across all tiers (#672: doubled over CSM under tires on slopes).
   'post.contact': [0, 0, 0, 0, 0, 0],
@@ -264,6 +324,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // When Auto reduces post effects, smooth the quarter-resolution clouds (#709).
   'post.cloudUpsample': [0, 0, 0, 1, 1, 1],
   'post.cloudDetailFootprint': [0, 0, 0, 1, 1, 1],
+  // The sky's own sun and the sunlit ground's light on the clouds (#1053, src/fx/post/cloudSun.ts): wherever a computer draws
+  // the volumetric clouds. A change by hand rebuilds the cloud pass, so it is made behind the settings veil.
+  'post.cloudSun': [0, 0, 0, D, D, D],
+  'post.cloudGround': [0, 0, 0, D, D, D],
   // Cloud shadows on the ground (issue 386) follow the volumetric clouds they are cut from.
   'weather.cloudShadows': highOn,
   'post.flare': highOn,
@@ -283,6 +347,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // the view per slab. 0 is off. High is 0 until it is measured on the reference phone, where High
   // is already over its GPU budget (docs/PERFORMANCE-STANDARDS.md).
   'post.froxelSlices': [0, 0, 0, 0, 48, 64],
+  // Headlight beams summed along the line of sight (src/fx/post/beamSum.ts, issue 860): one strength at every
+  // level, drawn only where the froxel volume is. Its phone row below holds them at 0.
+  'post.beamSum': [D, D, D, D, D, D],
   // Land shadows (src/world/weather/terrainShade.ts, issue 357): mountains and volcanoes shade
   // the ground, the sea and what stands on them, one texture read in each lit surface. Off at
   // Minimal and Low, which draw no sun shadows at all. Default is 1.
@@ -294,6 +361,12 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // change of level builds nothing.
   'lava.bankRocks': [0, 0, 0.6, D, D, D],
   'lava.bankEmbers': [0, 0, 0.5, D, D, D],
+  // The Chime's ash plates (src/world/chime, issue 1095). The figure is in the plate's own shader
+  // at every level. Near the camera a second draw adds grains of ash: how many a plate, and how
+  // many plates carry them at once. Both are instance counts, so a change of level builds
+  // nothing. A starting guess, unmeasured on any device.
+  'chime.ashGrains': [0, 0, 1200, 2500, 5000, 8000],
+  'chime.grainPlates': [0, 0, 1, 2, 3, 4],
   // Shoreline granite boulders (src/world/terrain/ShoreBoulders.ts, issue 762): solid boulders
   // draw at every level; this is the share of the other boulders, wading stones and cobbles, and
   // the reach of the fine boulder form. Both set instance counts and block levels, so a change of
@@ -329,50 +402,94 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Dust devils on Mars (src/world/weather/dustDevils.ts, issue 486): at most this many, one
   // instanced draw for all of them. None at Minimal and Low.
   'weather.dustDevilCount': [0, 0, 2, 3, D, D],
+  'weather.spindrift': [0, 0, 0, D, D, D],
   // Mars pebbles and cobbles (issue 486 Phase 2, src/world/terrain/MarsPebbles.ts): none at
   // Minimal and Low; two draws from Medium, more and farther each level up.
   'terrain.marsPebbleReach': [0, 0, 30, 40, 50, 60],
   'terrain.marsPebbleShare': [0, 0, 0.5, 0.7, 1, 1],
   'terrain.marsPebbleBudget': [0, 0, 600, 1200, 2400, 3600],
+  // The native plants of Fire's obsidian country (issue 864, src/world/terrain/obsidianFlora/): how far and how many triangles.
+  'flora.obsidianReach': [60, 80, 110, 140, 170, 200],
+  'flora.obsidianBudget': [12000, 25000, 45000, 90000, 130000, 180000],
   // Mars Phase 2 (issue 486): the sky's thin ice wisps on Mars (src/world/sky/marsSky.ts). A few noise
   // lookups on sky pixels above the horizon, on Mars only; none at Minimal and Low.
   'sky.marsWispsDrawn': [0, 0, D, D, D, D],
+  // Cave glow worms (issue 1003, src/world/terrain/caves/glowWorms/): the share of a colony's lights
+  // drawn, the share of their silk drawn, and whether still water reflects them.
+  // Counts and visibility only: a change of level builds nothing.
+  'gfx.glowWormShare': [0.25, 0.35, 0.6, 0.8, D, D],
+  'gfx.glowWormSilk': [0, 0, 0.6, D, D, D],
+  'gfx.glowWormMirror': [0, 0, D, D, D, D],
 }
 export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TABLE))
 /**
  * Mobile and tablet overrides on top of PRESET_TABLE. Every key not listed here inherits its
- * Desktop PRESET_TABLE row unchanged. On Fold 8 Zone 3 (461 to 500 MHz GPU), raymarched clouds
- * cost ~2.7 ms GPU and 24 draw calls at High, so Mobile High uses the procedural sky dome clouds
- * and introduces volumetric raymarched clouds at Cinematic and Ultra.
+ * Desktop PRESET_TABLE row unchanged. On a Galaxy Z Fold8 in Chrome at sustained thermal status 2
+ * (461 MHz GPU, 3 to 4 December 2026, docs/research/fold-frame-rate.md), volumetric clouds cost
+ * 5.9 ms GPU at High, so Mobile High uses the procedural sky dome clouds and introduces volumetric
+ * raymarched clouds at Cinematic and Ultra.
  */
 const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
+  // A phone keeps its glow worms at every level: a thinner sky, reflected in water from Medium
+  // as on a desktop (half the picture is in the water), with less silk.
+  'gfx.glowWormShare': [0.2, 0.3, 0.45, 0.6, 0.8, D],
+  'gfx.glowWormSilk': [0, 0, 0.6, 0.6, 0.8, D],
+  // The full arrival cost a phone at High 2.2 ms a frame under 4x CPU throttling; its light on the
+  // ground is one added quad, so a phone's arrival no longer stands in an unlit patch (#1029).
+  'materialize.detail': [0, 1, 1, 1, 1, 1],
+  'materialize.groundFlash': [0, 0, 1, 1, 1, 1],
   'gfx.shadowQuality': [0, 0, 1, 1, 2, 2],
   'gfx.vehicleShading': [0, 0, 2, 2, 2, 3],
+  'gfx.ddgi': [0, 0, 0, 0, 0, 0],
   'vehicle.detailNear': [25, 25, 35, 50, 70, 90],
   'vehicle.shadowFar': [0, 0, 25, 35, 55, 80],
+  // No further than conifers had before #1007, until a phone has measured more.
+  'light.plantShadowReach': [50, 50, 50, 50, 75, 75],
   'lava.particleBudget': [180, 480, 720, 1000, 1600, 2400],
   'water.rippleSize': [64, 64, 64, 96, 128, 128],
   'water.seabedLife': [0, 0, 0.25, 0.35, 0.55, D],
   'fauna.range': [0.35, 0.45, 0.6, 0.8, 1, 1],
+  'murmur.birds': [400, 800, 1500, 2500, 4000, 6000],
+  'fauna.residentNear': [0, 0, 0, 8, 12, 16],
+  'fauna.residentMid': [10, 14, 20, 30, 42, 55],
+  'flora.badlandsTriangles': [8000, 14000, 24000, 36000, 60000, 90000],
+  'flora.badlandsReach': [0.45, 0.5, 0.6, 0.75, 0.9, 1],
   'water.whaleSharkDrawn': [0, 0, 2, 4, 6, 6],
   'water.whaleSharkNear': [0, 0, 0, 40, 60, 60],
   'water.whaleSharkMid': [90, 90, 90, 120, 160, 160],
+  'water.floeNear': [0, 0, 0, 60, 120, 200],
+  'water.floeMid': [100, 120, 160, 240, 400, 600],
   'water.whaleSharkFar': [220, 220, 220, 260, 320, 320],
   'water.whaleSharkBubbles': [0, 0, 0, 0.34, 1, 1],
+  'water.skyFloor': [0, 0, 1, 1, 1, 1],
+  'water.skyFloorDetail': [0, 0, 0, 1, 1, 1],
+  'water.skyFloorLights': [80, 110, 140, 180, D, D],
+  // Phase 3 (#1352): with Phases 1 & 2 supplying real C1 curvature inside every 4 m cell, Mobile
+  // High tightens clipmapSpacing 2 -> 1 at lodRadius 32 (+6k tris, microGain stays 0 for zero WGSL
+  // compile regression), while Mobile Medium keeps lean 2 m bicubic near rings and tighter RTIN silhouettes.
+  'terrain.clipmapSpacing': [4, 4, 2, 1, 1, 0.5],
   'terrain.lodRadius': [32, 32, 32, 32, 48, 80],
   'terrain.lodMaxStep': [0, 0, 64, 64, 32, 16],
   // Phones keep 1 m finest far terrain from Medium upward so mountains never pop at the 120 m
   // clipmap handoff; spherical overHorizon culling in RtinTerrain keeps drawn chunks and triangles
   // within budget at world.curve = 0.75 (#762).
   'terrain.rtinFinest': [4, 2, 1, 1, 1, 1],
-  'terrain.rtinPixels': [2.5, 2.0, 1.75, 1.25, 1.0, 1.0],
+  'terrain.rtinPixels': [2.5, 2.0, 1.5, 1.15, 1.0, 1.0],
   'terrain.microDisplacementScale': [0, 0, 0, 0, 0, 0.65],
   'terrain.cliffGeologyDetail': [0, 0, 0, 1, 2, 2],
+  // On a Pixel 11 Pro with rock filling the picture (issue 898, 24 December 2026) the broken beds cost at least 1.06 ms of
+  // GPU time at High and 0.30 ms at Medium. Not measured since each bed term came to be worked out once a pixel.
+  'terrain.bedBreakup': [0, 0, 0, 0, D, D],
   'sky.atmoRaySteps': [4, 4, 4, 6, 8, 10],
   'sky.viewLut': [1, 1, 1, 1, 0, 0],
   'sky.ionoLayers': [0, 0, 3, 4, 6, 8],
+  // Minimal has the chain on a phone, for its upscaler (#1041).
+  'post.on': [true, true, true, true, true, true],
   'post.temporal': [false, false, false, false, false, true],
   'post.taauScale': [0.65, 0.7, 0.75, 0.85, 0.85, 0.9],
+  // Minimal and Low draw no effects, and used to ignore the row above and shade the whole canvas:
+  // on a Pixel 11 Pro a chosen Low cost 2.4 ms more than Medium (#1041).
+  'post.upscaleAlone': [true, true, false, false, false, false],
   'post.ao': [0, 0, 0, 0, 0, D],
   'post.contact': [0, 0, 0, 0, 0, D],
   'post.clouds': [0, 0, 0, 0, D, D],
@@ -389,6 +506,9 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   // Keep the current phone filters until measured on the reference device.
   'post.cloudUpsample': [0, 0, 0, 0, 0, 0],
   'post.cloudDetailFootprint': [0, 0, 0, 0, 0, 0],
+  // The clouds' two lights (#1053) are for computers: their cost on a phone has not been measured.
+  'post.cloudSun': [0, 0, 0, 0, 0, 0],
+  'post.cloudGround': [0, 0, 0, 0, 0, 0],
   'weather.cloudShadows': [0, 0, 0, 0, D, D],
   'post.motionBlur': [0, 0, 0, 0, 0, D],
   // Underwater murk focus: off on Mobile High so High drops 3 focus passes and shares
@@ -398,12 +518,15 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   // Mobile froxel volume budget: 32 slices (64x36x32 = 73k cells) at Cinematic and 40 at Ultra,
   // 3.4x lighter than Desktop's 48-slice atlas while keeping smooth volumetric headlight beams.
   'post.froxelSlices': [0, 0, 0, 0, 32, 40],
+  // Phones and tablets keep the volume's own beams: the owner chose the summed ones from desktop pictures (#860).
+  'post.beamSum': [0, 0, 0, 0, 0, 0],
   // Mobile real-time player headlights: Cinematic and Ultra only (SpotLights detached from scene
   // at Minimal, Low, Medium and High so mobile cold-entry shaders and pixels stay lean).
   'light.headlights': [false, false, false, false, true, true],
   // Issue 445: a phone's High was carrying beta previews the desktop table places there, and its
   // Medium saved almost nothing over High, so a level drop bought no headroom for resolution.
-  // Shafts in the planet's air: up to 12 texture reads a sky pixel. Cinematic and Ultra only.
+  // Shafts in the planet's air: at most three texture reads per sky ray step (up to 24 to 30 reads
+  // at 8 to 10 steps). Cinematic and Ultra only.
   'sky.limbShafts': [0, 0, 0, 0, D, D],
   // Mountains shading the world: from High, so Medium is cheaper than High in every lit pixel.
   'light.landShadow': [0, 0, 0, D, D, D],
@@ -411,14 +534,18 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'post.shafts': [D, D, 0, D, D, D],
   'lava.bankRocks': [0, 0, 0.45, 0.7, D, D],
   'lava.bankEmbers': [0, 0, 0.35, 0.6, D, D],
+  'chime.ashGrains': [0, 0, 0, 1200, 2500, 4000],
+  'chime.grainPlates': [0, 0, 0, 1, 2, 3],
   'terrain.sierraShoreStones': [0.2, 0.3, 0.38, 0.6, 0.85, D],
   'terrain.sierraShoreNear': [0, 10, 20, 30, 45, D],
   'cover.density': [0, 0.2, 0.35, 0.45, 0.65, 1],
   'cover.reach': [0, 0.35, 0.45, 0.55, 0.7, 1],
   'cover.detail': [0, 10, 12, 14, 24, 32],
-  // Phones lean on impostors early: High on the reference phone is already over its GPU budget.
-  'trees.coniferHeroReach': [0, 0, 12, 16, 20, 24],
-  'trees.coniferHeroCount': [0, 0, 3, 4, 6, 8],
+  // Phones lean on impostors early: Medium skips hero detail layers (#1193) because stacking 5k-tri
+  // alpha-cutout detail meshes on the nearest firs in a dense wood adds up to 6.6 screens of
+  // punch-through overdraw right in front of the camera on Pixel 11 Pro Medium.
+  'trees.coniferHeroReach': [0, 0, 0, 16, 20, 24],
+  'trees.coniferHeroCount': [0, 0, 0, 4, 6, 8],
   // Medium 42 m (was 50). On a Pixel 11 Pro at Medium, impostors beyond 30 m and no hero trees saved 1.77 ms (Factory, 19 Dec 2026);
   // trimming 50 -> 42 m cuts the alpine-drive grove peak (24 mid trees / 73k alphaToCoverage tris) without losing near-camera silhouettes.
   'trees.coniferMidReach': [40, 42, 42, 75, 90, 110],
@@ -433,10 +560,13 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'cover.tundra': [0, 0, 0.4, 0.7, 0.85, 1],
   // Dust devils on Mars: from High on a phone, one level later than on a desktop.
   'weather.dustDevilCount': [0, 0, 0, 2, 3, D],
+  'weather.spindrift': [0, 0, 1, 1, 1, 1],
   // Mars pebbles: High on the reference phone is already over its GPU budget, so none below Cinematic.
   'terrain.marsPebbleReach': [0, 0, 0, 0, 40, 50],
   'terrain.marsPebbleShare': [0, 0, 0, 0, 0.7, 1],
   'terrain.marsPebbleBudget': [0, 0, 0, 0, 1200, 2400],
+  'flora.obsidianReach': [50, 60, 80, 110, 140, 170],
+  'flora.obsidianBudget': [8000, 14000, 25000, 40000, 70000, 110000],
 }
 function legacyTerrainPreset(id: string): boolean {
   return !adaptiveTerrainDetail.value && (id === terrainLodRadius.def.id || id === terrainLodMaxStep.def.id)
@@ -490,6 +620,8 @@ export const LOAD_KEY = 'mira.loading.level'
 export const LEVEL_KEY = 'mira.graphics.level'
 export const MANUAL_KEY = 'mira.graphics.manual'
 export const STATE_KEY = 'mira.quality.v2'
+/** Tests and scripts build the controller without a page, which then counts as in view. */
+const pageHidden = () => typeof document !== 'undefined' && document.hidden
 type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 function storageRead(storage: StorageLike | null, key: string): string | null { try { return storage?.getItem(key) ?? null } catch { return null } }
 function storageWrite(storage: StorageLike | null, key: string, value: string | null) { try { if (value === null) storage?.removeItem(key); else storage?.setItem(key, value) } catch { /* Private mode may reject storage writes. */ } }
@@ -501,7 +633,12 @@ export function beginLoad(storage: StorageLike | null, wanted: QualityLevel): Qu
   return level
 }
 export function finishLoad(storage: StorageLike | null) { storageWrite(storage, LOAD_KEY, null) }
-export interface SavedQuality { level: QualityLevel; auto: boolean; pinned: boolean; overrides: Record<string, ParamValue> }
+export interface SavedQuality { level: QualityLevel; auto: boolean; pinned: boolean; overrides: Record<string, ParamValue>
+  /** Auto dropped to this level, and it is below this device's normal start (#1226). Absent in a save from before that. */
+  dropped?: boolean
+  /** The lowest level whose load did not finish on this device. No recovery starts at it or above (#1226). */
+  crashed?: QualityLevel
+}
 /**
  * The level this device settled on, with the player's fine-tuning. Falls back to the settings
  * of the three earlier tiers (0, 1, 2 become Minimal, Medium, Cinematic), and to nothing when
@@ -519,7 +656,8 @@ export function loadSavedQuality(stores: ReadonlyArray<StorageLike | null>): Sav
         const value = (raw.overrides as Record<string, unknown>)[id]
         if (typeof value === 'number' && Number.isFinite(value) || typeof value === 'boolean') overrides[id] = value
       }
-      return { level: levelNumber(raw.level), auto: raw.auto !== false, pinned: raw.pinned === true, overrides }
+      return { level: levelNumber(raw.level), auto: raw.auto !== false, pinned: raw.pinned === true, overrides,
+        ...(typeof raw.dropped === 'boolean' ? { dropped: raw.dropped } : {}), ...(typeof raw.crashed === 'number' && Number.isFinite(raw.crashed) ? { crashed: levelNumber(raw.crashed) } : {}) }
     } catch { /* Corrupt state is treated as absent. */ }
   }
   for (const store of stores) {
@@ -622,6 +760,25 @@ export const lobbyWorldPreload = defineParam<boolean>({
 })
 export const lobbyVehiclePreload = defineParam<boolean>({
   id: 'gfx.lobbyVehiclePreload', label: 'Prepare vehicles in the galaxy lobby', group: 'Graphics',
+  scope: 'client', default: false,
+})
+/**
+ * #904. Keep each planet's pipeline requests on the device, and hand them to the browser at the
+ * next tap on it, so they are built during the dive instead of after the world is (keptPipelines.ts).
+ * Nothing is drawn and the entry still waits for every pipeline. Read once at start; ?tapPipes=1 and
+ * ?tapPipes=0 decide it for a visit. Off on both channels while it is measured.
+ */
+export const entryTapPipelines = defineParam<boolean>({
+  id: 'gfx.entryTapPipelines', label: 'Start building a world\'s shaders at the tap (after a reload)', group: 'Graphics',
+  scope: 'client', default: false,
+})
+/**
+ * #819. Move numbers that many places of the ground's shader share to neighbouring ones, by a few parts in a million, so a
+ * phone builds that shader sooner (ownNumbers.ts). Read once at start; ?ownNumbers=1 turns it on for a visit. Off on both
+ * channels while it is measured.
+ */
+export const groundOwnNumbersOn = defineParam<boolean>({
+  id: 'gfx.ownNumbers', label: 'Ground shader with a number of its own in each place (after a reload)', group: 'Graphics',
   scope: 'client', default: false,
 })
 const MANUAL_POST_IDS = ['post.bloom', 'post.shafts', 'post.flare', 'post.ao', 'post.contact', 'post.clouds', 'post.motionBlur', 'post.gi', 'post.heat', 'post.temporal'] as const
@@ -794,19 +951,19 @@ export const GOVERNOR = {
   cleanFactor: 1.1,
   /** Headroom when the display is faster than the target: frames must actually beat it. */
   cleanFactorFastDisplay: 0.85,
+  /** Allow desktop resolution to recover at a steady target cadence after a faster idle probe. */
+  cadenceTolerance: 0.02,
+  /** At one output pixel per CSS pixel or less, retry lost sharpness within four clean waits. */
+  maxRecoveryBackoff: 4,
   /** A rung undone within this time of climbing counts as a failed climb. */
   probationMs: 30000,
   /** Failed climbs double the wait for that rung up to this multiple of its base. */
   maxBackoff: 32,
   /** No climb waits longer than this, however often it failed. */
   maxClimbWaitMs: 600000,
-  /** A covered climb abandoned with the Applying veil up (it did not finish in time) multiplies the wait for that level by this. */
-  climbAbandonBackoff: 4,
-  /** After this many such abandons at a level, the governor does not climb to it again this session. */
-  climbAbandonLimit: 2,
   /** Until the first shed of a session, climb waits are multiplied by this. */
   calibrationFactor: 0.25,
-  /** A level climb waits this long for a covered moment before it is taken during play. */
+  /** A level climb waits this long before it is taken in play, and there only to a level whose pipelines are alive (canClimbVisible). */
   climbGraceMs: 20000,
 }
 
@@ -902,7 +1059,10 @@ export function buildLadder(level: QualityLevel, devicePixelRatio = 1, postActiv
   }
   // A chosen render resolution is held: only Auto sheds along the axis, and never under the profile's floor.
   if (renderResolution(resolution) === null) {
-    const floor = resolutionFloor(profile)
+    // Desktop High and above already shed internal pixels through TAAU. Shrinking
+    // the output below CSS size as well left a 2x display at 30% of native (#1459).
+    // A smaller display or an explicit ceiling still wins through startRatio.
+    const floor = profile === 'desktop' && dynamicTaau && budget.pixelRatio > 1 ? 1 : resolutionFloor(profile)
     for (const step of RESOLUTION_LADDER) if (step < start - 1e-9 && step >= floor - 1e-9) push(at(step, 0, 'resolution', minTaau))
     // The floor itself, where the axis has no step on it.
     if (floor < start - 1e-9 && (ladder.at(-1)?.pixelRatio ?? 0) > floor + 1e-9) push(at(floor, 0, 'resolution', minTaau))
@@ -913,7 +1073,7 @@ export function buildLadder(level: QualityLevel, devicePixelRatio = 1, postActiv
 export interface FrameWindow { frames: number; durationMs: number; p10: number; p90: number; p95: number
   /** The frame time at GOVERNOR.cleanPercentile: what headroom is judged by. */
   clean: number }
-export type GovernorReason = 'shed' | 'climb' | 'level-drop' | 'level-climb' | 'climb-abandoned' | 'manual' | 'auto-off' | 'auto-on' | 'display' | 'thermal'
+export type GovernorReason = 'shed' | 'climb' | 'level-drop' | 'level-climb' | 'manual' | 'auto-off' | 'auto-on' | 'display' | 'thermal'
 export interface GovernorChange { level: QualityLevel; rung: number; reason: GovernorReason; settings: RungSettings }
 export interface GovernorOptions {
   level: QualityLevel
@@ -962,8 +1122,8 @@ export interface GovernorOptions {
  * play instead of several.
  *
  * Level climbs build shaders, so they are not taken mid-drive: the governor holds one as
- * pending until the controller reports a covered moment (a menu, the lobby, a respawn), or
- * until the grace period passes with headroom still unbroken.
+ * pending until the player enters another world, whose cover hides the work, or until the
+ * grace period passes with headroom still unbroken and the level's shaders are alive.
  */
 export class QualityGovernor {
   level: QualityLevel
@@ -986,8 +1146,9 @@ export class QualityGovernor {
   changes = 0
   displayMs: number | null = null
   last: FrameWindow | null = null
-  /** A level climb that has earned its headroom and waits for a covered moment. */
+  /** Whether a climb to `level` may be taken in play, where nothing hides a shader build. */
   canClimbVisible?: (level: QualityLevel) => boolean
+  /** A level climb that has earned its headroom and waits for the player to enter another world (Game.takeEntryClimb). */
   pendingLevel: QualityLevel | null = null
   /** True until the first shed: climbs wait a quarter as long. */
   calibrating = true
@@ -1133,8 +1294,10 @@ export class QualityGovernor {
     this.probe = null; this.changes++; this.thermalDrops++; this.calibrating = false
     this.level = (this.level - 1) as QualityLevel; this.ladder = this.ladderFor(this.level)
     this.postHeldOff = false; this.heldTerrainRadius = null
-    // On a hot phone, also release any resolution boost above 1.0 so the lower level starts cool.
-    const mapped = this.mobile && this.resolution === null && from.pixelRatio > 1 ? { ...from, pixelRatio: 1 } : from
+    // On a hot phone, also release any resolution boost: the lower level starts no sharper than its
+    // own starting ratio (#1041; a boosted Medium used to arrive at Low at 1.0, not 0.85).
+    const start = startRatio(this.level, this.devicePixelRatio, this.resolution, this.ratioCap())
+    const mapped = this.mobile && this.resolution === null && from.pixelRatio > start ? { ...from, pixelRatio: start } : from
     this.rung = this.mapRung(mapped)
     return this.change('thermal')
   }
@@ -1217,7 +1380,7 @@ export class QualityGovernor {
     const timing = RUNG_TIMING[kind === 'base' ? 'resolution' : kind]
     return this.mobile && (kind === 'base' || kind === 'resolution') ? { shedMs: timing.shedMs, climbMs: MOBILE_RECOVERY.climbMs } : timing
   }
-  /** The phone and tablet profile, whose recovery rules differ (MOBILE_RECOVERY). */
+  /** The phone and tablet profile, whose recovery rules differ (MOBILE_RECOVERY). tools/gl-error-probe.mjs, a release gate, reads it by this name. */
   private get mobile() { return resolvedQualityProfile() === 'mobile' }
   private ladderFor(level: QualityLevel) { return buildLadder(level, this.devicePixelRatio, this.postActive, this.resolution, this.ratioCap(level), this.terrainAuto, resolvedQualityProfile(), this.taauAuto) }
   /** The viewport's area in CSS pixels (#810). */
@@ -1309,14 +1472,26 @@ export class QualityGovernor {
     return this.change('display')
   }
   /**
-   * Apply the player's fraction of native resolution, or restore the level's Auto start,
-   * keeping the current post budget.
+   * A manual fraction keeps the current post budget. Returning to desktop Auto
+   * starts the level afresh, leaving the level pin and mobile thermal relief alone.
    */
   setResolution(resolution: number | null): GovernorChange | null {
     const next = renderResolution(resolution)
     if (next === this.resolution) return null
     const from = this.settings
     this.resolution = next; this.ladder = this.ladderFor(this.level); this.postHeldOff = false; this.heldTerrainRadius = null
+    if (!this.mobile) {
+      // The same rung number can mean different things on the two ladders.
+      // Keep level probation separate from resolution changes.
+      for (const key of this.backoff.keys()) if (!key.endsWith(':level')) this.backoff.delete(key)
+      if (!this.probe?.key.endsWith(':level')) this.probe = null
+      // Manual native can use 0.55 TAAU. No Auto rung satisfies that ceiling,
+      // so mapRung would fall through to the lowest output ratio (#1459).
+      if (next === null) {
+        this.rung = this.startRung()
+        return this.change('manual', GOVERNOR.manualSettleMs)
+      }
+    }
     this.rung = this.mapRung({ ...from, pixelRatio: startRatio(this.level, this.devicePixelRatio, next, this.ratioCap()) })
     return this.change('manual', GOVERNOR.manualSettleMs)
   }
@@ -1446,7 +1621,6 @@ export class QualityGovernor {
     }
     if (this.levelPinned || this.level >= this.ceiling || this.thermallyWarm) return null
     const level = (this.level + 1) as QualityLevel
-    if ((this.abandons.get(level) ?? 0) >= GOVERNOR.climbAbandonLimit) return null
     // The next level is entered at the resolution and post budget drawn now: the axis is the same for every level.
     return { level, rung: this.mapRung(cur, this.ladderFor(level)), timing: RUNG_TIMING.level, postHeldOff: false, heldTerrainRadius: null }
   }
@@ -1485,7 +1659,13 @@ export class QualityGovernor {
     const target = this.targetMs
     const fastDisplay = this.paceMs > 0 && this.paceMs < target * 0.9
     const slow = w.p90 > target * GOVERNOR.slowFactor
-    const clean = w.clean <= target * (fastDisplay ? GOVERNOR.cleanFactorFastDisplay : GOVERNOR.cleanFactor)
+    // A 120 Hz idle probe can outlive the browser switching to 60 Hz in play.
+    // Trust sustained target-paced draws for desktop Auto rungs only. A slow
+    // GPU averaging 58 fps still needs real headroom on a fast display.
+    const paced = fastDisplay && !mobile && this.resolution === null && this.rung > 0 && target === 1000 / 60
+      && Math.abs(w.durationMs / w.frames - target) <= target * GOVERNOR.cadenceTolerance
+      && snapInterval(w.p10) === target
+    const clean = w.clean <= target * (fastDisplay && !paced ? GOVERNOR.cleanFactorFastDisplay : GOVERNOR.cleanFactor)
     this.slowMs = slow ? this.slowMs + w.durationMs : 0
     // On a phone headroom leaks away through a window that is neither clean nor slow and is lost only to a
     // slow one (MOBILE_RECOVERY). Elsewhere any window that is not clean ends it, as before.
@@ -1513,25 +1693,10 @@ export class QualityGovernor {
     const wait = this.climbWaitMs()
     if (!clean || !up || wait === null || this.cleanMs < wait) return null
     if (up.level === this.level) return this.climb()
-    // A level climb waits for a covered moment, or for the grace period with headroom unbroken.
+    // A level climb waits for the next world, or for the grace period with headroom unbroken.
     if (this.pendingLevel === null) { this.pendingLevel = (this.level + 1) as QualityLevel; this.pendingAt = this.clock; return null }
     return this.clock - this.pendingAt >= GOVERNOR.climbGraceMs && (this.canClimbVisible?.(this.pendingLevel) ?? true) ? this.climb() : null
   }
-  /** Covered climbs to each level abandoned with the veil up, this session (noteAbandon). */
-  private readonly abandons = new Map<QualityLevel, number>()
-  /**
-   * A covered climb to `level` did not finish while the Applying veil stood: wait longer before
-   * the next try (climbAbandonBackoff, within maxClimbWaitMs), and after climbAbandonLimit such
-   * abandons stop climbing to it this session. A device too slow to prepare a level must not pay
-   * the preparation behind every menu, about once a minute, and never get there.
-   */
-  noteAbandon(level: QualityLevel): void {
-    this.abandons.set(level, (this.abandons.get(level) ?? 0) + 1)
-    const key = `${level}:level`, most = GOVERNOR.maxClimbWaitMs / RUNG_TIMING.level.climbMs
-    this.backoff.set(key, Math.min(most, (this.backoff.get(key) ?? 1) * GOVERNOR.climbAbandonBackoff))
-  }
-  /** Abandons counted for a level this session (tests, diagnostics). */
-  abandonsAt(level: QualityLevel): number { return this.abandons.get(level) ?? 0 }
   /** Whether applyPendingClimb would take a climb now, without taking it. */
   pendingClimbReady(): boolean {
     const up = this.climbTarget()
@@ -1550,9 +1715,17 @@ export class QualityGovernor {
     return this.change(up ? 'level-climb' : 'level-drop')
   }
   private shed(): GovernorChange {
+    const nextStep = this.nextShedStep()
     const failedPostProbe = Boolean(this.probe && this.clock < this.probe.until && this.probe.key.endsWith(':post'))
     if (this.probe && this.clock < this.probe.until) {
-      const most = this.mobile && !this.probe.key.endsWith(':level') ? MOBILE_RECOVERY.maxRungBackoff : GOVERNOR.maxBackoff
+      let most: number = GOVERNOR.maxBackoff
+      if (!this.probe.key.endsWith(':level')) {
+        if (this.mobile) most = MOBILE_RECOVERY.maxRungBackoff
+        else if (nextStep && this.rung >= this.startRung()) {
+          const ratio = this.ladder[nextStep.rung].pixelRatio
+          if (ratio <= 1 && ratio < this.settings.pixelRatio) most = GOVERNOR.maxRecoveryBackoff
+        }
+      }
       this.backoff.set(this.probe.key, Math.min(most, (this.backoff.get(this.probe.key) ?? 1) * 2))
     }
     this.probe = null; this.changes++; this.calibrating = false
@@ -1560,7 +1733,6 @@ export class QualityGovernor {
       this.postHeldOff = true
       return this.change('shed')
     }
-    const nextStep = this.nextShedStep()
     if (nextStep) {
       this.rung = nextStep.rung
       this.postHeldOff = nextStep.postHeldOff
@@ -1618,7 +1790,7 @@ export class QualityGovernor {
   }
 }
 
-export interface QualityTerrain { setRenderQuality?(options: { level: 0 | 1 | 2; quality: QualityLevel; drawDistance: number; detail: number; groundCover: boolean }): void; onRegenerate?(listener: () => void): () => void }
+export interface QualityTerrain { setRenderQuality?(options: { level: 0 | 1 | 2; quality: QualityLevel; drawDistance: number; detail: number; groundCover: boolean }): void; onRegenerate?(listener: () => void): () => void; regeneratedByReshape?(): boolean }
 export interface FrameMetrics { fps: number; frameMs: number; physicsMs: number; drawCalls: number; triangles: number; firstFrameMs: number | null
   /** World draws so far, and whether a frame-rate cap is pacing play: then frameMs is the interval between draws, not between animation frames (Game.step). */
   draws?: number; paced?: boolean
@@ -1687,7 +1859,9 @@ export interface QualitySource {
  *   off holds the level at its full budget; only the load crash fallback still lowers it.
  * - Automatic climbs never exceed what the graphics stack can do or the crash fallback level.
  * - The level, the pin, automation and the overrides are saved, so the next visit starts
- *   where this one settled.
+ *   where this one settled. A level Auto dropped to is tried one level higher, up to the
+ *   device's normal start: on a phone nothing else brings it back (#1226). The higher level is
+ *   saved once a world has loaded at it, and a level that crashed is not tried again.
  */
 export class QualityController implements QualitySource {
   /** Crash marker: tab scoped, so another tab does not look like a failed load. */
@@ -1704,6 +1878,18 @@ export class QualityController implements QualitySource {
   private capability: Capability = { start: 3, ceiling: 5 }
   private crashCap: QualityLevel = 5
   private firstVisit = true
+  /**
+   * Coming back from an automatic drop (#1226).
+   * dropped: Auto lowered the level, and nobody has chosen one since. Saved while it is below the normal start.
+   * from: the dropped level this visit started one above, until a world has loaded at the higher one.
+   * crashed: the lowest level whose load did not finish on this device.
+   */
+  private recovery: { dropped: boolean; from: QualityLevel | null; crashed: QualityLevel | null } = { dropped: false, from: null, crashed: null }
+  /** A world is loading (beginEntryLoad to finishEntryLoad). */
+  private entering = false
+  /** The page has been hidden during this load, with the graphics device still there. A phone may take it back then, which says nothing about the level. */
+  private hiddenInLoad = false
+  private get deviceLost() { return (this.renderer as { _isDeviceLost?: boolean } | null)?._isDeviceLost === true }
   /** A level from the address is for this page load only and is not saved as the device's level. */
   private transient = false
   private writing = 0
@@ -1747,6 +1933,9 @@ export class QualityController implements QualitySource {
   }
   private readonly onVisibility = () => {
     if (!document.hidden) this.onGameMode()
+    // Leaving a page hides it too, after pagehide: once the device is lost in view, that must not excuse the level.
+    if (this.loading || this.entering) { this.hiddenInLoad ||= document.hidden && !this.deviceLost; this.markLoad() }
+    if (this.recovery.from !== null) this.save()
     this.history.resetEvidence()
     this.publishPerformance()
   }
@@ -1795,6 +1984,8 @@ export class QualityController implements QualitySource {
     const target = (g.level - 1) as QualityLevel
     this.manualChange(target, () => {
       if (this.disposed || g.level !== offer.level) return
+      const { crashed } = this.recovery
+      this.recovery = { dropped: false, from: null, crashed: crashed !== null && target < crashed ? crashed : null }
       g.lowerManualLevel()
       this.lastReason = 'manual'
       this.apply('player')
@@ -1822,15 +2013,44 @@ export class QualityController implements QualitySource {
   private publishQuality() {
     this.state = null
     if (this.disposed) return
-    const g = this.governor
-    if (!this.transient) saveQuality(this.store, { level: g.level, auto: g.auto, pinned: g.levelPinned, overrides: this.overrides })
+    this.save()
     const state = this.getQualityState()
     for (const listener of this.qualityListeners) listener(state)
+  }
+  /**
+   * Keep the level for the next visit. One a recovery is trying is not kept until a world has loaded at
+   * it: until then the save holds the level it came from and, while something loads at the higher one,
+   * names that as crashed. So a crash leaves the right save behind even if the tab, and its own crash
+   * marker, are gone. Leaving the page or hiding it is not a crash, but losing the graphics device in view is.
+   */
+  private save(leaving = false) {
+    if (this.transient) return
+    const g = this.governor, { dropped, from, crashed } = this.recovery, automatic = g.auto && !g.levelPinned
+    const trying = from !== null && automatic && g.level > from
+    const atRisk = trying && (this.loading || this.entering) && (this.deviceLost ? !this.hiddenInLoad : !(leaving || pageHidden()))
+    const worst = atRisk ? Math.min(g.level, crashed ?? g.level) as QualityLevel : crashed
+    const level = trying ? from : g.level
+    saveQuality(this.store, { level, auto: g.auto, pinned: g.levelPinned, overrides: this.overrides,
+      // Kept while Auto is off, so turning it on again still brings the level back.
+      dropped: dropped && !g.levelPinned && level < defaultStartLevel(this.capability), ...(worst === null ? {} : { crashed: worst }) })
+  }
+  /**
+   * The tab's crash marker: the level being loaded, kept only while the player can see the page or
+   * after the graphics device was lost in view. Phones close hidden tabs to get their memory back, and
+   * the page is not told, so that must not read as a crash of this level (#1226). Every write goes
+   * through here, after the old marker has been read.
+   */
+  private markLoad(leaving = false) {
+    const underWay = this.loading || this.entering
+    if (this.transient && underWay && !leaving) return
+    const atRisk = underWay && !this.transient && (this.deviceLost ? !this.hiddenInLoad : !(leaving || pageHidden()))
+    if (atRisk) storageWrite(this.session, LOAD_KEY, String(this.governor.level))
+    else finishLoad(this.session)
   }
   /** Isolate a scripted quality sweep from saved settings and the live governor’s recovery evidence. */
   beginDiagnosticSweep() {
     const original = this.governor, store = this.store, transient = this.transient
-    const overrides = this.overrides, reason = this.lastReason, budget = this.budget
+    const overrides = this.overrides, reason = this.lastReason, budget = this.budget, recovery = { ...this.recovery }
     const changes = [...this.levelChanges], changeCount = this.levelChangeCount, counting = this.counting
     this.counting = null
     this.store = null
@@ -1850,6 +2070,7 @@ export class QualityController implements QualitySource {
       restore: () => {
         this.governor = original
         this.overrides = overrides
+        this.recovery = recovery
         this.lastReason = reason
         this.transient = true
         this.budget = budget
@@ -1913,13 +2134,46 @@ export class QualityController implements QualitySource {
   /** Covers cold graphics settings behind the transition veil; defaults to immediate execution. */
   preparePostChange: (label: string, apply: () => void, rollbackShading?: () => void) => void = (_label, apply) => apply()
 
+  /** Counts the player's level choices, so a late fallback never replaces a newer one. */
+  private levelChoices = 0
+  /** The change that puts a level back, known by itself: one the shell drops leaves nothing set. */
+  private levelReturn: (() => void) | null = null
+  /**
+   * Remember the level a covered change is about to replace. The returned function puts it back with
+   * its pin and the player's own settings, and says whether there was a level to put back: nothing
+   * automatic may change the level a player chose, pin Auto or clear their settings (#931).
+   * `change` is what is about to be applied.
+   */
+  holdLevel(change: () => void): () => boolean {
+    // It is itself such a return: if that runs out of time too, it ends there.
+    if (change === this.levelReturn) return () => false
+    const { level, levelPinned } = this.governor, overrides = { ...this.overrides }, choices = this.levelChoices, recovery = { ...this.recovery }
+    return () => {
+      if (this.disposed || this.governor.level === level || this.levelChoices !== choices) return false
+      this.manualChange(level, this.levelReturn = () => {
+        if (this.disposed || this.levelChoices !== choices) return
+        this.governor.reset(level, 'manual')
+        this.governor.levelPinned = levelPinned
+        this.recovery = recovery
+        this.overrides = { ...overrides }
+        this.lastReason = 'manual'
+        this.reapply = true
+        this.apply('governor', true) // not 'player', which clears the settings just put back
+      })
+      return true
+    }
+  }
   /** The player chooses a level: its whole preset applies and every override is cleared. */
   setLevel(level: number) {
     if (this.disposed) return
+    this.levelChoices++
     const target = levelNumber(level)
     this.manualChange(target, () => {
       if (this.disposed) return
       this.transient = false
+      // Asked for by hand, a level that once crashed may be tried again. A lower choice says nothing about it.
+      const { crashed } = this.recovery
+      this.recovery = { dropped: false, from: null, crashed: crashed !== null && target < crashed ? crashed : null }
       this.governor.setManualLevel(target)
       this.governor.bots?.release?.()
       this.lastReason = 'manual'
@@ -2029,30 +2283,12 @@ export class QualityController implements QualitySource {
       this.coverShadingChange(previous, override, override === undefined || ids.length > 1)
     }
   }
-  /** A covered moment outside the lobby and menus, such as a respawn: a pending level climb may build its shaders now. */
-  noteCovered() { const change = this.governor.applyPendingClimb(); if (change) { this.lastReason = change.reason; this.apply('governor', true) } }
-  /**
-   * Set by Game, which takes a covered climb itself as a job in slices (Game.takeCoveredClimb):
-   * frame() then leaves a pending climb pending instead of applying it on one covered frame.
-   */
-  holdPendingClimb = false
   pendingClimbReady(): boolean { return this.governor.pendingClimbReady() }
-  /** Take the pending climb now, as frame() takes it at a covered moment. */
+  /** Take the pending climb now, behind a cover: Game.takeEntryClimb, which has the new level prepared next. */
   takePendingClimb(): GovernorChange | null {
     const change = this.governor.applyPendingClimb()
     if (change) { this.lastReason = change.reason; this.apply('governor', true) }
     return change
-  }
-  /**
-   * A covered climb that did not finish: back to the level it left, whose pipelines are alive.
-   * `counted` when it ran out of time behind the veil (the device is too slow for `to`); not when
-   * the world went away under it.
-   */
-  abandonClimb(level: QualityLevel, to: QualityLevel, counted: boolean): void {
-    if (counted) this.governor.noteAbandon(to)
-    const change = this.governor.reset(level, 'climb-abandoned')
-    this.lastReason = change.reason
-    this.apply('governor', true)
   }
   private hasManualPostEffects(): boolean {
     for (const id of MANUAL_POST_IDS) {
@@ -2103,8 +2339,20 @@ export class QualityController implements QualitySource {
     if (pending !== null && !this.transient) this.crashCap = Math.max(0, levelNumber(Number(pending)) - 1) as QualityLevel
     // A level in the address (?gfx=) is a choice made by hand for this page load. It pins the
     // level like setLevel, and nothing is saved until the player changes a setting.
-    const level: QualityLevel = override !== undefined ? override : beginLoad(this.session, saved?.level ?? defaultStartLevel(this.capability))
-    if (!this.transient) storageWrite(this.session, LOAD_KEY, String(level))
+    const normal = defaultStartLevel(this.capability)
+    // One hot visit must not lower every later one: a level Auto dropped to is tried one higher (#1226).
+    // Never one the player chose, and never a level whose load did not finish: it may crash again.
+    // A save from before #1226 cannot say why its level is low. It is raised too, and from then on it can.
+    const crashed = pending === null || this.transient ? saved?.crashed ?? null : Math.min(levelNumber(Number(pending)), saved?.crashed ?? 5) as QualityLevel
+    this.recovery.crashed = crashed
+    if (saved && saved.dropped !== false && !saved.pinned && pending === null && !this.transient) {
+      this.recovery.dropped = true
+      if (saved.auto && saved.level < Math.min(normal, crashed === null ? normal : crashed - 1)) this.recovery.from = saved.level
+    }
+    const wanted = this.recovery.from === null ? saved?.level ?? normal : this.recovery.from + 1 as QualityLevel
+    // In a tab opened hidden, the marker beginLoad leaves is taken back by the apply() that ends this constructor (markLoad).
+    const level: QualityLevel = override !== undefined ? override : beginLoad(this.session, wanted)
+    this.hiddenInLoad = pageHidden()
     if (saved) { this.overrides = { ...saved.overrides }; this.write(autoQuality.def.id, saved.auto) }
     // The frame-rate cap and the highest automatic render scale are kept on the device, like the render resolution.
     const savedCap = Number(storageRead(this.store, FRAME_CAP_KEY)); if (Number.isFinite(savedCap) && savedCap >= 0 && storageRead(this.store, FRAME_CAP_KEY) !== null) this.write(frameCap.def.id, savedCap)
@@ -2136,6 +2384,10 @@ export class QualityController implements QualitySource {
         if (!this.writing && source === 'local') this.coverShadingChange(previous, this.overrides[id])
         else this.shadingRevision++
       }
+      // sky.paintedDeck (issue 954) picks shader code in the sky dome and the post chain's sun mask when
+      // their graphs are built, so its change is prepared behind the veil, never compiled in view: from any
+      // source, since the dome rebuilds on every change of it, a snapshot's as much as the player's.
+      if ((id === 'sky.paintedDeck' || id === 'weather.volcanicSkyRegime') && !this.writing) this.preparePostChange('Updating clouds', () => {})
       if (this.writing) return
       if (legacyTerrainPreset(id)) {
         this.write(id, params.get(id)!.def.default)
@@ -2167,6 +2419,10 @@ export class QualityController implements QualitySource {
       }
       if (id === qualityLevel.def.id) this.setLevel(Number(value))
       else if (id === autoQuality.def.id) this.applyAutoChange(Boolean(value))
+      // No level writes this one, but it picks which fog volume is built (#954).
+      else if (source === 'local' && id === 'post.mistMatch') {
+        if (this.needsPostWarm()) this.preparePostChange('Updating post effects', () => {})
+      }
       else if (source === 'local' && PRESET_TABLE[id]) {
         this.transient = false; this.overrides[id] = value
         if (id === terrainLodRadius.def.id || id === autoTerrainDetail.def.id) {
@@ -2250,7 +2506,10 @@ export class QualityController implements QualitySource {
     const ceiling = Math.min(this.capability.ceiling, this.crashCap) as QualityLevel
     this.governor.setCeiling(ceiling)
     // A first visit starts where the probe says; a returning one keeps its level unless the stack can no longer carry it.
-    const level = Math.min(this.governor.level, this.firstVisit && !this.governor.levelPinned ? defaultStartLevel(this.capability) : ceiling) as QualityLevel
+    // One that starts a level above an earlier drop (#1226) goes no higher than the start the probe allows.
+    const normal = defaultStartLevel(this.capability)
+    const most = this.firstVisit && !this.governor.levelPinned ? normal : this.recovery.from === null ? ceiling : Math.min(ceiling, Math.max(this.recovery.from, normal))
+    const level = Math.min(this.governor.level, most) as QualityLevel
     if (level !== this.governor.level) { this.governor.reset(level, 'level-drop'); this.lastReason = 'level-drop' }
     this.apply('start')
   }
@@ -2349,6 +2608,7 @@ export class QualityController implements QualitySource {
       this.shadingRevision++
       if (by === 'player') this.overrides = {}
       if (this.appliedLevel >= 0 && this.appliedLevel !== level) {
+        if (by === 'governor' && level < this.appliedLevel && this.lastReason !== 'manual') this.recovery.dropped = true
         this.levelChangeCount++
         const record: LevelChangeRecord = { from: this.appliedLevel as QualityLevel, to: level, by, covered, pipelinesCreated: null }
         this.levelChanges.push(record); if (this.levelChanges.length > 16) this.levelChanges.shift()
@@ -2362,13 +2622,14 @@ export class QualityController implements QualitySource {
     const postOnVal = Boolean(this.overrides['post.on'] ?? preset['post.on'] ?? params.get('post.on')?.value)
     const aaModeVal = Number(params.get('post.aaMode')?.value ?? 0)
     const taauPresetVal = Boolean(params.get('post.taauPreset')?.value ?? true)
+    const upscaleAlone = Boolean(this.overrides['post.upscaleAlone'] ?? preset['post.upscaleAlone'] ?? false)
     const levelEffects = budget.postTier === 'lite' || budget.postTier === 'full'
-    const taauActive = postOnVal && budget.postTier !== 'off' && (aaModeVal === 1 || aaModeVal === 3 || (aaModeVal === 0 && taauPresetVal && levelEffects))
+    const taauActive = postOnVal && budget.postTier !== 'off' && (aaModeVal === 1 || aaModeVal === 3 || (aaModeVal === 0 && taauPresetVal && (levelEffects || upscaleAlone)))
     g.setTaauAuto(taauActive && !('post.taauScale' in this.overrides), by === 'start')
     const s = g.settings
     this.appliedLevel = level
     if (qualityLevel.value !== level) this.write(qualityLevel.def.id, level)
-    if (this.loading && !this.transient) storageWrite(this.session, LOAD_KEY, String(level))
+    if (this.loading || this.entering) this.markLoad()
     this.writePreset(by, covered)
     if (s.terrainRadius !== undefined && s.terrainRadius !== terrainLodRadius.value) this.write(terrainLodRadius.def.id, s.terrainRadius)
     if (s.taauScale !== undefined && Math.abs(s.taauScale - Number(params.get('post.taauScale')?.value ?? s.taauScale)) > 1e-4) this.write('post.taauScale', s.taauScale)
@@ -2422,22 +2683,36 @@ export class QualityController implements QualitySource {
   /** Finish the startup load once the galaxy lobby is live without precompiling world shaders behind it. */
   finishLobbyLoad() {
     if (!this.loading) return
-    this.loading = false; finishLoad(this.session); reportLoading('ready', 1)
+    this.loading = false; this.markLoad(); reportLoading('ready', 1)
+    if (this.recovery.from !== null) this.save()
     for (const store of [this.store, this.session]) { storageWrite(store, LEVEL_KEY, null); storageWrite(store, MANUAL_KEY, null) }
   }
   /** Guard first-entry shader compilation with the same crash marker used during startup. */
-  beginEntryLoad() { if (!this.transient) storageWrite(this.session, LOAD_KEY, String(this.governor.level)) }
-  finishEntryLoad() { finishLoad(this.session) }
+  beginEntryLoad() {
+    this.entering = true; this.hiddenInLoad = pageHidden()
+    this.markLoad()
+    if (this.recovery.from !== null) this.save()
+  }
+  finishEntryLoad() {
+    this.entering = false
+    this.markLoad()
+    // A world loaded at this level: a recovery may keep it, and it is no longer one that crashed.
+    const { from, crashed } = this.recovery, proved = crashed !== null && this.governor.level >= crashed
+    if (from === null && !proved) return
+    this.recovery.from = null
+    if (proved) this.recovery.crashed = null
+    this.save()
+  }
   private readonly onPageLeave = () => {
     // Normal reloads, tab closes, and Android WebView app switches fire pagehide/beforeunload,
     // whereas real GPU/OOM renderer crashes terminate without firing either (#445).
-    finishLoad(this.session)
+    this.markLoad(true)
+    if (this.recovery.from !== null) this.save(true)
   }
   /**
    * Once per rendered frame. `judge` is false while a lobby or menu is on screen: those
    * frames are spent on the lobby's own drawing, so they must not step the game's quality
-   * down before the player has started. Evidence gathered so far is dropped too. Such a
-   * frame is also a covered moment, so a pending level climb is taken then.
+   * down before the player has started. Evidence gathered so far is dropped too.
    */
   private readonly readBots = () => this.botsNow()
   private readonly sampleQuality: EffectiveQuality = { kind: 'base', pixelRatio: 1, vehicleShading: 1, particles: 1, shadows: 1, post: 1, level: 0, rung: 0, rungs: 1, auto: true, targetFps: 60 }
@@ -2453,7 +2728,8 @@ export class QualityController implements QualitySource {
       c.leftMs -= dtMs; if (c.leftMs <= 0) this.counting = null
     }
     if (this.loading && metrics.drawCalls > 0) {
-      this.loading = false; finishLoad(this.session); reportLoading('ready', 1)
+      this.loading = false; this.markLoad(); reportLoading('ready', 1)
+      if (this.recovery.from !== null) this.save()
       // The load finished at this level: the three-tier settings have been carried over and can go.
       for (const store of [this.store, this.session]) { storageWrite(store, LEVEL_KEY, null); storageWrite(store, MANUAL_KEY, null) }
     }
@@ -2462,10 +2738,8 @@ export class QualityController implements QualitySource {
     // ?freeze=1 (core/flashSwitches.ts): no governor step at all, and the render scale stays put.
     if (!this.loading && !flashSwitches.freeze) {
       const moved = this.governor.setDevicePixelRatio(window.devicePixelRatio || 1) ?? this.governor.setViewport(window.innerWidth, window.innerHeight)
-      let change = this.governor.sample(metrics.frameMs, judge && !hidden, metrics.physicsMs) ?? moved
-      const covered = !change && !judge
-      if (covered && !this.holdPendingClimb) change = this.governor.applyPendingClimb()
-      if (change) { this.lastReason = change.reason; this.apply('governor', covered) }
+      const change = this.governor.sample(metrics.frameMs, judge && !hidden, metrics.physicsMs) ?? moved
+      if (change) { this.lastReason = change.reason; this.apply('governor') }
     }
     const g=this.governor
     const eligible=!wasLoading&&!this.loading&&judge&&!hidden

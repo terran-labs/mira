@@ -5,7 +5,8 @@
  */
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { KEYS, keyLabel } from '../../src/ui/help/bindings'
+import { HORN } from '../../src/vehicles/accessories'
+import { KEYS, keyLabel, keyFor } from '../../src/ui/help/bindings'
 
 const input = readFileSync('src/core/Input.ts', 'utf8')
 
@@ -13,6 +14,11 @@ describe('the help\'s key table', () => {
   it('names only keys the shared input binds', () => {
     for (const action of ['forward', 'back', 'left', 'right', 'special', 'brake', 'fire', 'hoverStrafeLeft', 'hoverStrafeRight'] as const)
       for (const code of KEYS[action]) expect(input, `${action}: ${code}`).toContain(`'${code}'`)
+  })
+  it('shows the driving horn key in the HUD, Search and guide', () => {
+    expect(HORN.code).toBe('KeyH')
+    expect(HORN.cap).toBe('H')
+    expect(keyFor('horn')).toBe(HORN.cap)
   })
   it('names the keys the jet reads for lift and thrust, the right way round', () => {
     const controls = readFileSync('src/core/ThrottleLatch.ts', 'utf8')

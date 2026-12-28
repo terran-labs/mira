@@ -36,8 +36,10 @@ export function sprayCapacity(tier: number): SprayCapacity {
   ][t]
 }
 
-// Droplet record layout: position, velocity, age, life, radius, floor, kind (0 drop, 1 mist, 2 wisp), seed, velocity stretch.
+// Droplet record layout: position, velocity, age, life, radius, floor, kind, seed, velocity stretch.
 const D = 13, DX = 0, DY = 1, DZ = 2, DVX = 3, DVY = 4, DVZ = 5, DAGE = 6, DLIFE = 7, DSIZE = 8, DFLOOR = 9, DKIND = 10, DSEED = 11, DSTRETCH = 12
+// Beyond the ordinary drop (0), mist (1) and wisp (2), two small forms share the same batch.
+const STREAK = 3, SHEET = 4
 // Wake point layout: position, outward drift velocity, age, life, starting half width, strength, linked to previous.
 const W = 12, WX = 0, WY = 1, WZ = 2, WVX = 3, WVZ = 4, WAGE = 5, WLIFE = 6, WWIDTH = 7, WSTRENGTH = 8, WLINK = 9, WSPREAD = 10, WRUN = 11
 // Ring layout.
@@ -423,11 +425,13 @@ export class SpraySim {
         const o = i * D, kind = d[o + DKIND]
         const nextAge = d[o + DAGE] + dt
         d[o + DAGE] = nextAge
-        if (kind === 0) {
+        if (kind === 0 || kind >= STREAK) {
           // Heavy drops (the majority) arc cleanly under gravity and light air drag.
-          const vx = d[o + DVX] * dragDrop
+          // A sheet stays connected to the print, so its horizontal span is velocity times age.
+          const drag = kind === SHEET ? 1 : dragDrop
+          const vx = d[o + DVX] * drag
           const vy = d[o + DVY] - gDrop
-          const vz = d[o + DVZ] * dragDrop
+          const vz = d[o + DVZ] * drag
           d[o + DVX] = vx; d[o + DVY] = vy; d[o + DVZ] = vz
           const nx = d[o + DX] + vx * dt
           const ny = d[o + DY] + vy * dt
@@ -435,7 +439,8 @@ export class SpraySim {
           d[o + DX] = nx; d[o + DY] = ny; d[o + DZ] = nz
           const floor = d[o + DFLOOR]
           const landed = vy < 0 && ny <= floor
-          if (landed && d[o + DSIZE] >= RIPPLET_DROP) this.ripplet(nx, floor, nz, d[o + DSIZE])
+          // A foot already left one expanding ring at impact.
+          if (landed && kind === 0 && d[o + DSIZE] >= RIPPLET_DROP) this.ripplet(nx, floor, nz, d[o + DSIZE])
           if (nextAge >= d[o + DLIFE] || landed) {
             this.meanLife += (nextAge - this.meanLife) * .01
             const last = (--this.dropletCount) * D
@@ -531,6 +536,10 @@ export class SpraySim {
       const o = i * R
       q[o + RAGE] += dt
       if (q[o + RAGE] >= q[o + RLIFE]) { const last = (--this.rippletCount) * R; if (last !== o) q.copyWithin(o, last, last + R); if (this.rippletNext > this.rippletCount) this.rippletNext = 0; continue }
+      if (q[o + RSOFT] === 3 && heightFn) {
+        const h = heightFn.call(water, q[o + RX], q[o + RZ])
+        if (h !== undefined && Number.isFinite(h)) q[o + RY] = h + WAKE_LIFT
+      }
       i++
     }
     if (this.vehicles.size > 0) {
@@ -792,7 +801,7 @@ export class SpraySim {
     return entering
   }
 
-  private drop(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, floor: number, kind: number, scale: number, priority = false, stretch = 1, life = 0) {
+  private drop(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, floor: number | undefined, kind: number, scale: number, priority = false, stretch = 1, life = 0) {
     // When full, new spray is refused; a splash with priority (the Zorb breach) takes the oldest
     // live droplet instead, so the showpiece is whole at the smallest pool.
     let i: number
@@ -807,23 +816,26 @@ export class SpraySim {
     const mist = kind === 1, wisp = kind === 2, seed = hashUnit(++this.drops)
     d[o + DAGE] = 0
     d[o + DLIFE] = life > 0 ? life : mist ? .75 + this.random() * .55 : wisp ? .48 + this.random() * .42 : 3
-    if (mist || wisp) {
+    if (kind !== 0) {
       d[o + DSIZE] = size * scale
     } else {
       const hu = hashUnit(++this.drops)
       d[o + DSIZE] = size * scale * (.6 + 1.1 * hu * Math.sqrt(hu))
     }
-    d[o + DFLOOR] = this.surface(x, z, floor); d[o + DKIND] = kind
+    // The foot already sampled the wave at contact. A flick over dry ground fades in the air.
+    d[o + DFLOOR] = kind >= STREAK ? y : floor === undefined ? y - 1 : this.surface(x, z, floor)
+    d[o + DKIND] = kind
     d[o + DSEED] = seed; d[o + DSTRETCH] = mist ? 0 : stretch
   }
 
   /** A mist puff with a given life, drawing nothing from the shared random sequence. */
-  private mistAt(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, floor: number, scale: number, life: number) {
+  private mistAt(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, floor: number, scale: number, life: number, close = false) {
     if (this.dropletCount >= this.cap.droplets) { this.refused++; return }
     const o = (this.dropletCount++) * D, d = this.droplets
     d[o + DX] = x; d[o + DY] = y; d[o + DZ] = z; d[o + DVX] = vx; d[o + DVY] = vy; d[o + DVZ] = vz
     d[o + DAGE] = 0; d[o + DLIFE] = life; d[o + DSIZE] = size * scale; d[o + DFLOOR] = this.surface(x, z, floor); d[o + DKIND] = 1
-    d[o + DSEED] = hashUnit(++this.drops); d[o + DSTRETCH] = 0
+    // Mist never stretches. Its spare channel lets a small puff fade at footfall distance.
+    d[o + DSEED] = hashUnit(++this.drops); d[o + DSTRETCH] = close ? 1 : 0
   }
 
   /** Impact speed for an entry: all of the vertical speed and part of the horizontal. */
@@ -846,10 +858,44 @@ export class SpraySim {
    * of froth when `wisp`. Thinned by the pool's throttle like every other spray, so a crowd of
    * paddling buggies cannot starve a splash. Draws one number from the shared random sequence.
    */
-  fling(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, scale: number, wisp = false): void {
+  fling(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, scale: number, wisp = false, inAir = false): void {
     this.requested++
     if (this.random() > this.throttle) return
-    this.drop(x, y, z, vx, vy, vz, size, y, wisp ? 2 : 0, scale)
+    if (inAir) this.drop(x, y, z, vx, vy, vz, size, undefined, 0, scale, false, 1, .27)
+    else this.drop(x, y, z, vx, vy, vz, size, y, wisp ? 2 : 0, scale)
+  }
+
+  /** Two lips rise from the print, then tear into fine spray moving with the runner. */
+  footfall(x:number, y:number, z:number, yaw:number, side:number, speed:number, scale:number) {
+    const c = Math.cos(yaw), s = Math.sin(yaw)
+    const run = Math.min(1, Math.max(0, (speed - 1) / 3))
+    const carry = Math.min(speed, 6), lift = .67 + .33 * run
+    const count = 12 + Math.round(4 * run)
+    const start = Math.floor(hashUnit(this.drops) * count)
+    const turn = Math.PI / 10, back = Math.sin(turn), out = Math.cos(turn)
+    this.requested += 3 + count
+    for (let i = 0; i < 2 + count; i++) {
+      if (this.random() > this.throttle) continue
+      const outer = (i & 1) === 0, sign = outer ? side : -side
+      if (i < 2) {
+        // Turn each lip outward by 18 degrees without changing its rise or speed.
+        const forward = carry * (outer ? .28 : .09)
+        const along = forward * out - 1.78 * back, across = sign * (1.78 * out + forward * back)
+        this.drop(x, y, z, along*c + across*s, 2.52*lift, across*c - along*s, .145*lift, y, SHEET, scale, false, 1, .15)
+        continue
+      }
+      const along = carry * (.38 + .45 * this.random()), across = sign * (.28 + 1.45 * this.random())
+      const up = lift * (1.48 + .96 * this.random())
+      // Sample the whole range of widths in each print, from fine threads to loose drops.
+      const rank = (i - 2 + start) % count
+      const jitter = (this.random() - .5) * .8
+      const width = (rank === 0 || rank === count - 1 ? rank : rank + jitter) / (count - 1)
+      const radius = .0009 + .0024 * width, stretch = 4 + width + this.random()
+      this.drop(x, y, z, along*c + across*s, up, across*c - along*s, radius, y, STREAK, scale, false, stretch, 2*up/GRAVITY)
+    }
+    if (hashUnit(this.drops) <= this.throttle) {
+      this.mistAt(x, y + .025, z, .12*carry*c, .32, -.12*carry*s, .046, y, scale, .13, true)
+    }
   }
 
   /**
@@ -1284,12 +1330,30 @@ export class SpraySim {
     rr[o + RX] = x; rr[o + RY] = y + WAKE_LIFT; rr[o + RZ] = z; rr[o + RAGE] = 0; rr[o + RLIFE] = life
     rr[o + RSIZE] = size; rr[o + RSTRENGTH] = strength; rr[o + RSOFT] = soft
   }
+  /** A patch of the breach collar. Use spare droplet slots so a swimmer
+   * cannot evict an entry ring or pre-empt a vehicle landing. */
+  bodyFoam(x: number, y: number, z: number, radius: number) {
+    if (this.rippletCount >= Math.floor(this.cap.ripplets / 2) || !(radius > 0 && Number.isFinite(radius + x + y + z))) return
+    const o = this.rippletCount++ * R, q = this.ripplets
+    q[o + RX] = x; q[o + RY] = y + WAKE_LIFT; q[o + RZ] = z
+    q[o + RAGE] = 0; q[o + RLIFE] = 1.15; q[o + RSIZE] = radius
+    q[o + RSTRENGTH] = .81; q[o + RSOFT] = 3
+    this.version++
+  }
   /** A small ring where a drop of `size` (radius, m) landed. */
   private ripplet(x: number, y: number, z: number, size: number) {
     if (!this.cap.ripplets || !Number.isFinite(x + y + z)) return
     let i: number
     if (this.rippletCount < this.cap.ripplets) i = this.rippletCount++
-    else { i = this.rippletNext; this.rippletNext = (this.rippletNext + 1) % this.cap.ripplets }
+    else {
+      // Preserve a large, fading patch while smaller drop marks can
+      // recycle. At most half of these slots hold a patch.
+      i = this.rippletNext
+      for (let k = 0; k < this.cap.ripplets && this.ripplets[i * R + RSOFT] === 3; k++) {
+        i = (i + 1) % this.cap.ripplets
+      }
+      this.rippletNext = (i + 1) % this.cap.ripplets
+    }
     const o = i * R, q = this.ripplets
     q[o + RX] = x; q[o + RY] = y + WAKE_LIFT; q[o + RZ] = z; q[o + RAGE] = 0; q[o + RLIFE] = .6 + Math.min(.6, size * 6)
     q[o + RSIZE] = Math.max(.2, Math.min(.6, size * 4)); q[o + RSTRENGTH] = Math.min(.35, .12 + size); q[o + RSOFT] = 2
@@ -1444,6 +1508,16 @@ export class SpraySim {
         alpha = Math.sin(Math.PI * ageFrac) * .38
         size = d[o + DSIZE] * (1 + ageFrac * .65)
         flaggedAlpha = alpha + 2
+      } else if (kind >= STREAK) {
+        // The usual 40 cm fade would swallow a whole footfall. Thin out just before landing.
+        const sheet = kind === SHEET
+        const above = d[o + DY] - d[o + DFLOOR]
+        const landing = d[o + DVY] < 0 ? Math.max(0, above * 16) : 1
+        const remaining = Math.min(1, (1 - ageFrac) * 3)
+        const fade = sheet ? (1 - ageFrac) * 3.5 : remaining * remaining * (3 - 2 * remaining)
+        alpha = Math.min(1, age * 80, landing, fade)
+        size = d[o + DSIZE] * (sheet ? Math.min(1, age * 13) : 1)
+        flaggedAlpha = alpha
       } else {
         const above = d[o + DY] - d[o + DFLOOR]
         const belowCut = d[o + DVY] < 0 ? Math.min(1, Math.max(0, above * invWispAbove)) : 1
@@ -1452,7 +1526,13 @@ export class SpraySim {
         flaggedAlpha = alpha + 4
       }
       a[o4] = d[o + DX]; a[o4 + 1] = d[o + DY]; a[o4 + 2] = d[o + DZ]; a[o4 + 3] = size
-      b[o4] = d[o + DVX]; b[o4 + 1] = d[o + DVY]; b[o4 + 2] = d[o + DVZ]; b[o4 + 3] = flaggedAlpha
+      if (kind === SHEET) {
+        // Draw from the print to the moving lip. The velocity slot holds that span in metres.
+        b[o4] = d[o + DVX] * age; b[o4 + 1] = d[o + DY] - d[o + DFLOOR]; b[o4 + 2] = d[o + DVZ] * age
+      } else {
+        b[o4] = d[o + DVX]; b[o4 + 1] = d[o + DVY]; b[o4 + 2] = d[o + DVZ]
+      }
+      b[o4 + 3] = flaggedAlpha
       if (c) {
         c[o4] = d[o + DSEED]; c[o4 + 1] = ageFrac; c[o4 + 2] = kind; c[o4 + 3] = d[o + DSTRETCH]
       }

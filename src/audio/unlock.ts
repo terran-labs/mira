@@ -16,7 +16,7 @@
  */
 import { params } from '../../shared/params'
 import { localStore } from '../core/safeStorage'
-import { sampleRate } from './params'
+import { masterVolume, muted, sampleRate } from './params'
 const GESTURES = ['pointerdown', 'pointerup', 'mousedown', 'touchend', 'keydown', 'click'] as const
 
 /**
@@ -29,9 +29,11 @@ const announce = () => { if (typeof window !== 'undefined') window.dispatchEvent
 /**
  * True while the game's sound is not playing and a tap or key press would start it: before the
  * first one, and after the browser stopped the clock (iOS after a call or a trip to another app)
- * until the next one. The interface must never show sound as on while the clock is stopped.
+ * until the next one. Not while the player has the game muted or its volume at zero: the game
+ * stops the clock itself then, and no tap starts it (#981). The interface must never show sound
+ * as on while the clock is stopped.
  */
-export const soundWaiting = () => !started || (shared !== undefined && shared.state !== 'running')
+export const soundWaiting = () => !muted.value && masterVolume.value > 0 && (!started || (shared !== undefined && shared.state !== 'running'))
 /** Called by GameAudio once its mix is running. */
 export function markSoundStarted(): void {
   if (started) return

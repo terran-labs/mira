@@ -3,7 +3,7 @@ import { ASPECT } from '../../src/ui/brand/wordmarkMesh'
 import { WORDMARK_STUDY_REST } from '../../src/ui/brand/wordmarkStudy'
 import { describe, expect, it } from 'vitest'
 import { Galaxy, bodyOf, lobbyBannerFit, lobbyBannerFrame, lobbyDrawnPositions, lobbyFrameY, lobbyInkSunFloor, lobbyMarkInkAbove, lobbyOrbitExtent, lobbyOrbitTransform, lobbyWordmarkCenter, orbitalPaths, orbitLayout, overviewProjection, portraitBannerFitTop, restingSceneFit, sceneBottomKeyOf, shortLandscapeOrbitView, wordmarkInkTop } from '../../src/ui/galaxy/Galaxy'
-import { captionBlocked, captionKey, captionLayout, captionMove, captionOptions, captionRows, compactCaptionReturn, discClearance, preferPrevious, type CaptionOption } from '../../src/ui/galaxy/labels'
+import { captionBlocked, captionFadeHeld, captionKey, captionLayout, captionMove, captionOptions, captionRows, compactCaptionReturn, discClearance, preferPrevious, type CaptionOption } from '../../src/ui/galaxy/labels'
 import { orbitLineOpacity } from '../../src/ui/galaxy/orbitSpacing'
 
 describe('lobby portrait framing and subtle orbital traces', () => {
@@ -393,6 +393,18 @@ describe('lobby portrait framing and subtle orbital traces', () => {
     expect(captionMove(false, true, 1)).toBe('fade')
     expect(captionMove(true, true, 0)).toBe('reanchor')
     expect(captionMove(true, false, 100)).toBe('reanchor')
+  })
+
+  it('lets a name finish a fade that slow frames drew late, and frees its place once it is gone', () => {
+    const held: { until: number; blockUntil: number; underHalf?: boolean } = { until: 400, blockUntil: 220 }
+    captionFadeHeld(held, 230, .7) // still over half: neighbours wait, and so does its own end
+    expect(held.blockUntil).toBeGreaterThan(230)
+    expect(held.until).toBe(400)
+    captionFadeHeld(held, 410, .3) // under half, still seen: it goes on fading, neighbours may come
+    expect(captionMove(true, true, held.until - 410)).toBe('fade')
+    expect(held.blockUntil).toBeLessThan(410)
+    captionFadeHeld(held, 470, 0)
+    expect(captionMove(true, true, held.until - 470)).toBe('reanchor')
   })
 
   // #747: a world's card open across a rotation. The name's height above the Sun is found at the

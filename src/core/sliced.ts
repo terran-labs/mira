@@ -8,9 +8,19 @@
  * `drain` runs a job to the end at once, ignoring the promises it yields: the fallback when
  * something needs the result immediately.
  */
-export type SliceStep = void | undefined | PromiseLike<unknown>
+/** Covered work can yield 'task' to run several short slices between paints. */
+export type SliceStep = void | undefined | PromiseLike<unknown> | 'task'
 
-const nextFrame = (): Promise<void> => new Promise(resolve => {
+// Leave about one 60 Hz refresh for the next frame within a 50 ms animation interval.
+const frameBudgetMs = 33
+
+export function nextTask(): Promise<void> {
+  const { scheduler } = globalThis as { scheduler?: { yield?(): Promise<void> } }
+  return scheduler?.yield?.() ?? new Promise<void>(resolve => setTimeout(resolve, 0))
+}
+
+/** The next animation frame, or the next timer while the page is hidden. */
+export const nextFrame = (): Promise<void> => new Promise(resolve => {
   // A hidden page gets no animation frames; carry on with timers there, including when the
   // tab becomes hidden while a frame callback is already queued.
   if (typeof requestAnimationFrame === 'undefined' || (typeof document !== 'undefined' && document.hidden)) {
@@ -36,10 +46,11 @@ const nextFrame = (): Promise<void> => new Promise(resolve => {
 })
 
 /** Run `job` a few milliseconds per frame. Resolves when it is done. */
-export async function runSliced(job: Iterator<SliceStep>, budgetMs = 6): Promise<void> {
+export async function runSliced(job: Iterator<SliceStep, unknown>, budgetMs = 6): Promise<void> {
   const budget = Number.isFinite(budgetMs) && budgetMs > 0 ? budgetMs : 6
   await nextFrame()
   let start = performance.now()
+  let lastFrame = start
   for (;;) {
     const step = job.next()
     if (step.done) return
@@ -48,11 +59,91 @@ export async function runSliced(job: Iterator<SliceStep>, budgetMs = 6): Promise
       try { await step.value } catch { /* The job reads the outcome itself. */ }
       start = performance.now()
     }
-    if (performance.now() - start >= budget) { await nextFrame(); start = performance.now() }
+    const now = performance.now()
+    if (now - start < budget) continue
+    if (step.value === 'task' && now - lastFrame < frameBudgetMs) {
+      await nextTask()
+      start = performance.now()
+    } else {
+      await nextFrame()
+      start = performance.now()
+      lastFrame = start
+    }
   }
 }
 
-/** Run `job` to the end now. Promises it yields are not waited for. */
-export function drain(job: Iterator<SliceStep>): void {
-  while (!job.next().done) { /* Each step does its own work. */ }
+/** Run `job` to the end now and give back what it returns. Promises it yields are not waited for. */
+export function drain<T>(job: Iterator<SliceStep, T>): T {
+  for (;;) {
+    const step = job.next()
+    if (step.done) return step.value
+  }
+}
+
+/** What `made` is, or what it comes to when it is a job: for whoever is handed either. */
+export function* finished<T>(made: T | Generator<SliceStep, T>): Generator<SliceStep, T> {
+  return typeof (made as Partial<Generator> | undefined)?.next === 'function' ? yield* made as Generator<SliceStep, T> : made as T
+}
+
+/**
+ * A job left for later, that whoever needs it first does (#1113): a covered entry while its shaders compile, a few
+ * milliseconds a frame in play, or `now`, all at once. The others find it done.
+ */
+export class LateJob {
+  private inPlay?: Promise<void>
+  constructor(private job: Iterator<SliceStep, void> | undefined) {}
+
+  get done(): boolean { return !this.job }
+
+  /** One piece. False once there is none left. A job that throws is given up, not tried again. */
+  private step(): boolean {
+    const job = this.job
+    if (!job) return false
+    let more = false
+    try { more = !job.next().done } finally { if (!more) this.job = undefined }
+    return more
+  }
+
+  /** What is left of it, inside another job. */
+  *steps(): Generator<SliceStep, void> { while (this.step()) yield }
+
+  now(): void { while (this.step()) { /* to the end */ } }
+
+  /** For `System.warmCpuDuringBatch`: the page gets a turn whenever this has held it for `sliceMs`. */
+  async covered(yieldFrame: (label: string) => Promise<void>, label: string, sliceMs = 8): Promise<void> {
+    let start = performance.now()
+    while (this.step()) {
+      if (performance.now() - start < sliceMs) continue
+      await yieldFrame(label)
+      start = performance.now()
+    }
+  }
+
+  /** For play that opened without it, after an entry that ran out of time. Asked every frame, begun once. */
+  sliced(budgetMs = 2): Promise<void> {
+    return this.inPlay ??= runSliced(this.steps(), budgetMs).catch(error => { console.error('A late job failed', error) })
+  }
+
+  /** It is no longer wanted. */
+  drop(): void {
+    const job = this.job
+    this.job = undefined
+    job?.return?.()
+  }
+}
+
+/**
+ * A job that puts things in the world as it goes. It keeps `made.drop` up to date with how to take
+ * them back, and that runs when the job is closed early or throws.
+ */
+export function* orTakenBack<T>(build: (made: { drop: () => void }) => Generator<SliceStep, T>): Generator<SliceStep, T> {
+  const made = { drop: () => {} }
+  let whole = false
+  try {
+    const result = yield* build(made)
+    whole = true
+    return result
+  } finally {
+    if (!whole) made.drop()
+  }
 }

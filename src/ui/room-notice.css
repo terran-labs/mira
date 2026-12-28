@@ -17,6 +17,11 @@
   background: none; border: 1px solid var(--s3-line-quiet, rgb(255 255 255 / .35)); border-radius: 999px; cursor: pointer;
 }
 .mira-shell.exploration-ui .bottom-stack > .room-notice button:hover { background: rgb(205 205 205 / .07); border-color: var(--s3-line, rgb(255 255 255 / .55)); }
+/* In the lobby the notice stands where the day's player count is. The count fades out while it shows and
+   back after, as it does under an open sheet (#758), instead of reading through the box (#988). */
+.mira-shell.exploration-ui.has-room-notice .galaxy-ui > .galaxy-totals-footer {
+  opacity: 0; visibility: hidden; transition-delay: 0s, .25s;
+}
 @keyframes room-notice-in { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .mira-shell.exploration-ui .bottom-stack > .room-notice { animation: none; } }
 /* The Players & session card's room block. */

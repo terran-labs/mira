@@ -29,8 +29,9 @@ export interface SubConfig {
 }
 export const jetSubConfig: SubConfig = { controls: jet, waterline: JET_WATERLINE, attitudeP: 9, attitudeD: 4.5, yawP: 3.5, verticalDamping: .8 }
 
-export function waterSurface(terrain: Terrain, x: number, z: number): number {
-  return terrain.liquidKindAt?.(x, z) === 'water' ? terrain.liquidHeightAt?.(x, z) ?? -Infinity : -Infinity
+/** `y`, when given, is the hull's height: inside a seabed dome's air pocket the surface is the moonpool's. */
+export function waterSurface(terrain: Terrain, x: number, z: number, y?: number): number {
+  return terrain.liquidKindAt?.(x, z) === 'water' ? terrain.liquidHeightAt?.(x, z, y) ?? -Infinity : -Infinity
 }
 
 /** Sample first contact along the gravity arc. Dry land and lava both stop the prediction. */
@@ -50,7 +51,7 @@ export function headsIntoWater(terrain: Terrain, position: RAPIER.Vector, veloci
     const ground = terrain.heightAt(x, z)
     const kind = liquidKindAt?.call(terrain, x, z)
     if (y <= ground && kind !== 'water') return false
-    const surface = kind && liquidLevel ? liquidLevel.call(terrain, x, z) : -Infinity
+    const surface = kind && liquidLevel ? liquidLevel.call(terrain, x, z, y) : -Infinity
     if (y <= (surface > ground ? surface : ground)) return kind === 'water' && surface > ground
   }
   return false

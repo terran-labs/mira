@@ -117,11 +117,12 @@ describe('Caverns frame-budgeted non-urgent collider streaming (#408)', () => {
 
       // Advancing while stationary drains the pending slice cleanly to completion.
       let ticks = 1
-      while (physics.colliders.len() === 0 && ticks < 300) {
+      // Two caves are in range of this start: it rests when both stand.
+      while (caverns.hasPendingNearBuild && ticks < 600) {
         caverns.syncColliders(spawn.x, spawn.z)
         ticks++
       }
-      expect(physics.colliders.len()).toBe(1)
+      expect(caverns.solidCaves).toBeGreaterThanOrEqual(1)
       expect(caverns.hasPendingNearBuild).toBe(false)
       expect(ticks).toBeGreaterThan(2)
 
@@ -137,25 +138,26 @@ describe('Caverns frame-budgeted non-urgent collider streaming (#408)', () => {
       // then completes the 1 m upgrade cleanly across subsequent frames (atomically swapping
       // the collider with zero duplicate or leaked colliders).
       caverns.syncColliders(c5.centreX + c5.clearRadius + 10, c5.centreZ)
-      expect(physics.colliders.len()).toBe(1)
+      expect(caverns.solidCaves).toBe(1)
       expect(caverns.hasPendingNearBuild).toBe(true)
       expect(caverns.nearBuiltCount).toBe(0)
 
       let upgradeTicks = 0
-      while (caverns.hasPendingNearBuild && upgradeTicks < 300) {
+      // Never a step without something solid. Another cave in range follows once this one stands.
+      while (caverns.hasPendingNearBuild && upgradeTicks < 600) {
         caverns.syncColliders(c5.centreX + c5.clearRadius + 10, c5.centreZ)
-        expect(physics.colliders.len()).toBe(1)
+        expect(caverns.solidCaves).toBeGreaterThanOrEqual(1)
         upgradeTicks++
       }
       expect(caverns.hasPendingNearBuild).toBe(false)
-      expect(caverns.nearBuiltCount).toBe(1)
-      expect(physics.colliders.len()).toBe(1)
+      expect(caverns.nearBuiltCount).toBeGreaterThanOrEqual(1)
+      expect(caverns.solidCaves).toBe(caverns.nearBuiltCount)
 
       // Leaving urgent approach range before the 1 m upgrade completes releases the temporary 2 m collider cleanly.
       const far = findFarPoint(data)
       caverns.rebuild()
       caverns.syncColliders(c5.centreX + c5.clearRadius + 10, c5.centreZ)
-      expect(physics.colliders.len()).toBe(1)
+      expect(caverns.solidCaves).toBe(1)
       caverns.syncColliders(far.x, far.z)
       expect(physics.colliders.len()).toBe(0)
       expect(caverns.hasPendingNearBuild).toBe(false)
@@ -173,13 +175,13 @@ describe('Caverns frame-budgeted non-urgent collider streaming (#408)', () => {
         expect(caverns.hasPendingNearBuild).toBe(true)
         const ox = other.centreX + other.clearRadius + 10, oz = other.centreZ
         caverns.syncColliders(ox, oz)
-        expect(physics.colliders.len()).toBe(1)
+        expect(caverns.solidCaves).toBe(1)
         caverns.syncColliders(ox, oz)
         expect(caverns.hasPendingNearBuild).toBe(true)
         let preemptTicks = 0
         while (caverns.hasPendingNearBuild && preemptTicks < 300) {
           caverns.syncColliders(ox, oz)
-          expect(physics.colliders.len()).toBe(1)
+          expect(caverns.solidCaves).toBe(1)
           preemptTicks++
         }
         expect(caverns.hasPendingNearBuild).toBe(false)
@@ -231,15 +233,15 @@ describe('Caverns frame-budgeted non-urgent collider streaming (#408)', () => {
 
       // Player jumps straight to a third cavern's mouth (urgent): player's cavern materializes immediately!
       caverns.syncColliders(c2.centreX + 15, c2.centreZ, [bot0, bot1])
-      expect(physics.colliders.len()).toBe(1)
+      expect(caverns.solidCaves).toBe(1)
 
       // Subsequent ticks drain both distant bot caverns incrementally one at a time.
       let ticks = 0
-      while (physics.colliders.len() < 3 && ticks < 480) {
+      while (caverns.hasPendingNearBuild && ticks < 960) {
         caverns.syncColliders(c2.centreX + 15, c2.centreZ, [bot0, bot1])
         ticks++
       }
-      expect(physics.colliders.len()).toBe(3)
+      expect(caverns.solidCaves).toBeGreaterThanOrEqual(3)
       expect(caverns.hasPendingNearBuild).toBe(false)
     } finally {
       caverns.dispose()
@@ -276,12 +278,12 @@ describe('Caverns frame-budgeted non-urgent collider streaming (#408)', () => {
 
       // Advancing visual frames (update + syncColliders) finishes the build cleanly.
       let frames = 0
-      while (physics.colliders.len() === 0 && frames < 300) {
+      while (caverns.hasPendingNearBuild && frames < 600) {
         caverns.update(1 / 60)
         caverns.syncColliders(spawn.x, spawn.z)
         frames++
       }
-      expect(physics.colliders.len()).toBe(1)
+      expect(caverns.solidCaves).toBeGreaterThanOrEqual(1)
       expect(caverns.hasPendingNearBuild).toBe(false)
     } finally {
       caverns.dispose()

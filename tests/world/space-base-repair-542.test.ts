@@ -2,18 +2,16 @@
  * Space Bases repair invariants (#542, #552, #665).
  *
  * Bugs these catch:
- * 1. Space Bases or Arrival Court turning back on in default active worlds before owner approval.
- * 2. Unbroken guardrails blocking ramp-to-overpass, overpass-to-skybridge, ramp-to-hangar-roof,
+ * 1. Unbroken guardrails blocking ramp-to-overpass, overpass-to-skybridge, ramp-to-hangar-roof,
  *    or spiral-to-deck junctions.
- * 3. Spires or minarets spawning inside ramp, overpass, or skybridge roadways.
- * 4. Floating columns, pylons, plinths, spires, minarets, or sweeping arches on sloped overlooks.
- * 5. Non-finite mesh/collider vertices or LOD0 vs LOD1 rim mismatch on drivable decks.
- * 6. Vertical ground-plaza curbs or oasis pool walls trapping low-clearance vehicles, or Solar Lab
+ * 2. Spires or minarets spawning inside ramp, overpass, or skybridge roadways.
+ * 3. Floating columns, pylons, plinths, spires, minarets, or sweeping arches on sloped overlooks.
+ * 4. Non-finite mesh/collider vertices or LOD0 vs LOD1 rim mismatch on drivable decks.
+ * 5. Vertical ground-plaza curbs or oasis pool walls trapping low-clearance vehicles, or Solar Lab
  *    spawn poses colliding with base geometry.
  */
 import * as THREE from 'three/webgpu'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { worldArrivalCourt, worldSpaceBases } from '../../shared/previewParams'
 import { Input } from '../../src/core/Input'
 import { RAPIER, initPhysics } from '../../src/core/physics'
 import { SPACE_BASE_DESIGNS, spaceBaseSpawnPose } from '../../src/dev/theLab/spaceBasesState'
@@ -36,9 +34,6 @@ import {
   type SpaceBasePlan,
 } from '../../src/world/architecture'
 import { buildArrivalCourtPlan } from '../../src/world/architecture/arrivalCourt'
-import { settingsForRecipe } from '../../src/world/planetMap'
-import { PLANETS } from '../../src/world/planets'
-import { generateTerrain } from '../../src/world/terrain/generate'
 import { harness } from '../vehicles2/harness'
 
 beforeAll(initPhysics)
@@ -69,21 +64,6 @@ function spawnOnBase<T extends Omega | MiraBuggy>(
 }
 
 describe('Space Bases drivability, junction rail gaps, footings & Solar Lab invariants (#542)', () => {
-  it('keeps Space Bases and Arrival Court off in default active worlds (zero betaDefault)', () => {
-    expect(worldSpaceBases.def.default).toBe(0)
-    expect(worldArrivalCourt.def.default).toBe(0)
-    expect((worldSpaceBases.def as { betaDefault?: unknown }).betaDefault).toBeUndefined()
-    expect((worldArrivalCourt.def as { betaDefault?: unknown }).betaDefault).toBeUndefined()
-
-    const alpine = PLANETS.find(p => p.id === 'alpine')!
-    const data = generateTerrain(42, {
-      ...settingsForRecipe(alpine),
-      spaceBases: worldSpaceBases.def.default,
-      arrivalCourt: worldArrivalCourt.def.default,
-    })
-    expect(data.spaceBases ?? []).toEqual([])
-  })
-
   it('passes clearance, finite geometry, obstruction, LOD0/LOD1 parity, and sloped-footing invariants across all 8 designs and multiple seeds', () => {
     const seeds = [1, 7, 42, 101, 207] as const
     const slopedGround = (lx: number, lz: number): number => {
@@ -98,6 +78,10 @@ describe('Space Bases drivability, junction rail gaps, footings & Solar Lab inva
 
         // No decorative spire or minaret may stand inside any ramp, overpass, or skybridge roadway.
         for (const prim of plan.primitives) {
+          if (prim.kind === 'shard') {
+            expect(isClearOfDrivables(prim.x, prim.z, prim.width * 0.5, plan.primitives),
+              `${design.id} seed ${seed} shard at (${prim.x.toFixed(1)},${prim.z.toFixed(1)}) clear of roadways`).toBe(true)
+          }
           if (prim.kind === 'spire' || prim.kind === 'minaret') {
             expect(
               isClearOfDrivables(prim.x, prim.z, prim.baseRadius, plan.primitives),

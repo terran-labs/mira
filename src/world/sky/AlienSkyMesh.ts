@@ -28,17 +28,27 @@ import type { Terrain } from '../Terrain'
 import { MAX_CELESTIAL_BODIES } from './ephemeris'
 import { SKY_ATLAS_COLS, SKY_ATLAS_ROWS, SkyPlanetAtlas, skyBodyStyleForId, skyTexturedPlanets, skyTexturedPlanetsActive } from './skyPlanetAtlas'
 import {
-  Fn, If, Loop, abs, acos, add, asin, atan, cameraPosition, clamp, context, cos, cross, dFdx, dFdy, dot, exp, float, floor, fract, inverseSqrt, length, max, min, mix,
+  Break, Fn, If, Loop, abs, acos, add, asin, atan, cameraPosition, clamp, context, cos, cross, dFdx, dFdy, dot, exp, float, floor, fract, inverseSqrt, length, max, min, mix,
   modelViewProjection, mul, normalize, positionWorld, pow, renderGroup, select, sin, smoothstep, sqrt, sub, time, uniform, uniformArray, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburst'
 import { FLAT_CLOUD_MOON, SIERRA_CLOUD_FILL } from '../../fx/post/cloudLook'
-import { cloudSolarExcessTrans, sierraCloudEdgeRadiance } from '../../fx/post/sunGlare'
+import { CLOUD_SUN_TRIGGER_LO, cloudCompositeHdr, cloudSolarExcessTrans, sierraCloudEdgeRadiance } from '../../fx/post/sunGlare'
+import { createPaintedDeck, domePaintedDeck, paintedDeckBuilt, paintedDeckLook, setDomePaintedDeck } from './paintedDeck'
+import { MIRE_SPORE_VEIL, mireSporeVeilActive } from '../weather/mireSporeVeil'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../weather/haze'
+import type { FogLayers } from '../weather/fog'
+import { skyBankFactor, skyBankSeaLift, unifiedFogOn } from '../weather/unifiedFog'
+import { seaShieldOpenSoft } from '../water/seaShield'
 import { skyAuroraActivity, skyAuroraConfluence, skyBodyNightLift, skyBodyTerminatorSoftness, skyIonosphereAurora, skyLimbShafts, skyOrbitalStars, skyPlanetaryAtmo, skySunLook } from '../../../shared/previewParams'
-import { cloudSpeed, skyIonoLayers, skyUnderwaterSun, skyViewLut } from './skyParams'
+import { cloudSpeed, skyIonoLayers, skyPaintedDeck, skyUnderwaterSun, skyViewLut } from './skyParams'
 import { seaNoiseTime } from '../water/seaDetail'
-import { params } from '../../../shared/params'
+import { sharedWeather } from '../weather/params'
+import { sharedDomeTurn } from '../weather/weatherStateNodes'
+import { params, volcanicSkyRegime, worldSeed } from '../../../shared/params'
+import { volcanicSky, type VolcanicSky } from '../weather/volcanicSky'
+import { volcanicDeck } from './volcanicNodes'
+import { seaLeadsWanted } from '../../../shared/seaLeadParams'
 import { autoQuality, qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
 import { enableF16, fastNoise2, useShaderF16 } from '../../core/shaderF16'
 import { deferTextureDispose } from '../../core/textureLifecycle'
@@ -59,7 +69,7 @@ import { milkyWayLook } from './milkyWayParams'
 import { drawnSunHeight, terminatorOn, terminatorU } from './terminatorNodes'
 import { terminatorLive } from './terminator'
 import { createIonoUniforms, ionoAuroraNode } from './ionoNodes'
-import { CUTOFF_ANGLE, STEEPNESS, SUN_E_MAX, BETA_EPSILON, GLOW_CAP_COS, GLOW_SHARE_FROM, GLOW_SHARE_TO, GLOW_DESAT, GLOW_KNEE, GLOW_POWER, MIE_ZENITH_LENGTH, SAT_LEAN, SUN_DESAT, RAYLEIGH_ZENITH_LENGTH, SKY_FLOOR, SKY_SCALE } from './skyMath'
+import { CUTOFF_ANGLE, STEEPNESS, SUN_E_MAX, BETA_EPSILON, GLOW_CAP_COS, GLOW_SHARE_FROM, GLOW_SHARE_TO, GLOW_DESAT, GLOW_KNEE, GLOW_POWER, MIE_ZENITH_LENGTH, SAT_LEAN, SUN_DESAT, RAYLEIGH_ZENITH_LENGTH, SKY_FLOOR, SKY_SCALE, METEOR_LANE_PERIODS, METEOR_NIGHT_LANES, meteorLaneChance } from './skyMath'
 
 type N = any // TSL node; the published types are too strict for shader code written like this
 
@@ -153,7 +163,7 @@ const celestialAtlasUvFn = Fn(([direction, disk, spin, slotIdx]: [N, N, N, N]) =
 const celestialBodyDiscF16 = wgslFn(`
 fn celestialBodyDiscF16(
   curCol : vec3<f32>, direction : vec3<f32>, disk : vec4<f32>, color : vec4<f32>,
-  light : vec3<f32>, phase : f32, Fex : vec3<f32>, bg : vec3<f32>,
+  light : vec3<f32>, phase : f32, Fex : vec3<f32>, bg : vec3<f32>, behind : vec3<f32>, glare : vec3<f32>, sun : vec4<f32>,
   flags : vec4<f32>, vis : f32, bodyMeta : vec4<f32>, texSample : vec4<f32>, soft : vec2<f32>
 ) -> vec3<f32> {
   let along = dot(direction, disk.xyz);
@@ -243,15 +253,24 @@ fn celestialBodyDiscF16(
   }
   let nightLift = f16(soft.y) * (1.0h - min(lit, 1.0h));
   let surface = albedo * (lit * 0.97h + fill + nightLift) + vec3<f16>(0.23h, 0.52h, 0.86h) * rim + twilightScatter + lavaGlow;
-  let bgH = vec3<f16>(clamp(bg, vec3<f32>(0.0), vec3<f32>(65000.0)));
-  let throughAir = mix(bgH, surface, clamp(vec3<f16>(Fex) * f16(vis), vec3<f16>(0.0h), vec3<f16>(1.0h)));
-  let curH = vec3<f16>(clamp(curCol, vec3<f32>(0.0), vec3<f32>(65000.0)));
-  return vec3<f32>(curH + (throughAir - curH) * (limb * f16(openAmt)));
+  // The sun's glare and rays are in front of the globe too, until the globe covers the sun itself: then nothing
+  // is left to glare. sun is its direction and the sine of its radius.
+  let sunAlong = dot(disk.xyz, sun.xyz);
+  let sunApart = select(2.0, sqrt(max(0.0, 1.0 - sunAlong * sunAlong)), sunAlong > 0.0);
+  let front = bg + glare * smoothstep(disk.w - sun.w, disk.w + sun.w, sunApart);
+  let bgH = vec3<f16>(clamp(front, vec3<f32>(0.0), vec3<f32>(65000.0)));
+  // The globe hides only what is behind the air (issue 1061). A mix with bg also took away the sky's own
+  // light, which is in front of it, and cut a dark hole in the day where a moon is unlit.
+  let behindH = vec3<f16>(clamp(behind, vec3<f32>(0.0), vec3<f32>(65000.0)));
+  let throughAir = bgH + (surface - behindH) * clamp(vec3<f16>(Fex) * f16(vis), vec3<f16>(0.0h), vec3<f16>(1.0h));
+  // In full precision: the sun's own disc is about 60000 here, where half floats step by 32, so covering it in f16
+  // left the rounding behind and the sun shone through the moon.
+  return mix(curCol, vec3<f32>(throughAir), f32(limb) * openAmt);
 }
 `)
 
 /** Pure leaf WGSL helper for celestial body disc + surface shading (shared across all MAX_CELESTIAL_BODIES slots). */
-const celestialBodyDiscFp32Fn = Fn(([curCol, direction, disk, color, light, phase, Fex, bg, flags, vis, bodyMeta, texSample, soft]: [N, N, N, N, N, N, N, N, N, N, N, N, N]) => {
+const celestialBodyDiscFp32Fn = Fn(([curCol, direction, disk, color, light, phase, Fex, bg, behind, glare, sun, flags, vis, bodyMeta, texSample, soft]: [N, N, N, N, N, N, N, N, N, N, N, N, N, N, N, N]) => {
   const out = vec3(curCol).toVar()
   const skyNeedOn = flags.x.greaterThan(0.5)
   const openAmt = flags.y
@@ -343,14 +362,18 @@ const celestialBodyDiscFp32Fn = Fn(([curCol, direction, disk, color, light, phas
     If(shine.greaterThan(0), () => { fill.assign(earthshineNode(n, disk.xyz, phase, shine, lit)) })
     const nightLift = soft.y.mul(float(1).sub(min(lit, 1)))
     const surface = albedo.mul(lit.mul(0.97).add(fill).add(nightLift)).add(vec3(0.23, 0.52, 0.86).mul(rim)).add(twilightScatter).add(lavaGlow)
-    // Air remains in front of the opaque globe. Background stars disappear even on its night side.
-    const throughAir = mix(bg, surface, vis.mul(Fex))
+    // Air stays in front of the opaque globe: only the night behind it is hidden. See the f16 copy above.
+    // The sun's glare and rays stay in front too, until the globe covers the sun.
+    const sunAlong = dot(disk.xyz, sun.xyz).toVar()
+    const sunApart = select(sunAlong.greaterThan(0), sqrt(max(0, float(1).sub(sunAlong.mul(sunAlong)))), 2)
+    const front = max(bg.add(glare.mul(smoothstep(disk.w.sub(sun.w), disk.w.add(sun.w), sunApart))), 0)
+    const throughAir = front.add(surface.sub(behind).mul(vis.mul(Fex)))
     out.addAssign(throughAir.sub(out).mul(limb.mul(openAmt)))
   })
   return out
 }, {
   curCol: 'vec3', direction: 'vec3', disk: 'vec4', color: 'vec4', light: 'vec3',
-  phase: 'float', Fex: 'vec3', bg: 'vec3', flags: 'vec4', vis: 'float', bodyMeta: 'vec4', texSample: 'vec4', soft: 'vec2', return: 'vec3',
+  phase: 'float', Fex: 'vec3', bg: 'vec3', behind: 'vec3', glare: 'vec3', sun: 'vec4', flags: 'vec4', vis: 'float', bodyMeta: 'vec4', texSample: 'vec4', soft: 'vec2', return: 'vec3',
 })
 
 /**
@@ -363,22 +386,26 @@ const bodyTerminatorU = uniform(bodyTerminatorValue).setGroup(renderGroup).onRen
   bodyTerminatorValue.set(0.135 * Math.max(0, skyBodyTerminatorSoftness.value - 1), Math.max(0, skyBodyNightLift.value)))
 
 const callCelestialBodyDisc = (
-  curCol: N, direction: N, disk: N, color: N, light: N, phase: N, Fex: N, bg: N, flags: N, vis: N, bodyMeta: N, texSample: N,
+  curCol: N, direction: N, disk: N, color: N, light: N, phase: N, Fex: N, bg: N, behind: N, glare: N, sun: N, flags: N, vis: N, bodyMeta: N, texSample: N,
 ): N => Fn((_: unknown[], builder: N) => {
   if (useShaderF16(builder)) {
     enableF16(builder)
-    return celestialBodyDiscF16({ curCol, direction, disk, color, light, phase, Fex, bg, flags, vis, bodyMeta, texSample, soft: bodyTerminatorU }) as N
+    return celestialBodyDiscF16({ curCol, direction, disk, color, light, phase, Fex, bg, behind, glare, sun, flags, vis, bodyMeta, texSample, soft: bodyTerminatorU }) as N
   }
-  return celestialBodyDiscFp32Fn(curCol, direction, disk, color, light, phase, Fex, bg, flags, vis, bodyMeta, texSample, bodyTerminatorU)
+  return celestialBodyDiscFp32Fn(curCol, direction, disk, color, light, phase, Fex, bg, behind, glare, sun, flags, vis, bodyMeta, texSample, bodyTerminatorU)
 })()
 
 /** The sky's cloud layer settings, as nodes. AlienSkyMesh passes its uniforms. */
 export interface SkyCloudInputs {
   coverage: N; density: N; scale: N; elevation: N; speed: N; offset: N
+  /** The eye, for the painted deck (sky.paintedDeck). Absent, the deck's own record of the player's camera. */
+  origin?: N
   /** Fair Sierra daylight. The dome, reflection cube and solar masks read the same field. */
   glacialSheets?: N
   /** Optional CPU-precomputed per-frame uniforms: 1 / (0.03 + 0.06 * elevation) and scale / (1 - 0.9 * elevation). */
   invFadeTop?: N; scaleOverElev?: N
+  /** Optional Mire Bioluminescent Spore-Veil cloud stretch (0 off, > 0 layered horizontal vapour veils, #1321). */
+  mireStretch?: N
 }
 /**
  * The sky's cloud layer toward a unit world direction: its noise, the coverage threshold,
@@ -407,6 +434,21 @@ export function skyCloudField(direction: N, c: SkyCloudInputs, shell: { dir: N; 
   const threshold = float(1.0).toVar() as N
   const mask = float(0.0).toVar() as N
   const opacity = float(0.0).toVar() as N
+  // With the painted deck on (sky.paintedDeck above 0, issue 954) the deck is this field: one definition
+  // for the clouds the dome paints and for the sun shaft mask and glare that read them, so the sun is
+  // covered or clear alike. Chosen here in JavaScript, when the graph is built: at 0 nothing of the deck
+  // is in the shader, and with a look chosen the dome's own noise is not in it either. Every graph that
+  // calls this is rebuilt behind the settings veil when the selector changes (the dome's by its build
+  // flags, the post chain's by paintedDeckKey in its build key).
+  const painted = paintedDeckBuilt() ? domePaintedDeck() : null
+  if (painted) {
+    If((painted.mode as N).greaterThan(0.5).and(c.coverage.greaterThan(0.0)), () => {
+      const cover = painted.opacity(direction, c.origin ?? painted.eye).toVar()
+      opacity.assign(cover)
+      mask.assign(cover)
+    })
+    return { noise: cloudNoise, threshold, mask, fade, opacity }
+  }
   // Evaluate coarse 1-octave region first; skip FBM and Beer-Lambert exp on clear patches
   // where threshold == 1.0 (depth = max(0, cloudNoise - 1) == 0) or below the horizon.
   If(c.coverage.greaterThan(0.0).and(fade.greaterThan(0.001)), () => {
@@ -421,6 +463,12 @@ export function skyCloudField(direction: N, c: SkyCloudInputs, shell: { dir: N; 
         cloudUV.mulAssign(mix(vec2(1), vec2(0.57, 1.27), sheet))
       })
     }
+    if (c.mireStretch) {
+      If(c.mireStretch.greaterThan(0.001), () => {
+        const invS = float(1).div(c.mireStretch.max(0.5))
+        cloudUV.mulAssign(vec2(invS, c.mireStretch.mul(0.92)))
+      })
+    }
     const region = noise(cloudUV.mul(300.0)).mul(0.37).add(0.5)
     const cov = clamp(c.coverage.add(region.sub(0.5).mul(0.6)), 0.0, 1.0).toVar()
     if (sheet) {
@@ -429,7 +477,8 @@ export function skyCloudField(direction: N, c: SkyCloudInputs, shell: { dir: N; 
       })
     }
     If(cov.greaterThan(0.001), () => {
-      const evolve = time.mul(c.speed).mul(300.0).toVar()
+      // With weather.shared the noise turns over on the room's clock, the same for every player (#871).
+      const evolve = sharedDomeTurn(time.mul(c.speed).mul(300.0)).toVar()
       const th = sub(1.0, cov).toVar() as N
       threshold.assign(th)
       const p1 = cloudUV.mul(1000.0).toVar()
@@ -1013,13 +1062,35 @@ export class AlienSkyMesh extends Mesh {
     return Math.max(0, Math.min(1, h2 * h2 * h1))
   })
   readonly showSunDisc = uniform(1)
+  /** 1 while the sky dome paints open-sky fog banks before transparents (#1048); 0 when CloudBackdrop paints them or during cubemap capture. */
+  readonly skyBankOn = uniform(1).setGroup(renderGroup)
+  private skyBanks: FogLayers | null = null
+  /** Attach the world's fog layers so open-sky fog banks paint on the sky dome before transparents (#1048). */
+  setSkyBanks: (layers: FogLayers | null) => void = () => {}
   /** The night's fill on the flat cloud layer, linear rgb: what lights the land at night, by the night's share (Environment). */
   readonly cloudNightFill = uniform(new Vector3())
   /** Biome-accented sunlit and shadowed flat-cloud palette tints (cloudLook.ts cloudPalette, #677). */
   readonly cloudLitTint = uniform(new Vector3(1, 1, 1))
   readonly cloudShadeTint = uniform(new Vector3(1, 1, 1))
+  readonly volcanicObsidian = uniform(0)
+  readonly volcanicVent = uniform(new Vector4(0, 0, 0, 0))
+  readonly volcanicSpire = uniform(new Vector3())
+  readonly volcanicStorm = uniform(new Vector4(0, 0, 4, 0))
   readonly cloudGlacialDaylight = uniform(0)
   readonly cloudGlacialSheets = uniform(0)
+  /** Mire Bioluminescent Spore-Veil dome cloud uniforms (#1321): (stretch, bellyContrast, riftStrength, 0), strictly 0 outside Mire. */
+  private readonly mireDomeMorphVec = new Vector4(0, 0, 0, 0)
+  private readonly mireDomeRiftVec = new Vector3(0, 0, 0)
+  readonly mireDomeMorph = uniform(this.mireDomeMorphVec).setGroup(renderGroup).onRenderUpdate(() => {
+    if (!mireSporeVeilActive()) return this.mireDomeMorphVec.set(0, 0, 0, 0)
+    const cm = MIRE_SPORE_VEIL.cloudMorph
+    return this.mireDomeMorphVec.set(cm.stretch, cm.bellyContrast, cm.riftStrength, 0)
+  })
+  readonly mireDomeRift = uniform(this.mireDomeRiftVec).setGroup(renderGroup).onRenderUpdate(() => {
+    if (!mireSporeVeilActive()) return this.mireDomeRiftVec.set(0, 0, 0)
+    const r = MIRE_SPORE_VEIL.cloudMorph.riftTint
+    return this.mireDomeRiftVec.set(r[0], r[1], r[2])
+  })
   /** Night sky radiance (already scaled by night amount). */
   readonly nightColor = uniform(new Vector3(0, 0, 0))
   /** Twilight glow colour (already scaled by twilight amount), see skyMath.twilightShape. */
@@ -1054,6 +1125,8 @@ export class AlienSkyMesh extends Mesh {
   readonly iono = createIonoUniforms()
   /** Periodic night shooting-star intensity (sky.meteors). */
   readonly meteorStrength = uniform(0)
+  /** How many times more often than usual shooting stars appear (#808). Read on the CPU only. */
+  meteorRate = 1
   /** Weather-controlled rare comet probability (weather.cometFrequency). */
   readonly cometFrequency = uniform(cometFrequency.value).setGroup(renderGroup).onRenderUpdate(() => cometFrequency.value)
   /** Comet coma and ion-tail brightness (weather.cometStrength). */
@@ -1073,6 +1146,8 @@ export class AlienSkyMesh extends Mesh {
   cloudDomeBlend = 0
   // The reflection capture forces cloudLayerVisible and always sees the whole dome.
   private readonly cloudVisibility = uniform(1).setGroup(renderGroup).onRenderUpdate(() => this.cloudLayerVisible ? 1 : this.cloudDomeBlend)
+  /** The march's deck painted on the dome where no level marches it (sky.paintedDeck, paintedDeck.ts, issue 954). */
+  readonly paintedDeck = (() => { const deck = createPaintedDeck(); setDomePaintedDeck(deck); return deck })()
 
 
   /**
@@ -1130,7 +1205,7 @@ export class AlienSkyMesh extends Mesh {
     const safeX = Number.isFinite(x) ? x : 0
     const safeZ = Number.isFinite(z) ? z : 0
     this.orbitTile.value.set(safeX, safeZ, 1 / Math.max(1, terrain.size))
-    const key = terrain.mapColourKey?.()
+    const key = terrain.mapPictureKey?.() ?? terrain.mapColourKey?.()
     if (!terrain.mapColourAt || key === this.mapKey) return
     this.mapKey = key
     const { width, height } = this.orbitMap.image
@@ -1156,7 +1231,7 @@ export class AlienSkyMesh extends Mesh {
     material.name = 'sky-dome'
     // The dome emits sky radiance. Surface AO would sample the beauty pass's
     // screen texture even though the unlit output never reads ambient occlusion.
-    material.contextNode = context({ getAO: () => null })
+    material.contextNode = context({ ao: null, indirectDiffuse: null })
     super(new BoxGeometry(1, 1, 1), material)
 
     this.orbitMap.colorSpace = SRGBColorSpace
@@ -1192,13 +1267,10 @@ export class AlienSkyMesh extends Mesh {
     }
     const uCometHead = new Vector4(0, 1, 0, 0)
     const uCometTail = new Vector4(0, 1, 0, 0)
-    const uMeteorHeadVecs = [new Vector4(0, 1, 0, 0), new Vector4(0, 1, 0, 0)]
-    const uMeteorTanVecs = [new Vector4(0, 1, 0, 0), new Vector4(0, 1, 0, 0)]
-    const uMeteorPackVecs = [new Vector4(0, 1, 0, 0), new Vector4(0, 1, 0, 0)]
-    const uMeteors = [
-      { head: uMeteorHeadVecs[0], tan: uMeteorTanVecs[0], pack: uMeteorPackVecs[0] },
-      { head: uMeteorHeadVecs[1], tan: uMeteorTanVecs[1], pack: uMeteorPackVecs[1] },
-    ]
+    // Meteors in flight are packed to the front, so the shader stops at the first empty one.
+    const uMeteorHeadVecs = METEOR_LANE_PERIODS.map(() => new Vector4(0, 1, 0, 0))
+    const uMeteorTanVecs = METEOR_LANE_PERIODS.map(() => new Vector4(0, 1, 0, 0))
+    const uMeteorPackVecs = METEOR_LANE_PERIODS.map(() => new Vector4(0, 1, 0, 0))
     let lastKinematicsTime = -1
     const updateKinematics = (now: number) => {
       if (now === lastKinematicsTime) return
@@ -1260,21 +1332,18 @@ export class AlienSkyMesh extends Mesh {
           uCometTail.set(tx, ty, tz, 1 / tailLen)
         }
       }
-      // Shooting-star kinematics (2 lanes)
+      // Shooting-star kinematics: two lanes every night, the rest only during a meteor shower (#808)
       const mStr = this.meteorStrength.value
-      for (let lane = 0; lane < 2; lane++) {
-        const m = uMeteors[lane]
-        m.head.set(0, 1, 0, 0)
-        m.tan.set(0, 1, 0, 0)
-        m.pack.set(0, 1, 0, 0)
-        if (!(mStr > 0)) continue
-        const period = lane === 0 ? 7.2 : 10.3
+      const lanes = !(mStr > 0) ? 0 : this.meteorRate > 1 ? METEOR_LANE_PERIODS.length : METEOR_NIGHT_LANES
+      let flying = 0
+      for (let lane = 0; lane < lanes; lane++) {
+        const period = METEOR_LANE_PERIODS[lane]
         const cycle = (now + lane * 3.15) / period
         const slot = Math.floor(cycle)
         const frac = cycle - slot
         const hb = hash3Cpu(slot + 19.0, lane * 5.9 + 3.7, 11.1)
         const hBx = hb[0], hBy = hb[1], hBz = hb[2]
-        const chance = smoothstepCpu(0.81, 0.91, hBx)
+        const chance = meteorLaneChance(lane, hBx, this.meteorRate)
         if (!(chance > 0.001)) continue
         const hc = hash3Cpu(slot + 43.0, lane * 8.3 + 2.9, 19.7)
         const hCx = hc[0], hCy = hc[1], hCz = hc[2]
@@ -1286,7 +1355,7 @@ export class AlienSkyMesh extends Mesh {
         if (!(active > 0.001)) continue
         const sizeScale = 0.52 + (0.86 - 0.52) * (hCx * hCx)
         const invSizeSq = 1.0 / (sizeScale * sizeScale)
-        m.pack.set(invSizeSq, (0.28 + (0.65 - 0.28) * hCx) * active, (0.12 + (0.36 - 0.12) * hCy) * active, hBz)
+        uMeteorPackVecs[flying].set(invSizeSq, (0.28 + (0.65 - 0.28) * hCx) * active, (0.12 + (0.36 - 0.12) * hCy) * active, hBz)
         const ha = hash3Cpu(slot, lane * 13.7 + 1.1, 7.3)
         const hAx = ha[0], hAy = ha[1], hAz = ha[2]
         const sy = 0.28 + (0.86 - 0.28) * hAx
@@ -1310,9 +1379,11 @@ export class AlienSkyMesh extends Mesh {
         let hx = stx + tnx * u * arcDist, hy = sty + tny * u * arcDist, hz = stz + tnz * u * arcDist
         inv = 1 / (Math.sqrt(hx * hx + hy * hy + hz * hz) || 1)
         hx *= inv; hy *= inv; hz *= inv
-        m.head.set(hx, hy, hz, active)
-        m.tan.set(tnx, tny, tnz, 1 / ((0.03 + (0.085 - 0.03) * hCy) * sizeScale))
+        uMeteorHeadVecs[flying].set(hx, hy, hz, active)
+        uMeteorTanVecs[flying].set(tnx, tny, tnz, 1 / ((0.03 + (0.085 - 0.03) * hCy) * sizeScale))
+        flying++
       }
+      for (let i = flying; i < uMeteorHeadVecs.length; i++) uMeteorHeadVecs[i].set(0, 1, 0, 0)
     }
     const uSunTerms = new Vector4(0, 1, 0, 0) // (grade, dayFactor, nightGlow, celestialSunVis)
     const sunTerms = uniform(uSunTerms).setGroup(renderGroup).onRenderUpdate(() => {
@@ -1433,7 +1504,11 @@ export class AlienSkyMesh extends Mesh {
       includeIceHalo: boolean,
       includeLegacyIceHalo: boolean,
       leanMilkyWay: boolean,
+      paintedLook: 0 | 1 | 2 | 3,
+      volcanic: VolcanicSky,
+      includeSkyBanks: boolean,
     ) => Fn(() => {
+      const includePaintedDeck = paintedLook > 0
       const hasLavaMedia = (skyLiquidMode & 1) !== 0
       const hasWaterMedia = (skyLiquidMode & 2) !== 0
       // The disc's edge: as shipped, or two thirds the size on Mars (marsSky.sunDiscShape).
@@ -1504,6 +1579,8 @@ export class AlienSkyMesh extends Mesh {
       const openSky = open.greaterThan(0.5)
       const raysStrength = (this.rays.strength as N).mul(this.raysOn).toVar()
       const sundiscColor = vec3(0.0).toVar() as N
+      // The disc alone. It is behind the moons and planets; the glare added to it in sundiscColor is in front (#1061).
+      const sunItself = vec3(0.0).toVar() as N
       const night = vec3(0.0).toVar() as N
       const texColor = vec3(0.0).toVar() as N
       If(skyNeed, () => {
@@ -1551,6 +1628,7 @@ export class AlienSkyMesh extends Mesh {
         const sundisc = clamp(cosTheta.sub(sunAngularDiameterCos).mul(spaceSunU.mul(190000.0).add(50000.0).mul((this.sunDisc as N).y)), 0.0, 1.0).mul(this.showSunDisc).toVar() as N
         If(sundisc.greaterThan(0.0), () => {
           sundiscColor.assign(min(select(atmoOn, atmoU.extra.z, vSunE).mul(Fex), 80.0).mul(760.0).mul(sundisc).mul(open).mul(this.marsDiscDim))
+          sunItself.assign(sundiscColor)
         })
         // The sun as a light in the sky (sky.sunLook), after the lobby's (src/ui/galaxy/Galaxy.ts): a
         // core, a bloom, a wide haze and rays, by the angle from it. Compile-time prune inactive sun looks.
@@ -1683,6 +1761,22 @@ export class AlienSkyMesh extends Mesh {
           const diffuse = graded.add(night).toVar()
           night.addAssign(twilightSkyNode(diffuse, direction, sunDir, opticalAir, optics.y, skyY).sub(diffuse))
         })
+        if (volcanic) {
+          // The broad solar corona lives in sundiscColor, outside the daylight
+          // and twilight terms. Clear it above the rim but preserve the core.
+          const upper = smoothstep(-0.12, 0.27, direction.y)
+          const keep = smoothstep(0.994, 1, cosTheta)
+          const tint = mix(vec3(0.68, 0.34, 0.23), vec3(0.018, 0.065, 0.25), upper)
+          const bounce = vec3(0.105, 0.026, 0.012).mul(exp(abs(direction.y).mul(-11)))
+          const strength = volcanic === 1 ? float(1) : (this.volcanicObsidian as N).mul(volcanic === 4 ? 0.76 : 1)
+          const vault = graded.mul(tint).add(bounce).add(vec3(0.002, 0.005, 0.016).mul(upper))
+          const amount = (this.volcanicVent as N).w.mul(open).mul(float(1).sub(keep)).mul(strength).toVar()
+          graded.assign(mix(graded, vault, amount))
+          const clear = mix(vec3(1), vec3(0.016, 0.071, 0.29), amount.mul(upper))
+          night.mulAssign(clear)
+          sundiscColor.mulAssign(clear)
+          sunItself.mulAssign(clear)
+        }
         texColor.assign(graded.add(sundiscColor.mul(airOnly)).add(night))
         if (includeLegacyIceHalo) {
           If(optics.z.greaterThan(0).and(openSky).and(airOnly.greaterThan(0)), () => {
@@ -1832,6 +1926,9 @@ export class AlienSkyMesh extends Mesh {
         // Compute slot-invariant terms once before the body loop and delegate per-body disc,
         // aureole, and globe shading to one typed WGSL helper instead of unrolling 8 inline copies.
         const bodyBg = graded.add(night).toVar()
+        // What the sun adds in the air and in the eye: its glow, the ice halo and the cheap rays, without its own disc.
+        const bodyGlare = beforeBodies.sub(bodyBg).sub(sunItself.mul(airOnly)).toVar()
+        const bodySun: N = (vec4 as N)(sunDir, sqrt(max(float(1).sub(sunAngularDiameterCos.mul(sunAngularDiameterCos)), 1e-8))).toVar()
         const bodyVis = select(terminatorOn, mix(float(1), sunTerms.w, air), hermite(skyY, -0.015, 1 / 0.095).mul(sunTerms.w)).toVar()
         const bodyHorizon: N = select(atmoOn, atmoU.light.z, float(0)).toVar()
         const bodyAureole: N = select(skyNeed.and(openSky).and(optics.w.greaterThan(0)), opticalAir.mul(optics.w).mul(airOnly), float(0)).toVar()
@@ -1863,9 +1960,9 @@ export class AlienSkyMesh extends Mesh {
                   texSample.assign(texture(planetAtlas!, atlasUv).level(float(0)))
                 })
               })
-              texColor.assign(callCelestialBodyDisc(texColor, direction, disk, col, lp.xyz, lp.w, Fex, bodyBg, bodyFlags, bodyVis, meta, texSample))
+              texColor.assign(callCelestialBodyDisc(texColor, direction, disk, col, lp.xyz, lp.w, Fex, bodyBg, night, bodyGlare, bodySun, bodyFlags, bodyVis, meta, texSample))
             } else {
-              texColor.assign(callCelestialBodyDisc(texColor, direction, disk, col, lp.xyz, lp.w, Fex, bodyBg, bodyFlags, bodyVis, meta, zeroTexSample))
+              texColor.assign(callCelestialBodyDisc(texColor, direction, disk, col, lp.xyz, lp.w, Fex, bodyBg, night, bodyGlare, bodySun, bodyFlags, bodyVis, meta, zeroTexSample))
             }
           })
         })
@@ -1916,21 +2013,46 @@ export class AlienSkyMesh extends Mesh {
         })
 
         // Periodic deterministic shooting stars; kinematics uniform per frame.
-        // Uniform-trip TSL Loop(2) over 3 vec4 uniformArrays avoids duplicating callMeteorStreak twice.
+        // One TSL Loop over 3 vec4 uniformArrays, left at the first empty entry: with none in flight
+        // a pixel pays one uniform test.
         const meteorStr = this.meteorStrength as N
         If(meteorStr.greaterThan(0.0).and(skyY.greaterThan(0.05)), () => {
-          Loop(2, ({ i }: { i: Node<'int'> }) => {
+          Loop(METEOR_LANE_PERIODS.length, ({ i }: { i: Node<'int'> }) => {
             const head: N = vMeteorHeadArr.element(i).toVar()
-            If(head.w.greaterThan(0.001), () => {
-              texColor.addAssign(callMeteorStreak(direction, head, vMeteorTanArr.element(i), vMeteorPackArr.element(i)).mul(meteorStr).mul(Fex))
-            })
+            If(head.w.lessThanEqual(0.001), () => { Break() })
+            texColor.addAssign(callMeteorStreak(direction, head, vMeteorTanArr.element(i), vMeteorPackArr.element(i)).mul(meteorStr).mul(Fex))
           })
         })
 
         const coverage = this.cloudCoverage as N
         const elevationU = this.cloudElevation as N
         // Skip shell ray-sphere math on every sky pixel when volumetric clouds replace the dome layer.
-        If(coverage.greaterThan(0.0).and(this.cloudVisibility.greaterThan(0)), () => {
+        // The painted deck (sky.paintedDeck above 0, issue 954): the march's own deck in place of the dome's
+        // noise clouds, composited as the post chain composites the volume, so both levels show one sky.
+        // A build flag, not a shader test: at 0 this block is not in the graph and the one below is as shipped.
+        if (volcanic) {
+          If((this.volcanicVent as N).w.greaterThan(0).and(openSky), () => {
+            volcanicDeck(volcanic, texColor, direction, sunDir, this.volcanicVent, this.volcanicSpire, this.volcanicStorm, this.starExposure, noise)
+          })
+        } else if (includePaintedDeck) If((this.paintedDeck.mode as N).greaterThan(0.5).and(coverage.greaterThan(0.0)).and(this.cloudVisibility.greaterThan(0)), () => {
+          // The deck at its own opacity. Every look term below reads this, never the faded share: a solid cloud
+          // at a tenth of its share during a level's cross-fade is still a solid cloud, not a thin edge.
+          const deck = (this.paintedDeck.node(direction, cameraPosition, this.haze as never) as N).toVar()
+          If(deck.a.greaterThan(0.0005), () => {
+            // Thin Alpine edges take the sky behind them (PostChain's backdrop composite, issue 800).
+            const daylight = this.cloudGlacialDaylight as N
+            If(daylight.greaterThan(0.001).and(deck.a.lessThan(0.60)).and(direction.y.greaterThan(0.015)).and(cosTheta.lessThan(0.9975)), () => {
+              If(max(texColor.r, max(texColor.g, texColor.b)).lessThanEqual(CLOUD_SUN_TRIGGER_LO), () => {
+                deck.rgb.assign(sierraCloudEdgeRadiance(deck.rgb, texColor.mul(deck.a), deck.a, daylight))
+              })
+            })
+            // The dome's share (cloudLayerVisible, cloudDomeBlend) scales the finished blend alone: a plain fade
+            // between the sky without the cloud and the sky with it. The composite itself reads the deck's own
+            // opacity (its hold on the sun's excess is not linear in it).
+            texColor.assign(mix(texColor, cloudCompositeHdr(texColor, deck), this.cloudVisibility))
+          })
+        })
+        else If(coverage.greaterThan(0.0).and(this.cloudVisibility.greaterThan(0)), () => {
           // The layer's shell round the planet (atmoNodes.cloudShellNode): in view wherever the ray meets it.
           const shell = cloudShellNode(direction)
           If(select(atmoOn, shell.fade, direction.y).greaterThan(0.0), () => {
@@ -1939,8 +2061,14 @@ export class AlienSkyMesh extends Mesh {
               speed: this.cloudSpeed, offset: this.cloudOffset,
               glacialSheets: this.cloudGlacialSheets,
               invFadeTop: this.cloudInvFadeTop, scaleOverElev: this.cloudScaleOverElev,
+              mireStretch: (this.mireDomeMorph as N).x,
             }, shell)
-            const alpha = field.opacity.mul(this.cloudVisibility).toVar()
+            // The cloud's own opacity shapes its look; the share it is drawn at only scales how much of it
+            // lands (#954). Shaped from the faded alpha, a cloud fading in was all thin edge, without its
+            // cream body or white sheet, and at a low sun that bare colour is darker than the sky behind it:
+            // the dome's clouds arrived as dark shapes and turned pale as the fade went on.
+            const own = field.opacity
+            const alpha = own.mul(this.cloudVisibility).toVar()
             // Skip cloud lighting, Beer-Lambert exp, and silver-lining scatter on clear sky pixels.
             If(alpha.greaterThan(0.001), () => {
               const cloudNoise = field.noise, threshold = field.threshold, cloudMask = field.mask
@@ -2028,21 +2156,30 @@ export class AlienSkyMesh extends Mesh {
                 return cOut
               })() as N).toVar()
 
+              If((this.mireDomeMorph as N).y.greaterThan(0.001), () => {
+                const core = smoothstep(0.16, 0.72, own).toVar()
+                const edgeRim = smoothstep(0.03, 0.24, own).mul(float(1).sub(smoothstep(0.24, 0.65, own)))
+                const bellyDark = core.mul((this.mireDomeMorph as N).y).mul(0.76).mul(dayFactor.mul(0.75).add(0.25))
+                cloudColor.mulAssign(float(1).sub(bellyDark))
+                const rimLuma = max(dot(skyAmbient, vec3(0.2126, 0.7152, 0.0722)), float(0.045))
+                cloudColor.addAssign((this.mireDomeRift as N).mul((this.mireDomeMorph as N).z).mul(edgeRim).mul(rimLuma).mul(0.72))
+              })
+
               const cloudAirShade = float(1).toVar()
               If(this.cloudGlacialDaylight.greaterThan(0.001), () => {
                 const daylight = (this.cloudGlacialDaylight as N).mul(dayFactor)
-                const body = smoothstep(SIERRA_CLOUD_FILL.bodyFrom, SIERRA_CLOUD_FILL.bodyTo, alpha).toVar()
+                const body = smoothstep(SIERRA_CLOUD_FILL.bodyFrom, SIERRA_CLOUD_FILL.bodyTo, own).toVar()
                 const fill = daylight.mul(mix(SIERRA_CLOUD_FILL.edgeShare, SIERRA_CLOUD_FILL.bodyShare, body))
                 const skyLight = dot(skyAmbient, vec3(0.2126, 0.7152, 0.0722))
                 const cream = vec3(...SIERRA_CLOUD_FILL.cream).mul(skyLight).add(rawSun.mul(SIERRA_CLOUD_FILL.sunlight))
                 // Use the diffuse sky, excluding the solar disc and celestial bodies.
                 const scattered = mix(skyAmbient, cream, body)
                 cloudColor.assign(mix(cloudColor, max(cloudColor, scattered), fill))
-                cloudColor.assign(sierraCloudEdgeRadiance(cloudColor, skyAmbient, alpha, daylight))
+                cloudColor.assign(sierraCloudEdgeRadiance(cloudColor, skyAmbient, own, daylight))
                 const look = SIERRA_CLOUD_FILL
                 const white = vec3(...look.cream).mul(max(skyAmbient.r, max(skyAmbient.g, skyAmbient.b)).mul(look.sheetWhiteScale))
                 const whiteShare = (this.cloudGlacialSheets as N).mul(dayFactor)
-                  .mul(smoothstep(look.sheetWhiteFrom, look.sheetWhiteTo, alpha)).mul(look.sheetWhiteShare)
+                  .mul(smoothstep(look.sheetWhiteFrom, look.sheetWhiteTo, own)).mul(look.sheetWhiteShare)
                 cloudColor.assign(mix(cloudColor, max(cloudColor, white), whiteShare))
                 cloudAirShade.subAssign(fill)
               })
@@ -2137,12 +2274,40 @@ export class AlienSkyMesh extends Mesh {
             If(glowClear.x.greaterThan(0.001), () => {
               clearHere.assign(float(1.0).sub(glowClear.x.mul(smoothstep(glowClear.y, glowClear.z, cosTheta))))
             })
+            if (volcanic && volcanic !== 4) {
+              const thin = volcanic === 1 ? float(1) : this.volcanicObsidian as N
+              clearHere.mulAssign(float(1).sub(thin.mul(smoothstep(-0.08, 0.25, direction.y))))
+            }
             texColor.addAssign(colour.sub(texColor).mul(skyHazeAmount(tau, haze.strength).mul(fade).mul(hazeAir).mul(clearHere)))
           })
         })
 
         // The ionosphere's near stretch: above the clouds and the haze band, so over them.
         if (auroraFront) texColor.addAssign(auroraFront)
+
+        // Distant open-sky fog banks painted in the sky pass before transparents (headlight beams,
+        // flames, sparks) so near beams crossing open sky are never dimmed by a 1200 m post pass (#1048).
+        if (includeSkyBanks && this.skyBanks?.openBank) {
+          const banks = this.skyBanks
+          const bankInput = banks.openBank!.input
+          If(this.skyBankOn.greaterThan(0.5).and(unifiedFogOn.greaterThan(0.5)).and(bankInput.detail.greaterThan(0.5)).and(bankInput.weights.x.add(bankInput.weights.y).greaterThan(0)), () => {
+            const vis = skyLiquidMode > 0 ? float(1).sub(medium).toVar() : float(1)
+            const evalBank = () => {
+              const openSkyAboveSea = seaShieldOpenSoft(cameraPosition.y.add(skyBankSeaLift(cameraPosition.y)), viewDir.y).toVar()
+              If(openSkyAboveSea.greaterThan(0.005), () => {
+                const share = skyBankFactor(banks, cameraPosition, viewDir)!.mul(vis).mul(openSkyAboveSea).toVar()
+                If(share.greaterThan(0), () => {
+                  texColor.assign(mix(max(texColor, vec3(0.0)), banks.bankColor, share))
+                })
+              })
+            }
+            if (skyLiquidMode > 0) {
+              If(vis.greaterThan(0.0005), evalBank)
+            } else {
+              evalBank()
+            }
+          })
+        }
       })
 
       // The medium this pixel is seen from: per pixel at the sea's surface (water/drawnSurface.ts),
@@ -2210,14 +2375,20 @@ export class AlienSkyMesh extends Mesh {
             sunPatch.assign(min(select(atmoOn, atmoU.extra.z, vSunE).mul(Fex), 80.0).mul(colour).mul(lobe).mul(shimmer).mul(keep).mul(peak).mul(fade))
           })
           const mediumCol = vec3(0).toVar()
+          // Downwelling daylight brightens water viewed upward toward Snell's window instead of
+          // forming a flat dark ceiling (#1328); zero at night and under lava.
+          const upWaterGlow = smoothstep(float(-0.15), float(SNELL_EDGE_HI), viewDir.y)
+            .mul(0.55)
+            .mul(smoothstep(0.0, 0.25, sunDir.y))
+          const litWaterTint = this.underwaterTint.mul(float(1).add(upWaterGlow))
           if (inLava) {
             If(inLava, () => {
               mediumCol.assign(callLavaMediumGlow(cameraPosition, viewDir, this.underwaterTint, time))
             }).Else(() => {
-              mediumCol.assign(scatteredWater(this.underwaterTint, shafts))
+              mediumCol.assign(scatteredWater(litWaterTint, shafts))
             })
           } else {
-            mediumCol.assign(scatteredWater(this.underwaterTint, shafts))
+            mediumCol.assign(scatteredWater(litWaterTint, shafts))
           }
           outColor.assign(mix(baseOut, mediumCol, medium.mul(float(1).sub(transmission))).add(sunPatch.mul(medium)))
         }
@@ -2340,7 +2511,7 @@ export class AlienSkyMesh extends Mesh {
       const seaKind = Number(params.get('world.seaKind')?.value ?? 1)
       const terrainKind = Number(params.get('terrain.kind')?.value ?? 1)
       const seaFrozen = params.get('world.seaFrozen')?.value === true
-      const hasWater = !dry && seaKind === 1 && !seaFrozen
+      const hasWater = !dry && seaKind === 1 && (!seaFrozen || seaLeadsWanted())
       const hasLava = !dry && (seaKind === 0 || terrainKind === 0)
       const baseLiquidMode = (hasLava ? 1 : 0) | (hasWater ? 2 : 0)
       this.latchedLiquidMode |= baseLiquidMode
@@ -2359,6 +2530,7 @@ export class AlienSkyMesh extends Mesh {
       const rawLegacyIceHalo = this.optics.value.z > 0 || (sunLookMode !== SUN_LOOK_PHYSICAL && (!leanMobile || canIceHalo))
       if (autoDrop && rawLegacyIceHalo) latchedLegacyIceHalo = true
       const includeLegacyIceHalo = rawLegacyIceHalo || (autoDrop && latchedLegacyIceHalo)
+      const volcanic = volcanicSky(terrainLook)
       return {
         sunLookMode,
         includeIono,
@@ -2374,6 +2546,16 @@ export class AlienSkyMesh extends Mesh {
         includeIceHalo,
         includeLegacyIceHalo,
         leanMilkyWay: leanMobile,
+        // Not a latch: the selector is changed only behind the settings veil, where a rebuild is covered.
+        volcanic,
+        // Volcanic skies replace the painted deck. Its settings cannot change this graph.
+        paintedLook: volcanic ? 0 as const : paintedDeckLook(),
+        // The clouds' noise turns over on the room's clock or the page's (weatherStateNodes.ts sharedTurn), the dome's own
+        // and the painted deck's: another shader, so another key. It follows sharedWeather(), which moves only behind the
+        // settings veil, and these flags are read again every frame. It changes nothing the builder is handed: both read
+        // it as they build.
+        roomClock: sharedWeather(),
+        includeSkyBanks: Boolean(this.skyBanks?.openBank),
       }
     }
     const skyFlagKey = (f: ReturnType<typeof wantSkyFlags>) =>
@@ -2391,15 +2573,22 @@ export class AlienSkyMesh extends Mesh {
       | (f.includeIceHalo ? (1 << 17) : 0)
       | (f.includeLegacyIceHalo ? (1 << 18) : 0)
       | (f.leanMilkyWay ? (1 << 19) : 0)
+      | (f.paintedLook << 20)
+      | (f.roomClock ? (1 << 22) : 0)
+      | (f.volcanic << 23)
+      | (f.includeSkyBanks ? (1 << 26) : 0)
     const getSkyColorNode = (f: ReturnType<typeof wantSkyFlags>) => {
       const key = skyFlagKey(f)
       let cached = skyColorCache.get(key)
       if (!cached) {
+        // Construct the LUT shader before entering the dome's TSL stack. Otherwise r188
+        // appends the LUT raymarch to the very fragment shader it replaces.
+        if (f.useViewLut) ensureViewLut()
         cached = buildSkyColorNode(
           f.sunLookMode, f.includeIono, f.domeAuroraMask, f.includeLimbShafts, f.includeMarsCirrus, f.useViewLut,
           f.includePreethamFallback, f.includeLegacyStars, f.includeTexturedPlanets,
           f.milkyWayLookMode, f.skyLiquidMode,
-          f.includeIceHalo, f.includeLegacyIceHalo, f.leanMilkyWay,
+          f.includeIceHalo, f.includeLegacyIceHalo, f.leanMilkyWay, f.paintedLook, f.volcanic, f.includeSkyBanks,
         )
         skyColorCache.set(key, cached)
       }
@@ -2417,6 +2606,22 @@ export class AlienSkyMesh extends Mesh {
       material.needsUpdate = true
     }
     this.syncShaderFeatures = syncSkyTier
+    this.setSkyBanks = (layers: FogLayers | null) => {
+      if (layers === this.skyBanks) return
+      const prevHad = Boolean(this.skyBanks?.openBank)
+      this.skyBanks = layers
+      if (prevHad) {
+        for (const key of Array.from(skyColorCache.keys())) {
+          if ((key & (1 << 26)) !== 0) skyColorCache.delete(key)
+        }
+      }
+      const next = wantSkyFlags()
+      const nextKey = skyFlagKey(next)
+      skyFlags = next
+      skyKey = nextKey
+      material.colorNode = getSkyColorNode(next)
+      material.needsUpdate = true
+    }
     this.ensureLiquidMedia = (needWater: boolean, needLava: boolean) => {
       const next = this.latchedLiquidMode | (needLava ? 1 : 0) | (needWater ? 2 : 0)
       if (next === this.latchedLiquidMode) return
@@ -2450,6 +2655,8 @@ export class AlienSkyMesh extends Mesh {
         || id === skyAuroraActivity.def.id
         || id === skyAuroraConfluence.def.id
         || id === 'terrain.look'
+        || id === volcanicSkyRegime.def.id
+        || id === worldSeed.def.id
         || id === 'terrain.dry'
         || id === 'terrain.kind'
         || id === 'world.seaKind'
@@ -2463,6 +2670,7 @@ export class AlienSkyMesh extends Mesh {
         || id === 'sky.sunHalo'
         || id === 'terrain.snowLine'
         || id === 'post.clouds'
+        || id === skyPaintedDeck.def.id
       ) syncSkyTier()
     })
     const origDispose = material.dispose.bind(material)
@@ -2471,6 +2679,7 @@ export class AlienSkyMesh extends Mesh {
       if (disposed) return
       disposed = true
       unlistenTier()
+      this.paintedDeck.dispose()
       this.disposeViewLut()
       this.skyPlanetAtlas.dispose()
       deferTextureDispose(this.orbitMap)

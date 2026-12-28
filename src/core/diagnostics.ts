@@ -1,7 +1,9 @@
+import { createNoticeAction } from './noticeAction'
 import type { Game } from './Game'
 import type { PerformanceEnvironment } from './performance'
 import { deviceLostMessage, rendererBackendReason } from './renderOptions'
 import type { StartFailure } from './graphicsSupport'
+import type { KeptReport } from './keptPipelines'
 
 /**
  * Startup phase timing, always on. Each phase is a performance.measure named
@@ -13,6 +15,8 @@ export interface StartupPhase { name: string; startMs: number; endMs: number; ms
 export interface StartupTiming {
   phases: StartupPhase[]
   initialTerrainMs?: number
+  /** Where the first world was generated: the terrain worker, or the main thread (the fallback). */
+  initialTerrainOn?: 'worker' | 'main'
   firstLobbyFrameMs?: number
   firstWorldFrameMs?: number
   playRequestMs?: number
@@ -26,6 +30,8 @@ export interface StartupTiming {
   fallbackReason?: string
   /** Sampled textures per fragment shader the renderer was granted (core/textureBudget.ts, #772). */
   sampledTextures?: number
+  /** What the last entry did with pipeline requests kept from an earlier visit (keptPipelines.ts, #904). */
+  kept?: KeptReport
   /** Why the lobby drew the flat wordmark instead of the name in the scene (src/ui/galaxy/Galaxy.ts), if it did. */
   wordmarkFallback?: string
   /** Set when the renderer's GPU device or WebGL context was lost. */
@@ -57,8 +63,9 @@ export async function timeStartup<T>(name: string, step: () => Promise<T> | T): 
 }
 
 /** First startup terrain generation, before any room or player world changes. */
-export function recordInitialTerrainGeneration(durationMs: number): void {
+export function recordInitialTerrainGeneration(durationMs: number, on?: 'worker' | 'main'): void {
   if (!Number.isFinite(durationMs) || durationMs < 0) return
+  if (startupTiming.initialTerrainMs === undefined) startupTiming.initialTerrainOn = on
   startupTiming.initialTerrainMs ??= durationMs
 }
 
@@ -161,7 +168,7 @@ export function startupReportLines(): string[] {
     'Startup and entry timings',
     `Page response from navigation ${ms(response)}`,
     `Entry module from navigation ${ms(phase('run remaining modules to main()')?.endMs)}`,
-    `Initial terrain generation ${ms(t.initialTerrainMs)}`,
+    `Initial terrain generation ${ms(t.initialTerrainMs)}${t.initialTerrainOn === 'worker' ? ' (in the worker)' : t.initialTerrainOn === 'main' ? ' (on the main thread)' : ''}`,
     `First world frame submitted from navigation ${ms(t.firstWorldFrameMs)}`,
     `First lobby frame submitted from navigation ${ms(t.firstLobbyFrameMs)}`,
     `Covered entry precompile (elapsed) ${ms(t.entryPrecompileMs)}`,
@@ -244,7 +251,16 @@ let lastStartupPipeFragment = -1
 let lastStartupFallback: string | undefined
 let lastStartupLost: string | undefined
 let lastStartupSampledTextures: number | undefined
+let lastStartupKept = ''
 let lastStartupFormatted = ''
+
+function keptLine(k: KeptReport | undefined): string {
+  if (!k) return ''
+  const ms = (n: number | undefined) => n === undefined ? '?' : n.toFixed(n < 10 ? 1 : 0)
+  return `kept shaders (${k.planet}, level ${k.level}): ${k.from}, handed over ${k.handed}, used ${k.used} of ${k.asked} needed, wasted ${k.wasted.length}`
+    + (k.handed ? `, ground ${ms(k.groundAt)} and the rest ${ms(k.firstAt)} to ${ms(k.lastAt)} ms after the tap, longest piece ${ms(k.longestMs)} ms` : '')
+    + (k.storeBytes ? `, store ${(k.storeBytes / 1024).toFixed(0)} KB` : '')
+}
 
 /** One line per phase for the overlay: start, duration and name. */
 export function formatStartup(timing: StartupTiming = startupTiming): string {
@@ -252,6 +268,7 @@ export function formatStartup(timing: StartupTiming = startupTiming): string {
   const pipeCompute = timing.pipelines?.compute ?? -1
   const pipeVertex = timing.pipelines?.vertexShaders ?? -1
   const pipeFragment = timing.pipelines?.fragmentShaders ?? -1
+  const kept = keptLine(timing.kept)
   if (
     timing === lastStartupTimingRef
     && timing.phases.length === lastStartupPhaseLen
@@ -263,6 +280,7 @@ export function formatStartup(timing: StartupTiming = startupTiming): string {
     && timing.fallbackReason === lastStartupFallback
     && timing.deviceLost === lastStartupLost
     && timing.sampledTextures === lastStartupSampledTextures
+    && kept === lastStartupKept
   ) return lastStartupFormatted
   const nav = timing.navigation
   const fmt = (n: number) => Number.isFinite(n) ? n.toFixed(0) : '0'
@@ -270,6 +288,7 @@ export function formatStartup(timing: StartupTiming = startupTiming): string {
   if (nav) lines.unshift(`html ${fmt(nav.responseEndMs)}, ${nav.scripts} scripts ${fmt(nav.scriptBytes / 1024)} KB, last script ${fmt(nav.lastScriptEndMs)}, DOMContentLoaded ${fmt(nav.domContentLoadedMs)}`)
   if (timing.pipelines) lines.push(`pipelines ${timing.pipelines.render} render, ${timing.pipelines.compute} compute, shaders ${timing.pipelines.vertexShaders} vertex / ${timing.pipelines.fragmentShaders} fragment`)
   if (timing.sampledTextures !== undefined) lines.push(`textures per shader: ${timing.sampledTextures}`)
+  if (kept) lines.push(kept)
   if (timing.fallbackReason) lines.push(`fallback: ${timing.fallbackReason}`)
   if (timing.deviceLost) lines.push(`lost: ${timing.deviceLost}`)
   const out = lines.join('\n')
@@ -283,17 +302,13 @@ export function formatStartup(timing: StartupTiming = startupTiming): string {
   lastStartupFallback = timing.fallbackReason
   lastStartupLost = timing.deviceLost
   lastStartupSampledTextures = timing.sampledTextures
+  lastStartupKept = kept
   lastStartupFormatted = out
   return out
 }
 
 /** The part of `document` the notices need, so tests can pass a fake. */
-export interface NoticeNode { id: string; textContent: string | null; style: { cssText: string }; setAttribute(name: string, value: string): void; append(...nodes: unknown[]): void; addEventListener(type: 'click', listener: () => void): void }
-export interface NoticeDocument {
-  getElementById(id: string): unknown
-  createElement(tag: 'div' | 'p' | 'button' | 'ul' | 'li' | 'details' | 'summary' | 'pre'): NoticeNode
-  body: { append(node: unknown): void }
-}
+export type NoticeDocument = Pick<Document, 'head' | 'body' | 'getElementById' | 'createElement'>
 /** What a notice says: plain sentences, steps a person can take, one action, and technical detail behind a disclosure. */
 export interface NoticeContent { text: string; steps?: readonly string[]; action?: { label: string; run: () => void }; details?: string }
 
@@ -303,10 +318,9 @@ export interface NoticeContent { text: string; steps?: readonly string[]; action
  * state the lobby is in and before any stylesheet has applied; the tokens fall back to their values.
  */
 export const NOTICE_STYLE = 'position:fixed;inset:0;z-index:2147483646;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;box-sizing:border-box;overflow:auto;background:rgb(8 8 9 / .94);color:var(--s3-ink,#efefef);font:17px/1.5 system-ui, sans-serif;text-align:center'
-const BUTTON_STYLE = 'font:inherit;min-height:44px;padding:10px 28px;border-radius:999px;border:1px solid var(--s3-line,rgb(225 225 225 / .28));background:rgb(205 205 205 / .08);color:var(--s3-ink,#efefef);cursor:pointer'
 
 /** Fill `box` with a notice: the text, then the steps, then the action, then the details. */
-export function fillNotice(doc: NoticeDocument, box: NoticeNode, content: NoticeContent): void {
+export function fillNotice(doc: NoticeDocument, box: HTMLElement, content: NoticeContent): void {
   const text = doc.createElement('p')
   text.textContent = content.text
   text.style.cssText = 'margin:0;max-width:34em'
@@ -318,11 +332,7 @@ export function fillNotice(doc: NoticeDocument, box: NoticeNode, content: Notice
     box.append(list)
   }
   if (content.action) {
-    const button = doc.createElement('button')
-    button.textContent = content.action.label
-    button.style.cssText = BUTTON_STYLE
-    button.addEventListener('click', content.action.run)
-    box.append(button)
+    box.append(createNoticeAction(doc, { ...content.action, icon: 'reload' }))
   }
   if (content.details) {
     // The raw error, for a bug report: never the first thing a player reads.
@@ -340,8 +350,8 @@ export function fillNotice(doc: NoticeDocument, box: NoticeNode, content: Notice
  * The game could not start: a plain notice in #fatal (the loading veil lifts when it shows).
  * The raw error stays behind Details and in the console; a reload is offered only when it can help.
  */
-export function showStartFailure(failure: StartFailure, doc: NoticeDocument | undefined = typeof document !== 'undefined' ? document as unknown as NoticeDocument : undefined, reload: () => void = () => location.reload()): boolean {
-  const box = doc?.getElementById('fatal') as (NoticeNode & { dataset?: Record<string, string> }) | null | undefined
+export function showStartFailure(failure: StartFailure, doc: NoticeDocument | undefined = typeof document !== 'undefined' ? document : undefined, reload: () => void = () => location.reload()): boolean {
+  const box = doc?.getElementById('fatal')
   if (!doc || !box) return false
   box.style.cssText = NOTICE_STYLE
   box.setAttribute('role', 'alert')
@@ -354,7 +364,7 @@ export function showStartFailure(failure: StartFailure, doc: NoticeDocument | un
  * Tell the player the renderer's GPU device or WebGL context is gone and offer a reload,
  * instead of leaving a frozen or black canvas. Shown once; later losses only update the record.
  */
-export function showRendererLost(info?: { api?: string; message?: string; reason?: string | null }, doc: NoticeDocument | undefined = typeof document !== 'undefined' ? document as unknown as NoticeDocument : undefined, reload: () => void = () => location.reload()): boolean {
+export function showRendererLost(info?: { api?: string; message?: string; reason?: string | null }, doc: NoticeDocument | undefined = typeof document !== 'undefined' ? document : undefined, reload: () => void = () => location.reload()): boolean {
   startupTiming.deviceLost = [info?.api ?? 'GPU', info?.reason, info?.message].filter(Boolean).join(': ')
   if (!doc || doc.getElementById('mira-device-lost')) return false
   const box = doc.createElement('div')

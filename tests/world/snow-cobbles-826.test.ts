@@ -72,15 +72,7 @@ describe('#826 Alpine snow cobbles and shared ground-cover night floor', () => {
       }
       expect(snowStones).toBe(0)
 
-      // Confirm stone material carries the shared outdoorMinimum night floor while non-stone plant
-      // materials stay untouched, and both compile cleanly under shader scope validation.
-      const mats = (cover as unknown as { material: THREE.MeshStandardNodeMaterial[] }).material
-      const stoneMats = mats.filter((m) => Boolean(m.userData.nightFloor))
-      const plantMats = mats.filter((m) => !m.userData.nightFloor)
-      expect(stoneMats.length).toBeGreaterThan(0)
-      expect(plantMats.length).toBeGreaterThan(0)
-      for (const m of stoneMats) expect(m.customProgramCacheKey()).toContain(':nf')
-      for (const m of plantMats) expect(m.customProgramCacheKey()).not.toContain(':nf')
+      // Stones and plants share the outdoor night minimum (#1035), and both compile under shader scope validation.
       const stoneMesh = stoneLayer!.allBatches[0]?.mesh
       const grassLayer = layers.find((l) => l.spec.forestFloor !== 'stone')
       expect(stoneMesh).toBeDefined()
@@ -91,33 +83,17 @@ describe('#826 Alpine snow cobbles and shared ground-cover night floor', () => {
     }
   })
 
-  it('scopes MergedCover nightFloor row flags strictly to stone batches', () => {
+  it('compiles the merged cover draw under shader scope validation', () => {
     applyPlanet('alpine', 894493)
     for (const [k, v] of Object.entries(ALPINE_SIERRA_SETTINGS)) params.set(k, v)
-    const data = sharedTerrain(894493, currentTerrainSettings())
-    const sampler = new HeightSampler(data)
+    const sampler = new HeightSampler(sharedTerrain(894493, currentTerrainSettings()))
     const camera = new THREE.PerspectiveCamera()
     camera.position.set(0, 20, 0)
-    const scene = new THREE.Scene()
-    const cover = new GroundCover(scene, sampler, camera, () => 1, null, undefined, true)
+    const cover = new GroundCover(new THREE.Scene(), sampler, camera, () => 1, null, undefined, true)
     try {
       cover.setLevel(4)
-      const merged = cover.mergedDraw as unknown as { nightFloor: Uint8Array; mesh: THREE.Mesh } | null
+      const merged = cover.mergedDraw as unknown as { mesh: THREE.Mesh } | null
       expect(merged).not.toBeNull()
-      const layers = (cover as unknown as { layers: LayerView[] }).layers
-      let idx = 0
-      let stoneBatches = 0
-      let plantBatches = 0
-      for (const layer of layers) {
-        if ((layer as unknown as { kind: string }).kind === 'motes') continue
-        const want = layer.spec.forestFloor === 'stone' ? 1 : 0
-        for (let b = 0; b < layer.allBatches.length; b++) {
-          expect(merged!.nightFloor[idx++]).toBe(want)
-          if (want) stoneBatches++; else plantBatches++
-        }
-      }
-      expect(stoneBatches).toBeGreaterThan(0)
-      expect(plantBatches).toBeGreaterThan(0)
       expect(validateShaderMesh(merged!.mesh)).toEqual([])
     } finally {
       cover.dispose()

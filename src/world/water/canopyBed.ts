@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
-import { SPECIES, TREE_STRIDE } from '../terrain/forest'
+import { SPECIES, TREE_STRIDE, forestKindsPlanted } from '../terrain/forest'
 import { usesGlacialLakeBed } from '../terrain/worldTraits'
 import { SIERRA_CROWN_HEIGHT, sierraHeadlandWillowHeight } from '../terrain/forestLayout'
 import { sierraBasinFrame } from '../terrain/glacialBasinFrame'
@@ -68,11 +68,16 @@ export function createCanopyBed(bind: (texture: THREE.DataTexture, glacial: bool
       // The tallest crown over each texel decides its sign: a texel's magnitude is its height.
       const tallest = new Float32Array(native.length)
       const flat = { heightAt: () => 0, data }
+      const byKind = forestKindsPlanted(data)
       for (let i = 0; i < data.trees.length; i += TREE_STRIDE) {
         const species = data.trees[i + 4]
         const height = species === SPECIES.alpineKrum ? SIERRA_CROWN_HEIGHT.krum
           : species === SPECIES.alpineHemlock || species === SPECIES.broadleaf ? SIERRA_CROWN_HEIGHT.hemlock
           : species === SPECIES.conifer || species === SPECIES.alpineFir ? SIERRA_CROWN_HEIGHT.fir
+          // Kinds of forest (#1044): the pine and the bank broadleaves stand about as tall as a fir,
+          // a redwood far taller (its 62 m unit less the taper a reflection cannot show).
+          : species === SPECIES.alpinePine || species === SPECIES.aspen || species === SPECIES.cottonwood || species === SPECIES.willow ? SIERRA_CROWN_HEIGHT.fir
+          : species === SPECIES.redwood || species === SPECIES.redwoodYoung ? 50
           : species === SPECIES.bush ? willowHeight : 0
         if (!height) continue
         const scale = data.trees[i + 3]
@@ -84,7 +89,9 @@ export function createCanopyBed(bind: (texture: THREE.DataTexture, glacial: bool
         // lean needs the slope, but every riparian kind reflects bright, so flat ground will do.
         const slot = i / TREE_STRIDE
         const kind = species === SPECIES.alpineKrum ? 'krum' : species === SPECIES.alpineHemlock ? 'pine' : species === SPECIES.broadleaf ? 'alder' : 'fir'
-        const bright = glacial && data.seed !== undefined && species !== SPECIES.bush
+        // Where the forest is planted by kind the species says which crowns are the bright broadleaves.
+        const planted = species === SPECIES.aspen || species === SPECIES.cottonwood || species === SPECIES.willow
+        const bright = planted || glacial && data.seed !== undefined && species !== SPECIES.bush && species < SPECIES.redwood && !byKind
           && !!riparianKindFor(kind, scale, hash2(data.treeOriginalSlots?.[slot] ?? slot, 7, data.seed), data.trees[i], data.trees[i + 1], data.trees[i + 2], frame, flat)
         const x = data.trees[i] * metre + width * 0.5
         const z = data.trees[i + 2] * metre + width * 0.5

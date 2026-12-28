@@ -144,7 +144,7 @@ describe('luminous energy FX and force fields (#558)', () => {
     }
   })
 
-  it('compiles all touched force-field, Zorb, canopy, wing, and arrival shaders in WGSL and GLSL cleanly', async () => {
+  it('compiles all touched force-field, Zorb, canopy, wing, and arrival shaders in WGSL (f16 and f32) and GLSL cleanly', async () => {
     const h = harness()
     const builders: [string, typeof THREE.WGSLNodeBuilder | typeof THREE.GLSLNodeBuilder][] = [
       ['wgsl', THREE.WGSLNodeBuilder],
@@ -180,6 +180,8 @@ describe('luminous energy FX and force fields (#558)', () => {
       ]
 
       for (const [name, mesh] of meshes) {
+        const wgslF16 = buildStages(mesh, THREE.WGSLNodeBuilder, [], ['shader-f16'])
+        expect(shaderScopeErrors(wgslF16.vertex, wgslF16.fragment, 'wgsl'), `${name} (wgsl f16)`).toEqual([])
         for (const [lang, Builder] of builders) {
           const { vertex, fragment } = buildStages(mesh, Builder)
           expect(shaderScopeErrors(vertex, fragment, lang as 'wgsl' | 'glsl'), `${name} (${lang})`).toEqual([])
@@ -192,6 +194,21 @@ describe('luminous energy FX and force fields (#558)', () => {
       arrivalMats.dispose()
       buggySkin.dispose()
       h.world.free()
+    }
+  })
+
+  it("compiles the Buggy's energy wing at half precision, the version phones run", async () => {
+    const skin = new MiraBuggySkin()
+    try {
+      await skin.ready
+      const wing = skin.coveredWingMeshes[0]
+      expect(wing).toBeDefined()
+      const { vertex, fragment } = buildStages(wing, THREE.WGSLNodeBuilder, [], ['shader-f16'])
+      // Without this line a build that fell back to full precision would pass unseen.
+      expect(fragment).toContain('enable f16;')
+      expect(shaderScopeErrors(vertex, fragment, 'wgsl')).toEqual([])
+    } finally {
+      skin.dispose()
     }
   })
 })

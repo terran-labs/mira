@@ -44,7 +44,13 @@ describe('landforms', () => {
           expect(d.lava.lake.surface - sampler.heightAt(v.x, v.z), label).toBeCloseTo(summitLakeDepth(s), 1)
         }
         const pad = spawnPointAt(sampler, 0)
-        expect(pad.y, `${label} pad above sea`).toBeGreaterThan(Number(params.get('world.lavaAltitude')!.value) + 5)
+        const sea = Number(params.get('world.lavaAltitude')!.value)
+        // Tropic lands on a coastal beachfront overlook (#1251): keep ground strictly above the
+        // highest gale wave crest (`water.waveHeight / 2`, seaWaves.ts) plus 2 m spawn drop height.
+        const maxCrest = Number(params.get('water.waveHeight')!.value) / 2
+        const minPadY = p.id === 'archipelago' ? sea + maxCrest + 2 : sea + 5
+        expect(sampler.heightAt(pad.x, pad.z), `${label} ground above max wave crest`).toBeGreaterThan(sea + maxCrest)
+        expect(pad.y, `${label} pad above sea`).toBeGreaterThan(minPadY)
         expect(sampler.normalAt(pad.x, pad.z, n).y, `${label} pad flat`).toBeGreaterThan(0.99)
       }
     }

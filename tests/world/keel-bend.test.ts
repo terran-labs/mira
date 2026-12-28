@@ -45,11 +45,6 @@ function tip(wake: SeaWake, x: number, z: number, height: number): { aside: numb
 }
 
 describe('tall sea plants under a hull (issue 533)', () => {
-  it('is enabled by default across channels (#680)', () => {
-    expect(waterPlantKeel.def.default).toBe(1)
-    expect(reefSpring.def.default).toBe(1)
-  })
-
   it('keeps every point of a stalk under the keel, its length kept, never raised, never not finite', () => {
     for (const arm of [0.5, 3, 12, 20]) for (const lean of [0, 0.3, 0.7]) for (const clear of [KEEL_FLOOR, 0.6, 2, 8, 30]) for (const weight of [0, 0.5, 1]) {
       const aside = lean * arm, height = Math.sqrt(arm * arm - aside * aside)

@@ -20,6 +20,8 @@
 import { CARD_CLOSE } from '../cardClose'
 import { planetCardById, type PlanetCard, type PlanetFactKey } from '../../world/planetFacts'
 import './planet-tooltip.css'
+import { biomeGlyph } from './biomeGlyphs'
+import type { RecipeId } from '../../../shared/recipes'
 
 /** Clear space between the planet's disc and the card, and between the card and the view's edge, px. */
 export const CARD_GAP = 18, CARD_MARGIN = 12
@@ -65,7 +67,7 @@ export function planetCardTail(place: { x: number; y: number }, at: { x: number;
  * in premultiplied sRGB so the 1 px tail stroke matches the card rim seamlessly on every planet
  * and every edge.
  */
-export function tailBorderColor(edge: TailEdge, offset: number, box: { width: number; height: number }, land: number, sea: number): string {
+export function tailBorderColor(edge: TailEdge, offset: number, box: { width: number; height: number }, land: number, accent: number): string {
   const w = Math.max(1, Number.isFinite(box.width) ? box.width : 1)
   const h = Math.max(1, Number.isFinite(box.height) ? box.height : 1)
   const pos = Number.isFinite(offset) ? offset : (edge === 'left' || edge === 'right' ? h : w) / 2
@@ -73,7 +75,7 @@ export function tailBorderColor(edge: TailEdge, offset: number, box: { width: nu
   const y = edge === 'top' ? 0 : edge === 'bottom' ? h : Math.min(h, Math.max(0, pos))
   const t = Math.min(1, Math.max(0, (x + y) / (w + h)))
   const lr = (land >> 16) & 255, lg = (land >> 8) & 255, lb = land & 255
-  const sr = (sea >> 16) & 255, sg = (sea >> 8) & 255, sb = sea & 255
+  const sr = (accent >> 16) & 255, sg = (accent >> 8) & 255, sb = accent & 255
   const stops: readonly [number, number, number, number, number][] = [
     [0.00, lr * 0.78 + 255 * 0.22, lg * 0.78 + 255 * 0.22, lb * 0.78 + 255 * 0.22, 1],
     [0.26, 255, 255, 255, 0.26],
@@ -149,23 +151,25 @@ export function cardCovers(at: { x: number; y: number }, box: { width: number; h
   if (!other || !(other.width > 0) || !(other.height > 0)) return false
   return at.x < other.x + other.width && at.x + box.width > other.x && at.y < other.y + other.height && at.y + box.height > other.y
 }
-export function placePlanetCard(place: CardPlace, host: { width: number; height: number }, box: { width: number; height: number }, coarse = false, avoid?: Rect): { x: number; y: number; side: 'left' | 'right' | 'above' | 'below' } {
+export function placePlanetCard(place: CardPlace, host: { width: number; height: number }, box: { width: number; height: number }, coarse = false, avoid?: Rect, topMargin: number = CARD_MARGIN): { x: number; y: number; side: 'left' | 'right' | 'above' | 'below' } {
+  const minY = Math.max(CARD_MARGIN, topMargin)
   const clampX = (x: number) => Math.max(CARD_MARGIN, Math.min(host.width - box.width - CARD_MARGIN, x))
-  const clampY = (y: number) => Math.max(CARD_MARGIN, Math.min(host.height - box.height - CARD_MARGIN, y))
+  const clampY = (y: number) => Math.max(minY, Math.min(host.height - box.height - CARD_MARGIN, y))
   if (coarse) {
     const below = place.y < host.height / 2
-    return { x: clampX((host.width - box.width) / 2), y: clampY(below ? host.height - box.height - STRIP_BOTTOM : STRIP_TOP), side: below ? 'below' : 'above' }
+    return { x: clampX((host.width - box.width) / 2), y: clampY(below ? host.height - box.height - STRIP_BOTTOM : Math.max(STRIP_TOP, minY)), side: below ? 'below' : 'above' }
   }
   // Clear of the disc, and of the planet's own name under it.
   const reach = Math.max(place.radius + CARD_GAP, (place.caption ?? 0) + CARD_MARGIN)
   const y = clampY(place.y - box.height / 2)
   const preferRight = place.x >= host.width / 2
+  const fitsY = box.height <= host.height - minY - CARD_MARGIN
   type Spot = { x: number; y: number; side: 'left' | 'right' | 'above' | 'below'; fits: boolean }
-  const right: Spot = { x: place.x + reach, y, side: 'right', fits: place.x + reach + box.width <= host.width - CARD_MARGIN }
-  const left: Spot = { x: place.x - reach - box.width, y, side: 'left', fits: place.x - reach - box.width >= CARD_MARGIN }
+  const right: Spot = { x: place.x + reach, y, side: 'right', fits: fitsY && place.x + reach + box.width <= host.width - CARD_MARGIN }
+  const left: Spot = { x: place.x - reach - box.width, y, side: 'left', fits: fitsY && place.x - reach - box.width >= CARD_MARGIN }
   // Above and below, only the disc and the name under it are in the way, not the name's width.
   const over = place.radius + CARD_GAP, under = over + (place.caption ? CAPTION_DROP : 0)
-  const above: Spot = { x: clampX(place.x - box.width / 2), y: place.y - over - box.height, side: 'above', fits: place.y - over - box.height >= CARD_MARGIN }
+  const above: Spot = { x: clampX(place.x - box.width / 2), y: place.y - over - box.height, side: 'above', fits: place.y - over - box.height >= minY }
   const below: Spot = { x: clampX(place.x - box.width / 2), y: place.y + under, side: 'below', fits: place.y + under + box.height <= host.height - CARD_MARGIN }
   // The sun stands at the centre of the view: a card may not lie over it.
   const cx = host.width / 2, cy = host.height / 2
@@ -211,19 +215,29 @@ export function pinnedBodyMask(top: number, end: number): string | undefined {
  * larger of the spaces above and below the planet and its name, fitted to it (its body scrolls),
  * so a second tap on the planet still reaches the planet. `height` is below box.height only then.
  */
-export function placePinnedCard(place: CardPlace, host: { width: number; height: number }, box: { width: number; height: number }, avoid?: Rect): { x: number; y: number; side: CardSide; height: number } {
-  const at = placePlanetCard(place, host, box, false, avoid)
+export function placePinnedCard(place: CardPlace, host: { width: number; height: number }, box: { width: number; height: number }, avoid?: Rect, topMargin: number = CARD_MARGIN): { x: number; y: number; side: CardSide; height: number } {
+  const minY = Math.max(CARD_MARGIN, topMargin)
+  const maxHeight = Math.max(PINNED_MIN_HEIGHT, host.height - minY - CARD_MARGIN)
+  const at = placePlanetCard(place, host, box, false, avoid, minY)
   const over = place.radius + CARD_GAP, under = over + (place.caption ? CAPTION_DROP : 0)
   // The planet's disc with its gap, and its name below it, across the disc's width.
   const planet: Rect = { x: place.x - place.radius, y: place.y - over, width: place.radius * 2, height: over + under }
-  if (!cardCovers(at, box, planet)) return { ...at, height: box.height }
+  if (!cardCovers(at, box, planet)) {
+    const height = Math.min(box.height, maxHeight)
+    const y = Math.max(minY, Math.min(host.height - height - CARD_MARGIN, at.y))
+    return { ...at, y, height }
+  }
   const x = Math.max(CARD_MARGIN, Math.min(host.width - box.width - CARD_MARGIN, place.x - box.width / 2))
   // Stop short of the lobby's own buttons below when they stand in the card's columns.
   const blocks = avoid && avoid.width > 0 && avoid.height > 0 && avoid.x < x + box.width && avoid.x + avoid.width > x && avoid.y >= place.y + under
   const floor = blocks ? Math.min(host.height, avoid.y) - CARD_MARGIN : host.height - CARD_MARGIN
-  const roomAbove = place.y - over - CARD_MARGIN, roomBelow = floor - (place.y + under)
+  const roomAbove = place.y - over - minY, roomBelow = floor - (place.y + under)
   const room = Math.max(roomAbove, roomBelow)
-  if (room < PINNED_MIN_HEIGHT) return { ...at, height: box.height }
+  if (room < PINNED_MIN_HEIGHT) {
+    const height = Math.min(box.height, maxHeight)
+    const y = Math.max(minY, Math.min(host.height - height - CARD_MARGIN, at.y))
+    return { ...at, y, height }
+  }
   const height = Math.min(box.height, room)
   return roomAbove >= roomBelow
     ? { x, y: place.y - over - height, side: 'above', height }
@@ -247,8 +261,12 @@ export interface PlanetTooltipOptions {
   enabled(): boolean
   /** The recipe a lobby world is made from, or undefined for one with no card (a world still forming). */
   recipeOf(worldId: string): string | undefined
-  /** Proper display name for a lobby world (e.g. "Moririon Prime"), shown above its biome type (issue #469). */
-  nameOf?(worldId: string): string | undefined
+  /**
+   * The name of the one world a pinned card was opened for (from its row, with Enter World on it):
+   * the small line under the biome heading. Undefined for a plain hover over a planet, which shows
+   * the biome and its icon only (the owner, 24 December 2026, #1031).
+   */
+  pinnedNameOf?(worldId: string): string | undefined
   /** Called when the world whose card is currently shown changes, or undefined when no card is shown. */
   onShown?(worldId: string | undefined): void
   /** A descent has begun. */
@@ -269,6 +287,8 @@ export interface PlanetTooltipOptions {
   onClose?(): void
   /** Where the lobby's own buttons stand, in the host's CSS pixels: a held card keeps clear of them when it can. */
   avoid?(): Rect | undefined
+  /** Top clearance in the host's CSS pixels for top banners (home screen prompt, update notice, safe area, #1069). */
+  topInset?(): number
   /** Told when a held card has to lie over those buttons after all (a tight view), and when it no longer does. */
   onCover?(covering: boolean): void
   /** Told when the shown card's box changes, or undefined when hidden, so overlapping footer chrome can step aside. */
@@ -278,7 +298,10 @@ export interface PlanetTooltipOptions {
 interface CardSlot {
   readonly el: HTMLElement
   readonly header: HTMLElement
+  /** The biome's icon and its name: the card's heading (#1031). */
+  readonly glyph: HTMLElement
   readonly name: HTMLElement
+  /** The small line under the heading: a named world's own name, on its pinned card only. */
   readonly type: HTMLElement
   readonly history: HTMLElement
   readonly facts: HTMLElement
@@ -289,7 +312,7 @@ interface CardSlot {
   readonly close: HTMLButtonElement
 }
 
-const CARD_MARKUP = `<span class="pc-tail" aria-hidden="true"><span class="pc-tail-fill"></span><svg class="pc-tail-rim" viewBox="0 0 10 18" aria-hidden="true"><path d="M9.5 1 1.5 9 9.5 17"/></svg></span><span class="pc-sheen" aria-hidden="true"></span><header class="pc-head"><strong class="pc-name"></strong><span class="pc-type"></span></header><button class="card-close" type="button" aria-label="Close planet details" hidden>${CARD_CLOSE}</button><div class="pc-body"><p class="pc-history"></p><dl class="pc-facts"></dl></div><button class="pc-enter" type="button" tabindex="-1">Enter World</button><button class="panel-action pc-new-world" type="button" style="width:100%;margin-top:8px" hidden>New World for Me</button>`
+const CARD_MARKUP = `<span class="pc-tail" aria-hidden="true"><span class="pc-tail-fill"></span><svg class="pc-tail-rim" viewBox="0 0 10 18" aria-hidden="true"><path d="M9.5 1 1.5 9 9.5 17"/></svg></span><span class="pc-sheen" aria-hidden="true"></span><header class="pc-head"><span class="biome-heading"><span class="biome-heading-glyph" aria-hidden="true"></span><strong class="pc-name"></strong></span><span class="pc-type"></span></header><button class="card-close" type="button" aria-label="Close planet details" hidden>${CARD_CLOSE}</button><div class="pc-body"><p class="pc-history"></p><dl class="pc-facts"></dl></div><button class="pc-enter" type="button" tabindex="-1">Enter World</button><button class="panel-action pc-new-world" type="button" hidden>New World for Me</button>`
 
 export class PlanetTooltip {
   readonly element: HTMLElement
@@ -317,6 +340,9 @@ export class PlanetTooltip {
   private shownWorld: string | undefined
   private box = { width: 0, height: 0 }
   private measured = false
+  private pinnedTopInset: number | undefined
+  private pinnedHostW = 0
+  private pinnedHostH = 0
   private readonly at: CardPlace = { x: 0, y: 0, radius: 0, visible: true, caption: 0 }
 
   constructor(private readonly host: HTMLElement, private readonly options: PlanetTooltipOptions) {
@@ -358,6 +384,7 @@ export class PlanetTooltip {
     return {
       el,
       header: el.querySelector('.pc-head')!,
+      glyph: el.querySelector('.biome-heading-glyph')!,
       name: el.querySelector('.pc-name')!,
       type: el.querySelector('.pc-type')!,
       history: el.querySelector('.pc-history')!,
@@ -388,9 +415,8 @@ export class PlanetTooltip {
     if (worldId === this.pointed) return
     this.pointed = worldId
     const card = worldId === undefined ? undefined : planetCardById(this.options.recipeOf(worldId))
-    const title = card && worldId !== undefined ? this.options.nameOf?.(worldId)?.trim() || undefined : undefined
     this.pendingCard = card
-    this.pendingTitle = title
+    this.pendingTitle = card && worldId !== undefined ? this.options.pinnedNameOf?.(worldId)?.trim() || undefined : undefined
     if (!card) this.show(false, false)
     this.caption = card && worldId !== undefined ? this.options.captionHalf?.(worldId) ?? 0 : 0
     this.live = !!card
@@ -485,7 +511,7 @@ export class PlanetTooltip {
     if (held && !anchored) place = { id: this.pointed!, x: this.host.clientWidth / 2, y: this.host.clientHeight / 2, radius: 0, visible: true }
     const on = planetCardShown({ enabled: held || this.options.enabled(), hasCard: this.live, descending, place })
     // Going: stay anchored where it last stood while gently fading out. Nothing moves.
-    if (!on || !place || !this.pendingCard) { this.cover(false); this.reportCardRect(undefined); this.show(false, descending); return }
+    if (!on || !place || !this.pendingCard) { this.pinnedTopInset = undefined; this.cover(false); this.reportCardRect(undefined); this.show(false, descending); return }
 
     const coarse = this.options.coarse() && !held
     const switchingWorld = this.renderedWorld !== undefined && this.pointed !== this.renderedWorld
@@ -521,21 +547,39 @@ export class PlanetTooltip {
     if (held) this.element.setAttribute('aria-label', this.active.name.textContent ?? '')
     if (coarse !== this.strip) { this.strip = coarse; this.measured = false }
     this.element.classList.toggle('is-strip', coarse)
+
+    this.at.x = place.x; this.at.y = place.y; this.at.radius = place.radius; this.at.caption = this.caption
+    const avoid = held ? this.options.avoid?.() : undefined
+    const hostSize = { width: this.host.clientWidth, height: this.host.clientHeight }
+    if (hostSize.width !== this.pinnedHostW || hostSize.height !== this.pinnedHostH) {
+      this.pinnedHostW = hostSize.width
+      this.pinnedHostH = hostSize.height
+      this.pinnedTopInset = undefined
+      this.measured = false
+    }
+    const rawTop = Math.max(CARD_MARGIN, this.options.topInset?.() ?? CARD_MARGIN)
+    let topMargin = rawTop
+    if (held) {
+      // Latch the pinned card's top clearance while it stays open so dismissing or revealing a
+      // top prompt never jumps an already-open card (#1069).
+      if (opening || switchingWorld || this.pinnedTopInset === undefined) this.pinnedTopInset = rawTop
+      else if (rawTop > this.pinnedTopInset) this.pinnedTopInset = rawTop
+      topMargin = this.pinnedTopInset
+    } else {
+      this.pinnedTopInset = undefined
+    }
     if (!this.measured) {
-      // The card's whole height, before any fitting (placePinnedCard).
       const kept = this.renderedFit
       this.fit(this.element, undefined, false)
       this.box.width = this.element.offsetWidth; this.box.height = this.element.offsetHeight; this.measured = true
       this.fit(this.element, kept, false)
     }
-
-    this.at.x = place.x; this.at.y = place.y; this.at.radius = place.radius; this.at.caption = this.caption
-    const avoid = held ? this.options.avoid?.() : undefined
-    const hostSize = { width: this.host.clientWidth, height: this.host.clientHeight }
+    const unanchoredMax = Math.max(PINNED_MIN_HEIGHT, hostSize.height - topMargin - CARD_MARGIN)
+    const unanchoredH = Math.min(this.box.height, unanchoredMax)
     const at = !anchored
-      ? { x: Math.max(CARD_MARGIN, place.x - this.box.width / 2), y: Math.max(CARD_MARGIN, place.y - this.box.height / 2), side: 'below' as const, height: this.box.height }
-      : held ? placePinnedCard(this.at, hostSize, this.box, avoid)
-        : { ...placePlanetCard(this.at, hostSize, this.box, coarse, avoid), height: this.box.height }
+      ? { x: Math.max(CARD_MARGIN, place.x - this.box.width / 2), y: Math.max(topMargin, Math.min(hostSize.height - unanchoredH - CARD_MARGIN, place.y - unanchoredH / 2)), side: 'below' as const, height: unanchoredH }
+      : held ? placePinnedCard(this.at, hostSize, this.box, avoid, topMargin)
+        : { ...placePlanetCard(this.at, hostSize, this.box, coarse, avoid, topMargin), height: this.box.height }
     const fitted = at.height < this.box.height ? Math.floor(at.height) : undefined
     const box = fitted === undefined ? this.box : { width: this.box.width, height: fitted }
     const nextX = Math.round(at.x), nextY = Math.round(at.y)
@@ -559,7 +603,7 @@ export class PlanetTooltip {
     const tailEdge: TailEdge | 'none' = coarse || !anchored ? 'none' : tail.edge
     this.element.dataset.tail = tailEdge
     this.element.style.setProperty('--pc-tail', `${Math.round(tail.offset)}px`)
-    const tailBorder = tailEdge === 'none' ? '' : tailBorderColor(tail.edge, tail.offset, box, this.pendingCard.swatch[0], this.pendingCard.swatch[1])
+    const tailBorder = tailEdge === 'none' ? '' : tailBorderColor(tail.edge, tail.offset, box, this.pendingCard.swatch[0], this.pendingCard.accent)
     if (tailBorder) this.element.style.setProperty('--pc-tail-border', tailBorder)
 
     this.renderedWorld = this.pointed
@@ -578,10 +622,16 @@ export class PlanetTooltip {
     }
   }
 
-  private writeSlot(slot: CardSlot, card: PlanetCard, title: string | undefined): void {
-    const hasProper = !!title && title.toLowerCase() !== card.name.toLowerCase()
-    slot.name.textContent = hasProper ? title : card.name
-    slot.type.textContent = hasProper ? card.name : ''
+  /**
+   * The heading is the biome's type with its icon, as on the larger card (the owner, 24 December
+   * 2026, #1031: "It's wrong that you're showing the planet names here. You should instead show the
+   * biome type with the custom icon for it."). `pinnedName` is the one named world a pinned card was
+   * opened for: his decision the same day, "Small name on the pinned card only".
+   */
+  private writeSlot(slot: CardSlot, card: PlanetCard, pinnedName: string | undefined): void {
+    slot.glyph.innerHTML = biomeGlyph(card.id as RecipeId)
+    slot.name.textContent = card.name
+    slot.type.textContent = pinnedName && pinnedName.toLowerCase() !== card.name.toLowerCase() ? pinnedName : ''
     slot.history.textContent = card.history
     slot.facts.replaceChildren(...card.facts.map(fact => {
       const row = document.createElement('div')
@@ -595,6 +645,7 @@ export class PlanetTooltip {
     }))
     slot.el.style.setProperty('--pc-land', hex(card.swatch[0]))
     slot.el.style.setProperty('--pc-sea', hex(card.swatch[1]))
+    slot.el.style.setProperty('--pc-hue', hex(card.accent))
     slot.el.dataset.planet = card.id
   }
 

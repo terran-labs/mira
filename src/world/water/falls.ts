@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, attribute, float, materialColor, max, mix, positionView, smoothstep, time, uv, vec2, vec3 } from 'three/tsl'
+import { Fn, If, attribute, float, materialColor, max, mix, positionView, smoothstep, time, uv, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../core/shaderF16'
 import { DROP_FALL, RIVER_DRAPE_DEPTH, findDrops, riverSpeed, type LavaFeatures, type RiverDrop } from '../terrain/lava'
 import { distanceToPolyline } from '../terrain/raster'
@@ -345,6 +345,9 @@ export interface ContainedHalfWidth {
   right: number
 }
 
+/** Metres a drawn river may run past its own half width to meet the bank of a wider channel. */
+export const RIVER_WIDEN = 3
+
 /**
  * Compute per-point contained wet half-widths for a bank-seated river (#569):
  * scans left and right along each cross-section normal against `ground.heightAt`. Where terrain
@@ -359,12 +362,17 @@ export function computeContainedHalfWidths(
   stillAt?: (x: number, z: number) => number,
   /** Allow broad bedrock-supported waterfall chutes on Archipelago stepped cascades (#571). */
   cascadeBedSupport = false,
+  /** Viscous lava flow margins (#1319): smooth width filtering and tighter taper with zero sawtooth jumps. */
+  lavaMargins = false,
 ): ContainedHalfWidth[] {
   const n = points.length
   if (n === 0) return []
-  const minHalf = Math.min(halfWidth, 1.0)
+  const minHalf = Math.min(halfWidth, lavaMargins ? Math.max(1.5, halfWidth * 0.55) : 1.0)
   const rawLeft = new Float64Array(n)
   const rawRight = new Float64Array(n)
+  /** Whether each side, left then right, found a real bank. */
+  const onBank = [new Uint8Array(n), new Uint8Array(n)]
+  const steep = new Uint8Array(n)
 
   const unitSeg = (i: number): [number, number] | null => {
     const a = points[i], b = points[i + 1]
@@ -397,35 +405,55 @@ export function computeContainedHalfWidths(
       const run = Math.hypot(pb.x - pa.x, pb.z - pa.z)
       if (run > 1e-4) localSlope = Math.max(0, pa.y - pb.y) / run
     }
+    steep[i] = localSlope > 0.5 ? 1 : 0
+    const widenLimit = lavaMargins ? (localSlope < 0.35 ? 1.25 : 0) : RIVER_WIDEN
     const measureSide = (dir: -1 | 1): number => {
       const outerX = p.x + sideX * dir * halfWidth
       const outerZ = p.z + sideZ * dir * halfWidth
       if (stillAt && stillAt(outerX, outerZ) >= p.y - 0.15) return halfWidth
+      const groundAt = (d: number): number => ground.heightAt(p.x + sideX * dir * d, p.z + sideZ * dir * d)
+      const meetsBank = (d: number): boolean => groundAt(d + 1.25) >= p.y + 0.08 && groundAt(d + 1.85) >= p.y + 0.1
       const hasBank = (d: number): boolean => {
-        const sx = sideX * dir, sz = sideZ * dir
-        const gInner = cascadeBedSupport && localSlope > 0.25 ? ground.heightAt(p.x + sx * d, p.z + sz * d) : -Infinity
+        const gInner = cascadeBedSupport && localSlope > (lavaMargins ? 0.18 : 0.25) ? groundAt(d) : -Infinity
         // On a steep cascade canyon drop, never extend the wet ribbon interior deep inside a
-        // sheer cliff wall (which would otherwise lift a vertical water fin via clearCascadeBed).
-        if (cascadeBedSupport && localSlope > 0.25 && gInner > p.y + 2.5) return false
-        const gSkirt = ground.heightAt(p.x + sx * (d + 1.25), p.z + sz * (d + 1.25))
-        const gOuter = ground.heightAt(p.x + sx * (d + 1.85), p.z + sz * (d + 1.85))
-        if (gSkirt >= p.y + 0.08 && gOuter >= p.y + 0.1) return true
-        // On a steep Archipelago cascade chute, bedrock directly under the broad waterfall lip
-        // supports the rushing sheet without requiring side levees taller than the plunge.
+        // sheer cliff wall (which would otherwise lift a vertical fin).
+        if (cascadeBedSupport && localSlope > (lavaMargins ? 0.18 : 0.25) && gInner > p.y + (lavaMargins ? 1.5 : 2.5)) return false
+        if (meetsBank(d)) return true
+        // On a steep cascade chute, bedrock directly under the waterfall lip supports the sheet
+        // without requiring side levees taller than the plunge.
         if (cascadeBedSupport && localSlope > 0.18) {
-          const bedInner = gInner > -Infinity ? gInner : ground.heightAt(p.x + sx * d, p.z + sz * d)
-          return bedInner >= p.y - RIVER_DRAPE_DEPTH - 0.35 && gSkirt >= p.y - RIVER_DRAPE_DEPTH - 0.55
+          const bedInner = gInner > -Infinity ? gInner : groundAt(d)
+          return bedInner >= p.y - RIVER_DRAPE_DEPTH - 0.35 && groundAt(d + 1.25) >= p.y - RIVER_DRAPE_DEPTH - 0.55
         }
         return false
       }
-      if (hasBank(halfWidth)) return halfWidth
-      for (let d = halfWidth - 0.5; d >= minHalf; d -= 0.5) {
-        if (hasBank(d)) return d
+      if (!cascadeBedSupport) {
+        for (let d = halfWidth; d >= minHalf; d -= 0.5) if (hasBank(d)) return d
+        return minHalf
       }
-      return minHalf
+      const banked = (d: number): boolean => meetsBank(d) && hasBank(d)
+      const found = (d: number): number => { onBank[dir < 0 ? 0 : 1][i] = 1; return d }
+      for (let d = halfWidth; d >= minHalf; d -= 0.5) if (banked(d)) return found(d)
+      // A channel may simply be a little wider than its river. Carry the liquid on to its bank.
+      for (let d = halfWidth + 0.25; d <= halfWidth + widenLimit; d += 0.25) if (banked(d)) return found(d)
+      for (let d = halfWidth; d >= minHalf; d -= 0.5) if (hasBank(d)) return d
+      // No bank at all: the sheet rolls down to the highest ground beside it, where it is thinnest,
+      // or keeps its own width over flat ground. Where the ground falls away it stays pinched.
+      let best = minHalf, top = -Infinity
+      for (let d = minHalf; d <= halfWidth + (localSlope < 0.5 ? widenLimit : 0); d += 0.25) {
+        const g = groundAt(d + 1.25), score = g - 0.15 * Math.abs(d - halfWidth)
+        if (score > top && g >= p.y - RIVER_DRAPE_DEPTH - 0.55) { top = score; best = d }
+      }
+      return best
     }
     rawLeft[i] = measureSide(-1)
     rawRight[i] = measureSide(1)
+  }
+
+  // A nook a few metres long is no bank to follow: the liquid ran out into it and back as a spike.
+  if (cascadeBedSupport) for (const raw of [rawLeft, rawRight]) {
+    const least = raw.map((_, i) => Math.min(...raw.subarray(Math.max(0, i - 2), i + 3)))
+    for (let i = 0; i < n; i++) raw[i] = Math.min(raw[i], Math.max(halfWidth, ...least.subarray(Math.max(0, i - 2), i + 3)))
   }
 
   // Smooth half-widths only when the smoothed skirt still lands inside solid bank (never pulling
@@ -446,10 +474,10 @@ export function computeContainedHalfWidths(
       const i11 = i + 2 < n ? i + 2 : i1
       const sL = (rawLeft[i00] + rawLeft[i0] * 2 + rawLeft[i] * 4 + rawLeft[i1] * 2 + rawLeft[i11]) * 0.1
       const sR = (rawRight[i00] + rawRight[i0] * 2 + rawRight[i] * 4 + rawRight[i1] * 2 + rawRight[i11]) * 0.1
-      out[i] = {
-        left: Math.min(rawLeft[i], sL),
-        right: Math.min(rawRight[i], sR),
-      }
+      // Held to every ledge it passes, a fall's outline comes out in notches, so its sides run smooth.
+      const side = (k: 0 | 1, raw: number, smooth: number): number =>
+        lavaMargins ? smooth : (onBank[k][i] ? (steep[i] ? smooth : raw) : Math.min(raw, smooth))
+      out[i] = { left: side(0, rawLeft[i], sL), right: side(1, rawRight[i], sR) }
       continue
     }
     const sL = (rawLeft[i0] + rawLeft[i] * 2 + rawLeft[i1]) * 0.25
@@ -460,14 +488,28 @@ export function computeContainedHalfWidths(
     }
   }
   if (cascadeBedSupport) {
+    if (lavaMargins && n >= 3) {
+      // Second smoothing pass for viscous lava so lateral silhouettes stay organic and spike-free (#1319).
+      const prevL = Float64Array.from(out, o => o.left)
+      const prevR = Float64Array.from(out, o => o.right)
+      for (let i = 0; i < n; i++) {
+        const i00 = i > 1 ? i - 2 : 0, i0 = i > 0 ? i - 1 : 0
+        const i1 = i + 1 < n ? i + 1 : n - 1, i11 = i + 2 < n ? i + 2 : n - 1
+        out[i].left = (prevL[i00] + prevL[i0] * 2 + prevL[i] * 4 + prevL[i1] * 2 + prevL[i11]) * 0.1
+        out[i].right = (prevR[i00] + prevR[i0] * 2 + prevR[i] * 4 + prevR[i1] * 2 + prevR[i11]) * 0.1
+      }
+    }
     // A pinch can take a bank from full width to one metre in one row.
     // Limit lateral travel in both directions. Only ever narrow a row,
     // so the fade cannot flare over an unsupported edge on either side.
     const taper = (i: number, j: number) => {
       const a = points[i], b = points[j]
-      const reach = 0.36 * Math.hypot(a.x - b.x, a.z - b.z)
-      out[i].left = Math.min(out[i].left, out[j].left + reach)
-      out[i].right = Math.min(out[i].right, out[j].right + reach)
+      const run = Math.hypot(a.x - b.x, a.z - b.z)
+      // Back to a bank as directly as it can: every metre short of one is an edge in open water.
+      const rateL = lavaMargins ? 0.32 : (onBank[0][i] ? 0.9 : 0.36)
+      const rateR = lavaMargins ? 0.32 : (onBank[1][i] ? 0.9 : 0.36)
+      out[i].left = Math.min(out[i].left, out[j].left + run * rateL)
+      out[i].right = Math.min(out[i].right, out[j].right + run * rateR)
     }
     for (let i = 1; i < n; i++) taper(i, i - 1)
     for (let i = n - 2; i >= 0; i--) taper(i, i + 1)
@@ -619,7 +661,7 @@ export function createFallMaterial(): THREE.MeshStandardNodeMaterial {
   const hermite = (x: THREE.Node<'float'>, e0: number, invSpan: number): THREE.Node<'float'> => smoothstep(e0, e0 + 1 / invSpan, x)
   const invHermite = (x: THREE.Node<'float'>, e1: number, invSpan: number): THREE.Node<'float'> =>
     float(1).sub(hermite(x, e1, invSpan))
-  const rope = (n: THREE.Node<'float'>) => { const r = float(1).sub(abs(n)).toVar(); return r.mul(r).mul(r) }
+  const rope = (n: THREE.Node<'float'>) => smoothstep(-0.18, 0.58, n)
   // Pack linear travel coordinate and distance fade for the fine 17/m rope octave into one vertex varying.
   const vFall = Fn(() => {
     const d2 = positionView.dot(positionView).toVar()
@@ -632,8 +674,9 @@ export function createFallMaterial(): THREE.MeshStandardNodeMaterial {
   })().toVarying('vFall')
   const travel = vFall.x
   const drift = fastNoise3(vec3(p.x.mul(5), travel.mul(2.3), time.mul(0.36))).toVar()
-  const across = p.x.add(drift.mul(0.048))
-  const coarse = rope(fastNoise3(vec3(across.mul(9), travel.mul(3.3), time.mul(0.65))))
+  const air = smoothstep(0.06, 0.86, flight).toVar()
+  const across = p.x.add(drift.mul(0.045).mul(air))
+  const coarse = rope(fastNoise3(vec3(across.mul(9), travel.mul(1.5), time.mul(0.65))))
   const fine = Fn(() => {
     const out = float(0).toVar()
     If(vFall.y.greaterThan(0.001), () => {
@@ -644,8 +687,8 @@ export function createFallMaterial(): THREE.MeshStandardNodeMaterial {
   const side = p.x.min(float(1).sub(p.x))
   const taper = smoothstep(0, 0.14, flight).mul(invHermite(flight, 0.81, 1 / 0.19))
   const edge = smoothstep(0.01, 0.3, side.mul(drift.mul(0.6).add(fine.mul(0.28)).add(1))).mul(taper)
-  const foam = coarse.mul(0.7).add(fine.mul(0.48)).add(0.14).min(1)
-  material.colorNode = mix(materialColor.rgb, vec3(.9, .97, 1), foam)
+  const foam = coarse.mul(0.64).add(fine.mul(0.52)).add(air.mul(0.24)).mul(air).min(1)
+  material.colorNode = mix(materialColor.rgb.mul(vec3(.16, .45, .49)), vec3(.9, .97, 1), foam)
   material.opacityNode = edge.mul(foam.mul(.55).add(.3))
   return material
 }

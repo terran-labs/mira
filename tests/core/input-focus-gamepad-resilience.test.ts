@@ -149,7 +149,7 @@ describe('Input focus-loss, Chat typing, and Gamepad resilience', () => {
     off()
   })
 
-  it('clears ChaseCamera scopeHeld on input.releaseHeld, suspended, and releaseAll so shortcut-swallowed KeyF never sticks', () => {
+  it('clears ChaseCamera scopeHeld on input.releaseHeld, suspended, and releaseAll so shortcut-swallowed KeyT never sticks', () => {
     const { win, doc } = makeWindowWithDoc()
     vi.stubGlobal('window', win)
     vi.stubGlobal('document', doc)
@@ -160,26 +160,25 @@ describe('Input focus-loss, Chat typing, and Gamepad resilience', () => {
     const game = { camera: new PerspectiveCamera(60), canvas, input } as unknown as Game
     const terrain = { heightAt: () => 0 } as unknown as Terrain
     const chase = new ChaseCamera(game, terrain)
-    const state = chase as unknown as { scopeHeld: boolean }
 
-    // 1. Opening Search (Cmd+K) calls input.releaseHeld() when macOS swallows KeyF keyup.
-    win.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyF', repeat: false }))
-    expect(state.scopeHeld).toBe(true)
+    // 1. Opening Search (Cmd+K) calls input.releaseHeld() when macOS swallows KeyT keyup.
+    win.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyT', repeat: false }))
+    expect(chase.isScopeHeld).toBe(true)
     input.releaseHeld()
-    expect(state.scopeHeld).toBe(false)
+    expect(chase.isScopeHeld).toBe(false)
 
     // 2. Suspending input (Pause / Settings / modal) clears held scope synchronously.
-    win.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyF', repeat: false }))
-    expect(state.scopeHeld).toBe(true)
+    win.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyT', repeat: false }))
+    expect(chase.isScopeHeld).toBe(true)
     input.suspended = true
-    expect(state.scopeHeld).toBe(false)
+    expect(chase.isScopeHeld).toBe(false)
     input.suspended = false
 
     // 3. World entry (releaseAll) notifies onClear so scope and camera drag reset cleanly.
-    win.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyF', repeat: false }))
-    expect(state.scopeHeld).toBe(true)
+    win.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyT', repeat: false }))
+    expect(chase.isScopeHeld).toBe(true)
     input.releaseAll(true)
-    expect(state.scopeHeld).toBe(false)
+    expect(chase.isScopeHeld).toBe(false)
     chase.dispose()
   })
 

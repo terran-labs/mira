@@ -11,7 +11,7 @@ import { readGamepads } from '../../shared/gamepad'
 export interface InputState {
   /** -1 left to +1 right. */
   x: number
-  /** -1 back or pitch down to +1 forward or pitch up. */
+  /** -1 back or nose up to +1 forward or nose down. */
   y: number
   /** Throttle, -1 to +1. */
   z: number
@@ -35,7 +35,7 @@ export function emptyInput(): InputState {
   return { x: 0, y: 0, z: 0, w: 0, brakes: false, special: false, fire: false, zorb: false }
 }
 
-function isEditableTarget(target: EventTarget | null): boolean {
+export function isEditableTarget(target: EventTarget | null): boolean {
   if (!target) return false
   if (typeof HTMLInputElement !== 'undefined' && target instanceof HTMLInputElement) return true
   if (typeof HTMLTextAreaElement !== 'undefined' && target instanceof HTMLTextAreaElement) return true
@@ -43,7 +43,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
   return (target as { isContentEditable?: boolean }).isContentEditable === true
 }
 
-const HELD_DRIVE_KEYS = new Set([
+export const HELD_DRIVE_KEYS = new Set([
   'KeyW', 'KeyS', 'KeyA', 'KeyD',
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
   'KeyR', 'KeyF', 'KeyE', 'KeyQ',
@@ -86,6 +86,12 @@ class ThrottleAxis {
   }
 }
 
+/** How long a wave request waits for a rider to take it, in milliseconds: a few frames, no more (#889). */
+export const WAVE_REQUEST_MS = 400
+
+/** What can hold the horn. */
+export type HornHold = 'key' | 'row' | 'touch'
+
 export class Input {
   readonly state: InputState = emptyInput()
   /** Additive UI controls. Special and zorb remain toggles on state; see `toggleZorb`. */
@@ -116,7 +122,19 @@ export class Input {
     this.clearListeners.add(listener)
     return () => { this.clearListeners.delete(listener) }
   }
+  private crabTapUntil = 0
+  private crabDirection = 0
+
+  /** A single press from Search yields to held controls and ends on any input reset. */
+  tapCrab(direction: -1 | 1): void {
+    this.crabDirection = direction
+    this.crabTapUntil = performance.now() + 250
+  }
+
   private notifyClear(): void {
+    this.crabTapUntil = 0
+    this.endHorn()
+    if (this.physicalSpecial) this.physicalSpecial = 'cancelled'
     for (const fn of this.clearListeners) fn()
   }
   /** Set true by UI code (chat, text fields) to stop driving while typing. */
@@ -268,6 +286,7 @@ export class Input {
       // A key pressed with Ctrl or Command held is a shortcut (Search's Ctrl or Command K, the
       // browser's own), never driving (#747). Its release still clears below. On a Mac a letter's
       // release while Command is held may never arrive, so it must not be recorded as held.
+      if (e.metaKey) this.releaseHorn('key') // On a Mac, T's own release may never come now.
       if (e.ctrlKey || e.metaKey) return
       if (isEditableTarget(e.target)) return
       if (this.suspended) {
@@ -282,11 +301,13 @@ export class Input {
       if (e.code === 'KeyR' || (e.code === 'KeyE' && !this.strafeEnabled)) this.throttleDown(e.code, 1, e.timeStamp)
       if (e.code === 'KeyF' || (e.code === 'KeyQ' && !this.strafeEnabled)) this.throttleDown(e.code, -1, e.timeStamp)
       if (e.code === 'Space') {
-        this.pressSpecial()
+        this.pressSpecial(true)
         e.preventDefault()
       }
       if (e.code === 'KeyZ') this.toggleZorb()
       if (e.code === 'KeyU') this.requestFlip()
+      if (e.code === 'KeyH') this.pressHorn('key')
+      if (e.code === 'KeyN' && !e.repeat) this.requestWave()
     })
     listen<GamepadEvent>(target as unknown as EventTarget, 'gamepaddisconnected', event => {
       this.padSpecialWasDown = false
@@ -295,8 +316,13 @@ export class Input {
         this.forgetThrottlePad()
       }
     })
-    listen<KeyboardEvent>(target as unknown as EventTarget, 'keyup', (e) => { this.keys.delete(e.code); this.throttleButtons.delete(e.code) })
-    // Optional Mouse 4 / 5 side thumb buttons mirror Q / E directional air roll (#778) during active play.
+    listen<KeyboardEvent>(target as unknown as EventTarget, 'keyup', (e) => {
+      this.keys.delete(e.code); this.throttleButtons.delete(e.code); if (e.code === 'KeyH') this.releaseHorn('key')
+      // A Mac sends no keyup for a key lifted while Command is down, so any key held before Command
+      // may be up already: let go of them all, here and in the camera, or the vehicle drives on (#952).
+      if (e.code === 'MetaLeft' || e.code === 'MetaRight') this.releaseHeld()
+    })
+    // Optional Mouse 4 / 5 side thumb buttons mirror Q / E (Cyber yaw) during active play.
     listen<PointerEvent>(target as unknown as EventTarget, 'pointerdown', (e) => {
       if (e.button !== 3 && e.button !== 4) return
       if (this.suspended || this.typing) return
@@ -353,8 +379,41 @@ export class Input {
    */
   held(code: string): boolean { return !this.suspended && !this.typing && this.keys.has(code) }
 
+  /**
+   * Brakes locked on, with nothing else reaching the vehicle from keys, pads or thumbs: while the build
+   * camera flies free of it (#542). It holds through typing and menus too, so a vehicle on a slope stays put.
+   */
+  private locked = false
+  get brakesLocked(): boolean { return this.locked }
+  set brakesLocked(on: boolean) {
+    if (on === this.locked) return
+    this.locked = on
+    this.cancelThrottle()
+    if (!on) this.state.brakes = false
+  }
+
+  /**
+   * Whether the vehicle ability control is physically down right now: Space on the keyboard or
+   * Y on a gamepad. `state.special` is a toggle, so a vehicle that treats the control as a hold
+   * (Cyber Standard's thrusters, #970) reads the release here and clears the toggle itself.
+   * Touch is not included: its button presses and releases the toggle on its own.
+   * A menu or a text field lets go of both, though the pad is not read again until it closes.
+   */
+  specialHeld(): boolean {
+    return this.held('Space') || (!this.suspended && !this.typing && this.padSpecialWasDown)
+  }
+
   /** Call once per rendered frame, before the fixed steps. */
   poll(): InputState {
+    const s = this.gather()
+    if (this.locked) {
+      s.x = 0; s.y = 0; s.z = 0; s.w = 0; s.fire = false
+      if (!s.brakes) { s.brakes = true; this.cancelThrottle() }
+    }
+    return s
+  }
+
+  private gather(): InputState {
     const s = this.state
     if (this.typing) {
       if (this.keys.size) this.keys.clear()
@@ -457,7 +516,7 @@ export class Input {
       s.brakes = s.brakes || Boolean(pad.buttons[1]?.pressed)
       s.fire = s.fire || Boolean(pad.buttons[0]?.pressed)
       const specialDown = Boolean(pad.buttons[3]?.pressed)
-      if (specialDown && !this.padSpecialWasDown) this.pressSpecial()
+      if (specialDown && !this.padSpecialWasDown) this.pressSpecial(true)
       this.padSpecialWasDown = specialDown
     } else {
       this.padSpecialWasDown = false
@@ -467,6 +526,10 @@ export class Input {
     if (ext.y !== undefined && Number.isFinite(ext.y)) s.y = Math.max(-1, Math.min(1, s.y + ext.y))
     if (ext.z !== undefined && Number.isFinite(ext.z)) s.z = Math.max(-1, Math.min(1, s.z + ext.z))
     if (ext.w !== undefined && Number.isFinite(ext.w)) s.w = Math.max(-1, Math.min(1, s.w + ext.w))
+    if (this.crabTapUntil) {
+      if (s.w || performance.now() >= this.crabTapUntil) this.crabTapUntil = 0
+      else s.w = this.crabDirection
+    }
     s.brakes ||= ext.brakes ?? false
     if (s.brakes && !this.brakeWasDown) this.cancelThrottle()
     this.brakeWasDown = s.brakes
@@ -481,6 +544,7 @@ export class Input {
    * input (the menus) keeps the toggles; this does not.
    */
   releaseAll(preserveHeld = false): void {
+    this.physicalSpecial = null
     this.cancelThrottle()
     if (preserveHeld) {
       for (const code of this.keys) if (!HELD_DRIVE_KEYS.has(code)) this.keys.delete(code)
@@ -496,6 +560,7 @@ export class Input {
     this.mouseRollLeft = false
     this.mouseRollRight = false
     this.flipRequested = false
+    this.waveRequested = false
     this.notifyClear()
   }
 
@@ -512,6 +577,53 @@ export class Input {
     return asked
   }
   private flipRequested = false
+
+  /** The horn starts (`down`) or stops. The shell sets this to the audio's horn. It changes nothing about the drive. */
+  onHorn?: (down: boolean) => void
+  private hornStarted = -Infinity
+  private lastToot = -Infinity
+  /** Keep even a short tap until the next wildlife observation. */
+  get gentleHonk() { return performance.now() - this.lastToot < 900 }
+  /** What is holding the horn: the H key, its row in the HUD, a finger on your vehicle. */
+  private readonly hornHolds = new Set<HornHold>()
+  /** Hold the horn (#1039): it sounds until everything that holds it lets go. */
+  pressHorn(by: HornHold): void {
+    // Pressed twice with no release between: that release was lost, so this is a new horn.
+    this.releaseHorn(by)
+    this.hornHolds.add(by)
+    if (this.hornHolds.size === 1) {
+      this.hornStarted = performance.now()
+      this.onHorn?.(true)
+    }
+  }
+  releaseHorn(by: HornHold): void {
+    if (this.hornHolds.delete(by) && !this.hornHolds.size) {
+      const now = performance.now()
+      if (now - this.hornStarted < 650) this.lastToot = now
+      this.onHorn?.(false)
+    }
+  }
+  /** Everything lets go at once: a pause, a menu, typing, another window. A key still down honks again only on its next press. */
+  private endHorn(): void {
+    if (!this.hornHolds.size) return
+    this.hornHolds.clear(); this.onHorn?.(false)
+  }
+  /** Ask for a wave (the N key, or the accessory row): a rider that can wave takes it next step (#889). */
+  requestWave(now = performance.now()): void {
+    this.waveRequested = true
+    this.waveRequestedAt = now
+  }
+
+  /** Whether a wave was asked for since the last call. The local rider calls this each step. */
+  takeWave(now = performance.now()): boolean {
+    // A press is for now. One made where it could not act (another vehicle, inside the Zorb, while
+    // paused) must not fire a wave later, when the player has forgotten it.
+    const asked = this.waveRequested && now - this.waveRequestedAt <= WAVE_REQUEST_MS
+    this.waveRequested = false
+    return asked
+  }
+  private waveRequestedAt = 0
+  private waveRequested = false
 
   /**
    * Switch zorb mode: the Z key, the touch ZORB button and the left column's Zorb all come here.
@@ -531,12 +643,14 @@ export class Input {
    * from the vehicle (zorb.ts, `hold`), and stows whatever it set when the ball closes, so to
    * change the vehicle's mode the player turns the Zorb off first.
    */
-  pressSpecial(): void {
+  pressSpecial(physical = false): void {
+    this.physicalSpecial = physical && !this.state.zorb ? 'pressed' : null
     this.cancelThrottle()
     this.state.special = !this.state.special
   }
 
   toggleZorb(): void {
+    this.physicalSpecial = null
     this.cancelThrottle()
     this.state.zorb = !this.state.zorb
     if (this.state.zorb) this.state.special = false
@@ -550,4 +664,13 @@ export class Input {
   private mouseRollRight = false
   private brakeWasDown = false
   private padSpecialWasDown = false
+  private physicalSpecial: 'pressed' | 'cancelled' | null = null
+
+  /** Only hold-based vehicles call this. Remember the press at event time so a tap
+   * between physics steps cannot leave Space toggled on. Touch owns its release. */
+  syncHeldSpecial(): void {
+    if (!this.physicalSpecial || this.state.zorb) return
+    this.state.special = this.physicalSpecial === 'pressed' && this.specialHeld()
+    if (!this.state.special) this.physicalSpecial = null
+  }
 }

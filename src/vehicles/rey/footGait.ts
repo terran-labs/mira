@@ -37,6 +37,8 @@ export class ReyGaitFoot {
   takeoffFront = 0
   planted = false
   stance = false
+  /** True once this boot has left the ground in a step, until it comes down again. */
+  swung = false
   private idleTakeoff = false
   constructor(readonly side: -1 | 1) {}
 
@@ -70,6 +72,10 @@ export class ReyFootGait {
   readonly right = new ReyGaitFoot(1)
   readonly rootStep = new Vector3()
   phase = 0
+  /** How many boots have come down since this gait was made (#883). Only ever counts up. */
+  footfalls = 0
+  /** Where the newest of those boots came down, which way it pointed and which boot it was (#887). */
+  readonly footfall = { point: new Vector3(), facing: new Vector3(0, 0, -1), side: 1 as -1 | 1 }
   private cycle = 0
   private ready = false
   private moving = false
@@ -106,6 +112,7 @@ export class ReyFootGait {
     this.sideways = 0
     this.left.planted = this.right.planted = false
     this.left.stance = this.right.stance = false
+    this.left.swung = this.right.swung = false
     this.left.resetTakeoff()
     this.right.resetTakeoff()
   }
@@ -138,6 +145,11 @@ export class ReyFootGait {
   private stepFoot(foot: ReyGaitFoot, phase: number, duty: number, span: number, travel: number, liftHeight: number,
     root: Vector3, rotation: Quaternion, probe?: ReyTerrainProbe): void {
     const stance = phase < duty
+    // A footfall is a boot that swung and has now come down: not a boot that was already
+    // standing when the walk began, and not one every frame it stays down.
+    let landed = false
+    if (!stance) foot.swung = true
+    else if (foot.swung) { foot.swung = false; this.footfalls++; landed = true }
     const wrapped = phase < foot.phase
     foot.phase = phase
     // A lower speed can widen nominal stance. Only a new cycle can replant an early release.
@@ -156,6 +168,11 @@ export class ReyFootGait {
     const along = supporting ? foot.takeoffRear : rear + (front - rear) * smooth(u)
     const hasSurface = this.sample(foot, root, rotation, along, probe)
     foot.sole.point.copy(this.terrain.point)
+    if (landed) {
+      this.footfall.point.copy(this.terrain.point)
+      this.footfall.facing.copy(this.forward)
+      this.footfall.side = foot.side
+    }
     if (takeoff === undefined) {
       foot.sole.normal.copy(this.terrain.normal)
       foot.facing.copy(this.forward)
@@ -206,6 +223,8 @@ export class ReyFootGait {
     // The first swing begins at its idle sole and joins the same distance-driven swing as toe-off.
     swing.phase = 0.5
     swing.beginSwing(true)
+    // Re-phased here: a flag left from before the re-phase would count a boot that has not swung.
+    swing.swung = false; support.swung = false
     const neutral = this.soleOffset(swing, rotation).add(root)
     swing.takeoffRear = -neutral.sub(swing.sole.point).dot(this.direction)
     swing.takeoffFront = span * 0.5
@@ -355,6 +374,15 @@ export class ReyFootGait {
     this.recoveringUphill = false
     foot.resetTakeoff()
     foot.planted = landed
+    // The uphill handoff plants its own feet and never reaches stepFoot: count its landings here,
+    // or a slow climb is silent and leaves no prints.
+    if (landed) {
+      foot.swung = false; this.footfalls++
+      // Where it landed, for the print (#887): the sole the handoff has just planted.
+      this.footfall.point.copy(foot.sole.point)
+      this.footfall.facing.copy(this.forward)
+      this.footfall.side = foot.side
+    }
     if (landed && continueWalking && probe && this.climbGrade(foot) > 0.25
       && this.startUphillSwing(foot, root, rotation, probe, false, nextLift)) return
     // Use the contacts we still have when the slope ends or the planned touchdown misses.

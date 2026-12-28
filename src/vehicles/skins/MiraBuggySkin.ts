@@ -5,6 +5,7 @@ import { smoothBuggyWheel, distantBuggyBody, distantBuggyArm } from './buggyGeom
 import { markRideInterior } from '../effects/rideVisibility'
 import { BUGGY_TYRE_SEGMENTS, buggyTreadExtent } from './buggyTread'
 import {hotExposureNode} from './hotExposure'
+import { fastFractal3 } from '../effects/fastFractal'
 
 import {addStatorGlow,applyShowroom,markReducedShowroomDetail,setRole} from './showroom'
 import { DynamicMeshBatch } from './dynamicBatch'
@@ -13,11 +14,13 @@ import { graphicsLevel, levelNumber, resolvedQualityProfile } from '../../core/q
 import { retire } from '../../core/retire'
 import * as THREE from 'three/webgpu'
 import { buggyBody } from '../buggygen/body'
+import { drain, type SliceStep } from '../../core/sliced'
 import { buggyHeadlights, headlightScale, headlightsEnabled, headlightBrightness, headlightDrl } from '../effects/headlights'
 import { headlightCones } from '../effects/cones'
 import { luminousEnergyNode, pickEnergyColor } from '../effects/energyTint'
 import { params } from '../../../shared/params'
 import { buildParts } from '../buggygen/parts'
+import { buggyEntry, type BuggyEntry } from '../buggygen/entry'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
 import { fadeGlowWithWater } from '../../world/water/glowSight'
 import { applyInlineRideFade } from '../effects/rideVisibility'
@@ -196,12 +199,17 @@ function extractMergedPart<K extends string>(
   return part
 }
 
-function getBuggyTemplate(bodySource: BuggyBodySource): CachedBuggyTemplate {
+const getBuggyTemplate = (bodySource: BuggyBodySource): CachedBuggyTemplate => drain(buggyTemplateSteps(bodySource))
+
+/** The template every buggy shares, a piece at a time: made behind the lobby before the first buggy (#866). */
+export function* buggyTemplateSteps(bodySource: BuggyBodySource = buggyBody): Generator<SliceStep, CachedBuggyTemplate> {
   const cached = buggyTemplateCache.get(bodySource)
   if (cached) return cached
 
   const bodyPieces = bodySource.build(0).filter(p => p.part === 'body')
+  yield
   const fitted = buildParts(0, bodyPieces.map(p => p.geometry))
+  yield
   const pieces: { part: string; role: string; geometry: THREE.BufferGeometry }[] = [...bodyPieces, ...fitted.pieces]
   const of = (part: string) => pieces.filter(p => p.part === part)
   const tag = <T extends THREE.MeshStandardMaterial>(m: T, key: string): T => { m.userData.templateKey = key; return m }
@@ -240,6 +248,7 @@ function getBuggyTemplate(bodySource: BuggyBodySource): CachedBuggyTemplate {
     mat.dispose()
   })
   for (const m of dummySurfaces.values()) m.dispose()
+  yield
 
   const dummyGlass = new THREE.MeshStandardMaterial({ color: 0x192c44, metalness: .65, roughness: .18 })
   dummyGlass.userData.separate = true
@@ -275,6 +284,7 @@ function getBuggyTemplate(bodySource: BuggyBodySource): CachedBuggyTemplate {
   }
   const shock = extractMergedPart<'accent' | 'chrome'>(shockGroup, true)
 
+  yield
   const wingGroup = new THREE.Group()
   for (const p of of('wings')) wingGroup.add(pieceMesh(p.geometry, new THREE.MeshStandardMaterial()))
   mergeStatic(wingGroup, true)
@@ -437,6 +447,8 @@ function getSharedWingMaterial(
   }
   const field = forceField({ cell: WING_CELL, contact, perObject: true })
   const vWingFlowPhase = p.y.mul(2.2).add(p.x.mul(.35)).add(time.mul(3)).toVarying('vWingFlowPhase')
+  // Long along the flow, fine across it, and carried aft at the old band's pace (#825).
+  const vWingThread = vec3(p.x.mul(2.4), p.y.mul(.32).add(time.mul(.6)), time.mul(.16)).toVarying('vWingThread')
   // Single-pass wing evaluation: evaluates outlineRim, fresnel, flow, scanOpen, and waterHalfWeight
   // once, returning (eg, hotOut, energyA, tintA) for unified premultiplied-alpha compositing (#151, #445).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -450,10 +462,13 @@ function getSharedWingMaterial(
       const fresnel = fg.mul(fg).mul(fg.sqrt())
       const fb = sin(vWingFlowPhase).mul(.5).add(.5).toVar()
       const fb2 = fb.mul(fb).toVar()
-      const flow = fb2.mul(fb2).mul(fb2).toVar()
+      const thread = float(1).sub(fastFractal3(vWingThread, 2, 2.3, .5).abs().mul(2.6)).clamp(0, 1).toVar()
+      const strand = thread.mul(thread).toVar()
+      // The old band still passes; what it lights now is the threads, and a little of the sheet.
+      const flow = fb2.mul(fb2).mul(fb2).mul(strand.mul(1.1).add(.3)).add(strand.mul(.2)).toVar()
       const absb = field.absorb.toVar()
       const lattice = lat.mul(flow.mul(.55).add(absb.mul(2.5)).add(.12))
-      const glow = edge.mul(1.2).add(rim.mul(2.2)).add(flow.mul(.3)).add(fresnel.mul(.9)).add(lattice).add(ct.mul(2.6)).add(absb.mul(1.6)).add(.02)
+      const glow = edge.mul(strand.mul(.6).add(.75)).add(rim.mul(strand.mul(1.1).add(1.4))).add(flow.mul(.3)).add(fresnel.mul(.9)).add(lattice).add(ct.mul(2.6)).add(absb.mul(1.6)).add(.02)
       const ta = clamp(edge.mul(.45).add(rim.mul(.35)).add(flow.mul(.08)).add(fresnel.mul(.3)).add(ct.mul(.35)).add(absb.mul(.25)).add(.05), 0, .8)
       const cover = float(1).toVar()
       const hotOut = float(0).toVar()
@@ -586,6 +601,7 @@ const scratch = {
  */
 export class MiraBuggySkin implements BuggySkin {
   readonly object = new THREE.Group()
+  entry?: BuggyEntry
   readonly ready: Promise<void>
   /** The lamps are emissive faces of the body mesh (see build). */
   readonly ownLamps = true
@@ -748,6 +764,7 @@ export class MiraBuggySkin implements BuggySkin {
     // Transparent canopy glass never casts opaque shadows (matches HoverBody and Tank).
     canopy.name = 'Canopy'
     this.object.add(canopy)
+    this.entry = buggyEntry(canopy)
     this.tyreBatch = new THREE.InstancedMesh(getSharedWheelGeometry(BUGGY_TYRE_SEGMENTS), createWheelMaterial(), 4)
     this.tyreBatch.name = 'Smooth tyres and chrome rings'
     this.tyreBatch.castShadow = this.tyreBatch.receiveShadow = true
@@ -793,12 +810,10 @@ export class MiraBuggySkin implements BuggySkin {
     this.object.add(wingGroup)
     this.setColors(this.bodyColor, this.accentColor, this.hasTrim ? this.trimColor : undefined)
     this.setWings(this.wingInput[0], this.wingInput[1], this.wingInput[2])
-    const shadows:THREE.Mesh[]=[];this.object.traverse(o=>{if(o instanceof THREE.Mesh&&o.castShadow)shadows.push(o)})
     let lastDetail: 0 | 1 | 2 = 0
     let prevDetail: -1 | 0 | 1 | 2 = -1
     let prevStruts: boolean | null = null
     let prevFineSub: boolean | null = null
-    let prevCast: boolean | null = null
     let prevTyreCast: boolean | null = null
     this.detachDetail=registerVehicleDetail(this.object,(distance,remote,level)=>{
       this.isRemote = remote
@@ -828,14 +843,11 @@ export class MiraBuggySkin implements BuggySkin {
 
       // Sparks are a close-up detail; other players' buggies only show them nearby.
       this.sparksAllowed=!remote||distance<(isMobile?14:level===2?40:20)
-      const cast=!remote||distance<(level===2?(isMobile?14:20):0)
-      const tyreCast = cast && (!remote || !isMobile)
-      if (cast !== prevCast || tyreCast !== prevTyreCast) {
-        prevCast = cast
+      // How far the rest casts, and how its shadow leaves, is the vehicle's: MiraBuggy.shadowReach.
+      const tyreCast = !remote || !isMobile
+      if (tyreCast !== prevTyreCast) {
         prevTyreCast = tyreCast
-        for (let i = 0; i < shadows.length; i++) {
-          shadows[i].castShadow = shadows[i] === this.tyreBatch ? tyreCast : cast
-        }
+        this.tyreBatch!.castShadow = tyreCast
       }
     })
     const reduced = [midBody, farBody, this.midTyres, this.midArms]

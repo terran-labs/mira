@@ -8,7 +8,6 @@ import { mushroomSpringUpgrade, worldGrottos } from '../../shared/previewParams'
 import { RAPIER, initPhysics } from '../../src/core/physics'
 import { applyPlanet } from '../../src/world/planets'
 import { Grottos } from '../../src/world/terrain/Grottos'
-import { SeabedLife } from '../../src/world/terrain/SeabedLife'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -24,64 +23,6 @@ afterEach(() => {
 })
 
 describe('Wave 34C SeabedLife lazy dry-world shapes & Grottos lazy stands (#151)', () => {
-  it('skips all 6 SeabedLife base geometry builders on dry/lava worlds and builds cleanly on wet worlds', () => {
-    // 1. Volcanic (lava sea, 0 seabed life): constructor + rebuild allocates zero base shapes & disposes cleanly.
-    applyPlanet('volcanic', 4)
-    const dryData = generateTerrain(4, currentTerrainSettings())
-    const drySampler = new HeightSampler(dryData)
-    const dryScene = new THREE.Scene()
-    const dryWorld = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
-    const drySeabed = new SeabedLife(dryScene, drySampler, new THREE.PerspectiveCamera(), dryWorld)
-    try {
-      const internal = drySeabed as unknown as {
-        cobbleGeo: THREE.BufferGeometry | null
-        grassBase: unknown
-        kelpForms: unknown
-        seaweedBase: unknown
-        lanternBase: unknown
-        fishBase: unknown
-      }
-      expect(drySeabed.cobbleCount + drySeabed.grassCount + drySeabed.kelpCount + drySeabed.seaweedCount + drySeabed.lanternCount + drySeabed.fishCount).toBe(0)
-      expect(internal.cobbleGeo).toBeNull()
-      expect(internal.grassBase).toBeNull()
-      expect(internal.kelpForms).toBeNull()
-      expect(internal.seaweedBase).toBeNull()
-      expect(internal.lanternBase).toBeNull()
-      expect(internal.fishBase).toBeNull()
-    } finally {
-      drySeabed.dispose()
-      dryWorld.free()
-    }
-
-    // 2. Archipelago (water sea): builds all base shapes identically and disposes cleanly.
-    applyPlanet('archipelago', 4)
-    const wetData = generateTerrain(4, currentTerrainSettings())
-    const wetSampler = new HeightSampler(wetData)
-    const wetScene = new THREE.Scene()
-    const wetWorld = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
-    const wetSeabed = new SeabedLife(wetScene, wetSampler, new THREE.PerspectiveCamera(), wetWorld)
-    try {
-      const internal = wetSeabed as unknown as {
-        cobbleGeo: THREE.BufferGeometry | null
-        grassBase: unknown
-        kelpForms: unknown
-        seaweedBase: unknown
-        lanternBase: unknown
-        fishBase: unknown
-      }
-      expect(wetSeabed.cobbleCount + wetSeabed.grassCount + wetSeabed.kelpCount).toBeGreaterThan(0)
-      expect(internal.cobbleGeo).toBeInstanceOf(THREE.BufferGeometry)
-      expect(internal.grassBase).not.toBeNull()
-      expect(internal.kelpForms).not.toBeNull()
-      expect(internal.seaweedBase).not.toBeNull()
-      expect(internal.lanternBase).not.toBeNull()
-      expect(internal.fishBase).not.toBeNull()
-    } finally {
-      wetSeabed.dispose()
-      wetWorld.free()
-    }
-  })
-
   it('defers distant Grottos stands, LOD 3, and physics until approached by camera, player, or toroidal mover', () => {
     applyPlanet('archipelago', 4)
     const data = generateTerrain(4, currentTerrainSettings())
@@ -136,7 +77,11 @@ describe('Wave 34C SeabedLife lazy dry-world shapes & Grottos lazy stands (#151)
         if (dz > half) dz -= size; else if (dz < -half) dz += size
         return Math.hypot(dx, dz)
       }
-      const farSite = sites.reduce((best, s) =>
+      // Pick a distant stand with an elder (> 2.0 scale) so static Rapier stem capsules exist
+      // to verify lazy physics activation (style=1 fairy rings cap at <= 2.0 scale under springs).
+      const elderSites = sites.filter(s => s.plants.some(p => p.scale > 2))
+      expect(elderSites.length).toBeGreaterThan(0)
+      const farSite = elderSites.reduce((best, s) =>
         wrapDist(s.x, s.z, pad.x, pad.z) > wrapDist(best.x, best.z, pad.x, pad.z) ? s : best,
       )
       expect(wrapDist(farSite.x, farSite.z, pad.x, pad.z)).toBeGreaterThan(250)

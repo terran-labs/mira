@@ -12,6 +12,7 @@
  *  - No road, tree or arrival pad is under an inland lake. (Drowned roads, trees or players.)
  */
 import { afterAll, describe, expect, it } from 'vitest'
+import { LONG_SWEEPS, sweepName } from '../longSweeps'
 import { applyPlanet } from '../../src/world/planets'
 import { alpineAscent, alpineRevisionParam } from '../../shared/previewParams'
 import '../../src/world/terrain/settings'
@@ -19,7 +20,6 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { defaultPasses, generateTerrain, passesForWorld, terrainChecksum } from '../../src/world/terrain/generate'
 import { inlandLakesPass } from '../../src/world/terrain/inlandLakes'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { floorAt, groundBefore, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { TREE_STRIDE } from '../../src/world/terrain/forest'
 import { waterBodiesOf } from '../../src/world/water/waterBody'
 import { wrapDelta } from '../../shared/wrap'
@@ -83,19 +83,6 @@ describe('Alpine on the core generator, with lakes (#762)', () => {
     expect(terrainChecksum(data)).toBe(checksum)
   }, 60_000)
 
-  it.each([4, 7])('buries both ends of the shelter lintel and its centre on seed %i', seed => {
-    applyPlanet('alpine', seed, { nameSeed: 1, fresh: true })
-    const data = generateTerrain(seed, currentTerrainSettings())
-    const c = data.caverns?.find(cave => cave.shelter)
-    if (!c) throw new Error('Missing lakeside shelter')
-    const crown = floorAt(c, c.portal) + c.tunnelHeight
-    const cover = [-c.tunnelHalf, 0, c.tunnelHalf].map(lane => {
-      const { x, z } = toWorld(c, c.portal, lane, { x: 0, z: 0 })
-      return groundBefore(c, data.cell, data.size / 2, x, z) - crown
-    })
-    expect(Math.min(...cover)).toBeGreaterThanOrEqual(4)
-  })
-
   for (const geomorph of [0, 1]) for (const seed of [373048, 1, 4, 4242, 680636]) {
     it(`gives seed ${seed} lakes and no sea, drowning nothing${geomorph ? ' (geomorphology on)' : ''}`, () => {
       applyPlanet('alpine', seed, { nameSeed: 1, fresh: true })
@@ -135,7 +122,7 @@ describe('Alpine on the core generator, with lakes (#762)', () => {
     }, 60_000)
   }
 
-  it('gives every seed in 1..20 a real near-pad lake shore <= 200 m with dry pad and clear roads', () => {
+  it.runIf(LONG_SWEEPS)(sweepName(true, 'gives every seed in 1..20 a real near-pad lake shore <= 200 m with dry pad and clear roads'), () => {
     const passes = defaultPasses()
     const lakePasses = passes.slice(0, passes.findIndex(p => p.name === inlandLakesPass.name) + 1)
     const outliers: string[] = []

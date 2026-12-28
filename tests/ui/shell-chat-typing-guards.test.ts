@@ -40,6 +40,9 @@ function stubDom() {
   return { FakeHTMLElement, FakeHTMLTextAreaElement, doc, win }
 }
 
+/** Shell.keydown asks the world guide whether Escape was pressed in its Search box (#1458). Here it never is. */
+const guide = { finder: { element: { contains: () => false } } }
+
 function makeShell(props: Record<string, unknown>): Shell {
   const shell = Object.create(Shell.prototype) as Record<string, unknown>
   for (const [k, v] of Object.entries(props)) {
@@ -129,6 +132,7 @@ describe('Shell Chat-typing (input.typing) isolation guards', () => {
       capturesCursor: true,
       lobbySheets: [],
       inspector: { open: false },
+      guide,
       element: {
         classList: { contains: () => false },
         querySelector: () => null,
@@ -172,7 +176,7 @@ describe('Shell Chat-typing (input.typing) isolation guards', () => {
     keydown('KeyP', { shiftKey: true })
     keydown('KeyP')
     keydown('KeyJ')
-    keydown('KeyH')
+    keydown('Slash', { key: '?', shiftKey: true })
     keydown('KeyB')
     keydown('Backquote')
     keydown('KeyW')
@@ -196,6 +200,8 @@ describe('Shell Chat-typing (input.typing) isolation guards', () => {
     input.typing = false
     keydown('KeyV')
     keydown('KeyH')
+    expect(toggleHelp).not.toHaveBeenCalled()
+    keydown('Slash', { key: '?', shiftKey: true })
     expect(openVehicleSwitcher).toHaveBeenCalledTimes(1)
     expect(toggleHelp).toHaveBeenCalledTimes(1)
   })
@@ -242,6 +248,7 @@ describe('Shell Chat-typing (input.typing) isolation guards', () => {
       vehicleSwitcher: null,
       playerPanel: { escape: () => false, dialog: { open: false } },
       inspector: { open: false },
+      guide,
       element: {
         classList: { contains: () => false },
         querySelector: () => null,

@@ -1,9 +1,8 @@
 /**
  * Sun Dog special-occurrence system (#671):
  *
- *  - Per-world atmospheric ice-crystal rarity: cold/icy/alpine worlds have the highest chance,
- *    temperate/dry worlds see them rarely on cirrus days, and hot volcanic / obsidian / airless
- *    worlds stay 0 at natural frequency.
+ *  - Per-world atmospheric ice-crystal rarity: only the Ice moon and Alpine have them of their own
+ *    accord, and every other world stays 0 at natural frequency (#1467).
  *  - Across many days, Sun Dogs appear on only a fraction of days rather than 100% of the time,
  *    and are deterministic for every player sharing `(worldSeed, look, days)`.
  *  - Smooth fade-in and fade-out with zero step popping across day boundaries, intra-day weather
@@ -25,7 +24,6 @@ import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
 import {
   SUNDOG_DEFAULT_FREQUENCY,
   SUNDOG_WORLD_AFFINITY,
-  sunDogDayChance,
   sunDogElevationWeight,
   sunDogForceFloor,
   sunDogOccurrence,
@@ -58,27 +56,23 @@ describe('Sun Dog per-world rarity and occurrence gate (#671)', () => {
     expect(sunDogFrequency.value).toBe(1)
   })
 
-  it('keeps airless and hot volcanic worlds at zero by default and ranks icy/alpine worlds above temperate skies', () => {
-    // 0 volcanic, 5 obsidian, 7 moon stay 0 at natural frequency.
-    for (const look of [0, 5, 7]) {
-      expect(sunDogWorldAffinity(look)).toBe(0)
-      expect(sunDogDayChance(look, SUNDOG_DEFAULT_FREQUENCY)).toBe(0)
-      for (let day = 0; day < 80; day++) {
-        for (let u = 0.05; u < 1; u += 0.1) {
-          expect(sunDogOccurrence(look, 42, day + u, 0.22, SUNDOG_DEFAULT_FREQUENCY)).toBe(0)
+  it('shows them only on the Ice moon and Alpine at every natural setting (#1467)', () => {
+    const cold = new Set([2, 4])
+    expect(SUNDOG_WORLD_AFFINITY.map((a, look) => (a > 0 ? look : -1)).filter(look => look >= 0)).toEqual([...cold])
+    for (let look = 0; look < RECIPE_IDS.length; look++) {
+      if (cold.has(look)) continue
+      for (const frequency of [0.25, SUNDOG_DEFAULT_FREQUENCY, 0.9]) {
+        for (let day = 0; day < 80; day++) {
+          for (let u = 0.05; u < 1; u += 0.1) {
+            expect(sunDogOccurrence(look, 42, day + u, 0.22, frequency)).toBe(0)
+          }
         }
       }
     }
+    // The owner's Mire: seed 159921, its first day, the sun just above the horizon.
+    for (const sunY of [0.002, 0.05, 0.1]) expect(sunDogOccurrence(8, 159921, 0.68609, sunY, SUNDOG_DEFAULT_FREQUENCY)).toBe(0)
 
-    // Ice moon (4) > Alpine (2) > temperate/dry skies (Archipelago 3, Desert 1, Badlands 6, Mire 8).
-    expect(sunDogWorldAffinity(4)).toBeGreaterThan(sunDogWorldAffinity(2))
-    expect(sunDogWorldAffinity(2)).toBeGreaterThan(sunDogWorldAffinity(3))
-    expect(sunDogWorldAffinity(2)).toBeGreaterThan(sunDogWorldAffinity(1))
-    expect(sunDogWorldAffinity(3)).toBeGreaterThan(0)
-    expect(sunDogWorldAffinity(1)).toBeGreaterThan(0)
-
-    // Across 200 days at prime low sun (sunY = 0.22), each eligible world sees Sun Dogs on only a
-    // realistic fraction of days (never always-on, never permanently absent).
+    // The cold worlds keep them on only a realistic fraction of days (never always, never absent).
     const activeDays = (look: number, totalDays = 200) => {
       let hits = 0
       for (let day = 0; day < totalDays; day++) {
@@ -91,22 +85,12 @@ describe('Sun Dog per-world rarity and occurrence gate (#671)', () => {
       }
       return hits / totalDays
     }
-
-    const iceRate = activeDays(4)
-    const alpineRate = activeDays(2)
-    const archRate = activeDays(3)
-    const desertRate = activeDays(1)
-
+    const iceRate = activeDays(4), alpineRate = activeDays(2)
+    expect(sunDogWorldAffinity(4)).toBeGreaterThan(sunDogWorldAffinity(2))
     expect(iceRate).toBeGreaterThan(0.30)
     expect(iceRate).toBeLessThan(0.70)
     expect(alpineRate).toBeGreaterThan(0.20)
     expect(alpineRate).toBeLessThan(0.55)
-    expect(archRate).toBeGreaterThan(0.03)
-    expect(archRate).toBeLessThan(0.25)
-    expect(desertRate).toBeGreaterThan(0.03)
-    expect(desertRate).toBeLessThan(0.25)
-    expect(iceRate).toBeGreaterThan(archRate)
-    expect(alpineRate).toBeGreaterThan(desertRate)
   })
 
   it('favours low-to-mid sun elevation and vanishes below the horizon or at high noon', () => {
@@ -175,7 +159,6 @@ describe('Sun Dog per-world rarity and occurrence gate (#671)', () => {
     const env = createEnvironment(game as unknown as Game, terrain)
     const sky = game.scene.children.find((o): o is AlienSkyMesh => o instanceof AlienSkyMesh)!
     const material = sky.material as Material
-    const version = material.version
 
     const updateAt = (hour: number) => {
       params.set('sun.timeOfDay', hour)
@@ -185,6 +168,7 @@ describe('Sun Dog per-world rarity and occurrence gate (#671)', () => {
     try {
       // Volcanic at natural default (0.5): zero Sun Dogs even with cirrus clouds active.
       applyPlanet('volcanic', 7, { timeOfDay: 7.0 })
+      const volcanicVersion = material.version
       params.applySnapshot({
         'sky.sunLook': 4, 'sky.sunDisc': true, 'sun.dayLength': 0, 'sun.spatialScale': 0,
         'post.cloudLook': 2, 'post.clouds': 1, 'post.cloudCirrus': 1, 'weather.cloudCoverage': 0.5, 'weather.cloudDensity': 0.5,
@@ -200,9 +184,13 @@ describe('Sun Dog per-world rarity and occurrence gate (#671)', () => {
       updateAt(7.0)
       expect(sky.sunPhysC.value.x).toBeGreaterThan(0.3)
       expect(sky.sunPhysA.value.w).toBeGreaterThan(0.3)
+      expect(material.version).toBe(volcanicVersion)
 
       // Live override to 0 turns Sun Dogs completely off on Ice moon.
       applyPlanet('ice', 7, { timeOfDay: 7.0 })
+      // Leaving Fire selects the ordinary shader. The frequency slider must
+      // leave each world's shader alone, including after travel to the Moon.
+      const ordinaryVersion = material.version
       params.set('weather.sunDogFrequency', 0)
       updateAt(7.0)
       expect(sky.sunPhysC.value.x).toBe(0)
@@ -215,12 +203,48 @@ describe('Sun Dog per-world rarity and occurrence gate (#671)', () => {
       expect(sky.sunPhysC.value.x).toBe(0)
       expect(sky.sunPhysA.value.w).toBe(0)
 
-      // Zero shader/material rebuilds across all transitions.
       expect(sky.material).toBe(material)
-      expect(material.version).toBe(version)
+      expect(material.version).toBe(ordinaryVersion)
     } finally {
       env.dispose?.()
       params.applySnapshot(saved)
     }
+  })
+
+  it('draws no halo, band or sundog on a warm or airless world, by either sun, under full cirrus (#1467)', () => {
+    const saved = params.snapshot('all')
+    const game = { scene: new Scene(), camera: new PerspectiveCamera(), renderer: { toneMappingExposure: 1 }, worldDrawDue: () => false }
+    const terrain = { size: 2048, heightAt: () => 0 } as unknown as Terrain
+    const env = createEnvironment(game as unknown as Game, terrain)
+    const sky = game.scene.children.find((o): o is AlienSkyMesh => o instanceof AlienSkyMesh)!
+    const drawn = new Map<string, number>()
+    try {
+      for (const id of RECIPE_IDS) {
+        let most = 0
+        // Seed 159921 is the owner's Mire; 16 seeds of first days give the cold worlds several with a window.
+        for (let n = 0; n < 16; n++) {
+          applyPlanet(id, 159921 + n, { timeOfDay: 7 })
+          params.applySnapshot({
+            'sky.sunDisc': true, 'sun.dayLength': 0, 'sun.spatialScale': 0, 'sky.lobbyCelestial': 0,
+            'post.cloudLook': 2, 'post.clouds': 1, 'post.cloudCirrus': 1, 'weather.cloudCoverage': 0.5, 'weather.cloudDensity': 0.5,
+            'weather.sunDogFrequency': SUNDOG_DEFAULT_FREQUENCY,
+          })
+          env.setVolumetricCloudsActive(true)
+          for (const look of [4, 0]) {
+            params.set('sky.sunLook', look)
+            for (const hour of [7, 9, 15, 17]) {
+              params.set('sun.timeOfDay', hour)
+              env.update!(1, 0)
+              most = Math.max(most, sky.optics.value.z, sky.sunPhysC.value.x, sky.sunPhysA.value.w, sky.sunPhysB.value.w)
+            }
+          }
+        }
+        drawn.set(id, most)
+      }
+    } finally {
+      env.dispose?.()
+      params.applySnapshot(saved)
+    }
+    expect([...drawn].filter(([, most]) => most > 0).map(([id]) => id).sort()).toEqual(['alpine', 'ice'])
   })
 })

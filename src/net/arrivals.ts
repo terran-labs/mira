@@ -8,17 +8,33 @@
  * separate frames. Network state is still received and applied from the first message: only
  * the showing waits, so a vehicle appears where it is now, never where it was.
  *
- * People are never queued behind bots: a person is shown at once. A remote that leaves while
+ * People are never queued behind bots: a person is shown at once, unless their vehicle's body is
+ * still on its way; then they wait, parked, until it has mounted. A remote that leaves while
  * waiting is simply dropped. Presentation only: nothing here touches the protocol.
  */
 import type { Object3D } from 'three/webgpu'
 import { arrivalInterval } from '../bots/pacing'
+import { settled } from '../vehicles/unseenBody'
 
 export interface ParkableVehicle {
   readonly object: Object3D
   readonly isLocal?: boolean
+  /** Its body arrives after it is built and must mount out of sight (Vehicle.mountsUnseen). */
+  readonly mountsUnseen?: boolean
+  readonly bodyReady?: boolean
+  waitForCoveredBody?(): Promise<boolean>
   setParked(parked: boolean): void
   update?(dt: number, alpha: number): void
+}
+
+/**
+ * A wait for the vehicle's body when it is still on its way (#1025), or null. Parked, the body
+ * mounts out of sight, so a person is never shown a stand-in that then changes in front of the
+ * player. Bounded: a request that never answers shows the stand-in after the limit.
+ */
+export function bodyWait(vehicle: ParkableVehicle): Promise<void> | null {
+  if (!vehicle.mountsUnseen || vehicle.bodyReady !== false || !vehicle.waitForCoveredBody || !runningGame(vehicle)) return null
+  return settled(vehicle.waitForCoveredBody())
 }
 
 interface Waiting { id: number; vehicle: ParkableVehicle; person: boolean; ready: boolean }
@@ -58,7 +74,9 @@ export class RemoteArrivals {
     this.drop(id)
     let ahead: Promise<void> | null = null
     try { ahead = this.compile(vehicle, person) } catch { ahead = null }
-    // A person, or no running game: show it at once.
+    const body = bodyWait(vehicle)
+    if (body) ahead = ahead ? Promise.all([ahead, body]).then(() => {}) : body
+    // A person whose body is ready, or no running game: show it at once.
     if (!ahead) return
     vehicle.setParked(true)
     const entry: Waiting = { id, vehicle, person, ready: false }
@@ -69,14 +87,20 @@ export class RemoteArrivals {
   /**
    * A waiting remote's vehicle was rebuilt (a change of kind): park the new one in the old
    * one's place in the queue. The old one has been disposed and must never be touched again.
+   * The new one's own body is waited for: the old body being ready says nothing about it (#1092).
    * True when the remote was waiting (the caller then shows nothing itself).
    */
   replace(id: number, vehicle: ParkableVehicle): boolean {
     const list = this.waiting
     for (let i = 0; i < list.length; i++) {
       if (list[i].id === id) {
-        list[i].vehicle = vehicle
+        const body = bodyWait(vehicle)
         vehicle.setParked(true)
+        if (!body) { list[i].vehicle = vehicle; return true }
+        // A fresh entry, so the old body's wait can no longer mark this one ready.
+        const entry: Waiting = { id, vehicle, person: list[i].person, ready: false }
+        list[i] = entry
+        void body.then(() => { entry.ready = true })
         return true
       }
     }

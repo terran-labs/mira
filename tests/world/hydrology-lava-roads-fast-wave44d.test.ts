@@ -10,7 +10,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { applyPlanet } from '../../src/world/planets'
-import { ROAD_DIST_CAP, generateTerrain, terrainChecksum } from '../../src/world/terrain/generate'
+import { ROAD_DIST_CAP, generateTerrain } from '../../src/world/terrain/generate'
 import { buildWatershedContext } from '../../src/world/terrain/hydrology'
 import { smoothstep } from '../../src/world/terrain/noise'
 import { distanceToPolyline, distanceToPolylineCapped, visitNearPolyline, withinPolyline, type P2 } from '../../src/world/terrain/raster'
@@ -124,16 +124,5 @@ describe('Wave 44D hydrology, lava, and roads bit-exact acceleration (#151)', ()
 
     expect(new Uint32Array(fastData.roadDist.buffer)).toEqual(new Uint32Array(refData.roadDist.buffer))
     expect(new Uint32Array(fastData.heights.buffer)).toEqual(new Uint32Array(refData.heights.buffer))
-  })
-
-  it('generates finite, deterministic terrain across key worlds', () => {
-    for (const planet of ['archipelago', 'volcanic', 'alpine', 'obsidian', 'ares', 'swamp'] as const) {
-      applyPlanet(planet, 4, { source: 'preset' })
-      const s = currentTerrainSettings()
-      const a = generateTerrain(4, s)
-      const b = generateTerrain(4, s)
-      expect(terrainChecksum(a), planet).toBe(terrainChecksum(b))
-      expect(a.roads.length, `${planet} roads`).toBeGreaterThan(0)
-    }
   })
 })

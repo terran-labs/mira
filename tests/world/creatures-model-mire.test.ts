@@ -1,0 +1,331 @@
+import { expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { FaunaBatch, type Bend } from '../../src/world/creatures/worldFauna/batch'
+import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
+import {
+  greatBlueHeron, buildCapybara, buildTreeFrog, type HeronPose,
+} from '../../src/world/creatures/mireFauna/models'
+import { capybara, frog, heron, type Moment } from '../../src/world/creatures/mireFauna/motion'
+import { grow } from '../../src/world/terrain/mireFlora/flora'
+import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
+import { slotsOf } from './skinSlots'
+
+class MarshBatch extends FaunaBatch {
+  bound = new Set<THREE.Object3D>()
+
+  override add(anchor: THREE.Object3D, glossy: boolean, levels: (THREE.BufferGeometry | undefined)[], bend?: Bend) {
+    for (const bone of bend?.bones ?? [anchor]) this.bound.add(bone)
+    for (const g of levels) {
+      if (!g) continue
+      const { position,normal,color,uv } = g.attributes
+      for (const attr of [position,normal,color,uv]) {
+        expect(attr.count).toBe(position.count)
+        expect(attr.array.every(Number.isFinite)).toBe(true)
+      }
+      const index = g.getIndex()!.array
+      const used = new Uint16Array(position.count)
+      for (const n of index) used[n]++
+      const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3()
+      for (let i=0;i<index.length;i+=3) {
+        a.fromBufferAttribute(normal,index[i])
+        b.fromBufferAttribute(normal,index[i+1])
+        c.fromBufferAttribute(normal,index[i+2])
+        if (!(Math.min(a.lengthSq(),b.lengthSq(),c.lengthSq()) > .99)) throw Error('Missing normal')
+        // The coat generator gives loose guard hairs a single normal.
+        if (used[index[i]] > 1 && a.equals(b) && b.equals(c)) throw Error('Flat body triangle')
+      }
+    }
+    super.add(anchor,glossy,levels,bend)
+  }
+}
+
+function sample(mobile: boolean) {
+  return {mobile,palette:materials(mobile),batch:new MarshBatch(),random:randomStream(4)}
+}
+
+function nearSkin(root: THREE.Group, visit: (p: THREE.Vector3, mesh: THREE.SkinnedMesh, i: number) => void) {
+  root.updateMatrixWorld(true)
+  const v = new THREE.Vector3()
+  for (const m of root.parent!.children) if (m instanceof THREE.SkinnedMesh && m.name.startsWith(`${root.name}, near`)) {
+    const placed = skinPlacer(m,new THREE.Matrix4())
+    for (let i=0;i<m.geometry.attributes.position.count;i++) visit(placed(i,v),m,i)
+  }
+}
+
+function rig(ctx: ReturnType<typeof sample>, root: THREE.Group, budget: number[], bones: number) {
+  const top = new THREE.Group()
+  top.add(root)
+  const {batch,palette} = ctx
+  batch.build(top,palette.fur,palette.polished,false)
+  console.info('Mire triangles',batch.triangles)
+  expect(batch.bound.size).toBeLessThanOrEqual(bones)
+  for (const level of [0,1,2]) {
+    expect(batch.triangles[level]).toBeLessThanOrEqual(budget[level])
+    root.userData.level = level
+    batch.sync()
+    const draws = top.children.filter((m): m is THREE.SkinnedMesh => m.visible && m instanceof THREE.SkinnedMesh)
+    expect(draws.length).toBeGreaterThan(0)
+    expect(draws.length).toBeLessThanOrEqual(level ? 1 : 2)
+    if (level === 0) {
+      const bound = new Set<THREE.Object3D>()
+      for (const m of draws) {
+        for (let i=0;i<m.geometry.attributes.position.count;i++) {
+          for (const slot of slotsOf(m,i,true)) bound.add(m.skeleton.bones[slot])
+        }
+      }
+      for (const anchor of batch.bound) {
+        expect(root.getObjectById(anchor.id)).toBe(anchor)
+        expect(bound.has(anchor)).toBe(true)
+      }
+    }
+  }
+  return {
+    bounds() {
+      const box = new THREE.Box3()
+      nearSkin(root,p=>box.expandByPoint(p))
+      expect([...box.min.toArray(),...box.max.toArray()].every(Number.isFinite)).toBe(true)
+      return box
+    },
+    dispose() { batch.dispose(); palette.dispose() },
+  }
+}
+
+const still: HeronPose = { spread:0,flex:0,tuck:0,flap:0,dihedral:0,tail:0,tailTwist:0,tailPitch:0,
+  headYaw:0,headPitch:0,legs:1,grip:0,level:0,stride:0,beak:0 }
+
+function bankPair(water: number) {
+  const ctx = sample(false), top = new THREE.Group()
+  const bank = {x:0,z:0,dx:1,dz:0,pools:[-2,-2,-2],wades:[-1,-1]}
+  const plan = {bank,water,offset:0,frogs:[]}
+  const host = capybara(ctx,plan,1), bird = heron(ctx,plan,0,host)
+  top.add(host.root,bird.root)
+  ctx.batch.build(top,ctx.palette.fur,ctx.palette.polished,false)
+  function pose(t: number, ground: Moment['ground'], surface?: Moment['surface']) {
+    const frame = {t,now:t,ground,surface,visitors:[],size:2048,night:0}
+    host.pose(frame)
+    bird.pose(frame)
+    top.updateMatrixWorld(true)
+  }
+  return {host,bird,pose,dispose() { ctx.batch.dispose(); ctx.palette.dispose() }}
+}
+
+it('lays the long toes on the bank and keeps the awake gaze level as the belly settles', () => {
+  const {host,bird,pose,dispose} = bankPair(-5)
+  try {
+    // At the loop boundary the heron rides on the back. It lands on the
+    // bank at 5 s, takes its first step at 6 and flies again at 60.
+    const feet = ['left','right'].map(side=>bird.root.getObjectByName(side+' leg foot')!)
+    const onBack = (foot: THREE.Object3D) =>
+      host.model.perch.worldToLocal(foot.localToWorld(new THREE.Vector3(.115,.002,0)))
+    for (const t of [0,5.5,58.72,63]) {
+      const roots = t===0 || t===63 ? [host.root] : [host.root,bird.root]
+      pose(t,()=>0)
+      const seated = t===0 ? feet.map(onBack) : []
+      const heads = roots.map(root=>root.getObjectByName('head')!)
+      const level = heads.map(head=>head.getWorldQuaternion(new THREE.Quaternion()))
+      const muzzle = host.model.nose.getWorldPosition(new THREE.Vector3())
+      const height = muzzle.y
+      for (const [sx,sz] of [[.17,0],[-.17,0],[0,.17],[0,-.17]]) {
+        const ground = (x: number,z: number) => sx*x+sz*z
+        pose(t,ground)
+        for (const [i,toe] of seated.entries())
+          expect(onBack(feet[i]).distanceTo(toe)).toBeLessThan(.006)
+        if (host.stance.doze===1) {
+          host.model.nose.getWorldPosition(muzzle)
+          expect((muzzle.y-ground(muzzle.x,muzzle.z))/Math.hypot(1,sx,sz)).toBeCloseTo(height,2)
+        }
+        for (const [k,root] of roots.entries()) {
+          if (!host.stance.doze)
+            expect(heads[k].getWorldQuaternion(new THREE.Quaternion()).angleTo(level[k])).toBeLessThan(Math.PI/180)
+          // The heel alone used to pass while the tip cut 2 cm into the bank.
+          const toes = new Map<THREE.Object3D,number>()
+          const local = new THREE.Vector3()
+          nearSkin(root,(p,mesh,i)=>{
+            const bone = mesh.skeleton.bones[mesh.geometry.attributes.skinIndex.getX(i)]
+            if (!bone.name.endsWith(' foot') || bone.worldToLocal(local.copy(p)).x<.09) return
+            const gap = (p.y-ground(p.x,p.z))/Math.hypot(1,sx,sz)
+            toes.set(bone,Math.min(toes.get(bone)??Infinity,gap))
+          })
+          expect(toes.size).toBe(root===host.root ? 4 : 2)
+          for (const [bone,gap] of toes) expect(Math.abs(gap),bone.name).toBeLessThan(.006)
+        }
+      }
+    }
+  } finally { dispose() }
+})
+
+it('rides a crest and trough together while the paddles clear the shallows', () => {
+  const {host,bird,pose,dispose} = bankPair(0)
+  try {
+    const bed = (x: number) => -.5+.17*(x+2)
+    pose(0,bed)
+    const y = host.root.position.y, seat = bird.root.position.y, beat = host.stance.float
+    for (const wave of [-.03,.03]) {
+      pose(0,bed,()=>wave)
+      expect(host.stance.float).toBe(beat)
+      expect(host.root.position.y-y).toBeCloseTo(wave,5)
+      expect(bird.root.position.y-seat).toBeCloseTo(wave,5)
+    }
+    let low = Infinity
+    for (const t of [0,3,7,10,14,16]) {
+      pose(t,bed,()=>-.03)
+      nearSkin(host.root,(p,m,i)=>{
+        const bone = m.skeleton.bones[m.geometry.attributes.skinIndex.getX(i)]
+        if (bone.name.endsWith(' foot')) low = Math.min(low,p.y-bed(p.x))
+      })
+    }
+    expect(Number.isFinite(low)).toBe(true)
+    expect(low).toBeGreaterThan(-.002)
+  } finally { dispose() }
+})
+
+it('carries both toes continuously through takeoff and landing at either end of the visit', () => {
+  const {bird,pose,dispose} = bankPair(0)
+  try {
+    const ground = (x: number) => x*.24
+    const feet = ['left','right'].map(side=>bird.root.getObjectByName(side+' leg foot')!)
+    // Sixteenths of the longest game update. A change of support used to
+    // move a toe a centimetre in the first slice, however short the slice.
+    const dt = .1/16
+    for (const edge of [60,64,1,5]) {
+      const last = feet.map(()=>new THREE.Vector3()), motion = last.map(p=>p.clone())
+      const toe = new THREE.Vector3(), step = new THREE.Vector3()
+      let jump = 0
+      for (let j=-16;j<=16;j++) {
+        pose(edge+j*dt,ground)
+        for (const [k,foot] of feet.entries()) {
+          foot.localToWorld(toe.set(.115,.002,0))
+          step.subVectors(toe,last[k])
+          if (j>-15) jump = Math.max(jump,step.distanceTo(motion[k]))
+          last[k].copy(toe)
+          motion[k].copy(step)
+        }
+      }
+      expect(jump,'change of toe travel at '+edge+' s').toBeLessThan(.001)
+    }
+  } finally { dispose() }
+})
+
+it.each([false,true])('folds the heron neck and trails its legs in flight (mobile %s)',mobile => {
+  const ctx = sample(mobile), root = new THREE.Group()
+  const bird = greatBlueHeron(ctx,root)
+  const check = rig(ctx,root,[6000,1600,260],16)
+  bird.pose(still,0)
+  const standing = check.bounds()
+  expect(standing.min.y).toBeCloseTo(bird.perch.y,2)
+  // Folded feathers stay on the flank, below the crown and above the knees.
+  let feathers = 0
+  const wing = /^(shoulder|wrist|hand)/
+  nearSkin(root,(p,mesh,i)=>{
+    const onWing = slotsOf(mesh,i,true).some(slot=>{
+      const bone = mesh.skeleton.bones[slot]
+      return wing.test(bone.name) || wing.test(bone.parent!.name)
+    })
+    if (!onWing) return
+    feathers++
+    if (Math.abs(p.z) > .23 || Math.abs(p.y) > .15) throw Error('Unfolded wing at rest '+p.toArray())
+  })
+  expect(feathers).toBeGreaterThan(0)
+  // When the capybara dips into the pool, both wings must clear the flanks.
+  bird.pose({...still,dip:1},0)
+  const braced = check.bounds()
+  expect(braced.min.z).toBeLessThan(-.23)
+  expect(braced.max.z).toBeGreaterThan(.23)
+  const flight = {...still,spread:1,level:1,legs:0}
+  bird.pose(flight,0)
+  const flying = check.bounds()
+  expect(flying.max.z-flying.min.z).toBeGreaterThan(.95*bird.span)
+  expect(flying.max.z-flying.min.z).toBeLessThan(1.05*bird.span)
+  expect(flying.min.x).toBeLessThan(standing.min.x)
+  expect(flying.max.y).toBeLessThan(standing.max.y)
+  bird.pose({...still,stretch:1},0)
+  expect(check.bounds().max.y).toBeGreaterThan(standing.max.y)
+  for (const sign of [-1,1]) {
+    bird.pose({...still,restLeg:sign,shake:1,ruffle:1,beak:1},.47)
+    check.bounds()
+    bird.pose({...flight,flex:1,flap:sign,tailTwist:sign,headYaw:sign},.21)
+    check.bounds()
+  }
+  check.dispose()
+})
+
+it.each([false,true])('moves the capybara perch with its back and keeps the nose above water (mobile %s)',mobile => {
+  const ctx = sample(mobile)
+  const {model,root} = buildCapybara(ctx)
+  // Four three-bone legs, a rolling back in three parts, neck, head, two ears and lids.
+  const check = rig(ctx,root,[9000,2400,500],20)
+  const rest = {headYaw:0,headPitch:0,blink:0,stride:0,gait:0,loaf:0,float:0,side:0}
+  const point = new THREE.Vector3()
+  model.pose(rest,0)
+  check.bounds()
+  const height = model.perch.getWorldPosition(point).y
+  model.pose({...rest,loaf:1,blink:1},1)
+  check.bounds()
+  expect(model.perch.getWorldPosition(point).y).toBeLessThan(height)
+  model.pose({...rest,float:1},1)
+  check.bounds()
+  expect(model.nose.getWorldPosition(point).y).toBeGreaterThan(model.waterline)
+  expect(model.perch.getWorldPosition(point).y).toBeLessThan(model.waterline)
+  for (const side of [-1,1]) {
+    model.pose({...rest,side,headYaw:side},1)
+    check.bounds()
+  }
+  check.dispose()
+})
+
+it.each([false,true])('keeps the frog attached through a leap and expands the calling sac (mobile %s)',mobile => {
+  const ctx = sample(mobile)
+  const {model,root} = buildTreeFrog(ctx)
+  // Keep a smooth iris, brow and folded thigh at the leaf's viewing distance.
+  const check = rig(ctx,root,[7000,1600,400],16)
+  const rest = {headYaw:0,headPitch:0,blink:0,crouch:0,leap:0,cling:0,call:0}
+  model.pose(rest,0)
+  const crouched = check.bounds()
+  const throat = root.getObjectByName('throat')!
+  const width = throat.scale.x
+  model.pose({...rest,call:1,blink:1},1)
+  expect(throat.scale.x).toBeGreaterThan(width)
+  model.pose({...rest,leap:.5},1)
+  expect(check.bounds().min.x).toBeLessThan(crouched.min.x)
+  model.pose({...rest,cling:1,crouch:1,headPitch:1},1)
+  check.bounds()
+  check.dispose()
+})
+
+// Found in pictures (#863): the frogs sat level on leaves that stand almost upright, so from one side
+// only their toes came through and from the other half a frog. Measured on the leaf the game grows.
+it.each(['lantern','crown'] as const)('keeps a resting frog on the outside of its %s leaf',kind => {
+  const plant = {kind,x:0,z:0,y:0,scale:1.3,yaw:.7}
+  const leaf = grow(kind,0,802).scale(1.3,1.3,1.3).rotateY(.7), corner = leaf.attributes.position, order = leaf.index!.array
+  for (let i=0;i<3;i++) {
+    const ctx = sample(false), {root,pose} = frog(ctx,plant,i)
+    const top = new THREE.Group()
+    top.add(root)
+    ctx.batch.build(top,ctx.palette.fur,ctx.palette.polished,false)
+    // Mid rest on each side of the hop, whatever the frog's own start.
+    for (const t of [8,17.4]) {
+      pose({t:t-3*i-(kind==='crown' ? 1 : 0)+20,now:5,night:1,ground:() => 0,visitors:[],size:2048} satisfies Moment)
+      root.updateMatrixWorld(true)
+      const near: THREE.Triangle[] = []
+      const at = root.position, q = new THREE.Vector3(), n = new THREE.Vector3()
+      for (let k=0;k<order.length;k+=3) {
+        const face = new THREE.Triangle(...([0,1,2].map(j => new THREE.Vector3().fromBufferAttribute(corner,order[k+j])) as [THREE.Vector3,THREE.Vector3,THREE.Vector3]))
+        if (face.closestPointToPoint(at,q).distanceTo(at)<.12) near.push(face)
+      }
+      expect(near.length).toBeGreaterThan(0)
+      let deepest = 0, lowest = Infinity
+      nearSkin(root,v=>{
+        let gap = Infinity, side = 0
+        for (const face of near) {
+          const d = face.closestPointToPoint(v,q).distanceTo(v)
+          if (d<gap) { gap = d; side = face.getNormal(n).dot(q.subVectors(v,q))<0 ? -1 : 1 }
+        }
+        lowest = Math.min(lowest,gap)
+        if (side<0) deepest = Math.max(deepest,gap)
+      })
+      if (deepest>.012 || lowest>.012) throw Error(`${root.name} at ${t}: ${deepest.toFixed(3)} m through its leaf, ${lowest.toFixed(3)} m off it`)
+    }
+    ctx.batch.dispose()
+    ctx.palette.dispose()
+  }
+})

@@ -92,6 +92,7 @@ describe('server hostile WebSocket frame fuzzing & bounds', () => {
     expect(a.peer.all('pong')).toHaveLength(1)
     expect(a.peer.last('pong')!.t).toBe(123.5)
 
+    room.receive(a.peer, makeState(clock / 1000, [0, 5, 0]))
     // Collinear portal n and up vectors must be rejected so receivers never build a zero basis.
     room.receive(a.peer, JSON.stringify({ type: 'portal', portal: { slot: 0, p: [10, 5, 10], n: [0, 1, 0], up: [0, 1, 0] } }))
     room.receive(a.peer, JSON.stringify({ type: 'portal', portal: { slot: 0, p: [10, 5, 10], n: [0, 1, 0], up: [0, -1, 0] } }))

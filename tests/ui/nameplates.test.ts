@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { compactAt, distanceOpacity, DISTANCE, easeOpacity, EDGE, FADE_MS, FAR_BOTS, GAP, hold, plateLeft, HOLD_MS, HOLD_SLACK, MIN_TEXT_PX, namePx, NUDGE, overlaps, placeLabels, plateRect, snapPx, spring, type Candidate, type Rect } from '../../src/ui/nameplates/layout'
+import { compactAt, distanceOpacity, DISTANCE, easeOpacity, EDGE, FADE_MS, FAR_BOTS, GAP, hold, plateLeft, plateWidth, HOLD_MS, HOLD_SLACK, MIN_TEXT_PX, namePx, NUDGE, overlaps, placeLabels, plateRect, snapPx, spring, type Candidate, type Rect } from '../../src/ui/nameplates/layout'
 import { wrappedOccluded } from '../../src/ui/nameplates/occlusion'
 import { nameplateMode, PREFERENCE_KEY, restoreNameplatePreference, validMode } from '../../src/ui/nameplates/preferences'
 import { params } from '../../shared/params'
@@ -143,6 +143,15 @@ describe('size and distance', () => {
       }
       expect(seen.size).toBeLessThanOrEqual(2) // one change at most, then steady
     }
+  })
+})
+// The bug: a host's tag cut to "PLAYER · HOST · PAUSED · MI…", on or off alike (#966).
+describe('plate width', () => {
+  it('cuts a long name, never the line of states under it', () => {
+    const longName = plateWidth(1000, 0)
+    expect(longName).toBeLessThan(1000)
+    expect(plateWidth(1000, longName + 60)).toBe(longName + 60)
+    expect(plateWidth(1000, 90)).toBe(longName)
   })
 })
 describe('terrain budget fails hidden', () => {

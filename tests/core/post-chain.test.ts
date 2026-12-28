@@ -12,6 +12,7 @@ import * as P from '../../src/fx/post/params'
 import { drawFrame, type PostChain } from '../../src/core/renderOptions'
 import type { Game } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
+import { liveGrade, liveTone } from '../../src/world/terrain/caves/skyAccessParams'
 import { Underwater } from '../../src/world/water/underwater'
 
 describe('post chain hook', () => {
@@ -26,7 +27,7 @@ describe('post chain hook', () => {
     const pipeline = new THREE.RenderPipeline(renderer, material.fragmentNode!)
     pipeline.outputColorTransform = false
     const draw = vi.spyOn(renderer, 'render').mockImplementation(() => {
-      expect(renderer.outputColorSpace).toBe(THREE.LinearSRGBColorSpace)
+      expect.soft(renderer.outputColorSpace).toBe(THREE.LinearSRGBColorSpace)
       const builder = new THREE.WGSLNodeBuilder(mesh, renderer) as unknown as {
         camera: THREE.Camera
         scene: THREE.Scene
@@ -36,7 +37,7 @@ describe('post chain hook', () => {
       builder.camera = new THREE.PerspectiveCamera()
       builder.scene = new THREE.Scene()
       builder.build()
-      expect(builder.fragmentShader).toContain('12.92')
+      expect.soft(builder.fragmentShader).toContain('12.92')
     })
     try {
       pipeline.render()
@@ -102,7 +103,7 @@ describe('covered post graphs', () => {
       try {
         if (object === scene) seen.push(contexts.get(renderer.getRenderTarget(), renderer.getMRT(), depth, view).id)
         else {
-          expect(object).toBeInstanceOf(THREE.QuadMesh)
+          expect.soft(object).toBeInstanceOf(THREE.QuadMesh)
           for (const node of chain['built']!.disposables) {
             if (node instanceof THREE.PassNode) node.updateBefore(frame)
           }
@@ -154,7 +155,7 @@ describe('covered post graphs', () => {
       const live = chain['built']!
       const targets: (THREE.RenderTarget | null)[] = []
       vi.spyOn(renderer, 'render').mockImplementation(() => {
-        expect(froxelBeams()).toBe(0)
+        expect.soft(froxelBeams()).toBe(0)
         targets.push(renderer.getRenderTarget())
       })
       const base: PostGraphPreset = { level: 2, tier: 'lite', shed: true, value: () => undefined }
@@ -235,6 +236,38 @@ describe('covered post graphs', () => {
       params.set(P.postOn.def.id, saved[0])
       params.set(P.postTemporal.def.id, saved[1])
       params.set(P.postAAMode.def.id, saved[2])
+    }
+  })
+
+  it('tells the night minimum which tone curve is on screen, through a drop to Minimal and back (#1156)', () => {
+    const renderer = new THREE.WebGPURenderer({ canvas: { width: 640, height: 360 } as HTMLCanvasElement })
+    Object.assign(renderer, { _nodes: { nodeFrame: new THREE.NodeFrame() }, getContext: () => null })
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    let postTier: 'base' | 'off' = 'base'
+    const chain = new LivePostChain({ quality: { get postTier() { return postTier } } }, { sunDirection: new THREE.Vector3(0, 1, 0) })
+    const pipeline = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    // Minimal has no post graph: the chain draws straight through the renderer, which is never started here.
+    const direct = vi.spyOn(renderer, 'render').mockImplementation(() => {})
+    const saved = P.postOn.value
+    try {
+      params.set(P.postOn.def.id, true)
+      chain.render(renderer, scene, camera)
+      expect(liveTone.map).toBe(Number(P.postToneMap.value))
+      const graded = { ...liveGrade }
+      postTier = 'off'
+      chain.render(renderer, scene, camera)
+      expect(direct).toHaveBeenCalledWith(scene, camera)
+      expect(liveTone.map).toBe(0)
+      expect(liveGrade).toEqual({ gain: 1, lift: 0, contrast: 0 })
+      postTier = 'base'
+      chain.render(renderer, scene, camera)
+      expect(liveTone.map).toBe(Number(P.postToneMap.value))
+      expect(liveGrade).toEqual(graded)
+    } finally {
+      chain.dispose()
+      pipeline.mockRestore()
+      direct.mockRestore()
+      params.set(P.postOn.def.id, saved)
     }
   })
 
@@ -365,6 +398,55 @@ describe('covered post graphs', () => {
       expect(chain['velocityMrtEverOn']).toBe(false)
       expect(chain['latchedDropSpec']).toBeNull()
       expect(chain['latchedDropLevel']).toBe(-1)
+    } finally {
+      chain.dispose()
+      pipeline.mockRestore()
+      pairs.forEach(([p], i) => params.set(p.def.id, saved[i]))
+    }
+  })
+
+  // Three throws a lit shader away when its context changes on the same target, so a shed that swapped
+  // Ultra's indirect light for nothing rebuilt all the scenery in view, and again on the way back (#882).
+  it.each([0, 1])('keeps one lit shader context at Ultra while the effects are shed and restored, contact shadows %i (#882)', (contact) => {
+    const renderer = new THREE.WebGPURenderer({ canvas: { width: 640, height: 360 } as HTMLCanvasElement })
+    Object.assign(renderer, { _nodes: { nodeFrame: new THREE.NodeFrame() }, getContext: () => null })
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    const sun = new THREE.DirectionalLight()
+    sun.castShadow = true
+    scene.add(sun)
+    let postBudget = 1
+    const chain = new LivePostChain({
+      quality: { postTier: 'full', get postBudget() { return postBudget }, getQualityState: () => ({ level: 5 as QualityLevel }) },
+    }, { sunDirection: sun.position })
+    const pipeline = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const pairs: [Param<ParamValue>, ParamValue][] = [
+      [P.postOn, true], [P.postAO, 1], [P.postContact, contact], [P.postGI, 1],
+      [P.postTemporal, true], [P.postAAMode, 0], [P.postTaauPreset, false],
+    ]
+    const saved = pairs.map(([p]) => p.value)
+    const contextOf = () => (chain['built']!.scenePass as unknown as { _getContextNode(r: unknown): unknown })._getContextNode(renderer)
+    try {
+      pairs.forEach(([p, v]) => params.set(p.def.id, v))
+      chain.render(renderer, scene, camera)
+      const full = chain['built']!, lit = contextOf()
+      expect(full.giNode).toBeTruthy()
+      expect(lit).toBeTruthy()
+
+      postBudget = 0
+      chain.render(renderer, scene, camera)
+      const shed = chain['built']!
+      expect(shed).not.toBe(full)
+      // Shed means the passes are gone, not only hidden.
+      expect(shed.giNode).toBeNull()
+      expect(shed.aoNode).toBeNull()
+      expect(chain['u'].giActive.value).toBe(0)
+      expect(contextOf()).toBe(lit)
+
+      postBudget = 1
+      chain.render(renderer, scene, camera)
+      expect(chain['built']!.giNode).toBeTruthy()
+      expect(chain['u'].giActive.value).toBe(1)
+      expect(contextOf()).toBe(lit)
     } finally {
       chain.dispose()
       pipeline.mockRestore()
@@ -527,7 +609,7 @@ describe('covered post graphs', () => {
     const settings: [Param<ParamValue>, ParamValue][] = [
       [P.postOn, true], [P.postDebug, 0], [P.postAAMode, 0], [P.postTemporal, true], [P.postContact, 1],
       [P.postClouds, 1], [P.postCloudLook, 1], [P.postCloudTemporal, temporal],
-      [P.postFroxelFog, 1], [P.postFroxelSlices, 48],
+      [P.postFroxelFog, 1], [P.postFroxelSlices, 48], [P.postCloudHandover, 0],
     ]
     const saved = settings.map(([p]) => p.value)
     const seed = params.get('world.seed')!.value
@@ -608,6 +690,86 @@ describe('covered post graphs', () => {
       settings.forEach(([p], i) => { p.value = saved[i] })
       params.set('world.seed', seed)
       render.mockRestore()
+    }
+  })
+
+  // The case above sets the handover length to 0, where cloud that returns clears every history. At the length
+  // that ships it is drawn unseen first and fades in over the dome's. Bugs this catches: a picture that blinks when
+  // cloud comes back, and cloud passes left drawing once a fade out is over.
+  it.each([false, true])('brings cloud back without clearing the picture with a handover length set, and lets its passes sleep once a fade ends (cloud history: %s, #954)', (temporal) => {
+    const renderer = {
+      toneMapping: THREE.ACESFilmicToneMapping, outputColorSpace: THREE.SRGBColorSpace, toneMappingExposure: 1,
+      getDrawingBufferSize: (size: THREE.Vector2) => size.set(640, 360),
+    } as THREE.WebGPURenderer
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    const light = new THREE.DirectionalLight()
+    light.castShadow = true
+    scene.add(light)
+    const clouds = { coverage: 0.45, density: 1, atmosphere: 1, scale: 1, elevation: 0.5, speed: 0, offset: { x: 0, y: 0 }, worldSize: 2048, fairDomeShare: 0 }
+    const chain = new LivePostChain({ quality: { postTier: 'full' } }, { sunDirection: light.position, clouds })
+    const settings: [Param<ParamValue>, ParamValue][] = [
+      [P.postOn, true], [P.postDebug, 0], [P.postAAMode, 0], [P.postTemporal, true], [P.postContact, 1],
+      [P.postClouds, 1], [P.postCloudLook, 1], [P.postCloudTemporal, temporal],
+      [P.postFroxelFog, 1], [P.postFroxelSlices, 48], [P.postCloudHandover, P.postCloudHandover.def.default],
+    ]
+    const saved = settings.map(([p]) => p.value)
+    const seed = params.get('world.seed')!.value
+    // One clock for the whole test, a sixtieth of a second a frame: the handover runs on frame time, and a clock
+    // that jumped back between draws would hold a fade where it stood.
+    let now = performance.now()
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const draw = () => { now += 1000 / 60; chain.render(renderer, scene, camera) }
+    const finishHandover = () => {
+      for (let i = 0; i < 600 && chain.cloudHandover.fading; i++) draw()
+      expect(chain.cloudHandover.fading).toBe(false)
+    }
+    const render = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    try {
+      settings.forEach(([p, v]) => { p.value = v })
+      params.set('world.seed', 373048)
+      draw()
+      const graph = chain['built']!
+      const resetCloud = graph.cloudHistory && vi.spyOn(graph.cloudHistory, 'resetHistory')
+      expect(Boolean(resetCloud)).toBe(temporal)
+      expect(graph.cloudPasses.length).toBeGreaterThan(0)
+      const resetAA = vi.spyOn(graph.temporalNode, 'resetHistory')
+      // A new world has no picture to be continuous with: every history starts again at once, fade or no fade.
+      params.set('world.seed', 1)
+      draw()
+      expect(resetAA).toHaveBeenCalledOnce()
+      if (resetCloud) expect(resetCloud).toHaveBeenCalledOnce()
+      for (const [coverage, density] of [[0, 1], [0.45, 1], [0.45, 0], [0.45, 1]]) {
+        resetAA.mockClear()
+        resetCloud?.mockClear()
+        Object.assign(clouds, { coverage, density })
+        draw()
+        expect(graph.clouds).toBe(coverage > 0 && density > 0)
+        // Cloud that leaves the world takes every history with it. Cloud that returns starts only its own again.
+        if (coverage > 0 && density > 0) expect(resetAA).not.toHaveBeenCalled()
+        else expect(resetAA).toHaveBeenCalledOnce()
+        if (resetCloud) expect(resetCloud).toHaveBeenCalledOnce()
+      }
+      for (const [domeShare, historyReset] of [[0.5, false], [1, true], [0.5, true], [0, false]] as const) {
+        resetCloud?.mockClear()
+        clouds.fairDomeShare = domeShare
+        expect(chain.needsLiveBuild()).toBe(false)
+        draw()
+        // A dome share of 1 fades the march out and anything less fades it back: the passes sleep once the fade ends.
+        finishHandover()
+        expect(chain['built']).toBe(graph)
+        expect(chain['u'].cloudActive.value).toBe(1 - domeShare)
+        expect(graph.clouds).toBe(domeShare < 1)
+        for (const target of graph.cloudPasses) expect(target.autoUpdate).toBe(domeShare < 1)
+        if (graph.cloudHistory) expect(graph.cloudHistory.enabled).toBe(domeShare < 1)
+        if (resetCloud && historyReset) expect(resetCloud).toHaveBeenCalledOnce()
+      }
+      expect(chain.builds).toBe(1)
+    } finally {
+      chain.dispose()
+      settings.forEach(([p], i) => { p.value = saved[i] })
+      params.set('world.seed', seed)
+      render.mockRestore()
+      clock.mockRestore()
     }
   })
 

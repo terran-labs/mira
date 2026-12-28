@@ -8,9 +8,9 @@ let sharedOrigin = ''
 /**
  * Shared lazy KTX2Loader singleton (#762).
  *
- * Kept strictly in the dynamic terrain/cliff loader chunk (never imported by Lobby or eager
+ * Kept strictly in the dynamic terrain loader chunk (never imported by Lobby or eager
  * startup code) so Lobby makes zero `basis_transcoder` or `.ktx2` requests. Reusing one active
- * KTX2Loader across concurrent terrain PBR and Hero Cliff Kit transcodes avoids Three.js's
+ * KTX2Loader across concurrent terrain PBR pack transcodes avoids Three.js's
  * multiple-active-loaders warning and reuses a single Basis WASM worker pool.
  *
  * Callers must NOT dispose the returned loader after individual texture parses; if the active

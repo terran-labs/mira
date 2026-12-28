@@ -183,8 +183,10 @@ describe('Alpine grove thinning', () => {
     forestPass.run(baseline)
     expect(data.trees.length % TREE_STRIDE).toBe(0)
     expect(baseline.trees.length % TREE_STRIDE).toBe(0)
-    const originals = matchingSlots(baseline.trees, data.trees)
-    expect(baseline.treeOriginalSlots).toBeUndefined()
+    // Both layouts take the same cliff-face trees off (#917) and keep each survivor's planted slot,
+    // so a grove survivor's slot is the slot its baseline twin carries.
+    const baseSlot = (i: number) => baseline.treeOriginalSlots?.[i] ?? i
+    const originals = matchingSlots(baseline.trees, data.trees).map(baseSlot)
     expect(data.treeOriginalSlots ? [...data.treeOriginalSlots] : undefined).toEqual(originals)
 
     const grid = surveyGrid(data)

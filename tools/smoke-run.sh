@@ -12,7 +12,10 @@ run_smoke() {
   while :; do
     _attempt=$((_attempt + 1))
     _dir="$_evidence"; [ "$_attempt" -eq 1 ] || _dir="$_evidence-restart"
+    # How busy the machine is before and after: it only waits and warns (tools/smoke-busy.py).
+    python3 tools/smoke-busy.py start "$_log.busy" "$(basename "$_log" .log)" || true
     MIRA_SHOT_EVIDENCE_DIR="$_dir" node tools/net-smoke.mjs "$_url" >"$_log" 2>&1
+    python3 tools/smoke-busy.py end "$_log.busy" "$(basename "$_log" .log)" || true
     grep -E "^(FAIL|RETRY|NET SMOKE)" "$_log" || true
     grep -q "^NET SMOKE OK" "$_log" && return 0
     grep -q "^NET SMOKE BROWSER CRASHED" "$_log" || return 1

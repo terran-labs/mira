@@ -34,21 +34,31 @@ This installs `cc.mira.beta.dev` ("Mira Beta (Dev)"), enables `WebView.setWebCon
 
 ## Release signing
 
-Generate the key once on a trusted machine outside the repository. Keytool prompts for passwords.
+One key signs both apps. Make it once, on a trusted machine. In a terminal, from the repository root:
 
-    keytool -genkeypair -keystore mira-release.jks -storetype JKS -alias mira -keyalg RSA -keysize 4096 -validity 10000
-    keytool -list -v -keystore mira-release.jks -alias mira
+    tools/android-webview/make-signing-key.sh ~/mira-android-key
 
-Back up the key and passwords securely. Record the certificate SHA-256 fingerprint. To preserve sideload upgrade compatibility when enrolling in Play App Signing, arrange to use the same app signing certificate. A Play upload key serves a different purpose.
+The folder must be new or empty, and outside every git checkout. The script asks nothing and needs only openssl. The folder then holds the key (`mira-release.p12`, a PKCS12 store), its public certificate and one file for each of the four values the workflow reads. The passwords are generated and never shown. The script prints the certificate's SHA-256 fingerprint and the file names. Record the fingerprint, because every later release must verify with the same one.
 
-Under GitHub repository Settings, Secrets and variables, Actions, set:
+These cannot change once somebody has installed an app signed with the key:
 
-- `ANDROID_KEYSTORE_BASE64` to the single-line base64 encoding of the keystore (for example pipe `base64 < mira-release.jks | tr -d '\n'` directly into `gh secret set ANDROID_KEYSTORE_BASE64`).
-- `ANDROID_KEYSTORE_PASSWORD` to the store password.
-- `ANDROID_KEY_ALIAS` to the key alias (here `mira`).
-- `ANDROID_KEY_PASSWORD` to the private key password.
+- RSA, 4096 bits. Google Play accepts RSA of 2048 bits or more for an app signing key.
+- Valid for 30 years (10,958 days). Android recommends 25 or more, and an expired key ends seamless updates.
+- The certificate name `O=Terran Labs, CN=Mira`, which anyone can read inside every APK. The alias `mira` is only a label inside the store.
 
-Publishing a GitHub Release with a Mira version tag builds both flavors, verifies their signatures and uploads both APKs to that release. Manual runs take a version and channel and store the signed APKs as workflow artifacts. CI requires the distribution key.
+Back up the whole folder in two places before the first signed release. Android accepts an update only from the key that signed the installed app, so losing it means every player uninstalls to get the next version. To keep sideloaded installs upgradeable when enrolling in Play App Signing, give Play this same key. A Play upload key serves a different purpose.
+
+Then give GitHub Actions the four values:
+
+    tools/android-webview/set-signing-secrets.sh ~/mira-android-key
+
+It checks that the store opens with its password and sets `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` and `ANDROID_KEYSTORE_BASE64`, each read from its file. It refuses if the repository already has a key.
+
+`make-signing-key.sh` has not run yet, so two things are unproven: that the Mac's LibreSSL 3.3.6 takes AES-256-CBC for both `-keypbe` and `-certpbe` (if it does not, the script stops and keeps no key), and that Java 21 on the runner opens the store it writes. The second shows only in the first signed run, a manual one for the beta channel made before anybody installs an app signed with the key, so a key that does not open can still be made again then.
+
+To start over in that one case, correct the script's encryption options, remove the four secrets by hand (`gh secret delete NAME --repo terran-labs/mira`), because the upload script rightly refuses to replace them, and make the new key in a new folder. Take this note out once the run has passed.
+
+Publishing a GitHub Release with a Mira version tag builds both flavors, verifies their signatures and uploads both APKs to that release. Manual runs take a version and channel and store the signed APKs as workflow artifacts. CI requires the distribution key. If a release's app build fails, the workflow adds a line with the build log to that release's page, and removes it when a rerun succeeds. The release itself is already public and is not affected.
 
 ## Validation
 

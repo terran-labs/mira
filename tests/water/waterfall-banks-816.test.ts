@@ -92,17 +92,20 @@ describe('waterfall spray', () => {
       g.addEventListener('dispose', () => disposed++)
       mesh.material.addEventListener('dispose', () => disposed++)
       const motion = g.getAttribute('mistMotion')
+      const rates = Array.from({ length: motion.count }, (_, i) => motion.getZ(i))
+      // Below High nothing but plain puffs is drawn; the attribute stays, so the shader does too (#943).
       if (level <= 2) {
-        expect(motion).toBeUndefined()
+        expect(rates.every(rate => rate === 0)).toBe(true)
       } else {
-        const rates = Array.from({ length: motion.count }, (_, i) => motion.getZ(i))
         expect(Math.max(...rates)).toBeCloseTo(1 / Math.sqrt(2))
         expect(Math.min(...rates)).toBeLessThan(0)
         expect(rates).toContain(0)
       }
     }
+    expect(disposed).toBe(4) // the batch of every level but the last
     mist.clear()
     expect(group.children).toHaveLength(0)
-    expect(disposed).toBe(10)
+    mist.dispose()
+    expect(disposed).toBe(10) // the last batch, and the one material heard by its five listeners
   })
 })

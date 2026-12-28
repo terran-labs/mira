@@ -94,12 +94,12 @@ const NON_ALNUM_RE = /[^a-z0-9]+/g
 const EDGE_HYPHEN_RE = /^-+|-+$/g
 const twoDigits = (n: number): string => (n < 10 ? '0' + n : String(n))
 
-/** Lower case, letters and digits joined by single hyphens: "Zansaeth" and "Badlands" become "zansaeth-badlands". */
+/** Lower case, letters and digits joined by single hyphens: "Zansaeth" and "Mars" become "zansaeth-mars". */
 function slug(text: string): string {
   return text.normalize('NFKD').replace(COMBINING_RE, '').toLowerCase().replace(NON_ALNUM_RE, '-').replace(EDGE_HYPHEN_RE, '')
 }
 
-/** mira-zansaeth-badlands-20261119-2010.png: the world, its planet, and the local time to the minute. */
+/** mira-zansaeth-mars-20261119-2010.png: the world, its planet, and the local time to the minute. */
 export function shotFileName(world: string, planet: string, at: Date): string {
   const safe = Number.isNaN(at.getTime()) ? new Date(0) : at
   const stamp = `${safe.getFullYear()}${twoDigits(safe.getMonth() + 1)}${twoDigits(safe.getDate())}-${twoDigits(safe.getHours())}${twoDigits(safe.getMinutes())}`

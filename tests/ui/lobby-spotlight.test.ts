@@ -1,4 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import { welcomeOnEntry } from '../../src/ui/help/spatialGuide'
+import { command } from '../../src/ui/searchVocabulary'
 import { LobbySpotlight, rankSpotlightResults } from '../../src/ui/galaxy/LobbySpotlight'
 
 it('keeps exact labels and label words ahead of twelve earlier incidental matches', () => {
@@ -20,6 +22,9 @@ it('ignores the selector used to locate a setting', () => {
 
 class SpotlightElement extends EventTarget {
   dataset: Record<string, string> = {}
+  innerHTML = ''
+  textContent = ''
+  onclick?: () => void
   value = ''
   open = false
   hidden = false
@@ -30,6 +35,7 @@ class SpotlightElement extends EventTarget {
   removeAttribute() {}
   remove() {}
   replaceWith = vi.fn()
+  closest() { return null }
   matches() { return false }
   querySelectorAll() { return this.children.filter(child => 'directory' in child.dataset) }
   showModal() { this.open = true }
@@ -44,7 +50,7 @@ class SpotlightElement extends EventTarget {
   }
 }
 
-function openSpotlight() {
+function openSpotlight(quick = false, touch = false, leftHanded = false) {
   const dialog = new SpotlightElement(), opener = new SpotlightElement()
   const control = new SpotlightElement(), slot = new SpotlightElement()
   vi.stubGlobal('document', {
@@ -53,7 +59,9 @@ function openSpotlight() {
   })
   const abort = new AbortController(), closed = vi.fn()
   const spotlight = new LobbySpotlight(new SpotlightElement() as unknown as HTMLElement, abort.signal, {
-    settings: () => [{ kind: 'setting', id: 'fps', label: 'Frame rate cap', detail: 'Graphics',
+    touch: () => touch, leftHanded: () => leftHanded,
+    actions: () => [command('help', 'Help & Controls', () => spotlight.showHelp())],
+    settings: () => [{ kind: 'setting', id: quick ? 'frame-cap' : 'fps', label: 'Frame rate cap', detail: 'Graphics',
       control: control as unknown as HTMLElement, activate: control.focus }],
     savedWorlds: () => [],
     publicResults: async () => [],
@@ -64,6 +72,28 @@ function openSpotlight() {
 }
 
 afterEach(() => vi.unstubAllGlobals())
+
+it.each(['result', 'heading', 'command'])('carries the trimmed query through a Settings %s after closing Search', route => {
+  const dialog = new SpotlightElement()
+  vi.stubGlobal('document', { createElement: (tag: string) => tag === 'dialog' ? dialog : new SpotlightElement() })
+  const abort = new AbortController()
+  const openSettings = vi.fn(), showRow = vi.fn()
+  const spotlight = new LobbySpotlight(new SpotlightElement() as unknown as HTMLElement, abort.signal, {
+    actions: () => [command('settings', 'Settings', openSettings)],
+    settings: () => [{ kind: 'setting', id: 'audio.surfaceFoley', label: 'Surface micro-foley volume', detail: 'Audio', activate: showRow }],
+    savedWorlds: () => [], publicResults: async () => [],
+  })
+  spotlight.show(new SpotlightElement() as unknown as HTMLElement)
+  const input = dialog.querySelector('input')
+  const query = route === 'command' ? 'preferences' : 'surface micro'
+  input.value = `  ${query}  `
+  input.dispatchEvent(new Event('input'))
+  if (route === 'heading') dialog.querySelector('[role=grid]').children[0].children[0].children[0].onclick!()
+  else input.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Enter' }))
+  expect(spotlight.open).toBe(false)
+  expect(route === 'result' ? showRow : openSettings).toHaveBeenCalledWith(query)
+  abort.abort()
+})
 
 it('keeps the active editor in place when directory results arrive and returns it on close', async () => {
   vi.useFakeTimers()
@@ -86,6 +116,93 @@ it('keeps the active editor in place when directory results arrive and returns i
   }
 })
 
+it('opens the shared guide below Quick settings and returns to the same editor', () => {
+  const f = openSpotlight(true)
+  try {
+    const groups = f.dialog.querySelector('[role=grid]').children
+    expect(groups[0].children[0].textContent).toBe('Quick settings')
+    const button = groups[1].children[0].children[0].children[0]
+    expect(button.children[0].textContent).toBe('Help & Controls')
+    button.onclick!()
+    expect(f.dialog.dataset.guide).toBe('search')
+    const guide = f.dialog.querySelector('.spotlight-guide').innerHTML
+    expect(guide).toContain('Press H')
+    expect(guide).toContain('Hold T')
+    expect(guide).toContain('Quick Ride Scope')
+    expect(guide).toContain('W A S D')
+    expect(guide).not.toContain('Double-tap')
+    expect(guide).not.toContain('Ways to play')
+    expect(guide).not.toContain('<img')
+    f.dialog.querySelector('.spotlight-back').onclick!()
+    expect(f.dialog.dataset.guide).toBeUndefined()
+    expect(f.spotlight.open).toBe(true)
+    expect(f.slot.replaceWith).not.toHaveBeenCalled()
+  } finally { f.abort.abort() }
+})
+
+it.each(['help', 'controls', 'keybinds'])('opens %s on Enter and isolates Escape', query => {
+  const f = openSpotlight()
+  try {
+    f.input.value = query
+    f.input.dispatchEvent(new Event('input'))
+    const enter = () => f.input.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Enter' }))
+    enter()
+    expect(f.dialog.dataset.guide).toBe('search')
+    f.dialog.querySelector('.spotlight-back').onclick!()
+    expect(f.input.value).toBe(query)
+    enter()
+    const escape = Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape' })
+    f.dialog.dispatchEvent(escape)
+    expect(escape.defaultPrevented).toBe(true)
+    expect(f.spotlight.open).toBe(false)
+    expect(f.closed).toHaveBeenCalledOnce()
+    expect(f.opener.focus).toHaveBeenCalledOnce()
+    expect(f.dialog.dataset.guide).toBeUndefined()
+  } finally { f.abort.abort() }
+})
+
+it.each([false, true])('maps both touch views to the driving hand (left-handed %s)', left => {
+  const f = openSpotlight(true, true, left)
+  try {
+    const search = f.dialog.querySelector('[role=grid]').children[1].children[0].children[0].children[0]
+    search.onclick!()
+    const guide = f.dialog.querySelector('.spotlight-guide')
+    const drive = 'Touch &amp; drag ' + (left ? 'right' : 'left') + ' side'
+    const look = 'Drag ' + (left ? 'left' : 'right') + ' side'
+    expect(guide.innerHTML).toContain(drive)
+    expect(guide.innerHTML).toContain(look)
+    expect(guide.innerHTML.indexOf(look) < guide.innerHTML.indexOf(drive)).toBe(left)
+    expect(guide.innerHTML).toContain(left ? 'On the left side' : 'On the right side')
+    for (const word of ['Double-tap', 'Pinch', 'Tap anywhere to return']) expect(guide.innerHTML).toContain(word)
+    expect(guide.innerHTML).not.toContain('About Mira')
+    const help = guide.innerHTML
+    f.dialog.dispatchEvent(new Event('click'))
+    expect(f.spotlight.open).toBe(false)
+    f.spotlight.showHelp('welcome')
+    expect(f.dialog.querySelector('h2').textContent).toBe('Welcome to Mira')
+    expect(guide.innerHTML).toBe(help.replace('Tap anywhere to return', 'Tap anywhere to start driving'))
+    f.dialog.querySelector('.card-close').dispatchEvent(new Event('click'))
+    expect(f.spotlight.open).toBe(false)
+  } finally { f.abort.abort() }
+})
+
+it('offers Welcome once on manual touch entry and only remembers a successful opening', () => {
+  const storage = new Map<string, string>()
+  vi.stubGlobal('localStorage', { getItem: (key: string) => storage.get(key), setItem: (key: string, value: string) => storage.set(key, value) })
+  vi.stubGlobal('navigator', { webdriver: true })
+  const open = vi.fn(() => true)
+  welcomeOnEntry(true, false, open)
+  vi.stubGlobal('navigator', { webdriver: false })
+  welcomeOnEntry(false, false, open)
+  welcomeOnEntry(true, true, open)
+  expect(open).not.toHaveBeenCalled()
+  welcomeOnEntry(true, false, () => false)
+  expect(storage.size).toBe(0)
+  welcomeOnEntry(true, false, open)
+  welcomeOnEntry(true, false, open)
+  expect(open).toHaveBeenCalledOnce()
+  expect(storage.size).toBe(1)
+})
 it.each(['', 'frame rate'])('closes Spotlight and restores focus on the first Escape (%s)', query => {
   const f = openSpotlight()
   try {
@@ -101,6 +218,7 @@ it.each(['', 'frame rate'])('closes Spotlight and restores focus on the first Es
     f.abort.abort()
   }
 })
+
 
 it('lets Escape finish IME editing before closing Spotlight', () => {
   const f = openSpotlight()

@@ -75,9 +75,20 @@ export class AccessoryControls {
       button.setAttribute('aria-pressed', 'false'); button.setAttribute('aria-disabled', 'false')
       button.innerHTML = `${keycapHtml(accessory.code === 'Space' ? 'SP' : accessory.cap)}<span class="acc-name" aria-hidden="true">${accessory.name}</span><i class="acc-pip" aria-hidden="true"></i>`
       const row: Row = { accessory, button, on: false, shown: '', unavailable: '', moving: -2, level: -2, ariaLabel: '', visible: true }
-      button.addEventListener('click', () => {
+      const { hold } = accessory
+      if (hold) {
+        const release = () => hold(this.input, false)
+        button.addEventListener('pointerdown', event => {
+          if (event.button !== 0 || row.unavailable) return
+          button.setPointerCapture?.(event.pointerId); hold(this.input, true)
+        })
+        for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) button.addEventListener(type, release)
+      }
+      button.addEventListener('click', event => {
         this.wake()
-        if (!row.unavailable) { accessory.toggle(this.input); this.onToggle?.() }
+        // A pointer has already held it; a click with none (detail 0) came from the keyboard or a screen reader.
+        if (hold && event.detail > 0) { button.blur(); return }
+        if (!row.unavailable) { accessory.toggle(this.input); if (!accessory.quiet) this.onToggle?.() }
         button.blur()
       })
       button.addEventListener('pointerenter', () => this.showTip(row, 450))

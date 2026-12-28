@@ -17,9 +17,10 @@ beforeAll(initPhysics)
 afterEach(() => { world?.free(); world = undefined })
 
 describe('designated planet materialization point', () => {
-  it('places players on dry flat Pad 0 facing the volcano across seeds', () => {
+  // With a base, the arrival is at its ramp instead: space-base-entry-542.test.ts.
+  it('places players on dry flat Pad 0 facing the volcano in a world without a base, across seeds', () => {
     for (const seed of [1, 17, 4042]) {
-      const data = generateTerrain(seed, defaultTerrainSettings())
+      const data = generateTerrain(seed, { ...defaultTerrainSettings(), spaceBases: 0 })
       const sampler = new HeightSampler(data)
       const spot = materializationPointOf(sampler)
       const pad = data.layout.spawns[0]

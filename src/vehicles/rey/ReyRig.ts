@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import { retire } from '../../core/retire'
-import { DEFAULT_TRIM } from '../../../shared/protocol'
+import { DEFAULT_SKIN, DEFAULT_TRIM } from '../../../shared/protocol'
+import { SIGNATURE_TINTS } from '../tints'
 import type { ReyDetail } from './detail'
 import { ReyDrape } from './drape'
 import { ReyMotion, type ReyMotionInput } from './motion'
@@ -51,7 +52,8 @@ function leg(parent: T.Group, side: -1 | 1) {
 function arm(parent: T.Group, side: -1 | 1) {
   const shoulder = joint(parent, 'rey-shoulder', side * 0.23, 0.38, 0.005)
   const elbow = joint(shoulder, 'rey-elbow', 0, -0.26, 0)
-  return { shoulder, elbow }
+  const wrist = joint(elbow, 'rey-wrist', 0, -.236, 0)
+  return { shoulder, elbow, wrist }
 }
 
 /** One skeleton and contact history survive changes in distance and camera. */
@@ -65,13 +67,24 @@ export class ReyRig {
   readonly rightLeg = leg(this.pelvis, 1)
   readonly leftArm = arm(this.torso, -1)
   readonly rightArm = arm(this.torso, 1)
+  readonly transferJoints = [this.pelvis, this.torso, this.head,
+    this.leftLeg.hip, this.leftLeg.knee, this.leftLeg.ankle,
+    this.rightLeg.hip, this.rightLeg.knee, this.rightLeg.ankle,
+    this.leftArm.shoulder, this.leftArm.elbow, this.leftArm.wrist,
+    this.rightArm.shoulder, this.rightArm.elbow, this.rightArm.wrist]
 
   private readonly motion = new ReyMotion()
   private readonly views: { sculpt: ReturnType<typeof buildSculpt>; drape?: ReyDrape }[]
   private level: ReyDetail = 0
   private lastPose?: ReyPoseInput
+  private grip = 0
+  private blinkTime = 2.8
+  private lookTime = 0
+  private gaze = 0
+  private blink = 0
   private transferGather = 0
   private transferTail = 0
+  private transferLift = 0
   private readonly transferPose = {
     dt: 0, speed: 0, forwardSpeed: 0, lateralSpeed: 0, verticalSpeed: 0,
     steer: 0, grounded: true, boardBlend: 0, bankRad: 0, glideBlend: 0,
@@ -96,6 +109,15 @@ export class ReyRig {
     this.views[0].sculpt.update()
   }
 
+  /** Boots that have come down so far, for the footstep sound (#883). */
+  get footfalls(): number { return this.motion.footfalls }
+  /** Where the newest of them landed, for the print it leaves (#887). */
+  get footfall(): ReyMotion['footfall'] { return this.motion.footfall }
+
+  recordLanding(side: -1 | 1, point: T.Vector3, facing: T.Vector3): void {
+    this.motion.recordLanding(side, point, facing)
+  }
+
   get detail(): ReyDetail {
     return this.level
   }
@@ -108,10 +130,10 @@ export class ReyRig {
     this.show(next, true)
     // A distance change can arrive after the pose update on the same frame.
     const { sculpt, drape } = this.views[next]
-    sculpt.update(this.lastPose?.boardBlend)
+    sculpt.update(this.lastPose?.boardBlend, this.blink, this.gaze, this.grip)
     if (this.lastPose && drape) {
       if (previousDrape) drape.copyMotionFrom(previousDrape)
-      drape.update({ ...this.lastPose, dt: 0, reset: !previousDrape }, this.transferGather, this.transferTail)
+      drape.update({ ...this.lastPose, dt: 0, reset: !previousDrape }, this.transferGather, this.transferTail, this.transferLift)
     }
   }
 
@@ -134,11 +156,12 @@ export class ReyRig {
     }
   }
 
-  setColors(body: string, accent: string, trim?: string): string {
-    // The fleet starts blue. Keep the stored palette intact when switching vehicles.
-    const standard = body === '#1768b4' && accent === '#49e6ff'
+  setColors(body: string, accent: string, trim?: string, skin = DEFAULT_SKIN): string {
+    // Factory paint keeps the linen suit. Skin follows the player even during paint transitions.
+    const omega = SIGNATURE_TINTS.omega
+    const standard = (body === '#1768b4' && accent === '#49e6ff')
+      || (body === omega.body && accent === omega.accent)
     const armor = standard ? '#f2e5cf' : body
-    const skin = standard ? '#ef7719' : accent
     const boot = !trim || trim === DEFAULT_TRIM ? '#b1a89a' : trim
     for (const { sculpt, drape } of this.views) {
       sculpt.setColors(armor, skin, boot)
@@ -147,36 +170,72 @@ export class ReyRig {
     return pickReyEnergyHex(accent, trim === undefined ? [body] : [body, trim])
   }
 
+  /** A switch can happen halfway through a blink. Carry the clock and
+   * actual eye pose across the cache boundary at the seat. */
+  copyExpression(source: ReyRig): void {
+    this.blinkTime = source.blinkTime
+    this.lookTime = source.lookTime
+    this.gaze = source.gaze
+    this.blink = source.blink
+    this.views[this.level].sculpt.update(0, this.blink, this.gaze, this.grip)
+  }
+
+  private expression(dt: number, steer: number): void {
+    const step = Number.isFinite(dt) ? T.MathUtils.clamp(dt, 0, .1) : 0
+    this.lookTime += step
+    this.blinkTime -= step
+    if (this.blinkTime < -.21) this.blinkTime = 3.3 + 1.4 * Math.sin(this.lookTime * 1.7)
+    // Close quickly, linger at the seam, then let the upper lid lift more slowly.
+    const t = -this.blinkTime
+    this.blink = T.MathUtils.smoothstep(t, 0, .073) * (1 - T.MathUtils.smoothstep(t, .093, .21))
+    const glance = Math.sin(this.lookTime * 1.6)
+    const target = Number.isFinite(steer) && Math.abs(steer) > .05 ? steer
+      : Math.sign(glance) * .45 * T.MathUtils.smoothstep(Math.abs(glance), .86, .95)
+    this.gaze += (target - this.gaze) * (1 - Math.exp(-18 * step))
+    if (Math.abs(target - this.gaze) < .001) this.gaze = target
+  }
+
   update(p: ReyPoseInput): void {
     this.lastPose = p
     this.motion.update(p, this)
     const { sculpt, drape } = this.views[this.level]
     const boardBlend = Number.isFinite(p.boardBlend) ? p.boardBlend : 0
-    sculpt.update(boardBlend)
-    if (this.transferGather > 0 || this.transferTail > 0) {
+    this.grip = 0
+    this.expression(p.dt, p.steer)
+    sculpt.update(boardBlend, this.blink, this.gaze)
+    if (this.transferGather > 0 || this.transferTail !== 0 || this.transferLift > 0) {
       // Ease the cloth and tail back to their live shapes after an interrupted exit.
       const dt = Number.isFinite(p.dt) && p.dt > 0 ? p.dt : 0
       const decay = Math.exp(-10 * dt)
       this.transferGather *= decay
       this.transferTail *= decay
+      this.transferLift *= decay
       if (this.transferGather < .005) this.transferGather = 0
-      if (this.transferTail < .005) this.transferTail = 0
+      if (this.transferLift < .005) this.transferLift = 0
+      if (Math.abs(this.transferTail) < .005) this.transferTail = 0
     }
-    drape?.update(p, this.transferGather, this.transferTail)
+    drape?.update(p, this.transferGather, this.transferTail, this.transferLift)
   }
 
   /** Transfers pose the joints directly while vehicle physics stays in the active slot. */
-  syncPose(dt: number, gather = 0, tailDeflection = 0): void {
+  syncPose(dt: number, gather = 0, tailDeflection = 0, gaze = 0, grip = 0, tailLift = 0, seat = 0, flight = 0): void {
     const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
     const safeGather = Number.isFinite(gather) ? Math.max(0, Math.min(1, gather)) : 0
     const safeTail = Number.isFinite(tailDeflection) ? Math.max(-1.5, Math.min(1.5, tailDeflection)) : 0
     const { sculpt, drape } = this.views[this.level]
-    sculpt.update(0)
+    this.expression(safeDt, gaze)
+    this.grip = Number.isFinite(grip) ? T.MathUtils.clamp(grip, 0, 1) : 0
+    sculpt.update(0, this.blink, this.gaze, this.grip)
     this.transferGather = safeGather
     this.transferTail = safeTail
+    this.transferLift = Number.isFinite(tailLift) ? T.MathUtils.clamp(tailLift, 0, 2) : 0
     this.transferPose.dt = safeDt
     this.transferPose.reset = safeDt === 0
-    drape?.update(this.transferPose, safeGather, safeTail)
+    if (drape) {
+      // The folded cape and coiled tail are below the rim in the distant seat.
+      drape.object.visible = this.level === 0 || seat < 1
+      if (drape.object.visible) drape.update(this.transferPose, safeGather, safeTail, this.transferLift, seat, flight)
+    }
   }
 
   get triangles(): number {

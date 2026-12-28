@@ -144,7 +144,8 @@ blank.generateMipmaps = false
 blank.needsUpdate = true
 const published = { amount: 0, sky: 0, soft: 4, span: 1, invSize: 1 / 2048, blend: 1 }
 let activeUpload: ((renderer: unknown) => boolean) | null = null
-const landMap = texture(blank) as N
+/** Also lends its sampler to the ground's other fields that repeat and filter alike (core/sharedSampler.ts). */
+export const landMap = texture(blank) as N
 
 /** Current published terrain shade texture (or its 1x1 stand-in before the first world publishes). */
 export function getLandShadowMap(): THREE.Texture {
@@ -529,6 +530,8 @@ export interface TerrainShade {
    * keep the shade current while it does. With the switch off nothing is swept.
    */
   cast(light: THREE.Vector3Like, handover?: number, immediate?: boolean): void
+  /** The land's heights at cell centres (sampleShadeGround), `cells` across, sampled again when the land changes: `version` counts that. For the sky's own shade (skyShade.ts). */
+  heights(): { readonly data: Float32Array; readonly cells: number; readonly version: number }
   /** Sweeps so far, for checks. */
   readonly sweeps: number
   /** For checks: the texture's half floats (top and edge field of the sweep before, then of the latest) and where between them the shadow is, 0 to 1. */
@@ -591,7 +594,8 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
   const writeSize = { width: 0, height: SHADE_TILE }
   const swept = new THREE.Vector3(), sweeping = new THREE.Vector3(), dir = new THREE.Vector3()
   let sweptCurve = -1, sweepingCurve = 0
-  let groundStale = true, sweeps = 0
+  let groundStale = true, sweptVersion = -1, sweeps = 0
+  const heights = { data: ground, cells, version: 0 }
   let stagedMax = 260, liveMax = 260
   const maxCeilingU = uniform(260) as N
   // stage 0: no sweep under way. 1 to STAGES: the stage to do next. STAGES + 1: staged, waiting for the blend to finish.
@@ -599,6 +603,10 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
   const spent: ShadeWork = { ms: 0, frames: 0, most: 0 }
   const tally = (from: number) => { const ms = performance.now() - from; spent.ms += ms; spent.frames++; if (ms > spent.most) spent.most = ms }
   const unsubscribe = terrain.onRegenerate?.(() => { groundStale = true }) ?? (() => {})
+  const sampled = () => {
+    if (groundStale && terrain.size > 0) { sampleShadeGround(terrain, cells, ground); invSize.value = 1 / terrain.size; groundStale = false; heights.version++ }
+    return heights
+  }
   const map = texture(tex) as N
   landMap.value = tex
 
@@ -776,6 +784,7 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
     ceiling(world: N): N {
       return terrainShadeCeiling(map, world.xz.mul(invSize).add(0.5))
     },
+    heights: sampled,
     get sweeps() { return sweeps },
     get state() { return { data, blend, sweeping: stage > 0, work: spent } },
     refresh(light, immediate = false) {
@@ -786,8 +795,10 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       const now = performance.now()
       const curve = curveFactor()
       // A new world or a changed planet is swept whole and shown at once: there is nothing to glide from.
-      if (immediate || groundStale || curve !== (stage > 0 ? sweepingCurve : sweptCurve)) {
-        if (groundStale) { sampleShadeGround(terrain, cells, ground); invSize.value = 1 / terrain.size; groundStale = false }
+      const land = sampled()
+      const changedMode = (curve > 0) !== ((stage > 0 ? sweepingCurve : sweptCurve) > 0)
+      if (immediate || land.version !== sweptVersion || changedMode) {
+        sweptVersion = land.version
         sweeping.copy(dir); sweepingCurve = curve
         for (stage = 1; stage <= STAGES;) work()
         show(now, true)
@@ -802,7 +813,9 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       if (now - stagedAt < SAME_FRAME_MS) return
       if (stage === 0) {
         const step = resweepStep(dir.y)
-        if (dir.dot(swept) >= Math.cos((step.degrees * Math.PI) / 180) || now - startedAt < step.ms) return
+        // Flight changes the drawn radius continuously. Finish the current
+        // staged sweep and blend to the next instead of restarting every frame.
+        if ((curve === sweptCurve && dir.dot(swept) >= Math.cos((step.degrees * Math.PI) / 180)) || now - startedAt < step.ms) return
         // The blend takes as long as the light took to move a step, so the shadow arrives as the next sweep is ready.
         blendMs = Math.min(BLEND_MS_MOST, Math.max(BLEND_MS_LEAST, now - startedAt))
         sweeping.copy(dir); sweepingCurve = curve; startedAt = now

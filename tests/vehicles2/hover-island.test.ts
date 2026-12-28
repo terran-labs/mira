@@ -10,8 +10,9 @@ import {createTerrainCollider} from '../../src/world/terrain/collider'
 import {lavaSurfaceAt} from '../../src/world/terrain/lava'
 import {spawnPointAt} from '../../src/world/terrain/spawn'
 beforeAll(initPhysics)
+// No base: this world holds only its ground, and the route from a base's landing runs through the base.
 for(const seed of [1,42])it(`keeps the hull clear through the island route on seed ${seed}`,()=>{
- const h=harness(9.81,false),data=generateTerrain(seed,defaultTerrainSettings()),sampler=new HeightSampler(data)
+ const h=harness(9.81,false),data=generateTerrain(seed,{...defaultTerrainSettings(),spaceBases:0}),sampler=new HeightSampler(data)
  h.terrain.heightAt=(x,z)=>sampler.heightAt(x,z);h.terrain.normalAt=(x,z,out)=>sampler.normalAt(x,z,out)
  h.terrain.liquidHeightAt=(x,z)=>lavaSurfaceAt(data.lava,x,z,0)
  createTerrainCollider(h.world,data);h.world.step()

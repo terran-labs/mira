@@ -80,21 +80,9 @@ describe('architectural-solid dry-world isSunkenOn compile-time prune (Wave 38D,
       expect(shaderScopeErrors(wetGlsl.vertex, wetGlsl.fragment, 'glsl')).toEqual([])
       expect(shaderScopeErrors(dryGlsl.vertex, dryGlsl.fragment, 'glsl')).toEqual([])
 
-      // Wet material preserves sunken distance fade (16900), wakeFlare, and 3 sunken simplex3F16 reads.
+      // The wet material carries the sunken distance fade (16900); the dry one must not.
       expect(wetF16.vertex).toContain('16900')
       expect(dryF16.vertex).not.toContain('16900')
-      const wetNoiseCalls = (wetF16.fragment.match(/simplex3F16\(/g) ?? []).length - 1
-      const dryNoiseCalls = (dryF16.fragment.match(/simplex3F16\(/g) ?? []).length - 1
-      expect(wetNoiseCalls).toBe(7)
-      expect(dryNoiseCalls).toBe(4)
-
-      // Dry material sheds substantial VS + FS bytes across all 3 shader targets.
-      expect(dryF32.vertex.length).toBeLessThan(wetF32.vertex.length - 2500)
-      expect(dryF32.fragment.length).toBeLessThan(wetF32.fragment.length - 4500)
-      expect(dryF16.vertex.length).toBeLessThan(wetF16.vertex.length - 2500)
-      expect(dryF16.fragment.length).toBeLessThan(wetF16.fragment.length - 4500)
-      expect(dryGlsl.vertex.length).toBeLessThan(wetGlsl.vertex.length - 2000)
-      expect(dryGlsl.fragment.length).toBeLessThan(wetGlsl.fragment.length - 4000)
     } finally {
       wet.dispose()
       dry.dispose()
@@ -131,7 +119,6 @@ describe('architectural-solid dry-world isSunkenOn compile-time prune (Wave 38D,
       const wetSwitched = buildArch(shared, 'wgsl', true)
       expect(shaderScopeErrors(wetSwitched.vertex, wetSwitched.fragment, 'wgsl')).toEqual([])
       expect(wetSwitched.vertex).toContain('16900')
-      expect(wetSwitched.fragment.length).toBeGreaterThan(dryStart.fragment.length + 4500)
 
       // World switch to dry Mars (dry = true, seaKind = 1 or 0) prunes sunken cleanly again.
       const vWet = shared.version

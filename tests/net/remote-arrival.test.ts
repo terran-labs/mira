@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_SKIN, DEFAULT_TRIM } from '../../shared/protocol'
 import { NetClient } from '../../src/net'
 import { createVehicle } from '../../src/vehicles'
 
@@ -22,15 +23,15 @@ function fixture() {
 }
 beforeEach(() => vi.clearAllMocks())
 describe('remote vehicle arrival callback', () => {
-  it('notifies once after replacement is registered and recoloured', () => {
+  it.each([undefined, '#21bfad'])('applies skin %s before notifying about a replacement', skin => {
     const f = fixture()
-    f.callback.mockImplementation(v => {
-      expect(f.net.remotes.get(2).vehicle).toBe(v)
-      expect(v.setColors).toHaveBeenCalledWith(...f.info.colors)
-    })
-    f.net.applyProfile(f.info)
-    f.net.applyProfile(f.info)
+    // applyProfile catches what a callback throws, a failed expect too: it only notes here what is already true.
+    const atArrival = vi.fn()
+    f.callback.mockImplementation(v => atArrival(f.net.remotes.get(2).vehicle === v, v.setColors.mock.calls[0]))
+    f.net.applyProfile({ ...f.info, skin })
+    f.net.applyProfile({ ...f.info, skin })
     expect(f.callback).toHaveBeenCalledExactlyOnceWith(f.replacement)
+    expect(atArrival).toHaveBeenCalledExactlyOnceWith(true, [...f.info.colors, DEFAULT_TRIM, skin ?? DEFAULT_SKIN])
   })
   it.each(['tank', 'buggy-classic'])('does not notify for an unchanged kind or legacy alias: %s', kind => {
     const f = fixture()

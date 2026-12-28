@@ -1,42 +1,79 @@
 ---
 name: mira-art-style
-description: Enforce Mira's visual craft, creature standards, photorealistic FX rules, smooth geometry, bioluminescence, and water transparency sorting across builders and reviewers.
+description: How anything a player sees in Mira is made and judged. Load before modeling, rigging, animating, texturing, shading, lighting or reviewing any creature, character, vehicle, plant, rock, structure, water, sky or effect, and before capturing frames for approval. Sets the bar, lists what must never ship and names the reference file for each job.
 ---
 
-# Mira Art Style & Visual Craft
+# Making things for Mira
 
-Read [docs/ART-STYLE.md](../../../docs/ART-STYLE.md) in full before creating or modifying meshes, particles, TSL shaders, terrain silhouettes, structures, creatures, lighting, or previews. Pair it with `mira-performance` and [docs/PERFORMANCE-STANDARDS.md](../../../docs/PERFORMANCE-STANDARDS.md): a look that cannot pay for itself at its shipping graphics level is not finished.
+## The bar, in the owner's words
 
-## Gold-Standard Benchmark
-- **Glowing manta rays** (`src/world/water/AbyssalFauna.ts`) set the visual bar: whimsical, photorealistic, performant on low-end hardware, fluid continuous anatomy, calm ambient presence with asynchronous low-frequency bioluminescent cascades, and seamless water absorption/refraction.
+> If I could devote an unlimited budget to this, I would want Mira's visuals to look every bit as good as Avatar, but with our own completely unique personality. Given that we have a finite budget, I'm trusting you to do the absolute best we can with what we have.
 
-## Creatures and Characters (`docs/ART-STYLE.md` Section 4)
-Every creature or character meets the manta bar before acceptance:
-- **Smooth form:** shared vertices with surface normals or unlit smooth gradients (no flat facets). Report before/after vertex and triangle counts without substantial increases. Provide a discrete far LOD when seen in numbers.
-- **Place and colour explicitly:** never displace from `positionLocal` on an `InstancedMesh` (Three.js applies the instance matrix first, acting in world space) and never read `instanceColor` in a colour node on an instanced-colour mesh (Three.js multiplies by it again).
-- **Bioluminescence:** one light colour per organism kind, night-gated through `bioGlow.ts`, individual tempo, reactive to behaviour and players, intensity capped.
-- **Motion and ground traces:** varied, intentional, deterministic from world seed and room clock (`crabPlan.ts`), strictly non-violent. Draw burrows/marks on the ground via scorch marks, never inside creature geometry.
-- **Acceptance evidence:** eye-level day, dusk, and night frames at desktop and phone sizes; a clip of each behaviour (already in motion on frame 1); one frame beside a manta under identical light; counts and frame cost (measured or stated unmeasured).
+Avatar is the bar for quality. It is never a design to copy: no blue people, no banshees, no floating mountains. What we take from it is the standard:
 
-## Non-Negotiable Visual Rules
+- a dense living world, where every view holds something growing, moving or resting;
+- plants and animals that belong to their ground, in colour, wetness and shape;
+- glow as part of the ecology: small, local, slow, and answering what touches it;
+- creatures with weight and intent, whose skin moves over a body.
 
-1. **Sci-fi precision vs. organic nature:**
-   - Monoliths, ramps, bridges, pads, and ruins use crisp bevelled basalt/obsidian geometry grounded cleanly into terrain (site aprons, bevelled wedge colliders, ground-creep moss/silt blending, grass exclusion).
-   - Natural boulders, reef mounds, cobbles, arches, and central mountains never use `flat: true`, flat per-face normals, or blocky low-poly facets. Weld smooth vertex normals and shade with world-space strata, grain, bump, crevice AO, and sediment.
+What makes it Mira: small round planets, each with its own rock, light and palette. Animals that are gentle, clever and a little funny. Machines among them that never hurt them. The style is whimsical and photorealistic at once (#707), and all of it runs on a phone.
 
-2. **Photorealistic FX and cutout ban (`docs/ART-STYLE.md` Section 7):**
-   - Build fire, heat, thermal updrafts, smoke, silt, and gear/charge FX from soft volumetric noise wisps, delicate heat shimmer, and fine pinpoint embers or particles.
-   - Strictly banned: opaque cartoon teardrop sprites, hard-edged cutout shapes, cover-blended billboard silhouettes, flat solid cones or discs, and blinding full-viewport muzzle flashes.
+## Read this file every time, then open what the job needs
 
-3. **Geometry-matched structure glows:**
-   - Every structure aura or particle field fits its host shape (for example, gentle dancing interior glow inside underwater rings, never a vertical light bar slicing through them; reserve vertical columns for vertical obelisks and spires).
+Paths are in this folder.
 
-4. **Water transparency and refraction draw order (`AGENTS.md` Section 5):**
-   - Every new transparent world mesh declares its water relation in the same change and pairs registration with `unregisterAcrossWater` in `dispose`: `'below'`, `'above'`, `'origin'`/`'auto'` (`src/world/water/acrossSurface.ts`), `attachWaterHalf` (`src/world/water/sideOfSurface.ts`) for batches spanning the waterline, or `mesh.userData.waterSortExempt = '<reason>'`. Vehicle parts are auto-sorted.
-   - Held by `waterSortOf`, `tests/water/transparent-water-sort-736.test.ts`, and dev console warnings (`[water] transparent mesh ...`). Fix every warning before handoff.
+| Job | Open |
+|---|---|
+| A new type of anything: generate it, or load a prepared mesh | [generate-or-load.md](generate-or-load.md) |
+| Any animal, person or character: form, skeleton, skin | [creatures-and-rigging.md](creatures-and-rigging.md) |
+| Anything that walks, looks, breathes or flies | [animation.md](animation.md) |
+| Fur, skin, stone, bark, glow, transparency, fire and smoke | [materials-and-textures.md](materials-and-textures.md) |
+| Plants, trees, rocks, and where anything meets the ground | [vegetation-and-ground.md](vegetation-and-ground.md) |
+| What it may cost, and what to spend first | [performance-on-phones.md](performance-on-phones.md) |
+| Before you show anyone | [proof-and-review.md](proof-and-review.md) |
+| Why a technique is here, with links | [sources.md](sources.md) |
 
-5. **Distance fog and occlusion (`AGENTS.md#distance-fog-and-occlusion`):**
-   - Use shared air evaluation (`src/world/weather/atmosphere.ts`) across lite, full, fallback, and LOD paths, composite by actual blend state, and hide occluded geometry with depth/culling rather than thicker fog.
+Then read the section for your subject in [docs/ART-STYLE.md](../../../docs/ART-STYLE.md), which holds the rulings world by world, and [docs/PERFORMANCE-STANDARDS.md](../../../docs/PERFORMANCE-STANDARDS.md). Vehicles also follow `src/vehicles/PATTERN.md`, and every vehicle that is fully generated today stays generated ([why](generate-or-load.md#vehicles-are-already-decided)); world code follows `src/world/AGENTS.md`.
 
-6. **Mandatory 3-variant preview gate:**
-   - Any rework of lava surface appearance, fire/smoke FX, cockpit geometry, or vehicle transform morphs must publish 3 distinct visual previews (`publish_preview` with `variantSet`) for owner selection before merging.
+**Every rule here is in force,** with its source beside it: a decision, an issue, a test or a measurement. The owner approved the rules numbered N1 to N26 together on 24 December 2026 (#1065).
+
+## Rules that always hold
+
+1. **Start by generating it.** Meshes, textures and motion are made at run time from code and a seed. For a new type of entity you may test a mesh we prepared ourselves against the generated one and recommend the better ([how](generate-or-load.md)). Shipping any file needs the owner's approval by name. Never a third party's mesh (`AGENTS.md`).
+2. **Nature has no facets.** Rock, plants, animals and hills are smooth, weathered and irregular. In the owner's words, "never ever use poly art style for anything" (#821). Sharp planes and crisp bevels belong to monoliths, ramps, bridges and machines.
+3. **Nothing suffers and nothing threatens.** Animals never show fear (`src/world/creatures/plan.ts`). They notice, get curious, step aside. Everything looks made for play and exploring, never military, violent or evil (#542).
+4. **One skin over a real skeleton (N1).** A creature is rigged properly, never assembled from stiff parts that turn against each other (#1065). No land animal in the game has this yet. The shared layer for it is being built on `feat/1065-creature-skin`; use that one.
+5. **Planted feet do not move.** A foot stands on one fixed point of the world until it lifts (`src/world/creatures/pose.ts`).
+6. **Plants, roots and rocks belong to the ground they stand in.** They blend into the terrain with no visible join (N15). Grass does this today. Trees do not yet (#1067).
+7. **Glow is small and local.** Tips, veins, a core. Never the whole surface (#1056).
+8. **Every transparent mesh declares its place in the water order** in the same change (`src/world/AGENTS.md`; held by `tests/water/transparent-water-sort-736.test.ts`).
+9. **Nothing is built in view.** Materials and pipelines are made under the loading cover (`tools/gl-error-probe.mjs`).
+10. **Separate levels of detail that are the same thing.** Near, middle and far have the same count, direction and length of every large part, with random numbers drawn in the same order at each. One hands over to the next over a moment, never in one frame (#1015; `docs/ART-STYLE.md` section 1). Never one mesh thinned.
+11. **Fire, smoke, heat and energy are soft volume.** No teardrop sprites, hard cutouts, solid cones or discs, no full-screen flash. A structure's glow fits the structure's shape (`docs/ART-STYLE.md` section 7).
+12. **Three previews before a merge** for any rework of lava, fire or smoke, cockpit geometry or a vehicle's transformation.
+13. **Everything shares the same air.** Fog and haze come from `src/world/weather/atmosphere.ts` at every level ([distance rules](../../../AGENTS.md#distance-fog-and-occlusion)).
+
+## What good looks like
+
+| Look at | Learn this | Do not learn this |
+|---|---|---|
+| Mountain goats, family C (look approved, #1065) | Form, coat, proportion, ages, face, resting behaviour | Its rig. The neck is one stiff piece and the head another; the long coat hides the joins |
+| Manta rays, the owner's gold standard (#707) | One continuous body, a wave through it, restrained light, almost no cost | Leaving lit animals unlit |
+| Rey's boot and shin (#905) | Skin weights shared by two bones, so a seam closes as it bends | The rest of that body, still mostly one bone a part |
+| Rey's tail and linen cape (#459) | One tapered form, cloth that hangs with weight | Rewriting a mesh on the CPU for a crowd |
+| Weathered granite boulders (#821) | Big rounded mass, joints, lichen, grit at the foot | |
+| Grass and seabed plants (`terrain.vegBlend`, #330) | The root is the ground's own colour and roughness | |
+
+## What must never ship
+
+- A neck, limb or tail that reads as a tube pushed into a body, as on the first mountain goats (#1065).
+- Hair or wool drawn as hard flat plates.
+- A tree whose bark does not match the ground it is planted in, glowing trees above all (#1067).
+- A plant that glows all over, or plants scattered evenly: "This looks like a forest painted with a splatter brush" (#1056).
+- A plant or limb that flattens like a sheet of paper when it bends (#710).
+- Structures or caves stamped from a template (#819).
+- Anything that hovers, sinks, slides, pops or shows its first second of start-up on camera.
+
+## Before you hand over
+
+Answer the self-check in [proof-and-review.md](proof-and-review.md). If any answer is no, the work is not ready. If a cost was not measured, write "not measured".

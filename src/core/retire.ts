@@ -20,6 +20,19 @@
  * how often the player changes level. A retired object also waits RETIRE_FRAMES drawn frames
  * first, so that its replacement has drawn and holds the same graph and pipeline. Geometry and
  * materials stay with the caller: shared materials must outlive their meshes.
+ *
+ * A graph that holds its object's own buffers can never have another user (#1247, the merged ground
+ * cover). Such an object says so with `userData.ownGraph`: it is then held for its pipeline alone,
+ * which the next one does share, and not for the life of the page.
+ *
+ * Hand a mesh here instead of calling its dispose(). Disposed first, it takes its shader with it before the
+ * replacement has drawn, and the player watches the shader being built again (#1058).
+ *
+ * This only helps where two meshes can share a shader at all. three (r187, canReferenceInstanceData in
+ * nodes/accessors/Instance.js) shares an instanced one only while the geometry's attributes plus the instance's
+ * own data (its matrix, its colour if it has one, last frame's matrix while motion vectors are drawn) fit in
+ * eight vertex buffers. One attribute past that gives every mesh a shader of its own, built when it is first
+ * seen, so count them before adding an attribute to scenery that is planted again and again.
  */
 import type { Object3D } from 'three/webgpu'
 
@@ -128,7 +141,7 @@ export function retiredCounts(): { pending: number; kept: number } {
 /** Whether this render object is the only user of its shared node graph or its pipeline. */
 function lastUser(renderer: RetireRenderer, ro: RenderObjectLike, shared: ReadonlySet<Used>): boolean {
   const nodes = renderer._nodes, pipelines = renderer._pipelines
-  const graph = nodes?.has(ro) ? nodes.get(ro).nodeBuilderState : undefined
+  const graph = !ro.object.userData?.ownGraph && nodes?.has(ro) ? nodes.get(ro).nodeBuilderState : undefined
   const pipeline = pipelines?.has(ro) ? pipelines.get(ro).pipeline : undefined
   return (!!graph && shared.has(graph) && graph.usedTimes <= 1) || (!!pipeline && pipeline.usedTimes <= 1)
 }

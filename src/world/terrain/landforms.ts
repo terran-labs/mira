@@ -30,8 +30,8 @@ const BIOME_ODDS: readonly Readonly<Record<PeakType, number>>[] = [
   { cone: 0.2, horn: 0.7, mesa: 0.1, crater: 0 }, // Alpine
   { cone: 0.4, horn: 0.2, mesa: 0.4, crater: 0 }, // Isles
   { cone: 0.2, horn: 0.5, mesa: 0, crater: 0.3 }, // Ice
-  { cone: 0.6, horn: 0.3, mesa: 0, crater: 0.1 }, // Obsidian
-  { cone: 0, horn: 0.1, mesa: 0.8, crater: 0.1 }, // Badlands
+  { cone: 0.6, horn: 0.3, mesa: 0, crater: 0.1 }, // Fire's obsidian country
+  { cone: 0, horn: 0.1, mesa: 0.8, crater: 0.1 }, // Mars' badlands
   { cone: 0.25, horn: 0, mesa: 0, crater: 0.75 }, // Moon
   { cone: 0.4, horn: 0, mesa: 0.5, crater: 0.1 }, // Mire
   { cone: 0.12, horn: 0, mesa: 0.43, crater: 0.45 }, // Ares IV: mesas and old craters, a few low shields

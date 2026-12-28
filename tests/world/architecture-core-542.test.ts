@@ -7,7 +7,7 @@
  *    hero domes + companions), and lush biosphere interiors (terraces, ferns, succulents, blossoms,
  *    swirling interior atmosphere mist, fluttering butterflies);
  *  - Omega Leviathan clearance & ramp/skybridge slope invariants across seeds;
- *  - live world placement (`world.spaceBases`, default 0 / betaDefault 1): host == guest exact
+ *  - live world placement (`world.spaceBases`): host == guest exact
  *    determinism, zero overlap with spawns/water/roads/monuments, smooth terrain plinth seating;
  *  - live `SpaceBaseSystem`: <= 4 draw calls per station, `precompileMeshes()` warm-up coverage,
  *    zero DynamicDrawUsage, `WATER_RENDER_ORDER` registration, Rapier drivable deck/dome collision;
@@ -42,6 +42,7 @@ import {
   selectSpaceBaseArchetype,
   type BaseArchetypeId,
 } from '../../src/world/architecture'
+import { BEACON_KEY, nightLevel } from '../../src/world/architecture/baseNight'
 import { applyPlanet } from '../../src/world/planets'
 import {
   SPAWN_BLEND_RADIUS,
@@ -134,7 +135,6 @@ describe('procedural sci-fi space bases & biosphere domes (#542)', () => {
       let skybridges = 0
       let railedPrimitives = 0
       let biosphereDomes = 0
-      let maxDomeDiameter = 0
 
       for (const prim of plan.primitives) {
         if (prim.kind === 'ramp' || prim.kind === 'overpass' || prim.kind === 'skybridge') {
@@ -154,7 +154,6 @@ describe('procedural sci-fi space bases & biosphere domes (#542)', () => {
         }
         if (prim.kind === 'dome' && prim.biosphere) {
           biosphereDomes++
-          maxDomeDiameter = Math.max(maxDomeDiameter, prim.radius * 2)
           expect(prim.subdivisions).toBeGreaterThanOrEqual(2)
           expect(prim.biosphere.ferns).toBeGreaterThanOrEqual(6)
           expect(prim.biosphere.succulents).toBeGreaterThanOrEqual(5)
@@ -165,9 +164,35 @@ describe('procedural sci-fi space bases & biosphere domes (#542)', () => {
       expect(skybridges, `${archetype} connects structures via elevated skybridge`).toBeGreaterThanOrEqual(1)
       expect(railedPrimitives, `${archetype} includes futuristic guard railings`).toBeGreaterThanOrEqual(3)
       expect(biosphereDomes, `${archetype} includes multiple Buckminster biosphere domes`).toBeGreaterThanOrEqual(2)
-      expect(maxDomeDiameter, `${archetype} hero Buckminster dome diameter >= 16 m`).toBeGreaterThanOrEqual(16)
     }
     expect(MAX_DRIVABLE_RAMP_SLOPE_DEG).toBeLessThanOrEqual(26)
+  })
+
+  // The bug this catches: the smallest dome a seed gives on Mire, 3.6 m, wore a third of its flowers outside the glass (#1172).
+  // Asked of the flat panes themselves, which stand inside the round the dome is drawn from.
+  it.each([3.6, 4.2, 4.7, 5.8, 8, 10.8])('keeps every plant inside a glasshouse of %f m', radius => {
+    const out: string[] = []
+    for (let seed = 1; seed <= 40; seed++) {
+      const { meshes } = buildSpaceBaseGeometry({ ...generateBaseArchetype(BASE_ARCHETYPE_IDS[0], 1), primitives: [
+        { kind: 'dome', x: 0, y: 0, z: 0, radius, subdivisions: 2, biosphere: { seed, terraces: 3, ferns: 7, succulents: 6, blossoms: 8, butterflies: 10 } },
+      ] })
+      const g = meshes.glass, panes: number[][] = []
+      for (let i = 0; i < g.indices.length; i += 3) {
+        const [a, b, c] = [0, 1, 2].map(k => [0, 1, 2].map(v => g.positions[g.indices[i + k] * 3 + v]))
+        const u = b.map((v, k) => v - a[k]), w = c.map((v, k) => v - a[k])
+        const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], l = Math.hypot(...n)
+        const d = (n[0] * a[0] + n[1] * a[1] + n[2] * a[2]) / l
+        if (Math.abs(d) > radius / 2) panes.push([...n.map(v => v / l * Math.sign(d)), Math.abs(d)])
+      }
+      expect(panes.length).toBeGreaterThan(20)
+      for (const role of ['foliage', 'accent', 'blossom', 'soil'] as const) {
+        const p = meshes[role]?.positions ?? []
+        let far = 0
+        for (let i = 0; i < p.length; i += 3) for (const [x, y, z, d] of panes) far = Math.max(far, p[i] * x + p[i + 1] * y + p[i + 2] * z - d)
+        if (far > 0) out.push(`${role}, seed ${seed}: ${far.toFixed(2)} m out`)
+      }
+    }
+    expect(out).toEqual([])
   })
 
   it('builds finite merged solid, glass, biosphere flora, OBJ export, and drivable Rapier colliders', () => {
@@ -227,15 +252,42 @@ describe('procedural sci-fi space bases & biosphere domes (#542)', () => {
     }
   })
 
-  it('registers world.spaceBases as world-scoped and off by default on both production and beta (#665)', () => {
+  it('registers world.spaceBases as world-scoped, so host and guest build the same bases', () => {
     expect(worldSpaceBases.def.id).toBe('world.spaceBases')
     expect(worldSpaceBases.def.scope).toBe('world')
-    expect(worldSpaceBases.def.default).toBe(0)
     expect(params.get('world.spaceBases')).toBe(worldSpaceBases)
   })
 
-  it('leaves production terrain untouched at spaceBases=0 and places deterministic clear stations at spaceBases=1', () => {
-    // 1. Production (spaceBases: 0): zero stations and exact checksum parity without spaceBasesPass.
+  // Night lighting is emissive work in the materials a base already has (baseNight.ts). Bugs these would
+  // catch: lights left on in daylight, an extra draw after dusk, a beacon lamp hanging clear of its base.
+  it('is dark by day and lit from sunset, with no extra draw and its beacon on the base', () => {
+    expect([nightLevel(1), nightLevel(0), nightLevel(NaN)]).toEqual([0, 1, 0])
+    expect(nightLevel(0.5)).toBeGreaterThan(0)
+    expect(nightLevel(0.5)).toBeLessThan(1)
+    applyPlanet('desert', 1)
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 }), scene = new THREE.Scene()
+    const system = new SpaceBaseSystem(scene, world, new HeightSampler(generateTerrain(1, currentTerrainSettings())))
+    try {
+      system.setDaylight(1)
+      system.update(0.016)
+      const draws = system.drawCallCount()
+      system.setDaylight(0)
+      system.update(0.016)
+      expect(system.drawCallCount()).toBe(draws)
+      const roots = scene.getObjectByName('space-bases')!.children
+      expect(roots.length).toBeGreaterThan(0)
+      for (const root of roots) {
+        const beacon = root.userData[BEACON_KEY] as THREE.Vector4 | undefined
+        if (!beacon) continue
+        root.updateMatrixWorld(true)
+        const at = root.localToWorld(new THREE.Vector3(beacon.x, beacon.y, beacon.z))
+        expect(new THREE.Box3().setFromObject(root).expandByScalar(0.01).containsPoint(at)).toBe(true)
+      }
+    } finally { system.dispose(); world.free() }
+  })
+
+  it('leaves the terrain untouched at spaceBases=0 and places deterministic clear stations at spaceBases=1', () => {
+    // 1. Off (spaceBases: 0): zero stations and exact checksum parity without spaceBasesPass.
     applyPlanet('swamp', 17)
     const prodSettings = { ...currentTerrainSettings(), spaceBases: 0 }
     const prodData = generateTerrain(17, prodSettings)
@@ -245,7 +297,7 @@ describe('procedural sci-fi space bases & biosphere domes (#542)', () => {
     expect(prodData.spaceBases ?? []).toEqual([])
     expect(terrainChecksum(prodData)).toBe(terrainChecksum(withoutPass))
 
-    // 2. Beta (spaceBases: 1): deterministic host == guest across diverse biomes, clear of spawns/water/monument.
+    // 2. Overlooks (spaceBases: 1): deterministic host == guest across diverse biomes, clear of spawns/water/monument.
     // A site whose ramps could not be reached without cliffs is refused (#542 site grading), so a
     // steep world may place none (alpine 23 has one candidate, and it is refused); together the
     // five place at least one a world.

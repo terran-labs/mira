@@ -8,6 +8,7 @@
 //   node tools/unshipped-report.mjs --untracked only branches not accounted for by beta or an open-issue state label
 //   node tools/unshipped-report.mjs --all      include branches already cleanly in the live beta and non-main lanes
 //   node tools/unshipped-report.mjs --json     machine-readable
+//     --patches=<file>  also save every patch identity read, for tools/lost-work-ledger.mjs
 //
 // A branch is accounted for when its issue is open and carries one of TRACKED_LABELS, or when it is
 // already in the live beta: since v26.12.1200 every beta ships from a release branch and main moves
@@ -15,17 +16,21 @@
 // Work merged to a release branch whose beta has not shipped is accounted for too, but shown as
 // ON release/beta-N, NOT LIVE YET: that branch carries the previous beta's record until it ships.
 // Branches whose issue is closed, missing, or unlabelled are the ones a coordinator must resolve.
+// Work kept on purpose after its issue closed is said so by a line of its own in a comment there:
+//   Parked: `<tip>` on `<branch>` (why it is kept)
+// It is listed in a group of its own and not counted, until the branch moves or the line is 14 days old.
 import { execFileSync } from 'node:child_process'
-import { realpathSync } from 'node:fs'
+import { realpathSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
-const TRACKED_LABELS = ['ready-to-merge', 'built-unshipped', 'needs-owner', 'later']
+const TRACKED_LABELS = ['ready-to-merge', 'built-unshipped', 'needs-owner', 'later', 'parked']
 // Lanes that are never meant to merge to main as they stand: filming overlays, release pins and
 // ledgers, throwaway studies and experiments. Listed with --all.
 // issue-media holds images that closed issues embed by raw URL: it never merges and must not be
 // deleted.
 const NOT_FOR_MAIN = /^origin\/(?:(?:cinema|film|release|study|exp|probe)\/|issue-media$)/
 const BETA_LEDGER_REF = /^(?:origin\/)?release\/beta-(\d+)(?:-ledger)?$/
+const PARKED_DAYS = 14 // then a Parked line has to be written again in a new comment, as on the lost-work page (#1063)
 const BETA_VERSION_RE = /^v(\d+)\.(\d+)\.(\d+)$/
 
 /** Compare Mira calendar beta versions (`v26.12.2000` > `v26.12.1800`). */
@@ -173,7 +178,7 @@ export function stateOf(number, issue, beta, issuesKnown = true, next = null) {
   const tracked = issue && issue.state === 'OPEN' ? labels.filter((l) => TRACKED_LABELS.includes(l)) : []
   if (beta) {
     // In the beta, the issue should say it was accepted: only built-unshipped means it has not caught up.
-    const stale = tracked.length > 0 && !tracked.includes('ready-to-merge') && !tracked.includes('needs-owner')
+    const stale = tracked.includes('built-unshipped') && !tracked.includes('ready-to-merge') && !tracked.includes('needs-owner')
     return { state: `ON BETA ${beta}${stale ? ', ISSUE SAYS BUILT-UNSHIPPED' : ''}`, tracked: true }
   }
   if (next) return { state: `ON ${next}, NOT LIVE YET`, tracked: true }
@@ -186,6 +191,15 @@ export function stateOf(number, issue, beta, issuesKnown = true, next = null) {
 }
 
 /**
+ * The Parked lines in issue comments, { body, association, by, at }, by somebody of this repository. The line stands alone.
+ * The same rule as the lost-work page's (#1063), kept in this file because the report is also run as a single copy.
+ */
+export function parkedLines(comments) {
+  return comments.filter((c) => ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.association)).flatMap((c) =>
+    [...c.body.matchAll(/^\s*(?:[-*]\s+)?Parked:\s*`?([0-9a-f]{7,40})`?\s+on\s+`?([^\s`]+)`?\s+\((.+)\)\.?\s*$/gm)].map((m) => ({ tip: m[1], branch: m[2], why: m[3], by: c.by, at: c.at })))
+}
+
+/**
  * The issue a branch names: NAME_ISSUES, else a leading 1-to-4-digit issue number directly after
  * the lane prefix (e.g. `fix/4-buggy-real-ground-stability`), else the first standalone 2-to-4-digit
  * run in its path (so trailing part numbers like `fix/foo-part-2` do not false-match `#2`).
@@ -195,6 +209,8 @@ export function issueOf(branch) {
   if (name in NAME_ISSUES) return NAME_ISSUES[name]
   // perf/wave-819 and perf/gpu-wave-52 carry performance wave numbers, not issue numbers.
   if (/^perf\/(gpu-)?wave-/.test(name)) return null
+  // preview/1224-everything-3 is the third build of 24 December with everything in it, not issue 1224.
+  if (/^preview\/\d{4}-everything/.test(name)) return null
   const leading = name.match(/^[^/]+\/([1-9]\d{0,3})(?=$|[/\-_])/)
   if (leading) return Number(leading[1])
   const match = name.match(/(?:^|[/\-_])(\d{2,4})(?=$|[/\-_])/)
@@ -218,12 +234,15 @@ try {
 
 const refs = run('git', [
   'for-each-ref', '--no-merged=origin/main',
-  '--format=%(refname:short)\t%(objectname:short)\t%(committerdate:short)\t%(subject)',
+  '--format=%(refname:short)\t%(objectname:short)\t%(committerdate:short)\t%(objectname)\t%(committerdate:unix)\t%(subject)',
   'refs/remotes/origin',
 ]).trim().split('\n').filter(Boolean).map((line) => {
-  const [branch, tip, date, subject] = line.split('\t')
-  return { branch, tip, date, subject }
+  const [branch, tip, date, sha, at, ...subject] = line.split('\t')
+  return { branch, tip, date, sha, at: Number(at), subject: subject.join('\t') }
 }).filter((r) => r.branch !== 'origin/HEAD' && (args.has('--all') || !NOT_FOR_MAIN.test(r.branch)))
+
+// Said first, on stderr: once, while git was repacking this repository, the reading took nine minutes.
+console.error(`unshipped-report: reading ${refs.length} branches, usually less than a minute`)
 
 // One request for every issue, open and closed, instead of one per branch.
 let issues = new Map()
@@ -252,22 +271,62 @@ if (liveBeta && isBetaLedgerRef(liveBeta.ref)) {
     if (record && run('git', ['rev-list', '--count', `${liveBeta.commit}..${record}`]).trim() === '1') liveTarget = record
   } catch { /* keep the beta's own commit as the only target */ }
 }
-const baseRef = releaseRef ?? liveTarget ?? 'origin/main'
+// By hash from here on: a tip that somebody fetches while this reads is not in what was read.
+const commitOf = (rev) => run('git', ['rev-parse', `${rev}^{commit}`]).trim()
+const live = liveTarget && commitOf(liveTarget), release = releaseRef && commitOf(releaseRef)
+const base = release ?? live ?? commitOf('origin/main')
+
+// Every commit these branches and the beta reach, read twice: once for its parents, once for the
+// identity of its patch (what `git cherry` compares). Asking `git cherry` and `git rev-list` about each
+// branch walked the same thousands of commits hundreds of times: 95 s here on 24 December 2026 (#1063).
+const reach = [base, live, ...refs.map((r) => r.sha)].filter(Boolean).join('\n') + '\n'
+const read = (command) => execFileSync('/bin/sh', ['-c', command], { input: reach, encoding: 'utf8', maxBuffer: 256 << 20 })
+  .trim().split('\n').filter(Boolean).map((line) => line.split(' '))
+const parents = new Map(read('git rev-list --parents --stdin').map(([commit, ...from]) => [commit, from]))
+const patches = new Map(read('git log --no-merges --no-ext-diff --no-textconv --format="commit %H" -p --stdin | git patch-id --stable').map(([id, commit]) => [commit, id]))
+const save = process.argv.find((a) => a.startsWith('--patches='))
+if (save) writeFileSync(save.slice('--patches='.length), [...new Set(patches.values())].join('\n'))
+
+/** `tip` and every ancestor of it, without entering `stop`. */
+function ancestors(tip, stop = new Set()) {
+  const seen = new Set(), queue = [tip]
+  while (queue.length) {
+    const commit = queue.pop()
+    if (seen.has(commit) || stop.has(commit) || !parents.has(commit)) continue
+    seen.add(commit)
+    queue.push(...parents.get(commit))
+  }
+  return seen
+}
+const patchesOf = (commits) => [...commits].filter((c) => parents.get(c).length < 2).map((c) => patches.get(c))
+/** Everything a target holds. One that was not read would hold nothing, and every branch would be called unshipped. */
+function reachOf(target) {
+  if (parents.has(target)) return ancestors(target)
+  console.error(`unshipped-report: FAILED, nothing was checked. Git did not list ${target}.`)
+  process.exit(2)
+}
 
 /** A test for "target already has this branch": its tip is an ancestor, or every commit is there by patch. */
 function holds(target) {
   if (!target) return () => false
-  const merged = new Set()
-  try {
-    for (const ref of run('git', ['for-each-ref', '--merged', target, '--format=%(refname:short)', 'refs/remotes/origin']).trim().split('\n')) merged.add(ref)
-  } catch { /* fall through to the patch check */ }
-  return ({ branch, tip }) => {
-    if (merged.has(branch)) return true
-    try { return !run('git', ['cherry', target, tip]).split('\n').some((l) => l.startsWith('+')) } catch { return false }
+  const inTarget = reachOf(target), everThere = new Set(patchesOf(inTarget))
+  return ({ sha }) => {
+    if (inTarget.has(sha)) return true
+    const own = patchesOf(ancestors(sha, inTarget))
+    // Git gives a commit that changes nothing no patch identity: it answers those itself.
+    if (own.includes(undefined)) {
+      try { return !run('git', ['cherry', target, sha]).split('\n').some((l) => l.startsWith('+')) } catch { return false }
+    }
+    if (!own.every((id) => everThere.has(id))) return false
+    // As in `git cherry`, only a commit the branch lacks counts: a patch put back after a revert is
+    // not mistaken for the one that was reverted.
+    const inBranch = ancestors(sha), theirs = new Set(patchesOf([...inTarget].filter((c) => !inBranch.has(c))))
+    return own.every((id) => theirs.has(id))
   }
 }
-const isLive = holds(liveTarget)
-const isOnRelease = holds(releaseRef)
+const isLive = holds(live)
+const isOnRelease = holds(release)
+const inBase = reachOf(base)
 
 const rows = refs.map((r) => {
   const number = issueOf(r.branch)
@@ -275,10 +334,34 @@ const rows = refs.map((r) => {
   const labels = issue ? issue.labels.map((l) => l.name) : []
   const beta = isLive(r) ? liveBeta.version : null
   const next = !beta && isOnRelease(r) ? releaseRef.replace(/^origin\//, '') : null
-  const ahead = beta || next ? 0 : Number(run('git', ['rev-list', '--count', `${baseRef}..${r.branch}`]).trim())
+  const ahead = beta || next ? 0 : ancestors(r.sha, inBase).size
   const { state, tracked } = stateOf(number, issue ? { state: issue.state, labels } : null, beta, issues.size > 0, next)
   return { ...r, ahead, issue: number, title: issue?.title ?? '', labels, beta, next, state, tracked }
 }).sort((a, b) => Number(a.tracked) - Number(b.tracked) || b.date.localeCompare(a.date))
+
+// A closed issue accounts for nothing by itself, but a Parked line on it does, for this branch at this tip.
+const shut = rows.filter((r) => r.state === 'ISSUE CLOSED, BRANCH UNMERGED')
+const lines = parkedLines(commentsOn([...new Set(shut.map((r) => r.issue))])).filter((l) => Date.now() - l.at <= PARKED_DAYS * 86_400_000).sort((x, y) => y.at - x.at)
+for (const r of shut) {
+  const line = lines.find((l) => `origin/${l.branch}` === r.branch && r.sha.startsWith(l.tip))
+  if (line) Object.assign(r, { state: `ISSUE CLOSED, PARKED ${new Date(line.at).toLocaleDateString('sv-SE')}`, tracked: true, parkedAt: new Date(line.at).toISOString() })
+}
+
+/** The last 100 comments on each of these issues. When GitHub does not answer there are none, and nothing is excused. */
+function commentsOn(numbers) {
+  const found = []
+  try {
+    for (let i = 0; i < numbers.length; i += 40) {
+      const query = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){${numbers.slice(i, i + 40).map((n) => `i${n}:issue(number:${n}){comments(last:100){nodes{body createdAt authorAssociation author{login}}}}`).join(' ')}}}`
+      const { data } = JSON.parse(run('gh', ['api', 'graphql', '-F', 'owner={owner}', '-F', 'name={repo}', '-f', `query=${query}`]))
+      for (const issue of Object.values(data.repository)) found.push(...issue.comments.nodes.map((c) => ({ body: c.body, association: c.authorAssociation, by: c.author?.login ?? null, at: Date.parse(c.createdAt) })))
+    }
+    return found
+  } catch (error) {
+    console.error(`unshipped-report: could not read the comments on closed issues (${error.message.split('\n')[0]}); parked work on them is counted`)
+    return []
+  }
+}
 
 // Default view omits branches already cleanly in the live beta (still surfacing stale
 // `ISSUE SAYS BUILT-UNSHIPPED` flags) so genuinely unshipped work is immediately visible.
@@ -291,9 +374,15 @@ const shown = args.has('--untracked')
 if (args.has('--json')) {
   console.log(JSON.stringify(shown, null, 2))
 } else {
-  for (const r of shown) {
+  const print = (r) => {
     const issue = r.issue === null ? '-' : `#${r.issue}`
     console.log(`${r.date}  ${r.tip}  +${String(r.ahead).padEnd(3)} ${issue.padEnd(5)} ${r.state.padEnd(46)} ${r.branch.replace(/^origin\//, '')}`)
+  }
+  shown.filter((r) => !r.parkedAt).forEach(print)
+  const parked = rows.filter((r) => r.parkedAt)
+  if (parked.length) {
+    console.log(`\n${parked.length} parked by a line on a closed issue, not counted below. The line holds until the branch moves, ${PARKED_DAYS} days at most.`)
+    if (!args.has('--untracked')) parked.forEach(print)
   }
   const untracked = rows.filter((r) => !r.tracked).length
   const onBeta = rows.filter((r) => r.beta).length

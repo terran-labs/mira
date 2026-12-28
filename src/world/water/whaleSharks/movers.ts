@@ -10,13 +10,13 @@ import { grappleMayHook, isWhaleSharkCollider, whaleSharkOf } from './bodies'
 import { activeWhaleSharks as active } from './active'
 
 const playerMovers: BungeeMovers = {
-  refuses: handle => !grappleMayHook(handle),
-  catch: (handle, at) => active?.catchAt(handle, at) ?? null,
+  refuses: handle => !grappleMayHook(handle) || (active ? !active.mayPlayerHook(handle) : false),
+  catch: (handle, at) => (active && active.mayPlayerHook(handle) ? active.catchAt(handle, at) : null),
   anchor: (key, local, pos, vel) => active?.anchorAt(key, local, pos, vel) ?? false,
   held: (key, on) => active?.setHooked(Math.floor(key / 64), key % 64, on),
 }
 
-/** For a player's Bungee: adults hook, young refuse. */
+/** For a player's Bungee: adults hook once they greet and invite (#1150); young and uninvited adults refuse cleanly. */
 export function whaleSharkMovers(): BungeeMovers {
   return playerMovers
 }
@@ -32,7 +32,7 @@ export function botWhaleSharkMovers(required: () => number | undefined): BungeeM
     },
     catch: (handle, at) => {
       const shark = whaleSharkOf(handle)
-      const hit = shark?.adult ? playerMovers.catch(handle, at) : null
+      const hit = shark?.adult ? active?.catchAt(handle, at) ?? null : null
       return shark && hit && hit.key === required() && hit.local[0] <= -0.18 * shark.length ? hit : null
     },
   }

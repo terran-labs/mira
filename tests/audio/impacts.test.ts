@@ -29,25 +29,25 @@ describe('crash watcher', () => {
     // Braking hard: a quarter of a metre per second in a step.
     expect(watch.step(at(0.33), going(19.75), 1 / 60)).toBe(0)
     // A wall.
-    expect(watch.step(at(0.66), going(2), 2 / 60)).toBeCloseTo(17.75)
+    expect(watch.step(at(0.66), going(2), 1 / 60)).toBeCloseTo(17.75)
   })
   it('counts a bounce off the same wall once', () => {
     const watch = new CrashWatcher()
     watch.step(at(0), going(20), 0)
     expect(watch.step(at(0.3), going(0), 0.016)).toBe(20)
-    expect(watch.step(at(0.3), going(-6), 0.033)).toBe(0)
-    expect(watch.step(at(0.2), going(4), 0.5)).toBe(10)
+    expect(watch.step(at(0.3), going(-6), 0.017)).toBe(0)
+    expect(watch.step(at(0.2), going(4), 0.47)).toBe(10)
   })
   it('does not mistake a respawn or a wrap of the world for a crash', () => {
     const watch = new CrashWatcher()
     watch.step(at(0), going(30), 0)
     expect(watch.step(at(500), going(0), 0.016)).toBe(0)
-    expect(watch.step(at(500), going(0), 0.033)).toBe(0)
+    expect(watch.step(at(500), going(0), 0.017)).toBe(0)
   })
   it('stays quiet when another system has already made the sound', () => {
     const watch = new CrashWatcher()
     watch.step(at(0), going(20), 0)
-    watch.suppress(0.01)
+    watch.suppress()
     expect(watch.step(at(0.3), going(0), 0.016)).toBe(0)
   })
   it('starts clean after a reset', () => {

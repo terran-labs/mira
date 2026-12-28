@@ -1,0 +1,70 @@
+import type { RecipeId } from '../../shared/recipes'
+
+/** One name a link accepts. */
+export interface MeetEntry {
+  /** The planet it is met on. The lobby offers it, and the animal lives in its public world: that is where a plain link goes. */
+  planet: RecipeId
+  /** Who lives there, as its planet's card says it before "here" (`LinkStart.says`): "Polar bears live". */
+  lives: string
+  /** True when the link begins on the seabed, where buoyant saved craft would float away before the visitor drives (#1259). */
+  underwater?: boolean
+}
+/**
+ * Every animal the link accepts: only those that are in this build. The lobby reads this table, so it imports no family.
+ *
+ * To add one, in the change that brings its family: its line here, and its answer in the family's `whereabouts(animal, t)`
+ * (WorldFaunaHandle), which is `planWhereabouts` for one that follows a creature plan. One under `MEET_SMALL` tall is given the
+ * lower lens, and says `keep`, since a vehicle may stand nearer to it than to a bear; one that is long for its height says `long`.
+ * A family that looks for its place while the world is made ready finishes that when it is asked, since the start is chosen once
+ * and the world is made ready round it. meet-any-1065.test.ts then asks every name here of its planet's public world, and fails
+ * for one that nobody there answers to, or that is a speck on a phone. A link to an animal of another world names that world
+ * itself (`?planet=&seed=&meet=`), and needs the same two things. For a swimmer the vehicle stays on shore.
+ *
+ * A family that is met as one says how many of it are to be in the picture (`company`), and one that may not have room for a vehicle
+ * beside it says who else is met (`instead`).
+ */
+export const MEET = {
+  yeti: { planet: 'ice', lives: 'A Yeti family lives' },
+  'polar-bear': { planet: 'ice', lives: 'Polar bears live' },
+  tortoise: { planet: 'volcanic', lives: 'Tortoises live' },
+  glasswing: { planet: 'volcanic', lives: 'Glasswings roost' },
+  emberling: { planet: 'volcanic', lives: 'Emberlings warm their feathers' },
+  chime: { planet: 'volcanic', lives: 'A Chime sings' },
+  capybara: { planet: 'swamp', lives: 'Capybaras live' },
+  manatee: { planet: 'swamp', lives: 'Manatees live' },
+  'dust-skimmer': { planet: 'ares', lives: 'Dust skimmers glide' },
+  'rust-tumbler': { planet: 'ares', lives: 'Rust tumblers roll' },
+  bigfoot: { planet: 'alpine', lives: 'Bigfoot lives' },
+  elk: { planet: 'alpine', lives: 'Elk live' },
+  'mire-gecko': { planet: 'swamp', lives: 'The geckos play Swamp strut' },
+  waft: { planet: 'swamp', lives: 'Two Wafts tend their garden' },
+  'desert-lizard': { planet: 'desert', lives: 'Desert lizards play' },
+  'lizard-surf': { planet: 'desert', lives: 'Lizards ride fallen leaves' },
+  'garden-eel': { planet: 'archipelago', lives: 'Garden eels live', underwater: true },
+  octopus: { planet: 'archipelago', lives: 'A day octopus lives', underwater: true },
+  pufferfish: { planet: 'archipelago', lives: 'Pufferfish rake sand circles', underwater: true },
+  'whale-shark': { planet: 'archipelago', lives: 'Whale sharks cruise the deep water', underwater: true },
+} as const satisfies Record<string, MeetEntry>
+export type MeetAnimal = keyof typeof MEET
+export const MEET_ANIMALS = Object.keys(MEET) as MeetAnimal[]
+
+/** The animal a link names, however it is typed, or undefined when it names none we know. */
+export function meetAnimal(raw: string | null | undefined): MeetAnimal | undefined {
+  const name = raw?.trim().toLowerCase().replace(/[\s_]+/g, '-') ?? ''
+  return MEET_ANIMALS.find(animal => animal === name)
+}
+
+export const CYBER_MEET = { planet: 'ares', vehicle: 'cyber', config: 0 } as const
+export const MEET_LINKS = [CYBER_MEET.vehicle, ...MEET_ANIMALS] as const
+
+/** Only a public Mars invitation skips the lobby. Never replace a room, saved world or other planet. */
+export function directMeet(query: URLSearchParams) {
+  if (['room', 'seed', 'world', 'forge'].some(key => query.has(key))) return undefined
+  const planet = query.get('planet')?.trim().toLowerCase()
+  if (planet && planet !== CYBER_MEET.planet) return undefined
+  const raw = query.get('meet')
+  if (raw?.trim().toLowerCase() === CYBER_MEET.vehicle) return CYBER_MEET
+  // Mars has no lobby globe. Open a wildlife invitation there in the Buggy.
+  const animal = meetAnimal(raw)
+  if (animal && MEET[animal].planet === 'ares') return { planet: 'ares', vehicle: 'buggy', config: 0 } as const
+}

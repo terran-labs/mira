@@ -3,15 +3,21 @@ import { LANDMARK_DEFAULT_COLORS, landmarkTier, type LandmarkKind, type Landmark
 import type { Terrain, TerrainLandmark } from '../world/Terrain'
 import type { MapSurface } from '../world/terrain/mapColours'
 import { params } from '../../shared/params'
+import { drain } from '../core/sliced'
+import { activeTropicWhales } from '../world/creatures/seaFauna/activeWhales'
 import { activeWhaleSharks } from '../world/water/whaleSharks/active'
+import { murmurMarkPath } from '../world/murmur/mark'
 import type { WildlifeMarkKind } from '../world/wildlifeMarks'
 import {
-  mapBots, mapCutaway, mapFlares, mapHill, mapNorth, mapPlayers, mapPole, mapRim, mapRing, mapSelf, mapUnderground,
+  mapBots, mapCutaway, mapFlares, mapGuide, mapHill, mapNorth, mapPlayers, mapPole, mapRim, mapRing, mapSelf, mapUnderground,
   mapSurfBreaks, mapTag, mapWhaleSharks, mapWildlife, mapZorb, showLandmark, surfaceIds, surfaceSelection,
 } from './minimapLayers'
 import { WhaleSharkMarks } from './whaleSharkMarks'
 import { WildlifeMarks } from './wildlifeMarks'
 import { MapCutaways } from './mapCutaways'
+import { MapOpenWater } from './mapOpenWater'
+
+import { guideColor, guideHue } from '../world/guide/params'
 
 export { LANDMARK_DEFAULT_COLORS, landmarkTier, type LandmarkKind, type LandmarkTier }
 
@@ -36,6 +42,8 @@ export interface MapEntity {
   /** Whoever is "it" in Tag. */
   it?: boolean
   zorbed?: boolean
+  /** The viewer hears this player speaking in room voice (#852): a ring in their colour. */
+  speaking?: boolean
   self?: boolean
 }
 /** Only filters the marker list the room already permits. */
@@ -54,12 +62,23 @@ export function mapPoint(x: number, z: number, size: number, pixels: number): [n
   return [(x / size + .5) * pixels, (z / size + .5) * pixels]
 }
 /**
+ * Where the baked ground tile's corner sits, in tile pixels within (-pixels, 0], so that world
+ * coordinate `c` is at the middle of the map. The one scroll of the map (#1005): the ground
+ * picture is drawn at exactly this offset and every mark is placed from the same centre in the
+ * same draw, so a fixed place stays under its mark. Never round it. A whole-pixel scroll made the
+ * picture hop a tile pixel at a time (12.8 m on a 2048 m world) under marks that glided.
+ */
+export function mapScroll(c: number, size: number, pixels: number): number {
+  const p = (c / size + .5) * pixels
+  return -((((p - pixels * .5) % pixels) + pixels) % pixels)
+}
+/**
  * Luma (sRGB, 0 to 1) a world's map colours are fitted into, hue and saturation kept. Marks
  * are at least luma .5 with dark outlines, so on pale ice and bright lava alike they stand
  * out from a map no brighter than MAP_LUMA[1].
  */
 export const MAP_LUMA = [.16, .55] as const
-type MapTerrain = Pick<Terrain, 'size' | 'heightAt' | 'mapColourAt' | 'liquidKindAt'>
+type MapTerrain = Pick<Terrain, 'size' | 'heightAt' | 'viewHeightAt' | 'mapColourAt' | 'liquidKindAt'>
 /**
  * The map's picture, sampled once per world (and again when its sea changes); drawing marks
  * never resamples. With Terrain.mapColourAt it is the world's own colours under a hillshade
@@ -67,6 +86,10 @@ type MapTerrain = Pick<Terrain, 'size' | 'heightAt' | 'mapColourAt' | 'liquidKin
  * with water and lava where the terrain says they are.
  */
 export function heightPixels(terrain: MapTerrain, pixels: number, layers?: MapSurface): Uint8ClampedArray {
+  return drain(heightPixelSteps(terrain, pixels, layers))
+}
+/** The same a row at a time. */
+function* heightPixelSteps(terrain: MapTerrain, pixels: number, layers?: MapSurface): Generator<undefined, Uint8ClampedArray> {
   const total = pixels * pixels
   const heights = new Float32Array(total)
   const hasMapColour = typeof terrain.mapColourAt === 'function'
@@ -81,7 +104,8 @@ export function heightPixels(terrain: MapTerrain, pixels: number, layers?: MapSu
     const row = z * pixels
     for (let x = 0; x < pixels; x++) {
       const wx = ((x + .5) * invPixels - .5) * size
-      const value = terrain.heightAt(wx, wz)
+      // From above, shade the hill over a magma chamber. The heightfield there is its buried floor.
+      const value = terrain.viewHeightAt?.(wx, wz, Infinity) ?? terrain.heightAt(wx, wz)
       const height = Number.isFinite(value) ? value : 0
       heights[row + x] = height
       if (height < min) min = height
@@ -91,6 +115,7 @@ export function heightPixels(terrain: MapTerrain, pixels: number, layers?: MapSu
         liquids[row + x] = lk === 'water' ? 1 : lk === 'lava' ? 2 : 0
       }
     }
+    yield
   }
   const out = new Uint8ClampedArray(total * 4)
   const invSpan = 1 / Math.max(1, max - min), step = size * invPixels
@@ -153,6 +178,7 @@ export function heightPixels(terrain: MapTerrain, pixels: number, layers?: MapSu
       const o = i * 4
       out[o] = r; out[o + 1] = g; out[o + 2] = b; out[o + 3] = 255
     }
+    yield
   }
   return out
 }
@@ -176,6 +202,13 @@ const CROWD = 6
 const REDRAW_TURN = .05
 /** Cap turning 2D canvas redraws to 20 Hz while CSS transforms keep tracking at 60/120 Hz. */
 const TURN_REDRAW_MS = 50
+/**
+ * How far (device pixels) the map may scroll under the player before both layers are redrawn.
+ * A quarter pixel is below what an eye can follow, so the scroll is smooth at any speed. This adds
+ * redraws while the player moves; the ten a second in update(), which keep other vehicles' marks
+ * and fading flares current, still run when parked (#1005: that timer had been the only clock).
+ */
+const MOVE_REDRAW_PX = .25
 
 /** CIE L* (0..100) to relative luminance (0..1). */
 function luminance(lightness: number): number {
@@ -372,7 +405,7 @@ export function markColor(hex: string | undefined): string {
 
 /** Pooled per-entity state; filled at the network rate, read at the draw rate. */
 interface Slot {
-  x: number; z: number; heading: number; kind: MapKind; it: boolean; self: boolean; zorbed: boolean
+  x: number; z: number; heading: number; kind: MapKind; it: boolean; self: boolean; zorbed: boolean; speaking: boolean
   feature?: TerrainLandmark['feature']
   landmark: LandmarkKind; tier: LandmarkTier
   color: string; shades: readonly string[]; accent: string
@@ -385,9 +418,18 @@ interface Slot {
   /** A flare's remaining life, 1 new to 0 gone. */
   life: number
 }
-const newSlot = (): Slot => ({ x: 0, z: 0, heading: 0, kind: 'person', it: false, self: false, zorbed: false, landmark: 'monument', tier: 2, color: '', shades: [], accent: '', rawColor: '', rawAccent: undefined, rawKind: undefined, rawLandmark: undefined, place: { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }, look: { radius: 0, alpha: 0 }, priority: 0, shown: false, fade: 1, crowd: false, life: 1 })
+const newSlot = (): Slot => ({ x: 0, z: 0, heading: 0, kind: 'person', it: false, self: false, zorbed: false, speaking: false, landmark: 'monument', tier: 2, color: '', shades: [], accent: '', rawColor: '', rawAccent: undefined, rawKind: undefined, rawLandmark: undefined, place: { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }, look: { radius: 0, alpha: 0 }, priority: 0, shown: false, fade: 1, crowd: false, life: 1 })
 
+const GUIDE_EDGE = 'rgba(14, 9, 2, .8)'
 const IT = '#9dff8a', HAIRLINE = 'rgba(4, 10, 18, .55)'
+/** The sky floor's orbit, map units from the mark's centre: x, y pairs round an oval leaning up to the right. */
+const orbitAt = (a: number): [number, number] => {
+  const x = 9.2 * Math.cos(a), y = 4 * Math.sin(a), c = Math.cos(.49), s = Math.sin(.49)
+  return [x * c + y * s, y * c - x * s]
+}
+const ORBIT = Array.from({ length: 28 }, (_, i) => orbitAt(i / 28 * Math.PI * 2)).flat()
+/** x, y and radius of its stones: the centre, the larger world at the upper right and the smaller across from it. */
+const ORBIT_STONES = [0, 0, 2.7, ...orbitAt(-.35), 2.5, ...orbitAt(2.55), 1.6]
 /** The marks' tight shadow's opacity (Minimap.shadow), and the rim tick's dark edge's, of HAIRLINE. */
 const MARK_SHADOW = .3, RIM_EDGE = .8
 /** Mix steps from the paint toward black (negative) or white (positive): the facet shades. */
@@ -434,9 +476,14 @@ export class Minimap {
   private readonly sharkMarks = new WhaleSharkMarks()
   private readonly wildlifeMarks = new WildlifeMarks()
   private readonly cutaways = new MapCutaways()
-  private readonly sharkPlace: MarkPlace = { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }
+  private readonly openWater = new MapOpenWater()
+  private readonly seaPlace: MarkPlace = { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }
   private readonly wildlifePlace: MarkPlace = { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }
   // Build wildlife silhouettes once with the map, before play.
+  private readonly greatWhale = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-4.7 3.9Q-7 0 -6.4 -7.6Q-5 -3.2 -2.2 -2.1Q-5.3 -5.6 -5.1 -8.5Q-4.6 -10.5 -1.3 -9.2Q3 -7 5.8 3.6Q3 2.3 .2 3.9Q-1.3 5 -4.7 3.9ZM1.4 .1A1.25 1.25 0 1 0 -1.1 .1A1.25 1.25 0 1 0 1.4 .1Z' +
+    'M-10 7Q-7 4.2 -3.6 6Q-.9 7.6 1.8 5.9Q4.2 4.3 6.6 5.6L10 7Q7.8 8.9 4.8 7.8Q3.7 7.2 1.8 8.3Q-1 10 -4 8.4Q-6 7.3 -7.6 8Z' +
+    'M5.8 -10L6.8 -7.6L9.2 -6.6L6.8 -5.6L5.8 -3.2L4.8 -5.6L2.4 -6.6L4.8 -7.6Z')
   private readonly shark = typeof Path2D === 'undefined' ? null : new Path2D(
     'M-7 0 Q-6 -2 -2 -2 L0 -4.8 L1 -2 Q3 -1.6 4 -.6 L7 -4 L6 0 L7 3.5 L4 .7 Q2 1.8 0 2 L-1 4 L-3 2 Q-7 2 -7 0Z')
   // Mule deer stag: sculpted head with flared ears plus crisp dichotomous Y-forked antlers.
@@ -449,8 +496,60 @@ export class Minimap {
   private readonly elkAntlers = typeof Path2D === 'undefined' ? null : new Path2D(
     'M1.6 -.5 Q3.8 -2.8 6.4 -4.8 Q8.2 -6.2 9.2 -8.4 M4.4 -3.2 L3.4 -6.8 M6.4 -4.8 L6.2 -8.8 ' +
     'M-1.6 -.5 Q-3.8 -2.8 -6.4 -4.8 Q-8.2 -6.2 -9.2 -8.4 M-4.4 -3.2 L-3.4 -6.8 M-6.4 -4.8 L-6.2 -8.8')
+  // Long arms and a full stride distinguish him from both bear and Yeti heads.
+  private readonly bigfoot = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M.2 -7 Q1.4 -10.4 4.1 -8.6 L5.8 -5.8 L4 -4.8 L5.5 -2.8 L8.9 -.8 Q10.5 2.1 7.9 2 L4 -.3 L2 -2 ' +
+    'L1.9 .3 L4.7 2.8 L5.9 6.2 Q9.3 6.9 8.4 8.2 L3.6 8.2 L2 4.5 L-.7 2.7 L-3.8 6.6 Q-2.1 8.8 -4.2 8.6 L-8.5 7 ' +
+    'L-5.6 4.2 L-3.7 .8 L-2.6 -3.3 L-4.6 -1.7 L-7 2.5 Q-10 4 -9 .9 L-6.3 -4.1 Q-3.6 -7 .2 -7Z')
   private readonly bearHead = typeof Path2D === 'undefined' ? null : new Path2D(
     'M-5.2 -3.6 A2.3 2.3 0 1 1 -1.8 -5.4 Q0 -6.0 1.8 -5.4 A2.3 2.3 0 1 1 5.2 -3.6 Q6.8 -.8 5.6 2.6 Q4.0 6.2 0 6.8 Q-4.0 6.2 -5.6 2.6 Q-6.8 -.8 -5.2 -3.6Z')
+  // A broad nose, one flipper and a single rounded paddle.
+  private readonly manatee = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-5 1 C-4 -4 2 -5 6 -3 Q9 -1 7.5 1.6 Q6.5 3 4 2 Q2 5 1 4 L1 2.4 Q-2 2 -4.4 2.5 C-9 6 -10 -1 -5 1 Z')
+  // A dolphin mid-leap, seen from the side: beak, swept dorsal fin, flukes (#863).
+  private readonly dolphin = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M7.5 2.6 L5.6 1.2 Q4.6 -2.2 1.2 -3.4 L.2 -6.2 Q-.6 -4.4 -1.6 -3.4 Q-4.8 -2.6 -6.2 1 L-8.4 2.2 L-6.6 3 L-7.2 5.2 L-5 2.6 Q-2.6 -.4 .4 .2 L.6 2.8 L2.4 .6 Q4.4 1.4 5.2 2.4Z')
+  // Beluga lifting its rounded forehead to a bubble ring.
+  private readonly beluga = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-6 7 C-5 4 -6.8 1 -5.4 -3.4 C-4.1 -7.7 1.2 -7.6 2 -4.1 Q2.4 -2.9 3.7 -2.9 ' +
+    'Q5.2 -2.6 4.3 -1.2 Q3.3 .2 1.6 1.1 Q.2 2.3 .6 3.6 Q3.9 3 4.3 6 Q.9 5.1 .2 6.9Z')
+  // A seal lounging on the ice, seen from the side: round head lifted, plump body, hind flippers (#863).
+  private readonly seal = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M6.6 -2.4 A2.2 2 0 1 0 2.8 -1.2 Q1 -.4 -1.8 0 Q-5 .6 -6.4 2 L-8.4 1 L-7.8 3 L-8.6 4.6 L-6.2 3.6 Q-2 4.8 2.8 3.6 Q5.6 2.6 6.2 .2 Q7.2 -.8 6.6 -2.4Z')
+  private readonly gecko = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M0 -8 Q4 -6 2 -3 L5 -4 6 -6 7 -3 2 -1 2 1 6 2 6 5 4 3 1 3 Q-4 8 3 6 Q-5 11 -2 3 L-5 3 -6 5 -6 2 -2 1 -2 -1 -7 -3 -6 -6 -5 -4 -2 -3 Q-4 -6 0 -8Z')
+  // A capybara standing, seen from the side: blunt square muzzle, small ear, barrel body, short legs (#863).
+  private readonly capybara = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-7.6 -.6 Q-7 -3.2 -3 -3.4 L3 -3.6 L3.6 -4.8 L4.8 -4.6 L5 -3.6 Q7.8 -3.4 8.2 -1.6 L8.2 .4 Q7 1.6 5 1.6 L4.6 5 L3 5 L2.8 2.6 L-3.2 2.8 L-3.4 5 L-5 5 L-5.4 2.6 Q-7.8 2 -7.6 -.6Z')
+  private readonly glasswing = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M0 -2 Q-3 -6 -10 -4 L-4 0 L-1 1 L0 5 L1 1 L4 0 L10 -4 Q3 -6 0 -2Z')
+  private readonly emberling = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-7 2 L-3 2 Q-3 -1 0 -1 Q1 -4 -1 -6 L2 -5 L3 -7 L4 -4 L7 -2 L4 -1 Q4 4 0 4 L-2 7 L-2 4Z')
+  // Chime in profile. The crest sweeps back to the flared mouth of the horn.
+  private readonly chime = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-8 8 C0 6 -5 -2 1 -4.8 Q-4 -5 -7 -3.8 Q-8.8 -5 -7.5 -9.4 Q-3.5 -7 2.3 -7 Q5 -7 6 -4.6 ' +
+    'Q12 -1.2 5.4 -2 C-.1 -3 3 11 -8 9Z M5 -4.6 A1.1 1.1 0 1 0 2.8 -4.6 A1.1 1.1 0 1 0 5 -4.6Z')
+  // Waft bellflower with a ruff above the eyes and a flared hem.
+  private readonly waft = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-1.95 -6 Q-3.9 -6.9 -4.3 -9 Q-2.3 -8.2 -1.4 -8.8 Q0 -10.3 1.4 -8.8 Q2.3 -8.2 4.3 -9 Q3.9 -6.9 1.95 -6 ' +
+    'C6 -4.4 4.6 1 7.2 3.6 Q8.7 5.7 5 5 Q1.8 4.3 1 5.4 Q-.6 6.7 -2.5 5.4 Q-3.4 4.5 -5 5 Q-8.7 5.7 -7.2 3.6 ' +
+    'C-4.6 1 -6 -4.4 -1.95 -6Z M-.5 -1.7 A1.67 1.4 0 1 0 -3.84 -1.7 A1.67 1.4 0 1 0 -.5 -1.7Z ' +
+    'M1.4 -1.6 A1.43 1.3 0 1 0 4.26 -1.6 A1.43 1.3 0 1 0 1.4 -1.6Z')
+  // Mars. The wing tips sweep behind the skimmer's brow. The tumbler has a plated back and a short brush tail.
+  private readonly skimmer = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M0 -5 C3 -5 6 -3 10 2 Q10 3.5 8 3 Q4 1 2 2 L.7 4 Q1 7 -1 9 L-.9 4 L-2 2 Q-4 1 -8 3 Q-10 3.5 -10 2 C-6 -3 -3 -5 0 -5Z')
+  private readonly tumbler = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-9 3 L-7 1 Q-6 -4 -2 -4 Q2 -5 5 -2 L7 -2 L9 0 Q10 2 6 2 L4 5 L2 5 L1 3 L-3 3 L-4 5 L-6 5 L-6 3Z')
+  // The Murmur (#1094): one spiral of dots for the whole flock. Drawn by `murmurMarkPath` in world/murmur/mark.ts.
+  private readonly murmur = typeof Path2D === 'undefined' ? null : new Path2D(murmurMarkPath())
+  // Yeti (#1012): a tall shaggy head, a tuft on the crown and at each cheek, round a bare face.
+  private readonly yetiHead = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M0 -8.2 Q1.2 -6.9 2.6 -6.6 Q5.6 -5.6 5.9 -2.2 Q7.6 -.4 6.2 1.6 Q6.6 4.2 4.2 5.4 Q2.4 7.4 0 7.0 ' +
+    'Q-2.4 7.4 -4.2 5.4 Q-6.6 4.2 -6.2 1.6 Q-7.6 -.4 -5.9 -2.2 Q-5.6 -5.6 -2.6 -6.6 Q-1.2 -6.9 0 -8.2Z')
+  private readonly yetiFace = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M0 -4.3 Q4.2 -4.3 4.3 -.6 Q4 3.8 0 4.1 Q-4 3.8 -4.3 -.6 Q-4.2 -4.3 0 -4.3Z')
+  private readonly yetiEyes = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-3.55 -.8 A1.45 1.65 0 1 0 -.65 -.8 A1.45 1.65 0 1 0 -3.55 -.8Z M.65 -.8 A1.45 1.65 0 1 0 3.55 -.8 A1.45 1.65 0 1 0 .65 -.8Z')
   /** Which form people and you are drawn in. 'dart' ships; 'kite' is the alternative shown to the owner. */
   static markStyle: 'dart' | 'kite' = 'dart'
   readonly element = document.createElement('aside')
@@ -511,7 +610,10 @@ export class Minimap {
   private canvasCtx: CanvasRenderingContext2D | null = null
   private marksCtx: CanvasRenderingContext2D | null = null
   constructor(private readonly terrain: Terrain, parent: HTMLElement) {
-    this.element.className = 'shell-minimap'; this.canvas.width = this.canvas.height = this.base.width = this.base.height = this.pixels
+    this.element.className = 'shell-minimap'; this.canvas.width = this.canvas.height = this.pixels
+    // The tile twice each way, so one blit at any fractional scroll covers the map with real
+    // pixels across the world's seam (four separate blits would each feather their own edges).
+    this.base.width = this.base.height = 2 * this.pixels
     this.marks.className = 'shell-minimap-marks'; this.marks.width = this.marks.height = 2 * UNITS
     this.canvas.setAttribute('role', 'img'); this.describe()
     this.marks.setAttribute('aria-hidden', 'true')
@@ -532,6 +634,9 @@ export class Minimap {
       // Draw at the device's own resolution so edges are crisp at 1x, 2x and 3x.
       const device = Math.max(64, Math.round(width * (window.devicePixelRatio || 1)))
       if (this.marks.width !== device) { this.marks.width = this.marks.height = device; this.shadows.clear(); this.glows.clear(); this.auras.clear(); this.marksStyled = false }
+      // The ground picture at the same resolution as the marks: the tile is magnified onto it at
+      // a fractional offset, so it scrolls by device pixels like they do (#1005).
+      if (this.canvas.width !== device) { this.canvas.width = this.canvas.height = device; this.lastRx = NaN }
       this.px = UNITS / device
       this.marksK = device / UNITS
       // Where the N label rests (north up), measured without the turn, in mark units so
@@ -563,14 +668,17 @@ export class Minimap {
     this.terrainDirty = true
     this.element.dataset.ring = mapRing.value ? 'on' : 'off'
     this.stopWatchingLayers = params.onChange(id => {
-      if (id === 'world.springCaves' && !this.terrainDirty) this.cutaways.prepare(this.terrain, this.width)
       if (!id.startsWith('hud.map')) return
       if (surfaceIds.has(id)) this.terrainDirty = true
       this.describe()
       if (id === mapRing.def.id) this.element.dataset.ring = mapRing.value ? 'on' : 'off'
       this.lastDraw = -Infinity
     })
-    this.unsubscribe = terrain.onRegenerate?.(() => { this.terrainDirty = true; this.lastDraw = -Infinity })
+    // A picture of the ground: after a brush stroke it waits its turn, and is made again while the old one still shows (#542).
+    this.unsubscribe = terrain.onRegenerate?.(() => {
+      if (terrain.regeneratedByReshape?.() && !this.terrainDirty) return this.bakeSteps()
+      this.terrainDirty = true; this.lastDraw = -Infinity
+    }, true)
   }
   private lastRx = NaN
   private lastRz = NaN
@@ -587,15 +695,23 @@ export class Minimap {
     if (!this.terrainDirty) return
     this.bakeTerrain()
   }
-  private bakeTerrain(): void {
+  private bakeTerrain(): void { drain(this.bakeSteps()) }
+  private bakes = 0
+  private *bakeSteps(): Generator<undefined> {
+    const bake = ++this.bakes
     this.terrainDirty = false
     this.bakedKey = this.colourKey(); this.baked = performance.now()
+    const picture = yield* heightPixelSteps(this.terrain, this.pixels, surfaceSelection())
+    // Another world, another sea or other layers meanwhile: the picture made for those stands.
+    if (this.terrainDirty || bake !== this.bakes) return
     // The lobby globe projects this same generated summit centre onto its north pole.
     this.pole = this.terrain.summit?.() ?? null
     this.cutaways.prepare(this.terrain, this.width)
     this.lastRx = NaN; this.lastRz = NaN
     const ctx = this.base.getContext('2d')!, data = ctx.createImageData(this.pixels, this.pixels)
-    data.data.set(heightPixels(this.terrain, this.pixels, surfaceSelection())); ctx.putImageData(data, 0, 0)
+    data.data.set(picture)
+    const n = this.pixels
+    ctx.putImageData(data, 0, 0); ctx.putImageData(data, n, 0); ctx.putImageData(data, 0, n); ctx.putImageData(data, n, n)
     this.element.dataset.revision = String(Number(this.element.dataset.revision || 0) + 1)
   }
   private regenerate(): void {
@@ -612,7 +728,9 @@ export class Minimap {
       const existed = n < this.count
       const slot = this.slots[n] ?? (this.slots[n] = newSlot()); n++
       const zorbed = Boolean(entity.zorbed)
-      if (!existed || slot.zorbed !== zorbed) changed = true
+      const speaking = Boolean(entity.speaking)
+      if (!existed || slot.zorbed !== zorbed || slot.speaking !== speaking) changed = true
+      slot.speaking = speaking
       const kind = entity.kind ?? 'person'
       const landmark: LandmarkKind = entity.landmark ?? 'monument'
       slot.x = entity.x; slot.z = entity.z; slot.heading = entity.heading; slot.zorbed = zorbed
@@ -642,6 +760,13 @@ export class Minimap {
     if (changed) this.lastDraw = -Infinity
   }
   private selfZorbed = false
+  /** What the player picked in Search (#1155), `shown` 1 to 0 as it fades; null for nothing. */
+  setGuide(at: { x: number; z: number } | null, shown = 1): void { this.guide = at; this.guideShown = shown }
+  private guide: { x: number; z: number } | null = null
+  private guideShown = 0
+  private readonly guidePlace: MarkPlace = { x: 0, y: 0, distance: 0, bearing: 0, blend: 0 }
+  private guideTint = ''
+  private guideTintHue = NaN
   setSelf(entity: MapEntity): void {
     const z = Boolean(entity.zorbed)
     if (z !== this.selfZorbed) { this.selfZorbed = z; this.lastDraw = -Infinity }
@@ -687,10 +812,11 @@ export class Minimap {
     // Every frame the terrain, ticks, N and marks turn by transforms; the marks are redrawn
     // at the new angle only once they have been carried REDRAW_TURN and at most once per
     // TURN_REDRAW_MS, so rapid steering turns keep 60/120 Hz CSS rotation without spamming 2D redraws.
-    if (Math.abs(wrapAngle(this.turn - this.drawnTurn)) > REDRAW_TURN && now - this.lastDraw >= TURN_REDRAW_MS) { this.lastDraw = now; this.draw(now) }
+    // The scroll is not carried by a transform (the rim's glyphs and your own mark stay put), so
+    // a map that has moved MOVE_REDRAW_PX under the player is redrawn, both layers in one draw.
+    if (this.scrolled() || (Math.abs(wrapAngle(this.turn - this.drawnTurn)) > REDRAW_TURN && now - this.lastDraw >= TURN_REDRAW_MS)) { this.lastDraw = now; this.draw(now) }
     else this.placeNorth()
-    // The map's colours follow the sea: a gliding sea level or a freezing sea changes the
-    // hook's key. Checked twice a second, rebaked at most once a second while it moves.
+    // Only a complete picture changes the key, so we can keep scrolling during a sea glide.
     if (now - this.keyChecked > 500) {
       this.keyChecked = now
       const key = this.colourKey()
@@ -698,8 +824,19 @@ export class Minimap {
     }
     if (now - this.lastDraw > 100) { this.lastDraw = now; this.draw(now) }
   }
+  /** The map centre both layers were last drawn at. */
+  private drawnX = 0
+  private drawnZ = 0
+  /** True once the player has moved MOVE_REDRAW_PX device pixels of map since the last draw. */
+  private scrolled(): boolean {
+    const me = this.self, size = this.terrain.size
+    if (!me || !Number.isFinite(me.x) || !Number.isFinite(me.z) || !(size > 0)) return false
+    const k = this.marks.width / size
+    const dx = wrapDelta(this.drawnX, me.x, size) * k, dz = wrapDelta(this.drawnZ, me.z, size) * k
+    return dx * dx + dz * dz >= MOVE_REDRAW_PX * MOVE_REDRAW_PX
+  }
   /** Changes whenever Terrain.mapColourAt would answer differently; cheap, never bakes. */
-  private colourKey(): string | undefined { return this.terrain.mapColourKey?.() }
+  private colourKey(): string | undefined { return this.terrain.mapPictureKey?.() ?? this.terrain.mapColourKey?.() }
   /**
    * The world wraps, so the map does too: the player is always at the centre, north is up,
    * and the terrain scrolls under them, repeating at the edges. Everything else is drawn at
@@ -719,19 +856,15 @@ export class Minimap {
     const k = this.width > 0 ? UNITS / this.width : 0
     turnOffset(0, -1, this.drawnTurn, this.offset)
     this.northX = this.offset.x * this.labelRadius * k; this.northY = this.offset.y * this.labelRadius * k
-    // Where the tile's top left corner lands so that (cx, cz) is at the centre, wrapped into
-    // (-n, 0], then the tile is tiled four times to fill the square.
-    const invSize = 1 / size
-    const px = (cx * invSize + .5) * n, pz = (cz * invSize + .5) * n
-    const halfN = n * 0.5
-    const rx = Math.round(-((((px - halfN) % n) + n) % n)), rz = Math.round(-((((pz - halfN) % n) + n) % n))
-    // Skip all 4 base-map canvas blits when the scrolled tile offset is unchanged (e.g. rotating in place).
+    this.drawnX = cx; this.drawnZ = cz
+    // The picture and the marks below take the same centre (cx, cz). The picture's scroll is
+    // mapScroll, unrounded, magnified from tile pixels to this canvas's device pixels.
+    const rx = mapScroll(cx, size, n), rz = mapScroll(cz, size, n)
+    // Skip the blit when the scroll is unchanged (e.g. rotating in place).
     if (rx !== this.lastRx || rz !== this.lastRz) {
       this.lastRx = rx; this.lastRz = rz
-      ctx.drawImage(this.base, rx, rz)
-      ctx.drawImage(this.base, rx + n, rz)
-      ctx.drawImage(this.base, rx, rz + n)
-      ctx.drawImage(this.base, rx + n, rz + n)
+      const k = this.canvas.width / n
+      ctx.drawImage(this.base, rx * k, rz * k, 2 * n * k, 2 * n * k)
     }
     this.drawMarks(cx, cz, size, now)
   }
@@ -799,6 +932,8 @@ export class Minimap {
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, this.marks.width, this.marks.height)
     ctx.setTransform(k, 0, 0, k, UNITS * 0.5 * k, UNITS * 0.5 * k)
     if (!this.marksStyled) { ctx.lineJoin = 'miter'; ctx.lineCap = 'butt'; this.marksStyled = true }
+    // Open water first, under the cave cutaways and every mark; same centre as the ground picture.
+    this.openWater.draw(ctx, this.terrain, cx, cz, size, this.turn, UNITS, RIM, this.width)
     this.cutaways.draw(ctx, cx, cz, size, this.turn, UNITS, RIM)
     const unitsPerMetre = UNITS / size, rimDistance = RIM_UNITS * (size * (1 / UNITS)), farthest = size * Math.SQRT1_2
     const halfSize = size * 0.5
@@ -852,10 +987,16 @@ export class Minimap {
       const p = this.sharkMarks.points[i]
       const dx = wrapDelta(cx, p.x, size), dz = wrapDelta(cz, p.z, size)
       // Fade the shark silhouette as it leaves the map.
-      const at = placeMark(dx * cosT - dz * sinT, dx * sinT + dz * cosT, unitsPerMetre, 0, this.sharkPlace)
-      if (at.distance <= rimDistance) this.drawShark(ctx, at, m)
+      const at = placeMark(dx * cosT - dz * sinT, dx * sinT + dz * cosT, unitsPerMetre, 0, this.seaPlace)
+      if (at.distance <= rimDistance) this.drawSeaMark(ctx, at, this.shark, .85 * m, '#87fff3')
     }
-    // World-agnostic large wildlife marks (Alpine deer today; future bears, elk, etc.).
+    const adult = mapWildlife.value && activeTropicWhales()?.nearestAdult(cx, cz)
+    if (adult) {
+      const dx = wrapDelta(cx, adult.x, size), dz = wrapDelta(cz, adult.z, size)
+      const at = placeMark(dx * cosT - dz * sinT, dx * sinT + dz * cosT, unitsPerMetre, 0, this.seaPlace)
+      if (at.distance <= rimDistance) this.drawSeaMark(ctx, at, this.greatWhale, .96 * m, '#ffebbd')
+    }
+    // Animals and peoples share the Wildlife switch.
     // Never emits rim edge arrows; fades out smoothly before the rim ring.
     this.wildlifeMarks.update(size, mapWildlife.value)
     const rimFadeBand = HANDOVER * (size * (1 / UNITS))
@@ -869,6 +1010,11 @@ export class Minimap {
       }
     }
     for (let a = order.length - 1; a >= 0; a--) { const s = this.slots[order[a]]; if (s.shown) this.drawMark(ctx, s, m, now) }
+    const guide = this.guide
+    if (guide && mapGuide.value && this.guideShown > 0) {
+      const dx = wrapDelta(cx, guide.x, size), dz = wrapDelta(cz, guide.z, size)
+      this.drawGuide(ctx, placeMark(dx * cosT - dz * sinT, dx * sinT + dz * cosT, unitsPerMetre, 0, this.guidePlace), m, this.guideShown)
+    }
     const me = this.self
     if (mapSelf.value && me && Number.isFinite(me.x) && Number.isFinite(me.z) && Number.isFinite(me.heading)) {
       const underground = mapCutaway.value && mapUnderground.value && me.y !== undefined && this.terrain.isInsideCavernAt?.(me.x, me.y, me.z)
@@ -1061,6 +1207,38 @@ export class Minimap {
     ctx.strokeStyle = HAIRLINE; ctx.lineWidth = this.px; ctx.stroke()
     ctx.globalAlpha = 1
   }
+  /**
+   * The guide marker: a ring with a dot where the target is, and past the map's edge one broad
+   * arrow on the rim. The largest mark at the rim, and the only one with a notch, so it never
+   * reads as a player's tick.
+   */
+  private drawGuide(ctx: CanvasRenderingContext2D, at: MarkPlace, m: number, shown: number): void {
+    if (guideHue.value !== this.guideTintHue) { this.guideTintHue = guideHue.value; this.guideTint = guideColor() }
+    const tint = this.guideTint, glow = this.glow(tint)
+    const inside = shown * (1 - at.blend), rim = shown * at.blend
+    if (inside > .01) {
+      const r = 8 * m
+      ctx.globalAlpha = inside * .5; ctx.drawImage(glow, at.x - r * 2, at.y - r * 2, r * 4, r * 4)
+      ctx.globalAlpha = inside; ctx.beginPath(); ctx.arc(at.x, at.y, r, 0, Math.PI * 2)
+      ctx.strokeStyle = GUIDE_EDGE; ctx.lineWidth = 4.6 * m; ctx.stroke()
+      ctx.strokeStyle = tint; ctx.lineWidth = 2.6 * m; ctx.stroke()
+      this.dot(ctx, at.x, at.y, 2.4 * m, tint, inside, 1)
+    }
+    if (rim > .01) {
+      const x = Math.cos(at.bearing), y = Math.sin(at.bearing), s = 9 * m, r = RIM_UNITS + s * .1
+      const px = x * r, py = y * r
+      ctx.globalAlpha = rim * .55; ctx.drawImage(glow, px - s * 2.4, py - s * 2.4, s * 4.8, s * 4.8)
+      ctx.globalAlpha = rim; ctx.beginPath()
+      ctx.moveTo(px + x * s * 1.35, py + y * s * 1.35)
+      ctx.lineTo(px - x * s * .85 - y * s, py - y * s * .85 + x * s)
+      ctx.lineTo(px - x * s * .3, py - y * s * .3)
+      ctx.lineTo(px - x * s * .85 + y * s, py - y * s * .85 - x * s)
+      ctx.closePath()
+      ctx.strokeStyle = GUIDE_EDGE; ctx.lineWidth = 2.4 * m; ctx.stroke()
+      ctx.fillStyle = tint; ctx.fill()
+    }
+    ctx.globalAlpha = 1
+  }
   /** Tag's "it": a thin bright ring with a small glow, lighter than a border, unmistakable in green. */
   private itMark(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, alpha: number): void {
     const glow = this.glow(IT)
@@ -1113,7 +1291,7 @@ export class Minimap {
   /**
    * 3-tier procedural landmark icons inside the minimap (#557), strictly zero allocations:
    *   Tier 1 (`base`, `sanctuary`): ~1.35x architectural 8-point citadel / girih star beacon.
-   *   Tier 2 (`shipwreck`, `monument`, `grove`): medium subtype-specific exploration glyphs.
+   *   Tier 2 (`shipwreck`, `skyfloor`, `monument`, `grove`): medium subtype-specific exploration glyphs.
    *   Tier 3 (`spring`, `ramp`, `minor`): ~0.7x compact local pips (ripple ring, directional chevron, diamond).
    */
   private drawLandmarkIcon(ctx: CanvasRenderingContext2D, s: Slot, x: number, y: number, alpha: number, m: number): void {
@@ -1187,6 +1365,23 @@ export class Minimap {
       ctx.beginPath(); ctx.arc(x, y + 1.8 * m, 3.2 * m, Math.PI * .18, Math.PI * .82); ctx.stroke()
       ctx.fillStyle = '#ffffff'
       ctx.beginPath(); ctx.arc(x, y - 3.0 * m, 1.1 * m, 0, Math.PI * 2); ctx.fill()
+      ctx.globalAlpha = 1
+      return
+    }
+    if (kind === 'skyfloor') {
+      // Tier 2: the whales' sky floor (#1089), worlds going round: a centre stone, a tilted orbit and
+      // two worlds on it. No ring with a dot: that is the guide marker, and a hot spring.
+      ctx.globalAlpha = alpha * .42; ctx.drawImage(this.glow(color), x - 10 * m, y - 10 * m, 20 * m, 20 * m)
+      ctx.beginPath()
+      for (let i = 0; i < ORBIT.length; i += 2) ctx.lineTo(x + ORBIT[i] * m, y + ORBIT[i + 1] * m)
+      ctx.closePath()
+      ctx.globalAlpha = alpha; ctx.strokeStyle = HAIRLINE; ctx.lineWidth = 3.2 * m; ctx.stroke()
+      ctx.strokeStyle = color; ctx.lineWidth = 1.5 * m; ctx.stroke()
+      for (let i = 0; i < ORBIT_STONES.length; i += 3) {
+        const px = x + ORBIT_STONES[i] * m, py = y + ORBIT_STONES[i + 1] * m, r = ORBIT_STONES[i + 2] * m
+        ctx.fillStyle = HAIRLINE; ctx.beginPath(); ctx.arc(px, py, r + .8 * m, 0, Math.PI * 2); ctx.fill()
+        ctx.fillStyle = color; ctx.beginPath(); ctx.arc(px, py, r, 0, Math.PI * 2); ctx.fill()
+      }
       ctx.globalAlpha = 1
       return
     }
@@ -1275,19 +1470,19 @@ export class Minimap {
     ctx.globalAlpha = 1
   }
   /** Keep the silhouette upright as the map turns. */
-  private drawShark(ctx: CanvasRenderingContext2D, at: MarkPlace, m: number): void {
-    if (!this.shark) return
-    const scale = .85 * m
+  private drawSeaMark(ctx: CanvasRenderingContext2D, at: MarkPlace, path: Path2D | null, scale: number, fill: string): void {
+    if (!path) return
     ctx.save()
     ctx.translate(at.x, at.y)
     ctx.scale(scale, scale)
     ctx.globalAlpha = 1 - at.blend
     ctx.lineJoin = 'round'
-    ctx.strokeStyle = 'rgba(10, 49, 67, .78)'
-    ctx.lineWidth = 2
-    ctx.stroke(this.shark)
-    ctx.fillStyle = '#87fff3'
-    ctx.fill(this.shark)
+    const whale = path === this.greatWhale
+    ctx.strokeStyle = whale ? 'rgba(24, 14, 7, .88)' : 'rgba(10, 49, 67, .78)'
+    ctx.lineWidth = whale ? 2.2 : 2
+    ctx.stroke(path)
+    ctx.fillStyle = fill
+    ctx.fill(path)
     ctx.restore()
   }
 
@@ -1302,6 +1497,33 @@ export class Minimap {
     ctx.globalAlpha = fade
     ctx.lineJoin = 'round'
     ctx.lineCap = 'round'
+    if (kind === 'dolphin' || kind === 'manatee') {
+      const icon = kind === 'manatee' ? this.manatee : this.dolphin
+      if (icon) {
+        const scale = .9 * m
+        ctx.scale(scale, scale)
+        ctx.strokeStyle = 'rgba(8, 38, 58, .86)'
+        ctx.lineWidth = 2.2
+        ctx.stroke(icon)
+        ctx.fillStyle = '#bfeeff'
+        ctx.fill(icon)
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'bigfoot') {
+      if (this.bigfoot) {
+        const scale = .89 * m
+        ctx.scale(scale, scale)
+        ctx.strokeStyle = 'rgba(24, 14, 7, .88)'
+        ctx.lineWidth = 2.2
+        ctx.stroke(this.bigfoot)
+        ctx.fillStyle = '#dd955d'
+        ctx.fill(this.bigfoot)
+      }
+      ctx.restore()
+      return
+    }
     if (kind === 'bear') {
       if (this.bearHead) {
         const scale = .95 * m
@@ -1311,6 +1533,113 @@ export class Minimap {
         ctx.stroke(this.bearHead)
         ctx.fillStyle = '#e8b982'
         ctx.fill(this.bearHead)
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'beluga') {
+      if (this.beluga) {
+        ctx.scale(m, m)
+        ctx.strokeStyle = '#163753'
+        ctx.lineWidth = 2.2
+        ctx.stroke(this.beluga)
+        ctx.fillStyle = '#f6fcff'
+        ctx.fill(this.beluga)
+        ctx.fillStyle = '#163753'
+        ctx.beginPath()
+        ctx.arc(-1.6, -1.45, 1.05, 0, Math.PI * 2)
+        ctx.fill()
+        ctx.beginPath()
+        ctx.arc(6, -6.5, 1.8, 0, Math.PI * 2)
+        ctx.stroke()
+        ctx.strokeStyle = '#adf9ff'
+        ctx.lineWidth = 1.1
+        ctx.stroke()
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'seal') {
+      if (this.seal) {
+        const scale = .9 * m
+        ctx.scale(scale, scale)
+        ctx.strokeStyle = 'rgba(14, 22, 34, .86)'
+        ctx.lineWidth = 2.2
+        ctx.stroke(this.seal)
+        ctx.fillStyle = '#d6dee8'
+        ctx.fill(this.seal)
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'yeti') {
+      if (this.yetiHead && this.yetiFace && this.yetiEyes) {
+        // Keep the two eyes distinct even on a desktop with one device pixel per CSS pixel.
+        const scale = 1.2 * m
+        ctx.scale(scale, scale)
+        ctx.strokeStyle = 'rgba(20, 28, 40, .9)'
+        ctx.lineWidth = 2.4
+        ctx.stroke(this.yetiHead)
+        ctx.fillStyle = '#f4f1e8'
+        ctx.fill(this.yetiHead)
+        ctx.fillStyle = '#82a5ca'
+        ctx.fill(this.yetiFace)
+        ctx.fillStyle = '#0b1726'
+        ctx.fill(this.yetiEyes)
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'glasswing' || kind === 'emberling') {
+      const icon = this[kind]
+      if (icon) {
+        ctx.scale(m, m)
+        // The two flocks can share a bank. Leave room for the other silhouette.
+        ctx.translate(0, kind === 'glasswing' ? -5 : 6)
+        ctx.lineWidth = 2.2
+        ctx.strokeStyle = 'rgba(33, 19, 32, .9)'
+        ctx.stroke(icon)
+        ctx.fillStyle = kind === 'glasswing' ? '#ffc6ee' : '#ff9e4a'
+        ctx.fill(icon)
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'gecko' || kind === 'chime' || kind === 'waft' || kind === 'rust-tumbler' || kind === 'dust-skimmer') {
+      const icon = kind === 'gecko' ? this.gecko : kind === 'chime' ? this.chime : kind === 'waft' ? this.waft : kind === 'dust-skimmer' ? this.skimmer : this.tumbler
+      if (icon) {
+        ctx.scale(m, m)
+        ctx.strokeStyle = 'rgba(20, 28, 40, .9)'
+        ctx.lineWidth = 2.4
+        ctx.stroke(icon)
+        ctx.fillStyle = kind === 'gecko' ? '#64ffd7' : kind === 'chime' ? '#ffce68' : kind === 'waft' ? '#dff0c0' : kind === 'dust-skimmer' ? '#8be5dc' : '#ffbd75'
+        ctx.fill(icon)
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'murmur') {
+      if (this.murmur) {
+        const scale = .95 * m
+        ctx.scale(scale, scale)
+        ctx.strokeStyle = 'rgba(24, 14, 7, .88)'
+        ctx.lineWidth = 2.2
+        ctx.stroke(this.murmur)
+        ctx.fillStyle = '#ffe9c8'
+        ctx.fill(this.murmur)
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'capybara') {
+      if (this.capybara) {
+        const scale = .9 * m
+        ctx.scale(scale, scale)
+        ctx.strokeStyle = 'rgba(34, 22, 12, .86)'
+        ctx.lineWidth = 2.2
+        ctx.stroke(this.capybara)
+        ctx.fillStyle = '#d9b48a'
+        ctx.fill(this.capybara)
       }
       ctx.restore()
       return
@@ -1367,7 +1696,10 @@ export class Minimap {
       return
     }
     if (s.kind === 'landmark') {
-      this.drawLandmarkIcon(ctx, s, x, y, 1, m)
+      // Under the guide marker only scraps of the orbit would show, so it steps aside while that is on it.
+      const g = s.landmark === 'skyfloor' && mapGuide.value ? this.guide : null
+      const aside = g && Math.abs(g.x - s.x) < 1 && Math.abs(g.z - s.z) < 1 ? Math.min(1, this.guideShown) : 0
+      if (aside < 1) this.drawLandmarkIcon(ctx, s, x, y, 1 - aside, m)
       return
     }
     if (s.kind === 'zone') {
@@ -1400,6 +1732,16 @@ export class Minimap {
       } else {
         this.solid(ctx, person ? FORMS[Minimap.markStyle] : FORMS.bot, x, y, s.heading - this.turn, (person ? ARROW.person : ARROW.bot) * m, s.shades, s.accent, inside * (person ? 1 : .85), person ? 1 : .7)
         if (s.it && mapTag.value) this.itMark(ctx, x, y, (person ? ARROW.person + 5 : ARROW.bot + 5) * m, inside)
+      }
+      if (s.speaking && person) {
+        // Speaking in room voice: one ring in the player's own colour, clear of the Tag mark.
+        // A dark ring under the coloured one, so it stays findable on bright terrain at the map's
+        // true size on a phone (the first version was a single thin stroke and got lost there).
+        const ring = ((zorbed ? ZORB_DOT.person : ARROW.person) + 3.5) * m
+        ctx.beginPath(); ctx.arc(x, y, ring, 0, Math.PI * 2)
+        ctx.globalAlpha = inside * .45; ctx.strokeStyle = '#000'; ctx.lineWidth = 3.6 * this.px; ctx.stroke()
+        ctx.globalAlpha = inside; ctx.strokeStyle = s.color; ctx.lineWidth = 2.2 * this.px; ctx.stroke()
+        ctx.globalAlpha = 1
       }
     }
     if (outside > .01) this.rimGlyph(ctx, s, outside, m)

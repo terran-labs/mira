@@ -29,6 +29,8 @@ import { IdlePlug, unit } from './Engine'
 import { kRate } from './kRate'
 import { clampAudioHz } from './nyquist'
 import type { AudioTerrain } from './WorldAudio'
+import { CaveShapeEcho, type CaveShape } from './caveShape'
+import { caveShapeEcho } from './params'
 
 export interface AcousticPoint {
   readonly x: number
@@ -43,7 +45,17 @@ export interface CavernSample {
   scale: number
   /** Smooth [0..1] interior crystal shimmer weight inside crystal-lined caverns. */
   hasCrystals: number
+  /** The section at the listener, metres (#870): wall to wall, floor to roof, and end to end. 0 outdoors. */
+  wide?: number
+  high?: number
+  long?: number
 }
+/**
+ * The share of the generic cave reverb kept, and the level of the shape echoes, while the
+ * setting is on. First built at 0.65 and 0.7: by ear (23 December 2026) a motor blip in a 60 m
+ * tunnel came back as an almost cartoonish falling echo, too literal for repeated driving.
+ */
+const SHAPE_GENERIC = 0.8, SHAPE_LEVEL = 0.48
 
 /** Hydrothermal vent audible envelope (m): 0 beyond VENT_FAR, peaks at 1 inside VENT_PEAK. */
 export const THERMAL_VENT_FAR = 65
@@ -75,6 +87,7 @@ export function cavernAcousticsAt(
   out.enclosure = 0
   out.scale = 0
   out.hasCrystals = 0
+  out.wide = 0; out.high = 0; out.long = 0
   if (!terrain || !Number.isFinite(pos.x) || !Number.isFinite(pos.y) || !Number.isFinite(pos.z)) return out
   const caverns = terrain.data?.caverns
   if (!caverns || caverns.length === 0) return out
@@ -195,6 +208,12 @@ export function cavernAcousticsAt(
     out.enclosure = enclosure
     out.scale = clampUnit(scale)
     out.hasCrystals = c.hasCrystals ? enclosure : 0
+    // The section here: the bore's own, opening toward the chamber's as the listener nears it.
+    const boreLong = c.through && c.exitPortal !== undefined ? Math.max(12, c.exitPortal - c.portal) : Math.max(8, c.length - c.portal)
+    const open = withChamber ? chamberProx : 0
+    out.wide = 2 * (c.tunnelHalf + (Math.max(c.tunnelHalf, c.chamberWide) - c.tunnelHalf) * open)
+    out.high = Math.max(2, localClearance)
+    out.long = boreLong + (Math.max(8, 2 * c.chamberLong) - boreLong) * open
   }
 
   return out
@@ -375,6 +394,12 @@ export class CavernAcoustics {
   private readonly cathFbR: GainNode
   private readonly dripWetTap: GainNode
   private readonly wetOut: GainNode
+  private readonly wetLeft: GainNode
+  private readonly wetRight: GainNode
+  /** The shape echoes (#870), built the first time you are inside a cave with a measured section. */
+  private shapeEcho?: CaveShapeEcho
+  private lastShapeOn = false
+  private readonly shapeScratch: CaveShape = { wide: 0, high: 0, long: 0 }
   private readonly wetPlug: IdlePlug
   private readonly airFilter: BiquadFilterNode
   private readonly airGain: GainNode
@@ -432,6 +457,9 @@ export class CavernAcoustics {
         right.connect(this.wetOut)
       }
     }
+    // The wet pair by ear, for a layer that joins the reverb later (caveShape.ts).
+    this.wetLeft = own(context.createGain()); this.wetRight = own(context.createGain())
+    connectStereo(this.wetLeft, this.wetRight)
 
     // Branch A: Tight rock-bore slapback (29 ms L / 41 ms R, cross-fed, moderate damping).
     this.tightFeed = own(context.createGain())
@@ -529,7 +557,7 @@ export class CavernAcoustics {
     if (this.disposed) return 0
     let transient = 0
     this.activeDrips.forEach((d) => { transient += d.nodes.length })
-    return this.nodes.length + transient
+    return this.nodes.length + (this.shapeEcho?.nodeCount ?? 0) + transient
   }
 
   private nextRand(): number {
@@ -594,6 +622,7 @@ export class CavernAcoustics {
     enabled: boolean,
     worldVol: number,
     now: number,
+    shape?: { wide?: number; high?: number; long?: number },
   ): number {
     if (this.disposed) return 0
     const safeNow = Number.isFinite(now) && now >= 0 ? now : 0
@@ -612,6 +641,16 @@ export class CavernAcoustics {
     const dS = sc - this.lastScale
     const dA = airTarget - this.lastAir
     const dC = crystalTarget - this.lastCrystal
+    // With a measured section, the shape's own echoes take part of the send (#870).
+    const shapeOn = caveShapeEcho.value && wet > 0 && !!shape && (shape.wide ?? 0) > 0 && (shape.high ?? 0) > 0 && (shape.long ?? 0) > 0
+    if (shapeOn && !this.shapeEcho) this.shapeEcho = new CaveShapeEcho(this.context, this.preHighpass, this.wetLeft, this.wetRight)
+    if (this.shapeEcho) {
+      const s = this.shapeScratch
+      if (shapeOn) { s.wide = shape!.wide!; s.high = shape!.high!; s.long = shape!.long! }
+      this.shapeEcho.update(shapeOn ? SHAPE_LEVEL : 0, s, safeNow)
+    }
+    const shapeChanged = shapeOn !== this.lastShapeOn
+    this.lastShapeOn = shapeOn
     const wetChanged = !(dW <= 1e-4 && dW >= -1e-4)
     const scaleChanged = !(dS <= 1e-3 && dS >= -1e-3)
     const airChanged = !(dA <= 1e-5 && dA >= -1e-5)
@@ -633,17 +672,18 @@ export class CavernAcoustics {
       this.nextDripAt = NaN
     }
 
-    if (!wetChanged && !scaleChanged && !airChanged && !cryChanged) return wet
+    if (!wetChanged && !scaleChanged && !airChanged && !cryChanged && !shapeChanged) return wet
 
     if (wetChanged) {
       this.lastWet = wet
       this.sendGate.gain.setTargetAtTime(wet > 0 ? 1 : 0, safeNow, 0.08)
       this.wetOut.gain.setTargetAtTime(wet, safeNow, 0.14)
     }
-    if (scaleChanged || wetChanged) {
+    if (scaleChanged || wetChanged || shapeChanged) {
       this.lastScale = sc
-      const tightMix = wet > 0 ? 1 - sc * 0.72 : 0
-      const cathMix = wet > 0 ? 0.22 + sc * 0.78 : 0
+      const generic = shapeOn ? SHAPE_GENERIC : 1
+      const tightMix = wet > 0 ? (1 - sc * 0.72) * generic : 0
+      const cathMix = wet > 0 ? (0.22 + sc * 0.78) * generic : 0
       const cathFb = 0.44 + sc * 0.28
       this.cathFeedback = cathFb
       this.tightFeed.gain.setTargetAtTime(tightMix, safeNow, 0.16)
@@ -672,6 +712,7 @@ export class CavernAcoustics {
     this.disposed = true
     this.reverbWet = 0
     this.nextDripAt = NaN
+    this.shapeEcho?.dispose(); this.shapeEcho = undefined
     this.activeDrips.forEach((entry) => {
       entry.osc.onended = null
       try { entry.osc.stop() } catch { /* already stopped */ }

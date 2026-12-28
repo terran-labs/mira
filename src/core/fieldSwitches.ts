@@ -35,7 +35,7 @@ import type { ParamValue } from '../../shared/params'
 
 export type SwitchKey = 'blank' | 'shadows0' | 'shadows1' | 'shading0' | 'postBase' | 'postOff' | 'samples1' | 'samples4' | 'lowRest' | 'freeze' | 'uiFlat' | 'webgl' | 'gpuTrace' | 'gfx' | 'diag'
   | 'hitchTrace' | 'frameCanary' | 'frameProbe' | 'canvasOpaque' | 'presentHold' | 'canvasBackdrop' | 'shadowCascades' | 'shadowMap512' | 'shadowMap1024' | 'shadowMap2048' | 'shadowColor0' | 'shadowHard' | 'shadowFade0'
-  | 'presentLate' | 'frameCap30' | 'shadowOnce' | 'shadowEvery2' | 'textures16' | 'airVolume0' | 'pbrRocks0' | 'capture'
+  | 'presentLate' | 'frameCap30' | 'shadowOnce' | 'shadowEvery2' | 'textures16' | 'airVolume0' | 'pbrRocks0' | 'tapPipes1' | 'tapPipes0' | 'ddgi0' | 'ddgi1' | 'gridStep2' | 'gridStep4' | 'ownNumbers' | 'capture' | 'meet'
 
 /** How the rows group the switches; a group is a sub-heading. */
 export type SwitchGroup = 'Graphics' | 'Sun shadows' | 'Renderer' | 'Interface' | 'Governor' | 'Recorder'
@@ -72,6 +72,8 @@ export const FIELD_SWITCHES: readonly FieldSwitch[] = [
   { key: 'postOff', name: 'post', value: 'off', values: '`off`', label: 'No post effects at all', note: 'No post chain: the scene is drawn straight to the canvas, with Flat interface glass.', live: true, group: 'Graphics', row: true },
   { key: 'lowRest', name: 'lowrest', value: '1', values: '`1`', label: 'Other Medium settings at Low', note: 'Hold the remaining Medium differences at their Low values: water ripple size, fog bank samples, ground cover and tyre mark life.', live: true, group: 'Graphics', row: true },
   { key: 'gfx', name: 'gfx', value: 'N', values: '`0` to `5`', label: 'Quality level for this visit', note: 'Pin the quality level for this visit, as choosing it by hand does: 0 Minimal, 1 Low, 2 Medium, 3 High, 4 Cinematic, 5 Ultra. Nothing is saved unless you change a setting. In play the card\'s level picker does the same.', live: false, group: 'Graphics', row: false },
+  // A switch of the visit: read once at start, nothing when absent, kept in a copied link and named in the report.
+  { key: 'meet', name: 'meet', value: 'ANIMAL', values: '`yeti`, `polar-bear`, `tortoise`, `glasswing`, `emberling`, `chime`, `capybara`, `manatee`, `mire-gecko`, `waft`, `garden-eel`, `octopus`, `pufferfish`, `whale-shark`, `bigfoot`, `elk`, `desert-lizard`, `lizard-surf`, `dust-skimmer`, `rust-tumbler` or `cyber`', label: 'Meet wildlife or drive on Mars', note: 'Open `?meet=cyber` to drive the Standard Cybertruck on public Mars with cold-gas thrusters. Animal links open a planet card and start beside the animal: Yetis and polar bears on Glacial, tortoises, Glasswings, Emberlings and the Chime on Fire, capybaras, manatees, geckos and the Waft garden on Mire, garden eels, day octopuses, pufferfish and whale sharks on Tropic, Bigfoot and elk on Alpine, Desert lizards and leaf surfers on Desert, and dust skimmers and rust tumblers on Mars. The Yeti family is met together at its fire where it sits at one, the Chime near enough for it to answer, and the garden from the start of the way in to it. For the manatees the vehicle stays on shore while the camera dives; for garden eels, day octopuses, pufferfish and whale sharks the vehicle parks on the sand beside them while the camera opens underwater. The first picture is theirs, and the view goes back to the vehicle at the first touch of the controls. It chooses the start and does nothing after it: a reload resumes where you drove to. Whoever opens the room has the hour set to the best hour where they live, after dark for geckos; `&time=HH` asks for another hour there. Where none lives, the visit starts at the pad and the console says so.', live: false, group: 'Interface', row: false },
   // How sun shadows are drawn, not whether: with shadows off they change nothing, so their rows show
   // only while shadows are on. Build choices of the shadow node (world/Environment.ts, Game.ts),
   // read once at start: all after a reload.
@@ -103,6 +105,13 @@ export const FIELD_SWITCHES: readonly FieldSwitch[] = [
   { key: 'blank', name: 'blank', value: '1', values: '`1`', label: 'Blank frame counter on screen', note: 'Turn the blank-frame recorder on, with its counter on screen in play and a Test flash button that shows whether the recorder can see frames in this browser.', live: true, group: 'Recorder', row: true },
   { key: 'airVolume0', name: 'airVolume', value: '0', values: '`0`', label: 'Per-pixel air on small things', note: 'Vehicles, smoke, sparks and small props work out the distance haze, aerial light and fog banks in their own shaders, as the land does, instead of reading them from the shared air volume. Slower to prepare and to draw; for finding a fault in the volume.', live: false, group: 'Graphics', row: true },
   { key: 'pbrRocks0', name: 'pbrRocks', value: '0', values: '`0`', label: 'Procedural rock shaders (KTX2 PBR off)', note: 'Use the procedural granite, talus, lakebed and boulder shaders instead of the lazy-loaded KTX2 PBR terrain packs.', live: true, group: 'Graphics', row: true },
+  { key: 'tapPipes1', name: 'tapPipes', value: '1', values: '`1`', label: 'On', note: 'Keep each planet\'s shader requests on this device and hand them to the browser at the next tap on it, so they are built during the flight down. The first entry to a planet still builds them after it.', live: false, group: 'Renderer', row: true, choice: 'World shaders built at the tap' },
+  { key: 'tapPipes0', name: 'tapPipes', value: '0', values: '`0`', label: 'Off', note: 'Never keep or hand over shader requests: every entry builds its shaders after the flight down.', live: false, group: 'Renderer', row: true, choice: 'World shaders built at the tap' },
+  { key: 'ddgi0', name: 'ddgi', value: '0', values: '`0`', label: 'Off', note: 'Disable 2-cascade toroidal DDGI outdoor global illumination at every level (zero DDGI shader code compiled).', live: false, group: 'Graphics', row: true, choice: 'Outdoor GI (DDGI)' },
+  { key: 'ddgi1', name: 'ddgi', value: '1', values: '`1`', label: 'On', note: 'Force 2-cascade toroidal DDGI outdoor global illumination on at every WebGPU level for this visit.', live: false, group: 'Graphics', row: true, choice: 'Outdoor GI (DDGI)' },
+  { key: 'gridStep2', name: 'gridStep', value: '2', values: '`2`', label: '2 m', note: 'Generate a 2 m physical heightfield, Rapier collider and terrain atlas (1025x1025 on a 2048 m world) for this visit.', live: false, group: 'Graphics', row: true, choice: 'Heightfield grid step' },
+  { key: 'gridStep4', name: 'gridStep', value: '4', values: '`4`', label: '4 m', note: 'Force the standard 4 m physical heightfield (513x513 on a 2048 m world) for this visit.', live: false, group: 'Graphics', row: true, choice: 'Heightfield grid step' },
+  { key: 'ownNumbers', name: 'ownNumbers', value: '1', values: '`1`', label: 'Ground shader with its own numbers', note: 'Move numbers that many places of the ground\'s shader share to neighbouring ones, by a few parts in a million, so some phones build that shader sooner.', live: false, group: 'Renderer', row: true },
   { key: 'frameCanary', name: 'frameCanary', value: '1', values: '`1`', label: 'Dropped frame counter on screen', note: 'Count WebGPU command buffers the browser accepted but never ran, which shows on screen as a black frame and which Safari reports nowhere, in the same on-screen counter as ?blank=1 and in the report. It starts with the renderer.', live: false, group: 'Recorder', row: true },
   { key: 'hitchTrace', name: 'hitchTrace', value: '1', values: '`1`', label: 'Detailed hitch tracing', note: 'Capture extra timing details for long frames. In Settings, open Diagnostics to copy the hitch log or download it as JSON.', live: false, group: 'Recorder', row: true },
   { key: 'frameProbe', name: 'frameProbe', value: '1', values: '`1`', label: 'Black frame probe on screen', note: 'Read a grid of pixels back from the scene image and from the picture handed to the screen after every frame in play, and count frames where either is black, transparent or not a number, and frames where the sun shadow or exposure values are not finite, in the same on-screen counter as ?blank=1 and in the report. WebGPU only; it starts with the renderer.', live: false, group: 'Recorder', row: true },
@@ -112,7 +121,7 @@ export const FIELD_SWITCHES: readonly FieldSwitch[] = [
 
 /** ?name=value for a switch, with the visit's own value for one that takes a number (gfx). */
 export const linkOf = (f: Pick<FieldSwitch, 'key' | 'name' | 'value'>, s: FlashSwitches = flashSwitches) =>
-  f.key === 'gfx' ? `gfx=${s.gfx ?? 'N'}` : `${f.name}=${f.value}`
+  f.key === 'gfx' ? `gfx=${s.gfx ?? 'N'}` : f.key === 'meet' ? `meet=${s.meet ?? 'ANIMAL'}` : `${f.name}=${f.value}`
 
 /** Every address name a switch uses, once each. */
 export const SWITCH_NAMES: readonly string[] = [...new Set(FIELD_SWITCHES.map(f => f.name))]
@@ -149,11 +158,16 @@ export function isOn(key: SwitchKey, s: FlashSwitches = flashSwitches): boolean 
     case 'postBase': return s.post === 'base'
     case 'postOff': return s.post === 'off'
     case 'gfx': return s.gfx !== undefined
+    case 'meet': return s.meet !== undefined
     case 'gpuTrace': return gpuTrace
     case 'shadowCascades': return s.shadowCascades !== null
     case 'shadowMap512': return s.shadowMap === 512
     case 'shadowMap1024': return s.shadowMap === 1024
     case 'shadowMap2048': return s.shadowMap === 2048
+    case 'tapPipes1': return s.tapPipes === 1
+    case 'tapPipes0': return s.tapPipes === 0
+    case 'gridStep2': return s.gridStep === 2
+    case 'gridStep4': return s.gridStep === 4
     default: return s[key]
   }
 }
@@ -175,7 +189,7 @@ const heldValues = () => Object.fromEntries(Object.entries(pins()).map(([id, pin
 
 /** Turn one switch on or off for this visit, live where it can be, and write it into the address. */
 export function setFieldSwitch(key: SwitchKey, on: boolean): void {
-  if (isOn(key) === on || key === 'gfx') return
+  if (isOn(key) === on || key === 'gfx' || key === 'meet') return
   const before = heldValues()
   const s = flashSwitches
   switch (key) {
@@ -206,11 +220,24 @@ export function setFieldSwitch(key: SwitchKey, on: boolean): void {
     // ?shadowUpdate=once and ?shadowUpdate=2 are one choice group: turning one on turns the other off.
     case 'shadowOnce': s.shadowOnce = on; if (on) s.shadowEvery2 = false; break
     case 'shadowEvery2': s.shadowEvery2 = on; if (on) s.shadowOnce = false; break
+    // ?ddgi=0 and ?ddgi=1 are one choice group: turning one on turns the other off.
+    case 'ddgi0': s.ddgi0 = on; if (on) s.ddgi1 = false; break
+    case 'ddgi1': s.ddgi1 = on; if (on) s.ddgi0 = false; break
     case 'gpuTrace': gpuTrace = on; break
     case 'shadowCascades': s.shadowCascades = on ? 1 : null; break
     case 'shadowMap512': case 'shadowMap1024': case 'shadowMap2048': {
       const size = Number(key.slice('shadowMap'.length)) as 512 | 1024 | 2048
       s.shadowMap = on ? size : s.shadowMap === size ? null : s.shadowMap
+      break
+    }
+    case 'tapPipes1': case 'tapPipes0': {
+      const value = key === 'tapPipes1' ? 1 : 0
+      s.tapPipes = on ? value : s.tapPipes === value ? null : s.tapPipes
+      break
+    }
+    case 'gridStep2': case 'gridStep4': {
+      const step = key === 'gridStep2' ? 2 : 4
+      s.gridStep = on ? step : s.gridStep === step ? null : s.gridStep
       break
     }
     default: s[key] = on
@@ -245,7 +272,7 @@ export function linkWithSwitches(href: string = location.href): string {
     const owners = SWITCH_OWNERS_BY_NAME.get(name)!
     for (let j = 0; j < owners.length; j++) {
       const f = owners[j]
-      if (f.value === value || f.values === 'present, any value' || f.key === 'gfx') { q.delete(name); break }
+      if (f.value === value || f.values === 'present, any value' || f.key === 'gfx' || f.key === 'meet') { q.delete(name); break }
     }
   }
   for (let i = 0; i < FIELD_SWITCHES.length; i++) {
@@ -253,7 +280,7 @@ export function linkWithSwitches(href: string = location.href): string {
     if (!isOn(f.key)) continue
     // ?post=off already means flat glass (flashSwitches.ts); ui=flat beside it would only repeat it.
     if (f.key === 'uiFlat' && flashSwitches.post === 'off') continue
-    q.set(f.name, f.key === 'gfx' ? String(flashSwitches.gfx ?? 'N') : f.value)
+    q.set(f.name, f.key === 'gfx' ? String(flashSwitches.gfx ?? 'N') : f.key === 'meet' ? String(flashSwitches.meet) : f.value)
   }
   return url.toString()
 }
@@ -285,6 +312,6 @@ export function fieldSwitchLine(s: FlashSwitches = flashSwitches): string {
 
 /** The documentation table (README, between its field-switches markers), from the list. */
 export function fieldSwitchTable(): string {
-  const rows = FIELD_SWITCHES.map(f => `| \`?${f.key === 'gfx' ? 'gfx=N' : linkOf(f)}\` | ${f.values} | ${f.choice ? `${f.choice}: ` : ''}${f.note} | ${f.live ? 'at once' : 'after a reload'} |`)
+  const rows = FIELD_SWITCHES.map(f => `| \`?${f.key === 'gfx' ? 'gfx=N' : f.key === 'meet' ? 'meet=ANIMAL' : linkOf(f)}\` | ${f.values} | ${f.choice ? `${f.choice}: ` : ''}${f.note} | ${f.live ? 'at once' : 'after a reload'} |`)
   return ['| Switch | Values | What it does | In play |', '| --- | --- | --- | --- |', ...rows].join('\n')
 }

@@ -1,4 +1,4 @@
-import { BENTHIC_STRIDE, worldReefLayout } from './benthic'
+import { BENTHIC_STRIDE, worldReefLayoutSteps, type BenthicLayout } from './benthic'
 import { reefCatalog, SceneryCatalog } from './sceneryCatalog'
 import { applyContact, vehicleContact } from './sceneryContact'
 import { structuralOccupancy } from './sceneryOccupancy'
@@ -12,7 +12,7 @@ import { structuralOccupancy } from './sceneryOccupancy'
  * Ultra). Bucketed into 8x8 spatial patches so instances wrap seamlessly across the torus seam.
  */
 import { headlightFadeIn, headlightFadeOut, headlightsEnabled } from '../../vehicles/effects/headlights'
-import { Chimneys, placeThermalVents, ventLift, type ThermalVent } from './thermalVents'
+import { Chimneys, placeThermalVents, ventBed, ventLift, type ThermalVent } from './thermalVents'
 import { VentFauna } from './ventFauna'
 import type { SpringFlora } from './springFlora'
 import { fishLamp, fishSeparation, shoalTraffic } from '../water/fishLamp'
@@ -31,6 +31,7 @@ import { levelNumber, qualityLevel, resolvedQualityProfile } from '../../core/qu
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import type { System } from '../../core/Game'
 import { retire } from '../../core/retire'
+import { drain, type SliceStep } from '../../core/sliced'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { registerPrePassSkip } from '../../core/prePassSkip'
@@ -42,6 +43,7 @@ import { emitFaunaFlash } from '../water/AbyssalFauna'
 import type { TerrainData } from './generate'
 import { fbm, hash2, smoothstep as smoothstepNum, subSeed } from './noise'
 import { HeightSampler } from './sampler'
+import { laidOnceSteps, madeGround } from './madeGround'
 import type { TerrainMaterial } from './material'
 import { BED_NORMAL, BED_ROUGHNESS, bedShareNode, blendU, syncVegBlend } from './vegBlend'
 import { seaFrozen } from './seaIce'
@@ -49,11 +51,14 @@ import { alpineRevision, hasMarsOceans, isLandlocked, worldSeaKind } from './set
 import { waterBodiesOf } from '../water/waterBody'
 import { sierraBasinFrame } from './glacialBasinFrame'
 import { lavaSurfaceAt } from './lava'
+import { alpineIceLine } from './alpineIce'
 import { springCavePoolSurfaceAt } from './springCaveLayout'
 import { inlandBodyClaims, waterBodiesForData } from '../water/waterProperties'
 import { buildSunkenLayout } from './sunkenStructures'
 import { nearCavern } from './caves/cavernLayout'
 import { hasMarineEcosystem, isFreshwaterWorld } from './worldTraits'
+import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
+import { lakeDeepShade } from './lakeShade'
 
 /** True when (x, z) lies inside an inland lake, perched pool, river, oasis, or spring cavern above sea level (#689). */
 function isInlandWaterAt(data: TerrainData, x: number, z: number, sea: number): boolean {
@@ -140,6 +145,8 @@ export interface SeabedCobbleItem {
   scaleXZ: number
   scaleY: number
   shade: number
+  /** The level of the lake it lies in, where that is not the sea. */
+  surface?: number
 }
 
 export interface SeabedGrassItem {
@@ -152,6 +159,8 @@ export interface SeabedGrassItem {
   r: number
   g: number
   b: number
+  /** The level of the lake it grows in, where that is not the sea. */
+  surface?: number
 }
 
 export interface SeabedKelpItem {
@@ -331,6 +340,30 @@ function seaweedPalette(look: number, t: number, huePick: number): {
   }
 }
 
+/** The seagrass shape's own colour at a blade's root and at its tip (buildSeagrassBase). */
+export const SEAGRASS_ROOT_COLOUR: readonly [number, number, number] = [0.09, 0.26, 0.14]
+export const SEAGRASS_TIP_COLOUR: readonly [number, number, number] = [0.28, 0.68, 0.44]
+
+/**
+ * The tint of a freshwater pondweed clump (#762, #1237): olive green, shaded with depth the way the
+ * lake bed beside it is (lakeShade.ts), read at the middle of the clump. It multiplies the seagrass
+ * shape's own colours, dark at the root and lighter to the tip, so the blades keep the reflectance of
+ * a real submerged leaf: about a tenth of green light at the tip, a few hundredths of red and blue.
+ *
+ * Until #1237 it was three times this with no shade for depth. Two metres down in an older Alpine lake
+ * the clumps stood out flat bright green against a bed that had darkened, as if no water lay over them.
+ * `brightRoll` and `tintShift` are the clump's own rolls, 0 to 1; `height` is its height in metres.
+ */
+export function pondweedTint(brightRoll: number, tintShift: number, depth: number, height: number): { r: number; g: number; b: number } {
+  const bright = 0.15 + 0.06 * brightRoll
+  const [sr, sg, sb] = lakeDeepShade(Math.max(0, depth - 0.5 * height))
+  return {
+    r: bright * (0.48 + 0.20 * tintShift) * sr,
+    g: bright * (0.86 + 0.18 * tintShift) * sg,
+    b: bright * (0.30 + 0.14 * (1 - tintShift)) * sb,
+  }
+}
+
 function lanternPalette(look: number, t: number, huePick: number): {
   r: number; g: number; b: number; glowR: number; glowG: number; glowB: number
 } {
@@ -353,6 +386,105 @@ function lanternPalette(look: number, t: number, huePick: number): {
   return { r: 0.78, g: 0.36 + 0.2 * t, b: 0.94, glowR: 0.96, glowG: 0.46, glowB: 1.0 }
 }
 
+/** The tallest kelp that keeps its crown under the swell's troughs in water this deep, m. */
+const kelpRoom = (depth: number): number => Math.min((depth - (1.35 + 0.55 * smoothstepNum(4.0, 6.5, depth))) / KELP_CROWN_TOP, depth - 1.35)
+
+/** The list a bed's things were laid in, and what became of each on ground somebody has shaped: null where it is gone. */
+const laidAs = new WeakMap<readonly unknown[], { laid: readonly { x: number; z: number }[]; now: readonly unknown[] }>()
+
+/**
+ * What grows on the bed as the world was made, as a bed somebody has shaped now carries it (#542).
+ * Nothing moves where the bed did not. Elsewhere a thing follows its own ground, no taller than the
+ * water over it, and goes where the bed came out of its depth, turned too steep, or rose into a shoal.
+ */
+function standingLife(now: HeightSampler, sea: number, laid: SeabedLifeLayout): SeabedLifeLayout {
+  const made = madeGround(now), n = { x: 0, y: 1, z: 0 }
+  const keep = <T extends { x: number; z: number }>(list: T[], as: (item: T) => T | null): T[] => {
+    const each = list.map(as), out = each.filter(item => item !== null)
+    if (out.length < list.length) laidAs.set(out, { laid: list, now: each })
+    return out
+  }
+  /** Things rooted `least` to `most` metres down on a bed of at least `up`, then fitted to the depth. */
+  const rooted = <T extends { x: number; y: number; z: number; surface?: number }>(list: T[], least: number, most: number, up: number, fit: (item: T, depth: number) => T | null = item => item) =>
+    keep(list, item => {
+      const y = now.heightAt(item.x, item.z), depth = (item.surface ?? sea) - y
+      if (y === made.heightAt(item.x, item.z)) return item
+      if (depth < least || depth > most || now.normalAt(item.x, item.z, n).y <= up) return null
+      return fit({ ...item, y }, depth)
+    })
+  const shorter = <T extends { height: number }>(room: (depth: number) => number, least: number) => (item: T, depth: number): T | null => {
+    const height = Math.min(item.height, room(depth))
+    return height < least ? null : { ...item, height }
+  }
+  const swims = (f: SeabedFishItem): boolean => {
+    for (const [x, z] of [[f.cx, f.cz], [f.cx + f.radius, f.cz], [f.cx - f.radius, f.cz], [f.cx, f.cz + f.radius], [f.cx, f.cz - f.radius]] as const) {
+      const bed = now.heightAt(x, z)
+      if (bed !== made.heightAt(x, z) && bed > f.cy - 0.3) return false
+    }
+    return true
+  }
+  return {
+    cobbles: rooted(laid.cobbles, 1.1, 9.5, 0.55),
+    grass: rooted(laid.grass, 0.82, 16, 0.55),
+    seaweed: rooted(laid.seaweed, 1.2, 24, 0.52, shorter(depth => depth - 0.6, 0.65)),
+    kelp: rooted(laid.kelp, 3.2, 34, 0.5, shorter(kelpRoom, 2.1)),
+    lanterns: rooted(laid.lanterns, 1.4, 30, 0.52, shorter(depth => depth - 0.7, 0.85)),
+    fish: laid.fish.filter(swims),
+    vents: keep(laid.vents, vent => {
+      if (now.heightAt(vent.x, vent.z) === made.heightAt(vent.x, vent.z)) return vent
+      const y = ventBed(now, sea, vent.x, vent.z, vent.height, n)
+      return y === null ? null : { ...vent, y }
+    }),
+  }
+}
+
+/** What the whale sharks and the sea's animals plan round. */
+export interface SeabedSites {
+  readonly kelp: readonly Readonly<SeabedKelpItem>[]
+  readonly vents: readonly Readonly<ThermalVent>[]
+  /** Tropic only. Footprints of the low growth and loose stones, packed as x, z, radius. */
+  readonly patches?: Float32Array
+}
+
+// Keep only the three numbers a search for bare sand needs. The reef and
+// kelp already have their own lists. The planting grid can go out of scope.
+function sandPatches({ grass, cobbles, seaweed, lanterns }: SeabedLifeLayout) {
+  const discs = new Float32Array(3 * (grass.length + cobbles.length + seaweed.length + lanterns.length))
+  let at = 0
+  function add(x: number, z: number, scale: number, entry: { radius: number; clearance: number }) {
+    discs[at++] = x
+    discs[at++] = z
+    discs[at++] = scale * entry.radius + entry.clearance
+  }
+  for (const p of grass) add(p.x, p.z, p.scale, SceneryCatalog.seagrass)
+  for (const p of cobbles) add(p.x, p.z, p.scaleXZ, SceneryCatalog.cobble)
+  for (const p of seaweed) add(p.x, p.z, p.scaleXZ, SceneryCatalog.seaweed)
+  for (const p of lanterns) add(p.x, p.z, p.scaleXZ, SceneryCatalog.lantern)
+  return discs
+}
+/** The kelp and vents of each living sea laid out so far, by its reef, which is one for a world, a sea level and its settings. */
+const seabedSites = new WeakMap<BenthicLayout, SeabedSites>()
+
+/**
+ * Where a living sea's kelp and vents stand. The layout behind them walks the whole world, and `SeabedLife` has
+ * made it already when it planted this sea, so it is made again only for a sea nobody has planted (#1113).
+ * The Tropic planner can also query the finished footprints without planting the whole sea a second time.
+ */
+export function* worldSeabedSitesSteps(data: TerrainData, sea: number): Generator<SliceStep, SeabedSites> {
+  // On shaped ground the lists are the made world's as the bed now carries them, which is quick to ask again (#542).
+  if (data.made) return yield* buildSeabedLifeLayoutSteps(data, sea, 1, false, true)
+  const reef = yield* worldReefLayoutSteps(data, sea)
+  const cached = seabedSites.get(reef)
+  if (cached) return cached
+  const layout = yield* buildSeabedLifeLayoutSteps(data, sea, 1, false, true)
+  // The cold path must return the same sand footprints as a planted sea.
+  return seabedSites.get(reef) ?? layout
+}
+
+export function worldSeabedSites(data: TerrainData, sea: number): SeabedSites {
+  return drain(worldSeabedSitesSteps(data, sea))
+}
+
 /**
  * Deterministic layout for shallow cobbles (`depth` 1.1..9.5 m), seagrass meadows
  * (`depth` 0.8..16 m), towering alien kelp forests (`depth` 3.2..34 m), exotic seaweeds
@@ -366,20 +498,42 @@ export function buildSeabedLifeLayout(
   frozen: boolean,
   ventsOn = false,
 ): SeabedLifeLayout {
+  return drain(buildSeabedLifeLayoutSteps(data, sea, seaKind, frozen, ventsOn))
+}
+
+/** `buildSeabedLifeLayout`, a few rows of the sea at a time. */
+export function* buildSeabedLifeLayoutSteps(
+  data: TerrainData, sea: number, seaKind: number, frozen: boolean, ventsOn = false,
+): Generator<SliceStep, SeabedLifeLayout> {
+  const made = data.made
+  if (made) {
+    const now = new HeightSampler(data)
+    return standingLife(now, sea, yield* laidOnceSteps(now, `seabed ${sea} ${seaKind} ${frozen} ${ventsOn}`, () => buildSeabedLifeLayoutSteps(made, sea, seaKind, frozen, ventsOn)))
+  }
   const cobbles: SeabedCobbleItem[] = []
   const grass: SeabedGrassItem[] = []
   const fish: SeabedFishItem[] = []
   const kelp: SeabedKelpItem[] = []
   const seaweed: SeabedSeaweedItem[] = []
   const lanterns: SeabedSeaweedItem[] = []
-  if (data.settings.dry > 0 || hasMarsOceans(data.settings) || seaKind !== 1 || frozen || !Number.isFinite(sea)) {
+  const ctx = resolveBiomeContext({ settings: data.settings, layout: data.layout, sea, seaKind, seaFrozen: frozen })
+  const allowMarineFlora = isFeaturePermitted(ctx, 'flora:seabed-marine-flora')
+  const allowMarineShoals = isFeaturePermitted(ctx, 'fauna:marine-shoals')
+  const allowColdShoals = isFeaturePermitted(ctx, 'fauna:cold-water-shoals')
+  const allowFreshFlora = isFeaturePermitted(ctx, 'flora:seabed-freshwater-flora')
+  const allowFreshShoals = isFeaturePermitted(ctx, 'fauna:freshwater-shoals')
+  const allowVents = ventsOn && isFeaturePermitted(ctx, 'geology:thermal-vents')
+  if (
+    (!allowMarineFlora && !allowMarineShoals && !allowColdShoals && !allowFreshFlora && !allowFreshShoals && !allowVents) ||
+    data.settings.dry > 0 || hasMarsOceans(data.settings) || seaKind !== 1 || frozen || !Number.isFinite(sea)
+  ) {
     return { cobbles, grass, fish, kelp, seaweed, lanterns, vents: [] }
   }
 
   const s = new HeightSampler(data)
   const wrecks = buildSunkenLayout(data, sea)
   const occupancy = structuralOccupancy(data, wrecks)
-  const reef = worldReefLayout(data, sea).instances
+  const reefLayout = yield* worldReefLayoutSteps(data, sea, frozen), reef = reefLayout.instances
   for (let i = 0; i < reef.length; i += BENTHIC_STRIDE) {
     const entry = reefCatalog[reef[i + 5]]
     occupancy.register({ x: reef[i], z: reef[i + 2], radius: entry.radius * reef[i + 6], clearance: entry.clearance, category: 'reef' })
@@ -420,7 +574,8 @@ export function buildSeabedLifeLayout(
   const weedLookScale = 0.56 * (iceLook ? 0.4 : look === 8 ? 1.35 : look === 2 ? 1.15 : 1)
   const kelpLookScale = 0.78 * (iceLook ? 0.35 : 1)
   const lanLookScale = 0.44 * (look === 3 ? 1.25 : look === 8 ? 1.6 : look === 2 ? 1.15 : iceLook ? 0.3 : 0.95)
-  if (!freshMultiLake) for (let cz = 0; cz < cells; cz++) {
+  if (!freshMultiLake && (freshWater ? allowFreshFlora : allowMarineFlora)) for (let cz = 0; cz < cells; cz++) {
+    if (cz % 8 === 0) yield
     for (let cx = 0; cx < cells; cx++) {
       const x = -half + (cx + 0.12 + 0.76 * unit(hash2(cx, cz, seed))) * spacing
       const z = -half + (cz + 0.12 + 0.76 * unit(hash2(cx, cz, seed + 13))) * spacing
@@ -449,17 +604,22 @@ export function buildSeabedLifeLayout(
             const patch = fbm(x * 0.015, z * 0.015, meadowSeed, 2)
             if (canGrass && grassRoll < smoothstepNum(-0.18, 0.25, patch) * grassDepthMax) {
               const tintShift = unit(hash2(cx, cz, seed + 61))
-              const baseBright = 0.78 + 0.36 * unit(hash2(cx, cz, seed + 73))
+              const brightRoll = unit(hash2(cx, cz, seed + 73))
+              const baseBright = 0.78 + 0.36 * brightRoll
+              const scale = 0.85 + 0.95 * unit(hash2(cx, cz, seed + 101))
               grass.push({
                 x,
                 y,
                 z,
                 yaw: unit(hash2(cx, cz, seed + 83)) * Math.PI * 2,
                 phase: unit(hash2(cx, cz, seed + 97)) * Math.PI * 2,
-                scale: 0.85 + 0.95 * unit(hash2(cx, cz, seed + 101)),
-                r: baseBright * (tropical ? 0.85 + 0.2 * tintShift : 0.75 + 0.15 * tintShift),
-                g: baseBright * (0.95 + 0.2 * tintShift),
-                b: baseBright * (tropical ? 0.85 + 0.25 * (1 - tintShift) : 0.8 + 0.18 * (1 - tintShift)),
+                scale,
+                // A revision 0 Alpine lake is the world's sea: its grass is the lake's pondweed (#1237).
+                ...(freshWater ? pondweedTint(brightRoll, tintShift, depth, scale) : {
+                  r: baseBright * (tropical ? 0.85 + 0.2 * tintShift : 0.75 + 0.15 * tintShift),
+                  g: baseBright * (0.95 + 0.2 * tintShift),
+                  b: baseBright * (tropical ? 0.85 + 0.25 * (1 - tintShift) : 0.8 + 0.18 * (1 - tintShift)),
+                }),
               })
             }
 
@@ -526,8 +686,7 @@ export function buildSeabedLifeLayout(
               // Keep open-water kelp crown pods (KELP_CROWN_TOP * height) cleanly below default 2.4 m
               // swell troughs (~1.2 m below mean sea) so upper orbs stay submerged and refracted, while
               // preserving shallow shoaled coastal kelp (height >= 2.1, y + height <= sea - 1.3; #700).
-              const topClearance = 1.35 + 0.55 * smoothstepNum(4.0, 6.5, kDepth)
-              const height = Math.min((kDepth - topClearance) / KELP_CROWN_TOP, kDepth - 1.35, rawH)
+              const height = Math.min(kelpRoom(kDepth), rawH)
               const girth = 0.78 + 0.78 * unit(hash2(cx, cz, seed + 313))
               if (height >= 2.1 && clearOfStructures(kx, kz, girth) && !occupancy.overlaps(kx, kz, girth * SceneryCatalog.kelp.radius, SceneryCatalog.kelp.clearance)) {
                 const pal = kelpPalette(look, unit(hash2(cx, cz, seed + 277)), unit(hash2(cx, cz, seed + 283)))
@@ -586,7 +745,7 @@ export function buildSeabedLifeLayout(
     }
     multiLakes.sort((a, b) => (a.primary === b.primary ? b.radius - a.radius : a.primary ? -1 : 1))
     for (const wb of waterBodiesOf(data, sea, seaKind)) {
-      if (wb.salinity > 0.05 || (wb.kind !== 'lake' && wb.kind !== 'tarn' && wb.kind !== 'pond')) continue
+      if (wb.salinity >= 0.1 || (wb.kind !== 'lake' && wb.kind !== 'tarn' && wb.kind !== 'pond')) continue
       if (!wb.center || !wb.radius || wb.radius < 20) continue
       const wx = wb.center.x, wz = wb.center.z, wr = wb.radius
       const dup = multiLakes.some(m => {
@@ -598,7 +757,9 @@ export function buildSeabedLifeLayout(
     const pondSeed = subSeed(data.seed, 981)
     let totalPond = 0
     let totalCobbles = 0
-    for (let li = 0; li < multiLakes.length && totalPond < 1650; li++) {
+    // A lake or tarn at or above the ice line is drawn as ice with snow drifted over it: no weed under it (#834).
+    const iceLine = Math.fround(alpineIceLine(data))
+    if (allowFreshFlora) for (let li = 0; li < multiLakes.length && totalPond < 1650; li++) {
       const lk = multiLakes[li]
       const waterY = lk.waterY
       const pondStep = lk.primary ? 3.5 : 4.3
@@ -614,6 +775,7 @@ export function buildSeabedLifeLayout(
       let addedCobbles = 0
       const maxRSq = (lk.radius + 18) * (lk.radius + 18)
       for (let pz = 0; pz < nzCells && addedPond < perLakeGrassCap && grass.length < MAX_SEAGRASS; pz++) {
+        if (pz % 8 === 0) yield
         for (let px = 0; px < nxCells && addedPond < perLakeGrassCap && grass.length < MAX_SEAGRASS; px++) {
           const rx = unit(hash2(px, pz, lkSeed))
           const rz = unit(hash2(px, pz, lkSeed + 13))
@@ -624,6 +786,10 @@ export function buildSeabedLifeLayout(
           const y = s.heightAt(x, z)
           const depth = waterY - y
           if (depth < 0.82 || depth > 11.5) continue
+          // Weed grows only under the lake itself (#834). Ground below the lake's level but outside its
+          // water is dry: an outlet's channel dropping away from the rim, or a hollow behind the bank,
+          // where the clumps stood in the open (in snow, beside the frozen tarn of Alpine 894493).
+          const underLake = dxL * dxL + dzL * dzL <= lk.radius * lk.radius && Math.fround(waterY) < iceLine
           if (nearCavern(data, x, z, 10)) continue
           const ny = s.normalAt(x, z, n).y
           if (1 - ny >= 0.44) continue
@@ -633,8 +799,9 @@ export function buildSeabedLifeLayout(
           const depthWeight = smoothstepNum(0.82, 1.6, depth) * (1 - 0.55 * smoothstepNum(6.5, 11.5, depth))
           const chance = 0.86 * depthWeight * smoothstepNum(-0.30, 0.18, clump)
           if (roll < chance && totalPond < 1650) {
+            if (!underLake) continue
             const tintShift = unit(hash2(px, pz, lkSeed + 41))
-            const bright = 0.50 + 0.20 * unit(hash2(px, pz, lkSeed + 53))
+            const brightRoll = unit(hash2(px, pz, lkSeed + 53))
             const rawScale = 1.05 + 1.25 * unit(hash2(px, pz, lkSeed + 89))
             const safeScale = Math.min(rawScale, Math.max(0.42, (depth - 0.35) * 0.72))
             grass.push({
@@ -642,9 +809,8 @@ export function buildSeabedLifeLayout(
               yaw: unit(hash2(px, pz, lkSeed + 67)) * Math.PI * 2,
               phase: unit(hash2(px, pz, lkSeed + 79)) * Math.PI * 2,
               scale: safeScale,
-              r: bright * (0.48 + 0.20 * tintShift),
-              g: bright * (0.86 + 0.18 * tintShift),
-              b: bright * (0.30 + 0.14 * (1 - tintShift)),
+              ...pondweedTint(brightRoll, tintShift, depth, safeScale),
+              surface: waterY,
             })
             addedPond++
             totalPond++
@@ -661,6 +827,7 @@ export function buildSeabedLifeLayout(
                 scaleXZ: 0.65 + 0.9 * unit(hash2(px, pz, lkSeed + 127)),
                 scaleY: 0.5 + 0.55 * unit(hash2(px, pz, lkSeed + 139)),
                 shade: 0.42 * (0.74 + 0.36 * unit(hash2(px, pz, lkSeed + 151))),
+                surface: waterY,
               })
               addedCobbles++
               totalCobbles++
@@ -669,7 +836,7 @@ export function buildSeabedLifeLayout(
         }
       }
     }
-  } else if (freshLakeRev1) {
+  } else if (freshLakeRev1 && allowFreshFlora) {
     const frame = sierraBasinFrame(data)
     const lk = frame.lake
     const pondSeed = subSeed(data.seed, 981)
@@ -682,6 +849,7 @@ export function buildSeabedLifeLayout(
     const nzCells = Math.max(1, Math.floor((maxZ - minZ) / pondStep))
     let addedPond = 0
     for (let pz = 0; pz < nzCells && addedPond < maxFreshGrass && grass.length < MAX_SEAGRASS; pz++) {
+      if (pz % 8 === 0) yield
       for (let px = 0; px < nxCells && addedPond < maxFreshGrass && grass.length < MAX_SEAGRASS; px++) {
         const rx = unit(hash2(px, pz, pondSeed))
         const rz = unit(hash2(px, pz, pondSeed + 13))
@@ -701,17 +869,16 @@ export function buildSeabedLifeLayout(
         const chance = 0.86 * depthWeight * smoothstepNum(-0.30, 0.18, clump)
         if (roll >= chance) continue
         const tintShift = unit(hash2(px, pz, pondSeed + 41))
-        const bright = 0.50 + 0.20 * unit(hash2(px, pz, pondSeed + 53))
+        const brightRoll = unit(hash2(px, pz, pondSeed + 53))
+        const scale = 1.05 + 1.25 * unit(hash2(px, pz, pondSeed + 89))
         grass.push({
           x,
           y,
           z,
           yaw: unit(hash2(px, pz, pondSeed + 67)) * Math.PI * 2,
           phase: unit(hash2(px, pz, pondSeed + 79)) * Math.PI * 2,
-          scale: 1.05 + 1.25 * unit(hash2(px, pz, pondSeed + 89)),
-          r: bright * (0.48 + 0.20 * tintShift),
-          g: bright * (0.86 + 0.18 * tintShift),
-          b: bright * (0.30 + 0.14 * (1 - tintShift)),
+          scale,
+          ...pondweedTint(brightRoll, tintShift, depth, scale),
         })
         addedPond++
       }
@@ -720,15 +887,21 @@ export function buildSeabedLifeLayout(
 
   // Fish shoals: freshwater lakes populate 3 distinct depth bands (shallow minnows, mid-water
   // rainbow/brook trout & golden char, deep lake trout); marine worlds keep their ocean shoals.
+  yield
   const shoalSeed = subSeed(data.seed, 93)
-  if (freshMultiLake) {
+  if (freshMultiLake && allowFreshShoals) {
     type FreshBand = 0 | 1 | 2
-    const fShoals: { x: number; y: number; z: number; depth: number; r: number; band: FreshBand; species: number; waterY: number }[] = []
+    const fShoals: { x: number; y: number; z: number; depth: number; r: number; band: FreshBand; species: number; waterY: number; lidClear: number }[] = []
     let totalShoals = 0
     const MAX_MULTI_SHOALS = 48
+    const iceLine = Math.fround(alpineIceLine(data))
+    // Fish beneath a frozen lake lid require real liquid volume and clearance below the ice (#1296 P1).
+    const ICE_LID_CLEARANCE = 1.5
     for (let li = 0; li < multiLakes.length && totalShoals < MAX_MULTI_SHOALS; li++) {
       const lk = multiLakes[li]
       const waterY = lk.waterY
+      const frozenLid = Math.fround(waterY) >= iceLine
+      const lidClear = frozenLid ? ICE_LID_CLEARANCE : 0
       const lkShoalSeed = subSeed(shoalSeed, li * 89 + 7)
       const isLarge = lk.radius >= 55
       const bandSpecs: ReadonlyArray<{
@@ -756,7 +929,7 @@ export function buildSeabedLifeLayout(
           const z = wrapCoord(lk.z + Math.sin(ang) * dist, data.size)
           const bedY = s.heightAt(x, z)
           const depth = waterY - bedY
-          if (depth < spec.dMin || depth > spec.dMax) continue
+          if (depth < spec.dMin + lidClear || depth > spec.dMax) continue
           if (nearCavern(data, x, z, 10)) continue
           if (!clearOfStructures(x, z, 4)) continue
           const orbitR = spec.band === 0
@@ -768,7 +941,7 @@ export function buildSeabedLifeLayout(
           let worstBed = bedY
           for (const [ox, oz] of [[orbitR, 0], [-orbitR, 0], [0, orbitR], [0, -orbitR]] as const) {
             const h = s.heightAt(x + ox, z + oz)
-            if (waterY - h < spec.minWater) { safe = false; break }
+            if (waterY - h < spec.minWater + lidClear) { safe = false; break }
             if (h > worstBed) worstBed = h
           }
           if (!safe) continue
@@ -780,19 +953,20 @@ export function buildSeabedLifeLayout(
           }
           if (!spaced) continue
           const effDepth = waterY - worstBed
+          const maxCy = waterY - Math.max(0.62, lidClear)
           let cy: number
           if (spec.band === 0) {
-            cy = Math.min(waterY - 0.65, worstBed + Math.max(0.28, effDepth * (0.42 + 0.30 * r01(3))))
+            cy = Math.min(waterY - Math.max(0.65, lidClear), worstBed + Math.max(0.28, (effDepth - lidClear) * (0.42 + 0.30 * r01(3))))
           } else if (spec.band === 1) {
-            const hover = 0.85 + Math.min(2.6, (effDepth - 1.3) * (0.28 + 0.52 * r01(3)))
-            cy = Math.min(waterY - 1.05, worstBed + hover)
+            const hover = 0.85 + Math.min(2.6, Math.max(0, effDepth - lidClear - 1.3) * (0.28 + 0.52 * r01(3)))
+            cy = Math.min(waterY - Math.max(1.05, lidClear), worstBed + hover)
           } else {
-            const hover = 1.4 + Math.min(4.8, (effDepth - 3.0) * (0.24 + 0.48 * r01(3)))
-            cy = Math.min(waterY - 2.4, worstBed + hover)
+            const hover = 1.4 + Math.min(4.8, Math.max(0, effDepth - lidClear - 3.0) * (0.24 + 0.48 * r01(3)))
+            cy = Math.min(waterY - Math.max(2.4, lidClear), worstBed + hover)
           }
-          if (cy > waterY - 0.62) continue
+          if (cy > maxCy || cy < worstBed + 0.30) continue
           fShoals.push({
-            x, y: cy, z, depth: effDepth, r: orbitR, band: spec.band, species: placedInBand % 3, waterY,
+            x, y: cy, z, depth: effDepth, r: orbitR, band: spec.band, species: placedInBand % 3, waterY, lidClear,
           })
           placedInBand++
           totalShoals++
@@ -815,7 +989,7 @@ export function buildSeabedLifeLayout(
         : sh.band === 1
           ? 12 + Math.round(6 * unit(hash2(si, 7, shoalSeed)))
           : 8 + Math.round(4 * unit(hash2(si, 7, shoalSeed)))
-      const topClear = sh.band === 0 ? 0.56 : 0.85
+      const topClear = Math.max(sh.band === 0 ? 0.56 : 0.85, sh.lidClear)
       const maxHeadroomUp = Math.max(0.05, (waterY - topClear - sh.y) * 0.55)
       const maxClearDown = Math.max(0.05, (sh.y - (waterY - sh.depth) - 0.28) * 0.55)
       const safeVert = Math.min(sh.band === 0 ? 0.18 : 0.42, maxHeadroomUp, maxClearDown)
@@ -870,7 +1044,7 @@ export function buildSeabedLifeLayout(
         })
       }
     }
-  } else if (freshLakeRev1) {
+  } else if (freshLakeRev1 && allowFreshShoals) {
     const frame = sierraBasinFrame(data)
     const lk = frame.lake
     const nearOrigin = frame.origin
@@ -1027,7 +1201,7 @@ export function buildSeabedLifeLayout(
         })
       }
     }
-  } else {
+  } else if (freshWater ? allowFreshShoals : (allowMarineShoals || allowColdShoals)) {
     // Marine worlds: prioritize shallow-to-mid coastal lagoons (depth 2.4..14 m), then fill out to 26 m.
     const shoals: { x: number; y: number; z: number; depth: number; r: number }[] = []
     const minDistSq = 85 * 85
@@ -1106,6 +1280,7 @@ export function buildSeabedLifeLayout(
     }
   }
 
+  yield
   // Decide lower priority plants after every kelp root has reserved its ground.
   const reserve = (x: number, z: number, scale: number, category: 'cobble' | 'seaweed' | 'lantern' | 'seagrass') => {
     const entry = SceneryCatalog[category]
@@ -1114,14 +1289,19 @@ export function buildSeabedLifeLayout(
     occupancy.register({ x, z, radius, clearance: entry.clearance, category })
     return true
   }
-  return {
+  const layout: SeabedLifeLayout = {
     kelp, fish,
     cobbles: cobbles.filter(p => reserve(p.x, p.z, p.scaleXZ, 'cobble')),
     seaweed: seaweed.filter(p => reserve(p.x, p.z, p.scaleXZ, 'seaweed')),
     lanterns: lanterns.filter(p => reserve(p.x, p.z, p.scaleXZ, 'lantern')),
     grass: grass.filter(p => reserve(p.x, p.z, p.scale, 'seagrass')),
-    vents: ventsOn && !freshWater ? placeThermalVents(data, s, sea, occupancy) : [],
+    vents: allowVents ? placeThermalVents(data, s, sea, occupancy) : [],
   }
+  if (ventsOn) {
+    if (tropical) yield
+    seabedSites.set(reefLayout, { kelp, vents: layout.vents, patches: tropical ? sandPatches(layout) : undefined })
+  }
+  return layout
 }
 
 function pushTri(
@@ -1568,9 +1748,9 @@ export function buildKelpForms(): { plain: KelpForm; full: KelpForm } {
 /** Eight radiating curved seagrass blades (~24 triangles total) rooted at -0.08 m. */
 function buildSeagrassBase(): IndexedBase {
   const pos: number[] = [], nor: number[] = [], col: number[] = [], surf: number[] = []
-  const c0: [number, number, number] = [0.09, 0.26, 0.14]
+  const c0 = SEAGRASS_ROOT_COLOUR as [number, number, number]
   const c1: [number, number, number] = [0.16, 0.48, 0.26]
-  const c2: [number, number, number] = [0.28, 0.68, 0.44]
+  const c2 = SEAGRASS_TIP_COLOUR as [number, number, number]
   const BLADES = 8
   for (let i = 0; i < BLADES; i++) {
     const a = (i / BLADES) * Math.PI * 2 + (i % 2) * 0.22
@@ -2277,11 +2457,10 @@ function bucketizePatch<T extends { x: number; z: number }>(
   patchIdx: (x: number, z: number) => number,
   seed: number,
 ): T[][] {
-  const buckets: T[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i]
-    buckets[patchIdx(item.x, item.z)].push(item)
-  }
+  const buckets: (T | null)[][] = Array.from({ length: PATCHES * PATCHES }, () => [])
+  // Shaped ground: the shuffle is over what was laid, so losing one plant does not change which of the others are drawn.
+  const shaped = laidAs.get(items), laid = shaped?.laid ?? items, now = (shaped?.now ?? items) as readonly (T | null)[]
+  for (let i = 0; i < laid.length; i++) buckets[patchIdx(laid[i].x, laid[i].z)].push(now[i])
   for (let b = 0; b < buckets.length; b++) {
     const list = buckets[b]
     let s = (seed ^ Math.imul(b + 1, 0x9e3779b1)) >>> 0
@@ -2293,7 +2472,7 @@ function bucketizePatch<T extends { x: number; z: number }>(
       list[j] = tmp
     }
   }
-  return buckets
+  return buckets.map(list => list.filter(item => item !== null))
 }
 
 export class SeabedLife implements System {
@@ -2328,6 +2507,20 @@ export class SeabedLife implements System {
 
   private kelp: SeabedKelpItem[] = []
   private readonly holdfasts = new Map<SeabedKelpItem, RAPIER.Collider>()
+
+  /** True when any seabed kelp plant (including swaying crown fronds) overlaps `(x, z, r)` (#1259). */
+  kelpWithin(x: number, z: number, r: number): boolean {
+    if (!this.kelp.length) return false
+    const size = this.sampler.data.size
+    for (let i = 0; i < this.kelp.length; i++) {
+      const k = this.kelp[i]
+      const reach = r + k.girth + 1.6
+      const dx = size ? wrapDelta(x, k.x, size) : k.x - x
+      const dz = size ? wrapDelta(z, k.z, size) : k.z - z
+      if (dx * dx + dz * dz < reach * reach) return true
+    }
+    return false
+  }
   private readonly visibleFrom = new Map<SeabedKelpItem, number>()
   private lastDensity = -1
   private lastFlexible = false
@@ -3221,7 +3414,6 @@ export class SeabedLife implements System {
       for (const mesh of p.detail ? [p.mesh, p.detail.mesh] : [p.mesh]) {
         this.group.remove(mesh)
         if (!p.isCobble) mesh.geometry.dispose()
-        mesh.dispose()
         retire(mesh)
       }
     }
@@ -3694,6 +3886,13 @@ export class SeabedLife implements System {
     shoal.displaced=displaced
   }
 
+  /**
+   * While this returns true, update() does not replant for a changed sea (#904). The terrain sets
+   * it for a staged rebuild: the sea changes first, and a replant then is on the ground about to
+   * be replaced, thrown away when the rebuild plants the new one.
+   */
+  holdRebuild: (() => boolean) | null = null
+
   update(dt = 0): void {
     if (this.disposed) return
     syncVegBlend()
@@ -3701,7 +3900,7 @@ export class SeabedLife implements System {
     const seaKind = worldSeaKind.value as number
     const frozen = seaFrozen()
     // Never from inside a rebuild, and never because the sea's level is not a number both times (issue 419).
-    if (!this.rebuilding && (!this.built || seaKind !== this.builtSeaKind || frozen !== this.builtFrozen || (!Object.is(sea, this.builtSea) && seaSettled()))) {
+    if (!this.rebuilding && !this.holdRebuild?.() && (!this.built || seaKind !== this.builtSeaKind || frozen !== this.builtFrozen || (!Object.is(sea, this.builtSea) && seaSettled()))) {
       const hadSync = Number.isFinite(this.lastSyncX) && Number.isFinite(this.lastSyncZ)
       this.rebuild()
       if (hadSync) this.syncColliders(this.lastSyncX, this.lastSyncZ)

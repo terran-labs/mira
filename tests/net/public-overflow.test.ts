@@ -261,7 +261,8 @@ function environment(master: string | undefined, registry: { fetch(req: Request)
   const env = {
     PUBLIC_OVERFLOW: master,
     OVERFLOW_TOKEN: TOKEN,
-    ASSETS: { fetch: async () => new Response('asset') },
+    // A deployment that knows its release (#836): without one a public address seats nobody.
+    ASSETS: { fetch: async (r: Request) => new URL(r.url).pathname === '/build.json' ? Response.json({ version: 'v26.12.2302' }) : new Response('asset') },
     ROOMS: {
       idFromName: (name: string) => ({ name }),
       get: ({ name }: { name: string }) => ({
@@ -276,7 +277,7 @@ function environment(master: string | undefined, registry: { fetch(req: Request)
   return { env, reached, calls: () => registryCalls }
 }
 const join = (query: string, headers: Record<string, string> = {}) =>
-  new Request(`https://mira.cc/ws?${query}`, { headers: { Upgrade: 'websocket', ...headers } })
+  new Request(`https://mira.cc/ws?${query}&rel=26.12.2302`, { headers: { Upgrade: 'websocket', ...headers } })
 const flip = (env: object, on: boolean, token = TOKEN) =>
   worker.fetch(new Request('https://mira.cc/overflow', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: JSON.stringify({ on }) }), env as never)
 
@@ -323,17 +324,24 @@ describe('public overflow in the Worker', () => {
     }
   })
 
-  it('runtime flag off (the default): lobby untouched, and the isolate stops asking for a while', async () => {
+  it('runtime flag starts ON by default on cold boot, and once killed off caches off for OFF_CACHE_MS', async () => {
     const { env, reached, calls } = environment('runtime')
+    for (let i = 0; i <= CAP; i++) await worker.fetch(join('room=lobby&assign=1'), env as never)
+    expect(reached.slice(0, CAP).every((r) => r.room === 'lobby' && !r.request.headers.has(PUBLIC_ROOM_HEADER))).toBe(true)
+    expect(reached[CAP].room).toBe('lobby#2')
+    expect(calls()).toBe(CAP + 1)
+    // Emergency kill switch turns overflow off and lets the isolate skip asking for OFF_CACHE_MS.
+    const offEnv = environment('runtime', registryObject(new Map<string, unknown>([['overflow', false]])))
+    forgetOverflowCache()
     const first = join('room=lobby&assign=1')
-    await worker.fetch(first, env as never)
-    expect(reached[0].room).toBe('lobby')
-    expect(reached[0].request.url).toBe(first.url)
-    expect(reached[0].request.headers.has(PUBLIC_ROOM_HEADER)).toBe(false)
-    expect(calls()).toBe(1)
-    for (let i = 0; i < 20; i++) await worker.fetch(join('room=lobby&assign=1'), env as never)
-    expect(calls()).toBe(1)
-    expect(reached.every((r) => r.room === 'lobby' && !r.request.headers.has(PUBLIC_ROOM_HEADER))).toBe(true)
+    await worker.fetch(first, offEnv.env as never)
+    expect(offEnv.reached[0].room).toBe('lobby')
+    expect(offEnv.reached[0].request.url).toBe(first.url)
+    expect(offEnv.reached[0].request.headers.has(PUBLIC_ROOM_HEADER)).toBe(false)
+    expect(offEnv.calls()).toBe(1)
+    for (let i = 0; i < 20; i++) await worker.fetch(join('room=lobby&assign=1'), offEnv.env as never)
+    expect(offEnv.calls()).toBe(1)
+    expect(offEnv.reached.every((r) => r.room === 'lobby' && !r.request.headers.has(PUBLIC_ROOM_HEADER))).toBe(true)
     expect(OFF_CACHE_MS).toBeGreaterThan(0)
   })
 

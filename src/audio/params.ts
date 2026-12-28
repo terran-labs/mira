@@ -1,4 +1,15 @@
-import { defineParam, params, type LobbySettingsGroup } from '../../shared/params'
+import {
+  defineParam,
+  params,
+  planetaryAmbienceDensity,
+  planetaryAmbienceVolume,
+  surfaceFoleyVolume,
+  voiceDuck,
+  voiceVolume,
+  type LobbySettingsGroup,
+} from '../../shared/params'
+export { planetaryAmbienceDensity, planetaryAmbienceVolume, surfaceFoleyVolume }
+import { rememberSettings } from '../core/rememberedSettings'
 import { localStore } from '../core/safeStorage'
 import { deviceClassSync } from '../core/device'
 
@@ -15,7 +26,7 @@ const mix = (id: string, label: string, value: number, lobbyGroup?: LobbySetting
   id: `audio.${id}`, label, lobbyGroup, group: 'Audio', scope: 'client', default: value, min: 0, max: 1, step: 0.01,
 })
 /** First in the Me card's Audio group: the one sound switch a player reaches for (moved from Players & session, 22 November 2026). */
-export const muted = defineParam({ id: 'audio.muted', label: 'Mute audio', group: 'Audio', scope: 'client', default: false })
+export const muted = defineParam({ id: 'audio.muted', label: 'Audio', group: 'Audio', scope: 'client', default: false })
 /**
  * Mute survives a reload (the owner, 15 December 2026, #739: "Reloading with audio muted should
  * leave audio muted"). It is read here, as the setting is defined and before anything can make a
@@ -32,7 +43,7 @@ export function storeMuted(on: boolean, storage: Pick<Storage, 'setItem' | 'remo
 if (storedMuted()) params.set(muted.def.id, true)
 params.onChange((id, value) => { if (id === muted.def.id) storeMuted(value === true) })
 /** Silences score and arrival music while keeping vehicle, world, and voice audio active. */
-export const musicMuted = defineParam({ id: 'audio.musicMuted', label: 'Mute music', group: 'Audio', scope: 'client', default: false })
+export const musicMuted = defineParam({ id: 'audio.musicMuted', label: 'Music', group: 'Audio', scope: 'client', default: false })
 export const masterVolume = mix('master', 'Master volume', 0.8)
 export const musicVolume = mix('music', 'Music volume', 0.22)
 export const effectsVolume = mix('effects', 'Effects volume', 0.7)
@@ -75,6 +86,19 @@ export const hrtf = defineParam({ id: 'audio.hrtf', label: 'Head-related spatial
 /** The panning model `hrtf` asks for. */
 export const panningModel = (): PanningModelType => hrtf.value ? 'HRTF' : 'equalpower'
 export const playOnSilent = defineParam({ id: 'audio.playOnSilent', label: 'Play when the phone is on silent', group: 'Audio', scope: 'client', default: true })
+/** Name the world's composition once when its music comes in (#848). */
+export const nowPlayingTitle = defineParam({ id: 'audio.nowPlaying', label: 'Show the music\'s title', group: 'Audio', scope: 'client', default: true })
+export { hornsPerMinute, hornSecondsPerMinute } from './hornLimits'
+/** The horn's level against the other cues (#847). Tuning, not shown in Settings. */
+export const hornLevel = defineParam({ id: 'audio.hornLevel', label: 'Horn level', group: 'Audio', scope: 'client', default: 1, min: 0, max: 1.5, step: 0.05, hidden: true })
+/**
+ * Musical convoy (#869): each player's horn takes a different note of the chord the music is on,
+ * so a group honking together plays the chord. On for everyone: the owner's choice by ear,
+ * 24 December 2026.
+ */
+export const hornConvoy = defineParam({ id: 'audio.hornConvoy', label: 'Horns in a group play a chord', group: 'Audio', scope: 'client', default: true })
+/** Bots now and then play a short tune on their horns while they follow each other or fool about (issue 1023). Off, you hear none. */
+export const botTunes = defineParam({ id: 'audio.botTunes', label: 'Bots play tunes on their horns', group: 'Audio', scope: 'client', default: true })
 export const crossfade = defineParam({ id: 'audio.crossfade', label: 'Music fade in (s)', group: 'Audio', scope: 'client', default: 2, min: 0.1, max: 8, step: 0.1 })
 export const engineIdle = defineParam({ id: 'audio.engineIdle', label: 'Engine idle (Hz)', group: 'Audio', scope: 'client', default: 36, min: 20, max: 70, step: 1 })
 export const engineRange = defineParam({ id: 'audio.engineRange', label: 'Engine pitch range', group: 'Audio', scope: 'client', default: 95, min: 20, max: 180, step: 1 })
@@ -86,6 +110,11 @@ export const omegaShimmer = defineParam({ id: 'audio.omegaShimmer', label: 'Omeg
 /** Airborne unloaded motor free-rev pitch and inverter harmonic resonance boost on Omega (#555). 0 disables spool-up. */
 export const omegaAirWhine = defineParam({ id: 'audio.omegaAirWhine', label: 'Omega airborne motor whine', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
 
+/** The launch note (issue 922, launchVoice.ts): its level against the motor, where it starts and how far it climbs while arming. */
+export const launchVolume = defineParam({ id: 'audio.launchVolume', label: 'Launch note volume', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
+export const launchBaseHz = defineParam({ id: 'audio.launchBaseHz', label: 'Launch note base (Hz)', group: 'Audio', scope: 'client', default: 120, min: 40, max: 400, step: 5 })
+export const launchRise = defineParam({ id: 'audio.launchRise', label: 'Launch note climb (octaves)', group: 'Audio', scope: 'client', default: 1.5, min: 0, max: 3, step: 0.1 })
+
 export const worldVolume = mix('world', 'World ambience', 0.45)
 export const cuesVolume = mix('cues', 'Game and UI cues', 0.5)
 export const remoteVolume = mix('remote', 'Other vehicles', 0.65)
@@ -96,6 +125,8 @@ export const splashVolume = defineParam({ id: 'audio.splash', label: 'Water spla
  * other effects, how bright a blow sounds, and the scrape while two vehicles slide together.
  * Added 30 November 2026 with the rebuilt contact sound (issue #90).
  */
+/** Rey's boots on the ground (#883). Zero turns them off. */
+export const footstepVolume = defineParam({ id: 'audio.footsteps', label: 'Footstep volume', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
 export const impactVolume = defineParam({ id: 'audio.vehicleContact', label: 'Vehicle contact volume', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
 export const impactBrightness = defineParam({ id: 'audio.vehicleContactBright', label: 'Vehicle contact brightness', group: 'Audio', scope: 'client', default: 1, min: 0.3, max: 2, step: 0.05 })
 export const scrapeVolume = defineParam({ id: 'audio.vehicleScrape', label: 'Vehicle scrape volume', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
@@ -115,10 +146,27 @@ export const leadLobby = mix('leadLobby', 'Theremin in the lobby', 0, 'Lobby mus
 // World ambience bus, so that slider, the master volume and the mute all apply to it too.
 /** Its loudness against the designed level (1). 0 silences it; `world.monumentEffect` 0 does too. */
 export const landmarkVolume = defineParam({ id: 'audio.landmark', label: 'Landmark chord volume', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
+/** The space bases' machine hum against its designed level (1). 0 silences it (#850). */
+export const baseHumVolume = defineParam({ id: 'audio.baseHum', label: 'Space base hum volume', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
+/** Deer hooves and the loon's call against their designed level (1). 0 silences them (#849). */
+export const wildlifeVolume = defineParam({ id: 'audio.wildlife', label: 'Wildlife sounds volume', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
+/** The Yetis' voices against their designed level (1). 0 silences them (#1087). */
+export const yetiVolume = defineParam({ id: 'audio.yetiVoice', label: 'Yeti voices volume', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
 /** Metres from the landmark where its chord is first heard, faintly; it opens up from there in. */
 export const landmarkRange = defineParam({ id: 'audio.landmarkRange', label: 'Landmark heard from (m)', group: 'Audio', scope: 'client', default: 360, min: 80, max: 900, step: 10 })
+/** Echoes timed from a cave's own width, height and length (#870). On for everyone: the owner's choice by ear, 24 December 2026. */
+export const caveShapeEcho = defineParam({ id: 'audio.caveShape', label: 'Caves sound like their shape', group: 'Audio', scope: 'client', default: true })
 /**
  * How strongly the landmark answers a player moving near or through it: the chord's swell, its
  * overtone shimmer and the brightening of its inlay light (MonumentSystem.ts). 0 keeps it still.
  */
 export const landmarkAnswer = defineParam({ id: 'audio.landmarkAnswer', label: 'Landmark answer strength', group: 'Audio', scope: 'client', default: 1, min: 0, max: 2, step: 0.05 })
+
+// Mute music and every volume a player can move survive a reload (#975). A new volume joins this list.
+rememberSettings([
+  musicMuted, masterVolume, musicVolume, effectsVolume, engineVolume, dirtVolume, slipVolume, windVolume,
+  worldVolume, cuesVolume, remoteVolume, voiceVolume, voiceDuck,
+  surfaceFoleyVolume, planetaryAmbienceVolume,
+  splashVolume, footstepVolume, impactVolume, scrapeVolume, landmarkVolume, baseHumVolume, wildlifeVolume, yetiVolume,
+  leadVolume, leadDaylight, leadLobby,
+])

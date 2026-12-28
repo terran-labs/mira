@@ -146,8 +146,10 @@ let lensCamera: THREE.Camera | null = null
 let near = 0
 /** The drawn sea asks for the per-pixel medium (updateDrawnSea). */
 let seaNear = 0
-/** 1 while the camera sits inside a dry vehicle cockpit cutout (#424): suppresses near-plane waterline split. */
+/** 1 while the camera sits inside a dry vehicle cockpit cutout (#424): keeps cockpit interior dry while preserving outside-world per-pixel waterline splitting (#1328). */
 let lensCockpitDry = 0
+export const lensCockpitDryNode = uniform(0).setGroup(renderGroup).onRenderUpdate(() => lensCockpitDry)
+export const lensCockpitDryNow = (): boolean => lensCockpitDry > 0
 
 /**
  * A liquid surface fitted as a plane at the lens (lakes, rivers, pools, lava): its height under the
@@ -163,9 +165,9 @@ const planeAt = uniform(planeAtVal).setGroup(renderGroup).onRenderUpdate(() => p
 const planeSlope = uniform(planeSlopeVal).setGroup(renderGroup).onRenderUpdate(() => planeSlopeVal.set(planeState.slopeX, planeState.slopeZ))
 /** 0 while the lens's liquid is lava: the water surface's underside must not follow it. */
 const lensWater = uniform(1).setGroup(renderGroup).onRenderUpdate(() => (planeState.on ? planeState.water : (seaState.lava ? 0 : 1)))
-const refreshNear = () => { near = lensCockpitDry ? 0 : (planeState.on ? 1 : seaNear) }
+const refreshNear = () => { near = planeState.on ? 1 : seaNear }
 
-/** Suppress per-pixel near-plane waterline splitting while the camera sits inside a dry cockpit cutout (#424). */
+/** Record whether the camera sits inside a dry cockpit cutout (#424, #1328); interior stays dry without disabling outside-world per-pixel waterline splitting. */
 export function setLensCockpitDry(dry: boolean): void {
   lensCockpitDry = dry ? 1 : 0
   refreshNear()
@@ -836,6 +838,22 @@ export function mediumHere(wholeLens: N, floor?: number, includeWater = true): N
   const nearF = floor === undefined ? lensNearSea : lensNearSea.mul(lensWater)
   const under = includeWater ? seaUnderAtLensVar : planeUnderAtLensVar
   return mix(w, under.mul(max(w, least)), nearF)
+}
+
+/**
+ * Visibility weight for the water surface's back-facing underside from `inWater` (`mediumHere(_, 1)`).
+ * `inWater` crosses 0.5 at the waterline (`heightAbove == 0`) and feathers across `FEATHER_PX` on
+ * both sides; keeping the underside at 0 for `inWater <= 0.5` prevents grazing back faces from
+ * drawing over the air-side waves while easing smoothly to 1 on the water side (#1348).
+ */
+export function undersideVisibility(inWater: N): N {
+  return smoothstep(0.5, 1, inWater)
+}
+
+/** CPU twin of `undersideVisibility`, for tests and `waterFaceVisibility`. */
+export function undersideVisibilityCpu(inWater: number): number {
+  const t = Math.max(0, Math.min(1, (inWater - 0.5) * 2))
+  return t * t * (3 - 2 * t)
 }
 
 /**

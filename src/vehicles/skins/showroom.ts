@@ -20,8 +20,8 @@
  * flakes and the flip switched off for the vehicle by a per-object uniform (`VehicleLook.flakes`): with
  * them off the shader computes exactly what tier 2's computes. So at a level that gives the
  * player tier 3, the remote vehicles' tier 2 and the step down to a tier 2 level do not build a
- * second set of every vehicle shader. A session that never reaches tier 3 (a phone below Ultra)
- * keeps tier 2's own materials, without the flake code.
+ * second set of every vehicle shader. A remote vehicle's tier 2 set built before that is made again (`use`).
+ * A session that never reaches tier 3 (a phone below Ultra) keeps tier 2's own materials, without the flake code.
  */
 import * as T from 'three/webgpu'
 import {
@@ -47,7 +47,10 @@ import { attachFollowingWaterHalf, inheritWaterHalf, weighWaterHalf } from '../.
 import { eitherSideNormal, eitherSideOpaque, oneProgramBothSides, oneProgramEitherSide } from './bothSides'
 import { PALETTE_SLOTS, paletteSum, paletteWeights } from './palette'
 import { showroomLights } from './showroomLights'
+import { wearShadowFade } from '../shadowFade'
 import { DynamicMeshBatch } from './dynamicBatch'
+import { sampleDdgiNode } from '../../fx/gi/ddgiNodes'
+import { ddgiCompiledEnabled } from '../../fx/gi/ddgiParams'
 
 /**
  * Player-facing paint controls. Each drives a shader uniform, so a change shows on the next
@@ -192,33 +195,6 @@ export function drawCoveredShowroomVariant(root: T.Object3D, tier: 0 | 1 | 2, dr
   }
 }
 
-/** Per vehicle: stand-ins in each set the current level can put on it but it is not wearing (see climbShowroomStandIns). */
-const climbSets = new WeakMap<T.Object3D, () => T.Mesh[]>()
-
-/**
- * For a climb's one preparation render: stand-ins for every remote vehicle under `scene` (a bot,
- * live or parked, near or far) in each set the new level can put on it but it is not wearing now.
- * A remote vehicle wears the plain set beyond 30 m and the level's near tier inside it, and the
- * renderer draws the scene and each shadow map once per animation frame, so one render can show a
- * real mesh in one set only: the other sets need other objects. Each stand-in is a copy of a real
- * mesh in that set (the plain cockpit force field included) with the mesh's shadow casting. The
- * caller adds them to the scene, out of sight, for the one render. They are kept afterwards, out of
- * the scene, so their pipelines stay built (the renderer frees a pipeline with its last user), and
- * are let go at the next climb or when the vehicle is released.
- */
-export function climbShowroomStandIns(scene: T.Object3D, done?: WeakSet<T.Object3D>): T.Mesh[] {
-  const out: T.Mesh[] = []
-  // `done`: vehicles already given stand-ins in this climb. Making them again would release the
-  // first set, and with it pipelines nothing else holds (a jet's instanced batches), before play.
-  scene.traverse(object => {
-    const make = climbSets.get(object)
-    if (!make || done?.has(object)) return
-    done?.add(object)
-    out.push(...make())
-  })
-  return out
-}
-
 const reducedDetail = new WeakSet<T.Object3D>()
 
 /** Reduced models already drop to plain shading at their detail boundary. */
@@ -232,7 +208,11 @@ params.onChange(id => { if (id.startsWith('gfx.') || id.startsWith('post.')) cov
 /** Record the real close-up draws while preserving the renderer objects that performed them. */
 export function drawCoveredShowroom(root: T.Object3D, scene: T.Scene, camera: T.Camera, draw: () => void): void {
   const quality = effectiveQuality(), revision = coveredRevision, level = graphicsLevel.value, environment = scene.environment
-  const context = { quality, revision, level, environment }
+  const fogNode = (scene as T.Scene & { fogNode?: unknown }).fogNode ?? null
+  const context = { quality, revision, level, environment, fogNode }
+  // The walk gives new parts their shadow calls (Vehicle.meetPart). It has to come before the calls
+  // are wrapped here, or putting them back would take the new ones off again.
+  root.updateMatrixWorld(true)
   const restore: (() => void)[] = [], submitted = new Map<T.Mesh, { geometry: T.BufferGeometry; material: T.Material; shadowDrawn: boolean }>()
   root.traverseVisible(object => {
     if (!(object instanceof T.Mesh) || Array.isArray(object.material) || !paintOf.has(object)) return
@@ -411,6 +391,7 @@ function showroomProxy(mesh: T.Mesh, material: T.Material, castShadow: boolean):
   proxy.visible = true
   proxy.frustumCulled = false
   proxy.castShadow = castShadow
+  wearShadowFade(proxy)
   return proxy
 }
 function paintFor(object: T.Object3D): Paint | undefined {
@@ -1602,10 +1583,14 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
         if (!envLighting) return null
         const baseSetup = envLighting.setup.bind(envLighting)
         envLighting.setup = (b: N) => {
-          baseSetup(b)
+          // r188 shares irradiance with ambient lights. Scale only this environment's contribution.
+          const ambient = b.context.irradiance
+          const sky = vec3(0).toVar()
+          b.context.irradiance = sky
+          try { baseSetup(b) } finally { b.context.irradiance = ambient }
           const envGain = float(1).add(slotMetalMask.mul(+(METALLIC_ENV_GAIN - 1).toFixed(4)))
           b.context.radiance.mulAssign(envGain)
-          b.context.iblIrradiance.mulAssign(envGain)
+          ambient.addAssign(sky.mul(envGain))
           const cc = b.context.lightingModel?.clearcoatRadiance
           if (cc) cc.mulAssign(envGain)
         }
@@ -1793,7 +1778,15 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   }
   material.colorNode = color
   const baseEmissive = stator ? emission.add(stator.glow) : authoredEmission ?? emission
-  material.emissiveNode = metallicSparkle ? baseEmissive.add(metallicSparkle) : baseEmissive
+  let finalEmissive = metallicSparkle ? baseEmissive.add(metallicSparkle) : baseEmissive
+  // 2-cascade toroidal DDGI diffuse bounce & undercarriage occlusion (#1339).
+  // Compile-time no-op when gfx.ddgi is off (Mobile Medium/Low/Minimal, ?ddgi=0) or on WebGL 2.
+  if (ddgiCompiledEnabled() && !material.transparent && !roles.every(r => r === 'glow' || r === 'canopy' || r === 'glass')) {
+    const ddgi = sampleDdgiNode(positionWorld, normalWorld, true).toVar()
+    material.aoNode = material.aoNode ? (material.aoNode as N).mul(ddgi.w) : ddgi.w
+    finalEmissive = finalEmissive.add((color as N).mul(float(1).sub(metalness)).mul(ddgi.xyz))
+  }
+  material.emissiveNode = finalEmissive
   material.roughnessNode = clamp(roughness, .04, 1)
   material.metalnessNode = metalness
   if (heights.size || flaky) material.normalNode = normal
@@ -2217,6 +2210,7 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
       instanced ? 'instanced' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '',
       decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '',
       m?.side ?? 0, m?.transparent ? 't' : '', m?.opacity ?? 1, m?.flatShading ? 'flat' : '',
+      ddgiCompiledEnabled() ? 'ddgi' : '',
     ].join('|') + (interpolatePackedColor ? '|interpolatedBase' : '')
   }
   if (merged && tier > 0 && canUseTyrePalette(sources, roles, accent)) {
@@ -2227,6 +2221,7 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
       instanced ? 'instanced' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '',
       decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '',
       m?.side ?? 0, m?.transparent ? 't' : '', m?.opacity ?? 1, m?.flatShading ? 'flat' : '',
+      ddgiCompiledEnabled() ? 'ddgi' : '',
     ].join('|')
   }
   const surfaces = sources.map((m, i) => {
@@ -2254,7 +2249,7 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
       m.userData.accentMask === true ? 'mask' : '', m.side, m.transparent ? 't' : '', m.opacity, m.flatShading ? 'flat' : '', m.forceSinglePass ? '1p' : '',
     ].join(':')
   })
-  return [tier, merged ? 'merged' : '', instanced ? 'instanced' : '', accent ? 'accent' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '', decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '', ...surfaces].join('|')
+  return [tier, merged ? 'merged' : '', instanced ? 'instanced' : '', accent ? 'accent' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '', decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '', ddgiCompiledEnabled() ? 'ddgi' : '', ...surfaces].join('|')
 }
 
 /** Runs the shared night and lava passes over whatever materials the meshes currently hold. */
@@ -2350,9 +2345,17 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   }
   /** Wear `tier`'s set from now: its flakes are drawn only when it is tier 3 itself (programTier). */
   const wearing = (tier: number): void => { current = tier; look.flakes = tier === 3 ? 1 : 0 }
+  /** The program tier 2's set was built with (programTier). */
+  let secondProgram = 0
   const use = (tier: ShadingTier): void => {
-    if (tier === current) return
-    let set = tiers[tier]
+    // A remote vehicle's set from before tier 3 was asked for is made again with tier 3's materials,
+    // as every bot made since has. The entry prepares each kind on a parked model, and one still in
+    // the old set would leave the new set's shaders to the first bot that arrives in play (#1217).
+    // It wears tier 2 as the level rises, so this runs under that cover. The player's own set stays:
+    // it is worn again only at a level drop, which may come in play.
+    const outdated = remote && tier === 2 && tiers[2] && secondProgram !== programTier(2) ? tiers[2] : undefined
+    if (tier === current && !outdated) return
+    let set = outdated ? undefined : tiers[tier]
     if (set) for (const e of entries) e.mesh.material = set.get(e.mesh)!
     else {
       // Keyed by source, and apart for meshes that scroll a track per instance (see `scrolls`)
@@ -2444,8 +2447,10 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
         throw error
       }
       set = new Map(entries.map(e => [e.mesh, e.mesh.material as T.Material]))
+      if (outdated) { drop(outdated); lastBoundTier = -1 }
       for (const m of set.values()) built.add(m)
       tiers[tier] = set
+      if (tier === 2) secondProgram = programTier(2)
     }
     wearing(tier)
   }
@@ -2505,7 +2510,8 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
         }
         const set = tiers[tier]!, group = new T.Group(), seen = new Set<string>()
         group.name = 'Showroom warm'; group.scale.setScalar(WARM_SCALE)
-        const context = { quality, revision: coveredRevision, level, environment: scene.environment }
+        const fogNode = (scene as T.Scene & { fogNode?: unknown }).fogNode ?? null
+        const context = { quality, revision: coveredRevision, level, environment: scene.environment, fogNode }
         const shadowsOn = params.get('gfx.shadowQuality')?.value !== 0
         for (const e of entries) {
           if (reducedDetail.has(e.mesh)) continue
@@ -2622,43 +2628,6 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
     }
     return restore
   }
-  // Stand-ins for a climb's preparation render (see climbShowroomStandIns).
-  let climbKept: T.Mesh[] = []
-  const releaseClimbKept = (list: T.Mesh[]): void => { for (const proxy of list) (proxy as Partial<T.InstancedMesh>).dispose?.() }
-  const climbStandIns = (): T.Mesh[] => {
-    const scene = sceneOf()
-    if (!scene || !remote || reducedDetail.has(root)) return []
-    const shade = Math.max(0, Math.min(2, Math.round(vehicleShading.value))) as 0 | 1 | 2
-    const wanted = shade === current ? [] : [shade]
-    if (!wanted.length) return []
-    const displayed = entries.map(({ mesh }) => mesh.material), displayedTier = current
-    const made: T.Mesh[] = [], seen = new Set<string>()
-    try {
-      for (const tier of wanted) {
-        // Wear the set as refresh() would (bindLook gives the plain set its force-field canopy), copy, and move on.
-        use(tier)
-        bindLook(tier, scene)
-        // A remote vehicle wears its plain set far away, faced forward (faceForward).
-        if (tier === 0) faceForward(true)
-        for (const e of entries) {
-          if (reducedDetail.has(e.mesh)) continue
-          const material = e.mesh.material as T.Material
-          const pair = `${e.mesh.geometry.uuid}:${material.uuid}:${(e.mesh as Partial<T.InstancedMesh>).isInstancedMesh ? 'i' : 'm'}:${e.castShadow}:${e.mesh.receiveShadow}`
-          if (seen.has(pair)) continue
-          seen.add(pair)
-          made.push(showroomProxy(e.mesh, material, e.castShadow))
-        }
-      }
-    } finally {
-      entries.forEach(({ mesh }, i) => { mesh.material = displayed[i] })
-      wearing(displayedTier)
-    }
-    // The previous climb's stand-ins go once this render has drawn the new ones.
-    const previous = climbKept
-    climbKept = made
-    queueMicrotask(() => releaseClimbKept(previous))
-    return made
-  }
   // A remote vehicle past the plain-paint distance wears its plain set with every double-sided
   // opaque part faced forward: a front-faced copy of the part's authored material, dressed as the
   // plain set is. Seen from 35 m or more a nozzle's inner faces do not show (measured: the same
@@ -2765,13 +2734,11 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
   try { refresh() } catch (error) { releaseWaterHalves(); detach(); unsubscribe(); throw error }
   activeShowroomRefreshes.add(refresh)
   coveredShading.set(root, useCoveredVariant)
-  climbSets.set(root, climbStandIns)
   return () => {
     activeShowroomRefreshes.delete(refresh)
     releaseWaterHalves()
     for (const { mesh } of entries) forgetShowroomDraws(mesh)
     coveredShading.delete(root)
-    climbSets.delete(root); releaseClimbKept(climbKept); climbKept = []
     detach(); unsubscribe(); endWarm('cancelled'); releaseKept()
     // Shared materials go back to the pool, and the vehicle's own plain set goes back on its
     // meshes: the owner disposes whatever is attached, and must never dispose a material other

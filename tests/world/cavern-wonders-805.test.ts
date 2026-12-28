@@ -74,13 +74,12 @@ function assertClearOfLanes(c: CavernPlacement, positions: Float32Array, label: 
 }
 
 describe('cavern interior wonders (#805 Track B)', () => {
-  it('populates biome-matched dripstone across Alpine, Mire, Ice and Moon with zero clear-lane faults', () => {
+  it('populates biome-matched dripstone across Alpine, Mire and Ice with zero clear-lane faults', () => {
     params.set(caveDripstoneDensity.def.id, 1)
     const worlds: readonly { planet: Parameters<typeof applyPlanet>[0]; seed: number; expectIcy: boolean }[] = [
       { planet: 'alpine', seed: 4, expectIcy: false },
       { planet: 'swamp', seed: 1, expectIcy: false },
       { planet: 'ice', seed: 1, expectIcy: true },
-      { planet: 'moon', seed: 1, expectIcy: false },
     ]
 
     for (const w of worlds) {
@@ -109,6 +108,8 @@ describe('cavern interior wonders (#805 Track B)', () => {
         const g2 = buildCavernWondersGeometry(plan, 2)
 
         // All vertex buffers finite and indexed cleanly.
+        // A negative skin would give the rock or portal collar a wet dripstone finish.
+        expect(volume.rock.skin.every(x => x >= 0)).toBe(true)
         expect(g0.triangles, `${w.planet} LOD0 triangles`).toBeGreaterThan(0)
         for (let k = 0; k < g0.positions.length; k++) {
           expect(Number.isFinite(g0.positions[k])).toBe(true)
@@ -231,6 +232,8 @@ describe('cavern interior wonders (#805 Track B)', () => {
       const caverns = new Caverns(scene, physics, new HeightSampler(data), camera, look, rock, true, false)
       const warm = [...caverns.precompileMeshes()].find(m => m.name === 'cave-finds-warm')
       expect(warm, 'cave-finds-warm yielded for wonders even when hasCrystals=false').toBeDefined()
+      params.set(qualityLevel.def.id, 2)
+      expect([...caverns.precompileMeshes()].some(m => m.name === 'cave-finds-warm')).toBe(false)
       expect(caverns.wonderMeshes()).toHaveLength(0)
 
       // Move inside cavern to trigger lazy near build.
@@ -244,7 +247,7 @@ describe('cavern interior wonders (#805 Track B)', () => {
           expect(o.userData.easterEggMotif).toBeUndefined()
         }
       })
-      expect(built[0].drawCalls).toBeLessThanOrEqual(1)
+      expect(built[0].drawCalls).toBe(1 + Number(!!c0.mineralPool))
 
       caverns.dispose()
       expect(caverns.wonderMeshes()).toHaveLength(0)

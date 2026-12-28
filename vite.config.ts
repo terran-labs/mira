@@ -219,6 +219,8 @@ export default defineConfig({
     proxy: { '/presence': { target: `http://127.0.0.1:${roomPort}` }, '/public-worlds': { target: `http://127.0.0.1:${roomPort}` }, '/public-rooms': { target: `http://127.0.0.1:${roomPort}` }, '^/e(\\?|$)': { target: `http://127.0.0.1:${roomPort}` }, '/ws': { target: `ws://127.0.0.1:${roomPort}`, ws: true } },
     hmr: origin ? { protocol: 'wss', host: origin.hostname, clientPort: Number(origin.port || 443) } : undefined,
   },
+  // Keep worker URLs relative to their package, including the range worker's nested workers.
+  optimizeDeps: { exclude: ['three-mesh-bvh'] },
   worker: {
     rolldownOptions: {
       output: {
@@ -254,14 +256,9 @@ export default defineConfig({
           && chunk.moduleIds.every(id => id.replaceAll('\\', '/').includes('/src/dev/'))
           ? 'assets/lab/[name]-[hash].js'
           : 'assets/[name]-[hash].js',
-        // Option C (#783) meshopt vehicle GLBs -> assets/vehicles/; Hero Cliff Kits (#762) -> assets/terrain/cliffs/;
-        // biome KTX2 PBR terrain packs (#762) -> assets/terrain/.
+        // Option C (#783) meshopt vehicle GLBs -> assets/vehicles/; biome KTX2 PBR terrain packs (#762)
+        // -> assets/terrain/.
         assetFileNames: asset => {
-          const isCliffKit = asset.originalFileNames?.some(n => n.replaceAll('\\', '/').includes('/terrain/cliffs/'))
-            || asset.names.some(n => /-cliff-/.test(n))
-          if (isCliffKit && asset.names.some(n => n.endsWith('.glb') || n.endsWith('.ktx2'))) {
-            return 'assets/terrain/cliffs/[name].[hash][extname]'
-          }
           if (asset.names.some(name => name.endsWith('.glb'))) return 'assets/vehicles/[name].[hash][extname]'
           if (asset.names.some(name => name.endsWith('.ktx2'))) return 'assets/terrain/[name].[hash][extname]'
           return 'assets/[name]-[hash][extname]'
@@ -277,6 +274,7 @@ export default defineConfig({
             includeDependenciesRecursively: false,
             priority: 25,
           },
+          { name: 'ddgi-bvh', test: /node_modules[\\/]three-mesh-bvh[\\/]/, includeDependenciesRecursively: false, priority: 26 },
           { name: 'vendor', test: /node_modules[\\/](?!three[\\/])/, maxSize: 480_000, priority: 20 },
           // Coalesce game startup modules that SolarForge also imports into one shared chunk so index.html stays at ~15 startup requests instead of 100+ fragments.
           {

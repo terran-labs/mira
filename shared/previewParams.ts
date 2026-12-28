@@ -1,6 +1,7 @@
 /** Runtime settings shared by the game and the room, without renderer dependencies. */
 import { defineParam } from './params'
 import './hoverSubParams'
+import './padParams'
 import './water/surfParams'
 
 export const underwaterReachScale = defineParam<number>({
@@ -73,6 +74,16 @@ export const clipmapSpacing = defineParam<number>({
   id: 'terrain.clipmapSpacing', label: 'Finest terrain grid target (m)', group: 'Terrain', scope: 'client',
   default: 2, min: 0.5, max: 4, step: 0.5,
 })
+/**
+ * Physical heightfield grid spacing in metres (#1352 Phase 4): 4 is the standard 513x513 grid for
+ * a 2048 m world (default for saved worlds, phones, and low-RAM devices); 2 doubles linear
+ * resolution to 1025x1025 across terrain generation, Rapier collision, clipmap atlas, and RTIN
+ * chunks so visual and physical ground agree on finer ridges, crests, and dunes.
+ */
+export const terrainGridStep = defineParam<number>({
+  id: 'terrain.gridStep', label: 'Heightfield cell spacing (m): 4 standard, 2 high detail', group: 'Terrain', scope: 'world', deferred: true,
+  default: 4, min: 2, max: 4, step: 2,
+})
 export const microDisplacement = defineParam<number>({
   id: 'terrain.microDisplacement', label: 'Close terrain relief', group: 'Terrain', scope: 'client',
   default: 1, min: 0, max: 1, step: 1,
@@ -125,7 +136,7 @@ export const skyNightGlowPlanetshine = defineParam<number>({
  * physics is untouched. Exactly 0 below an altitude
  * derived from the tile, the radius and the highest relief, so nothing changes on or near the ground.
  * The owner, 12 December 2026, on 1: "rounding it too much ... split the difference between on and off
- * or make this adjustable". Beta starts at 0.5; production keeps the shipped outline (0). The shadow
+ * or make this adjustable". Both channels use 0.5. The shadow
  * lowering in the sky's shafts and the fog follows the same strength (curve.ts limbEasedHeight).
  */
 export const terrainLimbEase = defineParam<number>({
@@ -209,6 +220,15 @@ export const skyLimbShafts = defineParam<number>({
 export const skyShaftSkyFloor = defineParam<number>({
   id: 'sky.shaftSkyFloor', label: 'Sky light kept inside cloud and mountain shadows (preview)',
   group: 'Sky', scope: 'client', default: 0.38, min: 0, max: 1, step: 0.01,
+})
+/**
+ * sky.shaftSkyFloorLow: the same share with the sun low, where one mountain's shadow fills the whole dusk
+ * sky (#823). At 0.38 that sky kept about a third of its light; at 0.75 it keeps about two thirds and the
+ * shadow still reads as a soft wedge. The day's value takes over as the sun climbs (atmoNodes.ts shaftSkyFloorAt).
+ */
+export const skyShaftSkyFloorLow = defineParam<number>({
+  id: 'sky.shaftSkyFloorLow', label: 'Sky light kept inside those shadows at a low sun',
+  group: 'Sky', scope: 'client', default: 0.75, min: 0, max: 1, step: 0.01,
 })
 /**
  * sky.shaftCloudShade: the most of the sun a cloud takes from the air in its shadow (#556). Production 0.7
@@ -457,6 +477,11 @@ export const massifStyle = defineParam<number>({
   group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 4, step: 1,
 })
 
+export const marsButtes = defineParam<number>({
+  id: 'terrain.marsButtes', label: 'Mars buttes and yardangs',
+  group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
+})
+
 export const alpineGranite = defineParam<number>({
   id: 'terrain.alpineGranite', label: 'Alpine granite cliffs and benches',
   group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
@@ -497,6 +522,28 @@ export const alpineRevisionParam = defineParam<number>({
 export const alpineGeomorph = defineParam<number>({
   id: 'terrain.alpineGeomorph', label: 'Alpine geomorphology (#807)',
   group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
+})
+
+/**
+ * Alpine river banks (#816). 1 cuts a revision 2 Alpine world's steep river reaches deeper and gives
+ * them shoulders, so cascades sit in the rock instead of on it. It moves the ground beside rivers by
+ * metres, so fresh Alpine worlds stamp it on and every world made before it stays at 0.
+ */
+export const alpineRiverBanks = defineParam<number>({
+  id: 'terrain.alpineRiverBanks', label: 'Alpine river banks (#816)',
+  group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
+})
+
+/**
+ * Curvature- and slope-aware heightfield ridge/Nyquist smoothing (#1352).
+ * Removes sub-4 m sawtooth aliasing on steep ridges and peaks right after landform evaluation
+ * while preserving shorelines, spawn pads, roads, caves, and space bases. Default 1 so improved
+ * terrain reaches every world per #819; legacy Alpine Ascent saves (alpineRelief < 4) stay
+ * bit-for-bit untouched.
+ */
+export const terrainRidgeSmooth = defineParam<number>({
+  id: 'terrain.ridgeSmooth', label: 'Steep ridge Nyquist smoothing (#1352)',
+  group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
 })
 
 /** Saved vehicles rely on the original ground. 0 keeps the stock terrain,
@@ -607,9 +654,41 @@ export const mushroomWheelGive = defineParam<number>({
   id: 'world.mushroomWheelGive', label: 'Mushroom cap give under wheels',
   group: 'World', scope: 'world', default: 0.5, min: 0, max: 2, step: 0.05,
 })
+export const ripplePadBend = defineParam<number>({
+  id: 'world.ripplePadBend', label: 'Ripple Pad fork travel (radians)', group: 'World', scope: 'world',
+  default: 0.28, min: 0.05, max: 0.4, step: 0.01,
+})
+export const rainCatcherBend = defineParam<number>({
+  id: 'world.rainCatcherBend', label: 'Rain Catcher fork travel (radians)', group: 'World', scope: 'world',
+  default: 0.48, min: 0.05, max: 0.8, step: 0.01,
+})
 export const mushroomSpringPop = defineParam<number>({
   id: 'world.mushroomSpringPop', label: 'Small mushroom lift multiplier',
   group: 'World', scope: 'world', default: 1.2, min: 0, max: 2, step: 0.05,
+})
+
+/**
+ * The largest mushroom draws a duration uniformly between these limits (#999).
+ * Smaller mushrooms scale the same roll by their relative size (#1300).
+ * A trip is drawn and played on each player's own
+ * screen and is never sent to the room. If the minimum is set above the maximum the two swap.
+ */
+export const mushroomTripMin = defineParam<number>({
+  id: 'world.mushroomTripMin', label: 'Largest mushroom trip minimum (s)',
+  group: 'World', scope: 'client', default: 20, min: 1, max: 600, step: 1,
+})
+export const mushroomTripMax = defineParam<number>({
+  id: 'world.mushroomTripMax', label: 'Largest mushroom trip maximum (s)',
+  group: 'World', scope: 'client', default: 90, min: 1, max: 600, step: 1,
+})
+/**
+ * How round or sharp a mushroom trip's rise and fall is (issue 999). Strength follows one curve
+ * over the whole trip, zero at both ends and full at the middle: sin squared at 1, a broader
+ * crest below 1, a narrower one above. The peak stays at the middle at any value.
+ */
+export const mushroomTripShape = defineParam<number>({
+  id: 'world.mushroomTripShape', label: 'Mushroom trip curve (below 1 broad, above 1 sharp)',
+  group: 'World', scope: 'client', default: 1, min: 0.6, max: 3, step: 0.05,
 })
 
 export const floraBend = defineParam<number>({
@@ -806,7 +885,12 @@ export const vegRootBlend = defineParam<number>({
   id: 'terrain.vegRootBlend', label: 'Plant roots: soil colour reach', group: 'Terrain', scope: 'world',
   default: 1, min: 0.1, max: 3, step: 0.05,
 })
-/** The shade just above the root in dense growth, and the soft shade on the ground under a lone plant. */
+/** How high the ground's colour reaches up a trunk half a metre thick (#1067). A stem takes less, a root flare more. */
+export const vegFootHeight = defineParam<number>({
+  id: 'terrain.vegFootHeight', label: 'Tree feet: ground colour reach (m)', group: 'Terrain', scope: 'world',
+  default: 0.25, min: 0.05, max: 1.5, step: 0.05,
+})
+/** The shade just above the root in dense growth, where a trunk meets the ground, and the soft shade on the ground under a lone plant. */
 export const vegContactShade = defineParam<number>({
   id: 'terrain.vegContactShade', label: 'Plant roots: contact shade', group: 'Terrain', scope: 'world',
   default: 1, min: 0, max: 2, step: 0.05,
@@ -892,6 +976,14 @@ export const underwaterOptics = defineParam<number>({
 export const hoverJumpFeedback = defineParam<boolean>({
   id: 'hover.jumpFeedback', label: 'Jump sound and grass wash', group: 'Hovercraft',
   scope: 'client', default: true,
+})
+/**
+ * A hovercraft coming down on its cushion after a real drop is heard, and felt on a phone that vibrates (#1159).
+ * The least fall is counted in its own hops, so an ordinary jump on level ground stays quiet at any gravity.
+ */
+export const hoverLandingDrop = defineParam<number>({
+  id: 'hover.landingDrop', label: 'Landing heard above (its own hops, 0 is never)', group: 'Hovercraft',
+  scope: 'client', default: 1.2, min: 0, max: 3, step: 0.05,
 })
 export const hoverJumpGrassRadius = defineParam<number>({
   id: 'hover.jumpGrassRadius', label: 'Jump wash extra grass radius (m)', group: 'Hovercraft',
@@ -1193,6 +1285,87 @@ export const weatherSynoptic = defineParam<number>({
 })
 
 /**
+ * One weather for every player and every graphics level (#954, src/world/weather/weatherState.ts): the weather map is one
+ * size whatever the level draws, a change in play is built a slice a frame, and cloud drifts on the
+ * room's clock. 0 is the weather as it was.
+ *
+ * Hidden until it is finished: cloud shadows leave their clouds and the dome's clouds jump now and then. A world
+ * link still sets it (?world=alpine.7~weather.shared=1), and so does params.set, so it can be worked on and filmed.
+ */
+export const weatherShared = defineParam<number>({
+  id: 'weather.shared', label: 'Clouds drift on the room\'s clock (host only, preview)', group: 'Weather', scope: 'world',
+  default: 0, min: 0, max: 1, step: 1, hidden: true,
+})
+
+/**
+ * The land's weather follows this world's own wind (#954): cloud builds on the slopes that face it, the
+ * lee dries, streets and a volcano's plume run down it, and a hollow open to it holds less fog. 0 keeps
+ * the old set, always toward +x.
+ */
+export const weatherWindTerrain = defineParam<number>({
+  id: 'weather.windTerrain', label: 'Mountain cloud and valley fog follow the wind (host only, preview)', group: 'Weather', scope: 'world',
+  default: 0, min: 0, max: 1, step: 1,
+})
+
+/**
+ * Weather systems travel (#954, src/world/weather/movingWeather.ts): lows, fronts and storm cells go downwind at this many
+ * metres a second on the room's clock, over mountains that keep their own cloud. 0 they stand still, as they did.
+ * Hidden with weather.shared, and for as long.
+ */
+export const weatherSystemSpeed = defineParam<number>({
+  id: 'weather.systemSpeed', label: 'Weather systems travel (m/s, host only, preview)', group: 'Weather', scope: 'world',
+  default: 0, min: 0, max: 8, step: 0.25, hidden: true,
+})
+/**
+ * How often the picture of weather that travels (#954, src/world/weather/weatherPass.ts) is drawn: this many times for each cell
+ * of the map its systems cross, 8 m on a planet of the usual size. At 64 it is every step they take. At 16 the clouds, their
+ * shade and the air's shafts hold the last one for up to four times as long. Each player's own, for it is how the sky is drawn and
+ * not what the weather is: mist, rain and wet ground do not come from the picture. Hidden with weather.systemSpeed, without which it
+ * does nothing.
+ */
+export const weatherPictureSteps = defineParam<number>({
+  id: 'weather.pictureSteps', label: 'Travelling weather drawn (times a cell, preview)', group: 'Weather', scope: 'client',
+  default: 64, min: 16, max: 64, step: 48, choices: [16, 64], hidden: true,
+})
+/**
+ * While systems travel: seconds for the ground to take up most of the rain that falls on it, and to dry of it.
+ * Hidden until wet ground is something a player can see.
+ */
+export const weatherWetting = defineParam<number>({
+  id: 'weather.wetting', label: 'Ground wets in (s, host only, preview)', group: 'Weather', scope: 'world',
+  default: 45, min: 5, max: 600, step: 5, hidden: true,
+})
+export const weatherDrying = defineParam<number>({
+  id: 'weather.drying', label: 'Ground dries in (s, host only, preview)', group: 'Weather', scope: 'world',
+  default: 240, min: 10, max: 1200, step: 10, hidden: true,
+})
+/**
+ * Cap cloud (#954): the most cover the low deck gains where the land lifts the air, however little the planet has of
+ * its own. Over 0 rain and snow answer to the cloud over the place (weatherState.ts FALL_COVER) and no longer to the
+ * planet's cover, so a fair world has weather on its peaks and none on its flats. It goes with the planet's own low
+ * cloud (cloudLook.ts liftShare): Mars and the moon get none, the desert about half. 0 is the sky and the rain as they were.
+ * Hidden until snow may fall from inside a cap: a build without that rule must never show one (#954).
+ */
+export const weatherCapCloud = defineParam<number>({
+  id: 'weather.capCloud', label: 'Cap cloud on high ground (cover, host only, preview)', group: 'Weather', scope: 'world',
+  default: 0, min: 0, max: 0.6, step: 0.05, hidden: true,
+})
+/**
+ * Storm cloud (#954): while weather systems travel, how much of such a cap a low, a front or a storm cell carries with it, so
+ * that its passing is seen and it rains under it on low ground too. Read only with weather.capCloud and weather.systemSpeed over 0,
+ * and hidden with them.
+ */
+export const weatherStormCloud = defineParam<number>({
+  id: 'weather.stormCloud', label: 'Passing storms bring cloud (share of a cap, host only, preview)', group: 'Weather', scope: 'world',
+  default: 0, min: 0, max: 1, step: 0.05, hidden: true,
+})
+/** The host's alone (shared/chat.ts): changing one lays the weather out again for everyone in the room. */
+export const WEATHER_HOST_ONLY_PARAM_IDS: readonly string[] = [
+  weatherShared.def.id, weatherWindTerrain.def.id, weatherSystemSpeed.def.id, weatherWetting.def.id, weatherDrying.def.id,
+  weatherCapCloud.def.id, weatherStormCloud.def.id,
+]
+
+/**
  * Wet shores (issue 429, src/world/terrain/surfaceLook.ts). 1 darkens and glosses the sand and
  * rock just above a water sea's edge, in a ragged band under a metre high. 0 is the shipped
  * dry beach, exactly. Each player's own: it changes only the picture.
@@ -1225,6 +1398,32 @@ export const terrainSubsurfaceLook = defineParam<number>({
 export const terrainCliffGeology = defineParam<number>({
   id: 'terrain.cliffGeology', label: 'Cliff geology: beds, partings and ledges (preview)',
   group: 'Terrain', scope: 'client', default: 1, min: 0, max: 1, step: 1,
+})
+/**
+ * Bed breakup (issue 898, src/world/terrain/bedBreakup.ts): the rock's beds stop running level
+ * from one end of a cliff to the other. Fault blocks drop and tilt them, the stack dips, and
+ * joints cut the near beds. 1 does it on the worlds looked at and signed off (BED_LOOKS), 2 on
+ * every world, to look at one that is not yet. 0 is the ground with whole beds, exactly: the
+ * breakup is compiled out. A level can hold it at 0 (PRESET_TABLE, src/core/quality.ts): a phone does
+ * below Cinematic. It changes only the picture, so it is each player's own.
+ * Switching it by hand builds the ground's surface once. A level that drops it in play only sets
+ * uniforms, and so do the three multipliers.
+ */
+export const terrainBedBreakup = defineParam<number>({
+  id: 'terrain.bedBreakup', label: 'Rock beds: fault blocks, dip and joints (0 off, 1 signed-off worlds, 2 every world)',
+  group: 'Terrain', scope: 'client', default: 1, min: 0, max: 2, step: 1,
+})
+export const terrainBedDip = defineParam<number>({
+  id: 'terrain.bedDip', label: 'Rock beds: dip, times the planet\'s own',
+  group: 'Terrain', scope: 'client', default: 1, min: 0, max: 3, step: 0.05,
+})
+export const terrainBedThrow = defineParam<number>({
+  id: 'terrain.bedThrow', label: 'Rock beds: fault throw, times the planet\'s own',
+  group: 'Terrain', scope: 'client', default: 1, min: 0, max: 3, step: 0.05,
+})
+export const terrainBedJoints = defineParam<number>({
+  id: 'terrain.bedJoints', label: 'Rock beds: joint darkness, times the planet\'s own',
+  group: 'Terrain', scope: 'client', default: 1, min: 0, max: 2, step: 0.05,
 })
 export const terrainMacroNormalsAA = defineParam<number>({
   id: 'terrain.macroNormalsAA', label: 'Far rock relief and steady highlights (preview)',
@@ -1400,7 +1599,9 @@ export const skyMarsCirrusScale = defineParam<number>({
 })
 
 /**
- * Issue 542 (Phase 2), paused in active worlds by #665 (owner previewable and drivable in Solar Lab).
+ * Issue 542. On in every new world since the owner's direction of 24 December 2026 ("Please turn
+ * them back on and continue improving them"); #665 had paused them. A saved world keeps the value it
+ * stored, and a link that does not name one opens with the default.
  * Seed-driven procedural sci-fi space bases with connected multi-structure elevated decks, guard
  * railings, Buckminster Fuller geodesic domes, and living biosphere greenhouse domes (ferns,
  * succulents, swirling interior mist, fluttering butterflies).
@@ -1408,7 +1609,15 @@ export const skyMarsCirrusScale = defineParam<number>({
  */
 export const worldSpaceBases = defineParam<number>({
   id: 'world.spaceBases', label: 'Space bases (0 off, 1 overlooks, 2 planet arrival)',
-  group: 'World', scope: 'world', deferred: true, default: 0, min: 0, max: 2, step: 1,
+  group: 'World', scope: 'world', deferred: true, default: 2, min: 0, max: 2, step: 1,
+})
+
+/**
+ * Issue 542. Build mode: a player places pieces from a curated library and they become part of
+ * the world, saved in the browser per world (src/build/). Off hides the Build panel.
+ */
+export const buildModeEnabled = defineParam<boolean>({
+  id: 'build.enabled', label: 'Build mode', group: 'World', scope: 'client', default: true,
 })
 
 /**
@@ -1424,7 +1633,10 @@ export const weatherHorizonBlend = defineParam<number>({
   group: 'Weather', scope: 'client', default: 1, min: 0, max: 1, step: 1,
 })
 
-/** Build the connected court around the primary arrival pad without moving the pad (paused in active worlds by #665). */
+/**
+ * Build the connected court around the primary arrival pad without moving the pad. Off: planet
+ * arrival (`world.spaceBases` 2) lands beside its own base, and a world that has one builds no court.
+ */
 export const worldArrivalCourt = defineParam<number>({
   id: 'world.arrivalCourt', label: 'Connected arrival base (preview)',
   group: 'World', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
@@ -1453,4 +1665,15 @@ export const lightTwilightReadability = defineParam<number>({
 export const fxLuminousEnergy = defineParam<number>({
   id: 'fx.luminousEnergy', label: 'Luminous energy FX and force fields (preview)',
   group: 'Vehicle looks', scope: 'client', default: 1, min: 0, max: 1, step: 0.05,
+})
+
+/**
+ * Issue 1056. Glacial plants gather into groves with open ice between them, their hearts chosen
+ * from the ground (src/world/terrain/groves.ts), instead of one plant to a jittered grid cell.
+ * World scoped: every player plans the same plants and the trunks' colliders follow the plan.
+ * On, the same on beta and production; 0 brings back the scatter it replaces for a comparison.
+ */
+export const glacialGroves = defineParam<number>({
+  id: 'flora.glacialGroves', label: 'Glacial plant layout: 0 scattered, 1 groves',
+  group: 'Terrain', scope: 'world', default: 1, min: 0, max: 1, step: 1,
 })

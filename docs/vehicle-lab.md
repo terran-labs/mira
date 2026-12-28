@@ -1,6 +1,6 @@
 # The Forge
 
-Enter the lobby Sun or open `/?forge=1` to see In This Build. On the dev server, open `/lab.html` to compare a vehicle, structure, plant, creature or effect across all nine biomes. Select a biome for a single close view. Drag a specimen to rotate the whole lineup, or scroll over a single specimen to zoom. Parameters opens the game controls for the selected item. The address bar preserves the item, biome and lineup choice.
+Enter the lobby Sun or open `/?forge=1` to see In This Build. On the dev server, open `/lab.html` to compare a vehicle, structure, plant, creature or effect across every world and the two merged regions (Fire's obsidian country and Mars' badlands). Select a biome for a single close view. Drag a specimen to rotate the whole lineup, or scroll over a single specimen to zoom. Parameters opens the game controls for the selected item. The address bar preserves the item, biome and lineup choice.
 
 **Vehicle showroom** opens the dedicated vehicle studio, including design studies, cockpit views and handling controls.
 

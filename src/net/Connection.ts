@@ -2,6 +2,10 @@
  * A WebSocket that reconnects. Binary frames arrive as ArrayBuffer, text as string.
  */
 import { longFrames } from '../core/longFrames'
+import { releaseOf } from '../../shared/protocol'
+
+/** The build's calendar version, from the bundler (vite.config.ts); absent on a development build. */
+declare const __MIRA_BUILD__: string | undefined
 export type ConnectionState = 'connecting' | 'open' | 'closed'
 
 /** Close code for a socket this client gave up on because its open handler failed. */
@@ -122,9 +126,12 @@ export class Connection {
   private backoff = 500
   private timer: ReturnType<typeof setTimeout> | null = null
   private stopped = false
+  /** True when the browser reports offline and retries are paused until the window 'online' event. */
+  waitingForOnline = false
   private listeningOnline = false
   private readonly onOnline = (): void => {
-    if (this.stopped || this.state !== 'closed' || !this.timer) return
+    if (this.stopped || this.state !== 'closed' || (!this.timer && !this.waitingForOnline)) return
+    this.waitingForOnline = false
     this.backoff = 500
     this.connect()
   }
@@ -138,6 +145,7 @@ export class Connection {
 
   open(): void {
     this.stopped = false
+    this.waitingForOnline = false
     this.backoff = 500
     this.attachOnline()
     this.connect()
@@ -147,6 +155,7 @@ export class Connection {
     // Closing our own socket is rare and deliberate; say where from, for the drop diagnostics.
     if (this.ws) console.info('Mira: closing the room connection', new Error().stack?.split('\n').slice(2, 5).join(' | '))
     this.stopped = true
+    this.waitingForOnline = false
     this.backoff = 500
     this.detachOnline()
     this.clearTimer()
@@ -229,6 +238,15 @@ export class Connection {
       console.info('Mira: replacing the room connection', new Error().stack?.split('\n').slice(2, 5).join(' | '))
       try { previous.close() } catch { /* already closing */ }
     }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      this.state = 'closed'
+      this.retryAt = 0
+      this.waitingForOnline = true
+      this.failedInARow++
+      this.guard('failed', () => this.onFailedAttempt(this.failedInARow))
+      return
+    }
+    this.waitingForOnline = false
     this.state = 'connecting'
     let targetUrl: string
     try {
@@ -311,6 +329,12 @@ export class Connection {
     this.state = 'closed'
     if (this.stopped) return
     this.clearTimer()
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      this.retryAt = 0
+      this.waitingForOnline = true
+      return
+    }
+    this.waitingForOnline = false
     this.retryAt = performance.now() + this.backoff
     this.timer = setTimeout(() => {
       this.timer = null
@@ -333,6 +357,10 @@ export class Connection {
 export function serverUrl(room: string, extra: Record<string, string> = {}): string {
   let q = `/ws?room=${encodeURIComponent(room)}`
   for (const [k, v] of Object.entries(extra)) q += `&${encodeURIComponent(k)}=${encodeURIComponent(v)}`
+  // Players share a room only on the same release (#836): the room server seats a client that
+  // names another release than its own with that release's players. A development build has none.
+  const release = releaseOf(typeof __MIRA_BUILD__ === 'string' ? __MIRA_BUILD__ : null)
+  if (release) q += `&rel=${release}`
   // A build whose pages are not served by the room server (the Android app in
   // tools/android-webview carries them inside the package) names the server at build time.
   // An HTTPS page can only open secure sockets, so there a plain ws:// setting (a development

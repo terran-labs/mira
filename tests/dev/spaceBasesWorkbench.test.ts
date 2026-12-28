@@ -1,7 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { Scene, Vector3 } from 'three/webgpu'
-import { worldArrivalCourt, worldSpaceBases } from '../../shared/previewParams'
-import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../src/core/physics'
+import { GROUP_TERRAIN, RAPIER } from '../../src/core/physics'
 import { createVehicle } from '../../src/vehicles'
 import { stepSpaceBaseVehicle } from '../../src/dev/theLab/spaceBasesSimulation'
 import { harness } from '../vehicles2/harness'
@@ -21,6 +20,7 @@ import { SpaceBaseSystem } from '../../src/world/architecture/SpaceBaseSystem'
 import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
 import { buildArrivalCourtPlan } from '../../src/world/architecture/arrivalCourt'
 import { BASE_ARCHETYPE_IDS, DESERT_SANCTUARY_IDS } from '../../src/world/architecture/grammar'
+import { featured } from '../../src/world/architecture/featuredBase'
 import { attachSpaceBaseCollider, buildSpaceBaseGeometry, removeSpaceBaseCollider } from '../../src/world/architecture/meshBuilder'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planets'
@@ -32,18 +32,15 @@ beforeAll(() => RAPIER.init())
 
 const GROUP_BASE_GUARD = 0x0010
 
-describe('Space Bases active-world gate & Solar Lab workbench (#665)', () => {
-  it('defaults Space Bases and Arrival Court OFF in active worlds (both production and beta) and restores them when opted in', () => {
-    expect(worldSpaceBases.def.default).toBe(0)
-    expect(worldArrivalCourt.def.default).toBe(0)
-
+describe('Space Bases on and off & Solar Lab workbench (#665)', () => {
+  it('builds nothing in a world with Space Bases and Arrival Court off, and both when they are on', () => {
     const recipe = PLANETS.find(p => p.id === 'alpine')!
-    const activeDefaultSettings = {
+    const offSettings = {
       ...settingsForRecipe(recipe),
-      spaceBases: worldSpaceBases.def.default,
-      arrivalCourt: worldArrivalCourt.def.default,
+      spaceBases: 0,
+      arrivalCourt: 0,
     }
-    const offData = generateTerrain(42, activeDefaultSettings)
+    const offData = generateTerrain(42, offSettings)
     expect(offData.spaceBases ?? []).toEqual([])
 
     const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
@@ -56,7 +53,7 @@ describe('Space Bases active-world gate & Solar Lab workbench (#665)', () => {
       expect(scene.getObjectByName('arrival-court')).toBeUndefined()
 
       // Opting back in restores both secondary stations and Arrival Court cleanly.
-      const onData = generateTerrain(42, { ...activeDefaultSettings, spaceBases: 1, arrivalCourt: 1 })
+      const onData = generateTerrain(42, { ...offSettings, spaceBases: 1, arrivalCourt: 1 })
       expect((onData.spaceBases ?? []).length).toBeGreaterThanOrEqual(1)
       const onSampler = new HeightSampler(onData)
       const onBases = new SpaceBaseSystem(new Scene(), world, onSampler)
@@ -84,17 +81,18 @@ describe('Space Bases active-world gate & Solar Lab workbench (#665)', () => {
           const plan = base.isArrival ? buildArrivalCourtPlan(base.look, base.seed, ground)
             : base.plan ?? generateWorldSpaceBase(base.archetype, base.look, base.seed)
           const guards = Boolean(buildSpaceBaseGeometry(plan, 1, true, base.isArrival ? undefined : ground).collider.guards)
-          const memberships = collidersAt(base.x, base.y, base.z).map(collider => collider.collisionGroups())
-          const layers = [groups(GROUP_TERRAIN, GROUP_ALL)]
-          if (guards) layers.push(groups(GROUP_BASE_GUARD, GROUP_ALL))
+          const solids = collidersAt(base.x, base.y, base.z)
+          const memberships = [...new Set(solids.map(collider => collider.collisionGroups() >>> 16))]
+          const layers: number[] = [GROUP_TERRAIN]
+          if (guards) layers.push(GROUP_BASE_GUARD)
           expect(memberships.sort(), base.isArrival ? 'arrival-court' : base.archetype).toEqual(layers.sort())
-          expectedCount += layers.length
+          expectedCount += solids.length
         }
         expect(world.colliders.len()).toBe(expectedCount)
         const { x, y, z } = arrival
         const handlesAt = (wx: number, wz: number) => collidersAt(wx, y, wz).map(collider => collider.handle).sort()
         const handles = handlesAt(x, z)
-        expect(handles).toHaveLength(2)
+        expect(handles.length).toBeGreaterThan(1)
         for (const [wx, wz] of [[x + onData.size, z], [x, z - onData.size]]) {
           onBases.syncColliders(wx, wz)
           world.step()
@@ -115,8 +113,11 @@ describe('Space Bases active-world gate & Solar Lab workbench (#665)', () => {
     }
   })
 
-  it('covers all 8 Space Base designs and all 6 fleet vehicles with valid geometry, colliders, and clear apron spawn poses', () => {
-    expect(SPACE_BASE_DESIGNS).toHaveLength(8)
+  it('covers every Space Base design and all 6 fleet vehicles with valid geometry, colliders, and clear apron spawn poses', () => {
+    // Every id the game can place, however many planets have their own design.
+    const placeable = new Set<string>([...BASE_ARCHETYPE_IDS, ...DESERT_SANCTUARY_IDS, ...Object.values(featured), 'arrival-court'])
+    expect(SPACE_BASE_DESIGNS).toHaveLength(placeable.size)
+    for (const id of placeable) expect(SPACE_BASE_DESIGN_IDS).toContain(id)
     expect(SPACE_BASE_DESIGN_IDS).toContain('arrival-court')
     for (const id of BASE_ARCHETYPE_IDS) expect(SPACE_BASE_DESIGN_IDS).toContain(id)
     for (const id of DESERT_SANCTUARY_IDS) expect(SPACE_BASE_DESIGN_IDS).toContain(id)
@@ -158,7 +159,10 @@ describe('Space Bases active-world gate & Solar Lab workbench (#665)', () => {
         const site = spaceBaseSite(biome.data, design.id, biome.sea)
         expect(site, design.id).not.toBeNull()
         if (!site) continue
-        expect(site.plan.primitives.length, design.id).toBeGreaterThan(site.core.primitives.length)
+        // The harbour's crescent is its whole road plan. Every other design adds an outer district.
+        if (design.id !== 'tropic-harbour') {
+          expect(site.plan.primitives.length, design.id).toBeGreaterThan(site.core.primitives.length)
+        }
         const spawn = spaceBaseSpawnPose(site.core, design.id)
         const cos = Math.cos(site.yaw), sin = Math.sin(site.yaw)
         const x = spawn.x * cos + spawn.z * sin, z = -spawn.x * sin + spawn.z * cos

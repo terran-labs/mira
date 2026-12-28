@@ -84,7 +84,7 @@ for (const mode of process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'ph
     assert.deepEqual(live, [], 'no row at its default shows an active reset')
     // Only the declared exceptions (src/ui/inspector/defaults.ts NOT_RESET) opt out, each with its reason.
     const optOut = await page.evaluate(() => [...new Set([...document.querySelectorAll('.reset-control[data-no-reset]')].map(b => b.closest('[data-id]').dataset.id))])
-    assert.deepEqual(optOut.sort(), ['sky.preset', 'world.nameSeed'], 'only the declared exceptions have no reset')
+    assert.deepEqual(optOut.sort(), ['sky.preset', 'terrain.look', 'world.nameSeed', 'world.seed'], 'only the declared exceptions have no reset')
     assert.equal(await page.locator('.wi-row[data-id] > .reset-control:not(.is-live)').first().evaluate(b => b.inert && b.tabIndex === -1), true, 'an inactive reset is inert')
 
     // ---- 2. Every row's reset restores its true default. Each setting is moved and reset in

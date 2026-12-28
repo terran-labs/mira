@@ -386,17 +386,40 @@ describe('arrival level',()=>{
       }
     }finally{m.dispose();h.world.free();params.set('gfx.quality',before)}
   })
-  it('never builds the full arrival on a touch device',async()=>{
+  it('gives the phone profile the standard arrival with its light on the ground (#1029)',async()=>{
     const {arrivalLevel}=await import('../../src/vehicles/effects/Materialize')
-    const {params}=await import('../../shared/params')
-    const before=params.get('gfx.level')!.value
-    try{
-      params.set('gfx.level',2)
-      expect(arrivalLevel(true)).toBe(1);expect(arrivalLevel(false)).toBe(2)
-      params.set('gfx.level',0)
-      expect(arrivalLevel(true)).toBe(0)
-      expect(arrivalLevel(true,2)).toBe(1)
-    }finally{params.set('gfx.level',before)}
+    const {presetCell}=await import('../../src/core/quality')
+    // The full cloud measured over a phone's budget, so its profile stops at the standard one.
+    for(const level of [0,1,2,3,4,5] as const){
+      expect(arrivalLevel(Number(presetCell('materialize.detail',level,'mobile')))).toBeLessThanOrEqual(1)
+    }
+    expect(arrivalLevel(Number(presetCell('materialize.detail',5,'desktop')))).toBe(2)
+    // A phone at its usual levels is lit from below as a desktop at High is.
+    for(const level of [2,3,4,5] as const)expect(presetCell('materialize.groundFlash',level,'mobile')).toBe(1)
+    expect(presetCell('materialize.groundFlash',3,'desktop')).toBe(1)
+    expect(arrivalLevel(Number.NaN)).toBe(0);expect(arrivalLevel(9)).toBe(2)
+  })
+  it('only ever brightens the light column by day, and holds its level as the exposure moves (#1029)',async()=>{
+    const {columnDayGain,COLUMN_DAY_LEVEL}=await import('../../src/vehicles/effects/materializeParams')
+    // Whatever the daytime exposure, the column shows at the same level: gain times exposure is constant.
+    for(const exposure of [.2,.3,.5])expect(columnDayGain(exposure,1)*exposure).toBeCloseTo(COLUMN_DAY_LEVEL,6)
+    // A bright exposure, a switched-off lift and a bad value never darken it.
+    for(const exposure of [1,2.3,Number.NaN,0,-1])expect(columnDayGain(exposure,1)).toBeGreaterThanOrEqual(1)
+    expect(columnDayGain(.24,0)).toBe(1)
+    expect(columnDayGain(2.3,1)).toBe(1)
+  })
+  it('keeps the light column as slender on an upright phone as on a landscape screen (#1029)',async()=>{
+    const {columnAspectScale,COLUMN_MIN_SHARE,COLUMN_REFERENCE_ASPECT}=await import('../../src/vehicles/effects/materializeParams')
+    // Every landscape view keeps the column it had.
+    for(const aspect of [COLUMN_REFERENCE_ASPECT,16/10,16/9,915/412,3.5])expect(columnAspectScale(aspect,1)).toBe(1)
+    // Upright, its share of the screen's width holds: the width falls with the aspect.
+    const tall=columnAspectScale(.6,1)
+    expect(tall).toBeCloseTo(.6/COLUMN_REFERENCE_ASPECT,6)
+    expect(columnAspectScale(412/915,1)).toBeLessThan(tall)
+    expect(columnAspectScale(.01,1)).toBeCloseTo(COLUMN_MIN_SHARE,9)
+    // Off, and for a view with no shape, it is the column as shipped.
+    expect(columnAspectScale(.45,0)).toBe(1)
+    for(const bad of [Number.NaN,0,-1,Infinity])expect(columnAspectScale(bad,1)).toBe(1)
   })
 })
 

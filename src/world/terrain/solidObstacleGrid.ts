@@ -3,33 +3,27 @@ import type { TerrainStaticObstacle } from '../Terrain'
 import { SPECIES, TREE_STRIDE } from './forest'
 import type { TerrainData } from './generate'
 import { hash2 } from './noise'
+import { LOG_HEADINGS, REDWOOD_LOG, REDWOOD_STUMP, logHeading } from './forestKinds'
 import { SceneryCatalog } from './sceneryCatalog'
+import { sierraForestActive } from './forestLayout'
+import { stems, stemCircle } from './forestWood'
 
-const STEMS: Readonly<Record<number, { height: number; radius: number; tip: number; lean: number }>> = {
-  [SPECIES.conifer]: SceneryCatalog.conifer.stem,
-  [SPECIES.alpineFir]: SceneryCatalog.alpineFir.stem,
-  [SPECIES.alpineHemlock]: SceneryCatalog.alpineHemlock.stem,
-  [SPECIES.alpineKrum]: SceneryCatalog.alpineKrum.stem,
-  [SPECIES.broadleaf]: SceneryCatalog.broadleaf.stem,
-  [SPECIES.cactus]: SceneryCatalog.cactus.stem,
-  [SPECIES.palm]: SceneryCatalog.palm.stem,
-  [SPECIES.snag]: SceneryCatalog.snag.stem,
-}
-
-const INV_255 = 1 / 255
+/** A fallen log for steering, at scale 1: circles along its axis as [metres from its middle, radius], the root plate first. */
+const LOG_CIRCLES: readonly (readonly [number, number])[] = [
+  [REDWOOD_LOG.rootAt, REDWOOD_LOG.rootRadius], [-4.5, 1.6], [-1.5, 1.6], [1.5, 1.6], [4.5, 1.6], [7, 1.6],
+]
 
 /**
  * Ground-level solid collision radius for a planted tree stem, matching `trees.ts`
- * `treeContact` and capsule collider girth rules. Returns 0 for non-solid shrubs,
+ * `treeContact` and the bark at bumper height. Returns 0 for non-solid shrubs,
  * crystals, and springy small cacti so bots drive right through soft flora.
  */
 export function solidTreeStemRadius(species: number, scale: number, hash: number, springs: boolean): number {
   if (springs && (species === SPECIES.bush || (species === SPECIES.cactus && scale < 1))) return 0
-  const stem = STEMS[species]
+  const stem = stems[species]
   if (!stem) return 0
-  const girth = scale * (0.85 + 0.3 * (((hash >>> 8) & 255) * INV_255))
-  const leanExtra = stem.lean > 0 ? Math.min(0.45, stem.lean * 0.25 * girth) : 0
-  return Math.max(0.25, stem.radius * girth + leanExtra)
+  const circle = stemCircle(species, scale, hash, false)
+  return species === SPECIES.redwood ? SceneryCatalog.redwood.foot.radius * circle.girth : circle.radius
 }
 
 /**
@@ -55,6 +49,7 @@ export class SolidObstacleGrid {
     zs: Float32Array,
     radii: Float32Array,
     count: number,
+    private readonly cores?: Float32Array,
   ) {
     this.count = count
     this.xs = xs
@@ -102,7 +97,7 @@ export class SolidObstacleGrid {
     x: number,
     z: number,
     queryRadius: number,
-    visit: (ox: number, oz: number, radius: number) => void,
+    visit: (ox: number, oz: number, radius: number, core?: number) => void,
   ): void {
     if (this.count === 0) return
     const cells = this.cells
@@ -144,7 +139,7 @@ export class SolidObstacleGrid {
           if (dz > half || dz < -half) dz = wrapDelta(z, zs[i], size)
           if (dz > reach || dz < -reach) continue
           if (dx * dx + dz * dz <= reach * reach) {
-            visit(x + dx, z + dz, r)
+            visit(x + dx, z + dz, r, this.cores?.[i] || undefined)
           }
         }
       }
@@ -157,11 +152,12 @@ export class SolidObstacleGrid {
  * ground-level solid boulders/rocks (skipping `airOnly` roofs and soft shrubs/sprigs).
  */
 export function buildSolidObstacleGrid(
-  data: Pick<TerrainData, 'trees' | 'treeOriginalSlots' | 'size' | 'seed'>,
+  data: Pick<TerrainData, 'trees' | 'treeOriginalSlots' | 'size' | 'seed' | 'settings'>,
   springs: boolean,
   ...extraObstacleLists: readonly (readonly TerrainStaticObstacle[] | undefined)[]
 ): SolidObstacleGrid {
   const trees = data.trees
+  const sierra = sierraForestActive(data)
   const slots = data.treeOriginalSlots
   const seed = data.seed
   const treeCount = Math.floor(trees.length / TREE_STRIDE)
@@ -170,22 +166,44 @@ export function buildSolidObstacleGrid(
     const list = extraObstacleLists[l]
     if (list) extraCap += list.length
   }
-  const maxCap = treeCount + extraCap
+  // A fallen log is a row of circles along it, not one standing trunk.
+  let logCount = 0
+  for (let i = 0; i < treeCount; i++) if (trees[i * TREE_STRIDE + 4] === SPECIES.redwoodLog) logCount++
+  const maxCap = treeCount + extraCap + logCount * LOG_CIRCLES.length
   const xs = new Float32Array(maxCap)
   const zs = new Float32Array(maxCap)
   const radii = new Float32Array(maxCap)
+  const cores = new Float32Array(maxCap)
   let n = 0
 
   for (let i = 0; i < treeCount; i++) {
     const k = i * TREE_STRIDE
     const species = trees[k + 4]
     const scale = trees[k + 3]
+    if (species === SPECIES.redwoodStump) {
+      xs[n] = trees[k]
+      zs[n] = trees[k + 2]
+      radii[n] = REDWOOD_STUMP.most * scale
+      n++
+      continue
+    }
+    if (species === SPECIES.redwoodLog) {
+      const dir = LOG_HEADINGS[logHeading(trees[k], trees[k + 2], seed)]
+      for (const [at, radius] of LOG_CIRCLES) {
+        xs[n] = trees[k] + dir[0] * at * scale
+        zs[n] = trees[k + 2] + dir[1] * at * scale
+        radii[n] = radius * scale
+        n++
+      }
+      continue
+    }
     const hash = hash2(slots?.[i] ?? i, 7, seed)
-    const r = solidTreeStemRadius(species, scale, hash, springs)
-    if (r <= 0) continue
-    xs[n] = trees[k]
-    zs[n] = trees[k + 2]
-    radii[n] = r
+    if (!stems[species] || (springs && species === SPECIES.cactus && scale < 1)) continue
+    const circle = stemCircle(species, scale, hash, sierra)
+    xs[n] = trees[k] + circle.x
+    zs[n] = trees[k + 2] + circle.z
+    radii[n] = species === SPECIES.redwood ? SceneryCatalog.redwood.foot.radius * circle.girth : circle.radius
+    cores[n] = stems[species].radius * circle.girth
     n++
   }
 
@@ -202,5 +220,5 @@ export function buildSolidObstacleGrid(
     }
   }
 
-  return new SolidObstacleGrid(data.size, xs, zs, radii, n)
+  return new SolidObstacleGrid(data.size, xs, zs, radii, n, cores)
 }

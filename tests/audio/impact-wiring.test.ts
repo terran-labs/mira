@@ -1,6 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { FIXED_DT, initPhysics, RAPIER, TIMBER_GROUPS } from '../../src/core/physics'
+import { struckTimber, timberImpact } from '../../src/world/terrain/timber'
 import { GameAudio } from '../../src/audio'
 import { ContactLimiter, CrashWatcher, ScrapeVoice, synthImpact } from '../../src/audio/Impacts'
+import { resetHaptics } from '../../src/audio/haptics'
 
 vi.mock('../../src/audio/Impacts', async (original) => ({
   ...await original<typeof import('../../src/audio/Impacts')>(),
@@ -14,7 +17,7 @@ function fixture() {
   const vehicle = {
     kind: 'tank', zorbed: false, object: { position },
     body: { isValid: () => true, translation: () => position, linvel: () => velocity },
-    wingsOpen: false, landedThisStep: false, landingImpact: 12, wheelsGrounded: 4,
+    wingsOpen: false, landedThisStep: false, landingImpact: 12, wheelsGrounded: 4, touchingSolid: () => false,
   }
   const audio = Object.assign(Object.create(GameAudio.prototype), {
     context: { state: 'running', currentTime: 1 }, enabled: true, paused: false,
@@ -49,6 +52,70 @@ describe('production crash routing', () => {
     audio.fixedUpdate(); velocity.x = 0; audio.fixedUpdate()
     expect(synthImpact).toHaveBeenCalledTimes(1)
     expect(vi.mocked(synthImpact).mock.calls[0][2].kind).toBe('snow')
+  })
+  // Bug caught: a hovercraft meeting the shore at 21 m/s, or a car coming down on its roof, in silence.
+  it('hears and feels a crash with no wheel down, but not a tow or a hop', () => {
+    const vibrate = vi.fn(() => true); vi.stubGlobal('navigator', { vibrate })
+    try {
+      for (const [touching, after, crash] of [[true, 0, true], [false, 0, false], [true, 40, false]] as const) {
+        vi.mocked(synthImpact).mockClear(); vibrate.mockClear(); resetHaptics()
+        const { audio, vehicle, velocity } = fixture()
+        vehicle.wheelsGrounded = 0; vehicle.touchingSolid = () => touching
+        audio.fixedUpdate(); velocity.x = after; audio.fixedUpdate()
+        expect(synthImpact).toHaveBeenCalledTimes(crash ? 1 : 0)
+        expect(vibrate).toHaveBeenCalledTimes(crash ? 1 : 0)
+      }
+    } finally { vi.unstubAllGlobals() }
+  })
+  it('hears and feels an airborne strike before the bumper rests against the wood', async () => {
+    await initPhysics()
+    const world = new RAPIER.World({ x: 0, y: 0, z: 0 })
+    const vibrate = vi.fn(() => true)
+    vi.stubGlobal('navigator', { vibrate })
+    try {
+      resetHaptics()
+      const { audio, vehicle } = fixture()
+      const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, 3, 0))
+      world.createCollider(RAPIER.ColliderDesc.cuboid(1, .5, 1), body)
+      world.createCollider(RAPIER.ColliderDesc.cylinder(5, .5).setTranslation(1.9, 3, 0).setCollisionGroups(TIMBER_GROUPS))
+      world.step()
+      Object.assign(vehicle, { body, wheelsGrounded: 0 })
+      body.setLinvel({ x: 30, y: 0, z: 0 }, true)
+      audio.fixedUpdate(FIXED_DT)
+      timberImpact(world, body, FIXED_DT)
+      audio.fixedUpdate(FIXED_DT)
+      expect(synthImpact).toHaveBeenCalledTimes(1)
+      expect(vibrate).toHaveBeenCalledTimes(1)
+      timberImpact(world, body, FIXED_DT)
+      expect(struckTimber(body)).toBe(false)
+    } finally {
+      vi.unstubAllGlobals()
+      world.free()
+    }
+  })
+  // Bug caught: ramming another player felt only by someone who has muted the game.
+  it('feels a ram into another vehicle once', () => {
+    const vibrate = vi.fn(() => true); vi.stubGlobal('navigator', { vibrate }); resetHaptics()
+    try {
+      const { audio, velocity } = fixture()
+      audio.fixedUpdate(); audio.impact(15); velocity.x = 0; audio.fixedUpdate()
+      expect(vibrate).toHaveBeenCalledTimes(1)
+    } finally { vi.unstubAllGlobals() }
+  })
+  // Muting stops the audio clock. The first blow then silenced every later one for good (#851).
+  it('still feels a crash after a landing with the sound muted', () => {
+    const vibrate = vi.fn(() => true); vi.stubGlobal('navigator', { vibrate }); resetHaptics()
+    const wall = vi.spyOn(performance, 'now').mockReturnValue(1000)
+    try {
+      const { audio, vehicle, velocity } = fixture()
+      audio.context.state = 'suspended'
+      audio.fixedUpdate()
+      vehicle.landedThisStep = true; audio.fixedUpdate(); vehicle.landedThisStep = false
+      expect(vibrate).toHaveBeenCalledTimes(1)
+      for (let step = 0; step < 60; step++) audio.fixedUpdate()
+      wall.mockReturnValue(2000); velocity.x = 0; audio.fixedUpdate()
+      expect(vibrate).toHaveBeenCalledTimes(2)
+    } finally { wall.mockRestore(); vi.unstubAllGlobals() }
   })
   it('stays quiet while zorbed, paused or in the lobby', () => {
     for (const state of ['zorb', 'paused', 'lobby']) {

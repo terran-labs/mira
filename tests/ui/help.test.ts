@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { gearHelp, gearTouchHelp, inlineParts, quickHelp, touchHelp, vehicleHelp } from '../../src/ui/VehicleHelp'
+import { gearHelp, gearTouchHelp, offeredGearHelp, inlineParts, quickHelp, touchHelp, vehicleHelp } from '../../src/ui/VehicleHelp'
+import { params } from '../../shared/params'
 import { sanitizeVehicleChoice } from '../../src/ui/VehicleChoice'
 
 afterEach(() => { vi.unstubAllGlobals() })
@@ -18,7 +19,7 @@ describe('vehicle controls', () => {
     // Standard config 0 retains cold-gas thruster controls
     expect(vehicleHelp('cyber', false, 0).join(' ')).toContain('vertical pop')
     expect(touchHelp('cyber', false, 0)).toContain('THRUST')
-    expect(touchHelp('cyber', false, 0)).toContain('ROLL L / ROLL R')
+    expect(touchHelp('cyber', false, 0)).toContain('YAW L / YAW R')
     // Behemoth (1) and Leviathan (3) have no thrusters or air barrel roll
     for (const cfg of [1, 3]) {
       const desktop = vehicleHelp('cyber', false, cfg).join(' ')
@@ -32,7 +33,7 @@ describe('vehicle controls', () => {
       expect(quick).not.toContain('air lift')
       expect(touch).not.toContain('THRUST')
       expect(touch).not.toContain('LIFT')
-      expect(touch).not.toContain('ROLL L')
+      expect(touch).not.toContain('YAW L')
       expect(touch).toContain('BRAKE')
     }
     // Tracks (2) advertises Q / E crab walk without cold-gas thrusters
@@ -45,6 +46,14 @@ describe('vehicle controls', () => {
     expect(vehicleHelp('cyber').join(' ')).not.toContain('vertical pop')
     expect(touchHelp('cyber')).not.toContain('THRUST')
     expect(quickHelp('cyber').join(' ')).not.toContain('boost')
+  })
+
+  it('teaches portal controls only to a player whose gear has them (#1038)', () => {
+    const teaches = (lines: readonly string[]) => offeredGearHelp(lines).some(line => line.startsWith('Portals:'))
+    expect([teaches(gearHelp), teaches(gearTouchHelp)]).toEqual([false, false])
+    expect(offeredGearHelp(gearHelp)).toHaveLength(gearHelp.length - 1)
+    params.set('gear.gatewayGun', true)
+    try { expect([teaches(gearHelp), teaches(gearTouchHelp)]).toEqual([true, true]) } finally { params.set('gear.gatewayGun', false) }
   })
 
   it('includes Portal controls in desktop and touch gear help without false inline keycaps', () => {

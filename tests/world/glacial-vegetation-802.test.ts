@@ -3,6 +3,7 @@ import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { qualityProfile } from '../../src/core/quality'
+import { RETIRE_FRAMES, freeRetired } from '../../src/core/retire'
 import { shaderF16Enabled } from '../../src/core/shaderF16'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
@@ -32,13 +33,14 @@ import { GlacialFlora, glacialFloraViewFor } from '../../src/world/terrain/glaci
 import { heightFog, weatherFog } from '../../src/world/weather/fog'
 import { shaderScopeErrors } from '../lib/shaderScope'
 import { uniform } from 'three/tsl'
+import { spaceBaseBlocker } from './spaceBaseBlocker'
 
 function assertFiniteGeometry(geo: THREE.BufferGeometry, label: string): void {
   const pos = geo.getAttribute('position')
   const nor = geo.getAttribute('normal')
   expect(pos.count).toBeGreaterThan(0)
   expect(nor.count).toBe(pos.count)
-  for (const name of ['pigment', 'tissue', 'glow'])
+  for (const name of ['pigment', 'tissue'])
     expect(geo.getAttribute(name).count, label).toBe(pos.count)
   for (const attr of Object.values(geo.attributes))
     expect(attr.array.every(Number.isFinite), label).toBe(true)
@@ -127,7 +129,7 @@ describe('Live Glacial procedural vegetation (#802)', () => {
     } finally {
       params.set(shaderF16Enabled.def.id, prevF16)
       mesh.dispose()
-      for (const v of variants) for (const g of [v.hero, v.mid, v.far]) g.dispose()
+      for (const v of variants) for (const g of [v.hero, v.mid, v.far, v.cast]) g.dispose()
       mat.dispose()
       atlas.texture.dispose()
     }
@@ -163,11 +165,7 @@ describe('Live Glacial procedural vegetation (#802)', () => {
         const d = Math.hypot(wrapDelta(p.x, sp.x, size), wrapDelta(p.z, sp.z, size))
         expect(d).toBeGreaterThanOrEqual(GLACIAL_PAD_CLEAR - 1e-3)
       }
-      for (const sb of data.spaceBases ?? []) {
-        const d = Math.hypot(wrapDelta(p.x, sb.x, size), wrapDelta(p.z, sb.z, size))
-        const clear = Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + GLACIAL_SPACE_BASE_MARGIN
-        expect(d).toBeGreaterThanOrEqual(clear - 1e-3)
-      }
+      expect(spaceBaseBlocker(data.spaceBases, d => wrapDelta(0, d, size))(p.x, p.z, GLACIAL_SPACE_BASE_MARGIN - 1e-3)).toBe(false)
       for (const road of data.roads) {
         const rd = distanceToPolylineCapped(road.points, road.closed, p.x, p.z, GLACIAL_ROAD_CLEAR + 4)
         expect(rd).toBeGreaterThanOrEqual(GLACIAL_ROAD_CLEAR - 1e-3)
@@ -210,7 +208,7 @@ describe('Live Glacial procedural vegetation (#802)', () => {
     expect(flora.sharedMaterial).not.toBeNull()
     // Verify all InstancedMeshes share the exact 1 material and use StreamDrawUsage
     const instanced = flora.group.children.filter(
-      (c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh,
+      (c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh && !c.castShadow,
     )
     expect(instanced.length).toBe(species.length * 3)
     for (const m of instanced) {
@@ -226,7 +224,7 @@ describe('Live Glacial procedural vegetation (#802)', () => {
 
     params.set(qualityProfile.def.id, 1) // Mobile
     flora.update()
-    const mobileView = glacialFloraViewFor(true, 1, 900)
+    const mobileView = glacialFloraViewFor(true, 900)
     expect(flora.stats.hero).toBeLessThanOrEqual(mobileView.heroCount)
     expect(flora.stats.hero + flora.stats.mid).toBeGreaterThan(0)
     expect(flora.stats.triangles).toBeLessThanOrEqual(70000)
@@ -238,7 +236,7 @@ describe('Live Glacial procedural vegetation (#802)', () => {
 
     params.set(qualityProfile.def.id, 2) // Desktop
     flora.update()
-    const desktopView = glacialFloraViewFor(false, 3, 1800)
+    const desktopView = glacialFloraViewFor(false, 1800)
     expect(desktopView.heroCount).toBeGreaterThan(mobileView.heroCount)
     expect(flora.stats.hero).toBeLessThanOrEqual(desktopView.heroCount)
 
@@ -251,6 +249,8 @@ describe('Live Glacial procedural vegetation (#802)', () => {
     const releases = assets.map((asset: { dispose(): void }) => vi.spyOn(asset, 'dispose'))
     gSampler.data = generateTerrain(canonicalSeed(moon.id), settingsForRecipe(moon), { resolution: 65 })
     flora.rebuild()
+    // Its meshes wait a few drawn frames for whatever replaces them (src/core/retire.ts, #1058).
+    for (let i = 0; i < RETIRE_FRAMES; i++) freeRetired({})
     for (const release of releases) expect(release).toHaveBeenCalledOnce()
     expect(flora.group.children).toHaveLength(0)
     expect(flora.stats.drawCalls).toBe(0)
@@ -286,6 +286,8 @@ describe('Live Glacial procedural vegetation (#802)', () => {
     const flora = new GlacialFlora(scene, gSampler, camera)
     try {
       // Idle lobby stays cold.
+      const planned = flora.plan
+      expect(planned.length).toBeGreaterThan(0)
       expect(flora.active).toBe(false)
       expect(flora.atlasResult).toBeNull()
       expect([...flora.precompileMeshes()]).toHaveLength(0)
@@ -296,12 +298,13 @@ describe('Live Glacial procedural vegetation (#802)', () => {
       flora.prepareCoveredDraw()
       expect(flora.atlasResult?.width).toBe(512)
       const warm = [...flora.precompileMeshes()] as THREE.InstancedMesh[]
-      expect(warm).toHaveLength(2)
+      expect(warm).toHaveLength(1)
       for (const m of warm) expect(m.count).toBe(1)
 
       // warmCpuDuringBatch completes layout + variants behind cover.
       const yields: string[] = []
       await flora.warmCpuDuringBatch(async (label) => { yields.push(label) })
+      expect(flora.placements).toBe(planned)
       expect(yields.length).toBeGreaterThanOrEqual(2)
       expect(flora.active).toBe(true)
       const mat = flora.sharedMaterial

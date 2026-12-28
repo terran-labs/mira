@@ -20,10 +20,6 @@ const unit = (v: readonly number[]): [number, number, number] => {
 }
 
 describe('translucent crystals (issue #314)', () => {
-  it('is enabled by default', () => {
-    expect(crystalTranslucency.def).toMatchObject({ scope: 'world', default: 1 })
-  })
-
   it('draws a cluster in two halves without moving, losing or doubling a vertex', () => {
     // Bugs this catches: a spire missing or drawn twice with the preview on, a spire drawn in
     // the opaque half (not translucent) and host rock drawn in the clear half (see-through stone).

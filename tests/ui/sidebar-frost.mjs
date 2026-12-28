@@ -20,7 +20,7 @@ for (const mode of ['desktop', 'phone']) {
   await rail.waitFor({ state: 'visible' })
   await page.evaluate(async () => { (await import('/src/ui/quality/ladder.ts')).setQualityChoice('full'); mira.game.quality.setAuto(false); mira.game.quality.setLevel(3) })
   await page.waitForFunction(() => Number(document.documentElement.dataset.gfx) > 0 && document.querySelector('.mira-shell').dataset.uiFrost === 'on' && !mira.game.isApplyingQuality && !document.querySelector('.quality-change-veil'), null, { timeout: 60000 })
-  assert.equal(await page.evaluate(() => document.documentElement.dataset.glassMaterial), 'flat')
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.glassMaterial), 'holodeck')
   // The foot is no longer a glass surface: it holds one button, which carries its own backing.
   const surfaces = '.wi-cards > [data-section]'
   const readSurfaces = () => rail.locator(surfaces).evaluateAll(es => es.map(el => { const s = getComputedStyle(el); return { card: el.dataset.section || 'bottom', open: el.classList.contains('is-open'), background: s.backgroundColor, blur: s.backdropFilter || s.webkitBackdropFilter } }))
@@ -89,12 +89,14 @@ for (const mode of ['desktop', 'phone']) {
     return {
      card: filter(card),
      cardButtons: [...shell.querySelectorAll('.wi-card button')].map(filter),
-     flatControls: [...document.querySelectorAll('.touch-controls .liquid-glass, .hud-navigation .liquid-glass, aside.world-inspector .rail-command > button, aside.world-inspector .rail-command > input')].map(filter),
+     thumbControls: [...document.querySelectorAll('.touch-actions .liquid-glass, .has-touch .hud-navigation .liquid-glass')].map(filter),
+     flatControls: [...document.querySelectorAll('.mira-shell:not(.has-touch) .hud-navigation .liquid-glass, aside.world-inspector .rail-command > button, aside.world-inspector .rail-command > input')].map(filter),
      shed: toggle(shell, 'data-ui-frost', 'off'),
      driveShed: toggle(root, 'data-drive-glass', 'shed'),
     }
    })
    assert.equal(filters.card, 'blur(18px) saturate(1.35)')
+   assert.ok(filters.thumbControls.every(value => value === filters.card), `${mode}: thumb controls use the open panel's frost`)
    assert.ok(filters.cardButtons.every(value => value === 'none'), `${mode}: Flat buttons inside cards have no nested filter`)
    assert.ok(filters.flatControls.every(value => value === 'blur(14px) saturate(1.25)'), `${mode}: Flat standalone controls use light frost`)
    assert.deepEqual([filters.shed, filters.driveShed], ['none', 'none'])

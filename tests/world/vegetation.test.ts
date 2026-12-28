@@ -3,7 +3,10 @@ import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { describe, expect, it } from 'vitest'
 import { FLORA, type Ground, type Plant, setTint } from '../../src/world/terrain/flora'
-import { COVER_LEVELS, GroundCover, coverPresetRows, MAX_PLANT_HEIGHT, flowAt, hueMatrix, plantTop } from '../../src/world/terrain/groundcover'
+import { COVER_LEVELS, GroundCover, coverNightLife, coverPresetRows, MAX_PLANT_HEIGHT, flowAt, hueMatrix, plantTop } from '../../src/world/terrain/groundcover'
+import { volcanicInk, volcanicLight } from '../../src/world/terrain/volcanicPalette'
+import { OBSIDIAN_KINDS } from '../../src/world/terrain/obsidianFlora/sites'
+import { growPlant } from '../../src/world/terrain/obsidianFlora/plants'
 import { TREE_STRIDE } from '../../src/world/terrain/forest'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { PAD_DECK_RADIUS, PAD_SURFACE_RADIUS, PAD_VEGETATION_CLEAR } from '../../src/world/terrain/roadConstants'
@@ -11,6 +14,7 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings, defaultTerrainSettings } from '../../src/world/terrain/settings'
 import { applyPlanet } from '../../src/world/planets'
 import { wrapDelta } from '../../shared/wrap'
+import { meadow } from './meadow'
 
 /** Looks that grow something: all but ice (4) and the moon (7). */
 const KINDS = [0, 1, 2, 3, 5, 6, 8]
@@ -100,19 +104,57 @@ describe('vegetation', () => {
     expect(count(1)).toBeGreaterThan(count(0) * 4)
   })
 
-  it('keeps volcanic plants in one warm family with a rare cold accent', () => {
-    const [, anemones] = FLORA[KIND_VOLCANIC].layers(100)
-    let warm = 0, cold = 0
-    for (let h = 0; h < 40000; h++) {
-      const p = plant()
-      anemones.grow(ground({ flow: 1 }), (h * 2654435761) >>> 0, p)
-      if (!(p.scale > 0)) continue
-      if (p.b > p.r) cold++
-      else warm++
+  it('keeps Fire and Obsidian in the same mineral palette, including rare blooms and sparks', () => {
+    const colours = Object.values(volcanicInk).map(hex => new THREE.Color(hex))
+    // In sRGB a warm pigment runs red through gold. Keep blue in the mix so
+    // a pure orange spike or a lime needle cannot overpower a headlight.
+    for (const colour of [...colours, new THREE.Color(...volcanicLight.emission)]) {
+      const { r, g, b } = colour.clone().convertLinearToSRGB()
+      expect(r >= g && g >= b && b >= r * 0.22, colour.getHexString()).toBe(true)
     }
-    const share = cold / (warm + cold)
-    expect(share).toBeGreaterThan(0.02)
-    expect(share).toBeLessThan(0.09)
+    for (const look of [0, 5]) {
+      const [grass, ...blooms] = FLORA[look].layers(100)
+      for (const geo of [grass.geometry, grass.far!]) {
+        const c = geo.getAttribute('color')
+        const i = c.count - 1, tip = new THREE.Color(c.getX(i), c.getY(i), c.getZ(i))
+        expect(colours.some(ink => ink.getHex() === tip.getHex())).toBe(true)
+      }
+      // The mouth carries the ember colour. A tinted shaft turns into an orange spike in headlights.
+      const tubes = blooms[1].geometry.getAttribute('aShape')
+      for (let i = 0; i < tubes.count; i++) {
+        if (!tubes.getZ(i)) expect(tubes.getY(i)).toBe(0)
+      }
+      for (const layer of blooms) {
+        let seen = 0
+        for (let i = 0; i < 512; i++) {
+          const p = plant()
+          layer.grow(ground({ flow: 1, region: i / 512 }), Math.imul(i, 2654435761) >>> 0, p)
+          if (!p.scale) continue
+          // Per-plant brightness varies, so compare channel ratios in linear light.
+          const matches = colours.some(c => Math.abs(p.g / p.r - c.g / c.r) + Math.abs(p.b / p.r - c.b / c.r) < 1e-5)
+          if (!matches) throw new Error('Unexpected volcanic bloom or spore tint')
+          seen++
+        }
+        expect(seen).toBeGreaterThan(0)
+      }
+    }
+    for (const look of [1, 2, 3, 4, 6, 7, 8, 9]) expect(FLORA[look].shade).not.toBe(FLORA[0].shade)
+  })
+
+  it('keeps the glass plants warm as they change detail, except where roots blend into the ground', () => {
+    for (const kind of OBSIDIAN_KINDS) for (const tier of [0, 1, 2] as const) {
+      const geo = growPlant(kind, tier)
+      // Find the most saturated part of the plant, even on a low moss cushion.
+      const c = geo.getAttribute('pigment')
+      let peak = 0, spread = 0
+      for (let i = 0; i < c.count; i++) {
+        const r = c.getX(i), g = c.getY(i), b = c.getZ(i)
+        const chroma = Math.max(r, g, b) - Math.min(r, g, b)
+        if (chroma > spread) { peak = i; spread = chroma }
+      }
+      expect(c.getX(peak) > c.getY(peak) && c.getY(peak) > c.getZ(peak), `${kind} tier ${tier}`).toBe(true)
+      geo.dispose()
+    }
   })
 
   it('stores tints in linear light, as the renderer expects', () => {
@@ -192,21 +234,19 @@ describe('vegetation', () => {
     const motes = (kind: number) => FLORA[kind].layers(100).filter((l) => l.motes)
     for (const kind of [0, 2, 3, 5, 8]) expect(motes(kind).length).toBe(1)
     for (const kind of [1, 6]) expect(motes(kind).length).toBe(0)
-    // Volcanic spores gather along the lava and are warm, with a rare cyan one.
+    // Volcanic spores gather along the lava.
     const [spores] = motes(KIND_VOLCANIC)
     const count = (flow: number) => {
-      let n = 0, cold = 0
+      let n = 0
       for (let h = 0; h < 20000; h++) {
         const p = plant()
         spores.grow(ground({ flow, patch: 0.5 }), (h * 2654435761) >>> 0, p)
-        if (p.scale > 0) { n++; if (p.b > p.r) cold++ }
+        if (p.scale > 0) n++
       }
-      return { n, cold }
+      return n
     }
     const lava = count(1), away = count(0)
-    expect(lava.n).toBeGreaterThan(away.n * 4)
-    expect(lava.cold / lava.n).toBeGreaterThan(0.02)
-    expect(lava.cold / lava.n).toBeLessThan(0.12)
+    expect(lava).toBeGreaterThan(away * 4)
     // On hot ground they are embers, and fireflies everywhere else (fireflies.ts reads the mark).
     const kindOf = (look: number) => {
       const p = plant()
@@ -226,7 +266,8 @@ describe('vegetation', () => {
     try {
       cover.update()
       const group = scene.getObjectByName('groundcover')!
-      const warm = [...cover.precompileMeshes()]
+      const lights = () => [...cover.precompileMeshes()].filter(mesh => mesh.name === 'fireflies')
+      const warm = lights()
       expect(warm.length).toBeGreaterThan(0)
       // Lights are transparent: each is sorted against the water surface (AGENTS.md).
       for (const mesh of warm) {
@@ -234,10 +275,10 @@ describe('vegetation', () => {
         expect(mesh.renderOrder).toBeGreaterThan(WATER_RENDER_ORDER)
       }
       // Drawn by day too, at no size, so their pipeline exists before the first dusk.
-      expect(warm.every(mesh => mesh.visible && mesh.name === 'fireflies')).toBe(true)
+      expect(warm.every(mesh => mesh.visible)).toBe(true)
       exposure = 5
       cover.update()
-      expect([...cover.precompileMeshes()].map(mesh => mesh.id)).toEqual(warm.map(mesh => mesh.id))
+      expect(lights().map(mesh => mesh.id)).toEqual(warm.map(mesh => mesh.id))
       group.visible = false
       expect([...cover.precompileMeshes()]).toEqual([])
     } finally {
@@ -251,9 +292,7 @@ describe('vegetation', () => {
     settings.look = 1
     const data = generateTerrain(7, settings)
     const sampler = new HeightSampler(data)
-    const pad = data.layout.spawns[0]
-    /** A meadow a short drive from a pad, where every layer grows something. */
-    const start = { x: pad.x - pad.dirZ * 45, z: pad.z + pad.dirX * 45 }
+    const start = meadow(sampler)
 
     function coverAt(x: number, z: number, level = 2) {
       const camera = new THREE.PerspectiveCamera()
@@ -400,22 +439,28 @@ describe('vegetation', () => {
     })
 
     it('builds night life only where the level and the room allow it', () => {
-      const c = coverAt(start.x, start.z, 2)
-      const all = c.cover.stats().drawn.length
-      expect(all).toBe(FLORA[1].layers(100).length)
-      c.cover.setBudget({ ...COVER_LEVELS[4], nightlife: 0 })
-      expect(c.cover.stats().drawn.length).toBe(FLORA[1].layers(100).filter((l) => !l.motes).length)
+      const layers = FLORA[1].layers(100), before = coverNightLife.value
+      try {
+        coverNightLife.value = 0
+        const camera = new THREE.PerspectiveCamera()
+        camera.position.set(start.x, 0, start.z)
+        const cover = new GroundCover(new THREE.Scene(), sampler, camera)
+        expect(cover.stats().drawn.length).toBe(layers.filter((l) => !l.motes).length)
+        cover.setBudget(COVER_LEVELS[4])
+        expect(cover.stats().drawn.length).toBe(layers.length)
+        cover.dispose()
+      } finally { coverNightLife.value = before }
     })
 
     it('grows a thinner, nearer cover on phones and nothing at the safe level', () => {
       const total = (level: number) => {
         const c = coverAt(start.x, start.z, level)
         const stats = c.cover.stats()
-        return { grass: stats.drawn[0], all: stats.drawn.reduce((x, y) => x + y, 0), layers: stats.drawn.length }
+        return { grass: stats.drawn[0], all: stats.drawn.reduce((x, y) => x + y, 0) }
       }
       const desktop = total(2), phone = total(1), safe = total(0)
       expect(COVER_LEVELS[0].density).toBe(0)
-      expect(safe.layers).toBe(0)
+      expect(safe.all).toBe(0)
       expect(phone.all).toBeGreaterThan(0)
       // Half the grass over about a third of the area: between a tenth and a third of the desktop's.
       expect(phone.grass).toBeGreaterThan(desktop.grass * 0.08)

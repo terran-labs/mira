@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { params } from '../../shared/params'
 import { Ripples } from '../../src/world/water/ripples'
-import { Spray, WATER_SPLASH_LOOK_NAMES, waterSplashLook } from '../../src/world/water/spray'
+import { Spray, waterSplashLook } from '../../src/world/water/spray'
 import { SpraySim, sprayCapacity, type WakeShape } from '../../src/world/water/spraySim'
 import { easeWake, submergedFraction, wakePresence } from '../../src/world/water/waterEffectsMath'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
@@ -93,18 +93,6 @@ describe('leading and trailing water breach splashes (#539)', () => {
 })
 
 describe('organic water splash visuals & preview looks (#520)', () => {
-  it('exposes client-scoped water.splashLook with default 1 and 3 named organic styles', () => {
-    expect(waterSplashLook.def).toMatchObject({
-      id: 'water.splashLook',
-      scope: 'client',
-      default: 1,
-      min: 0,
-      max: 3,
-      step: 1,
-    })
-    expect(Object.keys(WATER_SPLASH_LOOK_NAMES)).toEqual(['0', '1', '2', '3'])
-  })
-
   it('compiles water and lava Spray shaders cleanly in WGSL and GLSL across all splashLook modes', () => {
     for (const liquid of ['water', 'lava'] as const) {
       const scene = new T.Scene()

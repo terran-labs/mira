@@ -128,6 +128,8 @@ export class ChatCard {
   private shiftReturn = false
   private readonly form: HTMLFormElement
   private readonly status: HTMLElement
+  /** Lines the room did not take, back in the box and not touched since (#989). */
+  private handedBack: string[] = []
   private activeTab: ChatTab = 'messages'
   private hasVoice = false
   private voiceSummary: (() => string) | null = null
@@ -228,7 +230,7 @@ export class ChatCard {
       this.shiftReturn = false
       this.followKeyboard(false)
     }, { signal })
-    this.field.addEventListener('input', () => { this.resizeComposer(); this.syncSend() }, { signal })
+    this.field.addEventListener('input', () => { this.handedBack = []; this.resizeComposer(); this.syncSend() }, { signal })
     this.field.addEventListener('compositionstart', () => { this.composing = true }, { signal })
     this.field.addEventListener('compositionend', () => { this.composing = false; this.resizeComposer(); this.syncSend() }, { signal })
     this.field.addEventListener('keydown', (e) => {
@@ -294,6 +296,20 @@ export class ChatCard {
     const { channel } = options
     this.unsubscribe.push(channel.onShow((line) => this.onLine(line)))
     this.unsubscribe.push(channel.onChange(() => this.redraw()))
+    // A line the room did not take comes back to be sent again. Something new being typed stays as it is:
+    // a note repeats the line instead, one for each, so its words are not lost (#1116).
+    this.unsubscribe.push(channel.onReturned((text) => {
+      if (this.field.value.trim() && !this.handedBack.length) { channel.note(`Your line was not kept: "${text}"`); return }
+      this.handedBack.push(text)
+      this.showHandedBack()
+    }))
+    // The room had it after all: it leaves the box, so it is not sent twice. Edited text is left alone.
+    this.unsubscribe.push(channel.onDelivered((text) => {
+      const at = this.handedBack.indexOf(text)
+      if (at < 0) return
+      this.handedBack.splice(at, 1)
+      this.showHandedBack()
+    }))
     // "Show new chat over the game" (shared/chat.ts) is switched in the Me card's Interface
     // group. Off, lines go only into the log and the unread count.
     this.unsubscribe.push(restoreChatOverlay())
@@ -306,7 +322,12 @@ export class ChatCard {
     chatLink.setOpener(() => this.openAndFocus())
     chatLink.setPersonMenu((id, anchor, name) => this.showMenu(id, anchor, name))
     chatLink.setEscape(() => this.escape())
-    this.stripTimer = setInterval(() => this.fadeStrip(), 1000)
+    this.stripTimer = setInterval(() => {
+      this.fadeStrip()
+      // Nothing else tells the card that the room is back after a drop (#989). Only ever turned on from
+      // here: turned off, the box would lose the caret under someone typing.
+      if (channel.canSend().ok) this.syncStatus()
+    }, 1000)
     this.syncHand()
     this.syncTabs()
     this.syncSend()
@@ -345,6 +366,12 @@ export class ChatCard {
   attachVoice(body: HTMLElement, summary: () => string): () => void {
     this.voiceSummary = summary
     this.hasVoice = true
+    chatLink.voice = () => {
+      if (!this.hasVoice || !chatShow.value) return
+      this.setTab('voice')
+      this.host.showCard(CHAT_CARD)
+      this.voiceTab.focus({ preventScroll: true })
+    }
     this.voicePane.replaceChildren(body)
     this.card.classList.add('has-voice')
     this.syncTabs()
@@ -359,6 +386,7 @@ export class ChatCard {
   /** Remove room voice from the Chat card and return to the Messages tab. */
   detachVoice(): void {
     this.hasVoice = false
+    chatLink.voice = null
     this.voiceSummary = null
     this.voicePane.replaceChildren()
     this.card.classList.remove('has-voice')
@@ -424,6 +452,7 @@ export class ChatCard {
 
   dispose(): void {
     chatLink.setOpener(null)
+    chatLink.voice = null
     chatLink.setPersonMenu(null)
     chatLink.setEscape(null)
     for (const t of this.speaking.values()) clearTimeout(t)
@@ -539,6 +568,9 @@ export class ChatCard {
       return
     }
 
+    // In a short landscape viewport, keep Send beside the scrolling draft and leave
+    // one message visible. Measure wrapping at the narrower width in that layout.
+    const compact = form.classList.contains('is-compact')
     const viewport = window.visualViewport
     const visibleTop = viewport?.offsetTop ?? 0
     const visibleBottom = visibleTop + (viewport?.height ?? window.innerHeight)
@@ -547,10 +579,12 @@ export class ChatCard {
     const top = Math.max(visibleTop, this.body.getBoundingClientRect().top)
     const padding = (parseFloat(fieldStyle.paddingTop) || 0) + (parseFloat(fieldStyle.paddingBottom) || 0)
     // Keep room for Send, the divider and some history before giving more lines to the draft.
-    const historyFloor = 72 // The inspector uses the same minimum for a growing log.
-    const room = bottom - top - this.send.offsetHeight - 2 * gap - historyFloor - padding
-    const cap = Math.max(3, Math.min(5, Math.floor(room / lineHeight)))
-    const lines = Math.min(cap, Math.max(2, countLines(formWidth)))
+    const historyFloor = compact ? 32 : 72 // One line with padding, or the inspector's usual minimum.
+    const room = compact
+      ? this.messagesPane.clientHeight - gap - 1 - historyFloor - padding
+      : bottom - top - this.send.offsetHeight - 2 * gap - historyFloor - padding
+    const cap = Math.max(compact ? 1 : 3, Math.min(5, Math.floor(room / lineHeight)))
+    const lines = Math.min(cap, Math.max(2, countLines(compact ? formWidth - sendWidth - gap : formWidth)))
     field.style.height = `${Math.ceil(lines * lineHeight + padding)}px`
     if (document.activeElement === field && field.selectionStart === field.value.length) {
       field.scrollTop = field.scrollHeight
@@ -565,14 +599,23 @@ export class ChatCard {
   private followKeyboard(on: boolean): void {
     this.keyboardOff?.(); this.keyboardOff = undefined
     const panel = this.card.closest<HTMLElement>('.world-inspector')
-    panel?.style.removeProperty?.('max-height')
+    const reset = () => {
+      panel?.style.removeProperty?.('max-height')
+      this.form.classList.remove('is-compact')
+      this.resizeComposer()
+    }
     const vv = window.visualViewport
-    if (!on || !vv || !panel) { this.resizeComposer(); return }
+    if (!on || !vv || !panel) return reset()
+    // On the Pixel in #1228 the keyboard began 24 CSS px above Chrome's reported
+    // bottom. Leave the usual 8 px gap alone outside Android Chrome.
+    const clearance = 8 + (/\bAndroid\b.*\bChrome\//.test(navigator.userAgent) ? 24 : 0)
     const sync = () => {
       const covered = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop))
-      if (!covered) { panel.style.removeProperty('max-height'); this.resizeComposer(); return }
+      if (!covered) return reset()
       const top = panel.getBoundingClientRect().top
-      panel.style.maxHeight = `${Math.max(120, vv.offsetTop + vv.height - top - 8)}px`
+      panel.style.maxHeight = `${Math.max(120, vv.offsetTop + vv.height - top - clearance)}px`
+      // A stacked three-line draft, Send and one log entry need about 175 px.
+      this.form.classList.toggle('is-compact', panel.classList.contains('is-single') && this.messagesPane.clientHeight < 175)
       this.resizeComposer()
       this.form.scrollIntoView({ block: 'nearest' })
     }
@@ -604,11 +647,16 @@ export class ChatCard {
     this.openAndFocus()
   }
 
+  private showHandedBack(): void {
+    this.field.value = this.handedBack.join(' ')
+    this.resizeComposer(); this.syncSend()
+  }
+
   private submit(): void {
     const text = this.field.value
     // Enter on an empty field is the way back to driving, as Escape is.
     if (!text.trim()) { this.leave(); return }
-    if (this.options.channel.send(text)) { this.field.value = ''; this.resizeComposer() }
+    if (this.options.channel.send(text)) { this.field.value = ''; this.handedBack = []; this.resizeComposer() }
     this.syncStatus()
   }
 

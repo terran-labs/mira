@@ -377,7 +377,7 @@ describe('NaN and non-finite acoustic safety', () => {
     })
     for (const bad of [NaN, Infinity, -Infinity]) {
       const sample = cavernAcousticsAt(terrain, { x: bad, y: 20, z: 0 })
-      expect(sample).toEqual({ enclosure: 0, scale: 0, hasCrystals: 0 })
+      expect(sample).toEqual({ enclosure: 0, scale: 0, hasCrystals: 0, wide: 0, high: 0, long: 0 })
       expect(cavernWindAttenuation(bad)).toBe(1)
       expect(thermalVentProximityAt(terrain, { x: bad, y: -18, z: 10 }, 20)).toBe(0)
       expect(thermalVentProximityAt(terrain, { x: 10, y: -18, z: 10 }, bad)).toBe(0)

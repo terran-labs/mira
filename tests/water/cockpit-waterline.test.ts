@@ -47,6 +47,7 @@ describe('#507 Part 2 cockpit waterline lock', () => {
       chase.update(1 / 60)
       const expected = seat.getWorldPosition(new THREE.Vector3())
       expect(camera.userData.firstPerson).toBe(true)
+      expect(camera.userData.seat).toBe(root)
       expect(camera.position.distanceTo(expected)).toBeLessThan(1e-5)
 
       // Scope-held in Chase mode (camMode = 0, scopeHeld = true): also firstPerson = true and pinned to seat.
@@ -54,12 +55,14 @@ describe('#507 Part 2 cockpit waterline lock', () => {
       ;(chase as unknown as { scopeHeld: boolean }).scopeHeld = true
       chase.update(1 / 60)
       expect(camera.userData.firstPerson).toBe(true)
+      expect(camera.userData.seat).toBe(root)
       expect(camera.position.distanceTo(expected)).toBeLessThan(1e-5)
 
       // Normal Chase mode (camMode = 0, scopeHeld = false): firstPerson = false and clearance stays active.
       ;(chase as unknown as { scopeHeld: boolean }).scopeHeld = false
       chase.update(1 / 60)
       expect(camera.userData.firstPerson).toBe(false)
+      expect(camera.userData.seat).toBeNull()
       expect(camera.position.y).toBeGreaterThanOrEqual(1.2)
     } finally {
       chase.dispose()

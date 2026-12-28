@@ -3,6 +3,7 @@ import { LEVELS, effectiveFrameCapHz, type GovernorReason } from './quality'
 import { channel } from './channel'
 import { thermalText } from './thermal'
 import { params } from '../../shared/params'
+import { keepVelocityMissing } from '../fx/post/keepVelocity'
 
 declare const __MIRA_BUILD__: string | undefined
 declare const __MIRA_FREEZE_ID__: string | null | undefined
@@ -21,7 +22,7 @@ const backendReasons = {
 
 const qualityReasons: Readonly<Record<GovernorReason | 'start', string>> = {
   start: 'Startup', shed: 'Reduced rendering cost', climb: 'Restored rendering quality',
-  'level-drop': 'Moved to a lower level', 'level-climb': 'Moved to a higher level', 'climb-abandoned': 'Higher level not ready in time',
+  'level-drop': 'Moved to a lower level', 'level-climb': 'Moved to a higher level',
   manual: 'Player selection', 'auto-off': 'Automatic quality disabled',
   'auto-on': 'Automatic quality enabled', display: 'Display budget changed',
   thermal: 'Moved to a lower level: the device is hot',
@@ -187,6 +188,7 @@ export function systemReportLines(snapshot: PerformanceSnapshot | null, renderSi
   const previews = betaPreviewSummary()
   if (previews !== undefined) lines.push(`In preview on beta: ${previews}`)
   if (environment?.deviceLost) lines.push('Graphics device or context loss recorded')
+  if (keepVelocityMissing()) lines.push('Plasma light: antialiasing hook missing, lit ground may look jagged')
   if (snapshot) {
     const quality = snapshot.quality
     const level = LEVELS[quality.level]?.name ?? unavailable

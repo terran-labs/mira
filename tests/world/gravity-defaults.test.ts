@@ -94,7 +94,11 @@ describe('gravity at world entry', () => {
     expect(worldGravity.value).toBe(9.81)
     applyStartWorld(query, session('public-alpine#3', seed, 7.5))
     expect(worldGravity.value).toBe(9.81)
-    applyStartWorld(query, session(address, seed + 1, 7.5))
+    const host = session(address, seed + 1, 7.5)
+    expect(applyStartWorld(query, host).source).toBe('resume')
+    expect(worldGravity.value).toBe(7.5)
+    const differentWorld = new URLSearchParams({ room: address, planet: 'alpine', seed: String(seed) })
+    expect(applyStartWorld(differentWorld, host).saved).toBeNull()
     expect(worldGravity.value).toBe(9.81)
 
     const oldRoom = 'public-alpine#1025~d3a7594c-474f-42ef-a68a-136e4c73317d'

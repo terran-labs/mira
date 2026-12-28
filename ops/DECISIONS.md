@@ -2,6 +2,115 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Friday 25 December (about 10:00 AM PST): pitch moonshots before connected quota runs out
+
+**Decided** by the owner, in a note on the question card about the atmosphere and cloud moonshots: "Add a long-standing directive and encode it in our agents files when you notice connected accounts that are expiring within 3 days and/or have resets expiring in 3 days that we need to be using. You should proactively reach out to me with Moonshot ideas to implement". The note names three kinds: "This caliber of new performance visual features", "Delightful Easter eggs" and "Other functionality".
+
+**Why.** The owner wants full use of every subscription connected here.
+
+**What it changes.** Adds "Proactive quota utilization and moonshots" to `AGENTS.md`, with the full rule in `ops/PROTOCOL.md` section 1. The coordinator added two conditions: each pitch follows a quick read-only audit, and no moonshot branch starts before the owner says yes. "Resets expiring" is read as both a weekly window that resets and a saved reset that lapses. Review added one card for each ending, and that five-hour windows do not count. To stay under its 12 KiB limit, `AGENTS.md` lost only wording that `ops/PROTOCOL.md`, `src/world/AGENTS.md`, `tools/build-size-check.mjs` and the release notes guide already carry.
+
+## Thursday 24 December (about 11:46 PM PST): the shared preview and the hourly betas are one flow (`#761`)
+
+**Decided** by the owner: the shared local preview, opened through its Tailscale link, and the hourly public betas on `beta.mira.cc` are one unified flow. They are never separate branches that drift apart. In the owner's words, at 11:44 PM: "I was hoping that you would simply push each new feature as it landed into the local preview and you would incorporate all new local preview features into each successive beta release by the hour." At 11:46 PM the owner answered the question card that followed with "Unified staging preview (Recommended)".
+
+**Why.** The shared preview had been built from rolling `preview/1224-everything-*` branches, which carried unreviewed work. What the owner saw there could differ from what the next beta shipped.
+
+**What it changes.**
+
+- The shared preview is the latest beta plus each reviewed and accepted feature, added as it is accepted. Each hourly beta ships that exact verified tree.
+- Unreviewed or untested work never goes into the shared preview, and nobody keeps a rolling `preview/*-everything-*` branch.
+- Unfinished work stays on its own feature branch until it passes review and tests. It gets a temporary preview of its own, clearly labelled as unfinished, only when the owner explicitly asks to see it.
+- The three visual previews that `AGENTS.md` section 5 requires for major lava, fire, smoke, cockpit and morph reworks count as asked for: they are the owner's standing request. They stay in a clearly labelled temporary preview of their own, or in frames, and join the shared preview only once the work is accepted.
+- This replaces one part of the decision of 15 November below: work no longer joins the shared preview on a typecheck and unit tests alone.
+
+## Thursday 24 December (about 9:50 PM PST): you arrive facing open country, with the base beside or behind you (`#1119`)
+
+**Decided** by the owner on a question card, "When a world has a space base, may you arrive facing it?": "Face open country". The other choice was to face the base's ramp, which is what v26.12.2414 does.
+
+**Why.** He had asked on the same day for arrivals that face "the most interesting direction" with "no large walls, cliffs, etc. right in front of it" (`#1104`).
+
+**What it changes.** The landing stays before a ramp, but the view chooser of `#1104` now picks the way you face there too, and closes every bearing with a part of the base on it. Where a landing has the base on one side and cliffs on the rest, the site search takes a landing nearby with an open side, but never at the price of the base's outer district. That moves the ground in about one world in ten: 9 of the 88 worlds the base studies use, and 18 of 175 fresh ones. None of them loses its outer district. A landing closed all round still faces the ramp; none of the 88 is.
+
+## Thursday 24 December (about 2:45 PM PST): space bases stay on in every world (`#542`)
+
+**Decided** by the owner: "Are space bases turned off right now? If so, this is wrong. Please turn them back on and continue improving them."
+
+**Why.** `#665` had paused them in active worlds while they were reworked, so a world a player made, or a private one, opened without a base.
+
+**What it changes.** `world.spaceBases` defaults to 2: every new world opens at its planet's base, on beta and production alike (`#680`). The bases improve in place, with no setting that keeps an older one. A saved world that stored "no bases" keeps that choice.
+
+## Thursday 24 December: the production receipt says what ran the checks, and those checks run on the M5 (`#1103`)
+
+**Decided** by the owner on the test audit of `#1103`, in four approved changes to the production release checks: a stopped promotion resumes from the check it stopped in; the frame cost timings leave the verdict; the ten core browser checks run when the beta is cut and the promotion reads their result; and the receipt says what ran the checks and is refused from a checkout with changed tracked files. The same day, on where they run: "Production checks always run on your M5."
+
+**Why.** A promotion stopped in its sixth check started again at the first and lost 45 minutes. A run with patched check files and a substituted browser left the same receipt as a clean one. WebKit crashes on Nexus, and nothing heavy runs on the release Mac (`#1050`).
+
+**What it changes.** Heavy checks (suites, typechecks, builds, browsers) run directly on Nexus through its queue. The rare job that must run on the release Mac goes through `tools/heavy.sh`. No bespoke wrappers or receipt harnesses go around a test that finishes in seconds. The release's own receipt is not such a harness: it records what ran the production checks (the checkout, the machine, each browser and its build, and a hash of the frozen copy they ran on), and a promotion reads it and runs none of them on the release Mac. `AGENTS.md` says this in one short line because the file is held under 12 KiB; the full rules are in `ops/RELEASE.md`. Rulings made the same day by the coordinator, not the owner, are marked as such there: an error in the frame cost tool still fails the tier, `MIRA_SKIP_TIER` is refused on anything that reaches production, and the long sweeps are queued by the operator after each beta.
+
+## Thursday 24 December (about 11:47 AM PST): the art guide is approved, and loading a prepared mesh becomes a question to test (`#1065`)
+
+**Decided** by the owner after reading the art guide for modeling agents, in three parts:
+
+1. **All 26 numbered rules (N1 to N26) are approved.** They cover form, skeletons, animation, fur, wetness, glow, how plants and rocks meet the ground, triangle limits, and the proof shown before a model is accepted.
+2. **Generating at run time stays the default. A prepared mesh may be tested against it for each new type of entity.** The modeler runs the comparison and recommends one. A type is loaded only after the owner approves it by name.
+3. **The Expert Modeler profile builds every model:** creatures, characters, vegetation, vehicles and the rest (named by the owner about 11:45 AM the same day). Other builders keep the systems, tests, captures and review. The owner wants the choice of modeling agent looked at again when new models are released.
+
+**Why.** Nobody had written down how to rig, animate or ground a model here, and the first mountain goats showed it in their necks. The owner also asked whether generating everything costs quality. Our own record is mixed. The generated fir (`#762`) read better than a premade spruce at 400 m and was close at 40 m, but the note written at the time still found it lighter up close, against more than four times the triangles. The entry of 19 December below gives that comparison to the fir outright. The prepared Omega body (`#783`) and the loaded Alpine rock surface (`#762`) both beat the generated versions. No animal has been made both ways.
+
+**What it changes.** The rules live in `.claude/skills/mira-art-style/SKILL.md` and the files beside it, and `generate-or-load.md` there sets out what each route costs and what a fair test is. `AGENTS.md` section 1, `docs/ART-STYLE.md` sections 4 and 5 and `docs/PERFORMANCE-STANDARDS.md` section 4 agree with them. The mountain goat is the first head to head. The size limits, the ban on third-party meshes and the rule that the first download and the lobby request no model file are unchanged (`#1025`), so the build gate still refuses every model file except Omega's until the owner approves another type.
+
+## Thursday 24 December (about 9:55 AM PST): the Mac stays responsive; suites, builds and captures run on Nexus (`#1050`)
+
+**Decided** by the owner, after his answers to question cards took 10 to 30 seconds to register and a preview he had asked for could not start: "Can't you run the beta releases Unit Suite on the Nexus? Why are you allowing these things to overload this box here? This box needs to be responsive at all times." And: "Now that the Nexus is available, you should revisit your logic about what you run where. It's been taking me more than 10, sometimes even 30 seconds, for every single question I answer to register here. This is unacceptable. You need to keep yourself responsive at all times."
+**Why.** The release Mac is also the Host that runs the Vorteo server. That morning its one-minute load sat between 36 and 59 on 12 cores for most of an hour: lane jobs in three heavy and two fast slots, a beta release running its own unit suite with six workers, and about 30 live threads.
+**What it changes.** Nothing heavy runs on the Mac: no suite, build, browser capture, film or batch, through `tools/heavy.sh` or beside it. They go to Nexus with `nexus-queue.py add`. `tools/heavy.sh` has one heavy slot and one fast slot and refuses a full suite, a build and a browser capture with the line that queues it on Nexus; work that needs the Mac (the Pixel, a production shader probe, the owner's preview) names itself with `MIRA_HEAVY_NEEDS_MAC`. `tools/release.sh --beta` no longer runs the unit suite: it reads the result Nexus wrote for the exact commit and stops without one (`ops/RELEASE.md`). Replaces "at most three heavy builders on the Mac" in `ops/PROTOCOL.md` section 4.
+
+## Thursday 24 December (9:52 PST): a saved world opens on the improved terrain (`#819`)
+
+**Decided** by the owner, asked whether saved worlds should get the new spring caves: "Yes, replace the huts everywhere. Note: You weren't supposed to remove the spring caves. You were supposed to make them look completely unique and gorgeous. We have already talked about this. In cases where we're improving the terrain with things that are just better in every way, like this, saving a world should take you to that world with the improved terrain. If you want to play things exactly as they were, that's what the previous version system is for. Please ensure you're not doing a bunch of extra work to save old worlds in new versions of the game when players can instead just play the old version of the game."
+
+**What it changes.** This is the rule for all terrain work, not only the caves. A change that is better in every way goes to every world, new, saved or shared, with no setting that keeps the old ground, no legacy value, no row in `shared/worldLinkVersion.ts` and no code that rebuilds the old ground. Where a setting is needed, its improved value is the registry default, so a save that says nothing about it gets it. An old save or link must still open its own world, on whole ground (`tests/world/saved-link-ground.test.ts`). A row is only for a matter of taste, or for a change that would wreck something a player made or chose. Row 1 (river banks, `#816`) shipped before this and stays.
+
+## Thursday 24 December (about 9:15 AM PST): the build's gzip ceiling is a round 10 MiB (`#1000`)
+
+**Decided** by the owner, asked whether the gzip ceiling should go back to the 8.2 MiB of `#476` or to 9.0 MiB: "Let's just have this be a round number and go with 10 megabytes. More importantly, builds don't need to always be as absolutely optimized as they possibly can."
+**Why.** The ceiling had been raised to 10.5 MiB for the terrain packs (`#762`) and a branch proposed lowering both totals to just above what the build needs. The owner does not want the ceilings used to squeeze every build.
+**What it changes.** `LIMITS.maxTotalGzipBytes` in `tools/build-size-check.mjs` is 10.0 MiB, down from 10.5. The raw total stays at 23.5 MiB and no other limit moves. The build stood at 18.79 MiB raw and 8.47 MiB gzip that morning, so nothing has to shrink. The proposal to lower both totals (`perf/1000-lower-build-size-ceilings`) is dropped. A ceiling changes again only on the owner's word.
+
+## Thursday 24 December (about 4:25 AM PST): helpers default to Claude, Astra for 3D modeling
+
+**Decided** by the owner, lifting a one-night rule that kept helpers on the connected Claude accounts only: "Rule is over. You've made excellent progress tonight. Allow any thread to delegate to Astra if it is doing 3D modeling or any other tasks that Astra is really good at. In my experience, Pico seems to be better than Astra at everything other than 3D modeling specifically."
+**Why.** The earlier line in `ops/PROTOCOL.md` named Astra for systems, physics, architecture and UI, and a builder spawned a helper on another provider from it that night.
+**What it changes.** `ops/PROTOCOL.md` section 1, Mode 2: helpers default to the Claude profiles (Fable for look and craft, Opus for systems and checks); any thread may delegate to Astra for 3D modeling or other work Astra is really good at.
+
+## Thursday 24 December (about 3:10 AM PST): keep Omega's model files, tighten the rule (`#1025`)
+
+**Decided** by the owner, asked whether shipped model files should stay: "Keep Omega, tighten the rule".
+**Why.** The build carried model files nothing requested in play: four cliff meshes, 618 KB with their texture, shipped in every build until `#957` removed them. The Omega's sculpted body is the one case where a generated shape did not match a real vehicle.
+**What it changes.** The first download contains no model file and the lobby requests none. Geometry is generated by default. The one exception is a sculpted real-world vehicle the owner has approved by name (Omega, `#783`): geometry only, no textures, meshopt compressed, built from checked-in scripts, at most 250 KiB a file and 1.2 MiB together, requested only when its vehicle is needed and mounted under the covered preparation. Every model file in the deployed build must be reachable by a player, and a new one needs the owner's approval naming it. `tools/build-size-check.mjs` fails a build that ships a model file no deployed script names, or whose `index.html` names one, and its test fails when a source file outside `MODEL_LOADERS` imports one.
+
+## Wednesday 23 December (11:08 PM PST): any player's portal carries anyone (`#1038`)
+
+**Decided** by the owner, asked whether another player's portal should be able to carry your vehicle: "Keep: any gateway carries anyone". The choice reads in full: "Playful, matches the grapple. Add it to the rule's list of exceptions."
+**What it changes.** `AGENTS.md` section 3 names the portal gun beside the grapple and the tow cord, as something that may move a player. It holds for a player who does not have the portal gun, which is not open to every player yet (`#1075`).
+
+## Wednesday 23 December: a private room never resets its world under a connected person (`#965`)
+
+**Decided** by the owner, on the question "Should a room ever reset its world while a person is still connected to it, paused or in another tab?": "Never in private rooms"
+
+**Why.** A player alone in a private world who paused with Escape, or left the tab in the background, for five minutes came back to the default world with their vehicle on its arrival pad. That breaks the standing rule that only entering a different world starts at a spawn pad.
+
+**What it changes.** In a private room (anything that is not a planet's public room) the idle reset does not run while any person is connected, paused and background tabs included. The idle limit counts from when the last of them disconnects, so the reset that clears a stale world for the next visitor still happens once the room is empty. A held place is not a connection. Public rooms keep the idle reset they had. Not asked and unchanged: a solo player whose connection drops for longer than their place is kept, 30 seconds, still loses the room's world (`#995` ended the loss between 15 and 30 seconds). Held by "Room idle reset" in `tests/net/room.test.ts`.
+
+## Wednesday 23 December (10:23 PM PST): a same-world rebuild leaves the vehicle alone (`#945`)
+
+**Decided** by the owner on an Open Question card. Question: "When a world rebuilds under you, should the game leave your vehicle exactly where it is?" Answer, 23 December 2026: "Yes, leave it alone".
+
+**Why.** A terrain slider or seed moved by any player in an unlocked room rebuilds the terrain on every client, and the rebuild set each player's vehicle on the ground or the liquid's surface, level and at rest. A jet at 200 m was parked on the ground, a moving vehicle stopped dead, one on a base deck ended under the deck and one sunk on a sea bed was lifted to the surface. That is the game moving a player who has not gone anywhere, against the rule of 18 November 2026.
+
+**What it changes.** `seatAfterRebuild` (`src/core/worldEntry.ts`) leaves the vehicle's pose, velocity and modes untouched on a same-world rebuild, and raises only a vehicle the new ground would bury, straight up and just far enough to stand on it. Ground that drops away lets the vehicle fall by physics. The sentence in `AGENTS.md` under "nothing but physics moves a player" that allowed a re-seat onto the ground or the liquid's surface is replaced. Held by `tests/vehicles2/rebuild-keeps-pose-945.test.ts`. Entering a different world still starts at the pad.
+
 ## Sunday 20 December (14:40 PST): never hold back beta deploys for active players (`#761`)
 
 **Decided** by the owner as a standing order: "NEVER hold back a beta because a player is in it."
@@ -79,7 +188,7 @@ One entry per owner decision: date, what was decided, why, and what it changes.
 ## Tuesday 8 December: build size gate, zero reference meshes, anchor sync, and player-facing notes
 
 **Decided** by the owner:
-- **Build size and zero embedded media (`#476`):** no video/animation binaries (`.mp4`, `.mov`, `.webm`, `.avi`, `.gif`), GLBs, or dead images in `dist/`; enforced by `tools/build-size-check.mjs` (`<= 21.0 MiB` raw / `<= 8.2 MiB` gzip, `<= 250 KiB` per non-share-card image).
+- **Build size and zero embedded media (`#476`):** no video/animation binaries (`.mp4`, `.mov`, `.webm`, `.avi`, `.gif`), GLBs, or dead images in `dist/`; enforced by `tools/build-size-check.mjs` (then 21.0 MiB raw and 8.2 MiB gzip; `<= 250 KiB` per non-share-card image). The totals were raised to 23.5 MiB raw and 10.5 MiB gzip (20 December 2026, `f05390542`, `#762`), and the owner then set the gzip total to a round 10 (24 December 2026, `#1000`), so they are now `<= 23.5 MiB` raw / `<= 10 MiB` gzip, and checked vehicle model files were allowed by `#783`. `LIMITS` in the tool holds the current numbers, and `docs/PERFORMANCE-STANDARDS.md`, section 9, lists them.
 - **Zero third-party reference meshes in git:** keep downloaded `.glb`/`.fbx`/`.blend` files strictly in `/tmp/` and never commit or cite them.
 - **Vehicle anchor sync (`#474`, `#475`):** geometry/silhouette/ride-height/cabin changes must update cameras, `noseLocal`, `towHitchLocal`, weapon/thruster ports, lamps, hubs, and cockpit cutouts in the same change (`src/vehicles/PATTERN.md` Rule 9).
 - **Edited player release notes:** after a day's Updates heading listed dozens of technical bullets ("Focus on how it impacts the player's experience, not just a boring list of technical changes. Make it engaging, snarky, and worth reading"), every release day carries an edited `release-notes/days/YYYY-MM-DD.md` summary (1-3 plain paragraphs, Terran Labs/Freed voice, no technical jargon or banned words; `release-notes/README.md`).
@@ -655,3 +764,59 @@ fails on any model request. This supersedes, from the release that ships veh/gen
 the entries above that kept the hovercraft and tank in model-based form for the candidate,
 that named the vehicle models as the one dated exception, and that kept the live models for
 the noon release.
+
+## Saturday 26 December, 8:39am Pacific: global no-hover-lift button rule and unified pillbox inputs (#1353)
+
+**Decided** by the owner during the dev build playtest (`77e24871f`): never move any button
+upward on the screen when hovered; make frosted hover glow and press response physically
+consistent across every button in the UI; match the Settings quality selector to the 44 px pill
+height and capsule radius without step dashes underneath; put field labels inside the left of
+unified pillbox text inputs in a smaller font than user input (with Name's dice integrated
+inside the right end behind a vertical divider); keep switch ON states subtle and elegant;
+rename `Mute audio` / `Mute music` to `Audio` / `Music` with ON = audible and OFF = `muted`;
+shorten `Bots may play with me` to `Bots play with me` on one line with `Show my location to
+other players` directly underneath; and keep Phone Home slightly shorter with a larger
+borderless UFO icon and a tactile press animation.
+
+**What it changes.** Standing UI rules in `src/ui/AGENTS.md` and a blocking style scan in
+`tests/ui/ui-polish-consistency-1353.test.ts` forbid vertical hover lift on any button across
+`src/ui/`.
+
+## Saturday 26 December, 8:57am Pacific: Holodeck default Glass Style (#1353)
+
+**Decided** by the owner after reviewing the lobby buttons, Lobby Settings drawer, and Alpine
+holographic world banner: replace the proposed Crystal style with **Holodeck** (`Holodeck | Liquid | Flat`),
+making `Holodeck` the first and default Glass Style across both Lobby and in-world UI. Use
+subtle, elegant glowing holographic surfaces (dark translucent glass, fine micro-scanlines,
+delicate iridescent hairline borders, consistent hover glow and press feel across every button,
+icon, pillbox input, and switch) with zero WebGPU glass passes and automatic `backdrop-filter`
+blur removal on Minimal and Low tiers (`data-gfx="0"`, `data-gfx="1"`, `data-ui-frost="off"`,
+`data-drive-glass="shed"`).
+
+**What it changes.** `GLASS_HOLODECK = 3` becomes the default in `shared/params.ts` and first
+option in `src/ui/glassMaterial.ts`; `html[data-glass-material="holodeck"]` styles all lobby and
+in-world chrome uniformly in CSS without adding shader cost.
+
+## Saturday 26 December, 9:00am Pacific: Auto resolution switch and Settings row order (#1353)
+
+**Decided** by the owner during the Settings review: rename `Render resolution` to `Auto resolution`,
+present it as a standard toggle switch identical to `Auto quality` directly below `Auto quality`,
+hide the manual resolution slider completely whenever `Auto resolution` is on, reveal the slider,
+percentage, and pixel dimensions only when `Auto resolution` is off, and move `Frame rate cap`
+below `Auto resolution` (and below the revealed slider in manual mode).
+
+**What it changes.** `PerformancePanel.ts` and `performance-panel.css` order the primary Settings
+rows as `Auto quality`, `Auto resolution` (plus conditional `.wi-res-manual`), and `Frame rate cap`
+in both the in-world Settings panel and Lobby Settings Graphics drawer.
+
+## Saturday 26 December, 9:07am Pacific: grouped segmented radio tracks (#1353)
+
+**Decided** by the owner: adjacent radio and segmented selector options across the entire interface
+must display a shared outer highlight region encompassing the full option group, with a bolder inner
+highlight on the selected option so grouped controls read clearly as one selector.
+
+**What it changes.** Shared `--seg-track-*` and `--seg-active-*` tokens in `src/ui/theme-halo.css`
+and `src/ui/glass.css` wrap `.glass-stops` (`Holodeck | Liquid | Flat`), `.performance-cap-seg`
+(`30 | 60 | 90 | Max`), `.wi-seg` (inspector segmented rows, Game mode, Chat tabs), and
+`.wi-config-picker`. Recorded as a permanent UX rule in `src/ui/AGENTS.md` and enforced by
+`tests/ui/ui-polish-consistency-1353.test.ts`.

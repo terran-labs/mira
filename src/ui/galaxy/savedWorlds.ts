@@ -3,11 +3,17 @@ import { RECIPE_IDS, recipeIdForLook, type RecipeId } from '../../../shared/reci
 import { exportWorld, parseWorld, type WorldJson } from '../inspector/model'
 import { worldName } from '../../world/worldName'
 import { NO_STORAGE, localStore } from '../../core/safeStorage'
+import { currentLinkVersion, parseLinkVersion } from '../../../shared/worldLinkVersion'
 
 export const SAVED_WORLDS_KEY = 'mira.savedWorlds.v1'
 export const SAVED_WORLDS_MAX = 12
 const MAX_BYTES = 512 * 1024
-export interface SavedWorld { id: string; savedAt: number; recipeId: RecipeId; seed: number; world: WorldJson }
+/**
+ * `linkVersion` (#1036): the world link version (shared/worldLinkVersion.ts) of the build that saved
+ * it, absent for 0 and for every save made before the field. A save stamped above this build's
+ * version was made by a newer Mira and is not opened here (savedWorldIsNewer).
+ */
+export interface SavedWorld { id: string; savedAt: number; recipeId: RecipeId; seed: number; world: WorldJson; linkVersion?: number }
 export interface SavedLibrary { entries: SavedWorld[]; notice?: string }
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const textEncoder = new TextEncoder()
@@ -21,6 +27,11 @@ export const savedName = (entry: SavedWorld): string => {
 }
 /** The same world, whenever it was captured: the day clock's anchor (sun.dayEpoch) is when, not what. */
 export const worldIdentity = (values: Record<string, ParamValue>): string => JSON.stringify(Object.entries(values).filter(([id]) => id !== 'sun.dayEpoch').sort(([a], [b]) => a.localeCompare(b)))
+
+/** A save's link version: 0 when absent or unreadable, so no save stops loading over this field. */
+const savedLinkVersion = (raw: unknown): number => typeof raw === 'number' ? parseLinkVersion(String(raw)) : 0
+/** True when a newer Mira saved this world: it may hold settings or values this build would drop or lower. */
+export const savedWorldIsNewer = (entry: SavedWorld): boolean => (entry.linkVersion ?? 0) > currentLinkVersion()
 
 /** Clipboard parsing is permissive. Saved records must pass strict validation first. */
 export function readSavedWorlds(raw: string | null, defs: readonly ParamDef[]): SavedLibrary {
@@ -45,6 +56,18 @@ export function readSavedWorlds(raw: string | null, defs: readonly ParamDef[]): 
       if (typeof value !== typeof def.default || (typeof value === 'number' && !Number.isFinite(value))) throw new Error(`A saved world has an invalid value for ${id}.`)
     }
     if (world.values['world.seed'] !== item.seed || recipeIdForLook(world.values['terrain.look']) !== item.recipeId) throw new Error('Saved recipe and seed do not match the world snapshot.')
+    const linkVersion = savedLinkVersion(item.linkVersion)
+    const stamp = linkVersion > 0 ? { linkVersion } : {}
+    // A save from a newer Mira keeps its values exactly as written. This build must not lower them
+    // to what it knows and write that back, or the save would open on changed ground after the update.
+    if (linkVersion > currentLinkVersion()) {
+      const kept: Record<string, ParamValue> = {}
+      for (const id in world.values) {
+        const value = world.values[id]
+        if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value))) kept[id] = value
+      }
+      return { id: item.id, savedAt: item.savedAt, recipeId: item.recipeId as RecipeId, seed: item.seed, world: { mira: 'world', version: 1, values: kept }, ...stamp }
+    }
     const parsed = parseWorld(JSON.stringify(world), defs)
     if (!parsed.ok || parsed.kind !== 'world') throw new Error('The saved world cannot be read.')
     if (parsed.skipped.length > 0) adjusted = true
@@ -54,7 +77,7 @@ export function readSavedWorlds(raw: string | null, defs: readonly ParamDef[]): 
       if (e.adjusted) adjusted = true
       values[e.id] = e.value
     }
-    return { id: item.id, savedAt: item.savedAt, recipeId: item.recipeId as RecipeId, seed: item.seed, world: { mira: 'world', version: 1, values } }
+    return { id: item.id, savedAt: item.savedAt, recipeId: item.recipeId as RecipeId, seed: item.seed, world: { mira: 'world', version: 1, values }, ...stamp }
   })
   return { entries, notice: adjusted ? 'Saved worlds were adjusted to the available settings.' : undefined }
 }
@@ -79,7 +102,8 @@ export class SavedWorldStore {
     const world = exportWorld(defs, id => values[id])
     const recipeId = recipeIdForLook(world.values['terrain.look']), seed = world.values['world.seed']
     if (!recipeId || typeof seed !== 'number') throw new Error('This world cannot be saved yet.')
-    const draft: SavedWorld = { id: crypto.randomUUID(), savedAt: Date.now(), recipeId, seed, world }
+    const linkVersion = currentLinkVersion()
+    const draft: SavedWorld = { id: crypto.randomUUID(), savedAt: Date.now(), recipeId, seed, world, ...(linkVersion > 0 ? { linkVersion } : {}) }
     const entry = readSavedWorlds(JSON.stringify({ version: 1, entries: [draft] }), defs).entries[0]
     const entryIdentity = worldIdentity(savedWorldPlan(entry, defs))
     const existing = library.entries.find(saved => worldIdentity(savedWorldPlan(saved, defs)) === entryIdentity)

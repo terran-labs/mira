@@ -66,6 +66,7 @@ describe('Voice non-finite edge resilience', () => {
         iceServers: [{ urls: ['turn:turn.example:3478'], username: 'u', credential: 'c' }],
         ttl: Number.NaN,
       })
+      await voice.receive({ type: 'voice-answer', gen: 1, sdp: 'v=0\r\nsfu-answer' })
       sent.length = 0
       vi.advanceTimersByTime(10_000)
       expect(sent).toEqual([])

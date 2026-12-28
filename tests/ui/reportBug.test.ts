@@ -405,7 +405,7 @@ describe('report a bug', () => {
     const blob = new Blob(['image'], { type: 'image/png' })
     const share = vi.fn()
     const writeClipboard = vi.fn(async (items: unknown[]) => {
-      expect(await (items[0] as FakeClipboardItem).items['image/png']).toBe(blob)
+      expect.soft(await (items[0] as FakeClipboardItem).items['image/png']).toBe(blob)
     })
     const { links } = mountReportTestEnv({ userAgent: 'Mozilla/5.0 (Linux; Android 16)', writeClipboard, share })
     let finish!: (png: Blob) => void

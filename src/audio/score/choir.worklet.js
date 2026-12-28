@@ -45,7 +45,9 @@ class Choir extends AudioWorkletProcessor {
     this.lastOpen = NaN
     this.banks = Array.from({ length: 4 }, (_, b) => ({ x1: 0, x2: 0, y1: new Float64Array(5), y2: new Float64Array(5), coeffs: b < 2 ? this.menCoeffs : this.womenCoeffs }))
     this.sums = Array.from({ length: 4 }, () => new Float32Array(128))
+    this.over = false // Told to end by ScoreSynth.dispose: the next block is the last.
     this.port.onmessage = event => {
+      if (event.data === 'end') { this.over = true; return }
       const { notes, glide } = event.data ?? {}
       if (!Array.isArray(notes)) return
       for (const singer of this.singers) {
@@ -73,6 +75,7 @@ class Choir extends AudioWorkletProcessor {
     }
   }
   process(_inputs, outputs, parameters) {
+    if (this.over) return false
     const left = outputs[0][0], right = outputs[0][1] ?? left, frames = left.length
     const rawMen = parameters.men[0], rawWomen = parameters.women[0], rawOpen = parameters.open[0]
     const men = Number.isFinite(rawMen) && rawMen > 0 ? Math.min(1, rawMen) : 0

@@ -51,7 +51,7 @@ import * as THREE from 'three/webgpu'
 import { applyCurve, setCurveOwner, worldCurve } from '../world/curve'
 import {
   Fn, If, abs, atan, cos, dot, exp, float, fwidth, inverseSqrt, length, max, mix, mx_noise_vec3, normalView,
-  positionLocal, positionViewDirection, positionWorld, round, sin, sqrt, time, uniform, vec2, vec3, clamp } from 'three/tsl'
+  positionLocal, positionViewDirection, positionWorld, round, select, sin, sqrt, time, uniform, vec2, vec3, clamp } from 'three/tsl'
 import { fastFractal3 } from './effects/fastFractal'
 import { defineParam } from '../../shared/params'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../core/physics'
@@ -143,6 +143,8 @@ export const zorbMorphDetail = defineParam({ id: 'zorb.morphDetail', label: 'Mor
  */
 export const zorbLockFlash = defineParam({ id: 'zorb.lockFlash', label: 'Springy Zorb lock flash', group: 'Zorb', scope: 'client', default: 0.8, min: 0, max: 3, step: 0.05 })
 export const zorbMeltTime = defineParam({ id: 'zorb.meltTime', label: 'Springy Zorb glow fade (s)', group: 'Zorb', scope: 'client', default: 0.3, min: 0.05, max: 1.5, step: 0.01 })
+/** Brightness of a closing Zorb's lattice from the driver's seat, as a share of what everyone outside sees (#825). */
+export const zorbCloseRide = defineParam({ id: 'zorb.closeRide', label: 'Zorb closing light from the cockpit', group: 'Zorb', scope: 'client', default: 0.35, min: 0, max: 1, step: 0.05 })
 export const zorbLockWobble = defineParam({ id: 'zorb.lockWobble', label: 'Springy Zorb lock wobble', group: 'Zorb', scope: 'client', default: 0.035, min: 0, max: 0.12, step: 0.005 })
 export { zorbLively, zorbOpenEase, zorbDeployBounce, zorbWaterPop, zorbCollapseTime }
 
@@ -236,6 +238,10 @@ export function zorbRadius(size: number, camOffset: number): number {
   return 0.5 * (size * 15 + camOffset)
 }
 
+/** A face touches the ball within this gap, metres: a resting contact sits a hair off its surface. */
+const STAND_TOUCH = 0.02
+/** Faces hold the ball up when their pushes together can reach within 60 degrees of straight up. A sheer wall, or a corner of two, cannot. */
+const STAND_MIN_UP = 0.5
 /** What a fast morph's ball rests on: the ground and what is built on it, not other vehicles. */
 const CARRY_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN)
 const BALL_GROUPS = groups(GROUP_VEHICLE, GROUP_ALL)
@@ -397,6 +403,11 @@ export class ZorbBall {
   private readonly tumble = new THREE.Vector3()
   /** Seconds left on a press made in the air (see HOP_BUFFER). */
   private buffered = 0
+  /** Unit direction rock or a built thing holds the ball up in, or zero (see `standsOnSolid`). */
+  private readonly standDir = new THREE.Vector3()
+  /** Directions the faces the ball touches push it, x y z in turn, and how hard each pushes in `standsOnSolid`'s answer. */
+  private readonly faces: number[] = []
+  private readonly pushes: number[] = []
 
   constructor(
     private readonly world: RAPIER.World,
@@ -530,7 +541,7 @@ export class ZorbBall {
     }
     let liquidSupport = false
     // A sinking hull still below this level rises by buoyancy, not by morph carry.
-    const liquid = terrain?.liquidHeightAt?.(c.x, c.z) ?? -Infinity
+    const liquid = terrain?.liquidHeightAt?.(c.x, c.z, c.y) ?? -Infinity
     if (Number.isFinite(liquid)) {
       const float = c.y - (liquid - ZORB_FLOAT_DEPTH)
       if (float >= 0 && float < gap) { gap = float; up = 1; nx = 0; nz = 0; liquidSupport = true }
@@ -911,14 +922,67 @@ export class ZorbBall {
     input.brakes = raw.brakes; input.special = raw.special; input.fire = raw.fire; input.zorb = raw.zorb
   }
 
-  /** A press inside the ball: hop if on (or near) the ground or a liquid and off cooldown. */
-  /** Off the ground and off any liquid: where a hop needs `zorb.airHops`. */
-  private airborne(): boolean { return this.contact <= 0 && !this.onLiquid }
+  /** Off the ground, off any liquid and not held up by rock: where a hop needs `zorb.airHops`. */
+  private airborne(): boolean {
+    this.standDir.set(0, 0, 0)
+    return this.contact <= 0 && !this.onLiquid && !this.standsOnSolid()
+  }
 
-  /** Returns whether it hopped. */
+  /**
+   * Whether something fixed other than the ground's own surface holds the ball up: a cliff piece, a bridge,
+   * a platform (#1175). `contact` compares heights with the terrain, so there it reads as mid-air.
+   *
+   * Held up, and not merely touched: some mix of pushes from the faces it rests on, none of them a
+   * pull, must point within 60 degrees of up. One level enough face does, and so do the sides of a
+   * notch that carry it between them, where nothing is straight below. A sheer wall never does, so
+   * Space cannot climb one. Asked only on a press or under the brake, and only where the ball is
+   * simulated: a remote copy has no contacts.
+   */
+  private standsOnSolid(): boolean {
+    this.standDir.set(0, 0, 0)
+    const ball = this.collider, faces = this.faces, pushes = this.pushes
+    if (!ball || this.followsRemotePose || this.body.isKinematic()) return false
+    faces.length = 0
+    this.world.contactPairsWith(ball, other => {
+      const owner = other.parent()
+      if (other.isSensor() || (owner && !owner.isFixed())) return
+      this.world.contactPair(ball, other, (manifold, flipped) => {
+        for (let i = manifold.numContacts() - 1; i >= 0; i--) {
+          if (manifold.contactDist(i) > STAND_TOUCH) continue
+          // The normal points from the first collider to the second: turn it toward the ball.
+          const n = manifold.normal(), sign = flipped ? 1 : -1
+          faces.push(n.x * sign, n.y * sign, n.z * sign)
+          return
+        }
+      })
+    })
+    // The mix of pushes nearest to straight up, by correcting one push at a time; what is left over is `rest`.
+    const rest = tmpV.set(0, 1, 0)
+    pushes.length = 0
+    for (let i = 0; i < faces.length; i += 3) pushes.push(0)
+    for (let sweep = 0, change = 1; sweep < 200 && change > 1e-4; sweep++) {
+      change = 0
+      for (let i = 0; i < pushes.length; i++) {
+        const x = faces[i * 3], y = faces[i * 3 + 1], z = faces[i * 3 + 2]
+        const more = Math.max(-pushes[i], rest.x * x + rest.y * y + rest.z * z)
+        pushes[i] += more
+        rest.x -= more * x; rest.y -= more * y; rest.z -= more * z
+        change = Math.max(change, Math.abs(more))
+      }
+    }
+    // Its length is the cosine of its angle from up.
+    const up = this.standDir.set(-rest.x, 1 - rest.y, -rest.z), length = up.length()
+    if (!(length >= STAND_MIN_UP)) { up.set(0, 0, 0); return false }
+    up.multiplyScalar(1 / length)
+    return true
+  }
+
+  /** A press inside the ball: hop if on (or near) the ground, rock or a liquid and off cooldown. Returns whether it hopped. */
   private tryHop(): boolean {
     if (this.hopCooldown > 0 || this.radius < this.target * 0.5) return false
-    if (!zorbAirHops.value && this.airborne()) return false
+    // Asked with air hops on too: it also settles which way the lift goes (`standDir`).
+    const airborne = this.airborne()
+    if (airborne && !zorbAirHops.value) return false
     this.hopCooldown = zorbHopCooldown.value
     this.hopPending = true
     this.hops++
@@ -958,6 +1022,7 @@ export class ZorbBall {
     // contactDir points from the centre to the ground: its reverse is the surface normal.
     const kick = hopKick.set(0, 1, 0)
     if (this.contact > 0) kick.addScaledVector(this.contactDir, -1)
+    else kick.add(this.standDir)
     kick.normalize()
     if (kick.y < 0.5) kick.set(0, 1, 0)
     // The vehicle rises the slider's height: sqrt(2 g h), plus the one step of gravity the
@@ -1012,7 +1077,8 @@ export class ZorbBall {
   /** Apply pure-marble angular damping and spin ceiling while zorbed so all vehicles roll consistently. */
   dampMotion(dt: number, kinematic?: boolean): void {
     if (!this.collider) return
-    const grip = this.on && this.raw.brakes && this.contact > 0 && !this.onLiquid && !this.hopPending
+    const grounded = this.contact > 0
+    const grip = this.on && this.raw.brakes && !this.onLiquid && !this.hopPending && (grounded || this.standsOnSolid())
       ? zorbAnchor.value * 0.1 * this.damp : 0
     const friction = Math.max(ZORB_FRICTION, grip)
     const f32 = Math.fround(friction)
@@ -1020,7 +1086,7 @@ export class ZorbBall {
     if (!this.on || (kinematic ?? this.body.isKinematic())) return
     let brakeAcceleration = 0
     if (grip > 0 && dt > 0) {
-      const normal = tmpN.copy(this.contactDir).negate().normalize()
+      const normal = grounded ? tmpN.copy(this.contactDir).negate().normalize() : tmpN.copy(this.standDir)
       if (!normal.lengthSq()) normal.set(0, 1, 0)
       const gravity = this.world.gravity
       const mass = this.body.mass()
@@ -1103,7 +1169,7 @@ export class ZorbBall {
     this.skimming = 0
     if (!this.collider) { this.onLiquid = false; return }
     const p = this.centre(tmpC, knownPos, knownRot)
-    const surface = terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity
+    const surface = terrain.liquidHeightAt?.(p.x, p.z, p.y) ?? -Infinity
     const r = Math.max(MIN_RADIUS, this.radius)
     this.onLiquid = surface - (p.y - r) > -HOP_LIQUID_REACH
     if (kinematic ?? this.body.isKinematic()) return
@@ -1313,12 +1379,18 @@ export interface ShieldData {
    * shell is completely invisible (used by tight planetary wildlife shields). Default 0 (full Zorb).
    */
   impactOnly?: number
-  /** Cosine radius of the expanding impact shock ring when `impactOnly` is 1 (sweeps 0.98 -> 0.58). */
+  /** Chord radius of the wildlife ripple on the local unit sphere. */
   impactRing?: number
   /** The morph shell (`zorbMorph` mode of `shieldMaterial`): how much of the shell has unfolded, 0 to 1. */
   fold?: number
   /** Its brightness now: the morph's own envelope times `zorb.morphGlow`. */
   morphLight?: number
+  /** Closing now: from inside, its light is held to `zorb.closeRide`. */
+  closing?: boolean
+  /** Share of its light that has come up for the driver so far: a close rises more slowly from the seat. */
+  seatRise?: number
+  /** The vehicle it is round, to tell the driver's own eye from anyone else's. */
+  owner?: THREE.Object3D | null
   /** Its look, a `zorb.morph` value 1 to 3, and `zorb.morphDetail`. */
   morphStyle?: number
   morphDetail?: number
@@ -1361,6 +1433,8 @@ const MORPH_PETALS = 6
 const PETAL_LAG = 0.3
 /** Seconds the morph's light takes to fade to about a third once the shell is whole. */
 const MORPH_AFTERGLOW = 0.16
+/** Closing, the morph's light climbs at this rate from inside, per second; from outside at 40, as it opens. */
+const MORPH_CLOSE_RISE = 12
 /** The plasma shield stays dark until the morph has unfolded this much, then comes up at MORPH_SHIELD_RISE per second. */
 const MORPH_SHIELD_HOLD = 0.6
 const MORPH_SHIELD_RISE = 8
@@ -1375,6 +1449,25 @@ const WOBBLE_DAMPING = 0.3
 const WOBBLE_STEP = 1 / 120
 /** Share of `zorb.lockFlash` the plasma shield flares by at the lock. */
 const LOCK_SHIELD_FLARE = 0.5
+
+const _eye = new THREE.Vector3(), _centre = new THREE.Vector3()
+/**
+ * The unfolding shell sweeps past the driver's own eye as the ball opens and closes. Share of its
+ * light to draw, 0 to 1: none as it passes the camera, all of it from 1.6 m off. A closing shell
+ * lights every cell round the driver at once, so from inside it is held to `inside` of that (#825).
+ * A camera well outside the ball gets 1, or `outside` when it is the driver's own, passed by the shell.
+ */
+export function clearOfEye(object: THREE.Object3D | null | undefined, camera: THREE.Camera | null | undefined, inside = 1, outside = 1): number {
+  if (!object || !camera) return 1
+  const radius = Math.hypot(object.matrixWorld.elements[0], object.matrixWorld.elements[1], object.matrixWorld.elements[2])
+  const gap = _eye.setFromMatrixPosition(camera.matrixWorld).distanceTo(_centre.setFromMatrixPosition(object.matrixWorld)) - radius
+  return Number.isFinite(gap) ? THREE.MathUtils.smoothstep(Math.abs(gap), 0.1, 1.6) * (gap < 0 ? inside : outside) : 1
+}
+/** How much of the morph's light this camera is shown: all of it, but for the driver as the ball closes. */
+export function morphLightSeen(object: THREE.Object3D | null | undefined, camera: THREE.Camera | null | undefined): number {
+  const d = shieldData(object), rise = d?.seatRise ?? 1
+  return clearOfEye(object, camera, d?.closing ? zorbCloseRide.value * rise : 1, d?.owner && camera?.userData.seat === d.owner ? rise : 1)
+}
 
 /**
  * Unified Zorb force-field and morph-shell material (#151, #226, #445): one shared pipeline covers
@@ -1405,7 +1498,7 @@ function shieldMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMater
   const tetherDir = uniform(new THREE.Vector3(0, 1, 0)).onObjectUpdate(({ object }) => shieldData(object)?.tetherDir)
   const isCheap = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.cheap ?? 0)
   const fold = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.fold ?? 0)
-  const light = uniform(0).onObjectUpdate(({ object }) => shieldData(object)?.morphLight ?? 0)
+  const light = uniform(0).onObjectUpdate(({ object, camera }) => (shieldData(object)?.morphLight ?? 0) * morphLightSeen(object, camera))
   const style = uniform(1).onObjectUpdate(({ object }) => shieldData(object)?.morphStyle ?? 1)
   const detail = uniform(1).onObjectUpdate(({ object }) => shieldData(object)?.morphDetail ?? 1)
   // Shared per-vertex noise varying on the 64x32 unit sphere:
@@ -1582,13 +1675,18 @@ function shieldMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMater
             })
           })
           // Grapple tether anchor (tether > 0, #515) OR invisible planetary wildlife impact pulse
-          // (tether < 0, where -tether encodes the expanding shock-ring cosine from 0.98 down to 0.58).
+          // A negative tether carries the wildlife wavefront. Reuse the drifting
+          // plasma ridges below for shimmer, including between the two crests.
           If(tether.lessThan(-0.001), () => {
-            const td = dot(dir, tetherDir).toVar()
-            const m = clamp(td.sub(0.22).mul(1.5), 0, 1).toVar()
+            const radius = length(dir.sub(tetherDir)).toVar()
+            const m = clamp(radius.mul(-1.12).add(1.42), 0, 1).toVar()
             mask.assign(m.mul(m))
-            const rd = td.add(tether).mul(18).toVar()
-            tetherPatch.assign(m.mul(1.45).add(exp(rd.mul(rd).negate()).mul(2.3)))
+            const front = radius.add(tether).toVar()
+            const wave = front.mul(36).toVar()
+            const echo = front.add(0.17).mul(27).toVar()
+            tetherPatch.assign(m.mul(0.38)
+              .add(exp(wave.mul(wave).negate()).mul(2.6))
+              .add(exp(echo.mul(echo).negate()).mul(1.3)))
           }).ElseIf(tether.greaterThan(0.001), () => {
             const td = dot(dir, tetherDir).toVar()
             If(td.greaterThan(0.91), () => {
@@ -1613,9 +1711,9 @@ function shieldMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMater
             const p = dir.mul(PATTERN_SCALE).add(vec3(0, time.mul(SCROLL_RATE * PATTERN_SCALE), 0)).toVar()
             const n = fastFractal3(p.add(vZorbAux.mul(1.3)), 3, 2, 0.5).toVar()
             const base = float(1).sub(abs(sin(n.mul(10)))).toVar()
-            const b2 = base.mul(base).toVar()
-            const ridge = b2.mul(b2).mul(base).toVar()
-            const marble = ridge.mul(0.85).add(n.mul(0.5).add(0.5).mul(0.3))
+            const ridge = base.pow(5).toVar()
+            // Inside each ridge, a hair of hotter light (#825).
+            const marble = ridge.mul(0.62).add(ridge.pow(4).mul(0.7)).add(n.mul(0.13).add(0.14))
             // Where the ball meets the ground, a grapple tether, or a wildlife shield impact, the ridges brighten into an energy field.
             const totalPatch = patch.mul(ridge.mul(1.3).add(0.1)).add(tetherPatch.mul(ridge.mul(1.0).add(0.65)))
             out.assign(vec3(tetherPatch.mul(0.35), marble.mul(ramp).add(rimGlow).add(totalPatch).mul(mask).mul(alpha), wHalf))
@@ -1649,7 +1747,9 @@ function shieldMaterial(half: 'near' | 'far' | 'auto'): THREE.MeshBasicNodeMater
     .toVarying('vZorbGain')
   // For the shield (hot = 0) this resolves to tint; for the morph front it runs toward white.
   material.colorNode = mix(tint, vec3(1), clamp(hot.mul(0.4), 0, 0.4)).mul(strength).mul(vZorbGain).mul(weight)
-  material.opacityNode = clamp(strength.mul(SHIELD_COVER), 0, 0.7).mul(weight)
+  // Keep saturated wildlife pixels at half coverage as well as halving the pulse.
+  const coverLimit = select(tether.lessThan(0), float(0.35), float(0.7))
+  material.opacityNode = clamp(strength.mul(SHIELD_COVER), 0, coverLimit).mul(weight)
   material.userData.cloudedTransparency = true
   material.name = 'zorb-shield' + (half === 'far' ? '-beyond-water' : '')
   // Unfogged (premultiplied): dims with the water as the ball inside does (issue 501).
@@ -1827,6 +1927,11 @@ export class ZorbShield implements ShieldData {
   private light = 0
   /** The fast morph being drawn, its time fraction at this frame, and the fold it started from. */
   private morphDir: -1 | 0 | 1 = 0
+  get closing(): boolean { return this.morphDir < 0 }
+  /** The same envelope as the driver sees it: slower to come up on a close. */
+  private seatLight = 0
+  get seatRise(): number { return this.light > 1e-6 ? Math.min(1, this.seatLight / this.light) : 1 }
+  get owner(): THREE.Object3D | null { return this.lastCurveOwner }
   private morphStartRadius = 0
   private morphS = 0
   private foldFrom = 0
@@ -1925,6 +2030,8 @@ export class ZorbShield implements ShieldData {
       const flash = Math.max(0, zorbLockFlash.value)
       const target = this.springy && ball.morphDir > 0 ? LOCK_LIGHT_START + (1 - LOCK_LIGHT_START + flash) * s4 : 1
       this.light += (target - this.light) * Math.min(1, dt * 40)
+      // Closing starts from a dark lattice all round the driver, so from the seat it comes up over several frames, not in one (#825).
+      this.seatLight += (target - this.seatLight) * Math.min(1, dt * (ball.morphDir > 0 ? 40 : MORPH_CLOSE_RISE))
       radius = ball.morphRadius(this.morphS)
     } else {
       // The springy field locks: the shield flares and the shell springs a little past its size
@@ -1944,6 +2051,7 @@ export class ZorbShield implements ShieldData {
       } else {
         this.light = 0
       }
+      this.seatLight = this.light
     }
     // Opening fast, the plasma waits for the morph to cover most of the ball, then comes up
     // under its afterglow; closing fast, it clears in a fraction of the morph's time.
@@ -2023,6 +2131,7 @@ export class ZorbShield implements ShieldData {
     this.morphStyle = 1
     this.morphDetail = 1
     this.light = 0
+    this.seatLight = 0
     this.morphDir = 0
     this.morphStartRadius = 0
     this.morphS = 0

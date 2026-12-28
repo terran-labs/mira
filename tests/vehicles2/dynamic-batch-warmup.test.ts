@@ -10,8 +10,6 @@ import { MiraBuggySkin } from '../../src/vehicles/skins/MiraBuggySkin'
 import { detailDistances, type VehicleDetail } from '../../src/vehicles/skins/mergeStatic'
 import { applySharedPlainShowroom } from '../../src/vehicles/skins/sharedPlain'
 import {
-  climbShowroomStandIns,
-  drawCoveredShowroomVariant,
   showroomSourcesOf,
   showroomWarm,
 } from '../../src/vehicles/skins/showroom'
@@ -96,21 +94,6 @@ it.each(['Buggy', 'Omega'])('warms %s dynamic batches without cloning their cons
     expect(approachTyreDisposed).toHaveBeenCalledOnce()
     expect(buffersDisposed).not.toHaveBeenCalled()
 
-    const nearMaterial = batch.material
-    const climbTyreDisposed = vi.fn()
-    drawCoveredShowroomVariant(scene, 0, () => {
-      const plainMaterial = batch.material
-      expect(plainMaterial).not.toBe(nearMaterial)
-      const climb = checkProxies(climbShowroomStandIns(scene))
-      expect(climb.proxy.material).toBe(nearMaterial)
-      expect(batch.material).toBe(plainMaterial)
-      climb.tyreProxy.addEventListener('dispose', climbTyreDisposed)
-      checkProxies(climbShowroomStandIns(scene))
-    })
-    await Promise.resolve()
-    expect(batch.material).toBe(nearMaterial)
-    expect(climbTyreDisposed).toHaveBeenCalledOnce()
-    expect(buffersDisposed).not.toHaveBeenCalled()
     expect(showroomWarm.proxies).toBe(warmStats.proxies)
   } finally {
     detach?.()

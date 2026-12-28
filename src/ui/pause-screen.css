@@ -146,12 +146,18 @@ html .mira-shell .pause-captures button { width: 190px; max-width: 100%; }
 /* "Leave this world?" asked from the pause screen stands above the veil and its buttons. */
 .mira-shell.is-paused .exit-confirm { z-index: 62; }
 
+/* In voice the mic chip stands under the pause bar (bottom-stack.css): its height and gap. */
+.mira-shell.is-paused:has(> .bottom-stack > .voice-chip:not([hidden])) { --pause-chip: 56px; }
+/* On laptop heights the bar, lifted by the chip, reaches the centred words: they rise as far as it does. */
+@media (max-height: 920px) {
+  .mira-shell.exploration-ui .pause-veil { padding-block-end: calc(24px + 2 * var(--pause-chip, 0px)); }
+}
 /* Short viewports centre the pause message in the space above the controls and build notice. */
 @media (max-height: 720px), (max-width: 520px) {
-  .mira-shell.exploration-ui .pause-veil { padding-block-end: max(24px, calc(280px + var(--edge-bottom, 24px))); }
+  .mira-shell.exploration-ui .pause-veil { padding-block-end: max(24px, calc(280px + var(--pause-chip, 0px) + var(--edge-bottom, 24px))); }
 }
 @media (max-width: 520px) {
-  .mira-shell.exploration-ui .pause-veil { padding-block-end: calc(330px + var(--edge-bottom, 24px)); }
+  .mira-shell.exploration-ui .pause-veil { padding-block-end: calc(330px + var(--pause-chip, 0px) + var(--edge-bottom, 24px)); }
   .mira-shell .pause-actions { gap: 8px; }
   .mira-shell .pause-utility { gap: 4px; }
   html .mira-shell .pause-actions button {
@@ -160,19 +166,31 @@ html .mira-shell .pause-captures button { width: 190px; max-width: 100%; }
   html .mira-shell .pause-utility :is(.pause-daydream, .pause-report) { width: 44px; padding: 0; }
   .mira-shell .pause-utility .pause-long { display: none; }
 }
-/* Landscape phones (#714): lay captures in one horizontal row and keep utility/photo compact
+/* An upright phone in voice: while driving, the mic button stands above the thumb controls, and a
+   pause keeps it there. The four captures and status sit above the mic, the utilities below. */
+@media (max-width: 800px) and (min-height: 501px) {
+  html:root .mira-shell.mira-shell.has-touch.is-paused > .bottom-stack.bottom-stack:has(> .voice-chip:not([hidden])) {
+    bottom: var(--notice-bottom);
+    & > .pause-actions { position: static; }
+    & .pause-utility {
+      position: absolute; top: calc(100% + 12px); left: 50%; translate: -50%;
+      width: max-content; max-width: calc(100vw - var(--edge-left) - var(--edge-right));
+    }
+  }
+  html .mira-shell.exploration-ui.has-touch.is-paused:has(> .bottom-stack > .voice-chip:not([hidden])) .pause-veil { padding-block-end: calc(var(--notice-bottom) + 322px); }
+}
+/* Landscape phones (#714): keep the capture row and utilities compact
    so PAUSED and Tap to resume stay cleanly centered above the action stack with zero overlap. */
 @media (max-height: 480px) and (min-width: 521px) {
-  .mira-shell.exploration-ui .pause-veil { padding-block-end: calc(184px + var(--edge-bottom, 16px)); }
+  .mira-shell.exploration-ui .pause-veil { padding-block-end: calc(184px + var(--pause-chip, 0px) + var(--edge-bottom, 16px)); }
   .mira-shell .pause-actions { gap: 6px; }
-  .mira-shell .pause-capture-status { grid-template-rows: 20px; }
-  .mira-shell .pause-captures { display: flex; flex-wrap: nowrap; justify-content: center; gap: 6px; width: auto; }
+  .mira-shell .pause-capture-status { grid-template-rows: 20px; flex-basis: 100%; }
+  .mira-shell .pause-captures { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
   .mira-shell .pause-utility { gap: 6px; }
   html .mira-shell .pause-actions button {
     height: 38px; min-height: 38px; padding: 0 12px; gap: 6px; font-size: 11px; letter-spacing: .08em;
   }
-  html .mira-shell .pause-captures button,
-  html .mira-shell .pause-photo-row .pause-photo { width: auto; }
+  html .mira-shell .pause-captures button { width: auto; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -202,9 +220,6 @@ html .mira-shell.exploration-ui.is-paused:has(dialog[open], .exit-confirm:not([h
 }
 
 /* ---- Live Photo Camera (#597): opt-in free camera while the world keeps moving ---- */
-.mira-shell .pause-photo-row { display: flex; justify-content: center; width: 100%; }
-html .mira-shell .pause-photo-row .pause-photo { width: 190px; max-width: 100%; }
-
 .mira-shell.is-live-photo > :not(.live-photo-bar, .live-photo-restore, .shell-toast, .exit-confirm, .in-play-about, .report-sheet, dialog[open]),
 .mira-shell.is-live-photo ~ :is(.touch-controls, .mira-nametags, .daydream-pill),
 .mira-shell.is-live-photo .touch-controls {

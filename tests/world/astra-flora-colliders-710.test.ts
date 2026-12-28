@@ -5,7 +5,7 @@
  *  1. Massive timber trunks (Cathedral Fig, Sunvault, Araucaria, Frost Bristlecone) stream
  *     bounded low-friction Rapier capsules within 65 m that physically deflect a driving
  *     vehicle instead of letting it ghost through the trunk.
- *  2. Flexible stems, cacti, mega-succulents, rosettes, chimes, and floating lagoon pads/lotuses
+ *  2. Flexible stems, cacti, mega-succulents, rosettes and chimes (lily pads slide instead, #1011)
  *     register onto Mira's shared SpringFlora + PlantChain solver, visibly bend on vehicle
  *     contact or blast without trapping or flipping the vehicle, and spring back upright.
  *  3. Rebuilding onto another biome or disposing leaves zero leaked Rapier bodies or colliders.
@@ -22,6 +22,9 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { plantChainContact } from '../../src/world/terrain/plantChain'
 import { TropicFlora } from '../../src/world/terrain/tropicFlora/TropicFlora'
 import { createGrove } from '../../src/world/terrain/mireFlora/grove'
+import { grow as growMire } from '../../src/world/terrain/mireFlora/flora'
+import { BUMPER } from '../../src/world/terrain/hardParts'
+import { timberOf } from '../../src/world/terrain/timber'
 import { BiomeFloraSystem } from '../../src/world/terrain/biomeFlora/BiomeFloraSystem'
 import { buildFireFloraPhysics } from '../../src/world/terrain/fireFlora/FireFlora'
 import { fireSites } from '../../src/world/terrain/fireFlora/layout'
@@ -56,7 +59,7 @@ function makeDynamicVehicle(world: RAPIER.World, x: number, y: number, z: number
 }
 
 describe('Astra biome flora colliders and jointed springs (#710, #802)', () => {
-  it('Tropic: Cathedral Fig trunks physically block/deflect vehicles; Sunscroll Ferns and lagoon pads bend and recover', () => {
+  it('Tropic: Cathedral Fig trunks physically block/deflect vehicles; Sunscroll Ferns bend and recover', () => {
     applyPlanet('archipelago', 17)
     snapSeaLevel()
     const data = sharedTerrain(17, currentTerrainSettings())
@@ -92,15 +95,24 @@ describe('Astra biome flora colliders and jointed springs (#710, #802)', () => {
 
       // 2. Sunscroll Tree Fern wakes on SpringFlora, bends under vehicle contact, and updates instance matrices.
       const fernBody = makeDynamicVehicle(world, fern!.x - 3.5, fern!.y + 1.4, fern!.z, 10, 0)
-      const beforeBodies = world.bodies.len()
+      // Counted at the fern: plants still awake around the fig go to sleep meanwhile.
+      const rooted = () => {
+        let n = 0
+        world.bodies.forEach(b => {
+          const p = b.translation()
+          if (b.handle !== fernBody.handle && Math.hypot(p.x - fern!.x, p.z - fern!.z) < 0.5) n++
+        })
+        return n
+      }
       let bent = false
       for (let i = 0; i < 50; i++) {
         flora.stepSprings(fernBody, 1 / 60)
         world.step()
-        const blasted = flora.floraSprings?.blast({ x: fern!.x, y: fern!.y + 1, z: fern!.z }, 6, 4) ?? 0
+        // Around the middle of a tall fern. The reach is measured to there, not to its foot.
+        const blasted = flora.floraSprings?.blast({ x: fern!.x, y: fern!.y + 5, z: fern!.z }, 6, 4) ?? 0
         if (blasted > 0) bent = true
       }
-      expect(world.bodies.len(), 'nearby SpringFlora bodies wake on approach').toBeGreaterThan(beforeBodies)
+      expect(rooted(), 'the fern wakes on approach').toBeGreaterThan(0)
       expect(bent, 'Sunscroll Fern responds to flora spring impulses').toBe(true)
       world.removeRigidBody(fernBody)
     } finally {
@@ -112,18 +124,42 @@ describe('Astra biome flora colliders and jointed springs (#710, #802)', () => {
     world.free()
   })
 
-  it('Mire: mega-succulent spires/crowns/lanterns and floating pads register on SpringFlora and respond without leaks', () => {
+  it('Mire: mega-succulent spires/crowns/lanterns register on SpringFlora and respond without leaks', () => {
     applyPlanet('swamp', 9)
     snapSeaLevel()
     const data = sharedTerrain(9, currentTerrainSettings())
     const sampler = new HeightSampler(data)
     const scene = new THREE.Scene()
     const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
-    const grove = createGrove(scene, sampler, () => 0, [], () => 0, world)
+    const grove = createGrove(scene, sampler, () => 0, [], world)
     expect(grove).not.toBeNull()
     try {
-      expect(grove!.springPlantCount).toBe(grove!.sites.length)
+      // Lily pads and lotuses slide aside instead (floating-pads-1011.test.ts).
+      expect(grove!.springPlantCount).toBe(grove!.sites.filter(s => !s.floating).length)
       expect(grove!.floraSprings).toBeDefined()
+      // A spring can sway even if the grove forgot to stream the solid roots.
+      // Probe each rib at bumper height. Some of the ribs also overlap the trunk.
+      const bumper = new RAPIER.Ball(0.01)
+      const vehicle = groups(GROUP_VEHICLE, GROUP_ALL)
+      for (const kind of ['spire', 'crown'] as const) {
+        const tree = grove!.sites.find(s => s.kind === kind)!
+        expect(tree).toBeDefined()
+        for (let frame = 0; frame < 30; frame++) grove!.syncColliders(tree.x, tree.z)
+        world.step()
+        const roots = timberOf(growMire, kind).struts.filter(s => s.role === 'root')
+        expect(roots.length).toBeGreaterThan(0)
+        for (const { points } of roots) {
+          const y = BUMPER / tree.scale
+          let i = 4
+          while (i < points.length && points[i + 1] < y) i += 4
+          expect(i).toBeLessThan(points.length)
+          const a = new THREE.Vector3().fromArray(points, i - 4)
+          const b = new THREE.Vector3().fromArray(points, i)
+          const point = a.lerp(b, (y - a.y) / (b.y - a.y)).multiplyScalar(tree.scale)
+            .applyAxisAngle(new THREE.Vector3(0, 1, 0), tree.yaw).add(new THREE.Vector3(tree.x, tree.y, tree.z))
+          expect(world.intersectionWithShape(point, new THREE.Quaternion(), bumper, undefined, vehicle)).toBeTruthy()
+        }
+      }
       const landPlant = grove!.sites.find(s => !s.floating)
       expect(landPlant).toBeDefined()
       const body = makeDynamicVehicle(world, landPlant!.x - 3.5, landPlant!.y + 1.2, landPlant!.z, 10, 0)
@@ -234,6 +270,16 @@ describe('Astra biome flora colliders and jointed springs (#710, #802)', () => {
       }
       expect(body.translation().x, 'vehicle must not ghost through Fire Araucaria trunk').toBeLessThan(pine!.x + 1.5)
       world.removeRigidBody(body)
+
+      // A bumper should feel the tree fern before it reaches the rigid core.
+      const fern = records.find(r => r.p.kind === 'fern')!
+      const f = fern.p
+      const bumper = makeDynamicVehicle(world, f.x, f.y + 1, f.z + 1.9 + 0.55 * f.scale, 0, 0)
+      world.step()
+      physics.stepSprings(bumper, 1 / 60)
+      expect(bumper.linvel().z).toBeGreaterThan(0)
+      expect(fern.tilt.w).toBeLessThan(1)
+      world.removeRigidBody(bumper)
 
       const cycadBody = makeDynamicVehicle(world, cycad!.x - 3.0, cycad!.y + 1.0, cycad!.z, 10, 0)
       for (let i = 0; i < 30; i++) {

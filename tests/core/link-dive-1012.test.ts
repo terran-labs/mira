@@ -1,0 +1,130 @@
+/**
+ * The fall into a world by a link to an animal (`?planet=ice&meet=yeti`, #1012), entered by the lobby's button. It used to end
+ * behind the vehicle, and the picture then jumped fourteen metres to the family. Now the fall itself comes down to the lens the
+ * link holds. A visit without such a link is to notice nothing: it lands behind the vehicle.
+ *
+ * The Shell's own path, the game's own camera and the link's own hold, frame by frame as the game runs them.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { params } from '../../shared/params'
+import { ChaseCamera, type CameraVehicle } from '../../src/core/ChaseCamera'
+import type { Game } from '../../src/core/Game'
+import { emptyInput } from '../../src/core/Input'
+import { linkCameraHold } from '../../src/core/linkCamera'
+import { Shell } from '../../src/ui/Shell'
+import type { Terrain } from '../../src/world/Terrain'
+
+const DT = 1 / 60
+/** What Shell `descent` asks of the camera when it lands, seconds. */
+const HANDOVER = .9
+const FAMILY = { x: 1.8, y: 2.3, z: -4.6, yaw: .24, pitch: -.1, near: .1 }
+
+interface Shot { at: THREE.Vector3; turn: THREE.Quaternion }
+
+/** A vehicle at rest that faces -Z on open ground, in a world that repeats every `wrap` metres (0: it does not). */
+function visit(link: boolean, wrap = 0) {
+  const lens = new THREE.PerspectiveCamera(65, 16 / 9, .5, 2000), object = new THREE.Object3D()
+  const terrain = { size: 2048, wrapSize: wrap || undefined, heightAt: () => 0 } as unknown as Terrain
+  const chase = new ChaseCamera({ camera: lens, canvas: new EventTarget(), input: { state: emptyInput(), suspended: false } } as unknown as Game, terrain)
+  object.position.set(0, .6, 0); object.updateMatrixWorld(true)
+  chase.setVehicle({ kind: 'buggy', object, zorb: { active: false, radius: 0 }, teleportSeq: 0,
+    body: { isValid: () => true, linvel: () => ({ x: 0, y: 0, z: 0 }), translation: () => object.position } } as unknown as CameraVehicle)
+  chase.update(DT)
+  const hold = linkCameraHold(chase, () => wrap, { ground: () => 0 })
+  // Planned in the next copy of a world that repeats, as a start near its edge is.
+  if (link) hold.take({ heading: 0, pose: { ...FAMILY, x: FAMILY.x + wrap }, animal: { x: wrap, y: 0, z: -9 } }, 0)
+  const shell = { arrivalVehicle: () => ({ x: 0, z: 0, heading: 0, altitude: .6 }), ground: terrain, cinematic: chase, telemetry: { altitude: .6 } } as unknown as { descentTop?: THREE.Vector3 }
+  const path = (Shell.prototype as unknown as { descentPose(this: unknown): (t: number) => void }).descentPose
+  const frame = (touched = false): Shot => {
+    hold.step(DT, 1, 0, 0, touched)
+    chase.update(DT)
+    return { at: lens.position.clone(), turn: lens.quaternion.clone() }
+  }
+  const run = (seconds: number) => Array.from({ length: Math.round(seconds / DT) }, () => frame())
+  /** The fall, which takes `seconds`, as Shell `descent` runs it. */
+  const fall = (seconds: number) => {
+    path.call(shell)(0); lens.position.copy(shell.descentTop!)
+    const shots: Shot[] = []
+    for (let i = 1, n = Math.round(seconds / DT); i <= n; i++) { path.call(shell)(i / n); shots.push(frame()) }
+    return shots
+  }
+  return { chase, lens, path: () => path.call(shell), fall, run, frame, end: () => chase.dispose() }
+}
+
+const away = (shot: Shot) => shot.at.distanceTo(new THREE.Vector3(FAMILY.x, FAMILY.y, FAMILY.z))
+const FACING = new THREE.Quaternion().setFromEuler(new THREE.Euler(FAMILY.pitch, FAMILY.yaw, 0, 'YXZ'))
+const aside = (shot: Shot) => shot.turn.angleTo(FACING)
+
+afterEach(() => { vi.unstubAllGlobals(); for (const p of params.all().filter(p => p.def.group === 'Camera')) params.set(p.def.id, p.def.default) })
+
+describe('the fall into a world by a link to an animal', () => {
+  // A first visit's fall and a later one's (Shell `descent`), and a world that repeats.
+  it.each([[2.4, 0], [1.7, 0], [1.7, 2048]])('comes down to the animal in one motion (a fall of %s s, a world of %s m)', (seconds, wrap) => {
+    const { chase, fall, run, end } = visit(true, wrap)
+    const landed = fall(seconds).at(-1)!
+    chase.clearCinematicPose(HANDOVER)
+    let last = landed
+    // An ease over the handover goes one and a half times its mean speed at its fastest. A jump is far over that.
+    const step = 1.5 * DT / HANDOVER * 1.05, far = away(landed) * step + 1e-3, turn = aside(landed) * step + 1e-3
+    for (const [i, shot] of run(HANDOVER + 1).entries()) {
+      expect(away(shot), `frame ${i} after the landing goes away from the animal`).toBeLessThanOrEqual(away(last) + 1e-6)
+      expect(shot.at.distanceTo(last.at), `frame ${i} after the landing jumps`).toBeLessThanOrEqual(far)
+      expect(shot.turn.angleTo(last.turn), `frame ${i} after the landing turns at once`).toBeLessThanOrEqual(turn)
+      last = shot
+    }
+    expect(away(last)).toBeLessThan(1e-6)
+    expect(aside(last)).toBeLessThan(1e-4)
+    end()
+  })
+
+  it('begins at the animal when there is no fall, as with reduced motion, or when a tap cuts the fall short', () => {
+    const still = visit(true)
+    expect(away(still.frame())).toBeLessThan(1e-6)
+    still.end()
+    const cut = visit(true)
+    cut.fall(.3)
+    cut.path()(1)
+    cut.chase.clearCinematicPose(0)
+    expect(away(cut.frame())).toBeLessThan(1e-6)
+    cut.end()
+  })
+
+  it('goes on to the vehicle, without a jump, when the player drives before the picture has settled', () => {
+    const { chase, fall, run, frame, end } = visit(true)
+    fall(1.7)
+    chase.clearCinematicPose(HANDOVER)
+    let last = run(.4).at(-1)!
+    const shots = [frame(true), ...run(2)]
+    let most = 0
+    for (const shot of shots) { most = Math.max(most, shot.at.distanceTo(last.at)); last = shot }
+    expect(most).toBeLessThan(1)
+    expect(chase.linkLens).toBeNull()
+    expect(last.at.z).toBeGreaterThan(7)
+    end()
+  })
+
+  it('leaves for the lobby from the picture on screen', () => {
+    const { path, lens, frame, end } = visit(true)
+    frame()
+    const was = lens.position.clone()
+    // The climb is the fall's path from its end.
+    path()(1)
+    expect(frame().at.distanceTo(was)).toBeLessThan(.5)
+    end()
+  })
+})
+
+describe('the fall into a world without such a link', () => {
+  it('lands behind the vehicle and looks along it, as it always has', () => {
+    const { chase, fall, run, end } = visit(false)
+    fall(1.7)
+    chase.clearCinematicPose(HANDOVER)
+    const last = run(HANDOVER + 1).at(-1)!
+    expect(chase.linkLens).toBeNull()
+    expect(Math.abs(last.at.x)).toBeLessThan(.05)
+    expect(last.at.z).toBeGreaterThan(7)
+    expect(Math.abs(new THREE.Vector3(0, 0, -1).applyQuaternion(last.turn).x)).toBeLessThan(.01)
+    end()
+  })
+})

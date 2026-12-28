@@ -151,7 +151,7 @@ describe('covered liquid preparation', () => {
       expect(layers.map(mesh => mesh.name)).toEqual(
         planet === 'alpine'
           ? ['waterfall-mist']
-          : ['geyser-flame', 'geyser-smoke', '', '', 'lava-bank-embers', 'lava-bank-fumes'],
+          : ['geyser-flame', 'geyser-smoke', 'Lava bank stones fine', 'Lava bank stones coarse', 'lava-bank-embers', 'lava-bank-fumes'],
       )
       expect([...volcanics.precompileQualityMeshes()]).toEqual(layers)
       expect([...volcanics.precompileFirstMeshes()]).toEqual(layers)

@@ -11,6 +11,18 @@ describe("extractClosableIssues", () => {
     assert.deepEqual([...res.shorthand], []);
   });
 
+  it("ends a list of numbers with its line, so an issue named on the next line stays open", () => {
+    for (const message of [
+      "Release notes\n\nCloses #1023\n#838 stays open",
+      "Release notes\r\n\r\nCloses #1023\r\n#838 stays open",
+      "Release notes\n\nCloses #1023,\n#838 stays open",
+      "Release notes\n\nCloses #1023 and\n#838 stays open",
+      "Release notes\n\nCloses #1023\n\nWhat this closes\n#838 stays open",
+    ]) {
+      assert.deepEqual([...extractClosableIssues(message).explicit], [1023], JSON.stringify(message));
+    }
+  });
+
   it("parses Mira batch merge commit parenthetical issue lists as shorthand", () => {
     const res = extractClosableIssues(
       "Merge feat/astra-world-pads-water-springs (#190 #209 #212 #223)",

@@ -21,15 +21,55 @@ function flightGame() {
     view: () => 'lobby', isPreEntry: () => true, last: performance.now(),
     startupFrames: 0, startupWarmPasses: 0, quality: { isLoading: true, takePixelRatio() {} },
     scene: new Scene(), renderer: { render: vi.fn() }, systems: [], renderUpdateSystems: [],
-    paused: true, started: true, abortCoveredClimb: vi.fn(),
+    paused: true, started: true,
   })
 }
+
+it.each(['async', 'fallback'])('keeps hidden scenery builds off arrival and consecutive frames in each world (%s)', async mode => {
+  vi.useFakeTimers()
+  const game = flightGame()
+  game.paused = false
+  game.distantMeshes = new Map()
+  game.postChain = { render: vi.fn() }
+  const batch = {
+    discoverHidden: (_mesh: Mesh, draw: () => void) => draw(),
+    ready: async () => true,
+  }
+  vi.spyOn(CoveredPipelines, 'forRenderer').mockReturnValue(mode === 'async' ? batch as unknown as CoveredPipelines : null)
+  let last = performance.now()
+  const present = (ms: number) => {
+    vi.advanceTimersByTime(ms)
+    const now = performance.now()
+    game.drawPresentedWorld(16, now - last)
+    last = now
+  }
+  for (let world = 0; world < 2; world++) {
+    game.holdDraws = true
+    const first = new Mesh(), second = new Mesh(), ready = vi.fn()
+    game.warmHiddenMeshes([first, second, first], ready)
+    game.drawPresentedWorld(16) // Preparation behind the cover
+    vi.advanceTimersByTime(5000)
+    game.holdDraws = false
+    present(16)
+    present(999)
+    expect([...game.distantMeshes.keys()]).toEqual([first, second])
+    present(1)
+    await Promise.resolve()
+    expect([...game.distantMeshes.keys()]).toEqual([second])
+    expect(ready).not.toHaveBeenCalled()
+    for (let i = 0; i < 4; i++) present(33)
+    expect(game.distantMeshes.has(second)).toBe(true)
+    present(33)
+    await Promise.resolve()
+    expect(game.distantMeshes.size).toBe(0)
+    expect(ready).toHaveBeenCalledTimes(1)
+  }
+})
 
 it('keeps a cold world hidden and paced behind the planet pan, including paused repaint requests', async () => {
   const game = flightGame()
   game.holdDraws = true
   expect(game.canvas.style.visibility).toBe('hidden')
-  expect(game.abortCoveredClimb).toHaveBeenCalledOnce()
   expect(game.worldDrawDue()).toBe(false)
   expect(game.coveredIdle).toBe(true)
   expect(game.coveredTickSkipped()).toBe(true)
@@ -76,8 +116,8 @@ it.each(['tap', 'disable'])('warms one real look per frame and stops queued work
   const terrain = new Mesh(), vehicle = new Mesh()
   game.scene.add(terrain, vehicle)
   game.renderer.render.mockImplementation(() => {
-    expect(terrain.layers.mask).toBe(0)
-    expect(vehicle.layers.mask).not.toBe(0)
+    expect.soft(terrain.layers.mask).toBe(0)
+    expect.soft(vehicle.layers.mask).not.toBe(0)
   })
   const unrelated = vi.fn()
   game.systems = [{ warmCovered: unrelated }, {
@@ -302,7 +342,7 @@ it.each([true, false])('prepares every bot pose on the reachable reduced target 
     },
   }
   const arrivals = vi.fn((draw: () => void, destination?: number) => {
-    expect(destination).toBeUndefined()
+    expect.soft(destination).toBeUndefined()
     if (reduced) renders.push('arrivals')
     draw()
   })
@@ -429,26 +469,98 @@ it('applies a deferred viewport change before the explicit cloud-covered warmup'
   expect(game.worldDrawDue()).toBe(true)
 })
 
-it('stops a quality climb in flight and restores its preset under the cloud before warming', async () => {
+/** A game in the lobby at Medium, with a climb to High earned in play, and the order of what an entry then does. */
+function earnedClimb() {
   vi.useFakeTimers()
-  vi.stubGlobal('requestAnimationFrame', (fn: () => void) => setTimeout(fn, 16))
-  vi.spyOn(console, 'warn').mockImplementation(() => {})
-  const game = flightGame(), phases: string[] = []
-  game.abortCoveredClimb = Game.prototype.abortCoveredClimb
-  game.climbStats = { abandoned: 0 }
-  game.quality.governor = { level: 1, pendingLevel: 2 }
-  game.quality.pendingClimbReady = () => true
-  game.quality.takePendingClimb = () => ++game.quality.governor.level
-  game.quality.abandonClimb = (from: number) => { phases.push('restore'); game.quality.governor.level = from }
-  game.warmEntry = async () => { phases.push('warm') }
-  game.climbJob = game.takeCoveredClimb()
-  await vi.advanceTimersByTimeAsync(16)
-  expect(game.quality.governor.level).toBe(2)
-  game.holdDraws = true
-  await vi.advanceTimersByTimeAsync(100)
-  expect(phases).toEqual([])
-  expect(game.renderer.render).not.toHaveBeenCalled()
-  await game.precompile()
-  expect(phases).toEqual(['restore', 'warm'])
-  expect(game.quality.governor.level).toBe(1)
+  vi.stubGlobal('requestAnimationFrame', (fn: () => void) => setTimeout(() => { game.frames++; fn() }, 16))
+  const phases: string[] = [], governor = { level: 2, pendingLevel: 3 as number | null }
+  const game = flightGame()
+  game.frames = 0
+  game.quality = Object.assign(game.quality, {
+    governor, prepareForEntry: () => { phases.push('thermal') },
+    pendingClimbReady: () => governor.pendingLevel !== null,
+    takePendingClimb: () => { governor.pendingLevel = null; phases.push('climb'); return { level: ++governor.level } },
+    beginEntryLoad: () => { phases.push(`crash marker ${governor.level}`) },
+    settleCoveredPostBudget() {},
+  })
+  game.systems = [{ prepareClimb: (behindVeil: boolean) => { phases.push(`systems ${behindVeil}`) } }]
+  game.warmEntry = async () => { phases.push(`warm ${governor.level} after ${game.frames} frames`) }
+  const enter = async (rebuilt: boolean) => {
+    game.holdDraws = true
+    game.rebuiltUnplayed = rebuilt
+    const entry = game.precompile()
+    await vi.advanceTimersByTimeAsync(200)
+    await entry
+    game.holdDraws = false
+  }
+  return { game, governor, phases, enter }
+}
+
+it('takes an earned climb under the cloud of another world, with the crash marker first', async () => {
+  const { governor, phases, enter } = earnedClimb()
+  await enter(true)
+  expect(governor).toEqual({ level: 3, pendingLevel: null })
+  // The systems have had two turns at the new level before its shaders are built.
+  expect(phases).toEqual(['thermal', 'climb', 'crash marker 3', 'systems true', 'crash marker 3', 'warm 3 after 2 frames'])
+})
+
+it('gives the same world back at the level it was left, and keeps the climb', async () => {
+  const { governor, phases, enter } = earnedClimb()
+  await enter(false)
+  expect(governor).toEqual({ level: 2, pendingLevel: 3 })
+  expect(phases).toEqual(['thermal', 'crash marker 2', 'warm 2 after 0 frames'])
+  await enter(true)
+  expect(governor).toEqual({ level: 3, pendingLevel: null })
+})
+
+it.each([
+  ['phone', 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'],
+  ['tablet', 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36'],
+])('does not climb on a %s', async (_device, userAgent) => {
+  vi.stubGlobal('navigator', { userAgent, maxTouchPoints: 5 })
+  const { governor, enter } = earnedClimb()
+  await enter(true)
+  expect(governor).toEqual({ level: 2, pendingLevel: 3 })
+})
+
+it('does not climb on WebGL 2', async () => {
+  const { game, governor, enter } = earnedClimb()
+  game.backend = 'webgl'
+  await enter(true)
+  expect(governor).toEqual({ level: 2, pendingLevel: 3 })
+})
+
+it('prepares the world even when one system cannot take up the new level', async () => {
+  const { game, phases, enter } = earnedClimb(), warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  game.systems.unshift({ prepareClimb() { throw new Error('no room') } })
+  await enter(true)
+  expect(warn).toHaveBeenCalledOnce()
+  expect(phases).toContain('systems true')
+  expect(phases.at(-1)).toMatch(/^warm 3 /)
+})
+
+it('counts a world as another one from its rebuild until a frame of play has shown it', () => {
+  const storage = { getItem: () => null, setItem() {}, removeItem() {} }
+  vi.stubGlobal('window', { localStorage: storage, sessionStorage: storage, devicePixelRatio: 1, addEventListener() {}, removeEventListener() {}, dispatchEvent: () => true })
+  vi.stubGlobal('document', { hidden: false, addEventListener() {}, removeEventListener() {} })
+  vi.stubGlobal('location', { search: '' })
+  const game = new Game({ width: 1, height: 1, style: {} } as HTMLCanvasElement) as unknown as {
+    quality: { onTerrain: (terrain: object) => void; frame: () => void; dispose(): void }
+    renderer: object; rebuiltUnplayed: boolean; last: number; view: () => string; worldDrawDue: () => boolean; step(): void
+  }
+  let rebuild = () => {}, view = 'lobby'
+  game.quality.onTerrain({ onRegenerate: (fn: () => void) => { rebuild = fn } })
+  game.quality.frame = () => {}
+  game.renderer = { info: { render: { drawCalls: 0, triangles: 0 } }, getPixelRatio: () => 1 }
+  game.view = () => view
+  game.worldDrawDue = () => false
+  const frame = () => { game.last = performance.now(); game.step() }
+  expect(game.rebuiltUnplayed).toBe(false)
+  rebuild()
+  frame()
+  expect(game.rebuiltUnplayed).toBe(true)
+  view = 'playing'
+  frame()
+  expect(game.rebuiltUnplayed).toBe(false)
+  game.quality.dispose()
 })

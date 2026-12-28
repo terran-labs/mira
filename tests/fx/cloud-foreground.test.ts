@@ -32,10 +32,10 @@ it.each([true, false])('preserves the foreground color copy, water ordering and 
   const draw = vi.fn((part: T.Object3D) => {
     stages.push(part.name)
     if (part.name === 'glass') {
-      expect(renderer.contextNode).not.toBe(baseContext)
+      expect.soft(renderer.contextNode).not.toBe(baseContext)
       pixel = glow + (1 - cover) * pixel
     } else {
-      expect(renderer.contextNode).toBe(baseContext)
+      expect.soft(renderer.contextNode).toBe(baseContext)
     }
   })
   renderer.setRenderObjectFunction(draw)
@@ -51,7 +51,7 @@ it.each([true, false])('preserves the foreground color copy, water ordering and 
     const target = renderer.getRenderTarget()
     if (object === scene) {
       if (renderer.opaque) pixel = sky
-      if (!renderer.opaque) expect(renderer.autoClear).toBe(false)
+      if (!renderer.opaque) expect.soft(renderer.autoClear).toBe(false)
       if (renderer.transparent) for (const [name, order] of layers) {
         pane.name = name
         pane.renderOrder = order
@@ -59,23 +59,23 @@ it.each([true, false])('preserves the foreground color copy, water ordering and 
       }
     } else if (object === backdrop['quad']) {
       scratch = target
-      expect(scratch).not.toBe(previous)
-      expect(scratch).not.toBe(beauty.renderTarget)
-      expect(scratch!.viewport.toArray()).toEqual([0, 0, beauty.renderTarget.width, beauty.renderTarget.height])
+      expect.soft(scratch).not.toBe(previous)
+      expect.soft(scratch).not.toBe(beauty.renderTarget)
+      expect.soft(scratch!.viewport.toArray()).toEqual([0, 0, beauty.renderTarget.width, beauty.renderTarget.height])
     } else {
-      expect(target).toBe(scratch)
-      expect(target!.viewport.toArray()).toEqual([0, 0, target!.width, target!.height])
+      expect.soft(target).toBe(scratch)
+      expect.soft(target!.viewport.toArray()).toEqual([0, 0, target!.width, target!.height])
       previous = target
       resolved = pixel
     }
   })
   vi.spyOn(renderer, 'copyTextureToTexture').mockImplementation((src, dst, rect) => {
-    expect(src).toBe(scratch!.texture)
-    expect(dst).toBe(beauty.renderTarget.texture)
+    expect.soft(src).toBe(scratch!.texture)
+    expect.soft(dst).toBe(beauty.renderTarget.texture)
     const { width, height } = beauty.renderTarget
-    expect(rect!.max.x - rect!.min.x).toBe(width)
-    expect(rect!.max.y - rect!.min.y).toBe(height)
-    expect(rect!.min.y).toBe(webgpu ? 0 : scratch!.height - height)
+    expect.soft(rect!.max.x - rect!.min.x).toBe(width)
+    expect.soft(rect!.max.y - rect!.min.y).toBe(height)
+    expect.soft(rect!.min.y).toBe(webgpu ? 0 : scratch!.height - height)
     stages.push('cloud')
     pixel = cloud
   })
@@ -98,6 +98,48 @@ it.each([true, false])('preserves the foreground color copy, water ordering and 
     filtered.dispose()
     pane.geometry.dispose()
     pane.material.dispose()
+  }
+})
+
+// Three keeps one render object per pass id and throws away the shader of one whose context changed. Glass
+// shared a slot between the full effects and the dropped ones, so the cockpit was rebuilt in view (#911).
+it('draws clouded glass under a separate pass id for the full and the dropped effects, and only there', () => {
+  const renderer = new T.WebGPURenderer({ canvas: { width: 64, height: 64 } as HTMLCanvasElement })
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const glass = new T.Mesh(new T.BoxGeometry(), new T.MeshBasicMaterial({ transparent: true }))
+  glass.material.userData.cloudedTransparency = true
+  glass.renderOrder = orderFor(0, false)
+  const plain = new T.Mesh(glass.geometry, new T.MeshBasicMaterial({ transparent: true }))
+  plain.renderOrder = glass.renderOrder
+  const ids = new Map<T.Object3D, unknown>()
+  renderer.setRenderObjectFunction(((...args: unknown[]) => { ids.set(args[0] as T.Object3D, args[8] ?? null) }) as never)
+  vi.spyOn(renderer, 'render').mockImplementation(() => {
+    for (const mesh of [glass, plain]) renderer.getRenderObjectFunction()!(mesh, scene, camera, mesh.geometry, mesh.material, null, null!, null!)
+  })
+  const passes: ReturnType<typeof pass>[] = []
+  const drawnAs = (variant: string) => {
+    const beauty = pass(scene, camera, { samples: 0 })
+    passes.push(beauty)
+    new CloudBackdrop(beauty, null, true, vec4(0), true, false, variant)
+    beauty.opaque = false
+    const frame = new T.NodeFrame()
+    frame.renderer = renderer
+    beauty.updateBefore(frame)
+    expect(ids.get(plain)).toBeNull()
+    return ids.get(glass)
+  }
+  try {
+    const full = drawnAs('clouded-full'), dropped = drawnAs('clouded-base')
+    expect(full).toBeTruthy()
+    expect(dropped).toBeTruthy()
+    expect(dropped).not.toBe(full)
+    // A rebuilt graph of the same kind takes the old one's place instead of adding to it.
+    expect(drawnAs('clouded-full')).toBe(full)
+  } finally {
+    for (const beauty of passes) beauty.dispose()
+    glass.geometry.dispose()
+    glass.material.dispose()
+    plain.material.dispose()
   }
 })
 
@@ -174,15 +216,15 @@ it.each([false, true])('draws a non-temporal cloud backdrop with native MSAA %s'
   vi.spyOn(renderer, 'render').mockImplementation(object => {
     const target = renderer.getRenderTarget()
     if (object === scene) {
-      expect(target).toBe(beauty.renderTarget)
+      expect.soft(target).toBe(beauty.renderTarget)
       stages.push(renderer.opaque ? 'scene through water' : 'late transparency')
     } else if (object === backdrop['quad']) {
-      expect(target).toBe(backdrop['scratch'])
-      expect(target!.width).toBe(beauty.renderTarget.width)
+      expect.soft(target).toBe(backdrop['scratch'])
+      expect.soft(target!.width).toBe(beauty.renderTarget.width)
       stages.push('compose clouds')
     } else {
-      expect(target).toBe(beauty.renderTarget)
-      expect(renderer.autoClear).toBe(false)
+      expect.soft(target).toBe(beauty.renderTarget)
+      expect.soft(renderer.autoClear).toBe(false)
       stages.push('blend into multisample scene')
     }
   })

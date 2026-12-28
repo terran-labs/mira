@@ -13,6 +13,7 @@
  * No renderer imports: the lobby, the server and tests all use this file.
  */
 import { canonicalNameSeed } from '../../shared/publicWorldIdentity'
+import { WORLD_NAMES } from '../../shared/recipes'
 
 const OPEN = [
   'Al', 'Am', 'Ar', 'As', 'Bel', 'Bry', 'Cal', 'Cae', 'Cor', 'Dra', 'Del', 'El', 'Es', 'Fen', 'Gal', 'Hal', 'Ith', 'Ka',
@@ -64,7 +65,8 @@ const SEED_NUMERALS = ['', '', '', ' II', ' III', ' IV', ' V', ' VII', ' IX'] as
  * the HUD, the server and a shared link all say the same. A player's own world keeps a rolled name.
  */
 const GIVEN_NAMES: ReadonlyMap<number, string> = new Map([
-  [canonicalNameSeed('ares'), 'Mars'],
+  // The public Mars world is called what its world is called (shared/recipes.ts WORLD_NAMES).
+  [canonicalNameSeed('ares'), WORLD_NAMES.ares],
   [canonicalNameSeed('volcanic'), 'Kalraith'],
 ])
 
@@ -110,10 +112,7 @@ export function worldName(nameSeed: number, seed: number): string {
   return seedName(seed)
 }
 
-/** A fresh name seed, for a newly rolled world. Not used for generation, so Math.random is fine. */
-export function randomNameSeed(): number {
-  return 1 + Math.floor(Math.random() * 999999998)
-}
+export { randomNameSeed } from '../../shared/publicWorldIdentity'
 
 /**
  * The name setting to keep when a world's terrain seed changes from `seed`: a name already

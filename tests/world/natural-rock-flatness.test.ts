@@ -21,8 +21,10 @@ import { BufferAttribute, type BufferGeometry } from 'three/webgpu'
 import { expect, it } from 'vitest'
 import { rockFlatness, type Flatness } from '../lib/rockFlatness'
 import { buildButtress } from '../../src/world/terrain/alpineCliffs/buttress'
+import { buildKnob } from '../../src/world/terrain/alpineCliffs/meadow'
 import { bankStoneGeometry } from '../../src/world/terrain/LavaBankRocks'
-import { buildMarsRockGeometry } from '../../src/world/terrain/MarsRocks'
+import { buildMarsScreeBoulderGeometry } from '../../src/world/terrain/marsBeds'
+import { buildWindRock } from '../../src/world/terrain/marsRockShapes'
 import { buildPebbleGeometry } from '../../src/world/terrain/marsPebbleShapes'
 import { REEF_KIND, buildReefShape } from '../../src/world/terrain/reefShapes'
 
@@ -32,8 +34,6 @@ const LIMIT: Record<Level, number> = { near: 0.03, mid: 0.05, far: 0.08 }
 
 /** Rocks allowed past the limit, each with who decides and since when. Remove a line once it is settled. */
 const EXCEPTIONS: Record<string, string> = {
-  'mars slab': '23 December 2026, #830: the owner decides from frames whether cleaved basalt may keep flat faces',
-  'mars ventifact': '23 December 2026, #830: the owner decides from frames whether wind-cut rock may keep flat faces',
   'mars wedge and plate pebbles': '23 December 2026, #830: the same question, on stones 8 to 35 cm across',
 }
 
@@ -49,6 +49,14 @@ function* rocks(): Generator<{ rock: string; what: string; level: Level; flat: F
   // 40 m from each of those walls, the game never chose it, phone or desktop.
   for (const [lod, level] of (['near', 'mid', 'far'] as const).entries()) {
     yield { rock: 'cliff wall', what: `lod ${lod}`, level, flat: measured(buildButtress(lod), [33, 60, 22]) }
+  }
+  // Meadow knobs (#1033), at the size `seatKnob` gives one on a meadow slope. The seat ring is at
+  // or under the ground all round, so the buried skirt below it is not measured.
+  for (const [lod, level] of (['near', 'mid', 'far'] as const).entries()) {
+    const knob = buildKnob(lod)
+    try {
+      yield { rock: 'meadow knob', what: `lod ${lod}`, level, flat: rockFlatness(knob.getAttribute('position') as BufferAttribute, knob.index!.array, [14, 7.5, 10], 0) }
+    } finally { knob.dispose() }
   }
   // The reef draws one level. Each stone of a formation is measured on its own, above half a metre
   // under the bed. The last three seeds held the flattest spires and boulders of 80 worlds.
@@ -67,8 +75,25 @@ function* rocks(): Generator<{ rock: string; what: string; level: Level; flat: F
   }
   for (const [detail, level] of [[3, 'near'], [1, 'far']] as const) {
     yield { rock: 'lava bank stone', what: level, level, flat: measured(bankStoneGeometry(detail)) }
-    yield { rock: 'mars slab', what: level, level, flat: measured(buildMarsRockGeometry(0, detail)) }
-    yield { rock: 'mars ventifact', what: level, level, flat: measured(buildMarsRockGeometry(1, detail)) }
+    for (const kind of [0, 1] as const) {
+      const rock = kind === 0 ? 'mars slab' : 'mars ventifact'
+      for (const look of [1, 2] as const) {
+        const what = 'AB'[look - 1] + ' ' + level
+        yield { rock, what, level, flat: measured(buildWindRock(kind, detail, look)) }
+      }
+    }
+  }
+  // Mars butte scree boulders (#895): wind-worn stratified sandstone boulders around mesa feet,
+  // held to the same non-faceted standard with zero exceptions.
+  for (const [detail, level] of [[2, 'near'], [1, 'mid']] as const) {
+    for (const [seed, index] of [[4, 0], [4, 3], [373048, 1], [894493, 5]] as const) {
+      yield {
+        rock: 'mars butte scree boulder',
+        what: `seed ${seed} #${index} ${level}`,
+        level,
+        flat: measured(buildMarsScreeBoulderGeometry(seed, index, detail), [2.2, 1.3, 1.8]),
+      }
+    }
   }
   // A pebble blends four shapes, up to the whole of one; each is measured whole. The limits are
   // those of a granite cobble with as many triangles (80 and 20).

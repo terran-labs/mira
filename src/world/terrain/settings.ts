@@ -4,10 +4,12 @@
  */
 import { defineParam, type Param, worldSeed } from '../../../shared/params'
 import {
-  alpineAscent, alpineGeomorph, alpineGranite, alpineIceLine, alpineRelief, alpineRevisionParam, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle,
-  riverSeating, terrainCaves, terrainWaterwaysV2, worldArrivalCourt, worldSpaceBases,
+  alpineAscent, alpineGeomorph, alpineGranite, alpineIceLine, alpineRelief, alpineRevisionParam, alpineRiverBanks, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle, marsButtes,
+  riverSeating, terrainCaves, terrainGridStep, terrainRidgeSmooth, terrainWaterwaysV2, worldArrivalCourt, worldSpaceBases,
 } from '../../../shared/previewParams'
-import { BIOME_NAMES, RECIPE_IDS } from '../../../shared/recipes'
+import type { DeviceClass } from '../../../shared/device'
+import { floraLivingArrival } from '../../../shared/livingArrivalParams'
+import { BIOME_CHOICE_NAMES, RECIPE_IDS } from '../../../shared/recipes'
 import { LOOK_MARS } from './marsRegolith'
 
 const P = { scope: 'world', group: 'Terrain', deferred: true } as const
@@ -151,12 +153,12 @@ export const terrainKind = defineParam({
 /**
  * The biome: the ground's palette, an index into terrain/palettes.ts. Also names the planet.
  * Players see it as "Biome"; the id keeps its old name so saved rooms and links still load.
- * The label lists the choices (names from shared/recipes.ts BIOME_NAMES) so the inspector
- * draws named buttons, not a 0 to 8 slider.
+ * The label lists the choices (names from shared/recipes.ts BIOME_CHOICE_NAMES) so the inspector
+ * draws named buttons, not a slider. A merged world's look reads as a region of its world.
  */
 export const terrainLook = defineParam({
   ...P, id: 'terrain.look',
-  label: `Biome: ${BIOME_NAMES.map((name, i) => `${i} ${name}`).join(', ')}`,
+  label: `Biome: ${BIOME_CHOICE_NAMES.map((name, i) => `${i} ${name}`).join(', ')}`,
   default: 0, min: 0, max: RECIPE_IDS.length - 1, step: 1,
 })
 /** Where snow starts, as a fraction of the summit's height. 2 is above everything: no snow. */
@@ -195,6 +197,8 @@ export interface TerrainSettings {
   massifStyle: number
   /** 1: Alpine mountain flanks develop granite faces, joints and benches. */
   alpineGranite?: number
+  /** Solid Mars layered buttes and wind-cut yardangs, independent of the Mars heightfield (#895). */
+  marsButtes?: number
   /** 1: Treeless Alpine valley and raised bedrock lookout on seed 373048 (#572). */
   alpineValleyPilot?: number
   /** Enable the landscape on Alpine worlds and the surveyed route on seed 373048. */
@@ -205,6 +209,8 @@ export interface TerrainSettings {
   alpineRevision?: number
   /** 1: stream-power and glacial geomorphology over the Alpine mountains (#807, alpineGeomorph.ts). */
   alpineGeomorph?: number
+  /** 1: steep river reaches cut into the rock, with shoulders (#816, carveRiverChannelV2 in lava.ts). */
+  alpineRiverBanks?: number
   macroShapes: number
   /** 1: rivers are seated in the ground and blended into still liquid (previewParams.ts riverSeating). */
   riverSeating: number
@@ -250,6 +256,8 @@ export interface TerrainSettings {
   isles: number
   /** The tile as a power of two: 1024 × 2^planetSize metres (0, 1, 2 are 1, 2, 4 km). */
   planetSize: number
+  /** Physical heightfield cell spacing in metres: 4 standard (513x513 at 2 km), 2 high detail (1025x1025 at 2 km). */
+  gridStep?: number
   /** 0..1 share of the land in forest. */
   treeCover: number
   /** 1 when rivers ford the roads and reach the sea (water worlds only). */
@@ -260,17 +268,26 @@ export interface TerrainSettings {
   spaceBases?: number
   /** The connected complex at the primary arrival pad, independent of secondary bases. */
   arrivalCourt?: number
+  /** 1: curvature- and slope-aware Nyquist ridge smoothing after landform generation (#1352). */
+  ridgeSmooth?: number
+  /**
+   * 1: the fuller planting of landings, shores and seabed (#864). Read it from the world's own
+   * settings, never from the registry: the terrain worker plants the forest and sees only these.
+   */
+  livingArrival?: number
 }
 
 export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   planetRouteStyles,
   massifStyle,
   alpineGranite,
+  marsButtes,
   alpineValleyPilot,
   alpineAscent,
   alpineRelief,
   alpineRevision: alpineRevisionParam,
   alpineGeomorph,
+  alpineRiverBanks,
   macroShapes,
   riverSeating,
   archipelagoCascades: terrainArchipelagoCascades,
@@ -299,11 +316,14 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   landforms: terrainLandforms,
   isles: terrainIsles,
   planetSize: terrainPlanetSize,
+  gridStep: terrainGridStep,
   treeCover: terrainTreeCover,
   fords: terrainFords,
   hillRoads: terrainHillRoads,
   spaceBases: worldSpaceBases,
   arrivalCourt: worldArrivalCourt,
+  ridgeSmooth: terrainRidgeSmooth,
+  livingArrival: floraLivingArrival,
 }
 
 /** An older saved generator request may omit the preview selector. */
@@ -340,16 +360,66 @@ export function isLandlocked(settings: Pick<TerrainSettings, 'landlocked' | 'kin
   return Number(settings.landlocked) > 0 || (settings.kind === KIND_ALPINE && alpineRevision(settings) >= 2)
 }
 
+/** Validated physical heightfield spacing in metres (`2` or `4`). Omitted / saved worlds stay at `4`. */
+export function terrainCellStep(settings?: Pick<TerrainSettings, 'gridStep'>): 2 | 4 {
+  const raw = Number(settings?.gridStep ?? 4)
+  return Number.isFinite(raw) && Math.round(raw) <= 2 ? 2 : 4
+}
+
+export interface GridStepTierInput {
+  /** Explicit URL/field switch override (`?gridStep=2` or `?gridStep=4`). Wins over automatic tiering. */
+  override?: 2 | 4 | null
+  deviceClass?: DeviceClass
+  /** Quality level `0..5` (3 = High, 4 = Cinematic, 5 = Ultra). */
+  qualityLevel?: number
+  /** `navigator.deviceMemory` in GiB when exposed by the browser. */
+  deviceMemory?: number
+  /** `navigator.hardwareConcurrency` fallback when `deviceMemory` is unavailable (Safari/Firefox). */
+  hardwareConcurrency?: number
+  /** `terrain.planetSize` exponent (`<= 1` is `<= 2048 m`; 4 km worlds stay at 4 m unless forced). */
+  planetSize?: number
+  /** True only in a real browser environment so Node/unit tests default deterministically to 4 m. */
+  hasBrowser?: boolean
+}
+
+/**
+ * Capability predicate for opt-in 2 m physical heightfield eligibility (#1352 Phase 4).
+ *
+ * Because `terrain.gridStep` is world-scoped (2 m shifts road/cave/base placement relative to 4 m),
+ * fresh public worlds stay at 4 m by default so Desktop hosts never push 1025x1025 grids onto
+ * joining phones or low-RAM clients. Callers use this helper to decide whether a local device is
+ * eligible for 2 m (explicit `?gridStep=2`/`4` always wins; phones, tablets, `< 8 GiB` RAM,
+ * Minimal/Low/Medium quality, and 4 km tiles return 4).
+ */
+export function recommendedGridStep(input: GridStepTierInput = {}): 2 | 4 {
+  if (input.override === 2 || input.override === 4) return input.override
+  const hasBrowser = input.hasBrowser ?? (typeof window !== 'undefined' && typeof navigator !== 'undefined')
+  if (!hasBrowser) return 4
+  if (input.deviceClass !== 'desktop') return 4
+  const level = Number(input.qualityLevel ?? 0)
+  if (!Number.isFinite(level) || level < 3) return 4
+  const planetSize = Number(input.planetSize ?? 1)
+  if (!Number.isFinite(planetSize) || planetSize > 1.001) return 4
+  const nav = typeof navigator !== 'undefined' ? (navigator as Navigator & { deviceMemory?: number }) : undefined
+  const mem = input.deviceMemory !== undefined ? input.deviceMemory : nav?.deviceMemory
+  if (typeof mem === 'number' && Number.isFinite(mem)) return mem >= 8 ? 2 : 4
+  const cores = input.hardwareConcurrency !== undefined ? input.hardwareConcurrency : nav?.hardwareConcurrency
+  if (typeof cores === 'number' && Number.isFinite(cores)) return cores >= 8 ? 2 : 4
+  return 4
+}
+
 export function defaultTerrainSettings(): TerrainSettings {
   return {
     planetRouteStyles: planetRouteStyles.def.default,
     massifStyle: massifStyle.def.default,
     alpineGranite: alpineGranite.def.default,
+    marsButtes: marsButtes.def.default,
     alpineValleyPilot: alpineValleyPilot.def.default,
     alpineAscent: alpineAscent.def.default,
     alpineRelief: alpineRelief.def.default,
     alpineRevision: alpineRevisionParam.def.default,
     alpineGeomorph: alpineGeomorph.def.default,
+    alpineRiverBanks: alpineRiverBanks.def.default,
     macroShapes: macroShapes.def.default,
     riverSeating: riverSeating.def.default,
     archipelagoCascades: terrainArchipelagoCascades.def.default,
@@ -378,11 +448,14 @@ export function defaultTerrainSettings(): TerrainSettings {
     landforms: terrainLandforms.def.default,
     isles: terrainIsles.def.default,
     planetSize: terrainPlanetSize.def.default,
+    gridStep: terrainGridStep.def.default,
     treeCover: terrainTreeCover.def.default,
     fords: terrainFords.def.default,
     hillRoads: terrainHillRoads.def.default,
     spaceBases: worldSpaceBases.def.default,
     arrivalCourt: worldArrivalCourt.def.default,
+    ridgeSmooth: terrainRidgeSmooth.def.default,
+    livingArrival: floraLivingArrival.def.default,
   }
 }
 
@@ -391,11 +464,13 @@ export function currentTerrainSettings(): TerrainSettings {
     planetRouteStyles: planetRouteStyles.value,
     massifStyle: massifStyle.value,
     alpineGranite: alpineGranite.value,
+    marsButtes: marsButtes.value,
     alpineValleyPilot: alpineValleyPilot.value,
     alpineAscent: alpineAscent.value,
     alpineRelief: alpineRelief.value,
     alpineRevision: alpineRevisionParam.value,
     alpineGeomorph: alpineGeomorph.value,
+    alpineRiverBanks: alpineRiverBanks.value,
     macroShapes: macroShapes.value,
     riverSeating: riverSeating.value,
     archipelagoCascades: terrainArchipelagoCascades.value,
@@ -424,10 +499,13 @@ export function currentTerrainSettings(): TerrainSettings {
     landforms: terrainLandforms.value,
     isles: terrainIsles.value,
     planetSize: terrainPlanetSize.value,
+    gridStep: terrainGridStep.value,
     treeCover: terrainTreeCover.value,
     fords: terrainFords.value,
     hillRoads: terrainHillRoads.value,
     spaceBases: worldSpaceBases.value,
     arrivalCourt: worldArrivalCourt.value,
+    ridgeSmooth: terrainRidgeSmooth.value,
+    livingArrival: floraLivingArrival.value,
   }
 }

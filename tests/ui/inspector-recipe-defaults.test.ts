@@ -101,14 +101,24 @@ describe('inspector biome-recipe defaults across all 10 biomes', () => {
     expect(defaultOf(params.get('terrain.snowLine')!.def)).toBe(0.72)
   })
 
-  it('keeps terrain.look resettable and falls back to registry defaults for client params and unknown looks', () => {
-    resetWorldToVolcanic()
-    const look = params.get('terrain.look')!
-    expect(defaultOf(look.def)).toBe(0)
-    params.set('terrain.look', 9, 'local')
-    expect(differs(look.value, defaultOf(look.def))).toBe(true)
-    expect(defaultOf(look.def)).toBe(0)
+  // Bug (#964): "Reset 2 changes" in the World card set the seed to 1 and the biome to Volcanic,
+  // replacing the planet for everyone in the room. Each new world is given its seed and its biome,
+  // so neither is ever "changed", and no reset may count or move them.
+  it('never counts a world’s own seed or biome as a change, on any planet', () => {
+    for (const planet of PLANETS) {
+      applyPlanet(planet.id, 918273, { fresh: planet.id === 'alpine', resetWorld: true })
+      params.set('sun.dayLength', planetDayLength(planet.id), 'preset')
+      // What a group or card reset would run: every world row that reads as changed.
+      const wouldReset = params.all()
+        .filter(p => p.def.scope === 'world' && !p.def.hidden && !NOT_RESET[p.def.id] && differs(p.value, defaultOf(p.def)))
+        .map(p => p.def.id)
+      expect(wouldReset, `fresh ${planet.id}, seed 918273`).toEqual([])
+      expect(params.get('world.seed')!.value).toBe(918273)
+    }
+  })
 
+  it('falls back to registry defaults for client params whatever the biome', () => {
+    resetWorldToVolcanic()
     // Client-scoped settings always ignore active biome recipes
     expect(worldRecipeDefault({ id: 'weather.fogDensity', default: 0.0002, scope: 'client' })).toBeUndefined()
     expect(defaultOf({ id: 'weather.fogDensity', default: 0.0002, scope: 'client' })).toBe(0.0002)

@@ -118,15 +118,17 @@ export interface Antialiasing {
  * very step meant to relieve it, to the whole canvas with no anti-aliasing at all: 78% more pixels
  * shaded, and every edge a staircase. A shed must never shade more pixels than what it sheds from.
  */
-export function antialiasFor(input: { effects: boolean; shedOfEffects: boolean; debug: number; aaMode: number; temporal: boolean; taauPreset: boolean; taauScale: number }): Antialiasing {
+export function antialiasFor(input: { effects: boolean; shedOfEffects: boolean; debug: number; aaMode: number; temporal: boolean; taauPreset: boolean; taauScale: number; upscaleAlone?: boolean }): Antialiasing {
   const on = (input.effects || input.shedOfEffects) && input.debug === 0
   const raw = on ? Math.max(0, Math.min(3, Math.round(Number(input.aaMode) || 0))) : 0
-  const presetTaau = raw === 0 && on && !input.temporal && input.taauPreset
+  // A level with no effects of its own may still draw small and upscale (post.upscaleAlone, #1041).
+  const alone = input.upscaleAlone === true && input.debug === 0
+  const presetTaau = raw === 0 && (on || alone) && !input.temporal && input.taauPreset
   const aaMode = presetTaau ? 3 : raw
   const isTaau = aaMode === 1 || aaMode === 3
   const scale = Number(input.taauScale)
   const taauScale = isTaau ? Math.max(0.5, Math.min(1, Math.round((Number.isFinite(scale) ? scale : 1) * 20) / 20)) : 1
-  return { aaMode, taauScale, temporalOn: on && (isTaau || (aaMode === 0 && input.temporal)) }
+  return { aaMode, taauScale, temporalOn: isTaau || (on && aaMode === 0 && input.temporal) }
 }
 
 /** Pixels the scene pass shades, as a share of the canvas's: the render scale squared. */

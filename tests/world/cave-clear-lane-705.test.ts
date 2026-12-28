@@ -14,6 +14,7 @@
  * carved rock is checked with the real collider and a Leviathan-sized box at every metre; placed
  * objects are checked as discs against the lane's plan footprint where they reach into its height.
  */
+import { LONG_SWEEPS, sweepName } from '../longSweeps'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { caveDripstoneDensity } from '../../src/world/terrain/caves/formations'
@@ -230,14 +231,23 @@ function laneFaults(data: TerrainData, ground: HeightSampler, c: CavernPlacement
     const cabin = new RAPIER.Cuboid(CABIN_HALF, (LANE_TOP - LEV_SHOULDER) / 2 + 0.01, LEV_HALF_L)
     const filter = groups(GROUP_ALL, GROUP_TERRAIN)
     const a = { x: 0, z: 0 }, b = { x: 0, z: 0 }, m = { x: 0, z: 0 }
-    /** True where a Leviathan-sized box centred at world (x, z), heading yaw, touches carved rock. */
+    /**
+     * True where a Leviathan-sized box centred at world (x, z), heading yaw, touches carved rock. It
+     * lies along the floor as the truck does: held level in a tunnel that falls 4 to 8 degrees its
+     * raised end reached half a metre into a roof no truck comes near (#542).
+     */
     const blockedAt = (x: number, z: number, yaw: number): boolean => {
       const fx = Math.sin(yaw), fz = Math.cos(yaw)
-      // The body rides on the highest of its ends and middle, so a crest or dip does not read as rock.
-      const floor = Math.max(ground.heightAt(x - fx * LEV_HALF_L, z - fz * LEV_HALF_L), ground.heightAt(x + fx * LEV_HALF_L, z + fz * LEV_HALF_L), ground.heightAt(x, z))
-      const rot = { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }
-      return Boolean(physics.intersectionWithShape({ x, y: floor + (LEV_SHOULDER + UNDER_GAP) / 2, z }, rot, body, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, filter))
-        || Boolean(physics.intersectionWithShape({ x, y: floor + (LANE_TOP + LEV_SHOULDER) / 2, z }, rot, cabin, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, filter))
+      const rear = ground.heightAt(x - fx * LEV_HALF_L, z - fz * LEV_HALF_L), front = ground.heightAt(x + fx * LEV_HALF_L, z + fz * LEV_HALF_L)
+      const tilt = Math.atan2(rear - front, 2 * LEV_HALF_L)
+      // It rides on the higher of its middle and the line between its ends, so a crest or dip does not read as rock.
+      const floor = Math.max(ground.heightAt(x, z), (rear + front) / 2)
+      const sy = Math.sin(yaw / 2), cy = Math.cos(yaw / 2), sx = Math.sin(tilt / 2), cx = Math.cos(tilt / 2)
+      const rot = { x: cy * sx, y: sy * cx, z: -sy * sx, w: cy * cx }
+      const touches = (box: RAPIER.Cuboid, up: number): boolean => Boolean(physics.intersectionWithShape(
+        { x: x + fx * Math.sin(tilt) * up, y: floor + Math.cos(tilt) * up, z: z + fz * Math.sin(tilt) * up },
+        rot, box, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, filter))
+      return touches(body, (LEV_SHOULDER + UNDER_GAP) / 2) || touches(cabin, (LANE_TOP + LEV_SHOULDER) / 2)
     }
 
     // 1. The carved rock: a Leviathan box at every metre of every lane touches no collider triangle.
@@ -424,10 +434,14 @@ function turnsRound(
 
 /** Worlds that between them hold every cave kind phases 1 to 4 place, the Moon's lava tubes included. */
 const WORLDS: readonly [string, number][] = [
-  ['archipelago', 7], ['archipelago', 8526], ['alpine', 7], ['alpine', 373048],
-  ['volcanic', 1], ['volcanic', 3], ['volcanic', 4], ['volcanic', 7],
-  ['ice', 7], ['desert', 7], ['swamp', 7], ['moon', 1], ['ares', 1], ['badlands', 3],
+  ['archipelago', 8526], ['alpine', 373048], ['volcanic', 1], ['moon', 1], ['badlands', 3],
+  // A knob of rock hung in a burrow's mouth here, at the height of a truck's windows.
+  ['badlands', 6],
+  ['archipelago', 7], ['alpine', 7], ['volcanic', 3], ['volcanic', 4], ['volcanic', 7],
+  ['ice', 7], ['desert', 7], ['swamp', 7], ['ares', 1],
 ]
+/** The first row blocks a beta; the rest run with the long sweeps, with the every-kind check (#1103). */
+const BLOCKING_WORLDS = 6
 
 describe('every cave keeps a clear lane for the widest vehicle (#705)', () => {
   it('the lane the caves are built to keep is wide enough for the widest vehicle', () => {
@@ -435,8 +449,8 @@ describe('every cave keeps a clear lane for the widest vehicle (#705)', () => {
     expect(LANE_TOP).toBeLessThanOrEqual(CLEAR_LANE_TOP)
   })
   const kinds = new Set<string>()
-  for (const [planet, seed] of WORLDS) {
-    it(`${planet} ${seed}`, () => {
+  for (const [i, [planet, seed]] of WORLDS.entries()) {
+    it.runIf(LONG_SWEEPS || i < BLOCKING_WORLDS)(sweepName(i >= BLOCKING_WORLDS, `${planet} ${seed}`), () => {
       applyPlanet(planet, seed, { nameSeed: 1 })
       snapSeaLevel()
       params.set(terrainCaves.def.id, 1)
@@ -454,8 +468,10 @@ describe('every cave keeps a clear lane for the widest vehicle (#705)', () => {
       expect(faults, faults.join('\n')).toEqual([])
     }, 120_000)
   }
-  it('the worlds above hold every cave kind', () => {
-    for (const k of ['cavern', 'through-tunnel', 'spring-outlet', 'submarine cave', 'coastal grotto', 'volcano-chamber', 'burrow', 'branch']) {
+  // Without this a blocking run would pass on worlds that had lost their caves.
+  it('the worlds that ran hold caves', () => { expect(kinds.size).toBeGreaterThan(0) })
+  it.runIf(LONG_SWEEPS)(sweepName(true, 'the worlds above hold every cave kind'), () => {
+    for (const k of ['cavern', 'through-tunnel', 'spring-outlet', 'submarine cave', 'coastal grotto', 'volcano-chamber', 'branch']) {
       expect([...kinds], k).toContain(k)
     }
   })

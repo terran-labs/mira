@@ -104,6 +104,7 @@ effect at once or after a reload). This table is written from the switch list in
 | `?post=off` | `off` | No post chain: the scene is drawn straight to the canvas, with Flat interface glass. | at once |
 | `?lowrest=1` | `1` | Hold the remaining Medium differences at their Low values: water ripple size, fog bank samples, ground cover and tyre mark life. | at once |
 | `?gfx=N` | `0` to `5` | Pin the quality level for this visit, as choosing it by hand does: 0 Minimal, 1 Low, 2 Medium, 3 High, 4 Cinematic, 5 Ultra. Nothing is saved unless you change a setting. In play the card's level picker does the same. | after a reload |
+| `?meet=ANIMAL` | `yeti`, `polar-bear`, `tortoise`, `glasswing`, `emberling`, `chime`, `capybara`, `manatee`, `mire-gecko`, `waft`, `garden-eel`, `octopus`, `pufferfish`, `whale-shark`, `bigfoot`, `elk`, `desert-lizard`, `lizard-surf`, `dust-skimmer`, `rust-tumbler` or `cyber` | Open `?meet=cyber` to drive the Standard Cybertruck on public Mars with cold-gas thrusters. Animal links open a planet card and start beside the animal: Yetis and polar bears on Glacial, tortoises, Glasswings, Emberlings and the Chime on Fire, capybaras, manatees, geckos and the Waft garden on Mire, garden eels, day octopuses, pufferfish and whale sharks on Tropic, Bigfoot and elk on Alpine, Desert lizards and leaf surfers on Desert, and dust skimmers and rust tumblers on Mars. The Yeti family is met together at its fire where it sits at one, the Chime near enough for it to answer, and the garden from the start of the way in to it. For the manatees the vehicle stays on shore while the camera dives; for garden eels, day octopuses, pufferfish and whale sharks the vehicle parks on the sand beside them while the camera opens underwater. The first picture is theirs, and the view goes back to the vehicle at the first touch of the controls. It chooses the start and does nothing after it: a reload resumes where you drove to. Whoever opens the room has the hour set to the best hour where they live, after dark for geckos; `&time=HH` asks for another hour there. Where none lives, the visit starts at the pad and the console says so. | after a reload |
 | `?shadowCascades=1` | `1` | One sun shadow cascade instead of the level's two or three. | after a reload |
 | `?shadowMap=512` | `512` | Shadow map size: Every sun shadow cascade 512 pixels square, whatever the level. | after a reload |
 | `?shadowMap=1024` | `1024` | Shadow map size: Every sun shadow cascade 1024 pixels square, whatever the level. | after a reload |
@@ -128,6 +129,13 @@ effect at once or after a reload). This table is written from the switch list in
 | `?blank=1` | `1` | Turn the blank-frame recorder on, with its counter on screen in play and a Test flash button that shows whether the recorder can see frames in this browser. | at once |
 | `?airVolume=0` | `0` | Vehicles, smoke, sparks and small props work out the distance haze, aerial light and fog banks in their own shaders, as the land does, instead of reading them from the shared air volume. Slower to prepare and to draw; for finding a fault in the volume. | after a reload |
 | `?pbrRocks=0` | `0` | Use the procedural granite, talus, lakebed and boulder shaders instead of the lazy-loaded KTX2 PBR terrain packs. | at once |
+| `?tapPipes=1` | `1` | World shaders built at the tap: Keep each planet's shader requests on this device and hand them to the browser at the next tap on it, so they are built during the flight down. The first entry to a planet still builds them after it. | after a reload |
+| `?tapPipes=0` | `0` | World shaders built at the tap: Never keep or hand over shader requests: every entry builds its shaders after the flight down. | after a reload |
+| `?ddgi=0` | `0` | Outdoor GI (DDGI): Disable 2-cascade toroidal DDGI outdoor global illumination at every level (zero DDGI shader code compiled). | after a reload |
+| `?ddgi=1` | `1` | Outdoor GI (DDGI): Force 2-cascade toroidal DDGI outdoor global illumination on at every WebGPU level for this visit. | after a reload |
+| `?gridStep=2` | `2` | Heightfield grid step: Generate a 2 m physical heightfield, Rapier collider and terrain atlas (1025x1025 on a 2048 m world) for this visit. | after a reload |
+| `?gridStep=4` | `4` | Heightfield grid step: Force the standard 4 m physical heightfield (513x513 on a 2048 m world) for this visit. | after a reload |
+| `?ownNumbers=1` | `1` | Move numbers that many places of the ground's shader share to neighbouring ones, by a few parts in a million, so some phones build that shader sooner. | after a reload |
 | `?frameCanary=1` | `1` | Count WebGPU command buffers the browser accepted but never ran, which shows on screen as a black frame and which Safari reports nowhere, in the same on-screen counter as ?blank=1 and in the report. It starts with the renderer. | after a reload |
 | `?hitchTrace=1` | `1` | Capture extra timing details for long frames. In Settings, open Diagnostics to copy the hitch log or download it as JSON. | after a reload |
 | `?frameProbe=1` | `1` | Read a grid of pixels back from the scene image and from the picture handed to the screen after every frame in play, and count frames where either is black, transparent or not a number, and frames where the sun shadow or exposure values are not finite, in the same on-screen counter as ?blank=1 and in the report. WebGPU only; it starts with the renderer. | after a reload |
@@ -153,6 +161,7 @@ Other switches for this visit:
 | `?voiceout=element` | `element` | Voice diagnostics: play received speech through a plain audio element at a fixed level instead of the game's spatial mix. |
 | `?voicelisten=1` | `1` | Voice diagnostics: join voice to listen only, with no microphone. |
 | `?voicerelay=1` | `1` | Voice diagnostics: connect to the voice server only through the TURN relay, to prove the relay path. |
+| `?voicedtx=0` | `0` | Voice diagnostics: keep sending a packet every 20 ms through silence, to compare against the default, which sends almost nothing while nobody speaks. |
 
 Voice needs no switch: it is a control in the Voice card for every player, off until the player turns it on.
 
@@ -163,7 +172,7 @@ Where to start and what to drive, used by invite links and automated checks:
 | `?world=CODE` | a world code, such as `mire.7` | Open that exact world. The lobby treats it as an invitation. |
 | `?planet=ID` and `?seed=N` | a planet recipe and a number | Build a world from that recipe and seed. |
 | `?room=NAME` | up to 64 characters | Join that multiplayer room instead of the public one. |
-| `?vehicle=KIND` | `buggy`, `jet`, `hovercraft` and the other kinds | Start in that vehicle. |
+| `?vehicle=KIND` | `buggy`, `jet`, `hovercraft` and the other kinds | Start in that vehicle. Change to another, and a reload keeps the one you are in. |
 | `?name=NAME` | up to 24 characters | Your name in the room. |
 | `?autoplay=1` | present | Skip the lobby and land at once. |
 | `?tap=0`, `?tap=1` | `0` or `1` | Skip, or require, the wait for a tap that lets sound start. |
@@ -185,7 +194,7 @@ device:
 | `?tune=1` | `1` | A panel of sliders for every "Lobby logo" setting (src/ui/brand/mira/logoTuner.ts, loaded only with this switch). |
 | `?mark=ID`, `?worlds=N` | a candidate mark; a count | Development builds only: a candidate wordmark, and a galaxy crowded with N repeats of each planet. |
 
-Open SolarForge at `/forge`, or go straight to a section with `/forge?section=vehicles`. From the game, the Sun still opens SolarForge and brings you back to the Galaxy when you close it.
+Open SolarForge at `/forge`, or go straight to a section with `/forge?section=vehicles`. Open Hidden Gems at `/forge?section=hidden-gems` to copy an invite for a wildlife encounter, a Cybertruck landing on Mars or a lab. From the game, the Sun still opens SolarForge and brings you back to the Galaxy when you close it.
 
 Existing `/?forge=…` links still work. Use `?forge=1` or `?forge=showcase` for **In This Build**. An unknown destination also opens In This Build.
 
@@ -194,13 +203,14 @@ Existing `/?forge=…` links still work. Use `?forge=1` or `?forge=showcase` for
 | `jet-headlights`, `buggy-headlights` | The corresponding headlight study in Vehicles. |
 | `hover-sub-morph`, `hover-sub` | The hovercraft submarine study. The default scheme is `mantle`. |
 | `planets`, `volcanoes` | The planet workbench, initially on the volcanic planet with the breached caldera. |
-| `vehicles`, `vegetation`, `creatures`, `structures`, `effects` | The matching section. |
+| `vehicles`, `vegetation`, `npcs`, `structures`, `effects` | The matching section. `creatures`, its former name, opens NPCs. |
 
 Append options to the destination, for example `/?forge=hover-sub-morph&scheme=mantle&morph=50` or `/?forge=planets&planet=volcanic&volcano=breached-caldera`.
 
 | Section or study | Optional parameters |
 | --- | --- |
-| Vegetation, Creatures, Structures, Effects | `item`, `biome`, `lineup` (0 or 1). |
+| Vegetation, NPCs, Structures, Effects | `item`, `biome`, `lineup` (0 or 1). |
+| Rey or one animal in NPCs | `item`, `pose`, `detail` (`near`, `middle` or `far`), `light` (`day` or `night`), `show` (`coat` or `skeleton`), and for an animal `shapes` (`desktop` or `phone`). An item that ends in “everybody” also takes `who`, the animal's name in the game, and `planet` where the family lives on more than one. |
 | Planets | `planet`, `volcano`, `camera`, `display`, `seed` (1 to 999998), `hour` (0 to 23.75), `roads` and `flows` (0 or 1). Terrain controls are `height`, `angle`, `sharpness`, `erosion`, `vents` and `depth`. |
 | Vehicles | `vehicle`, `group`, `design`. |
 | Jet headlights | `scheme`, `pair`, `angle`. |

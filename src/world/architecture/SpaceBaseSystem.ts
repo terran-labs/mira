@@ -7,21 +7,41 @@
  *  3. Gently swirling procedural interior biosphere atmosphere mist (1 transparent draw, WATER_RENDER_ORDER)
  *  4. GPU-instanced fluttering glowing butterflies (1 transparent instanced draw, WATER_RENDER_ORDER)
  *
- * Zero mid-play GPU shader builds (#408): all 4 shared materials are built once in the constructor
- * and yielded through `precompileMeshes()` / `precompileQualityMeshes()`.
+ * Zero mid-play GPU shader builds (#408): all 4 shared materials are built once in the constructor,
+ * and each is drawn once in the covered entry preparation whatever the world holds. A world shows
+ * its own bases for that where it has them. For any of the four it does not show (a world with no
+ * bases, or none with a garden) a hidden stand-in of a few triangles is drawn instead
+ * (`warmStandIns`), because a player can place a deck, a dome or a garden in build mode on any
+ * world (#542). The build-in sweep and the night lights are branches of the solid and glass
+ * materials, so they are warm with them.
  */
 import * as THREE from 'three/webgpu'
 import { renderGroup, uniform } from 'three/tsl'
 import type { System } from '../../core/Game'
+import { drain, type SliceStep } from '../../core/sliced'
 import type { RAPIER } from '../../core/physics'
 import { retire } from '../../core/retire'
+import { wrapDelta } from '../../../shared/wrap'
+import { faunaCelebration } from '../../../shared/faunaParams'
 import { horizonState, markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
+import { sameValue, type GroundTiles } from '../terrain/groundTiles'
+import { resolveActiveCelebration, type CelebrationCycle, type CelebrationId } from '../creatures/celebrations'
 import type { HeightSampler } from '../terrain/sampler'
 import { materializationPointOf, SPAWN_CLEARANCE } from '../terrain/spawn'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
+import { registerSunCover } from '../water/sunCover'
+import { onSeaSettled, seaLevel } from '../seaLevel'
+import { planCover } from './planCover'
 import { generateWorldSpaceBase } from './archetypes'
 import { gardenDesign } from './spaceBaseGardens'
+import {
+  applySpaceBaseHolidayPalette,
+  createSpaceBaseHolidayUniforms,
+  type SpaceBaseHolidayUniforms,
+} from './baseHolidayLamps'
+import { BEACON_KEY, BEACON_MIN_HEIGHT, basesNightLights, nightLevel } from './baseNight'
+import { ARRIVAL_KEY, buildArrival, buildArrivalGlow, buildArrivalSeconds, type ArrivalState } from './baseArrival'
 import { ARRIVAL_COURT_RADIUS, buildArrivalCourtPlan } from './arrivalCourt'
 import {
   buildBiosphereButterflyGeometry,
@@ -35,16 +55,22 @@ import { paletteForLook, type SpaceBasePlan } from './grammar'
 import {
   attachSpaceBaseCollider,
   removeSpaceBaseCollider,
+  solidParts,
   translateSpaceBaseCollider,
   buildGlassBuffer,
   buildMergedSolidBuffer,
+  mergedSolidBufferSteps,
   buildSpaceBaseGeometry,
+  spaceBaseGeometrySteps,
   type BaseDetail,
   type BuiltSpaceBase,
   type ColliderMeshData,
   type SpaceBaseLod,
 } from './meshBuilder'
 import type { SpaceBasePlacement } from './spaceBaseLayout'
+import { baseHumAt, baseHumSite, type BaseHumSample, type BaseHumSite } from './baseHum'
+import { buildSpaceBaseDdgiProxy } from './ddgiProxies'
+import type { DdgiSpaceBaseProxy } from '../../fx/gi/ToroidalDDGI'
 
 /** Base per-structure edge-distance LOD thresholds (m) and hysteresis half-bands (#552). */
 export const SPACE_BASE_LOD_THRESHOLDS = [
@@ -101,9 +127,31 @@ interface WorldRail {
   readonly minX: number; readonly maxX: number; readonly minZ: number; readonly maxZ: number
 }
 
+/** The piece a player has just placed, in world coordinates: its centre, its foot and its radius (m). */
+export interface BaseArrivalCue {
+  readonly x: number
+  readonly y: number
+  readonly z: number
+  readonly radius: number
+}
+
+const reducedMotion = (): boolean =>
+  typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+
 interface BaseEntry {
-  readonly placement: SpaceBasePlacement
+  placement: SpaceBasePlacement
+  /** Every reading of the ground its shape was made from: x, z and the height found there, one after another. */
+  readonly footing: number[]
+  /** The colour of its own glass. The first of the world's bases gives all of them theirs. */
+  readonly glass: string
   readonly isArrival: boolean
+  /** Built by a player in build mode (#542). Replaced on its own, without touching the world's bases. */
+  readonly player: boolean
+  readonly plan: SpaceBasePlan
+  /** Its stand-in for the light probes (#1339). */
+  proxy: DdgiSpaceBaseProxy
+  /** Where it hums (baseHum.ts), or null for a quiet one. */
+  readonly hum: BaseHumSite | null
   readonly root: THREE.Group
   readonly solidMeshes: [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh]
   readonly glassMeshes: [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null]
@@ -118,7 +166,7 @@ interface BaseEntry {
    * `colliderData`, which the arrival base never holds: its collider is attached straight from
    * its first build.
    */
-  rails: ColliderMeshData['rails'] | null
+  rails: ColliderMeshData['rails']
   readonly height: number
   currentLod: SpaceBaseLod
   colTileX: number
@@ -129,16 +177,53 @@ interface BaseEntry {
   readonly shDSq: number
 }
 
+/**
+ * How a base's glass is sorted against the water. A base on land is always above it, a fixed and
+ * free choice. The arrival court can stand in a shallow and a seabed dome's glass sits wholly
+ * under the sea (#542): those are sorted by where the camera is, so seen from under the sea the
+ * glass draws over the sea's underside, and seen from the air the sea draws over the glass.
+ */
+export function glassAcrossMode(p: Pick<SpaceBasePlacement, 'underSea'>, isArrival: boolean): 'auto' | 'above' {
+  return isArrival || p.underSea ? 'auto' : 'above'
+}
+
 export class SpaceBaseSystem implements System {
   private readonly group = new THREE.Group()
   private readonly clock = uniform(0).setGroup(renderGroup)
   private readonly glowGain = uniform(0.85).setGroup(renderGroup)
   private readonly glassTint = uniform(new THREE.Color(0x72d8ff)).setGroup(renderGroup)
+  // The build-in sweep (baseArrival.ts): one branch of the shared materials, off while look is 0.
+  private readonly arrivalLook = uniform(0).setGroup(renderGroup)
+  private readonly arrivalSeconds = uniform(1.1).setGroup(renderGroup)
+  private readonly arrivalGain = uniform(1).setGroup(renderGroup)
+  // Night lighting (baseNight.ts): 0 by day or with the setting off.
+  private readonly night = uniform(0).setGroup(renderGroup)
+  private nightSky = 0
+  /** Player bases whose newest piece is still arriving. */
+  private readonly arriving: THREE.Group[] = []
+  // Modest celebration-palette holiday lamps on active calendar nights (#1282, #1088, #1264).
+  private readonly holiday: SpaceBaseHolidayUniforms = createSpaceBaseHolidayUniforms()
+  private lastCelebrationMode = Number.NaN
+  private lastCelebrationMinute = -1
+  private cachedCelebration: CelebrationCycle | null = null
   private readonly solidMaterial: THREE.MeshStandardNodeMaterial
   private readonly glassMaterial: THREE.MeshStandardNodeMaterial
   private readonly mistMaterial: THREE.MeshBasicNodeMaterial
   private readonly butterflyMaterial: THREE.MeshBasicNodeMaterial
   private readonly entries: BaseEntry[] = []
+  private playerBases: readonly SpaceBasePlacement[] = []
+  private preview: THREE.Group | null = null
+  /** Hidden stand-ins for the shared materials this world's own bases do not draw. Made on first need. */
+  private warm: { group: THREE.Group; solid: THREE.Mesh; glass: THREE.Mesh; mist: THREE.Mesh; butterflies: THREE.Mesh } | null = null
+  /** Compact DDGI ray-tracing proxy volumes for every placed base (#1339): taken from what stands. */
+  private proxies: DdgiSpaceBaseProxy[] = []
+  /** Where the bases hum, for the audio (baseHum.ts): taken from what stands. */
+  private humSites: BaseHumSite[] = []
+  /** Takes back the shade the decks over water cast in the caustics (water/sunCover.ts). */
+  private releaseCover: (() => void) | null = null
+  /** What that shade was drawn from, so a stroke that left it alone does not redraw it. */
+  private cover: ReturnType<typeof planCover> = []
+  private readonly unsubscribeSea: () => void
   private readonly colPos = { x: 0, y: 0, z: 0 }
   private drawDistance = 1800
   private minLod: SpaceBaseLod = 0
@@ -165,14 +250,19 @@ export class SpaceBaseSystem implements System {
     private readonly sampler: HeightSampler,
     private readonly camera?: THREE.Camera,
     private readonly streamColliders = false,
+    deferBuild = false,
   ) {
     this.group.name = 'space-bases'
-    this.solidMaterial = createSpaceBaseSolidMaterial(this.clock, this.glowGain)
-    this.glassMaterial = createGeodesicGlassMaterial(this.glassTint, this.clock)
+    const arrival = { clock: this.clock, look: this.arrivalLook, seconds: this.arrivalSeconds, gain: this.arrivalGain, tint: this.glassTint }
+    this.solidMaterial = createSpaceBaseSolidMaterial(this.clock, this.glowGain, this.night, this.holiday, arrival)
+    this.glassMaterial = createGeodesicGlassMaterial(this.glassTint, this.clock, this.night, this.holiday, arrival)
     this.mistMaterial = createBiosphereMistMaterial(this.clock)
     this.butterflyMaterial = createBiosphereButterflyMaterial(this.clock)
+    this.syncCelebration()
     this.scene.add(this.group)
-    this.rebuild()
+    if (!deferBuild) this.rebuild()
+    // A sea moved in play floods or dries what stands under a deck.
+    this.unsubscribeSea = onSeaSettled(() => this.shadeWater())
   }
 
   setDrawDistance(distance: number): void {
@@ -220,6 +310,62 @@ export class SpaceBaseSystem implements System {
   setDaylight(daylight: number): void {
     const d = Math.max(0, Math.min(1, Number.isFinite(daylight) ? daylight : 0.5))
     this.glowGain.value = 1.45 - d * 0.83
+    this.nightSky = nightLevel(d)
+    this.night.value = this.nightSky * basesNightLights.value
+    this.syncCelebration()
+  }
+
+  /**
+   * Sync modest space-base holiday lamps (#1282) from the global #1264 celebration calendar.
+   * Zero allocations on steady frames: only re-queries the calendar when `fauna.celebration`
+   * changes, once per minute in auto mode, or when an explicit `date` is passed by tests.
+   */
+  syncCelebration(date?: Date): CelebrationCycle | null {
+    if (date !== undefined) {
+      this.cachedCelebration = resolveActiveCelebration(date).primary
+      this.lastCelebrationMode = Math.round(faunaCelebration.value)
+      this.lastCelebrationMinute = -1
+    } else {
+      const mode = Math.round(faunaCelebration.value)
+      if (mode < 0) {
+        this.cachedCelebration = null
+        this.lastCelebrationMode = mode
+      } else if (mode > 0) {
+        if (mode !== this.lastCelebrationMode) {
+          this.cachedCelebration = resolveActiveCelebration().primary
+          this.lastCelebrationMode = mode
+        }
+      } else {
+        const minute = Math.floor(Date.now() / 60_000)
+        if (mode !== this.lastCelebrationMode || minute !== this.lastCelebrationMinute) {
+          this.cachedCelebration = resolveActiveCelebration(new Date()).primary
+          this.lastCelebrationMode = mode
+          this.lastCelebrationMinute = minute
+        }
+      }
+    }
+    applySpaceBaseHolidayPalette(this.holiday, this.cachedCelebration, this.night.value,
+      paletteForLook(this.sampler.data.settings.look).id === 'moon')
+    return this.cachedCelebration
+  }
+
+  /** Read-only snapshot of the current holiday lamp uniform state (for tests and diagnostics). */
+  holidayLampState(): {
+    readonly activeId: CelebrationId | null
+    readonly strength: number
+    readonly primary: THREE.Color
+    readonly secondary: THREE.Color
+    readonly accent: THREE.Color
+    readonly glow: THREE.Color
+  } {
+    return {
+      activeId: this.holiday.activeId,
+      strength: this.holiday.strength.value,
+      primary: this.holiday.primary.value,
+      secondary: this.holiday.secondary.value,
+      accent: this.holiday.accent.value,
+      glow: this.holiday.glow.value,
+    }
   }
 
   /** Total active draw calls emitted by currently active space bases (at most 4 per station). */
@@ -241,36 +387,194 @@ export class SpaceBaseSystem implements System {
     return tris
   }
 
-  private clear(): void {
-    for (const entry of this.entries) {
-      entry.buildCtx = null
-      entry.colliderData = null
-      entry.rails = null
-      for (const sm of entry.solidMeshes) if (sm) sm.geometry.dispose()
-      for (const gm of entry.glassMeshes) {
-        if (!gm) continue
-        unregisterAcrossWater(gm)
-        gm.geometry.dispose()
-      }
-      if (entry.mistMesh) {
-        unregisterAcrossWater(entry.mistMesh)
-        entry.mistMesh.geometry.dispose()
-      }
-      if (entry.butterflyMesh) {
-        unregisterAcrossWater(entry.butterflyMesh)
-        entry.butterflyMesh.geometry.dispose()
-      }
-      this.group.remove(entry.root)
-      retire(entry.root)
-      if (entry.collider) removeSpaceBaseCollider(this.world, entry.collider)
-      entry.collider = null
+  /** How near the listener is to a base and whether they are under a dome (#850). Allocates nothing. */
+  humAt(p: { x: number; y: number; z: number }, out: BaseHumSample): BaseHumSample {
+    return baseHumAt(this.humSites, this.sampler.data.size, p.x, p.y, p.z, out)
+  }
+
+  /** Compact DDGI ray-tracing proxies for all placed Space Bases (#1339), a player's own among them. */
+  ddgiProxies(): readonly DdgiSpaceBaseProxy[] {
+    return this.proxies
+  }
+
+  private disposeEntry(entry: BaseEntry): void {
+    const arriving = this.arriving.indexOf(entry.root)
+    if (arriving >= 0) this.arriving.splice(arriving, 1)
+    entry.buildCtx = null
+    entry.colliderData = null
+    entry.rails = undefined
+    for (const sm of entry.solidMeshes) if (sm) sm.geometry.dispose()
+    for (const gm of entry.glassMeshes) {
+      if (!gm) continue
+      unregisterAcrossWater(gm)
+      gm.geometry.dispose()
     }
-    this.entries.length = 0
+    if (entry.mistMesh) {
+      unregisterAcrossWater(entry.mistMesh)
+      entry.mistMesh.geometry.dispose()
+    }
+    if (entry.butterflyMesh) {
+      unregisterAcrossWater(entry.butterflyMesh)
+      entry.butterflyMesh.geometry.dispose()
+    }
+    this.group.remove(entry.root)
+    retire(entry.root)
+    if (entry.collider) removeSpaceBaseCollider(this.world, entry.collider)
+    entry.collider = null
+  }
+
+  /** Call whenever what stands has changed. */
+  private resetPlacementCache(): void {
+    this.humSites = this.entries.flatMap(e => e.hum ?? [])
+    this.proxies = this.entries.map(e => e.proxy)
     this.syncX = Infinity
     this.syncZ = Infinity
     this.moverSyncTick = 0
     this.lastMoverCount = 0
     this.lastPlaceX = NaN
+  }
+
+  private clear(): void {
+    for (const entry of this.entries) this.disposeEntry(entry)
+    this.entries.length = 0
+    this.resetPlacementCache()
+  }
+
+  /**
+   * Replace the bases a player has built in this world (#542). Each placement carries its own
+   * plan. A placement object already shown keeps its meshes and collider, so an edit rebuilds
+   * only the island it touched. The world's own bases are never rebuilt here, and the shared
+   * materials are reused, so nothing new is compiled.
+   *
+   * `arrive` names the piece the player has just placed. Only then does the island that holds it
+   * play the build-in sweep, over that piece alone. A save loading, an undo, a world rebuild or
+   * any other call passes nothing and the bases are simply there.
+   */
+  /** The colliders of everything players built here, for asking what is solid (build/builtSolid.ts). */
+  playerColliders(): RAPIER.Collider[] {
+    const out: RAPIER.Collider[] = []
+    for (const e of this.entries) if (e.player && e.collider) out.push(...solidParts(e.collider))
+    return out
+  }
+
+  /** The colliders of everything built here that a vehicle can touch now: the planet's own bases and the player's. */
+  builtColliders(): RAPIER.Collider[] {
+    const out: RAPIER.Collider[] = []
+    for (const e of this.entries) if (e.collider) out.push(...solidParts(e.collider))
+    return out
+  }
+
+  setPlayerBases(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue): void {
+    this.playerBases = placements
+    const keep = new Set(placements)
+    const shown = new Set<SpaceBasePlacement>()
+    for (let i = this.entries.length - 1; i >= 0; i--) {
+      const entry = this.entries[i]
+      if (!entry.player) continue
+      if (keep.has(entry.placement)) { shown.add(entry.placement); continue }
+      this.disposeEntry(entry)
+      this.entries.splice(i, 1)
+    }
+    placements.forEach((p, i) => {
+      if (shown.has(p)) return
+      this.buildEntry(p, i, false, true)
+      if (arrive) this.beginArrival(this.entries[this.entries.length - 1], arrive)
+    })
+    this.group.visible = this.entries.length > 0
+    this.resetPlacementCache()
+    this.shadeWater()
+    markStaticCurveTree(this.group)
+    this.place()
+  }
+
+  /**
+   * Start the build-in sweep on a base just built around a newly placed piece. Does nothing when
+   * the look is off, the player asked for reduced motion, or the piece is not part of this base.
+   */
+  private beginArrival(entry: BaseEntry, cue: BaseArrivalCue): void {
+    this.syncArrivalParams()
+    if (this.arrivalLook.value < 0.5 || reducedMotion()) return
+    if (![cue.x, cue.y, cue.z, cue.radius].every(Number.isFinite) || !(cue.radius > 0)) return
+    const p = entry.placement
+    const dx = cue.x - p.x, dz = cue.z - p.z
+    if (Math.hypot(dx, dz) > (p.plan?.footprintRadius ?? p.footprintRadius) + cue.radius) return
+    // World to the base's own frame: the inverse of the turn buildEntry gives its root.
+    const cosY = Math.cos(p.yaw), sinY = Math.sin(p.yaw)
+    const lx = dx * cosY - dz * sinY, lz = dx * sinY + dz * cosY, foot = cue.y - p.y
+    // The sweep climbs the new piece, not the whole island: find the top of what stands in it.
+    let top = foot + 1
+    const position = (entry.solidMeshes[1] ?? entry.solidMeshes[3]).geometry.getAttribute('position')
+    const reach = (cue.radius + 0.5) ** 2
+    for (let v = 0; v < position.count; v++) {
+      const y = position.getY(v)
+      if (y > top && (position.getX(v) - lx) ** 2 + (position.getZ(v) - lz) ** 2 <= reach) top = y
+    }
+    const state: ArrivalState = { birth: this.clock.value, cylinder: new THREE.Vector4(lx, foot, lz, cue.radius), height: top - foot }
+    entry.root.userData[ARRIVAL_KEY] = state
+    this.arriving.push(entry.root)
+  }
+
+  private syncArrivalParams(): void {
+    this.arrivalLook.value = Math.round(buildArrival.value)
+    this.arrivalSeconds.value = buildArrivalSeconds.value
+    this.arrivalGain.value = buildArrivalGlow.value
+  }
+
+  /** A finished arrival leaves no trace: the base is then exactly as one loaded from a save. */
+  private settleArrivals(): void {
+    for (let i = this.arriving.length - 1; i >= 0; i--) {
+      const state = this.arriving[i].userData[ARRIVAL_KEY] as ArrivalState | undefined
+      if (state && this.clock.value - state.birth < this.arrivalSeconds.value) continue
+      delete this.arriving[i].userData[ARRIVAL_KEY]
+      this.arriving.splice(i, 1)
+    }
+  }
+
+  /**
+   * Show one plan that follows the player's cursor before it is placed. It is drawn with the
+   * same materials as a finished base and has no collider. Pass null to remove it.
+   */
+  setPreview(placement: SpaceBasePlacement | null): void {
+    if (this.preview) {
+      for (const child of this.preview.children) {
+        const mesh = child as THREE.Mesh
+        if (mesh.material === this.glassMaterial) unregisterAcrossWater(mesh)
+        mesh.geometry.dispose()
+      }
+      this.scene.remove(this.preview)
+      retire(this.preview)
+      this.preview = null
+    }
+    if (!placement?.plan) return
+    const cosY = Math.cos(placement.yaw), sinY = Math.sin(placement.yaw)
+    const ground = (lx: number, lz: number): number =>
+      this.sampler.heightAt(placement.x + lx * cosY + lz * sinY, placement.z - lx * sinY + lz * cosY) - placement.y
+    const built = buildSpaceBaseGeometry(placement.plan, 2, false, ground)
+    const root = new THREE.Group()
+    root.name = 'player-base-preview'
+    const solid = new THREE.Mesh(buildMergedSolidBuffer(built), this.solidMaterial)
+    solid.castShadow = false
+    solid.receiveShadow = true
+    root.add(solid)
+    const glassGeom = buildGlassBuffer(built)
+    if (glassGeom) {
+      const glass = new THREE.Mesh(glassGeom, this.glassMaterial)
+      glass.renderOrder = 3
+      registerAcrossWater(glass, glassAcrossMode(placement, false))
+      root.add(glass)
+    }
+    this.preview = root
+    this.scene.add(root)
+    this.movePreview(placement.x, placement.y, placement.z, placement.yaw)
+  }
+
+  /** Move the preview. World coordinates and a turn about the vertical. */
+  movePreview(x: number, y: number, z: number, yaw: number): void {
+    const root = this.preview
+    if (!root) return
+    root.position.set(x, y, z)
+    root.rotation.y = yaw
+    root.updateMatrixWorld(true)
   }
 
   private maybeReleaseBuildCtx(entry: BaseEntry): void {
@@ -285,15 +589,24 @@ export class SpaceBaseSystem implements System {
 
   /** Lazily build LOD0, LOD1, or LOD2 solid + glass meshes on demand when camera distance needs them (#151). */
   private ensureLod(entry: BaseEntry, lod: 0 | 1 | 2): void {
+    drain(this.ensureLodSteps(entry, lod))
+  }
+
+  private *ensureLodSteps(entry: BaseEntry, lod: 0 | 1 | 2): Generator<SliceStep, void> {
     if (entry.solidMeshes[lod] || !entry.buildCtx) return
     const ctx = entry.buildCtx
     // When building LOD1 for a streamed base, capture its collider buffers in the same pass so
     // collider activation never repeats buildSpaceBaseGeometry(plan, 1).
     const needCollider = lod === 1 && this.streamColliders && !entry.isArrival && !entry.colliderData
-    const built = buildSpaceBaseGeometry(ctx.plan, lod, needCollider, ctx.localGroundY, ctx.detail)
-    if (needCollider) { entry.colliderData = built.collider; entry.rails = built.collider?.rails ?? null }
-
-    const solidGeom = buildMergedSolidBuffer(built)
+    const built = yield* spaceBaseGeometrySteps(ctx.plan, lod, needCollider, ctx.localGroundY, ctx.detail)
+    yield
+    const solidGeom = yield* mergedSolidBufferSteps(built)
+    // Cleared, or built by a frame that could not wait, since this began.
+    if (entry.solidMeshes[lod] || !entry.buildCtx) { solidGeom.dispose(); return }
+    if (needCollider) {
+      entry.colliderData = built.collider
+      entry.rails = built.collider.rails
+    }
     const solidMesh = new THREE.Mesh(solidGeom, this.solidMaterial)
     solidMesh.name = `${entry.root.name}-solid-lod${lod}`
     solidMesh.castShadow = false
@@ -332,7 +645,7 @@ export class SpaceBaseSystem implements System {
     const ctx = entry.buildCtx!
     const built = buildSpaceBaseGeometry(ctx.plan, 1, true, ctx.localGroundY, ctx.detail)
     entry.colliderData = built.collider
-    entry.rails = built.collider?.rails ?? null
+    entry.rails = built.collider.rails
     this.maybeReleaseBuildCtx(entry)
     return entry.colliderData
   }
@@ -354,207 +667,313 @@ export class SpaceBaseSystem implements System {
     if (entry.butterflyMesh) entry.butterflyMesh.visible = lod <= 1
   }
 
-  rebuild(): void {
+  /**
+   * Build this world's bases. `changed` is where a reshape moved the ground (null: another world, so
+   * everything): a base with the same plan whose ramps and footings find the ground where it was keeps its
+   * meshes and its collider, so a vehicle parked on its deck never feels a stroke made beside it (#542).
+   */
+  rebuild(changed: GroundTiles | null = null): void {
+    drain(this.rebuildSteps(changed))
+  }
+
+  /** `rebuild`, a piece at a time. It pauses only where a base has nothing yet that `clear` would miss. */
+  *rebuildSteps(changed: GroundTiles | null = null): Generator<SliceStep, void> {
+    const old = changed ? this.entries.splice(0) : []
     this.clear()
     const secondary = this.sampler.data.spaceBases ?? []
     const arrival = this.arrivalPlacement()
     const placements = arrival ? [...secondary, arrival] : secondary
-    if (placements.length === 0) {
+    // Set before the early return: a world with no bases of its own must not keep the last
+    // world's glass tint for the pieces a player then builds on it.
+    const look = this.sampler.data.settings.look
+    this.glassTint.value.set(paletteForLook(look).glass)
+    if (placements.length === 0 && this.playerBases.length === 0) {
+      for (const entry of old) this.disposeEntry(entry)
       this.group.visible = false
+      this.shadeWater()
       return
     }
     this.group.visible = true
-    const look = this.sampler.data.settings.look
-    this.glassTint.value.set(paletteForLook(look).glass)
 
-    for (let i = 0; i < placements.length; i++) {
-      const p = placements[i]
-      const isArrival = p === arrival
-      const source = p.plan ?? (isArrival ? this.arrivalPlan(p) : generateWorldSpaceBase(p.archetype, p.look, p.seed))
-      const { plan, detail } = p.featured ? gardenDesign(p.featured.biome, source) : { plan: source, detail: undefined }
-      if (i === 0) this.glassTint.value.set(plan.palette.glass)
-      // Anchor every ground-entry ramp toe smoothly to actual world terrain height (#552).
-      // Arrival Court (#567) already computes its own wheel-track aprons inside arrivalPlan().
-      const cosY = Math.cos(p.yaw), sinY = Math.sin(p.yaw)
-      const localGroundY = isArrival ? undefined : (lx: number, lz: number): number => {
-        const wx = p.x + lx * cosY + lz * sinY
-        const wz = p.z - lx * sinY + lz * cosY
-        return this.sampler.heightAt(wx, wz) - p.y
-      }
-      const deferDistant = this.streamColliders && !isArrival
-      const root = new THREE.Group()
-      root.name = isArrival ? 'arrival-court' : `space-base-${p.archetype}-${i}`
-      root.position.set(p.x, p.y, p.z)
-      root.rotation.y = p.yaw
-      // A rigid pivot lifts distant road vertices off the curved planet by
-      // roughly distance² / (2R). The road and pad must bend with the ground.
-      if (!p.featured) root.userData.rigidCurveRoot = true
-
-      const acrossMode = isArrival ? 'auto' : 'above'
-      const solidList: [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null] = [null, null, null, null]
-      const glassList: [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null] = [null, null, null, null]
-      const lodTris: [number, number, number, number] = [0, 0, 0, 0]
-      let initLod: SpaceBaseLod
-      let refBuilt: BuiltSpaceBase
-      let collider: RAPIER.Collider | null = null
-      let rails: ColliderMeshData['rails'] | null = null
-
-      if (deferDistant) {
-        // Distant non-arrival station in streaming mode (#151): build only ultra-light LOD3 silhouette
-        // at boot; defer LOD1/LOD2 visuals and the FIX_INTERNAL_EDGES trimesh collider until needed.
-        const built3 = buildSpaceBaseGeometry(plan, 3, false, localGroundY, detail)
-        refBuilt = built3
-        initLod = 3
-        lodTris[3] = built3.triangleCount
-
-        const solidGeom = buildMergedSolidBuffer(built3)
-        const solidMesh = new THREE.Mesh(solidGeom, this.solidMaterial)
-        solidMesh.name = `${root.name}-solid-lod3`
-        solidMesh.castShadow = true
-        solidMesh.receiveShadow = true
-        solidMesh.visible = true
-        freezeMatrix(solidMesh)
-        root.add(solidMesh)
-        solidList[3] = solidMesh
-
-        const glassGeom = buildGlassBuffer(built3)
-        if (glassGeom) {
-          const glassMesh = new THREE.Mesh(glassGeom, this.glassMaterial)
-          glassMesh.name = `${root.name}-glass-lod3`
-          glassMesh.castShadow = false
-          glassMesh.receiveShadow = false
-          glassMesh.renderOrder = 3
-          glassMesh.visible = true
-          registerAcrossWater(glassMesh, acrossMode)
-          freezeMatrix(glassMesh)
-          root.add(glassMesh)
-          glassList[3] = glassMesh
-        }
-      } else {
-        // Build canonical LOD1 first with full Rapier physics collider; LOD2/3 reuse the exact collider.
-        // Hero LOD0 is deferred until quality allows minLod === 0 AND camera enters LOD0 distance (#151).
-        const built1 = buildSpaceBaseGeometry(plan, 1, true, localGroundY, detail)
-        const built2 = buildSpaceBaseGeometry(plan, 2, false, localGroundY, detail)
-        const built3 = buildSpaceBaseGeometry(plan, 3, false, localGroundY, detail)
-        const builtByLod = [null, built1, built2, built3] as const
-        refBuilt = built1
-        initLod = Math.max(1, this.minLod) as SpaceBaseLod
-        lodTris[1] = built1.triangleCount
-        lodTris[2] = built2.triangleCount
-        lodTris[3] = built3.triangleCount
-
-        for (let lod = 1; lod < 4; lod++) {
-          const b = builtByLod[lod]!
-          const solidGeom = buildMergedSolidBuffer(b)
-          const solidMesh = new THREE.Mesh(solidGeom, this.solidMaterial)
-          solidMesh.name = `${root.name}-solid-lod${lod}`
-          solidMesh.castShadow = lod === initLod
-          solidMesh.receiveShadow = true
-          solidMesh.visible = lod === initLod
-          freezeMatrix(solidMesh)
-          root.add(solidMesh)
-          solidList[lod] = solidMesh
-
-          let glassMesh: THREE.Mesh | null = null
-          const glassGeom = buildGlassBuffer(b)
-          if (glassGeom) {
-            glassMesh = new THREE.Mesh(glassGeom, this.glassMaterial)
-            glassMesh.name = `${root.name}-glass-lod${lod}`
-            glassMesh.castShadow = false
-            glassMesh.receiveShadow = false
-            glassMesh.renderOrder = 3
-            glassMesh.visible = lod === initLod
-            registerAcrossWater(glassMesh, acrossMode)
-            freezeMatrix(glassMesh)
-            root.add(glassMesh)
-          }
-          glassList[lod] = glassMesh
-        }
-        collider = attachSpaceBaseCollider(this.world, built1, { x: p.x, y: p.y, z: p.z }, p.yaw)
-        rails = built1.collider?.rails ?? null
-      }
-
-      // 3. Swirling procedural interior biosphere atmosphere mist (1 transparent draw call, LOD0..LOD2)
-      let mistMesh: THREE.Mesh | null = null
-      const mistGeom = buildBiosphereMistGeometry(refBuilt.biosphereDomes)
-      if (mistGeom) {
-        mistMesh = new THREE.Mesh(mistGeom, this.mistMaterial)
-        mistMesh.name = `${root.name}-mist`
-        mistMesh.castShadow = false
-        mistMesh.receiveShadow = false
-        mistMesh.renderOrder = 1
-        mistMesh.visible = initLod <= 2
-        registerAcrossWater(mistMesh, acrossMode)
-        freezeMatrix(mistMesh)
-        root.add(mistMesh)
-      }
-
-      // 4. GPU-instanced fluttering glowing butterflies inside every biosphere dome (1 draw call, LOD0..LOD1)
-      let butterflyMesh: THREE.Mesh | null = null
-      const butterflyGeom = buildBiosphereButterflyGeometry(refBuilt.biosphereDomes)
-      if (butterflyGeom) {
-        butterflyMesh = new THREE.Mesh(butterflyGeom, this.butterflyMaterial)
-        butterflyMesh.name = `${root.name}-butterflies`
-        butterflyMesh.castShadow = false
-        butterflyMesh.receiveShadow = false
-        butterflyMesh.frustumCulled = false
-        butterflyMesh.renderOrder = 2
-        butterflyMesh.visible = initLod <= 1
-        registerAcrossWater(butterflyMesh, acrossMode)
-        freezeMatrix(butterflyMesh)
-        root.add(butterflyMesh)
-      }
-
-      root.updateMatrix()
-      this.group.add(root)
-
-      const shD = 1040 + (p.plan?.footprintRadius ?? p.footprintRadius) + 24
-      const maxH = Math.max(24, refBuilt.bounds.max[1] + 4)
-
-      this.entries.push({
-        placement: p,
-        isArrival,
-        root,
-        solidMeshes: solidList as [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh],
-        glassMeshes: glassList,
-        lodTris,
-        buildCtx: { plan, acrossMode, localGroundY, detail },
-        mistMesh,
-        butterflyMesh,
-        collider,
-        colliderData: null,
-        rails,
-        height: maxH,
-        currentLod: initLod,
-        colTileX: collider ? p.x : NaN,
-        colTileZ: collider ? p.z : NaN,
-        topAngle: 0,
-        topAngleInvR: -1,
-        horizBase: 0,
-        shDSq: shD * shD,
-      })
+    const stood: (BaseEntry | undefined)[] = []
+    const stand = (p: SpaceBasePlacement, isArrival: boolean, player: boolean): BaseEntry | undefined => {
+      const at = old.findIndex(e => e.player === player && e.isArrival === isArrival && this.stands(e, p))
+      return at < 0 ? undefined : old.splice(at, 1)[0]
     }
-
+    if (changed) {
+      for (const p of placements) stood.push(stand(p, p === arrival, false))
+      for (const p of this.playerBases) stood.push(stand(p, false, true))
+    }
+    // Whatever moved goes before its replacement comes, so two colliders never share a place.
+    for (const entry of old) this.disposeEntry(entry)
+    // Those that stay are listed before the first pause, so a build closed early takes them down too.
+    const kept = new Map<SpaceBasePlacement, BaseEntry>()
+    const all = [...placements, ...this.playerBases]
+    all.forEach((p, i) => {
+      const entry = stood[i]
+      if (!entry) return
+      entry.placement = p
+      if (i === 0 && placements.length) this.glassTint.value.set(entry.glass)
+      this.entries.push(entry)
+      kept.set(p, entry)
+    })
+    for (let i = 0; i < all.length; i++) {
+      if (kept.has(all[i])) continue
+      const player = i >= placements.length
+      yield* this.entrySteps(all[i], player ? i - placements.length : i, all[i] === arrival, player)
+    }
+    // In the order they were asked for, as if all had been built now.
+    this.entries.sort((a, b) => all.indexOf(a.placement) - all.indexOf(b.placement))
+    this.resetPlacementCache()
+    this.shadeWater()
     markStaticCurveTree(this.group)
+    // What `place` is about to ask for, in pieces.
+    for (const entry of [...this.entries]) {
+      const lod = this.wantedLod(entry)
+      if (lod !== 3 && !entry.solidMeshes[lod]) yield* this.ensureLodSteps(entry, lod)
+    }
     this.place()
   }
 
+  /** True when what stands for `entry` is what `p` would build now: the same plan, and the ground where it was read. */
+  private stands(entry: BaseEntry, p: SpaceBasePlacement): boolean {
+    if (entry.placement !== p && !sameValue(entry.placement, p)) return false
+    const f = entry.footing
+    for (let i = 0; i < f.length; i += 3) if (this.sampler.heightAt(f[i], f[i + 1]) !== f[i + 2]) return false
+    return true
+  }
+
+  private buildEntry(p: SpaceBasePlacement, i: number, isArrival: boolean, player: boolean): void {
+    drain(this.entrySteps(p, i, isArrival, player))
+  }
+
+  /** One base. Everything slow is made before the first thing is registered anywhere, so a pause leaves nothing behind. */
+  private *entrySteps(p: SpaceBasePlacement, i: number, isArrival: boolean, player: boolean): Generator<SliceStep, void> {
+    const footing: number[] = []
+    const cosY = Math.cos(p.yaw), sinY = Math.sin(p.yaw)
+    const ground = (lx: number, lz: number): number => {
+      const wx = p.x + lx * cosY + lz * sinY
+      const wz = p.z - lx * sinY + lz * cosY
+      const h = this.sampler.heightAt(wx, wz)
+      footing.push(wx, wz, h)
+      return h - p.y
+    }
+    const source = p.plan ?? (isArrival ? buildArrivalCourtPlan(p.look, p.seed, ground) : generateWorldSpaceBase(p.archetype, p.look, p.seed))
+    const { plan, detail } = p.featured ? gardenDesign(p.featured.biome, source) : { plan: source, detail: undefined }
+    yield
+    if (i === 0 && !player) this.glassTint.value.set(plan.palette.glass)
+    // Anchor every ground-entry ramp toe smoothly to actual world terrain height (#552).
+    // Arrival Court (#567) already computes its own wheel-track aprons in its plan.
+    const localGroundY = isArrival ? undefined : ground
+    const deferDistant = this.streamColliders && !isArrival && !player
+    const root = new THREE.Group()
+    root.name = isArrival ? 'arrival-court' : player ? `player-base-${i}` : `space-base-${p.archetype}-${i}`
+    root.position.set(p.x, p.y, p.z)
+    root.rotation.y = p.yaw
+    // A rigid pivot lifts distant road vertices off the curved planet by
+    // roughly distance² / (2R). The road and pad must bend with the ground.
+    if (!p.featured) root.userData.rigidCurveRoot = true
+
+    const acrossMode = glassAcrossMode(p, isArrival)
+    const solidList: [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null] = [null, null, null, null]
+    const glassList: [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null] = [null, null, null, null]
+    const lodTris: [number, number, number, number] = [0, 0, 0, 0]
+    let initLod: SpaceBaseLod
+    let refBuilt: BuiltSpaceBase
+    let collider: RAPIER.Collider | null = null
+    let rails: ColliderMeshData['rails']
+
+    if (deferDistant) {
+      // Distant non-arrival station in streaming mode (#151): build only ultra-light LOD3 silhouette
+      // at boot; defer LOD1/LOD2 visuals and the FIX_INTERNAL_EDGES trimesh collider until needed.
+      const built3 = yield* spaceBaseGeometrySteps(plan, 3, false, localGroundY, detail)
+      yield
+      refBuilt = built3
+      initLod = 3
+      lodTris[3] = built3.triangleCount
+
+      const solidGeom = yield* mergedSolidBufferSteps(built3)
+      const solidMesh = new THREE.Mesh(solidGeom, this.solidMaterial)
+      solidMesh.name = `${root.name}-solid-lod3`
+      solidMesh.castShadow = true
+      solidMesh.receiveShadow = true
+      solidMesh.visible = true
+      freezeMatrix(solidMesh)
+      root.add(solidMesh)
+      solidList[3] = solidMesh
+
+      const glassGeom = buildGlassBuffer(built3)
+      if (glassGeom) {
+        const glassMesh = new THREE.Mesh(glassGeom, this.glassMaterial)
+        glassMesh.name = `${root.name}-glass-lod3`
+        glassMesh.castShadow = false
+        glassMesh.receiveShadow = false
+        glassMesh.renderOrder = 3
+        glassMesh.visible = true
+        registerAcrossWater(glassMesh, acrossMode)
+        freezeMatrix(glassMesh)
+        root.add(glassMesh)
+        glassList[3] = glassMesh
+      }
+    } else {
+      // Build canonical LOD1 first with full Rapier physics collider; LOD2/3 reuse the exact collider.
+      // Hero LOD0 is deferred until quality allows minLod === 0 AND camera enters LOD0 distance (#151).
+      const built1 = yield* spaceBaseGeometrySteps(plan, 1, true, localGroundY, detail)
+      yield
+      const built2 = yield* spaceBaseGeometrySteps(plan, 2, false, localGroundY, detail)
+      yield
+      const built3 = yield* spaceBaseGeometrySteps(plan, 3, false, localGroundY, detail)
+      yield
+      const builtByLod = [null, built1, built2, built3] as const
+      refBuilt = built1
+      initLod = Math.max(1, this.minLod) as SpaceBaseLod
+      lodTris[1] = built1.triangleCount
+      lodTris[2] = built2.triangleCount
+      lodTris[3] = built3.triangleCount
+
+      const solids: THREE.BufferGeometry[] = []
+      for (let lod = 1; lod < 4; lod++) {
+        solids[lod] = yield* mergedSolidBufferSteps(builtByLod[lod]!)
+        yield
+      }
+      for (let lod = 1; lod < 4; lod++) {
+        const b = builtByLod[lod]!
+        const solidGeom = solids[lod]
+        const solidMesh = new THREE.Mesh(solidGeom, this.solidMaterial)
+        solidMesh.name = `${root.name}-solid-lod${lod}`
+        solidMesh.castShadow = lod === initLod
+        solidMesh.receiveShadow = true
+        solidMesh.visible = lod === initLod
+        freezeMatrix(solidMesh)
+        root.add(solidMesh)
+        solidList[lod] = solidMesh
+
+        let glassMesh: THREE.Mesh | null = null
+        const glassGeom = buildGlassBuffer(b)
+        if (glassGeom) {
+          glassMesh = new THREE.Mesh(glassGeom, this.glassMaterial)
+          glassMesh.name = `${root.name}-glass-lod${lod}`
+          glassMesh.castShadow = false
+          glassMesh.receiveShadow = false
+          glassMesh.renderOrder = 3
+          glassMesh.visible = lod === initLod
+          registerAcrossWater(glassMesh, acrossMode)
+          freezeMatrix(glassMesh)
+          root.add(glassMesh)
+        }
+        glassList[lod] = glassMesh
+      }
+      rails = built1.collider.rails
+      collider = attachSpaceBaseCollider(this.world, built1, { x: p.x, y: p.y, z: p.z }, p.yaw)
+    }
+
+    // 3. Swirling procedural interior biosphere atmosphere mist (1 transparent draw call, LOD0..LOD2)
+    let mistMesh: THREE.Mesh | null = null
+    const mistGeom = buildBiosphereMistGeometry(refBuilt.biosphereDomes)
+    if (mistGeom) {
+      mistMesh = new THREE.Mesh(mistGeom, this.mistMaterial)
+      mistMesh.name = `${root.name}-mist`
+      mistMesh.castShadow = false
+      mistMesh.receiveShadow = false
+      mistMesh.renderOrder = 1
+      mistMesh.visible = initLod <= 2
+      registerAcrossWater(mistMesh, acrossMode)
+      freezeMatrix(mistMesh)
+      root.add(mistMesh)
+    }
+
+    // 4. GPU-instanced fluttering glowing butterflies inside every biosphere dome (1 draw call, LOD0..LOD1)
+    let butterflyMesh: THREE.Mesh | null = null
+    const butterflyGeom = buildBiosphereButterflyGeometry(refBuilt.biosphereDomes, plan.palette)
+    if (butterflyGeom) {
+      butterflyMesh = new THREE.Mesh(butterflyGeom, this.butterflyMaterial)
+      butterflyMesh.name = `${root.name}-butterflies`
+      butterflyMesh.castShadow = false
+      butterflyMesh.receiveShadow = false
+      butterflyMesh.frustumCulled = false
+      butterflyMesh.renderOrder = 2
+      butterflyMesh.visible = initLod <= 1
+      registerAcrossWater(butterflyMesh, acrossMode)
+      freezeMatrix(butterflyMesh)
+      root.add(butterflyMesh)
+    }
+
+    // The beacon stands on the base's tallest point, read from its lightest mesh.
+    const outline = solidList[3]!.geometry.getAttribute('position')
+    let peak = 0
+    for (let v = 1; v < outline.count; v++) if (outline.getY(v) > outline.getY(peak)) peak = v
+    if (outline.count > 0 && outline.getY(peak) >= BEACON_MIN_HEIGHT) {
+      const reach = Math.max(40, (p.plan?.footprintRadius ?? p.footprintRadius) * 1.2)
+      root.userData[BEACON_KEY] = new THREE.Vector4(outline.getX(peak), outline.getY(peak), outline.getZ(peak), reach)
+    }
+
+    root.updateMatrix()
+    this.group.add(root)
+
+    const shD = 1040 + (p.plan?.footprintRadius ?? p.footprintRadius) + 24
+    const maxH = Math.max(24, refBuilt.bounds.max[1] + 4)
+
+    const hum = baseHumSite(p, plan)
+    this.entries.push({
+      placement: p,
+      footing,
+      glass: plan.palette.glass,
+      isArrival,
+      player,
+      plan,
+      proxy: buildSpaceBaseDdgiProxy(p, plan),
+      // What a player builds hums once somebody could live in it: a ramp on its own has no machinery.
+      hum: !player || hum?.domes.length ? hum : null,
+      root,
+      solidMeshes: solidList as [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh],
+      glassMeshes: glassList,
+      lodTris,
+      buildCtx: { plan, acrossMode, localGroundY, detail },
+      mistMesh,
+      butterflyMesh,
+      collider,
+      colliderData: null,
+      rails,
+      height: maxH,
+      currentLod: initLod,
+      colTileX: collider ? p.x : NaN,
+      colTileZ: collider ? p.z : NaN,
+      topAngle: 0,
+      topAngleInvR: -1,
+      horizBase: 0,
+      shDSq: shD * shD,
+    })
+  }
+
+  /** The level of detail `place` gives a base from where the camera is now. */
+  private wantedLod({ placement: p, currentLod }: BaseEntry): SpaceBaseLod {
+    const cam = this.camera?.position
+    if (!cam) return currentLod
+    const size = this.sampler.data.size
+    const distance = Math.hypot(wrapDelta(p.x, cam.x, size), wrapDelta(p.z, cam.z, size))
+    return selectSpaceBaseLod(Math.max(0, distance - (p.plan?.footprintRadius ?? p.footprintRadius) * 0.5), currentLod, this.minLod, this.lodScale)
+  }
+
+  /** Give every deck, ramp and bridge with water under it now its shade in the caustics, in place of what had it before. */
+  private shadeWater(): void {
+    const sea = seaLevel()
+    const cover = this.entries.flatMap(e => planCover(e.placement, e.plan, (x, z) => this.sampler.heightAt(x, z) < sea))
+    if (sameValue(cover, this.cover)) return
+    this.cover = cover
+    this.releaseCover?.()
+    this.releaseCover = cover.length > 0 ? registerSunCover({ pieces: add => { for (const p of cover) add(p.outline, p.grow, p.underside) } }) : null
+  }
+
   private arrivalPlacement(): SpaceBasePlacement | null {
-    const { settings, seed } = this.sampler.data
-    if (!settings.arrivalCourt) return null
+    const { settings, seed, spaceBases } = this.sampler.data
+    // Planet arrival puts its own base at the pad. An old link that names only the court gets one base, not two.
+    if (!settings.arrivalCourt || spaceBases?.[0]?.featured) return null
     const pad = materializationPointOf(this.sampler)
     return {
       x: pad.x, y: pad.y - SPAWN_CLEARANCE, z: pad.z, yaw: pad.heading,
       archetype: 'geodesic-overpass', look: settings.look, seed,
       footprintRadius: ARRIVAL_COURT_RADIUS, plinthRadius: 0,
     }
-  }
-
-  private arrivalPlan(p: SpaceBasePlacement) {
-    const cos = Math.cos(p.yaw), sin = Math.sin(p.yaw)
-    return buildArrivalCourtPlan(p.look, p.seed, (x, z) =>
-      this.sampler.heightAt(p.x + x * cos + z * sin, p.z - x * sin + z * cos) - p.y,
-    )
   }
 
   /** Shift and stream Rapier colliders around the player and movers (`keepSeam()`). */
@@ -798,52 +1217,98 @@ export class SpaceBaseSystem implements System {
     }
   }
 
-  /** Covered entry warm-up (#408): yield one representative mesh per unique material. */
+  /**
+   * Covered entry warm-up (#408): one mesh per shared material, always all four. The world's own
+   * base is used where it draws that material; a hidden stand-in otherwise, so the first piece a
+   * player places on a world without bases builds no pipeline in view (#542).
+   */
   *precompileMeshes(): Iterable<THREE.Mesh> {
-    if (this.entries.length === 0) return
     const first = this.entries[0]
-    yield first.solidMeshes[first.currentLod] ?? first.solidMeshes[3]
+    const solid = first ? (first.solidMeshes[first.currentLod] ?? first.solidMeshes[3]) : null
     const glassEntry = this.entries.find(e => e.glassMeshes[e.currentLod] ?? e.glassMeshes[3])
     const glass = glassEntry ? (glassEntry.glassMeshes[glassEntry.currentLod] ?? glassEntry.glassMeshes[3]) : null
-    if (glass) yield glass
     const mist = this.entries.find(e => e.mistMesh)?.mistMesh
-    if (mist) yield mist
     const butterflies = this.entries.find(e => e.butterflyMesh)?.butterflyMesh
-    if (butterflies) yield butterflies
+    yield solid ?? this.warmStandIns().solid
+    yield glass ?? this.warmStandIns().glass
+    yield mist ?? this.warmStandIns().mist
+    yield butterflies ?? this.warmStandIns().butterflies
+  }
+
+  /**
+   * A hidden few-triangle mesh for each shared material, built from the same buffers a real base
+   * uses so it compiles the same pipelines. It is never visible in play: only the covered
+   * preparation draw shows it. One small open dome is meshed at the lightest level of detail.
+   */
+  private warmStandIns(): NonNullable<SpaceBaseSystem['warm']> {
+    if (this.warm) return this.warm
+    const plan: SpaceBasePlan = {
+      archetype: 'geodesic-overpass', title: 'Warm-up', subtitle: '', seed: 1,
+      palette: paletteForLook(this.sampler.data.settings.look),
+      primitives: [{ kind: 'dome', x: 0, y: 0, z: 0, radius: 2, subdivisions: 1 }],
+      footprintRadius: 2, scaleVehiclePose: { x: 0, y: 0, z: 0, yaw: 0 },
+    }
+    const built = buildSpaceBaseGeometry(plan, 3, false)
+    const anchor = [{ x: 0, y: 0, z: 0, radius: 2, seed: 1, butterflies: 1, mistColor: plan.palette.mist }]
+    const group = new THREE.Group()
+    group.name = 'space-base-warm-up'
+    group.visible = false
+    const mesh = (geometry: THREE.BufferGeometry, material: THREE.Material, renderOrder: number, receiveShadow: boolean): THREE.Mesh => {
+      const m = new THREE.Mesh(geometry, material)
+      m.castShadow = false
+      m.receiveShadow = receiveShadow
+      m.renderOrder = renderOrder
+      m.frustumCulled = false
+      if (renderOrder > 0) registerAcrossWater(m, 'above')
+      group.add(m)
+      return m
+    }
+    // The same shadow flags and draw order as buildEntry gives the real meshes.
+    const solid = mesh(buildMergedSolidBuffer(built), this.solidMaterial, 0, true)
+    solid.castShadow = true
+    this.warm = {
+      group,
+      solid,
+      glass: mesh(buildGlassBuffer(built) ?? new THREE.BufferGeometry(), this.glassMaterial, 3, false),
+      mist: mesh(buildBiosphereMistGeometry(anchor) ?? new THREE.BufferGeometry(), this.mistMaterial, 1, false),
+      butterflies: mesh(buildBiosphereButterflyGeometry(anchor) ?? new THREE.BufferGeometry(), this.butterflyMaterial, 2, false),
+    }
+    this.scene.add(group)
+    return this.warm
   }
 
   private readonly worldRails = new WeakMap<object, { x: number; y: number; z: number; lines: WorldRail[] }>()
   private readonly railsOut: WorldRail[] = []
 
   /**
-   * Guard rails near (x, z) in world space, for the hoverboard grind experiment (#880). Read-only:
-   * it reports the rails of bases whose collider data already exists and builds nothing.
+   * Read the rails of attached colliders only. The result list is reused on the next query.
    */
   railsNear(x: number, z: number, radius: number): readonly WorldRail[] {
     const found = this.railsOut
     found.length = 0
     for (const entry of this.entries) {
       const rails = entry.rails
-      if (!rails?.length) continue
-      const at = entry.root.position
+      if (!entry.collider || !rails?.length) continue
+      // Use the physical tile. The camera can draw another copy across a world seam.
+      const { colTileX: x0, colTileZ: z0, placement: { y: y0 } } = entry
       const reach = entry.placement.footprintRadius + radius
-      if ((at.x - x) ** 2 + (at.z - z) ** 2 > reach * reach) continue
+      if ((x0 - x) ** 2 + (z0 - z) ** 2 > reach * reach) continue
       let world = this.worldRails.get(rails)
-      // A base drawn at another image of a wrapping world gets new lines there.
-      if (!world || world.x !== at.x || world.y !== at.y || world.z !== at.z) {
+      // Recompute only when a wrapped collider moves.
+      if (!world || world.x !== x0 || world.y !== y0 || world.z !== z0) {
         const c = Math.cos(entry.placement.yaw), s = Math.sin(entry.placement.yaw)
         const lines = rails.map((rail): WorldRail => {
           const points = new Float32Array(rail.points.length)
           let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
           for (let i = 0; i < points.length; i += 3) {
             const lx = rail.points[i], lz = rail.points[i + 2]
-            const wx = at.x + lx * c + lz * s, wz = at.z - lx * s + lz * c
-            points[i] = wx; points[i + 1] = at.y + rail.points[i + 1]; points[i + 2] = wz
+            const wx = x0 + lx * c + lz * s, wz = z0 - lx * s + lz * c
+            points[i] = wx; points[i + 1] = y0 + rail.points[i + 1]; points[i + 2] = wz
             minX = Math.min(minX, wx); maxX = Math.max(maxX, wx); minZ = Math.min(minZ, wz); maxZ = Math.max(maxZ, wz)
           }
           return { points, closed: rail.closed, minX, maxX, minZ, maxZ }
         })
-        world = { x: at.x, y: at.y, z: at.z, lines }
+        world = { x: x0, y: y0, z: z0, lines }
         this.worldRails.set(rails, world)
       }
       for (const line of world.lines) {
@@ -861,11 +1326,27 @@ export class SpaceBaseSystem implements System {
   update(dt: number): void {
     if (this.entries.length === 0) return
     if (Number.isFinite(dt) && dt > 0) this.clock.value += dt
+    this.syncArrivalParams()
+    this.night.value = this.nightSky * basesNightLights.value
+    if (this.arriving.length) this.settleArrivals()
+    this.syncCelebration()
     this.place()
   }
 
   dispose(): void {
+    this.setPreview(null)
+    this.unsubscribeSea()
+    this.releaseCover?.()
+    this.releaseCover = null
     this.clear()
+    if (this.warm) {
+      this.scene.remove(this.warm.group)
+      for (const m of [this.warm.solid, this.warm.glass, this.warm.mist, this.warm.butterflies]) {
+        unregisterAcrossWater(m)
+        m.geometry.dispose()
+      }
+      this.warm = null
+    }
     this.solidMaterial.dispose()
     this.glassMaterial.dispose()
     this.mistMaterial.dispose()

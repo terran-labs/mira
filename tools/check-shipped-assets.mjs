@@ -29,12 +29,6 @@ export const VEHICLE_GLB = /^assets\/vehicles\/[a-z0-9-]+\.[A-Za-z0-9_-]{8,}\.gl
  * arrays under assets/terrain/<slug>.<hash>.ktx2 (lazy-loaded per biome, 1 shader binding).
  */
 export const TERRAIN_KTX2 = /^assets\/terrain\/[a-z0-9-]+\.[A-Za-z0-9_-]{8,}\.ktx2$/
-/**
- * Biome Hero Cliff Kit assets (#762): lazy-loaded, texture-free meshopt cliff-face GLBs and
- * compact 2-to-8-layer normal/AO KTX2 arrays under assets/terrain/cliffs/.
- */
-export const TERRAIN_CLIFF_GLB = /^assets\/terrain\/cliffs\/[a-z0-9-]+\.[A-Za-z0-9_-]{8,}\.glb$/
-export const TERRAIN_CLIFF_KTX2 = /^assets\/terrain\/cliffs\/[a-z0-9-]+\.[A-Za-z0-9_-]{8,}\.ktx2$/
 /** Lazy-loaded Basis Universal transcoder assets emitted beside biome KTX2 terrain packs (#762). */
 export const TERRAIN_BASIS = /^assets\/terrain\/basis\/basis_transcoder\.(js|wasm)$/
 export const AUDIO = /\.(mp3|wav|ogg|oga|opus|m4a|aac|flac|aiff?|wma|mid|midi|weba)$/i
@@ -66,37 +60,6 @@ export function inspectTerrainKtx2(buf) {
   }
   if (depth !== 0) problems.push(`pixelDepth ${depth} must be 0 (2D array)`)
   if (layers !== 8) problems.push(`layerCount ${layers} must be 8 (4 albedo + 4 normal/roughness)`)
-  if (faces !== 1) problems.push(`faceCount ${faces} must be 1`)
-  if (levels < 8) problems.push(`levelCount ${levels} must be >= 8 (full mip chain required)`)
-  if (supercomp !== 1 && supercomp !== 2) {
-    problems.push(`unsupported supercompressionScheme ${supercomp} (expected 1 BasisLZ/ETC1S or 2 Zstd/UASTC)`)
-  }
-  return problems
-}
-
-/**
- * Inspect a KTX2 binary header for biome Hero Cliff Kit compliance (#762):
- *   - valid 12-byte KTX2 identifier
- *   - 2D texture array with pixelDepth === 0, faceCount === 1, layerCount in 2..8
- *   - dimensions <= 1024x1024 with full mip chain (levelCount >= 8)
- *   - compressed with BasisLZ/ETC1S (1) or UASTC+Zstd (2)
- */
-export function inspectTerrainCliffKtx2(buf) {
-  if (!Buffer.isBuffer(buf) || buf.length < 48) return ['truncated or invalid KTX2 header']
-  if (!buf.subarray(0, 12).equals(KTX2_MAGIC)) return ['invalid KTX2 magic identifier']
-  const width = buf.readUInt32LE(20)
-  const height = buf.readUInt32LE(24)
-  const depth = buf.readUInt32LE(28)
-  const layers = buf.readUInt32LE(32)
-  const faces = buf.readUInt32LE(36)
-  const levels = buf.readUInt32LE(40)
-  const supercomp = buf.readUInt32LE(44)
-  const problems = []
-  if (width === 0 || height === 0 || width > 1024 || height > 1024) {
-    problems.push(`dimensions ${width}x${height} outside allowed 1..1024 range`)
-  }
-  if (depth !== 0) problems.push(`pixelDepth ${depth} must be 0 (2D array)`)
-  if (layers < 2 || layers > 8) problems.push(`layerCount ${layers} outside allowed 2..8 range`)
   if (faces !== 1) problems.push(`faceCount ${faces} must be 1`)
   if (levels < 8) problems.push(`levelCount ${levels} must be >= 8 (full mip chain required)`)
   if (supercomp !== 1 && supercomp !== 2) {
@@ -217,7 +180,7 @@ export function findForbidden(dir, allow = []) {
     // each passed this check. They are what a judge is promised, so they are not re-judged.
     if (name.startsWith('v/')) continue
     if (GLB.test(name)) {
-      if (VEHICLE_GLB.test(name) || TERRAIN_CLIFF_GLB.test(name)) {
+      if (VEHICLE_GLB.test(name)) {
         const buf = readFileSync(path)
         const problems = inspectVehicleGlb(buf)
         if (problems.length === 0) continue
@@ -232,9 +195,9 @@ export function findForbidden(dir, allow = []) {
     }
     const kind = AUDIO.test(name) ? audio : IMAGE.test(name) ? images : null
     if (!kind) continue
-    if (kind === images && (TERRAIN_KTX2.test(name) || TERRAIN_CLIFF_KTX2.test(name))) {
+    if (kind === images && TERRAIN_KTX2.test(name)) {
       const buf = readFileSync(path)
-      const problems = TERRAIN_CLIFF_KTX2.test(name) ? inspectTerrainCliffKtx2(buf) : inspectTerrainKtx2(buf)
+      const problems = inspectTerrainKtx2(buf)
       if (problems.length === 0) continue
       if (allow.includes(name)) waived.push({ path: name, bytes: buf.length })
       else images.push({ path: name, bytes: buf.length, reason: problems.join('; ') })

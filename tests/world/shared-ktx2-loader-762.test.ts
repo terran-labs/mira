@@ -1,7 +1,7 @@
 /**
  * Shared KTX2Loader singleton invariants (#762):
- *  - Concurrent terrain PBR pack (`pbrTerrainPackLoad.ts`) and Hero Cliff Kit (`heroCliffKitLoad.ts`)
- *    loads share strictly ONE KTX2Loader instance per renderer, never trigger Three.js's
+ *  - Concurrent terrain PBR pack loads (`pbrTerrainPackLoad.ts`, both tiers at once) share strictly
+ *    ONE KTX2Loader instance per renderer, never trigger Three.js's
  *    "Multiple active KTX2 loaders" warning, and never dispose the shared loader mid-session.
  *  - Switching to a new renderer disposes the previous loader before creating the replacement so
  *    active loader count stays <= 1 at all times.
@@ -59,19 +59,8 @@ vi.mock('three/addons/loaders/KTX2Loader.js', () => {
   return { KTX2Loader: FakeKTX2Loader }
 })
 
-vi.mock('../../src/vehicles/skins/meshoptGlb', () => ({
-  loadMeshoptGlb: vi.fn(async () => {
-    const geo = new THREE.BoxGeometry(1, 1, 1)
-    const mesh = new THREE.Mesh(geo)
-    const scene = new THREE.Group()
-    scene.add(mesh)
-    return { scene }
-  }),
-}))
-
 import { disposeSharedKtx2Loader, getSharedKtx2Loader } from '../../src/world/terrain/sharedKtx2Loader'
 import { fetchAndTranscodeTerrainPack } from '../../src/world/terrain/pbrTerrainPackLoad'
-import { fetchAndDecodeHeroCliffKit } from '../../src/world/terrain/heroCliffKitLoad'
 
 describe('Shared KTX2Loader singleton (#762)', () => {
   const prevWindow = (globalThis as { window?: unknown }).window
@@ -101,17 +90,17 @@ describe('Shared KTX2Loader singleton (#762)', () => {
     vi.restoreAllMocks()
   })
 
-  it('constructs strictly 1 KTX2Loader across concurrent terrainPbr + heroCliffKit loads with 0 warnings', async () => {
+  it('constructs strictly 1 KTX2Loader across concurrent terrain pack loads with 0 warnings', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const renderer = { isWebGPURenderer: true, hasFeature: () => true } as unknown as THREE.WebGPURenderer
 
-    const [pack, kit] = await Promise.all([
+    const [pack, other] = await Promise.all([
       fetchAndTranscodeTerrainPack('alpine', 'mobile', renderer),
-      fetchAndDecodeHeroCliffKit('alpine', 'mobile', renderer),
+      fetchAndTranscodeTerrainPack('alpine', 'desktop', renderer),
     ])
 
     expect(pack.texture).toBeDefined()
-    expect(kit.mapsTexture).toBeDefined()
+    expect(other.texture).toBeDefined()
     expect(tracker.constructed).toBe(1)
     expect(tracker.detectSupportCalls).toBe(1)
     expect(tracker.transcoderPaths).toEqual(['https://mira.test/assets/terrain/basis/'])

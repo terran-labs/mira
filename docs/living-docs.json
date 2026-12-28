@@ -7,13 +7,20 @@
       "generated": [
         "levels",
         "presets",
+        "mobileLevels",
+        "mobilePresets",
         "axis",
-        "terrainRings"
+        "phoneScene",
+        "terrainRings",
+        "lodTransition",
+        "buildSize"
       ],
       "watches": [
         "src/core/quality.ts",
         "src/core/thermal.ts",
         "shared/terrainLod.ts",
+        "src/world/lod/lodTransitions.ts",
+        "src/world/lod/lodFadeNode.ts",
         "src/world/terrain/clipmap.ts",
         "src/world/terrain/clipmapGrid.ts",
         "src/world/terrain/clipmapLattice.ts",
@@ -33,7 +40,27 @@
         "tools/quality-frame-cost.mjs",
         "tools/perf-baseline.mjs",
         "ops/RELEASE-PERFORMANCE.md",
-        ".claude/skills/mira-performance/SKILL.md"
+        ".claude/skills/mira-performance/SKILL.md",
+        "tools/build-size-check.mjs"
+      ]
+    },
+    {
+      "path": "docs/TEST-STANDARD.md",
+      "purpose": "How big the test suite is, what runs at each release stage and which limits a run meets.",
+      "generated": [
+        "releaseChecks",
+        "testLimits"
+      ],
+      "watches": [
+        "vite.config.ts",
+        "package.json",
+        "tools/run-tool-tests.mjs",
+        "tools/release-tiers.mjs",
+        "tools/browser-checks.mjs",
+        "ops/browser-core.json",
+        "ops/RELEASE.md",
+        "ops/PROTOCOL.md",
+        "tools/test-audit-report.mjs"
       ]
     },
     {

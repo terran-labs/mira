@@ -7,6 +7,7 @@ import { RECIPE_IDS, type RecipeId } from '../../../shared/recipes'
 import type { SpaceBaseArchetypeId, SpaceBasePlan } from '../../world/architecture/grammar'
 import type { SpaceBaseLod } from '../../world/architecture/meshBuilder'
 import type { VehicleKind } from '../../vehicles'
+import { DEFAULT_DAYLIGHT } from '../../world/sky/skyMath'
 import { playtestURL } from './buildManifest'
 
 export type SpaceBaseDesignId = 'arrival-court' | SpaceBaseArchetypeId
@@ -59,6 +60,13 @@ export const SPACE_BASE_DESIGNS: readonly SpaceBaseDesignOption[] = [
     summary: 'Drive-through skylight hangar with a railed roof skybridge and paired geodesic conservatories.',
   },
   {
+    id: 'tropic-harbour',
+    label: 'Trade Wind Harbour',
+    group: 'Sci-Fi Station',
+    defaultBiome: 'archipelago',
+    summary: 'Three tall sails over a lagoon, a beach court and a crescent causeway to a garden dome.',
+  },
+  {
     id: 'celestial-onion-citadel',
     label: 'Celestial Onion Citadel',
     group: 'Desert Sanctuary',
@@ -78,6 +86,20 @@ export const SPACE_BASE_DESIGNS: readonly SpaceBaseDesignOption[] = [
     group: 'Desert Sanctuary',
     defaultBiome: 'desert',
     summary: 'Gilded star pavilion joined by railed skybridges to twin oasis biosphere greenhouse domes.',
+  },
+  {
+    id: 'ares-railhead',
+    label: 'Ares Railhead',
+    group: 'Sci-Fi Station',
+    defaultBiome: 'ares',
+    summary: 'One long causeway climbing through launch hoops to a railed lookout, with a mast and a greenhouse.',
+  },
+  {
+    id: 'shard-crown',
+    label: 'Shard Crown',
+    group: 'Sci-Fi Station',
+    defaultBiome: 'volcanic',
+    summary: 'Nine leaning blades of black glass round a ring gallery, a lookout bridge, and a conservatory heart.',
   },
 ] as const
 
@@ -129,7 +151,7 @@ export const SPACE_BASE_LIGHTING: Readonly<Record<SpaceBaseLightingId, SpaceBase
   dusk: {
     id: 'dusk',
     label: 'Dusk',
-    hour: 18.1,
+    hour: DEFAULT_DAYLIGHT.sunset + .1,
     daylight: 0.35,
     keyColor: 0xffa663,
     keyIntensity: 1.55,
@@ -263,7 +285,9 @@ export function spaceBaseSpawnPose(plan: SpaceBasePlan, designId: SpaceBaseDesig
   if (bestRamp) {
     const isClearOfObstacles = (px: number, pz: number): boolean => {
       for (const prim of plan.primitives) {
-        if (prim.kind === 'spire' || prim.kind === 'minaret') {
+        if (prim.kind === 'shard') {
+          if (Math.hypot(px - prim.x, pz - prim.z) < prim.width * 0.5 + 4.5) return false
+        } else if (prim.kind === 'spire' || prim.kind === 'minaret') {
           if (Math.hypot(px - prim.x, pz - prim.z) < prim.baseRadius * 1.8 + 4.5) return false
         } else if (prim.kind === 'dome' || prim.kind === 'onion-dome') {
           if (prim.y <= 1.5 && Math.hypot(px - prim.x, pz - prim.z) < prim.radius + 4.5) return false
@@ -311,6 +335,7 @@ export function spaceBaseWorldPlaytestURL(state: SpaceBaseWorkbenchState, entryU
         'world.spaceBases': 1,
         'world.arrivalCourt': 1,
         'sun.timeOfDay': lighting.hour,
+        ...(state.lighting === 'dusk' ? { 'sun.spatialScale': 0 } : {}),
         'sun.dayLength': 0,
       },
     },

@@ -112,7 +112,7 @@ describe('VoiceControl KeyM typing isolation', () => {
     vi.stubGlobal('RTCPeerConnection', class { close = vi.fn() })
     vi.stubGlobal('AudioContext', undefined)
 
-    const sent: unknown[] = []
+    const sent: { type: string }[] = []
     let muteListener: (() => void) | undefined
     const mutedSet = new Set<number>()
     const vc = new VoiceControl({
@@ -138,10 +138,11 @@ describe('VoiceControl KeyM typing isolation', () => {
       muteListener?.()
       expect(sent).toEqual([])
 
-      // Once mic resolves, voice-join arrives first and voice-mutes follows immediately.
+      // Once mic resolves, voice-join arrives before anything else, and the mute is not lost.
       resolveMic(fakeStream)
       await starting
-      expect(sent).toEqual([{ type: 'voice-join' }, { type: 'voice-mutes', ids: [7] }])
+      expect(sent[0]).toEqual({ type: 'voice-join' })
+      expect(sent.filter(m => m.type === 'voice-mutes')).toEqual([{ type: 'voice-mutes', ids: [7] }])
 
       // Detaching on a dropped socket must clean up locally without sending voice-leave over the dead socket.
       const beforeDetach = sent.length

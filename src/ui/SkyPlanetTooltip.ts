@@ -204,7 +204,7 @@ export class SkyPlanetTooltip {
     box.dataset.tail = tail.edge
     box.style.setProperty('--pc-tail', `${tail.offset.toFixed(1)}px`)
     if (this.shownCard) {
-      box.style.setProperty('--pc-tail-border', tailBorderColor(tail.edge, tail.offset, size, this.shownCard.swatch[0], this.shownCard.swatch[1]))
+      box.style.setProperty('--pc-tail-border', tailBorderColor(tail.edge, tail.offset, size, this.shownCard.swatch[0], this.shownCard.accent))
     }
   }
 
@@ -231,6 +231,7 @@ export class SkyPlanetTooltip {
     const box = this.ensureCard()
     box.style.setProperty('--pc-land', hex(card.swatch[0]))
     box.style.setProperty('--pc-sea', hex(card.swatch[1]))
+    box.style.setProperty('--pc-hue', hex(card.accent))
     const properName = this.nameOf?.(id)?.trim()
     const heading = properName || card.name
     const role = kind === 'parent' ? 'Parent world' : kind === 'moon' ? 'Moon' : 'Neighbour'

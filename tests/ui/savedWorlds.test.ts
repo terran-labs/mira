@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { readSavedWorlds, SavedWorldStore, savedWorldPlan, SAVED_WORLDS_KEY } from '../../src/ui/galaxy/savedWorlds'
+import { readSavedWorlds, SavedWorldStore, savedWorldIsNewer, savedWorldPlan, SAVED_WORLDS_KEY } from '../../src/ui/galaxy/savedWorlds'
+import { currentLinkVersion } from '../../shared/worldLinkVersion'
 import type { ParamDef } from '../../shared/params'
 const defs: ParamDef[] = [
   { id: 'world.seed', label: 'Seed', group: 'World', scope: 'world', default: 1, min: 1, max: 999999 },
@@ -54,6 +55,39 @@ describe('local saved worlds', () => {
     expect(read.notice).toMatch(/adjusted/)
     expect(savedWorldPlan(read.entries[0], defs)['terrain.height']).toBe(5)
     expect(savedWorldPlan(read.entries[0], defs)['world.enabled']).toBe(false)
+  })
+  // #1036. The bugs: a save from a newer Mira opening on lowered ground without a word; this build
+  // lowering that save's values and writing them back, so it stays wrong after the update; and any
+  // save failing to load over the new field.
+  it('recognises a save from a newer version, keeps it exactly and still loads every other save', () => {
+    const { data, store } = fixture(), old = store.save(values).entry
+    // A save is stamped with the newest link version this build knows, and not at all while there is none.
+    expect(old.linkVersion).toBe(currentLinkVersion() || undefined)
+    expect(savedWorldIsNewer(old)).toBe(false)
+    const id = '8c378f18-14eb-4567-997d-35f1590884c4'
+    const newerValues = { 'world.seed': 77, 'terrain.look': 2, 'terrain.height': 250, 'terrain.notYetKnown': 3, 'world.enabled': true }
+    const newer = { id, savedAt: 2, recipeId: old.recipeId, seed: 77, world: { mira: 'world', version: 1, values: newerValues }, linkVersion: currentLinkVersion() + 1 }
+    data.set(SAVED_WORLDS_KEY, JSON.stringify({ version: 1, entries: [old, newer] }))
+    const read = store.read().entries
+    expect(read).toHaveLength(2)
+    expect(savedWorldIsNewer(read[0])).toBe(false)
+    expect(savedWorldIsNewer(read[1])).toBe(true)
+    // Above this build's range and unknown to it, and kept all the same.
+    expect(read[1].world.values).toEqual(newerValues)
+    // Another save rewrites the library: the newer one comes through untouched, stamp included.
+    store.save({ ...values, 'world.seed': 5 })
+    const kept = JSON.parse(data.get(SAVED_WORLDS_KEY)!).entries.find((e: { id: string }) => e.id === id)
+    expect(kept.world.values).toEqual(newerValues)
+    expect(kept.linkVersion).toBe(currentLinkVersion() + 1)
+  })
+  it('loads a save whatever its version field holds', () => {
+    const { store } = fixture(), entry = store.save(values).entry
+    for (const linkVersion of ['9', -1, 1.5, null, {}, Number.MAX_SAFE_INTEGER]) {
+      const read = readSavedWorlds(JSON.stringify({ version: 1, entries: [{ ...entry, linkVersion }] }), defs).entries
+      expect(read).toHaveLength(1)
+      expect(savedWorldIsNewer(read[0])).toBe(false)
+      expect(read[0].world.values).toEqual(entry.world.values)
+    }
   })
   it('caps saves without eviction and deletes only the selected bookmark', () => {
     const { store } = fixture()

@@ -64,13 +64,17 @@ describe('Space Bases planet visits', () => {
     // passing alone, so it has the same headroom as the suite's other world-generation tests.
   }, 60_000)
 
-  it.each(basePlanets)('finds a district with dry ground beneath the Buggy on $label', ({ biome }) => {
+  // Mars and Obsidian are off the lobby but still open from saves and links, and each has its
+  // own roof. Their roofs are held to the same lane rule as the seven lobby gardens.
+  const roofed = [...basePlanets, ...otherBaseWorlds.filter(p => p.biome === 'ares' || p.biome === 'obsidian')]
+  it.each(roofed)('finds a district with dry ground beneath the Buggy on $label', ({ biome }) => {
     const { seed, archetype } = featuredBase(biome)
     const terrain = spaceBaseBiome(biome, seed)
     const site = spaceBaseSite(terrain.data, archetype, terrain.sea)
     expect(site, archetype).not.toBeNull()
     if (!site) return
-    expect(site.plan.primitives.length).toBeGreaterThan(site.core.primitives.length)
+    // The harbour's crescent is its whole road plan. Every other design adds an outer district.
+    if (archetype !== 'tropic-harbour') expect(site.plan.primitives.length).toBeGreaterThan(site.core.primitives.length)
     const { plan, detail } = gardenDesign(biome, site.plan)
     const view = gardenView(plan, biome, 0.8)
     expect(view && [...view.eye, ...view.target].every(Number.isFinite)).toBe(true)
