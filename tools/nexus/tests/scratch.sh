@@ -15,22 +15,26 @@ F=0; T=0; ok() { T=$((T + 1)); if eval "$2"; then echo "ok   $1"; else echo "FAI
 heavy() { mkdir -p "$(dirname "$1")"; head -c 90000 /dev/urandom > "$1"; }
 git init -q "$M"; G() { git -C "$M" "$@"; }; heavy "$M/big"; G add big; G commit -q -m one; G branch work; C=$(G rev-parse HEAD)
 job() { echo "{\"id\": \"$2\", \"added\": 1, \"needs\": [], \"args\": [\"$C\", \"x$2\", \"--\", \"$3\"]}" > "$Q/$1/$2.json"; }
-for f in plain.tgz kept.tgz locked.tgz waits.tgz begins-1.tgz late.tgz linked.tgz open/a.tgz marked/a.tgz tree/a.tgz bare/a.tgz whole/deep/a.tgz inner/a.tgz; do heavy "$B/$f"; done
-echo 'node x.mjs' > "$B/small.sh"; touch "$B/marked/.keep"; mkdir "$B/tree/.git" "$B/bare/objects"; touch "$B/bare/HEAD"; chflags uchg "$B/locked.tgz"; ln -s "$B/linked.tgz" "$H/borrowed"; ln -s "$B/tree" "$B/a-link"
+for f in plain.tgz kept.tgz locked.tgz waits.tgz begins-1.tgz late.tgz linked.tgz open/a.tgz marked/a.tgz tree/a.tgz bare/a.tgz whole/deep/a.tgz inner/a.tgz quick.tgz nested/deep/a.tgz; do heavy "$B/$f"; done
+echo 'node x.mjs' > "$B/small.sh"; touch "$B/marked/.keep" "$B/nested/deep/.keep"; mkdir "$B/tree/.git" "$B/bare/objects"; touch "$B/bare/HEAD"; chflags uchg "$B/locked.tgz"; ln -s "$B/linked.tgz" "$H/borrowed"; ln -s "$B/tree" "$B/a-link"
 # Links that say it from where they lie, one by way of another, and two that lead from a folder into itself, which keep nothing.
 for f in from-home from-lane by-two; do heavy "$B/$f.tgz"; done; mkdir "$H/lane"; ln -s bundles/from-home.tgz "$H/rel"; ln -s ../bundles/from-lane.tgz "$H/lane/rel"; ln -s "$B" "$H/lane/way"; ln -s way/by-two.tgz "$H/lane/two"; ln -s deep "$B/whole/again"; ln -s "$B/whole/deep" "$B/whole/abs"
 queue keep --by thread-one bundles/kept.tgz -- 'for the phone' > "$H/keep.txt"; ok 'a file is kept by its old path in a folder that lies on the other disk' 'grep -q "^bundles/kept.tgz .* by thread-one" "$H/keep.txt"'
 G bundle create -q "$B/known.bundle" work; cp "$B/known.bundle" "$B/kept.bundle"; cp "$B/known.bundle" "$B/half.bundle"; cat "$B/half.bundle" | head -c 20 > "$H/half"; head -c 90000 /dev/urandom >> "$H/half"; mv "$H/half" "$B/half.bundle"; echo x > "$M/a"; G add a; G commit -q -m 'held by no ref'; G bundle create -q "$B/loose.bundle" HEAD; G reset -q --hard work; heavy "$H/w/noise"; O="$(mktemp -d)"; git init -q "$O"; cp "$H/w/noise" "$O/"; git -C "$O" add -A; git -C "$O" commit -q -m 'nowhere else'; git -C "$O" branch other; git -C "$O" bundle create -q "$B/only.bundle" other; cp "$B/only.bundle" "$B/inner/"
 # Damaged in five ways: one byte in the middle, the end missing, more behind it, nothing but the first four letters of what is packed, and one that names a file.
-cp "$B/known.bundle" "$B/byte.bundle"; printf X | dd of="$B/byte.bundle" bs=1 seek=50000 conv=notrunc 2>/dev/null; head -c 60000 "$B/known.bundle" > "$B/end.bundle"; { cat "$B/known.bundle"; echo more; } > "$B/more.bundle"
+python3 -I -c 'import sys; b = bytearray(open(sys.argv[1], "rb").read()); b[50000] ^= 1; open(sys.argv[2], "wb").write(b)' "$B/known.bundle" "$B/byte.bundle" 2>/dev/null; head -c 60000 "$B/known.bundle" > "$B/end.bundle"; { cat "$B/known.bundle"; echo more; } > "$B/more.bundle"
 BLOB=$(G rev-parse work:big); G update-ref refs/tags/a-file "$BLOB"; mkdir "$B/none"; heavy "$B/none/a.tgz"; LC_ALL=C sed '/^$/q' "$B/known.bundle" > "$B/none/four.bundle"; printf PACK >> "$B/none/four.bundle"
 mkdir "$B/file"; heavy "$B/file/a.tgz"; python3 -I - "$B/known.bundle" "$B/file/a.bundle" "$C" "$BLOB" 2>/dev/null <<'PY'
 import sys
 t = open(sys.argv[1], 'rb').read(); open(sys.argv[2], 'wb').write(t.replace(sys.argv[3].encode(), sys.argv[4].encode(), 1))
 PY
+# Sound, and its first lines name a commit that our clone has. What is in it is somebody's only copy.
+LC_ALL=C sed "1,/^$/s/^[0-9a-f]\{40\} /$C /" "$B/only.bundle" > "$B/forged.bundle"
+# One that builds on what we have: git makes it from differences to that.
+G checkout -q -b thin; { cat "$M/big"; echo a line more; } > "$H/big"; mv "$H/big" "$M/big"; G commit -q -a -m thin; G bundle create -q "$B/thin.bundle" work..thin; G checkout -q -
 G tag -a -m 'a tag of a commit' v-one work; G bundle create -q "$B/tagged.bundle" v-one
 queue keep --by thread-two bundles/kept.bundle -- 'another copy was removed on its word' > /dev/null
-job waiting 1 'tar -xf ~/bundles/waits.tgz; for n in 1 2; do tar -xf ~/bundles/begins-$n.tgz; done'; echo 'tar -xf $HOME/bundles/late.tgz; ls ~/mira-wt.noindex/came' > "$H/late.sh"; echo '{"upto": 9999999999, "used": {}}' > "$Q/scratch.json"; job done 0 'bash ~/late.sh'; touch -t 203001010000 "$Q/done/0.json"
+job waiting 1 'tar -xf ~/bundles/waits.tgz ~/bundles/quick.tgz; for n in 1 2; do tar -xf ~/bundles/begins-$n.tgz; done'; echo 'tar -xf $HOME/bundles/late.tgz; ls ~/mira-wt.noindex/came' > "$H/late.sh"; echo '{"upto": 9999999999, "used": {}}' > "$Q/scratch.json"; job done 0 'bash ~/late.sh'; touch -t 203001010000 "$Q/done/0.json"
 heavy "$H/mira-in/data/a.bin"; heavy "$H/npc-out/sheet/a.png"; heavy "$H/mira-tmp/x.bin"; heavy "$H/mira-logs/long.log"; echo short > "$H/mira-logs/short.log"; heavy "$H/mira-builds/x-dist.tgz"; heavy "$H/.tmp/left/a"; echo little > "$H/.tmp/left-small"; heavy "$H/.tmp/tsx-501/a"; heavy "$H/mira-out/loose.png"
 heavy "$H/mira-out/hand/a.png"; heavy "$H/mira-out/hand-kept/a.png"; touch "$H/mira-out/hand-kept/.keep"; for f in only known linked; do heavy "$H/mira-out/hand-$f/a.png"; done; cp "$B/only.bundle" "$H/mira-out/hand-only/"; cp "$B/known.bundle" "$H/mira-out/hand-known/work.pack"; ln -s mira-out/hand-linked "$H/hand"; find "$H/mira-out"/hand* -exec touch -t "$(date -v-1d +%Y%m%d%H%M)" {} +
 # Checkouts: one that nothing came back to, one with a change, one that waits for its next job and one with a commit of its own.
@@ -39,7 +43,7 @@ echo mine > "$W/changed/a.txt"; echo "$W/waits" > "$W/kept/x.waits.ready"; git -
 USER_PID=""; trap '[ -z "$USER_PID" ] || kill $USER_PID 2>/dev/null; nexus_test_folder_goes' EXIT; (cd "$B/open" && exec sleep 7200) & USER_PID=$!
 NEXUS_TIDY_SCRATCH_S=900 NEXUS_TIDY_TEMP_S=900 tidy > "$H/young.txt"; ok 'nothing that is young goes' '[ -e "$B/plain.tgz" ] && [ -e "$W/left" ] && grep -q "^bundles: removed 0, 0.00 GiB" "$H/young.txt"'
 sleep 11; heavy "$B/young.tgz"
-tidy --look > "$H/look.txt"; ok '--look removes nothing' '[ -e "$B/plain.tgz" ] && [ -e "$W/left" ] && [ -e "$H/mira-out/hand" ] && ! [ -e "$Q/tidied.tsv" ] && grep -q "^bundles: would remove 4, " "$H/look.txt"'
+tidy --look > "$H/look.txt"; ok '--look removes nothing' '[ -e "$B/plain.tgz" ] && [ -e "$W/left" ] && [ -e "$H/mira-out/hand" ] && ! [ -e "$Q/tidied.tsv" ] && grep -q "^bundles: would remove 5, " "$H/look.txt"'
 echo '{"id": "8"' > "$Q/done/8.json"; tidy > "$H/dark.txt"; rm "$Q/done/8.json" "$Q/scratch.json"; ok 'nothing goes while the record of an ended job cannot be read: it may have used anything' '[ -e "$B/plain.tgz" ] && [ -e "$W/left" ] && grep -q "^1 ended jobs cannot be read in full, such as 8, " "$H/dark.txt"'
 mv "$H/mira-runner/limits.json" "$H/limits"; tidy > "$H/astray.txt"; ok 'nor while our folders lie on a disk that nobody has named' '[ -e "$B/plain.tgz" ] && grep -q "^nothing is removed, because mira-out lies neither in our home folder nor" "$H/astray.txt"'; mv "$H/limits" "$H/mira-runner/limits.json"
 queue space disk "$D" > "$H/disk.txt"; queue space disk /usr > "$H/disk-no.txt"; ok 'only a folder of ours can be named' 'grep -q "^our folders may lie in .* and $D$" "$H/disk.txt" && grep -q "is no folder of ours" "$H/disk-no.txt" && ! grep -q /usr "$H/mira-runner/limits.json"'; echo "{\"own_disk\": \"$D\"}" > "$H/mira-runner/limits.json"
@@ -49,14 +53,17 @@ echo '{"id": "9"' > "$Q/waiting/9.json"; tidy > "$H/half.txt"; ok 'nor while the
 mv "$Q/keep.jsonl" "$H/list"; tidy > "$H/nolist.txt"; ok 'nor while the list of what threads keep is gone' '[ -e "$B/plain.tgz" ] && grep -q "^nothing is removed" "$H/nolist.txt"'; mv "$H/list" "$Q/keep.jsonl"
 tidy > "$H/said.txt"
 ok 'a large file that nobody used goes, and a folder with everything in it' '[ ! -e "$B/plain.tgz" ] && [ ! -e "$B/whole" ]'
-ok 'a bundle of commits goes when our clone has them on a branch, and the log has its sha256 and its commits' '[ ! -e "$B/known.bundle" ] && grep -q "	bundles/known.bundle	[0-9a-f]\{64\}	$C	refs/heads/work$" "$Q/bundles-removed.tsv" && [ "$(grep -c "	bundles/" "$Q/bundles-removed.tsv")" = 2 ]'
+ok 'a bundle of commits goes when our clone has them on a branch, and the log has its sha256 and its commits' '[ ! -e "$B/known.bundle" ] && grep -q "	bundles/known.bundle	[0-9a-f]\{64\}	$C	refs/heads/work$" "$Q/bundles-removed.tsv" && [ "$(grep -c "	bundles/" "$Q/bundles-removed.tsv")" = 3 ]'
+ok 'one that builds on commits of ours, too' '[ ! -e "$B/thin.bundle" ]'
+ok 'but none that names a commit of ours and holds others' '[ "$(LC_ALL=C sed -n 2p "$B/forged.bundle")" = "$C refs/heads/other" ] && [ -e "$B/forged.bundle" ]'
+ok 'and nothing of them is left in our clone or beside the queue' '! G cat-file -e "$(git -C "$O" rev-parse other)" 2>/dev/null && [ -z "$(ls -A "$Q" | grep "^[.]bundle")" ]'
 ok 'and one that names a tag of a commit' '[ ! -e "$B/tagged.bundle" ] && grep -q "	bundles/tagged.bundle	.*	refs/tags/v-one$" "$Q/bundles-removed.tsv"'
 ok 'but none that is damaged, or that names a file' '[ -e "$B/byte.bundle" ] && [ -e "$B/end.bundle" ] && [ -e "$B/more.bundle" ] && [ -e "$B/none/four.bundle" ] && [ -e "$B/file/a.bundle" ]'
 ok 'but not when a thread keeps it' '[ -e "$B/kept.bundle" ]'
 ok 'nor when git cannot read it, or our clone has its commit under no ref' '[ -e "$B/half.bundle" ] && [ -e "$B/loose.bundle" ]'
 ok 'and stays when they are nowhere else, also inside a folder, and the log names it' '[ -e "$B/only.bundle" ] && [ -e "$B/inner/only.bundle" ] && grep "^bundles: " "$H/said.txt" | grep -q "look at these:.* only.bundle 0 MB"'
 for x in "young.tgz:it is young" "small.sh:it is small and not two weeks old" "kept.tgz:a thread keeps it" "locked.tgz:somebody locked it" "waits.tgz:a waiting job names it" "begins-1.tgz:a waiting job names it by a variable" \
-  "late.tgz:a script of a job that ended just now names it" "linked.tgz:a link leads to it" "from-home.tgz:a link leads to it from beside its folder" "from-lane.tgz:a link leads to it from another folder" "by-two.tgz:a link leads to it by way of another link" "a-link:it is a link" "open/a.tgz:somebody works in it" "marked/a.tgz:it is marked with .keep" "tree/a.tgz:it is a checkout" "bare/a.tgz:it is a bare one"; do
+  "late.tgz:a script of a job that ended just now names it" "linked.tgz:a link leads to it" "from-home.tgz:a link leads to it from beside its folder" "from-lane.tgz:a link leads to it from another folder" "by-two.tgz:a link leads to it by way of another link" "a-link:it is a link" "open/a.tgz:somebody works in it" "marked/a.tgz:it is marked with .keep" "nested/deep/a.tgz:something deep in it is marked with .keep" "tree/a.tgz:it is a checkout" "bare/a.tgz:it is a bare one"; do
   ok "stays, ${x#*:}" '[ -e "$B/${x%%:*}" ] || [ -L "$B/${x%%:*}" ]'; done
 ok 'the other folders are cleaned the same way' '[ ! -e "$H/mira-in/data" ] && [ ! -e "$H/npc-out/sheet" ] && [ ! -e "$H/mira-tmp/x.bin" ] && [ ! -e "$H/mira-logs/long.log" ] && [ -e "$H/mira-logs/short.log" ] && [ ! -e "$H/mira-builds/x-dist.tgz" ] && [ ! -e "$H/mira-out/loose.png" ]'
 ok 'what is left in the folder for temporary files goes, small or not, but not the caches, which have a rule of their own' '[ ! -e "$H/.tmp/left" ] && [ ! -e "$H/.tmp/left-small" ] && [ -e "$H/.tmp/tsx-501/a" ]'
@@ -68,7 +75,19 @@ ok 'one with a change, one with a commit of its own, one that waits for its next
 ok 'what went is written down, and nothing is left lying about' 'grep -q "	bundles/plain.tgz	1	90000	none: nobody used it" "$Q/tidied.tsv" && [ -z "$(ls -d "$B/.tidied" "$H/.tmp/.tidied" 2>/dev/null)" ]'
 queue add --by thread-one run $C 9-look -- 'tar -xf ~/bundles/plain.tgz; ls ~/bundles/kept.tgz' > "$H/a.txt"; ok 'who adds a job that names what went is told so' 'grep -q "^~/bundles/plain.tgz is gone: nobody had used it" "$H/a.txt" && ! grep -q "kept.tgz is gone" "$H/a.txt"'; rm "$Q"/waiting/*run*.json
 kill $USER_PID; wait $USER_PID 2>/dev/null; USER_PID=""; rm "$H/borrowed" "$H/rel" "$H/lane/rel" "$H/lane/two" "$Q/waiting/1.json"; queue keep --by thread-one --release bundles/kept.tgz -- done > /dev/null; chflags nouchg "$B/locked.tgz"; rm "$B/marked/.keep"; touch -t 202001010000 "$Q/done/0.json"; rm "$Q/scratch.json"; sleep 11
-tidy > "$H/after.txt"; ok 'and each goes when its reason has gone' '[ -z "$(cd "$B" && ls -d from-home.tgz from-lane.tgz by-two.tgz kept.tgz locked.tgz waits.tgz begins-1.tgz late.tgz linked.tgz open marked 2>/dev/null)" ] && [ -e "$B/tree/a.tgz" ]'
+python3 -I - "$HERE" 2>&1 <<'PY' | quiet > "$H/after.txt"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location('tidy', f'{sys.argv[1]}/nexus-tidy.py'); t = importlib.util.module_from_spec(spec); spec.loader.exec_module(t)
+was = t.lately_used
+def lately_used():  # a job that comes and goes once this has read who uses what
+    said = was()
+    (t.ROOT / 'done/30.json').write_text('{"args": ["x", "y", "--", "tar -xf ~/bundles/quick.tgz"]}')
+    return said
+t.lately_used, sys.argv = lately_used, ['nexus-tidy.py', '--all']
+t.main()
+PY
+ok 'what a job used that came and went while the cleaning ran stays' '[ -e "$B/quick.tgz" ]'
+ok 'and each goes when its reason has gone' '[ -z "$(cd "$B" && ls -d from-home.tgz from-lane.tgz by-two.tgz kept.tgz locked.tgz waits.tgz begins-1.tgz late.tgz linked.tgz open marked 2>/dev/null)" ] && [ -e "$B/tree/a.tgz" ]'
 NEXUS_TIDY_SMALL_S=1 tidy > "$H/small.txt"; ok 'small ones go after their longer time' '[ ! -e "$B/small.sh" ] && [ ! -e "$H/mira-logs/short.log" ]'
 # The numbers of our home folder count what lies behind the links, once.
 ok 'the measurement counts the folders on the other disk' 'python3 -I -c "import json, sys; k = json.load(open(sys.argv[1]))[\"kinds\"]; sys.exit(not (k[\"bundles\"] > 0.0001 and k[\"mira\"] > 0))" "$Q/space.json" 2>/dev/null'

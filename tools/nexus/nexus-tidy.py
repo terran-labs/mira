@@ -49,7 +49,6 @@ import fcntl
 import fnmatch
 import functools
 import glob
-import hashlib
 import io
 import itertools
 import json
@@ -198,26 +197,45 @@ def beginnings(text):
 def jobs():
     """(id, its own folder, how the names begin that it may read, all it says, whether some of that cannot be read, which scripts of the queue's
     folder are part of it) of every waiting and running job."""
-    said = []
-    for folder in ('waiting', 'running', 'waiting'):  # once more: one that ran and waits again
-        for f in (ROOT / folder).glob('*.json'):
-            try:
-                key = f.name, f.stat().st_mtime
-                if key not in read:
-                    args = [str(a) for a in json.loads(f.read_text()).get('args', [])]
-                    texts, opened = texts_of('\n'.join(args))
-                    read[key] = f.stem, (args + ['', ''])[1], set().union(*map(beginnings, texts)), '\n'.join(filter(None, texts)), None in texts, opened
-                said.append(read[key])
-            except FileNotFoundError:
-                continue  # it went on to the next folder: a job that has just started is read there, one that ended has no more to say
-            except ValueError:
-                said.append((f.stem, '', {''}, '', True, set()))
-    return said
+    # Once more: one that ran and waits again. One that went on to the next folder is read there, and one that ended has no more to say.
+    return [said for folder in ('waiting', 'running', 'waiting') for f in (ROOT / folder).glob('*.json') if (said := record(f))]
 
 
-def who_needs(name):
+def record(f):
+    """What jobs() says of one job, or None when it is not there any more."""
+    try:
+        key = f.name, f.stat().st_mtime
+        if key not in read:
+            args = [str(a) for a in json.loads(f.read_text()).get('args', [])]
+            texts, opened = texts_of('\n'.join(args))
+            read[key] = f.stem, (args + ['', ''])[1], set().union(*map(beginnings, texts)), '\n'.join(filter(None, texts)), None in texts, opened
+        return read[key]
+    except FileNotFoundError:
+        return None
+    except (ValueError, AttributeError):
+        return f.stem, '', {''}, '', True, set()
+
+
+at_first = []  # the jobs that waited or ran when this began: one that has ended meanwhile used its things just now
+over = {'at': 0, 'then': None, 'since': []}  # and those in `done`: as it was then, and what has come since
+
+
+def ended_before():
+    return {f.name for f in os.scandir(ROOT / 'done')} if (ROOT / 'done').is_dir() else set()
+
+
+def just_now():
+    """The jobs of at_first, and each that has ended since, also one that came and went while this ran."""
+    if over['then'] is not None and (ROOT / 'done').is_dir():
+        at = os.stat(ROOT / 'done').st_mtime_ns  # a name more in it changes that
+        if at != over['at']:
+            over.update(at=at, since=sorted(ended_before() - over['then']))
+    return [*at_first, *(said for name in over['since'] if (said := record(ROOT / 'done' / name)))]
+
+
+def who_needs(name, also=()):
     """The job that may read this folder, or None. The name alone is enough: a script of the commit may put the path before it."""
-    return next((jid for jid, own, begin, text, _, _ in jobs() if name == own or name in text or name.startswith(tuple(begin))), None)
+    return next((jid for jid, own, begin, text, _, _ in [*jobs(), *also] if name == own or name in text or name.startswith(tuple(begin))), None)
 
 
 asked = {}
@@ -311,7 +329,7 @@ def tidy(p, archive, going, stays, now, look, late):
         spare = time.time() - before[0] > SCRATCH_S
     if spare:
         heads = {b: heads_of(b) for b in bundles_in(p)}
-        own = (before[3] or ('named by a job' if wanted(OUT.name, p.name) else 'commits that are nowhere else' if None in heads.values()
+        own = (before[3] or ('named by a job' if wanted(OUT.name, p.name) or who_needs(p.name, just_now()) else 'commits that are nowhere else' if None in heads.values()
                              else 'a link leads to it' if f'{OUT.name}/{p.name}' in links() else ''))
         if own:
             return own, 0
@@ -333,7 +351,7 @@ def tidy(p, archive, going, stays, now, look, late):
     if who_needs(p.name):
         return 'named by a job', 0
     size = sum(os.lstat(f).st_size for f in held.values())
-    if newest(p) != (last, held) or spare and (look_into(p) != before or wanted(OUT.name, p.name)):
+    if newest(p) != (last, held) or spare and (look_into(p) != before or wanted(OUT.name, p.name) or who_needs(p.name, just_now())):
         return 'changed meanwhile', 0
     if not look:
         with open(ROOT / 'tidied.tsv', 'a') as log:  # written first: a folder that is half gone can still be found
@@ -409,17 +427,31 @@ def links():
 
 
 @functools.lru_cache(None)
-def commits_here():
-    """Every commit that a ref of our clone holds, and every tag of one, and none unless all that they need is there too. A ref to a file or a folder
-    holds no commit, and what only its HEAD holds does not count."""
+def tops_here():
+    """The commits to which a ref of our clone points, and the tags of one. A ref to a file or a folder holds no commit, and what only its HEAD holds
+    does not count."""
     try:
         refs = [r.split() for r in git('for-each-ref', '--format=%(objectname) %(objecttype) %(*objecttype)').splitlines()]
     except (OSError, subprocess.SubprocessError):
-        return set()
-    tops = '\n'.join(r[0] for r in refs if r[-1] == 'commit') + '\n'
-    ask = lambda *how: subprocess.run(['git', '-C', str(REPO), 'rev-list', *how, '--stdin'], input=tops, capture_output=True, text=True, timeout=600)
-    whole, commits = ask('--objects', '--quiet'), ask()
-    return set(tops.split()) | set(commits.stdout.split()) if tops.strip() and whole.returncode == commits.returncode == 0 else set()
+        return ()
+    return tuple(r[0] for r in refs if r[-1] == 'commit')
+
+
+def below(tops, *how):
+    r = subprocess.run(['git', '-C', str(REPO), 'rev-list', *how, '--stdin'], input='\n'.join(tops) + '\n', capture_output=True, text=True, timeout=600)
+    return r.stdout.split() if tops and r.returncode == 0 else []
+
+
+@functools.lru_cache(None)
+def objects_here():
+    """Every object below those, each as its 20 bytes: commits, folders, files and tags. None at all when one is missing."""
+    return {bytes.fromhex(o) for o in below(tops_here(), '--objects', '--no-object-names')}
+
+
+@functools.lru_cache(None)
+def commits_here():
+    """Those and every commit below them, and none unless all that they need is there too."""
+    return {*tops_here(), *below(tops_here())} if objects_here() else set()
 
 
 @functools.lru_cache(None)
@@ -805,7 +837,7 @@ def look_into(p, enough=None):
     for d, folders, names in os.walk(p, onerror=fail) if stat.S_ISDIR(s.st_mode) else ():
         if '.git' in folders or '.git' in names or 'HEAD' in names and 'objects' in folders:
             why = 'a checkout in it'
-        elif d == str(p) and '.keep' in names:
+        elif '.keep' in names:
             why = 'marked with .keep'
         for n in folders + names:
             s = os.lstat(os.path.join(d, n))
@@ -870,20 +902,25 @@ def lately_used():
     return used
 
 
-at_first = []  # the jobs that waited or ran when this began: one that has ended meanwhile used its things just now
-
-
 def wanted(area, name):
-    """The job that waits or runs and may use this, or None. One that cannot be read may use anything."""
-    return next((jid for jid, _, _, text, unsure, _ in [*jobs(), *at_first] if unsure or name in text or name.startswith(tuple(reaches(area, text)))), None)
+    """The job that waits, runs or has ended since this began and may use this, or None. One that cannot be read may use anything."""
+    return next((jid for jid, _, _, text, unsure, _ in [*jobs(), *just_now()] if unsure or name in text or name.startswith(tuple(reaches(area, text)))), None)
 
 
 def heads_of(bundle):
-    """[(commit, ref)] of a bundle whose commits our clone holds, or None: then it may be the only copy. One that is damaged or cut off, or that names no
-    commit, is no proof of anything either. It is read here, to its last byte, because there are thousands of them and git takes a process for each."""
-    heads = []
+    """[(commit, ref)] of a bundle when our clone holds everything in it, or None: then it may be the only copy."""
+    s = os.lstat(bundle)
+    return read_bundle(str(bundle), s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+
+
+@functools.lru_cache(None)
+def read_bundle(bundle, *as_it_is):
+    """What its first lines say is no proof: they can name a commit that we have, before a pack with others in it. So git has to unpack all of it, which
+    fails when it is damaged or needs what we do not have, and every object in there must be below a ref of our clone."""
+    heads, pack = [], ROOT / '.bundle.pack'
+    index = pack.with_suffix('.idx')
     with open(bundle, 'rb') as f:
-        if f.readline(100) not in (b'# v2 git bundle\n', b'# v3 git bundle\n'):
+        if f.readline(100) not in BUNDLE:
             return None
         while (line := f.readline(5000)) != b'\n':
             if m := re.fullmatch(rb'([0-9a-f]{40}) (\S.*)\n', line):
@@ -892,18 +929,20 @@ def heads_of(bundle):
                 return None
         if not heads or any(c not in commits_here() for c, _ in heads):
             return None
-        # The rest is a pack: its name, its version, how many objects, those, and the SHA-1 of all that.
-        left = os.fstat(f.fileno()).st_size - f.tell() - 20
-        first = f.read(12) if left >= 12 else b''
-        if first[:8] not in (b'PACK\0\0\0\2', b'PACK\0\0\0\3'):
-            return None
-        sha, left = hashlib.sha1(first), left - 12
-        while left and (some := f.read(min(left, 1 << 20))):
-            sha.update(some)
-            left -= len(some)
-        if left or f.read() != sha.digest():
-            return None
-    return heads
+        os.lseek(f.fileno(), f.tell(), os.SEEK_SET)  # git reads on from here
+        try:
+            for old in (pack, index):
+                old.unlink(missing_ok=True)
+            # With a name of its own for the pack nothing is put into our clone. `--fix-thin` adds what the pack builds on, and that is asked for as well.
+            r = subprocess.run(['git', '-C', str(REPO), 'index-pack', '--stdin', '--fix-thin', '--threads=2', str(pack)], stdin=f, capture_output=True, timeout=600)
+            said = index.read_bytes() if r.returncode == 0 else b''
+        finally:
+            for old in (pack, index):
+                old.unlink(missing_ok=True)
+    # The index: eight bytes that say what it is, how many names begin with each of the 256 first bytes or less, and the names, 20 bytes each.
+    many = int.from_bytes(said[1028:1032], 'big') if said[:8] == b'\xfftOc\0\0\0\2' else 0
+    names = {said[1032 + 20 * n:1052 + 20 * n] for n in range(many)}
+    return heads if names and names <= objects_here() else None
 
 
 def bundles_in(path):
@@ -956,10 +995,10 @@ def tidy_scratch(look, late):
                     why = own
                 elif wanted(area, e.name):
                     why = 'named by a job'
-                elif None in (heads := {b: heads_of(b) for b in bundles_in(e.path)}).values():
-                    why = 'commits that are nowhere else'
                 elif name in links():
                     why = 'a link leads to it'
+                elif None in (heads := {b: heads_of(b) for b in bundles_in(e.path)}).values():
+                    why = 'commits that are nowhere else'
                 elif (busy := in_use(top)) is None or e.name in busy:
                     why = 'lsof did not answer' if busy is None else 'in use'
                 elif wanted(area, e.name) or name in nexus_keep.kept() or {b: heads_of(b) for b in bundles_in(e.path)} != heads or look_into(e.path) != before:  # once more, and last
@@ -1053,6 +1092,7 @@ def main():
     kept, gone, freed, now, late = {}, 0, 0, {}, None
     if whole:
         try:
+            over['then'] = ended_before()  # first: whatever ends from here on is seen, by lately_used() or by just_now()
             at_first.extend(jobs())
             late = lately_used()
         except (OSError, ValueError) as e:

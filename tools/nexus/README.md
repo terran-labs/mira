@@ -86,12 +86,13 @@ with the queue. A job's checkout has its real path, because a tool of ours that 
 **What nobody used for two days goes** (the owner, 27 December 2026, when 30 GiB of it lay on Nexus and nothing would ever have removed it). That is all in
 `~/bundles`, `~/mira-in`, `~/npc-out`, `~/mira-tmp` and `~/mira-logs`, and what lies loose in `~/mira-out` and `~/mira-builds`. A use is the last
 write to it, or the end of the last job that named it, in its command or in a script that this names. An ended job that cannot be read may have
-used anything. A folder in `~/mira-out` that no archive holds goes by the same rule. Small things, 1 MB or less in all, stay 14 days. What
-is in `~/.tmp` goes after 24 hours. These stay as long as their reason holds:
+used anything. Small things, 1 MB or less in all, stay 14 days. A folder in `~/mira-out` that no archive holds goes after the same two days, however
+small it is, and what is in `~/.tmp` after 24 hours. These stay as long as their reason holds:
 
 - what a waiting or running job names. `~/bundles/$x` or `cd ~/bundles` keeps all of that folder until the job has run, so write the names out,
-- what a thread keeps (`keep`, below), what is locked, and a folder with a file `.keep` in it,
-- a git checkout, and a bundle of commits, whatever its name ends in, that is damaged or whose commits our clone does not hold, whole and under a ref. The log of the worker names both.
+- what a thread keeps (`keep`, below), what is locked, and a folder with a file `.keep` anywhere in it,
+- a git checkout, and a bundle of commits, whatever its name ends in, that is damaged or holds anything that
+  our clone does not hold below a ref. Git unpacks each one to see what is in it, whatever its first lines say. The log of the worker names both.
   `~/mira-queue/bundles-removed.tsv` has the sha256 and the commits of each one that went. From then on our clone may be the only one that has them, so
   no ref of `~/mira` goes and git cleans nothing there before each is shown to be on GitHub or in `~/mira-rescue`,
 - what is in use, and what a link of our home folder leads to, also one that says it from where it lies (`../bundles/x.tgz`).
