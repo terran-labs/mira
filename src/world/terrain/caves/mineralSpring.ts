@@ -4,7 +4,7 @@ import { applyCurve } from '../../curve'
 import { rng } from '../noise'
 import type { CavernPlacement } from './cavernShape'
 import type { CavernVolume } from './cavernVolume'
-import { springFloors } from './springBed'
+import { poolDepthSampler, springDepths, springFloors } from './springBed'
 import { springLight } from './rockMaterial'
 
 let shared: THREE.MeshStandardNodeMaterial | null = null
@@ -52,6 +52,7 @@ export function wetSpring(geometry: THREE.BufferGeometry, wet: Float32Array) {
 export function mineralSpring(c: CavernPlacement, volume: CavernVolume) {
   const { springPositions, springFlow, springNormals, springIndices } = volume.rock
   if (springPositions && springFlow && springNormals && springIndices) {
+    if (springFlow[2] === -1.5) springDepths.set(c, poolDepthSampler(springPositions, springFlow))
     if (volume.rock.springFloor) springFloors.set(c, volume.rock.springFloor)
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.BufferAttribute(springPositions, 3))
@@ -167,7 +168,6 @@ function createSpringMaterial(): THREE.MeshStandardNodeMaterial {
   const caustic = pow(abs(lattice), 7).mul(float(1).sub(fall))
   const mineral = vec3(0.01, 0.035, 0.036).mul(caustic.mul(0.8).add(0.78))
   const silt = mix(mix(mineral, vec3(0.54, 0.68, 0.7), foam), mineral.mul(0.38), deep)
-  mat.colorNode = mix(silt, vec3(0.014, 0.005, 0.0018), tea)
   // Pale rock reflected in the steep ripples under the falling water.
   const glint = pow(fresnel.add(slope.x).clamp(0, 1), 3)
   const reflected = vec3(0.12, 0.18, 0.22).mul(glint.mul(0.48).add(caustic.mul(0.09)).add(spray.mul(0.32)).add(foam.mul(0.24)))
@@ -180,8 +180,9 @@ function createSpringMaterial(): THREE.MeshStandardNodeMaterial {
   const glints = smoothstep(0.58, 1, threads.mul(0.77).add(streak.mul(0.23)))
   const shine = mirror.mul(shore).mul(tea.oneMinus()).add(film.mul(glints).mul(0.22))
   const seep = smoothstep(0.2, 4.2, radius).oneMinus()
-  mat.emissiveNode = reflected.mul(wall.oneMinus())
+  mat.colorNode = mix(silt, vec3(0.014, 0.005, 0.0018), tea)
     .add(springLight.mul(deep).mul(rings.mul(0.085).add(0.41)).mul(mix(float(1), seep.mul(0.31), tea)))
+  mat.emissiveNode = reflected.mul(wall.oneMinus())
     .add(vec3(0.79, 0.63, 0.41).mul(shine))
   mat.roughnessNode = foam.mul(0.28).add(ripples.mul(0.035)).add(0.11).sub(tea.mul(0.04))
   const opacity = mix(fresnel.mul(0.48).add(0.33).add(spray), foam.mul(0.52), fall).mul(f.w)

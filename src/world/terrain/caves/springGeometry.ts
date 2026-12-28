@@ -1,7 +1,7 @@
 import { smoothstep as ease } from '../noise'
 import { LOOK_GLACIAL, LOOK_SWAMP } from '../routeSurface'
 import { CLEAR_LANE_HALF, clearLaneDistance, floorAt, FLOOR_LIFT, hasSpringFan, springProfile, toLocal, type CavernPlacement } from './cavernShape'
-import { fanReach, poolFloor, SPRING_MIRRORS, terrace } from './springBed'
+import { fanReach, poolFloor, POOL_RINGS, POOL_SIDES, SPRING_MIRRORS, terrace } from './springBed'
 import type { CavernRockMesh } from './cavernVolume'
 
 const { abs, cos, exp, hypot, max, min, sin } = Math
@@ -151,8 +151,8 @@ export function growSpring(c: CavernPlacement, rock: CavernRockMesh, look: numbe
       const bed = springProfile(c, wx, wz, grade)
       // Across the shallow bank the floor rises about six cm per metre.
       // Wick water a little farther up the rough patches of the shoreline.
-      const wick = 0.043 + 0.012 * sin(2.7*u + phase) + 0.008 * cos(3.1*v)
-      const bank = ease(wick + 0.018, 0.002, bed - pool.surface)
+      const wick = 0.024 + 0.006 * sin(2.7*u + phase) + 0.004 * cos(3.1*v)
+      const bank = ease(wick + 0.008, 0.002, bed - pool.surface)
       const foot = ease(6, 10, u) * ease(7.5, 5, abs(v)) * ease(15, 13, u)
       const fall = ease(height, 0, h)
       const seam = h - height + 0.14*(v+1.8) + 0.052*sin(4*v + phase)
@@ -182,9 +182,9 @@ export function growSpring(c: CavernPlacement, rock: CavernRockMesh, look: numbe
         if (level && depth > 0 && depth < 0.14) levels[i/3] = level
       }
       mask[i/3] = min(1, floor * (bank + foot + 0.8) + face * 2)
-      wet = max(wet, floor * max(bank, foot * 0.84), face * (0.76 + 0.18*cos(6*flute)))
+      wet = max(wet, floor * max(0.58 * bank, foot * 0.84), face * (0.76 + 0.18*cos(6*flute)))
     }
-    if (wet > 0) patch.push(i/3, 1 - max(0.4*wet, 0.74*shore) + 0.72*calcite, wet)
+    if (wet > 0) patch.push(i/3, 1 - max(0.4*wet, 0.34*shore) + 0.72*calcite, wet)
   }
   rock.springWet = new Float32Array(patch)
   const acc = new Float32Array(n.length)
@@ -272,7 +272,7 @@ function springWater(c: CavernPlacement, rock: CavernRockMesh, film: Float32Arra
   const dx = (pool.fallX - pool.x) / (pool.radius * 0.56)
   const dz = (pool.fallZ - pool.z) / (pool.radius * 0.56)
   const p: number[] = [], flow: number[] = [], n: number[] = [], faces: number[] = []
-  const rings = 6, sides = 32
+  const rings = POOL_RINGS, sides = POOL_SIDES
   const extension = max(0, pool.radius / 0.64 - 13)
   for (let row = 0; row <= rings; row++) {
     const r = row * 11.9 / rings

@@ -3,6 +3,47 @@ import type { CavernPlacement } from './cavernShape'
 
 // Two triangles per reflected light, out of the spring's water budget.
 export const SPRING_MIRRORS = 60
+export const POOL_RINGS = 6
+export const POOL_SIDES = 32
+// Map local metres to ring coordinates using the water mesh's first two axes.
+export function poolDepthSampler(p: Float32Array, flow: Float32Array) {
+  const z = 3 * (1 + POOL_SIDES / 4)
+  const ax = p[3] - p[0], az = p[5] - p[2], bx = p[z] - p[0], bz = p[z + 2] - p[2]
+  const scale = 1 / (ax * bz - az * bx)
+  return (x: number, z: number) => {
+    x -= p[0]
+    z -= p[2]
+    return mirrorDepth(flow, (x * bz - z * bx) * scale, (z * ax - x * az) * scale)
+  }
+}
+export const springDepths = new WeakMap<CavernPlacement, ReturnType<typeof poolDepthSampler>>()
+
+// Invert the concentric mesh in springWater. Resolve the hit into its
+// two neighbouring spokes, then interpolate signed depth on the same
+// triangle as the water shader. No search through the collider per light.
+const angle = 2 * Math.PI / POOL_SIDES
+const invSin = 1 / Math.sin(angle)
+function mirrorDepth(flow: Float32Array, x: number, z: number): number {
+  // x and z are offsets from the mesh centre, in units of one ring.
+  if (x*x + z*z > POOL_RINGS * POOL_RINGS) return 0
+  const sector = Math.floor(Math.atan2(z, x) / angle)
+  const a = sector * angle
+  const right = Math.max(0, (z * Math.cos(a) - x * Math.sin(a)) * invSin)
+  const left = Math.max(0, (x * Math.sin(a + angle) - z * Math.cos(a + angle)) * invSin)
+  const radius = left + right
+  if (radius >= POOL_RINGS) return 0
+  const row = Math.floor(radius), f = radius - row
+  const j = (sector + POOL_SIDES) % POOL_SIDES
+  const i = 4 * (1 + row * POOL_SIDES + j) + 3
+  const k = i + (j === POOL_SIDES - 1 ? 1 - POOL_SIDES : 1) * 4
+  const inner = row ? flow[i - 4 * POOL_SIDES] : flow[3]
+  // The diagonal runs from the left inner vertex to the right outer one.
+  const outerRight = Math.min(f, right / (row + 1))
+  const depth = inner * (1 - f) + flow[i] * (f - outerRight) + flow[k] * outerRight
+  if (!row || outerRight < f) return depth
+  const innerRight = Math.max(0, right - f * (row + 1)) / row
+  return depth + (flow[k - 4 * POOL_SIDES] - inner) * innerRight
+}
 
 // Keep the pool centre fixed. Stretch the quiet run to the foot in deep
 // side galleries, leaving the upper fan at the same scale on the wall.
@@ -91,7 +132,14 @@ export function terrace(c: CavernPlacement, u: number, side: number, clearance: 
   let floor = bed ?? 0, water = 0
   function deposit(across: number, reach: number, width: number, length: number, tilt: number, level: number) {
     const d = x - across
-    const radius = Math.hypot(d / width, (y - reach + d * tilt) / length)
+    const a = d / width, b = (y - reach + d * tilt) / length
+    const r = Math.hypot(a, b)
+    if (r > 1.42) return
+    // Let each fan lobe spread into its own scalloped bay. The upstream
+    // side tucks under the next lobe, leaving a rounded downhill lip.
+    const theta = Math.atan2(b, a)
+    const radius = r * (1 + 0.085 * Math.sin(5 * theta + phase + across)
+      + 0.048 * Math.cos(7 * theta + reach + phase))
     if (radius >= 1.22) return
     const fill = smoothstep(1.22, 0.93, radius) * edge
     const lip = smoothstep(0.6, 0.91, radius)
@@ -100,15 +148,13 @@ export function terrace(c: CavernPlacement, u: number, side: number, clearance: 
     if (fill > 0.99 && radius < 0.83) water = level
   }
   if (c.kind === 'volcano-chamber') {
-    deposit(-1.5, 11.35, 4.35, 2.36, 0.23, 0.26)
-    deposit(-3.4, 11.0, 2.47, 1.52, 0.32, 0.56)
-    deposit(1.28, 11.85, 1.87, 1.31, -0.26, 0.61)
-    deposit(-1.6, 11.94, 2.46, 1.12, -0.12, 1.02)
-    deposit(-4.75, 9.19, 1.5, 0.91, 0.44, 0.33)
+    deposit(-1.8, 10.12, 2.21, 1.68, 0.24, 0.26)
+    deposit(1.05, 11.03, 1.65, 1.39, -0.35, 0.43)
+    deposit(-2.72, 11.72, 1.84, 1.43, -0.18, 0.84)
   } else {
-    deposit(-1.95, 11.1, 3.03, 2.01, 0.29, 0.42)
-    deposit(1.13, 11.61, 1.76, 1.36, -0.33, 0.29)
-    deposit(-1.43, 11.85, 2.34, 1.36, -0.15, 0.91)
+    deposit(-1.93, 10.56, 2.05, 1.89, 0.31, 0.36)
+    deposit(0.68, 11.36, 1.43, 1.28, -0.29, 0.25)
+    deposit(-1.42, 11.89, 1.72, 1.4, -0.14, 0.88)
   }
   return bed === undefined ? water : floor
 }

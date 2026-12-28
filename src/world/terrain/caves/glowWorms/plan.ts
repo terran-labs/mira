@@ -22,7 +22,6 @@
 import type { TerrainData } from '../../generate'
 import { LOOK_SWAMP } from '../../routeSurface'
 import type { HangingRoot } from '../formations/types'
-import { SPRING_MIRRORS } from '../springBed'
 import {
   type CavernPlacement,
   centreline,
@@ -71,6 +70,8 @@ export interface GlowWormColony {
   lit: { positions: Float32Array; glow: Float32Array; indices: Uint32Array }
   /** The brightest lights that hang over water, as rising indices into the arrays above. */
   overWater: Uint32Array
+  /** The spring selects reflections in view from these lights, brightest first. */
+  springLights?: Uint32Array
   /**
    * For each of those, the lowest roof on the way to it from the mouth, relative like the lights: past
    * it a reflection in the water shows no more of the roof than the eye would.
@@ -322,31 +323,24 @@ export function* planGlowWormSteps(
 
   const lit = yield* lightRock(c, drawn, plan, positions, out)
 
-  // A spring lies below the gallery grade, unlike a flooded grotto.
-  // Mirror nearby lights after planning so their density, threads and
-  // light on the vault stay the same. The solid bank hides the reflected
-  // ray outside the pool. Cancel the sea mirror's four cm wave offset.
-  const pool = data.settings.look === LOOK_SWAMP && hasSpringFan(c) ? c.mineralPool : undefined
+  // In a side hall, even lights away from the pool can reflect onto
+  // it. Keep the whole roof available through changes of eye and level.
   const wetOnes: number[] = []
-  const gleam = pool ? new Float32Array(count) : null
+  const pool = data.settings.look === LOOK_SWAMP && hasSpringFan(c) ? c.mineralPool : undefined
   for (let i = 0; i < count; i++) {
-    if (pool && gleam) {
-      const dx = positions[i*3] + c.centreX - pool.x
-      const dz = positions[i*3+2] + c.centreZ - pool.z
-      const reach = pool.radius / 0.64
-      const h = positions[i*3+1] - pool.surface
-      if (dx*dx + dz*dz > reach*reach || h < OVER_WATER) continue
-      // A high light directly overhead reflects onto dry ground. Prefer
-      // low, grazing rays from across the pool, seen from the approach
-      // at chase height. This changes selection only, never brightness.
-      const along = (dx*(pool.fallX-pool.x) + dz*(pool.fallZ-pool.z)) / (0.56*pool.radius)
-      gleam[i] = out[i*4+1] * ((reach+along) / (3+h)) ** 3
-      out[i*4+3] = pool.surface - 0.04
-    }
-    if (out[i * 4 + 3] > NO_WATER / 2) wetOnes.push(i)
+    if (pool) {
+      // Don't project a neighbouring tunnel's lights through the wall.
+      const dx = positions[i*3] + c.centreX - pool.x, dz = positions[i*3+2] + c.centreZ - pool.z
+      if (dx*dx + dz*dz > (pool.radius / 0.64 + 1) ** 2 || positions[i*3+1] <= pool.surface + OVER_WATER) continue
+    } else if (out[i*4+3] <= NO_WATER / 2) continue
+    wetOnes.push(i)
   }
-  wetOnes.sort((p, q) => gleam ? gleam[q] - gleam[p] : out[q * 4 + 1] - out[p * 4 + 1])
-  wetOnes.length = Math.min(wetOnes.length, pool ? SPRING_MIRRORS : GLOW_WORM_MAX_MIRRORS)
+  wetOnes.sort((p, q) => out[q * 4 + 1] - out[p * 4 + 1])
+  if (pool) {
+    return { count, positions, normals, data: out, lit, waitingForRoots: roots === null,
+      overWater: new Uint32Array(), lips: new Float32Array(), springLights: new Uint32Array(wetOnes) }
+  }
+  wetOnes.length = Math.min(wetOnes.length, GLOW_WORM_MAX_MIRRORS)
   // In the lights' own order again, so the first of them are the reflections of the first lights.
   wetOnes.sort((p, q) => p - q)
 

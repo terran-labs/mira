@@ -13,6 +13,7 @@ import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { applyRealHoleOpenings, supportBelowAt } from '../../src/world/terrain/caves/realHoles'
 import { cavernPoolAt, CLEAR_LANE_HALF, clearLaneDistance, hasSpringFan, springBed, toLocal } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
+import { POOL_RINGS, POOL_SIDES, springDepths } from '../../src/world/terrain/caves/springBed'
 import { mineralSpring } from '../../src/world/terrain/caves/mineralSpring'
 import { rockSampler } from '../../src/world/terrain/caves/formations/surface'
 import { harness } from '../vehicles2/harness'
@@ -46,6 +47,20 @@ it.each([['desert', 558900, 242, -25], ['swamp', 562949, 639, 399]] as const)(
     // Follow a wheel from the centre to dry rock once the near mesh arrives.
     // Wet tyres and spray must switch at the solid floor's waterline.
     const water = mineralSpring(cave, volume)
+    if (id === 'swamp') {
+      // A reflected point must fade on the same triangle as the shore,
+      // including the closing sector and both sides of each diagonal.
+      const depth = springDepths.get(cave)!
+      const p = rock.springPositions!, flow = rock.springFlow!, faces = rock.springIndices!
+      const count = POOL_SIDES * (2 * POOL_RINGS - 1)
+      for (let k = 0; k < count * 3; k += 3) {
+        const a = faces[k], b = faces[k+1], d = faces[k+2]
+        const x = (p[3*a] + p[3*b] + p[3*d]) / 3
+        const z = (p[3*a+2] + p[3*b+2] + p[3*d+2]) / 3
+        const signed = (flow[4*a+3] + flow[4*b+3] + flow[4*d+3]) / 3
+        expect(depth(x, z)).toBeCloseTo(signed, 4)
+      }
+    }
     water.geometry.dispose()
     const { fallX, fallZ } = cave.mineralPool!
     const distance = Math.hypot(fallX - x, fallZ - z)
