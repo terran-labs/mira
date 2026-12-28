@@ -142,9 +142,9 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
     precompileLongestMeshes: () => prints ? [prints.mesh] : [],
     precompileMeshes: () => meshes,
     precompileQualityMeshes: () => meshes,
-    // The prints only. The camp itself is drawn from far off, so its shaders have to be there at the landing: left for
+    // The prints and the harp's frost only. The camp itself is drawn from far off, so its shaders have to be there at the landing: left for
     // later, a driver from rest first saw it at 118 m instead of 242 (#1477).
-    farGroups: () => prints ? [prints.far] : [],
+    farGroups: () => [prints?.far, harp?.far].filter(group => group !== undefined),
     dispose() {},
   }
   game.add?.(warm, 'Yeti camp warm-up')
