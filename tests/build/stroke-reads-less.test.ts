@@ -4,6 +4,7 @@ import { expect, it } from 'vitest'
 import { GroundTiles, movedShore } from '../../src/world/terrain/groundTiles'
 import type { TerrainData } from '../../src/world/terrain/generate'
 import { bound } from '../../src/world/terrain/rtin/RtinTerrain'
+import { buildRtinChunks, levelsDownTo, skirtDepth } from '../../src/world/terrain/rtin/rtinMesh'
 import { buildBedTexture } from '../../src/world/water/bed'
 
 const SIZE = 2048, N = 513, CELL = 4
@@ -47,11 +48,17 @@ it('lays the bed over ground a stroke moved as if from nothing', () => {
   expect(differ(texels(stood), kept)).toBe(0)
 })
 
-it('bounds a piece of the far ground by its corners', () => {
-  const corners = Float32Array.from({ length: 900 }, (_, i) => 40 * Math.sin(i * 12.9898) + (i % 3) * 7), geometry = () => new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(corners, 3))
-  const quick = geometry(), three = geometry()
-  bound(quick, corners); three.computeBoundingBox(); three.computeBoundingSphere()
-  expect(quick.boundingBox).toEqual(three.boundingBox)
-  expect(quick.boundingSphere!.center).toEqual(three.boundingSphere!.center)
-  expect(quick.boundingSphere!.radius).toBeGreaterThanOrEqual(three.boundingSphere!.radius)
+it('knows the box round every piece of the far ground without walking its corners', () => {
+  const heights = heightsWhere((x, z) => 60 * Math.sin(x / 130) * Math.cos(z / 90)), data = { heights, resolution: N, size: SIZE, cell: CELL }
+  const { chunks } = buildRtinChunks(data, levelsDownTo(4)), span = SIZE / Math.sqrt(chunks.length)
+  for (const chunk of chunks) for (const level of chunk.levels) {
+    const quick = new THREE.BufferGeometry(), corners = new THREE.Box3().setFromArray(level.positions)
+    bound(quick, chunk, span, level.bound)
+    const box = quick.boundingBox!, all = `${chunk.ci}, ${chunk.cj} at ${level.bound} m`
+    expect(box.clone().expandByScalar(1e-3).containsBox(corners), all).toBe(true)
+    // As wide as the ground itself, and no taller than the ground and its skirt.
+    expect([box.min.x, box.min.z, box.max.x, box.max.z], all).toEqual([corners.min.x, corners.min.z, corners.max.x, corners.max.z])
+    expect(corners.min.y - box.min.y, all).toBeLessThan(skirtDepth(level.bound) + 1e-3)
+  }
+  expect(chunks.length).toBeGreaterThan(1)
 })

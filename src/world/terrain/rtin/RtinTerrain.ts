@@ -24,7 +24,7 @@ import { sameValue } from '../groundTiles'
 import type { HeightSampler } from '../sampler'
 import { insetHoleCells } from '../terrainInsets'
 import type { TerrainWorkerLike } from '../terrainWorkerClient'
-import { type RtinBuild, type RtinChunk, buildRtinChunks, chunkCellsFor, levelsDownTo, maxFinestCellsFor } from './rtinMesh'
+import { type RtinBuild, type RtinChunk, buildRtinChunks, chunkCellsFor, levelsDownTo, maxFinestCellsFor, skirtDepth } from './rtinMesh'
 import { rtinDrawn, rtinFinest, rtinOn, rtinPixels } from './rtinParams'
 import { requestRtin } from './rtinWorkerClient'
 
@@ -78,21 +78,12 @@ interface ChunkEntry {
 }
 
 /**
- * The box round a chunk and the sphere round that box. three's own walk makes a vector of every corner, twice: 61 ms of
- * one frame at a phone's speed for the chunks a stroke changed (#542). The renderer only sorts by them: `update` culls.
+ * The box round a level of a chunk, and the sphere round that box, from the heights the builder read: nobody walks the
+ * corners again. That walk held one frame for 138 ms at a phone's speed each time the game lowered its own graphics
+ * level in play (#542).
  */
-export function bound(g: THREE.BufferGeometry, p: ArrayLike<number>): void {
-  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity
-  for (let i = 0; i < p.length; i += 3) {
-    const x = p[i], y = p[i + 1], z = p[i + 2]
-    if (x < x0) x0 = x
-    if (x > x1) x1 = x
-    if (y < y0) y0 = y
-    if (y > y1) y1 = y
-    if (z < z0) z0 = z
-    if (z > z1) z1 = z
-  }
-  g.boundingBox = new THREE.Box3(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1))
+export function bound(g: THREE.BufferGeometry, chunk: Pick<RtinChunk, 'yMin' | 'yMax'>, span: number, finest: number): void {
+  g.boundingBox = new THREE.Box3(new THREE.Vector3(0, chunk.yMin - skirtDepth(finest), 0), new THREE.Vector3(span, chunk.yMax, span))
   g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere())
 }
 
@@ -211,6 +202,7 @@ export class RtinTerrain implements System {
     const material = this.materialOf()
     if (!material) { this.requested = 0; return }
     const t0 = performance.now()
+    const span = this.sampler.data.size / Math.sqrt(build.chunks.length)
     const standing = new Map(old.map(e => [`${e.chunk.x0},${e.chunk.z0}`, e]))
     for (const chunk of build.chunks) {
       const at = `${chunk.x0},${chunk.z0}`, stands = standing.get(at)
@@ -225,7 +217,7 @@ export class RtinTerrain implements System {
         g.setAttribute('position', new THREE.BufferAttribute(level.positions, 3))
         g.setAttribute('insetFrame', new THREE.BufferAttribute(level.frame, 4))
         g.setIndex(new THREE.BufferAttribute(level.indices, 1))
-        bound(g, level.positions)
+        bound(g, chunk, span, level.bound)
         return g
       })
       const entry: ChunkEntry = { chunk, geometries, images: [] }

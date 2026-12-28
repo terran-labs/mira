@@ -248,6 +248,9 @@ function normalAt(at: (i: number, j: number) => number, i: number, j: number, ce
   return [nx / l, ny / l, nz / l]
 }
 
+/** How far a skirt hangs: below the worst vertical step across an adjacent 2x-coarser chunk (bound + 2*bound). */
+export const skirtDepth = (bound: number): number => bound * 4 + 4
+
 /** One chunk at one bound: Martini's refinement, then a skirt under every border edge. */
 function meshChunk(local: Float32Array, errors: Float32Array, index: Int32Array, size: number, bound: number, cell: number,
   normal: (x: number, y: number) => [number, number, number],
@@ -294,8 +297,7 @@ function meshChunk(local: Float32Array, errors: Float32Array, index: Int32Array,
     positions[v * 3] = x * cell; positions[v * 3 + 1] = local[y * size + x]; positions[v * 3 + 2] = y * cell
     frame[v * 4] = n[0]; frame[v * 4 + 1] = n[1]; frame[v * 4 + 2] = n[2]; frame[v * 4 + 3] = FULL_SHARE
   }
-  // Drop skirts below the worst vertical step across an adjacent 2x-coarser chunk (bound + 2*bound).
-  const depth = bound * 4 + 4
+  const depth = skirtDepth(bound)
   const out = tris.slice()
   let s = baseCount
   for (const [a, b] of border) {
