@@ -116,13 +116,19 @@ function* build(ctx: WorldFaunaContext, made: { drop(): void }) {
       const cars = worldVehicles(), visitors = cars.length ? cars : worldPeople()
       return shore.runs.flatMap((run, i) => {
         if (depth(run.x, run.z) < edge - .5) return []
+        let right = 0
         const flank = (dt: number) => {
           const p = troutAt(shore, i, arrival + dt, light, visitors, size, ctx.liquidHeightAt)
+          if (!p || p.air) return 0
+          right = Math.max(right, (p.x - run.x) * r.dx + (p.z - run.z) * r.dz)
           // The old trout is longer. Give a regular fish showing a
           // better profile the same chance to lead the picture.
-          return p && !p.air ? Math.min(.49, p.length) * Math.abs(r.dx * Math.cos(p.yaw) - r.dz * Math.sin(p.yaw)) : 0
+          return Math.min(.49, p.length) * Math.abs(r.dx * Math.cos(p.yaw) - r.dz * Math.sin(p.yaw))
         }
-        return [{ x: run.x, z: run.z, y: shore.y, width: Math.min(flank(0), flank(3)) }]
+        const width = Math.min(flank(0), flank(3))
+        // Keep the right turn clear of the vehicle panel.
+        const shift = Math.max(0, right - .46)
+        return [{ x: run.x + shift * r.dx, z: run.z + shift * r.dz, y: shore.y, width }]
       }).sort((a, b) => b.width - a.width)
     }
     return { ...view.aim, hx: r.dz, hz: -r.dx, about: () => ({ view: { ...view, lanes }, way: [], home: shore.x, hour: 15 }) }

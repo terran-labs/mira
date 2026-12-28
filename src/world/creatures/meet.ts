@@ -1804,14 +1804,6 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
     // placed the cover asks again. Frame the middle of the first four
     // seconds of swimming so a fixed lens also sees the pair arrive.
     const first = ask(mine ? arrival + 2 : now + MEET_LATER) ?? here
-    const seats = yield* shorePlaces(about.pool, ground, lilies)
-    const free = (p: Place) => others.every(other => off(p, other) >= APART)
-    const index = number ?? 0, reserved = seats[index]
-    const keep = mine && seats.find(p => off(p, mine) < .5 && free(p))
-    const park = keep || (reserved && free(reserved) ? reserved : seats.slice(SEATS).find(free) ?? seats.find(free))
-    if (!park) return
-    const heading = Math.atan2(near(park.x - first.x), near(park.z - first.z))
-    const spot: MeetSpot = { ...park, heading, look: heading, distance: off(park, first), seen: false }
     const portrait = (aspect ?? MEET_ASPECT) < 1
     // Come level with the nearest row of shrimp and the striped flanks.
     // The heads of the archerfish are only centimetres below a bright
@@ -1829,29 +1821,48 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
       return ground.liquidHeightAt(eye.x, eye.z) > bed + .8 && ground.clear?.(eye.x, eye.z, LINK_POSE_GIRTH) !== false
     })
     const angles = [portrait ? .9 : 1.3, portrait ? 1.3 : .94, 1.8, -.95, -1.5, .4, -2.3, 2.5, 0, Math.PI]
-    for (const angle of lilies ? [1.42, -1.42, ...angles] : [...angles.filter(passes), ...angles]) {
-      if (spot.pose) break
-      const yaw = Math.atan2(first.hx, first.hz) + angle
-      const x = near(first.x + back * Math.sin(yaw)), z = near(first.z + back * Math.cos(yaw))
-      const surface = ground.liquidHeightAt(x, z)
-      const y = Math.max(ground.heightAt(x, z) + LINK_POSE_CLEAR + .22, lilies ? surface - .34 : aim - .08)
-      const eye = { x, y, z }
-      if (!Number.isFinite(surface + y) || y > surface - .2 || ground.lavaAt(x, z) ||
-          off(park, eye) > LINK_POSE_FAR || off(park, eye) < CROWD_LENS ||
-          others.some(p => off(p, eye) < CROWD_LENS) || ground.clear?.(x, z, LINK_POSE_GIRTH) === false ||
-          !sight(ground, eye, first, aim - first.y, LINK_POSE_GIRTH)) continue
-      spot.pose = { ...eye, yaw, pitch: Math.atan2(aim - y, back), near: NEAR, still: 1, turn: { hx: first.hx, hz: first.hz } }
-      if (lilies) {
-        spot.pose.fov = animal === 'glow-shrimp' ? 42 : 38
-        spot.pose.uprightFov = animal === 'glow-shrimp' ? 65 : 76
+    const bank = (seats: Place[]): MeetStart | undefined => {
+      const free = (p: Place) => others.every(other => off(p, other) >= APART)
+      const index = number ?? 0, reserved = seats[index]
+      const keep = mine && seats.find(p => off(p, mine) < .5 && free(p))
+      const park = keep || (reserved && free(reserved) ? reserved : seats.slice(SEATS).find(free) ?? seats.find(free))
+      if (!park) return
+      const heading = Math.atan2(near(park.x - first.x), near(park.z - first.z))
+      const spot: MeetSpot = { ...park, heading, look: heading, distance: off(park, first), seen: false }
+      for (const angle of lilies ? [1.42, -1.42, ...angles] : [...angles.filter(passes), ...angles]) {
+        if (spot.pose) break
+        const yaw = Math.atan2(first.hx, first.hz) + angle
+        const x = near(first.x + back * Math.sin(yaw)), z = near(first.z + back * Math.cos(yaw))
+        const surface = ground.liquidHeightAt(x, z)
+        const beside = animal === 'archerfish' ? aim - .36 : aim + .04
+        const y = Math.max(ground.heightAt(x, z) + LINK_POSE_CLEAR + .22, lilies ? Math.min(beside, surface - .34) : aim - .08)
+        const eye = { x, y, z }
+        if (!Number.isFinite(surface + y) || y > surface - .2 || ground.lavaAt(x, z) ||
+            off(park, eye) > LINK_POSE_FAR || off(park, eye) < CROWD_LENS ||
+            others.some(p => off(p, eye) < CROWD_LENS) || ground.clear?.(x, z, LINK_POSE_GIRTH) === false ||
+            !sight(ground, eye, first, aim - first.y, LINK_POSE_GIRTH)) continue
+        spot.pose = { ...eye, yaw, pitch: Math.atan2(aim - y, back), near: NEAR, still: 1, turn: { hx: first.hx, hz: first.hz } }
+        if (lilies) {
+          spot.pose.under = true
+          spot.pose.fov = animal === 'glow-shrimp' ? 42 : 44
+          spot.pose.uprightFov = animal === 'glow-shrimp' ? 65 : 76
+        }
+        spot.seen = true
+        break
       }
-      spot.seen = true
-      break
+      const beside = seats.filter(p => off(p, park) >= APART && free(p)).slice(0, 6).map(({ x, z }) => ({ x, z }))
+      if (lilies) return reply(first, spot, spot.pose ? 'under the lilies' : 'on the bank by the lilies', animal, about, beside)
+      return reply(first, spot, spot.pose ? 'underwater beside the manatees' : 'on the bank by the manatees', animal, about, beside)
     }
-    const beside = seats.filter(p => off(p, park) >= APART && free(p)).slice(0, 6).map(({ x, z }) => ({ x, z }))
-    if (lilies) return reply(first, spot, !spot.pose ? 'on the bank by the lilies'
-      : spot.pose.y > about.pool.water ? 'by the hanging flower' : 'under the lilies', animal, about, beside)
-    return reply(first, spot, spot.pose ? 'underwater beside the manatees' : 'on the bank by the manatees', animal, about, beside)
+    const pool = about.pool
+    // The first dry bay is also the first bay in the full seat list.
+    // Even if interrupted before that ring, the first visitor can open
+    // under the lilies without searching for everybody else's parking.
+    if (lilies && !number) soFar?.({
+      home, hour, wanders: false, found: false,
+      start: () => bank(drain(shorePlaces(pool, ground, true, true))) ?? late(),
+    })
+    return bank(yield* shorePlaces(pool, ground, lilies))
   }
   if (here.film) {
     const { film } = here, name = film.of ?? animal, from = mine ? arrival : now + MEET_LATER, first = ask(from, name) ?? here

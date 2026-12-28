@@ -8,7 +8,8 @@ import { wrapDistance } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import { drain } from '../../src/core/sliced'
 import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
-import { meetReply, meetThrough } from '../../src/world/creatures/meet'
+import { meetReply, meetSteps, meetThrough } from '../../src/world/creatures/meet'
+import type { MeetSoFar } from '../../src/world/Terrain'
 import { lilySteps } from '../../src/world/creatures/mireFauna/waterLife'
 import { archerfish } from '../../src/world/creatures/mireFauna/waterLife/archerfish'
 import { lilySwim, PERIOD } from '../../src/world/creatures/mireFauna/waterLife/motion'
@@ -110,6 +111,47 @@ it('gives a late visitor the same wave and bonnet arc, and drops them on a fresh
   } finally {
     resetCreatureEvents([])
     setCreatureRoom(undefined)
+  }
+})
+
+it('faces the pond from its first dry bay even when the look ends before the first parking ring', () => {
+  const seed = canonicalSeed('swamp'), settings = settingsForRecipe(PLANETS.find(p=>p.id==='swamp')!)
+  const sampler = new HeightSampler(sharedTerrain(seed,settings)), { data } = sampler
+  const game = {scene:new Scene(),camera:new PerspectiveCamera(),isPaused:false}
+  const up = new Vector3(), water = worldLavaAltitude.value
+  let wave = 0
+  const land = {size:data.size, liquidHeightAt:()=>water+wave, lavaAt:()=>false,
+    heightAt:(x:number,z:number)=>sampler.heightAt(x,z), upAt:(x:number,z:number)=>sampler.normalAt(x,z,up).y}
+  const kind = worldSeaKind.value
+  params.set(worldSeaKind.def.id,1)
+  const family = drain(lilySteps({game:game as unknown as Game,sampler,data,liquidHeightAt:land.liquidHeightAt}))
+  try {
+    for (const name of ['glow-shrimp','archerfish']) for (const aspect of [1.6,390/844]) {
+      let fallback: MeetSoFar | undefined
+      const ask = () => family.whereabouts(name)
+      const steps = meetSteps(name,ask,start,land,aspect,[],0,undefined,one => { fallback = one })
+      const began = performance.now()
+      steps.next()
+      steps.return(undefined)
+      const plain = fallback?.start()
+      if (!plain?.pose) throw Error('No first view of '+name)
+      const ms = performance.now()-began
+      const {x,z} = plain.position, aim = ask()!
+      const distance = wrapDistance(x,z,aim.x,aim.z,data.size)
+      expect(distance).toBeLessThanOrEqual(15+1e-6)
+      expect(Math.cos(plain.heading-Math.atan2(x-aim.x,z-aim.z))).toBeGreaterThan(.99)
+      expect(plain.pose.y).toBeLessThan(land.liquidHeightAt())
+      expect(plain.position).toEqual(meetReply(name,ask,start,land,aspect,[],0)?.position)
+      console.info('First bay',name,aspect,{distance,ms})
+    }
+    const from = (name: string) => family.whereabouts(name)!.y
+    const fish = from('archerfish'), shrimp = from('glow-shrimp')
+    wave = .5
+    expect(from('archerfish')-fish).toBeCloseTo(wave)
+    expect(from('glow-shrimp')).toBe(shrimp)
+  } finally {
+    family.dispose()
+    params.set(worldSeaKind.def.id,kind)
   }
 })
 
