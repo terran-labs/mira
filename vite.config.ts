@@ -219,6 +219,8 @@ export default defineConfig({
     proxy: { '/presence': { target: `http://127.0.0.1:${roomPort}` }, '/public-worlds': { target: `http://127.0.0.1:${roomPort}` }, '/public-rooms': { target: `http://127.0.0.1:${roomPort}` }, '^/e(\\?|$)': { target: `http://127.0.0.1:${roomPort}` }, '/ws': { target: `ws://127.0.0.1:${roomPort}`, ws: true } },
     hmr: origin ? { protocol: 'wss', host: origin.hostname, clientPort: Number(origin.port || 443) } : undefined,
   },
+  // Keep worker URLs relative to their package, including the range worker's nested workers.
+  optimizeDeps: { exclude: ['three-mesh-bvh'] },
   worker: {
     rolldownOptions: {
       output: {
@@ -272,6 +274,7 @@ export default defineConfig({
             includeDependenciesRecursively: false,
             priority: 25,
           },
+          { name: 'ddgi-bvh', test: /node_modules[\\/]three-mesh-bvh[\\/]/, includeDependenciesRecursively: false, priority: 26 },
           { name: 'vendor', test: /node_modules[\\/](?!three[\\/])/, maxSize: 480_000, priority: 20 },
           // Coalesce game startup modules that SolarForge also imports into one shared chunk so index.html stays at ~15 startup requests instead of 100+ fragments.
           {

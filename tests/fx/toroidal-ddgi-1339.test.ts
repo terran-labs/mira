@@ -143,6 +143,27 @@ function makeBaseSource(overrides: Partial<DdgiWorldSource> = {}): DdgiWorldSour
 }
 
 describe('2-cascade toroidal DDGI math, budgets, and physical bounce (#1339)', () => {
+  it('discards delayed triangle hits when a planet changes during readback', async () => {
+    const gi = new ToroidalDDGI()
+    const source = makeBaseSource()
+    gi.step(0, 3, 0, source)
+    let finish!: (hits: Float32Array) => void
+    const pending = new Promise<Float32Array>(resolve => { finish = resolve })
+    let disposed = false
+    Object.assign(gi, { tracer: {
+      origins: new Float32Array(128),
+      trace: () => pending,
+      dispose: () => { disposed = true },
+    } })
+    gi.step(0, 3, 0, source)
+    gi.invalidateAll()
+    finish(new Float32Array(32 * 48 * 8).fill(1))
+    await pending
+    expect(disposed).toBe(true)
+    expect(gi.step(100, 3, 0, source, 0).probesUpdated).toBe(0)
+    gi.dispose()
+  })
+
   it('fits strictly within the 10 MiB fixed VRAM budget and covers ~24 m near / ~160 m far extents', () => {
     expect(DDGI_VRAM_BYTES).toBeLessThanOrEqual(10 * 1024 * 1024)
     expect(DDGI_VRAM_BYTES).toBeLessThan(2.5 * 1024 * 1024)
