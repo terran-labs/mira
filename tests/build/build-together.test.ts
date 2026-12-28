@@ -70,7 +70,7 @@ function player(name: string, token: string, store = new Map<string, string>(), 
     slope: 0,
     /** Where the sea stands at rest, and how far the wave now passing is over that. */
     sea, wave: 0 }
-  let net: ReturnType<typeof joinRoom> | null = null
+  let net: ReturnType<typeof joinRoom> | null = null, started = false
   const rebuilt: (() => void)[] = []
   const host: BuildHost = {
     canvas: new El() as never, camera: new THREE.PerspectiveCamera(), room: copy,
@@ -104,6 +104,9 @@ function player(name: string, token: string, store = new Map<string, string>(), 
     }),
     undo: () => on(() => mode.undo()), redo: () => on(() => mode.redo()), clear: (who?: string) => on(() => mode.clear(who)),
     leave: () => { room.disconnect(net!.peer); net = null; on(() => copy.onClose()) },
+    drop: () => { started = net!.drop() },
+    /** Back from a dropped connection, as net/index.ts says hello. `old`: a game from before it said who started the world. */
+    back: (old = false) => on(() => { net = joinRoom(room, name, true, token, copy, token.slice(0, 1).repeat(32), { [buildEveryone.def.id]: buildEveryone.value }, old ? {} : { startedWorld: started }) }),
     xs: () => mode.pieces.map(p => p.x),
   }
 }
@@ -272,6 +275,43 @@ describe('a world friends built in', () => {
     for (const who of [host, sam]) who.me.key = KEY
     play(1500, host, sam)
     expect(sam.xs()).toEqual([0, 200])
+    expect(kept(host, 'mira.makers.v1:').names).toEqual(['Sam'])
+  })
+})
+
+// A release seats everybody still on the old one in a room of its own, new and empty, in the order they reconnect.
+describe('a deploy while friends build', () => {
+  const sorted = (who: Player) => who.xs().slice().sort((a, b) => a - b)
+  const village = () => {
+    const host = player('Host', HOST), sam = player('Sam', SAM)
+    open(host); host.build(0); play(1000, host, sam)
+    sam.build(200); play(4000, host, sam)
+    host.drop(); sam.drop()
+    room = new Room('build', { now: () => clock })
+    play(300, host, sam)
+    return { host, sam }
+  }
+
+  it.each([['whoever started the world', true], ['a friend', false]])('leaves the village standing, and theirs to build in, when %s is back first', (_, hostFirst) => {
+    const { host, sam } = village()
+    const [first, second] = hostFirst ? [host, sam] : [sam, host]
+    // The other is a good while behind: longer than a browser waits before it keeps what it is shown.
+    first.back(); play(4000, first)
+    second.back(); play(6000, host, sam)
+    for (const who of [host, sam]) expect(sorted(who)).toEqual([0, 200])
+    expect(kept(host).pieces.length).toBe(2)
+    expect([...sam.store.keys()].filter(k => k.startsWith('mira.'))).toEqual([])
+    // Friends had been let in to build, and still are.
+    host.build(100); sam.build(400); play(2000, host, sam)
+    for (const who of [host, sam]) expect(sorted(who)).toEqual([0, 100, 200, 400])
+    expect(kept(host, 'mira.makers.v1:').names).toEqual(['Sam'])
+  })
+
+  it('never writes the room of a friend who was given the world over what its maker\'s browser keeps', () => {
+    const { host, sam } = village()
+    sam.back(true); play(1000, sam)
+    host.back(true); play(6000, host, sam)
+    expect(kept(host).pieces.map((p: { x: number }) => p.x)).toEqual([0, 200])
     expect(kept(host, 'mira.makers.v1:').names).toEqual(['Sam'])
   })
 })

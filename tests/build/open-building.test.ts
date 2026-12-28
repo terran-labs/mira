@@ -23,7 +23,7 @@ const KEY = 'mira:7:3', OTHER = 'mira:8:3'
 let clock = 0
 let room: Room
 type Client = ReturnType<typeof joinRoom>
-const join = (name: string, ...rest: [reads?: boolean, resume?: string, copy?: undefined, aid?: string, params?: Record<string, unknown>]) => joinRoom(room, name, ...rest)
+const join = (name: string, ...rest: [reads?: boolean, resume?: string, copy?: undefined, aid?: string, params?: Record<string, unknown>, extra?: Record<string, unknown>]) => joinRoom(room, name, ...rest)
 const say = (who: Client, msg: object) => room.receive(who.peer, JSON.stringify(msg))
 const open = (who: Client, on = true) => say(who, { type: 'param', id: buildEveryone.def.id, value: on })
 const pad = (x: number, z = 0, k = 'pad'): WirePiece => ({ id: 1, k, x, y: 40, z, r: 0, s: 1, g: 1 })
@@ -144,9 +144,31 @@ describe('who may build', () => {
     const host = join('Host', true, '', undefined, '', alpine)
     room.disconnect(host.peer)
     for (let t = 0; t < 400; t++) { clock += 1000; room.tick() }
-    const next = join('Next', true, '', undefined, '', { ...alpine, 'world.seed': 7, 'world.gravity': 3, [buildEveryone.def.id]: true })
-    expect(next.welcome.params).toMatchObject({ 'world.seed': 4242, 'world.gravity': 3 })
-    expect(next.welcome.params[buildEveryone.def.id] ?? false).toBe(false)
+    join('Next', true, '', undefined, '', { ...alpine, 'world.seed': 7, 'world.gravity': 3, [buildEveryone.def.id]: true })
+    expect(room.snapshot().params).toMatchObject({ 'world.seed': 4242, 'world.gravity': 3, [buildEveryone.def.id]: false })
+  })
+
+  it('waits after a deploy for whoever started the world, then goes to the host until they come or something stands', () => {
+    const back = (name: string, startedWorld: boolean) => join(name, true, '', undefined, '', {}, { startedWorld })
+    const wait = (ms: number, who: Client) => { clock += ms; room.tick(); who.pump(); return who.copy.isBuilder }
+    const sam = back('Sam', false)
+    expect(sam.copy.isBuilder).toBe(false)
+    expect(wait(15_000, sam)).toBe(false)
+    // Kept through the room's sleep.
+    expect(room.snapshot().builder!.due).toBeGreaterThan(clock)
+    expect(wait(10_000, sam)).toBe(true)
+    const host = back('Host', true)
+    sam.pump()
+    expect([host.copy.isBuilder, sam.copy.isBuilder]).toEqual([true, false])
+    // Said by anybody else, it takes nothing from whoever has the world.
+    expect(back('Ann', true).copy.isBuilder).toBe(false)
+
+    room = new Room('second', { now: () => clock })
+    const eve = back('Eve', false)
+    expect(wait(21_000, eve)).toBe(true)
+    add(eve, pad(0)); settle(eve)
+    expect(back('Late', true).copy.isBuilder).toBe(false)
+    expect(eve.copy.isBuilder).toBe(true)
   })
 
   it('does not follow the host seat, and a world never starts open', () => {

@@ -960,6 +960,7 @@ export class NetClient implements System {
         type: 'hello', v: PROTOCOL_VERSION, largeWelcome: true, sparseWorld: true, buildSync: 1, modes: 2, alpineRelief4: true, terrainRevision: TERRAIN_REVISION, name: safe(() => playerName(), 'Explorer'), ...worldOffer,
         kind: this.kind, ...(this.vcfg ? { vcfg: this.vcfg } : {}), colors: this.colors, ...(this.skin !== DEFAULT_SKIN ? { skin: this.skin } : {}), ...(this.trim !== DEFAULT_TRIM ? { trim: this.trim } : {}), resume: safe(() => rejoinSecret(resumeRoom), undefined), page: PAGE_LOAD,
         ...(claim ? { claim } : {}),
+        ...(this.droppedFrom?.room === room ? { startedWorld: this.droppedFrom.started } : {}),
         // Launch analytics (src/net/analytics.ts): anonymous id, version, device, backend,
         // quality and the entry campaign tag. An older room ignores them.
         ...safe(() => clientFacts(this.ctx.game.backend), { device: 'desktop', quality: 0 }),
@@ -1240,6 +1241,7 @@ export class NetClient implements System {
     this.localAfterFull = false
     this.localOffline = false
     this.hostThroughDrop = false
+    this.droppedFrom = null
     this.joinStatus = ''
     this.roomKind = null
     this.id = 0
@@ -4308,10 +4310,13 @@ export class NetClient implements System {
 
   /** True from losing the socket as host, while retrying, until the next welcome. */
   private hostThroughDrop = false
+  /** The room a dropped connection was in, and whether it had us down as who started its world (hello.startedWorld). */
+  private droppedFrom: { room: string; started: boolean } | null = null
 
   private onDisconnect(retrying = true): void {
     // A dropped connection that is retrying keeps the room's build on show; the next welcome renews it.
-    if (!retrying) roomBuild.onClose()
+    if (!retrying) { roomBuild.onClose(); this.droppedFrom = null }
+    else if (this.welcomed) this.droppedFrom = this.game.builder === undefined ? null : { room: this.ctx.room, started: this.game.builder === this.id }
     this.leaveVoiceRoom()
     if (retrying) this.chat?.connectionLost(); else this.chat?.clearPendingEcho()
     // What was looked for was for that room: the next welcome places them.

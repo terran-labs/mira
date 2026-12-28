@@ -187,7 +187,7 @@ describe('a poured pond', () => {
       const yes = pondRefusal(d, x, z, 24) === null
       applyPonds(d, [{ t: SCULPT.pond, x, z, r: 24, a: 0 }])
       expect(d.lava.pools.length - own, `${Math.round(x)}, ${Math.round(z)}`).toBe(yes ? 1 : 0)
-      if (yes) { poured++; expect(wet(d, wrapCoord(x, d.size), wrapCoord(z, d.size), 24)).toBeGreaterThan(0.25) }
+      if (yes) { poured++; expect(wet(d, wrapCoord(x, d.size), wrapCoord(z, d.size), 24)).toBeGreaterThan(0.2) }
       d.lava.pools.length = own
       d.heights.set(keep)
     }

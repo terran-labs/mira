@@ -286,7 +286,8 @@ export function* yetiHomeSteps(data: TerrainData, sampler: HeightSampler, survey
       // Offer open snowfield centres 24..40 m off the terrace so the 10-Yeti family gets a roomy,
       // gentle daytime walking round while keeping the welcome terrace well inside YETI_HOME_RADIUS.
       const { terraceX, terraceZ, outX, outZ } = c.yetiSanctuary
-      for (const [i, [d, lateral]] of [[28, 0], [38, 0], [34, 10], [34, -10], [44, 0]].entries()) {
+      // The last six are for a yard whose middle is taken: the walls of its cut, or a road.
+      for (const [i, [d, lateral]] of [[28, 0], [38, 0], [34, 10], [34, -10], [44, 0], [28, 10], [28, -10], [28, 24], [28, -24], [12, 20], [12, -20]].entries()) {
         add(wrapCoord(terraceX + d * outX + lateral * outZ, size),
           wrapCoord(terraceZ + d * outZ - lateral * outX, size), 'cave', 100 - 5 * i)
       }

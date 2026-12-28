@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createWorld, initPhysics } from '../../src/core/physics'
 import { params } from '../../shared/params'
 import { ProceduralTerrain, configureWorldWater } from '../../src/world/terrain/ProceduralTerrain'
+import { terrainKey } from '../../src/world/terrain/bootTerrain'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
@@ -81,11 +82,12 @@ describe('zorb skimming after entering a planet of another size', () => {
     const made = generateTerrain(7, settings), seam = sealSeam(made)
     staged.seed = 7
     // Under the terrain's own key: a world is also the ground, paths and plants a player added
-    // in build mode (ProceduralTerrain.key), so a key written out here would go stale.
-    const key = (ProceduralTerrain as unknown as { key(seed: number, s: typeof settings): string }).key(7, settings)
-    staged.prepared.set(key, { data: structuredClone(made), seam, ms: 1 })
+    // in build mode, so a key written out here would go stale.
+    staged.prepared.set(terrainKey(7, settings), { data: structuredClone(made), seam, ms: 1 })
     staged.building = 1
-    staged.rebuildSteps(1).next()
+    // The new ground is compared with the old before it takes its place (#542): step until it has.
+    const steps = staged.rebuildSteps(1)
+    while (staged.size === before.size && !steps.next().done) { /* the next step */ }
     expect(before.size).toBe(2048)
     expect(staged.size).toBe(3072)
     expect(staged.prepared.size).toBe(0)

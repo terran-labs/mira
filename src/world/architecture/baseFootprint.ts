@@ -263,6 +263,18 @@ export function spaceBaseBare(base: SpaceBasePlacement): readonly Pick<BaseDisc,
   return known
 }
 
+/**
+ * Where no other road may run, for one that shapes the ground `reach` metres either side of its middle: every part of the
+ * base, its landing, and the places beside it. Between them a district is open country, some of it crossed by the planet's roads.
+ */
+export function spaceBaseRoadClear(base: SpaceBasePlacement, reach: number): { x: number; z: number; r: number }[] {
+  const { featured } = base
+  return [
+    ...spaceBaseDiscs(base).map(d => ({ x: d.x, z: d.z, r: d.r + reach + 14 })),
+    ...featured ? [{ x: featured.x, z: featured.z, r: 32 + reach }, ...featured.spots.map(p => ({ x: p.x, z: p.z, r: 28 + reach }))] : [],
+  ]
+}
+
 const overhead = new WeakMap<SpaceBasePlacement, readonly BaseDisc[]>()
 
 /** What a base holds out over open ground, for aircraft to clear along with `spaceBaseSolids`. */

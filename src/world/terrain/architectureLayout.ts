@@ -19,7 +19,7 @@ import { LOOK_GLACIAL, PLANET_ROAD_SURFACES } from './routeSurface'
 import { PALETTES } from './palettes'
 import { isLegacyAlpineSave } from './alpineValley'
 import { nearCavern } from './caves/cavernLayout'
-import { spaceBaseDiscs } from '../architecture/baseFootprint'
+import { spaceBaseDiscs, spaceBaseRoadClear } from '../architecture/baseFootprint'
 import { finalizeRoads, recordBaselineTerrain, type Road, type RoadPoint } from './roads'
 import { HeightSampler } from './sampler'
 
@@ -1045,24 +1045,7 @@ function planRampConnector(
     return true
   }
 
-  const spaceBaseClearDiscs: { x: number; z: number; r2: number }[] = []
-  for (let i = 0; i < spaceBases.length; i++) {
-    const sb = spaceBases[i]
-    for (const d of spaceBaseDiscs(sb)) {
-      const lim = d.r + reach + 14
-      spaceBaseClearDiscs.push({ x: d.x, z: d.z, r2: lim * lim })
-    }
-    if (sb.featured) {
-      const flim = 32 + reach
-      spaceBaseClearDiscs.push({ x: sb.featured.x, z: sb.featured.z, r2: flim * flim })
-      const slim = 28 + reach
-      const slim2 = slim * slim
-      for (let j = 0; j < sb.featured.spots.length; j++) {
-        const sp = sb.featured.spots[j]
-        spaceBaseClearDiscs.push({ x: sp.x, z: sp.z, r2: slim2 })
-      }
-    }
-  }
+  const spaceBaseClearDiscs = spaceBases.flatMap(sb => spaceBaseRoadClear(sb, reach)).map(({ x, z, r }) => ({ x, z, r2: r * r }))
 
   const clearOfWorldLandmarks = (x: number, z: number): boolean => {
     for (let i = 0; i < spaceBaseClearDiscs.length; i++) {

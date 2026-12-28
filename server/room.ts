@@ -201,7 +201,15 @@ interface BuilderRecord {
    * left in storage by an earlier world (a cleanup cut short) is never taken for this one's.
    */
   at: number
+  /**
+   * There while whoever really started this world may still come and say so (hello.startedWorld): a deploy seats the
+   * players of the old release in a new, empty room, and a friend's browser may be back before theirs. Until this time,
+   * server ms, nobody builds; 0 once whoever hosts has been given the world instead (tickBuild).
+   */
+  due?: number
 }
+/** How long a room waits for whoever started its world before whoever hosts may build in it, ms. */
+const BUILDER_RETURN_MS = 20_000
 
 const CHIME_KEY = creatureKey({ plan: CREATURE_PLANS.fireChime, group: 0, member: 0 })
 const BOT_PLAY_COOLDOWN_S = 600
@@ -1319,11 +1327,7 @@ export class Room {
     if (wasIt && this.mode === MODE_TAG) this.setIt(nextIt, 'leave')
     // Whoever started this world has left for good with nothing built in it: there is no work of theirs
     // to keep safe, so the host starts it afresh. With anything standing, nobody wins it by waiting.
-    const heir = built === id && !this.builderId() && !this.buildStands ? this.byId(this.host) : undefined
-    if (heir && !heir.info.bot) {
-      this.builder = { id: heir.info.id, token: heir.token, aid: heir.aid ?? null, at: now }
-      for (const [peer, p] of this.players) if (p === heir) this.sendBuildAuthors(peer, p)
-    }
+    if (built === id && !this.builderId() && !this.buildStands) this.passToHost()
     // Nobody builds until whoever started this world is back: news of its own only where a new host's does not carry it.
     if (!(hostLeft && next) && this.players.size > 0 && this.builderId() !== built) this.broadcast({ type: 'game', game: this.gameState(), actor: 0 })
     if (hostLeft && next) this.broadcastGame('host', nextId, undefined, { from: id, reason: this.leaving ?? 'left' })
@@ -1556,6 +1560,7 @@ export class Room {
     this.builder = s.builder && Number.isInteger(s.builder.id) && s.builder.id >= 0 && s.builder.id <= MAX_PLAYER_ID ? {
       id: s.builder.id, token: isToken(s.builder.token) ? s.builder.token : null, aid: cleanFacts({ aid: s.builder.aid }).aid || null,
       at: typeof s.builder.at === 'number' && Number.isFinite(s.builder.at) && s.builder.at > 0 ? s.builder.at : 0,
+      ...(typeof s.builder.due === 'number' && s.builder.due >= 0 ? { due: s.builder.due } : {}),
     } : null
     this.restoreBuild(storedBuild)
     this.mode = this.paramNumber(gameMode.def)
@@ -1974,10 +1979,15 @@ export class Room {
     this.players.set(peer, player)
     this.scores[info.id] = 0
     this.beginSession(peer, player, msg)
+    const theirs = { id: info.id, token: player.token, aid: aid ?? null, at: this.now() }
     if (startsWorld) {
-      this.builder = { id: info.id, token: player.token, aid: aid ?? null, at: this.now() }
+      this.builder = msg.startedWorld === false ? { id: 0, token: null, aid: null, at: this.now(), due: this.now() + BUILDER_RETURN_MS } : theirs
       this.dropBuild()
-    }
+    } else if (msg.startedWorld === true && this.builder?.due !== undefined && !this.buildStands) this.builder = theirs
+    // Their word on who else may build was given in the room they were dropped from, and holds here.
+    const said = msg.startedWorld === true && this.builderId() === info.id
+      ? [...BUILDER_PARAMS].filter(id => supplied(id) !== undefined && supplied(id) !== this.values.get(id)) : []
+    for (const id of said) this.storeParam(id, supplied(id))
     // Whoever builds here may have changed with this arrival: the player who started the world is
     // back in a new tab, or this join starts a world afresh. The newcomer's welcome says so; the
     // others are told below, once they know the newcomer.
@@ -1998,6 +2008,7 @@ export class Room {
     this.welcome(peer, player, msg.largeWelcome === true, msg.sparseWorld === true)
     logEvent('hello', { room: this.tag, player: info.id, bot: false, players: this.players.size, host: this.host === info.id })
     this.broadcast({ type: 'join', player: info }, peer)
+    for (const id of said) this.broadcast({ type: 'param', id, value: this.values.get(id)!, from: info.id }, peer)
     if (builderNow !== builderBefore && this.players.size > 1) this.broadcast({ type: 'game', game: this.gameState(), actor: 0 }, peer)
     // Being "it" by default is news only while a game of tag is on.
     this.broadcast({ type: 'game', game: this.gameState(), event: this.mode === MODE_TAG && this.it === info.id ? 'default' : undefined, actor: this.mode === MODE_TAG ? this.it : 0 })
@@ -2646,6 +2657,15 @@ export class Room {
     return cookie ? `k:${cookie}` : player.aid ? `a:${player.aid}` : player.token ? `t:${player.token}` : `p:${player.info.id}`
   }
 
+  /** Whoever hosts starts this world afresh, with nothing standing in it. False when nobody can. */
+  private passToHost(due?: 0): boolean {
+    const heir = this.byId(this.host)
+    if (!heir || heir.info.bot) return false
+    this.builder = { id: heir.info.id, token: heir.token, aid: heir.aid ?? null, at: this.now(), ...(due === 0 ? { due } : {}) }
+    for (const [peer, p] of this.players) if (p === heir) this.sendBuildAuthors(peer, p)
+    return true
+  }
+
   /**
    * The id of whoever started this world, or 0 while they are away. Somebody with two tabs here
    * builds in one of them: the first that is connected.
@@ -2704,6 +2724,10 @@ export class Room {
 
   /** Store what edits have changed, once nobody has built for a moment, or often enough while somebody goes on. */
   private tickBuild(now: number): void {
+    if (this.builder?.due && now >= this.builder.due && this.passToHost(0)) {
+      this.broadcast({ type: 'game', game: this.gameState(), actor: 0 })
+      this.persist()
+    }
     if (this.unsavedHalves.size && (now - this.lastEditAt >= BUILD_SAVE_PAUSE_MS || now - this.firstUnsavedAt >= BUILD_SAVE_MOST_MS)) this.saveBuild()
   }
 
