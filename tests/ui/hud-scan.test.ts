@@ -1,16 +1,20 @@
 import { expect, it, vi } from 'vitest'
+import { legacyTier } from '../../src/core/quality'
 import { hudGrain, hudScanAllowed, scanHud } from '../../src/ui/hudScan'
 
-const glass = { glassMaterial: 'holodeck', gfx: '3' }
+const glass = { glassMaterial: 'holodeck', gfx: '2' }
 it('reserves grain for desktop High through Ultra with full Holodeck glass and motion', () => {
-  for (const gfx of ['0', '1', '2', '3', '4', '5', undefined]) {
-    expect(hudScanAllowed({ ...glass, gfx }, { uiFrost: 'on' }, false, false)).toBe(Number(gfx) >= 3)
-    expect(hudScanAllowed({ ...glass, gfx }, {}, false, true)).toBe(false)
+  for (const quality of [0, 1, 2, 3, 4, 5] as const) {
+    const root = { ...glass, gfx: String(legacyTier(quality)) }
+    expect(hudScanAllowed(root, { uiFrost: 'on' }, false, false, quality)).toBe(quality >= 3)
+    expect(hudScanAllowed(root, {}, false, true, quality)).toBe(false)
   }
-  for (const glassMaterial of ['flat', 'liquid']) expect(hudScanAllowed({ ...glass, glassMaterial }, {}, false, false)).toBe(false)
-  expect(hudScanAllowed({ ...glass, driveGlass: 'shed' }, {}, false, false)).toBe(false)
-  expect(hudScanAllowed(glass, { uiFrost: 'off' }, false, false)).toBe(false)
-  expect(hudScanAllowed(glass, {}, true, false)).toBe(false)
+  expect(hudScanAllowed(glass, {}, false, false, 2)).toBe(false)
+  for (const gfx of ['0', '1', undefined]) expect(hudScanAllowed({ ...glass, gfx }, {}, false, false, 5)).toBe(false)
+  for (const glassMaterial of ['flat', 'liquid']) expect(hudScanAllowed({ ...glass, glassMaterial }, {}, false, false, 3)).toBe(false)
+  expect(hudScanAllowed({ ...glass, driveGlass: 'shed' }, {}, false, false, 3)).toBe(false)
+  expect(hudScanAllowed(glass, { uiFrost: 'off' }, false, false, 3)).toBe(false)
+  expect(hudScanAllowed(glass, {}, true, false, 3)).toBe(false)
 })
 
 it('loses the left edge first without a straight cut, a solid bright column or pixels that reappear', () => {

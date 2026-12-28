@@ -14,3 +14,8 @@
   }
   & :is(.hud-accessories .acc-row, .hud-chat, .gs-detail > :not(.gs-held))::after { opacity: .38; }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  :root .mira-shell.exploration-ui:not(.has-touch) :is(.hud-accessories button.acc-row:not(.has-gauge), .hud-chat, .gear-selector .gs-detail > :not(.gs-held)),
+  :root .mira-shell.exploration-ui:not(.has-touch) .hud-accessories::before { transition: none !important; }
+}

@@ -1,3 +1,4 @@
+import { levelNumber, qualityLevel } from '../core/quality'
 import { BANNER_BAND, ORIGINAL_HOLOGRAM, valueNoise } from './brand/hologramBand'
 import './hud-scan.css'
 
@@ -7,9 +8,11 @@ type Strip = { mask: string; sparks: string }
 let strip: Strip | undefined
 let pending = false
 
-export function hudScanAllowed(root: DOMStringMap, shell: DOMStringMap, reduced: boolean, touch: boolean): boolean {
+/** Shell writes the legacy glass tier to data-gfx (2 for High through Ultra,
+ * 0 under load). Only gfx.quality distinguishes all six player choices. */
+export function hudScanAllowed(root: DOMStringMap, shell: DOMStringMap, reduced: boolean, touch: boolean, quality: number): boolean {
   return !reduced && !touch && root.glassMaterial === 'holodeck'
-    && (root.gfx === '3' || root.gfx === '4' || root.gfx === '5')
+    && quality >= 3 && Number(root.gfx) >= 2
     && root.driveGlass !== 'shed' && shell.uiFrost !== 'off'
 }
 
@@ -99,7 +102,7 @@ export function hudScanStrip(shell: HTMLElement): Strip | undefined {
   const eligible = () => shell.matches('.is-playing:not(.glass-lite, .is-paused, .is-live-photo)')
     && !document.documentElement.classList.contains('glass-lite')
     && hudScanAllowed(document.documentElement.dataset, shell.dataset,
-      matchMedia('(prefers-reduced-motion: reduce)').matches, shell.classList.contains('has-touch'))
+      matchMedia('(prefers-reduced-motion: reduce)').matches, shell.classList.contains('has-touch'), levelNumber(qualityLevel.value))
   if (!eligible() || typeof KeyframeEffect === 'undefined' || !('pseudoElement' in KeyframeEffect.prototype)
     || !CSS.supports('mask-composite', 'exclude')) return
   if (!strip && !pending) {
