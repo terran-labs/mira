@@ -49,40 +49,53 @@ export function fanBed(c: CavernPlacement, u: number, v: number, clearance: numb
   const shore = r + 0.38 * Math.sin(v * 0.67 + phase) + 0.26 * Math.cos(u * 0.59 + v * 0.48)
   // Rounded intersections of the lane, the sloping bank and the deeper
   // side channel. Taking the steeper surface avoids adding the gradients.
-  const ramp = (shore - 7.55) * 0.061
-  const bank = softMax(-0.105, -softMax(-grade, -ramp))
+  // A low shelf joins the side channel to the turning pool. Two tongues
+  // of dry sand reach into the opposite bank without steepening the lane.
+  const shelf = smoothstep(0, 6, side) * 2.65
+  const spit = Math.exp(-((u - 1.1 + side * 0.35) ** 2) / 6) * smoothstep(0, -5, side)
+  const bar = Math.exp(-((side - 1.8 + u * 0.38) ** 2) / 5) * smoothstep(1, -3, u)
+  const ramp = (shore - 7.55 - shelf + 2.1 * spit + 1.75 * bar) * 0.052
+  const shallows = -0.097 + 0.017 * Math.sin(0.59*u + phase) * Math.cos(0.52*side) - 0.009*shelf
+  const bank = softMax(shallows, -softMax(-grade, -ramp))
   // Keep one whole floor cell beside the lane on the gentle grade. Otherwise
   // a triangle connecting the channel to the lane cuts across the turn.
-  const channel = softMax(-0.56, softMax(0.16 - 0.26 * clearance, 0.71 - 0.2 * side))
+  const channel = softMax(-0.56, softMax(0.38 - 0.26 * clearance, 0.71 - 0.2 * side))
   const outer = (r - 10.9) * 0.214
   const wall = (distance - c.mineralPool!.radius / 0.64 + 0.7) * 0.255
   const bed = -softMax(-bank, -softMax(channel, softMax(wall, outer)))
-  if (clearance <= 0.4 || u < 5 || u > 15 || Math.abs(v) > 8) return bed
+  return terrace(c, u, side, clearance, bed)
+}
 
-  // Overlapping lobes grow towards the source. Round each contour in height
-  // rather than laying separate rims on top. Runnels cut across the contours.
-  const x = side + 0.15 * Math.sin(2.2 * u + side)
-  const y = u + 0.15 * Math.cos(x * 2.5 + u)
-  function lobe(across: number, reach: number, width: number, tilt: number) {
+// Overlapping deposits form the ledges. Their interiors dip below a thin
+// calcite lip. Asking for the water instead returns only a retained basin.
+// Distances are in the same fan coordinates as the fluted wall.
+export function terrace(c: CavernPlacement, u: number, side: number, clearance: number, bed?: number): number {
+  if (clearance <= 1.55 || u < 6 || u > 16 || Math.abs(side) > 8) return bed ?? 0
+  const phase = (c.seed & 255) * 0.02454
+  const x = side + 0.15 * Math.sin(2.2 * u + side + phase)
+  const y = u + 0.12 * Math.cos(x * 2.5 + u) + 0.08 * Math.sin(x * 4.3 + phase)
+  const edge = smoothstep(1.55, 2.25, clearance) * smoothstep(16, 14, u) * smoothstep(8, 6.4, Math.abs(side))
+  let floor = bed ?? 0, water = 0
+  function deposit(across: number, reach: number, width: number, length: number, tilt: number, level: number) {
     const d = x - across
-    return Math.exp(-((d / width) ** 2) - ((y - reach + d * tilt) / 2.6) ** 2)
+    const radius = Math.hypot(d / width, (y - reach + d * tilt) / length)
+    if (radius >= 1.22) return
+    const fill = smoothstep(1.22, 0.93, radius) * edge
+    const lip = smoothstep(0.6, 0.91, radius)
+    const rise = level - 0.095 + lip * (0.13 + 0.02 * Math.sin(3.3 * d + phase))
+    floor += fill * Math.max(0, rise - floor)
+    if (fill > 0.99 && radius < 0.83) water = level
   }
-  const mound = (tall ? 1.52 : 1.68) * lobe(-1.7, 11.9, tall ? 1.85 : 2.35, 0.37)
-    + 0.91 * lobe(1.5, 11.25, 1.51, -0.48) + 0.65 * lobe(-4.75, 10, 1.46, 0.13)
-    + 0.29 * lobe(-3.72, 8.8, 1.36, 0.41)
-  // Leave the submerged part of the channel clear of the steep lobe faces.
-  const rise = mound * smoothstep(0.95, 2.8, clearance) * smoothstep(4.4, 2.4, side)
-    * smoothstep(5, 7, u) * smoothstep(15, 13, u) * smoothstep(8, 5.6, Math.abs(v))
-  const toe = 0.105 * Math.tanh(rise * 2.35)
-  const q = bed + toe + (rise - toe) * smoothstep(0.015, 0.12, bed + toe)
-  const run = Math.abs(x + 0.39 * Math.sin(y * 1.65) + 0.42)
-  const strength = smoothstep(0.1, 0.57, rise) * smoothstep(0, 0.64, run)
-  const levels = tall ? [-0.07, 0.41, 0.89, 1.36] : [-0.04, 0.11, 0.43, 0.87, 1.21, 1.47]
-  for (let i = 1; i < levels.length; i++) {
-    const a = levels[i - 1], b = levels[i]
-    if (q < a || q > b) continue
-    const t = (q - a) / (b - a)
-    return q + strength * (b - a) * (smoothstep(0.31, 0.69, t) - t)
+  if (c.kind === 'volcano-chamber') {
+    deposit(-1.5, 11.35, 4.35, 2.36, 0.23, 0.26)
+    deposit(-3.4, 11.0, 2.47, 1.52, 0.32, 0.56)
+    deposit(1.28, 11.85, 1.87, 1.31, -0.26, 0.61)
+    deposit(-1.6, 11.94, 2.46, 1.12, -0.12, 1.02)
+    deposit(-4.75, 9.19, 1.5, 0.91, 0.44, 0.33)
+  } else {
+    deposit(-1.95, 11.1, 3.03, 2.01, 0.29, 0.42)
+    deposit(1.13, 11.61, 1.76, 1.36, -0.33, 0.29)
+    deposit(-1.43, 11.85, 2.34, 1.36, -0.15, 0.91)
   }
-  return q
+  return bed === undefined ? water : floor
 }

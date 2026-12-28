@@ -12,7 +12,7 @@
  * set of pipelines however many caves there are.
  */
 import * as THREE from 'three/webgpu'
-import { abs, attribute, cameraPosition, clamp, color, cos, diffuseColor, dot, float, Fn, fract, If, inverseSqrt, max, min, mix, normalGeometry, normalView, normalViewGeometry, normalWorld, normalWorldGeometry, positionLocal, positionViewDirection, positionWorld, renderGroup, select, sin, smoothstep, step, uniform, varying, vec2, vec3 } from 'three/tsl'
+import { abs, attribute, cameraPosition, clamp, color, cos, diffuseColor, dot, float, Fn, fract, If, inverseSqrt, max, min, mix, normalGeometry, normalView, normalViewGeometry, normalWorld, normalWorldGeometry, positionLocal, positionViewDirection, positionWorld, renderGroup, select, sin, smoothstep, step, time, uniform, varying, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { applyCurve } from '../../curve'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
@@ -99,7 +99,7 @@ export const springLight = uniform(springColour).setGroup(renderGroup).onRenderU
   else if (moss > 0 || frost > 0) springColour.set(0.08, 0.42, 0.81)
   else springColour.set(0.045, 0.64, 0.69)
   const sun = terminatorLive.on ? terminatorLive.sun[1] : 0
-  return springColour.multiplyScalar(1 - 0.32 * THREE.MathUtils.smoothstep(sun, 0, 0.5))
+  return springColour.multiplyScalar(1 + 0.02 * THREE.MathUtils.smoothstep(sun, 0, 0.5))
 })
 
 export interface CaveRock {
@@ -387,7 +387,10 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         const blend = smoothstep(-.04, .05, glow)
         const ice = mix(vec3(.36, .79, 1.44), vec3(1.58, .76, .36), blend)
         // Outside Glacial only a cold spring can write negative cavernData.z.
-        const bounce = mix(springLight, vec3(1.25, .28, .03), step(0, glow))
+        // Broader, fainter bounce farther from the water carries more
+        // movement. At the foot the stronger negative weight steadies it.
+        const drift = sin(time.add(p.x).add(p.z)).mul(glow.add(0.1)).add(1)
+        const bounce = mix(springLight.mul(drift), vec3(1.25, .28, .03), step(0, glow))
         const glowHue = mix(bounce, ice, biomeA.y)
         const tint = mix(vec3(1), diffuseColor.rgb.mul(.7).add(.67), biomeA.y)
         const dusk = float(1).sub(smoothstep(.02, .35, sunOnGround.g).mul(biomeA.y).mul(.75))
