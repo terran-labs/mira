@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { Group, MeshStandardMaterial, PerspectiveCamera, Scene, SkinnedMesh } from 'three/webgpu'
+import { Group, MeshStandardMaterial, PerspectiveCamera, Scene, SkinnedMesh, Vector3 } from 'three/webgpu'
 import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { wrapDistance } from '../../shared/wrap'
 import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
@@ -69,6 +69,94 @@ it('keeps the high and low detail skins on the same joints through a climb', () 
   } finally {
     material.dispose()
   }
+})
+
+// Find each seam from the triangles that cross from the body to a
+// moving flipper. This also catches a whole ring turning with the arm.
+function seams(mesh: SkinnedMesh) {
+  const { position, skinIndex, skinWeight } = mesh.geometry.attributes
+  const limb = Array.from({ length: position.count }, (_, i) => {
+    for (let k = 0; k < 4; k++) {
+      if (!skinWeight.getComponent(i, k)) continue
+      const name = mesh.skeleton.bones[skinIndex.getComponent(i, k)].name
+      if (/^(fore|aft)/.test(name)) return name
+    }
+    return ''
+  })
+  const boundary = new Set<number>(),
+    found = new Set<string>()
+  const face = mesh.geometry.index!.array
+  for (let j = 0; j < face.length; j += 3) {
+    const arm = limb[face[j]] || limb[face[j + 1]] || limb[face[j + 2]]
+    if (!arm) continue
+    for (let i = j; i < j + 3; i++) {
+      if (limb[face[i]]) continue
+      boundary.add(face[i])
+      found.add(arm)
+    }
+  }
+  expect(found.size).toBe(4)
+  const a = new Vector3(),
+    b = new Vector3()
+  // A matching point on the body is a conservative bound on distance
+  // to its surface. Equal weights hold the seam even between samples.
+  const pairs = [...boundary].map((i) => {
+    a.fromBufferAttribute(position, i)
+    let nearest = -1,
+      d = Infinity
+    for (let j = 0; j < position.count; j++) {
+      if (limb[j] || boundary.has(j)) continue
+      const r = b.fromBufferAttribute(position, j).distanceToSquared(a)
+      if (r < d) {
+        nearest = j
+        d = r
+      }
+    }
+    for (const attr of [skinIndex, skinWeight])
+      for (let k = 0; k < 4; k++)
+        if (attr.getComponent(i, k) !== attr.getComponent(nearest, k)) throw Error('Flipper root detached from trunk')
+    return [i, nearest]
+  })
+  return (phase: number) => {
+    for (const [i, j] of pairs) {
+      mesh.getVertexPosition(i, a)
+      mesh.getVertexPosition(j, b)
+      if (!(a.distanceTo(b) < 0.01)) throw Error('Exposed flipper root on ' + mesh.name + ' at ' + phase)
+    }
+  }
+}
+
+it('keeps the roots of all four flippers under the skin through the whole round', () => {
+  const material = new MeshStandardMaterial()
+  for (const [i] of sizes.entries()) {
+    for (const mobile of [false, true]) {
+      const group = new Group(),
+        batch = new FaunaBatch(),
+        m = walrusSkeleton(i)
+      group.add(m.root)
+      try {
+        drain(walrusBody(batch, m, mobile))
+        const animate = drain(walrusMotion(m))
+        batch.build(group, material, material, false)
+        const warm = new Set(batch.warmMeshes(new PerspectiveCamera()))
+        const skins = group.children.filter((c): c is SkinnedMesh => c instanceof SkinnedMesh && !warm.has(c))
+        expect(skins.length).toBeGreaterThan(0)
+        const check = skins.map(seams)
+        const p = place()
+        for (let t = 0; t < ROUND; t += 0.5) {
+          walrusAt(bank, i, t, p)
+          m.root.position.set(p.x, p.y, p.z)
+          m.root.rotation.y = p.yaw
+          animate(p, t, Math.sin(t) * 0.3, bank)
+          m.root.updateMatrixWorld(true)
+          for (const probe of check) probe(p.phase)
+        }
+      } finally {
+        batch.dispose()
+      }
+    }
+  }
+  material.dispose()
 })
 
 it('pulls past both fixed tusk tips with the rear still in the water', () => {
