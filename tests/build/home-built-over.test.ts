@@ -8,6 +8,7 @@
 import * as THREE from 'three/webgpu'
 import { expect, it } from 'vitest'
 import type { Game } from '../../src/core/Game'
+import { BIGFOOT_CAST } from '../../src/world/creatures/bigfootAlpine'
 import { createCast, reshapeCast, type CastFamily, type CastHandle, type CastMember } from '../../src/world/creatures/cast'
 import { activeIceFauna, ICE_FAMILY } from '../../src/world/creatures/iceFauna'
 import { WALRUS_ROOM } from '../../src/world/creatures/iceFauna/walrus/site'
@@ -30,13 +31,19 @@ import { openGround } from './homeGround'
 
 const house = ({ x, z }: { x: number; z: number }): KeepOut => ({ x, z, x2: x, z2: z, r: 7 })
 
-/** A family in a world of its own, one of whose players builds. */
-function watching(planet: string, seed: number, family: CastFamily, frozen: boolean) {
+/** A family in a world of its own, one of whose players builds. `standing`: what stood in it when they came. */
+function watching(planet: string, seed: number, family: CastFamily, frozen: boolean, standing: readonly KeepOut[] = []) {
   applyPlanet(planet, seed, { nameSeed: 1, resetWorld: true, fresh: true })
   snapSeaLevel()
   const settings = currentTerrainSettings(), made = openGround(generateTerrain(seed, settings)), keeper = new LeadKeeper()
   keeper.sync(made, 1, frozen)
-  const leads = keeper.plan, ground = new NotingSampler(made), scene = new THREE.Scene(), keep = new Keepsakes()
+  const world = (pieces: readonly KeepOut[]): TerrainData => {
+    if (!pieces.length) return made
+    const data = openGround(generateTerrain(seed, settings, { scatterKeepOut: [...pieces] }))
+    data.made = made
+    return data
+  }
+  const leads = keeper.plan, ground = new NotingSampler(world(standing)), scene = new THREE.Scene(), keep = new Keepsakes()
   if (frozen) setSeaLeads(true, (x, z) => leadEdgeAt(leads, x, z), null, leads)
   const context = (sampler: NotingSampler, stage: THREE.Scene): WorldFaunaContext => {
     const { data } = sampler, woods = forestOccupancy(data), { stillWater } = faunaGround(sampler, seaLevel())
@@ -48,14 +55,8 @@ function watching(planet: string, seed: number, family: CastFamily, frozen: bool
     } as WorldFaunaContext
   }
   let cast = createCast(context(ground, scene), [family], keep)!
-  const world = (pieces: readonly KeepOut[]): TerrainData => {
-    if (!pieces.length) return made
-    const data = openGround(generateTerrain(seed, settings, { scatterKeepOut: [...pieces] }))
-    data.made = made
-    return data
-  }
   return {
-    made, size: made.size,
+    made, size: made.size, here: () => context(ground, scene),
     get member() { return cast.living[0].member },
     get cast() { return cast },
     /** Put one up or take it away. Only a family can have asked for the world: no tree stands in any of these. */
@@ -132,5 +133,39 @@ it('clears the goats off a ledge somebody builds on, and brings them back when t
     expect(goats().homes).toEqual(before.homes)
     expect(w.member.round()).toEqual(round)
     expect(w.joining(member => member.round())).toEqual(round)
+  } finally { w.close() }
+}, 120_000)
+
+// The bug this catches: the glass birds stay away from a visitor who came while a house stood on their only bank, and never come back
+// for them when it goes, though everybody else sees them land.
+it('asks for the world when a house goes that had left a family nowhere to live, for somebody who came while it stood', () => {
+  const at = { x: 40, z: 60 }, there = house(at)
+  const shy: CastFamily = {
+    id: 'shy', matches: () => true,
+    create: ({ clear, sampler }) => {
+      sampler.heightAt(at.x, at.z)
+      return clear!(at.x, at.z, 3) ? { update() {}, dispose() {}, ways: () => [{ ...at, radius: 3 }], round: () => at }
+        : { update() {}, dispose() {}, displaced: true, round: () => undefined }
+    },
+  }
+  const w = watching('moon', 594610, shy, false, [there])
+  try {
+    expect(w.member.round(), 'nowhere to live').toBeUndefined()
+    w.change(there, [], 'the house gone')
+    expect(w.member.round(), 'home again').toEqual(at)
+  } finally { w.close() }
+}, 60_000)
+
+// The bug this catches: a neighbour moves next door, and the whole search for Bigfoot's walk runs in the one frame that seats the others.
+it('has Bigfoot look for his walk again in play when a neighbour has moved, and not at once', () => {
+  const w = watching('alpine', 373048, BIGFOOT_CAST, false), NOON = 1_800_000_000
+  try {
+    expect(w.cast.whereabouts('bigfoot', NOON), 'he lives there').toBeTruthy()
+    const before = w.member.round()
+    w.member.reseat!({ ...w.here(), beside: [{ x: 1, z: 2, radius: 3 }] })
+    expect(w.member.round(), 'he has not looked yet').toBeUndefined()
+    // The neighbour is nowhere near him, so it is the same walk.
+    expect(w.cast.whereabouts('bigfoot', NOON)).toBeTruthy()
+    expect(w.member.round()).toEqual(before)
   } finally { w.close() }
 }, 120_000)

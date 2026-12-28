@@ -398,7 +398,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
   },
   {
     id: 'gate', name: 'Race gate', group: 'Course', radius: 9, fixedSize: true,
-    blurb: 'Two or more make a course. Drive through them in the order you placed them and the clock runs.',
+    blurb: 'Two or more make a timed course, driven in the order you placed them.',
     icon: 'M5 20V7a7 7 0 0 1 14 0v13M9 20V8a3 3 0 0 1 6 0v12M3 20h18',
     // The opening matches GATE_HALF_SPAN in course.ts, which times the drive through it.
     make: () => [{ kind: 'arch', x: 0, y: 0, z: 0, yaw: 0, halfSpan: 7.0, height: 11, thickness: 1.3, sweep: 0.6, glowSpine: true, terrainFooting: true }],
@@ -414,7 +414,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
   },
   {
     id: 'landing', name: 'Landing ramp', group: 'Course', radius: 21, fixedSize: true,
-    blurb: 'A wide, gentle slope with no rails to clip. Face it toward a kicker and come down on it.',
+    blurb: 'A wide, gentle slope with no rails. Face it toward a kicker and come down on it.',
     icon: 'M3 19h18L6 9v10M10 6l-3 1 1-3',
     make: c => [{
       kind: 'ramp', halfWidth: 7.6, thickness: 0.95, curbHeight: 0.25, supportEvery: 3, glowRails: true, guardRails: false,

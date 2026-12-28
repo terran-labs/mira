@@ -13,7 +13,7 @@ import { PROTOCOL_VERSION, encodeState } from '../../shared/protocol'
 import type { Game } from '../../src/core/Game'
 import type { WorldPerson } from '../../src/world/people'
 
-const SEED = 894493, GOATS = ['Mountain goat nanny', 'Mountain goat kid', 'Mountain goat yearling', 'Mountain goat billy']
+const SEED = 373048, GOATS = ['Mountain goat nanny', 'Mountain goat kid', 'Mountain goat yearling', 'Mountain goat billy']
 const FRAME = 1 / 30
 /** How long a message is on its way, seconds: over a good line and over an ordinary phone's. A friend's vehicle is drawn that and a tenth behind. */
 const LINES = [.05, .25]
