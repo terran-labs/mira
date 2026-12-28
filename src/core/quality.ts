@@ -787,6 +787,17 @@ export const entryTapPipelines = defineParam<boolean>({
   id: 'gfx.entryTapPipelines', label: 'Start building a world\'s shaders at the tap (after a reload)', group: 'Graphics',
   scope: 'client', default: false,
 })
+/**
+ * #1477. Shaders of things nobody sees from the landing (finds and pools deep in caves, the thinning edge of far plants and
+ * stones) are asked for last under the entry's cover, and the entry does not wait for them. Off, they are asked for during
+ * play, one at a time. The owner allowed it on 28 December 2026 within these bounds: nothing visible is ever built in play, a
+ * warm-up costs at most one skipped refresh (36 ms), and never two in adjacent frames.
+ * Read at each entry; ?lateShaders=0 and ?lateShaders=1 decide it for a visit.
+ */
+export const entryLateShaders = defineParam<boolean>({
+  id: 'gfx.lateShaders', label: 'Build shaders nobody sees at the landing last, without waiting', group: 'Graphics',
+  scope: 'client', default: true,
+})
 const MANUAL_POST_IDS = ['post.bloom', 'post.shafts', 'post.flare', 'post.ao', 'post.contact', 'post.clouds', 'post.motionBlur', 'post.gi', 'post.heat', 'post.temporal'] as const
 
 export type RungKind = 'post' | 'resolution' | 'terrain'

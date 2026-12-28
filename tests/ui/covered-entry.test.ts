@@ -1008,6 +1008,7 @@ it('paces confirmation draws with GPU drains and caps relief pre-warming at ther
     systems: [],
     scene,
     backend: 'webgpu',
+    camera: new PerspectiveCamera(), distantMeshes: new Map(),
     postChain,
     quality: {
       governor: { level: 3, auto: true, levelPinned: false },
@@ -1065,6 +1066,7 @@ it('overlaps warmCpuDuringBatch with WebGPU batch.ready(), emits Compiling graph
     systems: [system],
     scene,
     backend: 'webgpu',
+    camera: new PerspectiveCamera(), distantMeshes: new Map(),
     postChain,
     quality: { governor: { level: 3, auto: false, levelPinned: true } },
     renderer: {
@@ -1181,6 +1183,7 @@ it('skips unused shade=0 Low fleet warming during Medium+ cold entry while keepi
       systems: [{ drawCoveredLowFleet }],
       scene,
       backend: 'webgpu',
+      camera: new PerspectiveCamera(), distantMeshes: new Map(),
       postChain,
       quality: {
         governor: { level: entryLevel, auto: true, levelPinned: false },
@@ -1271,6 +1274,7 @@ it('keeps Desktop High relief warming on entry shading so Auto High->Medium->Min
       systems: [],
       scene,
       backend: 'webgpu',
+      camera: new PerspectiveCamera(), distantMeshes: new Map(),
       postChain,
       quality: {
         governor: { level: 3, auto: true, levelPinned: false },
@@ -1380,6 +1384,7 @@ it('dispatches WebGPU relief PostChain discovery ahead of small systems and dist
     systems: [fleetSystem, smallSystem],
     scene,
     backend: 'webgpu',
+    camera: new PerspectiveCamera(), distantMeshes: new Map(),
     postChain,
     confirmedVehicleLooks: () => new Set<string>(),
     drawVehicleLook: vi.fn(() => true),
@@ -1458,6 +1463,7 @@ it('pre-dispatches both shed and lower relief PostChain targets on unpinned Auto
     systems: [fleet],
     scene,
     backend: 'webgpu',
+    camera: new PerspectiveCamera(), distantMeshes: new Map(),
     postChain,
     confirmedVehicleLooks: () => new Set<string>(),
     drawVehicleLook: vi.fn(() => true),
@@ -1625,6 +1631,7 @@ it('skips full-fleet Minimal relief sweep when Minimal shares the base PostChain
       }],
       scene,
       backend: 'webgpu',
+      camera: new PerspectiveCamera(), distantMeshes: new Map(),
       postChain,
       quality: {
         governor: { level: 3, auto: true, levelPinned: false },
