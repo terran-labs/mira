@@ -36,6 +36,13 @@ describe('flash switches', () => {
     }
     expect(LEVELS[1].postTier).toBe('base')
   })
+  it('holds the traced caustic map off or asked for, names the switch, and changes nothing when absent (#1469)', () => {
+    expect(pinnedParams(readFlashSwitches('?causticMap=0'))).toEqual({ 'water.causticMap': 0 })
+    expect(pinnedParams(readFlashSwitches('?causticMap=1'))).toEqual({ 'water.causticMap': 1 })
+    expect(pins(readFlashSwitches('?causticMap=0'))['water.causticMap']).toEqual({ value: 0, by: 'link switch ?causticMap=0' })
+    expect(flashSwitchLine(readFlashSwitches('?causticMap=1'))).toContain('causticMap=1')
+    expect('water.causticMap' in pinnedParams(readFlashSwitches('?room=r'))).toBe(false)
+  })
 
   it('name ?gfx, ?diag and ?webgl too, so the report names every switch that is on', () => {
     expect(flashSwitchLine(readFlashSwitches('?gfx=2&diag=1&webgl=1&shadows=1'))).toBe('Flash switches: shadows=1, gfx=2, diag=1, webgl=1')
