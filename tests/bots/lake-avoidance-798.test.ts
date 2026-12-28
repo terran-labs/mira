@@ -212,7 +212,7 @@ describe('Bot lake avoidance on Alpine rev-1 (#798)', () => {
       navigator.dispose()
       world.free()
     }
-  }, 40_000)
+  })
 
   it('brakes firmly before a narrow water cove that a single far lookAhead probe would jump over', () => {
     // Narrow 12 m wide water cove at z in [-14, -2] with dry land on both sides (z > -2 and z < -14).
@@ -252,7 +252,7 @@ describe('Bot lake avoidance on Alpine rev-1 (#798)', () => {
       player.dispose()
       w.free()
     }
-  }, 20_000)
+  })
 
   it('never starts or continues playful Zorb down a lakeside slope into water', () => {
     // Hillside sloping down toward -Z from z=80 into a lake starting at z=10 (height <= 0 for z <= 10).
@@ -290,7 +290,7 @@ describe('Bot lake avoidance on Alpine rev-1 (#798)', () => {
       player.dispose()
       w.free()
     }
-  }, 20_000)
+  })
 
   it('never weaves laterally across a sloped beach shoreline into ocean water', () => {
     // Beach sloping gently toward the sea for x < 0 (water at y = 0 for x <= 0), dry sand for x > 0.
@@ -327,5 +327,5 @@ describe('Bot lake avoidance on Alpine rev-1 (#798)', () => {
       player.dispose()
       w.free()
     }
-  }, 20_000)
+  })
 })

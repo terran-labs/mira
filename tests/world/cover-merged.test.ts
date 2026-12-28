@@ -83,7 +83,7 @@ describe('merged ground cover draw', () => {
         } finally { fresh.dispose() }
       }
     } finally { cover.dispose() }
-  }, 30_000)
+  })
 
   // Behind the Applying cover it is all planted there: spread out, it thickened in view once the
   // cover had lifted.
