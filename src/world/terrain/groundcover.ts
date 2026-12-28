@@ -2267,9 +2267,16 @@ class Layer {
     const data = this.sampler.data
     const { spacing } = this.spec
     const h = phash2(cx, cz, this.seed, cells)
-    if (this.maxRoll22 < 1 && unit(h, 22) > this.maxRoll22) return false
+    const paintable = !!data.scatter?.length && this.kind !== 'motes', unlucky = this.maxRoll22 < 1 && unit(h, 22) > this.maxRoll22
+    if (unlucky && !paintable) return false
     const x = (cx + 0.1 + 0.8 * unit(h, 0)) * spacing
     const z = (cz + 0.1 + 0.8 * unit(h, 10)) * spacing
+    // Painted by hand (#542, scatter.ts): read before the layer's own odds turn the cell away, or a sown one would never get its tries.
+    const painted = paintable ? floraAt(data.scatter, data.size, x, z, this.floraHere) : undefined
+    if (painted?.clear) return false
+    // Stones and what a forest lays under its trees are not the brush's, nor is the turf where the forest's own rule lays it.
+    const sown = painted && !this.spec.growsOnRock && !this.spec.forestFloor && !(this.rootCover && this.cover) ? painted.extra : 0
+    if (unlucky && !sown) return false
     // Combined height + normal lookup rejects underwater, shore, above-treeline, and steep cliff cells immediately.
     const y = this.sampler.heightAndNormalAt(x, z, UP)
     const dryMargin = this.glacialRevised
@@ -2456,17 +2463,20 @@ class Layer {
     let rootCover = 0
     if (this.rootCover) rootCover = this.rootCover(g, h, p)
     else this.spec.grow(g, h, p)
-    // Painted by hand (#542, scatter.ts): a clear stamp grows nothing here; a flora stamp gives the
-    // cell a few more tries at this planet's own rules, so its own plants come up, only more of them.
-    if (data.scatter?.length && this.kind !== 'motes') {
-      const painted = floraAt(data.scatter, data.size, wx, wz, this.floraHere)
-      if (painted.clear) { p.scale = 0; rootCover = 0 }
-      else if (painted.extra > 0 && !(p.scale > 0) && !this.rootCover && !this.spec.forestFloor) {
-        for (let t = 1; t <= painted.extra && !(p.scale > 0); t++) {
-          p.scale = 0; p.lx = 0; p.lz = 0; p.shape = 0
-          this.spec.grow(g, hash2(h | 0, t, 0x5ca7), p)
-        }
+    // A sown cell gets a few more tries at this planet's own plants. Rock, height and water still say no, but the noise that
+    // gathers them into pockets and drifts is not asked where again: the player's brush has said. Each try stands at the heart
+    // of a pocket, or by turns where the kinds of rich ground and of bare ground grow thickest.
+    if (sown > 0 && !(p.scale > 0)) {
+      const { patch, pocket } = g
+      for (let t = 1; t <= sown && !(p.scale > 0); t++) {
+        if (this.spec.pockets) g.pocket = 1
+        else if (this.usesPatch) g.patch = t % 2 ? 0.85 : 0.2
+        p.scale = 0; p.lx = 0; p.lz = 0; p.shape = 0
+        const again = hash2(h | 0, t, 0x5ca7)
+        if (this.rootCover) this.rootCover(g, again, p)
+        else this.spec.grow(g, again, p)
       }
+      g.patch = patch; g.pocket = pocket
     }
     if (!(p.scale > 0)) return Math.round(rootCover)
     if (!this.spec.motes && !permitsRoot(this.sampler, wx, wz)) return false

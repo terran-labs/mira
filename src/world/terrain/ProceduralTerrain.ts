@@ -2910,6 +2910,12 @@ export class ProceduralTerrain implements Terrain {
    */
   private readonly waterIn: WaterIn = (x, z, world) => {
     if (world !== this.data.made) return this.restLevelAt(x, z)
+    const level = this.madeWaterBelowIce(x, z, world), sea = this.seaHere()
+    // Inland water is ground on a frozen world (#1450), as in restLevelAt: otherwise a first stroke lays its plants by other water.
+    return level > sea && waterSeaFrozen.value && world.settings.kind !== KIND_VOLCANIC ? -Infinity : level
+  }
+
+  private madeWaterBelowIce(x: number, z: number, world: TerrainData): number {
     const sea = this.seaHere(), ground = this.groundIn(world), wx = wrapCoord(x, world.size), wz = wrapCoord(z, world.size)
     let rivers = this.madeRivers
     if (rivers?.world !== world || rivers.sea !== sea) rivers = this.madeRivers = { world, sea, lines: waterRiverLines(world, ground, sea) }
@@ -2924,7 +2930,7 @@ export class ProceduralTerrain implements Terrain {
   }
 
   /** The same below any ice: a mushroom needs soil above the water a frozen lake hides. */
-  private readonly belowIceIn: WaterIn = (x, z, world) => world === this.data.made ? this.waterIn(x, z, world) : this.waterBelowIce(x, z)
+  private readonly belowIceIn: WaterIn = (x, z, world) => world === this.data.made ? this.madeWaterBelowIce(x, z, world) : this.waterBelowIce(x, z)
 
   /** The same where a frozen sea counts as ground to stand on. */
   private readonly dryLineIn: WaterIn = (x, z, world) => {

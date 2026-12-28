@@ -118,7 +118,7 @@ export interface BuildHost {
   groundMadeWith?(stamps: readonly SculptStamp[], paths: PlayerPaths): boolean
   /** The scatter brushes this world offers (scatter.ts scatterKindsFor). Absent: none. */
   scatterKinds?(): readonly ScatterKind[]
-  /** Where the player's vehicle is, so nothing is built on top of it. */
+  /** Where the player's vehicle is this moment (its body: the drawn one is a frame behind when a reload puts it back), so nothing is built on top of it. */
   vehicle?(): { x: number; y: number; z: number } | null
   /** The side of the wrapping world, m, so what is built and brushed is kept inside the tile. Absent: no wrapping. */
   worldSize?(): number

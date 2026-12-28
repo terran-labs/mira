@@ -512,6 +512,22 @@ describe('ground that has moved since it was built on', () => {
     }
   })
 
+  it.each(['the room is told first', 'the vehicle is put back first'])('brings up a player who builds alone, whose room forgets when they go: %s', order => {
+    for (const forgets of [true, false]) for (const [i, z] of [[0, 2], [1, 1]] as const) {
+      room = new Room('build', { now: () => clock })
+      const me = player('Me', HOST); me.build(0); me.build(60, 0, TERRACE); play(4000, me)
+      const saved = { x: me.mode.pieces[i].x + 2, y: pieceTops(me.mode.pieces[i])[0].y + REST, z }
+      me.leave(); clock += 5000; room.tick()
+      if (forgets) room = new Room('build', { now: () => clock })
+      const back = player('Me', HOST, new Map(me.store), true, 36)
+      if (order === 'the room is told first') play(400, back)
+      back.me.vehicle = { ...saved, y: Math.max(saved.y, 36 + REST) }
+      back.on(() => back.mode.cameBack(saved)); play(1500, back)
+      expect(ys(back)).toEqual([36, 36])
+      expect(back.me.vehicle, `${i} ${forgets}`).toEqual({ ...saved, y: saved.y + 6 })
+    }
+  })
+
   it('does not take a high deck away from a friend who is on it', () => {
     const host = player('Host', HOST), sam = player('Sam', SAM)
     host.build(0, 0, TERRACE); play(800, host, sam)
