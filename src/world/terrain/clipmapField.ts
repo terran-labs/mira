@@ -928,10 +928,13 @@ export class ClipmapField {
           unpackNormal(unpackBits(texture(this.atlas, ij.add(vec2(x, z)).add(0.5).mul(this.invPeriod)).level(float(0)).toVar()))
         return float(1).sub(mix(mix(up(0, 0), up(1, 0), f.x), mix(up(0, 1), up(1, 1), f.x), f.y).normalize().y)
       },
-      /** How far the atlas describes the surface being drawn: 1, but 0 on a cave's hill surface over the pit carved under it. */
+      /**
+       * How far the atlas describes the surface being drawn: 1, but 0 on a cave's hill surface over the pit carved under it,
+       * and on a land cave's lip (below zero), which turns down into its mouth with a slope of its own (#1383).
+       */
       native: Fn(() => {
         const share = insetFrame.w.sub(insetFrame.w.mul(0.5).floor().mul(2)).clamp(0, 1)
-        return select(isInset, share, float(1))
+        return select(isInset, select(insetFrame.w.lessThan(0), float(0), share), float(1))
       })().toVarying('vClipNative'),
       hasMicro: () => this.hasMicro(),
       onMicroEnable: (listener: () => void) => this.onMicroEnable(listener),
