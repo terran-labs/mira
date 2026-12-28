@@ -72,6 +72,9 @@ export function wantVehicle(kind: string, first = false): void {
   wanted = first ? [kind, ...wanted.filter(other => other !== kind)] : [...wanted, kind]
 }
 
+/** Whether somebody waits for a vehicle with this part, or one stands in the world without it. */
+export const vehicleAwaited = (material: string): boolean => lateVehiclePartOwners(material).some(kind => wanted.includes(kind))
+
 /** Which of these parts' shaders comes first: those of the vehicles somebody waits for, then one kind whole after the other. */
 export function vehicleTurn(material: string): number {
   const order = [...wanted, ...KINDS]

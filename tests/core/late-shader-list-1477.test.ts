@@ -16,22 +16,26 @@ const settle = () => new Promise<void>(done => setTimeout(done))
 
 const HEAD = 'rey-sculpt-head showroom 2', PANES = 'cyber-glass showroom 2', SPRINGS = 'instanced vehicle surface', SCORCH = 'gear scorch', SHIELD = 'zorb-shield', ROPE = 'gear bungee tether', SPARK = 'gear bungee spark'
 
-function line() {
-  const list = new LateShaderList(), asked: string[] = [], inPlay: string[] = [], open = new Map<string, () => void>(), dropped = new Set<string>()
+function line(elsewhere?: ConstructorParameters<typeof LateShaderList>[0]) {
+  const list = new LateShaderList(elsewhere), asked: string[] = [], inPlay: string[] = [], open = new Map<string, () => void>(), dropped = new Set<string>()
+  const reaches = new Map<string, number>()
   const add = (kind: LateKind, ...names: string[]) => names.map(name => {
     const ready = list.add(kind, { material: name, pipeline: {}, ask: requests => {
       if (dropped.has(name)) return false
       asked.push(name)
       requests.push(new Promise<void>(done => open.set(name, done)))
       return true
-    } }, played => { if (played) inPlay.push(name) })
+    } }, played => { if (played) inPlay.push(name) }, reaches.has(name) ? () => reaches.get(name)! : undefined)
     if (kind === 'gear') gearAsked([{ material: name, ready }])
     if (kind === 'vehicles') vehiclePartsAsked([name], ready)
     return ready
   })
   const done = async (...names: string[]) => { for (const name of names) { open.get(name)!(); open.delete(name) } await settle() }
   clean.push(async () => { while (list.busy) { for (const name of [...open.keys()]) { open.get(name)!(); open.delete(name) } await settle() } })
-  return { list, asked, inPlay, open, dropped, add, done, building: () => [...open.keys()] }
+  /** Far things and the metres a driver still has to each. */
+  const stand = (metres: Record<string, number>) => { for (const name in metres) reaches.set(name, metres[name]); return metres }
+  const far = (metres: Record<string, number>) => { stand(metres); add('far', ...Object.keys(metres)) }
+  return { list, asked, inPlay, open, dropped, add, far, stand, done, building: () => [...open.keys()] }
 }
 
 it('takes only the places the entry leaves free, gear first, and leaves nothing in the driver\'s line for the picture', async () => {
@@ -52,12 +56,12 @@ it('takes only the places the entry leaves free, gear first, and leaves nothing 
   expect(l.inPlay).toEqual([])
 })
 
-it('builds one at a time in play, back to back: vehicles, gear, far things', async () => {
+it('builds one at a time in play, back to back: gear, vehicles nobody drives, far things without a place', async () => {
   const l = line()
   l.add('far', 'crabs', 'geckos'); l.add('gear', SHIELD); l.add('vehicles', HEAD, PANES)
   l.list.cover(() => SHADER_LANES)
   l.list.play()
-  const order = [PANES, HEAD, SHIELD, 'crabs', 'geckos']
+  const order = [SHIELD, PANES, HEAD, 'crabs', 'geckos']
   for (const name of order) {
     expect(l.building()).toEqual([name])
     l.list.pump()
@@ -82,20 +86,21 @@ it('waits in play until what the cover started is there', async () => {
 it('brings a vehicle to the head whole when somebody wants to show it, and one the player switches to before that', async () => {
   const l = line()
   l.add('vehicles', PANES, HEAD, SPRINGS)
-  l.add('gear', SHIELD)
+  l.add('gear', SHIELD, ROPE); l.far({ floes: 3 })
   l.list.play()
-  expect(l.building()).toEqual([PANES])
+  expect(l.building(), 'nobody waits for a vehicle yet').toEqual(['floes'])
   const rider = vehiclePartsWait('rey')!, omega = vehiclePartsWait('omega')!
   let there = 0
   void rider.then(() => { there++ })
-  await l.done(PANES)
+  await l.done('floes')
   expect(l.building()).toEqual([HEAD])
   await l.done(HEAD)
   expect([there, vehiclePartsWait('rey')], 'a Rey needs no springs').toEqual([1, null])
   expect(vehiclePartsWait('omega'), 'an Omega does: never in parts').toBe(omega)
   expect(l.building()).toEqual([SPRINGS])
   await l.done(SPRINGS)
-  expect([vehiclePartsWait('omega'), vehiclePartsWait('cyber')]).toEqual([null, null])
+  expect(vehiclePartsWait('omega')).toBe(null)
+  expect(l.building(), 'then gear again').toEqual([SHIELD])
 
   const m = line()
   m.add('far', 'crabs')
@@ -110,6 +115,7 @@ it('brings a vehicle to the head whole when somebody wants to show it, and one t
 it('starts a pressed piece at once beside the one being built, never a third, and only until it is whole', async () => {
   const l = line()
   l.add('vehicles', PANES, HEAD); l.add('gear', SCORCH, SHIELD, ROPE, SPARK)
+  vehiclePartsWait('cyber')
   l.list.play()
   expect(l.building()).toEqual([PANES])
   expect(gearWaits('bungee', true)).toBe(true)
@@ -127,17 +133,60 @@ it('starts a pressed piece at once beside the one being built, never a third, an
   await l.done(SHIELD)
   expect(l.building(), 'nobody waits any more: one again').toEqual([PANES])
   await l.done(PANES)
-  expect(l.building()).toEqual([HEAD])
+  expect(l.building()).toEqual([SCORCH])
 })
 
 it('forgets a press that was let go of', async () => {
   const l = line()
   l.add('vehicles', PANES); l.add('gear', SHIELD)
+  vehiclePartsWait('cyber')
   l.list.play()
   gearWaits('zorb', true)
   now += 300
   l.list.pump()
   expect(l.building()).toEqual([PANES])
+})
+
+it('builds what the driver can reach soonest first, wherever they turn, then gear, and parts of vehicles nobody drives last', async () => {
+  const l = line()
+  l.add('vehicles', PANES, HEAD); l.add('gear', SHIELD, ROPE); l.far({ tracks: 60, floes: 104, walrus: 300, spring: 900 })
+  l.list.play()
+  expect(l.building()).toEqual(['tracks'])
+  l.stand({ floes: 200, walrus: -5 })
+  await l.done('tracks')
+  expect(l.building(), 'they drove straight at the walrus').toEqual(['walrus'])
+  gearWaits('bungee', true)
+  l.list.pump()
+  expect(l.building(), 'a press still starts at once beside it').toEqual(['walrus', ROPE])
+  vehiclePartsWait('rey')
+  await l.done('walrus', ROPE)
+  expect(l.building(), 'and a vehicle that comes into sight is next').toEqual([HEAD])
+  for (const name of [HEAD, 'floes', 'spring', SHIELD, PANES]) {
+    expect(l.building()).toEqual([name])
+    await l.done(name)
+  }
+  expect(l.list.busy).toBe(false)
+})
+
+it('lets a thing asked for since the landing go before gear, never beside another, and never before what is nearer', async () => {
+  let building = 0, due = false
+  const l = line({ building: () => building, due: () => due })
+  l.add('vehicles', PANES); l.add('gear', SHIELD, ROPE); l.far({ tracks: 60 })
+  l.list.play()
+  due = true
+  expect([l.building(), l.list.ahead]).toEqual([['tracks'], true])
+  await l.done('tracks')
+  expect([l.building(), l.list.ahead], 'its place is free, and the game may take it').toEqual([[], false])
+  building = 1
+  due = false
+  l.list.pump()
+  expect(l.building(), 'one at a time').toEqual([])
+  gearWaits('bungee', true)
+  l.list.pump()
+  expect(l.building(), 'but for a press').toEqual([ROPE])
+  building = 0
+  await l.done(ROPE)
+  expect(l.building()).toEqual([SHIELD])
 })
 
 it('goes on past a shader nobody wears any more, and tells who waited for it', async () => {

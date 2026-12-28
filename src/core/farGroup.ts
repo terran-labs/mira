@@ -72,6 +72,11 @@ export class FarGroup {
     return Math.min(Number.MAX_VALUE, ...eyes.map(this.away))
   }
 
+  /** Metres somebody at one of these places can still go before they are too early. The least goes first. */
+  reach(eyes: readonly Place[]): number {
+    return Math.min(Infinity, ...eyes.map(this.away)) - this.close
+  }
+
   private ask(warm: Warm, meshes = [...this.meshes()]): void {
     this.asleep = undefined
     this.cancel = warm(meshes, () => { this.waiting = false; this.built = true; this.cancel = undefined })

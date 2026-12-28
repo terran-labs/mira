@@ -291,7 +291,7 @@ export interface System {
    * Near the end of a covered entry: hand over hidden meshes nobody sees from the landing. Their shaders are asked for
    * after all others and the entry does not wait for them (gfx.lateShaders, #1477).
    */
-  queueLateShaders?(warm: (meshes: THREE.Mesh[], ready?: () => void) => () => void): void
+  queueLateShaders?(warm: (meshes: THREE.Mesh[], ready?: () => void, reach?: (eye: THREE.Vector3, mesh: THREE.Mesh) => number) => () => void): void
   /** Gear that somebody could use near the player now. Its shaders belong to what an entry waits for (#1477). */
   nearGear?(): Iterable<GearPiece>
   /** Things that stand together and can be prepared after the landing when nobody sees them from there (#1477). */
@@ -1177,18 +1177,37 @@ export class Game {
   }
   /** Leave the shaders of far things nobody sees from this landing for the end of the entry's list, the nearest first. Returns whose they are. */
   private leaveFar(): Set<THREE.Object3D> {
-    const own = this.scene.userData.playerVehicleCache?.active as { object: THREE.Object3D; body?: { linvel(): { x: number; y: number; z: number } } } | undefined
-    const eyes = own ? [this.camera.position, own.object.position] : [this.camera.position], left = new Set<THREE.Object3D>()
+    const own = this.scene.userData.playerVehicleCache?.active as { body?: { linvel(): { x: number; y: number; z: number } } } | undefined
+    const eyes = this.eyes(), left = new Set<THREE.Object3D>()
     // A reload gives a jet its speed back, and a new level can be prepared at full speed: far is then a second away. The entry waits for all of it.
     const speed = own?.body?.linvel()
     if (speed && Math.hypot(speed.x, speed.y, speed.z) > FAST_LANDING) return left
     const groups = this.systems.flatMap(system => [...system.farGroups?.() ?? []]).filter(group => group.unseenFrom(eyes)).map(group => ({ group, metres: group.from(eyes) }))
-    for (const { group, metres } of groups.sort((a, b) => a.metres - b.metres)) for (const mesh of group.leave((meshes, ready) => this.warmHiddenMeshes(meshes, ready), metres === Number.MAX_VALUE)) left.add(mesh)
+    for (const { group, metres } of groups.sort((a, b) => a.metres - b.metres)) {
+      const reach = () => group.reach(this.eyes())
+      for (const mesh of group.leave((meshes, ready) => this.warmHiddenMeshes(meshes, ready), metres === Number.MAX_VALUE)) {
+        left.add(mesh)
+        this.reaches.set(mesh, reach)
+      }
+    }
     return left
   }
+  /** Where the player is: the camera and the own vehicle. */
+  private eyes(): THREE.Vector3[] {
+    const own = this.scene.userData.playerVehicleCache?.active as { object: THREE.Object3D } | undefined
+    return own ? [this.camera.position, own.object.position] : [this.camera.position]
+  }
+  /** How far the player is from needing a hidden thing. What is not in here was asked for in play, by an owner somebody came near to. */
+  private farReaches?: WeakMap<THREE.Object3D, () => number>
+  private get reaches() { return this.farReaches ??= new WeakMap<THREE.Object3D, () => number>() }
   /** What entries left for later, until it is built. */
   private leftForLater?: LateShaderList
-  private get lateList(): LateShaderList { return this.leftForLater ??= new LateShaderList() }
+  private get lateList(): LateShaderList {
+    return this.leftForLater ??= new LateShaderList({
+      building: () => this.distantGoing ?? 0,
+      due: () => this.distantMeshes?.size > 0 && (this.distantVisibleMs ?? 0) >= 1000,
+    })
+  }
   /** Hand on what the entry held back and does not wait for. The list decides about whose turn it is. */
   private leaveHeldBack(batch: CoveredPipelines, late: (material: string) => boolean = () => true): void {
     batch.leaveHeld(part => {
@@ -1217,7 +1236,10 @@ export class Game {
     batch.onAnswer = () => this.lateList.pump()
     this.lateList.cover(() => batch.waitedFor)
     for (const ring of lodRings) ring.askEarly(this.scene)
-    for (const system of this.systems) system.queueLateShaders?.((meshes, ready) => this.warmHiddenMeshes(meshes, ready))
+    for (const system of this.systems) system.queueLateShaders?.((meshes, ready, reach) => {
+      if (reach) for (const mesh of meshes) this.reaches.set(mesh, () => Math.min(...this.eyes().map(eye => reach(eye, mesh))))
+      return this.warmHiddenMeshes(meshes, ready)
+    })
     for (const mesh of [...this.distantMeshes.keys()]) {
       if (!this.distantMeshes.has(mesh)) continue // Asked for with one before it: no turn is spent on it.
       if (!batch.answered) await turn()
@@ -1230,7 +1252,7 @@ export class Game {
         for (const o of leftOut) o.visible = false
         const { meshes, ready } = batch.leaveMeshes(same, () => runGuarded(this.renderer as unknown as GuardedRenderer,
           () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)),
-          (part, mesh) => this.lateList.add('far', part, inPlay => noteUnseenMesh(mesh as THREE.Mesh, this.scene, inPlay)))
+          (part, mesh) => this.lateList.add('far', part, inPlay => noteUnseenMesh(mesh as THREE.Mesh, this.scene, inPlay), this.reaches.get(mesh)))
         this.lateList.pump()
         for (const asked of meshes) {
           const listeners = this.distantMeshes.get(asked)
@@ -1264,15 +1286,23 @@ export class Game {
       this.distantVisibleMs += sinceDraw
       if (this.distantVisibleMs < 1000) return
     }
-    // One at a time: not beside what the entry left for later, nor beside the one before.
-    if (this.lateShaders && (this.lateList.busy || this.distantGoing)) return
+    // One at a time: not beside another, and after what the entry left for later that stands nearer or that somebody waits for.
+    if (this.lateShaders && (this.lateList.ahead || this.distantGoing)) return
     if (this.distantGap > 0) {
       this.distantGap--
       return
     }
     if (!this.distantMeshes?.size) return
     this.distantGap = 4
-    return this.distantMeshes.keys().next().value
+    let next: THREE.Mesh | undefined, least = Infinity
+    const known = new Map<() => number, number>()
+    for (const mesh of this.distantMeshes.keys()) {
+      const reach = this.reaches.get(mesh)
+      if (reach && !known.has(reach)) known.set(reach, reach())
+      const metres = reach ? known.get(reach)! : 0
+      if (!next || metres < least) { next = mesh; least = metres }
+    }
+    return next
   }
 
   // Only a presented world frame selects the diagnostic source. Covered preparation
