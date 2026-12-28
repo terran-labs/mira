@@ -1443,7 +1443,9 @@ async function main(): Promise<void> {
   // No settings veil over a crossing: what the far room's settings need is built behind the picture, and waited for.
   withoutVeil(game.quality, () => archTransit?.changingWorlds === true, () => archSlot.arch?.drawAgain())
   // What the player picks meanwhile waits until that world is on show.
-  const keptPicks = keepPicks(game.quality, shell, () => archTransit?.changingWorlds === true)
+  // A governor change may already have warmed the graph, or the player may have switched glass off again.
+  const keptPicks = keepPicks(game.quality, shell, () => archTransit?.changingWorlds === true,
+    () => driveGlassActive() && (!glass || !post?.selectedGlassPrepared))
   game.add(unseenCars, 'World arch unseen players')
   game.add(archTransit, 'World arch crossing')
   game.add(keptPicks, 'World arch kept settings')

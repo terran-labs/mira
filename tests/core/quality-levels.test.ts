@@ -148,6 +148,19 @@ describe('choosing the starting level', () => {
     } finally { c.dispose() }
   })
 
+  it('skips the glass veil if the crossing prepared the graph or the player dropped the pick', () => {
+    let crossing = true, needed = true, veils = 0
+    const shell = { applyGlassMaterial(_load: () => Promise<void>) { veils++ } }
+    const kept = keepPicks({ manualChange() {}, showPick() {} }, shell, () => crossing, () => needed)
+    shell.applyGlassMaterial(async () => {})
+    needed = crossing = false
+    kept.update()
+    expect(veils).toBe(0)
+    needed = true
+    kept.update()
+    expect(veils).toBe(0)
+  })
+
   it('keeps what a player picks while a crossing changes the worlds, shows it at once, and makes it when the far world is on show', async () => {
     const { c } = await boot()
     try {

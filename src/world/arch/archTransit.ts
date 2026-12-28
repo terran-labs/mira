@@ -265,6 +265,7 @@ export function keepPicks(
   quality: { manualChange: (level: QualityLevel, apply: () => void) => void; showPick(level: QualityLevel | null): void },
   shell: { applyGlassMaterial(load: () => Promise<void>): void },
   crossing: () => boolean,
+  needsGlass: () => boolean = () => true,
 ): { update(): void } {
   const change = quality.manualChange, glass = shell.applyGlassMaterial, loads = new Set<() => Promise<void>>()
   type Choice = { level: QualityLevel; apply: () => void }
@@ -289,7 +290,7 @@ export function keepPicks(
       const kept = take(), waiting = [...loads]
       loads.clear()
       if (kept) change.call(quality, kept.level, kept.apply)
-      if (waiting.length > 0) glass.call(shell, async () => { for (const load of waiting) await load() })
+      if (waiting.length > 0 && needsGlass()) glass.call(shell, async () => { for (const load of waiting) await load() })
     },
   }
 }
