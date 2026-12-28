@@ -26,9 +26,10 @@ import { NotingSampler, sameValue } from '../../src/world/terrain/groundTiles'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { builtOn, makesRoom } from '../../src/world/terrain/madeGround'
-import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { HeightSampler } from '../../src/world/terrain/sampler'
 import { setScatterKeepOutSource, type KeepOut } from '../../src/world/terrain/scatter'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { openGround } from './homeGround'
 
 const NOON = 1_800_000_000
 afterEach(() => setDayClock(() => Date.now() / 1000))
@@ -40,7 +41,7 @@ function world(planet: string, seed: number, made?: TerrainData, pieces: KeepOut
   applyPlanet(planet, seed, { nameSeed: 1, resetWorld: true, fresh: true })
   snapSeaLevel()
   const data = generateTerrain(seed, currentTerrainSettings(), pieces.length ? { scatterKeepOut: pieces } : {})
-  sealSeam(data)
+  openGround(data)
   if (made) data.made = made
   const sampler = residents === 'noted' ? new NotingSampler(data) : new HeightSampler(data), forest = forestOccupancy(data), leads = new LeadKeeper(), sea = worldLavaAltitude.value
   leads.sync(data, 1, planet === 'ice')
@@ -101,7 +102,7 @@ it('finds the same walks for the Yetis and bears whether it keeps those no house
 }, 120_000)
 
 // The bug this catches: three Yetis on their way to the cave hall walked straight through a house in front of it. Their walk there is
-// no round, and asked about water a player poured and never about what they built. Seed 6 above has no such hall.
+// no round, and asked about water a player poured and never about what they built. A house over the hall stands on its roof.
 it('goes round a house on the way to the cave hall, or stays in it where there is no way round', () => {
   const { data, cast } = world('ice', 526290), { trip, access } = cast.glacial!.plans.hall!, { size } = data
   // Where they walk in the open, clear of the door.
