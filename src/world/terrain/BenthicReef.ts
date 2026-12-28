@@ -35,6 +35,7 @@ import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurfa
 import { waterClarity, waterSeaFrozen } from '../water/params'
 import { CRYSTAL, crystalGlow, crystalOpacityNode, exciteBioGlow, mineralGlow, polypGlow, wakeFlare } from './bioGlow'
 import { emitFaunaFlash } from '../water/AbyssalFauna'
+import { type GroundTiles, sameValue } from './groundTiles'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
 import { hasMarsOceans, worldSeaKind } from './settings'
@@ -745,6 +746,9 @@ export function createOpaqueStoneMaterial(opts: {
   applyCurve(mat, 'instance')
   return mat
 }
+/** The settings a reef's forms are chosen by when it is planted. How many of them are drawn follows the graphics level by itself (applyQuality). */
+const plantedWith = (): string => [scenerySpringPhysics.value, plantChainContact.value, crystalTranslucency.value, waterChimneyContact.value].map(v => Number(v) > 0).join()
+
 export class BenthicReef implements System {
   /** `world.scenerySpringPhysics`: on, soft growth drags gently at a vehicle passing through. */
   private brushEnabled = false
@@ -828,6 +832,8 @@ export class BenthicReef implements System {
   private builtSeaKind = -1
   private builtSeaFrozen = false
   private chimneyContact = false
+  /** The settings this reef was planted with, apart from the sea's (plantedWith). */
+  private planted = ''
   private activeQuality = -1
   private activeMobile = false
   private drawDistance = 260
@@ -1013,6 +1019,8 @@ export class BenthicReef implements System {
     for (const g of this.geometries.values()) g.dispose()
     this.geometries.clear()
     this.shapes.clear()
+    this.chains.clear()
+    this.softReach.clear()
   }
 
   /** How far out from its axis a soft kind's growth reaches at unit girth, from its drawn shape. */
@@ -1101,19 +1109,32 @@ export class BenthicReef implements System {
    * that is not a number, issue 419) had the two call each other until the stack ran out.
    */
   private rebuilding = false
-  rebuild(): void {
+  /** `changed`: the ground that moved since the last one, in the same world. Then the reef stays, unless the stroke moved something of it (#542). */
+  rebuild(changed?: GroundTiles | null): void {
     if (this.disposed || this.rebuilding) return
+    if (changed && this.stands()) return
     this.rebuilding = true
     try { this.plant() } finally { this.rebuilding = false }
   }
 
+  private stands(): boolean {
+    const was = this.layout, sea = seaLevel(), frozen = waterSeaFrozen.value
+    if (!was || !Object.is(sea, this.builtSea) || worldSeaKind.value !== this.builtSeaKind || frozen !== this.builtSeaFrozen || this.planted !== plantedWith()) return false
+    const next = worldReefLayout(this.sampler.data, sea, frozen)
+    // `from` is missing in a world nobody has shaped: every formation is then in its own place.
+    if (next.shapeSeed !== was.shapeSeed || next.look !== was.look || !sameValue(was.instances, next.instances) || !sameValue(was.colliders, next.colliders)) return false
+    for (let i = next.instances.length / BENTHIC_STRIDE; i-- > 0;) if ((was.from?.[i] ?? i) !== (next.from?.[i] ?? i)) return false
+    this.layout = next
+    this.colliderSpecs = next.colliders
+    return true
+  }
+
   private plant(): void {
     this.clear()
+    this.planted = plantedWith()
     this.brushEnabled = scenerySpringPhysics.value > 0
     this.translucent = crystalTranslucency.value > 0
     this.chimneyContact = waterChimneyContact.value > 0
-    this.softReach.clear()
-    this.chains.clear()
     const data = this.sampler.data
     const qLevel = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
     const sea = seaLevel()

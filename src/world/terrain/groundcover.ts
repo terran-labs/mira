@@ -1496,8 +1496,9 @@ class Layer {
     const wasFilled = this.filled
     const lowX = Math.floor(camX * this.invBlockSpacing) * BLOCK - this.halfN
     const lowZ = Math.floor(camZ * this.invBlockSpacing) * BLOCK - this.halfN
-    // With all the time there is, one lap over everything does it.
-    if (!this.filled || deadline === Infinity) this.first = null
+    // With all the time there is, one lap over everything does it, from its beginning: this one has passed some cells by.
+    const unhurried = deadline === Infinity
+    if (this.first && (unhurried || !this.filled)) this.lapDone()
     if (!this.filled) {
       this.lowX = lowX
       this.lowZ = lowZ
@@ -1539,7 +1540,7 @@ class Layer {
     // Initial world fill (!this.filled) runs completely, and the first layer with pending replant
     // cells always gets at least one SLICE_CELLS slice so forward progress holds even at sliceMs = 0.
     // While what a brush stroke changed is being planted in any layer, the rest waits in all of them.
-    const waits = this.filled && !this.first && !!compactBudget?.strokeFirst
+    const waits = this.filled && !unhurried && !this.first && !!compactBudget?.strokeFirst
     const budgetLeft = !waits && (!this.filled || !compactBudget?.replantUsed || performance.now() < deadline)
     const hasWork = budgetLeft && hasPending
     const plantStart = hasWork ? longFrames.start() : 0

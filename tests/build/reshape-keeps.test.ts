@@ -12,13 +12,17 @@ import { RAPIER, initPhysics } from '../../src/core/physics'
 import { params } from '../../shared/params'
 import { worldSpaceBases } from '../../shared/previewParams'
 import { drain } from '../../src/core/sliced'
-import { snapSeaLevel } from '../../src/world/seaLevel'
+import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { SpaceBaseSystem } from '../../src/world/architecture/SpaceBaseSystem'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
+import { BenthicReef } from '../../src/world/terrain/BenthicReef'
 import { LakeFloorScenery } from '../../src/world/terrain/LakeFloorScenery'
 import { MarsRocks } from '../../src/world/terrain/MarsRocks'
+import { Monument } from '../../src/world/terrain/MonumentSystem'
+import { SunkenStructures } from '../../src/world/terrain/SunkenStructureSystem'
 import { DEFAULT_OUTCROP_RECIPES } from '../../src/world/terrain/outcropRecipes'
 import { TerrainOutcroppings, type TerrainOutcropping } from '../../src/world/terrain/TerrainOutcroppings'
+import { worldReefLayout } from '../../src/world/terrain/benthic'
 import { Caverns } from '../../src/world/terrain/caves/Caverns'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
@@ -30,6 +34,7 @@ import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { SCULPT, type SculptStamp } from '../../src/world/terrain/sculpt'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { buildSunkenLayout } from '../../src/world/terrain/sunkenStructures'
 import { Trees } from '../../src/world/terrain/trees'
 import { Volcanics } from '../../src/world/terrain/volcanics'
 
@@ -275,6 +280,73 @@ describe.each(['alpine', 'ares', 'volcanic'])('a stroke on %s', planet => {
   })
 })
 
+describe('a stroke by the sea', () => {
+  const BY_THE_SEA: Record<string, Make> = {
+    landmarks: (s, w, g) => new Monument(s, w, g, camera),
+    wrecks: (s, w, g) => new SunkenStructures(s, w, g, camera),
+    reef: (s, w, g) => new BenthicReef(s, w, g, camera),
+  }
+  /** What is drawn, with how it is coloured and lit: soil creeps up a landmark's stone from the ground at its foot. */
+  const look = (scene: THREE.Scene): string[] => {
+    const out: string[] = []
+    scene.traverse(o => {
+      const m = o as THREE.InstancedMesh
+      if (m.isMesh) out.push(`${m.name} ${['color', 'normal', 'surf'].map(a => digest(m.geometry.getAttribute(a)?.array ?? [])).join()} ${digest(m.instanceColor?.array ?? [])}`)
+    })
+    return out.sort()
+  }
+  let old: TerrainData
+  const strokes: Record<string, SculptStamp> = {}
+  beforeAll(() => {
+    applyPlanet('archipelago', SEED, { fresh: true })
+    snapSeaLevel()
+    old = made = world()
+    const { monument, architectures = [] } = old, wrecks = buildSunkenLayout(old, seaLevel()), rocks = worldReefLayout(old, seaLevel()).colliders
+    expect([!!monument, architectures.length > 0, wrecks.length > 0, rocks.length > 0], 'a landmark, an arcade, a wreck and a reef').toEqual([true, true, true, true])
+    const at = (p: { x: number; z: number }, a: number): SculptStamp => ({ t: a > 0 ? SCULPT.raise : SCULPT.carve, x: p.x, z: p.z, r: 18, a: Math.abs(a) })
+    const ground = new HeightSampler(old), all = [monument!, ...architectures, ...wrecks, ...rocks]
+    const away = Array.from({ length: 1600 }, (_, i) => ({ x: (i % 40) * 50 - 975, z: Math.floor(i / 40) * 50 - 975 }))
+      .find(p => ground.heightAt(p.x, p.z) > seaLevel() + 4 && all.every(o => Math.hypot(o.x - p.x, o.z - p.z) > 110))
+    expect(away, 'dry ground with none of them near').toBeDefined()
+    strokes['away from all of them'] = at(away!, 4)
+    // The ground right under a landmark is held (heldGround.ts): a stroke reaches its foot from beside it.
+    strokes['at the landmark'] = at({ x: monument!.x + monument!.radius + 6, z: monument!.z }, 5)
+    strokes['at a wreck'] = at(wrecks[0], 2)
+    strokes['in the reef'] = at(rocks[0], 2)
+  })
+
+  // Which of them is made again: none for a stroke nowhere near, or the picture stops at every stroke of the brush for things that are the same.
+  it.each([['away from all of them', []], ['at the landmark', ['landmarks']], ['at a wreck', ['wrecks']], ['in the reef', ['reef']]] as const)('leaves what a newcomer would find: %s', (where, touched) => {
+    const next = world([strokes[where]]), theirs = world([strokes[where]], true), changed = changedGround(old, next)
+    expect(changed!.empty).toBe(false)
+    const again: string[] = []
+    for (const [name, make] of Object.entries(BY_THE_SEA)) {
+      const build = (data: TerrainData) => {
+        const scene = new THREE.Scene(), physics = new RAPIER.World({ x: 0, y: -9.81, z: 0 }), ground = new HeightSampler(data), system = make(scene, physics, ground)
+        system.rebuild()
+        return { scene, physics, ground, system, done: () => { system.dispose(); physics.free() } }
+      }
+      const meshes = (scene: THREE.Scene) => { const out: string[] = []; scene.traverse(o => { if ((o as THREE.Mesh).isMesh) out.push(o.uuid) }); return out }
+      const shaped = build(old), fresh = build(theirs), stood = meshes(shaped.scene)
+      expect(stood.length, name).toBeGreaterThan(0)
+      shaped.ground.data = next
+      shaped.system.rebuild(changed)
+      expect(standing(shaped.scene, shaped.physics), `${name}, ${where}`).toEqual(standing(fresh.scene, fresh.physics))
+      expect(look(shaped.scene), `${name}, ${where}: colours`).toEqual(look(fresh.scene))
+      if (meshes(shaped.scene).join() !== stood.join()) again.push(name)
+      // The next stroke is judged from this one: taken back, everything is as it was.
+      shaped.ground.data = old
+      shaped.system.rebuild(changedGround(next, old))
+      const first = build(old)
+      expect(standing(shaped.scene, shaped.physics), `${name}, ${where}, taken back`).toEqual(standing(first.scene, first.physics))
+      expect(look(shaped.scene), `${name}, ${where}, taken back: colours`).toEqual(look(first.scene))
+      shaped.done(); fresh.done(); first.done()
+    }
+    expect(again).toEqual(expect.arrayContaining([...touched]))
+    if (!touched.length) expect(again).toEqual([])
+  }, 60_000)
+})
+
 describe('what a stroke changed', () => {
   it('is asked for round the edge of the world', () => {
     const tiles = new GroundTiles(2048)
@@ -286,6 +358,15 @@ describe('what a stroke changed', () => {
     const beside = new GroundTiles(2048)
     beside.mark(1020, 1020)
     expect(tiles.meets(beside)).toBe(true)
+  })
+
+  it('covers all the ground within reach of a place, also across the corner of its tile', () => {
+    for (const [x, z, reach] of [[30, 30, 6], [1, 31, 5], [-1022, 1021, 9], [16, 16, 40]]) {
+      const tiles = new GroundTiles(2048)
+      tiles.cover(x, z, reach)
+      for (let a = 0; a < 6.3; a += 0.1) for (const r of [0, 0.5, 0.99]) expect(tiles.has(x + Math.cos(a) * reach * r, z + Math.sin(a) * reach * r), `${x}, ${z}, ${reach}`).toBe(true)
+      expect(tiles.has(x + reach + 70, z)).toBe(false)
+    }
   })
 
   it('counts a thing moved, added or taken away, wherever it is in the list', () => {

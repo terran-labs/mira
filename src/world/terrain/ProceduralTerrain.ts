@@ -2716,12 +2716,12 @@ export class ProceduralTerrain implements Terrain {
     else if (forest) drain(forest)
     else this.trees.rebuild()
     if (pause) yield
-    this.monument.rebuild(); if (pause) yield
+    this.monument.rebuild(changed); if (pause) yield
     if (!crossing) { this.spaceBases.rebuild(changed); if (pause) yield }
     this.spawnPad.rebuild(); if (pause) yield
-    this.benthic.rebuild(); if (pause) yield
+    this.benthic.rebuild(changed); if (pause) yield
     this.seabed.rebuild(); if (pause) yield
-    this.sunken.rebuild(); if (pause) yield
+    this.sunken.rebuild(changed); if (pause) yield
     this.arches.rebuild(); if (pause) yield
     if (covered()) yield* this.underCover(this.caverns.rebuildSteps(), this.caverns)
     else if (village) yield* this.caverns.rebuildSteps()

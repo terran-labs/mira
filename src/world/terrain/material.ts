@@ -44,6 +44,7 @@ import { SHORE_SNOW, SHORE_ROUGHNESS } from './iceShore'
 import type { TerrainData } from './generate'
 import { wrapDelta } from '../../../shared/wrap'
 import { GRANITE_FRACTURE } from './alpineGranite'
+import { sameValue } from './groundTiles'
 import { ascentGranite, ascentGraniteColour, ascentRoadWeather, ascentSnow } from './alpineAscentMaterial'
 import { graniteFace, graniteGrain, lakeBedMean, sierraJointInputs, sierraLandColour, sierraShelfSnow, sierraStone } from './graniteRock'
 import {
@@ -168,6 +169,16 @@ interface RoadTexBackend {
   get?(object: object): { texture?: GPUTexture }
 }
 
+/** Everything a RoadField reads of these roads, in a list of its own: where they run, and what they are laid with. */
+function roadTracks(roads: readonly Road[], worldSize: number): Float64Array {
+  const out = [worldSize]
+  for (const road of roads) {
+    out.push(road.points.length, road.closed ? 1 : 0, road.surface === 'causeway' ? 1 : 0)
+    for (const p of road.points) out.push(p.x, p.z)
+  }
+  return Float64Array.from(out)
+}
+
 /**
  * Rolling high-resolution toroidal DataTexture around the camera storing exact sub-metre
  * distance to the nearest road centreline (R) and seamless longitudinal phase (G=cos, B=sin).
@@ -183,6 +194,8 @@ export class RoadField {
   private readonly bestTheta = new Float64Array(ROAD_TEX_N * ROAD_TEX_N)
   private readonly touchedSlots = new Int32Array(ROAD_TEX_N * ROAD_TEX_N)
   private slices: RoadSlice[] = []
+  /** What the slices were cut from (roadTracks). */
+  private tracks: Float64Array | undefined
   private worldSize = 2048
   private ox = NaN
   private oz = NaN
@@ -326,7 +339,11 @@ export class RoadField {
     this.cleared = true
   }
 
-  setRoads(roads: readonly Road[], worldSize: number): void {
+  /** False when these are the roads it holds already. A brush stroke makes a world's roads again, and nearly always the same ones: what is drawn of them stays (#542). */
+  setRoads(roads: readonly Road[], worldSize: number): boolean {
+    const tracks = roadTracks(roads, worldSize)
+    if (sameValue(this.tracks, tracks)) return false
+    this.tracks = tracks
     this.worldSize = Math.max(256, worldSize)
     const hasStyles = roads.some(road => road.surface === 'causeway')
     if (hasStyles || this.hasStyles) {
@@ -401,6 +418,7 @@ export class RoadField {
       this.dirtyCount = 0
       this.commitDirty()
     }
+    return true
   }
 
   /** Sample the rasterized distance stored at world `(x, z)` inside the current window. For tests. */
@@ -4562,9 +4580,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         if (i < count) padUniforms[i].value.set(spawns[i].x, spawns[i].z)
         else padUniforms[i].value.set(1e6, 1e6)
       }
-      if (!sharedRoadField) roadField.setRoads(roads, worldSize)
+      const laid = !sharedRoadField && roadField.setRoads(roads, worldSize)
       roadTexActive.value = roads.length > 0 ? 1 : 0
-      if (!sharedRoadField && count > 0) roadField.update(spawns[0].x, spawns[0].z)
+      if (laid && count > 0) roadField.update(spawns[0].x, spawns[0].z)
     },
     updateRoadCamera(camX, camZ) {
       if (roadTexActive.value > 0) roadField.update(camX, camZ)

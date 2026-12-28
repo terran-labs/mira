@@ -19,6 +19,7 @@ import { worldArch } from '../arch/params'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { paletteFor } from "./palettes"
+import { type GroundTiles, sameValue } from './groundTiles'
 import type { HeightSampler } from './sampler'
 import { worldMonumentEffect, worldMonumentVariant, type MonumentPlacement } from './monumentLayout'
 import { GLACIAL_ICE, MONUMENT_ACCENT_HEX, type MonumentCollider, type ShapeMesh, buildMonumentShape, clampMonumentVariant, monumentVariantBeside } from './monumentShapes'
@@ -1329,8 +1330,23 @@ export class Monument implements System {
     this.ensureMainBuilt(true)
   }
 
-  rebuild(): void {
+  /** `changed`: the ground that moved since the last one, in the same world. A landmark none of it lies under stays as it is (#542). */
+  rebuild(changed?: GroundTiles | null): void {
+    if (changed && this.stands(changed)) return
     this.rebuildInternal(false)
+  }
+
+  private stands(changed: GroundTiles): boolean {
+    const { monument = null, architectures = [] } = this.sampler.data
+    if (!sameValue(this.placement, monument) || !sameValue(this.archEntries.map(e => e.placement), architectures)) return false
+    if (this.wantedVariant() !== this.builtVariant || Boolean(worldArchitecture.value) !== this.archEnabled) return false
+    // The ground is read under every corner and a step beside it. What is not built yet reads the new ground when it is.
+    const moved = (at: { x: number; z: number }, ...parts: (THREE.Mesh | null)[]): boolean => parts.some(part => {
+      if (!part) return false
+      const { center, radius } = part.geometry.boundingSphere!
+      return changed.touches(at.x, at.z, Math.hypot(center.x, center.z) + radius + 4)
+    })
+    return !(monument && moved(monument, this.solidMesh, this.pavingMesh)) && !this.archEntries.some(e => moved(e.placement, e.mesh, e.paving))
   }
 
   private rebuildInternal(deferMain: boolean): void {
