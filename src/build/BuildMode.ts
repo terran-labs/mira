@@ -51,6 +51,7 @@ import { BUILD_HALVES, BUILD_SPAN_PER_PIECE, buildClearance, buildEveryone, buil
 import { nearestImage, wrapCoord, wrapDelta } from '../../shared/wrap'
 import { groundUnder, levelUnder, type Spot } from './cursorRay'
 import { copyCurveState } from '../world/curve'
+import { ACCORDION_ARROW } from '../ui/accordionArrow'
 import { createSwitch, type Switch } from '../ui/inspector/switch'
 import { blockedByVehicle, clearArrival, movedFrom, piecesToHold } from './vehicleGuard'
 import { MADE_WITH_NOTHING, reshapeAsk, type MadeWith } from './reshapeAsk'
@@ -258,9 +259,9 @@ const POND_FRAME_MS = 3
 const POND_REFUSED: Record<PondRefusal, string> = {
   pad: 'This would flood the arrival pad. Pour it a little further off.',
   road: 'This would flood a road. Pour it further off, or narrow the brush.',
-  standing: 'Something stands here, and a pond would drown it. Pour it further off, or narrow the brush.',
+  standing: 'A pond here would drown something. Pour it further off, or narrow the brush.',
   water: 'There is water here already. Pour it further off, or narrow the brush.',
-  steep: 'This ground is too steep to hold water. Carve a hollow first, or find a gentler slope.',
+  steep: 'Too steep to hold water. Carve a hollow first, or find a gentler slope.',
   full: 'This world has all the ponds it can hold. Undo or clear some.',
 }
 
@@ -1109,7 +1110,7 @@ export class BuildMode {
     for (const type of more ? buildTypes(half, wire) : []) {
       const { used, most } = room.allowance(type), weight = buildWeight(half, wire)
       if (used < most && used + weight > most) return `This counts as ${weight} pieces, and you may build ${most - used} more here.`
-      if (used >= most) return used ? `You have built all the ${TYPE_NAMES[type]} a guest may have here. Undo or remove some.` : `This world has all the ${TYPE_NAMES[type]} guests may build.`
+      if (used >= most) return used ? `Guests may have no more ${TYPE_NAMES[type]} here. Undo or remove some.` : `This world has all the ${TYPE_NAMES[type]} guests may build.`
     }
     const why = guestRefusal(half, wire, {
       vehicles: this.host.players?.() ?? [], clearance: buildClearance.value, brush: buildGuestBrush.value, size: this.size,
@@ -1295,8 +1296,9 @@ export class BuildMode {
     if (!opened) this.leave()
     else if (!this.opened) {
       this.opened = true
+      this.foldList(false)
       this.renderPlants()
-      if (this.reseatedCount) this.refuse(`The ground here has changed since you built. ${this.reseatedCount === 1 ? 'One piece' : `${this.reseatedCount} pieces`} moved up or down to stand on it.`)
+      if (this.reseatedCount) this.refuse(`The ground here has changed. ${this.reseatedCount === 1 ? 'One piece' : `${this.reseatedCount} pieces`} moved up or down to stand on it.`)
       this.reseatedCount = 0
       this.renderState()
     }
@@ -1466,7 +1468,7 @@ export class BuildMode {
     try {
       await navigator.clipboard.writeText(link)
       this.refuse(left ? `Link copied, without ${left === 1 ? 'one piece that stands' : `${left} pieces that stand`} too far from the rest.`
-        : 'Link copied. Whoever opens it finds everything built here in their Build card, ready to set down.')
+        : 'Link copied. It puts everything built here in the Build card of whoever opens it.')
     } catch { this.refuse('This browser did not let the link be copied.') }
   }
 
@@ -1860,8 +1862,12 @@ export class BuildMode {
     measures.append(stepper(t.smaller, this.sizeName, t.size, t.bigger), stepper(t.lower, this.liftName, t.lift, t.raise), this.primary)
     const say = el('p', 'mb-say')
     say.append(this.inHand, this.hint)
+    this.fold.type = 'button'
+    this.fold.innerHTML = ACCORDION_ARROW
+    this.fold.addEventListener('click', e => { this.foldList(!this.body.classList.contains('is-folded')); if (e.detail) this.fold.blur() })
+    this.foldList(false)
     const foot = el('div', 'mb-foot')
-    foot.append(say, tools, measures)
+    foot.append(say, this.fold, tools, measures)
     this.body.append(camera, scroll, foot)
     // A switch clicked with a mouse lets the focus go too, or the keys that drive would be typed at it (Input.ts isEditableTarget).
     this.body.addEventListener('change', e => { const box = e.target as HTMLElement; if (!box.matches(':focus-visible')) box.blur() }, { signal })
@@ -1873,6 +1879,15 @@ export class BuildMode {
     this.renderSeabed()
     this.renderPlants()
     this.renderState()
+  }
+
+  /** An upright phone only (build-mode.css): the list put away, so more of the ground shows while one piece or brush is in hand. */
+  private readonly fold = el('button', 'mb-tool mb-fold')
+  private foldList(away: boolean): void {
+    this.body.classList.toggle('is-folded', away)
+    this.fold.setAttribute('aria-expanded', String(!away))
+    this.fold.setAttribute('aria-label', away ? 'Show the list' : 'Hide the list')
+    this.fold.dataset.tip = away ? 'Show the list' : 'Hide the list'
   }
 
   /** The seabed dome is there to pick while its setting is on, where the sea's depth is known. */
@@ -2010,7 +2025,7 @@ export class BuildMode {
       can = !!hit && this.now.s.length < MAX_STAMPS && !dry
       text = this.now.s.length >= MAX_STAMPS ? 'This world has all the shaping it can hold. Undo or clear some.'
         : dry ? POND_REFUSED[dry]
-        : moved ? `No room for a pond right there. The ring marks the nearest ground that will hold one: ${touch ? 'press Shape' : 'click'} to pour it.`
+        : moved ? `No room for a pond there. ${touch ? 'Press Shape' : 'Click'} to pour it at the ring instead.`
         : this.sculptKind === SCULPT.pond ? `${touch ? 'Tap open ground, then press Shape.' : 'Click open ground.'} The pond digs its own basin.`
         : hit && this.host.groundHeld?.(hit.x, hit.z) ? 'Something stands here, so this ground keeps its shape. Move the brush clear of it.'
         : touch ? 'Tap the ground, then press Shape.' : 'Click or drag on the ground. The wheel changes the brush width.'
@@ -2035,8 +2050,8 @@ export class BuildMode {
     } else {
       can = !!this.candidate
       text = this.candidate
-        ? this.above ? this.above === 'waves' ? 'Waves reach higher here, so this will stand above the floor beside it. Lower it to join them.'
-          : 'The ground is higher here, so this will stand above the floor beside it. Level the ground first to join them.'
+        ? this.above ? this.above === 'waves' ? 'Waves reach higher here. Lower it, or it stands above the floor beside it.'
+          : 'The ground is higher here. Level it, or this stands above the floor beside it.'
           : touch ? 'Press Place to build it here.' : 'Click to build. Wheel turns it. Right drag looks around.'
         : this.awaitingGuest ? 'Someone is just arriving. One moment.'
         : this.parkedUnder ? 'A vehicle is in the way. Build beside it, or wait until it is clear.'
