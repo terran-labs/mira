@@ -27,6 +27,9 @@ import type { Whereabouts } from './meet'
 import type { CreatureGroup } from './plan'
 import { MIRE_CAST } from './mireFauna'
 import { manateeSteps } from './mireFauna/manatees'
+import { MONK_SEALS, type MonkFamily } from './monkSeals'
+import type { SeaFamilyHandle } from './seaFauna/family'
+import type { TropicSeaPlan } from './seaFauna/world'
 import { CHIME_CAST } from './obsidianFauna/chimeSite'
 import { FIRE_GLASS_BIRDS } from './obsidianFauna/fireBirds'
 import { TROPIC_SEA_FAMILY } from './seaFauna'
@@ -62,7 +65,7 @@ export const CAST: readonly CastFamily[] = [
   CHIME_CAST, FIRE_GLASS_BIRDS,
   WAFT,
   MANATEES,
-  TROPIC_SEA_FAMILY, TROPIC_SHORE_BIRDS,
+  TROPIC_SEA_FAMILY, MONK_SEALS, TROPIC_SHORE_BIRDS,
   ALPINE_SKY_FAMILY,
   ALPINE_BIG_CAST, BIGFOOT_CAST,
   ARES_CAST,
@@ -152,12 +155,18 @@ export function* castSteps(ctx: WorldFaunaContext, cast: readonly CastFamily[] =
           if (elk) taken.push(...elk.valley.plan.groups)
           habitat = { ...here, clear: besideValley(here, taken) }
         }
+        if (family === TROPIC_SHORE_BIRDS) {
+          const sand = mounted.get(MONK_SEALS) as MonkFamily | undefined
+          if (sand) habitat = { ...here, clear: (x,z,r) => sand.clear(x,z,r) && (here.clear?.(x,z,r) ?? true) }
+        }
         // The tortoises chose their bank first. The glass flock must not land on their walk.
         const made = family === FIRE_GLASS_BIRDS
           ? FIRE_GLASS_BIRDS.create(habitat, mounted.get(VOLCANIC_CAST))
           : family === MANATEES
             ? manateeSteps(habitat, mounted.get(WAFT) as Gardeners | undefined)
-            : family.create(habitat)
+            : family === MONK_SEALS
+              ? MONK_SEALS.create(habitat, mounted.get(TROPIC_SEA_FAMILY) as SeaFamilyHandle<TropicSeaPlan> | undefined)
+              : family.create(habitat)
         const member = Symbol.iterator in made ? yield* made : made
         mounted.set(family, member)
         if (family === ALPINE_BIG_CAST) elk = member as CastHandle['elk']

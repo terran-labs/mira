@@ -1,0 +1,206 @@
+import { Group } from 'three/webgpu'
+import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
+import { worldLavaAltitude } from '../../../../shared/params'
+import { nearestImage } from '../../../../shared/wrap'
+import { resolvedQualityProfile } from '../../../core/quality'
+import { retire } from '../../../core/retire'
+import { drain, orTakenBack, type SliceStep } from '../../../core/sliced'
+import { markStaticCurveTree } from '../../curve'
+import { worldVehicles } from '../../people'
+import { dayNow } from '../../sky/dayCycle'
+import { seaFrozen } from '../../terrain/seaIce'
+import { worldSeaKind } from '../../terrain/settings'
+import { registerWildlifeMarkSource } from '../../wildlifeMarks'
+import { registerWildlifeSource } from '../../wildlifeRegistry'
+import type { CastMember } from '../cast'
+import { memberOf, type Whereabouts } from '../meet'
+import { REEF_BONES } from '../seaFauna'
+import { newShielded, SeaFields, type SeaFrame } from '../seaFauna/family'
+import { seaSkin } from '../seaFauna/skin'
+import { isTropicSea, type TropicSeaPlan } from '../seaFauna/world'
+import type { WorldFaunaContext } from '../worldFauna'
+import { FaunaBatch } from '../worldFauna/batch'
+import { randomStream } from '../worldFauna/sculpt'
+import { beachSteps, offBeach, point, type Beach } from './beach'
+import { buildMonkSeal } from './model'
+import { sealAt } from './round'
+import { sandTracks } from './sand'
+import { greeter, type Visit } from './visit'
+
+const kind = 'monk-seals'
+const family = ['adult','pup','elder','adult'] as const
+type Neighbours = { plan(): TropicSeaPlan }
+export interface MonkFamily extends CastMember {
+  clear(x:number,z:number,r:number):boolean
+  reseat(ctx:WorldFaunaContext):void
+}
+
+export const MONK_SEALS = {
+  id:kind,
+  matches:isTropicSea,
+  create(ctx:WorldFaunaContext, reef?:Neighbours) {
+    return orTakenBack(made => build(made,ctx,reef))
+  },
+}
+
+export const monkHome = {
+  family:kind,
+  plan(ctx:WorldFaunaContext, reef?:Neighbours) {
+    return beachSteps(ctx,worldLavaAltitude.value,reef?.plan().turtles ?? [])
+  },
+  stands(b:Beach, untouched:(x:number,z:number,r:number)=>boolean, ctx:WorldFaunaContext) {
+    const crossing = point(b,8,-b.offshore/2)
+    return b.size===ctx.data.size && untouched(b.x,b.z,17) && untouched(crossing.x,crossing.z,b.offshore/2+7)
+  },
+}
+
+function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Generator<SliceStep,MonkFamily> {
+  const {game,data} = ctx, {camera,scene} = game
+  let beach = yield* monkHome.plan(ctx,reef)
+  const ground = (x:number,z:number) => ctx.sampler.heightAt(x,z)
+  const mobile = resolvedQualityProfile()==='mobile'
+  const top = new Group(), palette = seaSkin(mobile), batch = new FaunaBatch()
+  top.name = 'Tropic monk seals'
+  top.visible = false
+  const fields = new SeaFields(scene,data.size,mobile)
+  const frame:SeaFrame = {t:0,dt:0,now:NaN,view:{x:0,y:0,z:0,size:data.size,reach:1},vehicles:[],people:[],bodies:[]}
+  let trip:Visit | undefined, invite = beach && greeter(beach,ground)
+  let tracks:ReturnType<typeof sandTracks> | undefined
+  let registered = false, disposed = false
+  let unmark:()=>void = () => {}, unregister:()=>void = () => {}
+  const seals = [] as ReturnType<typeof buildMonkSeal>[]
+  const shields = family.map(() => newShielded())
+  const fits = family.map((_,i) => {
+    const s = i===1 ? .51 : 1
+    return {radius:s*1.22,rx:s*1.51,ry:s*.74,rz:s*.79}
+  })
+  function* warm() {
+    if (disposed) return
+    yield* batch.warmMeshes(camera)
+    yield* fields.warm(camera)
+    if (tracks) yield tracks.mesh
+  }
+  const warmUp = {precompileMeshes:warm,precompileQualityMeshes:warm,dispose() {}}
+  function dispose() {
+    if (disposed) return
+    disposed = true
+    unregister()
+    unmark()
+    if (registered) game.remove(warmUp)
+    tracks?.dispose()
+    fields.dispose()
+    batch.dispose()
+    top.removeFromParent()
+    retire(top)
+    palette.dispose()
+  }
+  made.drop = dispose
+  const coat = {mobile,batch,palette,random:randomStream(data.seed)}
+  const forms = {adult:{},pup:{},elder:{}}
+  for (const age of family) {
+    yield
+    const seal = batch.alike(forms[age],() => buildMonkSeal(coat,age))
+    seals.push(seal)
+    top.add(seal.root)
+  }
+  yield* batch.buildSteps(top,palette.fur,palette.polished,!mobile,ground,REEF_BONES)
+  for (const child of top.children) if (child.name!=='Wildlife warm-up' && !child.name.endsWith(', near coat')) child.castShadow = false
+  function lay() {
+    tracks?.dispose()
+    tracks = beach && sandTracks(beach,ground,mobile)
+    if (tracks) top.add(tracks.mesh)
+    markStaticCurveTree(top)
+  }
+  lay()
+  scene.add(top)
+  if (typeof game.add==='function') {
+    game.add(warmUp,top.name)
+    registered = true
+  }
+  function live() {
+    return !disposed && faunaRange.value>0 && !seaFrozen() && worldSeaKind.value===1 &&
+      beach?.sea===worldLavaAltitude.value ? beach : undefined
+  }
+
+  const poses: ReturnType<typeof sealAt>[] = []
+  function update(seconds:number) {
+    const b = live()
+    top.visible = false
+    if (!b) { fields.gather(); return }
+    const eye = camera.position, range = faunaRange.value
+    const x = nearestImage(b.x,eye.x,b.size), z = nearestImage(b.z,eye.z,b.size)
+    const visible = Math.hypot(x-eye.x,z-eye.z,b.sea-eye.y)<(mobile?85:135)*range+32
+    fields.settle()
+    const first = !Number.isFinite(frame.now)
+    frame.dt = !first && !game.isPaused && seconds>frame.now ? seconds-frame.now : 0
+    if (first || frame.dt>0) {
+      frame.now = seconds
+      frame.t = dayNow()
+      frame.vehicles = worldVehicles()
+      if (!game.isPaused) trip = invite?.(frame.t,frame.vehicles)
+      for (let i=0;i<seals.length;i++) {
+        const p = poses[i] = sealAt(b,i,frame.t,ground,frame.vehicles,trip)
+        fields.sync(shields[i],fits[i],x+p.x-b.x,p.y,z+p.z-b.z,p.yaw,frame,!visible)
+      }
+      fields.gather(seconds)
+    }
+    if (!visible) return
+    top.visible = true
+    top.position.set(x,0,z)
+    if (tracks) {
+      tracks.move(x,z)
+      tracks.mesh.visible = Math.hypot(x-eye.x,z-eye.z)<40*range
+    }
+    for (let i=0;i<seals.length;i++) {
+      const {root,model} = seals[i], p = poses[i]
+      const dx = p.x-b.x, dz = p.z-b.z
+      const d = Math.hypot(x+dx-eye.x,p.y-eye.y,z+dz-eye.z)/range
+      root.visible = d<(mobile?78:120)
+      if (!root.visible) continue
+      root.userData.level = d<(faunaDetail.value?12:7)?0:d<31?1:2
+      root.position.set(dx,p.y,dz)
+      root.rotation.set(p.roll,p.yaw,p.pitch,'YZX')
+      model.pose(p.pose,frame.t)
+    }
+    batch.sync()
+  }
+
+  function whereabouts(name:string,t:number):Whereabouts | undefined {
+    const b = live(), index = memberOf(name,kind)
+    if (!b || index===undefined || index>=family.length) return
+    const group = family.map((_,i) => {
+      const p = sealAt(b,i,t,ground,[],trip)
+      const tall = i===1?.28:.55
+      return {x:p.x,y:p.y-tall/2,z:p.z,hx:p.hx,hz:p.hz,tall}
+    })
+    const lens = point(b,1.45,5.4), centre = point(b,0,.4)
+    const view = {entry:point(b,-2,11),eye:{...lens,y:ground(lens.x,lens.z)+.82},
+      aim:{...centre,y:ground(centre.x,centre.z)+.33}}
+    return {...group[index],long:index===1?1.14:2.2,keep:8,herd:group.filter((_,i)=>i!==index),
+      about:()=>({home:b.x,hour:12,way:group,view})}
+  }
+  unmark = registerWildlifeMarkSource(emit => {
+    const b = live()
+    if (b) emit({kind:'seal',x:b.x,z:b.z,groupId:data.seed})
+  })
+  unregister = registerWildlifeSource(emit => {
+    if (!live()) return
+    for (let i=0;i<poses.length;i++) {
+      const p = poses[i]
+      emit(p.x,p.y,p.z,fits[i].radius,4,kind,i===1?'Monk seal pup':'Monk seal',true,i===2?14:4)
+    }
+  })
+  function reseat(next:WorldFaunaContext) {
+    ctx = next
+    beach = drain(monkHome.plan(next,reef))
+    invite = beach && greeter(beach,ground)
+    trip = undefined
+    frame.now = NaN
+    lay()
+    update(0)
+  }
+  const clear = (x:number,z:number,r:number) => !beach || offBeach(beach,x,z,r)
+  top.userData.fauna = {get beach(){return beach}, seals, poses, frame, update, triangles:batch.triangles}
+  update(0)
+  return { update, dispose, whereabouts, clear, reseat }
+}
