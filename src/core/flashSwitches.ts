@@ -102,6 +102,8 @@ export interface FlashSwitches {
   gridStep: 2 | 4 | null
   /** The ground's shader with fewer places sharing one number (#819, ownNumbers.ts). */
   ownNumbers: boolean
+  /** Shaders nobody sees at the landing: asked for last under the cover, not waited for, or not. Null leaves gfx.lateShaders to decide (#1477). */
+  lateShaders: 0 | 1 | null
   /** ?capture=1: filming (tools/cinema.mjs). Hides every element but the canvas; read once at start. */
   capture: boolean
   /** Not flash switches, but named in the same report line so every switch that is on is named. */
@@ -168,6 +170,7 @@ export function readFlashSwitches(search: string): FlashSwitches {
     ddgi1: on(q, 'ddgi', '1'),
     gridStep: gridStep === '2' ? 2 : gridStep === '4' ? 4 : null,
     ownNumbers: on(q, 'ownNumbers'),
+    lateShaders: on(q, 'lateShaders') ? 1 : on(q, 'lateShaders', '0') ? 0 : null,
     capture: on(q, 'capture'),
     gfx: graphicsOverride(search),
     meet: q.get('meet') || undefined,
@@ -224,6 +227,7 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   if (s.ddgi1) out.push('ddgi=1')
   if (s.gridStep) out.push('gridStep=' + s.gridStep)
   if (s.ownNumbers) out.push('ownNumbers=1')
+  if (s.lateShaders !== null) out.push('lateShaders=' + s.lateShaders)
   if (s.capture) out.push('capture=1')
   if (s.gfx !== undefined) out.push('gfx=' + s.gfx)
   if (s.meet !== undefined) out.push('meet=' + s.meet)

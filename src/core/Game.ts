@@ -1,5 +1,7 @@
-import { lodWarmers } from '../world/lod/lodWarm'
+import { lodRings, lodWarmers } from '../world/lod/lodWarm'
 import { CoveredPipelines } from './coveredPipelines'
+import { isLateVehiclePart, lateVehiclePartOwners, vehiclePartsAsked, vehiclesSeen } from './lateVehicleParts'
+import { noteUnseen, noteUnseenMesh, unseenShaders, type UnseenShader } from './unseenShaders'
 import { KeptPipelines, type KeptWorker } from './keptPipelines'
 import { drawLobbyLook, LobbyWarm } from './lobbyWarm'
 import { stageCoveredFleet, warmCoveredFleet, type StageCoveredPose, type StagedCoveredFleet } from './coveredFleet'
@@ -72,7 +74,7 @@ import { disposeSharedRideHullFallback, renderRideHullDirectFallback, warmRideHu
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
 import { FrameProfiler, Phase } from './frameProfiler'
-import { qualityProfile, entryTapPipelines, thermalGuard, GOVERNOR, QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, groundOwnNumbersOn, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics, type PostTier } from './quality'
+import { qualityProfile, entryLateShaders, entryTapPipelines, thermalGuard, GOVERNOR, QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, groundOwnNumbersOn, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics, type PostTier } from './quality'
 import { deviceClassSync } from './device'
 import { clearRetired, freeRetired, type RetireRenderer } from './retire'
 import { drawCoveredShowroomVariant, syncShowroomEnvironment } from '../vehicles/skins/showroom'
@@ -282,6 +284,11 @@ export interface System {
    * visible world's: the wait at the end of entry is as long as the last build to finish (#1019).
    */
   precompileLongestMeshes?(): Iterable<THREE.Mesh>
+  /**
+   * Near the end of a covered entry: hand over hidden meshes nobody sees from the landing. Their shaders are asked for
+   * after all others and the entry does not wait for them (gfx.lateShaders, #1477).
+   */
+  queueLateShaders?(warm: (meshes: THREE.Mesh[], ready?: () => void) => () => void): void
   /** World-space fixtures that depend on the vehicle currently being prepared. */
   precompileVehicleMeshes?(vehicleRoot?: THREE.Object3D): Iterable<THREE.Mesh>
   /** Already-planted scenery a live quality change can reveal at this camera. */
@@ -1138,6 +1145,46 @@ export class Game {
     }
   }
 
+  private get lateShaders(): boolean { return this.backend === 'webgpu' && (flashSwitches.lateShaders === null ? entryLateShaders.value : flashSwitches.lateShaders === 1) }
+  /** For browser checks: what was asked for unseen, and whether it was. */
+  get unseenShaders(): readonly UnseenShader[] { return unseenShaders }
+  /** The entry's batch while other vehicles' parts may be held back in it. */
+  private holding: CoveredPipelines | null = null
+  private vehiclesSeen(): Set<string> {
+    const own = this.scene.userData.playerVehicleCache?.active as { object: THREE.Object3D; terrain?: { wrapSize?: number } } | undefined
+    return vehiclesSeen(this.scene, own?.object, own?.object.position ?? this.camera.position, own?.terrain?.wrapSize ?? 0)
+  }
+
+  /**
+   * Ask for everything in that queue under the entry's cover, after all shaders the entry waits for (#1477). What joins
+   * the queue later is warmed in play, as below. Three writes a shader's text at once and the dive is on screen
+   * meanwhile, so each mesh gets a turn of its own. The entry never waits for this list: once everything it does wait
+   * for is there (a fast computer, a second visit), what is left stays in the queue for play.
+   */
+  private async askLateShaders(batch: CoveredPipelines, turn: () => Promise<void>): Promise<void> {
+    // A vehicle that came near under the cover is seen after all.
+    const seen = this.vehiclesSeen(), parts = batch.askHeld(name => !isLateVehiclePart(name, seen))
+    vehiclePartsAsked(parts.materials, parts.ready)
+    for (const material of parts.materials) noteUnseen({ name: material, material, owner: lateVehiclePartOwners(material).join(', '), hidden: true, inPlay: false })
+    for (const ring of lodRings) ring.askEarly(this.scene)
+    for (const system of this.systems) system.queueLateShaders?.((meshes, ready) => this.warmHiddenMeshes(meshes, ready))
+    for (const mesh of [...this.distantMeshes.keys()]) {
+      if (!batch.answered) await turn()
+      if (batch.answered) return
+      const listeners = this.distantMeshes.get(mesh)
+      if (!listeners) continue // Let go of meanwhile.
+      this.postChain?.setCovered?.(this.holdDraws || this.applyingQuality)
+      try {
+        const { meshes, ready } = batch.askLast([mesh], () => runGuarded(this.renderer as unknown as GuardedRenderer,
+          () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)))
+        if (!meshes.length) continue
+        noteUnseenMesh(mesh, this.scene, false)
+        this.distantMeshes.delete(mesh)
+        void ready.then(() => { for (const complete of listeners) complete() })
+      } finally { this.postChain?.setCovered?.(false) }
+    }
+  }
+
   // Three builds the material graph synchronously even when the GPU compiles
   // asynchronously. Leave the first second and four intervening draws free.
   private distantVisibleMs: number | null = null
@@ -1173,6 +1220,7 @@ export class Game {
       const batch = CoveredPipelines.forRenderer(this.renderer, this.scene)
       const draw = () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
       if (batch) {
+        noteUnseenMesh(hidden, this.scene, true)
         batch.discoverHidden(hidden, draw)
         // The live draw only submitted the request. A whole group may be
         // exposed together once its last pipeline has finished compiling.
@@ -1910,6 +1958,10 @@ export class Game {
       }
     } finally {
       this.preparingWorld = false
+      // An entry cut short still owes the parts it held back.
+      const parts = this.holding?.askHeld()
+      this.holding = null
+      if (parts) vehiclePartsAsked(parts.materials, parts.ready)
       // A skin load or frame callback may settle after the overlay has gone.
       stop.abort()
       if (!(this.renderer as unknown as GuardedRenderer)._isDeviceLost) this.quality?.finishEntryLoad?.()
@@ -2470,6 +2522,12 @@ export class Game {
       const staging = this.systems.map(system => system.stageLongestMeshes?.()).filter(Boolean)
       if (staging.length) await withDeadline(Promise.all(staging), entrySliceMs.value)
       draw(undefined, 'settled')
+      // From here on other vehicles are asked for: the player's own parts were in the draw above.
+      if (this.lateShaders) {
+        const seen = this.vehiclesSeen()
+        batch.hold = name => isLateVehiclePart(name, seen)
+        this.holding = batch
+      }
       const nearStart = markPhase('worldPrimaryDiscovery', worldStart)
       const nearStaged = await stageFleet(true, batch)
       markPhase('nearStaging', nearStart)
@@ -2482,6 +2540,11 @@ export class Game {
       phaseAt = markPhase('alternatesDiscovery', phaseAt)
       const farStaged = await stageFleet(false, batch)
       phaseAt = markPhase('fleetFar', phaseAt)
+      if (this.lateShaders) {
+        await yieldFrame('Preparing world')
+        await this.askLateShaders(batch, async () => { await nextFrame(); check() })
+        phaseAt = markPhase('late shaders', phaseAt)
+      }
       progress?.('Compiling graphics pipelines')
       const [batchOk] = await Promise.all([wait(batch.ready()), runCpuWarm(true)])
       if (!batchOk) recordEntryWarmIssue('Pipeline compilation failed')
