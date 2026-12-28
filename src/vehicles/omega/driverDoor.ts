@@ -1,8 +1,4 @@
 import * as T from 'three/webgpu'
-import { markRange } from '../../fx/updateRanges'
-import { isSharedGeometry } from '../skins/mergeStatic'
-import { releaseVehicleGeometry } from '../skins/geometryLifetime'
-
 // The front shut lines on the Class A shell. Leave the rocker, roof rail,
 // pillars and floor fixed. The runner first clears the paint, then slides aft.
 export const DRIVER_DOOR = { front: -.96, rear: .16, sill: -.405, belt: .48, inner: -.755 }
@@ -58,14 +54,15 @@ export function cutDriverDoor(group: T.Group): void {
             inside.push(index); outside.push(index)
           }
         }
-        if (inside.length !== poly.length || outside.length !== poly.length) faces(outside, fixed)
+        // A cut across a quad can produce two quads. Use signed distance,
+        // not vertex count, to distinguish that from a coplanar face.
+        if (poly.some(i => (value(i, axis) - limit) * sign < 0)) faces(outside, fixed)
         poly = inside
         if (poly.length < 3) break
       }
       faces(poly, moving)
     }
     if (!moving.length) continue
-    geometry.userData.doorStart = fixed.length
     for (const [name, attr] of attributes) {
       const size = attr.itemSize
       const data = new Float32Array((fixed.length + moving.length) * size)
@@ -80,34 +77,34 @@ export function cutDriverDoor(group: T.Group): void {
       }
       geometry.setAttribute(name, new T.BufferAttribute(data, size))
     }
+    // Two relative translations let cached trucks share the hull and all
+    // vertex buffers. Only the two weights belong to an individual truck.
+    geometry.morphTargetsRelative = true
+    geometry.morphAttributes.position = [0, 2].map(axis => {
+      const delta = new Float32Array((fixed.length + moving.length) * 3)
+      for (let i = 0; i < moving.length; i++) delta[(fixed.length + i) * 3 + axis] = axis === 0 ? -.295 : rear - front + .04
+      return new T.BufferAttribute(delta, 3)
+    })
+    mesh.updateMorphTargets()
   }
 }
 
-/** Share the static templates, never the positions a particular truck moves. */
 export function mountDriverDoor(body: T.Group) {
-  const panels: { position: T.BufferAttribute; home: Float32Array; start: number }[] = []
+  const panels: number[][] = []
   for (const mesh of body.children) {
-    if (!(mesh instanceof T.Mesh)) continue
-    const shared = mesh.geometry
-    const start = shared.userData.doorStart
-    if (start === undefined) continue
-    if (isSharedGeometry(shared)) {
-      mesh.geometry = shared.clone()
-      releaseVehicleGeometry(shared)
-    }
-    const position = mesh.geometry.attributes.position as T.BufferAttribute
-    panels.push({ position, home: new Float32Array(position.array.slice(start * 3)), start })
+    if (mesh instanceof T.Mesh && mesh.morphTargetInfluences) panels.push(mesh.morphTargetInfluences)
   }
   const offset = new T.Vector3()
-  return { offset, slide(amount: number) {
-    offset.x = -.295 * T.MathUtils.smoothstep(amount, 0, .32)
-    offset.z = (rear - front + .04) * T.MathUtils.smoothstep(amount, .22, 1)
-    for (const { position, home, start } of panels) {
-      for (let i = 0; i < home.length; i += 3) {
-        position.setXYZ(start + i / 3, home[i] + offset.x, home[i + 1], home[i + 2] + offset.z)
+  return {
+    offset,
+    slide(amount: number) {
+      const out = T.MathUtils.smoothstep(amount, 0, .32)
+      const aft = T.MathUtils.smoothstep(amount, .22, 1)
+      offset.set(-.295 * out, 0, (rear - front + .04) * aft)
+      for (const weights of panels) {
+        weights[0] = out
+        weights[1] = aft
       }
-      markRange(position, start * 3, home.length)
-      position.needsUpdate = true
-    }
-  } }
+    },
+  }
 }

@@ -164,7 +164,7 @@ export class ReyFootGait {
     // Roll around the heel, load the flat sole, then roll over the toe.
     // At sprint speed the entire brief contact belongs to the ball of the foot.
     const load = phase / duty
-    const roll = (1 - this.runBlend) * (1 - this.sideways)
+    const roll = (1 - this.runBlend) * (1 - this.sideways) * Number(foot.sole.normal.y > .94)
     foot.pitch = stance && foot.takeoffPhase === undefined
       ? roll * (.16 * smooth(Math.max(0, 1 - load / .18)) - .32 * smooth(Math.max(0, (load - .76) / .24))) : 0
     if (stance && foot.planted) return
@@ -177,10 +177,10 @@ export class ReyFootGait {
     // Recover the heel under the seat before driving the knee through.
     // The shin unfolds late so the foot is already sweeping back at contact.
     const arc = Math.sin(Math.PI * u)
-    const run = this.runBlend * (1 - this.sideways)
+    const run = this.runBlend * (1 - this.sideways) * Number(takeoff === undefined)
     const along = supporting ? foot.takeoffRear : rear + (front - rear) * smooth(u)
       - run * .17 * Math.sin(2 * Math.PI * u) * arc
-    if (!supporting) {
+    if (!supporting && takeoff === undefined) {
       foot.pitch = roll * (-.32 + .48 * smooth(u)) - (.25 + .68 * run) * Math.sin(1.42 * Math.PI * u) * arc
     }
     const hasSurface = this.sample(foot, root, rotation, along, probe)
@@ -453,12 +453,13 @@ export class ReyFootGait {
     const run = Math.min(1, speed / Math.max(1, reyWalkSpeed.value))
     // A pair of half-metre steps used to repeat over three times a second
     // at a jog. Lengthen the airborne part instead of speeding up the feet.
-    const maxCadence = 1.68 + Math.min(2.64, .30 * speed + .62 * this.runBlend)
+    const climbing = this.climbGrade(this.leadingPlant()) > .25
+    const maxCadence = climbing ? 5.8 - run * 1.5 : 1.68 + Math.min(2.64, .30 * speed + .62 * this.runBlend)
     const cycleLength = 2 * Math.max(reyGaitStep.value, speed / maxCadence)
     this.sideways = Math.min(1, Math.abs(this.forward.x * this.direction.z - this.forward.z * this.direction.x))
     const span = Math.min(SUPPORT_TRAVEL - this.sideways * 0.08, cycleLength * 0.54)
     const duty = span / cycleLength
-    const lift = reyGaitLift.value * (.84 + .50 * run + 1.6 * this.runBlend)
+    const lift = reyGaitLift.value * (climbing ? .7 + .75 * run : .84 + .50 * run + 1.6 * this.runBlend)
     const slowWalk = speed <= reyWalkSpeed.value * 0.55
     if (this.uphillSwing) {
       if (this.uphillDirection.dot(this.direction) < 0 && (this.left.planted || this.right.planted)) {

@@ -432,8 +432,8 @@ export class OmegaTransfer {
     // Fold the cape against the spine. Trail the tail through the opening
     // above the rear heel, then curl it beside the seat before the door shuts.
     this.capeGather = T.MathUtils.smoothstep(time, .34, .82)
-    this.tailDeflection = 1.32 * T.MathUtils.smoothstep(time, 1.07, 1.45)
-    this.tailLift = .93 * T.MathUtils.smoothstep(time, .47, .84) * (1 - seated)
+    this.tailDeflection = 1.32 * T.MathUtils.smoothstep(time, 1.22, 1.46)
+    this.tailLift = 1.6 * T.MathUtils.smoothstep(time, .57, .97) * (1 - T.MathUtils.smoothstep(time, 1.24, 1.44))
     if (this.entering && this.effect && time < .25) {
       // Turn toward the step while reaching for the ledge. At first contact
       // the IK pose owns both hands and the planted foot completely.

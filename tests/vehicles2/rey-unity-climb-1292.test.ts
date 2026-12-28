@@ -443,9 +443,16 @@ describe('Rey in the cabin and on foot', () => {
         frame()
         expect(omega.input.y).toBe(0)
         if (materialize.isHeld(omega)) expect(rey.rig.object.position).toEqual(start)
-        if (omega.boarding && rey.rig.object.position.y > start.y + .6) {
-          expect(omega.wheelsGrounded).toBeGreaterThan(0)
-          crossedSill = true
+        if (omega.boarding && !materialize.isHeld(omega)) {
+          const hips = omega.object.worldToLocal(rey.rig.object.position.clone())
+          if (hips.x > -1 && hips.x < -.8) {
+            expect(omega.wheelsGrounded).toBeGreaterThan(0)
+            expect(omega.craft.driverDoorOffset!.z).toBeGreaterThan(1)
+            expect(hips.y).toBeLessThan(.05)
+            expect(hips.z).toBeGreaterThan(-.65)
+            expect(hips.z).toBeLessThan(.1)
+            crossedSill = true
+          }
         }
       }
       expect(crossedSill, JSON.stringify({
