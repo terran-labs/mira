@@ -91,8 +91,11 @@ it('goes on with the others when one cannot be asked for, and leaves that one to
   e.batch.leaveMeshes = (meshes, draw, leave) => { if ([...meshes].includes(e.hidden[1])) throw new Error('no layout'); return leaveMeshes(meshes, draw, leave) }
   await e.run(async () => {})
   await finish(e)
-  expect([...e.built.keys()]).toEqual([e.ground, e.hidden[0], e.hidden[2], e.hidden[3]])
   expect([...e.game.distantMeshes.keys()]).toEqual([e.hidden[1]])
+  expect([...e.built.keys()], 'play asks for that one before what nobody can get to').toEqual([e.ground, e.hidden[0], e.hidden[2]])
+  e.game.distantMeshes.delete(e.hidden[1])
+  await finish(e)
+  expect([...e.built.keys()]).toEqual([e.ground, e.hidden[0], e.hidden[2], e.hidden[3]])
   expect(warn).toHaveBeenCalledTimes(1)
 })
 
