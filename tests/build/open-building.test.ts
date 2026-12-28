@@ -10,12 +10,15 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Room } from '../../server/room'
-import { BUILD_BASE_WEIGHT, BUILD_HALVES, BUILD_LIMITS, BUILD_REACH, BUILD_SENDS_PER_10S, buildEveryone, buildGuestShare, guestLimit, type WirePiece } from '../../shared/buildState'
+import { BUILDER_PARAMS, BUILD_BASE_WEIGHT, BUILD_HALVES, BUILD_LIMITS, BUILD_REACH, BUILD_SENDS_PER_10S, buildEveryone, buildGuestShare, guestLimit, type WirePiece } from '../../shared/buildState'
 import { encodeState, tileSize } from '../../shared/protocol'
 import { params } from '../../shared/params'
+import { PUBLIC_EMPTY_MS } from '../../shared/publicRooms'
 import { gatesOf } from '../../src/build/course'
 import { PIECE_KINDS, PlacementCache, type BuildPiece } from '../../src/build/playerBase'
 import { SEND_GAP_MS } from '../../src/build/roomBuild'
+import { publicOffer } from '../../src/net/publicWorlds'
+import { planetById } from '../../src/world/planetRecipes'
 import type { SculptStamp } from '../../src/world/terrain/sculpt'
 import { joinRoom } from './joinRoom'
 
@@ -146,6 +149,45 @@ describe('who may build', () => {
     for (let t = 0; t < 400; t++) { clock += 1000; room.tick() }
     join('Next', true, '', undefined, '', { ...alpine, 'world.seed': 7, 'world.gravity': 3, [buildEveryone.def.id]: true })
     expect(room.snapshot().params).toMatchObject({ 'world.seed': 4242, 'world.gravity': 3, [buildEveryone.def.id]: false })
+  })
+
+  /** A planet's public room keeps its world for PUBLIC_EMPTY_MS after the last player leaves (#1464). */
+  const visit = (name: string, pair: { seed: number; nameSeed: number }, resume = '', copy?: Client['copy'], extra: Record<string, unknown> = {}, more = {}) =>
+    joinRoom(room, name, true, resume, copy, '', { ...planetById('ice')!.values, 'world.seed': pair.seed, 'world.nameSeed': pair.nameSeed, ...more }, { sparseWorld: true, ...extra })
+  const here = { seed: 4242, nameSeed: 77 }
+
+  it('starts closed for whoever comes while an emptied public planet still keeps its world, and whoever had opened it may say so again', () => {
+    for (const wait of [PUBLIC_EMPTY_MS - 5000, PUBLIC_EMPTY_MS + 5000]) for (const returns of [false, true]) {
+      room = new Room('public-ice', { now: () => clock })
+      const host = visit('Host', here)
+      open(host)
+      say(host, { type: 'param', id: buildGuestShare.def.id, value: buildGuestShare.def.max })
+      add(host, pad(0)); settle(host)
+      const closed = Object.fromEntries([...BUILDER_PARAMS].map(id => [id, new Room('public-ice').snapshot().params[id]]))
+      expect(room.snapshot().params[buildEveryone.def.id]).toBe(true)
+      room.disconnect(host.peer)
+      for (let t = 0; t < wait; t += 1000) { clock += 1000; room.tick() }
+      const next = visit('Next', { seed: 9, nameSeed: 9 }, '', undefined, { startedWorld: returns }, { [buildEveryone.def.id]: true })
+      const seed = wait < PUBLIC_EMPTY_MS ? here.seed : 9
+      expect(room.snapshot().params, `${wait} ms, returns ${returns}`).toMatchObject({ ...closed, 'world.seed': seed, [buildEveryone.def.id]: returns })
+      expect(next.welcome.params[buildEveryone.def.id] ?? false).toBe(returns)
+    }
+  })
+
+  it('leaves the planet under a base whose builder was cut off, however long nobody was there', () => {
+    room = new Room('public-ice', { now: () => clock })
+    const secret = 'h'.repeat(32), host = visit('Host', here, secret)
+    add(host, pad(0)); settle(host)
+    const started = host.drop(), stands = host.copy.stands
+    room.disconnect(host.peer)
+    const away = PUBLIC_EMPTY_MS + 5000
+    for (let t = 0; t < away; t += 1000) { clock += 1000; room.tick() }
+    const back = visit('Host', publicOffer(here, away, started && stands), secret, host.copy, { startedWorld: started })
+    expect(room.snapshot().params).toMatchObject({ 'world.seed': here.seed, 'world.nameSeed': here.nameSeed })
+    expect(back.copy.isBuilder).toBe(true)
+    // Everybody else's next visit is to a new world, and a short drop changes nothing for anyone.
+    expect(publicOffer(here, away, false)).not.toEqual(here)
+    expect(publicOffer(here, PUBLIC_EMPTY_MS - 1, false)).toEqual(here)
   })
 
   it('waits after a deploy for whoever started the world, then goes to the host until they come or something stands', () => {
