@@ -334,7 +334,7 @@ async function main(): Promise<void> {
   // and reads the material when it is built.
   const mode = query.get('glass')
   const stopMaterial = restoreGlassMaterial(mode === 'inline' || mode === 'target', flashSwitches.uiFlat)
-  const lobby = createLobby(game, physics, query.get('name'), () => firstWorld.hurry(), previews)
+  const lobby = createLobby(game, physics, query.get('name'), () => firstWorld.hurry(), previews, straightIn && !localView && !query.has('forge'))
   const { shell, audio } = lobby
   shell.hasWorldToResume = Boolean(saved)
   shell.linkGuest = recipe => linkStart.says(recipe)
