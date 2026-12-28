@@ -126,7 +126,11 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
     harp: harpSite, seed, mobile, size, cell: data.cell, drawnGround, heightAt: (x, z) => sampler.heightAt(x, z),
     fire: fire.tint,
   })
-  if (harp) game.scene.add(harp.root)
+  if (harp) {
+    // Too far off for the fire to reach it, so it looks the same. But unlit its timber would need a shader of its own (#1477).
+    for (const mesh of harp.timber) fire.warm(mesh, 13)
+    game.scene.add(harp.root)
+  }
 
   // Include hidden distance shapes in both covered draws. Swapping looks at
   // the hearth only changes uniforms on materials prepared at entry.

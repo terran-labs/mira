@@ -78,7 +78,7 @@ afterEach(() => {
   snapSeaLevel()
 })
 
-it('leaves the small life under the ice and the seals\' polished ice for later only where nobody can see them', async () => {
+it('leaves the small life under the ice, the seals\' polished ice and the walruses for later only where nobody can see them', async () => {
   applyPlanet('ice', 526290)
   snapSeaLevel()
   const data = sharedTerrain(526290, currentTerrainSettings()), sampler = new HeightSampler(data), keeper = new LeadKeeper()
@@ -104,6 +104,12 @@ it('leaves the small life under the ice and the seals\' polished ice for later o
     // The seal lies on the frozen sea, far above the ground under it.
     const track = scene.getObjectByName('Seal trail')!, seal = fauna.whereabouts('seal', NOW)!
     keepsTheRule(group('Seal trail'), { x: seal.x, y: seal.y + 3, z: seal.z }, data.size, () => track.visible, standAt, 'hidden')
+    vi.restoreAllMocks()
+    // Their belly prints wear the shader of the seals' polished ice, so an entry that asks for them early has not left that one for later.
+    const walruses = group('Walruses'), bank = fauna.walrusHome()!
+    expect(walruses.leave(() => () => {}).filter(mesh => mesh.name === 'Wet belly print')).toHaveLength(2)
+    walruses.dispose()
+    keepsTheRule(walruses, { x: bank.x, y: bank.sea + 3, z: bank.z }, data.size, () => fauna.animals().some(a => a.name.startsWith('Walrus') && a.shown), standAt)
   } finally { fauna.dispose() }
 })
 

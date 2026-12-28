@@ -86,6 +86,12 @@ it('never leaves the Yeti camp for later: it is drawn from far off, and a driver
   expect(late[0].unseenFrom([camera.position]), 'nobody near the camp').toBe(true)
   expect(late[0].unseenFrom([camera.position, new THREE.Vector3(960, hearth.y, 4)]), 'a vehicle stands 80 m from the harp').toBe(false)
   expect(late[0].leave(() => () => {}).map(mesh => mesh.name), 'the blades and the sled are seen from afar').toEqual(['Ice harp frost'])
+  // Its sled stands in the open, and the landing waits for its shader. That one has to be the camp's own, not another 38,000 characters.
+  const program = (name: string) => {
+    const { geometry, material } = [...camp.precompileMeshes!()].find(mesh => mesh.name === name)! as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardNodeMaterial>
+    return [material.customProgramCacheKey(), material.side, material.vertexColors, material.transparent, material.userData.leanFog, Object.keys(geometry.attributes).sort()]
+  }
+  expect(program('Ice harp sled 0')).toEqual(program('Yeti camp frame 0'))
   handle.dispose()
 })
 
