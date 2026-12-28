@@ -188,6 +188,12 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // High read one drawn texture of all three instead.
   'water.riverStones': [1, 2, D, D, D, D],
   'water.caustics': [0, D, D, D, D, D],
+  // How the caustics are worked out (#1469). Low reads the surface's focus straight above each pixel;
+  // from Medium each pixel steps once back along its ray, which sharpens the folds. From High a desktop
+  // on WebGPU with a texture to spare traces the light into a map every frame (water/causticMap.ts);
+  // a phone never does (MOBILE_PRESET_OVERRIDES), and neither does WebGL 2.
+  'water.causticRefine': [0, 0, 1, 1, 1, 1],
+  'water.causticMap': [0, 0, 0, 1, 1, 1],
   // The shade under decks and ice in the caustics (#1085, water/sunCover.ts): one filtered read per
   // wet pixel with caustics on it, and only near something registered as cover.
   'water.causticCover': [0, 0, D, D, D, D],
@@ -423,6 +429,8 @@ export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TA
  * raymarched clouds at Cinematic and Ultra.
  */
 const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
+  // A phone keeps the per-pixel caustics at every level: no extra pass, no extra texture (#1469).
+  'water.causticMap': [0, 0, 0, 0, 0, 0],
   // A phone keeps its glow worms at every level: a thinner sky, reflected in water from Medium
   // as on a desktop (half the picture is in the water), with less silk.
   'gfx.glowWormShare': [0.2, 0.3, 0.45, 0.6, 0.8, D],

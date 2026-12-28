@@ -502,8 +502,8 @@ export class WaterEffects implements System {
     return this.fauna.mantaRig.shapeJob.covered(yieldFrame,'manta wings')
   }
 
-  discoverCoveredHelpers(){if(this.hasWaterNow())this.ripples.prepareCovered(true);this.prepareClimb();this.underwater.update(0,0);syncWaterHalves();this.sortedFrame=-1;this.prepareWorldDraw()}
-  prepareCoveredDraw(){if(this.hasWaterNow())this.ripples.prepareCovered(false);this.prepareClimb();this.underwater.update(0,0);syncWaterHalves();this.sortedFrame=-1}
+  discoverCoveredHelpers(){if(this.hasWaterNow())this.ripples.prepareCovered(true);this.prepareClimb();this.underwater.update(0,0);if(this.hasWaterNow())this.underwater.prepareCovered();syncWaterHalves();this.sortedFrame=-1;this.prepareWorldDraw()}
+  prepareCoveredDraw(){if(this.hasWaterNow())this.ripples.prepareCovered(false);this.prepareClimb();this.underwater.update(0,0);if(this.hasWaterNow())this.underwater.prepareCovered();syncWaterHalves();this.sortedFrame=-1}
   // Spray draws only what it has (Spray.settleDrawn), decided here after every system has emitted.
   prepareWorldDraw(){this.spray.settleDrawn();this.lavaSpray.settleDrawn();if(this.sortedFrame===this.game.frames)return;syncWaterHalves(this.game.camera.position.y);this.sortAcrossSurface()}
   private readonly stirrers:FaunaStimulus[]=Array.from({length:FAUNA_STIRRERS},()=>({x:0,y:0,z:0,vx:0,vy:0,vz:0,fx:0,fy:0,fz:-1,beam:0,radius:2.2}))

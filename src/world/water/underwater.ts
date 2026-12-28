@@ -24,7 +24,7 @@
  */
 import * as T from 'three/webgpu'
 import {
-  Fn, If, cameraPosition, cameraWorldMatrix, exp, faceDirection, float, inverseSqrt, max, min, mix, output, positionView, positionWorld,
+  Fn, If, cameraPosition, cameraWorldMatrix, cos, exp, faceDirection, float, inverseSqrt, max, min, mix, output, positionView, positionWorld,
   renderGroup, select, sin, smoothstep, time, uniform, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
@@ -56,8 +56,13 @@ import { resetWaterSight, waterSight } from './sight'
 import { CAUSTIC_FACE_FROM, CAUSTIC_FACE_TO, CAUSTIC_FADE_FROM, CAUSTIC_FADE_TO, CAUSTIC_NO_LEVEL, CAUSTIC_RIVER_SLOTS, CAUSTIC_SKY_FROM, CAUSTIC_SKY_TO, CAUSTIC_WATERFALL_MAX_SLOPE, UNDERWATER_DEFAULTS, type UnderwaterSettings, underwaterExposureScale, underwaterLook, underwaterRamp, causticDepthRange, underwaterLighting } from './waterEffectsMath'
 import { type WaterBody, primaryWaterBody, waterBodyAt } from './waterBody'
 import type { TerrainData } from '../terrain/generate'
-import { riverCaustics, riverCausticScale } from './caustics'
-import { focusedLight, wetShare } from './projectedLight'
+import { riverCaustics, riverCausticScale, waterCausticRefine, waterCausticSky, waterCausticSpeed } from './caustics'
+import { wetShare } from './projectedLight'
+import {
+  CAUSTIC_FOCUS_REACH, CAUSTIC_LOOP_SECONDS, CAUSTIC_PEAK, CAUSTIC_PIXEL_BLUR, CAUSTIC_PIXEL_SOFT, CAUSTIC_PIXEL_WAVES, WATER_BEND,
+  causticSunPath, causticSunShare,
+} from './causticOptics'
+import { CausticMap, causticMapCompiled, causticMapLight, causticMapOn } from './causticMap'
 import { alpineIceLine } from '../terrain/alpineIce'
 import { KIND_VOLCANIC, isLandlocked } from '../terrain/settings'
 import { nearestImage, wrapCoord } from '../../../shared/wrap'
@@ -172,81 +177,56 @@ const fh = (x: number) => `${Number(x).toFixed(5)}h`
 const v3h = (c: readonly [number, number, number]) => `vec3<f16>(${fh(c[0])}, ${fh(c[1])}, ${fh(c[2])})`
 
 /**
- * Pure WGSL helper for focused underwater caustics (moves ~25 locals out of every shader's main()).
- * Returns the additive RGB multiplier delta (0 when outside caustic lines).
+ * The light the waves focus on one point of the bed, worked out for that pixel alone (#1469,
+ * causticOptics.ts): a multiple of the unfocused light, above 1 where rays converge and below it
+ * where they spread. Seven waves, no texture and no pass, so it is what a phone, a desktop at
+ * Medium and WebGL 2 draw; the traced map (causticMap.ts) stands in for it where a device carries it.
+ *
+ * `at` is where the point's sunlight entered the water, `depth` the metres of water along its ray,
+ * `footprint` half the pixel's width on the bed. Depth and footprint blur the waves before they are
+ * summed, so a far pixel reads the mean and never shimmers. Phases are kept in full precision: a
+ * world position times a wave number runs to tens of thousands of radians.
  */
-const causticPatternFn = Fn(([proj, tNow]: [N, N]) => {
-  const q = proj.mul(2.55).toVar()
-  const t = tNow.mul(0.9).toVar()
-  const warp = vec2(
-    sin(q.y.mul(0.93).add(t.mul(0.6)).add(sin(q.x.mul(0.51).sub(t)))),
-    sin(q.x.mul(0.81).sub(t.mul(0.5)).add(sin(q.y.mul(0.57).add(t)))),
-  ).mul(0.92)
-  const r = q.add(warp).toVar()
-  const lines = focusedLight(r.x, r.y, t).toVar()
-  const patch = sin(q.x.mul(0.31).add(q.y.mul(0.47)).add(t.mul(0.21)))
-    .mul(sin(q.y.mul(0.27).sub(q.x.mul(0.19)).sub(t.mul(0.17)))).mul(0.5).add(0.6)
-  return vec3(lines.mul(lines).mul(patch).mul(1.28))
-}, { proj: 'vec2', tNow: 'float', return: 'vec3' })
-
-const causticPatternF16 = wgslFn(`
-fn causticPatternF16(proj : vec2<f32>, tNow : f32) -> vec3<f32> {
-  let q = proj * 2.55;
-  let t = tNow * 0.9;
-  let r = q + vec2<f32>(
-    sin(q.y * 0.93 + t * 0.6 + sin(q.x * 0.51 - t)),
-    sin(q.x * 0.81 - t * 0.5 + sin(q.y * 0.57 + t))
-  ) * 0.92;
-  let s = f16(sin(r.x * 1.93 + t) * sin(r.y * 1.65 + r.x * 0.32 - t * 0.87));
-  if (abs(s) >= 0.34h) { return vec3<f32>(0.0); }
-  let lines = 1.0h - smoothstep(0.0h, 0.34h, abs(s));
-  let patchW = f16(sin(q.x * 0.31 + q.y * 0.47 + t * 0.21) * sin(q.y * 0.27 - q.x * 0.19 - t * 0.17)) * 0.5h + 0.6h;
-  return vec3<f32>(f32(lines * lines * patchW * 1.28h));
-}
-`)
-
-const FACE_FROM_SQ = (CAUSTIC_FACE_FROM * CAUSTIC_FACE_FROM).toFixed(6), FACE_TO_SQ = (CAUSTIC_FACE_TO * CAUSTIC_FACE_TO).toFixed(6)
-
-const applyCausticF16 = wgslFn(`
-fn applyCausticF16(
-  pXZ : vec2<f32>, dpx : vec3<f32>, dpy : vec3<f32>, toLens : vec3<f32>,
-  below : f32, distSq : f32, here : f32, reach : f32,
-  causticDepth : vec2<f32>, causticGain : f32,
-  sunShift : vec2<f32>, tNow : f32
-) -> vec3<f32> {
-  let depthTop = mix(causticDepth.x, causticDepth.y, here);
-  var near = f16(exp(below * -0.07)) * f16(smoothstep(0.05, depthTop, below)) * (1.0h - f16(smoothstep(${CAUSTIC_FADE_FROM.toFixed(1)}, ${CAUSTIC_FADE_TO.toFixed(1)}, below)));
-  if (distSq > 1600.0) {
-    near *= 1.0h - f16(smoothstep(40.0, 160.0, sqrt(distSq)));
-  }
-  let nearGain = near * f16(causticGain * reach);
-  if (nearGain <= 0.002h) { return vec3<f32>(1.0); }
-  let flatN = cross(dpx, dpy);
-  // The face that is drawn looks at the lens. Its normal's height, signed: a ceiling or the underside
-  // of anything afloat points down, away from the light, and takes none (#1085).
-  var ny = flatN.y;
-  if (dot(flatN, toLens) < 0.0) { ny = -ny; }
-  if (ny <= 0.0) { return vec3<f32>(1.0); }
-  let nLen2 = max(dot(flatN, flatN), 1e-10);
-  let ny2 = ny * ny;
-  if (ny2 <= nLen2 * ${FACE_FROM_SQ}) { return vec3<f32>(1.0); }
-  var upFace : f16 = 1.0h;
-  if (ny2 < nLen2 * ${FACE_TO_SQ}) {
-    upFace = f16(smoothstep(${CAUSTIC_FACE_FROM}, ${CAUSTIC_FACE_TO}, ny * inverseSqrt(nLen2)));
-  }
-  let proj = pXZ - sunShift * below;
-  let delta = causticPatternF16(proj, tNow);
-  return delta * f32(nearGain * upFace) + vec3<f32>(1.0);
-}
-`, [causticPatternF16 as N])
-
-const callCausticPattern = (proj: N, tNow: N): N => Fn((_: unknown[], builder: N) => {
-  if (useShaderF16(builder)) {
-    enableF16(builder)
-    return causticPatternF16({ proj, tNow })
-  }
-  return causticPatternFn(proj, tNow)
-})()
+const causticPatternWaves = Fn(([at, depth, footprint, refine, clock]: [N, N, N, N, N]) => {
+  // A slow bend of the lookup keeps long straight runs out of seven waves.
+  const y = at.add(vec2(
+    sin(at.y.mul(0.83).add(sin(at.x.mul(0.37)).mul(1.7))),
+    sin(at.x.mul(0.71).add(sin(at.y.mul(0.43)).mul(1.3)).add(2)),
+  ).mul(min(depth.div(3), 1.6).mul(0.42))).toVar()
+  // The focusing depth levels off (CAUSTIC_FOCUS_REACH): one ray to a point cannot draw what lies past the first fold.
+  const bend = float(WATER_BEND * CAUSTIC_FOCUS_REACH).mul(float(1).sub(exp(depth.div(-CAUSTIC_FOCUS_REACH)))).toVar()
+  const blur = depth.mul(CAUSTIC_PIXEL_BLUR)
+  // A quarter of the blur's width squared: causticFilter's own term.
+  const spread = footprint.mul(footprint).mul(4).add(blur.mul(blur)).mul(0.25).toVar()
+  const amps = CAUSTIC_PIXEL_WAVES.map(w => {
+    const d = spread.mul(w.kx * w.kx + w.kz * w.kz).add(1)
+    return float(w.amp).div(d.mul(d)).toVar()
+  })
+  const phases = CAUSTIC_PIXEL_WAVES.map(w => clock.mul(-w.turns * 2 * Math.PI / CAUSTIC_LOOP_SECONDS).add(w.phase).toVar())
+  const x = vec2(y).toVar()
+  If(refine.greaterThan(0.5), () => {
+    const slope = vec2(0).toVar()
+    CAUSTIC_PIXEL_WAVES.forEach((w, i) => {
+      slope.addAssign(vec2(w.kx, w.kz).mul(cos(y.x.mul(w.kx).add(y.y.mul(w.kz)).add(phases[i])).mul(amps[i])))
+    })
+    x.addAssign(slope.mul(bend))
+  })
+  const sxx = float(0).toVar(), sxz = float(0).toVar(), szz = float(0).toVar()
+  CAUSTIC_PIXEL_WAVES.forEach((w, i) => {
+    const s = sin(x.x.mul(w.kx).add(x.y.mul(w.kz)).add(phases[i])).mul(amps[i]).toVar()
+    sxx.addAssign(s.mul(w.kx * w.kx)); sxz.addAssign(s.mul(w.kx * w.kz)); szz.addAssign(s.mul(w.kz * w.kz))
+  })
+  const cross = bend.mul(sxz)
+  const det = bend.mul(sxx).add(1).mul(bend.mul(szz).add(1)).sub(cross.mul(cross))
+  return inverseSqrt(det.mul(det).add(CAUSTIC_PIXEL_SOFT)).min(CAUSTIC_PEAK)
+}).setLayout({
+  name: 'causticPatternWaves',
+  type: 'float',
+  inputs: [
+    { name: 'atEntry', type: 'vec2' }, { name: 'rayDepth', type: 'float' }, { name: 'footprint', type: 'float' },
+    { name: 'refine', type: 'float' }, { name: 'clock', type: 'float' },
+  ],
+})
 
 /** One depth per receiver. A zero-length reach is a pool. Taper the water column inside
  * the rim before taking the union, so overlapping reaches cannot stamp rings on each other. */
@@ -504,8 +484,18 @@ export class Underwater {
   private riverSegD = Array.from({ length: CAUSTIC_RIVER_SLOTS }, () => uniform(new T.Vector4(0, 0, 0, 0)))
   private causticGain = uniform(1)
   private sunDirection = uniform(new T.Vector3(0, 1, 0))
-  /** CPU-precomputed sunDirection.xz * (0.65 / max(0.32, sunDirection.y)) for caustic ray projection. */
+  /** Metres away from the sun, for each metre of depth, back to where a point's light entered the water (causticSunPath). */
   private causticSunShift = uniform(new T.Vector2(0, 0))
+  /** Metres of water along the sun's ray for each metre of depth. */
+  private causticPath = uniform(1)
+  /** The sun's own share of the bed's light, the part the waves can focus (causticSunShare). */
+  private causticShare = uniform(1)
+  /** 1 where each pixel steps once back along its ray (water.causticRefine). */
+  private causticRefine = uniform(1)
+  /** Seconds into the waves' loop, wrapped at CAUSTIC_LOOP_SECONDS so phases keep their precision. */
+  private causticClock = uniform(0)
+  private readonly causticMap = new CausticMap()
+  private readonly sunPath = { x: 0, z: 0, length: 1 }
   /** Strength and bounded phase offset for the current. Never scale world coordinates by flow. */
   private ripple = new T.Vector2()
   private currentLight = uniform(this.ripple).setGroup(renderGroup).onRenderUpdate(frame =>
@@ -543,7 +533,7 @@ export class Underwater {
     for (const u of [
       this.tint, this.tintHue, this.extinction, this.blend, this.lava, this.causticLevel, this.bedSeaLevel,
       this.causticDisc, this.riverSegCount, ...this.riverSegA, ...this.riverSegD, this.causticGain,
-      this.sunDirection, this.causticSunShift, this.seaHue, this.columnLoss,
+      this.sunDirection, this.causticSunShift, this.causticPath, this.causticShare, this.causticRefine, this.causticClock, this.seaHue, this.columnLoss,
       this.columnAbsorbRate, this.pixelTransmission,
     ]) {
       (u as unknown as { setGroup(g: unknown): { onRenderUpdate(f: () => unknown): void } }).setGroup(renderGroup).onRenderUpdate(() => u.value)
@@ -552,7 +542,7 @@ export class Underwater {
     const air = (this.savedFog ?? output) as T.Node<'vec4'>
     const {
       tint, tintHue, extinction, blend, lava, causticLevel, bedSeaLevel, causticDisc, riverSegCount,
-      riverSegA, riverSegD, causticGain, sunDirection, causticSunShift, currentLight,
+      riverSegA, riverSegD, causticGain, sunDirection, causticSunShift, causticPath, causticShare, causticRefine, causticClock, currentLight,
       columnAbsorbRate, pixelTransmission,
     } = this
     // The Mire's night glow (mireGlow.ts): 0 everywhere else, so every branch below is skipped.
@@ -657,16 +647,8 @@ export class Underwater {
           If(below.greaterThan(0.05).and(below.lessThan(CAUSTIC_FADE_TO)).and(distSq.lessThan(25600)).and(outside.greaterThan(0.5)), () => {
             // The shade of anything solid between here and the sun (sunCover.ts): nothing registered, no work.
             reach.mulAssign(sunCoverLight(p))
-            const gain = causticGain.mul(mix(float(1), currentLight.x, running))
-            const phase = time.add(running.mul(currentLight.y))
-            if (useShaderF16(builder)) {
-              enableF16(builder)
-              lit.mulAssign(applyCausticF16({
-                pXZ: shadeAt(p).xz, dpx, dpy, toLens: cameraPosition.sub(p), below, distSq, here, reach,
-                causticDepth, causticGain: gain, sunShift: causticSunShift, tNow: phase,
-              }) as N)
-              return
-            }
+            // Only the sun's own share of the bed's light can be focused (causticSunShare).
+            const gain = causticGain.mul(causticShare).mul(mix(float(1), currentLight.x, running))
             // The focus is lost with depth (waterEffectsMath.ts causticDepthFade): exactly none by CAUSTIC_FADE_TO.
             const depthTop = mix(causticDepth.x, causticDepth.y, here)
             const near = exp(below.mul(-0.07))
@@ -684,16 +666,33 @@ export class Underwater {
               // underside of anything afloat points down, away from the light, and takes none (#1085).
               const ny = flatN.y.mul(select(flatN.dot(cameraPosition.sub(p)).lessThan(0), float(-1), float(1))).toVar()
               const ny2 = ny.mul(ny).toVar()
-              // ny <= FROM: a wall or anything facing down skips inverseSqrt, smoothstep, and all 10 caustic sin()s.
+              // ny <= FROM: a wall or anything facing down skips inverseSqrt, smoothstep, and every wave.
               // ny >= TO (>75% of seabed floors): upFace == 1, skipping inverseSqrt.
               If(ny.greaterThan(0).and(ny2.greaterThan(nLen2.mul(CAUSTIC_FACE_FROM * CAUSTIC_FACE_FROM))), () => {
                 const upFace = float(1).toVar()
                 If(ny2.lessThan(nLen2.mul(CAUSTIC_FACE_TO * CAUSTIC_FACE_TO)), () => {
                   upFace.assign(smoothstep(CAUSTIC_FACE_FROM, CAUSTIC_FACE_TO, ny.mul(inverseSqrt(nLen2))))
                 })
+                // Where this point's sunlight came in through the surface: back along the refracted ray.
                 const proj = shadeAt(p).xz.sub(causticSunShift.mul(below))
-                const delta = callCausticPattern(proj, phase)
-                lit.mulAssign(delta.mul(nearGain.mul(upFace)).add(vec3(1, 1, 1)))
+                // A river's current slides its pattern a bounded way. Never scale world coordinates by flow.
+                const at = proj.add(vec2(0.6, 0.4).mul(running.mul(currentLight.y))).toVar()
+                const along = below.mul(causticPath).toVar()
+                // Half this pixel's width on the bed, metres. Finer detail than that is averaged away.
+                const footprint = max(dpx.xz.dot(dpx.xz), dpy.xz.dot(dpy.xz)).sqrt().mul(0.5).toVar()
+                const light = vec3(1, 1, 1).toVar()
+                if (causticMapCompiled(builder)) {
+                  // A device that carries the traced map (causticMap.ts) chooses by a uniform: a level change builds nothing.
+                  If(causticMapOn.greaterThan(0.5), () => {
+                    light.assign(causticMapLight(at, along, footprint, distSq.sqrt()))
+                  }).Else(() => {
+                    light.assign(vec3(causticPatternWaves(at, along, footprint, causticRefine, causticClock)))
+                  })
+                } else {
+                  light.assign(vec3(causticPatternWaves(at, along, footprint, causticRefine, causticClock)))
+                }
+                // Focused light brightens and spread light dims, so the bed keeps its own light on average.
+                lit.mulAssign(light.sub(1).mul(nearGain.mul(upFace)).add(1).max(0.04))
               })
             })
           })
@@ -1170,8 +1169,10 @@ export class Underwater {
     const sd = this.sunDirection.value
     if (sd.x !== this.lastSunX || sd.y !== this.lastSunY || sd.z !== this.lastSunZ) {
       this.lastSunX = sd.x; this.lastSunY = sd.y; this.lastSunZ = sd.z
-      const causticProjScale = 0.65 / Math.max(0.32, sd.y)
-      this.causticSunShift.value.set(sd.x * causticProjScale, sd.z * causticProjScale)
+      // The refracted ray, the same bend as the shade of decks and ice (sunCover.ts), so the two line up.
+      causticSunPath(sd, this.sunPath)
+      this.causticSunShift.value.set(-this.sunPath.x, -this.sunPath.z)
+      this.causticPath.value = this.sunPath.length
     }
     this.planetColours()
     this.settings.brightness = waterUnderBrightness.value
@@ -1245,6 +1246,14 @@ export class Underwater {
     // Zero causticGain when no water surface exists so Volcanic/Desert/Ice Moon/dry landlocked skip dFdx/dFdy.
     const hasWaterCaustics = this.bedSeaLevel.value > -1e8 || this.causticDisc.value.z > 0 || this.riverSegCount.value > 0.5 || this.causticLevel.value > -1e8
     this.causticGain.value = hasWaterCaustics ? waterCaustics.value * lighting.direct : 0
+    // A low sun gives the bed little light of its own to focus: the pattern quietens and never glares.
+    this.causticShare.value = causticSunShare(sd.y, waterCausticSky.value)
+    this.causticRefine.value = waterCausticRefine.value
+    this.causticClock.value = (this.causticClock.value + Math.max(0, dt) * waterCausticSpeed.value) % CAUSTIC_LOOP_SECONDS
+    // The traced map is drawn only while some bed near the lens is lit through water.
+    const bedLit = this.causticGain.value * this.causticShare.value > 0.002
+      && (this.causticLevel.value > -1e8 || this.causticDisc.value.z > 0 || this.riverSegCount.value > 0.5 || p.y < this.bedSeaLevel.value + 80)
+    this.causticMap.draw(this.game.renderer, this.causticClock.value, bedLit)
     syncSunCover(this.game.renderer, dt, p.x, p.z, this.causticGain.value > 0.002 ? this.causticLevel.value : -1e9, sd, wrap)
     sky?.underwaterShaftState?.value.set(this.causticLevel.value, this.lava.value ? 0 : this.causticGain.value)
     const [r, g, b] = this.settings.shallow
@@ -1561,8 +1570,14 @@ export class Underwater {
     if (this.sky) this.sky.underwaterAmount = 0
   }
 
+  /** Draw the traced caustic map once under cover, so its pipeline is never built in view. */
+  prepareCovered(): void {
+    this.causticMap.draw(this.game.renderer, this.causticClock.value, true)
+  }
+
   dispose() {
     this.reset()
+    this.causticMap.dispose()
     setLensCamera(null)
     resetWaterSplitSurface()
     cameraAmounts.delete(this.game.camera)

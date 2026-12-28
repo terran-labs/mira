@@ -553,6 +553,22 @@ another 2 m cell. Beside Trade Wind Harbour's 58 pieces it takes 0.09 ms at the 
 percentile and 2.4 ms at worst over 2,500 redraws (Node on the Nexus Mac, an M3 Ultra busy with other jobs,
 25 December 2026). The read's cost under water, and any of this on a phone, is not measured yet.
 
+**Caustics from the water's optics (#1469, owner approved 27 December 2026).** Caustics are worked out from
+the waves in two forms, and a device draws the one it can carry (`src/world/water/causticOptics.ts`).
+Phones from Medium, a desktop at Medium, WebGL 2 and any device without a texture to spare use the
+per-pixel form (`causticPatternWaves` in `src/world/water/underwater.ts`): seven waves, no texture, no
+pass, and from Medium one step back along the ray (`water.causticRefine`). Low keeps the seven waves
+without that step. Minimal draws none. A desktop at High and above on WebGPU draws the traced map
+(`src/world/water/causticMap.ts`, `water.causticMap`): one pass a frame of a 288 by 288 grid, drawn
+twice, into one 1536 by 768 half-float target with its smaller sizes, about 12.6 MB. A lit shader reads
+that map as one sampled texture and no sampler, texel by texel, so the ground's 16 samplers of 16 are
+untouched (#1262). A desktop asks its adapter for 18 sampled textures instead of 17, and the map is
+compiled only where 18 were granted (`causticMapFits` in `src/core/textureBudget.ts`); a device granted
+16 or 17 keeps every sun cascade it had and uses the per-pixel form. `?textures=16` therefore turns the
+map off for a visit. The choice between the forms is a uniform in shaders that hold both, so a change
+of level builds nothing, and the map's own pipeline is built behind the entry cover. Held by
+`tests/water/caustics-optics-1469.test.ts`. Frame cost has not been measured on any device.
+
 **Alpine redwoods (#1044, 24 December 2026).** Measured from the generated meshes at
 unit scale. Each cell gives triangles / vertices. Near includes the middle mesh and
 its extra detail. The game bakes the middle mesh for the distant picture. Only mature
