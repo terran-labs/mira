@@ -909,7 +909,16 @@ class VehicleEffects {
         this.spots.push(spot);this.spotX.push(x);this.headlightRig.add(spot,spot.target)
       }
     }
-    this.unlisten=terrain.onRegenerate?.(()=>{this.reset();world.marks.clear();world.trails.clear();clearDynamicSnowIndents()})
+    this.unlisten=terrain.onRegenerate?.(()=>{
+      if(terrain.regeneratedByReshape?.()){
+        // A brush stroke (#1508): marks go only from the ground it moved, and a trail hangs in the air.
+        const moved=(x:number,z:number)=>terrain.groundMovedNear?.(x,z,1)??true,at=vehicle.object.position
+        if(moved(at.x,at.z))this.reset()
+        world.marks.drop(moved);clearDynamicSnowIndents(moved)
+        return
+      }
+      this.reset();world.marks.clear();world.trails.clear();clearDynamicSnowIndents()
+    })
     // A world seam. The terrain moves the local player a whole tile and redraws the world around
     // it, so everything already drawn moves the same way, and so does this vehicle's history, so
     // its marks and trails carry on unbroken. Any other vehicle shifted here is being re-imaged
