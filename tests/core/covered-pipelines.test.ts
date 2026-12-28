@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import type { WebGPURenderer } from 'three/webgpu'
 import { expect, it, vi } from 'vitest'
+import type { LatePart } from '../../src/core/lateShaderList'
 import { CoveredPipelines, registerCoveredComposite, registerCoveredPassNode } from '../../src/core/coveredPipelines'
 import { Game } from '../../src/core/Game'
 import { BackSide, BoxGeometry, DoubleSide, FrontSide, Group, InstancedMesh, Line2NodeMaterial, Mesh, Scene, WebGPUCoordinateSystem } from 'three/webgpu'
@@ -11,6 +12,18 @@ import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
 import { SkyEnvironmentMap } from '../../src/world/sky/SkyEnvironmentMap'
 import { Ripples } from '../../src/world/water/ripples'
 import { tracksLobbyLook } from '../../src/core/lobbyWarm'
+
+/** Leave for later and ask at once, one after the other, as a list with room for all would. */
+function askAll(leaving: (leave: (part: LatePart) => Promise<void>) => void) {
+  const asked: { material: string; ready: Promise<void> }[] = []
+  leaving(part => {
+    const requests: Promise<unknown>[] = [], there = part.ask(requests), ready = Promise.allSettled(requests).then(() => {})
+    if (there) asked.push({ material: part.material, ready })
+    return ready
+  })
+  return asked
+}
+const askHeld = (batch: CoveredPipelines, needed?: (material: string) => boolean) => askAll(leave => batch.leaveHeld(leave, needed))
 
 it('warms only the hidden mesh without losing a live frame or revealing siblings', async () => {
   const scene = new Scene(), court = new Group(), drum = new Mesh(), sibling = new Mesh(), live = new Mesh()
@@ -55,7 +68,7 @@ it('asks for hidden meshes last without making the entry wait for them or draw t
   const asked = new Set<object>()
   const draw = () => scene.traverseVisible(object => {
     if (!(object as Mesh).isMesh) return
-    const item = { scene, object, pipeline: object, geometry: object }
+    const item = { scene, object, pipeline: object, geometry: object, material: (object as Mesh).material }
     if (!asked.has(object)) { asked.add(object); backend.createRenderPipeline(item, null) } else (backend.draw as (item: object) => void)(item)
   })
   batch.run(true, draw)
@@ -63,7 +76,8 @@ it('asks for hidden meshes last without making the entry wait for them or draw t
   expect(built.map(b => b.object)).toEqual([ground, late])
 
   const detached = new Mesh(); detached.visible = false
-  const last = batch.askLast([finds, detached, pool, ground], draw)
+  let last!: ReturnType<typeof batch.leaveMeshes>
+  askAll(leave => { last = batch.leaveMeshes([finds, detached, pool, ground], draw, leave) })
   expect(last.meshes, 'not what is detached or drawn anyway').toEqual([finds, pool])
   expect(built.map(b => b.object), 'after all others, and nothing that sleeps beside them').toEqual([ground, late, finds, pool])
   expect([cave.visible, finds.visible, pool.visible, sleeper.visible, finds.frustumCulled]).toEqual([false, false, false, true, true])
@@ -104,7 +118,7 @@ it('holds back other vehicles\' own parts, asks for them last with the side they
   batch.run(true, draw)
   expect(names()).toEqual([[paint.name, FrontSide]])
   // An Omega came near meanwhile: its rider's head is waited for, the Cyber's panes are not.
-  const parts = batch.askHeld(name => !isLateVehiclePart(name, new Set(['omega'])))
+  const parts = askHeld(batch, name => !isLateVehiclePart(name, new Set(['omega'])))
   expect(names().slice(1)).toEqual([[head.name, FrontSide], [glass.name, BackSide], [glass.name, FrontSide]])
   expect(glass.side, 'left as it was').toBe(DoubleSide)
   vehiclePartsAsked(parts.map(part => part.material), Promise.all(parts.map(part => part.ready)).then(() => {}))
@@ -122,7 +136,7 @@ it('holds back other vehicles\' own parts, asks for them last with the side they
   asked[2].done(); asked[3].done()
   await wait
   expect(vehiclePartsWait('cyber')).toBeNull()
-  expect(batch.askHeld(), 'each asked for once').toEqual([])
+  expect(askHeld(batch), 'each asked for once').toEqual([])
 })
 
 /** Three's bookkeeping of who shares a pipeline: thrown away means no bindings, and an entry that exists is never asked for twice. */
@@ -159,7 +173,7 @@ it('asks for a held shader whose first wearer three has thrown away, and never e
     const head = draw(reyHead); draw(reyHead); head.dispose()
   })
   expect(built).toEqual([])
-  const asked = batch.askHeld()
+  const asked = askHeld(batch)
   expect(built, 'each once').toEqual([cyberGlass, reyHead])
   expect(asked.map(part => part.material)).toEqual([cyberGlass, reyHead])
   expect(droppedShaders.slice(before), 'the first glass, which nobody wears').toEqual([cyberGlass])
@@ -179,7 +193,7 @@ it('lets one failing request neither stop the others nor stay invisible (#1477)'
     batch.run(true, () => { draw(cyberGlass); draw(reyHead) })
     batch.needsConfirmation = false
     broken.add(cyberGlass)
-    expect(batch.askHeld().map(part => part.material)).toEqual([reyHead])
+    expect(askHeld(batch).map(part => part.material)).toEqual([reyHead])
     expect(warn).toHaveBeenCalledWith('Late shader request failed', cyberGlass, expect.any(Error))
     expect(startupReportLines()).toContain('Late shader request failed x1')
     expect([await batch.ready(), batch.needsConfirmation], 'the entry goes on and draws once more').toEqual([true, true])
@@ -199,7 +213,7 @@ it('holds back only the instanced one of two shaders under one material name (#1
   batch.hold = name => isLateVehiclePart(name, new Set(['buggy']))
   batch.run(true, draw)
   expect(asked, 'the body is asked for at once').toEqual([body])
-  const parts = batch.askHeld(name => !isLateVehiclePart(name, new Set(['buggy'])))
+  const parts = askHeld(batch, name => !isLateVehiclePart(name, new Set(['buggy'])))
   expect(asked).toEqual([body, arms])
   vehiclePartsAsked(parts.map(part => part.material), Promise.all(parts.map(part => part.ready)).then(() => {}))
   expect([vehiclePartsWait('omega') === null, vehiclePartsWait('cyber') === null, vehiclePartsWait('buggy')], 'a switch to either waits').toEqual([false, false, null])
@@ -208,7 +222,7 @@ it('holds back only the instanced one of two shaders under one material name (#1
   batch.hold = name => isLateVehiclePart(name, new Set(['omega']))
   batch.run(true, draw)
   expect(asked.length).toBe(4)
-  expect(batch.askHeld()).toEqual([])
+  expect(askHeld(batch)).toEqual([])
 })
 
 it('counts an Omega, Cyber or Rey near the landing and the player\'s own as seen, across the seam too (#1477)', () => {
