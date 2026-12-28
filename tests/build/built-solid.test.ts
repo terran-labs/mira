@@ -14,7 +14,7 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { initPhysics, createWorld, RAPIER } from '../../src/core/physics'
 import { builtSolidAt } from '../../src/build/builtSolid'
-import { PlacementCache, STOREY, type BuildPiece, type BuildSave } from '../../src/build/playerBase'
+import { MIN_SCALE, PlacementCache, STOREY, pieceRadius, type BuildPiece, type BuildSave } from '../../src/build/playerBase'
 import { attachSpaceBaseCollider, buildSpaceBaseGeometry, solidParts } from '../../src/world/architecture/meshBuilder'
 
 beforeAll(initPhysics)
@@ -122,8 +122,8 @@ describe('what is solid in what a player built', () => {
   it('a small pad on a terrace has a rim to drive on by, as on a plaza', () => {
     // Clear of the star in the plaza's middle.
     for (const [k, floor, x] of [['plaza', 0.25, 15], ['terrace', STOREY, 0]] as const) {
-      const pad: BuildPiece = { ...piece(2, 'pad', x, floor, 0, 0), s: 0.5 }
-      const step = 3 - sight([piece(1, k, 0, 0, 0), pad])([x + 7.4, floor + 3, 0], [0, -1, 0], 10)
+      const pad: BuildPiece = { ...piece(2, 'pad', x, floor, 0, 0), s: MIN_SCALE }
+      const step = 3 - sight([piece(1, k, 0, 0, 0), pad])([x + pieceRadius(pad) + 0.4, floor + 3, 0], [0, -1, 0], 10)
       expect(step, `on a ${k}`).toBeGreaterThan(0.05)
       expect(step, `on a ${k}`).toBeLessThan(0.22)
     }
