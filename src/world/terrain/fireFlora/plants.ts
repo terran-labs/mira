@@ -29,6 +29,7 @@ class Plant {
   warmth: number[] = []
   indices: number[] = []
   grids: Grid[] = []
+  feet: number[] = []
   grid(
     rows: number,
     cols: number,
@@ -62,8 +63,13 @@ class Plant {
         }
       }
   }
-  stem(path: Path, r: (t: number) => number, n: number, m: number, k: number = tile.bark, heat = 0, role?: HardRole, skirt = 0) {
+  stem(path: Path, r: (t: number) => number, n: number, m: number, k: number = tile.bark, heat = 0, role?: HardRole) {
     if (role) this.measure?.record(role, path, r, .055)
+    // A trunk grows upwards and a root grows downwards. Keep both seam vertices.
+    if (role === 'trunk' || role === 'root') {
+      const first = this.leaf.length + (role === 'root' ? n * (m + 1) : 0)
+      for (let i = 0; i <= m; i++) this.feet.push(first + i)
+    }
     // Parallel transport prevents the cross section flipping on tight curls.
     let frame = east.clone()
     this.grid(
@@ -79,13 +85,9 @@ class Plant {
           frame.addScaledVector(axis, -frame.dot(axis)).normalize()
         }
         const radius = r(t) * (1 + 0.055 * sin(5 * u * turn + t * 3))
-        const point = path(t)
+        return path(t)
           .addScaledVector(frame, radius * cos(u * turn))
           .addScaledVector(axis.clone().cross(frame), radius * sin(u * turn))
-        // Extend only the open edge. Lowering the first centre-line sample
-        // would narrow the spring's interpolated bark at bumper height.
-        if (skirt && t === 0) point.y = -skirt
-        return point
       },
       (t) => 0.62 + 0.58 * t,
       0,
@@ -130,8 +132,19 @@ class Plant {
     g.computeVertexNormals()
     closeTubes(g, this.grids)
     g.computeBoundingSphere()
-    return g
+    return Object.assign(g, { feet: this.feet })
   }
+}
+
+/** Extend only the open edges into the soil after measuring the standing tree.
+ * Fire accepts slopes up to 0.62 m per metre. All instances share one mesh. */
+export function seatFireTree(g: ReturnType<typeof grow>) {
+  if (!g.feet.length) return
+  const pos = g.getAttribute('position')
+  for (const i of g.feet) pos.setY(i, -0.62 * Math.hypot(pos.getX(i), pos.getZ(i)))
+  pos.needsUpdate = true
+  g.computeBoundingBox()
+  g.computeBoundingSphere()
 }
 
 export function grow(kind: Species, lod: Level, seed: number, measure?: HardParts) {
@@ -146,13 +159,11 @@ export function grow(kind: Species, lod: Level, seed: number, measure?: HardPart
     const h = pine ? 11.6 : 5.3,
       r = pine ? 0.39 : 0.34
     const trunk = (t: number) => new V(0.26 * sin(4 * t) + 0.3 * t, t * h - 0.16, 0.17 * sin(t * 7))
-    // On Fire's steepest planting slope the ground drops 0.62 m per
-    // metre out. Bury both the trunk flare and the longer root tips.
     p.stem(
       trunk,
       (t) => r * (1 - (pine ? 0.98 : 0.33) * t + 0.84 * pow(1 - t, 16)),
       tier(23, 13, 6),
-      tier(12, 7, 4), tile.bark, 0, 'trunk', 0.58,
+      tier(12, 7, 4), tile.bark, 0, 'trunk',
     )
     if (!far)
       for (let i = 0; i < 9; i++) {
@@ -160,8 +171,8 @@ export function grow(kind: Species, lod: Level, seed: number, measure?: HardPart
         // Keep the open rim under even the seven-sided bark. Let the root
         // keep its girth through the bend, then narrow as it dives into soil.
         p.stem(
-          (t) => offset(trunk(0.12 * (1 - t)), a, r * 0.4 + 1.16 * t * t, 0.05 - 0.76 * pow(t, 8)),
-          (t) => r * 0.4 * (1 - 0.92 * t * t),
+          (t) => offset(trunk(0.12 * (1 - t)), a, r * 0.4 + 1.16 * t * t, 0.05),
+          (t) => 0.013 + (r * 0.4 - 0.013) * (1 - t * t),
           tier(6, 3, 0),
           tier(5, 3, 0), tile.bark, 0, 'root',
         )
