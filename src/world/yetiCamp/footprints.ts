@@ -310,7 +310,8 @@ export function* footprintSteps(camp: THREE.Group, ctx: Snow, site: Site, member
   // layout ready for warmup and listen for the clock starting again.
   // At a stopped dusk the sun stands still but the harp player keeps room time.
   // Prepare both paths once. Reveal the drawing and the dents together after each walk.
-  let evening = sunDayLength.value === 0 ? campRest?.leave ?? 0 : 0
+  const day = sunDayLength.value, night = sunNightShare.value
+  let evening = day === 0 ? campRest?.leave ?? 0 : 0
   let tracks = yield* trackGeometry(ctx, site, members, hall, !!syncCamp, evening > 0)
   if (!tracks) return
   let material: THREE.MeshLambertNodeMaterial | undefined
@@ -344,9 +345,8 @@ export function* footprintSteps(camp: THREE.Group, ctx: Snow, site: Site, member
   // The room can shorten the provisional day after camp construction and
   // cancel an outing. Keep the warmed material and replace only the snow.
   // Pausing the sun for a picture should leave the day's tracks intact.
-  const unsubscribe = syncCamp && params.onChange(id => {
-    if (id !== sunDayLength.def.id && id !== sunNightShare.def.id) return
-    if (sunDayLength.value === 0) return
+  const refresh = () => {
+    if (!syncCamp || sunDayLength.value === 0) return
     syncCamp()
     evening = 0
     tracks = drain(trackGeometry(ctx, site, members, hall))
@@ -358,6 +358,11 @@ export function* footprintSteps(camp: THREE.Group, ctx: Snow, site: Site, member
     mesh.geometry.dispose()
     mesh.geometry = tracks.geometry
     registerSnowFootprints(mesh, tracks.snowIndents)
+  }
+  // The room may have changed the walks while we were making the tracks or their material.
+  if (day !== sunDayLength.value || night !== sunNightShare.value) refresh()
+  const unsubscribe = syncCamp && params.onChange(id => {
+    if (id === sunDayLength.def.id || id === sunNightShare.def.id) refresh()
   })
 
   const surface = ctx.drawnGround

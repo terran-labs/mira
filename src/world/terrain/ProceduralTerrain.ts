@@ -641,7 +641,7 @@ export class ProceduralTerrain implements Terrain {
     if (!changed) recordStartupPhase('world animals', started, `look ${Math.round(data.settings.look)}`)
     // The leads can be planned again between two pieces. Nobody has seen these animals yet, so no veil.
     const shores = this.fauna?.glacial?.plans.shores
-    if (shores && leadsMoveBears(shores, this.faunaLeads, this.leads.plan)) yield* this.faunaSteps(changed)
+    if (shores && leadsMoveBears(shores, this.faunaLeads, this.leads.plan)) yield* this.faunaSteps(changed, crossingAt)
   }
 
   /** Update the trail map before the cover replants, even when a stroke spared the herd. */

@@ -140,7 +140,11 @@ function* buildCamp(made: { drop(): void }, ctx: WorldFaunaContext, family?: Gla
   // Both lights must be in the coat, gloss and knit graphs at discovery.
   // Mounting the cave later only changes uniforms, never these materials.
   caveLight?.warm(family.group, 22)
-  if (crossingAt) yield
+  if (crossingAt) {
+    yield
+    // The day may have changed since the family planned its walks, while we built the hearth.
+    family.plans.syncCamp?.()
+  }
   const tracks = footprintSteps(camp, ctx, plan, home.group?.members ?? [],
     game.backend === 'webgpu', fire.warmth, family.plans)
   const prints = crossingAt ? yield* tracks : drain(tracks)
