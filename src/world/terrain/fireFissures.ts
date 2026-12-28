@@ -373,7 +373,7 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
   // First every face of every mountain, then the choice for the whole world at once, the greatest first.
   // Mountain by mountain a later one's fissures were refused beside an earlier one's, and which wall
   // carried fire changed with every number touched.
-  type Face = { x: number; z: number; top: { x: number; z: number }; score: number; mountain: number }
+  type Face = { x: number; z: number; top: { x: number; z: number }; low: number; score: number; mountain: number }
   const faces: Face[] = []
   const live: ({ next: () => number; carried: number } | null)[] = mountains.map((m, mi) => {
     const next = rng(subSeed(data.seed, 898) ^ hash2(Math.round(m.x), Math.round(m.z), data.seed | 0))
@@ -405,7 +405,7 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
         if (y > 2 && y < fy + 12) open += 0.25
       }
       const score = (h(top.x, top.z) - fy) * (0.4 + TUNE.overlook * open)
-      if (score >= TUNE.wall) faces.push({ x, z, top, score, mountain: mi })
+      if (score >= TUNE.wall) faces.push({ x, z, top, low: fy, score, mountain: mi })
     }
     return { next, carried: 0 }
   })
@@ -454,7 +454,7 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
     traceFissure(m, mi, shoulders[Math.floor(of.next() * 3)].a, false, of.carried ? between([TUNE.lesser, 1], of.next()) : 1, of.next, false, null, null)
   })
 
-  function traceFissure(m: FissureMountain, mi: number, heading: number, flank: boolean, vigor: number, next: () => number, forks: boolean, branch: Branch | null, face: { x: number; z: number; top: { x: number; z: number } } | null): void {
+  function traceFissure(m: FissureMountain, mi: number, heading: number, flank: boolean, vigor: number, next: () => number, forks: boolean, branch: Branch | null, face: { x: number; z: number; top: { x: number; z: number }; low: number } | null): void {
     const fam = branch ? branch.fam : family++
     // Along a crest it runs a share of the mountain's radius. Down a face it runs to the foot: until the
     // ground levels out, or soil, lava or a road ends it, and the lesser ones give up sooner.
@@ -478,7 +478,7 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
     }
     // The whole run first, 6 m of ground a step; `open` is false where a road, lava or a pad breaks it, `cut` where a stretch ends.
     const run: { x: number; z: number; y: number; open: boolean; cut: boolean }[] = []
-    let soil = 0, level = 0, untilCut = stretch()
+    let soil = 0, level = 0, crowded = 0, untilCut = stretch()
     const top = { x, z, y: h(x, z) }
     let why = 'its length'
     for (let s = 0; s < want; s += TUNE.step) {
@@ -498,9 +498,17 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
         // The foot: level ground for four steps, once it has left its shoulder behind.
         level = slope < 0.125 ? level + 1 : 0
         if (level >= 4 && s > 60) { why = 'level ground'; break }
-        // Two great ones side by side are a fence: where it comes within 30 m of another, it ends.
-        if (!branch && s > 18 && neighbour(x, z, 30 / cell, line => lines[line].family === fam) >= 0) { why = 'another fissure'; break }
-        if (slope > 0.05) {
+        // Two great ones side by side are a fence. Where it comes within 30 m of another it turns off along the
+        // wall, to the side that is free; only if that does not free it within some steps does it end, and never
+        // before half of its way down.
+        const other = (px: number, pz: number): boolean => neighbour(px, pz, 30 / cell, line => lines[line].family === fam) >= 0
+        const beside = !branch && s > 18 && other(x, z)
+        if (beside) {
+          const left = other(x + 20 * Math.cos(th + 1.3), z + 20 * Math.sin(th + 1.3)), right = other(x + 20 * Math.cos(th - 1.3), z + 20 * Math.sin(th - 1.3))
+          th += left && !right ? -0.3 : right && !left ? 0.3 : 0
+          if (++crowded > 8 && face && h(x, z) < (h(face.top.x, face.top.z) + face.low) / 2) { why = 'another fissure'; break }
+        } else crowded = 0
+        if (slope > 0.05 && !beside) {
           const d = Math.atan2(-gz, -gx) - th
           th += clamp(d - TAU * Math.round(d / TAU), -0.09, 0.09) * -ridge * 1.3
         }
