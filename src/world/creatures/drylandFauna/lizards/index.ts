@@ -537,7 +537,13 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       const best=!onDeck ? undefined : {
         hx:(site.dx-site.dz*side)/norm,hz:(site.dz+site.dx*side)/norm
       }
-      return {...positions[which],herd,keep:7,roaming:true,lensCost,best,
+      // On foot the smaller guide nearly disappears head on. Prefer a
+      // little of the flank while keeping the same clearance and height.
+      const subject=positions[which], courtCost=lensCost
+      const guideCost:Whereabouts['lensCost']=slope && !asleep && subject.tall<.3 ?
+        (way,back,looks)=>courtCost(way,back,looks)+
+          3*Math.max(0,.38-Math.abs(subject.hx*Math.cos(way)-subject.hz*Math.sin(way))) : courtCost
+      return {...subject,herd,keep:7,roaming:true,lensCost:guideCost,best,
         lensUp:asleep ? .68 : onDeck ? .8 : positions[which].tall<.3 ? .46 : undefined,pinsUp:standingPins(match),about:()=>({
           home:site.x,hour:slope ? clock.guide===undefined ? surfHour(site,size,t-clock.offset) : 11 : 9,
           view:slope && clock.byPlant && slide ? plantView(site,slide,ground) : bunk && entry ? {entry,fov:39,
