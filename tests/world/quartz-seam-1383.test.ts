@@ -9,7 +9,7 @@ import { sealSeam } from '../../src/world/terrain/sampler'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { buildCavernVolume, nearVoxel } from '../../src/world/terrain/caves/cavernVolume'
 import { buildFindGeometry, planCaveFinds, reachesLane } from '../../src/world/terrain/caves/findGeometry'
-import { floorAt, toLocal } from '../../src/world/terrain/caves/cavernShape'
+import { centreline, chamberCentreS, floorAt, toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { openQuartz } from '../../src/world/terrain/caves/formations/quartzPocket'
 
 it('lets a driver see into the quartz seam without opening the tunnel to wheels', () => {
@@ -24,8 +24,6 @@ it('lets a driver see into the quartz seam without opening the tunnel to wheels'
   const finds = planCaveFinds(data, c, original)
   const wall = finds[0]
   const wx = wall.x + c.centreX, wz = wall.z + c.centreZ
-  const { s } = toLocal(c, wx, wz, { s: 0, t: 0 })
-  const y0 = floorAt(c, s) + 2.42
   // Simulate the spring's wet fan over the first site. The ordinary
   // placement rule must reject it before the study can cut the rock.
   const wet = { ...original, rock: { ...original.rock, springWet: new Float32Array([0, 0.7, 0.5]) } }
@@ -33,8 +31,8 @@ it('lets a driver see into the quartz seam without opening the tunnel to wheels'
   const moved = planCaveFinds(data, { ...c, mineralPool: pool }, wet)
   expect(moved.length).toBeGreaterThan(0)
   expect(moved.every(f => Math.hypot(f.x - wall.x, f.z - wall.z) >= pool.radius + 3)).toBe(true)
-  console.log('Old finds', finds.map(f => [f.family, f.size, f.colour, f.x, f.y, f.z]), 'seam height', y0)
-  const front = new Vector3(wall.nx, 0, wall.nz).normalize()
+  const cs = chamberCentreS(c)
+  const centre = toWorld(c, cs, centreline(c, cs), { x: 0, z: 0 })
   const material = new MeshBasicMaterial({ side: DoubleSide })
   function mesh(positions: Float32Array, indices: Uint32Array) {
     const g = new BufferGeometry()
@@ -43,14 +41,8 @@ it('lets a driver see into the quartz seam without opening the tunnel to wheels'
     return new Mesh(g, material)
   }
   const { vertices, indices } = original.collider
-  const nearby = []
-  for (let i = 0; i < indices.length; i += 3) {
-    const j = 3 * indices[i]
-    if (Math.abs(vertices[j] - wall.x) < 6 && Math.abs(vertices[j + 1] - y0) < 4 && Math.abs(vertices[j + 2] - wall.z) < 6) {
-      nearby.push(indices[i], indices[i + 1], indices[i + 2])
-    }
-  }
-  const solid = mesh(vertices, new Uint32Array(nearby))
+  const solid = mesh(vertices, indices)
+  let first: Vector3 | undefined
   for (const fine of [true, false]) {
     const v = { ...original }
     const pocket = openQuartz(data, c, v, fine)!
@@ -63,29 +55,30 @@ it('lets a driver see into the quartz seam without opening the tunnel to wheels'
     expect(reachesLane(c, pocket)).toBe(false)
     const rock = mesh(v.rock.positions, v.rock.indices)
     const gems = mesh(pocket.positions, pocket.indices)
-    const right = new Vector3(front.z, 0, -front.x)
-    for (const [x, y, inside] of [[0.45, -0.08, true], [0.45, 1.05, false]] as const) {
-      const eye = new Vector3(wall.x, y0 + y, wall.z).addScaledVector(right, x).addScaledVector(front, 4)
-      const ray = new Raycaster(eye, front.clone().negate(), 0, 8)
+    // Read the root and the two ends from the seam cut at this detail.
+    const base = original.rock.positions.length / 3
+    const n = (v.rock.positions.length / 3 - base) / 2
+    const at = (i: number) => new Vector3().fromArray(v.rock.positions, (base + i) * 3)
+    const middle = at(n / 4).lerp(at(3 * n / 4), 0.5)
+    if (first) expect(middle.distanceTo(first)).toBeLessThan(0.1)
+    first = middle
+    const front = new Vector3(centre.x - c.centreX - middle.x, 0, centre.z - c.centreZ - middle.z).normalize()
+    for (const [y, inside] of [[0, true], [3, false]] as const) {
+      const eye = middle.clone().addScaledVector(front, 5)
+      eye.y += y
+      const ray = new Raycaster(eye, front.clone().negate(), 0, 10)
       expect(ray.intersectObject(solid)[0]).toBeDefined()
       const visible = ray.intersectObjects([rock, gems])[0]
       expect(visible.object === gems).toBe(inside)
     }
-    // Measure the tips against the original curved wall, not its tangent plane.
-    const tips = new Map<string, Vector3>()
-    for (let i = 0; i < pocket.positions.length; i += 3) {
-      const p = new Vector3().fromArray(pocket.positions, i)
-      const key = p.toArray().join(',')
-      if (!tips.has(key)) tips.set(key, p)
-    }
-    const peaks = [...tips.values()].map(p => {
-      const eye = p.clone().addScaledVector(front, 2)
-      const hit = new Raycaster(eye, front.clone().negate(), 0, 4).intersectObject(solid)[0]
-      return hit ? hit.distance - 2 : 0
-    }).sort((a, b) => b - a)
-    console.log({ fine, old: old.triangles, seam: pocket.triangles, change, peaks: peaks.slice(0, 5) })
-    expect(peaks[1]).toBeGreaterThanOrEqual(0.3)
-    expect(peaks[0]).toBeLessThanOrEqual(0.6)
+    const heights = [at(0), at(n / 2)].map(p => {
+      const loc = toLocal(c, p.x + c.centreX, p.z + c.centreZ, { s: 0, t: 0 })
+      return p.y - floorAt(c, loc.s)
+    })
+    console.log({ fine, old: old.triangles, seam: pocket.triangles, change, heights, middle: middle.toArray() })
+    expect(heights[0]).toBeGreaterThan(1)
+    expect(heights[1]).toBeGreaterThanOrEqual(8)
+    expect(heights[1]).toBeLessThanOrEqual(11)
     rock.geometry.dispose()
     gems.geometry.dispose()
   }

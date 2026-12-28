@@ -1,7 +1,7 @@
 import { ShapeUtils, Vector2, Vector3 } from 'three/webgpu'
 import type { TerrainData } from '../../generate'
 import { LOOK_ALPINE } from '../../settings'
-import { centreline, floorAt, toLocal, type CavernPlacement } from '../cavernShape'
+import { centreline, chamberCentreS, floorAt, toWorld, type CavernPlacement } from '../cavernShape'
 import type { CavernVolume } from '../cavernVolume'
 import { planCaveFinds, reachesLane } from '../findGeometry'
 import { quartzBody } from './quartzBody'
@@ -20,32 +20,49 @@ function fracture(fine: boolean) {
     lower.push(new Vector2(x, y - half))
     if (i && i < steps) upper.push(new Vector2(x, y + half))
   }
-  return lower.concat(upper.reverse())
+  // Lay the existing template across the wall at a slant. Stretch the
+  // spacing along the crack, leaving the crystal cross sections alone.
+  return lower.concat(upper.reverse()).map(p => {
+    const x = (p.x - 0.45) * 1.28
+    return new Vector2(x, p.y - 0.16 + 0.27 * x)
+  })
 }
 
 /** One Alpine study. The wheel and portal surface stays continuous. */
 export function openQuartz(data: TerrainData, c: CavernPlacement, volume: CavernVolume, fine: boolean) {
   if (c.seed !== -15848225 || data.settings.look !== LOOK_ALPINE || !c.hasCrystals || c.kind !== 'through-tunnel' ||
       !c.realHole || c.bend < 10 || c.volcanicGlow || c.magmaPool || c.yetiSanctuary) return
-  const finds = planCaveFinds(data, c, volume)
-  const site = finds.find(f => {
-    if (f.family !== 'slab' || Math.abs(f.ny) > 0.24) return false
-    const { s, t } = toLocal(c, f.x + c.centreX, f.z + c.centreZ, { s: 0, t: 0 })
-    const offset = t - centreline(c, s)
-    return s > 15 && s < c.length / 2 && offset > 5 && offset < 8 && f.nz * c.dirX - f.nx * c.dirZ < -0.86
-  })
+  const site = planCaveFinds(data, c, volume).find(f => f.family === 'slab')
   if (!site) return
-  const { s } = toLocal(c, site.x + c.centreX, site.z + c.centreZ, { s: 0, t: 0 })
-  const origin = new Vector3(site.x, floorAt(c, s) + 2.42, site.z)
-  const front = new Vector3(site.nx, 0, site.nz).normalize()
+  // A study on the far shoulder of the same chamber, facing the way in.
+  // Stay between the side passages and the exit. Only use a single
+  // uninterrupted patch of rock, at the same place on both profiles.
+  for (const angle of [-41, -38, -44, -47, -50, -53, -56, 43, 48, 53]) {
+    const trial = { ...volume }
+    const other = fit(c, trial, !fine, site.seed, angle)
+    if (!other) continue
+    const body = fit(c, volume, fine, site.seed, angle)
+    if (body) return body
+  }
+}
+
+function fit(c: CavernPlacement, volume: CavernVolume, fine: boolean, seed: number, degrees: number) {
+  const cs = chamberCentreS(c), angle = degrees * Math.PI / 180
+  const u = Math.cos(angle), v = Math.sin(angle)
+  const s = cs + 0.94 * c.chamberLong * u
+  const t = centreline(c, cs) + 0.94 * c.chamberWide * v
+  const at = toWorld(c, s, t, { x: 0, z: 0 })
+  const origin = new Vector3(at.x - c.centreX, floorAt(c, s) + 5.65, at.z - c.centreZ)
+  const front = new Vector3(-u * c.dirX + v * c.dirZ, 0, -u * c.dirZ - v * c.dirX)
+  const scale = 3
   const right = new Vector3(front.z, 0, -front.x)
-  const world = (p: Vector3) => origin.clone().addScaledVector(right, p.x).addScaledVector(front, p.z).setY(origin.y + p.y)
+  const world = (p: Vector3) => origin.clone().addScaledVector(right, scale * p.x).addScaledVector(front, scale * p.z).setY(origin.y + scale * p.y)
   const rock = volume.rock, { positions, indices } = rock
   const local = new Map<number, Vector3>()
   function point(i: number) {
     const known = local.get(i)
     if (known) return known
-    const p = new Vector3().fromArray(positions, i * 3).sub(origin)
+    const p = new Vector3().fromArray(positions, i * 3).sub(origin).divideScalar(scale)
     const q = new Vector3(p.dot(right), p.y, p.dot(front))
     local.set(i, q)
     return q
@@ -62,11 +79,11 @@ export function openQuartz(data: TerrainData, c: CavernPlacement, volume: Cavern
   const removed: number[] = []
   for (let k = 0; k < indices.length; k += 3) {
     const i = indices[k], j = indices[k + 1], l = indices[k + 2], a = i * 3
-    if (Math.abs(positions[a] - origin.x) > 6 || Math.abs(positions[a + 1] - origin.y) > 5 ||
-        Math.abs(positions[a + 2] - origin.z) > 6) continue
+    if (Math.abs(positions[a] - origin.x) > 14 || Math.abs(positions[a + 1] - origin.y) > 8 ||
+        Math.abs(positions[a + 2] - origin.z) > 14) continue
     const p = point(i), q = point(j), r = point(l)
-    const x = (p.x + q.x + r.x) / 3 - 0.46, y = (p.y + q.y + r.y) / 3
-    if ((x / 2.72) ** 2 + ((y - 0.26 * x) / 1.84) ** 2 > 1 || Math.abs(p.z + q.z + r.z) > 5) continue
+    const x = (p.x + q.x + r.x) / 3, y = (p.y + q.y + r.y) / 3
+    if ((x / 3.02) ** 2 + ((y - 0.55 * x) / 0.98) ** 2 > 1 || Math.abs(p.z + q.z + r.z) > 4.8) continue
     if ((q.x - p.x) * (r.y - p.y) <= (r.x - p.x) * (q.y - p.y)) continue
     removed.push(k)
     edge(i, j); edge(j, l); edge(l, i)
@@ -124,7 +141,11 @@ export function openQuartz(data: TerrainData, c: CavernPlacement, volume: Cavern
     if (!hit) return
     const { i, j, l, a, b, d } = hit
     const lip = new Vector3(t.x, t.y, hit.z)
-    if (lip.z < -0.86 || lip.z > 0.8) return
+    if (Math.abs(lip.z) > 1.48) return
+    if (c.mineralPool && 'springWet' in rock && rock.springWet) {
+      const p = world(lip)
+      if (Math.hypot(p.x + c.centreX - c.mineralPool.fallX, p.z + c.centreZ - c.mineralPool.fallZ) < c.mineralPool.radius + 3) return
+    }
     rims.push(lip)
     world(lip).toArray(cut.positions, vertex * 3)
     const normal = new Vector3()
@@ -165,7 +186,7 @@ export function openQuartz(data: TerrainData, c: CavernPlacement, volume: Cavern
       cut[field][a + n] = cut[field][a]
     }
   }
-  const body = quartzBody(site.seed, fine, inner, (x, y) => sample(new Vector2(x, y))?.z ?? NaN)
+  const body = quartzBody(seed, fine, inner, (x, y) => sample(new Vector2(x, y))?.z ?? NaN)
   if (!body.positions.every(Number.isFinite)) return
   for (let i = 0; i < body.positions.length; i += 3) {
     world(new Vector3().fromArray(body.positions, i)).toArray(body.positions, i)
