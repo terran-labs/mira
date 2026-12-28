@@ -586,7 +586,8 @@ describe('lobes and clinker', () => {
     const [covered] = [...rocks.precompileMeshes()].filter(masked), first = edges(), surface = covered.material as MeshStandardNodeMaterial
     expect(first).toContain(covered)
     let lost = 0
-    for (const thing of [...first, surface]) thing.addEventListener('dispose' as never, () => { lost++ })
+    const disposed = [...first, surface] as unknown as { addEventListener(type: 'dispose', listener: () => void): void }[]
+    for (const thing of disposed) thing.addEventListener('dispose', () => { lost++ })
     rocks.update(1 / 60, camera)
     expect(asked.every(mesh => mesh.material === surface), 'play starts the ring with what the entry built').toBe(true)
     const before = asked.length

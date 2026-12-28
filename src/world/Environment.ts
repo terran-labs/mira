@@ -79,7 +79,7 @@ import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, fogLighting, upda
 import { horizonHaze } from './weather/haze'
 import { curveFactor, curveOffset, getWorldLowest, lowestHeight, setWorldLowest } from './curve'
 import { wrapDelta } from '../../shared/wrap'
-import { discharge, volcanicSky } from './weather/volcanicSky'
+import { discharge, GLOW_REFERENCE_EXPOSURE, ringAxis, seedShift, skySeed, volcanicLight, volcanicSky } from './weather/volcanicSky'
 import { seaLevel } from './seaLevel'
 import { advanceCloudDrift } from './weather/clouds'
 import { WEATHER_PICTURE_READERS, createWeatherMap, weatherMapTargetCells, type WeatherMap } from './weather/weatherMap'
@@ -91,7 +91,7 @@ import { sunDayEpoch } from './sky/dayParams'
 import { effectiveDayLength } from './sky/dayCycle'
 import { qualityLevel, resolvedQualityProfile } from '../core/quality'
 import { currentTemporalDitherOffset } from '../fx/post/aoFilter'
-import { worldSeed } from '../../shared/params'
+import { volcanicAshRays, volcanicLenticularCaps, volcanicRingBrightness, volcanicRingTilt, volcanicSkyDensity, volcanicSkyGlow, volcanicSkyLight, volcanicSkySeed, worldSeed } from '../../shared/params'
 import { onCaptureClock } from '../core/clock'
 
 /** Share of an aurora's light that reaches the ground as sky light: about a third of the moon's. */
@@ -1435,8 +1435,13 @@ export function createEnvironment(
       volcanicAnchor(peak, sky.volcanicSpire.value)
       sky.volcanicVent.value.w = airVis * (1 - smoothstep(0.72, 1.1, camera.y / Math.max(1, P.skyAtmoHeight.value)))
       const pulse = regime === 3 ? discharge(roomNow, worldSeed.value) : null
-      const steps = Math.min(resolvedQualityProfile() === 'mobile' ? 8 : 12, Math.round(P.skyAtmoRaySteps.value))
-      sky.volcanicStorm.value.set(pulse?.flash ?? 0, pulse?.channel ?? 0, Math.max(2, steps), worldSeed.value % 97)
+      // The level's own row (sky.volcanicSteps): 0 is the flat sky of Minimal and Low. A phone never takes more than 8.
+      const steps = Math.min(resolvedQualityProfile() === 'mobile' ? 8 : 12, Math.max(0, Math.round(P.skyVolcanicSteps.value)))
+      const own = volcanicSkySeed.value
+      sky.volcanicStorm.value.set(pulse?.flash ?? 0, pulse?.channel ?? 0, steps, skySeed() % 97)
+      ringAxis(sky.volcanicRing.value, volcanicRingTilt.value, own)
+      // x is the ring's brightness, set below once the frame's exposure is known.
+      sky.volcanicLook.value.set(sky.volcanicLook.value.x, Math.round(volcanicLenticularCaps.value), Math.max(0, volcanicAshRays.value), seedShift(own))
     }
     if (!regime) lastRelief = undefined
     const dayLength = effectiveDayLength()
@@ -1904,6 +1909,15 @@ export function createEnvironment(
     // Eased in and out like an eye getting used to it, and only as far as it is night.
     workLight += (workLightAsked - workLight) * Math.min(1, dt * 4)
     hemi.intensity = light.intensity = 1 + (workLight - 1) * night
+    if (regime) {
+      // The volcanic sky's cloud and ash take the lights the land takes, once those are final for the frame.
+      volcanicLight({ key: sky.volcanicKey.value, fill: sky.volcanicFill.value, bounce: sky.volcanicBounce.value },
+        light.color, hemi.color, hemi.groundColor, liveExposure,
+        volcanicSkyLight.value, volcanicSkyGlow.value, volcanicSkyDensity.value, Math.round(P.skyVolcanicInspect.value))
+      sky.volcanicKeyDir.value.copy(lightDirection)
+      // The ring is lit in space, so only the eye's adaptation changes how bright it reads.
+      sky.volcanicLook.value.x = Math.max(0, volcanicRingBrightness.value) * Math.min(2, Math.max(0.2, liveExposure / GLOW_REFERENCE_EXPOSURE))
+    }
     horizonColor.setRGB(m[0], m[1], m[2], THREE.LinearSRGBColorSpace)
     if (terminator) {
       // The sky light's luminance at three sun heights, by the sums above. Cached while sky

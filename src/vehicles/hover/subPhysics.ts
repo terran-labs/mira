@@ -48,7 +48,7 @@ export function headsIntoWater(terrain: Terrain, position: RAPIER.Vector, veloci
   let x = position.x, z = position.z, t = 0
   for (let i = 0; i <= steps; i++, x += stepX, z += stepZ, t += dtStep) {
     const y = py + (vy + halfG * t) * t
-    const ground = terrain.heightAt(x, z)
+    const ground = terrain.supportBelow?.(x, y, z) ?? terrain.heightAt(x, z)
     const kind = liquidKindAt?.call(terrain, x, z)
     if (y <= ground && kind !== 'water') return false
     const surface = kind && liquidLevel ? liquidLevel.call(terrain, x, z, y) : -Infinity
