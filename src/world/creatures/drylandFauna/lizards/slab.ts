@@ -287,7 +287,7 @@ export function* sandstoneSteps(site: Site, plan: SlabPlan, ground: Ground, fine
       const run = -.04+t*(.11+.31*lee)
       const x=u+run*du, z=v+run*dv
       const base = world(site,x,z)
-      const h = blend(wash,ground(base.x,base.z),t)+(.045+.18*lee)*(1-t)**2-.059*t
+      const h = blend(wash,ground(base.x,base.z)-site.y,t)+(.045+.18*lee)*(1-t)**2-.059*t
       return point(x,h,z,.72,.75+.25*t,.78+.22*t)
     })
     if (previous.length) strip(line,previous,false)

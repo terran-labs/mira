@@ -3,7 +3,9 @@ import { Vector3 } from 'three/webgpu'
 import { FIXED_DT, initPhysics, type RAPIER } from '../../src/core/physics'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import type { TerrainData } from '../../src/world/terrain/generate'
-import { slabObstacles, slabSolids } from '../../src/world/creatures/drylandFauna/lizards/slab'
+import { drain } from '../../src/core/sliced'
+import { sandstoneSteps, slabObstacles, slabSolids } from '../../src/world/creatures/drylandFauna/lizards/slab'
+import { slabPlan } from '../../src/world/creatures/drylandFauna/lizards/slabPlan'
 import { harness } from './harness'
 
 beforeAll(async () => { await initPhysics() })
@@ -11,6 +13,20 @@ beforeAll(async () => { await initPhysics() })
 const site={x:0,y:0,z:0,dx:1,dz:0,seed:907400,shore:true}
 
 describe('Sandstone beside the lizards’ pond',()=>{
+  it('keeps the apron of sand at the foot when the pond is high above sea level',()=>{
+    const shape=(y:number)=>{
+      const home={...site,y,rampY:y-.25}
+      const mesh=drain(sandstoneSteps(home,slabPlan(home),(x,z)=>y-x/16+z/32,true,false))
+      const points=mesh.getAttribute('position')
+      mesh.dispose()
+      return points
+    }
+    const low=shape(0), high=shape(20)
+    let gap=0
+    for(let i=0;i<low.count;i++) gap=Math.max(gap,Math.abs(low.getY(i)-high.getY(i)))
+    expect(gap).toBeLessThan(.001)
+  })
+
   it('stops a Buggy or supports it above the stone from all four sides',()=>{
     const data={} as TerrainData
     const other={} as TerrainData
