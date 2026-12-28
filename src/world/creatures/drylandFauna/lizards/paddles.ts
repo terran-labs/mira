@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { uploadChanged } from '../../../../fx/updateRanges'
 import { nearestImage } from '../../../../../shared/wrap'
 import { lodViewFactor } from '../../../lod/lodTransitions'
 import { prevailingWindHeading, prevailingWindStrength } from '../../../weather/wind'
@@ -178,11 +179,12 @@ export function paddleBed(top:T.Group,fans:Fan[],size:number,h:Ground,mobile:boo
   function batch(level:number,shadow=false) {
     const g=paddleGeometry(level)
     const state=new T.InstancedBufferAttribute(new Float32Array(capacity*4),4)
-    g.setAttribute('paddle',state.setUsage(T.DynamicDrawUsage))
+    g.setAttribute('paddle',state.setUsage(T.StreamDrawUsage))
     const m=new T.InstancedMesh(g,skins[level===0 ? 0 : 1],capacity)
-    m.instanceMatrix.setUsage(T.DynamicDrawUsage)
+    m.instanceMatrix.setUsage(T.StreamDrawUsage)
     m.name=shadow ? 'Paddle fan shadows' : 'Desert paddle fan '+level
     m.setColorAt(0,fresh)
+    m.instanceColor!.setUsage(T.StreamDrawUsage)
     m.visible=m.frustumCulled=false
     m.castShadow=shadow
     m.receiveShadow=!shadow
@@ -303,9 +305,9 @@ export function paddleBed(top:T.Group,fans:Fan[],size:number,h:Ground,mobile:boo
     for (const m of batches) {
       m.visible=m.count>0
       if (m.visible) {
-        m.instanceMatrix.needsUpdate=true
-        m.instanceColor!.needsUpdate=true
-        m.geometry.getAttribute('paddle').needsUpdate=true
+        uploadChanged(m.instanceMatrix,m.count)
+        uploadChanged(m.instanceColor!,m.count)
+        uploadChanged(m.geometry.getAttribute('paddle') as T.InstancedBufferAttribute,m.count)
       }
     }
   }
@@ -320,7 +322,7 @@ export function paddleBed(top:T.Group,fans:Fan[],size:number,h:Ground,mobile:boo
       if (!m.count) {
         const at=camera.getWorldDirection(offset).multiplyScalar(4).add(camera.position)
         m.setMatrixAt(0,dummy.matrix.makeScale(.001,.001,.001).setPosition(at))
-        m.instanceMatrix.needsUpdate=true
+        uploadChanged(m.instanceMatrix,1)
         m.count=1
       }
       yield m

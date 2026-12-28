@@ -58,6 +58,20 @@ export function rideTraffic(site:Site,run:Run,size:number,height:(m:Move)=>numbe
       brake=Infinity
       last=-Infinity
     }
+    if (t>=home && last<run.release+2 && !paused) {
+      const at=run.plant
+      const beside=footprints(site,cars,size,{u:at.u,v:at.v,y:height(at)})
+      const landing={...at}
+      // Stand the leaf at the same end of the bumper that the carrier
+      // walked around. The closest free edge can be on the far side.
+      const room=run.fan.length*.5+.43
+      for (const car of beside) {
+        const gap=clearance(car,at.u,at.v)
+        if (gap<room+.5) walkRound(run,landing,car,room,ease((room+.5-gap)/.5))
+      }
+      keepClear(landing,beside,room)
+      run.putBeside(landing)
+    }
     const first=last<lay-1.6
     const active=!paused && t!==last
     last=t
@@ -109,7 +123,10 @@ export function rideTraffic(site:Site,run:Run,size:number,height:(m:Move)=>numbe
   function walk(trip:Trip,cars:readonly WorldPerson[],previous:Move|undefined,dt:number,interrupt:number,t:number) {
     const m=trip.move
     const hulls=footprints(site,cars,size,{u:m.u,v:m.v,y:height(m)})
-    const margin=trip.carried ? run.fan.length*.5+.25 : .68
+    // Make room for the leaf before the paws close on it. At the
+    // lift it is beside the body, only later centred over the crest.
+    const reach=run.fan.length*.5+.25+.18*(1-trip.handling.hold)*(1-trip.handling.ride)
+    const margin=.68+(reach-.68)*ease((t-run.pick+1.5)/1.5)*ease((run.release+3.5-t)/1.5)
     if (trip.handling.hold>0) {
       for (const car of hulls) {
         walkRound(run,m,car,margin,ease(trip.handling.hold))

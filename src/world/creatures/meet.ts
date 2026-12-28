@@ -116,7 +116,11 @@ export interface MeetAbout {
   /** Fixed obstacles known before the terrain finishes placing plants. */
   solids?: readonly { x: number; z: number; radius: number }[]
   /** A place chosen for looking at it: where the vehicle is put, where the lens stands and what it looks at. */
-  view?: { entry: { x: number; z: number }; eye: Place; aim: Place }
+  view?: {
+    entry: { x: number; z: number }; eye: Place; aim: Place
+    /** Frame these residents when others come and go. Parking still considers everyone. */
+    subjects?: readonly { x: number; z: number; long?: number }[]
+  }
 }
 
 /** A creature's height from its own skeleton: on four legs the head is carried a little above the shoulder, on two the body stands on the hips. */
@@ -169,7 +173,7 @@ export interface MeetGround {
   /** The upward part of the ground's unit normal: 1 on the level. */
   upAt(x: number, z: number): number
   /** False where a trunk or a rock fills the disc. */
-  clear?(x: number, z: number, radius: number): boolean
+  clear?(x: number, z: number, radius: number, rayY?: number): boolean
   /** The width of a world that repeats. Every place is brought inside it. */
   size?: number
   /** Toward the sun along the ground, a unit vector. Undefined when it is down, or too near overhead to light one flank more than the other. */
@@ -471,8 +475,10 @@ export function meetView(view: NonNullable<MeetAbout['view']>, bodies: readonly 
     const tried: MeetPose = { x: lx, y: ly, z: lz, yaw: Math.atan2(ox, oz) - turned, pitch, near: NEAR, still: 1 }
     if (showsHull(tried, spot, aspect, size)) continue
     pose = tried
-    if (bodies.every(body => {
-      const { at, ahead } = meetThrough(tried, body.x, aim.y, body.z, aspect, size), half = VIEW_GIRTH / (2 * ahead * MEET_LENS * aspect)
+    if ((view.subjects ?? bodies).every((body, i) => {
+      const length = view.subjects?.[i].long
+      const girth = length === undefined ? VIEW_GIRTH : length / 2
+      const { at, ahead } = meetThrough(tried, body.x, aim.y, body.z, aspect, size), half = girth / (2 * ahead * MEET_LENS * aspect)
       return ahead > 1 && at - half > .02 && at + half < .98
     })) break
   }
@@ -599,7 +605,7 @@ function lowSight(ground: MeetGround, eye: Place, to: Place, up: number, tall: n
     const k = i / steps, x = eye.x + dx * k, z = eye.z + dz * k, ry = eye.y + dy * k
     if (ground.heightAt(x, z) > ry - up * (1 - k) * .4) return false
     if (underwater && !(ground.liquidHeightAt(x, z) > ry + .25)) return false
-    if (length * (1 - k) > tall && ground.clear?.(x, z, SMALL_GIRTH) === false) return false
+    if (length * (1 - k) > tall && ground.clear?.(x, z, SMALL_GIRTH, ry) === false) return false
   }
   return true
 }
@@ -709,8 +715,8 @@ function chaseEye({ x, y, z }: Place, look: number): Place {
 function withSolids(ground: MeetGround, solids: MeetAbout['solids']): MeetGround {
   if (!solids?.length) return ground
   const { size } = ground, near = (d: number) => size ? wrapCoord(d, size) : d
-  return { ...ground, clear: (x, z, r) => !solids.some(p =>
-    Math.hypot(near(p.x - x), near(p.z - z)) < p.radius + r) && ground.clear?.(x, z, r) !== false }
+  return { ...ground, clear: (x, z, r, rayY) => !solids.some(p =>
+    Math.hypot(near(p.x - x), near(p.z - z)) < p.radius + r) && ground.clear?.(x, z, r, rayY) !== false }
 }
 
 /**

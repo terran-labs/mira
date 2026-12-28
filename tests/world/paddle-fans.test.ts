@@ -75,12 +75,19 @@ describe('Desert paddle fans',()=>{
       return {inner,loose}
     }
     try {
-      const before=pose(-2,0), pressed=pose(-2,.5)
+      const mesh=bed.meshes[0], versions=()=>[mesh.instanceMatrix.version,mesh.instanceColor!.version,
+        (mesh.geometry.getAttribute('paddle') as T.InstancedBufferAttribute).version]
+      const before=pose(-2,0), initial=versions(), pressed=pose(-2,.5)
+      const moving=versions()
+      expect(moving[0]).toBeGreaterThan(initial[0])
+      expect(moving.slice(1)).toEqual(initial.slice(1))
       expect(pressed.inner).not.toEqual(before.inner)
       expect(pressed.loose).not.toEqual(before.loose)
       expect(pose(-2,.5)).toEqual(pressed)
+      expect(versions()).toEqual(moving)
       const resting=pose(0,0).loose, almost=pose(-.001,.5).loose
       expect(pose(0,.5).loose).toEqual(resting)
+      expect(versions()[2]).toBeGreaterThan(moving[2])
       for (const [i,v] of almost.elements.entries()) expect(v).toBeCloseTo(resting.elements[i],3)
       const carried={x:2,y:1,z:.3,bearing:1,pitch:.1,roll:0}
       expect(pose(12,.5,carried).loose).toEqual(pose(12,0,carried).loose)

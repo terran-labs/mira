@@ -5,6 +5,9 @@ import { structuralOccupancy } from '../../../terrain/sceneryOccupancy'
 import type { WorldFaunaContext } from '../../worldFauna'
 import { world, type Site } from './habitat'
 import { TAU } from './motion'
+import { residents } from './company'
+import { along, canRide, lane } from './descent'
+export { along, lane } from './descent'
 
 type Land = Pick<WorldFaunaContext,'data'|'sampler'|'liquidHeightAt'|'stillWater'|'desertPlants'|'bare'|'clear'|'grove'>
 export type Point = { u:number; v:number }
@@ -15,10 +18,6 @@ export type Fan = {
 export interface Slide {
   foot:Point; uphill:number; length:number; reverse:boolean
   plants:Fan[]; harvest:Point[]
-}
-
-export function along(p:Point, a:number, distance:number, side=0):Point {
-  return { u:p.u+distance*Math.cos(a)-side*Math.sin(a), v:p.v+distance*Math.sin(a)+side*Math.cos(a) }
 }
 
 const centre={u:0,v:0}
@@ -64,6 +63,7 @@ export function* paddleStands(ctx:Land, homes:Site[]) {
     }
   }
   function* atHome(site:Site) {
+    const pack=residents(site.seed,(site.slot??0)===0)
     const yaw=Math.atan2(site.dz,site.dx)
     const point=(p:Point)=>world(site,p.u,p.v)
     const high=(p:Point)=>{const {x,z}=point(p); return ground(x,z)}
@@ -143,13 +143,15 @@ export function* paddleStands(ctx:Land, homes:Site[]) {
         }
         if (!ok) continue
         const reverse=Math.cos(uphill-direction*TAU/32)<0
+        const slide={foot,uphill,length,reverse,...grove}
         for (const [id,p] of grove.harvest.entries()) {
           const dest=along(foot,uphill,0,lane(id,reverse))
-          if (!path(p,dest) || !path(dest,centre)) { ok=false; break }
+          if (!path(p,dest) || !path(dest,centre) || !canRide(site,slide,pack[id],ground)) { ok=false; break }
+          yield
         }
         if (!ok) continue
         plant(grove.plants)
-        slides.set(site,{foot,uphill,length,reverse,...grove})
+        slides.set(site,slide)
         return
       }
     }
@@ -175,9 +177,4 @@ export function* paddleStands(ctx:Land, homes:Site[]) {
     if (group.length>=2) plant(group)
   }
   return {fans,slides}
-}
-
-// Neighbours travel in the same order as their leaves on the way out.
-export function lane(id:number,reverse:boolean) {
-  return (id%2 ? 1 : -1)*(id<2 ? .86 : 2.59)*(reverse ? -1 : 1)
 }
