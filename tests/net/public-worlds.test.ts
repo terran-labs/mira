@@ -6,7 +6,7 @@
  * public planet sending someone to a universe of another planet, or not back to its own.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { canonicalNameSeed, canonicalSeed, joinRoom, namesItsOwnWorld, publicRecipeOf, publicRoomFor } from '../../src/core/publicWorlds'
+import { PublicPreviews, canonicalNameSeed, canonicalSeed, joinRoom, namesItsOwnWorld, publicRecipeOf, publicRoomFor } from '../../src/core/publicWorlds'
 import { canonicalRoom, isDefaultRoom, roomFromQuery, roomLabel, writeRoom } from '../../src/core/roomAddress'
 import { inviteAddress, LobbyAddress, visiblePlayURL } from '../../src/ui/LobbyAddress'
 import { parseResume } from '../../src/core/resume'
@@ -26,6 +26,27 @@ it('reloads a changed lobby vehicle on the clicked public planet, preserving lau
   expect(url.searchParams.get('gfx')).toBe('1')
   applyStartWorld(url.searchParams, null)
   expect(joinRoom('', currentPlanet().id).room).toBe('public-archipelago')
+})
+
+it('keeps one preview through empty polls, follows a live room and redraws once when its grace ends', () => {
+  const lobby = new PublicPreviews()
+  const room = 'public-ice', now = Date.now()
+  const empty = { version: 1 as const, byRecipe: [], generatedAt: now, ttlMs: 45_000 }
+  const first = lobby.get(room)
+  lobby.update(empty)
+  expect(lobby.get(room)).toEqual(first)
+  const live = { seed: 6687, nameSeed: 93742 }
+  const row = { ...live, room, recipeId: 'ice' as const, slot: 1, players: 1, active: 1, held: 0, capacity: 12, joinable: true }
+  lobby.update({ ...empty, byRecipe: [{ recipeId: 'ice', total: 1, sample: [row] }] })
+  expect(lobby.get(room + '#1')).toEqual(live)
+  const until = now + 15_000
+  lobby.update({ ...empty, returning: [{ ...live, recipeId: 'ice', until }] })
+  expect(lobby.get(room, until - 1)).toEqual(live)
+  const next = lobby.get(room, until)
+  expect(next.seed).not.toBe(live.seed)
+  expect(next.nameSeed).not.toBe(live.nameSeed)
+  lobby.update(empty)
+  expect(lobby.get(room, until + 1)).toEqual(next)
 })
 
 const recipes = PLANETS.map(p => p.id)

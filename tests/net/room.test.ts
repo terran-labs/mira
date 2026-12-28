@@ -1,10 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { PublicPreviews } from '../../src/core/publicWorlds'
 import { RoomRegistry } from '../../server/registry'
 import { worldName } from '../../src/world/worldName'
 import { IDLE_RESET_MS, LEFT_RESET_MS, type Peer, Room } from '../../server/room'
 import { REJOIN_GRACE } from '../../src/modes/params'
-import { canonicalNameSeed, canonicalSeed } from '../../shared/publicWorldIdentity'
+import { canonicalNameSeed, canonicalSeed, randomPublicPlanet } from '../../shared/publicWorldIdentity'
 import { planetById } from '../../src/world/planetRecipes'
 import { previewFixture } from '../core/previewFixture'
 import { defineParam, params } from '../../shared/params'
@@ -104,8 +103,7 @@ describe.each(['alpine', 'ice', 'volcanic'] as const)('public %s planet lifetime
   })
 
   it.each([true, false])('keeps the same world until the exact vacancy deadline (clean leave %s)', clean => {
-    const lobby = new PublicPreviews()
-    const preview = lobby.get(address)
+    const preview = randomPublicPlanet()
     const resume = 'h'.repeat(32)
     room = new Room(address, { now: () => clock })
     const first = join('First', offer(preview), { ...caps, resume })
@@ -126,7 +124,7 @@ describe.each(['alpine', 'ice', 'volcanic'] as const)('public %s planet lifetime
     if (!clean) expect(back.id).toBe(first.id)
     leave(back.peer)
     clock += LEFT_RESET_MS
-    const fresh = new PublicPreviews().get(address)
+    const fresh = randomPublicPlanet()
     const next = join('Next', offer(fresh), caps)
     expect(knownParams(next.peer.json)).toMatchObject({ 'world.seed': fresh.seed, 'world.nameSeed': fresh.nameSeed })
     expect(fresh).not.toEqual(preview)
@@ -141,10 +139,8 @@ describe.each(['alpine', 'ice', 'volcanic'] as const)('public %s planet lifetime
     const directory = new RoomRegistry()
     const report = room.presence()
     directory.report(address, report.players, clock, recipe, report.active, report.held, report.seed, room.worldNameSeed)
-    const lobby = new PublicPreviews()
     const summary = directory.publicSummary(clock, 12)
-    lobby.update(summary)
-    expect(lobby.get(address)).toEqual(pair)
+    expect(summary.byRecipe[0].sample[0]).toMatchObject(pair)
     expect(summary.byRecipe[0].sample[0].name).toBe(worldName(pair.nameSeed, pair.seed))
     const second = join('Second', { ...offer({ seed: 87, nameSeed: 88 }), 'world.gravity': 2 }, caps)
     expect(knownParams(second.peer.json)).toMatchObject({ 'world.seed': pair.seed, 'world.nameSeed': pair.nameSeed, 'world.gravity': 4 })

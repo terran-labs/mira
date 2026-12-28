@@ -1120,7 +1120,7 @@ export class Room {
     this.releaseTiesTo(player.info.id)
     this.releaseCreatures(player.info.id)
     if (player.info.id === this.host) this.clearBots()
-    if (this.rotatingPublic ? this.players.size === this.heldCount : wasActive && !this.anyActive(this.now())) {
+    if ((wasActive && !this.anyActive(this.now())) || (this.rotatingPublic && this.players.size === this.heldCount)) {
       this.activeLeft = true
       this.activeAt = this.now()
     }
@@ -1226,7 +1226,7 @@ export class Room {
     this.players.delete(peer)
     this.releaseTiesTo(player.info.id)
     this.releaseCreatures(player.info.id)
-    if (this.rotatingPublic ? !player.heldUntil && this.players.size === this.heldCount : wasActive && !this.anyActive(this.now())) {
+    if ((wasActive && !this.anyActive(this.now())) || (this.rotatingPublic && !player.heldUntil && this.players.size === this.heldCount)) {
       this.activeLeft = true
       this.activeAt = this.now()
     }

@@ -50,6 +50,8 @@ export class FirstVisit {
 
   /** Entering that room. A public room starts from its preview, whatever was tried in the lobby. */
   enter(asked: string): void {
+    // Another card already applied its own identity. Even equal name seeds belong to different planets.
+    if (currentPlanet().id !== this.planet) return
     const to = this.sideOf(asked)
     this.move(this.side, to)
     if (to === this.shared && this.drawn) params.applySnapshot(to, 'preset')
