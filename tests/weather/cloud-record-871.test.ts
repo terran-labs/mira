@@ -74,10 +74,19 @@ describe('a player\'s clouds', () => {
   it('drop a record of another world, and keep the one they have when a message is damaged', () => {
     const record = nextCloudRecord(law(), law(1e-4), START)
     cloudsOfRoom(record)
-    for (const bad of [null, 5, {}, { ...record, z: null }, { ...record, speed: 1 }]) takeRoomClouds(bad)
+    for (const bad of [undefined, 5, {}, { ...record, z: null }, { ...record, speed: 1 }]) takeRoomClouds(bad)
     expect(cloudMotion(law(1e-4), START + 1)).toEqual(record)
     expect(apart(cloudMotion(law(1e-4, 0.5, 0, 8), START + 2), law(1e-4, 0.5, 0, 8), START + 2)).toBe(0)
   })
+})
+
+it('a player\'s clouds go by the whole formula when the room says it has no record', () => {
+  cloudsOfRoom(null)
+  cloudMotion(law(), START)
+  // Half the settings of a new world: in a room that keeps records nothing else would ever put this right.
+  expect(cloudMotion(law(1e-4), START + 1)).toEqual(law())
+  takeRoomClouds(null)
+  expect(cloudMotion(law(1e-4, 0.9, 200), START + 2)).toEqual(law(1e-4, 0.9, 200))
 })
 
 describe('the weather a frame draws', () => {

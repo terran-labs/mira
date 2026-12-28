@@ -8,20 +8,21 @@
  *  - No player can write one, and nothing they send makes one that is not a real place.
  *  - With weather.shared off a room says and does what it always has.
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { Room, type Peer, type RoomSnapshot } from '../../server/room'
 import { CLOUD_RECORD_MS, CLOUD_SLIDERS, type CloudLaw, type CloudRecord, cleanCloudRecord, cloudPlaceAt, driftSpeed, windBaseHeading } from '../../shared/cloudMotion'
-import { MAX_JSON_BYTES, PROTOCOL_VERSION } from '../../shared/protocol'
+import { MAX_EXTRA_ROOM_PARAMS, MAX_JSON_BYTES, PROTOCOL_VERSION } from '../../shared/protocol'
+import { cloudMotion, cloudsAlone, cloudsOfRoom, forgetClouds, takeRoomClouds } from '../../src/world/weather/roomClouds'
 
 type Message = { type: string; record?: CloudRecord; clouds?: CloudRecord | null; id?: string; value?: unknown }
 const START = 1.79e12, SPEED = CLOUD_SLIDERS.speed.id, STORM = CLOUD_SLIDERS.storminess.id, WIND = CLOUD_SLIDERS.direction.id
 
 /** A room on a clock of the test's own, whose timers run when that clock reaches them. */
-function open(shared = true, snapshot?: RoomSnapshot) {
+function open(shared = true, snapshot?: RoomSnapshot, name = 'clouds-871') {
   let now = START
   const timers: { at: number; run: () => void }[] = []
   const saved: RoomSnapshot[] = []
-  const room = new Room('clouds-871', { now: () => now, later: (ms, run) => { timers.push({ at: now + ms, run }) }, onPersist: s => { saved.push(s) } })
+  const room = new Room(name, { now: () => now, later: (ms, run) => { timers.push({ at: now + ms, run }) }, onPersist: s => { saved.push(s) } })
   if (snapshot) room.restore(snapshot)
   const wait = (ms: number) => {
     for (const end = now + ms; ;) {
@@ -198,6 +199,45 @@ describe('a room that keeps no record', () => {
     expect(r.room.snapshot().params[SPEED]).not.toBe(1e-4)
     expect(r.room.snapshot().clouds ?? null).toBeNull()
     expect(r.join('Late').welcome().clouds).toBeNull()
+  })
+})
+
+describe('a reset too long for one message', () => {
+  afterEach(() => { forgetClouds(); cloudsAlone() })
+
+  it('leaves whoever was there with the clouds of the whole new world, whatever they drew between its settings', () => {
+    // A public room whose one player has a hidden tab goes back to its defaults, and the next to join brings a world.
+    const r = open(false, undefined, 'lobby'), there = r.host
+    for (let i = 0; i < 7; i++) { r.wait(60_000); there.say({ type: 'ping' }) }
+    expect(there.got.filter(m => m.type === 'reset').length, 'the idle reset').toBe(1)
+    const from = there.got.length
+    const long = Object.fromEntries(Array.from({ length: MAX_EXTRA_ROOM_PARAMS - 3 }, (_, i) => [`world.setting.${i}.${'x'.repeat(43)}`, i + 0.25]))
+    r.join('Brings', { largeWelcome: true, sparseWorld: true, params: { 'world.seed': 4242, 'weather.shared': 1, [SPEED]: 1e-4, [STORM]: 0.9, [WIND]: 200, ...long } })
+    const told = there.got.slice(from), whole = r.law(1e-4, 0.9, 200)
+    expect(told.find(m => m.type === 'reset')).toMatchObject({ reason: 'join', params: {} })
+    expect(r.room.snapshot().params).toMatchObject({ 'world.seed': 4242, 'weather.shared': 1, [SPEED]: 1e-4 })
+
+    // The player who was there, as src/net/index.ts has them take each message, with a frame drawn after every one.
+    cloudsOfRoom(null)
+    let has: Record<string, unknown> = {}, on = false, drawn: unknown = null
+    const drawnBy: unknown[] = []
+    for (const m of told) {
+      if (m.type === 'reset') { has = {}; forgetClouds() }
+      if (m.type === 'param') has[m.id!] = m.value
+      if (m.type === 'clouds') { drawnBy.push(drawn); takeRoomClouds(m.record) }
+      const shared = Number(has['weather.shared'] ?? 0) > 0
+      if (shared) {
+        const seed = Number(has['world.seed'] ?? 1)
+        drawn = cloudMotion({
+          seed, speed: Number(has[SPEED] ?? CLOUD_SLIDERS.speed.default), storminess: Number(has[STORM] ?? CLOUD_SLIDERS.storminess.default),
+          heading: windBaseHeading(seed, Number(has[WIND] ?? 0)),
+        }, r.second(), !on)
+      }
+      on = shared
+    }
+    expect(drawn).toEqual(whole)
+    expect(drawnBy.length, 'told once').toBe(1)
+    expect(drawnBy[0], 'and until then by half the settings').not.toEqual(whole)
   })
 })
 

@@ -4088,6 +4088,8 @@ export class Room {
     for (const [id, value] of Object.entries(nonDefault)) {
       this.broadcast({ type: 'param', id, value, from: paramFrom })
     }
+    // A frame drawn between two of those has taken half of them for what moves the clouds: all of them are here now.
+    if (this.cloudLaw()) this.broadcast({ type: 'clouds', record: null })
   }
 
   private raceActive(): boolean {

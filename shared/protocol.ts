@@ -990,8 +990,11 @@ export type ServerMessage =
   /** Player `from` let go of a horn sent with `hold`, `end` ms after it began (#1039). The room sends it for them if they cannot. */
   | { type: 'horn'; from: number; end: number }
   | { type: 'race'; race: RaceState | null }
-  /** Somebody moved a slider that moves the clouds (#871): where they were at that moment, and what moves them since. */
-  | { type: 'clouds'; record: CloudRecord }
+  /**
+   * Somebody moved a slider that moves the clouds (#871): where they were at that moment, and what moves them since. Null: by the
+   * plain formula from here on, after a reset whose settings had to come one by one.
+   */
+  | { type: 'clouds'; record: CloudRecord | null }
   | { type: 'game'; game: GameState; event?: TagEvent; actor?: number; target?: number
       /** event 'host': the previous host and why it changed. event 'mute': the new state. */
       from?: number; reason?: 'left' | 'away' | 'ejected'; muted?: boolean }

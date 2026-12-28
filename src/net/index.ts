@@ -3683,7 +3683,6 @@ export class NetClient implements System {
         // The vehicle's own fall and underground rescue puts it back at this slot.
         this.ctx.player.spawnSlot = msg.slot
         this.clock.seed(msg.serverTime)
-        cloudsOfRoom(msg.clouds)
         this.players.clear()
         for (const p of msg.players) this.players.set(p.id, p)
         this.roomCreatorSync = !!msg.creatorSync
@@ -3723,6 +3722,8 @@ export class NetClient implements System {
         // spawns, and onTerrainRegenerated seats us on the new ground.
         // The room's world replaces ours entirely, gaps included; see applyRoomWorld.
         applyRoomWorld(msg.params)
+        // After the world it belongs to: a record of another seed is dropped.
+        cloudsOfRoom(msg.clouds)
         // Terrain queues its rebuild while applying the snapshot. A matching snapshot must
         // not exempt the next deliberate world change from ordinary arrival placement.
         this.offlineArrival = this.offlineArrival === 'waiting' && this.ctx.terrain.ready === false ? 'rebuilding' : null

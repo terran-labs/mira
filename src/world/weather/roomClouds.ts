@@ -23,8 +23,9 @@ export function cloudsOfRoom(clouds: unknown): void {
   record = cleanCloudRecord(clouds, weatherTime())
 }
 
-/** The room has a new record. */
+/** The room has a new record, or null: none, and what was kept is of no use either. */
 export function takeRoomClouds(raw: unknown): void {
+  if (raw === null) { forgetClouds(); return }
   record = cleanCloudRecord(raw, weatherTime()) ?? record
 }
 
