@@ -1,4 +1,4 @@
-import { hudScanAllowed, scanHud } from '../hudScan'
+import { hudScanStrip, scanHud } from '../hudScan'
 import type { SpotlightResult } from '../galaxy/LobbySpotlight'
 import { formatInt } from '../formatNumber'
 import { bindMuteButton } from '../muteToggle'
@@ -663,10 +663,8 @@ export class Inspector {
     this.visibilityInitialized = true
     this.shown = value
     const shell = this.flagged
-    const sweep = animate && cursorChange && shell && shell.matches('.is-playing:not(.glass-lite, .is-paused, .is-live-photo)')
-      && !document.documentElement.classList.contains('glass-lite')
-      && hudScanAllowed(document.documentElement.dataset, shell.dataset, reduced)
-      && typeof KeyframeEffect !== 'undefined' && 'pseudoElement' in KeyframeEffect.prototype
+    const strip = shell && !phone && !reduced && (value || cursorChange) && hudScanStrip(shell)
+    const sweep = animate && cursorChange && strip
     if (!sweep || !this.scan) {
       this.scan?.cancel()
       this.scan = undefined
@@ -703,7 +701,7 @@ export class Inspector {
     if (phone && value) this.arrive()
     // Hold the transparent endpoint until the finish handler hides the panel.
     // Otherwise Liquid can present the resting opacity for one frame as Chat closes.
-    if (sweep) this.scan = scanHud(shell, this.element, value)
+    if (sweep && shell) this.scan = scanHud(shell, this.element, value, sweep)
     const motion = this.scan?.motion ?? this.element.animate(value ? frames : [...frames].reverse(), {
       duration, easing: phone && !value ? 'cubic-bezier(.4,0,.8,.4)' : 'cubic-bezier(.2,.8,.2,1)',
       fill: value ? 'none' : 'forwards',

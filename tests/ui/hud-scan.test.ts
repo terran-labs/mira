@@ -1,28 +1,56 @@
 import { expect, it, vi } from 'vitest'
-import { hudScanAllowed, scanHud } from '../../src/ui/hudScan'
+import { hudGrain, hudScanAllowed, scanHud } from '../../src/ui/hudScan'
 
 const glass = { glassMaterial: 'holodeck', gfx: '3' }
-it('only scans the full Holodeck material when motion is allowed', () => {
-  expect(hudScanAllowed(glass, { uiFrost: 'on' }, false)).toBe(true)
-  for (const glassMaterial of ['flat', 'liquid']) expect(hudScanAllowed({ ...glass, glassMaterial }, {}, false)).toBe(false)
-  for (const gfx of ['0', '1']) expect(hudScanAllowed({ ...glass, gfx }, {}, false)).toBe(false)
-  expect(hudScanAllowed({ ...glass, driveGlass: 'shed' }, {}, false)).toBe(false)
-  expect(hudScanAllowed(glass, { uiFrost: 'off' }, false)).toBe(false)
-  expect(hudScanAllowed(glass, {}, true)).toBe(false)
+it('reserves grain for desktop High through Ultra with full Holodeck glass and motion', () => {
+  for (const gfx of ['0', '1', '2', '3', '4', '5', undefined]) {
+    expect(hudScanAllowed({ ...glass, gfx }, { uiFrost: 'on' }, false, false)).toBe(Number(gfx) >= 3)
+    expect(hudScanAllowed({ ...glass, gfx }, {}, false, true)).toBe(false)
+  }
+  for (const glassMaterial of ['flat', 'liquid']) expect(hudScanAllowed({ ...glass, glassMaterial }, {}, false, false)).toBe(false)
+  expect(hudScanAllowed({ ...glass, driveGlass: 'shed' }, {}, false, false)).toBe(false)
+  expect(hudScanAllowed(glass, { uiFrost: 'off' }, false, false)).toBe(false)
+  expect(hudScanAllowed(glass, {}, true, false)).toBe(false)
 })
 
-it('reverses the active clip and light together on a quick unlock and releases every layer', () => {
+it('loses the left edge first without a straight cut, a solid bright column or pixels that reappear', () => {
+  const columns = Array.from({ length: 41 }, (_, x) => Array.from({ length: 64 }, (_, y) => hudGrain(x / 40, y / 64)))
+  let previous = columns.map(column => column.map(() => 1))
+  for (let step = 0; step <= 32; step++) {
+    const frame = columns.map(column => column.map(sample => sample(step / 32)))
+    const pixels = frame.flat()
+    const coverage = frame.map(column => column.map(p => p.coverage))
+    expect(coverage.every((column, x) => column.every((a, y) => a >= 0 && a <= previous[x][y]))).toBe(true)
+    if (step === 0 || step === 32) {
+      expect(pixels.every(p => p.coverage === (step === 0 ? 1 : 0) && p.light < 1e-10)).toBe(true)
+    } else {
+      expect(frame.some(column => column.every(p => p.light > 0))).toBe(false)
+    }
+    if (step === 8 || step === 16 || step === 24) {
+      const sum = (column: number[]) => column.reduce((a, b) => a + b)
+      expect(sum(coverage[0])).toBeLessThan(sum(coverage.at(-1)!))
+      expect(coverage.some(column => column.includes(0) && column.includes(1))).toBe(true)
+      expect(pixels.some(p => p.light > 0)).toBe(true)
+    }
+    previous = coverage
+  }
+})
+
+it('mirrors the sides, reverses in place and releases every layer on cancellation', () => {
   const layers: { reverse: () => void; cancel: () => void }[] = []
-  const animate = vi.fn((_frames: Keyframe[], _options: KeyframeAnimationOptions) => {
+  const animate = vi.fn((_frames: PropertyIndexedKeyframes, _options: KeyframeAnimationOptions) => {
     const layer = { reverse: vi.fn(), cancel: vi.fn() }
     layers.push(layer)
     return layer
   })
   const shell = { dataset: {}, querySelectorAll: () => [{ animate }] } as unknown as HTMLElement
   const rail = { animate, querySelectorAll: () => [{ animate }] } as unknown as HTMLElement
-  const scan = scanHud(shell, rail, false)
+  const scan = scanHud(shell, rail, false, { mask: 'url(mask)', sparks: 'url(sparks)' })
   expect(shell.dataset.hudScan).toBe('out')
-  expect(animate.mock.calls.some(([frames]) => 'clipPath' in frames)).toBe(true)
+  const masks = animate.mock.calls.filter(([keys]) => keys.maskPosition).map(([keys]) => keys)
+  expect(masks.map(keys => (keys.maskPosition as string[]).map(s => s.split(' ')[0]))).toEqual([['0%', '100%'], ['100%', '0%']])
+  expect(masks[1].maskComposite).toContain('exclude')
+  expect(animate.mock.calls.some(([keys]) => 'clipPath' in keys)).toBe(false)
   expect(animate.mock.calls.some(([, options]) => options.pseudoElement === '::after')).toBe(true)
   scan.reverse(true)
   expect(shell.dataset.hudScan).toBe('in')
