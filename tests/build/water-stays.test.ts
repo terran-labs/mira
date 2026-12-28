@@ -24,10 +24,17 @@ import { setSeaLeads } from '../../src/world/terrain/seaIce'
 import { leadEdgeAt, leadWallTiles, shelfGeometry } from '../../src/world/terrain/seaLeads'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { Volcanics } from '../../src/world/terrain/volcanics'
+import { setRiverBed } from '../../src/world/water/riverBed'
+
+vi.mock('../../src/world/water/riverBed', async original => {
+  const real = await original<typeof import('../../src/world/water/riverBed')>()
+  return { ...real, setRiverBed: vi.fn(real.setRiverBed) }
+})
 
 interface Body { mesh: THREE.Mesh; body: string; x: number; z: number; radius: number; collider?: RAPIER.Collider }
 interface Surface { setBed(bed: unknown): void }
 interface View {
+  scene: THREE.Scene; bodyLevel: number; replacement?: object; pendingInland: object | null; advanceReplacement(): void
   meshes: Body[]; bed: unknown; group: THREE.Group; leadClip: { group: THREE.Group } | null
   newSea: Surface; newRiver: Surface; lavaSea: Surface; lavaRiver: Surface; calmLake: Surface | null; ascentLake: Surface | null; leadWater?: Surface
 }
@@ -52,12 +59,15 @@ function standing(v: Volcanics, physics: RAPIER.World): string[] {
     out.push([m.name, (m.material as THREE.Material).name, m.renderOrder, m.receiveShadow, digest(m.matrixWorld.elements), digest(g.getIndex()?.array ?? []), ...read].join(' '))
   })
   physics.forEachCollider(c => out.push(`solid ${digest(c.vertices())} ${digest(c.indices() ?? [])}`))
+  out.push(`stones ${JSON.stringify(vi.mocked(setRiverBed).mock.calls.filter(([scene]) => scene === inside(v).scene).at(-1)?.slice(1))}`)
   return out.sort()
 }
-const build = (data: TerrainData) => {
+/** `inPlay`: as the game makes it, which lays another picture quality a body a frame. */
+const build = (data: TerrainData, inPlay = false) => {
   const physics = new RAPIER.World({ x: 0, y: -9.81, z: 0 }), ground = new HeightSampler(data)
-  const water = new Volcanics(new THREE.Scene(), ground, () => 1, () => 1, camera, undefined, physics)
+  const water = new Volcanics(new THREE.Scene(), ground, () => 1, () => 1, camera, undefined, physics, inPlay)
   water.rebuild()
+  water.update()
   return { physics, ground, water, done: () => { water.dispose(); physics.free() } }
 }
 
@@ -137,6 +147,7 @@ describe.each([['ice', 6], ['swamp', 5], ['alpine', 6], ['volcanic', 7]] as cons
     const freed = new Map<THREE.BufferGeometry, number>()
     const watch = () => { for (const { mesh: { geometry } } of view.meshes) if (!freed.has(geometry)) { freed.set(geometry, 0); geometry.addEventListener('dispose', () => freed.set(geometry, freed.get(geometry)! + 1)) } }
     let now = made, most = 0
+    const count: number[] = []
     banksSeen(mine.water, dug)
     for (const [step, edit] of edits.entries()) {
       if (edit.level !== undefined && edit.level !== qualityLevel.value) {
@@ -161,6 +172,7 @@ describe.each([['ice', 6], ['swamp', 5], ['alpine', 6], ['volcanic', 7]] as cons
         }
       }
       most = Math.max(most, pieces)
+      count.push(pieces)
       for (const bed of beds) { expect(bed.mock.lastCall?.[0], `step ${step}: every surface lies over the new bed`).toBe(view.bed); bed.mockRestore() }
       const fresh = build(next)
       expect(standing(mine.water, mine.physics), `step ${step}`).toEqual(standing(fresh.water, fresh.physics))
@@ -182,21 +194,43 @@ describe.each([['ice', 6], ['swamp', 5], ['alpine', 6], ['volcanic', 7]] as cons
       fresh.done()
     }
     expect(most, 'a stroke across a stream comes in pieces').toBeGreaterThan(4)
-    // Another picture quality in the middle of a stroke lays all of its water, and what was left of the stroke leaves that alone.
-    const half = world(edits[0]), job = mine.water.reshapeSteps(changedGround(now, half))
-    mine.ground.data = now = half
-    for (let i = 0; i < 6; i++) job.next()
-    qualityLevel.value = 0
-    mine.water.update()
-    while (!job.next().done) { /* the rest */ }
-    const newcomer = build(half)
-    expect(standing(mine.water, mine.physics), 'quality in the middle of a stroke').toEqual(standing(newcomer.water, newcomer.physics))
-    newcomer.done()
+    // The game lowers its own picture quality in play. In the middle of a stroke that waits for the stroke's water, which
+    // keeps the quality it began with; then the other comes a body a frame. Before its first body, half way, and at a cover.
+    const played = build(now, true), { water } = played, game = inside(water)
+    for (const [step, level, covered] of [[0, 2, false], [1, 0, false], [2, 3, true]] as const) {
+      const next = world(edits[step]), job = water.reshapeSteps(changedGround(now, next)), stood = [...game.meshes], began = game.bodyLevel
+      const piece = step === 0 ? 1 : Math.floor(count[step] / 2), say = `quality ${level} at piece ${piece} of ${count[step]}`
+      played.ground.data = now = next
+      for (let i = 0; i < piece; i++) expect(job.next().done, say).toBe(false)
+      qualityLevel.value = level
+      if (covered) {
+        water.prepareClimb(true)
+        expect([game.bodyLevel, game.replacement, game.pendingInland], say).toEqual([level, undefined, null])
+        while (!job.next().done) { /* what was left of the stroke */ }
+      } else {
+        do {
+          water.update()
+          expect([game.bodyLevel, game.meshes.length === stood.length && game.meshes.every((m, i) => m === stood[i])], say).toEqual([began, true])
+        } while (!job.next().done)
+        water.update()
+        let frames = 0
+        for (; game.replacement; frames++) game.advanceReplacement()
+        expect(frames, `${say}: the other quality comes in pieces`).toBeGreaterThan(1)
+      }
+      const newcomer = build(next, true)
+      if (covered) newcomer.water.prepareClimb(true)
+      expect(game.bodyLevel, say).toBe(level)
+      expect(standing(water, played.physics), say).toEqual(standing(newcomer.water, newcomer.physics))
+      expect(banksSeen(water, dug).texels.equals(banksSeen(newcomer.water, dug).texels), `${say}: the map of the lava's banks`).toBe(true)
+      newcomer.done()
+    }
+    played.done()
     // Nothing of it stays once the water itself runs otherwise.
     const before = view.meshes.map(m => m.mesh), gravity = worldGravity.value
+    qualityLevel.value = view.bodyLevel
     worldGravity.value = gravity * 0.5
     try {
-      mine.water.rebuild(changedGround(now, now))
+      mine.water.rebuild(changedGround(mine.ground.data, mine.ground.data))
       expect(view.meshes.filter(m => before.includes(m.mesh)).length, 'kept under another gravity').toBe(0)
     } finally { worldGravity.value = gravity; qualityLevel.value = quality }
     mine.done()

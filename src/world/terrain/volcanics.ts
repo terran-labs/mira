@@ -646,6 +646,8 @@ export class Volcanics implements System {
   private builtGravity = worldGravity.value
   /** Quality level the clipmap and the lake, pool and river meshes were built for. */
   private bodyLevel = -1
+  /** Strokes whose water is being laid. Each keeps the level it began with, and another level waits for it (`update`). */
+  private strokes = 0
   private builtRiverSpeed = waterRiverMaxSpeed.value
   /** The sea level the bed texture and river mouths were built for. */
   private builtSea = 0
@@ -868,7 +870,11 @@ export class Volcanics implements System {
     // A paused world may still have the old level's water/clipmap geometry. Rebuild it before
     // covered quality discovery on every biome (not only volcanic worlds with vents), while
     // renderUpdate is skipped.
-    if (Math.round(qualityLevel.value) !== this.bodyLevel) this.update()
+    if (Math.round(qualityLevel.value) !== this.bodyLevel) {
+      // Out of sight nothing waits for a stroke: all of its water is laid here, and what was left of it gives up.
+      if (this.strokes > 0) { this.rebuildSurfaces(false); this.flushPendingInland() }
+      else this.update()
+    }
     // A paused Ultra Shot has no play frames to finish the job.
     if (!behindVeil && this.replacement) this.advanceReplacement(true)
     if (this.sampler.data.vents.length) this.emitters.prepareBatches()
@@ -1294,13 +1300,17 @@ export class Volcanics implements System {
       this.meshes.length > 0 && this.bedSource?.data === data && this.bedSource.heights === data.heights
     this.clear(!!moved, replace || !!moved)
     const steps = this.laySurfaces(qualityOnly, moved, replace), revision = this.warmRevision
+    if (moved) this.strokes++
     try {
       for (let step = steps.next(); !step.done; step = steps.next()) {
         yield step.value
-        // Another quality or another world came between two pieces, and has laid this water too.
+        // Another gravity or another world came between two pieces, and has laid this water too.
         if (moved && this.warmRevision !== revision) return
       }
-    } finally { steps.return() }
+    } finally {
+      steps.return()
+      if (moved) this.strokes--
+    }
     // A replacement is laid once it stands (`showReplacement`). A stroke before that lays everything.
     if (!this.replacement && !moved) this.noteLaid()
   }
@@ -1414,7 +1424,7 @@ export class Volcanics implements System {
     else if (!this.leadWaterStands()) yield* this.leadWaterSteps()
     yield
 
-    this.bodyLevel = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
+    if (!moved) this.bodyLevel = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
     const steps = this.inlandSteps(data, ground, this.bodyLevel, qualityOnly, moved)
     if (replace) {
       this.replacement = { steps, meshes: [], ice: new AlpineIceGround(), firstDraw: true, stay: new Set() }
@@ -2220,10 +2230,11 @@ export class Volcanics implements System {
     // when it has settled.
     const level = seaLevel()
     // Gravity, river speed and a settled sea level are baked into the rivers and pools; the
-    // clipmap's layout follows the quality level.
+    // clipmap's layout follows the quality level. In the middle of a stroke another level waits: it takes the banks and
+    // the stream's stones for laid, and they were still the old course's.
     if (seaFrozen() !== this.builtFrozen || worldGravity.value !== this.builtGravity || waterRiverMaxSpeed.value !== this.builtRiverSpeed ||
       (!Object.is(level, this.builtSea) && seaSettled())) this.rebuild()
-    else if (Math.round(qualityLevel.value) !== this.bodyLevel) this.rebuildSurfaces(true)
+    else if (this.strokes === 0 && Math.round(qualityLevel.value) !== this.bodyLevel) this.rebuildSurfaces(true)
     if (this.pendingInland && !this.skipVisual?.() && !this.leavesInland()) this.flushPendingInland()
   }
 
