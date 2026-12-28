@@ -51,6 +51,7 @@ import { BUILD_HALVES, BUILD_SPAN_PER_PIECE, buildClearance, buildEveryone, buil
 import { nearestImage, wrapCoord, wrapDelta } from '../../shared/wrap'
 import { groundUnder, levelUnder, type Spot } from './cursorRay'
 import { copyCurveState } from '../world/curve'
+import { ACCORDION_ARROW } from '../ui/accordionArrow'
 import { createSwitch, type Switch } from '../ui/inspector/switch'
 import { blockedByVehicle, clearArrival, movedFrom, piecesToHold } from './vehicleGuard'
 import { MADE_WITH_NOTHING, reshapeAsk, type MadeWith } from './reshapeAsk'
@@ -92,6 +93,8 @@ export interface BuildHost {
   setPreview(placement: SpaceBasePlacement | null): void
   movePreview(x: number, y: number, z: number, yaw: number): void
   onWorldRebuilt(listener: () => void): () => void
+  /** The world stands again after a change, and a piece set down or taken away meanwhile was not allowed for (madeGround.ts pieceMissed). */
+  onPieceMissed?(listener: () => void): () => void
   /** The Build card in the side panel: there while this player may build here, taken out while not. */
   card(body: HTMLElement | null, summary: () => string): void
   /** Whether that card is open on screen. */
@@ -142,8 +145,9 @@ export interface BuildHost {
    * Whether anything the world put here would make room for a piece on this ground (its footprint): a tree
    * (scatter.ts treeInsideKeepOut), or a giant plant, a coral, a rock or a family of animals at home
    * (madeGround.ts makesRoom). True means the world has to be made again for it to go. Absent: never asked.
+   * `gone`: a piece stood here and is taken away, and the question is whether any of that comes back.
    */
-  standsIn?(footprint: { x: number; z: number; x2: number; z2: number; r: number }): boolean
+  standsIn?(footprint: { x: number; z: number; x2: number; z2: number; r: number }, gone: boolean): boolean
   /** Why the world would pour no pond here with this brush width, or null where it would (sculpt.ts pondRefusal). */
   pondRefusal?(x: number, z: number, r: number): PondRefusal | null
   /** The player's vehicle: how far its body centre rides above what its wheels stand on, m. */
@@ -158,6 +162,14 @@ export interface BuildHost {
 /** Remembered from the switch at the top of the Build card: whether the build camera comes on with the first piece picked up. */
 const cameraComesOn = defineParam<boolean>({
   id: 'build.camera', label: 'Build camera comes on when you start building', group: 'Build', scope: 'client', default: true,
+})
+/**
+ * The night's least brightness while the build camera is on: seen from 100 m up on a phone, the ground was nearly black. The owner
+ * chose 3 times from pictures of 1 to 4 (#542, 28 December 2026). It lifts dark ground such as Alpine's meadow; Glacial's snow and
+ * sea ice already show more than that at night, and stay as they are.
+ */
+export const buildWorkLight = defineParam<number>({
+  id: 'build.workLight', label: 'Light to build by at night, times the night\'s own least', group: 'Build', scope: 'client', default: 3, min: 1, max: 6, step: 0.25,
 })
 const STORE = 'mira.build.v1:'
 /** The least time between two remakings of the world for ground other players shape, painted or paved, s: each costs this device a stretch of slower frames. */
@@ -247,9 +259,9 @@ const POND_FRAME_MS = 3
 const POND_REFUSED: Record<PondRefusal, string> = {
   pad: 'This would flood the arrival pad. Pour it a little further off.',
   road: 'This would flood a road. Pour it further off, or narrow the brush.',
-  standing: 'Something stands here, and a pond would drown it. Pour it further off, or narrow the brush.',
+  standing: 'A pond here would drown something. Pour it further off, or narrow the brush.',
   water: 'There is water here already. Pour it further off, or narrow the brush.',
-  steep: 'This ground is too steep to hold water. Carve a hollow first, or find a gentler slope.',
+  steep: 'Too steep to hold water. Carve a hollow first, or find a gentler slope.',
   full: 'This world has all the ponds it can hold. Undo or clear some.',
 }
 
@@ -394,6 +406,8 @@ export class BuildMode {
     window.addEventListener('wheel', e => this.onWheel(e), { capture: true, passive: false, signal })
     const off = host.onWorldRebuilt(() => { this.shownShape = ''; this.pondGround = ''; this.renderPlants(); this.takeUp(true) })
     signal.addEventListener('abort', off, { once: true })
+    const offMissed = host.onPieceMissed?.(() => this.reshapeSoon())
+    if (offMissed) signal.addEventListener('abort', offMissed, { once: true })
     // Turning the seabed dome on or off shows or withdraws domes already built, and their air.
     const offSeabed = params.onChange(id => {
       if (id !== seabedDome.def.id) return
@@ -754,7 +768,7 @@ export class BuildMode {
     const ground = `${this.shown}|${sculptKey(this.now.s)}|${pathsKey(this.now.r)}|${scatterKey(this.now.c)}`
     const standsIn = this.host.standsIn
     // The player's own strokes have already asked, after the brush's pause (reshapeSoon).
-    const { ask, made } = reshapeAsk(this.madeWith, ground, this.shown ? this.standing() : [], standsIn && (f => standsIn(f)), force, !this.theirs.size)
+    const { ask, made } = reshapeAsk(this.madeWith, ground, this.shown ? this.standing() : [], standsIn && ((f, gone) => standsIn(f, gone)), force, !this.theirs.size)
     this.madeWith = made
     if (force) this.host.reshape?.()
     else if (ask === 'soon') this.reshapeSoon()
@@ -793,9 +807,8 @@ export class BuildMode {
    * once pieces change the world regenerates for them to step aside:
    *  - painted trees: always, as before;
    *  - what the world itself put there: only when some of it stands where a piece that was not there before
-   *    (placed, moved or scaled: `before` is the pieces as they were) now is. A piece set down
-   *    in an open meadow regenerates nothing. A piece taken away asks only where animals went round
-   *    it: anything else it kept off comes back at the next generation.
+   *    (placed, moved or scaled: `before` is the pieces as they were) now is, or comes back where one was
+   *    taken away. In an open meadow neither regenerates anything.
    * In company outside a room that carries builds, nothing is asked for: there no build is in
    * play. In a room that carries builds this is decided in one place, by one rule, whoever built it
    * (askReshape).
@@ -806,9 +819,10 @@ export class BuildMode {
     const standsIn = this.host.standsIn
     if (!standsIn || !this.host.solo()) return
     const now = this.now.p
-    for (const piece of [...now.filter(p => !before.includes(p)), ...before.filter(p => !now.includes(p))]) {
+    for (const [these, those] of [[now, before], [before, now]]) for (const piece of these) {
+      if (those.includes(piece)) continue
       const footprint = pieceFootprint(piece)
-      if (footprint && standsIn(footprint)) { this.reshapeSoon(); return }
+      if (footprint && standsIn(footprint, these === before)) { this.reshapeSoon(); return }
     }
   }
 
@@ -1096,7 +1110,7 @@ export class BuildMode {
     for (const type of more ? buildTypes(half, wire) : []) {
       const { used, most } = room.allowance(type), weight = buildWeight(half, wire)
       if (used < most && used + weight > most) return `This counts as ${weight} pieces, and you may build ${most - used} more here.`
-      if (used >= most) return used ? `You have built all the ${TYPE_NAMES[type]} a guest may have here. Undo or remove some.` : `This world has all the ${TYPE_NAMES[type]} guests may build.`
+      if (used >= most) return used ? `Guests may have no more ${TYPE_NAMES[type]} here. Undo or remove some.` : `This world has all the ${TYPE_NAMES[type]} guests may build.`
     }
     const why = guestRefusal(half, wire, {
       vehicles: this.host.players?.() ?? [], clearance: buildClearance.value, brush: buildGuestBrush.value, size: this.size,
@@ -1282,8 +1296,9 @@ export class BuildMode {
     if (!opened) this.leave()
     else if (!this.opened) {
       this.opened = true
+      this.foldList(false)
       this.renderPlants()
-      if (this.reseatedCount) this.refuse(`The ground here has changed since you built. ${this.reseatedCount === 1 ? 'One piece' : `${this.reseatedCount} pieces`} moved up or down to stand on it.`)
+      if (this.reseatedCount) this.refuse(`The ground here has changed. ${this.reseatedCount === 1 ? 'One piece' : `${this.reseatedCount} pieces`} moved up or down to stand on it.`)
       this.reseatedCount = 0
       this.renderState()
     }
@@ -1453,7 +1468,7 @@ export class BuildMode {
     try {
       await navigator.clipboard.writeText(link)
       this.refuse(left ? `Link copied, without ${left === 1 ? 'one piece that stands' : `${left} pieces that stand`} too far from the rest.`
-        : 'Link copied. Whoever opens it finds everything built here in their Build card, ready to set down.')
+        : 'Link copied. It puts everything built here in the Build card of whoever opens it.')
     } catch { this.refuse('This browser did not let the link be copied.') }
   }
 
@@ -1847,8 +1862,12 @@ export class BuildMode {
     measures.append(stepper(t.smaller, this.sizeName, t.size, t.bigger), stepper(t.lower, this.liftName, t.lift, t.raise), this.primary)
     const say = el('p', 'mb-say')
     say.append(this.inHand, this.hint)
+    this.fold.type = 'button'
+    this.fold.innerHTML = ACCORDION_ARROW
+    this.fold.addEventListener('click', e => { this.foldList(!this.body.classList.contains('is-folded')); if (e.detail) this.fold.blur() })
+    this.foldList(false)
     const foot = el('div', 'mb-foot')
-    foot.append(say, tools, measures)
+    foot.append(say, this.fold, tools, measures)
     this.body.append(camera, scroll, foot)
     // A switch clicked with a mouse lets the focus go too, or the keys that drive would be typed at it (Input.ts isEditableTarget).
     this.body.addEventListener('change', e => { const box = e.target as HTMLElement; if (!box.matches(':focus-visible')) box.blur() }, { signal })
@@ -1860,6 +1879,15 @@ export class BuildMode {
     this.renderSeabed()
     this.renderPlants()
     this.renderState()
+  }
+
+  /** An upright phone only (build-mode.css): the list put away, so more of the ground shows while one piece or brush is in hand. */
+  private readonly fold = el('button', 'mb-tool mb-fold')
+  private foldList(away: boolean): void {
+    this.body.classList.toggle('is-folded', away)
+    this.fold.setAttribute('aria-expanded', String(!away))
+    this.fold.setAttribute('aria-label', away ? 'Show the list' : 'Hide the list')
+    this.fold.dataset.tip = away ? 'Show the list' : 'Hide the list'
   }
 
   /** The seabed dome is there to pick while its setting is on, where the sea's depth is known. */
@@ -1997,7 +2025,7 @@ export class BuildMode {
       can = !!hit && this.now.s.length < MAX_STAMPS && !dry
       text = this.now.s.length >= MAX_STAMPS ? 'This world has all the shaping it can hold. Undo or clear some.'
         : dry ? POND_REFUSED[dry]
-        : moved ? `No room for a pond right there. The ring marks the nearest ground that will hold one: ${touch ? 'press Shape' : 'click'} to pour it.`
+        : moved ? `No room for a pond there. ${touch ? 'Press Shape' : 'Click'} to pour it at the ring instead.`
         : this.sculptKind === SCULPT.pond ? `${touch ? 'Tap open ground, then press Shape.' : 'Click open ground.'} The pond digs its own basin.`
         : hit && this.host.groundHeld?.(hit.x, hit.z) ? 'Something stands here, so this ground keeps its shape. Move the brush clear of it.'
         : touch ? 'Tap the ground, then press Shape.' : 'Click or drag on the ground. The wheel changes the brush width.'
@@ -2022,8 +2050,8 @@ export class BuildMode {
     } else {
       can = !!this.candidate
       text = this.candidate
-        ? this.above ? this.above === 'waves' ? 'Waves reach higher here, so this will stand above the floor beside it. Lower it to join them.'
-          : 'The ground is higher here, so this will stand above the floor beside it. Level the ground first to join them.'
+        ? this.above ? this.above === 'waves' ? 'Waves reach higher here. Lower it, or it stands above the floor beside it.'
+          : 'The ground is higher here. Level it, or this stands above the floor beside it.'
           : touch ? 'Press Place to build it here.' : 'Click to build. Wheel turns it. Right drag looks around.'
         : this.awaitingGuest ? 'Someone is just arriving. One moment.'
         : this.parkedUnder ? 'A vehicle is in the way. Build beside it, or wait until it is clear.'
