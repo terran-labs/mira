@@ -16,7 +16,7 @@ export function exposedGlass(height: Signal, up: Signal, rock: Signal, flow: Sig
 }
 
 /** How open to the sky glass lies that stands `up` (its normal's height): 0 on a sheared face, 1 on an open slope. */
-const openGlass = (up: Signal): Signal => smoothstep(GLASS_OPEN[0], GLASS_OPEN[1], up)
+export const openGlass = (up: Signal): Signal => smoothstep(GLASS_OPEN[0], GLASS_OPEN[1], up)
 
 /** Holds down the sun's own highlight on glass, and nothing else: the sky, the lamps and the daylight stay as they are. */
 class OpenGlassLighting extends THREE.PhysicalLightingModel {

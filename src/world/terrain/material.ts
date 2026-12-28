@@ -33,7 +33,7 @@ import type { GroundReading } from './clipmapField'
 import { acrossWind, sastrugi } from './sastrugi'
 import { setSnowIndentWorldSize, snowIndentSlopeNode } from './snowIndents'
 import { applyFireHistory } from './fireHistoryShading'
-import { exposedGlass, openGlassLighting, volcanicRifts } from './volcanicRifts'
+import { exposedGlass, openGlass, openGlassLighting, volcanicRifts } from './volcanicRifts'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
 import { PLANET_ROAD_SURFACES, rasterCauseway, roadSurfacePaletteFor, volcanicMasonry } from './routeSurface'
 import type { Road } from './roads'
@@ -1218,8 +1218,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // Volcanic glass has no beds to throw: with the crack closed there (crackOpen) the step between two fault blocks
   // was still cut into the relief, and the glass mirrored the sky along it as a thin white line (#898). So on Fire and
   // Seam ground the throw goes with the share of glass. Every other world passes the uniform as it is.
+  // Glass that lies open to the sky: there a fault has neither crack nor throw. On a wall both stay: the owner chose a
+  // noon picture with two such cracks on the wall, and closed by the glass alone they left a dotted pale row there.
+  const lyingGlass = (): GroundNode => curKalraithObs.mul(openGlass(vec3(surfaceNormal).y))
   const bedStyle = (): GroundNode => biomeKalraith || biomeSeam
-    ? vec4(uBedBreak.x, uBedBreak.y.mul(float(1).sub(curKalraithObs)), uBedBreak.z, uBedBreak.w)
+    ? vec4(uBedBreak.x, uBedBreak.y.mul(float(1).sub(lyingGlass())), uBedBreak.z, uBedBreak.w)
     : uBedBreak
   const makeBedNodes = (): void => {
     curBlock = curBed = curWide = curParting = null
@@ -1251,7 +1254,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
    * Every reader takes it from here (darkness, relief, shade), so the three cannot disagree.
    */
   const crackOpen = (): GroundNode => biomeKalraith || biomeSeam
-    ? float(vec4(curBed).y).mul(float(1).sub(curKalraithObs))
+    ? float(vec4(curBed).y).mul(float(1).sub(lyingGlass()))
     : float(vec4(curBed).y)
   const geologyDust = uniform(new THREE.Vector2(0.5, 0.8))
   /** Photorealistic Mars regolith, megaripples and basalt geology (issue 486): 1 on Mars with preview on, 0 otherwise. */
