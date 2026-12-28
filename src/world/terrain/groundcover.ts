@@ -2633,8 +2633,8 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
   const arrived = ([from, to]: readonly [number, number]) => hermite(sizeDist.z, from, 1 / (to - from))
   /** `share` of a plant's own colour or glow, held back while a standing plant comes in. */
   const held = (share: GroundNode, part: readonly [number, number]): GroundNode => (stands ? share.mul(arrived(part)) : share)
-  const size = sizeDist.x
-  const dist = sizeDist.y
+  const size = sizeDist.x as CoverF
+  const dist = sizeDist.y as CoverF
   const tipness = sway.min(1).toVar()
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 1, metalness: 0, side: THREE.DoubleSide })
   // Named so a pipeline built for it can be told from any other's (tools/veg-blend-shots.mjs).
