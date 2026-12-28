@@ -48,8 +48,9 @@ export interface VolcanicLightOut { key: Vec4, fill: Vec4, bounce: Vec4 }
 /**
  * The exposure the first version's glow colours were chosen at: dusk over the obsidian country. A vent
  * gives its own light, so the eye's adaptation dims it by day and lifts it at night around this point.
+ * Read from the first version at 18:27 on seed 47 (0.446; 0.323 at 13:00 and 2.286 at 23:30).
  */
-export const GLOW_REFERENCE_EXPOSURE = 0.6
+export const GLOW_REFERENCE_EXPOSURE = 0.45
 const finite = (v: number) => Number.isFinite(v) ? Math.max(0, v) : 0
 
 /**

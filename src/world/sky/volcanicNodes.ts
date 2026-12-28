@@ -20,7 +20,7 @@ type Noise = (p: N) => N
 /** The sky mesh's uniforms (AlienSkyMesh.volcanicKey and its neighbours). */
 export interface VolcanicLights { key: N, keyDir: N, fill: N, bounce: N, ring: N, look: N }
 /** The frame's lights in the deck's exposed units, and the settings that ride with them. */
-interface Light { key: N, fill: N, bounce: N, dir: N, glow: N, grey: N, density: N }
+interface Light { key: N, fill: N, bounce: N, dir: N, glow: N, grey: N, density: N, behind: N }
 const fade = (lo: number, hi: number, x: N): N => float(1).sub(smoothstep(lo, hi, x))
 const bell = (x: N): N => exp(x.mul(x).negate())
 
@@ -174,22 +174,27 @@ function plume(rgb: N, d: N, vent: N, storm: N, noise: Noise, L: Light) {
     const under = fade(0.1, 1.1, h).mul(0.7).toVar() as N
     /** One sample of the column at depth `z` along the sight line: soot inside, ash on the shell, lit
      * on the side that faces the key, with the key showing through the thin edge when it stands beyond. */
-    const shade = (depth: N, z: N, billow: N): N => {
-      const edge = fade(-0.12, 0.34, depth).toVar()
+    const uplight = bell(h.mul(0.95)).mul(bell(p.x.mul(1.7))).toVar()
+    const shade = (depth: N, z: N, billow: N, soft: N): N => {
+      const edge = float(1).sub(smoothstep(float(-0.12), soft.add(0.34), depth)).toVar()
       const turned = side.mul(wind.x).add(beyond.mul(z)).div(radius).mul(0.5).add(0.5).add(L.dir.y.mul(0.3)).clamp(0, 1)
-      const albedo = mix(vec3(0.055, 0.05, 0.06), vec3(0.34, 0.33, 0.35), edge)
+      const albedo = mix(vec3(0.09, 0.085, 0.095), vec3(0.42, 0.41, 0.43), edge)
       return lit(L, albedo, turned.mul(edge).add(through.mul(edge).mul(edge).mul(0.7)), under)
-        .add(vec3(1.7, 0.28, 0.047).mul(hot.mul(billow.add(0.8)).mul(L.glow)))
+        .add(L.behind.mul(edge.mul(0.3).add(0.1)))
+        .add(vec3(1.7, 0.28, 0.047).mul(hot.mul(billow.add(0.8)).add(uplight.mul(edge).mul(0.1)).mul(L.glow)))
         .add(vec3(0.64, 0.36, 0.89).mul(sheet.mul(edge.add(0.28))))
     }
     If(storm.z.lessThan(1), () => {
       // The flat sky: one layer through the column's middle, shaped by the two ripples above.
       const depth = radius.sub(abs(wind.x)).add(ripple).add(hot.mul(0.13)).toVar()
-      const alpha = smoothstep(-0.08, 0.22, depth).mul(shape(float(0))).mul(min(1, L.density.mul(0.94))).toVar()
-      light.assign(shade(depth, float(0), float(0)).mul(alpha))
+      const alpha = smoothstep(-0.08, 0.47, depth).mul(shape(float(0))).mul(min(1, L.density.mul(0.94))).toVar()
+      light.assign(shade(depth, float(0), float(0), float(0.25)).mul(alpha))
       trans.assign(float(1).sub(alpha))
     }).Else(() => {
       const step = float(2).div(storm.z).toVar() as N
+      // Few slices cut the column into cutouts with pale outlines. Below eight steps the shell
+      // thickens and the edge softens with the step, so four slices still read as one body.
+      const soft = max(step.sub(0.25), 0).toVar() as N
       Loop(12, ({ i }: N) => {
         If(float(i).greaterThanEqual(storm.z).or(trans.lessThan(0.025)), () => { Break() })
         const z = float(i).add(0.5).mul(step).sub(1).toVar() as N
@@ -197,9 +202,9 @@ function plume(rgb: N, d: N, vent: N, storm: N, noise: Noise, L: Light) {
         const billow = fastNoise3(q).mul(0.37).add(fastNoise3(q.mul(2.37)).mul(0.17)).toVar() as N
         If(storm.z.greaterThan(6), () => { billow.addAssign(fastNoise3(q.mul(5.8)).mul(0.09)) })
         const depth = radius.sub(length(vec2(wind.x, z))).add(billow).add(ripple).add(hot.mul(0.13)).toVar()
-        const extinction = smoothstep(-0.08, 0.22, depth).mul(shape(billow)).mul(step).mul(6).mul(L.density)
+        const extinction = smoothstep(float(-0.08), soft.add(0.22), depth).mul(shape(billow)).mul(step).mul(6).mul(L.density)
         const alpha = float(1).sub(exp(extinction.negate())).toVar()
-        light.addAssign(shade(depth, z, billow).mul(alpha.mul(trans)))
+        light.addAssign(shade(depth, z, billow, soft).mul(alpha.mul(trans)))
         trans.mulAssign(float(1).sub(alpha))
       })
     })
@@ -220,8 +225,10 @@ function strata(rgb: N, d: N, storm: N, noise: Noise, L: Light, lights: Volcanic
   const sheet = smoothstep(0.15, 0.95, grain).mul(fade(0.16, 0.64, layer)).mul(smoothstep(-0.2, 0.05, layer))
   // Thin ash seen from below: the sky and the ground light it evenly, and the key comes through it
   // toward the eye far more strongly than it reflects.
-  const ash = lit(L, vec3(0.36, 0.31, 0.3), float(0.22), float(0.45)).add(L.key.mul(vec3(0.62, 0.52, 0.44)).mul(near))
-  rgb.assign(mix(rgb, ash, sheet.mul(0.38).mul(L.density).min(0.9)))
+  const raking = fade(0.1, 0.5, L.dir.y).mul(smoothstep(-0.12, 0.02, L.dir.y)).mul(max(dot(d, L.dir), 0).mul(0.6).add(0.4))
+  const ash = lit(L, vec3(0.36, 0.31, 0.3), float(0.22), float(0.45))
+    .add(L.key.mul(vec3(0.62, 0.52, 0.44)).mul(near.mul(1.6).add(raking.mul(0.9))))
+  rgb.assign(mix(rgb, ash, sheet.mul(0.46).mul(L.density).min(0.9)))
   // Project broken gaps in the ash along the light. The existing terrain-shadow
   // march carries the same key through the ridges in front of this distant layer.
   If(storm.z.greaterThanEqual(1).and(lights.look.z.greaterThan(0)), () => {
@@ -231,7 +238,7 @@ function strata(rgb: N, d: N, storm: N, noise: Noise, L: Light, lights: Volcanic
     const gap = noise(fan.xz.mul(4)).add(noise(fan.zy.mul(14)).mul(0.22))
     const rays = smoothstep(-0.1, 0.81, gap).mul(near).mul(near).mul(smoothstep(0.035, 0.18, spread)).mul(smoothstep(-0.1, 0.05, L.dir.y))
       .mul(fade(0.28, 0.94, d.y)).mul(smoothstep(-0.2, 0.03, d.y))
-    rgb.addAssign(L.key.mul(vec3(0.3, 0.26, 0.22)).mul(rays).mul(lights.look.z))
+    rgb.addAssign(L.key.mul(vec3(0.45, 0.39, 0.33)).mul(rays).mul(lights.look.z))
   })
 }
 
@@ -242,6 +249,8 @@ export function volcanicDeck(mode: VolcanicSky, sky: N, d: N, sun: N, vent: N, s
   const L: Light = {
     key: lights.key.xyz.mul(scale).toVar(), fill: lights.fill.xyz.mul(scale).toVar(), bounce: lights.bounce.xyz.mul(scale).toVar(),
     dir: lights.keyDir, glow: lights.key.w, grey: lights.bounce.w, density: lights.fill.w,
+    // The sky's own light on this sight line, before the deck: what the air round a cloud throws on it.
+    behind: rgb.toVar(),
   }
   if (mode === 1) ring(rgb, d, sun, storm, noise, lights)
   if (mode === 2) {
