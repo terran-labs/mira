@@ -142,6 +142,12 @@ export interface FissureTrace {
   flank: number
   /** How many great fissures one mountain carries: the least, and the grandest (a fraction is a chance of one more). Each takes a side of its own. */
   fissures: readonly [number, number]
+  /** How much more a face counts that overlooks open dry ground, where it is seen from (0: no more than any other). */
+  overlook: number
+  /** The least a face must count for to carry a great fissure: its height in metres, times 0.4 to 0.4 + overlook. */
+  wall: number
+  /** Two great fissures' faces are at least this far apart, on one mountain or on neighbours. */
+  apart: number
   /** The least a mountain's lesser fissures may be of its greatest, in length and in heat. */
   lesser: number
   /** A fissure's whole run, as a share of its mountain's radius, and its limits in metres. */
@@ -182,9 +188,9 @@ export interface FissureTrace {
 }
 export const FISSURE_TRACE: FissureTrace = {
   minHeight: 24, minRise: 16, spacing: 110,
-  barren: [0.03, 0.7], grand: 120, flank: 0.85, fissures: [1, 3.5], lesser: 0.45,
+  barren: [0.03, 0.7], grand: 80, flank: 0.85, fissures: [1, 6], overlook: 1.6, wall: 45, apart: 50, lesser: 0.45,
   run: [0.9, 1.5], runLimits: [140, 520],
-  segment: [24, 150], kink: 0.2, bridge: [-12, 8], offset: [2.5, 7], cold: 0.15,
+  segment: [24, 150], kink: 0.35, bridge: [-14, 3], offset: [4, 14], cold: 0.15,
   fork: 0.75, forkAngle: [0.4, 0.75], forkRun: 0.55,
   hairs: 3, hair: [6, 15], hairAngle: [0.6, 1.25], hairHeat: 0.3,
   leak: 0.4, leakHeat: 0.45, streams: [1, 2],
@@ -198,7 +204,7 @@ type Branch = { fam: number; sheet: 0 | 1; parent: number; heat: number; x: numb
 type Pt = { x: number; z: number; y: number; heat: number }
 
 /** Trace a generated world's fissures, or null when the world is not Fire. */
-export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSURE_TRACE): FireFissures | null {
+export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSURE_TRACE, tell?: (what: string) => void): FireFissures | null {
   const look = data.settings.look
   if (look !== LOOK_KALRAITH && look !== LOOK_OBSIDIAN) return null
   const size = data.size, half = size / 2
@@ -285,8 +291,8 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
   /** Every laid segment, bucketed by field texel, for the exact crossing test: ax, az, bx, bz, line. */
   const segs: number[] = []
   const buckets = new Map<number, number[]>()
-  /** The line that owns each texel within reach of it (line index + 1), and its family and kind. */
-  const owner = new Int32Array(n * n)
+  /** The line that last ran through each texel (line index + 1), a sheet after the other: only lines of one sheet must keep apart. */
+  const owner = new Int32Array(FISSURE_SHEETS * n * n)
   const visitSegCells = (ax: number, az: number, bx: number, bz: number, visit: (k: number) => void): void => {
     const steps = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / (cell * 0.5)))
     let lastK = -1
@@ -316,16 +322,19 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
     })
     return hit
   }
-  /** The nearest other line's texel within `cells` of (x, z): its line index, or -1. `skip` tests a line index. */
-  const neighbour = (x: number, z: number, cells: number, skip: (line: number) => boolean): number => {
+  /** The nearest other line's texel within `cells` of (x, z), on one sheet or (-1) on any: its line index, or -1. `skip` tests a line index. */
+  const neighbour = (x: number, z: number, cells: number, skip: (line: number) => boolean, sheet = -1): number => {
     const ci = cellOf(x), cj = cellOf(z), k = Math.ceil(cells)
     let best = -1, bestD = cells * cell
     for (let dj = -k; dj <= k; dj++) for (let di = -k; di <= k; di++) {
       const i = wrapIdx(ci + di), j = wrapIdx(cj + dj)
-      const line = owner[j * n + i] - 1
-      if (line < 0 || skip(line)) continue
-      const d = Math.hypot(wrapDelta(xs(i), x, size), wrapDelta(xs(j), z, size))
-      if (d < bestD) { bestD = d; best = line }
+      for (let sh = 0; sh < FISSURE_SHEETS; sh++) {
+        if (sheet >= 0 && sh !== sheet) continue
+        const line = owner[sh * n * n + j * n + i] - 1
+        if (line < 0 || skip(line)) continue
+        const d = Math.hypot(wrapDelta(xs(i), x, size), wrapDelta(xs(j), z, size))
+        if (d < bestD) { bestD = d; best = line }
+      }
     }
     return best
   }
@@ -341,7 +350,7 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
         let list = buckets.get(k)
         if (!list) buckets.set(k, list = [])
         list.push(at)
-        owner[k] = index + 1
+        owner[line.sheet * n * n + k] = index + 1
       })
     }
     return index
@@ -349,6 +358,19 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
 
   // --- Fissures and their streams -------------------------------------------------------------
   let family = 0
+  /** The faces that carry a fissure already, of every mountain: neighbours share their walls. */
+  const taken: { x: number; z: number }[] = []
+  /** Up (1) or down (-1) the fall line from a place, until the ground levels or turns: the shoulder above a face, or its foot. */
+  function walk(x: number, z: number, way: 1 | -1): { x: number; z: number } {
+    for (let i = 0; i < 30; i++) {
+      const gx = (h(x + 6, z) - h(x - 6, z)) / 12, gz = (h(x, z + 6) - h(x, z - 6)) / 12, slope = Math.hypot(gx, gz)
+      if (slope < 0.3) break
+      const ux = x + gx / slope * 4 * way, uz = z + gz / slope * 4 * way
+      if ((h(ux, uz) - h(x, z)) * way < 0.4) break
+      x = ux; z = uz
+    }
+    return { x, z }
+  }
   mountains.forEach((m, mi) => {
     const next = rng(subSeed(data.seed, 898) ^ hash2(Math.round(m.x), Math.round(m.z), data.seed | 0))
     // The grand mountains are the live ones; most small hills are cold.
@@ -359,32 +381,65 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
       const dx = Math.cos(a * TAU / 16), dz = Math.sin(a * TAU / 16)
       let sum = 0
       for (const r of [30, 60, 90, 130]) sum += h(m.x + dx * r, m.z + dz * r)
-      // And how far the ground falls that way: a face, where a ridge and a col fall little.
-      const fall = h(m.x + dx * 30, m.z + dz * 30) - h(m.x + dx * (30 + m.radius * 0.6), m.z + dz * (30 + m.radius * 0.6))
-      return { a: a * TAU / 16, score: sum / 4 + next() * m.rise * 0.12, fall: fall + next() * m.rise * 0.1 }
+      return { a: a * TAU / 16, score: sum / 4 + next() * m.rise * 0.12 }
     }).sort((p, q) => q.score - p.score)
-    const faces = [...shoulders].sort((p, q) => q.fall - p.fall)
-    const apart = (a: number, b: number): number => Math.abs(a - b - TAU * Math.round((a - b) / TAU))
+    // Its faces: steep bare glass, wherever on it that lies. A long wall has its faces far from the summit,
+    // and a fissure that began at the summit ran down the ridge and missed them. A face counts by its
+    // height from the shoulder above to the foot below: the great fissures stand on the great walls.
+    const reach = Math.max(m.radius, 110) * 1.4
+    const faces: { x: number; z: number; top: { x: number; z: number }; score: number }[] = []
+    // Looked for along 24 lines out from the summit: on each, the steepest place. Places taken at random
+    // over the map miss the cliffs, which are the greatest faces and the least ground.
+    const turnBy = next() * TAU
+    for (let c = 0; c < 24; c++) {
+      const a = turnBy + c * TAU / 24, dx = Math.cos(a), dz = Math.sin(a), luck = 0.6 + 0.4 * next()
+      let before = h(m.x + dx * 14, m.z + dz * 14), steepest = 0.45, at = 0
+      for (let r = 20; r < reach; r += 6) {
+        const y = h(m.x + dx * r, m.z + dz * r)
+        if (before - y > steepest * 6) { steepest = (before - y) / 6; at = r - 3 }
+        before = y
+      }
+      const x = m.x + dx * at, z = m.z + dz * at
+      if (!at || glass(x, z, h(x, z)) < 0.6) continue
+      const top = walk(x, z, 1), foot = walk(x, z, -1)
+      // A wall over open dry country is seen from where people drive: it counts for more than one over the sea or in a cleft.
+      const fy = h(foot.x, foot.z), ol = Math.hypot(foot.x - top.x, foot.z - top.z) || 1
+      let open = 0
+      for (const out of [40, 80, 120, 160]) {
+        const y = h(foot.x + (foot.x - top.x) / ol * out, foot.z + (foot.z - top.z) / ol * out)
+        if (y > 2 && y < fy + 12) open += 0.25
+      }
+      // Which walls carry fire is the country's doing and not a throw: the same walls whatever else is tuned.
+      const score = (h(top.x, top.z) - fy) * (0.4 + TUNE.overlook * open)
+      if (score >= TUNE.wall) faces.push({ x, z, top, score: score * (0.9 + 0.1 * luck) })
+    }
+    faces.sort((p, q) => q.score - p.score)
     // A grand mountain carries a few great ones, each on a side of its own, so that most of it is still black.
     const count = Math.max(1, Math.floor(between(TUNE.fissures, grandness) + next() * 0.8))
     let turn = 0
     for (let k = 0; k < count; k++) {
       // Down a flank, where it faces the country below, or along the crest of a high shoulder.
       const flank = next() < TUNE.flank
-      // The first takes one of the steepest faces (or highest shoulders); each other the steepest face in its own part of the round.
-      const first = flank ? faces[Math.floor(next() * 4)].a : shoulders[Math.floor(next() * 3)].a
-      const aim = turn + TAU / count + (next() - 0.5) * 0.6
-      const heading = k === 0 ? first : flank ? (faces.find(f => apart(f.a, aim) < TAU / count * 0.4) ?? { a: aim }).a : aim
-      turn = k === 0 ? heading : aim
+      // Each takes a face of its own, well away from the others; without one it keeps to a crest.
+      const face = flank ? faces.find(p => taken.every(o => Math.hypot(wrapDelta(p.x, o.x, size), wrapDelta(p.z, o.z, size)) > TUNE.apart)) : undefined
+      // No face left: a crest only by the throw above, not for want of a face.
+      if (flank && !face) continue
+      if (face) taken.push(face)
+      const heading = k === 0 ? shoulders[Math.floor(next() * 3)].a : turn + TAU / count + (next() - 0.5) * 0.6
+      turn = heading
       // The first is the greatest; the others are unequal to it in length and in heat.
       const vigor = k === 0 ? 1 : between([TUNE.lesser, 1], next())
-      traceFissure(m, mi, heading, flank, vigor, next, k === 0 && grandness > 0.5 && next() < TUNE.fork, null)
+      traceFissure(m, mi, heading, !!face, vigor, next, k === 0 && grandness > 0.5 && next() < TUNE.fork, null, face ?? null)
     }
   })
 
-  function traceFissure(m: FissureMountain, mi: number, heading: number, flank: boolean, vigor: number, next: () => number, forks: boolean, branch: Branch | null): void {
+  function traceFissure(m: FissureMountain, mi: number, heading: number, flank: boolean, vigor: number, next: () => number, forks: boolean, branch: Branch | null, face: { x: number; z: number; top: { x: number; z: number } } | null): void {
     const fam = branch ? branch.fam : family++
-    const want = clamp(m.radius * between(TUNE.run, next()) * (0.4 + 0.6 * vigor) * (branch ? TUNE.forkRun : 1), TUNE.runLimits[0] * (branch ? 0.4 : 1), TUNE.runLimits[1])
+    // Along a crest it runs a share of the mountain's radius. Down a face it runs to the foot: until the
+    // ground levels out, or soil, lava or a road ends it, and the lesser ones give up sooner.
+    const want = flank
+      ? TUNE.runLimits[1] * (0.35 + 0.65 * vigor) * (branch ? TUNE.forkRun : 1)
+      : clamp(m.radius * between(TUNE.run, next()) * (0.4 + 0.6 * vigor), TUNE.runLimits[0], TUNE.runLimits[1])
     // Above zero it leans towards the higher side and keeps to a crest; below, towards the lower and runs down.
     const ridge = flank ? -(0.25 + next() * 0.5) : 0.35 + next() * 0.65
     // A crack in glass: straight stretches that end in a small turn and a step aside, and under them a
@@ -394,34 +449,49 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
     const stretch = (): number => TUNE.segment[0] + (TUNE.segment[1] - TUNE.segment[0]) * Math.pow(next(), 1.7)
     let th = heading + (next() - 0.5) * 0.3
     let x = branch ? branch.x : m.x + Math.cos(th) * (8 + next() * 22), z = branch ? branch.z : m.z + Math.sin(th) * (8 + next() * 22)
-    // The whole run first, 6 m a step; `open` is false where a road, lava or a pad breaks it, `cut` where a stretch ends.
+    if (face) {
+      // It begins on the shoulder above its face, heading back down.
+      x = face.top.x; z = face.top.z
+      const gx = h(x + 6, z) - h(x - 6, z), gz = h(x, z + 6) - h(x, z - 6)
+      th = Math.hypot(face.x - x, face.z - z) > 3 ? Math.atan2(face.z - z, face.x - x) : Math.atan2(-gz, -gx)
+    }
+    // The whole run first, 6 m of ground a step; `open` is false where a road, lava or a pad breaks it, `cut` where a stretch ends.
     const run: { x: number; z: number; y: number; open: boolean; cut: boolean }[] = []
-    let soil = 0, untilCut = stretch()
+    let soil = 0, level = 0, untilCut = stretch()
+    const top = { x, z, y: h(x, z) }
+    let why = 'its length'
     for (let s = 0; s < want; s += TUNE.step) {
       const y = h(x, z)
-      if (y < 2 || nearPad(x, z)) break
+      if (y < 2 || nearPad(x, z)) { why = y < 2 ? 'the sea' : 'a pad'; break }
       soil = glass(x, z, y) < 0.6 ? soil + 1 : 0
-      if (soil >= 3) break
+      if (soil >= 3) { why = 'soil'; break }
       const cut = (untilCut -= TUNE.step) <= 0
       run.push({ x, z, y, open: soil === 0 && !onRoad(x, z, 11) && !nearLava(x, z, 12), cut })
       if (cut) { untilCut = stretch(); th += (next() - 0.5) * 2 * TUNE.kink }
       th += 0.012 * Math.sin(s * w1 + p1) + 0.008 * Math.sin(s * w2 + p2) + 0.006 * Math.sin(s * w3 + p3)
+      let pace = TUNE.step
       if (flank) {
         // Down a face it swings towards the fall line, slowly, so that it stays a crack and not a stream.
         // (Leaning to the lower side alone keeps it on a ridge, where both sides are as low: it then ran along the skyline.)
-        const gx = h(x + 8, z) - h(x - 8, z), gz = h(x, z + 8) - h(x, z - 8)
-        if (Math.hypot(gx, gz) > 0.8) {
+        const gx = (h(x + 8, z) - h(x - 8, z)) / 16, gz = (h(x, z + 8) - h(x, z - 8)) / 16, slope = Math.hypot(gx, gz)
+        // The foot: level ground for four steps, once it has left its shoulder behind.
+        level = slope < 0.125 ? level + 1 : 0
+        if (level >= 4 && s > 60) { why = 'level ground'; break }
+        if (slope > 0.05) {
           const d = Math.atan2(-gz, -gx) - th
-          th += clamp(d - TAU * Math.round(d / TAU), -0.06, 0.06) * -ridge * 1.3
+          th += clamp(d - TAU * Math.round(d / TAU), -0.09, 0.09) * -ridge * 1.3
         }
+        // A step is 6 m of ground: on a wall that is little on the map, so a stretch is as long on a cliff as on a slope.
+        pace = Math.max(1.5, TUNE.step / Math.sqrt(1 + slope * slope))
       } else {
         const left = h(x + 14 * Math.cos(th + 0.5), z + 14 * Math.sin(th + 0.5))
         const right = h(x + 14 * Math.cos(th - 0.5), z + 14 * Math.sin(th - 0.5))
         th += clamp((left - right) * 0.03, -0.07, 0.07) * ridge
       }
-      x += TUNE.step * Math.cos(th); z += TUNE.step * Math.sin(th)
+      x += pace * Math.cos(th); z += pace * Math.sin(th)
     }
     while (run.length && !run[run.length - 1].open) run.pop()
+    tell?.(`mountain ${mi}${branch ? ' branch' : face ? ` face ${face.x.toFixed(0)}, ${face.z.toFixed(0)}` : ' crest'}: from ${top.x.toFixed(0)}, ${top.y.toFixed(0)}, ${top.z.toFixed(0)}, ${run.length} points, ${run.filter(r => !r.open).length} shut, to ${run.length ? `${run[run.length - 1].x.toFixed(0)}, ${run[run.length - 1].y.toFixed(0)}, ${run[run.length - 1].z.toFixed(0)}` : 'nowhere'}, ended by ${why}`)
     if (run.length < (branch ? 4 : 6)) return
 
     // The stretches, each stepped to one side of the last as real rifts are, some running on alongside
@@ -431,7 +501,7 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
     // Its width: it swells and pinches along its way on three scales and closes for a few metres here and there.
     const q1 = next() * TAU, q2 = next() * TAU, q3 = next() * TAU
     const swell = (d: number): number => {
-      const v = clamp(0.62 + 0.3 * Math.sin(d * 0.045 + q1) + 0.22 * Math.sin(d * 0.13 + q2) + 0.14 * Math.sin(d * 0.31 + q3), 0, 1)
+      const v = clamp(0.7 + 0.3 * Math.sin(d * 0.045 + q1) + 0.22 * Math.sin(d * 0.13 + q2) + 0.14 * Math.sin(d * 0.31 + q3), 0, 1)
       return v * smooth(0.02, 0.2, v)
     }
     let shift = 0, at = 0, reached = -1, sheet: 0 | 1 = branch ? branch.sheet : 0, root = branch
@@ -443,7 +513,7 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
       const count = end - at + 1
       const u = (at + end) / 2 / run.length
       const cold = next() < TUNE.cold
-      const peak = clamp((0.4 + 0.6 * Math.sin(Math.PI * Math.pow(u, 0.8))) * (0.6 + next() * 0.45) * (cold ? 0.3 : 1) * vigor, 0.1, 1)
+      const peak = clamp((0.55 + 0.45 * Math.sin(Math.PI * Math.pow(u, 0.8))) * (0.75 + next() * 0.4) * (cold ? 0.3 : 1) * Math.pow(vigor, 0.7), 0.1, 1)
       // A segment down a wall is short on the map and tall on the mountain: its fall counts as length.
       if (count >= 4 || (count >= 3 && Math.abs(run[at].y - run[end].y) > 15)) {
         const pts: Pt[] = []
@@ -453,18 +523,18 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
           const px = run[s].x - (b.z - a.z) / tl * shift, pz = run[s].z + (b.x - a.x) / tl * shift
           const t = (s - at) / (count - 1)
           // A lens, closed at both ends; a branch leaves its parent open and no hotter than it is there.
-          const lens = root ? Math.pow(Math.cos(Math.PI / 2 * t), 0.7) : Math.pow(Math.sin(Math.PI * t), 0.7)
+          const lens = root ? Math.pow(Math.cos(Math.PI / 2 * t), 0.7) : Math.pow(Math.sin(Math.PI * t), 0.45)
           const heat = root ? Math.min(root.heat, peak) * lens * (t < 0.2 ? 1 : swell(s * TUNE.step)) : peak * lens * swell(s * TUNE.step)
           pts.push({ x: px, z: pz, y: h(px, pz), heat })
         }
         const index = lines.length
-        let ok = pts.every(p => neighbour(p.x, p.z, 2.5, line => lines[line].family === fam) < 0)
+        let ok = pts.every(p => neighbour(p.x, p.z, 2.5, line => lines[line].family === fam, sheet) < 0)
         for (let s = 0; ok && s + 1 < pts.length; s++) ok = !crosses(pts[s].x, pts[s].z, pts[s + 1].x, pts[s + 1].z, index)
         if (ok) {
           lay({ kind: 'crack', stream: false, sheet, mountain: mi, family: fam, parent: root ? root.parent : -1, joins: -1, points: new Float32Array(0) }, pts)
           laid.push({ index, pts, peak, sheet })
-        } else if (root) return
-      } else if (root) return
+        } else { tell?.(`  a stretch of ${count} points at ${pts[0].x.toFixed(0)}, ${pts[0].z.toFixed(0)} refused: a line of its sheet too near, or a crossing`); if (root) return }
+      } else { tell?.(`  a stretch of ${count} points too short`); if (root) return }
       root = null
       sheet = sheet === 0 ? 1 : 0
       shift += side * between(TUNE.offset, next())
@@ -484,7 +554,7 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
         const p = from.pts[i], q = from.pts[i + 1]
         const angle = Math.atan2(q.z - p.z, q.x - p.x) + (next() < 0.5 ? -1 : 1) * between(TUNE.forkAngle, next())
         forked = from.index
-        traceFissure(m, mi, angle, true, vigor * 0.85, next, false, { fam, sheet: from.sheet === 0 ? 1 : 0, parent: from.index, heat: p.heat, x: p.x, z: p.z })
+        traceFissure(m, mi, angle, true, vigor * 0.85, next, false, { fam, sheet: from.sheet === 0 ? 1 : 0, parent: from.index, heat: p.heat, x: p.x, z: p.z }, null)
       }
     }
 
@@ -517,7 +587,7 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
         let hx = p.x, hz = p.z, ok = true
         for (let s = 1; ok && s <= steps; s++) {
           const tx = hx + 3 * Math.cos(a), tz = hz + 3 * Math.sin(a), ty = h(tx, tz)
-          ok = !crosses(hx, hz, tx, tz, index) && glass(tx, tz, ty) >= 0.6 && !onRoad(tx, tz, 11) && !nearLava(tx, tz, 12) && neighbour(tx, tz, 2.5, line => lines[line].family === fam) < 0
+          ok = !crosses(hx, hz, tx, tz, index) && glass(tx, tz, ty) >= 0.6 && !onRoad(tx, tz, 11) && !nearLava(tx, tz, 12) && neighbour(tx, tz, 2.5, line => lines[line].family === fam, l.sheet === 0 ? 1 : 0) < 0
           hx = tx; hz = tz
           pts.push({ x: hx, z: hz, y: ty, heat: heat * Math.pow(1 - s / steps, 1.2) })
           a += (next() - 0.5) * 0.3
