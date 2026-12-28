@@ -343,6 +343,8 @@ export interface WorldFaunaContext {
 export interface WorldFaunaRecipe {
   readonly id: string
   matches(data: Pick<TerrainData, 'settings'>): boolean
+  /** The long part of `create`, done while those it takes the place of still live there (cast.ts). */
+  ahead?(ctx: WorldFaunaContext): Generator<SliceStep, void>
   create(ctx: WorldFaunaContext): Generator<SliceStep, WorldFaunaHandle>
 }
 
