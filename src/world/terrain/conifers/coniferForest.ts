@@ -64,10 +64,13 @@ export const coniferPictureOpen = defineParam({
   id: 'trees.coniferPictureOpen', label: 'Sky through distant trees', group: 'Graphics', scope: 'client',
   default: 1, min: 0.5, max: 3, step: 0.05,
 })
-/** The leaf sheen on distant crowns, as the share of its full strength that all their leaves give together. */
+/**
+ * The leaf sheen on distant crowns, as the share of its full strength that all their leaves give together.
+ * Set by the quality table: measured against the real trees, phones need it and desktops do not (#1498).
+ */
 export const coniferPictureSheen = defineParam({
   id: 'trees.coniferPictureSheen', label: 'Leaf sheen on distant trees', group: 'Graphics', scope: 'client',
-  default: 0.2, min: 0, max: 1, step: 0.05,
+  default: 0.25, min: 0, max: 1, step: 0.05,
 })
 export const coniferMidReach = defineParam({
   id: 'trees.coniferMidReach', label: 'Mesh conifers out to, metres (impostors beyond)', group: 'Graphics', scope: 'client',
@@ -536,7 +539,7 @@ export class ConiferForest {
       const o = i * STRIDE, d = this.data
       if (this.variants[d[o + 7]].meshOnly) continue
       tree.setXYZW(pictures, d[o], d[o + 1], d[o + 2], d[o + 3])
-      form.setXYZW(pictures, d[o + 4], d[o + 5], d[o + 7], d[o + 6])
+      form.setXYZW(pictures, d[o + 4], d[o + 5], d[o + 7], d[o + 6] * (CONIFER_VARIANTS[d[o + 7]].pictureLight ?? 1))
       pictures++
     }
     geometry.instanceCount = pictures

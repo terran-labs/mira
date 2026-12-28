@@ -461,7 +461,8 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     let node: any = float(f(table[0]))
     if (table.every(v => f(v) === f(table[0]))) return node
-    for (let i = 1; i < table.length; i++) node = form.z.greaterThan(i - 0.5).select(float(f(table[i])), node)
+    // One step for each change along the table: neighbours alike share theirs.
+    for (let i = 1; i < table.length; i++) if (f(table[i]) !== f(table[i - 1])) node = form.z.greaterThan(i - 0.5).select(float(f(table[i])), node)
     return node as THREE.Node<'float'>
   }
   const radius = pick(v => v.radius), halfWidth = pick(v => v.halfWidth), centerY = pick(v => v.centerY)
