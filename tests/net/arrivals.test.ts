@@ -14,6 +14,31 @@ function compiler() {
 }
 
 describe('remote arrivals', () => {
+  it('keeps a replacement parked until both the picture lifts and its own body arrives', async () => {
+    for (const bodyFirst of [true, false]) {
+      const cover = compiler(), body = compiler(), shown: ParkableVehicle[] = []
+      let waits = 0
+      const arrivals = new RemoteArrivals(v => shown.push(v), undefined, () => { waits++; return cover.compile() })
+      const next = Object.assign(vehicle(), {
+        game: { precompile() {} }, mountsUnseen: true, bodyReady: false,
+        waitForCoveredBody: () => body.compile().then(() => true),
+      })
+      arrivals.admit(7, vehicle(), true)
+      expect(arrivals.replace(7, next)).toBe(true)
+      expect(waits).toBe(1)
+      await (bodyFirst ? body : cover).finish()
+      await new Promise(done => setTimeout(done))
+      arrivals.update(0)
+      expect(next.parked).toBe(true)
+      expect(shown).toEqual([])
+      await (bodyFirst ? cover : body).finish()
+      await new Promise(done => setTimeout(done))
+      arrivals.update(1)
+      expect(next.parked).toBe(false)
+      expect(shown).toEqual([next])
+    }
+  })
+
   it('drops a remote that leaves while queued: never shown, no leak, no throw', async () => {
     const c = compiler(), shown: ParkableVehicle[] = []
     const arrivals = new RemoteArrivals(v => shown.push(v), () => 1, c.compile)

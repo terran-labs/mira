@@ -42,7 +42,23 @@ export function bodyWait(vehicle: ParkableVehicle): Promise<void> | null {
   return parts ? Promise.all([settled(parts.then(() => true)), body]).then(() => {}) : body
 }
 
-interface Waiting { id: number; vehicle: ParkableVehicle; person: boolean; byArch: boolean; ready: boolean }
+interface Waiting {
+  id: number
+  vehicle: ParkableVehicle
+  person: boolean
+  byArch: boolean
+  /** The remote keeps its turn, including a crossing's cover, through a change of vehicle. */
+  turn: Promise<void> | null
+  ready: boolean
+}
+
+function waitFor(entry: Waiting, body: Promise<void> | null): void {
+  const { turn } = entry
+  const ahead = turn && body ? Promise.allSettled([turn, body]) : turn ?? body
+  const ready = () => { entry.ready = true }
+  if (ahead) void ahead.then(ready, ready)
+  else ready()
+}
 
 /** True when the vehicle belongs to a running game (one that draws), not a test or headless one. */
 function runningGame(vehicle: ParkableVehicle): boolean {
@@ -82,16 +98,15 @@ export class RemoteArrivals {
   /** A new remote: park its vehicle; it is shown by `update` when its turn comes. */
   admit(id: number, vehicle: ParkableVehicle, person: boolean, byArch = false): void {
     this.drop(id)
-    let ahead: Promise<void> | null = null
-    try { ahead = this.compile(vehicle, person) } catch { ahead = null }
+    let turn: Promise<void> | null = null
+    try { turn = this.compile(vehicle, person) } catch { turn = null }
     const body = bodyWait(vehicle)
-    if (body) ahead = ahead ? Promise.all([ahead, body]).then(() => {}) : body
     // A person whose body is ready, or no running game: show it at once.
-    if (!ahead) return
+    if (!turn && !body) return
     vehicle.setParked(true)
-    const entry: Waiting = { id, vehicle, person, byArch, ready: false }
+    const entry: Waiting = { id, vehicle, person, byArch, turn, ready: false }
     this.waiting.push(entry)
-    ahead.then(() => { entry.ready = true }, () => { entry.ready = true })
+    waitFor(entry, body)
   }
 
   /**
@@ -110,7 +125,7 @@ export class RemoteArrivals {
         // A fresh entry, so the old body's wait can no longer mark this one ready.
         const entry: Waiting = { ...list[i], vehicle, ready: false }
         list[i] = entry
-        void body.then(() => { entry.ready = true })
+        waitFor(entry, body)
         return true
       }
     }
