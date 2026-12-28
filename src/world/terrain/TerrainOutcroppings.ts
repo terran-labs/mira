@@ -471,7 +471,16 @@ export class TerrainOutcroppings implements System {
       return
     }
     // A wall fitted to its ground is cut before anything comes down.
-    const levels = recipe && fitsSites(recipe) ? prepared?.levels ?? (yield* fitSites(recipe, this.sampler, items)) : undefined
+    let levels = recipe && fitsSites(recipe) ? prepared?.levels ?? (yield* fitSites(recipe, this.sampler, items)) : undefined
+    // The arch is seated after preparation. Each fitted shell belongs to the site at the same index.
+    if (prepared && levels && items.length !== prepared.items.length) {
+      const keptSites = new Set(items)
+      levels = levels.map(level => level.filter((shell, i) => {
+        if (keptSites.has(prepared.items[i])) return true
+        shell.dispose()
+        return false
+      }))
+    }
     const raised = this.raise({ data, recipe, items, debris, scree, assets, variants, snow, levels }, !!kept)
     if (inView) drain(raised)
     else yield* raised

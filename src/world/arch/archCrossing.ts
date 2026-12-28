@@ -187,6 +187,15 @@ export function inArchDoorway(arch: PortalPose, pos: Vec3Like, reach = 8): boole
   return archRingGap(p[0], p[1]) >= 0 && p[1] >= SILL - ARCH_SILL_SLACK && Math.abs(p[2]) <= reach
 }
 
+/** A pad also sends a teleport flag. Only a moving exit through the opening gets a lead-in.
+ * On the plane itself either direction can be the exit, but sideways motion cannot. */
+export function exitingArch(arch: PortalPose | null, pos: Vec3Like, velocity: Vec3Tuple): boolean {
+  if (!arch || !inArchDoorway(arch, pos)) return false
+  const speed = dotTuple(velocity, arch.n)
+  const side = dotTuple([pos.x - arch.p[0], pos.y - arch.p[1], pos.z - arch.p[2]], arch.n)
+  return Number.isFinite(speed) && speed !== 0 && side * speed >= 0
+}
+
 /**
  * True when a viewer at `eye` looks through the arch's opening, from either side, at a body at `at`: they
  * are on opposite sides of its plane, and some of the body, which stands out `reach` metres round `at`, is

@@ -112,7 +112,7 @@ import { FirstWorld } from './world/terrain/firstWorld'
 import { EntryWorld } from './core/entryWorld'
 import { FirstVisit } from './core/firstVisit'
 // World arch (#993): the crossing.
-import { archDestinationRoom, archHomeWorld, inArchDoorway } from './world/arch/archCrossing'
+import { archDestinationRoom, archHomeWorld, exitingArch, inArchDoorway } from './world/arch/archCrossing'
 import { archHour } from './world/arch/archClock'
 import { archWorldSea, archWorldSettings } from './world/arch/archGround'
 import { ARCH_DRIVE_SLICE_MS, ARCH_HOLD_SLICE_MS, ArchTransit } from './world/arch/archTransit'
@@ -1092,7 +1092,7 @@ async function main(): Promise<void> {
       restoreArrivalPose: offline => archTransit?.claimArrival() === true || linkStart.orSaved(() => !preparedArrival && sessionResume?.restoreOnEntry(offline) === true),
       arrivalStart,
       arrivalHeld: () => archTransit?.arriving === true,
-      archStanding: () => worldArch.value === true,
+      arrivedByArch: (at, velocity) => exitingArch(archNear(at), at, velocity),
       arrivalDrivesOn: () => archTransit?.drivingOn === true,
       remoteUnseen: () => unseenCars.wait(),
       remoteSeen: vehicle => unseenCars.shown(vehicle),
@@ -1361,7 +1361,8 @@ async function main(): Promise<void> {
       if (room) preconnectRoom(room)
       // The far ground's heights, off the main thread, ahead of the crossing: from the settings the
       // switch below leaves in the registry, or the rebuild would not find them (archGround.ts).
-      void (terrain as { prepare?: (seed: number, settings: unknown) => Promise<void> }).prepare?.(destination.seed, archWorldSettings(destination))
+      const work = shell.handWorkOf?.(destination.recipe, destination.seed, canonicalNameSeed(destination.recipe))
+      void (terrain as { prepare?: ProceduralTerrain['prepare'] }).prepare?.(destination.seed, archWorldSettings(destination), work)
     },
     // The rooms share one server: while this room answers, the destination's can be reached.
     open: destination => joined && sessionNetwork?.connected === true && navigator.onLine !== false && archRoom(destination) !== null,

@@ -10,6 +10,8 @@ import RAPIER from '@dimforge/rapier3d-compat'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Object3D } from 'three/webgpu'
 import { encodeState } from '../../shared/protocol'
+import { exitingArch } from '../../src/world/arch/archCrossing'
+import type { PortalPose, Vec3Tuple } from '../../src/world/arch/contract'
 import { NetClient } from '../../src/net'
 import { ServerClock } from '../../src/net/Clock'
 import { createVehicle } from '../../src/vehicles'
@@ -28,7 +30,10 @@ beforeAll(async () => { await RAPIER.init() })
 beforeEach(() => vi.clearAllMocks())
 
 /** Someone parked beyond the arch, in the room when player 2 comes. The door is at x 0, and the way out of it is along x. */
-function watcher(watcherAt = 20) {
+function watcher(watcherAt = 20, start = 0) {
+  const arch: PortalPose = { p: [0, 5, 0], n: [1, 0, 0], up: [0, 1, 0] }
+  const arrivedByArch = (at: { x: number; y: number; z: number }, v: Vec3Tuple) => exitingArch(arch, at, v)
+  const cloud = vi.fn(), sound = vi.fn()
   const world = new RAPIER.World({ x: 0, y: 0, z: 0 })
   world.timestep = STEP_MS / 1000
   const time = { local: 0 }
@@ -42,13 +47,13 @@ function watcher(watcherAt = 20) {
   const player = { body: world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(watcherAt, 5, 12)) }
   const info = { id: 2, name: 'Driver', slot: 1, score: 0, kind: 'buggy', colors: ['#123456', '#abcdef'] }
   const net = Object.assign(Object.create(NetClient.prototype), {
-    ctx: { archStanding: () => true, game: { world, time: 0, add: () => {}, input: { state: { fire: false } } }, terrain: {}, player },
+    ctx: { arrivedByArch, onRemoteArrival: cloud, audio: { play: sound }, game: { world, time: 0, add: () => {}, input: { state: { fire: false } } }, terrain: {}, player },
     id: 1, clock, players: new Map([[2, info]]), remotes: new Map(), botGear: new Map(), shoves: { size: 0 }, stats: { statesReceived: 0 },
     game: { host: 1 }, gear: { current: 'none' }, groundAt: null, attachEffects: () => () => {}, pendingPadStack: null, frameAt: 0, stallUntil: 0,
     velHistX: [], velHistY: [], velHistZ: [], velHistHead: 0, velHistCount: 0, preVel: [0, 0, 0],
   })
   /** Where the vehicle truly is: let go at the door at 0 ms. */
-  const truth = (ms: number) => SPEED * ms / 1000
+  const truth = (ms: number) => start + SPEED * ms / 1000
   const state = (ms: number) => encodeState({
     id: 2, t: EPOCH + ms / 1000, p: [truth(ms), 5, 0], q: [0, 0, 0, 1], v: [SPEED, 0, 0], w: [0, 0, 0], input: emptyInputLike(), ...(ms === 0 ? { teleported: true } : {}),
   })
@@ -65,14 +70,35 @@ function watcher(watcherAt = 20) {
     }
     return seen
   }
-  return { net, truth, run }
+  return { net, truth, run, cloud, sound, state, arrivedByArch }
 }
 
 describe('a vehicle that comes out of the arch, seen from beyond it', () => {
+  it('materializes a teleported pad arrival in a room with a ring without extrapolating backwards', () => {
+    const { net, state, cloud, sound } = watcher(20, 100)
+    net.onState(state(0))
+    expect(cloud).toHaveBeenCalledOnce()
+    expect(sound).toHaveBeenCalledWith('materialize', { x: 100, y: 5, z: 0 })
+    expect(net.remotes.get(2).buffer.leadIn).toBe(false)
+  })
+
+  it('recognizes either exit face and rejects stationary, sideways and incoming vehicles', () => {
+    const { arrivedByArch } = watcher()
+    for (const x of [-1, 1]) {
+      const at = { x, y: 5, z: 0 }
+      expect(arrivedByArch(at, [x, 0, 0])).toBe(true)
+      expect(arrivedByArch(at, [-x, 0, 0])).toBe(false)
+      expect(arrivedByArch(at, [0, 0, 0])).toBe(false)
+      expect(arrivedByArch(at, [0, 0, x])).toBe(false)
+    }
+  })
+
   for (const [where, watcherAt] of [['near by, where its copy is solid', 20], ['far off, where it is not', 200]] as const)
     for (const late of [0, 15]) it(`sets off at its own speed and is never ahead of itself, ${where}, ${late} ms before a physics step`, () => {
-      const { truth, run } = watcher(watcherAt)
+      const { truth, run, cloud, sound } = watcher(watcherAt)
       const seen = run(late)
+      expect(cloud).not.toHaveBeenCalled()
+      expect(sound).not.toHaveBeenCalled()
       expect(seen.length).toBeGreaterThan(50)
       for (const { ms, x } of seen) expect(x).toBeLessThanOrEqual(truth(ms) + 0.05)
       // Over any tenth of a second it covers what a vehicle at that speed covers, the first tenth included.

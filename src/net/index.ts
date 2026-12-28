@@ -284,7 +284,7 @@ export interface NetContext {
    * first sees the vehicle as it leaves the arch, moving.
    */
   arrivalHeld?(): boolean
-  archStanding?(): boolean
+  arrivedByArch?(at: THREE.Vector3, velocity: WireState['v']): boolean
   /**
    * World arch (#993): true while a driver let go drives on over the far ground before the rest of that
    * world is built. The others there see them move, though the terrain is not `ready`.
@@ -2984,7 +2984,9 @@ export class NetClient implements System {
     const local = wrap > 0 ? this.ctx.player?.body?.translation?.() : null
     const sx = wrap > 0 && local ? nearestImage(s.p[0], local.x, wrap) : s.p[0]
     const sz = wrap > 0 && local ? nearestImage(s.p[2], local.z, wrap) : s.p[2]
-    const vehicle = this.makeReplica(info, new THREE.Vector3(sx, s.p[1], sz))
+    const at = new THREE.Vector3(sx, s.p[1], sz)
+    const byArch = s.teleported === true && !isBotId(info.id) && this.ctx.arrivedByArch?.(at, s.v) === true
+    const vehicle = this.makeReplica(info, at)
     vehicle.isLocal = false
     vehicle.body.setRotation({ x: s.q[0], y: s.q[1], z: s.q[2], w: s.q[3] }, true)
     this.ctx.game.add(vehicle)
@@ -2995,15 +2997,14 @@ export class NetClient implements System {
     r.groundAt = this.groundAt
     r.iceSince = this.iceSince
     r.disposeEffects = this.attachEffects(vehicle)
-    r.arriving = s.teleported === true && this.ctx.archStanding?.() === true
-    r.buffer.leadIn = r.arriving
+    r.arriving = byArch
+    r.buffer.leadIn = byArch
     this.remotes.set(info.id, r)
     this.arrivals?.admit(info.id, vehicle, !isBotId(info.id))
     this.uiDirty = true
     // A paced arrival is heard when it is shown, with its cloud.
-    // #993: a first state that carries the snap flag came through a door (the world arch),
-    // moving. It is simply there: no arrival cloud and no arrival sound.
-    if (!this.arrivals?.isWaiting(info.id) && !r.arriving) {
+    // A vehicle driving out of the ring is already in motion. Pad placements still materialize.
+    if (!this.arrivals?.isWaiting(info.id) && !byArch) {
       this.ctx.onRemoteArrival?.(vehicle)
       this.ctx.audio?.play('materialize', { x: sx, y: s.p[1], z: sz })
     }
