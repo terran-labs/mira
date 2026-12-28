@@ -454,7 +454,7 @@ export class ProceduralTerrain implements Terrain {
    */
   private replantShore(): void {
     const data = this.data
-    const moved = () => !this.disposed && this.data === data && data.settings.look === LOOK_MIRE && seaSettled() &&
+    const moved = () => !this.disposed && !this.leavesSlowWork() && this.data === data && data.settings.look === LOOK_MIRE && seaSettled() &&
       [this.mireFlora.plantedSea, this.bloomSea, this.faunaSea].some(planted => planted !== undefined && planted !== seaLevel())
     if (!moved()) return
     const apply = () => {
@@ -1915,6 +1915,8 @@ export class ProceduralTerrain implements Terrain {
   }
 
   private rebuildEnded(): void {
+    // A tide that settled between two pieces must not start another cast beside the first.
+    if (this.spreadsSlowWork && this.ready && this.data.settings.look === LOOK_MIRE) this.replantShore()
     if (this.spreadsLast) this.spreadsLast = this.spreadsSlowWork = false
   }
   private *slowSteps(name: string, system: SlowSystem): Generator<SliceStep> {
@@ -2318,6 +2320,8 @@ export class ProceduralTerrain implements Terrain {
     }
     this.sampler.data = this.data
     if (reshaping) this.obsidianFlora?.shaped()
+    // The next camera callback would otherwise run the old animals against the new ground.
+    if (!reshaping && this.spreadsSlowWork && this.fauna) this.dropFauna()
     if (this.faunaSampler) this.faunaSampler.data = this.data
     if (!reshaping || !this.starBlooms) {
       this.starBlooms?.dispose()
@@ -2561,15 +2565,20 @@ export class ProceduralTerrain implements Terrain {
     else if (crossing) drain(this.grottos.rebuildSteps())
     else yield* this.grottos.rebuildSteps()
     if (pause) yield
+    // The grove can start its band search at the next pause. Let it ask for this shore's blooms.
+    const mireCrossing = crossing && look === LOOK_MIRE
+    if (mireCrossing) this.starBlooms = undefined
     // Where a stroke is watched the old plants stand until the new take their place in the same step.
     this.mireFlora.reseat(); if (pause) yield
     if (watched) yield* this.obsidianFlora.reseatSteps()
     else { this.obsidianFlora.rebuild(); if (pause) yield }
     if (watched) yield* this.badlandsFlora.reseatSteps()
     else { this.badlandsFlora.rebuild(); if (pause) yield }
-    this.starBlooms?.dispose()
-    this.starBlooms = undefined
-    if (watched) { this.replantBlooms?.(); yield }
+    if (!mireCrossing) {
+      this.starBlooms?.dispose()
+      this.starBlooms = undefined
+      if (watched) { this.replantBlooms?.(); yield }
+    }
     this.biomeFlora.rebuild(); if (pause) yield
     if (this.spreadsSlowWork) yield* this.biomeFlora.slowSteps()
     if (covered()) yield* this.underCover(this.marsRocks.rebuildSteps(changed), this.marsRocks)
