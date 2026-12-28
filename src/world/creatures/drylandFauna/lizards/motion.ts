@@ -38,7 +38,7 @@ export interface Move {
   /** Seconds its stride is behind the clock, for the ground its legs showed and it did not cover. */
   lag?:number
 }
-export type Strike = (x:number,y:number,z:number,side:number,yaw:number)=>void
+export type Strike = (x:number,y:number,z:number,side:number,yaw:number,speed:number)=>void
 
 export function stand(p:Pose, site:Site, move:Move, t:number, ground:Ground, water:Ground, slap?:Strike) {
   const {x,z} = world(site,move.u,move.v)
@@ -86,7 +86,7 @@ export function stand(p:Pose, site:Site, move:Move, t:number, ground:Ground, wat
     const side=n%2===0 ? 1 : -1, behind=(beat-n)*p.speed/12
     const fx=x-behind*dx-side*.09*dz, fz=z-behind*dz+side*.09*dx
     const fy=water(fx,fz)
-    if (fy>=ground(fx,fz)) slap(fx,fy,fz,side,p.yaw)
+    if (fy>=ground(fx,fz)) slap(fx,fy,fz,side,p.yaw,p.speed)
   }
   p.beat=p.wet ? now : -1
 }

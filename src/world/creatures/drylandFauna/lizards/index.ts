@@ -203,9 +203,9 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     const reaches=[0,0]
     const mark=()=>site
     const at=new T.Vector3()
-    const hit:Strike=(x,y,z,side,yaw)=>{
+    const hit:Strike=(x,y,z,side,yaw,speed)=>{
       arena.strike(x+offsetX,y,z+offsetZ,now)
-      waterStep(game,at.set(x+offsetX,y,z+offsetZ),yaw,side)
+      waterStep(game,at.set(x+offsetX,y,z+offsetZ),yaw,side,false,speed)
       emitCreatureSound(CREATURE_SOUND_SLAP,x,y,z)
     }
     let offsetX=0,offsetZ=0
