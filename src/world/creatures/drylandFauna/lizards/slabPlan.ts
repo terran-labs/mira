@@ -51,6 +51,13 @@ export function slabPlan(site: Pick<Site,'seed'|'y'|'dx'|'dz'> & { rampY?: numbe
     at(.94,-3.32), at(1.25,-3.19), at(1.99,-3.17), at(2.31,-2.88),
     at(2.48,-2.31), at(2.95,-1.95), at(3.11,-1.4), at(3.04,-.93-.1*b),
   ]
+  // Reflect only the chipped stone. The activities and the cut to
+  // the water keep the same coordinates. Preserve winding and start.
+  if (site.seed & 0x10000) {
+    for (const p of outline) p.v *= -1
+    const [north,south,...rest] = outline
+    outline.splice(0,outline.length,south,north,...rest.reverse())
+  }
   function topAt(u: number, v: number) {
     if (Math.abs(v) <= half && u >= ramp.head.u) {
       if (u > ramp.foot.u) return undefined
