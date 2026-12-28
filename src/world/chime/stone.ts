@@ -9,8 +9,8 @@ type Piece = { centre: T.Vector3; turn: T.Quaternion; radius: number; height: nu
 const up = new T.Vector3(0, 1, 0)
 
 export function stoneMaterials() {
-  const dark = new T.MeshStandardNodeMaterial({ color: 0x302837, roughness: .36, metalness: .36 })
-  const gold = new T.MeshStandardNodeMaterial({ color: 0xffc875, emissive: 0xff842c, roughness: .25 })
+  const dark = new T.MeshStandardNodeMaterial({ name: 'Chime court stone', color: 0x302837, roughness: .36, metalness: .36 })
+  const gold = new T.MeshStandardNodeMaterial({ name: 'Chime court brass', color: 0xffc875, emissive: 0xff842c, roughness: .25 })
   applyCurve(dark, 'instance')
   applyCurve(gold, 'instance')
   return { dark, gold, dispose() { dark.dispose(); gold.dispose() } }

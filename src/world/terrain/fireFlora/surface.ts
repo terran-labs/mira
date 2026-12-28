@@ -223,6 +223,7 @@ export const FIRE_FLORA_NIGHT_BOUNCE = 0.55
 export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
   const dusk = uniform(0)
   const material = new BarkMaterial({
+    name: 'Fire plants',
     side: T.DoubleSide,
     map,
     vertexColors: true,
