@@ -24,6 +24,7 @@ import { Arrival } from '../../src/world/creatures/arrival'
 import { planMire } from '../../src/world/creatures/mireFauna/bank'
 import { animateManatee, CIRCUIT, poolTraffic, swim, swimmer, SWIM_SPEED } from '../../src/world/creatures/mireFauna/manateeRound'
 import type { WorldPerson } from '../../src/world/people'
+import * as people from '../../src/world/people'
 import { poolSteps } from '../../src/world/creatures/mireFauna/manateeSite'
 import { plantBedSteps } from '../../src/world/creatures/waft/plant'
 import { gardenRoute, planGarden } from '../../src/world/creatures/waft/route'
@@ -183,6 +184,37 @@ it('waits for the room before swimming over and gives a late arrival the same de
     resetCreatureEvents([echoed])
     expect(manateeVisitor()(home, -4, 7, 978, guests)).toEqual(visit)
   } finally { setCreatureRoom(undefined); resetCreatureEvents() }
+})
+
+it.each(['camera', 'saved car'])('finishes nearby manatees before the first frame from the %s', async start => {
+  const { ctx, waft } = marsh(562949)
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera(), warm = new Set<System>()
+  const game = { scene, camera, worldInView: false, landingSettled: false, isPaused: false,
+    add: (s: System) => warm.add(s), remove: (s: System) => warm.delete(s) }
+  ctx.game = game as unknown as Game
+  const sea = worldSeaKind.value
+  params.set(worldSeaKind.def.id, 1)
+  const family = drain(manateeSteps(ctx, { route: waft, update() {}, dispose() {}, round: () => undefined }))
+  const clients = vi.spyOn(people, 'worldPeople')
+  try {
+    const { x, z, water } = family.home!
+    const car = { id: 1, x: x + ctx.data.size, y: water, z }
+    clients.mockReturnValue(start === 'saved car' ? [car] : [])
+    camera.position.set(start === 'camera' ? x : x + ctx.data.size / 3, water, z)
+    const immediate = vi.spyOn(family.bodies, 'now')
+    expect(family.bodies.done).toBe(false)
+    for (const system of warm) await system.warmCpuDuringBatch?.(async () => {})
+    expect(family.bodies.done).toBe(true)
+    game.worldInView = true
+    camera.position.set(x, water, z)
+    family.update(1)
+    expect(immediate).not.toHaveBeenCalled()
+    expect(family.roots[0].parent!.visible).toBe(true)
+  } finally {
+    family.dispose()
+    clients.mockRestore()
+    params.set(worldSeaKind.def.id, sea)
+  }
 })
 
 it('warms the skin before play, builds after entry, and releases the whole family on departure', () => {

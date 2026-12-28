@@ -174,7 +174,8 @@ it('prepares the band once and covers a saved start or direct link beside it', a
           pending.push({meshes,ready})
           return () => pending.pop()
         } }
-      const grove = createGrove(scene,sampler,()=>0,[],undefined,undefined,undefined,game as unknown as import('../../src/core/Game').Game,mode==='late')!
+      const defer = mode === 'late' || mode === 'camera' || mode === 'saved'
+      const grove = createGrove(scene,sampler,()=>0,[],undefined,undefined,undefined,game as unknown as import('../../src/core/Game').Game,defer)!
       try {
         const band = grove.geckos, stage = band.stages.find(s => s.site.kind === 'reef')!
         const visible = () => {
@@ -185,7 +186,11 @@ it('prepares the band once and covers a saved start or direct link beside it', a
         const driver = mode === 'saved' ? stage.site : undefined
         if (mode === 'camera') camera.position.set(stage.site.x,stage.site.y,stage.site.z)
         expect(requests(grove.precompileMeshes(camera,driver)),mode).toEqual(covered ? names : new Set())
-        if (covered) await band.cover(driver ?? (meet ? stage.site : camera.position),async()=>{})
+        if (defer) expect(band.cast).toHaveLength(0)
+        if (covered) {
+          await band.cover(driver ?? (meet ? stage.site : camera.position),async()=>{})
+          expect(band.ready).toBe(true)
+        }
         band.update(0,stage.site,true)
         expect(visible()).toEqual(covered ? names : new Set())
         expect(pending).toHaveLength(0)
@@ -210,7 +215,11 @@ it('prepares the band once and covers a saved start or direct link beside it', a
         }
         game.worldInView = true
         band.update(.016,stage.site,true)
-        if (covered) { expect(pending).toHaveLength(0); continue }
+        if (covered) {
+          expect(pending).toHaveLength(0)
+          expect(visible()).toEqual(names)
+          continue
+        }
         expect(pending).toHaveLength(1)
         expect(requests(pending[0].meshes)).toEqual(names)
         expect(visible()).toEqual(new Set())
