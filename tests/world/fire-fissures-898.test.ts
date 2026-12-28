@@ -13,6 +13,7 @@ import {
 } from '../../src/world/terrain/fireFissures'
 import { wrapDelta } from '../../src/world/terrain/landforms'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { SCULPT } from '../../src/world/terrain/sculpt'
 
 /** The owner's world of 27 December, and the two others every Fire study is judged on. */
 const SEEDS = [333581, 805284, 982014]
@@ -269,6 +270,35 @@ describe("Fire's fissures", () => {
       expect(walked * STEP).toBeGreaterThan(50)
       expect(longest).toBeLessThanOrEqual(LIMIT)
     }
+  })
+
+  it('cool where a player has shaped the ground, and nowhere else', () => {
+    // The lines are traced on the planet as made and not again at a stroke. Without this a mountain dug away kept
+    // its glow in the pit, and a hill raised over a fissure glowed on its new top.
+    const seed = SEEDS[0]
+    applyPlanet('volcanic', seed, { source: 'preset' })
+    const plain = worlds.get(seed)!, f = plain.fireFissures!
+    // The hottest place of an open crack.
+    let x = 0, z = 0, most = 0
+    for (const l of f.lines) if (l.kind === 'crack') for (let k = 0; k < l.points.length; k += 4) { const h = fissureAt(f, l.points[k], l.points[k + 2]).heat; if (h > most) { most = h; x = l.points[k]; z = l.points[k + 2] } }
+    expect(most).toBeGreaterThan(0.4)
+    const shaped = generateTerrain(seed, currentTerrainSettings(), { made: true, sculpt: [{ t: SCULPT.raise, x, z, r: 24, a: 9 }] })
+    const was = new HeightSampler(plain), now = new HeightSampler(shaped)
+    // The stroke did move the ground there, or the rest shows nothing.
+    expect(now.heightAt(x, z) - was.heightAt(x, z)).toBeGreaterThan(4)
+    expect(Math.abs(fissureAt(shaped.fireFissures!, x, z).heat)).toBeLessThan(0.02)
+    // Away from the stroke every texel is as traced, and so is the whole of the unshaped world sent with it.
+    const a = f.field, b = shaped.fireFissures!.field, n = f.n
+    let changed = 0, far = 0
+    for (let k = 0; k < n * n * 2; k++) if (a[k * 4 + 2] !== b[k * 4 + 2]) {
+      changed++
+      const i = k % n, j = Math.floor(k / n) % n
+      if (Math.hypot(wrapDelta(-f.size / 2 + (i + 0.5) * f.cell, x, f.size), wrapDelta(-f.size / 2 + (j + 0.5) * f.cell, z, f.size)) > 48) far++
+    }
+    console.log(`a 24 m stroke at ${x.toFixed(0)}, ${z.toFixed(0)} (heat ${most.toFixed(2)}): ${changed} texels cooled, ${far} of them over 48 m away`)
+    expect(changed).toBeGreaterThan(0)
+    expect(far).toBe(0)
+    expect(shaped.made!.fireFissures!.field.every((v, k) => v === a[k])).toBe(true)
   })
 
   it('a branch stays on its trunk: no child gives way to its own parent at the fork, nor a parent to its child', () => {

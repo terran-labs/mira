@@ -919,6 +919,29 @@ export function fissureAt(f: FireFissures, x: number, z: number, out: FissureRea
 export const FISSURE_PHANTOM = 0.72
 
 /** As a generation pass: after every pass that moves the ground. */
+/**
+ * The lines are traced on the planet as it was made, before a player's shaping (generate.ts runs those passes
+ * after), and are not traced again at a stroke: that would cost the trace each time and move lines under the
+ * player. Left alone they lay on reshaped ground like paint: a mountain dug away kept its glow in the pit. So where
+ * the ground now differs from the ground they were traced on, the field's heat fades: whole up to `SHAPED_COOL[0]`
+ * metres of difference, gone at `SHAPED_COOL[1]`. `before` is the heights as traced, on `data`'s own grid.
+ */
+export const SHAPED_COOL = [1, 2] as const
+export function coolFissuresWhereShaped(data: Pick<TerrainData, 'heights' | 'resolution' | 'size' | 'fireFissures'>, before: Float32Array): void {
+  const f = data.fireFissures
+  if (!f) return
+  const r = data.resolution, per = (r - 1) / f.n
+  for (let j = 0; j < f.n; j++) for (let i = 0; i < f.n; i++) {
+    // The most the ground moved on the grid points of this texel and round it.
+    const gi = Math.round((i + 0.5) * per), gj = Math.round((j + 0.5) * per)
+    let moved = 0
+    for (let b = Math.max(0, gj - 1); b <= Math.min(r - 1, gj + 1); b++) for (let a = Math.max(0, gi - 1); a <= Math.min(r - 1, gi + 1); a++) moved = Math.max(moved, Math.abs(data.heights[b * r + a] - before[b * r + a]))
+    if (moved <= SHAPED_COOL[0]) continue
+    const keep = 1 - smooth(SHAPED_COOL[0], SHAPED_COOL[1], moved)
+    for (let sheet = 0; sheet < FISSURE_SHEETS; sheet++) f.field[(sheet * f.n * f.n + j * f.n + i) * 4 + 2] *= keep
+  }
+}
+
 export const fireFissuresPass: TerrainPass = {
   name: 'fireFissures',
   run(data) {
