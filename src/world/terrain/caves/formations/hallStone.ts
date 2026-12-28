@@ -3,6 +3,7 @@ import { HeightSampler } from '../../sampler'
 import type { SurfaceMesh } from '../caveSurface'
 import type { CavernPlacement } from '../cavernShape'
 import type { CavernRockMesh, CavernVolume } from '../cavernVolume'
+import type { FindGeometryData } from '../findGeometry'
 import { isSeaCavern } from '../seaCaveLayout'
 import { isFeaturePermitted, resolveBiomeContext } from '../../../biomeCanon'
 import { WonderBuilder, indexCavernRockSurface, paletteForCavern, type BiomeWonderPalette, type WonderLod } from './types'
@@ -29,7 +30,7 @@ export interface HallStone extends HallSettings {
   speleothems: number
 }
 
-export type HallVolume = CavernVolume & { hall?: HallStone | null }
+export type HallVolume = CavernVolume & { hall?: HallStone | null; finds?: FindGeometryData }
 
 export interface CavernWondersPlan {
   ground?: HeightSampler

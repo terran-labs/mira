@@ -166,7 +166,7 @@ export class CavernWondersObject extends THREE.Group {
       this.add(mesh)
       this.levelMeshes.push(mesh)
     }
-    const g = finds.length ? buildFindGeometry(finds, lod === 0 ? 0 : 1, host ? undefined : local) : host ? null : local
+    const g = volume?.finds ?? (finds.length ? buildFindGeometry(finds, lod === 0 ? 0 : 1, host ? undefined : local) : host ? null : local)
     if (volume && plan.placement.mineralPool) {
       this.spring = mineralSpring(plan.placement, volume)
       this.add(this.spring)
