@@ -89,7 +89,7 @@ interface Meadow {
   views: number[]; cover: Footprint[]; grove: Footprint[]
 }
 
-function crownRadius(kind: number, scale: number) {
+export function crownRadius(kind: number, scale: number) {
   return scale * (kind === SPECIES.bush ? SIERRA_WILLOW_RADIUS : kind >= SPECIES.alpineFir ? ALPINE_CROWN_RADIUS : 3.3)
 }
 

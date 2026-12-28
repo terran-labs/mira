@@ -12,9 +12,9 @@ import { hourWhere } from '../../sky/hourWhere'
 import { freezeMatrix } from '../../staticMatrix'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
-import { ALPINE_CROWN_RADIUS } from '../../terrain/alpineCanopy'
 import { TREE_STRIDE } from '../../terrain/forest'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
+import { crownRadius } from '../bigfootTrail'
 import { applyCreaturePose } from '../rig'
 import { type WorldFaunaContext } from '../worldFauna'
 import { FaunaBatch } from '../worldFauna/batch'
@@ -230,7 +230,7 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
     const home = valley.sites.bears, near: { x: number; z: number; crown: number; stem: number }[] = []
     for (let i = 0; home && i < data.trees.length; i += TREE_STRIDE) {
       const x = data.trees[i], z = data.trees[i + 2], scale = data.trees[i + 3]
-      if (Math.hypot(wrapDelta(home.x, x, data.size), wrapDelta(home.z, z, data.size)) < 50) near.push({ x, z, crown: scale * ALPINE_CROWN_RADIUS, stem: scale + .3 })
+      if (Math.hypot(wrapDelta(home.x, x, data.size), wrapDelta(home.z, z, data.size)) < 50) near.push({ x, z, crown: crownRadius(data.trees[i + 4], scale), stem: scale + .3 })
     }
     return near
   })()
@@ -276,7 +276,7 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
       // with the chosen animal and give two arrivals the same parking spot.
       return {
         ...family[bear], herd: family.filter((_, i) => i !== bear),
-        keep: MEET_BIG, long: bear ? .95 : 1.95, company: 2, lensCost: firs,
+        keep: MEET_BIG, long: bear ? .95 : 1.95, company: 2, lensCost: firs, openly: true,
         about: () => ({ home: valley.sites.bears!.x, way: planWay(plan, bears, time, ground) }),
       }
     }
