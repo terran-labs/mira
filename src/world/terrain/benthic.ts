@@ -354,5 +354,10 @@ function* buildBenthicLayoutSteps(data: TerrainData, sea: number, densityScale =
 
   const instances = new Float32Array(out)
   keepRocks(data, 'reef', formations(instances))
-  return { instances, colliders, shapeSeed, look }
+  // The solids carry the digits of their formations, as on a shaped bed (standingReef): one reef, whoever lays it.
+  const solids = colliders.map(c => {
+    const at = c.index * BENTHIC_STRIDE
+    return { ...c, x: instances[at], y: instances[at + 1], z: instances[at + 2], scale: instances[at + 3], yaw: instances[at + 4], girth: instances[at + 6] }
+  })
+  return { instances, colliders: solids, shapeSeed, look }
 }
