@@ -108,6 +108,22 @@ it('a visit straight into a world paints nothing until the lobby is opened', () 
   expect(busy()?.worldId).toBe('volcanic')
 })
 
+it('a visit straight into a world that never gets in has its planets painted', () => {
+  vi.useFakeTimers()
+  try {
+    for (const dropping of [false, true]) {
+      workers = []
+      const g = lobby(), shell = Object.assign(Object.create(Shell.prototype), { galaxy: g })
+      shell.holdMapsForEntry(); g.paintMaps()
+      expect(workers).toHaveLength(0)
+      shell.dropping = dropping
+      vi.runAllTimers()
+      // An entry under way by then keeps the painter out.
+      expect(busy()?.worldId).toBe(dropping ? undefined : 'volcanic')
+    }
+  } finally { vi.useRealTimers() }
+})
+
 it('the close map takes its landing from the small one, so the world is not generated again for it', () => {
   const g = lobby(); g.paintMaps()
   expect(busy()?.site).toBeUndefined()

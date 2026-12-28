@@ -355,6 +355,8 @@ export const LEAVE_WORLD_ICON = 'M9.52 16.57a3 3 0 1 0 6 0a3 3 0 1 0 -6 0M9.53 1
 const PAUSE_WHISPER_MS = 2500
 /** How long going back to a player-made planet waits to hear whether it still exists (goBack). */
 const RETURN_ANSWER_MS = 1500
+/** How long a visit straight into a world waits for its entry before the lobby paints its planets after all (#1477). */
+const STRAIGHT_IN_MAPS_MS = 8000
 /** Pause actions use the same line icons as the rail. */
 const WELCOME_ICON = 'M12 20.2a8.2 8.2 0 1 0 0-16.4 8.2 8.2 0 0 0 0 16.4ZM12 11v5.2M12 7.9v.1'
 const DAYDREAM_ICON = 'M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10ZM17 4.2v3.6M15.2 6h3.6'
@@ -5592,9 +5594,14 @@ export class Shell implements System {
       },
     })
     // Straight into a world: its planets are painted when the player first opens the lobby.
-    if (this.straightIn) this.galaxy.stopMaps()
+    if (this.straightIn) this.holdMapsForEntry()
     this.element.classList.add('is-galaxy'); this.galaxy.enabled = true
     this.galaxyFor(this.panels.active || 'index')
+  }
+  /** An entry that has not begun by then (the engine did not arrive, a slow line) leaves the player in the lobby: paint it. */
+  private holdMapsForEntry(): void {
+    this.galaxy?.stopMaps()
+    setTimeout(() => { if (!this.transitioning) this.galaxy?.resumeMaps() }, STRAIGHT_IN_MAPS_MS)
   }
   /**
    * Move a planet label. Called every frame, so it writes only what moved by
