@@ -56,16 +56,14 @@ export function slabSolids(ctx: Pick<WorldFaunaContext,'game'|'data'>, sites: re
     // rim. One smooth convex flank on each side runs back into the
     // cliff, so a tyre cannot enter the seams between the stones.
     const inside=ramp.width/2
-    const toe=Math.min(.47,ramp.foot.h+.22)
     for (const s of [-1,1]) {
-      const profile=(y:number,nose:number,outer:number)=>[
+      // Taper in plan. A bevel running from the toe to the cap
+      // catches the suspension as a second ramp and lifts the Buggy.
+      const profile=(y:number,nose:number)=>[
         2.61,y,s*inside, nose-.07,y,s*inside, nose,y,s*.45,
-        nose,y,s*.65, outer,y,s*.97, 3.31,y,s*1.15, 2.68,y,s*1.53,
+        nose-.04,y,s*.62, 3.54,y,s*.97, 3.31,y,s*1.15, 2.68,y,s*1.53,
       ]
-      hull([
-        ...profile(-.52,3.91,3.53), ...profile(toe,3.91,3.53),
-        ...profile(.49,3.67,3.45), ...profile(deck,3.47,3.38),
-      ])
+      hull([...profile(-.52,3.93),...profile(deck,3.81)])
     }
   }
   obstacles.set(data,rocks)
