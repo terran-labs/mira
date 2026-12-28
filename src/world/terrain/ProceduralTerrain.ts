@@ -2636,7 +2636,11 @@ export class ProceduralTerrain implements Terrain {
     }
     stage('cover')
     for (const step of this.slowSteps('cover', this.cover)) { yield step; if (superseded()) return }
-    for (const step of this.slowSteps('trees', this.trees)) { yield step; if (superseded()) return }
+    // A synchronous replacement drains every step before a shader promise can settle.
+    // Leave the new crowns to the forest's own frame updates in that case.
+    if (this.building) {
+      for (const step of this.slowSteps('trees', this.trees)) { yield step; if (superseded()) return }
+    }
     this.owed = undefined
   }
 
