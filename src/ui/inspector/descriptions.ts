@@ -91,6 +91,9 @@ export const DESCRIPTIONS: Record<string, string> = {
   'sky.nightAuroraSurge': 'How much brighter an aurora grows in the middle of the night.',
   'sky.nightMeteorBurst': 'How busy a meteor shower gets at its height. 1 is an ordinary night.',
   'weather.cloudCoverage': 'How much of the sky the clouds fill.',
+  'weather.pictureSteps': 'How often this device draws weather that travels. 16 is cheaper than 64, and clouds and their shade then move in longer steps. Rain, mist and wet ground are the same either way.',
+  'weather.capCloud': 'How much cloud gathers where high ground lifts the air, so peaks wear a cap. Above 0, rain and snow fall only from cloud overhead. It goes with the planet\'s own low cloud: Mars and the moon get none, the desert about half.',
+  'weather.stormCloud': 'How much cloud a passing storm or front brings with it, as a share of the cap cloud on high ground. It needs cap cloud on and weather that travels.',
   'weather.fogDensity': 'How quickly the distance fades into the air.',
   'weather.lightMap': 'Hills and cliffs further than about 50 metres away take sky light from the ground below them, so the floor of a wide gorge is darker than the ridge above it. 0 is the usual land. If you raise or lower the sea, this shade keeps the old shore until the next world, or until you switch it off and on again.',
   'weather.lightMapFloor': 'The least sky light the shade of far hills may leave on the ground. Higher keeps deep gorges brighter. Changes nothing while the gorge shade is off.',
@@ -171,6 +174,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'post.cloudGround': 'Light bounced up from sunlit ground onto the undersides of clouds, in the ground\'s own colour: bright under clouds over snow, faint over dark rock. 0 leaves clouds as they are. The Mire keeps its dark clouds.',
   'post.cloudStarlight': 'Soft cool blue-silver indirect starlight on clouds on a planet\'s dark side, from ground level and orbit. 0 turns starlight fill off; 1 is the calibrated default.',
   'weather.orographic': 'Coarse planet-scale terrain weather: moisture builds lower, denser cloud banks on windward mountain slopes and clears dry rain shadows in leeward valleys. 0 turns terrain modulation off.',
+  'weather.windTerrain': 'Which way mountain cloud and valley fog face. 1 follows this world\'s own wind: cloud gathers on the slopes it blows against, the far side dries, and a valley open to it holds less fog. 0 is the same fixed direction on every world. Only the host can change it.',
   // The planet seen from high up (issue 607).
   'terrain.limbEase': 'How much the land near the planet\'s edge is rounded off when you see the whole planet from high up, so the outline is smooth instead of a ring of crags. 0 off, 1 full. Nothing changes near the ground or in physics.',
   'terrain.flightRadius': 'How large the planet looks from high above. Set it to 1 to keep the driving view’s radius all the way up.',

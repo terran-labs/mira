@@ -60,6 +60,10 @@ export const SYNOPTIC: readonly SynopticArchetype[] = [
 ]
 const DEFAULT: SynopticArchetype = { lows: [1, 1], lowRadius: 0.24, arms: 2, highs: [1, 1], highRadius: 0.26, fronts: [1, 1], frontWidth: 0.05, cells: NONE, cellRadius: 0.06, background: 0.4, plume: 0 }
 
+/** The most of each kind any planet has: what a shader keeps room for, so that one serves them all (weatherMix.ts). */
+const mostOf = (kind: 'lows' | 'highs' | 'fronts' | 'cells') => Math.max(...[...SYNOPTIC, DEFAULT].map(a => a[kind][1]))
+export const MOST_SYSTEMS = { lows: mostOf('lows'), highs: mostOf('highs'), fronts: mostOf('fronts'), cells: mostOf('cells') }
+
 export const archetypeFor = (look: number): SynopticArchetype => SYNOPTIC[Math.round(look)] ?? DEFAULT
 
 interface Low { x: number; z: number; r: number; arms: number; twist: number; turn: number }
@@ -119,7 +123,8 @@ export function placeSystems(seed: number, look: number, peak?: { x: number; z: 
 
 /**
  * The systems' say at a place (x, z in tile shares, any real number: it wraps), once they have been carried
- * (ox, oz) tile shares on. A plume stays on its peak.
+ * (ox, oz) tile shares on. A plume stays on its peak. weatherMix.ts systemsAt is all of this but the plume again,
+ * for a shader: change both. A test holds them together.
  */
 export function sampleSystems(sys: SynopticSystems, x: number, z: number, out: SynopticSample = { cover: 0, clear: 0, tower: 0, background: 0 }, ox = 0, oz = 0): SynopticSample {
   let cover = 0, tower = 0, clear = 0
