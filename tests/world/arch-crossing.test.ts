@@ -17,6 +17,7 @@ import * as THREE from 'three'
 import {
   applyCarry, archDestinationRoom, archHomeWorld, archReach, archSideOf, captureCarry, checkArchCrossing, createPlateStepper, inArchDoorway, secondsToArch,
 } from '../../src/world/arch/archCrossing'
+import { RoomBuild } from '../../src/build/roomBuild'
 import { archHour, archSun } from '../../src/world/arch/archClock'
 import { archWorldSettings } from '../../src/world/arch/archGround'
 import { buildArchShape } from '../../src/world/arch/archShapes'
@@ -473,6 +474,51 @@ describe('the sequence', () => {
       transit.onGround()
       expect(state.teleports).toBe(0)
     }
+  })
+
+  function welcomed(world: string | null) {
+    const room = new RoomBuild()
+    room.onWelcome(true, world, { send() {}, builder: () => 1, me: () => 2 })
+    const part = (h: string) => room.onPart({ h, w: world, rev: 1, i: 0, n: 1, d: [], ns: [], as: [] })
+    if (world) { part('s'); part('r'); part('c') }
+    return { room, last: () => part('p') }
+  }
+
+  function arrive(roomBuild: RoomBuild, drawn: boolean) {
+    const r = rig({
+      roomBuild, roomReady: () => true, drawn: () => drawn,
+      canDriveOn: () => true, asPictured: () => true, asksRoom: () => false,
+    })
+    r.step(); r.step()
+    r.state.swapped = true
+    r.transit.onGround()
+    r.state.groundReady = true
+    r.step()
+    return r
+  }
+
+  it.each([true, false])('waits for the last part of a welcomed build before release, drawn %s', drawn => {
+    const { room, last } = welcomed('ice:7:3')
+    const { transit, state, step } = arrive(room, drawn)
+    expect(transit.arriving).toBe(true)
+    expect(state.type).toBe(HELD)
+    last()
+    step()
+    expect(state.type).toBe(DYNAMIC)
+    expect(transit.drivingOn).toBe(!drawn)
+    expect(arrive(welcomed(null).room, drawn).state.type).toBe(DYNAMIC)
+  })
+
+  it('bounds a missing build by the room wait and the total hold', () => {
+    const complete = arrive(welcomed('ice:7:3').room, true)
+    complete.step((ARCH_ROOM_WAIT_MS - 1) / 1000)
+    expect(complete.transit.arriving).toBe(true)
+    complete.step(0.002)
+    expect(complete.state.type).toBe(DYNAMIC)
+    const covered = arrive(welcomed('ice:7:3').room, false)
+    covered.step(ARCH_HOLD_LIMIT_MS / 1000)
+    expect(covered.transit.lastHold?.how).toBe('limit')
+    expect(covered.state.type).toBe(DYNAMIC)
   })
 
   it('arrives without the far room when it does not answer', () => {

@@ -40,6 +40,7 @@
  * supplies them (wired in src/main.ts), so the sequence runs in a unit test with stand-ins.
  */
 import * as THREE from 'three'
+import type { RoomBuild } from '../../build/roomBuild'
 import type { QuatLike, Vec3Like } from '../../gear/portal/portalMath'
 import { applyCarry, archReach, archSideOf, captureCarry, checkArchCrossing, createPlateStepper } from './archCrossing'
 import { type ArchCarry, type ArchDestination, type ArchStepPlate, archExitPose, archFacePose, type PortalPose } from './contract'
@@ -111,6 +112,8 @@ export interface ArchTransitHooks {
   drawn?(): boolean
   /** True once the far room has welcomed the player. */
   roomReady(): boolean
+  /** The welcome names any build the room will send. An empty room needs nothing further. */
+  roomBuild?: Pick<RoomBuild, 'heldWorld' | 'ready'>
   /** True while the picture over the screen can follow a camera that moves on. Absent: the vehicle is held until the far world is drawn. */
   canDriveOn?(): boolean
   /** True while the far ground that stands, and all that has been asked for since, is the world in the picture. */
@@ -431,8 +434,15 @@ export class ArchTransit {
     // A second rebuild has its own to build: the time kept is the last.
     if (!drawn) c.drawnAt = 0
     else if (!c.drawnAt) c.drawnAt = now
-    if (!c.roomAt && this.hooks.roomReady()) c.roomAt = now
+    // A welcome may promise a build. Only the last part of that build completes the room.
+    if (!this.hooks.roomReady() || this.waitingForBuild()) c.roomAt = 0
+    else if (!c.roomAt) c.roomAt = now
     return drawn
+  }
+
+  private waitingForBuild(): boolean {
+    const room = this.hooks.roomBuild
+    return !!room && room.heldWorld !== null && !room.ready(room.heldWorld)
   }
 
   /**
@@ -441,7 +451,7 @@ export class ArchTransit {
    * answered in time.
    */
   private mayDriveOn(c: Crossing, elapsed: number): boolean {
-    if (!this.hooks.canDriveOn?.() || !this.hooks.asPictured?.()) return false
+    if (!this.hooks.canDriveOn?.() || !this.hooks.asPictured?.() || this.waitingForBuild()) return false
     return c.roomAt > 0 || elapsed >= ARCH_ROOM_WAIT_MS || !(this.hooks.asksRoom?.(c.destination) ?? true)
   }
 

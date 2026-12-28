@@ -1400,6 +1400,7 @@ async function main(): Promise<void> {
     groundReady: () => terrain.ready !== false,
     drawn: () => archSlot.arch?.farDrawn ?? true,
     roomReady: () => sessionNetwork?.connected === true,
+    roomBuild,
     arrivalSite: () => ({
       pose: (terrain as { worldArchSite?: () => ArchSite | null }).worldArchSite?.()?.pose ?? null,
       heightAt: (x, z) => terrain.heightAt(x, z),
@@ -1420,10 +1421,9 @@ async function main(): Promise<void> {
       ;(terrain as { stagedAtOnce?: boolean }).stagedAtOnce = false
     },
     // Let go before the far world is drawn, where the picture can follow and shows the very ground
-    // that stands. Wait for both halves of a room build, including in public rooms.
+    // that stands. Wait for every part of a room build, including in public rooms.
     canDriveOn: () => archSlot.arch?.canDriveOn === true,
-    asPictured: () => (terrain as { worldArchAsOffered?: boolean }).worldArchAsOffered === true
-      && !(sessionNetwork?.connected && roomBuild.heldWorld !== null && !roomBuild.ready(roomBuild.heldWorld)),
+    asPictured: () => (terrain as { worldArchAsOffered?: boolean }).worldArchAsOffered === true,
     asksRoom: destination => roomBuild.live || !joinedRoom || archDestinationRoom(joinedRoom, currentPlanet().id, destination.recipe)?.shared !== 'public',
     // A ground the room changes now is built in one go, under a paused frame, as when a host changes it in play.
     driveOn: () => { archUnstage(); archSlot.arch?.driveOn() },
