@@ -640,7 +640,7 @@ describe('the sequence', () => {
     const entered = createWorldEntry(() => world)
     const { state, transit, step } = rig({
       begin: () => { room = 'home'; world = 'far'; return true },
-      room: () => room,
+      room: () => room, identity: () => world,
     })
     step(); step()
     runFrames(step, ARCH_HOLD_LIMIT_MS + 100)
@@ -648,11 +648,14 @@ describe('the sequence', () => {
     expect(state.padSeats).toBe(1)
     step(0.1)
     // A fresh entry here would reset the moving vehicle and place it on the new pad.
+    expect(entered(transit.roomGround())).toBe(false)
     world = 'the name in the late welcome'
+    transit.welcome()
     expect(entered(transit.releasedHere)).toBe(false)
+    expect(transit.roomGround()).toBe(true)
     expect(transit.claimArrival()).toBe(true)
-    world = 'another name from home'
-    expect(entered(transit.releasedHere)).toBe(false)
+    world = 'the host takes everyone to another planet'
+    expect(entered(transit.releasedHere)).toBe(true)
     room = 'elsewhere'
     expect(transit.releasedHere).toBe(false)
     room = 'home'
@@ -664,7 +667,7 @@ describe('the sequence', () => {
   it('keeps driving when a late public welcome replaces the pictured planet after the room wait', () => {
     let planet = 'ice|preview'
     const entered = createWorldEntry(() => planet)
-    const { state, transit, step } = rig({ room: () => 'public-ice' })
+    const { state, transit, step } = rig({ room: () => 'public-ice', identity: () => planet })
     step(); step()
     state.swapped = state.groundReady = true
     transit.onGround()
@@ -675,6 +678,8 @@ describe('the sequence', () => {
     state.roomReady = true
     expect(transit.claimArrival()).toBe(true)
     planet = 'ice|another name and seed'
+    state.groundReady = false
+    transit.welcome()
     const vehicle = {
       zorb: { active: false }, restHeight: () => 1,
       body: { translation: () => state.pos, rotation: () => state.rot },
@@ -684,6 +689,30 @@ describe('the sequence', () => {
     seatAfterRebuild(vehicle, terrain, entered(transit.releasedHere), 0)
     expect(state.pos.y).toBeGreaterThan(at.y + 2)
     expect([state.pos.x, state.pos.z, state.lin]).toEqual([at.x, at.z, speed])
+  })
+
+  it('goes to the pad when the host changes planets after the first welcome', () => {
+    for (const matched of [false, true]) {
+      let planet = 'ice'
+      const local = createWorldEntry(() => planet), network = createWorldEntry(() => planet)
+      const { state, transit, step } = rig({ room: () => 'home', identity: () => planet })
+      step(); step()
+      state.swapped = state.groundReady = true
+      transit.onGround()
+      runFrames(step, ARCH_ROOM_WAIT_MS + 200)
+      expect(transit.arriving).toBe(false)
+      state.groundReady = matched
+      if (!matched) planet = 'home'
+      transit.welcome()
+      expect(transit.releasedHere).toBe(!matched)
+      // A host choice can also supersede a welcome whose ground is still being made.
+      planet = 'fire'
+      const pad = new THREE.Vector3(120, 41, 230)
+      const vehicle = { restHeight: () => 1, teleport: (p: THREE.Vector3) => state.pos.copy(p) } as unknown as Parameters<typeof seatAfterRebuild>[0]
+      seatAfterRebuild(vehicle, { heightAt: flat(40), spawnPoint: () => ({ position: pad, heading: 0 }) }, local(transit.releasedHere), 0)
+      expect(state.pos).toEqual(pad)
+      expect(network(transit.roomGround())).toBe(true)
+    }
   })
 
   it('never holds a vehicle past the limit, whatever fails to happen', () => {

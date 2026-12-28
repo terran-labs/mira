@@ -19,7 +19,7 @@ import { initPhysics, RAPIER } from './core/physics'
 import { initializeFrozenResources } from './core/frozenResources'
 import { ResumeSession, RESUME_KEY } from './core/resume'
 import { applyStartWorld, refuseNewerLink } from './core/startWorld'
-import { createWorldEntry, freshVehicle, headingOf, seatAfterRebuild, settleAfterReshape } from './core/worldEntry'
+import { createWorldEntry, freshVehicle, headingOf, seatAfterRebuild, settleAfterReshape, worldIdentity } from './core/worldEntry'
 import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, freshAlpineWorldCode, randomSeed } from './world/planets'
 import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
 import { lobbyTwinsEnabled } from './core/twinPreview'
@@ -1095,6 +1095,7 @@ async function main(): Promise<void> {
         } else if (!universes.onJoinStatus(message)) shell.showRoomNotice(message, [])
       },
       onWelcome: movedTo => {
+        archTransit?.welcome()
         archLink.welcome()
         if (joinedRoom && (proposeAlpineCreation || createdPublicRoom(joinedRoom)?.recipeId === 'alpine')) {
           // Welcome carries the established room's version, even when an old invite omitted it.
@@ -1106,7 +1107,7 @@ async function main(): Promise<void> {
       restoreArrivalPose: offline => archTransit?.claimArrival() === true || linkStart.orSaved(() => !preparedArrival && sessionResume?.restoreOnEntry(offline) === true),
       arrivalStart,
       arrivalHeld: () => archTransit?.arriving === true,
-      arrivalReleased: () => archTransit?.releasedHere === true,
+      arrivalReleased: () => archTransit?.roomGround() === true,
       arrivedByArch: (at, velocity) => exitingArch(archNear(at), at, velocity),
       arrivalDrivesOn: () => archTransit?.drivingOn === true,
       remoteUnseen: () => unseenCars.wait(),
@@ -1242,6 +1243,7 @@ async function main(): Promise<void> {
     }), 'Session resume')
   }
   let preparedArrival = false
+  shell.onChooseWorld = () => archTransit?.cancel()
   shell.onLeaveWorld = () => {
     try { sessionStorage.removeItem(RESUME_KEY) } catch {}
     ufoSession?.cancel()
@@ -1437,6 +1439,7 @@ async function main(): Promise<void> {
     }),
     seatAtPad: () => seatAfterRebuild(slot.current, terrain, true, 0),
     room: () => sessionNetwork?.room,
+    identity: worldIdentity,
     // The far view fills the screen at the crossing and hands back to the real world on release.
     fillView: (on, destination, front, atOnce) => {
       const arch = archSlot.arch

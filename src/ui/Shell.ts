@@ -415,6 +415,7 @@ export class Shell implements System {
   /** What this player has made by hand in a world they are not in yet (#542). */
   handWorkOf?: (planetId: string, seed: number, nameSeed: number | undefined) => HandWork
   onCancelPreconnect?: () => void
+  onChooseWorld?: () => void
   onLeaveWorld?: () => void
   onSwitchPublicWorld?: (recipeId: string, timeOfDay?: number, address?: string, preset?: { seed: number; nameSeed: number }) => boolean
   onPrivateTwin?: (recipeId: string, worldCode: string) => void
@@ -5808,6 +5809,7 @@ export class Shell implements System {
       if (currentPlanet().id === id) return true
       if (!fresh) { this.say('This room controls its world settings.'); return false }
     }
+    this.onChooseWorld?.()
     this.selectedFreshAlpine = fresh
     this.chosenWorld = undefined
     applyPlanet(id, world?.seed, {

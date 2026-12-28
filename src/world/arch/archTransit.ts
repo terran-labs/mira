@@ -134,6 +134,7 @@ export interface ArchTransitHooks {
   seatAtPad(vehicle: TransitVehicle): void
   /** The room we joined, independent of the name its welcome gives the world. */
   room?(): string | undefined
+  identity?(): string
   /**
    * The far view fills the screen (true, at the crossing) or hands back to the real world (false).
    * `front` is the side the driver went in by: true for this world's arch's front. `atOnce`: the
@@ -312,9 +313,27 @@ export class ArchTransit {
   private preparedFor: ArchDestination | null = null
   /** True from the arrival until the net client has asked about it once (`claimArrival`). */
   private unclaimedArrival = false
-  private arrivalRoom?: string
+  private arrival?: { room: string; world?: string; welcomed: boolean }
+
+  /** The first welcome can replace the provisional planet. A later host choice is a new entry. */
+  welcome(): void {
+    const a = this.arrival
+    if (!a || a.welcomed) return
+    if (a.room !== this.hooks.room?.() || this.hooks.groundReady()) { this.arrival = undefined; return }
+    a.welcomed = true
+    a.world = this.hooks.identity?.()
+  }
+
   get releasedHere(): boolean {
-    return !this.crossing && this.arrivalRoom !== undefined && this.arrivalRoom === this.hooks.room?.()
+    const a = this.arrival
+    return !!a && !this.crossing && a.room === this.hooks.room?.() && a.world === this.hooks.identity?.()
+  }
+
+  /** The network listener runs after the local one. Both must see the same arrival for this swap. */
+  roomGround(): boolean {
+    const released = this.releasedHere
+    if (this.arrival && (this.arrival.welcomed || this.arrival.room !== this.hooks.room?.())) this.arrival = undefined
+    return released
   }
 
   /** The last finished crossing's timings, for the hold breakdown. */
@@ -422,7 +441,7 @@ export class ArchTransit {
    * when the far room never answered and so nobody asked about this one.
    */
   cancel(): void {
-    this.arrivalRoom = undefined
+    this.arrival = undefined
     this.unclaimedArrival = false
     const c = this.crossing ?? this.onward
     if (!c) return
@@ -463,7 +482,8 @@ export class ArchTransit {
     this.beginning = false
     // Refused: nothing has been touched, so the vehicle simply drives on where it is.
     if (!begun) { this.shut(destination, 'refused'); return }
-    this.arrivalRoom = this.hooks.room?.()
+    const room = this.hooks.room?.()
+    this.arrival = room ? { room, world: this.hooks.identity?.(), welcomed: false } : undefined
     const bodyType = body.bodyType()
     if (bodyType !== this.hooks.heldBodyType) body.setBodyType(this.hooks.heldBodyType, true)
     this.holdCamera(true)
