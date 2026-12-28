@@ -12,6 +12,7 @@
  * Pure TypeScript with zero Three.js, DOM, or Rapier imports; deterministic across hosts/workers.
  */
 import { type TerrainData, rimRadius } from '../generate'
+import { DiscGrid } from '../discGrid'
 import { rng, subSeed } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
 import { HeightSampler } from '../sampler'
@@ -89,34 +90,19 @@ function clearOfExistingCaverns(
   return true
 }
 
-function clearOfWorldHazards(
-  data: TerrainData,
-  x: number,
-  z: number,
-  allowVolcanoFlank: boolean,
-  minRoadClear: number,
-): boolean {
-  const size = data.size
-  const far = (ox: number, oz: number, r: number) => {
-    const dx = wrapDelta(x, ox, size), dz = wrapDelta(z, oz, size)
-    return dx * dx + dz * dz >= r * r
-  }
-  if (gridRoadDist(data, x, z) < minRoadClear) return false
+type HazardDisc = { x: number; z: number; radius: number }
+
+// The descent tests thousands of points against the same obstacles. Gather
+// their footprints once, using the same clearances as a single point test.
+function clearOfDiscs(data: TerrainData, far: (x: number, z: number, radius: number) => boolean): boolean {
   const v = data.layout.volcano
   const lake = data.lava.lake
   const lakeX = lake ? lake.x : v.x
   const lakeZ = lake ? lake.z : v.z
   const lakeR = Math.max(lake ? lake.radius : 0, v.calderaRadius)
   if (!far(lakeX, lakeZ, lakeR + VOLCANO_CALDERA_WALL_CLEARANCE + 2)) return false
-  if (!allowVolcanoFlank && !far(v.x, v.z, rimRadius(v) * 1.9 + 50)) return false
   for (const p of data.lava.pools) if (!far(p.x, p.z, p.radius + 30)) return false
   for (const r of data.lava.rivers) {
-    const pad = r.cascade ? 48 : 34
-    const b = r.bounds
-    if (x >= b.minX - pad && x <= b.maxX + pad && z >= b.minZ - pad && z <= b.maxZ + pad) {
-      const minR = r.cascade ? r.width * 0.5 + 42 : r.width * 0.5 + 28
-      if (distanceToPolylineCapped(r.points, false, x, z, minR) < minR) return false
-    }
     if (r.source && !far(r.source.x, r.source.z, r.source.radius + 30)) return false
     if (r.pool && !far(r.pool.x, r.pool.z, r.pool.radius + 30)) return false
   }
@@ -126,6 +112,51 @@ function clearOfWorldHazards(
   for (const a of data.arches ?? []) if (!far(a.x, a.z, a.halfSpan + 54)) return false
   for (const sb of data.spaceBases ?? []) if (shapedGround(sb).some(d => !far(d.x, d.z, d.r + 50))) return false
   for (const cave of data.caves ?? []) if (!far(cave.x, cave.z, cave.clearRadius + 30)) return false
+  return true
+}
+
+function descentObstacles(data: TerrainData): DiscGrid<HazardDisc> {
+  const grid = new DiscGrid<HazardDisc>(data.size)
+  clearOfDiscs(data, (x, z, radius) => {
+    grid.add(x, z, radius, { x, z, radius })
+    return true
+  })
+  return grid
+}
+
+function clearOfWorldHazards(
+  data: TerrainData,
+  x: number,
+  z: number,
+  allowVolcanoFlank: boolean,
+  minRoadClear: number,
+  discs?: DiscGrid<HazardDisc>,
+): boolean {
+  if (gridRoadDist(data, x, z) < minRoadClear) return false
+  const size = data.size
+  if (discs) {
+    for (const d of discs.near(x, z)) {
+      const dx = wrapDelta(x, d.x, size), dz = wrapDelta(z, d.z, size)
+      if (dx * dx + dz * dz < d.radius * d.radius) return false
+    }
+  } else if (!clearOfDiscs(data, (ox, oz, r) => {
+    const dx = wrapDelta(x, ox, size), dz = wrapDelta(z, oz, size)
+    return dx * dx + dz * dz >= r * r
+  })) return false
+  if (!allowVolcanoFlank) {
+    const v = data.layout.volcano
+    const dx = wrapDelta(x, v.x, size), dz = wrapDelta(z, v.z, size)
+    const radius = rimRadius(v) * 1.9 + 50
+    if (dx * dx + dz * dz < radius * radius) return false
+  }
+  for (const r of data.lava.rivers) {
+    const pad = r.cascade ? 48 : 34
+    const b = r.bounds
+    if (x >= b.minX - pad && x <= b.maxX + pad && z >= b.minZ - pad && z <= b.maxZ + pad) {
+      const minR = r.cascade ? r.width * 0.5 + 42 : r.width * 0.5 + 28
+      if (distanceToPolylineCapped(r.points, false, x, z, minR) < minR) return false
+    }
+  }
   return true
 }
 
@@ -585,6 +616,7 @@ export function extendCavernDescent(
   // Stay safely above sea level (y = 0) plus storm wave crest clearance so the deep chamber stays dry.
   const minimumFloor = WAVE_MAX_AMPLITUDE + 2.5
   const world = { x: 0, z: 0 }
+  const obstacles = descentObstacles(data)
 
   const runs = [longRun, longRun - 16, longRun - 32, 34, 24]
   const grades = [0.20, 0.14, 0.08, 0.04]
@@ -655,7 +687,7 @@ export function extendCavernDescent(
                 // Too much cover can improve when the floor rises. Too
                 // little cannot, and the same plan still hits the same hazards.
                 if (cover > 260) { covered = false; break }
-                if (cover < headroom + 6 || !clearOfWorldHazards(data, world.x, world.z, false, BURROW_ROAD_CLEARANCE)) {
+                if (cover < headroom + 6 || !clearOfWorldHazards(data, world.x, world.z, false, BURROW_ROAD_CLEARANCE, obstacles)) {
                   pt.blocked.add(side * bend)
                   covered = false
                   break
@@ -1428,7 +1460,6 @@ function findSingleHillsideBurrow(
       const slope = Math.sqrt(slopeSq)
       const dirX = gx / slope, dirZ = gz / slope
 
-      if (!approachDrivable(s, x, z, dirX, dirZ, g - 0.3)) continue
       cand.x = x; cand.z = z; cand.y = g - 0.3; cand.dirX = dirX; cand.dirZ = dirZ
 
       // Drivable gentle entrance approach apron (<= 24 deg grade, dry, no mound in front).
@@ -1472,6 +1503,8 @@ function findSingleHillsideBurrow(
         }
         if (!ok) continue
 
+        // Both bends share the approach. Walk it only if the hill can hold the room.
+        if (!approachDrivable(s, x, z, dirX, dirZ, cand.y)) break
         const checkPts: { x: number; z: number }[] = []
         for (let ls = -cand.apron; ls <= cand.length + cand.chamberLong + 4 && ok; ls += 10) {
           const sc = Math.max(-cand.apron, Math.min(cand.length, ls))
@@ -1589,7 +1622,7 @@ function findThroughHillBurrow(
       const sideR = s.heightAt(x + dirZ * 8, z - dirX * 8)
       if (Math.abs(sideL - gA) > 7.5 || Math.abs(sideR - gA) > 7.5) continue
 
-      if (!approachDrivable(s, x, z, dirX, dirZ, gA - 0.3)) continue
+      let entryChecked = false
       cand.x = x; cand.z = z; cand.y = gA - 0.3; cand.dirX = dirX; cand.dirZ = dirZ
 
       for (let L = spec.minLen; L <= spec.maxLen; L += 10) {
@@ -1610,6 +1643,10 @@ function findThroughHillBurrow(
         if (Math.abs(gB - 0.3 - out8) / 8 > MAX_BURROW_ENTRY_GRADE) continue
         if (Math.abs(gB - 0.3 - out16) / 16 > MAX_BURROW_ENTRY_GRADE) continue
 
+        if (!entryChecked) {
+          if (!approachDrivable(s, x, z, dirX, dirZ, cand.y)) break
+          entryChecked = true
+        }
         cand.length = L
         // The exit mouth faces back along -dir: its approach lies beyond it.
         if (!approachDrivable(s, exX, exZ, -dirX, -dirZ, gB - 0.3)) continue

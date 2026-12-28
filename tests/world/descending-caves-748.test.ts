@@ -34,6 +34,13 @@ function site(seed = 748, hillHeight = 125) {
 }
 
 describe('descending hillside caverns and cathedral grottoes (#748)', () => {
+  it('keeps a deep pocket out of the landing area even when the pad is several grid squares away', () => {
+    const { data, sampler, cavern } = site(748, 95)
+    expect(extendCavernDescent(data, sampler, cavern, []).descent).toBeDefined()
+    data.layout.spawns.push({ x: 194, z: 9, dirX: 1, dirZ: 0 })
+    expect(extendCavernDescent(data, sampler, cavern, [])).toBe(cavern)
+  })
+
   it('keeps the same deep gallery by taking a gentler grade under a high ridge', () => {
     // A lower floor puts too much rock over the deep pocket on the high ridge.
     // Rejecting that footprint for every grade would shorten or lose the gallery.
