@@ -154,6 +154,8 @@ import { type AccessGrid } from './caves/skyAccessParams'
 import { beginSkyAccess, fillSkyAccess, followSkyAccess, nearestUnbuilt, setSkyAccessGrids } from './caves/skyAccessNodes'
 import { buildFireHistory } from './fireHistory'
 import { fireHistoryOwner, releaseFireHistory, setFireHistory, terrainFireHistory } from './fireHistoryShading'
+import { buildFireFissures } from './fireFissures'
+import { releaseFireFissures, setFireFissures } from './volcanicRifts'
 import { type WaterBodyProperties, type WaterProbe, type WaterWorld, waterBodiesFor, waterPropertiesAt } from '../water/waterProperties'
 import { INLAND_BODY, SEA_BODY, localWaterFieldAt, type LocalWaterField } from '../water/localSurface'
 import type { FloraWheel, FloraWheels } from './springFlora'
@@ -263,6 +265,14 @@ export class ProceduralTerrain implements Terrain {
     setFireHistory(data.fireHistory, this)
   }
 
+  /** Fire's fissures (#898) come with the world from its generation; a world made without that pass traces them here. */
+  private syncFireFissures(): void {
+    const data = this.data
+    if (this.disposed || !data) return
+    if (data.fireFissures === undefined) data.fireFissures = buildFireFissures(data)
+    setFireFissures(data.fireFissures, this)
+  }
+
   private makeMeshes(): TerrainMeshes {
     return drain(this.meshSteps(false))
   }
@@ -282,6 +292,7 @@ export class ProceduralTerrain implements Terrain {
     look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
     look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
     this.syncFireHistory()
+    this.syncFireFissures()
     if (this.look.coverShade) look.setCoverShade(this.look.coverShade)
     look.setDetail(this.detail)
     this.lightLake()
@@ -625,6 +636,7 @@ export class ProceduralTerrain implements Terrain {
     yield
     this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
     this.syncFireHistory()
+    this.syncFireFissures()
     yield
     this.meshes = yield* this.meshSteps(true)
     game.scene.add(this.meshes.group)
@@ -1841,6 +1853,7 @@ export class ProceduralTerrain implements Terrain {
     this.lightLake()
     this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
     this.syncFireHistory()
+    this.syncFireFissures()
     stage(ready ? 'adopt worker heights' : 'generate')
     const colliderStart = longFrames.start()
     try {
@@ -3355,6 +3368,7 @@ export class ProceduralTerrain implements Terrain {
     this.unsubscribe?.()
     this.unsubscribeSeaLevel?.()
     releaseFireHistory(this)
+    releaseFireFissures(this)
     this.building = 0
     this.useWorkerCaves(null)
     this.worker?.terminate(); this.worker = null

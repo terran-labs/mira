@@ -49,6 +49,7 @@ import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, LOOK_ALPINE, alpineRevision, h
 import { crownHeight, crownReach, hasGlassCrown, massifRelief } from './massif'
 import { graniteBench } from './alpineGranite'
 import type { FireHistory } from './fireHistory'
+import { type FireFissures, fireFissuresPass } from './fireFissures'
 import { LOOK_BADLANDS, LOOK_KALRAITH, badlandsProvinces, kalraithObsidianGeology, obsidianCleavageProfile, type BadlandsProvinces, type KalraithObsidianGeology } from './regionalGeology'
 import { tileSize } from '../../../shared/protocol'
 import { type Isle, type Peak, isleMask, peaksHeight, peaksVolcanic, placeIsles, placePeaks, wrapDelta } from './landforms'
@@ -376,6 +377,8 @@ export interface TerrainData {
    * trial layer is turned up; undefined until then, null on every other world. See fireHistory.ts.
    */
   fireHistory?: FireHistory | null
+  /** Fire's fissures and lava lines (#898), traced on the finished ground; null on every other world. See fireFissures.ts. */
+  fireFissures?: FireFissures | null
   /** Pre-finalization Glacial road/terrain snapshot so flora RNG stays stable across workers (#1325). */
   baselineFlora?: BaselineTerrainSnapshot
   /** Milliseconds spent in each pass, for profiling. */
@@ -1981,7 +1984,7 @@ export const ridgeSmoothPass: TerrainPass = {
  * import this one: resolving at call time keeps the import cycle harmless.
  */
 export function defaultPasses(): TerrainPass[] {
-  return [shapePass, alpineGeomorphPass, ridgeSmoothSnapshotPass, roadsPass, ridgeSmoothPostRoadSnapshotPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, connectRampRoadsPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, forestPass, ridgeSmoothPass]
+  return [shapePass, alpineGeomorphPass, ridgeSmoothSnapshotPass, roadsPass, ridgeSmoothPostRoadSnapshotPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, connectRampRoadsPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, forestPass, ridgeSmoothPass, fireFissuresPass]
 }
 
 /**

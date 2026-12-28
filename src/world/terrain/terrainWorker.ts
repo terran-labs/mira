@@ -89,6 +89,7 @@ scope.onmessage = event => {
     const transfer: Transferable[] = [data.heights.buffer, data.volcanic.buffer, data.roadDist.buffer, data.trees.buffer]
     if (data.treeOriginalSlots) transfer.push(data.treeOriginalSlots.buffer)
     if (data.treePlan) transfer.push(data.treePlan.buffer)
+    if (data.fireFissures) transfer.push(data.fireFissures.field.buffer)
     if (realHoles) transfer.push(...realHoleTransfers(realHoles))
     if (rtin) transfer.push(...rtinTransfers(rtin))
     const forCaves = caves !== undefined && data.caverns?.length ? keepForCaves(data) : null

@@ -1,0 +1,235 @@
+// #898 Fire's fissures. The bug these catch: the mountains' glow was a lattice of joints at fixed
+// spacings, the same on every face of every mountain ("checkerboard flame lines", the owner,
+// 27 December 2026). What must stay true of the traced lines: no two cross; lava never runs uphill;
+// most of a mountain is dark and many mountains are wholly dark; nothing repeats at a spacing; the
+// same seed gives the same lines; the field the ground reads joins across the world's edge and
+// tells the true distance to a line.
+import { beforeAll, describe, expect, it } from 'vitest'
+import { applyPlanet } from '../../src/world/planets'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { generateTerrain, terrainChecksum, type TerrainData } from '../../src/world/terrain/generate'
+import {
+  buildFireFissures, fissureAt, fissureHalfWidth, type FireFissures, type FissureLine,
+} from '../../src/world/terrain/fireFissures'
+import { wrapDelta } from '../../src/world/terrain/landforms'
+
+/** The owner's world of 27 December, and the two others every Fire study is judged on. */
+const SEEDS = [333581, 805284, 982014]
+const worlds = new Map<number, TerrainData>()
+const fissures = (seed: number): FireFissures => worlds.get(seed)!.fireFissures!
+
+beforeAll(() => {
+  for (const seed of SEEDS) {
+    applyPlanet('volcanic', seed, { source: 'preset' })
+    worlds.set(seed, generateTerrain(seed, currentTerrainSettings()))
+  }
+}, 240000)
+
+type Seg = { ax: number; az: number; bx: number; bz: number; line: number; end: boolean }
+function segments(f: FireFissures): Seg[] {
+  const out: Seg[] = []
+  f.lines.forEach((l, line) => {
+    const p = l.points
+    for (let s = 0; s + 4 < p.length; s += 4) out.push({ ax: p[s], az: p[s + 2], bx: p[s + 4], bz: p[s + 6], line, end: s + 8 >= p.length })
+  })
+  return out
+}
+const lengthOf = (l: FissureLine): number => {
+  let sum = 0
+  for (let s = 0; s + 4 < l.points.length; s += 4) sum += Math.hypot(l.points[s + 4] - l.points[s], l.points[s + 6] - l.points[s + 2])
+  return sum
+}
+/** Ground area that glows along a line: its width at each step's heat, times the step. */
+const glowArea = (l: FissureLine): number => {
+  let sum = 0
+  const sign = l.kind === 'flow' ? -1 : 1
+  for (let s = 0; s + 4 < l.points.length; s += 4) {
+    const heat = (l.points[s + 3] + l.points[s + 7]) / 2
+    sum += Math.hypot(l.points[s + 4] - l.points[s], l.points[s + 6] - l.points[s + 2]) * 2 * fissureHalfWidth(sign * heat)
+  }
+  return sum
+}
+
+/**
+ * How periodic the lines are along straight walks over the mountains: for each walk with six or more
+ * crossings, the largest share of crossings that have another one the same distance on (2 m bins,
+ * 6 to 80 m). A comb of joints scores near 1; lines that merely happen to be there score low.
+ */
+function repeatScore(f: Pick<FireFissures, 'mountains'>, lit: (x: number, z: number) => boolean): { walks: number; busy: number; worst: number; mean: number } {
+  let walks = 0, busy = 0, worst = 0, sum = 0
+  for (const m of f.mountains) for (let a = 0; a < 6; a++) {
+    const dx = Math.cos(a * Math.PI / 6 + 0.2), dz = Math.sin(a * Math.PI / 6 + 0.2)
+    for (const off of [-60, 0, 60]) {
+      walks++
+      const hits: number[] = []
+      let was = false
+      for (let t = -150; t <= 150; t += 0.25) {
+        const on = lit(m.x + dx * t - dz * off, m.z + dz * t + dx * off)
+        if (on && !was) hits.push(t)
+        was = on
+      }
+      if (hits.length < 6) continue
+      busy++
+      const bins = new Uint16Array(40)
+      for (let i = 0; i < hits.length; i++) for (let j = i + 1; j < hits.length; j++) {
+        const d = hits[j] - hits[i]
+        if (d >= 6 && d < 80) bins[Math.floor(d / 2)]++
+      }
+      const score = Math.max(...bins) / hits.length
+      worst = Math.max(worst, score)
+      sum += score
+    }
+  }
+  return { walks, busy, worst, mean: busy ? sum / busy : 0 }
+}
+
+/** The lattice this work replaced (volcanicRifts.ts `joint` at 5c0eab7dd), with a plain warp for its noise. */
+function oldLattice(x: number, z: number): boolean {
+  const fold = (n: number) => Math.abs(n - Math.floor(n) - 0.5)
+  const y = 40, warp = 3 * Math.sin(x * 0.031) + 2.2 * Math.sin(z * 0.043 + 1)
+  const u = 0.82 * x + 0.41 * y + 0.57 * z + warp, v = -0.57 * x + 0.73 * y + 0.82 * z - 0.56 * warp
+  const across = u + fold(v * 0.16) * 2.8 + fold(v * 0.53) * 0.71, branch = v + fold(u * 0.23) * 1.85
+  return Math.min(13 * fold(across / 13), 34 * fold(branch / 19)) < 0.35
+}
+
+describe("Fire's fissures", () => {
+  it('are traced with the world, the same every time, and move nothing', () => {
+    for (const seed of SEEDS) {
+      const data = worlds.get(seed)!, f = fissures(seed)
+      expect(f, `seed ${seed}`).toBeTruthy()
+      const before = terrainChecksum(data)
+      const again = buildFireFissures(data)!
+      expect(terrainChecksum(data)).toBe(before)
+      expect(again.field).toEqual(f.field)
+      expect(again.lines.map(l => [...l.points])).toEqual(f.lines.map(l => [...l.points]))
+      for (const v of f.field) if (!Number.isFinite(v)) throw new Error(`seed ${seed}: a field value is not finite`)
+      const streams = f.lines.filter(l => l.stream).length
+      console.log(`seed ${seed}: ${f.mountains.length} mountains, ${f.lines.length - streams} fissure segments, ${streams} streams, traced in ${data.timings.fireFissures.toFixed(1)} ms`)
+    }
+    // Every one of the three has something to show; a dark planet would pass every other test here.
+    for (const seed of SEEDS) expect(fissures(seed).lines.length, `seed ${seed}`).toBeGreaterThan(2)
+  })
+
+  it('are absent on every other world', () => {
+    applyPlanet('desert', 7, { source: 'preset' })
+    expect(generateTerrain(7, currentTerrainSettings()).fireFissures).toBeNull()
+  })
+
+  it('never cross one another', () => {
+    for (const seed of SEEDS) {
+      const f = fissures(seed), segs = segments(f)
+      for (let i = 0; i < segs.length; i++) for (let j = i + 1; j < segs.length; j++) {
+        const a = segs[i], b = segs[j]
+        if (a.line === b.line) continue
+        // The other segment brought beside this one across the world's edge.
+        const cx = a.ax + wrapDelta(b.ax, a.ax, f.size), cz = a.az + wrapDelta(b.az, a.az, f.size)
+        const dx = cx + (b.bx - b.ax), dz = cz + (b.bz - b.az)
+        if (Math.abs(cx - a.ax) > 40 || Math.abs(cz - a.az) > 40) continue
+        const d1 = (a.bx - a.ax) * (cz - a.az) - (a.bz - a.az) * (cx - a.ax), d2 = (a.bx - a.ax) * (dz - a.az) - (a.bz - a.az) * (dx - a.ax)
+        const d3 = (dx - cx) * (a.az - cz) - (dz - cz) * (a.ax - cx), d4 = (dx - cx) * (a.bz - cz) - (dz - cz) * (a.bx - cx)
+        if (d1 * d2 < 0 && d3 * d4 < 0) throw new Error(`seed ${seed}: lines ${a.line} and ${b.line} cross near ${a.ax.toFixed(0)}, ${a.az.toFixed(0)}`)
+      }
+    }
+  })
+
+  it('lava runs downhill, cools on the way and ends', () => {
+    for (const seed of SEEDS) {
+      const f = fissures(seed)
+      for (const [index, l] of f.lines.entries()) {
+        const p = l.points, last = p.length - 4
+        if (!l.stream) {
+          // A fissure segment is a lens: closed at both ends.
+          expect(p[3], `seed ${seed} line ${index} start`).toBeLessThan(0.02)
+          expect(p[last + 3], `seed ${seed} line ${index} end`).toBeLessThan(0.02)
+          continue
+        }
+        for (let s = 0; s + 4 < p.length; s += 4) {
+          if (p[s + 5] > p[s + 1] + 0.3) throw new Error(`seed ${seed} stream ${index} climbs ${(p[s + 5] - p[s + 1]).toFixed(2)} m at step ${s / 4}`)
+          if (p[s + 7] > p[s + 3] + 1e-6) throw new Error(`seed ${seed} stream ${index} heats up along its way at step ${s / 4}`)
+        }
+        expect(p[1] - p[last + 1], `seed ${seed} stream ${index} fall`).toBeGreaterThan(1)
+        // It ends cold on its own, or in another stream.
+        if (l.joins < 0) expect(p[last + 3]).toBeLessThan(0.02)
+        else expect(f.lines[l.joins].stream).toBe(true)
+        expect(l.parent).toBeGreaterThanOrEqual(0)
+      }
+    }
+  })
+
+  it('leave most of every mountain dark, and many mountains wholly dark', () => {
+    let mountains = 0, dark = 0, faces = 0, darkFaces = 0
+    for (const seed of SEEDS) {
+      const f = fissures(seed)
+      f.mountains.forEach((m, mi) => {
+        const own = f.lines.filter(l => l.mountain === mi)
+        mountains++
+        if (!own.length) dark++
+        const area = own.reduce((sum, l) => sum + glowArea(l), 0), share = area / (Math.PI * m.radius * m.radius)
+        // Plan area: under 3 percent of the mountain glows, however busy it is.
+        expect(share, `seed ${seed} mountain ${mi} at ${m.x.toFixed(0)}, ${m.z.toFixed(0)}`).toBeLessThan(0.03)
+        // Six faces round the summit: which of them carry any line at all.
+        const lit = new Set<number>()
+        for (const l of own) for (let s = 0; s < l.points.length; s += 4) {
+          const a = Math.atan2(wrapDelta(l.points[s + 2], m.z, f.size), wrapDelta(l.points[s], m.x, f.size))
+          lit.add(Math.floor(((a + Math.PI) / (2 * Math.PI)) * 6) % 6)
+        }
+        faces += 6
+        darkFaces += 6 - lit.size
+        expect(own.reduce((sum, l) => sum + lengthOf(l), 0), `seed ${seed} mountain ${mi} length of lines`).toBeLessThan(2600)
+      })
+    }
+    console.log(`${dark} of ${mountains} mountains dark, ${darkFaces} of ${faces} faces dark`)
+    expect(dark / mountains).toBeGreaterThanOrEqual(1 / 3)
+    expect(darkFaces / faces).toBeGreaterThanOrEqual(1 / 3)
+    // And not a dark planet either.
+    expect(dark / mountains).toBeLessThan(0.75)
+  })
+
+  it('repeat at no spacing, where the old lattice did', () => {
+    for (const seed of SEEDS) {
+      const f = fissures(seed), read = { distance: 0, heat: 0 }
+      const now = repeatScore(f, (x, z) => {
+        fissureAt(f, x, z, read)
+        return Math.abs(read.heat) > 0.02 && read.distance < Math.max(0.35, fissureHalfWidth(read.heat))
+      })
+      const old = repeatScore(f, oldLattice)
+      console.log(`seed ${seed}: walks ${now.walks}; old lattice busy ${old.busy}, mean ${old.mean.toFixed(2)}; traced busy ${now.busy}, worst ${now.worst.toFixed(2)}`)
+      // The measure has teeth: the lattice fails it on nearly every walk.
+      expect(old.busy / old.walks).toBeGreaterThan(0.9)
+      expect(old.mean).toBeGreaterThan(0.5)
+      // The traced lines: few walks meet six lines at all, and none of those is a comb.
+      expect(now.busy / now.walks).toBeLessThan(0.05)
+      expect(now.worst).toBeLessThan(0.5)
+    }
+  })
+
+  it('the field the ground reads tells the distance to a line, across the edge of the world too', () => {
+    for (const seed of SEEDS) {
+      const f = fissures(seed), read = { distance: 0, heat: 0 }
+      let checked = 0, worstOn = 0, worstOff = 0
+      for (const l of f.lines) {
+        const p = l.points
+        for (let s = 4; s + 8 < p.length; s += 4) {
+          const heat = (p[s + 3] + p[s + 7]) / 2
+          if (heat < 0.25) continue
+          const mx = (p[s] + p[s + 4]) / 2, mz = (p[s + 2] + p[s + 6]) / 2
+          const ex = p[s + 4] - p[s], ez = p[s + 6] - p[s + 2], el = Math.hypot(ex, ez)
+          for (const [ox, oz] of [[0, 0], [f.size, 0], [0, -f.size], [-f.size, f.size]]) {
+            fissureAt(f, mx + ox, mz + oz, read)
+            worstOn = Math.max(worstOn, read.distance)
+            expect(Math.abs(read.heat)).toBeGreaterThan(heat * 0.6)
+            expect(Math.sign(read.heat)).toBe(l.kind === 'flow' ? -1 : 1)
+          }
+          // Two metres to the side the ground must read about two metres, or the line's width would wander.
+          fissureAt(f, mx - ez / el * 2, mz + ex / el * 2, read)
+          worstOff = Math.max(worstOff, Math.abs(read.distance - 2))
+          checked++
+        }
+      }
+      console.log(`seed ${seed}: ${checked} places; on a line the field reads at most ${worstOn.toFixed(2)} m, two metres off it errs by at most ${worstOff.toFixed(2)} m`)
+      expect(checked).toBeGreaterThan(20)
+      expect(worstOn).toBeLessThan(0.4)
+      expect(worstOff).toBeLessThan(1)
+    }
+  })
+})

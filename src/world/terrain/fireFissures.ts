@@ -382,7 +382,7 @@ export function buildFireFissures(data: TerrainData): FireFissures | null {
       const near = neighbour(tx, tz, 2.5, line => line === index || (line === parent && !far) || (lines[line].family === fam && !lines[line].stream && !far))
       if (near >= 0) {
         const other = lines[near]
-        if (other.stream && lines.length > index - 0) {
+        if (other.stream) {
           // Its nearest point becomes this stream's last.
           let best = -1, bestD = Infinity
           for (let s = 0; s < other.points.length; s += 4) {
