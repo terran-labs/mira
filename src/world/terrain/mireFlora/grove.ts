@@ -5,6 +5,7 @@ import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { nearestImage, wrapCoord } from '../../../../shared/wrap'
 import type { RAPIER } from '../../../core/physics'
 import { qualityBudget, qualityLevel, resolvedQualityProfile } from '../../../core/quality'
+import { LodRing } from '../../lod/lodRing'
 import { lodLevelMesh, placeLod, uploadLod, type LodLevelMesh } from '../../lod/lodInstances'
 import { LOD_REFERENCE_FOV, lodEdge, LodField, lodViewFactor, registerLodKind, solidMask } from '../../lod/lodTransitions'
 import {
@@ -25,6 +26,7 @@ import { padMovers } from '../padMovers'
 import { paintVeins, surface } from './surface'
 import type { FloraWheels } from '../springFlora'
 import { lobeSites } from './lobeSites'
+import { MIRE_PHONE_REACH, MIRE_DESKTOP_REACH } from './reach'
 import { lobeSurface } from './lobeSurface'
 import { lobeGrove } from './lobeGrove'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
@@ -154,20 +156,26 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
   const sites = mireSites(sampler, level, grottos)
   if (!sites.length) return null
   const size = sampler.data.size, atlas = paintVeins(802)
-  const masked = solidMask(resolvedQualityProfile() === 'mobile'), skin = surface(atlas, masked)
+  const masked = solidMask(resolvedQualityProfile() === 'mobile'), skin = surface(atlas, false)
   // Pads and lotuses ride the drawn water, which the land plants' shader has no need to read.
-  const afloat = surface(atlas, masked, skin), floats = (kind: Kind) => kind === 'lotus' || kind === 'pad'
+  const afloat = surface(atlas, false, skin), floats = (kind: Kind) => kind === 'lotus' || kind === 'pad'
+  const ring = new LodRing()
+  const landEdge = () => surface(atlas, true, undefined, skin).material
+  const waterEdge = () => surface(atlas, true, skin).material
   const batches = new Map<Kind, { levels: LodLevelMesh[]; bounds: T.Sphere }>()
   for (const kind of species) {
     const capacity = sites.filter(p => p.kind === kind).length
     if (!capacity) continue
     const mat = (floats(kind) ? afloat : skin).material
     const tiers = ([0, 1, 2] as const).map(i => lodLevelMesh(i === 0 ? growTimber(grow, kind) : grow(kind, i, 802), mat, capacity,
-      'Mire flora ' + kind + ' ' + levels[i], { tinted: false, masked }))
+      'Mire flora ' + kind + ' ' + levels[i], { tinted: false, masked: false }))
     const shape = tiers[0].mesh.geometry
     shape.computeBoundingSphere()
     batches.set(kind, { levels: tiers, bounds: shape.boundingSphere! })
-    for (const b of tiers) scene.add(b.mesh)
+    for (const b of tiers) {
+      scene.add(b.mesh)
+      ring.add(b, floats(kind) ? waterEdge : landEdge, masked)
+    }
   }
   const all = [...batches.values()].flatMap(b => b.levels)
   const items = sites.map((p, index) => {
@@ -226,7 +234,9 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
     x, y, z, radius: (kind === 'ripple' ? .74 : 1.1) * scale,
     height: (kind === 'ripple' ? 1.6 : 5.7) * scale,
   })), springPlants)
-  const cups = lobes.length ? lobeGrove(scene, lobes, size, lobeSurface(atlas, skin, masked), { field: new LodField(MIRE_LOD, lobes.length), masked }, physics.floraSprings) : null
+  const cups = lobes.length ? lobeGrove(scene, lobes, size, lobeSurface(atlas, skin, false), {
+    field: new LodField(MIRE_LOD, lobes.length), masked, edgeMaterial: () => lobeSurface(atlas, skin, true),
+  }, physics.floraSprings) : null
   const CELL = 32
   const cellsPerSide = Math.max(1, Math.round(size / CELL))
   const half = size * 0.5
@@ -287,10 +297,12 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
         skin.daylight.value = T.MathUtils.clamp(sun * 5, 0, 1)
       }
       const small = resolvedQualityProfile() === 'mobile' || qualityLevel.value <= 2
-      const far = small ? 111 : 210, farSq = far * far
+      const far = small ? MIRE_PHONE_REACH : MIRE_DESKTOP_REACH, farSq = far * far
       view.small = small
       view.detail = qualityBudget(resolvedQualityProfile()).detail
       const reaches = MIRE_LOD.reaches(), zoom = lodViewFactor(fov)
+      ring.start(scene)
+      ring.reset()
       for (const b of all) b.mesh.count = 0
       ordered.length = 0
       const visit = (list: typeof items) => {
@@ -301,7 +313,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
           item.z = nearestImage(p.z, eye.z, size)
           if (item.pad) { item.x += item.pad.ox; item.z += item.pad.oz }
           item.d = (item.x - eye.x) ** 2 + (item.z - eye.z) ** 2 + (p.y - eye.y) ** 2
-          if (item.d <= farSq) ordered.push(item)
+          if (item.d < farSq) ordered.push(item)
         }
       }
       const span = Math.ceil((far + 16) / CELL)
@@ -330,16 +342,17 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
           // At rest here: the drawn waves lift it where it is drawn (surface.ts).
           if (dt > 0) item.y = water + .035
         }
-        // The last stretch before the end of the reach shrinks a plant into the ground or the water.
-        const scale = p.scale * lodEdge(distance, far)
+        const scale = p.scale
         composeTiltedMatrix(matrix, x, item.y - .12 * (pad?.sink ?? 0), z, p.yaw + (pad?.turn ?? 0), scale, scale, scale, item.tilt)
         if (frustum && !frustum.intersectsSphere(sphere.copy(item.bounds).applyMatrix4(matrix))) continue
         field.step(item.index, distance * zoom / item.size, dt, reaches)
-        placeLod(item.tiers, field, item.index, matrix, null)
+        placeLod(item.tiers, field, item.index, matrix, null, lodEdge(distance, far, item.index))
       }
       for (const b of all) uploadLod(b)
+      ring.upload()
     },
     dispose() {
+      ring.clear()
       cups?.dispose()
       physics.dispose()
       for (const warmMesh of warmMeshes.splice(0)) {
