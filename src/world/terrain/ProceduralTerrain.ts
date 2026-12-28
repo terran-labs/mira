@@ -2212,12 +2212,13 @@ export class ProceduralTerrain implements Terrain {
   } | undefined> {
     let publishIce: (() => void) | undefined
     if (this.seaIsIce(data) && (!data.shaped || data.made)) {
-      const leads = new LeadKeeper(), previous = data.worldArch
-      data.worldArch = site
+      // Reserve the site on the ground the keeper plans against, as seatWorldArch will at the swap.
+      const leads = new LeadKeeper(), made = data.made ?? data, previous = made.worldArch
+      made.worldArch = site
       try {
         yield* leads.syncSteps(data, this.version + 1, true)
         publishIce = yield* this.leadSteps(data, leads)
-      } finally { data.worldArch = previous }
+      } finally { made.worldArch = previous }
     }
     const [x, , z] = atOnce ? site.pose.p : [0, 0, 0], { cell } = data
     const colliders = yield* terrainColliderSteps(this.game.world, data, Math.round(x / cell) * cell, Math.round(z / cell) * cell, true)
