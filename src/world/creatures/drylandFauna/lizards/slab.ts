@@ -52,18 +52,21 @@ export function slabSolids(ctx: Pick<WorldFaunaContext,'game'|'data'>, sites: re
     }
     hull([ramp.head,ramp.foot].flatMap(({u,h}) =>
       [-1,1].flatMap(s => [u,h,s*ramp.width/2,u,-.52,s*ramp.width/2])))
-    // The four spurs and their low toes project beyond the surveyed
-    // rim. One smooth convex flank on each side runs back into the
-    // cliff, so a tyre cannot enter the seams between the stones.
-    const inside=ramp.width/2
+    // The slope sets the height of the small forward stones. Stay
+    // inside their shoulders, clear of the path and the wind-cut necks.
+    const inner=ramp.width/2
+    const lip=(u:number)=>deck+(ramp.foot.h-deck)*(u-ramp.head.u)/(ramp.foot.u-ramp.head.u)
     for (const s of [-1,1]) {
-      // Taper in plan. A bevel running from the toe to the cap
-      // catches the suspension as a second ramp and lifts the Buggy.
-      const edge=[
-        [2.61,inside], [3.84,inside], [3.91,.49], [3.91,.84],
-        [3.72,.98], [3.28,1.23], [2.68,1.53],
+      const x=s>0 ? 3.35 : 3.41
+      const high=Math.min(.30,lip(x)+.06)
+      const flank=[
+        [2.93,inner+.13],[x+.04,.53],[x+.06,.59],[x-.03,.70],
+        [3.26,.80],[3.12,.90],[2.91,.95],
       ]
-      hull(edge.flatMap(([u,v])=>[u,-.52,s*v,u,deck,s*v]))
+      hull([
+        ...flank.flatMap(([u,v])=>[u,-.52,s*v,u,high,s*v]),
+        2.96,.44,s*.58, 3.20,.41,s*.64, 3.25,.40,s*.73, 3.14,.40,s*.84,
+      ])
     }
   }
   obstacles.set(data,rocks)

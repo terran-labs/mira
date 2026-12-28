@@ -99,7 +99,7 @@ describe('Sandstone beside the lizards’ pond',()=>{
         step(car,Math.ceil(1.6/FIXED_DT))
         const solids:RAPIER.Collider[]=[]
         world.forEachCollider(c=>{ if (!c.parent()) solids.push(c) })
-        const rock=solids.find(c=>c.containsPoint({x:3.55,y:.35,z}))
+        const rock=solids.find(c=>c.containsPoint({x:3.27,y:.25,z}))
         if (!rock) throw new Error('The drawn stone has no solid shoulder')
         for (const p of rock.vertices().filter((_,i)=>i%3===2))
           expect(side*p).toBeGreaterThanOrEqual(ramp.width/2-.00001)
