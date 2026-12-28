@@ -1,10 +1,12 @@
 /**
  * The sky's shader with its working variables inside its main function (#1477, ?skyVars=0 leaves them where three writes them).
  *
- * Three declares every variable of a shader outside all functions, as WGSL's `var<private>`. A Pixel 11 Pro takes 1.92 s to
- * build Fire's sky that way and 0.90 s with the same variables declared inside `main` (28 December 2026, both rounds of two).
- * Why is the phone driver's own business: the other 113 shaders of that landing, many with more such variables, gained
- * nothing together, so only the sky is written this way.
+ * Three declares every variable of a shader outside all functions, as WGSL's `var<private>`. With some texts of the sky a
+ * Pixel 11 Pro then takes a second longer to build it: Fire's sky of v26.12.2800 1.92 s against 0.90 s with the same
+ * variables declared inside `main`, the lenticular anvil's 2.02 s against 0.87 s. The other skies build equally fast both
+ * ways, the two that Fire picks today among them (28 December 2026, two rounds each). What sets the slow texts apart is not
+ * known, so every sky is written this way, as insurance against that second coming back with a small change. Fire's other
+ * 113 shaders gained nothing together and the ground lost 0.1 s, so they stay as three writes them.
  *
  * It works out the same picture: both kinds of variable start at zero for every pixel, and one that any other function
  * names stays outside, where that function finds it.
