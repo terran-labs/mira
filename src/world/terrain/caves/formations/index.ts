@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../../../core/physics'
 import { defineParam } from '../../../../../shared/params'
 import { qualityLevel, resolvedQualityProfile } from '../../../../core/quality'
 import { freezeMatrix } from '../../../staticMatrix'
@@ -111,6 +112,11 @@ export class CavernWondersObject extends THREE.Group {
   readonly levelMeshes: THREE.Mesh[] = []
   readonly hangingRoots: Readonly<WonderBuilder['hangingRoots']>
   private stopWaiting?: () => void
+  private solid?: HallStone['solid']
+  private collider?: RAPIER.Collider
+  private world?: RAPIER.World
+  private tileX = 0
+  private tileZ = 0
   triangles: number
   readonly drawCalls: number
   readonly level: WonderLod
@@ -132,6 +138,7 @@ export class CavernWondersObject extends THREE.Group {
     this.name = 'cavern-wonders'
     this.level = lod
     const ready = host && plan.ready
+    this.solid = ready?.solid
     const builder = new WonderBuilder()
     const local = ready ? undefined : buildCavernWondersGeometry(plan, lod, builder)
     this.hangingRoots = ready?.hangingRoots ?? builder.hangingRoots
@@ -171,6 +178,8 @@ export class CavernWondersObject extends THREE.Group {
       this.stopWaiting = worker.whenHall?.(plan.placement, stone => {
         if (stone.lod !== lod || stone.density !== caveDripstoneDensity.value) return
         const old = mesh.geometry
+        this.solid = stone.solid
+        if (this.world) this.attachStone(this.world, this.tileX, this.tileZ)
         mesh.geometry = geometryOf(stone, mesh.name)
         old.dispose()
         this.triangles += stone.indices.length / 3 - stoneTris
@@ -184,8 +193,30 @@ export class CavernWondersObject extends THREE.Group {
     this.updateMatrixWorld(true)
   }
 
+  /** Prepared meshes have no collision until the near cave is actually installed. */
+  attachStone(world: RAPIER.World, x: number, z: number): void {
+    this.world = world
+    this.tileX = x
+    this.tileZ = z
+    if (!this.solid) return
+    const { vertices, indices } = this.solid
+    const next = world.createCollider(RAPIER.ColliderDesc.trimesh(vertices, indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
+      .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(1).setTranslation(x, 0, z))
+    if (this.collider?.isValid()) world.removeCollider(this.collider, true)
+    this.collider = next
+  }
+
+  placeStone(x: number, z: number): void {
+    this.tileX = x
+    this.tileZ = z
+    this.collider?.setTranslation({ x, y: 0, z })
+  }
+
   dispose(): void {
     this.stopWaiting?.()
+    if (this.collider?.isValid()) this.world?.removeCollider(this.collider, true)
+    this.collider = undefined
+    this.world = undefined
     this.spring?.geometry.dispose()
     this.spring?.material.dispose()
     for (const m of this.levelMeshes) m.geometry.dispose()

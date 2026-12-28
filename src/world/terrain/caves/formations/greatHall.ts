@@ -2,6 +2,7 @@ import { rng } from '../../noise'
 import { centreline, chamberCentreS, clearLaneDistance, CLEAR_LANE_HALF, floorAt, toLocal, toWorld, type CavernPlacement } from '../cavernShape'
 import type { CavernRockMesh } from '../cavernVolume'
 import { rockSampler, type RockHit } from './surface'
+import { HallSurface } from './hallSurface'
 import { verticesReachClearLane, WONDER_MODE_STONE, type BiomeWonderPalette, type WonderBuilder, type WonderLod } from './types'
 
 /** The largest vault by volume, including the ones off the main drive. */
@@ -21,12 +22,13 @@ export function hasHallSpace(c: CavernPlacement): boolean {
   return radiusLong >= 12 && radiusWide >= 10 && height >= 10
 }
 
-/** Composition study. The free columns still need solid shells before release. */
+/** The floor and columns have a separate collision surface from the prebuilt cave. */
 export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: BiomeWonderPalette, lod: WonderLod, rock: CavernRockMesh) {
   if (!hasHallSpace(c)) return
   const hall = vault(c)
   const { radiusLong: a, radiusWide: b, height } = hall
   const sample = rockSampler(rock)
+  const surface = new HallSurface()
   const random = rng(c.seed ^ 0x34b387a1)
   const tau = 2 * Math.PI
   const pool = c.mineralPool
@@ -184,6 +186,7 @@ export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: Biome
       }
     }
     if (verticesReachClearLane(c, bd.pos, cp.pos)) return fail()
+    if (!down) surface.rings(bd, cp.pos, n, rows, floor)
     return true
   }
 
@@ -305,5 +308,5 @@ export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: Biome
     const p = offset(joint, (i % 2 ? 2.3 : -2.5) + random() * 1.2, inward * (0.72 + random() * 0.48), 0.2)
     if (p && grow(p, 0.038 + random() * 0.044, 0.6 + random() ** 2 * 2.4, 'straw')) straws++
   }
-  return { pillars, focus, joint, pleats, pairs, gaps, straws, width, grown, triangles: (bd.idx.length - group.idx) / 3 }
+  return { pillars, focus, joint, pleats, pairs, gaps, straws, width, grown, triangles: (bd.idx.length - group.idx) / 3, solid: surface.mesh() }
 }

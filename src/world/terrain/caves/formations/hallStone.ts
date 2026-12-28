@@ -1,4 +1,5 @@
 import type { TerrainData } from '../../generate'
+import type { SurfaceMesh } from '../caveSurface'
 import type { CavernPlacement } from '../cavernShape'
 import type { CavernRockMesh, CavernVolume } from '../cavernVolume'
 import { isSeaCavern } from '../seaCaveLayout'
@@ -11,6 +12,7 @@ export interface HallSettings { lod: WonderLod; density: number }
 
 /** Exactly the attributes of one draw with the vault material, including the ordinary drips. */
 export interface HallStone extends HallSettings {
+  solid: SurfaceMesh
   positions: Float32Array
   normals: Float32Array
   indices: Uint32Array
@@ -62,14 +64,15 @@ export function growHallStone(data: TerrainData, c: CavernPlacement, volume: Cav
   if (!plan.rock) return
   const bd = new WonderBuilder()
   const speleothems = buildSpeleothems(bd, c, plan.speleothems, plan.palette, lod, plan.rock)
-  if (!buildGreatHall(bd, c, plan.palette, lod, plan.rock)) return
+  const hall = buildGreatHall(bd, c, plan.palette, lod, plan.rock)
+  if (!hall) return
   const { positions, normals, indices } = bd.data()
   return {
-    lod, density, positions, normals, indices, speleothems, hangingRoots: bd.hangingRoots,
+    lod, density, positions, normals, indices, speleothems, hangingRoots: bd.hangingRoots, solid: hall.solid,
     rockData: new Float32Array(bd.rockData), fill: new Float32Array(bd.fill), mouth: new Float32Array(bd.mouth),
   }
 }
 
 export function hallBuffers(h: HallStone): ArrayBuffer[] {
-  return [h.positions, h.normals, h.indices, h.rockData, h.fill, h.mouth].map(a => a.buffer as ArrayBuffer)
+  return [h.positions, h.normals, h.indices, h.rockData, h.fill, h.mouth, h.solid.vertices, h.solid.indices].map(a => a.buffer as ArrayBuffer)
 }

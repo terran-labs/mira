@@ -1,0 +1,36 @@
+import type { SurfaceMesh } from '../caveSurface'
+import type { WonderBuilder } from './types'
+
+/** Keep the feet and changes of slope. Skip fine flutes and the intervening shaft rings. */
+export class HallSurface {
+  private readonly positions: number[] = []
+  private readonly triangles: number[] = []
+
+  rings(bd: WonderBuilder, start: number, sides: number, rows: number, mound: boolean): void {
+    const n = Math.min(sides, sides >= 30 ? 24 : 12)
+    const stride = Math.max(1, Math.floor(rows / 8))
+    let previous = -1
+    for (let j = 0; j <= rows; j++) {
+      if (j > 1 && j < rows - 1 && j % stride) continue
+      const base = this.positions.length / 3
+      for (let i = 0; i < n; i++) {
+        const k = start + 3 * (j * sides + Math.floor(i * sides / n))
+        this.positions.push(bd.pos[k], bd.pos[k + 1], bd.pos[k + 2])
+        if (previous < 0) continue
+        const next = (i + 1) % n
+        this.triangles.push(previous + i, base + i, previous + next, previous + next, base + i, base + next)
+      }
+      previous = base
+    }
+    if (mound) {
+      const tip = this.positions.length / 3
+      const k = start + 3 * (rows + 1) * sides
+      this.positions.push(bd.pos[k], bd.pos[k + 1], bd.pos[k + 2])
+      for (let i = 0; i < n; i++) this.triangles.push(previous + i, tip, previous + (i + 1) % n)
+    }
+  }
+
+  mesh(): SurfaceMesh {
+    return { vertices: new Float32Array(this.positions), indices: new Uint32Array(this.triangles) }
+  }
+}

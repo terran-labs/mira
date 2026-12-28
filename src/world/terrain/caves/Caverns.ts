@@ -1125,6 +1125,7 @@ export class Caverns implements System {
     this.removeColliders(entry)
     entry.surface = surface ?? new CaveSurface(this.world, volume.collider, wx, wz)
     entry.surface.show(wx, wz)
+    wonders?.attachStone(this.world, wx, wz)
     entry.colX = wx
     entry.colZ = wz
     const nearTris = (volume.ground.indices.length + volume.rock.indices.length) / 3
@@ -1632,6 +1633,7 @@ export class Caverns implements System {
       entry.colX = wx
       entry.colZ = wz
       entry.surface?.place(wx, wz)
+      entry.wonders?.placeStone(wx, wz)
     }
 
     // Drop stale pending non-urgent build if its cavern left range or is already materialized,

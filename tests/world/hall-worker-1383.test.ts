@@ -14,7 +14,52 @@ import { CavernWondersObject, caveDripstoneDensity, planCavernWonders, wonderLod
 import { buildGreatHall } from '../../src/world/terrain/caves/formations/greatHall'
 import { canGrowHall, type HallVolume } from '../../src/world/terrain/caves/formations/hallStone'
 import { buildSpeleothems } from '../../src/world/terrain/caves/formations/speleothems'
-import { WonderBuilder } from '../../src/world/terrain/caves/formations/types'
+import { verticesReachClearLane, WonderBuilder } from '../../src/world/terrain/caves/formations/types'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, initPhysics } from '../../src/core/physics'
+import { createVehicle } from '../../src/vehicles'
+import { harness } from '../vehicles2/harness'
+
+// Isolate the worker's stone on level ground so a cave wall cannot stop the buggy for it.
+async function driveAtColumn(object: CavernWondersObject, hall: NonNullable<ReturnType<typeof buildGreatHall>>) {
+  await initPhysics()
+  const { x, z, floor } = hall.focus
+  const h = harness(9.81, false)
+  h.terrain.heightAt = () => floor.y
+  const flat = h.world.createCollider(RAPIER.ColliderDesc.cuboid(50, 0.5, 50)
+    .setTranslation(0, floor.y - 0.5, 0).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+  const start = new THREE.Vector3(0, floor.y + 1, 10)
+  const buggy = createVehicle(h.game, h.terrain, 'buggy', start)
+  buggy.isLocal = true
+  const before = h.world.colliders.len()
+  object.attachStone(h.world, -x, -z)
+  expect(h.world.colliders.len()).toBe(before + 1)
+  for (const yaw of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+    h.game.input.state.y = 0
+    buggy.teleport(start.set(10 * Math.sin(yaw), floor.y + 1, 10 * Math.cos(yaw)), yaw)
+    h.step(buggy, 40)
+    let hit = false, closest = Infinity
+    for (let tick = 0; tick < 180; tick++) {
+      const v = buggy.body.linvel()
+      h.game.input.state.y = Math.hypot(v.x, v.z) < 6 ? 1 : 0
+      h.step(buggy)
+      const p = buggy.body.translation()
+      closest = Math.min(closest, Math.hypot(p.x, p.z))
+      for (let i = 0; i < buggy.body.numColliders() && !hit; i++) {
+        const part = buggy.body.collider(i)
+        h.world.contactPairsWith(part, other => {
+          if (other.handle === flat.handle || other.parent()) return
+          h.world.contactPair(part, other, m => { if (m.numSolverContacts()) hit = true })
+        })
+      }
+    }
+    expect(hit, `No stone contact at ${yaw}, nearest ${closest}`).toBe(true)
+    expect(closest).toBeGreaterThan(hall.width)
+  }
+  object.dispose()
+  expect(h.world.colliders.len()).toBe(before)
+  buggy.dispose()
+  h.world.free()
+}
 
 it('keeps the same rooted stones when a driver changes detail on the way to a hall', async () => {
   const seed = canonicalSeed('desert')
@@ -31,7 +76,8 @@ it('keeps the same rooted stones when a driver changes detail on the way to a ha
   const plan = planCavernWonders(data, cave, volume)
   const bd = new WonderBuilder()
   buildSpeleothems(bd, cave, plan.speleothems, plan.palette, lod, volume.rock)
-  expect(buildGreatHall(bd, cave, plan.palette, lod, volume.rock)).toBeTruthy()
+  const hall = buildGreatHall(bd, cave, plan.palette, lod, volume.rock)!
+  expect(hall).toBeTruthy()
   const want = bd.data()
 
   const old = { lod, density: density / 2 }
@@ -52,7 +98,8 @@ it('keeps the same rooted stones when a driver changes detail on the way to a ha
       const src = m.volume.hall
       if (!src) { reject(new Error('Missing hall')); return }
       emit(structuredClone(m, { transfer }))
-      resolve([src.positions, src.normals, src.indices, src.rockData, src.fill, src.mouth].every(a => a.byteLength === 0))
+      resolve([src.positions, src.normals, src.indices, src.rockData, src.fill, src.mouth,
+        src.solid.vertices, src.solid.indices].every(a => a.byteLength === 0))
     })
     job.start(1, 'desert', data)
     job.full(1, index, old)
@@ -74,7 +121,8 @@ it('keeps the same rooted stones when a driver changes detail on the way to a ha
     expect(Buffer.from(actual.buffer).equals(Buffer.from(expected.buffer)), name).toBe(true)
     expect((name === 'index' ? g.index! : g.getAttribute(name)).array).toBe(actual)
   }
-  object.dispose()
+  expect(verticesReachClearLane(cave, Array.from(stone.solid.vertices), 0)).toBe(false)
+  await driveAtColumn(object, hall)
   host.geometry.dispose()
   material.dispose()
   page.close()
