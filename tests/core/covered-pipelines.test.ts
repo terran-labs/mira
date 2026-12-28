@@ -13,15 +13,15 @@ import { SkyEnvironmentMap } from '../../src/world/sky/SkyEnvironmentMap'
 import { Ripples } from '../../src/world/water/ripples'
 import { tracksLobbyLook } from '../../src/core/lobbyWarm'
 
-/** Leave for later and ask at once, one after the other, as a list with room for all would. */
+/** Leave for later and then ask, one after the other, as a list with room for all would: never inside the draw that met them. */
 function askAll(leaving: (leave: (part: LatePart) => Promise<void>) => void) {
-  const asked: { material: string; ready: Promise<void> }[] = []
-  leaving(part => {
+  const line: { part: LatePart; done(ready: Promise<void>): void }[] = []
+  leaving(part => new Promise<void>(done => line.push({ part, done })))
+  return line.flatMap(({ part, done }) => {
     const requests: Promise<unknown>[] = [], there = part.ask(requests), ready = Promise.allSettled(requests).then(() => {})
-    if (there) asked.push({ material: part.material, ready })
-    return ready
+    done(ready)
+    return there ? [{ material: part.material, ready }] : []
   })
-  return asked
 }
 const askHeld = (batch: CoveredPipelines, needed?: (material: string) => boolean) => askAll(leave => batch.leaveHeld(leave, needed))
 
