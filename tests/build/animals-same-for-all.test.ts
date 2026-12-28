@@ -14,6 +14,7 @@ import { wrapCoord } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import { CAST, createCast, reshapeCast, type CastHandle } from '../../src/world/creatures/cast'
 import { Keepsakes } from '../../src/world/creatures/keepsakes'
+import type { FlightPlan } from '../../src/world/creatures/flight/plan'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
@@ -154,7 +155,8 @@ describe('a house among the animals', () => {
     expect(strangers(cast, first), 'before anything is built').toEqual([])
     for (const [id, round] of first) {
       // Some name the ledge or the line they go by, and not the places on it: then it is the ground they walk.
-      const named = placesIn(round), { member } = cast.living.find(one => one.family.id === id)!
+      // A bird's way through the air is over every house: what counts for the eagles is where they sit.
+      const named = placesIn(id === 'alpine-sky' ? (round as FlightPlan).perches : round), { member } = cast.living.find(one => one.family.id === id)!
       const places = named.length ? named : [...(member.ways?.() ?? member.grounds?.() ?? [])]
       if (!places.length) continue
       met.add(id)

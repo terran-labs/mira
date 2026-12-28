@@ -392,6 +392,8 @@ export interface CinematicCamera {
   clearCinematicPose(): void
   /** The lens a link's first picture is held at (`?meet=`), null on every other visit. */
   readonly linkLens?: { x: number; y: number; z: number; yaw: number; pitch: number; under?: true } | null
+  /** The field of view that picture borrows on this screen, undefined where it keeps the player's. */
+  readonly linkFov?: number
   orbitWhilePaused?(dx: number, dy: number): boolean
   zoomWhilePaused?(deltaY: number, deltaMode?: number, source?: 'wheel' | 'pinch'): boolean
   readonly isScopeHeld?: boolean
@@ -2323,16 +2325,17 @@ export class Shell implements System {
       return true
     }
     if (!this.started) { this.requestEntryCursor(); this.unlockAudio() }
+    const currentGround = this.canSwitchPublicPlanet(id) ? onCurrentAlpineGround(publicRoomFor(id)) : undefined
     void this.descent(galaxyId, () => {
       // Under the light, where a hitch cannot be seen: the world is built and the room joined.
-      if (this.canSwitchPublicPlanet(id) && this.onSwitchPublicWorld?.(id, timeOfDay)) return
+      if (this.canSwitchPublicPlanet(id) && this.onSwitchPublicWorld?.(id, timeOfDay, undefined, undefined, currentGround)) return
       // A same-world return is never a request to change a peer's intervening edit.
       if (this.started && id === 'alpine' && id === current) return
       if (this.changesWorld(galaxyId)) {
         if (!this.applyGalaxyWorld(galaxyId, timeOfDay)) return false
       }
       if (!this.started) { this.begin(); this.onPlay?.({ timeOfDay }) }
-    })
+    }, undefined, currentGround)
     return true
   }
   private enterGalaxyWithoutFlight(galaxyId: string, capturedTimeOfDay?: number): void {
@@ -2343,7 +2346,7 @@ export class Shell implements System {
     if (this.started) {
       this.galaxy?.setSurfaceWorld(galaxyId)
       if (changed || this.canSwitchPublicPlanet(id)) void this.enterWithoutFlight(() => {
-        if (this.onSwitchPublicWorld?.(id, timeOfDay)) return
+        if (this.onSwitchPublicWorld?.(id, timeOfDay, undefined, undefined, onCurrentAlpineGround(publicRoomFor(id)))) return
         return this.applyGalaxyWorld(galaxyId, timeOfDay)
       })
       else this.closeMenu()
@@ -2376,9 +2379,11 @@ export class Shell implements System {
   private goBack(enter: () => void): void {
     const room = this.sessionNet()?.room
     if (room && this.leftWorld && this.isPublicSession && !createdPublicRoom(room)) {
-      const pair = this.previews.get(this.sessionNet()?.actualRoomName ?? room)
+      const actual = this.sessionNet()?.actualRoomName
+      const pair = this.previews.get(actual ?? room)
       if (pair.seed !== worldSeed.value || pair.nameSeed !== worldNameSeed.value) {
-        applyPlanet(currentPlanet().id, pair.seed, { nameSeed: pair.nameSeed, source: 'preset', resetWorld: true, fresh: true })
+        const currentGround = onCurrentAlpineGround(actual ? publicRoomAddress(actual) ?? room : room)
+        applyPlanet(currentPlanet().id, pair.seed, { nameSeed: pair.nameSeed, source: 'preset', resetWorld: true, currentGround })
       }
       enter()
       return
@@ -2815,12 +2820,12 @@ export class Shell implements System {
     this.descentStill = under
     // The path itself is src/core/arrival.ts, built from where the vehicle is now.
     const path = arrivalPath({ x: self.x, z: self.z, heading: self.heading, floor: ground?.heightAt(self.x, self.z) ?? 0, altitude: live?.altitude ?? this.telemetry.altitude,
-      arm: camOffset.value + camDistance.value, heightRatio: camHeight.value, fov: camFov.value,
+      arm: camOffset.value + camDistance.value, heightRatio: camHeight.value, fov: camera.linkFov ?? camFov.value,
       ...(lens ? { lens: { ...lens, x: nearestImage(lens.x, self.x, size), z: nearestImage(lens.z, self.z, size), under } } : {}) })
     this.descentTop = path.top
     const position = new Vector3(), look = new Vector3()
     return t => {
-      // The field of view goes from about the galaxy's (64 degrees) to the follow camera's own.
+      // The field of view goes from about the galaxy's (64 degrees) to the follow camera's own, or to the one a link's picture is held at.
       const fov = path.pose(t, position, look)
       ;(camera.setCinematicPose as (position: Vector3, target: Vector3, fov?: number) => void).call(camera, position.clone(), look.clone(), fov)
     }
@@ -4319,11 +4324,13 @@ export class Shell implements System {
       this.previews.show(row.room, { seed: row.seed, nameSeed: row.nameSeed })
     }
     let preset = this.previews.get(row.room)
+    // The preview, descent and entry all use the same ground until the room answers.
+    const currentGround = onCurrentAlpineGround(anySeat ? row.room : address)
     if (this.deferEntry?.(() => {
       if (this.selectedBiome === selected) void this.enterPublicInstance(row, anySeat)
     })) {
       this.chooseFirst(created ? undefined
-        : () => applyPlanet(recipeId, preset.seed, { nameSeed: preset.nameSeed, source: 'preset', fresh: true }))
+        : () => applyPlanet(recipeId, preset.seed, { nameSeed: preset.nameSeed, source: 'preset', currentGround }))
       return true
     }
     const net = this.started ? this.sessionNet() : undefined, here = net?.actualRoomName
@@ -4354,15 +4361,10 @@ export class Shell implements System {
       if (this.selectedBiome !== selected || !this.biomeBanner.open || !this.publicDirectoryVisible()) return false
     }
     const timeOfDay = this.lobbySolarHour(recipeId)
-    // The planet's own public Alpine is the mountains, as its planet picked in the lobby is. The room says so too, but with
-    // no answer from it a visitor was left in the old Alpine by the sea, where no elk or goat lives (#1065).
-    const fresh = !created, mountains = fresh && recipeId === 'alpine'
     const flight = !!this.galaxy?.live && this.menuVisible && !matchMedia('(prefers-reduced-motion: reduce)').matches
     if (this.started) {
       this.stopAttract()
       this.biomeBanner.close(false)
-      // Decided once: the dive orders the same ground the switch then applies (#1481).
-      const currentGround = onCurrentAlpineGround(anySeat ? row.room : address)
       const switchWorld = () => {
         if (!this.onSwitchPublicWorld?.(recipeId, timeOfDay, anySeat ? undefined : address, preset, currentGround)) {
           this.say('This session cannot switch public planets.'); return false
@@ -4385,15 +4387,15 @@ export class Shell implements System {
       this.biomeBanner.close(false)
       void this.descent(recipeId, () => {
         this.roomInput.value = anySeat ? row.room : address
-        applyPlanet(recipeId, preset.seed, { nameSeed: preset.nameSeed, timeOfDay, source: 'preset', fresh })
+        applyPlanet(recipeId, preset.seed, { nameSeed: preset.nameSeed, timeOfDay, source: 'preset', currentGround })
         this.begin(false)
         this.onPlay?.({ timeOfDay, automatic: false })
-      }, preset.seed, mountains)
+      }, preset.seed, currentGround)
       return true
     }
     this.biomeBanner.close(false)
     this.roomInput.value = anySeat ? row.room : address
-    applyPlanet(recipeId, preset.seed, { nameSeed: preset.nameSeed, timeOfDay, source: 'preset', fresh })
+    applyPlanet(recipeId, preset.seed, { nameSeed: preset.nameSeed, timeOfDay, source: 'preset', currentGround })
     this.play(false, false, timeOfDay, recipeId)
     return true
   }

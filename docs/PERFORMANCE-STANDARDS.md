@@ -265,6 +265,7 @@ On WebGPU the sites, solid obstacles, Search result and map mark are available a
 - Where each grain rests is computed on the main thread once when a note changes, from a 97 by 97 grid, and kept for the few figures a word uses; two 128 KB instance buffers a plate are written then, and nothing is written between notes. Every plate holds its buffers at every level, about 3 MB for 12.
 - One upright cylinder covers each drum from the buried skirt to the lip. The sanctuary adds ten standing stones and sixteen vault segments with matching cylindrical colliders. Two instanced draws cover the stonework and its gold bands. Both materials survive changes to the host's plate setting.
 - Five singers share a pair of skin materials and the colour and emissive textures. Per-mesh uniforms follow each singer's breath and distance. Three spatial voices play through the world bus. The lab's glassblowing pipe stays out of the court.
+- Each camera tests the same 20 m court sphere, adjusted for the planet's curvature. Turning away stops court draws once the sphere leaves the view. Shadows use the sun's own view, and the singers and ash keep time throughout.
 
 Triangle counts come from the generator. These older measurements cover the original plates alone. On 25 December 2026 we measured them at `94786fa11` on Fire seed 4 at 13:00. Headless Chrome 159 ran WebGPU at 1280 by 720 on an Apple M3 Ultra with machine load between 1.4 and 2.8. Each value is the median GPU frame time with the plates visible minus the median with them hidden, over 120 frames per setting.
 

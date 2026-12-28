@@ -55,7 +55,7 @@ class SwimmerLighting extends T.PhysicalLightingModel {
   }
 }
 
-function finish(species: Species, glass: boolean, strength: ReturnType<typeof lamp>) {
+export function swimmerMaterial(species: Species, glass: boolean, strength = lamp()) {
   const m = new T.MeshStandardNodeMaterial({ vertexColors:true, transparent:glass, depthWrite:!glass,
     side:glass ? T.FrontSide : T.DoubleSide })
   m.name = glass ? 'Sea angel mantle' : species === 'angel' ? 'Sea angel core' : 'Silver cod scales'
@@ -256,7 +256,7 @@ export class SwimDraw {
     this.skeleton = new T.Skeleton(Array<T.Bone>(count*example.bones.length).fill(filler))
     const { name } = skin
     for (const glass of skin.glass ? [false,true] : [false]) {
-      const material = finish(skin.glass ? 'angel' : 'cod',glass,this.lamp)
+      const material = swimmerMaterial(skin.glass ? 'angel' : 'cod',glass,this.lamp)
       if (skin.levels !== levels) material.name = glass ? name+' glass' : name
       const mesh = meshFor(standIn(),material,this.skeleton,glass ? name+' glass' : name)
       this.meshes.push(mesh)

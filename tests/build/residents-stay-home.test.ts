@@ -139,16 +139,22 @@ it.each(['at the fire', 'on the way home'])('holds cave visitors on their bank w
     t += .2
   }
   for (const p of positions(late, t)) expect(cut.hall!.access.inside(p.x, p.z)).toBe(true)
-  for (let j = 0; j < 200; j++) {
-    const previous = last
+  // Each escape is part of a single walk between camp and cave. Allow at
+  // most that entire leg, including starting and stopping, then watch for
+  // five more seconds. Check drift from each arrival, even the earliest.
+  const fullWalk = Math.max(...visitors.flatMap(i => group.members[i].legs.map(l => l.pre + l.move + l.post)))
+  const deadline = Math.ceil(fullWalk * 5)
+  const stopped = new Map<number, { x: number; z: number }>()
+  for (let j = 0; j <= deadline + 25; j++) {
     advance(waiting)
     for (const [i, p] of last.entries()) {
-      // Once clear, never step back in. Even the two flooded seats must
-      // have emptied onto the bank and come to rest before undo.
-      if (dry[i] || j >= 175) expect(bank(p.x, p.z, 0)).toBe(true)
-      dry[i] = bank(p.x, p.z, 0)
-      if (j >= 175) expect(Math.hypot(p.x - previous[i].x, p.z - previous[i].z)).toBeLessThan(.001)
+      const onBank = bank(p.x, p.z, 0), at = stopped.get(i)
+      if (dry[i] || !waiting.yeti[visitors[i]].pose.moving) expect(onBank).toBe(true)
+      dry[i] = onBank
+      if (at) expect(Math.hypot(p.x - at.x, p.z - at.z)).toBeLessThan(.001)
+      else if (!waiting.yeti[visitors[i]].pose.moving) stopped.set(i, p)
     }
+    if (j === deadline) expect(stopped.size).toBe(visitors.length)
   }
   const restored = new Residents(before, ground, plain.size, waiting.crossing(before))
   const until = t + group.cycle

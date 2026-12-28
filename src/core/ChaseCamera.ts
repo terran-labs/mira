@@ -657,11 +657,6 @@ export function holdLensInOpen(
 const ease = (dt: number, rate: number) => 1 - Math.exp(-Math.max(0, dt) * rate)
 /** How fast the camera comes back from a link's arm to the player's own distance, per second: about two seconds, so nothing on screen jumps (#1065). */
 const LINK_ARM_EASE = 1.5
-/**
- * How closely the camera follows the fall into a world down to a link's lens, per second. At 6 it was still up to 1.8 m short of the lens
- * when the fall ended, and an eagle's wing tip was cut off in the first picture on a phone (27 December 2026).
- */
-const LINK_FALL_EASE = 18
 /** How long the view takes to ease back from a link's lens of its own to the chase camera, seconds; and the nearest that lens's near plane comes, metres. */
 const LINK_POSE_EASE = 1.1, LINK_POSE_NEAR = 0.1
 /** A lens of its own further than this from the vehicle's camera, metres, is left by a cut. */
@@ -1400,9 +1395,9 @@ export class ChaseCamera implements System {
     const near = Number.isFinite(pose.near) ? clamp(pose.near, 0.04, 0.5) : LINK_POSE_NEAR
     const held = this.linkPose
     if (held && along) this.carry(pose.x - held.x, pose.y - held.y, pose.z - held.z)
-    const fov = pose.fov !== undefined && pose.fov > 0 && pose.fov < 180 ? pose.fov : undefined
-    if (held) { held.x = pose.x; held.y = pose.y; held.z = pose.z; held.yaw = pose.yaw; held.pitch = pose.pitch; held.near = near; held.fov = fov }
-    else this.linkPose = { x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw, pitch: pose.pitch, near, fov, own: null }
+    const angle = (fov?: number) => fov !== undefined && fov > 0 && fov < 180 ? fov : undefined, fov = angle(pose.fov), uprightFov = angle(pose.uprightFov)
+    if (held) { held.x = pose.x; held.y = pose.y; held.z = pose.z; held.yaw = pose.yaw; held.pitch = pose.pitch; held.near = near; held.fov = fov; held.uprightFov = uprightFov }
+    else this.linkPose = { x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw, pitch: pose.pitch, near, fov, uprightFov, own: null }
     this.linkPose!.under = pose.under
   }
   /** Move the camera on its way to a link's lens as far as that lens has just gone. */
@@ -1432,12 +1427,18 @@ export class ChaseCamera implements System {
     } else {
       this.blend = null
       camera.position.copy(own.position); camera.quaternion.copy(own.turn); camera.fov = own.fov
-      if (pose.fov !== undefined) camera.updateProjectionMatrix()
+      if (pose.fov !== undefined || pose.uprightFov !== undefined) camera.updateProjectionMatrix()
     }
   }
 
   /** The lens a link's picture is held at, for the fall into a world to end there (Shell `descentPose`); null on every other visit. */
   get linkLens(): { x: number; y: number; z: number; yaw: number; pitch: number; under?: true } | null { return this.linkPose }
+
+  /**
+   * The field of view a link's picture borrows on this screen, one for a wide screen and one for an upright one; undefined
+   * where it keeps the player's. Read afresh each time, since a phone may be turned.
+   */
+  get linkFov(): number | undefined { return this.game.camera.aspect >= 1 ? this.linkPose?.fov : this.linkPose?.uprightFov }
 
   /** Let a link's picture go: the view follows the vehicle again, and the camera eases back to the player's distance. */
   releaseArm(): void {
@@ -2430,9 +2431,7 @@ export class ChaseCamera implements System {
     // under a shot, such as the fall into a world, and the blend out of that shot ends at it: the picture never goes to the
     // vehicle first and then jumps to the animal.
     const pose = this.linkPose
-    // A close visit may borrow a longer lens on wide screens. Read the
-    // aspect every frame so turning the phone restores the usual view.
-    const wide = camera.aspect >= 1 ? pose?.fov : undefined
+    const borrowed = this.linkFov
     // Nearby speech stays at the vehicle through the ease back from the animal.
     const animalLens = !!pose || this.blend?.linkClearance !== undefined
     camera.userData.animalLens = animalLens
@@ -2445,7 +2444,7 @@ export class ChaseCamera implements System {
         camera.quaternion.setFromEuler(this.linkPoseTurn.set(pose.pitch, pose.yaw, 0, 'YXZ'))
         // As near as the first person's: the lens stands a hand over the ground. The chase camera sets its own again when it follows.
         camera.near = pose.near; this.lastProjNear = Number.NaN
-        if (wide !== undefined) camera.fov = wide
+        if (borrowed !== undefined) camera.fov = borrowed
         camera.updateProjectionMatrix()
         return
       }
@@ -2479,7 +2478,7 @@ export class ChaseCamera implements System {
     camera.quaternion.slerpQuaternions(blend.turn, turned, w)
     // And the near plane stays as near as the lens had it until the ease is done, or it would cut the ground beside the animal.
     if (animalLens) { camera.near = Math.min(camera.near, pose?.near ?? LINK_POSE_NEAR); this.lastProjNear = Number.NaN }
-    camera.fov = THREE.MathUtils.lerp(blend.fov, wide ?? blend.own.fov, w); camera.updateProjectionMatrix()
+    camera.fov = THREE.MathUtils.lerp(blend.fov, borrowed ?? blend.own.fov, w); camera.updateProjectionMatrix()
     if (t >= 1) this.blend = null
   }
   private follow(dt: number): void {
@@ -2490,8 +2489,8 @@ export class ChaseCamera implements System {
     this.direct(dt)
     if (this.cinematic) {
       const camera = this.game.camera, c = this.cinematic, lens = this.linkPose
-      // Down to a link's lens it keeps up with the fall: at the ordinary ease it was still 28 m over the animal when the fall ended (#1065).
-      const k = ease(dt, lens ? LINK_FALL_EASE : 2)
+      // Down to a link's lens it is where the fall is: it trailed that by up to 28 m, and made up for it once the cover had lifted (#1065).
+      const k = lens ? 1 : ease(dt, 2)
       // And may come as low as that lens stands, or a small animal is under the picture until the handover.
       const rest = lens ? Math.min(camClearance.value, Math.max(0, lens.y - surfaceHeight(this.terrain, lens.x, lens.z))) : camClearance.value
       this.restoreVisibility()
@@ -2502,7 +2501,9 @@ export class ChaseCamera implements System {
       c.look.lerp(c.target, k)
       // A far subject is drawn round the curve of the planet, below and nearer than its flat
       // position: aim at where it appears. No effect on a flat world or on close shots.
-      curveOffset(c.look.x, c.look.y, c.look.z, this.bend)
+      // Nor for a link's lens, which is held along the straight line: the picture slid up by 2 degrees after the landing (#1065).
+      if (lens) this.bend.x = this.bend.y = this.bend.z = 0
+      else curveOffset(c.look.x, c.look.y, c.look.z, this.bend)
       camera.up.set(0, 1, 0); camera.lookAt(this.lookAt.set(c.look.x + this.bend.x, c.look.y + this.bend.y, c.look.z + this.bend.z))
       camera.fov = THREE.MathUtils.lerp(camera.fov, c.fov ?? 55, k); camera.updateProjectionMatrix()
       return
