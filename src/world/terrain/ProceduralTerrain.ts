@@ -1913,6 +1913,8 @@ export class ProceduralTerrain implements Terrain {
   skyAccessBuilt = 0
   /** The caves whose darkness is laid out: the grids building stop when it is another world's. */
   private skyAccessOf: object | null = null
+  /** Which of them still have their grid to build, or to build again. */
+  private readonly skyAccessDue = new Set<number>()
   /**
    * Lay out every enclosed space's sky access grid at world build (cheap: an allocation and an
    * upload of zeros, which reads as open sky), then build the grids in 3 ms slices from the first
@@ -1922,18 +1924,26 @@ export class ProceduralTerrain implements Terrain {
     const start = performance.now()
     const enclosures: Enclosure[] = this.data.settings?.caves ? worldEnclosures(this.data) : []
     const frames = enclosures.map(enclosureFrame), spaces = { caves: this.data.caves, caverns: cavesAlone(this.data), frames }
-    // A reshape that left every cave alone keeps their darkness, built or still building (#542).
-    if (changed && sameValue(this.skyAccessOf, spaces, true) && !frames.some(f => changed.touches(f.centreX, f.centreZ, f.radius + 32))) return
+    // The same caves after a reshape keep their darkness, built or still building, but for those whose ground moved (#542). Theirs
+    // stands until the new is worked out: laid out afresh, every cave of the world stood in daylight for a second after a stroke.
+    const same = !!changed && sameValue(this.skyAccessOf, spaces, true), due = this.skyAccessDue
+    const moved = frames.flatMap((f, i) => !same || changed!.touches(f.centreX, f.centreZ, f.radius + 32) ? [i] : [])
+    if (same && !moved.length) return
     this.skyAccessOf = spaces
-    this.skyAccessBytes = beginSkyAccess(frames, this.data.size)
+    if (!same) {
+      due.clear()
+      this.skyAccessBytes = beginSkyAccess(frames, this.data.size)
+    }
+    for (const i of moved) due.add(i)
     this.skyAccessBootMs = performance.now() - start
     this.skyAccessMs = 0
-    this.skyAccessBuilt = 0
+    this.skyAccessBuilt = enclosures.length - due.size
     if (enclosures.length === 0) return
     const live = () => !this.disposed && this.skyAccessOf === spaces
     const self = this
     function* steps(): Generator<undefined, void, unknown> {
-      const started = new Set<number>()
+      const started = new Set(enclosures.keys())
+      for (const i of due) started.delete(i)
       for (;;) {
         if (!live()) return
         const cam = self.game.camera.position
@@ -1951,7 +1961,9 @@ export class ProceduralTerrain implements Terrain {
           if (!live()) return
           t = performance.now()
         }
-        if (out.grid) { fillSkyAccess(i, out.grid); self.skyAccessBuilt++ }
+        due.delete(i)
+        self.skyAccessBuilt = enclosures.length - due.size
+        if (out.grid) fillSkyAccess(i, out.grid)
         yield
       }
     }
