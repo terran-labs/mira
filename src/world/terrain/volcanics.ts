@@ -675,6 +675,8 @@ export class Volcanics implements System {
   // Keep connected lakes, ribbons and ice on one tessellation until the whole replacement fits together.
   private replacement?: { steps: Generator<SliceStep, void>; meshes: BodyMesh[]; ice: AlpineIceGround; firstDraw: boolean }
   inlandIceHeightAt(x: number, z: number, normal?: THREE.Vector3): number {
+    // The lake and the ice ribbons meeting it are one surface for wheels and the camera.
+    if (!this.laid && !this.replacement) return -Infinity
     if (this.alpineIceGround.empty || !Number.isFinite(x) || !Number.isFinite(z)) return -Infinity
     const size = this.sampler.data.size
     return this.alpineIceGround.heightAt(wrapCoord(x, size), wrapCoord(z, size), normal)
@@ -1293,24 +1295,31 @@ export class Volcanics implements System {
       this.clipLevel = Math.round(qualityLevel.value)
       const layout = clipmapLayoutFor(this.clipLevel)
       const seaOrder = this.seaIsLava ? this.lavaSea.renderOrder : WATER_RENDER_ORDER
-      this.clip = new Clipmap(layout, seaMaterial === this.seaIce ? this.seaIceClip : seaMaterial)
-      if (seaMaterial === this.seaIce) this.clip.setIceGround(this.sampler)
-      this.clip.receiveShadow = seaMaterial === this.seaIce
-      this.clip.renderOrder = seaOrder
-      markStaticCurveTree(this.clip.group)
-      this.group.add(this.clip.group)
-      yield
-      this.apron = new THREE.Mesh(apronGeometry(ground, clipmapReach(layout)), seaMaterial)
-      bakeIceShore(this.apron.geometry)
-      this.apron.receiveShadow = seaMaterial === this.seaIce
-      this.apron.renderOrder = seaOrder
-      this.apron.frustumCulled = false
-      this.apron.matrixAutoUpdate = false
-      this.apron.matrixWorldAutoUpdate = false
-      this.apron.updateMatrix()
-      this.apron.matrixWorld.copy(this.apron.matrix)
-      markStaticCurveTree(this.apron)
-      this.group.add(this.apron)
+      // The camera follows this sea between steps. Give it the clip and its apron together.
+      const clip = new Clipmap(layout, seaMaterial === this.seaIce ? this.seaIceClip : seaMaterial)
+      try {
+        if (seaMaterial === this.seaIce) clip.setIceGround(this.sampler)
+        clip.receiveShadow = seaMaterial === this.seaIce
+        clip.renderOrder = seaOrder
+        markStaticCurveTree(clip.group)
+        yield
+        const apron = new THREE.Mesh(apronGeometry(ground, clipmapReach(layout)), seaMaterial)
+        bakeIceShore(apron.geometry)
+        apron.receiveShadow = seaMaterial === this.seaIce
+        apron.renderOrder = seaOrder
+        apron.frustumCulled = false
+        apron.matrixAutoUpdate = false
+        apron.matrixWorldAutoUpdate = false
+        apron.updateMatrix()
+        apron.matrixWorld.copy(apron.matrix)
+        markStaticCurveTree(apron)
+        this.apron = apron
+        this.clip = clip
+        this.placedCamX = NaN
+        this.group.add(clip.group, apron)
+      } finally {
+        if (this.clip !== clip) clip.dispose()
+      }
     }
     yield
     if (this.veilsLeadWater()) this.syncLeadWater()
@@ -1610,6 +1619,7 @@ export class Volcanics implements System {
       }
       if (this.replacement) return
       this.placedVents = []
+      this.placedCamX = NaN
       this.place()
       return
     }
@@ -2111,7 +2121,7 @@ export class Volcanics implements System {
   }
 
   renderUpdate(dt: number): void {
-    if (this.skipVisual?.()) return
+    if ((!this.laid && !this.replacement) || this.skipVisual?.()) return
     if (this.pendingInland && !this.leavesInland()) this.flushPendingInland()
     if (this.replacement) this.advanceReplacement()
     const level = seaLevel()

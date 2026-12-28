@@ -1,3 +1,8 @@
+import { PerspectiveCamera, Scene } from 'three/webgpu'
+import { params } from '../../shared/params'
+import { applyPlanet } from '../../src/world/planets'
+import { snapSeaLevel } from '../../src/world/seaLevel'
+import { Volcanics } from '../../src/world/terrain/volcanics'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { runSliced, type SliceStep } from '../../src/core/sliced'
@@ -79,7 +84,7 @@ describe('a staged terrain rebuild', () => {
       grottos: { *rebuildSteps() {} },
       needsWaterLevelMap: () => false, buildSkyAccess() {}, refreshFauna() {},
       ...over,
-    }) as Pick<ProceduralTerrain, 'forEachSolidObstacleNear' | 'staticObstacles' | 'unseen' | 'spreadSlowWork' | 'buildsWithGround'> & { rebuildSteps(token: number): Generator<unknown> }
+    }) as Pick<ProceduralTerrain, 'forEachSolidObstacleNear' | 'staticObstacles' | 'unseen' | 'spreadSlowWork' | 'buildsWithGround' | 'afterCamera'> & { sampler: HeightSampler; rebuildSteps(token: number, atOnce?: boolean): Generator<unknown> }
   }
 
   /**
@@ -160,6 +165,32 @@ describe('a staged terrain rebuild', () => {
     unseen.hiding = false
     expect(unseen.wake(null, 0)).toBe(true)
     expect(solid()).toEqual([10, 20, 30, 40])
+  }, 60_000)
+
+  it('lets the camera follow the sea at every pause of an Archipelago crossing', async () => {
+    await initPhysics()
+    const before = params.snapshot('world')
+    const world = createWorld(9.81), camera = new PerspectiveCamera()
+    let sea: Volcanics | undefined
+    try {
+      applyPlanet('archipelago', 8526, { source: 'preset', fresh: true })
+      params.set('world.arch', true, 'preset')
+      snapSeaLevel()
+      const t = page({ game: { world, camera, time: 0 }, building: 1, prepare() {}, followCamera() {} })
+      sea = new Volcanics(new Scene(), t.sampler, undefined, undefined, camera, undefined, world, true, true)
+      Object.assign(t, { volcanics: sea })
+      t.spreadSlowWork(true, () => true)
+      for (const _ of t.rebuildSteps(1, true)) {
+        camera.position.x += 1
+        t.afterCamera(0)
+      }
+      expect(camera.position.x).toBeGreaterThan(0)
+    } finally {
+      sea?.dispose()
+      world.free()
+      params.applySnapshot(before, 'preset')
+      snapSeaLevel()
+    }
   }, 60_000)
 
   it('shows a whole rock with its solids even when the crossing picture leaves halfway through it', async () => {
