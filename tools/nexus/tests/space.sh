@@ -18,7 +18,7 @@ import json, pathlib, sys, time
 sys.path.append(sys.argv[1])
 import nexus_space as s
 h = pathlib.Path(sys.argv[2])
-def free(a, b=298): (h / 'free').write_text(f'{a} {b}')
+def free(a, b=298, *home): (h / 'free').write_text(' '.join(map(str, (a, b, *home))))
 def home(gib, ago=0): s.SIZES.write_text(json.dumps({'at': time.time() - ago, 'home': gib, 'kinds': {'mira-queue': gib}}))
 def ok(what, is_so): print('ok  ' if is_so else 'FAIL', what)
 home(100)
@@ -30,6 +30,17 @@ free(32.5); ok('what runs may still write: two beside 32.5 GiB leave room for on
 ok('and three do not', 'the 3 that run may still write 3' in s.stops(['run', 'run', 'run']))
 ok('a film may write more than a run', 'the 1 that run may still write 4' in s.stops(['film']))
 free(31); ok('once stopped it has to be better than the limit', s.stops() == '' and 'and 32 have to be' in s.stops(stopped=True))
+# The queue on a disk of our own of 100 GiB, our home folder on the shared one of 298.
+free(50, 100, 137, 298); ok('with two disks jobs start while both have room', s.stops(['run', 'capture']) == '')
+free(50, 100, 29.9, 298); ok('and none does when the one of our home folder is short', s.stops() == '29.9 of 298 GiB are free on the disk of our home folder, and 30 have to be')
+free(14, 100, 137, 298); ok('or the one of the queue', s.stops() == '14.0 of 100 GiB are free on the disk of the queue, and 15 have to be')
+free(50, 100, 32.5, 298); ok('what runs may write counts on both', s.stops(['run', 'run']) == '' and 'GiB are free on the disk of our home folder, the 3 that run may still write 3' in s.stops(['run'] * 3))
+free(50, 100, 31, 298); ok('and so does the room that it takes to begin again', s.stops() == '' and 'on the disk of our home folder, and 32 have to be' in s.stops(stopped=True))
+heard = []; s.news('', 0, 0, heard.append); free(20, 100, 137, 298); s.TOLD.unlink(); s.news('', 0, 0, heard.append); free(50, 100, 137, 298); s.news('', 0, 0, heard.append); s.TOLD.unlink()
+ok('who is told hears of the one that is closest to its limit, before it is reached', [x['line'].split('. Ours')[0] for x in heard] == ['NEXUS SPACE LOW: 31.0 of 298 GiB are free on the disk of our home folder, and under 30 no new job starts', 'NEXUS SPACE LOW: 20.0 of 100 GiB are free on the disk of the queue, and under 15 no new job starts'])
+(h / 'free').write_text(''); ok('numbers that are not there yet are no room', 'cannot be read' in s.stops())
+given = s.os.environ.pop('NEXUS_FREE_FOR_TEST'); one = s.disks(); q = s.ROOT; s.ROOT = pathlib.Path('/dev'); two = s.disks(); s.ROOT = q; s.os.environ['NEXUS_FREE_FOR_TEST'] = given
+ok('what is free is asked of each disk once: here of one, and of two when the queue lies elsewhere', [x[2] for x in one] == [''] and one[0][1] > 1 and [x[2] for x in two] == [' on the disk of the queue', ' on the disk of our home folder'] and two[1][1] == one[0][1])
 free(200); home(141); ok('nothing starts while our home folder holds more than its limit', s.stops() == 'our home folder holds 141 GiB, and 140 is the most')
 home(139); ok('and not again before it is well under it', s.stops() == '' and '138 is the most' in s.stops(stopped=True))
 home(100, ago=5 * 3600); ok('a measurement of five hours ago counts as none, after the worker had ten minutes for a new one', s.stops(up=60) == '' and 'was last measured at' in s.stops(up=601))
@@ -58,6 +69,8 @@ PY
 cat "$H/rule.txt" | grep '^ok\|^FAIL\|Error'; T=$((T + $(grep -c '^ok\|^FAIL' "$H/rule.txt"))); F=$((F + $(grep -c '^FAIL\|Error' "$H/rule.txt")))
 
 # The commands.
+echo '52 100 29 298' > "$H/free"; queue space > "$H/both.txt"
+ok 'the command shows both disks, and which one stops the jobs' 'grep -q "^52.0 of 100 GiB are free on the disk of the queue, and 15 have to stay free" "$H/both.txt" && grep -q "^29.0 of 298 GiB are free on the disk of our home folder, and 30 have to stay free" "$H/both.txt" && grep -q "^STOPPED: 29.0 of 298 GiB are free on the disk of our home folder" "$H/both.txt"'
 echo '200 298' > "$H/free"; queue space tell thread-of-coordinator > "$H/tell.txt"; queue space set home_gib=100 builds_most=9 -- the coordinator, a test > "$H/set.txt"
 ok 'a limit is changed with a word, and that is shown' 'grep -q "home_gib=100 builds_gib=8 builds_most=9" "$H/set.txt" && grep -q "^last changed .*: home_gib=100 builds_most=9, the coordinator, a test" "$H/set.txt" && grep -q "^told: thread-of-coordinator" "$H/set.txt"'
 for a in 'set home_gib=100' 'set home_gb=100 -- x' 'set home_gib=lots -- x' 'set free_gib=-1 -- x' 'set -- x'; do queue space $a > "$H/no.txt"; ok "and not without one, or with something that is no limit: space $a" 'grep -q "^Nothing was changed" "$H/no.txt" && queue space | grep -q "home_gib=100 "'; done

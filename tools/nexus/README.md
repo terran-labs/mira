@@ -151,8 +151,9 @@ changed a file. A package changed in its `node_modules` is not noticed, so keep 
 
 **When the disk is short, nothing new starts.** On 24 December 2026 it had hours left, and the owner asked that this never happens again. A job
 starts only while 30 GiB are free, or 15 percent of a disk so small that this is less (15 GiB on our own disk of 100), what the running jobs may still write counted as
-gone, and while our whole home folder is under its limit, whoever put the things there. What runs finishes, what waits keeps its place, and
-that holds for every lane, for a release and for what another Mac would send back. The cleaning runs after every job, every half hour, and at
+gone, and while our whole home folder is under its limit, whoever put the things there. Where the queue lies on another disk than our home
+folder, as on Nexus since 28 December 2026, both disks have to have that room: what a job writes for the moment still goes to the shared one.
+What runs finishes, what waits keeps its place, and that holds for every lane, for a release and for what another Mac would send back. The cleaning runs after every job, every half hour, and at
 once when this happens. It never removes what it has a reason to keep, whatever a limit says; then the thread that the coordinator has named
 hears it with the sizes, and somebody decides:
 

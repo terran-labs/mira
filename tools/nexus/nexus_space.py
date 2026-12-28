@@ -8,8 +8,8 @@ asked that it never comes to that again.
   nexus-queue.py space pass <job id> <whose word>                   let this one job start all the same
 
 A new job starts only while so much of the disk is free, whoever fills it: `free_gib`, or `free_percent` of a disk so small that this is less.
-What runs already may still write, so WRITES of each counts as gone. And it starts only while our home folder holds no more than `home_gib`,
-all of it, whoever put it there. When nothing can be measured, that counts as too much; a single folder that nobody may open is named and counts
+That goes for the disk of the queue and, when our home folder lies on another one, for that as well. What runs already may still write, so WRITES
+of each counts as gone. And it starts only while our home folder holds no more than `home_gib`, all of it, whoever put it there. When nothing can be measured, that counts as too much; a single folder that nobody may open is named and counts
 as nothing. The jobs that run finish, and those that wait keep their places.
 
 nexus-tidy.py cleans after every job and when this stops them. It never removes what it has a reason to keep, whatever the limits say: when
@@ -79,13 +79,23 @@ def lies(name):
     return real if real.is_dir() and real in [home / name for home in homes()] else None
 
 
-def disk():
-    """(GiB free to us, GiB in all) on the disk of the queue, where nearly all is written, or in this script's own test what a file says."""
+def disks():
+    """[(GiB free to us, GiB in all, which one), ...]: the disk of the queue, where nearly all is written, and that of our home folder when it is
+    another one. Since 28 December 2026 the queue of Nexus lies on a disk of our own, but what a job writes for the moment (~/.tmp) still goes to the
+    one that we share with others, and that one must not run full either. While there is one disk it needs no name. In this script's own test a
+    file says the numbers, those of the queue first."""
     given = os.environ.get('NEXUS_FREE_FOR_TEST')
     if given:
-        return tuple(map(float, Path(given).read_text().split()))
-    s = os.statvfs(ROOT if ROOT.is_dir() else HOME)
-    return s.f_bavail * s.f_frsize / 2**30, s.f_blocks * s.f_frsize / 2**30
+        said = iter(map(float, Path(given).read_text().split()))
+        found = list(zip(said, said))
+        if not found:
+            raise ValueError('it says nothing')
+    else:
+        found = []
+        for s in map(os.statvfs, {os.stat(p).st_dev: p for p in (ROOT if ROOT.is_dir() else HOME, HOME)}.values()):
+            found.append((s.f_bavail * s.f_frsize / 2**30, s.f_blocks * s.f_frsize / 2**30))
+    names = [' on the disk of the queue', ' on the disk of our home folder'] if len(found) > 1 else ['']
+    return [(free, total, name) for (free, total), name in zip(found, names)]
 
 
 def least(total, most=None):
@@ -113,10 +123,10 @@ def stops(running=(), stopped=False, up=0):
     seconds the worker has been there."""
     better = AGAIN_GIB if stopped else 0
     try:
-        (free, total), most, known = disk(), limits()['home_gib'], sizes()
-        floor = least(total) + better
-        if free < floor:
-            return f'{free:.1f} of {total:.0f} GiB are free, and {floor:.0f} have to be{by_hand(total)}'
+        there, most, known = disks(), limits()['home_gib'], sizes()
+        for free, total, which in there:
+            if free < least(total) + better:
+                return f'{free:.1f} of {total:.0f} GiB are free{which}, and {least(total) + better:.0f} have to be{by_hand(total)}'
         if ROOT.is_dir():  # where there is no queue, our home folder is somebody's own as well, and nobody measures it
             if time.time() - known.get('at', 0) < KNOWN_S:
                 if known['home'] > most - better:
@@ -124,8 +134,9 @@ def stops(running=(), stopped=False, up=0):
             elif up > MEASURE_S:
                 return 'our home folder ' + (f"was last measured at {time.strftime('%H:%M on %d %B', time.localtime(known['at']))}, and that is too long ago" if known else 'has never been measured')
         writes = sum(WRITES[k] for k in running)
-        if running and free - writes < floor:
-            return f'{free:.1f} of {total:.0f} GiB are free, the {len(running)} that run may still write {writes}, and {floor:.0f} have to stay free{by_hand(total)}'
+        for free, total, which in there:  # nobody knows which of the two a job will fill, so each has to have room for all of it
+            if running and free - writes < least(total) + better:
+                return f'{free:.1f} of {total:.0f} GiB are free{which}, the {len(running)} that run may still write {writes}, and {least(total) + better:.0f} have to stay free{by_hand(total)}'
     except (OSError, ValueError, KeyError, TypeError) as e:
         return f'what is free, or the limit for it, cannot be read ({type(e).__name__} {e})'
     return ''
@@ -137,8 +148,8 @@ def news(why, running, waiting, send):
     of the stop and not what stops anything."""
     was = TOLD.read_text() if TOLD.exists() else 'clear'
     try:
-        free, total = disk()
-        left = f'{free:.1f} of {total:.0f} GiB are free'
+        free, total, which = min(disks(), key=lambda d: d[0] - least(d[1]))  # the one that is closest to its limit
+        left = f'{free:.1f} of {total:.0f} GiB are free{which}'
         floor, tell = least(total), settings().get('tell')
         low = free < floor + LOW_GIB + (AGAIN_GIB if was == 'low' else 0)
     except (OSError, ValueError, TypeError) as e:
@@ -244,9 +255,9 @@ def change(more):
 
 
 def show(running=()):
-    free, total = disk()
     known = sizes()
-    print(f'{free:.1f} of {total:.0f} GiB are free, and {least(total):.0f} have to stay free')
+    for free, total, which in disks():
+        print(f'{free:.1f} of {total:.0f} GiB are free{which}, and {least(total):.0f} have to stay free')
     print(f"our home folder: {known['home']:.0f} of {limits()['home_gib']:.0f} GiB at {time.strftime('%H:%M', time.localtime(known['at']))}: {by_size()}" if known else 'our home folder has not been measured')
     print('limits:', ' '.join(f'{k}={v:g}' for k, v in limits().items()), '' if settings() else '(nobody has changed any)')
     if settings().get('word'):
