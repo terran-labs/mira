@@ -13,7 +13,6 @@ import {
   PROTOCOL_VERSION,
 } from '../../shared/protocol'
 import { applyStartWorld } from '../../src/core/startWorld'
-import { canonicalNameSeed, canonicalSeed } from '../../src/core/publicWorlds'
 import { params, worldNameSeed, worldSeed } from '../../shared/params'
 import { currentPlanet } from '../../src/world/planets'
 import { createWorld, initPhysics } from '../../src/core/physics'
@@ -41,7 +40,7 @@ afterEach(() => {
 describe('invite links vs saved public sessions', () => {
   const saved = (room: string) => ({
     getItem: () => JSON.stringify({
-      version: 1, savedAt: Date.now(), room, seed: 777, wasHost: false, world: {}, kind: 'buggy',
+      version: 1, savedAt: Date.now(), room, seed: 777, wasHost: false, world: { 'world.nameSeed': 888 }, kind: 'buggy',
       colors: { body: '#123456', accent: '#abcdef' }, p: [10, 12, 20], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0],
       wingsOpen: false, special: false, cameraMode: 0, timeOfDay: 10,
     }),
@@ -58,8 +57,8 @@ describe('invite links vs saved public sessions', () => {
     const { source } = applyStartWorld(new URLSearchParams('planet=alpine'), saved('public-alpine'), () => 4242)
     expect(source).toBe('resume')
     expect(currentPlanet().id).toBe('alpine')
-    expect(worldSeed.value).toBe(canonicalSeed('alpine'))
-    expect(worldNameSeed.value).toBe(canonicalNameSeed('alpine'))
+    expect(worldSeed.value).toBe(777)
+    expect(worldNameSeed.value).toBe(888)
   })
 })
 

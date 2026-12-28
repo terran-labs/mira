@@ -10,6 +10,7 @@
  * first player into an empty room and sends it to everyone after (server/room.ts hello).
  * So the fresh seed only matters when this tab is first in.
  */
+import { randomPublicPlanet } from '../../shared/publicWorldIdentity'
 import { params, VOLCANIC_SKIES, volcanicSkyRegime, worldGravity, worldNameSeed, worldSeed, type ParamValue } from '../../shared/params'
 import { terrainGridStep } from '../../shared/previewParams'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
@@ -20,7 +21,7 @@ import { noteNewerWorld } from './newerLink'
 import { linkSeed, linkWorld, prepareResume, type ResumeSnapshot } from './resume'
 import { sessionStore } from './safeStorage'
 import { canonicalNameSeed, canonicalSeed, isNamedWorldRoom, joinRoom, publicRecipeOf } from './publicWorlds'
-import { createdPublicRoom, exactPublicRoom } from '../../shared/publicRooms'
+import { PUBLIC_EMPTY_MS, createdPublicRoom, exactPublicRoom } from '../../shared/publicRooms'
 import { canonicalRoom, roomFromQuery } from './roomAddress'
 
 export interface PublicWorldPreset {
@@ -134,18 +135,20 @@ export function applyStartWorld(
   }
   if (saved) source = 'resume'
   // A reload in a planet's public room: the clean address names no planet, the saved room does
-  // (core/publicWorlds.ts). Its canonical world; the room's own world still comes with welcome.
+  // A brief reload offers the saved pair. An occupied room always has the final say.
   const exact = !linkedPreviewValues && !query.has('planet') && !query.has('seed') ? exactPublicRoom(asked) : null
   const recipe = publicRecipeOf(saved?.room ?? exact)
   if (recipe && !createdPublicRoom(saved?.room ?? exact)) {
-    applyPlanet(recipe, canonicalSeed(recipe), {
-      nameSeed: canonicalNameSeed(recipe), source: 'preset',
+    const pair = saved && Date.now() - saved.savedAt < PUBLIC_EMPTY_MS
+      ? { seed: saved.seed, nameSeed: Number(saved.world['world.nameSeed'] ?? 0) } : randomPublicPlanet()
+    applyPlanet(recipe, pair.seed, {
+      nameSeed: pair.nameSeed, source: 'preset',
       // Whoever ran the room brings its hour back; a guest gets the room's with welcome.
       ...(saved?.wasHost ? { timeOfDay: saved.timeOfDay } : {}),
     })
     if (saved?.wasHost && saved.seed === worldSeed.value) {
       // Public recipe selection overwrites every recipe key. Restore all host-saved world settings
-      // (gravity, day length, sky, weather, water, game settings) while keeping canonical seed and name (#973).
+      // (gravity, day length, sky, weather, water, game settings) while keeping the saved seed and name (#973).
       const restored: Record<string, ParamValue> = sameEntry
         ? Object.fromEntries(params.all()
             .filter(p => p.def.scope === 'world' && p.def.id !== worldSeed.def.id && p.def.id !== worldNameSeed.def.id)

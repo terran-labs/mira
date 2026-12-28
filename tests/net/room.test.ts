@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { IDLE_RESET_MS, type Peer, Room } from '../../server/room'
+import { PublicPreviews } from '../../src/core/publicWorlds'
+import { RoomRegistry } from '../../server/registry'
+import { worldName } from '../../src/world/worldName'
+import { IDLE_RESET_MS, LEFT_RESET_MS, type Peer, Room } from '../../server/room'
 import { REJOIN_GRACE } from '../../src/modes/params'
 import { canonicalNameSeed, canonicalSeed } from '../../shared/publicWorldIdentity'
 import { planetById } from '../../src/world/planetRecipes'
@@ -37,24 +40,28 @@ let clock = 0
 let room: Room
 
 describe.each([['public-archipelago', 'archipelago'], ['public-swamp#2', 'swamp']])('%s planet identity', (name, recipe) => {
-  const canonical = { ...planetById(recipe)!.values, 'world.seed': canonicalSeed(recipe), 'world.nameSeed': canonicalNameSeed(recipe) }
+  const biome = planetById(recipe)!.values
 
-  it('keeps its own terrain on first welcome, host reset, idle reset and held rejoin', () => {
+  it('keeps its biome, changes identity on idle reset and preserves the new world on rejoin', () => {
     room = new Room(name, { now: () => clock })
     const resume = 's'.repeat(32)
     const a = join('A', { 'terrain.look': 0, 'world.seed': 1, 'world.nameSeed': 0 }, { resume, largeWelcome: true, sparseWorld: true })
-    expect(knownParams(a.peer.json)).toMatchObject({ 'world.seed': canonicalSeed(recipe), 'world.nameSeed': canonicalNameSeed(recipe) })
-    expect(room.snapshot().params).toMatchObject(canonical)
+    const first = knownParams(a.peer.json)
+    const pair = { 'world.seed': first['world.seed'], 'world.nameSeed': first['world.nameSeed'] }
+    expect(first['world.nameSeed']).toBeGreaterThan(0)
+    expect(room.snapshot().params).toMatchObject({ ...biome, ...pair })
     send(a.peer, { type: 'reset' })
-    expect(a.peer.last('reset')!.params).toMatchObject(canonical)
+    expect(a.peer.last('reset')!.params).toMatchObject({ ...biome, ...pair })
     // Keep the paused socket alive until the room's own idle reset fires.
     for (let elapsed = 0; elapsed <= IDLE_RESET_MS * 2 && a.peer.last('reset')?.reason !== 'idle'; elapsed += 1000) {
       clock += 1000
       room.receive(a.peer, state([0, 1, 0], undefined, { paused: true }))
     }
-    expect(a.peer.last('reset')).toMatchObject({ reason: 'idle', params: canonical })
+    expect(a.peer.last('reset')).toMatchObject({ reason: 'idle', params: biome })
+    const idle = a.peer.last('reset')!.params
+    expect(idle).not.toMatchObject(pair)
     room.disconnect(a.peer)
-    expect(join('A', {}, { resume, largeWelcome: true }).peer.last('welcome')).toMatchObject({ id: a.id, params: canonical })
+    expect(join('A', {}, { resume, largeWelcome: true }).peer.last('welcome')).toMatchObject({ id: a.id, params: { ...biome, 'world.seed': idle['world.seed'], 'world.nameSeed': idle['world.nameSeed'] } })
   })
 
   it('repairs a persisted generic reset and preserves a deliberately edited world', () => {
@@ -62,8 +69,8 @@ describe.each([['public-archipelago', 'archipelago'], ['public-swamp#2', 'swamp'
     const saved = room.snapshot()
     saved.params = { 'world.seed': 1, 'world.nameSeed': 0, 'bots.count': 2 }
     room.restore(saved)
-    expect(room.snapshot().params).toMatchObject({ ...canonical, 'bots.count': 2 })
-    saved.params = { ...canonical, 'terrain.look': 0, 'world.seed': 123 }
+    expect(room.snapshot().params).toMatchObject({ ...biome, 'bots.count': 2, 'world.nameSeed': expect.any(Number) })
+    saved.params = { ...biome, 'terrain.look': 0, 'world.seed': 123, 'world.nameSeed': 456 }
     room.restore(saved)
     expect(room.snapshot().params).toMatchObject(saved.params)
   })
@@ -87,6 +94,61 @@ const send = (peer: Peer, msg: object) => room.receive(peer, JSON.stringify(msg)
 beforeEach(() => {
   clock = 100_000
   room = new Room('test', { now: () => clock })
+})
+
+describe.each(['alpine', 'ice', 'volcanic'] as const)('public %s planet lifetime', recipe => {
+  const address = 'public-' + recipe
+  const caps = { largeWelcome: true, alpineRelief4: true, sparseWorld: true }
+  const offer = (pair: { seed: number; nameSeed: number }) => ({
+    ...planetById(recipe)!.values, 'world.seed': pair.seed, 'world.nameSeed': pair.nameSeed,
+  })
+
+  it.each([true, false])('keeps the same world until the exact vacancy deadline (clean leave %s)', clean => {
+    const lobby = new PublicPreviews()
+    const preview = lobby.get(address)
+    const resume = 'h'.repeat(32)
+    room = new Room(address, { now: () => clock })
+    const first = join('First', offer(preview), { ...caps, resume })
+    const identity = { 'world.seed': preview.seed, 'world.nameSeed': preview.nameSeed }
+    expect(knownParams(first.peer.json)).toMatchObject(identity)
+    const leave = (peer: FakePeer) => {
+      room.receive(peer, state([12, 35, 57]))
+      if (clean) send(peer, { type: 'leave' })
+      room.disconnect(peer)
+    }
+    leave(first.peer)
+    const stored = room.snapshot()
+    room = new Room(address, { now: () => clock })
+    room.restore(stored)
+    clock += LEFT_RESET_MS - 1
+    const back = join('First', offer({ seed: 97, nameSeed: 98 }), { ...caps, resume })
+    expect(knownParams(back.peer.json)).toMatchObject(identity)
+    if (!clean) expect(back.id).toBe(first.id)
+    leave(back.peer)
+    clock += LEFT_RESET_MS
+    const fresh = new PublicPreviews().get(address)
+    const next = join('Next', offer(fresh), caps)
+    expect(knownParams(next.peer.json)).toMatchObject({ 'world.seed': fresh.seed, 'world.nameSeed': fresh.nameSeed })
+    expect(fresh).not.toEqual(preview)
+    expect(fresh).not.toEqual({ seed: canonicalSeed(recipe), nameSeed: canonicalNameSeed(recipe) })
+  })
+
+  it('shows the occupied world and rejects a competing preview and gravity', () => {
+    room = new Room(address, { now: () => clock })
+    const pair = { seed: 3824, nameSeed: 47323 }
+    const first = join('First', offer(pair), caps)
+    send(first.peer, { type: 'param', id: 'world.gravity', value: 4 })
+    const directory = new RoomRegistry()
+    const report = room.presence()
+    directory.report(address, report.players, clock, recipe, report.active, report.held, report.seed, room.worldNameSeed)
+    const lobby = new PublicPreviews()
+    const summary = directory.publicSummary(clock, 12)
+    lobby.update(summary)
+    expect(lobby.get(address)).toEqual(pair)
+    expect(summary.byRecipe[0].sample[0].name).toBe(worldName(pair.nameSeed, pair.seed))
+    const second = join('Second', { ...offer({ seed: 87, nameSeed: 88 }), 'world.gravity': 2 }, caps)
+    expect(knownParams(second.peer.json)).toMatchObject({ 'world.seed': pair.seed, 'world.nameSeed': pair.nameSeed, 'world.gravity': 4 })
+  })
 })
 
 describe('Room', () => {

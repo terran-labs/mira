@@ -9,6 +9,7 @@
  *
  * The server consumes the recipe data separately from client slider registration.
  */
+import { randomSeed } from '../../shared/publicWorldIdentity'
 import { recipeIdForLook } from '../../shared/recipes'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { LINK_VERSION_KEY, currentLinkVersion, linkRowsFor, linkVersionValues, matchingLinkVersion, parseLinkVersion } from '../../shared/worldLinkVersion'
@@ -62,10 +63,7 @@ export function freshAlpineWorldCode(code: string): string {
   return stampLinkVersion(code)
 }
 
-/** A fresh seed for a newly picked planet. Not used for generation itself, so Math.random is fine. */
-export function randomSeed(): number {
-  return 1 + Math.floor(Math.random() * 999998)
-}
+export { randomSeed } from '../../shared/publicWorldIdentity'
 
 /**
  * Make the current world this planet: apply the recipe, then the seed, through the

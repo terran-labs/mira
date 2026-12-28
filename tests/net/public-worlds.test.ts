@@ -31,7 +31,7 @@ it('reloads a changed lobby vehicle on the clicked public planet, preserving lau
 const recipes = PLANETS.map(p => p.id)
 
 describe('a planet\'s public world', () => {
-  it('is one canonical world per planet: the same for every visitor and session, a different one per planet', () => {
+  it('keeps legacy reference seeds stable, in range and distinct across planets', () => {
     for (const id of recipes) {
       expect(canonicalSeed(id)).toBe(canonicalSeed(id)); expect(canonicalNameSeed(id)).toBe(canonicalNameSeed(id))
       expect(canonicalSeed(id)).toBeGreaterThanOrEqual(1); expect(canonicalSeed(id)).toBeLessThanOrEqual(999998)
@@ -100,19 +100,19 @@ describe('a link shared before planets had public worlds', () => {
 describe('a reload of a public planet', () => {
   const saved = (room: string) => ({
     getItem: () => JSON.stringify({
-      version: 1, savedAt: Date.now(), room, seed: 777, wasHost: false, world: {}, kind: 'buggy',
+      version: 1, savedAt: Date.now(), room, seed: 777, wasHost: false, world: { 'world.nameSeed': 888 }, kind: 'buggy',
       colors: { body: '#123456', accent: '#abcdef' }, p: [10, 12, 20], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0],
       wingsOpen: false, special: false, cameraMode: 0, timeOfDay: 10,
     }),
   })
   afterEach(() => { params.set(worldSeed.def.id, 1) })
 
-  it('resumes the same public room from the clean address, on its planet\'s canonical world', () => {
+  it('resumes the same public room from the clean address, on the saved planet', () => {
     expect(parseResume(saved('public-alpine').getItem(), roomFromQuery(new URLSearchParams()))).not.toBeNull()
     const { source } = applyStartWorld(new URLSearchParams(), saved('public-alpine'), () => 4242)
     expect(source).toBe('resume')
     expect(currentPlanet().id).toBe('alpine')
-    expect(worldSeed.value).toBe(canonicalSeed('alpine')); expect(worldNameSeed.value).toBe(canonicalNameSeed('alpine'))
+    expect(worldSeed.value).toBe(777); expect(worldNameSeed.value).toBe(888)
     expect(joinRoom(roomFromQuery(new URLSearchParams()), currentPlanet().id).room).toBe('public-alpine')
   })
   it('never resumes a private room from a clean address', () => {
