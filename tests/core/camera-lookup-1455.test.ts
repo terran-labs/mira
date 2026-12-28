@@ -39,12 +39,14 @@ function sweep(scene: Scene, driving: boolean, kind: 'buggy' | 'cyber' | 'omega'
   const v = createVehicle(game, terrain, kind, new THREE.Vector3(0, 2, 0), 0, config)
   const chase = new ChaseCamera(game, terrain)
   const velocity = new THREE.Vector3(0, 0, driving ? -6 : 0).applyQuaternion(rot)
+  const at = new THREE.Vector3(0, v.restHeight(), 0).applyQuaternion(rot)
   const eye = camera.position, relative = new THREE.Vector3(), last = new THREE.Vector3()
   const forward = new THREE.Vector3()
   const drag = (angle: number) => chase.look(0, -10 * angle / camSensitivity.value)
   let pitch = 0, initial = 0, frame = 0
   function step() {
-    const at = v.object.position.set(0, v.restHeight(), 0).applyQuaternion(rot).addScaledVector(velocity, dt * frame++)
+    if (frame++) at.addScaledVector(velocity, dt)
+    v.object.position.copy(at)
     v.object.quaternion.copy(rot)
     v.snapPose(at, rot)
     v.body.setLinvel(velocity, true)
