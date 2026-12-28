@@ -56,6 +56,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'sun.azimuth': 'Turns the sun\'s whole path round the compass, so sunrise and sunset fall where you want them.',
   'sun.intensity': 'How strong direct sunlight is.',
   'sun.ambient': 'How much light the sky itself gives to the shade.',
+  'light.landShadowSkyDay': 'How much of the sky\'s light a mountain\'s shadow takes with the sun high. Lower it to see more of dark ground in the shade. Sunset and night stay as they are.',
   'sun.moonIntensity': 'How bright the night is under the moon.',
   'sky.exposure': 'How bright the whole picture is, like a camera\'s exposure.',
   'sky.autoExposure': 'How much the view adapts to dusk and night, the way eyes do.',

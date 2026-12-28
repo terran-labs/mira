@@ -2175,7 +2175,7 @@ export function createEnvironment(
       }
     }
     // The land's shadow on surfaces follows the light that casts it; nothing is swept while it is off.
-    terrainShade.cast(lightDirection, starlightOn && moon > 0 ? 0 : lightHandover(sun[1]), snapLandShadow)
+    terrainShade.cast(lightDirection, starlightOn && moon > 0 ? 0 : lightHandover(sun[1]), snapLandShadow, sun[1])
     snapLandShadow = false
     const stabilize = lowSunShadow.value && moon <= 0
     const restoreBias = csm?.stabilizeSun && !stabilize

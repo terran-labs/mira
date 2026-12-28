@@ -80,6 +80,17 @@ export const landShadowStrength = defineParam({ ...light, id: 'light.landShadowS
 export const landShadowSoftness = defineParam({ ...light, id: 'light.landShadowSoftness', label: 'Land shadow edge softness (m)', default: 36, min: 4, max: 80, step: 1 })
 /** Share of the sky's light a full land shadow takes: the mountain hides the bright sky round a low sun too. */
 export const landShadowSky = defineParam({ ...light, id: 'light.landShadowSky', label: 'Land shadow: share of sky light taken', default: 0.48, min: 0, max: 0.85, step: 0.01 })
+const SKY_SHARE_KEPT = 0.48
+/**
+ * The same share under a high sun (#1080). At sunset the share is most of what a hill's shadow is, so there it stays
+ * landShadowSky. Under a high sun the shadow is the sun's own light gone, and the share only turns dark ground black.
+ * At its most it changes nothing. The world's, not each player's: a room sees one brightness in one hill's shade.
+ */
+export const landShadowSkyDay = defineParam({
+  id: 'light.landShadowSkyDay', label: 'Land shadow: share of sky light taken by day', group: 'Light', scope: 'world', default: SKY_SHARE_KEPT, min: 0, max: SKY_SHARE_KEPT, step: 0.01,
+})
+/** Sine of the sun's height, 22 and 32 degrees, between which the share goes from landShadowSky to the day's. */
+const SKY_DAY_FROM = 0.3746, SKY_DAY_TO = 0.5299
 /** The sea in a land shadow keeps this share of its body colour: its sunlit scattering is gone, the sky's reflection is not. */
 export const LAND_SHADE_SEA = 0.5
 /** The least height a shadow's top fades over, metres: under it the cells show as steps along an edge. */
@@ -122,6 +133,10 @@ export function landEdgeSpan(metres: number, lightY: number): number {
   return Number.isFinite(span) ? Math.min(LAND_EDGE_REACH * 0.8, Math.max(0.5, span)) : 0.5
 }
 const ramp = (from: number, to: number, x: number) => { const t = Math.min(1, Math.max(0, (x - from) / (to - from))); return t * t * (3 - 2 * t) }
+/** The share of the sky's light a full land shadow takes with the sun's sine of height at `sunY`: `low` near the horizon, eased to the day's. */
+export function landSkyShare(low: number, day: number, sunY: number): number {
+  return day < SKY_SHARE_KEPT && sunY > SKY_DAY_FROM ? low * (1 + (day / SKY_SHARE_KEPT - 1) * ramp(SKY_DAY_FROM, SKY_DAY_TO, sunY)) : low
+}
 /**
  * Share of sunlight at a point `height` high over coarse ground `ground`, where the edge field
  * reads `edge` (the shadow's signed clearance smoothed over the cells round about, shadeEdge),
@@ -527,15 +542,16 @@ export interface TerrainShade {
   refresh(light: THREE.Vector3Like, immediate?: boolean): void
   /**
    * Once a frame: set how strongly the land shadow falls on surfaces under this light, and
-   * keep the shade current while it does. With the switch off nothing is swept.
+   * keep the shade current while it does. With the switch off nothing is swept. `sunY` is the sine of the
+   * sun's own height, for when the light is the moon: only the sun's height eases the sky's share.
    */
-  cast(light: THREE.Vector3Like, handover?: number, immediate?: boolean): void
+  cast(light: THREE.Vector3Like, handover?: number, immediate?: boolean, sunY?: number): void
   /** The land's heights at cell centres (sampleShadeGround), `cells` across, sampled again when the land changes: `version` counts that. For the sky's own shade (skyShade.ts). */
   heights(): { readonly data: Float32Array; readonly cells: number; readonly version: number }
   /** Sweeps so far, for checks. */
   readonly sweeps: number
   /** For checks: the texture's half floats (top and edge field of the sweep before, then of the latest) and where between them the shadow is, 0 to 1. */
-  readonly state: { readonly data: Uint16Array; readonly blend: number; readonly sweeping: boolean; readonly work: Readonly<ShadeWork> }
+  readonly state: { readonly data: Uint16Array; readonly blend: number; readonly sweeping: boolean; readonly work: Readonly<ShadeWork>; readonly sky: number }
   /** Flush pending dirty 32x32 tiles directly to the GPU texture on WebGPU; returns true when WebGPU partial uploads are active. */
   upload(renderer: unknown): boolean
   dispose(): void
@@ -786,7 +802,7 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
     },
     heights: sampled,
     get sweeps() { return sweeps },
-    get state() { return { data, blend, sweeping: stage > 0, work: spent } },
+    get state() { return { data, blend, sweeping: stage > 0, work: spent, sky: published.sky } },
     refresh(light, immediate = false) {
       if (!(terrain.size > 0)) return
       dir.set(light.x, light.y, light.z)
@@ -825,13 +841,13 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       // Staged. It is shown when the shadow has arrived at the latest sweep, never part way: no jump.
       if (blend >= 1) { show(now, false); published.blend = blend; stagedAt = now; tally(now); longFrames.end('weather.terrainShade', now) }
     },
-    cast(light, handover = 1, immediate = false) {
+    cast(light, handover = 1, immediate = false, sunY?: number) {
       const y = light.y / (Math.hypot(light.x, light.y, light.z) || 1)
       // `handover` (skyMath.lightHandover) is 0 as the moon takes over the light, when its height jumps from under
       // the horizon to high in the sky: the shade, and the sky light it takes, start from nothing (#415).
       published.amount = terrain.size > 0 ? landShadowAmount(landShadow.value, landShadowStrength.value, y, shaftLook().land) * Math.min(1, Math.max(0, handover)) : 0
       // The sky's share follows the sun's: it goes as the shadow does, and is never more than it.
-      published.sky = published.amount * Math.min(1, Math.max(0, landShadowSky.value) / Math.max(0.05, landShadowStrength.value))
+      published.sky = published.amount * Math.min(1, Math.max(0, landSkyShare(landShadowSky.value, landShadowSkyDay.value, sunY ?? y)) / Math.max(0.05, landShadowStrength.value))
       if (!(published.amount > 0)) return
       published.soft = landShadowSoftHeight(landShadowSoftness.value, y)
       published.span = landEdgeSpan(landShadowSoftness.value, y)
