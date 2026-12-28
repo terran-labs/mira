@@ -1,8 +1,8 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { Ray, Vector3 } from 'three'
 import { RAPIER, initPhysics, groups, GROUP_ALL, GROUP_TERRAIN } from '../../src/core/physics'
-import { wrapDelta } from '../../shared/wrap'
-import { RECIPE_IDS } from '../../shared/recipes'
+import { wrapCoord, wrapDelta } from '../../shared/wrap'
+import { snapSeaLevel } from '../../src/world/seaLevel'
 import { spaceBaseDiscs } from '../../src/world/architecture/baseFootprint'
 import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
 import { applyPlanet, PLANETS } from '../../src/world/planets'
@@ -44,10 +44,11 @@ afterEach(() => {
 
 describe('procedural secondary monolith architecture and ramps', () => {
   it('keeps isolated jumps playable without painting stranded approach or landing strips (#1325)', () => {
-    for (const recipe of RECIPE_IDS) {
-      const seeds = recipe === 'alpine' ? [1, 7, 17, 42, 105754, 373048, 777] : [1, 7, 17, 42]
+    for (const { id: recipe } of PLANETS) {
+      const seeds = recipe === 'alpine' ? [4, 7, 11, 17, 373048, 777777, 349433] : [4, 7, 11, 17]
       for (const seed of seeds) {
-        applyPlanet(recipe, seed, { fresh: recipe === 'alpine' })
+        applyPlanet(recipe, seed, { fresh: true, nameSeed: 1 })
+        snapSeaLevel()
         const data = sharedTerrain(seed, currentTerrainSettings())
         const label = `${recipe} seed ${seed}`
         const ramps = data.architectures?.filter(a => a.kind === 'launch-ramp') ?? []
@@ -72,8 +73,8 @@ describe('procedural secondary monolith architecture and ramps', () => {
               || data.lava.rivers.some(r => distanceToPolyline(r.points, false, x, z) < r.width / 2 + 6)
             expect.soft(blocked, at).toBe(false)
             // A crossing road is fine. An orphaned strip leaves paint without a road.
-            const ix = Math.round((x + data.size / 2) / data.cell)
-            const iz = Math.round((z + data.size / 2) / data.cell)
+            const ix = Math.round((wrapCoord(x, data.size) + data.size / 2) / data.cell)
+            const iz = Math.round((wrapCoord(z, data.size) + data.size / 2) / data.cell)
             if (data.roadDist[iz * data.resolution + ix] < ROAD_FLAT_HALF) {
               expect.soft(data.roads.some(r => distanceToPolyline(r.points, r.closed, x, z)
                 <= ROAD_FLAT_HALF + data.cell), at).toBe(true)
