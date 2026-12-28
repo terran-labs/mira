@@ -24,7 +24,7 @@ export function plantTalus(data: TerrainData, now: HeightSampler, sources: Terra
 export function* plantTalusSteps(data: TerrainData, now: HeightSampler, sources: TerrainOutcropping[]): Generator<SliceStep, GraniteInstance[]> {
   const cliffs = asLaid(sources) as TerrainOutcropping[]
   const laid = yield* laidOnceSteps(now, `talus ${cliffs.length}`, () => layTalus(data.made ?? data, madeGround(now), cliffs))
-  return settled(now, laid, ROAD_FLAT_HALF + 4)
+  return settled(now, 'talus', laid, ROAD_FLAT_HALF + 4)
 }
 
 /** Build from the largest resting blocks inwards. Smaller pieces pack the

@@ -15,6 +15,7 @@ import {
   type SpringPlantSite,
 } from '../astraFloraPhysics'
 import type { TerrainData } from '../generate'
+import { sameValue } from '../groundTiles'
 import type { WaterIn } from '../madeGround'
 import type { HeightSampler } from '../sampler'
 import { desertAtlas, SIZE } from './biomeFloraAtlas'
@@ -201,7 +202,24 @@ export class BiomeFloraSystem implements System {
     return this.planting!.layout
   }
 
-  /** Plant again on the ground as it now is. A stroke of a player's brush is watched (#542), so the painted skin and its compiled material stay. */
+  /**
+   * On ground a player has just shaped, in view (#542): the plants go where they now belong in the meshes they are drawn with, and
+   * a stroke that leaves every one of them where it was changes nothing.
+   */
+  reseat(): void {
+    const { resources } = this
+    if (!resources || !this.canActivate() || resources.mobile !== this.wantMobile()) return this.rebuild()
+    const was = this.currentLayout.sites, layout = this.plannedLayout()
+    if (!layout.sites.length) return this.rebuild()
+    this.currentLayout = layout
+    this.drawnSea = this.planting!.sea
+    if (sameValue(was, layout.sites)) return
+    resources.forest.plant(layout.sites)
+    this.root(resources.forest)
+    this.dirty = true
+  }
+
+  /** Plant again on the ground as it now is, in new meshes. The painted skin and its compiled material stay. */
   rebuild(): void {
     this.revision++
     const { resources } = this
@@ -263,6 +281,13 @@ export class BiomeFloraSystem implements System {
       : this.ensureSurfaceStage(mobile)
     this.surfaceStage = undefined
     const forest = new BiomeFloraForest(this.group, this.currentLayout.sites, data.size, stage.surface.mat, prebuiltVariants)
+    this.root(forest)
+    this.resources = { atlas: stage.atlas, surface: stage.surface, forest, mobile }
+    this.dirty = true
+  }
+
+  /** The trunks that stop a hull and the stems that give, where the plants now stand. */
+  private root(forest: BiomeFloraForest): void {
     const trunks: SolidTrunkSite[] = []
     const springs: SpringPlantSite[] = []
     const emberGeo = forest.speciesGeometry(1)
@@ -318,9 +343,7 @@ export class BiomeFloraSystem implements System {
         })
       }
     }
-    this.physics.setSites(data.size, trunks, springs)
-    this.resources = { atlas: stage.atlas, surface: stage.surface, forest, mobile }
-    this.dirty = true
+    this.physics.setSites(this.sampler.data.size, trunks, springs)
   }
 
   prepareCoveredDraw(): void {

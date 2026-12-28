@@ -5,7 +5,7 @@ import { nearCavern } from '../caves/cavernLayout'
 import { nearEnclosurePlan } from '../caves/enclosurePlan'
 import { SPAWN_BLEND_RADIUS, type TerrainData } from '../generate'
 import { lavaSurfaceAt } from '../lava'
-import { standing, type WaterIn } from '../madeGround'
+import { builtOn, keepPlants, standing } from '../madeGround'
 import { fbm, hash2, rng, subSeed } from '../noise'
 import { distanceToPolyline } from '../raster'
 import { ROAD_FLAT_HALF } from '../roadConstants'
@@ -80,6 +80,9 @@ export const MAX_TROPIC_CANOPY = 1100
 export const MAX_TROPIC_COVES = 44
 export const MAX_TROPIC_LAGOON = 420
 
+/** The ground a tall plant's foot takes, m. */
+const CANOPY_ROOM = 2.4
+
 interface SettledTropicFlora { sea: number; space: PlantSpace; layout: Readonly<TropicFloraLayout> }
 const settled = new WeakMap<TerrainData, SettledTropicFlora>()
 
@@ -102,7 +105,9 @@ export function* settleTropicFlora(data: TerrainData, sea: number): Generator<Sl
     plan = { sea, space: laid.space, layout: carriedTropic(data, laid.layout, sea) }
   } else {
     const space = new PlantSpace(data.size)
-    plan = { sea, space, layout: yield* layTropicFlora(data, sea, 1, false, { space }) }
+    const layout = yield* layTropicFlora(data, sea, 1, false, { space })
+    announce(data, layout)
+    plan = { sea, space, layout }
   }
   settled.set(data, plan)
   return plan
@@ -112,14 +117,20 @@ export function tropicFloraAt(data: TerrainData, sea: number): Readonly<TropicFl
   return drain(settleTropicFlora(data, sea)).layout
 }
 
+/** Lets build mode ask whether one of them stands where a piece goes. */
+function announce(made: TerrainData, laid: Readonly<TropicFloraLayout>): void {
+  keepPlants(made, 'tropic canopy', laid.canopy, () => CANOPY_ROOM)
+  keepPlants(made, 'tropic lagoon', laid.lagoon, p => p.radius)
+}
+
 /** What was laid on the world as it was made, as the ground now carries it. */
 function carriedTropic(data: TerrainData, laid: Readonly<TropicFloraLayout>, sea: number): TropicFloraLayout {
   if (!data.made) return laid
-  const now = new HeightSampler(data), water: WaterIn = (x, z, world) => lavaSurfaceAt(world.lava, x, z, sea)
+  const now = new HeightSampler(data)
   return {
     ...laid,
-    canopy: standing(now, water, laid.canopy, () => ({ radius: 2.4, up: 0.8, dry: 0.95, road: TROPIC_ROAD_CLEAR })),
-    lagoon: laid.lagoon.filter(p => hasLagoonDepth(now, sea, p.x, p.z, p.radius) && !(water(p.x, p.z, data) > sea) && sampleGrid(data, data.roadDist, p.x, p.z) >= TROPIC_ROAD_CLEAR + p.radius),
+    canopy: standing(now, 'tropic canopy', (x, z, world) => lavaSurfaceAt(world.lava, x, z, sea), laid.canopy, () => ({ radius: CANOPY_ROOM, up: 0.8, dry: 0.95, road: TROPIC_ROAD_CLEAR })),
+    lagoon: laid.lagoon.filter(p => !builtOn(data, p.x, p.z, p.radius) && hasLagoonDepth(now, sea, p.x, p.z, p.radius) && !(lavaSurfaceAt(data.lava, p.x, p.z, sea) > sea) && sampleGrid(data, data.roadDist, p.x, p.z) >= TROPIC_ROAD_CLEAR + p.radius),
   }
 }
 
@@ -145,6 +156,7 @@ export function* tropicLayoutSteps(
   const plain = seaKind === 1 && !seaFrozen && !options.unfiltered && !options.canopyOnly && !options.space
   const laid = data.made && plain ? (yield* settleTropicFlora(data.made, sea)).layout
     : yield* layTropicFlora(data.made ?? data, sea, seaKind, seaFrozen, options)
+  if (!data.made && plain) announce(data, laid)
   return carriedTropic(data, laid, sea)
 }
 

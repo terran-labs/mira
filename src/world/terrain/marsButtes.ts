@@ -37,7 +37,7 @@ function* plant(data: TerrainData, sampler: HeightSampler): Generator<SliceStep,
   if (!enabled(data)) return []
   const made = madeGround(sampler)
   const laid = yield* laidOnceSteps(sampler, 'mars buttes', () => lay(made === sampler ? data : made.data, made))
-  return settled(sampler, laid, ROAD_SHOULDER + 6, skirtLeft)
+  return settled(sampler, 'mars buttes', laid, ROAD_SHOULDER + 6, skirtLeft)
 }
 
 function* lay(data: TerrainData, sampler: HeightSampler): Generator<SliceStep, TerrainOutcropping[]> {

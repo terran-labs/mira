@@ -40,7 +40,7 @@ export interface FernSite { x: number; y: number; z: number; scale: number; yaw:
  * outside the open waterfall channel so sightlines stay unobstructed.
  */
 export function fernSites(now: HeightSampler, plan = laidOnce(now, 'ferns', () => layFerns(madeGround(now)))): FernSite[][] {
-  return plan.map(sites => standing(now, (x, z, world) => lavaSurfaceAt(world.lava, x, z, 0), sites, () => ({ radius: 1.5, up: 0, dry: 0.22, road: 18 })))
+  return plan.map((sites, i) => standing(now, `ferns ${i}`, (x, z, world) => lavaSurfaceAt(world.lava, x, z, 0), sites, () => ({ radius: 1.5, up: 0, dry: 0.22, road: 18 })))
     .filter(sites => sites.length > 0)
 }
 
@@ -178,7 +178,8 @@ export class ArchipelagoFerns implements System {
     const plan = laidOnce(this.ground, 'ferns', () => layFerns(madeGround(this.ground)))
     const groups = fernSites(this.ground, plan)
     this.clear(reshaping && this.beds.length === plan.length && mobile === (this.caster < 0))
-    if (!groups.length) return
+    // Every bank may be buried when somebody arrives. The beds are made all the same, so an undo builds nothing in view (#542).
+    if (!plan.length) return
     const geometry = this.geometry ??= FERN_LEVELS.map(buildFernGeometry)
     this.masked = solidMask(mobile)
     if (!this.material) {
@@ -213,6 +214,7 @@ export class ArchipelagoFerns implements System {
       for (const mesh of meshes) {
         mesh.visible = false
         mesh.receiveShadow = !mobile
+        mesh.setColorAt(0, color)
         this.group.add(mesh)
       }
       meshes.push(...meshes.map(mesh => this.ring.copy(mesh, edgeMaterial)))
@@ -283,7 +285,7 @@ export class ArchipelagoFerns implements System {
   }
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
-    for (const stand of this.stands) yield* stand.meshes.slice(0, FERN_LEVELS.length)
+    for (const meshes of this.beds) yield* meshes.slice(0, FERN_LEVELS.length)
     yield* this.shadows.warm(this.camera)
   }
 

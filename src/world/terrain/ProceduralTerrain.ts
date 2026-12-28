@@ -33,7 +33,7 @@ import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import { geographyOf, type GeographyPlace } from '../guide/geography'
 import { isHotSpringExposed, resolveBiomeContext, riverDropExposure, worldHasMoltenLava } from '../biomeCanon'
 import type { FloraPick, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
-import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
+import { BUILT_BASE_COLOR, LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { recipeIdForLook } from '../../../shared/recipes'
 import { archClearingDiscs, withoutArchPlants } from '../arch/archClearing'
 import { type ArchSea, archGroundOf, archHeading, archSite } from '../arch/archLayout'
@@ -60,11 +60,12 @@ import { chimeObstacles, chimeSearchSteps, singerClearings } from '../chime/site
 import { slabObstacles } from '../creatures/drylandFauna/lizards/slab'
 import { monumentForceAt } from './monumentLayout'
 import { Monument } from './MonumentSystem'
-import { spaceBaseOverhangs, spaceBaseSolids, spaceBaseSteerSolids, spaceBaseTop } from '../architecture/baseFootprint'
+import { type BaseDisc, spaceBaseOverhangs, spaceBaseSolids, spaceBaseSteerSolids, spaceBaseTop } from '../architecture/baseFootprint'
 import { SpaceBaseSystem, type BaseArrivalCue } from '../architecture/SpaceBaseSystem'
 import { builtSolidAt } from '../../build/builtSolid'
 import { builtPassage, type Passage } from '../../build/builtPassage'
 import type { SpaceBasePlacement } from '../architecture/spaceBaseLayout'
+import { baseMap, builtPlaces } from '../architecture/baseMap'
 import { worldArchitecture } from './architectureLayout'
 import { archDraftIntensityAt, archPierPositions, archSlipstreamForceAt, worldArches } from './archLayout'
 import { NaturalArches } from './NaturalArches'
@@ -113,7 +114,7 @@ import { attachTerrainPbrRenderer } from './pbrTerrainPacks'
 import { LOD_FAR, LOD_NEAR, type TerrainMeshes, type TriangleStats, createTerrainMeshes } from './mesh'
 import { rimRoadRadius } from './roads'
 import { alpineAscentActive, alpineAscentRoute, alpineLandscapeEnabled, alpineValleyActive, alpineValleyRoute } from './alpineValley'
-import { type WaterIn, madeGround } from './madeGround'
+import { type WaterIn, builtOn, madeGround } from './madeGround'
 import { HeightSampler, sealSeam } from './sampler'
 import { currentSculpt, type SculptStamp } from './sculpt'
 import { currentKeepOut, currentScatter } from './scatter'
@@ -122,6 +123,8 @@ import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, alpineRevision, currentTerrainSetting
 
 /** The sea of a world that has none, metres: under any ground or carve. */
 const NO_SEA = -10_000
+/** A road somebody built this far over the ground is driven under, m. The tallest vehicle is 4 m. */
+const DRIVE_UNDER = 6
 import { paletteFor } from './palettes'
 import { bakeMapColours, mapColourSteps, MAP_GRID, type MapSurface } from './mapColours'
 import { type SurfaceInput, type SurfaceKind, classifySurface, volcanicSoilShareAt } from './surface'
@@ -382,7 +385,7 @@ export class ProceduralTerrain implements Terrain {
   }
   private fauna?: CastHandle
   /**
-   * False where a trunk or a rock fills the disc: what the animals plan round, kept for a visit that starts beside one.
+   * False where a trunk, a rock or a player's piece fills the disc: what the animals plan round, kept for a visit that starts beside one.
    * Bodies and nests belong in it. Ground kept free for an animal's own walk does not: a link's lens may stand over a path,
    * and a start keeps off the way through `MeetAbout.way`. A path in here closed every place beside the Chime (#1095).
    */
@@ -518,7 +521,7 @@ export class ProceduralTerrain implements Terrain {
     for (let i = 0; i < rocks.length; i += 3) solid.register({ x: rocks[i], z: rocks[i + 2], radius: rocks[i + 1], clearance: 0, category: 'rock' })
     const archWay = data.worldArch ? archClearingDiscs(data.worldArch) : []
     if (archWay.length) solid.register({ ...archWay[0], clearance: 0, category: 'worldArch' })
-    this.faunaClear = (x: number, z: number, r: number) => !forest.overlaps(x, z, r) && !solid.overlaps(x, z, r)
+    this.faunaClear = (x: number, z: number, r: number) => !forest.overlaps(x, z, r) && !solid.overlaps(x, z, r) && !builtOn(data, x, z, r)
     // Reserve both paths and the glass for herd planning even if the host hides the plates, and as the world was
     // made with them: no brush stroke moves them (#542). The visitor camera sees through empty paths and checks
     // the actual plates through the solid obstacle list.
@@ -660,6 +663,9 @@ export class ProceduralTerrain implements Terrain {
   private cover!: GroundCover
   private staticObstacleCache: TerrainStaticObstacle[] = []
   private staticObstacleVer = -1
+  /** What players built here, for bots to go round, and who asked to hear when that changes. */
+  private playerBases: readonly SpaceBasePlacement[] = []
+  private readonly builtListeners = new Set<() => void>()
   private staticObstacleArches = false
   private staticObstacleArchs = false
   private staticObstacleMarsRocks = false
@@ -682,6 +688,7 @@ export class ProceduralTerrain implements Terrain {
   private landmarksArches = false
   private landmarksArchs = false
   private landmarksGrottosRef: readonly unknown[] | null = null
+  private landmarksBuiltRef: readonly unknown[] | null = null
   private landmarksSunkenRef: readonly unknown[] | null = null
   private landmarksWorldArch: ArchSite | null = null
   /** This ground's forest as generated, before the arch's clearing. */
@@ -1331,6 +1338,8 @@ export class ProceduralTerrain implements Terrain {
       this.keepMade(data, currentTerrainSettings())
       configureWorldWater(data.size, this.seed)
       this.syncSurfBreaks(data)
+      // Its seam and its caves' openings are still to come: the next stroke looks again, as whoever arrives after it does.
+      this.surfBreaksOf = undefined
       // The far row and column are the image of the first: make them identical so the
       // height field, mesh and collider are exactly periodic.
       this.lastSeamCorrection = sealSeam(data)
@@ -1981,6 +1990,8 @@ export class ProceduralTerrain implements Terrain {
   skyAccessBuilt = 0
   /** The caves whose darkness is laid out: the grids building stop when it is another world's. */
   private skyAccessOf: object | null = null
+  /** Which of them still have their grid to build, or to build again. */
+  private readonly skyAccessDue = new Set<number>()
   /**
    * Lay out every enclosed space's sky access grid at world build (cheap: an allocation and an
    * upload of zeros, which reads as open sky), then build the grids in 3 ms slices from the first
@@ -1990,18 +2001,26 @@ export class ProceduralTerrain implements Terrain {
     const start = performance.now()
     const enclosures: Enclosure[] = this.data.settings?.caves ? worldEnclosures(this.data) : []
     const frames = enclosures.map(enclosureFrame), spaces = { caves: this.data.caves, caverns: cavesAlone(this.data), frames }
-    // A reshape that left every cave alone keeps their darkness, built or still building (#542).
-    if (changed && sameValue(this.skyAccessOf, spaces, true) && !frames.some(f => changed.touches(f.centreX, f.centreZ, f.radius + 32))) return
+    // The same caves after a reshape keep their darkness, built or still building, but for those whose ground moved (#542). Theirs
+    // stands until the new is worked out: laid out afresh, every cave of the world stood in daylight for a second after a stroke.
+    const same = !!changed && sameValue(this.skyAccessOf, spaces, true), due = this.skyAccessDue
+    const moved = frames.flatMap((f, i) => !same || changed!.touches(f.centreX, f.centreZ, f.radius + 32) ? [i] : [])
+    if (same && !moved.length) return
     this.skyAccessOf = spaces
-    this.skyAccessBytes = beginSkyAccess(frames, this.data.size)
+    if (!same) {
+      due.clear()
+      this.skyAccessBytes = beginSkyAccess(frames, this.data.size)
+    }
+    for (const i of moved) due.add(i)
     this.skyAccessBootMs = performance.now() - start
     this.skyAccessMs = 0
-    this.skyAccessBuilt = 0
+    this.skyAccessBuilt = enclosures.length - due.size
     if (enclosures.length === 0) return
     const live = () => !this.disposed && this.skyAccessOf === spaces
     const self = this
     function* steps(): Generator<undefined, void, unknown> {
-      const started = new Set<number>()
+      const started = new Set(enclosures.keys())
+      for (const i of due) started.delete(i)
       for (;;) {
         if (!live()) return
         const cam = self.game.camera.position
@@ -2019,7 +2038,9 @@ export class ProceduralTerrain implements Terrain {
           if (!live()) return
           t = performance.now()
         }
-        if (out.grid) { fillSkyAccess(i, out.grid); self.skyAccessBuilt++ }
+        due.delete(i)
+        self.skyAccessBuilt = enclosures.length - due.size
+        if (out.grid) fillSkyAccess(i, out.grid)
         yield
       }
     }
@@ -2382,7 +2403,9 @@ export class ProceduralTerrain implements Terrain {
     this.starBlooms?.dispose()
     this.starBlooms = undefined
     if (watched) { this.replantBlooms?.(); yield }
-    this.biomeFlora.rebuild(); if (pause) yield
+    if (watched) this.biomeFlora.reseat()
+    else this.biomeFlora.rebuild()
+    if (pause) yield
     this.marsRocks.rebuild(changed); if (pause) yield
     this.moonMarker.rebuild()
     this.rebuildAlienBase(); if (pause) yield
@@ -2393,6 +2416,12 @@ export class ProceduralTerrain implements Terrain {
     this.refreshMarsGround()
     this.lakeFloor.rebuild(undefined, changed); if (pause) yield
     if (crossing) this.staticObstacleVer = -1
+    if (watched && look === 0) {
+      // Which plants the lava leaves is found a few at a time while the old ones stand, and kept for the replanting below.
+      const { liquid, banks } = fireBaseGround(this.sampler)
+      yield* fireSiteSteps(this.sampler, liquid, banks, FIRE_BANK_MARGIN, { grottos: this.grottos.laid() })
+      yield
+    }
     this.fireFlora?.dispose()
     this.fireFlora = undefined
     if (watched && look === 0) { this.replantFire?.(); yield }
@@ -2705,14 +2734,17 @@ export class ProceduralTerrain implements Terrain {
   private syncSurfBreaks(data: TerrainData): void {
     const rawSea = seaLevel()
     const sea = Number.isFinite(rawSea) ? rawSea : 0
+    // Breaks are picked over the whole sea: they stay where the made world has them (madeGround.ts), so a stroke need not look again.
+    const world = data.made ?? data
+    if (world !== this.surfBreaksOf || sea !== this.surfBreaksSea) this.activeSurfBreaks = placeSurfBreaks(world, sea)
+    this.surfBreaksOf = world
     this.surfBreaksSea = sea
-    // Breaks are picked over the whole sea: they stay where the made world has them (madeGround.ts).
-    this.activeSurfBreaks = placeSurfBreaks(data.made ?? data, sea)
     setActiveSurfBreaks(this.activeSurfBreaks, data.size)
   }
 
   private activeSurfBreaks: SurfBreak[] = []
   private surfBreaksSea = 0
+  private surfBreaksOf?: TerrainData
   private readonly liquidSlopeScratch = { sx: 0, sz: 0 }
   private restSurface = 0
   private restGround = 0
@@ -3486,6 +3518,7 @@ export class ProceduralTerrain implements Terrain {
     const archsOn = Boolean(worldArchitecture.value)
     const sunkenSites = this.sunken.sites()
     const grottoSites = this.grottos.grottoSites()
+    const built = this.spaceBases.built
     const sea = this.data.settings.dry <= 0 ? this.seaHere() : -Infinity
     const seaKey = Number.isFinite(sea) ? Math.round(sea * 10) : -Infinity
     const iceLine = Math.fround(alpineIceLine(this.data, waterSeaFrozen.value))
@@ -3499,6 +3532,7 @@ export class ProceduralTerrain implements Terrain {
       && this.skyFloorMark === this.landmarksSkyFloorRef
       && seaKey === this.landmarksSea
       && iceLine === this.landmarksIceLine
+      && built === this.landmarksBuiltRef
     ) return this.landmarksCache
     const out: TerrainLandmark[] = []
     if (this.alienBase) out.push(this.alienBase.mark)
@@ -3507,9 +3541,10 @@ export class ProceduralTerrain implements Terrain {
       for (const sb of this.data.spaceBases) {
         const isSanctuary = (DESERT_SANCTUARY_IDS as readonly string[]).includes(sb.archetype)
         const kind = isSanctuary ? 'sanctuary' : 'base'
-        out.push({ x: sb.x, z: sb.z, kind, color: LANDMARK_DEFAULT_COLORS[kind] })
+        out.push({ x: sb.x, z: sb.z, kind, color: LANDMARK_DEFAULT_COLORS[kind], ...(sb.plan && { base: baseMap(sb.plan, sb.yaw) }) })
       }
     }
+    for (const { x, z, base } of builtPlaces(built, this.size)) out.push({ x, z, kind: 'base', built: true, base, color: BUILT_BASE_COLOR })
     // Tier 2: Major exploration landmarks (monument, arches, sunken wrecks, elder groves, caverns and sea caves).
     const m = this.data.monument
     if (m) out.push({ x: m.x, z: m.z, kind: 'monument', color: LANDMARK_DEFAULT_COLORS.monument })
@@ -3565,6 +3600,7 @@ export class ProceduralTerrain implements Terrain {
     this.landmarksSkyFloorRef = this.skyFloorMark
     this.landmarksSea = seaKey
     this.landmarksIceLine = iceLine
+    this.landmarksBuiltRef = built
     return out
   }
 
@@ -3625,15 +3661,15 @@ export class ProceduralTerrain implements Terrain {
         }
       }
     }
-    if (this.data.spaceBases && this.data.spaceBases.length) {
-      for (const sb of this.data.spaceBases) {
-        const topY = spaceBaseTop(sb)
-        obs.push({ x: sb.x, z: sb.z, radius: sb.footprintRadius + 6, topY, airOnly: true })
-        // Its parts, each at its own height, follow the whole: a flying bot that goes in among them reads these instead.
-        for (const d of spaceBaseSolids(sb)) obs.push({ x: d.x, z: d.z, radius: d.r, topY: d.top, groundOnly: true })
-        for (const d of spaceBaseOverhangs(sb)) obs.push({ x: d.x, z: d.z, radius: d.r, topY: d.top, airOnly: true, groundOnly: true })
-      }
+    const list = (sb: SpaceBasePlacement, under?: (d: BaseDisc) => boolean) => {
+      obs.push({ x: sb.x, z: sb.z, radius: sb.footprintRadius + 6, topY: spaceBaseTop(sb), airOnly: true })
+      // Its parts, each at its own height, follow the whole: a flying bot that goes in among them reads these instead.
+      for (const d of spaceBaseSolids(sb)) obs.push({ x: d.x, z: d.z, radius: d.r, topY: d.top, groundOnly: true, ...(under?.(d) ? { airOnly: true } : {}) })
+      for (const d of spaceBaseOverhangs(sb)) obs.push({ x: d.x, z: d.z, radius: d.r, topY: d.top, airOnly: true, groundOnly: true })
     }
+    for (const sb of this.data.spaceBases ?? []) list(sb)
+    // A bridge somebody built high over a valley must not close the valley. What stands on the seabed is in nobody's way.
+    for (const sb of this.playerBases) if (!sb.underSea) list(sb, d => this.drivenUnder(d))
     if (marsRocksOn) {
       const rocks = this.marsRocks.obstacles()
       for (let i = 0; i < rocks.length; i++) obs.push(rocks[i])
@@ -3714,11 +3750,13 @@ export class ProceduralTerrain implements Terrain {
       this.solidObstacleGridOutcroppings = outcroppingsOn
     }
     this.solidObstacleGrid.forEachNear(x, z, queryRadius, visit)
-    const bases = this.data.spaceBases
-    if (bases && bases.length > 0) {
+    // The planet's bases, then what players built (#542).
+    const own = this.data.spaceBases?.length ?? 0, count = own + this.playerBases.length
+    if (count > 0) {
       const size = this.data.size, half = size * 0.5
-      for (let bi = 0; bi < bases.length; bi++) {
-        const sb = bases[bi]
+      for (let bi = 0; bi < count; bi++) {
+        const built = bi >= own, sb = built ? this.playerBases[bi - own] : this.data.spaceBases![bi]
+        if (built && sb.underSea) continue
         const outer = Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + 12 + queryRadius
         let bdx = sb.x - x
         if (bdx > half || bdx < -half) bdx = wrapDelta(x, sb.x, size)
@@ -3737,7 +3775,7 @@ export class ProceduralTerrain implements Terrain {
           let dz = d.z - z
           if (dz > half || dz < -half) dz = wrapDelta(z, d.z, size)
           if (dz > reach || dz < -reach) continue
-          if (dx * dx + dz * dz <= reach * reach) visit(x + dx, z + dz, d.r)
+          if (dx * dx + dz * dz <= reach * reach && !(built && this.drivenUnder(d))) visit(x + dx, z + dz, d.r)
         }
       }
     }
@@ -3996,7 +4034,21 @@ export class ProceduralTerrain implements Terrain {
   }
   groundMovedNear(x: number, z: number, reach: number): boolean { return this.movedNow?.touches(x, z, reach) ?? true }
   /** Bases the player built in this world, drawn and collided by the world's base system (#542). */
-  setPlayerBases(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue): void { this.spaceBases.setPlayerBases(placements, arrive) }
+  setPlayerBases(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue): void {
+    this.spaceBases.setPlayerBases(placements, arrive)
+    // Build mode hands over the same placements again after every change that touched none of them.
+    const before = this.playerBases
+    if (placements.length === before.length && placements.every((p, i) => p === before[i])) return
+    this.playerBases = [...placements]
+    this.staticObstacleVer = -1
+    for (const listener of this.builtListeners) listener()
+  }
+  /** A road somebody built high enough over the ground to drive under. */
+  private drivenUnder({ x, z, road }: BaseDisc): boolean { return road !== undefined && road > this.heightAt(x, z) + DRIVE_UNDER }
+  onBuilt(listener: () => void): () => void {
+    this.builtListeners.add(listener)
+    return () => { this.builtListeners.delete(listener) }
+  }
   builtSolidAt(x: number, y: number, z: number, rest: number): boolean {
     return builtSolidAt(this.spaceBases.playerColliders(), x, y, z, rest)
   }
@@ -4059,6 +4111,7 @@ export class ProceduralTerrain implements Terrain {
     remove(this.cover)
     this.listeners.clear()
     this.pictures.clear()
+    this.builtListeners.clear()
     if (this.meshes) {
       this.game.scene.remove(this.meshes.group)
       this.meshes.dispose()
