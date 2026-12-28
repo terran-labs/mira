@@ -1583,11 +1583,20 @@ function lensAlong(path: readonly Whereabouts[], back: number, sides: readonly n
   return best
 }
 
-/** A start with no look at all beyond a few places round the animal: for a visitor whose time was up before the first piece of one. */
+/**
+ * A start for a visitor whose time was up before the first piece of a look: the first picture there is, which the bears' look has after a
+ * hundredth of its work, or else a plain place beside the animal.
+ */
 export function meetPlain(animal: string, ask: (t: number, name?: string) => Whereabouts | undefined, now: number, ground: MeetGround, aspect?: number, others?: readonly Place[], slot?: number): MeetStart | undefined {
   let late: MeetSoFar | undefined
-  const { done, value } = meetSteps(animal, ask, now, ground, aspect, others, slot, undefined, one => { late = one }).next()
-  return done && value && value.position ? value as MeetStart : late?.start()
+  const steps = meetSteps(animal, ask, now, ground, aspect, others, slot, undefined, one => { late = one })
+  for (let i = 0; i < LATE_PIECES && !late?.found; i++) {
+    const step = steps.next()
+    if (!step.done) continue
+    if (step.value?.position) return step.value
+    break
+  }
+  return late?.start()
 }
 
 /** A lens over the water: how far from the face, and on a tall screen, which cut her side off at that; how far over the calm sea, and the least water under a hull, metres. */
@@ -1611,8 +1620,8 @@ function seatAfloat(place: { x: number; z: number }, aim: Place, ground: MeetGro
   return { x, y, z, heading: way, look: way - asideAt(distance, aspect), distance, seen: true, pose: { ...eye, yaw: way - turned, pitch, near: NEAR, still: 1 } }
 }
 
-/** How many places a visitor whose time is up is tried a lens at. */
-const LATE_TRIES = 8
+/** How many places a visitor whose time is up is tried a lens at; and how many pieces of a look are made for one who had none, a few milliseconds. */
+const LATE_TRIES = 8, LATE_PIECES = 40
 /** One who is met, with where it goes while it is looked at, and the place found beside it. */
 interface Held { name: string; met: Whereabouts; seen: Whereabouts; its?: MeetAbout; spot?: MeetSpot }
 /**
@@ -1999,6 +2008,27 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
         frame(one.spot, met, its)
         return reply(met, drawn(one.spot, seen), `${one.spot.distance.toFixed(0)} m from it${one.spot.pose ? '' : ', from behind the vehicle'}${which.name === animal ? '' : first.instead ? ', met in its place' : ', met in place of its neighbour'}${one.how}${said(seen, one.spot.pose)}`, which.name, its, one.beside)
       }
+      /**
+       * Another of the family, where boughs stand before the one met here as seen from the visitor's own place: every one was chosen by the
+       * best view of it from anywhere, and the vehicle does not go there. A bear's face opened behind a branch (28 December 2026).
+       */
+      const clearer = ({ spot: car, beside }: Seated): MeetStart | undefined => {
+        let least = first.openly && car.pose ? covers(seen, car.pose) : 0, top: MeetStart | undefined
+        if (least <= COVERED) return undefined
+        for (const name of [animal, ...(first.herd ?? []).flatMap((one, i) => off(one, first) <= FAMILY ? [neighbourName(animal, i + 1)] : [])]) {
+          const at = name === which.name ? undefined : ask(now + untilView, name)
+          if (!at) continue
+          const met = name === animal ? at : grown(at), one = lookedAt(name, met), heading = Math.atan2(near(car.x - met.x), near(car.z - met.z)), distance = off(car, met)
+          const spot: MeetSpot = { x: car.x, y: car.y, z: car.z, heading, look: heading - asideAt(distance, shape), distance, seen: true }, pose = watch(ground, spot, one, shape, which.crowd)?.pose
+          if (!pose || off(pose, car) > SEAT_REACH || worstOff(Math.atan2(near(pose.x - met.x), near(pose.z - met.z)), one) > BACK) continue
+          const hidden = covers(one, pose)
+          if (hidden >= least) continue
+          least = hidden
+          top = reply(met, drawn({ ...spot, pose }, one), `${distance.toFixed(0)} m from it, clearer from their place than its neighbour${said(one, pose)}`, name, its, beside)
+          if (least <= COVERED) break
+        }
+        return top
+      }
       // Somebody who stands by another band looks at that one, not at the one met here; and whoever stands by one at any of its grown ones.
       const elsewhere: SeatLens[] = []
       if (others.length) for (const one of bands) if (off(one.at, met) < CROWD_REACH) for (const screen of [MEET_ASPECT, MEET_PHONE]) {
@@ -2018,7 +2048,7 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
       const there = ask(now, which.name) ?? met, seat = ownSeat({ number, settle, counted, herds: seats && { seats: seats[i], all: given! }, stand: [there, ...there.herd ?? []], begins, mine: stood < 0 || i === stood ? mine : undefined, spot, met: seen, its, away, cars: others, crowd: which.crowd, aspect: shape, ground, elsewhere, spare: !begun.includes(band), firsts, alone })
       // The first in a room, with nobody heard from, has the best place itself.
       if (!number && !others.length && !mine) return told({ spot, how: '', beside: seat.places.filter(one => off(one, spot) >= APART).slice(0, 6).map(({ x, z }) => ({ x, z })) })
-      if (seat.near) return told(seat.near)
+      if (seat.near) return clearer(seat.near) ?? told(seat.near)
       yield
       far ??= () => { const one = seat.far(); return one && told(one) }
     }

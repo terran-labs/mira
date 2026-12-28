@@ -43,6 +43,28 @@ it('meets a cub in the open while boughs hide the mother, and the mother while n
   expect(hidden.pose && hidden.follow).toBe('black-bear:1')
 })
 
+// A visitor was put beside a cub, and as the cover lifted the mother was met instead, with a branch before her face from there.
+it('stays with the cub while the mother is behind boughs from where the vehicle stands', () => {
+  const bears = [{ x: 0, z: 0, tall: 1.14, long: 1.95 }, { x: 11, z: 0, tall: .56, long: .95 }]
+  const ask = (_t: number, name = 'black-bear'): Whereabouts => {
+    const i = name === 'black-bear' ? 0 : 1, all = bears.map(one => ({ ...one, y: 0, hx: 0, hz: 1 }))
+    return { ...all[i], herd: [all[1 - i]], keep: 8, openly: true, about: () => ({ home: 0, way: [] }) }
+  }
+  const visit = (covered: (from: { x: number; z: number }) => boolean, mine?: { x: number; z: number }) => meetReply('black-bear', ask, 0, {
+    heightAt: () => 0, liquidHeightAt: () => -Infinity, lavaAt: () => false, upAt: () => 1,
+    boughs: () => (from, to) => Math.hypot(to.x, to.z) < 4 && covered(from) ? .9 : 0,
+  } satisfies MeetGround, 1.6, [], 0, mine)
+  const taken = visit(() => true)
+  if (!taken?.position) throw Error('no start on a flat meadow')
+  expect(taken.follow).toBe('black-bear:1')
+  const { x, z } = taken.position, side = Math.atan2(x, z)
+  // Now she is hidden from the visitor's half of the meadow only.
+  const lifted = visit(from => Math.cos(Math.atan2(from.x, from.z) - side) > -.2, { x, z })
+  if (!lifted?.position) throw Error('no start as the cover lifts')
+  expect(Math.hypot(lifted.position.x - x, lifted.position.z - z)).toBeLessThan(.1)
+  expect(lifted.pose && lifted.follow).toBe('black-bear:1')
+})
+
 // On a computer the family stood a tenth of the picture high and dark under the firs, and had to be looked for (28 December 2026).
 it('draws a family that stands together closer, from the same place, and never leaves one of them out for it', () => {
   const flat = { heightAt: () => 0, liquidHeightAt: () => -Infinity, lavaAt: () => false, upAt: () => 1 } satisfies MeetGround

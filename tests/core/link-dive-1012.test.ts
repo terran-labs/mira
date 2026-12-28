@@ -14,6 +14,7 @@ import type { Game } from '../../src/core/Game'
 import { emptyInput } from '../../src/core/Input'
 import { linkCameraHold } from '../../src/core/linkCamera'
 import { Shell } from '../../src/ui/Shell'
+import { curveOffset, updateCurve } from '../../src/world/curve'
 import type { Terrain } from '../../src/world/Terrain'
 
 const DT = 1 / 60
@@ -104,6 +105,24 @@ describe('the fall into a world by a link to an animal', () => {
     for (let i = 0; i < (HANDOVER + 1) / DT; i++) { frame(); expect(Math.abs(lens.fov - fov), `frame ${i} after the landing`).toBeLessThan(.5) }
     expect(lens.fov).toBeCloseTo(fov)
     end()
+  })
+
+  // The bug: the fall aimed where the curve of the planet draws a point 60 m off, and the held lens straight at it, so the whole
+  // picture slid by 2 degrees in the first second (28 December 2026).
+  it.each([['computer', 16 / 9, undefined], ['upright phone', 9 / 19.5, undefined], ['computer under water', 16 / 9, 6]] as const)('moves nothing in the picture once the fall is over, on a round planet (%s)', (_, aspect, sea) => {
+    const { chase, fall, run, end } = visit(true, 2048, sea, 0, aspect, { fov: 47, uprightFov: 62 }), bend = { x: 0, y: 0, z: 0 }
+    try {
+      updateCurve(new THREE.Vector3(0, 2, 0), 2048)
+      expect(curveOffset(0, 2, -60, bend).y, 'this planet is flat').toBeLessThan(-1)
+      const landed = fall(1.7).at(-1)!
+      expect(away(landed)).toBeLessThan(.02)
+      expect(aside(landed)).toBeLessThan(.002)
+      chase.clearCinematicPose(HANDOVER)
+      for (const [i, shot] of run(HANDOVER + 1).entries()) {
+        expect(away(shot), `frame ${i}`).toBeLessThan(.02)
+        expect(aside(shot), `frame ${i}`).toBeLessThan(.002)
+      }
+    } finally { updateCurve(new THREE.Vector3(), 0); end() }
   })
 
   // The bug: the camera trailed an eagle at 14 m/s by five metres of the lens's nine, and a beluga's face was cut off (27 December 2026).
