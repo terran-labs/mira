@@ -62,9 +62,9 @@ function transferBeats(groundLeft: number, groundRight: number): readonly Beat[]
       leftBoot: ROCKER, rightBoot: TRAILING, leftHand: [-.72, .31, -.44], rightHand: JAMB },
     // Lead with the hips once the head clears the rail. Sitting back before
     // squaring the shoulders keeps the neck and chin behind the steering rim.
-    { time: 1.05, hips: [-.935, -.075, -.14], yaw: -1.48, duck: .14,
+    { time: 1.05, hips: [-.935, -.075, -.235], yaw: -1.53, duck: .14,
       leftBoot: INSIDE, rightBoot: TRAILING, leftHand: WHEEL_LEFT, rightHand: JAMB },
-    { time: 1.28, hips: [-.59, -.09, .12], yaw: -.82, duck: -.12,
+    { time: 1.28, hips: [-.46, -.09, -.22], yaw: -1.57, duck: -.47,
       leftBoot: FLOOR_LEFT, rightBoot: [-.54, -.31, -.14], leftHand: WHEEL_LEFT, rightHand: [-.41, .27, -.12] },
     { time: 1.48, hips: OMEGA_SEAT, yaw: 0, duck: .08,
       leftBoot: FLOOR_LEFT, rightBoot: FLOOR_RIGHT, leftHand: WHEEL_LEFT, rightHand: WHEEL_RIGHT },
@@ -417,8 +417,11 @@ export class OmegaTransfer {
     rig.pelvis.position.set(0, -.02, 0)
     rig.pelvis.quaternion.identity()
     const duck = T.MathUtils.lerp(from.duck, to.duck, t)
-    rig.torso.rotation.set(-duck, 0, 0)
-    rig.head.rotation.set(.18 * duck, 0, 0)
+    // The shoulders tip toward the seat first. Leave the pelvis side-on
+    // until the tail has passed the rear jamb, then unwind into the seat.
+    const lean = .50 * T.MathUtils.smoothstep(time, 1.05, 1.28) * (1 - T.MathUtils.smoothstep(time, 1.28, 1.48))
+    rig.torso.rotation.set(-duck, 0, -lean)
+    rig.head.rotation.set(.18 * duck, 0, .65 * lean)
     const open = T.MathUtils.smoothstep(time, 0, .37) * (1 - T.MathUtils.smoothstep(time, 1.48, DURATION))
     this.omega.craft.setDriverDoor(open)
 
@@ -434,8 +437,9 @@ export class OmegaTransfer {
     // Fold the cape against the spine. Trail the tail through the opening
     // above the rear heel, then curl it beside the seat before the door shuts.
     this.capeGather = T.MathUtils.smoothstep(time, .34, .82)
-    this.tailDeflection = 1.32 * T.MathUtils.smoothstep(time, 1.22, 1.46)
-    this.tailLift = 1.6 * T.MathUtils.smoothstep(time, .57, .97) * (1 - T.MathUtils.smoothstep(time, 1.24, 1.44))
+    this.tailDeflection = 1.32 * T.MathUtils.smoothstep(time, 1.17, 1.32)
+    this.tailLift = (1.6 * T.MathUtils.smoothstep(time, .57, .97) + .4 * T.MathUtils.smoothstep(time, 1.05, 1.2))
+      * (1 - T.MathUtils.smoothstep(time, 1.30, 1.46))
     if (this.entering && this.effect && time < .25) {
       // Turn toward the step while reaching for the ledge. At first contact
       // the IK pose owns both hands and the planted foot completely.

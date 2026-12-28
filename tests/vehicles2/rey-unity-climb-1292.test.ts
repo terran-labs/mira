@@ -59,6 +59,8 @@ function checkTail(rig: ReyRig, omega: Omega) {
   // Test the full sweep across the blue panel below the window, including
   // the narrow tip that can poke through after the hips have passed inside.
   const door = new T.Box3(new T.Vector3(-1.02, -.42, -.8), new T.Vector3(-.835, .479, .12))
+  // The rear door stays put even when the front panel slides over it.
+  const rear = new T.Box3(new T.Vector3(-.96, -.38, .20), new T.Vector3(-.84, .44, .8))
   const toCabin = new T.Matrix4()
   function cut(p: T.Vector3, q: T.Vector3, f: T.Triangle) {
     ray.origin.copy(p)
@@ -92,6 +94,8 @@ function checkTail(rig: ReyRig, omega: Omega) {
       tail.b.applyMatrix4(toCabin)
       tail.c.applyMatrix4(toCabin)
       if (door.intersectsTriangle(tail)) throw Error('Tail through door at ' + tail.a.toArray() +
+        ', hips at ' + hit.setFromMatrixPosition(toCabin).toArray())
+      if (rear.intersectsTriangle(tail)) throw Error('Tail through rear door at ' + tail.a.toArray() +
         ', hips at ' + hit.setFromMatrixPosition(toCabin).toArray())
     }
   }
