@@ -284,6 +284,11 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // for each one its ray crosses. Read only with sky.ionosphereAurora on and only on a night with
   // an aurora. Minimal and Low draw no aurora at all (AURORA_MIN_LEVEL, src/world/sky/aurora.ts).
   'sky.ionoLayers': [0, 0, 4, 6, 8, 8],
+  // The volcanic skies over Fire (src/world/sky/volcanicNodes.ts, issue 1373): the plume's march steps,
+  // each two or three 3D noise reads on the sky pixels the column covers. Minimal and Low take the flat
+  // plume with none, and drop the forks, the fine lanes, the curls and the shafts. From Medium up the
+  // counts are the ones the first version borrowed from sky.atmoRaySteps, so no level pays more.
+  'sky.volcanicSteps': [0, 0, 6, 8, 10, 12],
   // Shafts in the planet's air (src/world/sky/atmoNodes.ts, issue 387): each step of a sky ray
   // under the cloud deck reads the land's shade at its two ends and, under cloud, the weather map
   // once: at most three texture reads a step on sky pixels (8 to 12 steps at High to Ultra on
@@ -476,6 +481,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'sky.atmoRaySteps': [4, 4, 4, 6, 8, 10],
   'sky.viewLut': [1, 1, 1, 1, 0, 0],
   'sky.ionoLayers': [0, 0, 3, 4, 6, 8],
+  // A phone's plume never took more than 8 steps (issue 1373).
+  'sky.volcanicSteps': [0, 0, 4, 6, 8, 8],
   // Minimal has the chain on a phone, for its upscaler (#1041).
   'post.on': [true, true, true, true, true, true],
   'post.temporal': [false, false, false, false, false, true],

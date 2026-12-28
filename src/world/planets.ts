@@ -12,7 +12,7 @@
 import { recipeIdForLook } from '../../shared/recipes'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { LINK_VERSION_KEY, currentLinkVersion, linkRowsFor, linkVersionValues, matchingLinkVersion, parseLinkVersion } from '../../shared/worldLinkVersion'
-import { params, type ParamSource, type ParamValue, worldNameSeed, worldSeed } from '../../shared/params'
+import { params, type ParamSource, type ParamValue, VOLCANIC_SKY_SETTINGS, worldNameSeed, worldSeed } from '../../shared/params'
 import { terrainGridStep } from '../../shared/previewParams'
 import { flashSwitches } from '../core/flashSwitches'
 import { noteNewerWorld } from '../core/newerLink'
@@ -36,7 +36,7 @@ import '../../shared/obsidianFloraParams'
 const WORLD_LINK_RE = /^([a-z]+)\.(\d+)(?:~(.*))?$/
 // Space bases, volcanic skies and heightfield spacing reset with the recipe: a previous world must not leak them
 // onto the next world picked in the same visit (#542, #1352).
-const RECIPE_KEYS: readonly string[] = [...recipeKeys, 'world.spaceBases', terrainGridStep.def.id, 'weather.volcanicSkyRegime']
+const RECIPE_KEYS: readonly string[] = [...recipeKeys, 'world.spaceBases', terrainGridStep.def.id, 'weather.volcanicSkyRegime', ...VOLCANIC_SKY_SETTINGS]
 const ALPINE_SIERRA_REVISION = ALPINE_SIERRA_SETTINGS['terrain.alpineRevision']
 /** Use the previous biome when selecting a recipe, including after relief slider edits. */
 export function hasAlpineWorldSettings(): boolean {
