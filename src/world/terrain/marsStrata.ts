@@ -143,7 +143,12 @@ export function marsWallRelief(height: GroundNode, wallRock: GroundNode, dist: G
       const hardBedN = hermite(sin(unevenN.mul(2.15).add(0.6)), -0.35, 1 / 0.95).mul(0.65).add(0.35)
       const seamGroove = conjugateJointMask(pN, unevenN.floor(), mid, fine, worldFoot)
         .mul(jointResN).mul(hardBedN).mul(ms.w.mul(0.40).add(0.60)).mul(wallN)
-      height.subAssign(seamGroove.mul(0.15))
+      // The joint shifts at each bed boundary. Ease its depth to zero there so the height
+      // derivative never crosses a step. As on Fire, keep only colour once a pixel spans 8 cm.
+      const withinBed = unevenN.fract().toVar()
+      const edge = min(withinBed, float(1).sub(withinBed))
+      const depth = smoothstep(0, 0.12, edge).mul(float(1).sub(smoothstep(0.02, 0.08, worldFoot)))
+      height.subAssign(seamGroove.mul(0.15).mul(depth))
     })
     // Close-up fractured sandstone grit, chipped spall facets, and vesicular pitting (< 38 m, desktop + phone).
     If(dist.lessThan(38), () => {
