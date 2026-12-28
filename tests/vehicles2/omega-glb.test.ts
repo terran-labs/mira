@@ -96,6 +96,25 @@ describe('Omega procedural base and configuration geometry', () => {
 })
 
 describe('Omega sculpted meshes mounted', () => {
+  it.each(BUILDS)('%s: opens the actual driver side shell without lifting the roof', async (_name, id) => {
+    const [base, delta] = await loadOmegaShape(id)
+    const body = new OmegaBody()
+    try {
+      body.attachGlb(base, delta)
+      const hull = body.object.getObjectByName('omega-body')!
+      body.object.updateMatrixWorld(true)
+      const ray = new THREE.Raycaster(new THREE.Vector3(-2, .1, -.3), new THREE.Vector3(1, 0, 0), 0, 1.23)
+      const roof = body.sculptedParts!.panels[0]
+      const home = roof.position.clone()
+      expect(ray.intersectObject(hull, true).length).toBeGreaterThan(0)
+      body.setDriverDoor(1)
+      expect(roof.position).toEqual(home)
+      expect(ray.intersectObject(hull, true)).toHaveLength(0)
+      body.setDriverDoor(0)
+      expect(ray.intersectObject(hull, true).length).toBeGreaterThan(0)
+    } finally { body.dispose() }
+  })
+
   it.each(BUILDS)('%s: fades the dashboard and footwell with the hull while hiding cabin details', async (_name, id) => {
     const [base, delta] = await loadOmegaShape(id)
     const h = harness()
@@ -115,15 +134,12 @@ describe('Omega sculpted meshes mounted', () => {
       expect(hullMaterials.length).toBeLessThanOrEqual(PALETTE_SLOTS)
 
       const fascia = base.getObjectByName('omega-dashboard-fascia')!
-      const ids = hull.geometry.attributes.surfaceId
       for (const role of ['screen', 'seat', 'bronze', 'trimlight']) {
         const source = fascia.getObjectByName(role) as THREE.Mesh
         const material = truck.craft.glbMaterial(role)!
         const slot = hullMaterials.indexOf(material)
         expect(slot, role).toBeGreaterThanOrEqual(0)
-        let vertices = 0
-        for (let i = 0; i < ids.count; i++) if (ids.getX(i) === slot) vertices++
-        expect(vertices, role).toBe(source.geometry.index!.count)
+        expect(area(hull.geometry, slot), role).toBeCloseTo(area(source.geometry), 4)
         if (role !== 'screen') expect(cabinMaterials, role).toContain(material)
       }
       expect(cabinMaterials).not.toContain(truck.craft.glbMaterial('screen'))
@@ -135,18 +151,31 @@ describe('Omega sculpted meshes mounted', () => {
       const cabinTint = truck.craft.glbMaterial('cabin')!
       const floorSlot = hullMaterials.indexOf(cabinTint)
       expect(floorSlot).toBeGreaterThanOrEqual(0)
-      let structuralVertices = 0
+      // Splitting a long face on a jamb adds vertices. Check the actual
+      // surface in each material so the inner wall cannot disappear.
+      function area(g: THREE.BufferGeometry, slot?: number) {
+        const face = new THREE.Triangle()
+        let total = 0
+        const positions = g.attributes.position
+        for (let i = 0; i < (g.index?.count ?? positions.count); i += 3) {
+          if (slot !== undefined && g.attributes.surfaceId.getX(i) !== slot) continue
+          face.a.fromBufferAttribute(positions, g.index?.getX(i) ?? i)
+          face.b.fromBufferAttribute(positions, g.index?.getX(i + 1) ?? i + 1)
+          face.c.fromBufferAttribute(positions, g.index?.getX(i + 2) ?? i + 2)
+          total += face.getArea()
+        }
+        return total
+      }
+      let structuralArea = 0
       for (const root of [tub, shell]) {
         root.traverse(o => {
           if (o instanceof THREE.Mesh && !Array.isArray(o.material) && o.material.name === 'cabin') {
-            structuralVertices += o.geometry.index?.count ?? o.geometry.attributes.position.count
+            structuralArea += area(o.geometry)
           }
         })
       }
-      expect(structuralVertices).toBeGreaterThan(0)
-      let floorVertices = 0
-      for (let i = 0; i < ids.count; i++) if (ids.getX(i) === floorSlot) floorVertices++
-      expect(floorVertices).toBe(structuralVertices)
+      expect(structuralArea).toBeGreaterThan(0)
+      expect(area(hull.geometry, floorSlot)).toBeCloseTo(structuralArea, 4)
       expect(cabinMaterials).toContain(cabinTint)
 
       const closedGlass = truck.craft.sculptedParts!.closedGlass!

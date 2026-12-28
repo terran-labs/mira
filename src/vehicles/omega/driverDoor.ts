@@ -27,26 +27,33 @@ export function cutDriverDoor(group: T.Group): void {
     const extra: number[][] = []
     const value = (i: number, axis: number) => i < p.count ? p.getComponent(i, axis) : extra[i - p.count][axis]
     for (let i = 0; i < p.count; i += 3) {
-      if (p.getX(i) > inner && p.getX(i+1) > inner && p.getX(i+2) > inner) {
-        fixed.push(i, i+1, i+2)
+      if (Math.min(p.getX(i), p.getX(i + 1), p.getX(i + 2)) > inner
+        || Math.max(p.getZ(i), p.getZ(i + 1), p.getZ(i + 2)) < front
+        || Math.min(p.getZ(i), p.getZ(i + 1), p.getZ(i + 2)) > rear
+        || Math.max(p.getY(i), p.getY(i + 1), p.getY(i + 2)) < sill) {
+        fixed.push(i, i + 1, i + 2)
         continue
       }
       // Keep the wing mirror and its stalk together above the belt.
       if (p.getX(i) < -.975 && p.getY(i) > .32 && p.getY(i) < .65 && p.getZ(i) < -.54 && p.getZ(i) > -.79) {
-        moving.push(i, i+1, i+2)
+        moving.push(i, i + 1, i + 2)
         continue
       }
-      let poly = [i, i+1, i+2]
+      if (Math.min(p.getY(i), p.getY(i + 1), p.getY(i + 2)) > belt) {
+        fixed.push(i, i + 1, i + 2)
+        continue
+      }
+      let poly = [i, i + 1, i + 2]
       for (const [axis, limit, sign] of planes) {
         const inside: number[] = [], outside: number[] = []
         for (let j = 0; j < poly.length; j++) {
-          const a = poly[j], b = poly[(j+1) % poly.length]
+          const a = poly[j], b = poly[(j + 1) % poly.length]
           const da = (value(a, axis) - limit) * sign, db = (value(b, axis) - limit) * sign
           if (da >= 0) inside.push(a)
           if (da <= 0) outside.push(a)
           if (da * db < 0) {
             const t = da / (da - db), index = p.count + cuts.length
-            extra.push([0,1,2].map(k => T.MathUtils.lerp(value(a, k), value(b, k), t)))
+            extra.push([0, 1, 2].map(k => T.MathUtils.lerp(value(a, k), value(b, k), t)))
             cuts.push({ a, b, t })
             inside.push(index); outside.push(index)
           }
@@ -63,13 +70,13 @@ export function cutDriverDoor(group: T.Group): void {
       const size = attr.itemSize
       const data = new Float32Array((fixed.length + moving.length) * size)
       const interpolated = new Float32Array(cuts.length * size)
-      const get = (i: number, k: number) => i < p.count ? attr.getComponent(i,k) : interpolated[(i-p.count)*size+k]
-      cuts.forEach(({ a,b,t }, j) => {
-        for (let k = 0; k < size; k++) interpolated[j*size+k] = T.MathUtils.lerp(get(a,k), get(b,k), t)
+      const get = (i: number, k: number) => i < p.count ? attr.getComponent(i, k) : interpolated[(i - p.count) * size + k]
+      cuts.forEach(({ a, b, t }, j) => {
+        for (let k = 0; k < size; k++) interpolated[j * size + k] = T.MathUtils.lerp(get(a, k), get(b, k), t)
       })
       let offset = 0
       for (const part of [fixed, moving]) for (const i of part) {
-        for (let k = 0; k < size; k++) data[offset++] = get(i,k)
+        for (let k = 0; k < size; k++) data[offset++] = get(i, k)
       }
       geometry.setAttribute(name, new T.BufferAttribute(data, size))
     }
@@ -97,7 +104,7 @@ export function mountDriverDoor(body: T.Group) {
     offset.z = (rear - front + .04) * T.MathUtils.smoothstep(amount, .22, 1)
     for (const { position, home, start } of panels) {
       for (let i = 0; i < home.length; i += 3) {
-        position.setXYZ(start + i / 3, home[i] + offset.x, home[i+1], home[i+2] + offset.z)
+        position.setXYZ(start + i / 3, home[i] + offset.x, home[i + 1], home[i + 2] + offset.z)
       }
       markRange(position, start * 3, home.length)
       position.needsUpdate = true

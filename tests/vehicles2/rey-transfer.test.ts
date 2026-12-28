@@ -6,6 +6,7 @@ import { Materialize } from '../../src/vehicles/effects/Materialize'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { loadOmegaShape } from '../../src/vehicles/omega/stockBase'
 import { glassX } from '../../src/vehicles/omega/stockTrim'
+import { VEHICLE_KINDS } from '../../src/vehicles'
 import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
 import { Rey } from '../../src/vehicles/rey/Rey'
 import { canTransfer } from '../../src/vehicles/rey/omegaTransfer'
@@ -39,6 +40,19 @@ async function setup() {
 }
 
 describe('local Rey / Omega transfer', () => {
+  it.each(VEHICLE_KINDS.filter(({ kind }) => kind !== 'omega' && kind !== 'rey'))(
+    'keeps the rig on Rey through both directions of a $kind switch', async ({ kind }) => {
+      const { rey, swapper, presentation, world, dispose } = await setup()
+      try {
+        const car = swapper.swap(kind, 0, capturePlayerSwap(rey, world, true), presentation)
+        expect(car.kind).toBe(kind)
+        expect(rey.rig.object.parent).toBe(rey.object)
+        expect(swapper.swap('rey', 0, capturePlayerSwap(car, world, true), presentation)).toBe(rey)
+        expect(rey.rig.object.parent).toBe(rey.object)
+        expect(car.body.isEnabled()).toBe(false)
+      } finally { dispose() }
+    })
+
   it('reuses one rider and a parked hull in reverse without changing the active swap pose', async () => {
     const { game, world, rey, omega, slot, swapper, presentation, frame, dispose } = await setup()
     try {
