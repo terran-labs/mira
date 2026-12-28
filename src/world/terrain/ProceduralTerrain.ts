@@ -546,6 +546,11 @@ export class ProceduralTerrain implements Terrain {
         clearShore: (x, z, r) => this.lakeFloor.clearShore(x, z, r),
       },
       groveAtlas: () => this.trees.groveAtlas(),
+      ...(data.settings.look === LOOK_DESERT && {
+        desertPlants: this.biomeFlora.canopySpace(),
+        desertPlantReach: () => this.biomeFlora.reach,
+        desertSprings: sites => this.biomeFlora.registerFans(sites),
+      }),
       garden: this.grottos,
       leads: this.faunaLeads,
       look: this.look,

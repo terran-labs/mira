@@ -272,6 +272,10 @@ export interface WorldFaunaHandle {
 
 export interface WorldFaunaContext {
   groveAtlas?: () => THREE.Texture
+  /** Read only. A return to the same terrain must find the same free ground. */
+  desertPlants?: import('../../terrain/plantSpace').PlantSpace
+  desertPlantReach?: () => number
+  desertSprings?: (sites: readonly import('../../terrain/astraFloraPhysics').SpringPlantSite[]) => () => void
   interiorVisible?: (placement: import('../../terrain/caves/cavernShape').CavernPlacement) => boolean
   data: TerrainData
   game: Game

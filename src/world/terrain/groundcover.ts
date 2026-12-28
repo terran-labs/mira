@@ -75,7 +75,7 @@ import { alpineCanopyLine } from './alpineCanopy'
 import { SIERRA_PLANT_HEIGHT, SIERRA_TREE_LINE, freshwaterLakesOf, isMultiLakeWorld, nearestFreshwaterLake, sierraBankCover, sierraForestActive, sierraPad, sierraZoneSite, type SierraZoneSite } from './forestLayout'
 import { sierraBasinFrame, type SierraBasinFrame } from './glacialBasinFrame'
 import { isFreshwaterWorld, usesGlacialBasinPasses } from './worldTraits'
-import { prepareSierraRootContacts, shadeSierraContacts, sierraShoreBoulderProximity, type ShoreBoulderProximity } from './sceneryFootprints'
+import { paddleClearings, prepareSierraRootContacts, shadeSceneryContacts, sierraShoreBoulderProximity, type ShoreBoulderProximity } from './sceneryFootprints'
 import { makeSierraShoreField, SIERRA_FLOOR_SUPPORT, SIERRA_SHINGLE_DRY, sierraDryFootprint, sierraFloorCover } from './glacialShore'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { distanceToPolylineCapped } from './raster'
@@ -3192,6 +3192,11 @@ export class GroundCover implements System {
    * trunk (#568). They load after the cover is planted. Set by ProceduralTerrain.
    */
   feet: () => SceneryOccupancy | undefined = () => undefined
+  /** Paddle fans reserve the whole resting blade and the route down the slope. */
+  private plantedFeet() {
+    const data = this.sampler.data
+    return data.settings.look === 1 ? paddleClearings(data) : this.feet()
+  }
   private clearedFeet?: SceneryOccupancy
   private clearing?: GroveFloor
   private readonly group = new THREE.Group()
@@ -3868,7 +3873,7 @@ export class GroundCover implements System {
     const tracks = roadsAreTracks(data.settings.look)
     this.plantedMushrooms = this.mushroomFootprints?.()
     this.plantedTrails = this.trailMap?.()
-    this.clearedFeet = this.feet()
+    this.clearedFeet = this.plantedFeet()
     this.clearing = undefined
     // The plant seed reshuffles placement and colour picks; 0 is the planet's own.
     const seed = data.seed * 31 + 77 + Math.round(terrainFloraSeed.value) * 7919
@@ -4398,7 +4403,7 @@ export class GroundCover implements System {
           spec.grow(ground, hash, plant)
         },
       }
-      const layer = new Layer(plantedSpec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null, growForestFloor, frame, this.coverOff, spec.motes || spec.growsOnRock ? undefined : spec.ownRockRule ? cliffAt : rockAt, () => this.feet(), this.plantedTrails)
+      const layer = new Layer(plantedSpec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null, growForestFloor, frame, this.coverOff, spec.motes || spec.growsOnRock ? undefined : spec.ownRockRule ? cliffAt : rockAt, () => this.clearedFeet, this.plantedTrails)
       if (this.mouths.length) layer.setBurrows(this.mouths)
       // Lights are transparent: drawn after the ground and the plants, and sorted against the
       // water like every other transparent thing in the world. They fly over dry ground only.
@@ -4480,7 +4485,7 @@ export class GroundCover implements System {
       const l = this.layers[i]
       if (l.kind !== 'motes') l.shadeGround(puddles, this.cover)
     }
-    shadeSierraContacts(data, puddles)
+    shadeSceneryContacts(data, puddles)
     puddles.end()
   }
 
@@ -4569,7 +4574,7 @@ export class GroundCover implements System {
       for (const l of this.layers) l.followBench()
       this.puddlesStale = true
     }
-    const feet = this.feet()
+    const feet = this.plantedFeet()
     if (feet !== this.clearedFeet) {
       this.clearedFeet = feet
       if (feet) for (const l of this.layers) l.clearUnder(feet)

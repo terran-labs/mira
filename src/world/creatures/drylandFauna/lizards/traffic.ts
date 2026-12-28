@@ -6,13 +6,18 @@ import { angleDiff, ease, sit, walk, type Move } from './motion'
 
 /** Vehicle footprint in court coordinates. The axes point across the car
  * and towards its rear. Include tyres, track pods and an open Zorb. */
-export function footprints(site:Site, cars:readonly WorldPerson[], size:number) {
+export function footprints(site:Site, cars:readonly WorldPerson[], size:number,
+    observer?:{u:number;v:number;y:number}|'sweep') {
   const hulls:Hull[]=[]
   for (const p of cars) {
     const x=wrapDelta(site.x,p.x,size), z=wrapDelta(site.z,p.z,size)
     const r=p.radius || p.hull || 1
-    if (Math.abs(p.y-site.y)>7 || x*x+z*z>(28+r)**2) continue
     const u=x*site.dx+z*site.dz, v=z*site.dx-x*site.dz
+    // A preflight sweep checks these limits at each sample of the lane.
+    if (observer!=='sweep') {
+      const a=u-(observer?.u??0), b=v-(observer?.v??0)
+      if (Math.abs(p.y-(observer?.y??site.y))>7 || a*a+b*b>(28+r)**2) continue
+    }
     const angle=(p.heading??0)+Math.atan2(site.dz,site.dx)
     const c=Math.cos(angle),s=Math.sin(angle)
     const beam=p.beam || r, nose=p.nose || p.long || r, tail=p.tail || p.long || r
@@ -34,7 +39,7 @@ export function clearance(h:Hull,u:number,v:number) {
 
 export const attention=14
 export const topSpeed=6.5 // m/s, including the outside foot on the water turn
-const margin=.68 // Includes the largest whip tail.
+const bodyMargin=.68 // Includes the largest whip tail.
 
 export function visitor(hulls:readonly Hull[],people:readonly WorldPerson[]) {
   let best=0, second=0, interest=0, guest:Hull|undefined
@@ -63,14 +68,16 @@ type Guest=NonNullable<ReturnType<typeof visitor>>
 /** A curious scout advances first. Friends trail her by a few strides,
  * fan out to inspect the driver, then lose interest at different times.
  * No "first seen" timestamp: a reconnect can sample the same visit. */
-export function inspect(plan:Plan,match:Match,h:Guest,i:number,dry:(u:number,v:number)=>boolean) {
+export function inspect(plan:Plan,match:Match,h:Guest,i:number,dry:(u:number,v:number)=>boolean,
+    pickup?:{pick:number;plant:Move}) {
   const m=match.moves[i], self=plan.pack[i]
   const grid=match.game==='grid', free=match.t<outings*tagRound
   const turn=grid ? match.t-gridStart-8 : match.leg
   const invited=grid ? match.curious.filter(j=>!match.cast.includes(j)) : match.curious
   const rank=invited.indexOf(i)
-  const clock=turn-.92*rank
-  const end=tagRound-1.45*rank
+  const delay=(pickup ? .42 : .92)*rank
+  const clock=turn-delay
+  const end=pickup ? pickup.pick-delay : tagRound-1.45*rank
   if (rank<0 || !(grid || (free && match.slot%7%2===0)) || clock<=0 || clock>=end) return false
   const running=Math.hypot(h.du,h.dv)
   const follow=ease(running/1.5)
@@ -83,7 +90,7 @@ export function inspect(plan:Plan,match:Match,h:Guest,i:number,dry:(u:number,v:n
   const back=Math.atan2(-h.dv,-h.du)
   const angle=away+angleDiff(back-away)*follow+side*.56
   const u=h.u+radius*Math.cos(angle), v=h.v+radius*Math.sin(angle)
-  const visit=dry(u,v) ? h.visit : 0
+  const visit=dry(u,v) ? h.visit*(pickup ? ease(clock/.65) : 1) : 0
   if (!visit && !h.settle) return false
   const seat=sit(u,v,angle+Math.PI)
   seat.tilt=.27*Math.sin(3*clock+i)
@@ -91,8 +98,12 @@ export function inspect(plan:Plan,match:Match,h:Guest,i:number,dry:(u:number,v:n
   seat.look=.18*Math.sin(2*clock+i)
   seat.speed=running
   const first=plan.choice(match.slot+Number(grid)).seats[i]
-  const last=plan.choice(match.slot+1).seats[i]
-  const approach=clock<end/2 ? walk(first,seat,clock,5.6) : walk(seat,last,clock-end+5.6,5.6)
+  // An invited rider can still come and look before the leaf is ready.
+  // Finish the visit at the fallen leaf so both hands are free to lift it.
+  const last=pickup?.plant??plan.choice(match.slot+1).seats[i]
+  const turnAt=pickup ? Math.min(3.5,end*.45) : end/2
+  const approach=clock<turnAt ? walk(first,seat,clock,pickup ? turnAt : 5.6)
+    : pickup ? walk(seat,last,clock-turnAt,end-turnAt) : walk(seat,last,clock-end+5.6,5.6)
   // The ordinary outing can be on the far side of the pool. Stay near
   // the rocks while deciding, even if this lizard was due to race.
   const rest=h.settle ? walk(first,last,clock,end) : m
@@ -108,6 +119,7 @@ export function inspect(plan:Plan,match:Match,h:Guest,i:number,dry:(u:number,v:n
 }
 
 export function makeRoom(m:Move,hulls:readonly Hull[]) {
+  const margin=bodyMargin
   if (!hulls.length) return
   // Bend the two straights out on opposite sides. Shorten the hairpin
   // instead if a vehicle blocks the end where those lanes meet.
@@ -125,7 +137,7 @@ export function makeRoom(m:Move,hulls:readonly Hull[]) {
   }
   keepClear(m,hulls)
 }
-function keepClear(m:Move,hulls:readonly Hull[]) {
+export function keepClear(m:Move,hulls:readonly Hull[],margin=bodyMargin) {
   // A moving bumper, or several parked side by side, can still cover
   // the destination. Pick the closest clear edge in the car's own axes.
   if (!hulls.some(h=>clearance(h,m.u,m.v)<margin)) return
@@ -142,13 +154,13 @@ function keepClear(m:Move,hulls:readonly Hull[]) {
       offer(m.u+h.s*dz,m.v+h.c*dz)
     }
   }
-  if (!Number.isFinite(best)) offer(Math.max(...hulls.map(h=>h.u+h.halfU))+1,m.v)
+  if (!Number.isFinite(best)) offer(Math.max(...hulls.map(h=>h.u+h.halfU))+Math.max(1,margin+.01),m.v)
   m.u=u; m.v=v
 }
 
 // Keep the approach continuous if a guest arrives or starts to move
 // part way through a visit. Walk along a blocked edge to the free corner.
-export function stride(m:Move,previous:Move,dt:number,hulls:readonly Hull[],height:(m:Move)=>number) {
+export function stride(m:Move,previous:Move,dt:number,hulls:readonly Hull[],height:(m:Move)=>number,margin=bodyMargin) {
   if (dt<=0) { Object.assign(m,previous); return }
   const limit=topSpeed*dt
   const du=m.u-previous.u,dv=m.v-previous.v
@@ -175,7 +187,7 @@ export function stride(m:Move,previous:Move,dt:number,hulls:readonly Hull[],heig
     m.u=h.u+h.c*a+h.s*b
     m.v=h.v-h.s*a+h.c*b
   }
-  keepClear(m,hulls)
+  keepClear(m,hulls,margin)
   const step=Math.hypot(m.u-previous.u,m.v-previous.v)
   if (step>limit*.8 && !hulls.some(h=>clearance(h,previous.u,previous.v)<margin-.01)) {
     const distance=Math.hypot(step,height(m)-height(previous))

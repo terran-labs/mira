@@ -50,6 +50,7 @@ export const MEET = {
   'black-bear': { planet: 'alpine', lives: 'Black bears live' },
   'golden-trout': { planet: 'alpine', lives: 'Golden trout rise' },
   waft: { planet: 'swamp', lives: 'Two Wafts tend their garden' },
+  'lizard-surf': { planet: 'desert', lives: 'Lizards ride fallen leaves' },
   'garden-eel': { planet: 'archipelago', lives: 'Garden eels live', underwater: true },
   octopus: { planet: 'archipelago', lives: 'A day octopus lives', underwater: true },
   pufferfish: { planet: 'archipelago', lives: 'Pufferfish rake sand circles', underwater: true },
