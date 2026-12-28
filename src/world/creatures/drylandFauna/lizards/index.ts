@@ -28,11 +28,12 @@ import { type court, courtSteps, courtMaterials, courtStandIns } from './court'
 import { rack } from './bowling'
 import { sunDayEpoch, sunTimeOfDay } from '../../../sky/skyParams'
 import { surfGuide, type Resident } from './company'
-import { backHome, chaseSeconds, circuitStart, courtStart, extraRun, leaveEarly, period,
+import { backHome, bedtime, chaseSeconds, circuitStart, courtStart, extraRun, leaveEarly, period,
   play, restStart, rideEnd, runStart, schedule, surfHour, within, type Match } from './games'
 import { sameSpot, settle, settled, yardSteps, type Settled } from './settled'
 import { paddleBed } from './paddles'
 import { surfCrew } from './surfCrew'
+import { plantView, surfArrival } from './surfArrival'
 import { edgeSand } from './surfSand'
 import { surfTrail } from './surfTrail'
 import { paddleClearings, recordPaddleContacts } from '../../../terrain/sceneryFootprints'
@@ -243,12 +244,13 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   const bounds=Array.from({length:4},()=>({offsetX:0,offsetY:0,rx:0,ry:0,rz:0,radius:0}))
   /** How far off a court is drawn, metres at the reference lens. */
   const courtReach=()=>140*Math.max(1,faunaRange.value)
+  const clock=surfArrival()
   const ridden=(site:Site)=>site===plan.surf ? slides.get(site) : undefined
   function group(site:Site) {
     const batch=new FaunaBatch(), own:(()=>void)[]=[]
     let arena:ReturnType<typeof court>
     const slide=ridden(site)
-    const games=schedule(site.seed,site,size,slide?.harvest,plan.shared)
+    const games=schedule(site.seed,site,size,slide?.harvest,plan.shared,clock)
     const crew=slide ? surfCrew(site,slide,games,ground,size,height,paddles.harvest) : undefined
     const animals=games.pack.map((self,i)=>{
       const root=joint(top,'Desert lizard '+i)
@@ -256,7 +258,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       const p={...newPose(),x:site.x,y:site.y,z:site.z}
       root.visible=false
       root.userData.onLegs=true
-      return { root,rig,p,self,bounds:bounds[i],drawn:undefined as Move|undefined }
+      return { root,rig,p,self,bounds:bounds[i],drawn:undefined as Move|undefined,bedtime:bedtime(games,i) }
     })
     // Each family has shapes of its own, by its number: the other may be gone.
     const shapeOf=({self}:{self:{id:number}})=>`lizard ${site.slot} ${self.id} ${site.slot===boards}`
@@ -315,7 +317,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     }
     let offsetX=0,offsetZ=0
     const hear=onWildlifeHorn(pos=>{
-      if (Math.abs(pos.y-site.y)<8 && wrapDistance(site.x,site.z,pos.x,pos.z,size)<20) horn=dayNow()
+      if (Math.abs(pos.y-site.y)<8 && wrapDistance(site.x,site.z,pos.x,pos.z,size)<20) horn=dayNow()+clock.offset
     })
     own.push(hear,registerWildlifeSource(visit=>{
       if (away.has(site) || !groups.some(g=>g.animals===animals)) return
@@ -350,7 +352,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       const cycle=Math.floor(t/period), local=t-cycle*period
       const vehicles=worldVehicles(),people=worldPeople()
       const cars=vehicles.length ? vehicles : people
-      const riders=crew?.clock(local,cycle,cars,game.isPaused)
+      const riders=crew?.clock(local,cycle,cars,game.isPaused,clock)
       const hulls=footprints(site,cars,size)
       const rev=!game.isPaused && revving(t,hulls,cars,people)
       if (!shown && !rev && t>=last && t-last<.2) {
@@ -405,6 +407,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       lastSound=match.sound
       for (const [i,a] of animals.entries()) {
         const {root,rig,p}=a
+        a.bedtime(t,match,continuous && root.visible && shown ? a.drawn : undefined)
         const move=match.moves[i]
         const surf=riders?.find(r=>r.run.id===i)
         const rider=surf?.trip
@@ -491,7 +494,8 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
           (visitEpoch!==sunDayEpoch.value || visitHour!==sunTimeOfDay.value))) {
           visitEpoch=sunDayEpoch.value
           visitHour=sunTimeOfDay.value
-          visit=surfVisit(games.pack,crew.at,t)
+          const id=clock.guide
+          visit=id===undefined ? surfVisit(games.pack,crew.at,t) : {order:[id,5-id,1,0],offers:1}
         }
       } else if (!family) {
         const away=(id:number)=>Number(((local<backHome || local>=period-leaveEarly) && walkers.some(r=>r.run.id===id))
@@ -535,8 +539,8 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       }
       return {...positions[which],herd,keep:7,roaming:true,lensCost,best,
         lensUp:asleep ? .68 : onDeck ? .8 : positions[which].tall<.3 ? .46 : undefined,pinsUp:standingPins(match),about:()=>({
-          home:site.x,hour:slope ? surfHour(site,size,t) : 9,
-          view:bunk && entry ? {entry,fov:39,
+          home:site.x,hour:slope ? clock.guide===undefined ? surfHour(site,size,t-clock.offset) : 11 : 9,
+          view:slope && clock.byPlant && slide ? plantView(site,slide,ground) : bunk && entry ? {entry,fov:39,
             eye:{...world(site,2.65,entry.side*3.63),y:site.y+1.96},
             aim:{...world(site,bunk.u,bunk.v),y:site.y+bunk.h+.32},
           } : !slope && !asleep ? sunView(site,games.rock,positions,match,
@@ -601,7 +605,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   for (const site of sites) {
     const g=group(site)
     groups.push(g)
-    if (g.crew) yield* g.crew.prepare(dayNow())
+    if (g.crew) yield* g.crew.prepare(clock.time(dayNow()))
     yield
   }
   let guards=guardBodies(game,groups.flatMap(g=>g.animals),size,mobile)
@@ -647,7 +651,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       if (home) {
         await home.bodies.covered(yieldFrame,'Building desert lizards',2)
         if (!disposed) {
-          home.update(game.isPaused ? last : dayNow(),true)
+          home.update(clock.time(game.isPaused ? last : dayNow()),true)
           home.batch.sync()
           console.info('[meet] Desert lizards ready under cover',asked ? 'after the start request' : 'from the link before the start request')
         }
@@ -783,6 +787,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
         colour.needsUpdate=true
       }
     }
+    const familyTime=clock.time(last,game.worldInView)
     for (const g of groups) {
       if (!g.bodies.done) continue
       if (away.has(g.site)) {
@@ -791,7 +796,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
         homeVisit=undefined
         solids?.add(g.site)
       }
-      g.update(last,g===arriving)
+      g.update(familyTime,g===arriving)
       g.batch.sync()
     }
     // The first visible update comes after the link has moved the camera.
@@ -807,9 +812,10 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     const slope=memberOf(name,'lizard-surf')
     const which=slope??memberOf(name,'desert-lizard')
     if (which===undefined || which>3) return
-    const home=destination(slope===undefined ? 'desert-lizard' : 'lizard-surf',t)
+    const home=destination(slope===undefined ? 'desert-lizard' : 'lizard-surf',t+clock.offset)
     if (game.worldInView===false) arriving=home
-    return home?.locate(which,t,slope!==undefined)
+    if (game.worldInView===false && link==='lizard-surf' && slope!==undefined && home?.crew) clock.ask(home.crew)
+    return home?.locate(which,clock.time(t),slope!==undefined)
   }
   /**
    * After a stroke of a brush (#542). They are never made again: what the ground no longer takes goes at once, what is put

@@ -28,11 +28,16 @@ import type { Environment } from './Environment'
  * On the first draw that would sample the pad's horizon and longitude.
  * Settle the held lens once under cover after the room places the car.
  * Read the room's actual hour, including when another player chose it. */
-export function settleGeckoView(camera: { update(dt: number): void },
-  sky: Pick<Environment,'resumeVisualClock'|'update'>, terrain: Pick<Terrain,'showGeckoVisit'>) {
+export function settleVisitLight(camera: { update(dt: number): void },
+  sky: Pick<Environment,'resumeVisualClock'|'update'>) {
   camera.update(0)
   sky.resumeVisualClock(false)
   sky.update?.(0,0)
+}
+
+export function settleGeckoView(camera: { update(dt: number): void },
+  sky: Pick<Environment,'resumeVisualClock'|'update'>, terrain: Pick<Terrain,'showGeckoVisit'>) {
+  settleVisitLight(camera, sky)
   terrain.showGeckoVisit?.()
 }
 
