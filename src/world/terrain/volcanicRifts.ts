@@ -69,6 +69,9 @@ const fissureWidth = (z: Signal): Signal => {
   return mix(mix(FISSURE_WIDTH.crack[0], FISSURE_WIDTH.crack[1], heat), mix(FISSURE_WIDTH.flow[0], FISSURE_WIDTH.flow[1], heat), float(1).sub(smoothstep(-0.02, 0.02, z)))
 }
 
+/** A colour as a signal: the checker reads a colour node's products as floats and refuses them where a colour goes. */
+const tint = (hex: number): Signal => color(hex)
+
 /** RGB is emitted light, W the reflectance of the striated crust and its chipped lip. */
 export function volcanicRifts(
   p: Signal, at: Signal, normal: Signal, glass: Signal, natural: Signal,
@@ -148,11 +151,11 @@ export function volcanicRifts(
         // ground's own grit, thresholded; on a stream at the surface more of them close as it cools.
         const drift = sin(time.mul(0.17).add(up.mul(0.4))).mul(0.06)
         const seam = float(1).sub(smoothstep(0.03, 0.13, grit.add(mid.mul(0.5)).add(drift).abs().sub(mix(heat.mul(0.1), heat.mul(0.28).sub(0.1), lava)))).toVar()
-        const floor: Signal = mix(color(RIFT.ember).mul(0.12), mix(color(RIFT.molten), color(RIFT.core), smoothstep(0.5, 1, heat)).mul(1.5), seam)
+        const floor: Signal = mix(tint(RIFT.ember).mul(0.12), mix(tint(RIFT.molten), tint(RIFT.core), smoothstep(0.5, 1, heat)).mul(1.5), seam)
         // The walls: rock going in, black at the top and dull red further down, lit from below. How far down the eye's
         // ray meets the wall is how far in from the lip it started, against how far it slips.
-        const down = halfWidth.sub(s.abs()).div(max(slip.abs(), 0.02)).clamp(0, 1)
-        const side: Signal = color(RIFT.ember).mul(down.mul(down).mul(0.55))
+        const down: Signal = halfWidth.sub(s.abs()).div(max(slip.abs(), 0.02)).clamp(0, 1)
+        const side: Signal = tint(RIFT.ember).mul(down.mul(down).mul(0.55))
         const fire: Signal = mix(side, floor, smoothstep(0.02, 0.1, floorAt))
         // The lip: a dark edge with thickness round the opening, and a thin bright rim only where the crack is narrow
         // and its floor close under it.
@@ -168,7 +171,7 @@ export function volcanicRifts(
           .mul(normal.xz.dot(toLine).mul(2).add(0.6).clamp(0, 1)).mul(day.oneMinus()).mul(0.08)
         const breath = sin(time.mul(0.5).add(up.mul(0.05))).mul(0.07).add(0.93)
         // By day a dark seam with a hint of heat, never neon.
-        out.xyz.assign(fire.mul(open).mul(mix(float(1), float(0.22), day)).add(color(RIFT.molten).mul(spill.add(rim))).mul(thin).mul(heat.mul(0.6).add(0.55)).mul(breath))
+        out.xyz.assign(fire.mul(open).mul(mix(float(1), float(0.22), day)).add(tint(RIFT.molten).mul(spill.add(rim))).mul(thin).mul(heat.mul(0.6).add(0.55)).mul(breath))
       })
     })
     return out
