@@ -51,6 +51,8 @@ export interface ArchitecturePlacement {
   dirX: number
   dirZ: number
   kind: ArchitectureKind
+  /** Launch jump reached across natural ground, with no graded or painted runway. */
+  freestanding?: true
   /** World `terrain.look` index (0..8) for biome rock/obsidian/inlay palette. */
   look: number
   /** Approximate horizontal clearing radius (metres before `scale`). */
@@ -2284,17 +2286,13 @@ export const connectRampRoadsPass: TerrainPass = {
         }
       }
 
-      // If no runway could connect cleanly, convert stranded launch-ramps in place into a
-      // drive-through chevron-arcade (which requires no runway stub) so architecture count,
-      // apron footprints, and downstream forest placement stay stable with zero dead-end roads.
-      if (site.kind === 'launch-ramp') {
-        site.kind = 'chevron-arcade'
-      }
+      // The runway rollback above leaves shapeApron's ground blend intact. Keep the jump
+      // there without committing either strip, even if the landing alone could connect.
+      if (site.kind === 'launch-ramp') site.freestanding = true
     }
 
-    // Guarantee every world retains at least one genuine road-connected launch-ramp even when
-    // every baseline launch-ramp sat on an unreachable mesa or island (#1325, #168, #175).
-    if (!placed.some(a => a.kind === 'launch-ramp')) {
+    // Preserve existing roadside jumps added for worlds whose original sites were all isolated.
+    if (!placed.some(a => a.kind === 'launch-ramp' && !a.freestanding)) {
       const half = data.size * 0.5
       const dry = data.settings.dry > 0
       const radius = 20
