@@ -15,7 +15,7 @@ import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { lodEdge, LodField, lodFadeSeconds, lodHysteresis, lodKinds, lodViewFactor, wantedLevel } from '../../src/world/lod/lodTransitions'
 import { lodFadeValue } from '../../src/world/lod/lodFadeNode'
-import { LodSlots, lodWholeShape } from '../../src/world/lod/lodInstances'
+import { LodSlots, lodWholeShape, lodLevelMesh, placeLod, putLod } from '../../src/world/lod/lodInstances'
 // Importing a system registers its kinds.
 import '../../src/world/terrain/tropicFlora/TropicFlora'
 import '../../src/world/terrain/biomeFlora/BiomeFloraSystem'
@@ -202,6 +202,23 @@ describe('level of detail transitions (#1015)', () => {
       if (meshes.filter(mesh => mesh.visible).length > 1) mixed++
     }
     expect(mixed, 'the stand was seen at more than one level').toBeGreaterThan(100)
+  })
+
+  // Desert trees use placeLod, Fire rosettes call putLod directly. Both
+  // already fade through their leaf mask, even on phones.
+  it.each(['Desert tree', 'Fire rosette'])('keeps the %s matrix intact through its edge mask', kind => {
+    const level = lodLevelMesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial(), 3, kind, { tinted: false })
+    const field = new LodField(lodKinds()[0], 1), pose = new THREE.Matrix4().makeScale(2, 3, 2)
+    field.level[0] = 0
+    for (const d of [5, 80, 99]) {
+      const share = lodEdge(d, 100)
+      if (kind === 'Desert tree') placeLod([level], field, 0, pose, null, share)
+      else putLod(level, pose, null, share)
+      const actual = new THREE.Matrix4()
+      level.mesh.getMatrixAt(level.mesh.count - 1, actual)
+      expect(actual.elements).toEqual(pose.elements)
+      expect(level.fade!.getX(level.mesh.count - 1)).toBeCloseTo(share)
+    }
   })
 
   it('thins a kind out over the end of its reach instead of cutting it off', () => {

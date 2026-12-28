@@ -26,6 +26,7 @@ import { padMovers } from '../padMovers'
 import { paintVeins, surface } from './surface'
 import type { FloraWheels } from '../springFlora'
 import { lobeSites } from './lobeSites'
+import { MIRE_PHONE_REACH, MIRE_DESKTOP_REACH } from './reach'
 import { lobeSurface } from './lobeSurface'
 import { lobeGrove } from './lobeGrove'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
@@ -143,8 +144,6 @@ const levels = ['hero', 'mid', 'far'] as const
  * crown's reach (`CROWN`, metres) being 1. Before, near shapes were dealt out nearest first from a count and a triangle
  * allowance, so a plant changed shape because of what else was in view.
  */
-export const MIRE_PHONE_REACH = 160
-export const MIRE_DESKTOP_REACH = 280
 const CROWN = 4.2
 const view = { detail: 1, small: false }
 export const MIRE_LOD = registerLodKind({

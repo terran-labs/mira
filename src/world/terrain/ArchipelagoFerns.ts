@@ -190,7 +190,7 @@ export class ArchipelagoFerns implements System {
     let first = 0
     for (const sites of groups) {
       const { x, z } = sites[0]
-      const meshes = geometry.map(level => new THREE.InstancedMesh(level, this.material!, sites.length))
+      const meshes: THREE.InstancedMesh[] = geometry.map(level => new THREE.InstancedMesh(level, this.material!, sites.length))
       meshes.push(...meshes.map(mesh => this.ring.copy(mesh, edgeMaterial)))
       const parting = sites.map((p): PartingPlant => ({ x: p.x, y: p.y - 0.08, z: p.z, reach: reach * p.scale, keys: [] }))
       this.partList.push(...parting)

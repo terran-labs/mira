@@ -10,7 +10,8 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { buildGrottoLayout } from '../../src/world/terrain/Grottos'
 import { species } from '../../src/world/terrain/mireFlora/flora'
-import { createGrove, MIRE_PHONE_REACH } from '../../src/world/terrain/mireFlora/grove'
+import { MIRE_PHONE_REACH } from '../../src/world/terrain/mireFlora/reach'
+import { createGrove } from '../../src/world/terrain/mireFlora/grove'
 import { createStarBlooms } from '../../src/world/terrain/starBloom/StarBlooms'
 import { ArchipelagoFerns, fernSites } from '../../src/world/terrain/ArchipelagoFerns'
 import { ShoreBoulders, SHORE_COBBLE_FAR } from '../../src/world/terrain/ShoreBoulders'
@@ -97,7 +98,7 @@ it.each([...species, 'ripple', 'catcher'])('keeps a Mire %s at full size through
 })
 
 it('keeps the star bloom at full size', () => {
-  holds(blooms.sites[0], 105, eye => blooms.update(.016, eye, undefined, 1))
+  holds(blooms.sites[0], MIRE_PHONE_REACH, eye => blooms.update(.016, eye, undefined, 1))
 })
 
 it('keeps the cascade fern at full size', () => {

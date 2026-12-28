@@ -1149,7 +1149,11 @@ export class Game {
         if (listeners.size) void batch.ready().then(ok => {
           if (ok) for (const complete of listeners) complete()
         })
-      } else draw()
+      } else {
+        // No asynchronous pipeline API. This renderer links on first use.
+        draw()
+        for (const complete of listeners) complete()
+      }
     } else drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
     if (!this.postChain) renderRideHullDirectFallback(this.renderer, this.scene, this.camera)
     this.presentedWorldSurface = this.postChain?.drawnSceneTarget?.() ?? this.canvas
