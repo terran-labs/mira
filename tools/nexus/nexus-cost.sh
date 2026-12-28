@@ -24,6 +24,6 @@ TOOLS=c424468be96576c7d3413dcd7bcacba8c00ea9e3 # d4ad795a3 (031574f57 plus the p
 T="$HOME/mira-tools-${TOOLS:0:9}"; export NEXUS_TOOLS="$T"
 [ -d "$T/node_modules" ] || { git -C "$HOME/mira" worktree add -q --force --detach "$T" "$TOOLS" && cp -Rc "$HOME/mira-nm/8193206baa7bae66/node_modules" "$T/node_modules"; } || die "no $T"
 python3 "$R/nexus-alone.py" "${NEXUS_TIMEOUT_S:-3600}" node "$R/nexus-cost.mjs" "$A" "$B" --out "$OUT" "$@" 2>"$OUT/progress.log"; RC=$?
-[ $RC = 0 ] || [ $RC = 3 ] || [ $RC = 4 ] || tail -15 "$OUT/progress.log"
+[ $RC = 0 ] || [ $RC = 3 ] || [ $RC = 4 ] || [ $RC = 5 ] || tail -15 "$OUT/progress.log"
 echo "NEXUS COST rc=$RC out=$OUT"
 exit $RC

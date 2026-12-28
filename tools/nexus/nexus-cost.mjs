@@ -9,12 +9,15 @@
 // --cube forces a reflection cube refresh in every frame of all three arms. The rig's sun stands still, so
 // the game asks for none while frames are timed. The figures are a worst case and every row says so.
 // Graphics errors are counted for each build and level and printed (#1493). When the graphics device refuses a pipeline or a
-// frame's commands, those commands are thrown away and the frame costs too little. The figures are still printed, and every row
-// of such a level says so. They change neither a verdict nor the exit code.
+// frame's commands, those commands are thrown away and the frame costs too little. A level where any arm had one after the world was
+// loaded is refused: counts and first message, no figure. The other levels keep their results. The raw times stay in cost.json,
+// marked notUsable. three.js reports a refused pipeline once and then leaves out what it draws without a word, at later levels too,
+// so after each block a few untimed frames are watched for that.
 // Exit 0: reported. Exit 3: refused, because the same build disagreed with itself by more than the limit, because
 // B did not hold a setting of its own (that level's comparison is withheld), or because a forced refresh did not
 // happen in every frame (no number is reported).
 // Exit 4: unmeasured, because the box's load went above its cores. No number is reported then.
+// Exit 5: graphics errors at one level or more, refused there. It goes before 3.
 import { execFileSync } from 'node:child_process'
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { cpus, homedir, loadavg } from 'node:os'
@@ -135,6 +138,23 @@ const listening = (browser, heard) => ({
     return page
   },
 })
+/** Runs in the page after a level's block: the names of what is asked for and left out, because its pipeline was refused at some time. */
+const leftOut = async () => {
+  let owner = window.mira.game.renderer?.backend
+  while (owner && !Object.hasOwn(owner, 'draw')) owner = Object.getPrototypeOf(owner)
+  if (typeof owner?.draw !== 'function' || typeof owner.compute !== 'function') throw Error('this build has no draw call to watch for refused pipelines')
+  const { draw, compute } = owner, names = new Set()
+  owner.draw = function (item, ...rest) {
+    if (this.get(item.pipeline).error) names.add(item.object?.name || item.material?.name || 'an unnamed object')
+    return draw.call(this, item, ...rest)
+  }
+  owner.compute = function (group, node, bindings, pipeline, ...rest) {
+    if (this.get(pipeline).error) names.add(node?.name || 'an unnamed compute step')
+    return compute.call(this, group, node, bindings, pipeline, ...rest)
+  }
+  try { for (let i = 0; i < 8; i++) await new Promise((next) => requestAnimationFrame(next)) } finally { owner.draw = draw; owner.compute = compute }
+  return [...names]
+}
 const METRICS = { gpu: 'gpu', script: 'script', total: 'full' }
 const orders = [['A', 'A2', 'B'], ['B', 'A2', 'A'], ['A2', 'B', 'A'], ['A', 'B', 'A2'], ['B', 'A', 'A2'], ['A2', 'A', 'B']]
 const dirs = { A: dirA, A2: dirA, B: dirB }
@@ -155,7 +175,12 @@ for (let round = 0; round < rounds && !saved; round++) {
     try {
       const changed = Boolean(paramsB) || cube, own = arm === 'B' && paramsB ? paramsB : {}, seen = {}
       const heard = { entry: [], now: [], level: false }, gpuErrors = {}
-      const note = (place, texts) => { if (texts.length) { const e = gpuErrors[place] ??= { count: 0, first: texts[0] }; e.count += texts.length } }
+      const note = (place, texts, missing = []) => {
+        if (!texts.length && !missing.length) return
+        const e = gpuErrors[place] ??= { count: 0, first: texts[0] ?? `left out since an earlier refusal: ${missing.join(', ')}`, leftOut: [] }
+        e.count += texts.length
+        e.leftOut = [...new Set([...e.leftOut, ...missing])]
+      }
       const readLevel = changed ? async (page, level) => {
         const passes = passGpuTimes ? await passGpuTimes(page) : null
         const visits = seen[level] ??= [] // each level is visited twice
@@ -165,7 +190,8 @@ for (let round = 0; round < rounds && !saved; round++) {
       let last = levels[0]
       const onLevel = async (page, level) => {
         const passes = readLevel ? await readLevel(page, level) : null
-        note(last = level, heard.now.splice(0))
+        const missing = await page.evaluate(leftOut)
+        note(last = level, heard.now.splice(0), missing)
         return passes
       }
       const ears = listening(browser, heard)
@@ -173,6 +199,7 @@ for (let round = 0; round < rounds && !saved; round++) {
       note(last, heard.now.splice(0))
       note('entry', heard.entry)
       const row = { round, arm, ...(changed ? { seen } : {}), gpuErrors, before, loadAfter: +loadavg()[0].toFixed(1), othersGpu: otherGpuSince(gpuFrom), version: m.browserVersion, levels: Object.fromEntries(m.rows.map((r) => [r.level, { name: r.name, samples: r.raw.gpu.length, raw: r.raw, passes: Object.fromEntries(Object.entries(r.passes ?? {}).map(([k, v]) => [k, median(v)])), ...Object.fromEntries(Object.entries(METRICS).map(([k, raw]) => [k, r.raw[raw].length ? median(r.raw[raw]) : null])) }])) }
+      for (const [level, entry] of Object.entries(row.levels)) if (gpuErrors[level]) entry.notUsable = 'graphics errors'
       runs.push(row)
       log(`round ${round + 1} ${arm}`, JSON.stringify(before), `others' GPU use during it ${row.othersGpu}%`, Object.values(row.levels).map((l) => `${l.name} gpu ${l.gpu?.toFixed(3)} script ${l.script.toFixed(2)} total ${l.total.toFixed(2)} (${l.samples})`).join(' | '))
     } finally { await browser.close() }
@@ -220,17 +247,20 @@ for (const place of [...levels, 'entry']) {
   const builds = Object.entries({ A: 'A', A2: 'control A', B: 'B' }).flatMap(([arm, name]) => {
     const found = errorsAt(arm, place)
     if (found.length) firsts.push(found[0].first)
-    return found.length ? [`${name} ${found.reduce((s, e) => s + e.count, 0)} in ${found.length} of ${runs.filter((r) => r.arm === arm).length} runs`] : []
+    const missing = [...new Set(found.flatMap((e) => e.leftOut))]
+    return found.length ? [`${name} ${found.reduce((s, e) => s + e.count, 0)} in ${found.length} of ${runs.filter((r) => r.arm === arm).length} runs${missing.length ? ` and not drawn: ${missing.slice(0, 5).join(', ')}${missing.length > 5 ? ` and ${missing.length - 5} more` : ''}` : ''}`] : []
   })
   if (builds.length) spoiled[place] = builds.join(', ')
 }
 const errorLine = Object.entries(spoiled).map(([place, builds]) => `${place === 'entry' ? 'before the first level' : plainName(place)}: ${builds}`).join('; ')
-lines.splice(2, 0, errorLine ? `GRAPHICS ERRORS. ${errorLine}. Refused commands are not drawn, so the times at a level named here can be too low. First: ${firsts[0].replaceAll('|', '/')}`
+const errorLevels = levels.filter((l) => spoiled[l])
+lines.splice(2, 0, errorLine ? `GRAPHICS ERRORS. ${errorLine.replaceAll('|', '/')}. Refused commands are not drawn, which makes a frame too cheap. First: ${firsts[0].replaceAll('|', '/')}`
   : runs.some((r) => !r.gpuErrors) ? 'Graphics errors: not recorded in this run.' : 'Graphics errors: none in any build at any level.')
 if (cube) lines.splice(2, 0, `Reflection cube refreshed in ${cubes.captured} of ${cubes.frames} frames.${cubes.whole ? '' : ' NOT EVERY FRAME: this is not the worst case that was asked for.'}`)
 // The queue keeps the end of a long report only, so what sets a row apart stands in the row itself.
 const mark = [cube && 'worst case', paramsB && `B alone has ${JSON.stringify(paramsB)}`].filter(Boolean).join(', ').replaceAll('|', '/')
-const marked = (name, level) => { const all = [spoiled[level] && 'GRAPHICS ERRORS, can be too low', mark].filter(Boolean).join(', '); return all ? `${name} (${all})` : name }
+const marked = (name) => mark ? `${name} (${mark})` : name
+const GRAPHICS = 'REFUSED: graphics errors'
 const marks = { ...(cube ? { worstCase: true } : {}), ...(paramsB ? { paramsB } : {}) }
 // Ordinary frames, or a mix, under the name of a worst case: no number at all, as for a load above the cores.
 if (cube && !cubes.whole) {
@@ -262,7 +292,8 @@ for (const level of levels) for (const metric of Object.keys(METRICS)) {
   const limit = noise[level]?.[metric] ?? null
   const mc = median(control), mb = median(change)
   let verdict
-  if (unset[level]) verdict = 'REFUSED: B did not hold its setting'
+  if (spoiled[level]) verdict = GRAPHICS
+  else if (unset[level]) verdict = 'REFUSED: B did not hold its setting'
   else if (smoke) verdict = 'SMOKE TEST, not a result'
   else if (control.length < 5) { verdict = 'REFUSED: too few samples'; if (metric === 'gpu') refused = true }
   else if (limit === null) verdict = 'no limit measured yet for this scene'
@@ -274,8 +305,14 @@ for (const level of levels) for (const metric of Object.keys(METRICS)) {
   // A refused row shows its control and hides the comparison, here and in summary.json: a number on the page gets quoted.
   const withheld = verdict.startsWith('REFUSED')
   if (withheld && metric === 'gpu') refusedAt.add(level)
-  lines.push(`| ${marked(plainName(level), level)} | ${metric} | ${median(base).toFixed(3)} | ${control.length ? range(control) : 'n/a'} | ${withheld ? 'withheld' : range(change)} | ${limit === null ? 'n/a' : `${limit.change}% (control ${limit.control}%)`} | ${verdict} |`)
-  summary[`${level}.${metric}`] = { a: median(base), control, change: withheld ? null : change, limit, verdict, ...(spoiled[level] ? { gpuErrors: spoiled[level] } : {}), ...marks }
+  // Its own times are as wrong as the comparison, so not even the control is shown.
+  if (spoiled[level]) {
+    lines.push(`| ${marked(plainName(level))} | ${metric} | withheld | withheld | withheld | n/a | ${verdict} |`)
+    summary[`${level}.${metric}`] = { a: null, control: null, change: null, limit, verdict, gpuErrors: spoiled[level], ...marks }
+    continue
+  }
+  lines.push(`| ${marked(plainName(level))} | ${metric} | ${median(base).toFixed(3)} | ${control.length ? range(control) : 'n/a'} | ${withheld ? 'withheld' : range(change)} | ${limit === null ? 'n/a' : `${limit.change}% (control ${limit.control}%)`} | ${verdict} |`)
+  summary[`${level}.${metric}`] = { a: median(base), control, change: withheld ? null : change, limit, verdict, ...marks }
 }
 // One render pass at a time. There is no limit measured beforehand for a pass, so this run's own control
 // sets it: a change counts when it is larger than the most the same build differed from itself in any
@@ -283,7 +320,7 @@ for (const level of levels) for (const metric of Object.keys(METRICS)) {
 // GPU time was refused, its passes keep A and the control and lose the comparison: the run says to run it again.
 for (const level of levels) {
   const names = [...new Set(runs.flatMap((r) => Object.keys(r.levels[level].passes ?? {})))]
-  if (!names.length) continue
+  if (!names.length || spoiled[level]) continue
   const rows = []
   for (const name of names) {
     const base = [], control = [], change = []
@@ -296,15 +333,16 @@ for (const level of levels) {
     const steady = change.filter((v) => Math.sign(v) === Math.sign(mb)).length >= rounds - 1
     const withheld = unset[level] ? 'REFUSED: B did not hold its setting' : refusedAt.has(level) ? 'REFUSED: the GPU time of this level was refused' : null
     const verdict = withheld ? withheld : smoke ? 'SMOKE TEST, not a result' : only ?? (control.length < 5 ? 'too few samples' : Math.abs(mb) <= limit || Math.abs(mb) * ms / 100 < 0.02 ? 'no difference' : !steady ? 'not consistent between rounds' : mb > 0 ? 'B COSTS MORE' : 'B COSTS LESS')
-    rows.push([ms ?? Infinity, `| ${marked(name.replaceAll('|', '/'), level)} | ${ms === null ? 'n/a' : ms.toFixed(3)} | ${control.length ? `${limit.toFixed(1)}%` : 'n/a'} | ${withheld ? 'withheld' : only ? 'n/a' : `${pct(mb)} (${pct(Math.min(...change))} to ${pct(Math.max(...change))})`} | ${verdict} |`])
-    summary[`${level}.pass.${name}`] = { a: ms, control, change: withheld ? null : change, limit, verdict, ...(spoiled[level] ? { gpuErrors: spoiled[level] } : {}), ...marks }
+    rows.push([ms ?? Infinity, `| ${marked(name.replaceAll('|', '/'))} | ${ms === null ? 'n/a' : ms.toFixed(3)} | ${control.length ? `${limit.toFixed(1)}%` : 'n/a'} | ${withheld ? 'withheld' : only ? 'n/a' : `${pct(mb)} (${pct(Math.min(...change))} to ${pct(Math.max(...change))})`} | ${verdict} |`])
+    summary[`${level}.pass.${name}`] = { a: ms, control, change: withheld ? null : change, limit, verdict, ...marks }
   }
-  lines.push('', `GPU time of each pass, ${marked(plainName(level), level)}. Passes overlap, so they do not add up to the frame.`, '', '| Pass | A ms | Largest control difference | B against A, median (range) | Verdict |', '|---|---:|---:|---:|---|', ...rows.sort((x, y) => y[0] - x[0]).map((r) => r[1]))
+  lines.push('', `GPU time of each pass, ${marked(plainName(level))}. Passes overlap, so they do not add up to the frame.`, '', '| Pass | A ms | Largest control difference | B against A, median (range) | Verdict |', '|---|---:|---:|---:|---|', ...rows.sort((x, y) => y[0] - x[0]).map((r) => r[1]))
 }
 lines.push('', 'gpu is the span from the first pass to the last by GPU timestamp. script and total also carry the processor load of other people on the box: read gpu first.')
 if (refused) lines.push('', 'REFUSED: the same build disagreed with itself on GPU time by more than the measured noise. Run it again when the box is quieter.')
 if (notInEffect) lines.push('', `REFUSED: B did not hold a setting of its own at ${notInEffect}, so nothing is compared there.`)
+if (errorLevels.length) lines.push('', `REFUSED: graphics errors at ${errorLevels.map(plainName).join(', ')}, so no figure is given there. The raw times are in cost.json, marked notUsable. Running it again does not help: find the error first.`)
 writeFileSync(join(out, 'cost.md'), lines.join('\n') + '\n')
 writeFileSync(join(out, 'summary.json'), JSON.stringify(summary, null, 1))
 report(lines.join('\n'))
-process.exit(refused || notInEffect ? 3 : 0)
+process.exit(errorLevels.length ? 5 : refused || notInEffect ? 3 : 0)

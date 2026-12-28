@@ -21,6 +21,7 @@ for (const file of files) {
   if (run.smoke) throw new Error(`${file} is a smoke run, never a result`)
   if (!(n >= 5) || run.runs.length < n * 3) throw new Error(`${file} is not a whole run: ${run.runs.length} measurements, and it takes three in each of at least five rounds`)
   if (Math.max(...loads) > cores) throw new Error(`${file} is unmeasured: the load reached ${Math.max(...loads)} on ${cores} cores`)
+  if (run.runs.some((r) => Object.keys(r.gpuErrors ?? {}).some((place) => place !== 'entry'))) throw new Error(`${file} had graphics errors, so its frames cost too little`)
   if (run.cube && !cubeCount(run.runs, run.levels).whole) throw new Error(`${file} did not hold its reflection cube refresh in every frame, so it is not that scene`)
   const scene = JSON.stringify([run.sky === true, run.params ?? {}, ...(run.cube ? ['cube'] : [])]), limits = scenes[scene] ??= {}
   console.log(`${file}: ${scene}, ${n} rounds, load ${Math.min(...loads)} to ${Math.max(...loads)}`)
