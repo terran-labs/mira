@@ -113,7 +113,7 @@ describe('the lobby a plain ?meet= link opens', () => {
       const play = vi.fn((..._args: unknown[]) => {})
       const shell = {
         dropping: false, savedEntering: false, started: false, menuVisible: true, leftWorld: false,
-        selectedBiome: { recipe: 'ice' },
+        selectedBiome: { recipe: 'ice' }, previews: { get: () => ({ seed: 77, nameSeed: 88 }) },
         biomeBanner: { open: true, close: vi.fn(), showEntryNotice: vi.fn() },
         publicDirectoryVisible: () => true,
         galaxy: { live: true, setSurfaceWorld: vi.fn() },

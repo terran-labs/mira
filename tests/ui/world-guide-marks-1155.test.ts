@@ -175,13 +175,18 @@ describe('a place far more down than along', () => {
 })
 
 describe('the arrow over the roof', () => {
-  it('has finite strokes and an unambiguous forward tip', () => {
+  it('has finite facets, a clear forward tip and a rotation bound that contains every vertex', () => {
     const g = buildGuideArrowGeometry(), p = g.getAttribute('position')
     let tip = Infinity
     for (let i = 0; i < p.count; i++) tip = Math.min(tip, p.getZ(i))
     expect(tip).toBeLessThan(0)
     for (let i = 0; i < p.count; i++) if (p.getZ(i) === tip) expect(Math.abs(p.getX(i))).toBe(0)
     for (const v of p.array) expect(Number.isFinite(v)).toBe(true)
+    const vertex = new THREE.Vector3()
+    for (let i = 0; i < p.count; i++) {
+      expect(vertex.fromBufferAttribute(p, i).length()).toBeLessThanOrEqual(g.boundingSphere!.radius + 1e-6)
+    }
+    g.dispose()
   })
   it('sorts with the water, is built before play and leaves nothing behind', () => {
     const scene = new THREE.Scene(), arrow = new GuideArrow({ scene } as unknown as Game, new Waypoint(), () => null)

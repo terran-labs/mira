@@ -14,7 +14,7 @@ function fixture() {
   const game = { scene: new T.Scene(), camera: new T.PerspectiveCamera() }
   const ground = {
     lookIndex: () => LOOK_GLACIAL as number,
-    surfaceAt: (): 'grass' | 'snow' => 'grass',
+    surfaceAt: (): 'grass' | 'snow' | 'rock' | 'track' => 'snow',
     heightAt: (x: number, z: number) => 7 + .17 * x - .12 * z,
     liquidHeightAt: () => -Infinity,
   }
@@ -102,6 +102,14 @@ describe('blowing snow (#1291)', () => {
       expect(points.getY(i)).toBeCloseTo(ground.heightAt(points.getX(i), points.getZ(i)), 3)
       expect(points.getY(i + 1)).toBeGreaterThan(points.getY(i))
     }
+    // Glacial's cliffs are bare slate; its tracks run through snow, so crystals still hang over them (#1441).
+    ground.surfaceAt = () => 'rock'
+    move(0, 0)
+    expect(system.motes.visible || system.ribbons.visible).toBe(false)
+    ground.surfaceAt = () => 'track'
+    move(0, 0)
+    expect(system.motes.visible).toBe(true)
+    ground.surfaceAt = () => 'grass'
     ground.lookIndex = () => LOOK_ALPINE
     move(0, 0)
     expect(system.motes.visible || system.ribbons.visible).toBe(false)

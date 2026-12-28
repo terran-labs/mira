@@ -7,7 +7,8 @@ import { noticeIcon } from '../core/noticeAction'
  */
 import { DEFAULT_ROOM, canonicalRoom, isDefaultRoom, writeRoom } from '../core/roomAddress'
 import { arrivalLine, isParallelRoom, onRefused, parallelRoomName, putMove, storageWorks, takeMove, type RoomMove } from '../net/parallel'
-import { ROOM_FULL_STATUS } from '../net'
+import { ROOM_FULL_STATUS, forgetPublicSeat } from '../net'
+import { extraPlanetName } from '../../shared/publicPlanetNames'
 import { recipeOfWorld } from '../core/publicWorlds'
 
 export interface NoticeAction { icon: 'copy' | 'reload' | 'lobby'; label: string; run(): void }
@@ -64,6 +65,11 @@ export const gameOnScreen = (doc: Document = document): boolean => {
   if (doc.documentElement.dataset.boot === 'ready') return false
   const shell = doc.querySelector('.mira-shell')
   return !!shell && shell.classList.contains('is-playing') && !shell.classList.contains('is-descending')
+}
+/** The line for a player seated on the next planet because the first was full (#1447); null when `room` has no name of its own. */
+export function nextPlanetLine(room: string | null, planet: { id: string; label: string }, first: string, nameSeed: number): string | null {
+  const name = extraPlanetName(room, planet.id, nameSeed)
+  return name && `${first} is full, so you're on ${name}, the next ${planet.label} planet.`
 }
 export type UniverseState = { kind: 'public'; enter(): void } | { kind: 'parallel'; copy(): void; back(): void } | null
 export interface UniverseDeps {
@@ -124,12 +130,21 @@ export class ParallelUniverses {
     return true
   }
 
-  /** Each welcome: the arrival line once, and the card's room block. */
-  onWelcome(): void {
+  /** Each welcome: the arrival line once, and the card's room block. `next` says that the server moved the player on (nextPlanetLine). */
+  onWelcome(next: string | null = null): void {
     const room = this.d.room()
     if (isDefaultRoom(room)) this.d.setUniverse({ kind: 'public', enter: () => this.enterUniverse() })
     else if (isParallelRoom(room)) this.d.setUniverse({ kind: 'parallel', copy: () => this.d.copyLink(), back: () => this.tryAgain(DEFAULT_ROOM) })
     else this.d.setUniverse(null)
+    if (next) {
+      this.welcomed = true
+      this.d.notice(next, [
+        { icon: 'copy', label: 'Copy link', run: () => this.d.copyLink() },
+        // Without the seat this tab was just given, which would lead straight back here.
+        { icon: 'reload', label: 'Try the main world again', run: () => { forgetPublicSeat(room); this.tryAgain(room) } },
+      ])
+      return
+    }
     if (this.welcomed) return
     this.welcomed = true
     const line = arrivalLine(this.arrived)

@@ -64,7 +64,6 @@ const touchDiagram = `<svg class="welcome-touch" viewBox="0 0 844 390" role="img
   <rect x="800" y="120" width="26" height="100" rx="13" class="wt-tab"/>
 </svg>`
 
-// Welcome leads with the vehicles. Search puts the same key map first and skips the photo ring.
 const machinesAndModes = `<h3>Three machines</h3>
 <ul class="welcome-cards">
   <li>${machineGlyph('buggy-syn3h')}<strong>Buggy</strong><span>Grips rough ground and climbs anything sensible. At a crest, ${k('Space')} unfolds force-field wings and the drop becomes a glide.</span></li>
@@ -136,11 +135,6 @@ const playTips = `<h3>Share a room</h3>
   <li><strong>Left-handed touch.</strong> Swaps the driving thumb to the right. In a world: Panels, then Me, then Input.</li>
 </ul>
 `
-
-export function fillPlayGuide(body: HTMLElement): void {
-  body.innerHTML = controls + machinesAndModes + playTips
-  syncGear(body)
-}
 
 function syncGear(body: HTMLElement): void {
   body.querySelector<HTMLElement>('[data-gear="portal"]')!.hidden = !gatewayGunOffered.value

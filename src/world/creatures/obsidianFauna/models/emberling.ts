@@ -211,7 +211,10 @@ export const emberling: EmberlingBuilder = (ctx, root, legs, hipHeight, variant)
     return () => {
       const fold = smooth(foot.position.y-upper.position.y,-.344,-.173)
       if (!fold) return
-      upper.rotation.z = lerp(upper.rotation.z,1.38,fold)
+      // The walk's own haunch comes up past straight as the belly nears the feet. Its angle runs on there, or the
+      // way back to the fold would lead round the other side.
+      const walked = upper.rotation.z
+      upper.rotation.z = lerp(walked < -Math.PI/2 ? walked+2*Math.PI : walked,1.38,fold)
       lower.position.set(0,-spec.upper,0).applyQuaternion(upper.quaternion).add(upper.position)
       goal.at.copy(foot.position)
       goal.turn.copy(foot.quaternion)

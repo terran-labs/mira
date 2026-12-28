@@ -1,0 +1,31 @@
+import { drain } from '../../../core/sliced'
+import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
+import type { Whereabouts } from '../../creatures/meet'
+import type { WorldFaunaContext } from '../../creatures/worldFauna'
+import { circleSteps, type Circle } from './geckoSites'
+import { mireBlooms, mirePlants } from './planting'
+
+/** The first visitor may arrive before the grove has finished loading.
+ * Find the same dry bank on the settled shore without building any bodies. */
+export function geckoVisit({ data, grove, sampler }: Pick<WorldFaunaContext,'data'|'grove'|'sampler'>) {
+  let early: readonly Circle[] | undefined
+  return (): Whereabouts | undefined => {
+    if (!grove || !isFeaturePermitted(resolveBiomeContext({settings:data.settings}),'fauna:mire-geckos')) return
+    const live = grove.geckos?.()
+    if (!live && !early) {
+      const {waterAt,grottos} = grove
+      const {plants,lobes} = mirePlants(sampler,waterAt,grottos)
+      early = drain(circleSteps(sampler,waterAt,plants,lobes,mireBlooms(sampler,waterAt,grottos)))
+    }
+    // The visitor stays on dry land, away from the dancing feet. Aim at
+    // the ring itself, so the lens stays still when a solo changes hands.
+    const site = (live ?? early)?.find(s=>s.kind==='reef')
+    if (!site) return
+    const {x,y,z} = site
+    // Look between two tails towards the three singers on the far arc.
+    // The spot search still rejects occupied or submerged camera positions.
+    const face = { hx:Math.sin(.19), hz:Math.cos(.19) }
+    return { x,y,z,...face,best:face,aside:[0,.24,-.24],tall:.62,keep:6.8,lensUp:2.16,lensDistance:4.22,
+      fixedLens:true,within:8,about:()=>({home:x,hour:22,parkAcross:true,way:[{x,z}]}) }
+  }
+}

@@ -16,7 +16,7 @@ import { localSolarHour } from './sky/localHour'
 import * as THREE from 'three/webgpu'
 import { Fn, If, Loop, array, clamp, floor, ivec2, step, textureLoad, vec4, cameraPosition, context, cos, dot, float, getCurrentStack, interleavedGradientNoise, max, min, mix, normalWorld, normalize, positionWorld, pow, reference, renderGroup, screenCoordinate, setCurrentStack, sin, smoothstep as smoothstepNode, texture, uniform, vec2, vec3, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../core/shaderF16'
-import { AMBIENT_HEIGHTS, LIGHT_KEYS, brightestSunHeight, keyHeight, limbClearance, skyGradeHeight, starFrame, terminatorLive, terminatorSpread, duskLiftAtSun } from './sky/terminator'
+import { AMBIENT_HEIGHTS, LIGHT_KEYS, ambientAt, brightestSunHeight, keyHeight, limbClearance, skyGradeHeight, starFrame, terminatorLive, terminatorSpread, duskLiftAtSun, SUN_SET_HEIGHT } from './sky/terminator'
 import { TerminatorSkyLight, TerminatorSunLight, caveFogFloorAt, fogScaleAt, shadowTrust } from './sky/terminatorNodes'
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
 import { captureShadowFar, effectiveShadowFar } from '../core/captureLimits'
@@ -82,9 +82,9 @@ import { wrapDelta } from '../../shared/wrap'
 import { discharge, GLOW_REFERENCE_EXPOSURE, ringAxis, seedShift, skySeed, volcanicLight, volcanicSky } from './weather/volcanicSky'
 import { seaLevel } from './seaLevel'
 import { advanceCloudDrift } from './weather/clouds'
-import { createWeatherMap, weatherMapTargetCells, type WeatherMap } from './weather/weatherMap'
+import { WEATHER_PICTURE_READERS, createWeatherMap, weatherMapTargetCells, type WeatherMap } from './weather/weatherMap'
 import { createWorldWeather } from './weather/worldWeather'
-import { adoptSharedWeather, atmosphereValue, AURORA_CYCLE_SECONDS, auroraFrequency, nightClouds, rareSkyEnvelope, sharedWeather, storminess, sunDogFrequency, weatherShared } from './weather/params'
+import { adoptSharedWeather, adoptSystemSpeed, atmosphereValue, AURORA_CYCLE_SECONDS, auroraFrequency, nightClouds, rareSkyEnvelope, sharedWeather, storminess, sunDogFrequency, systemSpeed, weatherShared, weatherSystemSpeed } from './weather/params'
 import { AURORA_MIN_LEVEL, AURORA_STYLE_STRENGTH, auroraPoleHeading, auroraSeed, auroraStyleFor, turnToward, auroraTonight, auroraWeatherFade, nightNumber, skyAuroraHeight, skyAuroraSpeed, skyAuroraStyle } from './sky/aurora'
 import { sunDogForceFloor, sunDogOccurrence } from './sky/sunDogOccurrence'
 import { sunDayEpoch } from './sky/dayParams'
@@ -551,7 +551,7 @@ export function createEnvironment(
     game.camera.far = far
     game.camera.updateProjectionMatrix()
   }
-  adoptSharedWeather() // before anything of this world is built from it
+  adoptSharedWeather(); adoptSystemSpeed() // before anything of this world is built from them
   const sky = new AlienSkyMesh()
   // Manual Settings level picks pin the governor level while leaving gfx.auto true; diagnostic
   // sweeps leave pinned=false and gfx.auto=true so Auto-drop latching still runs during sweeps (#408).
@@ -927,6 +927,7 @@ export function createEnvironment(
   const discoverReflections = () => {
     castForPreparation()
     sky.discoverViewLut(game.renderer)
+    weatherMap.discover(game.renderer)
     reflections.discover()
   }
   const prepareWorldDraw = () => {
@@ -952,6 +953,8 @@ export function createEnvironment(
       aerialLive.altitude = altitude
     }
     sky.updateViewLut(game.renderer)
+    // Before the capture below, which may have cloud in it.
+    weatherMap.draw(game.renderer)
     const elapsed = reflectionElapsed
     reflectionElapsed = 0
     reflections.update(elapsed, P.shadowQuality.value, snapReflections)
@@ -971,10 +974,7 @@ export function createEnvironment(
     sky.cloudNightGlow.value = nightClouds.value
   }
   applyUniforms()
-  const weatherMap = createWeatherMap(
-    _terrain,
-    () => weatherMapTargetCells(postClouds.value, weatherCloudShadows.value, skyLimbShafts.value),
-  )
+  const weatherMap = createWeatherMap(_terrain, weatherMapTargetCells)
   // Fog and cloud read each other once, when either map is rebuilt (fogBridge.ts, post.cloudFogBridge).
   const fogCloudBridge = createFogCloudBridge(banks, weatherMap)
   if (!deferFogMap) fogCloudBridge.update()
@@ -1045,20 +1045,27 @@ export function createEnvironment(
     updateCloudShadow(f)
   }
 
-  // One weather for everyone (#954) is another shader wherever cloud noise turns, so a switch of it waits for the
-  // settings veil, whoever made it: for a guest it comes from the room. The veil has two gaps of its own, where the
+  // One weather for everyone (#954) is another shader wherever cloud noise turns, and the dome's does at every level: a
+  // switch of it waits for the settings veil, whoever made it. For a guest it comes from the room. The veil has two gaps, where the
   // change applies at once and is built in view: a paused Ultra capture, and a viewer with no Shell over the game.
-  const switchSharedWeather = () => {
-    if (sharedWeather() === weatherShared.value > 0) return
-    const apply = () => { if (!envDisposed) adoptSharedWeather() }
+  const behindVeil = (adopt: () => void) => {
+    const apply = () => { if (!envDisposed) adopt() }
     if (game.quality) game.quality.preparePostChange('Updating the weather', apply)
     else apply()
   }
+  const switchSharedWeather = () => {
+    if (sharedWeather() !== weatherShared.value > 0) behindVeil(adoptSharedWeather)
+  }
+  // Weather that starts to travel brings a pass with it, and weather that stops drops one. From one speed to another builds nothing.
+  const switchSystemSpeed = () => {
+    if (systemSpeed() === weatherSystemSpeed.value) return
+    if (systemSpeed() > 0 && weatherSystemSpeed.value > 0) adoptSystemSpeed()
+    else behindVeil(adoptSystemSpeed)
+  }
   const unlisten = params.onChange((id, value) => {
     if (id === weatherShared.def.id) switchSharedWeather()
-    if (id === postClouds.def.id || id === weatherCloudShadows.def.id || id === skyLimbShafts.def.id) {
-      ensureWeatherResolution()
-    }
+    if (id === weatherSystemSpeed.def.id) switchSystemSpeed()
+    if (WEATHER_PICTURE_READERS.includes(id)) ensureWeatherResolution()
     if (/^(sky|sun|weather)\./.test(id) || id === 'world.atmosphere') reflections.invalidate()
     if (id === P.shadowQuality.def.id) buildLight(value as number)
     else if (id === captureShadowFar.def.id) {
@@ -1497,7 +1504,7 @@ export function createEnvironment(
       if (!snowLineParam) snowLineParam = params.get('terrain.snowLine')
       const summit = Math.max(1, terrainShade.maxCeiling)
       const cold = freezingAir(Number(snowLineParam?.value ?? 2), game.camera.position.y / summit)
-      // Cirrus is ice cloud: it rings the sun on any world with air, cold or not, when a Sun Dog window is active (#671).
+      // Cirrus is ice cloud, but only a cold world has a Sun Dog window for it to ring the sun in (#671, #1467).
       const cirrusIce = air > 0 && volumetricClouds && postCloudLook.value > 0 && clouds.coverage > 0 && clouds.density > 0
         ? Math.min(1, strataFor(lookIdx, air).cirrus * postCloudCirrus.value * Math.min(1, marchSetting(postClouds)))
         : 0
@@ -1960,6 +1967,26 @@ export function createEnvironment(
       for (let i = 1; i < AMBIENT_HEIGHTS.length; i++) tl.ambientKeys[i] = cachedAmbientRaw[i]
       keyRgb[0] = hemi.color.r; keyRgb[1] = hemi.color.g; keyRgb[2] = hemi.color.b
       tl.camAmbient = luminance(keyRgb)
+      // At twilight the three-key curve already mixes in daylight where the camera's
+      // actual sky is still dark (#1457). Dividing that estimate by the measured fill
+      // amplified even a ridge with its sun below the cutoff. Meter both ends on the
+      // same curve, keeping the night key and the camera's own light unchanged.
+      if (tl.skyGradeHeight < 0 && sun[1] > AMBIENT_HEIGHTS[0]) {
+        const here = ambientAt(sun[1], tl.ambientKeys, tl.softness)
+        if (here > tl.camAmbient) {
+          // Only the excess above night is daylight. The exposure meter can see
+          // the bright limb before the local sky does, especially over Glacial.
+          const floor = tl.ambientKeys[0]
+          const excess = Math.min(1, (here - tl.camAmbient) / Math.max(here - floor, 1e-6))
+          // Below the curve's twilight onset, fade back to the original keys.
+          // At full night the camera can be darker than the night key itself.
+          const twilight = smoothstep(AMBIENT_HEIGHTS[0], -0.2, sun[1])
+          const reduction = twilight * smoothstep(0, SUN_SET_HEIGHT, tl.skyGradeHeight) * excess
+          for (let i = 1; i < AMBIENT_HEIGHTS.length; i++) {
+            tl.ambientKeys[i] -= Math.max(0, tl.ambientKeys[i] - floor) * reduction
+          }
+        }
+      }
     } else ambientKeysReady = false
     // What the cloud strata light themselves with (src/fx/post/cloudStrata.ts).
     cloudSky.params = sp

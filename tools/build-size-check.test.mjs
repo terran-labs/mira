@@ -292,22 +292,18 @@ describe('the stated limits are the enforced ones', () => {
 
   it('every limit has a row in the table the standard carries', () => {
     const table = limitsTable()
-    for (const key of Object.keys(LIMITS)) assert.ok(table.includes(`\`LIMITS.${key}\``), `no row for ${key}`)
+    for (const key of Object.keys(LIMITS)) {
+      const cells = `| \`<= ${s(key)}\` | \`LIMITS.${key}\` |`
+      assert.ok(table.includes(cells), `missing or incorrect limit for ${key}`)
+    }
     assert.match(table, /\| Everything deployed, raw \| `<= 23\.5 MiB` \|/)
     assert.match(table, /`\.mp4`, `\.mov`, `\.webm`, `\.avi`, `\.gif`\) \| `0` \|/)
     assert.throws(() => limitsTable({ maxNewThingBytes: 1 }), /no entry in LIMIT_LABELS/)
     assert.ok(text('docs/PERFORMANCE-STANDARDS.md').includes(table), 'the standard does not carry the current table: run node tools/living-docs.mjs sync')
   })
 
-  it('the agent files state each limit as the gate enforces it', () => {
+  it('the scoped guides quote the enforced vehicle and terrain limits', () => {
     const stated = {
-      'AGENTS.md': [
-        `\`<= ${s('maxTotalRawBytes')}\` raw / \`<= ${s('maxTotalGzipBytes')}\` gzip`,
-        '`0` videos',
-        `\`<= ${s('maxImageBytes')}\`/image`,
-        `at most ${s('maxVehicleGlbBytes')} a file and ${s('maxTotalVehicleGlbBytes')} together`,
-        `\`<= ${s('maxTerrainKtx2MobileBytes')}\` mobile / \`<= ${s('maxTerrainKtx2DesktopBytes')}\` desktop, \`<= ${s('maxTotalTerrainKtx2Bytes')}\` total`,
-      ],
       'src/vehicles/AGENTS.md': [`\`<= ${s('maxVehicleGlbBytes')}\` raw per file, \`<= ${s('maxTotalVehicleGlbBytes')}\` total`],
       'src/world/AGENTS.md': [`(\`<= ${s('maxTerrainKtx2MobileBytes')}\`) vs desktop \`1024\` (\`<= ${s('maxTerrainKtx2DesktopBytes')}\`)`],
     }

@@ -196,11 +196,11 @@ function filePose(file: PenguinFile, m: number, world: IceWorld, t: number, body
   body.yaw = yaw
   pose.gait = Math.sin(Math.PI * aside) * .5
   pose.stride = Math.abs(member.across) * aside / step
-  const preen = Math.max(0, Math.sin(t * 0.21 + member.phase)) * (1 - back)
+  const preen = Math.max(0, Math.sin(t * 0.21 + member.phase)) * aside
   pose.headPitch = 0.6 * preen * preen
   pose.headYaw = 0.9 * Math.sin(t * 0.33 + member.phase) * preen
   const call = wrap(t + member.phase * 3, 47)
-  pose.display = call < 3 ? Math.sin(call / 3 * Math.PI) * (1 - back) : 0
+  pose.display = call < 3 ? Math.sin(call / 3 * Math.PI) * aside : 0
   pose.bill = pose.display * (0.5 + 0.5 * Math.sin(t * 9))
   // Neighbours bow to each other on the existing call. Only the caller opens its bill.
   const mate = m ^ 1
@@ -218,7 +218,7 @@ function filePose(file: PenguinFile, m: number, world: IceWorld, t: number, body
       body.yaw = turnTo(yaw, towards, face)
       pose.gait *= 1-face
       pose.headYaw *= 1-face
-      const nod = (u: number) => Math.sin(Math.PI*clamp01((u-1.9)/1.1))
+      const nod = (u: number) => Math.sin(Math.PI*clamp01((u-1.9)/1.1))**2
       const bow = Math.max(nod(call), nod(reply))
       pose.headPitch += (1.06*bow - pose.headPitch)*face
       pose.flipperSpread += .28*face
@@ -270,13 +270,15 @@ export function sealAt(seal: SealMember, index: number, world: IceWorld, t: numb
     body.yaw = turnTo(yawOf(resting[0], resting[1]), yawOf(dx, dz), settle)
     body.pitch = 0
     if (humping) {
+      // It takes the weight up with the first hump of four and lets it down with the last. Lower the
+      // head before the pause and lift it again afterwards.
+      const elapsed = local - (local < restAt ? HITCH_LEAD : again)
+      const heaves = ease(Math.min(elapsed, batch - elapsed) / .24)
       // The second four are a little less convinced than the first.
-      pose.hump = done < HITCH_HUMPS / 2 ? 1 : 0.85
+      pose.hump = (done < HITCH_HUMPS / 2 ? 1 : 0.85) * heaves
       pose.humpPhase = turn * Math.PI * 2
       pose.bend = 0.1 * settle * Math.sin(turn * Math.PI * 2)
-      // Lower the head before the pause and lift it again afterwards.
-      const elapsed = local - (local < restAt ? HITCH_LEAD : again)
-      pose.headPitch = -.15 * settle * ease(Math.min(elapsed, batch - elapsed) / .24)
+      pose.headPitch = -.15 * settle * heaves
     } else if (rest >= 0) {
       // Flat out, chin on the ice, eyes shut, breathing. Then one look to the side, and on.
       const lie = Math.sin(rest * Math.PI)
@@ -316,7 +318,7 @@ export function sealAt(seal: SealMember, index: number, world: IceWorld, t: numb
     const on = ease(k / 0.2) * ease((1 - k) / 0.2)
     pose.foreR = 0.9 * on
     pose.scratch = t * 11
-    pose.bend = 0.3 * on
+    pose.bend += (0.3 - pose.bend) * on
     pose.headYaw = 0.5 * on
     body.act = 'scratch'
   } else if (f < 0.78) {
@@ -324,7 +326,7 @@ export function sealAt(seal: SealMember, index: number, world: IceWorld, t: numb
     const stretch = (f - 0.6) * span
     // The pause at full stretch lasts two and a half seconds even on a long lounging round.
     const rise = (0.18 * span - 2.5) / 2
-    pose.arch = 0.9 * ease(stretch / rise) * ease((0.18 * span - stretch) / rise)
+    pose.arch += (0.9 - pose.arch) * ease(stretch / rise) * ease((0.18 * span - stretch) / rise)
     body.act = 'arch'
   } else if (f < 0.88) {
     const k = (f - 0.78) / 0.1
@@ -333,6 +335,11 @@ export function sealAt(seal: SealMember, index: number, world: IceWorld, t: numb
     body.act = 'yawn'
   }
 }
+
+/** How far a fox stands on its own nose above the snow it has dived into, metres. */
+const DUG = .05
+/** How long it takes to push itself out again and onto its feet, seconds. */
+export const FOX_OUT = .55
 
 /**
  * A fox of the pair at time t. The pair's cycle is its penguin file's: while the file waddles home
@@ -473,7 +480,7 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
   } else if (s < listen + leap) {
     const k = (s - listen) / leap
     body.x = lx + hx * reach * k; body.z = lz + hz * reach * k
-    body.y = world.ground(body.x, body.z) + 2.4 * k * (1 - k)
+    body.y = world.ground(body.x, body.z) + 2.4 * k * (1 - k) + DUG * k
     pose.pounce = Math.sin(k * Math.PI * 0.5 + 0.2)
     body.pitch = -1.4 * k * k // nose over into the dive
     pose.ears = 1
@@ -482,13 +489,13 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
     return
   } else if (s < listen + leap + buried) {
     body.x = lx + hx * reach; body.z = lz + hz * reach
-    body.y = world.ground(body.x, body.z) + 0.05 // the head is in the snow, the body is not
+    body.y = world.ground(body.x, body.z) + DUG // the head is in the snow, the body is not
     body.pitch = -1.2
     pose.pounce = 1
     pose.snow = 1
     pose.tailLift = 0.9
     pose.tailSway = 0.8 * Math.sin(t * 10) // tail waving above the snow
-    body.act = 'leap'
+    body.act = 'dig'
     return
   } else {
     const back = reach * (1 - home)
@@ -497,11 +504,14 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
     // The shake: a full-body shiver, then a look round, pleased with itself.
     pose.snow = 1-ease((k-.23)/.72)
     pose.headRoll = k < 1 ? 0.5 * Math.sin(k * 30) * (1 - k) : 0
-    pose.headYaw = k >= 1 ? 0.6 * Math.sin(k * 0.8) : 0
-    pose.tailSway = k < 1 ? 0.9 * Math.sin(k * 26) : 0.3 * Math.sin(t)
+    const calm = ease((k - .8) / .6)
+    pose.headYaw = 0.6 * Math.sin(k * 0.8) * calm
+    pose.tailSway = 0.9 * Math.sin(k * 26) * (1 - calm) + 0.3 * Math.sin(t) * calm
     pose.gait = home > 0 && home < 1 ? 0.3 : 0
     pose.stride = back / 0.4
+    body.y = world.ground(body.x, body.z) + DUG * (1 - ease(k / FOX_OUT))
     body.act = 'shake'
+    return
   }
   body.y = world.ground(body.x, body.z)
 }

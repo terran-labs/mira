@@ -13,7 +13,6 @@ import {
   PROTOCOL_VERSION,
 } from '../../shared/protocol'
 import { applyStartWorld } from '../../src/core/startWorld'
-import { canonicalNameSeed, canonicalSeed } from '../../src/core/publicWorlds'
 import { params, worldNameSeed, worldSeed } from '../../shared/params'
 import { currentPlanet } from '../../src/world/planets'
 import { createWorld, initPhysics } from '../../src/core/physics'
@@ -41,7 +40,7 @@ afterEach(() => {
 describe('invite links vs saved public sessions', () => {
   const saved = (room: string) => ({
     getItem: () => JSON.stringify({
-      version: 1, savedAt: Date.now(), room, seed: 777, wasHost: false, world: {}, kind: 'buggy',
+      version: 1, savedAt: Date.now(), room, seed: 777, wasHost: false, world: { 'world.nameSeed': 888 }, kind: 'buggy',
       colors: { body: '#123456', accent: '#abcdef' }, p: [10, 12, 20], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0],
       wingsOpen: false, special: false, cameraMode: 0, timeOfDay: 10,
     }),
@@ -58,8 +57,8 @@ describe('invite links vs saved public sessions', () => {
     const { source } = applyStartWorld(new URLSearchParams('planet=alpine'), saved('public-alpine'), () => 4242)
     expect(source).toBe('resume')
     expect(currentPlanet().id).toBe('alpine')
-    expect(worldSeed.value).toBe(canonicalSeed('alpine'))
-    expect(worldNameSeed.value).toBe(canonicalNameSeed('alpine'))
+    expect(worldSeed.value).toBe(777)
+    expect(worldNameSeed.value).toBe(888)
   })
 })
 
@@ -268,6 +267,7 @@ describe('RemotePlayer.reseat and NetClient overflow / room switching', () => {
       spawnPoint: () => ({ position: new Vector3(0, 2, 0), heading: 0 }),
     }
     const bots = { remote: true, vehicles: [], setPlayerCount: vi.fn(), setGear: vi.fn() }
+    const movedOn: (string | null)[] = []
     const net = new NetClient({
       game: fakeGame as never,
       terrain: fakeTerrain as never,
@@ -276,6 +276,7 @@ describe('RemotePlayer.reseat and NetClient overflow / room switching', () => {
       room: 'public-volcanic',
       nameplates: { shell: docTarget.body as never, visible: () => true, presentation: () => false },
       setStatus: () => {},
+      onWelcome: movedTo => { movedOn.push(movedTo) },
     })
 
     // First connection carries assign=1 on public base.
@@ -298,6 +299,8 @@ describe('RemotePlayer.reseat and NetClient overflow / room switching', () => {
       }),
     })
     expect(store.get('mira.publicSeat.public-volcanic')).toBe('public-volcanic#2')
+    // The server chose the next planet for a newcomer: that is worth a word (#1447).
+    expect(movedOn).toEqual(['public-volcanic#2'])
     const binOnWelcome = sockets[0].sent.filter(x => x instanceof Uint8Array || ArrayBuffer.isView(x))
     expect(binOnWelcome.length).toBeGreaterThanOrEqual(1)
     const wsUrlAfterWelcome = (net as unknown as { wsUrl(): string }).wsUrl()

@@ -22,7 +22,8 @@ import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { alpineRevisionParam } from '../../shared/previewParams'
 /** The highest terrain generation revision this client builds for its world's biome (Alpine only so far, #762). */
 const TERRAIN_REVISION = alpineRevisionParam.def.max ?? 0
-import { createdPublicRoom, exactPublicBase, exactPublicRoom } from '../../shared/publicRooms'
+import { randomPublicPlanet, publicRecipeOf } from '../../shared/publicWorldIdentity'
+import { PUBLIC_EMPTY_MS, createdPublicRoom, exactPublicBase, exactPublicRoom } from '../../shared/publicRooms'
 import { clearPublicWorldClaim, publicWorldClaim, reopenPublicWorld } from './publicWorlds'
 import { type ParamValue, params, worldNameSeed, worldSeed } from '../../shared/params'
 import {
@@ -262,8 +263,12 @@ export interface NetContext {
   onJoinStatus?(message: string): void
   /** Keep the play address and resume target in sync before the replacement hello. */
   onPublicRoomRecovery?(room: string): void
-  /** Each welcome into the room (first entry and every rejoin). */
-  onWelcome?(): void
+  /**
+   * Each welcome into the room (first entry and every rejoin). `movedTo` is the extra public planet
+   * the server chose because those before it were full; null when the player had that seat already,
+   * asked for that very room, or is on the first planet.
+   */
+  onWelcome?(movedTo: string | null): void
   /** Restore a valid in-play reload pose before publishing the first position. */
   restoreArrivalPose?(offline?: boolean): boolean
   /**
@@ -941,6 +946,13 @@ export class NetClient implements System {
       // Only a new room consumes the hello's world. An existing room sends its own clock back.
       const world = params.snapshot('world', true)
       const room = this.ctx.room
+      if (publicRecipeOf(room) && !createdPublicRoom(room)) {
+        // A sparse hello normally omits seed 1. The preview pair must travel together.
+        const pair = this.disconnectedAt && Date.now() - this.disconnectedAt >= PUBLIC_EMPTY_MS
+          ? randomPublicPlanet() : { seed: worldSeed.value, nameSeed: worldNameSeed.value }
+        world['world.seed'] = pair.seed
+        world['world.nameSeed'] = pair.nameSeed
+      }
       if (world['terrain.alpineRelief'] === undefined && resumesLegacyAlpineHost(room, worldSeed.value)) {
         world['terrain.alpineRelief'] = 0
       }
@@ -1203,6 +1215,7 @@ export class NetClient implements System {
     this.closeRoom()
     this.chat?.clearPendingEcho()
     this.ctx.proposeAlpineCreation = false
+    this.disconnectedAt = 0
     this.outsideWorld = false
     this.leaveVoiceRoom()
     this.resetGear()
@@ -1282,11 +1295,7 @@ export class NetClient implements System {
     } catch { /* sessionStorage optional */ }
   }
 
-  private clearAssignedSeat(base: string): void {
-    try {
-      sessionStorage.removeItem(this.publicSeatKey(base))
-    } catch { /* sessionStorage optional */ }
-  }
+  private clearAssignedSeat(base: string): void { forgetPublicSeat(base) }
 
   private wsUrl(): string {
     return roomWsUrl(this.ctx.room, this.assignedRoom, this.refusedRoom, this.ctx.meet === true)
@@ -3643,6 +3652,7 @@ export class NetClient implements System {
         this.hostTerm++
         longFrames.event('network.welcome')
         this.welcomedAt = performance.now()
+        this.disconnectedAt = 0
         // Bot-on-bot rams are reported only to a room that says it understands them.
         this.botRams.enabled = msg.botRams === true
         this.roomChargeAim = msg.chargeAim === true
@@ -3664,6 +3674,8 @@ export class NetClient implements System {
         this.overflowRetries = 0
         this.busyRetries = 0
         this.refusedRoom = null
+        // Seats are given lowest first, so a later planet that was not this tab's own means the first is full.
+        const movedTo = isDefaultRoom(this.ctx.room) && typeof msg.room === 'string' && msg.room.includes('#') && msg.room !== this.assignedRoom ? msg.room : null
         if (typeof msg.room === 'string' && (isDefaultRoom(this.ctx.room) || exactPublicRoom(this.ctx.room) === msg.room)) {
           this.assignedRoom = msg.room
           if (isDefaultRoom(this.ctx.room)) this.saveAssignedSeat(canonicalRoom(this.ctx.room), msg.room)
@@ -3734,7 +3746,7 @@ export class NetClient implements System {
         this.ctx.proposeAlpineCreation = false
         this.mapTimer = 0
         if (this.everWelcomed && !this.welcomed) this.sessionRejoins++
-        try { this.ctx.onWelcome?.() } catch (error) { console.error('Mira: the welcome hook failed', error) }
+        try { this.ctx.onWelcome?.(movedTo) } catch (error) { console.error('Mira: the welcome hook failed', error) }
         this.welcomed = true
         this.syncBotPlayerCount()
         if (msg.voice) void this.enterVoiceRoom(msg.id, msg.room)
@@ -4273,6 +4285,7 @@ export class NetClient implements System {
 
   /** True from losing the socket as host, while retrying, until the next welcome. */
   private hostThroughDrop = false
+  private disconnectedAt = 0
 
   private onDisconnect(retrying = true): void {
     this.leaveVoiceRoom()
@@ -4281,7 +4294,8 @@ export class NetClient implements System {
     this.looking = undefined
     this.pendingPadStack = null
     this.arrivalPlacedPad = null
-    if (this.welcomed && retrying) this.sessionDrops++
+    if (this.welcomed && retrying) { this.sessionDrops++; this.disconnectedAt = Date.now() }
+    if (!retrying) this.disconnectedAt = 0
     this.hostThroughDrop = retrying && this.wasHost
     if (retrying) { try { this.noteDrop() } catch { /* diagnostics only */ } }
     // A reconnect is a new connection: our bots' kinds are announced to the room afresh.
@@ -4707,6 +4721,11 @@ function loadSavedPublicSeat(room: string): string | null {
   } catch {
     return null
   }
+}
+
+/** The next entry to this public room asks for no planet of its own: the server seats it as a newcomer. */
+export function forgetPublicSeat(room: string): void {
+  try { sessionStorage.removeItem(`mira.publicSeat.${canonicalRoom(room)}`) } catch { /* sessionStorage optional */ }
 }
 
 /** Build the room WebSocket URL shared by NetClient.wsUrl() and preconnectRoom() (#151). */

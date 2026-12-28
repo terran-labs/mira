@@ -114,10 +114,10 @@ export function paintFar(distance:number,remote:boolean,wasFar:boolean):boolean 
   const out=Math.max(1,vehicleDetailNear.value)*DETAIL_PAINT_RATIO
   return distance>(wasFar?out:out*DETAIL_HYSTERESIS_SCALE)
 }
-/** Whether another vehicle at `distance` should skip shadow casting (with hysteresis). */
-export function shadowFar(distance:number,remote:boolean,wasOff:boolean):boolean {
+/** Whether another vehicle at `distance` is past its shadow's `reach` (with hysteresis). The shadow then dissolves: ../shadowFade.ts. */
+export function shadowFar(distance:number,remote:boolean,wasOff:boolean,reach:number=vehicleShadowFar.value):boolean {
   if(!remote)return false
-  const out=Math.max(0,vehicleShadowFar.value)
+  const out=Math.max(0,reach)
   if(out<=0)return true
   return distance>(wasOff?out:out*DETAIL_HYSTERESIS_SCALE)
 }

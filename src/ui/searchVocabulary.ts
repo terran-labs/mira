@@ -105,12 +105,14 @@ const aliases: Record<string, readonly string[]> = {
   game: ['my profile', 'change name', 'rename', 'player name', 'identity'],
 }
 
+export const settingsTerms = ['settings', ...aliases.settings!]
+
 export interface SearchAction {
   id: string
   label: string
   detail?: string
   match(query: string): boolean
-  activate(): void
+  activate(query?: string): void
   disabled?(): boolean
   /** A mounted result can change while the query stays the same. */
   watch?(sync: () => void): () => void
@@ -119,7 +121,7 @@ export interface SearchAction {
 
 export const searchText = (s: string) => foldPublicSearch(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
 
-export function command(id: string, label: string, activate: () => void, detail = '', disabled?: () => boolean, key = id): SearchAction {
+export function command(id: string, label: string, activate: (query?: string) => void, detail = '', disabled?: () => boolean, key = id): SearchAction {
   const title = searchText(label)
   const terms = aliases[key] ?? []
   return {
@@ -134,7 +136,7 @@ export function command(id: string, label: string, activate: () => void, detail 
       return title.startsWith(q) || terms.some(term =>
         term.startsWith(q) && (!term.includes(' ') || q.includes(' ') || term.startsWith(q + ' ')))
     },
-    activate() { if (!disabled?.()) activate() },
+    activate(query) { if (!disabled?.()) activate(query) },
   }
 }
 

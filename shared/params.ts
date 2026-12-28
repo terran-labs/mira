@@ -176,7 +176,7 @@ export const voiceRange = defineParam<number>({
 /** Procedural surface-reactive tyre and ground micro-foley (snow crunch, sand hiss, volcanic gravel, wet shore squelch; #1355). */
 export const surfaceFoleyVolume = defineParam<number>({
   id: 'audio.surfaceFoley', label: 'Surface micro-foley volume', group: 'Audio', scope: 'client',
-  default: 0.7, min: 0, max: 2, step: 0.05,
+  default: 0, min: 0, max: 2, step: 0.05,
 })
 /** Seeded planetary ambient micro-beds: wind gusts, distant glacial ice creaks, and lava ember crackle (#1355). */
 export const planetaryAmbienceVolume = defineParam<number>({

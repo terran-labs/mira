@@ -116,6 +116,7 @@ export type FaunaFeatureId =
   | 'fauna:fire-glass-birds'
   | 'fauna:drylands-cast'
   | 'fauna:mire-cast'
+  | 'fauna:mire-geckos'
   | 'fauna:ares-cast'
   | 'fauna:chime'
   | 'fauna:waft'
@@ -558,6 +559,7 @@ export const BIOME_CANON: Readonly<Record<RecipeId, BiomeCanonRow>> = {
     ]),
     fauna: set([
       'fauna:mire-cast',
+      'fauna:mire-geckos',
       'fauna:waft',
       'fauna:abyssal-fauna',
       'fauna:whale-sharks',
@@ -698,6 +700,8 @@ export function resolveBiomeContext(input: BiomeContextInput): BiomeContext {
     iceLine = Math.fround(alpineIceLine(fullSettings, input.layout.summitHeight))
     snowHeight = terrainSnowHeight(fullSettings, input.layout.summitHeight)
   }
+
+  if (seaFrozen && !hasMoltenInland) iceLine = -Infinity
 
   let oceanTemperature: OceanTemperature = 'none'
   if (seaKind === 'lava') {
@@ -1001,6 +1005,7 @@ export function defaultCanonPolicy(
       break
 
     case 'fauna:mire-cast':
+    case 'fauna:mire-geckos':
     case 'fauna:waft':
       if (ctx.dry) return false
       break
@@ -1160,7 +1165,7 @@ export function riverDropExposure(
   if (isLava) return 'liquid'
   const fLine = Math.fround(iceLine)
   // Wholly at or above the inland ice line: volcanics.ts clips the liquid sheet away (#598).
-  if (Number.isFinite(fLine) && Math.fround(exposedBot) >= fLine) return 'icefall'
+  if (Math.fround(exposedBot) >= fLine) return 'icefall'
   // Straddling the ice line: check whether the remaining liquid reach below the ice line is tall enough.
   if (Number.isFinite(fLine) && Math.fround(exposedTop) > fLine) {
     const liquidReach = fLine - exposedBot
@@ -1240,6 +1245,7 @@ export const ALL_CANON_FEATURES: readonly BiomeCanonFeatureId[] = [
   'fauna:fire-glass-birds',
   'fauna:drylands-cast',
   'fauna:mire-cast',
+  'fauna:mire-geckos',
   'fauna:ares-cast',
   'fauna:chime',
   'fauna:waft',
