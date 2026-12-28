@@ -44,6 +44,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
   let introduced = false, disposed = false
   let trail: BigfootTrail | undefined, walker: ReturnType<typeof bigfootWalker> | undefined
   let home: BigfootHomeSite | undefined
+  let lensSolids: BigfootHomeSite['solids'] | undefined
   let releaseFloor: (() => void) | undefined
   const { game, data } = ctx, { scene, camera } = game
   const { size } = data
@@ -90,7 +91,13 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
           const next = site.next()
           if (next.done) {
             home = next.value
-            if (home) releaseFloor = keepGroveFloor(data,home.solids)
+            if (home) {
+              releaseFloor = keepGroveFloor(data,home.solids)
+              // The middle of the doorway stops a car, but a visitor can
+              // see across the sill. Keep both jambs and the trunk opaque.
+              const sill = home.hollow?.cheeks.slice(1,-1)
+              lensSolids = home.solids.map(p => sill?.includes(p) ? { ...p, low:true } : p)
+            }
             const day = home ? yield* prepareHomeDay(found, home, size) : undefined
             trail = found
             walker = bigfootWalker(found, size, day)
@@ -163,7 +170,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     }
     return {
       ...at, keep: 25, lensDistance: aspect => aspect < 1 ? 7.55 : 5.4, lensCost: forestView(data, at),
-      about: () => ({ home: line.x, hour: visitHour(), way: planWay(plan, 0, t, world.ground), solids: home?.solids }),
+      about: () => ({ home: line.x, hour: visitHour(), way: planWay(plan, 0, t, world.ground), solids: lensSolids }),
     }
   }
 

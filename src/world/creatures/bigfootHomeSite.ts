@@ -176,8 +176,9 @@ export function* bigfootHomeSite(trail: BigfootTrail, data: TerrainData, waterAt
         const place = { ...threshold, dx, dz, tree, skirt, cheeks, approach }
         // A view of the door is no guarantee of a way in. Check the
         // return on foot before committing to this side of the tree.
-        const shelfWalk = yield* homeWalk(trail,{ hollow:place, solids:[...cheeks,skirt] },shelfPosition(place),true)
-        if (!shelfWalk) continue
+        const shelf = shelfPosition(place)
+        const shelfWalk = yield* homeWalk(trail,{ hollow:place, solids:[...cheeks,skirt] },shelf,true)
+        if (!shelfWalk || shelfWalk[0].path.length > 2*gap(home,shelf)) continue
         const shore = yield* shoreBy(tree,data,ground,waterAt)
         if (shore) return { hollow:place, shelfWalk, shore }
         dry ??= { hollow:place, shelfWalk }
@@ -188,8 +189,11 @@ export function* bigfootHomeSite(trail: BigfootTrail, data: TerrainData, waterAt
     const shore = yield* shoreBy(home,data,ground,waterAt)
     return { hollow:undefined, shelfWalk:undefined, shore }
   }
-  const { hollow, shore, shelfWalk:direct } = yield* door()
+  const { hollow, shore, shelfWalk } = yield* door()
   if (hollow) solids.push(...hollow.cheeks,hollow.skirt)
+  // The path to his shelf has the same priority as the forest trails.
+  // Neither a new log nor a seedling may force him to take a detour.
+  if (shelfWalk) paths.push(shelfWalk[0].path)
 
   // Rest and patrol stops first. If the trees enclose both, try beside
   // the existing route. Always leave him the drum, even away from water.
@@ -209,6 +213,8 @@ export function* bigfootHomeSite(trail: BigfootTrail, data: TerrainData, waterAt
     for (const stand of banks()) {
       const walk = gap(home,stand)
       if (best && walk > best.score) continue
+      // Only the shelf visit enters the recess. He knocks from outside.
+      if (solids.some(p => gap(p,stand) < p.radius + room + .025)) continue
       for (let i=0; i<32; i++) {
         if (i%4 === 0) yield
         const a = i*Math.PI/16, dx = Math.cos(a), dz = Math.sin(a)
@@ -225,21 +231,8 @@ export function* bigfootHomeSite(trail: BigfootTrail, data: TerrainData, waterAt
     }
     return best
   }
-  let bank = yield* drum()
-  let shelfWalk=direct
-  if (bank && direct && hollow && !bank.feet.every(p=>besidePath(direct[0].path,p,room))) {
-    // Keep the selected log if there is a way round the end of it.
-    // Otherwise reserve the original walk and take the next clear log.
-    const around=yield* homeWalk(trail,{hollow,solids:[...solids,...bank.feet]},shelfPosition(hollow),true)
-    if (around) shelfWalk=around
-    else {
-      paths.push(direct[0].path)
-      bank=yield* drum()
-      paths.pop()
-    }
-  }
+  const bank = yield* drum()
   if (!bank) return
-  if (shelfWalk) paths.push(shelfWalk[0].path)
   solids.push(...bank.feet)
   // Plant from the path, one long arm to either side of a footfall.
   const plants: Facing[] = []

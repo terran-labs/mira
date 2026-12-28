@@ -141,6 +141,15 @@ it.each([373048,856324,894493,4242])('reaches the shelf and exchanges one find e
   const site = drain(bigfootHomeSite(trail,data))!
   if (!site.hollow) return
   const day = drain(prepareHomeDay(trail,site,data.size))!
+  const path = site.shelfWalk![0].path
+  const direct = Math.hypot(path.x[0]-path.x[path.n-1],path.z[0]-path.z[path.n-1])
+  expect(path.length).toBeLessThanOrEqual(2*direct)
+  for (const p of site.solids) if (p.low) {
+    for (let i=0; i<path.n; i++) {
+      if (Math.hypot(path.x[i]-p.x,path.z[i]-p.z) < p.radius+trail.member.spec.species.radius)
+        throw Error('The log or a seedling blocks the shelf')
+    }
+  }
   const walker = bigfootWalker(trail,data.size,day)
   const { cycle, phase } = trail.group
   let completed = 0
