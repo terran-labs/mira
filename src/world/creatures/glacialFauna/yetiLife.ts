@@ -37,6 +37,8 @@ export interface YetiCue {
   /** Radians. Positive means down, right, right ear down, forward, right respectively. */
   nod: number; turn: number; tilt: number; lean: number; sway: number
   sit: number; voiceOpen: number
+  /** Shoulders turned to the left over still feet, for the player of the ice harp. */
+  twist?: number
 }
 export interface YetiContext {
   gathering?: YetiGathering
@@ -66,7 +68,7 @@ function clearHand(goal: YetiHandGoal): void {
 export function cueFor(index: number, seconds: number, out: YetiCue, context: YetiContext): YetiCue {
   clearHand(out.left)
   clearHand(out.right)
-  out.nod = out.turn = out.tilt = out.lean = out.sway = out.sit = out.voiceOpen = 0
+  out.nod = out.turn = out.tilt = out.lean = out.sway = out.sit = out.voiceOpen = out.twist = 0
   if (!context.gathering?.seats[index] || context.steppingAside || context.carrying || context.visiting) return out
   const weight = gatheringWeight(context.hour, context.sunset) * Math.min(1, context.settled)
   if (weight > 0 && Number.isFinite(seconds)) gestures(index, seconds, out, context, weight)

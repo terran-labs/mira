@@ -43,6 +43,8 @@ export interface TerrainLandmark {
   feature?: 'arch' | 'inland' | 'sea' | 'grotto' | Exclude<CavernKind, 'cavern'>
   /** Search distinguishes the alien court while both bases share the map layer. */
   baseKind?: 'alien'
+  /** The home shares the grove icon, but has a name of its own in Search. */
+  redwoodHome?: boolean
   /** Local references only. The map reads the same plans that carved these entrances. */
   passage?: CavernPlacement | SpringCavePlacement
   /** Optional world heading (radians about +Y, 0 facing -Z) for directional features such as launch ramps. */
@@ -67,6 +69,13 @@ export interface MeetPose {
   still?: number
   /** True when the lens stays anchored over a stationary site (such as a sand circle) instead of sliding with the animal (#1259). */
   fixed?: boolean
+  /** The lens is in the water with its animal, and stays in it when that comes up to breathe or a wave passes under it. */
+  under?: true
+  /**
+   * The way the animal faced when the lens was placed, a unit vector over the ground, for a lens that turns with it: it keeps its
+   * place beside the animal round every bend, so one that swims or flies in circles never shows only its tail, or leaves.
+   */
+  turn?: { hx: number; hz: number; /** It goes along with it and keeps looking the same way: for one that bends round every second or two. */ level?: true; /** Its vehicle waits beside it, not on a far shore: the lens keeps out of that on its way round. */ car?: true }
 }
 
 /** An animal a link asked for: where it is, where its home is, east, and the hour by the sun there it is best seen at, if it has one. */
@@ -396,6 +405,8 @@ export interface Terrain {
   landmarks?(): readonly TerrainLandmark[]
   /** Where the whales' sky floor has its centre stone (#1089), or null for a world without one. `landmarks()` lists it, for the map and Search. */
   setSkyFloor?(at: { x: number; z: number } | null): void
+  /** The Yetis' ice harp (#1437), for Search. Null in a world without one. */
+  yetiHarp?(): { readonly x: number; readonly y: number; readonly z: number } | null
   /** Named mountains, lakes, islands and falls (#1155), the same on every client. Cached until regeneration. */
   geography?(): readonly GeographyPlace[]
   prepareGeckoVisit?(): Promise<void>

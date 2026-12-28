@@ -536,7 +536,7 @@ export class SpraySim {
       const o = i * R
       q[o + RAGE] += dt
       if (q[o + RAGE] >= q[o + RLIFE]) { const last = (--this.rippletCount) * R; if (last !== o) q.copyWithin(o, last, last + R); if (this.rippletNext > this.rippletCount) this.rippletNext = 0; continue }
-      if (q[o + RSOFT] === 3 && heightFn) {
+      if (q[o + RSOFT] !== 2 && heightFn) {
         const h = heightFn.call(water, q[o + RX], q[o + RZ])
         if (h !== undefined && Number.isFinite(h)) q[o + RY] = h + WAKE_LIFT
       }
@@ -1332,12 +1332,13 @@ export class SpraySim {
   }
   /** A patch of the breach collar. Use spare droplet slots so a swimmer
    * cannot evict an entry ring or pre-empt a vehicle landing. */
-  bodyFoam(x: number, y: number, z: number, radius: number) {
+  bodyFoam(x: number, y: number, z: number, radius: number, ring = false) {
     if (this.rippletCount >= Math.floor(this.cap.ripplets / 2) || !(radius > 0 && Number.isFinite(radius + x + y + z))) return
     const o = this.rippletCount++ * R, q = this.ripplets
     q[o + RX] = x; q[o + RY] = y + WAKE_LIFT; q[o + RZ] = z
-    q[o + RAGE] = 0; q[o + RLIFE] = 1.15; q[o + RSIZE] = radius
-    q[o + RSTRENGTH] = .81; q[o + RSOFT] = 3
+    // A rising fish leaves an expanding ring (0), a large swimmer a collar (3).
+    q[o + RAGE] = 0; q[o + RLIFE] = ring ? 2.65 : 1.15; q[o + RSIZE] = radius
+    q[o + RSTRENGTH] = .81; q[o + RSOFT] = ring ? 0 : 3
     this.version++
   }
   /** A small ring where a drop of `size` (radius, m) landed. */

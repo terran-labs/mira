@@ -103,6 +103,8 @@ function* sharedSteps(journeys: Journey[], trails: Trail[], inward: number) {
 function timetable(journeys: Journey[], outward: number, inward: number, shared: {leave:number;arrive:number}) {
   return {
     outward, inward, shared, active: false,
+    /** The three ways to the cave, for whatever has to stay off them. */
+    lanes: journeys.map(({ i, out }) => ({ i, path: out.path })),
     includes: (index: number) => visitors.includes(index),
     // Park even late arrivals clear of the return route. The normal
     // spawn query looks only one minute ahead. Give it both edges of

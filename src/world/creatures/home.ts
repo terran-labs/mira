@@ -107,10 +107,7 @@ export function keepsHome<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>, home
   return untouched(under) || !!staysHome(ctx, recipe, home)
 }
 
-/**
- * No tree of the made world on a disc. Rocks and logs are not asked about: Alpine and the basalt worlds have them, and no family
- * with a recipe here lives there. One that does needs the made world's own list of them, or two players could see two homes.
- */
+/** Forest fallback for contexts without scenery. Alpine supplies the original rocks and lodges through asMade.clear. */
 const madeClear = (made: TerrainData) => {
   const forest = forestOccupancy(made)
   return (x: number, z: number, radius: number): boolean => !forest.overlaps(x, z, radius)

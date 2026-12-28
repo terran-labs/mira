@@ -390,7 +390,7 @@ export interface CinematicCamera {
   setCinematicPose(position: Vector3, target: Vector3): void
   clearCinematicPose(): void
   /** The lens a link's first picture is held at (`?meet=`), null on every other visit. */
-  readonly linkLens?: { x: number; y: number; z: number; yaw: number; pitch: number } | null
+  readonly linkLens?: { x: number; y: number; z: number; yaw: number; pitch: number; under?: true } | null
   orbitWhilePaused?(dx: number, dy: number): boolean
   zoomWhilePaused?(deltaY: number, deltaMode?: number, source?: 'wheel' | 'pinch'): boolean
   readonly isScopeHeld?: boolean
@@ -2567,7 +2567,7 @@ export class Shell implements System {
       // game camera over the latest spawn while both the terrain and its draws settle.
       const view = (this.game as unknown as { camera?: { position: Vector3 } }).camera
       let pose: (progress: number) => void
-      const lift = () => { pose = this.descentPose(); pose(0); if (view && this.descentTop) view.position.copy(this.descentTop) }
+      const lift = () => { pose = this.descentPose(); if (this.descentStill) camera?.clearCinematicPose(); pose(0); if (view && this.descentTop) view.position.copy(this.descentTop) }
       lift()
       // The main world listener has already moved the vehicle. Update in that same
       // turn, before the renderer can expose a frame over the previous spawn.
@@ -2769,6 +2769,8 @@ export class Shell implements System {
   onWorldArrival?: (lead?: number) => void
   arrivalVehicle?: () => { x: number; z: number; heading: number; altitude: number }
   private descentTop?: Vector3
+  /** The view opens where it is to stay: at a link's lens under water. */
+  private descentStill = false
   /**
    * The descent's camera path over where the player is now: t from 0 (520 m up, looking down
    * at the spawn point) to 1 (where the follow camera sits: behind the vehicle by its arm,
@@ -2778,13 +2780,15 @@ export class Shell implements System {
   private descentPose(): (t: number) => void {
     const live = this.arrivalVehicle?.(), ground = this.ground, camera = this.cinematic
     const self = live ?? this.self
-    if (!self || !camera) { this.descentTop = undefined; return () => {} }
+    if (!self || !camera) { this.descentTop = undefined; this.descentStill = false; return () => {} }
     // A link's first picture is where the fall ends, in the copy of a repeating world that the vehicle stands in.
     const lens = camera.linkLens, size = ground?.wrapSize ?? 0
+    const under = !!lens && ground?.liquidKindAt?.(lens.x, lens.z) !== 'lava' && (lens.under || lens.y < (ground?.liquidHeightAt?.(lens.x, lens.z) ?? -Infinity))
+    this.descentStill = under
     // The path itself is src/core/arrival.ts, built from where the vehicle is now.
     const path = arrivalPath({ x: self.x, z: self.z, heading: self.heading, floor: ground?.heightAt(self.x, self.z) ?? 0, altitude: live?.altitude ?? this.telemetry.altitude,
       arm: camOffset.value + camDistance.value, heightRatio: camHeight.value, fov: camFov.value,
-      ...(lens ? { lens: { ...lens, x: nearestImage(lens.x, self.x, size), z: nearestImage(lens.z, self.z, size) } } : {}) })
+      ...(lens ? { lens: { ...lens, x: nearestImage(lens.x, self.x, size), z: nearestImage(lens.z, self.z, size), under } } : {}) })
     this.descentTop = path.top
     const position = new Vector3(), look = new Vector3()
     return t => {
@@ -4245,7 +4249,7 @@ export class Shell implements System {
       if (this.selectedBiome === selected) void this.enterPublicInstance(row, anySeat)
     })) {
       this.chooseFirst(created ? undefined
-        : () => applyPlanet(recipeId, canonicalSeed(recipeId), { nameSeed: canonicalNameSeed(recipeId), source: 'preset' }))
+        : () => applyPlanet(recipeId, canonicalSeed(recipeId), { nameSeed: canonicalNameSeed(recipeId), source: 'preset', fresh: true }))
       return true
     }
     const net = this.started ? this.sessionNet() : undefined, here = net?.actualRoomName
@@ -4277,6 +4281,9 @@ export class Shell implements System {
       if (this.selectedBiome !== selected || !this.biomeBanner.open || !this.publicDirectoryVisible()) return false
     }
     const timeOfDay = this.lobbySolarHour(recipeId)
+    // The planet's own public Alpine is the mountains, as its planet picked in the lobby is. The room says so too, but with
+    // no answer from it a visitor was left in the old Alpine by the sea, where no elk or goat lives (#1065).
+    const fresh = !created, mountains = fresh && recipeId === 'alpine'
     const flight = !!this.galaxy?.live && this.menuVisible && !matchMedia('(prefers-reduced-motion: reduce)').matches
     if (this.started) {
       this.stopAttract()
@@ -4288,7 +4295,7 @@ export class Shell implements System {
         if (!flight) this.galaxy?.setSurfaceWorld(recipeId)
         return true
       }
-      if (flight) void this.descent(recipeId, switchWorld, preset.seed, false)
+      if (flight) void this.descent(recipeId, switchWorld, preset.seed, mountains)
       else void this.enterWithoutFlight(switchWorld, true)
       return true
     }
@@ -4303,15 +4310,15 @@ export class Shell implements System {
       this.biomeBanner.close(false)
       void this.descent(recipeId, () => {
         this.roomInput.value = anySeat ? row.room : address
-        applyPlanet(recipeId, preset.seed, { nameSeed: preset.nameSeed, timeOfDay, source: 'preset' })
+        applyPlanet(recipeId, preset.seed, { nameSeed: preset.nameSeed, timeOfDay, source: 'preset', fresh })
         this.begin(false)
         this.onPlay?.({ timeOfDay, automatic: false })
-      }, preset.seed, false)
+      }, preset.seed, mountains)
       return true
     }
     this.biomeBanner.close(false)
     this.roomInput.value = anySeat ? row.room : address
-    applyPlanet(recipeId, preset.seed, { nameSeed: preset.nameSeed, timeOfDay, source: 'preset' })
+    applyPlanet(recipeId, preset.seed, { nameSeed: preset.nameSeed, timeOfDay, source: 'preset', fresh })
     this.play(false, false, timeOfDay, recipeId)
     return true
   }

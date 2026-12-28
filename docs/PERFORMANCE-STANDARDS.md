@@ -275,6 +275,10 @@ Alpine lake ground cover (#762, 19 December 2026; `src/world/terrain/groundcover
 
 Alpine lake shore granite (issue #762, 18 December 2026; reshaped as weathered granite by #821, 23 December 2026; `src/world/terrain/ShoreBoulders.ts`, planted by `shoreBoulderLayout.ts`, shapes from `graniteBoulders/weathered.ts`) is on the glacial basin only. Boulders, stones in the shallows and cobble aprons share the glacial erratics' lit material: a boulder draws 500 triangles near, 180 at mid range and 80 beyond it to the rock draw distance; a cobble draws 80 near, 20 out to 90 m and nothing beyond. Each stone chooses its level on its own, by its size on screen, and hands over through the shared fade (#1015): a boulder 2.5 m in radius takes the full `terrain.sierraShoreNear` (60 m at High and above, 0 at phone Minimal, 20 m at phone Medium) and mid reach of 50 m plus 1.5 times it, a smaller one in proportion to its radius; a cobble's near reach of 28 m scales the same way against 0.45 m. Solid boulders, which carry colliders, draw their near level within at least 12 m whatever the setting, so a player touching one sees the surface they collide with. A boulder's shadow is thrown by its 180-triangle form, whatever level is drawn, over the reach the near form used to have, and dissolves over the last quarter of it. Which stones draw is an instance count (`terrain.sierraShoreStones`, a PRESET_TABLE row) over stones sorted by rank, so a stone a level leaves out costs nothing and a level change builds nothing; solid boulders and each islet's heart stone draw at every level. Budgets set by the lane on 19 December 2026, at the worst of four lake cameras (the opening view, two bank points and an islet) on the seeded basin: phone Minimal 12k, phone Medium 30k, phone High 45k, desktop High 70k, desktop Ultra 100k triangles of shore stone. Counted offline on seeds 894493 and 373048 (23 December 2026, revision 2, the four-camera rig, before and after #821): phone Minimal 3.4k before, 4.8k after; phone Medium 4.3k, 5.8k; phone High 4.8k, 7.2k; desktop High and Ultra 5.9k, 11.4k. The Alpine talus fans (`graniteBoulders/talus.ts`, drawn by `TerrainOutcroppings.ts`) use the same shapes, with stones whose core lies inside a cliff removed after planting (#821); at the worst camera standing in a fan they count 16.0k before and 20.7k after at phone Minimal, 19.9k and 27.2k at phone Medium, 23.9k and 33.0k at phone High and 28.6k and 44.2k at desktop High, most of the rise being solid blocks held at their near level within 12 m. Moving them to the shared level changes (#1015, 24 December 2026) took the triangles submitted beside the talus at High from a median of 29,600 to 14,200 on desktop and from 26,000 to 7,100 on phones held upright, in part because stones behind the camera are no longer sent, and those in one shadow map there from 10,000 to 3,100 and 8,000 to 1,400 (counted offline, seed 1, 120 views). Draws: one mesh per boulder form and level present, and one shadow caster per boulder form. Its frame cost has not been measured.
 
+Alpine's mountain goats (issue #820, 25 December 2026; `src/world/creatures/worldFauna/goats.ts`, `mountainGoat.ts`, `goatFleece.ts`) are one band of four bodies that stands in for whichever band is nearest the camera, so a world costs the same to draw with one band or eight. A goat is two draws near, its coat and its eyes, and one draw further off, each one skin over a skeleton of its own with 32 joints. All of them are built behind the entry cover, so a goat walking into view builds nothing. The band of four is 41,240 triangles near, 10,598 at middle distance and 4,224 far in the desktop build, and 17,920, 10,560 and 4,160 in the phone build (counted from the built meshes, 25 December 2026). The near mesh is drawn within 9 m of the camera on desktop and 6 m on a phone, the middle one to 30 m and 18 m, and the far one to 220 m and 130 m, all times `fauna.range`. `fauna.goatsDrawn` draws two of the four at Minimal, three at Low and all from Medium; one that is not drawn makes no sound. Changing a goat setting in play plans the bands afresh on the main thread. Their frame cost has not been measured, on a desktop or on the reference phone.
+
+Goat trails on Alpine hillsides (issue #820, 25 December 2026; `src/world/terrain/goatTrails/`) are one transparent material on thin ribbons draped on the collider's triangles with a depth offset: no texture, render target or pass of their own, no shadow casting, depth writes off, registered above the water (section 5). The material's pipeline is built at entry by a zero-area warm mesh. Trails are built with the world, and again when a goat, trail or height zone setting changes, from the goats' plan in 96 m chunks and drawn within `terrain.goatTrailReach` (110 m): 59 to 104 lines and 3,724 to 6,844 triangles over the whole of a world, in the twelve worlds counted on 25 December 2026. Each vertex also carries the share of snow the ground is drawn with there and how hard the ground is, worked out once on the main thread when the trails are built (14 to 46 ms on the M5 while it was busy, the map of the shelves included): on snow the same draw shows single hoof marks in place of the worn line, out to 34 m, and on bare granite or a shelf's tread only a faint rubbed streak in broken stretches. Their frame cost has not been measured.
+
 The Alpine lake's fine ripple streaks (issue #762, 19 December 2026; `surface.ts`, `water.lakeStreaks`, a PRESET_TABLE row) add one 3D noise and one sine per lake pixel within 140 m at a glancing sight line, at High and above on the desktop path only; the phone path never draws them. Their frame cost has not been measured.
 
 Dust devils on Mars (`weather.dustDevils`, issue #486, 9 December 2026; graduated to default 9 December 2026; `src/world/weather/dustDevils.ts`) draw nothing and prepare nothing on any other world or with the setting off. On Mars they are one transparent instanced draw of at most 6 instances of one 504 triangle tube, placed through one interleaved instance buffer of 24 floats a devil (three vertex buffers bound in all), written on the main thread each frame, with eight ground heights sampled round each devil's skirt for its foot to follow. There is no texture, render target or pass of their own. A fragment reads 3D noise twice and takes the scene's fog; their overdraw is the columns' screen area. How many is `weather.dustDevilCount` (none at Minimal and Low; 2 at Medium and 3 at High on a desktop; on a phone none through Medium, 2 at High and 3 at Cinematic). The three looks and every slider are uniforms: changing them builds nothing. Their frame cost has not been measured.
@@ -520,7 +524,15 @@ distance: plants, vehicles, creatures, structures, terrain and effects.
   share.
 - **Solid kinds get no screen mask on phones by default** until a device run shows what it costs.
   A mask discards pixels, which gives up some of the hidden surface removal a phone's GPU does
-  for free. Plants with leaf cutouts already discard.
+  for free. Plants with leaf cutouts already discard. Each kind needs its own run.
+- **Fire's lava stones were timed and stay without the mask on phones** (#1015, 26 December
+  2026), because it bought nothing we could see. A stone changes shape when it is about 20 pixels
+  across, and its two shapes share their points: in the phone view on an Apple chip, at noon, both
+  looked the same even a few metres from the camera. Pixel 11 Pro, Chrome 159 with WebGPU, High held
+  at render scale 1.25, heat status 1, standing with 234 small stones in view and none changing,
+  four readings of 30 s each way: 10.68 to 10.88 ms of GPU time without the mask, 10.81 with it.
+  Brought to one graphics clock, the medians differ by 0.15 ms. Driving was too short to settle a
+  difference. Near stones filling the screen, other levels and other phones were not measured.
 - **A new kind ships with its transition.** The change that adds it registers it and shows a
   clip of driving toward it at desktop and phone size.
 
@@ -545,6 +557,14 @@ That run came before the fuller middle and far shapes of the Tropic trees. Count
 220 trees of seed 751482 at High (24 December 2026), median and 95th percentile of the Tropic
 triangles submitted: a phone 52,468 (67,696) with the earlier level rule and shapes, 38,228 (66,112)
 now, because it changes shape closer in; desktop 146,712 (248,458) then, 199,766 (352,806) now.
+
+Timed afterwards with those shapes, on the same phone (Pixel 11 Pro, Chrome 158, WebGPU, High, seed
+751482, 24 December 2026, thermal status 1), four readings each: driving, 10.16 ms of GPU time a
+frame in v26.12.2408 and 10.88 with the new Tropic trees and plant shadows (`3bc9e5420`); standing,
+10.50 and 10.50. A second session with the fade off and on read 10.62 and 11.03 ms driving, 10.38 and
+10.37 standing. So of the 0.7 ms while driving, about 0.4 is the fade and about 0.3 the rest; the
+shares are rough. Every reading held 60 frames a second. Changes made after `3bc9e5420` have not been
+timed on a phone, and the reference phone has not been timed at all.
 
 **Creatures (owner approved, 24 December 2026, `#1065`; not yet enforced by a test).** An ordinary
 creature has at most 12,000 triangles near on desktop and 5,000 near on a phone, 3,000 in the middle
@@ -661,6 +681,14 @@ Moon 1 (15 December 2026, script count of generated geometry): 3,730 triangles a
 and 425 at LOD1 on average, against 10,566 for the shard scatter before; by family, a geode
 2,990 / 224, a cluster 258 / 96 and a quartz seam 489 / 96. Volcano chambers on cold worlds bake no glow, and on hot
 worlds the wall glow is limited to the ground near a magma pool; neither adds a draw.
+
+**Vehicle shadows (#1015, 27 December 2026; `src/vehicles/shadowFade.ts`).** On a computer the shadow of another
+player's vehicle dissolves over `lod.fadeSeconds` at the end of its reach, `vehicle.shadowFar`, and comes back the same
+way. While it leaves, each texel of the shadow map keeps or drops the vehicle by the shared screen threshold. A whole
+shadow uses the same shader, so none is built in play. On phones it still ends in one frame, because a mask on
+a solid shape has not been timed in a phone's shadow maps. From High up on a computer a Buggy casts as far as
+every other vehicle, where it stopped at 20 m; phones keep its 14 m. What the longer reach costs is not measured yet,
+planned for the night of 28 December.
 
 **Plant shadows (issue 1007, 24 December 2026; `light.plantShadowReach`; `src/world/terrain/plantShadows.ts`).** Plants do not
 cast from the shapes that are drawn. Each plant kind that casts has one instanced caster on a layer only the

@@ -1,15 +1,17 @@
 /** White-spotted pufferfish. Each works along one ridge of its sand circle,
  * glides to the next and comes a little closer to a visitor between strokes. */
 import * as THREE from 'three/webgpu'
-import { wrapCoord } from '../../../../shared/wrap'
+import { faunaRange } from '../../../../shared/faunaParams'
+import { wrapCoord, wrapDistance } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
 import type { WildlifeVisitor } from '../../wildlifeRegistry'
 import { memberOf, type Whereabouts } from '../meet'
 import { draw, type Dweller, type SwimSea } from '../swim/plan'
-import { Sculpt, color, mix } from '../worldFauna/sculpt'
+import { rakedSand } from './models/rakedSand'
+import type { FaunaBatch } from '../worldFauna/batch'
 import { fromEye2, levelAt, nearX, nearZ, type SeaFrame, type SeaStage } from './family'
 import { pufferJoints, pufferSkin, type PufferJoints } from './models/puffer'
-import { PUFFER_NESTS, type TropicSeaPlan } from './world'
+import { PUFFER_NESTS, TROPIC_LOOK, type TropicSeaPlan } from './world'
 
 const { lerp } = THREE.MathUtils
 const TAU = Math.PI * 2
@@ -28,7 +30,6 @@ const HUB_TURN = Math.atan2(NEST_RIM * Math.sin(STEP), NEST_HUB - NEST_RIM * Mat
 const RIM_TURN = HUB_TURN + STEP
 const AT_HUB = .7
 const PUFFER_SCALE = 1.25
-const SAND = color(0xd8c79c), SAND_CREST = color(0xeee2c0), SAND_SHADE = color(0xb9a67c)
 
 export interface PufferSpot { x: number; y: number; z: number; yaw: number; working: number; turn?: number }
 
@@ -137,14 +138,25 @@ function place(d: Dweller, sea: SwimSea, t: number, out: THREE.Vector3) {
 }
 
 /** The parts of the stage a circle needs. SolarForge draws one without the rest (vignettes/tropicReef.ts). */
-type CircleStage = Pick<SeaStage, 'group' | 'coat' | 'later'>
+type CircleStage = Pick<SeaStage, 'group' | 'coat' | 'later'> & Partial<Pick<SeaStage, 'data'>>
 
-function makeFish({ group, coat, later }: CircleStage, i: number): Puffer {
+function makeFish({ group, coat, later, data }: CircleStage, i: number, sand: FaunaBatch): Puffer {
   const nest = new THREE.Group()
   nest.name = `Pufferfish circle ${i}`
   nest.visible = false
   group.add(nest)
-  later(() => sandCircle(coat, nest, i))
+  // One rigid part per distance, built in pieces during warmup.
+  const levels: THREE.BufferGeometry[] = []
+  const phase = TAU * draw(0x863, i, 91)
+  for (const level of [0,1,2]) later(() => {
+    levels.push(rakedSand(SPOKES, NEST_HUB, NEST_RIM, phase, level, Math.round(data?.settings.look ?? TROPIC_LOOK)))
+    if (level === 2) {
+      const anchor = new THREE.Object3D()
+      anchor.name = 'Sand circle'
+      nest.add(anchor)
+      sand.add(anchor, false, levels)
+    }
+  })
 
   const root = new THREE.Group()
   root.name = `Pufferfish ${i}`
@@ -155,32 +167,15 @@ function makeFish({ group, coat, later }: CircleStage, i: number): Puffer {
   return { root, nest, joints, company: 0, hover: new THREE.Vector3(), flutter: 0 }
 }
 
-function sandCircle(coat: SeaStage['coat'], nest: THREE.Group, i: number) {
-  const sand = new Sculpt(coat, nest, 'Sand circle')
-  // Low ridges from the hub to the rim, each a little different, and a raised hub.
-  const seed = 0x863 + i * 97
-  for (let k = 0; k < SPOKES; k++) {
-    const a = TAU * k / SPOKES, cx = Math.cos(a), cz = Math.sin(a)
-    const tall = 0.022 + 0.012 * draw(seed, k, 91), far = NEST_RIM * (0.94 + 0.12 * draw(seed, k, 92))
-    const row = (r: number, h: number, w: number): number[] => [cx * r, 0.004, cz * r, h, w]
-    sand.loft([
-      row(NEST_HUB * 0.8, 0.002, 0.004), row(NEST_HUB * 1.25, tall * 0.6, 0.022), row(0.5, tall, 0.036),
-      row(far * 0.86, tall * 1.25, 0.052), row(far, tall * 0.7, 0.05), row(far * 1.07, 0.002, 0.01),
-    ], (_p, top) => mix(SAND_SHADE, SAND_CREST, 0.5 + 0.5 * top), { rings: 7, steps: 2, fixedUp: [0, 1, 0] })
-  }
-  sand.oval([0, 0, 0], [NEST_HUB * 1.1, 0.02, NEST_HUB * 1.1], SAND, 0, 14)
-  sand.finish()
-}
-
 function hide(f: Puffer) {
   f.root.visible = f.nest.visible = false
   f.company = f.flutter = 0
   f.hover.setScalar(0)
 }
 
-export function* sandCircles(stage: CircleStage) {
+export function* sandCircles(stage: CircleStage, sand = stage.coat.batch!) {
   const fish: ReturnType<typeof makeFish>[] = []
-  for (let i = 0; i < PUFFER_NESTS.count; i++) { fish.push(makeFish(stage, i)); yield }
+  for (let i = 0; i < PUFFER_NESTS.count; i++) { fish.push(makeFish(stage, i, sand)); yield }
   const asked = new THREE.Vector3()
 
   function update(frame: SeaFrame, plan: TropicSeaPlan, crowd: readonly WorldPerson[]) {
@@ -260,5 +255,10 @@ export function* sandCircles(stage: CircleStage) {
     return base
   }
 
-  return { update, visit, whereabouts, hide() { fish.forEach(hide) } }
+  function inRange(eye: THREE.Vector3, plan: TropicSeaPlan) {
+    return plan.puffers.dwellers.some(d =>
+      wrapDistance(eye.x, eye.z, d.x, d.z, plan.bed.size) <= PUFFER_FAR * faunaRange.value + 1)
+  }
+
+  return { update, visit, whereabouts, inRange, hide() { fish.forEach(hide) } }
 }

@@ -71,6 +71,9 @@ import { coatRadius } from './yetiCrowd'
 import { CAMP_COOLDOWN, campContact, cushionCampBounce } from './yetiPassage'
 import { coatSlots, yetiCoats } from './yetiCoats'
 import { campHands, foldKnees, restHands } from './yetiHands'
+import { PoseFade } from '../fade'
+import { HARP_REACH, harpBody, harpGaze, harpGesture, harpHand, newHarpGesture, type HarpHeld } from './yetiHarpPlay'
+import { FROST_AHEAD, harpPoint } from './yetiHarpWalk'
 import { atFire, cueFor, gatheringWeight, newYetiCue, type YetiContext } from './yetiLife'
 import { YETI_FAMILY, YETI_RIDER, type YetiAge } from './yetiSpecies'
 import { keystoneCelebrationFor } from '../celebrations'
@@ -123,6 +126,8 @@ export interface GlacialResidentsHandle extends WorldFaunaHandle {
   readonly gatheringMargin: number
   /** The same turn and vowel that the visible family is acting out. */
   readonly speech?: Readonly<YetiSpeechCue>
+  /** The turn at the ice harp, for the camp that draws the harp, its frost and its sound (#1437). */
+  readonly harp?: Readonly<HarpHeld>
   /** Write the visible mouth in the same world image as the resident. */
   mouth(index: number, out: THREE.Vector3): boolean
   /** Final rig poses, including the child only while out of the sling. */
@@ -220,6 +225,9 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
   const gathering = plans.gathering
   const exchange = gathering ? createYetiSpeechCue() : undefined
   const singing = gathering && createSingingPose(gathering)
+  const harp = residents.harp, gesture = newHarpGesture()
+  let arms: PoseFade | undefined
+  const mallet: HarpHeld | undefined = harp && { turn: harp, held: false, at: new THREE.Vector3(), along: new THREE.Vector3() }
   const context: YetiContext = { gathering, hour: 0, settled: 0 }
   const group = joint(scene, 'Glacial residents')
   freezeMatrix(group)
@@ -491,6 +499,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     const cruise = one.member.spec.species.walk.speed * one.member.spec.scale
     // By day even a family staying at its seats greets a parked driver.
     // During the evening lesson only a closer visitor interrupts the sign.
+    const tune = harp?.player === one.index ? harpGesture(harp, HARP_REACH, shown, gesture) : undefined, busy = tune?.arm ?? 0
     const lesson = seated && gatheringWeight(context.hour, context.sunset) > 0
     let target = pose.moving ? 0 : guestOf(b, people, lesson ? 8 : 40, guest)
     // Give each sitter a beat of its own before looking up from the fire.
@@ -510,7 +519,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       // The young tip their heads at it instead.
       const parked = residents.parkedFor(guest.id, now) > WAVE_AFTER && Math.hypot(guest.x - pose.x, guest.z - pose.z) < WAVE_NEAR
       if (age === 'young' || age === 'adolescent') tiltAtVisitor = parked
-      else if (!y.carries && parked && dt > 0 && waver < 0 && now > waveSince + 14) { waver = bodies.indexOf(b); waveSince = now }
+      else if (!y.carries && !busy && parked && dt > 0 && waver < 0 && now > waveSince + 14) { waver = bodies.indexOf(b); waveSince = now }
     }
     // A driver can start or stop in one frame. Let the youngster finish
     // the tilt on the same slow rhythm as it began.
@@ -521,6 +530,11 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       wave = smooth(into, 0, 1.2) * (1 - smooth(into, 5, 6.4))
       // The first step starts at rest. Let the pose lower the hand as pace rises.
       if (into > 6.4) waver = -1
+    }
+    if (tune) {
+      // Both hands and the eyes belong to the harp until the mallet lies in its rest again.
+      turn = THREE.MathUtils.lerp(turn, harpGaze(tune), busy)
+      alert *= 1 - busy; tilt *= 1 - busy; wave *= 1 - busy
     }
     look.alert = alert; look.tilt = tilt; look.wave = wave
     look.pace = Math.min(1, pose.speed / cruise); look.stride = pose.stride
@@ -565,10 +579,20 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
         look.sit = Math.max(look.sit, cue.sit)
         turn = turn * warmth - cue.turn
         look.alert = Math.max(look.alert, cue.sit)
+        // Whoever has the harp before them or at their side looks over to it. Those with their backs to it only listen.
+        const heard = harp ? harp.heard(shown, (one.member.seed >>> 5) % 97 / 40) * cue.sit * (1 - warmth) : 0
+        if (heard > 0) {
+          const way = THREE.MathUtils.euclideanModulo(turnTo(b, harp!.harp.x, harp!.harp.z) + Math.PI, Math.PI * 2) - Math.PI
+          turn = THREE.MathUtils.lerp(turn, way, heard * (1 - smooth(Math.abs(way), 1.7, 2.1)))
+        }
       }
     }
     attend(look, turn, .7)
+    // A piece cut short, as by somebody who moves the sun, leaves the arms in the air. They come down from there.
+    const eased = harp?.harp.player.index === one.index ? arms ??= new PoseFade(y.bones.arms.flatMap(a => [a.upper, a.lower, a.foot, a.fingers, a.thumb])) : undefined
+    eased?.begin(now, tune && harp!.playing ? 'harp' : 'camp')
     y.posture(pose, one.member, look, one.ground)
+    if (tune && look.cue) harpBody(tune, look.cue, pose, one.member.spec.scale)
     b.shade.position.y = .014 + (one.ground(pose.x, pose.z) - pose.y) / one.member.spec.scale
     applyCreaturePose(b.rig, one.member, pose)
     y.animate(t, look)
@@ -576,6 +600,11 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     foldKnees(y.bones, one.member.spec.species.legs, look.sit)
     restHands(y.bones, look, pose, t, one.ground)
     if (look.cue) campHands(y.bones, look.cue)
+    if (tune && mallet && harp) {
+      harpHand(y.bones, harp.harp, tune, mallet)
+      mallet.held = tune.held
+    }
+    eased?.carry()
   }
 
   const glancePose = newCreaturePose(4)
@@ -759,7 +788,10 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       b.pose = b.one.pose
       residents.advance(b.one, shown, now, people, vehicles, frozen)
     }
-    if (offset[0].near) singing?.sample(voiceTime, residents.yeti, gatheringWeight(context.hour, context.sunset) > 0)
+    // Nobody talks over the harp. Asked once its player has been placed, or a paused redraw would shut a mouth that was open.
+    if (harp?.hush(shown)) context.speech = undefined
+    if (offset[0].near) singing?.sample(voiceTime, residents.yeti, gatheringWeight(context.hour, context.sunset) > 0 && !harp?.hush(shown))
+    if (mallet) mallet.held = false
     const selected = offset[0].near ? fullCoats(camera, offset[0], near2, coatSlots(profile, qualityBudget(profile))) : undefined
     for (const b of bodies) {
       const o = offset[b.home], one = b.one
@@ -1005,8 +1037,27 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
   // and the family was drawn 31 m off on a desktop and 46 m on a phone (preview round 20, 24 December 2026). The camp's
   // own check costs nothing when the clock has not moved. Asked for by name, since the camp is not in every build.
   const toClock = (plans as { syncCamp?: () => void }).syncCamp
+  // The harp is met at any hour. By day it answers whoever drives past, so the visit starts beside that line (#1437).
+  // Its two ends answer as its neighbours do, so that a lens holds the whole of it.
+  const atHarp = (t: number, which: number): Whereabouts | undefined => {
+    const { harp: site, yetiPlan } = plans, home = plans.yeti, across = [0, -1.1, 1.1][which]
+    if (!site || !home || across === undefined) return undefined
+    const { ground } = residents.yeti[site.player.index]
+    const about = (): MeetAbout => {
+      const { visit } = site, eye = harpPoint(site, 1.6 * (visit?.side ?? 1), -5.4)
+      return {
+        home: home.x, way: [...planWay(yetiPlan, 0, t, ground), site, harpPoint(site, 0, -FROST_AHEAD)],
+        ...(visit ? { view: { entry: visit, eye: { ...eye, y: ground(eye.x, eye.z) + 1.5 }, aim: { x: site.x, y: site.y + 1.15, z: site.z } } } : {}),
+      }
+    }
+    // Its show side counts as its face, and both of its ends are to be in the picture.
+    const { y, hx, hz } = site, at = harpPoint(site, across, 0)
+    return { ...at, y, hx, hz, tall: 2.2, ...(which ? {} : { herd: [-1.1, 1.1].map(end => harpPoint(site, end, 0)) }), keep: MEET_BIG, about }
+  }
   const meet = (animal: string, t: number): Whereabouts | undefined => {
     toClock?.()
+    const end = memberOf(animal, 'yeti-harp')
+    if (end !== undefined) return atHarp(t, end)
     const yeti = memberOf(animal, 'yeti'), which = yeti ?? memberOf(animal, 'polar-bear')
     const all = which === undefined ? [] : yeti !== undefined ? residents.yeti : residents.bears
     const one = which ? all.find(other => other.group === all[0].group && other.index === which) : all[0]
@@ -1043,7 +1094,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     return true
   }
   return {
-    update, dispose, stays, residents, plans, group,
+    update, dispose, stays, residents, plans, group, harp: mallet,
     get shownSeconds() { return shown },
     get gatheringMargin() { return gatheringMargin },
     get gatheringState(): GlacialResidentsHandle['gatheringState'] {
@@ -1114,7 +1165,7 @@ export const GLACIAL_RESIDENTS_RECIPE: WorldFaunaRecipe = {
     const made = camp
     // A drawing stand has no physics world. In play, build once under cover.
     const solids = ctx.game.world && campSolids(ctx.game.world, family.plans.gathering, ctx.data.size,
-      (x, z) => ctx.sampler.heightAt(x, z))
+      (x, z) => ctx.sampler.heightAt(x, z), family.plans.harp)
     const caveCavern = findYetiHomeCavern(ctx.data)
     const caveSolids = ctx.game.world && caveCavern
       ? interiorVillageSolids(ctx.game.world, caveCavern, ctx.data.size, (x, z) => ctx.sampler.heightAt(x, z), ctx.data.seed)

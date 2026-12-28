@@ -494,15 +494,19 @@ export async function standAnimal(animal: Animal): Promise<Model> {
     while (up && !live.bodies.includes(up)) up = up.parent
     return up ?? undefined
   }
-  /** Widen a box to hold its skin as it is now, and theirs whom the picture holds too, wherever the page has put the stand. */
+  /**
+   * Widen a box to hold its skin as it is now, and theirs whom the picture holds too, wherever the page has put the stand.
+   * What is sculpted into a skin but hangs from elsewhere is left out: the manatees' bed of grass is part of the mother's
+   * mesh and lies metres under her, and she stood small at the top of a picture that had to hold both.
+   */
   function measure(box: THREE.Box3): void {
     object.updateMatrixWorld(true)
     const into = object.matrixWorld.clone().invert()
     for (const { node, ours } of live.drawn) {
       const mesh = node as THREE.SkinnedMesh
       if (!ours || !mesh.isSkinnedMesh || !mesh.visible || !animal.together && whose(mesh) !== live.root) continue
-      const at = skinPlacer(mesh, into)
-      for (let i = 0; i < mesh.geometry.attributes.position.count; i += 3) box.expandByPoint(at(i, corner))
+      const at = skinPlacer(mesh, into), body = whose(mesh)!, own = mesh.skeleton.bones.map(bone => under(bone, body)), { position, skinIndex } = mesh.geometry.attributes
+      for (let i = 0; i < position.count; i += 3) if (own[skinIndex.getX(i)]) box.expandByPoint(at(i, corner))
     }
   }
   /** Nobody else on the stand, and the stand under the animal. */

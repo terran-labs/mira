@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
+import { BOT_ID_BASE } from '../../shared/protocol'
+import { setWorldPeople, setWorldVehicles } from '../../src/world/people'
 import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { seaFrozen } from '../../src/world/terrain/seaIce'
@@ -14,7 +16,10 @@ import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import { validateShaderMesh } from '../lib/shaderScope'
 import { OCTOPUS_ARM, octopusJoints } from '../../src/world/creatures/seaFauna/models/octopus'
+import { octopusBlush } from '../../src/world/creatures/seaFauna/models/reefPaint'
 import { createTropicSea } from '../../src/world/creatures/seaFauna'
+import { vec3 } from 'three/tsl'
+import type { TerrainMaterial } from '../../src/world/terrain/material'
 import { reef } from '../../src/world/creatures/seaFauna/reef'
 import { planTropicSea, type TropicSeaPlan } from '../../src/world/creatures/seaFauna/world'
 import { sharedTerrain } from './sharedTerrain'
@@ -45,7 +50,67 @@ afterEach(() => {
 })
 
 describe('the reef animals', () => {
-  it.each([false, true])('keeps the shade on sloping sand and removes it with the den (mobile %s)', mobile => {
+  it('blushes only for a quiet visitor, even off camera, and holds the colour across a pause and a change of coat', () => {
+    const { data } = worldFor('archipelago', 373048)
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    const game = { scene, camera, isPaused: false }
+    const family = createTropicSea({ data, game: game as unknown as Game }, [reef])
+    try {
+      const den = family.plan().octopuses.dwellers[0]
+      const close = { id: 2, x: den.x + data.size, y: den.y + 1, z: den.z + 4 }
+      const moving = { ...close, vx: 10 }, bot = { ...close, id: BOT_ID_BASE, vx: 0 }
+      const waiting = { ...close, id: 3, vx: 0 }
+      const drivers = [moving, bot]
+      setWorldVehicles(() => drivers)
+      setWorldPeople(() => drivers.filter(v => v !== bot).map(({ id, x, y, z }) => ({ id, x, y, z })))
+      const amount = (name = 'Day octopus 0, near coat') => octopusBlush(scene.getObjectByName(name))
+      let seconds = 0
+      setDayClock(() => den.leaves - 10 + seconds)
+      const advance = (ticks: number) => {
+        for (let i = 0; i < ticks; ++i) {
+          seconds += .125
+          family.update(seconds)
+        }
+      }
+      camera.position.set(den.x, den.y + 2, den.z)
+      family.update(0)
+      advance(8)
+      expect(amount()).toBe(0)
+      drivers.push(waiting)
+      camera.position.y = 10000
+      advance(8)
+      const half = amount()
+      expect(half).toBeGreaterThan(0)
+      expect(half).toBeLessThan(1)
+      game.isPaused = true
+      camera.position.y = den.y + 2
+      advance(1)
+      expect(amount()).toBe(half)
+      game.isPaused = false
+      drivers.reverse()
+      advance(8)
+      expect(amount()).toBeGreaterThan(half)
+      for (const level of ['middle', 'far']) expect(amount('Day octopus 0, ' + level + ' coat')).toBe(amount())
+      for (const other of ['Day octopus 1', 'Octopus den 0', 'Pufferfish 0']) {
+        const mesh = scene.getObjectByName(other + ', near coat')
+        expect(mesh).toBeDefined()
+        expect(octopusBlush(mesh)).toBe(0)
+      }
+      drivers.length = 0
+      const peak = amount()
+      advance(4)
+      expect(amount()).toBeGreaterThan(0)
+      expect(amount()).toBeLessThan(peak)
+      advance(16)
+      expect(amount()).toBe(0)
+    } finally {
+      setWorldPeople(() => [])
+      setWorldVehicles(() => [])
+      family.dispose()
+    }
+  })
+
+  it.each([false, true])('seats every den stone and the contact shade on sloping sand (mobile %s)', mobile => {
     const group = new THREE.Group(), palette = seaSkin(mobile), batch = new FaunaBatch()
     const cast = new ReefDwellers(group, { mobile, batch, palette, random: randomStream(1) }, mobile)
     try {
@@ -65,6 +130,11 @@ describe('the reef animals', () => {
       const bed = { ...plan.bed, oceanDepthAt: (x: number, z: number) => plan.bed.sea - ground(x,z) }
       const homes = { ...plan, bed, octopuses: { ...plan.octopuses, dwellers: [d] } }
       cast.update(d.leaves, 0, homes, view, [], [])
+      group.updateMatrixWorld(true)
+      for (const level of ['near', 'middle', 'far']) {
+        const mesh = group.getObjectByName(`Octopus den 0, ${level} coat`) as THREE.SkinnedMesh
+        checkDenStones(mesh, ground)
+      }
       expect(shade.visible).toBe(true)
       const matrix = new THREE.Matrix4(), p = new THREE.Vector3()
       for (let i = 0; i < shade.count; i++) {
@@ -194,7 +264,19 @@ describe('the reef animals', () => {
     let now = 1_800_000_000
     setDayClock(() => now)
     const before = wildlifeSourceCount()
-    const family = createTropicSea({ data, game: game as unknown as Game }, [reef])
+    const groundBedColour = vi.fn(() => vec3(.82,.79,.68))
+    const look = { groundBedColour } as unknown as TerrainMaterial
+    const family = createTropicSea({ data, look, game: game as unknown as Game }, [reef])
+    // Solid sand writes depth with the opaque floor before the transparent
+    // water surface from above. The phone's lean effects skip the moving light.
+    const circle = scene.getObjectByName('Pufferfish circle 0, near coat') as THREE.Mesh
+    const ground = circle.material as THREE.MeshStandardNodeMaterial
+    expect(groundBedColour).toHaveBeenCalled()
+    expect(ground.transparent).toBe(false)
+    expect(ground.depthWrite).toBe(true)
+    expect(ground.userData.leanFog).not.toBe('fx')
+    expect(ground).not.toBe((scene.getObjectByName('Pufferfish 0, near coat') as THREE.Mesh).material)
+    expect(validateShaderMesh(circle)).toEqual([])
     const places = () => {
       const found: Record<string, number[][]> = {}
       forEachWildlife((x, y, z, _r, _b, id, _label, _watch, reach) => {
@@ -265,3 +347,30 @@ describe('the reef animals', () => {
     expect(wildlifeSourceCount()).toBe(before)
   })
 })
+
+// The seven lofts have the same topology. Through the middle half of
+// each one, the sand must meet stone, not air above or below it.
+function checkDenStones(mesh: THREE.SkinnedMesh, ground: (x: number, z: number) => number) {
+  const points = Array.from({ length: mesh.geometry.attributes.position.count }, (_, i) =>
+    mesh.getVertexPosition(i, new THREE.Vector3()).applyMatrix4(mesh.matrixWorld))
+  const faces = mesh.geometry.index!.array, stride = faces.length / 7
+  const ray = new THREE.Ray(new THREE.Vector3(), new THREE.Vector3(0, 1, 0)), hit = new THREE.Vector3()
+  for (let i = 0; i < 7; ++i) {
+    const start = i * stride, end = start + stride, box = new THREE.Box3()
+    for (let j = start; j < end; ++j) box.expandByPoint(points[faces[j]])
+    for (const [u, v] of [[.5, .5], [.25, .5], [.75, .5], [.5, .25], [.5, .75]]) {
+      const x = THREE.MathUtils.lerp(box.min.x, box.max.x, u)
+      const z = THREE.MathUtils.lerp(box.min.z, box.max.z, v)
+      ray.origin.set(x, box.min.y - 1, z)
+      const sand = ground(x, z)
+      let low = Infinity, high = -Infinity
+      for (let j = start; j < end; j += 3) {
+        if (!ray.intersectTriangle(points[faces[j]], points[faces[j+1]], points[faces[j+2]], false, hit)) continue
+        low = Math.min(low, hit.y)
+        high = Math.max(high, hit.y)
+      }
+      expect(low).toBeLessThanOrEqual(sand)
+      expect(high).toBeGreaterThan(sand)
+    }
+  }
+}

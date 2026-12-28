@@ -1,4 +1,5 @@
 import { sleds } from '../../yetiCamp/layout'
+import type { CreatureLeg } from '../plan'
 import { settlePose } from '../pose'
 import type { YetiGathering } from './yetiLife'
 import type { Resident } from './residents'
@@ -13,6 +14,13 @@ function walkSpeed({ member }: Resident) {
 // actual scales. Include a swinging sleeve, and the carrier's whole transfer
 // from pack to snow. The route planner's radius describes the feet instead.
 const coatReach = [1.38, 1.4, .94, .64, 1.75, .59, .99, 1.4, 1.36, 1.33]
+/**
+ * Somebody set the hour, and the timetable leapt. Once it has stood still for so long, seconds, whoever it took further than this beyond
+ * a walk, metres, is where the new hour has it. The family used to walk there in a straight line, and one who was out in the meadow by day
+ * never came to the evening's harp (#1437). A Yeti that is only held up on its way still walks.
+ */
+const STOOD = 1 / 3, LEAP = 4
+
 export function coatRadius(index: number) {
   return coatReach[index] + .025 // half of the five centimetres between coats
 }
@@ -23,11 +31,13 @@ function walker(one: Resident) {
     time: NaN, settled: 1, legs: one.member.legs, pace: walkSpeed(one),
     x: 0, z: 0, oldX: 0, oldZ: 0, hx: 1, hz: 0, rawX: 0, rawZ: 0, vx: 0, vz: 0,
     steerX: 0, steerZ: 0,
+    /** Where and when its old timetable had it last, when its timetable last changed, and whether it is about to be put elsewhere. */
+    fromX: 0, fromZ: 0, fromAt: 0, changed: NaN, leaps: false,
     prints: one.pose.feet.map(() => ({ x: 0, z: 0, swing: false, catchUp: 0, rawX: 0, rawZ: 0 })),
   }
 }
 type Walker = ReturnType<typeof walker>
-type Disc = Pick<Walker, 'x' | 'z' | 'oldX' | 'oldZ' | 'radius'>
+export type Disc = Pick<Walker, 'x' | 'z' | 'oldX' | 'oldZ' | 'radius'>
 
 /** Predict the nearest pass on the two intended tracks. The family uses a
  * single unwrapped map. Choose opposite sides of the relative track, splitting
@@ -169,7 +179,25 @@ function move(w: Walker, others: Disc[], dt: number) {
   }
 }
 
-export function yetiCrowd(family: readonly Resident[], site?: YetiGathering) {
+/** The point of the walk it is on, or came by, that lies nearest to x, z and is free. */
+function nearestOnWalk({ plan, group: g, member }: Resident, shown: number, x: number, z: number, free: (x: number, z: number) => boolean) {
+  const { cycle, phase } = plan.groups[g], clock = shown + phase - Math.floor((shown + phase) / cycle) * cycle
+  let walk: CreatureLeg | undefined, last: CreatureLeg | undefined
+  for (const leg of member.legs) if (!leg.still) {
+    if (leg.start <= clock && !(walk && walk.start > leg.start)) walk = leg
+    if (!(last && last.start > leg.start)) last = leg
+  }
+  const path = (walk ?? last)?.path
+  let best: { x: number; z: number } | undefined, least = Infinity
+  if (path) for (let k = 0; k < path.n; k++) {
+    const d = Math.hypot(path.x[k] - x, path.z[k] - z)
+    if (d < least && free(path.x[k], path.z[k])) { best = { x: path.x[k], z: path.z[k] }; least = d }
+  }
+  return best
+}
+
+/** `taken`: whether a vehicle stands where this one would be put, or `near` that. */
+export function yetiCrowd(family: readonly Resident[], site?: YetiGathering, taken: (one: Resident, x: number, z: number, near: boolean) => boolean = () => false) {
   const hearth = site?.hearth
   // Reserve the full stone ring and another 60 cm for swinging sleeves.
   const fire = hearth && { x: hearth.x, z: hearth.z, oldX: hearth.x, oldZ: hearth.z, radius: 1.99 }
@@ -189,15 +217,20 @@ export function yetiCrowd(family: readonly Resident[], site?: YetiGathering) {
   const walkers = family.map(walker)
   const others: Disc[] = []
   let frame = NaN, previous = NaN
-  return (one: Resident, shown: number) => {
+  /** `parked`: vehicles that stand on this walker's way, which it stops for or walks round. */
+  return (one: Resident, shown: number, parked?: readonly Disc[]) => {
     if (shown !== frame) {
       previous = shown > frame && shown - frame < .6 ? frame : NaN
       frame = shown
       for (const w of walkers) { w.oldX = w.x; w.oldZ = w.z }
     }
     const w = walkers[one.index], p = one.pose
-    const dt = w.time === previous || w.time === shown ? shown - w.time : -1
-    if (w.legs !== one.member.legs) { w.legs = one.member.legs; w.pace = walkSpeed(one) }
+    let dt = w.time === previous || w.time === shown ? shown - w.time : -1
+    if (w.legs !== one.member.legs) {
+      w.legs = one.member.legs; w.pace = walkSpeed(one)
+      if (Number.isNaN(w.changed)) { w.fromX = w.rawX; w.fromZ = w.rawZ; w.fromAt = w.time }
+      w.changed = shown
+    }
     // The foot path is allowed closer to the fire than the coat. Aim
     // around its rim before contact so crossing walkers keep their pace.
     let x = p.x, z = p.z
@@ -209,12 +242,27 @@ export function yetiCrowd(family: readonly Resident[], site?: YetiGathering) {
         z = fire.z + dz * reach / r
       }
     }
+    if (dt < 0) { w.changed = NaN; w.leaps = one.beside = false }
+    let put: { x: number; z: number } | undefined
+    if (w.leaps && dt > 0) {
+      // Everybody who leaps knows it since the last frame, and those not put down yet are in nobody's way.
+      const free = (px: number, pz: number) => fixed.every(b => Math.hypot(px - b.x, pz - b.z) >= w.radius + b.radius) &&
+        walkers.every(b => b === w || b.leaps || (b.time !== shown && b.time !== previous) || Math.hypot(px - b.x, pz - b.z) >= w.radius + b.radius)
+      put = free(x, z) && !taken(one, x, z, false) ? { x, z } : nearestOnWalk(one, shown, x, z, (px, pz) => free(px, pz) && !taken(one, px, pz, true))
+      w.leaps = false
+      // With no room anywhere on its walk it goes there on foot, as it always did.
+      if (put) { dt = -1; one.beside = put.x !== x || put.z !== z }
+    } else if (dt > 0 && shown - w.changed > STOOD) {
+      w.leaps = Math.hypot(x - w.fromX, z - w.fromZ) > LEAP + w.pace * (shown - w.fromAt)
+      w.changed = NaN
+    }
     w.vx = dt > 0 ? (x - w.rawX) / dt : 0
     w.vz = dt > 0 ? (z - w.rawZ) / dt : 0
     w.time = shown; w.rawX = x; w.rawZ = z
     w.steerX = w.steerZ = 0
     others.length = 0
     for (const obstacle of fixed) others.push(obstacle)
+    if (parked) for (const car of parked) others.push(car)
     for (const b of walkers) {
       if (b === w || (b.time !== shown && b.time !== previous)) continue
       // The spare tracks are synchronised. Steering on top of that arc
@@ -222,7 +270,8 @@ export function yetiCrowd(family: readonly Resident[], site?: YetiGathering) {
       if (dt > 0 && !one.yielding && (one.trip || b.one.trip)) steer(w, b, shown - b.time)
       others.push(b)
     }
-    move(w, others, dt)
+    if (put) { w.x = put.x; w.z = put.z } else move(w, others, dt)
+    if (one.beside && Math.hypot(w.x - x, w.z - z) < .1) one.beside = false
     plant(w, dt)
   }
 }

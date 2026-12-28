@@ -5,7 +5,8 @@ import type { Game } from '../../src/core/Game'
 import { initPhysics, createWorld } from '../../src/core/physics'
 import { ChimePlates } from '../../src/world/chime/ChimePlates'
 import { Choir } from '../../src/world/chime/choir'
-import { ASH_REACH, figureFor, plateTuning } from '../../src/world/chime/figure'
+import { GRID, drumMotion } from '../../src/world/chime/drum'
+import { ASH_REACH, energyAt, figureFor, grainHomes, plateTuning, settleGrains } from '../../src/world/chime/figure'
 import { chimeSites, chimeObstacles, singerPlace, TABLE_HEIGHT } from '../../src/world/chime/sites'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planets'
@@ -23,6 +24,69 @@ import { chimeCue } from '../../src/world/creatures/obsidianFauna/chimeEncounter
 const settings = (id: string) => settingsForRecipe(PLANETS.find(p => p.id === id)!)
 
 describe('Chime sanctuary', () => {
+  it('writes three distinct outer notes, with grains settling on the same still lines seen from afar', () => {
+    const seed = 982014, data = generateTerrain(seed, settings('volcanic'))
+    const index = singerPlace(data)!.site, site = chimeSites(data)[index]
+    const song = new Choir(site, data.size, seed, index)
+    const camera = new PerspectiveCamera(), scene = new Scene()
+    camera.position.set(site.x, site.y+6, site.z)
+    const game = { scene, camera, add() {}, remove() {} } as unknown as Game
+    let now = 29
+    const plates = new ChimePlates(game, { data }, { roomTime: () => now })
+    try {
+      plates.update(.02)
+      now = 48
+      plates.update(.02)
+      const groups = scene.getObjectByName('chime-plates')!.children
+      const tuning = plateTuning(seed), homes = grainHomes(300, seed)
+      const signs = new Set<string>()
+      for (const [i, place] of site.plates.entries()) {
+        const mesh = groups.find(g => g.position.x === place.x && g.position.z === place.z && g.getObjectByName('chime-plate'))!
+        const { figures, meta } = mesh.getObjectByName('chime-plate')!.userData.chime
+        expect(meta.z).toBe(1)
+        if (i === 3) {
+          // The large table keeps its original chord.
+          expect(figures[8].x).toBeGreaterThan(0)
+          continue
+        }
+        const pitch = song.chord[i]
+        const skin = { ...tuning, drum: { index: i, pitch } }
+        const note = figureFor(skin, [{ hz: pitch, gain: 1 }])
+        expect(figures[8].x).toBeLessThan(0)
+        expect(figures[12].toArray()).toEqual([...note.data.slice(4,8)])
+        expect(figureFor(skin, []).count).toBe(0)
+        expect(figureFor(skin, [{ hz: pitch * 1.2, gain: 1 }]).data).not.toEqual(note.data)
+        const rest = settleGrains(note, homes)
+        const energy = (u: number, v: number) => energyAt(note, (u+1)/2, (v+1)/2)
+        let before = 0, after = 0
+        for (let j = 0; j < 300; j++) {
+          before += energy(homes[j*4], homes[j*4+1])
+          after += energy(rest[j*3], rest[j*3+1])
+        }
+        expect(after).toBeLessThan(before)
+        expect(energy(1, 0)).toBe(0)
+        signs.add(JSON.stringify(rest))
+      }
+      expect(signs.size).toBe(3)
+    } finally { plates.dispose() }
+  })
+
+  it('separates seven petals on the high drum instead of tracing one pointed ring', () => {
+    const drum = { index: 2, pitch: 440 }
+    const note = figureFor({ ...plateTuning(1), drum }, [{ hz: drum.pitch, gain: 1 }])
+    // Walk a circle through the petals. Each entry crosses a still line.
+    let petals = 0, inside = false
+    for (let i = 0; i <= 84; i++) {
+      const angle = 2 * Math.PI * i / 84
+      const x = Math.round(GRID * (.5 + .3 * Math.cos(angle)))
+      const y = Math.round(GRID * (.5 + .3 * Math.sin(angle)))
+      const up = drumMotion(note.data, y * (GRID + 1) + x) > 0
+      if (i > 0 && up && !inside) petals++
+      inside = up
+    }
+    expect(petals).toBe(7)
+  })
+
   it('draws all five singers again after the court goes over the horizon', () => {
     // A small planet puts the horizon inside the normal draw distance.
     const size = 128, home = { x:0, y:0, z:0, yaw:0, site:0 }
