@@ -178,9 +178,10 @@ function plume(rgb: N, d: N, vent: N, storm: N, noise: Noise, L: Light) {
     const shade = (depth: N, z: N, billow: N, soft: N): N => {
       const edge = float(1).sub(smoothstep(float(-0.12), soft.add(0.34), depth)).toVar()
       const turned = side.mul(wind.x).add(beyond.mul(z)).div(radius).mul(0.5).add(0.5).add(L.dir.y.mul(0.3)).clamp(0, 1)
-      const albedo = mix(vec3(0.09, 0.085, 0.095), vec3(0.42, 0.41, 0.43), edge)
+      // A soft, thick shell shows more pale ash than a thin one, so it is darkened to stay ash and not water cloud.
+      const albedo = mix(vec3(0.09, 0.085, 0.095), vec3(0.42, 0.41, 0.43).mul(float(1).sub(soft.mul(0.7))), edge)
       return lit(L, albedo, turned.mul(edge).add(through.mul(edge).mul(edge).mul(0.7)), under)
-        .add(L.behind.mul(edge.mul(0.3).add(0.1)))
+        .add(L.behind.mul(edge.mul(0.22).add(0.08)))
         .add(vec3(1.7, 0.28, 0.047).mul(hot.mul(billow.add(0.8)).add(uplight.mul(edge).mul(0.1)).mul(L.glow)))
         .add(vec3(0.64, 0.36, 0.89).mul(sheet.mul(edge.add(0.28))))
     }
@@ -233,7 +234,7 @@ function strata(rgb: N, d: N, storm: N, noise: Noise, L: Light, lights: Volcanic
   // toward the eye far more strongly than it reflects.
   const raking = fade(0.1, 0.5, L.dir.y).mul(smoothstep(-0.12, 0.02, L.dir.y)).mul(max(dot(d, L.dir), 0).mul(0.6).add(0.4))
   const ash = lit(L, vec3(0.36, 0.31, 0.3), float(0.22), float(0.45))
-    .add(L.key.mul(vec3(0.62, 0.52, 0.44)).mul(near.mul(1.6).add(raking.mul(0.9))))
+    .add(L.key.mul(vec3(0.62, 0.52, 0.44)).mul(near.mul(1.6).add(raking.mul(1.3))))
   rgb.assign(mix(rgb, ash, sheet.mul(0.46).mul(L.density).min(0.9)))
   // Project broken gaps in the ash along the light. The existing terrain-shadow
   // march carries the same key through the ridges in front of this distant layer.
