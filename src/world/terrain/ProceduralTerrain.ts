@@ -452,6 +452,7 @@ export class ProceduralTerrain implements Terrain {
       this.grottos.rebuild()
       this.mireFlora.rebuild()
       this.starBlooms?.dispose()
+      this.bloomSkin.skin?.ring.leave()
       this.starBlooms = this.bloomSea = undefined
       this.refreshFauna()
     }
