@@ -272,7 +272,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
       pads.step(dt, padMovers(body, extraBodies, movers))
     },
     pads,
-    *precompileMeshes(camera: T.Camera): Iterable<T.Mesh> {
+    *precompileMeshes(camera: T.Camera, driver?: Vec3Like): Iterable<T.Mesh> {
       if (!all.length) return
       // One for each material that has plants here.
       if (!warmMeshes.length) for (const { material } of [skin, afloat]) {
@@ -294,7 +294,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
         warmMesh.instanceMatrix.needsUpdate = true
       }
       yield* warmMeshes
-      yield* geckos.warm(matrix, camera)
+      yield* geckos.warm(matrix, camera, driver)
       if (cups) yield cups.precompile(camera)
     },
     update(dt: number, eye: Vec3Like, sun: number, fov = LOD_REFERENCE_FOV, frustum?: T.Frustum, driver?: Vec3Like) {

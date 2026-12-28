@@ -181,7 +181,7 @@ export class MireFlora implements System {
 
   *precompileMeshes(): Iterable<Mesh> {
     if (!this.grove) return
-    yield* this.grove.precompileMeshes(this.camera)
+    yield* this.grove.precompileMeshes(this.camera, this.driver?.())
   }
 
   precompileQualityMeshes(): Iterable<Mesh> {

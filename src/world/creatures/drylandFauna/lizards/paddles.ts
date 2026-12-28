@@ -331,10 +331,12 @@ export function paddleBed(top:T.Group,fans:readonly Fan[],size:number,h:Ground,m
       yield m
     }
   }
-  function untilShown(eye:T.Vector3,range=desertPlantReach(Infinity,mobile)) {
+  // A fan can draw hundreds of metres away. Only a nearby fan warrants
+  // starting the whole family's shaders in the first second of driving.
+  function untilClose(eye:{x:number;z:number}) {
     let nearest=Infinity
     for (const f of fans) nearest=Math.min(nearest,wrapDistance(eye.x,eye.z,f.x,f.z,size))
-    return nearest-Math.max(range,DESERT_SHADOWS.value)-2
+    return nearest-60
   }
-  return {meshes,caster,harvest,draw,warm,untilShown,springSites,dispose}
+  return {meshes,caster,harvest,draw,warm,untilClose,springSites,dispose}
 }

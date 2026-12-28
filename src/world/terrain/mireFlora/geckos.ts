@@ -337,18 +337,20 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
     yield* batch.warmMeshes(camera)
     yield toes.mesh
   }
+  const bandRange = () => (mobile ? 78 : 69)*faunaRange.value
+  const climbRange = () => (mobile ? 30 : 33)*faunaRange.value
+  function untilShown(eye: Vec3Like) {
+    let left = Infinity
+    for (const p of here) left = Math.min(left,wrapDistance(eye.x,eye.z,p.x,p.z,size)-bandRange())
+    for (const {host,resident} of climbs) if (host && !resident.gone) {
+      left = Math.min(left,wrapDistance(eye.x,eye.z,host.p.x,host.p.z,size)-climbRange())
+    }
+    return Math.max(0,left)
+  }
   const queueLateShaders: NonNullable<System['queueLateShaders']> = request => {
     if (!game || compiled || cancelWarm) return
     const matrix = new T.Matrix4().makeScale(.001,.001,.001)
-    cancelWarm = request([...bandMeshes(matrix,game.camera)], () => { compiled = true }, eye => {
-      const reach = faunaRange.value
-      let left = Infinity
-      for (const p of here) left = Math.min(left,wrapDistance(eye.x,eye.z,p.x,p.z,size)-(mobile ? 78 : 69)*reach)
-      for (const {host,resident} of climbs) if (host && !resident.gone) {
-        left = Math.min(left,wrapDistance(eye.x,eye.z,host.p.x,host.p.z,size)-(mobile ? 30 : 33)*reach)
-      }
-      return Math.max(0,left)
-    })
+    cancelWarm = request([...bandMeshes(matrix,game.camera)], () => { compiled = true }, untilShown)
   }
   // These discs belong to this grove. Fade their original vertex alpha,
   // leaving the shared animal shader and the cached footprints alone.
@@ -380,10 +382,13 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
       for (const c of climbs) fitFeet(c)?.now()
     },
     async cover(eye: Vec3Like, yieldFrame: (label: string) => Promise<void>) {
-      const distance = (p: Vec3Like) => wrapDistance(p.x,p.z,eye.x,eye.z,size)
-      const atBand = here.some(p => distance(p) < approach)
+      const camera = game?.camera?.position ?? eye
+      const distance = (p: Vec3Like) => Math.min(wrapDistance(p.x,p.z,eye.x,eye.z,size),
+        wrapDistance(p.x,p.z,camera.x,camera.z,size))
+      const atBand = here.some(p => distance(p) <= Math.max(approach,bandRange()))
       const fromEye = (c: typeof climbs[number]) => distance(c.host?.p ?? c.perch.start)
-      const local = climbs.filter(c => !c.resident.gone && fromEye(c) < approach).sort((a,b) => fromEye(a)-fromEye(b))
+      const local = climbs.filter(c => !c.resident.gone && fromEye(c) <= Math.max(approach,climbRange()))
+        .sort((a,b) => fromEye(a)-fromEye(b))
       if (atBand || local.length) await bodies.covered(yieldFrame,'Mire geckos',4)
       if (atBand) {
         await band.covered(yieldFrame,'Gecko band',4)
@@ -392,7 +397,12 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
       // Only the actual host shapes beside the arrival need their contact rays now.
       for (const c of local) await fitFeet(c)?.covered(yieldFrame,'Climbing geckos',4)
     },
-    *warm(matrix: T.Matrix4, camera: T.Camera) {
+    *warm(matrix: T.Matrix4, camera: T.Camera, driver?: Vec3Like) {
+      // A saved car can be beside a band even when the opening camera is elsewhere.
+      if (!compiled && !cancelWarm && (untilShown(camera.position) === 0 || (driver && untilShown(driver) === 0))) {
+        compiled = true
+        arrival = 1
+      }
       if (wildlife.fields) yield* wildlife.fields.warm()
       if (compiled) yield* bandMeshes(matrix, camera)
     },
@@ -403,7 +413,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
         if (!cancelWarm && game?.worldInView) queueLateShaders(game.warmHiddenMeshes.bind(game))
         return
       }
-      if (!bodies.done || !cast.length || (deferred && !band.done)) return
+      if (!bodies.done || !cast.length || (arrival < 1 && !band.done)) return
       if (arrival < 1) {
         if (game?.isPaused || !(dt > 0)) return
         const seconds = lodFadeSeconds.value
@@ -420,7 +430,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
       const { seconds, cheering } = shown
       if (!game?.isPaused) wildlife.approach(dt)
       // Mobile Medium already scales animal range by .6. Do not shorten it twice.
-      const reach = band.done ? (mobile ? 78 : 69)*faunaRange.value : 0
+      const reach = band.done ? bandRange() : 0
       let nearest = reach, stage: typeof stages[number] | undefined
       for (const item of stages) {
         if (!item) continue
@@ -519,8 +529,8 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
         const fade = arrival*(1-T.MathUtils.smoothstep(distance,range*.78,range))
         perform(Math.floor(phase)%roles.length,beat,t,faceVehicle(turn,resident.close),resident.welcome,feet,c.dart,true,eye,fade)
       }
-      if (next && !next.feet) {
-        const until = performance.now()+4
+      if (next && !next.feet && game?.landingSettled !== false) {
+        const until = performance.now()+2
         const job = fitFeet(next)
         if (job) for (const _ of job.steps()) if (performance.now() >= until) break
       }

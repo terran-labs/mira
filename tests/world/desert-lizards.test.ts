@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import { animalShader } from '../lib/animalShader'
+import { wrapDistance } from '../../shared/wrap'
 import { sunSpatialScale } from '../../shared/params'
 import { initPhysics } from '../../src/core/physics'
 import { flashSwitches } from '../../src/core/flashSwitches'
@@ -124,7 +125,9 @@ describe('Desert lizards',()=>{
         }
         return {x:home.x,z:home.z,metres:Math.hypot(home.x-pad.x,home.z-pad.z),wet:wet/1000}
       })
-      console.info('Court survey',JSON.stringify({seed,maxMs,slices,sites}))
+      const {fans}=drain(paddleStands({data,sampler,stillWater,liquidHeightAt:stillWater},step.value))
+      const nearest=(points:readonly {x:number;z:number}[])=>Math.min(...points.map(p=>wrapDistance(p.x,p.z,pad.x,pad.z,data.size)))
+      console.info('Court survey',JSON.stringify({seed,maxMs,slices,sites,nearestFan:nearest(fans),nearestCourt:nearest(sites)}))
       expect(sites.length).toBeGreaterThan(0)
       for(const pond of sites) expect(pond.wet).toBeGreaterThan(0)
       break
@@ -342,7 +345,11 @@ describe('Desert lizards',()=>{
           await cover.warmCpuDuringBatch!(async()=>{})
           system.update(.01)
           expect(pending).toHaveLength(0)
-          if (visit!=='far') cover.queueLateShaders!((meshes,ready)=>entry.warmHiddenMeshes(meshes,ready!))
+          if (visit!=='far') cover.queueLateShaders!((meshes,ready,reach)=>{
+            // A stationary visit at the public pad must keep the first second quiet.
+            expect(reach!(camera.position,meshes[0])).toBeGreaterThan(0)
+            return entry.warmHiddenMeshes(meshes,ready!)
+          })
           if (visit!=='far' && visit!=='late') {
             expect(pending).toHaveLength(0)
             expect(names(covered),visit).toEqual(expect.arrayContaining(programs))

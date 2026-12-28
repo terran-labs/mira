@@ -692,7 +692,9 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   // A reload can place the car after the survey. Decide at the covered
   // draw, using the same two positions as the CPU preparation below.
   function coverArrival() {
-    if (!compiled && !cancelWarm && (arriving || groups.some(nearby))) {
+    if (compiled || cancelWarm) return compiled
+    const car=worldPeople()[0] ?? ctx.data.layout.spawns[0]
+    if (arriving || groups.some(nearby) || paddles.untilClose(game.camera.position)<=0 || (car && paddles.untilClose(car)<=0)) {
       compiled=true
       arrival.value=1
       reveal()
@@ -707,7 +709,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   const queueLateShaders: NonNullable<System['queueLateShaders']> = request => {
     if (disposed || compiled || cancelWarm) return
     cancelWarm=request([...meshes()],()=>{ compiled=true },eye=>{
-      let left=paddles.untilShown(eye,ctx.desertPlantReach?.())
+      let left=paddles.untilClose(eye)
       const reach=courtReach()/lodViewFactor(game.camera.fov)
       for (const {site} of groups) left=Math.min(left,wrapDistance(eye.x,eye.z,site.x,site.z,size)-reach)
       return Math.max(0,left)
