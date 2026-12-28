@@ -30,6 +30,12 @@ import { addCaveHeadlight } from './caveHeadlight'
 
 /** Skin weight where the clipmap takes over the entire surface. */
 export const OUTER_ROCK_ISO = 0.14
+/**
+ * How much the ice's own blue light gains for each unit of sunlight on open ground (about 6.5 at noon, 0 at night), on walls and
+ * vault (#1028). The picture is exposed for the open sky, six times darker at noon than at midnight, so without this an ice hall
+ * was half as bright by day as by night. At 1.2 its vault is about a third brighter at noon than at midnight.
+ */
+export const ICE_DAYLIGHT = 1.2
 
 /** Procedural cave-rock biome profile (#805). */
 export interface CaveRockBiomeProfile {
@@ -427,7 +433,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     out.addAssign(diffuseColor.rgb.div(light.max(0.32)).mul(vec3(.24, .29, .33)).mul(indirect))
     // Ice scatters cool skylight between the lantern pools, even where
     // their warm contribution cancels the blue of the shaft.
-    out.addAssign(vec3(.013, .022, .035).mul(frost).mul(fill).mul(inside).mul(form))
+    // By day the sun comes through the ice as well (#1028): on the walls and the vault, not on the floor, and nothing at night.
+    const throughIce = sunOnGround.g.mul(within).mul(float(1).sub(normalGeometry.y.clamp(0, 1))).mul(ICE_DAYLIGHT)
+    out.addAssign(vec3(.013, .022, .035).mul(frost).mul(fill).mul(inside).mul(form).mul(throughIce.add(1)))
     If(fill.greaterThan(0.001).and(bounce.greaterThan(0)).and(waterBounce.lessThan(0.5)), () => {
       // The rock's own colour, before the baked darkening with depth (`light`, down to 0.38): that
       // darkening stands for the direct light lost deep in, so keeping it would darken the bounce
