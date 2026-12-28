@@ -5,7 +5,7 @@ import { Residents } from '../../src/world/creatures/glacialFauna/residents'
 import { coatRadius } from '../../src/world/creatures/glacialFauna/yetiCrowd'
 import { FROST_AHEAD, FROST_HALF, harpPoint, harpStayAt } from '../../src/world/creatures/glacialFauna/yetiHarpWalk'
 import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
-import { sunDayLength } from '../../src/world/sky/skyParams'
+import { sunDayLength, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { distanceToPolyline } from '../../src/world/terrain/raster'
 import { HARP_BLADES, harpNotes, harpTuning } from '../../src/world/yetiCamp/life/harpTune'
 import { HARP_HORN, HARP_PAST, HarpAnswer } from '../../src/world/yetiCamp/life/harpAnswer'
@@ -14,11 +14,12 @@ import { harpWorld } from './harpWorld'
 
 // The bugs this file would catch: a Yeti that walks through the harp, a plant or a neighbour, or over
 // the frost while it is drawn; one that plays in the air because a car stands on its mark; two friends
-// who hear different notes; a figure that is not the one its own note draws; a harp that rings for a parked
+// who hear different notes; a family that walks home in a straight line for minutes after somebody sets the hour, or is put
+// down in a car or in each other then; a figure that is not the one its own note draws; a harp that rings for a parked
 // car, or over the Yeti who plays it.
 
-const day = sunDayLength.value
-afterEach(() => { sunDayLength.value = day })
+const day = sunDayLength.value, hour = sunTimeOfDay.value
+afterEach(() => { sunDayLength.value = day; sunTimeOfDay.value = hour })
 
 describe.each([526290, 5, 17])('the ice harp of the family on %i', seed => {
   const { data, plants, plans, sampler } = harpWorld(seed)
@@ -114,6 +115,89 @@ describe.each([526290, 5, 17])('the ice harp of the family on %i', seed => {
       creaturePose(plans.yetiPlan, 0, index, stay.to + coming + 25, ground, plan)
       expect(Math.hypot(pose.x - plan.x, pose.z - plan.z)).toBeLessThan(.5)
     } finally { family.dispose() }
+  }, 60_000)
+
+  it.runIf(harp)('is where the new hour has it once somebody has set the hour, and nobody stands in a car or in another', () => {
+    const { index } = player!, leg = group.members[index].legs.find(l => l.path === player!.out.path)!
+    const arrives = leg.start + leg.pre + leg.move + leg.post, noon = plans.campRest!.arrive / 2 - group.phase, plan = newCreaturePose(2)
+    const at = (t: number) => t + group.phase - Math.floor((t + group.phase) / group.cycle) * group.cycle
+    const setHour = (value: number) => { sunTimeOfDay.value = (value + 24) % 24; plans.syncCamp!() }
+    /** The hour that takes the timetable to `clock` at room time `t`. */
+    const hourOf = (clock: number, t: number) => {
+      let best = hour, least = Infinity
+      const look = (from: number, to: number, step: number) => {
+        for (let h = from; h < to; h += step) { setHour(h); const d = Math.abs(at(t) - clock); if (d < least) { best = h; least = d } }
+      }
+      look(0, 24, .25)
+      look(best - .25, best + .25, .005)
+      setHour(hour)
+      return best
+    }
+    // Two friends, whose games draw at different rates, and a car that stands on the player's mark.
+    const car = { id: 4, x: player!.x, y: harp!.y + 1, z: player!.z, radius: 2.4 }
+    const friends = [30, 20].map(rate => ({ family: new Residents(plans, sampler, data.size), dt: 1 / rate, t: noon - 4, fastest: 0 }))
+    let cars = [car]
+    const run = (until: number) => {
+      for (const one of friends) for (; one.t < until; one.t += one.dt) {
+        const { family, t, dt } = one
+        family.watch(cars, t, dt)
+        for (const y of family.yeti) {
+          const { x, z } = y.pose
+          family.advance(y, t, t, [], cars)
+          if (t > noon - 3) one.fastest = Math.max(one.fastest, Math.hypot(y.pose.x - x, y.pose.z - z) / dt)
+        }
+        for (const a of family.yeti) for (const b of family.yeti) if (a.index < b.index) {
+          if (Math.hypot(a.pose.x - b.pose.x, a.pose.z - b.pose.z) < coatRadius(a.index) + coatRadius(b.index) - 1e-6) throw Error(`Coats ${a.index} and ${b.index} touched at ${t - noon}`)
+        }
+      }
+    }
+    const off = (family: Residents, i: number, t: number) => {
+      const { pose, ground } = family.yeti[i]
+      creaturePose(plans.yetiPlan, 0, i, t, ground, plan)
+      return Math.hypot(pose.x - plan.x, pose.z - plan.z)
+    }
+    try {
+      run(noon)
+      const before = friends[0].family.yeti.map(y => ({ x: y.pose.x, z: y.pose.z })), evening = hourOf(arrives + 3, noon + 1)
+      // Somebody drags the hour for a second: nobody is moved about meanwhile, only on foot.
+      const way = ((evening - hour) % 24 + 24) % 24
+      for (let k = 1; k <= 10; k++) { setHour(hour + way * k / 10); run(noon + k / 10) }
+      run(noon + 1.2)
+      for (const { fastest } of friends) expect(fastest, 'moved while the hour is still being set').toBeLessThan(4)
+      run(noon + 1.6)
+      for (const { family, dt } of friends) {
+        // Whoever was a few steps away goes those on foot, and coats keep further from the fire than feet do.
+        for (const [i, { pose: p }] of family.yeti.entries()) {
+          if (i !== index) expect(off(family, i, noon + 1.6), `number ${i} is not where the evening has it, at ${1 / dt} frames`).toBeLessThan(4.5)
+          expect(Math.hypot(p.x - car.x, p.z - car.z), `number ${i} was put down in the car`).toBeGreaterThan(car.radius + coatRadius(i))
+        }
+        const { pose } = family.yeti[index], from = Math.hypot(pose.x - car.x, pose.z - car.z)
+        expect(from, 'put down far from the harp').toBeLessThan(9)
+        expect(family.harp!.playing).toBe(false)
+      }
+      const [a, b] = friends.map(({ family }) => family.yeti.map(y => ({ x: y.pose.x, z: y.pose.z })))
+      expect(Math.max(...a.map((p, i) => Math.hypot(p.x - before[i].x, p.z - before[i].z))), 'nobody was far away, so this proves nothing').toBeGreaterThan(8)
+      for (const [i, p] of a.entries()) expect(Math.hypot(p.x - b[i].x, p.z - b[i].z), `two friends see number ${i} in two places`).toBeLessThan(.25)
+      // The car drives off. The player goes the rest of the way and plays what is left, from the beginning of a phrase.
+      cars = []
+      const stay = harpStayAt(group, harp!, noon + 1.6)!
+      let came = NaN
+      for (let t = noon + 1.7; t < noon + 30 && Number.isNaN(came); t += .1) { run(t); if (friends[0].family.harp!.playing) came = t }
+      expect(came, 'the player never came').toBeLessThan(noon + 30)
+      const { notes } = friends[0].family.harp!
+      expect(notes.length).toBeGreaterThanOrEqual(4)
+      expect(notes[0].time).toBeGreaterThan(came + 2.5)
+      expect(notes.at(-1)!.until).toBeLessThan(stay.to)
+      expect(notes.at(-1)!.blade).toBe(HARP_BLADES - 1)
+      // And back to noon.
+      const end = noon + 31
+      setHour(hourOf(plans.campRest!.arrive / 2, end))
+      run(end + 1.2)
+      for (const { family } of friends) for (const i of family.yeti.keys()) expect(off(family, i, end + 1.2), `number ${i} is not where noon has it`).toBeLessThan(4.5)
+    } finally {
+      for (const { family } of friends) family.dispose()
+      setHour(hour)
+    }
   }, 60_000)
 
   it('leaves the shortest day its rounds', () => {

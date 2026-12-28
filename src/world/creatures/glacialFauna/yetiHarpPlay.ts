@@ -8,7 +8,7 @@ import { tribeOf } from '../../../audio/song/compose'
 import { YETI } from '../../../audio/song/people'
 import { nextRest, type SongRest } from '../../../audio/song/rest'
 import { HARP_MALLET_REST, HARP_STRIKES, MALLET_HEAD } from '../../yetiCamp/iceHarpShape'
-import { harpNotes, type HarpNote } from '../../yetiCamp/life/harpTune'
+import { HARP_LEAD, harpNotes, type HarpNote } from '../../yetiCamp/life/harpTune'
 import { placeOf } from '../chain'
 import type { CreatureGroup } from '../plan'
 import type { CreaturePose } from '../pose'
@@ -47,8 +47,10 @@ const RAISE = 1.3
 const BACK = .34, SWING = .34, REBOUND = .45
 /** How near its mark a player has to stand, metres. */
 const ON_MARK = .1
-/** Until so long after arriving a player held up on its way may still begin. After that its arm could not get there without a snap. */
+/** A player who comes to its mark no later than this after its time plays the whole piece, seconds. */
 const LATEST = .5
+/** One who was held up plays what is left, from the next phrase on, if it is as much as this. */
+const WORTH = 4
 
 export class HarpTurn {
   /** The strokes of this piece. Empty while nobody is at the harp. */
@@ -56,13 +58,15 @@ export class HarpTurn {
   /** The player's place in the family, or -1, and whether it holds its mark and so plays. */
   player = -1
   playing = false
-  /** Room time at which this player's arm may begin to move. */
+  /** Room time at which this player's arm may begin to move, and from which the mallet is taken up. */
   begun = NaN
+  came = NaN
   /** Room seconds between which the family leaves the evening to the harp. */
   private hushFrom = Infinity
   private hushTo = -Infinity
   private stay?: { player: HarpPlayer; from: number; to: number }
   private decided = false
+  private late = false
 
   constructor(readonly harp: HarpSite, private readonly group: CreatureGroup, private readonly seed: number,
     private readonly phase: number) {}
@@ -73,7 +77,7 @@ export class HarpTurn {
     if (now?.from === this.stay?.from && now?.player === this.stay?.player) return
     this.stay = now
     this.player = now ? now.player.index : -1
-    this.playing = this.decided = false
+    this.playing = this.decided = this.late = false
     this.notes.length = 0
     this.hushFrom = Infinity; this.hushTo = -Infinity
     if (!now) return
@@ -90,13 +94,28 @@ export class HarpTurn {
     if (this.notes.length) { this.hushFrom = from; this.hushTo = to }
   }
 
-  /** Decide, as it arrives, whether this player got to its mark. Whoever sees it later finds it as far along as everybody else does. */
+  /**
+   * Decide, as it arrives, whether this player got to its mark. Whoever sees it later finds it as far along as everybody else does.
+   * One held up by a car on its way takes up the mallet when it gets there, and the strokes it was too late for never sound.
+   */
   settle(t: number, pose: CreaturePose): void {
     const { stay } = this
     if (!stay || this.decided || !(t >= stay.from)) return
-    this.playing = this.notes.length > 0 && Math.hypot(pose.x - stay.player.x, pose.z - stay.player.z) < ON_MARK
-    this.begun = Math.min(t, stay.from + LATEST)
-    this.decided = this.playing || t > stay.from + LATEST
+    if (Math.hypot(pose.x - stay.player.x, pose.z - stay.player.z) >= ON_MARK) {
+      this.late = t > stay.from + LATEST
+      return
+    }
+    this.decided = true
+    this.begun = this.late ? t : Math.min(t, stay.from + LATEST)
+    this.came = this.late ? t : stay.from
+    if (this.late) {
+      const { notes } = this, ready = t + GRASP + RAISE
+      const next = notes.findIndex((note, i) => note.time > ready && (!i || note.time - notes[i - 1].until > .1))
+      notes.splice(0, next < 0 ? notes.length : next)
+      if (notes.length < WORTH) notes.length = 0
+      else this.hushFrom = Math.max(this.hushFrom, notes[0].time - HARP_LEAD)
+    }
+    this.playing = this.notes.length > 0
   }
 
   /** The family is silent, and so is its small talk. */
@@ -148,7 +167,7 @@ export function malletHead(turn: HarpTurn, reach: HarpReach, t: number, out: THR
 }
 
 export function harpGesture(turn: HarpTurn, reach: HarpReach, t: number, out: HarpGesture): HarpGesture {
-  const { from, to } = turn
+  const { came: from, to } = turn
   out.arm = out.squat = out.lean = 0
   out.held = false
   if (!turn.playing) return out

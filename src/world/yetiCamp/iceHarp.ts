@@ -10,7 +10,6 @@
  */
 import * as THREE from 'three/webgpu'
 import { attribute, exp, float, floor, fract, max, mix, normalGeometry, positionGeometry, sin, smoothstep, transformNormalToView, uniform, uv, varying, vec2, vec3 } from 'three/tsl'
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { fastNoise3 } from '../../core/shaderF16'
 import { nearestImage } from '../../../shared/wrap'
 import type { HarpNote } from './life/harpTune'
@@ -21,7 +20,6 @@ import type { WorldFaunaContext } from '../creatures/worldFauna'
 import { markStaticCurveTree } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { snowGrid } from './fire/warmth'
-import { Camp } from './objects/surface'
 import { HARP_MALLET_REST, HARP_SIZE, iceHarpShape } from './iceHarpShape'
 import { harpTuning } from './life/harpTune'
 
@@ -37,36 +35,9 @@ const GATHER = .6, LETS_GO = .5, SHARE = .4
 const SOONEST = .15
 /** Seconds in which a struck blade's light falls to a third. */
 const RING = 1.5
-/** The rim of swept snow: where on the way out its foot, its crest and its far foot lie, and how high it stands, metres. */
-const RIM = [2.8, 3.06, 3.5] as const, RIM_HEIGHT = .13
 const smooth = THREE.MathUtils.smoothstep
 
-/** How far the edge of the swept ice strays from its square at x, z from its middle. The shader does the same sum. */
-const stray = (x: number, z: number, turn: number) =>
-  .11 * Math.sin(1.9 * x + turn) + .09 * Math.sin(2.7 * z + 1.1 * x + 2 * turn)
 const turnOf = (seed: number) => seed % 628 / 100
-
-/** The snow they swept aside, in the harp's frame. It is open towards the harp, where they went out with it. */
-function sweptRim(detail: 1 | 2, mobile: boolean, seed: number, ground: (x: number, z: number) => number) {
-  const { frame } = new Camp(() => 0, detail, mobile, 0), turn = turnOf(seed)
-  const at = (u: number, edge: number) => {
-    const x = Math.cos(2 * Math.PI * u), z = -Math.sin(2 * Math.PI * u), square = (x ** 4 + z ** 4) ** .25
-    let r = edge / square
-    for (let n = 0; n < 5; n++) r = (edge - stray(r * x, r * z, turn)) / square
-    return { x: r * x, z: r * z - FROST_AHEAD }
-  }
-  const lies = (u: number, v: number) => {
-    const { x, z } = at(u, RIM[Math.round(2 - 2 * v)])
-    const heap = .72 + .17 * Math.sin(9 * u * 2 * Math.PI + turn) + .11 * Math.sin(5 * u * 2 * Math.PI + 3 * turn)
-    const top = v === .5 ? RIM_HEIGHT * heap * (1 - smooth(z, -1.15, -.5)) : 0
-    return new THREE.Vector3(x, ground(x, z) + top - (v === .5 ? .05 * smooth(z, -.8, -.5) : .05), z)
-  }
-  frame.panel(detail === 2 ? 36 : 20, 2, lies, (u, v) => {
-    const light = .94 + .05 * Math.sin(44 * u + turn)
-    return new THREE.Color(.84, .89, .93).multiplyScalar(v === 1 ? light * .86 : light)
-  }, true)
-  return frame.geometry()
-}
 
 /** One material for the whole patch. `figure` holds the two wave numbers, the sign between them and how much frost lies. */
 function sweptIce(mobile: boolean, seed: number) {
@@ -136,7 +107,8 @@ function bladeIce(mobile: boolean, fire: N) {
   m.colorNode = vec3(float(.88).add(smoothstep(.22, .5, cloud).mul(.75)).add(cloud.mul(.12)).add(crack))
   m.roughnessNode = float(.12).add(smoothstep(.22, .5, cloud).mul(.3))
   const edge = smoothstep(.055, .125, at.x.abs()).toVar()
-  const warm = vec3(fire).mul(normalGeometry.z.mul(.5).add(.5)).mul(edge.mul(.11).add(crack.mul(.05)).add(.012))
+  // The fire is twenty metres off and more. With more of it than this the whole face was brown, and the ice looked like boards.
+  const warm = vec3(fire).mul(normalGeometry.z.mul(.5).add(.5)).mul(edge.mul(edge).mul(edge).mul(.06).add(crack.mul(.012)))
   m.emissiveNode = vec3(.2, .62, .72).mul(lit).mul(exp(at.dot(at).mul(-7)).mul(.7).add(edge.mul(.2)).add(.2)).add(warm) as unknown as THREE.Node<'vec3'>
   return { material: m, first, last }
 }
@@ -168,12 +140,6 @@ export function createIceHarp({ harp, seed, mobile, size, cell, drawnGround, hei
   }
   const levels = ([0, 1, 2] as const).map(detail => {
     const shape = iceHarpShape(detail, mobile)
-    if (detail) {
-      // One draw with the sled: both are matt and coloured by their vertices.
-      const parts = [shape.cradle, sweptRim(detail, mobile, seed, land)]
-      shape.cradle = mergeGeometries(parts)
-      for (const one of parts) one.dispose()
-    }
     const part = (geometry: THREE.BufferGeometry, material: THREE.Material, name: string) => {
       const mesh = new THREE.Mesh(geometry, material)
       mesh.name = `Ice harp ${name} ${detail}`
