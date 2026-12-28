@@ -146,6 +146,7 @@ export function sameValue(old: unknown, next: unknown, notes = false): boolean {
   if (typeof old !== 'object' || typeof next !== 'object' || !old || !next) return old === next
   if (old instanceof Float32Array && next instanceof Float32Array) return sameBits(old, next)
   if (old instanceof Uint32Array && next instanceof Uint32Array) return sameBits(old, next)
+  if (old instanceof Uint16Array && next instanceof Uint16Array) return sameShorts(old, next)
   if (ArrayBuffer.isView(next) || Array.isArray(next)) {
     if (!(ArrayBuffer.isView(old) || Array.isArray(old))) return false
     const a = old as ArrayLike<unknown>, b = next as ArrayLike<unknown>
@@ -165,6 +166,13 @@ function sameBits(old: Float32Array | Uint32Array, next: Float32Array | Uint32Ar
   if (n !== next.length) return false
   const a = bitsOf(old), b = bitsOf(next)
   for (let i = 0; i < n; i++) if (a[i] !== b[i]) return false
+  return true
+}
+
+/** And for the corners of the far ground's triangles. */
+function sameShorts(old: Uint16Array, next: Uint16Array): boolean {
+  if (old.length !== next.length) return false
+  for (let i = 0; i < old.length; i++) if (old[i] !== next[i]) return false
   return true
 }
 

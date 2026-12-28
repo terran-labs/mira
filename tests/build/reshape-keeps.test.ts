@@ -6,7 +6,7 @@
  * through because its collider was not made again. Whatever a system keeps, the world after a stroke must
  * be the world a player joining now would get, made from nothing.
  */
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { RAPIER, initPhysics } from '../../src/core/physics'
 import { params } from '../../shared/params'
@@ -83,8 +83,31 @@ function bodies(physics: RAPIER.World): Map<string, number> {
 interface Remade { rebuild(changed?: GroundTiles | null): unknown; dispose(): void }
 type Make = (scene: THREE.Scene, physics: RAPIER.World, ground: HeightSampler) => Remade
 const camera = new THREE.PerspectiveCamera()
+/** How many bases a stroke has had shaped before their turn. */
+let basesAhead = 0
 const SYSTEMS: Record<string, Make> = {
   bases: (s, w, g) => new SpaceBaseSystem(s, w, g, camera),
+  // As a stroke somebody watches has them: the old ones stand while the new are shaped, and those are only put in their place.
+  'bases in view': (s, w, g) => {
+    const bases = new SpaceBaseSystem(s, w, g, camera)
+    return {
+      rebuild: changed => {
+        if (changed) {
+          const stood = standing(s, w)
+          drain(bases.planSteps(changed))
+          expect(standing(s, w), 'the bases before the next ones stand').toEqual(stood)
+          const inside = bases as unknown as { ahead: { of: Map<object, { shapes: Map<number, object> }> }; makingsOf(): object }
+          const ready = [...inside.ahead.of.values()].map(m => m.shapes), afresh = vi.spyOn(inside, 'makingsOf')
+          basesAhead += ready.length
+          for (const shapes of ready) expect(shapes.size).toBeGreaterThan(2)
+          bases.rebuild(changed)
+          expect(afresh, 'a base worked out in the step that puts it up').not.toHaveBeenCalled()
+          expect(ready.map(shapes => shapes.size), 'shapes nobody took').toEqual(ready.map(() => 0))
+        } else bases.rebuild()
+      },
+      dispose: () => bases.dispose(),
+    }
+  },
   trees: (s, w, g) => new Trees(s, g, camera, w),
   // As a stroke somebody watches has them: the whole forest stands while the places of the next one's ferns are looked for.
   'trees in view': (s, w, g) => {
@@ -115,7 +138,7 @@ const SYSTEMS: Record<string, Make> = {
       dispose: () => rocks.dispose(),
     }
   },
-  'lake floor': (s, w, g) => { const floor = new LakeFloorScenery(s, w, g, camera); return { rebuild: changed => floor.rebuild(undefined, changed), dispose: () => floor.dispose() } },
+  'lake floor': (s, w, g) => { const floor = new LakeFloorScenery(s, w, g, camera); return { rebuild: changed => { if (changed) drain(floor.planSteps()); floor.rebuild(undefined, changed) }, dispose: () => floor.dispose() } },
   water: (s, w, g) => new Volcanics(s, g, () => 1, () => 1, camera, undefined, w),
   caverns: (s, w, g) => {
     const look = createTerrainMaterial(), caverns = new Caverns(s, w, g, camera, look, createCaveRock(look))
@@ -160,6 +183,7 @@ describe.each(['alpine', 'ares', 'volcanic'])('a stroke on %s', planet => {
 
   it.each([0, 1])('leaves the world a newcomer would find (stroke %i)', which => {
     if (!strokes[which]) return
+    basesAhead = 0
     const next = world(strokes[which][1]), theirs = world(strokes[which][1], true), changed = changedGround(old, next)
     expect(changed, 'the same world').not.toBeNull()
     expect(changed!.empty, 'the stroke moved ground').toBe(false)
@@ -187,6 +211,7 @@ describe.each(['alpine', 'ares', 'volcanic'])('a stroke on %s', planet => {
       expect(standing(shaped.scene, shaped.physics), `${name}, ${strokes[which][0]}`).toEqual(standing(fresh.scene, fresh.physics))
       shaped.done(); fresh.done()
     }
+    if (which === 1) expect(basesAhead, 'bases with a foot in the stroke').toBeGreaterThan(0)
   })
 
   it.runIf(planet === 'alpine')('shades every cliff by the ground it now stands on, in a world opened already shaped', () => {

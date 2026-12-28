@@ -2710,8 +2710,8 @@ export class ProceduralTerrain implements Terrain {
     const crossing = !!forest, pause = watched || crossing || this.building !== 0
     // A meet link can change seeds after the lobby has built its world: keep the entry's own pieces for the Yeti village.
     const village = !watched && !crossing && !!this.data.caverns?.some(c => c.yetiSanctuary)
-    // The long searches first, while the old forest and the old seabed still stand.
-    if (watched && !crossing) { yield* this.trees.planSteps(); yield; yield* this.seabed.planSteps(); yield }
+    // The long searches first, while the old forest and the old seabed still stand, and the shapes of the bases on this ground.
+    if (watched && !crossing) for (const steps of [this.trees.planSteps(), this.seabed.planSteps(), this.lakeFloor.planSteps(), this.spaceBases.planSteps(changed)]) { yield* steps; yield }
     if (forest && covered()) yield* this.underCover(forest, this.trees)
     else if (forest) drain(forest)
     else this.trees.rebuild()

@@ -1462,6 +1462,11 @@ export class LakeFloorScenery implements System {
     this.obstacleList = []
   }
 
+  /** Lay out the made world's lakes, for the `rebuild` that follows a player's first stroke (#542). Later ones find them kept. */
+  *planSteps(): Generator<SliceStep, void> {
+    if (this.sampler.data.made && !this.disposed) yield* originalLakeFloor(this.sampler)
+  }
+
   /** `changed`: where a reshape moved the ground (null: another world). The same logs and lodges on ground that did not move stay (#542). */
   rebuild(customBasins?: readonly LakeBasinDescriptor[], changed: GroundTiles | null = null): void {
     drain(this.rebuildSteps(customBasins, changed))

@@ -27,6 +27,7 @@ import { horizonState, markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import { sameValue, type GroundTiles } from '../terrain/groundTiles'
 import { resolveActiveCelebration, type CelebrationCycle, type CelebrationId } from '../creatures/celebrations'
+import type { TerrainData } from '../terrain/generate'
 import type { HeightSampler } from '../terrain/sampler'
 import { materializationPointOf, SPAWN_CLEARANCE } from '../terrain/spawn'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
@@ -119,6 +120,8 @@ interface PendingBaseBuild {
   readonly detail?: BaseDetail
   readonly acrossMode: 'auto' | 'above'
   readonly localGroundY?: (lx: number, lz: number) => number
+  /** Made ahead of their turn, and taken from here when it comes. */
+  readonly shapes: Map<SpaceBaseLod, BaseShape>
 }
 
 /** The piece a player has just placed, in world coordinates: its centre, its foot and its radius (m). */
@@ -175,8 +178,16 @@ export function glassAcrossMode(p: Pick<SpaceBasePlacement, 'underSea'>, isArriv
   return isArrival || p.underSea ? 'auto' : 'above'
 }
 
+/** One base's opaque mesh at one level of detail, and what it was merged from. */
+interface BaseShape { readonly built: BuiltSpaceBase; readonly solid: THREE.BufferGeometry }
+
+/** What a base is made from on the ground as it now is, with the shapes made ahead of its turn. */
+interface BaseMakings extends Omit<PendingBaseBuild, 'acrossMode'> { readonly footing: number[] }
+
 export class SpaceBaseSystem implements System {
   private readonly group = new THREE.Group()
+  /** The bases a brush stroke changes, made while the old ones stand (`planSteps`). */
+  private ahead: { readonly data: TerrainData; readonly of: Map<SpaceBasePlacement, BaseMakings> } | null = null
   private readonly clock = uniform(0).setGroup(renderGroup)
   private readonly glowGain = uniform(0.85).setGroup(renderGroup)
   private readonly glassTint = uniform(new THREE.Color(0x72d8ff)).setGroup(renderGroup)
@@ -591,9 +602,7 @@ export class SpaceBaseSystem implements System {
     // When building LOD1 for a streamed base, capture its collider buffers in the same pass so
     // collider activation never repeats buildSpaceBaseGeometry(plan, 1).
     const needCollider = lod === 1 && this.streamColliders && !entry.isArrival && !entry.colliderData
-    const built = yield* spaceBaseGeometrySteps(ctx.plan, lod, needCollider, ctx.localGroundY, ctx.detail)
-    yield
-    const solidGeom = yield* mergedSolidBufferSteps(built)
+    const { built, solid: solidGeom } = yield* this.shapeSteps(ctx, lod, needCollider)
     // Cleared, or built by a frame that could not wait, since this began.
     if (entry.solidMeshes[lod] || !entry.buildCtx) { solidGeom.dispose(); return }
     if (needCollider) entry.colliderData = built.collider
@@ -656,6 +665,50 @@ export class SpaceBaseSystem implements System {
     if (entry.butterflyMesh) entry.butterflyMesh.visible = lod <= 1
   }
 
+  /** One shape of a base, or the one made ahead. */
+  private *shapeSteps(m: Omit<PendingBaseBuild, 'acrossMode'>, lod: SpaceBaseLod, collider: boolean): Generator<SliceStep, BaseShape> {
+    const ready = m.shapes.get(lod)
+    if (ready) { m.shapes.delete(lod); return ready }
+    const built = yield* spaceBaseGeometrySteps(m.plan, lod, collider, m.localGroundY, m.detail)
+    yield
+    return { built, solid: yield* mergedSolidBufferSteps(built) }
+  }
+
+  /**
+   * Make the shapes of every base this `changed` ground alters, a piece at a time, for the `rebuild` that follows. The old
+   * one stands meanwhile, solid, and the new one takes its place in one step: made there and then, a base beside a stroke
+   * held the picture for 104 ms at a phone's speed (#542).
+   */
+  *planSteps(changed: GroundTiles | null): Generator<SliceStep, void> {
+    this.dropAhead()
+    if (!changed) return
+    const { data } = this.sampler, ahead = this.ahead = { data, of: new Map<SpaceBasePlacement, BaseMakings>() }
+    const left = [...this.entries], own = data.spaceBases ?? []
+    for (const p of [...own, ...this.playerBases]) {
+      const player = !own.includes(p), at = left.findIndex(e => e.player === player && !e.isArrival && this.stands(e, p))
+      if (at >= 0) { left.splice(at, 1); continue }
+      const makings = this.makingsOf(p, false)
+      ahead.of.set(p, makings)
+      yield
+      const streamed = this.streamColliders && !player
+      const first = (streamed ? 3 : Math.max(1, this.minLod)) as SpaceBaseLod
+      const lods = new Set<SpaceBaseLod>(streamed ? [3] : [1, 2, 3])
+      lods.add(this.wantedLod({ placement: p, currentLod: first }))
+      for (const lod of lods) {
+        const shape = yield* this.shapeSteps(makings, lod, lod === 1)
+        // A newer stroke began, or the world went, since this one did.
+        if (this.ahead !== ahead) { shape.solid.dispose(); return }
+        makings.shapes.set(lod, shape)
+        yield
+      }
+    }
+  }
+
+  private dropAhead(): void {
+    for (const { shapes } of this.ahead?.of.values() ?? []) for (const { solid } of shapes.values()) solid.dispose()
+    this.ahead = null
+  }
+
   /**
    * Build this world's bases. `changed` is where a reshape moved the ground (null: another world, so
    * everything): a base with the same plan whose ramps and footings find the ground where it was keeps its
@@ -678,6 +731,7 @@ export class SpaceBaseSystem implements System {
     this.glassTint.value.set(paletteForLook(look).glass)
     if (placements.length === 0 && this.playerBases.length === 0) {
       for (const entry of old) this.disposeEntry(entry)
+      this.dropAhead()
       this.group.visible = false
       this.shadeWater()
       return
@@ -726,6 +780,7 @@ export class SpaceBaseSystem implements System {
       const lod = this.wantedLod(entry)
       if (lod !== 3 && !entry.solidMeshes[lod]) yield* this.ensureLodSteps(entry, lod)
     }
+    this.dropAhead()
     this.place()
   }
 
@@ -741,9 +796,7 @@ export class SpaceBaseSystem implements System {
     drain(this.entrySteps(p, i, isArrival, player))
   }
 
-  /** One base. Everything slow is made before the first thing is registered anywhere, so a pause leaves nothing behind. */
-  private *entrySteps(p: SpaceBasePlacement, i: number, isArrival: boolean, player: boolean): Generator<SliceStep, void> {
-    const players = this.playerRevision
+  private makingsOf(p: SpaceBasePlacement, isArrival: boolean): BaseMakings {
     const footing: number[] = []
     const cosY = Math.cos(p.yaw), sinY = Math.sin(p.yaw)
     const ground = (lx: number, lz: number): number => {
@@ -755,11 +808,19 @@ export class SpaceBaseSystem implements System {
     }
     const source = p.plan ?? (isArrival ? buildArrivalCourtPlan(p.look, p.seed, ground) : generateWorldSpaceBase(p.archetype, p.look, p.seed))
     const { plan, detail } = p.featured ? gardenDesign(p.featured.biome, source) : { plan: source, detail: undefined }
-    yield
-    if (i === 0 && !player) this.glassTint.value.set(plan.palette.glass)
     // Anchor every ground-entry ramp toe smoothly to actual world terrain height (#552).
     // Arrival Court (#567) already computes its own wheel-track aprons in its plan.
-    const localGroundY = isArrival ? undefined : ground
+    return { plan, detail, footing, localGroundY: isArrival ? undefined : ground, shapes: new Map() }
+  }
+
+  /** One base. Everything slow is made before the first thing is registered anywhere, so a pause leaves nothing behind. */
+  private *entrySteps(p: SpaceBasePlacement, i: number, isArrival: boolean, player: boolean): Generator<SliceStep, void> {
+    const players = this.playerRevision
+    const ahead = this.ahead?.data === this.sampler.data ? this.ahead : null
+    const makings = ahead?.of.get(p) ?? this.makingsOf(p, isArrival)
+    const { plan, detail, footing, localGroundY, shapes } = makings
+    yield
+    if (i === 0 && !player) this.glassTint.value.set(plan.palette.glass)
     const deferDistant = this.streamColliders && !isArrival && !player
     const root = new THREE.Group()
     root.name = isArrival ? 'arrival-court' : player ? `player-base-${i}` : `space-base-${p.archetype}-${i}`
@@ -780,13 +841,11 @@ export class SpaceBaseSystem implements System {
     if (deferDistant) {
       // Distant non-arrival station in streaming mode (#151): build only ultra-light LOD3 silhouette
       // at boot; defer LOD1/LOD2 visuals and the FIX_INTERNAL_EDGES trimesh collider until needed.
-      const built3 = yield* spaceBaseGeometrySteps(plan, 3, false, localGroundY, detail)
-      yield
+      const { built: built3, solid: solidGeom } = yield* this.shapeSteps(makings, 3, false)
       refBuilt = built3
       initLod = 3
       lodTris[3] = built3.triangleCount
 
-      const solidGeom = yield* mergedSolidBufferSteps(built3)
       const solidMesh = new THREE.Mesh(solidGeom, this.solidMaterial)
       solidMesh.name = `${root.name}-solid-lod3`
       solidMesh.castShadow = true
@@ -812,32 +871,21 @@ export class SpaceBaseSystem implements System {
     } else {
       // Build canonical LOD1 first with full Rapier physics collider; LOD2/3 reuse the exact collider.
       // Hero LOD0 is deferred until quality allows minLod === 0 AND camera enters LOD0 distance (#151).
-      const built1 = yield* spaceBaseGeometrySteps(plan, 1, true, localGroundY, detail)
-      yield
-      const built2 = yield* spaceBaseGeometrySteps(plan, 2, false, localGroundY, detail)
-      yield
-      const built3 = yield* spaceBaseGeometrySteps(plan, 3, false, localGroundY, detail)
-      yield
-      const builtByLod = [null, built1, built2, built3] as const
-      refBuilt = built1
-      initLod = Math.max(1, this.minLod) as SpaceBaseLod
-      lodTris[1] = built1.triangleCount
-      lodTris[2] = built2.triangleCount
-      lodTris[3] = built3.triangleCount
-
-      const solids: THREE.BufferGeometry[] = []
-      for (let lod = 1; lod < 4; lod++) {
-        solids[lod] = yield* mergedSolidBufferSteps(builtByLod[lod]!)
+      const made: BaseShape[] = []
+      for (const lod of [1, 2, 3] as const) {
+        made.push(yield* this.shapeSteps(makings, lod, lod === 1))
         yield
       }
       // The last pause before registration. A newer room list owns even a pad at the same spot.
       if (player && players !== this.playerRevision) {
-        for (const geometry of solids) geometry?.dispose()
+        for (const { solid } of made) solid.dispose()
         return
       }
+      const built1 = refBuilt = made[0].built
+      initLod = Math.max(1, this.minLod) as SpaceBaseLod
       for (let lod = 1; lod < 4; lod++) {
-        const b = builtByLod[lod]!
-        const solidGeom = solids[lod]
+        const { built: b, solid: solidGeom } = made[lod - 1]
+        lodTris[lod] = b.triangleCount
         const solidMesh = new THREE.Mesh(solidGeom, this.solidMaterial)
         solidMesh.name = `${root.name}-solid-lod${lod}`
         solidMesh.castShadow = lod === initLod
@@ -926,7 +974,7 @@ export class SpaceBaseSystem implements System {
       solidMeshes: solidList as [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh],
       glassMeshes: glassList,
       lodTris,
-      buildCtx: { plan, acrossMode, localGroundY, detail },
+      buildCtx: { plan, acrossMode, localGroundY, detail, shapes },
       mistMesh,
       butterflyMesh,
       collider,
@@ -943,7 +991,7 @@ export class SpaceBaseSystem implements System {
   }
 
   /** The level of detail `place` gives a base from where the camera is now. */
-  private wantedLod({ placement: p, currentLod }: BaseEntry): SpaceBaseLod {
+  private wantedLod({ placement: p, currentLod }: Pick<BaseEntry, 'placement' | 'currentLod'>): SpaceBaseLod {
     const cam = this.camera?.position
     if (!cam) return currentLod
     const size = this.sampler.data.size
@@ -1294,6 +1342,7 @@ export class SpaceBaseSystem implements System {
     this.releaseCover?.()
     this.releaseCover = null
     this.clear()
+    this.dropAhead()
     if (this.warm) {
       this.scene.remove(this.warm.group)
       for (const m of [this.warm.solid, this.warm.glass, this.warm.mist, this.warm.butterflies]) {
