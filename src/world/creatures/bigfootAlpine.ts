@@ -329,8 +329,12 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     get walker() { return walker },
     // He takes nobody's place in the first view, so he need not go when the others are made again to share it out.
     root, update, whereabouts, stays, dispose, triangles: batch.triangles,
-    // Asked when the deer or the elk beside him have moved.
-    reseat(after: WorldFaunaContext) { stays(after, () => false, () => false) },
+    // Asked when the deer or the elk beside him have moved. His walk was chosen clear of where they were, so he looks for one again in play,
+    // a slice at a time: asked whether it still holds, he would look for it here and now, all of it in one frame.
+    reseat(after: WorldFaunaContext) {
+      selected = undefined
+      stays(after, () => false, () => false)
+    },
     /** Undefined until he has looked for his walk. */
     round: () => selected && { walk: selected.plan && groundsOf(selected.plan), log: home?.solids },
   }

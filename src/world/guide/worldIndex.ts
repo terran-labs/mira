@@ -222,6 +222,7 @@ const LANDMARKS: Record<Exclude<NonNullable<TerrainLandmark['kind']>, 'cavern'>,
   spring: ['Hot spring', 'water', 'water pool geothermal bath', 18],
   ramp: ['Launch ramp', 'landmark', 'jump kicker stunt launchpad takeoff ski jump', 18],
   minor: ['Overlook', 'landmark', 'monolith arcade viewpoint lookout ruin', 18],
+  worldArch: ['World arch', 'landmark', 'ring gateway portal another world planet', 25],
 }
 /** A base players built (#542). */
 const BUILT: (typeof LANDMARKS)['base'] = ['Homemade base', 'base', 'home my own mine house built build player spacebase dome tower', 45]

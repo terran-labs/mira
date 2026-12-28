@@ -1299,6 +1299,15 @@ export class Caverns implements System {
     return false
   }
 
+  /** Continue the same far volumes as a covered entry, including work already taken from the worker. */
+  *slowSteps(budgetMs = NON_URGENT_SLICE_BUDGET_MS): Generator<Promise<void> | undefined> {
+    const rev = this.warmRevision
+    while (this.pendingFar.length || this.farWork) {
+      yield this.onlyWaiting() ? new Promise<void>(resolve => setTimeout(resolve, WORKER_LOOK_MS)) : undefined
+      if (rev !== this.warmRevision || this.buildPendingFar(budgetMs)) return
+    }
+  }
+
   private onlyWaiting(): boolean {
     return this.farNow === null && this.pendingFar.length > 0 && this.pendingFar.every(c => this.isComing(c))
   }
@@ -1373,13 +1382,10 @@ export class Caverns implements System {
 
   /** Build the caves still to come while the entry's shaders compile, a piece at a time (#151, #904). */
   async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
-    if (!this.pendingFar.length && !this.farWork) return
-    const rev = this.warmRevision
-    do {
-      if (this.onlyWaiting()) await new Promise<void>(resolve => setTimeout(resolve, WORKER_LOOK_MS))
+    for (const waiting of this.slowSteps(FAR_WARM_BUDGET_MS)) {
+      if (waiting) await waiting
       await yieldFrame('Building caverns')
-      if (rev !== this.warmRevision) return
-    } while (!this.buildPendingFar(FAR_WARM_BUDGET_MS))
+    }
   }
 
   /**

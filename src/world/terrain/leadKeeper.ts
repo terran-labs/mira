@@ -34,6 +34,9 @@ export class LeadKeeper {
   private frozen = false
   /** The world as it was made, which the plan is of, and the ground as it stood when `tops` was cut. */
   private made: TerrainData | null = null
+  // A rebuild can replace the arch on the same unshaped ground. Keep the coordinates the plan reserved.
+  private archX: number | undefined
+  private archZ: number | undefined
   private cut: TerrainData | null = null
   private version = NaN
   private readonly now = new Float64Array(11)
@@ -67,8 +70,11 @@ export class LeadKeeper {
     // A plan for this same world waits for the sea to come to rest; a new one is made for where the sea is going.
     let sea = NO_SEA_LEVEL
     if (frozen) {
+      const arch = made.worldArch?.pose.p
+      same &&= this.archX === arch?.[0] && this.archZ === arch?.[2]
       // The last stroke taken back leaves the same world, made afresh.
-      same &&= this.made === made ? this.version === version || made !== data : changedGround(this.made, made)?.empty === true
+      same &&= this.made === made ? this.version === version || made !== data
+        : changedGround(this.made, made)?.empty === true
       if (same) { this.made = made; this.version = version }
       sea = same && !seaSettled() ? this.plan.sea : Number(worldLavaAltitude.value)
       same &&= this.plan.sea === sea
@@ -81,12 +87,14 @@ export class LeadKeeper {
   private *anew(data: TerrainData, version: number, frozen: boolean): Generator<SliceStep, void> {
     // Kept by value: the settings can change between two pieces, and the next `sync` has to notice.
     const v = Array.from(this.now), sea = this.sea, made = data.made ?? data
+    const arch = made.worldArch?.pose.p, x = arch?.[0], z = arch?.[2]
     const plan = frozen
       ? yield* planLeadsSteps(made, sea, { leads: v[0], pools: v[1], width: v[2], length: v[3], shelf: v[4], great: v[5], greatLength: v[6], greatWidth: v[7], basins: v[8], basinSize: v[9], ragged: v[10] })
       : emptyLeadPlan(data.size, NO_SEA_LEVEL, v[4])
     const tops = plan.count ? yield* iceTopGridSteps(data, plan) : null
     this.frozen = frozen; this.made = made; this.cut = data; this.version = version; this.planned.set(v)
-    this.key = frozen ? `${data.seed}|${version}|${sea}|${v.join('|')}` : ''
+    this.archX = x; this.archZ = z
+    this.key = frozen ? `${data.seed}|${version}|${sea}|${v.join('|')}${arch ? `|${x},${z}` : ''}` : ''
     this.plan = plan
     this.tops = tops
   }

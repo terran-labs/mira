@@ -681,6 +681,8 @@ export class Volcanics implements System {
   // Keep connected lakes, ribbons and ice on one tessellation until the whole replacement fits together.
   private replacement?: { steps: Generator<SliceStep, void>; meshes: BodyMesh[]; ice: AlpineIceGround; firstDraw: boolean }
   inlandIceHeightAt(x: number, z: number, normal?: THREE.Vector3): number {
+    // The lake and the ice ribbons meeting it are one surface for wheels and the camera.
+    if (!this.laid && !this.replacement) return -Infinity
     if (this.alpineIceGround.empty || !Number.isFinite(x) || !Number.isFinite(z)) return -Infinity
     const size = this.sampler.data.size
     return this.alpineIceGround.heightAt(wrapCoord(x, size), wrapCoord(z, size), normal)
@@ -762,6 +764,7 @@ export class Volcanics implements System {
     private readonly deferInland = false,
     /** The caller runs `rebuildSteps()` itself, a piece at a time. */
     deferBuild = false,
+    private readonly leavesInland: () => boolean = () => false,
   ) {
     this.group.name = 'volcanics'
     this.fallMaterial.name = 'Waterfall sheet'
@@ -1195,40 +1198,32 @@ export class Volcanics implements System {
   }
 
   async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
-    await this.warmInland(yieldFrame)
+    for (const label of this.warmInlandSteps()) await yieldFrame(label)
     // Where the lava is, round the arrival: all of it in the first frame of play stood still for 0.4 s on a phone (#1343).
     const at = this.camera?.position
     if (at && this.banksWanted) await new LateJob(this.banks.fillSteps(at.x, at.z)).covered(yieldFrame, 'Mapping lava banks')
   }
 
-  /** Build deferred inland water, lava, and bank-stone meshes while entry pipelines compile (#151). */
-  private async warmInland(yieldFrame: (label: string) => Promise<void>): Promise<void> {
+  /** Entry and crossing pause before each piece of the same job used for quality changes. */
+  private *warmInlandSteps(): Generator<string, void> {
     const p = this.pendingInland
     if (!p) return
-    const rev = p.revision
-    if (p.stills.length > 0) {
-      await yieldFrame(p.hot ? 'Building lava lakes' : 'Building inland water')
-      if (rev !== this.warmRevision || this.pendingInland !== p) return
-      while (p.stills.length > 0) this.buildPendingStill(p, p.stills.shift()!)
-    }
-    while (p.waterRivers.length > 0) {
-      await yieldFrame('Building inland rivers')
-      if (rev !== this.warmRevision || this.pendingInland !== p) return
-      this.buildPendingWaterRiver(p, p.waterRivers.shift()!)
-    }
-    while (p.lavaRivers.length > 0) {
-      await yieldFrame('Building lava rivers')
-      if (rev !== this.warmRevision || this.pendingInland !== p) return
-      this.buildPendingLavaRiver(p, p.lavaRivers.shift()!)
-    }
-    if (p.needBankDress) {
-      await yieldFrame('Building lava banks')
-      if (rev !== this.warmRevision || this.pendingInland !== p) return
-      p.needBankDress = false
-      this.makeBankDress()
-    }
-    if (rev !== this.warmRevision || this.pendingInland !== p) return
+    const job = this.pendingSteps(p)
+    do {
+      if (p.stills.length) yield p.hot ? 'Building lava lakes' : 'Building inland water'
+      else if (p.waterRivers.length) yield 'Building inland rivers'
+      else if (p.lavaRivers.length) yield 'Building lava rivers'
+      else if (p.needBankDress) yield 'Building lava banks'
+      if (p.revision !== this.warmRevision || this.pendingInland !== p) return
+    } while (!job.next().done)
     this.finishPendingInland()
+  }
+
+  /** Map the banks a tile at a time before letting the first draw take over. */
+  *slowSteps(): Generator<SliceStep, void> {
+    const at = this.camera?.position
+    if (at && this.pendingInland && this.banksWanted) yield* this.banks.fillSteps(at.x, at.z)
+    for (const _ of this.warmInlandSteps()) yield
   }
 
   private rebuildSurfaces(qualityOnly: boolean): void {
@@ -1351,24 +1346,31 @@ export class Volcanics implements System {
       this.clipLevel = Math.round(qualityLevel.value)
       const layout = clipmapLayoutFor(this.clipLevel)
       const seaOrder = this.seaIsLava ? this.lavaSea.renderOrder : WATER_RENDER_ORDER
-      this.clip = new Clipmap(layout, seaMaterial === this.seaIce ? this.seaIceClip : seaMaterial)
-      if (seaMaterial === this.seaIce) this.clip.setIceGround(this.sampler)
-      this.clip.receiveShadow = seaMaterial === this.seaIce
-      this.clip.renderOrder = seaOrder
-      markStaticCurveTree(this.clip.group)
-      this.group.add(this.clip.group)
-      yield
-      this.apron = new THREE.Mesh(apronGeometry(ground, clipmapReach(layout)), seaMaterial)
-      bakeIceShore(this.apron.geometry)
-      this.apron.receiveShadow = seaMaterial === this.seaIce
-      this.apron.renderOrder = seaOrder
-      this.apron.frustumCulled = false
-      this.apron.matrixAutoUpdate = false
-      this.apron.matrixWorldAutoUpdate = false
-      this.apron.updateMatrix()
-      this.apron.matrixWorld.copy(this.apron.matrix)
-      markStaticCurveTree(this.apron)
-      this.group.add(this.apron)
+      // The camera follows this sea between steps. Give it the clip and its apron together.
+      const clip = new Clipmap(layout, seaMaterial === this.seaIce ? this.seaIceClip : seaMaterial)
+      try {
+        if (seaMaterial === this.seaIce) clip.setIceGround(this.sampler)
+        clip.receiveShadow = seaMaterial === this.seaIce
+        clip.renderOrder = seaOrder
+        markStaticCurveTree(clip.group)
+        yield
+        const apron = new THREE.Mesh(apronGeometry(ground, clipmapReach(layout)), seaMaterial)
+        bakeIceShore(apron.geometry)
+        apron.receiveShadow = seaMaterial === this.seaIce
+        apron.renderOrder = seaOrder
+        apron.frustumCulled = false
+        apron.matrixAutoUpdate = false
+        apron.matrixWorldAutoUpdate = false
+        apron.updateMatrix()
+        apron.matrixWorld.copy(apron.matrix)
+        markStaticCurveTree(apron)
+        this.apron = apron
+        this.clip = clip
+        this.placedCamX = NaN
+        this.group.add(clip.group, apron)
+      } finally {
+        if (this.clip !== clip) clip.dispose()
+      }
     }
     yield
     if (this.veilsLeadWater()) this.syncLeadWater()
@@ -1674,6 +1676,7 @@ export class Volcanics implements System {
       }
       if (this.replacement) return
       this.placedVents = []
+      this.placedCamX = NaN
       this.place()
       return
     }
@@ -2161,7 +2164,7 @@ export class Volcanics implements System {
     if (seaFrozen() !== this.builtFrozen || worldGravity.value !== this.builtGravity || waterRiverMaxSpeed.value !== this.builtRiverSpeed ||
       (!Object.is(level, this.builtSea) && seaSettled())) this.rebuild()
     else if (Math.round(qualityLevel.value) !== this.bodyLevel) this.rebuildSurfaces(true)
-    if (this.pendingInland && !this.skipVisual?.()) this.flushPendingInland()
+    if (this.pendingInland && !this.skipVisual?.() && !this.leavesInland()) this.flushPendingInland()
   }
 
   prepareWorldDraw(): void {
@@ -2175,8 +2178,8 @@ export class Volcanics implements System {
   }
 
   renderUpdate(dt: number): void {
-    if (this.skipVisual?.()) return
-    if (this.pendingInland) this.flushPendingInland()
+    if ((!this.laid && !this.replacement) || this.skipVisual?.()) return
+    if (this.pendingInland && !this.leavesInland()) this.flushPendingInland()
     if (this.replacement) this.advanceReplacement()
     const level = seaLevel()
     if (!this.cameraLed) this.place()
@@ -2276,7 +2279,7 @@ export class Volcanics implements System {
       }
     }
     if (!this.cameraLed) this.syncDrawnSea(level)
-    if (this.banks.update(this.camera?.position.x ?? 0, this.camera?.position.z ?? 0, dim) >= 0 && this.banksWanted) this.lightBanks()
+    if (!(this.pendingInland && this.leavesInland()) && this.banks.update(this.camera?.position.x ?? 0, this.camera?.position.z ?? 0, dim) >= 0 && this.banksWanted) this.lightBanks()
     if (flowsAreLava) {
       if (this.hasStillMesh || this.hasRiverMesh) this.lavaRiver.update(dt, 0, dim, crustDim)
     }
@@ -2286,7 +2289,7 @@ export class Volcanics implements System {
     if (cam && (this.ambient.on || flowsAreLava)) windDrift(cam.x, cam.y, cam.z, this.wind)
     if (this.banksWanted) {
       // A setting turned on in play (the first time): plant then.
-      this.makeBankDress(true)
+      if (!this.pendingInland) this.makeBankDress(true)
       if (this.camera) this.bankRocks?.update(dt, this.camera)
       if (this.camera) this.bankEmbers?.update(dt, this.banks.current, this.camera, dim, bankLightNow(), this.wind)
     }

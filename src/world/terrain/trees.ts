@@ -49,7 +49,7 @@ import { SIERRA_CROWN_HEIGHT, SIERRA_WILLOW_RADIUS, sierraBankCover, sierraFores
 import { sierraBasinFrame, type SierraBasinFrame } from './glacialBasinFrame'
 import { isFreshwaterWorld } from './worldTraits'
 import { sierraTreeGeometry } from './coniferTreeGeometry'
-import { conifersPrepPending, conifersPrepTiming, takePreparedAtlas } from './conifers/coniferPrep'
+import { conifersPrepPending, conifersPrepTiming, prefetchConiferPrep, takePreparedAtlas } from './conifers/coniferPrep'
 import { riparianKindFor, willowLeanYaw } from './conifers/riparianPlanting'
 import { plantedConiferVariant } from './conifers/coniferVariants'
 export { riparianKindFor } from './conifers/riparianPlanting'
@@ -704,6 +704,8 @@ export class Trees implements System {
   private coniferMaterial?: THREE.MeshStandardNodeMaterial
   private shrubMaterial?: THREE.MeshStandardNodeMaterial
   private renderer?: () => THREE.WebGPURenderer | undefined
+  /** The far conifers were baked between the frames of a crossing: the preparation that follows it there leaves them as they are. */
+  private bakedInPieces = false
   private inView: () => boolean = () => false
   private warmHidden?: WarmHidden
   /** The far conifers' pictures being painted in view, a kind a frame (paintConifers). */
@@ -844,6 +846,11 @@ export class Trees implements System {
     drain(this.rebuildSteps())
   }
 
+  /**
+   * The first step clears the old forest and sorts the new trunks, so that `syncColliders` has them
+   * solid from there on; the others plant. A rebuild spread over frames takes the first with the
+   * ground itself: no old trunk may stand on new ground (#993).
+   */
   *rebuildSteps(): Generator<SliceStep, void> {
     if (this.disposed) return
     this.clear()
@@ -891,8 +898,10 @@ export class Trees implements System {
       }
       ;(buckets[slot] ??= []).push(i)
     }
-    this.stemBuckets = stemLists.map(list => Int32Array.from(list))
+    const sorted = this.stemBuckets = stemLists.map(list => Int32Array.from(list))
     yield
+    // Cleared or sorted afresh meanwhile: that planting stands, and this one is over.
+    if (this.stemBuckets !== sorted) return
     // While the tree prep worker is still painting and growing (coniferPrep.ts), the forest waits
     // for it: the covered entry or the first update plants it. Otherwise plant now, as before.
     this.deferredConifers = undefined
@@ -1254,11 +1263,33 @@ export class Trees implements System {
     }, coniferImpostorViews.value <= 2 ? 2 : 3, impostorShadows]
   }
 
+  /**
+   * For a world built round a driver, with no cover to bake behind (#993). Until the far conifers have their pictures
+   * every tree is a mesh, out to the farthest drawn. Last of the rebuild, so that the finer paint may have come.
+   */
+  *slowSteps(): Generator<SliceStep> {
+    const deep = !!coniferDeepCrowns.value
+    if (this.deferredConifers && conifersPrepPending(deep)) yield prefetchConiferPrep(deep)
+    yield* this.plantReadySteps()
+    const forest = this.conifers, renderer = this.renderer?.()
+    if (!forest || !renderer) return
+    this.adoptFinerAtlas()
+    // The covered draw warms the result. Waiting for a visible frame here would hold up that draw.
+    this.stopPainting()
+    const painting = this.painting = forest.bakeSteps(renderer, ...this.pictures())
+    try { yield* painting } finally {
+      if (this.painting === painting) this.painting = undefined
+    }
+    if (this.conifers === forest && forest.baked) this.bakedInPieces = this.cullDirty = true
+  }
+
   /** Ensure all tree patches are visible during covered discovery so every species material compiles up front. */
   prepareCoveredDraw(): void {
     // The forest must exist before the covered draw: plant it now, worker or not.
     this.plantDeferredConifers(true)
-    this.adoptFinerAtlas()
+    // Finer paint that came too late for a crossing waits for the next cover: it means the whole bake again.
+    if (this.bakedInPieces) this.bakedInPieces = false
+    else this.adoptFinerAtlas()
     this.bakeConifers()
     for (let i = 0; i < this.patches.length; i++) this.patches[i].visible = true
     this.cullDirty = true
@@ -1311,7 +1342,8 @@ export class Trees implements System {
     return this.springs?.pickInCone(origin, dir, range, coneCos) ?? null
   }
 
-  syncColliders(px: number, pz: number): void {
+  /** `made` is told of each new trunk, with its tree's own place in the world's list (#993). */
+  syncColliders(px: number, pz: number, made?: (trunk: RAPIER.Collider, x: number, z: number) => void): void {
     if (this.disposed || !Number.isFinite(px + pz)) return
     if (!!this.springs !== !!scenerySpringPhysics.value) this.rebuild()
     const dpx = px - this.lastX, dpz = pz - this.lastZ
@@ -1374,6 +1406,7 @@ export class Trees implements System {
             const pieces: RAPIER.Collider[] = []
             for (let j = 0; j < count; j++) pieces.push(this.world.createCollider(treeCollider(solids[j], !!stems[species])))
             this.capsules.set(i, { pieces, wx: x, wz: z })
+            if (made) for (const piece of pieces) made(piece, trees[k], trees[k + 2])
           }
         }
       }
@@ -1662,6 +1695,7 @@ export class Trees implements System {
     this.stopPainting()
     this.conifers?.dispose()
     this.conifers = undefined
+    this.bakedInPieces = false
     this.ferns?.dispose()
     this.ferns = undefined
     this.deferredConifers = undefined

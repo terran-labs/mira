@@ -429,6 +429,14 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Mars Phase 2 (issue 486): the sky's thin ice wisps on Mars (src/world/sky/marsSky.ts). A few noise
   // lookups on sky pixels above the horizon, on Mars only; none at Minimal and Low.
   'sky.marsWispsDrawn': [0, 0, D, D, D, D],
+  // World arch (#993, src/world/arch/FarView.ts): how the other world in the opening is produced. 0 painted
+  // once as three layers by distance, 1 a small picture redrawn about ten times a second, 2 one redrawn every frame.
+  // Nothing is generated or drawn until a player is near the arch and looking at it.
+  'arch.farView': [0, 0, 1, 1, 2, 2],
+  // The widest the redrawn picture is made, pixels (half of it at the low rate). No more of it is drawn than the opening covers on screen.
+  'arch.farPixels': [512, 512, 512, 512, 512, 512],
+  // How the painted far view is painted: through four samples a pixel (6 MB held while painting, then freed).
+  'arch.farPaint': [1, 1, 1, 1, 1, 1],
   // Cave glow worms (issue 1003, src/world/terrain/caves/glowWorms/): the share of a colony's lights
   // drawn, the share of their silk drawn, and whether still water reflects them.
   // Counts and visibility only: a change of level builds nothing.
@@ -584,6 +592,10 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'terrain.marsPebbleReach': [0, 0, 0, 0, 40, 50],
   'terrain.marsPebbleShare': [0, 0, 0, 0, 0.7, 1],
   'terrain.marsPebbleBudget': [0, 0, 0, 0, 1200, 2400],
+  // World arch far view: painted once on every phone level; a phone never redraws a second world each frame.
+  'arch.farView': [0, 0, 0, 0, 0, 0],
+  // And paints it the light way: one sample in a larger picture, 2.6 MB while painting, under a phone's 16 MB.
+  'arch.farPaint': [0, 0, 0, 0, 0, 0],
   'flora.obsidianReach': [50, 60, 80, 110, 140, 170],
   'flora.obsidianBudget': [8000, 14000, 25000, 40000, 70000, 110000],
 }
@@ -1852,6 +1864,8 @@ export interface QualityState {
   /** The pixel ratio drawn now, and the display's own. */
   readonly pixelRatio: number
   readonly devicePixelRatio: number
+  /** A level the player picked that is not applied yet, or null. The settings show this one; what is drawn goes by `level`. */
+  readonly picked?: QualityLevel | null
   /** Every parameter the level owns, in display order. */
   readonly presetIds: readonly string[]
   /** The level's own value for each owned parameter registered so far. */
@@ -1977,7 +1991,7 @@ export class QualityController implements QualitySource {
     return Object.freeze({ visible: this.diagnosticsVisible,
       quality: Object.freeze({...g.settings,level:g.level,rung:g.rung,rungs:g.ladder.length,auto:g.auto,targetFps:Math.round(1000/g.targetMs)}),
       levelPinned:g.levelPinned,qualityReason:this.lastReason,qualityChanges:g.changes,qualityLevelChanges:this.levelChangeCount,
-      history:this.history.history,recommendation:this.history.recommendation,
+      history:this.history.history,recommendation:this.picked === null ? this.history.recommendation : null,
       displayHz: g.displayMs ? Math.round(1000 / g.displayMs) : null,
       pipelines:this.history.pipelines,longFrames:this.history.longFrames,bots:this.botsNow(),
       environment:Object.freeze(this.environment?.() ?? {backend:'initializing',adapter:null,memoryGB:null,maxTextureSize:null,fallbackReason:null,deviceLost:null}) })
@@ -2027,7 +2041,7 @@ export class QualityController implements QualitySource {
       const g = this.governor
       this.state = Object.freeze({ level: g.level, name: LEVELS[g.level].name, auto: g.auto, pinned: g.levelPinned, rung: g.rung, rungs: g.ladder.length,
         easing: g.easing ? g.settings.kind as RungKind : null, boosted: g.boosted, frameCap: frameCapHz(), ceiling: Math.min(this.capability.ceiling, this.crashCap) as QualityLevel, postTier: this.postTier,
-        resolution: g.resolution, pixelRatio: g.settings.pixelRatio, devicePixelRatio: g.devicePixelRatio,
+        resolution: g.resolution, pixelRatio: g.settings.pixelRatio, devicePixelRatio: g.devicePixelRatio, picked: this.picked,
         presetIds: PRESET_IDS, preset: Object.freeze(presetFor(g.level)), overrides: Object.freeze({ ...this.overrides }) })
     }
     return this.state
@@ -2209,8 +2223,11 @@ export class QualityController implements QualitySource {
       this.apply('player')
     })
   }
-  stepUp(): boolean { if (this.governor.level >= 5) return false; this.setLevel(this.governor.level + 1); return true }
-  stepDown(): boolean { if (this.governor.level <= 0) return false; this.setLevel(this.governor.level - 1); return true }
+  /** Kept by a crossing between worlds until the far world is on show (#993, `keepPicks`). */
+  private picked: QualityLevel | null = null
+  showPick(level: QualityLevel | null): void { this.picked = level; this.publishQuality(); this.publishPerformance() }
+  stepUp(): boolean { const level = this.picked ?? this.governor.level; if (level >= 5) return false; this.setLevel(level + 1); return true }
+  stepDown(): boolean { const level = this.picked ?? this.governor.level; if (level <= 0) return false; this.setLevel(level - 1); return true }
   setAuto(on: boolean) {
     if (this.disposed) return
     this.write(autoQuality.def.id, on)

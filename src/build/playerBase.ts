@@ -398,7 +398,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
   },
   {
     id: 'gate', name: 'Race gate', group: 'Course', radius: 9, fixedSize: true,
-    blurb: 'Two or more make a course. Drive through them in the order you placed them and the clock runs.',
+    blurb: 'Two or more make a timed course, driven in the order you placed them.',
     icon: 'M5 20V7a7 7 0 0 1 14 0v13M9 20V8a3 3 0 0 1 6 0v12M3 20h18',
     // The opening matches GATE_HALF_SPAN in course.ts, which times the drive through it.
     make: () => [{ kind: 'arch', x: 0, y: 0, z: 0, yaw: 0, halfSpan: 7.0, height: 11, thickness: 1.3, sweep: 0.6, glowSpine: true, terrainFooting: true }],
@@ -414,7 +414,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
   },
   {
     id: 'landing', name: 'Landing ramp', group: 'Course', radius: 21, fixedSize: true,
-    blurb: 'A wide, gentle slope with no rails to clip. Face it toward a kicker and come down on it.',
+    blurb: 'A wide, gentle slope with no rails. Face it toward a kicker and come down on it.',
     icon: 'M3 19h18L6 9v10M10 6l-3 1 1-3',
     make: c => [{
       kind: 'ramp', halfWidth: 7.6, thickness: 0.95, curbHeight: 0.25, supportEvery: 3, glowRails: true, guardRails: false,
@@ -570,17 +570,26 @@ export function parseSave(raw: unknown, size = buildTileSize()): BuildSave {
 
 const round = (v: number, places = 2): number => { const f = 10 ** places; return Math.round(v * f) / f }
 
+function roundedPiece(p: BuildPiece): BuildPiece {
+  return {
+    id: p.id, k: p.k, x: round(p.x), y: round(p.y), z: round(p.z), r: round(p.r, 4), s: round(p.s, 3), g: p.g,
+    ...(p.x2 !== undefined ? { x2: round(p.x2), y2: round(p.y2!), z2: round(p.z2!), g2: p.g2 ?? 1 } : {}),
+    ...(p.seed !== undefined ? { seed: p.seed } : {}),
+    ...(p.c ? { c: p.c } : {}),
+  }
+}
+
+/** Use the same numbers on either side of a reload. parseSave wraps a yaw of one turn or more. */
+export function pieceAsSaved(p: BuildPiece): BuildPiece {
+  const saved = roundedPiece(p), turn = Math.PI * 2
+  if (Math.abs(saved.r) < turn) return saved
+  const r = round(saved.r % turn, 4)
+  return { ...saved, r: Math.abs(r) < turn ? r : 0 }
+}
+
 /** The save as compact JSON, positions to the centimetre. */
 export function serializeSave(save: BuildSave): string {
-  return JSON.stringify({
-    v: 1, n: save.n,
-    pieces: save.pieces.map(p => ({
-      id: p.id, k: p.k, x: round(p.x), y: round(p.y), z: round(p.z), r: round(p.r, 4), s: round(p.s, 3), g: p.g,
-      ...(p.x2 !== undefined ? { x2: round(p.x2), y2: round(p.y2!), z2: round(p.z2!), g2: p.g2 ?? 1 } : {}),
-      ...(p.seed !== undefined ? { seed: p.seed } : {}),
-      ...(p.c ? { c: p.c } : {}),
-    })),
-  })
+  return JSON.stringify({ v: 1, n: save.n, pieces: save.pieces.map(roundedPiece) })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -673,6 +682,11 @@ function openRails(primitives: ArchPrimitive[], nearest: Nearest): ArchPrimitive
   })
 }
 
+/** Does the foot of a piece meet a level top? Use the same allowance for joining and for support. */
+export function onPieceTop(tops: ReturnType<typeof pieceTops>, x: number, y: number, z: number, size: number, slack: number): boolean {
+  return tops.some(t => Math.abs(y - t.y) < 0.8 && Math.hypot(tileDelta(x, t.x, size), tileDelta(z, t.z, size)) < t.r + slack)
+}
+
 /** Shelves whose pieces make a place worth finding again. A ramp, a race gate or a fountain by itself does not. */
 const WORTH_FINDING: ReadonlySet<string> = new Set(['Foundations', 'Structures', 'Landmarks', 'Whole bases'])
 
@@ -691,7 +705,7 @@ function islands(pieces: readonly BuildPiece[], bridged = false): number[] {
   const tops = pieces.map(p => solid(p) ? pieceTops(p) : [])
   const size = buildTileSize()
   const onTop = (x: number, y: number, z: number, j: number, slack: number) =>
-    tops[j].some(t => Math.abs(y - t.y) < 0.8 && Math.hypot(tileDelta(x, t.x, size), tileDelta(z, t.z, size)) < t.r + slack)
+    onPieceTop(tops[j], x, y, z, size, slack)
 
   for (let i = 0; i < pieces.length; i++) {
     const a = pieces[i]
@@ -742,6 +756,11 @@ export class PlacementCache {
     }
     this.known = next
     return out
+  }
+
+  /** Geometry for the room's arch clearance, including a dome this client does not draw. */
+  static geometry(piece: BuildPiece, world: BuildWorld): SpaceBasePlacement | null {
+    return new PlacementCache().island([piece], world)?.make() ?? null
   }
 
   private island(members: BuildPiece[], world: BuildWorld): { key: string; make(): SpaceBasePlacement } | null {

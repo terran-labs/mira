@@ -356,6 +356,9 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   }
   const track = sealTrail(mobile)
   group.add(track)
+  // A crossing can be cancelled while either batch is still being built.
+  const dropAnimals = made.drop
+  made.drop = () => { track.geometry.dispose(); track.material.dispose(); dropAnimals() }
   const footing = (x: number, z: number) => world.ground(x, z) // read late: the ice is planned anew with the sea
   yield
   yield* smoothBatch.buildSteps(group, skin.fur, skin.polished, !mobile, footing)
