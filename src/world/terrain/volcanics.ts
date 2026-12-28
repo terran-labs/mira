@@ -663,6 +663,8 @@ export class Volcanics implements System {
   private leadEdgeMaterial: THREE.MeshStandardNodeMaterial | null = null
   private readonly wallImage = { ox: 0, oz: 0 }
   private leadRev = -1
+  /** The plan the standing shelf and walls were made for, or -1. They outlive a change of quality, which changes neither. */
+  private leadShapeRev = -1
   /**
    * Runs a first build of shaders where the player cannot see it: the settings veil in play, at once
    * under the loading cover (QualityController.preparePostChange, set by the terrain). With none set,
@@ -1961,14 +1963,14 @@ export class Volcanics implements System {
     return this.veil !== undefined && this.leadWaterWanted() && !(this.leadWater && this.leadEdgeMaterial)
   }
 
-  /** The leads' water, shelf and walls for the plan as it is now, in place of any built before. */
+  /** The leads' water for the sea and the plan as they are now, with the plan's shelf and walls unless they stand. */
   private *leadWaterSteps(): Generator<SliceStep, void> {
     this.leadRev = seaLeadRevision()
     if (this.leadClip) { this.group.remove(this.leadClip.group); this.leadClip.dispose(); this.leadClip = null }
-    this.clearLeadShelf()
-    this.clearLeadWalls()
+    const wanted = this.leadWaterWanted(), stands = wanted && this.leadShapeRev === this.leadRev
+    if (!stands) this.clearLeadShape()
     // The lead water shades its depth from the sea bed, which is built with the sea: no bed, no lead water.
-    if (!(seaLeadsPresent() && seaFrozen() && this.clip && this.bed)) return
+    if (!(wanted && this.clip && this.bed)) return
     this.leadWater ??= createLeadWater()
     const palette = paletteFor(this.sampler.data.settings.look)
     this.leadWater.setColours(palette.seaShallow, palette.seaDeep)
@@ -1978,6 +1980,7 @@ export class Volcanics implements System {
     markStaticCurveTree(this.leadClip.group)
     this.group.add(this.leadClip.group)
     this.placedSeaLevel = NaN // place both clipmaps on the next frame
+    if (stands) return
     yield
     const edge = this.leadEdgeMaterial ??= createLeadEdgeMaterial()
     const shelf = seaLeadShelf()
@@ -2025,6 +2028,13 @@ export class Volcanics implements System {
         this.group.add(mesh)
       }
     }
+    this.leadShapeRev = this.leadRev
+  }
+
+  private clearLeadShape(): void {
+    this.leadShapeRev = -1
+    this.clearLeadShelf()
+    this.clearLeadWalls()
   }
 
   private clearLeadShelf(): void {
@@ -2355,8 +2365,7 @@ export class Volcanics implements System {
       this.clip?.dispose()
       this.clip = null
       if (this.leadClip) { this.group.remove(this.leadClip.group); this.leadClip.dispose(); this.leadClip = null }
-      this.clearLeadShelf()
-      this.clearLeadWalls()
+      if (this.leadShapeRev !== seaLeadRevision()) this.clearLeadShape()
       this.leadRev = -1
       setSeaShield(null)
       if (this.apron) {
@@ -2388,6 +2397,7 @@ export class Volcanics implements System {
 
   dispose(): void {
     this.clear()
+    this.clearLeadShape()
     setRiverBed(this.scene, [], 0, 0)
     this.mist.dispose()
     this.geyser.dispose()
