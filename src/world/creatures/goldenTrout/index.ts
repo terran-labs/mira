@@ -106,7 +106,26 @@ function* build(ctx: WorldFaunaContext, made: { drop(): void }) {
     const shore = schools.find(s => s.pool.view)?.pool
     if (name !== id || !shore?.view) return
     const { view } = shore, r = shore.runs[0]
-    return { ...view.aim, hx: r.dz, hz: -r.dx, about: () => ({ view, way: [], home: shore.x, hour: 15 }) }
+    // Look in from open water across the last row. A lane stays in
+    // frame through both turns. Prefer one showing its flank as the
+    // cover lifts and again three seconds later, whatever the room time.
+    const lanes = (arrival: number) => {
+      const depth = (x: number, z: number) => (z - shore.z) * r.dx - (x - shore.x) * r.dz
+      const edge = Math.max(...shore.runs.map(run => depth(run.x, run.z)))
+      const light = lastLight(hourWhere(shore.x, size, arrival), daylightWhere(shore.z, size, arrival).sunset)
+      const cars = worldVehicles(), visitors = cars.length ? cars : worldPeople()
+      return shore.runs.flatMap((run, i) => {
+        if (depth(run.x, run.z) < edge - .5) return []
+        const flank = (dt: number) => {
+          const p = troutAt(shore, i, arrival + dt, light, visitors, size, ctx.liquidHeightAt)
+          // The old trout is longer. Give a regular fish showing a
+          // better profile the same chance to lead the picture.
+          return p && !p.air ? Math.min(.49, p.length) * Math.abs(r.dx * Math.cos(p.yaw) - r.dz * Math.sin(p.yaw)) : 0
+        }
+        return [{ x: run.x, z: run.z, y: shore.y, width: Math.min(flank(0), flank(3)) }]
+      }).sort((a, b) => b.width - a.width)
+    }
+    return { ...view.aim, hx: r.dz, hz: -r.dx, about: () => ({ view: { ...view, lanes }, way: [], home: shore.x, hour: 15 }) }
   }
   const stays: NonNullable<CastMember['stays']> = (after, _spared, untouched) => {
     ctx = { ...after, arrival: undefined }

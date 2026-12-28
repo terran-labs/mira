@@ -129,15 +129,20 @@ it('opens both public Mire visits beside the animals and freezes their poses on 
     for (const name of ['glow-shrimp','archerfish']) for (const aspect of [1.6,390/844]) {
       const link = meetReply(name,()=>family.whereabouts(name),start,land,aspect)
       if (!link?.position || !link.pose) throw Error('No view of '+name)
-      if (name === 'archerfish' && aspect < 1) {
-        expect(link.pose.y).toBeGreaterThan(surface())
-        const {p,swim} = family.pools[0]
-        const blossom = {x:p.x+1.83*p.dx+.58*p.dz, y:p.water+.55, z:p.z+1.83*p.dz-.58*p.dx}
-        for (const point of [...swim.fish,blossom]) {
-          const {at,up,ahead} = meetThrough(link.pose,point.x,point.y,point.z,aspect,data.size)
-          expect(ahead > 0 && at > 0 && at < 1 && up > 0 && up < 1).toBe(true)
-        }
-      } else expect(link.pose.y).toBeLessThan(surface())
+      expect(link.pose.y).toBeLessThan(surface())
+      // Both screen shapes now open under the reflection. A whole
+      // swimmer must stay in view, including through grazing and turns.
+      const {p,swim} = family.pools[0], pose = link.pose
+      for (let i = 0; i < 12; i++) for (const dt of [0, 3]) {
+        swim.sample(p, start + PERIOD * i / 12 + dt, [])
+        const group = name === 'archerfish' ? swim.fish : swim.shrimp
+        const whole = group.some(a => a.visible && [-.5, .5].every(end => {
+          const x = a.x + end * a.length * Math.cos(a.yaw), z = a.z - end * a.length * Math.sin(a.yaw)
+          const {at,up,ahead} = meetThrough(pose,x,a.y,z,aspect,data.size)
+          return ahead > pose.near && at > 0 && at < 1 && up > 0 && up < 1
+        }))
+        expect(whole, name + ' at turn ' + i + ' plus ' + dt).toBe(true)
+      }
       expect(link.position.y).toBeGreaterThan(surface())
       camera.position.set(link.pose.x,link.pose.y,link.pose.z)
       family.update(1)
