@@ -1234,8 +1234,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const bedCalm = (core: GroundNode): GroundNode => float(1).sub(smoothstep(FAULT_CRACK.bedsTo, FAULT_CRACK.bedsGone, core.y))
   /** How far into a fault's crack a pixel is while the crack can still be seen, 0 to 1, or null where no beds are broken (#898). */
   const crackDark = (): GroundNode | null => curBed && !bedBlocks
-    ? float(vec4(curBed).y).mul(terrainCliff).mul(float(1).sub(curRoadPad.paved))
+    ? crackOpen().mul(terrainCliff).mul(float(1).sub(curRoadPad.paved))
     : null
+  /**
+   * A fault's crack as the ground draws it: the beds' own value, but closed on volcanic glass (#898). There its groove
+   * tilted a mirror to the sky, white faces beside a black line, and Fire's fissures now tell of cracks in glass.
+   * Every reader takes it from here (darkness, relief, shade), so the three cannot disagree.
+   */
+  const crackOpen = (): GroundNode => biomeKalraith || biomeSeam
+    ? float(vec4(curBed).y).mul(float(1).sub(curKalraithObs))
+    : float(vec4(curBed).y)
   const geologyDust = uniform(new THREE.Vector2(0.5, 0.8))
   /** Photorealistic Mars regolith, megaripples and basalt geology (issue 486): 1 on Mars with preview on, 0 otherwise. */
   const uMarsRealism = uniform(0)
@@ -3825,7 +3833,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     let terrainHeight: GroundNode = withGeo ? height.mul(uRelief).add(curGeo.ledge.mul(bedRelief)) : height.mul(uRelief)
     if (withGeo && curBed && !bedBlocks) {
       const deep = invHermite(worldFoot, FAULT_CRACK.deepFrom, 1 / (FAULT_CRACK.deepGone - FAULT_CRACK.deepFrom)).mul(FAULT_CRACK.deep)
-      terrainHeight = terrainHeight.sub(float(curBed.y).mul(deep).mul(terrainCliff).mul(bedRelief))
+      terrainHeight = terrainHeight.sub(crackOpen().mul(deep).mul(terrainCliff).mul(bedRelief))
     }
     if (ascentStone) terrainHeight = terrainHeight.add(ascentStone.z.mul(uCliffRelief).mul(uRelief))
     // Ledge steps and joint grooves on exposed Sierra granite (#762).
