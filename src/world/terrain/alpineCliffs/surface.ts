@@ -1,4 +1,4 @@
-import { Fn, If, color, diffuseColor, dot, float, mix, positionView, positionViewDirection, smoothstep, vec3, vec4 } from 'three/tsl'
+import { Fn, If, color, diffuseColor, dot, float, mix, positionView, positionViewDirection, property, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
 import { fastFractalNoise3, fastNoise3 } from '../../../core/shaderF16'
 import { nightFaceLight, nightGroundBounceTintU, nightUpU, openGroundMinimumRadiance, openGroundMinimumRise, openGroundMinimumShape } from '../caves/skyAccessNodes'
 import { CAVE_MIN_EDGE } from '../caves/skyAccessParams'
@@ -59,6 +59,10 @@ export function graniteSurfaceNodes(p: GroundNode, up: GroundNode, n: GroundNode
   const dx = positionView.dFdx(), dy = positionView.dFdy()
   const footprint = dx.length().max(dy.length()).toVar()
   const near = float(1).sub(smoothstep(130, 385, range))
+  // Of the two families of cracks: xy, the smooth field each is cut along; zw, how steep a crack's side is across it.
+  // Their product is the slope of a crack at this very pixel (#1497). Taken from the finished relief like the rest,
+  // it was one slope for four pixels with the fine grain's in it, and a lit crack became a row of stitches.
+  const crack: GroundNode = property('vec4', 'Crack')
   const surface = Fn(() => {
     const result = vec4(0).toVar()
     If(amount.greaterThan(0), () => {
@@ -85,11 +89,13 @@ export function graniteSurfaceNodes(p: GroundNode, up: GroundNode, n: GroundNode
       })().toVar()
       // Two intersecting fracture families. Let each vein die out in intact stone.
       const split = p.x.mul(0.127).add(p.z.mul(0.085)).sub(p.y.mul(0.034))
-        .add(macro.mul(0.46)).add(fault.mul(0.078)).add(grain.mul(0.023))
-      const cut = float(1).sub(smoothstep(0.002, 0.033, split.fract().sub(0.5).abs()))
-      const edge = bed.add(grain.mul(0.028)).fract().sub(0.5).abs()
-      const seam = float(1).sub(smoothstep(0.003, 0.036, edge)).mul(smoothstep(-0.35, 0.33, runoff))
-        .max(cut.mul(smoothstep(-0.28, 0.21, macro))).mul(near).toVar()
+        .add(macro.mul(0.46)).add(fault.mul(0.078))
+      const along: GroundNode = vec2(bed, split).toVar()
+      const across: GroundNode = along.add(grain.mul(vec2(0.028, 0.023))).fract().sub(0.5).toVar()
+      const rise: GroundNode = across.abs().sub(0.0025).div(0.032).clamp().toVar()
+      const cuts: GroundNode = float(1).sub(smoothstep(0, 1, rise))
+        .mul(vec2(smoothstep(-0.35, 0.33, runoff), smoothstep(-0.28, 0.21, macro))).mul(near).toVar()
+      const seam: GroundNode = cuts.x.max(cuts.y).toVar()
       const mineral = macro.mul(0.23).add(fault.mul(0.26)).add(grain.mul(0.46))
         .add(bed.floor().mul(2.37).sin().mul(0.036)).add(0.59).clamp()
       // Streaks of mica run down the wall. Keep the fine flecks out of
@@ -108,15 +114,18 @@ export function graniteSurfaceNodes(p: GroundNode, up: GroundNode, n: GroundNode
       const drift = fault.mul(0.32).add(grain.mul(0.23)).add(macro.mul(0.23))
       const snow: GroundNode = smoothstep(-1, 2, p.y.sub(summit.mul(line)).add(macro.mul(8)).add(drift.mul(9)))
         .mul(smoothstep(0.42, 0.56, up.add(drift))).mul(smoothstep(0.25, 0.46, up)).mul(snowOn).toVar()
-      const relief: GroundNode = grain.mul(0.012).add(fault.mul(0.071)).sub(seam.mul(0.073))
-        .mul(float(1).sub(snow.mul(0.84)))
+      const bared: GroundNode = float(1).sub(snow.mul(0.84)).toVar()
+      const relief: GroundNode = grain.mul(0.012).add(fault.mul(0.071)).mul(bared)
+      // 0.073 m deep over a side 0.032 wide. `rise * cuts` stands for the slope of the smoothstep in `cuts`, 6 t (1 - t).
+      crack.assign(vec4(along, rise.mul(cuts).mul(across.sign()).mul(bared.mul(6 * 0.073 / 0.032))))
       result.assign(vec4(mix(rock, color(0xeef2f6), float(snow)), float(relief)))
     })
     return result
   })().toVar()
   const t = dy.cross(n), b = n.cross(dx)
   const det = dx.dot(t)
-  const slope = t.mul(surface.w.dFdx()).add(b.mul(surface.w.dFdy())).mul(det.sign())
+  const slope = t.mul(surface.w.dFdx().add(crack.xy.dFdx().dot(crack.zw)))
+    .add(b.mul(surface.w.dFdy().add(crack.xy.dFdy().dot(crack.zw)))).mul(det.sign())
   const normal = vec3(n).mul(det.abs().max(1e-8)).sub(slope).normalize()
   const roughness = mix(float(0.84), float(0.93), smoothstep(0.42, 0.56, up)
     .mul(smoothstep(-1, 2, p.y.sub(summit.mul(line)))).mul(snowOn))
