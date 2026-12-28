@@ -1,4 +1,4 @@
-import { Fn, If, cameraPosition, dot, float, int, max, min, mix, select, sin, smoothstep, struct, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, cameraPosition, dot, float, int, max, min, mix, select, sin, smoothstep, struct, vec2, vec3, vec4, uniform } from 'three/tsl'
 import type { GroundNode } from './material'
 import {
   PACK_ROLE_COVER, PACK_ROLE_LOOSE, PACK_ROLE_SHORE, PACK_ROLE_WALL, packAlbedoLayer, packNormalLayer,
@@ -117,6 +117,9 @@ export function photoRoughness<T>(photo: T, own: T, wet: T, min: (a: T, b: T | n
 /** How much of a photograph's relief water takes away. With all of it left, a wet shore glittered in low sun. */
 const WET_FLATTENS = 0.7
 
+// Phone measurement only (#926), never merged: narrow 3 = less overlap of a wall's two copies, relfar 1 = no wall relief read beyond 90 m.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const PROBE: any = ((globalThis as any).__dust ??= { narrow: uniform(1), relfar: uniform(0) })
 const LaidGround = struct({ colour: 'vec3', tilt: 'vec4', weight: 'float' }, 'LaidGround')
 
 type Role = typeof PACK_ROLE_WALL | typeof PACK_ROLE_LOOSE | typeof PACK_ROLE_SHORE | typeof PACK_ROLE_COVER
@@ -212,6 +215,8 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
       const copies = turns.floor().toVar()
       if (bedded) copies.y.addAssign(drawn ? select(drawn, inBeds.floor().mul(5), float(0)) : inBeds.floor().mul(5))
       const betweens = turns.fract().toVar()
+      betweens.y.assign(betweens.y.sub(0.5).mul(PROBE.narrow).add(0.5).clamp(0, 1))
+      const reliefHere = float(1).sub(smoothstep(50, 90, camD).mul(PROBE.relfar)).toVar()
       // A wall is read from the sides it faces. Two sides averaged wash each other out, so the blend is
       // narrow (the normal's eighth power, less a quarter of the whole), and a side left with no weight is not
       // read. The largest of three shares is a third at least, so one side always stays.
@@ -223,7 +228,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
       const laid = vec3(0).toVar(), laidTilt = vec4(0).toVar()
 
       /** One read of a role on a plane: its colour added to `colour` where `seen`, its tilt and roughness to `tilt`, each times `share`. */
-      const read = (role: Role, plane: Plane, scale: number, start: GroundNode, to: { colour: GroundNode; seen?: GroundNode; tilt?: GroundNode; share?: GroundNode }) => {
+      const read = (role: Role, plane: Plane, scale: number, start: GroundNode, to: { colour: GroundNode; seen?: GroundNode; tilt?: GroundNode; share?: GroundNode; tilts?: GroundNode }) => {
         const part = (v: GroundNode): GroundNode => (to.share ? v.mul(to.share) : v)
         const uv = plane.on(at).mul(scale).add(vec2(...plane.start)).add(start).toConst()
         const dx = plane.on(gx).mul(scale).toConst(), dy = plane.on(gy).mul(scale).toConst()
@@ -231,10 +236,14 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
         if (to.seen) If(to.seen, colour)
         else colour()
         if (!to.tilt) return
-        const nr: GroundNode = vec3(sampleNormRoughGrad(packNode, uv, dx, dy, int(packNormalLayer(role)))).toConst()
-        // Its average lean comes off, so a photograph roughens a slope and never tips it.
-        const [red, green] = look.lean[role]
-        to.tilt.addAssign(part(vec4(plane.lean(nr.xy.mul(2).sub(vec2(1 + red, 1 + green)).toConst()), nr.z)))
+        const lean = () => {
+          const nr: GroundNode = vec3(sampleNormRoughGrad(packNode, uv, dx, dy, int(packNormalLayer(role)))).toConst()
+          // Its average lean comes off, so a photograph roughens a slope and never tips it.
+          const [red, green] = look.lean[role]
+          to.tilt.addAssign(part(vec4(plane.lean(nr.xy.mul(2).sub(vec2(1 + red, 1 + green)).toConst()), nr.z)))
+        }
+        if (to.tilts) If(to.tilts, lean)
+        else lean()
       }
 
       for (const role of roles) {
@@ -261,7 +270,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
               const start = warp.mul(0.05).add(shift).toConst()
               ;([facing.x, facing.y, facing.z] as GroundNode[]).forEach((share, side) => {
                 If(share.greaterThan(0), () => {
-                  read(role, SIDES[side], 1 / look.tile[role], start, { colour: isSecond ? second : first, tilt: isSecond ? secondTilt : firstTilt, share })
+                  read(role, SIDES[side], 1 / look.tile[role], start, { colour: isSecond ? second : first, tilt: isSecond ? secondTilt : firstTilt, share, tilts: reliefHere.greaterThan(0) })
                 })
               })
             }).toVar()
@@ -276,7 +285,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
             const wallTilt: GroundNode = mix(firstTilt, secondTilt, smoothstep(0.25, 0.75, betweens.y)).toConst()
             // Rock keeps its generated roughness, as it keeps its colour: every bed has its own, and in low sun
             // that sheen is most of what tells one bed from the next. The photograph only breaks it up.
-            tilted = vec4(wallTilt.xyz.mul(inside), genRough.add(wallTilt.w.sub(look.wallRoughness).mul(inside)))
+            tilted = vec4(wallTilt.xyz.mul(inside).mul(reliefHere), genRough.add(wallTilt.w.sub(look.wallRoughness).mul(inside).mul(reliefHere)))
           } else {
             const broad = 1 / look.tile[role][0], close = 1 / look.tile[role][1]
             // Low ground takes its relief from the close tile alone, where it is seen.
