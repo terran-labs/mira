@@ -325,6 +325,12 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // The cloud strata preview (post.cloudLook, issue 327): shadow samples a lit step takes toward
   // the sun. High takes two, as its clouds are the frame's dearest pass on the reference phone.
   'post.cloudLightTaps': [2, 2, 2, 2, 3, 3],
+  // Cloud shape and self-shadow (#954, src/fx/post/cloudRelief.ts): only where a march has the steps to draw a shape in
+  // the outline (OUTLINE_STEPS). In fewer it only makes today's outline thicker. The row also puts a change by hand,
+  // which rebuilds the cloud pass, behind the settings veil.
+  'post.cloudShape': [0, 0, 0, 0, D, D],
+  // The see-through edge of a shaped cloud (#859): a row for the same reason, and read by nothing where there is no shape.
+  'post.cloudSoftEdge': [D, D, D, D, D, D],
   // Full-resolution high cloud layers inline +47 KB / +92 branches into the native fullscreen
   // composite shader; keep them in the sub-resolution cloud pass below Cinematic on desktop
   // and below Ultra on mobile (MOBILE_PRESET_OVERRIDES).
@@ -515,6 +521,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'post.cloudScale': [0.25, 0.25, 0.25, 0.25, 0.25, 0.35],
   'post.cloudSteps': [12, 12, 12, 12, 12, 16],
   'post.cloudLightTaps': [2, 2, 2, 2, 2, 3],
+  // No phone level takes the steps a cloud's shape needs (OUTLINE_STEPS).
+  'post.cloudShape': [0, 0, 0, 0, 0, 0],
   'post.cloudHighRes': [false, false, false, false, false, D],
   'post.cloudChromaClamp': [false, false, false, false, D, D],
   'post.cloudAdaptive': [false, false, false, false, D, D],
