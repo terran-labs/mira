@@ -142,8 +142,8 @@ function yardOpens(data: TerrainData, land: (x: number, z: number) => number, re
   return drain(floodSteps(ground, n, step, reachNode(reach, data.size, x, z), reach.pad))[reach.pad] === 1
 }
 
-/** Test the same meadow and visitor lane before and after the ordinary cave pass. */
-export function bestWelcomeMeadow(data: TerrainData, sampler: HeightSampler, c: CavernPlacement, reach: Reach) {
+/** Test the same meadow and visitor lane before and after the ordinary cave pass. Only a yard that scores over `least` is of use to the caller. */
+export function bestWelcomeMeadow(data: TerrainData, sampler: HeightSampler, c: CavernPlacement, reach: Reach, least = -Infinity) {
   const land = (x: number, z: number) => sampler.heightAt(x, z)
   let winner: { x: number; y: number; z: number; outX: number; outZ: number; score: number } | undefined
   for (const distance of [56, 50, 60, 44, 40]) {
@@ -171,11 +171,11 @@ export function bestWelcomeMeadow(data: TerrainData, sampler: HeightSampler, c: 
       if (Math.abs(angle) > 1 && (!meadow.spaceBase || view < 4)) continue
       const framing = Number.isFinite(view) ? view : -400 + Math.min(gap.archEdge, gap.monumentEdge) * .1
       let score = access + (meadow.spaceBase ? 8 : 0) + meadow.score + framing - Math.abs(angle) * 3 - delta * .35 - Math.max(0, meadow.nearRise45 - 10)
-      if (winner && score <= winner.score) continue
+      if (score <= (winner?.score ?? least)) continue
       // Better a yard with nothing to look at, or a finer search, than one nobody can drive to, or that stands over the cave's
       // floor: the snow is graded up to a mouth, and down to one it ends at the edge of the cut.
       if (level > floorAt(c, 0) + FLOOR_LIFT + YARD_OVER || !yardOpens(data, land, reach, c, x, z, level, level - Math.max(y, SEA_LEVEL + 4), outX, outZ)) score -= 600
-      if (!winner || score > winner.score) winner = { x, y: Math.max(y, SEA_LEVEL + 4), z, outX, outZ, score }
+      if (score > (winner?.score ?? least)) winner = { x, y: Math.max(y, SEA_LEVEL + 4), z, outX, outZ, score }
     }
   }
   return winner
