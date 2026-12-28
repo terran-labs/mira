@@ -175,6 +175,7 @@ export class WorldArch implements System {
   /** The far sun the picture was last drawn with, and the far site it was found for. */
   private farSun: readonly [number, number, number] | null = null
   private farSunSite: ArchSite | null = null
+  private farSunWorld = ''
   private sunLook = 0
   private readonly unsubscribe: (() => void)[] = []
   private disposed = false
@@ -605,14 +606,16 @@ export class WorldArch implements System {
    * in minutes, so the hour a recipe opens at is soon not the hour a driver would come out to.
    */
   private followSun(step: number): void {
-    const view = this.view, destination = view?.target, site = view?.farSite
-    // Before the far world is ready there is no place to see its sun from.
-    if (!view || !destination || !site || !this.options.hour) return
+    const view = this.view, destination = view?.target, site = view?.farSite ?? null
+    if (!view || !destination || !this.options.hour) return
     this.sunLook -= step
-    const moved = site !== this.farSunSite
+    // Until its ground has come nobody knows where its arch stands: the sun of its hour at the middle of its map, once,
+    // or its first sky would keep the sun of the world shown before. A new planet of the same world keeps the light on show.
+    const moved = site ? site !== this.farSunSite : destination.recipe !== this.farSunWorld
+    if (!site && !moved) return
     if (!moved && this.sunLook > 0) return
     this.sunLook = SUN_LOOK_SECONDS
-    const sun = archSun(destination, this.options.hour(destination), site.pose.p), was = this.farSun
+    const sun = archSun(destination, this.options.hour(destination), site?.pose.p ?? [0, 0, 0]), was = this.farSun
     if (!moved && was) {
       // Full night at both ends: on the way out of it the next look takes the small step again, before any dawn shows.
       const least = view.isPainted && nightAmount(sun[1]) === 1 && nightAmount(was[1]) === 1 ? NIGHT_SUN_STEP : SUN_STEP
@@ -620,6 +623,7 @@ export class WorldArch implements System {
     }
     this.farSun = sun
     this.farSunSite = site
+    this.farSunWorld = destination.recipe
     view.setSun(sun)
   }
 
@@ -890,6 +894,7 @@ export class WorldArch implements System {
     this.view?.dispose()
     this.view = null
     this.farSun = this.farSunSite = null
+    this.farSunWorld = ''
     this.shadow?.dispose()
     this.shadow = null
     this.material?.material.dispose()

@@ -441,6 +441,8 @@ export class FarView {
   private still = false
   /** The newest sun handed in, for the stars: later than the one in a day still on its way. */
   private starSun: readonly [number, number, number] | null = null
+  /** The far arch's site as that sun was found: null while it was not known. */
+  private starSite: ArchSite | null = null
   /** Where in this world a vehicle last left through the opening, and how long ago. */
   private readonly shimmerAt = new THREE.Vector3()
   private shimmerAge = SHIMMER_SECONDS
@@ -879,7 +881,7 @@ export class FarView {
     this.sunAsked = performance.now()
     // The stars need not wait for the light.
     if (sun && this.dayShown?.dest === this.dest) this.turnStars(sun)
-    else this.starSun = this.sun
+    else { this.starSun = this.sun; this.starSite = this.farSite }
   }
 
   /**
@@ -889,6 +891,7 @@ export class FarView {
   turnStars(sun: readonly [number, number, number]): void {
     if (!this.dest || this.skyKey === '') return
     this.starSun = sun
+    this.starSite = this.farSite
   }
 
   /**
@@ -909,7 +912,7 @@ export class FarView {
     if (!place) {
       this.planets.none()
       // The supplied sun can already be local to the far arch while the stand-in sky is still showing.
-      const p = localSun ? this.farSite?.pose.p : undefined
+      const p = localSun ? this.starSite?.pose.p : undefined
       turned({ sun, stars: farStarFrame(farRecipe(shown.dest), [sun[0], sun[1], sun[2]], p ? [p[0], p[2]] : undefined) })
       return
     }
