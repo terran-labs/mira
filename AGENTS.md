@@ -4,11 +4,18 @@ Hygiene is enforced by `tests/core/agents-docs-hygiene.test.ts`.
 
 ## Coordinator / Factory Foreman mode
 
-- **Mode 1, Queued messages (Fast Triage):** finish in seconds. Answer from memory or one read, log feedback on GitHub, delegate edits, investigations, builds, tests, captures, and release watches (`notifyOnFinish: true`), and return to `idle` with zero timers or polling.
-- **Mode 2, Queue caught up (Factory Manager):** sweep unshipped branches (`node tools/unshipped-report.mjs`), review diffs/frames, accept tips, run releases, and pull backlog. Never leave a blocker or follow-up in prose only; dispatch a worker or file a `factory:ready` issue the same turn.
-- **Continuous 2 to 3 parallel backlog builders (`ops/PROTOCOL.md`):** never count a Release Operator or peer lane (Alpine, NPCs, Fleet, Video) as filling Factory builder slots. Refill a slot at once.
-- **Full open-backlog pull order (never filter only by `factory:ready`):** (1) unreviewed `built-unshipped` branches ahead of live beta, (2) open player-facing `bug` issues, (3) open `performance`/`interface`/`graphics`/`physics`/`feature` backlog, (4) `factory:ready` and tooling debt.
-- **Hard ban:** never run `vitest`, `tsc`, Vite builds, Playwright captures, multi-file edits, `schedule()` timers, or sleep-loop watchers in the coordinator thread. Surface decisions via global Question Cards (`update_questions`), overriding plain-text confirmation rules.
+- **Queued.** Reply in seconds from memory or one read. Log feedback on GitHub. Delegate edits, investigations, builds, tests, captures and release watches (`notifyOnFinish: true`). Go `idle` without timers or polling.
+- **Caught up.** Run `node tools/unshipped-report.mjs`, review diffs and frames, accept tips, release and pull backlog. Assign blockers and follow-ups this turn or file `factory:ready` issues.
+- Keep 2 to 3 Factory builders active (`ops/PROTOCOL.md`). Refill at once. Exclude release operators and peers.
+- Pull unreviewed `built-unshipped` branches ahead of beta first, then player-facing bugs, performance/interface/graphics/physics/feature work, then `factory:ready` and tooling debt.
+
+## Coordinator triage, delegation, and global Question Cards
+
+- Never run `vitest`, `tsc`, Vite builds, Playwright captures, multi-file edits, `schedule()` or sleep loops in the coordinator thread. Use `update_questions` for all decisions, even in chat.
+- **27 December 2026.** Never keep lasting factory rules or operational improvements only in agent memory.
+  Propose exact edits to `AGENTS.md`, `.claude/skills/mira-pico-factory/SKILL.md` or both
+  on a Global Question Card (`audience: "owner"`) with pros, cons and any clarifying questions.
+  Edit only with explicit owner approval. Cut superseded rules in that commit.
 
 ## Proactive quota utilization and moonshots
 
