@@ -142,6 +142,7 @@ import { MARS_OUTCROP_RECIPE, refreshMarsGround } from './marsButtes'
 import { GlacialFlora } from './glacialFlora/GlacialFlora'
 import { glacialFootprint } from './glacialFlora/plantFootprints'
 import { fireFootprint } from './fireFlora/plantFootprints'
+import { GoatTrails } from './goatTrails/GoatTrails'
 import { FIRE_BANK_MARGIN, fireBaseGround, fireLaidSteps, fireSiteSteps } from './fireFlora/layout'
 import { MarsPebbles } from './MarsPebbles'
 import { timberImpact } from './timber'
@@ -371,6 +372,7 @@ export class ProceduralTerrain implements Terrain {
     const at = this.game.time + share * FIXED_DT
     if (at >= this.animalsAt || at < this.animalsAt - FIXED_DT) this.animalsAt = at
     this.fauna?.update(this.animalsAt)
+    this.goatTrails?.update(this.fauna?.goats?.bands(), this.game.camera)
   }
   private fauna?: CastHandle
   /**
@@ -527,6 +529,10 @@ export class ProceduralTerrain implements Terrain {
         ground.note(x, z)
         return (this.faunaClear?.(x, z, r) ?? true) && this.faunaReserved.every(p => (x - p.x) ** 2 + (z - p.z) ** 2 >= (r + p.radius) ** 2)
       },
+      open: (x, z, r) => {
+        ground.note(x, z, r)
+        return context.clear!(x, z, r) && !this.outcroppings?.rockOver(x, z, r)
+      },
       bare: (x, z, r) => {
         ground.note(x, z)
         return (this.faunaClear?.(x, z, r) ?? true) && !this.outcroppings?.drawnOver(x, z, r)
@@ -560,9 +566,11 @@ export class ProceduralTerrain implements Terrain {
         }
         return !!moved && !moved.meets(asked)
       }, this.faunaKeep)
+      this.syncGoatTrails(true)
       return
     }
     this.fauna = yield* castSteps(context, undefined, this.faunaKeep)
+    this.syncGoatTrails(false)
     // The animals' own share of opening a world (#1113), in `miraStartup.phases` and as `mira:world animals`.
     if (!changed) recordStartupPhase('world animals', started, `look ${Math.round(data.settings.look)}`)
     // The leads can be planned again between two pieces. Nobody has seen these animals yet, so no veil.
@@ -570,12 +578,29 @@ export class ProceduralTerrain implements Terrain {
     if (shores && leadsMoveBears(shores, this.faunaLeads, this.leads.plan)) yield* this.faunaSteps(changed)
   }
 
+  /** Update the trail map before the cover replants, even when a stroke spared the herd. */
+  private syncGoatTrails(reshaped: boolean): void {
+    const bands = this.fauna?.goats?.bands()
+    if (!bands) {
+      this.goatTrails?.dispose()
+      this.goatTrails = undefined
+      return
+    }
+    this.goatTrails ??= new GoatTrails(this.game.scene, this.sampler, { at: (x, z) => this.snowAt(x, z), sun: this.sunDirScratch })
+    if (reshaped) this.goatTrails.snowMoved()
+    this.goatTrails.update(bands, this.game.camera)
+  }
+
   private dropFauna(): void {
+    this.goatTrails?.dispose()
+    this.goatTrails = undefined
     this.fauna?.dispose()
     this.fauna = undefined
     this.faunaPlan = null
     this.faunaKeep.dispose()
   }
+  /** Worn paths where the mountain goats walk (#820): a look, and bare ground for the cover. */
+  private goatTrails?: GoatTrails
   /** The sea, lava lake, rivers and vents drawn from the generated data. */
   private volcanics!: Volcanics
   private trees!: Trees
@@ -1127,6 +1152,7 @@ export class ProceduralTerrain implements Terrain {
       () => this.grottos.footprints,
       coverMergeSupported(game.renderer),
       (x, z) => this.liquidHeightAt(x, z),
+      () => this.goatTrails?.map,
     ), 'Ground cover')
     this.cover.replantComing = () => this.owed !== undefined
     // The cover thins under drawn snow (#807), read with the noise backend surfaceAt uses.
@@ -1205,6 +1231,7 @@ export class ProceduralTerrain implements Terrain {
         this.ensureWaterLevelMap()
         this.tropicFlora.rebuild()
       }
+      if (id.startsWith('zones.')) this.goatTrails?.snowMoved()
       if (!TERRAIN_PARAM_IDS.has(id)) return
       if (id === worldSeed.def.id) this.seed = worldSeed.value
       this.queueRebuild()
@@ -1714,6 +1741,13 @@ export class ProceduralTerrain implements Terrain {
       q.snowCover = evalTerrainSnowCover(sq)
     }
     return classifySurface(q)
+  }
+
+  /** The share of snow drawn at (x, z), 0 to 1, by the rules surfaceAt reads. */
+  private snowAt(x: number, z: number): number {
+    this.surfaceQuery.snowCover = 0
+    this.surfaceAt(x, z)
+    return this.surfaceQuery.snowCover ?? 0
   }
 
   /**

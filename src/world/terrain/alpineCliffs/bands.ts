@@ -8,6 +8,7 @@ import { asLaid, laidOnce, madeGround, settled, skirtLeft } from '../madeGround'
 import { hash2 } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from '../roadConstants'
+import { onGraniteShelf } from '../alpineGeo/shelfKeepOut'
 import type { HeightSampler } from '../sampler'
 import type { TerrainOutcropping } from '../TerrainOutcroppings'
 import { seatKnob } from './meadow'
@@ -143,6 +144,8 @@ function layBands(sampler: HeightSampler, anchors: TerrainOutcropping[]): BandPl
   const lakes = freshwaterLakesOf(data)
   const origin = frame.pad
   function clear(x: number, z: number, r: number): boolean {
+    // Granite shelves and their approaches stay open (#820).
+    if (onGraniteShelf(data, x, z, r)) return false
     // Beyond the painted shoulder roadDist may already read its sentinel.
     // Test the actual centreline, including its other image near a tile edge.
     for (const road of data.roads) {

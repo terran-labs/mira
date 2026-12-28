@@ -19,7 +19,7 @@ import { canonicalSeed, joinRoom } from '../../src/core/publicWorlds'
 import { RESUME_KEY, ResumeSession } from '../../src/core/resume'
 import { applyStartWorld } from '../../src/core/startWorld'
 import { params, worldSeed } from '../../shared/params'
-import { linkHour, readLinkStart, type LinkWorld } from '../../src/world/linkStart'
+import { linkHour, planetHourFor, readLinkStart, type LinkWorld } from '../../src/world/linkStart'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
@@ -42,7 +42,7 @@ describe('the link', () => {
     ({ terrain: { size: 2048, wrapSize: 2048, meetStart }, opens, setHour: hour => hours.push(hour) })
 
   it('does nothing when it names nobody it knows, and says so quietly', () => {
-    for (const query of ['planet=ice', 'planet=ice&meet=goat', 'meet=']) {
+    for (const query of ['planet=ice', 'planet=ice&meet=unknown', 'meet=']) {
       const lines: string[] = [], hours: number[] = [], saved = vi.fn(() => true), ask = vi.fn(() => start)
       const link = readLinkStart(new URLSearchParams(query), line => lines.push(line))
       expect(link.asks).toBe(false)
@@ -51,7 +51,7 @@ describe('the link', () => {
       expect(link.take(world(ask, hours))).toBeUndefined()
       expect(ask).not.toHaveBeenCalled()
       expect(hours).toEqual([])
-      expect(lines.length).toBe(query.includes('goat') ? 1 : 0)
+      expect(lines.length).toBe(query.includes('unknown') ? 1 : 0)
     }
     expect(readLinkStart(new URLSearchParams('meet=yeti'), () => {}).take(world(() => undefined))).toBeUndefined()
   })
@@ -100,6 +100,17 @@ describe('the link', () => {
       expect(load(true).begun).toBe(start)
       for (const one of [opened, back, other]) one.session.dispose()
     } finally { vi.unstubAllGlobals() }
+  })
+
+  it('keeps daylight with a replacement band across Alpine only when opening a room', () => {
+    for (const opens of [true, false]) {
+      const link = readLinkStart(new URLSearchParams('meet=goat'), () => {})
+      const hours: number[] = [], final = { ...start, home: 148 }
+      link.take(world(() => ({ ...start, home: -658 }), hours, opens))
+      expect(link.again({ ...world(() => final, hours, opens), lifting: true })).toBe(final)
+      if (opens) expect(hours.at(-1)).toBeCloseTo(planetHourFor(final.home, 2048, 10))
+      else expect(hours).toEqual([])
+    }
   })
 
   it('beats a saved position, is taken once, and leaves the hour of a room that already runs alone', () => {

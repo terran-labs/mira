@@ -38,6 +38,7 @@ import { TROPIC_SHORE_BIRDS } from './tropicBirds'
 import { VOLCANIC_CAST } from './volcanicFauna'
 import { gardenerSteps, type Gardeners } from './waft/garden'
 import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext, type WorldFaunaHandle } from './worldFauna'
+import { MOUNTAIN_GOATS_CAST, type MountainGoatsHandle } from './worldFauna/goats'
 
 export interface CastMember {
   update(seconds: number): void
@@ -76,7 +77,7 @@ const MANATEES = { id: 'manatees', matches: MIRE_CAST.matches, create: manateeSt
 /** Every family, in mount order. A new family adds its import above and one entry here. The ice animals come after the Yeti
  * and the bears, whose homes they keep off. */
 export const CAST: readonly CastFamily[] = [
-  ALPINE_FAUNA_RECIPE, GLACIAL_RESIDENTS_RECIPE, ICE_FAMILY, VOLCANIC_CAST, DRYLANDS_CAST, LIZARDS, MIRE_CAST,
+  ALPINE_FAUNA_RECIPE, MOUNTAIN_GOATS_CAST, GLACIAL_RESIDENTS_RECIPE, ICE_FAMILY, VOLCANIC_CAST, DRYLANDS_CAST, LIZARDS, MIRE_CAST,
   CHIME_CAST, FIRE_GLASS_BIRDS,
   WAFT,
   MANATEES,
@@ -95,6 +96,8 @@ export interface CastHandle extends CastMember {
   readonly forest?: ReturnType<typeof import('./bigfootAlpine').createForestWalker>
   /** Glacial's Yeti family and polar bears when they are mounted (#1012), for tools. */
   readonly glacial?: GlacialResidentsHandle
+  /** Alpine's mountain goats when they are mounted (#820): their bands wear the trails on the hillside. */
+  readonly goats?: MountainGoatsHandle
   /** The first view, and which family lives in it (#863), for tools and tests. */
   readonly arrival: Arrival
   /** The families, for `reshapeCast`. */
@@ -270,7 +273,7 @@ function* mount(ctx: WorldFaunaContext, suited: readonly CastFamily[], keep: Kee
   const living = suited.flatMap(family => mounted.get(family) ?? []), ids = living.map(one => one.family.id), members = living.map(one => one.member)
   if (!members.length) return undefined
   return {
-    ids, alpine, elk, glacial, arrival, living, forest: mounted.get(BIGFOOT_CAST)?.member as CastHandle['forest'],
+    ids, alpine, elk, glacial, goats: mounted.get(MOUNTAIN_GOATS_CAST)?.member as CastHandle['goats'], arrival, living, forest: mounted.get(BIGFOOT_CAST)?.member as CastHandle['forest'],
     update(seconds) { for (let i = 0; i < members.length; i++) members[i].update(seconds) },
     dispose() { for (let i = 0; i < members.length; i++) members[i].dispose() },
     whereabouts(animal, t) {

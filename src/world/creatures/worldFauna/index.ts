@@ -33,6 +33,7 @@ import type { mireSites } from '../../terrain/mireFlora/grove'
 import type { LavaBankField } from '../../terrain/lavaBanks'
 import type { LeadPlan } from '../../terrain/seaLeads'
 import type { WorldPlant } from '../plantClearance'
+import { footShade, shadeGeometry } from '../groundShade'
 import { sierraBasinFrame } from '../../terrain/glacialBasinFrame'
 import { madeWorld, type WaterIn } from '../../terrain/madeGround'
 import { alpineRevision } from '../../terrain/settings'
@@ -186,29 +187,6 @@ const SMALL = [
   [['Beaver on the bank','beaver',0x19f27,.59,.95]],
 ] as const
 
-// A soft patch of shade that travels under a walking animal.
-function shadeGeometry() {
-  const points: number[] = [], colors: number[] = [], indices: number[] = []
-  const rings = 4, segments = 16
-  for (let i = 0; i <= rings; i++) {
-    const r = i/rings
-    for (let j = 0; j < segments; j++) {
-      const a = j*Math.PI*2/segments
-      points.push(r*Math.cos(a),0,r*Math.sin(a))
-      colors.push(.037,.023,.013,.3*(1-r*r)**2)
-      if (i) {
-        const n = segments*i+j, next = segments*i+(j+1)%segments
-        indices.push(n-segments,next,n,next,n-segments,next-segments)
-      }
-    }
-  }
-  const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position',new THREE.Float32BufferAttribute(points,3))
-  geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,4))
-  geometry.setIndex(indices)
-  return geometry
-}
-
 /** How near a small animal of this group has to have a quiet visitor to walk over to them, metres: the cottontails, then the rest. */
 const smallFar = (group: number) => group === 0 ? 9.5 : 7.5
 
@@ -302,6 +280,8 @@ export interface WorldFaunaContext {
   /** Reflected light only. Homes and paths use Fire's fixed base level. */
   lavaBanks?: Pick<LavaBankField, 'current'>
   clear?: (x: number, z: number, radius: number) => boolean
+  /** Keep the whole band clear of cliff faces along the ledge. */
+  open?: (x: number, z: number, radius: number) => boolean
   /** `clear`, and outside the whole of every crag and fallen stone, not only its solid middle: where a bird can sit. */
   bare?: (x: number, z: number, radius: number) => boolean
   /** Where the ground is meadow: long grass a small bird would vanish in. */
@@ -419,9 +399,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     : (frameWaterY !== undefined && Number.isFinite(frameWaterY) ? frameWaterY : 0)
   // The deer family: one plan for the world, the same in every client, sampled on the room clock.
   const pad = padKeepOut(frame)
-  const shadeMaterial = keepsake('shade', () => scenery(new THREE.MeshBasicNodeMaterial({
-    vertexColors:true, transparent:true, depthWrite:false, polygonOffset:true, polygonOffsetFactor:-2,
-  }),mobile))
+  const shadeMaterial = keepsake('shade', () => footShade(mobile))
   // Fit shields on a level bank. At play time the muzzle and hooves follow the lake terrain.
   let fitting: number | undefined
   const deerGround: Ground = (x, z) => fitting ?? ground(x, z)

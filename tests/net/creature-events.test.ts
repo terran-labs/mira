@@ -52,7 +52,8 @@ describe('creature record on the wire', () => {
     // A moving step must name a valid starting point and an earlier trip.
     const walker = encodeCreatureEvent({ plan: CREATURE_PLANS.alpineBigfoot, group: 0, member: 0, kind: CREATURE_ASIDE, start: 100, end: 130, x: 4, z: 8, who: 2, from: [4, 0], after: 90 })
     expect(decodeCreatureEvent(walker)).not.toBeNull()
-    bad.push([CREATURE_PLANS.alpineGoats, ...walker.slice(1)], walker.slice(0, 9), walker.slice(0, 11), [...walker, 1], [...good, 4, 0, 0])
+    expect(decodeCreatureEvent([CREATURE_PLANS.alpineGoats, ...walker.slice(1)])).not.toBeNull()
+    bad.push([CREATURE_PLANS.alpineGoats, 8, ...walker.slice(2)], walker.slice(0, 9), walker.slice(0, 11), [...walker, 1], [...good, 4, 0, 0])
     for (const [i, value] of [[6, 4 + 4 * GOAT_ASIDE_WALK], [7, 1 + 4 * GOAT_ASIDE_WALK], [9, 0.5], [9, null], [9, 1e9], [10, Number.NaN], [11, 100], [11, -1], [11, '90'], [5, 100 + BIGFOOT_ASIDE_SECONDS + 1]] as const) {
       const copy: unknown[] = [...walker]; copy[i] = value; bad.push(copy)
     }
@@ -291,7 +292,7 @@ describe('creature records in the room', () => {
     for (let member = 0; member <= CREATURE_LIVE_PER_PERSON; member++) propose(a.peer, trip(a.id, { kind: CREATURE_ASIDE, plan, member }))
     expect(heard(b.peer).map(e => e!.member)).toEqual([...Array(CREATURE_LIVE_PER_PERSON).keys()])
     clock += 13_000
-    for (const over of [{ plan: CREATURE_PLANS.alpineGoats, member: 0 }, { plan: 9 }, { plan: 5 }, { plan: 0 }, { group: 1 }, { member: 3 }, { member: 200 }]) propose(b.peer, trip(b.id, over))
+    for (const over of [{ plan: CREATURE_PLANS.alpineGoats, member: 4 }, { plan: 9 }, { plan: 5 }, { plan: 0 }, { group: 1 }, { member: 3 }, { member: 200 }]) propose(b.peer, trip(b.id, over))
     expect(heard(b.peer)).toHaveLength(CREATURE_LIVE_PER_PERSON)
   })
 

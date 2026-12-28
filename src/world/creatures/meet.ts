@@ -147,6 +147,8 @@ export interface MeetAbout {
   hour?: number
   /** Where the family walks in the next while (`planWay`): no start is put on it. */
   way: readonly { x: number; z: number }[]
+  /** Extra room for animals whose field would lift them over a vehicle beside the path. */
+  wayRoom?: number
   camp?: MeetCamp
   /** A fixed centre for dry parking even while the swimmers move. */
   pool?: { x: number; z: number; water: number }
@@ -446,7 +448,7 @@ export function campArrivalSlots(
   const line = Math.atan2(camp.approach.x, camp.approach.z)
   const validAt = (x: number, z: number, strict: boolean): Place | null => {
     if (off(camp.hearth, { x, z }) < (approachMode ? approachMin - 1e-3 : CAMP_GROUND + HULL)) return null
-    if (about?.way.some(one => off(one, { x, z }) < WAY_ROOM)) return null
+    if (about?.way.some(one => off(one, { x, z }) < (about.wayRoom ?? WAY_ROOM))) return null
     if (slots.some(taken => off(taken, { x, z }) < APART)) return null
     if (approachMode) {
       if (strict) {
@@ -850,7 +852,7 @@ function* findSteps(animal: Whereabouts, ground: MeetGround, aspect: number = ME
       const within = (p: { x: number; z: number }, r: number) => Math.hypot(near(p.x - x), near(p.z - z)) < r
       const joins = crowd ? crowdCost(crowd, { x, y, z }, at, size) : 0
       if (base + joins >= cost) continue
-      if (family.some(one => within(one, MEET_HERD)) || walked.some(one => within(one, WAY_ROOM))) continue
+      if (family.some(one => within(one, MEET_HERD)) || walked.some(one => within(one, about?.wayRoom ?? WAY_ROOM))) continue
       // The camp's own ground, its hut and its sleds, with the whole of the vehicle off it.
       if (camp && within(camp.hearth, CAMP_GROUND + HULL)) continue
       // The nose to the animal, and the chase camera's line off it, so that the animal shows left of the vehicle.
@@ -876,12 +878,13 @@ function* findSteps(animal: Whereabouts, ground: MeetGround, aspect: number = ME
     return best
   }
   const beside = PAST.map(more => least + more), wide = [...beside, ...WIDE.filter(d => d > least + 5)]
-  // From behind the vehicle a small one is a speck, so its own lens is tried first from every distance the
-  // hold keeps a lens at (`LINK_POSE_FAR`): the vehicle is not in that picture.
+  // Small animals need the close lens. On a busy ledge the first clear parking place can also be
+  // further out than the usual five metres of search. Keep the lens close in either case.
+  const tryWideLens = animal.tall !== undefined && (animal.tall < MEET_SMALL || about?.wayRoom !== undefined)
   const heard = animal.within === undefined ? [] : beside.filter(distance => distance <= animal.within!)
   // One more visitor's vehicle may stand further off, since the lens does not go with it.
   if (crowd) return (yield* look(heard, EASY, true)) ?? (yield* look(beside, BENCH, true)) ?? (yield* look(wide.filter(d => d <= CROWD_FAR), EASY, true)) ?? (yield* look(wide, EASY, false))
-  return (yield* look(heard, BENCH, true)) ?? (yield* look(heard, EASY, true)) ?? (yield* look(beside, BENCH, true)) ?? (yield* look(beside, EASY, true)) ?? (animal.tall !== undefined && animal.tall < MEET_SMALL ? (yield* look(wide.filter(d => d < LINK_POSE_FAR), EASY, true)) : undefined) ?? (yield* look(wide, EASY, false)) ?? (yield* look(wide, EASY, false, false))
+  return (yield* look(heard, BENCH, true)) ?? (yield* look(heard, EASY, true)) ?? (yield* look(beside, BENCH, true)) ?? (yield* look(beside, EASY, true)) ?? (tryWideLens ? (yield* look(wide.filter(d => d < LINK_POSE_FAR && d > least + 5), EASY, true)) : undefined) ?? (yield* look(wide, EASY, false)) ?? (yield* look(wide, EASY, false, false))
 }
 
 /**
@@ -895,7 +898,7 @@ function besideStart(spot: MeetSpot, from: Place, room: number, ground: MeetGrou
     if (!back && !across) continue
     const x = near(spot.x + (ax * back + az * across) * APART), z = near(spot.z + (az * back - ax * across) * APART)
     const off = (p: { x: number; z: number }) => Math.hypot(near(p.x - x), near(p.z - z))
-    if (off(from) < room || about?.camp && off(about.camp.hearth) < CAMP_GROUND + HULL || about?.way.some(one => off(one) < WAY_ROOM)) continue
+    if (off(from) < room || about?.camp && off(about.camp.hearth) < CAMP_GROUND + HULL || about?.way.some(one => off(one) < (about.wayRoom ?? WAY_ROOM))) continue
     if (Number.isFinite(footing(ground, x, z, EASY, MEET_BERTH, underwater))) out.push({ x, z })
   }
   return out
@@ -1079,7 +1082,7 @@ function seatRules(ground: MeetGround, { met, its, firsts, spare, begins = [] }:
   const family = [met, ...met.herd ?? []], way = its?.way ?? []
   const lenses: SeatLens[] = firsts.flatMap(({ pose, shape }) => pose ? [{ pose, aspect: shape, back: off(pose, met) }] : [])
   /** Off the family, its way and its camp. */
-  const free = (at: { x: number; z: number }) => !family.some(one => off(one, at) < MEET_HERD) && !way.some(one => off(one, at) < WAY_ROOM) && !(its?.camp && off(its.camp.hearth, at) < CAMP_GROUND + HULL)
+  const free = (at: { x: number; z: number }) => !family.some(one => off(one, at) < MEET_HERD) && !way.some(one => off(one, at) < (its?.wayRoom ?? WAY_ROOM)) && !(its?.camp && off(its.camp.hearth, at) < CAMP_GROUND + HULL)
     && !its?.solids?.some(p => off(p, at) < MEET_BERTH + p.radius)
   const firm = (at: { x: number; z: number }) => footing(ground, at.x, at.z, EASY, MEET_BERTH, underwater)
   /** Infinity where a vehicle may not stand at all, else the less the better. `more` are the lenses of those heard from. */
