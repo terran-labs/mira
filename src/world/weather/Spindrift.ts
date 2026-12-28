@@ -21,9 +21,9 @@ const steps = 14, pitch = 7
 const light = { side: 5, crystals: 320 }
 const full = { side: 7, crystals: 960 }
 const vertices = (steps + 1) * 2
-// Rise over run of the ground along a strip: whole up to 40 degrees, gone at 55. A strip stands upright, so
+// Rise over run of the ground along a strip: whole up to 45 degrees, gone at 60. A strip stands upright, so
 // up a wall it is seen nearly edge on and draws a line like a wire (#1491).
-const lies = Math.tan(40 * Math.PI / 180), hangs = Math.tan(55 * Math.PI / 180)
+const lies = Math.tan(45 * Math.PI / 180), hangs = Math.tan(60 * Math.PI / 180)
 const mod = T.MathUtils.euclideanModulo
 const forward = new T.Vector3()
 const toPlayer = new T.Vector3()
