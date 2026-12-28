@@ -144,7 +144,8 @@ function yardOpens(data: TerrainData, land: (x: number, z: number) => number, re
       if (ni < 0 || nj < 0 || ni >= across || nj >= down || seen[m]) continue
       const wx = -half + (i0 + ni + .5) * step, wz = -half + (j0 + nj + .5) * step, before = land(wx, wz)
       const level = levelledYard(data, c, x, z, outX, outZ, y, shoulder, wx, wz, gridRoadDist(data, wx, wz), before), h = iceOrLand(level ?? before)
-      if (Math.abs(h - heights[k]) > DRIVE_SLOPE * step) continue
+      // A little under what can be driven: the ground is laid on a grid, not on the formula.
+      if (Math.abs(h - heights[k]) > .9 * DRIVE_SLOPE * step) continue
       if (level === undefined && reachable(reach, data.size, wx, wz)) return true
       seen[m] = 1
       heights[m] = h
