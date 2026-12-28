@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import type { WebGPURenderer } from 'three/webgpu'
 import { expect, it, vi } from 'vitest'
 import { CoveredPipelines, registerCoveredComposite, registerCoveredPassNode } from '../../src/core/coveredPipelines'
@@ -162,6 +163,13 @@ it('asks for a held shader whose first wearer three has thrown away, and never e
   expect(built, 'each once').toEqual([cyberGlass, reyHead])
   expect(asked.map(part => part.material)).toEqual([cyberGlass, reyHead])
   expect(droppedShaders.slice(before), 'the first glass, which nobody wears').toEqual([cyberGlass])
+})
+
+it('finds in the installed three the private list it looks for living wearers in (#1477)', () => {
+  const read = (file: string) => readFileSync(new URL(`../../node_modules/three/src/renderers/common/${file}`, import.meta.url), 'utf8')
+  // Without it every held request goes through its first wearer again, and one that is gone leaves its shader unbuilt.
+  expect(read('Renderer.js')).toContain('this._objects = new RenderObjects(')
+  for (const line of ['this._renderObjects = new Set()', 'this._renderObjects.add( renderObject )', 'this._renderObjects.delete( renderObject )']) expect(read('RenderObjects.js')).toContain(line)
 })
 
 it('lets one failing request neither stop the others nor stay invisible (#1477)', async () => {
