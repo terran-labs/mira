@@ -48,7 +48,7 @@ export function installShots() {
     if (terrain.unseen?.stops.some(stop => is(stop.hill))) return 'a stopped cave mouth'
     for (const trunk of terrain.trees?.capsules.values() ?? []) if (is(trunk.collider) || is(trunk.foot)) return 'a tree'
     if (terrain.spaceBases?.entries.some(base => is(base.collider))) return 'a space base'
-    if (is(terrain.ice)) return 'the ice'
+    if (terrain.ice?.some(is)) return 'the ice'
     return collider.parent() ? 'something that moves' : 'other scenery'
   }
   /** The liquid a vehicle at `at` has its wheels in, 'lava' or 'water', and how far over them it stands. Null out of it, and on ice. */

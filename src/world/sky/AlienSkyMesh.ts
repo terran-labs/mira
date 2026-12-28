@@ -1074,6 +1074,19 @@ export class AlienSkyMesh extends Mesh {
   readonly volcanicVent = uniform(new Vector4(0, 0, 0, 0))
   readonly volcanicSpire = uniform(new Vector3())
   readonly volcanicStorm = uniform(new Vector4(0, 0, 4, 0))
+  /**
+   * What lights a volcanic sky (#1373, volcanicLight in src/world/weather/volcanicSky.ts), each frame:
+   * the key (the sun, or the night's moon or starlight) as the radiance of white cloud facing it, with
+   * the glow's gain in w; its direction; the sky's fill with the cloud's density in w; the ground's
+   * bounce with the grey share of the inspect view in w.
+   */
+  readonly volcanicKey = uniform(new Vector4(0, 0, 0, 1))
+  readonly volcanicKeyDir = uniform(new Vector3(0, 1, 0))
+  readonly volcanicFill = uniform(new Vector4(0, 0, 0, 1))
+  readonly volcanicBounce = uniform(new Vector4(0, 0, 0, 0))
+  /** The ring's axis with its lane phase in w, and (ring brightness, caps in the stack, ash shafts, 0). */
+  readonly volcanicRing = uniform(new Vector4(0.25, 0.84, 0.51, 0))
+  readonly volcanicLook = uniform(new Vector4(1, 3, 1, 0))
   readonly cloudGlacialDaylight = uniform(0)
   readonly cloudGlacialSheets = uniform(0)
   /** Mire Bioluminescent Spore-Veil dome cloud uniforms (#1321): (stretch, bellyContrast, riftStrength, 0), strictly 0 outside Mire. */
@@ -2030,7 +2043,10 @@ export class AlienSkyMesh extends Mesh {
         // A build flag, not a shader test: at 0 this block is not in the graph and the one below is as shipped.
         if (volcanic) {
           If((this.volcanicVent as N).w.greaterThan(0).and(openSky), () => {
-            volcanicDeck(volcanic, texColor, direction, sunDir, this.volcanicVent, this.volcanicSpire, this.volcanicStorm, this.starExposure, noise)
+            volcanicDeck(volcanic, texColor, direction, sunDir, this.volcanicVent, this.volcanicSpire, this.volcanicStorm, this.starExposure, noise, {
+              key: this.volcanicKey, keyDir: this.volcanicKeyDir, fill: this.volcanicFill, bounce: this.volcanicBounce,
+              ring: this.volcanicRing, look: this.volcanicLook,
+            })
           })
         } else if (includePaintedDeck) If((this.paintedDeck.mode as N).greaterThan(0.5).and(coverage.greaterThan(0.0)).and(this.cloudVisibility.greaterThan(0)), () => {
           // The deck at its own opacity. Every look term below reads this, never the faded share: a solid cloud

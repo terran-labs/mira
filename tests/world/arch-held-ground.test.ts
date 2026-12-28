@@ -83,7 +83,7 @@ function page(seed: number): Page {
   return Object.assign(Object.create(ProceduralTerrain.prototype), {
     seed, lastGenerateMs: 0, look: quiet, game: { world: createWorld(9.81) }, terrainWorker: () => worker,
     listeners: new Set(), pictures: new Set(), bloomSkin: {}, leads: new LeadKeeper(), prepared: new Map(), preparing: new Map(), building: 0, serial: 0, version: 0,
-    trees: { *rebuildSteps() {} }, spaceBases: { rebuild() {} }, rtin: { offer() {} }, colliderX: 0, colliderZ: 0, ice: null, iceKey: '', iceTop: -Infinity, restSurface: 0, restGround: 0,
+    trees: { *rebuildSteps() {} }, spaceBases: { rebuild() {} }, rtin: { offer() {} }, colliderX: 0, colliderZ: 0, ice: [], iceKey: '', iceTop: -Infinity, restSurface: 0, restGround: 0,
     bodies: { sea: { kind: 'sea', liquid: 'water', frozen: false }, inland: { kind: 'inland', liquid: 'water', frozen: false } },
   }) as Page
 }

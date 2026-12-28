@@ -2057,7 +2057,8 @@ export function terrainPassRunner(data: TerrainData): (pass: TerrainPass, workin
     // Keep the planning surface local to generation, out of the worker result.
     if (pass === cavernPass && terrainSettings.caves && terrainSettings.treeCover > 0 &&
         alpineRevision(terrainSettings) >= 2 && forestKindsPlanted(data)) {
-      forestGround = surveyCavernSites(data)
+      let first: CavernPlacement | null | undefined
+      forestGround = surveyCavernSites(data, site => { first = site })
       // Snapshot pre-finalization roads/roadDist onto forestGround so connectRampRoadsPass does not
       // mutate the multi-lake forest planning surface or renumber treeOriginalSlots (#1325, #1383).
       forestGround.roadDist = data.roadDist.slice()
@@ -2068,8 +2069,8 @@ export function terrainPassRunner(data: TerrainData): (pass: TerrainPass, workin
         forestGround.caverns!.push(cliff)
       }
       seaCavesPass.run(forestGround)
-    }
-    if (pass === forestPass && forestGround) forestPass.plant(forestGround, data)
+      cavernPass.run(data, working, first)
+    } else if (pass === forestPass && forestGround) forestPass.plant(forestGround, data)
     else pass.run(data, working)
   }
 }

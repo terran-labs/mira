@@ -14,10 +14,12 @@ import { compact, enableF16, fastNoise3, useShaderF16, simplex3F32Wgsl } from '.
 import { params, surfaceSeaIceFriction } from '../../../shared/params'
 import { longFrames } from '../../core/longFrames'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, markTerrainFloor } from '../../core/physics'
-import { COLLIDER_MARGIN, createGridCollider } from './collider'
+import { markGround } from '../../core/restoredOverlap'
+import { COLLIDER_MARGIN, colliderMarginFor, createGridCollider } from './collider'
+import { LOOK_GLACIAL } from './glacialFields'
 import type { TerrainData } from './generate'
 import { SEA_ICE } from './palettes'
-import { NO_SEA_LEVEL, RAGGED_AMP, RAGGED_OCTAVES, raggedNoise, type LeadPlan, type LeadShelf, type WallTile } from './seaLeads'
+import { LEAD_WATER_EPS, NO_SEA_LEVEL, RAGGED_AMP, RAGGED_OCTAVES, raggedNoise, type LeadPlan, type LeadShelf, type WallTile } from './seaLeads'
 import { clipmapNodes } from '../water/clipmap'
 import { WATER_MARK, waterSceneCopy } from '../water/refraction'
 import { ICE_SHARE, SNOW_TINT, useSubsurfaceLighting } from './surfaceLook'
@@ -72,6 +74,59 @@ export function createSeaIceCollider(world: RAPIER.World, data: TerrainData, cen
   } finally {
     longFrames.end('terrain.collider.ice', spanStart)
   }
+}
+
+/**
+ * Rapier assigns friction per collider. Partition Glacial's lead grid on its existing
+ * diagonals so the sloping exit has bed friction and the level sheet stays slippery.
+ * Merge runs of flat cells to avoid building two triangles per cell across the whole sea.
+ */
+export function createSeaIceColliders(world: RAPIER.World, data: TerrainData, centreX: number, centreZ: number,
+  level: number, tops: Float32Array | null): RAPIER.Collider[] {
+  if (!tops || data.settings.look !== LOOK_GLACIAL) {
+    return [createSeaIceCollider(world, data, centreX, centreZ, level, tops ?? undefined)]
+  }
+  const { resolution: n, cell } = data
+  const period = n - 1, margin = Math.min(period, colliderMarginFor(cell))
+  const left = Math.round(centreX / cell) - margin, back = Math.round(centreZ / cell) - margin
+  const side = period + 2 * margin
+  const wrap = (i: number) => i - period * Math.floor(i / period)
+  const dry = level - LEAD_WATER_EPS
+  const sheet: number[] = [], shelf: number[] = []
+  for (let z = back; z < back + side; z++) {
+    const row = wrap(z) * n, next = row + n
+    const z0 = (z - period / 2) * cell, z1 = z0 + cell
+    let run = left
+    const flat = (end: number) => {
+      if (end === run) return
+      const a = (run - period / 2) * cell, b = (end - period / 2) * cell
+      sheet.push(a, level, z0, a, level, z1, b, level, z0, b, level, z0, a, level, z1, b, level, z1)
+    }
+    for (let x = left; x < left + side; x++) {
+      const i = wrap(x)
+      const a = tops[row + i], b = tops[row + i + 1], c = tops[next + i], d = tops[next + i + 1]
+      if (a === level && b === level && c === level && d === level) continue
+      flat(x)
+      run = x + 1
+      const x0 = (x - period / 2) * cell, x1 = x0 + cell
+      const first = Math.min(a, b, c) < dry ? shelf : sheet
+      const second = Math.min(b, c, d) < dry ? shelf : sheet
+      first.push(x0, a, z0, x0, c, z1, x1, b, z0)
+      second.push(x1, b, z0, x0, c, z1, x1, d, z1)
+    }
+    flat(left + side)
+  }
+  const colliders: RAPIER.Collider[] = []
+  for (const vertices of [sheet, shelf]) {
+    if (!vertices.length) continue
+    const indices = new Uint32Array(vertices.length / 3)
+    for (let i = 0; i < indices.length; i++) indices[i] = i
+    const desc = RAPIER.ColliderDesc.trimesh(new Float32Array(vertices), indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
+      .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
+      .setFriction(vertices === sheet ? surfaceSeaIceFriction.value : 1)
+    colliders.push(markGround(markTerrainFloor(world.createCollider(desc))))
+  }
+  return colliders
 }
 
 /**

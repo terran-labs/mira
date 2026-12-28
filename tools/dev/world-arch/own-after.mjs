@@ -648,6 +648,8 @@ function installWorlds() {
   }
   /** Degrees between two directions. */
   const apartBy = (a, b) => Math.acos(Math.max(-1, Math.min(1, a.dot(b)))) * 180 / Math.PI
+  // Older comparison builds have a single collider for both sheet and slopes.
+  const iceSolids = () => Array.isArray(terrain.ice) ? terrain.ice : terrain.ice ? [terrain.ice] : []
   const plates = () => {
     const { standing, root, solids, court } = chime(), is = (a, b) => typeof a === 'number' && Math.abs(a - b) < 1e-3
     // Current plates stand on a single cylinder. Older comparison builds have a slab and a foot.
@@ -678,7 +680,7 @@ function installWorlds() {
       const off = live.map(c => { const t = c.translation(); return Math.max(Math.abs(near(t.x - middle.x)) - half.x, Math.abs(t.y - middle.y) - half.y, Math.abs(near(t.z - middle.z)) - half.z) })
       return { at: [s.x, s.y, s.z].map(round), site: s.site, there: inScene(s.plate.near), solid: live.length === (drums ? 1 : 2) && live.every(c => c.isEnabled()), off: live.length ? Math.max(...off) : Infinity, beside, turned }
     })
-    return { list, kept: root.children.filter(child => child !== court?.group).length, drums, slabs, feet, ice: !!terrain.ice, leads: terrain.leads.plan.count }
+    return { list, kept: root.children.filter(child => child !== court?.group).length, drums, slabs, feet, ice: iceSolids().length > 0, leads: terrain.leads.plan.count }
   }
 
   const sea = () => terrain.iceSurfaceLevel
@@ -700,8 +702,13 @@ function installWorlds() {
     // A vertical ray on a four metre grid line can slip between two solid cells.
     // Leads and bear tracks can land exactly on those lines too.
     const inside = (d, offset) => Math.abs(d - Math.round(d / 4) * 4) < 0.01 ? d + offset : d
-    const far = terrain.ice?.castRay({ origin: { x: cx + inside(near(x - cx), 0.37), y: sea() + by, z: cz + inside(near(z - cz), 0.63) }, dir: { x: 0, y: -1, z: 0 } }, 400, true) ?? -1
-    return far < 0 ? -400 : by - far
+    const ray = { origin: { x: cx + inside(near(x - cx), 0.37), y: sea() + by, z: cz + inside(near(z - cz), 0.63) }, dir: { x: 0, y: -1, z: 0 } }
+    let top = -400
+    for (const solid of iceSolids()) {
+      const far = solid.castRay(ray, 400, true)
+      if (far >= 0) top = Math.max(top, by - far)
+    }
+    return top
   }
   const ice = () => {
     const all = pieces(), { size } = terrain.data, open = { asked: 0, water: 0, holes: 0 }, whole = { asked: 0, dry: 0, solid: 0, worst: 0 }
@@ -716,7 +723,8 @@ function installWorlds() {
       const off = Math.abs(iceAt(x, z))
       whole.asked++; whole.dry += terrain.liquidKindAt(x, z) === null; whole.solid += off < 0.05; whole.worst = Math.max(whole.worst, off)
     }
-    return { awake: terrain.ice?.isEnabled() === true, pieces: all.length, sum: round(all.flat().reduce((a, b) => a + b, 0)), open, whole }
+    const solids = iceSolids()
+    return { awake: solids.length > 0 && solids.every(s => s.isEnabled()), pieces: all.length, sum: round(all.flat().reduce((a, b) => a + b, 0)), open, whole }
   }
 
   const residents = () => terrain.fauna?.glacial ?? null

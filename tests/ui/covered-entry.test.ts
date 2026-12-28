@@ -65,7 +65,7 @@ function flight() {
     startReturn: vi.fn(),
   })
   const shell = Object.assign(Object.create(Shell.prototype), {
-    game: { holdDraws: false }, ground: { staged: false }, overlay: { inert: false, style: { removeProperty: vi.fn() } },
+    game: { holdDraws: false }, ground: { staged: false }, overlay: Object.assign(new EventTarget(), { inert: false, style: { removeProperty: vi.fn() } }),
     audio: loadingAudio(), element: { classList: { add: vi.fn(), remove: vi.fn() } }, galaxy, abort: new AbortController(),
     descentPose: vi.fn(() => vi.fn()), waitForEntryWorld: vi.fn(async () => {}),
     warmEntryGraphics: vi.fn(async () => {}), releaseCursor: vi.fn(), closeMenu: vi.fn(), showHelp: vi.fn(),
@@ -171,6 +171,62 @@ it('returns a cancelled world switch to a usable lobby without preparing or reve
   expect(shell.closeMenu).not.toHaveBeenCalled()
   expect(shell.game.holdDraws || shell.overlay.inert || shell.dropping).toBe(false)
   expect(shell.audio.release).toHaveBeenCalledOnce()
+})
+
+it('stops drawing the galaxy once it has faded out over the world, and draws it again for the lobby (#904)', async () => {
+  const { shell, galaxy, page } = flight()
+  // As the real loop: one frame asks for the next while anything of it could be seen.
+  let frames = 0
+  galaxy.loop = () => { if (!galaxy.drawn) return; frames++; galaxy.frame = requestAnimationFrame(galaxy.loop) }
+  galaxy.present = { now: 600, resume: vi.fn() }
+  vi.spyOn(galaxy, 'descend').mockImplementation(async () => { galaxy.diving = true; return true })
+  const drawnIn = async (ms: number) => { const before = frames; await vi.advanceTimersByTimeAsync(ms); return frames - before }
+  const faded = (target: EventTarget, propertyName: string) => target.dispatchEvent(Object.assign(new Event('transitionend'), { propertyName }))
+  galaxy.loop()
+  // The fall is interrupted just after the fade.
+  let interrupted = false
+  shell.descentPose = vi.fn(() => () => { if (interrupted) throw new Error('interrupted') })
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  shell.say = vi.fn()
+  const arriving = shell.descent('desert', () => true)
+  await vi.advanceTimersByTimeAsync(300)
+  expect(shell.overlay.style.opacity).toBe('0')
+  expect(await drawnIn(160)).toBeGreaterThan(5)
+  faded(shell.overlay, 'filter')
+  expect(await drawnIn(160)).toBeGreaterThan(5)
+  faded(shell.overlay, 'opacity')
+  expect(await drawnIn(320)).toBe(0)
+  // Nothing else may start it while it cannot be seen: a resize or a return to the tab calls the loop itself.
+  galaxy.loop(); page.hidden = true; galaxy.loop(); page.hidden = false; galaxy.loop()
+  expect(await drawnIn(160)).toBe(0)
+  interrupted = true
+  await vi.advanceTimersByTimeAsync(16)
+  await arriving
+  // Shell called home(): the lobby is back, on one loop only, and its clocks do not jump.
+  expect(shell.overlay.inert).toBe(false)
+  expect(galaxy.present.resume).toHaveBeenCalledOnce()
+  const back = await drawnIn(160)
+  expect(back).toBeGreaterThan(5)
+  expect(back).toBeLessThanOrEqual(11)
+  // A late event of the old fade must not switch the lobby off.
+  faded(shell.overlay, 'opacity')
+  expect(await drawnIn(160)).toBeGreaterThan(5)
+})
+
+it('draws the galaxy again for the next flight, in or out (#904)', () => {
+  for (const go of ['descend', 'ascend', 'home'] as const) {
+    const { galaxy } = flight()
+    galaxy.present = { now: 600, resume: vi.fn() }
+    galaxy.loop = vi.fn(); galaxy.diving = true
+    galaxy.restUnseen()
+    expect(galaxy.drawn, go).toBe(false)
+    if (go === 'home') galaxy.home(); else galaxy[go]('no such world')
+    expect(galaxy.drawn, go).toBe(true)
+  }
+  // Only a galaxy that has flown down to a world rests: the lobby never does.
+  const { galaxy } = flight()
+  galaxy.restUnseen()
+  expect(galaxy.drawn).toBe(true)
 })
 
 it('takes gesture-only input immediately and joins from the lobby form once the flight is covered', () => {
