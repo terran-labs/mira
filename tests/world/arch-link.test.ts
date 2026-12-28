@@ -17,6 +17,7 @@ import { PublicPreviews, canonicalNameSeed, canonicalSeed, joinRoom } from '../.
 import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from '../../src/core/roomAddress'
 import { applyStartWorld } from '../../src/core/startWorld'
 import { applyRoomWorld } from '../../src/net/params'
+import { savedWorldPlan } from '../../src/ui/galaxy/savedWorlds'
 import { ArchLink } from '../../src/world/arch/archLink'
 import { archFacePose, FAR_VIEW_LIVE, type PortalPose } from '../../src/world/arch/contract'
 import { FarView } from '../../src/world/arch/FarView'
@@ -167,14 +168,14 @@ describe('somebody who asks to enter before the first world stands', () => {
     const own = () => entry.settle(entry.room().asked).target.recipe === null
     return {
       room(name: string) { shell.room = name; entry.firstVisit?.nameRoom(name) },
-      tap(card: () => void = () => {}) { first.choose(() => { card(); link.choose(own()) }) },
+      tap(card: () => void = () => {}, saved = false) { first.choose(() => { card(); link.choose(saved || own(), saved) }) },
       /** What the world is built with, once for every time it is built. */
       async build() {
         const built: boolean[] = []
         await first.build({} as Game, function* () { built.push(worldArch.value as boolean) })
         return built
       },
-      enter(card: () => void = () => {}) { card(); link.join(own()) },
+      enter(card: () => void = () => {}, saved = false) { shell.enteringSavedWorld = saved; card(); link.join(own(), shell.enteringSavedWorld) },
     }
   }
   /** A planet's card in the lobby (Shell.ts): it puts every shared setting back to its default first. */
@@ -197,6 +198,31 @@ describe('somebody who asks to enter before the first world stands', () => {
     stop()
     expect(changed).not.toContain(worldArch.def.id)
     expect(worldArch.value).toBe(arch)
+  })
+
+  it('keeps a saved world’s own ring setting whether picked before or after the first build', async () => {
+    const results = []
+    for (const ring of [false, true]) {
+      for (const early of [true, false]) {
+        reset()
+        const page = lobby('arch=1')
+        const plan = savedWorldPlan({
+          id: '85a59c1f-a196-4539-a852-433615870a1b', savedAt: 1, recipeId: 'alpine', seed: SEED,
+          world: { mira: 'world', version: 1, values: { 'terrain.look': 2, 'world.seed': SEED, 'world.arch': ring } },
+        }, params.all().map(p => p.def))
+        const restore = () => params.applySnapshot(plan, 'local')
+        if (early) page.tap(restore, true)
+        const built = await page.build()
+        page.enter(restore, true)
+        results.push({ early, ring, built, entered: worldArch.value })
+      }
+    }
+    expect(results).toEqual([
+      { early: true, ring: false, built: [false], entered: false },
+      { early: false, ring: false, built: [false], entered: false },
+      { early: true, ring: true, built: [true], entered: true },
+      { early: false, ring: true, built: [false], entered: true },
+    ])
   })
 
   it('has the arch again after a planet picked and thought better of', async () => {

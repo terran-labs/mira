@@ -43,15 +43,17 @@ export class ArchLink {
    * be built once without it and once with it. Asked again for every tap, each time from the settings the
    * page opened with, so it decides nothing for good.
    */
-  choose(own: boolean): void {
+  choose(own: boolean, fromSave = false): void {
     this.guess = null
-    if (!this.asked || own === this.raised || worldArch.value === own) return
+    // A saved world already supplied its setting. Another tap can still choose a fresh planet.
+    if (fromSave || !this.asked || own === this.raised || worldArch.value === own) return
     this.guess = own
     params.set(worldArch.def.id, own, 'preset')
   }
 
   /** The room to join is settled, and its hello not sent. `own`: it is not a planet's shared world. */
-  join(own: boolean): void {
+  join(own: boolean, fromSave = false): void {
+    if (fromSave) this.asked = false
     if (!this.asked) return
     if (own) {
       if (this.refused) this.asked = false

@@ -376,10 +376,10 @@ async function main(): Promise<void> {
   const entry = new EntryWorld({ query, saved: Boolean(saved), freshAlpineSelection, shell, firstVisit, previews })
   shell.onRoomNamed = room => entry.firstVisit?.nameRoom(room)
   // An entry asked for before the first world is ready makes the world it is for the first one.
-  shell.chooseFirstWorld = (apply, own) => firstWorld.choose(() => {
+  shell.chooseFirstWorld = (apply, fromSave) => firstWorld.choose(() => {
     apply()
     // A saved world is always the player's own.
-    archLink.choose(own || entry.settle(entry.room().asked).target.recipe === null)
+    archLink.choose(fromSave || entry.settle(entry.room().asked).target.recipe === null, fromSave)
   })
 
   let glass: import('./fx/post/GlassPost').GlassPost | undefined
@@ -1041,7 +1041,7 @@ async function main(): Promise<void> {
     const { target, appliedPreset } = entry.settle(asked, freshTime)
     entry.firstVisit = undefined
     joinedRoom = target.room
-    archLink.join(target.recipe === null)
+    archLink.join(target.recipe === null, shell.enteringSavedWorld)
     if (!appliedPreset && freshTime !== undefined && Number.isFinite(freshTime)) {
       params.set('sun.timeOfDay', wrapHour(freshTime), 'preset')
     }
