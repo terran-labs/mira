@@ -103,7 +103,7 @@ it('holds back other vehicles\' own parts, asks for them last with the side they
   const parts = batch.askHeld(name => !isLateVehiclePart(name, new Set(['omega'])))
   expect(names().slice(1)).toEqual([[head.name, FrontSide], [glass.name, BackSide], [glass.name, FrontSide]])
   expect(glass.side, 'left as it was').toBe(DoubleSide)
-  vehiclePartsAsked(parts.materials, parts.ready)
+  vehiclePartsAsked(parts.map(part => part.material), Promise.all(parts.map(part => part.ready)).then(() => {}))
   let entry = false
   const entered = batch.ready().then(ok => { entry = ok })
   asked[0].done()
@@ -118,7 +118,7 @@ it('holds back other vehicles\' own parts, asks for them last with the side they
   asked[2].done(); asked[3].done()
   await wait
   expect(vehiclePartsWait('cyber')).toBeNull()
-  expect(batch.askHeld().materials, 'each asked for once').toEqual([])
+  expect(batch.askHeld(), 'each asked for once').toEqual([])
 })
 
 it('counts an Omega, Cyber or Rey near the landing and the player\'s own as seen, across the seam too (#1477)', () => {

@@ -6164,7 +6164,8 @@ export class Shell implements System {
       const modeToast = vehicleModeToast(v.kind, wings)
       if (modeToast) this.toast(modeToast.message, { key: modeToast.key, durationMs: 2200 })
     }
-    if (zorbed !== st.zorbed) {
+    // The words come with the ball, not a picture ahead of it; the button's light answers the press.
+    if (zorbed !== st.zorbed && (!zorbed || v.zorb.shown)) {
       st.zorbed = zorbed
       this.toast(zorbed ? 'Zorb engaged' : 'Zorb disengaged', { key: 'zorb', durationMs: 2200 })
     }

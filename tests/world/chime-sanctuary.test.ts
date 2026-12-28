@@ -19,6 +19,7 @@ import { forEachWildlife } from '../../src/world/wildlifeRegistry'
 import { wrapDistance } from '../../shared/wrap'
 import { setVehicleDeflector, setWorldPeople, setWorldVehicles } from '../../src/world/people'
 import { chimeCue } from '../../src/world/creatures/obsidianFauna/chimeEncounter'
+import { validateShaderMesh } from '../lib/shaderScope'
 
 const settings = (id: string) => settingsForRecipe(PLANETS.find(p => p.id === id)!)
 
@@ -294,6 +295,16 @@ describe('Chime sanctuary', () => {
       song.perform(23,[car])
       expect(song.perform(25,[car])?.plate).toBe(3)
       expect(writing(27).count).toBeGreaterThan(1)
+
+      // One shader for drums, stone and brass: another material, attribute or shadow flag is another to build at every landing (#1477).
+      const worn = ['chime-plate','chime-plate-far','chime-court-stone','chime-court-brass'].map(name => scene.getObjectByName(name) as Mesh)
+      expect(new Set(worn.map(m => m.material)).size).toBe(1)
+      expect(worn.map(m => m.receiveShadow)).toEqual([true,true,true,true])
+      for (const mesh of worn) {
+        expect(Object.keys(mesh.geometry.attributes)).toEqual(['position','normal','uv'])
+        for (const {array} of Object.values(mesh.geometry.attributes)) expect(array.every(Number.isFinite)).toBe(true)
+        expect(validateShaderMesh(mesh)).toEqual([])
+      }
 
       const materials = () => scene.getObjectByName('Chime Sanctuary')!.children.map(m => (m as Mesh).material)
       const original = materials()

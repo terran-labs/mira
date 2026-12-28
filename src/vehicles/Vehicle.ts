@@ -23,6 +23,7 @@ import {applyVehicleLiquid,createLiquidState,registerLiquidTerrain} from './lava
  * each step. A remote one has its `input` and target state written by the network layer,
  * which is why all control state lives in `input` and `getState`/`setState` here.
  */
+import { gearWaits } from '../core/lateGear'
 import { reportRescue } from '../core/rescueLog'
 import { LiftOut } from './liftOut'
 import { worldGravity } from '../../shared/params'
@@ -752,7 +753,9 @@ export abstract class Vehicle implements System {
     this.body.resetTorques(true)
     // Before the controller, so its guards see this step's ball. Messaging.js 67: no zorbing
     // while zorbSpeed is 0.
-    this.zorb.sync(this.input.zorb && zorbSpeed.value > 0, dt, this.terrain)
+    // The player's own ball opens once its shield can be seen; the press stands in input.zorb meanwhile (#1477).
+    const shieldWaits = this.isLocal && !this.zorb.active && gearWaits('zorb', this.input.zorb)
+    this.zorb.sync(this.input.zorb && !shieldWaits && zorbSpeed.value > 0, dt, this.terrain)
     const riding = this.movingGround.on && !kinematic && !this.zorbed
     if (riding) this.shiftMotion(-1)
     // Through the snapshot (bodyState.ts): copied below, before applyForces can change the body.

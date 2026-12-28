@@ -35,6 +35,8 @@ export async function stageCoveredFleet(
     const group = groups[index] ??= []
     group.push(pose)
   }
+  // Looks with a shader the entry holds back and does not wait for (#1477): nothing of them may be there to confirm yet.
+  const late = new Set<string>(), failed = new Set<string>()
   const sweep = async (discover: boolean) => {
     let yieldedDiscovery = false
     for (const group of groups) {
@@ -67,7 +69,7 @@ export async function stageCoveredFleet(
           return false
         }, (object, sent) => {
           for (let node: Object3D | null = object as Object3D; node; node = node.parent) {
-            for (const key of owners.get(node) ?? []) (sent ? matched : missing).add(key)
+            for (const key of owners.get(node) ?? []) (sent === null ? late : sent ? matched : missing).add(key)
           }
         })
       }
@@ -85,6 +87,7 @@ export async function stageCoveredFleet(
       }
       attach(0)
       for (const key of matched) if (!missing.has(key)) confirmed.add(key)
+      if (!discover) for (const key of missing) failed.add(key)
     }
   }
   await sweep(!!batch)
@@ -92,7 +95,7 @@ export async function stageCoveredFleet(
     async confirm() {
       if (!batch) return true
       await sweep(false)
-      return [...poses.keys()].every(key => confirmed.has(key))
+      return [...poses.keys()].every(key => confirmed.has(key) || (late.has(key) && !failed.has(key)))
     },
   }
 }

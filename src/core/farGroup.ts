@@ -1,0 +1,66 @@
+import type { Mesh } from 'three/webgpu'
+import { recordEntryWarmIssue } from './diagnostics'
+import { entryFarAway } from './quality'
+
+interface Place { readonly x: number; readonly y: number; readonly z: number }
+/** Game.warmHiddenMeshes: queue hidden meshes, call back when all their shaders are there, return how to withdraw. */
+type Warm = (meshes: Mesh[], ready: () => void) => () => void
+
+/**
+ * Things that stand together, far from most landings, with shaders nothing near wears (#1477). At each landing the entry
+ * asks whether anybody could see them. If not, it asks for their shaders last and does not wait, and their owner keeps
+ * them out of the picture until `ready`.
+ */
+export class FarGroup {
+  private waiting = false
+  private cancel: (() => void) | undefined
+  /** They were left for later, and their shaders have come. */
+  built = false
+
+  /**
+   * `away` is the distance over the ground to the nearest of them, and `shown` whether they are drawn from there on this
+   * level: both are asked with the landing, so they must not rely on the last frame. Nearer than `close` metres they have
+   * to be there: solid things from where a driver has to see them, small ones from where they are drawn at all.
+   */
+  constructor(readonly name: string, private readonly meshes: () => Iterable<Mesh>,
+    private readonly away: (eye: Place) => number, private readonly shown: (eye: Place) => boolean, private readonly close = 120) {}
+
+  /** Whether their shaders are there, or were never left for later. */
+  get ready(): boolean { return !this.waiting }
+
+  /** Asked by their owner in every frame that could draw them. */
+  mayDraw(eye: Place): boolean {
+    if (this.waiting && this.away(eye) < this.close) {
+      this.dispose()
+      recordEntryWarmIssue('Far scenery not ready in time')
+      console.error('[mira] bug: far scenery is drawn before its shaders are there:', this.name)
+    }
+    return !this.waiting
+  }
+
+  /** Nobody at these places can see them, or reach them before their shaders are there. */
+  unseenFrom(eyes: readonly Place[]): boolean {
+    return eyes.every(eye => this.away(eye) >= entryFarAway.value && !this.shown(eye))
+  }
+
+  /** Metres from the nearest of these places. Never NaN, so that groups can be put in order by it. */
+  from(eyes: readonly Place[]): number {
+    return Math.min(Number.MAX_VALUE, ...eyes.map(this.away))
+  }
+
+  /** Called by the entry: hand the shaders over to be asked for last. Returns whose. */
+  leave(warm: Warm): Mesh[] {
+    this.cancel?.()
+    const meshes = [...this.meshes()]
+    this.waiting = true
+    this.built = false
+    this.cancel = warm(meshes, () => { this.waiting = false; this.built = true; this.cancel = undefined })
+    return meshes
+  }
+
+  dispose(): void {
+    this.cancel?.()
+    this.cancel = undefined
+    this.waiting = false
+  }
+}

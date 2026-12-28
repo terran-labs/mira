@@ -215,6 +215,9 @@ function standIn() {
   return g
 }
 
+/** Metres within which they are drawn, before the animals' own range setting. */
+export const POLAR_SEEN = 48
+
 export class PolarDraw {
   readonly meshes: T.SkinnedMesh<T.BufferGeometry,T.MeshStandardNodeMaterial>[] = []
   private readonly rigs: PolarRig[] = []
@@ -298,7 +301,7 @@ export class PolarDraw {
       const a = swimmers[i]
       const x = nearestImage(a.x,eye.x,size), z = nearestImage(a.z,eye.z,size)
       const d = Math.hypot(x-eye.x, a.y-eye.y, z-eye.z)
-      const show = a.visible && d < 48*reach && !overHorizon(x,z,1,a.y+1)
+      const show = a.visible && d < POLAR_SEEN*reach && !overHorizon(x,z,1,a.y+1)
       distances[i] = show ? d : Infinity
       if (!show) { close[i] = 0; continue }
       const rig = this.rigs[i]
