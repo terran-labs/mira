@@ -17,6 +17,7 @@ import { wrapDelta } from '../../../shared/wrap'
 import type { PlanetRecipe } from '../planetRecipes'
 import { ATMO_EYE_HEIGHT, FLAT_WORLD_RADIUS, atmoMarch, createAtmoState, planetarySkyRadiance, updateAtmoState, type AtmoState } from '../sky/planetaryAtmo'
 import { planetStarFrame } from '../sky/terminator'
+import { volcanicSky } from '../weather/volcanicSky'
 import { settingsForRecipe } from '../planetMap'
 import { generateTerrain, passesForWorld, terrainPassRunner, type TerrainData, type TerrainPass } from '../terrain/generate'
 import { TREE_STRIDE } from '../terrain/forest'
@@ -378,8 +379,9 @@ export function* farSkySteps(recipe: PlanetRecipe, at?: number | FarSkyAt, dome:
   const starlit = moonAmount(sun[1]) * (1 - clamp01(p.atmosphere!)) * num(recipe, 'sun.starlight', 0.38)
   const settled = num(recipe, 'sky.exposure', 0.3) * autoExposure(luminance(metered), num(recipe, 'sky.autoExposure', 0.8)) * (1 + 5 * starlit)
   const exposure = Number.isFinite(settled) && settled > 0 ? settled : 0.3
+  const look = Math.round(num(recipe, 'terrain.look', 0))
   const light = farLight(sun, p, { zenith, mean, exposure }, {
-    kind: num(recipe, 'terrain.kind', 0), look: Math.round(num(recipe, 'terrain.look', 0)), plain: when.plain === true, intensity: num(recipe, 'sun.intensity', 12), ambient: num(recipe, 'sun.ambient', 0.6),
+    kind: num(recipe, 'terrain.kind', 0), look, plain: when.plain === true, intensity: num(recipe, 'sun.intensity', 12), ambient: num(recipe, 'sun.ambient', 0.6),
     azimuth: num(recipe, 'sun.azimuth', 0), latitude: from.latitude, nightFill: num(recipe, 'sun.nightSkyFill', 0.38), fillSaturation: num(recipe, 'sky.fillSaturation', 1),
   })
   return {
@@ -387,7 +389,8 @@ export function* farSkySteps(recipe: PlanetRecipe, at?: number | FarSkyAt, dome:
       sun: [sun[0], sun[1], sun[2]], light, dome, zenith, toward, away: raw(h.away), side,
       fog: { toward: fogCap(raw(hs.toward)), away: fogCap(raw(hs.away)), side: fogCap(raw(hs.side)), mid: fogCap(raw(mid)) },
       exposure,
-      clouds: airless ? 0 : clamp01(num(recipe, 'weather.cloudCoverage', 0.15)),
+      // The seed and override choose which volcanic sky. All of them replace ordinary cloud.
+      clouds: airless || volcanicSky(look, 0, 0) ? 0 : clamp01(num(recipe, 'weather.cloudCoverage', 0.15)),
       stars: starsAt(recipe, sun, (known ? farHourOf(sun, num(recipe, 'sun.azimuth', 0), from.latitude) : from.hour) - from.east, clear),
     },
   }
