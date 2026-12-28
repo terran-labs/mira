@@ -1725,7 +1725,9 @@ export class ChaseCamera implements System {
       if (best.score === -Infinity) return
     }
     if (!reset && !manual && Math.abs(best.yaw) < 0.5) {
-      const time = blocked ? camRockPullTime.value : 0.42
+      // The view already smooths the drag. A second long spring over water
+      // can miss a shallow pool entirely and snap back at the horizon.
+      const time = blocked ? camRockPullTime.value : this.lookingUp && underwater ? 0.08 : 0.42
       const pitch = this.damp(this.escapePitch, best.pitch, this.escapeRates, 0, time, dt, false)
       const yaw = this.damp(this.escapeYaw, best.yaw, this.escapeRates, 1, time, dt, false)
       // Never ease through a wall. Accept the intermediate angle only if
