@@ -84,7 +84,7 @@ describe('a staged terrain rebuild', () => {
       grottos: { *rebuildSteps() {} },
       needsWaterLevelMap: () => false, buildSkyAccess() {}, refreshFauna() {},
       ...over,
-    }) as Pick<ProceduralTerrain, 'forEachSolidObstacleNear' | 'staticObstacles' | 'unseen' | 'spreadSlowWork' | 'buildsWithGround' | 'afterCamera'> & { sampler: HeightSampler; rebuildSteps(token: number, atOnce?: boolean): Generator<unknown> }
+    }) as Pick<ProceduralTerrain, 'forEachSolidObstacleNear' | 'staticObstacles' | 'unseen' | 'spreadSlowWork' | 'buildsWithGround' | 'afterCamera' | 'regenerate'> & { sampler: HeightSampler; rebuildSteps(token: number, atOnce?: boolean): Generator<unknown> }
   }
 
   /**
@@ -309,6 +309,24 @@ describe('a staged terrain rebuild', () => {
     unseen.hiding = false
     expect(unseen.wake(null, 0)).toBe(true)
     expect([made, solid()]).toEqual([3, 3])
+  }, 60_000)
+
+  it('finishes a setting change after the crossing times out even if pine shaders never answer', async () => {
+    await initPhysics()
+    let waiting = false, rebuilt = false
+    const trees = {
+      rebuild() { rebuilt = true },
+      *slowSteps() {
+        waiting = true
+        yield new Promise<void>(() => {})
+        // Stop here so the regression fails the test instead of spinning the test runner.
+      },
+    }
+    const t = page({ trees, building: 1, spreadsSlowWork: true })
+    t.spreadSlowWork(false)
+    t.regenerate()
+    expect(rebuilt).toBe(true)
+    expect(waiting).toBe(false)
   }, 60_000)
 
   // The far trees wait for their shaders. Not waited for, they were given up, and every tree stayed a full mesh out to the farthest.
