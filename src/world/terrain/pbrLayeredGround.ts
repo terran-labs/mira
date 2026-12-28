@@ -107,11 +107,15 @@ export const PHOTO_ROUGHEST = 0.4
 /**
  * The roughness a photograph leaves: its own (`photo`), held to what the generated ground under it (`own`) allows.
  * The floor of 0.3 never lies above the ground's own: over polished glass it spread the sun's highlight across a wall.
- * Written once for the shader and for the test.
+ * Where the ground is `wet`, 0 to 1, water lies over the grain and the ground keeps its own sheen: a photograph's
+ * roughness spread the low sun's narrow glint on wet sand until it was gone. Written once for the shader and for the test.
  */
-export function photoRoughness<T>(photo: T, own: T, min: (a: T, b: T | number) => T, max: (a: T, b: T | number) => T): T {
-  return min(max(photo, min(own, 0.3)), max(own, PHOTO_ROUGHEST))
+export function photoRoughness<T>(photo: T, own: T, wet: T, min: (a: T, b: T | number) => T, max: (a: T, b: T | number) => T, mix: (a: T, b: T, t: T) => T): T {
+  return mix(min(max(photo, min(own, 0.3)), max(own, PHOTO_ROUGHEST)), own, wet)
 }
+
+/** How much of a photograph's relief water takes away. With all of it left, a wet shore glittered in low sun. */
+const WET_FLATTENS = 0.7
 
 const LaidGround = struct({ colour: 'vec3', tilt: 'vec4', weight: 'float' }, 'LaidGround')
 
@@ -143,10 +147,8 @@ const TURNED: Plane = {
 
 export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroundLook, input: LayeredGroundInputs): LayeredGroundResult {
   const { p, pN, dpx, dpy, normal, aboveWater, big, mid, fine, bed, bedFade, bedsDrawn, natural, wet, generated, generatedRoughness, rich, zones } = input
-  /** A mapped shore left to the generated ground: photographs lie on ground cover and wall rock only. */
-  const ownShore = !!(zones && look.generatedShore)
   /** The roles in the order they are laid, each over the ones before it. */
-  const roles: readonly Role[] = ownShore ? [PACK_ROLE_COVER, PACK_ROLE_WALL] : [PACK_ROLE_COVER, PACK_ROLE_SHORE, PACK_ROLE_LOOSE, PACK_ROLE_WALL]
+  const roles: readonly Role[] = look.coverToWater ? [PACK_ROLE_COVER, PACK_ROLE_WALL] : [PACK_ROLE_COVER, PACK_ROLE_SHORE, PACK_ROLE_LOOSE, PACK_ROLE_WALL]
 
   const ground: GroundNode = Fn((): GroundNode => {
     // The generated colour and roughness are large graphs: evaluate each once, however many roles read it.
@@ -165,14 +167,14 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
 
     // Where each role lies. Edges are broken by the shared fields, never straight contour lines.
     const wall = smoothstep(look.wallSlope[0], look.wallSlope[1], slope.add(fields.y.mul(0.03)).add(fields.z.mul(0.015))).toVar()
-    const zone = zones ? vec4(zones.at(at, h, slope, mid)).toVar() : null
+    const zone = zones && !look.coverToWater ? vec4(zones.at(at, h, slope, mid)).toVar() : null
     const wetK = (zone ? max(float(wet), zone.z) : float(wet)).clamp(0, 1).toVar()
     /** How much of the photographs shows: all of it, unless the biome's bed is drowned in silt. */
     const clear = zones ? smoothstep(-zones.drowned, 0, h).toVar() : null
-    const weight = float(ownShore && zone ? float(natural).mul(max(wall, zone.w)) : natural).clamp(0, 1).toVar()
+    const weight = float(natural).clamp(0, 1).toVar()
     // A role wholly under a later one is not read: the ground cover first of all.
     const masks = new Map<Role, GroundNode>([[PACK_ROLE_WALL, wall]])
-    if (ownShore) masks.set(PACK_ROLE_COVER, select(wall.lessThan(1), 1, 0).toVar())
+    if (look.coverToWater) masks.set(PACK_ROLE_COVER, select(wall.lessThan(1), 1, 0).toVar())
     else {
       const scree = smoothstep(look.looseSlope[0], look.looseSlope[1], slope.add(fields.z.mul(0.02))).mul(look.looseStrength)
       const tideBand = smoothstep(look.tideRock[0], look.tideRock[0] + 0.8, h).mul(float(1).sub(smoothstep(look.tideRock[1] - 0.6, look.tideRock[1], h)))
@@ -216,8 +218,6 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
       const cut = max(up8.div(dot(up8, vec3(1))).sub(0.05), vec3(0)).toVar()
       const facing: GroundNode = cut.div(max(dot(cut, vec3(1)), 1e-4)).toVar()
 
-      // A wet shore is smoother, but never glassy: the material's own wet sheen still applies on top.
-      const damp = float(1).sub(wetK.mul(0.28)).toVar()
       const wetOwn = look.wetDarken > 0 ? float(1).sub(wetK.mul(look.wetDarken)).toVar() : null
       const laid = vec3(0).toVar(), laidTilt = vec4(0).toVar()
 
@@ -296,7 +296,7 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
               read(role, TURNED, close, warp.mul(0.12), { colour: second, seen: near.greaterThan(0), tilt: secondTilt })
               detail = mix(first, second, near).mul(even).toVar()
             }
-            tilted = vec4(secondTilt.xyz, secondTilt.w.mul(damp))
+            tilted = secondTilt
           }
           const grain: GroundNode = luma(detail).toConst()
 
@@ -319,7 +319,8 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
       }
       // Roads and pads keep the generated colour and roughness. Mixed here so those large graphs are read once.
       colour.assign(mix(gen, laid, weight))
-      tilt.assign(vec4(clear ? laidTilt.xyz.mul(clear) : laidTilt.xyz, mix(genRough, photoRoughness<GroundNode>(laidTilt.w, genRough, min, max), weight)))
+      const unflooded = float(1).sub(wetK.mul(WET_FLATTENS))
+      tilt.assign(vec4(laidTilt.xyz.mul(clear ? unflooded.mul(clear) : unflooded), mix(genRough, photoRoughness<GroundNode>(laidTilt.w, genRough, wetK, min, max, mix), weight)))
     })
     return LaidGround(colour, tilt, weight)
   })().toVar()

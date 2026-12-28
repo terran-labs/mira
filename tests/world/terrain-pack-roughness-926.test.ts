@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { photoRoughness } from '../../src/world/terrain/pbrLayeredGround'
 import { matteDielectricSpecular } from '../../src/world/terrain/vegBlend'
 
-const laid = (photo: number, own: number) => photoRoughness(photo, own, Math.min, Math.max)
+const laid = (photo: number, own: number, wet = 0) => photoRoughness(photo, own, wet, Math.min, Math.max, (a, b, t) => a + (b - a) * t)
 /** How much of the sky ground of this roughness mirrors, 0 to 1. */
 const sky = matteDielectricSpecular
 const steps = (from: number, to: number) => Array.from({ length: 21 }, (_, i) => from + (to - from) * i / 20)
@@ -21,6 +21,12 @@ describe('what a photograph does to the shine of the ground under it (#926)', ()
   it('leaves matt ground as matt as it was', () => {
     for (const own of steps(0.73, 1)) for (const photo of steps(0.73, 1)) {
       expect(sky(laid(photo, own)), `gravel ${photo} on ground ${own}`).toBe(0)
+    }
+  })
+
+  it('leaves wet sand its narrow glint of the sun', () => {
+    for (const own of steps(0.1, 0.3)) for (const photo of steps(0.3, 1)) {
+      expect(laid(photo, own, 1), `sand ${photo} on wet ground ${own}`).toBeCloseTo(own, 10)
     }
   })
 

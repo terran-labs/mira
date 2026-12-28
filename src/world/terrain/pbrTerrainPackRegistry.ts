@@ -24,7 +24,7 @@
  *    that stands out still shows its repeat on a phone: give that source a `calm` of 1.5, which softens such marks
  *    and leaves the averages alone. At 0.9 Desert's rock went as smooth as velvet.
  *  - A biome that maps its own ground names a `zones` entry (the Mire, `mireZones.ts`), and
- *    `generatedShore` keeps photographs off its shore.
+ *    `coverToWater` lets its ground cover run down to the water instead, as the Mire does until #919.
  */
 export type TerrainPbrPackId = 'alpine' | 'tropic' | 'mire' | 'mars' | 'volcanic' | 'desert'
 
@@ -100,8 +100,8 @@ export interface LayeredGroundLook {
    * shoreTop, looseSlope and tideRock are not read.
    */
   readonly zones?: 'mire'
-  /** With zones: loose rock and shore keep the generated ground, and their two layers are not read. */
-  readonly generatedShore?: true
+  /** Ground cover runs down to the water: the loose rock's and the shore's layers are not read, nor is a map of them. */
+  readonly coverToWater?: true
 }
 
 export type TerrainPackGround =
@@ -183,8 +183,8 @@ export const TERRAIN_PBR_PACKS: Readonly<Record<TerrainPbrPackId, TerrainPbrPack
         wetDarken: 0.55,
         // Crust on the loose layer, wet mud on the shore layer, turf on the cover layer (mireZones.ts).
         zones: 'mire',
-        // The cracked crust read as a dry lake bed; #919 gives this shore a generated mud of its own.
-        generatedShore: true,
+        // The cracked crust read as a dry lake bed, so moss runs down to the water until #919 brings a mud of its own.
+        coverToWater: true,
       },
     },
   },
