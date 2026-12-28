@@ -89,7 +89,7 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
   const elkHome = rankedHome(ctx, index < 0 ? [] : [true], () => [discs[0]])
   const bearHome = rankedHome(ctx, bears < 0 ? [] : [true], () => [discs[discs.length - 1]])
   const present = (bear: boolean) => (bear ? bearHome : elkHome).here
-  const stays: CastMember['stays'] = (after, _spared, untouched) => {
+  const stays: NonNullable<CastMember['stays']> = (after, _spared, untouched) => {
     ctx = { ...after, arrival: undefined }
     const elkLeft = elkHome.check(ctx, untouched), bearsLeft = bearHome.check(ctx, untouched)
     if (elkLeft || bearsLeft) {

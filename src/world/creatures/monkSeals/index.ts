@@ -227,7 +227,7 @@ function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Ge
     top.visible = false
     fields.gather()
   }
-  const stays: CastMember['stays'] = (next, _spared, untouched) => {
+  const stays: NonNullable<CastMember['stays']> = (next, _spared, untouched) => {
     ctx = next
     if (home.check(next,untouched)) leave()
     return true

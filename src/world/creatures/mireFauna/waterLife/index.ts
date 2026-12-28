@@ -92,7 +92,7 @@ export function* lilySteps(ctx: WorldFaunaContext) {
     }
   })
 
-  const stays: CastMember['stays'] = (after, _spared, untouched) => {
+  const stays: NonNullable<CastMember['stays']> = (after, _spared, untouched) => {
     ctx = after
     let left = false
     for (const home of homes) if (home.check(after,untouched)) left = true

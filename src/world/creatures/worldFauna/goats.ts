@@ -709,7 +709,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
     band = current ? bands.homes.indexOf(current) : -1
     if (band < 0) { hide(); if (bodies.done) batch.sync() }
   }
-  const stays: CastMember['stays'] = (after, _spared, untouched) => {
+  const stays: NonNullable<CastMember['stays']> = (after, _spared, untouched) => {
     ctx = { ...after, arrival: undefined }
     let left = false
     for (const place of places.homes) if (place.check(ctx, untouched)) left = true

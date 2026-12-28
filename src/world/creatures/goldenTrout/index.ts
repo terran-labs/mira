@@ -108,7 +108,7 @@ function* build(ctx: WorldFaunaContext, made: { drop(): void }) {
     const { view } = shore, r = shore.runs[0]
     return { ...view.aim, hx: r.dz, hz: -r.dx, about: () => ({ view, way: [], home: shore.x, hour: 15 }) }
   }
-  const stays: CastMember['stays'] = (after, _spared, untouched) => {
+  const stays: NonNullable<CastMember['stays']> = (after, _spared, untouched) => {
     ctx = { ...after, arrival: undefined }
     let left = false
     for (const home of homes) if (home.check(ctx, untouched)) left = true
