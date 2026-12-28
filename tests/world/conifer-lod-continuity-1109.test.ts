@@ -9,12 +9,15 @@ import {
   CONIFER_VARIANTS,
   ConiferForest,
   coniferHandoverBand,
+  desktopPineShoots,
   type PlantedConifer,
 } from '../../src/world/terrain/conifers/coniferForest'
 import {
   frameBasis,
   impostorGeometry,
   impostorMaterial,
+  lastPictureMip,
+  pictureExtent,
   type ImpostorAtlas,
   type TwigEdges,
 } from '../../src/world/terrain/conifers/coniferImpostor'
@@ -51,6 +54,24 @@ const twigs: TwigEdges = {
 }
 
 describe('conifer LOD handover continuity (#1109) and twig-edge shader budgets (#1256)', () => {
+  it.each([64, 80])('keeps the neighbouring trunk out of the top of a %i texel picture (#1136)', frame => {
+    const last = lastPictureMip(frame)
+    const edge = (1 - pictureExtent(frame)) / 2
+    expect(edge * frame).toBeCloseTo(1)
+    for (let i = 0; i <= last * 4; i++) {
+      const level = i / 4
+      const margin = Math.max(edge, 0.5 * 2 ** Math.ceil(level) / frame)
+      // Even the soft twig sample (level one near the tree) must have
+      // its two bilinear taps inside this frame in both bracketing mips.
+      for (const mip of [Math.floor(level), Math.ceil(level), Math.max(1, Math.ceil(level))]) {
+        const rows = frame / 2 ** mip
+        expect(Number.isInteger(rows)).toBe(true)
+        expect(margin * rows - 0.5).toBeGreaterThanOrEqual(-1e-9)
+        expect((1 - margin) * rows - 0.5).toBeLessThanOrEqual(rows - 1 + 1e-9)
+      }
+    }
+  })
+
   it('keeps the foot and top at their projected heights when looking up at a distant tree', () => {
     const heights = pictured.map(def => {
       const { base, detail, far } = growVariant(def, false)
@@ -150,6 +171,37 @@ describe('conifer LOD handover continuity (#1109) and twig-edge shader budgets (
       }
     } finally {
       mesh.geometry.dispose()
+      material.dispose()
+    }
+  })
+
+  it('keeps the pine trunk fixed and the desktop shoot shader valid on both backends', () => {
+    const { base, detail } = growVariant(pictured.find(v => v.form === 'sierraPine')!, true)
+    const tree = desktopPineShoots(base)
+    const material = coniferMaterial(map, { fade: true })
+    const mesh = new THREE.InstancedMesh(tree, material, 2)
+    mesh.setColorAt(0, new THREE.Color())
+    try {
+      const shift = tree.getAttribute('pineShoot'), leaf = tree.getAttribute('leaf')
+      let moved = 0
+      for (let i = 0; i < shift.count; i++) {
+        const offset = Math.hypot(shift.getX(i), shift.getY(i), shift.getZ(i))
+        if (offset === 0) continue
+        expect(Number.isFinite(offset) && leaf.getX(i) === 1).toBe(true)
+        moved++
+      }
+      expect(moved).toBeGreaterThan(0)
+      expect(tree.index!.count).toBe(base.index!.count)
+      console.info('Desktop Sierra pine', tree.index!.count / 3, 'triangles and', moved / 4, 'shoots')
+      for (const [Builder, lang] of [[THREE.WGSLNodeBuilder, 'wgsl'], [THREE.GLSLNodeBuilder, 'glsl']] as const) {
+        const { vertex, fragment } = buildStages(mesh, Builder)
+        expect(shaderScopeErrors(vertex, fragment, lang)).toEqual([])
+        expect(vertex).toContain('pineShoot')
+      }
+    } finally {
+      tree.dispose()
+      base.dispose()
+      detail?.dispose()
       material.dispose()
     }
   })
