@@ -523,14 +523,15 @@ export const sierraUndergrowth = defineParam({
 })
 
 /**
- * Alpine's olive grass (#1080). The lake meadow's blades were a darker, colder green than the turf they stand in, on
- * soil darkened to match them. 0 is that look. 1 brings the average blade to OLIVE_BLADE and halves how far the soil
- * under it is darkened. Every blade is multiplied by the same colour, so dry, middling and moist ground still differ.
- * Fitted to the paint of the lake meadow's own clumps and swards, so it is for them alone: other plants, other worlds
- * and Alpine worlds from before the lake valley do not read it.
+ * Alpine's olive grass (#1080), chosen by the owner on 27 December 2026. The lake meadow's blades were a darker, colder
+ * green than the turf they stand in, on soil darkened to match them. 1, the default, brings the average blade to
+ * OLIVE_BLADE and halves how far the soil under it is darkened. 0 is the look before it. Every blade is multiplied by
+ * the same colour, so dry, middling and moist ground still differ. A room or a saved world that never names it gets the
+ * olive. Fitted to the paint of the lake meadow's own clumps and swards, so it is for them alone: other plants, other
+ * worlds and Alpine worlds from before the lake valley do not read it.
  */
 export const grassTone = defineParam({
-  id: 'terrain.grassTone', label: 'Alpine olive grass', group: 'Terrain', scope: 'world', default: 0, min: 0, max: 1, step: 0.05,
+  id: 'terrain.grassTone', label: 'Alpine olive grass', group: 'Terrain', scope: 'world', default: 1, min: 0, max: 1, step: 0.05,
 })
 /**
  * Linear red, green and blue on the blade's own paint. Above 1 lifts it: plant tints are floats from here to the shader.
@@ -538,10 +539,10 @@ export const grassTone = defineParam({
  * shadow, which grass does not take: they read 1.3 times the shaded ground, and 1.25 is the limit.
  */
 export const OLIVE_BLADE = [0.975, 0.7125, 1.2] as const
-/** What today's greens average, counted from the grass planted at twelve places: revised lake worlds, then the first ones. */
+/** What the greens before it average, counted from the grass planted at twelve places: revised lake worlds, then the first ones. */
 const MEADOW_GREEN = [[0.5208, 0.651, 0.3981], [0.7253, 0.8203, 0.5393]] as const
 const NO_SHADE = new THREE.Color(1, 1, 1)
-/** `setTint` for the lake meadow's grass, then `olive` over it. Without one the tint is today's. */
+/** `setTint` for the lake meadow's grass, then `olive` over it. Without one the tint is the green before it. */
 function setGrassTint(plant: Plant, hex: number, vary: number, hash: number, olive: readonly number[] | null): void {
   setTint(plant, hex, vary, hash)
   if (!olive) return
@@ -4342,7 +4343,7 @@ export class GroundCover implements System {
   private lakeWorld = false
   private plantedMeadowGrass = 1
   private plantedSierraUnder = 1
-  private plantedGrassTone = 0
+  private plantedGrassTone = 1
 
   private slidersChanged(): boolean {
     return groundCover.value !== this.plantedCover
