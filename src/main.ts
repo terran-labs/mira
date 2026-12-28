@@ -19,7 +19,7 @@ import { initializeFrozenResources } from './core/frozenResources'
 import { ResumeSession, RESUME_KEY } from './core/resume'
 import { applyStartWorld, refuseNewerLink } from './core/startWorld'
 import { createWorldEntry, freshVehicle, headingOf, seatAfterRebuild, settleAfterReshape } from './core/worldEntry'
-import { applyPlanet, currentPlanet, encodeWorld, freshAlpineWorldCode, randomSeed } from './world/planets'
+import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, freshAlpineWorldCode, randomSeed } from './world/planets'
 import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
 import { lobbyTwinsEnabled } from './core/twinPreview'
 import { privateTwinURL } from './ui/galaxy/privateTwinInvite'
@@ -28,7 +28,7 @@ import { canonicalNameSeed, canonicalSeed, joinRoom, namesItsOwnWorld, proposesN
 import { createdPublicRoom, exactPublicRoom, publicRoomAddress } from '../shared/publicRooms'
 import { createPublicWorld, publicWorldClaim, resolvePublicWorldLink } from './net/publicWorlds'
 import { twinWorldCode } from './ui/galaxy/twinActions'
-import { ParallelUniverses, gameOnScreen, holdVeil, moveVeilLine } from './ui/parallelUniverse'
+import { ParallelUniverses, gameOnScreen, holdVeil, moveVeilLine, nextPlanetLine } from './ui/parallelUniverse'
 import { PageLifecycle } from './core/lifecycle'
 import { PauseState, type PauseControl } from './core/pause'
 import { cssGlassLine, glassShaderSelected, liquidEligible, liquidSelected, restoreGlassMaterial, liquidQualityHint, setGlassForVisit } from './ui/glassMaterial'
@@ -93,6 +93,7 @@ import { LobbyAddress } from './ui/LobbyAddress'
 import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from './core/roomAddress'
 import { botIdentity, generateName } from './ui/data/names'
 import { attachGameShell, createLobby } from './ui/Shell'
+import { bootLoading } from './ui/LoadingScreen'
 import { readVehicleChoice, tintFor } from './ui/VehicleChoice'
 import { type VehicleKind, VEHICLE_KINDS, canonicalVehicleKind, createVehicle } from './vehicles'
 import { buggyTemplateSteps } from './vehicles/skins/MiraBuggySkin'
@@ -265,7 +266,10 @@ async function main(): Promise<void> {
   setScatterKeepOutSource(() => keepOutFor(buildKey(), roomHumans(), roomBuild))
   // The world to open is known: have the terrain worker generate its ground while the renderer and
   // physics start, and build the rest behind the lobby a piece at a time (#866).
-  const firstWorld = new FirstWorld()
+  // A reload into a saved world and ?autoplay=1 enter as soon as they can: nobody uses the lobby.
+  const straightIn = Boolean(saved || recoveredRoom || query.has('autoplay'))
+  const firstWorld = new FirstWorld(straightIn && !localView && !query.has('forge'))
+  if (firstWorld.standstill) bootLoading?.keep(firstWorld.standstill)
   // Keep the original entry/resume URL until all startup consumers have read it.
   // Record an invite/room-link arrival before LobbyAddress cleans ?room=lobby from the bar (#252).
   if (!reloaded) recordRoomEntry(location.search)
@@ -462,8 +466,7 @@ async function main(): Promise<void> {
       const key = `${planet}:${seed}:${name}`
       return { sculpt: landFor(key), paths: pathsFor(key), scatter: scatterFor(key), keepOut: keepOutFor(key) }
     }
-    // A reload into a saved world and ?autoplay=1 enter as soon as they can: nobody uses the lobby.
-    if (saved || recoveredRoom || query.has('autoplay')) firstWorld.hurry()
+    if (straightIn) firstWorld.hurry()
     terrain = await firstWorld.build(game, terrainSteps)
     await firstWorld.gap()
     // Graphics levels thin out distant terrain on weaker devices.
@@ -1047,12 +1050,12 @@ async function main(): Promise<void> {
           shell.showRoomNotice(message === ROOM_FULL_STATUS ? 'That public world is full.' : message, actions)
         } else if (!universes.onJoinStatus(message)) shell.showRoomNotice(message, [])
       },
-      onWelcome: () => {
+      onWelcome: movedTo => {
         if (joinedRoom && (proposeAlpineCreation || createdPublicRoom(joinedRoom)?.recipeId === 'alpine')) {
           // Welcome carries the established room's version, even when an old invite omitted it.
           lobbyAddress.showPlay(joinedRoom, encodeWorld())
         }
-        universes.onWelcome()
+        universes.onWelcome(nextPlanetLine(movedTo, currentPlanet(), currentWorldName(), worldNameSeed.value))
       },
       restoreArrivalPose: offline => linkStart.orSaved(() => !preparedArrival && sessionResume?.restoreOnEntry(offline) === true),
       arrivalStart,

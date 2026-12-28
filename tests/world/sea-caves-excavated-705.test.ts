@@ -247,11 +247,23 @@ describe('Terrain-excavated underwater sea caves and coastal tide-grottos (#705 
       expect(physics.colliders.len()).toBe(0)
 
       // Visit every cavern sequentially: built near volumes & Rapier colliders stay capped at NEAR_LRU_CAP (4).
+      const checked = new WeakSet<THREE.BufferGeometry>()
       for (let i = 0; i < cavernsList.length; i++) {
         const c = cavernsList[i]
         cam.position.set(c.centreX, c.y + 4, c.centreZ)
         caverns.syncColliders(c.centreX, c.centreZ)
         caverns.update()
+        // Include the final collar blend at both distances, before the next visit evicts this cave.
+        scene.traverse(o => {
+          if (!(o instanceof THREE.Mesh) || o.material !== rock.material || o.name.startsWith('cavern-dripstone-')) return
+          const geo = o.geometry as THREE.BufferGeometry
+          if (checked.has(geo)) return
+          checked.add(geo)
+          const data = geo.getAttribute('cavernData')
+          let min = Infinity
+          for (let v = 0; v < data.count; v++) min = Math.min(min, data.getX(v))
+          expect(min, o.name).toBeGreaterThanOrEqual(0)
+        })
         expect(caverns.nearBuiltCount).toBeLessThanOrEqual(NEAR_LRU_CAP)
         expect(caverns.solidCaves).toBeLessThanOrEqual(NEAR_LRU_CAP)
       }
@@ -271,30 +283,50 @@ describe('Terrain-excavated underwater sea caves and coastal tide-grottos (#705 
       caverns.syncColliders(eggCavern!.centreX, eggCavern!.centreZ)
       caverns.update()
       scene.traverse(o => expect(o.userData.easterEggMotif).toBeUndefined())
-      const mesh = caverns.wonderMeshes().flatMap(group => group.levelMeshes)[0]
-      expect(mesh).toBeDefined()
-      const geo = mesh.geometry
-      const baseMat = new THREE.MeshStandardNodeMaterial()
-      const baseMesh = new THREE.Mesh(geo, baseMat)
-      try {
-        for (const f16 of [true, false]) {
-          shaderF16Enabled.value = f16
-          const baseWgsl = buildStages(baseMesh, THREE.WGSLNodeBuilder)
-          const baseTexCount = (baseWgsl.fragment.match(/@binding\(\d+\)[^;]*texture_/g) ?? []).length
-          const wgsl = buildStages(mesh, THREE.WGSLNodeBuilder)
-          expect(shaderScopeErrors(wgsl.vertex, wgsl.fragment, 'wgsl'), `wgsl f16=${f16}`).toEqual([])
-          // #772: zero extra sampled texture bindings beyond a bare MeshStandardNodeMaterial.
-          const texCount = (wgsl.fragment.match(/@binding\(\d+\)[^;]*texture_/g) ?? []).length
-          expect(texCount, `wgsl f16=${f16} extra sampled textures`).toBe(baseTexCount)
-          // #775: zero loops in dripstone shader.
-          expect(wgsl.fragment).not.toMatch(/\b(for|loop)\s*[({]/)
-          // Curved-planet deformation (`applyCurve(mat)`) wired into vertex stage.
-          expect(wgsl.vertex).toMatch(/nodeUniform|curve|invR/i)
+      // 27 December 2026, #775. Decoration must not compile an expensive
+      // shader in play. The roof already loops over rock and ground colour.
+      // Dripstone must reuse that exact material and vertex layout, while
+      // the separate mineral finds shader must still have no loops.
+      const meshes = caverns.wonderMeshes().flatMap(group => group.levelMeshes)
+      const stones = meshes.filter(m => m.name.startsWith('cavern-dripstone-'))
+      const finds = meshes.filter(m => m.geometry.hasAttribute('findAttr'))
+      expect(stones.length).toBeGreaterThan(0)
+      expect(finds.length).toBeGreaterThan(0)
+      expect(stones.length + finds.length).toBe(meshes.length)
+      const roofs = scene.getObjectsByProperty('name', 'cavern-rock-1m') as THREE.Mesh[]
+      const layout = (g: THREE.BufferGeometry) => Object.entries(g.attributes).map(([name, a]) =>
+        [name, a.itemSize, a.array.constructor.name, a.normalized])
+      for (const stone of stones) {
+        const roof = roofs.find(m => m.userData === stone.userData)
+        expect(roof).toBeDefined()
+        expect(stone.material).toBe(rock.material)
+        expect(layout(stone.geometry)).toEqual(layout(roof!.geometry))
+        expect(stone.geometry.index?.array.constructor).toBe(roof!.geometry.index?.array.constructor)
+      }
+      for (const find of finds) expect(find.material).toBe(finds[0].material)
+      for (const mesh of [stones[0], finds[0]]) {
+        const geo = mesh.geometry
+        const baseMat = new THREE.MeshStandardNodeMaterial()
+        const baseMesh = new THREE.Mesh(geo, baseMat)
+        try {
+          for (const f16 of [true, false]) {
+            shaderF16Enabled.value = f16
+            const baseWgsl = buildStages(baseMesh, THREE.WGSLNodeBuilder)
+            const baseTexCount = (baseWgsl.fragment.match(/@binding\(\d+\)[^;]*texture_/g) ?? []).length
+            const wgsl = buildStages(mesh, THREE.WGSLNodeBuilder)
+            expect(shaderScopeErrors(wgsl.vertex, wgsl.fragment, 'wgsl'), `wgsl f16=${f16}`).toEqual([])
+            // #772: zero extra sampled texture bindings beyond a bare MeshStandardNodeMaterial.
+            const texCount = (wgsl.fragment.match(/@binding\(\d+\)[^;]*texture_/g) ?? []).length
+            expect(texCount, `wgsl f16=${f16} extra sampled textures`).toBe(baseTexCount)
+            if (mesh === finds[0]) expect(wgsl.fragment).not.toMatch(/\b(for|loop)\s*[({]/)
+            // Curved-planet deformation (`applyCurve(mat)`) wired into vertex stage.
+            expect(wgsl.vertex).toMatch(/nodeUniform|curve|invR/i)
+          }
+          const glsl = buildStages(mesh, THREE.GLSLNodeBuilder)
+          expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl'), 'glsl').toEqual([])
+        } finally {
+          baseMat.dispose()
         }
-        const glsl = buildStages(mesh, THREE.GLSLNodeBuilder)
-        expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl'), 'glsl').toEqual([])
-      } finally {
-        baseMat.dispose()
       }
     } finally {
       caverns.dispose()

@@ -9,7 +9,8 @@ import type { TerrainData } from '../generate'
 import type { TerrainWorkerLike } from '../terrainWorkerClient'
 import type { CavernPlacement } from './cavernShape'
 import type { CavernVolume } from './cavernVolume'
-import type { CaveFull, CaveMessage, CavesOver } from './caveWorkerJob'
+import type { CaveFull, CaveMessage, CavesFromPage, CavesOver } from './caveWorkerJob'
+import { realHoleState, serializeRealHoleState } from './realHoles'
 
 /** A worker that has said nothing at all for this long (ms) is not waited for. */
 export const CAVES_SILENT_MS = 2000
@@ -19,6 +20,37 @@ let requests = 0
 export function nextCaveRequest(): number { return ++requests }
 
 export class WorkerCaves {
+  /** Let the first picture paint before copying heights. Entry never waits for this callback. */
+  static afterReload(data: TerrainData, start: (ground: TerrainData) => void): void {
+    if (!data.caverns?.length || typeof requestAnimationFrame === 'undefined') return
+    requestAnimationFrame(() => {
+      if (typeof requestIdleCallback === 'function') requestIdleCallback(() => start(data), { timeout: 500 })
+      else setTimeout(() => start(data))
+    })
+  }
+
+  /** postMessage copies the heights once. Keep the live arrays on the page and omit unrelated maps. */
+  static forGround(worker: TerrainWorkerLike, data: TerrainData): WorkerCaves | null {
+    const { seed, settings, size, resolution, cell, heights, layout, caverns } = data
+    const empty = new Float32Array(0)
+    const ground: TerrainData = {
+      seed, settings, size, resolution, cell, heights, layout, caverns,
+      volcanic: empty, roadDist: empty, trees: empty, roads: [], vents: [], timings: {},
+      lava: { lake: null, rivers: [], pools: [] },
+    }
+    const holes = realHoleState(data), caves = nextCaveRequest()
+    const client = new WorkerCaves(worker, caves, data, false)
+    try {
+      worker.postMessage({ kind: 'cavesFromPage', caves, ground,
+        holes: holes ? { ...serializeRealHoleState(holes), owned: new Uint8Array(0) } : undefined,
+      } satisfies CavesFromPage)
+      return client
+    } catch {
+      client.stop()
+      return null
+    }
+  }
+
   private readonly made = new Map<number, CavernVolume>()
   /** The caves still to come that nobody has built meanwhile. */
   private readonly coming: Set<number>
@@ -28,8 +60,8 @@ export class WorkerCaves {
   private heard = performance.now()
   private open = true
 
-  constructor(private readonly worker: TerrainWorkerLike, private readonly caves: number, private readonly ground: TerrainData) {
-    this.coming = new Set((ground.caverns ?? []).keys())
+  constructor(private readonly worker: TerrainWorkerLike, private readonly caves: number, private readonly ground: TerrainData, expectFar = true) {
+    this.coming = new Set(expectFar ? ground.caverns?.keys() : undefined)
     worker.addEventListener('message', this.hear)
     worker.addEventListener('error', this.stop)
   }
