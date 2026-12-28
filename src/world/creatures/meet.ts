@@ -1343,9 +1343,30 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
     const portrait = (aspect ?? MEET_ASPECT) < 1
     const back = lilies ? (portrait ? 2.25 : 1.42) : portrait ? 6.1 : 2.95
     const aim = first.y + (first.tall ?? 1) * .5
+    // In portrait the two ends of an arc fit side by side from just
+    // above the pond. Stand across the midpoint between lips and flower.
+    // Both fish take their turns on the room clock, at most 10 s apart.
+    if (portrait && animal === 'archerfish') {
+      const water = about.pool.water
+      const tx = first.x+.57*first.hx, tz = first.z+.57*first.hz
+      const span = Math.max(2.55,1.04/(aspect ?? MEET_ASPECT))
+      for (const side of [1,-1]) {
+        const x = near(tx-side*first.hz*span), z = near(tz+side*first.hx*span)
+        const y = Math.max(water+.57,ground.liquidHeightAt(x,z)+.28,ground.heightAt(x,z)+LINK_POSE_CLEAR)
+        const eye = {x,y,z}
+        if (!Number.isFinite(y) || y > water+1.3 || off(park,eye) < CROWD_LENS || off(park,eye) > LINK_POSE_FAR ||
+            others.some(p => off(p,eye) < CROWD_LENS) || ground.clear?.(x,z,LINK_POSE_GIRTH) === false ||
+            !sight(ground,eye,first,aim-first.y,LINK_POSE_GIRTH)) continue
+        spot.pose = { ...eye, yaw:Math.atan2(-side*first.hz,side*first.hx), pitch:Math.atan2(water+.18-y,span),
+          near:NEAR, still:1, fixed:true }
+        spot.seen = true
+        break
+      }
+    }
     // Look in from the calf's side first. Test the whole line to the
     // swimmer and keep the lens over the bed, clear of rocks and hulls.
     for (const angle of [portrait ? .9 : 1.3, portrait ? 1.3 : .94, 1.8, -.95, -1.5, .4, -2.3, 2.5, 0, Math.PI]) {
+      if (spot.pose) break
       const yaw = Math.atan2(first.hx, first.hz) + angle
       const x = near(first.x + back * Math.sin(yaw)), z = near(first.z + back * Math.cos(yaw))
       const surface = ground.liquidHeightAt(x, z)
@@ -1360,7 +1381,8 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
       break
     }
     const beside = seats.filter(p => off(p, park) >= APART && free(p)).slice(0, 6).map(({ x, z }) => ({ x, z }))
-    if (lilies) return reply(first, spot, spot.pose ? 'under the lilies' : 'on the bank by the lilies', animal, about, beside)
+    if (lilies) return reply(first, spot, !spot.pose ? 'on the bank by the lilies'
+      : spot.pose.y > about.pool.water ? 'by the hanging flower' : 'under the lilies', animal, about, beside)
     return reply(first, spot, spot.pose ? 'underwater beside the manatees' : 'on the bank by the manatees', animal, about, beside)
   }
   // A second look under the lifting cover is already at the animal. Looking ten seconds

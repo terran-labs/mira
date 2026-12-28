@@ -14,8 +14,9 @@ export const PERIOD = 24
 export const SHRIMP = 24
 const beat = 2*PI/PERIOD
 // The same curves carry the moss and the feet that pick at it.
-export const moss = (x: number, row: number) => -.61+.042*cos(3*x+row)+.025*sin(6*x-row)
-export const lane = (x: number, row: number) => (row-1.5)*.36+.083*sin(3*x+.63*row)
+export const moss = (x: number, row: number) =>
+  -.625+.081*cos(2.6*x+2*row)+.027*sin(5*x-row)+.036*x*cos(row*3)
+export const lane = (x: number, row: number) => (row-1.5)*(.386+.032*x)+.114*sin(3*x+.5*row)
 const plan = CREATURE_PLANS.mireWater
 
 /** The moving wheel and a parked bonnet are separate invitations. A welcome,
@@ -169,7 +170,9 @@ export function lilySwim(group: number) {
       a.act = ramp(a.time,-1,-.09)*(1-ramp(a.time,.86,1.55))
       a.length = .30-.012*side
       const atLip = p.water-.069*a.length/.30
-      const y = mix(p.water-.155+.024*cos(pulse),atLip,a.act)
+      // Leave space for a trough over the dorsal fin. Only the rising
+      // mouth breaks the surface when the fish waters the flower.
+      const y = mix(p.water-.245+.017*cos(pulse),atLip,a.act)
       depthBelow(p,a,y,cars)
       if (y-a.y > .012 || !a.visible) a.time = -10
     }

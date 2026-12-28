@@ -20,6 +20,7 @@ import { archerfish } from './archerfish'
 import { glowShrimp } from './glowShrimp'
 import { lilySwim, SHRIMP } from './motion'
 import { lilyPools, RANGE, SCHOOL, type Pool } from './pool'
+import { ramp } from './skin'
 import { waterPlay } from './spray'
 
 function scales(id: string, near: number, middle: number) {
@@ -34,7 +35,7 @@ const scalesSkin = {form:archerfish,name:'Archerfish',centimetres:30,glass:false
 function resident(p: Pool, i: number) {
   const cloud: WildlifeMark = {kind:'glow-shrimp',x:p.x,z:p.z,groupId:2*i}
   const school: WildlifeMark = {kind:'archerfish',x:p.x+p.dx*SCHOOL,z:p.z+p.dz*SCHOOL,groupId:2*i+1}
-  const group = {...cloud,y:p.water-.46}, trio = {...school,y:p.water-.137}
+  const group = {...cloud,y:p.water-.46}, trio = {...school,y:p.water-.245}
   return {p, cloud,school,swim:lilySwim(i),group:()=>group,trio:()=>trio}
 }
 
@@ -110,7 +111,12 @@ export function* lilySteps(ctx: WorldFaunaContext) {
       if (base.distanceTo(eye) > RANGE*reach) continue
       top.visible = true
       const night = chorus(now,p.x,p.size)
-      shrimp.lamp.value.copy(amber).multiplyScalar(1 + night*(.37+.33*Math.sin((now+p.phase)*Math.PI/3)))
+      // From a low seat the reflected sky swamps a lamp just two pixels
+      // wide. Compensate only across the surface at night, smoothly with
+      // distance. A diver beside the same cloud sees its ordinary light.
+      const across = ramp(eye.y-water,0,.65)*ramp(base.distanceTo(eye),4,12)
+      const pulse = Math.sin((now+p.phase)*Math.PI/3)
+      shrimp.lamp.value.copy(amber).multiplyScalar(1 + night*(.37+.33*pulse+across*(11+3*pulse)))
       shrimp.sync(swim.shrimp,eye,data.size,dt,reach)
       fish.sync(swim.fish,eye,data.size,dt,reach)
       play.update(p,swim.fish,fish,base,night)

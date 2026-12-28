@@ -8,28 +8,27 @@ import { SCHOOL, type Pool } from './pool'
 import { mix, ramp } from './skin'
 
 const { max, min, sin, cos, PI, exp } = Math
-const SIDES = 6
 const V = T.Vector3
 
 /** Two streams of vertices, one on each side of the surface. They share
  * one material. The rings and drops reuse the same storage every frame. */
-function ribbons(material: T.MeshBasicNodeMaterial, side: 'above' | 'below', capacity: number) {
+function ribbons(material: T.MeshBasicNodeMaterial, side: 'above' | 'below', capacity: number, sides: number) {
   const g = new T.BufferGeometry(), mesh = new T.Mesh(g,material)
   mesh.name = side === 'above' ? 'Archerfish water and flowers' : 'Mossy lily roots'
   mesh.frustumCulled = mesh.visible = false
   mesh.renderOrder = side === 'above' ? 2 : -1
   registerAcrossWater(mesh,side)
-  const position = new T.BufferAttribute(new Float32Array(capacity*SIDES*3),3).setUsage(T.StreamDrawUsage)
-  const color = new T.BufferAttribute(new Float32Array(capacity*SIDES*4),4).setUsage(T.StreamDrawUsage)
-  const index = new T.BufferAttribute(new Uint16Array(capacity*SIDES*6),1).setUsage(T.StreamDrawUsage)
+  const position = new T.BufferAttribute(new Float32Array(capacity*sides*3),3).setUsage(T.StreamDrawUsage)
+  const color = new T.BufferAttribute(new Float32Array(capacity*sides*4),4).setUsage(T.StreamDrawUsage)
+  const index = new T.BufferAttribute(new Uint16Array(capacity*sides*6),1).setUsage(T.StreamDrawUsage)
   g.setAttribute('position',position)
   g.setAttribute('color',color)
   g.setIndex(index)
   g.setDrawRange(0,3)
-  for (let n=0; n<capacity*SIDES; n+=2*SIDES) for (let i=0; i<SIDES; i++) {
-    const j = n+(i+1)%SIDES, k = n+i, at = n*3+i*6
-    index.setXYZ(at,k,j,k+SIDES)
-    index.setXYZ(at+3,k+SIDES,j,j+SIDES)
+  for (let n=0; n<capacity*sides; n+=2*sides) for (let i=0; i<sides; i++) {
+    const j = n+(i+1)%sides, k = n+i, at = n*3+i*6
+    index.setXYZ(at,k,j,k+sides)
+    index.setXYZ(at+3,k+sides,j,j+sides)
   }
   let n = 0
   const axis = new V(), across = new V(), up = new V()
@@ -42,23 +41,54 @@ function ribbons(material: T.MeshBasicNodeMaterial, side: 'above' | 'below', cap
     up.crossVectors(axis,across).normalize()
     across.crossVectors(up,axis)
     const red = (rgb>>16)/255, green = ((rgb>>8)&255)/255, blue = (rgb&255)/255
-    for (let i=0; i<SIDES; i++) {
-      const c = cos(i*2*PI/SIDES), s = sin(i*2*PI/SIDES)
+    for (let i=0; i<sides; i++) {
+      const c = cos(i*2*PI/sides), s = sin(i*2*PI/sides)
       const x = c*across.x+s*up.x, y = c*across.y+s*up.y, z = c*across.z+s*up.z
       const f = light*(.76+.22*y-.15*x+.13*z)
       position.setXYZ(n+i,p.x+x*r,p.y+y*r,p.z+z*r)
-      position.setXYZ(n+i+SIDES,q.x+x*end,q.y+y*end,q.z+z*end)
+      position.setXYZ(n+i+sides,q.x+x*end,q.y+y*end,q.z+z*end)
       color.setXYZW(n+i,red*f,green*f,blue*f,alpha)
-      color.setXYZW(n+i+SIDES,red*f,green*f,blue*f,alpha)
+      color.setXYZW(n+i+sides,red*f,green*f,blue*f,alpha)
     }
-    n += SIDES*2
+    n += sides*2
+  }
+  // Carry a smooth ring along the whole root. Each adjacent span shares
+  // the same edge and the same shading at the bend, including at the rim.
+  const here = new V(), prev = new V(), next = new V()
+  function vine(steps: number, path: (v: T.Vector3, u: number) => number, light: number, mossy: boolean) {
+    for (let k=0; k<=steps; k++) {
+      const u = k/steps
+      const radius = path(here,u)
+      path(prev,max(0,u-.001))
+      path(next,min(1,u+.001))
+      axis.subVectors(next,prev).normalize()
+      if (!k) across.set(0,0,1)
+      up.crossVectors(axis,across).normalize()
+      across.crossVectors(up,axis)
+      for (let j=0; j<sides; j++) {
+        const angle = j*2*PI/sides, c = cos(angle), s = sin(angle)
+        const x = c*across.x+s*up.x, y = c*across.y+s*up.y, z = c*across.z+s*up.z
+        const grain = .056*sin(5*angle+13*u)+.027*cos(3*angle-23*u)
+        const r = radius*(1+grain)
+        const green = mossy ? ramp(y+.28*cos(u*25+angle),-.3,.75) : .52
+        const f = light*(.54+.32*y-.15*x+.096*z+grain)*(.56+.44*ramp(here.y,-1.65,-.46))
+        const at = n+j
+        position.setXYZ(at,here.x+r*x,here.y+r*y,here.z+r*z)
+        color.setXYZW(at,(.195+.059*green)*f,(.088+.323*green)*f,(.042+.031*green)*f,1)
+        if (k && k<steps) {
+          position.copyAt(at+sides,position,at)
+          color.copyAt(at+sides,color,at)
+        }
+      }
+      n += (k && k<steps) ? 2*sides : sides
+    }
   }
   function end() {
     g.setDrawRange(0,n*3)
     position.needsUpdate = color.needsUpdate = true
     n = 0
   }
-  return { mesh,strip,end,dispose() {
+  return { mesh,strip,vine,end,dispose() {
     unregisterAcrossWater(mesh)
     mesh.removeFromParent()
     retire(mesh)
@@ -71,7 +101,8 @@ export function waterPlay(parent: T.Group, bed: (x: number,z: number) => number)
   material.name = 'Mire droplets'
   material.forceSinglePass = true
   applyCurve(material)
-  const air = ribbons(material,'above',544), roots = ribbons(material,'below',416)
+  // 4 roots with 40 spans and 2 tendrils of 7 spans apiece, plus the flower stalk.
+  const air = ribbons(material,'above',544,6), roots = ribbons(material,'below',2*(4*(40+2*7)+16),14)
   const meshes = [roots.mesh,air.mesh]
   parent.add(...meshes)
   const a = new V(), b = new V(), mouth = new V(), tip = new V(), start = new V()
@@ -165,23 +196,32 @@ export function waterPlay(parent: T.Group, bed: (x: number,z: number) => number)
   }
 
   function plant(p: Pool) {
-    roots.strip(a.set(1.46,p.foot-p.water-.08,-1.18),b.set(1.46,.01,-1.18),.029,.017,0x34501a,1,light)
+    // The two shoots above the water fork from one stalk rooted in the bed.
+    roots.vine(16,(v,u) => {
+      v.set(1.46-.16*sin(PI*u),mix(p.foot-p.water-.12,.01,u),-1.18+.08*sin(2*PI*u))
+      return .017+.025*(1-u)**3+.003*sin(9*u)
+    },light,false)
     for (let row=0; row<4; row++) {
-      const anchor = lane(-1,row)
-      a.set(-.36,-.03,anchor*.63)
-      for (let j=1; j<=6; j++) {
-        const u = j/6
-        b.set(-.36-.64*sin(u*1.48),mix(-.03,moss(-1,row),u),anchor*(.63+.37*u))
-        roots.strip(a,b,.012,.013,0x334d19,1,light)
-        a.copy(b)
-      }
-      for (let j=0; j<=20; j++) {
-        const x = -1+j*.1, y = moss(x,row), z = lane(x,row)
-        b.set(x,y,z)
-        roots.strip(a,b,.014,.016,0x304713,1,light)
-        a.copy(b)
-        b.set(x+.046*cos(6*j),y+.018+.01*cos(j*7),z+.027*sin(j*9+row))
-        roots.strip(a,b,.017,.004,0x6c922a,.87,light*(.75+.25*cos(j*3+row)))
+      // Rise from the mud outside the feeding run, bend along the actual
+      // path of the shrimp's feet, then curl down to a single fine end.
+      const left = -1.56-.245*sin(1.8*row), right = 1.32+.21*cos(2*row)
+      const z0 = lane(left,row)
+      const mud = min(-1.08,bed(p.x+left*p.dx-z0*p.dz,p.z+left*p.dz+z0*p.dx)-p.water-.13)
+      roots.vine(40,(v,u) => {
+        const rise = min(1,u/.3), down = (1-rise)**2.6
+        const x = u < .3 ? mix(left,-.96,rise*(.35+.65*rise)) : mix(-.96,right,(u-.3)/.7)
+        const y = mix(moss(x,row),mud,down)-.16*ramp(x,.94,right)
+        v.set(x,y,lane(x,row)+.084*(1-rise)*sin(PI*rise))
+        const feeding = .013+.0027*sin(x*13+row)+.0018*cos(21*x)
+        return (feeding+down*(.024+.006*sin(31*u)))*(1-ramp(x,.92,right))
+      },light,true)
+      for (const side of [-1,1]) {
+        const stem = .55*side+.19*sin(row*4+side)
+        const y = moss(stem,row), z = lane(stem,row)
+        roots.vine(7,(v,u) => {
+          v.set(stem+u*(.08+.076*sin(PI*u)),y+.018*sin(PI*u)-.087*u*u,z+side*.086*u)
+          return .0046*(1-u**1.4)
+        },light,true)
       }
     }
     roots.end()

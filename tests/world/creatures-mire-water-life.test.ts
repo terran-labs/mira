@@ -7,7 +7,7 @@ import { wrapDistance } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import { drain } from '../../src/core/sliced'
 import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
-import { meetReply } from '../../src/world/creatures/meet'
+import { meetReply, meetThrough } from '../../src/world/creatures/meet'
 import { lilySteps } from '../../src/world/creatures/mireFauna/waterLife'
 import { lilySwim, PERIOD } from '../../src/world/creatures/mireFauna/waterLife/motion'
 import type { Pool } from '../../src/world/creatures/mireFauna/waterLife/pool'
@@ -90,7 +90,15 @@ it('opens both public Mire visits beside the animals and freezes their poses on 
     for (const name of ['glow-shrimp','archerfish']) for (const aspect of [1.6,390/844]) {
       const link = meetReply(name,()=>family.whereabouts(name),start,land,aspect)
       if (!link?.position || !link.pose) throw Error('No view of '+name)
-      expect(link.pose.y).toBeLessThan(surface())
+      if (name === 'archerfish' && aspect < 1) {
+        expect(link.pose.y).toBeGreaterThan(surface())
+        const {p,swim} = family.pools[0]
+        const blossom = {x:p.x+1.83*p.dx+.58*p.dz, y:p.water+.55, z:p.z+1.83*p.dz-.58*p.dx}
+        for (const point of [...swim.fish,blossom]) {
+          const {at,up,ahead} = meetThrough(link.pose,point.x,point.y,point.z,aspect,data.size)
+          expect(ahead > 0 && at > 0 && at < 1 && up > 0 && up < 1).toBe(true)
+        }
+      } else expect(link.pose.y).toBeLessThan(surface())
       expect(link.position.y).toBeGreaterThan(surface())
       camera.position.set(link.pose.x,link.pose.y,link.pose.z)
       family.update(1)

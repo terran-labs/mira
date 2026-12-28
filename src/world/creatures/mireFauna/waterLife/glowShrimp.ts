@@ -54,8 +54,8 @@ export function glowShrimp(level?: number) {
     return [.19+.68*warm,.102+.246*warm,.019+.029*warm,.47,warm]
   },d(12,5,3),d(9,6,5),(u,a) => {
     // At distance the lamp must still cover a sample, even seen head on.
-    const r = d(1,1.18,3.35)*sin(PI*u)**.79*(.59+.63*u+.105*cos(a*3)+.12*sin(11*u))
-    return [.74+3.45*u,.185+.245*cos(1.52*PI*u)+.515*r*cos(a),.425*r*sin(a)]
+    const r = d(1,1.18,3.9)*sin(PI*u)**.79*(.59+.63*u+.105*cos(a*3)+.12*sin(11*u))
+    return [2.465+d(3.45,3.45,4.72)*(u-.5),.185+.245*cos(1.52*PI*u)+.515*r*cos(a),.425*r*sin(a)]
   })
   blade(solid,shell,[.237,.20,.073,.54],[
     [-5.45,-1.06,0,0],[-3.45,-.02,0,.035],[-1.28,1.18,0,.059],[.54,.63,0,.079],[2.62,.1,0,0],
