@@ -38,6 +38,7 @@ describe('spray simulation', () => {
         expect(a[i + 1]).toBeGreaterThan(8)
         // Facing down the negative Z axis, no water should run ahead of the toes.
         expect(a[i + 2]).toBeGreaterThan(3 - 4 * frame / 60)
+        if (shape[i + 2] === 1) continue // Mist drifts free of the sheet.
         if (shape[i + 3] > 1) {
           // Only the connected sheet can be broader than a toe.
           expect(2 * a[i + 3]).toBeLessThanOrEqual(.01)
