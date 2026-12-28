@@ -53,8 +53,11 @@ export interface SpaceBasePlacement {
   }
   /** Farthest ground the site grading touched (m): later passes keep their things clear of it. */
   readonly gradeRadius?: number
-  /** The ground that grading moved, as discs. Between them the hillside is as it was. */
-  readonly graded?: readonly { readonly x: number; readonly z: number; readonly r: number }[]
+  /**
+   * Where caves keep off, besides its parts, for a district the wider search placed (fitFeaturedSite.ts): the ground it
+   * graded, and where the base alone would have stood without it. Caves keep off the whole circle of any other base.
+   */
+  readonly caveGround?: readonly { readonly x: number; readonly z: number; readonly r: number }[]
   /**
    * Some of its glass sits wholly under the sea (a seabed dome, #542): its glass is sorted against
    * the water from whichever side the camera is on, not drawn as if always above it.
@@ -257,7 +260,7 @@ export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
         Math.hypot(wrapDelta(x, p.x, size), wrapDelta(z, p.z, size)) > SPAWN_BLEND_RADIUS)
       const site = fitFeaturedSite(data, design, dry ? -Infinity : 0, seed, available, working)
       if (!site) return
-      const { x, y, z, yaw, plan, grade, spots, joined, terrace } = site
+      const { x, y, z, yaw, plan, grade, spots, joined, terrace, instead } = site
       const landing = grade.landing
       if (!landing || !spots) return
       const dx = landing.x - x, dz = landing.z - z
@@ -267,7 +270,8 @@ export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
       }
       data.spaceBases.push({
         x, y, z, yaw, plan: { ...plan, arrivalDisc }, archetype: plan.archetype, look, seed,
-        footprintRadius: plan.footprintRadius, plinthRadius: grade.plinthRadius, gradeRadius: grade.radius, graded: gradedGround(grade),
+        footprintRadius: plan.footprintRadius, plinthRadius: grade.plinthRadius, gradeRadius: grade.radius,
+        ...instead && { caveGround: [...gradedGround(grade), ...instead] },
         featured: {
           biome, design, x: landing.x, z: landing.z,
           heading: Math.atan2(landing.dx, landing.dz), spots, joined, ...terrace && { terrace },
@@ -471,7 +475,7 @@ export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
         footprintRadius,
         ...(fitted ? { plan: fitted } : {}),
         plinthRadius,
-        gradeRadius: bestSite.grade.radius, graded: gradedGround(bestSite.grade),
+        gradeRadius: bestSite.grade.radius,
       })
     }
 
