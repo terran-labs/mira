@@ -323,6 +323,7 @@ try {
             await page.evaluate((h) => window.mira.params.set('sun.timeOfDay', h), moved)
             await ticks(page, 150)
             row.localHours = [...(row.localHours ?? []), `${name} ${hour}: was ${local.toFixed(2)}, planet hour set to ${moved.toFixed(2)}, now ${(await readLocal()).toFixed(2)}`]
+            console.log('local hour', row.localHours.at(-1))
           }
           // The first frame after a change of hour is softer than the rest: thrown away.
           await page.screenshot()
