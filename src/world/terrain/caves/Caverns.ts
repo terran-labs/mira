@@ -18,6 +18,7 @@
  * broken states all stand on the ground they already know.
  */
 import * as THREE from 'three/webgpu'
+import { seaFrozen } from '../seaIce'
 import type { System } from '../../../core/Game'
 import { longFrames } from '../../../core/longFrames'
 import { drain, type SliceStep } from '../../../core/sliced'
@@ -1894,7 +1895,7 @@ export class Caverns implements System {
           const pool = c.mineralPool
           if (entry.wonders.spring && pool) {
             const px = dx + pool.x - c.centreX, pz = dz + pool.z - c.centreZ
-            entry.wonders.spring.visible = rockOn && px * px + pz * pz < 110 * 110
+            entry.wonders.spring.visible = rockOn && !seaFrozen() && px * px + pz * pz < 110 * 110
           }
           if (entry.wonders.visible !== rockOn) entry.wonders.visible = rockOn
         }

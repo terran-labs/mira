@@ -1,7 +1,6 @@
 /**
- * "In this world" (#1155): what the sidebar's Search finds outside the settings, in a card between
- * the field and the settings it filters. With the field empty and focused it offers categories,
- * laid over the cards so nothing under it moves. Picking a row guides the player there.
+ * "In this world" (#1155): browse categories in place of the sidebar cards or type to
+ * see world matches alongside filtered settings. Picking a row guides the player there.
  */
 import { FIND_CHIPS, asksCreature, asksWayOut, isBelow, offsetTo, toGo, whereWord, type FindGroup, type WorldFind } from '../../world/guide/worldIndex'
 import { setLiveText } from '../liveText'
@@ -94,6 +93,10 @@ export class WorldFinder {
       this.pressed = within(event.target)
       if (!this.pressed && this.focused) this.blur()
     }, { capture: true, signal })
+    // A completed press must not swallow a later Escape, blur or waypoint pick.
+    const release = () => { this.pressed = false }
+    window.addEventListener('pointerup', release, { capture: true, signal })
+    window.addEventListener('pointercancel', release, { capture: true, signal })
     input.addEventListener('input', () => this.search(input.value), { signal })
     input.addEventListener('search', () => this.search(input.value), { signal })
     input.addEventListener('keydown', event => {
@@ -128,6 +131,9 @@ export class WorldFinder {
 
   private pick(find: WorldFind): void {
     this.source.pick(find)
+    // Touch and keyboard can focus a result instead of the field that Shell blurs.
+    const active = document.activeElement
+    if (active instanceof HTMLElement && this.list.contains(active)) active.blur()
     this.sync()
   }
 
@@ -142,7 +148,7 @@ export class WorldFinder {
       const pinned = this.source.pinned()
       finds = this.query ? this.source.find(this.query) : chip ? this.source.find('', chip.groups) : pinned ? [pinned] : []
     }
-    this.element.classList.toggle('is-over', !this.query)
+    this.element.classList.toggle('is-browsing', open && !this.query)
     this.chips.hidden = this.query !== ''
     for (const button of this.chips.children as HTMLCollectionOf<HTMLButtonElement>) {
       button.setAttribute('aria-pressed', String(button.dataset.chip === this.chip))
