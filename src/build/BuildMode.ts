@@ -2012,7 +2012,7 @@ export class BuildMode {
       can = !!hit && this.now.s.length < MAX_STAMPS && !dry
       text = this.now.s.length >= MAX_STAMPS ? 'This world has all the shaping it can hold. Undo or clear some.'
         : dry ? POND_REFUSED[dry]
-        : moved ? `No room for a pond right there. ${touch ? 'Press Shape' : 'Click'} to pour it at the ring, the nearest place.`
+        : moved ? `No room for a pond there. ${touch ? 'Press Shape' : 'Click'} to pour it at the ring instead.`
         : this.sculptKind === SCULPT.pond ? `${touch ? 'Tap open ground, then press Shape.' : 'Click open ground.'} The pond digs its own basin.`
         : hit && this.host.groundHeld?.(hit.x, hit.z) ? 'Something stands here, so this ground keeps its shape. Move the brush clear of it.'
         : touch ? 'Tap the ground, then press Shape.' : 'Click or drag on the ground. The wheel changes the brush width.'
