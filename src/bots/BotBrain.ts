@@ -90,7 +90,7 @@ export type BrainDirective =
   | { kind: 'goto'; x: number; y: number; z: number; radius: number; until: number }
   | { kind: 'stay'; until: number }
   | { kind: 'avoid'; threat: Vehicle; until: number }
-  | { kind: 'control'; step(dt: number, input: InputState): boolean; playful?(): boolean; rescue?: boolean }
+  | { kind: 'control'; step(dt: number, input: InputState): boolean; playful?(): boolean; purpose?: 'rescue' | 'wildlife' }
 
 export class BotBrain implements System {
   directive: BrainDirective | null = null
@@ -560,11 +560,15 @@ export class BotBrain implements System {
   fixedUpdate(dt: number) {
     if (this.remote) { this.clearZorb(); this.gear?.cancel(); return }
     this.drive(dt)
-    if (!this.match && !this.raceGoal && !this.rescueControl && !this.clearing) this.leaveRoom(this.vehicle.input)
+    if (!this.match && !this.raceGoal && !this.rescueControl && !this.clearing) {
+      this.leaveRoom(this.vehicle.input, this.targets)
+      // A watcher can resume its approach after driving off another bot. Keep that spot clear too.
+      if (this.directive?.kind === 'control' && this.directive.purpose === 'wildlife') this.leaveRoom(this.vehicle.input, this.peers)
+    }
     if (!this.drivingCreatureGoal) this.gear?.step(dt, this.target, this.vehicle.input, this.mayUseGear(), p.canDrive.value)
   }
   private get rescueControl(): boolean {
-    return this.directive?.kind === 'control' && !!this.directive.rescue
+    return this.directive?.kind === 'control' && this.directive.purpose === 'rescue'
   }
   private groundHeading(): Vector3 {
     const { x, y, z, w } = this.vehicle.state.rotation()
@@ -572,18 +576,18 @@ export class BotBrain implements System {
   }
   /** A scripted approach (including wildlife watching) can bypass the pilot's parked-car detour.
    * Brake only on a closing course, leaving a bot free to turn away or back out. */
-  private leaveRoom(input: InputState): void {
+  private leaveRoom(input: InputState, vehicles: readonly Vehicle[]): void {
     if (!input.y || this.vehicle.kind === 'jet' || this.vehicle.zorbed) return
     // The aggression slider explicitly opts pursuit into contact. Watching wildlife never does.
     if (p.aggression.value > p.RAM_AGGRESSION && !this.directive && this.mood === 'chase') return
     const here = this.vehicle.state.translation(), v = this.vehicle.state.linvel()
     const reach = KEEP_GAP + Math.min(12, (v.x * v.x + v.z * v.z) / 16)
-    for (const player of this.targets) {
-      if (player.botDriven || !player.body.isValid()) continue
-      const at = this.imageOf(player.state.translation(), here, this.peerImage)
+    for (const other of vehicles) {
+      if (other === this.vehicle || !other.body.isValid()) continue
+      const at = this.imageOf(other.state.translation(), here, this.peerImage)
       const dx = at.x - here.x, dz = at.z - here.z
       if (Math.abs(here.y - at.y) > 2 || dx * dx + dz * dz > reach * reach) continue
-      const pv = player.state.linvel()
+      const pv = other.state.linvel()
       if (pv.x * pv.x + pv.z * pv.z > 0.25) continue
       const f = this.groundHeading()
       if ((dx * f.x + dz * f.z) * input.y <= 0 || Math.abs(dx * f.z - dz * f.x) > 4) continue
