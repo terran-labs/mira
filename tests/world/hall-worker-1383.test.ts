@@ -87,8 +87,8 @@ it('keeps the same rooted stones when a driver changes detail on the way to a ha
   const volume = buildCavernVolume(data, cave, nearVoxel(cave))
   const plan = planCavernWonders(data, cave, volume)
   const bd = new WonderBuilder()
-  buildSpeleothems(bd, cave, plan.speleothems, plan.palette, lod, volume.rock)
-  const hall = buildGreatHall(bd, cave, plan.palette, lod, volume.rock)!
+  buildSpeleothems(bd, cave, plan.speleothems, plan.palette, lod, volume.rock, plan.ground)
+  const hall = buildGreatHall(bd, cave, plan.palette, lod, volume.rock, plan.ground!)!
   expect(hall).toBeTruthy()
   const want = bd.data()
 
@@ -133,7 +133,8 @@ it('keeps the same rooted stones when a driver changes detail on the way to a ha
     expect(Buffer.from(actual.buffer).equals(Buffer.from(expected.buffer)), name).toBe(true)
     expect((name === 'index' ? g.index! : g.getAttribute(name)).array).toBe(actual)
   }
-  expect(verticesReachClearLane(cave, Array.from(stone.solid.vertices), 0)).toBe(false)
+  expect(verticesReachClearLane(cave, Array.from(stone.solid.vertices), 0, 0.45, plan.ground)).toBe(false)
+  expect(verticesReachClearLane(cave, Array.from(stone.positions), 0, 0.45, plan.ground)).toBe(false)
   await driveAtColumn(object, hall)
 
   // A jump can put the driver in the hall before its stone arrives. Facing the

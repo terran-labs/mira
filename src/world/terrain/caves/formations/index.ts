@@ -75,7 +75,7 @@ export function buildCavernWondersGeometry(
   const c = plan.placement
   const pal = plan.palette
 
-  const speleothems = buildSpeleothems(bd, c, plan.speleothems, pal, lod, plan.rock)
+  const speleothems = buildSpeleothems(bd, c, plan.speleothems, pal, lod, plan.rock, plan.ground)
   return { ...bd.data(), counts: { speleothems } }
 }
 

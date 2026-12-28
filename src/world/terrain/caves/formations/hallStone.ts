@@ -1,4 +1,5 @@
 import type { TerrainData } from '../../generate'
+import { HeightSampler } from '../../sampler'
 import type { SurfaceMesh } from '../caveSurface'
 import type { CavernPlacement } from '../cavernShape'
 import type { CavernRockMesh, CavernVolume } from '../cavernVolume'
@@ -31,6 +32,7 @@ export interface HallStone extends HallSettings {
 export type HallVolume = CavernVolume & { hall?: HallStone | null }
 
 export interface CavernWondersPlan {
+  ground?: HeightSampler
   ready?: HallStone
   deferred?: HallStone
   waiting?: boolean
@@ -59,7 +61,7 @@ export function planStone(
   }
   const buckets = indexCavernRockSurface(c, volume)
   const sites = planSpeleothems(c, buckets)
-  return { placement: c, palette, rock: volume.rock, speleothems: sites.filter(site => site.seed / 0x100000000 < density) }
+  return { placement: c, palette, ground: new HeightSampler(data), rock: volume.rock, speleothems: sites.filter(site => site.seed / 0x100000000 < density) }
 }
 
 /** Only called by the terrain worker, after the full rock is available. */
@@ -67,11 +69,11 @@ export function growHallStone(data: TerrainData, c: CavernPlacement, volume: Cav
   if (!canGrowHall(c)) return
   const { lod, density } = settings
   const plan = planStone(data, c, volume, density)
-  if (!plan.rock) return
+  if (!plan.rock || !plan.ground) return
   const bd = new WonderBuilder()
-  const speleothems = buildSpeleothems(bd, c, plan.speleothems, plan.palette, lod, plan.rock)
+  const speleothems = buildSpeleothems(bd, c, plan.speleothems, plan.palette, lod, plan.rock, plan.ground)
   const start = bd.pos.length
-  const hall = buildGreatHall(bd, c, plan.palette, lod, plan.rock)
+  const hall = buildGreatHall(bd, c, plan.palette, lod, plan.rock, plan.ground)
   if (!hall) return
   const { positions, normals, indices } = bd.data()
   const bounds: HallStone['bounds'] = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]

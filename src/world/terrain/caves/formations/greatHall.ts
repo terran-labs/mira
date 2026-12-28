@@ -1,10 +1,11 @@
 import { rng } from '../../noise'
+import type { HeightSampler } from '../../sampler'
 import { centreline, chamberCentreS, clearLaneDistance, CLEAR_LANE_HALF, floorAt, toLocal, toWorld, type CavernPlacement } from '../cavernShape'
 import type { CavernRockMesh } from '../cavernVolume'
 import { rockSampler, type RockHit } from './surface'
 import { HallSurface } from './hallSurface'
 import { buildHallFloor } from './hallFloor'
-import { verticesReachClearLane, WONDER_MODE_STONE, type BiomeWonderPalette, type WonderBuilder, type WonderLod } from './types'
+import { fitHangingStone, verticesReachClearLane, WONDER_MODE_STONE, type BiomeWonderPalette, type WonderBuilder, type WonderLod } from './types'
 
 /** The largest vault by volume, including the ones off the main drive. */
 export function hallVault(c: CavernPlacement) {
@@ -24,7 +25,7 @@ export function hasHallSpace(c: CavernPlacement): boolean {
 }
 
 /** The floor and columns have a separate collision surface from the prebuilt cave. */
-export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: BiomeWonderPalette, lod: WonderLod, rock: CavernRockMesh) {
+export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: BiomeWonderPalette, lod: WonderLod, rock: CavernRockMesh, ground: HeightSampler) {
   if (!hasHallSpace(c)) return
   const hall = hallVault(c)
   const { radiusLong: a, radiusWide: b, height } = hall
@@ -187,7 +188,10 @@ export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: Biome
         bd.idx.push(prev + (down ? j : i), tip, prev + (down ? i : j))
       }
     }
-    if (verticesReachClearLane(c, bd.pos, cp.pos)) return fail()
+    if (down) {
+      const free = cp.pos + 2 * n * 3
+      if (!fitHangingStone(c, bd.pos, cp.pos, ground, i => i < free ? bd.pos[i + 1] : root.y)) return fail()
+    } else if (verticesReachClearLane(c, bd.pos, cp.pos, 0.45, ground)) return fail()
     // The first ring is buried. The next follows the sand just above the join.
     if (mass) apronRim = bd.pos.slice(cp.pos + n * 3, cp.pos + n * 6)
     if (!down) surface.rings(bd, cp.pos, n, rows, floor, p.x, p.z)
@@ -246,6 +250,7 @@ export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: Biome
   // scalloped hem. Pin each fold to its own point on the roof.
   function curtain(p: Site) {
     const cp = bd.checkpoint()
+    const roofs: number[] = []
     const steps = [76, 44, 19][lod], rows = [9, 6, 4][lod]
     const phase = random() * tau
     const angle = axis + Math.atan2(c.dirZ, c.dirX)
@@ -260,6 +265,7 @@ export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: Biome
       const x = p.x + along * ux - seam * uz, z = p.z + along * uz + seam * ux
       const roof = sample(x, z, p.roof.y, false, 5)
       if (!roof) { bd.rollback(cp); return }
+      roofs.push(roof.y)
       // Tuck the ends into the vault. The lobes of the hem echo the
       // deepening folds, with a thin rolled edge along their underside.
       const end = Math.sin(Math.PI * u)
@@ -292,7 +298,13 @@ export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: Biome
       const base = start + end * (2 * rows + 1) * steps
       for (let j = 1; j < 2 * rows; j++) bd.idx.push(base, base + j + end, base + j + 1 - end)
     }
-    if (verticesReachClearLane(c, bd.pos, cp.pos)) bd.rollback(cp)
+    // Each fold has two edges buried in the rock and its own height at the seam.
+    const stride = 2 * rows + 1
+    if (!fitHangingStone(c, bd.pos, cp.pos, ground, i => {
+      const k = (i - cp.pos) / 3
+      const j = k % stride
+      return j === 0 || j === stride - 1 ? bd.pos[i + 1] : roofs[Math.floor(k / stride)]
+    })) bd.rollback(cp)
   }
 
   const beforeCurtain = bd.idx.length

@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { caveDripstoneDensity } from '../../src/world/terrain/caves/formations'
+import { fitHangingStone } from '../../src/world/terrain/caves/formations/types'
 import { params } from '../../shared/params'
 import { terrainCaves } from '../../shared/previewParams'
 import { createWorld, initPhysics } from '../../src/core/physics'
@@ -74,6 +75,24 @@ function assertClearOfLanes(c: CavernPlacement, positions: Float32Array, label: 
 }
 
 describe('cavern interior wonders (#805 Track B)', () => {
+  it('keeps the roof joint and raises the tip over a high shoulder in the lane (#1383)', () => {
+    const c: CavernPlacement = {
+      x: 0, z: 0, dirX: 1, dirZ: 0, y: 0, seed: 7, length: 50, bend: 0,
+      apron: 8, portal: 4, tunnelHalf: 6, tunnelHeight: 8, chamberLong: 12, chamberWide: 12,
+      chamberHeight: 10, centreX: 25, centreZ: 0, clearRadius: 50,
+      ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: new Float32Array(), volcanic: new Float32Array() },
+    }
+    const data = generateTerrain(7, currentTerrainSettings(), { size: 1024, passes: [] })
+    const ground = new HeightSampler(data)
+    const stone = [0, 7, 0, 0, 4.25, 1.55]
+    data.heights.fill(1.43)
+    expect(fitHangingStone(c, stone, 0, ground, () => 7)).toBe(true)
+    expect(stone[1]).toBe(7)
+    expect(stone[4]).toBeGreaterThan(1.43 + CLEAR_LANE_TOP)
+    data.heights.fill(3.2)
+    expect(fitHangingStone(c, stone, 0, ground, () => 7)).toBe(false)
+  })
+
   it('populates biome-matched dripstone across Alpine, Mire and Ice with zero clear-lane faults', () => {
     params.set(caveDripstoneDensity.def.id, 1)
     const worlds: readonly { planet: Parameters<typeof applyPlanet>[0]; seed: number; expectIcy: boolean }[] = [
