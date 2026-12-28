@@ -737,6 +737,11 @@ near a hall the cover can wait up to two seconds alongside the existing settle s
 A late reply waits until the hall is out of sight or beyond 60 m and the vehicle is
 clear before the columns and their collision appear together.
 
+The worker builds the selenite at an eligible far exit with the hall. It uses the same
+geometry at every detail level, shares the finds draw and adds no texture. The sign
+of the first find attribute reserves a transmission weight for these blades. The
+standing group has one convex contact surface so wheels cannot lodge between blades.
+
 Cave mineral finds (#724, 15 December 2026; `caveFinds.ts`) replace the #662 shard scatter: two to
 five finds a cave (`FINDS_PER_CAVE`), one draw a cave in one shared pipeline (`cave-finds`), built
 with the cave's near detail. The pipeline is warmed with the cave materials through

@@ -637,6 +637,7 @@ export class Caverns implements System {
   private warmRevision = 0
   /** The cave finds' material (#724). */
   private findMat: THREE.MeshStandardNodeMaterial | null = null
+  private readonly exitSky = new THREE.Vector3()
   private drawDistance = 1600
   private hasVolcanoChamber = false
   private nearTouchSeq = 0
@@ -1083,7 +1084,7 @@ export class Caverns implements System {
     const finds = hasMinerals(c)
       ? planCaveFinds(this.sampler.data, c, volume) : []
     if (wondersPlan && (wondersPlan.ready || (this.fromWorker && wondersPlan.waiting) || wondersPlan.speleothems.length || finds.length || c.mineralPool)) {
-      if (!this.findMat) this.findMat = createCaveFindMaterial()
+      if (!this.findMat) this.findMat = createCaveFindMaterial(this.exitSky)
       const builtWonders = new CavernWondersObject(wondersPlan, this.findMat, wx, wz, !this.lazyNear, undefined, finds, volume, near.rock, this.fromWorker)
       if (builtWonders.drawCalls > 0) {
         wonders = builtWonders
@@ -2170,7 +2171,7 @@ export class Caverns implements System {
   private findWarm: THREE.Mesh | null = null
   /** A one-triangle mesh carrying the finds' material and attributes, for precompilation only. */
   private findWarmMesh(): THREE.Mesh {
-    if (!this.findMat) this.findMat = createCaveFindMaterial()
+    if (!this.findMat) this.findMat = createCaveFindMaterial(this.exitSky)
     if (!this.findWarm) {
       const g = new THREE.BufferGeometry()
       g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), 3))
@@ -2277,8 +2278,9 @@ export class Caverns implements System {
    * direction(s) this frame, put on its meshes for rockMaterial.ts. Through-tunnels blend both
    * valley horizons so dual portals tint the rock smoothly from either end.
    */
-  setMouthSky(): void {
-    if (!horizonSky.valid) return
+  setMouthSky(daylight = 0): void {
+    if (!horizonSky.valid) { this.exitSky.setScalar(0); return }
+    let lit = false
     for (const entry of this.entries) {
       const c = entry.placement
       let colour: [number, number, number]
@@ -2292,6 +2294,16 @@ export class Caverns implements System {
         colour = horizonToward(-c.dirX, -c.dirZ, entry.mouthSky)
         if (c.through) {
           const b = horizonToward(c.dirX, c.dirZ, _mouthSkyB)
+          // At most one exit in this ground. Use its own horizon, before
+          // mixing in the other mouth, and skip imperceptible changes.
+          if (entry.wonders?.hasBlades && daylight > 0) {
+            const sky = this.exitSky
+            const gain = 0.82 * Math.min(1, daylight)
+            const r = b[0] * gain, g = b[1] * gain, blue = b[2] * gain
+            const delta = Math.max(Math.abs(r - sky.x), Math.abs(g - sky.y), Math.abs(blue - sky.z))
+            if (delta > 0.005 * Math.max(r, g, blue)) sky.set(r, g, blue)
+            lit = true
+          }
           colour[0] = (colour[0] + b[0]) * 0.5
           colour[1] = (colour[1] + b[1]) * 0.5
           colour[2] = (colour[2] + b[2]) * 0.5
@@ -2301,6 +2313,7 @@ export class Caverns implements System {
       entry.far.ground.userData.caveMouthSky = colour
       entry.far.rock.userData.caveMouthSky = colour
     }
+    if (!lit && this.exitSky.lengthSq()) this.exitSky.setScalar(0)
   }
 
   dispose(): void {

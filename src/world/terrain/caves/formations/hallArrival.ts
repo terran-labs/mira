@@ -31,7 +31,7 @@ export class HallArrival {
     ready?: HallStone,
     deferred?: HallStone,
   ) {
-    if (ready) this.current = { lod: ready.lod, density: ready.density }
+    if (ready) this.current = { lod: ready.lod, density: ready.density, blades: ready.blades }
     else if (deferred) this.stage(deferred)
     else this.request()
   }
@@ -69,7 +69,7 @@ export class HallArrival {
     this.pending = undefined
     if (!this.worker.matches(this.cave, stone)) { this.request(); return }
     this.install(stone)
-    this.current = { lod: stone.lod, density: stone.density }
+    this.current = { lod: stone.lod, density: stone.density, blades: stone.blades }
   }
 
   dispose(): void {

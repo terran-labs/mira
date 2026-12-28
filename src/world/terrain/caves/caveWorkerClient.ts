@@ -12,13 +12,14 @@ import type { CavernVolume } from './cavernVolume'
 import { caveDripstoneDensity, wonderLodForCurrentQuality } from './formations'
 import { canGrowHall, type HallSettings, type HallStone, type HallVolume } from './formations/hallStone'
 import type { CaveFull, CaveMessage, CavesFromPage, CavesOver } from './caveWorkerJob'
+import { seleniteExit } from './formations/exitSite'
 import { realHoleState, serializeRealHoleState } from './realHoles'
 
 /** A worker that has said nothing at all for this long (ms) is not waited for. */
 export const CAVES_SILENT_MS = 2000
 
 function sameSettings(a?: HallSettings, b?: HallSettings): boolean {
-  return a?.lod === b?.lod && a?.density === b?.density
+  return a?.lod === b?.lod && a?.density === b?.density && a?.blades === b?.blades
 }
 
 let requests = 0
@@ -110,9 +111,14 @@ export class WorkerCaves {
     return () => { this.replacing.delete(i) }
   }
 
+  private exit?: CavernPlacement | null
+
   private settings(index: number): HallSettings | undefined {
     const density = caveDripstoneDensity.value
-    return density > 0 && canGrowHall(this.ground.caverns![index]) ? { density, lod: wonderLodForCurrentQuality() } : undefined
+    const cave = this.ground.caverns![index]
+    if (!(density > 0) || !canGrowHall(cave)) return
+    if (this.exit === undefined) this.exit = seleniteExit(this.ground) ?? null
+    return { density, lod: wonderLodForCurrentQuality(), blades: cave === this.exit || undefined }
   }
 
   matches(cave: CavernPlacement, settings?: HallSettings): boolean {

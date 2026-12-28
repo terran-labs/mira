@@ -4,7 +4,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Fn, attribute, float, mix, positionWorld, sin, vec3,
+  Fn, attribute, float, mix, positionWorld, sin, uniform, vec3,
 } from 'three/tsl'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { caveSurfaceMinimumAt } from '../../sky/terminatorNodes'
@@ -99,7 +99,7 @@ export interface FindGeometryData {
   positions: Float32Array
   normals: Float32Array
   colors: Float32Array
-  /** (crystal 0..1, inner depth 0..1, sparkle 0..1, rhythm phase 0..1) per vertex. */
+  /** (crystal 0..1 or negative transmission, inner depth 0..1, sparkle 0..1, rhythm phase 0..1) per vertex. */
   attrs: Float32Array
   indices: Uint32Array
   triangles: number
@@ -658,8 +658,8 @@ export function planCaveFinds(data: TerrainData, c: CavernPlacement, volume: Cav
   return finds
 }
 
-/** Calcite laminae catch the headlights. The only fill is the host rock's night floor. */
-export function createCaveFindMaterial(): THREE.MeshStandardNodeMaterial {
+/** Calcite laminae catch the headlights. The exit growth alone takes backlight. */
+export function createCaveFindMaterial(exitSky = new THREE.Vector3()): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.55, metalness: 0 })
   mat.name = 'cave-finds'
   mat.userData.ownNightMinimum = true
@@ -678,11 +678,14 @@ export function createCaveFindMaterial(): THREE.MeshStandardNodeMaterial {
   // Preserve the wall's ambient gradient across the pale ribs and dark roots.
   const reflected = col.mul(layers.mul(1.3).add(3.3)).add(0.64)
     .mul(grain.gain.sub(1).mul(1.65).add(1).clamp(0.5, 1.55))
+  // Nonnegative modes receive no daylight here. Cap the contribution
+  // through a thin edge at the opening's own radiance.
+  const day = uniform(exitSky).mul(a.x.negate().max(0)).mul(col.mul(grain.gain).min(1))
   mat.emissiveNode = skipInNormalsPrePass(Fn(() => {
     // Where the lamps are no lights in the scene, as on phones: the beam that lights the rock round it (#1513).
     const lamp = vec3(0).toVar()
     addCaveHeadlight(lamp, positionWorld)
-    return caveSurfaceMinimumAt(positionWorld).mul(reflected).add(lamp)
+    return caveSurfaceMinimumAt(positionWorld).mul(reflected).add(lamp).add(day)
   })(), vec3(0))
   applyCurve(mat)
   return mat

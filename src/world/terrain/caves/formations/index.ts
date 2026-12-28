@@ -12,6 +12,7 @@ import { mineralSpring } from '../mineralSpring'
 import { WonderBuilder, paletteForCavern, type WonderLod } from './types'
 import { buildSpeleothems } from './speleothems'
 import { HallArrival } from './hallArrival'
+import { openSplit } from './selenite'
 import { shadeSand } from './hallSand'
 import { canGrowHall, planStone, type CavernWondersPlan, type HallStone, type HallVolume } from './hallStone'
 
@@ -79,6 +80,25 @@ export function buildCavernWondersGeometry(
   return { ...bd.data(), counts: { speleothems } }
 }
 
+/** Share the existing draw. A late hall can replace that draw without
+ * generating the other finds again. */
+function withExit(g: FindGeometryData | null, e?: FindGeometryData): FindGeometryData | null {
+  if (!e) return g
+  if (!g) return e
+  const append = (a: Float32Array, b: Float32Array) => {
+    const out = new Float32Array(a.length + b.length)
+    out.set(a)
+    out.set(b, a.length)
+    return out
+  }
+  const indices = new Uint32Array(g.indices.length + e.indices.length)
+  indices.set(g.indices)
+  for (let i = 0; i < e.indices.length; i++) indices[g.indices.length + i] = e.indices[i] + g.positions.length / 3
+  return { positions: append(g.positions, e.positions), normals: append(g.normals, e.normals),
+    colors: append(g.colors, e.colors), attrs: append(g.attrs, e.attrs),
+    indices, triangles: g.triangles + e.triangles }
+}
+
 function geometryOf(g: FindGeometryData | HallStone, name: string): THREE.BufferGeometry {
   const geo = new THREE.BufferGeometry()
   geo.name = name
@@ -119,9 +139,11 @@ export class CavernWondersObject extends THREE.Group {
   private tileZ = 0
   hangingRoots: Readonly<WonderBuilder['hangingRoots']>
   readonly hall?: HallArrival
+  private restoreSplit?: () => void
+  get hasBlades() { return !!this.restoreSplit }
   private restoreSand?: () => void
   triangles: number
-  readonly drawCalls: number
+  get drawCalls() { return this.levelMeshes.length + Number(!!this.spring) }
   level: WonderLod
   readonly counts: CavernWondersCounts
 
@@ -166,7 +188,10 @@ export class CavernWondersObject extends THREE.Group {
       this.add(mesh)
       this.levelMeshes.push(mesh)
     }
-    const g = finds.length ? buildFindGeometry(finds, lod === 0 ? 0 : 1, host ? undefined : local) : host ? null : local
+    const ordinary = finds.length ? buildFindGeometry(finds, lod === 0 ? 0 : 1, host ? undefined : local) : host ? null : local
+    if (ready?.exit && host) this.restoreSplit = openSplit(host.geometry, ready.exit.split)
+    let g = withExit(ordinary, ready?.exit)
+    let findMesh: THREE.Mesh | undefined
     if (volume && plan.placement.mineralPool) {
       this.spring = mineralSpring(plan.placement, volume)
       this.add(this.spring)
@@ -174,6 +199,7 @@ export class CavernWondersObject extends THREE.Group {
     this.triangles = (g?.triangles ?? 0) + (host ? stoneTris : 0)
     if (g && g.triangles > 0) {
       const mesh = meshOf(g, material, `cavern-wonders-lod${lod}`)
+      findMesh = mesh
       this.add(mesh)
       this.levelMeshes.push(mesh)
     }
@@ -184,6 +210,26 @@ export class CavernWondersObject extends THREE.Group {
         this.solid = stone.solid
         this.restoreSand?.()
         this.restoreSand = shadeSand(host.geometry, stone.sand)
+        if (stone.exit || this.restoreSplit) {
+          this.restoreSplit?.()
+          this.restoreSplit = stone.exit && openSplit(host.geometry, stone.exit.split)
+          const next = withExit(ordinary, stone.exit)
+          this.triangles += (next?.triangles ?? 0) - (g?.triangles ?? 0)
+          g = next
+          if (findMesh) {
+            findMesh.geometry.dispose()
+            if (next) findMesh.geometry = geometryOf(next, findMesh.name)
+            else {
+              this.remove(findMesh)
+              this.levelMeshes.pop()
+              findMesh = undefined
+            }
+          } else if (next) {
+            findMesh = meshOf(next, material, `cavern-wonders-lod${stone.lod}`)
+            this.add(findMesh)
+            this.levelMeshes.push(findMesh)
+          }
+        }
         if (this.world) this.attachStone(this.world, this.tileX, this.tileZ)
         mesh.name = `cavern-dripstone-lod${stone.lod}`
         mesh.geometry = geometryOf(stone, mesh.name)
@@ -194,7 +240,6 @@ export class CavernWondersObject extends THREE.Group {
         this.counts.speleothems = stone.speleothems
       }, ready, plan.deferred)
     }
-    this.drawCalls = this.levelMeshes.length + Number(!!this.spring)
     this.visible = visible
     this.position.set(wx, 0, wz)
     this.updateMatrix()

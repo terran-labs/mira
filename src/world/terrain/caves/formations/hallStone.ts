@@ -8,12 +8,14 @@ import { isFeaturePermitted, resolveBiomeContext } from '../../../biomeCanon'
 import { WonderBuilder, indexCavernRockSurface, paletteForCavern, type BiomeWonderPalette, type WonderLod } from './types'
 import { type SpeleothemSite, buildSpeleothems, planSpeleothems } from './speleothems'
 import { buildGreatHall, hallVault, hasHallSpace } from './greatHall'
+import { growSelenite, type ExitGrowth } from './selenite'
 import { hallSand } from './hallSand'
 
-export interface HallSettings { lod: WonderLod; density: number }
+export interface HallSettings { lod: WonderLod; density: number; blades?: boolean }
 
 /** Exactly the attributes of one draw with the vault material, including the ordinary drips. */
 export interface HallStone extends HallSettings {
+  exit?: ExitGrowth
   sand: Float32Array
   solid: SurfaceMesh
   feet: { x: number; z: number; radius: number }[]
@@ -81,14 +83,41 @@ export function growHallStone(data: TerrainData, c: CavernPlacement, volume: Cav
     bounds[axis] = Math.min(bounds[axis], positions[i + axis])
     bounds[axis + 3] = Math.max(bounds[axis + 3], positions[i + axis])
   }
+  const sand = hallSand(c, plan.rock, hallVault(c), hall.apronRim, hall.feet.slice(1).concat(hall.floor.debris))
+  const exit = settings.blades ? growSelenite(c, plan.rock) : undefined
+  let solid = hall.solid
+  if (exit) {
+    const parts = [solid, ...exit.hulls]
+    const vertices = new Float32Array(parts.reduce((n, p) => n + p.vertices.length, 0))
+    const triangles = new Uint32Array(parts.reduce((n, p) => n + p.indices.length, 0))
+    let start = 0, index = 0
+    for (const part of parts) {
+      vertices.set(part.vertices, start)
+      for (const i of part.indices) triangles[index++] = i + start / 3
+      start += part.vertices.length
+    }
+    solid = { vertices, indices: triangles }
+    for (const { vertices: v } of exit.hulls) {
+      const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]
+      for (let i = 0; i < v.length; i++) {
+        const j = i % 3
+        bounds[j] = Math.min(bounds[j], box[j] = Math.min(box[j], v[i]))
+        bounds[j + 3] = Math.max(bounds[j + 3], box[j + 3] = Math.max(box[j + 3], v[i]))
+      }
+      hall.feet.push({ x: (box[0] + box[3]) / 2, z: (box[2] + box[5]) / 2,
+        radius: Math.hypot(box[3] - box[0], box[5] - box[2]) / 2 })
+    }
+  }
   return {
     bounds, lod, density, positions, normals, indices, speleothems, hangingRoots: bd.hangingRoots,
-    solid: hall.solid, feet: hall.feet,
-    sand: hallSand(c, plan.rock, hallVault(c), hall.apronRim, hall.feet.slice(1).concat(hall.floor.debris)),
+    solid, feet: hall.feet, blades: settings.blades, exit: exit?.growth, sand,
     rockData: new Float32Array(bd.rockData), fill: new Float32Array(bd.fill), mouth: new Float32Array(bd.mouth),
   }
 }
 
 export function hallBuffers(h: HallStone): ArrayBuffer[] {
-  return [h.positions, h.normals, h.indices, h.rockData, h.fill, h.mouth, h.sand, h.solid.vertices, h.solid.indices].map(a => a.buffer as ArrayBuffer)
+  const arrays = [h.positions, h.normals, h.indices, h.rockData, h.fill, h.mouth, h.sand, h.solid.vertices, h.solid.indices]
+  const e = h.exit
+  if (e) arrays.push(e.positions, e.normals, e.indices, e.colors, e.attrs, e.split)
+  return arrays.map(a => a.buffer as ArrayBuffer)
 }

@@ -163,7 +163,7 @@ export function rig(m: Mouth, kind: VehicleKind, config: number, gravity: number
  * Runs the careful driver: under DRIVE_PACE, steering for the centre line 8 m ahead along `ds`
  * (+1 or -1 in local s). `progress(s)` says how far it has got; the run ends at `goal`. Returns the best.
  */
-function drive(r: ReturnType<typeof rig>, ds: number, progress: (s: number) => number, goal: number): number {
+export function drive(r: ReturnType<typeof rig>, ds: number, progress: (s: number) => number, goal: number): number {
   const { h, v, input, game, fwd, c, w, cross } = r
   const local = { s: 0, t: 0 }
   let best = -Infinity
