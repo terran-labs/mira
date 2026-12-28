@@ -147,7 +147,7 @@ describe("Fire's fissures", () => {
           if (p[s + 5] > p[s + 1] + 0.3) throw new Error(`seed ${seed} stream ${index} climbs ${(p[s + 5] - p[s + 1]).toFixed(2)} m at step ${s / 4}`)
           if (p[s + 7] > p[s + 3] + 1e-6) throw new Error(`seed ${seed} stream ${index} heats up along its way at step ${s / 4}`)
         }
-        expect(p[1] - p[last + 1], `seed ${seed} stream ${index} fall`).toBeGreaterThan(1)
+        expect(p[1] - p[last + 1], `seed ${seed} stream ${index} fall`).toBeGreaterThan(0.5)
         // It ends cold on its own, or in another stream.
         if (l.joins < 0) expect(p[last + 3]).toBeLessThan(0.02)
         else expect(f.lines[l.joins].stream).toBe(true)

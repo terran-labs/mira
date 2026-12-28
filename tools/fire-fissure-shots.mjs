@@ -1,0 +1,196 @@
+/**
+ * Fire's fissures for review (#898): the mountains from the owner's camera of 27 December 2026 and
+ * from places the tool finds itself, at night and at noon. A capture for review, not a check.
+ *
+ *   on Nexus: add capture <commit> <name> -- 'node tools/fire-fissure-shots.mjs "$NEXUS_OUT"'
+ *   options:  [--seeds=333581,805284,982014] [--sizes=desktop,phone] [--hours=22.97,12] [--poses=owner,far,near,above]
+ *             [--set=id:value,...]
+ *
+ * Poses:
+ *   owner   seed 333581 only: the Omega at 284.1, 20.0, 28.9 and the camera at 286.5, 21.5, 20.9, as in his report
+ *   far     the mountain with the most traced line, from open ground outside its foot
+ *   near    the same mountain's hottest line from 14 m away at the height of a driver's eyes
+ *   above   the same mountain from 260 m up, to compare with the map
+ *
+ * Beside the frames it writes `<seed>-map.png`, a plan of the whole world drawn in the page from the
+ * same data the ground reads (height as grey, cracks amber, lava red to yellow by heat, mountains
+ * ringed), and report.json with what was traced and where each frame stood.
+ *
+ * The game is never paused: a system added after the chase camera holds the view while everything
+ * runs. The car is placed and left to settle before the first frame, its place is checked, and the
+ * first frame after a change of hour is thrown away. A phone frame is a phone page at Medium.
+ */
+import { chromium } from 'playwright-core'
+import { mkdir, writeFile } from 'node:fs/promises'
+
+const [out = '/tmp/mira-898', ...flags] = process.argv.slice(2)
+const flag = (name, fallback) => flags.find((f) => f.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback
+const base = process.env.NEXUS_URL
+if (!base) { console.log('fire-fissure-shots: needs a development server in NEXUS_URL'); process.exit(2) }
+const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
+const seeds = flag('seeds', '333581').split(',').map(Number)
+const sizes = flag('sizes', 'desktop').split(',')
+const hours = flag('hours', '22.97,12').split(',').map(Number)
+const poses = flag('poses', 'owner,far,near,above').split(',')
+const overrides = flag('set', '').split(',').filter(Boolean).map((pair) => pair.split(':'))
+await mkdir(out, { recursive: true })
+setTimeout(() => { console.log('fire-fissure-shots: deadline reached, giving up'); process.exit(2) }, 25 * 60 * 1000).unref()
+
+const ticks = async (page, n) => {
+  const from = await page.evaluate(() => window.mira.game.tick)
+  await page.waitForFunction(({ from, n }) => window.mira.game.tick >= from + n, { from, n }, { timeout: 180000 })
+}
+
+/** In the page: the poses for this world, the camera hold, and the map. */
+function prepare(seed) {
+  const s = window.mira, g = s.game, t = s.terrain, V = g.camera.position.constructor
+  const f = t.data.fireFissures
+  if (!f) throw new Error('this world has no traced fissures')
+  const lengthOf = (l) => { let sum = 0; for (let i = 0; i + 4 < l.points.length; i += 4) sum += Math.hypot(l.points[i + 4] - l.points[i], l.points[i + 6] - l.points[i + 2]); return sum }
+  const per = f.mountains.map((m, mi) => f.lines.filter((l) => l.mountain === mi).reduce((sum, l) => sum + lengthOf(l), 0))
+  const mi = per.indexOf(Math.max(...per)), m = f.mountains[mi]
+  const found = { owner: null, far: null, near: null, above: null }
+  if (seed === 333581) found.owner = { car: [284.1, 20.0, 28.9], yaw: Math.PI - 0.29, camera: [286.5, 21.5, 20.9], look: [284.1 - 2.4 * 12, 21.6, 28.9 + 8 * 12], fov: 55 }
+  if (m && per[mi] > 0) {
+    // The side its lines lie on, then out to open ground a car can stand on.
+    let cx = 0, cz = 0, hot = null
+    for (const l of f.lines) if (l.mountain === mi) for (let i = 0; i < l.points.length; i += 4) {
+      cx += l.points[i] - m.x; cz += l.points[i + 2] - m.z
+      if (!hot || l.points[i + 3] > hot.heat) hot = { x: l.points[i], y: l.points[i + 1], z: l.points[i + 2], heat: l.points[i + 3], line: l, i }
+    }
+    const cl = Math.hypot(cx, cz) || 1, dx = cx / cl, dz = cz / cl
+    let r = m.radius * 1.25
+    for (; r < m.radius * 2.2; r += 10) if (Math.abs(t.heightAt(m.x + dx * (r + 8), m.z + dz * (r + 8)) - t.heightAt(m.x + dx * r, m.z + dz * r)) < 1.5 && t.heightAt(m.x + dx * r, m.z + dz * r) > 3) break
+    const fx = m.x + dx * r, fz = m.z + dz * r, fy = t.heightAt(fx, fz)
+    found.far = { car: [fx - dx * 9, t.heightAt(fx - dx * 9, fz - dz * 9), fz - dz * 9], yaw: Math.atan2(dx, dz), camera: [fx, fy + 2.2, fz], look: [m.x, fy + (m.y - fy) * 0.45, m.z], fov: 55 }
+    // Beside the hottest place, across the line from it and a little downhill, looking along the line.
+    const p = hot.line.points, j = Math.min(Math.max(hot.i, 4), p.length - 8)
+    const ex = p[j + 4] - p[j - 4], ez = p[j + 6] - p[j - 2], el = Math.hypot(ex, ez) || 1
+    let best = null
+    for (const side of [-1, 1]) for (const back of [-1, 1]) {
+      const x = hot.x - ez / el * side * 9 + ex / el * back * 11, z = hot.z + ex / el * side * 9 + ez / el * back * 11, y = t.heightAt(x, z)
+      if (!best || y < best.y) best = { x, y, z }
+    }
+    found.near = { car: [best.x, best.y, best.z], yaw: Math.atan2(-(hot.x - best.x), -(hot.z - best.z)), camera: [best.x, best.y + 1.7, best.z], look: [hot.x, hot.y, hot.z], fov: 60, park: [best.x + (best.x - hot.x) * 0.6, best.z + (best.z - hot.z) * 0.6] }
+    found.above = { car: found.far.car, yaw: found.far.yaw, camera: [m.x + dx * 40, m.y + 260, m.z + dz * 40 + 1], look: [m.x + dx * 40, m.y, m.z + dz * 40], fov: 60 }
+  }
+  // The view is held by a system that runs after the chase camera, so the game goes on round it.
+  window.fissureRig = { pose: null }
+  const hold = {
+    update() {
+      const p = window.fissureRig.pose
+      if (!p) return
+      g.camera.position.set(...p.camera)
+      g.camera.fov = p.fov
+      g.camera.updateProjectionMatrix()
+      g.camera.up.set(0, 1, 0)
+      g.camera.lookAt(...p.look)
+      g.camera.updateMatrixWorld(true)
+    },
+  }
+  const at = g.systems.indexOf(s.camera)
+  if (at < 0) throw new Error('no chase camera among the systems')
+  g.add(hold, g.systems[at + 1])
+  window.fissurePlace = (p) => { s.player.teleport(new V(p.car[0], p.car[1] + 0.9, p.car[2]), p.yaw); g.input.external.brakes = true }
+
+  // The plan of the whole world, from the data the ground reads.
+  const N = 1024, size = t.data.size, c = document.createElement('canvas')
+  c.width = c.height = N
+  const ctx = c.getContext('2d'), img = ctx.createImageData(N, N)
+  let top = 1
+  for (const m2 of f.mountains) top = Math.max(top, m2.y)
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+    const x = -size / 2 + (i + 0.5) * size / N, z = -size / 2 + (j + 0.5) * size / N, h = t.heightAt(x, z)
+    const shade = h - t.heightAt(x - 3, z - 3)
+    const v = h < 0.5 ? 12 : Math.max(22, Math.min(200, 40 + 90 * h / top + shade * 22))
+    img.data.set([v, v, h < 0.5 ? 30 : v, 255], (j * N + i) * 4)
+  }
+  ctx.putImageData(img, 0, 0)
+  const px = (x) => (x + size / 2) * N / size
+  ctx.lineCap = 'round'
+  for (const l of f.lines) for (let i = 0; i + 4 < l.points.length; i += 4) {
+    const heat = (l.points[i + 3] + l.points[i + 7]) / 2
+    ctx.strokeStyle = l.kind === 'flow' ? `rgb(255, ${Math.round(40 + 190 * heat)}, ${Math.round(40 * heat)})` : `rgba(255, 150, 30, ${0.35 + 0.65 * heat})`
+    ctx.lineWidth = 0.8 + 2.2 * heat
+    ctx.beginPath(); ctx.moveTo(px(l.points[i]), px(l.points[i + 2])); ctx.lineTo(px(l.points[i + 4]), px(l.points[i + 6])); ctx.stroke()
+  }
+  ctx.lineWidth = 1
+  f.mountains.forEach((m2, k) => {
+    ctx.strokeStyle = per[k] > 0 ? 'rgba(120, 200, 255, 0.55)' : 'rgba(120, 200, 255, 0.22)'
+    ctx.beginPath(); ctx.arc(px(m2.x), px(m2.z), m2.radius * N / size, 0, Math.PI * 2); ctx.stroke()
+  })
+  if (found.owner) { ctx.fillStyle = '#5f5'; ctx.fillRect(px(found.owner.camera[0]) - 3, px(found.owner.camera[2]) - 3, 6, 6) }
+  const streams = f.lines.filter((l) => l.stream).length
+  return {
+    poses: found, map: c.toDataURL('image/png').split(',')[1],
+    traced: { size, cell: f.cell, mountains: f.mountains.length, lit: per.filter((v) => v > 0).length, segments: f.lines.length - streams, streams, metres: Math.round(per.reduce((a, b) => a + b, 0)), ms: +(t.data.timings?.fireFissures ?? -1).toFixed(1), subject: m ? [Math.round(m.x), Math.round(m.y), Math.round(m.z), m.radius] : null },
+  }
+}
+
+const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
+const report = []
+try {
+  for (const seed of seeds) for (const size of sizes) {
+    const phone = size === 'phone', gfx = phone ? 2 : 4
+    const page = await browser.newPage(phone
+      ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: PHONE_AGENT }
+      : { viewport: { width: 1432, height: 746 }, deviceScaleFactor: 1 })
+    const row = { seed, size, gfx, frames: [], errors: [] }
+    page.on('pageerror', (err) => row.errors.push(`pageerror: ${err.message}`))
+    page.on('console', (m) => { if (m.type() === 'error' && !/status of 405/.test(m.text())) row.errors.push(`console: ${m.text()}`.slice(0, 300)) })
+    await page.routeWebSocket(/\/ws/, (socket) => socket.close())
+    try {
+      await page.goto(`${base}?autoplay=1&vehicle=omega&planet=volcanic&seed=${seed}&gfx=${gfx}&daydream=0`)
+      await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning && window.mira.game.tick > 30, null, { timeout: 240000 })
+      row.profile = await page.evaluate(async () => (await import('/src/core/quality.ts')).resolvedQualityProfile())
+      row.backend = await page.evaluate(() => window.mira.game.renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL 2')
+      if (phone !== (row.profile === 'mobile')) throw new Error(`the game runs its ${row.profile} profile on a ${size} page`)
+      await page.evaluate((overrides) => {
+        const s = window.mira
+        s.game.quality.setAuto(false)
+        for (const [id, v] of [['bots.keepCount', true], ['bots.count', 0], ['daydream.seconds', 0], ['sun.dayLength', 0], ['sun.spatialScale', 0], ['weather.storminess', 0]]) s.params.set(id, v)
+        for (const [id, v] of overrides) s.params.set(id, Number(v))
+        const canvas = document.querySelector('canvas')
+        for (const el of document.body.querySelectorAll('*')) if (!el.contains(canvas) && el !== canvas) el.style.visibility = 'hidden'
+      }, overrides)
+      await page.waitForFunction(() => window.mira.player.object.userData.materializing !== true && window.mira.terrain.ready !== false, null, { timeout: 120000 })
+      const made = await page.evaluate(prepare, seed)
+      row.traced = made.traced
+      row.world = await page.evaluate(() => ({ seed: window.mira.terrain.data.seed, look: window.mira.terrain.data.settings.look, size: window.mira.terrain.data.size }))
+      if (size === sizes[0]) await writeFile(`${out}/${seed}-map.png`, Buffer.from(made.map, 'base64'))
+      for (const name of poses) {
+        const pose = made.poses[name]
+        if (!pose) continue
+        await page.evaluate((p) => { window.fissureRig.pose = null; window.fissurePlace(p) }, pose)
+        await page.waitForFunction(() => window.mira.player.object.userData.materializing !== true, null, { timeout: 120000 })
+        await ticks(page, 150)
+        const stood = await page.evaluate(() => { const p = window.mira.player.body.translation(), v = window.mira.player.body.linvel(); return { at: [+p.x.toFixed(1), +p.y.toFixed(1), +p.z.toFixed(1)], speed: +Math.hypot(v.x, v.y, v.z).toFixed(2) } })
+        const off = Math.hypot(stood.at[0] - pose.car[0], stood.at[2] - pose.car[2])
+        if (off > 6) throw new Error(`${name}: the car stands ${off.toFixed(1)} m from where it was placed, at ${stood.at}`)
+        await page.evaluate((p) => { window.fissureRig.pose = p }, pose)
+        for (const hour of hours) {
+          await page.evaluate((hour) => window.mira.params.set('sun.timeOfDay', hour), hour)
+          await ticks(page, 150)
+          // The first frame after a change of hour is softer than the rest: thrown away.
+          await page.screenshot()
+          await ticks(page, 20)
+          const file = `${seed}-${name}-${hour >= 6 && hour < 18 ? 'noon' : 'night'}-${size}.png`
+          await page.screenshot({ path: `${out}/${file}` })
+          row.frames.push({ file, pose: name, hour, car: stood.at, speed: stood.speed, camera: pose.camera, look: pose.look.map((v) => +v.toFixed(1)) })
+        }
+      }
+    } catch (err) { row.errors.push(`capture: ${err.message}`.slice(0, 500)) }
+    report.push(row)
+    await page.close()
+  }
+} finally {
+  await writeFile(`${out}/report.json`, JSON.stringify(report, null, 1))
+  await browser.close()
+}
+for (const r of report) {
+  console.log(`${r.seed} ${r.size} gfx ${r.gfx} ${r.profile} ${r.backend} world ${JSON.stringify(r.world)} traced ${JSON.stringify(r.traced)} frames ${r.frames.length} errors ${r.errors.length}`)
+  for (const e of r.errors.slice(0, 8)) console.log(`  ${e}`)
+}
+const failed = report.some((r) => r.errors.length || !r.frames.length)
+console.log(failed ? 'FIRE FISSURE SHOTS: errors, see above' : `FIRE FISSURE SHOTS: clean, ${report.reduce((n, r) => n + r.frames.length, 0)} frames`)
+process.exit(failed ? 1 : 0)
