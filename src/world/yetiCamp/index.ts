@@ -125,6 +125,8 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
     meshes.push(...caveVillage.meshes)
   }
   const warm = {
+    // The tracks' shader finished last on Glacial: it starts with the first covered draw (#1477).
+    precompileLongestMeshes: () => prints ? [prints.mesh] : [],
     precompileMeshes: () => meshes,
     precompileQualityMeshes: () => meshes,
     dispose() {},

@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
+import type { HeightSampler } from '../../sampler'
 import type { CavernPlacement } from '../cavernShape'
 import { buildCavernWondersGeometry, CavernWondersObject, paletteForCavern } from './index'
 import { rockSampler } from './surface'
@@ -28,8 +29,10 @@ function hangingPair() {
     fill: new Float32Array(6).fill(0.5), mouth: new Float32Array(6).fill(0.4),
     ao: new Float32Array(6).fill(1), occlusion: new Float32Array(6).fill(0.7),
   }
+  // Stone is only hung where the driven ground below it is known.
+  const ground = { heightAt: () => 0 } as unknown as HeightSampler
   return {
-    placement, rock, palette: paletteForCavern(6, placement),
+    placement, rock, ground, palette: paletteForCavern(6, placement),
     speleothems: [{ kind: 'curtain' as const, x: 0, y: 12, z: 0, length: 3, radius: 0.4, light: 1, seed: 5 }],
   }
 }

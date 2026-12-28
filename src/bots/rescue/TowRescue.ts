@@ -20,7 +20,8 @@ import { Vector3 } from 'three/webgpu'
 import { wrapDelta } from '../../../shared/wrap'
 import type { InputState } from '../../core/Input'
 import type { Vehicle } from '../../vehicles/Vehicle'
-import type { DriveGoal, Navigator, NavPoint, Pilot } from '../pilot/types'
+import { planRoute } from '../nav/budget'
+import type { DriveGoal, Navigator, NavPoint, Pilot, RoutePlan } from '../pilot/types'
 import type { BotTerrain } from '../BotBrain'
 
 export type StuckKind = 'flipped' | 'wedged' | 'bogged'
@@ -109,6 +110,7 @@ export class TowRescue {
   private checkAlong = 0
   private pullUntil = 0
   private route: NavPoint[] | null = null
+  private planning: RoutePlan | null = null
   private routeIdx = 0
   private waypoint: NavPoint | null = null
   private waypointTime = 0
@@ -289,7 +291,11 @@ export class TowRescue {
     const nav = this.options.navigator
     if (nav && adx * adx + adz * adz > 1600) {
       if (!this.route) {
-        this.route = nav.route({ x: here.x, z: here.z }, a, this.pilot.profile)?.points ?? []
+        this.planning ??= planRoute(nav, here, a, this.pilot.profile)
+        const result = this.planning.next()
+        if (!result.done) return a
+        this.planning = null
+        this.route = result.value?.points ?? []
         this.routeIdx = 0
       }
       while (this.route.length - this.routeIdx > 1) {
@@ -411,6 +417,8 @@ export class TowRescue {
     if (this.attempt >= this.maxAttempts) return this.set('failed')
     this.attempt++
     this.inPhase = 0
+    this.planning?.return(null)
+    this.planning = null
     this.route = null
     this.routeIdx = 0
     this.waypointTime = 0
