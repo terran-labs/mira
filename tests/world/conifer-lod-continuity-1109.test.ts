@@ -9,6 +9,7 @@ import {
   CONIFER_VARIANTS,
   ConiferForest,
   coniferHandoverBand,
+  desktopPineShoots,
   type PlantedConifer,
 } from '../../src/world/terrain/conifers/coniferForest'
 import {
@@ -150,6 +151,37 @@ describe('conifer LOD handover continuity (#1109) and twig-edge shader budgets (
       }
     } finally {
       mesh.geometry.dispose()
+      material.dispose()
+    }
+  })
+
+  it('keeps the pine trunk fixed and the desktop shoot shader valid on both backends', () => {
+    const { base, detail } = growVariant(pictured.find(v => v.form === 'sierraPine')!, true)
+    const tree = desktopPineShoots(base)
+    const material = coniferMaterial(map, { fade: true })
+    const mesh = new THREE.InstancedMesh(tree, material, 2)
+    mesh.setColorAt(0, new THREE.Color())
+    try {
+      const shift = tree.getAttribute('pineShoot'), leaf = tree.getAttribute('leaf')
+      let moved = 0
+      for (let i = 0; i < shift.count; i++) {
+        const offset = Math.hypot(shift.getX(i), shift.getY(i), shift.getZ(i))
+        if (offset === 0) continue
+        expect(Number.isFinite(offset) && leaf.getX(i) === 1).toBe(true)
+        moved++
+      }
+      expect(moved).toBeGreaterThan(0)
+      expect(tree.index!.count).toBe(base.index!.count)
+      console.info('Desktop Sierra pine', tree.index!.count / 3, 'triangles and', moved / 4, 'shoots')
+      for (const [Builder, lang] of [[THREE.WGSLNodeBuilder, 'wgsl'], [THREE.GLSLNodeBuilder, 'glsl']] as const) {
+        const { vertex, fragment } = buildStages(mesh, Builder)
+        expect(shaderScopeErrors(vertex, fragment, lang)).toEqual([])
+        expect(vertex).toContain('pineShoot')
+      }
+    } finally {
+      tree.dispose()
+      base.dispose()
+      detail?.dispose()
       material.dispose()
     }
   })
