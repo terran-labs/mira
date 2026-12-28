@@ -117,23 +117,14 @@ export class WaterEffects implements System {
       (at,radius)=>this.spray.bodyFoam(at,radius),
       (at,yaw,side,ringOnly,speed=0)=>{
         if (ringOnly) { this.ripples.splash(at.x,at.z,.15,.1); return }
+        if (at.distanceToSquared(game.camera.position)>40*40) return
         this.ripples.splash(at.x,at.z,.26,.19)
-        const c=Math.cos(yaw),s=Math.sin(yaw)
-        const run=Math.min(1,Math.max(0,(speed-1)/3))
-        // A quicker slap lifts the outside drops higher and trails a short
-        // sheet of white water just below them, tapering towards the heel.
-        for (let i=0;i<6+Math.round(2*run);i++) {
-          const back=.44+.28*i, across=side*(.14+i*.16)
-          const up=1.24+.25*(i%3)+run*(.28+.085*(i%4))
-          this.spray.tyreDrop(at,-back*c+across*s,up,back*s+across*c,.027+i*.003)
-        }
-        if (run>.3) for (let i=0;i<2;i++) {
-          const back=.8+i*.58, across=side*(.33+.25*i)
-          this.spray.tyreDrop(at,-back*c+across*s,.98+.41*run,back*s+across*c,(.09+i*.034)*run,true)
-        }
+        this.spray.footfall(at,yaw,side,speed)
         this.spray.bodyFoam(at,.21)
       },
-      (at,yaw,strength)=>this.spray.shed(at,yaw,strength))
+      (at,yaw,strength)=>{
+        if (at.distanceToSquared(game.camera.position)<=40*40) this.spray.shed(at,yaw,strength)
+      })
     // Underwater laser/plasma entries and impacts excite both deep-sea fauna and seabed bioluminescence (#188).
     this.unwatchDisturbance=onDisturbance((x,y,z,radius)=>{
       if(!this.hasWaterNow())return
