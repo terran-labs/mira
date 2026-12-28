@@ -13,7 +13,8 @@
  *   - the local player's floor sheet double-lights a real-hole tunnel floor alongside the cave-rock
  *     analytical beam, or bots lose their tunnel floor sheet;
  *   - the first metres of a mouth, floor, walls and roof, stay black in the player's own headlights, because they
- *     wear the outdoor ground, whose shader has no lamp (#1028).
+ *     wear the outdoor ground, whose shader has no lamp (#1028);
+ *   - the slabs, geodes and crystal clusters on a cave's walls stay black in the middle of that beam (#1513).
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
@@ -29,12 +30,15 @@ import { Caverns } from '../../src/world/terrain/caves/Caverns'
 import { createWorld, initPhysics } from '../../src/core/physics'
 import { LampCaves } from '../../src/world/terrain/caves/lampCave'
 import {
+  CAVE_HEADLIGHT_BEAM_B,
+  CAVE_HEADLIGHT_BEAM_G,
   clearCaveHeadlight,
   evalCaveHeadlightCpu,
   setCaveHeadlight,
 } from '../../src/world/terrain/caves/caveHeadlight'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
+import { createCaveFindMaterial } from '../../src/world/terrain/caves/caveFinds'
 import { LAMP_POSES, lampAxis } from '../../src/vehicles/effects/lamps'
 import { CAVE_MOUTH_SHIFT, CAVE_MOUTH_SOFT, GroundPools, ICE_CLEAR, ICE_SOFT, POOL_CORE, POOL_PEAK, POOL_REFERENCE } from '../../src/vehicles/effects/pools'
 import { headlightDarkGround, lampGroundGain } from '../../src/vehicles/effects/lampDarkGround'
@@ -192,6 +196,27 @@ describe('analytical cave-rock headlight beam (#1254)', () => {
       cave.dispose()
       arch.dispose()
       terrain.dispose()
+    }
+  })
+
+  it('lights the slabs, geodes and crystal clusters on the walls in the same beam as the rock (#1513)', () => {
+    const terrain = createTerrainMaterial(), rock = createCaveRock(terrain)
+    const finds = createCaveFindMaterial(), box = new T.BoxGeometry(), count = box.getAttribute('position').count
+    box.setAttribute('color', new T.BufferAttribute(new Float32Array(count * 3).fill(0.5), 3))
+    box.setAttribute('findAttr', new T.BufferAttribute(new Float32Array(count * 4).fill(0.5), 4))
+    const rockMesh = makeCaveMesh(rock.material), findMesh = new T.Mesh(box, finds)
+    try {
+      for (const [Builder, lang] of [[T.WGSLNodeBuilder, 'wgsl'], [T.GLSLNodeBuilder, 'glsl']] as const) {
+        for (const [name, mesh] of [['cave-rock', rockMesh], ['cave-finds', findMesh]] as const) {
+          const { vertex, fragment } = buildStages(mesh, Builder, [])
+          expect(shaderScopeErrors(vertex, fragment, lang), `${name} (${lang})`).toEqual([])
+          // The beam's own colour stands in the shader of whatever it lights.
+          for (const part of [CAVE_HEADLIGHT_BEAM_G, CAVE_HEADLIGHT_BEAM_B]) expect(fragment.includes(String(part)), `${name} (${lang}) has no headlight`).toBe(true)
+        }
+      }
+    } finally {
+      rockMesh.geometry.dispose(); box.dispose()
+      finds.dispose(); rock.dispose(); terrain.dispose()
     }
   })
 })
