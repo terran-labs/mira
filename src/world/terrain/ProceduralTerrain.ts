@@ -2172,7 +2172,8 @@ export class ProceduralTerrain implements Terrain {
     }
     let parked: { colliders: RAPIER.Collider[]; publishIce?: () => void } | undefined
     if (token && !asked && worldArch.value && this.crossingCovered?.() && ready?.realHoles && !realHoleTrial()) {
-      const site = ready.data.worldArch ?? this.worldArchKnown(archSeaNow(), ready.data)
+      const sea = archSeaNow()
+      const site = ready.data.worldArch ?? this.worldArchKnown(sea, ready.data)
       if (site) {
         adoptRealHoleState(ready.data, ready.realHoles)
         const steps = this.crossingGround(ready.data, site, atOnce)
@@ -2184,6 +2185,10 @@ export class ProceduralTerrain implements Terrain {
             if (step.done) { parked = step.value; break }
             yield step.value
             if (superseded()) return
+            // A host can move the ring by moving the sea without requesting new heights.
+            // Drop the parked window and ice. The ordinary swap uses the sea as it now stands.
+            const now = archSeaNow()
+            if (now.level !== sea.level || now.frozen !== sea.frozen) break
           }
         } finally {
           if (this.finishPart === cancel) this.finishPart = undefined

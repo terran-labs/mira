@@ -160,6 +160,20 @@ afterEach(() => {
 })
 
 describe('what a player built where the way through the arch is', () => {
+  it('shows and supports only the latest pads in the room when its build changes during a crossing', () => {
+    const { system } = worlds[0], me = player(worlds[0])
+    const cache = new PlacementCache()
+    const show = (...pieces: BuildPiece[]) => system.setPlayerBases(cache.placements({ v: 1, n: 90, pieces }, WORLD))
+    show(PIECES[0], PIECES[1])
+    const steps = system.rebuildSteps()
+    steps.next()
+    // The first pad is being made and the second has yet to start. The room replaces both.
+    show(PIECES[3])
+    for (const _ of steps) { /* finish the crossing */ }
+    expect(me.drawn()).toEqual([4])
+    expect(me.solid()).toEqual([4])
+  })
+
   it('with no arch, is the very list they built, placed as it always was', () => {
     const me = player(worlds[0], PIECES)
     expect(me.inside.standing()).toBe(me.mode.pieces)

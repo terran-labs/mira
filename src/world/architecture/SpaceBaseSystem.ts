@@ -200,6 +200,7 @@ export class SpaceBaseSystem implements System {
   private readonly butterflyMaterial: THREE.MeshBasicNodeMaterial
   private readonly entries: BaseEntry[] = []
   private playerBases: readonly SpaceBasePlacement[] = []
+  private playerRevision = 0
   private preview: THREE.Group | null = null
   /** Hidden stand-ins for the shared materials this world's own bases do not draw. Made on first need. */
   private warm: { group: THREE.Group; solid: THREE.Mesh; glass: THREE.Mesh; mist: THREE.Mesh; butterflies: THREE.Mesh } | null = null
@@ -452,6 +453,7 @@ export class SpaceBaseSystem implements System {
   }
 
   setPlayerBases(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue): void {
+    this.playerRevision++
     this.playerBases = placements
     const keep = new Set(placements)
     const shown = new Set<SpaceBasePlacement>()
@@ -691,6 +693,7 @@ export class SpaceBaseSystem implements System {
     for (const entry of old) this.disposeEntry(entry)
     // Those that stay are listed before the first pause, so a build closed early takes them down too.
     const kept = new Map<SpaceBasePlacement, BaseEntry>()
+    const players = this.playerRevision
     const all = [...placements, ...this.playerBases]
     all.forEach((p, i) => {
       const entry = stood[i]
@@ -703,10 +706,14 @@ export class SpaceBaseSystem implements System {
     for (let i = 0; i < all.length; i++) {
       if (kept.has(all[i])) continue
       const player = i >= placements.length
+      // setPlayerBases installed the entire new list while we were away, including additions.
+      if (player && players !== this.playerRevision) break
       yield* this.entrySteps(all[i], player ? i - placements.length : i, all[i] === arrival, player)
     }
     // In the order they were asked for, as if all had been built now.
-    this.entries.sort((a, b) => all.indexOf(a.placement) - all.indexOf(b.placement))
+    const order = players === this.playerRevision ? all : [...placements, ...this.playerBases]
+    this.group.visible = this.entries.length > 0
+    this.entries.sort((a, b) => order.indexOf(a.placement) - order.indexOf(b.placement))
     this.resetPlacementCache()
     this.shadeWater()
     markStaticCurveTree(this.group)
@@ -732,6 +739,7 @@ export class SpaceBaseSystem implements System {
 
   /** One base. Everything slow is made before the first thing is registered anywhere, so a pause leaves nothing behind. */
   private *entrySteps(p: SpaceBasePlacement, i: number, isArrival: boolean, player: boolean): Generator<SliceStep, void> {
+    const players = this.playerRevision
     const footing: number[] = []
     const cosY = Math.cos(p.yaw), sinY = Math.sin(p.yaw)
     const ground = (lx: number, lz: number): number => {
@@ -817,6 +825,11 @@ export class SpaceBaseSystem implements System {
       for (let lod = 1; lod < 4; lod++) {
         solids[lod] = yield* mergedSolidBufferSteps(builtByLod[lod]!)
         yield
+      }
+      // The last pause before registration. A newer room list owns even a pad at the same spot.
+      if (player && players !== this.playerRevision) {
+        for (const geometry of solids) geometry?.dispose()
+        return
       }
       for (let lod = 1; lod < 4; lod++) {
         const b = builtByLod[lod]!
