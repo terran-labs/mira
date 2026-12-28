@@ -510,7 +510,7 @@ export function createPaintedDeck(): PaintedDeck {
   const light = createDeckLight()
   const s = {
     id: -1 as number | undefined, on: 0, invR: 0, radius: 1e6, invThickness: 1, cirrus: 0, speed: 0,
-    mireMorph: new Vector4(0, 0, 0, 0), mireRift: new Vector4(0, 0, 0, 0), mireExtras: new Vector4(0, 1, 1, 0),
+    mireMorph: new Vector4(0, 0, 0, 0), mireExtras: new Vector4(0, 1, 1, 0),
   }
   const altitude = { mid: 0, cirrus: 0 }
   const weatherNode: N = texture(neutralWeatherTexture())
@@ -542,11 +542,9 @@ export function createPaintedDeck(): PaintedDeck {
     if (mireSporeVeilActive(source.clouds.look)) {
       const cm = MIRE_SPORE_VEIL.cloudMorph
       s.mireMorph.set(cm.flatten, cm.shear, cm.strataBands, cm.bellyContrast)
-      s.mireRift.set(cm.riftTint[0], cm.riftTint[1], cm.riftTint[2], cm.riftStrength)
       s.mireExtras.set(cm.sheetForce, cm.hazeKeep, cm.stretch, 0)
     } else {
       s.mireMorph.set(0, 0, 0, 0)
-      s.mireRift.set(0, 0, 0, 0)
       s.mireExtras.set(0, 1, 1, 0)
     }
     s.invThickness = 1 / Math.max(1e-6, p.thickness)
@@ -567,7 +565,6 @@ export function createPaintedDeck(): PaintedDeck {
   const vec = (read: () => Vector3): N => uniform(new Vector3()).setGroup(renderGroup).onRenderUpdate((frame: Frame, self: { value: Vector3 }) => { refresh(frame); self.value.copy(read()) })
   const vec4u = (read: () => Vector4): N => uniform(new Vector4()).setGroup(renderGroup).onRenderUpdate((frame: Frame, self: { value: Vector4 }) => { refresh(frame); self.value.copy(read()) })
   const mireMorph = vec4u(() => s.mireMorph)
-  const mireRift = vec4u(() => s.mireRift)
   const mireExtras = vec4u(() => s.mireExtras)
   const live = (read: () => number): N => uniform(0).setGroup(renderGroup).onRenderUpdate(read)
 
@@ -937,13 +934,9 @@ export function createPaintedDeck(): PaintedDeck {
                 ambient.mulAssign(float(1).sub(bellyDark))
                 direct.mulAssign(float(1).sub(bellyDark.mul(0.85)))
               })
-              const illum = ambient.add(direct).mul(albedo).add(starAdd).toVar()
-              If(mireRift.w.greaterThan(0.001), () => {
-                const thinEdge = smoothstep(0.008, 0.08, rho).mul(float(1).sub(smoothstep(0.08, 0.22, rho)))
-                const lowSky = invHermite(direction.y, 0.01, 1 / 0.52)
-                const riftLuma = max(dot(horizon, vec3(0.2126, 0.7152, 0.0722)).add(dot(L.deckSun, vec3(0.2126, 0.7152, 0.0722)).mul(0.08)), float(0.04))
-                illum.addAssign(mireRift.xyz.mul(mireRift.w).mul(thinEdge).mul(lowSky.mul(0.75).add(0.25)).mul(riftLuma).mul(0.88))
-              })
+              // The march's jade glow in thin cloud (riftStrength) is left out. Its many steps blend it away, but a deck of
+              // two or three draws it as a bright line round every cloud.
+              const illum = ambient.add(direct).mul(albedo).add(starAdd)
               radiance.addAssign(illum.mul(alpha).mul(transmission))
               }
               transmission.mulAssign(float(1).sub(alpha))
