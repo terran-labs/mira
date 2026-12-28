@@ -4,19 +4,25 @@
  *
  * The plan is rebuilt when the world or its settled sea changes, or a world-scoped shark
  * setting does. Every input to it is the room's (seed, terrain, settings), so every client
- * plans the same families.
+ * plans the same families. A brush stroke is the same world with other ground: the sharks swim
+ * on by the plan they have while a new one is made between frames, and only if a shore or the
+ * sea bed moved (#542). Made in one go it held the picture for a quarter of a second a stroke.
  */
 import * as THREE from 'three/webgpu'
+import { tropicWhaleLength } from '../../../../shared/faunaParams'
+import { drain, runSliced, type SliceStep } from '../../../core/sliced'
 import { worldLavaAltitude } from '../../../../shared/params'
 import { isBotId } from '../../../../shared/protocol'
 import type { Game, System } from '../../../core/Game'
 import type { TerrainData } from '../../terrain/generate'
+import { sameValue } from '../../terrain/groundTiles'
 import { seaFrozen } from '../../terrain/seaIce'
 import { worldSeaKind } from '../../terrain/settings'
 import { waterTime } from '../seaWaves'
 import { emptyPlan, type WhaleSharkPlan } from './plan'
 import { setActiveWhaleSharks } from './active'
-import { planWorldWhaleSharks, whaleSharkOptions } from './world'
+import { planWorldWhaleSharkSteps, replanWhaleSharksSteps, whaleSharkOptions } from './world'
+import { warmSharkPoses } from './pose'
 import { WhaleSharks } from './WhaleSharks'
 
 export interface WhaleSharkGameHooks {
@@ -30,27 +36,51 @@ export interface WhaleSharkGameHooks {
   others(): Iterable<{ id: number; x: number; y: number; z: number }>
   /** True while this player's own cord is tied to a shark. */
   towed(): boolean
+  /** True while a `?meet=` link's first-look camera hold is active so sharks stay on their planned route until control is taken (#1259). */
+  quiet?(): boolean
 }
 
 export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System & { sharks: WhaleSharks } {
   let plan: WhaleSharkPlan = emptyPlan({ seed: 0, size: 2048, sea: 0 })
   let key = ''
   let lastData: TerrainData | null = null
+  /** The replanning under way, or null: another key or world entered sets it aside. */
+  let replanning: object | null = null
   const people: { id: number; x: number; y: number; z: number }[] = []
   const at = new THREE.Vector3()
-  const current = (): WhaleSharkPlan => {
+  const prepare = function* (): Generator<SliceStep, WhaleSharkPlan> {
     const data = hooks.data()
     const o = whaleSharkOptions()
     // The settled sea (the target of its glide), so a rising sea replans once, not every frame.
     const sea = { sea: worldLavaAltitude.value, seaKind: worldSeaKind.value, frozen: seaFrozen() }
-    const k = `${sea.sea}|${sea.seaKind}|${sea.frozen}|${JSON.stringify(o)}`
-    if (data && (data !== lastData || k !== key)) {
-      lastData = data
-      key = k
-      plan = planWorldWhaleSharks(data, sea, o)
+    const k = `${sea.sea}|${sea.seaKind}|${sea.frozen}|${tropicWhaleLength.value}|${JSON.stringify(o)}`
+    if (!data || (data === lastData && k === key)) return plan
+    // A stroke, or the last one taken back: the same world, with somebody's work on it before or after.
+    // Another planet under the same seed is another world, and the old one's routes are not swum on it.
+    if (lastData && k === key && (data.shaped || lastData.shaped) && data.seed === lastData.seed && data.size === lastData.size && sameValue(data.settings, lastData.settings)) {
+      // One at a time: strokes made meanwhile are taken together when it is done.
+      if (replanning) return plan
+      const mine = replanning = {}, from = lastData
+      const job = function* () {
+        const next = yield* replanWhaleSharksSteps(plan, from, data, sea, o)
+        // Their first pose works out where the pods pass each other: not in the frame that takes the plan up.
+        if (next !== plan && next.families.length) yield* warmSharkPoses(next, waterTime())
+        if (replanning !== mine) return
+        plan = next
+        lastData = data
+      }
+      void runSliced(job(), 3)
+        .catch(error => { console.warn('Whale sharks keep their old route', error); if (replanning === mine) lastData = data })
+        .finally(() => { if (replanning === mine) replanning = null })
+      return plan
     }
+    replanning = null
+    plan = yield* planWorldWhaleSharkSteps(data, sea, o)
+    lastData = data
+    key = k
     return plan
   }
+  const current = () => drain(prepare())
   const sharks = new WhaleSharks(game.scene, {
     plan: current,
     roomTime: () => waterTime(),
@@ -58,15 +88,18 @@ export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System
     view: out => out.copy(game.camera.position),
     people: () => {
       people.length = 0
-      const me = hooks.vehicle(at)
-      people.push({ id: hooks.selfId(), x: me.x, y: me.y, z: me.z })
+      if (!hooks.quiet?.()) {
+        const me = hooks.vehicle(at)
+        people.push({ id: hooks.selfId(), x: me.x, y: me.y, z: me.z })
+      }
       for (const p of hooks.others()) if (!isBotId(p.id)) people.push(p)
       return people
     },
     towed: () => hooks.towed(),
+    quiet: () => hooks.quiet?.() === true,
     look: () => Math.round(hooks.data()?.settings.look ?? 3),
     game,
-  }, game.world)
+  }, game.world, true)
   setActiveWhaleSharks(sharks)
   return {
     sharks,
@@ -75,7 +108,9 @@ export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System
     // loaded shared desktop, 15 December 2026, alpine and archipelago seed 7).
     warmCpuDuringBatch: async (yieldFrame: (label: string) => Promise<void>) => {
       await yieldFrame('whale sharks')
-      current()
+      await sharks.shapeJob.covered(yieldFrame, 'whale shark bodies')
+      await runSliced(prepare())
+      if (plan.families.length) await runSliced(warmSharkPoses(plan, waterTime()))
     },
     fixedUpdate: (dt: number) => { if (!game.isPaused) sharks.fixedUpdate(dt) },
     renderUpdate: (dt: number) => { if (!game.isPaused) sharks.update(dt) },

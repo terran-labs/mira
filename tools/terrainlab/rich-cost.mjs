@@ -39,13 +39,21 @@ try {
       const s = window.mira, g = s.game, r = g.renderer
       s.params.set('gfx.level', 2); s.params.set('bots.count', 0); s.params.set('sun.dayLength', 0); s.params.set('sun.timeOfDay', 11)
       r.setPixelRatio(1)
-      r.backend.trackTimestamp = r.hasFeature?.('timestamp-query') ?? false
+      const timer = g.profiler.createGpuTimer(r)
+      let timing = false
       const samples = []
       let collecting = false, pending = false, lastGpu = null
       // Hold the requested quality: no adaptive downgrade while measuring.
       g.quality.frame = (m) => {
         if (collecting) samples.push({ frameMs: m.frameMs, gpuMs: lastGpu })
-        if (r.backend.trackTimestamp && !pending) { pending = true; r.resolveTimestampsAsync().then((v) => { lastGpu = v }).finally(() => { pending = false }) }
+        if (timer && !pending) {
+          if (!timing) { timer.begin(); timing = true }
+          else {
+            timing = false
+            pending = true
+            timer.end().then(v => { lastGpu = v?.delta ?? null }).finally(() => { pending = false })
+          }
+        }
       }
       window.richCost = {
         set(on) { for (const id of ['terrain.detailNormal', 'terrain.surfaceResponse', 'terrain.macroColour', 'terrain.accent']) s.params.set(id, on.includes(id) ? 1 : 0) },
@@ -53,7 +61,7 @@ try {
         stop() { collecting = false; return samples.slice() },
       }
       const info = (await navigator.gpu?.requestAdapter())?.info
-      return { backend: g.backend, timestamps: r.backend.trackTimestamp, adapter: info ? `${info.vendor} ${info.architecture}` : null }
+      return { backend: g.backend, timestamps: !!timer, adapter: info ? `${info.vendor} ${info.architecture}` : null }
     })
     const passes = []
     for (let round = 0; round < rounds; round++) {

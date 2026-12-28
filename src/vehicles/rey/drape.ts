@@ -1,9 +1,9 @@
+import { DEFAULT_SKIN } from '../../../shared/protocol'
 import * as T from 'three/webgpu'
 import { retire } from '../../core/retire'
 import type { ReyPoseInput, ReyRig } from './ReyRig'
 
 const LINEN = '#eee0c8'
-const SKIN = '#f2982c'
 const COLLAR = { y: 0.451, z: 0.005, radiusX: 0.119, radiusZ: 0.113, halfArc: 2.13 }
 const DETAIL = [
   { width: 26, shoulder: 6, drop: 11, rings: 11, sides: 10 },
@@ -64,6 +64,7 @@ export class ReyDrape {
   private readonly material: T.MeshStandardMaterial
   private readonly pelvisMatrix = new T.Matrix4()
   private readonly tailMatrix = new T.Matrix4()
+  private readonly tailAngles = new T.Euler()
   private readonly torsoMatrix = new T.Matrix4()
   private readonly gravity = new T.Vector3()
   private readonly orientation = new T.Quaternion()
@@ -125,17 +126,17 @@ export class ReyDrape {
     this.object.name = 'rey-drape'
     this.object.castShadow = true
     this.object.receiveShadow = true
-    this.setColors(LINEN, SKIN)
+    this.setColors(LINEN, DEFAULT_SKIN)
     this.update({
       dt: 0, speed: 0, forwardSpeed: 0, lateralSpeed: 0, verticalSpeed: 0,
       grounded: true, steer: 0, boardBlend: 0, bankRad: 0, glideBlend: 0, towed: false, crouch: 0,
     })
   }
 
-  setColors(body: string, accent: string, trim?: string): void {
+  setColors(body: string, skinHex: string, trim?: string): void {
     const linen = new T.Color(LINEN).lerp(new T.Color(body), 0.24)
     const binding = linen.clone().lerp(new T.Color(trim ?? 0xbea27c), 0.22)
-    const skin = new T.Color(accent)
+    const skin = new T.Color(skinHex)
     const sample = new T.Color()
     const { width, shoulder, drop, sides } = this.detail
     for (let i = 0; i < this.tailStart; i++) {
@@ -170,7 +171,7 @@ export class ReyDrape {
     this.tailTurn = source.tailTurn
   }
 
-  update(p: ReyPoseInput, gather = 0, tailDeflection = 0): void {
+  update(p: ReyPoseInput, gather = 0, tailDeflection = 0, tailLift = 0, seat = 0, flight = 0): void {
     const dt = bounded(p.dt, 0, 0.1)
     const forward = bounded(p.forwardSpeed, -20, 60)
     const speed = bounded(p.speed, 0, 60)
@@ -203,9 +204,41 @@ export class ReyDrape {
     const safeGather = bounded(gather, 0, 1)
     const safeTail = bounded(tailDeflection, -1.5, 1.5)
     this.writeCape(speed, safeGather)
-    this.writeTail(speed, board, glide, safeTail)
+    this.writeTail(speed, board, glide, safeTail, bounded(tailLift, 0, 2))
+    if (seat || flight) this.foldIntoSeat(seat, flight)
     this.position.needsUpdate = true
     this.object.geometry.computeVertexNormals()
+  }
+
+  /** Pool the hem behind the hips, then curl the tail along the well.
+   * During the hop the lower cloth catches the air after the shoulders. */
+  private foldIntoSeat(seat: number, flight: number): void {
+    const a = this.position
+    const { width, shoulder, drop, sides, rings } = this.detail
+    for (let i = 0; i < this.tailStart; i++) {
+      const row = Math.floor(i / (width + 1))
+      const loose = Math.max(0, (row - shoulder) / drop)
+      const y = a.getY(i), rise = Math.max(0, .072 - y)
+      const fold = seat * rise * rise / (rise + .07)
+      const tuck = T.MathUtils.smoothstep(.212 - y, 0, .27) * seat
+      const lift = flight * loose * loose
+      a.setXYZ(i, a.getX(i) * (1 - .18 * tuck + .20 * lift),
+        y + fold + .32 * lift, a.getZ(i) + .25 * fold + .30 * lift)
+    }
+    if (!seat) return
+    for (let ring = 0; ring <= rings; ring++) {
+      const t = ring / rings, start = this.tailStart + ring * sides
+      const count = ring === rings ? 1 : sides
+      const weight = T.MathUtils.smoothstep(seat, .34 * t, .68 + .32 * t)
+      this.point.set(0, 0, 0)
+      for (let i = start; i < start + count; i++) this.point.add(this.cross.fromBufferAttribute(a, i))
+      this.point.divideScalar(count)
+      this.cross.set(.18 * Math.sin(Math.PI * t), -.018 + .05 * t * t, .116 + .54 * t)
+        .sub(this.point).multiplyScalar(weight)
+      for (let i = start; i < start + count; i++) {
+        a.setXYZ(i, a.getX(i) + this.cross.x, a.getY(i) + this.cross.y, a.getZ(i) + this.cross.z)
+      }
+    }
   }
 
   private writeCape(speed: number, gather: number): void {
@@ -272,19 +305,20 @@ export class ReyDrape {
     }
   }
 
-  private writeTail(speed: number, board: number, glide: number, deflection: number): void {
+  private writeTail(speed: number, board: number, glide: number, deflection: number, lift: number): void {
     const { rings, sides } = this.detail
     const tipX = this.tailTurn + Math.sin(this.phase - 1.5) * (0.043 + Math.min(0.04, speed * 0.005))
     const midX = this.tailTurn * 0.48 + Math.sin(this.phase) * 0.052
     const tipY = -0.565 + 0.14 * glide
     const tipZ = 0.455 + 0.09 * board + 0.10 * glide
-    const rootY = -0.043
+    const rootY = -0.043, rootZ = 0.115
     let frame = this.pelvisMatrix
-    if (deflection !== 0) {
+    if (deflection !== 0 || lift !== 0) {
       // Rotate the entire sweep about its first ring. This keeps the root pinned
       // and preserves the length, radius and perpendicular frame of every ring.
-      frame = this.tailMatrix.makeRotationZ(deflection)
-      frame.setPosition(rootY * frame.elements[1], rootY * (1 - frame.elements[0]), 0).premultiply(this.pelvisMatrix)
+      frame = this.tailMatrix.makeRotationFromEuler(this.tailAngles.set(-lift, 0, deflection))
+      const pivot = this.point.set(0, rootY, rootZ).applyMatrix4(frame)
+      frame.setPosition(-pivot.x, rootY - pivot.y, rootZ - pivot.z).premultiply(this.pelvisMatrix)
     }
     // Per-ring perpendicular frame keeps a round cross-section through turns.
     for (let ring = 0; ring < rings; ring++) {
@@ -292,7 +326,7 @@ export class ReyDrape {
       const s = 1 - t
       const x = cubic(0, 0, midX, tipX, t)
       const y = cubic(rootY, -0.27, tipY - 0.047, tipY, t)
-      const z = cubic(0.115, 0.174, tipZ - 0.17, tipZ, t)
+      const z = cubic(rootZ, 0.174, tipZ - 0.17, tipZ, t)
       this.tangent.set(
         2 * s * t * midX + t * t * (tipX - midX),
         -0.227 * s * s + 2 * s * t * (tipY + 0.223) + 0.047 * t * t,

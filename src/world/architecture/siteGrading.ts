@@ -78,6 +78,10 @@ export function groundFeatures(plan: SpaceBasePlan): {
       const a = p.points[0], b = p.points[1]
       const l = Math.hypot(a[0] - b[0], a[2] - b[2]) || 1
       ramps.push({ toe: [a[0], a[2]], dir: [(a[0] - b[0]) / l, (a[2] - b[2]) / l], halfWidth: p.halfWidth, toeHeight: p.groundEntry ? a[1] : undefined, pts: p.points })
+    } else if (p.kind === 'spire' && p.y === 0 && plan.palette.id === 'moon') {
+      // The freestanding lunar masts are outside the central plinth. Grade the full
+      // fin footprint and refuse a shelf that would leave either on a cliff edge.
+      terraces.push({ x: p.x, z: p.z, r: p.baseRadius * 1.5 })
     } else if ((p.kind === 'deck' || p.kind === 'plinth' || p.kind === 'dome') && p.y < 1.5 && Math.hypot(p.x, p.z) > 1) {
       const r = p.kind === 'plinth' ? p.topRadius : p.radius
       terraces.push({ x: p.x, z: p.z, r })
@@ -337,15 +341,11 @@ export function applySiteGrade(data: TerrainData, g: SiteGrade): void {
  * reached past everything that was checked, and tilted a road that ran beside it.
  */
 export function gradeSpares(data: TerrainData, g: SiteGrade, free: (x: number, z: number) => boolean): boolean {
-  let spared = true
-  visitGrade(data, g, (i, x, z, height) => {
-    if (spared && Math.abs(height - data.heights[i]) > 0.05 && !free(x, z)) spared = false
-  })
-  return spared
+  return visitGrade(data, g, (i, x, z, height) => !(Math.abs(height - data.heights[i]) > 0.05 && !free(x, z)))
 }
 
-/** Every height sample a grade reaches, with the height it gives. */
-function visitGrade(data: TerrainData, g: SiteGrade, visit: (i: number, x: number, z: number, height: number) => void): void {
+/** Every height sample a grade reaches, with the height it gives. Stops, and says so, where `visit` answers false. */
+function visitGrade(data: TerrainData, g: SiteGrade, visit: (i: number, x: number, z: number, height: number) => boolean | void): boolean {
   const n = data.resolution, size = data.size, half = size * 0.5, cell = data.cell
   const heights = data.heights, period = n - 1
   const steps = Math.ceil(g.radius / cell) + 1
@@ -363,7 +363,8 @@ function visitGrade(data: TerrainData, g: SiteGrade, visit: (i: number, x: numbe
       if (d > g.radius) continue
       const px = g.cx + ddx, pz = g.cz + ddz
       const i = iz * n + ix
-      visit(i, px, pz, gradeHeight(g, px, pz, d, heights[i], cell))
+      if (visit(i, px, pz, gradeHeight(g, px, pz, d, heights[i], cell)) === false) return false
     }
   }
+  return true
 }

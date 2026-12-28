@@ -216,6 +216,7 @@
   opacity: .78;
 }
 :root .mira-shell .planet-card.is-pinned.is-shown button.pc-enter { pointer-events: auto; }
+html[data-glass-material] .mira-shell.exploration-ui .planet-card button.pc-new-world:not([hidden]) { width: 100%; margin-top: 8px; }
 :root .mira-shell .planet-card.is-pinned button.pc-enter:hover {
   filter: brightness(1.09);
   box-shadow:
@@ -237,11 +238,64 @@
    slide and nothing moves: they are back the moment the card goes. */
 .mira-shell.card-over-dock .lobby-gear-dock { visibility: hidden; }
 .mira-shell.card-over-version .lobby-version-dock { visibility: hidden; }
-/* A phone on its side is short: the held floating card drops its history so the button stays on
-   screen. The full-height scrollable BiomeBanner rail (.biome-pane) keeps its biome story (#779, #781). */
+/* Compact phone portrait & landscape pinned cards (#1069): keep heading, close X, all six fact
+   rows (with detail lines), and Enter World completely readable in the space clear of the mobile
+   home screen prompt and planet globe, without clipping the bottom facts row. The full-height
+   scrollable BiomeBanner rail (.biome-pane) keeps its standard layout (#779, #781). */
+@media (max-width: 520px) {
+  .planet-card.is-pinned:not(.biome-pane) {
+    width: min(366px, calc(100vw - 24px));
+    padding: 12px 14px 12px;
+  }
+  .planet-card.is-pinned:not(.biome-pane) .pc-head { gap: 3px; margin-bottom: 6px; }
+  .planet-card.is-pinned:not(.biome-pane) .biome-heading,
+  .planet-card.is-pinned:not(.biome-pane) .pc-name { font-size: 17px; }
+  .planet-card.is-pinned:not(.biome-pane) .pc-history {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    margin-bottom: 8px;
+    font-size: 11.5px;
+    line-height: 1.38;
+  }
+  .planet-card.is-pinned:not(.biome-pane) .pc-facts {
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 7px 9px;
+    padding-top: 8px;
+  }
+  .planet-card.is-pinned:not(.biome-pane) .pc-fact { grid-template-columns: minmax(0, 1fr); }
+  .planet-card.is-pinned:not(.biome-pane) .pc-icon { display: none; }
+  .planet-card.is-pinned:not(.biome-pane) .pc-fact dt { font-size: 8.5px; letter-spacing: .12em; }
+  .planet-card.is-pinned:not(.biome-pane) .pc-fact dd { font-size: 11.5px; line-height: 1.25; }
+  .planet-card.is-pinned:not(.biome-pane) .pc-fact small { font-size: 9.5px; line-height: 1.25; }
+  :root .mira-shell .planet-card.is-pinned:not(.biome-pane) button.pc-enter {
+    margin-top: 10px;
+    min-height: 44px;
+  }
+}
+/* A phone on its side is short: the held floating card drops its history and uses three compact
+   fact columns so heading, X, all six rows, and Enter World fit whole below the home screen prompt. */
 @media (max-height: 460px) {
+  .planet-card.is-pinned:not(.biome-pane) {
+    width: min(380px, calc(100vw - 24px));
+    padding: 12px 14px 12px;
+  }
+  .planet-card.is-pinned:not(.biome-pane) .pc-head { gap: 3px; margin-bottom: 6px; }
+  .planet-card.is-pinned:not(.biome-pane) .biome-heading,
+  .planet-card.is-pinned:not(.biome-pane) .pc-name { font-size: 17px; }
   .planet-card.is-pinned:not(.biome-pane) .pc-history { display: none; }
-  .planet-card.is-pinned .pc-enter { margin-top: 10px; min-height: 44px; }
+  .planet-card.is-pinned:not(.biome-pane) .pc-facts {
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 8px 10px;
+    padding-top: 8px;
+  }
+  .planet-card.is-pinned:not(.biome-pane) .pc-fact { grid-template-columns: minmax(0, 1fr); }
+  .planet-card.is-pinned:not(.biome-pane) .pc-icon { display: none; }
+  .planet-card.is-pinned:not(.biome-pane) .pc-fact dt { font-size: 8.5px; letter-spacing: .12em; }
+  .planet-card.is-pinned:not(.biome-pane) .pc-fact dd { font-size: 11.5px; line-height: 1.25; }
+  .planet-card.is-pinned:not(.biome-pane) .pc-fact small { font-size: 9.5px; line-height: 1.25; }
+  :root .mira-shell .planet-card.is-pinned:not(.biome-pane) button.pc-enter { margin-top: 10px; min-height: 44px; }
 }
 /* The history and facts are one body, laid out as if the wrapper were not there... */
 .planet-card .pc-body { display: contents; }

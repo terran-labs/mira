@@ -1,0 +1,237 @@
+import { DoubleSide, Group } from 'three/webgpu'
+import { materialColor, mix, positionGeometry, sin, smoothstep, uniform, uv, vec3 } from 'three/tsl'
+import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
+import { worldLavaAltitude } from '../../../../shared/params'
+import { nearestImage } from '../../../../shared/wrap'
+import { resolvedQualityProfile } from '../../../core/quality'
+import { retire } from '../../../core/retire'
+import { LateJob, orTakenBack, type SliceStep } from '../../../core/sliced'
+import { markStaticCurveTree } from '../../curve'
+import { worldVehicles, type WorldPerson } from '../../people'
+import { seaSettled } from '../../seaLevel'
+import { dayNow } from '../../sky/dayCycle'
+import { seaFrozen } from '../../terrain/seaIce'
+import { worldSeaKind } from '../../terrain/settings'
+import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
+import { registerWildlifeSource } from '../../wildlifeRegistry'
+import { memberOf, type Whereabouts } from '../meet'
+import type { Gardeners } from '../waft/garden'
+import type { WorldFaunaContext } from '../worldFauna'
+import type { CastMember } from '../cast'
+import { keepsake } from '../keepsakes'
+import { FaunaBatch } from '../worldFauna/batch'
+import { BED_JOINTS, grazingBed } from './manateeBed'
+import { FAMILY_BONES, lengths, manateeBody, manateeSkeleton } from './manateeBody'
+import { animateManatee, NOTICE, poolTraffic, swim, swimmer, type Visit } from './manateeRound'
+import { poolSteps } from './manateeSite'
+import { manateeVisitor } from './manateeVisitor'
+import { chorus } from './motion'
+import { frogSkin } from './skin'
+
+function manateeSkin(mobile: boolean) {
+  const palette = frogSkin(mobile), night = uniform(0), skin = palette.fur
+  skin.name = 'Manatee skin'
+  skin.side = DoubleSide
+  // Uneven skin folds turn round the neck and all but disappear over
+  // the ribs. In bind space the ridges stay with the animal as it bends.
+  const q = positionGeometry
+  const crease = q.x.add(q.y.mul(.12)).sub(q.y.mul(q.y).mul(.38))
+  const bend = crease.mul(99).add(sin(q.z.mul(24).add(q.y.mul(13))).mul(.66))
+  const neck = smoothstep(.04, .29, crease.add(.73).abs()).oneMinus()
+  const fade = smoothstep(.55, 2.5, bend.fwidth()).oneMinus()
+  const folds = smoothstep(.44, 1, sin(bend)).mul(fade).mul(neck.mul(.25).add(.045))
+  skin.colorNode = materialColor.rgb.mul(folds.oneMinus())
+  skin.roughnessNode = mix(.56, .14, uv().x)
+  skin.emissiveNode = vec3(.002, .008, .004).mul(uv().y).mul(night)
+  return { skin, night, dispose() { palette.dispose() } }
+}
+
+export function manateeSteps(ctx: WorldFaunaContext, waft?: Gardeners) {
+  return orTakenBack(made => build(made, ctx, waft))
+}
+
+function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners) {
+  const { game, sampler, data } = ctx
+  const { camera, scene } = game
+  const ground = (x: number, z: number) => sampler.heightAt(x, z)
+  let garden = waft?.route, water = worldLavaAltitude.value
+  let home = yield* poolSteps(ctx, garden)
+  const top = new Group(), far = new Group()
+  top.name = 'Mire manatees'
+  far.name = 'Manatee family'
+  far.userData.level = 2
+  const mobile = resolvedQualityProfile() === 'mobile'
+  const batch = new FaunaBatch(), coat = keepsake('manatee skin', () => manateeSkin(mobile)), { skin, night } = coat
+  const animals = lengths.map((_, age) => manateeSkeleton(age))
+  const roots = animals.map(m => m.root)
+  const poses = lengths.map(swimmer)
+  const traffic: WorldPerson[] = []
+  const visit = manateeVisitor()
+  let trip: Visit | undefined
+  top.add(far, ...roots)
+  scene.add(top)
+  const bed = grazingBed(top, ground)
+  if (home) bed.plant(home)
+  batch.standIn(top, skin, skin, false, FAMILY_BONES + BED_JOINTS)
+  const bodies = new LateJob(sculpt())
+  function* sculpt(): Generator<SliceStep, void> {
+    for (const m of animals) yield* manateeBody(batch, far, m, mobile)
+    yield* bed.build(batch, roots[0], far, mobile)
+    yield* batch.buildSteps(top, skin, skin, false)
+    markStaticCurveTree(top)
+  }
+
+  let disposed = false, shown = NaN, last = -Infinity, afloat = false
+  function liquid(x: number, z: number) {
+    const surface = ctx.liquidHeightAt(x, z)
+    return Number.isFinite(surface) && surface > ground(x, z)
+  }
+  const warm = () => batch.warmMeshes(camera)
+  const warmUp = { precompileMeshes: warm, precompileQualityMeshes: warm, dispose() {} }
+  const registered = typeof game.add === 'function'
+  if (registered) game.add(warmUp, 'Mire manatees')
+  const mark: WildlifeMark = { kind: 'manatee', x: 0, z: 0, groupId: data.seed }
+  const mother = { x: 0, y: 0, z: 0 }
+  function familyMark() {
+    if (!home || !afloat || disposed) return
+    const p = roots[0].position
+    mother.x = home.x + p.x
+    mother.y = p.y
+    mother.z = home.z + p.z
+    return mother
+  }
+  const unmark = registerWildlifeMarkSource(emit => {
+    const p = familyMark()
+    if (!p) return
+    mark.x = p.x
+    mark.z = p.z
+    emit(mark)
+  })
+  const unregister = registerWildlifeSource(emit => {
+    if (!home || !afloat) return
+    for (const m of animals) {
+      const p = m.root.position
+      emit(home.x + p.x, p.y, home.z + p.z, lengths[m.age] * .6, 4, 'manatee', 'Mire manatee', true, NOTICE, familyMark)
+    }
+  })
+
+  // Tended mushrooms can move after a settings change. Wait through the
+  // garden's settling interval, then use the new bank survey as a late joiner would.
+  let pending: LateJob | undefined, absent = NaN
+  function refresh() {
+    const next = waft?.route
+    if (!seaSettled() || (next === garden && water === worldLavaAltitude.value)) return
+    if (garden && !next) {
+      if (!Number.isFinite(absent)) absent = performance.now()
+      if (performance.now() - absent < 300) return
+    }
+    absent = NaN
+    garden = next
+    water = worldLavaAltitude.value
+    pending?.drop()
+    home = undefined
+    const grove = ctx.grove && ctx.garden ? { ...ctx.grove, grottos: ctx.garden.layout() } : ctx.grove
+    pending = new LateJob((function* () {
+      home = yield* poolSteps({ ...ctx, grove }, next)
+      if (home) bed.plant(home)
+      last = -Infinity
+      for (const pose of poses) pose.last = -Infinity
+    })())
+    void pending.sliced()
+  }
+
+  function update(seconds: number) {
+    if (disposed || !Number.isFinite(seconds)) return
+    refresh()
+    top.visible = afloat = false
+    if (!home || worldSeaKind.value !== 1 || seaFrozen() || !seaSettled() ||
+        home.water !== worldLavaAltitude.value || !liquid(home.x, home.z) || faunaRange.value <= 0) return
+    // A survey can finish on a paused frame. Leave it covered until the
+    // room clock can be sampled again, without booking a visit on a redraw.
+    if (game.isPaused && Number.isFinite(shown) && !Number.isFinite(last)) return
+    if (!bodies.done && game.worldInView) void bodies.sliced(1.5)
+    const eye = camera.position
+    top.position.set(nearestImage(home.x, eye.x, data.size), 0, nearestImage(home.z, eye.z, data.size))
+    if (!Number.isFinite(last) || (!game.isPaused && seconds > last)) {
+      const guest = roots[1].position
+      if (!liquid(home.x + guest.x, home.z + guest.z)) return
+      last = seconds
+      shown = dayNow()
+      night.value = chorus(shown, home.x, home.size)
+      poolTraffic(home, worldVehicles(), traffic)
+      trip = game.isPaused ? undefined : visit(home, home.x + guest.x, home.z + guest.z, shown, traffic, liquid)
+      for (const m of animals) {
+        const p = swim(poses[m.age], home, m.age, shown, traffic, trip)
+        if (!p.clear || !animateManatee(m, p, home, ground, ctx.liquidHeightAt)) {
+          last = -Infinity
+          return
+        }
+      }
+    }
+    afloat = true
+    if (!bodies.done) return
+    const range = faunaRange.value
+    const distance = Math.hypot(top.position.x - eye.x, top.position.z - eye.z, home.water - eye.y)
+    top.visible = distance < (mobile ? 75 : 120) * range
+    far.visible = distance > 32 * range
+    const near = (faunaDetail.value ? 12 : 7) * range
+    for (const root of roots) {
+      const p = root.position
+      root.visible = true
+      const close = Math.hypot(p.x + top.position.x - eye.x, p.z + top.position.z - eye.z, p.y - eye.y) < near
+      root.userData.level = far.visible ? 2 : close ? 0 : 1
+    }
+    batch.sync()
+    // The distant draw borrows all four skeletons. Batch.sync culls
+    // individual roots behind the horizon, skipping their world matrices.
+    // Keep those bones live whenever the family mesh itself is visible.
+    if (far.visible) for (const root of roots) root.visible = true
+  }
+
+  // The link needs the mother's height before the skin has finished,
+  // including when she bends up for air. Sample on separate joints so
+  // looking ahead cannot advance her swim or consume a room event.
+  const forecast: ReturnType<typeof manateeSkeleton>[] = []
+  function whereabouts(name: string, t: number): Whereabouts | undefined {
+    const pool = home, age = memberOf(name, 'manatee')
+    if (!pool || !afloat || disposed || age === undefined || age >= lengths.length) return
+    const family = animals.map(m => {
+      const i = m.age
+      const live = t === shown || game.isPaused
+      const model = live ? m : (forecast[i] ??= manateeSkeleton(i))
+      const p = live ? poses[i] : swim(swimmer(), pool, i, t, traffic, trip)
+      if (!live && (!p.clear || !animateManatee(model, p, pool, ground, ctx.liquidHeightAt))) return
+      const tall = .96 * model.root.scale.x
+      return { x: pool.x + p.x, z: pool.z + p.z, y: model.root.position.y - tall / 2, tall, hx: p.hx, hz: p.hz }
+    })
+    const at = family[age]
+    if (!at) return
+    const herd = family.filter((p, i): p is NonNullable<typeof p> => !!p && i !== age)
+    return { ...at, long: lengths[age], herd, about: () => ({ home: pool.x, hour: 12, way: [], pool }) }
+  }
+
+  function dispose() {
+    if (disposed) return
+    disposed = true
+    bodies.drop()
+    pending?.drop()
+    unregister()
+    unmark()
+    if (registered) game.remove(warmUp)
+    batch.dispose()
+    top.removeFromParent()
+    retire(top)
+    coat.dispose()
+  }
+  made.drop = dispose
+  /** A stroke that spares them leaves them the world as it now is, for the next time the garden or the water moves. */
+  const stays: CastMember['stays'] = (after, spared) => {
+    if (!spared()) return false
+    ctx = after
+    return true
+  }
+  const handle = { update, stays, dispose, roots, bodies, whereabouts, triangles: batch.triangles, get home() { return home } }
+  top.userData.fauna = handle
+  update(0)
+  return handle
+}

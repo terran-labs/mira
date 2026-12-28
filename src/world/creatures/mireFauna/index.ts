@@ -8,7 +8,7 @@ import { markStaticCurveTree } from '../../curve'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
 import { deflectVehicle, worldPeople, worldVehicles } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
-import { LOOK_MIRE } from '../../terrain/SucculentGroves'
+import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import type { TerrainData } from '../../terrain/generate'
 import { worldSeaKind } from '../../terrain/settings'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
@@ -23,7 +23,9 @@ import type { WorldFaunaContext } from '../worldFauna'
 import { FaunaBatch, shieldBetween } from '../worldFauna/batch'
 import { materials, randomStream } from '../worldFauna/sculpt'
 import { frogSkin } from './skin'
-import { CAPYBARA_SIZE, planMireSteps, type MirePlan } from './bank'
+import { homeSteps, staysHome } from '../home'
+import { keepsake } from '../keepsakes'
+import { CAPYBARA_SIZE, MIRE_HOME, type MirePlan } from './bank'
 import { capybara, CAPYBARA_SCALE, capybaraPlace, chorus, frog, heron, interest, ROUND, type Moment } from './motion'
 
 /** How tall the grown capybara without a passenger stands, metres: measured on the drawn animal, 25 December 2026. */
@@ -38,23 +40,25 @@ export interface MireFamily {
   update(seconds: number): void
   dispose(): void
   whereabouts?(animal: string, t: number): Whereabouts | undefined
+  stays(ctx: WorldFaunaContext): true | undefined
 }
 
 function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<SliceStep, MireFamily> {
   const {data,game,sampler} = ctx
   const {scene,camera} = game
-  const plan = yield* planMireSteps(ctx)
-  if (!plan) return { roots:[],triangles:[],update() {},dispose() {} }
+  const living = yield* homeSteps(ctx,MIRE_HOME), {plan} = living, stays = (now: WorldFaunaContext) => staysHome(now,MIRE_HOME,living)
+  if (!plan) return { roots:[],triangles:[],update() {},dispose() {},stays }
   yield
 
   const mobile = resolvedQualityProfile() === 'mobile'
   const batch = new FaunaBatch()
-  const palette = materials(mobile, true)
-  const coat = { mobile,batch,palette,random:randomStream(data.seed ^ 0x863) }
+  const palette = keepsake('coat',() => materials(mobile, true))
+  // A stream each: what the first draws for its fur is not drawn when that is kept, and the others are who they were.
+  const coat = (i: number) => ({ mobile,batch,palette,random:randomStream(data.seed ^ (0x863+i*137)) })
   const top = new Group()
   top.name = 'Mire wildlife'
   scene.add(top)
-  const skin = frogSkin(mobile)
+  const skin = keepsake('frog skin',() => frogSkin(mobile))
   const frogBatch = new FaunaBatch()
   // Until `dispose` can take it all back.
   made.drop = () => {
@@ -66,10 +70,10 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     palette.dispose()
   }
   const family: ReturnType<typeof capybara>[] = [], birds: ReturnType<typeof heron>[] = [], frogs: ReturnType<typeof frog>[] = []
-  for (const i of [0,1,2]) { family.push(capybara(coat,plan,i)); yield }
-  for (const i of [0,1]) { birds.push(heron(coat,plan,i,family[1])); yield }
-  const frogCoat = { ...coat, batch:frogBatch, palette:skin }
-  for (const plant of plan.frogs) for (const i of [0,1,2]) { frogs.push(frogBatch.alike(frog,() => frog(frogCoat,plant,i))); yield }
+  for (const i of [0,1,2]) { family.push(batch.alike(`capybara ${i}`,() => capybara(coat(i),plan,i))); yield }
+  for (const i of [0,1]) { birds.push(batch.alike(`heron ${i}`,() => heron(coat(3+i),plan,i,family[1]))); yield }
+  const frogCoat = { ...coat(5), batch:frogBatch, palette:skin }
+  for (const plant of plan.frogs) for (const i of [0,1,2]) { frogs.push(frogBatch.alike('frog',() => frog(frogCoat,plant,i))); yield }
   const animals = [...family,...birds,...frogs]
   const roots = animals.map(a => a.root)
   top.add(...roots)
@@ -276,7 +280,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     }
     return {...at,y,hx:Math.cos(yaw),hz:-Math.sin(yaw),tall:CAPYBARA_TALL*scale,herd,about}
   }
-  const handle = {plan,roots,triangles,update,dispose,whereabouts}
+  const handle = {plan,roots,triangles,update,dispose,whereabouts,stays}
   top.userData.fauna = handle
   return handle
 }
@@ -286,7 +290,8 @@ const create = (ctx: WorldFaunaContext) => orTakenBack(made => build(made,ctx))
 
 export const MIRE_CAST = {
   id:'mire-cast',
-  matches:(data: Pick<TerrainData,'settings'>) => Math.round(data.settings.look)===LOOK_MIRE && !data.settings.dry,
+  matches:(data: Pick<TerrainData,'settings'>) =>
+    isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'fauna:mire-cast'),
   create,
   // Two of the capybaras graze in sight of the start, or a heron stands there (#863).
   arrival:CAPYBARA_SIZE,

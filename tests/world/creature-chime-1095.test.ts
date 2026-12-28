@@ -7,6 +7,7 @@ import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/
 import { CHIME_NOTICE, chimeEncounter, type ChimeVisitor } from '../../src/world/creatures/obsidianFauna/chimeEncounter'
 import type { Game } from '../../src/core/Game'
 import { mountChime } from '../../src/world/creatures/obsidianFauna/chimeSite'
+import { chimeStage } from '../../src/audio/song/chimeStage'
 import { chimePlates } from '../../src/world/chime/params'
 import { skyAccessLight } from '../../src/world/terrain/caves/skyAccessNodes'
 import { setVehicleDeflector, setWorldVehicles } from '../../src/world/people'
@@ -259,7 +260,22 @@ describe('Chime visitor', () => {
     expect(hear(27,[car]).cue).toBeUndefined()
   })
 
-  it('waits for the room and replays the same answer for a late listener', () => {
+  it('finishes the writing before naming an offline vehicle and remembers it after a switch', () => {
+    const hear = chimeEncounter(1.62)
+    const hovercraft = { ...car, vehicle: 'hovercraft' as const }
+    hear(0, [hovercraft])
+    for (const t of [2, 4, 8, 12]) {
+      const cue = hear(t, [hovercraft]).cue!
+      expect(cue.plate).toBe(Math.floor(t/4))
+      expect(cue.visitorId).toBeUndefined()
+    }
+    const answer = hear(15, [{ ...car, vehicle: 'jet' }]).cue!
+    expect(answer.vehicle).toBe('hovercraft')
+    expect(answer.visitorId).toBe(car.id)
+    expect(answer.noteAt).toBeCloseTo(16)
+  })
+
+  it.each([undefined, 'hovercraft'] as const)('replays the room’s answer for a late listener with vehicle %s', vehicle => {
     const home = { x: 1018, z: -50, yaw: Math.PI/2, size: 2048 }
     const sent: CreatureEvent[] = []
     const singer = chimeEncounter(1.62, home)
@@ -269,11 +285,13 @@ describe('Chime visitor', () => {
       expect(singer(19,[car]).cue).toBeUndefined()
       expect(sent).toHaveLength(1)
       const record = decodeCreatureEvent(encodeCreatureEvent(sent[0]))!
+      if (vehicle) record.chimeVehicle = vehicle
       expect(record.plan).toBe(CREATURE_PLANS.fireChime)
       expect(singer(record.start,[car]).cue).toBeUndefined()
       resetCreatureEvents([record])
       const t = record.start + 2
-      const cue = singer(t,[car]).cue!
+      const cue = singer(t,[{ ...car, vehicle: 'jet' }]).cue!
+      expect(cue.vehicle).toBe(vehicle)
       expect(cue.visitorId).toBe(car.id)
       expect(cue.gain).toBeGreaterThan(0)
       expect(singer(t-.02,[car]).cue).toEqual(cue)
@@ -334,24 +352,27 @@ it('keeps the singer visible at 60 m and carries its cue beyond sight until anim
   const before = faunaRange.value
   let voice = 0, word = -1
   const actor = mountChime(game, {heightAt: () => 0}, 2048, {x:0,y:0,z:0,yaw:0,site:2}, {
+    seed: 982014,
     voice(site,cue) { word = site; voice = cue?.gain ?? 0 },
   })
   try {
     params.set(faunaRange.def.id,.35)
     camera.position.set(60,1.6,0)
     actor.update(.65)
-    expect(actor.singer.object.visible).toBe(true)
-    expect(actor.singer.response.z).toBeGreaterThan(0)
+    expect(actor.singer!.object.visible).toBe(true)
+    expect(actor.singer!.response.z).toBeGreaterThan(0)
     camera.position.set(100,1.6,0)
     actor.update(.75)
-    expect(actor.singer.object.visible).toBe(false)
+    expect(actor.singer!.object.visible).toBe(false)
     expect(word).toBe(2)
     expect(voice).toBeGreaterThan(0)
+    expect(chimeStage.part?.cue?.gain).toBe(voice)
     params.set(faunaRange.def.id,0)
     camera.position.set(1,1.6,0)
     actor.update(.85)
-    expect(actor.singer.object.visible).toBe(false)
+    expect(actor.singer!.object.visible).toBe(false)
     expect(voice).toBe(0)
+    expect(chimeStage.present).toBe(false)
   } finally {
     actor.dispose()
     params.set(faunaRange.def.id,before)
@@ -363,7 +384,7 @@ it('keeps the singer on the wildlife list as it steps aside and removes it on le
   const scene = new Scene(), camera = new PerspectiveCamera()
   const game = { scene, camera, add() {}, remove() {} } as unknown as Game
   const site = { x: 3, y: 0, z: 2, yaw: 0, site: 0 }
-  const actor = mountChime(game, {heightAt: () => 0}, 2048, site)
+  const actor = mountChime(game, {heightAt: () => 0}, 2048, site, { seed: 4 })
   const positions: number[] = []
   setWorldVehicles(() => [{id: 8, x: site.x, y: 1, z: site.z+10, vx: 0, vz: -2}])
   try {
@@ -390,6 +411,7 @@ it('keeps the singer on the wildlife list as it steps aside and removes it on le
         expect(z).toBeCloseTo(site.z)
         positions.push(x)
       })
+      expect(chimeStage.present).toBe(t === 0)
       // Move the camera out of range after the first sighting.
       camera.position.set(400,0,400)
     }
@@ -398,15 +420,19 @@ it('keeps the singer on the wildlife list as it steps aside and removes it on le
     expect(positions[1]).toBeGreaterThan(positions[0])
     expect(search()?.x).toBeCloseTo(positions[1])
     expect(actor.whereabouts('chime')?.x).toBe(site.x)
+    camera.position.set(12,1,0)
+    actor.update(3.1)
+    expect(chimeStage.present).toBe(true)
   } finally {
     setWorldVehicles(() => [])
     actor.dispose()
   }
   expect(wildlifeSourceCount()).toBe(before)
+  expect(chimeStage.present).toBe(false)
   expect(actor.whereabouts('chime')).toBeUndefined()
 })
 
-it('protects a singer from a fast car even off camera and hides it with the plates or under lava', () => {
+it('protects an off-screen singer only within draw range, with wildlife on and the plates above lava', () => {
   const scene = new Scene(), camera = new PerspectiveCamera()
   camera.position.set(300,2,0)
   const game = { scene, camera, add() {}, remove() {} } as unknown as Game
@@ -414,7 +440,7 @@ it('protects a singer from a fast car even off camera and hides it with the plat
   const place = { x:0, y:4, z:0, yaw:0, site:0 }
   const actor = mountChime(game, { heightAt: () => 4 }, 2048, place, { liquidHeightAt: () => lava })
   const car = { id:7, x:0, y:5, z:6, vx:0, vz:-20, radius:1.5 }
-  const before = chimePlates.value
+  const before = chimePlates.value, range = faunaRange.value
   const hits: number[] = []
   const found = () => creatureFinds([forEachWildlife],place,2048).some(f => f.live === 'fire-chime')
   setWorldVehicles(() => [car])
@@ -423,28 +449,36 @@ it('protects a singer from a fast car even off camera and hides it with the plat
     actor.update(0)
     car.z = 1.5
     actor.update(.225)
+    expect(hits).toHaveLength(0)
+    camera.position.set(12,2,0)
+    params.set(faunaRange.def.id,0)
+    actor.update(1)
+    expect(hits).toHaveLength(0)
+    params.set(faunaRange.def.id,range)
+    actor.update(2)
     expect(hits).toHaveLength(1)
     expect(hits[0]).toBeGreaterThan(0)
     camera.position.set(1,5,2)
     params.set(chimePlates.def.id,false)
     actor.update(3)
-    expect(actor.singer.object.visible).toBe(false)
+    expect(actor.singer!.object.visible).toBe(false)
     expect(actor.whereabouts('chime')).toBeUndefined()
     expect(found()).toBe(false)
     lava = 6
     params.set(chimePlates.def.id,true)
     actor.update(4)
-    expect(actor.singer.object.visible).toBe(false)
+    expect(actor.singer!.object.visible).toBe(false)
     expect(found()).toBe(false)
     expect(hits).toHaveLength(1)
     lava = 0
     actor.update(5)
-    expect(actor.singer.object.visible).toBe(true)
+    expect(actor.singer!.object.visible).toBe(true)
     expect(found()).toBe(true)
   } finally {
     setWorldVehicles(() => [])
     setVehicleDeflector(() => false)
     params.set(chimePlates.def.id,before)
+    params.set(faunaRange.def.id,range)
     actor.dispose()
   }
   expect(scene.getObjectByName('creature-zorb-shield')).toBeUndefined()

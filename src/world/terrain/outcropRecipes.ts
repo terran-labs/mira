@@ -14,6 +14,7 @@
  *     `[-size/2, size/2)` wrapping planet (all 4 quadrants + antipode, spherically horizon-culled).
  */
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
+import { shapedGround } from '../architecture/baseFootprint'
 import { buildButtress } from './alpineCliffs/buttress'
 import { createGranite } from './alpineCliffs/granite'
 import { buildKnob } from './alpineCliffs/meadow'
@@ -21,6 +22,7 @@ import { nearCavern } from './caves/cavernLayout'
 import { ZONE_BANDS, zoneTop } from './elevationZones'
 import { plannedTrees, TREE_STRIDE } from './forest'
 import type { TerrainData } from './generate'
+import { laidOnceSteps, madeGround, settled, skirtLeft } from './madeGround'
 import { hash2, lerp, subSeed } from './noise'
 import { distanceToPolylineCapped } from './raster'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
@@ -28,6 +30,7 @@ import type { HeightSampler } from './sampler'
 import { sierraBasinFrame } from './glacialBasinFrame'
 import { homeIn, multiLakeFaunaFrame, SIERRA_DEER_FAMILY } from '../creatures/worldFauna/species'
 import { SIERRA_SMALL_GROUPS } from '../creatures/worldFauna/speciesSmall'
+import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 import { freshwaterLakesOf, isMultiLakeWorld, sierraWildlifeClear } from './forestLayout'
 import {
   OUTCROP_ARCHETYPES,
@@ -35,6 +38,7 @@ import {
 } from './TerrainOutcroppings'
 import { drain, type SliceStep } from '../../core/sliced'
 import { hasGlacialLandform, usesGlacialBasinPasses } from './worldTraits'
+import { MARS_OUTCROP_RECIPE } from './marsButtes'
 
 export { OUTCROP_ARCHETYPES, type OutcropArchetype, type OutcropStats, type TerrainOutcropping }
 
@@ -99,12 +103,17 @@ function buildTreeGrid(trees: Float32Array, size: number) {
  * granite cliff-wall assemblies and monumental 3D outcroppings for Alpine revision 1.
  * Strictly returns `[]` for revision 0 and non-Alpine worlds.
  */
-export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSampler): TerrainOutcropping[] {
-  return drain(plantingSteps(data, sampler))
+/** An Alpine world's outcrops, on its ground as it now is (madeGround.ts). */
+export function plantAlpineOutcroppings(data: TerrainData, now: HeightSampler): TerrainOutcropping[] {
+  return drain(plantingSteps(data, now))
 }
 
-function* plantingSteps(data: TerrainData, sampler: HeightSampler): Generator<SliceStep, TerrainOutcropping[]> {
-  if (!hasGlacialLandform(data)) return []
+function* plantingSteps(data: TerrainData, now: HeightSampler): Generator<SliceStep, TerrainOutcropping[]> {
+  const laid = yield* laidOnceSteps(now, 'outcrops', () => layAlpineOutcroppings(data.made ?? data, madeGround(now)))
+  return settled(now, laid, ROAD_FLAT_HALF + 6, skirtLeft)
+}
+function* layAlpineOutcroppings(data: TerrainData, sampler: HeightSampler): Generator<SliceStep, TerrainOutcropping[]> {
+  if (!hasGlacialLandform(data) || !isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'geology:alpine-outcrops')) return []
 
   const seed = subSeed(data.seed, 7629)
   const size = data.size
@@ -211,7 +220,7 @@ function* plantingSteps(data: TerrainData, sampler: HeightSampler): Generator<Sl
       if (Math.hypot(wrapDelta(x, cave.x, size), wrapDelta(z, cave.z, size)) < cave.clearRadius + radius + 8) return null
     }
     for (const base of data.spaceBases ?? []) {
-      if (Math.hypot(wrapDelta(x, base.x, size), wrapDelta(z, base.z, size)) < Math.max(base.footprintRadius, base.gradeRadius ?? 0) + radius + 12) return null
+      if (shapedGround(base).some(d => Math.hypot(wrapDelta(x, d.x, size), wrapDelta(z, d.z, size)) < d.r + radius + 12)) return null
     }
     if (data.monument) {
       if (Math.hypot(wrapDelta(x, data.monument.x, size), wrapDelta(z, data.monument.z, size)) < data.monument.radius + radius + 16) return null
@@ -483,6 +492,7 @@ function* plantingSteps(data: TerrainData, sampler: HeightSampler): Generator<Sl
 /** Alpine revision >= 1 granite cliff-wall & outcropping recipe for `TerrainOutcroppings`. */
 export const ALPINE_OUTCROP_RECIPE: OutcropRecipe = {
   id: 'alpine-granite',
+  buttresses: 'bands',
   groupName: 'alpine-granite-outcroppings',
   meshPrefix: 'alpine-outcrop',
   matches: (data: TerrainData) => hasGlacialLandform(data),
@@ -493,4 +503,6 @@ export const ALPINE_OUTCROP_RECIPE: OutcropRecipe = {
 }
 
 /** Registered biome outcropping recipes; future biomes append here without changing core engine code. */
-export const DEFAULT_OUTCROP_RECIPES: readonly OutcropRecipe[] = [ALPINE_OUTCROP_RECIPE]
+export const DEFAULT_OUTCROP_RECIPES: readonly OutcropRecipe[] = [
+  ALPINE_OUTCROP_RECIPE, MARS_OUTCROP_RECIPE,
+]

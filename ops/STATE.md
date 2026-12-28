@@ -1,6 +1,6 @@
 # Orchestrator state
 
-Production release verified on 25 December 2026 at 9:42 AM PST. The lane notes below are from the previous state record.
+Production release verified on 26 December 2026 at 1:07 AM PST. The lane notes below are from the previous state record.
 
 ## Authority
 
@@ -13,7 +13,7 @@ for two minutes). A failed live check rolls back by itself; then stop and report
 
 ## Production
 
-Mira v26.12.2502 has served https://mira.cc/ since 9:42 AM PST on 25 December 2026. Release 3554 promoted frozen beta `20261225-021830-cc07fb233` on the owner's approval, “Promote 2502 into production now.”. Source commit `cc07fb233ae3973a4abadfe09ab6d0f2f7fbd9a7` and Worker version `c805136b-6f7a-4ba3-a448-a4cb6816253c`. All seven production checks passed in one run for these exact bytes on the M5, both public addresses passed seven smoke checks each, and the frozen version was verified in R2. The 12 graphics levels were timed at a load of 12.4 to 11.9 on 18 cores. The previous production release was v26.12.2414.
+Mira v26.12.2517 has served https://mira.cc/ since 1:07 AM PST on 26 December 2026. Release 3570 promoted frozen beta `20261225-233443-eb50120bc` on the owner's approval, “Approve and promote v26.12.2517 to mira.cc (Recommended).” Source commit `eb50120bc40391f8221e7cfcfc2de11fb7f2d975` and Worker version `da42f645-baff-4a76-9c59-356f2795ddf8`. All seven production checks passed for these exact bytes on the M5 on their first run, both public addresses passed seven smoke checks each, and the frozen version was verified in R2. On a Pixel 11 Pro the same client code holds 60 frames a second at Medium in three views; High is slower than in v26.12.2515, and a direct link into Alpine reaches play about one second later. The first answer of mira.cc after the deploy carried today's player count (`#1314`). The previous production release was v26.12.2515.
 
 Previous state record: v26.11.3006 (release-3006, promoted from beta 20261130-093707-59f0c555 on the owner's approval of 30 November for this batch: "Once you've truly implemented and tested everything, then yes, you are authorized for a new production promotion." Now spent. Everything since 2807 across 26 betas, including underwater headlights and grapples, buggy water and roof grip, lobby twins and overflow rooms (off by default), universe lifecycle, 12-vehicle cap, touch gear switcher, Zorb lights and minimap dots, water emergence splash, scroll header rules, wet lens drops off, jet thrust-vectored loops and hover momentum, accent thrust, dramatic tunable ripples and ripple-carried wakes, soft shoreline, nested World panel, steady stars), source 59f0c555,
 frozen copy 20261130-093707-59f0c555, Worker version 419f8347, at https://mira.cc/ since 30 November 10:10 PST. Betas 2900 to 3005 were folded in.

@@ -6,7 +6,7 @@
  */
 import { SEAL_THROW, type FoxPose, type PenguinPose, type SealPose, type WhalePose } from './models/types'
 import {
-  FOX_TROT, PENGUIN_SLIDE, PENGUIN_WALK, routeAt, type FoxRound, type IceWorld, type PenguinFile, type SealMember,
+  PENGUIN_SLIDE, PENGUIN_WALK, routeAt, type FoxRound, type IceWorld, type PenguinFile, type SealMember,
 } from './plan'
 
 /** Where an animal's root is and how it is turned. Yaw 0 faces +X; pitch + lifts the nose; roll + lowers the right side. */
@@ -52,39 +52,31 @@ function slopePitch(world: IceWorld, x: number, z: number, hx: number, hz: numbe
 
 const spotA = { x: 0, z: 0 }, spotB = { x: 0, z: 0 }
 
-/** Its spot in the huddle behind the brow at time t (a small shuffle about it). */
-function huddleSpot(file: PenguinFile, m: number, t: number, out: { x: number; z: number }): number {
-  const member = file.members[m]
-  routeAt(file.up, file.up.length - member.back, at)
-  const shuffle = 0.12 * Math.sin(t * 0.9 + member.phase)
-  out.x = at.x - at.hz * (member.across + shuffle); out.z = at.z + at.hx * (member.across + shuffle)
-  return yawOf(at.hx, at.hz)
-}
-/** Where it waits in line behind home before the file sets off (`behind` metres back along the way up). */
-function queueSpot(file: PenguinFile, behind: number, out: { x: number; z: number }): number {
-  routeAt(file.up, 0, at)
-  out.x = at.x - at.hx * behind; out.z = at.z - at.hz * behind
-  return yawOf(at.hx, at.hz)
-}
-/** Where it stops at the end of its slide: in its own lane, spaced back from the runout. */
-function slideStop(file: PenguinFile, m: number, out: { x: number; z: number }): number {
-  const member = file.members[m]
-  routeAt(file.slide, Math.max(0, file.slide.length - member.gap * 0.6), at)
-  out.x = at.x - at.hz * member.across * 0.6; out.z = at.z + at.hx * member.across * 0.6
-  return yawOf(at.hx, at.hz)
-}
-/** Where it stands at home once the file is back, and where it potters while milling. */
-function lineSpot(file: PenguinFile, m: number, out: { x: number; z: number }): number {
-  routeAt(file.back, Math.max(0, file.back.length - file.members[m].gap), at)
+/** Each station is a distance along the same closed track. Sight along a
+ * short chord so a bend takes several steps, even at the end of a route. */
+function track(file: PenguinFile, s: number, out: { x: number; z: number }): number {
+  const { up, slide, back } = file
+  const loop = up.length + slide.length + back.length
+  function sample(d: number) {
+    const u = d < 0 ? d + loop : d >= loop ? d - loop : d
+    if (u < up.length) routeAt(up, u, at)
+    else if (u < up.length + slide.length) routeAt(slide, u - up.length, at)
+    else routeAt(back, u - up.length - slide.length, at)
+  }
+  sample(s)
   out.x = at.x; out.z = at.z
-  return yawOf(at.hx, at.hz)
+  sample(s - .42)
+  const x = at.x, z = at.z
+  sample(s + .42)
+  return yawOf(at.x - x, at.z - z)
 }
-function millSpot(file: PenguinFile, m: number, t: number, out: { x: number; z: number }): void {
-  const member = file.members[m]
-  const r = 0.5 + 0.3 * Math.abs(member.across)
-  const wa = t * 0.05 + member.phase
-  out.x = file.home[0] + member.across * 0.9 + Math.cos(wa) * r
-  out.z = file.home[1] + member.back * 1.2 + Math.sin(wa) * r
+
+/** A little room to preen on alternate sides of the home queue. */
+function millSpot(file: PenguinFile, m: number, amount: number, out: { x: number; z: number }): number {
+  const yaw = track(file, -file.members[m].gap, out)
+  out.x += Math.sin(yaw) * file.members[m].across * amount
+  out.z += Math.cos(yaw) * file.members[m].across * amount
+  return yaw
 }
 const turnTo = (a: number, b: number, k: number): number => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * k
 
@@ -131,13 +123,13 @@ function filePose(file: PenguinFile, m: number, world: IceWorld, t: number, body
   const step = .16 * s
   const walkingSpread = (stride: number) => .35 + .1 * Math.sin(stride * .5)
   const peeringSpread = () => .4 + .25 * Math.max(0, Math.sin(t * 1.3 + member.phase))
-  const waddle = (route: typeof file.up, dist: number, act: string): void => {
-    routeAt(route, dist, at)
-    body.x = at.x; body.z = at.z; ground(); body.yaw = yawOf(at.hx, at.hz)
-    pose.gait = 1
+  const waddle = (dist: number, gait: number) => {
+    body.yaw = track(file, dist, body)
+    ground()
+    pose.gait = gait
     pose.stride = dist / step
-    pose.flipperSpread = walkingSpread(pose.stride)
-    body.act = act
+    pose.flipperSpread = .15 + (walkingSpread(pose.stride) - .15) * gait
+    body.act = gait > 0 ? 'file' : 'wait'
   }
   const go = u - walkUp - dither - member.follow
   const peer = (amount: number) => {
@@ -148,67 +140,34 @@ function filePose(file: PenguinFile, m: number, world: IceWorld, t: number, body
     pose.headRoll = .47 * side
     pose.headPitch = (.35 + .15 * Math.sin(t * .6 + member.phase)) * amount
   }
-  const dithering = (amount = 1): void => {
-    body.yaw = huddleSpot(file, m, t, spotA) + 0.35 * Math.sin(t * 0.37 + member.phase)
-    body.x = spotA.x; body.z = spotA.z; ground()
-    peer(amount)
-    // Keep the beat of the arriving step as it shortens to a shuffle.
-    pose.stride = (u * PENGUIN_WALK - member.gap) / step
-    pose.flipperSpread = (1 - amount) * walkingSpread(pose.stride) + amount * peeringSpread()
-    pose.gait = 1 - amount + amount * .25 * Math.max(0, Math.sin(t * .8 + member.phase)) * ease(-go / .45)
-    body.act = 'dither'
-  }
-  if (u < walkUp + dither) {
-    // In file, the leader first; each stops at its own spot in the huddle behind the brow.
-    const lead = u * PENGUIN_WALK - member.gap
-    const huddleAt = file.up.length - member.back
-    if (lead < huddleAt) {
-      if (lead < 0) {
-        // Still in line behind home, shuffling forward as the ones ahead set off.
-        body.yaw = queueSpot(file, -lead, spotA)
-        body.x = spotA.x; body.z = spotA.z; ground()
-        pose.stride = lead / step
-        pose.flipperSpread = walkingSpread(pose.stride)
-        body.act = 'wait'
-      } else waddle(file.up, lead, 'file')
-      pose.gait = ease(u * PENGUIN_WALK / step)
-      pose.flipperSpread = .15 + (pose.flipperSpread - .15) * pose.gait
-      return
-    }
-    // The last step into the huddle: from the route onto its own spot.
-    const k = ease((lead - huddleAt) / 1.2)
-    routeAt(file.up, huddleAt, at)
-    const ax = at.x, az = at.z, ay = yawOf(at.hx, at.hz)
-    dithering(k)
-    if (k < 1) {
-      body.x = ax + (body.x - ax) * k; body.z = az + (body.z - az) * k; ground()
-      body.yaw = turnTo(ay, body.yaw, k)
+  const top = file.up.length, bottom = top + file.slide.length
+  const v = u - walkUp - dither
+  if (go < 0) {
+    // They arrive in order and wait on their own marks. Each takes the
+    // remaining steps only when the bird in front has cleared the brow.
+    const walk = Math.min(top, u * PENGUIN_WALK)
+    const advance = Math.max(0, member.gap + go * PENGUIN_WALK)
+    const gait = advance > 0 ? ease(Math.min(advance, member.gap - advance) / step)
+      : ease(Math.min(walk, top - walk) / step)
+    waddle(walk - member.gap + advance, gait)
+    const look = ease((walk - top + .65) / .65)
+    if (look > 0) {
+      peer(look)
+      pose.flipperSpread += (peeringSpread() - pose.flipperSpread) * look
+      if (!gait) body.act = 'dither'
     }
     return
   }
-  const v = u - walkUp - dither
   if (v < cascade) {
-    if (go < 0) {
-      // Still at the top, peering after the ones already sliding; soon it leans, tips and goes.
-      dithering()
-      return
-    }
-    // Belly down, flippers and feet pushing at first, then a glide that slows on the flat.
-    const slideLen = file.slide.length
-    const stopAt = Math.max(0, slideLen - member.gap * 0.6)
-    const dist = Math.min(stopAt, PENGUIN_SLIDE * go * (1 - 0.25 * Math.min(1, go * PENGUIN_SLIDE / Math.max(1, slideLen))))
-    const tip = ease(go / 0.6)
-    const pop = ease((go - slideLen / (PENGUIN_SLIDE * 0.75)) / 1.2)
-    routeAt(file.slide, dist, at)
-    const lane = member.across * 0.6
-    const sx = at.x - at.hz * lane, sz = at.z + at.hx * lane, sy = yawOf(at.hx, at.hz)
-    // Over the first second it moves from its huddle spot into its lane.
-    const into = ease(go / 1.0)
-    // Choose the side of the turn once. Near a half turn a moving
-    // starting heading could otherwise reverse it in a single frame.
-    const hy = huddleSpot(file, m, t, spotA)
-    body.x = spotA.x + (sx - spotA.x) * into; body.z = spotA.z + (sz - spotA.z) * into; ground()
-    body.yaw = turnTo(hy + .35 * Math.sin((t - go) * .37 + member.phase), sy, into)
+    // Keep the same order on the runout. Each bird rises as it reaches
+    // its own stop, rather than sliding in place until the last one lands.
+    const stopAt = file.slide.length - member.gap
+    const duration = stopAt / (PENGUIN_SLIDE * .75)
+    const q = Math.min(1, go / duration)
+    const dist = stopAt * q * (4 - q) / 3
+    const tip = ease(go / .6), pop = ease((go - duration) / 1.2)
+    body.yaw = track(file, top + dist, body)
+    ground()
     pose.prone = tip * (1 - pop)
     const pushing = 1 - Math.min(1, dist / Math.max(1, stopAt))
     pose.kick = (file.slope ? 0.4 : 1) * pose.prone * pushing
@@ -223,51 +182,20 @@ function filePose(file: PenguinFile, m: number, world: IceWorld, t: number, body
   }
   const w = v - cascade
   if (w < walkBack) {
-    // Each sets off from where its slide stopped, in file order, and they stop in line at home.
-    // Until its turn it stands at its slide's end shaking off the snow; walking, it starts from that
-    // spot and eases into the file over its first few metres, so nothing jumps.
-    const lead = w * PENGUIN_WALK - member.gap
-    const y0 = slideStop(file, m, spotA)
-    routeAt(file.back, 0, at)
-    const offX = spotA.x - at.x, offZ = spotA.z - at.z
-    if (lead < 0) {
-      body.x = spotA.x; body.z = spotA.z; ground()
-      body.yaw = y0
-      const shake = ease(Math.min(w, -lead / PENGUIN_WALK) / .25)
-      pose.flipperSpread = .35 + shake * (.15 + .4 * Math.max(0, Math.sin(t * 7 + member.phase)))
-      body.act = 'wait'
-      return
-    }
-    const end = Math.max(0, file.back.length - member.gap)
-    const dist = Math.min(lead, end)
-    waddle(file.back, dist, 'file')
-    const keep = 1 - ease(dist / 4)
-    body.x += offX * keep; body.z += offZ * keep; ground()
-    body.yaw = turnTo(body.yaw, y0, keep)
-    const last = ease((end - dist) / step)
-    pose.gait = ease(dist / step) * last
-    pose.flipperSpread = .15 + (pose.flipperSpread - .15) * last
-    if (lead >= end) body.act = 'wait'
+    const walk = Math.min(file.back.length, w * PENGUIN_WALK)
+    const gait = ease(Math.min(walk, file.back.length - walk) / step)
+    waddle(bottom + walk - member.gap, gait)
+    pose.flipperSpread += .2 * (1 - ease(w / .35))
     return
   }
-  // Milling at home: small wanders round the spot, preening, the odd head-up call. It walks out of
-  // its place in the line at the start and into its place in the queue for the next trip at the end.
   const x = w - walkBack
-  const mill = file.mill
-  millSpot(file, m, t, spotA)
-  const out = ease(x / 5), back = ease((x - (mill - 6)) / 6)
-  const ly = lineSpot(file, m, spotB)
-  body.x = spotB.x + (spotA.x - spotB.x) * out; body.z = spotB.z + (spotA.z - spotB.z) * out
-  let yaw = turnTo(ly, t * 0.05 + member.phase + Math.PI / 2, out)
-  if (back > 0) {
-    const qy = queueSpot(file, member.gap, spotB)
-    body.x += (spotB.x - body.x) * back; body.z += (spotB.z - body.z) * back
-    yaw = turnTo(yaw, qy, back)
-  }
+  const out = ease(x / 2), back = ease((x - (file.mill - 2)) / 2)
+  const aside = out * (1 - back)
+  const yaw = millSpot(file, m, aside, body)
   ground()
   body.yaw = yaw
-  pose.gait = (out > 0 && out < 1) || (back > 0 && back < 1) ? 1 : 0.3
-  pose.stride = t * 2
+  pose.gait = Math.sin(Math.PI * aside) * .5
+  pose.stride = Math.abs(member.across) * aside / step
   const preen = Math.max(0, Math.sin(t * 0.21 + member.phase)) * (1 - back)
   pose.headPitch = 0.6 * preen * preen
   pose.headYaw = 0.9 * Math.sin(t * 0.33 + member.phase) * preen
@@ -278,18 +206,20 @@ function filePose(file: PenguinFile, m: number, world: IceWorld, t: number, body
   const mate = m ^ 1
   if (file.members[mate] && out > 0 && back < 1) {
     const reply = wrap(t + file.members[mate].phase * 3, 47)
-    const meet = Math.min(call, reply)
-    if (meet < 3) {
-      const face = ease(meet/.6) * ease((3-meet)/.6) * out * (1-back)
+    if (call < 3 || reply < 3) {
+      // Overlapping calls are one greeting. Starting the second must
+      // not send either bird back to its starting heading in one frame.
+      const facing = (u: number) => ease(u/.6) * ease((3-u)/.6)
+      const face = Math.max(facing(call), facing(reply)) * out * (1-back)
       // Use the same two spots through the turn. Crossing behind a partner cannot reverse it.
-      millSpot(file,m,t-meet,spotA)
-      millSpot(file,mate,t-meet,spotB)
+      millSpot(file,m,1,spotA)
+      millSpot(file,mate,1,spotB)
       const towards = yawOf(spotB.x-spotA.x, spotB.z-spotA.z)
-      const begin = yaw - .05*meet
-      body.yaw += (turnTo(begin,towards,1)-yaw)*face
+      body.yaw = turnTo(yaw, towards, face)
       pose.gait *= 1-face
       pose.headYaw *= 1-face
-      const bow = Math.sin(Math.PI*clamp01((meet-1.9)/1.1))
+      const nod = (u: number) => Math.sin(Math.PI*clamp01((u-1.9)/1.1))
+      const bow = Math.max(nod(call), nod(reply))
       pose.headPitch += (1.06*bow - pose.headPitch)*face
       pose.flipperSpread += .28*face
     }
@@ -413,29 +343,34 @@ export function sealAt(seal: SealMember, index: number, world: IceWorld, t: numb
  * penguins come down. Nothing is ever under the snow, and nothing is ever followed to be caught.
  */
 export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: IceWorld, t: number, body: IceBody, pose: FoxPose): void {
-  const lagT = which ? round.lag / FOX_TROT : 0
   const trailStart = file.walkUp + file.dither + file.cascade
-  const v = wrap(t + file.offset - trailStart - lagT, file.period)
-  const lastGap = file.members[file.members.length - 1].gap
+  const v = wrap(t + file.offset - trailStart, file.period)
   pose.blink = blinkAt(t, which * 2.1)
   pose.gait = 0; pose.crouch = 0; pose.pounce = 0; pose.curl = 0; pose.snow = 0; pose.playBow = 0; pose.ears = 0.3; pose.stride = 0
   pose.headYaw = 0; pose.headPitch = 0; pose.headRoll = 0
   pose.tailLift = 0; pose.tailSway = 0.2 * Math.sin(t * 1.1 + which)
   body.roll = 0; body.pitch = 0
-  const side = which ? 1.2 : -1.2
+  const side = which ? .95 : -.95
   // The two keep a fixed sideways spacing across the file's slide line, so neither ever jumps sideways
   // when the route turns a corner (an offset off the route's own heading snaps at every corner).
-  const ox = -file.down[1] * side * 0.5, oz = file.down[0] * side * 0.5
+  const ox = -file.down[1] * side, oz = file.down[0] * side
   if (v < file.walkBack) {
     // Trailing the file home, at the last penguin's pace, ears forward.
-    const raw = v * PENGUIN_WALK - lastGap - round.keep
-    const dist = Math.max(0, raw)
-    routeAt(file.back, dist, at)
-    body.x = at.x + ox; body.z = at.z + oz
+    const raw = file.back.length - round.keep - (file.walkBack - v) * PENGUIN_WALK
+    const dist = Math.max(-round.lookout, raw)
+    routeAt(file.back, Math.max(0, dist), at)
+    const turn = ease((dist + round.lookout) / round.lookout)
+    body.x = at.x + ox - file.down[0] * Math.min(0, dist)
+    body.z = at.z + oz - file.down[1] * Math.min(0, dist)
     body.y = world.ground(body.x, body.z)
-    body.yaw = yawOf(at.hx, at.hz)
-    body.pitch = 0.6 * slopePitch(world, body.x, body.z, at.hx, at.hz)
-    const moving = raw > 0 ? 1 : 0
+    const along = dist > .42 ? track(file, file.up.length + file.slide.length + dist, spotA) : yawOf(at.hx, at.hz)
+    body.yaw = turnTo(yawOf(-file.down[0], -file.down[1]), along, turn)
+    if (v > file.walkBack - 1) {
+      routeAt(round.route, 0, at)
+      body.yaw = turnTo(body.yaw, yawOf(at.hx, at.hz), ease(v + 1 - file.walkBack))
+    }
+    body.pitch = 0.6 * slopePitch(world, body.x, body.z, Math.cos(body.yaw), -Math.sin(body.yaw))
+    const moving = raw > -round.lookout ? 1 : 0
     pose.gait = 0.25 * moving
     pose.stride = dist / 0.4
     pose.ears = 0.9
@@ -465,16 +400,18 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
     body.act = 'trot'
     return
   }
+  routeAt(round.route, sNext - .01, at)
+  const incoming = yawOf(at.hx, at.hz)
   routeAt(round.route, sNext, at)
   const hx = at.hx, hz = at.hz
   const s = u - round.trot
-  body.yaw = yawOf(hx, hz)
+  body.yaw = turnTo(incoming, yawOf(hx, hz), ease(s))
   const lx = at.x + ox, lz = at.z + oz
   body.x = lx; body.z = lz
   if (i === legs - 1) {
     // By the end of the slide: sit and watch the slope, ears up, the tail curled round.
     // Facing up the slope, then turning to follow the file at the end of the stay.
-    body.yaw = turnTo(yawOf(-file.down[0], -file.down[1]), yawOf(file.back.pts[3] - file.back.pts[0], file.back.pts[5] - file.back.pts[2]), ease((s - (round.stay - 1.5)) / 1.5))
+    body.yaw = turnTo(body.yaw, yawOf(-file.down[0], -file.down[1]), ease(s / 1.5))
     pose.crouch = 0.55
     pose.ears = 1
     pose.headPitch = -0.15
@@ -488,12 +425,13 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
     // Play: a bow to the other fox, then a chase round a small loop, then back to its spot.
     const cx = at.x, cz = at.z
     const loop = (q: number, out: { x: number; z: number }): number => {
-      const a = q * 1.6 + (which ? Math.PI : 0)
+      // Start and finish on their own sides, half a lap apart throughout.
+      const a = Math.atan2(oz, ox) + q * (2 * Math.PI / 5.5)
       out.x = cx + Math.cos(a) * 2.2; out.z = cz + Math.sin(a) * 2.2
       return -a - Math.PI / 2
     }
     if (s < 2) {
-      body.yaw = turnTo(yawOf(hx, hz), yawOf(side * hz, -side * hx), ease(s / 0.6)) // turning to face each other
+      body.yaw = turnTo(incoming, yawOf(-ox, -oz), ease(s)) // turning to face each other
       pose.playBow = Math.sin(clamp01(s / 2) * Math.PI)
       pose.tailLift = 0.8 * pose.playBow
       pose.tailSway = 0.6 * Math.sin(t * 8)
@@ -502,7 +440,11 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
       const k = Math.min(ease((s - 2) / 0.8), ease((7.5 - s) / 0.8))
       const y = loop(s - 2, spotA)
       body.x = lx + (spotA.x - lx) * k; body.z = lz + (spotA.z - lz) * k
-      body.yaw = turnTo(yawOf(hx, hz), y, k)
+      // Ease into the tangent from the bow. Interpolate fixed headings
+      // so that the shortest turn cannot flip mid-stride.
+      const tangent = yawOf(ox, oz) - Math.PI / 2
+      body.yaw = s < 4.75 ? turnTo(yawOf(-ox, -oz), tangent, k) + (y - tangent)
+        : turnTo(tangent, yawOf(hx, hz), 1-k) + (y - tangent)
       pose.gait = k > 0.2 ? 1 : 0.4
       pose.stride = (s - 2) * 6
       pose.tailLift = 0.4
@@ -518,7 +460,7 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
   }
   // Listen, then the leap: up and over in a high arc, nose first into the snow, a moment buried, out and shake.
   const listen = 3.2, leap = 1.0, buried = 0.9
-  const reach = which ? 2.0 : 2.4
+  const reach = 2.2
   // Back to its own spot beside the stop by the end of the stay, so the next leg starts where it stands.
   const home = ease((s - (round.stay - 1.5)) / 1.5)
   if (s < listen) {

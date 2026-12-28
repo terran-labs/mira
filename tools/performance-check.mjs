@@ -173,16 +173,15 @@ export function installRawCollector(options = {}) {
     if(hooked||!g||!q||!b)return
     hooked=true
     const device=b.device,info=device?.adapterInfo
-    let sampleGpu=false
+    let timer=null,timing=false
     if(gpuRequested){
       try{
-        sampleGpu=Boolean(r.hasFeature?.('timestamp-query')||b.gl?.getExtension?.('EXT_disjoint_timer_query_webgl2'))
-        if(sampleGpu)b.trackTimestamp=true
+        timer=g.profiler.createGpuTimer(r)
       }catch(error){
         raw.gpuTiming.error=String(error)
       }
     }
-    raw.gpuTiming.supported=sampleGpu
+    raw.gpuTiming.supported=!!timer
     let pendingGpu=false,lastGpuFrame=-1
     const settings=()=>({level:q.governor.level,rung:q.governor.rung,auto:q.governor.auto,levelPinned:q.governor.levelPinned,settings:{...q.governor.settings},targetMs:q.governor.targetMs})
     raw.initial={at:performance.now(),firstFrameMs:g.performance.firstFrameMs,qualityState:q.getQualityState?.()??null,adapterProbe:q.adapterProbe,quality:settings(),backend:g.backend,
@@ -240,15 +239,20 @@ export function installRawCollector(options = {}) {
       // Includes shadow and post draws performed through three's renderer.
       // Driver-internal passes such as texture resolves are outside this counter.
       row.rendererCalls=r.info?.render?.frameCalls??null
-      if(sampleGpu&&!pendingGpu&&!raw.gpuTiming.error&&row.rendererCalls>0&&typeof r.resolveTimestampsAsync==='function'){
+      if(timing){
+        timing=false
         pendingGpu=true
-        r.resolveTimestampsAsync('render').then(ms=>{
-          const frame=b.getTimestampFrames?.('render')?.at?.(-1)??row.rendererFrame
+        timer.end().then(sample=>{
+          const ms=sample?.delta,frame=row.rendererFrame
           if(Number.isFinite(ms)&&ms>0&&frame!=null&&frame>lastGpuFrame){
             raw.gpuTiming.samples.push({frame,ms})
             lastGpuFrame=frame
           }
         }).catch(error=>{raw.gpuTiming.error=String(error)}).finally(()=>{pendingGpu=false})
+      }
+      if(timer&&!pendingGpu&&!raw.gpuTiming.error&&row.rendererCalls>0){
+        timer.begin()
+        timing=true
       }
       row.shaderStageCalls=shaderStageCalls
       row.shaderStageSubmissionMs=shaderStageSubmissionMs

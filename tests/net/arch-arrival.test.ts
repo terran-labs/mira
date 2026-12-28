@@ -42,7 +42,7 @@ function watcher(watcherAt = 20) {
   const player = { body: world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(watcherAt, 5, 12)) }
   const info = { id: 2, name: 'Driver', slot: 1, score: 0, kind: 'buggy', colors: ['#123456', '#abcdef'] }
   const net = Object.assign(Object.create(NetClient.prototype), {
-    ctx: { game: { world, time: 0, add: () => {}, input: { state: { fire: false } } }, terrain: {}, player },
+    ctx: { archStanding: () => true, game: { world, time: 0, add: () => {}, input: { state: { fire: false } } }, terrain: {}, player },
     id: 1, clock, players: new Map([[2, info]]), remotes: new Map(), botGear: new Map(), shoves: { size: 0 }, stats: { statesReceived: 0 },
     game: { host: 1 }, gear: { current: 'none' }, groundAt: null, attachEffects: () => () => {}, pendingPadStack: null, frameAt: 0, stallUntil: 0,
     velHistX: [], velHistY: [], velHistZ: [], velHistHead: 0, velHistCount: 0, preVel: [0, 0, 0],
@@ -94,7 +94,7 @@ describe('the room clock across the arch', () => {
       ctx: {}, clock, raceBridge: { disconnect: () => {} }, conn: { open: () => {} },
       ...Object.fromEntries(maps.map(name => [name, new Map()])), ...Object.fromEntries(nothing.map(name => [name, () => {}])),
     })
-    net.switchRoom('the-far-world')
+    net.switchRoom('the-far-world', undefined, true)
     const off = () => Math.abs(clock.now() - room())
     // Written by the server, then 400 ms in the queue of a page that is building the far world.
     const welcome = room()

@@ -21,6 +21,15 @@ export const LEVIATHAN_ENVELOPE = {
   height: 3.1,
 } as const
 
+/**
+ * The lane (m) a glasshouse leaves to the rail of the deck it stands on: longer than the longest truck (7.0 m). At 5.4 m,
+ * a truck that slid along the rail could turn across the lane with its nose on the glass and its tail on the rail, and
+ * neither reverse nor steering moved it (#1115). The owner, 25 December 2026, chose narrower glass over the same glass
+ * raised on a foot (#1172). The decks keep their size, and the gardens keep every plant. Alpine's two were fitted by hand
+ * (arrivalCourt.ts).
+ */
+export const DOME_LANE = 7.4
+
 export type ArchMaterialRole =
   | 'shell'
   | 'deck'
@@ -86,7 +95,24 @@ export interface ArchPalette {
   readonly ground: string
 }
 
-export const ARCH_PALETTES: Readonly<Record<'mire' | 'utopian' | 'alpine' | 'desert' | 'volcanic', ArchPalette>> = {
+export const ARCH_PALETTES: Readonly<Record<'mire' | 'utopian' | 'alpine' | 'desert' | 'volcanic' | 'moon', ArchPalette>> = {
+  moon: {
+    id: 'moon',
+    label: 'Lunar Silver',
+    shell: '#eaf2fc',
+    deck: '#bacce2',
+    glass: '#8fb6ef',
+    glow: '#91bcff',
+    trim: '#465670',
+    accent: '#b8d4f8',
+    foliage: '#7493be',
+    soil: '#434e62',
+    blossom: '#d6e6ff',
+    mist: '#a4c7fa',
+    skyTop: '#121925',
+    skyHorizon: '#415373',
+    ground: '#616b79',
+  },
   mire: {
     id: 'mire',
     label: 'Mire Bioluminescent Sanctuary',
@@ -177,6 +203,7 @@ export const ARCH_PALETTES: Readonly<Record<'mire' | 'utopian' | 'alpine' | 'des
 /** Pick an architectural palette harmonised with a Mira biome look index (0..9). */
 export function paletteForLook(look: number): ArchPalette {
   switch (Math.round(look)) {
+    case 7: return ARCH_PALETTES.moon
     case 8: return ARCH_PALETTES.mire
     case 2:
     case 4: return ARCH_PALETTES.alpine
@@ -360,6 +387,12 @@ export interface DomeSpec {
   readonly haloRing?: boolean
   /** When present, turns the dome into a sealed showcase Biosphere Greenhouse with interior flora, mist & butterflies. */
   readonly biosphere?: BiosphereSpec
+  /**
+   * A vehicle can be inside it (the seabed dome, entered from below, #542): its glass collides from
+   * both sides. Otherwise the glass is one-sided outward, which suits a sealed dome: whatever is
+   * outside is held out, and anything that somehow got in is pushed out rather than trapped.
+   */
+  readonly enterable?: boolean
 }
 
 /** Playful sky-reaching glowing beacon spire with tapered ribs and floating luminous rings. */
@@ -372,6 +405,8 @@ export interface SpireSpec {
   readonly height: number
   readonly fins: number
   readonly haloRings: number
+  /** Scale of the orbital sculpture carried by a lunar mast, in metres. */
+  readonly orreryRadius?: number
   readonly leanX?: number
   readonly leanZ?: number
 }
@@ -573,6 +608,17 @@ export interface SpaceBasePlan {
   readonly footprintRadius: number
   /** Recommended placement for a scale-reference Omega Leviathan silhouette beside the main entrance. */
   readonly scaleVehiclePose: { readonly x: number; readonly y: number; readonly z: number; readonly yaw: number }
+  /**
+   * Join level, overlapping decks into one floor (deckFuse.ts). Set only on bases a player
+   * builds: a plan without it is meshed exactly as it always was. With it, the collider always
+   * has the one fused floor, so every player in a room drives the same surface.
+   */
+  readonly fuseDecks?: boolean
+  /**
+   * Whether the fused floor and its single outer rim are also what is drawn. A player's own
+   * setting (build.fuse): false draws each deck whole, and changes nothing a wheel can feel.
+   */
+  readonly fuseDrawn?: boolean
 }
 
 export interface ClearanceIssue {

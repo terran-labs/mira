@@ -191,6 +191,41 @@ describe('Wave 37B: lazy Minimap terrain bake and adaptive supersampling (#151)'
     }
   })
 
+  it('remakes the map after a brush stroke in slices, and shows it whole (#542)', () => {
+    const dom = createMinimapDom()
+    try {
+      let heightCalls = 0, listener: () => void | Iterable<undefined> = () => {}
+      const minimap = new Minimap({
+        size: 600, heightAt() { heightCalls++; return 0 },
+        regeneratedByReshape: () => true,
+        onRegenerate(cb: typeof listener) { listener = cb; return () => {} },
+      } as unknown as Terrain, dom.parent)
+      minimap.warmTerrain()
+      const oneBake = heightCalls, shown = () => minimap.element.dataset.revision
+
+      const work = (listener() as Iterable<undefined>)[Symbol.iterator]()
+      work.next()
+      expect(heightCalls - oneBake, 'the first slice is a small part of the ground').toBeLessThan(oneBake / 50)
+      minimap.update(1000)
+      expect(shown(), 'the old map stays up meanwhile').toBe('1')
+      while (!work.next().done);
+      expect(heightCalls).toBe(2 * oneBake)
+      expect(shown()).toBe('2')
+
+      // Another world arrives while a stroke's map is being made: the stroke's must not cover it.
+      const late = (listener() as Iterable<undefined>)[Symbol.iterator]()
+      late.next()
+      ;(minimap as unknown as { terrainDirty: boolean }).terrainDirty = true
+      minimap.update(3000)
+      expect(shown()).toBe('3')
+      while (!late.next().done);
+      expect(shown()).toBe('3')
+      minimap.dispose()
+    } finally {
+      dom.cleanup()
+    }
+  })
+
   it('matches a uniformly supersampled map closely', () => {
     const preset = PLANETS.find(p => p.id === 'archipelago')!
     const base = defaultTerrainSettings()
@@ -379,9 +414,10 @@ describe('Wave 37B: deferred hidden PerformancePanel DOM rendering (#151)', () =
       upBtn,
       resetAllBtn,
       resRow,
+      resAutoSwitch: { set: vi.fn() },
+      resManualEl: { hidden: true },
       resolutionRange,
       resValueEl,
-      resAutoBtn,
       resSizeEl,
       auto: { set: vi.fn() },
       autoReset: { set: vi.fn() },
@@ -425,7 +461,8 @@ describe('Wave 37B: deferred hidden PerformancePanel DOM rendering (#151)', () =
     element.hidden = false
     panel.flush()
     expect(select.value).toBe('3')
-    expect(qualityEl.textContent).toContain('High')
+    expect(qualityEl.textContent).toBe('Auto · aiming for 60 fps')
+    expect(qualityDetailEl.textContent).toContain('Pixel ratio 1.25')
     expect(historyEl.textContent).toContain('1/120 eligible play samples')
     expect(frameLineEl.getAttribute('points')).not.toBeNull()
     expect(metricListEl.childNodes.length).toBeGreaterThan(0)

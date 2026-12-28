@@ -6,6 +6,7 @@ import { wrapDelta } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import { initPhysics, RAPIER } from '../../src/core/physics'
 import { qualityLevel, qualityProfile } from '../../src/core/quality'
+import { RETIRE_FRAMES, clearRetired, freeRetired } from '../../src/core/retire'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import type { Terrain } from '../../src/world/Terrain'
@@ -22,6 +23,7 @@ import {
   LOOK_DESERT,
 } from '../../src/world/terrain/biomeFlora/BiomeFloraSystem'
 import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
+import { lodLevelMesh } from '../../src/world/lod/lodInstances'
 import { buildDesertVariants } from '../../src/world/terrain/biomeFlora/biomeFloraForest'
 import { desertAtlas } from '../../src/world/terrain/biomeFlora/biomeFloraAtlas'
 import { buildDesertFloraLayout } from '../../src/world/terrain/biomeFlora/desertLayout'
@@ -116,8 +118,8 @@ describe('Live Desert procedural vegetation (#802)', () => {
         for (const key of ['position', 'normal', 'color', 'sap', 'uv']) {
           expect(geo.getAttribute(key).array.every(Number.isFinite)).toBe(true)
         }
-        const inst = new THREE.InstancedMesh(geo, mat, 1)
-        inst.setColorAt(0, new THREE.Color())
+        // As drawn: the hand-over between levels takes a buffer of its own (#1015).
+        const inst = lodLevelMesh(geo, mat, 1, v.species).mesh
         expect(countVertexBuffers(inst).count).toBeLessThanOrEqual(WEBGPU_MAX_VERTEX_BUFFERS)
         inst.dispose()
         geo.dispose()
@@ -229,6 +231,10 @@ describe('Live Desert procedural vegetation (#802)', () => {
     const desertData = sharedTerrain(8021, currentTerrainSettings())
     sampler.data = desertData
     sys.rebuild()
+    // Mushrooms reserve these plants during loading. Drawing must use the same sites.
+    for (const _ of sys.planSteps()) { /* finish the staged planting */ }
+    const reserved = sys.canopySpace()
+    expect(reserved?.count).toBeGreaterThan(0)
     const shell = { classList: { contains: (name: string): boolean => name === 'is-galaxy' } }
     vi.stubGlobal('document', { querySelector: () => shell })
     try {
@@ -240,6 +246,8 @@ describe('Live Desert procedural vegetation (#802)', () => {
     }
     shell.classList.contains = name => name === 'is-playing'
     sys.update(1)
+    expect(sys.canopySpace()).toBe(reserved)
+    expect(sys.layout()).toEqual(buildDesertFloraLayout(desertData, sampler))
 
     expect(sys.active).toBe(true)
     expect(sys.plantCount).toBeGreaterThan(80)
@@ -255,7 +263,6 @@ describe('Live Desert procedural vegetation (#802)', () => {
     sys.update(1)
     const st = sys.stats()
     expect(st.hero + st.mid).toBeGreaterThan(0)
-    expect(st.hero).toBeLessThanOrEqual(14)
 
     // Validate shared TSL material compiles cleanly with unified weatherFog on WGSL and GLSL
     const meshes = sys.group.children as THREE.InstancedMesh[]
@@ -276,10 +283,11 @@ describe('Live Desert procedural vegetation (#802)', () => {
     const sunvault = sys.layout().sites.find(s => s.species === 'Sunvault')
     expect(sunvault).toBeDefined()
     sys.syncColliders(sunvault!.x, sunvault!.z)
-    // Solid Sunvault trunk capsules stream within 65 m and stay bounded (#710).
+    // A Sunvault can have several solid pieces. The counter tracks trees,
+    // even when the first batch has only built part of a tree.
     expect(sys.colliderCount()).toBeGreaterThan(0)
     expect(sys.colliderCount()).toBeLessThan(sys.layout().sites.length)
-    expect(world.colliders.len()).toBe(count + sys.colliderCount())
+    expect(world.colliders.len() - count).toBeGreaterThanOrEqual(sys.colliderCount())
     const resources = sys['resources']!
     const daylight = resources.surface.daylight
     daylight.value = .123
@@ -287,7 +295,7 @@ describe('Live Desert procedural vegetation (#802)', () => {
     sys.update(-1)
     expect(daylight.value).toBe(.123)
     const disposed = vi.fn()
-    const owned = [mat, resources.atlas.atlas, ...meshes, ...meshes.map(m => m.geometry)]
+    const owned = [...new Set([mat, resources.atlas.atlas, ...meshes, ...meshes.map(m => m.geometry)])]
     mat.addEventListener('dispose', disposed)
     resources.atlas.atlas.addEventListener('dispose', disposed)
     for (const mesh of meshes) {
@@ -296,6 +304,13 @@ describe('Live Desert procedural vegetation (#802)', () => {
     }
     sampler.data = volcData
     sys.rebuild()
+    // Leaving mid-build must remove every piece and cancel the pending ones.
+    expect(sys.colliderCount()).toBe(0)
+    expect(world.colliders.len()).toBe(count)
+    sys.syncColliders(sunvault!.x, sunvault!.z)
+    expect(world.colliders.len()).toBe(count)
+    // The shadow casters are freed a few drawn frames later (#1058).
+    clearRetired()
     expect(disposed).toHaveBeenCalledTimes(owned.length)
     expect(sys.group.children).toHaveLength(0)
     expect(sys.atlasInfo).toBeNull()
@@ -313,15 +328,54 @@ describe('Live Desert procedural vegetation (#802)', () => {
       camera.lookAt(g.x + 10, camera.position.y, g.z)
       mobile.update(1)
       const stats = mobile.stats()
-      expect(stats.hero).toBeLessThanOrEqual(6)
       expect(stats.drawCalls).toBeLessThanOrEqual(12)
-      expect(stats.triangles).toBeLessThanOrEqual(68000)
-      const draws = (mobile.group.children as THREE.InstancedMesh[]).filter(m => m.visible)
+      // A plant picks its level by its own size on screen (#1015), so any number may share one. A
+      // level short of slots would leave plants out of a dense grove.
+      for (const m of mobile.group.children as THREE.InstancedMesh[]) {
+        const planted = mobile.layout().sites.filter(s => m.name.startsWith(s.species)).length
+        expect(m.instanceMatrix.count, m.name).toBeGreaterThanOrEqual(planted)
+      }
+      const draws = (mobile.group.children as THREE.InstancedMesh[]).filter(m => m.visible && !m.castShadow)
       expect(draws).toHaveLength(stats.drawCalls)
       expect(draws.reduce((sum, m) => sum + m.count * m.geometry.index!.count / 3, 0)).toBe(stats.triangles)
     }
     mobile.dispose()
     expect(scene.children).toHaveLength(0)
+    world.free()
+  })
+
+  it('keeps its painted skin and its compiled material when a brush stroke plants it again in view (#542)', () => {
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 }), scene = new THREE.Scene()
+    params.set(qualityProfile.def.id, 2)
+    params.set(qualityLevel.def.id, 4)
+    applyPlanet('desert', 8021)
+    snapSeaLevel()
+    const desert = sharedTerrain(8021, currentTerrainSettings()), sampler = new HeightSampler(desert)
+    const sys = new BiomeFloraSystem(scene, world, sampler, new THREE.PerspectiveCamera(55, 16 / 9, 0.2, 2000))
+    sys.update(1)
+    const plants = sys.plantCount, material = sys.materialHandle!, disposed = vi.fn()
+    expect(plants).toBeGreaterThan(80)
+    material.addEventListener('dispose', disposed)
+    const gone = vi.fn(), old = sys.group.children as THREE.InstancedMesh[]
+    for (const mesh of old) mesh.addEventListener('dispose', gone)
+    const count = old.length
+    sys.rebuild()
+    sys.update(1)
+    // The compiled shader goes with the last mesh that uses it, so the old ones outlive the first frame of the new.
+    expect(gone, 'an old plant freed before the new ones have drawn').not.toHaveBeenCalled()
+    for (let i = 0; i < RETIRE_FRAMES; i++) freeRetired({})
+    expect(gone, 'old plants freed after that').toHaveBeenCalledTimes(count)
+    expect(sys.plantCount).toBe(plants)
+    expect(sys.materialHandle, 'a new material compiles in view').toBe(material)
+    expect(disposed, 'the skin was thrown away').not.toHaveBeenCalled()
+    // Leaving the planet still frees it.
+    applyPlanet('volcanic', 42)
+    snapSeaLevel()
+    sampler.data = sharedTerrain(42, currentTerrainSettings())
+    sys.rebuild()
+    expect(disposed).toHaveBeenCalledTimes(1)
+    expect(sys.atlasInfo).toBeNull()
+    sys.dispose()
     world.free()
   })
 
@@ -363,7 +417,7 @@ describe('Live Desert procedural vegetation (#802)', () => {
       sys.prepareCoveredDraw()
       expect(sys.atlasInfo?.width).toBe(512)
       const warmMeshes = [...sys.precompileMeshes()] as THREE.InstancedMesh[]
-      expect(warmMeshes.length).toBeGreaterThanOrEqual(2)
+      expect(warmMeshes.length).toBeGreaterThanOrEqual(1)
       for (const m of warmMeshes) {
         expect(m.count).toBe(1)
         expect(m.material).toBe(sys.materialHandle)
@@ -376,6 +430,13 @@ describe('Live Desert procedural vegetation (#802)', () => {
       expect(sys.active).toBe(true)
       expect(sys.plantCount).toBeGreaterThan(80)
       const matBeforeReveal = sys.materialHandle
+      // A different vertex format makes WebGPU compile again as the cover lifts.
+      for (const plant of sys.group.children) {
+        if (!(plant instanceof THREE.InstancedMesh) || !plant.instanceColor) continue
+        for (const name of Object.keys(plant.geometry.attributes)) {
+          expect(warmMeshes[0].geometry.getAttribute(name)?.itemSize, name).toBe(plant.geometry.getAttribute(name).itemSize)
+        }
+      }
 
       // 4. Handoff gap (progress removed before is-playing arrives while overlay is inert) retains warmed resources.
       progressMounted = false

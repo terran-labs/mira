@@ -67,15 +67,17 @@ export interface OpeningState {
   orbits: number[]
   /** Each world's arrival, 0 to 1, by lane. */
   arrive: number[]
-  /** Whether each world's label shows yet, by lane: only once the camera has settled, outermost last. */
+  /** Whether each world's label shows yet, by lane: fades in ~3 s sooner while planets still slow, outermost last. */
   labels: boolean[]
   /** The wordmark: how far the light front kindling it has reached from the sun, and its opacity. */
   markFront: number
   mark: number
   /** The camera's distance as a multiple of where it will settle. */
   reach: number
-  /** The lobby's own controls (hint, links, gear, banner): 0 held back, 1 shown. */
+  /** The lobby's own controls (hint, links, gear, footer): 0 held back, 1 shown. */
   chrome: number
+  /** Whether an automatic lobby biome banner (?planet=&meet=) may open yet: right after chrome. */
+  banner: boolean
   done: boolean
 }
 
@@ -124,6 +126,15 @@ export const markSeconds = (lanes: number) => GAP * Math.max(0, lanes - 1) + FLI
 /** A world's flight, 0 to 1 (raw), by lane. */
 export const flight = (t: number, lane: number) => span(t, FIRST + GAP * lane, FIRST + GAP * lane + FLIGHT)
 
+/** When planetary labels start fading in (3 s sooner than the original 7.3 s, #1273) and their stagger span. */
+export const LABEL_FROM = 4.3
+export const LABEL_STAGGER = 0.45
+/** When the rest of the lobby chrome fades in (2.5 s sooner than 7.3 to 7.8 s, #1273). */
+export const CHROME_FROM = 4.8
+export const CHROME_TO = 5.3
+/** When an automatic biome banner opens: immediately after the lobby chrome fades in (#1273). */
+export const BANNER_FROM = 5.3
+
 /**
  * The Big Bang, in seconds from its first frame (the end of loading, or the tap that begins it).
  * P is POP_SECONDS, 1.2:
@@ -140,8 +151,10 @@ export const flight = (t: number, lane: number) => span(t, FIRST + GAP * lane, F
  *   P+0.25 to 7.25  the name arrives with the worlds: its light front sweeps the letters
  *                 from the first world's throw to the last one's landing (nine worlds);
  *   P to 7.4      the view pulls back from close in, slow to start and slow to settle;
- *   7.3 to 7.75   the labels, each once its world has landed, outermost last; 7.3 to 7.8 the
- *                 lobby's controls.
+ *   4.3 to 4.75   the planetary labels stagger in (~3 s sooner), overlapping the worlds' slow
+ *                 glide and cooling, innermost first;
+ *   4.8 to 5.3    the lobby's controls fade in (~2.5 s sooner);
+ *   5.3 on        an automatic biome banner opens immediately after the controls.
  */
 export function openingState(time: number, _mode: OpeningMode, lanes: number): OpeningState {
   const t = time, P = POP_SECONDS
@@ -168,8 +181,9 @@ export function openingState(time: number, _mode: OpeningMode, lanes: number): O
     orbits[i] = ease(span(t, start - 0.1, start + orbitSpan))
     // A small bright mote at once, growing to itself over its whole glide.
     arrive[i] = x <= 0 ? 0 : Math.min(1, 0.32 * out(span(x, 0, 0.05)) + 0.68 * smoother(x))
-    // Each label once its world has landed, and not before 7.3 s: the outermost last.
-    labels[i] = t >= Math.max(7.3 + 0.45 * i * invLanes, end)
+    // Labels stagger in ~3 s sooner while planets are still decelerating and cooling (#1273),
+    // gated on the world being visible (arrive >= 0.3) so an unthrown lane never shows a label.
+    labels[i] = t >= LABEL_FROM + LABEL_STAGGER * i * invLanes && arrive[i] >= 0.3
   }
   const mark = smoother(span(t, MARK_FROM, MARK_FROM + markSeconds(lanes)))
   return {
@@ -188,7 +202,8 @@ export function openingState(time: number, _mode: OpeningMode, lanes: number): O
     markFront: 0.15 + 1.6 * mark,
     mark,
     reach: 0.62 + 0.38 * smoother(span(t, P, 7.4)),
-    chrome: ease(span(t, 7.3, 7.8)),
+    chrome: ease(span(t, CHROME_FROM, CHROME_TO)),
+    banner: t >= BANNER_FROM,
     done: t >= OPENING_SECONDS,
   }
 }

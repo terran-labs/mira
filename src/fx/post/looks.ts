@@ -34,7 +34,7 @@ export const BIOME_LOOKS: Record<RecipeId, Look> = {
   obsidian: { gain: [1.05, 0.98, 0.94], lift: [0.006, 0.002, 0.005], contrast: 0.26, saturation: 1.08 },
   badlands: { gain: [1.06, 0.985, 0.94], lift: [0.018, 0.007, 0.003], contrast: 0.19, saturation: 1.07 },
   moon: { gain: [1.01, 1.01, 1.01], lift: [0.012, 0.012, 0.012], contrast: 0.16, saturation: 0.95 },
-  swamp: { gain: [0.975, 1.04, 0.965], lift: [0.004, 0.017, 0.009], contrast: 0.16, saturation: 1.08 },
+  swamp: { gain: [0.88, 1.03, 1.01], lift: [-0.014, 0.004, 0.005], contrast: 0.38, saturation: 1.24 },
   // Ares IV: dusty shadow warmth on the regolith with neutral-cool highlight gain and restrained
   // contrast so the Martian blue sunset halo stays vividly blue through tone mapping (#493).
   ares: { gain: [1.015, 1.0, 1.02], lift: [0.014, 0.008, 0.004], contrast: 0.16, saturation: 1.1 },

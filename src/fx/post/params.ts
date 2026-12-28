@@ -150,7 +150,9 @@ export const postSunGlare = defineParam({ id: 'post.sunGlare', label: 'Sun glare
 export const postSunGlareReach = defineParam({ id: 'post.sunGlareReach', label: 'Sun glare reach (screen heights)', group: g, scope: c, default: 0.3, min: 0.05, max: 1, step: 0.01 })
 export const postFlare = defineParam({ id: 'post.flare', label: 'Lens streak and ghosts', group: g, scope: c, default: 0.5, min: 0, max: 2, step: 0.05, deferred: true })
 
-export const postMotionBlur = defineParam({ id: 'post.motionBlur', label: 'Motion blur (shutter)', group: g, scope: c, default: 1, min: 0, max: 1.5, step: 0.05, deferred: true })
+export const postMotionBlur = defineParam({ id: 'post.motionBlur', label: 'Motion blur (shutter)', group: g, scope: c, default: 0.5, min: 0, max: 1.5, step: 0.05, deferred: true })
+/** Keep the ten jittered samples within about four pixels of each other at 4K. */
+export const postMotionMax = defineParam({ id: 'post.motionMax', label: 'Longest blur (screen fraction)', group: g, scope: c, default: 0.01, min: 0.001, max: 0.04, step: 0.001 })
 /**
  * Issue 824: how long a frame may take before the picture's history (clouds, fog, anti-aliasing) is thrown away
  * as if the camera had jumped. A long frame is not a jump: the view is checked for one on its own (40 m or
@@ -163,12 +165,11 @@ export const postHistoryGap = defineParam({ id: 'post.historyGap', label: 'Longe
 /**
  * Issue 954: seconds the marched clouds and the sky dome's painted clouds take to hand over when a graphics
  * level crosses the line where the march exists. Both are drawn for that long and their shares add to 1
- * (cloudHandover.ts). The mist volume and the headlight beams it draws cross with it. 0 swaps them all in one
- * frame, as before. A preview: the default stays at 0 until the owner
- * has seen a capture of the fade; 0.6 s is the length it was built and captured at.
+ * (cloudHandover.ts). The mist volume and the headlight beams it draws cross with it. The owner approved a fade
+ * of 0.6 s on 24 December 2026 (issue 824). 0 still swaps them all in one frame.
  */
-export const postCloudHandover = defineParam({ id: 'post.cloudHandover', label: 'Handover of clouds, mist and headlight beams at a level change (s)', group: g, scope: c, default: 0, min: 0, max: 3, step: 0.1 })
-export const postMotionNear = defineParam({ id: 'post.motionNear', label: 'Motion blur starts past (m)', group: g, scope: c, default: 14, min: 2, max: 60, step: 1 })
+export const postCloudHandover = defineParam({ id: 'post.cloudHandover', label: 'Handover of clouds, mist and headlight beams at a level change (s)', group: g, scope: c, default: 0.6, min: 0, max: 3, step: 0.1 })
+export const postMotionNear = defineParam({ id: 'post.motionNear', label: 'Motion blur starts past (m)', group: g, scope: c, default: 2, min: 2, max: 60, step: 1 })
 
 export const postAO = defineParam({ id: 'post.ao', label: 'Ambient occlusion', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05, deferred: true })
 export const postGI = defineParam({ id: 'post.gi', label: 'Indirect light from visible surfaces', group: g, scope: c, default: 1, min: 0, max: 4, step: 0.1, deferred: true })
@@ -336,7 +337,7 @@ export const postVolumetricFogLook = defineParam({ id: 'post.volumetricFogLook',
 export const postVolumetricFogSteps = defineParam({ id: 'post.volumetricFogSteps', label: 'Volumetric fog march steps (0 off)', group: g, scope: c, default: 12, min: 0, max: 24, step: 4, deferred: true })
 /**
  * The froxel volume (issue 403, stage 2a; froxelFog.ts): headlights scattering in the mist, in three
- * dimensions. The preview switch: 0 in production, 1 in the beta. A level owns whether it runs
+ * dimensions. On by default (1) on beta and production (#680). A level owns whether it runs
  * through post.froxelSlices.
  */
 export const postFroxelFog = defineParam({ id: 'post.froxelFog', label: 'Headlight beams as light in the mist (preview)', group: g, scope: c, default: 1, min: 0, max: 1, step: 1, deferred: true })

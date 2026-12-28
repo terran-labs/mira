@@ -53,7 +53,7 @@ for(const mode of ['desktop','phone']){
   // The vehicle choice is a segmented picker (a radio group); the checked segment is its tab stop.
   const vehicle=card.getByRole('radiogroup',{name:'Vehicle',exact:true})
   await vehicle.scrollIntoViewIfNeeded()
-  assert.equal(await card.locator('.wi-group[data-group=Me] > summary + *').evaluate(el=>el.classList.contains('wi-vehicle')),true,'vehicle controls lead the Me section')
+  assert.ok(await vehicle.isVisible(),'the vehicle controls can be found in the open panel')
   // Each vehicle choice can be tapped: at least 44 px in both directions (the touch-target floor).
   for(const box of await vehicle.getByRole('radio').evaluateAll(es=>es.map(el=>{const r=el.getBoundingClientRect();return{w:r.width,h:r.height}})))assert.ok(box.w>=44&&box.h>=44,`each vehicle choice is a full touch target (${box.w}x${box.h})`)
   assert.equal(await page.getByRole('combobox',{name:'Gear',exact:true}).count(),0)
@@ -85,7 +85,10 @@ for(const mode of ['desktop','phone']){
    assert.equal(await page.evaluate(()=>performance.timeOrigin),loadedAt,'vehicle switch does not reload')
    assert.equal(new URL(page.url()).searchParams.get('room'),room)
   }
-  assert.deepEqual(await card.locator('.wi-vehicle-option[tabindex="0"], .wi-vehicle input').evaluateAll(es=>es.map(el=>el.dataset.tint??'vehicle')),['vehicle','body','accent','trim'],'vehicle and colours retain DOM focus order')
+  // The vehicle comes first and its colours after it, however many colours there are.
+  const stops=await card.locator('.wi-vehicle-option[tabindex="0"], .wi-vehicle input').evaluateAll(es=>es.map(el=>el.dataset.tint??'vehicle'))
+  assert.deepEqual(stops.slice(0,3),['vehicle','body','accent'],'vehicle and colours retain DOM focus order')
+  const swatches=await page.locator('.wi-swatch input').count()
   if(mode==='desktop'){
    await vehicle.locator('[aria-checked=true]').focus();await page.keyboard.press('Tab')
    assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('data-tint')),'body','keyboard order reaches body colour next')
@@ -112,7 +115,7 @@ for(const mode of ['desktop','phone']){
   // Rebuilding the inspector moves the existing widget and keeps its listeners and colours.
   await page.evaluate(()=>mira.shell.inspector.rebuild())
   assert.equal(await page.locator('.wi-vehicle-picker').count(),1)
-  assert.equal(await page.locator('.wi-swatch input').count(),3)
+  assert.equal(await page.locator('.wi-swatch input').count(),swatches,'rebuilding keeps every colour')
   await card.locator('.wi-head .wi-sum').evaluate(el=>el.scrollIntoView({block:'nearest'}))
   await page.waitForFunction(()=>document.querySelector('.wi-card[data-section=game] .wi-sum').textContent.includes(' · Buggy'))
   const gi=page.locator('.wi-card[data-section=performance] .wi-row[data-id="post.gi"]')

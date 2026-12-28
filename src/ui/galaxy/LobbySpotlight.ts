@@ -1,20 +1,28 @@
+import { bindSearchState, rankedActions, settingWords, type SearchAction } from '../searchVocabulary'
+import { spatialGuide } from '../help/spatialGuide'
+import '../help/spatialGuide.css'
 import { CARD_CLOSE } from '../cardClose'
 import { SEARCH_TOOLS, bindSearchClear } from '../searchField'
 import { foldPublicSearch, PUBLIC_SEARCH_QUERY_MAX, publicPlayerQuery } from '../../../shared/publicSearch'
 import './lobby-spotlight.css'
 
 export interface SpotlightResult {
-  kind: 'place' | 'setting' | 'saved' | 'world' | 'player'
+  action?: SearchAction
+  kind: 'action' | 'place' | 'setting' | 'saved' | 'world' | 'player'
   id: string
   label: string
   detail: string
   keywords?: string
+  match?(query: string): boolean
   control?: HTMLElement
-  activate(): void
+  activate(query?: string): void
   confirm?(signal: AbortSignal): Promise<(() => void) | undefined>
 }
 
 interface SpotlightOptions {
+  touch?(): boolean
+  leftHanded?(): boolean
+  actions?(): readonly SearchAction[]
   settings(): readonly SpotlightResult[]
   controlsMounted?(): void
   /** What the field invites a search for (the lobby searches worlds and players too; a world, settings only). */
@@ -26,28 +34,35 @@ interface SpotlightOptions {
   closed?(): void
 }
 
-const GROUPS = { place: 'In this world', setting: 'Settings', saved: 'Saved worlds', world: 'Worlds', player: 'Players' } as const
+const GROUPS = { action: 'Actions', place: 'In this world', setting: 'Settings', saved: 'Saved worlds', world: 'Worlds', player: 'Players' } as const
 
 /** Found on this device, so a public search's answer never redraws them. */
-const local = (kind: SpotlightResult['kind']) => kind === 'place' || kind === 'setting'
+const local = (kind: SpotlightResult['kind']) => kind === 'action' || kind === 'place' || kind === 'setting'
 
-export function rankSpotlightResults<T extends Pick<SpotlightResult, 'label' | 'detail' | 'keywords'>>(
+export function rankSpotlightResults<T extends Pick<SpotlightResult, 'label' | 'detail' | 'keywords' | 'match'> & { id?: string }>(
   items: readonly T[], query: string,
 ): T[] {
   const phrase = foldPublicSearch(query)
   const words = phrase.match(/[\p{L}\p{N}]+/gu)
   if (!words) return []
   const ranked = items.flatMap(item => {
+    if (item.match && !item.match(query)) return []
     const label = foldPublicSearch(item.label)
     const labelWords: string[] = label.match(/[\p{L}\p{N}]+/gu) ?? []
-    const text = foldPublicSearch(`${item.label} ${item.detail} ${item.keywords ?? ''}`)
+    const text = foldPublicSearch(`${item.label} ${item.detail} ${item.keywords ?? ''} ${settingWords(item.id ?? '')}`)
     if (phrase === label) return [{ item, rank: 0 }]
+    if (phrase.length < 3) return []
+    if (label.startsWith(phrase)) return [{ item, rank: 0.5 }]
     if (words.every(word => labelWords.includes(word))) return [{ item, rank: 1 }]
     if (words.every(word => label.includes(word))) return [{ item, rank: 2 }]
     if (words.every(word => text.includes(word))) return [{ item, rank: 3 }]
     return []
   })
   return ranked.sort((a, b) => a.rank - b.rank).slice(0, 12).map(entry => entry.item)
+}
+
+function actionResult(action: SearchAction): SpotlightResult {
+  return { kind: 'action', action, id: action.id, label: action.label, detail: action.detail ?? '', activate: action.activate }
 }
 
 export class LobbySpotlight {
@@ -57,10 +72,12 @@ export class LobbySpotlight {
   private readonly status: HTMLElement
   private readonly refresh: HTMLButtonElement
   private savedWorlds: readonly SpotlightResult[] = []
+  private settings: readonly SpotlightResult[] = []
   private results: SpotlightResult[] = []
   private rows: HTMLElement[] = []
   private readonly borrowed = new Map<HTMLElement, Comment>()
   private selected = -1
+  private actionBindings?: AbortController
   private request?: AbortController
   private validation?: AbortController
   private delay?: ReturnType<typeof setTimeout>
@@ -74,6 +91,7 @@ export class LobbySpotlight {
     dialog.setAttribute('aria-labelledby', 'lobby-spotlight-title')
     dialog.innerHTML = `<header data-scroll-header-rule>
       <h2 id="lobby-spotlight-title">Search Mira</h2>
+      <button type="button" class="spotlight-back"><span aria-hidden="true">‹</span>Search</button>
       <button type="button" class="card-close" aria-label="Close search">${CARD_CLOSE}</button>
       <div class="world-inspector spotlight-inspector"><div class="rail-command">
         <input class="wi-search wi-glass" type="search" role="combobox" aria-label="Search Mira" aria-autocomplete="list"
@@ -83,6 +101,7 @@ export class LobbySpotlight {
       </div></div>
     </header>
     <div class="lobby-spotlight-scroll" data-scroll-header-body>
+      <div class="spotlight-guide" role="region" aria-label="Playing Mira"></div>
       <div id="lobby-spotlight-results" role="grid" aria-label="Search results" hidden></div>
       <p role="status" class="lobby-spotlight-status"></p>
       <button type="button" class="panel-action lobby-spotlight-refresh" hidden>Refresh results</button>
@@ -94,6 +113,14 @@ export class LobbySpotlight {
     this.refresh = dialog.querySelector('.lobby-spotlight-refresh')!
     this.refresh.addEventListener('click', () => { this.input.focus(); this.search() }, { signal })
     dialog.querySelector('.card-close')!.addEventListener('click', () => this.close(), { signal })
+    // Capture before the result button opens Help, so its opening tap cannot also close it.
+    dialog.addEventListener('click', event => {
+      if (dialog.dataset.guide && !(event.target as Element).closest('button')) this.close()
+    }, { signal, capture: true })
+    dialog.addEventListener('wheel', event => {
+      if (event.ctrlKey) event.preventDefault()
+    }, { passive: false, signal })
+    dialog.addEventListener('gesturestart', event => event.preventDefault(), { passive: false, signal })
     dialog.addEventListener('cancel', event => {
       event.preventDefault()
       if (!this.composing) this.close()
@@ -134,6 +161,9 @@ export class LobbySpotlight {
     if (this.open) return
     this.opener = opener
     this.savedWorlds = this.options.savedWorlds()
+    // Take one snapshot per opening. Building the entire in-world settings index
+    // on every keystroke would also re-read controls temporarily lent to this dialog.
+    this.settings = this.options.settings()
     this.input.value = ''
     this.input.placeholder = this.options.placeholder?.() ?? 'Settings, worlds, players'
     this.element.showModal()
@@ -141,12 +171,48 @@ export class LobbySpotlight {
     this.input.focus({ preventScroll: true })
   }
 
+  /** Search keeps its live results underneath Help. Direct entry never focuses a search field. */
+  showHelp(source: 'search' | 'pause' | 'welcome' = 'search', opener?: HTMLElement): void {
+    const dialog = this.element
+    if (this.open !== (source === 'search') || dialog.dataset.guide) return
+    const welcome = source === 'welcome'
+    const touch = welcome || !!this.options.touch?.()
+    dialog.querySelector<HTMLElement>('.spotlight-guide')!.innerHTML = spatialGuide(touch, !!this.options.leftHanded?.(), welcome)
+    dialog.dataset.guide = source
+    dialog.querySelector('h2')!.textContent = welcome ? 'Welcome to Mira' : 'Help & Controls'
+    const close = dialog.querySelector<HTMLButtonElement>('.card-close')!
+    close.setAttribute('aria-label', welcome ? 'Close welcome' : 'Close help')
+    dialog.querySelector('.lobby-spotlight-scroll')!.scrollTop = 0
+    if (source !== 'search') {
+      this.opener = opener
+      dialog.showModal()
+      close.focus({ preventScroll: true })
+      return
+    }
+    const back = dialog.querySelector<HTMLButtonElement>('.spotlight-back')!
+    back.onclick = () => {
+      this.leaveGuide()
+      this.input.focus({ preventScroll: true })
+    }
+    back.focus({ preventScroll: true })
+  }
+
+  private leaveGuide(): void {
+    const dialog = this.element
+    delete dialog.dataset.guide
+    dialog.querySelector('h2')!.textContent = 'Search Mira'
+    dialog.querySelector('.card-close')!.setAttribute('aria-label', 'Close search')
+    dialog.querySelector('.lobby-spotlight-scroll')!.scrollTop = 0
+  }
+
   close(restoreFocus = true): void {
     if (!this.open) return
     this.cancelSearch()
     this.composing = false
     this.savedWorlds = []
+    this.settings = []
     this.element.close()
+    if (this.element.dataset.guide) this.leaveGuide()
     this.restoreControls()
     this.render([], '')
     this.options.closed?.()
@@ -172,13 +238,17 @@ export class LobbySpotlight {
     this.cancelSearch()
     const query = this.input.value.trim()
     this.restoreControls()
-    const settings = this.options.settings()
+    const settings = this.settings
+    const commands = this.options.actions?.() ?? []
     if (!query) {
       const quick = ['audio.master', 'audio.music', 'frame-cap'].flatMap(id => settings.filter(item => item.id === id))
+      const help = commands.find(action => action.id === 'help')
+      if (help) quick.push(actionResult(help))
       this.render(quick, '')
       return
     }
-    const matches = [...(this.options.places?.(query) ?? []), ...rankSpotlightResults(settings, query), ...rankSpotlightResults(this.savedWorlds, query)]
+    const actions = rankedActions(commands, query).map(actionResult)
+    const matches = [...actions, ...(this.options.places?.(query) ?? []), ...rankSpotlightResults(settings, query), ...rankSpotlightResults(this.savedWorlds, query)]
     const request = this.request = new AbortController()
     this.render(matches, 'Searching public worlds…')
     this.delay = setTimeout(async () => {
@@ -209,11 +279,15 @@ export class LobbySpotlight {
       this.rows.length = count
       for (const group of this.list.querySelectorAll('[data-directory]')) group.remove()
     } else {
+      this.actionBindings?.abort()
+      this.actionBindings = new AbortController()
       this.results = []
       this.rows = []
       this.list.replaceChildren()
     }
-    for (const [kind, title] of Object.entries(GROUPS)) {
+    const empty = !this.input.value.trim()
+    const groups = empty ? { setting: 'Quick settings', action: 'Help' } : GROUPS
+    for (const [kind, title] of Object.entries(groups)) {
       if (keepSettings && local(kind as SpotlightResult['kind'])) continue
       const matches = items.filter(item => item.kind === kind)
       if (!matches.length) continue
@@ -223,9 +297,20 @@ export class LobbySpotlight {
       group.setAttribute('aria-label', title)
       if (!local(kind as SpotlightResult['kind'])) group.dataset.directory = ''
       const heading = document.createElement('h3')
-      heading.textContent = kind === 'setting' && !this.input.value.trim() ? 'Quick settings' : title
-      heading.setAttribute('aria-hidden', 'true')
-      group.append(heading)
+      if (kind === 'setting' && !empty && this.options.actions) {
+        const button = document.createElement('button')
+        button.type = 'button'
+        button.textContent = title
+        button.onclick = () => {
+          const settings = this.options.actions?.().find(action => action.id === 'settings')
+          if (settings) this.navigate(settings)
+        }
+        heading.append(button)
+      } else {
+        heading.textContent = title
+        heading.setAttribute('aria-hidden', 'true')
+      }
+      if (!empty || kind !== 'action') group.append(heading)
       for (const item of matches) {
         const index = this.rows.length
         const row = document.createElement('div')
@@ -256,8 +341,10 @@ export class LobbySpotlight {
           const button = document.createElement('button')
           button.type = 'button'
           button.className = 'spotlight-destination'
+          if (item.action) button.dataset.searchAction = item.action.id
           const label = document.createElement('span')
-          label.textContent = item.label
+          if (item.action) bindSearchState(item.action, button, label, this.actionBindings!.signal)
+          else label.textContent = item.label
           const detail = document.createElement('small')
           detail.textContent = item.detail
           button.append(label, detail)
@@ -291,7 +378,8 @@ export class LobbySpotlight {
 
   private async activate(index: number): Promise<void> {
     const result = this.results[index]
-    if (!result) return
+    if (!result || result.action?.disabled?.()) return
+    if (result.action?.id === 'help' || result.action?.id === 'scope') { result.activate(); return }
     if (result.control) { result.activate(); return }
     if (result.confirm) {
       if (this.validation) return
@@ -319,7 +407,12 @@ export class LobbySpotlight {
       }
       return
     }
+    this.navigate(result)
+  }
+
+  private navigate(result: Pick<SpotlightResult, 'activate'>): void {
+    const query = this.input.value.trim()
     this.close()
-    result.activate()
+    result.activate(query)
   }
 }

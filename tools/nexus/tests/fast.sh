@@ -4,7 +4,9 @@
 # load is above its limit. A run that needs longer than the lane allows goes back to its place in the ordinary line.
 # Nothing starts in the lane from the moment a frame cost run has its turn until that run ends. With two places the
 # second is taken only while the load is at or below the number of cores. In a throwaway home
-# folder with stand-in scripts, and each step waits for the one before it and not for a clock.
+# folder with stand-in scripts, and each step waits for the one before it and not for a clock. run-a lasts six
+# seconds because `list` has to look while it runs, and that took more than two on a busy box.
+. "$(dirname "$0")/own-folder.sh"
 NEW="$1"; H="$(mktemp -d)"; REAL_HOME="$HOME"
 export HOME="$H" PATH="$H/bin:$PATH" NEXUS_FAST_SLOTS=1 NEXUS_FAST_LIMIT_S=8; mkdir -p "$H/bin" "$H/mira-runner" "$H/mira-queue/waiting"
 unset NEXUS_BUSY_LIMIT NEXUS_LOAD_LIMIT
@@ -20,7 +22,7 @@ seen() { local n=0; until [ -e "$1" ] || [ $n -gt 180 ]; do sleep 0.5; n=$((n + 
 said() { local n=0; until grep -q "$1" "$H/work.log" 2>/dev/null || [ $n -gt 180 ]; do sleep 0.5; n=$((n + 1)); done; }
 D="$H/mira-queue/done"
 echo 10 > "$H/idle"; echo 5 > "$H/load"; export NEXUS_LOAD_FOR_TEST="$H/load"
-J cap-1 capture 60 2; J long-run run 50 2 1500; J run-a run 40 2; J run-b run 30 2 300; J run-over run 20 14
+J cap-1 capture 60 2; J long-run run 50 2 1500; J run-a run 40 6; J run-b run 30 2 300; J run-over run 20 14
 ( seen "$H/mira-queue/running/run-a.json"; Q list > "$H/list1.txt"
   said 'run-over was still going'; cp "$H/mira-queue/waiting/run-over.json" "$H/over.json"
   echo 9999 > "$H/load"; sleep 3; J run-c run 10 2; said 'held: .*one-minute load'; sleep 6; echo 'MARK load falls' >> "$H/work.log"; echo 5 > "$H/load"
@@ -71,5 +73,7 @@ checks = {
 for name, ok in checks.items():
     print('ok  ' if ok else 'FAIL', name)
 print('FAST TEST', 'PASS' if all(checks.values()) else 'FAIL', f'{sum(checks.values())}/{len(checks)}')
+sys.exit(not all(checks.values()))
 PY
-export HOME="$REAL_HOME"
+RC=$?; export HOME="$REAL_HOME"
+exit $RC

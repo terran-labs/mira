@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { drain, type SliceStep } from '../../../core/sliced'
+import { animalOutput } from '../../../fx/post/animalHistory'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { lampsAsPainted } from '../../../vehicles/effects/lampDarkGround'
 import { applyCurve } from '../../curve'
@@ -39,6 +40,9 @@ interface LoftOptions {
    * a forehead and a chin where the plain far section comes to an edge.
    */
   farRings?: number
+  /** Alternate sections for a bare part at middle distance. Only loft() reads these. Avoid sockets and shag,
+   *  since moving a rim changes its join and changing the locks shifts the random stream for later parts. */
+  middlePoints?: number[][]
   steps?: number
   coat?: number
   grain?: number
@@ -171,6 +175,7 @@ export function materials(mobile: boolean, lit = false) {
     name: 'Sierra wildlife gloss',
     vertexColors: true, roughness: .23,
   }), mobile)
+  fur.outputNode = polished.outputNode = animalOutput
   if (lit) for (const material of [fur, polished]) useAnimalLight(lampsAsPainted(material))
   return { fur, polished, dispose() { deferTextureDispose(map); fur.dispose(); polished.dispose() } }
 }
@@ -260,7 +265,10 @@ export class Sculpt {
   loft(points: number[][], paint: THREE.ColorRepresentation | Paint, options: LoftOptions = {}) {
     if (this.worn) return
     this.loftAt(0, points, paint, options)
-    if (this.batch) { this.loftAt(1, points, paint, options); this.loftAt(2, points, paint, options) }
+    if (this.batch) {
+      this.loftAt(1, options.middlePoints ?? points, paint, options)
+      this.loftAt(2, points, paint, options)
+    }
     this.b = this.builds[0]
   }
 

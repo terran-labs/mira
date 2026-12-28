@@ -28,6 +28,8 @@ import { headlightCones } from '../../../../vehicles/effects/cones'
 import { headlightBrightness, headlightsEnabled } from '../../../../vehicles/effects/headlights'
 import { markStaticCurveTree } from '../../../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../../../water/acrossSurface'
+import type { GroundTiles } from '../../groundTiles'
+import { cavernStands } from '../cavernStands'
 import type { HeightSampler } from '../../sampler'
 import { type CavernPlacement, centreline, chamberCentreS, floorAt, hasChamber, toWorld, tunnelEndS } from '../cavernShape'
 import {
@@ -234,10 +236,29 @@ export class CaveGlowWorms implements System {
   /** Caverns of this world that can hold a colony. */
   get hostCount(): number { return this.hosts.length }
 
-  rebuild(): void {
-    this.clear()
+  /** `changed`: where a reshape moved the ground (null: another world). A colony over ground that did not move stays lit (#542). */
+  rebuild(changed: GroundTiles | null = null): void {
     const data = this.sampler.data
-    this.hosts = (data.caverns ?? []).filter(c => cavernHostsGlowWorms(data, c))
+    const hosts = (data.caverns ?? []).filter(c => cavernHostsGlowWorms(data, c))
+    // The world made again has its caverns made again too: what stands is known by its new one from here on.
+    const now = new Map<CavernPlacement, CavernPlacement>()
+    if (changed) for (const c of hosts) {
+      const was = this.hosts.find(h => h.centreX === c.centreX && h.centreZ === c.centreZ)
+      if (was && cavernStands(was, c, data, changed)) now.set(was, c)
+    }
+    const standing = [...this.colonies.values()], dark = [...this.empty], planning = this.planning
+    this.colonies.clear()
+    this.empty.clear()
+    for (const colony of standing) {
+      const cavern = now.get(colony.cavern)
+      if (!cavern) { this.drop(colony); continue }
+      colony.cavern = cavern
+      this.colonies.set(cavern, colony)
+    }
+    for (const c of dark) { const cavern = now.get(c); if (cavern) this.empty.add(cavern) }
+    const planned = planning && now.get(planning.cavern)
+    this.planning = planning && planned ? { cavern: planned, steps: planning.steps } : null
+    this.hosts = hosts
     // The material exists from the world's first moment on any world that can use it, so the
     // covered warm-up compiles it; a world with no host builds nothing at all.
     if (this.hosts.length && !this.material) {

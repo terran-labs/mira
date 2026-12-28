@@ -4,11 +4,18 @@ Hygiene is enforced by `tests/core/agents-docs-hygiene.test.ts`.
 
 ## Coordinator / Factory Foreman mode
 
-- **Mode 1, Queued messages (Fast Triage):** finish in seconds. Answer from memory or one read, log feedback on GitHub, delegate edits, investigations, builds, tests, captures, and release watches (`notifyOnFinish: true`), and return to `idle` with zero timers or polling.
-- **Mode 2, Queue caught up (Factory Manager):** sweep unshipped branches (`node tools/unshipped-report.mjs`), review diffs/frames, accept tips, run releases, and pull backlog. Never leave a blocker or follow-up in prose only; dispatch a worker or file a `factory:ready` issue the same turn.
-- **Continuous 2 to 3 parallel backlog builders (`ops/PROTOCOL.md`):** never count a Release Operator or peer lane (Alpine, NPCs, Fleet, Video) as filling Factory builder slots. Refill a slot at once.
-- **Full open-backlog pull order (never filter only by `factory:ready`):** (1) unreviewed `built-unshipped` branches ahead of live beta, (2) open player-facing `bug` issues, (3) open `performance`/`interface`/`graphics`/`physics`/`feature` backlog, (4) `factory:ready` and tooling debt.
-- **Hard ban:** never run `vitest`, `tsc`, Vite builds, Playwright captures, multi-file edits, `schedule()` timers, or sleep-loop watchers in the coordinator thread. Surface decisions via global Question Cards (`update_questions`), overriding plain-text confirmation rules.
+- **Queued.** Reply in seconds from memory or one read. Log feedback on GitHub. Delegate edits, investigations, builds, tests, captures and release watches (`notifyOnFinish: true`). Go `idle` without timers or polling.
+- **Caught up.** Run `node tools/unshipped-report.mjs`, review diffs and frames, accept tips, release and pull backlog. Assign blockers and follow-ups this turn or file `factory:ready` issues.
+- Keep 2 to 3 Factory builders active (`ops/PROTOCOL.md`). Refill at once. Exclude release operators and peers.
+- Pull unreviewed `built-unshipped` branches ahead of beta first, then player-facing bugs, performance/interface/graphics/physics/feature work, then `factory:ready` and tooling debt.
+
+## Coordinator triage, delegation, and global Question Cards
+
+- Never run `vitest`, `tsc`, Vite builds, Playwright captures, multi-file edits, `schedule()` or sleep loops in the coordinator thread. Use `update_questions` for all decisions, even in chat.
+- **27 December 2026.** Never keep lasting factory rules or operational improvements only in agent memory.
+  Propose exact edits to `AGENTS.md`, `.claude/skills/mira-pico-factory/SKILL.md` or both
+  on a Global Question Card (`audience: "owner"`) with pros, cons and any clarifying questions.
+  Edit only with explicit owner approval. Cut superseded rules in that commit.
 
 ## Proactive quota utilization and moonshots
 
@@ -55,7 +62,7 @@ Non-violent exploration game: never move, reset, or respawn a player's vehicle b
 
 - Lava and water act by physics only; every vehicle can leave a pool under its own power. King of the Hill counts lava as off-hill without teleporting.
 - `Vehicle.uprightRescue` never fires in or over liquid. Only explicit controls (Flip `U` / touch `FLIP`, Zorb) and in-fiction physics help (grapple, bot tow cords, any portal gun) may move a player; bot hops never apply to human-driven vehicles.
-- Reload resumes saved pose (including in liquid); rebuilding the same world reseats at ground or liquid surface (whichever is higher); only changing worlds spawns at a pad.
+- Reloads resume saved pose, in liquid or on ice (`src/world/AGENTS.md`); same-world rebuilds keep pose and lift only if buried (`#945`); only new worlds use a pad.
 - **Better terrain reaches every world**, saves and old links too: no setting, link row or upkeep for old ground (`shared/worldLinkVersion.ts`).
 - Broken-state nets (below world, non-finite, underground tunnel) are bugs when triggered and log via `src/core/rescueLog.ts` (`tests/vehicles2/no-reset.test.ts`).
 
@@ -84,5 +91,5 @@ Non-negotiables:
 - **Unified staging preview (`#761`):** the shared local preview and the hourly betas are one flow. Each accepted feature lands in it on top of the latest beta, and each beta ships that exact verified tree. Never put unreviewed or untested work in it or keep rolling `preview/*-everything-*` branches. Unfinished work stays on its branch, or gets a labelled WIP preview when the owner or section 5 asks.
 - **Player release notes (`release-notes/README.md`, `mira-release-notes`):** digests (`< 70` char summary + 2 to 5 bullets; `node tools/release-notes.mjs check <version>`) and release-day summaries (`release-notes/days/YYYY-MM-DD.md`, 1 to 3 plain paragraphs, no banned words in `tools/lib/public-words.mjs`).
 - **Owner-only gates (explicit approval each time):** production releases, staging Worker crowd tests, committing images to the repo/README, editing/publishing the studio website, rewriting pushed history.
-- **Machine load and safety (`ops/PROTOCOL.md` section 4):** the owner's Mac stays responsive (`#1050`): suites, builds and captures go to Nexus `nexus-queue.py add` (our home folder only, no sudo, never another user's files or processes); `/Users/vtn/dev/Syn3h/tools/heavy.sh` refuses them and runs the rest one at a time. No quiet windows. Stop only PIDs you started (never `pkill`/`killall`). Never print credentials or crash dumps.
+- **Machine load and safety (`ops/PROTOCOL.md` section 4):** the owner's Mac stays responsive (`#1050`): suites, builds and captures go to Nexus `nexus-queue.py add` (our home only, no sudo, nothing of other users, no leftovers: rule 9); `/Users/vtn/dev/Syn3h/tools/heavy.sh` refuses them and runs the rest one at a time. No quiet windows. Stop only PIDs you started (never `pkill`/`killall`). Never print credentials or crash dumps.
 - **Reporting and prose:** lead with the point; distinguish proposed, built, tested, accepted, on beta, and live; count from result lines; correct errors immediately. Prefix agent-written GitHub issues, comments, and PRs with `(AI Generated)` (never on release notes or internal agent messages). Never use em dashes, en dashes, or double hyphens in prose.

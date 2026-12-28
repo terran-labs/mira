@@ -14,6 +14,7 @@ export function coniferAtlas(res = 1, painted?: AtlasLevels): DataTexture {
   const levels = painted ?? coniferAtlasLevels(res)
   const texture = new DataTexture(levels[0].data, ATLAS_W * res, ATLAS_H * res, RGBAFormat)
   texture.name = 'Conifer sprays and bark'
+  texture.userData.coniferAtlas = true
   texture.colorSpace = SRGBColorSpace
   texture.minFilter = LinearMipmapLinearFilter
   texture.magFilter = LinearFilter

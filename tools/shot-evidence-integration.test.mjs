@@ -26,6 +26,7 @@ async function fixtureChild(scenario) {
   assert.equal(source.indexOf(start, begin + 1), -1, 'gameplay seam must be unique')
   // Keep imports, preflight, check(), evidence capture, catch/finally, marker and exit intact.
   const instrumented = source.slice(0, begin) + `try {
+    if (globalThis.__checkClientAddress) globalThis.__checkClientAddress(clientAddress)
     if (globalThis.__checkLavaView) globalThis.__checkLavaView(aimAtLava, lavaObserverSample)
     clients.push(...globalThis.__fixtureClients)
     // One browser per page, as open() launches them: the fixture's pages get one each.
@@ -44,7 +45,16 @@ async function fixtureChild(scenario) {
       error: (...args) => output.push(args.join(' ')),
     },
     process: { env, argv: ['node', 'net-smoke.mjs', 'https://example.invalid/'], exit: code => { exitCode = code; throw exitSignal } },
-    setTimeout, clearTimeout, performance,
+    setTimeout, clearTimeout, performance, URL,
+  }
+  if (scenario === 'idle') sandbox.__checkClientAddress = address => {
+    for (const name of ['Alice', 'Bob']) {
+      assert.deepEqual(new URL(address(name)).searchParams.getAll('daydream'), ['0'])
+    }
+    const late = new URL(address('Carol', '&seed=777')).searchParams
+    assert.equal(late.get('seed'), '777')
+    assert.equal(late.get('daydream'), '0')
+    assert.deepEqual(new URL(address('Bob', '&daydream=5')).searchParams.getAll('daydream'), ['5'])
   }
   if (scenario === 'lava-view') sandbox.__checkLavaView = (aim, sample) => {
     const camera = new PerspectiveCamera(55, 1, 0.1, 1000)
@@ -146,6 +156,10 @@ const acceptance = r => JSON.parse(r.output.find(line => line.startsWith('SHOT E
 if (childMode) {
   await fixtureChild(process.argv[3])
 } else {
+  test('net smoke keeps idle clients parked unless the caller requests Daydream', () => {
+    const r = run('idle')
+    assert.equal(r.exitCode, 0, r.output.join('\n'))
+  })
   test('the lava observer frames the actual remote and retains its visibility state', () => {
     const r = run('lava-view')
     assert.equal(r.exitCode, 0, r.output.join('\n'))

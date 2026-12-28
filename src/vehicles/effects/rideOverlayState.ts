@@ -1,4 +1,12 @@
 import * as T from 'three/webgpu'
+import { float, length, mix, smoothstep } from 'three/tsl'
+
+/** Frame-relative radii keep the sightline open across the middle third in either orientation. */
+export function rideOpacity(at: T.Node<'vec2'>, solid: T.Node<'float'>, centre: T.Node<'float'>, edge: T.Node<'float'>) {
+  const radius = length(at.sub(0.5).mul(2))
+  const clear = mix(centre, edge, smoothstep(0.33, 1, radius))
+  return solid.mul(float(1).sub(clear))
+}
 
 /**
  * Dedicated Three.js render layer for the local vehicle's opaque outer hull during active

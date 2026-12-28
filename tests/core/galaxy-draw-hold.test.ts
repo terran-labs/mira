@@ -25,6 +25,47 @@ function flightGame() {
   })
 }
 
+it.each(['async', 'fallback'])('keeps hidden scenery builds off arrival and consecutive frames in each world (%s)', async mode => {
+  vi.useFakeTimers()
+  const game = flightGame()
+  game.paused = false
+  game.distantMeshes = new Map()
+  game.postChain = { render: vi.fn() }
+  const batch = {
+    discoverHidden: (_mesh: Mesh, draw: () => void) => draw(),
+    ready: async () => true,
+  }
+  vi.spyOn(CoveredPipelines, 'forRenderer').mockReturnValue(mode === 'async' ? batch as unknown as CoveredPipelines : null)
+  let last = performance.now()
+  const present = (ms: number) => {
+    vi.advanceTimersByTime(ms)
+    const now = performance.now()
+    game.drawPresentedWorld(16, now - last)
+    last = now
+  }
+  for (let world = 0; world < 2; world++) {
+    game.holdDraws = true
+    const first = new Mesh(), second = new Mesh(), ready = vi.fn()
+    game.warmHiddenMeshes([first, second, first], ready)
+    game.drawPresentedWorld(16) // Preparation behind the cover
+    vi.advanceTimersByTime(5000)
+    game.holdDraws = false
+    present(16)
+    present(999)
+    expect([...game.distantMeshes.keys()]).toEqual([first, second])
+    present(1)
+    await Promise.resolve()
+    expect([...game.distantMeshes.keys()]).toEqual([second])
+    expect(ready).not.toHaveBeenCalled()
+    for (let i = 0; i < 4; i++) present(33)
+    expect(game.distantMeshes.has(second)).toBe(true)
+    present(33)
+    await Promise.resolve()
+    expect(game.distantMeshes.size).toBe(0)
+    expect(ready).toHaveBeenCalledTimes(1)
+  }
+})
+
 it('keeps a cold world hidden and paced behind the planet pan, including paused repaint requests', async () => {
   const game = flightGame()
   game.holdDraws = true

@@ -4,7 +4,7 @@ import { sunDirection, type Vec3 } from './skyMath'
 import { parentDirection } from './parentSky'
 import { defineParam } from '../../../shared/params'
 import { lobbyResonantOrbits, skyNeighbourWorlds } from '../../../shared/previewParams'
-import { planetDayLength, seasonOrbitTime, seasonsOn, sunPath } from './dayCycle'
+import { planetDayLength, seasonOrbitTime, seasonsOn, SUMMER_DECLINATION, sunPath } from './dayCycle'
 
 export const MAX_CELESTIAL_BODIES = 8
 export const celestialScale = defineParam({ id: 'sky.celestialScale', label: 'Celestial disk scale',
@@ -225,15 +225,15 @@ function surfaceBodies(recipe: string, time: number, hour: number, latitude: num
   const index = system.indexById.get(id) ?? -1
   const path = index >= 0 ? system.paths[index] : undefined
   if (!path) {
-    sunDirection(hour, latitude, azimuth, sun, 0)
+    sunDirection(hour, latitude, azimuth, sun, seasonsOn() ? 0 : SUMMER_DECLINATION)
     return []
   }
-  // The planets stand where the world's season puts them (dayCycle.ts, seasonOrbitTime: its
-  // equinox with seasons off); the moons' months run on the room clock.
+  // The planets stand where the world's season puts them (dayCycle.ts, seasonOrbitTime: mild
+  // summer +17° declination with seasons off, #1335); the moons' months run on the room clock.
   // A moon's season is its planet's: its own month would rock the sun by the parallax of its orbit.
   const seasonal = sunPath(system.paths, path)
   const orbitTime = seasonOrbitTime(time, seasonal, recipe)
   const position = path.positionAt(time, orbitTime)
-  sunDirection(hour, latitude, azimuth, sun, seasonsOn() ? solarDeclination(seasonal.positionAt(orbitTime)) : 0)
+  sunDirection(hour, latitude, azimuth, sun, seasonsOn() ? solarDeclination(seasonal.positionAt(orbitTime)) : SUMMER_DECLINATION)
   return projectAt(system, index, position, time, hour, latitude, azimuth, orbitTime, longitude, everyWorld)
 }

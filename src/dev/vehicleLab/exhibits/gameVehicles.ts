@@ -14,6 +14,7 @@
  * the lab writes, rather than the keyboard, and its detail callbacks get the remote flag, so
  * Far shows what other players see.
  */
+import { readVehicleChoice } from '../../../ui/VehicleChoice'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../../core/Game'
 import { emptyInput } from '../../../core/Input'
@@ -119,6 +120,9 @@ function exhibitFor(entry: { kind: VehicleKind; name: string }, index: number): 
       countLoads()
       const cfgId = design.id.startsWith('cfg-') ? Number(design.id.slice(4)) || 0 : 0
       const vehicle = createVehicle(game, flat, kind, new THREE.Vector3(0, 2, 0), 0, cfgId)
+      if (kind === 'rey' || kind === 'omega') {
+        vehicle.setColors(vehicle.colors.body, vehicle.colors.accent, vehicle.colors.trim, readVehicleChoice().skinColor)
+      }
       vehicle.isLocal = false
       await loaded(vehicle)
       await idle()

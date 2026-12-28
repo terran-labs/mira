@@ -3,6 +3,7 @@ import { buildHybridBody, buildStockBody } from './stockBody'
 import { buildStockHardware } from './stockHardware'
 import { buildOmegaDistant, buildStockMovingParts } from './stockMovingParts'
 import { stockSpec } from './stockShell'
+import { omegaHybridVariant, omegaVariant } from './omegaVariant'
 import { omegaGlbNodes } from './omegaGlb'
 
 let shared: Group | undefined
@@ -30,7 +31,7 @@ export function omegaRoadWheel(): Object3D | undefined {
 
 export function stockOmegaBase(): Group {
   if (!standard) {
-    const scene = omegaSharedBase()
+    const scene = omegaSharedBase().clone()
     scene.add(buildStockBody(), ...buildOmegaDistant(stockSpec))
     standard = scene
   }
@@ -64,7 +65,7 @@ async function hybridShape(build: number, baseUrl: string, variantUrl: string): 
 
   let delta: Group | null = null
   if (build === 1 || build === 2 || build === 3) {
-    delta = (await import('./omegaVariant')).omegaHybridVariant(build, sculpt.body)
+    delta = omegaHybridVariant(build, sculpt.body)
   } else {
     base.add(buildHybridBody(stockSpec, sculpt.body), ...buildOmegaDistant(stockSpec))
   }
@@ -93,10 +94,11 @@ export async function loadOmegaShape(build: number): Promise<Shape> {
       console.warn('Omega hybrid asset failed; keeping the generated shape', err)
     }
   }
-  if (build === 1 || build === 2 || build === 3) {
-    const variant = import('./omegaVariant')
-    const base = omegaSharedBase()
-    return [base, (await variant).omegaVariant(build)]
-  }
+  return generatedOmegaShape(build)
+}
+
+/** Complete close and distant geometry, available even when the deployed asset URLs are stale. */
+export function generatedOmegaShape(build: number): Shape {
+  if (build === 1 || build === 2 || build === 3) return [omegaSharedBase(), omegaVariant(build)]
   return [stockOmegaBase(), null]
 }

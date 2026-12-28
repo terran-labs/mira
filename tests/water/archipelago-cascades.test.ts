@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
+import { lodWarmers } from '../../src/world/lod/lodWarm'
+import { lodFadeSeconds } from '../../src/world/lod/lodTransitions'
 import { applyPlanet } from '../../src/world/planets'
-import { ArchipelagoFerns, buildFernGeometry, fernSites } from '../../src/world/terrain/ArchipelagoFerns'
+import { ArchipelagoFerns, buildFernGeometry, FERN_LOD, fernSites } from '../../src/world/terrain/ArchipelagoFerns'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { distanceToPolyline } from '../../src/world/terrain/raster'
@@ -105,10 +107,11 @@ describe('Archipelago stepped cascades and giant fern groves (#571)', () => {
     }
   })
 
-  it('keeps the far fern a cheaper distinct mesh with finite vertices and <= 8 vertex buffers', () => {
-    const near = buildFernGeometry(true), far = buildFernGeometry(false)
-    expect(far.index!.count).toBeLessThan(near.index!.count)
-    for (const geo of [near, far]) {
+  it('keeps each fern level cheaper with finite vertices and <= 8 vertex buffers', () => {
+    const near = buildFernGeometry('near'), middle = buildFernGeometry('middle'), far = buildFernGeometry('far')
+    expect(middle.index!.count).toBeLessThan(near.index!.count)
+    expect(far.index!.count).toBeLessThan(middle.index!.count)
+    for (const geo of [near, middle, far]) {
       expect(Object.keys(geo.attributes).length + 2).toBeLessThanOrEqual(8)
       expect(Array.from(geo.getAttribute('position').array).every(Number.isFinite)).toBe(true)
       expect(Array.from(geo.getAttribute('normal').array).every(Number.isFinite)).toBe(true)
@@ -126,6 +129,10 @@ describe('Archipelago stepped cascades and giant fern groves (#571)', () => {
 
     // Desktop profile: full atmosphere fog, near shadow casting, receiveShadow enabled.
     params.set(qualityProfile.def.id, 2)
+    lodWarmers.set(scene, { worldInView: true, warmHiddenMeshes(_meshes, ready) {
+      ready()
+      return () => {}
+    } })
     const desktopFerns = new ArchipelagoFerns(scene, ground, camera)
     const desktopMeshes = [...desktopFerns.precompileMeshes()]
     expect(desktopMeshes.length).toBeGreaterThanOrEqual(4)
@@ -135,24 +142,60 @@ describe('Archipelago stepped cascades and giant fern groves (#571)', () => {
     const origZ = firstStand.position.z
     expect(firstStand.material).toBeInstanceOf(THREE.MeshStandardNodeMaterial)
     expect((firstStand.material as THREE.Material).userData.leanFog).toBeUndefined()
-    expect(firstStand.castShadow).toBe(true)
+    // The stands never cast; the ferns' own casters do (plantShadows.ts).
+    expect(desktopMeshes.some(m => m.castShadow)).toBe(true)
+    expect(firstStand.castShadow).toBe(false)
     expect(firstStand.receiveShadow).toBe(true)
 
+    const sites = fernSites(ground)[0], bank = sites[0]
     // Move camera one full tile away: toroidal wrap must move the stand to origX + size (NOT to cam.x!).
-    camera.position.set(origX + data.size + 12, 40, origZ - data.size - 8)
+    camera.position.set(origX + data.size, bank.y + 1, origZ - data.size)
     desktopFerns.update()
+    desktopFerns.update(lodFadeSeconds.value)
+    desktopFerns.update(lodFadeSeconds.value)
     expect(firstStand.position.x).toBeCloseTo(origX + data.size, 3)
     expect(firstStand.position.z).toBeCloseTo(origZ - data.size, 3)
     expect(firstStand.matrixWorld.elements[12]).toBeCloseTo(origX + data.size, 3)
     expect(firstStand.matrixWorld.elements[14]).toBeCloseTo(origZ - data.size, 3)
     expect(firstStand.visible).toBe(true)
-    expect(desktopMeshes[1].visible).toBe(false)
 
-    // Far LOD range (150 m away): far mesh visible, near mesh hidden.
-    camera.position.set(origX + 150, 40, origZ)
-    desktopFerns.update()
+    // Moving from under a frond to across the valley must pass through the middle
+    // shape, then settle on the distant one even if the camera stops moving.
+    camera.position.set(origX, bank.y + 2 * FERN_LOD.reaches()[1], origZ)
+    camera.fov = 90
+    // The approach can still be finishing its middle to near fade when
+    // the camera turns back. No crown may vanish while either fade completes.
+    const solid = desktopMeshes.slice(0, 3) as THREE.InstancedMesh[]
+    const fades = firstStand.parent!.children.filter(m => m.name.endsWith(' edge')).slice(0, 3) as THREE.InstancedMesh[]
+    const levels = [...solid, ...fades]
+    const pose = new THREE.Matrix4()
+    let middle = false
+    for (let frame = 0; frame <= solid.length * 2; frame++) {
+      desktopFerns.update(frame ? lodFadeSeconds.value / 2 : 0)
+      middle ||= solid[1].visible || fades[1].visible
+      const coverage = new Map<string, number>()
+      for (const mesh of levels) if (mesh.visible) {
+        const fade = mesh.geometry.getAttribute('lodFade')
+        for (let i = 0; i < mesh.count; i++) {
+          mesh.getMatrixAt(i, pose)
+          const key = pose.elements[12] + ',' + pose.elements[14]
+          // The mask stores progress for the arriving mesh and -1 - progress
+          // for the leaving mesh, which keeps the complementary pixels.
+          const value = fade?.getX(i) ?? 1
+          const share = value < 0 ? 2 + value : value
+          coverage.set(key, (coverage.get(key) ?? 0) + share)
+        }
+      }
+      expect(coverage.size, 'fern count at frame ' + frame).toBe(sites.length)
+      for (const site of sites) {
+        const key = Math.fround(site.x - bank.x) + ',' + Math.fround(site.z - bank.z)
+        expect(coverage.get(key), 'missing or doubled crown at frame ' + frame).toBeCloseTo(1, 6)
+      }
+    }
+    expect(middle).toBe(true)
     expect(firstStand.visible).toBe(false)
-    expect(desktopMeshes[1].visible).toBe(true)
+    expect(desktopMeshes[1].visible).toBe(false)
+    expect(desktopMeshes[2].visible).toBe(true)
     desktopFerns.dispose()
 
     // Mobile profile: leanFog='fx', shadows disabled on fern stands.
@@ -161,7 +204,7 @@ describe('Archipelago stepped cascades and giant fern groves (#571)', () => {
     const mobileMeshes = [...mobileFerns.precompileMeshes()]
     expect(mobileMeshes.length).toBeGreaterThanOrEqual(4)
     expect((mobileMeshes[0].material as THREE.Material).userData.leanFog).toBe('fx')
-    expect(mobileMeshes[0].castShadow).toBe(false)
+    expect(mobileMeshes.some(m => m.castShadow)).toBe(false)
     expect(mobileMeshes[0].receiveShadow).toBe(false)
     mobileFerns.dispose()
   })

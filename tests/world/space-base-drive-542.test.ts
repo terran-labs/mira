@@ -60,6 +60,16 @@ function designs(): { id: string; plan: SpaceBasePlan; districtStart?: number; d
   const out: ReturnType<typeof designs> = []
   for (const seed of SEEDS) {
     const tag = SEEDS.length > 1 ? ` seed ${seed}` : ''
+    // The Moon's extended skybridge and detached conservatory use different
+    // landings from the standard pavilion. Include them in lunar drive sweeps.
+    if (GRAVITIES.includes(1.62)) {
+      const core = generateWorldSpaceBase('pavilion-hangar', 7, seed)
+      out.push({ id: 'lunar pavilion' + tag, plan: core, drives: true })
+      out.push({
+        id: 'lunar pavilion' + tag + ' district', plan: withSpaceBaseDistrict(core, core.archetype, () => 0),
+        districtStart: core.primitives.length, drives: DISTRICTS,
+      })
+    }
     for (const id of [
       ...BASE_ARCHETYPE_IDS, ...DESERT_SANCTUARY_IDS,
       ...ARES_BASE_IDS,
@@ -70,6 +80,9 @@ function designs(): { id: string; plan: SpaceBasePlan; districtStart?: number; d
       const ground = () => 0
       const plan = id === 'arrival-court' ? buildArrivalCourtPlan(2, seed, ground) : generateWorldSpaceBase(id, 1, seed)
       out.push({ id: id + tag, plan, drives: true })
+      // What stands of the court in a narrow valley.
+      if (id === 'arrival-court') for (const without of [['north ramp'], ['south ramp'], ['west', 'north ramp'], ['west', 'south ramp']] as const)
+        out.push({ id: `${id} without ${without.join(' and ')}${tag}`, plan: buildArrivalCourtPlan(2, seed, ground, without), drives: true })
       out.push({
         id: id + tag + ' district', plan: withSpaceBaseDistrict(plan, id, ground), districtStart: plan.primitives.length,
         drives: DISTRICTS,

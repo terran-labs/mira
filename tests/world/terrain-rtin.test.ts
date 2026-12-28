@@ -5,12 +5,13 @@
  *  - Every surface triangle faces up. (Far terrain drawn inside out, or not at all.)
  *  - The same terrain builds the same chunks, and the chunks tile the world exactly. (Gaps; two
  *    players seeing different far shapes.)
- * Reports build time, memory and the triangles and draws from the lake's opening view.
+ * Reports build time and memory.
  */
 import { afterAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { params } from '../../shared/params'
+import { presetCell, QualityGovernor } from '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
 import '../../src/world/terrain/settings'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -158,38 +159,6 @@ describe('far terrain RTIN chunks (#762)', () => {
     }
   })
 
-  it('reports what the opening view draws on desktop High and phone Medium', async () => {
-    const data = world('alpine', 373048)
-    const frame = sierraBasinFrame(data)
-    const s = new HeightSampler(data)
-    for (const [label, viewH, aspect, levels, pixels] of [['desktop High', 900, 1.6, RTIN_LEVELS, 1.5], ['phone Medium', 759, 351 / 759, [8, 4, 2], 1.5], ['phone Medium 3 px', 759, 351 / 759, [8, 4, 2], 3]] as const) {
-      const build = buildRtinChunks(data, levels)
-      const cam = new THREE.PerspectiveCamera(62, aspect, 0.5, 6000)
-      const eye = frame.view.eye
-      cam.position.set(eye.x, s.heightAt(eye.x, eye.z) + 4, eye.z)
-      cam.lookAt(eye.x + frame.view.dirX * 500, s.heightAt(eye.x, eye.z) + 60, eye.z + frame.view.dirZ * 500)
-      cam.updateMatrixWorld(true)
-      const fr = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse))
-      const span = CHUNK_CELLS * data.cell, size = data.size
-      const perPixel = 2 * Math.tan((62 * Math.PI) / 360) / viewH
-      let drawn = 0, tris = 0
-      const by: Record<string, number> = {}
-      for (const c of build.chunks) {
-        const ix = c.x0 - size * Math.round((c.x0 + span / 2 - cam.position.x) / size)
-        const iz = c.z0 - size * Math.round((c.z0 + span / 2 - cam.position.z) / size)
-        const box = new THREE.Box3(new THREE.Vector3(ix, c.yMin - 20, iz), new THREE.Vector3(ix + span, c.yMax, iz + span))
-        if (!fr.intersectsBox(box)) continue
-        const dx = Math.max(ix - cam.position.x, 0, cam.position.x - ix - span), dz = Math.max(iz - cam.position.z, 0, cam.position.z - iz - span)
-        const dy = Math.max(c.yMin - cam.position.y, 0, cam.position.y - c.yMax)
-        const allowed = pixels * perPixel * Math.hypot(dx, dy, dz)
-        let k = c.levels.length - 1
-        for (let j = 0; j < c.levels.length; j++) if (c.levels[j].bound <= allowed) { k = j; break }
-        drawn++; tris += c.levels[k].triangles; by[`${c.levels[k].bound}`] = (by[`${c.levels[k].bound}`] ?? 0) + 1
-      }
-      report.push(`opening view, ${label} (${pixels} px): ${drawn} chunks drawn (draw calls), ${Math.round(tris / 1000)}k triangles, levels ${JSON.stringify(by)}; held ${(build.bytes / 1048576).toFixed(1)} MiB, build ${build.ms.toFixed(0)} ms`)
-    }
-  })
-
   it('caps finest-level triangle span to MAX_FINEST_CELLS so deferred farSink never pulls exterior cliffs (#762)', () => {
     const data = world('alpine', 373048)
     const maxSpan = MAX_FINEST_CELLS * data.cell
@@ -211,6 +180,75 @@ describe('far terrain RTIN chunks (#762)', () => {
     }
   })
 
+  it('keeps each far square stable across render scales but responds to resize, quality and distance (#1022)', () => {
+    const data = world('alpine', 373048)
+    const { eye, dirX, dirZ } = sierraBasinFrame(data).view
+    const sampler = new HeightSampler(data)
+    const scene = new THREE.Scene()
+    const mat = new THREE.MeshBasicMaterial()
+    const cam = new THREE.PerspectiveCamera(62, 1.6, 0.5, 6000)
+    const governor = new QualityGovernor({ level: 4, devicePixelRatio: 1 })
+    // At a tall viewport the whole tile fits inside the finest level's distance.
+    const fullHeight = 420
+    let height = fullHeight, scale = 1
+    const renderer = {
+      getSize: (v: THREE.Vector2) => v.set(height * cam.aspect, height),
+      getPixelRatio: () => scale,
+      domElement: { get height() { return Math.floor(height * scale) } },
+    }
+    const quality = { governor, isUltraCapturing: false }
+    const rtin = new RtinTerrain(scene, sampler, cam, () => mat, () => 0, { renderer, quality })
+    const saved = [rtinOn, rtinFinest, rtinPixels, curveParam].map(p => [p.def.id, p.value] as const)
+    const levels = () => {
+      cam.updateMatrixWorld(true)
+      updateCurve(cam.position, data.size)
+      rtin.update()
+      return new Map(scene.getObjectByName('terrain-rtin')!.children.filter(m => m.visible)
+        .map(m => [`${m.position.x},${m.position.z}`, m.name]))
+    }
+    try {
+      params.set(rtinOn.def.id, 1)
+      params.set(rtinFinest.def.id, 1)
+      params.set(rtinPixels.def.id, Number(presetCell(rtinPixels.def.id, governor.level)))
+      params.set(curveParam.def.id, 0.03)
+      rtin.rebuild()
+      const y = sampler.heightAt(eye.x, eye.z) + 40
+      cam.position.set(eye.x, y, eye.z)
+      cam.lookAt(eye.x + dirX * 500, y, eye.z + dirZ * 500)
+      const full = levels()
+      expect(new Set(full.values()).size).toBeGreaterThan(1)
+      const rungs = governor.ladder.map((_, i) => i)
+      for (const rung of [...rungs, ...rungs.reverse()]) {
+        governor.rung = rung
+        scale = governor.settings.pixelRatio
+        expect(levels()).toEqual(full)
+      }
+      scale = 0.55
+      expect(levels()).toEqual(full)
+      scale = 1
+      expect(levels()).toEqual(full)
+
+      // A different set of visible squares alone does not count as a level change.
+      const changed = () => [...levels()].some(([key, name]) => full.has(key) && full.get(key) !== name)
+      height = fullHeight / 2
+      expect(changed()).toBe(true)
+      height = fullHeight
+      expect(levels()).toEqual(full)
+      governor.setManualLevel(0)
+      params.set(rtinPixels.def.id, Number(presetCell(rtinPixels.def.id, governor.level)))
+      expect(changed()).toBe(true)
+      governor.setManualLevel(4)
+      params.set(rtinPixels.def.id, Number(presetCell(rtinPixels.def.id, governor.level)))
+      expect(levels()).toEqual(full)
+      cam.position.set(eye.x + dirX * 600, y, eye.z + dirZ * 600)
+      expect(changed()).toBe(true)
+    } finally {
+      for (const [id, value] of saved) params.set(id, value)
+      rtin.dispose()
+      mat.dispose()
+    }
+  })
+
   it('culls over-the-horizon chunks on a curved planet, holds LOD hysteresis, and aligns clipmap farBox (#762)', () => {
     const data = world('alpine', 373048)
     const frame = sierraBasinFrame(data)
@@ -224,7 +262,7 @@ describe('far terrain RTIN chunks (#762)', () => {
     const prevOn = rtinOn.value
     const field = new ClipmapField()
     const clip = createClipmap(data, mat, field)
-    const rtin = new RtinTerrain(scene, s, cam, () => mat, () => field.farReach.value, () => 900)
+    const rtin = new RtinTerrain(scene, s, cam, () => mat, () => field.farReach.value)
     try {
       params.set(rtinOn.def.id, 1)
       params.set(rtinFinest.def.id, 1)

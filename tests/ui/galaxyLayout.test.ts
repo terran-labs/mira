@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { LOBBY_MARK_PLANE_APPROACH, lobbyMarkPlaneHeight, planeDissolveAtHeight, poseView } from '../../src/ui/brand/wordmarkScene'
 import { params } from '../../shared/params'
-import { detailsPanShare, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
+import { detailsLiftMin, detailsPanShare, lobbyDetailsPan, lobbyDetailsWordmarkY, lobbyZoom, lobbyZoomPortrait } from '../../src/ui/galaxy/cameraRest'
 import { orbitGapTaper, orbitInnerRadius, orbitMinGap, orbitOuterTightness } from '../../src/ui/galaxy/orbitSpacing'
 import { LOBBY_ORBIT_PERIOD } from '../../src/ui/galaxy/motionStudy'
 import { arrivalPose, balanceLobbyMoonLanes, bodyOf, Galaxy, LOBBY_FOLLOW_RATE, lobbyBannerFit, lobbyDrawnPositions, lobbyOrbitTransform, chooseLobbyOverviewPose, compactLandscapeSky, compressLobbyOrbitPoint, chooseFollowHeading, fitDistance, followHeadingSearch, GALAXY_MAX, LOBBY_FOLLOW_MAX_PITCH, LOBBY_PAIR_MIN_GAP, lobbyLapPairGap, LobbyOrbitMotion, LobbyOverviewOffsets, lobbyBannerFrame, lobbyOrbitExtent, lobbyOrbitWidthCompression, openingDistance, orbitLayout, orbitShape, overviewProjection, pickLobbyTarget, portraitLobbyArrival, selectedWorldPose, separateLobbyDiscs, shortLandscapeOrbitView, worldRadius, type OrbitBody, type OrbitPlace } from '../../src/ui/galaxy/Galaxy'
@@ -75,13 +75,21 @@ describe('galaxy layout', () => {
     expect(lobbyDetailsWordmarkY(175, 0, top, markHeight)).toBe(175)
   })
 
-  it('slides the desktop solar system up at least 20% of viewport height when a planet banner opens (#779)', () => {
+  it('lifts the desktop solar system to clear the open banner without crowding tall screens (#779, #1273)', () => {
     const height = 900, panelTop = 445, top = 0, markHeight = 105
     const sceneTop = 390, sceneBottom = 635
     const pan = lobbyDetailsPan(height, panelTop, sceneTop, sceneBottom, top, markHeight, false)
-    expect(pan).toBeGreaterThanOrEqual(height * 0.2)
+    expect(pan).toBeGreaterThanOrEqual(height * detailsLiftMin.value)
     expect(sceneBottom - pan).toBeLessThan(panelTop)
     expect(sceneTop - pan).toBeGreaterThan(top + markHeight)
+    // Large desktop (e.g. 2160x1270) where the lower banner sits well below mid-screen:
+    // keep the Sun and wordmark lower and uncrowded instead of forcing a 22% shove upward (#1273).
+    const tallHeight = 1270, tallPanelTop = 720, tallMark = 140
+    const tallPan = lobbyDetailsPan(tallHeight, tallPanelTop, 560, 735, 0, tallMark, false)
+    expect(tallPan).toBeCloseTo(tallHeight * detailsLiftMin.value, 6)
+    expect(tallPan).toBeLessThan(tallHeight * 0.18)
+    expect(735 - tallPan).toBeLessThan(tallPanelTop - 24)
+    expect(lobbyDetailsWordmarkY(220, tallPan, 0, tallMark)).toBeGreaterThan(lobbyDetailsWordmarkY(220, tallHeight * 0.22, 0, tallMark))
     // A portrait fit that already lifted the Sun by 26% does not double-stack the minimum lift.
     const portraitAlready = lobbyDetailsPan(844, 388, 170, 360, 12, 54, false, 220)
     expect(portraitAlready).toBeLessThan(80)

@@ -52,7 +52,7 @@ function ground(seed: number, fresh: () => TerrainData): Ground {
   const data = fresh()
   return Object.assign(Object.create(ProceduralTerrain.prototype), {
     seed, data, generate: fresh, lastGenerateMs: 0, sampler: new HeightSampler(data), look: quiet, game: { world: createWorld(9.81) },
-    listeners: new Set(), prepared: new Map(), preparing: new Map(), building: 0, serial: 0, version: 0, leads: new LeadKeeper(),
+    listeners: new Set(), pictures: new Set(), bloomSkin: {}, prepared: new Map(), preparing: new Map(), building: 0, serial: 0, version: 0, leads: new LeadKeeper(),
     trees: { *rebuildSteps() {} }, spaceBases: { rebuild() {} }, colliderX: 0, colliderZ: 0, ice: null, iceKey: '', iceTop: -Infinity, restSurface: 0, restGround: 0,
     bodies: { sea: { kind: 'sea', liquid: 'water', frozen: false }, inland: { kind: 'inland', liquid: 'water', frozen: false } },
   }) as Ground
@@ -85,8 +85,7 @@ describe('world arch ground (#993)', () => {
 
     // And takes the worker's heights, with the openings already cut (terrainWorker.ts).
     const made = fresh(), holes = applyRealHoleOpenings(made)
-    const { key } = ProceduralTerrain as unknown as { key(seed: number, s: typeof settings): string }
-    page.prepared.set(key(seed, settings), { data: made, seam: 0, ms: 1, ...(holes ? { realHoles: serializeRealHoleState(holes) } : {}) })
+    page.prepared.set(terrainKey(seed, settings), { data: made, seam: 0, ms: 1, ...(holes ? { realHoles: serializeRealHoleState(holes) } : {}) })
     page.rebuildSteps(0).next()
     expect(page.prepared.size).toBe(0)
     expect(page.worldArchSite()).toEqual(first)

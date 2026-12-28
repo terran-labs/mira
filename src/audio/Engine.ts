@@ -5,10 +5,24 @@ import { kRate } from './kRate'
 import { clampAudioHz } from './nyquist'
 import { dirtVolume, engineIdle, engineRange, engineVolume, slipVolume, windVolume } from './params'
 import { OmegaVoice, type OmegaMotion } from './omegaVoice'
+import { SurfaceMicroFoley, type SurfaceMicroFoleyInput } from './SurfaceMicroFoley'
+import { LaunchVoice } from './launchVoice'
+
+interface GasJets { belly: number; boost: number; retro: number; pitch: number; yaw: number; roll: number }
+
+/** Light valves cut through the low roar of the four main bells. Bias the
+ * stereo image toward the firing side or the nearer, rear yaw nozzle. */
+export function gasVoice(jets: GasJets | undefined, load: number, out = { hz: 0, pan: 0, sharp: false }) {
+  const main = jets ? Math.max(jets.boost, jets.belly) : load
+  out.sharp = main <= 0
+  out.hz = out.sharp ? 3200 + 1500 * load : 540 + 540 * load
+  out.pan = jets ? Math.max(-0.7, Math.min(0.7, jets.roll * 0.65 - jets.yaw * 0.5)) : 0
+  return out
+}
 
 export function repulsorHumGain(load = 0): number { return unit(load) * .27 * engineVolume.value }
 
-export interface MotionAudio { repulsorLoad?: number; repulsorBurst?: number; thrusterLoad?: number; speed: number; throttle: number; airborne: boolean; grounded?: boolean; submerged?: number; roofOpen?: number; crab?: number; topSpeed?: number; wheelSpeed?: number; airSpool?: number; /** Accepted local Buggy air throttle magnitude (0..1), independent of motor spool. */ airDrive?: number; kind?: string; wings?: boolean; slip?: number; altitude?: number; clearance?: number; zorbed?: boolean; /** Fraction of reported wheels or track pods carrying the vehicle on dry ground. */ rollingContact?: number; /** Sampled dry surface for local rolling, independent of scrub. */ rollingSurface?: SurfaceKind; /** Metres per second the body moves sideways (along its right axis) with at least two wheels down: a slide. */ slide?: number; /** The ground under a sliding vehicle (src/world/terrain/surface.ts), read only while it slides. */ surface?: string }
+export interface MotionAudio { repulsorLoad?: number; repulsorBurst?: number; thrusterLoad?: number; thrusterJets?: GasJets; speed: number; throttle: number; airborne: boolean; grounded?: boolean; submerged?: number; roofOpen?: number; crab?: number; topSpeed?: number; wheelSpeed?: number; airSpool?: number; /** Launch mode (#922): armed, squatting on its brakes. */ launchArmed?: boolean; /** Launch mode (#922): 0 to 1 as the armed truck's motor spins up. */ launchCharge?: number; /** Launch mode (#922): 1 falling to 0 through the surge. */ launchSurge?: number; /** Accepted local Buggy air throttle magnitude (0..1), independent of motor spool. */ airDrive?: number; kind?: string; wings?: boolean; slip?: number; altitude?: number; clearance?: number; zorbed?: boolean; /** Fraction of reported wheels or track pods carrying the vehicle on dry ground. */ rollingContact?: number; /** Sampled dry surface for local rolling, independent of scrub. */ rollingSurface?: SurfaceKind; /** Metres per second the body moves sideways (along its right axis) with at least two wheels down: a slide. */ slide?: number; /** The ground under a sliding vehicle (src/world/terrain/surface.ts), read only while it slides. */ surface?: string }
 export const unit = (v: number) => Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0))
 const INV_55 = 1 / 55
 const INV_600 = 1 / 600
@@ -334,10 +348,16 @@ export class Engine {
   private readonly dirtPlug: IdlePlug
   private readonly thrusterGain: GainNode
   private readonly thrusterBand: BiquadFilterNode
+  private readonly gasScratch = { hz: 0, pan: 0, sharp: false }
+  private readonly gasPan?: StereoPannerNode
   private readonly thrusterPlug: IdlePlug
   readonly omega: OmegaVoice
+  readonly microFoley?: SurfaceMicroFoley
+  private readonly foleyInput: SurfaceMicroFoleyInput = { speed: 0, slide: 0, rollingContact: 0, airborne: false, submerged: 0, zorbed: false, transmission: 1, enabled: true }
   private readonly omegaMotion: OmegaMotion = { speed: 0, throttle: 0, grounded: true, submerged: 0, roofOpen: 0, crab: 0, topSpeed: 42 }
   private omegaAt = NaN
+  /** The launch note (#922, launchVoice.ts): made the first time a truck arms, so no other vehicle pays for it. */
+  launchVoice?: LaunchVoice
   private airGlide = 0
   private windPlug?: IdlePlug
   private readonly grit: OscillatorNode
@@ -357,11 +377,11 @@ export class Engine {
   private readonly mixScratch: MotionMixOut = { pitch: 0, engine: 0, dirt: 0, wind: 0 }
   private readonly profileScratch: VoiceProfileOut = { pitch: 0, tone: 0, toneCutoff: 820, roar: 0, cutoff: 0, pulse: 0, depth: 0, airPulseDepth: 0 }
   private readonly slipScratch: SlipVoiceOut = { level: 0, centre: 0, body: 0, grit: 0, rate: 0 }
-  private readonly paramVal = new Float64Array(20).fill(NaN)
-  private readonly paramTime = new Float64Array(20).fill(NaN)
+  private readonly paramVal = new Float64Array(21).fill(NaN)
+  private readonly paramTime = new Float64Array(21).fill(NaN)
   private lastScrubTarget = 0
   private disposed = false
-  constructor(private readonly context: BaseAudioContext, output: AudioNode, readonly noise = noiseBuffer(context)) {
+  constructor(private readonly context: BaseAudioContext, output: AudioNode, readonly noise = noiseBuffer(context), withMicroFoley = true) {
     const own = <T extends AudioNode>(node:T):T => { this.nodes.push(node); return node }
     const gain = (destination:AudioNode) => { const g=own(context.createGain());g.gain.value=0;g.connect(destination);return g }
     // One bus fades every vehicle voice together, including modulation and road noise.
@@ -394,9 +414,12 @@ export class Engine {
     this.scrubBody=own(context.createGain());this.scrubBody.gain.value=0;n.connect(bodyFilter).connect(this.scrubBody).connect(scrubIn)
     this.grit=own(context.createOscillator());this.grit.type='sawtooth';this.grit.frequency.value=17
     this.gritDepth=own(context.createGain());this.gritDepth.gain.value=0;this.grit.connect(this.gritDepth).connect(scrubIn.gain);this.grit.start();this.sources.push(this.grit)
-    // Cold-gas thruster roar (Cyber): warm pressurized gas band (900..1700 Hz) + soft air body,
-    // unplugged via IdlePlug whenever idle so resting audio-thread cost is zero (#670).
-    this.thrusterGain=gain(output)
+    // Reuse the white noise source and unplug the valve filters while idle.
+    if (context.createStereoPanner) {
+      this.gasPan = own(context.createStereoPanner())
+      this.gasPan.connect(output)
+    }
+    this.thrusterGain=gain(this.gasPan ?? output)
     this.thrusterBand=own(context.createBiquadFilter());this.thrusterBand.type='bandpass';this.thrusterBand.frequency.value=1100;this.thrusterBand.Q.value=.85
     const thrusterHiss=own(context.createBiquadFilter());thrusterHiss.type='lowpass';thrusterHiss.frequency.value=2100;thrusterHiss.Q.value=.5
     const thrusterHissGain=own(context.createGain());thrusterHissGain.gain.value=.35
@@ -406,6 +429,8 @@ export class Engine {
     this.thrusterPlug=new IdlePlug(thrusterIn,this.thrusterGain,.5)
     // Omega EV voice (omegaVoice.ts): unplugged at its output via IdlePlug whenever not driving an Omega.
     this.omega=new OmegaVoice(context,this.vehicleGain)
+    // Generic surface-reactive tyre/ground micro-foley (#1355): local vehicle only; sleeps via IdlePlug when idle.
+    if (withMicroFoley) this.microFoley = new SurfaceMicroFoley(context, this.vehicleGain)
     // The params update() glides each frame, computed once per quantum (kRate.ts). The gains
     // stay a-rate: the pulse and grit oscillators modulate them at audio rate.
     kRate(...this.oscillators.map(o=>o.frequency),this.toneFilter.frequency,this.toneFilter.Q,this.filter.frequency,this.filter.Q,this.dirtFilter.frequency,this.dirtFilter.Q,this.pulse.frequency,
@@ -441,6 +466,12 @@ export class Engine {
     }
     if (!enabled) {
       this.omega.update(this.omegaMotion, omegaDt, false, now, 0)
+      if (this.microFoley) {
+        const fi = this.foleyInput
+        fi.enabled = false; fi.speed = 0; fi.slide = 0; fi.rollingContact = 0
+        this.microFoley.update(fi, now)
+      }
+      this.launchVoice?.update(false, 0, 0, false, now, 0)
       this.scrubPlug.step(this.paramVal[11], now); this.fieldPlug.step(this.paramVal[10], now)
       this.dirtPlug.step(this.paramVal[5], now); this.windPlug?.step(this.paramVal[9], now)
       this.thrusterPlug.step(this.paramVal[16], now)
@@ -474,16 +505,20 @@ export class Engine {
     this.setTarget(18,this.toneFilter.frequency,clampAudioHz(this.context,hullRoarCutoff(transmission,p.toneCutoff),1),now,.14,5e-4)
     const burst = Number.isFinite(motion.repulsorBurst) && motion.repulsorBurst! > 0 ? Math.min(4, motion.repulsorBurst!) : 0
     const thruster = unit(motion.thrusterLoad ?? 0)
-    const engagement = (burst > 0 ? burst * engineVolume.value : 0) + (thruster > 0 ? thruster * 0.35 * engineVolume.value : 0)
+    const gas = gasVoice(motion.thrusterJets, thruster, this.gasScratch)
+    const engagement = (burst > 0 ? burst * engineVolume.value : 0) + (thruster > 0 && !gas.sharp ? thruster * 0.35 * engineVolume.value : 0)
     const cutoff = thruster > 0 ? Math.max(p.cutoff, 850 + thruster * 750) : p.cutoff
     const motorAttack = buggyAirDrive(motion) > 0 ? .035 : .12
     const toneGain = m.engine * p.tone * motor
     this.setTarget(2,this.filter.frequency,clampAudioHz(this.context,hullRoarCutoff(transmission,cutoff),1),now,.12,5e-4)
     this.setTarget(3,this.tone.gain,toneGain,now,motorAttack)
     this.setTarget(4,this.roar.gain,(m.engine*p.roar + engagement)*motor*hullRoarShare(transmission),now,engagement > 0 ? .025 : motorAttack)
-    const thrusterLevel = thruster * engineVolume.value * 0.24 * transmission
-    this.setTarget(16, this.thrusterGain.gain, thrusterLevel, now, thruster > 0 ? .03 : .09)
-    if (thruster > 0) this.setTarget(17, this.thrusterBand.frequency, clampAudioHz(this.context, 900 + thruster * 800, 1), now, .05, 5e-4)
+    const thrusterLevel = thruster * engineVolume.value * (gas.sharp ? 0.32 : 0.26) * transmission
+    this.setTarget(16, this.thrusterGain.gain, thrusterLevel, now, thruster > 0 ? (gas.sharp ? .008 : .035) : .055)
+    if (thruster > 0) {
+      this.setTarget(17, this.thrusterBand.frequency, clampAudioHz(this.context, gas.hz, 1), now, .015, 5e-4)
+      if (this.gasPan) this.setTarget(20, this.gasPan.pan, gas.pan, now, .012)
+    }
     const rolling = rollingDetail(motion)
     const ground=m.dirt*(motion.kind==='tank'?1.35:1)
     const dirtActive=ground>1e-4||this.paramVal[5]>1e-4
@@ -543,6 +578,23 @@ export class Engine {
     } else if (this.omega.connected) {
       this.omega.update(this.omegaMotion, omegaDt, false, now, 0)
     }
+    if (this.microFoley) {
+      const fi = this.foleyInput
+      fi.surface = this.slide > SLIP_ALLOW ? (motion.surface ?? motion.rollingSurface) : (motion.rollingSurface ?? motion.surface)
+      fi.speed = motion.speed
+      fi.slide = this.slide
+      fi.rollingContact = motion.rollingContact
+      fi.airborne = motion.airborne || motion.grounded === false
+      fi.submerged = motion.submerged ?? 0
+      fi.zorbed = this.zorbed
+      fi.transmission = transmission
+      fi.enabled = enabled
+      this.microFoley.update(fi, now)
+    }
+    const launchCharge = unit(motion.launchCharge ?? 0), launchSurge = unit(motion.launchSurge ?? 0)
+    if (this.launchVoice || motion.launchArmed || launchCharge > 0 || launchSurge > 0) {
+      (this.launchVoice ??= new LaunchVoice(this.context, this.vehicleGain)).update(Boolean(motion.launchArmed), launchCharge, launchSurge, !this.zorbed, now, transmission)
+    }
     this.scrubPlug.step(this.paramVal[11], now); this.fieldPlug.step(this.paramVal[10], now)
     this.dirtPlug.step(this.paramVal[5], now); this.windPlug?.step(this.paramVal[9], now)
     this.thrusterPlug.step(this.paramVal[16], now)
@@ -551,6 +603,8 @@ export class Engine {
   dispose(immediate = false): void {
     if(this.disposed)return;this.disposed=true
     this.omega.dispose()
+    this.microFoley?.dispose()
+    this.launchVoice?.dispose()
     if(immediate){for(const source of this.sources){source.onended=null;try{source.stop()}catch{/* already stopped */}}for(const node of this.nodes)node.disconnect();this.sources.length=0;this.nodes.length=0;return}
     const now=this.context.currentTime
     for(const g of [this.tone,this.roar,this.dirt,this.wind,this.field,this.scrub,this.pulseDepth,this.thrusterGain]){holdGain(g.gain, now);g.gain.linearRampToValueAtTime(0,now+.04)}

@@ -28,6 +28,7 @@ import {
   type RailGap,
   type SpaceBaseArchetypeId,
   type SpaceBasePlan,
+  DOME_LANE,
   archRng,
   buildLandingArcRampPoints,
   buildStraightRampPoints,
@@ -93,7 +94,7 @@ function addCompanionBiosphere(
       guardRails: true, glowRim: true, railOpenings: [{ angle: angle + Math.PI, halfArc: opening(radius) }],
     },
     {
-      kind: 'dome', ...center, y: wing.y + 0.1, radius: domeRadius, subdivisions: 2, haloRing: true, biosphere,
+      kind: 'dome', ...center, y: wing.y + 0.1, radius: radius - DOME_LANE, subdivisions: 2, haloRing: true, biosphere,
     },
   )
   return Math.hypot(center.x, center.z) + radius
@@ -232,7 +233,7 @@ function buildMireSpireAtrium(seed: number, palette: ArchPalette): SpaceBasePlan
   })
 
   // Connected elevated Biosphere Greenhouse Wing linked via a railed skybridge (flush rim junction, zero coplanar overlap).
-  const bioRadius = range(next, 8.6, 10.4) // 17-21 m diameter Buckminster dome
+  const bioRadius = range(next, 8.6, 10.4) // its glass, less the lane: 14-17 m across
   const bioDeckR = bioRadius + 5.6
   const bioDist = upperOuterR + bioDeckR + 13.5
   const bioX = Math.cos(wingA) * bioDist
@@ -258,7 +259,7 @@ function buildMireSpireAtrium(seed: number, palette: ArchPalette): SpaceBasePlan
   primitives.push({
     kind: 'dome',
     x: bioX, y: upperY + 0.1, z: bioZ,
-    radius: bioRadius,
+    radius: bioDeckR - DOME_LANE,
     subdivisions: 2,
     haloRing: true,
     biosphere: makeBiosphere(next, seed ^ 0x51a7, bioRadius, palette.mist),
@@ -587,7 +588,7 @@ function buildGeodesicOverpass(seed: number, palette: ArchPalette): SpaceBasePla
     primitives.push({
       kind: 'dome',
       x: px, y: podY + 0.1, z: pz,
-      radius: satDomeR,
+      radius: satDeckR - DOME_LANE,
       subdivisions: 2,
       haloRing: true,
       biosphere: makeBiosphere(next, seed ^ (0x6701 + sIdx * 997), satDomeR, palette.mist),
@@ -830,7 +831,7 @@ function buildSpiralSkydeck(seed: number, palette: ArchPalette): SpaceBasePlan {
       primitives.push({
         kind: 'dome',
         x: ax, y: y + 0.1, z: az,
-        radius: annexDomeR,
+        radius: annexDeckR - DOME_LANE,
         subdivisions: 2,
         haloRing: true,
         biosphere: makeBiosphere(next, seed ^ 0x912d, annexDomeR, palette.mist),
@@ -897,6 +898,7 @@ function buildSpiralSkydeck(seed: number, palette: ArchPalette): SpaceBasePlan {
  * Archetype D: Enclosed Drive-In Outpost Pavilion Hangar + Railed Conservatory Wing.
  */
 function buildPavilionHangar(seed: number, palette: ArchPalette): SpaceBasePlan {
+  const lunar = palette.id === 'moon'
   const next = archRng(seed ^ 0x4d5e6f7a)
   const primitives: ArchPrimitive[] = []
 
@@ -956,7 +958,7 @@ function buildPavilionHangar(seed: number, palette: ArchPalette): SpaceBasePlan 
 
   // Dramatic sweeping gateway arches framing both hangar drive-through portals.
   for (const end of [-1, 1]) {
-    const [ax, , az] = toW(0, 0, end * (length * 0.5 + 4.5))
+    const [ax, , az] = toW(0, 0, end * (length * 0.5 + (lunar ? 13 : 4.5)))
     primitives.push({
       kind: 'arch',
       x: ax, y: 0, z: az,
@@ -1029,19 +1031,21 @@ function buildPavilionHangar(seed: number, palette: ArchPalette): SpaceBasePlan 
   // Rooftop Buckminster Fuller Biosphere Conservatory Dome seated flush at `roofY + 0.06` (clear of skylight center & ramps).
   const roofDomeR = range(next, 5.0, 5.8)
   const [dx, , dz] = toW(0, 0, -length * 0.34)
-  primitives.push({
+  // Leave the Moon's skylight terrace open. Its second greenhouse lives on the district satellite.
+  const roofGarden = makeBiosphere(next, seed ^ 0x208c, roofDomeR, palette.mist)
+  if (!lunar) primitives.push({
     kind: 'dome',
     x: dx, y: roofY + 0.06, z: dz,
     radius: roofDomeR,
     subdivisions: 2,
     haloRing: true,
-    biosphere: makeBiosphere(next, seed ^ 0x208c, roofDomeR, palette.mist),
+    biosphere: roofGarden,
   })
 
   // Connected flanking elevated Grand Biosphere Greenhouse Wing linked from the roof terrace at `roofY`!
-  const flankDomeR = range(next, 9.0, 10.8) // 18-22 m diameter
+  const flankDomeR = range(next, 9.0, 10.8) // its glass, less the lane: 14-18 m across
   const flankDeckR = flankDomeR + 5.4
-  const flankLX = flankSide * (halfW + flankDeckR + 19.5)
+  const flankLX = flankSide * (halfW + flankDeckR + (lunar ? 30 : 19.5))
   const [bridgeFromX, , bridgeFromZ] = toW(flankSide * (halfW - 0.35), roofY + 0.015, bridgeZ)
   const [bridgeToX, , bridgeToZ] = toW(flankLX - flankSide * (flankDeckR - 0.35), roofY + 0.015, bridgeZ)
   const [fx, , fz] = toW(flankLX, roofY, bridgeZ)
@@ -1066,14 +1070,24 @@ function buildPavilionHangar(seed: number, palette: ArchPalette): SpaceBasePlan 
   primitives.push({
     kind: 'dome',
     x: fx, y: roofY + 0.1, z: fz,
-    radius: flankDomeR,
+    radius: flankDeckR - DOME_LANE,
     subdivisions: 3,
     haloRing: true,
     biosphere: makeBiosphere(next, seed ^ 0x77b2, flankDomeR, palette.mist),
   })
 
   // Flanking beacon spires positioned strictly outside the exterior ramps and skybridge.
-  const spireSideCount = rangeInt(next, 2, 4)
+  // Opposite ends of the long elevation. A beacon beside each ramp lined up into
+  // a single needle when seen across the hangar, even when both feet were clear.
+  if (lunar) {
+    const [bx, , bz] = toW(flankSide * 12, 0, -57)
+    const [ox, , oz] = toW(flankSide * 46, 0, 39)
+    primitives.push(
+      { kind: 'spire', x: bx, y: 0, z: bz, baseRadius: 2.6, height: range(next, 46, 52), fins: 4, haloRings: 3 },
+      { kind: 'spire', x: ox, y: 0, z: oz, baseRadius: 2.3, height: 26, fins: 3, haloRings: 0, orreryRadius: 11 },
+    )
+  }
+  const spireSideCount = lunar ? 0 : rangeInt(next, 2, 4)
   for (let i = 0; i < spireSideCount; i++) {
     const sx = (i % 2 === 0 ? -1 : 1) * (halfW + range(next, 18.5, 21.5))
     const sz = (i < 2 ? -1 : 1) * (length * 0.44 + range(next, 5, 9))
@@ -1099,7 +1113,8 @@ function buildPavilionHangar(seed: number, palette: ArchPalette): SpaceBasePlan 
   return {
     archetype: 'pavilion-hangar',
     title: 'D · Pavilion Hangar & Conservatory',
-    subtitle: 'Enclosed skylight hall, railed roof skybridge & twin Buckminster biosphere domes',
+    subtitle: lunar ? 'Open skylight terrace, greenhouse skybridge and freestanding orrery'
+      : 'Enclosed skylight hall, railed roof skybridge & twin Buckminster biosphere domes',
     seed,
     palette,
     primitives,

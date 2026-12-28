@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { attribute, positionLocal, sin, vec2, vec3 } from 'three/tsl'
 import { fireNoise } from '../../../vehicles/effects/sprites'
+import { keepsake } from '../../creatures/keepsakes'
 import type { SliceStep } from '../../../core/sliced'
 import { applyCurve } from '../../curve'
 import { rng } from '../../terrain/noise'
@@ -16,6 +17,10 @@ interface CampFireOptions {
   /** Width of the wrapping world. Omit in a non-wrapping model scene. */
   worldSize?: number
   surface?: SnowSurface
+  /** The cave can light residents before it has any scenery. */
+  light?: ReturnType<typeof fireLight>
+  /** Whose fire it is. Two in one world each keep their own things (keepsakes.ts). */
+  place?: string
   /** The stones at each distance, when they were made beforehand (`hearthSteps`). */
   stones?: readonly THREE.BufferGeometry[]
 }
@@ -37,16 +42,8 @@ const looks = {
   3: { height: 2.24, wind: .07, curl: 1, blue: 0, strength: 2.86, green: .59, cool: .28 },
 }
 
-/**
- * Fire in local metres, origin on the snow. Warm the camp and residents once
- * before their covered draw. Include the hidden levels below root in prewarm.
- * Commit the camp transform before update so its light follows the nearest copy.
- */
-export function createCampFire({ seed, mobile, ground, worldSize = 0, surface, stones: shapes }: CampFireOptions) {
-  const root = new THREE.Group()
-  root.name = 'Yeti hearth'
-  const light = fireLight(root, worldSize)
-  const gas = livePlume()
+/** Stones and char, lit by their own coals. */
+function burning(gas: Pick<ReturnType<typeof livePlume>, 'clock' | 'look'>, warmth: THREE.Node<'vec3'>, mobile: boolean) {
   const fuel = new THREE.MeshStandardNodeMaterial({
     name: 'Weathered hearth and char', roughness: .92, vertexColors: true,
   })
@@ -63,9 +60,21 @@ export function createCampFire({ seed, mobile, ground, worldSize = 0, surface, s
   const breath = sin(gas.clock.mul(3.9).add(coal.y)).mul(.22).add(.84)
   // A black crust between seams. The hottest parts of a split turn yellow.
   const hot = coal.x.mul(breath).mul(gas.look.w.mul(.65).add(1)).mul(fissure).clamp()
-  fuel.emissiveNode = light.warmth.add(vec3(hot.mul(2.25), hot.mul(hot.mul(.99).add(.42)), hot.mul(.008)))
+  fuel.emissiveNode = warmth.add(vec3(hot.mul(2.25), hot.mul(hot.mul(.99).add(.42)), hot.mul(.008)))
+  return fuel
+}
 
-  const { mesh: pool, followSnow } = snowPool(ground, seed, light.tint, surface)
+/**
+ * Fire in local metres, origin on the snow. Warm the camp and residents once
+ * before their covered draw. Include the hidden levels below root in prewarm.
+ * Commit the camp transform before update so its light follows the nearest copy.
+ */
+export function createCampFire({ seed, mobile, ground, worldSize = 0, surface, stones: shapes, place = 'camp', light = fireLight(new THREE.Group(), worldSize, place) }: CampFireOptions) {
+  const { root } = light
+  root.name = 'Yeti hearth'
+  const gas = keepsake(`${place} wisps`, () => { const made = livePlume(); return { ...made, dispose() { made.material.dispose() } } })
+  const fuel = keepsake(`${place} hearth`, () => burning(gas, light.warmth, mobile), light.warmth)
+  const { mesh: pool, followSnow } = snowPool(ground, seed, light.tint, surface, light.source, worldSize, place)
   pool.name = 'Hearth light on snow'
   root.add(pool)
   registerAcrossWater(pool, 'above')
@@ -105,9 +114,9 @@ export function createCampFire({ seed, mobile, ground, worldSize = 0, surface, s
       stones.geometry.dispose()
       flame.geometry.dispose()
     }
-    gas.material.dispose()
+    gas.dispose()
     fuel.dispose()
     root.clear()
   }
-  return { root, warm: light.warm, followSnow, update, dispose }
+  return { root, stones: levels[2].stones.geometry, tint: light.tint, warmth: light.warmth, warm: light.warm, followSnow, update, dispose }
 }

@@ -121,8 +121,8 @@ export const PLANETS: readonly PlanetRecipe[] = [
   },
   {
     id: 'ice', label: BIOME_NAMES[4], centre: 'A frozen horn with a tarn at its summit',
-    blurb: 'Opaline glaciers flow between gray, cratered highlands. Below the frozen summit, a hard sea of ice stretches beneath a low winter sun.',
-    swatch: [0xb8d3d7, 0x6a6a6e], accent: 0x7cc4f0, body: { size: 0.5, heat: 0.05, density: 1.2 },
+    blurb: 'Opaline glaciers wind through deep, wind-carved snow, and only the cliffs are too steep to hold it. Below the frozen summit, a hard sea of ice stretches beneath a low winter sun.',
+    swatch: [0xf1f5fa, 0xb8d3d7], accent: 0x7cc4f0, body: { size: 0.5, heat: 0.05, density: 1.2 },
     values: {
       ...planetWeather('ice'),
       ...SKY_PRESETS['Glacial haze'], 'sky.aurora': 1.45, 'sky.meteors': 1.1, 'weather.cloudCoverage': 0.2, 'sun.timeOfDay': 16.0,
@@ -204,7 +204,7 @@ export const PLANETS: readonly PlanetRecipe[] = [
     swatch: [0x8c8a3a, 0x4a5228], body: { size: 1.25, heat: 0.58, density: 2.2 },
     values: {
       ...planetWeather('swamp'),
-      ...SKY_PRESETS['Mire green'], 'sky.aurora': 0.9, 'sky.meteors': 0.8, 'weather.cloudCoverage': 0.7, 'weather.fogDensity': 0.00067, 'world.atmosphere': 1.65,
+      ...SKY_PRESETS['Mire green'], 'sky.aurora': 0.9, 'sky.meteors': 0.8, 'weather.cloudCoverage': 0.56, 'weather.fogDensity': 0.00044, 'world.atmosphere': 1.42,
       // Murky: a tenth of the bed's light is left after 6 m of water, not the clear default's 15 (#77).
       'water.clarity': 6,
       'terrain.kind': 1, 'terrain.look': 8, 'world.seaKind': 1, 'world.lavaAltitude': 0,

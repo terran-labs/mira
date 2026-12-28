@@ -549,7 +549,9 @@ export const PUBLIC_ROOM_HEADER = 'x-mira-public-room'
  * current release across deployments. A build from before this rule sends no release; it is on
  * some older release, so it is seated under UNNAMED_RELEASE with the others like it, never with
  * the current release. An off-release room starts empty and seeds its world from its first arrival, as any new room.
- * Public overflow is not offered there; the release's base room is its only public room.
+ * New arrivals are not offered public overflow there. Players already on a numbered or made planet
+ * keep that same planet, under their own release (#1443): the room keeps its full name, so a tab
+ * left open across a release is welcomed back to the address it asked for.
  *
  * The Worker tells the room object in RELEASE_HEADER ("<theirs> <current>"), which it strips
  * from every incoming request, and the object tells the client the current release.
@@ -560,6 +562,8 @@ export const UNNAMED_RELEASE = '0.0.0'
 export function releaseRoomId(name: string, release: string): string { return `${name}@${release}` }
 /** True for a key made by releaseRoomId. A room name never holds an @ (roomName, server/util.ts). */
 export function isReleaseRoom(room: string): boolean { return room.includes('@') }
+/** The room's own name, without the release releaseRoomId put after it. */
+export function plainRoomName(room: string): string { return room.split('@', 1)[0] }
 /** A seat handed out is held for its arrival this long, ms. */
 export const RESERVE_MS = 10_000
 /** Counts older than this are not trusted for seating, ms (rooms with traffic refresh every 30 s). */
@@ -598,6 +602,12 @@ export interface AssignRequest {
   full?: string | null
   /** Seats per room (the room's own cap). */
   cap: number
+  /**
+   * Optional soft fill target strictly below `cap` (for `?meet=` viral waves, #1274).
+   * Seat assignment fills rooms up to `softCap` first, then falls back to `cap` only if
+   * every public room has already reached `softCap`.
+   */
+  softCap?: number
   /** Family of public rooms, default PUBLIC_BASE. */
   base?: string
   /**
@@ -639,8 +649,8 @@ export function isAnyPublicRoom(name: unknown): name is string {
 }
 
 class PublicSeats {
-  /** A full block stays full until a report arrives or its first expiry. */
-  private readonly fullBlocks = new Map<string, { cap: number; until: number[] }>()
+  /** A full block stays full until a report arrives or its first expiry. Keyed by base -> targetCap -> expiry[]. */
+  private readonly fullBlocks = new Map<string, Map<number, number[]>>()
   private static readonly blockSize = 32
   /** Room to the times (ms) of its live reservations, oldest first. */
   private readonly reserved = new Map<string, number[]>()
@@ -651,8 +661,11 @@ class PublicSeats {
   reported(room: string, before: number, after: number): void {
     const [base, suffix] = room.split('#', 2)
     const slot = suffix === undefined ? 1 : publicSlot(suffix)
-    const cached = slot && this.fullBlocks.get(base)
-    if (slot && cached) cached.until[Math.floor((slot - 1) / PublicSeats.blockSize)] = 0
+    const byCap = slot ? this.fullBlocks.get(base) : undefined
+    if (slot && byCap) {
+      const block = Math.floor((slot - 1) / PublicSeats.blockSize)
+      for (const until of byCap.values()) until[block] = 0
+    }
     this.refused.delete(room)
     const r = this.reserved.get(room)
     if (!r) return
@@ -672,6 +685,8 @@ class PublicSeats {
     const base = request.base ?? PUBLIC_BASE
     const cap = request.cap
     if (!isPublicBase(base) || !Number.isFinite(cap) || cap <= 0 || !Number.isFinite(now)) return null
+    const softCap = typeof request.softCap === 'number' && Number.isInteger(request.softCap) && request.softCap > 0 && request.softCap < cap
+      ? request.softCap : null
     const reported = (room: string): number => {
       const e = entry(room)
       return e ? e.players + (now - e.at < HELD_TTL_MS ? e.held ?? 0 : 0) : 0
@@ -699,34 +714,42 @@ class PublicSeats {
     // recreated for one player: a fresh assignment instead. Same presence test as occupancy.
     const prefer = isPublicRoom(request.prefer, base) && request.prefer !== full && (request.prefer === base || reported(request.prefer) > 0) ? request.prefer : null
     if (request.open === false) return prefer ?? base
-    if (full && reported(full) >= cap - FULL_HINT_SLACK) this.refused.set(full, now + FULL_HINT_MS)
+    // Check total occupied (reported + pending reservations) so a freshly bursting overflow room
+    // whose first report is still in flight still accepts a full hint, while hostile hints on
+    // empty/lightly loaded rooms remain ignored.
+    if (full && occupied(full) >= cap - FULL_HINT_SLACK) this.refused.set(full, now + FULL_HINT_MS)
     if (prefer) return take(prefer)
-    let cached = this.fullBlocks.get(base)
-    if (cached?.cap !== cap) this.fullBlocks.set(base, cached = { cap, until: [] })
-    const blockSize = PublicSeats.blockSize
-    for (let first = 1; first <= MAX_PUBLIC_ROOMS; first += blockSize) {
-      const block = Math.floor((first - 1) / blockSize)
-      if ((cached.until[block] ?? 0) > now) continue
-      let until = Infinity
-      const end = Math.min(first + blockSize, MAX_PUBLIC_ROOMS + 1)
-      for (let slot = first; slot < end; slot++) {
-        const room = publicRoomId(base, slot)
-        if (!refused(room) && occupied(room) < cap) {
-          if (room !== full) return take(room)
-          until = now
-          continue
+    let byCap = this.fullBlocks.get(base)
+    if (!byCap) this.fullBlocks.set(base, byCap = new Map())
+    const findSeat = (targetCap: number): string | null => {
+      let cached = byCap!.get(targetCap)
+      if (!cached) byCap!.set(targetCap, cached = [])
+      const blockSize = PublicSeats.blockSize
+      for (let first = 1; first <= MAX_PUBLIC_ROOMS; first += blockSize) {
+        const block = Math.floor((first - 1) / blockSize)
+        if ((cached[block] ?? 0) > now) continue
+        let until = Infinity
+        const end = Math.min(first + blockSize, MAX_PUBLIC_ROOMS + 1)
+        for (let slot = first; slot < end; slot++) {
+          const room = publicRoomId(base, slot)
+          if (!refused(room) && occupied(room) < targetCap) {
+            if (room !== full) return take(room)
+            until = now
+            continue
+          }
+          const report = entry(room)
+          const oldestReservation = this.reserved.get(room)?.[0]
+          if (report) {
+            until = Math.min(until, report.at + ASSIGN_TTL_MS)
+            if (report.held && now - report.at < HELD_TTL_MS) until = Math.min(until, report.at + HELD_TTL_MS)
+          }
+          if (oldestReservation !== undefined) until = Math.min(until, oldestReservation + RESERVE_MS)
+          until = Math.min(until, this.refused.get(room) ?? Infinity)
         }
-        const report = entry(room)
-        const oldestReservation = this.reserved.get(room)?.[0]
-        if (report) {
-          until = Math.min(until, report.at + ASSIGN_TTL_MS)
-          if (report.held && now - report.at < HELD_TTL_MS) until = Math.min(until, report.at + HELD_TTL_MS)
-        }
-        if (oldestReservation !== undefined) until = Math.min(until, oldestReservation + RESERVE_MS)
-        until = Math.min(until, this.refused.get(room) ?? Infinity)
+        cached[block] = until
       }
-      cached.until[block] = until
+      return null
     }
-    return null
+    return (softCap !== null ? findSeat(softCap) : null) ?? findSeat(cap)
   }
 }

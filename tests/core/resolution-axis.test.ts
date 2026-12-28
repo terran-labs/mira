@@ -5,7 +5,7 @@
  * start, and a level change throwing away a resolution already found.
  */
 import { describe, expect, it } from 'vitest'
-import { LEVELS, QualityGovernor, RESOLUTION_LADDER, buildLadder, defaultMaxPixelRatio, startRatio, topRatio, type QualityLevel } from '../../src/core/quality'
+import { LEVELS, QualityGovernor, RESOLUTION_LADDER, buildLadder, startRatio, topRatio, type QualityLevel } from '../../src/core/quality'
 
 const VSYNC = 1000 / 60
 const ALL = [0, 1, 2, 3, 4, 5] as QualityLevel[]
@@ -33,8 +33,6 @@ describe('the resolution axis', () => {
       expect(g.settings.pixelRatio).toBe(startRatio(level, dpr, null, 2))
       expect(g.settings.post).toBe(0); expect(g.easing).toBe(false); expect(g.boosted).toBe(false)
     }
-    // Phones and tablets stop at 1.5; desktops at 2.
-    expect(defaultMaxPixelRatio('phone')).toBe(1.5); expect(defaultMaxPixelRatio('desktop')).toBe(2)
   })
   it('climbs resolution above the level\'s ratio with headroom, up to the ceiling, and never past the display', () => {
     const g = new QualityGovernor({ level: 2, ceiling: 2, devicePixelRatio: 3, maxRatio: 1.5 })
@@ -69,7 +67,7 @@ describe('the resolution axis', () => {
   })
   it('a lower automatic ceiling takes effect without a jump, and a higher one opens the axis', () => {
     const g = new QualityGovernor({ level: 4, devicePixelRatio: 2, maxRatio: 2 })
-    expect(g.settings.pixelRatio).toBe(1.5)
+    expect(g.settings.pixelRatio).toBe(LEVELS[4].pixelRatio)
     expect(g.setMaxRatio(1.25)).toMatchObject({ reason: 'manual' })
     expect(g.settings.pixelRatio).toBe(1.25)
     expect(g.setMaxRatio(1.25)).toBeNull()

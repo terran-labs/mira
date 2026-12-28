@@ -20,13 +20,14 @@ import * as THREE from 'three/webgpu'
 import { Fn, attribute, cameraViewMatrix, cos, float, normalize, sin, vec3, vec4 } from 'three/tsl'
 import { drain, type SliceStep } from '../../../core/sliced'
 import { perlin } from '../../terrain/noise'
-import { nightVisNode } from '../../terrain/bioGlow'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { GroundShade } from '../groundShade'
+import type { SeaStage } from './family'
 import { wrapCoord } from '../../../../shared/wrap'
 import type { TropicSeaPlan } from './world'
 import type { WorldPerson } from '../../people'
 import type { WildlifeVisitor } from '../../wildlifeRegistry'
+import { memberOf, type Whereabouts } from '../meet'
 import { reefPaint } from './models/reefPaint'
 import { crowding } from '../swim/behave'
 import { draw, type Dweller } from '../swim/plan'
@@ -53,6 +54,8 @@ const EEL_NEAR = 7, EEL_MID = 20, EEL_FAR = 60
 const OCTOPUS_HOVER = 0.06
 /** People or hulls inside the first distance crowd an octopus fully; outside the second, not at all. */
 const CROWD_NEAR = 2.5, CROWD_FAR = 6.5
+/** Distance from which a day octopus notices a calm visitor without retreating into its den (#1259). */
+const OCTOPUS_NOTICE = 13
 /** Seconds an octopus takes to make up its mind either way. */
 const CROWD_EASE = 2.2
 
@@ -180,14 +183,14 @@ interface Octopus {
 }
 
 /** The octopuses and their dens, a piece at a time (#866). */
-export function* octopusSteps(group: THREE.Group, coat: Coat): Generator<SliceStep, Octopus[]> {
+export function* octopusSteps(group: THREE.Group, coat: Coat, later: SeaStage['later'] = sculpt => sculpt()): Generator<SliceStep, Octopus[]> {
   const octopuses: Octopus[] = []
   for (let i = 0; i < OCTOPUSES; i++) {
     const den = new THREE.Group()
     den.name = `Octopus den ${i}`
     den.visible = false
     group.add(den)
-    octopusDen(coat, den)
+    later(() => octopusDen(coat, den))
     yield
 
     const root = new THREE.Group()
@@ -195,7 +198,7 @@ export function* octopusSteps(group: THREE.Group, coat: Coat): Generator<SliceSt
     root.visible = false
     group.add(root)
     const joints = octopusJoints(root, 1)
-    octopusSkin(coat, joints, 0)
+    later(() => octopusSkin(coat, joints, 0))
     octopuses.push({ root, den, joints, pose: newSwimPose(), shy: 0, rust: 0, slot: -1, visitor: NaN, x: 0, z: 0, coats: [] })
     yield
   }
@@ -238,12 +241,9 @@ export class ReefDwellers {
     this.shade = new GroundShade(this.octopuses.flatMap(() => [
       { x: -.105, z: 0, long: .218, wide: .167, low: -.064, close: 1 },
       { x: .025, z: 0, long: .32, wide: .294, low: -.055, close: .82 },
-    ]), (x,z) => bed.y + (x-this.bedX)*bed.sx + (z-this.bedZ)*bed.sz, mobile)
+    ]), (x,z) => bed.y + (x-this.bedX)*bed.sx + (z-this.bedZ)*bed.sz, mobile, true)
     const shade = this.shade.mesh
     shade.name = 'Octopus shade'
-    const material = shade.material as THREE.MeshBasicNodeMaterial
-    const opacity = material.opacityNode as THREE.Node<'float'>
-    material.opacityNode = float(opacity).mul(nightVisNode.oneMinus())
     registerAcrossWater(shade, 'below')
     group.add(shade)
     this.meshes.push(shade)
@@ -363,7 +363,7 @@ export class ReefDwellers {
       if (o.slot !== slot) {
         o.slot = slot
         o.visitor = NaN
-        let closest = CROWD_FAR
+        let closest = OCTOPUS_NOTICE
         for (const visitor of crowd) {
           const dx = wrapCoord(visitor.x - pose.x, size), dz = wrapCoord(visitor.z - pose.z, size)
           const distance = Math.hypot(dx,dz) - (visitor.radius ?? 0)
@@ -440,12 +440,87 @@ export class ReefDwellers {
         const { height, scale } = octopusBody(d, t, 1 - p.away, bed)
         p.y = bed.y + leanUp.y * (height * scale)
       }
-      visit(p.x, p.y, p.z, .5, 2.4, 'day-octopus', 'a day octopus', true, CROWD_FAR)
+      visit(p.x, p.y, p.z, .5, 2.4, 'day-octopus', 'a day octopus', true, OCTOPUS_NOTICE)
     }
     for (let i = 0; i < this.colonies.length; i++) {
       const d = plans.eels.dwellers[i]
       for (const e of this.colonies[i]) visit(d.x + e.dx, e.y, d.z + e.dz, .05, 1, 'garden-eels', 'spotted garden eels', true, EEL_NOTICE)
     }
+  }
+
+  /** Where a garden eel colony or day octopus stands for `?meet=garden-eel` / `?meet=octopus` (#1259). */
+  whereabouts(animal: string, t: number, plans: DwellerPlans): Whereabouts | undefined {
+    const oct = memberOf(animal, 'octopus')
+    if (oct !== undefined) {
+      this.settle(plans)
+      const d = plans.octopuses.dwellers[oct]
+      if (!d) return undefined
+      const size = plans.bed.size
+      const p = dwellerPose(d, plans.bed, OCTOPUS_HOVER, t, this.distant)
+      bedAt(plans.bed, d, p)
+      const own = smooth(p.away * 2.5), denYaw = TAU * draw(d.seed, 0, 75)
+      let hx = lerp(Math.cos(denYaw), -p.hx, own), hz = lerp(-Math.sin(denYaw), -p.hz, own)
+      const hLen = Math.hypot(hx, hz)
+      if (hLen > 1e-6) { hx /= hLen; hz /= hLen } else { hx = Math.cos(denYaw); hz = -Math.sin(denYaw) }
+      const base = {
+        x: wrapCoord(p.x, size),
+        y: bed.y,
+        z: wrapCoord(p.z, size),
+        hx,
+        hz,
+        tall: 0.42 * d.scale,
+        long: 0.85 * d.scale,
+        keep: 9.5,
+        underwater: true,
+        about: () => {
+          const way: { x: number; z: number }[] = []
+          let lx = NaN, lz = NaN
+          for (let s = 0; s <= 60; s += 2) {
+            const wp = dwellerPose(d, plans.bed, OCTOPUS_HOVER, t + s, this.distant)
+            if (Math.hypot(wp.x - lx, wp.z - lz) < 0.5) continue
+            way.push({ x: lx = wp.x, z: lz = wp.z })
+          }
+          return { home: d.x, hour: 12, way }
+        },
+      }
+      if (oct === 0 && plans.octopuses.dwellers.length > 1) {
+        const instead = plans.octopuses.dwellers.slice(1).map((_, i) => `octopus:${i + 1}`)
+        return { ...base, instead, lives: { x: d.x, z: d.z } }
+      }
+      return base
+    }
+    const which = memberOf(animal, 'garden-eel')
+    if (which === undefined) return undefined
+    this.settle(plans)
+    const d = plans.eels.dwellers[which], colony = this.colonies[which]
+    if (!d || !colony?.length) return undefined
+    // Pick the tallest eel near the middle of the colony so the lens frames a >= 40 pt focal eel
+    // with the rest of the 36-eel colony swaying across the foreground and midground.
+    let focal = colony[0]
+    let focalNear = Math.hypot(focal.dx, focal.dz) <= 1.2
+    for (const eel of colony) {
+      const near = Math.hypot(eel.dx, eel.dz) <= 1.2
+      if (near && (!focalNear || eel.scale > focal.scale)) { focal = eel; focalNear = true }
+      else if (!focalNear && Math.hypot(eel.dx, eel.dz) < Math.hypot(focal.dx, focal.dz)) focal = eel
+    }
+    const size = plans.bed.size
+    const current = TAU * draw(d.seed, 0, 76) + 0.35 * Math.sin(t * 0.05 + d.seed)
+    const base = {
+      x: wrapCoord(d.x + focal.dx, size),
+      y: focal.y,
+      z: wrapCoord(d.z + focal.dz, size),
+      hx: Math.cos(current),
+      hz: -Math.sin(current),
+      tall: EEL_HEIGHT * focal.scale,
+      keep: 9.2,
+      underwater: true,
+      about: () => ({ home: d.x, hour: 12, way: [] }),
+    }
+    if (which === 0 && plans.eels.dwellers.length > 1) {
+      const instead = plans.eels.dwellers.slice(1).map((_, i) => `garden-eel:${i + 1}`)
+      return { ...base, instead, lives: { x: d.x, z: d.z } }
+    }
+    return base
   }
 
   /** Triangles in one eel at each level. */

@@ -51,6 +51,34 @@ describe('runSliced hidden-tab handoff and budget guards', () => {
     expect(listeners.size).toBe(0)
   })
 
+  it('repaints during consecutive covered slices and waits for a frame for visible work', async () => {
+    const turns: string[] = []
+    let time = 0
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => time)
+    vi.stubGlobal('scheduler', { yield: async () => { turns.push('task') } })
+    vi.stubGlobal('requestAnimationFrame', (paint: FrameRequestCallback) => {
+      turns.push('frame')
+      queueMicrotask(() => paint(time))
+      return 1
+    })
+    function* build() {
+      yield 'task' as const // Still inside the budget.
+      for (let i = 0; i < 5; i++) {
+        time += 10
+        yield 'task' as const
+      }
+      time += 5
+      yield
+    }
+    try {
+      await runSliced(build(), 5)
+      expect(turns).toEqual(['frame', 'task', 'task', 'task', 'frame', 'task', 'frame'])
+    } finally {
+      clock.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('normalizes non-finite budgetMs and drains synchronously in drain()', async () => {
     let ran = 0
     function* job() { ran++; yield; ran++ }
