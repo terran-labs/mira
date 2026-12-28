@@ -10,6 +10,7 @@ import { params, worldSeed } from '../../shared/params'
 import { alpineRevisionParam } from '../../shared/previewParams'
 import { canonicalNameSeed, canonicalSeed } from '../../shared/publicWorldIdentity'
 import { PROTOCOL_VERSION, type ServerMessage } from '../../shared/protocol'
+import { PublicPreviews } from '../../src/core/publicWorlds'
 import { applyRoomWorld } from '../../src/net/params'
 import { Shell } from '../../src/ui/Shell'
 import { applyPlanet, currentPlanet } from '../../src/world/planets'
@@ -26,7 +27,9 @@ afterEach(() => { params.applySnapshot(before, 'preset'); vi.unstubAllGlobals() 
 /** A lobby that shows Fire; its visitor opens Alpine's card and presses the button. */
 async function press(): Promise<void> {
   applyPlanet('volcanic', canonicalSeed('volcanic'), { source: 'preset' })
+  const pair = { seed: 7111, nameSeed: 8111 }
   const shell = {
+    previews: new PublicPreviews(() => pair),
     dropping: false, savedEntering: false, started: false, menuVisible: true, leftWorld: false, selectedBiome: { recipe: 'alpine' },
     biomeBanner: { open: true, close: vi.fn(), showEntryNotice: vi.fn() }, publicDirectoryVisible: () => true, lobbySolarHour: () => 14, roomInput: { value: '' }, play: vi.fn(), say: vi.fn(),
   }
@@ -34,6 +37,7 @@ async function press(): Promise<void> {
   expect(await enter.call(shell, { room: 'public-alpine', recipeId: 'alpine', slot: 1, joinable: true }, true)).toBe(true)
   expect(shell.play).toHaveBeenCalledOnce()
   expect(currentPlanet().id).toBe('alpine')
+  expect(worldSeed.value).toBe(pair.seed)
 }
 /** What a visitor who brings these settings is told by the room. `newest` is the ground their page can build, which it says with every hello (net/index.ts). */
 function told(room: Room, brings: Record<string, unknown>, newest = alpineRevisionParam.def.max): Record<string, unknown> {
