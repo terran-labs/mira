@@ -125,6 +125,8 @@ const MOVER_BUILD_MARGIN = 160
  * nearly three left when the page begins.
  */
 const WORKER_ASK_MARGIN = 500
+/** Seconds of driving before a shader the entry left out is asked for, where no cave is near (#1130). */
+const LATE_SHADER_WAIT = 6
 /**
  * Beyond `clearRadius` (m), where a cave's switched-off tiles are let go of (#1130). Further out than
  * they are begun, so that driving along that edge does not make the same tiles again and again.
@@ -742,6 +744,10 @@ export class Caverns implements System {
 
   private clear(): void {
     this.warmRevision++
+    this.cancelLate?.()
+    this.cancelLate = null
+    this.lateOwed = true
+    this.lateWait = 0
     this.pendingFar.length = 0
     this.farWork = this.farNow = null
     this.dropPendingBuild()
@@ -1871,12 +1877,61 @@ export class Caverns implements System {
       yield entry.far.rock
       yield* outerOf(entry.far.rock)
     }
-    // Glacial can expose finds as its deferred caves finish under cover.
-    // Include their one triangle in discovery even on lower phone tiers.
-    if (this.sampler.data.settings.look !== LOOK_GLACIAL && resolvedQualityProfile() === 'mobile' && qualityLevel.value <= 2) return
+    // The caller has new targets to draw on: what it is not given here has to be asked for again.
+    this.lateOwed = true
+    if (!this.findsLeftOut() && this.hasFinds()) yield this.findWarmMesh()
+  }
+
+  /** Whether any cave of this world can show finds or dripstone. */
+  private hasFinds(): boolean {
     const planned = this.sampler.data.caverns ?? []
     const dripstone = caveDripstoneDensity.value > 0 && this.sampler.data.settings.look !== 0
-    if (planned.length && (dripstone || planned.some(hasMinerals))) yield this.findWarmMesh()
+    return planned.length > 0 && (dripstone || planned.some(hasMinerals))
+  }
+
+  /** The lower phone levels enter without the finds' shader. Glacial can expose finds as its deferred
+   * caves finish under cover, so there it is prepared with the rest. */
+  private findsLeftOut(): boolean {
+    return this.sampler.data.settings.look !== LOOK_GLACIAL && resolvedQualityProfile() === 'mobile' && qualityLevel.value <= 2
+  }
+
+  /**
+   * Prepares hidden meshes' shaders in the background (Game.warmHiddenMeshes). Null while the player has
+   * not landed in a world they can see. Set by the owner of the game (#1130).
+   */
+  warmBehind?: () => ((meshes: THREE.Mesh[]) => () => void) | null
+  /** Shaders left out of the covered preparation are still to be asked for. */
+  private lateOwed = false
+  /** The graphics level they were last asked for at: the governor can change it without a covered preparation. */
+  private lateLevel = NaN
+  private lateWait = 0
+  private cancelLate: (() => void) | null = null
+
+  /**
+   * Ask for what the entry left out, before a cave needs it: at once beside a cave, else when the first
+   * seconds of driving are over. The first finds in view otherwise stop the picture while they compile (#1130).
+   */
+  private warmLate(dt: number): void {
+    const warm = this.warmBehind?.()
+    if (!warm) { this.lateWait = 0; return }
+    if (Number.isFinite(dt) && dt > 0) this.lateWait += dt
+    if (this.lateWait < LATE_SHADER_WAIT && !this.caveAhead()) return
+    this.lateOwed = false
+    this.lateLevel = qualityLevel.value
+    this.lateWait = 0
+    const meshes: THREE.Mesh[] = []
+    if (this.findsLeftOut() && this.hasFinds()) meshes.push(this.findWarmMesh())
+    this.cancelLate?.()
+    this.cancelLate = meshes.length ? warm(meshes) : null
+  }
+
+  /** The player is as near a cave as where its full detail is first asked for. */
+  private caveAhead(): boolean {
+    const { caverns, size } = this.sampler.data
+    return (caverns ?? []).some(c => {
+      const r = c.clearRadius + WORKER_ASK_MARGIN
+      return wrapDelta(this.lastSyncX, c.centreX, size) ** 2 + wrapDelta(this.lastSyncZ, c.centreZ, size) ** 2 <= r * r
+    })
   }
 
   private findWarm: THREE.Mesh | null = null
@@ -1923,6 +1978,7 @@ export class Caverns implements System {
       this.caveRock.lavaGlow.value = Math.max(0, Math.min(2, worldSpringCaveGlow.value))
     }
     if (!this.cameraLed) this.place()
+    if (this.lateOwed || this.lateLevel !== qualityLevel.value) this.warmLate(dt)
   }
 
   /** Round-robin cursor: at most one cavern's sun share is worked out a frame. */
