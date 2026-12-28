@@ -10,6 +10,7 @@
  * out with more water in the air than it had, on either side, gets its old bed back.
  */
 import { wrapDelta } from '../../../shared/wrap'
+import { computeContainedHalfWidths, drapeRiver } from '../water/riverWidth'
 import { shapedGround } from '../architecture/baseFootprint'
 import { planDistance, toLocal } from './caves/cavernShape'
 import { ROAD_DIST_CAP, SPAWN_FLAT_RADIUS, type TerrainData, type TerrainPass } from './generate'
@@ -32,14 +33,14 @@ const TALUS = 0.6, WALL = 0.7
 const HOLD = 12, FAR = 40
 /** More water in the air than this counts as worse than it was, metres. */
 const SLACK = 0.05
-/** Where the water still hangs, this much less of it has to for the ground to be worth moving, metres: the drawn edge shifts with every change. */
-const WORTH = 2
+/** The same at the drawn edge, which shifts a little with every change of the ground, metres. */
+const EDGE = 0.25
 /** The line is walked in steps of this length, metres: a stream's own points lie up to 10 m apart, and on a slope the water hangs between them. */
 const STEP = 2
 /** How far up and down the stream a bank runs out, metres. */
 const EASE = 12
 /** How often the streams are built again without the stretches that came out worse, before they are left as they were. */
-const ROUNDS = 8
+const ROUNDS = 14
 /** How much of a stream goes back to its old bed on either side of a place that came out worse, metres. */
 const BAR = 8
 
@@ -163,6 +164,7 @@ interface Work {
   drawn: Float64Array
   flow: Float64Array
   before: Float64Array
+  frayed: Float64Array
   held: Uint8Array
   barred: Uint8Array
   taken: Uint8Array
@@ -205,7 +207,7 @@ function survey(data: TerrainData, r: LavaRiver, clear: (x: number, z: number, i
   }
   const was = r.points.map(p => p.y), drawn = drawnLine(data, r, line, was, ground), flow = drawn.slice()
   for (let i = count - 2; i >= 0; i--) flow[i] = Math.max(flow[i], flow[i + 1])
-  return { r, line, wet, crestTo, reach, was, drawn, flow, before: openness(line, drawn, ground, wet), held, barred: new Uint8Array(count), taken, nearest, beside, seed: subSeed(data.seed, 91) }
+  return { r, line, wet, crestTo, reach, was, drawn, flow, before: openness(line, drawn, ground, wet), frayed: hanging(data, r, line, ground), held, barred: new Uint8Array(count), taken, nearest, beside, seed: subSeed(data.seed, 91) }
 }
 
 function bankStream(data: TerrainData, work: Work, clear: (x: number, z: number, i: number) => number, base: Float32Array): void {
@@ -244,13 +246,37 @@ function bankStream(data: TerrainData, work: Work, clear: (x: number, z: number,
   r.points.forEach((p, i) => { p.y = plan[i] })
 }
 
-/** Where a stream came out with more water in the air than it had, on either side, or was changed and is still hardly held: step numbers. */
-function spoilt(data: TerrainData, { r, line, wet, before, drawn }: Work, ground: HeightSampler): number[] {
-  const level = drawnLine(data, r, line, r.points.map(p => p.y), ground), after = openness(line, level, ground, wet), out: number[] = []
-  const less = (k: number): number => Math.max(0, before[k]) - Math.max(0, after[k])
-  for (let i = 0; i < line.length; i++) {
-    const a = less(2 * i), b = less(2 * i + 1), changed = Math.abs(a) + Math.abs(b) + Math.abs(level[i] - drawn[i]) > SLACK
-    if (Math.min(a, b) < -SLACK || (changed && Math.max(after[2 * i], after[2 * i + 1]) > 0.3 && a + b < WORTH)) out.push(i)
+/**
+ * The most water in the air at the drawn edge near each step, metres, left and right in turn. Asked of the very line and
+ * width the ribbon is made with: it narrows over a lip and by its neighbours, so no coarser line ends where it does.
+ */
+function hanging(data: TerrainData, r: LavaRiver, line: readonly Step[], ground: HeightSampler): Float64Array {
+  const hot = data.settings.kind === KIND_VOLCANIC, seated = !!data.settings.riverSeating, air = new Float64Array(line.length * 2)
+  const plan = r.points.map(p => p.y)
+  const drawn = hot && !seated ? walk(r).map(({ x, z, at }) => ({ x, y: mix(plan, at), z })) : drapeRiver(ground, r.points, () => -Infinity, seated ? r.pool.surface : -Infinity)
+  const widths = computeContainedHalfWidths(ground, drawn, r.width / 2, undefined, true, hot)
+  for (let i = 0, k = 0; i < drawn.length; i++) {
+    const { x, y, z } = drawn[i], a = drawn[Math.max(0, i - 1)], b = drawn[Math.min(drawn.length - 1, i + 1)], [dx, dz] = normalize2(b.x - a.x, b.z - a.z)
+    const far = (j: number): number => Math.hypot(line[j].x - x, line[j].z - z)
+    while (k + 1 < line.length && far(k + 1) <= far(k)) k++
+    for (const side of [0, 1]) {
+      const d = side ? widths[i].right + 0.6 : -widths[i].left - 0.6
+      air[k * 2 + side] = Math.max(air[k * 2 + side], y - ground.heightAt(x - dz * d, z + dx * d))
+    }
+  }
+  return air
+}
+
+/** Where a stream came out with more water in the air than it had, on either side: step numbers. `drawn`: at the edge the water is drawn to. */
+function spoilt(data: TerrainData, { r, line, wet, before, frayed }: Work, ground: HeightSampler, drawn: boolean): number[] {
+  const level = drawnLine(data, r, line, r.points.map(p => p.y), ground), out: number[] = []
+  if (drawn) {
+    // The edge slides along with the bank, so a place is held against the worst within a step of it.
+    const after = hanging(data, r, line, ground)
+    for (let k = 0; k < after.length; k++) if (after[k] > Math.max(EDGE, frayed[k], frayed[k - 2] ?? 0, frayed[k + 2] ?? 0) + EDGE) out.push(k >> 1)
+  } else {
+    const after = openness(line, level, ground, wet)
+    for (let k = 0; k < after.length; k++) if (Math.max(0, after[k]) > Math.max(0, before[k]) + SLACK) out.push(k >> 1)
   }
   return out
 }
@@ -266,7 +292,8 @@ export const streamBanksPass: TerrainPass = {
     if (!built.length) return
     for (let round = 0; ; round++) {
       for (const w of built) bankStream(data, w, clear, before)
-      const worse = all.map(w => spoilt(data, w, ground))
+      let worse = all.map(w => spoilt(data, w, ground, false))
+      if (worse.every(list => !list.length)) worse = all.map(w => spoilt(data, w, ground, true))
       if (round === ROUNDS || worse.every(list => !list.length)) break
       h.set(before)
       for (const w of built) w.r.points.forEach((p, i) => { p.y = w.was[i] })
