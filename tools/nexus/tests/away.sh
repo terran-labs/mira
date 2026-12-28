@@ -115,7 +115,9 @@ K=$(Q add capture "$C" 908-cut -- 2 | tail -1); until_ 'grep -q "908-cut started
 # The other Mac sleeps through the end of a job, as a laptop with its lid closed does. Nexus takes the job back and is in
 # the middle of it when the other Mac wakes up and sends what it made. It goes on until that word has come, however long a busy machine takes for it.
 S=$(Q add capture "$C" 912-late -- 2 | tail -1); until_ 'grep -q "912-late started" "$M/away.log"'; kill -STOP "$AWAY"; until_ '[ "$(has waiting "$S")" = 1 ]'
-touch "$B/on"; echo 90 > "$B/cores"; until_ '[ "$(has running "$S")" = 1 ]'; sleep 1; kill -CONT "$AWAY"; until_ 'grep -q "is not lent to this Mac any more" "$M/away.log"'; has running "$S" > "$N/late.txt"; rm "$B/on"; until_ '[ "$(has done "$S")" = 1 ]'
+touch "$B/on"; echo 90 > "$B/cores"; until_ '[ "$(has running "$S")" = 1 ]'; sleep 1; kill -CONT "$AWAY"; until_ 'grep -q "$S is not lent to this Mac any more" "$M/away.log"'
+has running "$S" > "$N/late.txt"; grep -c "$S is not lent to this Mac any more" "$M/away.log" > "$N/late-said.txt"; rm "$B/on"  # let go even when that word never came: the check below says so
+ until_ '[ "$(has done "$S")" = 1 ]'
 full; ls "$N/mira-queue/back" > "$N/back.txt"
 # The other Mac dies in the middle of a job.
 L=$(Q add capture "$C" 907-lost -- 6 | tail -1); until_ 'grep -q "907-lost started" "$M/away.log"'; kill -9 "$AWAY"; wait "$AWAY" 2>/dev/null
@@ -173,7 +175,7 @@ checks = {
     'a job there knows that it was lent': 'NEXUS_LENT' in read(m / 'saw.txt'),
     'a job there sees no token of the account': 'PATH' in read(m / 'saw.txt') and 'NEXUS_QUEUE_JOB' in read(m / 'saw.txt') and 'TOKEN' not in read(m / 'saw.txt'),
     'one that puts a link where its folder was comes back, and the place it points to is untouched': 'host' not in done[link] and done[link]['rc'] == 0 and read(m / 'keep/deep/file').strip() == 'safe',
-    'a result that comes too late is dropped, and the log and the pictures made here stay as they are': read(n / 'late.txt').strip() == '1' and done.get(late, {}).get('rc') == 0 and 'host' not in done[late]
+    'a result that comes too late is dropped, and the log and the pictures made here stay as they are': read(n / 'late.txt').strip() == '1' and read(n / 'late-said.txt').strip() == '1' and done.get(late, {}).get('rc') == 0 and 'host' not in done[late]
         and 'made here' in read(n / f'mira-queue/results/{late}.log') and 'has the commit' not in read(n / f'mira-queue/results/{late}.log') and read(n / 'mira-out/912-late/look.png') == 'a picture from here\n',
     'and leaves nothing behind': read(n / 'back.txt').strip() == '' and not list((n / 'mira-queue/back').glob('*')),
     'a job whose Mac went silent comes back and is made here': 'was lost from the M5 and waits here again' in work and done.get(lost, {}).get('rc') == 0 and 'host' not in done[lost] and done[lost].get('here') is True,

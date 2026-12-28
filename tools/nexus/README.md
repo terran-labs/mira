@@ -573,7 +573,7 @@ checkout of the commit:
     bash tools/nexus/tests/direct.sh "$PWD/tools/nexus/nexus-queue.py"  # ends DIRECT TEST PASS 20/20
     bash tools/nexus/tests/gate.sh "$PWD/tools/nexus/nexus-queue.py"    # ends GATE TEST PASS 18/18
     bash tools/nexus/tests/alone-release.sh "$PWD/tools/nexus/nexus-queue.py"  # ends ALONE RELEASE TEST PASS 15/15
-    bash tools/nexus/tests/space.sh "$PWD/tools/nexus/nexus-queue.py"   # ends SPACE TEST PASS 51/51
+    bash tools/nexus/tests/space.sh "$PWD/tools/nexus/nexus-queue.py"   # ends SPACE TEST PASS 54/54
     bash tools/nexus/tests/tidy.sh "$PWD/tools/nexus/nexus-queue.py"    # ends TIDY TEST PASS 96/96
     bash tools/nexus/tests/moved.sh "$PWD/tools/nexus/nexus-queue.py"   # ends MOVED TEST PASS 13/13
     bash tools/nexus/tests/scratch.sh "$PWD/tools/nexus/nexus-queue.py" # ends SCRATCH TEST PASS 64/64

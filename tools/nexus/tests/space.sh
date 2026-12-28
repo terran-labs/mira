@@ -49,9 +49,6 @@ s.OPEN.write_text('[[1, '); s.stays_open(); anew = json.loads(s.OPEN.read_text()
 ok('a damaged record is begun anew, and one that cannot be written does not end the worker', len(anew) == 1 and time.time() - anew[0][0] < 5 and lost == 'held')
 ran(*((9000 - i, 9000 - i - 0.5) for i in range(6000))); s.stays_open(); ok('and it does not grow for ever', len(json.loads(s.OPEN.read_text())) == 5000); s.OPEN.unlink(); s.said_last = ''
 s.SETTINGS.write_text('{"free_gib": 40}'); free(35); ok('each machine has limits of its own', '40 have to be' in s.stops())
-s.SETTINGS.write_text('{"free_gib": 290, "free_percent": 100, "word": "2026-12-27 22:18: free_gib=290, rests for the suite of v26.12.2711"}'); free(80)
-ok('a limit that somebody raised says when and for what', s.stops() == '80.0 of 298 GiB are free, and 290 have to be (set by hand on 2026-12-27 22:18: free_gib=290, rests for the suite of v26.12.2711)')
-s.SETTINGS.write_text('{"free_gib": 290, "free_percent": 100, "word": "2026-12-27 22:18: home_gib=100, a test"}'); ok('but not with words about another limit', s.stops() == '80.0 of 298 GiB are free, and 290 have to be')
 for text in ('{"free_gib": ', '[]', '{"free_gib": "many"}'):
     s.SETTINGS.write_text(text); ok(f'nothing starts while they cannot be read: {text}', 'cannot be read' in s.stops())
     s.news(s.stops(), 0, 0, lambda row: None)
@@ -64,6 +61,16 @@ cat "$H/rule.txt" | grep '^ok\|^FAIL\|Error'; T=$((T + $(grep -c '^ok\|^FAIL' "$
 echo '200 298' > "$H/free"; queue space tell thread-of-coordinator > "$H/tell.txt"; queue space set home_gib=100 builds_most=9 -- the coordinator, a test > "$H/set.txt"
 ok 'a limit is changed with a word, and that is shown' 'grep -q "home_gib=100 builds_gib=8 builds_most=9" "$H/set.txt" && grep -q "^last changed .*: home_gib=100 builds_most=9, the coordinator, a test" "$H/set.txt" && grep -q "^told: thread-of-coordinator" "$H/set.txt"'
 for a in 'set home_gib=100' 'set home_gb=100 -- x' 'set home_gib=lots -- x' 'set free_gib=-1 -- x' 'set -- x'; do queue space $a > "$H/no.txt"; ok "and not without one, or with something that is no limit: space $a" 'grep -q "^Nothing was changed" "$H/no.txt" && queue space | grep -q "home_gib=100 "'; done
+# The queue is held on purpose: the message says who did it and why, through changes of other limits, and only while that is what stops the jobs.
+D='20[0-9-]* [0-9:]*'; now() { queue space | grep "^STOPPED"; }
+echo '80 298' > "$H/free"; queue space set free_gib=290 free_percent=100 -- rests for the suite of a release > /dev/null
+ok 'a limit that somebody raised says when and for what' 'now | grep -q "^STOPPED: 80.0 of 298 GiB are free, and 290 have to be (set by hand on $D: free_gib=290 free_percent=100, rests for the suite of a release)$"'
+queue space set home_gib=100 -- another matter, leave free_gib alone > "$H/set.txt"
+ok 'and still does after words about another limit' 'grep -q "^last changed .*another matter" "$H/set.txt" && now | grep -q "(set by hand on $D: free_gib=290 free_percent=100, rests for the suite of a release)$"'
+queue space set free_gib=290 -- rests for the next one > /dev/null; ok 'the same number for a new reason says the new one' 'now | grep -q "(set by hand on $D: free_gib=290, rests for the next one)$"'
+queue space set free_percent=15 -- half of it back > /dev/null; echo '14 100' > "$H/free"
+ok 'on a small disk where that changes nothing it says nothing' '[ "$(now)" = "STOPPED: 14.0 of 100 GiB are free, and 15 have to be" ]'
+queue space set free_gib=30 -- back > /dev/null; echo '29 298' > "$H/free"; ok 'nor does it once the limit is what it always was' '[ "$(now)" = "STOPPED: 29.0 of 298 GiB are free, and 30 have to be" ]'; echo '200 298' > "$H/free"
 
 # The worker. A long run is going when somebody else fills the disk: it finishes, nothing else starts in any lane, a release neither, and one job
 # is let through. Then the disk is free again.
