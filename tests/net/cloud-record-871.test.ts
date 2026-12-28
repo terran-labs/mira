@@ -11,7 +11,7 @@
 import { describe, expect, it } from 'vitest'
 import { Room, type Peer, type RoomSnapshot } from '../../server/room'
 import { CLOUD_RECORD_MS, CLOUD_SLIDERS, type CloudLaw, type CloudRecord, cleanCloudRecord, cloudPlaceAt, driftSpeed, windBaseHeading } from '../../shared/cloudMotion'
-import { PROTOCOL_VERSION } from '../../shared/protocol'
+import { MAX_JSON_BYTES, PROTOCOL_VERSION } from '../../shared/protocol'
 
 type Message = { type: string; record?: CloudRecord; clouds?: CloudRecord | null; id?: string; value?: unknown }
 const START = 1.79e12, SPEED = CLOUD_SLIDERS.speed.id, STORM = CLOUD_SLIDERS.storminess.id, WIND = CLOUD_SLIDERS.direction.id
@@ -32,11 +32,11 @@ function open(shared = true, snapshot?: RoomSnapshot) {
       next.run()
     }
   }
-  const join = (name: string, params: Record<string, unknown> = {}) => {
+  const join = (name: string, hello: object = { largeWelcome: true, sparseWorld: true }) => {
     const got: (Message & { at: number })[] = []
     const peer: Peer = { send(data) { if (typeof data === 'string') got.push({ ...JSON.parse(data), at: now }) }, close() {} }
     room.connect(peer)
-    room.receive(peer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name, params }))
+    room.receive(peer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name, params: {}, ...hello }))
     return {
       got,
       say: (m: object) => room.receive(peer, JSON.stringify(m)),
@@ -187,6 +187,18 @@ describe('a room that keeps no record', () => {
     r.host.say({ type: 'reset' }); r.wait(1000)
     const left = r.room.snapshot()
     if (left.clouds) expect(left.clouds).toMatchObject(r.law(Number(left.params[SPEED] ?? CLOUD_SLIDERS.speed.default)))
+  })
+})
+
+describe('a very old game, which throws away a welcome that is too long', () => {
+  it('gets one it can read, without the record, and every setting', () => {
+    const r = open()
+    r.wait(1000); r.host.set(SPEED, 1e-4); r.wait(1000)
+    const old = r.join('Old', {}), welcome = { ...old.welcome() } as Partial<Message & { at: number; params: Record<string, number> }>
+    expect(welcome.clouds).toBeUndefined()
+    delete welcome.at
+    expect(JSON.stringify(welcome).length).toBeLessThanOrEqual(MAX_JSON_BYTES)
+    expect(old.got.find(m => m.type === 'param' && m.id === SPEED)?.value ?? welcome.params![SPEED]).toBe(1e-4)
   })
 })
 

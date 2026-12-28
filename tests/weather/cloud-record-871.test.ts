@@ -40,7 +40,7 @@ describe('a player\'s clouds', () => {
       expect(apart(was, now, t)).toBeLessThan(1e-3)
       was = now
     }
-    expect(was).toMatchObject(law(2e-4, 1, 350))
+    expect(was).toMatchObject(law(50 * 4e-6, 1, 350))
   })
 
   it('go on as they were until the room\'s record arrives, then by the record', () => {
