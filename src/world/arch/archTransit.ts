@@ -316,10 +316,16 @@ export class ArchTransit {
   private arrival?: { room: string; world?: string; welcomed: boolean }
 
   /** The first welcome can replace the provisional planet. A later host choice is a new entry. */
-  welcome(): void {
+  welcome(...entries: ((alreadyHere: boolean) => boolean)[]): void {
     const a = this.arrival
     if (!a || a.welcomed) return
-    if (a.room !== this.hooks.room?.() || this.hooks.groundReady()) { this.arrival = undefined; return }
+    if (a.room !== this.hooks.room?.()) { this.arrival = undefined; return }
+    if (this.hooks.groundReady()) {
+      // A rename alone causes no ground swap. Both listeners must know it before the next dig.
+      for (const entered of entries) entered(true)
+      this.arrival = undefined
+      return
+    }
     a.welcomed = true
     a.world = this.hooks.identity?.()
   }

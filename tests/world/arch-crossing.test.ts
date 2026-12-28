@@ -691,6 +691,26 @@ describe('the sequence', () => {
     expect([state.pos.x, state.pos.z, state.lin]).toEqual([at.x, at.z, speed])
   })
 
+  it('keeps driving through a dig after the late welcome only renamed the planet', () => {
+    let planet = 'ice|old name'
+    const local = createWorldEntry(() => planet), network = createWorldEntry(() => planet)
+    const { state, transit, step } = rig({ room: () => 'home', identity: () => planet })
+    step(); step()
+    state.swapped = state.groundReady = true
+    transit.onGround()
+    runFrames(step, ARCH_ROOM_WAIT_MS + 200)
+    expect(transit.arriving).toBe(false)
+    planet = 'ice|new name'
+    transit.welcome(local, network)
+    expect(transit.releasedHere).toBe(false)
+    // The next shovel stroke is the first time either listener sees the ground again.
+    expect(local(transit.releasedHere)).toBe(false)
+    expect(network(transit.roomGround())).toBe(false)
+    planet = 'fire'
+    expect(local()).toBe(true)
+    expect(network()).toBe(true)
+  })
+
   it('goes to the pad when the host changes planets after the first welcome', () => {
     for (const matched of [false, true]) {
       let planet = 'ice'
@@ -703,7 +723,7 @@ describe('the sequence', () => {
       expect(transit.arriving).toBe(false)
       state.groundReady = matched
       if (!matched) planet = 'home'
-      transit.welcome()
+      transit.welcome(local, network)
       expect(transit.releasedHere).toBe(!matched)
       // A host choice can also supersede a welcome whose ground is still being made.
       planet = 'fire'

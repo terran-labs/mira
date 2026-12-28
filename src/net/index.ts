@@ -270,7 +270,7 @@ export interface NetContext {
    * the server chose because those before it were full; null when the player had that seat already,
    * asked for that very room, or is on the first planet.
    */
-  onWelcome?(movedTo: string | null): void
+  onWelcome?(movedTo: string | null, roomEntry: ReturnType<typeof createWorldEntry>): void
   /** Restore a valid in-play reload pose before publishing the first position. */
   restoreArrivalPose?(offline?: boolean): boolean
   /**
@@ -3830,7 +3830,7 @@ export class NetClient implements System {
         this.ctx.proposeAlpineCreation = false
         this.mapTimer = 0
         if (this.everWelcomed && !this.welcomed) this.sessionRejoins++
-        try { this.ctx.onWelcome?.(movedTo) } catch (error) { console.error('Mira: the welcome hook failed', error) }
+        try { this.ctx.onWelcome?.(movedTo, this.enteredWorld) } catch (error) { console.error('Mira: the welcome hook failed', error) }
         this.welcomed = true
         this.syncBotPlayerCount()
         if (msg.voice) void this.enterVoiceRoom(msg.id, msg.room)

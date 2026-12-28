@@ -471,6 +471,7 @@ async function main(): Promise<void> {
   let swapper!: ReturnType<typeof createVehicleSwapper>
   /** World arch (#993): the crossing between worlds, made once the room is joinable (below). */
   let archTransit: ArchTransit | undefined
+  let enteredWorld: ReturnType<typeof createWorldEntry>
   /** The far world's players while a crossing's picture hides them. */
   const unseenCars = new UnseenCars(() => slot.current)
   let bots!: BotManager
@@ -553,7 +554,7 @@ async function main(): Promise<void> {
     // nothing carried over. A rebuild of the same world (a terrain slider or seed) leaves the
     // vehicle as it is, pose, velocity and modes, and raises it only if the new ground would
     // bury it (seatAfterRebuild, #945).
-    const enteredWorld = createWorldEntry()
+    enteredWorld = createWorldEntry()
     terrain.onRegenerate?.(() => {
       const entered = enteredWorld(archTransit?.releasedHere)
       // The player's own brush, road, plants or pieces changed the ground (#542): the same world,
@@ -1094,8 +1095,8 @@ async function main(): Promise<void> {
           shell.showRoomNotice(message === ROOM_FULL_STATUS ? 'That public world is full.' : message, actions)
         } else if (!universes.onJoinStatus(message)) shell.showRoomNotice(message, [])
       },
-      onWelcome: movedTo => {
-        archTransit?.welcome()
+      onWelcome: (movedTo, roomEntry) => {
+        archTransit?.welcome(enteredWorld, roomEntry)
         archLink.welcome()
         if (joinedRoom && (proposeAlpineCreation || createdPublicRoom(joinedRoom)?.recipeId === 'alpine')) {
           // Welcome carries the established room's version, even when an old invite omitted it.
