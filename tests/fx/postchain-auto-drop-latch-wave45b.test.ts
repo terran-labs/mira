@@ -314,6 +314,44 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
     }
   })
 
+  it("keeps Cinematic's shaped clouds on an automatic step to High, whose own have no shape, and never plain clouds for a level that has one (#859)", () => {
+    setParam('post.cloudHandover', 0)
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(60, 1280 / 720, 0.1, 2000)
+    const renderSpy = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    try {
+      // The levels' own clouds first, as a player gets them, then shapes set by hand.
+      for (const [above, below, rebuilds] of [['own', 'own', false], [3, 0, false], [0, 3, true], [3, 2, true], [3, 3, false]] as const) {
+        let level: QualityLevel = 4
+        const chain = new PostChain(
+          { quality: { get postTier() { return levelsForProfile('desktop')[level].postTier }, postBudget: 1, getQualityState: () => ({ level }) } },
+          { sunDirection: new THREE.Vector3(0.3, 0.5, -0.8).normalize(), clouds: makeStubClouds() },
+        )
+        const renderer = makeRenderer(1280, 720), at = `${above} above, ${below} below`
+        try {
+          const own = (shape: number | 'own') => { if (shape !== 'own') setParam('post.cloudShape', shape) }
+          applyPreset(4, 'desktop'); own(above)
+          const edge = params.get('post.cloudSoftEdge')?.value
+          chain.render(renderer, scene, camera)
+          const key = chain.activeGraphKey
+          level = 3
+          applyPreset(3, 'desktop'); own(below)
+          expect(chain.needsLiveBuild(), at).toBe(rebuilds)
+          if (rebuilds) continue
+          // The kept clouds read this live: another value at High would harden their edges in view.
+          expect(params.get('post.cloudSoftEdge')?.value, at).toBe(edge)
+          chain.render(renderer, scene, camera)
+          expect(chain.activeGraphKey, at).toBe(key)
+          // And back up again with nothing built.
+          level = 4
+          applyPreset(4, 'desktop'); own(above)
+          expect(chain.needsLiveBuild(), at).toBe(false)
+          chain.render(renderer, scene, camera)
+          expect(chain.builds, at).toBe(1)
+        } finally { chain.dispose() }
+      }
+    } finally { renderSpy.mockRestore() }
+  })
+
   it("keeps the clouds' own lights from Cinematic to High, and never a graph that has them for a level without, nor the reverse (#1053)", () => {
     setParam('post.cloudHandover', 0)
     const lights = ['post.cloudSun', 'post.cloudGround'], scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(60, 1280 / 720, 0.1, 2000)

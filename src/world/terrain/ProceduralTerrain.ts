@@ -34,7 +34,7 @@ import { localTerrainCeiling, updateGroundClearance } from './limbEase'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import { geographyOf, type GeographyPlace } from '../guide/geography'
 import { isHotSpringExposed, resolveBiomeContext, riverDropExposure, worldHasMoltenLava } from '../biomeCanon'
-import type { FloraPick, MeetSoFar, MeetStart, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
+import type { FloraPick, MeetSoFar, MeetStart, RailLine, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
 import { BUILT_BASE_COLOR, LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { recipeIdForLook } from '../../../shared/recipes'
 import { archClearingDiscs, withoutArchPlants } from '../arch/archClearing'
@@ -126,6 +126,7 @@ import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, alpineRevision, currentTerrainSetting
 
 /** The sea of a world that has none, metres: under any ground or carve. */
 const NO_SEA = -10_000
+const NO_RAILS: readonly RailLine[] = []
 /** A road somebody built this far over the ground is driven under, m. The tallest vehicle is 4 m. */
 const DRIVE_UNDER = 6
 import { paletteFor } from './palettes'
@@ -3048,6 +3049,10 @@ export class ProceduralTerrain implements Terrain {
       if (scale < minScale) minScale = scale
     }
     return minScale
+  }
+
+  railsNear(x: number, z: number, radius: number): readonly RailLine[] {
+    return this.spaceBases?.railsNear(x, z, radius) ?? NO_RAILS
   }
 
   /**
