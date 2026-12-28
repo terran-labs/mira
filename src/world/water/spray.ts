@@ -382,9 +382,9 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
         const sky = hermite(vRQ.x, -.36, 1 / .83)
         const edge = hermite(r2, .24, 1 / .58)
         const colour = mix(vec3(.022,.16,.29), vec3(.83,.97,1), sky.max(edge.mul(.72)))
-        const soft = invHermite(r2, .22, 1 / .78)
+        const soft = float(1).sub(smoothstep(.22, 1, r2))
         const opacity = b.w.mul(soft).mul(vCover).mul(select(sheet, float(.77), float(.96)))
-        out.assign(vec4(colour, opacity.mul(hermite(vDist, .55, 1 / .55))))
+        out.assign(vec4(colour, opacity.mul(smoothstep(.55, 1.1, vDist))))
       })
     }).ElseIf(wisp, () => {
       const rawAlpha = b.w.sub(4).max(0).toVar()
