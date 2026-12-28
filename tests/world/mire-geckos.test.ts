@@ -245,6 +245,44 @@ it('keeps sites searchable before sculpting and seats a nearby band before uncov
   expect(scene.children).toHaveLength(0)
 })
 
+it('lands every climbing foot on the same plant surface after a jump or a slow approach', async () => {
+  const sampler = terrain('swamp')
+  const make = (defer: boolean) => createGrove(new T.Scene(),sampler,()=>0,[],undefined,undefined,undefined,undefined,defer)!
+  const full = make(false), visit = make(true)
+  try {
+    const g = visit.geckos
+    const stems = g.climbs.filter(c => c.host && !c.resident.gone)
+    const perches = new Set(stems.map(c => c.perch))
+    expect(stems.length).toBeGreaterThan(perches.size)
+    await g.cover(stems[0].host!.p, async () => {})
+    expect(stems[0].feet).toHaveLength(4)
+    // Locate the moving climbers without asking for their distant contacts.
+    g.update(0,stems[0].host!.p,false)
+    const distant = stems.find(c => !c.feet)!
+    expect(distant).toBeDefined()
+    const eye = distant.resident.root.position.clone()
+    expect(distant.feet).toBeUndefined()
+    g.update(0,eye,false)
+    expect(distant.selected).toBe(true)
+    expect(distant.feet).toHaveLength(4)
+
+    const shared = new Map<typeof distant.perch, typeof distant.feet>()
+    for (const c of stems) {
+      if (!c.feet) {
+        const beside = c.resident.root.position.clone()
+        beside.x += 75
+        // Allow a whole frame per ray, even on a slow machine.
+        for (let i=0; i<9*perches.size && !c.feet; i++) g.update(0,beside,false)
+      }
+      expect(c.feet).toHaveLength(4)
+      if (shared.has(c.perch)) expect(c.feet).toBe(shared.get(c.perch))
+      shared.set(c.perch,c.feet)
+      const original = full.geckos.climbs[g.climbs.indexOf(c)]
+      expect(c.feet).toEqual(original.feet)
+    }
+  } finally { visit.dispose(); full.dispose() }
+})
+
 it('stretches the skin above a sloping bank and keeps each singer planted', () => {
   const scene = new T.Scene()
   // Curvature makes an unscaled foot sample miss the surface even after tilting the animal.
