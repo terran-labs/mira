@@ -117,7 +117,7 @@ export interface MeetAbout {
   view?: {
     entry: { x: number; z: number }; eye: Place; aim: Place
     /** Frame these residents when others come and go. Parking still considers everyone. */
-    subjects?: readonly { x: number; z: number }[]
+    subjects?: readonly { x: number; z: number; long?: number }[]
   }
 }
 
@@ -473,8 +473,10 @@ export function meetView(view: NonNullable<MeetAbout['view']>, bodies: readonly 
     const tried: MeetPose = { x: lx, y: ly, z: lz, yaw: Math.atan2(ox, oz) - turned, pitch, near: NEAR, still: 1 }
     if (showsHull(tried, spot, aspect, size)) continue
     pose = tried
-    if ((view.subjects ?? bodies).every(body => {
-      const { at, ahead } = meetThrough(tried, body.x, aim.y, body.z, aspect, size), half = VIEW_GIRTH / (2 * ahead * MEET_LENS * aspect)
+    if ((view.subjects ?? bodies).every((body, i) => {
+      const length = view.subjects?.[i].long
+      const girth = length === undefined ? VIEW_GIRTH : length / 2
+      const { at, ahead } = meetThrough(tried, body.x, aim.y, body.z, aspect, size), half = girth / (2 * ahead * MEET_LENS * aspect)
       return ahead > 1 && at - half > .02 && at + half < .98
     })) break
   }

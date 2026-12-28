@@ -35,7 +35,9 @@ describe('Arriving beside the oasis',()=>{
     const family=meetView(view,all,ground,390/844)
     expect(family?.pose?.z).toBeGreaterThan(view.eye.z)
     expect(family).toEqual(meetView({...view,subjects:all},pair,ground,390/844))
-    expect(meetView({...view,subjects:pair},all,ground,390/844)?.pose?.z).toBe(view.eye.z)
+    expect(meetView({...view,subjects:pair},all,ground,390/844)).toEqual(meetView(view,pair,ground,390/844))
+    const residents=pair.map(p=>({...p,long:.9}))
+    expect(meetView({...view,subjects:residents},all,ground,390/844)?.pose?.z).toBe(view.eye.z)
   })
 
   it.each([907400,558900,1,2,3])('sees across the deck from both links in Desert %i',seed=>{
@@ -78,8 +80,12 @@ describe('Arriving beside the oasis',()=>{
           const residents:T.Object3D[]=[]
           scene.traverse(a=>{if(a.visible && /^Desert lizard [0-3]$/.test(a.name)) residents.push(a)})
           const distance=(a:T.Object3D)=>Math.hypot(a.position.x-eye.x,a.position.z-eye.z)
-          const pair=residents.sort((a,b)=>distance(a)-distance(b)).slice(0,2)
+          const subjects=fauna.whereabouts!(name,now)!.about!().view?.subjects
+          expect(subjects,say).toHaveLength(2)
+          const pair=residents.filter(a=>subjects!.some(p=>Math.hypot(
+            a.position.x-p.x,a.position.z-p.z)<.01)).sort((a,b)=>distance(a)-distance(b))
           expect(pair,say).toHaveLength(2)
+          expect(distance(pair[0]),say).toBeCloseTo(Math.min(...residents.map(distance)),2)
           // Measure the actual posed animal. The model runs from x=35
           // on the snout to x=-56, 8.4 cm past the last tail joint.
           for(const a of pair) {

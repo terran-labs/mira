@@ -37,7 +37,9 @@ export function clearance(h:Hull,u:number,v:number) {
   return Math.max(Math.abs(x*h.c-z*h.s)-h.beam,Math.abs(x*h.s+z*h.c)-h.length)
 }
 
-export const attention=14
+// The Buggy stops 14.33 m from the slab on the surveyed approach.
+// Notice it from the centre too, before its bumper reaches the ramp.
+export const attention=15
 export const topSpeed=6.5 // m/s, including the outside foot on the water turn
 const bodyMargin=.68 // Includes the largest whip tail.
 
