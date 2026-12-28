@@ -35,7 +35,7 @@ export function rampSections(g: (x: number, z: number) => number, half: number, 
     return low
   }
   const left = lowest(-outer), right = lowest(outer)
-  return [0, bend, length].map(out => {
+  const rows = [0, bend, length].map(out => {
     const z = start + dir * out, y = end * out / length
     const centre = g(0, z)
     const top = drops.map((drop, i) => {
@@ -60,4 +60,68 @@ export function rampSections(g: (x: number, z: number) => number, half: number, 
     }
     return { z, y, top, outer, base }
   })
+  // At a short foot the bend can coincide with the deck. Put it before
+  // the first loose strip, still on grade. Only the last span turns down.
+  // Sinking a shared corner can uncover a gap in the next panel.
+  for (let pass = 0; pass <= RAMP_PANELS; pass++) {
+    const cut = looseStone(rows, half, g)
+    if (cut === null) break
+    if (typeof cut === 'number') {
+      const a = rows[0], b = rows[1].z === start ? rows[2] : rows[1], t = (cut - start) / (b.z - start)
+      rows[1] = { z: cut, y: b.y * t, top: b.top.map(h => h * t), outer, base: a.base + (b.base - a.base) * t }
+    } else {
+      const foot = rows[2]
+      foot.top = foot.top.map((y, i) => y - cut[i + 1])
+      foot.base = Math.min(foot.base - Math.max(cut[0], cut[cut.length - 1]), Math.min(...foot.top) - 0.15)
+    }
+  }
+  return rows
+}
+
+type Section = { z: number; y: number; top: number[]; outer: number; base: number }
+
+/** Walk outwards across the road and banks. An exposed strip can widen over
+ * a dip but must meet some stone in the previous strip. Return a new bend
+ * if necessary, otherwise the drops at the foot that bury all loose strips. */
+function looseStone(rows: Section[], half: number, ground: (x: number, z: number) => number): number[] | number | null {
+  const xs = [rows[0].outer, ...rows[0].top.map((_, i) => rampX(half, i)), -rows[0].outer]
+  const heights = rows.map(r => [r.base, ...r.top, r.base])
+  const density = 10 // samples per metre, checked at twice this density on the solid
+  const last = Math.ceil(xs[0] * 2 * density)
+  const over = new Float64Array(last + 1), panel = new Uint8Array(last + 1)
+  const attached = new Uint8Array(last + 1).fill(1)
+  const start = rows[0].z, bend = rows[1].z, run = rows[2].z - start, count = Math.ceil(Math.abs(run) * density)
+  let drops: number[] | null = null
+  for (let m = 0; m <= count; m++) {
+    const z = start + run * m / count
+    const k = m / count < (bend - start) / run ? 1 : 2
+    const a = heights[k - 1], b = heights[k], t = (z - rows[k - 1].z) / (rows[k].z - rows[k - 1].z)
+    for (let j = 0, i = 0; j <= last; j++) {
+      const x = xs[0] * (1 - 2 * j / last)
+      if (x < xs[i + 1]) i++
+      // Both meshes split each panel from the near right to the far left.
+      const u = (xs[i] - x) / (xs[i] - xs[i + 1]), diagonal = Math.min(t, u)
+      const y = a[i] * (1 - Math.max(t, u)) + a[i + 1] * (u - diagonal) + b[i] * (t - diagonal) + b[i + 1] * diagonal
+      over[j] = y - ground(x, z)
+      panel[j] = i
+    }
+    for (let j = 0; j <= last;) {
+      if (!(over[j] > 1e-5)) { attached[j++] = 0; continue }
+      const from = j
+      let joins = false
+      while (j <= last && over[j] > 1e-5) { if (attached[j]) joins = true; j++ }
+      if (joins) { attached.fill(1, from, j); continue }
+      // Leave room to sink the foot. A bend right at the gap would
+      // take a very large drop to make even a small difference there.
+      if (bend === start || Math.abs(bend - start) > Math.abs(z - start) * 0.75) return (start + z) / 2
+      drops ??= xs.map(() => 0)
+      for (let p = from; p < j; p++) {
+        // Lowering both far corners by h lowers the strip by t * h.
+        const i = panel[p], sink = (over[p] + Math.min(0.1, Math.abs(z - bend) * 0.1)) / t
+        drops[i] = Math.max(drops[i], sink)
+        drops[i + 1] = Math.max(drops[i + 1], sink)
+      }
+    }
+  }
+  return drops
 }
