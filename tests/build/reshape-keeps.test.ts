@@ -358,7 +358,9 @@ describe('a stroke by the sea', () => {
     for (const c of first) c.burrowProgress = 1
     const far = Array.from({ length: 1600 }, (_, i) => ({ x: (i % 40) * 50 - 975, z: Math.floor(i / 40) * 50 - 975 }))
       .find(p => ground.heightAt(p.x, p.z) > seaLevel() + 6 && first.every(c => Math.hypot(c.homeX - p.x, c.homeZ - p.z) > 200))!
-    const inland: SculptStamp = { t: SCULPT.raise, ...far, r: 18, a: 4 }, beach: SculptStamp = { t: SCULPT.raise, x: first[0].homeX, z: first[0].homeZ, r: 18, a: 8 }
+    const inland: SculptStamp = { t: SCULPT.raise, ...far, r: 18, a: 4 }, low = first.filter(c => c.member === 0).sort((a, b) => a.y - b.y)[0]
+    // So low a rise that the crabs still live there, a little higher.
+    const beach: SculptStamp = { t: SCULPT.raise, x: low.homeX, z: low.homeZ, r: 18, a: 0.4 }
     data = world([inland]); tell()
     expect(crabs.crabs.length).toBe(first.length)
     expect(crabs.crabs.every((c, i) => c === first[i] && c.burrowProgress === 1), 'a stroke inland').toBe(true)
@@ -366,7 +368,8 @@ describe('a stroke by the sea', () => {
     data = world([inland, beach]); tell()
     const theirs = world([inland, beach], true), newcomer = on(() => theirs)
     expect(homes(crabs), 'a stroke on a beach').toEqual(homes(newcomer))
-    expect(crabs.crabs).not.toContain(first[0])
+    expect(crabs.crabs.map(c => c.seed), 'the beach still has its crabs').toContain(low.seed)
+    expect(crabs.crabs).not.toContain(low)
     const stayed = crabs.crabs.filter(c => first.includes(c))
     expect(stayed.length).toBeGreaterThan(first.length / 2)
     expect(crabs.crabs.every(c => c.burrowProgress === (stayed.includes(c) ? 1 : 0))).toBe(true)
