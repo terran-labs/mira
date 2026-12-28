@@ -26,35 +26,36 @@ async function driveAtColumn(object: CavernWondersObject, hall: NonNullable<Retu
   const { x, z, floor } = hall.focus
   const h = harness(9.81, false)
   h.terrain.heightAt = () => floor.y
-  const flat = h.world.createCollider(RAPIER.ColliderDesc.cuboid(50, 0.5, 50)
+  h.world.createCollider(RAPIER.ColliderDesc.cuboid(50, 0.5, 50)
     .setTranslation(0, floor.y - 0.5, 0).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
   const start = new THREE.Vector3(0, floor.y + 1, 10)
   const buggy = createVehicle(h.game, h.terrain, 'buggy', start)
   buggy.isLocal = true
   const before = h.world.colliders.len()
-  object.attachStone(h.world, -x, -z)
-  expect(h.world.colliders.len()).toBe(before + 1)
-  for (const yaw of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+  // The tyres can stop on the apron without a rigid contact on the chassis.
+  // First prove the identical approach crosses the centre without the stone.
+  function drive(yaw: number) {
     h.game.input.state.y = 0
     buggy.teleport(start.set(10 * Math.sin(yaw), floor.y + 1, 10 * Math.cos(yaw)), yaw)
     h.step(buggy, 40)
-    let hit = false, closest = Infinity
+    let closest = Infinity
     for (let tick = 0; tick < 180; tick++) {
       const v = buggy.body.linvel()
       h.game.input.state.y = Math.hypot(v.x, v.z) < 6 ? 1 : 0
       h.step(buggy)
       const p = buggy.body.translation()
       closest = Math.min(closest, Math.hypot(p.x, p.z))
-      for (let i = 0; i < buggy.body.numColliders() && !hit; i++) {
-        const part = buggy.body.collider(i)
-        h.world.contactPairsWith(part, other => {
-          if (other.handle === flat.handle || other.parent()) return
-          h.world.contactPair(part, other, m => { if (m.numSolverContacts()) hit = true })
-        })
-      }
     }
-    expect(hit, `No stone contact at ${yaw}, nearest ${closest}`).toBe(true)
-    expect(closest).toBeGreaterThan(hall.width)
+    return closest
+  }
+  const directions = [0, Math.PI / 2, Math.PI, -Math.PI / 2]
+  for (const yaw of directions) expect(drive(yaw), `Open floor at ${yaw}`).toBeLessThan(hall.width)
+  object.attachStone(h.world, -x, -z)
+  expect(h.world.colliders.len()).toBe(before + 1)
+  for (const yaw of directions) {
+    const closest = drive(yaw)
+    expect(closest, `Approach at ${yaw}`).toBeLessThan(10)
+    expect(closest, `Column at ${yaw}`).toBeGreaterThan(hall.width)
   }
   object.dispose()
   expect(h.world.colliders.len()).toBe(before)
