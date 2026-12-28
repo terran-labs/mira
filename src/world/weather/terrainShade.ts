@@ -90,7 +90,7 @@ export const landShadowSkyDay = defineParam({
   id: 'light.landShadowSkyDay', label: 'Land shadow: share of sky light taken by day', group: 'Light', scope: 'world', default: SKY_SHARE_KEPT, min: 0, max: SKY_SHARE_KEPT, step: 0.01,
 })
 /** Sine of the sun's height, 22 and 32 degrees, between which the share goes from landShadowSky to the day's. */
-const SKY_DAY_FROM = 0.3746, SKY_DAY_TO = 0.5299
+const SKY_DAY_FROM = Math.sin(22 * Math.PI / 180), SKY_DAY_TO = Math.sin(32 * Math.PI / 180)
 /** The sea in a land shadow keeps this share of its body colour: its sunlit scattering is gone, the sky's reflection is not. */
 export const LAND_SHADE_SEA = 0.5
 /** The least height a shadow's top fades over, metres: under it the cells show as steps along an edge. */

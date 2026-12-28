@@ -6,7 +6,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { afterEach, expect, it, vi } from 'vitest'
-import { applyChannelDefaults, params } from '../../shared/params'
+import { params } from '../../shared/params'
 import type { Game } from '../../src/core/Game'
 import type { Terrain } from '../../src/world/Terrain'
 import { createEnvironment } from '../../src/world/Environment'
@@ -14,8 +14,9 @@ import { applyPlanet } from '../../src/world/planets'
 import { landShadow, landShadowAmount, landShadowSky, landShadowSkyDay, landShadowStrength, landSkyShare, createTerrainShade } from '../../src/world/weather/terrainShade'
 import { shaftLook } from '../../src/world/weather/shaftLooks'
 
+const saved = params.snapshot('all')
 const SAME = landShadowSkyDay.def.max as number, rad = Math.PI / 180, SETTINGS = [0, 0.1, 0.24, 0.4]
-afterEach(() => { vi.restoreAllMocks(); applyChannelDefaults('production'); applyPlanet('volcanic', 1) })
+afterEach(() => { vi.restoreAllMocks(); params.applySnapshot(saved) })
 
 /** The number the shader is sent for a light at each height, in degrees. */
 function sent(heights: number[], day: number): number[] {
