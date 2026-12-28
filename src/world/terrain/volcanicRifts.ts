@@ -97,7 +97,9 @@ export function volcanicRifts(
     })
     // The traced lines (#898): the world's field, where the mountain has any. Two sheets, because lines that touch
     // cannot share one (fireFissures.ts); the ground draws the nearer line, measured from its own edge.
-    If(rock.greaterThan(0.001).and(uLoaded.greaterThan(0.5)), () => {
+    // Not on far ground: where the widest fissure is under a pixel there is nothing to see and nothing is read.
+    // It fades over the last third of that distance, so no line switches off.
+    If(rock.greaterThan(0.001).and(uLoaded.greaterThan(0.5)).and(pixel.lessThan(FISSURE_WIDTH.crack[1] * 2)), () => {
       const uv = vec2(p.x.add(uHalf), p.z.add(uHalf)).mul(uInvSize).toVar()
       const a = bankFissureSample(uv, 0).toVar(), b = bankFissureSample(uv, 1).toVar()
       If(max(a.z.abs(), b.z.abs()).greaterThan(0.004), () => {
@@ -134,7 +136,8 @@ export function volcanicRifts(
         const d = s.abs().add(refuse).toVar()
         const aa = pixel.mul(0.5).max(0.01).toVar()
         // A line thinner than a pixel keeps its light: far off it dims instead of holding one bright pixel.
-        const thin = halfWidth.mul(2).div(aa).min(1).mul(smoothstep(0.004, 0.03, heat)).mul(rock).toVar()
+        const thin = halfWidth.mul(2).div(aa).min(1).mul(smoothstep(0.004, 0.03, heat)).mul(rock)
+          .mul(float(1).sub(smoothstep(FISSURE_WIDTH.crack[1] * 4 / 3, FISSURE_WIDTH.crack[1] * 2, pixel))).toVar()
         const open = float(1).sub(smoothstep(halfWidth.sub(aa), halfWidth.add(aa), d)).toVar()
         // Depth: the eye's ray is followed down to the floor, deeper where the crack is wider. Only what is seen
         // through the opening shines from the floor; at a slant the near wall hides it and shows its own dull red.
