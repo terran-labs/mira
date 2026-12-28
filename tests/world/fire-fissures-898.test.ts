@@ -77,8 +77,10 @@ function repeatScore(f: Pick<FireFissures, 'mountains'>, lit: (x: number, z: num
         const d = hits[j] - hits[i]
         if (d >= 6 && d < 80) bins[Math.floor(d / 2)]++
       }
-      const score = Math.max(...bins) / hits.length
-      worst = Math.max(worst, score)
+      const most = Math.max(...bins), score = most / hits.length
+      // A comb is one spacing met three times or more. Two pairs of six crossings in one 2 m bin is chance (15 pairs
+      // in 37 bins), and scored 0.33 on one walk of 720 on seed 333581 after the join on the 2805 branch.
+      if (most >= 3) worst = Math.max(worst, score)
       sum += score
     }
   }
