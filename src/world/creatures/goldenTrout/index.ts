@@ -66,7 +66,9 @@ function* build(ctx: WorldFaunaContext, made: { drop(): void }) {
           at.set(x, p.level, z)
           if (out !== prev.out) waterStep(game, at, p.yaw, i % 2 ? -1 : 1)
           else rippleField.splash(x, z, .32, .23)
-          bodyFoam(game, at, out || prev.out ? .8 : .57, true)
+          // The flat foam ring belongs to the lake. On a sloping
+          // chute the drops and the ripple field follow the water.
+          if (!pool.drop) bodyFoam(game, at, out || prev.out ? .8 : .57, true)
         }
         prev.x = p.x
         prev.y = p.y

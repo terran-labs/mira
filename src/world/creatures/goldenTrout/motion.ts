@@ -47,15 +47,18 @@ export function lastLight(hour: number, sunset: number) {
 // shallows. One fish breaks clear after the rolls. The old fish does neither
 // the jump nor every round. Light changes the height, never the clock.
 function lake(i: number, old: boolean, now: number, light: number) {
-  const rank = (i * 13) % 20, period = old ? 48 : 8
-  const touch = rank === 0 ? .56 : 1.18 + rank * .105
+  const rank = (i * 17) % 27, period = old ? 48 : 8
+  const touch = rank === 0 ? .56 : 1.15 + rank * .076
   const t = cycle(now - touch + 1, period) - 1
-  const turn = (now - touch) * PI / 4
-  const roll = bell((t - 2.15 - (i % 5 === 1 ? 2 : 0)) / .95)
+  // Keep the leap timed to its run. Others turn independently and
+  // sometimes show the opposite flank as they come up beside a seed.
+  const leaper = i === 0 || i === 3 || i === 7
+  const turn = (now - touch) * PI / 4 + (leaper ? 0 : i * 2.39)
+  const roll = bell((t - 2.15 - (leaper ? 0 : 1.65 * sin(i * 3.72) ** 2)) / .92)
   const rise = bell(t / .7)
-  const active = old ? light : i % 5 === 0 || i % 5 === 1 ? 1 : light
+  const active = old ? light : i % 3 === 0 ? 1 : light
   const chosen = cycle(Math.floor((now - touch + 1) / 8), 3)
-  const jump = !old && i === [0, 5, 10][chosen] ? light : 0
+  const jump = !old && i === [0, 3, 7][chosen] ? light : 0
   const flight = (t - 4.65) / .84
   const air = jump * arch(flight)
   const speed = ease((flight + .3) / .6) * ease((1.3 - flight) / .6)
@@ -65,12 +68,12 @@ function lake(i: number, old: boolean, now: number, light: number) {
   const cross = .25 * cos(turn)
   const heading = Math.atan2(-.25 * sin(turn) * (1 - surge), cos(turn) * (1 - surge) - surge)
   const rollHeight = active * roll
-  const dip = .12 + .02 * sin(turn * 2) + (1 - light) * .035 + (old ? .25 : 0)
+  const dip = .11 + .046 * sin(turn * 2) + (1 - light) * .093 + (old ? .25 : 0)
   const up = max(rise * active, rollHeight, speed * jump)
   return {
-    u, cross, heading, air, height: -dip * (1 - up) + .036 * rollHeight + .83 * air,
+    u, cross, heading, air, height: -dip * (1 - up) + .012 * rollHeight + .87 * air,
     pitch: .16 * active * sin(-t * 4) * rise + 1.04 * jump * speed * (1 - 2 * unit(flight)),
-    roll: (i % 2 ? -1 : 1) * (1.24 * rollHeight + .88 * air),
+    roll: (i % 2 ? -1 : 1) * (1.37 * rollHeight + .95 * air),
     bend: .33 * sin(turn) + .69 * air,
   }
 }

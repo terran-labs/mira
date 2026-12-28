@@ -1,6 +1,8 @@
 import * as T from 'three/webgpu'
-import { attribute, cameraViewMatrix, cos, mix, normalize, positionWorld, sin, smoothstep, vec3, vec4 } from 'three/tsl'
+import { attribute, cameraPosition, cameraViewMatrix, cos, diffuseColor, mix, normalize, positionWorld, sin, smoothstep, vec3, vec4 } from 'three/tsl'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
+import { animalOutput } from '../../../fx/post/animalHistory'
+import { showroomLights } from '../../../vehicles/skins/showroomLights'
 import { surfaceOffsetNode } from '../../water/sideOfSurface'
 import { InstanceSkin } from '../instanceSkin'
 import { goldenTroutGeometry, goldenTroutRig } from './model'
@@ -48,9 +50,21 @@ export function school(capacity: number) {
     return vec3(h.mul(c).add(v.z.mul(s)), v.y.mul(cp).sub(v.x.mul(sp)), v.z.mul(c).sub(h.mul(s)))
   }
   mat.positionNode = at.xyz.add(rotate(posed.position).mul(at.w))
-  mat.normalNode = normalize(cameraViewMatrix.mul(vec4(rotate(posed.normal), 0)).xyz.toVarying('vTroutNormal'))
+  const n = normalize(rotate(posed.normal).toVarying('vTroutNormal'))
+  mat.normalNode = normalize(cameraViewMatrix.mul(vec4(n, 0)).xyz)
   const level = pose.z.toVarying('vTroutLevel')
-  mat.roughnessNode = mix(.35, .17, smoothstep(-.08, .025, surfaceOffsetNode(positionWorld, level).y))
+  const depth = surfaceOffsetNode(positionWorld, level).y
+  mat.roughnessNode = mix(.35, .17, smoothstep(-.08, .025, depth))
+  // Broad sky reflection off the scales and a much narrower sun glint.
+  // As on the whale's eye, add reflected radiance before fog. Both terms
+  // come from live scene lights, so unlit water gives no light back.
+  const towardEye = normalize(cameraPosition.sub(positionWorld))
+  const mirror = n.mul(n.dot(towardEye).mul(2)).sub(towardEye)
+  const sky = showroomLights.skyRimColor.mul(smoothstep(-.53, .72, mirror.y).mul(.78))
+  const sun = showroomLights.sunColor.mul(mirror.dot(showroomLights.sunDir).clamp().pow(16).mul(.32))
+  const film = diffuseColor.rgb.mul(vec3(1, 1.19, .95)).add(.045)
+  mat.emissiveNode = sky.add(sun).mul(film).mul(smoothstep(-.38, -.015, depth))
+  mat.outputNode = animalOutput
 
   function batch(source: T.BufferGeometry, label: string) {
     const geom = new T.InstancedBufferGeometry()
@@ -61,6 +75,7 @@ export function school(capacity: number) {
     geom.setAttribute('troutAt', at)
     geom.setAttribute('troutPose', pose)
     const mesh = new T.Mesh(geom, mat)
+    mesh.userData.articulatedFauna = label !== 'blossom'
     mesh.frustumCulled = false
     mesh.visible = false
     mesh.name = 'Golden trout ' + label

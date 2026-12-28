@@ -61,16 +61,19 @@ export function* troutHomes(ctx: Habitat) {
       const view = { eye, aim, entry: out(lo + 8.8) }
       if (!meetView(view, [aim], ground, .46) || !meetView(view, [aim], ground)) continue
       const runs: Run[] = []
-      for (let row = 0; row < 5 && runs.length < 20; row++) {
+      for (let row = 0; row < 6 && runs.length < 27; row++) {
         yield
-        for (const col of [0, -1, 1, -2, 2]) {
-          const p = out(lo - 4.6 - row * 1.38), across = col * 3.35 + .32 * (row % 2)
+        // Stagger the shallows like overlapping scales. Neighbours can
+        // turn broadside in the same instant without touching tails.
+        for (const col of [0, -1, 1, -2, 2, -3, 3]) {
+          const p = out(lo - 3.42 - row * 1.21)
+          const across = col * 2.96 + .94 * Math.sin(4 * row) + .12 * Math.sin(3 * col + row)
           const run = { x: p.x - oz * across, z: p.z + ox * across, dx: -oz, dz: ox, length: .41 + .1 * Math.abs(Math.sin(runs.length * 4)) }
           if (open(ctx, run, y)) runs.push(run)
-          if (runs.length === 20) break
+          if (runs.length === 27) break
         }
       }
-      if (runs.length < 20 || Math.hypot(runs[0].x - aim.x, runs[0].z - aim.z) > 2) continue
+      if (runs.length < 24 || Math.hypot(runs[0].x - aim.x, runs[0].z - aim.z) > 2.8) continue
       runs[runs.length - 1].length = .7
       homes.push({ ...aim, y, runs, view })
       break
