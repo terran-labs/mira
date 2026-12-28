@@ -81,7 +81,7 @@ export const CONIFER_VARIANTS: readonly ConiferVariantDef[] = [
   // Riparian broadleaves on the lake's banks and islets (Track 1, riparianTree.ts): an aspen, a
   // cottonwood and a willow leaning over the water. They stand on conifer stems (FIR_STEM).
   { form: 'aspen', fitted: true, twig: 'aspen', seed: 13, stem: FIR_STEM },
-  { form: 'cottonwood', fitted: true, twig: 'aspen', meshReach: 54, seed: 15, stem: FIR_STEM },
+  { form: 'cottonwood', fitted: true, twig: 'aspen', meshReach: 58, seed: 15, stem: FIR_STEM },
   { form: 'willow', fitted: true, twig: 'willow', seed: 16, stem: FIR_STEM },
   // A tall ragged Sierra pine among the firs and hemlocks (Track 1).
   { form: 'sierraPine', fitted: true, twig: 'sierra', seed: 17, stem: FIR_STEM },
