@@ -2,13 +2,14 @@ import { drain } from '../../../../core/sliced'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, abs, atan, cos, cross, dFdx, dFdy, dot, faceDirection, float, floor, fract, fwidth, length,
-  materialColor, materialNormal, max, min, mix as blend, normalize, positionView, sign, sin, smoothstep,
+  materialNormal, max, min, mix as blend, normalize, positionView, sign, sin, smoothstep,
   uv, vec2, vec3, vec4,
 } from 'three/tsl'
 import { Sculpt, color, joint, mix, sides, smooth, type Coat, type Paint } from '../../worldFauna/sculpt'
 
 import { strokePhase, swimArm, swimBodySteps, swimSpine, type Fin } from '../swimBody'
 import { fixed } from '../../worldFauna/skin'
+import { tintSeaSkin } from '../skin'
 
 export function turtleJoints(root: THREE.Group, scale = 1) {
   root.scale.setScalar(scale)
@@ -148,8 +149,8 @@ const painted = new WeakSet<Coat['palette']['fur']>()
 export function turtleDetail(material: Coat['palette']['fur']) {
   if (painted.has(material)) return
   painted.add(material)
-  // Only near and middle turtles write negative coordinates. Share the lagoon coat
-  // and its warm-up. Keep derivatives in uniform flow for WebGPU and WebGL.
+  // Only near and middle turtles write U below -4. Keep derivatives in
+  // uniform flow for WebGPU and WebGL.
   const detail = Fn(() => {
     const st = uv(), footprint = fwidth(st).toVar()
     const pixel = max(footprint.x,footprint.y).max(.00001).toVar()
@@ -164,7 +165,7 @@ export function turtleDetail(material: Coat['palette']['fur']) {
     })
     return result
   })()
-  material.colorNode = materialColor.rgb.mul(detail.rgb)
+  tintSeaSkin(material, detail.rgb)
   // Surface gradient of the low scute lip, in metres. Only its slopes
   // need the cross products. This keeps highlights tied to the real light.
   material.normalNode = Fn(()=>{

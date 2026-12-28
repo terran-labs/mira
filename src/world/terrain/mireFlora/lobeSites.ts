@@ -6,8 +6,8 @@ import { rng } from '../noise'
 import type { HeightSampler } from '../sampler'
 import { structuralOccupancy } from '../sceneryOccupancy'
 import { materializationPointOf } from '../spawn'
-import { bloomSites } from '../starBloom/StarBlooms'
-import type { Site, Water } from './grove'
+import { bloomSites } from '../starBloom/bloomSites'
+import type { Site, Water } from './sites'
 import type { LobeKind } from './lobes'
 
 export interface LobeSite {

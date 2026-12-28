@@ -1001,6 +1001,7 @@ export class Cyber extends Vehicle {
       }
 
       grounded++
+      if (target) this.wheelSupportBody = target
       const dropNow = clamp(bestDrop, 0, travel + droop)
       this.drop[i] = dropNow
       // Only the spring sees the launch offset. The drawn wheel keeps its actual contact.

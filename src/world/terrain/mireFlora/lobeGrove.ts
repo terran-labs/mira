@@ -39,7 +39,7 @@ function outline(trunk: T.BufferGeometry, blade: T.BufferGeometry, forks: readon
  * a leaf of either kind is about 4 m at its widest, close to the crown (4.2 m) the reaches are stated for.
  * Measured by the whole tree, a Rain Catcher kept its near shape to 100 m and never reached its far one.
  */
-export function lobeGrove(scene: T.Scene, sites: LobeSite[], size: number, material: T.Material,
+export function lobeGrove(scene: T.Scene, sites: readonly LobeSite[], size: number, material: T.Material,
   { field, masked, edgeMaterial }: { field: LodField; masked: boolean; edgeMaterial?: () => T.Material }, springs?: SpringFlora) {
   const ring = new LodRing()
   const meshes: LodLevelMesh[] = []

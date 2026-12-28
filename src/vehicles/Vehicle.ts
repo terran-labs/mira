@@ -37,7 +37,8 @@ import { FIXED_DT, TIMBER_GROUPS, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAMP_
 import type { Terrain } from '../world/Terrain'
 import type { AirGyroState } from './chassis/BrushDrivetrain'
 import { graphicsLevel, levelNumber } from '../core/quality'
-import { detailDistances, shadowFar, type VehicleDetail } from './skins/mergeStatic'
+import { detailDistances, shadowFar, vehicleShadowFar, type VehicleDetail } from './skins/mergeStatic'
+import { VehicleShadowFade } from './shadowFade'
 import type { VehicleKind } from './index'
 import type { LaunchState } from './chassis/LaunchControl'
 import { ZORB_CHEAP_DISTANCE, ZORB_DEFAULT_CAM_OFFSET, ZorbBall, type ZorbShield, acquireZorbShield, releaseZorbShield, zorbSpeed } from './zorb'
@@ -289,9 +290,10 @@ export abstract class Vehicle implements System {
   private hiddenReasons = 0
   private readonly visualDetails=new Set<VehicleDetail>()
   private readonly visualDetailList: VehicleDetail[] = []
+  private readonly shadowFade = new VehicleShadowFade()
+  /** Past its shadow's reach: the shadow is dissolving or gone. */
+  private shadowGone = false
   private remoteShadowOff = false
-  private shadowChildCount = -1
-  private shadowStructure = -1
   private readonly authoredShadow = new WeakMap<THREE.Mesh, boolean>()
   readonly liquidState=createLiquidState()
   get lavaDepth():number {return this.liquidState.lavaDepth}
@@ -339,6 +341,8 @@ export abstract class Vehicle implements System {
   config = 0
   /** Wheels (or tracks) touching the ground this step. For audio and effects. */
   wheelsGrounded = 0
+  /** A vehicle under a wheel or track last step. A bot can drive off even a sensor-only canopy. */
+  wheelSupportBody: RAPIER.RigidBody | null = null
   /**
    * The shared wheel gyro state (BrushDrivetrain) for a vehicle whose wheels turn it in the air
    * by throttle, with its arming latch (#712); null for a vehicle without one. Bots read it to
@@ -515,7 +519,7 @@ export abstract class Vehicle implements System {
         .setCcdEnabled(true),
     )
     this.state = new BodyState(this.body, game.world)
-    this.matrixWalk = new VehicleMatrixWalk(this.object)
+    this.matrixWalk = new VehicleMatrixWalk(this.object, part => this.meetPart(part))
     registerLiquidTerrain(this.body,terrain,this.liquidState)
     // Lily pads part for its cushion or downwash too (issue 1011), by this measure and not its kind.
     setPadAir(this.body, () => (this.zorbed ? null : this.liquidAir()))
@@ -676,6 +680,7 @@ export abstract class Vehicle implements System {
   protected readonly stepRot = { x: 0, y: 0, z: 0, w: 1 }
 
   fixedUpdate(dt: number): void {
+    this.wheelSupportBody = null
     if (!Number.isFinite(dt) || !(dt > 0)) return
     // Ignore all new input while held, including rescue and mechanism toggles. The current
     // wing and zorb state stays intact; only the materialization system moves the body.
@@ -1509,9 +1514,8 @@ export abstract class Vehicle implements System {
       const level = graphicsLevel.value
       for (let i = 0; i < details.length; i++) details[i]!(distance, remote, level)
     }
-    if (!this.isLocal || this.remoteShadowOff) {
-      this.applyRemoteShadow(!this.isLocal && !vehicleDetail.holdNear && shadowFar(distance, true, this.remoteShadowOff))
-    }
+    this.shadowGone = !this.isLocal && !vehicleDetail.holdNear && shadowFar(distance, true, this.shadowGone, this.shadowReach())
+    this.applyRemoteShadow(!this.shadowFade.step(safeDt, this.shadowGone))
     const luminous = fxLuminousEnergy.value
     if (luminous !== this.lastLuminousEnergy) {
       this.lastLuminousEnergy = luminous
@@ -1521,23 +1525,35 @@ export abstract class Vehicle implements System {
     this.updateZorbShield(safeDt,distance)
   }
 
-  /** Distance-cull shadow casting on remote/bot vehicles without touching authored non-casters. */
+  /** Metres within which another player's vehicle of this kind casts a shadow. */
+  protected shadowReach(): number { return vehicleShadowFar.value }
+
+  /**
+   * A part of the vehicle, met by the matrix walk before it is first drawn. It has to wear the
+   * shadow fade by then: the renderer keeps the shader of a part's first shadow draw. A Buggy's
+   * body, built after its first frames, used to get the fade a draw late and so never dissolved.
+   * A model built after the shadow went casts none either.
+   */
+  private meetPart(part: THREE.Object3D): void {
+    if (!(part instanceof THREE.Mesh)) return
+    this.shadowFade.wear(part)
+    if (this.remoteShadowOff) this.castPart(part, false)
+  }
+
+  /**
+   * Stop a remote or bot vehicle casting once its shadow has dissolved, without touching authored
+   * non-casters. Which parts of the player's own vehicle cast is the ride view's to change.
+   */
   private applyRemoteShadow(off: boolean): void {
-    const children = this.object.children.length
-    // A detail model built or swapped in below the top level (a jet's medium and far models)
-    // changes the walk's structure version, not the child count: either sends this round again,
-    // so a model shown after the cut casts no shadow either.
-    const version = this.matrixWalk.structureVersion
-    if (off === this.remoteShadowOff && (!off || (children === this.shadowChildCount && version === this.shadowStructure))) return
+    if (off === this.remoteShadowOff) return
     this.remoteShadowOff = off
-    this.shadowChildCount = children
-    this.shadowStructure = version
-    this.object.traverse(o => {
-      if (!(o instanceof THREE.Mesh)) return
-      let authored = this.authoredShadow.get(o)
-      if (authored === undefined) { authored = o.castShadow; this.authoredShadow.set(o, authored) }
-      if (authored) o.castShadow = !off
-    })
+    this.object.traverse(o => { if (o instanceof THREE.Mesh) this.castPart(o, !off) })
+  }
+
+  private castPart(part: THREE.Mesh, cast: boolean): void {
+    let authored = this.authoredShadow.get(part)
+    if (authored === undefined) { authored = part.castShadow; this.authoredShadow.set(part, authored) }
+    if (authored) part.castShadow = cast
   }
 
   /** One shield mesh per zorbed vehicle; level 0 and far remote copies get the fresnel-only one. */

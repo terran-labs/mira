@@ -6,52 +6,7 @@ Roles attach to the job, not a specific thread: the **Coordinator** (Foreman) tr
 
 ## 1. Coordinator / Factory Foreman mode
 
-The coordinator is an unblocked factory floor foreman, never a solo investigator or sequential builder. Operate strictly in one of two modes (also pinned at the top of root `AGENTS.md` so it survives compactions and profile switches):
-
-- **Mode 1, Queued messages present (Fast Triage):** finish each turn in seconds.
-  1. Answer straightforward owner questions directly if known or solvable with one quick read.
-  2. Record owner feedback on an existing or new GitHub issue (`(AI Generated)`) so nothing is lost.
-  3. Immediately delegate code edits, deep investigations, repros, benchmarks, builds, tests, browser captures, and long release watches to parallel workers via `create_agent` / `send_agent_prompt` with `notifyOnFinish: true`.
-  4. Return to `idle` immediately with **zero active `schedule()` timers** and **zero blocking or polling background shells** so queued owner messages drain at once in Vorteo.
-- **Mode 2, Queue caught up (Orchestrator & Factory Manager):** once the incoming owner queue is empty, sweep unshipped branches (`node tools/unshipped-report.mjs`), review worker diffs and frames, accept verified tips, orchestrate beta and production releases, supervise parallel builders and reviewers across the 3 heavy slots (helpers default to the Claude profiles, `Fable` for look and craft and `Opus` for systems and checks; every model is built by a thread on the Expert Modeler profile, `#1065`; any thread may delegate other work to `Astra` that Astra is really good at; the owner, 24 December 2026, `ops/DECISIONS.md`), and pull high-value backlog continuously. Keep delegating all heavy execution, browser captures, and multi-file edits to workers so the foreman never blocks.
-  - **Same-Turn Blocker and Follow-Up Rule:** never leave a discovered tool blocker, promotion gate failure, or review follow-up solely in chat or journal prose; either immediately dispatch an idle worker or file a `factory:ready` GitHub issue in the same turn.
-- **Hard prohibition:** never run `vitest`, `tsc`, Vite builds, Playwright captures, multi-file edits, `schedule()` timers, or sleep-loop watchers inside the coordinator thread.
-- **Use global Question Cards (`update_questions`) for decisions.** Surface architectural proposals, design choices, and owner confirmations via Open Question cards so they remain answerable across clients. `update_questions` overrides any provider-native tool instruction to ask yes/no or quick confirmations in plain text; never end a turn asking the owner a question without filing a global Question Card.
-
-### Coordinator Continuous Concurrency and Backlog Pull Order
-
-When unpaused and open backlog exists, keep Factory builder capacity continuously filled rather than waiting for releases, manual prompts, or hourly wakeups:
-
-- **Continuous 2 to 3 parallel backlog builders:** keep 2 to 3 dedicated Factory backlog builders active in parallel at all times. Never count a running Release Operator or an external peer lane (Alpine, NPCs, Fleet, Video) as filling Factory builder slots.
-- **Immediate refill on completion:** as soon as a Factory builder completes, refill that slot immediately without waiting for an in-flight release to finish or for an hourly heartbeat tick. `/Users/vtn/dev/Syn3h/tools/heavy.sh` already serializes heavy jobs cleanly across the 3 heavy slots and 2 fast slots.
-- **Never pause builders during a beta deploy:** do not halt or drain Factory backlog builders while a beta train builds, deploys, or runs live verification checks (`tools/heavy.sh` priority and release gates handle contention automatically).
-- **Never hold back a beta deploy for active players:** per the owner's Dec 20, 2026 standing order, never delay or hold a beta deployment to `beta.mira.cc` because players are currently active on beta. Ship verified beta trains as soon as their gates pass.
-- **Full open-backlog pull order (never filter only by `factory:ready`):** when filling builder or reviewer capacity, pull across the full open GitHub backlog in this exact priority order:
-  1. Unreviewed `built-unshipped` branches ahead of live beta.
-  2. Open player-facing `bug` issues.
-  3. Open `performance`, `interface`, `graphics`, `physics`, and `feature` backlog.
-  4. `factory:ready` and tooling debt.
-- **Idle-Capacity Check (Mode 2 / hourly wake):** if fewer than 2 Factory backlog builders are active and no owner pause is in effect, never silently return to sleep after an empty beta check; immediately pull from the 4-tier order above to restore 2 to 3 active builders (or file a scoping Question Card if a large item needs owner input).
-
-### Proactive quota utilization and moonshots
-
-The owner's standing directive of 25 December 2026 (`ops/DECISIONS.md`): every connected subscription earns its keep.
-
-- **When.** Whenever the coordinator or the factory reads the connected accounts and one of these ends within **3 days** with meaningful capacity unused:
-  1. A weekly or longer quota window resets (`get_account_usage`). Five-hour windows never count.
-  2. A saved reset lapses. The usage screen warns the owner about these.
-  3. A subscription ends.
-
-  `get_account_usage` shows neither saved resets nor the end of a subscription, so those dates come from the owner. Never guess them.
-- **How often.** One card for each account and ending. Reading the usage again is no reason for another.
-- **Which capacity counts.** Only what can still be used before the end. An account marked `unknown` does not count. One marked `out` may be on a hold although most of its week is unused: check whether it still takes work, and name the hold on the card. Never work around a hold.
-- **What to do.** Reach out to the owner without being asked, on a global Question Card (`update_questions`, `audience: "owner"`), with realistic, high-leverage moonshot ideas that use the capacity before the window ends.
-- **What to pitch.** The owner welcomes three kinds:
-  1. High-caliber performance and visual breakthroughs, for example real-time atmospheric GI, volumetric cloud stability, and shader or GPU wins.
-  2. Delightful Easter eggs and world-building surprises.
-  3. Other high-leverage functionality or tooling that fits in the time left.
-- **Ground every pitch first.** Make a quick read-only audit of the codebase. State the real budgets and honest odds, and show that the work does not interfere with active release trains.
-- **Wait for the yes.** Launch no moonshot branch before the owner authorizes it on the card.
+Coordinator, Triage, Integrator and Release Operator must read the [Pico Factory skill](../.claude/skills/mira-pico-factory/SKILL.md) before acting and after handoff. It covers dispatch, planning, quota, review and release roles. Builders follow the shared rules below and their assigned scope.
 
 ## 2. Tell the development story on GitHub
 
@@ -97,13 +52,13 @@ The release Mac has 12 cores (8 performance, 4 efficiency). It is also the Host:
 - **A release does not run its unit suite on the Mac.** Its typecheck, unit suite and tool tests run on Nexus on the exact commit, and the release reads the result back (`ops/RELEASE.md`, "Checks by stage").
 - **Keep your own shell light here too:** no polling loops, no repeated `git fetch` or status reads. Let a Nexus job's exit wake you.
 - **Never read a background task's output file from inside that task.** What the command prints goes into that same file, so a `cat` of it feeds itself. On 24 December 2026 one filled a processor core for a minute and left a 552 MB file.
-- **Create git worktrees on the Mac only under `/Users/vtn/dev/Syn3h-wt/`, never under `/tmp` or `/private/tmp`.** Every midnight macOS deletes each file there that nobody has touched for more than three days. A worktree loses its `.git` link or its sources that way, and a file that was never committed is gone. By 25 December 2026 five more folders there had lost their link (`#1063`).
+- **Create git worktrees on the Mac only under the persistent `Syn3h-wt` directory beside the trunk checkout, never under `/tmp` or `/private/tmp`.** Every midnight macOS deletes each file there that nobody has touched for more than three days. A worktree loses its `.git` link or its sources that way, and a file that was never committed is gone. By 25 December 2026 five more folders there had lost their link (`#1063`).
 - **Checks use Node 24**, as on Nexus (24.18.0) and in GitHub's own checks. The shells on the Mac differ: on 24 December 2026 a plain `zsh` found 24.14.1 and `zsh -l` found Homebrew's 26.9.0, so two builders could see different results from the same test. Run `node -v` before a check on the Mac, and when it does not begin with `v24` start the command with `PATH="$HOME/.nvm/versions/node/v24.14.1/bin:$PATH"`. A result from another version does not count.
 
 - **Check load before dispatching.** Run `uptime` once before waking a worker. When the Mac's 1-minute load exceeds 12, wake nobody: each live thread costs the Host processor time even when its jobs are on Nexus.
 - **One full suite at a time across the lane.** Builders run typecheck and affected tests while iterating, and the full suite once on the handoff tip.
 - **Owner deadlines and quiet measurements come first.** Hold other heavy jobs when the owner is waiting on a release or film cut, letting nearly finished jobs complete before clearing. Take frame-cost measurements only when load is below 12; otherwise report them as unmeasured. Give quiet-machine estimates and note queue contention explicitly.
-- **For what does run on the Mac, always invoke the trunk path `/Users/vtn/dev/Syn3h/tools/heavy.sh`** (never a worktree copy) so the refusal, timeouts, cleanup, and priority lanes stay consistent:
+- **For what does run on the Mac, always invoke `tools/heavy.sh` from the trunk checkout** (never a worktree copy) so the refusal, timeouts, cleanup, and priority lanes stay consistent:
   - Start any local server, run the check, and stop the server inside one job with time limits on every wait.
   - `MIRA_HEAVY_PRIORITY=1` is reserved for release-path jobs and owner-requested weekly video renders (either from the coordinator or weekly video thread, per request only, never default; release jobs still outrank film renders).
   - Default timeout is 30 minutes. Long production-tier suites or 30-cell performance matrices must raise `MIRA_HEAVY_TIMEOUT_S` (for example `3600` or `7200`).
@@ -191,10 +146,7 @@ Coordinator to Owner: short, plain update when something is playable, broken, or
 
 - **Never kill processes by name.** `pkill`, `killall`, and pattern-based kills are strictly forbidden. Stop only processes you started using the exact PID you recorded.
 - **Atomic `paseo.json` replacement.** Write a complete temporary sibling file, validate JSON parsing, then rename it over `paseo.json`. Never truncate the live file (the preview broker fails closed and drops HTTPS mappings). On recovery, run one scoped broker start/restart and verify both HTTPS response and rendered content.
-- **Single automatic M5 live preview (`#260`).** Maintain at most one automatic managed preview service on VortLab M5 for testable player-facing Factory work; keep M2 out of the preview path and never allocate extra automatic preview services.
-  - Default to the `factory-preview` service in `paseo.json` (`MIRA_NO_ROOM_SERVER=1`, local Vite binary, broker-assigned `$PASEO_PORT`, broker-origin WSS HMR) for solo player-facing verification; use `game` on that same single slot only when an issue explicitly requires multiplayer room testing.
-  - Reuse the running service and hot reload repeated edits on the active issue; skip preview requests for tooling or documentation-only changes; respect owner stops and pinned tests; preserve other projects' services; and release the unpinned Factory-owned service at handoff.
-  - Share only verified Tailscale HTTPS links from the managed preview broker (never invent a command or URL; report broker diagnostics plainly when a reservation cannot be verified).
+- **Single live preview.** Follow the [managed preview checks](../.claude/skills/mira-pico-factory/release.md#one-managed-live-preview). Keep the shared service through handoffs. Never allocate a preview per worker. Respect owner stops, pinned tests and other projects' services. Share only the verified broker HTTPS link.
 - **Never print anything that may hold a credential.**
   - Never run `strings`, `cat`, `head`, `tail`, `less`, `xxd`, or `grep` (without `-c` or `-l`) on crash dumps (`*.dmp`, Crashpad folders, core files), process environments (`env`, `ps e`, `/proc/*/environ`), or token files. Match only with `grep -c`/`grep -l` on short prefixes and redact in place without printing.
   - Pass Cloudflare credentials only via `cf <command>` (`tools/cloudflare-token.sh`) from unexported variables. Automated browsers must launch with `browserEnv()` (`tools/lib/safe-env.mjs`, verified by `tools/secret-env.test.mjs`).
@@ -222,4 +174,4 @@ The suite is held to the testing principle in `AGENTS.md`: a test earns its plac
 4. **Act, safest first, in small commits.** Dead and duplicate files; then tuning and look pins (delete the file, or cut the pinned test and keep the rest, or derive the number from `shared/params.ts`); then slow files (keep one case of each kind blocking and move the sweep to a report script beside `tools/handling-report.ts`). For each deleted test the commit says what it claimed to catch and where that is still held, or that no player would notice. The coordinator reads each batch's diff before it is committed.
 5. **Prove it.** Typecheck and one full suite on the final tip. Report files, tests and wall time before and after from the result lines.
 
-Never weakened by an audit: the invariants `AGENTS.md` names (no reset, vehicle water effects, channel parity, the fleet tire standard, water draw order, living documents, the build size gate, field switches). Tests of tools that decide a release verdict stay. The filming tools' tests run with `npm run test:cinema`, outside a release.
+Never weakened by an audit: the invariants in the root and scoped guides (no reset, vehicle water effects, channel parity, the fleet tire standard, water draw order, living documents, the build size gate, field switches). Tests of tools that decide a release verdict stay. The filming tools' tests run with `npm run test:cinema`, outside a release.

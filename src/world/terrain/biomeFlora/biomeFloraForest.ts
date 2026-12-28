@@ -12,6 +12,10 @@ import { grow, species } from './desertSpecies'
 
 const tiers = ['hero', 'mid', 'far'] as const
 
+export function desertPlantReach(range:number,mobile:boolean) {
+  return Math.min(range,mobile ? 320 : 760)
+}
+
 export interface DesertVariant {
   species: (typeof species)[number]
   hero: T.BufferGeometry
@@ -123,7 +127,7 @@ export class BiomeFloraForest {
   update(eye: T.Vector3, frustum: T.Frustum, range: number, mobile: boolean, fov: number, dt: number) {
     const { visible, sphere, stats, field } = this
     visible.length = 0
-    const reach = Math.min(range, mobile ? 320 : 760)
+    const reach = desertPlantReach(range,mobile)
     for (let i = 0; i < this.sites.length; i++) {
       const s = this.sites[i], p = this.plants[i]
       const x = nearestImage(s.x, eye.x, this.size), z = nearestImage(s.z, eye.z, this.size)

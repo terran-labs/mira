@@ -21,6 +21,9 @@ export interface RGB {
 
 export const WONDER_MODE_STONE = 0
 
+/** Horizontal extent of an attached skirt in the cave's local metres. */
+export interface HangingRoot { x: number; z: number; radius: number }
+
 export type WonderLod = 0 | 1 | 2
 
 export interface BiomeWonderPalette {
@@ -120,6 +123,11 @@ export interface WonderCheckpoint {
  * candidate formation can be verified vertex-by-vertex against `#705` clear lanes before committing.
  */
 export class WonderBuilder {
+  readonly rockData: number[] = []
+  readonly fill: number[] = []
+  readonly mouth: number[] = []
+  readonly roots: number[] = []
+  readonly hangingRoots: HangingRoot[] = []
   readonly pos: number[] = []
   readonly col: number[] = []
   readonly att: number[] = []
@@ -135,6 +143,9 @@ export class WonderBuilder {
   }
 
   rollback(cp: WonderCheckpoint): void {
+    this.rockData.length = cp.att
+    this.fill.length = this.mouth.length = cp.pos / 3
+    while (this.roots.length && this.roots[this.roots.length - 5] >= cp.pos) this.roots.length -= 5
     this.pos.length = cp.pos
     this.col.length = cp.col
     this.att.length = cp.att
@@ -160,9 +171,20 @@ export class WonderBuilder {
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
     geo.setIndex(new THREE.BufferAttribute(indices, 1))
     geo.computeVertexNormals()
+    const normals = geo.getAttribute('normal').array as Float32Array
+    for (let i = 0; i < this.roots.length; i += 5) {
+      const k = this.roots[i], t = this.roots[i + 4]
+      const x = normals[k] * (1 - t) + this.roots[i + 1] * t
+      const y = normals[k + 1] * (1 - t) + this.roots[i + 2] * t
+      const z = normals[k + 2] * (1 - t) + this.roots[i + 3] * t
+      const scale = 1 / (Math.sqrt(x * x + y * y + z * z) || 1)
+      normals[k] = x * scale
+      normals[k + 1] = y * scale
+      normals[k + 2] = z * scale
+    }
     return {
       positions,
-      normals: geo.getAttribute('normal').array as Float32Array,
+      normals,
       colors: new Float32Array(this.col),
       attrs: new Float32Array(this.att),
       indices,

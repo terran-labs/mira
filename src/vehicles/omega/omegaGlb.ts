@@ -24,6 +24,8 @@ export const OMEGA_6X6_REAR_SHIFT_Z = 1.30
 export const OMEGA_GLB_MATERIALS = [
   'paint', 'accent', 'gloss', 'matte', 'silver', 'glass', 'head', 'amber', 'fog', 'tail', 'cabin', 'seat', 'tyre', 'wheel',
   'trimlight', 'bronze', 'screen', 'mirror', 'ruby', 'tailguide',
+  // Only on the two distant bodies: lamps as large as a phone can draw, dimmed to the near lamp's light.
+  'farlens', 'farbar', 'faramber',
 ] as const
 export type OmegaGlbMaterial = typeof OMEGA_GLB_MATERIALS[number]
 
