@@ -60,12 +60,17 @@ export function asItWasMade(ctx: WorldFaunaContext): WorldFaunaContext {
   return { ...ctx, ...faunaGround(ground, worldLavaAltitude.value), ...ctx.asMade, data: made, sampler: ground, clear, bare: ctx.asMade?.bare ?? (ctx.bare && clear) }
 }
 
+/** What was planted when the world was made, in plain values. The callbacks beside them are new ones at every stroke, and had the
+ * whole marsh searched again for each family that lives in it: 260 ms in one frame on a phone, measured on 28 December 2026. */
+const laidOut = ({ plants, grove }: NonNullable<WorldFaunaContext['asMade']> = {}) =>
+  plants ?? (grove && { grottos: grove.grottos, plants: grove.plants, lobes: grove.lobes })
+
 /** The home the world was made with, or nothing where its ground has changed. `mount`: for a family about to be built from `ctx`. */
 function* madeHome<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>, mount: boolean): Generator<SliceStep, Home<T> | undefined> {
   const { sampler } = ctx, ground = madeGround(sampler), made = ground.data, own = ground === sampler
   let homes = kept.get(made)
   if (!homes) kept.set(made, homes = new Map())
-  const wants = [worldLavaAltitude.value, seaFrozen(), !!ctx.arrival, ctx.asMade?.plants ?? ctx.asMade?.grove, ctx.beside]
+  const wants = [worldLavaAltitude.value, seaFrozen(), !!ctx.arrival, laidOut(ctx.asMade), ctx.beside]
   let home = homes.get(recipe.family)
   if ((own && mount) || !home || !sameValue(home.for, wants)) {
     const world = asItWasMade(ctx), arrival = own && mount ? ctx.arrival : ctx.arrival && new Arrival(made, ground, world.clear)
