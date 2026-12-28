@@ -416,31 +416,96 @@ export function* sandstoneSteps(site: Site, plan: SlabPlan, ground: Ground, fine
     }
   }
 
-  // At the entrance, continue the dipping beds over a worn shoulder.
-  // The tilt follows the actual width at each height and tends to zero
-  // at the pole. A full tilt on the last narrow ring folds the crown.
+  // Soften the inner edge as it approaches the walking channel.
+  const clearPath=(distance:number)=>distance<half+.07
+    ? half+.07*Math.exp((distance-half-.07)/.07) : distance
+
+  // Run the beds from the exposed end of the wall right through the
+  // remnant beside it. Use their actual elevations, including local dip.
+  function remnant(s:number,u:number,front:boolean,around:number,rows:number) {
+    const left=s>0, hood=left && !front
+    const v=front ? .581 : .68
+    const key=seed+u*11+v*s*8
+    const lo=-.48
+    const hi=front ? Math.min(.42,slope(u)+(left ? .186 : .156)) : left ? .664 : .542
+    const rim=hi-(front ? .058 : .085)
+    const side=cheeks[left ? 0 : 1]
+    const levels=[[lo,-.015,.35,.63]]
+    for (let i=1;i<=(front ? 8 : 15);i++) {
+      if (front && mobile && ![2,4,6,8].includes(i)) continue
+      const h=p[3*side[i]+1]
+      if (h<=lo+.014 || h>=rim-.027) continue
+      const [,step,pale,light]=beds[i]
+      levels.push([h,.44*step,pale,light])
+    }
+    // A resistant lip above the softer parting. Spread spare contours
+    // over the long faces, keeping the thin beds at their real heights.
+    const ledge=hood ? .032 : front ? .008 : .019
+    levels.push([rim,ledge,.68,.94])
+    while (levels.length<rows-4) {
+      let i=1
+      for (let j=2;j<levels.length;j++)
+        if (levels[j][0]-levels[j-1][0]>levels[i][0]-levels[i-1][0]) i=j
+      levels.splice(i,0,levels[i].map((x,k)=>blend(levels[i-1][k],x,.5)))
+    }
+    // Two coplanar rings join the scuffed upper corner to a tilted
+    // fracture plane. The final fan cannot pinch the centre into a peak.
+    levels.push([blend(rim,hi,.54),ledge-.006,.79,1],[hi-.01,ledge-.032,.81,1],
+      [hi,ledge-.068,.76,1],[hi,ledge-.109,.76,1])
+    // Axis drift per metre, cap gradient, then bearing of the split.
+    const [lean,cant,pitch,roll,cut]=front
+      ? left ? [-.12,.078,-.21,.13,1.16] : [-.075,-.094,.11,-.22,-.48]
+      : left ? [-.078,.143,-.078,-.126,-.56] : [-.157,-.067,-.19,.128,.72]
+    const nx=cos(cut),nz=sin(cut)
+    let prev:number[]=[]
+    for (const [i,[y,step,pale,light]] of levels.entries()) {
+      const rise=clamp((y-lo)/(rim-lo))
+      const axis=u+lean*(Math.min(y,rim)-.08)
+      const offset=v+cant*(Math.min(y,rim)-.08)
+      const neck=hood ? Math.exp(-(((y-.414)/.108)**2)) : 0
+      const breadth=1-(front ? .28 : hood ? .079 : .19)*rise-.24*neck
+      const ring=Array.from({length:around},(_,j)=>{
+        const b=tau*(j+.18*i)/around
+        const a=s*(b-.20*sin(b)+.12*sin(2*b))
+        const eroded=.07*cos(3*a+key)+.041*sin(2*a-key)+.017*cos(5*a+key)
+        const radius=breadth*(1+eroded)
+        const x=cos(a),z=sin(a)
+        // A split face, softened back at the corners by wind and grit.
+        const facet=Math.max(0,nx*x+nz*z-.54)**2*1.27
+        const band=step*(.87+.13*sin(2*a+key+y*5))
+        const du=(radius*(front ? .235 : .312)+band)*(x-nx*facet)
+        const dv=(radius*(front ? .224 : .317)+band)*(z-nz*facet)
+        const flank=clearPath(offset+dv)
+        const h=y+rise*(pitch*du+roll*(flank-offset))
+        return point(axis+du,h,s*flank,.27+.57*pale+.052*(1-rise)*sin(a+key),
+          .28+.72*light,.12)
+      })
+      if (!i) cap(ring,point(axis,y,s*offset,.3,.52),true)
+      else strip(prev,ring)
+      prev=ring
+    }
+    cap(prev,point(u+lean*(rim-.08),hi,s*(v+cant*(rim-.08)),.27+.57*.76,1,.12))
+  }
+
   function worn(u:number,v:number,rx:number,rz:number,lo:number,hi:number,
     lean:number,tilt:number,turn:number,around:number,rows:number) {
     const key=seed+u*6+v*17
     const ca=cos(turn),sa=sin(turn)
     const crown=Math.floor(.48*rows)
-    const height=hi-lo, upright=height>2*rz
+    const height=hi-lo
     let ring:number[]=[]
     for (let i=0;i<rows;i++) {
       const phi=Math.max(0,i-crown)/(rows-crown)*Math.PI/2
-      const rise=Math.min(1,i/crown)
-      const f=.62*(upright ? rise**.67 : rise)+.38*sin(phi)
+      const f=.62*Math.min(1,i/crown)+.38*sin(phi)
       const w=cos(phi)*(.97+.016*cos(17*f+key)-.08*(1-f)**5)
       const row=Array.from({length:around},(_,j)=>{
-        // Stagger the contours and spend more of each upright ring on
-        // the exposed shoulders. The back is buried in the cliff.
-        const b=tau*(j+.5*i)/around
-        const a=upright ? b-.2*sin(b)+.13*sin(2*b) : b
+        const a=tau*(j+.5*i)/around
         const r=w*(1-.044*cos(4*a)+.039*sin(3*a+key)+.024*cos(2*a+key+f*3))
         const x=cos(a)*r,z=sin(a)*r
         const h=lo+f*(height*(1+.48*tilt*z+.035*x)+.018*x*z)
         const streak=sin(28*h+key+.52*x)
-        return point(u+rx*x*ca+rz*z*sa+lean*(f-.5),h,v+rz*z*ca-rx*x*sa,
+        const side=v+rz*z*ca-rx*x*sa
+        return point(u+rx*x*ca+rz*z*sa+lean*(f-.5),h,Math.sign(side)*clearPath(Math.abs(side)),
           .58+.21*f+.08*streak,.69+.31*f+.044*streak,.14)
       })
       if (!ring.length) cap(row,point(u-lean*.5,lo,v,.25,.5),true)
@@ -496,8 +561,8 @@ export function* sandstoneSteps(site: Site, plan: SlabPlan, ground: Ground, fine
   for (const s of [-1,1]) {
     const x=s>0 ? 3.13 : 3.19
     if (fine) {
-      worn(x,s*.67,.32,.35,-.43,s>0 ? .69 : .54,-.17,s*.21,s*.06,mobile?16:21,mobile?21:26)
-      worn(x+.22,s*.56,.23,.23,-.44,slope(x+.22)+.195,-.09,s*.18,s*.19,mobile?12:16,mobile?10:14)
+      remnant(s,x,false,mobile?16:21,mobile?21:26)
+      remnant(s,x+.22,true,mobile?12:16,mobile?10:14)
       const at=world(site,x+.45,s*.45), h=ground(at.x,at.z)-site.y
       worn(x+.45,s*.45,.24,.14,h-.075,h+.11,.03,.22,.24,mobile?11:14,mobile?4:5)
       yield
