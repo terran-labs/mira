@@ -558,17 +558,26 @@ export function parseSave(raw: unknown, size = buildTileSize()): BuildSave {
 
 const round = (v: number, places = 2): number => { const f = 10 ** places; return Math.round(v * f) / f }
 
+function roundedPiece(p: BuildPiece): BuildPiece {
+  return {
+    id: p.id, k: p.k, x: round(p.x), y: round(p.y), z: round(p.z), r: round(p.r, 4), s: round(p.s, 3), g: p.g,
+    ...(p.x2 !== undefined ? { x2: round(p.x2), y2: round(p.y2!), z2: round(p.z2!), g2: p.g2 ?? 1 } : {}),
+    ...(p.seed !== undefined ? { seed: p.seed } : {}),
+    ...(p.c ? { c: p.c } : {}),
+  }
+}
+
+/** Use the same numbers on either side of a reload. parseSave wraps a yaw of one turn or more. */
+export function pieceAsSaved(p: BuildPiece): BuildPiece {
+  const saved = roundedPiece(p), turn = Math.PI * 2
+  if (Math.abs(saved.r) < turn) return saved
+  const r = round(saved.r % turn, 4)
+  return { ...saved, r: Math.abs(r) < turn ? r : 0 }
+}
+
 /** The save as compact JSON, positions to the centimetre. */
 export function serializeSave(save: BuildSave): string {
-  return JSON.stringify({
-    v: 1, n: save.n,
-    pieces: save.pieces.map(p => ({
-      id: p.id, k: p.k, x: round(p.x), y: round(p.y), z: round(p.z), r: round(p.r, 4), s: round(p.s, 3), g: p.g,
-      ...(p.x2 !== undefined ? { x2: round(p.x2), y2: round(p.y2!), z2: round(p.z2!), g2: p.g2 ?? 1 } : {}),
-      ...(p.seed !== undefined ? { seed: p.seed } : {}),
-      ...(p.c ? { c: p.c } : {}),
-    })),
-  })
+  return JSON.stringify({ v: 1, n: save.n, pieces: save.pieces.map(roundedPiece) })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -734,10 +743,10 @@ export class PlacementCache {
 
   /** Geometry for the room's arch clearance, including a dome this client does not draw. */
   static geometry(piece: BuildPiece, world: BuildWorld): SpaceBasePlacement | null {
-    return new PlacementCache().island([piece], world)?.make() ?? null
+    return new PlacementCache().island([piece], world, true)?.make() ?? null
   }
 
-  private island(members: BuildPiece[], world: BuildWorld): { key: string; make(): SpaceBasePlacement } | null {
+  private island(members: BuildPiece[], world: BuildWorld, footprint = false): { key: string; make(): SpaceBasePlacement } | null {
     const first = members[0]
     const kind = pieceKind(first.k)!
     if (kind.form === 'base') {
@@ -769,7 +778,8 @@ export class PlacementCache {
       const dx = tileDelta(x, ox), dz = tileDelta(z, oz)
       return [dx * c - dz * s, y - oy, dx * s + dz * c]
     }
-    const depths = members.map(p => (p.g && pieceKind(p.k)!.make ? Math.round(fall(world, p, pieceRadius(p)) * 2) / 2 : 0))
+    // For a saved footprint use the foundation at its own foot. Only drawing extends it down the hill.
+    const depths = members.map(p => (!footprint && p.g && pieceKind(p.k)!.make ? Math.round(fall(world, p, pieceRadius(p)) * 2) / 2 : 0))
     const fuse = !!buildFuse.value
     const key = `i|${fuse ? 'f' : 'p'}|${origin.c ?? world.look}|` + members.map((p, i) =>
       `${seedOf(p)},${p.k},${p.x},${p.y},${p.z},${p.r},${p.s},${p.g},${p.x2 ?? ''},${p.y2 ?? ''},${p.z2 ?? ''},${p.g2 ?? ''},${depths[i]}`).join('|')

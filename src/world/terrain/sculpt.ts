@@ -63,7 +63,7 @@ export function pondCoversPad(data: Pick<TerrainData, 'layout' | 'size'>, x: num
 /** The bank above a pond, rise per metre: a vehicle drives out below about 0.45 (build.riverBankSlope). */
 const POND_BANK = 0.42
 /** How far from its centre a pond may cut that bank back, as a share of its radius. */
-const POND_REACH = 2.5
+export const POND_REACH = 2.5
 /** The deepest a pond may dig, m, or this share of its radius when that is more: past it, the ground is a cliff. */
 const POND_DIG = 10, POND_DIG_SHARE = 0.6
 /**

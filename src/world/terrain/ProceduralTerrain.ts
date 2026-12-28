@@ -1768,36 +1768,6 @@ export class ProceduralTerrain implements Terrain {
     }
     return this.worker
   }
-  /** Only the hand-shaped surface, independent of the ring. Reuse its sampler across placements. */
-  private unheld?: { data: TerrainData; ground: HeightSampler; drawn: HeightSampler }
-  private beforeArch() {
-    const data = this.data
-    if (!data.withoutArch) return null
-    if (this.unheld?.data !== data) {
-      const ground = new HeightSampler({ ...data, ...data.withoutArch })
-      this.unheld = { data, ground, drawn: new HeightSampler(data) }
-    }
-    return this.unheld
-  }
-
-  /** Compare the same terrain triangles on both clients, independent of ice, waves or LOD. */
-  archGroundChange(): ((x: number, z: number) => number) | undefined {
-    const pair = this.beforeArch()
-    if (pair) return (x, z) => Math.abs(pair.ground.heightAt(x, z) - pair.drawn.heightAt(x, z))
-  }
-
-  /** Seat the saved build on the player's own ground, including their own ponds and rivers. */
-  seatBeforeArch(x: number, z: number, bed = false): number | undefined {
-    const pair = this.beforeArch()
-    if (!pair) return undefined
-    const h = pair.ground.heightAt(x, z)
-    if (bed) return h === pair.drawn.heightAt(x, z) ? undefined : h
-    const water = this.madeWaterBelowIce(x, z, pair.ground.data, pair.ground)
-    if (h === pair.drawn.heightAt(x, z) && water === this.waterBelowIce(x, z)) return undefined
-    if (water <= h) return h
-    return waterSeaFrozen.value && this.data.settings.kind !== KIND_VOLCANIC ? water : water + 0.3
-  }
-
   /** The ground now standing, by name (handWork.ts): what a player's strokes and roads made of it. */
   private standing = ''
   madeWith(sculpt: readonly SculptStamp[], paths: PlayerPaths): boolean {
@@ -2920,8 +2890,8 @@ export class ProceduralTerrain implements Terrain {
     return level > sea && waterSeaFrozen.value && world.settings.kind !== KIND_VOLCANIC ? -Infinity : level
   }
 
-  private madeWaterBelowIce(x: number, z: number, world: TerrainData, ground = this.groundIn(world)): number {
-    const sea = this.seaHere(), wx = wrapCoord(x, world.size), wz = wrapCoord(z, world.size)
+  private madeWaterBelowIce(x: number, z: number, world: TerrainData): number {
+    const sea = this.seaHere(), ground = this.groundIn(world), wx = wrapCoord(x, world.size), wz = wrapCoord(z, world.size)
     let rivers = this.madeRivers
     if (rivers?.world !== world || rivers.sea !== sea) rivers = this.madeRivers = { world, sea, lines: waterRiverLines(world, ground, sea) }
     const seated = Boolean(world.settings.riverSeating) && !world.settings.waterwaysV2
@@ -3345,10 +3315,6 @@ export class ProceduralTerrain implements Terrain {
    * grounds (#993), so two players could have disagreed where it stands.
    */
   private settleGround(holes?: SerializedRealHoleState | null): void {
-    if (this.unheld) {
-      if (this.madeRivers?.world === this.unheld.ground.data) this.madeRivers = null
-      this.unheld = undefined
-    }
     if (holes) adoptRealHoleState(this.data, holes)
     else applyRealHoleOpenings(this.data)
     // Fire replaces the old snags and crystal props, including their tree colliders.

@@ -99,14 +99,20 @@ function seatsOf(p: BuildPiece, surface: Surface): Clearance {
  * that touch the ground nowhere are not in it. Two that cannot be told apart, from a save older than
  * seeds, are not in it either: they stay at their heights rather than take each other's.
  */
-export function takeSeats(pieces: readonly BuildPiece[], known: Seats | null, ground: string, surface: Surface): Seats {
+export function takeSeats(pieces: readonly BuildPiece[], known: Seats | null, ground: string, surface: Surface, visible?: ReadonlySet<BuildPiece>): Seats {
   const at = new Map<string, Clearance>(), heights = new Map<string, number>(), alike = new Set<string>()
   for (const p of pieces) {
     if (!p.g && !p.g2) continue
     const place = placeOf(p), y = heights.get(place)
     if (y !== undefined) { if (y !== p.y) alike.add(place); continue }
     heights.set(place, p.y)
-    const [a, b] = known?.at.get(place) ?? seatsOf(p, surface).map((seat, end) => seat === null || seat === undefined ? null : round((end ? p.y2! : p.y) - seat))
+    // Keep an old clearance under a hidden piece through a stroke. Never measure a new one there.
+    const old = known?.at.get(place)
+    if (visible && !visible.has(p)) {
+      if (old) at.set(place, old)
+      continue
+    }
+    const [a, b] = (known?.ground === ground ? old : undefined) ?? seatsOf(p, surface).map((seat, end) => seat === null || seat === undefined ? null : round((end ? p.y2! : p.y) - seat))
     at.set(place, isSpan(p) ? [a, b ?? null] : [a])
   }
   for (const place of alike) at.delete(place)

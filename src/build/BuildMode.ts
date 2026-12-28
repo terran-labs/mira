@@ -55,12 +55,13 @@ import { blockedByVehicle, clearArrival, movedFrom, piecesToHold } from './vehic
 import { MADE_WITH_NOTHING, reshapeAsk, type MadeWith } from './reshapeAsk'
 import { bedHeight, brushwork, carriedBy, keepSeats, readSeats, reseated, reseatedToo, seatHeight, takeSeats, type Seats } from './seating'
 import './build-mode.css'
-import { ARCH_WAY_OPEN, inArchWay, pieceInArchWay, standingByArch } from '../world/arch/archPieces'
+import { HOLD_FADE } from '../world/terrain/heldGround'
+import { ARCH_WAY_OPEN, inArchWay, pieceInArchWay, restsOnHidden, standingByArch, type ArchEdits } from '../world/arch/archPieces'
 import type { ArchSite } from '../world/arch/contract'
 import { setDryPockets } from '../world/water/dryPocket'
 import { waterWaveHeight } from '../world/water/params'
 import {
-  MAX_PIECES, PIECE_GROUPS, PIECE_KINDS, PlacementCache, buildFuse, clampScale, parseSave, pieceCenter, pieceFootprint, pieceKind, pieceRadius, pieceTops,
+  MAX_PIECES, PIECE_GROUPS, PIECE_KINDS, PlacementCache, buildFuse, clampScale, parseSave, pieceAsSaved, pieceCenter, pieceFootprint, pieceKind, pieceRadius, pieceTops,
   piecesCount, previewPlan, serializeSave, spanAllowed, SEABED, seabedDepthNeeded, seabedDome, seabedPockets,
   type BuildPiece, type BuildWorld, type FinishId, type PieceGroup, type PieceKind,
 } from './playerBase'
@@ -75,9 +76,8 @@ export interface BuildHost {
   groundHeld?(x: number, z: number): boolean
   /** Where this world's arch stands, or null: nothing is built in the way through it (arch/archPieces.ts). Absent: there is none. */
   arch?(): ArchSite | null
-  /** Absolute change in ground height from holding the way clear, and the original seating surface. */
-  archGroundChange?(): ((x: number, z: number) => number) | undefined
-  seatBeforeArch?(x: number, z: number, bed?: boolean): number | undefined
+  /** Grid spacing and the courses drawn from this world's saved river sources. */
+  archTerrain?(): ArchEdits['terrain']
   /** The liquid at a point, and where it stands without its waves. Absent: no seabed dome is offered. */
   liquidKindAt?(x: number, z: number): 'water' | 'lava' | null
   liquidLevelAt?(x: number, z: number): number
@@ -566,7 +566,7 @@ export class BuildMode {
     // What this player took away stood with some of these: it comes back at the height they are at now.
     if (half === 'p' && now.size) {
       const moved = new Map([...gone].filter(item => now.has(idOf(item))).map(item => [item as BuildPiece, now.get(idOf(item)) as BuildPiece]))
-      this.liftSteps(reseatedToo(this.taken(), [...moved.keys()], moved, null, this.underneath))
+      this.liftSteps(reseatedToo(this.clearOfArch(this.taken()), this.clearOfArch([...moved.keys()]), moved, null, this.underneath))
     }
   }
 
@@ -719,7 +719,8 @@ export class BuildMode {
     this.seats ??= readSeats(this.key)
     if (!this.grounded) return
     const ground = brushwork(this.now.s, this.now.r)
-    this.seats = takeSeats([...this.now.p, ...this.taken()], this.seats?.ground === ground ? this.seats : null, ground, this.underneath)
+    const all = [...this.now.p, ...this.taken()], visible = this.clearOfArch(all)
+    this.seats = takeSeats(all, this.seats, ground, this.underneath, visible === all ? undefined : new Set(visible))
     keepSeats(this.key, this.seats)
   }
 
@@ -733,8 +734,9 @@ export class BuildMode {
     if ((!ground && !this.fresh && this.seats) || !this.grounded) return false
     this.fresh = false
     const seats = this.seats ??= readSeats(this.key)
-    const moved = ground && seats?.ground === brushwork(this.now.s, this.now.r) ? reseated(this.now.p, seats, this.underneath) : null
-    if (moved) this.liftSteps(new Map([...moved, ...reseatedToo(this.taken(), this.now.p, moved, seats, this.underneath)]))
+    const standing = this.clearOfArch(this.now.p)
+    const moved = ground && seats?.ground === brushwork(this.now.s, this.now.r) ? reseated(standing, seats, this.underneath) : null
+    if (moved) this.liftSteps(new Map([...moved, ...reseatedToo(this.clearOfArch(this.taken()), standing, moved, seats, this.underneath)]))
     if (moved?.size) {
       this.lifted = moved
       if (this.live) this.host.room!.lift(this.key, moved)
@@ -846,7 +848,17 @@ export class BuildMode {
    */
   private clearOfArch(pieces: readonly BuildPiece[]): readonly BuildPiece[] {
     const arch = this.host.arch?.()
-    return arch ? standingByArch(arch, pieces, this.world(), this.size, this.host.archGroundChange?.()) : pieces
+    return arch && pieces.length ? standingByArch(arch, pieces, this.world(), this.size, this.archEdits()) : pieces
+  }
+
+  private archEdits(): ArchEdits {
+    return { sculpt: this.now.s, paths: this.now.r, terrain: this.host.archTerrain?.() }
+  }
+
+  private inWay(arch: ArchSite, piece: BuildPiece): boolean {
+    if (pieceInArchWay(arch, piece, this.world(), this.size, this.archEdits())) return true
+    if (piece.g || piece.g2 || this.mayStand.length === this.now.p.length) return false
+    return restsOnHidden(piece, this.now.p.filter(p => !this.mayStand.includes(p)).map(pieceAsSaved), this.size)
   }
 
   private refuse(text: string): void {
@@ -1001,12 +1013,7 @@ export class BuildMode {
   }
 
   /** What a piece stands on: the ground or the water over it, and for a seabed dome the sea's floor. */
-  private readonly drawnSurface = (x: number, z: number, bed?: boolean): number => bed ? this.host.heightAt(x, z) : this.surface(x, z)
-  private readonly savedSurface = (x: number, z: number, bed?: boolean): number =>
-    this.host.seatBeforeArch?.(x, z, bed) ?? this.drawnSurface(x, z, bed)
-
-  /** Neither making a seat nor following one can take a height from the ring's bank. */
-  private get underneath() { return this.host.arch?.() ? this.savedSurface : this.drawnSurface }
+  private readonly underneath = (x: number, z: number, bed?: boolean): number => bed ? this.host.heightAt(x, z) : this.surface(x, z)
 
   private pick(groundOnly = false): Hit | null {
     const p = this.pointer
@@ -1084,14 +1091,15 @@ export class BuildMode {
 
   /** The piece that would be built where the cursor is, or null when nothing can be. */
   private propose(hit: Hit | null): BuildPiece | null {
-    const piece = this.proposeAt(hit)
+    const arch = this.host.arch?.(), proposed = this.proposeAt(hit)
+    let piece = arch && proposed ? pieceAsSaved(proposed) : proposed
+    if (piece && piece.x2 !== undefined && !spanAllowed(piece.x, piece.y, piece.z, piece.x2, piece.y2!, piece.z2!)) piece = null
     // Someone just joined and has not said where they are: no solid appears until they have, or
     // it could be set down around them (the guard below can only count vehicles it knows of).
     this.awaitingGuest = !!piece && this.host.arriving?.() === true
     this.parkedUnder = !!piece && !this.awaitingGuest && this.blockedByVehicle(piece)
     if (this.parkedUnder || this.awaitingGuest) return null
-    const arch = this.host.arch?.()
-    this.rule = piece && (this.roomRule(piece) ?? (arch && pieceInArchWay(arch, piece, this.world(), this.size, this.host.archGroundChange?.())
+    this.rule = piece && (this.roomRule(piece) ?? (arch && this.inWay(arch, piece)
       ? ARCH_WAY_OPEN : this.guestRule('p', piece)))
     return this.rule ? null : piece
   }
@@ -1129,7 +1137,7 @@ export class BuildMode {
   /** The same for the brush in hand at a point. */
   private brushRule(x: number, z: number): string | null {
     const arch = this.host.arch?.()
-    if (arch && inArchWay(arch, x, z, this.size)) return ARCH_WAY_OPEN
+    if (arch && inArchWay(arch, x, z, this.size, 'scatter' in this.brush ? 0 : HOLD_FADE)) return ARCH_WAY_OPEN
     if (!this.guest) return null
     if (this.brush.path === 'road') return this.guestRule('r', [x, z, x, z], !this.paths.drawing)
     if (this.brush.path) return this.guestRule('r', [x, z])
@@ -1239,7 +1247,6 @@ export class BuildMode {
       const end = this.spanEnd(hit)
       const far = { ...end, x: nearestImage(end.x, this.spanStart.x, this.size), z: nearestImage(end.z, this.spanStart.z, this.size) }
       const a = this.edge(this.spanStart, far), b = this.edge(far, this.spanStart)
-      if (!spanAllowed(a.x, a.y, a.z, b.x, b.y, b.z)) return null
       return { ...base, r: 0, x: a.x, y: a.y, z: a.z, g: a.g, x2: b.x, y2: b.y, z2: b.z, g2: b.g }
     }
     if (kind.form === 'base') {

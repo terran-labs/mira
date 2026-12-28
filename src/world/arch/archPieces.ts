@@ -9,12 +9,16 @@
  *    out of what stands (BuildMode.standing). It is then neither drawn nor solid, so nobody sees a
  *    wall and drives through it. The build keeps it, and it stands again when the arch goes.
  *
- * The way includes any part of the bank where the arch changed the player's ground.
- * A deck or bridge can put columns down from any height.
+ * The bank stays open except where a player's ground edit reaches the piece. On sea ice
+ * the arch can close a lead even where nobody dug. Ordinary seating follows the ice there.
  */
 import { wrapDelta } from '../../../shared/wrap'
-import { SKIRT_LIP, SKIRT_MAX_DEPTH, SKIRT_SPREAD, onPieceTop, pieceCenter, pieceFootprint, pieceKind, pieceRadius, pieceTops, PlacementCache, type BuildPiece, type BuildWorld } from '../../build/playerBase'
-import { MOVED, seatHeight } from '../../build/seating'
+import { SKIRT_LIP, SKIRT_MAX_DEPTH, SKIRT_SPREAD, onPieceTop, pieceCenter, pieceAsSaved, pieceKind, pieceRadius, pieceTops, PlacementCache, type BuildPiece, type BuildWorld } from '../../build/playerBase'
+import type { TerrainData } from '../terrain/generate'
+import { HOLD_FADE } from '../terrain/heldGround'
+import { MIN_POND, POND_REACH, SCULPT, type SculptStamp } from '../terrain/sculpt'
+import { RIVER_BANK_REACH, RIVER_WET_SHARE, type PlayerPaths } from '../terrain/playerPaths'
+import { ROAD_FLAT_HALF, ROAD_SHOULDER } from '../terrain/roadConstants'
 import { spaceBaseSolids } from '../architecture/baseFootprint'
 import { archClearingDiscs } from './archClearing'
 import type { ArchSite } from './contract'
@@ -42,58 +46,81 @@ export function inArchWay(site: ArchSite, x: number, z: number, size: number, ra
   return wayOf(site).discs.some(d => Math.hypot(wrapDelta(x, d.x, size), wrapDelta(z, d.z, size)) < radius + d.radius)
 }
 
-/**
- * True when a piece's body, seen from above, reaches into the way through the arch. The body is its
- * decks, ramps, walls and foundations where they really stand, not the circle round the piece: a whole
- * base beside the way stays though its circle touches. `size` is the side of the wrapping world (0: none).
- */
-export function pieceInArchWay(site: ArchSite, piece: BuildPiece, world: BuildWorld, size: number, change?: GroundChange): boolean {
-  if (!pieceKind(piece.k)) return false
-  if (change && changedUnder(piece, change)) return true
-  const { reach } = wayOf(site), [ax, , az] = site.pose.p, at = pieceCenter(piece)
-  // Nearly every piece is far from the arch, and costs one distance.
-  if (Math.hypot(wrapDelta(at.x, ax, size), wrapDelta(at.z, az, size)) > reach + pieceRadius(piece) + BODY_PAST_RADIUS) return false
-  const placement = PlacementCache.geometry(piece, world)
-  return !!placement && spaceBaseSolids(placement).some(b => inArchWay(site, b.x, b.z, size, b.r))
+/** Saved brushes and road lines, plus the actual courses made from the saved river sources. */
+export interface ArchEdits {
+  sculpt: readonly SculptStamp[]
+  paths: PlayerPaths
+  terrain?: Pick<TerrainData, 'cell' | 'lava'>
 }
 
-type GroundChange = (x: number, z: number) => number
+type Disc = { x: number; z: number; r: number }
 
-/** Sample the change itself across the footprint. A high corner can mask a pit below the other side. */
-function changedUnder(piece: BuildPiece, change: GroundChange): boolean {
-  const f = pieceFootprint(piece)
-  if (!f) return false
-  const dx = f.x2 - f.x, dz = f.z2 - f.z
-  const steps = Math.ceil(Math.hypot(dx, dz) / f.r)
-  for (let i = 0; i <= steps; i++) {
-    const t = steps ? i / steps : 0
-    if (seatHeight(f.x + t * dx, f.z + t * dz, f.r, false, change) > MOVED) return true
+/** Distance to the whole stroke, including the short way across a tile seam. */
+function editReaches(d: Disc, edits: ArchEdits, size: number): boolean {
+  const { sculpt, paths, terrain } = edits
+  const r = d.r + (terrain?.cell ?? 4)
+  const near = (x: number, z: number, width: number) =>
+    Math.hypot(wrapDelta(x, d.x, size), wrapDelta(z, d.z, size)) <= r + width
+  const leg = (x: number, z: number, x2: number, z2: number, width: number) => {
+    const dx = wrapDelta(x, x2, size), dz = wrapDelta(z, z2, size)
+    const px = wrapDelta(x + dx / 2, d.x, size), pz = wrapDelta(z + dz / 2, d.z, size)
+    const t = Math.max(-0.5, Math.min(0.5, (px * dx + pz * dz) / (dx * dx + dz * dz || 1)))
+    return Math.hypot(px - t * dx, pz - t * dz) <= r + width
   }
-  return false
+  // landStore saves brush positions and radii to tenths of a metre.
+  const tenth = (v: number) => Math.round(v * 10) / 10
+  for (const s of sculpt) {
+    const radius = tenth(s.r)
+    if (near(tenth(s.x), tenth(s.z), s.t === SCULPT.pond ? Math.max(MIN_POND, radius) * POND_REACH : radius)) return true
+  }
+  for (const line of paths.r) for (let i = 2; i < line.length; i += 2) {
+    if (leg(line[i - 2], line[i - 1], line[i], line[i + 1], ROAD_FLAT_HALF + ROAD_SHOULDER)) return true
+  }
+  if (!terrain || !paths.s.length) return false
+  for (const river of terrain.lava.rivers) {
+    if (!river.player) continue
+    const width = river.width / (2 * RIVER_WET_SHARE) + RIVER_BANK_REACH
+    for (let i = 1; i < river.points.length; i++) {
+      const a = river.points[i - 1], b = river.points[i]
+      if (leg(a.x, a.z, b.x, b.z, width)) return true
+    }
+  }
+  return terrain.lava.pools.some(p => p.player && near(p.x, p.z, p.radius))
 }
 
-/**
- * Resolve support from the complete save on each build change. Grounded pieces stand on their
- * own. Only pieces which have lost every supporting top to this arch go with a hidden foundation.
- * A floating piece which already had no support belongs to the player as they left it.
- */
-export function standingByArch(site: ArchSite, pieces: readonly BuildPiece[], world: BuildWorld, size: number, change?: GroundChange): readonly BuildPiece[] {
-  const hidden = new Set(pieces.filter(p => pieceInArchWay(site, p, world, size, change)))
-  if (!hidden.size) return pieces
-  const tops = pieces.map(pieceTops)
-  const supports = new Map<BuildPiece, BuildPiece[]>()
-  for (const p of pieces) {
-    if (hidden.has(p) || p.g || p.g2) continue
-    const span = p.x2 !== undefined
-    const below = pieces.filter((q, j) => q !== p && (
-      ((span || q.y < p.y) && onPieceTop(tops[j], p.x, p.y, p.z, size, span ? 3 : 1)) ||
-      (span && onPieceTop(tops[j], p.x2!, p.y2!, p.z2!, size, 3))))
-    if (below.length) supports.set(p, below)
-  }
-  // Every supporting floor is below its load. A span has no top, so it comes last.
+/** One decision for the piece in hand, the saved build and a room's copy. */
+export function pieceInArchWay(site: ArchSite, piece: BuildPiece, world: BuildWorld, size: number, edits?: ArchEdits): boolean {
+  const p = pieceAsSaved(piece)
+  const { reach } = wayOf(site), [ax, , az] = site.pose.p, at = pieceCenter(p)
+  if (Math.hypot(wrapDelta(at.x, ax, size), wrapDelta(at.z, az, size)) > reach + HOLD_FADE + pieceRadius(p) + BODY_PAST_RADIUS) return false
+  if (!pieceKind(p.k)) return false
+  const placement = PlacementCache.geometry(p, world)
+  if (!placement) return false
+  const body = spaceBaseSolids(placement)
+  if (body.some(b => inArchWay(site, b.x, b.z, size, b.r))) return true
+  return !!edits && body.some(b => inArchWay(site, b.x, b.z, size, b.r + HOLD_FADE)) && body.some(b => editReaches(b, edits, size))
+}
+
+/** One hidden deck takes everything resting on it, even if there is another top at that level. */
+export function restsOnHidden(p: BuildPiece, hidden: readonly BuildPiece[], size: number): boolean {
+  if (p.g || p.g2) return false
+  const span = p.x2 !== undefined
+  return hidden.some(q => {
+    const tops = pieceTops(q)
+    return ((span || q.y < p.y) && onPieceTop(tops, p.x, p.y, p.z, size, span ? 3 : 1))
+      || (span && onPieceTop(tops, p.x2!, p.y2!, p.z2!, size, 3))
+  })
+}
+
+/** Work from the ground up. Spans have no top, so they come last. Return the original objects for ownership and undo. */
+export function standingByArch(site: ArchSite, pieces: readonly BuildPiece[], world: BuildWorld, size: number, edits?: ArchEdits): readonly BuildPiece[] {
+  const out = new Set(pieces.filter(p => pieceInArchWay(site, p, world, size, edits)))
+  if (!out.size) return pieces
+  const hidden = [...out].map(pieceAsSaved)
   const order = (p: BuildPiece) => p.x2 === undefined ? p.y : Infinity
-  for (const [p, below] of [...supports].sort(([a], [b]) => order(a) - order(b))) {
-    if (below.every(q => hidden.has(q))) hidden.add(p)
+  for (const piece of pieces.filter(p => !p.g && !p.g2 && !out.has(p)).sort((a, b) => order(a) - order(b))) {
+    const p = pieceAsSaved(piece)
+    if (restsOnHidden(p, hidden, size)) { hidden.push(p); out.add(piece) }
   }
-  return pieces.filter(p => !hidden.has(p))
+  return pieces.filter(p => !out.has(p))
 }

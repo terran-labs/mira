@@ -71,7 +71,7 @@ export const archSeatKey = ({ recipe, sea }: ArchSeat): string => `${recipe}:${s
 
 /** Find the site before any player passes. The worker receives only the recipe and sea. */
 export function archOnPlanet(seat: ArchSeat): NonNullable<GenerateOptions['arch']> {
-  return { key: archSeatKey(seat), finish: asPlayed, find: (planet): ArchSite => archSite(archGroundOf(asPlayed(planet), seat.sea), seat.recipe, planet.seed) }
+  return { key: archSeatKey(seat), find: (planet): ArchSite => archSite(archGroundOf(asPlayed(planet), seat.sea), seat.recipe, planet.seed) }
 }
 
 /**

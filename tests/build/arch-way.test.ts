@@ -14,13 +14,13 @@ import { Room } from '../../server/room'
 import { buildEveryone } from '../../shared/buildState'
 import { params } from '../../shared/params'
 import { saveLand } from '../../src/build/landStore'
-import { MOVED } from '../../src/build/seating'
-import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
+import { NO_PATHS, RIVER_BANK_REACH, RIVER_WET_SHARE } from '../../src/world/terrain/playerPaths'
+import { ROAD_FLAT_HALF, ROAD_SHOULDER } from '../../src/world/terrain/roadConstants'
 import type { TerrainData } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { SCULPT, parseSculpt, sculptPass, type SculptStamp } from '../../src/world/terrain/sculpt'
 import { BuildMode, type BuildHost } from '../../src/build/BuildMode'
-import { PIECE_KINDS, PlacementCache, pieceRadius, STOREY, seabedDome, serializeSave, type BuildPiece } from '../../src/build/playerBase'
+import { PIECE_KINDS, PlacementCache, SKIRT_LIP, SKIRT_MIN_DEPTH, SKIRT_SPREAD, parseSave, pieceAsSaved, pieceRadius, STOREY, seabedDome, serializeSave, type BuildPiece } from '../../src/build/playerBase'
 import { RoomBuild } from '../../src/build/roomBuild'
 import { RAPIER, createWorld, initPhysics } from '../../src/core/physics'
 import { archClearingDiscs } from '../../src/world/arch/archClearing'
@@ -63,6 +63,7 @@ class El {
   getBoundingClientRect() { return { left: 0, top: 0, width: 1, height: 1 } }
 }
 interface Inside {
+  grid: boolean; brush: { kind: number; name: string }; now: { s: readonly SculptStamp[] }
   put(half: 's', next: readonly SculptStamp[]): boolean
   hint: El; primary: El; tool: string; choose(kind: unknown): void; pickUp(tool: string): void
   pick: () => unknown; pointer: { x: number; y: number }; standing(): readonly BuildPiece[]
@@ -92,11 +93,7 @@ const spire = (id: number, x: number, y: number): BuildPiece => ({ ...pad(id, AX
 
 function groundPair(strokes: readonly SculptStamp[]) {
   const saved = dug(null, strokes), drawn = dug(ARCH, strokes)
-  if (strokes.length) drawn.data.withoutArch = { heights: saved.data.heights, lava: saved.data.lava }
-  const terrain = Object.assign(Object.create(ProceduralTerrain.prototype), {
-    data: drawn.data, seaHere: () => -Infinity, waterBelowIce: () => -Infinity,
-  }) as ProceduralTerrain
-  return { saved, drawn, terrain }
+  return { saved, drawn }
 }
 
 interface Reload {
@@ -104,7 +101,7 @@ interface Reload {
   strokes: readonly SculptStamp[]
 }
 
-function player(mine: Stands, saved: readonly BuildPiece[] = [], arch: () => ArchSite | null = () => null, reload?: Reload) {
+function player(mine: Stands, saved: readonly BuildPiece[] = [], arch: () => ArchSite | null = () => null, reload?: Reload, iceLead = false) {
   const own = { store: new Map(reload?.store ?? new Map<string, string>()), frames: [] as (() => void)[] }
   if (saved.length) own.store.set(`mira.build.v1:${KEY}`, serializeSave({ v: 1, n: 90, pieces: saved }))
   const on = <T>(run: () => T): T => { const was = page; page = own; try { return run() } finally { page = was } }
@@ -119,9 +116,9 @@ function player(mine: Stands, saved: readonly BuildPiece[] = [], arch: () => Arc
   let net: ReturnType<typeof joinRoom> | null = null
   const host: BuildHost = {
     canvas: new El() as never, camera: new THREE.PerspectiveCamera(), room: copy,
-    archGroundChange: () => pair?.terrain.archGroundChange(),
-    seatBeforeArch: (x, z, bed) => pair?.terrain.seatBeforeArch(x, z, bed),
-    heightAt: (x, z) => pair ? (now.arch() ? pair.drawn : pair.saved).heightAt(x, z) : now.ground, liquidHeightAt: () => -Infinity, look: () => 0, worldKey: () => KEY, playing: () => true, touch: () => false,
+    archTerrain: () => pair?.drawn.data,
+    heightAt: (x, z) => iceLead ? (now.arch() ? 60 : 45) : pair ? (now.arch() ? pair.drawn : pair.saved).heightAt(x, z) : now.ground,
+    liquidHeightAt: () => iceLead && !now.arch() ? 60 : -Infinity, look: () => 0, worldKey: () => KEY, playing: () => true, touch: () => false,
     setPlayerBases: placements => { now.placements = placements; mine.system.setPlayerBases(placements) },
     setPreview: p => { now.preview = p }, movePreview: (x, _y, z) => { now.at = [x, z] },
     onWorldRebuilt: run => { rebuilt.push(run); return () => {} }, card: () => {}, cardOpen: () => now.open,
@@ -443,17 +440,16 @@ describe('the ground and supports the arch takes', () => {
   })
 
   it('refuses a spire over the changed bank just as it hides one there, but leaves natural ground open', () => {
-    const at = AX + 30, strokes = [pit(30)], { drawn, saved, terrain } = groundPair(strokes)
+    const at = AX + 30, strokes = [pit(30)], { drawn, saved } = groundPair(strokes)
     const piece = { ...spire(1, 30, saved.heightAt(at, AZ)), g: 1 as const }
     const me = player(worlds[0], [piece], () => ARCH, { store: new Map(), strokes })
     me.wait(6000); me.pointSpire(at)
     const empty = player(worlds[1], [], () => ARCH, { store: new Map(), strokes: [] })
     empty.pointSpire(at)
-    expect(drawn.heightAt(at, AZ) - saved.heightAt(at, AZ)).toBeGreaterThan(MOVED)
+    expect(drawn.heightAt(at, AZ) - saved.heightAt(at, AZ)).toBeGreaterThan(0)
     expect(pieceInArchWay(ARCH, piece, WORLD, SIZE)).toBe(false)
-    const away = groundPair([pit(250)])
-    expect(pieceInArchWay(ARCH, piece, WORLD, SIZE, away.terrain.archGroundChange())).toBe(false)
-    expect(pieceInArchWay(ARCH, piece, WORLD, SIZE, terrain.archGroundChange())).toBe(true)
+    expect(pieceInArchWay(ARCH, piece, WORLD, SIZE, { sculpt: [pit(250)], paths: NO_PATHS })).toBe(false)
+    expect(pieceInArchWay(ARCH, piece, WORLD, SIZE, { sculpt: strokes, paths: NO_PATHS })).toBe(true)
     expect(me.inside.standing()).toEqual([])
     expect(me.inside.hint.textContent).toBe(ARCH_WAY_OPEN)
     expect(me.inside.primary.disabled).toBe(true)
@@ -464,7 +460,97 @@ describe('the ground and supports the arch takes', () => {
     expect(empty.inside.standing()).toHaveLength(1)
   })
 
-  it('takes a spire with the deck under it, including a stack with no other support', () => {
+  it('seats a spire over a closing ice lead and returns it to the saved water height when it opens', () => {
+    const piece = { ...spire(1, 33, 60.3), g: 1 as const }
+    const me = player(worlds[0], [piece], () => null, undefined, true)
+    const saved = me.store.get(`mira.build.v1:${KEY}`)
+    me.turn(ARCH)
+    expect(me.inside.standing().map(p => p.y)).toEqual([60])
+    me.turn(null)
+    expect(me.inside.standing().map(p => p.y)).toEqual([60.3])
+    expect(me.store.get(`mira.build.v1:${KEY}`)).toBe(saved)
+  })
+
+  it('keeps a piece over a hidden Halo deck out even if a visible deck supports it', () => {
+    const halo = { ...terrace(1, 30), k: 'ring' }, support = terrace(2, 46)
+    const beacon = spire(3, 34, GROUND + STOREY)
+    expect(ids(standingByArch(ARCH, [beacon, support, halo], WORLD, SIZE))).toEqual([2])
+  })
+
+  it('catches a brush between samples and rounds the pad before preview, placement and reload', () => {
+    const strokes = [{ ...pit(21.6), z: AZ + 5, r: 10 }]
+    const me = player(worlds[0], [], () => ARCH, { store: new Map(), strokes })
+    me.inside.grid = false
+    for (const [x, z] of [[53.5, 1.2], [53.504, 1]]) {
+      me.aim(AX + x, AZ + z)
+      expect(me.inside.hint.textContent).toBe(ARCH_WAY_OPEN)
+      expect(me.inside.primary.disabled).toBe(true)
+      me.act()
+      expect(me.mode.pieces).toHaveLength(0)
+    }
+    me.aim(AX + 53.51, AZ + 1)
+    me.act()
+    expect(me.inside.standing()).toHaveLength(1)
+    const saved = [pad(1, AX + 53.504, AZ + 1), pad(2, AX + 53.51, AZ + 1)]
+    const loaded = player(worlds[1], saved, () => ARCH, { store: new Map(), strokes })
+    expect(ids(loaded.inside.standing())).toEqual([2])
+  })
+
+  it('includes a grid cell beyond the road shoulder and riverbank without reading any heights', () => {
+    const world = { look: 0, ground: (): number => { throw new Error('sampled ground') } }
+    const piece = pad(1, BESIDE, AZ), cell = 4, half = 6
+    const road = (x: number) => pieceInArchWay(ARCH, piece, world, SIZE, {
+      sculpt: [], paths: { v: 1, r: [[x, AZ - 100, x, AZ + 100]], s: [] },
+    })
+    const river = (x: number) => {
+      const course = { player: true, width: half * 2 * RIVER_WET_SHARE, points: [{ x, z: AZ - 100 }, { x, z: AZ + 100 }] }
+      const terrain = { cell, lava: { rivers: [course], pools: [] } } as unknown as TerrainData
+      return pieceInArchWay(ARCH, piece, world, SIZE, { sculpt: [], paths: { v: 1, r: [], s: [[x, AZ - 100]] }, terrain })
+    }
+    const edge = BESIDE + pieceRadius(piece) + SKIRT_LIP + SKIRT_MIN_DEPTH * SKIRT_SPREAD
+    const shoulder = edge + ROAD_FLAT_HALF + ROAD_SHOULDER
+    const bank = edge + half + RIVER_BANK_REACH
+    expect(road(shoulder + cell / 2)).toBe(true)
+    expect(road(shoulder + cell * 2)).toBe(false)
+    expect(river(bank + cell / 2)).toBe(true)
+    expect(river(bank + cell * 2)).toBe(false)
+  })
+
+  it('does not let Level ground copy a bank height into a stroke', () => {
+    const strokes = [pit(30)]
+    const me = player(worlds[0], [], () => ARCH, { store: new Map(), strokes })
+    me.inside.brush = { kind: SCULPT.level, name: 'Level ground' }
+    me.aim(AX + 30, AZ, 'land')
+    expect(me.inside.hint.textContent).toBe(ARCH_WAY_OPEN)
+    expect(me.inside.primary.disabled).toBe(true)
+    me.act()
+    expect(me.inside.now.s).toEqual(strokes)
+    me.aim(AX + 50, AZ, 'land')
+    expect(me.inside.primary.disabled).toBe(false)
+  })
+
+  it('answers alike before and after a save for several hundred pieces around the arch', () => {
+    let seed = 731
+    const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
+    const edits = { sculpt: [pit(30)], paths: NO_PATHS }
+    const kinds = PIECE_KINDS
+    const question = (p: BuildPiece) => pieceInArchWay(ARCH, p, WORLD, SIZE, edits)
+    const answers = new Set<boolean>()
+    for (let i = 0; i < 400; i++) {
+      const x = AX + random() * 180 - 90, z = AZ + random() * 180 - 90
+      const kind = kinds[Math.floor(random() * kinds.length)]
+      const span = kind.form === 'span' ? { x2: x + 30, y2: GROUND, z2: z, g2: 1 as const } : {}
+      const p = { ...pad(1, x, z), ...span, k: kind.id, r: random() * 32 - 16, s: 0.6 + random() * 1.2, seed }
+      const saved = parseSave(JSON.parse(serializeSave({ v: 1, n: 2, pieces: [p] })), SIZE).pieces[0]
+      const answer = question(p)
+      answers.add(answer)
+      expect(pieceAsSaved(saved).r).toBe(pieceAsSaved(p).r)
+      expect(question(saved), p.k).toBe(answer)
+    }
+    expect(answers.size).toBe(2)
+  })
+
+  it('takes a spire and the stack above a hidden deck, even with another deck below', () => {
     const base = terrace(1, 20)
     const top = spire(2, 30, GROUND + STOREY)
     const middle = { ...terrace(3, 33), s: 0.6, y: GROUND + STOREY, g: 0 as const }
@@ -473,8 +559,8 @@ describe('the ground and supports the arch takes', () => {
     const standing = (...pieces: BuildPiece[]) => ids(standingByArch(ARCH, pieces, WORLD, SIZE))
     expect(standing(base, top)).toEqual([])
     expect(standing(last, middle, base)).toEqual([])
-    expect(standing(base, middle, last, other)).toEqual([3, 4, 5])
-    expect(standing(base, top, other)).toEqual([2, 5])
+    expect(standing(base, middle, last, other)).toEqual([5])
+    expect(standing(base, top, other)).toEqual([5])
   })
 })
 

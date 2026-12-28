@@ -298,6 +298,10 @@ function rimLow(g: Grid, x: number, z: number, radius: number, skip?: (x: number
 const POND_EDGE_SLACK = 0.05
 const MIN_POND = 8
 
+/** The river cuts this far past its waterline. Its drawn ribbon is a little narrower. */
+export const RIVER_BANK_REACH = 40
+export const RIVER_WET_SHARE = 0.9
+
 /**
  * Keep a pond inside its basin, measured on the ground as finally carved: the still surface is
  * drawn as a flat disc out to its radius (water/surface.ts buildStillSurface), so wherever the
@@ -378,8 +382,8 @@ function layRiver(data: TerrainData, sx: number, sz: number, tuning: PathTuning)
   // lavaSurfaceAt reports and a vehicle floats on. Near a vertex that is the segment upstream, up
   // to half a river width of fall above the closest one (0.16 m on that slope), so the floor is
   // measured down from it: a ford is FORD_DEPTH under the water a wheel meets, not under a line.
-  const reach = half + 40
-  const wet = half * 0.9
+  const reach = half + RIVER_BANK_REACH
+  const wet = half * RIVER_WET_SHARE
   const best = new Map<number, { d: number; s: number; top: number }>()
   visitNearWrapped(g, points, reach, (i, d, seg, t) => {
     const a = points[seg], b = points[seg + 1]
@@ -401,7 +405,7 @@ function layRiver(data: TerrainData, sx: number, sz: number, tuning: PathTuning)
   for (const p of points) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z) }
   const river: LavaRiver = {
     points,
-    width: 2 * half * 0.9,
+    width: 2 * half * RIVER_WET_SHARE,
     pool,
     drops: findDrops(points),
     seaMouth: course.end === 'sea' ? true : undefined,
