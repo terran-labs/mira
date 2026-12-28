@@ -799,8 +799,8 @@ export const entryTapPipelines = defineParam<boolean>({
   id: 'gfx.entryTapPipelines', label: 'Start building a world\'s shaders at the tap (after a reload)', group: 'Graphics',
   scope: 'client', default: false,
 })
-/** Whether every entry works as `entryLateShaders` says, on both channels: the one place to turn it off (#1477). */
-export const LATE_SHADERS = true
+/** Whether every entry works as `entryLateShaders` says, on both channels: the one place to turn it on or off. Off while the Pixel still shows late frames in the first second; ?lateShaders=1 tries it for a visit (#1477). */
+export const LATE_SHADERS = false
 /**
  * #1477. Shaders of things nobody sees from the landing (finds and pools deep in caves, the thinning edge of far plants and
  * stones) are asked for last under the entry's cover, and the entry does not wait for them. Off, they are asked for during
