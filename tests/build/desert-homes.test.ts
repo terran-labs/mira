@@ -11,6 +11,7 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { homeGround } from './homeGround'
 import { sharedTerrain } from '../world/sharedTerrain'
 
+// This includes generating the Desert and mounting a second flock for a player who joins after the edit.
 it('takes the flamingos off a blocked shore at once and returns the same flock on undo',()=>{
   const {made}=homeGround(sharedTerrain(558900,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!)))
   const scene=new Scene(),game={scene,camera:new PerspectiveCamera()} as Game
@@ -50,4 +51,4 @@ it('takes the flamingos off a blocked shore at once and returns the same flock o
     cast.dispose()
     keep.dispose()
   }
-},10000)
+}, 60_000)

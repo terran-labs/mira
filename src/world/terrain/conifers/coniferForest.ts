@@ -192,7 +192,9 @@ function flatSprays(base: THREE.BufferGeometry): THREE.BufferGeometry {
 export function desktopPineShoots(base: THREE.BufferGeometry): THREE.BufferGeometry {
   const p = base.getAttribute('position'), leaf = base.getAttribute('leaf')
   const index = base.index!.array
-  const shift = new THREE.BufferAttribute(new Float32Array(p.count * 3), 3)
+  // Leave three of WebGPU's eight buffers for tint and the two frame matrices (#1493).
+  const shift = new THREE.BufferAttribute(new Float32Array(p.count * 4), 4)
+  for (let i = 0; i < p.count; i++) shift.setW(i, leaf.getX(i))
   const root = new THREE.Vector3(), tip = new THREE.Vector3(), edge = new THREE.Vector3()
   const delta = new THREE.Vector3(), along = new THREE.Vector3()
   for (let k = 0; k < index.length; k += 3) {
@@ -213,7 +215,9 @@ export function desktopPineShoots(base: THREE.BufferGeometry): THREE.BufferGeome
     k += 3
   }
   const tree = new THREE.BufferGeometry()
-  for (const [name, attribute] of Object.entries(base.attributes)) tree.setAttribute(name, attribute)
+  for (const [name, attribute] of Object.entries(base.attributes)) {
+    if (name !== 'leaf') tree.setAttribute(name, attribute)
+  }
   tree.setIndex(base.index)
   return tree.setAttribute('pineShoot', shift)
 }

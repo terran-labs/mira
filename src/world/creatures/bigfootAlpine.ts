@@ -110,6 +110,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     }
     if (!valid() || !selected?.plan) return
     // A fallback log and its pollen can lie outside the saved walk.
+    // The walk is kept for his next making, and his day at the hollow is written into its timetable: each making has its own copy.
     const walk = selected.plan, found: BigfootTrail = walk.redwoods ? { ...walk, ...walk.again() } : walk, { grove } = here
     const plan = data.made && !found.redwoods ? { ...found, world: bigfootGround(here) } : found
     const site = bigfootHomeSite(plan, data, grove && ((x, z) => grove.waterAt(x, z, data)))
