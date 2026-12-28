@@ -100,6 +100,24 @@ it('finds the same walks for the Yetis and bears whether it keeps those no house
   }
 }, 120_000)
 
+// The bug this catches: three Yetis on their way to the cave hall walked straight through a house in front of it. Their walk there is
+// no round, and asked about water a player poured and never about what they built. Seed 6 above has no such hall.
+it('goes round a house on the way to the cave hall, or stays in it where there is no way round', () => {
+  const { data, cast } = world('ice', 526290), { trip, access } = cast.glacial!.plans.hall!, { size } = data
+  // Where they walk in the open, clear of the door.
+  const open = [...pathWays(trip.lanes[0].path, 0)].filter(({ x, z }) => !access.inside(x, z) && Math.hypot(x - access.sill.x, z - access.sill.z) > 9)
+  cast.dispose()
+  expect(open.length, 'steps in the open').toBeGreaterThan(20)
+  for (const share of [.2, .55, .95]) {
+    const piece = pieceAt(open[Math.floor(open.length * share)], size, 4), where = `a house at ${piece.x.toFixed(0)}, ${piece.z.toFixed(0)}`
+    const { cast: next } = world('ice', 526290, data, [piece], 'noted'), { hall } = next.glacial!.plans
+    expect(next.living[0].member.displaced, where).toBe(true)
+    expect(crossesWay({ ...piece, r: piece.r - .5 }, next.glacial!.ways!(), size), `somebody walks through ${where}`).toBe(false)
+    expect(hall && (hall.trip.blocked || hall.trip.lanes.length === trip.lanes.length), `nobody visits the hall for ${where}`).toBe(true)
+    next.dispose()
+  }
+}, 120_000)
+
 it('walks round a house on its way to somebody, though no round of theirs passes it', () => {
   const { data, cast } = world('alpine', 6), { size } = data, stand = (pieces: KeepOut[]) => { setScatterKeepOutSource(() => pieces); piecesChanged(size) }
   let straight = 0, round = 0
