@@ -326,6 +326,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // When Auto reduces post effects, smooth the quarter-resolution clouds (#709).
   'post.cloudUpsample': [0, 0, 0, 1, 1, 1],
   'post.cloudDetailFootprint': [0, 0, 0, 1, 1, 1],
+  // The sky's own sun and the sunlit ground's light on the clouds (#1053, src/fx/post/cloudSun.ts): wherever a computer draws
+  // the volumetric clouds. A change by hand rebuilds the cloud pass, so it is made behind the settings veil.
+  'post.cloudSun': [0, 0, 0, D, D, D],
+  'post.cloudGround': [0, 0, 0, D, D, D],
   // Cloud shadows on the ground (issue 386) follow the volumetric clouds they are cut from.
   'weather.cloudShadows': highOn,
   'post.flare': highOn,
@@ -345,6 +349,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // the view per slab. 0 is off. High is 0 until it is measured on the reference phone, where High
   // is already over its GPU budget (docs/PERFORMANCE-STANDARDS.md).
   'post.froxelSlices': [0, 0, 0, 0, 48, 64],
+  // Headlight beams summed along the line of sight (src/fx/post/beamSum.ts, issue 860): one strength at every
+  // level, drawn only where the froxel volume is. Its phone row below holds them at 0.
+  'post.beamSum': [D, D, D, D, D, D],
   // Land shadows (src/world/weather/terrainShade.ts, issue 357): mountains and volcanoes shade
   // the ground, the sea and what stands on them, one texture read in each lit surface. Off at
   // Minimal and Low, which draw no sun shadows at all. Default is 1.
@@ -503,6 +510,9 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   // Keep the current phone filters until measured on the reference device.
   'post.cloudUpsample': [0, 0, 0, 0, 0, 0],
   'post.cloudDetailFootprint': [0, 0, 0, 0, 0, 0],
+  // The clouds' two lights (#1053) are for computers: their cost on a phone has not been measured.
+  'post.cloudSun': [0, 0, 0, 0, 0, 0],
+  'post.cloudGround': [0, 0, 0, 0, 0, 0],
   'weather.cloudShadows': [0, 0, 0, 0, D, D],
   'post.motionBlur': [0, 0, 0, 0, 0, D],
   // Underwater murk focus: off on Mobile High so High drops 3 focus passes and shares
@@ -512,6 +522,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   // Mobile froxel volume budget: 32 slices (64x36x32 = 73k cells) at Cinematic and 40 at Ultra,
   // 3.4x lighter than Desktop's 48-slice atlas while keeping smooth volumetric headlight beams.
   'post.froxelSlices': [0, 0, 0, 0, 32, 40],
+  // Phones and tablets keep the volume's own beams: the owner chose the summed ones from desktop pictures (#860).
+  'post.beamSum': [0, 0, 0, 0, 0, 0],
   // Mobile real-time player headlights: Cinematic and Ultra only (SpotLights detached from scene
   // at Minimal, Low, Medium and High so mobile cold-entry shaders and pixels stay lean).
   'light.headlights': [false, false, false, false, true, true],

@@ -25,7 +25,7 @@ import type { BankSources } from '../lavaBanks'
 import type { HeightSampler } from '../sampler'
 import { rootInGround, usePlantIrradiance } from '../vegBlend'
 import { firePlantAboveSea, fireSites } from './layout'
-import { grow, species, type Level } from './plants'
+import { grow, seatFireTree, species, type Level } from './plants'
 import { atlas, bakedLights, FIRE_FLORA_NIGHT_BOUNCE, fireSurface } from './surface'
 
 const levels = ['hero', 'mid', 'far'] as const
@@ -133,6 +133,8 @@ interface FireKit {
   readonly surface: ReturnType<typeof fireSurface>
   /** Plant shapes by species, then level of detail. */
   readonly geometries: T.BufferGeometry[][]
+  /** How far each kind's nearest shape reaches, measured before its roots went into the soil. */
+  readonly crowns: readonly T.Sphere[]
   /** Each kind's meshes while no plants stand in them. A stroke's plants take the last ones' (`takeLevels`). */
   readonly spare: (LodLevelMesh[] | undefined)[]
   readonly baked: ReturnType<typeof bakeFireImpostors>
@@ -181,9 +183,16 @@ function claimKit(renderer: T.WebGPURenderer, mobile: boolean, sun: T.Vector3, s
     surface.material.positionNode = landChainPosition(smoothstep(2, 4.5, positionGeometry.xz.length()))
     rootInGround(surface.material, { layers: { fire: true }, wood: attribute('leaf', 'float').oneMinus() })
     prepare(surface.material, 'instance')
+    const crowns: T.Sphere[] = []
     const geometries = species.map((kind) => {
       const levels: Level[] = kind === 'rosette' ? [0, 1, 2] : [0, 1]
-      return levels.map((lod) => (lod === 0 ? growTimber(grow, kind) : grow(kind, lod, 802)))
+      return levels.map((lod) => {
+        const geometry = lod === 0 ? growTimber(grow, kind) : grow(kind, lod, 802)
+        // Buried tips must not promote a tree to a closer level or pull it into view.
+        if (lod === 0) crowns.push(geometry.boundingSphere!.clone())
+        if (kind === 'araucaria' || kind === 'fern') seatFireTree(geometry)
+        return geometry
+      })
     })
     const baked = bakeFireImpostors(renderer, geometries.slice(0, 3).map((levels) => levels[0]), map, dots, bakedLights(map))
     // Classify each root once on the CPU: a tree is a mesh, an impostor, or both while one hands
@@ -200,7 +209,7 @@ function claimKit(renderer: T.WebGPURenderer, mobile: boolean, sun: T.Vector3, s
       { bounce: FIRE_FLORA_NIGHT_BOUNCE, leafFill: 0.8 },
     )
     prepare(farMaterial)
-    currentKit = kit = { renderer, mobile, sun, map, surface, geometries, spare: [], baked, dots, uniforms, farMaterial, users: 0, release: null }
+    currentKit = kit = { renderer, mobile, sun, map, surface, geometries, crowns, spare: [], baked, dots, uniforms, farMaterial, users: 0, release: null }
   }
   if (kit.release !== null) { clearTimeout(kit.release); kit.release = null }
   kit.uniforms.worldSize.value = size
@@ -308,7 +317,7 @@ export function createFireFlora(
     p,
     index,
     variant: species.indexOf(p.kind),
-    size: (tiers[species.indexOf(p.kind)][0].mesh.geometry.boundingSphere!.radius * p.scale) / TREE,
+    size: (kit.crowns[species.indexOf(p.kind)].radius * p.scale) / TREE,
     x: p.x,
     z: p.z,
     d: 0,
@@ -488,7 +497,7 @@ export function createFireFlora(
           }
           // Draw no trunk behind the driver.
           // Enclose both the upright and curved positions, including the crown.
-          const crown = tiers[entry.variant][0].mesh.geometry.boundingSphere!
+          const crown = kit.crowns[entry.variant]
           const drop = Math.abs(curveDrop(entry.x, entry.z))
           bounds.center.set(entry.x, p.y + crown.center.y * p.scale - drop * 0.5, entry.z)
           bounds.radius = (crown.radius + Math.hypot(crown.center.x, crown.center.z)) * p.scale + drop * 0.5 + 1

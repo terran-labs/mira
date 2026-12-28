@@ -214,7 +214,8 @@ export class ChimePlates implements System {
       plate.group.visible = false
       freezeMatrix(plate.group)
       this.root.add(plate.group)
-      this.standing.push({ ...place, plate, pitch: drum?.pitch, near: false, distance: Infinity, said: NaN })
+      // Start at the drawn height so seat can move the plate onto the edited ground.
+      this.standing.push({ ...place, y: at.y, plate, pitch: drum?.pitch, near: false, distance: Infinity, said: NaN })
       if (master) {
         yield
         this.stoneLook ??= stoneMaterials()

@@ -8,8 +8,10 @@ import { describe, expect, it } from 'vitest'
 import { wrapCoord } from '../../shared/wrap'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
+import { cavesAlone } from '../../src/world/terrain/caves/cavernStands'
 import { applyRealHoleOpenings, isRealHoleEligible } from '../../src/world/terrain/caves/realHoles'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import { sameValue } from '../../src/world/terrain/groundTiles'
 import { sealSeam } from '../../src/world/terrain/sampler'
 import { SCULPT, type SculptStamp } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -39,5 +41,7 @@ describe.each(PLANETS.map(p => p.id))('on %s', id => {
     let worst = 0
     for (let i = 0; i < laid.length; i++) worst = Math.max(worst, Math.abs(kept[i] - laid[i]))
     expect(worst, 'metres of a stroke lost to an open cave').toBeLessThan(0.01)
+    // What asks only whether the caves are the same ones keeps what it has, as the lakes do.
+    expect(sameValue(cavesAlone(data.made!), cavesAlone(data), true), 'the caves are the ones they were').toBe(true)
   }, 60_000)
 })

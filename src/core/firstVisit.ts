@@ -2,7 +2,7 @@
  * The world a plain first visit opens with (#866).
  *
  * With no link and no session a tab draws a random seed (startWorld.ts), but Play and a tap on the
- * planet in front both enter that planet's public room, which is always its canonical world
+ * planet in front both enter that planet's public room, which uses its lobby preview
  * (publicWorlds.ts). So the public world is the one to build: the draw would be built and never
  * entered. The draw is kept for every other entry: a room of the player's own, or another planet.
  *
@@ -13,7 +13,7 @@
 import { params, worldNameSeed, worldSeed } from '../../shared/params'
 import { createdPublicRoom } from '../../shared/publicRooms'
 import { applyPlanet, currentPlanet } from '../world/planets'
-import { canonicalNameSeed, canonicalSeed, joinRoom } from './publicWorlds'
+import { joinRoom, publicRoomFor, type PublicPreviews } from './publicWorlds'
 
 type World = ReturnType<typeof params.snapshot>
 
@@ -32,8 +32,8 @@ export class FirstVisit {
   /** The side the room field stands for. */
   private side: World
 
-  constructor() {
-    const seed = canonicalSeed(this.planet), nameSeed = canonicalNameSeed(this.planet)
+  constructor(previews: PublicPreviews) {
+    const { seed, nameSeed } = previews.get(publicRoomFor(this.planet))
     this.drawn = worldSeed.value !== seed || worldNameSeed.value !== nameSeed
     if (this.drawn) applyPlanet(this.planet, seed, { nameSeed, source: 'preset', resetWorld: true })
     this.side = this.shared = worldNow()
@@ -48,8 +48,10 @@ export class FirstVisit {
     this.side = to
   }
 
-  /** Entering that room. A public room starts from its canonical world, whatever was tried in the lobby. */
+  /** Entering that room. A public room starts from its preview, whatever was tried in the lobby. */
   enter(asked: string): void {
+    // Another card already applied its own identity. Even equal name seeds belong to different planets.
+    if (currentPlanet().id !== this.planet) return
     const to = this.sideOf(asked)
     this.move(this.side, to)
     if (to === this.shared && this.drawn) params.applySnapshot(to, 'preset')

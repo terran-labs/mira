@@ -47,6 +47,7 @@ import { KIND_VOLCANIC, hasMarsOceans, isLandlocked, worldSeaKind } from './sett
 import { seabedDome } from '../water/dryPocket'
 import { type RiverDrop, lavaSurfaceAt, riverSpeed } from './lava'
 import { nearCavern } from './caves/cavernLayout'
+import { cavesAlone } from './caves/cavernStands'
 import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
 import { hasMountainLakeWater } from './worldTraits'
 import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
@@ -190,7 +191,7 @@ export function apronGeometry(ground: Ground, hole = ground.size / 2): THREE.Buf
 }
 
 /** Everything that says where a world's lakes, rivers and pools are. */
-const waterPlan = (data: TerrainData) => ({ lava: data.lava, caves: data.caves, caverns: data.caverns, ascent: data.alpineAscent })
+const waterPlan = (data: TerrainData) => ({ lava: data.lava, caves: data.caves, caverns: cavesAlone(data), ascent: data.alpineAscent })
 
 /** Metres of bank a lake or a river is fitted to. */
 const BANK_REACH = 16

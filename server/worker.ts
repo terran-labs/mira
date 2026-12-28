@@ -1721,7 +1721,13 @@ export class RoomDO {
     if (!room) return
     room.disconnect(this.peer(ws))
     this.report(room)
-    // An empty room forgets its world: the next first player brings theirs.
+    // Keep the public planet across a reload, even after a clean leave or an eviction.
+    if (room.publicEmptyUntil > Date.now()) {
+      this.clockAt = 0
+      this.stopClock(room, 'empty')
+      void this.state.storage.setAlarm(room.publicEmptyUntil)
+      return
+    }
     if (room.connectionCount === 0) {
       this.stopClock(room, 'empty')
       logEvent('room_cleanup', { room: room.tag, reason: 'empty' })
@@ -1810,6 +1816,11 @@ export class RoomDO {
       if (!this.clockAt) this.stopClock(room, 'not_needed')
       return
     }
+    const until = this.room?.publicEmptyUntil ?? this.snapshot?.publicEmptyUntil
+    if (until && until > Date.now()) {
+      await this.state.storage.setAlarm(until)
+      return
+    }
     const room = this.room
     if (room) {
       room.tick()
@@ -1825,7 +1836,7 @@ export class RoomDO {
       // Cold object woken by an alarm with zero sockets: an outstanding hill or race clock
       // alarm can fire before the reconnect hold window expires (#462). Preserve saved room
       // state while any persisted roster hold is still live and reschedule for hold expiry.
-      const holdUntil = snapshotHoldDeadline(this.snapshot, Date.now())
+      const holdUntil = until ? 0 : snapshotHoldDeadline(this.snapshot, Date.now())
       if (holdUntil > 0) {
         await this.state.storage.setAlarm(holdUntil + 2000)
         return

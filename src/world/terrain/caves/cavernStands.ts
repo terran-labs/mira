@@ -14,3 +14,10 @@ export function cavernStands(was: CavernPlacement, now: CavernPlacement, data: P
   return sameValue(was, now, true)
     && !changed.touchesBox(x - PATCH_BESIDE, z - PATCH_BESIDE, x + g.nx * cell + PATCH_BESIDE, z + g.nz * cell + PATCH_BESIDE)
 }
+
+/**
+ * The caves of a world without the hill each remembers, for whoever asks whether they are the caves they were. A player's
+ * stroke goes into that hill up to 130 m from the cave (shapedHill.ts); where it moved the ground, `GroundTiles` says. Asked
+ * with the hill, one such stroke laid every lake of the world again.
+ */
+export const cavesAlone = (data: Pick<TerrainData, 'caverns'>) => data.caverns?.map(c => ({ ...c, ground: null }))

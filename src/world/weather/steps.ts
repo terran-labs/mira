@@ -14,6 +14,19 @@ export function runSteps<T>(steps: Generator<void, T>): T {
   for (;;) { const r = steps.next(); if (r.done) return r.value }
 }
 
+/** What a frame may spend on such work: this share of its length, and no less or more than these (ms). */
+const FRAME_SHARE = 1 / 16, FRAME_LEAST = 1, FRAME_MOST = 3
+/**
+ * What the frame that came `seconds` after the last may spend on stepped work (ms): 1 at 60 frames a second, 2.6 at 24. So
+ * weather takes about as long to lay out on a phone that draws few frames as on one that draws many: with the same for every
+ * frame a Pixel 11 Pro at 24 took 10 to 14 s. The most is for a hitch, and for a device so slow that this work makes its
+ * frames longer. A clock that went back, or that says nothing, gives the least.
+ */
+export function frameBudget(seconds: number): number {
+  const share = seconds * 1000 * FRAME_SHARE
+  return share > FRAME_LEAST ? Math.min(FRAME_MOST, share) : FRAME_LEAST
+}
+
 /** Slices a call works at most, for a browser that rounds its timer so far that no time seems to pass. */
 const MOST_SLICES = 24
 

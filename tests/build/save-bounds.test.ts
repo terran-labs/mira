@@ -5,10 +5,11 @@
  *    "toString" is taken for a real finish;
  *  - a pond stamped just past the tile edge leaves a carved hole with no water: the pool is found
  *    by distance from a centre outside the tile;
- *  - a race gate saved past the edge can never be taken.
+ *  - a race gate saved past the edge can never be taken;
+ *  - a base is gone for everybody when its host gives the world another name.
  */
 import { afterEach, describe, expect, it } from 'vitest'
-import { params } from '../../shared/params'
+import { params, worldNameSeed, worldSeed } from '../../shared/params'
 import { terrainPlanetSize } from '../../src/world/terrain/settings'
 import type { TerrainData } from '../../src/world/terrain/generate'
 import { SCULPT, applyPonds, applySculpt, parseSculpt } from '../../src/world/terrain/sculpt'
@@ -16,6 +17,8 @@ import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { parseSave } from '../../src/build/playerBase'
 import { gatesOf, passes } from '../../src/build/course'
 import { buildTileSize } from '../../src/build/tile'
+import { buildKey } from '../../src/build/landStore'
+import { applyPlanet } from '../../src/world/planets'
 
 afterEach(() => { params.set(terrainPlanetSize.def.id, terrainPlanetSize.def.default) })
 
@@ -86,4 +89,15 @@ describe('saves past the tile edge', () => {
     const near = { x: half - 1, y: 0, z: 0, r: 0, half: 7 }
     expect(passes(near, -half + 2, 1, -3, -half + 2, 1, 3, size)).toBe(true)
   })
+})
+
+it('keeps a base with its world when the world is given another name, and never in another world', () => {
+  applyPlanet('alpine', 11, { nameSeed: 1, resetWorld: true, fresh: true })
+  const kept = buildKey()
+  params.set(worldNameSeed.def.id, 99)
+  expect(buildKey()).toBe(kept)
+  params.set(worldSeed.def.id, 12)
+  expect(buildKey()).not.toBe(kept)
+  applyPlanet('ice', 11, { nameSeed: 1, resetWorld: true, fresh: true })
+  expect(buildKey()).not.toBe(kept)
 })

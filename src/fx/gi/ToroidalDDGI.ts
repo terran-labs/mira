@@ -21,6 +21,7 @@
  *  - Backface probe relocation (Majercik 2021) + Chebyshev distance moments to prevent thin-wall light leaks
  */
 import * as THREE from 'three/webgpu'
+import type { ProbeTracer } from './ddgiCompute'
 import type { System } from '../../core/Game'
 import { wrapDelta } from '../../../shared/wrap'
 import { paletteFor } from '../../world/terrain/palettes'
@@ -510,6 +511,83 @@ export class ToroidalDDGI implements System {
   private worldSourceProvider: (() => DdgiWorldSource | null) | null = null
   private cameraProvider: (() => THREE.Vector3 | null) | null = null
   private disposed = false
+  private compute?: { renderer: THREE.WebGPURenderer; scene: THREE.Scene; allowed: () => boolean }
+  private build?: AbortController
+  private tracer?: ProbeTracer
+  private batch?: {
+    frame: number
+    probes: { c: DdgiCascadeState; index: number; reset: boolean }[]
+    hits?: Float32Array
+  }
+  private hitBuffer?: Float32Array
+  private hitOffset = 0
+  private remainingBases?: readonly DdgiSpaceBaseProxy[]
+
+  get computeStats() { return this.tracer?.stats ?? null }
+
+  enableCompute(renderer: THREE.WebGPURenderer, scene: THREE.Scene, allowed: () => boolean) {
+    this.compute = { renderer, scene, allowed }
+  }
+
+  private releaseCompute() {
+    this.build?.abort()
+    this.build = undefined
+    this.tracer?.dispose()
+    this.tracer = undefined
+    this.batch = undefined
+    this.remainingBases = undefined
+  }
+
+  private fallback(error: unknown) {
+    console.warn('DDGI returning to CPU tracing', error)
+    this.compute = undefined
+    this.invalidateAll()
+  }
+
+  private prepareCompute(x: number, z: number, src: DdgiWorldSource) {
+    const config = this.compute
+    if (!config) return
+    if (!config.allowed()) {
+      if (this.build || this.tracer) this.invalidateAll()
+      return
+    }
+    if (this.tracer) {
+      if (Math.max(Math.abs(x - this.tracer.x), Math.abs(z - this.tracer.z)) < 24) return
+      this.releaseCompute()
+    }
+    if (this.build) return
+    const controller = this.build = new AbortController()
+    const { signal } = controller
+    void import('./ddgiCompute').then(async ({ buildTracer }) => {
+      if (signal.aborted) return
+      const tracer = await buildTracer(config.renderer, config.scene, x, z, src.worldSize, src.heightAt, signal)
+      if (signal.aborted) { tracer.dispose(); return }
+      this.build = undefined
+      this.tracer = tracer
+      this.remainingBases = src.spaceBases?.filter(b => !tracer.local.bases.some(p =>
+        Math.abs(wrapDelta(p.x, b.x, src.worldSize)) < 0.01 && Math.abs(wrapDelta(p.z, b.z, src.worldSize)) < 0.01))
+    }).catch(error => { if (!signal.aborted) this.fallback(error) })
+  }
+
+  // Read one batch at a time. Replay with the original rotation and weights before
+  // scrolling. A delayed readback must never shade a recycled toroidal slot.
+  private integrateBatch(src: DdgiWorldSource) {
+    const batch = this.batch
+    if (!batch?.hits) return 0
+    this.batch = undefined
+    this.prepareFrameRayTables(batch.frame)
+    this.hitBuffer = batch.hits
+    let updated = 0
+    for (let i = 0; i < batch.probes.length; i++) {
+      const { c, index, reset } = batch.probes[i]
+      if (c.dirtySet[index]) continue
+      this.hitOffset = i * DDGI_RAYS_PER_PROBE * 8
+      this.traceAndBlendProbe(c, index, reset, src)
+      updated++
+    }
+    this.hitBuffer = undefined
+    return updated
+  }
 
   // Reusable per-frame scratch buffers (zero GC allocations per frame!)
   private readonly rotRayDirs = new Float32Array(DDGI_RAYS_PER_PROBE * 3)
@@ -567,6 +645,7 @@ export class ToroidalDDGI implements System {
 
   /** Reset all probe grids and re-trigger fast camera-nearest warmup (e.g. after switching planets). */
   invalidateAll(): void {
+    this.releaseCompute()
     for (const c of this.cascades) {
       c.anchorCell = null
       c.seamShiftX = 0
@@ -602,6 +681,7 @@ export class ToroidalDDGI implements System {
   update(_dt: number): void {
     if (this.disposed) return
     if (!ddgiCompiledEnabled() || gfxDdgi.value < 0.5) {
+      if (this.tracer || this.build) this.invalidateAll()
       ddgiGpuState.global.x = 0
       return
     }
@@ -625,6 +705,9 @@ export class ToroidalDDGI implements System {
     if (!Number.isFinite(camX) || !Number.isFinite(camY) || !Number.isFinite(camZ)) {
       return this.lastStats
     }
+
+    let probesUpdated = this.integrateBatch(src)
+    this.prepareCompute(camX, camZ, src)
 
     // Detect world-wrap seam teleportation (|delta| > worldSize/2) and shift cascade seam offsets
     // by exact +/-worldSize so driving across the 2048 m seam invalidates ZERO probes and never pops!
@@ -684,7 +767,10 @@ export class ToroidalDDGI implements System {
       }
     }
 
-    let probesUpdated = 0
+    const gpu = budgetOverride === undefined && nearBudget + farBudget === DDGI_MAX_PROBES_PER_FRAME
+      ? this.tracer : undefined
+    const pending: NonNullable<typeof this.batch> = { frame: this.frameIndex, probes: [] }
+    if (this.batch) nearBudget = farBudget = 0
     for (let ci = 0; ci < DDGI_CASCADE_COUNT; ci++) {
       const c = this.cascades[ci]
       const limit = ci === 0 ? nearBudget : farBudget
@@ -699,11 +785,22 @@ export class ToroidalDDGI implements System {
           physIdx = c.rrCursor
           c.rrCursor = (c.rrCursor + 1) % DDGI_PROBES_PER_CASCADE
         }
-        this.traceAndBlendProbe(c, physIdx, resetHyst, src)
-        probesUpdated++
+        if (gpu) {
+          this.traceAndBlendProbe(c, physIdx, resetHyst, src, gpu.origins, pending.probes.length * 4)
+          pending.probes.push({ c, index: physIdx, reset: resetHyst })
+        } else {
+          this.traceAndBlendProbe(c, physIdx, resetHyst, src)
+          probesUpdated++
+        }
       }
     }
 
+    if (gpu && pending.probes.length) {
+      this.batch = pending
+      void gpu.trace(this.rotRayDirs, src.sunDir).then(hits => {
+        if (this.batch === pending) pending.hits = hits
+      }).catch(error => { if (this.batch === pending) this.fallback(error) })
+    }
     const cpuMs = (typeof performance !== 'undefined' ? performance.now() : 0) - t0
     this.lastStats = {
       frameIndex: this.frameIndex,
@@ -864,7 +961,8 @@ export class ToroidalDDGI implements System {
     }
   }
 
-  private traceAndBlendProbe(c: DdgiCascadeState, physIdx: number, resetHyst: boolean, src: DdgiWorldSource): void {
+  private traceAndBlendProbe(c: DdgiCascadeState, physIdx: number, resetHyst: boolean, src: DdgiWorldSource,
+    origins?: Float32Array, offset = 0): void {
     const data = ddgiGpuState.data
     const globalProbeIdx = c.index * DDGI_PROBES_PER_CASCADE + physIdx
     const baseFloat = globalProbeIdx * DDGI_PROBE_STRIDE_VEC4 * 4
@@ -895,6 +993,13 @@ export class ToroidalDDGI implements System {
     const ox = gridX + relocX
     const oy = gridY + relocY
     const oz = gridZ + relocZ
+    if (origins) {
+      origins[offset] = ox
+      origins[offset + 1] = oy
+      origins[offset + 2] = oz
+      origins[offset + 3] = maxRayDist
+      return
+    }
 
     // Check if the probe is deeply buried below terrain (mark INSIDE_SOLID so ground never leaks dark probes).
     const buriedUnderTerrain = Number.isFinite(groundHere) && oy < groundHere - sp * 0.35
@@ -1081,7 +1186,29 @@ export class ToroidalDDGI implements System {
     let hitEmR = 0, hitEmG = 0, hitEmB = 0
 
     // 1. Space Base structural OBB proxies (decks, ramps, overpasses, rooms, columns, domes).
-    const bases = src.spaceBases
+    const hits = this.hitBuffer
+    const bases = hits ? this.remainingBases : src.spaceBases
+    const slot = this.hitOffset + rayIdx * 8
+    if (hits && hits[slot + 3] > 0 && hits[slot + 3] < bestT) {
+      bestT = hits[slot + 3]
+      hitNx = hits[slot]; hitNy = hits[slot + 1]; hitNz = hits[slot + 2]
+      const vertex = hits[slot + 4]
+      const local = this.tracer!.local
+      if (vertex >= local.groundEnd && vertex < local.baseEnd) {
+        if (hits[slot + 5] < 0) {
+          this.rayRadiances.fill(0, outOff, outOff + 4)
+          this.rayDists[rayIdx] = -bestT * 0.2
+          return
+        }
+        hitKind = 3
+        hitR = 0.42; hitG = 0.44; hitB = 0.46
+      } else if (vertex >= local.foliageStart) {
+        hitKind = 3
+        hitR = 0.08; hitG = 0.18; hitB = 0.05
+      } else {
+        hitKind = 1
+      }
+    }
     if (bases && bases.length > 0) {
       const worldSize = src.worldSize
       for (let bi = 0; bi < bases.length; bi++) {
@@ -1188,6 +1315,9 @@ export class ToroidalDDGI implements System {
       const px = ox + dx * t
       const py = oy + dy * t
       const pz = oz + dz * t
+      const localGround = hits && this.tracer &&
+        Math.abs(px - this.tracer.x) < 46 && Math.abs(pz - this.tracer.z) < 46
+      if (localGround && !checkLocalLava) { prevT = t; continue }
       const h = src.heightAt(px, pz)
       let liqH = -1e9
       let isLava = false
@@ -1198,6 +1328,7 @@ export class ToroidalDDGI implements System {
           isLava = true
         }
       }
+      if (localGround && !isLava) { prevT = t; continue }
       const surfH = isLava ? liqH : h
       if (Number.isFinite(surfH) && py <= surfH) {
         // Single midpoint refinement for crisp hit height with minimal heightAt evaluations.
@@ -1296,8 +1427,8 @@ export class ToroidalDDGI implements System {
     // never injects artificial glowing bounce under overhangs under high night auto-exposure.
     const dayFade = Math.max(0, Math.min(1, 1 - src.nightLevel * 1.4)) * Math.max(0, Math.min(1, (sdy - 0.02) / 0.16))
     if (dayFade > 0.001 && ndl > 0.005) {
-      let sunVis = 1.0
-      if (bases && bases.length > 0) {
+      let sunVis = hits && bestT === hits[slot + 3] ? hits[slot + 6] : 1
+      if (sunVis && bases && bases.length > 0) {
         sunVis = this.testSunShadowAgainstBases(hx + hitNx * 0.12, hy + hitNy * 0.12, hz + hitNz * 0.12, sdx, sdy, sdz, bases, src.worldSize)
       }
       if (sunVis > 0) {
@@ -1426,6 +1557,7 @@ export class ToroidalDDGI implements System {
 
   dispose(): void {
     this.disposed = true
+    this.releaseCompute()
     ddgiGpuState.global.x = 0
   }
 }
