@@ -453,7 +453,11 @@ export class Game {
     this.observeRenderer = installRenderDiagnostics(this)
     this.quality.onTerrain = terrain => {
       this.markTerrainBuilt()
-      terrain.onRegenerate?.(() => { this.rebuiltUnplayed = true; this.endCapture('the world was rebuilt') })
+      terrain.onRegenerate?.(() => {
+        this.rebuiltUnplayed = true
+        this.distantVisibleMs = null
+        this.endCapture('the world was rebuilt')
+      })
     }
   }
 
@@ -1027,7 +1031,7 @@ export class Game {
     loop.lensView = lens
     const jitter = (loop.jitter || lens) && !camera.view?.enabled ? [(loop.jitter?.[0] ?? 0) + (lens?.offsetX ?? 0), (loop.jitter?.[1] ?? 0) + (lens?.offsetY ?? 0)] : null
     if (jitter) { const { width, height } = this.canvas; camera.setViewOffset(width, height, jitter[0], jitter[1], width, height) }
-    const draw = () => this.drawPresentedWorld(frameMs)
+    const draw = () => this.drawPresentedWorld(frameMs, this.worldInView ? frameMs : undefined)
     try {
       if (this.postChain?.withoutGlass) this.postChain.withoutGlass(draw)
       else draw()
@@ -1107,7 +1111,7 @@ export class Game {
     try { this.onCaptureEnded?.(reason) } catch (error) { console.error('Ending capture', error) }
   }
 
-  // Late-built scenery warms one hidden surface per presented frame.
+  // Late-built scenery shares one queue across all systems.
   // Each batch is owned by its system and can be withdrawn on a rebuild.
   private readonly distantMeshes = new Map<THREE.Mesh, Set<() => void>>()
   warmHiddenMeshes(meshes: THREE.Mesh[], ready?: () => void): () => void {
@@ -1132,11 +1136,35 @@ export class Game {
     }
   }
 
+  // Three builds the material graph synchronously even when the GPU compiles
+  // asynchronously. Leave the first second and four intervening draws free.
+  private distantVisibleMs: number | null = null
+  private distantGap = 0
+  private nextDistantMesh(sinceDraw: number): THREE.Mesh | undefined {
+    // The first draw can include the entire time spent behind the cover.
+    if (this.distantVisibleMs == null) {
+      this.distantVisibleMs = 0
+      this.distantGap = 0
+      return
+    }
+    if (this.distantVisibleMs < 1000) {
+      this.distantVisibleMs += sinceDraw
+      if (this.distantVisibleMs < 1000) return
+    }
+    if (this.distantGap > 0) {
+      this.distantGap--
+      return
+    }
+    if (!this.distantMeshes?.size) return
+    this.distantGap = 4
+    return this.distantMeshes.keys().next().value
+  }
+
   // Only a presented world frame selects the diagnostic source. Covered preparation
   // may draw another graph, and switching chains can precede the next actual draw.
   private presentedWorldSurface: { readonly width: number; readonly height: number } | null = null
-  private drawPresentedWorld(frameMs: number): void {
-    const hidden = this.distantMeshes?.size ? this.distantMeshes.keys().next().value : undefined
+  private drawPresentedWorld(frameMs: number, presentedMs?: number): void {
+    const hidden = presentedMs === undefined ? undefined : this.nextDistantMesh(presentedMs)
     if (hidden) {
       const listeners = this.distantMeshes.get(hidden)!
       this.distantMeshes.delete(hidden)
@@ -1450,16 +1478,19 @@ export class Game {
       else for (let i = 0; i < prepList.length; i++) prepList[i].prepareWorldDraw!()
       const probing = view === 'playing' ? this.frameProbe : null
       probing?.beforeDraw()
+      // Count elapsed time between visible draws, including skipped refreshes
+      // under a frame cap. Covered draws and still captures leave the queue alone.
+      const presentedMs = view === 'covered' ? undefined : sinceDraw
       if (this.captureLoop) this.captureDraw(frameMs)
       else if (profile) {
         const gpu = profile.startGpu(this.renderer, now)
         const submit = performance.now()
-        try { this.drawPresentedWorld(frameMs) }
+        try { this.drawPresentedWorld(frameMs, presentedMs) }
         finally {
           profile.add(Phase.Render, performance.now() - submit)
           if (gpu) profile.finishGpu(this.renderer)
         }
-      } else this.drawPresentedWorld(frameMs)
+      } else this.drawPresentedWorld(frameMs, presentedMs)
       probing?.afterDraw()
       if (flashSwitches.presentHold) {
         const queue = (this.renderer.backend as { device?: GPUDevice }).device?.queue
@@ -2592,6 +2623,7 @@ export class Game {
   private setCanvasHidden(hidden: boolean): void {
     if (this.canvasHidden === hidden) return
     this.canvasHidden = hidden
+    if (hidden) this.distantVisibleMs = null
     this.canvas.style.visibility = hidden ? 'hidden' : ''
   }
   private shell: Element | null = null
