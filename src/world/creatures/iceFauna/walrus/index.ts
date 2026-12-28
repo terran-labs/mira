@@ -7,6 +7,7 @@ import { markStaticCurveTree } from '../../../curve'
 import { worldVehicles, type WorldPerson } from '../../../people'
 import { rippleField } from '../../../water/ripples'
 import type { WildlifeVisitor } from '../../../wildlifeRegistry'
+import { keepsake } from '../../keepsakes'
 import { MEET_BIG, memberOf, type Whereabouts } from '../../meet'
 import { createCreatureShieldState, type CreatureShieldState } from '../../shield'
 import type { CreatureShieldVisual } from '../../shieldVisual'
@@ -60,6 +61,23 @@ export function meetWalrus(h: HaulOut | null, name: string, t: number): Whereabo
   }
 }
 
+function walrusSkin(mobile: boolean) {
+  const palette = iceSkin(mobile, false),
+    skin = palette.fur
+  skin.name = 'Walrus skin'
+  skin.side = DoubleSide
+  // Warm blood gradually returns to the back. Neither teeth nor eyes
+  // take the tint. All levels and all four bodies use this one material.
+  const heat = uniform(new Vector4()),
+    index = uv().x,
+    mask = uv().y
+  const warm = index.lessThan(0.5).select(heat.x, index.lessThan(1.5).select(heat.y, index.lessThan(2.5).select(heat.z, heat.w)))
+  const flush = mix(vec3(0.78, 0.92, 1.11), vec3(1.18, 1.025, 0.998), warm)
+  skin.colorNode = materialColor.rgb.mul(mix(vec3(1), flush, mask.max(0)))
+  skin.roughnessNode = mask.lessThan(0).select(0.16, warm.mul(0.19).add(0.44))
+  return { skin, heat, dispose: () => palette.dispose() }
+}
+
 type Animate = (p: WalrusPlace, t: number, turn: number, home: HaulOut) => void
 export function walrusLife(
   ctx: IceFaunaContext,
@@ -75,19 +93,8 @@ export function walrusLife(
     batch = new FaunaBatch()
   top.name = 'Walrus haul out'
   parent.add(top)
-  const palette = iceSkin(mobile, false),
-    skin = palette.fur
-  skin.name = 'Walrus skin'
-  skin.side = DoubleSide
-  // Warm blood gradually returns to the back. Neither teeth nor eyes
-  // take the tint. All levels and all four bodies use this one material.
-  const heat = uniform(new Vector4()),
-    index = uv().x,
-    mask = uv().y
-  const warm = index.lessThan(0.5).select(heat.x, index.lessThan(1.5).select(heat.y, index.lessThan(2.5).select(heat.z, heat.w)))
-  const flush = mix(vec3(0.78, 0.92, 1.11), vec3(1.18, 1.025, 0.998), warm)
-  skin.colorNode = materialColor.rgb.mul(mix(vec3(1), flush, mask.max(0)))
-  skin.roughnessNode = mask.lessThan(0).select(0.16, warm.mul(0.19).add(0.44))
+  const palette = keepsake('walrus skin', () => walrusSkin(mobile), mobile)
+  const { skin, heat } = palette
   const animals = sizes.map((scale, i) => {
     const m = walrusSkeleton(i),
       p = place()
@@ -114,10 +121,14 @@ export function walrusLife(
     return h ? h.sea + h.floor(x, z) : 0
   }
   batch.standIn(top, skin, skin, !mobile, animals[0].m.bones.length, ground)
+  // Each hide carries the animal's index for the warmth uniform. Reserve
+  // the shapes while the cast is open, before the first late slice.
+  const shapes = animals.map(({ m }) => `walrus ${m.index} ${mobile ? 'phone' : 'desktop'}`)
+  batch.expect(shapes)
   const job = new LateJob(sculpt())
   function* sculpt(): Generator<SliceStep, void> {
     for (const one of animals) {
-      yield* walrusBody(batch, one.m, mobile)
+      yield* batch.alikeSteps(shapes[one.m.index], () => walrusBody(batch, one.m, mobile))
       one.animate = yield* walrusMotion(one.m)
     }
     yield* batch.buildSteps(top, skin, skin, !mobile, ground)

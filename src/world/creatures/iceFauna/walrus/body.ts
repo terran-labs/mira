@@ -677,7 +677,7 @@ function* sculpt(m: Walrus, lod: number): Generator<SliceStep, T.BufferGeometry>
 
 export function* walrusBody(batch: FaunaBatch, m: Walrus, mobile: boolean) {
   const levels: T.BufferGeometry[] = []
-  for (const lod of [mobile ? 1 : 0, 2, 3]) levels.push(yield* sculpt(m, lod))
+  if (!batch.worn) for (const lod of [mobile ? 1 : 0, 2, 3]) levels.push(yield* sculpt(m, lod))
   const { root, bones, rests } = m
   batch.add(root, false, levels, { root, bones, rests, frame: new T.Matrix4() })
 }
