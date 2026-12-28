@@ -10,6 +10,7 @@ import type { CreatureMember, CreaturePath } from '../creatures/plan'
 import { newCreaturePose, pathSeat, walkPose } from '../creatures/pose'
 import { coatRadius } from '../creatures/glacialFauna/yetiCrowd'
 import { YETI_MAX_SLOPE } from '../creatures/glacialFauna/yetiSpecies'
+import { FarGroup } from '../../core/farGroup'
 import { keepsake } from '../creatures/keepsakes'
 import type { WorldFaunaContext } from '../creatures/worldFauna'
 import { applyCurve } from '../curve'
@@ -316,12 +317,20 @@ export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, members:
   })
 
   const surface = ctx.drawnGround
+  /** Metres to the nearest prints. */
+  const away = (eye: { x: number; z: number }) => {
+    let nearest = Infinity
+    for (const run of tracks?.runs ?? []) nearest = Math.min(nearest,
+      Math.hypot(wrapDelta(eye.x, site.hearth.x + run.dx, ctx.data.size), wrapDelta(eye.z, site.hearth.z + run.dz, ctx.data.size)) - run.radius)
+    return nearest
+  }
+  const far = new FarGroup('Yeti tracks', () => [mesh], away, eye => away(eye) < fadeEnd, fadeEnd)
   return {
-    mesh,
+    mesh, far,
     update(distance: number, eye: THREE.Vector3) {
       if (!tracks?.runs.length) return
       const { reach, runs, seat } = tracks
-      mesh.visible = distance < reach + fadeEnd
+      mesh.visible = distance < reach + fadeEnd && far.mayDraw(eye)
       if (!mesh.visible || !surface) return
       const { x, z } = camp.position
       for (const run of runs) {
@@ -332,6 +341,7 @@ export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, members:
     },
     dispose() {
       unsubscribe?.()
+      far.dispose()
       unregisterSnowFootprints(mesh)
       unregisterAcrossWater(mesh)
       mesh.geometry.dispose()

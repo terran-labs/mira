@@ -87,3 +87,13 @@ it.each([true, false])('follows its one constant, and a link decides for a visit
     entryLateShaders.value = before.value
   }
 })
+
+it('asks in one turn for all that wear one shader (#1477)', async () => {
+  const e = entry()
+  e.hidden[2].material = e.hidden[0].material
+  e.hidden[2].geometry = e.hidden[0].geometry
+  const perTurn: number[] = []
+  await e.run(async () => { perTurn.push(e.built.size) })
+  expect(perTurn).toEqual([1, 3, 4])
+  expect(e.game.distantMeshes.size).toBe(0)
+})

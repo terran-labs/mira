@@ -534,8 +534,12 @@ export class Input {
     if (s.brakes && !this.brakeWasDown) this.cancelThrottle()
     this.brakeWasDown = s.brakes
     s.fire ||= ext.fire ?? false
+    if (this.fireGate) s.fire = this.fireGate(s.fire)
     return s
   }
+
+  /** The gear rack's: keeps a press while the gear in hand is not ready to be seen working (GearRack.whenReady). */
+  fireGate: ((fire: boolean) => boolean) | null = null
 
   /**
    * Let go of everything, toggles included: wings or flight mode (`special`), Zorb, held keys,
