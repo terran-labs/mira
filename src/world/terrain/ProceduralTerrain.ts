@@ -23,7 +23,8 @@ import { buildWaterLevelMapSteps, clearWaterLevelMap, type InlandBounds } from '
 import { recordInitialTerrainGeneration, recordStartupPhase } from '../../core/diagnostics'
 import type { Game, System } from '../../core/Game'
 import { FIXED_DT, type RAPIER } from '../../core/physics'
-import { glacialGroves, scenerySpringPhysics, terrainClipmap } from '../../../shared/previewParams'
+import { glacialGroves, scenerySpringPhysics, terrainBenchGround, terrainClipmap } from '../../../shared/previewParams'
+import { benchGroundSteps } from './alpineGeo/benchGround'
 import { createClipmap } from './clipmap'
 import { ClipmapField, GroundReader } from './clipmapField'
 import { currentFootGround, setFootGround } from './vegBlend'
@@ -160,7 +161,7 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
-import { castSteps, hasCast, reshapeCast, type CastHandle } from '../creatures/cast'
+import { castSteps, hasCast, reshapeCastSteps, type CastHandle } from '../creatures/cast'
 import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext } from '../creatures/worldFauna'
 import { leadsMoveBears } from '../creatures/glacialFauna/habitat'
 import { Keepsakes } from '../creatures/keepsakes'
@@ -395,6 +396,9 @@ export class ProceduralTerrain implements Terrain {
 
   /** What the animals living here planned their rounds from. Their ground keeps following the world. */
   private faunaPlan: { data: TerrainData; trees: ArrayLike<number>; rocks: number[]; plants: number[]; habitat: unknown; profile: string } | null = null
+  /** All that had moved when some of them were asked last, while a later stroke keeps the rest from it: a tree cut and planted again
+   * between the two shows in neither world, and those who were asked may live by the one without it. */
+  private faunaMoved?: GroundTiles | null
   /** The ground they are given: one for as long as the terrain lasts, and it follows the world. */
   private faunaSampler?: NotingSampler
   /** What they leave to themselves when a stroke has them made again (creatures/keepsakes.ts). */
@@ -488,6 +492,8 @@ export class ProceduralTerrain implements Terrain {
   /** `changed`: where a reshape moved the ground (null: another world). Animals whose own country is as they planned it live on (#542). */
   private refreshFauna(changed: GroundTiles | null = null): void {
     this.fireRefresh?.drop()
+    // A stroke whose rebuild is still on its way to them, or half way through them, has moved ground of theirs too.
+    if (changed && this.owed !== undefined) changed = this.owed && changed.add(this.owed)
     if (this.data.settings.look !== 0) return drain(this.faunaSteps(changed))
     // Grotto placement can change during play. A synchronous drain would
     // turn every spoke of Fire's bank survey back into one long frame.
@@ -495,7 +501,27 @@ export class ProceduralTerrain implements Terrain {
     void this.fireRefresh.sliced(1)
   }
 
+  /**
+   * The newest making of the animals. A stroke's takes a second or two, and the sea, the leads or the mushrooms can have them made anew
+   * meanwhile: the older one finds that out before its next piece and stops. Going on, it left a second set in the scene that nobody moved.
+   */
+  private faunaMaking?: Generator<SliceStep, void>
   private *faunaSteps(changed: GroundTiles | null = null): Generator<SliceStep, void> {
+    const making = this.faunaMaking = this.makeFauna(changed)
+    try {
+      for (;;) {
+        const step = making.next()
+        if (step.done) return
+        yield step.value
+        if (this.faunaMaking !== making) return
+      }
+    } finally {
+      making.return()
+      if (this.faunaMaking === making) this.faunaMaking = undefined
+    }
+  }
+
+  private *makeFauna(changed: GroundTiles | null): Generator<SliceStep, void> {
     const data = this.data
     if (!hasCast(data)) {
       this.dropFauna()
@@ -601,28 +627,37 @@ export class ProceduralTerrain implements Terrain {
         patchAt: (x, z, radius, out) => this.updateGroundPatch(x, z, radius, out),
       },
     }
-    this.faunaPlan = { data, trees, rocks, plants, habitat, profile }
+    const plan = { data, trees, rocks, plants, habitat, profile }
     if (changed && living && before) {
       /** Everything a plan could hang on that is not as it was. Null: it could be anywhere. */
       let moved: GroundTiles | null | undefined
-      this.fauna = reshapeCast(living, context, asked => {
+      this.fauna = yield* reshapeCastSteps(living, context, asked => {
         if (moved === undefined) {
           moved = sameValue(before.data.caves, data.caves, true) && sameValue(before.habitat, habitat) ? movedWater(before.data.lava, data.lava, data.size) : null
           moved?.add(changed).add(movedThings(before.trees, trees, TREE_STRIDE, data.size))
             .add(movedThings(before.rocks, rocks, 3, data.size)).add(movedThings(before.plants, plants, 4, data.size))
+          if (moved && this.faunaMoved !== undefined) moved = this.faunaMoved && moved.add(this.faunaMoved)
+          this.faunaMoved = moved
         }
         return !!moved && !moved.meets(asked)
       }, this.faunaKeep)
+      // Not before: closed early, the next one asks what has moved since the last time everybody was asked.
+      this.faunaPlan = plan
+      this.faunaMoved = undefined
+      // The trails and the ground cover both ask for it, and find it baked.
+      if (terrainBenchGround.value > 0) yield* benchGroundSteps(data)
       this.syncGoatTrails(true)
       return
     }
     this.fauna = yield* castSteps(context, undefined, this.faunaKeep)
+    this.faunaPlan = plan
+    this.faunaMoved = undefined
     this.syncGoatTrails(false)
     // The animals' own share of opening a world (#1113), in `miraStartup.phases` and as `mira:world animals`.
     if (!changed) recordStartupPhase('world animals', started, `look ${Math.round(data.settings.look)}`)
     // The leads can be planned again between two pieces. Nobody has seen these animals yet, so no veil.
     const shores = this.fauna?.glacial?.plans.shores
-    if (shores && leadsMoveBears(shores, this.faunaLeads, this.leads.plan)) yield* this.faunaSteps(changed)
+    if (shores && leadsMoveBears(shores, this.faunaLeads, this.leads.plan)) yield* this.makeFauna(changed)
   }
 
   /** Update the trail map before the cover replants, even when a stroke spared the herd. */
@@ -644,6 +679,7 @@ export class ProceduralTerrain implements Terrain {
     this.fauna?.dispose()
     this.fauna = undefined
     this.faunaPlan = null
+    this.faunaMoved = undefined
     this.faunaKeep.dispose()
   }
   /** Worn paths where the mountain goats walk (#820): a look, and bare ground for the cover. */
@@ -2358,6 +2394,8 @@ export class ProceduralTerrain implements Terrain {
     const watched = this.byReshape, look = Math.round(this.data.settings.look)
     // A meet link can change seeds after the lobby has built its world: keep the entry's own pieces for the Yeti village.
     const village = !watched && !!this.data.caverns?.some(c => c.yetiSanctuary)
+    // The long searches first, while the old forest and the old seabed still stand.
+    if (watched) { yield* this.trees.planSteps(); yield; yield* this.seabed.planSteps(); yield }
     this.trees.rebuild(); if (watched) yield
     this.monument.rebuild(); if (watched) yield
     this.spaceBases.rebuild(changed); if (watched) yield
@@ -2389,7 +2427,8 @@ export class ProceduralTerrain implements Terrain {
     if (watched) { this.replantBlooms?.(); yield }
     if (watched) { this.biomeFlora.reseat(); yield }
     else this.biomeFlora.rebuild()
-    this.marsRocks.rebuild(changed); if (watched) yield
+    if (watched) { yield* this.marsRocks.rebuildSteps(changed, true); yield }
+    else this.marsRocks.rebuild(changed)
     this.moonMarker.rebuild()
     this.rebuildAlienBase(); if (watched) yield
     if (watched) { yield* this.outcroppings.rebuildSteps(changed, true, sites); yield }
