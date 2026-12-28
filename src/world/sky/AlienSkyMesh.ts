@@ -37,6 +37,9 @@ import { CLOUD_SUN_TRIGGER_LO, cloudCompositeHdr, cloudSolarExcessTrans, sierraC
 import { createPaintedDeck, domePaintedDeck, paintedDeckBuilt, paintedDeckLook, paintedDeckShared, setDomePaintedDeck } from './paintedDeck'
 import { MIRE_SPORE_VEIL, mireSporeVeilActive } from '../weather/mireSporeVeil'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../weather/haze'
+import type { FogLayers } from '../weather/fog'
+import { skyBankFactor, skyBankSeaLift, unifiedFogOn } from '../weather/unifiedFog'
+import { seaShieldOpenSoft } from '../water/seaShield'
 import { skyAuroraActivity, skyAuroraConfluence, skyBodyNightLift, skyBodyTerminatorSoftness, skyIonosphereAurora, skyLimbShafts, skyOrbitalStars, skyPlanetaryAtmo, skySunLook } from '../../../shared/previewParams'
 import { cloudSpeed, skyIonoLayers, skyPaintedDeck, skyUnderwaterSun, skyViewLut } from './skyParams'
 import { seaNoiseTime } from '../water/seaDetail'
@@ -1043,6 +1046,11 @@ export class AlienSkyMesh extends Mesh {
     return Math.max(0, Math.min(1, h2 * h2 * h1))
   })
   readonly showSunDisc = uniform(1)
+  /** 1 while the sky dome paints open-sky fog banks before transparents (#1048); 0 when CloudBackdrop paints them or during cubemap capture. */
+  readonly skyBankOn = uniform(1).setGroup(renderGroup)
+  private skyBanks: FogLayers | null = null
+  /** Attach the world's fog layers so open-sky fog banks paint on the sky dome before transparents (#1048). */
+  setSkyBanks: (layers: FogLayers | null) => void = () => {}
   /** The night's fill on the flat cloud layer, linear rgb: what lights the land at night, by the night's share (Environment). */
   readonly cloudNightFill = uniform(new Vector3())
   /** Biome-accented sunlit and shadowed flat-cloud palette tints (cloudLook.ts cloudPalette, #677). */
@@ -1482,6 +1490,7 @@ export class AlienSkyMesh extends Mesh {
       leanMilkyWay: boolean,
       paintedLook: 0 | 1 | 2 | 3,
       volcanic: VolcanicSky,
+      includeSkyBanks: boolean,
     ) => Fn(() => {
       const includePaintedDeck = paintedLook > 0
       const hasLavaMedia = (skyLiquidMode & 1) !== 0
@@ -2252,6 +2261,30 @@ export class AlienSkyMesh extends Mesh {
 
         // The ionosphere's near stretch: above the clouds and the haze band, so over them.
         if (auroraFront) texColor.addAssign(auroraFront)
+
+        // Distant open-sky fog banks painted in the sky pass before transparents (headlight beams,
+        // flames, sparks) so near beams crossing open sky are never dimmed by a 1200 m post pass (#1048).
+        if (includeSkyBanks && this.skyBanks?.openBank) {
+          const banks = this.skyBanks
+          const bankInput = banks.openBank!.input
+          If(this.skyBankOn.greaterThan(0.5).and(unifiedFogOn.greaterThan(0.5)).and(bankInput.detail.greaterThan(0.5)).and(bankInput.weights.x.add(bankInput.weights.y).greaterThan(0)), () => {
+            const vis = skyLiquidMode > 0 ? float(1).sub(medium).toVar() : float(1)
+            const evalBank = () => {
+              const openSkyAboveSea = seaShieldOpenSoft(cameraPosition.y.add(skyBankSeaLift(cameraPosition.y)), viewDir.y).toVar()
+              If(openSkyAboveSea.greaterThan(0.005), () => {
+                const share = skyBankFactor(banks, cameraPosition, viewDir)!.mul(vis).mul(openSkyAboveSea).toVar()
+                If(share.greaterThan(0), () => {
+                  texColor.assign(mix(max(texColor, vec3(0.0)), banks.bankColor, share))
+                })
+              })
+            }
+            if (skyLiquidMode > 0) {
+              If(vis.greaterThan(0.0005), evalBank)
+            } else {
+              evalBank()
+            }
+          })
+        }
       })
 
       // The medium this pixel is seen from: per pixel at the sea's surface (water/drawnSurface.ts),
@@ -2498,6 +2531,7 @@ export class AlienSkyMesh extends Mesh {
         // shader, so another key. It follows sharedWeather(), which moves only behind the settings veil, and these
         // flags are read again every frame. It changes nothing the builder is handed: the deck reads it as it builds.
         paintedShared: !volcanic && paintedDeckShared(),
+        includeSkyBanks: Boolean(this.skyBanks?.openBank),
       }
     }
     const skyFlagKey = (f: ReturnType<typeof wantSkyFlags>) =>
@@ -2518,6 +2552,7 @@ export class AlienSkyMesh extends Mesh {
       | (f.paintedLook << 20)
       | (f.paintedShared ? (1 << 22) : 0)
       | (f.volcanic << 23)
+      | (f.includeSkyBanks ? (1 << 26) : 0)
     const getSkyColorNode = (f: ReturnType<typeof wantSkyFlags>) => {
       const key = skyFlagKey(f)
       let cached = skyColorCache.get(key)
@@ -2529,7 +2564,7 @@ export class AlienSkyMesh extends Mesh {
           f.sunLookMode, f.includeIono, f.domeAuroraMask, f.includeLimbShafts, f.includeMarsCirrus, f.useViewLut,
           f.includePreethamFallback, f.includeLegacyStars, f.includeTexturedPlanets,
           f.milkyWayLookMode, f.skyLiquidMode,
-          f.includeIceHalo, f.includeLegacyIceHalo, f.leanMilkyWay, f.paintedLook, f.volcanic,
+          f.includeIceHalo, f.includeLegacyIceHalo, f.leanMilkyWay, f.paintedLook, f.volcanic, f.includeSkyBanks,
         )
         skyColorCache.set(key, cached)
       }
@@ -2547,6 +2582,22 @@ export class AlienSkyMesh extends Mesh {
       material.needsUpdate = true
     }
     this.syncShaderFeatures = syncSkyTier
+    this.setSkyBanks = (layers: FogLayers | null) => {
+      if (layers === this.skyBanks) return
+      const prevHad = Boolean(this.skyBanks?.openBank)
+      this.skyBanks = layers
+      if (prevHad) {
+        for (const key of Array.from(skyColorCache.keys())) {
+          if ((key & (1 << 26)) !== 0) skyColorCache.delete(key)
+        }
+      }
+      const next = wantSkyFlags()
+      const nextKey = skyFlagKey(next)
+      skyFlags = next
+      skyKey = nextKey
+      material.colorNode = getSkyColorNode(next)
+      material.needsUpdate = true
+    }
     this.ensureLiquidMedia = (needWater: boolean, needLava: boolean) => {
       const next = this.latchedLiquidMode | (needLava ? 1 : 0) | (needWater ? 2 : 0)
       if (next === this.latchedLiquidMode) return

@@ -1,15 +1,18 @@
 import * as THREE from 'three/webgpu'
-import { Fn, If, float, fract, length, smoothstep, texture, uniform, uv, vec2, vec3 } from 'three/tsl'
+import {
+  Fn, If, array, dot, float, floor, fract, length, mix as blend, positionGeometry, smoothstep,
+  texture, uint, uniform, uv, vec2, vec3,
+} from 'three/tsl'
 import { whaleSharkGlow } from '../../../../../shared/whaleSharkParams'
 import { bioSwell, nightBloomNode, nightVisNode } from '../../../terrain/bioGlow'
 import { rng } from '../../../terrain/noise'
 import { LOOK_NAMES } from '../../../terrain/palettes'
 import { seaTint } from '../../../water/whaleSharks/WhaleSharks'
 import { color, mix, smooth } from '../../worldFauna/sculpt'
+import { tintSeaSkin } from '../skin'
 
-// The two animals share one filtered sheet. Negative U below -1 marks
-// the patches that use it. The interval (-1, 0) belongs to the octopus's
-// arms. The rest of the batch keeps its own colours.
+// The two animals share one filtered sheet at U in (-2, -1). The octopus's
+// arms use (-1, 0) and the turtle's shell and scales start below -4.
 const size = 256
 
 // Project both flanks in the straight, uninflated pose. The tail and the
@@ -73,6 +76,39 @@ function pufferSpots(data: Uint8Array) {
   }
 }
 
+// The two main fields of octopus.ts dapple, evaluated at the pixel. Use
+// terrain/noise.ts's gradients and hash so a blotch follows the underlying
+// coat on the arm as well as on the mantle, including at a change of mesh.
+const octopusNoise = Fn(([p, seed]: [THREE.Node<'vec2'>, THREE.Node<'uint'>]) => {
+  const d = Math.SQRT1_2
+  const directions = array([vec2(1,0), vec2(-1,0), vec2(0,1), vec2(0,-1),
+    vec2(d,d), vec2(-d,d), vec2(d,-d), vec2(-d,-d)])
+  const gradients = directions.toConst() as unknown as typeof directions
+  const cell = floor(p).toVar(), f = p.sub(cell).toVar()
+  // Convert via signed integers, since negative coordinates wrap in hash2.
+  const x = cell.x.toInt().toUint().mul(uint(0x27d4eb2d)).toVar()
+  const y = cell.y.toInt().toUint().mul(uint(0x165667b1)).toVar()
+  const x1 = x.add(uint(0x27d4eb2d)).toVar(), y1 = y.add(uint(0x165667b1)).toVar()
+  const corner = (i: THREE.Node<'uint'>, j: THREE.Node<'uint'>, delta: THREE.Node<'vec2'>) => {
+    const h = i.bitXor(j).bitXor(seed).toVar()
+    const a = h.bitXor(h.shiftRight(uint(15))).mul(uint(0x2c1b3c6d)).toVar()
+    const b = a.bitXor(a.shiftRight(uint(12))).mul(uint(0x297a2d39)).toVar()
+    const index = b.bitXor(b.shiftRight(uint(15))).bitAnd(uint(7))
+    return dot(gradients.element(index), delta)
+  }
+  const w = f.mul(f).mul(f).mul(f.mul(f.mul(6).sub(15)).add(10)).toVar()
+  const row0 = blend(corner(x,y,f), corner(x1,y,f.sub(vec2(1,0))), w.x)
+  const row1 = blend(corner(x,y1,f.sub(vec2(0,1))), corner(x1,y1,f.sub(1)), w.x)
+  return blend(row0,row1,w.y).mul(Math.SQRT2)
+}).setLayout({ name: 'octopusNoise', type: 'float', inputs: [{ name: 'p', type: 'vec2' }, { name: 'seed', type: 'uint' }] })
+
+// The head is the first bone in all three meshes. Other animals, the den
+// and the warm-up mesh always leave the shared uniform at zero.
+export function octopusBlush(object?: THREE.Object3D | null) {
+  const head = (object as THREE.SkinnedMesh | undefined)?.skeleton?.bones[0]
+  return smooth(head?.userData.octopusBlush ?? 0, 0, 1)
+}
+
 export function reefPaint(material: THREE.MeshStandardNodeMaterial) {
   const data = new Uint8Array(size*size*4).fill(255)
   pufferSpots(data)
@@ -87,13 +123,25 @@ export function reefPaint(material: THREE.MeshStandardNodeMaterial) {
   map.minFilter = THREE.LinearMipmapLinearFilter
   map.generateMipmaps = true
   map.needsUpdate = true
-  material.colorNode = Fn(() => {
+  const blush = uniform(0).onObjectUpdate(({ object }) => octopusBlush(object))
+  tintSeaSkin(material, Fn(() => {
     const p = uv(), at = vec2(p.x.negate().sub(1),p.y).toVar()
     const dx = at.dFdx().toVar(), dy = at.dFdy().toVar()
     const tint = vec3(1).toVar()
-    If(p.x.lessThan(-1), () => { tint.assign(texture(map,at).grad(dx,dy).rgb) })
+    If(p.x.lessThan(-1).and(p.x.greaterThan(-2)), () => { tint.assign(texture(map,at).grad(dx,dy).rgb) })
+    If(blush.greaterThan(0).and(p.x.greaterThan(-1)), () => {
+      const { x, y, z } = positionGeometry
+      const tide = octopusNoise(vec2(x.mul(9).sub(y.mul(5)), z.mul(17).add(y.mul(6))),
+        uint(Math.imul(83, 0x9e3779b1) >>> 0)).toVar()
+      const spots = octopusNoise(vec2(x.mul(25).add(z.mul(8)).add(tide.mul(.48)), z.mul(29).sub(y.mul(19))),
+        uint(Math.imul(211, 0x9e3779b1) >>> 0))
+      const patch = tide.mul(.72).add(spots.mul(.46))
+      // A warm red umber in linear light. Leave the pale islands clear.
+      const ink = smoothstep(-.23, .19, patch).oneMinus().mul(blush)
+      tint.assign(blend(vec3(1), vec3(.46, .095, .028), ink))
+    })
     return tint
-  })()
+  })())
   // Only the rims carry light. Their coordinates are bound to the skin,
   // so a curl, a colour change and a different mesh all keep the same row.
   const glow = uniform(whaleSharkGlow.value).onFrameUpdate(() => whaleSharkGlow.value)
@@ -124,9 +172,12 @@ export function reefPaint(material: THREE.MeshStandardNodeMaterial) {
 }
 
 export function octopusPupil(geometry: THREE.BufferGeometry, level: number) {
-  if (level !== 2) return
+  if (level === 0) return
   const { position, uv } = geometry.attributes
   for (let i = 0; i < position.count; i++) {
-    uv.setXY(i,-1-(40+1000*position.getX(i))/size,(224+1000*position.getY(i))/size)
+    // At middle distance the modelled eyes join the coat. Keep them
+    // outside both the blush and the far pupil's painted patch.
+    if (level === 1) uv.setX(i, -1)
+    else uv.setXY(i,-1-(40+1000*position.getX(i))/size,(224+1000*position.getY(i))/size)
   }
 }

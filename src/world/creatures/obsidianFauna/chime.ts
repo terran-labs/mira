@@ -334,6 +334,8 @@ function* build(made: { drop: () => void }, mobile: boolean, age: ChimeAge, shar
     if (name === 'blow') pipe().inflate(bones.work.bubble, smooth(seconds,3.85,7.2))
     air.breath(bones.air, distanceSq)
     object.updateMatrixWorld(true)
+    // The previous pose may have been beyond the horizon, even during assembly.
+    root.visible = true
     batch.sync()
     return miss
   }

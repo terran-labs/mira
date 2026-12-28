@@ -29,6 +29,7 @@
 import { MantaRig } from './mantaRig'
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
 import { registerMantaFocusDepth } from './mantaFocusDepth'
+import { strokeFraction } from './swimClearance'
 import * as T from 'three/webgpu'
 import { Fn, If, attribute, cameraPosition, cos, float, fwidth, instanceIndex, inverseSqrt, mix, positionLocal, positionWorld, renderGroup, sin, smoothstep, time, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
@@ -1134,9 +1135,8 @@ export class AbyssalField {
       // Differentiate the ellipse and its vertical heave. Use the same
       // bound right through the return, including at room-clock precision.
       const dt = this.time - previous, step2 = dx * dx + dy * dy + dz * dz
-      const max2 = speed2 * dt * dt
-      if (dt >= 0 && step2 > max2) {
-        const k = Math.sqrt(max2 / step2)
+      const k = strokeFraction(step2, speed2, dt)
+      if (k < 1) {
         px = cx + m.lastX + k * dx; py = m.lastY + k * dy; pz = cz + m.lastZ + k * dz
       }
       // Bound the whole step by the separating plane at the previous

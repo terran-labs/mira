@@ -127,7 +127,7 @@ export function whaleSharkMeet(_stage: SeaStage, initial: TropicSeaPlan): SeaCas
           const at = sharks?.currentPlan() === ws ? sharks.mapPositions(pick.fi)[pick.mi] : undefined
           if (!at || !Number.isFinite(at.x + at.y + at.z)) return undefined
           // Round somebody's car she also faces another way than her timetable has it, and the lens turns with what is drawn.
-          const yaw = (at as { yaw?: number }).yaw, fx = yaw === undefined ? hx : Math.sin(yaw), fz = yaw === undefined ? hz : Math.cos(yaw)
+          const fx = Math.sin(at.yaw), fz = Math.cos(at.yaw)
           return { ...held(at, fx, fz), hx: fx, hz: fz }
         },
         hx,
