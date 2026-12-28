@@ -160,10 +160,6 @@ export interface BuildHost {
 const cameraComesOn = defineParam<boolean>({
   id: 'build.camera', label: 'Build camera comes on when you start building', group: 'Build', scope: 'client', default: true,
 })
-/** Building at night is by your own light: on a phone the ground under the card was nearly black (#542, 28 December 2026). */
-export const buildWorkLight = defineParam<number>({
-  id: 'build.workLight', label: 'Light to build by at night, times the night\'s own', group: 'Build', scope: 'client', default: 3, min: 1, max: 8, step: 0.25,
-})
 const STORE = 'mira.build.v1:'
 /** The least time between two remakings of the world for ground other players shape, painted or paved, s: each costs this device a stretch of slower frames. */
 const othersGround = defineParam<number>({
@@ -252,9 +248,9 @@ const POND_FRAME_MS = 3
 const POND_REFUSED: Record<PondRefusal, string> = {
   pad: 'This would flood the arrival pad. Pour it a little further off.',
   road: 'This would flood a road. Pour it further off, or narrow the brush.',
-  standing: 'Something stands here, and a pond would drown it. Pour it further off, or narrow the brush.',
+  standing: 'A pond here would drown something. Pour it further off, or narrow the brush.',
   water: 'There is water here already. Pour it further off, or narrow the brush.',
-  steep: 'This ground is too steep to hold water. Carve a hollow first, or find a gentler slope.',
+  steep: 'Too steep to hold water. Carve a hollow first, or find a gentler slope.',
   full: 'This world has all the ponds it can hold. Undo or clear some.',
 }
 
@@ -1101,7 +1097,7 @@ export class BuildMode {
     for (const type of more ? buildTypes(half, wire) : []) {
       const { used, most } = room.allowance(type), weight = buildWeight(half, wire)
       if (used < most && used + weight > most) return `This counts as ${weight} pieces, and you may build ${most - used} more here.`
-      if (used >= most) return used ? `You have built all the ${TYPE_NAMES[type]} a guest may have here. Undo or remove some.` : `This world has all the ${TYPE_NAMES[type]} guests may build.`
+      if (used >= most) return used ? `Guests may have no more ${TYPE_NAMES[type]} here. Undo or remove some.` : `This world has all the ${TYPE_NAMES[type]} guests may build.`
     }
     const why = guestRefusal(half, wire, {
       vehicles: this.host.players?.() ?? [], clearance: buildClearance.value, brush: buildGuestBrush.value, size: this.size,
@@ -1289,7 +1285,7 @@ export class BuildMode {
       this.opened = true
       this.foldList(false)
       this.renderPlants()
-      if (this.reseatedCount) this.refuse(`The ground here has changed since you built. ${this.reseatedCount === 1 ? 'One piece' : `${this.reseatedCount} pieces`} moved up or down to stand on it.`)
+      if (this.reseatedCount) this.refuse(`The ground here has changed. ${this.reseatedCount === 1 ? 'One piece' : `${this.reseatedCount} pieces`} moved up or down to stand on it.`)
       this.reseatedCount = 0
       this.renderState()
     }
@@ -1459,7 +1455,7 @@ export class BuildMode {
     try {
       await navigator.clipboard.writeText(link)
       this.refuse(left ? `Link copied, without ${left === 1 ? 'one piece that stands' : `${left} pieces that stand`} too far from the rest.`
-        : 'Link copied. Whoever opens it finds everything built here in their Build card, ready to set down.')
+        : 'Link copied. It puts everything built here in the Build card of whoever opens it.')
     } catch { this.refuse('This browser did not let the link be copied.') }
   }
 
@@ -2016,7 +2012,7 @@ export class BuildMode {
       can = !!hit && this.now.s.length < MAX_STAMPS && !dry
       text = this.now.s.length >= MAX_STAMPS ? 'This world has all the shaping it can hold. Undo or clear some.'
         : dry ? POND_REFUSED[dry]
-        : moved ? `No room for a pond right there. The ring marks the nearest ground that will hold one: ${touch ? 'press Shape' : 'click'} to pour it.`
+        : moved ? `No room for a pond right there. ${touch ? 'Press Shape' : 'Click'} to pour it at the ring, the nearest place.`
         : this.sculptKind === SCULPT.pond ? `${touch ? 'Tap open ground, then press Shape.' : 'Click open ground.'} The pond digs its own basin.`
         : hit && this.host.groundHeld?.(hit.x, hit.z) ? 'Something stands here, so this ground keeps its shape. Move the brush clear of it.'
         : touch ? 'Tap the ground, then press Shape.' : 'Click or drag on the ground. The wheel changes the brush width.'
@@ -2041,8 +2037,8 @@ export class BuildMode {
     } else {
       can = !!this.candidate
       text = this.candidate
-        ? this.above ? this.above === 'waves' ? 'Waves reach higher here, so this will stand above the floor beside it. Lower it to join them.'
-          : 'The ground is higher here, so this will stand above the floor beside it. Level the ground first to join them.'
+        ? this.above ? this.above === 'waves' ? 'Waves reach higher here. Lower it, or it stands above the floor beside it.'
+          : 'The ground is higher here. Level it, or this stands above the floor beside it.'
           : touch ? 'Press Place to build it here.' : 'Click to build. Wheel turns it. Right drag looks around.'
         : this.awaitingGuest ? 'Someone is just arriving. One moment.'
         : this.parkedUnder ? 'A vehicle is in the way. Build beside it, or wait until it is clear.'
