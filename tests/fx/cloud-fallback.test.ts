@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { SkyEnvironmentMap } from '../../src/world/sky/SkyEnvironmentMap'
-import type { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
+import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
 import { averageCloudCover } from '../../src/world/sky/evenClouds'
+import { skyPaintedDeck } from '../../src/world/sky/skyParams'
 
-function fixture() {
+function fixture(sky = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicNodeMaterial()) as unknown as AlienSkyMesh) {
   const scene = new THREE.Scene()
   scene.environment = new THREE.Texture()
-  const sky = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicNodeMaterial()) as unknown as AlienSkyMesh
   Object.assign(sky, { sunDirection: { value: new THREE.Vector3(1, 0, 0) }, cloudLayerVisible: false, showSunDisc: { value: 1 } })
   const caller = { target: new THREE.CubeRenderTarget(8), face: 2, mip: 1 }
   const callerMrt = {}
@@ -41,7 +41,7 @@ describe('sky reflections', () => {
     const { map, sky, renderer } = fixture()
     const clouds = {
       cloudScale: { value: 0.0002 }, cloudSpeed: { value: 0.00001 }, cloudOffset: { value: new THREE.Vector2(0.3, 0.7) },
-      cloudCoverage: { value: 0.45 }, cloudDensity: { value: 0.5 }, cloudGlacialSheets: { value: 0.2 }, paintedDeck: { mode: { value: 0 } },
+      cloudCoverage: { value: 0.45 }, cloudDensity: { value: 0.5 }, cloudGlacialSheets: { value: 0.2 }, paintedDeck: { ready: { value: 0 } },
     }
     Object.assign(sky, clouds, { cloudLayerVisible: true, cloudDomeBlend: 1 })
     const settings = () => [clouds.cloudScale.value, clouds.cloudSpeed.value, ...clouds.cloudOffset.value.toArray(),
@@ -84,6 +84,33 @@ describe('sky reflections', () => {
     expect(() => map.update(1, 2)).toThrow('Injected face failure')
     expect(settings()).toEqual(before)
     map.dispose()
+  })
+
+  // The sky above is a stand-in, and one that still had a field the game's own sky had lost would hide a capture that throws.
+  it('takes its picture of the game\'s own sky, with the painted deck off and on (#954)', () => {
+    for (const look of [0, 3]) {
+      skyPaintedDeck.value = look
+      const sky = new AlienSkyMesh()
+      Object.assign(sky, { cloudLayerVisible: false, cloudDomeBlend: 0 })
+      sky.sunDirection.value.set(1, 0, 0)
+      sky.cloudCoverage.value = 0.45
+      sky.cloudScale.value = 0.0002
+      // What the deck says of itself once it has a sky to draw from.
+      if (look) sky.paintedDeck.ready.value = 1
+      const { map, renderer } = fixture(sky), draw = renderer.render.getMockImplementation()!, scales: number[] = []
+      renderer.render.mockImplementation((object: THREE.Object3D) => { if (object instanceof THREE.Scene) scales.push(Number(sky.cloudScale.value)); draw(object) })
+      try {
+        map.update(0, 2)
+        // The dome's clouds are not the ones in view, so they are evened out. The painted deck's are the same clouds, and stay.
+        expect(scales, `look ${look}`).toEqual(new Array(6).fill(look ? 0.0002 : 0))
+        expect(sky.cloudScale.value).toBe(0.0002)
+      } finally {
+        map.dispose()
+        sky.geometry.dispose()
+        ;(sky.material as THREE.Material).dispose()
+        skyPaintedDeck.value = skyPaintedDeck.def.default
+      }
+    }
   })
 
   it('publishes complete roughness levels and bounds each periodic callback to one cube', () => {
