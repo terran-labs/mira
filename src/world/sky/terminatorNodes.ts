@@ -441,8 +441,11 @@ export class TerminatorSunLight extends DirectionalLight {}
  * `keeps` is the share, 0 to 1, that takes light past that line on purpose: snow and ice (#430).
  */
 export interface SunWall { normal: N; keeps: N | null }
-/** The sine of the sun's height over the surface where its light has gone, and where it is whole. */
-export const SUN_WALL_DARK = -0.05, SUN_WALL_LIT = 0.1
+/**
+ * The sine of the sun's height over the surface where its light has gone, and where it is whole. Whole from about
+ * 2 degrees, so that level ground keeps its low evening sun; gone 6 degrees past the edge, where the lit cracks were.
+ */
+export const SUN_WALL_DARK = -0.1, SUN_WALL_LIT = 0.03
 export const setSunWall = (material: object, wall: SunWall): void => { (material as { __miraSunWall?: SunWall }).__miraSunWall = wall }
 /** The sun's share on the surface being lit, or null where the material names none. */
 function sunOnWall(builder: NodeBuilder, toward: N): N | null {
