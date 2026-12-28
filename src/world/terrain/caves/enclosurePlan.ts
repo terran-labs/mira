@@ -1,6 +1,6 @@
 /**
  * Issue 724: where a point is inside an enclosed space, for every kind of cave the world has: the
- * cavern placements (hillside caverns, through tunnels, spring outlets, sea caves and tide grottos,
+ * cavern placements (hillside caverns, through tunnels, sea caves and tide grottos,
  * volcano chambers, lava tubes). One answer for everything that asks what the ground under a wheel,
  * a footstep, a bullet or a plant is: inside a cave it is rock.
  *

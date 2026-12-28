@@ -38,7 +38,7 @@ import { sampleMagmaGeyser, type MagmaGeyserState } from './geysers'
 import { LEAD_SHELF_MESH, createLeadEdgeMaterial, createSeaIceMaterial, currentSeaLeads, seaFrozen, seaLeadEdgeAt, seaLeadEdgeHere, seaLeadIceDepth, leadLipDepth, seaLeadRevision, seaLeadShelf, seaLeadWalls, seaLeadsPresent, INLAND_ICE_FRICTION } from './seaIce'
 import { openWaterInSight, WALL_LIP_MAX, WALL_RANGE, wallTileImage, type ShelfTile, type WallTile } from './seaLeads'
 import { bakeIceShore } from './iceShore'
-import { AlpineIceGround, alpineIceLine, liquidFallSheetAtIceLine, splitWaterAtIceLine, tuckStreamIce } from './alpineIce'
+import { AlpineIceGround, alpineIceLine, liquidFallSheetAtIceLine, splitWaterAtIceLine, thinPoolIce, tuckStreamIce } from './alpineIce'
 import { alpineAscentActive } from './alpineValley'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, markTerrainFloor } from '../../core/physics'
 import type { HeightSampler } from './sampler'
@@ -546,7 +546,7 @@ export class Volcanics implements System {
         const iz = Math.min(res - 1, Math.max(0, Math.round((wrapCoord(z, data.size) + half) * inv)))
         return data.roadDist[iz * res + ix]
       },
-      // No clinker lobe in a spring outlet's or a lava cave's mouth or lane (#705).
+      // No clinker lobe in a lava cave's mouth or lane (#705).
       blocked: (x, z) => nearCavern(data, x, z, 4),
     }, data.seed)
   }
@@ -1155,7 +1155,10 @@ export class Volcanics implements System {
     const lakeIce = new AlpineIceGround()
     const bodies = this
     // Splitting at the ice line, the drift along the shore and the solid ice are each a piece of their own (#866).
-    const add = function* (geometry: THREE.BufferGeometry, material: THREE.Material, worldUv: boolean, spacing = stillSpacing, order = 0): Generator<SliceStep, void> {
+    // `spring`: the pool a stream starts in. It is one body with the stream, so it wears the stream's ice, thins out
+    // at its banks the same way and lies over it with no line between. In a lake's ice, with the stream's cut away
+    // under it, it lay across its own stream as a hard white slab (#1383).
+    const add = function* (geometry: THREE.BufferGeometry, material: THREE.Material, worldUv: boolean, spacing = stillSpacing, order = 0, spring = false): Generator<SliceStep, void> {
       if (!Number.isFinite(iceLine) || hot) {
         bodies.addMesh(geometry, material, worldUv, spacing, order, hot)
         return
@@ -1181,14 +1184,15 @@ export class Volcanics implements System {
         }
       }
       let laid = !!ice
-      if (ice && worldUv) lakeIce.add(ice)
+      if (ice && spring) thinPoolIce(ice)
+      else if (ice && worldUv) lakeIce.add(ice)
       else if (ice) laid = tuckStreamIce(ice, lakeIce, ground, IN_STILL)
       if (ice && !laid) ice.dispose()
       if (ice && laid) {
-        bakeIceShore(ice, worldUv ? bodies.sampler : undefined)
+        bakeIceShore(ice, worldUv && !spring ? bodies.sampler : undefined)
         if (!bodies.replacement) yield
         // Lake ice is flat and needs none. With them it would compile a shader of its own, apart from the sea's (#1019).
-        if (!worldUv) ice.computeVertexNormals()
+        if (!worldUv || spring) ice.computeVertexNormals()
         const iceGround = bodies.replacement?.ice ?? bodies.alpineIceGround
         iceGround.add(ice)
         const positions = ice.getAttribute('position')
@@ -1200,7 +1204,7 @@ export class Volcanics implements System {
             .setFriction(INLAND_ICE_FRICTION),
         )
         if (collider) markTerrainFloor(collider)
-        bodies.addMesh(ice, worldUv ? bodies.seaIce : bodies.riverIce, false, spacing, 0, hot, collider)
+        bodies.addMesh(ice, worldUv && !spring ? bodies.seaIce : bodies.riverIce, false, spacing, spring ? RIVER_OVER_STILL : 0, hot, collider)
       }
       if (water) bodies.addMesh(water, material, worldUv, spacing, order, hot)
       if (geometry !== ice && geometry !== water) geometry.dispose()
@@ -1218,11 +1222,11 @@ export class Volcanics implements System {
       // Water: still surfaces with the bed under them, rivers at their true surface.
       // Skip inland pool or lake discs submerged at/below ocean sea level (#518).
       const still = this.newStill.material
-      const queueStill = function* (x: number, y: number, z: number, radius: number, useLip: boolean, calm: boolean): Generator<SliceStep, void> {
+      const queueStill = function* (x: number, y: number, z: number, radius: number, useLip: boolean, calm: boolean, spring = false): Generator<SliceStep, void> {
         if (defer) {
           pendingStills.push({ x, y, z, radius, spacing: stillSpacing, useLip, calm, minY: seaLevel })
         } else {
-          yield* add(buildStillSurface(ground, x, y, z, radius, stillSpacing, useLip ? lip : undefined, calm, seaLevel), still, true)
+          yield* add(buildStillSurface(ground, x, y, z, radius, stillSpacing, useLip ? lip : undefined, calm, seaLevel), still, true, stillSpacing, 0, spring)
           bodies.hasStillMesh = true
         }
       }
@@ -1289,10 +1293,10 @@ export class Volcanics implements System {
           // same still-water material as the tarns they feed.
           const discR = v2 ? c.poolRadius + 0.85 : c.poolRadius
           if (calmLakes) {
-            yield* add(buildStillSurface(ground, c.poolX, c.surfaceY, c.poolZ, discR, stillSpacing, undefined, false, seaLevel), calmLake(), true)
+            yield* add(buildStillSurface(ground, c.poolX, c.surfaceY, c.poolZ, discR, stillSpacing, undefined, false, seaLevel), calmLake(), true, stillSpacing, 0, true)
             this.hasStillMesh = true
           } else {
-            yield* queueStill(c.poolX, c.surfaceY, c.poolZ, discR, false, v2)
+            yield* queueStill(c.poolX, c.surfaceY, c.poolZ, discR, false, v2, true)
           }
           yield
         }
@@ -1301,10 +1305,10 @@ export class Volcanics implements System {
         if (!p || !aboveSea(p.surface)) continue
         if (caves.some(c => c.poolRadius > 0 && c.poolX === p.x && c.poolZ === p.z)) continue
         if (calmLakes) {
-          yield* add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip, false, seaLevel), calmLake(), true)
+          yield* add(buildStillSurface(ground, p.x, p.surface, p.z, p.radius, stillSpacing, lip, false, seaLevel), calmLake(), true, stillSpacing, 0, true)
           this.hasStillMesh = true
         } else {
-          yield* queueStill(p.x, p.surface, p.z, p.radius, true, false)
+          yield* queueStill(p.x, p.surface, p.z, p.radius, true, false, true)
         }
         yield
       }
@@ -1345,9 +1349,9 @@ export class Volcanics implements System {
         const rawLine = confluence && r.cascade ? blendCascadeShelves(confluence, lava) : confluence ?? pieces.points
         const riverLine = clipRiverAboveLevel(rawLine, seaLevel)
         if (riverLine.length < 2) continue
-        // Carved cliff spring outlet sides are real cliff banks. Raising the water vertices
-        // to their height makes spikes above the waterline at the carved throat (#572, #705).
-        const carvedHead = r.headwater?.kind === 'portal' || r.headwater?.kind === 'cleft'
+        // A cleft's sides are real cliff banks. Raising the water vertices to their height
+        // makes spikes above the waterline at its throat (#572, #705).
+        const carvedHead = r.headwater?.kind === 'cleft'
         const item = { river: r, riverLine, riverBlendAt: v2 ? riverBlendAt : blendAt, spacing, carvedHead,
           halfWidths: v2 ? computeContainedHalfWidths(ground, riverLine, r.width * 0.5, riverBlendAt, true) : undefined }
         if (defer) {
@@ -1370,7 +1374,7 @@ export class Volcanics implements System {
         drawn.push({ ...pieces, width: r.width })
         // The ribbon fades out in still water, which also ends its gravel field. Carry
         // the stones through the submerged first reach so turf cannot show in the pool.
-        if (r.source && r.headwater && r.headwater.kind !== 'portal' && aboveSea(r.source.surface)) {
+        if (r.source && r.headwater && aboveSea(r.source.surface)) {
           const { x, z, surface: y, radius } = r.source
           const { mouth, dirX, dirZ } = r.headwater
           const run = Math.min(radius, Math.hypot(mouth.x - x, mouth.z - z))
