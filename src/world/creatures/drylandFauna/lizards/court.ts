@@ -319,7 +319,7 @@ export function* courtSteps(top:T.Group,site:Site,ground:Ground,mobile:boolean,m
   const lerp=T.MathUtils.lerp
   const turnTo=(from:number,to:number,t:number)=>from+angleDiff(to-from)*t
   function pebble(i:number,x:number,y:number,z:number,yaw:number) {
-    put(x,y,z,.099+.006*sin(i),.024,.082+.007*cos(i),i%4===1 ? 0xf5dfb7 : 0xe8d2aa,0,yaw)
+    put(x,y,z,.099+.006*sin(i),.024,.082+.007*cos(i),i%4===1 ? 0xb9a589 : 0xb39c83,0,yaw)
   }
   function heap() {
     for (let i=1;i<stash.length;i+=2) {
