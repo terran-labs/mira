@@ -114,6 +114,20 @@ describe('Omega sculpted meshes mounted', () => {
       expect(roof.position).toEqual(home)
       expect(ray.intersectObject(hull, true)).toHaveLength(0)
       expect(pull.intersectObject(hull, true)).toHaveLength(0)
+      // No corner of the reflector should hang in front of the rider.
+      const draw = hull.getObjectByName('Merged static surfaces') as THREE.Mesh
+      const slot = mergedSurfaces.get(draw.material as THREE.Material)!.indexOf(body.glbMaterial('mirror')!)
+      const { position, surfaceId } = draw.geometry.attributes
+      const point = new THREE.Vector3(), homePoint = new THREE.Vector3()
+      let corners = 0
+      for (let i = 0; i < position.count; i++) {
+        if (surfaceId.getX(i) !== slot || position.getX(i) >= 0) continue
+        draw.getVertexPosition(i, point)
+        homePoint.fromBufferAttribute(position, i).add(body.driverDoorOffset!)
+        expect(point.distanceTo(homePoint)).toBeLessThan(1e-5)
+        corners++
+      }
+      expect(corners).toBeGreaterThan(0)
       body.setDriverDoor(0)
       expect(ray.intersectObject(hull, true).length).toBeGreaterThan(0)
     } finally { body.dispose() }

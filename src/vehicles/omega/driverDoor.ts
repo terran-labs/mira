@@ -23,6 +23,8 @@ export function cutDriverDoor(group: T.Group, part: 'shell' | 'lining'): void {
     const faces = (poly: number[], dest: number[]) => {
       for (let j = 2; j < poly.length; j++) dest.push(poly[0], poly[j - 1], poly[j])
     }
+    const onMirror = (v: number) => p.getX(v) < -.95 && p.getY(v) > .30 && p.getY(v) < .65
+      && p.getZ(v) < -.54 && p.getZ(v) > -.79
     const cuts: { a: number; b: number; t: number }[] = []
     const extra: number[][] = []
     const value = (i: number, axis: number) => i < p.count ? p.getComponent(i, axis) : extra[i - p.count][axis]
@@ -34,8 +36,9 @@ export function cutDriverDoor(group: T.Group, part: 'shell' | 'lining'): void {
         fixed.push(i, i + 1, i + 2)
         continue
       }
-      // Keep the wing mirror and its stalk together above the belt.
-      if (p.getX(i) < -.975 && p.getY(i) > .32 && p.getY(i) < .65 && p.getZ(i) < -.54 && p.getZ(i) > -.79) {
+      // The inboard lip of the mirror housing is at x = -.96. Test the
+      // whole triangle so the bezel and reflector never split at the belt.
+      if (onMirror(i) && onMirror(i + 1) && onMirror(i + 2)) {
         moving.push(i, i + 1, i + 2)
         continue
       }
