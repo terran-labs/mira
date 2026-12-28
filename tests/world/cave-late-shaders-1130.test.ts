@@ -56,6 +56,12 @@ it('asks for them in the background after the landing, as the meshes that will b
   const names = (meshes: THREE.Mesh[]) => meshes.map(m => m.name)
   const drive = (seconds: number) => { for (let t = 0; t < seconds; t += 0.1) caverns.update(0.1) }
   try {
+    // The rock's shader is one of the longest: it has to start with the first covered draw (#1477), as a mesh the
+    // caves themselves draw, and asking for it must not count as having asked for the rest.
+    const first = [...caverns.precompileLongestMeshes()]
+    expect(first, 'one mesh is enough, every cave shares the shader').toHaveLength(1)
+    expect(first[0].geometry.index!.count, 'with something to draw').toBeGreaterThan(0)
+    expect([...caverns.precompileMeshes()], 'and one the caves draw').toContain(first[0])
     expect(entered(away), 'far from every cave the entry stays as short as it was').not.toContain('cave-finds-warm')
     caverns.syncColliders(cave.centreX, cave.centreZ)
     drive(30)
