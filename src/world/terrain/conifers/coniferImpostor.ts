@@ -14,11 +14,11 @@
 import * as THREE from 'three/webgpu'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import {
-  Fn, If, abs, attribute, cameraPosition, cameraViewMatrix, clamp, cos, float, floor, fract, max,
+  Fn, If, abs, attribute, cameraPosition, cameraViewMatrix, clamp, cos, dot, float, floor, fract, max,
   normalize, positionLocal, screenCoordinate, sin, texture, uniform, uv, vec2, vec3, vec4, vertexColor, cross,
-  length, log2, mix, smoothstep, screenSize, cameraProjectionMatrix, varyingProperty, round, positionPrevious, ivec2, textureLoad, output,
+  length, log2, mix, smoothstep, step, screenSize, cameraProjectionMatrix, varyingProperty, round, positionPrevious, ivec2, textureLoad, output,
 } from 'three/tsl'
-import { CONIFER_ALPHA_CUTOFF, sprayMiddle, sprayUV, type SprayTile } from './coniferAtlas'
+import { CONIFER_ALPHA_CUTOFF, sprayTile, sprayUV, type SprayTile } from './coniferAtlas'
 import { holdPlantAtNight } from '../barkGround'
 import { ditherThreshold } from '../../lod/ditherThreshold'
 import { useFoliageLighting } from './coniferMaterial'
@@ -404,9 +404,17 @@ export interface TwigEdges {
   /** On top of each kind's own fill, for all of them. */
   fill: () => number
 }
-/** Length of one spray along a bough in the tree's own metres, and how far a bough falls a metre out. */
-const TWIG_LENGTH = 2.4
-const TWIG_FALL = 0.35
+/**
+ * The leaves are whole sprays laid in two layers of bricks, each spray turned and flipped by its own
+ * brick's number, so that no row, rib or mirror line shows (#1498). In metres and radians.
+ */
+const TWIG_LENGTH = 1.3
+const TWIG_LAYERS = [{ turn: 0.17, size: 1 }, { turn: -0.78, size: 0.86 }] as const
+/** How far a spray may turn from its layer, both ways together, and how much it overhangs its brick. */
+const TWIG_TURN = 1.5
+const TWIG_GROW = 1.15
+/** Mean alpha of both layers together where one spray's own is `mean`; the overhang adds a fifth. */
+export const twigMean = (mean: number): number => 1 - (1 - Math.min(1, mean * 1.2)) ** 2
 /** The most of the alpha a spray may add or take. */
 const TWIG_REACH = 0.8
 
@@ -469,10 +477,10 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   // Four values of the whole tree in one: a device need only pass 16 variables between the stages (#1256).
   const whole = varyingProperty('vec4', 'vImpostorWhole')
   const fade = whole.x, yawV = whole.y, coverageGain = whole.z, tint = whole.w
-  // Twig edges: the spray's place in its atlas; the pixel's place in sprays, in the tree's own frame;
-  // and the push, the spray's mean, how much of the effect is left here, and the mips to step down.
+  // Twig edges: the spray's place in its atlas; the pixel's place in sprays, in the tree's own frame,
+  // with the spray's mip; and the push, the spray's mean, how much of the effect is left here, and the mips to step down.
   const twigTile = twigs ? varyingProperty('vec4', 'vImpostorTwigTile') : null
-  const twigAt = twigs ? varyingProperty('vec2', 'vImpostorTwigAt') : null
+  const twigAt = twigs ? varyingProperty('vec3', 'vImpostorTwigAt') : null
   const twigHow = twigs ? varyingProperty('vec4', 'vImpostorTwigHow') : null
   const twigStrength = twigs ? uniform(twigs.strength()).onRenderUpdate(() => twigs.strength()) : null
   const twigShade = twigs ? uniform(twigs.shade()).onRenderUpdate(() => twigs.shade()) : null
@@ -561,14 +569,16 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     whole.assign(vec4(shownShare, yaw, gain, form.w))
     if (twigs) {
       const levels = twigs.sprays.mipmaps as unknown as { data: ArrayLike<number>; width: number }[] | undefined
-      const middles = table.map((_, i) => sprayMiddle(twigs.tiles[i] ?? 'fir', levels))
+      const sprays = table.map((_, i) => sprayTile(twigs.tiles[i] ?? 'fir', levels)).map(t => ({ ...t, mean: twigMean(t.mean) }))
       const of = (f: (i: number) => number) => pick(v => f(table.indexOf(v)))
-      twigTile!.assign(vec4(of(i => middles[i].u), of(i => middles[i].v), of(i => middles[i].width), of(i => middles[i].height)))
-      twigAt!.assign(corner.mul(vec2(halfWidth, radius)).div(TWIG_LENGTH))
+      twigTile!.assign(vec4(of(i => sprays[i].u), of(i => sprays[i].v), of(i => sprays[i].width), of(i => sprays[i].height)))
+      const texels = (levels?.[0]?.width ?? 1024) / (atlas.frame * TWIG_LENGTH * TWIG_GROW)
+      twigAt!.assign(vec3(corner.mul(vec2(halfWidth, radius)).div(TWIG_LENGTH),
+        log2(radius.mul(2 * pictureExtent(atlas.frame)).mul(twigTile!.z).mul(texels).div(across).max(1))))
       // Pixels a texel covers up the tree. Twigs are whole from two and gone at one, where the
       // picture's own mips and coverageGain take over.
       const how = smoothstep(1, 2, across).mul(twigStrength!).mul(of(i => twigs.tiles[i] ? 1 : 0))
-      twigHow!.assign(vec4(of(i => twigPush(middles[i].mean, table[i].upright ? 0.68 : 1)), of(i => middles[i].mean),
+      twigHow!.assign(vec4(of(i => twigPush(sprays[i].mean, table[i].upright ? 0.68 : 1)), of(i => sprays[i].mean),
         how, mix(rawLod, float(1), how).clamp(0, lastPictureMip(atlas.frame))))
     }
     // The motion vectors see the quad where it is drawn now. A billboard turns with the
@@ -591,17 +601,28 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   // Twigs need an edge wider than the one texel the bake gives. The normal picture's alpha is the same
   // coverage, so there it is read one mip down: a wider, softer edge for no read of its own.
   const normalTex = blend(atlas.normal, twigHow?.w)
-  // One spray read serves the edge, the gaps and the shade between the leaves.
+  // The same leaves serve the edge, the gaps and the shade between them.
   const twig = twigs ? (() => {
     // Leaf texels only: a trunk keeps its plain edge.
     const how = twigHow!.z.mul(smoothstep(0.35, 0.65, normalTex.z))
-    // Sprays run out from the trunk and down, mirrored end to end and side to side so nothing jumps
-    // (a jump would pick a coarse mip along it), and shifted from bough to bough and tree to tree.
-    const out = abs(twigAt!.x), y = twigAt!.y
-    const mirror = (x: THREE.Node<'float'>) => abs(fract(x.mul(0.5)).mul(2).sub(1)).oneMinus()
-    const along = mirror(out.add(sin(y.mul(1.9 * TWIG_LENGTH)).mul(0.31)).add(yawV.mul(1.7)) as THREE.Node<'float'>)
-    const side = mirror(y.add(out.mul(TWIG_FALL)).mul(twigTile!.z.div(twigTile!.w)) as THREE.Node<'float'>)
-    const spray = texture(twigs.sprays, twigTile!.xy.add(vec2(along, side).mul(twigTile!.zw))).a
+    // The two sides of the trunk mirror each other's slope, never each other's leaves.
+    const at = vec2(abs(twigAt!.x).add(step(twigAt!.x, 0).mul(31.7)).add(yawV.mul(3.7)), twigAt!.y)
+    const aspect = twigTile!.w.div(twigTile!.z)
+    const layers = TWIG_LAYERS.map(({ turn, size }, k) => {
+      const c = Math.cos(turn) / size, s = Math.sin(turn) / size
+      const across = at.y.mul(c).sub(at.x.mul(s)).div(aspect), row = across.floor()
+      const along = at.x.mul(c).add(at.y.mul(s)).add(row.mul(0.618)).add(k * 0.37), brick = along.floor()
+      // A number of its own for each brick, by multiplication only: phones disagree about large sines.
+      const seed = fract(vec3(brick, row, k + 1).mul(vec3(0.1031, 0.103, 0.0973)))
+      const mixed = seed.add(dot(seed, seed.yzx.add(33.33)))
+      const own = fract(mixed.xx.add(mixed.yz).mul(mixed.zy))
+      const tilt = own.x.sub(0.5).mul(TWIG_TURN), ct = cos(tilt), st = sin(tilt)
+      const du = along.sub(brick).sub(0.5), dv = across.sub(row).sub(0.5).mul(aspect)
+      const uv = vec2(du.mul(ct).add(dv.mul(st)), dv.mul(ct).sub(du.mul(st)).div(aspect).mul(step(0.5, own.y).mul(2).sub(1)))
+      // The rim of every spray is clear, so holding the read inside the tile draws nothing beyond it.
+      return texture(twigs.sprays, twigTile!.xy.add(uv.div(TWIG_GROW).add(0.5).clamp(0.01, 0.99).mul(twigTile!.zw))).level(twigAt!.z).a
+    })
+    const spray = max(layers[0], layers[1])
     return { how, lean: spray.sub(twigHow!.y).mul(how) }
   })() : null
   // The meshes' instance tint, warm-shifted as coniferForest.ts sets it. A leaf of the spray is
