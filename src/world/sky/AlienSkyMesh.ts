@@ -34,7 +34,7 @@ import {
 import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburst'
 import { FLAT_CLOUD_MOON, SIERRA_CLOUD_FILL } from '../../fx/post/cloudLook'
 import { CLOUD_SUN_TRIGGER_LO, cloudCompositeHdr, cloudSolarExcessTrans, sierraCloudEdgeRadiance } from '../../fx/post/sunGlare'
-import { createPaintedDeck, domePaintedDeck, paintedDeckBuilt, paintedDeckLook, paintedDeckShared, setDomePaintedDeck } from './paintedDeck'
+import { createPaintedDeck, domePaintedDeck, paintedDeckBuilt, paintedDeckLook, setDomePaintedDeck } from './paintedDeck'
 import { MIRE_SPORE_VEIL, mireSporeVeilActive } from '../weather/mireSporeVeil'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../weather/haze'
 import type { FogLayers } from '../weather/fog'
@@ -43,6 +43,8 @@ import { seaShieldOpenSoft } from '../water/seaShield'
 import { skyAuroraActivity, skyAuroraConfluence, skyBodyNightLift, skyBodyTerminatorSoftness, skyIonosphereAurora, skyLimbShafts, skyOrbitalStars, skyPlanetaryAtmo, skySunLook } from '../../../shared/previewParams'
 import { cloudSpeed, skyIonoLayers, skyPaintedDeck, skyUnderwaterSun, skyViewLut } from './skyParams'
 import { seaNoiseTime } from '../water/seaDetail'
+import { sharedWeather } from '../weather/params'
+import { sharedDomeTurn } from '../weather/weatherStateNodes'
 import { params, volcanicSkyRegime, worldSeed } from '../../../shared/params'
 import { volcanicSky, type VolcanicSky } from '../weather/volcanicSky'
 import { volcanicDeck } from './volcanicNodes'
@@ -465,7 +467,8 @@ export function skyCloudField(direction: N, c: SkyCloudInputs, shell: { dir: N; 
       })
     }
     If(cov.greaterThan(0.001), () => {
-      const evolve = time.mul(c.speed).mul(300.0).toVar()
+      // With weather.shared the noise turns over on the room's clock, the same for every player (#871).
+      const evolve = sharedDomeTurn(time.mul(c.speed).mul(300.0)).toVar()
       const th = sub(1.0, cov).toVar() as N
       threshold.assign(th)
       const p1 = cloudUV.mul(1000.0).toVar()
@@ -2530,10 +2533,11 @@ export class AlienSkyMesh extends Mesh {
         volcanic,
         // Volcanic skies replace the painted deck. Its settings cannot change this graph.
         paintedLook: volcanic ? 0 as const : paintedDeckLook(),
-        // The painted deck's churn on the room's clock or the page's (sharedTurn, weatherStateNodes.ts): another
-        // shader, so another key. It follows sharedWeather(), which moves only behind the settings veil, and these
-        // flags are read again every frame. It changes nothing the builder is handed: the deck reads it as it builds.
-        paintedShared: !volcanic && paintedDeckShared(),
+        // The clouds' noise turns over on the room's clock or the page's (weatherStateNodes.ts sharedTurn), the dome's own
+        // and the painted deck's: another shader, so another key. It follows sharedWeather(), which moves only behind the
+        // settings veil, and these flags are read again every frame. It changes nothing the builder is handed: both read
+        // it as they build.
+        roomClock: sharedWeather(),
         includeSkyBanks: Boolean(this.skyBanks?.openBank),
       }
     }
@@ -2553,7 +2557,7 @@ export class AlienSkyMesh extends Mesh {
       | (f.includeLegacyIceHalo ? (1 << 18) : 0)
       | (f.leanMilkyWay ? (1 << 19) : 0)
       | (f.paintedLook << 20)
-      | (f.paintedShared ? (1 << 22) : 0)
+      | (f.roomClock ? (1 << 22) : 0)
       | (f.volcanic << 23)
       | (f.includeSkyBanks ? (1 << 26) : 0)
     const getSkyColorNode = (f: ReturnType<typeof wantSkyFlags>) => {

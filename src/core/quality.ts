@@ -324,6 +324,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // When Auto reduces post effects, smooth the quarter-resolution clouds (#709).
   'post.cloudUpsample': [0, 0, 0, 1, 1, 1],
   'post.cloudDetailFootprint': [0, 0, 0, 1, 1, 1],
+  // The sky's own sun and the sunlit ground's light on the clouds (#1053, src/fx/post/cloudSun.ts): wherever a computer draws
+  // the volumetric clouds. A change by hand rebuilds the cloud pass, so it is made behind the settings veil.
+  'post.cloudSun': [0, 0, 0, D, D, D],
+  'post.cloudGround': [0, 0, 0, D, D, D],
   // Cloud shadows on the ground (issue 386) follow the volumetric clouds they are cut from.
   'weather.cloudShadows': highOn,
   'post.flare': highOn,
@@ -499,6 +503,9 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   // Keep the current phone filters until measured on the reference device.
   'post.cloudUpsample': [0, 0, 0, 0, 0, 0],
   'post.cloudDetailFootprint': [0, 0, 0, 0, 0, 0],
+  // The clouds' two lights (#1053) are for computers: their cost on a phone has not been measured.
+  'post.cloudSun': [0, 0, 0, 0, 0, 0],
+  'post.cloudGround': [0, 0, 0, 0, 0, 0],
   'weather.cloudShadows': [0, 0, 0, 0, D, D],
   'post.motionBlur': [0, 0, 0, 0, 0, D],
   // Underwater murk focus: off on Mobile High so High drops 3 focus passes and shares
