@@ -1636,6 +1636,12 @@ class Layer {
     this.replant()
   }
 
+  /** A new layer is planted within each update's time, like one planted again, instead of all at once. */
+  plantInPieces(): void { this.replant(); this.filled = true }
+
+  /** Slots still to be planted. */
+  get due(): number { return this.fullLeft + this.qCount }
+
   /** Plant whatever is still due at the next update, however long that takes, as a new layer does. */
   plantAtOnce(): void { if (this.fullLeft > 0 || this.qCount > 0) this.filled = false }
 
@@ -1946,6 +1952,15 @@ class Layer {
       let dz = cz - sp.z
       if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
       if (dx * dx + dz * dz <= spawnRad2) nearSpawns.push(sp)
+    }
+    // The world arch's plinth (#993) keeps cover off it exactly as a pad does. Absent while `world.arch` is off.
+    const arch = data.worldArch
+    if (arch) {
+      let dx = cx - arch.pose.p[0]
+      if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
+      let dz = cz - arch.pose.p[2]
+      if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
+      if (dx * dx + dz * dz <= spawnRad2) nearSpawns.push({ x: arch.pose.p[0], z: arch.pose.p[2] })
     }
 
     const monument = data.monument
@@ -3321,6 +3336,8 @@ export class GroundCover implements System {
     private readonly mergeDraws = false,
     private readonly liquidAt: (x: number, z: number) => number = () => seaLevel(),
     private readonly trailMap?: () => TrailMap | undefined,
+    /** True while whoever rebuilds the world plants the cover a piece at a time (`slowSteps`), once its ground is there: `update` leaves it alone. */
+    private readonly leavesPlanting: () => boolean = () => false,
   ) {
     this.group.name = 'groundcover'
     scene.add(this.group)
@@ -4559,6 +4576,29 @@ export class GroundCover implements System {
 
   update(dt = 1 / 60): void {
     if (this.disposed) return
+    if (this.leavesPlanting()) {
+      // The settings are the next world's already. Planted now, all of it would be thrown away with the old ground, and what stands is of a world that is going.
+      this.group.visible = false
+      shadeStrength.value = 0
+      this.hidePuddles()
+      return
+    }
+    this.grow(dt)
+  }
+
+  /** What `rebuild` made is planted a piece at a time. It ends early where nothing grows, or behind a camera too fast for it: the updates do the rest. */
+  *slowSteps(): Generator<void> {
+    for (const layer of this.layers) layer.plantInPieces()
+    for (let was = Infinity; ;) {
+      const due = this.layers.reduce((sum, layer) => sum + layer.due, 0)
+      if (due === 0 || due >= was || this.disposed) return
+      was = due
+      this.grow(0)
+      yield
+    }
+  }
+
+  private grow(dt: number): void {
     const start = this.lakeWorld ? Math.min(0.9, Math.max(0.5, coverLakeThin.value)) : 0.5
     if (thinStart.value !== start) { thinStart.value = start; thinSpan.value = 0.95 - start }
     this.updateLayers(Number.isFinite(dt) && dt > 0 ? dt : 0)

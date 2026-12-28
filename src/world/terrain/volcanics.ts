@@ -39,7 +39,7 @@ import { sampleMagmaGeyser, type MagmaGeyserState } from './geysers'
 import { LEAD_SHELF_MESH, createLeadEdgeMaterial, createSeaIceMaterial, currentSeaLeads, seaFrozen, seaLeadEdgeAt, seaLeadEdgeHere, seaLeadIceDepth, leadLipDepth, seaLeadRevision, seaLeadShelf, seaLeadWalls, seaLeadsPresent, INLAND_ICE_FRICTION } from './seaIce'
 import { openWaterInSight, WALL_LIP_MAX, WALL_RANGE, wallTileImage, type ShelfTile, type WallTile } from './seaLeads'
 import { bakeIceShore } from './iceShore'
-import { AlpineIceGround, alpineIceLine, liquidFallSheetAtIceLine, splitWaterAtIceLine, tuckStreamIce } from './alpineIce'
+import { AlpineIceGround, alpineIceLine, liquidFallSheetAtIceLine, splitWaterAtIceLine, thinPoolIce, tuckStreamIce } from './alpineIce'
 import { alpineAscentActive } from './alpineValley'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, markTerrainFloor } from '../../core/physics'
 import type { HeightSampler } from './sampler'
@@ -605,7 +605,7 @@ export class Volcanics implements System {
         const iz = Math.min(res - 1, Math.max(0, Math.round((wrapCoord(z, data.size) + half) * inv)))
         return data.roadDist[iz * res + ix]
       },
-      // No clinker lobe in a spring outlet's or a lava cave's mouth or lane (#705).
+      // No clinker lobe in a lava cave's mouth or lane (#705).
       blocked: (x, z) => nearCavern(data, x, z, 4),
       world: data,
     }, data.seed, this.stonesMoved)
@@ -683,6 +683,8 @@ export class Volcanics implements System {
   // Keep connected lakes, ribbons and ice on one tessellation until the whole replacement fits together.
   private replacement?: { steps: Generator<SliceStep, void>; meshes: BodyMesh[]; ice: AlpineIceGround; firstDraw: boolean }
   inlandIceHeightAt(x: number, z: number, normal?: THREE.Vector3): number {
+    // The lake and the ice ribbons meeting it are one surface for wheels and the camera.
+    if (!this.laid && !this.replacement) return -Infinity
     if (this.alpineIceGround.empty || !Number.isFinite(x) || !Number.isFinite(z)) return -Infinity
     const size = this.sampler.data.size
     return this.alpineIceGround.heightAt(wrapCoord(x, size), wrapCoord(z, size), normal)
@@ -764,6 +766,7 @@ export class Volcanics implements System {
     private readonly deferInland = false,
     /** The caller runs `rebuildSteps()` itself, a piece at a time. */
     deferBuild = false,
+    private readonly leavesInland: () => boolean = () => false,
   ) {
     this.group.name = 'volcanics'
     this.fallMaterial.name = 'Waterfall sheet'
@@ -1065,7 +1068,9 @@ export class Volcanics implements System {
   }
 
   private mountInland({ mesh }: BodyMesh): void {
-    if (mesh.userData.waterRiverSheet || mesh.material === this.fallMaterial) registerAcrossWater(mesh, 'above')
+    // A spring pool's ice lies over its stream's by its order too (#1383).
+    const over = mesh.material === this.riverIce && mesh.renderOrder > WATER_RENDER_ORDER
+    if (over || mesh.userData.waterRiverSheet || mesh.material === this.fallMaterial) registerAcrossWater(mesh, 'above')
     this.group.add(mesh)
   }
 
@@ -1195,40 +1200,32 @@ export class Volcanics implements System {
   }
 
   async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
-    await this.warmInland(yieldFrame)
+    for (const label of this.warmInlandSteps()) await yieldFrame(label)
     // Where the lava is, round the arrival: all of it in the first frame of play stood still for 0.4 s on a phone (#1343).
     const at = this.camera?.position
     if (at && this.banksWanted) await new LateJob(this.banks.fillSteps(at.x, at.z)).covered(yieldFrame, 'Mapping lava banks')
   }
 
-  /** Build deferred inland water, lava, and bank-stone meshes while entry pipelines compile (#151). */
-  private async warmInland(yieldFrame: (label: string) => Promise<void>): Promise<void> {
+  /** Entry and crossing pause before each piece of the same job used for quality changes. */
+  private *warmInlandSteps(): Generator<string, void> {
     const p = this.pendingInland
     if (!p) return
-    const rev = p.revision
-    if (p.stills.length > 0) {
-      await yieldFrame(p.hot ? 'Building lava lakes' : 'Building inland water')
-      if (rev !== this.warmRevision || this.pendingInland !== p) return
-      while (p.stills.length > 0) this.buildPendingStill(p, p.stills.shift()!)
-    }
-    while (p.waterRivers.length > 0) {
-      await yieldFrame('Building inland rivers')
-      if (rev !== this.warmRevision || this.pendingInland !== p) return
-      this.buildPendingWaterRiver(p, p.waterRivers.shift()!)
-    }
-    while (p.lavaRivers.length > 0) {
-      await yieldFrame('Building lava rivers')
-      if (rev !== this.warmRevision || this.pendingInland !== p) return
-      this.buildPendingLavaRiver(p, p.lavaRivers.shift()!)
-    }
-    if (p.needBankDress) {
-      await yieldFrame('Building lava banks')
-      if (rev !== this.warmRevision || this.pendingInland !== p) return
-      p.needBankDress = false
-      this.makeBankDress()
-    }
-    if (rev !== this.warmRevision || this.pendingInland !== p) return
+    const job = this.pendingSteps(p)
+    do {
+      if (p.stills.length) yield p.hot ? 'Building lava lakes' : 'Building inland water'
+      else if (p.waterRivers.length) yield 'Building inland rivers'
+      else if (p.lavaRivers.length) yield 'Building lava rivers'
+      else if (p.needBankDress) yield 'Building lava banks'
+      if (p.revision !== this.warmRevision || this.pendingInland !== p) return
+    } while (!job.next().done)
     this.finishPendingInland()
+  }
+
+  /** Map the banks a tile at a time before letting the first draw take over. */
+  *slowSteps(): Generator<SliceStep, void> {
+    const at = this.camera?.position
+    if (at && this.pendingInland && this.banksWanted) yield* this.banks.fillSteps(at.x, at.z)
+    for (const _ of this.warmInlandSteps()) yield
   }
 
   private rebuildSurfaces(qualityOnly: boolean): void {
@@ -1351,24 +1348,31 @@ export class Volcanics implements System {
       this.clipLevel = Math.round(qualityLevel.value)
       const layout = clipmapLayoutFor(this.clipLevel)
       const seaOrder = this.seaIsLava ? this.lavaSea.renderOrder : WATER_RENDER_ORDER
-      this.clip = new Clipmap(layout, seaMaterial === this.seaIce ? this.seaIceClip : seaMaterial)
-      if (seaMaterial === this.seaIce) this.clip.setIceGround(this.sampler)
-      this.clip.receiveShadow = seaMaterial === this.seaIce
-      this.clip.renderOrder = seaOrder
-      markStaticCurveTree(this.clip.group)
-      this.group.add(this.clip.group)
-      yield
-      this.apron = new THREE.Mesh(apronGeometry(ground, clipmapReach(layout)), seaMaterial)
-      bakeIceShore(this.apron.geometry)
-      this.apron.receiveShadow = seaMaterial === this.seaIce
-      this.apron.renderOrder = seaOrder
-      this.apron.frustumCulled = false
-      this.apron.matrixAutoUpdate = false
-      this.apron.matrixWorldAutoUpdate = false
-      this.apron.updateMatrix()
-      this.apron.matrixWorld.copy(this.apron.matrix)
-      markStaticCurveTree(this.apron)
-      this.group.add(this.apron)
+      // The camera follows this sea between steps. Give it the clip and its apron together.
+      const clip = new Clipmap(layout, seaMaterial === this.seaIce ? this.seaIceClip : seaMaterial)
+      try {
+        if (seaMaterial === this.seaIce) clip.setIceGround(this.sampler)
+        clip.receiveShadow = seaMaterial === this.seaIce
+        clip.renderOrder = seaOrder
+        markStaticCurveTree(clip.group)
+        yield
+        const apron = new THREE.Mesh(apronGeometry(ground, clipmapReach(layout)), seaMaterial)
+        bakeIceShore(apron.geometry)
+        apron.receiveShadow = seaMaterial === this.seaIce
+        apron.renderOrder = seaOrder
+        apron.frustumCulled = false
+        apron.matrixAutoUpdate = false
+        apron.matrixWorldAutoUpdate = false
+        apron.updateMatrix()
+        apron.matrixWorld.copy(apron.matrix)
+        markStaticCurveTree(apron)
+        this.apron = apron
+        this.clip = clip
+        this.placedCamX = NaN
+        this.group.add(clip.group, apron)
+      } finally {
+        if (this.clip !== clip) clip.dispose()
+      }
     }
     yield
     if (this.veilsLeadWater()) this.syncLeadWater()
@@ -1408,7 +1412,10 @@ export class Volcanics implements System {
     const lakeIce = () => lakes ??= (this.replacement?.meshes ?? this.meshes).reduce((all, m) => m.lake && m.ice ? all.merge(m.ice) : all, new AlpineIceGround())
     const poolTouched = (x: number, z: number, radius: number) => !moved || poolOn(moved, { x, z, radius })
     // Splitting at the ice line, the drift along the shore and the solid ice are each a piece of their own (#866).
-    const add = function* (geometry: THREE.BufferGeometry, material: THREE.Material, worldUv: boolean, spacing = stillSpacing, order = 0): Generator<SliceStep, void> {
+    // `spring`: the pool a stream starts in. It is one body with the stream, so it wears the stream's ice, thins out
+    // at its banks the same way and lies over it with no line between. In a lake's ice, with the stream's cut away
+    // under it, it lay across its own stream as a hard white slab (#1383).
+    const add = function* (geometry: THREE.BufferGeometry, material: THREE.Material, worldUv: boolean, spacing = stillSpacing, order = 0, spring = false): Generator<SliceStep, void> {
       if (iceLine === Infinity || hot) {
         bodies.addMesh(geometry, material, worldUv, spacing, order, hot)
         return
@@ -1433,13 +1440,15 @@ export class Volcanics implements System {
           }
         }
       }
-      const laid = !!ice && (worldUv || tuckStreamIce(ice, lakeIce(), ground, IN_STILL))
+      let laid = !!ice
+      if (ice && spring) thinPoolIce(ice)
+      else if (ice && !worldUv) laid = tuckStreamIce(ice, lakeIce(), ground, IN_STILL)
       if (ice && !laid) ice.dispose()
       if (ice && laid) {
-        bakeIceShore(ice, worldUv ? bodies.sampler : undefined)
+        bakeIceShore(ice, worldUv && !spring ? bodies.sampler : undefined)
         if (!bodies.replacement) yield
         // Lake ice is flat and needs none. With them it would compile a shader of its own, apart from the sea's (#1019).
-        if (!worldUv) ice.computeVertexNormals()
+        if (!worldUv || spring) ice.computeVertexNormals()
         const surface = new AlpineIceGround().add(ice), iceGround = bodies.replacement?.ice ?? bodies.alpineIceGround
         iceGround.merge(surface)
         const positions = ice.getAttribute('position')
@@ -1451,7 +1460,8 @@ export class Volcanics implements System {
             .setFriction(bodies.builtFrozen ? surfaceSeaIceFriction.value : INLAND_ICE_FRICTION),
         )
         if (collider) markTerrainFloor(collider)
-        bodies.addMesh(ice, worldUv ? bodies.seaIce : bodies.riverIce, false, spacing, 0, hot, { collider, ice: surface, lake: worldUv })
+        // A spring's pool is not a lake: its stream's ice runs on under it, and must not be cut away there (#1383).
+        bodies.addMesh(ice, worldUv && !spring ? bodies.seaIce : bodies.riverIce, false, spacing, spring ? RIVER_OVER_STILL : 0, hot, { collider, ice: surface, lake: worldUv && !spring })
       }
       if (water) bodies.addMesh(water, material, worldUv, spacing, order, hot)
       if (geometry !== ice && geometry !== water) geometry.dispose()
@@ -1470,13 +1480,13 @@ export class Volcanics implements System {
       // Water: still surfaces with the bed under them, rivers at their true surface.
       // Skip inland pool or lake discs submerged at/below ocean sea level (#518).
       const still = this.newStill.material
-      const queueStill = function* (x: number, y: number, z: number, radius: number, useLip: boolean, calm: boolean, material: THREE.Material = still): Generator<SliceStep, void> {
+      const queueStill = function* (x: number, y: number, z: number, radius: number, useLip: boolean, calm: boolean, material: THREE.Material = still, spring = false): Generator<SliceStep, void> {
         const name = bodies.nameBody('still', { x, z }, radius)
         if (defer && material === still) {
           pendingStills.push({ name, x, y, z, radius, spacing: stillSpacing, useLip, calm, minY: seaLevel })
         } else {
           yield* bodies.lay(name, poolTouched(x, z, radius), () =>
-            add(buildStillSurface(ground, x, y, z, radius, stillSpacing, useLip ? lip : undefined, calm, seaLevel), material, true))
+            add(buildStillSurface(ground, x, y, z, radius, stillSpacing, useLip ? lip : undefined, calm, seaLevel), material, true, stillSpacing, 0, spring))
           bodies.hasStillMesh = true
         }
       }
@@ -1543,14 +1553,14 @@ export class Volcanics implements System {
           // Tuck the flat disc into the bank. Alpine springs reflect the cliff with the
           // same still-water material as the tarns they feed.
           const discR = v2 ? c.poolRadius + 0.85 : c.poolRadius
-          yield* queueStill(c.poolX, c.surfaceY, c.poolZ, discR, false, v2 && !calmLakes, calmLakes ? calmLake() : still)
+          yield* queueStill(c.poolX, c.surfaceY, c.poolZ, discR, false, v2 && !calmLakes, calmLakes ? calmLake() : still, true)
           yield
         }
       }
       for (const { source: p } of lava.rivers) {
         if (!p || !aboveSea(p.surface)) continue
         if (caves.some(c => c.poolRadius > 0 && c.poolX === p.x && c.poolZ === p.z)) continue
-        yield* queueStill(p.x, p.surface, p.z, p.radius, true, false, calmLakes ? calmLake() : still)
+        yield* queueStill(p.x, p.surface, p.z, p.radius, true, false, calmLakes ? calmLake() : still, true)
         yield
       }
       // On landlocked mountain-lake worlds (#212, #762), rivers feed calm-lake pools and must share
@@ -1591,9 +1601,9 @@ export class Volcanics implements System {
         const rawLine = confluence && r.cascade ? blendCascadeShelves(confluence, lava) : confluence ?? pieces.points
         const riverLine = clipRiverAboveLevel(rawLine, seaLevel)
         if (riverLine.length < 2) continue
-        // Carved cliff spring outlet sides are real cliff banks. Raising the water vertices
-        // to their height makes spikes above the waterline at the carved throat (#572, #705).
-        const carvedHead = r.headwater?.kind === 'portal' || r.headwater?.kind === 'cleft'
+        // A cleft's sides are real cliff banks. Raising the water vertices to their height
+        // makes spikes above the waterline at its throat (#572, #705).
+        const carvedHead = r.headwater?.kind === 'cleft'
         const name = this.nameBody('stream', r.points[0], r.width), touched = !moved || streamOn(moved, r)
         const item = { name, river: r, riverLine, riverBlendAt: v2 ? riverBlendAt : blendAt, spacing, carvedHead,
           halfWidths: v2 ? computeContainedHalfWidths(ground, riverLine, r.width * 0.5, riverBlendAt, true) : undefined }
@@ -1622,7 +1632,7 @@ export class Volcanics implements System {
         drawn.push({ ...pieces, width: r.width })
         // The ribbon fades out in still water, which also ends its gravel field. Carry
         // the stones through the submerged first reach so turf cannot show in the pool.
-        if (r.source && r.headwater && r.headwater.kind !== 'portal' && aboveSea(r.source.surface)) {
+        if (r.source && r.headwater && aboveSea(r.source.surface)) {
           const { x, z, surface: y, radius } = r.source
           const { mouth, dirX, dirZ } = r.headwater
           const run = Math.min(radius, Math.hypot(mouth.x - x, mouth.z - z))
@@ -1668,6 +1678,7 @@ export class Volcanics implements System {
       }
       if (this.replacement) return
       this.placedVents = []
+      this.placedCamX = NaN
       this.place()
       return
     }
@@ -2163,7 +2174,7 @@ export class Volcanics implements System {
     if (seaFrozen() !== this.builtFrozen || worldGravity.value !== this.builtGravity || waterRiverMaxSpeed.value !== this.builtRiverSpeed ||
       (!Object.is(level, this.builtSea) && seaSettled())) this.rebuild()
     else if (Math.round(qualityLevel.value) !== this.bodyLevel) this.rebuildSurfaces(true)
-    if (this.pendingInland && !this.skipVisual?.()) this.flushPendingInland()
+    if (this.pendingInland && !this.skipVisual?.() && !this.leavesInland()) this.flushPendingInland()
   }
 
   prepareWorldDraw(): void {
@@ -2177,8 +2188,8 @@ export class Volcanics implements System {
   }
 
   renderUpdate(dt: number): void {
-    if (this.skipVisual?.()) return
-    if (this.pendingInland) this.flushPendingInland()
+    if ((!this.laid && !this.replacement) || this.skipVisual?.()) return
+    if (this.pendingInland && !this.leavesInland()) this.flushPendingInland()
     if (this.replacement) this.advanceReplacement()
     const level = seaLevel()
     if (!this.cameraLed) this.place()
@@ -2278,7 +2289,7 @@ export class Volcanics implements System {
       }
     }
     if (!this.cameraLed) this.syncDrawnSea(level)
-    if (this.banks.update(this.camera?.position.x ?? 0, this.camera?.position.z ?? 0, dim) >= 0 && this.banksWanted) this.lightBanks()
+    if (!(this.pendingInland && this.leavesInland()) && this.banks.update(this.camera?.position.x ?? 0, this.camera?.position.z ?? 0, dim) >= 0 && this.banksWanted) this.lightBanks()
     if (flowsAreLava) {
       if (this.hasStillMesh || this.hasRiverMesh) this.lavaRiver.update(dt, 0, dim, crustDim)
     }
@@ -2288,7 +2299,7 @@ export class Volcanics implements System {
     if (cam && (this.ambient.on || flowsAreLava)) windDrift(cam.x, cam.y, cam.z, this.wind)
     if (this.banksWanted) {
       // A setting turned on in play (the first time): plant then.
-      this.makeBankDress(true)
+      if (!this.pendingInland) this.makeBankDress(true)
       if (this.camera) this.bankRocks?.update(dt, this.camera)
       if (this.camera) this.bankEmbers?.update(dt, this.banks.current, this.camera, dim, bankLightNow(), this.wind)
     }

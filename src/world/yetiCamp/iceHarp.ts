@@ -6,10 +6,12 @@
  *
  * Cost: four draws near by, the patch about 6 by 6 m. Its shader computes the figure from four sines in
  * each pixel, so there is no texture and no buffer to fill when a note is struck. Everything is built with
- * the camp and drawn once under the loading cover.
+ * the camp and drawn once under the loading cover, but the patch, which is seen from near by only: a landing
+ * far from it asks for its shader last and does not wait (#1477).
  */
 import * as THREE from 'three/webgpu'
 import { attribute, exp, float, floor, fract, max, mix, normalGeometry, positionGeometry, sin, smoothstep, transformNormalToView, uniform, uv, varying, vec2, vec3 } from 'three/tsl'
+import { FarGroup } from '../../core/farGroup'
 import { fastNoise3 } from '../../core/shaderF16'
 import { nearestImage } from '../../../shared/wrap'
 import type { HarpNote } from './life/harpTune'
@@ -117,6 +119,8 @@ function bladeIce(mobile: boolean, fire: N) {
 export interface IceHarp {
   readonly root: THREE.Group
   readonly meshes: readonly THREE.Mesh[]
+  /** The swept ice with its frost, for an entry to leave for later. */
+  readonly far: FarGroup
   /** Triangles of the harp near by, and of the patch. */
   readonly triangles: { harp: number; patch: number }
   /** `answers` are the notes it gives a passer-by, beside those of the piece that `held` has. */
@@ -203,8 +207,10 @@ export function createIceHarp({ harp, seed, mobile, size, cell, drawnGround, hei
   // The figure that lies on the ice, how far it has gathered and how much of it there is.
   let figure: HarpNote | undefined, grown = 0, lies = 0, before = NaN
   const light = [0, 0, 0, 0, 0]
+  const away = (eye: { x: number; z: number }) => Math.hypot(nearestImage(harp.x, eye.x, size) - eye.x, nearestImage(harp.z, eye.z, size) - eye.z)
+  const frostFar = new FarGroup('Ice harp frost', () => [patch], away, eye => away(eye) < FADE[1], FADE[1])
   return {
-    root, meshes,
+    root, meshes, far: frostFar,
     triangles: { harp: levels[2].reduce((sum, m) => sum + m.geometry.index!.count / 3, 0), patch: kept.length / 3 },
     update(seconds, eye, held, answers) {
       const nextX = nearestImage(harp.x, eye.x, size), nextZ = nearestImage(harp.z, eye.z, size)
@@ -215,7 +221,7 @@ export function createIceHarp({ harp, seed, mobile, size, cell, drawnGround, hei
       const detail = distance < near ? 2 : distance < far ? 1 : 0
       if (detail !== shown) for (const [i, level] of levels.entries()) for (const mesh of level) mesh.visible = i === detail
       shown = detail
-      patch.visible = distance < FADE[1]
+      patch.visible = distance < FADE[1] && frostFar.mayDraw(eye)
       if (patch.visible) followSnow(x + frost.x - harp.x, z + frost.z - harp.z)
       swept.fade.value = 1 - smooth(distance, FADE[0], FADE[1])
 
@@ -255,6 +261,7 @@ export function createIceHarp({ harp, seed, mobile, size, cell, drawnGround, hei
       if (moved || held.held) root.updateMatrixWorld(true)
     },
     dispose() {
+      frostFar.dispose()
       unregisterAcrossWater(patch)
       root.removeFromParent()
       frame.dispose()

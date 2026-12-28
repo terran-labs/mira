@@ -357,6 +357,8 @@ export const LEAVE_WORLD_ICON = 'M9.52 16.57a3 3 0 1 0 6 0a3 3 0 1 0 -6 0M9.53 1
 const PAUSE_WHISPER_MS = 2500
 /** How long going back to a player-made planet waits to hear whether it still exists (goBack). */
 const RETURN_ANSWER_MS = 1500
+/** How long a visit straight into a world waits for its entry before the lobby paints its planets after all (#1477). */
+const STRAIGHT_IN_MAPS_MS = 8000
 /** Pause actions use the same line icons as the rail. */
 const WELCOME_ICON = 'M12 20.2a8.2 8.2 0 1 0 0-16.4 8.2 8.2 0 0 0 0 16.4ZM12 11v5.2M12 7.9v.1'
 const DAYDREAM_ICON = 'M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10ZM17 4.2v3.6M15.2 6h3.6'
@@ -418,6 +420,7 @@ export class Shell implements System {
   /** What this player has made by hand in a world they are not in yet (#542). */
   handWorkOf?: (planetId: string, seed: number) => HandWork
   onCancelPreconnect?: () => void
+  onChooseWorld?: () => void
   onLeaveWorld?: () => void
   onSwitchPublicWorld?: (recipeId: string, timeOfDay?: number, address?: string, preset?: { seed: number; nameSeed: number }, currentGround?: boolean) => boolean
   onPrivateTwin?: (recipeId: string, worldCode: string) => void
@@ -621,7 +624,7 @@ export class Shell implements System {
       || (this.game.holdDraws && Boolean(this.overlay && !this.overlay.hidden && this.overlay.style?.opacity !== '0'))
   }
 
-  constructor(private readonly game: Game, readonly audio: GameAudio, entryName?: string | null, private readonly previews = new PublicPreviews()) {
+  constructor(private readonly game: Game, readonly audio: GameAudio, entryName?: string | null, private readonly previews = new PublicPreviews(), private readonly straightIn = false) {
     // Covered while quality work runs behind a mounted veil (#719) or while a world prepares behind its loading cover (#1079).
     this.shaderCovered = () => this.isShaderCovered()
     setShaderCoveredPredicate(this.shaderCovered)
@@ -1321,6 +1324,7 @@ export class Shell implements System {
     }) as EventListener, { signal })
     const unsubscribeInterface = params.onChange(id => {
       if (id === interfaceMode.def.id) this.syncPanels()
+      if (id === 'world.arch') this.inspector.rebuild()
       if ((id === skyPlanetTooltips.def.id && !skyPlanetTooltips.value) ||
           (id === nameplateMode.def.id && nameplateMode.value === 2) ||
           (id === interfaceMode.def.id && interfaceMode.value === 2)) this.skyTooltip?.hide()
@@ -2489,6 +2493,7 @@ export class Shell implements System {
     const releaseAudio = this.audio.holdLoadingAudio()
     setNativeGameState(true, 'content')
     this.dropping = true
+    this.galaxy?.stopMaps?.()
     this.game.holdDraws = true
     this.overlay.inert = true
     // Stage the replacement terrain before publishing its recipe to world listeners.
@@ -2515,6 +2520,7 @@ export class Shell implements System {
       if (!entering) {
         setNativeGameState(false, 'none')
         this.overlay.inert = false
+        this.galaxy?.resumeMaps?.()
         releaseAudio()
       } else {
         try {
@@ -2886,6 +2892,8 @@ export class Shell implements System {
   }
 
   private qualityVeil: HTMLDivElement | null = null
+  /** True while a change of graphics is made behind its veil: the world is not drawn, though it goes on. */
+  get veiled(): boolean { return this.qualityVeil !== null }
   private vehicleSwitcher: HTMLDialogElement | null = null
   private colorPalette: ColorPaletteModal | null = null
   private colorPaletteWasLocked = false
@@ -5657,8 +5665,15 @@ export class Shell implements System {
         }
       },
     })
+    // Straight into a world: its planets are painted when the player first opens the lobby.
+    if (this.straightIn) this.holdMapsForEntry()
     this.element.classList.add('is-galaxy'); this.galaxy.enabled = true
     this.galaxyFor(this.panels.active || 'index')
+  }
+  /** An entry that has not begun by then (the engine did not arrive, a slow line) leaves the player in the lobby: paint it. */
+  private holdMapsForEntry(): void {
+    this.galaxy?.stopMaps()
+    setTimeout(() => { if (!this.transitioning) this.galaxy?.resumeMaps() }, STRAIGHT_IN_MAPS_MS)
   }
   /**
    * Move a planet label. Called every frame, so it writes only what moved by
@@ -5855,6 +5870,7 @@ export class Shell implements System {
       if (currentPlanet().id === id) return true
       if (!fresh) { this.say('This room controls its world settings.'); return false }
     }
+    this.onChooseWorld?.()
     this.selectedFreshAlpine = fresh
     this.chosenWorld = undefined
     applyPlanet(id, world?.seed, {
@@ -6162,7 +6178,8 @@ export class Shell implements System {
       const modeToast = vehicleModeToast(v.kind, wings)
       if (modeToast) this.toast(modeToast.message, { key: modeToast.key, durationMs: 2200 })
     }
-    if (zorbed !== st.zorbed) {
+    // The words come with the ball, not a picture ahead of it; the button's light answers the press.
+    if (zorbed !== st.zorbed && (!zorbed || v.zorb.shown)) {
       st.zorbed = zorbed
       this.toast(zorbed ? 'Zorb engaged' : 'Zorb disengaged', { key: 'zorb', durationMs: 2200 })
     }
@@ -7001,9 +7018,9 @@ export interface EngineGate {
  * or shows the connection message after persistent failure, with Try again now. Nothing is lost
  * and the page never needs a reload.
  */
-export function createLobby(game: Game, gate: EngineGate, entryName?: string | null, onWaiting?: () => void, previews?: PublicPreviews): { shell: Shell; audio: GameAudio; ready(): void; dispose(): void } {
+export function createLobby(game: Game, gate: EngineGate, entryName?: string | null, onWaiting?: () => void, previews?: PublicPreviews, straightIn = false): { shell: Shell; audio: GameAudio; ready(): void; dispose(): void } {
   const audio = new GameAudio(game.camera)
-  const shell = new Shell(game, audio, entryName, previews)
+  const shell = new Shell(game, audio, entryName, previews, straightIn)
   const stack = shell.bottomStack
   const line = document.createElement('div')
   line.className = 'entry-warm-progress entry-wait liquid-glass'

@@ -7,9 +7,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import type { Param } from '../../shared/params'
+import { shaftLook } from '../../src/world/weather/shaftLooks'
 import {
   LAND_EDGE_REACH, RESWEEP_DEG, RESWEEP_DEG_LOW, RESWEEP_MS, RESWEEP_MS_LOW, SHADE_CELLS, blurShade, createTerrainShade, landShadow,
-  landEdgeSpan, landShadowSoftHeight, landSunlightAt, resweepStep, sampleShadeGround, shadeEdge, sweepTerrainShade,
+  landEdgeSpan, landShadowAmount, landShadowSky, landShadowSoftHeight, landShadowSoftness, landShadowStrength, landSunlightAt, resweepStep, sampleShadeGround, shadeEdge, sweepTerrainShade,
 } from '../../src/world/weather/terrainShade'
 
 const size = 2048, cells = SHADE_CELLS
@@ -181,6 +182,34 @@ describe('land shadows glide', () => {
     expect(current).toEqual(fresh)
   })
 
+  // A vehicle keeps the light it had as it crosses to another world (#993): a wrong share here is a jump on its hull.
+  it('tells the share of the light left at a point as the ground there is shaded', () => {
+    withShade(shade => {
+      const light = sun(8), all = new Float32Array(cells * cells), metres = landShadowSoftness.value, strength = landShadowStrength.value
+      shade.cast(light)
+      sunlightNow(shade.state, landShadowSoftHeight(metres, light.y), landEdgeSpan(metres, light.y), all)
+      const amount = landShadowAmount(1, strength, light.y, shaftLook().land), sky = amount * landShadowSky.value / strength
+      const middle = (n: number) => (n + 0.5) * size / cells - size / 2
+      const place = (i: number) => ({ x: middle(i % cells), y: ground[i], z: middle(Math.floor(i / cells)) })
+      const cellOf = (x: number) => (cells / 2) * cells + Math.floor((x / size + 0.5) * cells)
+      // Behind the ridge from the sun, before it, and a place on some shadow's edge.
+      const behind = cellOf(-450), before = cellOf(-100), edge = all.findIndex(share => share > 0.2 && share < 0.8)
+      expect([all[behind], all[before]]).toEqual([0, 1])
+      expect(edge).toBeGreaterThan(-1)
+      for (const i of [behind, before, edge]) {
+        const at = place(i), left = shade.lightLeft(at)
+        expect(left.sun).toBeCloseTo(1 - amount * (1 - all[i]), 5)
+        expect(left.sky).toBeCloseTo(1 - sky * (1 - all[i]), 5)
+        // Once round the world is the same place.
+        expect(shade.lightLeft({ ...at, x: at.x + size }).sun).toBeCloseTo(left.sun, 5)
+        // Over the shadow's top it is in the sun.
+        expect(shade.lightLeft({ ...at, y: 400 })).toEqual({ sun: 1, sky: 1 })
+      }
+      ;(landShadow as Param<number>).value = 0
+      shade.cast(light)
+      expect(shade.lightLeft(place(behind))).toEqual({ sun: 1, sky: 1 })
+    })
+  })
   it('holds nothing non-finite whatever the light, and a new world starts clean', () => {
     withShade(shade => {
       const finite = () => { const d = shade.state.data; for (let i = 0; i < d.length; i++) if (!Number.isFinite(half(d[i]))) return false; return Number.isFinite(shade.state.blend) }

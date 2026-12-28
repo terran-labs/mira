@@ -25,6 +25,8 @@
 import * as THREE from 'three/webgpu'
 import { sunSpatialScale, worldLavaAltitude } from '../../../../shared/params'
 import { faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
+import { nearestImage } from '../../../../shared/wrap'
+import { FarGroup } from '../../../core/farGroup'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { drain, orTakenBack, type SliceStep } from '../../../core/sliced'
@@ -354,6 +356,9 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   }
   const track = sealTrail(mobile)
   group.add(track)
+  // A crossing can be cancelled while either batch is still being built.
+  const dropAnimals = made.drop
+  made.drop = () => { track.geometry.dispose(); track.material.dispose(); dropAnimals() }
   const footing = (x: number, z: number) => world.ground(x, z) // read late: the ice is planned anew with the sea
   yield
   yield* smoothBatch.buildSteps(group, skin.fur, skin.polished, !mobile, footing)
@@ -418,8 +423,12 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     const field = fieldPool[0]
     if (field) { field.prepareForWarm(camera); fieldWarming = true; yield field.mesh }
   }
+  /** Metres to the nearest place where a seal has polished the ice. */
+  const awayFromTrail = (from: { x: number; z: number }) => Math.min(Infinity, ...current().seals.filter(seal => seal.haulOut)
+    .map(({ a }) => Math.hypot(nearestImage(a[0], from.x, data.size) - from.x, nearestImage(a[1], from.z, data.size) - from.z)))
+  const farTrail = new FarGroup('Seal trail', () => [track], awayFromTrail, from => awayFromTrail(from) < SEAL_LEVELS[1] * faunaRange.value + 10, SEAL_LEVELS[1])
   // Removed with the family (#1019): one left behind per world build would pile up in the game.
-  const warmUp = { precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes, dispose() {} }
+  const warmUp = { precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes, farGroups: () => [farTrail], dispose() {} }
   if (typeof game.add === 'function') game.add(warmUp, 'Glacial fauna warm-up')
 
   const eye = new THREE.Vector3()
@@ -644,7 +653,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       if (!member) { hide(a); continue }
       sealAt(member, i, world, shown, a.body, a.pose)
       if (!place(a, SEAL_LEVELS, reach, size)) continue
-      if (member.haulOut && a.root.userData.level < 2) {
+      if (member.haulOut && a.root.userData.level < 2 && farTrail.mayDraw(eye)) {
         track.visible = true
         track.position.set(member.a[0] + (a.x - a.body.x), world.ice + lift, member.a[1] + (a.z - a.body.z))
         track.rotation.y = Math.atan2(-member.ha[1], member.ha[0])
@@ -895,6 +904,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       fieldPool.length = 0
       rings.dispose()
       mist.dispose()
+      farTrail.dispose()
       track.removeFromParent()
       track.geometry.dispose()
       track.material.dispose()

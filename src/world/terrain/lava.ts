@@ -123,7 +123,7 @@ export interface LavaRiver {
   source?: LavaPool
   /** The original channel start and downstream bearing, retained when a spring extends the line uphill. */
   headwater?: {
-    kind: 'cleft' | 'tarn' | 'portal'
+    kind: 'cleft' | 'tarn'
     mouth: LavaRiverPoint
     dirX: number
     dirZ: number

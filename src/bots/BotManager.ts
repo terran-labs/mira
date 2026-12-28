@@ -2,6 +2,7 @@ import { MAX_WORLD_VEHICLES, params, worldSeed } from '../../shared/params'
 import { uniqueBotName } from '../ui/data/names'
 import { attachVehicleEffects } from '../vehicles/effects'
 import { Vector3, type Mesh, type Object3D } from 'three/webgpu'
+import { vehiclePartsWait } from '../core/lateVehicleParts'
 import { longFrames } from '../core/longFrames'
 import { settleAfterReshape } from '../core/worldEntry'
 import type { CoveredWarm, Game, System } from '../core/Game'
@@ -10,6 +11,7 @@ import { canonicalVehicleKind, type VehicleKind } from '../vehicles'
 import { swapPlacement } from '../vehicles/swap'
 import { VehicleHidden, type Vehicle } from '../vehicles/Vehicle'
 import { RoundCull } from '../vehicles/roundCull'
+import { settled } from '../vehicles/unseenBody'
 import { BotBrain, isSafeGround, type BotMatch, type BotTerrain } from './BotBrain'
 import { BotRenderWarm } from './BotRenderWarm'
 import { botCount, botsKeepCount, botsSpawnNearPlayer, fleet, spawnRadius } from './params'
@@ -24,7 +26,7 @@ import type { RaceState } from '../../shared/protocol'
 import { BotPacer, BudgetHysteresis } from './pacing'
 import { assignTargets, type Candidate } from './tactics'
 import { difficultyScale, PER_PERSON, skill } from './skills'
-import { wrapDistance } from '../../shared/wrap'
+import { wrapDelta, wrapDistance } from '../../shared/wrap'
 import { BOT_TRAITS, cleanBotKind, shiftBotOverrides, type BotTraits, type BotVehicleKind } from '../../shared/protocol'
 import type { Personality } from './mind/personality'
 import { ChoreoHandle } from './choreoHandle'
@@ -36,6 +38,8 @@ import { sharkKey } from '../world/water/whaleSharks/WhaleSharks'
 import { anchorOf, newPose } from '../world/water/whaleSharks/pose'
 import { botsCreatureTrips, whaleSharksOn } from '../../shared/whaleSharkParams'
 import { hashString, seededRandom } from './random'
+import { inArchClearing } from '../world/arch/archClearing'
+import type { ArchSite } from '../world/arch/contract'
 import { CreatureEncounter, ENCOUNTER_REACH, type CreatureEncounterSpeaker, type CreatureTarget, type CreatureTowHooks } from './play/CreatureEncounter'
 
 /** The arrival effect (src/vehicles/effects/Materialize.ts), as far as bots use it. */
@@ -793,6 +797,13 @@ export class BotManager implements System {
     } else if (!isSafeGround(this.terrain, x, z) || this.terrain.normalAt(x, z, this.spotNormal).y < 0.65) {
       return null
     }
+    // The world arch (#993) stands on this ground, and its deck is no part of the terrain's height:
+    // a bot set down here would be inside the stone, or in the way of whoever is driving at it.
+    const arch = (this.terrain as BotTerrain & { worldArchSite?(): ArchSite | null }).worldArchSite?.()
+    if (arch) {
+      const { p } = arch.pose, wrap = this.terrain.wrapSize ?? 0
+      if (inArchClearing(arch, wrapDelta(p[0], x, wrap), wrapDelta(p[2], z, wrap))) return null
+    }
     const liquid = this.terrain.liquidHeightAt?.(x, z) ?? -Infinity
     const surfaceY = floats ? Math.max(ground, Number.isFinite(liquid) ? liquid : -Infinity) : ground
     return { surfaceY, baseY: surfaceY + SPAWN_CLEARANCE }
@@ -1022,6 +1033,12 @@ export class BotManager implements System {
    */
   private async arrive(index: number): Promise<boolean> {
     if (this.bots.length >= this.roomBotCap) return false
+    // In the first second of a visit its kind's own shaders may still be on their way (gfx.lateShaders, #1477): never in parts.
+    const parts = vehiclePartsWait(this.kindFor(index)), world = this.world
+    if (parts) {
+      await settled(parts)
+      if (this.disposed || this.world !== world || this.bots.length !== index || index >= this.roomBotCap) return false
+    }
     const built = this.build(index)
     if (!built) return false
     this.enter(built.bot, built.place, index)

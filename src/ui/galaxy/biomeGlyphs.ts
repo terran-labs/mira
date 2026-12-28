@@ -1,6 +1,7 @@
 import type { RecipeId } from '../../../shared/recipes'
-import './biome-glyphs.css'
 
+// The marks alone: biome-glyphs.css comes in with the cards that show them. The world arch cuts them into its stone from a file of its
+// own (#993), and a stylesheet imported here would move ahead of the lobby's others in the built game.
 const GLYPHS = {
   // Fire: a flame enclosing an ember.
   volcanic: '<path d="M13 2.7c1 4.5-2.5 5.7-2.5 8.3-1.6-.5-2.6-1.8-2.9-3.4C5.4 10.1 4 12.5 4 15a8 8 0 0 0 16 0c0-3.6-2.9-7.1-7-12.3Z"/><path d="M12.5 13.2c.5 2 3 2.8 3 5a3.5 3.5 0 0 1-7 0c0-1.6 1.2-2.9 4-5Z"/>',

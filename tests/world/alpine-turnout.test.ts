@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
-import { alpineTurnout, alpineTurnoutPass } from '../../src/world/terrain/alpineTurnout'
+import { alpineTurnout, alpineTurnoutPass, onSurveyedHill } from '../../src/world/terrain/alpineTurnout'
 import { ALPINE_VALLEY_SEED, alpineValleyRoute } from '../../src/world/terrain/alpineValley'
 import { defaultPasses, generateTerrain } from '../../src/world/terrain/generate'
 import { PLANETS } from '../../src/world/planets'
@@ -8,7 +8,7 @@ import { settingsForRecipe } from '../../src/world/planetMap'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { createTerrainCollider } from '../../src/world/terrain/collider'
 
-it('adds turnout ground with matching collider heights without shifting the climb or outlet terrain', async () => {
+it('adds turnout ground with matching collider heights without shifting the climb or the hill at the spring', async () => {
   const alpine = PLANETS.find(planet => planet.id === 'alpine')!
   const settings = { ...settingsForRecipe(alpine), alpineGranite: 1, alpineIceLine: 1, alpineValleyPilot: 1 }
   const original = generateTerrain(ALPINE_VALLEY_SEED, settings, {
@@ -21,15 +21,15 @@ it('adds turnout ground with matching collider heights without shifting the clim
   expect(turnout.lava).toEqual(original.lava)
   expect(turnout.caverns).toEqual(original.caverns)
 
-  const cave = turnout.caverns?.find(placement => placement.outletPilot)!
-  expect(cave).toBeDefined()
+  expect(onSurveyedHill(turnout)).toBe(true)
+  const { springGuard } = alpineTurnout
   const { cell, resolution, size } = turnout
   for (let i = 0; i < turnout.heights.length; i++) {
     if (turnout.heights[i] === original.heights[i]) continue
     const x = (i % resolution) * cell - size * 0.5
     const z = Math.floor(i / resolution) * cell - size * 0.5
     // A bilinear sample in the protected ground can use its neighbouring vertices.
-    expect(Math.hypot(x - cave.centreX, z - cave.centreZ)).toBeGreaterThan(alpineTurnout.outletGuard + cell * Math.SQRT2)
+    expect(Math.hypot(x - springGuard.x, z - springGuard.z)).toBeGreaterThan(springGuard.radius + cell * Math.SQRT2)
   }
 
   const route = alpineValleyRoute(turnout)

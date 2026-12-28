@@ -90,9 +90,9 @@ export function cancelStartupPlayRequest(): void {
 
 export type EntryStep = 'before world wait' | 'join skipped' | 'join connected' | 'join failed' | 'join timed out'
   | 'required frame' | 'ground wait' | 'before precompile' | 'precompile setup' | 'priority' | 'fleet prefetch'
-  | 'worldPrimaryDiscovery' | 'worldDiscovery' | 'nearStaging' | 'fleetNear' | 'fleetFar' | 'alternatesDiscovery' | 'alternate discovery' | 'pipeline wait'
+  | 'worldPrimaryDiscovery' | 'worldDiscovery' | 'nearStaging' | 'fleetNear' | 'fleetFar' | 'late shaders' | 'alternatesDiscovery' | 'alternate discovery' | 'pipeline wait'
   | 'startup wait' | 'priority confirmation' | 'near confirmation' | 'far confirmation' | 'world confirmation'
-  | 'world' | 'alternates' | 'final' | 'queue drain' | 'precompile exit' | 'to reveal' | 'reveal to playable'
+  | 'world' | 'alternates' | 'covered work wait' | 'final' | 'queue drain' | 'precompile exit' | 'to reveal' | 'reveal to playable'
 
 /** Partition the first Play by elapsed wall time. Async compilation can overlap
  * several steps. Only its remaining wait belongs to the pipeline wait step. */
@@ -131,7 +131,7 @@ export function recordStartupPrecompile(durationMs: number): void {
   startupTiming.entryPrecompileMs ??= durationMs
 }
 
-type WarmIssue = 'GPU device lost during entry' | 'Pipeline compilation failed' | 'Vehicle look did not submit' | 'Entry warm-up timed out' | 'GPU completion timed out' | 'Entry warm-up failed' | 'GPU completion failed' | 'System warm-up failed' | 'Bot warm draw failed' | 'Player vehicle warm-up failed'
+type WarmIssue = 'GPU device lost during entry' | 'Pipeline compilation failed' | 'Vehicle look did not submit' | 'Entry warm-up timed out' | 'GPU completion timed out' | 'Entry warm-up failed' | 'GPU completion failed' | 'System warm-up failed' | 'Bot warm draw failed' | 'Player vehicle warm-up failed' | 'Gear effect not ready in time' | 'Far scenery not ready in time' | 'Late shader request failed'
 const warmIssues = new Map<WarmIssue, { count: number; lastSystem?: number }>()
 
 /** Session totals use fixed labels. A thrown error can contain private URLs. */

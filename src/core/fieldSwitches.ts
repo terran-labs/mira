@@ -33,9 +33,9 @@
 import { flashPins, flashSwitches, pinnedParams, pins, regateSunShadows, type FlashSwitches } from './flashSwitches'
 import type { ParamValue } from '../../shared/params'
 
-export type SwitchKey = 'blank' | 'shadows0' | 'shadows1' | 'shading0' | 'postBase' | 'postOff' | 'samples1' | 'samples4' | 'lowRest' | 'freeze' | 'uiFlat' | 'webgl' | 'gpuTrace' | 'gfx' | 'diag'
+export type SwitchKey = 'blank' | 'shadows0' | 'shadows1' | 'shading0' | 'postBase' | 'postOff' | 'samples1' | 'samples4' | 'lowRest' | 'freeze' | 'uiFlat' | 'webgl' | 'gpuTrace' | 'gfx' | 'diag' | 'arch'
   | 'hitchTrace' | 'frameCanary' | 'frameProbe' | 'canvasOpaque' | 'presentHold' | 'canvasBackdrop' | 'shadowCascades' | 'shadowMap512' | 'shadowMap1024' | 'shadowMap2048' | 'shadowColor0' | 'shadowHard' | 'shadowFade0'
-  | 'presentLate' | 'frameCap30' | 'shadowOnce' | 'shadowEvery2' | 'textures16' | 'airVolume0' | 'pbrRocks0' | 'tapPipes1' | 'tapPipes0' | 'ddgi0' | 'ddgi1' | 'causticMap0' | 'causticMap1' | 'gridStep2' | 'gridStep4' | 'ownNumbers' | 'capture' | 'meet'
+  | 'presentLate' | 'frameCap30' | 'shadowOnce' | 'shadowEvery2' | 'textures16' | 'airVolume0' | 'pbrRocks0' | 'tapPipes1' | 'tapPipes0' | 'ddgi0' | 'ddgi1' | 'causticMap0' | 'causticMap1' | 'gridStep2' | 'gridStep4' | 'skyVars0' | 'lateShaders1' | 'lateShaders0' | 'capture' | 'meet'
 
 /** How the rows group the switches; a group is a sub-heading. */
 export type SwitchGroup = 'Graphics' | 'Sun shadows' | 'Renderer' | 'Interface' | 'Governor' | 'Recorder'
@@ -98,6 +98,8 @@ export const FIELD_SWITCHES: readonly FieldSwitch[] = [
   { key: 'textures16', name: 'textures', value: '16', values: '`16`', label: 'Device held to 16 textures', note: 'Ask the graphics device for no more than the 16 textures per shader every device allows, as a device that grants no more would, so the ground draws with its fallback: three sun shadow cascades at Ultra instead of four. The device is made with the renderer.', live: false, group: 'Renderer', row: true },
   { key: 'gpuTrace', name: 'gpuTrace', value: '1', values: 'present, any value', label: 'Count live GPU memory exactly', note: 'Count live WebGPU texture and buffer bytes exactly, by wrapping every allocation, and add a "Live WebGPU memory (gpuTrace)" line to the report. The wrapping starts with the renderer.', live: false, group: 'Renderer', row: true },
   { key: 'freeze', name: 'freeze', value: '1', values: '`1`', label: 'Quality governor frozen', note: 'Freeze the quality governor: no level, rung or bot count changes, and the render scale stays fixed.', live: true, group: 'Governor', row: true },
+  // Not a row: it shapes the world this visit opens, and in play the World arch setting does the same.
+  { key: 'arch', name: 'arch', value: '1', values: '`1`', label: 'World arch standing', note: 'Open this visit\'s world with the world arch standing on it, its picture of the next world already in the ring. For a visit that opens a room of its own, by a seed or a room name in the link: `?planet=alpine&seed=7&arch=1`. Everyone who then joins that room finds the arch too. In a planet\'s shared world, and in a room that is already open, it changes nothing and the console says so.', live: false, group: 'Interface', row: false },
   // Not a row: it hides the whole interface, this card included, so a box would strand the player.
   // Only a link turns it on, and taking it out of the address brings everything back.
   { key: 'capture', name: 'capture', value: '1', values: '`1`', label: 'Capture mode', note: 'For filming (tools/cinema.mjs): nothing on the page but the game\'s picture, no interface glass drawn into it, and a frame clock a tool can step one frame at a time. Remove it from the address to get the interface back.', live: false, group: 'Interface', row: false },
@@ -113,7 +115,9 @@ export const FIELD_SWITCHES: readonly FieldSwitch[] = [
   { key: 'causticMap1', name: 'causticMap', value: '1', values: '`1`', label: 'On', note: 'Ask for the traced caustic map at every level. It is still drawn only by a desktop on WebGPU that was granted the one extra texture it needs.', live: true, group: 'Graphics', row: true, choice: 'Traced caustic map' },
   { key: 'gridStep2', name: 'gridStep', value: '2', values: '`2`', label: '2 m', note: 'Generate a 2 m physical heightfield, Rapier collider and terrain atlas (1025x1025 on a 2048 m world) for this visit.', live: false, group: 'Graphics', row: true, choice: 'Heightfield grid step' },
   { key: 'gridStep4', name: 'gridStep', value: '4', values: '`4`', label: '4 m', note: 'Force the standard 4 m physical heightfield (513x513 on a 2048 m world) for this visit.', live: false, group: 'Graphics', row: true, choice: 'Heightfield grid step' },
-  { key: 'ownNumbers', name: 'ownNumbers', value: '1', values: '`1`', label: 'Ground shader with its own numbers', note: 'Move numbers that many places of the ground\'s shader share to neighbouring ones, by a few parts in a million, so some phones build that shader sooner.', live: false, group: 'Renderer', row: true },
+  { key: 'skyVars0', name: 'skyVars', value: '0', values: '`0`', label: 'Sky shader as three writes it', note: 'Leave the variables of the sky\'s shader outside its main function, which takes some phones longer to build.', live: false, group: 'Renderer', row: true },
+  { key: 'lateShaders1', name: 'lateShaders', value: '1', values: '`1`', label: 'On', note: 'Ask for the shaders of things nobody sees at the landing after all others, and enter without waiting for them.', live: false, group: 'Renderer', row: true, choice: 'Unseen shaders last at the entry' },
+  { key: 'lateShaders0', name: 'lateShaders', value: '0', values: '`0`', label: 'Off', note: 'Leave the shaders of things nobody sees at the landing to the first seconds of play, one at a time.', live: false, group: 'Renderer', row: true, choice: 'Unseen shaders last at the entry' },
   { key: 'frameCanary', name: 'frameCanary', value: '1', values: '`1`', label: 'Dropped frame counter on screen', note: 'Count WebGPU command buffers the browser accepted but never ran, which shows on screen as a black frame and which Safari reports nowhere, in the same on-screen counter as ?blank=1 and in the report. It starts with the renderer.', live: false, group: 'Recorder', row: true },
   { key: 'hitchTrace', name: 'hitchTrace', value: '1', values: '`1`', label: 'Detailed hitch tracing', note: 'Capture extra timing details for long frames. In Settings, open Diagnostics to copy the hitch log or download it as JSON.', live: false, group: 'Recorder', row: true },
   { key: 'frameProbe', name: 'frameProbe', value: '1', values: '`1`', label: 'Black frame probe on screen', note: 'Read a grid of pixels back from the scene image and from the picture handed to the screen after every frame in play, and count frames where either is black, transparent or not a number, and frames where the sun shadow or exposure values are not finite, in the same on-screen counter as ?blank=1 and in the report. WebGPU only; it starts with the renderer.', live: false, group: 'Recorder', row: true },
@@ -168,6 +172,8 @@ export function isOn(key: SwitchKey, s: FlashSwitches = flashSwitches): boolean 
     case 'shadowMap2048': return s.shadowMap === 2048
     case 'tapPipes1': return s.tapPipes === 1
     case 'tapPipes0': return s.tapPipes === 0
+    case 'lateShaders1': return s.lateShaders === 1
+    case 'lateShaders0': return s.lateShaders === 0
     case 'gridStep2': return s.gridStep === 2
     case 'gridStep4': return s.gridStep === 4
     default: return s[key]
@@ -238,6 +244,11 @@ export function setFieldSwitch(key: SwitchKey, on: boolean): void {
     case 'tapPipes1': case 'tapPipes0': {
       const value = key === 'tapPipes1' ? 1 : 0
       s.tapPipes = on ? value : s.tapPipes === value ? null : s.tapPipes
+      break
+    }
+    case 'lateShaders1': case 'lateShaders0': {
+      const value = key === 'lateShaders1' ? 1 : 0
+      s.lateShaders = on ? value : s.lateShaders === value ? null : s.lateShaders
       break
     }
     case 'gridStep2': case 'gridStep4': {

@@ -46,6 +46,7 @@
  *   ?shadowUpdate=once  sun shadow maps drawn once and then reused (and again on a level change)
  *   ?shadowUpdate=2     sun shadow maps drawn every second frame
  *   ?pbrRocks=0         procedural terrain and boulder rock shaders instead of KTX2 PBR packs (#762)
+ *   ?arch=1             the world arch standing, in a room this visit opens (world/arch/archLink.ts)
  *   ?capture=1          capture mode for filming (tools/cinema.mjs): nothing on the page but the
  *                       canvas, no interface glass in the picture, and the game's frame clock
  *                       driven from outside (Game.beginCapture, core/clock.ts)
@@ -93,6 +94,8 @@ export interface FlashSwitches {
   airVolume0: boolean
   /** Procedural terrain and boulder rock shaders instead of KTX2 PBR packs (#762). */
   pbrRocks0: boolean
+  /** ?arch=1 (#993): the world arch stands from the start, in a room of this visit's own (world/arch/archLink.ts). */
+  arch: boolean
   /** Keep pipeline requests and hand them over at the tap (1), or not (0), whatever the setting says (#904, Game.ts). */
   tapPipes: 0 | 1 | null
   /** ?ddgi=0 / ?ddgi=1: disable or force 2-cascade toroidal DDGI outdoor GI (#1339). */
@@ -103,8 +106,10 @@ export interface FlashSwitches {
   causticMap1: boolean
   /** Physical heightfield cell spacing override for this visit (2 m or 4 m, #1352). */
   gridStep: 2 | 4 | null
-  /** The ground's shader with fewer places sharing one number (#819, ownNumbers.ts). */
-  ownNumbers: boolean
+  /** The sky's shader with its variables where three writes them (#1477, skyVariables.ts). */
+  skyVars0: boolean
+  /** Shaders nobody sees at the landing: asked for last under the cover, not waited for, or not. Null leaves gfx.lateShaders to decide (#1477). */
+  lateShaders: 0 | 1 | null
   /** ?capture=1: filming (tools/cinema.mjs). Hides every element but the canvas; read once at start. */
   capture: boolean
   /** Not flash switches, but named in the same report line so every switch that is on is named. */
@@ -166,13 +171,15 @@ export function readFlashSwitches(search: string): FlashSwitches {
     shadowEvery2: on(q, 'shadowUpdate', '2'),
     airVolume0: on(q, 'airVolume', '0'),
     pbrRocks0: on(q, 'pbrRocks', '0'),
+    arch: on(q, 'arch'),
     tapPipes: on(q, 'tapPipes') ? 1 : on(q, 'tapPipes', '0') ? 0 : null,
     ddgi0: on(q, 'ddgi', '0'),
     ddgi1: on(q, 'ddgi', '1'),
     causticMap0: on(q, 'causticMap', '0'),
     causticMap1: on(q, 'causticMap', '1'),
     gridStep: gridStep === '2' ? 2 : gridStep === '4' ? 4 : null,
-    ownNumbers: on(q, 'ownNumbers'),
+    skyVars0: on(q, 'skyVars', '0'),
+    lateShaders: on(q, 'lateShaders') ? 1 : on(q, 'lateShaders', '0') ? 0 : null,
     capture: on(q, 'capture'),
     gfx: graphicsOverride(search),
     meet: q.get('meet') || undefined,
@@ -226,13 +233,15 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   if (s.shadowEvery2) out.push('shadowUpdate=2')
   if (s.airVolume0) out.push('airVolume=0')
   if (s.pbrRocks0) out.push('pbrRocks=0')
+  if (s.arch) out.push('arch=1')
   if (s.tapPipes !== null) out.push('tapPipes=' + s.tapPipes)
   if (s.ddgi0) out.push('ddgi=0')
   if (s.ddgi1) out.push('ddgi=1')
   if (s.causticMap0) out.push('causticMap=0')
   if (s.causticMap1) out.push('causticMap=1')
   if (s.gridStep) out.push('gridStep=' + s.gridStep)
-  if (s.ownNumbers) out.push('ownNumbers=1')
+  if (s.skyVars0) out.push('skyVars=0')
+  if (s.lateShaders !== null) out.push('lateShaders=' + s.lateShaders)
   if (s.capture) out.push('capture=1')
   if (s.gfx !== undefined) out.push('gfx=' + s.gfx)
   if (s.meet !== undefined) out.push('meet=' + s.meet)

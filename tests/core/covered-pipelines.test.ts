@@ -2,7 +2,10 @@ import type { WebGPURenderer } from 'three/webgpu'
 import { expect, it, vi } from 'vitest'
 import { CoveredPipelines, registerCoveredComposite, registerCoveredPassNode } from '../../src/core/coveredPipelines'
 import { Game } from '../../src/core/Game'
-import { Group, Line2NodeMaterial, Mesh, Scene, WebGPUCoordinateSystem } from 'three/webgpu'
+import { BackSide, BoxGeometry, DoubleSide, FrontSide, Group, InstancedMesh, Line2NodeMaterial, Mesh, Scene, WebGPUCoordinateSystem } from 'three/webgpu'
+import { isLateVehiclePart, vehiclePartsAsked, vehiclePartsWait, vehiclesSeen } from '../../src/core/lateVehicleParts'
+import { droppedShaders } from '../../src/core/unseenShaders'
+import { startupReportLines } from '../../src/core/diagnostics'
 import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
 import { SkyEnvironmentMap } from '../../src/world/sky/SkyEnvironmentMap'
 import { Ripples } from '../../src/world/water/ripples'
@@ -36,6 +39,176 @@ it('warms only the hidden mesh without losing a live frame or revealing siblings
   expect([court.visible, sibling.visible, drum.frustumCulled]).toEqual([false, true, true])
   expect(backend.draw).toBe(submit)
   expect(backend.createRenderPipeline).toBe(create)
+})
+
+it('asks for hidden meshes last without making the entry wait for them or draw them again (#1477)', async () => {
+  const scene = new Scene(), cave = new Group(), finds = new Mesh(), pool = new Mesh(), sleeper = new Mesh(), ground = new Mesh(), late = new Mesh()
+  scene.add(cave, ground, late); cave.add(finds, pool, sleeper)
+  cave.visible = finds.visible = pool.visible = false
+  const built: { object: object; done: () => void }[] = []
+  const create = vi.fn((item: { object: object }, pending: Promise<void>[] | null) => { pending?.push(new Promise<void>(done => built.push({ object: item.object, done }))) })
+  const submit = vi.fn(), backend = { device: {}, createRenderPipeline: create, draw: submit }
+  const renderer = { backend, _nodes: { nodeFrame: { frameId: 0 } } } as unknown as WebGPURenderer
+  const batch = CoveredPipelines.forRenderer(renderer, scene)!
+  // As three does: only what is visible reaches the backend, and a pipeline is asked for once.
+  const asked = new Set<object>()
+  const draw = () => scene.traverseVisible(object => {
+    if (!(object as Mesh).isMesh) return
+    const item = { scene, object, pipeline: object, geometry: object }
+    if (!asked.has(object)) { asked.add(object); backend.createRenderPipeline(item, null) } else (backend.draw as (item: object) => void)(item)
+  })
+  batch.run(true, draw)
+  batch.needsConfirmation = false
+  expect(built.map(b => b.object)).toEqual([ground, late])
+
+  const detached = new Mesh(); detached.visible = false
+  const last = batch.askLast([finds, detached, pool, ground], draw)
+  expect(last.meshes, 'not what is detached or drawn anyway').toEqual([finds, pool])
+  expect(built.map(b => b.object), 'after all others, and nothing that sleeps beside them').toEqual([ground, late, finds, pool])
+  expect([cave.visible, finds.visible, pool.visible, sleeper.visible, finds.frustumCulled]).toEqual([false, false, false, true, true])
+  expect(submit, 'nothing drawn').not.toHaveBeenCalled()
+  let whole = false
+  void last.ready.then(() => { whole = true })
+  built[0].done(); built[1].done()
+  expect(await batch.ready(), 'the entry goes on without them').toBe(true)
+  built[2].done()
+  await new Promise(done => setTimeout(done))
+  expect(whole, 'one of two is not ready').toBe(false)
+  built[3].done()
+  await last.ready
+  expect(whole).toBe(true)
+})
+
+it('holds back other vehicles\' own parts, asks for them last with the side they were met with, and never loses one (#1477)', async () => {
+  const scene = {}, asked: { name: string; side: number; done: () => void }[] = []
+  const create = vi.fn((item: { material: { name: string; side: number } }, pending: Promise<void>[] | null) => {
+    pending?.push(new Promise<void>(done => asked.push({ name: item.material.name, side: item.material.side, done })))
+  })
+  const backend = { device: {}, createRenderPipeline: create, draw: vi.fn() }
+  const renderer = { backend, _nodes: { nodeFrame: { frameId: 0 } } } as unknown as WebGPURenderer
+  const glass = { name: 'cyber-glass showroom 2', side: DoubleSide as number }, head = { name: 'rey-sculpt-head showroom 2', side: FrontSide as number }
+  const paint = { name: 'paint showroom 2', side: FrontSide as number }
+  const item = (material: typeof glass) => ({ scene, object: {}, geometry: {}, pipeline: {}, material })
+  const draw = () => {
+    // As three draws a two-sided transparent thing: its back, then its front.
+    glass.side = BackSide; backend.createRenderPipeline(item(glass), null)
+    glass.side = FrontSide; backend.createRenderPipeline(item(glass), null)
+    glass.side = DoubleSide
+    backend.createRenderPipeline(item(head), null); backend.createRenderPipeline(item(paint), null)
+  }
+  const names = () => asked.map(({ name, side }) => [name, side])
+
+  const batch = CoveredPipelines.forRenderer(renderer, scene)!
+  batch.hold = name => isLateVehiclePart(name, new Set(['buggy']))
+  batch.run(true, draw)
+  expect(names()).toEqual([[paint.name, FrontSide]])
+  // An Omega came near meanwhile: its rider's head is waited for, the Cyber's panes are not.
+  const parts = batch.askHeld(name => !isLateVehiclePart(name, new Set(['omega'])))
+  expect(names().slice(1)).toEqual([[head.name, FrontSide], [glass.name, BackSide], [glass.name, FrontSide]])
+  expect(glass.side, 'left as it was').toBe(DoubleSide)
+  vehiclePartsAsked(parts.map(part => part.material), Promise.all(parts.map(part => part.ready)).then(() => {}))
+  let entry = false
+  const entered = batch.ready().then(ok => { entry = ok })
+  asked[0].done()
+  await new Promise(done => setTimeout(done))
+  expect(entry, 'the seen part is still building').toBe(false)
+  asked[1].done()
+  await entered
+  expect(entry).toBe(true)
+  expect([vehiclePartsWait('omega'), vehiclePartsWait('buggy')]).toEqual([null, null])
+  const wait = vehiclePartsWait('cyber')
+  expect(wait, 'a switch to it waits').not.toBeNull()
+  asked[2].done(); asked[3].done()
+  await wait
+  expect(vehiclePartsWait('cyber')).toBeNull()
+  expect(batch.askHeld(), 'each asked for once').toEqual([])
+})
+
+/** Three's bookkeeping of who shares a pipeline: thrown away means no bindings, and an entry that exists is never asked for twice. */
+function threeLike() {
+  interface Drawn { scene: object; object: object; geometry: object; material: { name: string; side: number }; pipeline: object; bindings: boolean; dispose(): void }
+  const scene = {}, drawn = new Set<Drawn>(), entries = new Map<string, object>(), built: string[] = [], broken = new Set<string>()
+  const create = (item: Drawn, pending: Promise<void>[] | null) => {
+    if (!item.bindings) throw new TypeError("Cannot destructure property 'layoutGPU' of undefined")
+    if (broken.has(item.material.name)) throw new Error('the driver said no')
+    built.push(item.material.name); pending?.push(Promise.resolve())
+  }
+  const backend = { device: {}, createRenderPipeline: create, draw: vi.fn() }
+  const batch = CoveredPipelines.forRenderer({ backend, _objects: { _renderObjects: drawn }, _nodes: { nodeFrame: { frameId: 0 } } } as unknown as WebGPURenderer, scene)!
+  const draw = (name: string, key = name): Drawn => {
+    const known = entries.get(key), item: Drawn = { scene, object: {}, geometry: {}, material: { name, side: FrontSide }, pipeline: known ?? {}, bindings: true, dispose() {
+      item.bindings = false; drawn.delete(item)
+      if (![...drawn].some(other => other.pipeline === item.pipeline)) entries.delete(key)
+    } }
+    drawn.add(item)
+    if (!known) { entries.set(key, item.pipeline); backend.createRenderPipeline(item, null) }
+    return item
+  }
+  return { batch, built, broken, draw }
+}
+const cyberGlass = 'cyber-glass showroom 2', reyHead = 'rey-sculpt-head showroom 2'
+
+it('asks for a held shader whose first wearer three has thrown away, and never ends an entry over it (#1477)', () => {
+  const { batch, built, draw } = threeLike(), before = droppedShaders.length
+  batch.hold = name => isLateVehiclePart(name, new Set(['buggy']))
+  batch.run(true, () => {
+    // Another graphics level replaces the glass: the new one has a pipeline of its own.
+    draw(cyberGlass, 'level 4').dispose(); draw(cyberGlass, 'level 3')
+    // Two heads share one pipeline and the first goes: three would never ask for it again.
+    const head = draw(reyHead); draw(reyHead); head.dispose()
+  })
+  expect(built).toEqual([])
+  const asked = batch.askHeld()
+  expect(built, 'each once').toEqual([cyberGlass, reyHead])
+  expect(asked.map(part => part.material)).toEqual([cyberGlass, reyHead])
+  expect(droppedShaders.slice(before), 'the first glass, which nobody wears').toEqual([cyberGlass])
+})
+
+it('lets one failing request neither stop the others nor stay invisible (#1477)', async () => {
+  const { batch, built, broken, draw } = threeLike(), warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    batch.hold = name => isLateVehiclePart(name, new Set(['buggy']))
+    batch.run(true, () => { draw(cyberGlass); draw(reyHead) })
+    batch.needsConfirmation = false
+    broken.add(cyberGlass)
+    expect(batch.askHeld().map(part => part.material)).toEqual([reyHead])
+    expect(warn).toHaveBeenCalledWith('Late shader request failed', cyberGlass, expect.any(Error))
+    expect(startupReportLines()).toContain('Late shader request failed x1')
+    expect([await batch.ready(), batch.needsConfirmation], 'the entry goes on and draws once more').toEqual([true, true])
+    broken.clear()
+    draw(cyberGlass)
+    expect(built, 'asked for anew when next drawn').toEqual([reyHead, cyberGlass])
+  } finally { warn.mockRestore() }
+})
+
+it('holds back only the instanced one of two shaders under one material name (#1477)', async () => {
+  const scene = {}, asked: object[] = []
+  const create = vi.fn((item: { object: object }, pending: Promise<void>[] | null) => { asked.push(item.object); pending?.push(Promise.resolve()) })
+  const backend = { device: {}, createRenderPipeline: create, draw: vi.fn() }
+  const batch = CoveredPipelines.forRenderer({ backend, _nodes: { nodeFrame: { frameId: 0 } } } as unknown as WebGPURenderer, scene)!
+  const material = { name: 'paint showroom 2', userData: { mergedPalette: true } }, body = new Mesh(), arms = new InstancedMesh(new BoxGeometry(), undefined, 4)
+  const draw = () => { for (const object of [arms, body]) backend.createRenderPipeline({ scene, object, geometry: {}, pipeline: {}, material } as never, null) }
+  batch.hold = name => isLateVehiclePart(name, new Set(['buggy']))
+  batch.run(true, draw)
+  expect(asked, 'the body is asked for at once').toEqual([body])
+  const parts = batch.askHeld(name => !isLateVehiclePart(name, new Set(['buggy'])))
+  expect(asked).toEqual([body, arms])
+  vehiclePartsAsked(parts.map(part => part.material), Promise.all(parts.map(part => part.ready)).then(() => {}))
+  expect([vehiclePartsWait('omega') === null, vehiclePartsWait('cyber') === null, vehiclePartsWait('buggy')], 'a switch to either waits').toEqual([false, false, null])
+  await vehiclePartsWait('cyber')
+  // With an Omega in sight its track hardware is needed: nothing is left for later.
+  batch.hold = name => isLateVehiclePart(name, new Set(['omega']))
+  batch.run(true, draw)
+  expect(asked.length).toBe(4)
+  expect(batch.askHeld()).toEqual([])
+})
+
+it('counts an Omega, Cyber or Rey near the landing and the player\'s own as seen, across the seam too (#1477)', () => {
+  const scene = new Scene(), own = new Group(), truck = new Group(), cyber = new Group()
+  own.name = 'rey-rig'; truck.name = 'omega-6x6'; cyber.name = 'cyber'
+  own.position.set(1000, 0, 0); truck.position.set(-1000, 0, 0); cyber.position.set(500, 0, 0)
+  scene.add(own, truck, cyber)
+  expect([...vehiclesSeen(scene, own, own.position, 2048)].sort()).toEqual(['omega', 'rey'])
 })
 
 it('shows late scenery only when every hidden pipeline is ready and its owner is still present', async () => {

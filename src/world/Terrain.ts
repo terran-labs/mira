@@ -240,6 +240,8 @@ export interface Terrain {
   setPadArrivalGlow?(strength: number): void
   /** Make the ground solid at the final link, save or pad position before revealing it. */
   prepareArrivalColliders?(x: number, z: number): void
+  /** Prepare the cave behind a portal while the player is still at the other end. */
+  preparePortalCave?(x: number, y: number, z: number): void
   /** Wait under cover only when the landing or current vehicle can see a great hall. */
   settleHalls?(at?: { x: number; z: number }): Promise<void> | undefined
   /** A safe place to spawn player `index`. Deterministic for a given seed. */
@@ -309,6 +311,8 @@ export interface Terrain {
   mapColourKey?(): string
   /** The last complete map, held while the water moves. Falls back to mapColourKey on simpler terrain. */
   mapPictureKey?(): string
+  /** The worker that generates grounds and paints planet maps; null where none can run. */
+  terrainWorker?(): Worker | null
   /** Horizontal water velocity in metres per second; writes into out. */
   liquidFlowAt?(x: number, z: number, out: { x: number; z: number }): { x: number; z: number }
   /**
@@ -398,10 +402,18 @@ export interface Terrain {
   /** During onRegenerate, request one clearance check per body once this rebuild's rocks stand. */
   afterRockRebuild?(body: RAPIER.RigidBody, check: () => void): void
   /**
+   * For whoever stands something on the ground: `steps` is made and run in every rebuild once the scenery is in, a
+   * piece a frame while the rebuild is staged. An `onRegenerate` listener does its work in the one step that brings
+   * the ground, where the longest frame of a change of world already is. Returns unsubscribe.
+   */
+  buildsWithGround?(name: string, steps: () => Iterator<unknown>): () => void
+  /**
    * While true, a change of world rebuilds in slices across frames (heights from a worker)
    * instead of in one frame. Only for while the world is covered; see `whenReady`.
    */
   staged?: boolean
+  /** Milliseconds of a staged rebuild's work a frame, where the usual few are too slow. A function is asked every frame. */
+  stagedBudgetMs?: number | (() => number) | undefined
   /**
    * False from the moment a new world's rebuild is queued until it has finished. A place judged
    * or taken before then belongs to the ground about to be replaced (#968).
