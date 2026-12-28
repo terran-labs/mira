@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { installShaderProbe, shaderReport } from './lib/shader-probe.mjs'
 import { serveStable } from './serve-stable.mjs'
 import {
   MIN_PRODUCTION_TIMEOUT_S,
@@ -188,6 +189,99 @@ test('parseGlErrorProbe requires both webgl and webgpu clean lines and marker', 
   assert.equal(parseGlErrorProbe(missingWebGpu, 0).ok, false)
   assert.equal(parseGlErrorProbe(clean.replace('webgl: built in play 0 {}', 'webgl: built in play 1 {"play":["p"]}'), 0).ok, false)
   assert.equal(parseGlErrorProbe(clean.replace('webgl: GL errors by phase {}', 'webgl: GL errors by phase {\n "play: err": {}\n}'), 0).ok, false)
+})
+
+// Use the same name for every case. A camera turn could expose a mounted mesh
+// before the first draw, and a different mesh can draw the pending pipeline.
+async function lateBuild(mode, load = 1) {
+  let tick, now = 0
+  const shell = { playing: false }, scene = {}, info = { render: { drawCalls: 0 } }
+  const object = { name: 'same mesh', traverse: visit => visit(object) }
+  const ro = { object, material: { name: 'material' }, pipeline: {} }
+  const gpu = Promise.withResolvers(), outer = Promise.withResolvers()
+  const backend = {
+    device: {}, draw() { info.render.drawCalls++ }, createNodeBuilder() { return { build() {} } },
+    createRenderPipeline(_ro, promises) {
+      if (mode === 'sync') page.__shaderProbe.native('createRenderPipeline')
+      else {
+        page.__shaderProbe.native('createRenderPipelineAsync', 'stage', gpu.promise)
+        promises.push(gpu.promise)
+      }
+    },
+  }
+  const renderer = {
+    backend, _nodes: { getForRender() { backend.createNodeBuilder().build() } },
+    _pipelines: { getForRender(item) {
+      page.__shaderProbe.native('createShaderModule')
+      backend.createRenderPipeline(item, [])
+    } },
+    compileAsync() {
+      this._nodes.getForRender(ro)
+      this._pipelines.getForRender(ro)
+      return outer.promise
+    },
+  }
+  const page = { mira: { game: { renderer, scene }, shell }, __phase: 'loading',
+    requestAnimationFrame(fn) { tick = fn }, performance: { now: () => now } }
+  installShaderProbe(page)
+  page.__shaderProbe.attach()
+  const frame = (ms = 16) => { now += ms; tick() }
+  frame(); frame(); frame()
+  shell.playing = mode !== 'covered'
+  frame()
+  if (mode !== 'landing') frame()
+  if (mode === 'visible') object.parent = scene
+  const ready = renderer.compileAsync(object)
+  frame(mode === 'landing' || mode === 'request hitch' ? 48 : 16)
+  shell.playing = true
+  gpu.resolve()
+  await gpu.promise
+  if (mode === 'draw') backend.draw(ro, info)
+  if (mode === 'shared') backend.draw({ object: {}, pipeline: ro.pipeline }, info)
+  if (mode === 'mount') object.parent = scene
+  frame(mode === 'adjacent' ? 34 : 16)
+  if (mode !== 'unfinished') {
+    outer.resolve()
+    await ready
+    object.parent = scene
+    backend.draw(ro, info)
+  }
+  frame(mode === 'adjacent' ? 35 : mode === 'finish hitch' ? 37 : 16)
+  frame()
+  const report = shaderReport(page.__shaderProbe.snapshot(), { before: 1, after: load, cores: 8 })
+  const output = ['webgl', 'webgpu'].flatMap(label =>
+    ['GL errors by phase {}', ...report.lines, 'page errors 0 []'].map(line => label + ': ' + line))
+  // Even an accidental success exit and clean marker cannot rescue a failed build.
+  return { ...report, ok: parseGlErrorProbe([...output, 'GL ERROR PROBE: clean'].join('\n'), 0).ok }
+}
+
+test('the production receipt accepts logged, undrawn async work only through its last promise', async () => {
+  for (const mode of ['hidden', 'covered', 'landing']) {
+    const report = await lateBuild(mode)
+    assert.equal(report.ok, true, mode)
+    assert.equal(report.builds.length, 4)
+    assert.match(report.lines[0], /undrawn async pipelines 1/)
+    assert.match(report.lines[1], /undrawn async warm-up.*graph same mesh/)
+    assert.equal(report.builds[0].request.exposed, mode !== 'covered')
+    assert.equal(report.builds[0].finish.exposed, true)
+    assert.ok(report.builds[0].finish.ms > report.builds[0].request.ms)
+    assert.equal(report.builds[0].request.adjacentMs[1], mode === 'landing' ? 48 : 16)
+  }
+  for (const mode of ['visible', 'draw', 'shared', 'mount', 'sync', 'unfinished']) {
+    assert.equal((await lateBuild(mode, 12)).ok, false, mode)
+  }
+  assert.ok(TIER_FILES.includes('tools/lib/shader-probe.mjs'))
+})
+
+test('a late request or finish fails on a quiet frame hitch, with overloaded samples labelled', async () => {
+  for (const mode of ['request hitch', 'finish hitch', 'adjacent']) {
+    const quiet = await lateBuild(mode)
+    assert.equal(quiet.ok, false, mode)
+    assert.equal(quiet.failures[0].problem, 'frame hitch')
+    const busy = await lateBuild(mode, 9)
+    assert.equal(busy.ok, true)
+    assert.match(busy.lines[0], /UNMEASURED/)
+  }
 })
 
 test('the extra probe runs name what they built, and never read an unfinished run as clean', () => {

@@ -19,6 +19,8 @@
 // each step automatic quality can take is forced once, over one level edge and back, then two heat
 // steps (#961). It prints what each step built in view, and only reports. Every other pass names a
 // level, which stops Auto, so none could see the grass and mist rebuild at a level change (#943).
+import { availableParallelism, loadavg } from 'node:os'
+import { installShaderProbe, shaderReport } from './lib/shader-probe.mjs'
 import { chromium } from 'playwright-core'
 import { serveStable } from './serve-stable.mjs'
 import { checkProfile, PHONE } from './lib/phone-page.mjs'
@@ -46,29 +48,37 @@ else for (const planet of planets) {
 for (const backend of backends) {
 const label = planets.length > 1 ? `${planet}/${backend}` : backend
 const page = await browser.newPage(phone ? PHONE : { viewport: { width: 1440, height: 900 } })
+const before = loadavg()[0]
+await page.addInitScript(installShaderProbe)
 await page.addInitScript(() => {
   const log = window.__glErrors = []
   window.__phase = 'loading'
   const proto = WebGL2RenderingContext.prototype
-  window.__built = []
-  window.__dwellBuilds = []
-  const inDwell = () => (window.__phase === 'loading' || window.__phase === 'entry dwell') && window.mira?.shell.playing && !window.mira.shell.transitioning
+  window.__gpuErrors = []
   if (globalThis.GPUDevice) {
-    for (const name of ['createShaderModule', 'createRenderPipeline', 'createRenderPipelineAsync']) {
+    const request = GPUAdapter.prototype.requestDevice
+    GPUAdapter.prototype.requestDevice = async function (...args) {
+      const device = await request.apply(this, args)
+      device.addEventListener('uncapturederror', e => window.__gpuErrors.push(e.error.message))
+      return device
+    }
+    for (const name of ['createShaderModule', 'createRenderPipeline', 'createRenderPipelineAsync', 'createComputePipeline', 'createComputePipelineAsync']) {
       const original = GPUDevice.prototype[name]
       GPUDevice.prototype[name] = function (descriptor, ...rest) {
-        if (inDwell()) window.__dwellBuilds.push(`${name} ${descriptor.label || ''}`)
-        return original.call(this, descriptor, ...rest)
+        const result = original.call(this, descriptor, ...rest)
+        window.__shaderProbe.native(name, descriptor.label, result)
+        return result
       }
     }
   }
+  const builds = new Set(['createShader', 'compileShader', 'createProgram', 'linkProgram'])
   for (const name of Object.getOwnPropertyNames(proto)) {
     if (name === 'getError' || name === 'constructor') continue
     const d = Object.getOwnPropertyDescriptor(proto, name)
     if (!d || typeof d.value !== 'function') continue
     const f = d.value
     proto[name] = function (...args) {
-      if ((name === 'createShader' || name === 'createProgram') && inDwell()) window.__dwellBuilds.push(`${name}@${window.mira.game.tick} ${this.canvas.className}`)
+      if (builds.has(name)) window.__shaderProbe.native(name, this.canvas.className)
       const r = f.apply(this, args)
       const e = proto.getError.call(this)
       const inPhase = log.filter((x) => x.phase === window.__phase).length
@@ -86,11 +96,10 @@ page.on('pageerror', (e) => errors.push(e.message))
 await page.goto(`http://${host}:${app.server.address().port}/?planet=${planet}&seed=${seed}${fromLobby ? '' : '&autoplay=1'}&vehicle=${vehicle}&daydream=0${graphics}&room=glp2-${planet}-${backend}-${Date.now().toString(36)}${backend === 'webgl' ? '&webgl=1' : ''}`)
 // window.mira exists before game.renderer does: without the `?.` this wait threw in its first second about
 // two runs in three ("Cannot read properties of undefined (reading 'backend')"), on a probe that gates production.
-await page.waitForFunction(() => window.mira?.game?.renderer?.backend, null, { timeout: 90000 })
+await page.waitForFunction(() => window.mira?.game?.renderer?._pipelines, null, { timeout: 90000 })
 await page.evaluate(() => {
-  const b = window.mira.game.renderer.backend, builder = b.createNodeBuilder, pipeline = b.createRenderPipeline
-  const id = (o, m) => `${o?.name || o?.type}/${m?.name || m?.type}`
-  const { game, shell } = window.mira
+  window.__shaderProbe.attach()
+  const { shell } = window.mira
   const veilMounted = () => shell.qualityVeil?.isConnected && shell.qualityVeil.matches('.quality-change-veil')
   let shownAt = null
   window.__qualityWaits = []
@@ -103,13 +112,6 @@ await page.evaluate(() => {
   }
   new MutationObserver(measureVeil).observe(shell.element, { childList: true })
   measureVeil()
-  // The way through the lobby into a second world is covered, as the first loading is: only what comes after counts.
-  const covering = () => window.__phase === 'loading' || window.__phase === 'second world'
-  const record = what => (!covering() || (shell.playing && !shell.transitioning)) && window.__built.push({
-    phase: window.__phase, what, covered: game.applyingQuality === true && !!veilMounted(),
-  })
-  b.createNodeBuilder = function (...args) { const node = builder.apply(this, args), build = node.build; node.build = function (...a) { record('graph ' + id(this.object, this.material)); return build.apply(this, a) }; return node }
-  b.createRenderPipeline = function (ro, ...args) { record('pipeline ' + id(ro.object, ro.material)); return pipeline.call(this, ro, ...args) }
 })
 if (fromLobby) {
   await page.waitForFunction(() => window.mira.game.startupFrames >= 3 && !window.mira.game.startupWarm && !window.mira.game.quality.isLoading, null, { timeout: 90000 })
@@ -127,9 +129,7 @@ if (actualBackend !== backend) throw new Error(`Expected ${backend}, got ${actua
 await checkProfile(page, phone, label)
 await page.evaluate(() => { window.__phase = 'entry dwell' })
 await page.waitForTimeout(26000)
-const dwellBuilds = await page.evaluate(() => window.__dwellBuilds)
-console.log(`${label}: 26 s dwell, ${dwellBuilds.length} native builds ${JSON.stringify(dwellBuilds)}`)
-if (dwellBuilds.length) failed = true
+// Keep observing through all interactions. A dwell request may finish in a later phase.
 // Before night falls and the bots leave: with those two done first the cockpit glass rebuild (#911)
 // never showed, and a longer dwell did not help. Auto is off, or it moves the rung back itself.
 if (process.env.MIRA_PROBE_DROP && !second) {
@@ -201,24 +201,26 @@ await phase('switch back to buggy', () => window.mira.swapVehicle('buggy'))
   // Said out loud, so a release reads that it happened and not only that nobody complained.
   if (arrived) console.log(`${label}: second world entered: ${second} (look ${to.look}, seed ${to.seed}), ${await page.evaluate(() => window.mira.player.kind)}, throttle held 30 s, ended ${Math.round(Math.hypot(to.x - from.x, to.z - from.z))} m from the start`)
 }
-const log = await page.evaluate(() => window.__glErrors)
+// Leave a full neighbour on each side of the last completion.
+const { log, gpuErrors, snapshot, waits, veilStillUp } = await page.evaluate(async () => {
+  for (let i = 0; i < 3; i++) await new Promise(r => requestAnimationFrame(r))
+  return {
+    log: window.__glErrors, gpuErrors: window.__gpuErrors, snapshot: window.__shaderProbe.snapshot(),
+    waits: window.__qualityWaits, veilStillUp: !!window.mira.shell.qualityVeil?.isConnected,
+  }
+})
+errors.push(...gpuErrors)
+const load = { before, after: loadavg()[0], cores: availableParallelism() }
+const { failures, lines } = shaderReport(snapshot, load)
 const byPhase = {}
 for (const e of log) { const k = `${e.phase}: ${e.name} ${e.error}`; byPhase[k] = byPhase[k] ?? { count: 0, firstFrame: e.frame, centre: e.centre, playing: e.playing, transitioning: e.transitioning }; byPhase[k].count++; byPhase[k].lastFrame = e.frame; byPhase[k].lastTransitioning = e.transitioning }
 console.log(`${label}: entry (play, no transition) at frame ${entry.frame}, ${(entry.t / 1000).toFixed(1)} s after navigation; quality level ${quality}`)
 console.log(`${label}: GL errors by phase ${JSON.stringify(byPhase, null, 1)}`)
 console.log(`${label}: buggy materials over 30 frames, settled ${JSON.stringify(drawn)}`)
-const { built, covered, waits, veilStillUp } = await page.evaluate(() => ({
-  built: window.__built.filter(event => !event.covered),
-  covered: window.__built.filter(event => event.covered).length,
-  waits: window.__qualityWaits,
-  veilStillUp: !!window.mira.shell.qualityVeil?.isConnected,
-}))
-console.log(`${label}: quality preparation ${covered} covered builds; veil durations (ms) ${JSON.stringify(waits)}; still mounted ${veilStillUp}`)
-const builtByPhase = {}
-for (const b of built) (builtByPhase[b.phase] ??= []).push(b.what)
-console.log(`${label}: built in play ${built.length} ${JSON.stringify(builtByPhase)}`)
+console.log(`${label}: quality preparation ${snapshot.covered} covered builds; veil durations (ms) ${JSON.stringify(waits)}; still mounted ${veilStillUp}`)
+for (const line of lines) console.log(`${label}: ${line}`)
 console.log(`${label}: page errors ${errors.length} ${JSON.stringify(errors.slice(0, 3))}`)
-if (veilStillUp || log.length || built.length || errors.length || Object.values(drawn).some((d) => d.draws !== d.linked)) failed = true
+if (veilStillUp || log.length || failures.length || errors.length || Object.values(drawn).some((d) => d.draws !== d.linked)) failed = true
 await page.close()
 }
 }

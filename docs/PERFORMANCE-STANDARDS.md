@@ -792,12 +792,22 @@ The `vehicle.wetBounce` setting, on by default, uses per-vehicle values on share
 
 Showroom shaders have a budget of 15 user-defined fragment input locations across all four shading tiers. Double-sided materials also use `front_facing`, which counts toward the WebGPU limit of 16 on the tested device. An extra varying on the Buggy's stators exceeded that limit at tiers 2 and 3 during the stock desktop probe (8 December 2026, #443).
 
-- **Nothing is built in view.** During the first 26 seconds of play, the probe counts native
-  shader and pipeline creation on WebGPU and shader and program creation on WebGL 2.
-  Enforced by `tools/gl-error-probe.mjs`, one of the release
-  checks: on WebGPU and WebGL 2 it counts every node graph built and every pipeline requested
-  after entry, through play, a quality change down and back up, four bots arriving and a
-  vehicle switch, and fails on any. The production tier then runs it once more at Ultra on WebGPU,
+- **Nothing is built in view.** On WebGPU and WebGL 2, `tools/gl-error-probe.mjs` follows
+  native shader, program and pipeline creation and Three's graph and pipeline requests from
+  the 26 second entry dwell through play, a quality change down and back up, four bots
+  arriving and a vehicle switch. Keep synchronous builds under opaque cover.
+  After reveal, only an undrawn object excluded from the live scene may warm asynchronously
+  (#1130, #1477, 28 December 2026). Keep it hidden or detached until compilation succeeds.
+  Turning the camera must never expose it. The probe checks actual renderer submissions,
+  including draws that use a pending pipeline on another mesh. A name, distance or visibility
+  flag alone proves nothing. It logs both ends of each late build, including requests made
+  under cover that finish in view.
+  For each exposed request and finish after the first landing frame, the frame must take
+  at most 36 ms and must not be one of two consecutive frames over 1/30 second. The probe
+  logs the neighbouring animation frame intervals. If the one minute load exceeds the core
+  count before or after a backend run, it marks timings unmeasured. All build and error
+  checks still apply.
+  The production tier then runs it once more at Ultra on WebGPU,
   dropping the post effects and bringing them back as automatic quality does on a slow machine, and
   once more at High on a trip of its own: a hovercraft in Glacial, the lobby, down into Tropic and
   30 seconds of driving there. Both report what was built without failing the release (`#915`,

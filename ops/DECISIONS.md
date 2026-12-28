@@ -2,6 +2,23 @@
 
 One entry per owner decision: date, what was decided, why, and what it changes.
 
+## Monday 28 December 2026 at 5:05 AM PST. Hidden async shader warm-ups (#1130, #1477)
+
+**Decided** by the owner on question card `0e324a7c`. After reveal, allow async shader
+warm-ups only for undrawn objects excluded from play until their promises resolve.
+Check actual renderer submissions. Never exempt a name, a distance or an object that a
+camera turn could expose.
+
+**Why.** A hidden cave stand-in can prepare a shader without drawing it. A visible mesh
+such as the lava bank stones must never trigger that work in play.
+
+**What it changes.** The production probe fails synchronous compilation after reveal,
+visible or previously drawn builds, exposure or drawing before completion, and uncaught
+page, WebGL or WebGPU errors. Log every late build and its timing, including covered
+requests that finish after reveal. Check request and finish frames after the opening
+landing frame for a maximum of 36 ms and no consecutive long frames. Report overloaded
+timings as unmeasured. Keep the production receipt rules.
+
 ## Friday 25 December (about 10:00 AM PST): pitch moonshots before connected quota runs out
 
 **Decided** by the owner, in a note on the question card about the atmosphere and cloud moonshots: "Add a long-standing directive and encode it in our agents files when you notice connected accounts that are expiring within 3 days and/or have resets expiring in 3 days that we need to be using. You should proactively reach out to me with Moonshot ideas to implement". The note names three kinds: "This caliber of new performance visual features", "Delightful Easter eggs" and "Other functionality".
