@@ -27,6 +27,7 @@ import { angleDiff, lap, track, newPose, stand, type Move } from '../../src/worl
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planetRecipes'
 import { faunaGround } from '../../src/world/terrain/faunaGround'
+import { hash2 } from '../../src/world/terrain/noise'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { sharedTerrain } from './sharedTerrain'
@@ -596,6 +597,25 @@ describe('Desert lizards',()=>{
     expect(new Set(companions.map(c=>c.join())).size).toBeGreaterThan(1)
     expect(play(games,runStart+2)).toEqual(starts[0])
     expect(starts.every(m=>m.moves.filter(a=>a.stage==='run').length<4)).toBe(true)
+  })
+
+  // A long scatter at the first home reached the sunny shoulder.
+  // At the second, the path from a repaired sling crossed the bowler.
+  it.each([[907400,0,0],[558900,1,15]] as const)('keeps the players clear of their neighbours during bowling on %i',(seed,slot,cycle)=>{
+    const family=hash2(1389,1-slot,seed)
+    const plan=schedule(family,{...site,seed:family,slot},undefined,slot===0 ? [] : undefined)
+    let nearest=Infinity, carried=false
+    for (let frame=0;frame<(restStart-courtStart)*30;frame++) {
+      const m=play(plan,cycle*period+courtStart+frame/30)
+      carried ||= !!m.rebuild
+      for (const i of m.cast) for (const [j,q] of m.moves.entries()) {
+        if (m.cast.includes(j)) continue
+        const p=m.moves[i]
+        nearest=Math.min(nearest,Math.hypot(p.u-q.u,p.v-q.v))
+      }
+    }
+    expect(carried).toBe(true)
+    expect(nearest).toBeGreaterThan(.22)
   })
 
   it('keeps the second walker clear while the first crosses the ramp lip',()=>{

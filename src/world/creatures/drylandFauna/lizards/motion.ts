@@ -122,15 +122,18 @@ export function sit(u:number,v:number,heading:number):Move {
   return { u,v,heading,speed:0,hop:0,joy:0,tilt:0,nod:0,look:0 }
 }
 
-export function walk(a:Move,b:Move,time:number,seconds:number):Move {
+export function walk(a:Move,b:Move,time:number,seconds:number,via?:{u:number;v:number}):Move {
   if (time<=0) return a
   if (time>=seconds) return b
-  const du=b.u-a.u,dv=b.v-a.v, length=Math.hypot(du,dv)
+  const du=b.u-a.u,dv=b.v-a.v
   const clock=time/seconds
   const f=clamp((clock-.1)/.8), k=ease(f)
-  const trail=length<.01 ? a.heading : Math.atan2(dv,du)
+  // Use the tangent of the same quadratic for facing and foot speed.
+  const x=via ? 2*via.u-a.u-b.u : 0,z=via ? 2*via.v-a.v-b.v : 0
+  const dx=du+(1-2*k)*x,dz=dv+(1-2*k)*z,length=Math.hypot(dx,dz)
+  const trail=length<.01 ? a.heading : Math.atan2(dz,dx)
   const heading=a.heading+angleDiff(trail-a.heading)*ease(clock*4)+angleDiff(b.heading-trail)*ease(clock*4-3)
-  const m=sit(a.u+du*k,a.v+dv*k,heading)
+  const m=sit(a.u+du*k+x*k*(1-k),a.v+dv*k+z*k*(1-k),heading)
   m.speed=length*6*f*(1-f)/(.8*seconds)
   m.tilt=a.tilt+(b.tilt-a.tilt)*k
   m.look=a.look+(b.look-a.look)*k

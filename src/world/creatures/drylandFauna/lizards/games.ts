@@ -325,7 +325,12 @@ function bringHome(s:Schedule,i:number,kind:Find,time:number,start:number,
   const set=sit(target.u-.34*size*Math.cos(a),target.v-.34*size*Math.sin(a),a)
   const home=s.rest(start+32,i)
   if (time>=28) return cool(home,time-28,i)
-  if (time>=21) return walk(set,home,time-21,7)
+  if (time>=21) {
+    // Step along the wall before crossing the court. The direct line
+    // from the lower sling runs through the waiting bowler.
+    const roundBowler=mend && set.v<0 && home.v>0
+    return walk(set,home,time-21,7,roundBowler ? {u:set.u,v:home.v} : undefined)
+  }
   if (time>=1 && time<19.7) fetch[i]=kind
   const m=time<2 ? {...anchor} : time<15 ? ramp(s,set,anchor,time-2,13,true) : {...set}
   m.stage='fetch'
@@ -385,7 +390,11 @@ function stones(s:Schedule,cycle:number,players:number[],time:number) {
     if (step>=1) { pins[target]=fresh[target]; continue }
     const rank=j%2, carrier=players[rank]
     const point=cairnPiece(target,pins[target]), base=rack(target), rest=helpers[rank]
-    const pick=sit(point.u-.27,point.v+.26,-.78)
+    // A flake knocked towards the sunny shoulder is approached
+    // from the lane, leaving the basking neighbour their place.
+    const shoulder=s.rock.spots[0]
+    const near=Math.hypot(point.u-.27-shoulder.u,point.v+.26-shoulder.v)<.46
+    const pick=sit(point.u-.27,point.v+(near ? -.26 : .26),near ? .78 : -.78)
     const set=sit(base.u-.25,base.v+.25,-.78)
     const m=step<.35 ? walk(rest,pick,step,.35)
       : step<.65 ? walk(pick,set,step-.35,.30) : walk(set,rest,step-.65,.35)
