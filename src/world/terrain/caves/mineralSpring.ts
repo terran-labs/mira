@@ -27,6 +27,7 @@ export function springStandIn(): THREE.Mesh {
  * gain once, including when the worker replaces the provisional hall. */
 export function wetSpring(geometry: THREE.BufferGeometry, wet: Float32Array) {
   const data = geometry.getAttribute('cavernData'), fill = geometry.getAttribute('caveFill')
+  if (!data || !fill) return (sand: Float32Array) => sand
   for (let k = 0; k < wet.length; k += 3) {
     const i = wet[k], gain = wet[k+1]
     data.setXY(i, -wet[k+2], data.getY(i) * gain)

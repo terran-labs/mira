@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, it } from 'vitest'
+import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { Vector3 } from 'three/webgpu'
 import { params, worldSeed } from '../../shared/params'
 import { canonicalNameSeed } from '../../shared/publicWorldIdentity'
@@ -18,7 +18,7 @@ import { harness } from '../vehicles2/harness'
 
 const original = params.snapshot('all')
 beforeAll(initPhysics)
-afterAll(() => { params.applySnapshot(original, 'preset'); snapSeaLevel() })
+afterAll(() => { vi.unstubAllGlobals(); params.applySnapshot(original, 'preset'); snapSeaLevel() })
 
 it.each([['desert', 558900, 242, -25], ['swamp', 562949, 639, 399]] as const)(
   'restores a buggy from the old deep pool on the solid %s floor, under the roof', (id, seed, mx, mz) => {
@@ -49,6 +49,8 @@ it.each([['desert', 558900, 242, -25], ['swamp', 562949, 639, 399]] as const)(
       colors: { body: '#123456', accent: '#abcdef' }, p: [x, surface - 0.85 + player.restHeight(), z],
       q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0], wingsOpen: false, special: false, cameraMode: 0, timeOfDay: 10,
     }
+    vi.stubGlobal('window', new EventTarget())
+    vi.stubGlobal('document', new EventTarget())
     const session = new ResumeSession({ game, terrain, player, room: 'lobby', saved, storage: { setItem: () => {} }, toast: () => {} })
     try {
       expect(session.restoreOnEntry(true)).toBe(true)

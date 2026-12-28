@@ -386,13 +386,17 @@ export function springBed(c: CavernPlacement, x: number, z: number, floor: numbe
   if (!p) return floor
   const dx = x - p.x, dz = z - p.z
   if (hasSpringFan(c)) {
-    if (dx * dx + dz * dz >= 18 ** 2) return floor
+    // placeSpring uses 64% of the side gallery radius. The original
+    // floor continues through the pocket wall into the surrounding hill.
+    const inside = p.radius / 0.64 - Math.hypot(dx, dz)
+    if (inside <= 0) return floor
     const { s, t } = toLocal(c, x, z, { s: 0, t: 0 })
     const axisX = (p.fallX - p.x) / (0.56 * p.radius)
     const axisZ = (p.fallZ - p.z) / (0.56 * p.radius)
     const u = dx * axisX + dz * axisZ
     const v = dz * axisX - dx * axisZ
-    return p.surface + fanBed(c, u, v, clearLaneDistance(c, s, t) - CLEAR_LANE_HALF, floor - p.surface)
+    const bed = p.surface + fanBed(c, u, v, clearLaneDistance(c, s, t) - CLEAR_LANE_HALF, floor - p.surface)
+    return floor + (bed - floor) * smoothstep(0, 1, inside)
   }
   if (dx * dx + dz * dz >= p.radius ** 2) return floor
   const bankNoise = noise3(dx * 0.32, 1, dz * 0.32, c.seed)
