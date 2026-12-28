@@ -9,7 +9,10 @@
 import { describe, expect, it } from 'vitest'
 import { MAX_PIECES, PlacementCache, type BuildPiece, type BuildSave } from '../../src/build/playerBase'
 import { clearances, settled, seatHeight } from '../../src/build/seating'
+import { params } from '../../shared/params'
 import { arrivedBase, blueprintOf, decodeBase, encodeBase, placeBlueprint, shareLink } from '../../src/build/shareBase'
+import { buildTileSize, intoTile } from '../../src/build/tile'
+import { terrainPlanetSize } from '../../src/world/terrain/settings'
 
 const save: BuildSave = {
   v: 1, n: 6, pieces: [
@@ -36,11 +39,31 @@ describe('a built base as a link', () => {
     expect(Math.min(...back.pieces.filter(p => p.g === 1).map(p => p.y))).toBeCloseTo(0, 5)
     expect(back.radius).toBeGreaterThan(40)
     // After the #, which no server is sent.
-    const link = new URL(shareLink(save, [], 'https://example.test'))
+    const shared = shareLink(save, [], 'https://example.test'), link = new URL(shared.link)
+    expect(shared.left).toBe(0)
     expect([link.search, link.pathname]).toEqual(['', '/'])
     expect(arrivedBase(link.hash)!.pieces).toEqual(back.pieces)
     expect(arrivedBase('#credits')).toBeNull()
     expect(encodeBase({ v: 1, n: 1, pieces: [] })).toBe('')
+  })
+
+  it('takes a base that stands over the edge of the world whole, and says what it leaves out', () => {
+    const half = buildTileSize() / 2, pad = (id: number, x: number, z = 0): BuildPiece => ({ id, k: 'pad', x: intoTile(x), y: 40, z, r: 0, s: 1, g: 1 })
+    // Two either side of the edge, and a ramp that crosses it.
+    const over = [pad(1, half - 60), pad(2, half - 20), pad(3, half + 20), pad(4, half + 60),
+      { id: 5, k: 'span', x: half - 10, y: 40, z: 60, r: 0, s: 1, g: 1 as const, x2: half + 30, y2: 48, z2: 60, g2: 0 as const }]
+    const { link, left } = shareLink({ v: 1, n: 9, pieces: over }, [], 'https://example.test')
+    expect(left).toBe(0)
+    const back = arrivedBase(new URL(link).hash)!
+    expect(back.radius).toBeLessThan(200)
+    expect(back.pieces.slice(0, 4).map(p => p.x - back.pieces[0].x)).toEqual([0, 40, 80, 120].map(x => expect.closeTo(x, 0)))
+    expect(back.pieces[4].x2! - back.pieces[4].x).toBeCloseTo(40, 0)
+    // Opened on the smallest world, it is the same base.
+    const size = terrainPlanetSize.value
+    try { params.set(terrainPlanetSize.def.id, 0); expect(arrivedBase(new URL(link).hash)!.pieces).toEqual(back.pieces) } finally { params.set(terrainPlanetSize.def.id, size) }
+    // Twelve pads together and one a kilometre off: the link reaches 900 m from their middle, and says that one stays behind.
+    const strewn = [...Array.from({ length: 12 }, (_, i) => pad(i + 1, i * 30)), pad(13, 0, 1000)]
+    expect(shareLink({ v: 1, n: 14, pieces: strewn }, [], 'https://example.test').left).toBe(1)
   })
 
   it('keeps every piece the same distance and height from every other when set down turned', () => {

@@ -13,6 +13,7 @@
  * own parser (parseSave), so unknown kinds, broken numbers and oversize lists are dropped there.
  */
 import { parseSave, pieceCenter, pieceKind, pieceRadius, type BuildPiece, type BuildSave } from './playerBase'
+import { tileDelta } from './tile'
 
 /** What comes before the code in a link, and the version tag every code starts with. */
 const SHARE_MARK = '#base='
@@ -62,6 +63,18 @@ function blueprintRadius(pieces: readonly BuildPiece[]): number {
   return radius
 }
 
+/**
+ * Every piece brought beside the first, the short way round the world. A base over the world's edge has pieces at both ends
+ * of the map: their middle came out half a planet away, and the link lost all of them while the card said it was copied.
+ */
+function together(pieces: readonly BuildPiece[]): BuildPiece[] {
+  const first = pieces[0]
+  return pieces.map(p => {
+    const dx = first.x + tileDelta(p.x, first.x) - p.x, dz = first.z + tileDelta(p.z, first.z) - p.z
+    return { ...p, x: p.x + dx, z: p.z + dz, ...(p.x2 === undefined ? {} : { x2: p.x2 + dx, z2: p.z2! + dz }) }
+  })
+}
+
 function toBase64Url(text: string): string {
   const bytes = new TextEncoder().encode(text)
   let binary = ''
@@ -81,7 +94,7 @@ function fromBase64Url(code: string): string {
  * positions to 10 cm, then base64 that is safe in a link. Empty when there is nothing to share.
  */
 export function encodeBase(save: BuildSave, over: readonly number[] = []): string {
-  const { pieces, clear } = blueprintOf(save, over)
+  const { pieces, clear } = blueprintOf({ ...save, pieces: together(save.pieces) }, over)
   if (!pieces.length) return ''
   const rows = pieces.map((p, i) => {
     const extras = {
@@ -109,7 +122,8 @@ export function decodeBase(code: string | null | undefined): Blueprint | null {
     return { ...(extras && typeof extras === 'object' ? extras : {}), id: i + 1, k, x, y, z, r, s, g }
   })
   // The save's own parser is the gate: kinds, numbers and the piece limit are checked there.
-  const save = parseSave({ v: 1, n: 1, pieces: raw })
+  // Its places are from the middle of the base, not of any world, so no world's edge wraps them.
+  const save = parseSave({ v: 1, n: 1, pieces: raw }, 0)
   const within = (p: BuildPiece): boolean =>
     Math.abs(p.x) <= MAX_REACH && Math.abs(p.z) <= MAX_REACH && Math.abs(p.y) <= MAX_RISE &&
     (p.x2 === undefined || (Math.abs(p.x2) <= MAX_REACH && Math.abs(p.z2!) <= MAX_REACH && Math.abs(p.y2!) <= MAX_RISE))
@@ -148,8 +162,11 @@ export function arrivedBase(hash = ARRIVED): Blueprint | null {
   return hash.startsWith(SHARE_MARK) ? decodeBase(hash.slice(SHARE_MARK.length)) : null
 }
 
-/** The link for a save, on this page's own address with everything else in it dropped. */
-export function shareLink(save: BuildSave, clear: readonly number[], origin: string, path = '/'): string {
-  const code = encodeBase(save, clear)
-  return code ? `${origin}${path}${SHARE_MARK}${code}` : ''
+/**
+ * The link for a save, on this page's own address with everything else in it dropped, and how many pieces it leaves out: a
+ * link reaches MAX_REACH from the middle of the base. Read back as whoever opens it will read it. Empty where none would come.
+ */
+export function shareLink(save: BuildSave, clear: readonly number[], origin: string, path = '/'): { link: string; left: number } {
+  const code = encodeBase(save, clear), come = decodeBase(code)?.pieces.length ?? 0
+  return { link: come ? `${origin}${path}${SHARE_MARK}${code}` : '', left: save.pieces.length - come }
 }

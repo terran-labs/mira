@@ -57,7 +57,7 @@ import { MADE_WITH_NOTHING, reshapeAsk, type MadeWith } from './reshapeAsk'
 import { bedHeight, brushwork, carriedBy, clearances, keepSeats, readSeats, reseated, reseatedToo, seatHeight, settled, takeSeats, type Seats } from './seating'
 import { arrivedBase, placeBlueprint, shareLink } from './shareBase'
 import './build-mode.css'
-import { setDryPockets } from '../world/water/dryPocket'
+import { MAX_DRY_POCKETS, setDryPockets } from '../world/water/dryPocket'
 import { waterWaveHeight } from '../world/water/params'
 import {
   MAX_PIECES, PIECE_GROUPS, PIECE_KINDS, PlacementCache, buildFuse, clampScale, parseSave, pieceCenter, pieceFootprint, pieceKind, pieceRadius, pieceTops,
@@ -1437,10 +1437,12 @@ export class BuildMode {
 
   /** Put a link to everything built here on the clipboard. */
   private async copyLink(): Promise<void> {
-    const link = shareLink({ v: 1, n: 1, pieces: this.now.p }, clearances(this.now.p, this.dry), location.origin, location.pathname)
+    const { link, left } = shareLink({ v: 1, n: 1, pieces: this.now.p }, clearances(this.now.p, this.dry), location.origin, location.pathname)
+    if (!link) { this.refuse('What is built here stands too far apart for one link.'); return }
     try {
       await navigator.clipboard.writeText(link)
-      this.refuse('Link copied. Whoever opens it finds this base in their Build card, ready to set down.')
+      this.refuse(left ? `Link copied, without ${left === 1 ? 'one piece that stands' : `${left} pieces that stand`} too far from the rest.`
+        : 'Link copied. Whoever opens it finds everything built here in their Build card, ready to set down.')
     } catch { this.refuse('This browser did not let the link be copied.') }
   }
 
