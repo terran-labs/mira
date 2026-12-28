@@ -5,14 +5,14 @@ import { wrapCoord, wrapDelta } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import * as quality from '../../src/core/quality'
 import { ALPINE_BIG_CAST } from '../../src/world/creatures/alpineBig'
-import { blackBear, bearLegs } from '../../src/world/creatures/alpineBig/models'
+import { blackBear, bearLegs, bearScale } from '../../src/world/creatures/alpineBig/models'
 import { applyCreaturePose } from '../../src/world/creatures/rig'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import { planValley } from '../../src/world/creatures/alpineBig/plan'
 import { guardResidents } from '../../src/world/creatures/alpineBig/guards'
 import * as walking from '../../src/world/creatures/plan'
-import { bearPose, elkPose, herdClock, newFrame } from '../../src/world/creatures/alpineBig/pose'
+import { bearPose, elkPose, herdClock, newFrame, prepareBear } from '../../src/world/creatures/alpineBig/pose'
 import { RIDE } from '../../src/world/creatures/alpineBig/ride'
 import * as people from '../../src/world/people'
 import { PLANETS } from '../../src/world/planetRecipes'
@@ -36,6 +36,7 @@ import { newCreaturePose, creaturePose } from '../../src/world/creatures/pose'
 import { creatureRoom, receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
 import { CREATURE_PLANS, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { makeRoom } from '../../src/world/creatures/alpineBig/passing'
+import { grovePassage } from '../../src/world/creatures/alpineBig/grovePassage'
 import { meadowPassage } from '../../src/world/creatures/alpineBig/passage'
 import { at } from '../../src/world/creatures/alpineBig/habitat'
 import { slotsOf } from './skinSlots'
@@ -171,6 +172,108 @@ it('keeps both cubs’ elbows and knees on their own side of the fold during the
     palette.dispose()
   }
 })
+
+// The cub's elbow used to cross its chest in one frame, even with a continuous
+// paw target. Follow the actual skin bones through the roll, climb and slide.
+it('keeps both cubs folded continuously through their whole round', () => {
+  const seed = 373048, ctx = habitat(seed), v = planValley(ctx, true), group = v.plan.groups[v.bears]
+  const ground = (x: number, z: number) => ctx.sampler.heightAt(x, z)
+  const palette = materials(false), batch = new FaunaBatch(), scene = new THREE.Group(), root = new THREE.Group()
+  root.name = 'Cub'
+  scene.add(root)
+  const model = blackBear({ batch, palette, random: randomStream(seed), mobile: false }, root, 'cub')
+  model.rig.tread = ground
+  const frame = newFrame(), turn = new THREE.Quaternion(), pos = new THREE.Vector3(), scale = new THREE.Vector3()
+  root.userData.stance = frame.body
+  try {
+    batch.build(scene, palette.fur, palette.polished, false)
+    const coat = scene.children.find((m): m is THREE.SkinnedMesh =>
+      m instanceof THREE.SkinnedMesh && m.name.startsWith(root.name + ','))
+    const tracks = coat!.skeleton.bones.map(bone => ({
+      bone, past: [0, 1, 2, 3].map(() => new THREE.Quaternion()), last: new THREE.Vector3(),
+    }))
+    const pads = tracks.filter(t => t.bone.name === 'Paw')
+    expect(pads).toHaveLength(4)
+    for (const i of [1, 2]) {
+      const member = group.members[i], leg = member.legs[2]
+      const start = leg.start + leg.pre + leg.move + leg.post + RIDE.waits
+      const show = prepareBear(v, i, ground, model)
+      const sample = (t: number) => {
+        bearPose(v, i, t - group.phase, ground, frame)
+        show(frame)
+        root.updateMatrixWorld(true)
+      }
+      // One pass. Use the same frames for the two slower display intervals.
+      const peak = () => ({ angle: 0, bone: tracks[0].bone, k: 0 })
+      const peaks = [1, 2, 3].map(span => ({ span, round: peak(), roll: peak(), climb: peak(), release: peak() }))
+      let lastRoll = -Infinity
+      let contact = 0, planted = 0, print = -1, when = 0
+      let step = 0, at = 0, paw = tracks[0].bone
+      for (let k = 0; k <= 60 * group.cycle; k++) {
+        sample(k / 60)
+        if (frame.bear.roll) lastRoll = k
+        const ride = k / 60 - start
+        if (ride > 0 && ride < RIDE.takes) {
+          for (const [j, { bone }] of pads.entries()) {
+            const foot = frame.body.feet[j]
+            if (!foot.stance) continue
+            planted++
+            pos.setFromMatrixPosition(bone.matrixWorld)
+            const gap = Math.hypot(pos.x - foot.x, pos.y - foot.y, pos.z - foot.z)
+            if (gap > contact) { contact = gap; print = j; when = ride }
+          }
+        }
+        for (const { bone, past, last } of tracks) {
+          bone.matrixWorld.decompose(pos, turn, scale)
+          for (const { span, round, roll, climb, release } of peaks) if (k >= span) {
+            const angle = past[(k - span) % 4].angleTo(turn)
+            if (!Number.isFinite(angle)) throw Error('Invalid turn of ' + bone.name)
+            if (angle > round.angle) Object.assign(round, { angle, bone, k })
+            if (lastRoll >= k - span && angle > roll.angle) Object.assign(roll, { angle, bone, k })
+            if (frame.climb && angle > climb.angle) Object.assign(climb, { angle, bone, k })
+            if (ride >= 8.93 && ride - span / 60 <= 9.29 && angle > release.angle) Object.assign(release, { angle, bone, k })
+          }
+          past[k % 4].copy(turn)
+          if (bone.name === 'Paw') {
+            if (k && pos.distanceTo(last) > step) { step = pos.distanceTo(last); at = k; paw = bone }
+            last.copy(pos)
+          }
+        }
+      }
+      console.info('Cub plants', i, planted, 'largest gap in mm', 1000 * contact, 'paw', print, 'at', when)
+      expect.soft(planted).toBeGreaterThan(0)
+      expect.soft(contact).toBeLessThanOrEqual(.0001)
+      // A snap stays as large in one sixteenth of the time.
+      const lastTurn = new THREE.Quaternion(), lastPos = new THREE.Vector3()
+      for (const { span, round: { k, angle, bone }, roll, climb, release } of peaks) {
+        console.info('Cub release', i, 60 / span, release.bone.name, release.k / 60 - start, THREE.MathUtils.radToDeg(release.angle))
+        console.info('Cub roll', i, 60 / span, roll.bone.name, roll.k / 60, THREE.MathUtils.radToDeg(roll.angle))
+        console.info('Cub climb', i, 60 / span, climb.bone.name, climb.k / 60 - start, THREE.MathUtils.radToDeg(climb.angle))
+        let small = 0
+        for (let j = 0; j <= 16; j++) {
+          sample((k - span + span * j / 16) / 60)
+          bone.matrixWorld.decompose(pos, turn, scale)
+          if (j) small = Math.max(small, turn.angleTo(lastTurn))
+          lastTurn.copy(turn)
+        }
+        const where = [i, 60 / span, bone.name, k / 60].join(' ')
+        console.info('Cub turn', where, angle * 180 / Math.PI, 'sixteenth', small * 180 / Math.PI)
+        // A quick swing travels only a fraction as far in a sixteenth
+        // of the interval. An axis reversal survives subdivision intact.
+        expect.soft(small, where).toBeLessThan(angle / 2)
+      }
+      let small = 0
+      for (let j = 0; j <= 16; j++) {
+        sample((at - 1 + j / 16) / 60)
+        paw.getWorldPosition(pos)
+        if (j) small = Math.max(small, pos.distanceTo(lastPos))
+        lastPos.copy(pos)
+      }
+      console.info('Cub paw', i, at / 60, 'metres', step, 'sixteenth', small)
+      expect.soft(small).toBeLessThan(step / 2)
+    }
+  } finally { batch.dispose(); palette.dispose() }
+}, 20000)
 
 it('keeps each cub paw on the same slope as it starts to slide off the mother', () => {
   const ctx = habitat(373048), v = planValley(ctx, true), group = v.plan.groups[v.bears]
@@ -352,6 +455,37 @@ function enclosed(top: THREE.Object3D, root: THREE.Object3D) {
   expect(vertices).toBeGreaterThan(0)
 }
 
+// A paw can agree exactly with its target and still hover if the drawn back
+// is lower. Find the distance from each pad's skin to the mother's triangles.
+function padGaps(scene: THREE.Scene, level: string, i: number) {
+  const coat = (name: string) => scene.getObjectByName('Black bear ' + name + ', ' + level + ' coat') as THREE.SkinnedMesh
+  const mother = coat('adult 1'), cub = coat('cub ' + (i + 1)), world = new THREE.Matrix4()
+  const back = skinPlacer(mother, world), paw = skinPlacer(cub, world)
+  const vertices = Array.from({ length: mother.geometry.attributes.position.count }, (_, k) => back(k, new THREE.Vector3()))
+  const indices = mother.geometry.index!.array, triangle = new THREE.Triangle(), hit = new THREE.Vector3()
+  const pads = new Map<number, THREE.Vector3[]>()
+  cub.skeleton.bones.forEach((b, slot) => { if (b.name === 'Paw') pads.set(slot, []) })
+  expect(pads.size).toBe(4)
+  for (let j = 0; j < cub.geometry.attributes.position.count; j++) {
+    const slots = slotsOf(cub, j, true)
+    if (slots.length === 1) pads.get(slots[0])?.push(paw(j, new THREE.Vector3()))
+  }
+  return [...pads].map(([slot, points]) => {
+    const centre = cub.skeleton.bones[slot].getWorldPosition(new THREE.Vector3())
+    const reach = Math.max(...points.map(p => centre.distanceTo(p)))
+    let best = Infinity
+    for (let k = 0; k < indices.length; k += 3) {
+      triangle.set(vertices[indices[k]], vertices[indices[k+1]], vertices[indices[k+2]])
+      if (triangle.closestPointToPoint(centre, hit).distanceTo(centre) > reach + best) continue
+      for (const p of points) {
+        const d = triangle.closestPointToPoint(p, hit).distanceTo(p)
+        if (d < best) best = d
+      }
+    }
+    return best
+  })
+}
+
 it('keeps identical plans and positions across profiles, warms, pauses and releases every registration', () => {
   let t = 0
   const ctx = habitat(373048), a = gameAt(0), b = gameAt(700)
@@ -374,8 +508,8 @@ it('keeps identical plans and positions across profiles, warms, pauses and relea
     const kinds = new Set<string>()
     forEachWildlifeMark(mark => kinds.add(mark.kind))
     expect(kinds.has('elk')).toBe(true)
-    expect(kinds.has('bear')).toBe(false)
-    expect(desktop.valley.bears).toBe(-1)
+    expect(kinds.has('bear')).toBe(true)
+    expect(desktop.whereabouts('black-bear', t)?.herd).toHaveLength(2)
     expect(desktop.whereabouts('elk', t)?.herd).toHaveLength(3)
     const top = a.scene.getObjectByName('Sierra elk')!
     let step = 0
@@ -392,6 +526,38 @@ it('keeps identical plans and positions across profiles, warms, pauses and relea
         for (const root of roots) {
           expect(root.visible).toBe(true)
           enclosed(top, root)
+        }
+      }
+    }
+    // The cub is airborne in the side view at 1.035 s. He must be
+    // moving onto her back and land there, forepaws first, on both screens.
+    const { bears, plan } = desktop.valley, family = plan.groups[bears]
+    for (const i of [1, 2]) {
+      const leg = family.members[i].legs[2]
+      const start = leg.start + leg.pre + leg.move + leg.post + RIDE.waits - family.phase
+      let behind = Infinity
+      for (const ride of [.96, 1.035, 1.155, 1.26, 1.36, 2.1]) {
+        t = start + ride
+        const p = family.stops[1]
+        a.camera.position.set(p.x, ctx.sampler.heightAt(p.x,p.z) + 2, p.z)
+        b.camera.position.copy(a.camera.position)
+        desktop.update(++step)
+        phone.update(step)
+        const frames = desktop.frames[bears], mother = frames[0].body, cub = frames[i].body
+        if (ride < 1.24) {
+          const gap = (mother.x-cub.x)*mother.hx + (mother.z-cub.z)*mother.hz
+          expect(gap).toBeLessThan(behind)
+          behind = gap
+          if (ride !== 1.035) continue
+        }
+        const planted = ride < 1.24 ? 0 : ride < 1.31 ? 2 : 4
+        for (const game of [a, b]) for (const level of ['near', 'middle']) {
+          const gaps = padGaps(game.scene, level, i)
+          const label = [game === a ? 'desktop' : 'phone', level, i, ride].join(' ')
+          console.info('Landing gaps mm', label, gaps.map(d => +(d * 1000).toFixed(2)))
+          if (!planted) continue
+          // At most half a pad deep, including the coarser middle rings.
+          expect.soft(Math.max(...gaps.slice(0, planted)), label).toBeLessThan(bearLegs[0].ankle * bearScale.cub / 2)
         }
       }
     }
@@ -420,13 +586,21 @@ it('keeps the herd clear of the whole valley at every step', async () => {
   const ctx = habitat(373048), { world, frame, ground, open } = await deerWorld(373048)
   const deer = planCreatures(world, [homeIn(frame, SIERRA_DEER_FAMILY)])
   const clear = besideValley({ ...ctx, clear: world.clear }, deer.groups)
-  const v = planValley({ ...ctx, clear })
+  const v = planValley({ ...ctx, clear }, true)
   const group = v.plan.groups[v.elk]
   expect(group, 'a meadow clear of the deer and lake rocks').toBeDefined()
-  const reserved = besideValley({ ...ctx, clear }, [group])
+  const reserved = besideValley({ ...ctx, clear }, v.plan.groups)
   const trail = planBigfoot({ ...ctx, clear: reserved })
   expect(trail, 'a walk for Bigfoot').toBeDefined()
   const walkers = [...group.members, ...deer.groups[0].members, trail!.member]
+  const bears = v.plan.groups[v.bears].members.map(m => ({ frame: newFrame(), reach: .85 * m.spec.species.radius * m.spec.scale }))
+  const tree = v.sites.bears!.tree
+  const stem = Math.hypot(tree.x-v.sites.bears!.x, tree.z-v.sites.bears!.z) - .71
+  const free = (x: number, z: number, r: number) => {
+    const d = Math.hypot(x-tree.x, z-tree.z)
+    // Within the crown of their rubbing tree test the stem, not the boughs.
+    return d >= stem + r && (d < stem + 1.7 || open(x,z,r))
+  }
   const bodies = walkers.map(m => newCreaturePose(m.spec.species.legs.length))
   const radii = walkers.map(({ spec }) => .85 * spec.species.radius * spec.scale)
   for (const hz of [20, 30, 60]) {
@@ -435,6 +609,18 @@ it('keeps the herd clear of the whole valley at every step', async () => {
       group.members.forEach((_, i) => creaturePose(v.plan, v.elk, i, t, ground, bodies[i]))
       deer.groups[0].members.forEach((_, i) => creaturePose(deer, 0, i, t, ground, bodies[group.members.length + i]))
       creaturePose(trail!.plan, 0, 0, t, ground, bodies[bodies.length - 1])
+      bears.forEach(({ frame, reach }, i) => {
+        bearPose(v, i, t, ground, frame)
+        const p = frame.body
+        if (!free(p.x, p.z, reach * .32) || p.feet.some(f => !free(f.x, f.z, .05))) {
+          throw Error('Bear inside solid at ' + [i, t, hz])
+        }
+        bodies.forEach((b, j) => {
+          if (bodiesOverlap(p.x, p.z, p.hx, p.hz, reach, b.x, b.z, b.hx, b.hz, radii[j])) {
+            throw Error('Bear crossing another family at ' + [i, j, t, hz])
+          }
+        })
+      })
       for (let i = 0; i < group.members.length; i++) {
         const a = bodies[i]
         if (!open(a.x, a.z, radii[i] * .32)) throw Error('Elk inside solid at ' + [i, t, hz])
@@ -452,6 +638,64 @@ it('keeps the herd clear of the whole valley at every step', async () => {
     }
   }
 }, 20000)
+
+// A car parked between the tree and the den must stop all three. A cub
+// climbing where its mother would have stood is just as visible as a crossing.
+for (const seed of [373048, 4242]) it('waits together for the car and resumes the same bear walk after reconnect on ' + seed, () => {
+  const ctx = habitat(seed), v = planValley(ctx, true), group = v.plan.groups[v.bears]
+  const ground = (x: number, z: number) => ctx.sampler.heightAt(x, z)
+  const car = at(v.sites.bears!, 7.8), size = ctx.data.size
+  const observer = () => grovePassage(group, ground, size)
+  const lead = observer(), old = creatureRoom(), records: CreatureEvent[] = []
+  const tracks = group.members.map(({ spec }) => ({ frame: newFrame(), radius: spec.species.radius * spec.scale,
+    last: new THREE.Vector3(), peak: 0, clearance: Infinity }))
+  const hz = 20, origin = group.cycle - group.phase
+  let guest = observer(), poses = 0, shared = 0
+  resetCreatureEvents()
+  setCreatureRoom({ active: () => true, speaksFor: () => true, send(e) {
+    const wire = decodeCreatureEvent(encodeCreatureEvent(e))!
+    expect(wire.plan).toBe(CREATURE_PLANS.alpineBears)
+    records.push(wire)
+    receiveCreatureEvent(wire)
+  } })
+  try {
+    for (let k = 0; k < 300 * hz; k++) {
+      const s = k/hz, t = origin + s
+      // One driver passes the tree, stops across the path and leaves.
+      const side = Math.max(0, 31 - s, s - 44) * 4, speed = s < 31 ? -4 : s > 44 ? 4 : 0
+      const site = v.sites.bears!, x = car.x - site.dz * side, z = car.z + site.dx * side
+      const cars = side < 20 ? [{ id: 7, x, y: ground(x,z) + .6, z, hull: 1.5, vx: -site.dz*speed, vz: site.dx*speed }] : []
+      const time = lead.advance(t, cars)
+      if (s === 41 || s === 47) {
+        resetCreatureEvents(records.filter(e => e.end > t))
+        guest = observer()
+      }
+      const next = guest.advance(t, cars)
+      if (Math.abs(next - time) > 1e-5) throw Error('Different walks at ' + [s, next, time])
+      for (const [i, a] of tracks.entries()) {
+        bearPose(v, i, time, ground, a.frame)
+        const p = a.frame.body
+        if (k) a.peak = Math.max(a.peak, Math.hypot(p.x-a.last.x, p.y-a.last.y, p.z-a.last.z))
+        a.last.set(p.x,p.y,p.z)
+        if (s >= 31 && s <= 44) {
+          a.clearance = Math.min(a.clearance, Math.hypot(p.x-car.x, p.z-car.z) - a.radius - 1.5)
+          poses++
+        }
+        if (s > 45 && a.frame.climb && p.y > ground(p.x,p.z)+.6) shared++
+      }
+    }
+    console.info('Black bear walk', seed, poses, 'parked samples', tracks.map(a => [a.peak, a.clearance]), records.length, 'agreements')
+    expect(records.length).toBeGreaterThan(0)
+    expect(shared).toBeGreaterThan(0)
+    for (const a of tracks) {
+      expect(a.peak).toBeLessThan(.3)
+      expect(a.clearance).toBeGreaterThan(0)
+    }
+  } finally {
+    resetCreatureEvents()
+    setCreatureRoom(old)
+  }
+})
 
 // The fallback at the other end of the trail can itself contain a car.
 it('opens on clear ground when both the meadow and the bank are occupied', () => {
@@ -687,6 +931,7 @@ it('offers the herd before the coats and cancels a covered build cleanly', async
   const opened = performance.now(), coat = () => game.scene.getObjectByName('Sierra elk')!.children.filter(n => n.name.endsWith(' coat'))
   try {
     expect(cast.whereabouts('elk', 1)).toBeDefined()
+    expect(cast.whereabouts('black-bear', 1)?.herd).toHaveLength(2)
     expect(coat()).toHaveLength(0)
     const system = [...game.systems][0] as unknown as { warmCpuDuringBatch(next: () => Promise<void>): Promise<void> }
     const slices: number[] = []

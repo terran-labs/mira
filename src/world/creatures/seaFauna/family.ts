@@ -398,7 +398,10 @@ function* mount<P>(
   const handle: SeaFamilyHandle<P> = {
     update,
     plan: current,
-    whereabouts: (animal, t) => disposed ? undefined : cast.whereabouts?.(animal, t, current()),
+    whereabouts: (animal, t) => {
+      const at = disposed ? undefined : cast.whereabouts?.(animal, t, current())
+      return at?.film && Number.isFinite(shown) ? { ...at, drawnAt: shown } : at
+    },
     triangles: () => batch.triangles.map((n, i) => n + (cast.sceneryTriangles?.(i) ?? 0)),
     stays({ data: now }): true {
       const moved = !sameBed(data, now, worldLavaAltitude.value)

@@ -132,7 +132,15 @@ export function besideValley(ctx: Pick<WorldFaunaContext, 'data' | 'clear'>, gro
   const homes = groups.flatMap(({ grid, members }) => {
     // Include the reach of a lowered muzzle beyond the body centre.
     const reach = (m: typeof members[number]) => Math.max(1.15, m.spec.species.radius) * m.spec.scale
-    if (!grid) return members.map(m => ({ x: m.x, z: m.z, radius: reach(m) }))
+    // A fixed itinerary without a search grid still owns its whole walk.
+    // In particular the bears' den is ten metres beyond the rubbing tree.
+    if (!grid) return members.map(m => {
+      let radius = 0
+      for (const { path } of m.legs) for (let k = 0; k < path.n; k++) {
+        radius = Math.max(radius, Math.hypot(path.x[k] - m.x, path.z[k] - m.z))
+      }
+      return { x: m.x, z: m.z, radius: radius + reach(m) }
+    })
     const half = grid.n * grid.cell / 2
     return [{ x: grid.corner[0] + half, z: grid.corner[1] + half, radius: half + Math.max(...members.map(reach)) }]
   })

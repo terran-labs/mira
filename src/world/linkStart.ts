@@ -71,6 +71,8 @@ export interface LinkStart {
   readonly card?: RecipeId
   /** True when the link begins on the seabed, where buoyant saved craft would float away (#1259). */
   readonly underwater?: boolean
+  /** True when this link's animal is met on the open sea, so the visit opens in a vehicle that floats. */
+  readonly afloat?: boolean
   /**
    * One line for a planet's card: who lives there. Only the link's planet, and only until its start is used. The card's button to them
    * leads to the planet's own public world, where they do live; a new world has a seed of its own, and may be without them.
@@ -112,6 +114,7 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
   const planet = direct?.planet ?? (own || !its ? undefined : queriedPlanet ?? its.planet)
   const card = direct?.planet ?? (its && planet === its.planet ? planet : undefined)
   const underwater = its?.underwater && (!queriedPlanet || queriedPlanet === its.planet) ? true : undefined
+  const afloat = its?.afloat && (!queriedPlanet || queriedPlanet === its.planet) ? true : undefined
   /** Null: no room for one more. Undefined: the pad, or the start as it is. */
   type Found = { start: MeetStart | null | undefined }
   /** One question to the world, a view at a time where it can. */
@@ -173,7 +176,7 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
   }
   return {
     asks: destination !== undefined,
-    direct, card, underwater,
+    direct, card, underwater, afloat,
     says: on => its && on === card && !taken ? `${its.lives} here.` : undefined,
     orSaved: saved => {
       // Restored already, the later of the two arrival paths asks again and is told the same.

@@ -23,6 +23,7 @@ import type { WorldFaunaContext } from '../worldFauna'
 import { keepsake } from '../keepsakes'
 import { FaunaBatch, type ShieldEllipsoid } from '../worldFauna/batch'
 import { materials, randomStream } from '../worldFauna/sculpt'
+import { memberOf } from '../meet'
 import { entryHeight, gliders, lean, skySweep } from './flight'
 import { beside, dancer, glider, notices, tern, type Resident } from './motion'
 import { circuit, couples, findShore, type Shore } from './shore'
@@ -355,21 +356,27 @@ function create(ctx: WorldFaunaContext) {
     retire(group)
     palette.dispose()
   }
-  function whereabouts(animal: string, _t: number) {
-    // Only a visit to the pair needs the beach before the covered warm-up
+  function whereabouts(animal: string, t: number) {
+    // Only a visit to them needs the beach before the covered warm-up
     // picks its centre. Flora reuses this map at the incoming waterline.
-    if (animal === 'booby' && !game.worldInView && available()) {
+    if ((memberOf(animal, 'booby') !== undefined || memberOf(animal, 'frigatebird') !== undefined) && !game.worldInView && available()) {
       const target = worldLavaAltitude.value
       if (sea !== target) {
         tropicFloraAt(data, target)
         begin(target)
       }
       if (search) drain(advance(search, true))
-      return shore && beside(shore, animal, size)
+      return shore && beside(shore, animal, size, t)
     }
     const p = plan()
-    // Behind a cover it is known where they will be before they are sculpted.
-    return p && (!game.worldInView || residents.find(b => b.kind === animal)?.shown) ? beside(p, animal, size) : undefined
+    // Before the cover lifts, a link can choose a member whose body is still being made.
+    if (!p) return
+    if (game.worldInView) {
+      const flyer = memberOf(animal, 'frigatebird'), dancer = memberOf(animal, 'booby')
+      const slot = flyer !== undefined ? 2 * couples + 1 + flyer : dancer ?? 2 * couples
+      if (!residents[slot]?.shown) return
+    }
+    return beside(p, animal, size, t)
   }
   /** After a brush stroke (#542). Where their own beach was shaped they look for another, and come to it unseen. */
   const stays: CastMember['stays'] = (after, _spared, untouched) => {

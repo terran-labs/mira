@@ -10,6 +10,7 @@ import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMar
 import { BOW_RIDE, VISIT, BowRide, Facing, Visit, lookBearing } from '../swim/behave'
 import { newSwimPose, podCentreAt, podPassAt, podPose, type SwimPose } from '../swim/pose'
 import { Sculpt, color, mix } from '../worldFauna/sculpt'
+import { memberOf } from '../meet'
 import { fromEye2, levelAt, nearX, nearZ, newShielded, type SeaCast, type SeaFrame, type SeaStage, type Shielded } from './family'
 import { dolphinJoints, dolphinSkinSteps, type DolphinJoints } from './models/dolphin'
 import { turtleDetail, turtleJoints, turtleSkinSteps, type TurtleJoints } from './models/turtle'
@@ -35,6 +36,10 @@ const TURTLE_MID = 34
 const TURTLE_FAR = 170
 const TURTLE_HALF = 0.55
 const SEAWEED = color(0x4f7a2c), SEAWEED_TIP = color(0x9fb648)
+
+/** How a link shows them, by a lens that goes with one (`MeetFilm`): how far from it on an upright phone and on a wide screen, metres. */
+const DOLPHIN_LENS = { phone: 4.4, wide: 4 }, TURTLE_LENS = { phone: 4, wide: 4 }
+const DOLPHIN_TALL = .45, TURTLE_TALL = .42
 
 /** The force field's fit round each animal: contact radius, then the lit ellipsoid's half axes. */
 const DOLPHIN_FIELD = { radius: 0.7, rx: 1.05, ry: 0.34, rz: 0.32 } as const
@@ -300,6 +305,24 @@ export function* lagoon(stage: SeaStage, initial: TropicSeaPlan): Generator<Slic
       }
     },
     whereabouts(animal, t, current) {
+      const one = memberOf(animal, 'dolphin'), other = memberOf(animal, 'turtle')
+      if (one !== undefined || other !== undefined) {
+        // The links' own names: any of the pod, or any of the turtles, each with its whole round to itself.
+        const round = one !== undefined ? current.dolphins : current.turtles[other!], member = round?.members[one ?? 0]
+        if (!member || !Number.isFinite(t)) return
+        const place = (m: number) => {
+          const { x, y, z, hx, hz } = podPose(round, current.sea, m, t, asked)
+          return { x: wrapCoord(x, data.size), y, z: wrapCoord(z, data.size), hx, hz }
+        }
+        const tall = (one !== undefined ? DOLPHIN_TALL : TURTLE_TALL) * member.scale, at = place(one ?? 0), lens = one !== undefined ? DOLPHIN_LENS : TURTLE_LENS
+        const stop = round.stops[0] ?? { x: round.path.xz[0], z: round.path.xz[1] }
+        return {
+          ...at, y: at.y - tall / 2, tall, long: (one !== undefined ? DOLPHIN_LENGTH : TURTLE_HALF * 2) * member.scale,
+          ...(one !== undefined ? { herd: round.members.map((_, m) => m).filter(m => m !== one).map(place) } : {}),
+          film: { back: aspect => aspect < 1 ? lens.phone : lens.wide, sides: [1.1, -1.1, .8, -.8, 1.5, -1.5], up: other !== undefined ? .7 : .15, shore: { x: wrapCoord(stop.x, data.size), z: wrapCoord(stop.z, data.size) } },
+          about: () => ({ home: at.x, hour: 12, way: [] }),
+        }
+      }
       const pod = animal === 'spinner-dolphins' ? current.dolphins : animal === 'green-turtles' ? current.turtles[0] : undefined
       if (!pod?.members.length || !Number.isFinite(t)) return
       const { x, y, z, hx, hz } = podPose(pod, current.sea, 0, t, asked)

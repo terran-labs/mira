@@ -177,7 +177,7 @@ async function main(): Promise<void> {
     if (!start) return undefined
     const lens = start.pose
     const submerged = Boolean(lens && terrain.liquidKindAt?.(lens.x, lens.z) !== 'lava' &&
-      lens.y < (terrain.liquidHeightAt?.(lens.x, lens.z) ?? -Infinity) && lens.y > terrain.heightAt(lens.x, lens.z))
+      (lens.under || lens.y < (terrain.liquidHeightAt?.(lens.x, lens.z) ?? -Infinity) && lens.y > terrain.heightAt(lens.x, lens.z)))
     linkHold = linkCameraHold(camera, () => terrain.wrapSize ?? 0, {
       ground: (x, z) => submerged ? terrain.heightAt(x, z) : Math.max(terrain.heightAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity),
       ...(submerged ? { ceiling: (x: number, z: number) => (terrain.liquidHeightAt?.(x, z) ?? Infinity) - 0.3 } : {}),
@@ -427,7 +427,7 @@ async function main(): Promise<void> {
 
   let worldAttached = false
   let initialChoiceKind: string | undefined
-  let linkVehicle: 'buggy' | undefined
+  let linkVehicle: 'buggy' | 'hovercraft' | undefined
   // Vehicles that stay planted on the seabed at rest by pure physics (#1259): Buggy (water.sink = 0.6),
   // Omega (buoyancy = 0), and Tank (buoyancy = 0). Buoyant saved craft (Cyber, Jet, Hovercraft, Rey)
   // float off the bed unless the visitor explicitly named `?vehicle=`.
@@ -485,10 +485,12 @@ async function main(): Promise<void> {
     await firstWorld.gap()
 
     const spawn = terrain.materializationPoint?.() ?? terrain.spawnPoint(0)
-    // An explicit vehicle wins, then an underwater link's seabed vehicle (#1259), then a matching resume or saved preference.
+    // An explicit vehicle wins, then an underwater link's seabed vehicle (#1259) or one that floats for a link that begins at sea (#1065),
+    // then a matching resume or saved preference.
     const choice = readVehicleChoice()
     initialChoiceKind = choice.vehicleKind
-    linkVehicle = !saved && !query.has('vehicle') && linkStart.underwater && !SEABED_VEHICLES.has(choice.vehicleKind) ? 'buggy' : undefined
+    linkVehicle = saved || query.has('vehicle') ? undefined : linkStart.underwater && !SEABED_VEHICLES.has(choice.vehicleKind) ? 'buggy'
+      : linkStart.afloat && choice.vehicleKind !== 'hovercraft' ? 'hovercraft' : undefined
     const kind = resolveInitialVehicleKind(query.get('vehicle') ?? linkVehicle, saved?.kind ?? choice.vehicleKind)
     const initialConfig = resolveVehicleConfig(kind, direct ? direct.config : choice.vehicleConfigs?.[kind] ?? 0)
     if (kind === 'buggy' || kind === 'buggy-syn3h') await firstWorld.pieces(buggyTemplateSteps())
@@ -1238,7 +1240,8 @@ async function main(): Promise<void> {
     sessionNetwork.switchRoom(next.room, () => {
       applyPlanet(recipe, seed, {
         nameSeed, source: 'preset',
-        fresh: claiming,
+        // A planet's own public world too: its Alpine is the mountains, whether or not the room answers (#1065).
+        fresh: claiming || !created,
         resetWorld: true,
         ...(timeOfDay !== undefined ? { timeOfDay } : {}),
       })

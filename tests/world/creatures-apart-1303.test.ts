@@ -13,7 +13,7 @@ import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, penguinAt, sea
 import { bodiesOverlap, planCreatures } from '../../src/world/creatures/plan'
 import { creaturePose, creatureStanding, newCreaturePose } from '../../src/world/creatures/pose'
 import { advanceVisit, visitSteps, visitPose, type CreatureVisit } from '../../src/world/creatures/visit'
-import { evaluateRiverOtterPose, newAquaticPose, resolveFreshwaterHabitat } from '../../src/world/creatures/worldFauna/lakeHabitat'
+import { evaluateRiverOtterPose, newAquaticPose, OTTERS, resolveFreshwaterHabitat } from '../../src/world/creatures/worldFauna/lakeHabitat'
 import { beaverSteps, besideDeer, besideOtters } from '../../src/world/creatures/worldFauna/lakeTraffic'
 import { homeIn, SIERRA_DEER_FAMILY } from '../../src/world/creatures/worldFauna/species'
 import { SIERRA_BANK_BEAVER, swimHome, swimmingBeaverGroup } from '../../src/world/creatures/worldFauna/speciesSmall'
@@ -85,8 +85,8 @@ async function atLake(seed: number) {
   for (let t = epoch; t < end; t += .25) {
     creaturePose(beavers, 0, 0, t, ground, bankPose)
     creaturePose(beavers, 1, 0, t, surface, swim)
-    for (const i of [0, 1]) {
-      evaluateRiverOtterPose(habitat.otterHome!, habitat.sunkenLogs[0], ground, surface, t, i ? 15.5 : 0, i ? .84 : 1, undefined, otter)
+    for (const { phase, scale } of OTTERS) {
+      evaluateRiverOtterPose(habitat.otterHome!, habitat.sunkenLogs[0], ground, surface, t, phase, scale, undefined, otter)
       if (squared(swim, otter) + (swim.y-otter.y)**2 < .35**2) throw Error(`Beaver in otter at ${t} on ${seed}`)
     }
     for (let j = 0; j < bodies.length; j++) creaturePose(plan, 0, j, t, ground, bodies[j])

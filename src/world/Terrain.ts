@@ -65,6 +65,13 @@ export interface MeetPose {
   still?: number
   /** True when the lens stays anchored over a stationary site (such as a sand circle) instead of sliding with the animal (#1259). */
   fixed?: boolean
+  /** The lens is in the water with its animal, and stays in it when that comes up to breathe or a wave passes under it. */
+  under?: true
+  /**
+   * The way the animal faced when the lens was placed, a unit vector over the ground, for a lens that turns with it: it keeps its
+   * place beside the animal round every bend, so one that swims or flies in circles never shows only its tail, or leaves.
+   */
+  turn?: { hx: number; hz: number; /** It goes along with it and keeps looking the same way: for one that bends round every second or two. */ level?: true; /** Its vehicle waits beside it, not on a far shore: the lens keeps out of that on its way round. */ car?: true }
 }
 
 /** An animal a link asked for: where it is, where its home is, east, and the hour by the sun there it is best seen at, if it has one. */

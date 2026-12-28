@@ -8,7 +8,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
-import { ChaseCamera, type CameraVehicle } from '../../src/core/ChaseCamera'
+import { arrivalPath, ARRIVAL_START_HEIGHT } from '../../src/core/arrival'
+import { camClearance, camDistance, camFov, camHeight, camOffset, ChaseCamera, type CameraVehicle } from '../../src/core/ChaseCamera'
 import type { Game } from '../../src/core/Game'
 import { emptyInput } from '../../src/core/Input'
 import { linkCameraHold } from '../../src/core/linkCamera'
@@ -23,21 +24,23 @@ const FAMILY = { x: 1.8, y: 2.3, z: -4.6, yaw: .24, pitch: -.1, near: .1 }
 interface Shot { at: THREE.Vector3; turn: THREE.Quaternion }
 
 /** A vehicle at rest that faces -Z on open ground, in a world that repeats every `wrap` metres (0: it does not). */
-function visit(link: boolean, wrap = 0) {
+function visit(link: boolean, wrap = 0, sea?: number, speed = 0) {
   const lens = new THREE.PerspectiveCamera(65, 16 / 9, .5, 2000), object = new THREE.Object3D()
-  const terrain = { size: 2048, wrapSize: wrap || undefined, heightAt: () => 0 } as unknown as Terrain
+  const terrain = { size: 2048, wrapSize: wrap || undefined, heightAt: () => sea === undefined ? 0 : -8, ...(sea === undefined ? {} : { liquidKindAt: () => 'water', liquidHeightAt: () => sea }) } as unknown as Terrain
   const chase = new ChaseCamera({ camera: lens, canvas: new EventTarget(), input: { state: emptyInput(), suspended: false } } as unknown as Game, terrain)
   object.position.set(0, .6, 0); object.updateMatrixWorld(true)
   chase.setVehicle({ kind: 'buggy', object, zorb: { active: false, radius: 0 }, teleportSeq: 0,
     body: { isValid: () => true, linvel: () => ({ x: 0, y: 0, z: 0 }), translation: () => object.position } } as unknown as CameraVehicle)
   chase.update(DT)
-  const hold = linkCameraHold(chase, () => wrap, { ground: () => 0 })
+  const hold = linkCameraHold(chase, () => wrap, { ground: () => terrain.heightAt(0, 0) })
   // Planned in the next copy of a world that repeats, as a start near its edge is.
-  if (link) hold.take({ heading: 0, pose: { ...FAMILY, x: FAMILY.x + wrap }, animal: { x: wrap, y: 0, z: -9 } }, 0)
+  if (link) hold.take({ heading: 0, pose: { ...FAMILY, x: FAMILY.x + wrap, ...(speed ? { turn: { hx: 1, hz: 0 } } : {}) }, animal: { x: wrap, y: 0, z: -9 } }, 0)
   const shell = { arrivalVehicle: () => ({ x: 0, z: 0, heading: 0, altitude: .6 }), ground: terrain, cinematic: chase, telemetry: { altitude: .6 } } as unknown as { descentTop?: THREE.Vector3 }
   const path = (Shell.prototype as unknown as { descentPose(this: unknown): (t: number) => void }).descentPose
+  let flown = 0
   const frame = (touched = false): Shot => {
-    hold.step(DT, 1, 0, 0, touched)
+    flown += speed * DT
+    hold.step(DT, 1, 0, 0, touched, speed ? { x: wrap + flown, y: 0, z: -9, hx: 1, hz: 0 } : undefined)
     chase.update(DT)
     return { at: lens.position.clone(), turn: lens.quaternion.clone() }
   }
@@ -49,7 +52,7 @@ function visit(link: boolean, wrap = 0) {
     for (let i = 1, n = Math.round(seconds / DT); i <= n; i++) { path.call(shell)(i / n); shots.push(frame()) }
     return shots
   }
-  return { chase, lens, path: () => path.call(shell), fall, run, frame, end: () => chase.dispose() }
+  return { chase, lens, off: () => lens.position.distanceTo(new THREE.Vector3(FAMILY.x + flown, FAMILY.y, FAMILY.z)), path: () => path.call(shell), fall, run, frame, end: () => chase.dispose() }
 }
 
 const away = (shot: Shot) => shot.at.distanceTo(new THREE.Vector3(FAMILY.x, FAMILY.y, FAMILY.z))
@@ -75,6 +78,39 @@ describe('the fall into a world by a link to an animal', () => {
     }
     expect(away(last)).toBeLessThan(1e-6)
     expect(aside(last)).toBeLessThan(1e-4)
+    end()
+  })
+
+  // The bug: the camera trailed the fall by 28 m, so as the cover lifted an Emberling was a speck under the picture (27 December 2026).
+  it.each([2.4, 1.7])('is at the animal when a fall of %s s ends', seconds => {
+    const { fall, end } = visit(true)
+    const landed = fall(seconds).at(-1)!
+    expect(away(landed)).toBeLessThan(.3)
+    expect(aside(landed)).toBeLessThan(.1)
+    end()
+  })
+
+  // The bug: the camera trailed an eagle at 14 m/s by five metres of the lens's nine, and a beluga's face was cut off (27 December 2026).
+  it.each([undefined, 6])('keeps up with an animal that flies or swims on, through the fall and the ease after it (a sea at %s)', sea => {
+    const { chase, fall, frame, off, end } = visit(true, 0, sea, 14)
+    fall(1.7)
+    const landed = off()
+    expect(landed).toBeLessThan(sea === undefined ? .3 : .01)
+    chase.clearCinematicPose(HANDOVER)
+    for (let i = 0; i < (HANDOVER + 1) / DT; i++) { frame(); expect(off(), `frame ${i} after the landing`).toBeLessThanOrEqual(landed + .01) }
+    expect(off()).toBeLessThan(1e-6)
+    end()
+  })
+
+  // The bug: a manatee's visitor saw the town from the air, then the shore, and only then the sea.
+  it('opens under water, at the animal, and stays there', () => {
+    const { chase, fall, run, end } = visit(true, 0, 6)
+    const shots = fall(1.7)
+    chase.clearCinematicPose(HANDOVER)
+    for (const [i, shot] of [...shots, ...run(HANDOVER + 1)].entries()) {
+      expect(away(shot), `frame ${i}`).toBeLessThan(.01)
+      expect(aside(shot), `frame ${i}`).toBeLessThan(.01)
+    }
     end()
   })
 
@@ -125,6 +161,21 @@ describe('the fall into a world without such a link', () => {
     expect(Math.abs(last.at.x)).toBeLessThan(.05)
     expect(last.at.z).toBeGreaterThan(7)
     expect(Math.abs(new THREE.Vector3(0, 0, -1).applyQuaternion(last.turn).x)).toBeLessThan(.01)
+    end()
+  })
+
+  // What a link asks of the fall is for a link alone: the camera of an ordinary visit trails it as it always has, over a sea too.
+  it.each([[2.4, undefined], [1.7, undefined], [1.7, 6]])('is frame by frame the fall it was (%s s, a sea at %s)', (seconds, sea) => {
+    const { fall, end } = visit(false, 0, sea), floor = sea === undefined ? 0 : -8, shots = fall(seconds)
+    const path = arrivalPath({ x: 0, z: 0, heading: 0, floor, altitude: .6, arm: camOffset.value + camDistance.value, heightRatio: camHeight.value, fov: camFov.value })
+    expect(path.top.y).toBe(floor + ARRIVAL_START_HEIGHT)
+    const at = path.top.clone(), wanted = new THREE.Vector3(), look = new THREE.Vector3(), trail = 1 - Math.exp(-DT * 2)
+    for (const [i, shot] of shots.entries()) {
+      path.pose((i + 1) / shots.length, wanted, look)
+      wanted.y = Math.max(wanted.y, floor + camClearance.value + 1)
+      at.lerp(wanted, trail)
+      expect(shot.at.distanceTo(at), `frame ${i}`).toBeLessThan(1e-6)
+    }
     end()
   })
 })

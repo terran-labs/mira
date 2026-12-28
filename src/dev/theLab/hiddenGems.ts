@@ -17,6 +17,7 @@ const visits = {
   yeti: ['The Yeti Family', 'Visit the family at their camp on Glacial.'],
   bigfoot: ['Bigfoot', 'Track down Alpine’s elusive forest giant.'],
   elk: ['Elk Herd', 'Watch the calves follow their mother across an Alpine meadow.'],
+  'black-bear': ['Black Bears', 'Watch two Alpine cubs take turns climbing onto their mother’s back.'],
   'polar-bear': ['Polar Bears', 'Meet a polar bear on the ice of Glacial.'],
   tortoise: ['Fire Tortoises', 'Catch up with the slowest locals on Fire.'],
   glasswing: ['Glasswings', 'Watch the low sun shine through a flock of Glasswings on Fire.'],
@@ -29,6 +30,16 @@ const visits = {
   octopus: ['Day Octopus', 'Watch a day octopus beside its cobble den on the reef floor of Tropic.'],
   pufferfish: ['Pufferfish Sand Circle', 'Watch a white-spotted pufferfish rake its geometric sand mandala on Tropic.'],
   'whale-shark': ['Whale Sharks', 'Glide alongside a 14-metre spotted whale shark cruising the deep turquoise ocean of Tropic.'],
+  'great-whale': ['Great Whales', 'Rest on the dark water of Tropic as a great whale rises to watch the stars.'],
+  dolphin: ['Spinner Dolphins', 'Keep pace with a pod of spinner dolphins off Tropic.'],
+  turtle: ['Green Sea Turtles', 'Swim beside a green sea turtle in Tropic’s lagoon.'],
+  'golden-eagle': ['Golden Eagles', 'Soar beside a golden eagle over the crags of Alpine.'],
+  beluga: ['Belugas', 'Swim with a beluga mother and her calf under Glacial’s ice.'],
+  booby: ['Blue-Footed Boobies', 'Watch a pair dance on the beach of Tropic, blue feet first.'],
+  frigatebird: ['Frigatebirds', 'Hang in the wind as three frigatebirds bank over Tropic.'],
+  manta: ['Manta Rays', 'Swim beside a manta ray on its rounds of Tropic’s deep water.'],
+  otter: ['River Otters', 'Follow a river otter through its barrel rolls in an Alpine lake.'],
+  'desert-lizard': ['Desert Lizards', 'Watch the lizards race, bowl and sunbathe on Desert.'],
 } satisfies Record<typeof MEET_LINKS[number], [string, string]>
 
 export const encounters: Gem[] = MEET_LINKS.map(name => {

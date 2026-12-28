@@ -41,6 +41,7 @@ export const CREATURE_PLANS = {
   tropicWhales: 7,
   fireChime: 8,
   alpineElk: 12,
+  alpineBears: 13,
   fireGlassBirds: 14,
   aresFauna: 15, aresTumblers: 16,
   seaAngels: 17,
@@ -66,6 +67,7 @@ export const CREATURE_PLAN_SHAPES: Readonly<Record<number, readonly number[]>> =
   [CREATURE_PLANS.glacialBears]: BEAR_GROUPS,
   [CREATURE_PLANS.alpineBigfoot]: [1],
   [CREATURE_PLANS.alpineElk]: [4],
+  [CREATURE_PLANS.alpineBears]: [3],
   // One singer at one of Fire's ash words.
   [CREATURE_PLANS.fireChime]: [1],
   // One agreed lift for the flock. The birds follow the leader a fraction of a beat apart.
