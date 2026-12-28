@@ -5,6 +5,8 @@
  *   ?skyMap=1  painted whole, once, and read from then on: what reading costs
  *   ?skyMap=2  painted again all the time, a piece a frame, straight into the map: reading and painting
  *   ?skyMap=3  the same, each piece into a small target of its own and copied into the map
+ *   ?skyMap=4  no map: the deck drawn every frame into a picture of this frame's own view, half as wide and half as high,
+ *              which the sky's pixels look up once (SkyCloudView, at the end of this file)
  *
  * Left out on purpose: the fade between two maps, weather jumps, the sun shaft mask and the glare (they keep the dome's
  * own noise), teleports, the turn of the ground's frame as the planet curves, and WebGL 2 for mode 3.
@@ -17,20 +19,20 @@ import {
   ClampToEdgeWrapping, HalfFloatType, LinearFilter, NoBlending, NodeMaterial, QuadMesh, RenderTarget, RendererUtils, Vector2, Vector3, Vector4,
   type WebGPURenderer,
 } from 'three/webgpu'
-import { Fn, If, dot, float, sqrt, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, abs, dot, float, max, select, sqrt, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import { curveFactor } from '../curve'
 import { createPaintedDeck, deckPlacement, type DeckPlacement, type PaintedDeckSource } from './paintedDeck'
 
 type N = any // TSL node
 
-export type SkyMapMode = 0 | 1 | 2 | 3
+export type SkyMapMode = 0 | 1 | 2 | 3 | 4
 /** The half of the trial this page runs, from its address, read once. */
 export const skyMapMode: SkyMapMode = (() => {
   // The address the page was opened with: the game may have rewritten its own by the time this file loads.
   const opened = typeof performance === 'undefined' ? undefined : performance.getEntriesByType?.('navigation')[0]?.name
   const asked = opened?.startsWith('http') ? new URL(opened).searchParams.get('skyMap') : null
-  return asked === '1' ? 1 : asked === '2' ? 2 : asked === '3' ? 3 : 0
+  return asked === '1' ? 1 : asked === '2' ? 2 : asked === '3' ? 3 : asked === '4' ? 4 : 0
 })()
 
 export const SKY_MAP_SIZE = 512
@@ -247,3 +249,130 @@ export class SkyCloudMap {
   }
 }
 const _at = new Vector2()
+
+/** The view picture's share of the canvas, each way. */
+export const SKY_VIEW_SHARE = 0.5
+
+/** What both kinds of stored clouds give the dome. */
+export interface StoredClouds {
+  readonly ready: N
+  node(direction: N): N
+  discover(renderer: WebGPURenderer): void
+  update(renderer: WebGPURenderer): void
+  dispose(): void
+}
+/** The kind this page asked for. Never called at mode 0. */
+export const createStoredClouds = (source: () => PaintedDeckSource | null, haze: Record<string, N>): StoredClouds =>
+  skyMapMode === 4 ? new SkyCloudView(source, haze) : new SkyCloudMap(source, haze)
+
+/**
+ * Mode 4. Look 3 toward every fourth pixel of the frame about to be drawn, from the camera it is drawn with, so nothing in
+ * it is ever old. The dome finds a direction's place by the camera's own axes and not by the pixel it is on, so it also
+ * holds where water bends the sight line. What is outside the view has no cloud: the reflections' capture sees a clear
+ * sky there, which a version for players would have to draw another way.
+ */
+class SkyCloudView implements StoredClouds {
+  readonly stats = { mode: skyMapMode, whole: 0, pieces: 0, maps: 0, ready: false, size: [0, 0] }
+  private readonly painter = createPaintedDeck()
+  private readonly material = new NodeMaterial()
+  private readonly quad: QuadMesh
+  private readonly target = new RenderTarget(1, 1, {
+    depthBuffer: false, type: HalfFloatType, minFilter: LinearFilter, magFilter: LinearFilter,
+    wrapS: ClampToEdgeWrapping, wrapT: ClampToEdgeWrapping, generateMipmaps: false,
+  })
+  private readonly pictureNode: N = texture(this.target.texture)
+  /** The camera's axes: right and up as long as the edge of the view one metre ahead (to paint), and one over that (to look up). */
+  private readonly right = new Vector3(1, 0, 0)
+  private readonly up = new Vector3(0, 1, 0)
+  private readonly ahead = new Vector3(0, 0, -1)
+  private readonly rightInv = new Vector3(1, 0, 0)
+  private readonly upInv = new Vector3(0, 1, 0)
+  private readonly rightU: N = uniform(this.right)
+  private readonly upU: N = uniform(this.up)
+  private readonly aheadU: N = uniform(this.ahead)
+  private readonly rightInvU: N = uniform(this.rightInv)
+  private readonly upInvU: N = uniform(this.upInv)
+  private readonly readyU: N = uniform(0)
+  /** The planet's edge as the sine under level: nothing is painted below it. */
+  private readonly edgeU: N = uniform(0)
+  private readonly canvas = new Vector2()
+  private disposed = false
+
+  constructor(private readonly source: () => PaintedDeckSource | null, haze: Record<string, N>) {
+    this.target.texture.name = 'Sky cloud view'
+    const m = this.material
+    m.name = 'Sky cloud view'
+    m.depthTest = m.depthWrite = false
+    m.blending = NoBlending
+    m.toneMapped = false
+    m.fragmentNode = Fn(() => {
+      const at: N = uv()
+      const direction = this.aheadU.add(this.rightU.mul(at.x.mul(2).sub(1))).add(this.upU.mul(float(1).sub(at.y.mul(2)))).normalize().toVar()
+      const out = vec4(0).toVar()
+      If(direction.y.greaterThan(this.edgeU), () => { out.assign(this.painter.node(direction, this.painter.eye, 3, haze as never)) })
+      return out
+    })()
+    this.quad = new QuadMesh(m)
+    this.quad.name = 'Sky cloud view'
+    if (typeof window !== 'undefined') (window as unknown as { __skyMap?: unknown }).__skyMap = this.stats
+  }
+
+  get ready(): N { return this.readyU }
+
+  node(direction: N): N {
+    const depth = dot(direction, this.aheadU).toVar()
+    const at = vec2(dot(direction, this.rightInvU), dot(direction, this.upInvU)).div(max(depth, 1e-3)).toVar()
+    const inside = depth.greaterThan(1e-3).and(max(abs(at.x), abs(at.y)).lessThan(1.01))
+    return select(inside, this.pictureNode.sample(vec2(at.x.mul(0.5).add(0.5), float(0.5).sub(at.y.mul(0.5)))).level(float(0)), vec4(0))
+  }
+
+  discover(renderer: WebGPURenderer): void { if (!this.stats.ready) this.draw(renderer) }
+
+  update(renderer: WebGPURenderer): void {
+    if (!this.draw(renderer)) return
+    this.stats.ready = true
+    this.stats.pieces++
+    this.stats.maps++
+    this.readyU.value = 1
+  }
+
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    this.painter.dispose()
+    deferTextureDispose(this.target)
+    this.material.dispose()
+  }
+
+  private draw(renderer: WebGPURenderer): boolean {
+    const src = this.disposed ? null : this.source(), cam = src?.camera
+    if (!src || !cam || !(src.clouds.worldSize > 0)) return false
+    renderer.getDrawingBufferSize(this.canvas)
+    const w = Math.max(1, Math.round(this.canvas.x * SKY_VIEW_SHARE)), h = Math.max(1, Math.round(this.canvas.y * SKY_VIEW_SHARE))
+    if (this.target.width !== w || this.target.height !== h) { this.target.setSize(w, h); this.stats.size = [w, h] }
+    cam.updateMatrixWorld()
+    const m = cam.matrixWorld.elements, p = cam.projectionMatrix.elements, x = 1 / p[0], y = 1 / p[5]
+    this.right.set(m[0], m[1], m[2]).normalize()
+    this.up.set(m[4], m[5], m[6]).normalize()
+    this.ahead.set(-m[8], -m[9], -m[10]).normalize()
+    this.rightInv.copy(this.right).multiplyScalar(1 / x); this.right.multiplyScalar(x)
+    this.upInv.copy(this.up).multiplyScalar(1 / y); this.up.multiplyScalar(y)
+    const cf = curveFactor(), k = cf > 0 ? 1 / (1 + Math.max(0, src.eye.y) * cf) : 1
+    this.edgeU.value = -Math.sqrt(1 - k * k) - 0.01
+    this.painter.source = src
+    this.painter.prepare()
+    const mrt = renderer.getMRT()
+    _state = RendererUtils.resetRendererState(renderer, _state as never)
+    try {
+      if (mrt) renderer.setMRT(null)
+      renderer.autoClear = false
+      renderer.setRenderTarget(this.target)
+      this.quad.render(renderer)
+      renderer.setRenderTarget(null)
+    } finally {
+      if (mrt) renderer.setMRT(mrt)
+      RendererUtils.restoreRendererState(renderer, _state as never)
+    }
+    return true
+  }
+}

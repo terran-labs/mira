@@ -65,7 +65,7 @@ import { SUN_LOOK_FULL_COS, SUN_LOOK_GONE_COS } from './sunLookReach'
 import { spaceSunU, atmoMarchNode, atmoOn, atmoShade, atmoTransmittanceNode, atmoU, cloudShellNode, type AtmoRayVars } from './atmoNodes'
 import { SkyViewLut, type SkyTableKind } from './SkyViewLut'
 import { shadeTableBuilt } from './shadeTable'
-import { SkyCloudMap, skyMapMode } from './skyCloudMap'
+import { createStoredClouds, skyMapMode, type StoredClouds } from './skyCloudMap'
 import { galacticSkyNode } from './galacticSky'
 import { milkyWayLook } from './milkyWayParams'
 import { drawnSunHeight, terminatorOn, terminatorU } from './terminatorNodes'
@@ -1486,8 +1486,8 @@ export class AlienSkyMesh extends Mesh {
     const shadeShareU = uniform(0).setGroup(renderGroup).onRenderUpdate(() => tables.shade?.ready ? atmoShade.table : 0) as N
 
     /** The cost trial's stored clouds (skyCloudMap.ts), only on a page whose address asks for it. */
-    let cloudMap: SkyCloudMap | null = null
-    const ensureCloudMap = (): SkyCloudMap => cloudMap ??= new SkyCloudMap(() => this.paintedDeck.source, this.haze as never)
+    let cloudMap: StoredClouds | null = null
+    const ensureCloudMap = (): StoredClouds => cloudMap ??= createStoredClouds(() => this.paintedDeck.source, this.haze as never)
 
     const buildSkyColorNode = (
       sunLookMode: number,

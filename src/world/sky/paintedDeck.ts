@@ -38,7 +38,7 @@
  * TODO(954): `deckWeather` below reads the weather map itself. It takes slice A's column over the same map
  * (weather/weatherStateNodes.ts) when the travelling weather comes in.
  */
-import { Vector2, Vector3, Vector4 } from 'three/webgpu'
+import { Vector2, Vector3, Vector4, type PerspectiveCamera } from 'three/webgpu'
 import {
   Fn, If, Loop, abs, acos, clamp, dot, exp, float, int, inverseSqrt, length, max, min, mix, pow, renderGroup,
   select, sin, smoothstep, sqrt, texture, texture3D, time, uniform, vec2, vec3, vec4, wgslFn,
@@ -344,6 +344,8 @@ export interface PaintedDeckSource {
   readonly horizonColor?: { readonly r: number; readonly g: number; readonly b: number }
   /** Where the player's camera is, live: what a draw with no place of its own in the world sees the deck from (PaintedDeck.eye). */
   readonly eye: { readonly x: number; readonly y: number; readonly z: number }
+  /** The player's camera, for the cost trial's picture of the view (skyCloudMap.ts). */
+  readonly camera?: PerspectiveCamera
 }
 
 /** The deck's light this frame, linear: cloudStrata.ts `refresh`, look 2. */
