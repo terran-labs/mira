@@ -246,10 +246,11 @@ it('looks for the next homes of the deer while those who live there still walk a
     expect(leaving, 'asked of the ground in the step the old ones leave').toBeLessThan(before / 4)
     const joined = createCast(context(), [ALPINE_FAUNA_RECIPE])!, rounds = (of: CastHandle) => of.living[0].member.round()
     expect(rounds(cast), 'and they live where whoever joins now sees them').toEqual(rounds(joined))
+    // Their homes hang on all the ground the search looked at, also where it found nothing: a stroke there may open a better one.
+    const asked = (of: CastHandle) => Array.from({ length: 64 * 64 }, (_, i) => of.living[0].asked!.has((i % 64) * 32 - 1008, Math.floor(i / 64) * 32 - 1008))
+    const here = asked(cast), missing = asked(joined).filter((on, i) => on && !here[i]).length
+    expect(missing, 'places of 32 m that were forgotten').toBe(0)
     joined.dispose()
-    // What was asked ahead is still what their homes hang on.
-    const home = cast.alpine!.creatures.groups[0].stops[0]
-    expect(stroke(SCULPT.raise, home, 14, 6).meets(cast.living[0].asked!)).toBe(true)
   } finally {
     cast.dispose()
     keep.dispose()
