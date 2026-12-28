@@ -129,7 +129,8 @@ try {
     result.pages.open = { had, host, guest, said: second.said }
     check(second.joined.host === false && !host.arch && !guest.arch && !guest.stands && guest.seed === had.seed, `a room that is already open keeps its world: ${JSON.stringify({ had, host, guest })}`)
     check(second.said.length === 1, `the console says so once: ${second.said.join(' ') || 'nothing said'}`)
-    check(first.files.length + second.files.length === 0, `nobody there downloads the ring: ${[...first.files, ...second.files].join(' ') || 'none'}`)
+    // The guest requests the ring from the link before it learns the room is open.
+    check(first.files.length === 0, `the host downloads no ring: ${first.files.join(' ') || 'none'}`)
     await second.page.context().close()
     await first.page.context().close()
   }

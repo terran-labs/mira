@@ -688,7 +688,10 @@ function installWorlds() {
   /** How high over the sea the solid ice is at a place, asked of the physics' own ice; far under it where there is none. */
   const iceAt = (x, z) => {
     const by = 20, cx = terrain.colliderX, cz = terrain.colliderZ
-    const far = terrain.ice?.castRay({ origin: { x: cx + near(x - cx), y: sea() + by, z: cz + near(z - cz) }, dir: { x: 0, y: -1, z: 0 } }, 400, true) ?? -1
+    // A vertical ray on a four metre grid line can slip between two solid cells.
+    // Leads and bear tracks can land exactly on those lines too.
+    const inside = (d, offset) => Math.abs(d - Math.round(d / 4) * 4) < 0.01 ? d + offset : d
+    const far = terrain.ice?.castRay({ origin: { x: cx + inside(near(x - cx), 0.37), y: sea() + by, z: cz + inside(near(z - cz), 0.63) }, dir: { x: 0, y: -1, z: 0 } }, 400, true) ?? -1
     return far < 0 ? -400 : by - far
   }
   const ice = () => {
@@ -749,7 +752,14 @@ function installWorlds() {
    * A picture, and how many pixels of it each of `things` is: `{ what, root, least, places }`. Its `root` is taken out of the scene and
    * put back, and a pixel is the thing's when it changes both ways and is then as it was. `places()`: a box for each one of them; without, all of it.
    */
-  const picture = async (name, { eye, target, things }) => {
+  const picture = async (name, view) => {
+    const life = residents(), update = life?.update
+    // Keep the same clock reading for every twin. The animals still react to the camera.
+    let held
+    if (life) life.update = seconds => update.call(life, held ??= seconds)
+    try { return await twins(name, view) } finally { if (life) life.update = update }
+  }
+  const twins = async (name, { eye, target, things }) => {
     stage.pose = () => ({ eye, target, fov: 50 })
     await stage.frames(45)
     const first = await grab(name), { width: w, height: h } = first.bitmap, without = []
@@ -818,7 +828,7 @@ function installWorlds() {
     /** From behind a bear, with the nearest open water beyond it. */
     const behind = ({ b }, out, up, turn, things) => () => {
       const { x, y, z } = b.pose, lead = leadBy(x, z, all), far = Math.hypot(lead.x - x, lead.z - z) || 1, way = Math.atan2(lead.x - x, lead.z - z) + turn
-      const ex = x - Math.sin(way) * out, ez = z - Math.cos(way) * out, eye = new V(ex, Math.max(terrain.heightAt(ex, ez), y) + up, ez), on = Math.min(far * 0.4, 25)
+      const ex = x - Math.sin(way) * out, ez = z - Math.cos(way) * out, eye = new V(ex, Math.max(terrain.heightAt(ex, ez), y) + up, ez), on = things.length === 1 ? 0 : Math.min(far * 0.4, 25)
       if (!sight(eye, { x, y: y + 1, z }) || (things.length > 1 && !sight(eye, { x: lead.x, y: sea() + 0.3, z: lead.z }))) return null
       return { eye, target: new V(x + (lead.x - x) / far * on, y + 0.6, z + (lead.z - z) / far * on), things }
     }
