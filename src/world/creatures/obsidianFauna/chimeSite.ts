@@ -10,6 +10,7 @@ import { nearChime } from '../../chime/arrival'
 import { chimePlates } from '../../chime/params'
 import { CHIME_RADIUS, CHIME_STEP, CHIME_STRIDES, type SingerPlace } from '../../chime/singer'
 import { Choir } from '../../chime/choir'
+import { bindCourtView } from '../../chime/courtView'
 import { chimeSites, singerPlace, type ChimeSite } from '../../chime/sites'
 import type { TerrainData } from '../../terrain/generate'
 import { sameValue } from '../../terrain/groundTiles'
@@ -89,7 +90,8 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
   let guard: ReturnType<typeof guardBodies> | undefined
   let respond: ReturnType<typeof chimeEncounter>
   let cancelWarm: (() => void) | undefined
-  function attach(actor: Chime) {
+  function attach(actor: Chime, seat = 0) {
+    if (choir) bindCourtView(game, choir.site, actor.object, choir.seats[seat])
     game.scene.add(actor.object)
     markStaticCurveTree(actor.object)
     registerAcrossWater(actor.object, 'above')
@@ -132,7 +134,7 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
       residents.push({ root: field, bounds: actor.shieldBounds() })
     }
     guard = guardBodies(game, residents, size, mobile)
-    for (const { actor } of ensemble) attach(actor)
+    for (const [i, { actor }] of ensemble.entries()) attach(actor, i + 1)
     // All ages share the caller's skin and crest pipelines.
     if (!callerCovered && game.backend === 'webgpu' && game.worldInView) cancelWarm = game.warmHiddenMeshes([...singer.warmMeshes(game.camera)])
   })())

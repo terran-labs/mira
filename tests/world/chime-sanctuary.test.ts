@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { Mesh, PerspectiveCamera, Scene, SkinnedMesh, Vector3 } from 'three/webgpu'
-import { updateCurve } from '../../src/world/curve'
+import { Mesh, OrthographicCamera, PerspectiveCamera, Scene, SkinnedMesh, StandardDrawingPipeline, Vector3 } from 'three/webgpu'
+import { curveOffset, syncCurveObject, updateCurve } from '../../src/world/curve'
 import type { Game } from '../../src/core/Game'
 import { initPhysics, createWorld } from '../../src/core/physics'
 import { ChimePlates } from '../../src/world/chime/ChimePlates'
@@ -110,6 +110,79 @@ describe('Chime sanctuary', () => {
     } finally {
       cast.dispose()
       updateCurve(new Vector3(),0)
+    }
+  })
+
+  it('drops the court from the back view only and turns back into the same live note', () => {
+    const data = generateTerrain(982014, settings('volcanic')), home = singerPlace(data)!
+    const site = chimeSites(data)[home.site], choir = new Choir(site, data.size, data.seed, home.site)
+    // The two opposing portrait views from the Pixel drive, relative to the court.
+    const camera = new PerspectiveCamera(88, 369/717, .1, 1000), scene = new Scene()
+    const centre = new Vector3(site.x, site.y+1.5, site.z)
+    camera.position.copy(centre).add(new Vector3(16.47,13.13,20.14))
+    const page = { camera, scene, worldInView:true, add() {}, remove() {} }
+    const game = page as unknown as Game
+    const cast = mountChime(game, new HeightSampler(data), data.size, home, { choir, seed:data.seed })
+    let now = 29
+    const drums = new ChimePlates(game, { data }, { roomTime: () => now })
+    // Use Three's actual projection and render-list admission, without a GPU.
+    const pipeline = new StandardDrawingPipeline()
+    pipeline.renderer = { sortObjects:false } as typeof pipeline.renderer
+    function draws(view: PerspectiveCamera | OrthographicCamera) {
+      const singers = new Set<number>(), plates = new Set<number>()
+      view.updateMatrixWorld()
+      pipeline.begin(view, {})
+      pipeline.project(scene, view, 0, { push(mesh: Mesh) {
+        const parent = mesh.parent!
+        if (mesh instanceof SkinnedMesh) singers.add(parent.id)
+        if (mesh.name.startsWith('chime-plate') && parent.position.distanceTo(centre) < 20) plates.add(parent.id)
+      } }, null!)
+      return [singers.size, plates.size]
+    }
+    try {
+      updateCurve(camera.position, data.size)
+      camera.lookAt(centre)
+      cast.update(now)
+      drums.update(.02)
+      syncCurveObject(scene, true)
+      const caller = scene.getObjectByName('Chime by the ash word')!.getObjectByName('Crest')!
+      const before = caller.getWorldPosition(new Vector3())
+      expect(draws(camera)).toEqual([5,4])
+      camera.lookAt(2*camera.position.x-site.x, centre.y, 2*camera.position.z-site.z)
+      now = 39
+      cast.update(now)
+      drums.update(.02)
+      expect(draws(camera)).toEqual([0,0])
+      expect(chimeStage.part?.cue?.plate).toBe(2)
+      const crest = caller.getWorldPosition(new Vector3())
+      expect(crest.distanceTo(before)).toBeGreaterThan(0)
+      const high = site.plates[2]
+      const group = scene.getObjectByName('chime-plates')!.children.find(g => g.position.x === high.x && g.position.z === high.z)!
+      const { meta } = group.getObjectByName('chime-plate')!.userData.chime
+      expect(meta.z).toBe(1)
+      expect(meta.x).toBeGreaterThan(0)
+      expect(meta.x).toBeLessThan(1)
+      const sun = new OrthographicCamera(-30,30,30,-30,.1,150)
+      sun.position.copy(centre).add(new Vector3(30,60,0))
+      sun.lookAt(centre)
+      expect(draws(sun)).toEqual([5,4])
+      page.worldInView = false
+      expect(draws(camera)).toEqual([5,4]) // Covered shader preparation.
+      page.worldInView = true
+      camera.lookAt(centre)
+      expect(draws(camera)).toEqual([5,4]) // No update or rebuild between passes.
+
+      const bend = new Vector3()
+      curveOffset(crest.x, crest.y, crest.z, bend)
+      camera.lookAt(crest.add(bend))
+      const half = Math.atan(camera.aspect * Math.tan(camera.fov * Math.PI/360))
+      camera.rotateY(half - .0001)
+      expect(draws(camera)).toEqual([5,4])
+      expect(crest.project(camera).x).toBeCloseTo(1, 3)
+    } finally {
+      drums.dispose()
+      cast.dispose()
+      updateCurve(new Vector3(), 0)
     }
   })
 

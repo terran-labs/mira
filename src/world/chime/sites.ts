@@ -55,7 +55,8 @@ const ROW_REACH = 18, SINGER_REACH = 10
 /** The most one end of a row may stand above the other, metres. */
 const ROW_FALL = 1.2
 /** The same round the middle of a court, and how much its ground may bend, metres: its stones stand as deep in it as that and more. */
-const COURT_REACH = 20, COURT_GIVE = 0.25
+export const COURT_REACH = 20
+const COURT_GIVE = 0.25
 
 /** Radius that covers a plate's rounded corners, for steering close by. */
 const PLATE_REACH = 1.5
