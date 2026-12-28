@@ -19,6 +19,7 @@ import '../../tools/lib/legacy-env.mjs' // legacy environment names, see docs/NA
 import { waitForLobby } from './lib/lobbyReady.mjs'
 import { chromium, devices, webkit } from 'playwright-core'
 import { mkdir, writeFile } from 'node:fs/promises'
+import { namesAtRest } from './lib/namesAtRest.mjs'
 import { thumbGrid } from './thumbGrid.mjs'
 
 const label = process.argv[2] ?? 'run'
@@ -242,6 +243,10 @@ for (const view of [{ name: 'portrait', viewport: { width: 390, height: 844 } },
   await page.waitForFunction(() => !window.mira.shell.galaxy.opening &&
     [...document.querySelectorAll('.galaxy-label:not([hidden]):not(.is-suppressed)')]
       .some(chip => Number(getComputedStyle(chip).opacity) > 0), null, { timeout: 30000 })
+  // Read the names at rest, the planets held still: one that is fading out stays where it stood, even
+  // when a planet passes over it (#1129), so a reading at a random moment fails a sound lobby.
+  await page.evaluate(() => { window.mira.shell.galaxy.clockHold = true })
+  await namesAtRest(page, 30000)
   // Projected discs and printed rows share the same CSS-pixel coordinate space. The whole
   // caption may clamp to an edge or shift sideways to clear the dock.
   const captions = await page.evaluate(() => {
@@ -261,7 +266,8 @@ for (const view of [{ name: 'portrait', viewport: { width: 390, height: 844 } },
       .filter(({ box }) => box.width > 0 && box.height > 0)
     for (const chip of document.querySelectorAll('.galaxy-label:not([hidden]):not(.is-suppressed)')) {
       const style = getComputedStyle(chip)
-      if (style.visibility !== 'visible' || Number(style.opacity) <= 0) continue
+      // Shown means half opacity or more and not leaving, as in lobby-labels.mjs.
+      if (style.visibility !== 'visible' || Number(style.opacity) < 0.5 || chip.classList.contains('is-reflowing')) continue
       const id = chip.dataset.world, box = chip.getBoundingClientRect()
       const rows = [...chip.querySelector('.galaxy-caption-text').children]
         .filter(row => row.textContent.trim() && getComputedStyle(row).visibility === 'visible').map(row => {
@@ -303,6 +309,7 @@ for (const view of [{ name: 'portrait', viewport: { width: 390, height: 844 } },
     return faults
   })
   check(captions.length === 0, `${view.name}: in the galaxy: ${captions.join('; ')}`)
+  await page.evaluate(() => { window.mira.shell.galaxy.clockHold = false })
   // Hit the invited world's printed caption with a real touch. A suppressed button still
   // exists in the DOM, so a synthetic click could pass while the guest cannot use it.
   const alpine = await page.waitForFunction(() => {
