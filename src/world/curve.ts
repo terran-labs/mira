@@ -708,6 +708,11 @@ export interface CurveNodeLike {
   addEventListener?(type: string, listener: () => void): void
 }
 
+// A mesh that tests its own bent world-space bound can keep culling on a round planet.
+function usesFlatBounds(node: CurveNodeLike): boolean {
+  return node.frustumCulled === true && node.userData.curvedBounds !== true
+}
+
 /**
  * Mark a subtree that changes at run time but seldom: a vehicle, whose materials change with its
  * shading tier, detail model, gear pose or arrival look, and which gains parts. It is walked in
@@ -748,7 +753,7 @@ function watchSteady(w: CurveWatch, round: boolean): boolean {
       for (let k = 0; k < m.length; k++) if (m[k] !== was[k]) return false
     }
     // The walk turns culling off on a round world and back on a flat one; anything that undid it needs another.
-    if (round ? n.frustumCulled === true : n.userData.flatCulled === true) return false
+    if (round ? usesFlatBounds(n) : n.userData.flatCulled === true) return false
   }
   return true
 }
@@ -771,7 +776,7 @@ function walkWatched(node: CurveNodeLike, round: boolean, skip: ((node: unknown)
         applyCurve(m)
       }
     }
-    if (round && node.frustumCulled) { u.flatCulled = true; node.frustumCulled = false }
+    if (round && usesFlatBounds(node)) { u.flatCulled = true; node.frustumCulled = false }
     else if (!round && u.flatCulled) { u.flatCulled = false; node.frustumCulled = true }
     w.nodes.push(node)
     w.materials.push(Array.isArray(m) ? m.slice() : m)
@@ -816,7 +821,7 @@ function walkCurve(node: CurveNodeLike, round: boolean, skip?: (node: unknown) =
   const m = node.material
   if (m) {
     if (round) applyCurveMaterials(m)
-    if (round && node.frustumCulled) { u.flatCulled = true; node.frustumCulled = false }
+    if (round && usesFlatBounds(node)) { u.flatCulled = true; node.frustumCulled = false }
     else if (!round && u.flatCulled) { u.flatCulled = false; node.frustumCulled = true }
   }
   const children = node.children

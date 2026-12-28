@@ -10,10 +10,11 @@
  * creeping from where it lay to where the new note leaves it still.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, attribute, clamp, cos, exp, float, mix, positionGeometry, length, sin, smoothstep, step, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { Fn, If, attribute, clamp, cos, dot, exp, float, mix, positionGeometry, length, sin, smoothstep, step, texture, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../core/shaderF16'
 import { applyCurve } from '../curve'
 import { ASH_REACH } from './figure'
+import { GRID, drumModes } from './drum'
 import { GRAIN_MAX } from './params'
 import { PLATE_HALF, SKIRT_DEPTH, TABLE_HEIGHT } from './sites'
 
@@ -235,6 +236,14 @@ export function createChimeLook(curved: boolean): ChimeLook {
   const skin: N = uniform(new THREE.Vector4(0, 0, 0, 0)).onObjectUpdate(({ object }: N) => draw(object)?.skin)
   const shine: N = uniform(new THREE.Vector4(0, 0, 0, 0)).onObjectUpdate(({ object }: N) => draw(object)?.shine)
 
+  const disk = new THREE.DataTexture(drumModes(), GRID + 1, GRID + 1)
+  disk.minFilter = disk.magFilter = THREE.LinearFilter
+  disk.needsUpdate = true
+  const p = uv() as N
+  // Centre each grid point on its texel. Interpolate displacement before squaring.
+  const coord = p.mul(.5).add(.5).mul(GRID).add(.5).div(GRID + 1)
+  const modes = texture(disk, coord).level(float(0)).mul(255).sub(128).div(127)
+
   // How much ash the figure starting at `base` leaves at q (the plate's unit square times pi).
   const cover = (q: N, base: number, has: N): N => {
     let moved: N = float(0)
@@ -244,12 +253,12 @@ export function createChimeLook(curved: boolean): ChimeLook {
       const second = cos(nm.z.mul(q.x)).mul(cos(nm.w.mul(q.y))).add(cw.w.mul(cos(nm.w.mul(q.x))).mul(cos(nm.z.mul(q.y))))
       moved = moved.add(cw.x.mul(first)).add(cw.y.mul(second))
     }
-    return mix(float(LOOSE_COVER), exp(moved.mul(moved).mul(-LINE_SHARPNESS)), has)
+    const motion = figures[base].x.lessThan(0).select(dot(modes, figures[base + 4]), moved)
+    return mix(float(LOOSE_COVER), exp(motion.mul(motion).mul(-LINE_SHARPNESS)), has)
   }
 
   const plate = new THREE.MeshStandardNodeMaterial({ roughness: GLASS_ROUGH, metalness: 0 })
   plate.name = 'Chime ash plate'
-  const p = uv() as N
   const part = length(p).toVar()
   const stone = step(STONE_FROM, part)
   const ash = Fn(() => {
@@ -326,6 +335,6 @@ export function createChimeLook(curved: boolean): ChimeLook {
       // Wrapped so the shader's single precision keeps the drift smooth after hours in a room.
       clock.value = Number.isFinite(seconds) ? ((seconds % CLOCK_WRAP) + CLOCK_WRAP) % CLOCK_WRAP : 0
     },
-    dispose(): void { plate.dispose(); grains.dispose() },
+    dispose(): void { plate.dispose(); grains.dispose(); disk.dispose() },
   }
 }

@@ -293,6 +293,7 @@ export const ANIMALS: readonly Animal[] = [
 /** Somebody nobody has written an entry for: watched for two minutes as it goes about. */
 const plain = (family: string, world: string, body: string): Animal => ({
   id: `everybody-${family}`, name: body, world, family, body,
+  lives: family === 'golden-trout' || family === 'mire-water-life' ? 'water' : undefined,
   life: mounted => seen(mounted, 120, speed => speed > .05 ? 'Moving' : 'Keeping still', 120),
 })
 

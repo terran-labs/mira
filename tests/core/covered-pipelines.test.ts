@@ -1,6 +1,7 @@
 import type { WebGPURenderer } from 'three/webgpu'
 import { expect, it, vi } from 'vitest'
 import { CoveredPipelines, registerCoveredComposite, registerCoveredPassNode } from '../../src/core/coveredPipelines'
+import { Game } from '../../src/core/Game'
 import { BackSide, DoubleSide, FrontSide, Group, Line2NodeMaterial, Mesh, Scene, WebGPUCoordinateSystem } from 'three/webgpu'
 import { isLateVehiclePart, vehiclePartsAsked, vehiclePartsWait, vehiclesSeen } from '../../src/core/lateVehicleParts'
 import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
@@ -127,6 +128,91 @@ it('counts an Omega, Cyber or Rey near the landing and the player\'s own as seen
   own.position.set(1000, 0, 0); truck.position.set(-1000, 0, 0); cyber.position.set(500, 0, 0)
   scene.add(own, truck, cyber)
   expect([...vehiclesSeen(scene, own, own.position, 2048)].sort()).toEqual(['omega', 'rey'])
+})
+
+it('shows late scenery only when every hidden pipeline is ready and its owner is still present', async () => {
+  const scene = new Scene(), a = new Mesh(), b = new Mesh()
+  scene.add(a, b)
+  a.visible = b.visible = false
+  const finish: (() => void)[] = []
+  const backend = {
+    device: {}, draw: vi.fn(),
+    createRenderPipeline(_object: object, pending: Promise<void>[] | null) {
+      pending!.push(new Promise<void>(resolve => finish.push(resolve)))
+    },
+  }
+  const game = Object.assign(Object.create(Game.prototype), {
+    scene, distantMeshes: new Map(), renderer: { backend, _nodes: { nodeFrame: { frameId: 0 } } },
+    postChain: { render() {
+      for (const object of [a, b]) if (object.visible) backend.createRenderPipeline({ scene, object }, null)
+    } },
+    pause() {}, systems: [], quality: { dispose() {} },
+  }) as Game
+  game['drawPresentedWorld'](16, 0)
+  game['drawPresentedWorld'](16, 1000)
+  const draw = () => { for (let i = 0; i < 5; i++) game['drawPresentedWorld'](16, 16) }
+  const settle = () => new Promise(resolve => setTimeout(resolve, 0))
+  const ready = vi.fn(), gone = vi.fn(), closed = vi.fn()
+  game.warmHiddenMeshes([a, b, a], ready)
+  const cancel = game.warmHiddenMeshes([b], gone)
+  draw()
+  draw()
+  expect(finish).toHaveLength(2)
+  cancel()
+  finish[1]()
+  await settle()
+  expect(ready).not.toHaveBeenCalled()
+  expect(gone).not.toHaveBeenCalled()
+  finish[0]()
+  await settle()
+  expect(ready).toHaveBeenCalledTimes(1)
+  game.warmHiddenMeshes([a], closed)
+  draw()
+  game.dispose()
+  finish[2]()
+  await settle()
+  expect(closed).not.toHaveBeenCalled()
+  expect(ready).toHaveBeenCalledTimes(1)
+})
+
+it('says when hidden meshes can be drawn, and says nothing for a batch that was withdrawn', async () => {
+  const scene = new Scene(), waiting: (() => void)[] = []
+  const backend = {
+    device: {}, draw() {},
+    createRenderPipeline(_object: object, pending: Promise<void>[] | null) { pending?.push(new Promise(done => waiting.push(done))) },
+  }
+  const renderer = {
+    backend, _nodes: { nodeFrame: { frameId: 5 } },
+    render() { scene.traverseVisible(o => { if (o instanceof Mesh) backend.createRenderPipeline({ scene, object: o }, null) }) },
+  }
+  const game = Object.assign(Object.create(Game.prototype), { renderer, scene, distantMeshes: new Map() }) as
+    Pick<Game, 'warmHiddenMeshes'> & { drawPresentedWorld(ms: number, presented: number): void }
+  game.drawPresentedWorld(16, 0)
+  game.drawPresentedWorld(16, 1000)
+  const draw = () => { for (let i = 0; i < 5; i++) game.drawPresentedWorld(16, 16) }
+  const hidden = () => {
+    const mesh = new Mesh()
+    mesh.visible = false
+    scene.add(mesh)
+    return mesh
+  }
+  const built = async () => { for (const done of waiting.splice(0)) done(); await new Promise(next => setTimeout(next)) }
+  const ready = vi.fn(), never = vi.fn()
+  game.warmHiddenMeshes([hidden(), hidden()], ready)
+  draw()
+  await built()
+  expect(ready, 'one of the two has not been asked for yet').not.toHaveBeenCalled()
+  draw()
+  expect(ready).not.toHaveBeenCalled()
+  await built()
+  expect(ready).toHaveBeenCalledTimes(1)
+
+  const withdraw = game.warmHiddenMeshes([hidden()], never)
+  draw()
+  expect(waiting).toHaveLength(1)
+  withdraw()
+  await built()
+  expect(never, 'its owner is gone').not.toHaveBeenCalled()
 })
 
 it('requires the selected material to submit geometry before reusing a vehicle look', () => {

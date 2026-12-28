@@ -165,7 +165,13 @@ describe.each(['alpine', 'ares', 'volcanic'])('a stroke on %s', planet => {
   it.runIf(planet === 'alpine')('shades every cliff by the ground it now stands on, in a world opened already shaped', () => {
     const ground = new HeightSampler(old), scene = () => new THREE.Scene(), solid = () => new RAPIER.World({ x: 0, y: -9.81, z: 0 })
     const cliffsOf = (sampler: HeightSampler) => { const c = new TerrainOutcroppings(scene(), solid(), sampler, camera, DEFAULT_OUTCROP_RECIPES); c.rebuild(); return c }
-    const sites = (cliffsOf(ground) as unknown as { items: TerrainOutcropping[] }).items
+    const unedited = cliffsOf(ground)
+    const sites = (unedited as unknown as { items: TerrainOutcropping[] }).items
+    // A late arrival chooses the same herd home even when a road has taken one of the cliffs.
+    const clearance = (rocks: Pick<TerrainOutcroppings, 'drawnOver' | 'rockOver'>) =>
+      sites.map(({ x, z }) => [rocks.drawnOver(x, z, 1), rocks.rockOver(x, z, 1)])
+    const before = clearance(unedited)
+    const obstacles = unedited.obstacles().map(({ x, z, radius }) => ({ x, z, radius }))
     // The cliffs with the most sky round them: no base or cave holds the ground there.
     const spawn = old.layout.spawns[0], [near, other] = [...sites].filter(it => Math.hypot(it.x - spawn.x, it.z - spawn.z) > 250).sort((a, b) => a.radius - b.radius)
     const lift = (it: TerrainOutcropping, a: number): SculptStamp => ({ t: SCULPT.raise, x: it.x, z: it.z, r: 30, a })
@@ -183,6 +189,8 @@ describe.each(['alpine', 'ares', 'volcanic'])('a stroke on %s', planet => {
       expect(changed!.empty, what).toBe(false)
       ground.data = now = next
       drain(mine.rebuildSteps(changed))
+      expect(mine.original?.obstacles, what).toEqual(obstacles)
+      expect(clearance(mine.original!), what).toEqual(before)
       const has = shaded(mine)
       count.push(has.length)
       expect(has, what).toEqual(shaded(cliffsOf(new HeightSampler(world(sculpt, true, paths)))))
