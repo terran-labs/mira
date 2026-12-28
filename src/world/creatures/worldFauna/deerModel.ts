@@ -547,8 +547,10 @@ function* face(ctx: Coat, root: THREE.Group, b: DeerSkeleton, coat: THREE.Color,
   const bone = fixed(root, head)
   const rack = kind === 'buck' ? new Sculpt(ctx, head, 'Forked rack', false, bone) : undefined
   const snout = new Sculpt(ctx, head, 'Muzzle', true, bone)
+  // At distance the first spans bridge the hinge and the ear root in one
+  // edge. Keep some skull weight on the next section in both places.
   const lower = new Sculpt(ctx, head, 'Jaw', false, strand(root,head,[
-    { bone: jaw, at: V(pollX+.082,pollY-.089), way: V(.46,-1), soft: .081 },
+    { bone: jaw, at: V(pollX+.082,pollY-.089), way: V(.46,-1), soft: .136 },
   ]))
   lower.loft(fawn ? [
     [.015,-.08,0,.032,.047],[.076,-.097,0,.049,.066],[.14,-.117,0,.035,.056],
@@ -579,7 +581,7 @@ function* face(ctx: Coat, root: THREE.Group, b: DeerSkeleton, coat: THREE.Color,
     eyelid(ctx,root,pair.lower,s,false,coat)
     const pivot = ears[i]
     const ear = new Sculpt(ctx,pivot,'Listening ear',false,strand(root, head, [
-      { bone: pivot, at: V(pollX-.078,pollY+.067,s*.091), way: V(-.36,.66,s), soft: .11 },
+      { bone: pivot, at: V(pollX-.078,pollY+.067,s*.091), way: V(-.36,.66,s), soft: .164 },
     ]))
     ear.loft([[.019,-.011,-s*.012,.022,.023],[-.035,.033,s*.052,.027,.036],
       [-.069,.068,s*.119,.039,.071],[-.096,.109,s*.188,.038,.074],
