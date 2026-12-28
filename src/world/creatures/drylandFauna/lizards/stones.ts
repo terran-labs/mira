@@ -41,7 +41,9 @@ export function riverStone(fine:boolean,mobile:boolean,seed:number) {
     const vein=cos(x*5+z*3-y*6+phase)
     const dent=Math.max(0,1-((x-.81)**2+(y-.5)**2+(z+.28)**2)/.28)**2
     const k=1+.055*sin(4*x+phase)*cos(2*z-y)+.028*vein+.058*x*z+.067*y*y-.21*dent
-    const worn=.94+.12*y+.043*vein+.09*Math.max(0,vein)**6
+    // Two darker inclusions in the worn face of the river rock.
+    const fleck=y>.42 ? Math.max(0,1-35*Math.min((x-.43)**2+z*z,(x+.39)**2+(z-.43)**2)) : 0
+    const worn=.94+.12*y+.043*vein+.09*Math.max(0,vein)**6-.43*fleck
     const scour=T.MathUtils.smoothstep(y+.36*x+.13*vein,.14,.64)
     p.push(x*k,y*(1.23-.23*y*y-.16*dent)+.054*x*z,z*k)
     light.push(worn+.15*scour,worn+.42*scour,worn+.73*scour)

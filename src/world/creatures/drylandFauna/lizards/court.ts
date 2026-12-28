@@ -8,7 +8,7 @@ import { lodLevelMesh } from '../../../lod/lodInstances'
 import { LodField, registerLodKind } from '../../../lod/lodTransitions'
 import type { WorldFaunaContext } from '../../worldFauna'
 import { joint, scenery, type Ground } from '../../worldFauna/sculpt'
-import { contact, square } from './board'
+import { contact, restingPieces, square } from './board'
 import type { Match } from './games'
 import type { Site } from './habitat'
 import { hammockSteps } from './hammocks'
@@ -123,14 +123,7 @@ function twigPairs(mesh:T.InstancedMesh,seed:number) {
   }
 }
 
-// Each place in the heap is the end of one piece's slide.
-const stash=[
-  {u:-.19,v:1.37,h:.031,angle:.26},{u:.36,v:1.32,h:.027,angle:.23},
-  {u:.06,v:1.45,h:.032,angle:-.38},{u:.51,v:1.54,h:.025,angle:.67},
-  {u:-.14,v:1.58,h:.031,angle:-.34},{u:.26,v:1.65,h:.026,angle:.06},
-  {u:.04,v:1.32,h:.058,angle:.71},{u:.35,v:1.48,h:.041,angle:-.36},
-  {u:.06,v:1.54,h:.066,angle:.46},
-]
+const pieceHeight=(i:number)=>i%2 ? .022 : .028
 
 // Precompile the exact layouts and instance capacities used by both sites.
 export function courtStandIns(top:T.Group,mobile:boolean,materials:ReturnType<typeof courtMaterials>) {
@@ -173,9 +166,9 @@ export function* courtSteps(top:T.Group,site:Site,ground:Ground,mobile:boolean,m
   twigs.receiveShadow=twigs.castShadow=!mobile
   twigs.frustumCulled=twigs.visible=false
   const sticks=twigPairs(twigs,site.seed)
-  for (let i=0;i<9;i+=2) {
-    const pile=stash[i]
-    sticks(i,pile.u,plan.deck+pile.h,pile.v,pile.angle,.18)
+  for (let i=0;i<restingPieces.length;i+=2) {
+    const {u,v,angle}=restingPieces[i]
+    sticks(i,u,plan.deck+pieceHeight(i),v,angle,.18)
   }
   const sheet=sandSheet()
   // A cancelled late build leaves no partial home in the scene.
@@ -319,44 +312,41 @@ export function* courtSteps(top:T.Group,site:Site,ground:Ground,mobile:boolean,m
   const lerp=T.MathUtils.lerp
   const turnTo=(from:number,to:number,t:number)=>from+angleDiff(to-from)*t
   function pebble(i:number,x:number,y:number,z:number,yaw:number) {
-    put(x,y,z,.099+.006*sin(i),.024,.082+.007*cos(i),i%4===1 ? 0xf5dfb7 : 0xe8d2aa,0,yaw)
+    put(x,y,z,.099+.006*sin(i),.024,.082+.007*cos(i),i%4===1 ? 0xb9a589 : 0xb39c83,0,yaw)
   }
-  function heap() {
-    for (let i=1;i<stash.length;i+=2) {
-      const {u,v,h,angle}=stash[i]
-      pebble(i,u,deck+h,v,angle)
+  function restingStones() {
+    for (let i=1;i<restingPieces.length;i+=2) {
+      const {u,v,angle}=restingPieces[i]
+      pebble(i,u,deck+pieceHeight(i),v,angle)
     }
   }
   arrange(()=>undefined)
-  heap()
+  restingStones()
   finish()
   type Player={root:T.Group;rig:{jaw:T.Group}}
   function grid(m:Match & Cargo,animals:Player[]) {
     const {active,step,pickups,sweep}=m
-    // The remaining pieces stay in the heap in shorter games.
-    for (const [i,pile] of stash.entries()) {
+    // Unplayed pieces stay on their own side even during the sweep.
+    for (const [i,rest] of restingPieces.entries()) {
       const cell=m.book.turns[i]
       const start=pickups?.[i]
-      let x=pile.u,y=deck+pile.h,z=pile.v,angle=pile.angle,opening=.18
+      let x=rest.u,y=deck+pieceHeight(i),z=rest.v,angle=rest.angle,opening=.18
       if (cell!==undefined && start) {
         const {u,v}=square(cell)
         const stick=i%2===0
-        const pickup=Math.atan2(start.u,start.v)
         // Face the nearest end of the twig toward the final square.
         // The grip can pass through ±π as the lizard turns around.
         const approach=cell===4 ? square(m.book.turns[i+1]??0) : {u,v}
         const aligned=PI*Math.round(Math.atan2(approach.u,approach.v)/PI)+.11*sin(3*i+plan.seed)
         const laid=stick ? .79+.061*cos(2*i) : 0
-        const high=stick ? .026 : .021
-        x=start.u; y=deck+high; z=start.v; angle=pickup
         if (i<active || (i===active && step>=contact+.16)) {
           // The tail comes up the +u edge. The lowest row goes first,
           // and each piece slides to its own place beside the board.
           const t=sweep ? ease((sweep.progress-.24-.47*v-.06*u)/.5) : 0
-          x=lerp(u,pile.u,t)
-          z=lerp(v,pile.v,t)
-          y=deck+lerp(high,pile.h,t)+.024*sin(Math.PI*t)
-          angle=turnTo(aligned,pile.angle,t)
+          x=lerp(u,rest.u,t)
+          z=lerp(v,rest.v,t)
+          y+=.024*sin(Math.PI*t)
+          angle=turnTo(aligned,rest.angle,t)
           opening=lerp(laid,.18,t)
         } else if (i===active && step>.14) {
           const jaw=animals[m.cast[i%2]]?.rig.jaw
@@ -368,10 +358,10 @@ export function* courtSteps(top:T.Group,site:Site,ground:Ground,mobile:boolean,m
             const held=Math.atan2(-e[0]*site.dx-e[2]*site.dz,e[0]*site.dz-e[2]*site.dx)
             const lift=ease((step-.14)/.14), lower=ease((step-contact+.11)/.14)
             const nudge=ease((step-contact)/.16)
-            x=lerp(lerp(x,point.x,lift),u+.014*(1-nudge),lower)
-            z=lerp(lerp(z,point.z,lift),v-.01*(1-nudge),lower)
+            x=lerp(lerp(start.u,point.x,lift),u+.014*(1-nudge),lower)
+            z=lerp(lerp(start.v,point.z,lift),v-.01*(1-nudge),lower)
             y=lerp(y,Math.max(y,point.y),lift*(1-lower))
-            angle=turnTo(turnTo(pickup,held,lift),aligned,ease((step-contact+.2)/.36))
+            angle=turnTo(turnTo(rest.angle,held,lift),aligned,ease((step-contact+.2)/.36))
             opening=lerp(.18,laid,ease((step-contact+.12)/.26))
           }
         }
@@ -398,7 +388,7 @@ export function* courtSteps(top:T.Group,site:Site,ground:Ground,mobile:boolean,m
       grid(m,animals)
       twigs.instanceMatrix.needsUpdate=true
       twigs.instanceColor!.needsUpdate=true
-    } else heap()
+    } else restingStones()
     finish()
   }
   function* warm() { yield* meshes; yield rims }

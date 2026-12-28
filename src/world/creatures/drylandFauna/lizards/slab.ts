@@ -128,7 +128,9 @@ export function* sandstoneSteps(site: Site, plan: SlabPlan, ground: Ground, fine
     const x=u+shift*du, z=v+shift*dv
     const foot=world(site,x,z)
     const wash=ground(foot.x,foot.z)-site.y
-    return {u:x,v:z,s,j,wash,du,dv,loss,cut:cut?.height??0}
+    const lee=.5+.5*sin(s*5+.7*sin(8*s)+seed)
+    return {u:x,v:z,s,j,wash,du,dv,loss,cut:cut?.height??0,
+      depth:.074+.044*lee+.025*j,contact:0}
   }
   const edge=Array.from({length:(outline.length-1)*count+1},(_,k)=>station(k))
   // Height, projection, mineral content, contact shading. The two
@@ -142,10 +144,11 @@ export function* sandstoneSteps(site: Site, plan: SlabPlan, ground: Ground, fine
     [.593,.022,.79,1],[.612,-.027,.38,.76],[.684,.024,.72,1],
     [.713,.006,.78,1],[.723,-.048,.79,1],
   ]
-  let last:number[]=[]
+  let last:number[]=[], shoulder:number[]=[]
   for (const [i,[height,step,pale,ao]] of beds.entries()) {
     if (!fine && ![0,2,5,8,9,12,13,15,16,18,19].includes(i)) continue
-    const ring=edge.map(({u,v,du,dv,s,j,wash,loss,cut})=>{
+    const ring=edge.map((station,k)=>{
+      const {u,v,du,dv,s,j,wash,loss,cut,depth}=station
       const ripple=sin(2.4*u-.76*v+1.1*height+seed)
       const taper=clamp(1-(height-.5)*4.4)
       const dip=taper*(.043*ripple+.047*cos(3*s+2*height)-.028*j)
@@ -158,10 +161,18 @@ export function* sandstoneSteps(site: Site, plan: SlabPlan, ground: Ground, fine
       const w=clamp((height-cut)*40+.18)
       const retreat=loss*w
       const swell=ledge+(.16*roll-.07-.1*j+.017*sin(34*s+height*9))*(1-.68*lift)-retreat
+      // Follow the exposed toe of this bed, including undercut sections.
+      // Measure from the actual ledge instead of the survey outline.
+      if (last.length && h>=wash+depth && p[last[k]*3+1]<wash+depth) {
+        const a=last[k]*3
+        const from=(p[a]-u)*du+(p[a+2]-v)*dv
+        station.contact=blend(from,swell,(wash+depth-p[a+1])/(h-p[a+1]))
+      }
       const foot=1-clamp((h-wash)*7)
       return point(u+du*swell,h,v+dv*swell,pale+.13*ripple,
         (1-(1-ao)*(.32+.68*part))*(1-.44*j)*(1-.16*foot),.16*foot)
     })
+    if (i===beds.length-2) shoulder=ring
     if (last.length) strip(last,ring,false)
     last=ring
     if (i%5===3) yield
@@ -197,6 +208,13 @@ export function* sandstoneSteps(site: Site, plan: SlabPlan, ground: Ground, fine
       return point(x,h-.013*joint,z,.74+.087*sin(3*z+x+seed),
         (1-.3*joint-.32*shade),.18+grit*.79)
     })
+    // Round the lip towards the deck. A thin bed that recedes beyond
+    // the top edge folds the rim back on itself in grazing light.
+    if (r===1) for (let i=0;i<row.length;i++) {
+      const a=shoulder[i]*3,b=last[i]*3,d=row[i]*3
+      p[a+1]=Math.min(p[a+1],p[d+1]-.011)
+      for (let j=0;j<3;j++) p[b+j]=blend(p[a+j],p[d+j],j===1 ? .7 : .4)
+    }
     strip(last,row,false)
     if (r<=saddle) inner.push([row[ends[1]],row[ends[0]]])
     if (r>=saddle) ends.forEach((end,i)=>banks[i].push(row[end]))
@@ -217,7 +235,7 @@ export function* sandstoneSteps(site: Site, plan: SlabPlan, ground: Ground, fine
       const t=k/19
       const u=x+t*du, v=z+t*dv+.026*sin(18*t)+.048*sin(8*t+seed)+.011*sin(41*t)
       const width=.019*(1.04-t)
-      if (!insideRim(rim,u*1.04,v*1.04)) { prev=[]; continue }
+      if (!insideRim(rim,u*1.09,v*1.09)) { prev=[]; continue }
       const row=[-1,0,1].map(q=>{
         const a=u+q*dv*width,b=v-q*du*width
         return point(a,surface(a,b).h+(q ? .004 : .0015),b,.61,q ? .99 : .41,.1)
@@ -292,6 +310,7 @@ export function* sandstoneSteps(site: Site, plan: SlabPlan, ground: Ground, fine
   // Ground slopes and mineral content come from beneath the drift.
   // Vary the depth in the lee of broken beds, then feather the last
   // few centimetres into the terrain, including both sides of the cut.
+  const drift=(depth:number,run:number)=>depth*(1-T.MathUtils.smoothstep(run,.035,.39))
   if (sheet) {
     const {positions,colors,indices,soil}=sheet
     const n=edge.length
@@ -302,22 +321,23 @@ export function* sandstoneSteps(site: Site, plan: SlabPlan, ground: Ground, fine
       const ix=Math.round((x+data.size/2)/data.cell), iz=Math.round((z+data.size/2)/data.cell)
       return {up,mask:data.volcanic?.[iz*data.resolution+ix]??0}
     })
-    for (const t of [0,.22,.42,.64,.83,1]) {
-      for (const [i,{u,v,s,j}] of edge.entries()) {
-        const lee=.5+.5*sin(s*5+.7*sin(8*s)+seed)
-        const lip=clamp(Math.min(i,n-i-1)/count)
-        const run=-.18+t*(.52+.16*lee+.04*j)
+    // Start inside the rock. The narrow band of occlusion stays with
+    // the toe even when there are no sun shadows on the ground.
+    const start=-.24
+    for (const d of [start,-.09,0,.09,.145,.225,.31,.40,.5]) {
+      for (const [i,{u,v,s,depth,contact}] of edge.entries()) {
+        const lip=clamp(Math.min(i,n-i-1)*2/count)
+        const run=contact+d
         const x=u+run*cos(s), z=v+run*sin(s)
         const q=world(site,x,z)
         const base=ground(q.x,q.z)-site.y
-        const dune=lip*(.035+.105*lee+.056*j)*(1-t)**2
         const k=positions.length/3
-        positions.push(x,base+.008+(data ? dune : 0),z)
-        const shade=data ? .73+.27*T.MathUtils.smoothstep(t,.19,.72) : .09
-        const opacity=(data ? .94 : .28)*lip*(1-T.MathUtils.smoothstep(t,.25,1))
+        positions.push(x,base+.006+lip*drift(depth,d),z)
+        const shade=data ? .36+.64*T.MathUtils.smoothstep(d,.095,.4) : .09
+        const opacity=(data ? 1 : .45)*lip*(1-T.MathUtils.smoothstep(d,.15,.5))
         colors.push(shade,shade,shade,opacity)
         soil.push(slopes[i].up,slopes[i].mask,1)
-        if (i && t) indices.push(k-n-1,k-n,k-1,k-n,k,k-1)
+        if (i && d!==start) indices.push(k-n-1,k-n,k-1,k-n,k,k-1)
       }
       yield
     }
@@ -366,10 +386,16 @@ export function* sandstoneSteps(site: Site, plan: SlabPlan, ground: Ground, fine
     block(x,s*.67,.32,.36,-.43,s>0 ? .55 : .42,-.17,s*.27,s*.06)
     block(x+.22,s*.56,.23,.26,-.44,slope(x+.22)+.135,-.09,s*.21,s*.19)
     rubble(x+.45,s*.45,.24,.14,.11,.24)
-    for (let k=0;k<(fine?6:2);k++) {
-      const q=edge[(k*7+3+(s+1)*8)*count%edge.length]
-      const r=.093+.052*sin(seed+k*2.3+s)
-      rubble(q.u+.125*q.du,q.v+.125*q.dv,r*1.49,r*.74,r*.79,s*k)
+    // Flat flakes settle into the slope. Keep their buried halves
+    // short so that the tilt cannot stand a chip on end.
+    for (const k of (fine ? [3,6,8,10,11,14,17] : [3,8,14])) {
+      const q=edge[s>0 ? k*count : edge.length-1-k*count]
+      const r=.083+.041*sin(seed+k*2.3+s)
+      const d=.20+.081*cos(3.5*k+seed+s)
+      const u=q.u+(q.contact+d)*q.du,v=q.v+(q.contact+d)*q.dv
+      const at=world(site,u,v)
+      const h=ground(at.x,at.z)-site.y+drift(q.depth,d)
+      block(u,v,r*1.3,r*.69,h-r*.36,h+r*.32,.005,.12,q.s+.95*sin(k),true)
     }
   }
   yield
