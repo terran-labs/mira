@@ -7,7 +7,7 @@ import { cavernMagmaPoolSurfaceAt } from '../caves/cavernShape'
 import { SEA_LEVEL, type TerrainData } from '../generate'
 import { lavaSurfaceAt } from '../lava'
 import { bankAt, bankMarginNow, clearOfBanks, type BankSources } from '../lavaBanks'
-import { laidOnceSteps, madeGround, roundStands, standing } from '../madeGround'
+import { keepPlants, laidOnceSteps, madeGround, roundStands, standing } from '../madeGround'
 import { rng, subSeed } from '../noise'
 import { ROAD_FLAT_HALF } from '../roadConstants'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
@@ -112,6 +112,22 @@ export const fireLaid = (now: HeightSampler, options: FireOptions = {}): FireSit
 export const fireLaidSteps = (now: HeightSampler, options: FireOptions = {}): Generator<SliceStep, FireSite[]> =>
   laidOnceSteps(now, `fire ${!!options.unfiltered} ${roundStands(options.grottos)}`, () => layFire(madeGround(now), options))
 
+/** By the world: the plants no lava poured since has taken, and the list they were asked of. */
+const dry = new WeakMap<TerrainData, { laid: readonly FireSite[]; left: FireSite[] }>()
+
+/** `clearOfBanks` for the plants the world was made with, a few at a time, and once for its forest and the animals that live in it (#542). */
+function* clearOfLava(data: TerrainData, laid: readonly FireSite[], ...lava: BankSources[]): Generator<SliceStep, FireSite[]> {
+  const known = dry.get(data)
+  if (known?.laid === laid) return known.left
+  const left: FireSite[] = []
+  for (let i = 0; i < laid.length; i += 32) {
+    if (i) yield
+    left.push(...clearOfBanks(laid.slice(i, i + 32), wide, FIRE_BANK_MARGIN, ...lava))
+  }
+  dry.set(data, { laid, left })
+  return left
+}
+
 /** The plants of a Fire world, on its ground as it now is (madeGround.ts). Lava poured since takes what stands in its way. */
 export function fireSites(sampler: HeightSampler, liquid: (x: number, z: number) => number, banks: BankSources,
   margin = bankMarginNow(), options: FireOptions = {}) {
@@ -125,9 +141,11 @@ export function* fireSiteSteps(now: HeightSampler, _liquid: (x: number, z: numbe
   const laid = yield* fireLaidSteps(now, options), made = madeGround(now), planned = channels(now.data)
   // A player's wider bank hides plants only after everyone has planned the same forest.
   const sees = (left: FireSite[]) => margin > FIRE_BANK_MARGIN ? clearOfBanks(left, wide, margin, banks, planned) : left
+  keepPlants(now.data, 'fire', laid, p => FIRE_BANK_MARGIN + wide(p))
   if (made === now) return sees(laid)
   const here = fireBaseGround(now), before = fireBaseGround(made)
-  return sees(standing(now, (x, z, world) => (world === now.data ? here : before).liquid(x, z), clearOfBanks(laid, wide, FIRE_BANK_MARGIN, here.banks, planned), p => ({
+  const left = yield* clearOfLava(now.data, laid, here.banks, planned)
+  return sees(standing(now, 'fire', (x, z, world) => (world === now.data ? here : before).liquid(x, z), left, p => ({
     radius: FIRE_BANK_MARGIN + wide(p), up: tallPlant(p.kind) ? 0.85 : 0.93, dry: FIRE_SEA_CLEARANCE, road: ROAD_FLAT_HALF + wide(p) + Math.max(3, now.data.cell * 0.75),
   })))
 }

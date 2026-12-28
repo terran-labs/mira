@@ -350,6 +350,8 @@ export interface TerrainData {
    * moves only what it touches (madeGround.ts). Absent on a world nobody has shaped, which is its own.
    */
   made?: TerrainData
+  /** The ground the player's pieces cover: what stood there has made room for them (madeGround.ts). */
+  built?: readonly KeepOut[]
   /** Trees, five numbers each: x, y, z, scale, species. Filled by the forest pass. */
   trees: Float32Array
   /** Each retained tree's accepted slot before grove compaction. Absent when slots are unchanged. */
@@ -2060,7 +2062,8 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
       // Keep the planning surface local to generation, out of the worker result.
       if (pass === cavernPass && terrainSettings.caves && terrainSettings.treeCover > 0 &&
           alpineRevision(terrainSettings) >= 2 && forestKindsPlanted(data)) {
-        forestGround = surveyCavernSites(data)
+        let first: CavernPlacement | null | undefined
+        forestGround = surveyCavernSites(data, site => { first = site })
         // Snapshot pre-finalization roads/roadDist onto forestGround so connectRampRoadsPass does not
         // mutate the multi-lake forest planning surface or renumber treeOriginalSlots (#1325, #1383).
         forestGround.roadDist = data.roadDist.slice()
@@ -2071,8 +2074,8 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
           forestGround.caverns!.push(cliff)
         }
         seaCavesPass.run(forestGround)
-      }
-      if (pass === forestPass && forestGround) forestPass.plant(forestGround, data)
+        cavernPass.run(data, undefined, first)
+      } else if (pass === forestPass && forestGround) forestPass.plant(forestGround, data)
       else pass.run(data, options.onPass && (() => options.onPass!(pass.name)))
       timings[pass.name] = now() - t
       options.onPass?.(pass.name)

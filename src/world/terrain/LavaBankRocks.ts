@@ -32,6 +32,8 @@ import { lodDitherKeep } from '../lod/lodFadeNode'
 import { LodRing } from '../lod/lodRing'
 import { lodLevelMesh, type LodLevelMesh, placeLod, uploadLod } from '../lod/lodInstances'
 import { lodEdge, LodField, lodViewFactor, registerLodKind, solidMask } from '../lod/lodTransitions'
+import type { TerrainData } from './generate'
+import { builtOn, keepPlants } from './madeGround'
 import { hash2 } from './noise'
 import { type GroundTiles, sameValue } from './groundTiles'
 import { BANK_LOOKS, type BankDisc, type BankSources, type BankStrip, bankGround, bankStyleNow } from './lavaBanks'
@@ -67,6 +69,8 @@ export interface BankGround {
   roadDistanceAt(x: number, z: number): number
   /** True where no stone may lie, such as in a cave's mouth or lane (#705). */
   blocked?(x: number, z: number): boolean
+  /** The world the banks are in, where a player's pieces may stand on them. */
+  world?: TerrainData
 }
 
 /** One stone: where it stands, how it is turned and sized, and its rank (it draws while rank < share). */
@@ -99,14 +103,17 @@ const laneAt = (x: number, z: number, side: number): number => hash2(Math.round(
 
 /**
  * Every stone of a world's banks. Deterministic in the sources and the seed: the same world
- * plants the same stones. `out` is appended to and returned.
+ * plants the same stones.
  *
  * A stone's numbers come from its own bank and its step along it, never from how many were laid before
- * it (#542): a hollow dug at one river must not turn over the stones of every other.
+ * it (#542): a hollow dug at one river must not turn over the stones of every other. A stone one of the
+ * player's pieces stands on is left out.
  */
-export function plantBankStones(sources: BankSources, ground: BankGround, seed: number, out: BankStone[] = []): BankStone[] {
+export function plantBankStones(sources: BankSources, ground: BankGround, seed: number): BankStone[] {
+  const out: BankStone[] = []
   for (const bank of [...sources.strips, ...sources.discs]) drain(plantBank(bank, ground, seed, out))
-  return out
+  if (ground.world) keepPlants(ground.world, 'lava stones', out, lies)
+  return out.filter(stone => !underPiece(ground.world, stone))
 }
 
 /** A river's banks or a pool's. */
@@ -217,6 +224,12 @@ function* plantBank(bank: Bank, ground: BankGround, seed: number, out: BankStone
   }
 }
 
+/** How far a stone reaches over the ground. */
+const lies = (stone: BankStone): number => Math.max(stone.sx, stone.sz)
+
+/** Whether one of the player's pieces stands where this stone would lie. */
+const underPiece = (world: TerrainData | undefined, stone: BankStone): boolean => !!world?.built && builtOn(world, stone.x, stone.z, lies(stone))
+
 /** A smooth welded blob: an icosphere pushed about by a few broad lumps, flat underneath. */
 export function bankStoneGeometry(detail: number): THREE.BufferGeometry {
   const raw = new THREE.IcosahedronGeometry(1, detail)
@@ -255,6 +268,8 @@ interface Block { x: number; y: number; z: number; radius: number; first: number
 export class LavaBankRocks {
   readonly group = new THREE.Group()
   private readonly material: THREE.MeshStandardNodeMaterial
+  /** The same surface behind a screen mask, for stones thinning out at the end of their reach. Kept through every rebuild (#1477). */
+  private readonly edgeMaterial: THREE.MeshStandardNodeMaterial
   /** Whether stones hand over through a screen mask; the material is built once, so this is settled with it. */
   private readonly masked = solidMask(resolvedQualityProfile() === 'mobile')
   private levels: LodLevelMesh[] = []
@@ -279,6 +294,7 @@ export class LavaBankRocks {
   private readonly sphere = new THREE.Sphere()
   private readonly matrix = new THREE.Matrix4()
   private readonly ring = new LodRing()
+  private edges: LodLevelMesh[] = []
   /** Stones planted for the world now drawn, whatever share of them shows. */
   planted = 0
 
@@ -288,6 +304,7 @@ export class LavaBankRocks {
     freezeMatrix(this.group)
     parent.add(this.group)
     this.material = this.stoneMaterial(false)
+    this.edgeMaterial = this.stoneMaterial(true)
   }
 
   private stoneMaterial(masked: boolean) {
@@ -352,7 +369,8 @@ export class LavaBankRocks {
    * one frame on a phone (#542).
    */
   *rebuildSteps(sources: BankSources, ground: BankGround, seed: number, moved: GroundTiles | null): Generator<SliceStep, void> {
-    const banks: typeof this.banks = [], planted: BankStone[] = []
+    const banks: typeof this.banks = []
+    let planted: BankStone[] = []
     for (const bank of [...sources.strips, ...sources.discs]) {
       let now = moved && !bankMoved(bank, moved) ? this.banks.find(b => sameValue(b.bank, bank)) : undefined
       if (!now) yield* plantBank(bank, ground, seed, (now = { bank, stones: [] }).stones)
@@ -360,6 +378,9 @@ export class LavaBankRocks {
       for (const stone of now.stones) planted.push(stone)
       yield
     }
+    // The banks keep every stone, so one comes back when the piece over it is taken down.
+    if (ground.world) keepPlants(ground.world, 'lava stones', planted, lies)
+    if (ground.world?.built) planted = planted.filter(stone => !underPiece(ground.world, stone))
     const byBlock = new Map<number, { bx: number; bz: number; list: BankStone[] }>()
     for (const s of planted) {
       const bx = Math.floor(s.x * INV_ROCK_BLOCK), bz = Math.floor(s.z * INV_ROCK_BLOCK)
@@ -411,23 +432,27 @@ export class LavaBankRocks {
     if (this.levels.length) return
     // Some to spare, so a river somebody pours or a bank they shape does not make the meshes again.
     this.room = Math.ceil(planted.length * 1.1) + 64
-    const edgeMaterial = () => this.stoneMaterial(true)
     this.levels = this.shapes!.map((shape, k) =>
       lodLevelMesh(shape.clone(), this.material, this.room, `Lava bank stones ${LAVA_STONE_LOD.levels[k]}`, { tinted: false, masked: false }))
     for (const level of this.levels) {
       const { mesh } = level
       mesh.receiveShadow = resolvedQualityProfile() !== 'mobile'
       freezeMatrix(mesh)
-      this.group.add(mesh)
-      freezeMatrix(this.ring.add(level, edgeMaterial, this.masked).mesh)
+      const edge = this.ring.add(level, this.edgeMaterial, this.masked) // Takes over the level's shadow flag.
+      freezeMatrix(edge.mesh)
+      this.edges.push(edge)
+      this.group.add(mesh, edge.mesh)
     }
     markStaticCurveTree(this.group)
   }
 
-  /** Both levels, for the covered preparation. One with no stone in reach gets a stone to draw; the next update puts back what is really there. */
+  /**
+   * Both levels and one masked edge, for the covered preparation: the first stones in sight can be thinning out
+   * already. One with no stone in reach gets a stone to draw; the next update puts back what is really there.
+   */
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (!this.planted) return
-    for (const { mesh } of this.levels) {
+    for (const { mesh } of [...this.levels, ...this.edges.slice(0, 1)]) {
       if (!mesh.count) {
         mesh.setMatrixAt(0, this.matrix.fromArray(this.poses))
         mesh.count = 1
@@ -500,6 +525,7 @@ export class LavaBankRocks {
       retire(mesh)
     }
     this.levels = []
+    this.edges = []
     this.room = 0
     this.banks = []
     this.blocks = []
@@ -513,6 +539,7 @@ export class LavaBankRocks {
     this.clear()
     for (const shape of this.shapes ?? []) shape.dispose()
     this.material.dispose()
+    this.edgeMaterial.dispose()
     this.group.parent?.remove(this.group)
   }
 }
