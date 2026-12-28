@@ -12,7 +12,7 @@ import * as THREE from 'three/webgpu'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import {
   Fn, If, abs, attribute, cameraPosition, cameraViewMatrix, clamp, cos, float, max,
-  normalize, positionLocal, sin, texture, uniform, uv, vec2, vec3, vec4, vertexColor, cross,
+  normalize, positionLocal, sin, texture, uniform, uv, vec2, vec3, vec4, vertexColor,
   length, log2, varyingProperty, round, positionPrevious, output,
 } from 'three/tsl'
 import { CONIFER_ALPHA_CUTOFF } from '../conifers/coniferAtlas'
@@ -21,6 +21,7 @@ import {
   IMPOSTOR_GRID,
   ditherThreshold,
   frameBasis,
+  impostorBasis,
   hemiOctDecode,
   type ImpostorAtlas,
   type ImpostorUniforms,
@@ -292,10 +293,7 @@ export function fireImpostorMaterial(
     const wB = upper.select(float(1).sub(f.y), f.x)
     const wC = upper.select(float(1).sub(f.x), f.y)
 
-    const view = normalize(toCam)
-    const ref = abs(view.y).greaterThan(0.999).select(vec3(0, 0, -1), vec3(0, 1, 0))
-    const right = normalize(cross(ref, view))
-    const up = normalize(cross(view, right))
+    const { right, up } = impostorBasis(toCam)
     const corner = positionLocal.xy
     const shown = dist.greaterThan(near).and(dist.lessThan(far)).select(float(1), float(0))
     const world = center.add(right.mul(corner.x.mul(halfWidth).mul(girth).mul(shown))).add(up.mul(corner.y.mul(radius).mul(height).mul(shown)))
