@@ -270,16 +270,21 @@ function comes(v: Comer, at: CreaturePose, scale: number, ahead: number, mine: b
     // Out of its reach only if it is so level as well as leaning: on the lip of a slope it is on its way from one to the other.
     const reaches = beside - Math.min(0, lean) + v.under + v.top + ROOM >= 0 && beside - Math.max(0, lean) <= BODY.high * scale + ROOM
     if (parked) return reaches ? { soon: 0, roof: v.y + v.top - at.y, parked: true } : undefined
-    const room = BODY.side * scale + ROOM + (mine && !stopped ? ROOM : 0) + Math.min(DOUBTS, DOUBT * speed * t), wide = v.beam + room, long = v.long + room
+    const room = BODY.side * scale + ROOM + Math.min(DOUBTS, DOUBT * speed * t)
+    const hold = mine && !stopped ? ROOM : 0
+    let clearance = Infinity
     for (const end of [BODY.ahead * scale, 0, -BODY.behind * scale]) {
       const ex = gx + (at.hx * gc - at.hz * gs) * end, ez = gz + (at.hx * gs + at.hz * gc) * end
-      if (Math.abs(ex * hx + ez * hz) > long || Math.abs(ez * hx - ex * hz) > wide) continue
-      // On the ground it follows that, and as its middle goes over the goat it may stand higher there than the goat does, in a dip.
-      if (!flies && off < Math.max(.4 * v.long, both * step / 2)) foot += Math.max(0, there - ground)
-      soon = Math.min(soon, t)
-      if (reaches) { roof = Math.max(roof, foot + v.under + v.top); meets = true }
-      break
+      clearance = Math.min(clearance, Math.max(Math.abs(ex * hx + ez * hz) - v.long, Math.abs(ez * hx - ex * hz) - v.beam))
+      if (clearance <= room) break
     }
+    if (clearance > room + hold) continue
+    // The wider margin keeps a goat up as the driver passes. Counting it as
+    // an earlier impact made a glancing pass demand a sudden emergency lift.
+    if (clearance <= room) soon = Math.min(soon, t)
+    // On the ground it follows that, and as its middle goes over the goat it may stand higher there than the goat does, in a dip.
+    if (!flies && off < Math.max(.4 * v.long, both * step / 2)) foot += Math.max(0, there - ground)
+    if (reaches) { roof = Math.max(roof, foot + v.under + v.top); meets = true }
   }
   return meets ? { soon, roof } : undefined
 }
