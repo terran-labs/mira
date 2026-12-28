@@ -9,7 +9,9 @@ import { entryFarAway, qualityProfile } from '../../src/core/quality'
 import type { GlacialResidentsHandle } from '../../src/world/creatures/glacialFauna'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { LOOK_GLACIAL } from '../../src/world/terrain/glacialFields'
-import { createYetiCamp } from '../../src/world/yetiCamp'
+import { HARP_RADII } from '../../src/world/creatures/glacialFauna/yetiHarpWalk'
+import { createYetiCamp, HARP_WARMTH } from '../../src/world/yetiCamp'
+import { HARP_SIZE } from '../../src/world/yetiCamp/iceHarpShape'
 import { buildStages } from '../lib/shaderScope'
 
 const saved = { range: faunaRange.value, profile: qualityProfile.value }
@@ -96,6 +98,8 @@ it('never leaves the Yeti camp for later: it is drawn from far off, and a driver
   expect(sled.fragment.length, 'a whole shader').toBeGreaterThan(5000)
   expect(sled.vertex === frame.vertex, 'vertex stage').toBe(true)
   expect(sled.fragment === frame.fragment, 'fragment stage').toBe(true)
+  // It looks as it did without the fire's light, on every world: no harp stands so near that any of its wood is lit.
+  expect(Math.min(...HARP_RADII) - HARP_SIZE.width / 2, 'metres from the fire to the nearest wood').toBeGreaterThan(HARP_WARMTH)
   handle.dispose()
 })
 
