@@ -52,7 +52,7 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  Discard, Fn, If, abs, acos, asin, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraWorldMatrix, clamp, cos, cross, dFdx, dFdy, dot, exp, exp2,
+  Discard, Fn, If, abs, acos, asin, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraWorldMatrix, clamp, color, cos, cross, dFdx, dFdy, dot, exp, exp2,
   float, floor, fract, fwidth, getViewPosition, interleavedGradientNoise, ivec2, length, max, min, mix, modelViewProjection, modelWorldMatrix, mrt, mx_noise_float, normalize, output, positionGeometry, pow, property, reflect, screenCoordinate, screenUV, select, sign, sin,
   smoothstep, sqrt, step, texture, texture3D, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
@@ -64,6 +64,7 @@ import type { Grade } from '../../fx/post/looks'
 import { rigidCurve } from '../../../shared/previewParams'
 import { orthonormalPortalFrame } from '../../gear/portal/portalMath'
 import { applyCurve, copyCurveState, curveOffsetAt, rigidCurveMatrix } from '../curve'
+import { GRANITE_FACE } from '../terrain/rockCover'
 import { BED_CAST, BED_HARD, BED_UNEVEN, BED_WAVE, GEOLOGY_FADE, GEOLOGY_REACH, NOSE_HEIGHT, geologyStyle, geologyTier } from '../terrain/cliffGeology'
 import {
   BUTTRESS_HEIGHT, CRAG_FREQUENCY, CRAG_HEIGHT, MACRO_FADE, MACRO_FROM, MACRO_FULL, MACRO_GAIN, MACRO_TO, SPECULAR_AA_CAP, SPECULAR_AA_GAIN,
@@ -500,7 +501,7 @@ export class FarView {
   private readonly uTime: N = uniform(0)
   private readonly uRockDark: N = uniform(new THREE.Color())
   private readonly uRockLight: N = uniform(new THREE.Color())
-  /** Basalt's two colours, and the mineral in the cliffs (w: 0 none, 1 in seams along the beds as on Fire, 2 in streaks down them). */
+  /** Basalt's two colours, and the mineral in the cliffs (w: 0 none, 1 in seams along the beds as on Fire, 2 in streaks down them, 3 with Sierra granite). */
   private readonly uBasaltDark: N = uniform(new THREE.Color())
   private readonly uBasaltLight: N = uniform(new THREE.Color())
   private readonly uMineral: N = uniform(new THREE.Vector4(0, 0, 0, 0))
@@ -1712,7 +1713,7 @@ export class FarView {
     this.uFloor.value.setHex(world.rock.dark).lerp(new THREE.Color(world.rock.light), 0.5)
     this.uBasaltDark.value.setHex(world.rock.basaltDark); this.uBasaltLight.value.setHex(world.rock.basaltLight)
     const mineral = new THREE.Color(world.rock.accent)
-    this.uMineral.value.set(mineral.r, mineral.g, mineral.b, world.rock.accent === 0 ? 0 : world.look === LOOK_KALRAITH ? 1 : 2)
+    this.uMineral.value.set(mineral.r, mineral.g, mineral.b, world.recipe === 'alpine' ? 3 : world.rock.accent === 0 ? 0 : world.look === LOOK_KALRAITH ? 1 : 2)
     const beds = geologyStyle(world.look)
     this.uBeds.value.set(beds.bed, beds.tone, beds.parting, beds.cast)
     this.uSilt.value = beds.silt
@@ -2172,7 +2173,15 @@ export class FarView {
       const { colour: rock, rise } = this.cliffRock(at, big, mid, g2, slope, cliff, rocks, dist)
       // Snow, a road, a shore and trees lie over the rock.
       const shown = cliff.mul(float(1).sub(rocks.b)).toVar()
-      const albedo = mix(pow(tint.rgb, vec3(2.2)), rock, shown).mul(varied).toVar()
+      const albedo = mix(pow(tint.rgb, vec3(2.2)), rock, shown).toVar()
+      // Fresh Alpine is Sierra. Use its granite colours and slope transition (alpineCliffs/surface),
+      // with the picture's existing grain in place of the close view's faults and individual beds.
+      If(this.uMineral.w.greaterThan(2.5), () => {
+        const face = smoothstep(GRANITE_FACE.lo, GRANITE_FACE.hi, slope).mul(float(1).sub(rocks.b))
+        const mineral = clamp(big.mul(0.23).add(mid.mul(0.26)).add(grain.mul(0.46)).add(0.59), 0, 1)
+        albedo.assign(mix(albedo, mix(color(0x685c51), color(0xdacabc), mineral), face))
+      })
+      albedo.mulAssign(varied)
       const n: N = normalize(this.relieved(base, world, at, big, mid, shown, dist).sub(vec3(0, rise.mul(shown).mul(this.uRelief.z), 0))).toVar()
       // Lit as the game lights its ground: the sun's light by the angle it strikes at, the sky's
       // hemisphere fill and its map, all over pi for a matt surface. No strength of its own to tune.
