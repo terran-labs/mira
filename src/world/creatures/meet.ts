@@ -1575,7 +1575,7 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
       const span = Math.max(2.15,.98/(aspect ?? MEET_ASPECT))
       for (const side of [1,-1]) {
         const x = near(tx-side*first.hz*span), z = near(tz+side*first.hx*span)
-        const y = Math.max(water+1.98,ground.liquidHeightAt(x,z)+.28,ground.heightAt(x,z)+LINK_POSE_CLEAR)
+        const y = Math.max(water+1.90,ground.liquidHeightAt(x,z)+.28,ground.heightAt(x,z)+LINK_POSE_CLEAR)
         const eye = {x,y,z}
         if (!Number.isFinite(y) || y > water+2.4 || off(park,eye) < CROWD_LENS || off(park,eye) > LINK_POSE_FAR ||
             others.some(p => off(p,eye) < CROWD_LENS) || ground.clear?.(x,z,LINK_POSE_GIRTH) === false ||
