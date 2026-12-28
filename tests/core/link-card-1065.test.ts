@@ -158,7 +158,7 @@ describe('the lobby a plain ?meet= link opens', () => {
       options: { worlds: [{ id: 'ice' }] },
       finishDivePresentation: vi.fn(),
       lookOf: () => ({ air: [0.6, 0.8, 1], airDepth: 1 }),
-      choose: vi.fn(),
+      choose: vi.fn(), stopMaps: vi.fn(),
       present: { now: 1000 },
       target: [1, 2, 3], reach: 14, yaw: 0.5, pitch: 0.3,
       returnTo: { framing: true },
