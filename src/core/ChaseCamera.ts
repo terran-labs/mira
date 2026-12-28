@@ -2749,7 +2749,10 @@ export class ChaseCamera implements System {
         camera.position.y = ground + Math.min(0.5, clearance)
       }
     } else if (corridor) {
-      this.solveBoom(corridor, dt, skipHistory, distance, radius, this.lookingUp || !autoFollow || this.elapsed - this.lastManual <= autoDelay, allowUnderwater)
+      // While looking up the arm is independent of aim. Keep finding a
+      // smooth way over a bank even when a much shorter direct arm fits.
+      const manualArm = !this.lookingUp && (!autoFollow || this.elapsed - this.lastManual <= autoDelay)
+      this.solveBoom(corridor, dt, skipHistory, distance, radius, manualArm, allowUnderwater)
     } else {
       camera.position.copy(constrainCamera(this.terrain, mode === CAMERA_MODE.roam ? camera.position : this.pivot, this.desired, clearance * (1 - close * 0.8), mode === CAMERA_MODE.roam ? 0 : from, this.constrained, subLava, allowUnderwater, mode === CAMERA_MODE.roam))
       if (mode !== CAMERA_MODE.roam) {
