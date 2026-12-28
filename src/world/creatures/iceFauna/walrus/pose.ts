@@ -125,6 +125,80 @@ function solve(m: Walrus, pose: Posture) {
   return { height: sy, rotations: bones.map((b) => b.quaternion.clone()) }
 }
 
+// The trunk bridges the lip. Sample both supports in the direction of
+// travel and fit the spine between them. The solve runs in unscaled rig coordinates.
+function haulMotion(m: Walrus) {
+  const { ids, index, girth, root } = m
+  const scale = root.scale.x
+  const chest = -ids.rib.position.x - ids.chest.position.x
+  const hip = ids.back.position.x + ids.hips.position.x
+  const length = chest + hip
+  const end = tusk(m, 0, 1).sub(ids.head.userData.p)
+  const bend = 0.2
+  const chord = ids.neck.position.clone()
+    .add(ids.nape.position.clone().applyAxisAngle(vec(0, 0, 1), bend))
+    .add(ids.head.position.clone().applyAxisAngle(vec(0, 0, 1), 2 * bend))
+  const neck = chord.length()
+  const yaw = vec(0, 1), pitch = vec(0, 0, 1)
+  const across = vec(), target = vec(), axis = vec()
+  const align = new T.Quaternion(), q = new T.Quaternion(), skull = new T.Quaternion()
+  const angle = (v: T.Vector3) => Math.atan2(v.y, v.x)
+
+  return (p: WalrusPlace, h: HaulOut) => {
+    const t = p.phase
+    const weight = ease(72, 76, t) * ease(94, 89, t)
+    if (!weight || index === 1) return
+    const lip = h.purchase?.[index]
+    const floor = (x: number) => h.floor(p.x - x * scale * h.nx, p.z - x * scale * h.nz) / scale
+    const pull = ease(82, 86, t)
+    const lift = ease(73, 82, t) * ease(91, 86, t)
+    const support = (x: number) => floor(x) + ((lip?.y ?? 0) / scale) * ease(0.6, 0, Math.abs(p.reach + x))
+    const front = max(-0.17 + 0.65 * lift, support(-chest) + 0.51 * girth) + 0.11 * pull * lift
+    const rear = max(-0.36, support(hip) + 0.41 * girth)
+    const slope = Math.asin(cl((rear - front) / length, -0.84, 0.2))
+    const cy = front + chest * sin(slope)
+    const rotate = (id: string, a: number) => ids[id].quaternion.slerp(q.setFromAxisAngle(pitch, a), weight)
+    ids.centre.position.y = T.MathUtils.lerp(ids.centre.position.y, cy + (h.sea - p.y) / scale, weight)
+    ids.rib.scale.lerp(axis.setScalar(1), weight)
+    rotate('centre', slope)
+    rotate('rib', 0)
+    rotate('back', 0)
+    const aft = cl((floor(1.02) + 0.35 * girth - rear) / 0.43, -0.45, -0.08)
+    rotate('hips', aft - slope)
+    rotate('rump', -0.12 * aft)
+
+    const grip = index === 3 ? 0 : ease(77, 82, t) * ease(89, 86, t)
+    rotate('chest', -0.24 - 0.4 * lift - slope)
+    rotate('neck', -0.15)
+    rotate('nape', 0.16)
+    rotate('head', 0.2 + 0.32 * lift)
+    if (!grip) return
+
+    // Treat the curved neck as one chord. In the plane perpendicular
+    // to the two tips, intersect its reach with the head to tip radius.
+    // This also lets the two tips sit at different heights on a slant.
+    across.set(lip?.du ?? 0, -(lip?.dy ?? 0), 1).normalize()
+    align.setFromUnitVectors(pitch, across)
+    target.set(-cl(p.reach, 1.2, 1.62) + chest * cos(slope), (lip?.y ?? 0) / scale - front, 0)
+    const distance = target.lengthSq()
+    axis.copy(target).applyQuaternion(q.copy(align).invert())
+    const projection = max(1e-6, Math.hypot(axis.x, axis.y))
+    const cosTip = (distance + end.lengthSq() - neck * neck) / (2 * projection * end.length())
+    const tilt = angle(axis) + Math.acos(cl(cosTip, -1, 1)) - angle(end)
+    skull.copy(align).multiply(q.setFromAxisAngle(pitch, tilt))
+    target.sub(axis.copy(end).applyQuaternion(skull))
+
+    const turn = Math.atan2(target.z, -target.x)
+    const raise = Math.atan2(-target.y, Math.hypot(target.x, target.z)) - Math.atan2(-chord.y, -chord.x)
+    align.setFromAxisAngle(yaw, turn).multiply(q.setFromAxisAngle(pitch, raise))
+    ids.chest.quaternion.slerp(q.setFromAxisAngle(pitch, -slope).multiply(align), grip)
+    ids.neck.quaternion.slerp(q.setFromAxisAngle(pitch, bend), grip)
+    ids.nape.quaternion.slerp(q, grip)
+    align.multiply(q.setFromAxisAngle(pitch, 2 * bend))
+    ids.head.quaternion.slerp(align.invert().multiply(skull), grip)
+  }
+}
+
 export function* walrusMotion(m: Walrus) {
   const { root, ids, bones, index } = m
   const scale = root.scale.x
@@ -141,9 +215,7 @@ export function* walrusMotion(m: Walrus) {
   const turn = (id: string, x: number, y: number, z: number) =>
     ids[id].quaternion.multiply(adjust.setFromEuler(e.set(x, y, z, 'YZX')))
   const plant = paddleStrokes(m)
-  const end = tusk(m, 0, 1).sub(ids.head.userData.p)
-  const pin = vec(),
-    joint = vec()
+  const haul = haulMotion(m)
   return (p: WalrusPlace, t: number, look: number, h: HaulOut) => {
     const a = frames[p.from],
       b = frames[p.to]
@@ -182,26 +254,7 @@ export function* walrusMotion(m: Walrus) {
     turn('nape', 0.06 * attention, (0.3 + 0.35 * p.rest) * attention, -0.025 * breath - sigh * 0.05)
     turn('head', 0.11 * attention, 0.35 * attention, 0.03 * cos(0.32 * t + index))
     turn('jaw', 0, 0, sigh * 0.08)
-    // Lower the brisket onto the tusks during the pull. Solve around
-    // the rib in body coordinates, independent of camera and wrap tile.
-    if (p.act === 'haul out' && index !== 3) {
-      const take = ease(79, 82, p.phase) * ease(91, 86, p.phase)
-      pin.copy(end)
-      for (const name of ['head', 'nape', 'neck', 'chest', 'rib', 'centre']) {
-        const bone = ids[name]
-        bone.updateMatrix()
-        pin.applyMatrix4(bone.matrix)
-      }
-      joint.copy(ids.rib.position).applyMatrix4(ids.centre.matrix)
-      const c = cos(p.yaw),
-        s = sin(p.yaw)
-      const x = p.x + scale * (pin.x * c + pin.z * s),
-        z = p.z + scale * (pin.z * c - pin.x * s)
-      const target = (h.sea + h.floor(x, z) - p.y) / scale - joint.y
-      pin.sub(joint)
-      const angle = Math.atan2(pin.y, -pin.x) - Math.asin(cl(target / Math.hypot(pin.x, pin.y), -1, 1))
-      turn('rib', 0, 0, take * cl(angle, -0.46, 0.55))
-    }
+    haul(p, h)
     for (const s of [-1, 1]) {
       turn('lip' + s, 0, 0.014 * s * breath, 0.016 * cos(0.9 * t))
       turn('fore' + s, s * 0.07 * wave, 0, -0.18 * p.stroke)

@@ -83,13 +83,19 @@ export function paddleStrokes({ root, ids, index }: Walrus) {
         // A rear paddle can still be over ice after the ribs have floated.
         // Lift off before turning it into a swimmer's trailing flipper.
         let afloat = 0
-        if (p.water > 0) {
+        const tow = hind && index !== 1 ? ease(72, 78, p.phase) * ease(91, 86, p.phase) : 0
+        let under = 0
+        if (p.water > 0 || tow > 0) {
           const c = cos(p.yaw),
             s = sin(p.yaw)
           const depth = -h.floor(p.x + scale * (at.x * c + at.z * s), p.z + scale * (at.z * c - at.x * s))
-          afloat = max(p.ride, ease(0.12, 0.85, p.water) * ease(0.04, 0.52, depth / scale))
+          // The rear paddles trail the hips until they too reach the
+          // shallows. Take up the weight there before starting a stroke.
+          under = tow * max(0, depth / scale - 0.025)
+          afloat = max(p.ride, max(tow, ease(0.12, 0.85, p.water)) * ease(0.04, 0.52, depth / scale))
           if (afloat === 1) return
           lift += 0.18 * ease(0, 0.12, p.water)
+          lift *= 1 - ease(0.03, 0.14, under)
         }
         // Scratch with the free foreflipper only after lifting the wrist.
         if (!hind && outside && p.rest > 0) {
@@ -106,7 +112,7 @@ export function paddleStrokes({ root, ids, index }: Walrus) {
         const dx = at.x - shoulder.x,
           dz = at.z - shoulder.z
         const vertical = sqrt(max(0, reach * reach - dx * dx - dz * dz))
-        at.y = max(0.06 + (h.sea - p.y) / scale + lift, shoulder.y - vertical)
+        at.y = max(0.06 + (h.sea - p.y) / scale + lift - under, shoulder.y - vertical)
         across.set(side * axis.z, 0, -side * axis.x).normalize()
         axis.negate()
         turn.setFromRotationMatrix(basis.makeBasis(across, axis, up.crossVectors(across, axis)))

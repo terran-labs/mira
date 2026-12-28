@@ -1,14 +1,24 @@
-import { wrapCoord, wrapDistance } from '../../../../../shared/wrap'
+import { wrapCoord, wrapDelta, wrapDistance } from '../../../../../shared/wrap'
 import type { SliceStep } from '../../../../core/sliced'
 import type { FloePlan } from '../../../terrain/floes/plan'
 import type { TerrainData } from '../../../terrain/generate'
-import { leadEdgeAt, RAGGED_AMP, shelfSampler } from '../../../terrain/seaLeads'
+import { currentSeaLeads, seaLeadWalls } from '../../../terrain/seaIce'
+import { leadEdgeAt, RAGGED_AMP, shelfSampler, WALL_TILE, type WallTile } from '../../../terrain/seaLeads'
 import { apart, BELUGA_RADIUS, type BelugaHome } from '../belugas'
 import type { LeadCrossing } from '../leadPenguins'
 import type { NarwhalPod } from '../narwhals'
 import type { IcePlan, IceRoute, IceWorld } from '../plan'
 
+// Position on the snowy top and tangent across the two tusk tips, in bank coordinates.
+interface Purchase {
+  u: number
+  y: number
+  du: number
+  dy: number
+}
+
 export interface HaulOut {
+  purchase?: Partial<Record<number, Purchase>>
   x: number
   z: number
   nx: number
@@ -26,6 +36,32 @@ const reserve = 17 + MARGIN
 export const LANE = 3.65
 export function bankPoint(h: HaulOut, u: number, v: number) {
   return { x: wrapCoord(h.x + u * h.nx - v * h.nz, h.size), z: wrapCoord(h.z + u * h.nz + v * h.nx, h.size) }
+}
+
+// The shelf used by tyres runs under the water. The visible snow lip sits
+// on a separate strip of triangles. Read that strip once at the chosen bank.
+function purchase(h: HaulOut, walls: readonly WallTile[], lane: number): Purchase | undefined {
+  let hit: Purchase | undefined
+  for (const tile of walls) {
+    if (wrapDistance(h.x, h.z, tile.cx, tile.cz, h.size) > WALL_TILE) continue
+    const a = tile.positions
+    // Each end has three vertices, from snow to crest to submerged foot.
+    // Set the tusks just behind the crest, on the upper face.
+    const top = (j: number) => a[j + 3] + 0.12 * (a[j] - a[j + 3])
+    for (let j = 0; j < a.length; j += 18) {
+      const x = wrapDelta(h.x, top(j), h.size), z = wrapDelta(h.z, top(j + 2), h.size)
+      const dx = top(j + 9) - top(j), dz = top(j + 11) - top(j + 2)
+      const dv = dz * h.nx - dx * h.nz
+      if (Math.abs(dv) < 1e-6) continue
+      const f = (lane - (z * h.nx - x * h.nz)) / dv
+      if (f < 0 || f > 1) continue
+      const u = (x + f * dx) * h.nx + (z + f * dz) * h.nz
+      if (Math.abs(u) > 2 || (hit && u >= hit.u)) continue
+      const dy = top(j + 10) - top(j + 1)
+      hit = { u, y: top(j + 1) + f * dy - h.sea, du: (dx * h.nx + dz * h.nz) / dv, dy: dy / dv }
+    }
+  }
+  return hit
 }
 
 function clearOfRoutes(world: IceWorld, plan: IcePlan, crossings: LeadCrossing[], x: number, z: number) {
@@ -106,7 +142,12 @@ export function* walrusSiteSteps(
       if (!apart(x, z, size, pod, floes, reserve) || !clearOfRoutes(world, plan, crossings, x, z)) continue
       const h: HaulOut = { x, z, nx, nz, size, sea, phase: (data.seed >>> 0) % 270, floor: (px, pz) => top(px, pz) - sea }
       yield
-      if (usable(h, world)) return h
+      if (!usable(h, world)) continue
+      if (currentSeaLeads() === leads) {
+        const walls = seaLeadWalls()
+        h.purchase = { 0: purchase(h, walls, -LANE), 2: purchase(h, walls, LANE), 3: purchase(h, walls, LANE + 1.216) }
+      }
+      return h
     }
   }
   return null

@@ -9,6 +9,9 @@ export const ROUND = 270
 const HALF = ROUND / 2
 const HOME = 112 // Last swimmer settles. The next departure is at HALF.
 const LAND = 5.15
+const toLead = 4.9
+const toTurn = 8.95
+const swimBack = 7.58
 const sat = ease
 export interface WalrusPlace {
   x: number
@@ -23,6 +26,7 @@ export interface WalrusPlace {
   rest: number
   water: number
   ride: number
+  reach: number
   phase: number
   act: string
 }
@@ -41,6 +45,7 @@ export function place(): WalrusPlace {
     rest: 1,
     water: 0,
     ride: 0,
+    reach: 0,
     phase: 0,
     act: 'rest',
   }
@@ -100,12 +105,22 @@ export function walrusAt(h: HaulOut, i: number, seconds: number, p: WalrusPlace)
   posture(p, t, i)
   // Give the muzzle room to reach and set the tusks before hauling the hips up.
   let u = LAND
+  const lip = h.purchase?.[i]?.u ?? 0
+  const approach = sat(72, 82, t)
+  const across = sat(86, 96, t)
   if (!cow) {
-    u -= 4.9 * sat(6, 16, t) + 8.95 * sat(14, 31, t) + 3.7 * sat(30, 43, t)
-    u += 3.7 * sat(55, 67, t) + 7.58 * sat(66, 80, t) + 1.6 * sat(82, 86, t) + 4.67 * sat(86, 96, t)
+    u -= toLead * sat(6, 16, t) + toTurn * sat(14, 31, t) + 3.7 * sat(30, 43, t)
+    // Start the reach out in the lead. On the last length the calf
+    // leaves the swim line to put its own hands on the lip beside Mum.
+    const slow = 2 * sat(72, 77, t)
+    u += 3.7 * sat(55, 67, t) + swimBack * sat(66, 80, t - slow)
+    const arrival = LAND - toLead - toTurn + swimBack
+    const catchAt = lip - (calf ? 1.04 : 1.62) * scale
+    const pull = (calf ? 0.34 : 0.42) * scale
+    u += (catchAt - arrival) * approach + pull * sat(82, 86, t) + (LAND - catchAt - pull) * across
   }
   const slide = step(t / 4) * 0.085 * away * shuffle
-  u += slide * cos(angle)
+  u += slide * cos(angle) * (1 - approach + across)
   let v = side * ((bull ? 1.036 : 0.884) * rest + LANE * away)
   // A broad half circle keeps the calf aboard as they turn for shore.
   u -= 1.42 * sin(PI * circle)
@@ -122,8 +137,9 @@ export function walrusAt(h: HaulOut, i: number, seconds: number, p: WalrusPlace)
     // Swing out of the way before coming in to lean against her side.
     const close = sat(23, 27, t) * sat(74, 70, t)
     v += 0.656 * cos((p.ride * PI) / 2) + 0.56 * spread * (1 - close) + 1.145 * around
-    u += 0.12
+    u += 0.12 * (1 - approach + across)
   }
+  p.reach = (lip - u) / scale
   p.x = wrapCoord(h.x + u * h.nx - v * h.nz, h.size)
   p.z = wrapCoord(h.z + u * h.nz + v * h.nx, h.size)
   p.yaw = -Math.atan2(h.nz, h.nx) - angle
@@ -136,7 +152,7 @@ export function walrusAt(h: HaulOut, i: number, seconds: number, p: WalrusPlace)
   const floatY = -immersion + 0.045 * sin(0.8 * t) * p.water
   // When sliding, the grounded pose already raises the ribs off the ice.
   // Reaching and swimming both start with the spine at the root instead.
-  const reach = cow ? 0 : sat(31, 55, t) * (1 - sat(82, 86, t))
+  const reach = cow ? 0 : sat(31, 55, t) * (1 - sat(72, 80, t))
   const belly = 0.5 * scale
   p.y = h.sea + max(shelf + belly, floatY) - belly * (1 - reach) * (1 - p.water)
   if (calf) {

@@ -513,7 +513,11 @@ function* sculpt(m: Walrus, lod: number): Generator<SliceStep, T.BufferGeometry>
   const pos = new Float32Array(verts.length * 3),
     colors = new Float32Array(verts.length * 3),
     uv = new Float32Array(verts.length * 2)
-  const c = new T.Color()
+  const c = new T.Color(),
+    padTint = new T.Color()
+  const muzzle = (x: number, patch: number) => ease(-0.012, 0.118, x + 0.012 * patch)
+  const mottling = (x: number, y: number, z: number) =>
+    sin(14 * x + 5 * y) * cos(9 * z + 21 * y) + 0.43 * cos(33 * z - 22 * x)
   const pigments = [0, 0, 0x1d1716, 0x886955, 0x312322, 0xf5e2bf, 0xd0bf9c, 0x6a5145, 0, 0x563d32, 0x533c32, 0xbcaa89, 0xfff5de]
   for (let i = 0; i < verts.length; i++) {
     if (i % 512 === 0) yield
@@ -523,26 +527,30 @@ function* sculpt(m: Walrus, lod: number): Generator<SliceStep, T.BufferGeometry>
     pos[3 * i + 1] = y
     pos[3 * i + 2] = z
     // The second coordinate is the warmth mask. Negative values mark polished eyes.
-    const skin = style === 0 || style === 1
-    const back = style === 0 ? ease(-0.32, 0.16, y) * ease(0.18, 0.75, x) : 0
+    const skin = style === 0 || style === 1 || style === 3
+    const patch = mottling(x, y, z)
+    // Use the same mottling, folds and warmth on both sides of each
+    // join. A 13 cm band in bind space is 10.6 cm on the mother.
+    const shoulder = style === 1 && x < CENTRE ? ease(-0.43, -0.3, y + 0.014 * patch) : 0
+    const faceSkin = style === 3 ? muzzle(x, patch) : 1
+    const trunkSkin = style === 0 ? 1 : shoulder
+    const back = trunkSkin * ease(-0.32, 0.16, y) * ease(0.18, 0.75, x)
     const thick = bull ? bell(x, 1.005, 0.49) * ease(-0.32, 0.13, y) : 0
-    const patch = sin(14 * x + 5 * y) * cos(9 * z + 21 * y) + 0.43 * cos(33 * z - 22 * x)
-    const crease =
-      style === 0
-        ? bell(x, 1.034, 0.44) * ease(0.5, 0.74, x) * pow(max(0, -sin(36 * (x + 0.079 * y + 0.03 * z) + 0.69 * sin(x * 7))), 3)
-        : 0
+    const crease = trunkSkin
+      ? trunkSkin * bell(x, 1.034, 0.44) * ease(0.5, 0.74, x) * pow(max(0, -sin(36 * (x + 0.079 * y + 0.03 * z) + 0.69 * sin(x * 7))), 3)
+      : 0
     const value = 1 + 0.19 * back + 0.4 * thick + 0.089 * patch - 0.14 * crease
     if (skin) {
       c.setHex([0x806859, 0x977c69, 0x785b47][age]).multiplyScalar(value)
-      if (style === 1) c.multiplyScalar(1 - 0.43 * ease(-0.28, -0.86, y))
+      if (style === 1) c.multiplyScalar(1 - 0.43 * (1 - shoulder) * ease(-0.28, -0.86, y))
+      if (style === 3) c.lerp(padTint.setHex(pigments[style]).multiplyScalar(0.93 + 0.04 * patch), 1 - faceSkin)
     } else {
       c.setHex(pigments[style])
       if (style === 5) c.multiplyScalar(1 - 0.34 * ease(-0.39, -0.09, y))
-      if (style === 3) c.multiplyScalar(0.93 + 0.04 * patch)
     }
     c.toArray(colors, 3 * i)
     uv[2 * i] = m.index
-    uv[2 * i + 1] = skin ? 0.25 + 0.75 * back : style === 2 ? -1 : 0
+    uv[2 * i + 1] = skin ? faceSkin * (0.25 + 0.75 * back) : style === 2 ? -1 : 0
   }
   geometry.setAttribute('position', new T.BufferAttribute(pos, 3))
   geometry.setAttribute('color', new T.BufferAttribute(colors, 3))
@@ -552,11 +560,20 @@ function* sculpt(m: Walrus, lod: number): Generator<SliceStep, T.BufferGeometry>
   geometry.setIndex(faces)
   geometry.computeVertexNormals()
   const normal = geometry.getAttribute('normal')
-  const n = vec()
+  // Blend the light across the rim too. The two lip pads are wound
+  // from the cleft out, so their normals point into the face.
+  const n = vec(),
+    onto = vec()
+  for (let i = base; styles[i] === 3; i++) {
+    const { x, y, z } = verts[i]
+    onto.set(0.19, -y, -z).normalize()
+    n.fromBufferAttribute(normal, i).lerp(onto, muzzle(x, mottling(x, y, z))).normalize()
+    normal.setXYZ(i, n.x, n.y, n.z)
+  }
   for (const [i, k] of join) {
     const p = verts[i]
     n.fromBufferAttribute(normal, i)
-      .lerp(vec(p.x < 1.65 ? -0.18 : 0.58, -0.3, Math.sign(p.z)).normalize(), k * 0.986)
+      .lerp(onto.set(p.x < CENTRE ? -0.18 : 0.58, p.x < CENTRE ? p.y * 1.65 : -0.3, Math.sign(p.z)).normalize(), k * 0.986)
       .normalize()
     normal.setXYZ(i, n.x, n.y, n.z)
   }

@@ -71,6 +71,44 @@ it('keeps the high and low detail skins on the same joints through a climb', () 
   }
 })
 
+it('pulls past both fixed tusk tips with the rear still in the water', () => {
+  const top = { u: 0.26, y: 0.18, du: 0.32, dy: 0.018 }
+  const edge = { ...bank, purchase: { 0: top, 2: top, 3: top }, floor: (x: number) => Math.min(0, (x - top.u) * 0.52) }
+  for (const index of [0, 2, 3]) {
+    const m = walrusSkeleton(index)
+    const animate = drain(walrusMotion(m))
+    const p = place()
+    const tips = [-1, 1].map((s) => tusk(m, s, 1).sub(m.ids.head.userData.p))
+    const pins = tips.map((tip) => tip.clone())
+    let start = 0
+    for (let frame = 0; frame <= 80; frame++) {
+      const t = 82 + frame / 20
+      walrusAt(edge, index, t - (index >= 2 ? ROUND / 2 : 0), p)
+      m.root.position.set(p.x, p.y, p.z)
+      m.root.rotation.y = p.yaw
+      animate(p, t, Math.sin(t), edge)
+      m.root.updateMatrixWorld(true)
+      const hips = m.ids.hips.matrixWorld.elements
+      const chest = m.ids.chest.matrixWorld.elements
+      if (!frame) start = chest[12]
+      if (!(hips[13] < 0 && chest[13] > hips[13] && hips[13] > edge.floor(hips[12])))
+        throw Error('Rear lost support at ' + t + ' for ' + m.root.name)
+      if (index === 3) continue
+      for (const [i, tip] of tips.entries()) {
+        const point = tip.clone().applyMatrix4(m.ids.head.matrixWorld)
+        if (!frame) {
+          const v = point.z - (index === 0 ? -LANE : LANE)
+          expect(point.x).toBeCloseTo(top.u + top.du * v, 3)
+          expect(point.y).toBeCloseTo(top.y + top.dy * v, 3)
+          pins[i].copy(point)
+        }
+        if (point.distanceTo(pins[i]) >= 0.02) throw Error('Tusk slipped at ' + t + ' for ' + m.root.name)
+      }
+    }
+    expect(m.ids.chest.matrixWorld.elements[12]).toBeGreaterThan(start)
+  }
+})
+
 it('keeps each planted paddle and the resting belly on the same patch of ice', () => {
   // A succession of small moves can drag a flipper several metres.
   // Compare with touchdown, not just the previous frame.
