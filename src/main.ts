@@ -1752,6 +1752,7 @@ async function main(): Promise<void> {
   // Far enough up and back that the cursor reaches the ground all round the vehicle, not only the horizon behind it.
   // An upright screen is narrow, so from twice as far: at 55 m the vehicles beside it filled its width (a Pixel, 28 December 2026).
   const overVehicle = () => { const p = vehicleAt(slot.current); camera.buildCameraAt(p.x, p.y, p.z, 55 * Math.max(1, Math.min(1.8, 1 / game.camera.aspect))) }
+  const botsNow = () => [...bots.vehicles.map(vehicleAt), ...[...(sessionNetwork?.remotes.values() ?? [])].filter(r => r.info.bot || isBotId(r.info.id)).map(r => vehicleAt(r.vehicle))]
   const build = new BuildMode({
     canvas: game.canvas,
     camera: game.camera,
@@ -1768,7 +1769,12 @@ async function main(): Promise<void> {
     playing: () => buildModeEnabled.value && shell.playing && !shell.transitioning && !game.input.suspended,
     // A touch-first device keeps its sticks and taps to place. A laptop with a touchscreen builds with the mouse.
     touch: () => matchMedia('(pointer: coarse)').matches,
-    setPlayerBases: (placements, arrive) => terrain.setPlayerBases?.(placements, arrive),
+    // This player's own vehicle and the bots. Everybody else's game answers for theirs.
+    setPlayerBases: (placements, arrive) => terrain.setPlayerBases?.(placements, arrive, () => {
+      const { x, y, z } = slot.current.body.translation()
+      return [{ x, y, z, rest: slot.current.restHeight() }, ...botsNow().map(at => ({ ...at, rest: 0 }))]
+    }),
+    basesWait: () => terrain.basesWait?.() ?? false,
     setPreview: placement => terrain.setBasePreview?.(placement),
     movePreview: (x, y, z, yaw) => terrain.moveBasePreview?.(x, y, z, yaw),
     onWorldRebuilt: listener => terrain.onRegenerate?.(listener) ?? (() => {}),
@@ -1811,7 +1817,7 @@ async function main(): Promise<void> {
     },
     others: otherVehicles,
     // This browser's own, or the copies of the host's.
-    bots: () => [...bots.vehicles.map(vehicleAt), ...[...(sessionNetwork?.remotes.values() ?? [])].filter(r => r.info.bot || isBotId(r.info.id)).map(r => vehicleAt(r.vehicle))],
+    bots: botsNow,
     players: () => [...(sessionNetwork?.remotes.values() ?? [])].filter(r => !r.info.bot && !isBotId(r.info.id)).map(r => ({ x: r.vehicle.object.position.x, z: r.vehicle.object.position.z })),
     card: (body, summary) => { if (body) shell.addCard('build', 'Build', body, summary, { remember: false }); else shell.removeCard('build') },
     cardOpen: () => shell.cardShown('build'),

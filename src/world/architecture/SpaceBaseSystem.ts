@@ -22,6 +22,7 @@ import { drain, type SliceStep } from '../../core/sliced'
 import type { RAPIER } from '../../core/physics'
 import { retire } from '../../core/retire'
 import { wrapDelta } from '../../../shared/wrap'
+import { builtSolidAt } from '../../build/builtSolid'
 import { faunaCelebration } from '../../../shared/faunaParams'
 import { horizonState, markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
@@ -55,7 +56,7 @@ import {
 import { paletteForLook, type SpaceBasePlan } from './grammar'
 import {
   attachSpaceBaseCollider,
-  removeSpaceBaseCollider,
+  removeSpaceBaseCollider, sleepSpaceBaseCollider,
   solidParts,
   translateSpaceBaseCollider,
   buildGlassBuffer,
@@ -190,6 +191,13 @@ export function glassAcrossMode(p: Pick<SpaceBasePlacement, 'underSea'>, isArriv
   return isArrival || p.underSea ? 'auto' : 'above'
 }
 
+/** A vehicle: the centre of its body, and how far that is above what its wheels stand on (0: not known). */
+export interface Occupant { readonly x: number; readonly y: number; readonly z: number; readonly rest: number }
+/** The solids of one base, and where. */
+type Body = Pick<BaseEntry, 'placement' | 'collider' | 'colTileX' | 'colTileZ'>
+/** Updates between looks at whether a vehicle has driven off: ten a second at sixty frames. */
+const WAITING_TICKS = 6
+
 /** One base's opaque mesh at one level of detail, and what it was merged from. */
 interface BaseShape { readonly built: BuiltSpaceBase; readonly solid: THREE.BufferGeometry }
 
@@ -229,6 +237,14 @@ export class SpaceBaseSystem implements System {
   private wanted: { entry: BaseEntry; lod: 0 | 1 | 2; away: number } | null = null
   /** A shape has come with the solids of its base: `syncColliders` looks again, moved or not. */
   private solidsMade = false
+  /** Every vehicle a base must not come down on (setPlayerBases), asked when a base changes and while one waits. */
+  private occupants: (() => readonly Occupant[]) | undefined
+  /**
+   * A change of the players' bases that waits, because a vehicle would be in something solid it is not in now (#1507):
+   * the list asked for, the solids that would have come down on it, asleep, and what stands in their place.
+   */
+  private waiting: { placements: readonly SpaceBasePlacement[]; arrive?: BaseArrivalCue; next: Body[]; now: Body[] } | null = null
+  private waitingTick = 0
   private preview: THREE.Group | null = null
   /** Hidden stand-ins for the shared materials this world's own bases do not draw. Made on first need. */
   private warm: { group: THREE.Group; solid: THREE.Mesh; glass: THREE.Mesh; mist: THREE.Mesh; butterflies: THREE.Mesh } | null = null
@@ -485,29 +501,82 @@ export class SpaceBaseSystem implements System {
   /** What players have built here. The same list until one of them changes, so a reader can compare it by itself. */
   get built(): readonly SpaceBasePlacement[] { return this.playerBases }
 
-  setPlayerBases(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue): void {
+  setPlayerBases(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue, occupants?: () => readonly Occupant[]): void {
     this.playerRevision++
-    const was = this.playerBases
-    if (placements.length !== was.length || placements.some((p, i) => p !== was[i])) this.playerBases = placements
+    this.occupants = occupants
+    this.dropWaiting()
     const keep = new Set(placements)
-    const shown = new Set<SpaceBasePlacement>()
-    for (let i = this.entries.length - 1; i >= 0; i--) {
-      const entry = this.entries[i]
-      if (!entry.player) continue
-      if (keep.has(entry.placement)) { shown.add(entry.placement); continue }
-      this.disposeEntry(entry)
-      this.entries.splice(i, 1)
+    const gone = this.entries.filter(e => e.player && !keep.has(e.placement))
+    const shown = new Set(this.entries.map(e => e.placement)), stood = this.entries.length
+    placements.forEach((p, i) => { if (!shown.has(p)) this.buildEntry(p, i, false, true) })
+    // The world has not stepped, so nobody has met the new ones yet.
+    const fresh = this.entries.slice(stood), { next, now } = this.onVehicles(gone, fresh)
+    const out = new Set<BaseEntry>(gone)
+    for (const entry of now) out.delete(entry)
+    for (const entry of next) out.add(entry)
+    if (next.length) {
+      const asleep = next.map(({ placement, collider, colTileX, colTileZ }) => ({ placement, collider, colTileX, colTileZ }))
+      this.waiting = { placements, arrive, next: asleep, now: [...now] }
+      for (const entry of next) { if (entry.collider) sleepSpaceBaseCollider(entry.collider); entry.collider = null }
     }
-    placements.forEach((p, i) => {
-      if (shown.has(p)) return
-      this.buildEntry(p, i, false, true)
-      if (arrive) this.beginArrival(this.entries[this.entries.length - 1], arrive)
-    })
+    for (const entry of out) this.disposeEntry(entry)
+    for (let i = this.entries.length - 1; i >= 0; i--) if (out.has(this.entries[i])) this.entries.splice(i, 1)
+    if (arrive) for (const entry of fresh) if (!out.has(entry)) this.beginArrival(entry, arrive)
+    const waits = new Set(next.map(e => e.placement)), stand = next.length ? [...placements.filter(p => !waits.has(p)), ...now.map(e => e.placement)] : placements
+    if (stand.length !== this.playerBases.length || stand.some((p, i) => p !== this.playerBases[i])) this.playerBases = stand
     this.group.visible = this.entries.length > 0
     this.resetPlacementCache()
     this.shadeWater()
     markStaticCurveTree(this.group)
     this.place()
+  }
+
+  /** True while a change waits for a vehicle to drive clear of where it would come down. */
+  get waits(): boolean { return this.waiting !== null }
+
+  /**
+   * Of the bases that change, those that must not yet: with them a vehicle would newly be in something solid. A deck's
+   * columns step aside for a ramp's end or a doorway, and step back when that goes, onto whoever is parked there (#1507).
+   * `next` waits and `now` stays in its place, with everything either overlaps, so what stands is always whole.
+   */
+  private onVehicles(gone: readonly BaseEntry[], fresh: readonly BaseEntry[]): { next: BaseEntry[]; now: BaseEntry[] } {
+    const who = gone.length && fresh.length ? this.occupants?.() ?? [] : []
+    const next = new Set(fresh.filter(e => who.some(v => this.holds(e, v) && !gone.some(g => this.holds(g, v))))), now = new Set<BaseEntry>()
+    const reach = (e: BaseEntry) => e.placement.plan?.footprintRadius ?? e.placement.footprintRadius
+    const meet = (a: BaseEntry, b: BaseEntry) => this.apart(a.placement, b.placement) < reach(a) + reach(b)
+    for (let more = next.size > 0; more;) {
+      const size = next.size + now.size
+      for (const g of gone) if ([...next].some(e => meet(e, g))) now.add(g)
+      for (const e of fresh) if ([...now].some(g => meet(e, g))) next.add(e)
+      more = next.size + now.size > size
+    }
+    return { next: [...next], now: [...now] }
+  }
+
+  private apart(a: { x: number; z: number }, b: { x: number; z: number }): number {
+    const size = this.sampler.data.size
+    return Math.hypot(wrapDelta(a.x, b.x, size), wrapDelta(a.z, b.z, size))
+  }
+
+  /** Whether this vehicle is in the solid parts of a base. */
+  private holds({ placement: p, collider, colTileX, colTileZ }: Body, v: Occupant): boolean {
+    if (!collider?.isValid() || this.apart(p, v) > (p.plan?.footprintRadius ?? p.footprintRadius) + 12) return false
+    const size = this.sampler.data.size
+    return builtSolidAt(solidParts(collider), colTileX + wrapDelta(p.x, v.x, size), v.y, colTileZ + wrapDelta(p.z, v.z, size), v.rest)
+  }
+
+  /** Puts up what waited once no vehicle is where it goes. */
+  private watchWaiting(): void {
+    const wait = this.waiting
+    if (!wait || ++this.waitingTick < WAITING_TICKS) return
+    this.waitingTick = 0
+    const who = this.occupants?.() ?? []
+    if (!who.some(v => wait.next.some(b => this.holds(b, v)) && !wait.now.some(b => this.holds(b, v)))) this.setPlayerBases(wait.placements, wait.arrive, this.occupants)
+  }
+
+  private dropWaiting(): void {
+    for (const { collider } of this.waiting?.next ?? []) if (collider) removeSpaceBaseCollider(this.world, collider)
+    this.waiting = null
   }
 
   /**
@@ -769,6 +838,8 @@ export class SpaceBaseSystem implements System {
   /** `rebuild`, a piece at a time. It pauses only where a base has nothing yet that `clear` would miss. */
   *rebuildSteps(changed: GroundTiles | null = null): Generator<SliceStep, void> {
     const old = changed ? this.entries.splice(0) : []
+    // In another world nothing waits. After a brush stroke build mode hands over its bases again.
+    if (!changed) this.dropWaiting()
     this.clear()
     const secondary = this.sampler.data.spaceBases ?? []
     const arrival = this.arrivalPlacement()
@@ -1383,6 +1454,7 @@ export class SpaceBaseSystem implements System {
   }
 
   update(dt: number): void {
+    this.watchWaiting()
     if (this.entries.length === 0) return
     if (Number.isFinite(dt) && dt > 0) this.clock.value += dt
     this.syncArrivalParams()
@@ -1398,6 +1470,7 @@ export class SpaceBaseSystem implements System {
     this.unsubscribeSea()
     this.releaseCover?.()
     this.releaseCover = null
+    this.dropWaiting()
     this.clear()
     this.dropAhead()
     if (this.warm) {
