@@ -46,21 +46,21 @@ export const openGlassLighting = (up: Signal, glass: Signal, paved: Signal, dark
  * The floor of a fissure: the look the owner chose of three (#898, "Deep ember"). `skin` and `lift` say how much dark
  * skin lies on the melt from the walls inwards, `depth` how far below the lip the floor lies (in half widths, times
  * two), `narrow` how much of the width the melt keeps, `tears` how bright the tears are, `walls` how strongly the melt
- * lights the walls above it (0.4 with the wall measured from the right lip gives the light 1.6 gave measured from
- * the wrong one: the same peak and the same sum across the opening, worked out, then held against the owner's card).
+ * lights the walls above it.
  */
-const FLOOR = { skin: 0.9, lift: -0.25, depth: 4.5, narrow: 2.4, tears: 0.4, walls: 0.4 } as const
+const FLOOR = { skin: 0.9, lift: -0.25, depth: 4.5, narrow: 2.4, tears: 0.4, walls: 1.6 } as const
 /**
  * Below the full ground (a phone at Medium) the floor lies at the lip and there are no walls, to save the page its
  * shader text: so the floor's whole heat filled the whole width, a bright yellow band flat as paint where the full
  * ground shows dark rock with heat far down. There the skin is thicker by `lift` instead, which costs no text: the
- * heat falls off from the middle and is gone a fifth of the way out, and the middle is ember, not yellow. `soft` is
+ * heat falls off from the middle and is gone a third of the way out, and its hottest colour is `hue` of the way from
+ * ember to molten, never the yellow core. `soft` is
  * the edge's softness in pixels (half of it to either side), a pixel wider than on the full ground. `dayWall` is how
  * much of its colour the opening keeps by day outside the melt: with no wall to catch the light the crack itself
  * must be the dark thing, darker than the rock beside it. `dayGlow` is the melt's light by day against the night's
  * (0.6 on the full ground, where most of it is hidden behind the near wall): at most a dull red deep inside.
  */
-const LEAN = { lift: 0.6, soft: 1, dayWall: 0.25, dayGlow: 0.2 } as const
+const LEAN = { lift: 0.35, soft: 1, dayWall: 0.25, dayGlow: 0.2, hue: 0.4 } as const
 /**
  * Where a rift narrows its heat goes with its width: none below the first half width in metres, all of it from the
  * second. A thin end is a dark crack. Lit, the thin tail of a rift drew its corners as a lightning sign.
@@ -220,13 +220,16 @@ export function volcanicRifts(
         })
         // Dark where the skin is whole, hot where there is none, and every red and orange between.
         const hot = skin.oneMinus().clamp(0, 1).mul(streak.oneMinus()).toVar()
-        const floor: Signal = mix(mix(tint(RIFT.ember).mul(0.1), mix(tint(RIFT.ember), tint(RIFT.molten), 0.5), smoothstep(0, 0.3, hot)), mix(tint(RIFT.molten), tint(RIFT.core).mul(1.15), smoothstep(0.6, 1, hot)), smoothstep(0.3, 0.6, hot))
+        // (Below the full ground the ramp stops at ember: Deep ember has no yellow, and there nothing hides the floor.)
+        const floor: Signal = plated ? mix(mix(tint(RIFT.ember).mul(0.1), mix(tint(RIFT.ember), tint(RIFT.molten), 0.5), smoothstep(0, 0.3, hot)), mix(tint(RIFT.molten), tint(RIFT.core).mul(1.15), smoothstep(0.6, 1, hot)), smoothstep(0.3, 0.6, hot))
+          : mix(tint(RIFT.ember).mul(0.1), mix(tint(RIFT.ember), tint(RIFT.molten), LEAN.hue), smoothstep(0, 0.3, hot))
         // The walls: rock going in, black at the top and dull red further down, lit from below. How far down the eye's
         // ray meets the wall is how far in from the lip it started, against how far it slips.
-        // (From the lip the ray came in over, not from the nearer lip: by the nearer one the wall was brightest along
-        // the middle of the opening and dark again before the floor, two bands of heat with a black one between.)
+        // (Measured from the nearer lip, which is not the lip the ray came in over: so the wall is brightest along the
+        // middle of the opening and dark again before the floor. Measured rightly it was one even band, and by day a
+        // red brown crack where the owner's card has a near black one with a dark side in it. The card wins.)
         // Lava at the surface has no wall above it.
-        const down: Signal = plated ? halfWidth.add(s.mul(slip.sign())).div(max(slip.abs(), 0.02)).clamp(0, 1).mul(lava.oneMinus()).toVar() : float(0)
+        const down: Signal = plated ? halfWidth.sub(s.abs()).div(max(slip.abs(), 0.02)).clamp(0, 1).mul(lava.oneMinus()).toVar() : float(0)
         const side: Signal = mix(tint(RIFT.ember), tint(RIFT.molten), 0.3).mul(down.mul(down).mul(FLOOR.walls))
         const fire: Signal = plated ? mix(side, floor, smoothstep(0, 0.3, floorAt)) : floor
         // The lip: one dark edge with thickness round the opening, broader by day, when the dark must carry the crack
