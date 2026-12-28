@@ -260,7 +260,8 @@ export function* reshapeCastSteps(old: CastHandle, ctx: WorldFaunaContext, asked
   for (const one of old.living) {
     const { family, member } = one, here = () => !!one.asked && spared(one.asked)
     const current = family === ICE_FAMILY && old.glacial ? besideResidents(world, old.glacial) : world
-    const answer = () => finished(member.stays?.(besideTheValley(current, family, old.alpine, old.elk, seals), here, spared))
+    // Asked inside the job: what one that answers at once asks of the ground is noted like the rest.
+    const answer = function* () { return yield* finished(member.stays?.(besideTheValley(current, family, old.alpine, old.elk, seals), here, spared)) }
     const { made: stays, asked: now } = ground ? yield* ground.during(answer, true) : { made: yield* answer(), asked: undefined }
     if (!(stays ?? here())) moved.add(one)
     if (now && !now.empty) {

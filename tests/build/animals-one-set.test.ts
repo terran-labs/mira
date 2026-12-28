@@ -61,18 +61,18 @@ it('leaves one set when they are asked for again half way through a stroke', () 
   expect(terrain.fauna!.living[0].member, 'the stroke has them made again').not.toBe(before)
   const set = scene.children.length
   expect(set).toBeGreaterThan(0)
-  expect(steps, 'pieces a stroke makes them in').toBeGreaterThan(4)
-  for (const share of [0, .3, .6, .9]) {
+  expect(steps, 'pieces a stroke makes them in').toBeGreaterThan(1)
+  for (let at = 1; at <= steps; at++) {
     stand(plain)
     terrain.refreshFauna()
     stand(built)
     const late = terrain.faunaSteps(changedGround(plain, built))
-    for (let i = 0; i <= steps * share; i++) late.next()
+    for (let i = 0; i < at; i++) late.next()
     terrain.refreshFauna()
     const now = terrain.fauna
     drain(late)
-    expect(terrain.fauna, `those made last are the ones that live, ${share} of the way`).toBe(now)
-    expect(scene.children.length, `things in the scene, ${share} of the way`).toBe(set)
+    expect(terrain.fauna, `those made last are the ones that live, ${at} pieces in`).toBe(now)
+    expect(scene.children.length, `things in the scene, ${at} pieces in`).toBe(set)
   }
   terrain.fauna!.dispose()
   expect(scene.children.length, 'nobody left behind').toBe(0)
@@ -82,7 +82,7 @@ it('counts a tree that was cut and came back before all of them had been asked',
   const plain = desert(), tree = (x: number) => ({ ...plain, treePlan: undefined, trees: Float32Array.from({ length: TREE_STRIDE }, (_, i) => [x, 0, 300][i] ?? 1) })
   const stood = tree(300), cut = tree(400), { terrain, stand } = animalsOf(stood), there = new GroundTiles(plain.size)
   there.mark(300, 300)
-  const said: boolean[] = [], [{ member }] = terrain.fauna!.living as { member: CastMember }[]
+  const said: boolean[] = [], [{ member }] = terrain.fauna!.living as readonly { member: CastMember }[]
   member.stays = function* (_ctx, _spared, untouched) { said.push(untouched(there)); yield; return true }
   const nothing = () => new GroundTiles(plain.size), ask = () => terrain.faunaSteps(nothing())
   stand(cut)
@@ -94,5 +94,20 @@ it('counts a tree that was cut and came back before all of them had been asked',
   drain(ask())
   drain(ask())
   expect(said, 'untouched: once it is cut, once it is back, and when no more has happened').toEqual([false, false, true])
+  terrain.fauna!.dispose()
+}, 60_000)
+
+// The bug this catches: an animal that planned again and lives on had looked at other ground than before, which was on nobody's list.
+// Dug up later, that ground left it on a round that whoever came later did not see.
+it('notices a stroke on ground it looked at only when it was asked whether it stays', () => {
+  const plain = desert(), { terrain } = animalsOf(plain), [one] = terrain.fauna!.living as readonly { member: CastMember; asked?: GroundTiles }[]
+  const x = [...Array(28)].map((_, i) => i * 70 - 950).find(at => !one.asked!.touches(at, 600, 100))!
+  expect(x, 'ground it never looked at').toBeDefined()
+  const said: boolean[] = [], dug = new GroundTiles(plain.size)
+  dug.mark(x, 600)
+  one.member.stays = (ctx, spared) => { said.push(spared()); ctx.sampler.heightAt(x, 600); return true }
+  drain(terrain.faunaSteps(new GroundTiles(plain.size)))
+  drain(terrain.faunaSteps(dug))
+  expect(said, 'spared: before anything happened, and once that ground was dug up').toEqual([true, false])
   terrain.fauna!.dispose()
 }, 60_000)
