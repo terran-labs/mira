@@ -71,6 +71,9 @@ const flat = (px: number, py: number, pz: number, o: { x: number; y: number; z: 
   o.x = eye.at[0] + dx * s; o.z = eye.at[2] + dz * s; o.y = Math.hypot(hor, qy) - R
 }
 
+const smooth01 = (t: number): number => { const c = t < 0 ? 0 : t > 1 ? 1 : t; return c * c * (3 - 2 * c) }
+const hash1 = (k: number): number => { const v = Math.sin(k * 127.1 + 311.7) * 43758.5453; return v - Math.floor(v) }
+const noise1 = (t: number): number => { const k = Math.floor(t); return hash1(k) + (hash1(k + 1) - hash1(k)) * smooth01(t - k) }
 const px = new Uint8Array(W * H * 3), p = { x: 0, y: 0, z: 0 }, read = { distance: 0, heat: 0 }
 const light = norm([0.5, 0.7, -0.4])
 let lit = 0, ground = 0
@@ -109,11 +112,33 @@ for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
     // As the ground draws it: a line thinner than a pixel dims.
     // The map's distance as it is. A crack down the fall line is measured along the contour, where map and ground agree;
     // the game stretches only the part of the offset that climbs (volcanicRifts.ts), which this look leaves out.
-    const half = fissureHalfWidth(read.heat)
-    const d = read.distance, aa = Math.max(0.01, hi * pixelAngle * 0.5)
+    let half = fissureHalfWidth(read.heat), d = read.distance, crust = 0
+    const aa = Math.max(0.01, hi * pixelAngle * 0.5)
+    // On a wall the map cannot hold a fissure's steps and swelling: a 70 m crack down a 76 degree cliff is two
+    // texels long. But the vector to the line is exact there. So the wall is given its own two directions, along
+    // it (the vector, taken across the slope) and up (the height), and the crack's course and width are made
+    // functions of the height. Blended in between 40 and 55 degrees, so nothing is done twice on a slope.
+    const steep = Math.hypot(gx, gz), wall = flag('wall', '1') === '1' ? smooth01((steep - 0.84) / (1.43 - 0.84)) : 0
+    if (wall > 0) {
+      const vx = read.vx ?? 0, vz = read.vz ?? 0
+      const along = -(vx * -gz + vz * gx) / steep
+      // Each line its own heights: neighbours must not step at the same level.
+      const up = y + ((p.x + vx) * 0.131 + (p.z + vz) * 0.173) * 7
+      // A stretch held for 6 to 15 m, then a quick jump of 0.5 to 2 m aside; under it a wander on two finer scales.
+      const level = up / 11 + (noise1(up * 0.07) - 0.5) * 0.9, cell = Math.floor(level), within = level - cell
+      const jump = (k: number): number => (hash1(k) - 0.5) * 2.2
+      const aside = jump(cell) + (jump(cell + 1) - jump(cell)) * smooth01((within - 0.9) / 0.1) + (noise1(up * 0.3) - 0.5) * 0.4 + (noise1(up * 1.1) - 0.5) * 0.12
+      // Its width by the height too: from a hand to 2.5 m, closing here and there.
+      const wide = Math.max(0, 1.5 * noise1(up * 0.09 + 7) + 0.7 * noise1(up * 0.31 + 3) - 0.4)
+      const halfWall = (0.05 + 1.2 * Math.min(1, wide)) * smooth01((heat - 0.03) / 0.27) * (wide > 0.02 ? 1 : 0)
+      d += (Math.abs(along - aside) - d) * wall
+      half += (halfWall - half) * wall
+      // Islands of dark crust in the wide parts.
+      if (half > 0.7 && noise1(up * 0.8 + Math.floor(along * 1.4) * 5.1) > 0.78 && Math.abs(along - aside) < half * 0.6) crust = wall
+    }
     const e = Math.min(1, Math.max(0, (half + aa - d) / (2 * aa))), open = e * Math.min(1, half * 2 / aa)
     if (open > 0.02) {
-      const glow = open * (0.5 + 0.5 * heat)
+      const glow = open * (0.5 + 0.5 * heat) * (1 - 0.85 * crust)
       r += (255 - r) * glow; g += (150 + 80 * heat - g) * glow; b += (30 - b) * glow
       if (open > 0.3) { lit++; columns[i]++ }
     }

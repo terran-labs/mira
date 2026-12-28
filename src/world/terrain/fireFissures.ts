@@ -140,14 +140,13 @@ export interface FissureTrace {
   grand: number
   /** Share of fissures that run down a flank, where they face the country below; the rest follow a shoulder's crest. */
   flank: number
-  /** How many great fissures one mountain carries: the least, and the grandest (a fraction is a chance of one more). Each takes a side of its own. */
-  fissures: readonly [number, number]
   /** How much more a face counts that overlooks open dry ground, where it is seen from (0: no more than any other). */
   overlook: number
   /** The least a face must count for to carry a great fissure: its height in metres, times 0.4 to 0.4 + overlook. */
   wall: number
-  /** Two great fissures' faces are at least this far apart, on one mountain or on neighbours. */
-  apart: number
+  /** Faces within this of a wall's greatest are that wall; two fissures of one wall stand at least and at most this far apart. */
+  wallSpan: number
+  gap: readonly [number, number]
   /** The least a mountain's lesser fissures may be of its greatest, in length and in heat. */
   lesser: number
   /** A fissure's whole run, as a share of its mountain's radius, and its limits in metres. */
@@ -188,7 +187,7 @@ export interface FissureTrace {
 }
 export const FISSURE_TRACE: FissureTrace = {
   minHeight: 24, minRise: 16, spacing: 110,
-  barren: [0.03, 0.7], grand: 80, flank: 0.85, fissures: [1, 6], overlook: 1.6, wall: 45, apart: 50, lesser: 0.45,
+  barren: [0.03, 0.7], grand: 80, flank: 0.85, overlook: 1.6, wall: 45, wallSpan: 100, gap: [30, 90], lesser: 0.45,
   run: [0.9, 1.5], runLimits: [140, 520],
   segment: [24, 150], kink: 0.35, bridge: [-14, 3], offset: [4, 14], cold: 0.15,
   fork: 0.75, forkAngle: [0.4, 0.75], forkRun: 0.55,
@@ -371,28 +370,23 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
     }
     return { x, z }
   }
-  mountains.forEach((m, mi) => {
+  // First every face of every mountain, then the choice for the whole world at once, the greatest first.
+  // Mountain by mountain a later one's fissures were refused beside an earlier one's, and which wall
+  // carried fire changed with every number touched.
+  type Face = { x: number; z: number; top: { x: number; z: number }; score: number; mountain: number }
+  const faces: Face[] = []
+  const live: ({ next: () => number; carried: number } | null)[] = mountains.map((m, mi) => {
     const next = rng(subSeed(data.seed, 898) ^ hash2(Math.round(m.x), Math.round(m.z), data.seed | 0))
     // The grand mountains are the live ones; most small hills are cold.
     const grandness = smooth(TUNE.minRise, TUNE.grand, m.rise)
-    if (next() < TUNE.barren[0] + (TUNE.barren[1] - TUNE.barren[0]) * (1 - grandness)) return
-    // The highest shoulder: where the ground stays up longest going out from the summit.
-    const shoulders = Array.from({ length: 16 }, (_, a) => {
-      const dx = Math.cos(a * TAU / 16), dz = Math.sin(a * TAU / 16)
-      let sum = 0
-      for (const r of [30, 60, 90, 130]) sum += h(m.x + dx * r, m.z + dz * r)
-      return { a: a * TAU / 16, score: sum / 4 + next() * m.rise * 0.12 }
-    }).sort((p, q) => q.score - p.score)
+    if (next() < TUNE.barren[0] + (TUNE.barren[1] - TUNE.barren[0]) * (1 - grandness)) return null
     // Its faces: steep bare glass, wherever on it that lies. A long wall has its faces far from the summit,
-    // and a fissure that began at the summit ran down the ridge and missed them. A face counts by its
-    // height from the shoulder above to the foot below: the great fissures stand on the great walls.
-    const reach = Math.max(m.radius, 110) * 1.4
-    const faces: { x: number; z: number; top: { x: number; z: number }; score: number }[] = []
-    // Looked for along 24 lines out from the summit: on each, the steepest place. Places taken at random
-    // over the map miss the cliffs, which are the greatest faces and the least ground.
-    const turnBy = next() * TAU
+    // and a fissure that began at the summit ran down the ridge and missed them. They are looked for along
+    // 24 lines out from the summit, on each the steepest place: places taken at random over the map miss
+    // the cliffs, which are the greatest faces and the least ground.
+    const reach = Math.max(m.radius, 110) * 1.4, turnBy = next() * TAU
     for (let c = 0; c < 24; c++) {
-      const a = turnBy + c * TAU / 24, dx = Math.cos(a), dz = Math.sin(a), luck = 0.6 + 0.4 * next()
+      const a = turnBy + c * TAU / 24, dx = Math.cos(a), dz = Math.sin(a)
       let before = h(m.x + dx * 14, m.z + dz * 14), steepest = 0.45, at = 0
       for (let r = 20; r < reach; r += 6) {
         const y = h(m.x + dx * r, m.z + dz * r)
@@ -402,35 +396,62 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
       const x = m.x + dx * at, z = m.z + dz * at
       if (!at || glass(x, z, h(x, z)) < 0.6) continue
       const top = walk(x, z, 1), foot = walk(x, z, -1)
-      // A wall over open dry country is seen from where people drive: it counts for more than one over the sea or in a cleft.
+      // A face counts by its height from the shoulder above to the foot below, and for more over open dry
+      // country, where it is seen from, than over the sea or in a cleft.
       const fy = h(foot.x, foot.z), ol = Math.hypot(foot.x - top.x, foot.z - top.z) || 1
       let open = 0
       for (const out of [40, 80, 120, 160]) {
         const y = h(foot.x + (foot.x - top.x) / ol * out, foot.z + (foot.z - top.z) / ol * out)
         if (y > 2 && y < fy + 12) open += 0.25
       }
-      // Which walls carry fire is the country's doing and not a throw: the same walls whatever else is tuned.
       const score = (h(top.x, top.z) - fy) * (0.4 + TUNE.overlook * open)
-      if (score >= TUNE.wall) faces.push({ x, z, top, score: score * (0.9 + 0.1 * luck) })
+      if (score >= TUNE.wall) faces.push({ x, z, top, score, mountain: mi })
     }
-    faces.sort((p, q) => q.score - p.score)
-    // A grand mountain carries a few great ones, each on a side of its own, so that most of it is still black.
-    const count = Math.max(1, Math.floor(between(TUNE.fissures, grandness) + next() * 0.8))
-    let turn = 0
-    for (let k = 0; k < count; k++) {
-      // Down a flank, where it faces the country below, or along the crest of a high shoulder.
-      const flank = next() < TUNE.flank
-      // Each takes a face of its own, well away from the others; without one it keeps to a crest.
-      const face = flank ? faces.find(p => taken.every(o => Math.hypot(wrapDelta(p.x, o.x, size), wrapDelta(p.z, o.z, size)) > TUNE.apart)) : undefined
-      // No face left: a crest only by the throw above, not for want of a face.
-      if (flank && !face) continue
-      if (face) taken.push(face)
-      const heading = k === 0 ? shoulders[Math.floor(next() * 3)].a : turn + TAU / count + (next() - 0.5) * 0.6
-      turn = heading
-      // The first is the greatest; the others are unequal to it in length and in heat.
-      const vigor = k === 0 ? 1 : between([TUNE.lesser, 1], next())
-      traceFissure(m, mi, heading, !!face, vigor, next, k === 0 && grandness > 0.5 && next() < TUNE.fork, null, face ?? null)
+    return { next, carried: 0 }
+  })
+  faces.sort((p, q) => q.score - p.score || p.x - q.x || p.z - q.z)
+  // Faces that lie together are one wall, named by its greatest. By rank: the top third of the walls carry
+  // two or three fissures at unequal distances, the first clearly the greatest and one of them forked;
+  // the middle third carry one; the lowest third stay black. Not one every so many metres: that is a fence.
+  const apartFrom = (p: { x: number; z: number }, o: { x: number; z: number }): number => Math.hypot(wrapDelta(p.x, o.x, size), wrapDelta(p.z, o.z, size))
+  const walls: Face[][] = []
+  const walled = new Set<Face>()
+  for (const face of faces) {
+    if (walled.has(face)) continue
+    const wall = faces.filter(g => !walled.has(g) && apartFrom(face, g) < TUNE.wallSpan)
+    for (const g of wall) walled.add(g)
+    walls.push(wall)
+  }
+  walls.forEach((wall, rank) => {
+    const first = wall[0], of = live[first.mountain]!
+    // Its own throws, from its own place: what is tuned elsewhere does not move them.
+    const next = rng(subSeed(data.seed, 899) ^ hash2(Math.round(first.x), Math.round(first.z), data.seed | 0))
+    const want = rank * 3 < walls.length ? 2 + Math.floor(next() * 2) : rank * 3 < walls.length * 2 ? 1 : 0
+    const chosen: Face[] = []
+    for (const face of wall) {
+      if (chosen.length >= want) break
+      if (taken.some(o => apartFrom(face, o) < TUNE.gap[0])) continue
+      if (chosen.length && Math.min(...chosen.map(o => apartFrom(face, o))) > TUNE.gap[1]) continue
+      chosen.push(face); taken.push(face)
     }
+    tell?.(`wall ${rank + 1} of ${walls.length} at ${first.x.toFixed(0)}, ${first.z.toFixed(0)} (mountain ${first.mountain}): counts ${first.score.toFixed(0)}, ${wall.length} faces, wants ${want}, carries ${chosen.length}`)
+    chosen.forEach((face, k) => {
+      of.carried++
+      traceFissure(mountains[face.mountain], face.mountain, 0, true, k === 0 ? 1 : between([TUNE.lesser, 0.8], next()), next, k === 0 && want > 1 && next() < TUNE.fork, null, face)
+    })
+  })
+  // And here and there one along the crest of a high shoulder.
+  mountains.forEach((m, mi) => {
+    const of = live[mi]
+    if (!of || of.next() < TUNE.flank) return
+    // The highest shoulder: where the ground stays up longest going out from the summit.
+    const shoulders = Array.from({ length: 16 }, (_, a) => {
+      const dx = Math.cos(a * TAU / 16), dz = Math.sin(a * TAU / 16)
+      let sum = 0
+      for (const r of [30, 60, 90, 130]) sum += h(m.x + dx * r, m.z + dz * r)
+      return { a: a * TAU / 16, score: sum / 4 + of.next() * m.rise * 0.12 }
+    }).sort((p, q) => q.score - p.score)
+    traceFissure(m, mi, shoulders[Math.floor(of.next() * 3)].a, false, of.carried ? between([TUNE.lesser, 1], of.next()) : 1, of.next, false, null, null)
   })
 
   function traceFissure(m: FissureMountain, mi: number, heading: number, flank: boolean, vigor: number, next: () => number, forks: boolean, branch: Branch | null, face: { x: number; z: number; top: { x: number; z: number } } | null): void {
@@ -504,7 +525,7 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
       const v = clamp(0.7 + 0.3 * Math.sin(d * 0.045 + q1) + 0.22 * Math.sin(d * 0.13 + q2) + 0.14 * Math.sin(d * 0.31 + q3), 0, 1)
       return v * smooth(0.02, 0.2, v)
     }
-    let shift = 0, at = 0, reached = -1, sheet: 0 | 1 = branch ? branch.sheet : 0, root = branch
+    let shift = 0, at = 0, reached = -1, sheet: 0 | 1 = branch ? branch.sheet : fam % 2 === 0 ? 0 : 1, root = branch
     const laid: Laid[] = []
     while (at < run.length - 2) {
       if (!run[at].open) { at++; continue }
@@ -562,6 +583,11 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
     // a branch and a stream would leave it on the same sheet.
     let source: Laid | null = null
     if (leaks) for (const l of laid) if (l.index !== forked && l.peak >= TUNE.leakHeat && (!source || l.peak > source.peak)) source = l
+    // Lava does not hang on a wall: only a source on ground under 45 degrees leaks.
+    if (source) {
+      const mid = source.pts[source.pts.length >> 1]
+      if (Math.hypot(h(mid.x + 6, mid.z) - h(mid.x - 6, mid.z), h(mid.x, mid.z + 6) - h(mid.x, mid.z - 6)) / 12 > 1) source = null
+    }
     if (source) {
       lines[source.index].kind = 'flow'
       const streams = Math.min(TUNE.streams[1], Math.floor(between([TUNE.streams[0], TUNE.streams[1] + 1], next())))
@@ -708,6 +734,9 @@ export interface FissureRead {
   distance: number
   /** Signed heat of that line there: above zero an open crack, below zero lava at the surface. */
   heat: number
+  /** The vector from the place to that line, metres on the map: exact beside a straight line however coarse the field. */
+  vx?: number
+  vz?: number
 }
 
 /** The filtered read the ground shader makes, at a world position. */
@@ -727,7 +756,7 @@ export function fissureAt(f: FireFissures, x: number, z: number, out: FissureRea
     }
     // The nearer line, measured from its own edge: the one the ground draws here.
     const distance = Math.max(Math.hypot(vx, vz), d - FISSURE_PHANTOM * cell), edge = distance - fissureHalfWidth(heat)
-    if (edge < best) { best = edge; out.distance = distance; out.heat = heat }
+    if (edge < best) { best = edge; out.distance = distance; out.heat = heat; out.vx = vx; out.vz = vz }
   }
   return out
 }
