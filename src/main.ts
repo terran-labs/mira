@@ -42,7 +42,7 @@ import { resolveInitialVehicleKind } from './vehicles/available'
 import { botCount, botsKeepCount } from './bots/params'
 import { CAMERA_MODE, camMode, ChaseCamera, normalizeCameraMode } from './core/ChaseCamera'
 import { linkCameraHold, type LinkCameraHold } from './core/linkCamera'
-import { readLinkStart } from './world/linkStart'
+import { readLinkStart, settleGeckoView } from './world/linkStart'
 import { canEditWorld, hostControls } from './ui/worldPermissions'
 import { flashSwitches, sunShadowsLine } from './core/flashSwitches'
 import { recordBlankFrames } from './core/blankFrames'
@@ -1139,12 +1139,18 @@ async function main(): Promise<void> {
     ufoSession?.cancel()
   }
   // The place it will ask for is looked for beforehand, in pieces, while the cover is still down.
-  shell.onSettleWorldArrival = () => !preparedArrival && linkHold ? sessionNetwork?.settleAsCoverLifts() : undefined
+  shell.onSettleWorldArrival = () => {
+    if (preparedArrival) return
+    const placement = linkHold ? sessionNetwork?.settleAsCoverLifts() : undefined
+    if (!linkStart.geckoVisit) return placement
+    return Promise.resolve(placement).then(() => terrain.prepareGeckoVisit?.())
+  }
   shell.onPrepareWorldArrival = () => {
     const first = !preparedArrival
     sessionNetwork?.finishArrivalPlacement()
     // A link's start may have been chosen before the plants were set out. They stand now, so it is asked for once more.
     if (first && linkHold) sessionNetwork?.placeAsCoverLifts()
+    if (first && linkStart.geckoVisit && linkHold?.posed) settleGeckoView(camera, environment, terrain)
     preparedArrival = true
     const restored = first && linkStart.orSaved(() => sessionResume?.restoreOnEntry(true) === true)
     const arrival = slot.current.body.translation()
