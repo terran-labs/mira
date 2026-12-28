@@ -401,10 +401,13 @@ export class ProceduralTerrain implements Terrain {
   private *faunaFlora(): Generator<SliceStep, Pick<WorldFaunaContext, 'plants' | 'grove' | 'asMade'>> {
     const now = this.sampler, look = Math.round(this.data.settings.look)
     if (look === LOOK_MIRE) {
-      const grottos = this.grottos.laid(), marsh = (plants: ReturnType<typeof mireSites>) => ({ grove: { grottos, plants, waterAt: this.openWaterIn,
-        cups: () => this.mireFlora?.cups, tiltAt: (x: number, z: number) => this.mireFlora?.tiltAt(x, z) } })
-      const here = marsh(mireSites(now, this.openWaterIn, grottos))
-      return { ...here, asMade: this.data.made ? marsh(mireLaid(now, this.openWaterIn, grottos)) : here }
+      const grottos = this.grottos.laid(), waterAt = this.openWaterIn
+      const plants = mireSites(now, waterAt, grottos)
+      // Only the live grove needs moving pads. Fresh callbacks would invalidate the original home on every stroke.
+      return {
+        grove: { grottos, plants, waterAt, cups: () => this.mireFlora?.cups, tiltAt: (x, z) => this.mireFlora?.tiltAt(x, z) },
+        asMade: { grove: { grottos, waterAt, plants: this.data.made ? mireLaid(now, waterAt, grottos) : plants } },
+      }
     }
     if (look !== 0) return { plants: (yield* this.glacialFlora.planSteps()).map(glacialFootprint) }
     const grottos = this.grottos.laid(), asMade = { plants: (yield* fireLaidSteps(now, { grottos })).map(fireFootprint) }
