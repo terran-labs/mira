@@ -759,18 +759,84 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
     })
   }
 
+  // One sheet of the field holds one line to a texel, so of two lines of a sheet within a texel and a half of each
+  // other only one can be drawn, and the other showed as a bright crack with a dark break in it (#898). The lesser one
+  // (by the heat of its hottest place; lava before any crack) gives way: it thins to nothing over `YIELD_TAPER` metres
+  // and ends like a crack. A stump of under `YIELD_STUMP` metres left beyond goes too. A line and what forks from it
+  // stay together, as above, and so does a branch's first stretch beside its trunk.
+  {
+    const SQUARE = 32, side = Math.ceil(size / SQUARE), squares = new Map<number, number[]>(), at: number[] = []
+    const square = (x: number, z: number): number => ((Math.floor((z + size / 2) / SQUARE) % side + side) % side) * side + (Math.floor((x + size / 2) / SQUARE) % side + side) % side
+    const rank = lines.map((l) => { let peak = 0; for (let s = 3; s < l.points.length; s += 4) peak = Math.max(peak, l.points[s]); return l.kind === 'flow' ? 2 + peak : peak })
+    // Every line's seen length as places at most 3 m apart.
+    lines.forEach((l, li) => {
+      const p = l.points
+      for (let s = 0; s + 4 < p.length; s += 4) {
+        const ex = p[s + 4] - p[s], ez = p[s + 6] - p[s + 2], parts = Math.max(1, Math.ceil(Math.hypot(ex, ez) / 3))
+        for (let k = 0; k <= parts; k++) {
+          const t = k / parts
+          if (p[s + 3] + (p[s + 7] - p[s + 3]) * t <= 0.05) continue
+          const x = p[s] + ex * t, z = p[s + 2] + ez * t, key = square(x, z)
+          let list = squares.get(key)
+          if (!list) squares.set(key, list = [])
+          list.push(at.length)
+          at.push(x, z, li)
+        }
+      }
+    })
+    const near = cell * 1.5
+    lines.forEach((l, li) => {
+      if (l.kind !== 'crack') return
+      const p = l.points
+      let gave = false, was = 0
+      for (let s = 0; s + 4 < p.length; s += 4) if (p[s + 3] > 0 || p[s + 7] > 0) was += Math.hypot(p[s + 4] - p[s], p[s + 6] - p[s + 2])
+      for (let s = 0, along = 0; s < p.length; s += 4) {
+        if (s > 0) along += Math.hypot(p[s] - p[s - 4], p[s + 2] - p[s - 2])
+        // At its fork a branch lies beside the next stretch of its trunk, which is on its own sheet: it would come loose.
+        if (p[s + 3] <= 0 || (l.parent >= 0 && along < near + YIELD_TAPER)) continue
+        let least = Infinity
+        for (let oz = -SQUARE; oz <= SQUARE; oz += SQUARE) for (let ox = -SQUARE; ox <= SQUARE; ox += SQUARE) for (const k of squares.get(square(p[s] + ox, p[s + 2] + oz)) ?? []) {
+          const other = at[k + 2], o = lines[other]
+          if (other === li || o.sheet !== l.sheet || rank[other] <= rank[li] || l.parent === other || o.parent === li) continue
+          least = Math.min(least, Math.hypot(wrapDelta(p[s], at[k], size), wrapDelta(p[s + 2], at[k + 1], size)))
+        }
+        if (least < near + YIELD_TAPER) { p[s + 3] *= smooth(near, near + YIELD_TAPER, least); gave = true }
+      }
+      if (!gave) return
+      // What is left of it in pieces: a piece shorter than a stump is not a crack any more, unless the line was short
+      // to begin with (a hairline) and keeps most of itself.
+      for (let s = 0, first = true; s < p.length;) {
+        if (p[s + 3] <= 0) { s += 4; continue }
+        let e = s, length = 0
+        while (e + 4 < p.length && p[e + 7] > 0) { length += Math.hypot(p[e + 4] - p[e], p[e + 6] - p[e + 2]); e += 4 }
+        // A branch's piece at its fork stays however short: it is what joins the branch to its trunk.
+        if (length < Math.min(YIELD_STUMP, was * 0.6) && !(first && l.parent >= 0)) for (let k = s; k <= e; k += 4) p[k + 3] = 0
+        first = false
+        s = e + 4
+      }
+    })
+  }
+
   const t2 = performance.now()
   const field = new Float32Array(FISSURE_SHEETS * n * n * 4)
   for (let sheet = 0; sheet < FISSURE_SHEETS; sheet++) rasterise(lines, n, size, sheet, field.subarray(sheet * n * n * 4, (sheet + 1) * n * n * 4))
   return { n, cell, size, field, lines, mountains, ms: [t1 - t0, t2 - t1, performance.now() - t2] }
 }
 
+/** A line that gives way to a hotter one of its sheet thins out over this many metres, and a piece left shorter than a stump goes. */
+const YIELD_TAPER = 10, YIELD_STUMP = 20
+
 /** The field for a set of lines: see the file note for what a texel holds. */
 function rasterise(lines: readonly FissureLine[], n: number, size: number, sheet: number, field: Float32Array): void {
   const cell = size / n, half = size / 2, reach = FISSURE_REACH_CELLS * cell
   for (let k = 0; k < n * n; k++) field[k * 4 + 3] = reach
   const wrapIdx = (i: number): number => i & (n - 1)
-  for (const line of lines) {
+  // Which line holds each texel (index + 1). Between two lines the hotter one keeps a texel it needs (lava that can be seen
+  // before any crack), whichever was written first and whichever is nearer: a faint line a metre nearer the texel's middle took
+  // it from a bright crack, which was then drawn with a dark break of one step's length (#898).
+  const holder = new Int32Array(n * n), need = cell * 1.5
+  for (let li = 0; li < lines.length; li++) {
+    const line = lines[li]
     if (line.sheet !== sheet) continue
     const sign = line.kind === 'flow' ? -1 : 1
     const p = line.points
@@ -798,11 +864,16 @@ function rasterise(lines: readonly FissureLine[], n: number, size: number, sheet
         const t = len2 > 0 ? clamp((px * ex + pz * ez) / len2, 0, 1) : 0
         const vx = ex * t - px, vz = ez * t - pz, d2 = vx * vx + vz * vz
         const k = (wrapIdx(jj) * n + wrapIdx(ii)) * 4
-        if (d2 >= field[k + 3] * field[k + 3]) continue
+        const nearer = d2 < field[k + 3] * field[k + 3], heat = p[s + 3] + (p[e + 3] - p[s + 3]) * t, was = holder[k >> 2]
+        if (was === 0 || was === li + 1) { if (!nearer) continue } else {
+          const rank = sign < 0 && heat > 0.05 ? 2 + heat : heat, held = field[k + 2] < -0.05 ? 2 - field[k + 2] : Math.abs(field[k + 2])
+          if (rank > held ? d2 >= need * need && !nearer : field[k + 3] < need || !nearer) continue
+        }
         const d = Math.sqrt(d2)
+        holder[k >> 2] = li + 1
         field[k] = vx; field[k + 1] = vz
         // Full heat near the line, none at the edge of what the field knows, so the read is smooth there.
-        field[k + 2] = sign * (p[s + 3] + (p[e + 3] - p[s + 3]) * t) * (1 - smooth(reach - 2 * cell, reach - cell, d))
+        field[k + 2] = sign * heat * (1 - smooth(reach - 2 * cell, reach - cell, d))
         field[k + 3] = d
       }
     }
