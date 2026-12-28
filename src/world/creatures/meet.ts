@@ -128,6 +128,8 @@ interface Found extends Place {
    * long as the animal stays over `MEET_LEAST`, and of all its starts the one whose picture holds them longest is taken (`companyIn`).
    */
   company?: number
+  /** On an upright phone the lens is for the one that is met: its `company` is in the picture only if it stands near, and the one the link names goes before any other that stands clear. */
+  uprightAlone?: true
   /** Its family's own ground, worked out only when a start is looked for. */
   about?(): MeetAbout
 }
@@ -629,14 +631,17 @@ const viewCost = (way: number, animal: Whereabouts, sun?: { x: number; z: number
     sun ? (1 - (Math.sin(way) * sun.x + Math.cos(way) * sun.z)) / 2 * SHADE : 0)
 /** What the side away from the vehicle's own camera costs a lens, whose view goes back there past the vehicle. */
 const FAR_SIDE = .4
+/** How many others its picture is to hold on a screen of that shape: three bears held together were a forest with a bear in it on a phone (28 December 2026). */
+const companyOf = ({ company = 0, uprightAlone }: Whereabouts, aspect: number): number => uprightAlone && aspect < 1 ? 0 : company
 /** How many times as far off as from one alone the lens is tried for an animal with its `company`. */
 const COMPANY_STEPS = [1, 1.3, 1.65, 2.05, 2.5] as const
 /** How far from an animal its lens stands, metres, the wanted distance first: for its share of the picture, with all its length in it. */
-function lensBacks({ tall = 0, long = 0, keep, lensDistance, company }: Whereabouts, aspect: number): readonly number[] {
+function lensBacks(animal: Whereabouts, aspect: number): readonly number[] {
+  const { tall = 0, long = 0, keep, lensDistance } = animal
   const small = tall < MEET_SMALL, whole = long / (2 * MEET_LENS * aspect * WIDEST), nearest = Math.max(whole, small || keep !== undefined ? MEET_NEAREST : 0)
   if (lensDistance !== undefined) return [Math.max(nearest, typeof lensDistance === 'number' ? lensDistance : lensDistance(aspect))]
   const backs = small ? SMALL_STEPS.map(step => nearest * step) : SHARES.map(share => Math.max(nearest, tall / (2 * MEET_LENS * share)))
-  if (company) return COMPANY_STEPS.map(step => backs[0] * step).filter((back, i) => i === 0 || tall / (2 * MEET_LENS * back) >= MEET_LEAST)
+  if (companyOf(animal, aspect)) return COMPANY_STEPS.map(step => backs[0] * step).filter((back, i) => i === 0 || tall / (2 * MEET_LENS * back) >= MEET_LEAST)
   return backs.filter((back, i) => i === 0 || back !== backs[i - 1] && (!small || tall / (2 * MEET_LENS * back) >= MEET_LEAST))
 }
 
@@ -744,7 +749,7 @@ const ONE_BACK = .9, ALL_BACKS = .5
  * off along a shelf is a fine first look beside one that shows its side. Not more than `atLeast` is given as 0.
  */
 function companyIn(ground: MeetGround, pose: MeetPose, animal: Whereabouts, aspect: number = MEET_ASPECT, atLeast = 0): number {
-  const { company = 0, looks, tall = 0 } = animal, size = ground.size, near = (d: number) => size ? wrapCoord(d, size) : d
+  const { looks, tall = 0 } = animal, company = companyOf(animal, aspect), size = ground.size, near = (d: number) => size ? wrapCoord(d, size) : d
   if (!company) return 1
   const times = looks?.length ? looks.filter((_, i) => i % JUDGED === 0) : [animal], [low, high] = wholeIn(aspect)
   let sum = 0
@@ -894,7 +899,7 @@ function watch(ground: MeetGround, spot: Place & { look: number }, animal: Where
           if (price >= (least?.price ?? limit)) continue
         }
         // Then the family: what is missing of it is one more part of the price, and is reckoned no further than the best so far.
-        if (animal.company) {
+        if (companyOf(animal, aspect)) {
           const room = (least?.price ?? limit) - price
           price += (1 - companyIn(ground, pose, animal, aspect, 1 - room / ALONE)) * ALONE
           if (price >= (least?.price ?? limit)) continue
@@ -1938,6 +1943,8 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
       }
     }
   }
+  /** On a phone the one that was asked for goes first, and is met wherever it stands clear. */
+  function itFirst(name: string): boolean { return name === animal && !!first.uprightAlone && (aspect ?? MEET_ASPECT) < 1 }
   /** One that lives among trees, or another of its family while boughs cover it: the one asked for, unless hardly any view of it is open. */
   function* inTheOpen(family: readonly string[]): Generator<SliceStep, Tried> {
     const all: { name: string; met: Whereabouts; open: number }[] = []
@@ -1946,9 +1953,9 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
       if (met) all.push({ name, met: name === animal ? met : grown(met), open: 0 })
     }
     if (all.length > 1) for (const one of all) { one.open = openViews(ground, lookedAt(one.name, one.met), aspect ?? MEET_ASPECT); yield }
-    if (all[0].open < OPEN_VIEWS) all.sort((a, b) => b.open - a.open)
+    if (all[0].open < OPEN_VIEWS) all.sort((a, b) => Number(itFirst(b.name)) - Number(itFirst(a.name)) || b.open - a.open)
     /** What is wrong with a picture, the worst first: none at all, one behind boughs, an animal's back. */
-    const wrong = (one: Tried) => (one.spot?.pose ? 0 : 4) + (one.covered > COVERED ? 2 : 0) + (one.turned > BACK ? 1 : 0)
+    const wrong = (one: Tried) => (one.spot?.pose ? 0 : 4) + (one.covered > COVERED ? 2 : 0) + (one.turned > BACK && !itFirst(one.name) ? 1 : 0)
     let top: Tried | undefined
     for (const { name, met } of all) {
       if (top && !wrong(top)) break
@@ -2025,7 +2032,7 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
           const met = name === animal ? at : grown(at), one = lookedAt(name, met), heading = Math.atan2(near(car.x - met.x), near(car.z - met.z)), distance = off(car, met)
           const spot: MeetSpot = { x: car.x, y: car.y, z: car.z, heading, look: heading - asideAt(distance, shape), distance, seen: true }, pose = watch(ground, spot, one, shape, which.crowd)?.pose
           if (!pose || off(pose, car) > SEAT_REACH) continue
-          const way = Math.atan2(near(pose.x - met.x), near(pose.z - met.z)), hidden = covers(one, pose), turns = worstOff(way, one) > BACK
+          const way = Math.atan2(near(pose.x - met.x), near(pose.z - met.z)), hidden = covers(one, pose), turns = worstOff(way, one) > BACK && !itFirst(name)
           const wrong = hidden > COVERED ? turns ? 2 : 1 + hidden : turns ? angleTo(way, one.looks![0]) / Math.PI : 0
           if (wrong >= least) continue
           least = wrong
