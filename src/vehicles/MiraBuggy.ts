@@ -23,6 +23,7 @@ import { buggyCornerDownforce } from '../../shared/previewParams'
 import { seaLevel } from '../world/seaLevel'
 import { atmosphereValue } from '../world/weather/params'
 import { BUGGY_EYE } from '../core/chaseStand'
+import { levelNumber, qualityLevel, resolvedQualityProfile } from '../core/quality'
 import type { Game } from '../core/Game'
 import { GROUP_TERRAIN, GROUP_VEHICLE, GROUP_WHEEL, RAPIER, WHEEL_CLIMB_GROUPS, WHEEL_GROUND_GROUPS, groups } from '../core/physics'
 import type { Terrain } from '../world/Terrain'
@@ -617,6 +618,14 @@ export class MiraBuggy extends Vehicle {
   /** The front-most tip of the cage: the bumper winch (issue 452). */
   override noseLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, 0.28, -1.96) }
   override towHitchLocal(out: THREE.Vector3): THREE.Vector3 { return out.set(0, 0.30, 1.96) }
+  /**
+   * On a computer from High up, as far as every other vehicle. It stopped at 20 m there, so the car just ahead
+   * floated over the ground (#1015). Phones keep the 14 m they had, and below High it casts none, as before.
+   */
+  protected override shadowReach(): number {
+    if (levelNumber(qualityLevel.value) < 3) return 0
+    return resolvedQualityProfile() === 'mobile' ? Math.min(14, super.shadowReach()) : super.shadowReach()
+  }
   readonly kind: 'buggy' | 'buggy-syn3h'
   /** The lower hull, below the roof (HULL_CUT). */
   readonly hull: RAPIER.Collider

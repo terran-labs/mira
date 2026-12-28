@@ -12,7 +12,7 @@ import { lodLevelMesh, type LodLevelMesh, lodWholeShape, putLod, uploadLod } fro
 import { lodEdge, LodField, LOD_REFERENCE_FOV, lodViewFactor, registerLodKind, solidMask } from '../lod/lodTransitions'
 import { shadowLight } from '../lowSunShadow'
 import { freezeMatrix } from '../staticMatrix'
-import { ditherThreshold } from './conifers/coniferImpostor'
+import { ditherThreshold } from '../lod/ditherThreshold'
 import { weatheredGranite, type GraniteForm } from './graniteBoulders/weathered'
 import { graniteMaterial } from './graniteBoulders/surface'
 import { terrainSnowHeight } from './alpineIce'

@@ -14,7 +14,7 @@ import { batchCurvePivot } from '../../curve'
 import { LEAF_TINT, SubsurfaceLighting, subsurfaceU } from '../surfaceLook'
 import { CONIFER_ALPHA_CUTOFF } from './coniferAtlas'
 import { barkUV, rootSoilUV } from './coniferAtlasPaint'
-import { ditherThreshold } from './coniferImpostor'
+import { ditherThreshold } from '../../lod/ditherThreshold'
 
 /** Bump strength for bark relief (three's bumpMap scale on the atlas's green channel). */
 export const BARK_RELIEF = 4

@@ -528,7 +528,15 @@ distance: plants, vehicles, creatures, structures, terrain and effects.
   share.
 - **Solid kinds get no screen mask on phones by default** until a device run shows what it costs.
   A mask discards pixels, which gives up some of the hidden surface removal a phone's GPU does
-  for free. Plants with leaf cutouts already discard.
+  for free. Plants with leaf cutouts already discard. Each kind needs its own run.
+- **Fire's lava stones were timed and stay without the mask on phones** (#1015, 26 December
+  2026), because it bought nothing we could see. A stone changes shape when it is about 20 pixels
+  across, and its two shapes share their points: in the phone view on an Apple chip, at noon, both
+  looked the same even a few metres from the camera. Pixel 11 Pro, Chrome 159 with WebGPU, High held
+  at render scale 1.25, heat status 1, standing with 234 small stones in view and none changing,
+  four readings of 30 s each way: 10.68 to 10.88 ms of GPU time without the mask, 10.81 with it.
+  Brought to one graphics clock, the medians differ by 0.15 ms. Driving was too short to settle a
+  difference. Near stones filling the screen, other levels and other phones were not measured.
 - **A new kind ships with its transition.** The change that adds it registers it and shows a
   clip of driving toward it at desktop and phone size.
 
@@ -553,6 +561,14 @@ That run came before the fuller middle and far shapes of the Tropic trees. Count
 220 trees of seed 751482 at High (24 December 2026), median and 95th percentile of the Tropic
 triangles submitted: a phone 52,468 (67,696) with the earlier level rule and shapes, 38,228 (66,112)
 now, because it changes shape closer in; desktop 146,712 (248,458) then, 199,766 (352,806) now.
+
+Timed afterwards with those shapes, on the same phone (Pixel 11 Pro, Chrome 158, WebGPU, High, seed
+751482, 24 December 2026, thermal status 1), four readings each: driving, 10.16 ms of GPU time a
+frame in v26.12.2408 and 10.88 with the new Tropic trees and plant shadows (`3bc9e5420`); standing,
+10.50 and 10.50. A second session with the fade off and on read 10.62 and 11.03 ms driving, 10.38 and
+10.37 standing. So of the 0.7 ms while driving, about 0.4 is the fade and about 0.3 the rest; the
+shares are rough. Every reading held 60 frames a second. Changes made after `3bc9e5420` have not been
+timed on a phone, and the reference phone has not been timed at all.
 
 **Creatures (owner approved, 24 December 2026, `#1065`; not yet enforced by a test).** An ordinary
 creature has at most 12,000 triangles near on desktop and 5,000 near on a phone, 3,000 in the middle
@@ -669,6 +685,14 @@ Moon 1 (15 December 2026, script count of generated geometry): 3,730 triangles a
 and 425 at LOD1 on average, against 10,566 for the shard scatter before; by family, a geode
 2,990 / 224, a cluster 258 / 96 and a quartz seam 489 / 96. Volcano chambers on cold worlds bake no glow, and on hot
 worlds the wall glow is limited to the ground near a magma pool; neither adds a draw.
+
+**Vehicle shadows (#1015, 27 December 2026; `src/vehicles/shadowFade.ts`).** On a computer the shadow of another
+player's vehicle dissolves over `lod.fadeSeconds` at the end of its reach, `vehicle.shadowFar`, and comes back the same
+way. While it leaves, each texel of the shadow map keeps or drops the vehicle by the shared screen threshold. A whole
+shadow uses the same shader, so none is built in play. On phones it still ends in one frame, because a mask on
+a solid shape has not been timed in a phone's shadow maps. From High up on a computer a Buggy casts as far as
+every other vehicle, where it stopped at 20 m; phones keep its 14 m. What the longer reach costs is not measured yet,
+planned for the night of 28 December.
 
 **Plant shadows (issue 1007, 24 December 2026; `light.plantShadowReach`; `src/world/terrain/plantShadows.ts`).** Plants do not
 cast from the shapes that are drawn. Each plant kind that casts has one instanced caster on a layer only the
