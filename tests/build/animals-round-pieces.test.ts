@@ -12,7 +12,8 @@ import { wrapCoord } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import { createCast, type CastHandle } from '../../src/world/creatures/cast'
 import { SEAT, type FlightPlan } from '../../src/world/creatures/flight/plan'
-import { sideTrip } from '../../src/world/creatures/plan'
+import { buildGrid, legOn, prepareReturns, sideTrip, type CreatureGroup } from '../../src/world/creatures/plan'
+import { drain } from '../../src/core/sliced'
 import { crossesWay, pathWays, piecesChanged, type Way } from '../../src/world/creatures/ways'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { applyPlanet } from '../../src/world/planets'
@@ -100,6 +101,40 @@ it('walks round a house on its way to somebody, though no round of theirs passes
   } finally { stand([]); setScatterKeepOutSource(null); cast.dispose() }
   expect(straight, 'ways through the place').toBeGreaterThan(1)
   expect(round, 'ways found round it').toBeGreaterThan(0)
+}, 60_000)
+
+/**
+ * The bug this catches: a stutter whenever Bigfoot steps off his line with a house anywhere in his wood. His ways home are worked
+ * out beforehand because there are a dozen to choose from at once; one house, wherever it stood, threw them all away.
+ */
+it('goes home by the way worked out beforehand, unless a house stands on it', () => {
+  const { cast } = world('alpine', 6), deer = cast.alpine!.creatures.groups[0].members[0], size = 2048
+  const { walk } = deer.spec.species, { scale } = deer.spec, stand = (pieces: KeepOut[]) => { setScatterKeepOutSource(() => pieces); piecesChanged(size) }
+  const meadow = (built: KeepOut[]) => {
+    const grid = buildGrid({ seed: 1, water: -100, ground: () => 0, clear: (x: number, z: number, r: number) => !builtOn({ built, size }, x, z, r) } as never, { home: { x: 0, z: 0, radius: 60 }, cell: 1, maxSlope: .4 })
+    const group = { id: 0, stops: [], cycle: 100, phase: 0, grid, members: [{ ...deer, legs: [], returns: undefined }] } as unknown as CreatureGroup
+    const line = sideTrip(group, 0, -40, 0, 1, 0, 40, 0)!
+    group.members[0].legs = [legOn(line, walk, scale, walk.speed, 0)]
+    drain(prepareReturns(group, 0))
+    return group
+  }
+  const home = (group: CreatureGroup) => sideTrip(group, 0, 0, 20, 1, 0, 40, 0)
+  const far = pieceAt({ x: -30, z: -30, radius: 0 }, size, 6), across = pieceAt({ x: 20, z: 10, radius: 0 }, size, 6)
+  try {
+    const group = meadow([]), was = home(group)!, field = [...group.members[0].returns!.values()][0]
+    expect(was, 'a way home over an open meadow').toBeDefined()
+    stand([far])
+    expect(home(group), 'a house elsewhere in the wood').toEqual(was)
+    // With no way left in what was worked out, whoever finds one has searched the ground for it.
+    field.cost.fill(Infinity)
+    expect(home(group), 'a search of the whole wood').toBeUndefined()
+    stand([across])
+    expect(home(meadow([])), 'a house on the way').toBeUndefined()
+    // Planned with the house there, the ways worked out go round it.
+    const round = home(meadow([across]))!
+    expect(round, 'a way round it').toBeDefined()
+    expect(crossesWay({ ...across, r: across.r - .5 }, pathWays(round, deer.spec.species.radius * scale), size)).toBe(false)
+  } finally { stand([]); setScatterKeepOutSource(null); cast.dispose() }
 }, 60_000)
 
 it('finds a home next door for an Alpine animal whose whole home is built over', () => {

@@ -381,7 +381,10 @@ export function* buildGridSteps(world: CreatureWorld, spec: GridSpec): Generator
 /** Metres round a piece within which it can turn a walk aside: the widest animal, and the room every way prefers. */
 const PIECE_REACH = 6
 const rounded = new WeakMap<Grid, { pieces: readonly KeepOut[]; grid: Grid }>()
-/** A round's ground with what players have built since on it, for a walk off the round. The ground itself where no piece is near. */
+/**
+ * A round's ground with what players have built since on it, for a walk off the round. The ground itself where no piece is near,
+ * or where the round was planned with every one of them: such a piece closed the ground it stands on (buildGridSteps).
+ */
 function besidePieces(g: Grid): Grid {
   const { pieces, size } = piecesStanding(), known = rounded.get(g)
   if (!pieces.length) return g
@@ -394,10 +397,15 @@ function besidePieces(g: Grid): Grid {
     const x2 = x + wrapDelta(k.x, k.x2, size), z2 = z + wrapDelta(k.z, k.z2, size), reach = k.r + PIECE_REACH
     const at = (v: number, from: number) => Math.max(0, Math.min(g.n, Math.floor((v - from) / g.cell)))
     const i1 = at(Math.max(x, x2) + reach + g.cell, x0), j1 = at(Math.max(z, z2) + reach + g.cell, z0)
+    const near: [cell: number, gap: number][] = []
+    let known = true
     for (let j = at(Math.min(z, z2) - reach, z0); j < j1; j++) for (let i = at(Math.min(x, x2) - reach, x0); i < i1; i++) {
       const cell = j * g.n + i, gap = Math.max(0, pieceGap(k, x0 + (i + .5) * g.cell, z0 + (j + .5) * g.cell, size) - k.r)
-      if (gap < g.clearance[cell]) (clearance ??= g.clearance.slice())[cell] = Math.min(clearance[cell], gap)
+      if (gap < g.cell * .75 && g.clearance[cell] > 0) known = false
+      if (gap < g.clearance[cell]) near.push([cell, gap])
     }
+    if (known) continue
+    for (const [cell, gap] of near) (clearance ??= g.clearance.slice())[cell] = Math.min(clearance[cell], gap)
   }
   const grid = clearance ? { ...g, clearance } : g
   rounded.set(g, { pieces, grid })
@@ -814,13 +822,15 @@ export function sideTrip(group: CreatureGroup, index: number, x: number, z: numb
     }
     return
   }
-  // Those ways back were worked out before anything was built here.
-  const home = g === planned ? member.returns?.get(goal) : undefined
+  const home = member.returns?.get(goal)
   let cells: number[] | undefined
   if (home) {
     if (!Number.isFinite(home.cost[from]) || home.cost[from] > most) return
     cells = []
     for (let k = from; k >= 0; k = home.next[k]) cells.push(k)
+    // Worked out before a piece stood on it, that way is closed. Looking for another would take the whole wood in one frame, and
+    // somebody who hides behind a tree asks for a dozen: whoever asks has other places to go, or stays on the round.
+    if (g !== planned && cells.some(k => k !== from && g.clearance[k] < need)) return
   }
   const found = cells ? undefined : drain(searchSteps(g, from, need, goal, most))
   // Straight there, or on a hillside by the way its round would go when straight is too steep.
