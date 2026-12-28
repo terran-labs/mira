@@ -12,6 +12,11 @@
  * spring ended under 23 m of ground. No stream that ran in the open before that pass may be under ground after it.
  * A road's fill can be a stream's bank as well: taken away, the water hangs in the air on that side. So a stream that
  * lay between two banks before that pass lies between two banks after it.
+ *
+ * And a third: a pool that ends in the air. Where a spring found no room for a full hollow its stream began to fall inside
+ * the pool's own rim. On Alpine 28 the pool then stood 19 m out over the stream, and on Tropic 751482 it lay 1.3 m above it.
+ * A pool and its stream are one water: the stream holds the pool's level until it is past the rim, and all round the
+ * rest of the rim there is ground.
  */
 import { afterAll, describe, expect, it } from 'vitest'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
@@ -21,6 +26,7 @@ import { type TerrainData, defaultPasses, generateTerrain } from '../../src/worl
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { drapedRivers, riverCrossing } from '../../src/world/water/falls'
 
 const WORLDS: Record<string, readonly number[]> = {
   volcanic: [1, 7, 417], desert: [1, 7, 17], alpine: [856324, 349433, 894493, 1, 7, 28], archipelago: [751482, 1, 17], ice: [12, 7, 1],
@@ -72,6 +78,7 @@ describe('streams start in open rock or in a real cave (#1383)', () => {
       for (const q of held) {
         expect(banked(ground, q, q.side, 5), `river ${q.river} lost its bank at ${q.x.toFixed(0)}, ${q.z.toFixed(0)}`).toBe(true)
       }
+      const lines = drapedRivers(data.lava, ground, data.settings.dry ? -Infinity : 0, true), crossing = riverCrossing(data.lava)
       for (const [i, r] of data.lava.rivers.entries()) {
         if (r.overflow || !r.source) continue
         for (const p of [r.source, ...r.points.slice(0, 4)]) for (const c of data.caverns ?? []) {
@@ -79,7 +86,16 @@ describe('streams start in open rock or in a real cave (#1383)', () => {
           toLocal(c, p.x, p.z, at)
           expect(planDistance(c, at.s, at.t), `river ${i} runs in a plain ${c.kind ?? 'cavern'} at ${p.x.toFixed(0)}, ${p.z.toFixed(0)}`).toBeGreaterThan(0)
         }
-        expect(ground.heightAt(r.source.x, r.source.z), `river ${i}: the bed under its spring`).toBeLessThan(r.source.surface)
+        const { x, z, radius, surface } = r.source
+        expect(ground.heightAt(x, z), `river ${i}: the bed under its spring`).toBeLessThan(surface)
+        // Below this the sea lies over the pool.
+        if (surface <= 0.02 && !data.settings.dry) continue
+        const past = lines[i].find(p => Math.hypot(p.x - x, p.z - z) > radius + 0.6)
+        expect(past && surface - past.y, `river ${i}: the step from its pool to its stream`).toBeLessThan(0.05)
+        for (let k = 0; k < 32; k++) {
+          const px = x + Math.cos(k * Math.PI / 16) * (radius + 1), pz = z + Math.sin(k * Math.PI / 16) * (radius + 1)
+          if (!crossing(px, pz)) expect(surface - ground.heightAt(px, pz), `river ${i}: its pool stands in the air at ${px.toFixed(0)}, ${pz.toFixed(0)}`).toBeLessThan(0.3)
+        }
       }
     }, 30_000)
   }
