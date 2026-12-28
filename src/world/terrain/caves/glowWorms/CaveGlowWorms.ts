@@ -248,6 +248,9 @@ export class CaveGlowWorms implements System {
     }
   }
 
+  /** A world whose caves hold none needs no shaders of one that stood behind the lobby (#1480). */
+  forgetLobbyWorld(): void { if (!this.hosts.length) this.dropMaterials() }
+
   private clear(): void {
     this.planning = null
     for (const colony of this.colonies.values()) this.drop(colony)
@@ -520,14 +523,18 @@ export class CaveGlowWorms implements System {
     glowWormUniforms.extra.value.w = lamps
   }
 
-  dispose(): void {
-    this.clear()
+  private dropMaterials(): void {
     for (const mesh of this.warm) { mesh.geometry.dispose(); retire(mesh) }
     this.warm = []
     this.material?.dispose()
     this.washMaterial?.dispose()
     this.material = null
     this.washMaterial = null
+  }
+
+  dispose(): void {
+    this.clear()
+    this.dropMaterials()
     this.scene.remove(this.group)
   }
 }

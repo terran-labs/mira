@@ -237,6 +237,11 @@ export interface CoveredWarm {
 }
 
 export interface System {
+  /**
+   * Before the first world of this page is prepared: let go of shader branches and shaders that only a world shown
+   * behind the lobby needed. Never called again: later, vehicles and gear are alive on the shaders they have (#1480).
+   */
+  forgetLobbyWorld?(): void
   /** Select world-specific materials under cover before gear checks its warm keys. */
   prepareEntryMaterials?(): void
   /** Prepare the nearest real body of each available kind before the remaining distance poses. */
@@ -1609,6 +1614,8 @@ export class Game {
   private applyingQuality = false
   private settlingQuality = false
   private preparingWorld = false
+  /** A world has been entered, or its preparation begun, on this page. A return to the lobby does not undo it. */
+  private worldPrepared = false
   /**
    * True while draws are made only to build shaders: a covered entry or a quality change behind its veil.
    * Environment draws the sun's shadow maps for these even with the sun down. A dark entry otherwise left every
@@ -1863,6 +1870,8 @@ export class Game {
       this.lobbyWarm.cancel()
       await this.lobbyWarm.pending
     }
+    if (!this.worldPrepared) for (const system of this.systems) system.forgetLobbyWorld?.()
+    this.worldPrepared = true
     for (const system of this.systems) system.prepareEntryMaterials?.()
     this.quality?.prepareForEntry?.()
     await this.takeEntryClimb()

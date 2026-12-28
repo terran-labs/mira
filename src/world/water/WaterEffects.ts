@@ -839,6 +839,7 @@ export class WaterEffects implements System {
   /** The meniscus, split view and droplets share this normally hidden lens mesh. */
   /** A climbed level: water and lava spray allocate for it before the preparation draw (spray.ts prepareClimb). */
   prepareClimb(){if(this.hasWaterNow())this.spray.prepareClimb();if(this.hasLavaNow())this.lavaSpray.prepareClimb()}
+  forgetLobbyWorld(){this.underwater.forgetLobbyWorld()}
   *precompileMeshes(){
     const hasW=this.hasWaterNow(),hasL=this.hasLavaNow()
     if(hasW||hasL)yield this.waterline.mesh

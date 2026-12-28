@@ -550,6 +550,17 @@ export class Volcanics implements System {
       blocked: (x, z) => nearCavern(data, x, z, 4),
     }, data.seed)
   }
+  /** A world without lava needs neither the stones nor the embers of one that stood behind the lobby (#1480). */
+  forgetLobbyWorld(): void {
+    if (this.flowsAreLava) return
+    this.banksEver = false
+    if (this.banksWanted) return
+    this.bankRocks?.dispose()
+    this.bankEmbers?.dispose()
+    this.bankRocks = null
+    this.bankEmbers = null
+    this.stonesFor = null
+  }
   /** True once this world has lava banks and lava.bankStyle has been on: the ground's shader then carries them. */
   get banksWanted(): boolean {
     return this.banksEver ||= this.banks.active && bankStyleNow() > 0

@@ -94,7 +94,7 @@ const medium: CameraMedium = { kind: null, depth: 0, amount: 0 }
 export function cameraMedium(): Readonly<CameraMedium> { return medium }
 
 /** Narrow seam on AlienSkyMesh: see src/world/sky/AlienSkyMesh.ts. */
-interface SkySeam { underwaterCamera: T.Camera | null; underwaterAmount: number; underwaterExtinction?: number; underwaterTint: { value: T.Vector3 }; underwaterShaftState?: { value: T.Vector2 }; sunDirection?: { value: T.Vector3 }; ensureLiquidMedia?: (needWater: boolean, needLava: boolean) => void }
+interface SkySeam { underwaterCamera: T.Camera | null; underwaterAmount: number; underwaterExtinction?: number; underwaterTint: { value: T.Vector3 }; underwaterShaftState?: { value: T.Vector2 }; sunDirection?: { value: T.Vector3 }; ensureLiquidMedia?: (needWater: boolean, needLava: boolean) => void; forgetLiquidMedia?: () => void }
 interface LightState {
   light: T.Light
   before: number
@@ -935,6 +935,14 @@ export class Underwater {
       return res
     })())
     }
+    this.takeWorldMedia()
+    this.installFogNode(this.waterInGraph, this.lavaInGraph, this.mireInGraph)
+    setLensCamera(game.camera)
+  }
+
+  /** What this world's air needs in its shaders, whatever an earlier world needed. */
+  private takeWorldMedia(): void {
+    const { game, terrain } = this
     const initDry = Number(params.get('terrain.dry')?.value ?? 0) > 0
     const initSeaKind = Number(params.get('world.seaKind')?.value ?? 1)
     const initKind = Number(params.get('terrain.kind')?.value ?? 1)
@@ -947,8 +955,18 @@ export class Underwater {
     this.lavaInGraph = (!initDry && (initSeaKind === 0 || initKind === 0)) || initCamKind === 'lava'
     this.mireInGraph = this.waterInGraph && initLook === MIRE_LOOK && waterMireNightGlow.value > 0
     this.marshMistInGraph = initLook === MIRE_LOOK
-    this.installFogNode(this.waterInGraph, this.lavaInGraph, this.mireInGraph)
-    setLensCamera(game.camera)
+  }
+
+  /**
+   * Behind the lobby another world may have stood, and a world's settings arrive one after another: a dry volcanic one
+   * is wet for a moment. Water and lava seen then stayed in the air of every shader of a dry world (#1480).
+   */
+  forgetLobbyWorld(): void {
+    const { waterInGraph, lavaInGraph, mireInGraph, marshMistInGraph } = this
+    this.takeWorldMedia()
+    if (waterInGraph !== this.waterInGraph || lavaInGraph !== this.lavaInGraph || mireInGraph !== this.mireInGraph || marshMistInGraph !== this.marshMistInGraph) this.rebuildAir()
+    this.skySearch = 0
+    this.findSky()?.forgetLiquidMedia?.()
   }
 
   private ensureMediaInGraph(needWater: boolean, needLava: boolean, needMire: boolean) {
@@ -963,7 +981,11 @@ export class Underwater {
     this.waterInGraph = nextWater
     this.lavaInGraph = nextLava
     this.mireInGraph = nextMire
-    this.installFogNode(nextWater, nextLava, nextMire)
+    this.rebuildAir()
+  }
+
+  private rebuildAir(): void {
+    this.installFogNode(this.waterInGraph, this.lavaInGraph, this.mireInGraph)
     const seen = new Set<T.Material>()
     this.game.scene.traverse((obj) => {
       const m = (obj as { material?: T.Material | T.Material[] }).material

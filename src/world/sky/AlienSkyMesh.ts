@@ -1183,6 +1183,8 @@ export class AlienSkyMesh extends Mesh {
   /** Latch water/lava support if Underwater enters an inland lake/lava pool on a dry preset. */
   private latchedLiquidMode = 0
   ensureLiquidMedia: (needWater: boolean, needLava: boolean) => void = () => {}
+  /** Drop what earlier worlds latched and keep what this one needs. Rebuilds the sky's shader if that is less. */
+  forgetLiquidMedia: () => void = () => {}
 
   readonly orbitMap = new DataTexture(new Uint8Array(64 * 64 * 4), 64, 64)
   private readonly orbitTile = uniform(new Vector3())
@@ -2605,6 +2607,10 @@ export class AlienSkyMesh extends Mesh {
       const next = this.latchedLiquidMode | (needLava ? 1 : 0) | (needWater ? 2 : 0)
       if (next === this.latchedLiquidMode) return
       this.latchedLiquidMode = next
+      syncSkyTier()
+    }
+    this.forgetLiquidMedia = () => {
+      this.latchedLiquidMode = 0
       syncSkyTier()
     }
     this.updateViewLut = (renderer: WebGPURenderer) => {
