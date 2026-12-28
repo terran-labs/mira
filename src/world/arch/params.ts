@@ -80,7 +80,7 @@ export function archDestinations(currentRecipe: string | null | undefined, home?
     if (LOBBY_ORBIT_HIDDEN.has(planet.id) || planet.id === here) continue
     // The way back shows the world the player left, not the public one of the same kind.
     if (planet.id === homeRecipe && home && Number.isFinite(home.seed)) {
-      out.push({ recipe: planet.id, seed: home.seed, ...(home.spaceBases !== undefined ? { spaceBases: home.spaceBases } : {}) })
+      out.push({ ...home, recipe: planet.id })
     } else out.push({ recipe: planet.id, seed: canonicalSeed(planet.id) })
   }
   return out

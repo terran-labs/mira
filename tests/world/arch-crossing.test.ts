@@ -18,7 +18,7 @@ import * as THREE from 'three'
 import {
   applyCarry, archDestinationRoom, archHomeWorld, archReach, archSideOf, captureCarry, checkArchCrossing, createPlateStepper, inArchDoorway, secondsToArch,
 } from '../../src/world/arch/archCrossing'
-import { createWorldEntry } from '../../src/core/worldEntry'
+import { createWorldEntry, seatAfterRebuild } from '../../src/core/worldEntry'
 import { RoomBuild } from '../../src/build/roomBuild'
 import { archHour, archSun } from '../../src/world/arch/archClock'
 import { archWorldSettings } from '../../src/world/arch/archGround'
@@ -295,9 +295,11 @@ describe('the room an arch leads to', () => {
     }
   })
   it('takes a private home back to its own ground, not a public world\'s', () => {
-    const home = { recipe: 'desert', seed: 424242, spaceBases: 0 }
-    const kept = archHomeWorld(archDestinationRoom('friday-night', 'desert', 'ice')!.room, { recipe: 'ice', seed: 7, spaceBases: 2 }, home)
-    expect(archWorldSettings(kept!).spaceBases).toBe(0)
+    const home = { recipe: 'desert', seed: 424242, nameSeed: 909, spaceBases: 0 }
+    const kept = archHomeWorld<ArchDestination>(archDestinationRoom('friday-night', 'desert', 'ice')!.room, { recipe: 'ice', seed: 7, spaceBases: 2 }, home)
+    const back = archDestinations('ice', kept).find(d => d.recipe === home.recipe)!
+    expect(back).toEqual(home)
+    expect(archWorldSettings(back).spaceBases).toBe(0)
   })
   it('leads nowhere for a world it does not know', () => {
     expect(archDestinationRoom('friday-night', 'alpine', 'nowhere')).toBeNull()
@@ -657,6 +659,31 @@ describe('the sequence', () => {
     transit.cancel()
     world = 'a deliberate pick'
     expect(entered(transit.releasedHere)).toBe(true)
+  })
+
+  it('keeps driving when a late public welcome replaces the pictured planet after the room wait', () => {
+    let planet = 'ice|preview'
+    const entered = createWorldEntry(() => planet)
+    const { state, transit, step } = rig({ room: () => 'public-ice' })
+    step(); step()
+    state.swapped = state.groundReady = true
+    transit.onGround()
+    runFrames(step, ARCH_ROOM_WAIT_MS + 200)
+    expect(transit.arriving).toBe(false)
+    step(0.2)
+    const at = state.pos.clone(), speed = state.lin.clone()
+    state.roomReady = true
+    expect(transit.claimArrival()).toBe(true)
+    planet = 'ice|another name and seed'
+    const vehicle = {
+      zorb: { active: false }, restHeight: () => 1,
+      body: { translation: () => state.pos, rotation: () => state.rot },
+      liftBy: (rise: number) => { state.pos.y += rise },
+    } as unknown as Parameters<typeof seatAfterRebuild>[0]
+    const terrain = { heightAt: flat(at.y + 2), spawnPoint: () => { throw Error('second arrival') } }
+    seatAfterRebuild(vehicle, terrain, entered(transit.releasedHere), 0)
+    expect(state.pos.y).toBeGreaterThan(at.y + 2)
+    expect([state.pos.x, state.pos.z, state.lin]).toEqual([at.x, at.z, speed])
   })
 
   it('never holds a vehicle past the limit, whatever fails to happen', () => {

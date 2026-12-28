@@ -26,7 +26,7 @@ import { lobbyTwinsEnabled } from './core/twinPreview'
 import { privateTwinURL } from './ui/galaxy/privateTwinInvite'
 import { createNewWorldForMe } from './ui/galaxy/newWorldForMe'
 import { PublicPreviews, canonicalNameSeed, joinRoom, namesItsOwnWorld, proposesNamedAlpine, publicRoomFor } from './core/publicWorlds'
-import { PUBLIC_EMPTY_MS, createdPublicRoom, exactPublicRoom, publicRoomAddress } from '../shared/publicRooms'
+import { type PublicPlanetSeeds, PUBLIC_EMPTY_MS, createdPublicRoom, exactPublicRoom, publicRoomAddress } from '../shared/publicRooms'
 import { createPublicWorld, publicWorldClaim, resolvePublicWorldLink } from './net/publicWorlds'
 import { twinWorldCode } from './ui/galaxy/twinActions'
 import { ParallelUniverses, gameOnScreen, holdVeil, moveVeilLine, nextPlanetLine } from './ui/parallelUniverse'
@@ -1315,7 +1315,8 @@ async function main(): Promise<void> {
   }
   // ---- World arch (#993): the crossing. Everything below to the matching end mark. ----
   // The private home world left by the arch, remembered across further crossings (archHomeWorld).
-  let archHome: ArchDestination | null = null
+  type ArchHome = ArchDestination & PublicPlanetSeeds
+  let archHome: ArchHome | null = null
   // That world's clock as it was read there: with it the hour in its room is known from anywhere.
   let archHomeDay: { hour: number; epoch: number; length: number } | null = null
   /** The hour of day a driver who crossed to `destination` now would find there, and brings to an empty room. */
@@ -1323,8 +1324,8 @@ async function main(): Promise<void> {
     archHome && archHomeDay && archHome.recipe === destination.recipe && archHome.seed === destination.seed
       ? hourAt(archHomeDay.hour, archHomeDay.epoch, archHomeDay.length, dayNow())
       : archHour(destination, dayNow())
-  const archHomeNow = (): ArchDestination | null =>
-    joinedRoom ? archHomeWorld<ArchDestination>(joinedRoom, { recipe: currentPlanet().id, seed: worldSeed.value, spaceBases: worldSpaceBases.value }, archHome) : null
+  const archHomeNow = (): ArchHome | null =>
+    joinedRoom ? archHomeWorld<ArchHome>(joinedRoom, { recipe: currentPlanet().id, seed: worldSeed.value, nameSeed: worldNameSeed.value, spaceBases: worldSpaceBases.value }, archHome) : null
   // The arch itself: the monolith, its far view and which world it shows. With `world.arch` off there is none.
   archSlot.make = ({ WorldArch }) => new WorldArch({
     game, terrain,
