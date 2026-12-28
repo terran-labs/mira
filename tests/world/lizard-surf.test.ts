@@ -402,8 +402,19 @@ describe('Surfing a fallen paddle leaf',()=>{
         expect(o.sample(time,cycle,decision)).toEqual(home)
         expect(o.sample(time,cycle,o.lay)).toEqual(home)
       }
-      expect(o.sample(t+3,cycle,decision)!.handling.ride).toBe(0)
-      expect(o.sample(t+3,cycle,decision)!.handling.hold).toBe(1)
+      // The lift takes place while Rust is still. The leaf must be
+      // raised by the first step and stay up all the way to the foot.
+      let walked=false
+      for (let time=t;time<o.back;time+=1/30) {
+        const trip=o.sample(time,cycle,decision)!
+        if (trip.move.speed===0) continue
+        expect(trip.move.speed).toBeGreaterThan(0)
+        walked=true
+        expect(trip.handling.ride).toBe(0)
+        expect(trip.handling.hold).toBe(1)
+        expect(trip.handling.grip).toBe(1)
+      }
+      expect(walked).toBe(true)
     } finally {
       resetCreatureEvents()
       setCreatureRoom(undefined)
