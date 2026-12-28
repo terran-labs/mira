@@ -141,6 +141,10 @@ describe('no solid appears around a vehicle', () => {
     expect(floorsToKeep(tower, without, parked(8, floor + STOREY), 0), 'on the floor that goes').toEqual([])
     expect(floorsToKeep(tower, there, parked(8), 0), 'the upper one goes').toEqual([])
     expect(floorsToKeep(tower, tower, parked(8), 0)).toEqual([])
+    // A hangar's hall is wider than its roof counts as, and the columns of a deck on the roof stand past that.
+    const hangar = piece({ id: 4, k: 'hangar', x: 0, y: 30, z: 0, r: 0, s: 1, g: 1 }), roof = piece({ id: 5, k: 'terrace', x: 0, y: 30 + STOREY, z: 0, r: 0, s: 1, g: 0 })
+    expect(floorsToKeep([hangar, roof], [roof], [{ x: -2.9, y: 31.05, z: 8.9 }], 0)).toEqual([hangar])
+    expect(floorsToKeep([hangar, roof], [roof], [{ x: -2.9, y: 31.05, z: 40 }], 0)).toEqual([])
   })
 
   it('counts a foundation skirt out to its foot on the downhill side, and not the uphill side', () => {

@@ -111,6 +111,14 @@ describe('what is solid in what a player built', () => {
     expect(low(piece(1, 'pad', 0, 0, 0), dome)).toEqual(alone)
   })
 
+  it.each([['alone', 0], ['on a plaza', 10.25]])('a turned terrace has its columns turned the same way %s', (_, floor) => {
+    const r = Math.PI / 2, low = { ...piece(2, 'terrace', 0, floor, 0, floor ? 0 : 1), r }, solid = built(...(floor ? [piece(1, 'plaza', 0, 10, 0)] : []), low)
+    for (let i = 0; i < 5; i++) {
+      const a = (i + 0.5) * Math.PI * 2 / 5, x = Math.cos(a) * 13 * 0.72, z = Math.sin(a) * 13 * 0.72
+      expect(on(solid, x * Math.cos(r) + z * Math.sin(r), floor, z * Math.cos(r) - x * Math.sin(r)), `column ${i}`).toBe(true)
+    }
+  })
+
   it('a pad on a foundation: on it is a place to be, the ground it buried is not', () => {
     // A pad 10 m above the ground it stands on: its foundation skirt closes in that ground.
     const pad = built(piece(1, 'pad', 0, 10, 0))

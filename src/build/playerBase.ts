@@ -616,7 +616,9 @@ function movePrimitive(p: ArchPrimitive, dx: number, dy: number, dz: number, yaw
     case 'skybridge': return { ...p, from: point(p.from), to: point(p.to) }
     default: {
       const [x, y, z] = point([p.x, p.y, p.z])
-      return { ...p, x, y, z, yaw: ((p as { yaw?: number }).yaw ?? 0) + yaw } as ArchPrimitive
+      // The corners and columns of a round floor are counted from x towards z (meshBuilder.ts emitDeck), the other way from a turn.
+      const by = p.kind === 'deck' || p.kind === 'plinth' ? -yaw : yaw
+      return { ...p, x, y, z, yaw: ((p as { yaw?: number }).yaw ?? 0) + by } as ArchPrimitive
     }
   }
 }

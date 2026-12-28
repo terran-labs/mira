@@ -140,7 +140,9 @@ export function floorsToKeep(standing: readonly BuildPiece[], next: readonly Bui
   const gone = standing.filter(p => !wanted.has(mark(p)) && !risen.has(p) && pieceTops(p).length)
   if (!gone.length) return []
   const decks = next.filter(p => pieceKind(p.k)?.columns && there.has(mark(p)))
-  return gone.filter(p => drivers.some(v => decks.some(d => underColumns(d, v, next, size) && !underColumns(d, v, [...next, p], size))))
+  // Anywhere under it, out to the walls of a hangar whose roof is narrower: a floor kept once too often costs nothing.
+  return gone.filter(p => drivers.some(v => fromDriver(p, v, size) <= pieceRadius(p) + VEHICLE_MARGIN && decks.some(d =>
+    underColumns(d, v, next, size) && pieceTops(p).some(t => t.y > v.y && t.y < d.y + 1))))
 }
 
 /**
