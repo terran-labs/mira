@@ -251,7 +251,7 @@ describe('a link to an animal', () => {
       // Mars has no globe. A plain link must either open a card or take the visitor straight there.
       const cards = lobbyOrbitPlanets().map(p => cleanRecipeId(p.id))
       for (const name of MEET_ANIMALS) if (MEET[name].planet === planet && !cards.includes(planet)) {
-        const link = readLinkStart(new URLSearchParams({ meet: name }))
+        const link = readLinkStart(new URLSearchParams({ meet: name }), undefined, false, () => 0)
         expect(link.direct?.planet, `${name} has no way in`).toBe(planet)
       }
       const { fauna } = worldOf(planet)
@@ -615,7 +615,7 @@ describe('a link to an animal', () => {
             const terrain = { size, wrapSize: size, meetStart: (animal: string, aspect?: number, others?: LinkWorld['others'], slot?: number) =>
               meetReply(animal, (t, who = animal) => fauna!.whereabouts(who, t), now, set ? ground : { ...ground, clear: open }, aspect, others, slot) }
             const ask = (slot: number, others: { x: number; y: number; z: number }[], lifting: boolean): LinkWorld => ({ terrain, opens: false, setHour() {}, aspect: 1.6, planet, others, slot, lifting })
-            const links = Array.from({ length: 12 }, () => readLinkStart(new URLSearchParams(`planet=${planet}&meet=${name}`), () => {}))
+            const links = Array.from({ length: 12 }, () => readLinkStart(new URLSearchParams(`planet=${planet}&meet=${name}`), () => {}, false, () => 0))
             const first = links.map((link, slot) => link.take(ask(slot, [], false))!.position)
             const blocked = (p: { x: number; z: number }) => !ground.clear!(p.x, p.z, 2.6)
             // A soil change can leave every provisional spot clear. On the last Fire visit,

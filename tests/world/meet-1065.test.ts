@@ -19,7 +19,7 @@ import { canonicalSeed, joinRoom } from '../../src/core/publicWorlds'
 import { RESUME_KEY, ResumeSession } from '../../src/core/resume'
 import { applyStartWorld } from '../../src/core/startWorld'
 import { params, worldSeed } from '../../shared/params'
-import { linkHour, readLinkStart, type LinkWorld } from '../../src/world/linkStart'
+import { LINK_WAIT, linkHour, readLinkStart, type LinkWorld } from '../../src/world/linkStart'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
@@ -159,6 +159,61 @@ describe('the link', () => {
     await Promise.all([left, moved.look({ ...world(() => start, [], false), terrain }, false)])
     expect(hours).toEqual([])
   })
+
+  // On a phone the bears' last look took 4.6 s, was thrown away for its age, and was made again in one frame (27 December 2026).
+  it('keeps a slow last look, and looks again only for an animal that has long walked on', async () => {
+    let now = 0
+    const asked = vi.fn(), terrain: LinkWorld['terrain'] = { size: 2048, wrapSize: 2048, *meetSteps() { asked(); for (let i = 0; i < 10; i++) { now += 40; yield } return start } }
+    const here = { ...world(() => start, [], false), terrain }, link = readLinkStart(new URLSearchParams('meet=yeti'), () => {}, false, () => now)
+    expect(link.take(here)).toBe(start)
+    for (const [later, times] of [[2900, 1], [3100, 2]] as const) {
+      asked.mockClear()
+      await link.look({ ...here, lifting: true }, true)
+      now += later
+      expect(link.again({ ...here, lifting: true })).toBe(start)
+      expect(asked, `${later} ms after it was over`).toHaveBeenCalledTimes(times)
+    }
+  })
+
+  it('never holds the entry cover for longer than its time, however long the search is', async () => {
+    let now = 0, asks = 0
+    // The first `good` questions are answered at once, the next one never.
+    const open = (good: number, opens = true) => {
+      const said: string[] = [], began = now
+      asks = 0
+      const terrain: LinkWorld['terrain'] = { size: 2048, wrapSize: 2048, *meetSteps() { if (asks++ < good) return start; for (;;) { now += 30; yield } } }
+      const here = { ...world(() => start, [], opens), terrain }, link = readLinkStart(new URLSearchParams('meet=yeti'), line => { said.push(line) }, false, () => now)
+      return { link, here, said, took: () => now - began }
+    }
+    const over = LINK_WAIT + 60
+    // Nothing found: the pad, and nobody looks again.
+    const none = open(0)
+    await none.link.look(none.here, false)
+    expect(none.link.take(none.here)).toBeUndefined()
+    expect(none.link.look({ ...none.here, lifting: true }, true)).toBeUndefined()
+    expect(none.link.again({ ...none.here, lifting: true })).toBeUndefined()
+    expect(none.link.take(none.here)).toBeUndefined()
+    expect([asks, none.took() <= over, none.said.at(-1)]).toEqual([1, true, expect.stringContaining('starting at the pad')])
+    // The place for the hour was found, the visitor's own was not. Asked for in one go it ends as soon.
+    const some = open(2)
+    expect(some.link.take(some.here)).toBe(start)
+    expect([asks, some.took() <= over, some.said.at(-1)]).toEqual([3, true, expect.stringContaining('best place so far')])
+    // The start is there and the last look does not end: they stay where they are.
+    const last = open(1, false)
+    expect(last.link.take(last.here)).toBe(start)
+    await last.link.look({ ...last.here, lifting: true }, true)
+    expect(last.link.again({ ...last.here, lifting: true })).toBeUndefined()
+    expect([asks, last.took() <= over]).toEqual([2, true])
+    // Nor for a piece that waits for an answer that never comes.
+    vi.useFakeTimers()
+    try {
+      const stuck = readLinkStart(new URLSearchParams('meet=yeti'), () => {}), waits = { ...none.here, terrain: { size: 2048, wrapSize: 2048, *meetSteps() { yield new Promise<void>(() => {}); return start } } as LinkWorld['terrain'] }
+      const lifted = vi.fn(), look = stuck.look(waits, false)!.then(lifted)
+      await vi.advanceTimersByTimeAsync(LINK_WAIT + 50)
+      expect(lifted).toHaveBeenCalled()
+      await look
+    } finally { vi.useRealTimers() }
+  })
 })
 
 describe('on Glacial', () => {
@@ -191,7 +246,7 @@ describe('on Glacial', () => {
 
   /** The visit a link makes, by the code the game runs. */
   const visit = (at: typeof worlds[number], animal: MeetAnimal, aspect: number, time?: number) => {
-    const lines: string[] = [], link = readLinkStart(new URLSearchParams(`meet=${animal}${time === undefined ? '' : `&time=${time}`}`), line => lines.push(line))
+    const lines: string[] = [], link = readLinkStart(new URLSearchParams(`meet=${animal}${time === undefined ? '' : `&time=${time}`}`), line => lines.push(line), false, () => 0)
     const start = link.take({
       terrain: { size: at.size, wrapSize: at.size, meetStart: (name, shape) => meetReply(name, (t, who = name) => at.family.whereabouts!(who, t), T, at.ground, shape) },
       // An hour that is set is anchored at now, as the game's own clock does it (`bindDayClock`).
