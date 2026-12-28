@@ -132,7 +132,6 @@ interface Built {
   /** Untrimmed redwood cards transferred by the worker for the first bake only. */
   picture?: RawMesh
   flatShadow?: THREE.BufferGeometry
-  desktopPine?: THREE.BufferGeometry
   base: THREE.BufferGeometry; detail: THREE.BufferGeometry | null; radius: number; centerY: number
   /** Tight horizontal bounding radius and vertical span at unit scale, for exact shadow-reach culling (#1193). */
   horizRadius: number; minY: number; maxY: number; top: number
@@ -416,9 +415,8 @@ export class ConiferForest {
       const detail = make(v.detail ?? v.base, material, v.detail ? Math.min(n, 48) : 1, `Conifer ${i} detail`, false)
       detail.userData.coniferDetail = true
       this.hero.push(detail)
-      const pine = !mobile && CONIFER_VARIANTS[i].form === 'sierraPine'
-      const base = pine ? v.desktopPine ??= desktopPineShoots(v.base) : v.base
-      this.mid.push(make(base, material, n, `Conifer ${i} base`, false))
+      // Use the original pine crown so motion vectors fit the WebGPU inputs (#1493).
+      this.mid.push(make(v.base, material, n, `Conifer ${i} base`, false))
       const fir = ['fir', 'old', 'young', 'hemlock'].includes(CONIFER_VARIANTS[i].form)
       const caster = mobile && fir && n ? v.flatShadow ??= flatSprays(v.base) : v.base
       this.midShadow.push(make(caster, material, n, `Conifer ${i} base shadow`, true))

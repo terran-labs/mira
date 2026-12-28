@@ -587,6 +587,8 @@ another 2 m cell. Beside Trade Wind Harbour's 58 pieces it takes 0.09 ms at the 
 percentile and 2.4 ms at worst over 2,500 redraws (Node on the Nexus Mac, an M3 Ultra busy with other jobs,
 25 December 2026). The read's cost under water, and any of this on a phone, is not measured yet.
 
+**Desktop pine fallback (#1493).** The middle mesh uses the original crown without widening its shoots so the tree and its motion vectors fit within WebGPU's vertex limits.
+
 **Alpine redwoods (#1044, 24 December 2026).** Measured from the generated meshes at
 unit scale. Each cell gives triangles / vertices. Near includes the middle mesh and
 its extra detail. The game bakes the middle mesh for the distant picture. Only mature
