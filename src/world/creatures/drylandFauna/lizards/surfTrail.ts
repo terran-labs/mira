@@ -2,6 +2,7 @@ import * as T from 'three/webgpu'
 import { uploadChanged } from '../../../../fx/updateRanges'
 import { groundColour } from '../../../../vehicles/effects/groundTone'
 import { GROUND_SHADE_ORDER } from '../../groundShade'
+import { keepsake } from '../../keepsakes'
 import type { WorldFaunaContext } from '../../worldFauna'
 import { scenery, type Ground } from '../../worldFauna/sculpt'
 import { world, type Site } from './habitat'
@@ -37,8 +38,8 @@ export function surfTrail(top:T.Group,ground:Ground,mobile:boolean,drawn:WorldFa
   g.setAttribute('position',points)
   g.setAttribute('color',colours)
   g.setIndex(indices)
-  const mat=scenery(new T.MeshStandardNodeMaterial({vertexColors:true,transparent:true,roughness:1,
-    depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1}),mobile)
+  const mat=keepsake('leaf track',()=>scenery(new T.MeshStandardNodeMaterial({vertexColors:true,transparent:true,roughness:1,
+    depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1}),mobile))
   mat.name='Loose sand at the lip of a leaf track'
   const mesh=new T.Mesh(g,mat)
   mesh.name='Leaf tracks'

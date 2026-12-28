@@ -91,6 +91,9 @@ function bedHeight(site:Site,cell:number,size:number,height:(x:number,z:number)=
   return Math.min(high,Math.max(low,site.y))
 }
 
+/** Least distance between two courts, metres. */
+export const COURTS_APART=48
+
 const room={id:'sandstone',bands:[
   {y0:-.4,y1:2.35,hx:0,hz:0,hr:1,sx:0,sz:0,sr:0},
 ]}
@@ -289,7 +292,7 @@ export function* territories(ctx:Habitat) {
   const choices=[...best.values()].sort((a,b)=>Number(a.gap>3)-Number(b.gap>3) ||
     Number(b.pond===before?.pond)-Number(a.pond===before?.pond) || a.cost-b.cost)
   for (const {site} of choices) {
-    if (sites.some(s=>Math.hypot(s.x-site.x,s.z-site.z)<48)) continue
+    if (sites.some(s=>Math.hypot(s.x-site.x,s.z-site.z)<COURTS_APART)) continue
     const slot=sites.length===0 ? 0 : 1
     sites.push({...site,slot,seed:seeds[slot]})
     if (sites.length===2) break

@@ -8,6 +8,7 @@ import { DESERT_SHADOWS } from '../../../terrain/biomeFlora/biomeFloraMaterial'
 import { chainShape } from '../../../terrain/plantChain'
 import type { SpringPlantSite } from '../../../terrain/astraFloraPhysics'
 import { desertPlantReach } from '../../../terrain/biomeFlora/biomeFloraForest'
+import { keepsake } from '../../keepsakes'
 import type { Ground } from '../../worldFauna/sculpt'
 import { paddleSkin, sheathGrid } from './paddleSkin'
 import type { Fan } from './grove'
@@ -172,9 +173,10 @@ function fanShape(g:T.BufferGeometry) {
   return chainShape(points,top,2,2)
 }
 
-export function paddleBed(top:T.Group,fans:Fan[],size:number,h:Ground,mobile:boolean) {
-  const skins=[paddleSkin(true,mobile),paddleSkin(false,mobile)]
-  const capacity=Math.max(1,fans.length*8) // six blades, one loose and one stock
+/** `fans` may lose plants, and get them back, while the bed stands (settled.ts): `most` is how many it ever holds. */
+export function paddleBed(top:T.Group,fans:readonly Fan[],size:number,h:Ground,mobile:boolean,most=fans.length) {
+  const skins=[true,false].map(near=>keepsake('paddle '+near,()=>paddleSkin(near,mobile)))
+  const capacity=Math.max(1,most*8) // six blades, one loose and one stock
   const dummy=new T.Object3D(), tint=new T.Color()
   function batch(level:number,shadow=false) {
     const g=paddleGeometry(level)

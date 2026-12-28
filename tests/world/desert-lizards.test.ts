@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import { sunSpatialScale } from '../../shared/params'
 import { initPhysics } from '../../src/core/physics'
+import { flashSwitches } from '../../src/core/flashSwitches'
 import { setVehicleDeflector, setWorldPeople, setWorldVehicles } from '../../src/world/people'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { Omega } from '../../src/vehicles/omega/Omega'
@@ -20,6 +21,7 @@ import { setDayClock } from '../../src/world/sky/dayCycle'
 import { drain } from '../../src/core/sliced'
 import type { Game, System } from '../../src/core/Game'
 import { LIZARDS } from '../../src/world/creatures/drylandFauna/lizards'
+import { slabObstacles } from '../../src/world/creatures/drylandFauna/lizards/slab'
 import { square, matchbook, winner, contact, turnSeconds } from '../../src/world/creatures/drylandFauna/lizards/board'
 import { play, schedule, warmUp } from '../../src/world/creatures/drylandFauna/lizards/games'
 import { paddleStands } from '../../src/world/creatures/drylandFauna/lizards/grove'
@@ -188,6 +190,104 @@ describe('Desert lizards',()=>{
         } finally { system.dispose() }
       }
     } finally { setDayClock(()=>Date.now()/1000) }
+  })
+
+  it('warms distant homes after entry and brings their rock and colliders in together',async()=>{
+    await initPhysics()
+    const data=sharedTerrain(558900,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
+    const sampler=new HeightSampler(data),{stillWater}=faunaGround(sampler,0)
+    const before=flashSwitches.meet
+    const programs=[
+      'Paddle fan','Paddle fan veins','Loose sand at the lip of a leaf track',
+      'Lizard sandstone ledge','Lizard hammock weave','Lizard cairns and game stones',
+      'Lizard game twigs','Lizard foam and loose grains','Lizard court sand and scratches',
+      'Basilisk scales','Basilisk cornea',
+    ]
+    const names=(meshes:T.Mesh[])=>meshes.map(m=>(m.material as T.Material).name)
+    try {
+      for (const visit of ['far','desert-lizard','lizard-surf','reload','camera','serial WebGL']) {
+        flashSwitches.meet=visit==='desert-lizard' || visit==='lizard-surf' ? visit : undefined
+        const {world}=harness(9.81,false)
+        const scene=new T.Scene(),camera=new T.PerspectiveCamera(70,1)
+        const pad=data.layout.spawns[0]
+        camera.position.set(pad.x,100,pad.z)
+        const car={id:1,x:pad.x,y:100,z:pad.z,radius:2}
+        setWorldPeople(()=>[car])
+        let cover!:System,springs=false
+        const pending:{meshes:T.Mesh[];ready:()=>void}[]=[]
+        const entry={world,scene,camera,worldInView:false,isPaused:false,add:(s:System)=>{cover=s},
+          backend:visit==='serial WebGL'?'webgl':'webgpu',renderer:{backend:{}},
+          warmHiddenMeshes(meshes:T.Mesh[],ready:()=>void) {
+            pending.push({meshes,ready})
+            return ()=>{pending.pop()}
+          }}
+        const system=drain(LIZARDS.create({data,sampler,stillWater,liquidHeightAt:stillWater,game:entry as unknown as Game,
+          desertSprings:()=>{springs=true;return ()=>{springs=false}}}))
+        try {
+          const top=scene.getObjectByName('Desert Lizards')!
+          const {groups}=top.userData.fauna, {site}=groups[0]
+          // The car or eye can move after planning but before the cover draws.
+          if (visit==='reload') Object.assign(car,{x:site.x+199,y:site.y,z:site.z})
+          if (visit==='camera') camera.position.set(site.x,site.y+2,site.z+199)
+          const covered=[...cover.precompileMeshes!()]
+          await cover.warmCpuDuringBatch!(async()=>{})
+          system.update(.01)
+          expect(pending).toHaveLength(0)
+          if (visit!=='far') {
+            expect(names(covered),visit).toEqual(expect.arrayContaining(programs))
+            expect(world.colliders.len()).toBeGreaterThan(0)
+            expect(springs).toBe(true)
+            if (visit!=='serial WebGL') expect(groups[0].bodies.done || groups[1].bodies.done,visit).toBe(true)
+            continue
+          }
+          function hidden() {
+            const drawn:T.Mesh[]=[]
+            scene.traverseVisible(o=>{if(o instanceof T.Mesh) drawn.push(o)})
+            expect(names(drawn)).toEqual([])
+            expect(slabObstacles(data)).toBeUndefined()
+            expect(world.colliders.len()).toBe(0)
+            expect(springs).toBe(false)
+          }
+          expect(names(covered)).toEqual([])
+          expect(groups[0].bodies.done).toBe(false)
+          hidden()
+          entry.worldInView=true
+          system.update(.02)
+          expect(pending).toHaveLength(1)
+          expect(names(pending[0].meshes)).toEqual(expect.arrayContaining(programs))
+          // Finish the models first. Driving there cannot bypass the GPU queue.
+          for (const g of groups) g.bodies.now()
+          camera.position.set(site.x,site.y+2,site.z+8)
+          Object.assign(car,{x:site.x,y:site.y,z:site.z+8})
+          system.update(.04)
+          hidden()
+          car.z=site.z
+          pending[0].ready()
+          system.update(.06)
+          hidden()
+          car.z+=8
+          system.update(.08)
+          expect(groups[0].arena.group.visible && top.visible).toBe(true)
+          expect(slabObstacles(data)?.length).toBeGreaterThan(0)
+          expect(world.colliders.len()).toBeGreaterThan(0)
+          expect(springs).toBe(true)
+          const rock=pending[0].meshes.find(m=>(m.material as T.Material).name==='Lizard sandstone ledge')!
+          const surface=[...groups[0].arena.warm()].find(m=>m.visible && m.material===rock.material)!
+          const fade=()=>surface.geometry.getAttribute('lodFade').getX(0)
+          expect(fade()).toBeGreaterThan(0)
+          expect(fade()).toBeLessThan(1)
+          for (let i=1;i<=20;i++) system.update(.08+i/10)
+          expect(fade()).toBe(1)
+          expect(pending).toHaveLength(1)
+        } finally {
+          system.dispose()
+          expect(pending).toHaveLength(0)
+          expect(world.colliders.len()).toBe(0)
+          expect(springs).toBe(false)
+          world.free()
+        }
+      }
+    } finally { flashSwitches.meet=before; setWorldPeople(()=>[]) }
   })
 
   it.each([0,1])('opens beside court %i with its players ready and distant work deferred',async index=>{

@@ -3,7 +3,6 @@ import { GROUP_ALL, GROUP_TERRAIN, groups, RAPIER } from '../../../../core/physi
 import type { TerrainStaticObstacle } from '../../../Terrain'
 import type { TerrainData } from '../../../terrain/generate'
 import { paletteFor } from '../../../terrain/palettes'
-import { paddleClearings } from '../../../terrain/sceneryFootprints'
 import type { WorldFaunaContext } from '../../worldFauna'
 import type { Ground } from '../../worldFauna/sculpt'
 import { world, type Site } from './habitat'
@@ -14,17 +13,16 @@ type SlabObstacle = TerrainStaticObstacle & { deck?: true }
 const obstacles = new WeakMap<TerrainData, SlabObstacle[]>()
 export const slabObstacles = (data: TerrainData) => obstacles.get(data)
 
-/** Install during the site survey, before a camera or lizard comes near.
+/** Install with the visible rock. The survey reserves its footprint earlier.
  * Each site is well inside the tile. Both obstacle caches track this list
- * by identity so that rebuilding the same terrain retires the old sites. */
+ * by identity so that rebuilding the same terrain retires the old sites.
+ * `follow`: the same rock on the ground a brush has made anew (#542). */
 export function slabSolids(ctx: Pick<WorldFaunaContext,'game'|'data'>, sites: readonly Site[]) {
   const {data,game:{world:physics}} = ctx
   const rocks: SlabObstacle[] = []
   const pieces: RAPIER.Collider[] = []
-  const clear = paddleClearings(data)
   for (const site of sites) {
     const { solids, deck, ramp, wall } = slabPlan(site)
-    clear?.register({x:site.x,z:site.z,radius:4,clearance:0,category:'rock'})
     rocks.push({x:site.x,z:site.z,radius:3.79,topY:site.y+deck,deck:true})
     for (const v of [-1.6,0,1.6])
       rocks.push({...world(site,-2.57,v),radius:1.06,topY:site.y+deck+wall.height})
@@ -66,10 +64,18 @@ export function slabSolids(ctx: Pick<WorldFaunaContext,'game'|'data'>, sites: re
       ])
     }
   }
-  obstacles.set(data,rocks)
-  return () => {
-    if (obstacles.get(data) === rocks) obstacles.delete(data)
-    for (const c of pieces) if (c.isValid()) physics.removeCollider(c,true)
+  let on = data
+  const clear = () => { if (obstacles.get(on) === rocks) obstacles.delete(on) }
+  obstacles.set(on,rocks)
+  return {
+    follow(next: TerrainData) {
+      clear()
+      obstacles.set(on = next,rocks)
+    },
+    dispose() {
+      clear()
+      for (const c of pieces) if (c.isValid()) physics.removeCollider(c,true)
+    },
   }
 }
 

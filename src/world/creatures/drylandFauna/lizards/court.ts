@@ -43,6 +43,12 @@ export function courtMaterials(mobile:boolean,look?:WorldFaunaContext['look']) {
   // The Desert arches' sediment, pits and grain at hand scale. The
   // narrow laminations follow one plane through the face and the deck.
   const rock=scenery(new T.MeshStandardNodeMaterial({vertexColors:true,side:T.DoubleSide}),mobile)
+  sand.name='Lizard court sand and scratches'
+  stone.name='Lizard foam and loose grains'
+  wood.name='Lizard game twigs'
+  bed.name='Lizard hammock weave'
+  pebble.name='Lizard cairns and game stones'
+  rock.name='Lizard sandstone ledge'
   const p=positionGeometry
   const layer=stoneLook(p,{scale:3,bedAt:vec3(p.x.mul(.46),p.y.mul(2.25),p.z.mul(.39)),
     relief:.38,bedding:.68,silt:.42})
@@ -197,7 +203,7 @@ export function* courtSteps(top:T.Group,site:Site,ground:Ground,mobile:boolean,m
     return {parts,pebbles:rocks.mesh,settle:bed.settle,showHeap:bed.showHeap}
   })
   let last=0
-  function view(metric:number) {
+  function view(metric:number,arrival=1) {
     detail.begin()
     if (!group.visible) return
     const now=performance.now()/1000
@@ -205,7 +211,7 @@ export function* courtSteps(top:T.Group,site:Site,ground:Ground,mobile:boolean,m
     last=now
     const mix=detail.mix[0]
     for (let i=0;i<forms.length;i++) {
-      const value=lodFadeValue(mix,i!==level)
+      const value=lodFadeValue(mix,i!==level,arrival)
       for (const {mesh,fade} of forms[i].parts) {
         mesh.visible=i===level || (mix<1 && i===detail.from[0])
         if (!mesh.visible || fade.array[0]===value) continue
