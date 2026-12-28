@@ -169,7 +169,7 @@ it('prepares the band once and covers a saved start or direct link beside it', a
       flashSwitches.meet = meet ? 'mire-gecko' : undefined
       const scene = new T.Scene(), camera = new T.PerspectiveCamera()
       const pending: { meshes: T.Mesh[], ready: () => void }[] = []
-      const game = { scene, camera, backend:'webgpu', worldInView:false, isPaused:false,
+      const game = { scene, camera, backend:'webgpu', worldInView:false, isPaused:false, landingSettled:false,
         warmHiddenMeshes(meshes:T.Mesh[], ready:()=>void) {
           pending.push({meshes,ready})
           return () => pending.pop()
@@ -194,7 +194,12 @@ it('prepares the band once and covers a saved start or direct link beside it', a
           expect(pending).toHaveLength(1)
           expect(band.cast).toHaveLength(0)
           const staged = pending[0].meshes.map(animalShader)
-          band.finish()
+          game.worldInView = true
+          band.update(.016,camera.position,true)
+          expect(band.cast).toHaveLength(0)
+          expect(band.meter.totalMs).toBe(0)
+          band.update(.016,stage.site,true)
+          expect(band.cast.length).toBeGreaterThan(0)
           expect(staged).toContainEqual(animalShader(stage.pads))
           const skins: T.Mesh[] = []
           scene.traverse(o => {

@@ -412,7 +412,7 @@ it('keeps the far skin together across a tile seam and holds a paused visitor th
   if (!waft) throw Error('Missing garden')
   const gardeners = { route: waft, update() {}, dispose() {}, round: () => undefined }
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
-  const game = { scene, camera, worldInView: false, isPaused: false }
+  const game = { scene, camera, worldInView: false, isPaused: false, landingSettled: false }
   ctx.game = game as unknown as Game
   const kind = worldSeaKind.value, altitude = worldLavaAltitude.value
   let t = 960 - 85, clock = 0, frozen = false
@@ -428,7 +428,18 @@ it('keeps the far skin together across a tile seam and holds a paused visitor th
   try {
     const home = family.home!, root = family.roots[1]
     const top = root.parent!
-    family.bodies.now()
+    const start = vi.spyOn(family.bodies, 'sliced')
+    game.worldInView = true
+    camera.position.set(home.x + ctx.data.size / 3, home.water, home.z)
+    family.update(0)
+    expect(start).not.toHaveBeenCalled()
+    expect(family.bodies.done).toBe(false)
+    camera.position.set(home.x, home.water, home.z)
+    family.update(0)
+    expect(family.bodies.done).toBe(true)
+    expect(top.visible).toBe(true)
+    start.mockRestore()
+    game.worldInView = false
     const v = { id: 1, x: home.x - 8, y: 0, z: home.z + 4 }
     manateeVisitor()(home, home.x - 4, home.z + 7, t, [v])
     const event = calls[0]

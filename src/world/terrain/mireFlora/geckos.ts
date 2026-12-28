@@ -407,13 +407,17 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
       if (compiled) yield* bandMeshes(matrix, camera)
     },
     update(dt: number, eye: Vec3Like, small: boolean, target = eye, frustum?: T.Frustum) {
-      if (!remaining.done && game?.worldInView) void remaining.sliced(2)
+      if (!remaining.done && game?.worldInView) {
+        if (!band.done && here.some(p => wrapDistance(eye.x,eye.z,p.x,p.z,size) < bandRange())) remaining.now()
+        else if (!bodies.done && untilShown(eye) === 0) bodies.now()
+        else if (game.landingSettled !== false) void remaining.sliced(2)
+      }
       if (!compiled) {
         wildlife.fields?.finishWarm()
         if (!cancelWarm && game?.worldInView) queueLateShaders(game.warmHiddenMeshes.bind(game))
         return
       }
-      if (!bodies.done || !cast.length || (arrival < 1 && !band.done)) return
+      if (!bodies.done || !cast.length) return
       if (arrival < 1) {
         if (game?.isPaused || !(dt > 0)) return
         const seconds = lodFadeSeconds.value

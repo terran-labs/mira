@@ -171,7 +171,6 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
     // A survey can finish on a paused frame. Leave it covered until the
     // room clock can be sampled again, without booking a visit on a redraw.
     if (game.isPaused && Number.isFinite(shown) && !Number.isFinite(last)) return
-    if (!bodies.done && game.worldInView) void bodies.sliced(1.5)
     const eye = camera.position
     top.position.set(nearestImage(home.x, eye.x, data.size), 0, nearestImage(home.z, eye.z, data.size))
     if (!Number.isFinite(last) || (!game.isPaused && seconds > last)) {
@@ -191,10 +190,15 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
       }
     }
     afloat = true
-    if (!bodies.done) return
     const range = faunaRange.value
     const distance = Math.hypot(top.position.x - eye.x, top.position.z - eye.z, home.water - eye.y)
-    top.visible = distance < (mobile ? 75 : 120) * range
+    const inRange = distance < (mobile ? 75 : 120) * range
+    if (!bodies.done && game.worldInView) {
+      if (inRange) bodies.now()
+      else if (game.landingSettled !== false) void bodies.sliced(1.5)
+    }
+    if (!bodies.done) return
+    top.visible = inRange
     far.visible = distance > 32 * range
     const near = (faunaDetail.value ? 12 : 7) * range
     for (const root of roots) {
