@@ -128,7 +128,7 @@ function levelledYard(data: TerrainData, c: CavernPlacement, x: number, z: numbe
 /**
  * Whether anybody can still drive between a yard and the landing pad once the yard is level. On a steep side it ends in a bank
  * all round: the hillside was reached, the shelf cut into it was not, and the family camped half a kilometre from its own great
- * hall. One Glacial world in twenty did that until 27 December 2026. It drives the whole way, for ground beside the yard may be
+ * hall. Three Glacial worlds in 81 did that until 27 December 2026. It drives the whole way, for ground beside the yard may be
  * reached only over the hillside the yard takes away.
  */
 function yardOpens(data: TerrainData, land: (x: number, z: number) => number, reach: Reach, c: CavernPlacement, x: number, z: number, y: number, raise: number, outX: number, outZ: number): boolean {
