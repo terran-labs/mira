@@ -218,7 +218,8 @@ describe('undo while others build', () => {
     sam.build(200); play(300, host, sam)
     for (const who of [host, sam]) who.me.key = 'desert:9:1'
     play(3000, host, sam)
-    expect(host.me.told.length, 'nothing is said of the new world').toBe(before)
+    // It may say that nothing stands in the new world, which is so. That the village does would make the new world the way back.
+    expect(host.me.told.slice(before), 'the new world is never called a village').not.toContain(true)
     expect(kept(host).pieces.map((p: { x: number }) => p.x), "the friend's piece is kept in the old one").toEqual([0, 200])
   })
 
