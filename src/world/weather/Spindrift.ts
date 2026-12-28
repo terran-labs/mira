@@ -30,8 +30,9 @@ const toPlayer = new T.Vector3()
 type Ground = Pick<Terrain, 'heightAt' | 'renderHeightAt' | 'surfaceAt' | 'liquidHeightAt' | 'lookIndex' | 'onRegenerate' | 'iceSurfaceLevel'>
 /** Trial for #1505, for pictures only. Shape 0 lays today's strips, 1 lays them on the sea ice as well, and 2 lays low
  * winding drift while the eye is over the frozen sea. Lengths, widths and the rise of the high edge in metres. `thin` is the
- * least share of its weight a veil may have, and `hole` the least a place along it may have. */
-export const driftTrial = { shape: 0, strength: 1.7, phoneStrength: 2.4, length: 10, width: 2.8, spread: 2, rise: .4, thin: .6, hole: .4, clear: 6 }
+ * least share of its weight a veil may have, and `hole` the least a place along it may have. `noon` is how much stronger the
+ * drift is under a high sun, when it is white on white. */
+export const driftTrial = { shape: 0, strength: 2.2, phoneStrength: 3, noon: 1.5, length: 10, width: 2.8, spread: 2, rise: .4, thin: .6, hole: .4, clear: 6 }
 // Drift on the flat: slots further apart, lanes along the wind, and gust fronts that run down them. The shader draws the
 // same number of threads on every piece from end to end, so a strip is laid as short veils, not as one long ribbon.
 const snake = { pitch: 10, phonePitch: 8, lane: 5, front: 63, bend: 1.5, turns: .24, veils: 3, hurry: 2.6 }
@@ -419,7 +420,9 @@ export class Spindrift implements System {
     // Low drift hides nothing between the camera and the car, so it may run close by. Nearer still, a strip shows its corners.
     const clearance = this.snakes ? driftTrial.clear : snowClearance(this.game.camera, this.game.scene.userData.playerVehicleCache?.active?.object.position)
     this.range.value.set(clearance * clearance, 1 / (radius * radius))
-    this.strength.value = Math.min(1, wind * 5) * (budget === light ? .18 : .28) * this.snow.value * this.turn * (this.snakes ? budget === light ? driftTrial.phoneStrength : driftTrial.strength : 1)
+    const high = T.MathUtils.smoothstep(this.sky.sunDirection?.y ?? 0, .3, .75)
+    const low = (budget === light ? driftTrial.phoneStrength : driftTrial.strength) * T.MathUtils.lerp(1, driftTrial.noon, high)
+    this.strength.value = Math.min(1, wind * 5) * (budget === light ? .18 : .28) * this.snow.value * this.turn * (this.snakes ? low : 1)
     this.ribbons.visible = this.strength.value > 0 && above < radius
     if (this.ribbons.visible) this.gusts.update(this.ground, alpine, eye, budget.side, heading, this.clock.value, this.snakes)
     const g = this.motes.geometry as T.InstancedBufferGeometry
