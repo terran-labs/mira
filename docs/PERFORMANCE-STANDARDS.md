@@ -667,6 +667,13 @@ existing draw. With the fill enabled, the game updates the direct-sun share for 
 nearby cavern per frame, and measures again only after the sun has moved by a degree
 (`Caverns.setSun`, `sunReach.ts`).
 
+Cave planning (#1383) checks the distance to roads and the caldera before measuring
+the exact footprint. A descent also checks changed ground for other hazards. If a route hits
+a fixed obstacle or lacks rock overhead, raising its floor cannot save it. Excess rock can
+still allow a shallower descent. The descent indexes fixed obstacles by grid square
+and tests their exact radii nearby. The Alpine forest survey shares the first hillside
+plan with the final cut before either pass alters the ground. Later sites stay separate.
+
 During play, caverns prepare their far meshes with the world and build their near meshes and
 colliders when the camera or a moving body approaches. Calls without a camera build eagerly
 (`#151`, 13 December 2026; `Caverns.ts`).
