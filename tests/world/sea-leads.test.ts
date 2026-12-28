@@ -362,8 +362,8 @@ describe('where a frozen sea has water', () => {
   it('keeps the ice sheet, floating slab, frozen river and land ice slippery but wets the bed below', () => {
     const { terrain, sea, data, leads } = frozenSea(634380)
     const sampler = new HeightSampler(data)
-    let sheet = false, land = false, open = false
-    for (let i = 0; i < data.heights.length && !(sheet && open && land); i += 7) {
+    let sheet = false, land = false
+    for (let i = 0; i < data.heights.length && !(sheet && land); i += 7) {
       const x = (i % data.resolution) * data.cell - data.size / 2
       const z = Math.floor(i / data.resolution) * data.cell - data.size / 2
       const bed = sampler.heightAt(x, z)
@@ -371,25 +371,28 @@ describe('where a frozen sea has water', () => {
         expect(gripAt(terrain, x, z, bed)).toBeCloseTo(surfaceIceGrip.value)
         land = true
       }
-      if (bed >= sea - 2) continue
-      const top = iceTopAt(data, leads.tops!, x, z)
-      if (!sheet && top === sea) {
-        expect(gripAt(terrain, x, z, sea)).toBeCloseTo(surfaceSeaIceGrip.value)
-        expect(terrain.surfaceAt(x, z)).toBe('ice')
-        sheet = true
-      } else if (!open && top < bed) {
-        expect(terrain.liquidKindAt(x, z)).toBe('water')
-        open = true
-      } else continue
+      if (sheet || bed >= sea - 2 || !terrain.isSeaIceAt(x, z, sea)) continue
+      expect(gripAt(terrain, x, z, sea)).toBeCloseTo(surfaceSeaIceGrip.value)
+      expect(terrain.surfaceAt(x, z)).toBe('ice')
+      sheet = true
       const kind = terrain.groundAt(x, bed, z)
       expect(['sand', 'rock']).toContain(kind)
       expect(gripAt(terrain, x, z, bed)).toBeCloseTo(surfaceGrip[kind].value * wetGrip.value)
     }
-    expect({ sheet, open, land }).toEqual({ sheet: true, open: true, land: true })
+    expect({ sheet, land }).toEqual({ sheet: true, land: true })
     const x = 600.7, z = -733
+    // Opposite shelves can meet above the bed across an entire lead. Put this fixture's
+    // shelf below the actual bed to exercise open water independently of lead width.
+    const bed = sampler.heightAt(x, z)
+    leads.tops!.fill(bed - 1)
+    expect(terrain.heightAt(x, z)).toBeCloseTo(bed)
+    expect(terrain.liquidKindAt(x, z)).toBe('water')
+    const kind = terrain.groundAt(x, bed, z)
+    expect(['sand', 'rock']).toContain(kind)
+    expect(gripAt(terrain, x, z, bed)).toBeCloseTo(surfaceGrip[kind].value * wetGrip.value)
     terrain.slabGripAt = (_x, y) => y === sea ? 1 : 0
     expect(gripAt(terrain, x, z, sea)).toBeCloseTo(surfaceIceSlabGrip.value)
-    expect(terrain.groundAt(x, -2.8, z)).not.toBe('ice')
+    expect(gripAt(terrain, x, z, bed)).toBeCloseTo(surfaceGrip[kind].value * wetGrip.value)
     Object.assign(terrain, { inlandIceHeightAt: () => sea + 5 })
     expect(gripAt(terrain, x, z, sea + 5)).toBeCloseTo(surfaceIceGrip.value)
   })
@@ -407,6 +410,7 @@ describe('where a frozen sea has water', () => {
       const dx = height(x + 2, z) - height(x - 2, z), dz = height(x, z + 2) - height(x, z - 2)
       const heading = Math.atan2(-dx, -dz)
       expect(terrain.liquidKindAt(x, z)).toBe('water')
+      expect(terrain.groundAt(x, y, z)).not.toBe('ice')
       expect(gripAt(terrain, x, z, height(x, z))).toBeCloseTo(surfaceGrip.sand.value * wetGrip.value)
       Object.assign(h.terrain, {
         size: data.size, heightAt: height, normalAt: terrain.normalAt.bind(terrain),
