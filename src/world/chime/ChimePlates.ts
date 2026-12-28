@@ -16,6 +16,9 @@
  * stands, as all fixed scenery is. Across the world's seam a player can watch a bot pass through
  * a plate. Nobody can drive through one: a vehicle that crosses the seam is carried to its side.
  * Turning the plates on puts solid glass where a parked vehicle may be; physics pushes it out.
+ *
+ * A brush stroke (#542) makes no mesh here: one made while somebody plays builds its shaders in view. The plates and the
+ * court stay, ride up or down with their ground, and are put away while it no longer takes them.
  */
 import * as THREE from 'three/webgpu'
 import { params } from '../../../shared/params'
@@ -36,6 +39,7 @@ import { chimeAshGrains, chimeGlow, chimeGrainPlates, chimePlates } from './para
 import { CHIME_INTAKE } from './singer'
 import { AshPlate } from './plate'
 import { SITE_PLATES, SKIRT_DEPTH, TABLE_HEIGHT, chimeSites, type ChimeSite } from './sites'
+import { sameValue } from '../terrain/groundTiles'
 
 /** Metres within which a plate is drawn at all, drawn in full, and carries grains. */
 const DRAW_REACH = 420, NEAR_REACH = 70, GRAIN_REACH = 45
@@ -62,7 +66,8 @@ export function wordSchedule(word: readonly number[], index: number, phase: numb
   else for (const semitone of word) out.notes.push({ hz: pitchOf(semitone), gain: 1 })
 }
 
-interface Place { x: number; y: number; z: number; site: number; index: number }
+/** `up`: its ground takes it. One that is not up is neither drawn nor solid. */
+interface Place { x: number; y: number; z: number; site: number; index: number; up: boolean }
 interface Standing extends Place { plate: AshPlate; near: boolean; distance: number; said: number }
 
 export class ChimePlates implements System {
@@ -70,14 +75,20 @@ export class ChimePlates implements System {
   private look: ChimeLook | null = null
   private geometries: { near: THREE.BufferGeometry; far: THREE.BufferGeometry }[] = []
   private readonly places: Place[] = []
-  private readonly colliders: RAPIER.Collider[] = []
+  /** What is solid of each site, and the ground each was last put on. */
+  private readonly solids: RAPIER.Collider[][] = []
+  private readonly ground: ChimeSite[] = []
   private build?: LateJob
   private cancelWarm?: () => void
   private standing: Standing[] = []
   private words: number[][] = []
   private stoneLook?: ReturnType<typeof stoneMaterials>
   private court?: ReturnType<typeof resonanceStones>
+  private courtSite = -1
   private size = 0
+  private seed = NaN
+  /** The sites the plates were made for: the world's own, before anybody shaped it. */
+  private laid: readonly ChimeSite[] = []
   private ownTime = 0
   private readonly byDistance: Standing[] = []
   private readonly schedule = { notes: [] as PlateNote[], offset: 0 }
@@ -88,7 +99,7 @@ export class ChimePlates implements System {
     this.root.name = 'chime-plates'
     freezeMatrix(this.root)
     game.scene.add(this.root)
-    this.unsubscribeTerrain = terrain.onRegenerate?.(() => this.rebuild())
+    this.unsubscribeTerrain = terrain.onRegenerate?.(() => this.regenerated())
     this.unsubscribeParam = params.onChange((id) => {
       if (id === chimePlates.def.id) this.rebuild()
     })
@@ -96,35 +107,87 @@ export class ChimePlates implements System {
   }
 
   /** The plates now standing, for diagnostics and captures. */
-  get sites(): readonly Place[] { return this.places }
+  get sites(): readonly Place[] { return this.places.filter(p => p.up) }
+
+  private regenerated(): void {
+    const data = this.terrain.data
+    if (!data || !this.build || data.seed !== this.seed || data.size !== this.size || !sameValue(this.laid, chimeSites(data.made ?? data))) this.rebuild()
+    else this.settle(chimeSites(data))
+  }
 
   rebuild(): void {
     this.clear()
     if (!chimePlates.value) return
     const data = this.terrain.data
     if (!data) return
-    const sites = chimeSites(data)
+    // Every plate is made, those too whose ground somebody has spoiled: it may be mended in play.
+    const sites = chimeSites(data.made ?? data)
     if (!sites.length) return
+    this.laid = sites
     this.size = data.size
-    // Route planning, collisions and visits work before a single mesh exists.
-    const world = this.game.world
+    this.seed = data.seed
     for (const [s, site] of sites.entries()) {
       this.words.push(wordFor(data.seed, s))
-      for (const [index, at] of site.plates.entries()) {
-        this.places.push({ x: at.x, y: at.y, z: at.z, site: s, index })
-        if (world) this.colliders.push(world.createCollider(RAPIER.ColliderDesc.cylinder((TABLE_HEIGHT + SKIRT_DEPTH)/2, at.radius)
-          .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(.4)
-          .setTranslation(at.x, at.y + (TABLE_HEIGHT - SKIRT_DEPTH)/2, at.z)))
-      }
-      if (world && site.sanctuary) stoneSolids(site, ({ centre, turn, radius, height }) => {
-        this.colliders.push(world.createCollider(RAPIER.ColliderDesc.cylinder(height/2, radius)
-          .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(.35)
-          .setRotation(turn).setTranslation(centre.x, centre.y, centre.z)))
-      })
+      for (const [index, at] of site.plates.entries()) this.places.push({ x: at.x, y: at.y, z: at.z, site: s, index, up: false })
     }
+    // Route planning, collisions and visits work before a single mesh exists.
+    this.settle(chimeSites(data))
     this.build = new LateJob(this.sculpt(sites, data.seed))
     // WebGL may lack parallel pipeline requests. Keep its covered entry.
     if (this.game.backend !== 'webgpu') this.build.now()
+  }
+
+  /** Put every site on the ground as it now is, and those away that have none. Only a site whose ground changed is touched. */
+  private settle(sites: readonly ChimeSite[]): void {
+    for (const [s, site] of sites.entries()) {
+      const before = this.ground[s]
+      this.ground[s] = site
+      if (before && sameValue(before, site)) continue
+      this.soften(s)
+      this.solids[s] = this.solid(site)
+      for (const place of this.places) {
+        if (place.site !== s) continue
+        const at = site.plates[place.index]
+        place.up = !!at
+        if (at) place.y = at.y
+      }
+    }
+    this.seat()
+  }
+
+  /** The meshes made so far, where their places are now. `standing` is `places` in its order, as far as it is built. */
+  private seat(): void {
+    for (const [i, s] of this.standing.entries()) {
+      const { y, up } = this.places[i]
+      s.up = up
+      if (s.y === y) continue
+      s.y = s.plate.group.position.y = y
+      s.plate.group.updateMatrix()
+    }
+    const court = this.ground[this.courtSite]
+    if (this.court && court?.sanctuary) this.court.group.position.y = court.y
+  }
+
+  private solid(site: ChimeSite): RAPIER.Collider[] {
+    const world: RAPIER.World | undefined = this.game.world, solids: RAPIER.Collider[] = []
+    if (!world) return solids
+    for (const at of site.plates) solids.push(world.createCollider(RAPIER.ColliderDesc.cylinder((TABLE_HEIGHT + SKIRT_DEPTH)/2, at.radius)
+      .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(.4)
+      .setTranslation(at.x, at.y + (TABLE_HEIGHT - SKIRT_DEPTH)/2, at.z)))
+    if (site.sanctuary) stoneSolids(site, ({ centre, turn, radius, height }) => {
+      solids.push(world.createCollider(RAPIER.ColliderDesc.cylinder(height/2, radius)
+        .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(.35)
+        .setRotation(turn).setTranslation(centre.x, centre.y, centre.z)))
+    })
+    return solids
+  }
+
+  private soften(s: number): void {
+    const world: RAPIER.World | undefined = this.game.world
+    for (const collider of this.solids[s] ?? []) {
+      try { if (world && collider.isValid()) world.removeCollider(collider, true) } catch { /* the physics world was rebuilt: its colliders went with it */ }
+    }
+    this.solids[s] = []
   }
 
   private *sculpt(sites: readonly ChimeSite[], seed: number): Generator<SliceStep, void> {
@@ -149,15 +212,19 @@ export class ChimePlates implements System {
       plate.group.visible = false
       freezeMatrix(plate.group)
       this.root.add(plate.group)
-      this.standing.push({ ...place, plate, near: false, distance: Infinity, said: NaN })
+      // At the height it is drawn at, the made ground's: `seat` below takes it to where its place is now.
+      this.standing.push({ ...place, y: at.y, plate, near: false, distance: Infinity, said: NaN })
       if (master) {
         yield
         this.stoneLook ??= stoneMaterials()
         this.court = resonanceStones(site, this.stoneLook)
         this.court.group.visible = false
+        this.courtSite = s
         this.root.add(this.court.group)
       }
     }
+    // The ground may have been shaped while they were being made.
+    this.seat()
     markStaticCurveTree(this.root)
     if (this.game.backend === 'webgpu' && this.game.worldInView) {
       // All plates use the same materials. Only one needs a populated grain buffer.
@@ -208,9 +275,11 @@ export class ChimePlates implements System {
     const cam = this.game.camera.position
     const choir = chimeStage.part?.choir
     this.court?.update(cam, this.size, now, choir?.pulse ?? 0, dt)
+    if (this.court && !this.ground[this.courtSite]?.sanctuary) this.court.group.visible = false
     const byDistance = this.byDistance
     byDistance.length = 0
     for (const s of this.standing) {
+      if (!s.up) { s.plate.group.visible = s.near = false; continue }
       // The nearest image of the plate: a camera across the seam still sees it where it stands.
       const x = nearestImage(s.x, cam.x, this.size), z = nearestImage(s.z, cam.z, this.size)
       const group = s.plate.group
@@ -234,7 +303,8 @@ export class ChimePlates implements System {
       wordSchedule(this.words[s.site], s.index, phase, this.schedule)
       // Told once a change, not once a frame.
       let said = cycle * WORD_SECONDS + this.schedule.offset
-      if (choir && this.terrain.data && chimeSites(this.terrain.data)[s.site] === choir.site) {
+      const { x, z } = this.ground[s.site]
+      if (choir && x === choir.site.x && z === choir.site.z) {
         if (s.index === SITE_PLATES - 1) {
           const figure = choir.writing(now)
           said = figure.at
@@ -260,11 +330,10 @@ export class ChimePlates implements System {
     this.build = undefined
     this.cancelWarm?.()
     this.cancelWarm = undefined
-    const world = this.game.world
-    for (const collider of this.colliders) {
-      try { if (world && collider.isValid()) world.removeCollider(collider, true) } catch { /* the physics world was rebuilt: its colliders went with it */ }
-    }
-    this.colliders.length = this.places.length = 0
+    for (const s of this.solids.keys()) this.soften(s)
+    this.solids.length = this.ground.length = this.places.length = 0
+    this.laid = []
+    this.courtSite = -1
     for (const s of this.standing) s.plate.dispose()
     this.court?.dispose()
     this.court = undefined

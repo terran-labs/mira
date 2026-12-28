@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { DataUtils, GLSLNodeBuilder, Object3D, WebGPURenderer, WGSLNodeBuilder } from 'three/webgpu'
+import { DataUtils, GLSLNodeBuilder, Object3D, Scene, WebGPURenderer, WGSLNodeBuilder } from 'three/webgpu'
 import { float, vec2 } from 'three/tsl'
 import { params } from '../../shared/params'
 import { lavaBankEmbers, lavaBankMargin, lavaBankRocks, lavaBankStyle } from '../../shared/previewParams'
 import { presetCell } from '../../src/core/quality'
-import { LateJob } from '../../src/core/sliced'
+import { LateJob, drain, nextFrame } from '../../src/core/sliced'
 import {
   BANK_FAR_CELL, BANK_FAR_REACH, BANK_LOOKS, BANK_NEAR_CELL, BANK_NEAR_RANGE, BANK_NEAR_REACH, BANK_ROLL_HYSTERESIS, type BankHit, type BankSources, LavaBankField,
   bankAllowsPlant, bankAt, bankLookNow, bankMarginNow, bankSample, bankStyleNow,
@@ -16,6 +16,13 @@ import { KEPT_SWEEP_FRAMES, RETIRE_FRAMES, type RetireRenderer, clearRetired, fr
 import { EMBER_MAX, LavaBankEmbers, emberAt, emberShareNow, emberSites } from '../../src/world/terrain/LavaBankEmbers'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import { createLavaMaterial } from '../../src/fx/material'
+import { applyPlanet } from '../../src/world/planets'
+import { snapSeaLevel } from '../../src/world/seaLevel'
+import { type TerrainData, generateTerrain } from '../../src/world/terrain/generate'
+import { GroundTiles, changedGround } from '../../src/world/terrain/groundTiles'
+import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { Volcanics } from '../../src/world/terrain/volcanics'
 
 // A river 8 m wide running east along z = 0 at height 10, and a pool of radius 6 at (0, 60).
 const sources: BankSources = {
@@ -126,6 +133,32 @@ describe('the rolling field', () => {
     expect(moved).toBeLessThan(whole / 4)
     expect([...field.texture.layerUpdates]).toEqual([0])
     field.dispose()
+  })
+
+  it('is written again only near lava that somebody poured, moved or dried up, and then holds what a new one would (#542)', () => {
+    // The bug this catches: one brush stroke anywhere on Kalraith wrote the whole of both layers again and held a frame for 200 ms.
+    params.set(lavaBankStyle.def.id, 1)
+    const size = 2048, was: BankSources = { ...sources, worldSize: size }, [river] = sources.strips, [pool] = sources.discs
+    const bent = river.points.map((p, i) => i === 2 ? { ...p, z: 14, y: 9 } : { ...p }), far = { x: 900, z: 900, radius: 9, surface: 4 }
+    const texels = (field: LavaBankField) => { const { buffer, byteOffset, byteLength } = field.texture.image.data as Uint16Array; return Buffer.from(buffer, byteOffset, byteLength) }
+    // Beside the seam too, where the lava lies on the other side of it.
+    for (const over of [0, size]) for (const [name, now, most] of [
+      ['the same lava, laid again', { ...was, strips: [{ half: river.half, points: river.points.map(p => ({ ...p })) }], discs: [{ ...pool }] }, 0],
+      ['a pool poured half a world away', { ...was, discs: [pool, far] }, 0],
+      ['a pool poured near by', { ...was, discs: [pool, { x: 30, z: 40, radius: 5, surface: 7 }] }, .3],
+      ['a river turned at its end', { ...was, strips: [{ half: river.half, points: bent }] }, .5],
+      ['a pool dried up', { ...was, discs: [] }, .3],
+    ] as [string, BankSources, number][]) {
+      const field = new LavaBankField(), fresh = new LavaBankField(), x = 20 + over, where = `${name}, camera at ${x}`
+      field.setSources(was)
+      const whole = field.update(x, 30, 1), written = field.setSources(now)
+      expect(written, where).toBeLessThanOrEqual(whole * most)
+      if (most) expect(written, where).toBeGreaterThan(0)
+      expect(field.update(x, 30, 1), where).toBe(0)
+      fresh.setSources(now); fresh.update(x, 30, 1)
+      expect(texels(field).equals(texels(fresh)), `as a new one would, ${where}`).toBe(true)
+      field.dispose(); fresh.dispose()
+    }
   })
 
   it('is off, and reads nothing, with the setting at 0 or on a world with no lava', () => {
@@ -498,6 +531,84 @@ describe('lobes and clinker', () => {
       // Knee high at most: a levee, not a wall.
       expect(s.sy).toBeLessThanOrEqual(0.81)
     }
+  })
+
+  // The bug these two catch: a brush stroke anywhere planted every bank in the world again, 0.6 s of one frame on a
+  // phone (#542), or, with that mended, stones left hanging where a stroke moved their bank.
+  it('plants again only the banks a brush stroke reached, and ends with the stones a new world would have', () => {
+    const size = 1024
+    let lift = 0
+    const ground: BankGround = {
+      ...channel, size,
+      heightAt: (x, z) => {
+        const d = Math.hypot(x, z - 60)
+        return d < 25 ? Math.min(24, 20 + (d - 6.3) * 1.1) + lift : channel.heightAt(x, z)
+      },
+    }
+    const from = (s: BankSources) => { const r = new LavaBankRocks(new Object3D()); r.rebuild(s, ground, 7); return r }
+    const touched = (x: number, z: number, reach: number) => { const t = new GroundTiles(size); t.cover(x, z, reach); return t }
+    const rocks = from(sources), first = new Set(rocks['stones']), meshes = [...rocks.group.children]
+    drain(rocks.rebuildSteps(sources, ground, 7, touched(400, 400, 30)))
+    expect(rocks['stones'].filter(s => !first.has(s)), 'a stroke far from the lava').toEqual([])
+
+    lift = 0.2
+    const job = rocks.rebuildSteps(sources, ground, 7, touched(0, 60, 25)), standing = rocks['stones']
+    let steps = 0
+    while (!job.next().done) { steps++; expect(rocks['stones'], 'the old ones stand until the new are whole').toBe(standing) }
+    expect(steps).toBeGreaterThan(4)
+    const byPool = rocks['stones'].filter(s => s.z > 30), byRiver = rocks['stones'].filter(s => s.z < 30)
+    expect(byPool.length).toBeGreaterThan(10)
+    expect(byRiver.length).toBeGreaterThan(60)
+    expect(byPool.some(s => first.has(s))).toBe(false)
+    expect(byRiver.every(s => first.has(s))).toBe(true)
+    expect(rocks['stones']).toEqual(from(sources)['stones'])
+    expect(rocks['poses']).toEqual(from(sources)['poses'])
+    expect(rocks.group.children.every((mesh, i) => mesh === meshes[i]), 'in the same meshes').toBe(true)
+
+    // Lava that somebody poured, and lava that dried up, with no stroke near either.
+    for (const now of [{ ...sources, discs: [...sources.discs, { x: 0, z: -80, radius: 5, surface: 13.5 }] }, { ...sources, discs: [] }]) {
+      drain(rocks.rebuildSteps(now, ground, 7, new GroundTiles(size)))
+      expect(rocks['stones']).toEqual(from(now)['stones'])
+    }
+  })
+
+  it('keeps up with one stroke after another while the stones of the first are still being planted', async () => {
+    applyPlanet('volcanic', 4)
+    snapSeaLevel()
+    const data = generateTerrain(4, currentTerrainSettings())
+    sealSeam(data)
+    const sampler = new HeightSampler(data), water = new Volcanics(new Scene(), sampler)
+    const stones = (v: Volcanics) => v['bankRocks']!['stones']
+    /** The world with the ground round one pool lifted half a metre. */
+    const lifted = (was: TerrainData, pool: { x: number; z: number; radius: number }): TerrainData => {
+      const heights = was.heights.slice(), n = was.resolution
+      for (let k = 0; k < heights.length; k++) {
+        const x = (k % n) * was.cell - was.size / 2, z = Math.floor(k / n) * was.cell - was.size / 2
+        if (Math.hypot(x - pool.x, z - pool.z) < pool.radius + 12) heights[k] += 0.5
+      }
+      return { ...was, heights }
+    }
+    try {
+      water.renderUpdate(1 / 60)
+      const first = stones(water)
+      expect(first.length).toBeGreaterThan(100)
+      for (const pool of data.lava.pools.slice(0, 2)) {
+        const next = lifted(sampler.data, pool), changed = changedGround(sampler.data, next)
+        sampler.data = next
+        water.rebuild(changed)
+        water.renderUpdate(1 / 60)
+        expect(stones(water), 'none planted in the frame of the stroke').toBe(first)
+      }
+      for (let i = 0; i < 2000 && !water['stonesJob']!.done; i++) await nextFrame()
+      const fresh = new Volcanics(new Scene(), sampler)
+      try {
+        fresh.renderUpdate(1 / 60)
+        expect(stones(water)).toEqual(stones(fresh))
+      } finally { fresh.dispose() }
+      const kept = new Set(first), same = stones(water).filter(s => kept.has(s)).length
+      expect(same).toBeGreaterThan(0)
+      expect(same).toBeLessThan(first.length)
+    } finally { water.dispose() }
   })
 
   it('draws a share of them that follows the look and the slider', () => {

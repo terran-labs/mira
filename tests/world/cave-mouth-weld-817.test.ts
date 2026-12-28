@@ -9,16 +9,21 @@ import { applyRealHoleOpenings, realHoleSkinFor, terrainSurfaceAt } from '../../
 
 afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
 
-describe('Alpine crossing viewed from inside (#817)', () => {
+describe('Alpine crossings viewed from inside (#817)', () => {
   const seed = 894493
   applyPlanet('alpine', seed, { nameSeed: 1, fresh: true })
   const data = generateTerrain(seed, {
     ...currentTerrainSettings(), alpineRevision: 2, alpineAscent: 1, alpineRelief: 4, alpineGeomorph: 1,
   })
   applyRealHoleOpenings(data)
-  const c = data.caverns!.find(c => c.through && c.loops?.length)!
+  const crossings = data.caverns!.filter(c => c.through && c.loops?.length)
+  // The mouth and how finely it is drawn.
+  const views = crossings.flatMap((_, k) => [1, 2].map(voxel => [k, voxel] as const))
 
-  it.each([1, 2])('closes the grass edge over the driven floor at %i m detail', voxel => {
+  it('has a crossing to look at', () => expect(crossings.length).toBeGreaterThan(0))
+
+  it.each(views)('closes the grass edge over the driven floor of crossing %i at %i m detail', (k, voxel) => {
+    const c = crossings[k]
     expect(c.realHole).toBe(true)
     const { ground, rock, collider } = buildCavernVolume(data, c, voxel)
     expect(collider.vertices).toEqual(rock.positions)

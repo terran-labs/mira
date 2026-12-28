@@ -18,7 +18,7 @@ function* prepareVoices(bank: Map<string, AudioBuffer>) {
   }
 }
 
-type Point = { x: number; y: number; z: number }
+type Point = { x: number; y: number; z: number; gone?: boolean }
 
 /** One source per hit, scheduled ahead on the audio clock. No oscillator,
  * timer or streaming work outside earshot. */
@@ -110,6 +110,7 @@ export class GeckoConcert {
   private nearest(eye: Point) {
     let distance = Infinity, site: typeof this.sites[number] | undefined
     for (const p of this.sites) {
+      if (p.gone) continue
       const dx = nearestImage(p.x, eye.x, this.size) - eye.x
       const dz = nearestImage(p.z, eye.z, this.size) - eye.z
       const r = Math.hypot(dx, p.y - eye.y, dz)

@@ -12,6 +12,7 @@ import { markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import type { TerrainStaticObstacle } from '../Terrain'
 import { sharedArchitecturalSolidMaterial } from './MonumentSystem'
+import { madeGround, settled } from './madeGround'
 import { MARKER, moonMarkerSite, type MoonMarkerSite } from './moonMarkerLayout'
 import { buildMoonMarkerShape } from './moonMarkerShape'
 import type { HeightSampler } from './sampler'
@@ -45,7 +46,9 @@ export class MoonMarker implements System {
 
   rebuild(): void {
     this.clear()
-    const { data } = this.sampler, site = moonMarkerSite(data)
+    // Chosen on the Moon as it was made, so a stroke anywhere (#542) never moves it: the ground carries it.
+    const { data } = this.sampler, chosen = moonMarkerSite(madeGround(this.sampler).data)
+    const site = chosen && settled(this.sampler, [{ ...chosen, radius: MARKER.width / 2 }], -Infinity)[0]
     this.site = site
     if (!site) return
     const shape = buildMoonMarkerShape(data.settings.look), geometry = new THREE.BufferGeometry()

@@ -14,6 +14,7 @@ import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 import { buildFernGeometry, FERN_LEVELS } from './cascadeFronds'
 import { nearEnclosurePlan } from './caves/enclosurePlan'
 import { lavaSurfaceAt } from './lava'
+import { laidOnce, madeGround, standing } from './madeGround'
 import { rng, subSeed } from './noise'
 import { PlantShadowReach, PlantShadows, plantShadowMask } from './plantShadows'
 import { distanceToPolyline } from './raster'
@@ -29,6 +30,8 @@ import { addPartingPlants, landPartingPosition, partInMeshes, refreshPartingKeys
 
 export { buildFernGeometry }
 
+const FERNS_PER_STAND = 14
+
 export interface FernSite { x: number; y: number; z: number; scale: number; yaw: number }
 
 /**
@@ -36,7 +39,12 @@ export interface FernSite { x: number; y: number; z: number; scale: number; yaw:
  * Keeps every fern dry above shelf/river water, clear of roads and drivable corridors, and
  * outside the open waterfall channel so sightlines stay unobstructed.
  */
-export function fernSites(ground: HeightSampler): FernSite[][] {
+export function fernSites(now: HeightSampler, plan = laidOnce(now, 'ferns', () => layFerns(madeGround(now)))): FernSite[][] {
+  return plan.map(sites => standing(now, (x, z, world) => lavaSurfaceAt(world.lava, x, z, 0), sites, () => ({ radius: 1.5, up: 0, dry: 0.22, road: 18 })))
+    .filter(sites => sites.length > 0)
+}
+
+function layFerns(ground: HeightSampler): FernSite[][] {
   const data = ground.data
   if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'flora:archipelago-ferns') || !data.settings.archipelagoCascades) return []
   const river = data.lava.rivers.find(r => r.cascade)
@@ -49,7 +57,7 @@ export function fernSites(ground: HeightSampler): FernSite[][] {
     const a = river.points[Math.max(0, i - 1)], b = river.points[Math.min(river.points.length - 1, i + 1)]
     const angle = Math.atan2(b.z - a.z, b.x - a.x)
     const sites: FernSite[] = []
-    for (let n = 0; n < 56 && sites.length < 14; n++) {
+    for (let n = 0; n < 56 && sites.length < FERNS_PER_STAND; n++) {
       const side = n % 2 ? -1 : 1
       const az = angle + side * (Math.PI / 2 + (next() - 0.5) * 1.35)
       const radius = pool.radius * (0.96 + next() * 0.58)
@@ -90,6 +98,8 @@ export class ArchipelagoFerns implements System {
   private geometry?: THREE.BufferGeometry[]
   private material?: THREE.MeshStandardNodeMaterial
   private readonly stands: Stand[] = []
+  private readonly beds: THREE.InstancedMesh[][] = []
+  private caster = -1
   private field = new LodField(FERN_LOD, 0)
   /** Whether the fronds hand over through a screen mask; set with the material (`solidMask`). */
   private masked = false
@@ -119,19 +129,27 @@ export class ArchipelagoFerns implements System {
     return this.springs
   }
 
-  private clear(): void {
+  private clear(keep = false): void {
     this.springs?.dispose()
     this.springs = undefined
     this.partList = []
+    this.stands.length = 0
+    if (keep) {
+      this.shadows.replant()
+      this.ring.hide()
+      for (const meshes of this.beds) for (const mesh of meshes) mesh.visible = false
+      return
+    }
     this.shadows.clear()
+    this.caster = -1
     this.ring.clear()
-    for (const stand of this.stands) for (const mesh of stand.meshes) {
+    for (const meshes of this.beds) for (const mesh of meshes) {
       if (mesh.parent === this.group) {
         this.group.remove(mesh)
         retire(mesh)
       }
     }
-    this.stands.length = 0
+    this.beds.length = 0
   }
 
   private fernMaterial(mobile: boolean, masked: boolean) {
@@ -155,11 +173,12 @@ export class ArchipelagoFerns implements System {
     return material
   }
 
-  rebuild(): void {
-    this.clear()
-    const groups = fernSites(this.ground)
-    if (!groups.length) return
+  rebuild(reshaping = false): void {
     const mobile = resolvedQualityProfile() === 'mobile'
+    const plan = laidOnce(this.ground, 'ferns', () => layFerns(madeGround(this.ground)))
+    const groups = fernSites(this.ground, plan)
+    this.clear(reshaping && this.beds.length === plan.length && mobile === (this.caster < 0))
+    if (!groups.length) return
     const geometry = this.geometry ??= FERN_LEVELS.map(buildFernGeometry)
     this.masked = solidMask(mobile)
     if (!this.material) {
@@ -185,13 +204,24 @@ export class ArchipelagoFerns implements System {
     const planted = groups.reduce((n, sites) => n + sites.length, 0)
     this.field = new LodField(FERN_LOD, planted)
     // Phones never cast these.
-    const casts = mobile ? -1 : this.shadows.kind('Cascade fern', geometry[0], this.material)
+    if (!mobile && this.caster < 0) this.caster = this.shadows.kind('Cascade fern', geometry[0], this.material)
+    const casts = this.caster
+    // A stroke can empty a bank completely. Leave room for every stand on undo.
     const edgeMaterial = () => this.fernMaterial(mobile, true)
-    let first = 0
-    for (const sites of groups) {
-      const { x, z } = sites[0]
-      const meshes: THREE.InstancedMesh[] = geometry.map(level => new THREE.InstancedMesh(level, this.material!, sites.length))
+    while (this.beds.length < plan.length) {
+      const meshes: THREE.InstancedMesh[] = geometry.map(level => new THREE.InstancedMesh(level, this.material!, FERNS_PER_STAND))
+      for (const mesh of meshes) {
+        mesh.visible = false
+        mesh.receiveShadow = !mobile
+        this.group.add(mesh)
+      }
       meshes.push(...meshes.map(mesh => this.ring.copy(mesh, edgeMaterial)))
+      this.beds.push(meshes)
+    }
+    let first = 0
+    for (const [index, sites] of groups.entries()) {
+      const { x, z } = sites[0]
+      const meshes = this.beds[index]
       const parting = sites.map((p): PartingPlant => ({ x: p.x, y: p.y - 0.08, z: p.z, reach: reach * p.scale, keys: [] }))
       this.partList.push(...parting)
       for (const [i, p] of sites.entries()) {
@@ -216,12 +246,11 @@ export class ArchipelagoFerns implements System {
         freezeMatrix(mesh)
         mesh.count = sites.length
         mesh.computeBoundingSphere()
-        if (!outer) this.group.add(mesh)
       }
       this.stands.push({ x, z, first, sites, slots: new LodSlots(meshes, this.field, first, partInMeshes(meshes, parting)), meshes })
       first += sites.length
     }
-    this.shadows.ready(this.ground.data.size)
+    this.shadows.ready(this.ground.data.size, plan.length * FERNS_PER_STAND)
     markStaticCurveTree(this.group)
     this.update()
   }

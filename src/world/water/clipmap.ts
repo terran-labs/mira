@@ -218,6 +218,18 @@ export class Clipmap {
     }
   }
 
+  /**
+   * The ground under it was shaped (#542). The next `update` asks again which rings lie buried: the sea in a pit dug through
+   * a hill stayed away until the camera had moved on. `shore`: the ice's edge moved too, and its rings read it again.
+   */
+  reground(shore: boolean): void {
+    this.lastMinGround = undefined
+    const ground = this.iceGround
+    if (!shore || !ground) return
+    this.setIceGround(undefined)
+    this.setIceGround(ground)
+  }
+
   private bakeIceRing(level: number, cx: number, cz: number, y: number) {
     const cell = this.layout.base * 2 ** level
     if (!this.iceGround || cell > 4) return

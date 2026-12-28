@@ -18,6 +18,7 @@ import { CREST_WEAR, CREVICE_TINT, type TerrainMaterial } from '../../terrain/ma
 import { paletteFor } from '../../terrain/palettes'
 import { LOOK_BADLANDS } from '../../terrain/regionalGeology'
 import { useAdaptiveRoughEnvironment } from '../../terrain/vegBlend'
+import { keepsake } from '../keepsakes'
 import { joint, type Ground } from '../worldFauna/sculpt'
 import { locate, MOUND_HEIGHT, mounds, type DrylandPlan } from './plan'
 
@@ -172,7 +173,7 @@ export function buildMounds(top: T.Group, site: DrylandPlan, data: TerrainData, 
     return g
   }
   const pal = paletteFor(data.settings.look)
-  const material = earth(look,new T.Color(pal.groundDark).lerp(new T.Color(pal.groundLight),.5),data.settings.look === LOOK_BADLANDS)
+  const material = keepsake('bank',() => earth(look,new T.Color(pal.groundDark).lerp(new T.Color(pal.groundLight),.5),data.settings.look === LOOK_BADLANDS),look)
   const meshes = [40,26,14].map((sides,level) => {
     const mesh = new T.Mesh(bank(sides),material)
     mesh.name = 'Burrow town, '+['near','middle','far'][level]

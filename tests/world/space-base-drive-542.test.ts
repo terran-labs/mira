@@ -80,6 +80,9 @@ function designs(): { id: string; plan: SpaceBasePlan; districtStart?: number; d
       const ground = () => 0
       const plan = id === 'arrival-court' ? buildArrivalCourtPlan(2, seed, ground) : generateWorldSpaceBase(id, 1, seed)
       out.push({ id: id + tag, plan, drives: true })
+      // What stands of the court in a narrow valley.
+      if (id === 'arrival-court') for (const without of [['north ramp'], ['south ramp'], ['west', 'north ramp'], ['west', 'south ramp']] as const)
+        out.push({ id: `${id} without ${without.join(' and ')}${tag}`, plan: buildArrivalCourtPlan(2, seed, ground, without), drives: true })
       out.push({
         id: id + tag + ' district', plan: withSpaceBaseDistrict(plan, id, ground), districtStart: plan.primitives.length,
         drives: DISTRICTS,

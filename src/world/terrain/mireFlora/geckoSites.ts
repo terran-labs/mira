@@ -4,6 +4,9 @@ import { wrapDistance } from '../../../../shared/wrap'
 import { LOOK_MIRE } from '../SucculentGroves'
 import { centreline, chamberCentreS, floorAt, groundBefore, hasChamber, hasLiftedRockFloor, rockField, toLocal, toWorld } from '../caves/cavernShape'
 import { isSubmergedCavern } from '../caves/seaCaveLayout'
+import { forestOccupancy } from '../forest'
+import { madeGround, roadCame, type WaterIn } from '../madeGround'
+import { ROAD_FLAT_HALF } from '../roadConstants'
 import type { HeightSampler } from '../sampler'
 import { structuralOccupancy } from '../sceneryOccupancy'
 import { stem, type Plant, type Water } from './sites'
@@ -11,6 +14,8 @@ import type { LobeSite } from './lobeSites'
 import type { Perch } from './flora'
 
 export const danceFloorRadius = 2.6
+/** The whole gathering's reach round the middle of its ring, metres: a fan at the edge, with its tail. */
+const GATHERING = 5.6
 
 export interface Circle {
   kind: 'reef' | 'cave'
@@ -18,6 +23,29 @@ export interface Circle {
   ground: Water
   canStand?: (x: number, z: number, radius: number) => boolean
   wall?: Perch & { cave: CavernPlacement; meshId?: number; fitMs?: number }
+  /** Somebody has dug, poured, paved or planted here since the world was made: nobody plays until it is undone. */
+  gone?: boolean
+}
+
+const RINGS = [0, danceFloorRadius, GATHERING].flatMap(r => Array.from({ length: r ? 12 : 1 }, (_, i) => [r * Math.cos(i * Math.PI / 6), r * Math.sin(i * Math.PI / 6)]))
+/**
+ * Which gatherings the ground still takes (#542). A band and its audience, its moss, its light and its tune are one thing:
+ * they leave together, and none of them is looked for anew elsewhere. The caves and all the planet's own places keep their
+ * ground (heldGround.ts), so only a bank can change.
+ */
+export function settleBands(now: HeightSampler, water: WaterIn, sites: readonly Circle[]): void {
+  const made = madeGround(now), reefs = sites.filter(site => site.kind === 'reef')
+  if (made === now) { for (const site of reefs) site.gone = false; return }
+  const trees = forestOccupancy(now.data), treesWere = forestOccupancy(made.data)
+  for (const site of reefs) {
+    const { x, z } = site
+    site.gone = roadCame(now, x, z, ROAD_FLAT_HALF + GATHERING)
+      || trees.overlaps(x, z, GATHERING) && !treesWere.overlaps(x, z, GATHERING)
+      || RINGS.some(([dx, dz]) => {
+        const px = x + dx, pz = z + dz, h = now.heightAt(px, pz)
+        return h !== made.heightAt(px, pz) || !(h > water(px, pz, now.data) + .12) && h > water(px, pz, made.data) + .12
+      })
+  }
 }
 
 /** Test the short path between the two seats too, in case it crosses a pool boundary. */

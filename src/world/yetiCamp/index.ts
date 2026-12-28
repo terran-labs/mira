@@ -16,6 +16,7 @@ import { dayNow } from '../sky/dayCycle'
 import { hourWhere } from '../sky/hourWhere'
 import { nightAmount, solarCoordinates, sunDirection, type Vec3 } from '../sky/skyMath'
 import { sunAzimuth, sunTilt } from '../sky/skyParams'
+import { holding } from '../creatures/keepsakes'
 import { addFootprints } from './footprints'
 import { createCampFire, hearthSteps } from './fire'
 import { fireLight } from './fire/warmth'
@@ -69,7 +70,9 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   const pad = data.layout?.spawns?.[0]
   const refX = initialEye && (initialEye.x !== 0 || initialEye.z !== 0) ? initialEye.x : (pad?.x ?? 0)
   const refZ = initialEye && (initialEye.x !== 0 || initialEye.z !== 0) ? initialEye.z : (pad?.z ?? 0)
-  const caveLight = sanctuary ? fireLight(new THREE.Group(), size) : undefined
+  const caveLight = sanctuary ? fireLight(new THREE.Group(), size, 'cave') : undefined
+  // Built in play, the village keeps its things for the next making as if it had been built with the rest.
+  const later = holding()
   let caveVillageWork = sanctuary ? caveVillageSteps(ctx, caveLight) : null
   let caveVillage: YetiCaveVillageHandle | null = null
   // Link placement can move the camera only as the cover lifts.
@@ -157,8 +160,9 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
       // update in play, then discover hidden surfaces across frames.
       const close = nearHall(eye.x, eye.z)
       if (close || (game.worldInView && seconds > 0)) {
-        let next = caveVillageWork.next()
-        while (close && !next.done) next = caveVillageWork.next()
+        const work = caveVillageWork, step = () => later(() => work.next())
+        let next = step()
+        while (close && !next.done) next = step()
         if (next.done) {
           caveVillageWork = null
           caveVillage = next.value

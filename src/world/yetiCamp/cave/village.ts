@@ -5,6 +5,7 @@ import * as THREE from 'three/webgpu'
 import { attribute, diffuseColor, float, normalGeometry, positionGeometry, sin, uniform, vec3 } from 'three/tsl'
 import { applyCurve } from '../../curve'
 import { wovenWool } from '../../creatures/glacialFauna/yetiWool'
+import { keepsake } from '../../creatures/keepsakes'
 import { randomStream, scenery, type Ground } from '../../creatures/worldFauna/sculpt'
 import { rockField, FLOOR_LIFT, type CavernPlacement } from '../../terrain/caves/cavernShape'
 import { approachLightSteps } from './approachLights'
@@ -592,21 +593,8 @@ export interface InteriorVillageObjects {
   dispose(): void
 }
 
-export function* interiorVillageSteps(
-  cavern: CavernPlacement,
-  seed: number,
-  mobile: boolean,
-  ground: Ground,
-  heightAt?: (x: number, z: number) => number,
-): Generator<SliceStep, InteriorVillageObjects | null> {
-  const plan = planInteriorVillage(cavern)
-  if (!plan || !cavern.yetiSanctuary) return null
-
-  const root = new THREE.Group()
-  root.name = 'Yeti interior cave village'
-  const phase = 2 * PI * randomStream(seed ^ 0x1272)()
-  const glyphLines = yetiGlyph('visitor', seed ^ 0x1272)
-
+/** What the village is made of. None of it hangs on the ground, so a family made again after a brush stroke keeps it (keepsakes.ts). */
+function villagePaint(mobile: boolean) {
   // Material 1: Timber, carved totems, Glacial stone plinths, cords, pennants (warmed by interior fireLight).
   const timber = scenery(new THREE.MeshStandardNodeMaterial({
     name: 'Yeti cave village timber',
@@ -628,8 +616,6 @@ export function* interiorVillageSteps(
   const woolShade = uniform(1)
   timber.colorNode = vec3(woolShade)
   wool.colorNode = (wool.colorNode as THREE.Node<'vec3'>).mul(woolShade)
-  const signs = yield* wallSigns(cavern)
-  const scoredIce = new THREE.Color(0x81a2bc)
   const frost = attribute('color', 'vec3')
   const scratch = frost.b.sub(frost.r).max(0).mul(positionGeometry.y.sub(1).clamp())
   timber.emissiveNode = vec3(.63, .29, .115).mul(bounce).mul(diffuseColor.rgb)
@@ -652,6 +638,27 @@ export function* interiorVillageSteps(
     .add(sin(glowClock.mul(7.3).add(gPhase.mul(2.1))).mul(0.05))
     .add(1.0)
   lanternMat.emissiveNode = vec3(gColor).mul(float(2.15)).mul(flicker)
+  return { timber, wool, lanternMat, woolShade, glowClock, dispose() { timber.dispose(); wool.dispose(); lanternMat.dispose() } }
+}
+
+export function* interiorVillageSteps(
+  cavern: CavernPlacement,
+  seed: number,
+  mobile: boolean,
+  ground: Ground,
+  heightAt?: (x: number, z: number) => number,
+): Generator<SliceStep, InteriorVillageObjects | null> {
+  const plan = planInteriorVillage(cavern)
+  if (!plan || !cavern.yetiSanctuary) return null
+
+  const root = new THREE.Group()
+  root.name = 'Yeti interior cave village'
+  const phase = 2 * PI * randomStream(seed ^ 0x1272)()
+  const glyphLines = yetiGlyph('visitor', seed ^ 0x1272)
+
+  const paint = keepsake('cave village', () => villagePaint(mobile)), { timber, wool, lanternMat, woolShade, glowClock } = paint
+  const signs = yield* wallSigns(cavern)
+  const scoredIce = new THREE.Color(0x81a2bc)
 
   // The lanterns on the bank must remain visible when the cave is hidden.
   const exterior = new THREE.Group()
@@ -740,9 +747,7 @@ export function* interiorVillageSteps(
       root.removeFromParent()
       for (const meshes of levels) for (const m of meshes) m.geometry.dispose()
       root.clear()
-      timber.dispose()
-      wool.dispose()
-      lanternMat.dispose()
+      paint.dispose()
     },
   }
 }

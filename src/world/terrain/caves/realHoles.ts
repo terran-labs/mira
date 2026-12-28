@@ -150,6 +150,8 @@ export function terrainNormalAt(data: TerrainData, x: number, z: number, out: nu
 }
 
 const fieldLocal = { s: 0, t: 0 }
+/** The least field of ground at or below a cave's floor (m): ground, not an opening. */
+const FLOOR_FIELD = 0.01
 
 /** The cave's rock field at the terrain's surface: negative where the cave opens the surface (metres). */
 export function surfaceField(data: TerrainData, c: CavernPlacement, x: number, z: number, dy = 0, sample: RockSample = { value: 0, skin: 0 }): number {
@@ -159,7 +161,7 @@ export function surfaceField(data: TerrainData, c: CavernPlacement, x: number, z
   // Ground at or below the tunnel's floor is ground, not an opening: in front of a mouth the hill falls
   // away under the floor's height, the tunnel's profile is air over it, and cutting it would leave
   // nothing under a wheel (measured: Mire 944053 cavern 2, 2 to 6 m before its east mouth).
-  if (dy <= 0 && h + dy <= floorAt(c, fieldLocal.s) + FLOOR_LIFT) return v > 0.01 ? v : 0.01
+  if (dy <= 0 && h + dy <= floorAt(c, fieldLocal.s) + FLOOR_LIFT) return v > FLOOR_FIELD ? v : FLOOR_FIELD
   return v
 }
 
@@ -206,7 +208,11 @@ function cellChanged(
   const lattice = latticeFor(cell)
   for (let j = 0; j <= lattice; j++) for (let i = 0; i <= lattice; i++) {
     const x = x0 + i * cell / lattice, z = z0 + j * cell / lattice
-    if (surfaceField(data, c, x, z, -PROBE, sample) < 0) return true // air under the surface: an opening
+    const under = surfaceField(data, c, x, z, -PROBE, sample)
+    if (under < 0) return true // air under the surface: an opening
+    // Land less than PROBE over the cave's floor reads as floor from there, and is cut all the same. Taken for untouched,
+    // such a cell kept its edge beside a neighbour cut under, and the grass hung 5 to 7 cm over the floor of a mouth (#817).
+    if (under <= FLOOR_FIELD && surfaceField(data, c, x, z, 0, sample) < 0) return true
     if (surfaceField(data, c, x, z, PROBE, sample) > 0) return true // rock over the surface: a collar
   }
   return false

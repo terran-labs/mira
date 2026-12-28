@@ -95,7 +95,7 @@ import { ColorPaletteModal } from './ColorPaletteModal'
 import { PauseGestureTracker, attachPauseGestures } from './pauseGesture'
 import { PauseOrbitController, attachPauseOrbit } from './pauseOrbit'
 import { installTooltips } from './tooltip'
-import { Inspector } from './inspector/Inspector'
+import { Inspector, type ExtraCardOptions } from './inspector/Inspector'
 import { buggyForwardHeld, FocusHud, omegaRideDriveTelemetry } from './inspector/FocusHud'
 import { bindSwitch, switchWord } from './inspector/switch'
 import { RaceHud, type RaceRole } from './RaceHud'
@@ -121,13 +121,14 @@ import { arrivalPath } from '../core/arrival'
 import { recipeKeys, applyPlanet, biomeLine, currentPlanet, currentWorldName, encodeWorld, freshAlpineSettings, freshAlpineWorldCode, hasAlpineWorldSettings, planetById, randomSeed } from '../world/planets'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { terrainKey } from '../world/terrain/bootTerrain'
+import type { HandWork } from '../world/terrain/handWork'
 import { TERRAIN_PARAMS, currentTerrainSettings, type TerrainSettings } from '../world/terrain/settings'
 import { nameSeedKeptAcross, randomNameSeed, worldName } from '../world/worldName'
 import { currentHour, dayNow, formatDayLength, planetDayLength } from '../world/sky/dayCycle'
 import { InviteView, inviteUrl } from './InviteView'
 import { Scoreboard, parseScoreRow, type PlayerRoster, type SessionPlayer } from './Scoreboard'
 import { markedText } from './playerMarks'
-import { canEditWorld, canManageBots, hostControls, resetWorld } from './worldPermissions'
+import { canEditWorld, canManageBots, hostControls, resetRefusal, resetWorld } from './worldPermissions'
 import type { ParamPanel } from './ParamPanel'
 import { MatchHud, type MatchState } from './MatchHud'
 import { aboutHtml, fillUpdates, githubReleasesHtml, showAboutTab, updatesSheetHtml, type AboutTab } from './updates/about'
@@ -411,6 +412,8 @@ export class Shell implements System {
   selectedFreshAlpine = false
   private alpineSwitchRoom?: string
   onPreconnect?: (galaxyId: string) => void
+  /** What this player has made by hand in a world they are not in yet (#542). */
+  handWorkOf?: (planetId: string, seed: number, nameSeed: number | undefined) => HandWork
   onCancelPreconnect?: () => void
   onLeaveWorld?: () => void
   onSwitchPublicWorld?: (recipeId: string, timeOfDay?: number, address?: string, preset?: { seed: number; nameSeed: number }) => boolean
@@ -505,6 +508,8 @@ export class Shell implements System {
   private readonly toastStack: ToastStack
   private toastParamUnsub?: () => void
   private lastCamModeToast = normalizeCameraMode(camMode.value)
+  /** The game is about to change the camera itself (build mode, #542), so no toast says the player did. */
+  cameraFollows(mode: number): void { this.lastCamModeToast = normalizeCameraMode(mode) }
   private lastHeadlightsToast = Boolean(headlightsEnabled.value)
   private readonly vehicleToastState = { vehicle: null as Vehicle | null, wings: false, zorbed: false, hover: false, roofOpen: false }
   readonly touch: TouchControls
@@ -1125,7 +1130,7 @@ export class Shell implements System {
     // All touch screens (phones, foldables, tablets) show Close controls and allow tapping any
     // non-button area outside the open controls to close them and return to driving.
     // On a laptop's desktop layout a finger does the same; its mouse captures the cursor there instead (#972).
-    const panelsUp = () => (this.touch.layout || this.touch.inUse) && this.playing && this.inspector.open
+    const panelsUp = () => (this.touch.layout || this.touch.inUse) && this.playing && this.inspector.open && !this.worldInUse()
     const beside = (event: PointerEvent) => {
       const target = event.target
       if (!(target instanceof Element)) return false
@@ -1404,7 +1409,7 @@ export class Shell implements System {
         reset.textContent = hostControls() ? 'Press again to reset for everyone' : 'Press again to reset this world'
         reset.classList.add('is-confirming'); resetArmed = setTimeout(disarm, 4000); return
       }
-      disarm(); this.toast(resetWorld() ? 'World reset to defaults.' : 'Sliders locked by host.', { key: 'world-reset' })
+      disarm(); this.toast(resetWorld() ? 'World reset to defaults.' : resetRefusal(), { key: 'world-reset' })
     }, { signal })
     signal.addEventListener('abort', () => clearTimeout(resetArmed))
     this.switches.set('host-lock', this.bindField(this.hostControls.querySelector('.host-lock')!, signal))
@@ -2072,6 +2077,9 @@ export class Shell implements System {
     // (#1025). The latest choice wins; an earlier one still waiting is dropped.
     const turn = ++this.vehiclePrepareTurn
     if (sameKind && config === this.activeVehicleConfig) return
+    // Inside a seabed dome a vehicle that could not get back out is not offered (#542).
+    const refused = this.swapRefusal?.(kind)
+    if (refused) { this.toast(refused, { key: 'vehicle', durationMs: 4200 }); return }
     const body = this.vehicleSwap ? this.vehiclePrepare?.(kind, config) : null
     if (body) {
       void body.then(ready => {
@@ -2141,6 +2149,9 @@ export class Shell implements System {
   private vehicleSwap?: (kind: VehicleKind, config?: number) => Vehicle | null
   /** main.ts hands over the in-place vehicle swap. Without it the selector reloads the page. */
   setVehicleSwap(swap: (kind: VehicleKind, config?: number) => Vehicle | null): void { this.vehicleSwap = swap }
+  private swapRefusal?: (kind: VehicleKind) => string | null
+  /** main.ts says why a vehicle cannot be switched to where the player is, or null when it can. */
+  setSwapRefusal(refuse: (kind: VehicleKind) => string | null): void { this.swapRefusal = refuse }
   private vehiclePrepare?: (kind: VehicleKind, config?: number) => Promise<boolean> | null
   private vehiclePrepareTurn = 0
   /** How the game readies a vehicle before a switch: null when it can be shown now (VehicleSwapper.prepare). */
@@ -2516,7 +2527,7 @@ export class Shell implements System {
    * into the follow camera's own place behind the vehicle, which takes over from there. A
    * player who has seen it before gets a quicker drop; a tap, click or key lands at once.
    */
-  private async descent(galaxyId: string, underLight?: () => void | boolean, exactSeed?: number, freshAlpine = this.isFreshAlpineSelection(galaxyId)): Promise<void> {
+  private async descent(galaxyId: string, underLight?: () => void | boolean, exactSeed?: number, freshAlpine = this.isFreshAlpineSelection(galaxyId), exactName?: number): Promise<void> {
     if (this.dropping) return
     const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
     const game = document.getElementById('game'), root = this.element, camera = this.cinematic, galaxy = this.galaxy!
@@ -2534,7 +2545,7 @@ export class Shell implements System {
     // terrain worker preparation (when switching planets/seeds) with the galaxy dive.
     // Runs strictly after Play / planet tap, never in the idle lobby (#151).
     this.game.prefetchEntryFleet?.()
-    this.prepareDescentTerrain(galaxyId, exactSeed, freshAlpine)
+    this.prepareDescentTerrain(galaxyId, exactSeed, freshAlpine, exactName)
     // The browser's shader compilers are idle for the whole dive. With gfx.entryTapPipelines on, hand
     // them what this planet's last entry asked for (#904). Off by default: this does nothing.
     this.game.requestTapPipelines?.(galaxyId.split('~')[0], exactSeed ?? this.galaxyWorlds.find(w => w.id === galaxyId)?.seed)
@@ -3216,7 +3227,7 @@ export class Shell implements System {
     return locked
   }
   /** Add a card to the end of the sidebar's stack (Players, Chat). */
-  addCard(id: string, title: string, body: HTMLElement, summary: () => string): HTMLElement { return this.inspector.addCard(id, title, body, summary) }
+  addCard(id: string, title: string, body: HTMLElement, summary: () => string, options?: ExtraCardOptions): HTMLElement { return this.inspector.addCard(id, title, body, summary, options) }
   /** Take an added card out of the stack. */
   removeCard(id: string): void { this.inspector.removeCard(id) }
   /** Refit an open card after an internal view or tab switch. */
@@ -3234,6 +3245,13 @@ export class Shell implements System {
     if (query !== undefined) this.inspector.filterSettings(query)
     this.inspector.revealCard(id)
   }
+  /** Whether a card is open and the panels are showing it. */
+  cardShown(id: string): boolean { return this.inspector.open && this.inspector.isCardOpen(id) }
+  /**
+   * True while the open world takes presses for something other than driving (build mode, #542): a drive key then
+   * leaves the cursor free, and a tap beside the panels is the world's and does not close them.
+   */
+  worldInUse: () => boolean = () => false
   private modeBeforeCard: number | null = null
   /** True while the sidebar is showing. */
   get panelsOpen(): boolean { return this.inspector.open }
@@ -3889,7 +3907,7 @@ export class Shell implements System {
     const field = (element: unknown) => element instanceof HTMLElement && (element.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(element.tagName) || element.closest('[role=listbox]') !== null)
     // The vehicle picker owns the arrow keys while it has focus (a radiogroup), as a list does.
     const typing = chatTyping || field(event.target) || field(document.activeElement) || (event.target instanceof Element && event.target.closest('[role=radiogroup], [role=slider]') !== null)
-    if (!typing && !event.repeat && this.started && !this.menuVisible && DRIVE_KEYS.has(event.code) && this.capturesCursor && document.pointerLockElement !== this.game.canvas) void this.captureCursor()
+    if (!typing && !event.repeat && this.started && !this.menuVisible && DRIVE_KEYS.has(event.code) && this.capturesCursor && !this.worldInUse() && document.pointerLockElement !== this.game.canvas) void this.captureCursor()
     if (event.code === 'Escape') {
       if (event.target instanceof HTMLSelectElement) return
       // The eject dialog, player panel, and chat mute menu close before Escape frees the cursor or pauses.
@@ -4369,7 +4387,7 @@ export class Shell implements System {
     if (flight) {
       // The claim is a known new target. Borrow the globe for the flight, then restore its public map.
       const release = recipe === 'alpine' ? this.galaxy?.savedWorldTarget(recipe, world.seed, freshAlpineSettings(), address) : undefined
-      try { await this.descent(recipe, join, world.seed, recipe === 'alpine') } finally { release?.() }
+      try { await this.descent(recipe, join, world.seed, recipe === 'alpine', world.nameSeed) } finally { release?.() }
     } else {
       this.galaxy?.setSurfaceWorld(recipe)
       await this.enterWithoutFlight(join, true)
@@ -5729,8 +5747,8 @@ export class Shell implements System {
   private linksTop = 0
   /** The worlds the galaxy shows, each with the seed and name picking it leads to. */
   private galaxyWorlds: GalaxyWorld[] = []
-  private prepareDescentTerrain(galaxyId: string, exactSeed: number | undefined, sierra: boolean): void {
-    const prepare = (this.ground as { prepare?(seed: number, settings?: TerrainSettings): Promise<void> } | undefined)?.prepare
+  private prepareDescentTerrain(galaxyId: string, exactSeed: number | undefined, sierra: boolean, exactName?: number): void {
+    const prepare = (this.ground as { prepare?(seed: number, settings?: TerrainSettings, work?: HandWork): Promise<void> } | undefined)?.prepare
     if (typeof prepare !== 'function') return
     const world = this.galaxyWorlds?.find(w => w.id === galaxyId)
     if (!world || world.forming) return
@@ -5749,9 +5767,11 @@ export class Shell implements System {
         target[field] = typeof value === 'number' ? value : param.def.default
       }
     }
+    // Its own hills, roads and plants, never those of the world left behind: made with those, it is made a second time under the dive.
+    const work = this.handWorkOf?.(targetId, targetSeed, exactSeed === undefined ? world.nameSeed : exactName)
     // A waiting tap has already built this world.
-    if (targetSeed === worldSeed.value && terrainKey(targetSeed, target) === terrainKey(targetSeed, currentTerrainSettings())) return
-    void prepare.call(this.ground, targetSeed, target as TerrainSettings)
+    if (targetSeed === worldSeed.value && terrainKey(targetSeed, target, work) === terrainKey(targetSeed, currentTerrainSettings())) return
+    void prepare.call(this.ground, targetSeed, target as TerrainSettings, work)
   }
 
   /** Entering this galaxy world sets world settings, even when a waiting tap has set most of them already. */
@@ -6316,11 +6336,11 @@ export class Shell implements System {
    */
   private readonly helpStateCache: {
     init: boolean; kind: string | null; touch: boolean; locked: boolean; zorbed: boolean; flight: boolean;
-    nearPad: boolean; grappleAttached: boolean; tipsDisabled: boolean; canFlip: boolean; sunk: 'zorb' | 'wings' | null; wedged: boolean; liftOff: boolean; toFly: boolean; jetIntro: boolean
+    nearPad: boolean; grappleAttached: boolean; tipsDisabled: boolean; canFlip: boolean; canLift: boolean; sunk: 'zorb' | 'wings' | null; wedged: boolean; liftOff: boolean; toFly: boolean; jetIntro: boolean
     subMode: 'dive' | 'sub' | null; whaleSharkInvite: boolean; daydream: boolean
   } = {
     init: false, kind: null, touch: false, locked: false, zorbed: false, flight: false,
-    nearPad: false, grappleAttached: false, tipsDisabled: false, canFlip: false, sunk: null, wedged: false, liftOff: false, toFly: false, jetIntro: false,
+    nearPad: false, grappleAttached: false, tipsDisabled: false, canFlip: false, canLift: false, sunk: null, wedged: false, liftOff: false, toFly: false, jetIntro: false,
     subMode: null, whaleSharkInvite: false, daydream: false,
   }
   private learnedCount = 0
@@ -6344,6 +6364,7 @@ export class Shell implements System {
     const grappleAttached = Boolean(net?.gear.current === 'bungee' && net.bungee.attached)
     const tipsDisabled = disableContextTips.value
     const canFlip = Boolean(vehicle?.canFlip)
+    const canLift = Boolean(vehicle?.canLift)
     const subMode = this.hoverSubMode
     const materializing = vehicle?.object.userData.materializing === true
     if (materializing && !this.wasMaterializing) this.pilotingHints.reset()
@@ -6364,11 +6385,11 @@ export class Shell implements System {
     const c = this.helpStateCache
     if (
       !c.init || this.learnedCount !== performed.size || c.kind !== kind || c.touch !== touch || c.locked !== locked || c.zorbed !== zorbed ||
-      c.flight !== flight || c.nearPad !== nearPad || c.grappleAttached !== grappleAttached || c.tipsDisabled !== tipsDisabled || c.canFlip !== canFlip ||
+      c.flight !== flight || c.nearPad !== nearPad || c.grappleAttached !== grappleAttached || c.tipsDisabled !== tipsDisabled || c.canFlip !== canFlip || c.canLift !== canLift ||
       c.sunk !== sunk || c.wedged !== wedged || c.liftOff !== liftOff || c.toFly !== toFly || c.jetIntro !== jetIntro || c.subMode !== subMode || c.whaleSharkInvite !== whaleSharkInvite || c.daydream !== daydream
     ) {
       c.init = true; c.kind = kind; c.touch = touch; c.locked = locked; c.zorbed = zorbed
-      c.flight = flight; c.nearPad = nearPad; c.grappleAttached = grappleAttached; c.tipsDisabled = tipsDisabled; c.canFlip = canFlip
+      c.flight = flight; c.nearPad = nearPad; c.grappleAttached = grappleAttached; c.tipsDisabled = tipsDisabled; c.canFlip = canFlip; c.canLift = canLift
       c.sunk = sunk; c.wedged = wedged; c.liftOff = liftOff; c.toFly = toFly; c.jetIntro = jetIntro
       c.subMode = subMode; c.whaleSharkInvite = whaleSharkInvite; c.daydream = daydream
       this.learnedCount = performed.size
@@ -6768,7 +6789,7 @@ export class Shell implements System {
     this.gearSelector.update(focus)
     this.accessories.update(this.drivenVehicle, now)
     this.updateContextHelp(dt, now)
-    this.touch.setFlipReady(Boolean(this.drivenVehicle?.canFlip))
+    this.touch.setFlipReady(this.drivenVehicle?.canFlip ? 'flip' : this.drivenVehicle?.canLift ? 'lift' : null)
     const airLift = this.drivenVehicle?.kind === 'cyber'
       && 'thrusterAirborne' in this.drivenVehicle
       && Boolean((this.drivenVehicle as { thrusterAirborne?: boolean }).thrusterAirborne)
@@ -7070,7 +7091,7 @@ export function attachGameShell(game: Game, player: Vehicle, terrain: Terrain, s
   const audioMotion = { speed: 0, throttle: 0, airborne: false }
   const hintInput = {
     kind: activePlayer.kind, touch: false, altitude: 0, speed: 0, steer: 0, pitch: 0, throttle: 0,
-    hoverMode: true, canLiftOut: false, zorbed: false, zorbAvailable: true, x: 0, z: 0, drives: false,
+    hoverMode: true, canLiftOut: false, canLift: false, zorbed: false, zorbAvailable: true, x: 0, z: 0, drives: false,
   }
   const tipInput: Omit<TipInput, 'touch' | 'tagAllowed'> = {
     kind: activePlayer.kind, x: 0, y: 0, z: 0, brakes: false, special: false, fire: false, zorbed: false,
@@ -7103,7 +7124,7 @@ export function attachGameShell(game: Game, player: Vehicle, terrain: Terrain, s
     if (shell.playing && !shell.transitioning) {
       hintInput.kind = activePlayer.kind; hintInput.touch = shell.touch.inUse; hintInput.altitude = clearance
       hintInput.speed = speed; hintInput.steer = input.x; hintInput.pitch = input.y; hintInput.throttle = input.z
-      hintInput.hoverMode = !input.special; hintInput.canLiftOut = activePlayer.canLiftOut
+      hintInput.hoverMode = !input.special; hintInput.canLiftOut = activePlayer.canLiftOut; hintInput.canLift = activePlayer.canLift
       hintInput.zorbed = activePlayer.zorbed; hintInput.zorbAvailable = zorbSpeed.value > 0
       hintInput.x = p.x; hintInput.z = p.z
       hintInput.drives = !input.brakes && !shell.towing && !activePlayer.object.userData.autopilot && !activePlayer.body.isKinematic()

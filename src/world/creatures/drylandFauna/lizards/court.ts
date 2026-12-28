@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import { attribute, float, mix, normalView, positionGeometry, vec3 } from 'three/tsl'
 import { faunaDetail, faunaRange } from '../../../../../shared/faunaParams'
+import { retire } from '../../../../core/retire'
 import { drain } from '../../../../core/sliced'
 import { stoneLook } from '../../../terrain/BenthicReef'
 import { lodDitherKeep, lodFadeValue } from '../../../lod/lodFadeNode'
@@ -157,7 +158,7 @@ export function courtStandIns(top:T.Group,mobile:boolean,materials:ReturnType<ty
     for (const mesh of meshes) {
       mesh.removeFromParent()
       mesh.geometry.dispose()
-      if (mesh instanceof T.InstancedMesh) mesh.dispose()
+      retire(mesh)
     }
   }}
 }
@@ -401,9 +402,9 @@ export function* courtSteps(top:T.Group,site:Site,ground:Ground,mobile:boolean,m
   function dispose() {
     for (const mesh of meshes) {
       mesh.geometry.dispose()
-      if (mesh instanceof T.InstancedMesh) mesh.dispose()
+      retire(mesh)
     }
-    rims.removeFromParent(); rims.geometry.dispose(); rims.dispose()
+    rims.removeFromParent(); rims.geometry.dispose(); retire(rims)
     group.removeFromParent()
   }
   return { group,draw,warm,dispose,strike,foam,view }

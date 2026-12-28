@@ -12,6 +12,7 @@ import { clearsWater } from './rockWater'
 import { wrapCoord } from '../../../shared/wrap'
 import { nearCavern } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
+import { laidOnce, madeGround, settled } from './madeGround'
 import { fbm, hash2, subSeed } from './noise'
 import { PAD_SURFACE_RADIUS, ROAD_FLAT_HALF } from './roadConstants'
 import { baselineTerrainOf } from './roads'
@@ -92,11 +93,17 @@ function filterMarsRocksForFinalRoads(
   })
 }
 
+/** A Mars world's loose rocks, on its ground as it now is (madeGround.ts). `unfiltered` keeps those a finished road runs into. */
+export function plantMarsRocks(data: TerrainData, now: HeightSampler, options?: { unfiltered?: boolean }): MarsRock[] {
+  const laid = laidOnce(now, options?.unfiltered ? 'mars rocks, all' : 'mars rocks', () => layMarsRocks(data.made ?? data, madeGround(now), options))
+  return settled(now, laid, MARS_ROCK_ROAD_CLEAR)
+}
+
 /**
  * Plant all fractured dark basaltic float rocks and crater boulders for a Mars world.
  * Returns an empty array for any non-Mars planet (`look !== 9`).
  */
-export function plantMarsRocks(
+function layMarsRocks(
   data: TerrainData,
   sampler: HeightSampler,
   options?: { unfiltered?: boolean },

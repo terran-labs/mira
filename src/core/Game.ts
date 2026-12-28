@@ -454,6 +454,8 @@ export class Game {
     this.quality.onTerrain = terrain => {
       this.markTerrainBuilt()
       terrain.onRegenerate?.(() => {
+        // A brush stroke leaves the player in the same world, with the same film and warmup.
+        if (terrain.regeneratedByReshape?.()) return
         this.rebuiltUnplayed = true
         this.distantVisibleMs = null
         this.endCapture('the world was rebuilt')

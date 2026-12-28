@@ -93,6 +93,7 @@ export function* mapColourSteps(data: TerrainData, sampler: Pick<HeightSampler, 
   const hasCaverns = Boolean(caverns && caverns.length > 0)
   const cavLocal = { s: 0, t: 0 }
   for (let iz = 0; iz < n; iz++) {
+    if (iz > 0 && iz % (n / 4) === 0) yield
     const z = ((iz + 0.5) * invN - 0.5) * size
     const rowOffset = iz * n
     for (let ix = 0; ix < n; ix++) {
