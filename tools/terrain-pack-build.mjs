@@ -32,6 +32,10 @@
  * blotches are what the eye catches repeating across a hillside; the generated ground supplies the
  * broad variation instead.
  *
+ * "calm": limit does the same for the few marks that stand out at 1/80 and 1/32 of the tile, in the
+ * albedo and in the relief: none keeps more than about limit times the usual difference there. A dent
+ * that stands out is what gives a small tile away on a cliff. The finer grain stays as it is.
+ *
  * For each layer it reads <prefix>_diff*.{jpg,png,webp} and <prefix>_nor_gl*.{...}, and
  * <prefix>_rough*.{...} when present. Sources must tile and must be public domain (CC0); keep
  * the origin record of each (the site's own info file) beside it in <sourceDir>.
@@ -179,6 +183,64 @@ export function evenOut(rgba, size, cells, amount) {
   return out
 }
 
+/** Gaussian blur of one plane of a tile, wrapping at its edges. */
+function blurTile(plane, size, sigma) {
+  const r = Math.ceil(sigma * 3), weights = Float64Array.from({ length: 2 * r + 1 }, (_, i) => Math.exp(-((i - r) ** 2) / (2 * sigma * sigma)))
+  const total = weights.reduce((a, b) => a + b, 0)
+  // Two passes along the rows, each turning the tile, so every read runs through memory in order.
+  const pass = from => {
+    const out = new Float64Array(size * size), row = new Float64Array(size + 2 * r)
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < row.length; x++) row[x] = from[y * size + (((x - r) % size) + size) % size]
+      for (let x = 0; x < size; x++) {
+        let sum = 0
+        for (let i = 0; i < weights.length; i++) sum += weights[i] * row[x + i]
+        out[x * size + y] = sum / total
+      }
+    }
+    return out
+  }
+  return pass(pass(plane))
+}
+
+/**
+ * Hold back the marks that stand out of a surface, in its albedo and its relief, keeping both averages: at each
+ * scale a difference from the tile's average is bent toward `limit` times the usual (root mean square) one.
+ */
+export function calmMarks(rgba, normal, size, limit, scales = [80, 32]) {
+  const n = size * size, average = plane => plane.reduce((a, b) => a + b, 0) / n
+  const lit = [0, 1, 2].map(c => Float64Array.from({ length: n }, (_, i) => (rgba[i * 4 + c] / 255) ** 2.2))
+  const tilt = [0, 1].map(c => Float64Array.from({ length: n }, (_, i) => normal[i * 4 + c] / 127.5 - 1))
+  const means = lit.map(average)
+  const bend = (difference, most) => most * Math.tanh(difference / most)
+  for (const cells of scales) {
+    const sigma = size / cells
+    const light = blurTile(Float64Array.from({ length: n }, (_, i) => lit[0][i] * 0.2126 + lit[1][i] * 0.7152 + lit[2][i] * 0.0722), size, sigma).map(v => Math.log(Math.max(v, 1e-5)))
+    const usual = average(light)
+    const most = Math.max(1e-6, limit * Math.sqrt(average(light.map(v => (v - usual) ** 2))))
+    for (let i = 0; i < n; i++) {
+      const gain = Math.exp(bend(light[i] - usual, most) - (light[i] - usual))
+      for (const plane of lit) plane[i] *= gain
+    }
+    const broad = tilt.map(plane => { const b = blurTile(plane, size, sigma), mean = average(b); return b.map(v => v - mean) })
+    const steepest = Math.max(1e-6, limit * Math.sqrt(average(broad[0].map((v, i) => v * v + broad[1][i] ** 2))))
+    for (let i = 0; i < n; i++) {
+      const steep = Math.hypot(broad[0][i], broad[1][i])
+      if (steep < 1e-9) continue
+      const less = bend(steep, steepest) / steep - 1
+      tilt[0][i] += broad[0][i] * less
+      tilt[1][i] += broad[1][i] * less
+    }
+  }
+  const albedo = Uint8Array.from(rgba), relief = Uint8Array.from(normal), byte = v => Math.round(Math.max(0, Math.min(255, v)))
+  lit.forEach((plane, c) => {
+    const keep = means[c] / average(plane)
+    for (let i = 0; i < n; i++) albedo[i * 4 + c] = byte(255 * (plane[i] * keep) ** (1 / 2.2))
+  })
+  tilt.forEach((plane, c) => { for (let i = 0; i < n; i++) relief[i * 4 + c] = byte((plane[i] + 1) * 127.5) })
+  return { albedo, relief }
+}
+
 function percentile(sorted, q) {
   return sorted[Math.min(sorted.length - 1, Math.max(0, Math.round(q * (sorted.length - 1))))]
 }
@@ -216,9 +278,10 @@ async function main() {
       const [cells, amount] = layer.even ?? [1, 0]
       if (tier.size % cells) fail(`layer ${i}: "even" cells must divide ${tier.size}`)
       const read = await rgba(diff, tier.size)
-      const d = amount ? evenOut(read, tier.size, cells, amount) : read
+      const evened = amount ? evenOut(read, tier.size, cells, amount) : read
+      const normals = await rgba(nor, tier.size)
+      const { albedo: d, relief: n } = layer.calm ? calmMarks(evened, normals, tier.size, layer.calm) : { albedo: evened, relief: normals }
       means.push(meanLinear(d))
-      const n = await rgba(nor, tier.size)
       const r = rough ? await rgba(rough, tier.size) : null
       const texels = tier.size * tier.size
       // A measured roughness map keeps its own pattern, stretched between its 2nd and 98th
