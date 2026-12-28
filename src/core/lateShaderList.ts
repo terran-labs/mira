@@ -19,7 +19,12 @@ export type LateKind = 'vehicles' | 'gear' | 'far'
 export type Reach = () => number
 interface Waiting { part: LatePart; kind: LateKind; asked(inPlay: boolean): void; reach?: Reach; done(): void }
 /** What play builds itself, outside this list: things asked for since the landing (Game.nextDistantMesh). */
-interface Elsewhere { building(): number; due(): boolean }
+interface Elsewhere {
+  building(): number
+  due(): boolean
+  /** Metres from which a far thing may start now: Infinity once the landing is over, before that what the driver covers while it is built. */
+  within(): number
+}
 
 /**
  * Whose turn it is, the lowest first. In play: a vehicle somebody waits for, then what stands in this world and can be driven to, the
@@ -38,21 +43,28 @@ function turnOf({ kind, part, reach }: Waiting, covered: boolean): number {
 
 /**
  * The shaders an entry does not wait for (#1477), kept back here rather than in the driver. Under the cover they only
- * take the places the needed ones leave free. In play one is built at a time, the next as soon as it is there: ten or more
- * at once made the first second of play stutter on a phone. Only gear somebody has just pressed may start beside another.
+ * take the places the needed ones leave free, and none starts any more once those are all there: it would still be building
+ * when the picture comes. In play one is built at a time, the next as soon as it is there: ten or more at once made the
+ * first second of play stutter on a phone. Only gear somebody has just pressed may start beside another. Even one at a time
+ * was too much while the landing itself settles, so until then only what somebody waits for starts, or could be at in a moment.
  */
 export class LateShaderList {
   private line: Waiting[] = []
-  private going = 0
+  private readonly underWay = new Set<Promise<void>>()
   private needed: (() => number) | null = null
 
-  constructor(private readonly elsewhere: Elsewhere = { building: () => 0, due: () => false }) {}
+  constructor(private readonly elsewhere: Elsewhere = { building: () => 0, due: () => false, within: () => Infinity }) {}
+
+  /** Whether one is being built now. */
+  get building(): boolean { return this.underWay.size > 0 }
+  /** Resolves once those being built now are there. */
+  finished(): Promise<unknown> { return Promise.all(this.underWay) }
 
   /** Whether anything is still to be built. */
-  get busy(): boolean { return this.going > 0 || this.line.length > 0 }
+  get busy(): boolean { return this.building || this.line.length > 0 }
 
   /** Whether one is being built, or something is next that goes before what play asks for itself. */
-  get ahead(): boolean { return this.going > 0 || this.line.some(item => turnOf(item, false) < GEAR * PLACE) }
+  get ahead(): boolean { return this.building || this.line.some(item => turnOf(item, false) < GEAR * PLACE) }
 
   /** Leave a shader for later. `asked` is told when its turn comes. Resolves once it is built, or nobody wears it any more. */
   add(kind: LateKind, part: LatePart, asked: (inPlay: boolean) => void = () => {}, reach?: Reach): Promise<void> {
@@ -81,12 +93,12 @@ export class LateShaderList {
     const requests: Promise<unknown>[] = []
     item.asked(!this.needed)
     if (!item.part.ask(requests)) { item.done(); return requests }
-    this.going++
-    void Promise.allSettled(requests).then(() => {
-      this.going--
+    const built: Promise<void> = Promise.allSettled(requests).then(() => {
+      this.underWay.delete(built)
       item.done()
       this.pump()
     })
+    this.underWay.add(built)
     return requests
   }
 
@@ -94,16 +106,18 @@ export class LateShaderList {
     if (!this.line.length) return -1
     const pressed = pressedGear()
     const press = ({ kind, part }: Waiting) => kind === 'gear' ? pressed.findIndex(piece => gearWearing(part.material).includes(piece)) : -1
-    const covered = !!this.needed, going = this.going + (this.needed ?? this.elsewhere.building)()
-    if (going >= (covered ? SHADER_LANES : 2)) return -1
+    const covered = !!this.needed, others = (this.needed ?? this.elsewhere.building)(), going = this.underWay.size + others
+    if (covered ? !others || going >= SHADER_LANES : going >= 2) return -1
     // One is being built. Beside it only what somebody waits for with a finger on the button.
     const beside = !covered && going === 1
     // Somebody came near a thing since the landing: gear and the vehicles nobody drives let it pass.
     const last = !covered && this.elsewhere.due() ? GEAR * PLACE : Infinity
+    const within = covered ? Infinity : this.elsewhere.within()
     let best = -1, turn = Infinity
     this.line.forEach((item, i) => {
       const finger = press(item)
       if (beside && finger < 0) return
+      if (within < Infinity && finger < 0 && !(item.kind === 'vehicles' ? vehicleAwaited(item.part.material) : (item.reach?.() ?? Infinity) <= within)) return
       const mine = finger >= 0 ? finger - 9 * PLACE : turnOf(item, covered)
       if (mine < turn && mine < last) { turn = mine; best = i }
     })
