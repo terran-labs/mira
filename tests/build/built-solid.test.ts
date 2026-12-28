@@ -85,11 +85,12 @@ describe('what is solid in what a player built', () => {
     free(built(...tower, ramp, second), floors[1], [-7.5, -3], [7, 9], 'where the second arrives')
   })
 
-  it('a deck beside a hangar, a dome or a pool on one floor: its columns leave the doors and the water free', () => {
-    const court = piece(1, 'plaza', 0, 10, 0), floor = 10.25
-    free(built(court, piece(2, 'hangar', 0, floor, 0, 0), piece(3, 'terrace', 0, floor, 28, 0)), floor, [-4, 4], [16, 20], 'the hall')
-    free(built(court, piece(2, 'dome', 0, floor, 0, 0), piece(3, 'terrace', 0, floor, 25, 0)), floor, [-3, 3], [14, 17], 'the dome')
-    free(built(court, piece(2, 'pool', 0, floor, 0, 0), piece(3, 'terrace', 9, floor, 0, 0)), floor, [-1, 1], [3, 6], 'the pool')
+  // Both on one plaza, the deck reaching over the door or the water: a column of it would stand just there.
+  it.each<[string, at: number, deck: [number, number], xs: [number, number], zs: [number, number]]>([
+    ['hangar', -9, [0, 19], [-4, 4], [7, 11]], ['dome', -10, [0, 15], [-3, 3], [5, 7]], ['pool', 0, [9, 0], [-1, 1], [3, 6]],
+  ])('a deck beside a %s on one floor: its columns leave the way in, or the water, free', (k, at, [x, z], xs, zs) => {
+    const floor = 10.25
+    free(built(piece(1, 'plaza', 0, 10, 0), piece(2, k, 0, floor, at, 0), piece(3, 'terrace', x, floor, z, 0)), floor, xs, zs, `the ${k}`)
   })
 
   it('a dome keeps the turn it was given when the piece beside it makes them one base', () => {

@@ -110,6 +110,8 @@ export interface PieceKind {
   readonly archetype?: SpaceBaseArchetypeId
   /** Size is fixed for pieces whose proportions carry clearances. */
   readonly fixedSize?: boolean
+  /** Stands on columns, which come down to the next floor under it or to the ground, however far that is. */
+  readonly columns?: boolean
   /** Stands on the sea floor, under the water, rather than on its surface. */
   readonly seabed?: boolean
   make?(c: MakeContext): ArchPrimitive[]
@@ -266,7 +268,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     id: 'terrace', name: 'Sky terrace', group: 'Foundations', radius: 13,
     blurb: 'A railed deck one storey up, on slender columns. Stack them.',
     icon: 'M3 9c0-1.700 4-3 9-3s9 1.300 9 3-4 3-9 3-9-1.300-9-3zM6 11.500V20M18 11.500V20M12 12v8',
-    tops: [{ y: STOREY, r: 13 }],
+    tops: [{ y: STOREY, r: 13 }], columns: true,
     make: c => [{
       kind: 'deck', x: 0, y: STOREY, z: 0, radius: 13 * c.s, sides: 20, thickness: 1.0, columns: 5, guardRails: true, glowRim: true,
     }],
@@ -275,7 +277,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     id: 'ring', name: 'Halo deck', group: 'Foundations', radius: 21,
     blurb: 'A railed ring road one storey up, open to the sky in the middle.',
     icon: 'M2 10c0-2.200 4.500-4 10-4s10 1.800 10 4-4.500 4-10 4-10-1.800-10-4zM8 10c0-.800 1.800-1.500 4-1.500s4 .700 4 1.500-1.800 1.500-4 1.500-4-.700-4-1.500zM5 13v7M19 13v7',
-    tops: [{ y: STOREY, r: 21, inner: 12 }],
+    tops: [{ y: STOREY, r: 21, inner: 12 }], columns: true,
     make: c => [{
       kind: 'deck', x: 0, y: STOREY, z: 0, radius: 21 * c.s, innerRadius: 12 * c.s, sides: 24, thickness: 1.0, columns: 8, guardRails: true, glowRim: true,
     }],

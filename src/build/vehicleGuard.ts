@@ -35,14 +35,24 @@ export function solidReach(piece: BuildPiece, groundAt: (x: number, z: number) =
   return r + SKIRT_LIP + depth * SKIRT_SPREAD
 }
 
+/** True when a column of this piece could come down on the vehicle: it is under the deck, and none of `among` is a floor between the two. */
+function underColumns(piece: BuildPiece, v: Driver, among: readonly BuildPiece[], size: number): boolean {
+  if (!pieceKind(piece.k)?.columns || v.y > piece.y + VEHICLE_HEADROOM) return false
+  const from = (p: { x: number; z: number }) => Math.hypot(wrapDelta(p.x, v.x, size), wrapDelta(p.z, v.z, size))
+  return from(piece) <= pieceRadius(piece) + VEHICLE_MARGIN && !among.some(p => p !== piece && pieceTops(p).some(t =>
+    t.y > v.y && t.y < piece.y + 1 && from(t) + VEHICLE_MARGIN <= t.r && (t.inner <= 0 || from(t) - VEHICLE_MARGIN >= t.inner)))
+}
+
 /**
  * True when a vehicle stands where this piece's solid parts would be. A piece well above or below
- * the vehicle (a terrace over a plaza it stands on) is no obstacle. A ramp or bridge counts along
+ * the vehicle (a terrace over a plaza it stands on) is no obstacle, unless it is a deck whose columns
+ * come down there: `among` is what stands with it, whose floors they stop at. A ramp or bridge counts along
  * its whole length. A piece on the ground counts out to the foot of its foundation skirt, where
  * the vehicle is below the skirt. `size` is the side of the wrapping world (0: no wrapping).
  */
 export function blockedByVehicle(
   piece: BuildPiece, drivers: readonly Driver[], size: number, groundAt: (x: number, z: number) => number,
+  among: readonly BuildPiece[] = [],
 ): boolean {
   const f = pieceFootprint(piece)
   if (!f) return false
@@ -59,7 +69,7 @@ export function blockedByVehicle(
     }
     const away = Math.hypot(wrapDelta(f.x, v.x, size), wrapDelta(f.z, v.z, size))
     if (away <= f.r + VEHICLE_MARGIN) {
-      if (piece.g === 1 || Math.abs(piece.y - v.y) < VEHICLE_HEADROOM) return true
+      if (piece.g === 1 || Math.abs(piece.y - v.y) < VEHICLE_HEADROOM || underColumns(piece, v, among, size)) return true
       continue
     }
     if (piece.g !== 1 || away > solidReach(piece, groundAt) + VEHICLE_MARGIN) continue
@@ -101,9 +111,22 @@ export function piecesToHold(
   return new Set(next.filter(p => {
     if (there.has(mark(p))) return false
     const was = from.get(p)
-    return blockedByVehicle(p, drivers, size, groundAt)
+    return blockedByVehicle(p, drivers, size, groundAt, next)
       || (!!was && (blockedByVehicle(was, drivers, size, groundAt) || byItsDeck(was, drivers, size) || byItsDeck(p, drivers, size)))
   }).map(p => p.id))
+}
+
+/**
+ * The floors that `next` no longer has and that have to stay a while: with one of them gone, a deck that stands above it
+ * would set its columns down on the vehicle under both. They are pieces of `standing`, and go once the vehicle has.
+ */
+export function floorsToKeep(standing: readonly BuildPiece[], next: readonly BuildPiece[], drivers: readonly Driver[], size: number): BuildPiece[] {
+  if (!drivers.length) return []
+  const there = new Set(standing.map(mark)), wanted = new Set(next.map(mark)), risen = new Set(movedFrom(standing, next).values())
+  const gone = standing.filter(p => !wanted.has(mark(p)) && !risen.has(p) && pieceTops(p).length)
+  if (!gone.length) return []
+  const decks = next.filter(p => pieceKind(p.k)?.columns && there.has(mark(p)))
+  return gone.filter(p => drivers.some(v => decks.some(d => underColumns(d, v, next, size) && !underColumns(d, v, [...next, p], size))))
 }
 
 /**

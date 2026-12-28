@@ -53,7 +53,7 @@ import { groundUnder, levelUnder, type Spot } from './cursorRay'
 import { copyCurveState } from '../world/curve'
 import { ACCORDION_ARROW } from '../ui/accordionArrow'
 import { createSwitch, type Switch } from '../ui/inspector/switch'
-import { blockedByVehicle, clearArrival, movedFrom, piecesToHold } from './vehicleGuard'
+import { blockedByVehicle, clearArrival, floorsToKeep, movedFrom, piecesToHold } from './vehicleGuard'
 import { MADE_WITH_NOTHING, reshapeAsk, type MadeWith } from './reshapeAsk'
 import { bedHeight, brushwork, carriedBy, clearances, keepSeats, readSeats, reseated, reseatedToo, seatHeight, settled, takeSeats, type Seats } from './seating'
 import { arrivedBase, placeBlueprint, shareLink } from './shareBase'
@@ -354,6 +354,8 @@ export class BuildMode {
   private arrivedFor = 0
   /** Pieces of the build kept out of the world because a vehicle stands where they go (waiting). */
   private held: ReadonlySet<number> = new Set()
+  /** Floors taken away that stand until a vehicle has driven out from under them (vehicleGuard.floorsToKeep). */
+  private kept: readonly BuildPiece[] = []
   /** The waiting pieces the card has spoken of. */
   private toldHeld: ReadonlySet<number> = this.held
   /** When it was last asked whether they can come in, ms. */
@@ -783,6 +785,7 @@ export class BuildMode {
   private apply(arrive?: BaseArrivalCue): void {
     this.changes++
     this.held = this.waiting()
+    this.kept = this.keeping()
     const standing = this.standing()
     this.host.setPlayerBases(this.shown ? this.cache.placements({ v: 1, n: 0, pieces: standing }, this.world()) : [], arrive)
     // Air in every seabed dome that is drawn, in the same step as its glass (dryPocket.ts).
@@ -834,13 +837,13 @@ export class BuildMode {
   }
 
   /**
-   * The pieces as they stand in the world: without those waiting for a vehicle to drive clear, and
-   * with one the ground has moved still where it was, under whoever is on it.
+   * The pieces as they stand in the world: without those waiting for a vehicle to drive clear, with
+   * one the ground has moved still where it was, under whoever is on it, and with the floors that stay for now.
    */
   private standing(): readonly BuildPiece[] {
-    if (!this.held.size) return this.now.p
+    if (!this.held.size) return this.kept.length ? [...this.now.p, ...this.kept] : this.now.p
     const from = movedFrom(this.placed ?? [], this.now.p)
-    return this.now.p.flatMap(p => this.held.has(p.id) ? from.get(p) ?? [] : p)
+    return [...this.now.p.flatMap(p => this.held.has(p.id) ? from.get(p) ?? [] : p), ...this.kept]
   }
 
   private refuse(text: string): void {
@@ -1184,8 +1187,8 @@ export class BuildMode {
   }
 
   /** The one guard for every route that makes solids appear (vehicleGuard.ts). */
-  private blockedByVehicle(piece: BuildPiece): boolean {
-    return blockedByVehicle(piece, this.drivers(), this.size, (x, z) => this.host.heightAt(x, z))
+  private blockedByVehicle(piece: BuildPiece, among = this.now.p): boolean {
+    return blockedByVehicle(piece, this.drivers(), this.size, (x, z) => this.host.heightAt(x, z), among)
   }
 
   /**
@@ -1200,17 +1203,27 @@ export class BuildMode {
     return piecesToHold(this.placed, this.now.p, [...(own ? [own] : []), ...bots], this.size, (x, z) => this.host.heightAt(x, z))
   }
 
+  /** The floors taken away that stay for the same vehicles. */
+  private keeping(bots = this.host.bots?.() ?? []): readonly BuildPiece[] {
+    if (!this.shown || !this.placed) return []
+    const own = this.host.vehicle?.()
+    return floorsToKeep(this.placed, this.now.p, [...(own ? [own] : []), ...bots], this.size)
+  }
+
   /** Lets waiting pieces in as their ground clears, and says in the card what they wait for. */
   private watchHeld(): void {
     // Ten times a second is soon enough: somebody who parks on a deck may stay there all evening.
-    if (!this.held.size || performance.now() - this.heldAt < 100) return
+    if (!this.held.size && !this.kept.length || performance.now() - this.heldAt < 100) return
     this.heldAt = performance.now()
-    const now = this.waiting()
-    if ([...this.held].some(id => !now.has(id))) this.apply()
-    if (!this.held.size || !this.opened) return
-    if (this.waiting([]).size) {
+    const now = this.waiting(), keep = this.keeping()
+    if ([...this.held].some(id => !now.has(id)) || this.kept.some(p => !keep.includes(p))) this.apply()
+    if (!this.held.size && !this.kept.length || !this.opened) return
+    if (this.keeping([]).length) this.refuse('That floor stays until your vehicle has driven out from under it.')
+    else if (this.waiting([]).size) {
       this.refuse('Some pieces are waiting for your vehicle to drive clear of where they stand.')
-    } else if (this.held !== this.toldHeld) this.refuse('A bot is where some pieces go. They appear once it has driven off.')
+    } else if (this.held !== this.toldHeld) {
+      this.refuse(this.kept.length ? 'That floor stays until the bot under it has driven off.' : 'A bot is where some pieces go. They appear once it has driven off.')
+    }
     this.toldHeld = this.held
   }
 
@@ -1264,12 +1277,16 @@ export class BuildMode {
     if (!hit) return null
     let best: BuildPiece | null = null
     let bestD = Infinity
+    const floor = hit.top?.y
     for (const piece of this.now.p) {
       const c = pieceCenter(piece)
       const d = Math.hypot(wrapDelta(c.x, hit.x, this.size), wrapDelta(c.z, hit.z, this.size))
-      const r = pieceRadius(piece)
-      // The smallest piece under the cursor wins, so a spire on a plaza can be picked off it.
-      if (d <= r && r < bestD) { best = piece; bestD = r }
+      const own = floor !== undefined && pieceTops(piece).some(t => Math.abs(t.y - floor) < 0.1)
+      // On a floor, only the floor itself and what stands on it: never what is a storey further up or down in the same tower.
+      if (floor !== undefined && !own && (floor < Math.min(piece.y, piece.y2 ?? piece.y) - 0.8 || floor > Math.max(piece.y, piece.y2 ?? piece.y) + 0.8)) continue
+      // The smallest piece under the cursor wins, so a spire on a plaza can be picked off it. Of two as large, the floor pointed at.
+      const r = pieceRadius(piece), size = own ? r - 0.01 : r
+      if (d <= r && size < bestD) { best = piece; bestD = size }
     }
     return best
   }
@@ -1454,7 +1471,7 @@ export class BuildMode {
     if (used + count > most) { this.refuse(`This base counts as ${count} pieces, and there is room for ${Math.max(0, most - used)} more here.`); return }
     if (pieces.some(p => pieceKind(p.k)?.seabed) && this.domesWith(pieces) > MAX_DRY_POCKETS) { this.refuse(`This world can keep ${MAX_DRY_POCKETS} seabed domes dry, and with this base it would have more.`); return }
     if (this.host.arriving?.()) { this.refuse('Someone is just arriving. One moment.'); return }
-    if (pieces.some(p => this.blockedByVehicle(p))) { this.refuse('A vehicle is in the way. Set it down somewhere else, or wait until it is clear.'); return }
+    if (pieces.some(p => this.blockedByVehicle(p, [...this.now.p, ...pieces]))) { this.refuse('A vehicle is in the way. Set it down somewhere else, or wait until it is clear.'); return }
     for (const p of pieces) { const why = this.guestRule('p', p); if (why) { this.refuse(why); return } }
     this.nextId += all.length
     this.commit([...this.now.p, ...pieces], { x, y: Math.min(...pieces.map(p => Math.min(p.y, p.y2 ?? p.y))), z, radius: this.linked!.radius })

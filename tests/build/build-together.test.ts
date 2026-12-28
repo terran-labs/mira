@@ -6,7 +6,9 @@
  *  - friends' work missing, doubled or nameless when whoever started the world opens it again;
  *  - somebody else's world saved into a guest's browser;
  *  - a refused piece left standing on the screen of whoever tried it;
- *  - the world remade for every stroke of somebody else's brush.
+ *  - the world remade for every stroke of somebody else's brush;
+ *  - a column coming down on a vehicle because the floor over it was taken away;
+ *  - Remove taking the lowest floor of a tower when the top one was pointed at.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -14,7 +16,7 @@ import { Room } from '../../server/room'
 import { buildEveryone } from '../../shared/buildState'
 import { params } from '../../shared/params'
 import { BuildMode, type BuildHost } from '../../src/build/BuildMode'
-import { MAX_PIECES, PIECE_KINDS, pieceTops } from '../../src/build/playerBase'
+import { MAX_PIECES, PIECE_KINDS, STOREY, pieceTops } from '../../src/build/playerBase'
 import { RoomBuild } from '../../src/build/roomBuild'
 import { decodeBase, encodeBase } from '../../src/build/shareBase'
 import { MAX_DRY_POCKETS } from '../../src/world/water/dryPocket'
@@ -63,6 +65,8 @@ function player(name: string, token: string, store = new Map<string, string>(), 
   const me = { key: KEY, vehicle: { x: 900, y: 31, z: 900 }, bots: [] as { x: number; y: number; z: number }[], reshaped: 0,
     /** How high each thing in this player's world stands. */
     standing: [] as number[],
+    /** How high every floor of it is. */
+    floors: [] as number[],
     /** The Build card in the side panel, whether it is open, and whether its camera flies. */
     card: false, open: false, flying: false, holds: true,
     /** How high the ground is, for this player's version of the game, and whether it has caught up with their brush. */
@@ -78,7 +82,10 @@ function player(name: string, token: string, store = new Map<string, string>(), 
   const host: BuildHost = {
     canvas: new El() as never, camera: new THREE.PerspectiveCamera(), room: copy,
     heightAt: x => me.ground + x * me.slope, groundMadeWith: () => me.made, liquidHeightAt: () => me.sea + me.wave, liquidLevelAt: () => me.sea, liquidCrestAt: () => me.sea + 1.2, look: () => 0, worldKey: () => me.key, kept: stands => { me.told.push(stands) }, playing: () => true, touch: () => false,
-    setPlayerBases: placements => { me.standing = placements.map(p => p.y) }, setPreview: () => {}, movePreview: () => {},
+    setPlayerBases: placements => {
+      me.standing = placements.map(p => p.y)
+      me.floors = placements.flatMap(p => p.plan!.primitives.flatMap(q => q.kind === 'deck' ? Math.round((p.y + q.y) * 100) / 100 : [])).sort((a, b) => a - b)
+    }, setPreview: () => {}, movePreview: () => {},
     onWorldRebuilt: run => { rebuilt.push(run); return () => {} }, 
     card: body => { me.card = body !== null; if (!body) me.open = false }, cardOpen: () => me.open,
     buildCamera: reach => { me.flying = reach !== null }, buildCameraHolds: () => me.holds, moveCamera: () => {}, aimCamera: () => {},
@@ -489,6 +496,45 @@ describe('a guest\'s own card', () => {
     // What stands stays, whoever drives over it.
     host.me.bots = [{ x: 0, y: 31, z: 0 }]; host.build(600, 200); play(500, host)
     expect(host.me.standing).toHaveLength(3)
+  })
+
+  /** A pad with two terraces over it. `act` with a tool in hand, pointing at one of the floors as they were built. */
+  const tower = () => {
+    const host = player('Host', HOST, undefined, false)
+    const act = (tool: 'erase' | 'place', deck: number) => host.on(() => {
+      if (tool === 'erase') host.dock.tool = tool
+      else if (host.dock.kind !== TERRACE) host.dock.choose(TERRACE)
+      const top = pieceTops(host.mode.pieces[deck])[0]
+      host.dock.pick = () => ({ x: top.x, y: top.y, z: top.z, top }); host.mode.act()
+    })
+    play(100, host); host.build(0)
+    for (const under of [0, 1]) { act('place', under); play(300, host) }
+    return { host, act }
+  }
+  const [pad, first, second] = [30.25, 30.25 + STOREY, 30.25 + 2 * STOREY]
+
+  it('removes the floor of a tower that is pointed at, whichever was built first', () => {
+    const { host, act } = tower()
+    expect(host.me.floors).toEqual([pad, first, second])
+    act('erase', 2); play(300, host)
+    expect(host.me.floors).toEqual([pad, first])
+    act('erase', 0); play(300, host)
+    expect(host.me.floors).toEqual([first])
+  })
+
+  // The columns of a deck go down to the next floor: without that floor, on through whoever is parked under both.
+  it.each(['vehicle', 'bots'] as const)('keeps a floor that is taken out of a tower until nobody is under it (%s)', who => {
+    const { host, act } = tower()
+    const park = (x: number) => { if (who === 'vehicle') host.me.vehicle = { x, y: 31.15, z: 0 }; else host.me.bots = [{ x, y: 31.15, z: 0 }] }
+    park(8)
+    act('erase', 1); play(500, host)
+    expect(host.mode.pieces).toHaveLength(2)
+    expect(host.me.floors).toEqual([pad, first, second])
+    expect(host.dock.hint.textContent).toContain(who === 'vehicle' ? 'until your vehicle has driven out' : 'until the bot under it has driven off')
+    // It is gone from what they built all the while, and from the world once there is room.
+    expect(kept(host).pieces).toHaveLength(2)
+    park(200); play(300, host)
+    expect(host.me.floors).toEqual([pad, second])
   })
 })
 
