@@ -145,14 +145,35 @@ export function volcanicRifts(
         // Depth: the eye's ray is followed down to the floor, deeper where the crack is wider. Only what is seen
         // through the opening shines from the floor; at a slant the near wall hides it and shows its own dull red.
         const view = cameraPosition.sub(p).normalize().toVar(), facing = view.dot(normal).toVar()
-        const slip = view.sub(normal.mul(facing)).xz.dot(dir).mul(halfWidth.mul(0.9).min(1)).div(max(0.2, facing)).mul(lava.oneMinus()).toVar()
+        // The floor lies about one and a quarter widths below the lip (a stream of lava at the surface). Its border and
+        // its pattern are both moved by the eye's direction, so the far wall shows and the near lip cuts the floor off.
+        const sunk: Signal = view.sub(normal.mul(facing)).mul(halfWidth.mul(2.5).min(3)).div(max(0.2, facing)).mul(lava.oneMinus()).toVar()
+        const slip: Signal = sunk.xz.dot(dir).toVar()
         const floorAt = float(1).sub(s.sub(slip).abs().add(refuse).div(max(halfWidth, 0.02))).clamp(0, 1).toVar()
-        // The floor is lava: dark crust in plates with bright seams between them, drifting slowly. The plates are the
-        // ground's own grit, thresholded; on a stream at the surface more of them close as it cools. From afar the
-        // seams widen with the pixel, so a floor of plates smaller than a pixel is its glow and not its crust.
-        const drift = sin(time.mul(0.17).add(up.mul(0.4))).mul(0.06)
-        const seam = float(1).sub(smoothstep(0.03, 0.13, grit.add(mid.mul(0.5)).add(drift).abs().sub(mix(heat.mul(0.1), heat.mul(0.28).sub(0.1), lava)).sub(pixel.mul(0.6)))).toVar()
-        const floor: Signal = mix(tint(RIFT.ember).mul(0.12), mix(tint(RIFT.molten), tint(RIFT.core), smoothstep(0.5, 1, heat)).mul(1.5), seam)
+        // The floor is cooling lava. Its leading voice at every distance is the heat across the width: open and nearly
+        // white in the middle, redder towards the walls, almost black at them.
+        const across1: Signal = mix(floorAt, heat.mul(floorAt.mul(0.5).add(0.5)), lava)
+        const glow: Signal = mix(tint(RIFT.ember).mul(0.5), mix(tint(RIFT.molten), tint(RIFT.core), smoothstep(0.55, 1, across1)).mul(1.4), smoothstep(0.02, 0.6, across1))
+        // On it, crust in plates of 0.3 to 0.8 m with straight sides, like broken slate: three families of parallel
+        // breaks at uneven distances, taken at the floor's own depth. A threshold on soft noise gave round patches.
+        const at3: Signal = p.sub(sunk)
+        const on: Signal = vec2(at3.x.add(at3.z.mul(0.37)), at3.y.add(at3.z.mul(0.93)).sub(at3.x.mul(0.21))).toVar()
+        const breakAt = (lean: Signal, turn: number): Signal => {
+          const t = on.dot(lean).div(0.55).add(turn).toVar()
+          return vec2(t.fract().sub(throwOf(t.floor()).mul(0.6).add(0.2)).abs().mul(0.55), t.floor())
+        }
+        const b1: Signal = breakAt(vec2(1, 0.12), 0).toVar(), b2: Signal = breakAt(vec2(-0.45, 0.89), 3.3).toVar(), b3: Signal = breakAt(vec2(-0.55, -0.83), 7.1).toVar()
+        // Seams 3 to 10 cm, widest in the hot middle, brightest where three plates meet.
+        const seamWide = across1.mul(0.035).add(0.015).add(pixel.mul(0.7))
+        const lit = (g: Signal): Signal => float(1).sub(smoothstep(seamWide, seamWide.add(pixel).add(0.01), g))
+        const seams = lit(b1.x).add(lit(b2.x)).add(lit(b3.x)).min(1.5)
+        // In the middle the plates are few and torn: each has its own throw, and the hotter the place the more are gone.
+        const gone = smoothstep(0, 0.12, across1.mul(1.25).sub(0.3).sub(throwOf(b1.y.add(b2.y.mul(7)).add(b3.y.mul(13)))))
+        // A plate is black rock with a rough skin that catches a little red from the seams beside it.
+        const skin: Signal = tint(RIFT.ember).mul(grit.max(0).mul(0.12).add(0.03)).add(glow.mul(float(1).sub(smoothstep(0, 0.14, b1.x.min(b2.x).min(b3.x))).mul(0.1)))
+        const plates: Signal = mix(skin, glow, seams.max(gone).min(1)).add(glow.mul(seams.sub(1).max(0).mul(0.6)))
+        // From afar the plates are below a pixel and only their mean is left: the heat across the width.
+        const floor: Signal = mix(plates, glow.mul(across1.mul(0.6).add(0.4)), smoothstep(0.05, 0.14, pixel))
         // The walls: rock going in, black at the top and dull red further down, lit from below. How far down the eye's
         // ray meets the wall is how far in from the lip it started, against how far it slips.
         const down: Signal = halfWidth.sub(s.abs()).div(max(slip.abs(), 0.02)).clamp(0, 1)

@@ -239,27 +239,28 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
   const res = data.resolution
   if (res - 1 === 2 * n) for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) hc[j * n + i] = data.heights[(2 * j + 1) * res + 2 * i + 1]
   else for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) hc[j * n + i] = h(xs(i), xs(j))
+  const tA = performance.now()
   const win = Math.max(2, Math.round(40 / cell))
-  const rowMax = new Float32Array(n * n), top = new Float32Array(n * n)
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    let m = -Infinity
-    for (let d = -win; d <= win; d++) m = Math.max(m, hc[j * n + wrapIdx(i + d)])
-    rowMax[j * n + i] = m
-  }
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    let m = -Infinity
-    for (let d = -win; d <= win; d++) m = Math.max(m, rowMax[wrapIdx(j + d) * n + i])
-    top[j * n + i] = m
+  // Is a texel the highest within 40 m? Asked only of ground high enough to be a mountain, and nearly every
+  // texel has a higher neighbour in the first few looked at. (Two passes of a sliding maximum over the whole
+  // map were 41 of the tracer's 48 ms.)
+  const highest = (i: number, j: number, y: number): boolean => {
+    for (let ring = 1; ring <= win; ring++) for (let d = -ring; d <= ring; d++) {
+      if (hc[wrapIdx(j - ring) * n + wrapIdx(i + d)] > y || hc[wrapIdx(j + ring) * n + wrapIdx(i + d)] > y) return false
+      if (hc[wrapIdx(j + d) * n + wrapIdx(i - ring)] > y || hc[wrapIdx(j + d) * n + wrapIdx(i + ring)] > y) return false
+    }
+    return true
   }
   const ring = (x: number, z: number, r: number): number => {
     let sum = 0
     for (let a = 0; a < 12; a++) sum += h(x + r * Math.cos(a * TAU / 12), z + r * Math.sin(a * TAU / 12))
     return sum / 12
   }
+  const tB = performance.now()
   const found: FissureMountain[] = []
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const k = j * n + i, y = hc[k]
-    if (y < TUNE.minHeight || y < top[k]) continue
+    if (y < TUNE.minHeight || !highest(i, j, y)) continue
     // On a level top every texel is as high as the highest: one of them is the summit, not all (each costs a ring of heights).
     if (hc[j * n + wrapIdx(i - 1)] >= y || hc[wrapIdx(j - 1) * n + i] >= y) continue
     const x = xs(i), z = xs(j)
@@ -267,6 +268,7 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
     if (rise < TUNE.minRise) continue
     found.push({ x, z, y, radius: 0, rise })
   }
+  const tC = performance.now()
   found.sort((a, b) => b.y - a.y || a.x - b.x || a.z - b.z)
   const mountains: FissureMountain[] = []
   for (const m of found) {
@@ -284,6 +286,7 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
   }
 
   const t1 = performance.now()
+  tell?.(`summits: heights ${(tA - t0).toFixed(1)} ms, ${found.length} candidates ${(tC - tB).toFixed(1)} ms, radii ${(t1 - tC).toFixed(1)} ms`)
 
   // --- Keeping lines apart --------------------------------------------------------------------
   const lines: FissureLine[] = []
