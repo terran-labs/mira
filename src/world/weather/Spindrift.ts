@@ -21,6 +21,9 @@ const steps = 14, pitch = 7
 const light = { side: 5, crystals: 320 }
 const full = { side: 7, crystals: 960 }
 const vertices = (steps + 1) * 2
+// Rise over run of the ground along a strip: whole up to 30 degrees, gone at 40. A strip stands upright, so
+// up a wall it is seen nearly edge on and draws a line like a wire (#1491).
+const lies = Math.tan(Math.PI / 6), hangs = Math.tan(Math.PI / 4.5)
 const mod = T.MathUtils.euclideanModulo
 const forward = new T.Vector3()
 const toPlayer = new T.Vector3()
@@ -64,6 +67,8 @@ class Gusts {
   // carry the horizontal normal without growing the vertex buffers.
   private readonly shapes = new T.BufferAttribute(new Uint16Array(this.slots.length * vertices * 4), 4, true)
   private readonly planes = new T.BufferAttribute(new Float32Array(this.slots.length * vertices * 4), 4)
+  /** The ground under the strip being laid: x, height and z of each point. */
+  private readonly line = new Float64Array((steps + 1) * 3)
 
   constructor() {
     const indices = []
@@ -80,6 +85,12 @@ class Gusts {
   }
 
   reset() { for (const slot of this.slots) slot.x = NaN }
+
+  /** How steeply the ground climbs or falls between two neighbouring points of the strip, as rise over run. */
+  private climb(a: number, b: number) {
+    const l = this.line
+    return Math.abs(l[b + 1] - l[a + 1]) / Math.hypot(l[b] - l[a], l[b + 2] - l[a + 2])
+  }
 
   update(ground: Ground, alpine: boolean, eye: T.Vector3, side: number, heading: number, seconds: number) {
     const x0 = Math.round(eye.x / pitch) - (side >> 1), z0 = Math.round(eye.z / pitch) - (side >> 1)
@@ -99,22 +110,28 @@ class Gusts {
       const angle = heading + (random() - .5) * .46
       const dx = Math.cos(angle), dz = Math.sin(angle)
       const length = 9 + random() * 8, height = .48 + random() * .9
-      const snowy = loose(ground, alpine, cx, cz)
+      const line = this.line
       for (let j = 0; j <= steps; j++) {
         const u = j / steps, along = length * (u - .5), bend = .46 * Math.sin(7 * u + phase * 23)
-        const px = cx + dx * along - dz * bend, pz = cz + dz * along + dx * bend
+        const px = line[3 * j] = cx + dx * along - dz * bend, pz = line[3 * j + 2] = cz + dz * along + dx * bend
+        line[3 * j + 1] = ground.renderHeightAt?.(px, pz) ?? ground.heightAt(px, pz)
+      }
+      for (let j = 0; j <= steps; j++) {
+        const u = j / steps, i = 3 * j, px = line[i], y = line[i + 1], pz = line[i + 2]
         // The cross section is vertical even on a hill. Rotate the tangent of
         // the bent centreline by 90 degrees in XZ to get the sheet normal.
         const slope = .46 * 7 * Math.cos(7 * u + phase * 23) / length
         const scale = 1 / Math.sqrt(1 + slope * slope)
         const nx = -(dz + dx * slope) * scale, nz = (dx - dz * slope) * scale
-        const y = ground.renderHeightAt?.(px, pz) ?? ground.heightAt(px, pz)
-        const dry = snowy && Number.isFinite(y) && y >= (ground.liquidHeightAt?.(px, pz) ?? -Infinity)
+        // The steeper of the two steps beside the point, so that a steep step fades at both of its ends.
+        const steep = Math.max(j > 0 ? this.climb(i - 3, i) : 0, j < steps ? this.climb(i, i + 3) : 0)
+        const rest = 1 - T.MathUtils.smoothstep(steep, lies, hangs)
+        const dry = rest > 0 && y >= (ground.liquidHeightAt?.(px, pz) ?? -Infinity) && loose(ground, alpine, px, pz)
         const k = index * vertices + 2 * j
         for (let edge = 0; edge < 2; edge++) {
           const rise = dry ? edge * height * (u * .36 + .64) : 0
           this.points.setXYZ(k + edge, px, Number.isFinite(y) ? y + rise : 0, pz)
-          this.shapes.setXYZW(k + edge, u, edge, phase, dry ? Math.min(height, 1) : 0)
+          this.shapes.setXYZW(k + edge, u, edge, phase, dry ? Math.min(height, 1) * rest : 0)
           this.planes.setXYZW(k + edge, cx, cz, nx, nz)
         }
       }
