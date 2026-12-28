@@ -410,9 +410,9 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
     return { next, carried: 0 }
   })
   faces.sort((p, q) => q.score - p.score || p.x - q.x || p.z - q.z)
-  // Faces that lie together are one wall, named by its greatest. By rank: the top third of the walls carry
+  // Faces that lie together are one wall, named by its greatest. By rank: the top half of the walls carry
   // two or three fissures at unequal distances, the first clearly the greatest and one of them forked;
-  // the middle third carry one; the lowest third stay black. Not one every so many metres: that is a fence.
+  // the next quarter carry one; the lowest quarter stay black. Not one every so many metres: that is a fence.
   const apartFrom = (p: { x: number; z: number }, o: { x: number; z: number }): number => Math.hypot(wrapDelta(p.x, o.x, size), wrapDelta(p.z, o.z, size))
   const walls: Face[][] = []
   const walled = new Set<Face>()
@@ -426,7 +426,7 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
     const first = wall[0], of = live[first.mountain]!
     // Its own throws, from its own place: what is tuned elsewhere does not move them.
     const next = rng(subSeed(data.seed, 899) ^ hash2(Math.round(first.x), Math.round(first.z), data.seed | 0))
-    const want = rank * 3 < walls.length ? 2 + Math.floor(next() * 2) : rank * 3 < walls.length * 2 ? 1 : 0
+    const want = rank * 2 < walls.length ? 2 + Math.floor(next() * 2) : rank * 4 < walls.length * 3 ? 1 : 0
     const chosen: Face[] = []
     for (const face of wall) {
       if (chosen.length >= want) break
@@ -498,6 +498,8 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
         // The foot: level ground for four steps, once it has left its shoulder behind.
         level = slope < 0.125 ? level + 1 : 0
         if (level >= 4 && s > 60) { why = 'level ground'; break }
+        // Two great ones side by side are a fence: where it comes within 30 m of another, it ends.
+        if (!branch && s > 18 && neighbour(x, z, 30 / cell, line => lines[line].family === fam) >= 0) { why = 'another fissure'; break }
         if (slope > 0.05) {
           const d = Math.atan2(-gz, -gx) - th
           th += clamp(d - TAU * Math.round(d / TAU), -0.09, 0.09) * -ridge * 1.3
@@ -535,8 +537,8 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
       const u = (at + end) / 2 / run.length
       const cold = next() < TUNE.cold
       const peak = clamp((0.55 + 0.45 * Math.sin(Math.PI * Math.pow(u, 0.8))) * (0.75 + next() * 0.4) * (cold ? 0.3 : 1) * Math.pow(vigor, 0.7), 0.1, 1)
-      // A segment down a wall is short on the map and tall on the mountain: its fall counts as length.
-      if (count >= 4 || (count >= 3 && Math.abs(run[at].y - run[end].y) > 15)) {
+      // A piece under 24 m of ground is not drawn: black is better than dashes.
+      if (count >= 4) {
         const pts: Pt[] = []
         for (let s = at; s <= end; s++) {
           const a = run[Math.max(0, s - 1)], b = run[Math.min(run.length - 1, s + 1)]

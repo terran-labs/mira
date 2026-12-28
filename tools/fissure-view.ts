@@ -127,14 +127,16 @@ for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
       // A stretch held for 6 to 15 m, then a quick jump of 0.5 to 2 m aside; under it a wander on two finer scales.
       const level = up / 11 + (noise1(up * 0.07) - 0.5) * 0.9, cell = Math.floor(level), within = level - cell
       const jump = (k: number): number => (hash1(k) - 0.5) * 2.2
-      const aside = jump(cell) + (jump(cell + 1) - jump(cell)) * smooth01((within - 0.9) / 0.1) + (noise1(up * 0.3) - 0.5) * 0.4 + (noise1(up * 1.1) - 0.5) * 0.12
+      // Between the jumps a folded line with corners (volcanicRifts.ts has the same).
+      const fold = (x: number): number => { const k = Math.floor(x); return hash1(k) + (hash1(k + 1) - hash1(k)) * (x - k) - 0.5 }
+      const aside = jump(cell) + (jump(cell + 1) - jump(cell)) * smooth01((within - 0.9) / 0.1) + fold(up * 0.29) * 2.2 + fold(up * 0.9 + 5) * 0.5
       // Its width by the height too: from a hand to 2.5 m, closing here and there.
-      const wide = Math.max(0, 1.5 * noise1(up * 0.09 + 7) + 0.7 * noise1(up * 0.31 + 3) - 0.4)
+      const wide = Math.min(1, Math.max(0, 0.33 * Math.sin(up * 0.35) + 0.4 * Math.sin(up * 0.13 + 2) + 0.5))
       const halfWall = (0.05 + 1.2 * Math.min(1, wide)) * smooth01((heat - 0.03) / 0.27) * (wide > 0.02 ? 1 : 0)
       d += (Math.abs(along - aside) - d) * wall
       half += (halfWall - half) * wall
       // Islands of dark crust in the wide parts.
-      if (half > 0.7 && noise1(up * 0.8 + Math.floor(along * 1.4) * 5.1) > 0.78 && Math.abs(along - aside) < half * 0.6) crust = wall
+      if (half > 0.7 && noise1(up * 0.25 + 11) > 0.8 && Math.abs(along - aside) < half * 0.55) crust = wall
     }
     const e = Math.min(1, Math.max(0, (half + aa - d) / (2 * aa))), open = e * Math.min(1, half * 2 / aa)
     if (open > 0.02) {

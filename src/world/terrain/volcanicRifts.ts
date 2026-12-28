@@ -1,5 +1,5 @@
 /** Exterior volcanic glass. Built only for Fire and old Obsidian saves. */
-import { Fn, If, color, float, max, mix, select, sin, smoothstep, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, cameraPosition, color, float, max, mix, select, sin, smoothstep, time, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import * as THREE from 'three/webgpu'
 import { FISSURE_PHANTOM, FISSURE_WIDTH, type FireFissures } from './fireFissures'
 import { bankFissureSample, setBankFissureData } from './lavaBanks'
@@ -63,18 +63,6 @@ export function releaseFireFissures(by: unknown): void {
 /** The fissures the ground draws now (tests and diagnostics). */
 export function currentFireFissures(): FireFissures | null { return loaded }
 
-/**
- * Metres along the ground from here to the line a texel `f` of the field tells of. The vector gives the
- * true distance beside one line; the plain distance refuses the line the vectors of two neighbours would
- * draw between them. The field measures in plan: on a wall a step towards the line also climbs, so the
- * offset is stretched by the slope in its own direction and a line keeps its width along a cliff.
- */
-const fissureDistance = (f: Signal, normal: Signal): Signal => {
-  const reach = f.xy.length()
-  const plan = max(reach, f.w.sub(uCell.mul(FISSURE_PHANTOM)))
-  const climb = normal.xz.dot(f.xy).div(max(reach, 0.001)).div(max(normal.y, 0.12))
-  return plan.mul(climb.mul(climb).add(1).sqrt())
-}
 /** Half the width of a line of signed heat `z`: fissureHalfWidth in fireFissures.ts. */
 const fissureWidth = (z: Signal): Signal => {
   const heat = z.abs().min(1)
@@ -113,19 +101,60 @@ export function volcanicRifts(
       const uv = vec2(p.x.add(uHalf), p.z.add(uHalf)).mul(uInvSize).toVar()
       const a = bankFissureSample(uv, 0).toVar(), b = bankFissureSample(uv, 1).toVar()
       If(max(a.z.abs(), b.z.abs()).greaterThan(0.004), () => {
-        const da = fissureDistance(a, normal), db = fissureDistance(b, normal)
-        const wa = fissureWidth(a.z), wb = fissureWidth(b.z)
-        const second = db.sub(wb).lessThan(da.sub(wa))
-        const d = select(second, db, da).toVar(), halfWidth = select(second, wb, wa).toVar(), signed = select(second, b.z, a.z).toVar()
-        const heat = signed.abs().toVar()
-        const lava = float(1).sub(smoothstep(-0.02, 0.02, signed))
+        const f = select(b.xy.length().sub(fissureWidth(b.z)).lessThan(a.xy.length().sub(fissureWidth(a.z))), b, a).toVar()
+        const heat = f.z.abs().min(1).toVar(), lava = float(1).sub(smoothstep(-0.02, 0.02, f.z)).toVar()
+        const reach = max(f.xy.length(), 0.001).toVar(), toLine = f.xy.div(reach)
+        // The plain distance refuses the line that the vectors of two neighbours would draw between them.
+        const refuse = f.w.sub(uCell.mul(FISSURE_PHANTOM)).sub(reach).max(0)
+        // On a slope: the map's distance, stretched where a step towards the line also climbs.
+        const flat = normal.xz.length().toVar(), climb = normal.xz.dot(toLine).div(max(normal.y, 0.12))
+        // On a wall the map cannot hold a crack's steps and swelling (a 70 m crack down a cliff is two texels), but
+        // the vector to the line is exact. So a wall gets its own two directions: along it (the vector taken across
+        // the slope) and up (the height), and the course and width are functions of the height, each line with its
+        // own heights. Between 40 and 55 degrees the one hands over to the other, so nothing is done twice.
+        const wall = smoothstep(0.84, 1.43, flat.div(max(normal.y, 0.12))).toVar()
+        const across = vec2(normal.z.negate(), normal.x).div(max(flat, 0.001)).toVar()
+        const up = p.y.add(p.xz.add(f.xy).dot(vec2(0.92, 1.21))).toVar()
+        const level = up.div(11).add(mid.mul(0.45)).toVar(), held = level.floor().toVar()
+        const throwOf = (k: Signal): Signal => k.mul(127.1).sin().mul(43758.5).fract()
+        // Obsidian breaks in straight facets: a stretch held for some ten metres, then a quick jump aside, and
+        // between the jumps a folded line with corners, not a wave. Both lips take the same course, as torn pieces do.
+        // (Straight pieces between thrown corners. A folded wave has its corners at equal distances: a lightning bolt.)
+        const fold = (x: Signal): Signal => mix(throwOf(x.floor()), throwOf(x.floor().add(1)), x.fract()).sub(0.5)
+        const aside = mix(throwOf(held), throwOf(held.add(1)), smoothstep(0.9, 1, level.fract())).sub(0.5).mul(2.2)
+          .add(fold(up.mul(0.29).add(mid)).mul(2.2)).add(fold(up.mul(0.9).add(5)).mul(0.5))
+        // The width changes slowly, over 15 to 50 m, and closes here and there.
+        const wide = sin(up.mul(0.35)).mul(0.33).add(sin(up.mul(0.13).add(2)).mul(0.4)).add(0.5).clamp(0, 1).toVar()
+        const dir = mix(toLine, across, wall).toVar()
+        // Where it stands across the line, metres, below zero on one side; a ragged lip from the ground's own grit,
+        // which breaks the field's straight 8 m pieces and is strongest where the crack is narrow.
+        const halfWidth = mix(fissureWidth(f.z), wide.mul(1.2).add(0.05).mul(smoothstep(0.03, 0.3, heat)).mul(smoothstep(0.01, 0.04, wide)), wall).toVar()
+        const s = mix(reach.mul(climb.mul(climb).add(1).sqrt()).negate(), f.xy.dot(across).negate().sub(aside), wall)
+          .add(grit.mul(float(0.5).sub(smoothstep(0.2, 1.1, halfWidth).mul(0.3)))).toVar()
+        const d = s.abs().add(refuse).toVar()
         const aa = pixel.mul(0.5).max(0.01).toVar()
-        // A line thinner than a pixel keeps its light: it dims instead of vanishing.
-        const open = float(1).sub(smoothstep(halfWidth.sub(aa), halfWidth.add(aa), d)).mul(halfWidth.mul(2).div(aa).min(1)).mul(smoothstep(0.004, 0.03, heat)).toVar()
-        // Flat for the first look at the traces: a crack amber, lava from red where it has cooled to yellow at its source.
-        const hot = mix(color(RIFT.molten), mix(color(RIFT.ember), color(RIFT.core), smoothstep(0.15, 0.9, heat)), lava)
-        out.xyz.assign(hot.mul(open).mul(rock).mul(heat.mul(0.9).add(0.5)))
-        out.w.mulAssign(float(1).sub(open.mul(rock).mul(0.9)))
+        // A line thinner than a pixel keeps its light: far off it dims instead of holding one bright pixel.
+        const thin = halfWidth.mul(2).div(aa).min(1).mul(smoothstep(0.004, 0.03, heat)).mul(rock).toVar()
+        const open = float(1).sub(smoothstep(halfWidth.sub(aa), halfWidth.add(aa), d)).toVar()
+        // Depth: the eye's ray is followed down to the floor, deeper where the crack is wider. Only what is seen
+        // through the opening shines from the floor; at a slant the near wall hides it and shows its own dull red.
+        const view = cameraPosition.sub(p).normalize().toVar(), facing = view.dot(normal).toVar()
+        const slip = view.sub(normal.mul(facing)).xz.dot(dir).mul(halfWidth.mul(0.9).min(1)).div(max(0.2, facing)).mul(lava.oneMinus())
+        const floorAt = float(1).sub(s.sub(slip).abs().add(refuse).div(max(halfWidth, 0.02))).clamp(0, 1).toVar()
+        // Islands of crust in the wide parts, and on lava as it cools.
+        // Few flat plates with sharp edges, not a sieve.
+        const crust = smoothstep(0.3, 0.34, mid.add(grit.mul(0.25)).sub(mix(float(0.1), heat.mul(0.9).sub(0.4), lava)))
+          .mul(mix(smoothstep(0.5, 0.9, halfWidth), 1, lava)).mul(smoothstep(0.15, 0.3, floorAt)).toVar()
+        // Deep amber far inside, orange nearer the lip, dull red on the wall; lava from yellow at its source to red.
+        const inside = mix(color(RIFT.molten), color(RIFT.core), smoothstep(0.55, 1, mix(floorAt, heat, lava)))
+        const fire = mix(color(RIFT.ember).mul(0.5), inside.mul(1.4), smoothstep(0.02, 0.6, floorAt)).mul(crust.mul(0.92).oneMinus())
+        // The lip: a dark edge with thickness round the opening.
+        const lip = float(1).sub(smoothstep(halfWidth, halfWidth.add(aa).add(0.14), d)).toVar()
+        out.w.mulAssign(float(1).sub(lip.mul(thin).mul(0.93)))
+        // And its light on the rock beside it, some metres out from a wide part and falling off.
+        const spill = d.sub(halfWidth).max(0).div(halfWidth.mul(2.4).add(0.8)).negate().exp().mul(smoothstep(0.25, 1, halfWidth)).mul(open.oneMinus()).mul(0.16)
+        const breath = sin(time.mul(0.5).add(up.mul(0.05))).mul(0.07).add(0.93)
+        out.xyz.assign(fire.mul(open).add(color(RIFT.molten).mul(spill)).mul(thin).mul(heat.mul(0.6).add(0.55)).mul(breath))
       })
     })
     return out

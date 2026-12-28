@@ -34,10 +34,10 @@ const flag = (name, fallback) => flags.find((f) => f.startsWith(`--${name}=`))?.
 const base = process.env.NEXUS_URL
 if (!base) { console.log('fire-fissure-shots: needs a development server in NEXUS_URL'); process.exit(2) }
 const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
-const seeds = flag('seeds', '333581').split(',').map(Number)
+const seeds = flag('seeds', '333581,805284').split(',').map(Number)
 const sizes = flag('sizes', 'desktop').split(',')
 const hours = flag('hours', '22.97,12').split(',').map(Number)
-const poses = flag('poses', 'owner,far,near,above,steep,join,end').split(',')
+const poses = flag('poses', 'owner,grand,near,above,steep,end').split(',')
 const overrides = flag('set', '').split(',').filter(Boolean).map((pair) => pair.split(':'))
 await mkdir(out, { recursive: true })
 setTimeout(() => { console.log('fire-fissure-shots: deadline reached, giving up'); process.exit(2) }, 25 * 60 * 1000).unref()
@@ -55,7 +55,21 @@ async function prepare(seed) {
   const lengthOf = (l) => { let sum = 0; for (let i = 0; i + 4 < l.points.length; i += 4) sum += Math.hypot(l.points[i + 4] - l.points[i], l.points[i + 6] - l.points[i + 2]); return sum }
   const per = f.mountains.map((m, mi) => f.lines.filter((l) => l.mountain === mi).reduce((sum, l) => sum + lengthOf(l), 0))
   const mi = per.indexOf(Math.max(...per)), m = f.mountains[mi]
-  const found = { owner: null, far: null, near: null, above: null, steep: null, join: null, end: null }
+  const found = { owner: null, grand: null, far: null, near: null, above: null, steep: null, join: null, end: null }
+  {
+    // The eye of tools/fissure-view.ts: the lowest dry ground 170 to 250 m from the grandest mountain, looking at
+    // its middle. The planet is small: at 250 m the ground has already bent 54 m down, and the aim goes with it.
+    const g = [...f.mountains].sort((a, b) => b.rise - a.rise)[0], R = f.size / (2 * Math.sqrt(Math.PI))
+    let best = null
+    for (let a = 0; a < 24; a++) for (const r of [170, 210, 250]) {
+      const x = g.x + Math.cos(a * Math.PI / 12) * r, z = g.z + Math.sin(a * Math.PI / 12) * r, y = t.heightAt(x, z)
+      if (y > 4 && (!best || y < best[1])) best = [x, y, z]
+    }
+    if (best) {
+      const off = Math.hypot(g.x - best[0], g.z - best[2]), ux = (best[0] - g.x) / off, uz = (best[2] - g.z) / off
+      found.grand = { car: [best[0] + ux * 9, t.heightAt(best[0] + ux * 9, best[2] + uz * 9), best[2] + uz * 9], yaw: Math.atan2(-ux, -uz), camera: [best[0], best[1] + 2.5, best[2]], look: [g.x, best[1] + (g.y - best[1]) * 0.45 - off * off / (2 * R), g.z], fov: 62 }
+    }
+  }
   if (seed === 333581) found.owner = { car: [284.1, 20.0, 28.9], yaw: Math.PI - 0.29, camera: [286.5, 21.5, 20.9], look: [284.1 - 2.4 * 12, 21.5 + 14, 28.9 + 8 * 12], fov: 62 }
   if (m && per[mi] > 0) {
     // The side its lines lie on, then out to open ground a car can stand on.
