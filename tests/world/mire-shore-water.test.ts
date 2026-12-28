@@ -280,7 +280,7 @@ it('lets a vehicle drive out of a star-bloom that came up under it, and is solid
   const sampler = new HeightSampler(sharedTerrain(1, currentTerrainSettings()))
   const world = createWorld(9.81), car = { x: 0, z: 0 }
   const blooms = (parked?: (x: number, z: number, radius: number) => boolean) =>
-    createStarBlooms(new T.Scene(), sampler, () => 0, [], () => new T.Texture(), world, undefined, parked)!
+    createStarBlooms(new T.Scene(), sampler, () => 0, [], () => new T.Texture(), world, parked)!
   const open = blooms(), p = open.sites[0]
   const solid = (b: typeof open) => {
     let met = false

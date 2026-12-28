@@ -51,7 +51,6 @@ const visits = {
   frigatebird: ['Frigatebirds', 'Hang in the wind as three frigatebirds bank over Tropic.'],
   manta: ['Manta Rays', 'Swim beside a manta ray on its rounds of Tropic’s deep water.'],
   otter: ['River Otters', 'Follow a river otter through its barrel rolls in an Alpine lake.'],
-  'desert-lizard': ['Desert Lizards', 'Watch the lizards race, bowl and sunbathe on Desert.'],
 } satisfies Record<typeof MEET_LINKS[number], [string, string]>
 
 export const encounters: Gem[] = MEET_LINKS.map(name => {
