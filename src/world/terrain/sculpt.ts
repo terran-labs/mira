@@ -320,9 +320,14 @@ export function pondPass(stamps: readonly SculptStamp[]): TerrainPass {
   return { name: 'ponds', run: data => applyPonds(data, stamps) }
 }
 
-/** Ground round a lake keeps at least this far over its water, m, out to this far past the lake's edge, m. */
+/**
+ * Ground round a lake keeps at least this far over its water, m, out to this far past the lake's edge, m. Its bed may be
+ * dug, down to a bank of this rise per metre from there: held straight up to the shore, a dug pool ended in a wall under
+ * water that no wheel climbs, and in a waterline of straight pieces.
+ */
 const SHORE_KEEP = 0.5
 const SHORE_REACH = 12
+const SHORE_BANK = POND_BANK
 
 /**
  * Give back what the brushes may not take: the ground under what stands on it, the beds and banks of
@@ -348,9 +353,9 @@ function keepNatural(data: TerrainData, before: Float32Array): void {
       const row = wrap(iz) * n
       for (let ix = Math.floor(cx) - span; ix <= Math.ceil(cx) + span; ix++) {
         const d = Math.hypot(ix - cx, iz - cz) * cell
-        if (d < inner || d > outer) continue
+        if (d > outer) continue
         const i = row + wrap(ix)
-        const least = Math.min(before[i], lake.surface + SHORE_KEEP)
+        const least = Math.min(before[i], lake.surface + SHORE_KEEP - Math.max(0, inner - d) * SHORE_BANK)
         if (heights[i] < least) heights[i] = least
       }
     }
