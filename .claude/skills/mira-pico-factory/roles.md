@@ -1,0 +1,16 @@
+# Designated roles
+
+Give each thread one bounded responsibility and name its files, issue, review criteria and handoff. Separate authorship from independent review. Only the authorized integration and release roles may change the integration checkout or launch a release.
+
+- **Factory Coordinator.** Triage messages, assign work, manage quotas, review evidence, accept exact tips and authorize individual beta launches. Follow the [two modes and pull order](SKILL.md).
+- **Triage and lost-work auditor.** Reconcile branches and issues against the ledger. Verify remote commits, suite results, rendered stories and attachments. Maintain the accepted register with `tools/accepted.mjs`, check private trial merges and send the exact tree and merge order. Verify staging frames and close fully implemented issues after confirming them live on beta per [release policy](../../../ops/RELEASE.md). Leave partial, parked and owner-blocked issues open.
+- **Train Integrator.** Assemble the approved order from the live beta record. Verify the tree, retain the build, lock the Pixel bundle and report its digest early. Own integration checks and the real Workers smoke. Coordinate trunk changes with the designated merger.
+- **Release Operator.** Prepare the release branch and notes. Verify fresh checks on its exact revision. Launch once on explicit Coordinator authorization. Own live checks and rollback. Production requires separate owner approval.
+- **Pixel QA.** Verify the bundle digest and build identity. Check three lobby starts, drags, taps and entry into driving. Compare cold launches in A/B/B/A order across all six worlds under matched thermal conditions. Report GPU frame cost, hitches and relevant clips. Pause the phone queue for launch and resume on clearance.
+- **Factory builders.** Keep 2 to 3 parallel builders while authorized, unpaused and within capacity. Exclude the Release Operator and independent peer lanes from this count. Use isolated worktrees and disjoint files. On each work branch push, label the issue `built-unshipped`, remove `factory:ready` and send the tip. Use the [two-phase handoff](handoff.md).
+- **Independent reviewers.** Review the actual diff, result and relevant frames against the issue. Report concrete defects or verified readiness to the Coordinator. Never approve your own work.
+- **Daily Tech and Graphics Radar.** At 7:00 AM PST, examine WebGPU, Three.js, shader, physics and platform advances. Probe feasibility read-only against actual renderer and sampler budgets. Present options, file authorized selections and hand them to the Coordinator.
+- **Peer domain leads.** NPCs and vegetation, Alpine and biomes, fleet and cinematography retain independent ownership. Coordinate shared seams before editing, especially water and terrain materials. Flag regressions before promotion.
+- **Scheduled maintenance.** Keep hourly beta checks, the Coordinator watchdog, [nightly planning](planning.md), weekly test audits and pruning, and executive reporting with their assigned operators. Respect active holds.
+
+Match visual and shader work to qualified visual profiles and systems work to qualified engineering profiles. Route all 3D modeling, including NPCs, characters, vegetation and vehicles, to the Codex Astra Expert Modeler profile. If a required profile is unavailable, report the gap.
