@@ -5,7 +5,7 @@ import { nearestImage, wrapDistance } from '../../../../../shared/wrap'
 import { flashSwitches } from '../../../../core/flashSwitches'
 import { resolvedQualityProfile } from '../../../../core/quality'
 import { retire } from '../../../../core/retire'
-import { drain, LateJob, orTakenBack, type SliceStep } from '../../../../core/sliced'
+import { LateJob, orTakenBack, type SliceStep } from '../../../../core/sliced'
 import { CREATURE_SOUND_SLAP, emitCreatureSound, onWildlifeHorn } from '../../../creatureSounds'
 import { markStaticCurveTree } from '../../../curve'
 import { lodDitherKeep } from '../../../lod/lodFadeNode'
@@ -30,7 +30,7 @@ import { sunDayEpoch, sunTimeOfDay } from '../../../sky/skyParams'
 import { surfGuide, type Resident } from './company'
 import { backHome, bedtime, chaseSeconds, circuitStart, courtStart, extraRun, leaveEarly, period,
   play, restStart, rideEnd, runStart, schedule, surfHour, within, type Match } from './games'
-import { lacks, sameSpot, settled, settleSteps, stillThere, type Settled } from './settled'
+import { sameSpot, settle, settled, yardSteps, type Settled } from './settled'
 import { paddleBed } from './paddles'
 import { surfCrew } from './surfCrew'
 import { plantView, surfArrival } from './surfArrival'
@@ -38,7 +38,7 @@ import { edgeSand } from './surfSand'
 import { surfTrail } from './surfTrail'
 import { paddleClearings, recordPaddleContacts } from '../../../terrain/sceneryFootprints'
 import type { TerrainData } from '../../../terrain/generate'
-import { sameValue, type GroundTiles } from '../../../terrain/groundTiles'
+import { sameValue } from '../../../terrain/groundTiles'
 import { circuit, desert, world, type Site } from './habitat'
 import { basilisk, scales } from './model'
 import { newPose, stand, type Move, type Strike } from './motion'
@@ -143,6 +143,17 @@ function courtView(site:Site):NonNullable<Whereabouts['lensCost']> {
   }
 }
 
+/** A job that finds what its family has put by (keepsakes.ts), whenever its pieces are done. */
+function* kept(later:ReturnType<typeof holding>,job:Generator<SliceStep,void>):Generator<SliceStep,void> {
+  try {
+    for (;;) {
+      const step=later(()=>job.next())
+      if (step.done) return
+      yield step.value
+    }
+  } finally { job.return() }
+}
+
 function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,CastMember> {
   const {game,sampler,data:{size}}=ctx
   // The lists stay the same ones for as long as the family lives. What is in them changes when somebody shapes the ground.
@@ -167,8 +178,8 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   // Only the shader inputs need to exist for the covered GPU draw.
   const stage=new LateJob((function*():Generator<SliceStep,void>{ later(prepare) })())
   const groups:ReturnType<typeof group>[]=[]
-  /** Another bank for a court whose ground was shaped (#542). */
-  let search:LateJob|undefined
+  /** Whoever is still to come after a stroke: at home again, or at another bank (#542). */
+  let coming:LateJob|undefined
   let disposed=false
   let cancelWarm:(()=>void)|undefined
   function dispose() {
@@ -177,7 +188,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     cancelWarm?.()
     // Named before its parts are taken out: the next making draws before these give up their shaders (retire.ts).
     retire(top)
-    search?.drop()
+    coming?.drop()
     for (const g of groups) g.leave()
     for (const fn of drop) fn()
     stage.drop()
@@ -208,11 +219,12 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   }
   drop.push(()=>{ forget(); unspring(); solids?.dispose() })
   publish(ctx.data)
-  /** Courts that have moved, or are back where they were made, and have not come in yet (#542). */
+  /** Courts nobody has seen come yet, because somebody is looking or parked there. */
   const away=new Set<Site>()
   function reveal() {
     top.visible=true
-    solids=slabSolids({game,data:on},sites.filter(s=>!away.has(s)))
+    const late=(site:Site)=>away.has(site) || (coming && !coming.done && !groups.some(g=>g.site===site))
+    solids=slabSolids({game,data:on},sites.filter(s=>!late(s)))
     if (fans.length) spring()
   }
   // A visible rebuild must keep the plants in place. On WebGL without
@@ -233,10 +245,11 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   /** How far off a court is drawn, metres at the reference lens. */
   const courtReach=()=>140*Math.max(1,faunaRange.value)
   const clock=surfArrival()
+  const ridden=(site:Site)=>site===plan.surf ? slides.get(site) : undefined
   function group(site:Site) {
     const batch=new FaunaBatch(), own:(()=>void)[]=[]
     let arena:ReturnType<typeof court>
-    const slide=site===plan.surf ? slides.get(site) : undefined
+    const slide=ridden(site)
     const games=schedule(site.seed,site,size,slide?.harvest,plan.shared,clock)
     const crew=slide ? surfCrew(site,slide,games,ground,size,height,paddles.harvest) : undefined
     const animals=games.pack.map((self,i)=>{
@@ -249,7 +262,8 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     })
     // Each family has shapes of its own, by its number: the other may be gone.
     const shapeOf=({self}:{self:{id:number}})=>`lizard ${site.slot} ${self.id} ${site.slot===boards}`
-    const bodies=new LateJob((function*():Generator<SliceStep,void>{
+    // Made after a stroke, they wear what the family has put by, so that no shader is built for them in view.
+    const bodies=new LateJob(kept(later,(function*():Generator<SliceStep,void>{
       stage.now()
       arena=yield* courtSteps(top,site,drawn,mobile,materials,land.drawnGround,land)
       arena.group.visible=false
@@ -277,7 +291,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       }
       for (const a of animals) a.root.scale.setScalar(a.self.coat.size)
       markStaticCurveTree(top)
-    })())
+    })()))
     own.push(()=>{ bodies.drop(); batch.dispose() })
     const worn=batch.expect(animals.map(shapeOf))
     function height(move:Move) {
@@ -306,7 +320,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       if (Math.abs(pos.y-site.y)<8 && wrapDistance(site.x,site.z,pos.x,pos.z,size)<20) horn=dayNow()+clock.offset
     })
     own.push(hear,registerWildlifeSource(visit=>{
-      if (away.has(site)) return
+      if (away.has(site) || !groups.some(g=>g.animals===animals)) return
       for (const {p,self} of animals) visit(p.x,p.y+.11*self.coat.size,p.z,.4*self.coat.size,3.4,'desert-lizards','Desert Lizards · Lizard Games',true,attention,mark)
     }))
     function update(t:number,arriving=false) {
@@ -550,14 +564,15 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   let arriving:typeof groups[number]|undefined
   let homeVisit:typeof arriving
   function destination(name?:string,t=dayNow()) {
-    if (name==='lizard-surf') return groups.find(g=>g.crew)
-    if (name!=='desert-lizard' || !sites.length) return
+    const here=groups.filter(g=>!away.has(g.site))
+    if (name==='lizard-surf') return here.find(g=>g.crew)
+    if (name!=='desert-lizard' || !here.length) return
     // A late visit can land in the middle of a leaf outing. Select
     // the occupied slab once and keep following that family.
     if (!homeVisit) {
       const round=Math.floor((t+leaveEarly)/period)
-      const away=t<round*period+backHome && groups[0].crew
-      homeVisit=away && groups[1] ? groups[1] : groups[0]
+      const out=t<round*period+backHome && here[0].crew
+      homeVisit=out && here[1] ? here[1] : here[0]
     }
     return homeVisit
   }
@@ -650,59 +665,78 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   }
   game.add?.(cover,'Desert lizards')
   drop.push(()=>game.remove?.(cover))
-  /** Take up another plan. A court that is as it was lives on untouched, and so does everybody on it. */
-  function settle(next:Settled) {
-    const ours=new Map<Site,Site>(), before=[...groups]
-    for (const g of before) {
+  /** Take up another plan. A court that is as it was lives on untouched. One that is not goes at once, rock and all. */
+  function take(next:Settled) {
+    const ours=new Map<Site,Site>()
+    for (const g of [...groups]) {
       const to=next.sites.find(s=>sameSpot(s,g.site) && s.slot===g.site.slot)
-      if (to && sameValue(g.slide,next.surf===to ? next.slides.get(to) : undefined)) {
+      if (to) {
         ours.set(to,g.site)
         g.site.approach=to.approach
-        continue
+      } else {
+        away.delete(g.site)
+        solids?.remove(g.site)
+        part(g)
       }
-      groups.splice(groups.indexOf(g),1)
-      away.delete(g.site)
-      solids?.remove(g.site)
-      if (g.crew) {
-        sand?.begin()
-        sand?.finish()
-        tracks?.begin(0,0)
-        for (const plant of g.slide!.plants) paddles.harvest.delete(plant)
-      }
-      if (arriving===g) arriving=undefined
-      g.leave()
     }
-    // A leaf on its way knows its plant, so one found again is the one that stands.
-    const cut=new Set([...next.slides].flatMap(([site,{plants}])=>ours.has(site) ? [] : plants))
-    fans.splice(0,fans.length,...next.fans.map(f=>cut.has(f) ? f : fans.find(old=>sameValue(old,f))??f))
-    const rides=Array.from(next.slides,([site,slide])=>{
-      const home=ours.get(site), g=groups.find(g=>g.site===home)
-      return [home??site,g?.slide??slide] as const
-    })
     slides.clear()
-    for (const [site,slide] of rides) slides.set(site,slide)
+    for (const [site,slide] of next.slides) slides.set(ours.get(site)??site,slide)
     sites.splice(0,sites.length,...next.sites.map(s=>ours.get(s)??s))
+    fans.splice(0,fans.length,...next.fans)
     plan.surf=next.surf && (ours.get(next.surf)??next.surf)
-    const come=sites.filter(s=>!groups.some(g=>g.site===s))
-    for (const site of come) {
-      const g=later(()=>group(site))
-      groups.push(g)
-      if (g.crew) drain(g.crew.prepare(dayNow()))
-      // The rock is where it was, and only the way to the slope is new: nobody is to see it gone.
-      if (game.worldInView && !before.some(old=>sameSpot(old.site,site))) away.add(site)
-      else {
-        g.bodies.now()
-        solids?.add(site)
-      }
-    }
-    groups.sort((a,b)=>(a.site.slot??0)-(b.site.slot??0))
-    if (come.length || groups.length<before.length) {
-      homeVisit=undefined
-      const old=guards
-      guards=guardBodies(game,groups.flatMap(g=>g.animals),size,mobile)
-      old.dispose()
-    }
+    homeVisit=undefined
+    guard()
     if (solids) spring()
+  }
+  function part(g:typeof groups[number]) {
+    groups.splice(groups.indexOf(g),1)
+    if (arriving===g) arriving=undefined
+    if (g.crew) {
+      sand?.begin()
+      sand?.finish()
+      tracks?.begin(0,0)
+      for (const plant of g.slide!.plants) paddles.harvest.delete(plant)
+    }
+    g.leave()
+  }
+  /** The shields go with whoever lives here now. */
+  function guard() {
+    const actors=groups.flatMap(g=>g.animals)
+    if (sameValue(guarded,actors.map(a=>a.root.uuid))) return
+    guarded=actors.map(a=>a.root.uuid)
+    const old=guards
+    guards=guardBodies(game,actors,size,mobile)
+    old.dispose()
+  }
+  let guarded=groups.flatMap(g=>g.animals.map(a=>a.root.uuid))
+  /** Bring in every family that has a court and is not on it, or lives there by a slope that is gone. */
+  function* come():Generator<SliceStep,void> {
+    for (const site of [...sites]) {
+      const old=groups.find(g=>g.site===site)
+      if (old && old.slide===ridden(site)) continue
+      const g=later(()=>group(site))
+      let whole=false
+      try {
+        yield
+        if (g.crew) yield* g.crew.prepare(dayNow())
+        // Where the rock stands already nobody is to see it gone, so the new take over from the old in one step.
+        if (old || !game.worldInView || !game.add) yield* g.bodies.steps()
+        whole=true
+      } finally { if (!whole) g.leave() }
+      if (old) {
+        part(old)
+        if (!away.has(site)) {
+          g.update(last)
+          g.batch.sync()
+        }
+      } else if (game.worldInView) away.add(site)
+      else solids?.add(site)
+      groups.push(g)
+      groups.sort((a,b)=>(a.site.slot??0)-(b.site.slot??0))
+      yield
+      guard()
+      yield
+    }
   }
   const sees=new T.Frustum(), seen=new T.Matrix4(), rock=new T.Sphere()
   /** Whether a court may come in now: never through a vehicle, nor on new ground while somebody looks at the place. */
@@ -726,7 +760,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     const playing=game.worldInView && previous!==-Infinity && !game.isPreEntry?.()
     previous=seconds
     if (playing) {
-      if (search) void search.sliced(2)
+      if (coming) void coming.sliced(2)
       for (const g of groups) if (!g.bodies.done) void g.bodies.sliced(2)
     }
     if (!compiled) {
@@ -759,6 +793,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       if (away.has(g.site)) {
         if (!comes(g.site)) continue
         away.delete(g.site)
+        homeVisit=undefined
         solids?.add(g.site)
       }
       g.update(familyTime,g===arriving)
@@ -783,38 +818,34 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     return home?.locate(which,clock.time(t),slope!==undefined)
   }
   /**
-   * After a stroke of a brush (#542). They are never made again: what the ground no longer takes goes at once, whatever is
-   * put back comes back, and a court whose own ground was shaped looks for another bank a slice at a time.
+   * After a stroke of a brush (#542). They are never made again: what the ground no longer takes goes at once, what is put
+   * back comes back, and who has to come to another bank is made a slice at a time.
    */
-  function stays(now:WorldFaunaContext,spared:()=>boolean,untouched:(asked:GroundTiles)=>boolean) {
+  function stays(now:WorldFaunaContext,spared:()=>boolean) {
     land=now
-    if (lacks(laid,plan) || !spared()) {
-      search?.drop()
-      search=undefined
-      settle(drain(settleSteps(now,laid,stillThere(now,laid,plan,untouched))))
-      if (lacks(laid,plan)) {
-        search=new LateJob((function*():Generator<SliceStep,void>{
-          const steps=settleSteps(now,laid)
-          for (;;) {
-            // Shaped again meanwhile: that stroke is answered with a search of its own.
-            if (now.sampler.data!==now.data) return
-            const {done,value}=steps.next()
-            if (done) {
-              settle(value)
-              publish(on)
-              return
-            }
-            yield
-          }
-        })())
-        if (!game.add) search.now()
-      }
+    const strayed=laid.sites.some(home=>!sites.some(site=>sameSpot(home,site)))
+    if (strayed || !spared() || (coming && !coming.done)) {
+      coming?.drop()
+      let next=settle(now,laid)
+      take(next)
+      coming=new LateJob((function*():Generator<SliceStep,void>{
+        if (next.bare.length) {
+          yield* yardSteps(now,laid,next)
+          // Shaped again meanwhile: that stroke is answered by itself, and finds the yard planned.
+          if (now.sampler.data!==now.data) return
+          next=settle(now,laid)
+          take(next)
+          publish(on)
+        }
+        yield* come()
+      })())
+      if (!game.add) coming.now()
     }
     publish(now.data)
     return true
   }
   // Another family may be made again beside them. They have nothing to plan for that.
-  return {update,dispose,whereabouts,stays,reseat(now:WorldFaunaContext) { stays(now,()=>false,()=>true) }}
+  return {update,dispose,whereabouts,stays,reseat(now:WorldFaunaContext) { stays(now,()=>false) }}
 }
 
 export const LIZARDS={

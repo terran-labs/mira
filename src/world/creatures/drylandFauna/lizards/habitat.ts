@@ -108,10 +108,13 @@ function* reserved(ctx:Habitat) {
   return flock
 }
 
-export function* territories(ctx:Habitat) {
+export function* territories(ctx:Habitat) { return (yield* courtBanks(ctx)).sites }
+
+/** The two courts, and in their order the banks of the other ponds that would do for one, should a player shape its ground (#542). */
+export function* courtBanks(ctx:Habitat) {
   const {data,sampler,desertPlants}=ctx
-  const sites:Site[]=[]
-  if (!desert(data) || !data.layout.spawns.length) return sites
+  const sites:Site[]=[], spare:Site[]=[]
+  if (!desert(data) || !data.layout.spawns.length) return {sites,spare}
   const {seed,size,lava}=data,ponds:Pond[]=[...lava.pools,...(lava.lake?[lava.lake]:[])]
   const water=ctx.stillWater??ctx.liquidHeightAt
   const height=(x:number,z:number)=>sampler.heightAt(x,z)
@@ -292,12 +295,12 @@ export function* territories(ctx:Habitat) {
   const choices=[...best.values()].sort((a,b)=>Number(a.gap>3)-Number(b.gap>3) ||
     Number(b.pond===before?.pond)-Number(a.pond===before?.pond) || a.cost-b.cost)
   for (const {site} of choices) {
-    if (sites.some(s=>Math.hypot(s.x-site.x,s.z-site.z)<COURTS_APART)) continue
+    if ([...sites,...spare].some(s=>Math.hypot(s.x-site.x,s.z-site.z)<COURTS_APART)) continue
+    if (sites.length===2) { spare.push(site); continue }
     const slot=sites.length===0 ? 0 : 1
     sites.push({...site,slot,seed:seeds[slot]})
-    if (sites.length===2) break
   }
-  return sites
+  return {sites,spare}
 }
 
 // Enclose both variations of the broken edge before assigning family slots.
