@@ -15,57 +15,57 @@ const saved = { range: faunaRange.value, profile: qualityProfile.value }
 beforeEach(() => { params.set(qualityProfile.def.id, 1); faunaRange.value = .6 })
 afterEach(() => { params.set(qualityProfile.def.id, saved.profile); faunaRange.value = saved.range; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
-const size = 2048, hearth = { x: size / 2 - 2, y: 15, z: 4 }
-/** A camp at the world's seam, on a phone that draws it from 270 m. */
-function camp() {
-  const camera = new THREE.PerspectiveCamera(), scene = new THREE.Scene(), systems: System[] = []
-  /** Metres east of the fire, over the seam. */
-  const stand = (metres: number) => camera.position.set(-size / 2 - 2 + metres, hearth.y, hearth.z)
-  stand(600)
-  const game = { scene, camera, world: {}, isPaused: false, add: (system: System) => { systems.push(system) }, remove: vi.fn() }
-  const ctx = { game, data: { size, settings: { look: LOOK_GLACIAL } }, sampler: { heightAt: () => hearth.y } } as unknown as WorldFaunaContext
-  const family = { group: new THREE.Group(), plans: { yeti: hearth, gathering: { seed: 526290, phase: 0, hearth, approach: { x: 1, z: 0 }, seats: [] } },
-    shownSeconds: NaN, gatheringState: 'present', gatheringMargin: Infinity, residents: { yeti: [] }, update() {}, dispose() {} } as unknown as GlacialResidentsHandle
-  const handle = createYetiCamp(ctx, family), root = scene.getObjectByName('Yeti camp')!, warm = systems.find(s => s.farGroups)!
-  const [far] = warm.farGroups!() as FarGroup[]
-  let time = 0
-  return { camera, stand, handle, root, warm, far, step: () => handle.update(++time), seen: () => root.visible }
+/** One tent as a far group, 15 m across, drawn from 270 m. */
+function tent() {
+  const mesh = Object.assign(new THREE.Mesh(), { name: 'tent' }), eye = new THREE.Vector3()
+  const far = new FarGroup('Tent', () => [mesh], at => Math.abs(at.x) - 15, at => Math.abs(at.x) < 270)
+  return { far, mesh, eye, stand: (metres: number) => eye.setX(metres), seen: () => Math.abs(eye.x) < 270 && far.mayDraw(eye) }
 }
 
-it('leaves the camp for later only where nobody at the landing can see it or reach it soon', () => {
-  const { far, camera, stand, handle } = camp(), here = () => [camera.position]
+it('leaves a thing for later only where nobody at the landing can see it or reach it soon', () => {
+  const { far, eye, stand } = tent()
   stand(295)
-  expect(far.unseenFrom(here())).toBe(true)
-  expect(far.unseenFrom([...here(), new THREE.Vector3(hearth.x + 40, hearth.y, hearth.z)]), 'the vehicle stands beside it').toBe(false)
-  faunaRange.value = 1
-  expect(far.unseenFrom(here()), 'this level draws it from there').toBe(false)
-  faunaRange.value = .3
-  stand(entryFarAway.value - 10)
-  expect(far.unseenFrom(here()), 'hidden, but two seconds away').toBe(false)
-  handle.dispose()
+  expect(far.unseenFrom([eye])).toBe(true)
+  expect(far.unseenFrom([eye, new THREE.Vector3(40, 0, 0)]), 'the vehicle stands beside it').toBe(false)
+  stand(260)
+  expect(far.unseenFrom([eye]), 'drawn from there').toBe(false)
+  const hidden = new FarGroup('Hidden', () => [], () => entryFarAway.value - 10, () => false)
+  expect(hidden.unseenFrom([eye]), 'hidden, but two seconds away').toBe(false)
 })
 
-it('keeps the camp out of the picture until its shaders are there, and shows it then', () => {
-  const { far, warm, stand, step, seen, handle } = camp(), withdraw = vi.fn()
+it('keeps it out of the picture until its shaders are there, and shows it then', () => {
+  const { far, mesh, stand, seen } = tent(), withdraw = vi.fn()
   let built = () => {}
-  const asked = far.leave((_meshes, ready) => { built = ready; return withdraw })
-  expect(new Set(asked), 'all that the entry prepared before').toEqual(new Set(warm.precompileMeshes!()))
-  stand(200); step()
+  expect(far.leave((_meshes, ready) => { built = ready; return withdraw })).toEqual([mesh])
+  stand(200)
   expect(seen()).toBe(false)
-  built(); step()
+  built()
   expect(seen()).toBe(true)
-  far.leave((_meshes, _ready) => withdraw)
-  handle.dispose()
+  far.leave(() => withdraw)
+  far.dispose()
   expect(withdraw, 'a world that goes takes back what it asked for').toHaveBeenCalledOnce()
 })
 
-it('never leaves its solid things invisible beside a player, and logs that as a fault', () => {
-  const { far, stand, step, seen, handle } = camp(), fault = vi.spyOn(console, 'error').mockImplementation(() => {})
+it('never leaves a solid thing invisible beside a player, and logs that as a fault', () => {
+  const { far, stand, seen } = tent(), fault = vi.spyOn(console, 'error').mockImplementation(() => {})
   far.leave(() => () => {})
-  stand(110); step(); step()
-  expect(seen()).toBe(true)
+  stand(110)
+  expect([seen(), seen()]).toEqual([true, true])
   expect(fault).toHaveBeenCalledOnce()
   expect(startupReportLines().join('\n')).toContain('Far scenery not ready in time')
+})
+
+it('never leaves the Yeti camp for later: it is drawn from far off, and a driver must not see it appear', () => {
+  const camera = new THREE.PerspectiveCamera(), systems: System[] = [], hearth = { x: 1022, y: 15, z: 4 }
+  camera.position.set(-1026 + 600, hearth.y, hearth.z)
+  const game = { scene: new THREE.Scene(), camera, world: {}, isPaused: false, add: (system: System) => { systems.push(system) }, remove: vi.fn() }
+  const ctx = { game, data: { size: 2048, settings: { look: LOOK_GLACIAL } }, sampler: { heightAt: () => hearth.y } } as unknown as WorldFaunaContext
+  const family = { group: new THREE.Group(), plans: { yeti: hearth, gathering: { seed: 526290, phase: 0, hearth, approach: { x: 1, z: 0 }, seats: [] } },
+    shownSeconds: NaN, gatheringState: 'present', gatheringMargin: Infinity, residents: { yeti: [] }, update() {}, dispose() {} } as unknown as GlacialResidentsHandle
+  const handle = createYetiCamp(ctx, family), camp = systems.find(s => s.precompileMeshes)!
+  expect([...camp.precompileMeshes!()].length).toBeGreaterThan(0)
+  const late = systems.flatMap(s => [...(s.farGroups?.() ?? [])] as FarGroup[])
+  expect(late.map(group => group.name)).not.toContain('Yeti camp')
   handle.dispose()
 })
 
