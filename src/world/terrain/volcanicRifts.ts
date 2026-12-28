@@ -75,7 +75,7 @@ const tint = (hex: number): Signal => color(hex)
 /** RGB is emitted light, W the reflectance of the striated crust and its chipped lip. */
 export function volcanicRifts(
   p: Signal, at: Signal, normal: Signal, glass: Signal, natural: Signal,
-  big: Signal, mid: Signal, grit: Signal, footprint: Signal, daylight: () => Signal,
+  big: Signal, mid: Signal, grit: Signal, footprint: Signal, daylight: () => Signal, plated = true,
 ): Signal {
   return Fn(() => {
     const out = vec4(0, 0, 0, 1).toVar()
@@ -154,6 +154,9 @@ export function volcanicRifts(
         // white in the middle, redder towards the walls, almost black at them.
         const across1: Signal = mix(floorAt, heat.mul(floorAt.mul(0.5).add(0.5)), lava)
         const glow: Signal = mix(tint(RIFT.ember).mul(0.5), mix(tint(RIFT.molten), tint(RIFT.core), smoothstep(0.55, 1, across1)).mul(1.4), smoothstep(0.02, 0.6, across1))
+        // The plates are compiled only into the full ground (`plated`); below it the floor is the gradient alone,
+        // which is all a phone's pixel holds beyond some 15 m.
+        const crust = (): Signal => {
         // On it, crust in plates of 0.3 to 0.8 m with straight sides, like broken slate: three families of parallel
         // breaks at uneven distances, taken at the floor's own depth. A threshold on soft noise gave round patches.
         const at3: Signal = p.sub(sunk)
@@ -173,7 +176,9 @@ export function volcanicRifts(
         const skin: Signal = tint(RIFT.ember).mul(grit.max(0).mul(0.12).add(0.03)).add(glow.mul(float(1).sub(smoothstep(0, 0.14, b1.x.min(b2.x).min(b3.x))).mul(0.1)))
         const plates: Signal = mix(skin, glow, seams.max(gone).min(1)).add(glow.mul(seams.sub(1).max(0).mul(0.6)))
         // From afar the plates are below a pixel and only their mean is left: the heat across the width.
-        const floor: Signal = mix(plates, glow.mul(across1.mul(0.6).add(0.4)), smoothstep(0.05, 0.14, pixel))
+        return mix(plates, glow.mul(across1.mul(0.6).add(0.4)), smoothstep(0.05, 0.14, pixel))
+        }
+        const floor: Signal = plated ? crust() : glow.mul(across1.mul(0.6).add(0.4))
         // The walls: rock going in, black at the top and dull red further down, lit from below. How far down the eye's
         // ray meets the wall is how far in from the lip it started, against how far it slips.
         const down: Signal = halfWidth.sub(s.abs()).div(max(slip.abs(), 0.02)).clamp(0, 1)

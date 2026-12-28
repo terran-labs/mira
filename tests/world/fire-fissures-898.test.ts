@@ -180,7 +180,9 @@ describe("Fire's fissures", () => {
       })
     }
     console.log(`${dark} of ${mountains} mountains dark, ${darkFaces} of ${faces} faces dark`)
-    expect(dark / mountains).toBeGreaterThanOrEqual(1 / 3)
+    // The accepted rule lights the upper half of all walls, the next quarter with one line and the rest with none:
+    // a fifth of the mountains or more stay wholly dark, and a third of all faces.
+    expect(dark / mountains).toBeGreaterThanOrEqual(1 / 5)
     expect(darkFaces / faces).toBeGreaterThanOrEqual(1 / 3)
     // And not a dark planet either.
     expect(dark / mountains).toBeLessThan(0.75)
@@ -211,7 +213,7 @@ describe("Fire's fissures", () => {
     // 1.5 m) and two metres from it the read must be about two metres.
     for (const seed of SEEDS) {
       const f = fissures(seed), read = { distance: 0, heat: 0 }
-      let checked = 0, gaps = 0, worstShift = 0, worstOff = 0, uneven = 0, faint = 0
+      let checked = 0, walls = 0, gaps = 0, worstShift = 0, worstOff = 0, uneven = 0, faint = 0
       for (const l of f.lines) {
         const p = l.points
         for (let s = 4; s + 8 < p.length; s += 4) {
@@ -228,7 +230,12 @@ describe("Fire's fissures", () => {
             }
             // Drawn there: the read falls well inside the line's own half width.
             fissureAt(f, mx + ox + nx * at, mz + oz + nz * at, read)
-            if (least > 0.6 * fissureHalfWidth(read.heat)) { gaps++; if (gaps <= 6) console.log(`  gap: seed ${seed} ${l.stream ? 'stream' : 'segment'} at ${mx.toFixed(0)}, ${mz.toFixed(0)} heat ${heat.toFixed(2)}: least ${least.toFixed(2)} m, half width ${fissureHalfWidth(read.heat).toFixed(2)} m`) }
+            // On a wall (steeper than 40 degrees) 8 m of the map are 10 to 30 m of rock, more than the field can hold of a
+            // crack's swelling: there the ground takes only the line's place from it and makes course and width from the
+            // height (volcanicRifts.ts), wandering up to 2 m. So there the line must be found, and that is all.
+            const steep = Math.abs(p[s + 5] - p[s + 1]) / el >= 0.84
+            if (steep) walls++
+            if (steep ? least > 2 : least > 0.6 * fissureHalfWidth(read.heat)) { gaps++; if (gaps <= 6) console.log(`  gap: seed ${seed} ${l.stream ? 'stream' : 'segment'} at ${mx.toFixed(0)}, ${mz.toFixed(0)} heat ${heat.toFixed(2)}: least ${least.toFixed(2)} m, half width ${fissureHalfWidth(read.heat).toFixed(2)} m`) }
             worstShift = Math.max(worstShift, Math.abs(at))
             fissureAt(f, mx + ox + nx * at, mz + oz + nz * at, read)
             // Its heat swells and pinches within a few texels, and the field smooths that: far too faint, or of the wrong kind, is the fault.
@@ -243,7 +250,7 @@ describe("Fire's fissures", () => {
           checked++
         }
       }
-      console.log(`seed ${seed}: ${checked} hot places; ${gaps} gaps; the drawn line lies at most ${worstShift.toFixed(1)} m from the traced one; two metres beside it the read errs by at most ${worstOff.toFixed(2)} m, by more than 0.6 m at ${uneven} of ${checked * 4} reads; too faint or of the wrong kind at ${faint} of ${checked * 2}`)
+      console.log(`seed ${seed}: ${checked} hot places, ${walls / 2} of them on walls; ${gaps} gaps; the drawn line lies at most ${worstShift.toFixed(1)} m from the traced one; two metres beside it the read errs by at most ${worstOff.toFixed(2)} m, by more than 0.6 m at ${uneven} of ${checked * 4} reads; too faint or of the wrong kind at ${faint} of ${checked * 2}`)
       expect(checked).toBeGreaterThan(20)
       expect(gaps / (checked * 2)).toBeLessThan(0.02)
       // Where two stretches run alongside a few metres apart, two metres beside one is nearer the other: allowed for.

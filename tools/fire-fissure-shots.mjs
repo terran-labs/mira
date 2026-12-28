@@ -273,7 +273,7 @@ try {
         const all = window.shaderTexts ?? []
         return { modules: all.length, bytes: all.reduce((sum, m) => sum + m.bytes, 0), largest: [...all].sort((a, b) => b.bytes - a.bytes).slice(0, 8).map((m) => `${m.stage} ${m.bytes}`) }
       })
-      if (countOnly) throw new Error('count only: no pictures asked for')
+      if (countOnly) throw new Error('counted')
       const made = await page.evaluate(prepare, seed)
       row.traced = made.traced; row.drawn = made.drawn; row.perMountain = made.perMountain
       row.world = await page.evaluate(() => ({ seed: window.mira.terrain.data.seed, look: window.mira.terrain.data.settings.look, size: window.mira.terrain.data.size }))
@@ -303,7 +303,7 @@ try {
         }
         } catch (err) { row.errors.push(`${name}: ${err.message}`.slice(0, 500)) }
       }
-    } catch (err) { row.errors.push(`capture: ${err.message}`.slice(0, 500)) }
+    } catch (err) { if (err.message !== 'counted') row.errors.push(`capture: ${err.message}`.slice(0, 500)) }
     report.push(row)
     await page.close()
   }
@@ -315,6 +315,6 @@ for (const r of report) {
   console.log(`${r.seed} ${r.size} gfx ${r.gfx} ${r.profile} ${r.backend} world ${JSON.stringify(r.world)} shaders ${JSON.stringify(r.shaders)} traced ${JSON.stringify(r.traced)} drawn ${JSON.stringify(r.drawn)} frames ${r.frames.length} errors ${r.errors.length}`)
   for (const e of r.errors.slice(0, 8)) console.log(`  ${e}`)
 }
-const failed = report.some((r) => r.errors.length || !r.frames.length)
+const failed = report.some((r) => r.errors.length || (!countOnly && !r.frames.length))
 console.log(failed ? 'FIRE FISSURE SHOTS: errors, see above' : `FIRE FISSURE SHOTS: clean, ${report.reduce((n, r) => n + r.frames.length, 0)} frames`)
 process.exit(failed ? 1 : 0)
