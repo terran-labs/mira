@@ -239,6 +239,8 @@ export interface CoveredWarm {
 export interface System {
   /** Select world-specific materials under cover before gear checks its warm keys. */
   prepareEntryMaterials?(): void
+  /** Fetch the entry fleet's files and build nothing: the dive is on screen (#866). */
+  downloadEntryFleet?(): void
   /** Prepare the nearest real body of each available kind before the remaining distance poses. */
   prefetchEntryFleet?(): void
   /** Pure CPU warm-up (such as alternate tread convex hulls) that can overlap async GPU pipeline compilation. */
@@ -1952,7 +1954,12 @@ export class Game {
     if (this.incompleteEntryLevel === undefined && this.entryQualityLevel === this.quality?.governor.level) this.kept?.entered(this.keptLevel(), planet, String(seed))
   }
 
-  /** Start non-GPU entry fleet downloads (Cyber/Omega GLBs and tread modules) after Play is clicked. */
+  /** At the tap: the files of the entry fleet, and no vehicle built while the dive is on screen (#866). */
+  downloadEntryFleet(): void {
+    for (const system of this.systems) system.downloadEntryFleet?.()
+  }
+
+  /** Under the cover: build the parked Cyber and Omega, and fetch what is not here yet. */
   prefetchEntryFleet(): void {
     for (const system of this.systems) system.prefetchEntryFleet?.()
   }

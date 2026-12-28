@@ -2,9 +2,11 @@
 import * as THREE from 'three/webgpu'
 import { recordEntryWarmIssue } from '../core/diagnostics'
 import { longFrames } from '../core/longFrames'
+import { breathe, hurry } from '../core/sliced'
 import type { CoveredWarm, Game } from '../core/Game'
 import { KEEP_SPECIAL_ON_EXIT } from '../core/Input'
 import { coverPose } from '../core/coveredFleet'
+import { downloadOmegaShape } from './omega/stockBase'
 import { warmAlternateTreads } from './treadWarm'
 import type { Terrain } from '../world/Terrain'
 import { attachVehicleEffects } from './effects'
@@ -259,6 +261,8 @@ export function createVehicleSwapper(
   }
   game.scene.userData.playerVehicleCache = warmStats
   let warming: Promise<void> | null = null
+  /** The parked trucks being made under the cover, one a turn (prefetchEntryFleet). */
+  let building: Promise<void> | null = null
   let treadsWarmed = false
 
   const entryWarmEntries = (): { kind: VehicleKind; config: number }[] => {
@@ -279,6 +283,14 @@ export function createVehicleSwapper(
     }
     for (const kind of order) entries.push({ kind, config: 0 })
     return entries
+  }
+
+  /**
+   * A truck the player is waiting for is finished without further pauses, and mounts only once it is whole. Only the
+   * trucks take these pauses: hurrying for a buggy would build the parked trucks in one go and hold the buggy up.
+   */
+  const finishNow = (vehicle: Vehicle) => {
+    if ((vehicle.kind === 'cyber' || vehicle.kind === 'omega') && !vehicle.bodyReady) hurry(vehicle.waitForCoveredBody())
   }
 
   const ensureParkedVehicle = (kind: VehicleKind, config: number): Vehicle | undefined => {
@@ -303,13 +315,16 @@ export function createVehicleSwapper(
   async function warmVehicles(warm: CoveredWarm, includeParkedRide = !!warm.stage): Promise<void> {
     warmStats.pending = true
     try {
+      finishNow(slot.current)
       const entries = entryWarmEntries()
       // Kick off all missing entry vehicles up front so GLB-backed skins (cyber, omega) fetch and
-      // parse concurrently rather than serializing one network request per loop iteration.
+      // parse concurrently rather than serializing one network request per loop iteration. Each takes a
+      // turn of its own: made in one go they held the page, and the cloud over it, for all of them (#866).
       for (const { kind, config } of entries) {
         if (disposed) return
-        const key = cacheKey(kind, config)
-        if (cache.has(key)) continue
+        if (cache.has(cacheKey(kind, config))) continue
+        await breathe()
+        if (disposed) return
         ensureParkedVehicle(kind, config)
       }
       for (const { kind, config } of entries) {
@@ -368,6 +383,7 @@ export function createVehicleSwapper(
       if (!vehicle) return Promise.resolve(false)
       if (vehicle === slot.current || !vehicle.mountsUnseen || vehicle.bodyReady) return null
       const key = cacheKey(kind, cfg)
+      finishNow(vehicle)
       return vehicle.waitForCoveredBody().then(ok => {
         if (disposed || cache.get(key) !== vehicle) return false
         if (ok && vehicle.bodyReady) return true
@@ -405,6 +421,7 @@ export function createVehicleSwapper(
         const rotation = new THREE.Quaternion(finite(x), finite(y), finite(z), Number.isFinite(w) ? w : 1).normalize()
         const next = cache.get(key) ?? createVehicle(game, terrain, kind, position, place.heading, cfg)
         cache.set(key, next)
+        finishNow(next)
         const effect = presentation?.materialize
         let boarding = presentation?.permitted() && previous instanceof MiraBuggy && next instanceof Rey
           ? planBoarding(previous, next, undefined, terrain, pose, presentation.wasHeld, buggyRest)
@@ -576,13 +593,24 @@ export function createVehicleSwapper(
       }
       submit()
     },
+    downloadEntryFleet() {
+      if (disposed) return
+      // The Cyber is generated and has no file. A failed download is left to the load, which asks again.
+      if (entryWarmKinds().includes('omega') && !cache.has(cacheKey('omega', 0))) void downloadOmegaShape(0).catch(() => {})
+    },
     prefetchEntryFleet() {
       if (disposed) return
       const kinds = entryWarmKinds()
-      // Prepare both selectable trucks while entry warms the rest of the fleet.
-      for (const kind of ['cyber', 'omega'] as const) {
-        if (kinds.includes(kind) && !cache.has(cacheKey(kind, 0))) ensureParkedVehicle(kind, 0)
-      }
+      // Prepare both selectable trucks while entry warms the rest of the fleet. Only under the cover: this makes
+      // them on the page, so the dive downloads instead (#866).
+      building ??= (async () => {
+        for (const kind of ['cyber', 'omega'] as const) {
+          if (!kinds.includes(kind) || cache.has(cacheKey(kind, 0))) continue
+          await breathe()
+          if (disposed) return
+          ensureParkedVehicle(kind, 0)
+        }
+      })().finally(() => { building = null })
     },
     async warmCpuDuringBatch(yieldFrame) {
       if (disposed || treadsWarmed) return
