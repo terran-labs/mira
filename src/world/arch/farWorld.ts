@@ -422,7 +422,7 @@ function stamp(grid: Float32Array, n: number, size: number, x: number, z: number
  * yield between them it is given one pass that only notes the settings the passes are meant to
  * see, and the world's own passes are run here, at the world's own 4 m cells.
  */
-function* terrainSteps(seed: number, settings: ReturnType<typeof settingsForRecipe>, timings: Record<string, number>): Generator<string, TerrainData, void> {
+export function* terrainSteps(seed: number, settings: ReturnType<typeof settingsForRecipe>, timings: Record<string, number>): Generator<string, TerrainData, void> {
   let t = now()
   let generationDry = settings.dry
   const note: TerrainPass = { name: 'note', run: d => { generationDry = d.settings.dry } }
@@ -438,6 +438,8 @@ function* terrainSteps(seed: number, settings: ReturnType<typeof settingsForReci
     yield pass.name
   }
   data.settings.dry = settings.dry
+  // The lava pass replaces the layout. Finish it as generateTerrain does so water wraps at the seam.
+  data.lava.size = data.size
   return data
 }
 

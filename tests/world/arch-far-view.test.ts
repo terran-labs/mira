@@ -54,7 +54,7 @@ import { luminance, type RGB, type Vec3 } from '../../src/world/sky/skyMath'
 import { NIGHT_SKY_DIR_Y, STARLIGHT_EXPOSED_TARGET } from '../../src/world/sky/starlightNight'
 import { openGroundMinimumShape } from '../../src/world/terrain/caves/skyAccessNodes'
 import { CAVE_MIN_TINT, caveMinimum, exposedForShown, nightGroundMinimum, nightGroundOwnColour, nightGroundRelief, nightGroundShown, nightLightOnFace, nightReliefOnFace, openGroundTarget } from '../../src/world/terrain/caves/skyAccessParams'
-import { FAR_FINE_CELL, FAR_FINE_SIDE, FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, buildFarWorld, farHeightAt, farPlanetRadius, farRecipe, farSky, farStarFrame, farWorldSteps, inOneGo } from '../../src/world/arch/farWorld'
+import { FAR_FINE_CELL, FAR_FINE_SIDE, FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, buildFarWorld, farHeightAt, farPlanetRadius, farRecipe, farSky, farStarFrame, farWorldSteps, inOneGo, terrainSteps } from '../../src/world/arch/farWorld'
 import { archFarView, archShimmer, farViewTier } from '../../src/world/arch/farViewParams'
 import { archGroundOf, archSite } from '../../src/world/arch/archLayout'
 import { addFarPlants } from '../../src/world/arch/farPlants'
@@ -114,6 +114,16 @@ const stubRenderer = () => ({
 const allFinite = (a: ArrayLike<number>) => { for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) return false; return true }
 
 describe('world arch far world', () => {
+  it('sees a lake across the seam when choosing the ring site', () => {
+    const settings = archWorldSettings({ recipe: 'desert', seed: 7, spaceBases: 0 })
+    const data = inOneGo(terrainSteps(7, { ...settings, planetSize: 0 }, {}))
+    const edge = data.size / 2
+    data.heights.fill(0)
+    data.lava.pools.push({ x: edge - 2, z: 0, radius: 10, surface: 5 })
+    const ground = archGroundOf(data, { level: -10, frozen: false })
+    expect(ground.liquidAt(-edge + 2, 0)).toBe(5)
+  })
+
   it('gives every destination a finite ground, sky and sun', () => {
     const times: string[] = [], standing: string[] = [], grounds: string[] = [], layers: string[] = []
     for (const recipe of DESTINATIONS) {
