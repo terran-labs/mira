@@ -350,6 +350,8 @@ recordStartupPhase('fetch and run modules up to Game.ts', 0)
 
 /** Draws an entry divides the scene into where pipelines cannot be requested in a batch, one per frame. */
 const ENTRY_SHARES = 6
+/** #1477, m/s. From `entryFarAway`, 224 m, to where a solid far thing has to be drawn, 120 m, this takes two seconds: as long as their shaders may need. */
+const FAST_LANDING = 50
 
 /**
  * The scene never moves, so its own matrix is not recomposed each frame. In three r187 a node that
@@ -1171,8 +1173,11 @@ export class Game {
   }
   /** Leave the shaders of far things nobody sees from this landing for the end of the entry's list, the nearest first. Returns whose they are. */
   private leaveFar(): Set<THREE.Object3D> {
-    const own = this.scene.userData.playerVehicleCache?.active as { object: THREE.Object3D } | undefined
+    const own = this.scene.userData.playerVehicleCache?.active as { object: THREE.Object3D; body?: { linvel(): { x: number; y: number; z: number } } } | undefined
     const eyes = own ? [this.camera.position, own.object.position] : [this.camera.position], left = new Set<THREE.Object3D>()
+    // A reload gives a jet its speed back, and a new level can be prepared at full speed: far is then a second away. The entry waits for all of it.
+    const speed = own?.body?.linvel()
+    if (speed && Math.hypot(speed.x, speed.y, speed.z) > FAST_LANDING) return left
     const groups = this.systems.flatMap(system => [...system.farGroups?.() ?? []]).filter(group => group.unseenFrom(eyes)).map(group => ({ group, metres: group.from(eyes) }))
     for (const { group } of groups.sort((a, b) => a.metres - b.metres)) for (const mesh of group.leave((meshes, ready) => this.warmHiddenMeshes(meshes, ready))) left.add(mesh)
     return left

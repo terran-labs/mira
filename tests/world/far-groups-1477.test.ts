@@ -55,7 +55,7 @@ it('never leaves a solid thing invisible beside a player, and logs that as a fau
   expect(startupReportLines().join('\n')).toContain('Far scenery not ready in time')
 })
 
-it('keeps flat marks out of the picture beside a player until their shaders are there, and logs that once', () => {
+it('keeps what nobody can hit out of the picture beside a player until their shaders are there, and logs that once', () => {
   const { far, stand, seen } = tent('hidden'), fault = vi.spyOn(console, 'error').mockImplementation(() => {}), withdraw = vi.fn()
   let built = () => {}
   for (const entry of [1, 2]) {
@@ -95,6 +95,16 @@ it('asks for the nearest far thing first, whatever order the world keeps them in
     systems: [{ farGroups: () => [group('gone', Infinity), group('far', 900), group('in sight', 500, true)] }, {}, { farGroups: () => [group('near', 240), group('middle', 400)] }] })
   game.leaveFar()
   expect([...game.distantMeshes.keys()].map(mesh => mesh.name)).toEqual(['near', 'middle', 'far', 'gone'])
+})
+
+it('leaves nothing for later when the player comes back at speed: a jet is there before the shaders', () => {
+  const at = (speed: number) => {
+    const scene = new THREE.Scene(), far = new FarGroup('Tent', () => [new THREE.Mesh()], () => 300, () => false, 'there')
+    scene.userData.playerVehicleCache = { active: { object: new THREE.Object3D(), body: { linvel: () => ({ x: 0, y: speed * .6, z: speed * .8 }) } } }
+    const game = Object.assign(Object.create(Game.prototype), { scene, camera: new THREE.PerspectiveCamera(), distantMeshes: new Map(), systems: [{ farGroups: () => [far] }] })
+    return game.leaveFar().size
+  }
+  expect([0, 49, 51, 110].map(at)).toEqual([1, 1, 0, 0])
 })
 
 it('does not wait for a far thing at the entry, and waits for the same thing nearby (#1477)', async () => {

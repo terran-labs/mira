@@ -46,7 +46,7 @@ function farFrom(group: FarGroup, size: number): Spot | undefined {
   }
 }
 
-/** Left for later from afar, in the picture only once built. Beside a player too soon, a flat mark waits and all else is there; both are logged. */
+/** Left for later from afar, in the picture only once built. Beside a player too soon, what one can hit or stand on is there and all else waits; both are logged. */
 function keepsTheRule(group: FarGroup, home: Spot & { y: number }, size: number, seen: () => boolean, standAt: (at: Spot & { y: number }) => void, early: 'there' | 'hidden' = 'there') {
   const fault = vi.spyOn(console, 'error').mockImplementation(() => {})
   const far = farFrom(group, size)
@@ -97,7 +97,7 @@ it('leaves the small life under the ice and the seals\' polished ice for later o
     for (const system of systems) await system.warmCpuDuringBatch?.(async () => {})
     standAt({ x: 0, y: 1e4, z: 0 })
     const angel = fauna.animals().find(a => a.name.startsWith('Sea angel'))!
-    keepsTheRule(group('Glacial small life'), angel, data.size, () => fauna.animals().some(a => a.name.startsWith('Sea angel') && a.shown), standAt)
+    keepsTheRule(group('Glacial small life'), angel, data.size, () => fauna.animals().some(a => a.name.startsWith('Sea angel') && a.shown), standAt, 'hidden')
     vi.restoreAllMocks()
     const which = fauna.plan().seals.findIndex(seal => seal.haulOut)
     expect(which, 'a seal rests beside open water').toBeGreaterThanOrEqual(0)

@@ -6,9 +6,10 @@ interface Place { readonly x: number; readonly y: number; readonly z: number }
 /** Game.warmHiddenMeshes: queue hidden meshes, call back when all their shaders are there, return how to withdraw. */
 type Warm = (meshes: Mesh[], ready: () => void) => () => void
 /**
- * What somebody finds who is near before the shaders have come. Whoever adds a group has to choose:
- * `there` for what one can hit, drive on or has to avoid. It is drawn at once, and that frame waits for its shader.
- * `hidden` for flat marks, such as tracks: a moment late they break nothing, and nothing is ever built in view.
+ * What somebody finds who is near before the shaders have come. Whoever adds a group has to answer one question: can a
+ * player hit it or stand on it?
+ * `there` if so. It is drawn at once, and that frame waits for its shader.
+ * `hidden` if not, such as tracks in the snow or fish under the ice. It comes a moment late, and nothing is built in view.
  * Either way it is a fault, and logged.
  */
 type Early = 'there' | 'hidden'
