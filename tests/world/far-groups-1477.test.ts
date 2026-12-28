@@ -10,6 +10,7 @@ import type { GlacialResidentsHandle } from '../../src/world/creatures/glacialFa
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { LOOK_GLACIAL } from '../../src/world/terrain/glacialFields'
 import { createYetiCamp } from '../../src/world/yetiCamp'
+import { buildStages } from '../lib/shaderScope'
 
 const saved = { range: faunaRange.value, profile: qualityProfile.value }
 beforeEach(() => { params.set(qualityProfile.def.id, 1); faunaRange.value = .6 })
@@ -90,11 +91,11 @@ it('never leaves the Yeti camp for later: it is drawn from far off, and a driver
   expect(late[0].unseenFrom([camera.position, new THREE.Vector3(960, hearth.y, 4)]), 'a vehicle stands 80 m from the harp').toBe(false)
   expect(late[0].leave(() => () => {}).map(mesh => mesh.name), 'the blades and the sled are seen from afar').toEqual(['Ice harp frost'])
   // Its sled stands in the open, and the landing waits for its shader. That one has to be the camp's own, not another 38,000 characters.
-  const program = (name: string) => {
-    const { geometry, material } = [...camp.precompileMeshes!()].find(mesh => mesh.name === name)! as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardNodeMaterial>
-    return [material.customProgramCacheKey(), material.side, material.vertexColors, material.transparent, material.userData.leanFog, Object.keys(geometry.attributes).sort()]
-  }
-  expect(program('Ice harp sled 0')).toEqual(program('Yeti camp frame 0'))
+  const shader = (name: string) => buildStages([...camp.precompileMeshes!()].find(mesh => mesh.name === name)! as THREE.Mesh, THREE.WGSLNodeBuilder)
+  const sled = shader('Ice harp sled 0'), frame = shader('Yeti camp frame 0')
+  expect(sled.fragment.length, 'a whole shader').toBeGreaterThan(5000)
+  expect(sled.vertex === frame.vertex, 'vertex stage').toBe(true)
+  expect(sled.fragment === frame.fragment, 'fragment stage').toBe(true)
   handle.dispose()
 })
 
