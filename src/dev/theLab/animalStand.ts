@@ -30,6 +30,7 @@ import { leadEdgeAt } from '../../world/terrain/seaLeads'
 import { currentTerrainSettings } from '../../world/terrain/settings'
 import { forEachWildlife } from '../../world/wildlifeRegistry'
 import { studioFloor } from './studio'
+import { standSwimmers } from './standSwimmers'
 import type { Choice, Model } from './types'
 import { BIOME_CHOICE_NAMES, RECIPE_IDS, type RecipeId } from '../../../shared/recipes'
 
@@ -163,7 +164,8 @@ async function mountFamily(id: string, world: string, phone: boolean) {
   setDayClock(() => clock)
   profile.value = phone ? 1 : 2
   try {
-    const made = family.create({ data, sampler, game: game as unknown as Game, liquidHeightAt: world === 'desert' ? faunaGround(sampler, 0).stillWater : () => 0, leads: leads.plan })
+    const made = standSwimmers(id, scene, camera, () => clock) ??
+      family.create({ data, sampler, game: game as unknown as Game, liquidHeightAt: world === 'desert' ? faunaGround(sampler, 0).stillWater : () => 0, leads: leads.plan })
     // The game makes a large family a piece a frame. Here nobody is driving meanwhile.
     const cast: CastMember = Symbol.iterator in made ? drain(made) : made
     for (const name of ASKED) cast.whereabouts?.(name, EPOCH)

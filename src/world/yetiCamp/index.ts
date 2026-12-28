@@ -216,7 +216,6 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
     }
     camp.visible = true
     fire.followSnow(x, z)
-    prints?.update(distance, eye)
 
     // The distant ember remains visible beyond the family's animation range.
     // Its clock must keep running even when the resident poses are culled.
@@ -224,6 +223,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
       room = dayNow()
       previous = seconds
     }
+    prints?.update(distance, eye, room)
     const hour = hourWhere(hearth.x, size, room)
     solarCoordinates(hearth.x, hearth.z, size, sunSpatialScale.value, sunTilt.value, place)
     sunDirection(hour, place.latitude * 180 / Math.PI, sunAzimuth.value, sun, glacialDeclinationAt(room))
