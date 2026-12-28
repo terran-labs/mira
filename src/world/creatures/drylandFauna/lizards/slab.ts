@@ -59,11 +59,11 @@ export function slabSolids(ctx: Pick<WorldFaunaContext,'game'|'data'>, sites: re
     for (const s of [-1,1]) {
       // Taper in plan. A bevel running from the toe to the cap
       // catches the suspension as a second ramp and lifts the Buggy.
-      const profile=(y:number,nose:number)=>[
-        2.61,y,s*inside, nose-.07,y,s*inside, nose,y,s*.45,
-        nose-.04,y,s*.62, 3.54,y,s*.97, 3.31,y,s*1.15, 2.68,y,s*1.53,
+      const edge=[
+        [2.61,inside], [3.84,inside], [3.91,.49], [3.91,.84],
+        [3.72,.98], [3.28,1.23], [2.68,1.53],
       ]
-      hull([...profile(-.52,3.93),...profile(deck,3.81)])
+      hull(edge.flatMap(([u,v])=>[u,-.52,s*v,u,deck,s*v]))
     }
   }
   obstacles.set(data,rocks)
