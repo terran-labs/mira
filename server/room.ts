@@ -1120,7 +1120,7 @@ export class Room {
     this.releaseTiesTo(player.info.id)
     this.releaseCreatures(player.info.id)
     if (player.info.id === this.host) this.clearBots()
-    if (this.rotatingPublic && this.players.size === this.heldCount || (wasActive && !this.anyActive(this.now()))) {
+    if (this.rotatingPublic ? this.players.size === this.heldCount : wasActive && !this.anyActive(this.now())) {
       this.activeLeft = true
       this.activeAt = this.now()
     }
@@ -1156,9 +1156,9 @@ export class Room {
   /** Places whose hold has run out leave for real. Turning the rule off releases them all. */
   private tickHeld(now: number): void {
     const until = this.publicEmptyUntil
-    const on = this.rejoinOn() && (!until || now < until)
+    const on = this.rejoinOn()
     for (const [key, p] of [...this.players]) {
-      if (p.heldUntil && (!on || now >= p.heldUntil)) {
+      if (p.heldUntil && (!on || now >= p.heldUntil || (until && now >= until))) {
         logEvent('place_expired', { room: this.tag, player: p.info.id, rejoinOn: on })
         this.leave(key, p)
       }
@@ -1226,7 +1226,7 @@ export class Room {
     this.players.delete(peer)
     this.releaseTiesTo(player.info.id)
     this.releaseCreatures(player.info.id)
-    if (!player.heldUntil && this.rotatingPublic && this.players.size === this.heldCount || (wasActive && !this.anyActive(this.now()))) {
+    if (this.rotatingPublic ? !player.heldUntil && this.players.size === this.heldCount : wasActive && !this.anyActive(this.now())) {
       this.activeLeft = true
       this.activeAt = this.now()
     }
@@ -1654,7 +1654,9 @@ export class Room {
       return
     }
     // A clean departure has no held player. Its world still belongs to the room until tickIdle.
-    const bringsWorld = this.vacant || (this.players.size === 0 && !(this.rotatingPublic && this.establishedWorld && this.activeLeft))
+    const bringsWorld = this.rotatingPublic
+      ? this.players.size === 0 && !this.publicEmptyUntil
+      : this.players.size === 0 || this.vacant
     const alpinePublic = this.publicPlanet?.id === 'alpine'
     const establishedAlpine = alpinePublic && this.establishedWorld
     const reliefId = 'terrain.alpineRelief', sierraRelief = ALPINE_SIERRA_SETTINGS[reliefId]
@@ -1790,7 +1792,7 @@ export class Room {
     }
     this.pending.delete(peer)
 
-    const firstPublic = this.rotatingPublic && bringsWorld && (!this.establishedWorld || this.vacant)
+    const firstPublic = this.rotatingPublic && bringsWorld
     const adoptPreview = () => {
       if (!firstPublic || !preview) return
       this.storeParam('world.seed', preview.seed)
@@ -1880,7 +1882,7 @@ export class Room {
         if (this.players.size > 0) this.broadcastReset('join', 0, prevValues)
       }
     }
-    if (keepTerrain || firstPublic) this.vacant = false
+    if (keepTerrain || this.rotatingPublic) this.vacant = false
     if (this.rotatingPublic) {
       this.activeLeft = false
       this.activeAt = this.now()
@@ -3881,7 +3883,8 @@ export class Room {
       return
     }
     if (this.vacant || this.createdWorld) return
-    // A place is still held for someone whose connection dropped. A hello that takes a held
+    // In a vacant public biome tickHeld ends remaining holds at the 15 s boundary.
+    // Elsewhere a place may still be held for a dropped player. A hello that takes a held
     // place back never brings a world (onHello returns before that), so resetting now would
     // seat them in a default world they did not leave: the 15 s left reset used to run out
     // inside the 30 s hold (#995). Wait for the holds; the reset follows once they are gone.

@@ -234,7 +234,9 @@ async function main(): Promise<void> {
   // Prebuilding and playing must use the same draw, even when the tap beats the first build.
   const previews = new PublicPreviews()
   if (saved && !createdPublicRoom(saved.room)) {
-    previews.show(saved.room, { seed: worldSeed.value, nameSeed: worldNameSeed.value })
+    previews.offer(saved.room, { seed: worldSeed.value, nameSeed: worldNameSeed.value })
+  } else if (!saved && source === 'link' && !query.has('world') && !query.has('seed') && !query.has('room')) {
+    previews.offer(publicRoomFor(currentPlanet().id), { seed: worldSeed.value, nameSeed: worldNameSeed.value })
   }
   const firstVisit = source === 'fresh' && !query.has('forge') && isDefaultRoom(roomFromQuery(query)) ? new FirstVisit(previews) : undefined
   // The world to open is known: have the terrain worker generate its ground while the renderer and

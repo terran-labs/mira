@@ -14,6 +14,7 @@
  */
 import { canonicalRoom, isDefaultRoom } from './roomAddress'
 import { linkSeed } from './resume'
+import { worldName } from '../world/worldName'
 import { randomPublicPlanet } from '../../shared/publicWorldIdentity'
 import { exactPublicBase, exactPublicRoom, type PublicPlanetSeeds, type PublicRoomSummary } from '../../shared/publicRooms'
 import { isParallelRoom } from '../net/parallel'
@@ -30,10 +31,20 @@ export class PublicPreviews {
     const until = this.live.get(key)
     if (until !== undefined && until <= now) {
       this.live.delete(key)
-      this.worlds.delete(key)
+      const prior = this.worlds.get(key)!
+      const fresh = this.draw()
+      if (fresh.seed === prior.seed) fresh.seed = fresh.seed % 999998 + 1
+      while (worldName(fresh.nameSeed, fresh.seed) === worldName(prior.nameSeed, prior.seed)) {
+        fresh.nameSeed = fresh.nameSeed % 999999998 + 1
+      }
+      this.worlds.set(key, fresh)
     }
     if (!this.worlds.has(key)) this.worlds.set(key, this.draw())
     return this.worlds.get(key)!
+  }
+
+  offer(room: string, pair: PublicPlanetSeeds): void {
+    this.worlds.set(exactPublicRoom(room) ?? room, pair)
   }
 
   show(room: string, { seed, nameSeed }: PublicPlanetSeeds, until = Infinity): void {
@@ -55,10 +66,11 @@ export class PublicPreviews {
   update(summary: PublicRoomSummary): void {
     const reported = new Set<string>()
     for (const { recipeId, sample } of summary.byRecipe) {
+      if (!Array.isArray(sample)) continue
       const room = publicRoomFor(recipeId)
       const row = sample.find(r => r.room === room)
-      if (row && Number.isSafeInteger(row.seed) && Number.isSafeInteger(row.nameSeed)) {
-        this.show(room, { seed: row.seed!, nameSeed: row.nameSeed! })
+      if (row?.seed !== undefined && row.nameSeed !== undefined && Number.isSafeInteger(row.seed) && Number.isSafeInteger(row.nameSeed)) {
+        this.show(room, { seed: row.seed, nameSeed: row.nameSeed })
         reported.add(room)
       }
     }

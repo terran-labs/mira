@@ -3017,6 +3017,11 @@ export class Shell implements System {
       const room = net?.actualRoomName ?? net?.room
       if (room && this.isPublicSession && !createdPublicRoom(room)) {
         this.previews.show(room, { seed: worldSeed.value, nameSeed: worldNameSeed.value }, Date.now() + PUBLIC_EMPTY_MS)
+        clearTimeout(this.previewExpiry)
+        this.previewExpiry = setTimeout(() => {
+          this.paintPublicPreviews()
+          this.biomeBanner?.nameMeet()
+        }, PUBLIC_EMPTY_MS)
       }
       net?.leaveWorld()
       void this.ascent()
@@ -4139,7 +4144,7 @@ export class Shell implements System {
   private previewExpiry?: ReturnType<typeof setTimeout>
 
   private paintPublicPreviews(): void {
-    if (this.dropping || !this.isPublicSession || (!this.started && this.invited)) return
+    if (!this.menuVisible || this.dropping || !this.isPublicSession || (!this.started && this.invited)) return
     for (const world of this.galaxyWorlds) {
       if (world.id !== world.recipe || world.forming) continue
       const pair = this.previews.get(publicRoomFor(world.id))
@@ -4220,7 +4225,7 @@ export class Shell implements System {
     const net = this.started ? this.sessionNet() : undefined, here = net?.actualRoomName
     const inOwn = anySeat && currentPlanet().id === recipeId &&
       (net?.room === row.room || !!here && !createdPublicRoom(here) && exactPublicBase(publicRoomAddress(here) ?? '') === row.room)
-    if (here === row.room || inOwn) {
+    if (here === row.room || inOwn || (this.leftWorld && net?.room === address)) {
       this.biomeBanner.close(false)
       if (this.leftWorld && this.galaxy?.live && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
         this.goBack(() => void this.descent(recipeId))
@@ -4819,6 +4824,7 @@ export class Shell implements System {
         this.labelCaption(chip, this.galaxyCaptionText(world))
       }
     }
+    this.directoryFeed?.setActive(false)
     this.directoryFeed = new PublicDirectoryFeed(summary => {
       if (!summary || this.dropping) return
       this.previews.update(summary)

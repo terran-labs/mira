@@ -10,7 +10,7 @@
  * first player into an empty room and sends it to everyone after (server/room.ts hello).
  * So the fresh seed only matters when this tab is first in.
  */
-import { randomPublicPlanet } from '../../shared/publicWorldIdentity'
+import { randomNameSeed, randomPublicPlanet } from '../../shared/publicWorldIdentity'
 import { params, VOLCANIC_SKIES, volcanicSkyRegime, worldGravity, worldNameSeed, worldSeed, type ParamValue } from '../../shared/params'
 import { terrainGridStep } from '../../shared/previewParams'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
@@ -94,12 +94,14 @@ export function applyStartWorld(
   }
   else if (direct) {
     // No explicit seed in the URL. It would make EntryWorld open a private parallel room.
-    applyPlanet(direct.planet, canonicalSeed(direct.planet), { nameSeed: canonicalNameSeed(direct.planet), source: 'preset' })
+    applyPlanet(direct.planet, random(), { nameSeed: randomNameSeed(), source: 'preset' })
   }
   else if (ordinaryAlpine && parsedSeed === null) {
-    applyPlanet('alpine', canonicalSeed('alpine'), { nameSeed: canonicalNameSeed('alpine'), source: 'preset' })
+    applyPlanet('alpine', random(), { nameSeed: randomNameSeed(), source: 'preset' })
   }
-  else if (query.has('planet')) applyPlanet(query.get('planet')!, parsedSeed ?? random(), { source: 'preset' })
+  else if (query.has('planet')) applyPlanet(query.get('planet')!, parsedSeed ?? random(), {
+    source: 'preset', ...(parsedSeed === null && !query.has('room') ? { nameSeed: randomNameSeed() } : {}),
+  })
   else if (parsedSeed !== null) {
     params.set(worldSeed.def.id, parsedSeed, 'preset')
   }
@@ -134,7 +136,7 @@ export function applyStartWorld(
     applyPlanet('alpine', linkSeed(query) ?? random(), { source: 'preset' })
   }
   if (saved) source = 'resume'
-  // A reload in a planet's public room: the clean address names no planet, the saved room does
+  // A clean address names no planet. The saved room does.
   // A brief reload offers the saved pair. An occupied room always has the final say.
   const exact = !linkedPreviewValues && !query.has('planet') && !query.has('seed') ? exactPublicRoom(asked) : null
   const recipe = publicRecipeOf(saved?.room ?? exact)
@@ -142,7 +144,7 @@ export function applyStartWorld(
     const pair = saved && Date.now() - saved.savedAt < PUBLIC_EMPTY_MS
       ? { seed: saved.seed, nameSeed: Number(saved.world['world.nameSeed'] ?? 0) } : randomPublicPlanet()
     applyPlanet(recipe, pair.seed, {
-      nameSeed: pair.nameSeed, source: 'preset',
+      nameSeed: pair.nameSeed, source: 'preset', resetWorld: !!saved && saved.seed !== pair.seed,
       // Whoever ran the room brings its hour back; a guest gets the room's with welcome.
       ...(saved?.wasHost ? { timeOfDay: saved.timeOfDay } : {}),
     })

@@ -3652,6 +3652,7 @@ export class NetClient implements System {
         this.hostTerm++
         longFrames.event('network.welcome')
         this.welcomedAt = performance.now()
+        this.disconnectedAt = 0
         // Bot-on-bot rams are reported only to a room that says it understands them.
         this.botRams.enabled = msg.botRams === true
         this.roomChargeAim = msg.chargeAim === true
@@ -3744,7 +3745,6 @@ export class NetClient implements System {
         this.mapTimer = 0
         if (this.everWelcomed && !this.welcomed) this.sessionRejoins++
         try { this.ctx.onWelcome?.() } catch (error) { console.error('Mira: the welcome hook failed', error) }
-        this.disconnectedAt = 0
         this.welcomed = true
         this.syncBotPlayerCount()
         if (msg.voice) void this.enterVoiceRoom(msg.id, msg.room)
