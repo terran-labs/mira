@@ -129,8 +129,12 @@ export function marsWallColour(out: GroundNode, wall: GroundNode, camDist: Groun
 
 export function marsWallRelief(height: GroundNode, wallRock: GroundNode, dist: GroundNode,
   { p, pN, big, mid, fine, ms, worldFoot, resolved }: BedInputs) {
-  const wallN = max(wallRock, ms.w).toVar()
-  If(wallN.greaterThan(0.02).and(dist.lessThan(180)), () => {
+  const wallWeight = max(wallRock, ms.w).toVar()
+  const onset = 0.02
+  If(wallWeight.greaterThan(onset).and(dist.lessThan(180)), () => {
+    // The apron crosses this cutoff within a triangle. Start at zero height
+    // and slope so the relief derivative cannot draw the cutoff in the sand.
+    const wallN = wallWeight.mul(smoothstep(onset, 0.08, wallWeight)).toVar()
     const bedCoordN = p.y.mul(MARS_BEDS.perMetre).add(big.mul(MARS_BEDS.big)).add(mid.mul(MARS_BEDS.mid))
     const unevenN = bedCoordN.add(sin(bedCoordN.mul(MARS_BEDS.uneven.k).add(MARS_BEDS.uneven.p)).mul(MARS_BEDS.uneven.a)).toVar()
     // Macro stepped sandstone ledges (C-infinity profile keeps dFdx/dFdy clean on steep bevels).
