@@ -56,10 +56,10 @@ describe('what is solid in what a player built', () => {
     expect(on(terrace, Math.cos(a) * r, 0, Math.sin(a) * r), 'in a column').toBe(true)
   })
 
-  it('a deck on a deck stands on columns on the floor below it, clear of where a ramp arrives', () => {
-    // The pad is 10 m above its ground, as on a hillside: the columns begin on its paving and not in the soil.
+  it.each(['pad', 'plaza'])('a deck on a %s, and another on that, stand on columns on the floor below, clear of where a ramp arrives', k => {
+    // 10 m above its ground, as on a hillside: the columns begin on its paving and not in the soil.
     const floors = [10.25, 10.25 + STOREY], r = 13 * 0.72
-    const tower = [piece(1, 'pad', 0, 10, 0), piece(2, 'terrace', 0, floors[0], 0, 0), piece(3, 'terrace', 0, floors[1], 0, 0)]
+    const tower = [piece(1, k, 0, 10, 0), piece(2, 'terrace', 0, floors[0], 0, 0), piece(3, 'terrace', 0, floors[1], 0, 0)]
     const ramp: BuildPiece = { ...piece(4, 'span', -80, 0, 0), x2: -12.5, y2: floors[1], z2: 0, g2: 0 }
     const plain = built(...tower), reached = built(...tower, ramp)
     for (const floor of floors) {

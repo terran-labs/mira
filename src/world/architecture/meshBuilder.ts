@@ -714,6 +714,8 @@ const DECK_RIM_OFFSET = 0.08
 /** The highest floor under a height that a column's whole foot can stand on, or undefined where there is none. */
 type FloorUnder = (x: number, z: number, below: number) => number | undefined
 const FOOT = 1.85
+/** What is inlaid in a floor, such as a plaza's star (0.41 m), is no obstacle to a column's foot, m. */
+const INLAY = 0.45
 
 /**
  * The floors in what a player built: its decks and its hangars' roofs (#542). A deck stacked on another stands on that
@@ -846,8 +848,7 @@ function emitDeck(
           const cx = x + Math.cos(angle) * colR, cz = z + Math.sin(angle) * colR
           const floor = floorUnder?.(cx, cz, yBot - 1), standing = floor !== undefined
           const colBot = standing ? floor - 0.2 : footingBottomY(cx, cz, -6, localGroundY)
-          // On a floor it is asked about from just over what is inlaid there.
-          if (!m.acceptSupport(cx, cz, FOOT, standing ? floor + 0.2 : colBot, yBot + 0.05, standing)) continue
+          if (!m.acceptSupport(cx, cz, FOOT, standing ? floor + INLAY : colBot, yBot + 0.05, standing)) continue
           m.addCylinder('shell', cx, colBot, cz, 1.4, 0.95, yBot - colBot + 0.05, colSides, true)
           if (lod === 0) {
             const groundY = standing ? () => floor : localGroundY
