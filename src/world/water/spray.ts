@@ -165,7 +165,7 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
   const centre = a.xyz, size = a.w, velocity = b.xyz
   const seed = c.x, ageFrac = c.y, kind = c.z, stretch = c.w
   const mist = kind.greaterThan(.5).and(kind.lessThan(1.5)), wisp = kind.greaterThan(1.5).and(kind.lessThan(2.5))
-  const foot = kind.greaterThan(2.5)
+  const foot = kind.greaterThan(2.5), sheet = kind.greaterThan(3.5)
   const toCamera = cameraPosition.sub(centre).toVar()
   const toCamSq = max(dot(toCamera, toCamera), 1e-8).toVar(), invDist = inverseSqrt(toCamSq).toVar()
   const distance = toCamSq.mul(invDist).toVar(), view = toCamera.mul(invDist).toVar()
@@ -178,9 +178,8 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
   const vertPosHalf = Fn(() => {
     const out = vec4(centre, float(0)).toVar()
     If(activeVert, () => {
-      // Never thinner than about a pixel and a half at 720p; a widened drop is fainter in proportion,
-      // so distant spray adds up to a haze instead of vanishing or turning into chalk.
-      const radius = size.max(distance.mul(.0014)).toVar()
+      // The torn sheet carries the footfall at a distance. Let its fine streaks disappear.
+      const radius = select(foot, size, size.max(distance.mul(.0014))).toVar()
       const across = velocity.sub(view.mul(dot(velocity, view))).toVar()
       const speedSq = dot(across, across).toVar()
       const invSpeed = inverseSqrt(max(speedSq, 1e-8)).toVar(), speed = speedSq.mul(invSpeed)
@@ -190,8 +189,16 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
       // Organic splash styles (water.splashLook >= 1) stretch wisps slightly further along motion.
       const wispMaxHalf = select(splashLook.greaterThan(0.5), radius.mul(2.25), radius.mul(1.85))
       const maxHalf = select(wisp, wispMaxHalf, radius.mul(2.4))
-      const half = select(mist, radius, radius.add(speed.mul(.0042).mul(stretch)).min(maxHalf)).toVar()
+      const blur = radius.add(speed.mul(.0042).mul(stretch)).min(maxHalf)
+      const half = select(foot, radius.mul(stretch), select(mist, radius, blur)).toVar()
       out.assign(vec4(centre.add(side.mul(q.x.mul(radius))).add(axis.mul(q.y.mul(half).sub(half.sub(radius)))), half))
+      If(sheet, () => {
+        // The two sheets face across the throw in world space. Their roots stay together
+        // on the water as the lips separate. Here velocity is the span from root to lip.
+        const tangent = normalize(vec3(velocity.z, 0, velocity.x.negate()))
+        const root = centre.sub(velocity)
+        out.xyz.assign(root.add(velocity.mul(uv().y)).add(tangent.mul(q.x.mul(size))))
+      })
     })
     return out
   })().toVar()
@@ -206,9 +213,6 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
       const cover = size.div(radius.max(1e-4))
       const ang = seed.mul(6.2831853).toVar(), ca = cos(ang), sa = sin(ang)
       out.assign(vec4(cover, distance, q.x.mul(ca).sub(q.y.mul(sa)), q.x.mul(sa).add(q.y.mul(ca))))
-      // Foot spray uses height in radii instead of noise UV, so the blue underside stays
-      // down even after the bead turns at the top of its arc.
-      If(foot, () => { out.z.assign(vertPosHalf.y.sub(centre.y).div(radius.max(1e-4))) })
     })
     return out
   })().toVarying('vSprayGeomRQ')
@@ -368,24 +372,26 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
           })
         })
       })
+    }).ElseIf(sheet, () => {
+      // The vehicle splash's curved rim and stretched noise, on a fan narrow at the toes.
+      const rise = uv().y
+      const lateral = q.x.div(rise.mul(.82).add(.18)).toVar()
+      If(lateral.abs().lessThan(1), () => {
+        const n = mx_fractal_noise_float(vec3(lateral.mul(4.8).add(seed.mul(26)), rise.mul(1.8).sub(ageFrac), seed.mul(9)), octaves, 2, .5).toVar()
+        const lip = float(.85).sub(lateral.mul(lateral).mul(.24)).add(n.mul(.32)).min(.97).toVar()
+        const depth = lip.sub(rise).toVar()
+        const rim = float(1).sub(smoothstep(.01, .18, depth.abs()))
+        const film = smoothstep(-.075, .03, depth).mul(float(1).sub(smoothstep(.68, 1, lateral.abs())))
+        const threads = smoothstep(-.36, .28, n.sub(ageFrac.mul(.18)))
+        const foam = rim.max(threads.mul(.75)).toVar()
+        const colour = mix(mix(tint, vec3(.45,.79,.93), .6), vec3(1.18,1.20,1.22), foam)
+        const alpha = film.mul(foam.mul(.76).add(.19)).mul(b.w).mul(smoothstep(0,.17,rise))
+        out.assign(vec4(colour, alpha.mul(smoothstep(.55, 1.1, vDist))))
+      })
     }).ElseIf(foot, () => {
-      const sheet = kind.greaterThan(3.5)
-      const width = mix(float(.84), float(1), uv().y).toVar()
-      const lip = float(0).toVar()
-      If(sheet, () => {
-        // A thin scalloped lip breaks up first, leaving the independent drops above it.
-        width.assign(uv().y.mul(.56).add(.48))
-        lip.assign(sin(q.x.mul(10).add(seed.mul(16))).mul(.16).mul(uv().y))
-      })
-      const r2 = vec2(q.x.div(width), q.y.add(lip)).lengthSq().toVar()
-      If(r2.lessThan(1), () => {
-        const sky = hermite(vRQ.x, -.36, 1 / .83)
-        const edge = hermite(r2, .24, 1 / .58)
-        const colour = mix(vec3(.022,.16,.29), vec3(.83,.97,1), sky.max(edge.mul(.72)))
-        const soft = float(1).sub(smoothstep(.22, 1, r2))
-        const opacity = b.w.mul(soft).mul(vCover).mul(select(sheet, float(.77), float(.96)))
-        out.assign(vec4(colour, opacity.mul(smoothstep(.55, 1.1, vDist))))
-      })
+      const across = float(1).sub(smoothstep(.18, 1, q.x.abs()))
+      const along = smoothstep(0, .59, uv().y).mul(float(1).sub(smoothstep(.78, 1, uv().y)))
+      out.assign(vec4(vec3(1.18,1.20,1.22), b.w.mul(across).mul(along).mul(smoothstep(.55, 1.1, vDist))))
     }).ElseIf(wisp, () => {
       const rawAlpha = b.w.sub(4).max(0).toVar()
       If(rawAlpha.greaterThan(0.001).and(vDist.greaterThan(3.0)), () => {

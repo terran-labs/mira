@@ -39,18 +39,7 @@ export function sprayCapacity(tier: number): SprayCapacity {
 // Droplet record layout: position, velocity, age, life, radius, floor, kind, seed, velocity stretch.
 const D = 13, DX = 0, DY = 1, DZ = 2, DVX = 3, DVY = 4, DVZ = 5, DAGE = 6, DLIFE = 7, DSIZE = 8, DFLOOR = 9, DKIND = 10, DSEED = 11, DSTRETCH = 12
 // Beyond the ordinary drop (0), mist (1) and wisp (2), two small forms share the same batch.
-const BEAD = 3, SHEET = 4
-// Forward carry as a fraction of running speed, sideways speed, launch speed up and radius.
-// The low fan opens at the print. The drops above it separate and trail the moving foot.
-const footSpray = [
-  [.18,  1.30, 1.79, .112],
-  [.03, -1.08, 1.56, .093],
-  [.71,   .72, 2.26, .079],
-  [.58,  -.94, 1.86, .052],
-  [.37,   .26, 1.65, .068],
-  [.78,  -.38, 2.37, .034],
-  [.46,  1.28, 2.06, .043],
-] as const
+const STREAK = 3, SHEET = 4
 // Wake point layout: position, outward drift velocity, age, life, starting half width, strength, linked to previous.
 const W = 12, WX = 0, WY = 1, WZ = 2, WVX = 3, WVZ = 4, WAGE = 5, WLIFE = 6, WWIDTH = 7, WSTRENGTH = 8, WLINK = 9, WSPREAD = 10, WRUN = 11
 // Ring layout.
@@ -436,11 +425,13 @@ export class SpraySim {
         const o = i * D, kind = d[o + DKIND]
         const nextAge = d[o + DAGE] + dt
         d[o + DAGE] = nextAge
-        if (kind === 0 || kind >= BEAD) {
+        if (kind === 0 || kind >= STREAK) {
           // Heavy drops (the majority) arc cleanly under gravity and light air drag.
-          const vx = d[o + DVX] * dragDrop
+          // A sheet stays connected to the print, so its horizontal span is velocity times age.
+          const drag = kind === SHEET ? 1 : dragDrop
+          const vx = d[o + DVX] * drag
           const vy = d[o + DVY] - gDrop
-          const vz = d[o + DVZ] * dragDrop
+          const vz = d[o + DVZ] * drag
           d[o + DVX] = vx; d[o + DVY] = vy; d[o + DVZ] = vz
           const nx = d[o + DX] + vx * dt
           const ny = d[o + DY] + vy * dt
@@ -832,7 +823,7 @@ export class SpraySim {
       d[o + DSIZE] = size * scale * (.6 + 1.1 * hu * Math.sqrt(hu))
     }
     // The foot already sampled the wave at contact. A flick over dry ground fades in the air.
-    d[o + DFLOOR] = kind >= BEAD ? y : floor === undefined ? y - 1 : this.surface(x, z, floor)
+    d[o + DFLOOR] = kind >= STREAK ? y : floor === undefined ? y - 1 : this.surface(x, z, floor)
     d[o + DKIND] = kind
     d[o + DSEED] = seed; d[o + DSTRETCH] = mist ? 0 : stretch
   }
@@ -873,21 +864,22 @@ export class SpraySim {
     else this.drop(x, y, z, vx, vy, vz, size, y, wisp ? 2 : 0, scale)
   }
 
-  /** Spray from one slap, in the contact frame. Reserve no particles when the pool is busy. */
+  /** Two lips rise from the print, then tear into fine spray moving with the runner. */
   footfall(x:number, y:number, z:number, yaw:number, side:number, speed:number, scale:number) {
     const c = Math.cos(yaw), s = Math.sin(yaw)
     const run = Math.min(1, Math.max(0, (speed - 1) / 3))
-    for (let i = 0; i < footSpray.length; i++) {
-      this.requested++
-      const roll = this.random()
-      if (roll > this.throttle) continue
-      const [carry, lateral, launch, radius] = footSpray[i]
-      const along = carry * Math.min(speed, 6)
-      const across = side * lateral * (.84 + roll * .32)
-      const up = launch * (.70 + .28 * run + roll * .06)
-      const sheet = i < 2
+    const carry = Math.min(speed, 6), lift = .67 + .33 * run
+    const count = 12 + Math.round(4 * run)
+    this.requested += 2 + count
+    for (let i = 0; i < 2 + count; i++) {
+      if (this.random() > this.throttle) continue
+      const outer = (i & 1) === 0, sheet = i < 2
+      const along = carry * (sheet ? (outer ? .28 : .09) : .38 + .45 * this.random())
+      const across = side * (outer ? 1 : -1) * (sheet ? 1.78 : .28 + 1.45 * this.random())
+      const up = lift * (sheet ? 2.52 : 1.48 + .96 * this.random())
+      const radius = sheet ? .145 * lift : .002 + .003 * this.random()
       this.drop(x, y, z, along*c + across*s, up, across*c - along*s, radius, y,
-        sheet ? SHEET : BEAD, scale * (.48 + .52 * run), false, sheet ? 10 : 2.4, sheet ? .12 : 2*up/GRAVITY)
+        sheet ? SHEET : STREAK, scale, false, sheet ? 1 : 4 + 2*this.random(), sheet ? .15 : 2*up/GRAVITY)
     }
   }
 
@@ -1501,13 +1493,13 @@ export class SpraySim {
         alpha = Math.sin(Math.PI * ageFrac) * .38
         size = d[o + DSIZE] * (1 + ageFrac * .65)
         flaggedAlpha = alpha + 2
-      } else if (kind >= BEAD) {
+      } else if (kind >= STREAK) {
         // The usual 40 cm fade would swallow a whole footfall. Thin out just before landing.
         const sheet = kind === SHEET
         const above = d[o + DY] - d[o + DFLOOR]
         const landing = d[o + DVY] < 0 ? Math.max(0, above * 16) : 1
-        alpha = Math.min(1, age * 80, landing, (1 - ageFrac) * (sheet ? 1.8 : 5))
-        size = d[o + DSIZE] * (sheet ? .55 + ageFrac * .65 : 1 - ageFrac * .27)
+        alpha = Math.min(1, age * 80, landing, (1 - ageFrac) * (sheet ? 3.5 : 5))
+        size = d[o + DSIZE] * (sheet ? Math.min(1, age * 13) : 1)
         flaggedAlpha = alpha
       } else {
         const above = d[o + DY] - d[o + DFLOOR]
@@ -1517,7 +1509,13 @@ export class SpraySim {
         flaggedAlpha = alpha + 4
       }
       a[o4] = d[o + DX]; a[o4 + 1] = d[o + DY]; a[o4 + 2] = d[o + DZ]; a[o4 + 3] = size
-      b[o4] = d[o + DVX]; b[o4 + 1] = d[o + DVY]; b[o4 + 2] = d[o + DVZ]; b[o4 + 3] = flaggedAlpha
+      if (kind === SHEET) {
+        // Draw from the print to the moving lip. The velocity slot holds that span in metres.
+        b[o4] = d[o + DVX] * age; b[o4 + 1] = d[o + DY] - d[o + DFLOOR]; b[o4 + 2] = d[o + DVZ] * age
+      } else {
+        b[o4] = d[o + DVX]; b[o4 + 1] = d[o + DVY]; b[o4 + 2] = d[o + DVZ]
+      }
+      b[o4 + 3] = flaggedAlpha
       if (c) {
         c[o4] = d[o + DSEED]; c[o4 + 1] = ageFrac; c[o4 + 2] = kind; c[o4 + 3] = d[o + DSTRETCH]
       }
