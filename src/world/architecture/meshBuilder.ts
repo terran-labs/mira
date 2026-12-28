@@ -30,6 +30,7 @@ import {
   LEVIATHAN_MIN_CEILING,
   LEVIATHAN_ENVELOPE,
   type ArchMaterialRole,
+  type ArchPrimitive,
   type AvenueSpec,
   type AvenueTerrainGrid,
   type BiosphereSpec,
@@ -169,10 +170,10 @@ class MeshCollector {
   private supportChoice: number | undefined
   private supportAttempt = 0
 
-  acceptSupport(x: number, z: number, radius: number, bottom: number, top: number): boolean {
+  acceptSupport(x: number, z: number, radius: number, bottom: number, top: number, standing = false): boolean {
     const attempt = this.supportAttempt++
     if (this.supportChoice !== undefined) return attempt === this.supportChoice
-    if (!this.clearance.reserve(x, z, radius, bottom, top)) return false
+    if (!this.clearance.reserve(x, z, radius, bottom, top, standing)) return false
     this.supportChoice = attempt
     return true
   }
@@ -710,6 +711,35 @@ function emitPlinth(
 /** How far outside a deck's edge its glowing rim runs, m. */
 const DECK_RIM_OFFSET = 0.08
 
+/** The highest floor under a height that a column's whole foot can stand on, or undefined where there is none. */
+type FloorUnder = (x: number, z: number, below: number) => number | undefined
+const FOOT = 1.85
+
+/**
+ * The floors in what a player built: its decks and its hangars' roofs (#542). A deck stacked on another stands on that
+ * one. Going on down to the soil, its columns would run through a paved floor, were refused, and it hung in the air.
+ */
+function floorsIn(primitives: readonly ArchPrimitive[]): FloorUnder {
+  return (x, z, below) => {
+    let floor: number | undefined
+    for (const p of primitives) {
+      if (p.kind !== 'deck' && p.kind !== 'room') continue
+      const top = p.kind === 'deck' ? p.y : p.y + p.ceilingHeight + 1.0
+      if (top > below || (floor !== undefined && top <= floor)) continue
+      const dx = x - p.x, dz = z - p.z
+      if (p.kind === 'deck') {
+        const r = Math.hypot(dx, dz), inner = p.innerRadius ?? 0
+        if (r + FOOT > p.radius * Math.cos(Math.PI / p.sides) || (inner > 0 && r - FOOT < inner)) continue
+      } else {
+        const cos = Math.cos(p.yaw), sin = Math.sin(p.yaw)
+        if (Math.abs(dx * cos - dz * sin) + FOOT > p.halfWidth || Math.abs(dx * sin + dz * cos) + FOOT > p.length * 0.5) continue
+      }
+      floor = top
+    }
+    return floor
+  }
+}
+
 function emitDeck(
   m: MeshCollector,
   d: DeckSpec,
@@ -717,6 +747,7 @@ function emitDeck(
   localGroundY?: (lx: number, lz: number) => number,
   fused?: FusedDeck,
   fuseDrawn = true,
+  floorUnder?: FloorUnder,
 ): void {
   const { x, y, z, radius, innerRadius = 0, thickness, yaw = 0, guardRails, railHeight = 1.15 } = d
   // Keep LOD0 and LOD1 polygon counts identical on drivable decks so LOD0 rims & railings match the LOD1 Rapier collider.
@@ -813,21 +844,24 @@ function emitDeck(
         for (const offset of [0, -0.15, 0.15, -0.3, 0.3, -0.45, 0.45]) {
           const angle = nominal + offset * stride
           const cx = x + Math.cos(angle) * colR, cz = z + Math.sin(angle) * colR
-          const colBot = footingBottomY(cx, cz, -6, localGroundY)
-          if (!m.acceptSupport(cx, cz, 1.85, colBot, yBot + 0.05)) continue
+          const floor = floorUnder?.(cx, cz, yBot - 1), standing = floor !== undefined
+          const colBot = standing ? floor - 0.2 : footingBottomY(cx, cz, -6, localGroundY)
+          // On a floor it is asked about from just over what is inlaid there.
+          if (!m.acceptSupport(cx, cz, FOOT, standing ? floor + 0.2 : colBot, yBot + 0.05, standing)) continue
           m.addCylinder('shell', cx, colBot, cz, 1.4, 0.95, yBot - colBot + 0.05, colSides, true)
           if (lod === 0) {
-            const gCenter = localGroundY ? localGroundY(cx, cz) : 0
-            const gMin = localGroundY
-              ? Math.min(gCenter, localGroundY(cx - 1.85, cz), localGroundY(cx + 1.85, cz), localGroundY(cx, cz - 1.85), localGroundY(cx, cz + 1.85))
+            const groundY = standing ? () => floor : localGroundY
+            const gCenter = groundY ? groundY(cx, cz) : 0
+            const gMin = groundY
+              ? Math.min(gCenter, groundY(cx - FOOT, cz), groundY(cx + FOOT, cz), groundY(cx, cz - FOOT), groundY(cx, cz + FOOT))
               : 0
-            const gMax = localGroundY
-              ? Math.max(gCenter, localGroundY(cx - 1.85, cz), localGroundY(cx + 1.85, cz), localGroundY(cx, cz - 1.85), localGroundY(cx, cz + 1.85))
+            const gMax = groundY
+              ? Math.max(gCenter, groundY(cx - FOOT, cz), groundY(cx + FOOT, cz), groundY(cx, cz - FOOT), groundY(cx, cz + FOOT))
               : 0
             const collarTop = Math.min(yBot - 0.45, gMax + 0.80)
             const collarBot = Math.min(collarTop - 0.95, gMin - 0.35)
             m.addCylinder('accent', cx, yBot - 1.1, cz, 0.98, 1.55, 1.12, colSides, false)
-            m.addCylinder('trim', cx, collarBot, cz, 1.85, 1.42, Math.max(0.95, collarTop - collarBot), colSides, false)
+            m.addCylinder('trim', cx, collarBot, cz, FOOT, 1.42, Math.max(0.95, collarTop - collarBot), colSides, false)
           }
           if (lod <= 1) m.addTorusRing('glow', cx, yBot - 0.8, cz, 1.15, 0.14, lod === 0 ? 14 : 10, 5)
           break
@@ -2273,6 +2307,12 @@ function* emitBasePrimitives(
   const fused = plan.fuseDecks
     ? fuseDecks(plan.primitives.filter((p): p is DeckSpec => p.kind === 'deck'), d => deckSideCount(d, lod), d => d.radius + DECK_RIM_OFFSET)
     : null
+  const floorUnder = plan.fuseDecks ? floorsIn(plan.primitives) : undefined
+  // A column on a floor leaves the way free where a ramp or a bridge arrives on it.
+  if (collectFaces && floorUnder) for (const p of plan.primitives) {
+    const ends = p.kind === 'ramp' ? [p.groundEntry ? undefined : p.points[0], p.points[p.points.length - 1]] : p.kind === 'skybridge' ? [p.from, p.to] : []
+    for (const end of ends) if (end && 'halfWidth' in p) m.clearance.reserve(end[0], end[2], p.halfWidth + 1, end[1] + 0.3, end[1] + LEVIATHAN_MIN_CEILING)
+  }
   for (const [index, prim] of plan.primitives.entries()) {
     yield
     m.clearance.owner = index
@@ -2285,7 +2325,7 @@ function* emitBasePrimitives(
     if (collectFaces && prim.kind === 'ramp' && !prim.openTip) addGroundApproach(m.clearance, prim, localGroundY)
     switch (prim.kind) {
       case 'plinth': emitPlinth(m, prim, lod, localGroundY); break
-      case 'deck': emitDeck(m, prim, lod, localGroundY, fused?.get(prim), plan.fuseDrawn !== false); break
+      case 'deck': emitDeck(m, prim, lod, localGroundY, fused?.get(prim), plan.fuseDrawn !== false, floorUnder); break
       case 'avenue': emitAvenue(m, prim, localGroundY, plan.avenueTerrainGrid); break
       case 'ramp': emitRamp(m, prim, lod, roads.get(index)!, localGroundY); break
       case 'overpass': emitOverpass(m, prim, lod, roads.get(index)!, localGroundY); break

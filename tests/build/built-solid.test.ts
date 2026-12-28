@@ -5,7 +5,8 @@
  * The bug this catches: a guest who joins a room parked inside the host's hangar, under a terrace
  * or on a pad being moved out of it (the game moving a player who is somewhere a vehicle can be),
  * and a guest whose saved spot is now inside a wall, a column, a tower or a foundation being left
- * there, wedged in geometry with no way out.
+ * there, wedged in geometry with no way out. And a deck stacked on another one hanging in the air, or a column of it
+ * standing where a ramp arrives.
  */
 import { beforeAll, describe, expect, it } from 'vitest'
 import { initPhysics, createWorld, type RAPIER } from '../../src/core/physics'
@@ -53,6 +54,23 @@ describe('what is solid in what a player built', () => {
     // Five columns on a circle of 0.72 of the 13 m radius, the first at 36 degrees.
     const a = Math.PI / 5, r = 13 * 0.72
     expect(on(terrace, Math.cos(a) * r, 0, Math.sin(a) * r), 'in a column').toBe(true)
+  })
+
+  it('a deck on a deck stands on columns on the floor below it, clear of where a ramp arrives', () => {
+    // The pad is 10 m above its ground, as on a hillside: the columns begin on its paving and not in the soil.
+    const floors = [10.25, 10.25 + STOREY], r = 13 * 0.72
+    const tower = [piece(1, 'pad', 0, 10, 0), piece(2, 'terrace', 0, floors[0], 0, 0), piece(3, 'terrace', 0, floors[1], 0, 0)]
+    const ramp: BuildPiece = { ...piece(4, 'span', -80, 0, 0), x2: -12.5, y2: floors[1], z2: 0, g2: 0 }
+    const plain = built(...tower), reached = built(...tower, ramp)
+    for (const floor of floors) {
+      for (let i = 0; i < 5; i++) {
+        const a = (i + 0.5) * Math.PI * 2 / 5
+        expect(on(plain, Math.cos(a) * r, floor, Math.sin(a) * r), `in column ${i} on the floor at ${floor}`).toBe(true)
+      }
+      expect(on(plain, 0, floor, 0), 'between them').toBe(false)
+    }
+    expect(on(reached, -r, floors[1], 0), 'where the ramp arrives').toBe(false)
+    expect(on(reached, -r, floors[0], 0), 'under it').toBe(true)
   })
 
   it('a pad on a foundation: on it is a place to be, the ground it buried is not', () => {
