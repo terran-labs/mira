@@ -88,7 +88,8 @@ async function marsh(seed: number, shaped?: GenerateOptions) {
   }
   const stands = (caps: readonly { x: number; z: number }[]) => caps.filter(p => grottos.footprints?.overlaps(p.x, p.z, .1)).length
   // As the cast asks: with a first view. Without one there is no bed by the start, and the answer is a wild grove they do not work in.
-  const home = () => { const now = context(); return homeOf({ ...now, arrival: new Arrival(now.data, now.sampler, now.clear) }, WAFT_HOME) }
+  const asked = (): WorldFaunaContext => { const now = context(); return { ...now, arrival: new Arrival(now.data, now.sampler, now.clear) } }
+  const home = () => homeOf(asked(), WAFT_HOME)
   /** The slider that lays every grove anew, as a player drags it, and the pause after it. */
   const lay = async (to: number) => {
     params.set(worldGrottoSeed.def.id, to)
@@ -101,7 +102,7 @@ async function marsh(seed: number, shaped?: GenerateOptions) {
   const joined = () => { const other = createCast(context())!, at = other.whereabouts('waft', 1_800_000_000); other.dispose(); return at }
   const member = <T>(id: string) => cast.living.find(one => one.family.id === id)?.member as T | undefined
   const bed = (): Bed | undefined => { const route = member<Gardeners>('waft')?.route; return route && { site: route.site, caps: route.caps } }
-  return { size, sampler, grottos, make, shape, stands, home, lay, joined, context, bed, pool: () => member<Gardeners>('manatees')?.round(), stays: () => cast.living.find(one => one.family.id === 'waft')!.member.stays!(context(), () => true, () => true), waft }
+  return { size, sampler, grottos, make, shape, stands, home, lay, joined, asked, bed, pool: () => member<Gardeners>('manatees')?.round(), stays: () => cast.living.find(one => one.family.id === 'waft')!.member.stays!(context(), () => true, () => true), waft }
 }
 
 const stroke = (t: number, x: number, z: number, r: number, a: number, size: number) => ({ sculpt: [{ t, x: wrapCoord(x, size), z: wrapCoord(z, size), r, a }] }) as unknown as GenerateOptions
@@ -191,20 +192,20 @@ it('lays the groves anew when the sea moves, though every one of them comes out 
  * of the made world beside the new bed, and those who were there had chosen theirs beside the old one: one family in two pools.
  */
 it.each([7, 90210, 373048])('leaves the manatees in one pool for everybody when the bed is dug away, on marsh %i', async seed => {
-  const { size, shape, home, bed, pool, context } = await marsh(seed), { site } = home().plan!, was = bed()
+  const { size, shape, home, bed, pool, asked } = await marsh(seed), { site } = home().plan!, was = bed()
   expect(was, 'gardeners at work').toBeDefined()
   expect(pool(), 'manatees to watch').toBeDefined()
   const spots = (of: Bed) => [of.site, ...of.caps].map(({ x, z }) => [x, z])
 
   // Wherever they work now, the pool of the made world is the one beside the bed that was laid.
-  const made = context(), choose = (now?: Bed, laid?: Bed) => drain(finished(manateeHome(now, laid).plan(made)))
+  const made = asked(), choose = (now?: Bed, laid?: Bed) => drain(finished(manateeHome(now, laid).plan(made)))
   const free = choose()!, laid = { site: free, caps: [free] }, far = { site: { x: free.x + size / 2, z: free.z }, caps: [] }
   expect(choose(laid)).not.toEqual(free)
   expect(choose(far, laid)).toEqual(choose(laid))
 
   const dug = stroke(SCULPT.carve, site.x, site.z, 20, 9, size)
   shape(dug)
-  expect(spots(drain(laidBedSteps(context()))!), 'the bed as it was laid').toEqual(spots(was!))
+  expect(spots(drain(laidBedSteps(asked()))!), 'the bed as it was laid').toEqual(spots(was!))
   const later = await marsh(seed, dug)
   expect(later.bed() && spots(later.bed()!), 'the bed whoever joins finds').toEqual(bed() && spots(bed()!))
   expect(later.pool(), 'the pool whoever joins finds').toEqual(pool())

@@ -55,7 +55,8 @@ it.each([['alpine', 6], ['ice', 6]] as const)('goes round a plaza on every famil
   expect(families.length, 'families that walk').toBeGreaterThan(planet === 'ice' ? 1 : 0)
   // Early on their round and late on it.
   const plazas = families.flatMap(({ id, ways }) => [.15, .7].map(share => {
-    expect(ways.length, id).toBeGreaterThan(100)
+    // The eagles land on tops and on nothing else. The others walk.
+    expect(ways.length, id).toBeGreaterThan(id === 'alpine-sky' ? 2 : 100)
     const piece = pieceAt(ways[Math.floor(ways.length * share)], size, 7)
     return { piece, where: `${id}, a plaza at ${piece.x.toFixed(0)}, ${piece.z.toFixed(0)}` }
   }))

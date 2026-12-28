@@ -274,7 +274,7 @@ function* mount<P extends SeaPlan>(
     // Strokes made meanwhile are taken together when it is done.
     if (replanning) return
     const on = data, s = seaNow()
-    const mine: Generator<SliceStep, void> = replanning = (function* (): Generator<SliceStep, void> {
+    const job = function* (): Generator<SliceStep, void> {
       try {
         const making = planOf(on, s)
         for (let step = making.next(); replanning === mine; step = making.next()) {
@@ -285,7 +285,8 @@ function* mount<P extends SeaPlan>(
       if (replanning !== mine) return
       replanning = undefined
       if (!holds(on)) replan()
-    })()
+    }
+    const mine: Generator<SliceStep, void> = replanning = job()
     void runSliced(mine, 3)
   }
   const ways = () => plan.asked ?? []

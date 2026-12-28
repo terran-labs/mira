@@ -177,6 +177,21 @@ it.each([373048,856324,894493,4242])('reaches the shelf and exchanges one find e
   expect(completed).toBeGreaterThan(0)
 })
 
+// Somebody builds by the log and he is made again out of the walk he had (#542). His day at the hollow was once written into
+// that walk itself, and a second day on top of the first broke off with an error: no Bigfoot until the page was loaded again.
+it.each([373048,794358])('keeps his timetable when he is made again out of the same walk on %i', seed => {
+  const { trail,data } = valley(seed), site = drain(bigfootHomeSite(trail,data))!
+  const made = () => {
+    const again = trail.again!()
+    return { ...again, day: prepareHomeDay({ ...trail,...again },site,data.size)! }
+  }
+  const first = made(), next = made()
+  expect(first.day.windows.length).toBeGreaterThan(0)
+  expect(next.day.windows).toEqual(first.day.windows)
+  expect(next.member.legs).toEqual(first.member.legs)
+  expect(next.group.stops).toEqual(first.group.stops)
+})
+
 it('keeps a blocked find in hand and agrees with a late guest after the next exchange', () => {
   function observer() {
     const { trail, data } = valley(373048)

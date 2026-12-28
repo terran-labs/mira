@@ -110,7 +110,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     }
     if (!valid() || !selected?.plan) return
     // A fallback log and its pollen can lie outside the saved walk.
-    const found = selected.plan, { grove } = here
+    const walk = selected.plan, found: BigfootTrail = walk.redwoods ? { ...walk, ...walk.again() } : walk, { grove } = here
     const plan = data.made && !found.redwoods ? { ...found, world: bigfootGround(here) } : found
     const site = bigfootHomeSite(plan, data, grove && ((x, z) => grove.waterAt(x, z, data)))
     const grid = found.group.grid, before = grid?.clearPath

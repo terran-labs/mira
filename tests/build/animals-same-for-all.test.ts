@@ -153,7 +153,9 @@ describe('a house among the animals', () => {
     const plants = (ctx: WorldFaunaContext) => (ctx.grove?.plants?.map(p => [p.x, p.y, p.z, p.scale]) ?? ctx.plants?.map(p => [p.x, p.reach, p.z, p.trunkRadius]) ?? []).flat()
     expect(strangers(cast, first), 'before anything is built').toEqual([])
     for (const [id, round] of first) {
-      const places = placesIn(round)
+      // Some name the ledge or the line they go by, and not the places on it: then it is the ground they walk.
+      const named = placesIn(round), { member } = cast.living.find(one => one.family.id === id)!
+      const places = named.length ? named : [...(member.ways?.() ?? member.grounds?.() ?? [])]
       if (!places.length) continue
       met.add(id)
       for (const [where, piece] of houses(places, plain.size)) {
