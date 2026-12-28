@@ -3,16 +3,13 @@ import * as THREE from 'three/webgpu'
 import { placeOf } from '../chain'
 import type { LegSpec } from '../plan'
 import type { CreatureRig } from '../rig'
-import { deerMotion, deerSkeleton, lidArc, type DeerSkeleton } from './deerSkeleton'
+import { deerLip, deerMotion, deerSkeleton, lidArc, pollX, pollY, type DeerSkeleton } from './deerSkeleton'
 import { fixed, grip, growFrom, restOf, strand, type Hold } from './skin'
 import { color, mix, randomStream, Sculpt, sides, smooth, type Coat, type Ground, type Paint, type Socket } from './sculpt'
 
 const V = (x: number, y: number, z = 0) => new THREE.Vector3(x, y, z)
 const cream = color(0xe6d4b7), ivory = color(0xf8ebd1), chocolate = color(0x493126)
 const ash = color(0x776250), dark = color(0x271c19), black = color(0x110f10)
-const pollX = .666, pollY = 1.35
-// The fawn's eye stays under the brow. Shorten only the snout ahead of it.
-const muzzleX = (x: number, fawn: boolean) => x - (fawn ? Math.max(0,x-.07)/6 : 0)
 
 // The same field covers both sides of a socket. The back keeps the midline,
 // while the outer skin follows the blade and arm or the sweep of the thigh.
@@ -383,16 +380,16 @@ function* hide(ctx: Coat, root: THREE.Group, b: DeerSkeleton, legs: readonly Leg
     // The loin still steers the chest. Blending the barrel straight from
     // pelvis to chest frees a skin slot for the paired eyelids.
     { bone: chest, at: V(-.071,.88), way: forward, soft: .35 },
-    { bone: base, at: V(.34,.964), way: V(.85,.72), soft: .244 },
-    { bone: middle, at: V(.408,1.105), way: V(.71,.94), soft: .156 },
-    { bone: upper, at: V(.501,1.21), way: V(.84,.66), soft: .17 },
-    { bone: head, at: V(.595,1.30), way: V(1,.34), soft: .15 },
+    { bone: base, at: V(.334,.941), way: V(.9,.71), soft: .219 },
+    { bone: middle, at: V(.472,1.075), way: V(.81,.93), soft: .176 },
+    { bone: upper, at: V(.61,1.225), way: V(.85,.75), soft: .177 },
+    { bone: head, at: V(pollX-.071,pollY-.05), way: V(1,.34), soft: .146 },
   ])
   const skin = pelt(back,legs,b.limbs,buck)
   const body = new Sculpt(ctx, root, 'Mule deer', false, skin)
   const sockets = legs.map(({ fore, hipX, hipZ }) => {
     const s = Math.sign(hipZ)
-    return { at: V(hipX + (fore ? -.052 : .064), .726, .137*s),
+    return { at: V(hipX + (fore ? -.052 : .064), fore ? .726 : .799, .137*s),
       way: V(fore ? .16 : 0, -.79, .61*s), along: fore ? .139 : .152, across: .115 }
   })
   const trunk = [
@@ -410,31 +407,36 @@ function* hide(ctx: Coat, root: THREE.Group, b: DeerSkeleton, legs: readonly Leg
     const brisket = smooth(x,-.174,.093) * (1-smooth(x,.259,.46))
     const withers = smooth(x,-.066,.224) * (1-smooth(x,.224,.482))
     const throat = smooth(x,.28,.49) * (1-smooth(x,.51,.61))
-    const rise = (buck ? .053 : fawn ? .014 : .028)*withers
+    // Meet the withers with the crown of the haunch. The belly rises
+    // with the hip only at the rear, leaving the brisket low between the arms.
+    const croup = 1-smooth(x,-.37,.343)
+    const rise = (buck ? .039 : fawn ? .013 : .022)*withers
     const tuck = (buck ? .055 : .041)*flank
-    const top = y + h*bulk + rise + (fawn ? .022*rib : 0)
-    const bottom = y - h*bulk + tuck + (buck ? -.049*brisket - .094*throat
+    const top = y + h*bulk + rise + (buck ? .113 : fawn ? .085 : .099)*croup
+    const bottom = y - h*bulk + tuck + .079*(1-smooth(x,-.4,-.026)) + (buck ? -.049*brisket - .094*throat
       : (fawn ? .47 : .17)*h*rib + (fawn ? .119 : .101)*throat)
     const width = buck ? 1 + .147*brisket + .33*throat : 1 - (fawn ? .19 : .115)*rib - .25*throat
-    return [x,(top+bottom)*.5,z,(top-bottom)*.5,w*bulk*(width-.135*flank)]
+    const reach = smooth(x,.301,.61)
+    return [x+(pollX-.666)*reach,(top+bottom)*.5+(pollY-1.35)*reach,z,(top-bottom)*.5,w*bulk*(width-.135*flank)]
   })
-  const skull = [
-    [-.046,-.022,.126,.104], [.001,-.014,.139,.112], [.047,-.018,.128,.108],
-    [.083,-.032,.111,.097],[.124,-.058,.085,.079],[.17,-.077,.063,.062],
-    [.215,-.087,.051,.054],[.253,-.094,.044,.052],[.275,-.111,.026,.039],
-  ].map(([x,y,h,w]) => {
-    const dome = fawn ? .016*(1-smooth(x,.058,.157)) : 0
-    // A broad brow and a stronger bridge, tapering back to the same wet nose.
-    const bridge = buck ? 1 - smooth(x,.153,.264) : 0
-    const cheek = fawn ? .022*smooth(x,-.046,.044)*(1-smooth(x,.083,.215)) : 0
-    return [pollX+muzzleX(x,fawn)+cheek,pollY+y+dome+.006*bridge,0,h+dome+.014*bridge,w*(1+.11*bridge)+cheek*.35]
-  })
-  const pad = pollX + muzzleX(.264,fawn)
-  const nearRings = fawn ? (ctx.mobile ? 26 : 28) : (ctx.mobile ? 29 : 30)
+  // The mature bridge runs almost straight to the pad. Keep a shorter
+  // bridge and a rounder cranium on the fawn, with the same sealed lips.
+  const skull = (fawn ? [
+    [-.046,-.018,.137,.106],[.001,.001,.153,.112],[.053,-.005,.143,.113],
+    [.097,-.02,.116,.103],[.134,-.04,.091,.084],[.17,-.062,.072,.068],
+    [.195,-.079,.061,.057],[.219,-.091,.05,.053],[.241,-.107,.028,.04],
+  ] : [
+    [-.046,-.018,.135,.105],[.001,-.01,.144,.112],[.04,-.02,.139,.112],
+    [.081,-.032,.126,.105],[.127,-.045,.109,.092],[.176,-.063,.095,.078],
+    [.218,-.083,.082,.068],[.254,-.098,.07,.061],[.277,-.109,.058,.056],
+    [.297,-.127,.034,.041],
+  ]).map(([x,y,h,w]) => [pollX+x,pollY+y,0,h,w*(buck ? 1+.075*(1-smooth(x,.092,.214)) : 1)])
+  const pad = pollX + deerLip(kind).x - .015
+  const nearRings = fawn ? (ctx.mobile ? 26 : 28) : (ctx.mobile ? 27 : 28)
   body.loft([...trunk,...skull], (p,h,f) => {
     // Carry the cheek up to the orbit and let it turn with the eye
     // towards the muzzle. A shallow hollow leaves the cornea clear.
-    const x = p.x, dx = x - .733, dy = p.y - 1.345
+    const x = p.x, dx = x - pollX - b.gaze.position.x, dy = p.y - pollY - b.gaze.position.y
     const eye = (dx/.067)**2 + (dy/.047)**2
     const socket = .101 + .007*smooth(eye,.08,.61) - .18*dx
     const side = smooth(Math.abs(f),.22,.74)
@@ -447,17 +449,17 @@ function* hide(ctx: Coat, root: THREE.Group, b: DeerSkeleton, legs: readonly Leg
     const breast = smooth(x,.19,.39)*(1-smooth(x,.438,.572))*smooth(-h,-.05,.92)
     p.x += (buck ? .068 : .022)*breast
     p.z *= 1 + (buck ? .085 : .064)*blade
-    const mantle = smooth(x+.092*h,.12,.49)*(1-smooth(x,.51,.72))
+    const mantle = smooth(x+.092*h,.12,.49)*(1-smooth(x,.59,pollX+.04))
     const ridge = smooth(h,.18,1)
     const shade = .31*ridge + (buck ? .5 : .16)*mantle + .16*blade
     const chestnut = mix(coat,chocolate,shade)
     const rump = (1-smooth(x,-.505,-.37)) * (1-smooth(h,.28,.89))
-    const pale = (1-smooth(h,-1,-.62)) * (.47+.43*smooth(x,.43,.65)) * (1-.62*mantle)
+    const pale = (1-smooth(h,-1,-.62)) * (.47+.43*smooth(x,.47,pollX)) * (1-.62*mantle)
     const hide = mix(chestnut,ivory, Math.max(pale,.97*rump))
     const brow = mix(hide, cream, side * (.21 + .12*smooth(dy,-.034,.013)) * (1-smooth(eye,.33,1.91)))
-    const mask = smooth(x,.602,.718)*(1-smooth(x,.742,.845))*smooth(h,-.02,.6)
+    const mask = smooth(dx,-.12,-.016)*(1-smooth(dx,.032,.145))*smooth(h,-.02,.6)
     const face = mix(mix(brow,chocolate,.87*mask), dark, .87*(1-smooth(eye,.27,.68)))
-    const muzzle = smooth(x,.752,.866)*(1-smooth(h,.03,.81))
+    const muzzle = smooth(x,pad-.172,pad-.041)*(1-smooth(h,.03,.81))
     return mix(mix(face,cream,.73*muzzle),dark,smooth(x,pad-.041,pad))
   }, { rings: fawn ? 23 : 21, nearRings, steps: 3, fixedUp: [0,1,0], sockets })
   const build = buck ? .087 : fawn ? -.18 : -.085
@@ -468,7 +470,7 @@ function* hide(ctx: Coat, root: THREE.Group, b: DeerSkeleton, legs: readonly Leg
   yield
   yield* body.finishSteps(true,coatDetail(Math.floor(ctx.random()*0x7fffffff),ctx.mobile,skin,fawn ? trunk : undefined))
   const flag = new Sculpt(ctx, tail, 'Black-tipped flag', false, strand(root,pelvis,[
-    { bone: tail, at: V(-.514,.939), way: V(-1,-.28), soft: .086 },
+    { bone: tail, at: V(-.514,legs[2].hipY+.079), way: V(-1,-.28), soft: .086 },
   ]))
   flag.loft([[.027,-.007,0,.021],[-.026,-.019,0,.033],[-.05,-.077,0,.031],
     [-.053,-.134,0,.024],[-.047,-.18,0,.005]],
@@ -541,24 +543,29 @@ function eyelid(ctx: Coat, root: THREE.Group, pivot: THREE.Group, s: number, upp
 function* face(ctx: Coat, root: THREE.Group, b: DeerSkeleton, coat: THREE.Color, kind: string) {
   const { head, ears, jaw, lids } = b
   const fawn = kind === 'fawn'
-  const snub = (rows: number[][]) => rows.map(([x,...rest]) => [muzzleX(x,fawn),...rest])
+  const lip = deerLip(kind)
   const bone = fixed(root, head)
   const rack = kind === 'buck' ? new Sculpt(ctx, head, 'Forked rack', false, bone) : undefined
   const snout = new Sculpt(ctx, head, 'Muzzle', true, bone)
   const lower = new Sculpt(ctx, head, 'Jaw', false, strand(root,head,[
-    { bone: jaw, at: V(.748,1.261), way: V(.46,-1), soft: .081 },
+    { bone: jaw, at: V(pollX+.082,pollY-.089), way: V(.46,-1), soft: .081 },
   ]))
-  lower.loft(snub([[.015,-.08,0,.032,.047],[.077,-.108,0,.044,.066],[.154,-.117,0,.035,.056],
-    [.225,-.129,0,.024,.046],[.262,-.13,0,.015,.032]]),
-  (p,h,f,t) => mix(mix(cream,chocolate,.35*(1-h)),dark,smooth(t,.48,.92)*smooth(h,-.64,.01)),
+  lower.loft(fawn ? [
+    [.015,-.08,0,.032,.047],[.076,-.097,0,.049,.066],[.14,-.117,0,.035,.056],
+    [.199,-.129,0,.024,.046],[.23,-.13,0,.015,.032],
+  ] : [
+    [.01,-.081,0,.042,.051],[.071,-.099,0,.064,.071],[.149,-.125,0,.055,.067],
+    [.211,-.141,0,.04,.056],[.265,-.148,0,.028,.047],[.288,-.145,0,.017,.035],
+  ], (p,h,f,t) => mix(mix(cream,chocolate,.31*(1-h)),dark,smooth(t,.48,.92)*smooth(h,-.64,.01)),
   { rings: 10, steps: 2, fixedUp:[0,1,0] })
-  snout.loft(snub([[.221,-.097,0,.025,.044],[.246,-.092,0,.036,.057],
-    [.269,-.098,0,.036,.056],[.282,-.104,0,.026,.047],[.287,-.111,0,.014,.034]]),
-  (p,h) => mix(black,ash,.12*(1+h)), {rings: 10, steps: 1, fixedUp:[0,1,0]})
+  const pad = (x: number, y: number, z: number, h: number, w = h) => [lip.x+x,lip.y+y,z,h,w]
+  snout.loft([pad(-.054,.03,0,.028,.043),pad(-.031,.029,0,.038,.056),
+    pad(-.012,.026,0,.037,.058),pad(.001,.023,0,.029,.052),pad(.008,.02,0,.014,.032)],
+  (p,h) => mix(black,ash,.105*(1+h)), {rings: 13, steps: 2, fixedUp:[0,1,0]})
   for (const [i,s] of sides.entries()) {
     if (rack) forkedAntler(rack,s,.955+.09*ctx.random())
-    snout.tube(snub([[.242,-.098,s*.052,.002],[.255,-.087,s*.054,.005],
-      [.27,-.087,s*.051,.006],[.282,-.102,s*.042,.002]]),black,5,1)
+    snout.tube([pad(-.043,.029,s*.047,.002),pad(-.028,.035,s*.055,.005),
+      pad(-.012,.034,s*.055,.006),pad(.001,.022,s*.049,.002)],black,5,1)
     const pair = lids[i]
     const eyes = new Sculpt(ctx,pair.lower,'Cinnamon eye',true,fixed(root,pair.lower))
     eyes.loft([[-.036,0,0,.002],[-.024,0,0,.021],[0,0,0,.029],[.024,0,0,.021],[.036,0,0,.002]],
@@ -572,7 +579,7 @@ function* face(ctx: Coat, root: THREE.Group, b: DeerSkeleton, coat: THREE.Color,
     eyelid(ctx,root,pair.lower,s,false,coat)
     const pivot = ears[i]
     const ear = new Sculpt(ctx,pivot,'Listening ear',false,strand(root, head, [
-      { bone: pivot, at: V(.588,1.417,s*.091), way: V(-.36,.66,s), soft: .11 },
+      { bone: pivot, at: V(pollX-.078,pollY+.067,s*.091), way: V(-.36,.66,s), soft: .11 },
     ]))
     ear.loft([[.019,-.011,-s*.012,.022,.023],[-.035,.033,s*.052,.027,.036],
       [-.069,.068,s*.119,.039,.071],[-.096,.109,s*.188,.038,.074],
@@ -589,11 +596,11 @@ function* face(ctx: Coat, root: THREE.Group, b: DeerSkeleton, coat: THREE.Color,
   if (rack) yield* rack.finishSteps()
   yield* snout.finishSteps()
   yield* lower.finishSteps()
-  return V(muzzleX(.28,fawn),-.13)
+  return lip
 }
 
 export function* muleDeerSteps(ctx: Coat, root: THREE.Group, kind: string, legs: readonly LegSpec[], height: number, land: Ground) {
-  const bones = deerSkeleton(root,legs,height,kind === 'buck')
+  const bones = deerSkeleton(root,legs,height,kind)
   const coat = kind === 'buck' ? mix(color(0x88644a), ash, .14+.4*ctx.random())
     : kind === 'fawn' ? mix(color(0xc3793e),chocolate,.07+.23*ctx.random())
       : mix(color(0xad7850),ash,.08+.32*ctx.random())
