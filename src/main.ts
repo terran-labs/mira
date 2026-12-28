@@ -919,6 +919,7 @@ async function main(): Promise<void> {
   // pause from the shell. The loop stops while either holds.
   pause.subscribe((paused, reason, resumedFrom) => {
     if (paused) {
+      archTransit?.pauseClock()
       game.pause()
       shell.setVisualResuming(false)
     } else {

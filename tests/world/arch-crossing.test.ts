@@ -23,7 +23,7 @@ import { archHour, archSun } from '../../src/world/arch/archClock'
 import { archWorldSettings } from '../../src/world/arch/archGround'
 import { buildArchShape } from '../../src/world/arch/archShapes'
 import { seatOnStone } from '../../src/world/arch/archStanding'
-import { ARCH_COOLDOWN_MS, ARCH_HOLD_LIMIT_MS, ARCH_ROOM_WAIT_MS, ArchTransit, type ArchTransitHooks, type TransitVehicle, withoutVeil } from '../../src/world/arch/archTransit'
+import { ARCH_COOLDOWN_MS, ARCH_GAP_MS, ARCH_HOLD_LIMIT_MS, ARCH_ROOM_WAIT_MS, ArchTransit, type ArchTransitHooks, type TransitVehicle, withoutVeil } from '../../src/world/arch/archTransit'
 import { ARCH_DECK_BACK, ARCH_DECK_FRONT, archFacePose, type ArchLook, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE, ARCH_RING_RADIUS, ARCH_SILL_HALF_WIDTH, type ArchDestination, archRingGap, type PortalPose } from '../../src/world/arch/contract'
 import { DrawnOver } from '../../src/world/arch/drawnOver'
 import { ARCH_SHEET_ORDER, ARCH_SHEET_WIPE_ORDER } from '../../src/world/arch/FarView'
@@ -510,14 +510,35 @@ describe('the sequence', () => {
     expect(arrive(welcomed(null).room, drawn).state.type).toBe(DYNAMIC)
   })
 
+  function runFrames(step: (seconds: number) => void, ms: number) {
+    for (; ms > 0; ms -= 100) step(Math.min(100, ms) / 1000)
+  }
+
+  it('counts nothing for a pause while awaiting the build and at most one second for a stall', () => {
+    for (const paused of [true, false]) {
+      const { transit, step } = arrive(welcomed('ice:7:3').room, true)
+      const before = ARCH_ROOM_WAIT_MS - ARCH_GAP_MS + 100
+      runFrames(step, before)
+      if (paused) transit.pauseClock()
+      step(30)
+      expect(transit.arriving).toBe(paused)
+      if (paused) {
+        runFrames(step, ARCH_ROOM_WAIT_MS - before - 1)
+        expect(transit.arriving).toBe(true)
+        step(0.002)
+        expect(transit.lastHold?.how).toBe('arch')
+      }
+    }
+  })
+
   it('bounds a missing build by the room wait and the total hold', () => {
     const complete = arrive(welcomed('ice:7:3').room, true)
-    complete.step((ARCH_ROOM_WAIT_MS - 1) / 1000)
+    runFrames(complete.step, ARCH_ROOM_WAIT_MS - 1)
     expect(complete.transit.arriving).toBe(true)
     complete.step(0.002)
     expect(complete.state.type).toBe(DYNAMIC)
     const covered = arrive(welcomed('ice:7:3').room, false)
-    covered.step(ARCH_HOLD_LIMIT_MS / 1000)
+    runFrames(covered.step, ARCH_HOLD_LIMIT_MS)
     expect(covered.transit.lastHold?.how).toBe('limit')
     expect(covered.state.type).toBe(DYNAMIC)
   })
@@ -633,7 +654,8 @@ describe('the sequence', () => {
   it('goes on holding after a pause or a hidden page, for as long as was left, and neither lets go nor seats at the pad', () => {
     const { state, transit, step } = rig()
     step(); step()
-    // Away for longer than any limit, twice: before the far ground is there, and while its room has not answered.
+    // Away before the far ground is there and again while its room has yet to answer.
+    transit.pauseClock()
     state.now += ARCH_HOLD_LIMIT_MS * 2.5
     step()
     expect([transit.arriving, state.type, state.padSeats]).toEqual([true, HELD, 0])
@@ -641,6 +663,7 @@ describe('the sequence', () => {
     transit.onGround()
     state.groundReady = true
     step()
+    transit.pauseClock()
     state.now += ARCH_HOLD_LIMIT_MS * 2.5
     step()
     expect([transit.arriving, state.type, state.padSeats]).toEqual([true, HELD, 0])
@@ -650,6 +673,7 @@ describe('the sequence', () => {
     // And a hold in which nothing comes ends at its limit, counted in time with frames.
     const other = rig()
     other.step(); other.step()
+    other.transit.pauseClock()
     other.state.now += ARCH_HOLD_LIMIT_MS * 2.5
     for (let t = 0; t < ARCH_HOLD_LIMIT_MS + 500 && other.transit.arriving; t += 100) other.step(0.1)
     expect([other.transit.arriving, other.transit.lastHold?.how, other.state.padSeats]).toEqual([false, 'limit', 1])
