@@ -52,6 +52,19 @@ export function slabSolids(ctx: Pick<WorldFaunaContext,'game'|'data'>, sites: re
     }
     hull([ramp.head,ramp.foot].flatMap(({u,h}) =>
       [-1,1].flatMap(s => [u,h,s*ramp.width/2,u,-.52,s*ramp.width/2])))
+    // The wind-cut uprights run into the cliff. Keep their leading
+    // faces vertical, clear of the gully and below the worn caps.
+    const flank=[
+      [2.94,.44],[3.29,.48],[3.39,.55],[3.39,.70],
+      [3.28,.78],[3.18,.88],[2.94,.94],
+    ]
+    const high=Math.min(.28,deck+(ramp.foot.h-deck)*(3.41-ramp.head.u)/(ramp.foot.u-ramp.head.u)+.08)
+    for (const s of [-1,1]) {
+      hull([
+        ...flank.flatMap(([u,v])=>[u,-.52,s*v,u,high,s*v]),
+        2.96,.44,s*.58, 3.14,.36,s*.64, 3.23,.36,s*.74, 3.14,.36,s*.84,
+      ])
+    }
   }
   obstacles.set(data,rocks)
   return () => {
