@@ -14,8 +14,9 @@ import { applyStartWorld } from '../../src/core/startWorld'
 import { PLANETS, currentPlanet } from '../../src/world/planets'
 import { params, worldNameSeed, worldSeed } from '../../shared/params'
 import { ROOM_FULL_STATUS } from '../../src/net'
-import { ParallelUniverses, type NoticeAction, type UniverseState } from '../../src/ui/parallelUniverse'
+import { ParallelUniverses, nextPlanetLine, type NoticeAction, type UniverseState } from '../../src/ui/parallelUniverse'
 import { roomName } from '../../server/util'
+import { publicPlanetIdentity } from '../../shared/publicPlanetNames'
 
 it('reloads a changed lobby vehicle on the clicked public planet, preserving launch switches', () => {
   const loc = { href: 'https://mira.cc/?planet=volcanic&gfx=1' }
@@ -156,5 +157,26 @@ describe('a full public planet', () => {
     expect(asJoined(back)).toBe('public-alpine')
     const main = page(back.href, asJoined); main.u.onWelcome()
     expect(main.universe()?.kind).toBe('public')
+  })
+
+  it('says so when it moved a player on to the next planet, and Try the main world again asks for a new seat (#1447)', () => {
+    const line = nextPlanetLine('public-alpine#2', { id: 'alpine', label: 'Alpine' }, 'First Place', canonicalNameSeed('alpine'))
+    expect(line).toContain('First Place is full')
+    expect(line).toContain(publicPlanetIdentity('alpine', 2)!.name)
+    expect(nextPlanetLine(null, { id: 'alpine', label: 'Alpine' }, 'First Place', canonicalNameSeed('alpine'))).toBeNull()
+
+    const seated = page('https://mira.cc/?planet=alpine', asJoined)
+    seated.u.onWelcome(line)
+    seated.u.onWelcome() // A rejoin after a drop says nothing more.
+    expect(seated.notices).toHaveLength(1)
+    // The seat kept for reloads would lead straight back to the second planet.
+    store.set('mira.publicSeat.public-alpine', 'public-alpine#2')
+    seated.notices[0].actions.find(a => a.label === 'Try the main world again')!.run()
+    expect(store.has('mira.publicSeat.public-alpine')).toBe(false)
+    expect(asJoined(seated.navigations[0])).toBe('public-alpine')
+
+    // Nobody moved this player: they came by a link, kept their seat, or there was room.
+    const chose = page('https://mira.cc/?planet=alpine', asJoined); chose.u.onWelcome()
+    expect(chose.notices).toEqual([])
   })
 })

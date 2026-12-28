@@ -92,7 +92,7 @@ import { type GlacialFieldPhases, LOOK_GLACIAL, glacialFieldPhases, sampleGlacia
 import { type SliceStep, drain, LateJob, runSliced } from '../../core/sliced'
 import type { TerrainSettings } from './settings'
 import { type TerrainResult, requestTerrain } from './terrainWorkerClient'
-import type { WorkerCaves } from './caves/caveWorkerClient'
+import { WorkerCaves } from './caves/caveWorkerClient'
 import { type BootGround, terrainKey } from './bootTerrain'
 import { type TerrainMaterial, createTerrainMaterial, inlandWaterFor, terrainBlendWidth } from './material'
 import { attachTerrainPbrRenderer } from './pbrTerrainPacks'
@@ -174,6 +174,8 @@ export function collectGroundCoverVehicles(scene: THREE.Scene, out: THREE.Object
 export interface SeamVehicle extends PartingVehicle {
   readonly zorbed?: boolean
   shiftBy(dx: number, dz: number): void
+  /** What is drawn of it: `userData.materializing` is true until it has landed (Materialize.ts). */
+  object?: THREE.Object3D
   /** The body's snapshot (Vehicle.state, bodyState.ts), read instead of the body where present. */
   state?: { translation(): { readonly x: number; readonly y: number; readonly z: number } }
   /** Its wheels or track pods (Vehicle.getWaterWheels), for the scenery they stand on. */
@@ -660,6 +662,11 @@ export class ProceduralTerrain implements Terrain {
       this.data = this.generate()
       this.useWorkerCaves(null)
       applyRealHoleOpenings(this.data)
+      if (!boot && !realHoleTrial()) WorkerCaves.afterReload(this.data, ground => {
+        if (this.disposed || ground !== this.data || this.preparing.size || this.prepared.size) return
+        const worker = this.terrainWorker()
+        if (worker) this.useWorkerCaves(WorkerCaves.forGround(worker, ground))
+      })
     }
     // Fire replaces the old snags and crystal props, including their tree colliders.
     if (this.data.settings.look === 0) { this.data.trees = new Float32Array(0); delete this.data.treePlan }
@@ -966,13 +973,21 @@ export class ProceduralTerrain implements Terrain {
     // frame in front of it: 245 ms on a Pixel 11 Pro (#904). A first visit has them to build from the
     // tap, through a dive or a direct entry that sets no `staged`: there the undrawn world says so (#904).
     this.caverns.holdFarFlush = () => this.warmUpComing()
+    // The room has placed the player before the covered preparation begins (Shell.waitForEntryWorld).
+    this.caverns.landing = () => this.seam?.player.body.translation() ?? null
+    // Nothing is asked for during the fall, behind a cover or while a photograph or a new level is being made (#1130).
+    this.caverns.warmBehind = () => {
+      const player = this.seam?.player
+      const busy = this.warmUpComing() || !game.worldInView || game.isApplyingQuality || game.quality?.isUltraCapturing
+      return !player || player.object?.userData.materializing === true || busy ? null : meshes => game.warmHiddenMeshes(meshes)
+    }
     this.caverns.fromWorker = this.workerCaves
     yield* this.caverns.rebuildSteps()
     game.add(this.caverns, 'Caverns')
     yield
     // The caves that can hold a colony, and the materials. The colonies are planned later, a few milliseconds a frame.
     this.glowWorms = game.add(new CaveGlowWorms(game.scene, this.sampler, game.camera, (x, z) => this.liquidLevelAt(x, z),
-      () => game.renderer.toneMappingExposure, () => this.playerMotion()), 'Cave glow worms')
+      () => game.renderer.toneMappingExposure, () => this.playerMotion(), c => this.caverns.hangingRoots(c)), 'Cave glow worms')
     yield
     this.rtin = game.add(new RtinTerrain(game.scene, this.sampler, game.camera as THREE.PerspectiveCamera | undefined,
       () => this.clip?.look.material ?? null, () => this.clip?.field.farReach.value ?? 0,

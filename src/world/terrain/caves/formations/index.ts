@@ -4,7 +4,8 @@ import { qualityLevel, resolvedQualityProfile } from '../../../../core/quality'
 import { freezeMatrix } from '../../../staticMatrix'
 import type { TerrainData } from '../../generate'
 import type { CavernPlacement } from '../cavernShape'
-import type { CavernVolume } from '../cavernVolume'
+import type { CavernRockMesh, CavernVolume } from '../cavernVolume'
+import { isSubmergedCavern } from '../seaCaveLayout'
 import { buildFindGeometry, type CaveFind, type FindGeometryData } from '../caveFinds'
 import { mineralSpring } from '../mineralSpring'
 import {
@@ -36,6 +37,7 @@ export interface CavernWondersCounts {
 }
 
 export interface CavernWondersPlan {
+  rock?: CavernRockMesh
   placement: CavernPlacement
   palette: BiomeWonderPalette
   speleothems: SpeleothemSite[]
@@ -73,18 +75,19 @@ export function planCavernWonders(
   }
   const buckets = indexCavernRockSurface(c, volume)
   const sites = planSpeleothems(c, buckets)
-  return { placement: c, palette, speleothems: sites.filter(site => site.seed / 0x100000000 < density) }
+  return { placement: c, palette, rock: volume.rock, speleothems: sites.filter(site => site.seed / 0x100000000 < density) }
 }
 
 export function buildCavernWondersGeometry(
   plan: CavernWondersPlan,
   lod: WonderLod,
+  builder = new WonderBuilder(),
 ): BuiltCavernWondersGeometry {
-  const bd = new WonderBuilder()
+  const bd = builder
   const c = plan.placement
   const pal = plan.palette
 
-  const speleothems = buildSpeleothems(bd, c, plan.speleothems, pal, lod)
+  const speleothems = buildSpeleothems(bd, c, plan.speleothems, pal, lod, plan.rock)
   return { ...bd.data(), counts: { speleothems } }
 }
 
@@ -110,6 +113,7 @@ function meshOf(g: FindGeometryData, material: THREE.Material, name: string): TH
 export class CavernWondersObject extends THREE.Group {
   readonly spring?: ReturnType<typeof mineralSpring>
   readonly levelMeshes: THREE.Mesh[] = []
+  readonly hangingRoots: Readonly<WonderBuilder['hangingRoots']>
   readonly triangles: number
   readonly drawCalls: number
   readonly level: WonderLod
@@ -124,19 +128,37 @@ export class CavernWondersObject extends THREE.Group {
     lod: WonderLod = wonderLodForCurrentQuality(),
     finds: CaveFind[] = [],
     volume?: CavernVolume,
+    host?: THREE.Mesh,
   ) {
     super()
     this.name = 'cavern-wonders'
     this.level = lod
-    const stone = buildCavernWondersGeometry(plan, lod)
-    const g = finds.length ? buildFindGeometry(finds, lod === 0 ? 0 : 1, stone) : stone
+    const builder = new WonderBuilder()
+    const stone = buildCavernWondersGeometry(plan, lod, builder)
+    this.hangingRoots = builder.hangingRoots
+    // The crystals still use the finds pipeline. Dripstone shares the vault's
+    // compiled pipeline and per-draw sun, mouth sky and spring bounce.
+    if (host && stone.triangles) {
+      const mesh = meshOf(stone, host.material as THREE.Material, `cavern-dripstone-lod${lod}`)
+      const g = mesh.geometry
+      g.deleteAttribute('color')
+      g.deleteAttribute('findAttr')
+      const submerged = isSubmergedCavern(plan.placement)
+      g.setAttribute('cavernData', new THREE.Float32BufferAttribute(builder.rockData, 4))
+      g.setAttribute('caveFill', new THREE.Float32BufferAttribute(submerged ? builder.fill.length : builder.fill, 1))
+      g.setAttribute('caveMouth', new THREE.Float32BufferAttribute(submerged ? builder.mouth.length : builder.mouth, 1))
+      mesh.userData = host.userData
+      this.add(mesh)
+      this.levelMeshes.push(mesh)
+    }
+    const g = finds.length ? buildFindGeometry(finds, lod === 0 ? 0 : 1, host ? undefined : stone) : host ? null : stone
     this.counts = stone.counts
     if (volume && plan.placement.mineralPool) {
       this.spring = mineralSpring(plan.placement, volume)
       this.add(this.spring)
     }
-    this.triangles = g.triangles
-    if (g.triangles > 0) {
+    this.triangles = (g?.triangles ?? 0) + (host ? stone.triangles : 0)
+    if (g && g.triangles > 0) {
       const mesh = meshOf(g, material, `cavern-wonders-lod${lod}`)
       this.add(mesh)
       this.levelMeshes.push(mesh)
@@ -150,7 +172,6 @@ export class CavernWondersObject extends THREE.Group {
 
   dispose(): void {
     this.spring?.geometry.dispose()
-    this.spring?.material.dispose()
     for (const m of this.levelMeshes) m.geometry.dispose()
   }
 }

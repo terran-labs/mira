@@ -108,6 +108,8 @@ describe('cavern interior wonders (#805 Track B)', () => {
         const g2 = buildCavernWondersGeometry(plan, 2)
 
         // All vertex buffers finite and indexed cleanly.
+        // A negative skin would give the rock or portal collar a wet dripstone finish.
+        expect(volume.rock.skin.every(x => x >= 0)).toBe(true)
         expect(g0.triangles, `${w.planet} LOD0 triangles`).toBeGreaterThan(0)
         for (let k = 0; k < g0.positions.length; k++) {
           expect(Number.isFinite(g0.positions[k])).toBe(true)

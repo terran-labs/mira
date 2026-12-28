@@ -308,7 +308,8 @@
         html[data-intro] .boot-point { animation: boot-glow 1.8s ease-in-out infinite; }
         html[data-intro] .boot-pulse::after { animation: none; }
       }
-      @keyframes boot-glow { 0%, 100% { filter: brightness(0.7) drop-shadow(0 0 2px rgb(255 214 160 / .3)); } 50% { filter: brightness(1.7) drop-shadow(0 0 10px rgb(255 214 160 / .9)); } }
+      /* Brightness only: with a shadow in it the browser cannot run this while the page is busy, and the light stood still (#866). */
+      @keyframes boot-glow { 0%, 100% { filter: brightness(0.7); } 50% { filter: brightness(1.7); } }
       /* Loading done: the breath stops at rest, so the galaxy's point beneath takes over without a jump. */
       html[data-intro][data-boot="done"] .boot-point { animation: none; scale: 1; rotate: 0deg; filter: none; }
       html[data-intro][data-boot="done"] .boot-pulse::after { animation: none; opacity: 0; }

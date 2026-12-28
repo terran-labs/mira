@@ -648,8 +648,13 @@ colliders when the camera or a moving body approaches. Calls without a camera bu
 (`#151`, 13 December 2026; `Caverns.ts`).
 
 Cave mineral finds (#724, 15 December 2026; `caveFinds.ts`) replace the #662 shard scatter: two to
-five finds a cave (`FINDS_PER_CAVE`), one draw a cave in one shared pipeline (`cave-finds`, warmed
-with the cave materials through `Caverns.precompileMeshes`), built with the cave's near detail.
+five finds a cave (`FINDS_PER_CAVE`), one draw a cave in one shared pipeline (`cave-finds`), built
+with the cave's near detail. The pipeline is warmed with the cave materials through
+`Caverns.precompileMeshes`, except on phones at Medium and below outside Glacial, where the entry
+leaves it out unless the landing is within 280 m of a cave: that cave is in view during the fall, before
+anything can be prepared in the background. Where it is left out, and for the pools' `cavern-spring` on every level, `Caverns.warmLate` asks for
+it in the background after the landing: at once within 360 m of a cave, else after six seconds, and
+again after a change of level or world (#1130, 27 December 2026).
 Two discrete levels chosen by graphics level: LOD0 on desktop profiles, LOD1 on the mobile
 profile. Measured on 40 caves of Alpine 373048, Volcanic 3, Desert 1, Archipelago 7 and
 Moon 1 (15 December 2026, script count of generated geometry): 3,730 triangles a cave at LOD0
