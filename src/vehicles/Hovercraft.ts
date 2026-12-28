@@ -569,7 +569,7 @@ export class Hovercraft extends Vehicle {
     // Only a stationary ramp warrants anticipatory lift. Vehicles push back at the actual pads.
     if(!hit || supportingVehicle(hit.collider) || hit.collider.shapeType()===RAPIER.ShapeType.HeightField || hit.normal.y<.55)return 0
     const distance=hit.timeOfImpact
-    const terrainY=this.terrain.heightAt(ray.origin.x+dx*distance,ray.origin.z+dz*distance)
+    const terrainY=this.groundUnder(ray.origin.x+dx*distance,ray.origin.y+dy*distance,ray.origin.z+dz*distance)
     if(ray.origin.y+dy*distance<=terrainY+SURFACE_TOLERANCE)return 0
     const closing=-(vx*hit.normal.x+vy*hit.normal.y+vz*hit.normal.z)
     if(closing<=0 || vx*hit.normal.x+vz*hit.normal.z>=-1)return 0
@@ -600,11 +600,11 @@ export class Hovercraft extends Vehicle {
     const nearDist = THREE.MathUtils.clamp(hSpeed * leadSec * 0.34 * distScale, 1.1, 3.0)
     const farDist = THREE.MathUtils.clamp(hSpeed * leadSec * 0.66 * distScale, 2.2, 5.6)
     const t = this.terrain
-    const hNow = t.heightAt(at.x, at.z)
+    const hNow = this.groundUnder(at.x, at.y, at.z)
     const liqNow = t.liquidKindAt && !t.liquidKindAt(at.x, at.z) ? undefined : t.liquidHeightAt?.(at.x, at.z)
     const surfNow = Math.max(Number.isFinite(hNow) ? hNow : -Infinity, liqNow !== undefined && Number.isFinite(liqNow) ? liqNow : -Infinity)
-    const hNear = t.heightAt(at.x + hx * nearDist, at.z + hz * nearDist)
-    const hFar = t.heightAt(at.x + hx * farDist, at.z + hz * farDist)
+    const hNear = this.groundUnder(at.x + hx * nearDist, at.y, at.z + hz * nearDist)
+    const hFar = this.groundUnder(at.x + hx * farDist, at.y, at.z + hz * farDist)
     // Require a sustained monotonic climb (filters out short-wavelength low rolling bumps).
     if (!Number.isFinite(hNear) || !Number.isFinite(hFar) || !(hFar > hNear + 0.16) || !(hFar > surfNow + 0.35)) return 0
     let bestForce = 0
@@ -616,7 +616,7 @@ export class Hovercraft extends Vehicle {
       // Only dry rising ground (steep dunes, banks, sandy beaches) triggers approach cushion.
       const liq = t.liquidKindAt && !t.liquidKindAt(ax, az) ? undefined : t.liquidHeightAt?.(ax, az)
       if (liq !== undefined && Number.isFinite(liq) && liq > th + 0.02) continue
-      t.normalAt(ax, az, this.duneNormal)
+      this.supportNormal(ax, at.y, az, th, this.duneNormal)
       const nx = this.duneNormal.x, ny = this.duneNormal.y, nz = this.duneNormal.z
       // Require genuinely steep slope (>= ~15 deg, ny < 0.966) so ordinary rolling bumps never launch.
       if (!(ny > 0.55) || ny > 0.966) continue
@@ -659,7 +659,7 @@ export class Hovercraft extends Vehicle {
   }
 
   private verticalGap(x:number,y:number,z:number,normal?:THREE.Vector3):number {
-    const terrain=this.terrain.heightAt(x,z)
+    const terrain=this.groundUnder(x,y,z)
     const liquid = this.terrain.liquidKindAt && !this.terrain.liquidKindAt(x, z) ? undefined : this.terrain.liquidHeightAt?.(x, z)
     const surface=Math.max(terrain,liquid!==undefined && Number.isFinite(liquid)?liquid:-Infinity)
     const gap=Math.max(0,y-surface)
@@ -675,13 +675,25 @@ export class Hovercraft extends Vehicle {
     }
     if(normal){
       if(surface>terrain){ if (this.terrain.liquidNormalAt) this.terrain.liquidNormalAt(x, z, normal); else normal.set(0, 1, 0) }
-      else this.terrain.normalAt(x,z,normal)
+      else this.supportNormal(x,y,z,terrain,normal)
     }
     return gap
   }
 
+  // Keep every sample on the pad's level of a tunnel, including the slope probes.
+  // The hill above it can otherwise look like a steep bank or a zero gap (#1474).
   private groundGap(p: THREE.Vector3, d: THREE.Vector3, s: number): number {
-    return p.y + d.y * s - this.terrain.heightAt(p.x + d.x * s, p.z + d.z * s)
+    return p.y + d.y * s - this.groundUnder(p.x + d.x * s, p.y, p.z + d.z * s)
+  }
+
+  private supportNormal(x: number, y: number, z: number, h: number, out: THREE.Vector3): void {
+    if (h === this.terrain.heightAt(x, z)) this.terrain.normalAt(x, z, out)
+    else this.padNormal(x, y, z, h, out)
+  }
+
+  private padNormal(x: number, y: number, z: number, h: number, out: THREE.Vector3): void {
+    const e = .25
+    out.set(h - this.groundUnder(x + e, y, z), e, h - this.groundUnder(x, y, z + e)).normalize()
   }
 
   private padLiquidCap(gap: number, padWeight: number, scale: number): number {
@@ -723,9 +735,8 @@ export class Hovercraft extends Vehicle {
     }
     if(gap<range){
       // The ground's normal where the pad looks, from its slope over a quarter metre.
-      // Reuse the exact height already evaluated at `gap` via groundGap = (p.y + d.y * gap) - heightAt(x, z).
-      const x=p.x+d.x*gap,z=p.z+d.z*gap,h=p.y+d.y*gap-gapResidual,e=.25
-      n.set(h-t.heightAt(x+e,z),e,h-t.heightAt(x,z+e)).normalize()
+      const x=p.x+d.x*gap,z=p.z+d.z*gap,h=p.y+d.y*gap-gapResidual
+      this.padNormal(x,p.y,z,h,n)
     }
     // Above ground, a structure hit only overrides terrain when closer than `gap`; tighten the BVH ray length.
     const rayLimit=f0>=-PAD_RAY_BIAS&&gap<range?gap:range

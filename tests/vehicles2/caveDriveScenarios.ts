@@ -122,7 +122,7 @@ export function terrainMouths(planet: string, seed: number): { mouths: Mouth[]; 
 }
 
 /** A real vehicle on the real terrain and cave colliders, settled at local `s0` facing into the cave or out of it. */
-function rig(m: Mouth, kind: VehicleKind, config: number, gravity: number, s0: number, y0: number, intoCave: boolean, cross = false) {
+export function rig(m: Mouth, kind: VehicleKind, config: number, gravity: number, s0: number, y0: number, intoCave: boolean, cross = false) {
   const exit = m.exit
   const h = harness(gravity, false)
   const c = m.cave
