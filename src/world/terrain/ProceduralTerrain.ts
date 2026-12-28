@@ -2075,6 +2075,8 @@ export class ProceduralTerrain implements Terrain {
   }
 
   private rebuildEnded(): void {
+    // Also after a rebuild that failed: Rey would find no rail for the rest of the visit.
+    this.oldRails = false
     // A tide that settled between two pieces must not start another cast beside the first.
     if (this.spreadsSlowWork && this.ready && this.data.settings.look === LOOK_MIRE) this.replantShore()
     if (this.spreadsLast) this.spreadsLast = this.spreadsSlowWork = false
