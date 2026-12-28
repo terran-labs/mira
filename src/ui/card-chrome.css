@@ -299,6 +299,11 @@ html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialo
   fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; color: var(--s3-dim);
 }
 :root .mira-shell.exploration-ui .world-inspector .rail-command > input.wi-search.wi-search[type=search] { padding-left: 42px; }
+/* Give the active query the magnifier's space on a narrow rail. Keep Clear reachable. */
+@media (max-width: 420px) {
+  .mira-shell.exploration-ui > .world-inspector.is-searching .rail-command > .rail-search-icon { display: none; }
+  :root .mira-shell.exploration-ui > .world-inspector.is-searching .rail-command > input.wi-search.wi-search[type=search] { padding-left: 14px; }
+}
 
 /* ---- The search field's clear button (Shell.ts CLEAR_ICON): the magnifier mirrored ---- */
 /* The browser's own cancel control goes in every engine; ours replaces it. Firefox draws none

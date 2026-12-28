@@ -73,6 +73,28 @@ function openSpotlight(quick = false, touch = false, leftHanded = false) {
 
 afterEach(() => vi.unstubAllGlobals())
 
+it.each(['result', 'heading', 'command'])('carries the trimmed query through a Settings %s after closing Search', route => {
+  const dialog = new SpotlightElement()
+  vi.stubGlobal('document', { createElement: (tag: string) => tag === 'dialog' ? dialog : new SpotlightElement() })
+  const abort = new AbortController()
+  const openSettings = vi.fn(), showRow = vi.fn()
+  const spotlight = new LobbySpotlight(new SpotlightElement() as unknown as HTMLElement, abort.signal, {
+    actions: () => [command('settings', 'Settings', openSettings)],
+    settings: () => [{ kind: 'setting', id: 'audio.surfaceFoley', label: 'Surface micro-foley volume', detail: 'Audio', activate: showRow }],
+    savedWorlds: () => [], publicResults: async () => [],
+  })
+  spotlight.show(new SpotlightElement() as unknown as HTMLElement)
+  const input = dialog.querySelector('input')
+  const query = route === 'command' ? 'preferences' : 'surface micro'
+  input.value = `  ${query}  `
+  input.dispatchEvent(new Event('input'))
+  if (route === 'heading') dialog.querySelector('[role=grid]').children[0].children[0].children[0].onclick!()
+  else input.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Enter' }))
+  expect(spotlight.open).toBe(false)
+  expect(route === 'result' ? showRow : openSettings).toHaveBeenCalledWith(query)
+  abort.abort()
+})
+
 it('keeps the active editor in place when directory results arrive and returns it on close', async () => {
   vi.useFakeTimers()
   const f = openSpotlight()
