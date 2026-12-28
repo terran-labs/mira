@@ -118,8 +118,11 @@ describe('Sandstone beside the lizards’ pond',()=>{
           approach=-car.body.linvel().x
           advance()
           // The tread can stop the Buggy before the skid touches.
-          for (const {grounded,point} of car.getWheelEffects())
-            if (grounded && point.y>0 && point.distanceTo(rock.projectPoint(point,false).point)<.005) hit=true
+          for (const {grounded,point} of car.getWheelEffects()) {
+            if (!grounded || point.y<=0) continue
+            const surface=rock.projectPoint(point,false)
+            if (surface && point.distanceTo(surface.point)<.005) hit=true
+          }
           for (let j=0;j<car.body.numColliders();j++) {
             const part=car.body.collider(j)
             if (!part.isSensor() && rock.contactCollider(part,.005)) hit=true
