@@ -42,7 +42,7 @@ export function bodyWait(vehicle: ParkableVehicle): Promise<void> | null {
   return parts ? Promise.all([settled(parts.then(() => true)), body]).then(() => {}) : body
 }
 
-interface Waiting { id: number; vehicle: ParkableVehicle; person: boolean; ready: boolean }
+interface Waiting { id: number; vehicle: ParkableVehicle; person: boolean; byArch: boolean; ready: boolean }
 
 /** True when the vehicle belongs to a running game (one that draws), not a test or headless one. */
 function runningGame(vehicle: ParkableVehicle): boolean {
@@ -67,6 +67,8 @@ export class RemoteArrivals {
      * Without a running game (tests, headless simulations) everything is shown at once.
      */
     private readonly compile: (vehicle: ParkableVehicle, person: boolean) => Promise<void> | null = arrivalTurn,
+    /** A vehicle hidden by the crossing may need collision protection even on a quiet arrival. */
+    private readonly seen?: (vehicle: ParkableVehicle) => boolean | undefined,
   ) {}
 
   /** Remotes still waiting to be shown. */
@@ -78,7 +80,7 @@ export class RemoteArrivals {
   }
 
   /** A new remote: park its vehicle; it is shown by `update` when its turn comes. */
-  admit(id: number, vehicle: ParkableVehicle, person: boolean): void {
+  admit(id: number, vehicle: ParkableVehicle, person: boolean, byArch = false): void {
     this.drop(id)
     let ahead: Promise<void> | null = null
     try { ahead = this.compile(vehicle, person) } catch { ahead = null }
@@ -87,7 +89,7 @@ export class RemoteArrivals {
     // A person whose body is ready, or no running game: show it at once.
     if (!ahead) return
     vehicle.setParked(true)
-    const entry: Waiting = { id, vehicle, person, ready: false }
+    const entry: Waiting = { id, vehicle, person, byArch, ready: false }
     this.waiting.push(entry)
     ahead.then(() => { entry.ready = true }, () => { entry.ready = true })
   }
@@ -106,7 +108,7 @@ export class RemoteArrivals {
         vehicle.setParked(true)
         if (!body) { list[i].vehicle = vehicle; return true }
         // A fresh entry, so the old body's wait can no longer mark this one ready.
-        const entry: Waiting = { id, vehicle, person: list[i].person, ready: false }
+        const entry: Waiting = { ...list[i], vehicle, ready: false }
         list[i] = entry
         void body.then(() => { entry.ready = true })
         return true
@@ -148,7 +150,9 @@ export class RemoteArrivals {
 
   private show(w: Waiting): void {
     try { w.vehicle.setParked(false) } catch (error) { console.warn('Remote vehicle could not be shown', error); return }
-    try { this.reveal(w.vehicle) } catch (error) { console.warn('Remote arrival effect failed', error) }
+    try {
+      if (!this.seen?.(w.vehicle) && !w.byArch) this.reveal(w.vehicle)
+    } catch (error) { console.warn('Remote arrival effect failed', error) }
   }
 
   /** Everything still waiting is shown now (leaving the room, a world change). */
