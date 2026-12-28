@@ -385,9 +385,23 @@ def links():
 
 
 @functools.lru_cache(None)
+def commits_here():
+    """Every commit and tag that a ref of our clone holds, and none unless all that they need is there too. What only its HEAD holds does not count."""
+    refs = git('for-each-ref', '--format=%(objectname)')
+    ask = lambda *how: subprocess.run(['git', '-C', str(REPO), 'rev-list', *how, '--stdin'], input=refs, capture_output=True, text=True, timeout=600)
+    whole, commits = ask('--objects', '--quiet'), ask()
+    return set(refs.split()) | set(commits.stdout.split()) if whole.returncode == commits.returncode == 0 else set()
+
+
+@functools.lru_cache(None)
+def builds_here():
+    return {c[:9] for c in commits_here()}
+
+
 def on_a_branch(commit):
-    """One that no branch holds can go with git's next cleaning, and then nobody makes its pictures or its build again."""
-    return bool(git('for-each-ref', '--count=1', '--contains', commit).strip())
+    """One that no branch holds can go with git's next cleaning, and then nobody makes its pictures or its build again. `commit` is whole, or the first
+    nine letters of it."""
+    return commit in (commits_here() if len(commit) == 40 else builds_here())
 
 
 @functools.lru_cache(None)
@@ -768,15 +782,6 @@ def wanted(area, name):
     return next((jid for jid, _, _, text, unsure, _ in [*jobs(), *at_first] if unsure or name in text or name.startswith(tuple(reaches(area, text)))), None)
 
 
-@functools.lru_cache(None)
-def commits_here():
-    """Every commit and tag that a ref of our clone holds, and none unless all that they need is there too. What only its HEAD holds does not count."""
-    refs = git('for-each-ref', '--format=%(objectname)')
-    ask = lambda *how: subprocess.run(['git', '-C', str(REPO), 'rev-list', *how, '--stdin'], input=refs, capture_output=True, text=True, timeout=600)
-    whole, commits = ask('--objects', '--quiet'), ask()
-    return set(refs.split()) | set(commits.stdout.split()) if whole.returncode == commits.returncode == 0 else set()
-
-
 def heads_of(bundle):
     """[(commit, ref)] of a bundle whose commits our clone holds, or None: then it may be the only copy. One that is cut off, or that names no commit,
     is no proof of anything either. Its first lines say what is in it, and it is read here because there are thousands of them."""
@@ -854,13 +859,15 @@ def tidy_scratch(look, late):
             if why:
                 stay[why] = stay.get(why, 0) + 1
                 if why in ('a checkout in it', 'commits that are nowhere else', 'marked with .keep', 'locked'):
-                    named.append(e.name)
+                    named.append((size, e.name))
             else:
                 count, freed = count + 1, freed + size
+                if look:
+                    print(f'would remove {name}, {size / 2**20:.1f} MB')
         if not look:
             shutil.rmtree(going, ignore_errors=True)
             nexus_space.freed(area, freed / 2**30)
-        print(f"{area}: {'would remove' if look else 'removed'} {count}, {freed / 2**30:.2f} GiB, and stay: {stay or 'none'}{'; look at these: ' + ' '.join(sorted(named)[:8]) if named else ''}")
+        print(f"{area}: {'would remove' if look else 'removed'} {count}, {freed / 2**30:.2f} GiB, and stay: {stay or 'none'}{'; look at these: ' + ', '.join(f'{n} {size / 2**20:.0f} MB' for size, n in sorted(named, reverse=True)[:8]) if named else ''}")
 
 
 def tidy_trees(look):

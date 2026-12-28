@@ -38,7 +38,7 @@ ok 'a large file that nobody used goes, and a folder with everything in it' '[ !
 ok 'a bundle of commits goes when our clone has them on a branch, and the log has its sha256 and its commits' '[ ! -e "$B/known.bundle" ] && grep -q "	bundles/known.bundle	[0-9a-f]\{64\}	$C	refs/heads/work$" "$Q/bundles-removed.tsv" && [ "$(grep -c . "$Q/bundles-removed.tsv")" = 1 ]'
 ok 'but not when a thread keeps it' '[ -e "$B/kept.bundle" ]'
 ok 'nor when git cannot read it, or our clone has its commit under no ref' '[ -e "$B/half.bundle" ] && [ -e "$B/loose.bundle" ]'
-ok 'and stays when they are nowhere else, also inside a folder, and the log names it' '[ -e "$B/only.bundle" ] && [ -e "$B/inner/only.bundle" ] && grep "^bundles: " "$H/said.txt" | grep -q "look at these:.* only.bundle"'
+ok 'and stays when they are nowhere else, also inside a folder, and the log names it' '[ -e "$B/only.bundle" ] && [ -e "$B/inner/only.bundle" ] && grep "^bundles: " "$H/said.txt" | grep -q "look at these:.* only.bundle 0 MB"'
 for x in "young.tgz:it is young" "small.sh:it is small and not two weeks old" "kept.tgz:a thread keeps it" "locked.tgz:somebody locked it" "waits.tgz:a waiting job names it" "begins-1.tgz:a waiting job names it by a variable" \
   "late.tgz:a script of a job that ended just now names it" "linked.tgz:a link leads to it" "a-link:it is a link" "open/a.tgz:somebody works in it" "marked/a.tgz:it is marked with .keep" "tree/a.tgz:it is a checkout" "bare/a.tgz:it is a bare one"; do
   ok "stays, ${x#*:}" '[ -e "$B/${x%%:*}" ] || [ -L "$B/${x%%:*}" ]'; done
