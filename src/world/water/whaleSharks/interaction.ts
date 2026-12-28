@@ -15,6 +15,7 @@
  */
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { safeAt, type WhaleSharkPlan } from './plan'
+import { clearLeap, type SharkTraffic } from './traffic'
 import { archedBreachSample, newPose, whaleSharkPose, type WhaleSharkInterest, type WhaleSharkPose } from './pose'
 
 export type WhaleSharkInteractionStage =
@@ -141,6 +142,10 @@ function breachCorridorClear(plan: WhaleSharkPlan, x: number, z: number, yaw: nu
 }
 
 export class WhaleSharkInteraction {
+  constructor(private readonly traffic?: SharkTraffic) {}
+
+  get towing(): boolean { return this.stage === 'towing' }
+
   private stage: WhaleSharkInteractionStage = 'idle'
   private fi = -1
   private mi = -1
@@ -662,7 +667,10 @@ export class WhaleSharkInteraction {
 
     // Trigger an exhilarating arched breach on cadence whenever open water ahead is clear!
     if (this.breachElapsed < 0 && this.towElapsed >= this.nextBreachAt) {
-      if (breachCorridorClear(plan, this.x, this.z, this.yaw, 125)) {
+      const end = { x: this.x + 125 * Math.sin(this.yaw), y: plan.sea, z: this.z + 125 * Math.cos(this.yaw) }
+      const open = !this.traffic || clearLeap(plan, this.traffic.vehicles(), this.length,
+        { x: this.x, y: this.y, z: this.z }, end, 0, TOW_BREACH_DURATION_S, this.traffic.self?.())
+      if (open && breachCorridorClear(plan, this.x, this.z, this.yaw, 125)) {
         this.breachElapsed = 0
         this.breachRollSign = (this.breachCount & 1) === 0 ? 1 : -1
         this.breachCount++

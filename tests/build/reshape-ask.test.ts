@@ -16,7 +16,7 @@ const GROUND = 'ground-1'
 
 /** Run a list of builds through the rule as one screen would see them, counting the asks. */
 function asks(builds: readonly (readonly BuildPiece[])[], own = false): number {
-  let made: MadeWith = { ground: GROUND, pieces: new Set() }
+  let made: MadeWith = { ground: GROUND, pieces: new Map() }
   let count = 0
   for (const standing of builds) {
     const result = reshapeAsk(made, GROUND, standing, treeIn, false, own)
@@ -47,7 +47,7 @@ describe('asking the world to regenerate for a room\'s build', () => {
   })
 
   it('shaped ground, paths or plants changing asks at once for a guest; the host\'s own has already asked', () => {
-    const last: MadeWith = { ground: GROUND, pieces: new Set() }
+    const last: MadeWith = { ground: GROUND, pieces: new Map() }
     expect(reshapeAsk(last, 'ground-2', [], treeIn).ask).toBe('now')
     expect(reshapeAsk(last, 'ground-2', [], treeIn, false, true).ask).toBe('no')
     // The host's own piece among trees waits out the brush's pause like any edit of theirs.

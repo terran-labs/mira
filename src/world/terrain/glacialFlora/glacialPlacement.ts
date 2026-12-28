@@ -8,7 +8,7 @@ import { archPierPositions } from '../archLayout'
 import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from '../glacialFields'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import { glacialPlantingSurvey, lavaSurfaceAt } from '../lava'
-import { carried, laidOnceSteps, madeGround, roundStands, type Footing, type WaterIn } from '../madeGround'
+import { carried, keepPlants, laidOnceSteps, madeGround, roundStands, type Footing, type WaterIn } from '../madeGround'
 import { fbm, hash2, rng, lerp, smoothstep, subSeed } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from '../roadConstants'
@@ -136,8 +136,12 @@ export function* glacialFloraPlanSteps(now: HeightSampler, options: PlanOptions 
   if (!isFeaturePermitted(resolveBiomeContext({ settings: now.data.settings }), 'flora:glacial-flora')) return []
   // Read once: a room's setting may arrive between two pieces, and half a plan of each is neither.
   const groves = glacialGroves.value >= 0.5, made = madeGround(now)
-  if (made === now || options.unfiltered) return yield* layGlacialFlora(made, options, groves)
-  const laid = yield* laidOnceSteps(now, `ice ${groves} ${roundStands(options.grottos)}`, () => layGlacialFlora(made, { grottos: options.grottos }, groves))
+  if (options.unfiltered) return yield* layGlacialFlora(made, options, groves)
+  const own = made === now
+  const laid = own ? yield* layGlacialFlora(made, options, groves)
+    : yield* laidOnceSteps(now, `ice ${groves} ${roundStands(options.grottos)}`, () => layGlacialFlora(made, { grottos: options.grottos }, groves))
+  keepPlants(now.data, 'ice', laid, () => GLACIAL_RIVER_MARGIN)
+  if (own) return laid
   // Always copies: the family clears its camp's view by moving these, and the next stroke starts from the same list.
   const plants: PlacedGlacialPlant[] = [], places: number[] = []
   for (let i = 0; i < laid.length; i++) {

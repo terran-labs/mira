@@ -952,9 +952,9 @@ export class Spray {
     this.sim!.bodyEntry(position.x, position.y, position.z, velocity.x, velocity.y, velocity.z, waterSprayScale.value, halfBeam, mass)
   }
 
-  bodyFoam(position: T.Vector3, radius: number) {
+  bodyFoam(position: T.Vector3, radius: number, ring = false) {
     if (!waterSpray.value || this.liquid === 'lava') return
-    this.sim?.bodyFoam(position.x, position.y, position.z, radius)
+    this.sim?.bodyFoam(position.x, position.y, position.z, radius, ring)
   }
 
   impact(position: T.Vector3, speed: number) {
@@ -1018,7 +1018,7 @@ export class Spray {
     for (let i=0;i<Math.ceil(5*strength);i++) {
       const along=(.85+.3*i)*strength,across=(i%2 ? -.5 : .36)*strength
       this.sim!.fling(at.x,at.y,at.z,along*c+across*s,(1.15+.25*(i%3))*strength,
-        -along*s+across*c,.014+.002*i,waterSprayScale.value,false,true)
+        -along*s+across*c,.028+.004*i,waterSprayScale.value,false,true)
     }
   }
   /** A little froth worked up where a tyre churns the water: a small, soft ripple. */

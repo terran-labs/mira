@@ -1,11 +1,13 @@
 /**
  * Issue 833. What a player would see as a bug: an animal seen across the edge of the map is missing,
- * with only its shade on the grass, because its coat is drawn one whole world away from it.
+ * with only its shade on the grass, because its coat is drawn one whole world away from it. Or, of a goat on a phone,
+ * the other way round: no shade under it, so that it seems to hover, where it casts no other shadow.
  */
 import { afterEach, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
 import { createWorldFauna } from '../../src/world/creatures/worldFauna'
+import { createMountainGoats } from '../../src/world/creatures/worldFauna/goats'
 import { applyPlanet } from '../../src/world/planets'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { generateTerrain } from '../../src/world/terrain/generate'
@@ -67,4 +69,44 @@ it('draws every animal where it stands, on this side of the map edge and across 
     expect(friends.length).toBeGreaterThan(3)
     for (const { x, z, name } of friends) expect(wildlifeCompanyAt(x + 5 + data.size, z, data.size), name).toBe(true)
   } finally { fauna.dispose() }
+})
+
+it('draws every mountain goat of the nearest band where it stands, with its shade, on both sides of the map edge', () => {
+  applyPlanet('alpine', 894493, { nameSeed: 1, fresh: true })
+  const data = generateTerrain(894493, currentTerrainSettings()), sampler = new HeightSampler(data)
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+  setDayClock(() => 1_800_000_000)
+  const goats = createMountainGoats({ data, game: { scene, camera, isPaused: false } as unknown as Game, sampler, liquidHeightAt: () => -80 })
+  try {
+    const roots = ['nanny', 'kid', 'yearling', 'billy'].map(kind => scene.getObjectByName(`Mountain goat ${kind}`)!)
+    const skins = (scene.getObjectsByProperty('isSkinnedMesh', true) as THREE.SkinnedMesh[]).filter(mesh => mesh.name.startsWith('Mountain goat '))
+    const shades = scene.getObjectsByProperty('name', 'Animal ground shade') as THREE.InstancedMesh[]
+    expect(shades.length).toBeGreaterThan(0)
+    const at = new THREE.Vector3(), laid = new THREE.Matrix4()
+    let seconds = 0
+    for (const home of goats.bands().homes) for (const [tx, tz] of [[0, 0], [1, 0], [0, -1], [-1, 1]]) {
+      camera.position.set(home.x + tx * data.size, sampler.heightAt(home.x, home.z) + 5, home.z + tz * data.size)
+      goats.update(seconds += .1)
+      scene.updateMatrixWorld()
+      const patches: THREE.Vector3[] = []
+      for (const shade of shades) if (shade.visible) for (let i = 0; i < shade.count; i++) {
+        shade.getMatrixAt(i, laid)
+        if (laid.determinant() !== 0) patches.push(new THREE.Vector3().setFromMatrixPosition(laid))
+      }
+      for (const root of roots) {
+        const where = `${root.name}, ${tx},${tz} tiles over`
+        root.getWorldPosition(at)
+        expect(root.visible, `${where}: drawn`).toBe(true)
+        expect(Math.hypot(at.x - camera.position.x, at.z - camera.position.z), `${where}: stands on the camera's side`).toBeLessThan(data.size / 2)
+        expect(patches.some(patch => patch.distanceTo(at) < .6), `${where}: its shade under it`).toBe(true)
+        const coats = skins.filter(mesh => mesh.name.startsWith(root.name + ','))
+        expect(coats.length).toBeGreaterThan(0)
+        for (const mesh of coats) expect(drawnMiddle(mesh).distanceTo(at), `${mesh.name}, ${tx},${tz} tiles over: coat on its body`).toBeLessThan(3)
+      }
+    }
+    const friends: { x: number; z: number; name?: string }[] = []
+    forEachWildlife((x, _y, z, _radius, _buffer, name) => { friends.push({ x, z, name }) })
+    expect(friends.length).toBe(4 * goats.bands().homes.length)
+    for (const { x, z, name } of friends) expect(wildlifeCompanyAt(x + 5 + data.size, z, data.size), name).toBe(true)
+  } finally { goats.dispose() }
 })

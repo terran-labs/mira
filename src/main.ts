@@ -45,6 +45,7 @@ import { pondRefusal, setSculptSource } from './world/terrain/sculpt'
 import { roomBuild } from './build/roomBuild'
 import { Quaternion, Vector3 } from 'three/webgpu'
 import { scatterKindsFor, setScatterKeepOutSource, setScatterSource, treeInsideKeepOut } from './world/terrain/scatter'
+import { makesRoom } from './world/terrain/madeGround'
 import { hasGroundFlora } from './world/terrain/flora'
 import { currentTerrainSettings } from './world/terrain/settings'
 import { keepOutFor, scatterFor, scatterInPlay } from './build/scatterStore'
@@ -57,7 +58,7 @@ import { resolveInitialVehicleKind } from './vehicles/available'
 import { botCount, botsKeepCount } from './bots/params'
 import { CAMERA_MODE, camMode, ChaseCamera, normalizeCameraMode } from './core/ChaseCamera'
 import { linkCameraHold, type LinkCameraHold } from './core/linkCamera'
-import { readLinkStart, settleGeckoView } from './world/linkStart'
+import { readLinkStart, settleGeckoView, settleVisitLight } from './world/linkStart'
 import { canEditWorld, hostControls } from './ui/worldPermissions'
 import { flashSwitches, sunShadowsLine } from './core/flashSwitches'
 import { recordBlankFrames } from './core/blankFrames'
@@ -179,7 +180,7 @@ async function main(): Promise<void> {
     if (!start) return undefined
     const lens = start.pose
     const submerged = Boolean(lens && terrain.liquidKindAt?.(lens.x, lens.z) !== 'lava' &&
-      lens.y < (terrain.liquidHeightAt?.(lens.x, lens.z) ?? -Infinity) && lens.y > terrain.heightAt(lens.x, lens.z))
+      (lens.under || lens.y < (terrain.liquidHeightAt?.(lens.x, lens.z) ?? -Infinity) && lens.y > terrain.heightAt(lens.x, lens.z)))
     linkHold = linkCameraHold(camera, () => terrain.wrapSize ?? 0, {
       ground: (x, z) => submerged ? terrain.heightAt(x, z) : Math.max(terrain.heightAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity),
       ...(submerged ? { ceiling: (x: number, z: number) => (terrain.liquidHeightAt?.(x, z) ?? Infinity) - 0.3 } : {}),
@@ -437,7 +438,7 @@ async function main(): Promise<void> {
 
   let worldAttached = false
   let initialChoiceKind: string | undefined
-  let linkVehicle: 'buggy' | undefined
+  let linkVehicle: 'buggy' | 'hovercraft' | undefined
   // Vehicles that stay planted on the seabed at rest by pure physics (#1259): Buggy (water.sink = 0.6),
   // Omega (buoyancy = 0), and Tank (buoyancy = 0). Buoyant saved craft (Cyber, Jet, Hovercraft, Rey)
   // float off the bed unless the visitor explicitly named `?vehicle=`.
@@ -494,10 +495,12 @@ async function main(): Promise<void> {
     await firstWorld.gap()
 
     const spawn = terrain.materializationPoint?.() ?? terrain.spawnPoint(0)
-    // An explicit vehicle wins, then an underwater link's seabed vehicle (#1259), then a matching resume or saved preference.
+    // An explicit vehicle wins, then an underwater link's seabed vehicle (#1259) or one that floats for a link that begins at sea (#1065),
+    // then a matching resume or saved preference.
     const choice = readVehicleChoice()
     initialChoiceKind = choice.vehicleKind
-    linkVehicle = !saved && !query.has('vehicle') && linkStart.underwater && !SEABED_VEHICLES.has(choice.vehicleKind) ? 'buggy' : undefined
+    linkVehicle = saved || query.has('vehicle') ? undefined : linkStart.underwater && !SEABED_VEHICLES.has(choice.vehicleKind) ? 'buggy'
+      : linkStart.afloat && choice.vehicleKind !== 'hovercraft' ? 'hovercraft' : undefined
     const kind = resolveInitialVehicleKind(query.get('vehicle') ?? linkVehicle, saved?.kind ?? choice.vehicleKind)
     const initialConfig = resolveVehicleConfig(kind, direct ? direct.config : choice.vehicleConfigs?.[kind] ?? 0)
     if (kind === 'buggy' || kind === 'buggy-syn3h') await firstWorld.pieces(buggyTemplateSteps())
@@ -1213,7 +1216,10 @@ async function main(): Promise<void> {
     sessionNetwork?.finishArrivalPlacement()
     // A link's start may have been chosen before the plants were set out. They stand now, so it is asked for once more.
     if (first && linkHold) sessionNetwork?.placeAsCoverLifts()
-    if (first && linkStart.geckoVisit && linkHold?.posed) settleGeckoView(camera, environment, terrain)
+    if (first && linkHold?.posed) {
+      if (linkStart.geckoVisit) settleGeckoView(camera, environment, terrain)
+      else settleVisitLight(camera, environment)
+    }
     preparedArrival = true
     const restored = first && linkStart.orSaved(() => sessionResume?.restoreOnEntry(true) === true)
     const arrival = slot.current.body.translation()
@@ -1405,6 +1411,8 @@ async function main(): Promise<void> {
     landVehicles[idx].vehicle = v.kind
     landVehicles[idx].nose = stand?.nose
     landVehicles[idx].tail = stand?.tail
+    landVehicles[idx].under = stand ? v.restHeight() : radius
+    landVehicles[idx].top = stand?.top ?? radius
     landVehicles[idx].driving = Math.abs(v.input.x) > .03 || Math.abs(v.input.y) > .03
     landVehicles[idx].chassis = v.zorb.active ? undefined : v.body
   }
@@ -1526,6 +1534,7 @@ async function main(): Promise<void> {
     liquidCrestAt: terrain.liquidCrestAt ? (x, z) => terrain.liquidCrestAt!(x, z) : undefined,
     look: () => terrain.baseLook?.() ?? 0,
     worldKey: () => buildKey(),
+    kept: stands => shell.keepVillage(stands),
     playing: () => buildModeEnabled.value && shell.playing && !shell.transitioning && !game.input.suspended,
     // A touch-first device keeps its sticks and taps to place. A laptop with a touchscreen builds with the mouse.
     touch: () => matchMedia('(pointer: coarse)').matches,
@@ -1538,7 +1547,7 @@ async function main(): Promise<void> {
     scatterKinds: () => scatterKindsFor((terrain as { data?: TerrainData }).data ?? { trees: new Float32Array(0) }, hasGroundFlora(currentTerrainSettings().look)),
     solo: () => roomHumans() === 0,
     // Both read the world as it stands (scatter.ts, sculpt.ts); no answer before there is one.
-    treeIn: footprint => { const data = (terrain as { data?: TerrainData }).data; return !!data && treeInsideKeepOut(data, footprint) },
+    standsIn: footprint => { const data = (terrain as { data?: TerrainData }).data; return !!data && (treeInsideKeepOut(data, footprint) || makesRoom(data, footprint)) },
     pondRefusal: (x, z, r) => { const data = (terrain as { data?: TerrainData }).data; return data ? pondRefusal(data, x, z, r) : null },
     room: roomBuild,
     // The body, not the drawn vehicle: a reload has only just put it back, and the drawing follows at the next frame.

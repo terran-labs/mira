@@ -374,6 +374,14 @@ export const worldSeed = defineParam({
   default: 1, min: 1, max: 999999, step: 1, deferred: true,
 })
 
+/** Seconds from room time to the Desert families' timetable. A visitor
+ * opening a world on a ride sets it once. Later arrivals read the same
+ * value without moving the sun or any other animal's clock. */
+export const lizardOffset = defineParam<number>({
+  id: 'fauna.lizardOffset', label: 'Desert lizard clock (s)', group: 'World: Animals', scope: 'world',
+  default: 0, min: -288, max: 288, hidden: true,
+})
+
 /**
  * The world's name, kept apart from its seed so a new seed does not rename the planet, and
  * synced and saved like any world setting. It is a number until names can be typed:
