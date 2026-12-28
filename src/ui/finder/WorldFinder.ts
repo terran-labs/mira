@@ -93,10 +93,12 @@ export class WorldFinder {
       this.pressed = within(event.target)
       if (!this.pressed && this.focused) this.blur()
     }, { capture: true, signal })
-    // A completed press must not swallow a later Escape, blur or waypoint pick.
+    // A completed press must not swallow a later Escape, blur or waypoint pick. Safari takes the focus
+    // from the field after a touch's pointerup and before its click, so a touch is held until the click.
     const release = () => { this.pressed = false }
-    window.addEventListener('pointerup', release, { capture: true, signal })
+    window.addEventListener('pointerup', event => { if (event.pointerType !== 'touch') release() }, { capture: true, signal })
     window.addEventListener('pointercancel', release, { capture: true, signal })
+    window.addEventListener('click', release, { capture: true, signal })
     input.addEventListener('input', () => this.search(input.value), { signal })
     input.addEventListener('search', () => this.search(input.value), { signal })
     input.addEventListener('keydown', event => {
