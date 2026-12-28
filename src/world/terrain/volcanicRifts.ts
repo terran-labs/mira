@@ -53,14 +53,15 @@ const FLOOR = { skin: 0.9, lift: -0.25, depth: 4.5, narrow: 2.4, tears: 0.4, wal
  * Below the full ground (a phone at Medium) the floor lies at the lip and there are no walls, to save the page its
  * shader text: so the floor's whole heat filled the whole width, a bright yellow band flat as paint where the full
  * ground shows dark rock with heat far down. There the skin is thicker by `lift` instead, which costs no text: the
- * heat is even across the opening and falls off over its outer third (`edge`), and its hottest colour is `hue` of the
- * way from ember to molten, never the yellow core. `soft` is
+ * heat is even across the opening and falls off over its outer third (`edge`), and its hottest colour is ember times
+ * `cap`: an even band has no dark skin to bring its mean down, so the band itself is as dim as the full ground's
+ * rift is on the whole (at 0.3 of the way to molten it was twice as bright as that from the owner's seat). `soft` is
  * the edge's softness in pixels (half of it to either side), a pixel wider than on the full ground. `dayWall` is how
  * much of its colour the opening keeps by day outside the melt: with no wall to catch the light the crack itself
  * must be the dark thing, darker than the rock beside it. `dayGlow` is the melt's light by day against the night's
  * (0.6 on the full ground, where most of it is hidden behind the near wall): at most a dull red deep inside.
  */
-const LEAN = { lift: 0.35, soft: 1, dayWall: 0.25, dayGlow: 0.2, hue: 0.3, edge: 0.33 } as const
+const LEAN = { lift: 0.35, soft: 1, dayWall: 0.25, dayGlow: 0.2, cap: 0.3, edge: 0.33 } as const
 /**
  * Where a rift narrows its heat goes with its width: none below the first half width in metres, all of it from the
  * second. A thin end is a dark crack. Lit, the thin tail of a rift drew its corners as a lightning sign.
@@ -224,7 +225,7 @@ export function volcanicRifts(
         const hot = skin.oneMinus().clamp(0, 1).mul(streak.oneMinus()).toVar()
         // (Below the full ground the ramp stops at ember: Deep ember has no yellow, and there nothing hides the floor.)
         const floor: Signal = plated ? mix(mix(tint(RIFT.ember).mul(0.1), mix(tint(RIFT.ember), tint(RIFT.molten), 0.5), smoothstep(0, 0.3, hot)), mix(tint(RIFT.molten), tint(RIFT.core).mul(1.15), smoothstep(0.6, 1, hot)), smoothstep(0.3, 0.6, hot))
-          : mix(tint(RIFT.ember).mul(0.1), mix(tint(RIFT.ember), tint(RIFT.molten), LEAN.hue), smoothstep(0, 0.3, hot))
+          : tint(RIFT.ember).mul(mix(0.1, LEAN.cap, smoothstep(0, 0.3, hot)))
         // The walls: rock going in, black at the top and dull red further down, lit from below. How far down the eye's
         // ray meets the wall is how far in from the lip it started, against how far it slips.
         // (Measured from the nearer lip, which is not the lip the ray came in over: so the wall is brightest along the
