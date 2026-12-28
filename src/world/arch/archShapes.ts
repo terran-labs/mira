@@ -11,7 +11,7 @@ import {
   BAR_CHAMFERS, ShapeBuilder, add, anchorY, bar, clamp, cross, level, mixc, monumentColours, mul, oculusFrame, rgb, sub,
 } from '../terrain/monumentShapes'
 import {
-  ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH,
+  ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_RAMP_SLOPE,
   ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_TERRACE_TREAD, ARCH_RING_RADIUS, ARCH_RING_CENTRE,
   ARCH_RING_CENTRE_Y, ARCH_SILL_HALF_WIDTH, archOpeningOutlineTop, archRampRun, archShore, archTerraceLifts, type ArchLook, type ArchStepPlate,
 } from './contract'
@@ -76,7 +76,7 @@ export interface ArchShape {
   /** LOD0 near, LOD1, LOD2: three separate builds, never one mesh thinned. */
   readonly lods: readonly [ArchLodMesh, ArchLodMesh, ArchLodMesh]
   readonly triangles: readonly [number, number, number]
-  /** Fitted hulls around the winding band and seat, boxes for their feet, deck and ramps. */
+  /** Fitted hulls around the band and seat, boxes for level stone and straight runs, welded ramps on slopes. */
   readonly colliders: MonumentCollider[]
   readonly plates: readonly [ArchStepPlate, ArchStepPlate]
   readonly aperture: ArchAperture
@@ -294,6 +294,23 @@ function plate(k: Kit, text: string, cx: number, cy: number, z: number, side: 1 
   lay(k, strokes, size, at, lift + 0.05, n, { c: k.C.pale, gloss: 0.5 }, MARK_LETTER)
 }
 
+/** Keep the centre line's run. Where the land falls sideways, turn just the exposed part of the
+ * foot down. Check between corners too, in case a crease in the ground crosses a panel. */
+function rampFoot(g: GroundFn, half: number, z: number, end: number): number[] {
+  const panels = 8, width = 2 * half / panels
+  const drops = Array<number>(panels + 1).fill(0)
+  for (let i = 0; i < panels; i++) {
+    const x = half - i * width
+    const drop = (t: number) => Math.max(0, end - g(x - t * width, z) + 0.15)
+    const a = drop(0), b = drop(1)
+    let sag = 0
+    for (let j = 1; j < 16; j++) sag = Math.max(sag, drop(j / 16) - a - (b - a) * j / 16)
+    drops[i] = Math.max(drops[i], a + sag)
+    drops[i + 1] = Math.max(drops[i + 1], b + sag)
+  }
+  return drops
+}
+
 /** A ramp from the deck at z0 down (or up) to the ground, `dir` +1 to the front, -1 to the back. */
 function ramp(k: Kit, z0: number, dir: 1 | -1, halfWidth: number): void {
   const g = k.ground
@@ -305,7 +322,30 @@ function ramp(k: Kit, z0: number, dir: 1 | -1, halfWidth: number): void {
   const spread = 0.6 * (1 - deep)
   const section: Profile = [[-halfWidth - spread, deep], [halfWidth + spread, deep], [halfWidth, 1], [-halfWidth, 1]]
   const paint: Paint = { c: k.C.body, gloss: 0.26, course: 1 }
-  k.b.sweep([along(-1, z0), along(yEnd - 1, z1)], section, () => paint, { capEnd: true })
+  const drops = rampFoot(g, halfWidth, z1, yEnd), fall = Math.max(...drops)
+  if (fall > 0) {
+    // Take the bend out of the existing run, never past the cleared ground. A deeper corner
+    // starts turning down sooner. The buried end needs no cap or projecting skirt.
+    const toe = Math.max(4, fall / ARCH_RAMP_SLOPE)
+    const frames = [along(-1, z0)]
+    if (toe < length) frames.push(along(yEnd * (1 - toe / length) - 1, z1 - dir * toe))
+    frames.push(along(yEnd - 1, z1))
+    const profile = (foot: boolean): Profile => {
+      const base = foot ? halfWidth : halfWidth + spread
+      const bottom = Math.min(deep, -fall)
+      return [[-base, bottom], [base, bottom], ...drops.map((drop, i): P2 =>
+        [halfWidth * (1 - 2 * i / (drops.length - 1)), foot ? 1 - drop : 1])]
+    }
+    const first = k.b.idx.length, top = profile(false), foot = profile(true)
+    k.b.sweep(frames, top, () => paint, { sectionAt: i => i === frames.length - 1 ? foot : top })
+    k.seal()
+    // One solid from the same triangles. Rapier smooths the shared edges under the wheels.
+    if (k.detail === 0) k.b.solidMesh(first)
+    return
+  }
+  // The top is already buried. Keep the flared base inside that same width at the end.
+  const foot: Profile = [[-halfWidth, deep], [halfWidth, deep], [halfWidth, 1], [-halfWidth, 1]]
+  k.b.sweep([along(-1, z0), along(yEnd - 1, z1)], section, () => paint, { sectionAt: i => i ? foot : section, capEnd: true })
   k.seal()
   // One box under the ramp's top, turned about x to lie along it.
   const run = Math.hypot(yEnd, length)
@@ -543,12 +583,12 @@ function ring(k: Kit, world: ArchWorld, recipes: readonly RecipeId[], look: Arch
       // One hull per two segments, as on the landmark. The seat is tangent
       // across that full span, so the hulls cannot shave the opening.
       k.b.hulls(liner, lip, -reach, 2)
-      k.colliders.push(...k.b.fitted)
     }
   }
   const top = k.b.top
   const foot = cradles(k, world, recipes, Math.max(width, half + split))
   const terraces = footing(k, world, ARCH_DECK_HALF_WIDTH, ARCH_DECK_BACK)
+  if (k.detail === 0) k.colliders.push(...k.b.fitted)
   return { depth: t * 2, terraces, ledges: [top, 0, foot, -100] }
 }
 

@@ -6,6 +6,7 @@
  * where a causeway may reach its shore well past that, so a tree or a rock stood at its foot.
  */
 import { describe, expect, it } from 'vitest'
+import { Ray, Vector3 } from 'three/webgpu'
 import { wrapCoord } from '../../shared/wrap'
 import type { BuildPiece } from '../../src/build/playerBase'
 import { pieceInArchWay } from '../../src/world/arch/archPieces'
@@ -55,10 +56,18 @@ function built(on: ArchGround, site: ArchSite) {
   const shape = buildArchShape(0, { look: 3, designation: 'VELMORA-0417', wet: site.wet, groundDrop: sill - site.groundY, ground })
   return { shape, ground, liquid: (right: number, along: number) => on.liquidAt(...place(right, along)) - sill }
 }
-/** The top of the stone's floor at a place, over its deck: its boxes, level or lying along a ramp. -Infinity where there is none. */
+/** The top of the stone's floor over its deck, including the fitted ramp at the shore. */
 function floorAt(colliders: readonly MonumentCollider[], right: number, along: number): number {
   let top = -Infinity
   for (const c of colliders) {
+    if (c.kind === 'trimesh' && c.points && c.indices) {
+      const down = new Ray(new Vector3(right, ARCH_OPENING_HEIGHT, along), new Vector3(0, -1, 0))
+      const at = (i: number) => new Vector3().fromArray(c.points!, 3 * c.indices![i])
+      const hit = new Vector3()
+      for (let i = 0; i < c.indices.length; i += 3) {
+        if (down.intersectTriangle(at(i), at(i + 1), at(i + 2), false, hit)) top = Math.max(top, hit.y + c.p[1])
+      }
+    }
     if (c.kind !== 'box' || c.p[1] > 0 || Math.abs(right - c.p[0]) > c.h[0]) continue
     const turn = c.q ? 2 * Math.atan2(c.q[0], c.q[3]) : 0
     const off = along - (c.p[2] + Math.sin(turn) * c.h[1])
