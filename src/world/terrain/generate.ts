@@ -395,8 +395,8 @@ export interface TerrainData {
    */
   fireHistory?: FireHistory | null
   /**
-   * Where the world arch stands (#993), set by ProceduralTerrain while `world.arch` is on and
-   * absent otherwise. Never set by a pass: scenery reserves its ground (sceneryOccupancy.ts).
+   * Where the world arch stands (#993), set before player passes on a shaped world and by
+   * ProceduralTerrain otherwise. Absent when the arch is off.
    */
   worldArch?: ArchSite | null
   /** Pre-finalization Glacial road/terrain snapshot so flora RNG stays stable across workers (#1325). */
@@ -427,6 +427,8 @@ export interface GenerateOptions {
   pathTuning?: PathTuning
   /** On a shaped world, make the unshaped one too (TerrainData.made): for whoever does not already hold it. */
   made?: boolean
+  /** Find the arch on the untouched planet so the player passes hold its ground (#993). */
+  arch?: { readonly key: string; find(planet: TerrainData): ArchSite }
   /** Called as each pass finishes, and during a long one, with its name: the terrain worker reports it is still at work (#840). */
   onPass?: (name: string) => void
 }
@@ -2041,7 +2043,7 @@ function now(): number {
  * Every edit of one world starts from the same planet, so each one starts from a copy of this and
  * runs only the player's passes. One world's worth, and only once something is shaped.
  */
-let lastPlanet: { key: string; data: TerrainData } | null = null
+let lastPlanet: { key: string; data: TerrainData; arch?: { key: string; site: ArchSite } } | null = null
 /** Forget it, so the next world is generated whole (tests compare the two). */
 export function forgetPlanet(): void { lastPlanet = null }
 
@@ -2103,6 +2105,19 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
   const finish = (data: TerrainData): TerrainData => {
     if (!after.length) return complete(data, after)
     const made = options.made ? complete(structuredClone(data), []) : undefined
+    // The planet already includes the complete forest. Search a copy, since opening caves
+    // changes heights. A brush stroke never changes the site, but a new sea can.
+    const arch = options.arch
+    if (arch && lastPlanet) {
+      if (lastPlanet.arch?.key !== arch.key) {
+        const from = now()
+        const site = arch.find(made ?? complete(structuredClone(data), []))
+        lastPlanet.arch = { key: arch.key, site }
+        timings.worldArch = now() - from
+        options.onPass?.('worldArch')
+      }
+      data.worldArch = lastPlanet.arch.site
+    }
     // Closed at the edge the way the finished world is, before a brush copies one side onto the other:
     // or one stroke anywhere shifts the ground all along the edge.
     sealSeam(data)

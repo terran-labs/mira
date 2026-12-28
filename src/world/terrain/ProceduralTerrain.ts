@@ -105,7 +105,8 @@ import type { TerrainSettings } from './settings'
 import { type TerrainResult, requestTerrain } from './terrainWorkerClient'
 import type { WorkerCaves } from './caves/caveWorkerClient'
 import { type BootGround, terrainKey } from './bootTerrain'
-import { groundKey, handWork } from './handWork'
+import { archOnPlanet, archSeatKey } from '../arch/archGround'
+import { archSeaNow, groundKey, handWork, NO_HAND_WORK } from './handWork'
 import { type TerrainMaterial, createTerrainMaterial, inlandWaterFor, terrainBlendWidth } from './material'
 import { attachTerrainPbrRenderer } from './pbrTerrainPacks'
 import { LOD_FAR, LOD_NEAR, type TerrainMeshes, type TriangleStats, createTerrainMeshes } from './mesh'
@@ -113,9 +114,8 @@ import { rimRoadRadius } from './roads'
 import { alpineAscentActive, alpineAscentRoute, alpineLandscapeEnabled, alpineValleyActive, alpineValleyRoute } from './alpineValley'
 import { type WaterIn, madeGround } from './madeGround'
 import { HeightSampler, sealSeam } from './sampler'
-import { currentSculpt, type SculptStamp } from './sculpt'
-import { currentKeepOut, currentScatter } from './scatter'
-import { currentPaths, hasPaths, pathTuning, type PlayerPaths } from './playerPaths'
+import type { SculptStamp } from './sculpt'
+import { hasPaths, pathTuning, type PlayerPaths } from './playerPaths'
 import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, alpineRevision, currentTerrainSettings, isLandlocked, terrainRoadStyle, worldSeaKind } from './settings'
 
 /** The sea of a world that has none, metres: under any ground or carve. */
@@ -1242,9 +1242,14 @@ export class ProceduralTerrain implements Terrain {
     try {
       longFrames.event('terrain.generate')
       const t = performance.now()
-      this.builtKey = terrainKey(this.seed, currentTerrainSettings())
-      this.standing = groundKey(this.seed, currentTerrainSettings())
-      const data = generateTerrain(this.seed, currentTerrainSettings(), { sculpt: currentSculpt(), ...(hasPaths(currentPaths()) ? { paths: currentPaths(), pathTuning: pathTuning() } : {}), scatter: currentScatter(), scatterKeepOut: currentKeepOut(), made: !this.holdsMade(this.seed, currentTerrainSettings()) })
+      const settings = currentTerrainSettings(), work = handWork(settings)
+      this.builtKey = terrainKey(this.seed, settings, work)
+      this.standing = groundKey(this.seed, settings, work.sculpt, work.paths, work.arch ?? null)
+      const data = generateTerrain(this.seed, settings, {
+        sculpt: work.sculpt, ...(hasPaths(work.paths) ? { paths: work.paths, pathTuning: pathTuning() } : {}),
+        scatter: work.scatter, scatterKeepOut: work.keepOut, made: !this.holdsMade(this.seed, settings),
+        ...(work.arch ? { arch: archOnPlanet(work.arch) } : {}),
+      })
       if (data.made) { sealSeam(data.made); applyRealHoleOpenings(data.made) }
       this.keepMade(data, currentTerrainSettings())
       configureWorldWater(data.size, this.seed)
@@ -1987,6 +1992,7 @@ export class ProceduralTerrain implements Terrain {
     const settings = currentTerrainSettings()
     let key = terrainKey(this.seed, settings), ground = groundKey(this.seed, settings)
     this.builtKey = key
+    if (worldArch.value) this.worldArchSea = archSeaNow()
     if (token !== 0 && !this.prepared.has(key)) {
       // The worker makes one world at a time, so one is asked of it at a time (#542): brush strokes
       // in quick succession wait here, all but the newest give way, and none is timed while it queues.
@@ -1995,6 +2001,7 @@ export class ProceduralTerrain implements Terrain {
         if (superseded()) return
         this.builtKey = key = terrainKey(this.seed, settings)
         ground = groundKey(this.seed, settings)
+        if (worldArch.value) this.worldArchSea = archSeaNow()
       }
       yield this.prepare(this.seed, settings)
       if (superseded()) return
@@ -2043,7 +2050,7 @@ export class ProceduralTerrain implements Terrain {
       this.settleGround()
     }
     // A reshape of the same world is told apart from a rebuild: what it left alone stays (#542).
-    const reshaping = asked && old.seed === this.data.seed && old.size === this.data.size
+    const reshaping = asked && old.seed === this.data.seed && old.size === this.data.size && sameValue(old.worldArch ?? null, this.data.worldArch ?? null)
     // Its plants stand where they are until `standingSteps` comes to them, and are not begun anew on the way there.
     if (!reshaping || !this.fireFlora) {
       this.fireFlora?.dispose()
@@ -3242,15 +3249,10 @@ export class ProceduralTerrain implements Terrain {
     return worldArch.value ? this.data.worldArch ?? null : null
   }
 
-  /** The sea as the arch's search takes it. The setting, not the eased level: the site must not wander while the sea glides to it. */
-  private worldArchSeaNow(): ArchSea {
-    return { level: worldLavaAltitude.value as number, frozen: seaFrozen() && (worldSeaKind.value as number) === 1 }
-  }
-
   /** The place an arch was found on a world ahead of its rebuild, under everything the search reads. */
   private worldArchFound?: { key: string; site: ArchSite }
-  private static worldArchKey(recipe: string, seed: number, settings: TerrainSettings, sea: ArchSea): string {
-    return `${recipe}:${sea.level}:${sea.frozen}:${terrainKey(seed, settings)}`
+  private static worldArchKey(recipe: string, seed: number, settings: TerrainSettings, sea: ArchSea, work = handWork(settings)): string {
+    return `${archSeatKey({ recipe, sea })}:${terrainKey(seed, settings, work)}`
   }
   /**
    * Hand over the place the far view's worker found for the arch of a world about to be entered, so
@@ -3258,7 +3260,7 @@ export class ProceduralTerrain implements Terrain {
    * used only for that very world: with any other setting or sea the rebuild searches for itself.
    */
   offerWorldArch(recipe: string, seed: number, settings: TerrainSettings, sea: ArchSea, site: ArchSite): void {
-    this.worldArchFound = { key: ProceduralTerrain.worldArchKey(recipe, seed, settings, sea), site }
+    this.worldArchFound = { key: ProceduralTerrain.worldArchKey(recipe, seed, settings, sea, NO_HAND_WORK), site }
   }
   /** The ground the space bases were last built on. */
   private basesVersion = -1
@@ -3267,10 +3269,10 @@ export class ProceduralTerrain implements Terrain {
    * world last offered: the one in the far view.
    */
   get worldArchAsOffered(): boolean {
-    const found = this.worldArchFound, sea = this.worldArchSeaNow()
+    const found = this.worldArchFound, sea = archSeaNow()
     const is = (seed: number, settings: TerrainSettings): boolean =>
       found?.key === ProceduralTerrain.worldArchKey(recipeIdForLook(Math.round(settings.look)) ?? 'volcanic', seed, settings, sea)
-    return !this.pending && this.basesVersion === this.version && !realHoleTrial() && is(this.data.seed, this.data.settings) && is(this.seed, currentTerrainSettings())
+    return !this.pending && !this.data.shaped && this.basesVersion === this.version && !realHoleTrial() && is(this.data.seed, this.data.settings) && is(this.seed, currentTerrainSettings())
   }
 
   /**
@@ -3297,9 +3299,11 @@ export class ProceduralTerrain implements Terrain {
     const stands = this.worldArchSite()
     // A rebuild on its way seats the arch by the sea it finds.
     if (!stands || this.disposed || this.pending || this.replacing || this.building !== 0) return
-    const sea = this.worldArchSeaNow(), was = this.worldArchSea
+    const sea = archSeaNow(), was = this.worldArchSea
     if (was && was.level === sea.level && was.frozen === sea.frozen) return
     this.worldArchSea = sea
+    // The generator has the original ground and knows which edits the new site must hold back.
+    if (this.data.shaped) { this.reshape(); return }
     const site = this.findWorldArch(sea)
     if (site.wet !== stands.wet || site.pose.p.some((v, i) => v !== stands.pose.p[i]) || site.pose.n.some((v, i) => v !== stands.pose.n[i])) this.queueRebuild()
   }
@@ -3330,8 +3334,8 @@ export class ProceduralTerrain implements Terrain {
     const data = this.data
     this.worldArchTrees = worldArch.value ? plannedTrees(data) : null
     if (!worldArch.value) return
-    const sea = this.worldArchSea = this.worldArchSeaNow()
-    const site = data.worldArch = this.findWorldArch(sea)
+    if (!data.worldArch || !this.worldArchSea) this.worldArchSea = archSeaNow()
+    const site = data.worldArch ??= this.findWorldArch(this.worldArchSea)
     const cleared = withoutArchPlants(site, data.trees, data.treeOriginalSlots, TREE_STRIDE, data.size, wrapCoord, plantSpread)
     if (!cleared) return
     data.trees = cleared.trees

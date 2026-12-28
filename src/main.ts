@@ -1362,7 +1362,7 @@ async function main(): Promise<void> {
       // The far ground's heights, off the main thread, ahead of the crossing: from the settings the
       // switch below leaves in the registry, or the rebuild would not find them (archGround.ts).
       const work = shell.handWorkOf?.(destination.recipe, destination.seed, canonicalNameSeed(destination.recipe))
-      void (terrain as { prepare?: ProceduralTerrain['prepare'] }).prepare?.(destination.seed, archWorldSettings(destination), work)
+      void (terrain as { prepare?: ProceduralTerrain['prepare'] }).prepare?.(destination.seed, archWorldSettings(destination), work && { ...work, arch: { recipe: destination.recipe, sea: archWorldSea(destination) } })
     },
     // The rooms share one server: while this room answers, the destination's can be reached.
     open: destination => joined && sessionNetwork?.connected === true && navigator.onLine !== false && archRoom(destination) !== null,
@@ -1420,10 +1420,11 @@ async function main(): Promise<void> {
       ;(terrain as { stagedAtOnce?: boolean }).stagedAtOnce = false
     },
     // Let go before the far world is drawn, where the picture can follow and shows the very ground
-    // that stands. A private room is asked first: its friends may have changed that world.
+    // that stands. Wait for both halves of a room build, including in public rooms.
     canDriveOn: () => archSlot.arch?.canDriveOn === true,
-    asPictured: () => (terrain as { worldArchAsOffered?: boolean }).worldArchAsOffered === true,
-    asksRoom: destination => !joinedRoom || archDestinationRoom(joinedRoom, currentPlanet().id, destination.recipe)?.shared !== 'public',
+    asPictured: () => (terrain as { worldArchAsOffered?: boolean }).worldArchAsOffered === true
+      && !(sessionNetwork?.connected && roomBuild.heldWorld !== null && !roomBuild.ready(roomBuild.heldWorld)),
+    asksRoom: destination => roomBuild.live || !joinedRoom || archDestinationRoom(joinedRoom, currentPlanet().id, destination.recipe)?.shared !== 'public',
     // A ground the room changes now is built in one go, under a paused frame, as when a host changes it in play.
     driveOn: () => { archUnstage(); archSlot.arch?.driveOn() },
     // The camera stands with the held vehicle and goes through the same turn, so it has nothing to catch up on.
