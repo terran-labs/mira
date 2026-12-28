@@ -132,6 +132,7 @@ interface Built {
   /** Untrimmed redwood cards transferred by the worker for the first bake only. */
   picture?: RawMesh
   flatShadow?: THREE.BufferGeometry
+  desktopPine?: THREE.BufferGeometry
   base: THREE.BufferGeometry; detail: THREE.BufferGeometry | null; radius: number; centerY: number
   /** Tight horizontal bounding radius and vertical span at unit scale, for exact shadow-reach culling (#1193). */
   horizRadius: number; minY: number; maxY: number; top: number
@@ -179,6 +180,38 @@ function flatSprays(base: THREE.BufferGeometry): THREE.BufferGeometry {
   const flat = new THREE.BufferGeometry()
   for (const [name, attribute] of Object.entries(base.attributes)) flat.setAttribute(name, attribute)
   return flat.setIndex(out)
+}
+
+/** Give the desktop pine's single-face shoots enough width to read together
+ * on each bough. Keep the original vertices for the near tree, shadow and bake.
+ * The folded leader and wood have no displacement. */
+export function desktopPineShoots(base: THREE.BufferGeometry): THREE.BufferGeometry {
+  const p = base.getAttribute('position'), leaf = base.getAttribute('leaf')
+  const index = base.index!.array
+  const shift = new THREE.BufferAttribute(new Float32Array(p.count * 3), 3)
+  const root = new THREE.Vector3(), tip = new THREE.Vector3(), edge = new THREE.Vector3()
+  const delta = new THREE.Vector3(), along = new THREE.Vector3()
+  for (let k = 0; k < index.length; k += 3) {
+    // pineBough writes a pair of corners at the root and another at the tip.
+    const a = index[k]
+    if (leaf.getX(a) !== 1 || index[k + 1] !== a + 2 || index[k + 2] !== a + 3
+      || index[k + 3] !== a || index[k + 4] !== a + 3 || index[k + 5] !== a + 1) continue
+    root.fromBufferAttribute(p, a).lerp(edge.fromBufferAttribute(p, a + 1), 0.5)
+    tip.fromBufferAttribute(p, a + 2).lerp(edge.fromBufferAttribute(p, a + 3), 0.5)
+    along.subVectors(tip, root)
+    for (let j = 0; j < 4; j++) {
+      const end = j >= 2
+      delta.fromBufferAttribute(p, a + j).sub(end ? tip : root)
+      // Fill the fork more than the tip so the outer needles stay separate.
+      delta.multiplyScalar(end ? 0.82 : 1.25).addScaledVector(along, end ? 0.34 : -0.29)
+      shift.setXYZ(a + j, delta.x, delta.y, delta.z)
+    }
+    k += 3
+  }
+  const tree = new THREE.BufferGeometry()
+  for (const [name, attribute] of Object.entries(base.attributes)) tree.setAttribute(name, attribute)
+  tree.setIndex(base.index)
+  return tree.setAttribute('pineShoot', shift)
 }
 
 const built = new Map<boolean, Built[]>()
@@ -381,7 +414,9 @@ export class ConiferForest {
       const detail = make(v.detail ?? v.base, material, v.detail ? Math.min(n, 48) : 1, `Conifer ${i} detail`, false)
       detail.userData.coniferDetail = true
       this.hero.push(detail)
-      this.mid.push(make(v.base, material, n, `Conifer ${i} base`, false))
+      const pine = !mobile && CONIFER_VARIANTS[i].form === 'sierraPine'
+      const base = pine ? v.desktopPine ??= desktopPineShoots(v.base) : v.base
+      this.mid.push(make(base, material, n, `Conifer ${i} base`, false))
       const fir = ['fir', 'old', 'young', 'hemlock'].includes(CONIFER_VARIANTS[i].form)
       const caster = mobile && fir && n ? v.flatShadow ??= flatSprays(v.base) : v.base
       this.midShadow.push(make(caster, material, n, `Conifer ${i} base shadow`, true))
@@ -412,12 +447,21 @@ export class ConiferForest {
 
   get baked(): boolean { return !!this.impostor }
 
-  /** Bake (or reuse) the impostor atlas and build the one far draw. Call behind the cover. */
-  bake(renderer: THREE.WebGPURenderer, frame: number, prepare?: (material: THREE.MeshStandardNodeMaterial) => void, views: 2 | 3 = 3, receiveShadow = true): void {
-    if (this.impostor) return
+  /** The session's pictures serve any forest with the same key. */
+  private pictureKey(frame: number, views: 2 | 3): string {
     // The sprays texture's version is in the key: a finer atlas swapped in rebakes.
     const sprays = this.material.map!
-    const key = `${frame}:${sprays.uuid}:${sprays.version}:${this.deep ? 'deep' : 'plain'}:${views}:${this.variants.length}`
+    return `${frame}:${sprays.uuid}:${sprays.version}:${this.deep ? 'deep' : 'plain'}:${views}:${this.variants.length}`
+  }
+
+  /** True when the pictures this forest needs are painted already: `bake` then only places its trees. */
+  picturesReady(frame: number, views: 2 | 3): boolean { return impostorCache?.key === this.pictureKey(frame, views) }
+
+  /** Bake (or reuse) the impostor atlas and build the one far draw. Call behind the cover, unless `picturesReady`. */
+  bake(renderer: THREE.WebGPURenderer, frame: number, prepare?: (material: THREE.MeshStandardNodeMaterial) => void, views: 2 | 3 = 3, receiveShadow = true): void {
+    if (this.impostor) return
+    const sprays = this.material.map!
+    const key = this.pictureKey(frame, views)
     if (!impostorCache || impostorCache.key !== key) {
       impostorCache?.atlas.dispose()
       impostorCache?.material?.dispose()
@@ -475,7 +519,10 @@ export class ConiferForest {
   *warmMeshes(camera: THREE.Camera): Iterable<THREE.Mesh> {
     if (!this.warm.length) {
       const v = this.variants[0]
-      for (const [geometry, material, shadow] of [[v.base, this.material, true], [v.base, this.material, false]] as const) {
+      const passes: [THREE.BufferGeometry, THREE.Material, boolean][] = [[v.base, this.material, true], [v.base, this.material, false]]
+      const pine = this.mid.find(mesh => mesh.geometry.hasAttribute('pineShoot'))
+      if (pine) passes.push([pine.geometry, this.material, false])
+      for (const [geometry, material, shadow] of passes) {
         const mesh = new THREE.InstancedMesh(geometry, material, 1)
         mesh.name = 'Conifer warm-up'
         mesh.visible = false

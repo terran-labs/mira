@@ -68,7 +68,7 @@ export const COASTAL_GROTTO_MIN_AIR_HEADROOM = 6.5
 export type SeaCaveProfile = 'arch' | 'cleft' | 'karst-ledge' | 'terrace' | 'catenary' | 'burrow'
 
 /** Phase-1-aligned cavern semantic role (matches `CavernKind` in `cavernShape.ts`, #705). */
-export type SeaCavernKind = 'cavern' | 'through-tunnel' | 'spring-outlet'
+export type SeaCavernKind = 'cavern' | 'through-tunnel'
 
 /**
  * Extended `CavernPlacement` carried inside `data.caverns` for excavated underwater sea caves and

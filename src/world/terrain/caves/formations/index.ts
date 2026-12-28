@@ -115,6 +115,7 @@ function meshOf(g: FindGeometryData, material: THREE.Material, name: string): TH
 export class CavernWondersObject extends THREE.Group {
   readonly spring?: ReturnType<typeof mineralSpring>
   readonly levelMeshes: THREE.Mesh[] = []
+  readonly hangingRoots: Readonly<WonderBuilder['hangingRoots']>
   readonly triangles: number
   readonly drawCalls: number
   readonly level: WonderLod
@@ -136,6 +137,7 @@ export class CavernWondersObject extends THREE.Group {
     this.level = lod
     const builder = new WonderBuilder()
     const stone = buildCavernWondersGeometry(plan, lod, builder)
+    this.hangingRoots = builder.hangingRoots
     // The crystals still use the finds pipeline. Dripstone shares the vault's
     // compiled pipeline and per-draw sun, mouth sky and spring bounce.
     if (host && stone.triangles) {

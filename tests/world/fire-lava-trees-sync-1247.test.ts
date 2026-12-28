@@ -16,7 +16,7 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { initPhysics, RAPIER, groups, GROUP_ALL, GROUP_VEHICLE } from '../../src/core/physics'
 import { params, worldLavaAltitude } from '../../shared/params'
-import { scenerySpringPhysics } from '../../shared/previewParams'
+import { scenerySpringPhysics, terrainWaterwaysV2 } from '../../shared/previewParams'
 import { wrapDistance } from '../../shared/wrap'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
@@ -26,7 +26,7 @@ import { forEachAstraSolidTrunkNear } from '../../src/world/terrain/astraFloraPh
 import { plantChainContact } from '../../src/world/terrain/plantChain'
 import { plantedSolidWithin } from '../../src/world/terrain/plantedSolids'
 import { buildFireFloraPhysics } from '../../src/world/terrain/fireFlora/FireFlora'
-import { FIRE_BANK_MARGIN, fireSites, type FireSite } from '../../src/world/terrain/fireFlora/layout'
+import { FIRE_BANK_MARGIN, fireBaseGround, fireSites, type FireSite } from '../../src/world/terrain/fireFlora/layout'
 import { grow as growFire, species as fireSpecies } from '../../src/world/terrain/fireFlora/plants'
 import { plantGround } from '../../tools/lib/plantGround'
 import { sharedTerrain } from './sharedTerrain'
@@ -36,6 +36,7 @@ beforeAll(initPhysics)
 afterEach(() => {
   params.set(scenerySpringPhysics.def.id, scenerySpringPhysics.def.default)
   params.set(plantChainContact.def.id, plantChainContact.def.default)
+  params.set(terrainWaterwaysV2.def.id, terrainWaterwaysV2.def.default)
   params.set(worldLavaAltitude.def.id, worldLavaAltitude.def.default)
   applyPlanet('volcanic', 1)
   snapSeaLevel()
@@ -98,6 +99,28 @@ describe('Fire lava-level flora sync and collider parity (#1247)', () => {
         expect(lateJoiner, `seed ${seed} late joiner at sea=${sea} must match host at sea=0`).toEqual(hostAtZero)
       }
     }
+  })
+
+  // Bug: the game keeps one sampler and gives it each new world's ground. The lava it had worked out for the first Fire
+  // stayed with it, so after a change of world the host's plants kept clear of lava that was no longer there, stood in
+  // the lava that was, and a friend who came in afterwards had other plants.
+  it('plans the forest of the world it is now on after a change of world', () => {
+    const world = (seed: number) => {
+      applyPlanet('volcanic', seed); snapSeaLevel()
+      // With the older river banks, the lava of a river asks for the ground under it each time.
+      params.set(terrainWaterwaysV2.def.id, 0)
+      return sharedTerrain(seed, currentTerrainSettings())
+    }
+    const plan = (sampler: HeightSampler) => { const { liquid, banks } = fireBaseGround(sampler); return fireSites(sampler, liquid, banks, FIRE_BANK_MARGIN) }
+    const host = new HeightSampler(world(1)), first = plan(host), { liquid } = fireBaseGround(host)
+    const rivers = host.data.lava.rivers.flatMap(r => r.points), lava = () => rivers.map(p => liquid(p.x, p.z)), before = lava()
+    const next = world(7)
+    host.data = next
+    const moved = plan(host)
+    expect(moved).not.toEqual(first)
+    expect(moved).toEqual(plan(new HeightSampler(next)))
+    // Whoever still holds the first world's lava reads the first world, not the ground the sampler has moved on to.
+    expect(lava()).toEqual(before)
   })
 
   it('removes trunk and spring colliders when rising lava hides Fire plants and restores them when lava drops', () => {

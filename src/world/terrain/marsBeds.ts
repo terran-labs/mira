@@ -9,6 +9,9 @@ import type { OutcropArchetype, TerrainOutcropping } from './TerrainOutcroppings
 // Leave room for a foreground cliff even if all other silhouettes are visible.
 export const MARS_SITE_LIMIT = 14
 export const MARS_SKIRT = -0.26
+// Fallen stones encode a 0 to 16 metre offset in the lower 15 bits of
+// the wall and apron bytes. Standing cap rock always has wall >= 0.9.
+export const SCREE_UNITS_PER_METRE = 2048
 
 // Wind-cut shoulders wrap into a narrow keel at the top of a yardang.
 const beds = [
@@ -52,21 +55,26 @@ function unitSphereTemplate(detail: number): SphereTemplate {
   return tpl
 }
 
-/**
- * Sculpt one wind-worn stratified Martian sandstone scree boulder on a smooth merged icosphere.
- * Keeps genuine geological shoulders and bedding ribs while staying strictly below the art-style
- * flatness ceiling (docs/ART-STYLE.md section 3: zero flat-faceted polygonal wedges).
- */
-export function buildMarsScreeBoulderGeometry(seed: number, index: number, detail = 2): THREE.BufferGeometry {
-  const tpl = unitSphereTemplate(detail)
+const screeDip = (seed: number, index: number) =>
+  (20 + 40 * hash2(index, 914, seed) / 0x100000000) * Math.PI / 180
+
+// A tumbled stone has its own bedding plane. The same fracture must survive a change of detail.
+export function buildMarsScreeBoulderGeometry(seed: number, index: number, detail = 2, large = true): THREE.BufferGeometry {
+  // Resolve the chipped lip on the large foreground stones. Broaden that
+  // same lip slightly on the coarser mesh so it still spans several vertices.
+  const near = detail === 2 && large
+  const tpl = unitSphereTemplate(near ? 3 : 1)
+  const lip = near ? 0.20 : 0.28
   const rand = (k: number) => hash2(index, 910 + k, seed) / 0x100000000
   const ax = 0.90 + 0.24 * rand(1)
   const ay = 0.86 + 0.14 * rand(2)
   const az = 0.82 + 0.20 * rand(3)
-  const dip = (rand(4) - 0.5) * 0.42
+  const dip = screeDip(seed, index)
   const cd = Math.cos(dip), sd = Math.sin(dip)
   const p1 = tau * rand(5), p2 = tau * rand(6), p3 = tau * rand(7)
   const p4 = tau * rand(8), p5 = tau * rand(9), p6 = tau * rand(10)
+  const split = (rand(11) - 0.5) * 0.6
+  const end = rand(12) < 0.5 ? -1 : 1
 
   const verts = new Float32Array(tpl.positions.length)
   for (let i = 0; i < tpl.positions.length; i += 3) {
@@ -74,14 +82,20 @@ export function buildMarsScreeBoulderGeometry(seed: number, index: number, detai
     // Tilted bedding coordinate so subtle strata shoulders wrap across tumbled boulders.
     const by = uy * cd + ux * sd
     const bx = ux * cd - uy * sd
-    // Keep worst-case harmonic curvature strictly positive (max sum of A*k^2 < 0.85) so no
-    // random phase alignment can create a flat inflection patch on any seed (rockFlatness < 3%).
     const lobe = 1.0
       + 0.105 * Math.sin(bx * 1.65 + p1) * Math.cos(uz * 1.45 + by * 1.05 + p2)
       + 0.058 * Math.sin(by * 1.95 + bx * 1.65 + p3)
       + 0.034 * Math.cos(uz * 2.1 - bx * 1.75 + p4)
     const strata = 0.015 * Math.sin(by * 3.8 + 0.3 * Math.sin(bx * 1.6 + p5) + p6)
-    const rad = Math.max(0.68, lobe + strata)
+    let rad = lobe + strata
+    if (large) {
+      // One side of the upper bed broke away. Round the lip and wear a bite
+      // into the end of the joint without cutting a plane through the crown.
+      const joint = bx - split + 0.12 * Math.sin(uz * 4 + p3)
+      const step = smoothstep(-lip, lip, joint) * smoothstep(0.18, 0.76, by)
+      const notch = Math.exp(-5 * joint * joint - 6 * (by - 0.46) ** 2) * Math.max(0, end * uz)
+      rad -= 0.17 * step + 0.25 * notch
+    }
     // Tuck only the buried lower hemisphere so the exposed crown keeps genuine rounded curvature.
     const sy = uy < 0 ? uy * 0.55 : uy
     verts[i] = ux * ax * rad
@@ -277,10 +291,13 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
     yaw: number,
     detail: number,
     boulderIndex: number,
+    large: boolean,
     surfaceAt: (lx: number, lz: number) => number,
     strataPhase: number,
   ) {
-    const boulder = buildMarsScreeBoulderGeometry(seed, boulderIndex, detail)
+    const boulder = buildMarsScreeBoulderGeometry(seed, boulderIndex, detail, large)
+    const dip = screeDip(seed, boulderIndex)
+    const dx = Math.sin(dip), dy = Math.cos(dip) - 1
     const bPos = boulder.getAttribute('position')
     const bIdx = boulder.index!.array
     const c = Math.cos(yaw), s = Math.sin(yaw)
@@ -305,12 +322,15 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
       const py = baseY + ly0 / site.sy
       const localSand = surfaceAt(px, pz)
       const aboveFrac = smoothstep(-0.08, 0.24, (py - localSand) / Math.max(hLocal, 1e-4))
-      // Smooth collar transition: buried foot adopts sand/dust response; body carries rock strata.
+      // The shader adds this offset to world Y. Rotate the plane in metres
+      // before yaw, even below the sand. Resetting the phase at the collar
+      // squeezed several beds into a single triangle along the contact.
       const light = 0.84 + 0.16 * aboveFrac
-      const wall = aboveFrac
-      const cover = aboveFrac
-      const bedOffset = cover >= 0.99 ? strataPhase : (1 - cover) * 0.65
-      point(px, py, pz, light, wall, bedOffset, cover)
+      const offset = 7 + 2 * strataPhase + lx0 * dx + ly0 * dy
+      // Bare stone (w = 1) with y below the summit range uses y,z as
+      // a 15-bit height. A single byte would quantize fine beds to 6 cm.
+      const code = THREE.MathUtils.clamp(Math.round(offset * SCREE_UNITS_PER_METRE), 0, 32767)
+      point(px, py, pz, light, (code >> 8) / 255, (code & 255) / 255, 1)
     }
     for (let k = 0; k < bIdx.length; k++) indices.push(first + bIdx[k])
     boulder.dispose()
@@ -349,7 +369,7 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
     close(0, n)
 
     // Scatter sculpted wind-worn sandstone boulders down the two yardang chutes.
-    const boulderCount = [8, 4, 0, 0][lod]
+    const boulderCount = lod < 2 ? 8 : 0
     for (let i = 0; i < boulderCount; i++) {
       const rand = (j: number) => hash2(i, j, seed) / 0x100000000
       const big = i < 4
@@ -362,7 +382,7 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
       const yaw = a + rand(4) * tau
       const bh = span * (0.42 + 0.24 * rand(5))
       const detail = lod === 0 && big ? 2 : 1
-      emitScreeBoulder(x, z, span, bh, yaw, detail, i, ground, 0.2 + 0.5 * rand(6))
+      emitScreeBoulder(x, z, span, bh, yaw, detail, i, big, ground, 0.2 + 0.5 * rand(6))
     }
   } else {
     const unit = (i: number) => hash2(i, 84, seed) / 0x100000000
@@ -623,7 +643,7 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
       return Math.max(s.land, s.y)
     }
 
-    const boulderTotal = lod === 0 ? 16 : lod === 1 ? 6 : 0
+    const boulderTotal = lod < 2 ? 16 : 0
     for (let i = 0; i < boulderTotal; i++) {
       const rand = (k: number) => hash2(i, 820 + k, seed) / 0x100000000
       const hero = i < 6
@@ -643,7 +663,7 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
       const yaw = angle + (rand(5) - 0.5) * tau
       const detail = lod === 0 && hero ? 2 : 1
       const strataPhase = 0.15 + 0.65 * rand(6)
-      emitScreeBoulder(toLocalX(hx), toLocalZ(hz), bRadius, bHeight, yaw, detail, i, apronHeightAtLocal, strataPhase)
+      emitScreeBoulder(toLocalX(hx), toLocalZ(hz), bRadius, bHeight, yaw, detail, i, hero, apronHeightAtLocal, strataPhase)
     }
   }
 

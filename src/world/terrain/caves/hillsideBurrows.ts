@@ -687,7 +687,7 @@ export function attachCavernNetworkEnhancements(
   survey = false,
 ): void {
   if (isPreSierraSavedAlpine(data.settings)) return
-  if (c.realHole || c.shelter || c.kind === 'burrow' || c.kind === 'spring-outlet') return
+  if (c.realHole || c.shelter || c.kind === 'burrow') return
   const isVolcano = isVolcanoChamber(c)
   const isThrough = Boolean(c.through)
   const dry = data.settings.dry > 0
