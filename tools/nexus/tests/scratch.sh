@@ -30,8 +30,8 @@ t = open(sys.argv[1], 'rb').read(); open(sys.argv[2], 'wb').write(t.replace(sys.
 PY
 # Sound, and its first lines name a commit that our clone has. What is in it is somebody's only copy.
 LC_ALL=C sed "1,/^$/s/^[0-9a-f]\{40\} /$C /" "$B/only.bundle" > "$B/forged.bundle"
-# One that builds on what we have: git makes it from differences to that.
-G checkout -q -b thin; { cat "$M/big"; echo a line more; } > "$H/big"; mv "$H/big" "$M/big"; G commit -q -a -m thin; G bundle create -q "$B/thin.bundle" work..thin; G checkout -q -
+# One that builds on what we have: git makes it from differences to that. It is large, because a small one stays two weeks.
+G checkout -q -b thin; { cat "$M/big"; head -c 60000 /dev/urandom; } > "$H/big"; mv "$H/big" "$M/big"; G commit -q -a -m thin; G bundle create -q "$B/thin.bundle" work..thin; G checkout -q -
 G tag -a -m 'a tag of a commit' v-one work; G bundle create -q "$B/tagged.bundle" v-one
 queue keep --by thread-two bundles/kept.bundle -- 'another copy was removed on its word' > /dev/null
 job waiting 1 'tar -xf ~/bundles/waits.tgz ~/bundles/quick.tgz; for n in 1 2; do tar -xf ~/bundles/begins-$n.tgz; done'; echo 'tar -xf $HOME/bundles/late.tgz; ls ~/mira-wt.noindex/came' > "$H/late.sh"; echo '{"upto": 9999999999, "used": {}}' > "$Q/scratch.json"; job done 0 'bash ~/late.sh'; touch -t 203001010000 "$Q/done/0.json"
@@ -94,7 +94,7 @@ sha256 = t.nexus_keep.sha256
 def hashed(f):
     for n, name in enumerate(('hand-hashed/work.pack', 'bundles/hashed.bundle')):
         if str(f).endswith(name):
-            (t.ROOT / f'waiting/{40 + n}.json').write_text(json.dumps({'args': ['x', 'y', '--', f'cat ~/{"mira-out/" * (not n)}{name}']}))
+            (t.ROOT / f'waiting/{40 + n}.json').write_text(json.dumps({'id': str(40 + n), 'added': 1, 'needs': [], 'args': ['x', 'y', '--', f'cat ~/{"mira-out/" * (not n)}{name}']}))
             if n:
                 os.symlink(t.HOME / 'bundles/by-link.tgz', t.HOME / 'lane/current')
                 (t.HOME / 'lane/run.sh').write_text('tar -xf ~/bundles/by-script.tgz')

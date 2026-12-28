@@ -571,22 +571,22 @@ checkout of the commit:
     bash tools/nexus/tests/gate.sh "$PWD/tools/nexus/nexus-queue.py"    # ends GATE TEST PASS 18/18
     bash tools/nexus/tests/alone-release.sh "$PWD/tools/nexus/nexus-queue.py"  # ends ALONE RELEASE TEST PASS 15/15
     bash tools/nexus/tests/space.sh "$PWD/tools/nexus/nexus-queue.py"   # ends SPACE TEST PASS 49/49
-    bash tools/nexus/tests/tidy.sh "$PWD/tools/nexus/nexus-queue.py"    # ends TIDY TEST PASS 90/90
+    bash tools/nexus/tests/tidy.sh "$PWD/tools/nexus/nexus-queue.py"    # ends TIDY TEST PASS 96/96
     bash tools/nexus/tests/moved.sh "$PWD/tools/nexus/nexus-queue.py"   # ends MOVED TEST PASS 13/13
-    bash tools/nexus/tests/scratch.sh "$PWD/tools/nexus/nexus-queue.py" # ends SCRATCH TEST PASS 38/38
-    bash tools/nexus/tests/thin.sh "$PWD/tools/nexus/nexus-queue.py"    # ends THIN TEST PASS 96/96
+    bash tools/nexus/tests/scratch.sh "$PWD/tools/nexus/nexus-queue.py" # ends SCRATCH TEST PASS 64/64
+    bash tools/nexus/tests/thin.sh "$PWD/tools/nexus/nexus-queue.py"    # ends THIN TEST PASS 97/97
     bash tools/nexus/tests/fast.sh "$PWD/tools/nexus/nexus-queue.py"    # ends FAST TEST PASS 12/12
     bash tools/nexus/tests/pair.sh "$PWD/tools/nexus/nexus-queue.py"    # ends PAIR TEST PASS 13/13
     bash tools/nexus/tests/stale.sh "$PWD/tools/nexus/nexus-queue.py"   # ends STALE TEST PASS 20/20
     bash tools/nexus/tests/age.sh "$PWD/tools/nexus/nexus-queue.py"     # ends AGE TEST PASS 9/9
     bash tools/nexus/tests/away.sh "$PWD/tools/nexus/nexus-queue.py"    # ends AWAY TEST PASS 38/38
-    bash tools/nexus/tests/short.sh "$PWD/tools/nexus/nexus-queue.py"   # ends SHORT TEST PASS 12/12
+    bash tools/nexus/tests/short.sh "$PWD/tools/nexus/nexus-queue.py"   # ends SHORT TEST PASS 13/13
     bash tools/nexus/tests/metal.sh "$PWD/tools/nexus/nexus-queue.py"   # ends METAL TEST PASS 23/23
     bash tools/nexus/tests/fetch.sh "$PWD/tools/nexus/nexus-queue.py"   # ends FETCH TEST PASS 3/3
     bash tools/nexus/tests/strays.sh "$PWD/tools/nexus/nexus-queue.py"  # ends STRAYS TEST PASS
     bash tools/nexus/tests/result.sh "$PWD/tools/nexus/nexus-queue.py"  # ends RESULT TEST PASS
-    bash tools/nexus/tests/limit.sh "$PWD/tools/nexus/nexus-queue.py"   # ends LIMIT TEST PASS 5/5
-    bash tools/nexus/tests/film.sh  "$PWD/tools/nexus/nexus-queue.py"   # ends FILM TEST PASS 4/4
+    bash tools/nexus/tests/limit.sh "$PWD/tools/nexus/nexus-queue.py"   # ends LIMIT TEST PASS 6/6
+    bash tools/nexus/tests/film.sh  "$PWD/tools/nexus/nexus-queue.py"   # ends FILM TEST PASS 5/5
     bash tools/nexus/tests/all.sh   "$PWD/tools/nexus/nexus-queue.py"   # ends ALL TEST PASS 49/49 on Nexus, 44/44 elsewhere; its seven refuse to run alone
 
 Then ship the commit to Nexus (`nexus-ship.sh` on the host, `nexus-fetch.sh` there) and install it:
