@@ -38,9 +38,33 @@ free(50, 100, 32.5, 298); ok('what runs may write counts on both', s.stops(['run
 free(50, 100, 31, 298); ok('and so does the room that it takes to begin again', s.stops() == '' and 'on the disk of our home folder, and 32 have to be' in s.stops(stopped=True))
 heard = []; s.news('', 0, 0, heard.append); free(20, 100, 137, 298); s.TOLD.unlink(); s.news('', 0, 0, heard.append); free(50, 100, 137, 298); s.news('', 0, 0, heard.append); s.TOLD.unlink()
 ok('who is told hears of the one that is closest to its limit, before it is reached', [x['line'].split('. Ours')[0] for x in heard] == ['NEXUS SPACE LOW: 31.0 of 298 GiB are free on the disk of our home folder, and under 30 no new job starts', 'NEXUS SPACE LOW: 20.0 of 100 GiB are free on the disk of the queue, and under 15 no new job starts'])
-(h / 'free').write_text(''); ok('numbers that are not there yet are no room', 'cannot be read' in s.stops())
+for text in ('', '52', '52 100 0', '52 100 137 298 9', '52 100 137 298 9 9', 'nan 100', '52 100 nan 298', '52 100 inf inf', '52 100 137 0', '0 0', '-1 100', '101 100', 'many 100'):
+    (h / 'free').write_text(text); ok(f'numbers that cannot be right are no room: "{text}"', 'cannot be read' in s.stops())
+def raised(free_gib, percent): s.SETTINGS.write_text(json.dumps({'free_gib': free_gib, 'free_percent': percent}))
+def past(running=(), **more): return s.stops(running, stopped=True, need=s.by_itself, **more)
+raised(290, 100); free(50, 100, 137, 298); ok('a hold by hand stops the jobs, and by itself each disk has room', 'and 100 have to be' in s.stops() and past(['suite']) == '')
+free(16.9, 100, 137, 298); ok('past the hold the disk of the queue still needs its 15 and the 2 to begin again', 'on the disk of the queue, and 17 have to be' in past())
+free(50, 100, 31.9, 298); ok('and the shared one its 30 and those 2', 'on the disk of our home folder, and 32 have to be' in past())
+free(50, 100, 33.5, 298); ok('and room for what runs', past(['run']) == '' and 'the 2 that run may still write 2, and 32 have to stay free' in past(['run', 'capture']))
+free(50, 100, 137, 298); home(139); ok('and our home folder its limit', '138 is the most' in past()); home(100, ago=5 * 3600); ok('and a measurement', 'was last measured at' in past(up=601)); home(100)
+raised(20, 10); free(50, 100, 23, 298); ok('limits that somebody lowered count past a hold as well', past() == ''); s.SETTINGS.unlink()
 given = s.os.environ.pop('NEXUS_FREE_FOR_TEST'); one = s.disks(); q = s.ROOT; s.ROOT = pathlib.Path('/dev'); two = s.disks(); s.ROOT = q; s.os.environ['NEXUS_FREE_FOR_TEST'] = given
 ok('what is free is asked of each disk once: here of one, and of two when the queue lies elsewhere', [x[2] for x in one] == [''] and one[0][1] > 1 and [x[2] for x in two] == [' on the disk of the queue', ' on the disk of our home folder'] and two[1][1] == one[0][1])
+real, asked, ruled = s.os.statvfs, [], s.limits
+def second_fails(p):
+    asked.append(p)
+    if len(asked) > 1: raise OSError('the second disk does not answer')
+    return real(p)
+del s.os.environ['NEXUS_FREE_FOR_TEST']; s.ROOT = pathlib.Path('/dev'); s.limits = lambda: {**s.LIMITS, 'free_gib': 0, 'free_percent': 0}
+s.os.statvfs = second_fails; why = s.stops(); s.os.statvfs = real; ok('an error of the second disk stops the jobs although the first one answers', 'the second disk does not answer' in why and len(asked) == 2)
+(h / 'gone').symlink_to(h / 'no-such-disk'); (h / 'file').write_text('x'); (h / 'loop').symlink_to(h / 'loop')
+for name in ('gone', 'file', 'loop', 'nothing-at-all'):
+    s.ROOT = h / name; ok(f'a queue that is no folder stops them although our home folder has room: {name}', 'cannot be read' in s.stops())
+(h / 'closed' / 'q').mkdir(parents=True); (h / 'closed').chmod(0); s.ROOT = h / 'closed' / 'q'; ok('and one that nobody may look at', 'cannot be read' in s.stops()); (h / 'closed').chmod(0o700)
+ok('a Mac that only takes work has no queue, and is asked for its free space alone', s.stops(up=9999, queue=False) == '' and [x[2] for x in s.disks(queue=False)] == [''])
+s.ROOT = q; s.limits = ruled; s.os.environ['NEXUS_FREE_FOR_TEST'] = given
+for name in ('gone', 'file', 'loop'): (h / name).unlink()
+(h / 'closed' / 'q').rmdir(); (h / 'closed').rmdir()
 free(200); home(141); ok('nothing starts while our home folder holds more than its limit', s.stops() == 'our home folder holds 141 GiB, and 140 is the most')
 home(139); ok('and not again before it is well under it', s.stops() == '' and '138 is the most' in s.stops(stopped=True))
 home(100, ago=5 * 3600); ok('a measurement of five hours ago counts as none, after the worker had ten minutes for a new one', s.stops(up=60) == '' and 'was last measured at' in s.stops(up=601))
@@ -64,7 +88,7 @@ for text in ('{"free_gib": ', '[]', '{"free_gib": "many"}'):
     s.SETTINGS.write_text(text); ok(f'nothing starts while they cannot be read: {text}', 'cannot be read' in s.stops())
     s.news(s.stops(), 0, 0, lambda row: None)
 s.SETTINGS.unlink(); s.TOLD.unlink(); (h / 'free').unlink(); ok('nor while nobody can say what is free', 'cannot be read' in s.stops())
-s.SIZES.unlink(); free(200); q = s.ROOT; s.ROOT = h / 'elsewhere'; ok('a machine without a queue is asked only for its free space', s.stops(up=9999) == ''); s.ROOT = q
+s.SIZES.unlink(); free(200)
 PY
 cat "$H/rule.txt" | grep '^ok\|^FAIL\|Error'; T=$((T + $(grep -c '^ok\|^FAIL' "$H/rule.txt"))); F=$((F + $(grep -c '^FAIL\|Error' "$H/rule.txt")))
 
@@ -133,6 +157,17 @@ rm "$Q/keep.jsonl"; cp "$H/whole.py" "$H/mira-runner/nexus-queue.py"; queue spac
 rm -f "$Q"/done/*; echo '32.5 298' > "$H/free"; for n in 1 2 3 4 5 6; do J many$n 3; done; export NEXUS_FAST_SLOTS=4
 ( for _ in $(seq 60); do ls "$Q/running" | grep -c many; sleep 0.25; done > "$H/many.txt"; seen '[ "$(ls "$Q/done" | grep -c many)" = 6 ]'; queue drain ) & queue work --hours 0.02 --memory 40 > "$H/many.log"; wait
 ok 'so many start together as there is room for what all of them may write' '[ "$(sort -n "$H/many.txt" | tail -1)" = 3 ] && [ "$(ls "$Q/done" | grep -c many)" = 6 ]'
+
+# The queue is held by hand for the suite of a release. `space quiet` lets a job past that, but not past a disk that turns out short after it was said, nor
+# past one that nobody can measure. `space pass` does. Nothing else starts before the hold is over.
+rm -f "$Q"/done/*; echo '52 100 137 298' > "$H/free"; queue space set free_gib=290 free_percent=100 -- held, a test > /dev/null; for n in plain forced; do J $n 0; done; J shared 0 suite release/beta-2
+queue space quiet shared the coordinator, a test > "$H/quiet.txt"; queue space quiet shared > "$H/quiet-no.txt"; echo '52 100 29 298' > "$H/free"; left() { ls "$Q/waiting" | tr '\n' ' '; }
+( sleep 6; left > "$H/q1.txt"; queue space pass forced the coordinator, a test > /dev/null; seen '[ -e "$Q/done/forced.json" ]'; echo '52 100 137' > "$H/free"; sleep 5; left > "$H/q2.txt"
+  echo '52 100 137 298' > "$H/free"; seen '[ -e "$Q/done/shared.json" ]'; sleep 3; left > "$H/q3.txt"; queue space set free_gib=30 free_percent=15 -- the hold is over > /dev/null; seen '[ -e "$Q/done/plain.json" ]'; queue drain ) & queue work --hours 0.03 --memory 40 > "$H/quiet.log"; wait
+ok 'a job is let past a hold with a word, and not without one' 'grep -q "^shared starts past a hold by hand, but not while a disk is really short, when its turn comes" "$H/quiet.txt" && grep -q "space quiet <job id> <whose word>" "$H/quiet-no.txt"'
+ok 'it does not start when the shared disk is short by then, a release neither' '[ "$(cat "$H/q1.txt")" = "forced.json plain.json shared.json " ]'
+ok 'nor while the disks cannot be measured, and only a pass goes past both' '[ "$(cat "$H/q2.txt")" = "plain.json shared.json " ] && [ "$(rc forced)" = 0 ]'
+ok 'with room on both disks it runs while the hold goes on, and the others when that is over' '[ "$(cat "$H/q3.txt")" = "plain.json " ] && [ "$(rc shared) $(rc plain)" = "0 0" ]'
 
 # A cleaning that fails or hangs does not harm a job, and the worker ends the one that hangs. It is a hang after 2 seconds here.
 sed -i '' 's/^TIDY_LIMIT_S = 1800/TIDY_LIMIT_S = 2/' "$H/mira-runner/nexus-queue.py"; echo '200 298' > "$H/free"

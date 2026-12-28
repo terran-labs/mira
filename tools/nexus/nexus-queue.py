@@ -1324,9 +1324,15 @@ def quiet_for(now):
     return f"the suite of {suite['branch']} has the machine to itself, for {RELEASE_QUIET_S / 60:.0f} minutes at most" if suite else ''
 
 
-def may_pass(job, why, short):
+def may_pass(job, why, short, kinds, up):
     """Whether this job starts although the line is held: by the cores or the load (`why`), because the disk is `short`, or by both."""
-    return (not why or may_pass_gate(job)) and (not short or bool(job.get('space')))
+    return (not why or may_pass_gate(job)) and (not short or may_pass_space(job, kinds, up))
+
+
+def may_pass_space(job, kinds, up):
+    """With a `space pass` always. With a `space quiet` only past limits that somebody raised to hold the queue: each disk still needs what it needs
+    by itself, with what the running `kinds` may write and what it takes to begin again, and it has to be measured."""
+    return bool(job.get('space')) or bool(job.get('quiet')) and not nexus_space.stops(kinds, stopped=True, up=up, need=nexus_space.by_itself)
 
 
 def may_pass_gate(job):
@@ -1550,10 +1556,11 @@ def work(hours, memory):
             written = folders_in_use()
             order = [j for j in order if writes_to(j) not in written]  # it goes when the one that writes there has ended, and holds up nobody till then
             (by, why), quiet = holds(box), quiet_for(now)
-            short = nexus_space.stops(stopped=bool(short), up=time.time() - begun)
+            up = time.time() - begun
+            short = nexus_space.stops(stopped=bool(short), up=up)
             nexus_space.news(short, len(kinds), len(order), append_end)
             # Those that could start now. One that the gate holds as well would only take the box from a measurement.
-            release = [j for j in order if rank(j, accept)[0][0] == 0 and may_pass(j, why, short)]
+            release = [j for j in order if rank(j, accept)[0][0] == 0 and may_pass(j, why, short, kinds, up)]
             for jid, (job, child, log, _) in list(live.items()):
                 if alone(job) and release:  # a release does not wait for a measurement: it runs again later
                     os.killpg(child.pid, signal.SIGTERM)
@@ -1587,7 +1594,7 @@ def work(hours, memory):
                     order, line = ([j for j in some if rank(j, accept)[0][0] == 0 and not alone(j)] for some in (order, line))
                     cost_next = None
                 if why or short:
-                    order = [j for j in order if may_pass(j, why, short)][:1]
+                    order = [j for j in order if may_pass(j, why, short, kinds, up)][:1]
             elif gate:
                 print(f"[queue {time.strftime('%H:%M:%S')}] clear after {(time.time() - gate['since']) / 60:.0f} minutes held: jobs start again", flush=True)
                 gate = None
@@ -1671,7 +1678,7 @@ def work(hours, memory):
                     if fits != 'yes':
                         ahead = True
                         continue
-                if nexus_space.stops(kinds) and not job.get('space'):
+                if nexus_space.stops(kinds) and not may_pass_space(job, kinds, up):
                     break  # those that run may still write as much as is left: the next one starts when one of them has ended
                 if not start(job, accept, kinds, fresh, past=why):
                     continue  # dropped a moment ago, or skipped as stale
@@ -1685,7 +1692,7 @@ def work(hours, memory):
             # gate holds. Nothing starts here while a cost run runs or waits for the box to empty.
             if not cost_next and 'cost' not in kinds and load_now() <= LOAD_LIMIT:
                 for job in line:
-                    if (short or nexus_space.stops(kinds)) and not job.get('space'):
+                    if (short or nexus_space.stops(kinds)) and not may_pass_space(job, kinds, up):
                         continue
                     if kinds.count('fast') >= (FAST_SLOTS if load_now() <= FAST_MORE_LOAD else min(FAST_SLOTS, 1)) or sum(GIB[k] for k in kinds) + GIB['fast'] > memory:
                         break
@@ -1775,14 +1782,14 @@ elif what == 'release' and rest:
     print(f'{rest[0]} is a release\'s: it starts at {time.strftime("%H:%M", time.localtime(job["added"] + RELEASE_WAITS_S))} at the latest, or when no other suite runs after that')
 elif what == 'keep':
     nexus_keep.main(rest)
-elif what == 'space' and rest[:1] == ['pass']:
+elif what == 'space' and rest[:1] in (['pass'], ['quiet']):
     if not rest[2:]:
-        sys.exit('say which job, and on whose word: space pass <job id> <whose word>')
+        sys.exit(f'say which job, and on whose word: space {rest[0]} <job id> <whose word>')
     waiting_job(rest[1])
-    if not change(rest[1], space=' '.join(rest[2:])):
+    if not change(rest[1], **{'space' if rest[0] == 'pass' else 'quiet': ' '.join(rest[2:])}):
         waiting_job(rest[1])  # it has started or ended, and this says so and ends
         sys.exit(f'somebody else was changing {rest[1]} at that moment, so nothing was changed. Try again')
-    print(f'{rest[1]} starts however short the disk is, when its turn comes')
+    print(f'{rest[1]} starts {"however short the disk is" if rest[0] == "pass" else "past a hold by hand, but not while a disk is really short"}, when its turn comes')
 elif what == 'space':
     nexus_space.main(rest, [slot_kind(j) for j in jobs(RUNNING) if 'type' in j])
 elif what in ('accept', 'urgent', 'away', 'operator', 'closed'):

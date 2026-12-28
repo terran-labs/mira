@@ -5,17 +5,20 @@ asked that it never comes to that again.
   nexus-queue.py space set <limit>=<number>... -- <whose word>      change limits of this machine. They stand in ~/mira-runner/limits.json
   nexus-queue.py space tell <thread id>                             who hears it when the jobs stop, and when they go on
   nexus-queue.py space disk <folder>                                the folder on a disk of our own in which our folders may lie as well
-  nexus-queue.py space pass <job id> <whose word>                   let this one job start all the same
+  nexus-queue.py space pass <job id> <whose word>                   let this one job start all the same, however short the disk is
+  nexus-queue.py space quiet <job id> <whose word>                  let it start past limits that somebody raised to hold the queue, but only while
+                                                                    each disk has the room that it needs by itself. A script takes this one
 
 A new job starts only while so much of the disk is free, whoever fills it: `free_gib`, or `free_percent` of a disk so small that this is less.
 That goes for the disk of the queue and, when our home folder lies on another one, for that as well. What runs already may still write, so WRITES
 of each counts as gone. And it starts only while our home folder holds no more than `home_gib`, all of it, whoever put it there. When nothing can be measured, that counts as too much; a single folder that nobody may open is named and counts
-as nothing. The jobs that run finish, and those that wait keep their places.
+as nothing. A queue that is not there, such as a link to a disk that is gone, is no room either. The jobs that run finish, and those that wait keep their places.
 
 nexus-tidy.py cleans after every job and when this stops them. It never removes what it has a reason to keep, whatever the limits say: when
 the rest is too much, the jobs stay stopped, and the thread named with `tell` hears it at once, with the sizes. Then somebody clears something
 by hand, raises a limit, or lets one job through."""
 import json
+import math
 import os
 import subprocess
 import time
@@ -79,21 +82,28 @@ def lies(name):
     return real if real.is_dir() and real in [home / name for home in homes()] else None
 
 
-def disks():
+def disks(queue=True):
     """[(GiB free to us, GiB in all, which one), ...]: the disk of the queue, where nearly all is written, and that of our home folder when it is
     another one. Since 28 December 2026 the queue of Nexus lies on a disk of our own, but what a job writes for the moment (~/.tmp) still goes to the
-    one that we share with others, and that one must not run full either. While there is one disk it needs no name. In this script's own test a
-    file says the numbers, those of the queue first."""
+    one that we share with others, and that one must not run full either. While there is one disk it needs no name. On a Mac that only takes work
+    from a queue elsewhere `queue` is False, and our home folder alone is asked. Whatever cannot be right is an error, and so no room. In this
+    script's own test a file says the numbers, those of the queue first."""
+    if queue:
+        os.scandir(ROOT).close()  # an error when it is no folder, or a link to a disk that is gone
     given = os.environ.get('NEXUS_FREE_FOR_TEST')
     if given:
-        said = iter(map(float, Path(given).read_text().split()))
-        found = list(zip(said, said))
-        if not found:
-            raise ValueError('it says nothing')
+        said = [float(x) for x in Path(given).read_text().split()]
+        if len(said) not in (2, 4):
+            raise ValueError(f'{len(said)} numbers')
+        found = list(zip(said[::2], said[1::2]))
     else:
         found = []
-        for s in map(os.statvfs, {os.stat(p).st_dev: p for p in (ROOT if ROOT.is_dir() else HOME, HOME)}.values()):
+        for p in {os.stat(p).st_dev: p for p in ([ROOT, HOME] if queue else [HOME])}.values():
+            s = os.statvfs(p)
             found.append((s.f_bavail * s.f_frsize / 2**30, s.f_blocks * s.f_frsize / 2**30))
+    for free, total in found:
+        if not (0 <= free <= total < math.inf and total > 0):  # a number that is none fails every comparison
+            raise ValueError(f'{free} of {total} GiB cannot be')
     names = [' on the disk of the queue', ' on the disk of our home folder'] if len(found) > 1 else ['']
     return [(free, total, name) for (free, total), name in zip(found, names)]
 
@@ -101,6 +111,11 @@ def disks():
 def least(total, most=None):
     most = most or limits()
     return min(most['free_gib'], most['free_percent'] / 100 * total)
+
+
+def by_itself(total):
+    """What this disk needs when nobody holds the queue by hand with higher limits."""
+    return min(least(total), least(total, LIMITS))
 
 
 def by_hand(total):
@@ -118,16 +133,16 @@ def sizes():
         return {}
 
 
-def stops(running=(), stopped=False, up=0):
-    """Why no new job may start beside those of the kinds in `running`, or ''. `stopped` says that it was so a moment ago, and `up` for how many
-    seconds the worker has been there."""
+def stops(running=(), stopped=False, up=0, queue=True, need=least):
+    """Why no new job may start beside those of the kinds in `running`, or ''. `stopped` says that it was so a moment ago, `up` for how many seconds
+    the worker has been there, `queue` is as in disks(), and `need` says what a disk must have free: least, or by_itself past a hold by hand."""
     better = AGAIN_GIB if stopped else 0
     try:
-        there, most, known = disks(), limits()['home_gib'], sizes()
+        there, most, known = disks(queue), limits()['home_gib'], sizes()
         for free, total, which in there:
-            if free < least(total) + better:
-                return f'{free:.1f} of {total:.0f} GiB are free{which}, and {least(total) + better:.0f} have to be{by_hand(total)}'
-        if ROOT.is_dir():  # where there is no queue, our home folder is somebody's own as well, and nobody measures it
+            if free < need(total) + better:
+                return f'{free:.1f} of {total:.0f} GiB are free{which}, and {need(total) + better:.0f} have to be{by_hand(total)}'
+        if queue:  # where there is no queue, our home folder is somebody's own as well, and nobody measures it
             if time.time() - known.get('at', 0) < KNOWN_S:
                 if known['home'] > most - better:
                     return f"our home folder holds {known['home']:.0f} GiB, and {most - better:.0f} is the most"
@@ -135,8 +150,8 @@ def stops(running=(), stopped=False, up=0):
                 return 'our home folder ' + (f"was last measured at {time.strftime('%H:%M on %d %B', time.localtime(known['at']))}, and that is too long ago" if known else 'has never been measured')
         writes = sum(WRITES[k] for k in running)
         for free, total, which in there:  # nobody knows which of the two a job will fill, so each has to have room for all of it
-            if running and free - writes < least(total) + better:
-                return f'{free:.1f} of {total:.0f} GiB are free{which}, the {len(running)} that run may still write {writes}, and {least(total) + better:.0f} have to stay free{by_hand(total)}'
+            if running and free - writes < need(total) + better:
+                return f'{free:.1f} of {total:.0f} GiB are free{which}, the {len(running)} that run may still write {writes}, and {need(total) + better:.0f} have to stay free{by_hand(total)}'
     except (OSError, ValueError, KeyError, TypeError) as e:
         return f'what is free, or the limit for it, cannot be read ({type(e).__name__} {e})'
     return ''
@@ -268,7 +283,7 @@ def show(running=()):
 
 
 def main(args, running=()):
-    """Everything but `pass`, which is about a job and so the queue's."""
+    """Everything but `pass` and `quiet`, which are about a job and so the queue's."""
     if not args:
         return show(running)
     if args[0] == 'tell' and len(args) == 2 and len(args[1]) >= 8:

@@ -426,7 +426,7 @@ def main(host, take, hours, most):
             timing = (PLACE / 'timing').exists() and time.time() - (PLACE / 'timing').stat().st_mtime < TIMING_S
             load = load_now()
             why = ('it takes no more' if ending else 'nothing starts beside a timing run' if timing else 'nothing starts on battery power' if on_battery()
-                   else f'nothing starts while the load is above {LOAD}, it is {load:.0f}' if load > LOAD else nexus_space.stops([j.kind for j in live]))
+                   else f'nothing starts while the load is above {LOAD}, it is {load:.0f}' if load > LOAD else nexus_space.stops([j.kind for j in live], queue=False))
             able = [k for k in fits(take, len(live), 100) if k != 'captures' or time.time() > rest]
             may = able and not why and time.time() > empty and not unsent
             if why:

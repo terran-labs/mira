@@ -160,7 +160,8 @@ hears it with the sizes, and somebody decides:
     python3 ~/mira-runner/nexus-queue.py space                                          # free, ours by size, limits, who is told
     python3 ~/mira-runner/nexus-queue.py space set home_gib=100 -- <whose word>         # each machine has limits of its own
     python3 ~/mira-runner/nexus-queue.py space tell <thread id>
-    python3 ~/mira-runner/nexus-queue.py space pass <job id> <whose word>               # this one job starts all the same
+    python3 ~/mira-runner/nexus-queue.py space pass <job id> <whose word>               # this one job starts all the same, however short the disk is
+    python3 ~/mira-runner/nexus-queue.py space quiet <job id> <whose word>              # and this one past a hold by hand, not past a short disk
 
 Whoever raises `free_gib` to hold the queue for a while says why behind the `--`: everybody who asks why nothing starts then reads those words, and not
 that the disk is full.
