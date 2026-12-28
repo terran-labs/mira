@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { worldLavaAltitude, worldSeed } from '../../shared/params'
 import { MEET_ROOM_SOFT_CAP } from '../../shared/publicRooms'
 import { wrapDistance } from '../../shared/wrap'
-import { canonicalSeed, joinRoom } from '../../src/core/publicWorlds'
+import { joinRoom } from '../../src/core/publicWorlds'
 import { applyStartWorld } from '../../src/core/startWorld'
 import { roomWsUrl } from '../../src/net'
 import { mayHold } from '../../src/ui/TapToBegin'
@@ -24,9 +24,10 @@ it('sends a fresh Cyber invite through public Mars assignment with Standard thru
   expect(mayHold('?' + query, false)).toBe(false)
   expect(link.direct).toEqual({ planet: 'ares', vehicle: 'cyber', config: 0 })
   expect(cyberBuildFor(link.direct!.config).hasThrusters).toBe(true)
-  expect(applyStartWorld(query, null).source).toBe('link')
+  const drawnSeed = 319639
+  expect(applyStartWorld(query, null, () => drawnSeed).source).toBe('link')
   expect(currentPlanet().id).toBe('ares')
-  expect(worldSeed.value).toBe(canonicalSeed('ares'))
+  expect(worldSeed.value).toBe(drawnSeed)
   vi.stubGlobal('location', { protocol: 'https:', host: 'mira.cc' })
   const { room } = joinRoom('lobby', currentPlanet().id)
   const route = new URL(roomWsUrl(room, null, null, link.asks))

@@ -9,7 +9,7 @@
 import type { SliceStep } from '../../../core/sliced'
 import type { TerrainData } from '../generate'
 import { type CavernVolume, cavernVolumeSteps, nearestCavern, nearVoxel } from './cavernVolume'
-import { adoptRealHoleState, realHoleState } from './realHoles'
+import { adoptRealHoleState, realHoleState, type SerializedRealHoleState } from './realHoles'
 
 /** Metres to a voxel: 1 at full detail, 2 at the far level. */
 export type CaveVoxel = 1 | 2
@@ -25,6 +25,14 @@ export type CaveMessage = { caves: number; world: string } & (
 )
 /** The page has no more use for request `caves`. */
 export interface CavesOver { kind: 'cavesOver'; caves: number }
+
+/** On a reload the page already has the ground. Its openings live in a separate weak map. */
+export interface CavesFromPage {
+  kind: 'cavesFromPage'
+  caves: number
+  ground: TerrainData
+  holes?: SerializedRealHoleState
+}
 
 /** A vehicle is on its way to this cave: mesh it at full detail. */
 export interface CaveFull { kind: 'caveFull'; caves: number; index: number }
@@ -65,6 +73,15 @@ export class CaveJob {
   private spoke = 0
 
   constructor(private readonly post: (message: CaveMessage, transfer?: Transferable[]) => void) {}
+
+  fromPage({ caves, ground, holes }: CavesFromPage): void {
+    this.end()
+    if (holes) adoptRealHoleState(ground, holes)
+    const world = 'reload:' + caves
+    // The page has the far level in hand. Wait for a vehicle to request the first close one.
+    this.now = { caves, world, ground, full: [], far: [] }
+    this.post({ caves, world, working: true })
+  }
 
   /** Mesh every cave of `ground` at the far level, the one nearest the start first. */
   start(caves: number, world: string, ground: TerrainData): void {

@@ -16,6 +16,8 @@ Domain rules for vehicle geometry, shading, cockpits, anchors, tires, physics, a
 - **Generic liquid FX:** never gate splashes, tyre spray, wakes, ripples, wet sheen, or liquid audio on vehicle kind names or fixed wheel counts. Derive them from `Vehicle.getWaterWheels`, collider bounds, mass, beam, wet footprint, and `liquidAir` (`tests/water/vehicle-water-fx.test.ts`).
 - **Non-violent physics-only rule:** never move, reset, or respawn a player's vehicle because of where they drove. `Vehicle.uprightRescue` never fires in or over liquid, every vehicle leaves water and lava under its own power, and broken-state safety nets log as bugs (`src/core/rescueLog.ts`, `tests/vehicles2/no-reset.test.ts`).
 
+Lava counts as off the hill in King of the Hill. Never hop a human driver to a bot pad. Only explicit player controls (Flip or Zorb) or physical forces such as a grapple, tow cord or portal may help. Log a fall below the world, tunnelling or a non-finite pose as a bug whenever a safety net fires.
+
 ## Previews, filming, and validation
 
 - Major cockpit or vehicle transform morph reworks publish 3 visual previews (`publish_preview` with `variantSet`) for owner sign-off.
