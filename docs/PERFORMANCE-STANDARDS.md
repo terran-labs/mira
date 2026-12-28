@@ -726,6 +726,8 @@ colliders when the camera or a moving body approaches. Calls without a camera bu
 
 The terrain worker builds the great hall (#1383) with the near cave and transfers its
 stone, separate collision mesh and floor shading. The stone shares the dripstone draw.
+On Medium the worker splits twelve spans on the curtain's broad face. The extra
+384 triangles use the existing rock material and vertex layout.
 At an ordinary landing outside the hall's reach there is no hall wait. On an arrival
 near a hall the cover can wait up to two seconds alongside the existing settle step.
 A late reply waits until the hall is out of sight or beyond 60 m and the vehicle is
