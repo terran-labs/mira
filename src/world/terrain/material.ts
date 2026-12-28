@@ -4178,14 +4178,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const naturalLand = glacialPaved ? smoothstep(0, 1, aboveSea).mul(float(1).sub(glacialPaved)) : null
       // How steep the snow finds the land. Near the camera the land's own slope is read from the atlas. Far off, one
       // drawn triangle can climb from level land to well up a cliff, and snow kept on its lower half stands up the wall as a
-      // row of teeth: there a steep triangle is a cliff over all of itself (#1441). A phone up to High has only that part.
+      // row of teeth: there a steep triangle is a cliff over all of itself (#1441). Only a steep one: begun lower, a gentle
+      // foot's snow line breaks into tiles. A phone up to High has only that part.
       glacialSlope = naturalLand ? Fn(() => {
         const s = float(terrainSlope).toVar()
         const face = vec3(p.dFdx()).cross(vec3(p.dFdy())).toVar()
         const tilt = float(1).sub(face.y.abs().div(face.length().max(1e-9))).toVar()
         If(naturalLand.greaterThan(0.001), () => {
           if (clipmap && !leanMobile) If(s.greaterThan(0.01).and(s.lessThan(0.92)), () => { s.assign(mix(s, clipmap.nativeSlope(p.xz), clipmap.native)) })
-          s.assign(max(s, tilt.mul(smoothstep(0.18, 0.34, tilt)).mul(smoothstep(60, 140, camDist))))
+          s.assign(max(s, tilt.mul(smoothstep(0.34, 0.50, tilt)).mul(smoothstep(60, 140, camDist))))
         })
         return s
       })().toVar() : terrainSlope
