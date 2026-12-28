@@ -657,20 +657,15 @@ const LINK_POSE_EASE = 1.1, LINK_POSE_NEAR = 0.1
 const clamp = THREE.MathUtils.clamp
 
 type CameraTerrain = Pick<Terrain, 'heightAt' | 'liquidHeightAt'> & Partial<Pick<Terrain, 'liquidKindAt' | 'viewHeightAt' | 'supportBelow' | 'hasLava' | 'isInsideCavernAt'>>
-/**
- * Whether third-person Orbit clearance may let the lens dip below liquid (#777):
- * true only when `water.underwater` is enabled and either the vehicle is a Hovercraft in active
- * Sub mode (`wingsOpen`) or the target's center is genuinely submerged at least 0.35 m below the
- * liquid surface (avoiding wave-trough chatter on floating hulls). Surface-floating vehicles
- * (Hovercraft in Hover mode inside a sea grotto, floating Buggy/Cyber/Jet, or vehicles on a shore
- * beside water) treat the water surface as a floor so pitching upward to view a cave ceiling or
- * sky never dunks the lens underwater.
- */
+/** Manual upward orbit over water can cross the surface (#1455). Ordinary
+ * follow still ignores wave troughs shallower than 0.35 m (#777). Lava
+ * permission is checked separately at every liquid sample. */
 export function allowsUnderwaterLens(
   terrain: CameraTerrain,
   target: { x: number; y: number; z: number },
   vehicle?: CameraVehicle | null,
   underwaterEnabled = Boolean(waterUnderwater.value),
+  lookingUp = false,
 ): boolean {
   if (!underwaterEnabled) return false
   if (vehicle?.kind === 'hovercraft' && vehicle.wingsOpen) return true
@@ -678,6 +673,7 @@ export function allowsUnderwaterLens(
   if (terrain.liquidKindAt && kind !== 'water' && !(vehicle?.subLavaCamera && kind === 'lava')) return false
   const liqY = terrain.liquidHeightAt?.(target.x, target.z)
   if (liqY == null || !Number.isFinite(liqY)) return false
+  if (lookingUp && kind === 'water') return true
   return target.y <= liqY - 0.35
 }
 function cameraIgnoresLiquid(terrain: CameraTerrain, subLava = false, underwater = Boolean(waterUnderwater.value)): boolean {
@@ -1876,7 +1872,7 @@ export class ChaseCamera implements System {
     const armRadius = rigidCurve.value ? chaseRadius(this.terrain.size) : Infinity
     placeCurvedCamera(target.position, this.desired, armRadius)
     const clearance = camClearance.value
-    const allowUnderwater = allowsUnderwaterLens(this.terrain, target.position, vehicle)
+    const allowUnderwater = allowsUnderwaterLens(this.terrain, target.position, vehicle, waterUnderwater.value, this.lookingUp)
     const wantedLift = unified
       ? smartArmLift(this.terrain, this.game.world, this.pivot, this.desired, clearance, camMaxArmLift.value, 0.2, subLava, vehicle?.body, allowUnderwater)
       : armLift(this.terrain, this.pivot, this.desired, clearance, 10, 0.2, subLava, false, allowUnderwater)
@@ -2443,7 +2439,7 @@ export class ChaseCamera implements System {
     const subLava = Boolean(vehicle?.subLavaCamera)
     const allowUnderwater = mode === CAMERA_MODE.roam
       ? Boolean(waterUnderwater.value)
-      : allowsUnderwaterLens(this.terrain, target.position, vehicle)
+      : allowsUnderwaterLens(this.terrain, target.position, vehicle, waterUnderwater.value, this.lookingUp)
     // A vehicle leaving the water (or lava for Omega, #477): how much of a breach it is in, for the pitch and the lens below.
     let breach = 0
     if (!first && mode !== CAMERA_MODE.roam && waterUnderwater.value && this.terrain.liquidHeightAt) {

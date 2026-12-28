@@ -15,7 +15,7 @@ afterEach(() => {
 
 const dt = 1 / 60
 const degrees = Math.PI / 180
-const scenes = ['flat', 'cave', 'bank', 'water'] as const
+const scenes = ['flat', 'cave', 'bank', 'water', 'deep water', 'lava'] as const
 type Scene = typeof scenes[number]
 
 function sweep(scene: Scene, driving: boolean, kind: 'buggy' | 'cyber' | 'omega' = 'buggy', config = 0) {
@@ -24,12 +24,15 @@ function sweep(scene: Scene, driving: boolean, kind: 'buggy' | 'cyber' | 'omega'
   Object.assign(game, { camera })
   const slope = scene === 'bank' ? 35 * degrees : 0
   const rot = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -slope)
-  const floor = (z: number) => Math.tan(slope) * z
+  const bed = scene === 'deep water' || scene === 'lava' ? -24 : scene === 'water' || scene === 'cave' ? -2 : 0
+  const floor = (z: number) => bed + Math.tan(slope) * z
   terrain.heightAt = (_, z) => floor(z)
   const rock = (shape: RAPIER.ColliderDesc) => world.createCollider(shape.setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
-  rock(RAPIER.ColliderDesc.cuboid(100, 1, 150).setRotation(rot).setTranslation(0, -1 / Math.cos(slope), 0))
-  const water = scene === 'water' || scene === 'cave' ? 0.5 : -Infinity
-  terrain.liquidHeightAt = () => water
+  rock(RAPIER.ColliderDesc.cuboid(100, 1, 150).setRotation(rot).setTranslation(0, bed - 1 / Math.cos(slope), 0))
+  const surface = bed < 0 ? 0.5 : -Infinity
+  terrain.liquidHeightAt = () => surface
+  terrain.liquidKindAt = () => scene === 'lava' ? 'lava' : bed < 0 ? 'water' : null
+  terrain.hasLava = () => scene === 'lava'
   if (scene === 'cave') {
     // A pool under a low ceiling. The scalar grid sees the hill over the cave.
     terrain.isInsideEnclosureAt = () => true
@@ -44,6 +47,7 @@ function sweep(scene: Scene, driving: boolean, kind: 'buggy' | 'cyber' | 'omega'
   const forward = new THREE.Vector3()
   const drag = (angle: number) => chase.look(0, -10 * angle / camSensitivity.value)
   let pitch = 0, initial = 0, frame = 0
+  let lowest = Infinity
   function step() {
     if (frame++) at.addScaledVector(velocity, dt)
     v.object.position.copy(at)
@@ -55,7 +59,8 @@ function sweep(scene: Scene, driving: boolean, kind: 'buggy' | 'cyber' | 'omega'
     relative.subVectors(eye, at)
     const r = camera.near * nearCornerFactor(camera.fov, camera.aspect)
     const label = 'frame ' + frame + ' relative eye ' + relative.toArray()
-    expect(eye.y - r, label).toBeGreaterThanOrEqual(Math.max(water, floor(eye.z)) - 1e-4)
+    lowest = Math.min(lowest, eye.y)
+    expect(eye.y - r, label).toBeGreaterThanOrEqual((scene === 'lava' ? surface : floor(eye.z)) - 1e-4)
     const hit = world.intersectionWithShape(eye, camera.quaternion, new RAPIER.Ball(r - 1e-4), RAPIER.QueryFilterFlags.EXCLUDE_SENSORS)
     expect(hit, label).toBeNull()
     // The visual tail, including the hitch, can extend past the solid colliders.
@@ -72,6 +77,7 @@ function sweep(scene: Scene, driving: boolean, kind: 'buggy' | 'cyber' | 'omega'
   try {
     chase.setVehicle(v)
     pitch = step()
+    expect(eye.y).toBeGreaterThan(surface)
     initial = relative.z
     for (let i = 1; i <= 75; i++) {
       drag(1)
@@ -82,7 +88,8 @@ function sweep(scene: Scene, driving: boolean, kind: 'buggy' | 'cyber' | 'omega'
     }
     for (let i = 0; i < 60; i++) pitch = step()
     expect(pitch).toBeCloseTo(75, 0)
-    if (scene !== 'bank') {
+    if (bed < 0 && scene !== 'lava') expect(lowest).toBeLessThan(surface)
+    if (scene !== 'bank' && scene !== 'deep water') {
       expect(relative.z).toBeLessThan(initial)
       expect(relative.y).toBeGreaterThan(vehicleRoofTop(v))
     }
@@ -90,10 +97,12 @@ function sweep(scene: Scene, driving: boolean, kind: 'buggy' | 'cyber' | 'omega'
     velocity.set(0, 0, -6).applyQuaternion(rot)
     for (let i = 0; i < (camAutoDelay.value + 2) / dt; i++) pitch = step()
     expect(pitch).toBeCloseTo(75, 0)
-    if (scene === 'flat') {
+    if (scene === 'deep water') expect(eye.y).toBeLessThan(surface)
+    if (scene === 'flat' || scene === 'deep water') {
       for (let i = 0; i < 95; i++) { drag(-1); step() }
       for (let i = 0; i < (camAutoDelay.value + 4) / dt; i++) pitch = step()
       expect(Math.abs(pitch)).toBeLessThan(1)
+      expect(eye.y).toBeGreaterThan(surface)
     }
   } finally {
     chase.dispose()
