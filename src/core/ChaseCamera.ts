@@ -2593,6 +2593,7 @@ export class ChaseCamera implements System {
     this.keepLinkLine()
     const wantedRoll = camGyro.value && (flight || first) ? this.euler.setFromQuaternion(target.quaternion, 'YXZ').z : 0
     const rate = first ? camRideRotation.value : THREE.MathUtils.lerp(camRotationClose.value, camRotationFar.value, clamp(distance * 0.04, 0, 1))
+    const previousPitch = this.shownPitch
     if (reset || vehicle?.camSmooth === false) {
       this.shownYaw = this.yaw
       this.shownPitch = this.pitch
@@ -2610,6 +2611,9 @@ export class ChaseCamera implements System {
         if (Math.abs(wantedRoll) < 1e-6 && Math.abs(this.shownRoll) < 1e-6) this.shownRoll = 0
       }
     }
+    // The escape angle is stored relative to the view. Keep the last
+    // physical boom angle as the spring's starting point while pivoting.
+    if (this.lookingUp) this.escapePitch += previousPitch - this.shownPitch
     if (this.pitch <= 0 && this.shownPitch < 1e-5) this.lookingUp = false
     if (Math.abs(this.shownYaw) > Math.PI * 4) {
       const turns = Math.round(this.shownYaw / (Math.PI * 2)) * Math.PI * 2
