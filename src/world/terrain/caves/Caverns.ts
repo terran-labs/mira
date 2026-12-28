@@ -44,6 +44,7 @@ import { LOOK_GLACIAL } from '../glacialFields'
 import { createCaveFindMaterial, planCaveFinds } from './caveFinds'
 import { COARSE_TILE, CaveSurface } from './caveSurface'
 import { overlapsColumn, waitForHalls } from './formations/hallArrival'
+import type { HallVolume } from './formations/hallStone'
 import { type CavernWondersPlan, CavernWondersObject, caveDripstoneDensity, planCavernWonders } from './formations'
 import { springStandIn } from './mineralSpring'
 import { terrainCavityAO, terrainClipmap } from '../../../../shared/previewParams'
@@ -776,8 +777,7 @@ export class Caverns implements System {
     this.findsEntered = NaN
     this.lateWait = 0
     this.pendingFar.length = 0
-    this.redo = []
-    this.redoing = null
+    this.cancelRedo()
     this.farWork = this.farNow = null
     this.dropPendingBuild()
     for (const entry of this.held.keys()) this.letGo(entry)
@@ -1430,17 +1430,30 @@ export class Caverns implements System {
   }
 
   /** Caverns to make again since a stroke moved their ground, with what stands there until then. */
-  private redo: { entry: CavernEntry | null; placement: CavernPlacement }[] = []
-  private redoing: { entry: CavernEntry | null; placement: CavernPlacement; stepper: CavernVolumeStepper } | null = null
+  private redo: {
+    entry: CavernEntry | null
+    placement: CavernPlacement
+    stepper?: CavernVolumeStepper
+    release?: () => void
+    replacement?: { volume: HallVolume; surface: CaveSurface }
+  }[] = []
+
+  private cancelRedo(): void {
+    for (const job of this.redo) {
+      job.release?.()
+      job.replacement?.surface.remove()
+    }
+    this.redo.length = 0
+  }
 
   /** True while a cavern whose ground moved is still being made again. */
-  get remaking(): boolean { return this.redoing !== null || this.redo.length > 0 }
+  get remaking(): boolean { return this.redo.length > 0 }
 
   /** False: make all of them. */
   private keepUnchanged(changed: GroundTiles): boolean {
     if (this.pendingFar.length || this.farWork || !this.sawUpdate) return false
     const data = this.sampler.data
-    const waiting = new Set([...this.redo, ...(this.redoing ? [this.redoing] : [])].map(r => r.entry))
+    const waiting = new Set(this.redo.map(r => r.entry))
     const old = new Set(this.entries), redo: typeof this.redo = []
     for (const c of data.caverns ?? []) {
       const entry = [...old].find(e => e.placement.centreX === c.centreX && e.placement.centreZ === c.centreZ) ?? null
@@ -1449,25 +1462,54 @@ export class Caverns implements System {
       if (!still) redo.push({ entry, placement: c })
     }
     for (const entry of old) { this.entries.splice(this.entries.indexOf(entry), 1); this.removeEntry(entry) }
+    this.cancelRedo()
     this.redo = redo
-    this.redoing = null
     this.hasVolcanoChamber = (data.caverns ?? []).some(c => isVolcanoChamber(c) || (c.volcanicGlow ?? 0) > 0)
     return true
   }
 
   /** The next few milliseconds of the caverns to make again; each takes the old one's place on the frame it is done. */
   private stepRedo(): void {
-    if (!this.redoing) {
-      // The worker meshes the caves of a ground it carved: those are taken as they come (#904).
-      const at = this.redo.findIndex(r => !this.isComing(r.placement))
-      if (at < 0) return
-      const [next] = this.redo.splice(at, 1)
-      this.redoing = { ...next, stepper: createCavernVolumeStepper(this.sampler.data, next.placement, 2) }
-    }
-    const volume = this.fromWorker?.take(this.sampler.data, this.redoing.placement) ?? this.redoing.stepper.step(NON_URGENT_SLICE_BUDGET_MS)
+    if (!this.redo.length) return
+    const data = this.sampler.data, worker = this.fromWorker
+    // The distant reply has no columns. While waiting for their replacement,
+    // keep the old hall intact and let other caves take their turns.
+    const index = this.redo.findIndex(job => {
+      const { entry, placement } = job
+      if (this.isComing(placement)) return false
+      if (!this.lazyNear || !entry?.wonders?.hasColumns) {
+        job.replacement?.surface.remove()
+        job.replacement = undefined
+        return true
+      }
+      const staged = job.replacement?.volume.hall
+      if (staged && !worker?.matches(placement, staged)) {
+        job.replacement!.surface.remove()
+        job.replacement = undefined
+        job.release?.()
+        job.release = undefined
+      }
+      job.release ??= worker?.holdForEdit(data, placement)
+      if (!job.replacement) {
+        const full = job.release && worker?.takeFull(data, placement)
+        if (!full) {
+          if (worker?.expectsFull(data, placement)) return false
+          // A failed worker leaves only the ordinary rock. Never remove
+          // the player's solid hall underneath them to install that fallback.
+          return !entry.wonders.visible && !this.occupied(entry, this.driverX, this.driverZ)
+        }
+        job.replacement = { volume: full, surface: new CaveSurface(this.world, full.collider, entry.colX, entry.colZ) }
+      }
+      const stone = job.replacement.volume.hall
+      return !stone || !overlapsColumn(stone, this.driverX - entry.colX, this.driverZ - entry.colZ)
+    })
+    if (index < 0) return
+    const redo = this.redo[index], { entry, placement } = redo
+    if (redo.replacement && !redo.replacement.surface.step(NON_URGENT_SLICE_BUDGET_MS)) return
+    const volume = worker?.take(data, placement) ?? (redo.stepper ??= createCavernVolumeStepper(data, placement, 2)).step(NON_URGENT_SLICE_BUDGET_MS)
     if (!volume) return
-    const { entry, placement } = this.redoing
-    this.redoing = null
+    redo.release?.()
+    this.redo.splice(index, 1)
     const made = this.addFarEntry(placement, volume)
     const at = entry ? this.entries.indexOf(entry) : -1
     if (entry && at >= 0) {
@@ -1475,6 +1517,10 @@ export class Caverns implements System {
       this.entries[at] = made
       made.sun = entry.sun
       this.removeEntry(entry)
+      if (redo.replacement) {
+        const { volume, surface } = redo.replacement
+        this.attachNear(made, volume, planCavernWonders(data, placement, volume), entry.colX, entry.colZ, false, undefined, null, surface)
+      }
     }
     this.settlePendingFar()
   }
