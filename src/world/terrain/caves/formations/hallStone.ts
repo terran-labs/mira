@@ -82,7 +82,7 @@ export function growHallStone(data: TerrainData, c: CavernPlacement, volume: Cav
   return {
     bounds, lod, density, positions, normals, indices, speleothems, hangingRoots: bd.hangingRoots,
     solid: hall.solid, feet: hall.feet,
-    sand: hallSand(c, plan.rock, hallVault(c), hall.feet.concat(hall.floor.debris)),
+    sand: hallSand(c, plan.rock, hallVault(c), hall.apronRim, hall.feet.slice(1).concat(hall.floor.debris)),
     rockData: new Float32Array(bd.rockData), fill: new Float32Array(bd.fill), mouth: new Float32Array(bd.mouth),
   }
 }

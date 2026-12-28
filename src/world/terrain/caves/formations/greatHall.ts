@@ -103,6 +103,7 @@ export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: Biome
     [0.34, 1.13], [0.4, 0.95], [0.61, 0.86], [0.69, 0.64],
     [0.83, 0.61], [0.94, 0.53], [1, 0.4], [0.965, 0.22],
   ]
+  let apronRim: number[] = []
   function grow(p: Site, radius: number, length: number, kind: 'mass' | 'shaft' | 'floor' | 'drop' | 'straw') {
     const cp = bd.checkpoint()
     const mass = kind === 'mass', column = mass || kind === 'shaft'
@@ -187,6 +188,8 @@ export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: Biome
       }
     }
     if (verticesReachClearLane(c, bd.pos, cp.pos)) return fail()
+    // The first ring is buried. The next follows the sand just above the join.
+    if (mass) apronRim = bd.pos.slice(cp.pos + n * 3, cp.pos + n * 6)
     if (!down) surface.rings(bd, cp.pos, n, rows, floor, p.x, p.z)
     return true
   }
@@ -312,6 +315,6 @@ export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: Biome
   const floorStart = bd.checkpoint()
   const floor = buildHallFloor(bd, c, pal, lod, sample, hall, focus, joint, sign)
   surface.floor(bd, floorStart.pos, floorStart.idx)
-  return { pillars, focus, joint, pleats, pairs, gaps, straws, width, grown, floor,
+  return { pillars, focus, joint, pleats, pairs, gaps, straws, width, grown, floor, apronRim,
     triangles: (bd.idx.length - group.idx) / 3, solid: surface.mesh(), feet: surface.feet }
 }

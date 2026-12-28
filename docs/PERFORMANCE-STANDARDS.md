@@ -637,6 +637,13 @@ During play, caverns prepare their far meshes with the world and build their nea
 colliders when the camera or a moving body approaches. Calls without a camera build eagerly
 (`#151`, 13 December 2026; `Caverns.ts`).
 
+The terrain worker builds the great hall (#1383) with the near cave and transfers its
+stone, separate collision mesh and floor shading. The stone shares the dripstone draw.
+At an ordinary landing outside the hall's reach there is no hall wait. On an arrival
+near a hall the cover can wait up to two seconds alongside the existing settle step.
+A late reply waits until the hall is out of sight or beyond 60 m and the vehicle is
+clear before the columns and their collision appear together.
+
 Cave mineral finds (#724, 15 December 2026; `caveFinds.ts`) replace the #662 shard scatter: two to
 five finds a cave (`FINDS_PER_CAVE`), one draw a cave in one shared pipeline (`cave-finds`, warmed
 with the cave materials through `Caverns.precompileMeshes`), built with the cave's near detail.

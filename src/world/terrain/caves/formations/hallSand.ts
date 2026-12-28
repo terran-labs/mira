@@ -9,35 +9,29 @@ function falloff(t: number) {
   return t <= 0 ? 1 : t >= 1 ? 0 : 1 - t * t * (3 - 2 * t)
 }
 
-/** Paint the existing floor in the worker. A damp streak can cross a turning
- * circle without putting a raised lip in the path of the wheels. */
-export function hallSand(c: CavernPlacement, rock: CavernRockMesh, room: Room, feet: Foot[]) {
+// The broadest rib is a poor proxy for the scalloped edge of the apron.
+// Only the sand receives shade. The stone above the lip keeps its own light.
+function apronShade(rim: number[], x: number, z: number) {
+  let d2 = 0.6 ** 2
+  for (let i = 0, j = rim.length - 3; i < rim.length; j = i, i += 3) {
+    const dx = rim[i] - rim[j], dz = rim[i + 2] - rim[j + 2]
+    const u = x - rim[j], v = z - rim[j + 2]
+    const t = Math.min(1, Math.max(0, (u * dx + v * dz) / (dx * dx + dz * dz || 1)))
+    d2 = Math.min(d2, (u - dx * t) ** 2 + (v - dz * t) ** 2)
+  }
+  return falloff(Math.sqrt(d2) / 0.6)
+}
+
+export function hallSand(c: CavernPlacement, rock: CavernRockMesh, room: Room, rim: number[], feet: Foot[]) {
   const { positions: p, normals: n } = rock
   const a = room.radiusLong, b = room.radiusWide
-  const pool = c.mineralPool
-  const source = pool && toLocal(c, pool.x, pool.z, { s: 0, t: 0 })
-  const downhill = floorAt(c, room.s + a) <= floorAt(c, room.s - a) ? 1 : -1
-  const ds = source ? room.s + downhill * a * 0.32 - source.s : 0
-  const dt = source ? room.t - source.t : 0
-  const length = Math.hypot(ds, dt)
-  const u = length ? ds / length : 0, v = length ? dt / length : 0
-  const phase = (c.seed & 255) * 0.02454
-  function wet(s: number, t: number) {
-    if (!source || !length) return 0
-    const x = s - source.s, y = t - source.t
-    const along = x * u + y * v
-    if (along < 0) return 0
-    const across = y * u - x * v
-    const bend = Math.sin(along * 0.24 + phase) * 1.65 + Math.sin(along * 0.51) * 0.55
-    const w = 0.9 + 0.34 * Math.sin(along * 0.41 + phase)
-    const d = across - bend
-    const stream = falloff((Math.abs(d) - w * 0.55) / 1.85)
-    // Short braided channels leave the run and join it again.
-    const wave = Math.sin(along * 0.235)
-    const arm = falloff(Math.abs(d - 3.2 * wave) / 1.25) * 0.74
-    return Math.max(stream, arm) * falloff((along - length - b * 0.47) / 4)
+  const bounds = [Infinity, Infinity, -Infinity, -Infinity]
+  for (let i = 0; i < rim.length; i += 3) {
+    bounds[0] = Math.min(bounds[0], rim[i] - 0.6)
+    bounds[1] = Math.min(bounds[1], rim[i + 2] - 0.6)
+    bounds[2] = Math.max(bounds[2], rim[i] + 0.6)
+    bounds[3] = Math.max(bounds[3], rim[i + 2] + 0.6)
   }
-
   // Bucket low, steep wall samples in the same plan as the floor. Nothing
   // above the skirting of the wall should shade the ground under a high arch.
   const stride = Math.ceil(a * 2) + 9
@@ -73,15 +67,17 @@ export function hallSand(c: CavernPlacement, rock: CavernRockMesh, room: Room, f
       }
     }
     let shade = falloff(Math.sqrt(nearest) / 1.5)
+    if (x >= bounds[0] && z >= bounds[1] && x <= bounds[2] && z <= bounds[3]) {
+      shade = Math.max(shade, apronShade(rim, x, z))
+    }
     for (const f of feet) {
       const dx = x - f.x, dz = z - f.z
       if (Math.abs(dx) > f.radius + 0.8 || Math.abs(dz) > f.radius + 0.8) continue
       shade = Math.max(shade, falloff((Math.sqrt(dx * dx + dz * dz) - f.radius) / 0.8))
     }
     const edge = falloff((Math.max(Math.abs(s - room.s) / a, Math.abs(t - room.t) / b) - 0.86) / 0.14)
-    const damp = wet(s, t) * edge
-    const dark = Math.max(shade * edge * 0.55, damp * 0.4)
-    if (dark > 0) patch.push(i, 1 - dark, damp)
+    const dark = shade * edge * 0.55
+    if (dark > 0) patch.push(i, 1 - dark)
   }
   return new Float32Array(patch)
 }
@@ -92,20 +88,19 @@ export function shadeSand(g: BufferGeometry, patch: Float32Array) {
   const data = g.getAttribute('cavernData'), fill = g.getAttribute('caveFill')
   if (!data || !fill) return
   const saved = new Float32Array(patch.length)
-  for (let k = 0; k < patch.length; k += 3) {
+  for (let k = 0; k < patch.length; k += 2) {
     const i = patch[k], gain = patch[k + 1]
-    saved[k] = data.getX(i)
-    saved[k + 1] = data.getY(i)
-    saved[k + 2] = fill.getX(i)
-    // Bounce divides out direct light. Shade its own weight too.
-    data.setXY(i, -patch[k + 2], saved[k + 1] * gain)
-    fill.setX(i, saved[k + 2] * gain)
+    saved[k] = data.getY(i)
+    saved[k + 1] = fill.getX(i)
+    // Keep the spring's wetness in x. Bounce divides out direct light.
+    data.setY(i, saved[k] * gain)
+    fill.setX(i, saved[k + 1] * gain)
   }
   data.needsUpdate = fill.needsUpdate = true
   return () => {
-    for (let k = 0; k < patch.length; k += 3) {
-      data.setXY(patch[k], saved[k], saved[k + 1])
-      fill.setX(patch[k], saved[k + 2])
+    for (let k = 0; k < patch.length; k += 2) {
+      data.setY(patch[k], saved[k])
+      fill.setX(patch[k], saved[k + 1])
     }
     data.needsUpdate = fill.needsUpdate = true
   }

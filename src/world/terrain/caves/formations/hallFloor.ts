@@ -5,7 +5,7 @@ import { WONDER_MODE_STONE, type BiomeWonderPalette, type WonderBuilder, type Wo
 
 interface Site { s: number; t: number }
 
-/** Shallow calcite terraces, fallen slabs and a wet channel on the spring's low bank. */
+/** Fallen slabs on the bank and under the vault. */
 export function buildHallFloor(
   bd: WonderBuilder, c: CavernPlacement, pal: BiomeWonderPalette, lod: WonderLod, sample: RockSampler,
   hall: Site & { radiusLong: number; radiusWide: number }, focus: Site, joint: Site, sign: number,
@@ -21,55 +21,12 @@ export function buildHallFloor(
     toWorld(c, s, t, point)
     return sample(point.x - c.centreX, point.z - c.centreZ, floorAt(c, s), true, 1.25)
   }
-  function vertex(hit: RockHit, lift: number, wet: number) {
+  function vertex(hit: RockHit, lift: number) {
     if (lift < 0) bd.roots.push(bd.pos.length, hit.nx, hit.ny, hit.nz, 1)
-    bd.rockData.push(wet ? -wet : hit.skin, hit.light, 0, 0)
+    bd.rockData.push(hit.skin, hit.light, 0, 0)
     bd.fill.push(hit.fill)
     bd.mouth.push(hit.mouth)
-    return bd.vertex(point.x - c.centreX, hit.y + lift, point.z - c.centreZ, pal.stone, WONDER_MODE_STONE, 0, wet, 0)
-  }
-
-  // Look from the spring towards the shafts. Pick the lowest clear outlet on this side.
-  // The centre is wet rock between two raised lips, using the dripstone's own wetness.
-  function channel() {
-    if (!pool || !poolSite) return false
-    const toward = Math.atan2(focus.t - poolSite.t, focus.s - poolSite.s)
-    const length = Math.min(8, pool.radius * 0.95)
-    const outlets: { angle: number; height: number }[] = []
-    for (let k = -5; k <= 5; k++) {
-      const angle = toward + k * 0.21
-      const r = pool.radius + length
-      const tip = ground(poolSite.s + r * Math.cos(angle), poolSite.t + r * Math.sin(angle))
-      if (tip) outlets.push({ angle, height: tip.y })
-    }
-    const rows = [24, 12, 8][lod]
-    const cp = bd.checkpoint()
-    for (const { angle } of outlets.sort((a, b) => a.height - b.height)) {
-      const u = Math.cos(angle), v = Math.sin(angle)
-      let prev = -1
-      for (let j = 0; j <= rows; j++) {
-        const d = j / rows, r = pool.radius - 0.8 + (length + 0.8) * d
-        const bend = 0.45 * Math.sin(7 * d) - 0.16 * Math.sin(12 * d)
-        const w = (0.94 + 0.17 * Math.sin(15 * d)) * (1 - 0.58 * d)
-        const at = bd.pos.length / 3
-        for (let i = -3; i <= 3; i++) {
-          const side = bend + w * i / 3
-          const hit = ground(poolSite.s + r * u - side * v, poolSite.t + r * v + side * u)
-          if (!hit) break
-          const a = Math.abs(i)
-          const lift = a === 3 || !j || j === rows ? -hit.embed : a === 2 ? 0.095 + 0.025 * Math.sin(11 * d + i) : 0.018
-          vertex(hit, lift, a < 2 ? 0.98 : a === 2 ? 0.28 : 0)
-        }
-        if (bd.pos.length / 3 !== at + 7) break
-        if (prev >= 0) for (let i = 0; i < 6; i++) {
-          bd.idx.push(prev + i, prev + i + 1, at + i, at + i, prev + i + 1, at + i + 1)
-        }
-        if (j === rows) return true
-        prev = at
-      }
-      bd.rollback(cp)
-    }
-    return false
+    return bd.vertex(point.x - c.centreX, hit.y + lift, point.z - c.centreZ, pal.stone, WONDER_MODE_STONE, 0, 0, 0)
   }
 
   function shelf(s: number, t: number, radius: number, rise: number, tilt: number) {
@@ -95,7 +52,7 @@ export function buildHallFloor(
           return false
         }
         const h = f * (0.86 + 0.22 * Math.cos(a + tilt))
-        vertex(hit, j ? rise * h : -hit.embed, 0)
+        vertex(hit, j ? rise * h : -hit.embed)
         if (prev < 0) continue
         const next = (i + 1) % n
         bd.idx.push(prev + i, at + i, prev + next, prev + next, at + i, at + next)
@@ -104,12 +61,11 @@ export function buildHallFloor(
     }
     toWorld(c, s, t, point)
     debris.push({ x: point.x - c.centreX, z: point.z - c.centreZ, radius: radius * 0.85 })
-    const tip = vertex(centre, rise, 0)
+    const tip = vertex(centre, rise)
     for (let i = 0; i < n; i++) bd.idx.push(prev + i, tip, prev + (i + 1) % n)
     return true
   }
 
-  const run = channel()
   let stones = 0
   const { radiusLong: a, radiusWide: b } = hall
   // Keep the seeded rockfall positions after removing twelve low fans.
@@ -129,5 +85,5 @@ export function buildHallFloor(
       if (i < [8, 6, 4][lod] && shelf(s + ds, t - dt, r, height, tilt + j * 0.8)) stones++
     }
   }
-  return { run, debris, stones, triangles: (bd.idx.length - start) / 3 }
+  return { debris, stones, triangles: (bd.idx.length - start) / 3 }
 }
