@@ -1291,7 +1291,7 @@ export class SpaceBaseSystem implements System {
       if (!entry.collider || !rails?.length) continue
       // Use the physical tile. The camera can draw another copy across a world seam.
       const { colTileX: x0, colTileZ: z0, placement: { y: y0 } } = entry
-      const reach = entry.placement.footprintRadius + radius
+      const reach = (entry.placement.plan?.footprintRadius ?? entry.placement.footprintRadius) + radius
       if ((x0 - x) ** 2 + (z0 - z) ** 2 > reach * reach) continue
       let world = this.worldRails.get(rails)
       // Recompute only when a wrapped collider moves.

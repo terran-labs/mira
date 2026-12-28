@@ -1189,13 +1189,13 @@ export class Rey extends Vehicle {
     }
     const { x, y, z } = this.object.position
     const near = this.hoverboard.detail === 0
-    const pose: ReyPoseInput = {
+    const pose = {
       dt,
       speed: horizSpd,
       forwardSpeed: fwdSpd,
       lateralSpeed: latSpd,
       verticalSpeed: v.y,
-      steer: grinding ? this.grindTurn : this.input.x,
+      steer: this.input.x,
       grounded: this.isLocal
         ? this.groundedNow
         : Math.abs(v.y) < 1.8 && (showBoard || !near || this.footProbe(x, z, y, this.remoteContact)),
@@ -1212,7 +1212,9 @@ export class Rey extends Vehicle {
       terrain: near ? this.footProbe : undefined,
       swimming: near && !showBoard && (this.terrain.liquidHeightAt?.(x, z, y) ?? -Infinity) > y - 0.55,
       reset: this.resetMotion,
-    }
+    } satisfies ReyPoseInput
+    // Balance into the bend independently of the rider's steering input.
+    if (grinding) pose.steer = this.grindTurn
     this.rig.update(pose)
     // Follow the eye midpoint through a crouch or glide. The camera retains chassis
     // aim so the neck can turn toward the tow without steering the player's view.
