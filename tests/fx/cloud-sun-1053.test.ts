@@ -16,6 +16,7 @@ import { applyBounce, lightBounce } from '../../src/world/lightRig'
 import { updateCurve } from '../../src/world/curve'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
 import { atmoLive } from '../../src/world/sky/planetaryAtmo'
+import { createDeckLight, deckPlacement, deckSunLights, type PaintedDeckSource } from '../../src/world/sky/paintedDeck'
 import { currentSkyParams, skyAtmoHeight, skyTurbidity, sunIntensity } from '../../src/world/sky/skyParams'
 import { terminatorLive, terminatorSpread } from '../../src/world/sky/terminator'
 import { mireSporeVeil } from '../../src/world/weather/mireSporeVeil'
@@ -194,5 +195,24 @@ describe('both settings in the march (#1053)', () => {
     // It is the Mire's own cloud look that keeps them out: a host who turns that off has them there too.
     go('swamp'); params.set(mireSporeVeil.def.id, 0)
     for (const v of now()) expect(off).not.toContain(v)
+  })
+
+  // The painted sky (#954) stands in for the march below High: a cloud that kept its old light there would dim with every step down.
+  it('reach the painted sky as they reach the march, on every world', () => {
+    const rgb: [number, number, number] = [0.3, 0.4, 0.5], light = createDeckLight()
+    const { clouds, perFrame } = marchSource(THREE.WGSLNodeBuilder, false, { skySun: true, groundLight: true }, { sky: { params: currentSkyParams(), intensity: sunIntensity.value, zenith: rgb, toward: rgb, twilight: rgb, aurora: rgb } })
+    const vectors = perFrame.filter(n => n.value instanceof THREE.Vector3 || n.value instanceof THREE.Vector4)
+    let renderId = 0
+    for (const { id } of PLANETS) for (const [sun, ground] of [[0.3, 0.5], [1, 1], [0, 0]]) {
+      applyPlanet(id, 1, { source: 'preset' })
+      Object.assign(clouds, { look: Number(params.get('terrain.look')!.value) })
+      Object.assign(clouds.sky as object, { params: currentSkyParams(), intensity: sunIntensity.value })
+      params.set(postCloudSun.def.id, sun); params.set(postCloudGround.def.id, ground)
+      renderId++
+      const marched = vectors.map(n => { n.update({ renderId }); return (n.value as THREE.Vector4).toArray().join() })
+      deckSunLights({ clouds, sunDirection: { x: 0.6, y: 0.5, z: 0.62 }, eye: { x: 0, y: 40, z: 0 } } as unknown as PaintedDeckSource, deckPlacement(clouds as never).base, light)
+      expect(marched, `${id} sun ${sun}`).toContain(light.skySun.toArray().join())
+      expect(marched, `${id} ground ${ground}`).toContain(light.ground.toArray().join())
+    }
   })
 })

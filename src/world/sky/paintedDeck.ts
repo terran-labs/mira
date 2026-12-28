@@ -57,10 +57,11 @@ import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend, cloudPlanetRay
 import {
   ANVIL_COVER, BASE_BLEED, BASE_SHADE, CREASE_CUT, EXTINCTION, FILL_GAIN, GROUND_BOUNCE, PROFILE_CUT, SHADOW_GAIN, SUN_EXTINCTION, SUN_GAIN,
 } from '../../fx/post/cloudStrata'
+import { SKY_SUN_FROM, SKY_SUN_INV_SPAN, cloudGroundLight, skySunCurve } from '../../fx/post/cloudSun'
 import {
-  postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrusHeight, postCloudDepth, postCloudFill, postCloudFromGround,
+  postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrusHeight, postCloudDepth, postCloudFill, postCloudFromGround, postCloudGround,
   postCloudFromSpace, postCloudLimbRing, postCloudMidHeight, postCloudMultiScatter, postCloudPowder, postCloudSilver, postCloudStarlight,
-  postCloudSunriseGlow, postCloudSunset, postCloudWeather, postClouds,
+  postCloudSun, postCloudSunriseGlow, postCloudSunset, postCloudWeather, postClouds,
 } from '../../fx/post/params'
 import { curveFactor } from '../curve'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted } from '../weather/haze'
@@ -362,12 +363,17 @@ export interface DeckLight {
   glow: number
   lightStep: number
   lightK: number
+  /** The sky's own sun over the clouds' (post.cloudSun), as the steps of its curve, the sunlit ground's light (post.cloudGround) and the sun's height: cloudSun.ts. */
+  skySun: Vector4
+  ground: Vector3
+  sunY: number
 }
 
 export function createDeckLight(): DeckLight {
   return {
     dir: new Vector3(0, 1, 0), sun: new Vector3(), zenith: new Vector3(), skyZenith: new Vector3(), horizon: new Vector3(), horizonShade: new Vector3(),
     under2: new Vector3(), albedo: new Vector3(1, 1, 1), starlight: new Vector3(), ambient: 1, moon: 1, night: 0, glacialDaylight: 0, glow: 1, lightStep: 0, lightK: 0,
+    skySun: new Vector4(), ground: new Vector3(), sunY: 0,
   }
 }
 
@@ -431,6 +437,17 @@ export function deckLightFrame(source: PaintedDeckSource, thickness: number, cam
   const starView = cloudStarlightViewShare(s.night, cameraY)
   cloudStarlightFill(1, nightClouds.value * postCloudStarlight.value * atmoCap, starView, _rgb)
   s.starlight.set(_rgb[0], _rgb[1], _rgb[2])
+  return s
+}
+
+/** The clouds' two lights of issue 1053 for a deck `base` metres up, as the march's refresh works them out. The Mire keeps its own dark sky (#1321). */
+export function deckSunLights(source: PaintedDeckSource, base: number, s: DeckLight): DeckLight {
+  const { sky, worldSize, look } = source.clouds, lit = sky && !mireSporeVeilActive(look)
+  const sun = lit ? postCloudSun.value : 0
+  if (sky && sun > 0) s.skySun.fromArray(skySunCurve(sky.params, sky.intensity, worldSize)).multiplyScalar(sun)
+  else s.skySun.set(0, 0, 0, 0)
+  cloudGroundLight(base, lit ? postCloudGround.value : 0, s.ground)
+  s.sunY = source.sunDirection.y
   return s
 }
 
@@ -555,6 +572,7 @@ export function createPaintedDeck(): PaintedDeck {
     s.invR = cf
     s.radius = 1 / Math.max(cf, 1e-6)
     deckLightFrame(source, p.thickness, stand(frame).y, light)
+    deckSunLights(source, p.base, light)
     weatherNode.value = source.clouds.weatherMap?.texture ?? neutralWeatherTexture()
     if (atlas && shapeNode.value !== atlas.shape) shapeNode.value = atlas.shape
     return s
@@ -584,6 +602,7 @@ export function createPaintedDeck(): PaintedDeck {
   const lowDir = vec(() => light.dir), lowSun = vec(() => light.sun), zenith = vec(() => light.zenith), skyZenith = vec(() => light.skyZenith)
   const horizon = vec(() => light.horizon), horizonShade = vec(() => light.horizonShade), under2 = vec(() => light.under2)
   const albedo = vec(() => light.albedo), starlight = vec(() => light.starlight)
+  const skySun = vec4u(() => light.skySun), groundLight = vec(() => light.ground), sunY = num(() => light.sunY)
   const fullNightMoon = live(() => fullNightMoonShare(nightClouds.value))
   const silver = live(() => postCloudSilver.value)
   const powder = live(() => clamp01(postCloudPowder.value))
@@ -823,6 +842,11 @@ export function createPaintedDeck(): PaintedDeck {
         const placed = placeLight(sunDeck, lowSun, lowDir, fullNightMoon)
         const deckNight = select(terminatorOn, placed.night, night).toVar()
         const deckSun = placed.sunlight.mul(mix(float(1), float(1 / SUN_GAIN), deckNight)).toVar()
+        // The sun's height over the place this cloud stands, below the horizon at night. The cloud's own scattering takes the
+        // sky's sun by it, and its base the sunlit ground's light; the fill below keeps the clouds' own sun, as the march's does.
+        const sunUp = select(terminatorOn, sunDeck.sub(SUN_LIFT.low), sunY).toVar()
+        const bodySun = deckSun.mul(exp(dot(skySun, (vec4 as N)(sunUp).sub((vec4 as N)(...SKY_SUN_FROM)).mul((vec4 as N)(...SKY_SUN_INV_SPAN)).clamp(0, 1)))).toVar()
+        const groundTerm = groundLight.mul(placed.sunlight).mul(max(sunUp, 0)).toVar()
         const deckDir = placed.toward.toVar()
         const cos = dot(direction, deckDir).toVar()
         const backlit = smoothstep(0.45, 0.94, cos).toVar()
@@ -836,16 +860,16 @@ export function createPaintedDeck(): PaintedDeck {
         const horizonTerm = horizonShade.mul(0.1 * FILL_GAIN).mul(ambientBoost).toVar()
         const underTerm = under2.mul(0.2).mul(ambientBoost).toVar()
         const octavePhase = (narrow: number): N => min(PHASE_CAP, hgNode(cos, PHASE_FORWARD * narrow).mul(1 - PHASE_BACK_SHARE).add(hgNode(cos, PHASE_BACK * narrow).mul(PHASE_BACK_SHARE))).mul(0.09 * SUN_GAIN)
-        const glowSun = deckSun.mul(sunriseGlow).toVar()
+        const glowSun = bodySun.mul(sunriseGlow).toVar()
         const sunOctave1 = glowSun.mul(octavePhase(MS_ECCENTRICITY)).mul(octave).toVar()
         const sunOctave2 = glowSun.mul(octavePhase(MS_ECCENTRICITY * MS_ECCENTRICITY)).mul(octave).mul(octave).toVar()
-        const sunFloor = deckSun.mul(0.03 * SUN_GAIN).toVar()
+        const sunFloor = bodySun.mul(0.03 * SUN_GAIN).toVar()
         const sunSingle = glowSun.mul(octavePhase(1).add(min(SILVER_CAP, hgNode(cos, PHASE_SILVER)).mul(silver).mul(0.004))).toVar()
-        const bleed = deckSun.mul(BASE_BLEED * SUN_GAIN).toVar()
+        const bleed = bodySun.mul(BASE_BLEED * SUN_GAIN).toVar()
         const hasSun = max(deckSun.r, max(deckSun.g, deckSun.b)).greaterThan(0.001).toVar()
         // Look 1 alone: how much of its shade a sun this low leaves (PAINTED_LOW_SUN_SHADE).
         const sideLit: N = look === 1 ? smoothstep(0.05, PAINTED_HIGH_SUN, abs(deckDir.y)).mul(1 - PAINTED_LOW_SUN_SHADE).add(PAINTED_LOW_SUN_SHADE).toVar() : float(1)
-        return { sideLit, deckNight, deckSun, backlit, powderShare, lightK, sunTapVec, starTerm, zenithTerm, horizonTerm, underTerm, sunOctave1, sunOctave2, sunFloor, sunSingle, bleed, hasSun }
+        return { sideLit, deckNight, deckSun, backlit, powderShare, lightK, sunTapVec, starTerm, zenithTerm, horizonTerm, underTerm, groundTerm, sunOctave1, sunOctave2, sunFloor, sunSingle, bleed, hasSun }
         })()
 
         const tapCount = taps.length
@@ -872,7 +896,7 @@ export function createPaintedDeck(): PaintedDeck {
               const stretch = rSpan.mul(share).mul(thickness).div(upright)
               const alpha = float(1).sub(exp(rho.mul(stretch).mul(-EXTINCTION))).toVar()
               if (L) {
-              const { sideLit, backlit, powderShare, lightK, sunTapVec, starTerm, zenithTerm, horizonTerm, underTerm, sunOctave1, sunOctave2, sunFloor, sunSingle, bleed, hasSun } = L
+              const { sideLit, backlit, powderShare, lightK, sunTapVec, starTerm, zenithTerm, horizonTerm, underTerm, groundTerm, sunOctave1, sunOctave2, sunFloor, sunSingle, bleed, hasSun } = L
               // SLOT(954, slice D): how solid this tap is comes from the density above. When cloudRelief.ts exports the
               // march's body function, `rho` and the base shade below take it from there; nothing else here changes.
               const lower = float(1).sub(within).toVar()
@@ -926,6 +950,8 @@ export function createPaintedDeck(): PaintedDeck {
                   direct.assign(sunSingle.mul(e0Fwd).add(many).add(bleed.mul(lower).mul(float(1).sub(e2))))
                 }
               })
+              // The ground's light comes from below, so the body above a base does not shade it.
+              ambient.addAssign(groundTerm.mul(lower.mul(lower)))
               const starAdd = starTerm.mul(within.mul(0.55).add(0.45)).mul(albedo.mul(0.45).add(0.55))
               If(mireMorph.w.greaterThan(0.001), () => {
                 const thickCore = smoothstep(0.015, 0.14, rho).toVar()
