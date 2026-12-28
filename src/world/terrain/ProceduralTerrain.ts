@@ -91,7 +91,7 @@ import { type GlacialFieldPhases, LOOK_GLACIAL, glacialFieldPhases, sampleGlacia
 import { type SliceStep, drain, LateJob, runSliced } from '../../core/sliced'
 import type { TerrainSettings } from './settings'
 import { type TerrainResult, requestTerrain } from './terrainWorkerClient'
-import type { WorkerCaves } from './caves/caveWorkerClient'
+import { WorkerCaves } from './caves/caveWorkerClient'
 import { type BootGround, terrainKey } from './bootTerrain'
 import { type TerrainMaterial, createTerrainMaterial, inlandWaterFor, terrainBlendWidth } from './material'
 import { attachTerrainPbrRenderer } from './pbrTerrainPacks'
@@ -604,6 +604,11 @@ export class ProceduralTerrain implements Terrain {
       this.data = this.generate()
       this.useWorkerCaves(null)
       applyRealHoleOpenings(this.data)
+      if (!boot && !realHoleTrial()) WorkerCaves.afterReload(this.data, ground => {
+        if (this.disposed || ground !== this.data || this.preparing.size || this.prepared.size) return
+        const worker = this.terrainWorker()
+        if (worker) this.useWorkerCaves(WorkerCaves.forGround(worker, ground))
+      })
     }
     // Fire replaces the old snags and crystal props, including their tree colliders.
     if (this.data.settings.look === 0) { this.data.trees = new Float32Array(0); delete this.data.treePlan }
@@ -915,7 +920,7 @@ export class ProceduralTerrain implements Terrain {
     yield
     // The caves that can hold a colony, and the materials. The colonies are planned later, a few milliseconds a frame.
     this.glowWorms = game.add(new CaveGlowWorms(game.scene, this.sampler, game.camera, (x, z) => this.liquidLevelAt(x, z),
-      () => game.renderer.toneMappingExposure, () => this.playerMotion()), 'Cave glow worms')
+      () => game.renderer.toneMappingExposure, () => this.playerMotion(), c => this.caverns.hangingRoots(c)), 'Cave glow worms')
     yield
     this.rtin = game.add(new RtinTerrain(game.scene, this.sampler, game.camera as THREE.PerspectiveCamera | undefined,
       () => this.clip?.look.material ?? null, () => this.clip?.field.farReach.value ?? 0,
