@@ -110,12 +110,15 @@ export interface OutcropRecipe {
 }
 
 /** The outcroppings that stand clear of the world arch's plinth and the corridor through it (#993). */
-export function outsideArchClearing<T extends Pick<TerrainOutcropping, 'x' | 'z' | 'sx' | 'sz' | 'radius'>>(items: T[], site: ArchSite, size: number): T[] {
+export function outsideArchClearing<T extends Pick<TerrainOutcropping, 'x' | 'z' | 'sx' | 'sz' | 'radius'>>(items: T[], site: ArchSite, size: number, gone?: Set<string>): T[] {
   const px = site.pose.p[0], pz = site.pose.p[2]
-  return items.filter(it => {
+  // Apply the same clearing to the original cliffs, including any a player has since built over.
+  return someOf(items, it => {
     // A cliff wall reaches as far as its longer side; a boulder as far as its radius.
     const reach = Math.max(it.radius, Math.max(it.sx, it.sz) * 0.56)
-    return !inArchClearing(site, wrapCoord(it.x - px, size), wrapCoord(it.z - pz, size), reach)
+    if (!inArchClearing(site, wrapCoord(it.x - px, size), wrapCoord(it.z - pz, size), reach)) return true
+    gone?.add(at(it))
+    return false
   })
 }
 
@@ -460,8 +463,8 @@ export class TerrainOutcroppings implements System {
     const { standing, planned } = bands ? planBands(this.sampler, anchors) : { standing: anchors, planned: anchors }
     // The world arch (#993) keeps its plinth and corridor. Absent while `world.arch` is off: the same list. A cliff it
     // takes keeps its place in the plan, as any that is left out does, and no loose rock is planted on the arch's ground.
-    const items = data.worldArch ? outsideArchClearing(standing, data.worldArch, data.size) : standing
-    const gone = items === standing ? undefined : new Set(standing.filter(it => !items.includes(it)).map(at))
+    const gone = data.worldArch && bands ? new Set<string>() : undefined
+    const items = data.worldArch ? outsideArchClearing(standing, data.worldArch, data.size, gone) : standing
     yield
     const assets = recipe && (items.length || (bands && asLaid(items).length)) ? this.ensureRecipeAssets(recipe) : null
     const variants = bands && assets ? yield* this.variantShellSteps(recipe, assets, items) : null

@@ -12,6 +12,8 @@ import * as THREE from 'three/webgpu'
 import { drain } from '../../src/core/sliced'
 import { ARCH_OPENING_HEIGHT } from '../../src/world/arch/contract'
 import { valley } from '../../src/world/creatures/alpineBig/habitat'
+import { asLaid, settled } from '../../src/world/terrain/madeGround'
+import { outsideArchClearing } from '../../src/world/terrain/TerrainOutcroppings'
 import { planBigfoot } from '../../src/world/creatures/bigfootTrail'
 import { bigfootHomeSite } from '../../src/world/creatures/bigfootHomeSite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -104,6 +106,28 @@ describe('world arch ground (#993)', () => {
       resident.game.world.free()
       newcomer.game.world.free()
     }
+  }, 60_000)
+
+  it('keeps the same bear walk when a player builds over an original cliff near the family', () => {
+    const world = { recipe: 'alpine', seed: 1 }
+    const data = sharedTerrain(world.seed, archWorldSettings(world), { sealed: true })
+    const sampler = new HeightSampler(data), site = archSite(archGroundOf(data, archWorldSea(world)), world.recipe, world.seed)
+    // A wall across the first possible bear walk sends the family to another clearing.
+    const first = valley({ data, sampler }, true).bears!
+    const x = first.x + 8 * first.dx, z = first.z + 8 * first.dz
+    const walls = [{ x, z, y: sampler.heightAt(x, z), radius: 3, sx: 5, sz: 5 }]
+    const home = (rocks: typeof walls) => valley({
+      data, sampler, clear: (a, b, r) => asLaid(rocks).every(p => Math.hypot(p.x - a, p.z - b) > p.radius + r),
+    }, true).bears
+    const resident = home(outsideArchClearing(walls, site, data.size))
+    // A player builds over the wall. A visitor must still find the family's original walk.
+    const shaped = new HeightSampler({ ...data, made: data, built: [{ x, z, x2: x, z2: z, r: 4 }] })
+    const left = settled(shaped, 'cliffs', walls, 0)
+    const visitor = home(outsideArchClearing(left, site, data.size))
+    expect(left).toHaveLength(0)
+    expect(resident).toBeDefined()
+    expect(resident).not.toEqual(first)
+    expect(visitor).toEqual(resident)
   }, 60_000)
 
   it('reserves the way on the original banks that choose the lizards’ courts after a saved dig', () => {
