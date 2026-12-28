@@ -464,7 +464,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   for (const g of groups) if (!game.add || g.worn) g.bodies.now()
   update(0)
   /** `desert-lizard`, and `desert-lizard:1` to `:3`, of the family at the water where there is one (#1065). */
-  function court(animal:string,t:number):Whereabouts|undefined {
+  function courtVisit(animal:string,t:number):Whereabouts|undefined {
     const which=memberOf(animal,'desert-lizard'), home=sites.length ? groups[0] : undefined
     if (which===undefined || which>3 || !home) return undefined
     const herd=home.where(t), [one]=herd.splice(which,1), {site}=home
@@ -475,7 +475,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     }
   }
   function whereabouts(name:string,t:number) {
-    if (name.startsWith('desert-lizard')) return court(name,t)
+    if (name.startsWith('desert-lizard')) return courtVisit(name,t)
     const which=memberOf(name,'lizard-surf')
     if (which===undefined || which>3) return
     const home=destination('lizard-surf')
