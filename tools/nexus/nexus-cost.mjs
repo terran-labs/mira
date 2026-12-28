@@ -144,7 +144,9 @@ const leftOut = async () => {
   while (owner && !Object.hasOwn(owner, 'draw')) owner = Object.getPrototypeOf(owner)
   if (typeof owner?.draw !== 'function' || typeof owner.compute !== 'function') throw Error('this build has no draw call to watch for refused pipelines')
   const { draw, compute } = owner, names = new Set()
+  let seen = 0
   owner.draw = function (item, ...rest) {
+    seen++
     if (this.get(item.pipeline).error) names.add(item.object?.name || item.material?.name || 'an unnamed object')
     return draw.call(this, item, ...rest)
   }
@@ -153,6 +155,8 @@ const leftOut = async () => {
     return compute.call(this, group, node, bindings, pipeline, ...rest)
   }
   try { for (let i = 0; i < 8; i++) await new Promise((next) => requestAnimationFrame(next)) } finally { owner.draw = draw; owner.compute = compute }
+  // Not one draw in all those frames: the watch stood in the wrong place, and "nothing is missing" would be a guess.
+  if (!seen) throw Error('no draw was seen, so what is left out is not known')
   return [...names]
 }
 const METRICS = { gpu: 'gpu', script: 'script', total: 'full' }

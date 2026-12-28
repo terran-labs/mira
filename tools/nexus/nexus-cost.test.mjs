@@ -38,7 +38,7 @@ globalThis.setTimeout = (run, _ms, ...args) => wait(run, 0, ...args)
 // bare (no reflection cube); stuck (never refreshes); flaky (refreshes every other frame); capped (skips every
 // other frame until the rig lifts the cap); drift (every visit half as dear again); refusing (the device refuses two
 // things in every block at High); sour (it refuses one thing while the world loads); silent (it refuses the pines while the world
-// loads, and from then on they are left out at High without a word).
+// loads, and from then on they are left out at High without a word); blind (its draws pass the watch by).
 put('tools/node_modules/playwright-core/index.js', `
 const MARCH = [0, 0, 1, 3, 4, 5]
 let visits = 0
@@ -70,7 +70,7 @@ const world = (build) => {
   }
   const backend = game.renderer = { backend: new Backend() }
   globalThis.requestAnimationFrame = (next) => {
-    backend.backend.draw({ object: { name: 'ground' }, pipeline: 'good' })
+    if (build !== 'blind') backend.backend.draw({ object: { name: 'ground' }, pipeline: 'good' })
     if (build === 'silent' && game.level === 3) backend.backend.draw({ object: { name: 'pines' }, pipeline: 'refused' })
     next()
   }
@@ -238,6 +238,14 @@ test('an error before the first level is named as that and marks no row', () => 
   assert.equal(run.status, 0, run.stderr)
   assert.match(run.stdout, /\nGRAPHICS ERRORS\. before the first level: B 5 in 5 of 5 runs\. /)
   for (const row of rowsOf(run)) assert.match(row, /^\| Medium \|/)
+})
+
+// Bug: the game wraps its own draw call. A watch behind that wrapper saw no draw at all and reported that nothing was left out.
+test('a watch that saw no draw ends the run instead of calling it clean', () => {
+  const run = cost('plain', 'blind', ['--rounds', '5', '--levels', '2'])
+  assert.equal(run.status, 1)
+  assert.match(run.stderr, /no draw was seen, so what is left out is not known/)
+  assert.equal(run.summary, null)
 })
 
 test('a run saved before errors were counted does not claim that there were none', () => {
