@@ -24,8 +24,8 @@ const FAMILY = { x: 1.8, y: 2.3, z: -4.6, yaw: .24, pitch: -.1, near: .1 }
 interface Shot { at: THREE.Vector3; turn: THREE.Quaternion }
 
 /** A vehicle at rest that faces -Z on open ground, in a world that repeats every `wrap` metres (0: it does not). */
-function visit(link: boolean, wrap = 0, sea?: number, speed = 0) {
-  const lens = new THREE.PerspectiveCamera(65, 16 / 9, .5, 2000), object = new THREE.Object3D()
+function visit(link: boolean, wrap = 0, sea?: number, speed = 0, aspect = 16 / 9, borrowed: { fov?: number; uprightFov?: number } = {}) {
+  const lens = new THREE.PerspectiveCamera(65, aspect, .5, 2000), object = new THREE.Object3D()
   const terrain = { size: 2048, wrapSize: wrap || undefined, heightAt: () => sea === undefined ? 0 : -8, ...(sea === undefined ? {} : { liquidKindAt: () => 'water', liquidHeightAt: () => sea }) } as unknown as Terrain
   const chase = new ChaseCamera({ camera: lens, canvas: new EventTarget(), input: { state: emptyInput(), suspended: false } } as unknown as Game, terrain)
   object.position.set(0, .6, 0); object.updateMatrixWorld(true)
@@ -34,7 +34,7 @@ function visit(link: boolean, wrap = 0, sea?: number, speed = 0) {
   chase.update(DT)
   const hold = linkCameraHold(chase, () => wrap, { ground: () => terrain.heightAt(0, 0) })
   // Planned in the next copy of a world that repeats, as a start near its edge is.
-  if (link) hold.take({ heading: 0, pose: { ...FAMILY, x: FAMILY.x + wrap, ...(speed ? { turn: { hx: 1, hz: 0 } } : {}) }, animal: { x: wrap, y: 0, z: -9 } }, 0)
+  if (link) hold.take({ heading: 0, pose: { ...FAMILY, ...borrowed, x: FAMILY.x + wrap, ...(speed ? { turn: { hx: 1, hz: 0 } } : {}) }, animal: { x: wrap, y: 0, z: -9 } }, 0)
   const shell = { arrivalVehicle: () => ({ x: 0, z: 0, heading: 0, altitude: .6 }), ground: terrain, cinematic: chase, telemetry: { altitude: .6 } } as unknown as { descentTop?: THREE.Vector3 }
   const path = (Shell.prototype as unknown as { descentPose(this: unknown): (t: number) => void }).descentPose
   let flown = 0
@@ -87,6 +87,22 @@ describe('the fall into a world by a link to an animal', () => {
     const landed = fall(seconds).at(-1)!
     expect(away(landed)).toBeLessThan(.3)
     expect(aside(landed)).toBeLessThan(.1)
+    end()
+  })
+
+  // The bug: the fall ended at the player's own lens, and the picture then drew closer for a second and a half after the
+  // cover had lifted: a bear grew from 162 points to 294 (28 December 2026).
+  it.each([
+    ['computer', 16 / 9, undefined, 47], ['upright phone', 9 / 19.5, undefined, 62], ['computer under water', 16 / 9, 6, 47],
+  ] as const)('is at the lens the picture is held at when the fall ends, and stays there (%s)', (_, aspect, sea, fov) => {
+    const { chase, lens, fall, frame, end } = visit(true, 0, sea, 0, aspect, { fov: 47, uprightFov: 62 })
+    // The ordinary lens is far enough from both for this to see the bug.
+    expect(Math.abs(camFov.value - fov)).toBeGreaterThan(2)
+    fall(1.7)
+    expect(Math.abs(lens.fov - fov)).toBeLessThan(.5)
+    chase.clearCinematicPose(HANDOVER)
+    for (let i = 0; i < (HANDOVER + 1) / DT; i++) { frame(); expect(Math.abs(lens.fov - fov), `frame ${i} after the landing`).toBeLessThan(.5) }
+    expect(lens.fov).toBeCloseTo(fov)
     end()
   })
 

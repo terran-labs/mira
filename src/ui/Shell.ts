@@ -391,6 +391,8 @@ export interface CinematicCamera {
   clearCinematicPose(): void
   /** The lens a link's first picture is held at (`?meet=`), null on every other visit. */
   readonly linkLens?: { x: number; y: number; z: number; yaw: number; pitch: number; under?: true } | null
+  /** The field of view that picture borrows on this screen, undefined where it keeps the player's. */
+  readonly linkFov?: number
   orbitWhilePaused?(dx: number, dy: number): boolean
   zoomWhilePaused?(deltaY: number, deltaMode?: number, source?: 'wheel' | 'pinch'): boolean
   readonly isScopeHeld?: boolean
@@ -2787,12 +2789,12 @@ export class Shell implements System {
     this.descentStill = under
     // The path itself is src/core/arrival.ts, built from where the vehicle is now.
     const path = arrivalPath({ x: self.x, z: self.z, heading: self.heading, floor: ground?.heightAt(self.x, self.z) ?? 0, altitude: live?.altitude ?? this.telemetry.altitude,
-      arm: camOffset.value + camDistance.value, heightRatio: camHeight.value, fov: camFov.value,
+      arm: camOffset.value + camDistance.value, heightRatio: camHeight.value, fov: camera.linkFov ?? camFov.value,
       ...(lens ? { lens: { ...lens, x: nearestImage(lens.x, self.x, size), z: nearestImage(lens.z, self.z, size), under } } : {}) })
     this.descentTop = path.top
     const position = new Vector3(), look = new Vector3()
     return t => {
-      // The field of view goes from about the galaxy's (64 degrees) to the follow camera's own.
+      // The field of view goes from about the galaxy's (64 degrees) to the follow camera's own, or to the one a link's picture is held at.
       const fov = path.pose(t, position, look)
       ;(camera.setCinematicPose as (position: Vector3, target: Vector3, fov?: number) => void).call(camera, position.clone(), look.clone(), fov)
     }

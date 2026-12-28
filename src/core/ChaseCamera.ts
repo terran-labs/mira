@@ -1439,6 +1439,12 @@ export class ChaseCamera implements System {
   /** The lens a link's picture is held at, for the fall into a world to end there (Shell `descentPose`); null on every other visit. */
   get linkLens(): { x: number; y: number; z: number; yaw: number; pitch: number; under?: true } | null { return this.linkPose }
 
+  /**
+   * The field of view a link's picture borrows on this screen, one for a wide screen and one for an upright one; undefined
+   * where it keeps the player's. Read afresh each time, since a phone may be turned.
+   */
+  get linkFov(): number | undefined { return this.game.camera.aspect >= 1 ? this.linkPose?.fov : this.linkPose?.uprightFov }
+
   /** Let a link's picture go: the view follows the vehicle again, and the camera eases back to the player's distance. */
   releaseArm(): void {
     this.dropPose(true)
@@ -2430,9 +2436,7 @@ export class ChaseCamera implements System {
     // under a shot, such as the fall into a world, and the blend out of that shot ends at it: the picture never goes to the
     // vehicle first and then jumps to the animal.
     const pose = this.linkPose
-    // A close visit may borrow a longer lens, one for a wide screen and one for an upright one.
-    // Read the aspect every frame, since a phone may be turned.
-    const borrowed = camera.aspect >= 1 ? pose?.fov : pose?.uprightFov
+    const borrowed = this.linkFov
     // Nearby speech stays at the vehicle through the ease back from the animal.
     const animalLens = !!pose || this.blend?.linkClearance !== undefined
     camera.userData.animalLens = animalLens
