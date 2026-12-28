@@ -4,6 +4,7 @@ import type { World } from '@dimforge/rapier3d-compat'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
 import { Caverns } from '../../src/world/terrain/caves/Caverns'
+import { floorAt, toLocal } from '../../src/world/terrain/caves/cavernShape'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
 import { generateTerrain } from '../../src/world/terrain/generate'
@@ -58,12 +59,25 @@ it('closes the Desert brow and keeps cave light off the shared terrain edge', ()
       if (j === undefined) continue
       shared++
       expect([normal.getX(i), normal.getY(i), normal.getZ(i)]).toEqual([frame.getX(j), frame.getY(j), frame.getZ(j)])
-      // The inset packs shade in 255ths above its one-bit atlas share.
-      expect(Math.abs(inner.getAttribute('cavernData').getY(i) - frame.getW(j) / 510)).toBeLessThan(1 / 255)
+      // The inset packs shade in 255ths above its one-bit atlas share, below zero where the hill's ash and road hold.
+      expect(Math.abs(inner.getAttribute('cavernData').getY(i) + frame.getW(j) / 510)).toBeLessThan(1 / 255)
       expect(fill).toBe(0)
       expect(inner.getAttribute('caveMouth').getX(i)).toBe(0)
     }
     expect(shared).toBeGreaterThan(0)
+    // The mouth's floor crosses the hill's ground in front of it. Where the two lie together in the open they are one
+    // surface: the hill's ash, light and slope on both, or the crossing shows as a stepped slab (#1383).
+    const hill = new HeightSampler(data), op = outer.getAttribute('position'), local = { s: 0, t: 0 }
+    let crossing = 0
+    for (let i = 0; i < op.count; i++) {
+      const w = frame.getW(i), x = op.getX(i) + c.centreX, z = op.getZ(i) + c.centreZ
+      expect(w).toBeLessThan(0)
+      if (Math.abs(hill.heightAt(x, z) - op.getY(i)) > 0.1 || frame.getY(i) < 0.8) continue
+      if (op.getY(i) > floorAt(c, toLocal(c, x, z, local).s) + 1) continue
+      crossing++
+      expect(-w - 2 * Math.floor(-w / 2), `the hill's light on the floor at ${x.toFixed(1)}, ${z.toFixed(1)}`).toBeGreaterThan(0.95)
+    }
+    expect(crossing).toBeGreaterThan(0)
     expect(brightest).toBeGreaterThan(0)
   } finally {
     caves.dispose()

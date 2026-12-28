@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { bedZones } from '../water/sediment'
+import { bedLies, bedZones } from '../water/sediment'
 import { GRUS, HIGH_ROCK, PBR_ROCK, TALUS } from './rockCover'
 import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import {
@@ -1046,7 +1046,7 @@ export function pbrAlpineSurface(
           .mul(mix(float(0.32), float(1.04), smoothstep(0.03, 0.24, cobTone)))
         const submerged = float(1).sub(smoothstep(-0.20, 0.04, edge))
         const bankCobble = shorePebble.mul(smoothstep(-0.25, 0.50, float(fine).mul(0.6).add(cobTone.mul(2.2)))).mul(0.65)
-        const cobMask = max(submerged, bankCobble).clamp(0, 1)
+        const cobMask = max(submerged, bankCobble).clamp(0, 1).mul(bedLies(slope, rockMask))
         const zones = bedZones(yW.negate(), slope, float(broad), float(mid))
         const fines = mix(vec3(0.156, 0.127, 0.082), vec3(0.035, 0.043, 0.033), zones.silt)
           .mul(float(fine).mul(0.24).add(float(mid).mul(0.32)).add(cobTone.mul(0.46)).add(0.92))
@@ -1181,7 +1181,7 @@ export function pbrAlpineSurface(
         const nCobXY = mix(nSmall.xy.mul(2).sub(1), nRotXY, cobBlend)
         const cobDelta = vec3(nCobXY.x, 0, nCobXY.y).mul(1.15).mul(detailFade)
         const submerged = float(1).sub(smoothstep(-0.20, 0.04, edge))
-        const cobMask = max(submerged, shorePebble.mul(0.52)).clamp(0, 1)
+        const cobMask = max(submerged, shorePebble.mul(0.52)).clamp(0, 1).mul(bedLies(slope, rockMask))
         const cobRough = mix(float(0.68), mix(nSmall.z, nLarge.z, cobBlend).mul(0.78).clamp(0.46, 0.72), submerged)
         outNorm.assign(mix(outNorm, cobDelta, cobMask))
         outRough.assign(mix(outRough, cobRough, cobMask))
