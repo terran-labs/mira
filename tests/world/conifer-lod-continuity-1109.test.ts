@@ -9,7 +9,6 @@ import {
   CONIFER_VARIANTS,
   ConiferForest,
   coniferHandoverBand,
-  desktopPineShoots,
   type PlantedConifer,
 } from '../../src/world/terrain/conifers/coniferForest'
 import {
@@ -175,33 +174,22 @@ describe('conifer LOD handover continuity (#1109) and twig-edge shader budgets (
     }
   })
 
-  it('keeps the pine trunk fixed and the desktop shoot shader valid on both backends', () => {
-    const { base, detail } = growVariant(pictured.find(v => v.form === 'sierraPine')!, true)
-    const tree = desktopPineShoots(base)
+  it('keeps the original pine crown and trunk on the desktop middle mesh on both backends', () => {
+    const variant = CONIFER_VARIANTS.findIndex(v => v.form === 'sierraPine')
     const material = coniferMaterial(map, { fade: true })
-    const mesh = new THREE.InstancedMesh(tree, material, 2)
-    mesh.setColorAt(0, new THREE.Color())
+    const forest = new ConiferForest([{ variant, x: 0, y: 0, z: 0, yaw: 0, girth: 1, height: 1, tint: 1 }], 2048, material)
     try {
-      const shift = tree.getAttribute('pineShoot'), leaf = tree.getAttribute('leaf')
-      let moved = 0
-      for (let i = 0; i < shift.count; i++) {
-        const offset = Math.hypot(shift.getX(i), shift.getY(i), shift.getZ(i))
-        if (offset === 0) continue
-        expect(Number.isFinite(offset) && leaf.getX(i) === 1).toBe(true)
-        moved++
-      }
-      expect(moved).toBeGreaterThan(0)
-      expect(tree.index!.count).toBe(base.index!.count)
-      console.info('Desktop Sierra pine', tree.index!.count / 3, 'triangles and', moved / 4, 'shoots')
+      const mesh = forest.group.getObjectByName(`Conifer ${variant} base`) as THREE.InstancedMesh
+      const shadow = forest.group.getObjectByName(`Conifer ${variant} base shadow`) as THREE.InstancedMesh
+      expect(mesh.geometry.getAttribute('position')).toBe(shadow.geometry.getAttribute('position'))
+      expect(mesh.geometry.getAttribute('leaf')).toBe(shadow.geometry.getAttribute('leaf'))
       for (const [Builder, lang] of [[THREE.WGSLNodeBuilder, 'wgsl'], [THREE.GLSLNodeBuilder, 'glsl']] as const) {
         const { vertex, fragment } = buildStages(mesh, Builder)
         expect(shaderScopeErrors(vertex, fragment, lang)).toEqual([])
-        expect(vertex).toContain('pineShoot')
+        expect(vertex).not.toContain('pineShoot')
       }
     } finally {
-      tree.dispose()
-      base.dispose()
-      detail?.dispose()
+      forest.dispose()
       material.dispose()
     }
   })
