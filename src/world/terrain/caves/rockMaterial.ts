@@ -433,8 +433,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     out.addAssign(mix(openFloor, caveMinimumRadiance.mul(form), within))
     // Indirect daylight from the open galleries. Modulate the dim floor
     // by the actual bedding and surface orientation so the ribs stay legible.
+    // It comes in through the openings, so it fades with the distance to them (#1028).
     const facet = normalGeometry.x.mul(0.32).add(normalGeometry.z.mul(0.18)).add(0.68)
-    const indirect = sunOnGround.g.clamp(0, 1).mul(within).mul(fill).mul(facet)
+    const indirect = sunOnGround.g.clamp(0, 1).mul(within).mul(reach).mul(fill).mul(facet)
     out.addAssign(diffuseColor.rgb.div(light.max(0.32)).mul(vec3(.24, .29, .33)).mul(indirect))
     // Ice scatters cool skylight between the lantern pools, even where
     // their warm contribution cancels the blue of the shaft.

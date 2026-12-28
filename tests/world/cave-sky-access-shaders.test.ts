@@ -8,23 +8,24 @@
 import { expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { attribute, positionWorld, uniform, renderGroup, vec3, vec4, float } from 'three/tsl'
-import { caveAccessAt, fogScaleAt } from '../../src/world/sky/terminatorNodes'
+import { caveAccessAt, fogScaleAt, TerminatorSunLight } from '../../src/world/sky/terminatorNodes'
 import { caveSkyAccess, setTerrainSkyHeight } from '../../src/world/terrain/caves/skyAccessNodes'
+import { CAVE_SUN_FULL, CAVE_SUN_GONE } from '../../src/world/terrain/caves/skyAccessParams'
 import { ClipmapField } from '../../src/world/terrain/clipmapField'
 
 type Built = { scene: T.Scene; camera: T.Camera; lightsNode: unknown; build(): void; vertexShader: string; fragmentShader: string }
-function builder(Builder: typeof T.WGSLNodeBuilder | typeof T.GLSLNodeBuilder) {
+function builder(Builder: typeof T.WGSLNodeBuilder | typeof T.GLSLNodeBuilder, light: T.Light = new T.HemisphereLight()) {
   const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
   Object.assign(renderer, { _bindings: undefined })
   Object.assign(renderer.backend, { renderer })
   renderer.hasFeature = () => false
   ;(renderer as unknown as { hasCompatibility: () => boolean }).hasCompatibility = () => false
-  const scene = new T.Scene(), camera = new T.PerspectiveCamera(), sky = new T.HemisphereLight()
-  scene.add(sky)
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  scene.add(light)
   return (mesh: T.Mesh) => {
     scene.add(mesh)
     const b = new Builder(mesh, renderer) as unknown as Built
-    b.scene = scene; b.camera = camera; b.lightsNode = new T.LightsNode().setLights([sky])
+    b.scene = scene; b.camera = camera; b.lightsNode = new T.LightsNode().setLights([light])
     b.build()
     scene.remove(mesh)
     return { vertex: b.vertexShader, fragment: b.fragmentShader }
@@ -48,6 +49,14 @@ it('uses the camera and ray length for haze while sharing the wall lookup (#1360
     expect(both.vertex).toContain('eyeAccess')
     expect(both.vertex).toContain('rayMetres')
     expect(reads(both.fragment)).toBe(reads(wall.fragment))
+  }
+})
+
+it('takes the sun off a surface deep in a cave that gets no shadow of the hill (#1028)', () => {
+  const g = new T.PlaneGeometry()
+  for (const B of [T.WGSLNodeBuilder, T.GLSLNodeBuilder]) {
+    const { fragment } = builder(B, new TerminatorSunLight(0xffffff, 1))(new T.Mesh(g, new T.MeshStandardNodeMaterial()))
+    expect(fragment.replace(/\s/g, '')).toContain(`smoothstep(${CAVE_SUN_GONE},${CAVE_SUN_FULL},`)
   }
 })
 
