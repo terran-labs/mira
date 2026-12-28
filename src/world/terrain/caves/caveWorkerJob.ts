@@ -76,10 +76,12 @@ export class CaveJob {
   constructor(private readonly post: (message: CaveMessage, transfer?: Transferable[]) => void) {}
 
   fromPage({ caves, ground, holes }: CavesFromPage): void {
+    this.end()
     if (holes) adoptRealHoleState(ground, holes)
     const world = 'reload:' + caves
+    // The page has the far level in hand. Wait for a vehicle to request the first close one.
+    this.now = { caves, world, ground, full: [], far: [] }
     this.post({ caves, world, working: true })
-    this.start(caves, world, ground)
   }
 
   /** Mesh every cave of `ground` at the far level, the one nearest the start first. */
