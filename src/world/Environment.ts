@@ -1950,12 +1950,17 @@ export function createEnvironment(
       // actual sky is still dark (#1457). Dividing that estimate by the measured fill
       // amplified even a ridge with its sun below the cutoff. Meter both ends on the
       // same curve, keeping the night key and the camera's own light unchanged.
-      if (tl.gradeHeight < 0) {
+      if (tl.skyGradeHeight < 0) {
         const here = ambientAt(sun[1], tl.ambientKeys, tl.softness)
         if (here > tl.camAmbient) {
-          const scale = 1 - smoothstep(0, SUN_SET_HEIGHT, tl.gradeHeight) * (1 - tl.camAmbient / here)
-          tl.ambientKeys[1] *= scale
-          tl.ambientKeys[2] *= scale
+          // Only the excess above night is daylight. The exposure meter can see
+          // the bright limb before the local sky does, especially over Glacial.
+          const floor = tl.ambientKeys[0]
+          const excess = Math.min(1, (here - tl.camAmbient) / Math.max(here - floor, 1e-6))
+          const reduction = smoothstep(0, SUN_SET_HEIGHT, tl.skyGradeHeight) * excess
+          for (let i = 1; i < AMBIENT_HEIGHTS.length; i++) {
+            tl.ambientKeys[i] -= Math.max(0, tl.ambientKeys[i] - floor) * reduction
+          }
         }
       }
     } else ambientKeysReady = false

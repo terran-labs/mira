@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { setDayClock } from '../../src/world/sky/dayCycle'
+import { DIM_GROUND_PART, dimGain, dimLight } from '../../src/world/sky/dimLight'
 import { skyOrbitalTerminator, skySunLook } from '../../shared/previewParams'
 import type { Game } from '../../src/core/Game'
 import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
@@ -249,34 +250,39 @@ describe('a place\'s sun height', () => {
   })
 })
 
-it('keeps the Alpine ridge in twilight before the sun reaches it (#1457)', () => {
+it.each(['alpine', 'ice'])('keeps distant %s ridges in twilight through first light (#1457)', planet => {
   const saved = params.snapshot('all')
-  applyPlanet('alpine', 323801, { fresh: true })
-  for (const [id, value] of Object.entries(ALPINE_SIERRA_SETTINGS)) params.set(id, value)
+  applyPlanet(planet, 323801, { fresh: true })
+  if (planet === 'alpine') {
+    for (const [id, value] of Object.entries(ALPINE_SIERRA_SETTINGS)) params.set(id, value)
+  }
   params.set('sun.dayLength', 0)
   params.set('sun.timeOfDay', 23.62) // 03:40 local at the camera
   const camera = new PerspectiveCamera()
-  camera.position.set(345.4, 54.6, 64.3)
+  camera.position.set(345.4, planet === 'alpine' ? 54.6 : 70, 64.3)
   updateCurve(camera.position, SIZE)
   const renderer = { toneMappingExposure: 1 }
   const game = { scene: new Scene(), camera, renderer, worldDrawDue: () => false }
   const env = createEnvironment(game as unknown as Game, { size: SIZE, heightAt: () => 0 } as unknown as Terrain)
   try {
     env.update!(1, 0)
-    const { sun, invR, camAmbient, ambientKeys } = terminatorLive
+    const { sun, invR, camAmbient } = terminatorLive
     const eye = sun[1]
     expect(eye).toBeCloseTo(-0.139, 3)
-    const ridge = localSunHeight(514 - camera.position.x, -392 - camera.position.z, invR, sun)
-    expect(ridge).toBeLessThan(SUN_SET_HEIGHT)
+    const [x, z] = planet === 'alpine' ? [514, -392] : [821, -349]
+    const ridge = localSunHeight(x - camera.position.x, z - camera.position.z, invR, sun)
+    expect(sunLit(ridge)).toBe(planet === 'ice')
     // The camera's adapted night fill must not amplify the daylight part of
     // the curve. Even a white diffuse face looking into the first sun stays
     // within display white. Include the actual ridge and the sunlit side.
-    expect(ambientAt(eye) - ambientKeys[0]).toBeLessThanOrEqual(camAmbient)
+    expect(ambientAt(eye)).toBeLessThanOrEqual(camAmbient + 1e-6)
+    const snowGain = dimGain(1, dimLight.reference, dimLight.exponent * DIM_GROUND_PART)
+    expect(snowGain).toBeLessThanOrEqual(1)
     for (const h of [ridge, AMBIENT_HEIGHTS[1]]) {
       const sky = camAmbient * ambientScaleAt(h, eye)
       const key = luminance(directLightAt(h, eye))
       expect(sky).toBeGreaterThan(camAmbient)
-      expect((sky + key) * renderer.toneMappingExposure / Math.PI).toBeLessThan(1)
+      expect((sky + key) * snowGain * renderer.toneMappingExposure / Math.PI).toBeLessThan(1)
     }
     expect(ambientScaleAt(eye, eye)).toBe(1)
   } finally { env.dispose?.(); params.applySnapshot(saved) }
