@@ -20,6 +20,9 @@ export interface UnseenShader {
  */
 export const unseenShaders: UnseenShader[] = []
 
+/** Shaders held back for the end of an entry whose wearers were replaced before they were asked for, by name. */
+export const droppedShaders: string[] = []
+
 export function noteUnseen(entry: Omit<UnseenShader, 'at'>): void {
   unseenShaders.push({ ...entry, at: performance.now() })
   if (unseenShaders.length > 200) unseenShaders.shift()
