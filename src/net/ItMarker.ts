@@ -23,7 +23,7 @@ export class ItMarker implements System {
   constructor(private readonly game: Game) {
     this.layout = overheadLayout(game)
     this.mesh = new Hologram(game, buildItMarkerGeometry())
-    this.mesh.tint.setRGB(0.025, 1, 0.58)
+    this.mesh.tint.setRGB(0.035, 1, 0.38)
     this.mesh.name = 'Tag locator'
     this.mesh.renderOrder = 10
     this.mesh.visible = false

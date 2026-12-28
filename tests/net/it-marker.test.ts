@@ -67,20 +67,22 @@ describe('it marker geometry', () => {
   const g = buildItMarkerGeometry()
   it('leaves daylight between the emblem and the fading ends of the filament', () => {
     const profile = g.getAttribute('optics'), p = g.getAttribute('position')
-    let top = -Infinity, foot = Infinity, end = -Infinity, peak = 0
+    let top = -Infinity
+    const beam = new Map<number, number>()
     for (let i = 0; i < p.count; i++) {
       if (profile.getZ(i) === 0) top = Math.max(top, p.getY(i))
-      else {
-        foot = Math.min(foot, p.getY(i))
-        end = Math.max(end, p.getY(i))
-        peak = Math.max(peak, profile.getY(i))
-      }
+      else beam.set(p.getY(i), profile.getY(i))
     }
-    expect(foot).toBeGreaterThan(top)
+    const heights = [...beam.keys()].sort((a, b) => a - b)
+    const alpha = heights.map(h => beam.get(h)!)
+    const peak = Math.max(...alpha)
+    expect(heights[0]).toBeGreaterThan(top)
+    expect(alpha[0]).toBe(0)
+    expect(alpha.at(-1)).toBe(0)
     expect(peak).toBeGreaterThan(0)
-    for (let i = 0; i < p.count; i++) {
-      if (p.getY(i) === foot || p.getY(i) === end) expect(profile.getY(i)).toBe(0)
-    }
+    expect(peak).toBeLessThan(1) // even the brightest section must let the sky show through
+    for (let i = alpha.indexOf(peak) + 1; i < alpha.length; i++) expect(alpha[i]).toBeLessThanOrEqual(alpha[i - 1])
+    g.dispose()
   })
 })
 
