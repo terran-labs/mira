@@ -126,6 +126,17 @@ it('backspaces, pauses and types the acknowledgement even if the visit ends earl
   dispose()
 })
 
+it('never drops characters when preparing the craft delays a paint', () => {
+  vi.useFakeTimers()
+  const { label, paint, click, dispose } = mount(true)
+  click()
+  paint(150)
+  expect(label.textContent).toBe('Phone Hom')
+  paint(300)
+  expect(label.textContent).toBe('Phone Ho')
+  dispose()
+})
+
 it('shows the full acknowledgement immediately with reduced motion', () => {
   const { label, pending, click, dispose } = mount(true, true)
   click()
@@ -138,7 +149,7 @@ it('keeps the beacon until departure for a long visit and cancels pending timers
   vi.useFakeTimers()
   const { button, classes, pending, paint, click, dispose } = mount(true)
   click()
-  paint(2000)
+  for (let ms = 0; ms <= 2000; ms += 16) paint(ms)
   vi.runAllTimers()
   expect(button.disabled).toBe(true)
   expect(classes.has('is-signalling')).toBe(true)

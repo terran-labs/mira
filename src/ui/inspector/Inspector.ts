@@ -154,16 +154,20 @@ export function bindPhoneHomeButton(button: HTMLButtonElement, label: HTMLElemen
     }
     cooldown = setTimeout(() => { cooldown = undefined; sync() }, 5000)
     button.classList.toggle('is-pressing', true)
-    // Use elapsed frame time so a late paint never queues a burst of backspaces.
+    // Craft preparation can delay a paint. Keep the cadence across normal frames,
+    // but advance only one character per paint and discard any accumulated lag.
     const cadence = 26
-    const typeAt = PHONE_HOME_READY.length * cadence + 150
-    const start = performance.now()
+    let next = performance.now() + cadence
+    let remaining = PHONE_HOME_READY.length, typed = 0
     const type = (now: number) => {
-      const elapsed = Math.max(0, now - start)
-      const count = Math.max(0, Math.floor((elapsed - typeAt) / cadence))
-      const remaining = Math.max(0, PHONE_HOME_READY.length - Math.floor(elapsed / cadence))
-      setLiveText(label, remaining ? PHONE_HOME_READY.slice(0, remaining) : PHONE_HOME_BUSY.slice(0, count))
-      if (count < PHONE_HOME_BUSY.length) frame = requestAnimationFrame(type)
+      if (now >= next) {
+        next = now - next >= cadence ? now + cadence : next + cadence
+        if (remaining) {
+          setLiveText(label, PHONE_HOME_READY.slice(0, --remaining))
+          if (!remaining) next = now + 150
+        } else setLiveText(label, PHONE_HOME_BUSY.slice(0, ++typed))
+      }
+      if (typed < PHONE_HOME_BUSY.length) frame = requestAnimationFrame(type)
       else {
         frame = undefined
         signalFriends()
