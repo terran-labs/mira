@@ -241,7 +241,7 @@ it('swims on through a brush stroke, still lit, and leaves only water that becam
     fauna.update(0.016, [])
     const [x, y, z] = field.jellyAt, lamp: FaunaStimulus = { ...still, x: x + 14, y, z, fx: -1, fy: 0, fz: 0, beam: 1 }
     for (let i = 0; i < 30; i++) fauna.update(0.016, [lamp])
-    const drawn = () => [fauna.jellies.geometry.instanceCount, field.mantaCount], before = drawn(), lit = field.jellyPose[3], at = [...field.jellyAt.slice(0, 3)]
+    const drawn = () => [field.jellyCount, field.mantaCount], before = drawn(), lit = field.jellyPose[3], at = [...field.jellyAt.slice(0, 3)]
     expect(lit).toBeGreaterThan(0.3)
     // Two strokes somewhere else. The map follows the ground a few frames later, and the chart after that.
     for (let frame = 0; frame < 40; frame++) {
