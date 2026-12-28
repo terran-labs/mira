@@ -1808,7 +1808,8 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
     // Come level with the nearest row of shrimp and the striped flanks.
     // The heads of the archerfish are only centimetres below a bright
     // reflection. Stay under it, including on a narrow screen.
-    const back = lilies ? (animal === 'glow-shrimp' ? 1.04 : 1.28) : portrait ? 6.1 : 2.95
+    const closeRow = animal === 'glow-shrimp' && portrait
+    const back = lilies ? (animal === 'glow-shrimp' && !portrait ? 1.04 : 1.28) : portrait ? 6.1 : 2.95
     const aim = first.y + (first.tall ?? 1) * .5
     // Look in from the calf's side first. Test the whole line to the
     // swimmer and keep the lens over the bed, clear of rocks and hulls.
@@ -1829,7 +1830,10 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
       if (!park) return
       const heading = Math.atan2(near(park.x - first.x), near(park.z - first.z))
       const spot: MeetSpot = { ...park, heading, look: heading, distance: off(park, first), seen: false }
-      for (const angle of lilies ? [1.42, -1.42, ...angles] : [...angles.filter(passes), ...angles]) {
+      // In portrait, look along the offset of the nearest stem so a
+      // feeding shrimp has room for its fan as well as its antennae.
+      const side = closeRow ? 1.23 : 1.42
+      for (const angle of lilies ? [side, -side, ...angles] : [...angles.filter(passes), ...angles]) {
         if (spot.pose) break
         const yaw = Math.atan2(first.hx, first.hz) + angle
         const x = near(first.x + back * Math.sin(yaw)), z = near(first.z + back * Math.cos(yaw))
