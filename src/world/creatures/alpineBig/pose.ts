@@ -97,10 +97,10 @@ export function bearPose(plan: ValleyPlan, i: number, t: number, ground: Creatur
     rideMother(plan, t, ride, ground, group.members[i].spec.scale, out)
   }
   const rub = i ? 0 : during(time, 7, 19, 1.65)
-  const sniff = i ? 0 : during(time, 20, 30, 1.6)
+  const sniff = i ? 0 : during(time, 45, 49, 1.6)
   // Up on the hind legs for somebody, while standing about. The cubs have walks and a ride where she has none.
   const [first, later] = [[48, 74], [45.5, 79.5], [48, 66]][i]
-  const visitor = interest * Math.max(during(time, 20, 30, 2), during(time, first, first + 5), during(time, later, later + 5))
+  const visitor = interest * Math.max(i ? during(time, 20, 24, 2) : sniff, during(time, first, first + 5), during(time, later, later + 5))
   const side = i === 1 ? -1 : 1
   const play = i ? during(time, 6, 23, 2) : 0
   out.play = play
