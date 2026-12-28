@@ -212,7 +212,8 @@ export class ChimePlates implements System {
       plate.group.visible = false
       freezeMatrix(plate.group)
       this.root.add(plate.group)
-      this.standing.push({ ...place, plate, near: false, distance: Infinity, said: NaN })
+      // At the height it is drawn at, the made ground's: `seat` below takes it to where its place is now.
+      this.standing.push({ ...place, y: at.y, plate, near: false, distance: Infinity, said: NaN })
       if (master) {
         yield
         this.stoneLook ??= stoneMaterials()

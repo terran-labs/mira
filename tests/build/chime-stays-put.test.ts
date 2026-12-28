@@ -3,7 +3,8 @@
  *
  * The bugs this catches: a stroke anywhere on Kalraith had every plate, and the singer, made again, which stopped the
  * picture while their shaders were built. Or it laid all the words out anew, so that the rows a driver knew stood
- * elsewhere. Or a plate stayed where it was drawn, hanging in the air or in the hill, and solid there.
+ * elsewhere. Or a plate stayed where it was drawn, hanging in the air or in the hill, and solid there. Or a saved world
+ * opened with its plates drawn under the ground somebody had raised, and solid on top of it.
  */
 import RAPIER from '@dimforge/rapier3d-compat'
 import * as THREE from 'three/webgpu'
@@ -21,6 +22,9 @@ import { SCULPT, type SculptStamp } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 
 const SEED = 7
+
+/** How far the drawn plates are from where their places are, the farthest, m. */
+const drawnOff = (plates: ChimePlates) => Math.max(...plates['standing'].map((s, i) => Math.max(...[s.plate.group.position.y, s.plate.group.matrix.elements[13]].map(y => Math.abs(y - plates['places'][i].y)))))
 
 beforeAll(async () => { await RAPIER.init() })
 afterEach(() => { applyPlanet('volcanic', 1); snapSeaLevel() })
@@ -59,6 +63,7 @@ it('keeps the words, the singer and every plate through strokes, and puts a row 
     for (const p of there) expect(p.y - ground.heightAt(p.x, p.z), what).toBeCloseTo(step.get(`${p.site} ${p.index}`)!, 6)
     expect(world.colliders.len(), `${what}: as many solid ones as stand`).toBe(sites.reduce((n, site) => n + solidOf[site], 0))
     expect(bodies(), `${what}: nothing was made again`).toEqual(was)
+    expect(drawnOff(plates), `${what}: drawn where they are solid`).toBeLessThan(1e-6)
   }
   const everyRow = rows.map((_, i) => i), spoiled = everyRow.find(i => i !== home.site)!, { x, z } = rows[spoiled]
   expect(all.length).toBeGreaterThan(0)
@@ -82,6 +87,25 @@ it('keeps the words, the singer and every plate through strokes, and puts a row 
   expect(chimeSites(terrain.data)).toEqual(rows)
   plates.dispose()
   world.free()
+}, 60_000)
+
+it('draws every plate on raised ground when a saved world opens, or its ground comes while they are being made', () => {
+  const { made, terrain, shape } = kalraith(SEED), rows = chimeSites(made), lifted = rows.findIndex(r => !r.sanctuary), { x, z } = rows[lifted], rise: SculptStamp = { t: SCULPT.raise, x, z, r: 60, a: 1.5 }
+  const open = (more: object = {}) => new ChimePlates({ scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), isPaused: false, add() {}, remove() {}, ...more } as unknown as Game, terrain)
+  const right = (plates: ChimePlates, what: string) => {
+    expect(plates['standing'].length, what).toBe(rows.reduce((n, row) => n + row.plates.length, 0))
+    expect(plates.sites.find(p => p.site === lifted)!.y, `${what}: on the rise`).toBeGreaterThan(rows[lifted].plates[0].y + 1)
+    expect(drawnOff(plates), `${what}: metres between a plate and where it is solid`).toBeLessThan(1e-6)
+    plates.dispose()
+  }
+  shape(rise)
+  right(open(), 'a saved world')
+  shape()
+  const late = open({ backend: 'webgpu' })
+  expect(late['standing'], 'nothing is made yet').toHaveLength(0)
+  shape(rise)
+  late['build']!.now()
+  right(late, 'ground that came later')
 }, 60_000)
 
 it('puts the singer away when her home is dug out, and back when it is filled', () => {
