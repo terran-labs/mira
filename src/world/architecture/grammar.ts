@@ -290,6 +290,8 @@ export interface RampSpec {
   readonly supportEvery?: number
   /** Explicit entry on uneven terrain, where the toe may sit above the base origin. */
   readonly groundEntry?: boolean
+  /** Its foot stands on the ground, so its sides go down into it there however high that is in its base. */
+  readonly terrainFooting?: boolean
   /** This approach already follows the sampled terrain and needs no extra apron or grading. */
   readonly terrainSeated?: boolean
   readonly glowRails?: boolean

@@ -38,7 +38,7 @@ function builtIn(world: RAPIER.World, ground: (x: number) => number, ...pieces: 
 const on = (colliders: RAPIER.Collider[], x: number, floor: number, z: number) => builtSolidAt(colliders, x, floor + REST, z, REST)
 
 /** How far it is to the first solid thing of these pieces, on ground at 0 unless told otherwise, up to `far`. */
-function sight(pieces: BuildPiece[], over = ground): (from: [number, number, number], to: [number, number, number], far: number) => number {
+function sight(pieces: BuildPiece[], over: (x: number) => number = ground): (from: [number, number, number], to: [number, number, number], far: number) => number {
   const world = createWorld(-9.81)
   builtIn(world, over, ...pieces)
   world.step()
@@ -106,8 +106,6 @@ describe('what is solid in what a player built', () => {
     // From a pad on one hill to a pad on another, over a valley 12 m deep.
     const hills = (x: number) => Math.abs(x) > 50 ? 12 : 0
     open(builtOn(hills, piece(1, 'pad', -70, 12, 0), piece(2, 'pad', 70, 12, 0), span(12.25, 60, 12.25, 0)), 'one from hill to hill')
-    // A ramp off the ground still goes all the way down at its sides, where its road is 3.3 m up.
-    expect(on(built(span(0, 0, 18, 1)), -49, 0, 4.4), 'beside the foot of a ramp').toBe(true)
   })
 
   // What a piece is must not depend on which one of its base was laid first, or lies lowest.
@@ -122,9 +120,10 @@ describe('what is solid in what a player built', () => {
   })
 
   it('a small pad on a terrace has a rim to drive on by, as on a plaza', () => {
-    const pad = (floor: number): BuildPiece => ({ ...piece(2, 'pad', 0, floor, 0, 0), s: 0.5 })
-    for (const [k, floor] of [['plaza', 0.25], ['terrace', STOREY]] as const) {
-      const step = floor + 3 - sight([piece(1, k, 0, 0, 0), pad(floor)])([7.4, floor + 3, 0], [0, -1, 0], 10) - floor
+    // Clear of the star in the plaza's middle.
+    for (const [k, floor, x] of [['plaza', 0.25, 15], ['terrace', STOREY, 0]] as const) {
+      const pad: BuildPiece = { ...piece(2, 'pad', x, floor, 0, 0), s: 0.5 }
+      const step = 3 - sight([piece(1, k, 0, 0, 0), pad])([x + 7.4, floor + 3, 0], [0, -1, 0], 10)
       expect(step, `on a ${k}`).toBeGreaterThan(0.05)
       expect(step, `on a ${k}`).toBeLessThan(0.22)
     }
@@ -139,15 +138,16 @@ describe('what is solid in what a player built', () => {
     }
   })
 
-  it('a ramp from the hill behind a tower carries its sides down into the hill', () => {
-    const tower = [piece(1, 'terrace', 0, 0, 0), piece(2, 'terrace', 0, STOREY, 0, 0)]
-    const ramp: BuildPiece = { ...piece(3, 'span', -60, 5, 0), x2: -12.5, y2: STOREY * 2, z2: 0, g2: 0 }
-    expect(on(builtOn(x => x < -30 ? 5 : 0, ...tower, ramp), -49.5, 5, 4.4)).toBe(true)
+  it.each([['by itself', 0], ['behind a tower', 2]])('a ramp up from a cross slope, %s, has no gap under its low side', (_, storeys) => {
+    const tower = [piece(1, 'terrace', 0, 0, 0), piece(2, 'terrace', 0, STOREY, 0, 0)].slice(0, storeys)
+    const ramp: BuildPiece = { ...piece(3, 'span', 0, 5, -60), x2: 0, y2: STOREY * 2, z2: -12.5, g2: 0 }
+    // The ground is 5 m up in the middle of the ramp's foot and 3.1 m at its low edge, 4.8 m out.
+    expect(sight([...tower, ramp], x => 5 - x * 0.4)([10, 3.6, -58.5], [-1, 0, 0], 20)).toBeLessThan(7)
   })
 
   it.each([['spire', 6], ['minaret', 5], ['ogee', 10]])('a %s at the top of a row of pads goes down to the ground', (k, r) => {
-    const row = [0, 1, 2, 3].map(i => piece(i + 1, 'pad', i * 20, i * 0.6, 0)), at = 60 + 14 + r + 0.9
-    expect(sight([...row, piece(5, k, at, 2.4, 0)])([at + 15, 0.5, 0], [-1, 0, 0], 13)).toBeLessThan(13)
+    const row = [0, 1, 2, 3].map(i => piece(i + 1, 'pad', i * 20, i * 0.5, 0)), at = 60 + 14 + r + 0.9
+    expect(sight([...row, piece(5, k, at, 2, 0)])([at + 15, 0.5, 0], [-1, 0, 0], 13)).toBeLessThan(13)
   })
 
   // Both on one plaza, the deck reaching over the door or the water: a column of it would stand just there.

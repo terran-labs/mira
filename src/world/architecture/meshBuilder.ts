@@ -943,7 +943,7 @@ function emitRibbon(
   localGroundY: ((lx: number, lz: number) => number) | undefined,
   /**
    * It comes up from the ground: its sides go down into it there, and its first section has no rails to drive in between.
-   * 'ground' where its spec says so, which may be uphill of the base's own level.
+   * 'ground' for a foot that may stand uphill of the base's own level (RampSpec.terrainFooting).
    */
   foot: boolean | 'ground',
 ): void {
@@ -1135,7 +1135,7 @@ function emitRamp(
   emitRibbon(
     m, road, r.thickness, false,
     r.curbHeight ?? 0.35, columnEvery(r, r.points.length), Boolean(r.glowRails),
-    Boolean(r.guardRails), r.railHeight ?? 1.15, Boolean(r.openTip), lod, localGroundY, r.groundEntry ? 'ground' : r.groundEntry !== false,
+    Boolean(r.guardRails), r.railHeight ?? 1.15, Boolean(r.openTip), lod, localGroundY, r.terrainFooting ? 'ground' : r.groundEntry !== false,
   )
 }
 

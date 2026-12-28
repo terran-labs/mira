@@ -382,7 +382,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     blurb: 'A straight railed ramp that climbs exactly one storey.',
     icon: 'M3 19h6l12-9v9M9 19h12',
     make: c => [{
-      kind: 'ramp', ...RAMP, groundEntry: c.grounded,
+      kind: 'ramp', ...RAMP, groundEntry: c.grounded, terrainFooting: c.grounded,
       points: buildStraightRampPoints({ x0: 0, y0: c.grounded ? 0.1 : 0.02, z0: STRAIGHT_RAMP_RUN / 2, x1: 0, y1: STOREY + 0.02, z1: -STRAIGHT_RAMP_RUN / 2, steps: 12 }),
     }],
   },
@@ -391,7 +391,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     blurb: 'A sweeping curve that climbs one storey in three quarters of a turn.',
     icon: 'M19 8c0-2.200-3.100-4-7-4S5 5.800 5 8s3.100 4 7 4 7 1.800 7 4-3.100 4-7 4-7-1.800-7-4',
     make: c => [{
-      kind: 'ramp', ...RAMP, groundEntry: c.grounded,
+      kind: 'ramp', ...RAMP, groundEntry: c.grounded, terrainFooting: c.grounded,
       points: buildArcRampPoints({
         cx: 0, cz: 0, rStart: SPIRAL_R, rEnd: SPIRAL_R, yStart: c.grounded ? 0.1 : 0.02, yEnd: STOREY + 0.02,
         aStart: 0, aEnd: Math.PI * 1.5, steps: 28,
@@ -410,7 +410,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     blurb: 'A short ramp with an open lip. Take it at speed.',
     icon: 'M3 19h7l9-7M19 12v3M10 19h4M17 6l3-2M14 5l1-3',
     make: c => [{
-      kind: 'ramp', ...RAMP, supportEvery: 3, openTip: true, groundEntry: c.grounded,
+      kind: 'ramp', ...RAMP, supportEvery: 3, openTip: true, groundEntry: c.grounded, terrainFooting: c.grounded,
       points: buildStraightRampPoints({ x0: 0, y0: c.grounded ? 0.1 : 0.02, z0: 13, x1: 0, y1: 5.4, z1: -13, steps: 10 }),
     }],
   },
@@ -420,7 +420,7 @@ export const PIECE_KINDS: readonly PieceKind[] = [
     icon: 'M3 19h18L6 9v10M10 6l-3 1 1-3',
     make: c => [{
       kind: 'ramp', halfWidth: 7.6, thickness: 0.95, curbHeight: 0.25, supportEvery: 3, glowRails: true, guardRails: false,
-      openTip: true, groundEntry: c.grounded,
+      openTip: true, groundEntry: c.grounded, terrainFooting: c.grounded,
       points: buildStraightRampPoints({ x0: 0, y0: c.grounded ? 0.1 : 0.02, z0: 19, x1: 0, y1: 5.6, z1: -19, steps: 12 }),
     }],
   },
@@ -659,7 +659,7 @@ function spanPrimitive(p: BuildPiece, toLocal: (x: number, y: number, z: number)
     return { kind: 'skybridge', from, to: [to[0], from[1], to[2]], halfWidth: RAMP.halfWidth, thickness: 0.95, pylons: Math.round(run / 30), guardRails: true, glowRails: true }
   }
   return {
-    kind: 'ramp', ...RAMP, groundEntry: a.g === 1,
+    kind: 'ramp', ...RAMP, groundEntry: a.g === 1, terrainFooting: a.g === 1,
     points: buildStraightRampPoints({ x0: from[0], y0: from[1], z0: from[2], x1: to[0], y1: to[1], z1: to[2], steps: Math.max(8, Math.round(run / 3)) }),
   }
 }
