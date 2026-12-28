@@ -792,6 +792,11 @@ export const entryLateShaders = defineParam<boolean>({
   id: 'gfx.lateShaders', label: 'Build shaders nobody sees at the landing last, without waiting', group: 'Graphics',
   scope: 'client', default: true,
 })
+/** #1477. Metres: things that stand this far from the landing, and are not in the picture there, are prepared last too. Two seconds at the fastest vehicle's 112 m/s. */
+export const entryFarAway = defineParam({
+  id: 'gfx.lateFar', label: 'Distance from which unseen things are prepared last (m)', group: 'Graphics',
+  scope: 'client', default: 224, min: 150, max: 2000, step: 1,
+})
 const MANUAL_POST_IDS = ['post.bloom', 'post.shafts', 'post.flare', 'post.ao', 'post.contact', 'post.clouds', 'post.motionBlur', 'post.gi', 'post.heat', 'post.temporal'] as const
 
 export type RungKind = 'post' | 'resolution' | 'terrain'

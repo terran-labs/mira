@@ -3,6 +3,7 @@ import * as THREE from 'three/webgpu'
 import { faunaRange, residentMid, residentNear, residentsOn } from '../../../shared/faunaParams'
 import { defineParam, sunSpatialScale } from '../../../shared/params'
 import { nearestImage } from '../../../shared/wrap'
+import { FarGroup } from '../../core/farGroup'
 import { flashSwitches } from '../../core/flashSwitches'
 import { meetAnimal } from '../meetLinks'
 import { resolvedQualityProfile } from '../../core/quality'
@@ -36,6 +37,9 @@ const fireLook = defineParam({
   scope: 'client', default: 2, min: 1, max: 3, step: 1,
 })
 export type Camp = Pick<WorldFaunaHandle, 'update' | 'dispose'>
+/** Metres from the fire within which its solid things are drawn on every level. */
+const OBSTACLES = 120
+const CAMP_RADIUS = 15
 const empty: Camp = { update() {}, dispose() {} }
 
 export function createYetiCamp(ctx: WorldFaunaContext, family?: GlacialResidentsHandle): Camp {
@@ -120,6 +124,13 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   // the hearth only changes uniforms on materials prepared at entry.
   const meshes: THREE.Mesh[] = []
   camp.traverse(node => { if (node instanceof THREE.Mesh) meshes.push(node) })
+  const outdoors = meshes.filter(mesh => mesh !== prints?.mesh)
+  const awayFrom = (eye: { x: number; z: number }) => Math.hypot(nearestImage(hearth.x, eye.x, size) - eye.x, nearestImage(hearth.z, eye.z, size) - eye.z)
+  // Keep obstacles visible to approaching drivers without extending the song's range.
+  const margin = (distance: number) => (mobile ? 450 : 800) * faunaRange.value - distance
+  const inRange = (distance: number) => residentsOn.value > 0 && (distance < OBSTACLES || margin(distance) > 0)
+  // Its seats, shelter and sleds stand within CAMP_RADIUS of the fire.
+  const far = new FarGroup('Yeti camp', () => outdoors, eye => awayFrom(eye) - CAMP_RADIUS, eye => inRange(Math.hypot(awayFrom(eye), hearth.y - eye.y)))
   if (caveVillage) {
     caveVillage.mount()
     meshes.push(...caveVillage.meshes)
@@ -129,6 +140,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
     precompileLongestMeshes: () => prints ? [prints.mesh] : [],
     precompileMeshes: () => meshes,
     precompileQualityMeshes: () => meshes,
+    farGroups: () => prints ? [far, prints.far] : [far],
     dispose() {},
   }
   game.add?.(warm, 'Yeti camp warm-up')
@@ -177,11 +189,9 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
       }
     }
     const distance = Math.hypot(x - eye.x, hearth.y - eye.y, z - eye.z)
-    const reach = faunaRange.value
-    const campMargin = (mobile ? 450 : 800) * reach - distance
-    // Keep obstacles visible to approaching drivers without extending the song's range.
-    const visible = residentsOn.value > 0 && (distance < 120 || campMargin > 0)
-    if (!visible) {
+    const campMargin = margin(distance)
+    if (distance < OBSTACLES) far.need()
+    if (!inRange(distance) || !far.ready) {
       hideGathering(frame)
       if (camp.visible) {
         camp.visible = false
@@ -256,6 +266,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
       }
       releaseHiddenWarm?.()
       releaseHiddenWarm = null
+      far.dispose()
       hideGathering(frame)
       emit(quiet, null, 0)
       game.remove?.(warm, false)
