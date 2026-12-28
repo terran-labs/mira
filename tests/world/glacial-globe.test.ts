@@ -12,11 +12,11 @@ const resolution = 65
 const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length
 
 describe('Glacial from orbit', () => {
-  it('puts bright, cool ice and gray lunar ground in their respective playable regions', () => {
+  it('shows bright, neutral snow and cooler opal ice in their own regions', () => {
     const recipe = planetById('ice')!
     const width = 128, height = 64
     const ice = { blue: [] as number[], lightness: [] as number[] }
-    const rock = { blue: [] as number[], lightness: [] as number[] }
+    const snow = { blue: [] as number[], lightness: [] as number[] }
 
     for (const seed of [canonicalSeed('ice'), 7, 42]) {
       const terrain = generateTerrain(seed, settingsForRecipe(recipe), { resolution })
@@ -35,7 +35,7 @@ describe('Glacial from orbit', () => {
           const byte = (row * width + column) * 4
           if (data[byte + 3] < 250) continue
           const coverage = sampleGlacialField(x, z, terrain.size, phases)
-          const patch = coverage > 0.99 ? ice : coverage < 0.01 ? rock : null
+          const patch = coverage > 0.99 ? ice : coverage < 0.01 ? snow : null
           if (!patch) continue
           const r = data[byte], g = data[byte + 1], b = data[byte + 2]
           patch.blue.push(b - r)
@@ -45,9 +45,11 @@ describe('Glacial from orbit', () => {
     }
 
     expect(ice.lightness.length).toBeGreaterThan(10)
-    expect(rock.lightness.length).toBeGreaterThan(10)
-    expect(mean(ice.lightness)).toBeGreaterThan(mean(rock.lightness) + 25)
-    expect(mean(ice.blue)).toBeGreaterThan(mean(rock.blue) + 10)
+    expect(snow.lightness.length).toBeGreaterThan(10)
+    // Bug (#1441): half the globe was the Moon's grey, as the ground was.
+    expect(mean(snow.lightness)).toBeGreaterThan(190)
+    expect(mean(snow.lightness)).toBeGreaterThan(mean(ice.lightness))
+    expect(mean(ice.blue)).toBeGreaterThan(mean(snow.blue))
   })
 
   it('uses the public world geography in the sky tile without night emission', () => {
