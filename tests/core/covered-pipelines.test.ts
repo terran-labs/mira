@@ -37,6 +37,44 @@ it('warms only the hidden mesh without losing a live frame or revealing siblings
   expect(backend.createRenderPipeline).toBe(create)
 })
 
+it('asks for hidden meshes last without making the entry wait for them or draw them again (#1477)', async () => {
+  const scene = new Scene(), cave = new Group(), finds = new Mesh(), pool = new Mesh(), sleeper = new Mesh(), ground = new Mesh(), late = new Mesh()
+  scene.add(cave, ground, late); cave.add(finds, pool, sleeper)
+  cave.visible = finds.visible = pool.visible = false
+  const built: { object: object; done: () => void }[] = []
+  const create = vi.fn((item: { object: object }, pending: Promise<void>[] | null) => { pending?.push(new Promise<void>(done => built.push({ object: item.object, done }))) })
+  const submit = vi.fn(), backend = { device: {}, createRenderPipeline: create, draw: submit }
+  const renderer = { backend, _nodes: { nodeFrame: { frameId: 0 } } } as unknown as WebGPURenderer
+  const batch = CoveredPipelines.forRenderer(renderer, scene)!
+  // As three does: only what is visible reaches the backend, and a pipeline is asked for once.
+  const asked = new Set<object>()
+  const draw = () => scene.traverseVisible(object => {
+    if (!(object as Mesh).isMesh) return
+    const item = { scene, object, pipeline: object, geometry: object }
+    if (!asked.has(object)) { asked.add(object); backend.createRenderPipeline(item, null) } else (backend.draw as (item: object) => void)(item)
+  })
+  batch.run(true, draw)
+  batch.needsConfirmation = false
+  expect(built.map(b => b.object)).toEqual([ground, late])
+
+  const detached = new Mesh(); detached.visible = false
+  const last = batch.askLast([finds, detached, pool, ground], draw)
+  expect(last.meshes, 'not what is detached or drawn anyway').toEqual([finds, pool])
+  expect(built.map(b => b.object), 'after all others, and nothing that sleeps beside them').toEqual([ground, late, finds, pool])
+  expect([cave.visible, finds.visible, pool.visible, sleeper.visible, finds.frustumCulled]).toEqual([false, false, false, true, true])
+  expect(submit, 'nothing drawn').not.toHaveBeenCalled()
+  let whole = false
+  void last.ready.then(() => { whole = true })
+  built[0].done(); built[1].done()
+  expect(await batch.ready(), 'the entry goes on without them').toBe(true)
+  built[2].done()
+  await new Promise(done => setTimeout(done))
+  expect(whole, 'one of two is not ready').toBe(false)
+  built[3].done()
+  await last.ready
+  expect(whole).toBe(true)
+})
+
 it('requires the selected material to submit geometry before reusing a vehicle look', () => {
   const scene = {}, root = new Group(), body = new Mesh(), unrelated = new Mesh()
   root.add(body)

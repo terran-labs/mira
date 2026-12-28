@@ -148,9 +148,46 @@ export class CoveredPipelines {
     }
   }
 
+  /**
+   * Ask for hidden meshes' pipelines after everything the entry waits for (#1477). They count neither towards ready()
+   * nor towards the confirmation draws. Something else first met in this draw is waited for like the rest.
+   * Returns the meshes asked for, without those that are detached or already visible, and when all of them are built.
+   */
+  askLast(meshes: Iterable<Mesh>, draw: () => void): { meshes: Mesh[]; ready: Promise<void> } {
+    const asked: Mesh[] = [], keep = new Set<Object3D>(), paths: Object3D[][] = []
+    for (const mesh of meshes) {
+      const path: Object3D[] = []
+      let parent: Object3D | null = mesh
+      while (parent && parent !== this.scene) { path.push(parent); parent = parent.parent }
+      if (!parent || path.every(o => o.visible)) continue
+      asked.push(mesh); paths.push(path)
+      for (const o of path) keep.add(o)
+    }
+    if (!asked.length) return { meshes: asked, ready: Promise.resolve() }
+    const hidden: Object3D[] = [], siblings: Object3D[] = [], opened = new Set<Object3D>(), culled = asked.map(mesh => mesh.frustumCulled)
+    const requests: Promise<unknown>[] = []
+    try {
+      for (const mesh of asked) mesh.frustumCulled = false
+      for (const path of paths) for (let i = path.length - 1, open = false; i >= 0; i--) {
+        const o = path[i]
+        if (!o.visible) { hidden.push(o); opened.add(o); o.visible = true }
+        open ||= opened.has(o)
+        // Opening a parent must never reveal a sleeping actor beside it.
+        if (open) for (const child of o.children) if (!keep.has(child) && child.visible) { siblings.push(child); child.visible = false }
+      }
+      this.run(true, draw, undefined, undefined, undefined, { has: object => (asked as object[]).includes(object), requests })
+    } finally {
+      asked.forEach((mesh, i) => { mesh.frustumCulled = culled[i] })
+      for (const o of hidden) o.visible = false
+      for (const o of siblings) o.visible = true
+    }
+    // A pipeline one of them shares with the first list was asked for there and may still be building.
+    return { meshes: asked, ready: Promise.all([...requests, ...this.pending]).then(() => {}) }
+  }
+
   /** For a tracked look, return true when its selected materials have submitted geometry. */
   run(discover: boolean, draw: () => void, track?: (object: object, material?: object) => boolean,
-    report?: (object: object, submitted: boolean) => void, only?: Mesh): boolean {
+    report?: (object: object, submitted: boolean) => void, only?: Mesh, late?: { has(object: object): boolean; requests: Promise<unknown>[] }): boolean {
     const { backend, scene } = this
     const create = backend.createRenderPipeline, submit = backend.draw
     const requests: Promise<unknown>[] = []
@@ -166,6 +203,7 @@ export class CoveredPipelines {
         // A one-shot texture generator can run inside the traversal. It needs its
         // pixels immediately. Only defer geometry from the world, its caster passes, and registered post passes.
         if (!isDeferred(object)) return create.call(this, object, promises)
+        if (late?.has(object.object)) return requestPipeline(this, create, object, late.requests)
         if (track?.(object.object, object.material)) { missing = true; report?.(object.object, false) }
         // Three skips backend.draw while an asynchronous pipeline is pending. A cold
         // entry can therefore request the entire scene without issuing a single draw.
@@ -180,6 +218,7 @@ export class CoveredPipelines {
       }
       backend.draw = function (object, ...args) {
         if (!isDeferred(object)) return submit.call(this, object, ...args)
+        if (late?.has(object.object)) return
         const previous = batch.confirmed.get(object)
         if (!previous || previous.pipeline !== object.pipeline || previous.geometry !== object.geometry) batch.needsConfirmation = true
         if (track?.(object.object, object.material)) {

@@ -1,4 +1,4 @@
-import { lodWarmers } from '../world/lod/lodWarm'
+import { lodRings, lodWarmers } from '../world/lod/lodWarm'
 import { CoveredPipelines } from './coveredPipelines'
 import { KeptPipelines, type KeptWorker } from './keptPipelines'
 import { drawLobbyLook, LobbyWarm } from './lobbyWarm'
@@ -72,7 +72,7 @@ import { disposeSharedRideHullFallback, renderRideHullDirectFallback, warmRideHu
 import { worldGravity, params } from '../../shared/params'
 import { Input } from './Input'
 import { FrameProfiler, Phase } from './frameProfiler'
-import { qualityProfile, entryTapPipelines, thermalGuard, GOVERNOR, QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, groundOwnNumbersOn, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics, type PostTier } from './quality'
+import { qualityProfile, entryLateShaders, entryTapPipelines, thermalGuard, GOVERNOR, QualityController, entrySliceMs, frameCapHz, frameCapMs, loadingProgress, groundOwnNumbersOn, lobbyVehiclePreload, lobbyWorldPreload, presetFor, reportLoading, vehicleShading, type AdjacentRenderPreset, type QualityLevel, type FrameMetrics, type PostTier } from './quality'
 import { deviceClassSync } from './device'
 import { clearRetired, freeRetired, type RetireRenderer } from './retire'
 import { drawCoveredShowroomVariant, syncShowroomEnvironment } from '../vehicles/skins/showroom'
@@ -282,6 +282,11 @@ export interface System {
    * visible world's: the wait at the end of entry is as long as the last build to finish (#1019).
    */
   precompileLongestMeshes?(): Iterable<THREE.Mesh>
+  /**
+   * Near the end of a covered entry: hand over hidden meshes nobody sees from the landing. Their shaders are asked for
+   * after all others and the entry does not wait for them (gfx.lateShaders, #1477).
+   */
+  queueLateShaders?(warm: (meshes: THREE.Mesh[], ready?: () => void) => () => void): void
   /** World-space fixtures that depend on the vehicle currently being prepared. */
   precompileVehicleMeshes?(vehicleRoot?: THREE.Object3D): Iterable<THREE.Mesh>
   /** Already-planted scenery a live quality change can reveal at this camera. */
@@ -1134,6 +1139,24 @@ export class Game {
         if (!listeners.size) this.distantMeshes.delete(mesh)
       }
     }
+  }
+
+  /**
+   * Ask for everything in that queue under the entry's cover, after all shaders the entry waits for (#1477). What joins
+   * the queue later is warmed in play, as below.
+   */
+  private askLateShaders(batch: CoveredPipelines): void {
+    for (const system of this.systems) system.queueLateShaders?.((meshes, ready) => this.warmHiddenMeshes(meshes, ready))
+    for (const ring of lodRings) ring.askEarly(this.scene)
+    const queued = new Map(this.distantMeshes)
+    if (!queued.size) return
+    this.postChain?.setCovered?.(this.holdDraws || this.applyingQuality)
+    try {
+      const { meshes, ready } = batch.askLast(queued.keys(), () => runGuarded(this.renderer as unknown as GuardedRenderer,
+        () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, 16)))
+      for (const mesh of meshes) this.distantMeshes.delete(mesh)
+      void ready.then(() => { for (const mesh of meshes) for (const complete of queued.get(mesh)!) complete() })
+    } finally { this.postChain?.setCovered?.(false) }
   }
 
   // Three builds the material graph synchronously even when the GPU compiles
@@ -2480,6 +2503,11 @@ export class Game {
       phaseAt = markPhase('alternatesDiscovery', phaseAt)
       const farStaged = await stageFleet(false, batch)
       phaseAt = markPhase('fleetFar', phaseAt)
+      if (this.backend === 'webgpu' && (flashSwitches.lateShaders || entryLateShaders.value)) {
+        await yieldFrame('Preparing world')
+        this.askLateShaders(batch)
+        phaseAt = markPhase('late shaders', phaseAt)
+      }
       progress?.('Compiling graphics pipelines')
       const [batchOk] = await Promise.all([wait(batch.ready()), runCpuWarm(true)])
       if (!batchOk) recordEntryWarmIssue('Pipeline compilation failed')

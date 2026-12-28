@@ -769,6 +769,15 @@ export const groundOwnNumbersOn = defineParam<boolean>({
   id: 'gfx.ownNumbers', label: 'Ground shader with a number of its own in each place (after a reload)', group: 'Graphics',
   scope: 'client', default: false,
 })
+/**
+ * #1477. Shaders of things nobody sees from the landing (finds and pools deep in caves, the thinning edge of far plants and
+ * stones) are asked for last under the entry's cover, and the entry does not wait for them. Off, they are asked for during
+ * play, one at a time. Read at each entry; ?lateShaders=1 turns it on for a visit. Off on both channels while it is measured.
+ */
+export const entryLateShaders = defineParam<boolean>({
+  id: 'gfx.lateShaders', label: 'Build shaders nobody sees at the landing last, without waiting', group: 'Graphics',
+  scope: 'client', default: false,
+})
 const MANUAL_POST_IDS = ['post.bloom', 'post.shafts', 'post.flare', 'post.ao', 'post.contact', 'post.clouds', 'post.motionBlur', 'post.gi', 'post.heat', 'post.temporal'] as const
 
 export type RungKind = 'post' | 'resolution' | 'terrain'
