@@ -1,4 +1,5 @@
 /** Exterior volcanic glass. Built only for Fire and old Obsidian saves. */
+import { flashSwitches } from '../../core/flashSwitches'
 import { Fn, If, cameraPosition, color, float, max, mix, select, sin, smoothstep, time, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import * as THREE from 'three/webgpu'
 import { FISSURE_PHANTOM, FISSURE_WIDTH, type FireFissures } from './fireFissures'
@@ -38,21 +39,14 @@ export const openGlassLighting = (up: Signal, glass: Signal, paved: Signal): (()
 
 /** 1 while a world's fissures are loaded, then 1 / tile size, half the tile, and metres per texel of the field. */
 /**
- * The floor of a fissure, three looks for the owner to choose from (#898): `?fissureFloor=open`, `skin` or `deep`.
- * `skin` and `lift` say how much dark skin lies on the melt from the walls inwards, `depth` how far below the lip the
- * floor lies (in half widths, times two), `narrow` how much of the width the melt keeps, `tears` how bright the tears are,
- * `walls` how strongly the melt lights the walls above it,
- * `far` how much skin is taken off where a pixel holds the whole width, so a fissure is as bright from afar as close by.
+ * The floor of a fissure: the look the owner chose of three (#898, "Deep ember"). `skin` and `lift` say how much dark
+ * skin lies on the melt from the walls inwards, `depth` how far below the lip the floor lies (in half widths, times
+ * two), `narrow` how much of the width the melt keeps, `tears` how bright the tears are, `walls` how strongly the melt
+ * lights the walls above it.
  */
-export const FISSURE_FLOORS = {
-  open: { skin: 0.8, lift: -0.2, depth: 1.25, narrow: 1, tears: 0.5, far: 0, walls: 0.55 },
-  skin: { skin: 1.5, lift: 0.4, depth: 1.25, narrow: 1, tears: 0.9, far: 0.55, walls: 0.55 },
-  deep: { skin: 0.9, lift: -0.25, depth: 4.5, narrow: 2.4, tears: 0.4, far: 0, walls: 1.6 },
-} as const
-const pickedFloor = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('fissureFloor')
-const FLOOR = FISSURE_FLOORS[pickedFloor === 'open' || pickedFloor === 'deep' ? pickedFloor : 'skin']
+const FLOOR = { skin: 0.9, lift: -0.25, depth: 4.5, narrow: 2.4, tears: 0.4, walls: 1.6 } as const
 /** `?fissureFloor=off` draws no fissures at all: to tell a fault of theirs from one of the ground under them. */
-const FISSURES_OFF = pickedFloor === 'off'
+const FISSURES_OFF = flashSwitches.fissures0
 
 const uLoaded = uniform(0), uInvSize = uniform(1 / 1024), uHalf = uniform(512), uCell = uniform(4)
 let loaded: FireFissures | null = null
@@ -173,12 +167,12 @@ export function volcanicRifts(
         const slip: Signal = plated ? sunk.xz.dot(dir).toVar() : float(0)
         const floorAt = float(1).sub(s.sub(slip).abs().add(refuse).div(max(halfWidth, 0.02))).clamp(0, 1).toVar()
         // Across the width: 1 in the middle, 0 at the walls (`FLOOR.narrow` keeps the melt to the middle).
-        const inner = FLOOR.narrow > 1 ? floorAt.mul(FLOOR.narrow).sub(FLOOR.narrow - 1).max(0) : floorAt
+        const inner = floorAt.mul(FLOOR.narrow).sub(FLOOR.narrow - 1).max(0)
         const across1: Signal = mix(inner, heat.mul(inner.mul(0.5).add(0.5)), lava).toVar()
         // The floor is melt under a dark skin that grows from the walls inwards. One value says how much skin; it
         // is the leading voice at every distance, and all a pixel holds from afar or below the full ground (`plated`).
         // No pattern of closed pieces lies on it: grid, round patches and a trellis of plates all read as a tiling.
-        const skin: Signal = across1.oneMinus().mul(FLOOR.skin).add(FLOOR.lift - FLOOR.far).toVar()
+        const skin: Signal = across1.oneMinus().mul(FLOOR.skin).add(FLOOR.lift).toVar()
         const streak = float(0).toVar()
         if (plated) If(pixel.lessThan(0.14), () => {
           // Close by the flow moves the skin: warped waves several metres long in the world, so that inside a crack
@@ -197,7 +191,7 @@ export function volcanicRifts(
           const tear = float(1).sub(smoothstep(fine, fine.mul(2), across1.sub(level).abs())).mul(smoothstep(-0.2, 0.3, sin(w.x.mul(0.31).add(w.z.mul(0.43)).add(w.y.mul(0.37)).add(2)))).mul(smoothstep(0.03, 0.12, across1))
             // Not all of one age: some are dull red.
             .mul(sin(w.x.mul(0.27).sub(w.z.mul(0.19)).add(w.y.mul(0.2)).add(sideOf.mul(2))).mul(0.33).add(0.67))
-          skin.assign(mix(skin, skin.add(flow.mul(0.4).mul(smoothstep(0, 0.4, across1))).add(FLOOR.far).max(raft.mul(1.1)).sub(tear.mul(FLOOR.tears)), near))
+          skin.assign(mix(skin, skin.add(flow.mul(0.4).mul(smoothstep(0, 0.4, across1))).max(raft.mul(1.1)).sub(tear.mul(FLOOR.tears)), near))
           // Open melt is not one flat yellow: slow darker streaks along the flow, orange in yellow, without edges.
           streak.assign(flow.mul(0.15).add(0.15).mul(near))
         })

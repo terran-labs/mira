@@ -39,7 +39,7 @@ const sizes = flag('sizes', 'desktop').split(',')
 const hours = flag('hours', '22.97,12').split(',').map(Number)
 const countOnly = process.argv.includes('--count-only')
 const poses = flag('poses', 'owner,lip,foot,cliff,steep,grand,far,near,above').split(',')
-// One of the three floors offered to the owner (volcanicRifts.ts FISSURE_FLOORS): open, skin or deep.
+// `--floor=off` draws no fissures at all (the field switch ?fissureFloor=off).
 const floorLook = flag('floor', '')
 const localHours = process.argv.includes('--local')
 const overrides = flag('set', '').split(',').filter(Boolean).map((pair) => pair.split(':'))
