@@ -5,7 +5,7 @@ import { freezeMatrix } from '../../../staticMatrix'
 import type { TerrainData } from '../../generate'
 import type { CavernPlacement } from '../cavernShape'
 import type { CavernRockMesh, CavernVolume } from '../cavernVolume'
-import { isSubmergedCavern } from '../seaCaveLayout'
+import { isSeaCavern, isSubmergedCavern } from '../seaCaveLayout'
 import { buildFindGeometry, type CaveFind, type FindGeometryData } from '../caveFinds'
 import { mineralSpring } from '../mineralSpring'
 import {
@@ -16,6 +16,7 @@ import {
   paletteForCavern,
 } from './types'
 import { type SpeleothemSite, buildSpeleothems, planSpeleothems } from './speleothems'
+import { buildGreatHall } from './greatHall'
 import { isFeaturePermitted, resolveBiomeContext } from '../../../biomeCanon'
 
 export {
@@ -88,6 +89,7 @@ export function buildCavernWondersGeometry(
   const pal = plan.palette
 
   const speleothems = buildSpeleothems(bd, c, plan.speleothems, pal, lod, plan.rock)
+  if (plan.rock && plan.speleothems.length && !isSeaCavern(c)) buildGreatHall(bd, c, pal, lod, plan.rock)
   return { ...bd.data(), counts: { speleothems } }
 }
 
