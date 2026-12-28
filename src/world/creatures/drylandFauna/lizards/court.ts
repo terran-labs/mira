@@ -134,10 +134,11 @@ const pieceHeight=(i:number)=>i%2 ? .022 : .028
 
 // Precompile the exact layouts and instance capacities used by both sites.
 export function courtStandIns(top:T.Group,mobile:boolean,materials:ReturnType<typeof courtMaterials>) {
-  const strip=new T.PlaneGeometry()
+  // The sculpted court and carvings use vertex colour and have no UV channel.
+  const strip=new T.PlaneGeometry().deleteAttribute('uv')
   strip.setAttribute('color',new T.BufferAttribute(new Float32Array(16),4))
   strip.setAttribute('aSoil',new T.BufferAttribute(new Float32Array(12),3))
-  const face=new T.PlaneGeometry()
+  const face=new T.PlaneGeometry().deleteAttribute('uv')
   face.setAttribute('color',new T.BufferAttribute(new Float32Array(12),3))
   const grooves=scratches(strip,materials.sand,mobile)
   const stones=[twigCount,rimCount].map(count=>{

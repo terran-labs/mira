@@ -50,6 +50,7 @@ function together(parts: readonly SeaCast<TropicSeaPlan>[]): SeaCast<TropicSeaPl
       return undefined
     },
     *meshes() { for (const part of parts) if (part.meshes) yield* part.meshes() },
+    queueLateShaders(warm) { for (const part of parts) part.queueLateShaders?.(warm) },
     dispose() { for (const part of parts) part.dispose() },
   }
 }

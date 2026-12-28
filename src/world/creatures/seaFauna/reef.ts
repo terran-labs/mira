@@ -25,7 +25,19 @@ export function* reef(stage: SeaStage, initial: TropicSeaPlan): Generator<SliceS
   let cancelWarm: (() => void) | undefined
   const company: WorldPerson[] = []
   let plan = initial, shown = NaN
+  const queueLateShaders: NonNullable<SeaCast<TropicSeaPlan>['queueLateShaders']> = warm => {
+    if (sandReady || cancelWarm || !plan.puffers.dwellers.length) return
+    // Both stand-ins wear the same material. The ridges cast no shadow.
+    const [sample] = sand.warmMeshes(game.camera)
+    sample.castShadow = false
+    const start = performance.now()
+    cancelWarm = warm([sample], () => {
+      sandReady = true
+      recordStartupPhase('puffer sand warmup', start)
+    }, eye => puffers.untilShown(eye, plan))
+  }
   return {
+    queueLateShaders,
     *built() {
       yield* sand.buildSteps(stage.group, material, material, !stage.mobile)
       // The ridges catch the puffer's shadow. They do not need their own
@@ -40,7 +52,7 @@ export function* reef(stage: SeaStage, initial: TropicSeaPlan): Generator<SliceS
       yield* dwellers.meshes
       // A link or a saved game can start right beside a circle. In that
       // case prepare it with the rest of the reef before lifting the cover.
-      if (!cancelWarm && !game.worldInView && puffers.inRange(game.camera.position, plan)) sandReady = true
+      if (!cancelWarm && !game.worldInView && puffers.untilShown(game.camera.position, plan) === 0) sandReady = true
       if (sandReady) yield* sand.warmMeshes(game.camera)
     },
     update(frame, current) {
@@ -53,17 +65,7 @@ export function* reef(stage: SeaStage, initial: TropicSeaPlan): Generator<SliceS
       // quiet approach from the shared hulls, once per driver.
       dwellers.update(shown, frame.dt, plan, frame.view, frame.bodies, company, frame.vehicles)
       puffers.update(frame, plan, company)
-      if (!sandReady && !cancelWarm && game.worldInView && plan.puffers.dwellers.length) {
-        // Both stand-ins have the same material. Submit just one speck,
-        // without the shadow pass or the geometry of any of the nests.
-        const [sample] = sand.warmMeshes(game.camera)
-        sample.castShadow = false
-        const start = performance.now()
-        cancelWarm = game.warmHiddenMeshes([sample], () => {
-          sandReady = true
-          recordStartupPhase('puffer sand warmup', start)
-        })
-      }
+      if (!sandReady && !cancelWarm && game.worldInView) queueLateShaders(game.warmHiddenMeshes.bind(game))
       if (sandReady) sand.sync()
     },
     visit(visit) {
