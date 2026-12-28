@@ -919,7 +919,9 @@ export class Volcanics implements System {
   }
 
   private mountInland({ mesh }: InlandMesh): void {
-    if (mesh.userData.waterRiverSheet || mesh.material === this.fallMaterial) registerAcrossWater(mesh, 'above')
+    // A spring pool's ice lies over its stream's by its order too (#1383).
+    const over = mesh.material === this.riverIce && mesh.renderOrder > WATER_RENDER_ORDER
+    if (over || mesh.userData.waterRiverSheet || mesh.material === this.fallMaterial) registerAcrossWater(mesh, 'above')
     this.group.add(mesh)
   }
 
