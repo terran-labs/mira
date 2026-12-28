@@ -109,8 +109,8 @@ export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System
     game,
   }, game.world, true)
   setActiveWhaleSharks(sharks)
-  // Where none can swim (a frozen sea, a lake, lava, the Moon) the entry asks for their shaders last and does not wait (#1477).
-  // The world is asked, not the plan: at an entry that may still be the last world's.
+  // Where the plan can put none (a frozen sea, a lake, lava, the Moon) nobody asks for their shaders (#1477). Its own rule is
+  // asked, not the plan: at an entry that may still be the last world's.
   const swim = () => { const data = hooks.data(); return !data || whaleSharksLive(data, seaNow()) }
   const late = new FarGroup('Whale sharks', () => sharks.meshes, () => swim() ? 0 : Infinity, () => false, 'there')
   return {

@@ -1181,7 +1181,7 @@ export class Game {
     const speed = own?.body?.linvel()
     if (speed && Math.hypot(speed.x, speed.y, speed.z) > FAST_LANDING) return left
     const groups = this.systems.flatMap(system => [...system.farGroups?.() ?? []]).filter(group => group.unseenFrom(eyes)).map(group => ({ group, metres: group.from(eyes) }))
-    for (const { group } of groups.sort((a, b) => a.metres - b.metres)) for (const mesh of group.leave((meshes, ready) => this.warmHiddenMeshes(meshes, ready))) left.add(mesh)
+    for (const { group, metres } of groups.sort((a, b) => a.metres - b.metres)) for (const mesh of group.leave((meshes, ready) => this.warmHiddenMeshes(meshes, ready), metres === Number.MAX_VALUE)) left.add(mesh)
     return left
   }
   /** Ask for what the entry held back and does not wait for. Gear goes first: a player can call it up at once. */

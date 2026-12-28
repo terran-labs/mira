@@ -95,12 +95,29 @@ it('never leaves the Yeti camp for later: it is drawn from far off, and a driver
   handle.dispose()
 })
 
-it('asks for the nearest far thing first, whatever order the world keeps them in', () => {
+it('asks for the nearest far thing first, whatever order the world keeps them in, and not for what this world has none of', () => {
   const group = (name: string, metres: number, shown = false) => new FarGroup(name, () => [Object.assign(new THREE.Mesh(), { name })], () => metres, () => shown, 'there')
   const game = Object.assign(Object.create(Game.prototype), { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), distantMeshes: new Map(),
     systems: [{ farGroups: () => [group('gone', Infinity), group('far', 900), group('in sight', 500, true)] }, {}, { farGroups: () => [group('near', 240), group('middle', 400)] }] })
-  game.leaveFar()
-  expect([...game.distantMeshes.keys()].map(mesh => mesh.name)).toEqual(['near', 'middle', 'far', 'gone'])
+  const left = game.leaveFar()
+  expect([...game.distantMeshes.keys()].map(mesh => mesh.name)).toEqual(['near', 'middle', 'far'])
+  expect([...left].map((mesh: any) => mesh.name), 'kept out of the covered draws all the same').toContain('gone')
+})
+
+it('asks for what the world had none of once it has, and shows it when its shaders are there', () => {
+  const fault = vi.spyOn(console, 'error').mockImplementation(() => {})
+  let metres = Infinity, built = () => {}
+  const mesh = new THREE.Mesh(), far = new FarGroup('Crabs', () => [mesh], () => metres, () => false, 'there'), eye = new THREE.Vector3()
+  const warm = vi.fn((_meshes: THREE.Mesh[], ready: () => void) => { built = ready; return () => {} })
+  far.leave(warm, true)
+  expect(far.mayDraw(eye)).toBe(false)
+  expect(warm).not.toHaveBeenCalled()
+  metres = 0
+  expect([far.mayDraw(eye), far.mayDraw(eye)], 'nothing is built in view').toEqual([false, false])
+  expect(warm).toHaveBeenCalledOnce()
+  built()
+  expect(far.mayDraw(eye)).toBe(true)
+  expect(fault).not.toHaveBeenCalled()
 })
 
 it('leaves nothing for later when the player comes back at speed: a jet is there before the shaders', () => {

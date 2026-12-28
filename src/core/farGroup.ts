@@ -22,13 +22,15 @@ type Early = 'there' | 'hidden'
 export class FarGroup {
   private waiting = false
   private cancel: (() => void) | undefined
+  /** How to ask, while there is nothing of them on this world and so nothing was asked for. */
+  private asleep: Warm | undefined
   /** Somebody came too early, and that is logged. */
   private told = false
   /** They were left for later, and their shaders have come. */
   built = false
 
   /**
-   * `away` is the distance over the ground to the nearest of them, and `shown` whether they are drawn from there on this
+   * `away` is the distance over the ground to the nearest of them, Infinity when this world has none, and `shown` whether they are drawn from there on this
    * level: both are asked with the landing, so they must not rely on the last frame. Nearer than `close` metres somebody
    * is too early: for solid things from where a driver has to see them, for small ones from where they are drawn at all.
    */
@@ -40,6 +42,12 @@ export class FarGroup {
 
   /** Asked by their owner in every frame that could draw them. */
   mayDraw(eye: Place): boolean {
+    if (this.asleep && this.away(eye) < Infinity) {
+      // The world was changed in play and has them now. They come as soon as their shaders have, and that is no fault.
+      const warm = this.asleep
+      this.told = true
+      this.ask(warm)
+    }
     if (this.waiting && !this.told && this.away(eye) < this.close) {
       this.told = true
       recordEntryWarmIssue('Far scenery not ready in time')
@@ -59,20 +67,30 @@ export class FarGroup {
     return Math.min(Number.MAX_VALUE, ...eyes.map(this.away))
   }
 
-  /** Called by the entry: hand the shaders over to be asked for last. Returns whose. */
-  leave(warm: Warm): Mesh[] {
+  private ask(warm: Warm, meshes = [...this.meshes()]): void {
+    this.asleep = undefined
+    this.cancel = warm(meshes, () => { this.waiting = false; this.built = true; this.cancel = undefined })
+  }
+
+  /**
+   * Called by the entry: hand the shaders over to be asked for last. Returns whose. With `none` there is nothing of them on
+   * this world, such as crabs on a frozen sea: nothing is asked for, unless the world changes in play.
+   */
+  leave(warm: Warm, none = false): Mesh[] {
     this.cancel?.()
+    this.cancel = this.asleep = undefined
     const meshes = [...this.meshes()]
     this.waiting = true
     this.told = false
     this.built = false
-    this.cancel = warm(meshes, () => { this.waiting = false; this.built = true; this.cancel = undefined })
+    if (none) this.asleep = warm
+    else this.ask(warm, meshes)
     return meshes
   }
 
   dispose(): void {
     this.cancel?.()
-    this.cancel = undefined
+    this.cancel = this.asleep = undefined
     this.waiting = false
   }
 }

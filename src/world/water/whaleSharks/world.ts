@@ -241,7 +241,7 @@ function keepPlan(data: TerrainData, key: string, plan: WhaleSharkPlan): void {
   byKey.set(key, plan)
 }
 
-/** Whether whale sharks may swim on this world at all. Cheap: its settings, not its sea bed. */
+/** The first question of the plan below: may whale sharks swim on this world at all? Cheap: its settings, not its sea bed. */
 export const whaleSharksLive = (data: TerrainData, s: WhaleSharkSea): boolean => s.seaKind === 1 && !s.frozen && data.settings.dry <= 0 && hasMarineEcosystem(data)
   && isFeaturePermitted(resolveBiomeContext({ settings: data.settings, layout: data.layout, sea: s.sea, seaKind: s.seaKind, seaFrozen: s.frozen }), 'fauna:whale-sharks')
 

@@ -961,7 +961,7 @@ export class SpaceCrabs implements System {
   private readonly near: CrabBatch
   private readonly far: CrabBatch
   private readonly marks: CrabBurrows
-  /** No crab lives on a frozen sea, on lava or on the Moon: there the entry asks for their shader last and does not wait for it (#1477). */
+  /** Where the layout itself finds no place for a crab, such as a frozen sea, lava or the Moon, nobody asks for their shader (#1477). */
   private readonly late = new FarGroup('Space crabs', () => [this.near, this.far], () => this.agents.length || this.marks.burrowsPrepared ? 0 : Infinity, () => false, 'there')
   private readonly unwarm: () => void
   private readonly unregisterPrepassSkip: (() => void)[] = []
