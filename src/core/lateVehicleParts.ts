@@ -1,4 +1,8 @@
-import type { Object3D } from 'three/webgpu'
+import type { InstancedMesh, Object3D } from 'three/webgpu'
+
+/** The shared surface of all bodies, drawn in instances: a shader of its own under the body's material name.
+ * The Cyber's arms, springs, callipers and solar cover wear it, and the hardware of the Omega's tracks. */
+const INSTANCED = 'instanced vehicle surface'
 
 /**
  * Shaders that only one kind of vehicle wears, and that no player sees at the landing unless such a vehicle stands there
@@ -6,12 +10,19 @@ import type { Object3D } from 'three/webgpu'
  * does not wait for them. Everything else on those vehicles shares shaders with the player's own.
  */
 const PARTS: Record<string, readonly string[]> = {
-  'rey-sculpt-head': ['omega', 'rey'], 'rey-drape': ['omega', 'rey'], glass: ['omega'], 'cyber-glass': ['cyber'],
+  'rey-sculpt-head': ['omega', 'rey'], 'rey-drape': ['omega', 'rey'], glass: ['omega'], 'cyber-glass': ['cyber'], [INSTANCED]: ['omega', 'cyber'],
 }
 /** Metres: a vehicle nearer than this at the landing is seen, so its parts belong under the cover. None drives further than this in the second they take. */
 const SEEN = 300
 
 const partOf = (material: string | undefined): readonly string[] | undefined => PARTS[(material ?? '').replace(/ showroom \d$/, '')]
+
+/** The name to hold a shader back by: its material's, unless that one name stands for two shaders. */
+export function shaderName(object: object, material: { name?: string; userData?: Record<string, unknown> } | undefined): string | undefined {
+  const mesh = object as InstancedMesh
+  // The Buggy's stators light their tips by themselves: another shader again, and in sight.
+  return mesh.isInstancedMesh && material?.userData?.mergedPalette === true && !mesh.geometry.hasAttribute('statorGlow') ? INSTANCED : material?.name
+}
 
 /** The vehicles that wear this material, when it is one of these parts. */
 export const lateVehiclePartOwners = (material: string): readonly string[] => partOf(material) ?? []
