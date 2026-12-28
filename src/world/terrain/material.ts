@@ -1957,12 +1957,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const skew = q.yx.mul(vec2(0.21, 0.17)).add(m.mul(0.4)).fract().sub(0.5).abs()
           const bed = q.mul(vec2(0.82 / FLAG, 1.18 / FLAG)).add(skew.mul(0.94)).add(f.mul(0.042)).toVar()
           const tile = vec2(bed.x.add(floor(bed.y).mul(0.5)), bed.y).toVar()
-          const seed = floor(tile).mul(vec2(0.1031, 0.11369)).fract().toVar()
-          toneVal.assign(mix(float(0.38), seed.dot(seed.add(19.19)).fract(), stones))
+          // Interleaved gradient noise per tile keeps adjacent stones distinct along both axes.
+          const id = floor(tile).dot(vec2(0.06711056, 0.00583715)).fract().mul(52.982).fract()
+          toneVal.assign(mix(float(0.38), id, stones))
           const fromCentre = tile.fract().sub(0.5).abs().toVar()
-          const edgeDist = max(fromCentre.x, fromCentre.y)
-          const aa = max(float(0.026), foot.mul(0.5 / FLAG)).toVar()
-          joint.assign(smoothstep(float(0.47).sub(aa), aa.add(0.47), edgeDist).mul(stones))
+          const radius = max(fromCentre.x, fromCentre.y)
+          const aa = max(float(0.014), foot.mul(0.5 / FLAG)).toVar()
+          joint.assign(smoothstep(float(0.476).sub(aa), aa.add(0.476), radius).mul(stones))
         } else {
           // Skip 3x3 Voronoi cells() (18 sin + 2 sqrt) once flagstones fall below pixel size (~50 m).
           If(stones.greaterThan(0.001), () => {
