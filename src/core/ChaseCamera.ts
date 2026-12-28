@@ -1764,11 +1764,15 @@ export class ChaseCamera implements System {
       this.aheadEuler.set(pitch, this.shownYaw + best.yaw, this.shownRoll, 'YXZ'))).add(this.pivot)
     // A hard contact can invalidate an intermediate eye position. The
     // line of sight can still turn smoothly from that safe position.
-    if (reset || manual) {
+    if (this.lookingUp) {
+      // The escape fan chooses a safe eye. Ease out any existing hill
+      // correction so the first pixel of a drag cannot snap the view level.
+      this.aimPitch = this.damp(this.aimPitch, 0, this.aimRates, 0, 0.48, dt, false)
+      this.aimYaw = this.damp(this.aimYaw, 0, this.aimRates, 1, 0.48, dt, true)
+    } else if (reset || manual) {
       this.aimRates.fill(0)
-      // The escape fan chooses a safe eye, even when no direct arm fits.
-      this.aimPitch = this.lookingUp || (manual && direct) ? 0 : best.pitch
-      this.aimYaw = this.lookingUp || (manual && direct) ? 0 : best.yaw
+      this.aimPitch = manual && direct ? 0 : best.pitch
+      this.aimYaw = manual && direct ? 0 : best.yaw
     } else {
       this.aimPitch = this.damp(this.aimPitch, best.pitch, this.aimRates, 0, 0.14, dt, false)
       this.aimYaw = this.damp(this.aimYaw, best.yaw, this.aimRates, 1, 0.14, dt, true)
