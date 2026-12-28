@@ -49,6 +49,16 @@ export const openGlassLighting = (up: Signal, glass: Signal, paved: Signal, dark
  * lights the walls above it.
  */
 const FLOOR = { skin: 0.9, lift: -0.25, depth: 4.5, narrow: 2.4, tears: 0.4, walls: 1.6 } as const
+/**
+ * Below the full ground (a phone at Medium) the floor lies at the lip and there are no walls, to save the page its
+ * shader text: so the floor's whole heat filled the whole width, a bright yellow band flat as paint where the full
+ * ground shows dark rock with heat far down. There the skin is thicker by `lift` instead, which costs no text: the
+ * heat falls off from the middle and is gone a third of the way out, and the middle is ember, not yellow. `soft` is
+ * the edge's softness in pixels (half of it to either side), a pixel wider than on the full ground. `dayWall` is how
+ * much of its colour the opening keeps by day outside the melt: with no wall to catch the light the crack itself
+ * must be the dark thing, darker than the rock beside it.
+ */
+const LEAN = { lift: 0.35, soft: 1, dayWall: 0.25 } as const
 /** `?fissureFloor=off` draws no fissures at all: to tell a fault of theirs from one of the ground under them. */
 const FISSURES_OFF = flashSwitches.fissures0
 
@@ -154,7 +164,7 @@ export function volcanicRifts(
         const view = cameraPosition.sub(p).normalize().toVar(), facing = view.dot(normal).toVar()
         // What a pixel covers along the ground: at a flat angle several times its own size. The edge is as soft as
         // that, and the ragged lip gives way to it, or a bend seen from the foot shows teeth along both edges.
-        const aa = pixel.mul(0.5).div(facing.max(0.3)).max(0.01).toVar()
+        const aa = pixel.mul(plated ? 0.5 : LEAN.soft).div(facing.max(0.3)).max(0.01).toVar()
         const smoothLip: Signal = mix(reach.mul(climb.mul(climb).add(1).sqrt()).negate(), f.xy.dot(across).negate().sub(aside), wall)
         const s = (plated ? smoothLip.add(grit.mul(float(0.2).sub(smoothstep(0.2, 1.1, halfWidth).mul(0.1))).mul(float(1).sub(smoothstep(0.03, 0.12, aa)))) : smoothLip).toVar()
         const d = s.abs().add(refuse).toVar()
@@ -176,7 +186,7 @@ export function volcanicRifts(
         // The floor is melt under a dark skin that grows from the walls inwards. One value says how much skin; it
         // is the leading voice at every distance, and all a pixel holds from afar or below the full ground (`plated`).
         // No pattern of closed pieces lies on it: grid, round patches and a trellis of plates all read as a tiling.
-        const skin: Signal = across1.oneMinus().mul(FLOOR.skin).add(FLOOR.lift).toVar()
+        const skin: Signal = across1.oneMinus().mul(FLOOR.skin).add(plated ? FLOOR.lift : LEAN.lift).toVar()
         const streak = float(0).toVar()
         if (plated) If(pixel.lessThan(0.14), () => {
           // Close by the flow moves the skin: warped waves several metres long in the world, so that inside a crack
@@ -216,7 +226,7 @@ export function volcanicRifts(
         // By night the opening and its lip are black. By day the far wall catches the light, most at its top, the
         // floor keeps a little, and the lip is only shaded: a crack by day is rock with depth, never black ink.
         // The crust of a stream at the surface is rock in daylight: the lava ends, then a hand's width of scorched lip.
-        const inDay = mix(down.oneMinus().mul(0.5).add(0.1), mix(float(0.3), float(0.75), lava), smoothstep(0, 0.3, floorAt))
+        const inDay = mix(plated ? down.oneMinus().mul(0.5).add(0.1) : float(LEAN.dayWall), mix(float(0.3), float(0.75), lava), smoothstep(0, 0.3, floorAt))
         out.w.mulAssign(float(1).sub(thin.mul(open.mul(mix(float(0.93), inDay.oneMinus(), day)).add(lip.sub(open).max(0).mul(mix(float(0.93), float(0.55), day))))))
         // Its light on the rock beside it: it runs out to nothing by itself, a few metres from a wide part and well
         // inside the field's reach. None by day.
