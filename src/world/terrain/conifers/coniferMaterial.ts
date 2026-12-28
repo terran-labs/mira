@@ -203,11 +203,11 @@ export const FOLIAGE_LIGHT = { sky: uniform(0.16), bounce: uniform(0.3), sheen: 
 const BOUNCE_TINT = vec3(1.0, 0.84, 0.52)
 
 class FoliageLighting extends SubsurfaceLighting {
-  constructor(private readonly leafWeight: Node<'float'>, private readonly sheen: boolean) { super(leafWeight, LEAF_TINT, false, 'needles') }
+  constructor(private readonly leafWeight: Node<'float'>, private readonly edgeSheen: boolean) { super(leafWeight, LEAF_TINT, false, 'needles') }
 
   override direct(input: Parameters<SubsurfaceLighting['direct']>[0], builder: THREE.NodeBuilder): void {
     super.direct(input, builder)
-    if (!this.sheen) return
+    if (!this.edgeSheen) return
     const { lightDirection, lightColor, reflectedLight } = input as unknown as { lightDirection: Node<'vec3'>; lightColor: Node<'vec3'>; reflectedLight: { directDiffuse: Node<'vec3'> } }
     const leaf = this.leafWeight.clamp()
     const nl = normalView.dot(lightDirection).clamp()
