@@ -12,12 +12,13 @@ import { testWorld } from './pilot/world'
 beforeAll(initPhysics)
 
 // A parked player lies across the path to a capybara. A second bot waits alongside.
-function watch(startZ: number, perched: boolean) {
+function watch(startZ: number, perched: boolean, onBot = false) {
   const { game, world, terrain, free } = testWorld(() => 0, 100, 4)
   const ground = terrain as BotTerrain
-  const player = new MiraBuggy(game, terrain, new Vector3(0, 1, 0), Math.PI / 2)
+  const player = new MiraBuggy(game, terrain, new Vector3(onBot ? 6 : 0, 1, 0), Math.PI / 2)
   const watcher = new MiraBuggy(game, terrain, new Vector3(0, perched ? 2.5 : 1, startZ), 0)
-  const neighbour = new MiraBuggy(game, terrain, new Vector3(6, 1, 0), 0)
+  const neighbour = new MiraBuggy(game, terrain, new Vector3(onBot ? 0 : 6, 1, 0), onBot ? Math.PI / 2 : 0)
+  const parked = onBot ? neighbour : player
   const cars = [player, watcher, neighbour]
   player.isLocal = true
   const bots = [watcher, neighbour].map((vehicle, i) => {
@@ -43,7 +44,7 @@ function watch(startZ: number, perched: boolean) {
   }
   try {
     for (let i = 0; i < 60; i++) step()
-    const from = player.body.translation()
+    const from = parked.body.translation()
     const initial = watcher.body.translation()
     const jumps = cars.map(car => vi.spyOn(car, 'teleport'))
     director.update()
@@ -53,11 +54,11 @@ function watch(startZ: number, perched: boolean) {
       for (const { brain } of bots) brain.fixedUpdate(FIXED_DT)
       if (watcher.input.y * startZ < 0 && !watcher.input.brakes) powered = true
       step()
-      const p = player.body.translation(), w = watcher.body.translation()
+      const p = parked.body.translation(), w = watcher.body.translation()
       closest = Math.min(closest, Math.hypot(w.x - p.x, w.z - p.z))
       minAnimal = Math.min(minAnimal, Math.hypot(w.x, w.z - animalZ))
     }
-    const p = player.body.translation(), w = watcher.body.translation()
+    const p = parked.body.translation(), w = watcher.body.translation()
     for (const jump of jumps) expect(jump).not.toHaveBeenCalled()
     for (const car of cars) expect(car.teleportSeq).toBe(0)
     expect(minAnimal).toBeGreaterThan(5.4)
@@ -76,8 +77,8 @@ it('leaves a parked player room to pull out on the way to watch wildlife', () =>
   expect(result.shoved).toBeLessThan(0.1)
 })
 
-it.each([-1.2, 1.2])('drives off a parked roof under power from z=%s instead of braking to watch', z => {
-  const result = watch(z, true)
+it.each([[-1.2, false], [1.2, false], [1.2, true]] as const)('drives off a parked roof from z=%s (on a bot: %s)', (z, onBot) => {
+  const result = watch(z, true, onBot)
   expect(result.rise, JSON.stringify(result)).toBeGreaterThan(0.45)
   expect(result.powered, JSON.stringify(result)).toBe(true)
   expect(result.gap).toBeGreaterThan(4.5)

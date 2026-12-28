@@ -574,6 +574,8 @@ export class BotBrain implements System {
    * Brake only on a closing course, leaving a bot free to turn away or back out. */
   private leaveRoom(input: InputState): void {
     if (!input.y || this.vehicle.kind === 'jet' || this.vehicle.zorbed) return
+    // The aggression slider explicitly opts pursuit into contact. Watching wildlife never does.
+    if (p.aggression.value > p.RAM_AGGRESSION && !this.directive && this.mood === 'chase') return
     const here = this.vehicle.state.translation(), v = this.vehicle.state.linvel()
     const reach = KEEP_GAP + Math.min(12, (v.x * v.x + v.z * v.z) / 16)
     for (const player of this.targets) {
