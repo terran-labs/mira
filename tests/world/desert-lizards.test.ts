@@ -11,7 +11,7 @@ import { hammockSteps } from '../../src/world/creatures/drylandFauna/lizards/ham
 import { court, courtMaterials } from '../../src/world/creatures/drylandFauna/lizards/court'
 import { revs, footprints, inspect, makeRoom, stride, visitor, topSpeed } from '../../src/world/creatures/drylandFauna/lizards/traffic'
 import { world } from '../../src/world/creatures/drylandFauna/lizards/habitat'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import { qualityProfile } from '../../src/core/quality'
 import { wildlifeHorn } from '../../src/world/creatureSounds'
@@ -151,6 +151,38 @@ describe('Desert lizards',()=>{
       if(hour===22) for(const {p} of home.animals) expect(p.curl).toBe(1)
       expect(system.whereabouts?.('desert-lizard:4',clock)).toBeUndefined()
     } finally { system.dispose(); setDayClock(()=>Date.now()/1000) }
+  })
+
+  it.each([907400,558900])('opens the same bunks at 22 regardless of the daytime surf schedule on %i',async seed=>{
+    const data=sharedTerrain(seed,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
+    const sampler=new HeightSampler(data),{stillWater}=faunaGround(sampler,0)
+    const before=flashSwitches.meet
+    flashSwitches.meet='desert-lizard'
+    vi.stubGlobal('location',new URL('https://mira.cc/?meet=desert-lizard&time=22'))
+    try {
+      for (const clock of [period*4+10,period*4+122]) {
+        setDayClock(()=>clock)
+        sunTimeOfDay.value=9
+        const scene=new T.Scene(),camera=new T.PerspectiveCamera()
+        let cover!:System
+        const game={scene,camera,worldInView:false,add:(s:System)=>{cover=s}} as unknown as Game
+        const system=drain(LIZARDS.create({data,sampler,stillWater,liquidHeightAt:stillWater,game}))
+        try {
+          await cover.warmCpuDuringBatch!(async()=>{})
+          sunTimeOfDay.value=22
+          system.update(clock)
+          const homes=scene.getObjectByName('Desert Lizards')!.userData.fauna.groups
+          const quiet=homes.find((g:{crew?:unknown})=>!g.crew)
+          expect(quiet.bodies.done).toBe(true)
+          const subject=system.whereabouts?.('desert-lizard',clock)
+          expect(subject?.about?.().view?.entry).toEqual(quiet.site.approach)
+        } finally { system.dispose() }
+      }
+    } finally {
+      vi.unstubAllGlobals()
+      flashSwitches.meet=before
+      setDayClock(()=>Date.now()/1000)
+    }
   })
 
   it('opens with every sleeper in its own hammock when the link sets night after warmup',async()=>{

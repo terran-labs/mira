@@ -8,10 +8,12 @@ import { retire } from '../../../../core/retire'
 import { LateJob, orTakenBack, type SliceStep } from '../../../../core/sliced'
 import { CREATURE_SOUND_SLAP, emitCreatureSound, onWildlifeHorn } from '../../../creatureSounds'
 import { markStaticCurveTree } from '../../../curve'
+import { linkHour } from '../../../linkStart'
 import { lodDitherKeep } from '../../../lod/lodFadeNode'
 import { lodFadeSeconds, lodHysteresis, lodViewFactor, wantedLevel } from '../../../lod/lodTransitions'
 import { worldPeople, worldVehicles } from '../../../people'
 import { dayNow } from '../../../sky/dayCycle'
+import { daylightWhere } from '../../../sky/hourWhere'
 import { shedWater, waterStep } from '../../../water/splash'
 import { registerWildlifeSource } from '../../../wildlifeRegistry'
 import { guardBodies } from '../../volcanicFauna/guards'
@@ -230,6 +232,9 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   // A visible rebuild must keep the plants in place. On WebGL without
   // parallel linking the live queue cannot request a hidden pipeline.
   const link=meetAnimal(flashSwitches.meet)
+  // Warmup chooses the family before the sky has taken the hour in the link.
+  const requestedHour=link==='desert-lizard'
+    ? linkHour(new URLSearchParams(globalThis.location?.search).get('time')) : undefined
   let compiled=!game.warmHiddenMeshes || (game.worldInView && game.isPreEntry?.()===false) ||
     link==='desert-lizard' || link==='lizard-surf' ||
     (game.backend==='webgl' && !(game.renderer.backend as {parallel?:unknown}).parallel)
@@ -570,9 +575,16 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     // A late visit can land in the middle of a leaf outing. Select
     // the occupied slab once and keep following that family.
     if (!homeVisit) {
+      // Both families sleep at night. Keep the open bank opposite the
+      // surfing family even when the daytime riders would be at home.
+      if (requestedHour!==undefined) {
+        const quiet=here.find(g=>!g.crew && g.site.approach) ?? here[0]
+        const {sunrise,sunset}=daylightWhere(quiet.site.z,size,t)
+        if (requestedHour<sunrise || requestedHour>=sunset) homeVisit=quiet
+      }
       const round=Math.floor((t+leaveEarly)/period)
       const out=t<round*period+backHome && here[0].crew
-      homeVisit=out && here[1] ? here[1] : here[0]
+      homeVisit??=out && here[1] ? here[1] : here[0]
     }
     return homeVisit
   }
