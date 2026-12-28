@@ -117,7 +117,7 @@ import { FirstVisit } from './core/firstVisit'
 import { archDestinationRoom, archHomeWorld, exitingArch, inArchDoorway } from './world/arch/archCrossing'
 import { archHour } from './world/arch/archClock'
 import { archWorldSea, archWorldSettings } from './world/arch/archGround'
-import { ARCH_DRIVE_SLICE_MS, ARCH_HOLD_SLICE_MS, ArchTransit } from './world/arch/archTransit'
+import { ARCH_DRIVE_SLICE_MS, ARCH_HOLD_SLICE_MS, ArchTransit, keepPicks, withoutVeil } from './world/arch/archTransit'
 import type { ArchDestination, ArchSite, PortalPose } from './world/arch/contract'
 import { ArchLink } from './world/arch/archLink'
 import { ArchSlot } from './world/arch/archSlot'
@@ -468,7 +468,6 @@ async function main(): Promise<void> {
   let slot!: PlayerSlot
   let ddgi!: ToroidalDDGI
   let swapper!: ReturnType<typeof createVehicleSwapper>
-  let enteredWorld!: ReturnType<typeof createWorldEntry>
   /** World arch (#993): the crossing between worlds, made once the room is joinable (below). */
   let archTransit: ArchTransit | undefined
   /** The far world's players while a crossing's picture hides them. */
@@ -553,9 +552,9 @@ async function main(): Promise<void> {
     // nothing carried over. A rebuild of the same world (a terrain slider or seed) leaves the
     // vehicle as it is, pose, velocity and modes, and raises it only if the new ground would
     // bury it (seatAfterRebuild, #945).
-    enteredWorld = createWorldEntry()
+    const enteredWorld = createWorldEntry()
     terrain.onRegenerate?.(() => {
-      const entered = enteredWorld()
+      const entered = enteredWorld(archTransit?.releasedHere)
       // The player's own brush, road, plants or pieces changed the ground (#542): the same world,
       // and they have gone nowhere. Nothing is seated or reset; only ground that rose through the
       // vehicle lifts it clear, motion and attitude kept (settleAfterReshape).
@@ -933,6 +932,7 @@ async function main(): Promise<void> {
   // pause from the shell. The loop stops while either holds.
   pause.subscribe((paused, reason, resumedFrom) => {
     if (paused) {
+      archTransit?.pauseClock()
       game.pause()
       shell.setVisualResuming(false)
     } else {
@@ -1105,6 +1105,7 @@ async function main(): Promise<void> {
       restoreArrivalPose: offline => archTransit?.claimArrival() === true || linkStart.orSaved(() => !preparedArrival && sessionResume?.restoreOnEntry(offline) === true),
       arrivalStart,
       arrivalHeld: () => archTransit?.arriving === true,
+      arrivalReleased: () => archTransit?.releasedHere === true,
       arrivedByArch: (at, velocity) => exitingArch(archNear(at), at, velocity),
       arrivalDrivesOn: () => archTransit?.drivingOn === true,
       remoteUnseen: () => unseenCars.wait(),
@@ -1372,7 +1373,7 @@ async function main(): Promise<void> {
   // Under a held crossing the picture stands still and the time is the driver's.
   archTransit = new ArchTransit({
     now: () => performance.now(),
-    vehicle: () => (shell.playing && !shell.transitioning ? slot.current : undefined),
+    vehicle: () => (shell.playing && !shell.transitioning && !shell.veiled ? slot.current : undefined),
     nearArch: () => archNear(slot.current.body.translation()),
     destination: () => archSlot.arch?.destination() ?? null,
     plates: () => archSlot.arch?.plates() ?? [],
@@ -1384,7 +1385,7 @@ async function main(): Promise<void> {
       // The far ground's heights, off the main thread, ahead of the crossing: from the settings the
       // switch below leaves in the registry, or the rebuild would not find them (archGround.ts).
       const work = shell.handWorkOf?.(destination.recipe, destination.seed, undefined)
-      void (terrain as { prepare?: ProceduralTerrain['prepare'] }).prepare?.(destination.seed, archWorldSettings(destination), work)
+      void (terrain as { prepare?: ProceduralTerrain['prepare'] }).prepare?.(destination.seed, archWorldSettings(destination), work && { ...work, arch: { recipe: destination.recipe, sea: archWorldSea(destination) } })
     },
     // The rooms share one server: while this room answers, the destination's can be reached.
     open: destination => joined && sessionNetwork?.connected === true && navigator.onLine !== false && archRoom(destination) !== null,
@@ -1412,6 +1413,7 @@ async function main(): Promise<void> {
       archStagedBefore = terrain.staged === true
       terrain.staged = true
       ;(terrain as { stagedAtOnce?: boolean }).stagedAtOnce = true
+      ;(terrain as { spreadSlowWork?: (on: boolean, covered: () => boolean) => void }).spreadSlowWork?.(true, () => archSlot.arch?.covers === true)
       // Behind a held picture the time is the rebuild's, and once the driver is let go it is the driver's.
       terrain.stagedBudgetMs = () => (archTransit?.arriving ? ARCH_HOLD_SLICE_MS : ARCH_DRIVE_SLICE_MS)
       sessionNetwork.switchRoom(room, () => {
@@ -1426,11 +1428,13 @@ async function main(): Promise<void> {
     groundReady: () => terrain.ready !== false,
     drawn: () => archSlot.arch?.farDrawn ?? true,
     roomReady: () => sessionNetwork?.connected === true,
+    roomBuild,
     arrivalSite: () => ({
       pose: (terrain as { worldArchSite?: () => ArchSite | null }).worldArchSite?.()?.pose ?? null,
       heightAt: (x, z) => terrain.heightAt(x, z),
     }),
     seatAtPad: () => seatAfterRebuild(slot.current, terrain, true, 0),
+    room: () => sessionNetwork?.room,
     // The far view fills the screen at the crossing and hands back to the real world on release.
     fillView: (on, destination, front, atOnce) => {
       const arch = archSlot.arch
@@ -1444,6 +1448,7 @@ async function main(): Promise<void> {
       archUnstage()
       terrain.stagedBudgetMs = undefined
       ;(terrain as { stagedAtOnce?: boolean }).stagedAtOnce = false
+      ;(terrain as { spreadSlowWork?: (on: boolean) => void }).spreadSlowWork?.(false)
     },
     // Let go before the far world is drawn, where the picture can follow and shows the very ground
     // that stands. Wait for welcome even in public rooms. Another visitor may have opened a different planet.
@@ -1462,8 +1467,15 @@ async function main(): Promise<void> {
     },
     heldBodyType: RAPIER.RigidBodyType.KinematicPositionBased,
   })
+  // No settings veil over a crossing: what the far room's settings need is built behind the picture, and waited for.
+  withoutVeil(game.quality, () => archTransit?.changingWorlds === true, () => archSlot.arch?.drawAgain())
+  // What the player picks meanwhile waits until that world is on show.
+  // A governor change may already have warmed the graph, or the player may have switched glass off again.
+  const keptPicks = keepPicks(game.quality, shell, () => archTransit?.changingWorlds === true,
+    () => driveGlassActive() && (!glass || !post?.selectedGlassPrepared))
   game.add(unseenCars, 'World arch unseen players')
   game.add(archTransit, 'World arch crossing')
+  game.add(keptPicks, 'World arch kept settings')
   game.add(archSlot, 'World arch')
   // ---- End of the world arch crossing (#993). ----
   // The Me settings' "Show my location" switch goes to the room joined now (join sets shareTo).
@@ -1513,8 +1525,10 @@ async function main(): Promise<void> {
   // Water effects follow their normal-entry defaults and explicit player controls.
   game.add(new WaterEffects(game, terrain, slot, bots), 'Water effects')
   // Whale shark families in liquid water oceans (issue 717): the same for every player in a room.
+  const awaitsGround = () => (terrain as { awaitsGround?: boolean }).awaitsGround === true
   const whaleSharks = mountWhaleSharks(game, {
     data: () => (terrain as unknown as { data?: TerrainData }).data ?? null,
+    awaitsGround,
     vehicle: out => { const p = slot.current.body.translation(); return out.set(p.x, p.y, p.z) },
     selfId: () => net?.id ?? 0,
     *others() {
@@ -1559,6 +1573,7 @@ async function main(): Promise<void> {
   // The whales' sky floor on the Tropic's deep bed (issue 1089): one stone for each world, under its light.
   const skyFloor = mountSkyFloor(game, {
     data: () => (terrain as unknown as { data?: TerrainData }).data ?? null,
+    awaitsGround,
     placed: site => terrain.setSkyFloor?.(site),
   })
   game.add(skyFloor, 'Sky floor')
@@ -1627,6 +1642,8 @@ async function main(): Promise<void> {
   const bounceSpin = { x: 0, y: 0, z: 0 }
   setVehicleDeflector((id, vx, vy, vz, wx, wy, wz) => {
     if (!Number.isFinite(vx + vy + vz + wx + wy + wz)) return false
+    // Behind the picture over a world arch crossing (#993) nobody sees the animal: a driver let go there would be thrown by nothing.
+    if ((terrain as ProceduralTerrain).unseen?.hiding) return false
     const v = id === (net?.id ?? 0) ? slot.current : isBotId(id) ? bots.vehicles[id - BOT_ID_BASE] : undefined
     if (!v || v.body.isKinematic()) return false
     const clampLin = (c: number) => Math.max(-32, Math.min(32, c))
@@ -1719,6 +1736,7 @@ async function main(): Promise<void> {
     heightAt: (x, z) => terrain.heightAt(x, z),
     liquidHeightAt: (x, z) => terrain.liquidHeightAt?.(x, z) ?? -Infinity,
     groundHeld: (x, z) => { const data = (terrain as { data?: TerrainData }).data; return !!data && groundIsHeld(data, x, z) },
+    arch: () => (terrain as { worldArchSite?: () => ArchSite | null }).worldArchSite?.() ?? null,
     liquidKindAt: terrain.liquidKindAt ? (x, z) => terrain.liquidKindAt!(x, z) : undefined,
     liquidLevelAt: terrain.liquidLevelAt ? (x, z) => terrain.liquidLevelAt!(x, z) : undefined,
     liquidCrestAt: terrain.liquidCrestAt ? (x, z) => terrain.liquidCrestAt!(x, z) : undefined,

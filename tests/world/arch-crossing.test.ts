@@ -4,7 +4,8 @@
  * A player would hit each of these as a bug: a vehicle that drives at the opening from either side
  * and is not taken, one taken for hitting the ring, one that comes out going back the way it came, an
  * arrival with a non-finite pose, a changed speed or a place under the far ground or in the ring, a vehicle
- * left held when the far world cannot be reached, a vehicle moved when it did not cross, one let go
+ * left held when the far world cannot be reached, a vehicle moved when it did not cross, one let go or put
+ * on a pad because its driver paused or looked at another tab in the middle of a crossing, one let go
  * into a page still frozen on the new world's shaders or on ground a friend's room is about to change,
  * a picture left over the screen of a world that is gone, a rock that stops a driver before it is seen
  * or turns solid round them, one nobody can see where a room switched its arches off, a footing seen
@@ -12,17 +13,19 @@
  * stone when the ground under it is rebuilt, one drawn in the wrong order ever after, and a group of
  * friends sent to different rooms. Nothing here pins a tuned number.
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import {
   applyCarry, archDestinationRoom, archHomeWorld, archReach, archSideOf, captureCarry, checkArchCrossing, createPlateStepper, inArchDoorway, secondsToArch,
 } from '../../src/world/arch/archCrossing'
+import { createWorldEntry } from '../../src/core/worldEntry'
+import { RoomBuild } from '../../src/build/roomBuild'
 import { archHour, archSun } from '../../src/world/arch/archClock'
 import { archWorldSettings } from '../../src/world/arch/archGround'
 import { buildArchShape } from '../../src/world/arch/archShapes'
 import { seatOnStone } from '../../src/world/arch/archStanding'
-import { ARCH_COOLDOWN_MS, ARCH_HOLD_LIMIT_MS, ARCH_ROOM_WAIT_MS, ArchTransit, type ArchTransitHooks, type TransitVehicle } from '../../src/world/arch/archTransit'
-import { ARCH_DECK_FRONT, archFacePose, type ArchLook, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE, ARCH_RING_RADIUS, ARCH_SILL_HALF_WIDTH, type ArchDestination, archRingGap, type PortalPose } from '../../src/world/arch/contract'
+import { ARCH_COOLDOWN_MS, ARCH_GAP_MS, ARCH_HOLD_LIMIT_MS, ARCH_ROOM_WAIT_MS, ArchTransit, type ArchTransitHooks, type TransitVehicle, withoutVeil } from '../../src/world/arch/archTransit'
+import { ARCH_DECK_BACK, ARCH_DECK_FRONT, archFacePose, type ArchLook, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE, ARCH_RING_RADIUS, ARCH_SILL_HALF_WIDTH, type ArchDestination, archRingGap, type PortalPose } from '../../src/world/arch/contract'
 import { DrawnOver } from '../../src/world/arch/drawnOver'
 import { ARCH_SHEET_ORDER, ARCH_SHEET_WIPE_ORDER } from '../../src/world/arch/FarView'
 import { HeldScene } from '../../src/world/arch/heldScene'
@@ -312,7 +315,7 @@ describe('the sequence', () => {
       type: DYNAMIC, now: 0, teleports: 0, begun: 0, swapped: false, groundReady: false, roomReady: false, shut: [] as string[], padSeats: 0, carried: 0,
       // A camera ten metres behind the vehicle and three over it, and whether it stands with it.
       camera: new THREE.Matrix4().makeTranslation(start.pos[0], start.pos[1] + 3, start.pos[2] + 10), cameraHeld: false, exit: null as PortalPose | null,
-      farArch: FAR as PortalPose | null,
+      farArch: FAR as PortalPose | null, veiled: false,
     }
     const vehicle: TransitVehicle = {
       body: {
@@ -328,7 +331,7 @@ describe('the sequence', () => {
     }
     const transit = new ArchTransit({
       now: () => state.now,
-      vehicle: () => vehicle,
+      vehicle: () => (state.veiled ? undefined : vehicle),
       nearArch: () => (state.swapped ? null : NEAR),
       destination: () => DEST,
       open: () => true,
@@ -475,6 +478,69 @@ describe('the sequence', () => {
     }
   })
 
+  function welcomed(world: string | null) {
+    const room = new RoomBuild()
+    room.onWelcome(true, world, { send() {}, builder: () => 1, me: () => 2 })
+    const part = (h: string) => room.onPart({ h, w: world, rev: 1, i: 0, n: 1, d: [], ns: [], as: [] })
+    if (world) { part('s'); part('r'); part('c') }
+    return { room, last: () => part('p') }
+  }
+
+  function arrive(roomBuild: RoomBuild, drawn: boolean) {
+    const r = rig({
+      roomBuild, roomReady: () => true, drawn: () => drawn,
+      canDriveOn: () => true, asPictured: () => true, asksRoom: () => false,
+    })
+    r.step(); r.step()
+    r.state.swapped = true
+    r.transit.onGround()
+    r.state.groundReady = true
+    r.step()
+    return r
+  }
+
+  it.each([true, false])('waits for the last part of a welcomed build before release, drawn %s', drawn => {
+    const { room, last } = welcomed('ice:7:3')
+    const { transit, state, step } = arrive(room, drawn)
+    expect(transit.arriving).toBe(true)
+    expect(state.type).toBe(HELD)
+    last()
+    step()
+    expect(state.type).toBe(DYNAMIC)
+    expect(transit.drivingOn).toBe(!drawn)
+    expect(arrive(welcomed(null).room, drawn).state.type).toBe(DYNAMIC)
+  })
+
+  function runFrames(step: (seconds: number) => void, ms: number) {
+    for (; ms > 0; ms -= 100) step(Math.min(100, ms) / 1000)
+  }
+
+  it('counts nothing for a pause while awaiting the build and at most one second for a stall', () => {
+    for (const paused of [true, false]) {
+      const { transit, step } = arrive(welcomed('ice:7:3').room, true)
+      if (paused) transit.pauseClock()
+      step(30)
+      expect(transit.arriving).toBe(true)
+      const charged = paused ? 0 : ARCH_GAP_MS
+      runFrames(step, ARCH_ROOM_WAIT_MS - charged - 1)
+      expect(transit.arriving).toBe(true)
+      step(0.002)
+      expect(transit.lastHold?.how).toBe('arch')
+    }
+  })
+
+  it('bounds a missing build by the room wait and the total hold', () => {
+    const complete = arrive(welcomed('ice:7:3').room, true)
+    runFrames(complete.step, ARCH_ROOM_WAIT_MS - 1)
+    expect(complete.transit.arriving).toBe(true)
+    complete.step(0.002)
+    expect(complete.state.type).toBe(DYNAMIC)
+    const covered = arrive(welcomed('ice:7:3').room, false)
+    runFrames(covered.step, ARCH_HOLD_LIMIT_MS)
+    expect(covered.transit.lastHold?.how).toBe('limit')
+    expect(covered.state.type).toBe(DYNAMIC)
+  })
+
   it('arrives without the far room when it does not answer', () => {
     const { state, transit, step } = rig()
     step(); step()
@@ -503,6 +569,54 @@ describe('the sequence', () => {
     expect(transit.lastHold?.how).toBe('arch')
   })
 
+  it('takes a setting of the far room that needs other shaders inside the hold, with no veil over the picture, and waits for them', () => {
+    const veiled: string[] = [], taken: string[] = []
+    const quality = { preparePostChange: (label: string, _apply: () => void): void => { veiled.push(label) } }
+    const set = (label: string) => quality.preparePostChange(label, () => { taken.push(label) })
+    const hold = new HoldPipelines({ device: {}, createRenderPipeline() {} }, {}, () => false)
+    const { state, transit, step } = rig({ begin: () => { set('the near room\'s, back at rest'); return true }, drawn: () => hold.built })
+    withoutVeil(quality, () => transit.changingWorlds, () => hold.again())
+    const frame = () => { hold.beforeDraw(state.groundReady); step() }
+    set('in play')
+    step()
+    state.swapped = true; transit.onGround(); state.groundReady = true
+    for (let i = 0; i < 5; i++) frame()
+    expect([hold.built, transit.arriving]).toEqual([true, true])
+    // The room answers as the last of its world is drawn. What it changes has not been drawn yet.
+    set('the far room\'s'); state.roomReady = true
+    step()
+    expect(transit.arriving).toBe(true)
+    for (let i = 0; i < 5; i++) frame()
+    expect(transit.arriving).toBe(false)
+    expect(taken).toEqual(['the near room\'s, back at rest', 'the far room\'s'])
+    set('in play again')
+    expect(veiled).toEqual(['in play', 'in play again'])
+  })
+
+  it('goes on when such a setting fails half way, and still waits for what was made of it', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    let again = 0
+    const quality = { preparePostChange: (_label: string, _apply: () => void): void => {} }
+    withoutVeil(quality, () => true, () => { again++ })
+    expect(() => quality.preparePostChange('the far room\'s', () => { throw new Error('half made') })).not.toThrow()
+    expect([again, warn.mock.calls.length]).toEqual([1, 1])
+    warn.mockRestore()
+  })
+
+  it('takes nobody who rolls through under a settings veil, nor late as it lifts, and takes the next drive', () => {
+    const { state, transit, step } = rig()
+    state.veiled = true
+    for (let i = 0; i < 4; i++) step()
+    expect(state.pos.z).toBeLessThan(-1)
+    state.veiled = false
+    for (let i = 0; i < 4; i++) step()
+    expect([state.begun, transit.changingWorlds, state.type, state.lin.z]).toEqual([0, false, DYNAMIC, -24])
+    // Back the way it came.
+    state.lin.z = 24
+    for (let i = 0; i < 12 && !state.begun; i++) step()
+    expect([state.begun, transit.arriving]).toEqual([1, true])
+  })
+
   it('seats at the pad, released, when the far world has no arch', () => {
     const { state, transit, step } = rig()
     state.farArch = null
@@ -519,6 +633,32 @@ describe('the sequence', () => {
     expect(transit.lastHold?.how).toBe('pad')
   })
 
+  it('does not start a second arrival when the ground comes after the hold limit', () => {
+    let world = 'near', room = 'away'
+    const entered = createWorldEntry(() => world)
+    const { state, transit, step } = rig({
+      begin: () => { room = 'home'; world = 'far'; return true },
+      room: () => room,
+    })
+    step(); step()
+    runFrames(step, ARCH_HOLD_LIMIT_MS + 100)
+    expect(state.type).toBe(DYNAMIC)
+    expect(state.padSeats).toBe(1)
+    step(0.1)
+    // A fresh entry here would reset the moving vehicle and place it on the new pad.
+    world = 'the name in the late welcome'
+    expect(entered(transit.releasedHere)).toBe(false)
+    expect(transit.claimArrival()).toBe(true)
+    world = 'another name from home'
+    expect(entered(transit.releasedHere)).toBe(false)
+    room = 'elsewhere'
+    expect(transit.releasedHere).toBe(false)
+    room = 'home'
+    transit.cancel()
+    world = 'a deliberate pick'
+    expect(entered(transit.releasedHere)).toBe(true)
+  })
+
   it('never holds a vehicle past the limit, whatever fails to happen', () => {
     for (const swapped of [false, true]) {
       const { state, transit, step } = rig()
@@ -533,6 +673,34 @@ describe('the sequence', () => {
       expect(state.padSeats).toBe(swapped ? 0 : 1)
       if (swapped) expect(state.lin.length()).toBeCloseTo(24, 6)
     }
+  })
+
+  it('goes on holding after a pause or a hidden page, for as long as was left, and neither lets go nor seats at the pad', () => {
+    const { state, transit, step } = rig()
+    step(); step()
+    // Away before the far ground is there and again while its room has yet to answer.
+    transit.pauseClock()
+    state.now += ARCH_HOLD_LIMIT_MS * 2.5
+    step()
+    expect([transit.arriving, state.type, state.padSeats]).toEqual([true, HELD, 0])
+    state.swapped = true
+    transit.onGround()
+    state.groundReady = true
+    step()
+    transit.pauseClock()
+    state.now += ARCH_HOLD_LIMIT_MS * 2.5
+    step()
+    expect([transit.arriving, state.type, state.padSeats]).toEqual([true, HELD, 0])
+    // Back for good, a room that stays silent is waited for no longer than ever.
+    for (let t = 0; t < ARCH_ROOM_WAIT_MS + 200 && transit.arriving; t += 1000 / 60) step()
+    expect([transit.arriving, transit.lastHold?.how]).toEqual([false, 'arch'])
+    // And a hold in which nothing comes ends at its limit, counted in time with frames.
+    const other = rig()
+    other.step(); other.step()
+    other.transit.pauseClock()
+    other.state.now += ARCH_HOLD_LIMIT_MS * 2.5
+    for (let t = 0; t < ARCH_HOLD_LIMIT_MS + 500 && other.transit.arriving; t += 100) other.step(0.1)
+    expect([other.transit.arriving, other.transit.lastHold?.how, other.state.padSeats]).toEqual([false, 'limit', 1])
   })
 
   describe('with a picture that can follow the driver', () => {
@@ -1017,8 +1185,8 @@ describe('a vehicle on the arch when its ground is rebuilt', () => {
   })
   async function stone(look: ArchLook, wet: boolean) {
     await initPhysics()
-    // Dry: the ground 3.5 m under the deck. Wet: a bed 4 m under it that rises to a shore in front.
-    const ground = wet ? (_right: number, out: number) => Math.min(0.5, -4 + Math.max(0, out - 20) * 0.12) : () => -3.5
+    // Dry: the ground 3.5 m under the deck. Wet: a bed 4 m under it that rises to a shore on both sides.
+    const ground = wet ? (_right: number, out: number) => Math.min(0.5, -4 + Math.max(0, Math.abs(out) - 20) * 0.12) : () => -3.5
     const shape = buildArchShape(look, { look: 2, designation: 'VELMORA-0417', wet, groundDrop: wet ? 4 : 3.5, ground })
     const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
     const origin = { x: foot.x, y: foot.y + ARCH_OPENING_HEIGHT / 2, z: foot.z, scale: 1 }
@@ -1059,7 +1227,7 @@ describe('a vehicle on the arch when its ground is rebuilt', () => {
       const c = shape.aperture.centre
       // Where the rebuild leaves it: on the ground, or on the sea 1.2 m under the deck.
       const low = foot.y + (wet ? -1.2 : -3.5) + REST
-      const spots = { deck: place(3, 9, low), 'front ramp or causeway': place(1, ARCH_DECK_FRONT + 4, low), 'the ring': place(ARCH_SILL_HALF_WIDTH + 3, c[2], low) }
+      const spots = { deck: place(3, 9, low), 'front ramp or causeway': place(1, ARCH_DECK_FRONT + 4, low), 'back ramp or causeway': place(1, -ARCH_DECK_BACK - 4, low), 'the ring': place(ARCH_SILL_HALF_WIDTH + 3, c[2], low) }
       for (const [name, at] of Object.entries(spots)) {
         const label = `look ${look}, ${wet ? 'wet' : 'dry'}, ${name}`
         const seat = seatOnStone(colliders, at, REST, foot.y, through, wet)

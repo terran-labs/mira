@@ -12,6 +12,8 @@
  * mid mesh mirrors, so the hand-over has no pop and no sorting.
  */
 import * as THREE from 'three/webgpu'
+import { CoveredPipelines } from '../../../core/coveredPipelines'
+import { nextFrame, type SliceStep } from '../../../core/sliced'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import {
   Fn, If, abs, attribute, cameraPosition, cameraViewMatrix, clamp, cos, float, floor, fract, max,
@@ -96,20 +98,48 @@ const SPREAD_MARK = 1 / 255
 const SPREAD_REACH = [1, 2] as const
 const SPREAD_RING = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1], [1, -1]] as const
 
+/** Clear colours of the two targets. The first is the mean foliage tone, so filtered edges never pull in black. */
+const COLOUR_CLEAR = 0x2c4630, NORMAL_CLEAR = 0x808000
+/** Variants drawn into a target at a time by a bake in pieces. */
+const PIECE = 4
+
+/** One draw into one of the bake's targets, with the renderer left as it was: the game may draw before the next. */
+function paint(renderer: THREE.WebGPURenderer, target: THREE.RenderTarget, clearTo: number, clears: boolean, draw: () => void): void {
+  const previous = renderer.getRenderTarget()
+  const clear = renderer.getClearColor(new THREE.Color()), clearAlpha = renderer.getClearAlpha()
+  const autoClear = renderer.autoClear
+  renderer.autoClear = clears
+  renderer.setClearColor(clearTo, 0)
+  renderer.setRenderTarget(target)
+  try { draw() } finally {
+    renderer.setRenderTarget(previous)
+    renderer.setClearColor(clear, clearAlpha)
+    renderer.autoClear = autoClear
+  }
+}
+
+/** Wait for the shaders asked for. False when they are not there: one failed, or the job is being run to its end at once. */
+function* arrived(batch: CoveredPipelines): Generator<SliceStep, boolean> {
+  let there = false
+  yield batch.ready().then(ready => { there = ready })
+  return there
+}
+
 /**
  * Spread a baked target's values outward from every covered texel into the empty ones beside it,
  * before its mips are made. Filtering at a leaf's or a trunk's edge then takes the tree's own colour
  * and its own normal: the clear colour is a green that fringes red bark, and the clear normal decodes
  * to straight up, which lit every outline as if it faced the sky. Coverage is left as baked.
+ * With `batch` each pass waits for its shader and then has a frame to itself; false when it never came.
  */
-function spreadEdges(renderer: THREE.WebGPURenderer, target: THREE.RenderTarget, srgb: boolean, frame: number): void {
+function* spreadEdges(renderer: THREE.WebGPURenderer, target: THREE.RenderTarget, srgb: boolean, batch: CoveredPipelines | null, inPieces: boolean, frame: number): Generator<SliceStep, boolean> {
   const { width, height } = target
   const scratch = new THREE.RenderTarget(width, height, { depthBuffer: false, generateMipmaps: false })
   scratch.texture.minFilter = THREE.NearestFilter
   scratch.texture.magFilter = THREE.NearestFilter
   // The same encoding as the target, so the texels that only pass through keep their values.
   if (srgb) scratch.texture.colorSpace = THREE.SRGBColorSpace
-  const pass = (from: THREE.Texture, to: THREE.RenderTarget, last: boolean) => {
+  const pass = function* (from: THREE.Texture, to: THREE.RenderTarget, last: boolean): Generator<SliceStep, boolean> {
     const material = new THREE.NodeMaterial()
     material.name = 'Conifer impostor edge spread'
     material.depthTest = false
@@ -140,14 +170,21 @@ function spreadEdges(renderer: THREE.WebGPURenderer, target: THREE.RenderTarget,
       })
       return out
     })()
-    renderer.setRenderTarget(to)
-    new THREE.QuadMesh(material).render(renderer)
-    material.dispose()
+    const quad = new THREE.QuadMesh(material), draw = () => paint(renderer, to, NORMAL_CLEAR, true, () => quad.render(renderer))
+    try {
+      if (batch) {
+        batch.runHelpers(draw)
+        if (!(yield* arrived(batch))) return false
+      }
+      draw()
+    } finally { material.dispose() }
+    if (inPieces) yield nextFrame()
+    return true
   }
-  pass(target.texture, scratch, false)
-  // Rendering into the target again makes its mips, now from the spread values.
-  pass(scratch.texture, target, true)
-  deferTextureDispose(scratch)
+  try {
+    // Rendering into the target again makes its mips, now from the spread values.
+    return (yield* pass(target.texture, scratch, false)) && (yield* pass(scratch.texture, target, true))
+  } finally { deferTextureDispose(scratch) }
 }
 
 // Edge-on pine cards can request even the 1 x 1 mip, which mixes every
@@ -181,6 +218,21 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
   frame: number, upright?: readonly boolean[], lights?: THREE.Node<'float'>,
   fitted?: readonly boolean[],
   sparse?: { index: number; shoots: THREE.BufferGeometry }): ImpostorAtlas {
+  const steps = bakeImpostorSteps(renderer, geometries, sprays, frame, upright, lights, false, fitted, sparse)
+  for (;;) {
+    const step = steps.next()
+    if (step.done) return step.value!
+  }
+}
+
+/**
+ * The same as a job. `inPieces` is for a bake while the game draws, with no cover over it (#993): the shaders are
+ * built beside the frames, a variant's at a time, each few variants are then drawn in a frame of their own, and there
+ * is an atlas only at the end. Null when the shaders never came. Closed before its end it leaves nothing behind.
+ */
+export function* bakeImpostorSteps(renderer: THREE.WebGPURenderer, geometries: THREE.BufferGeometry[], sprays: THREE.Texture,
+  frame: number, upright?: readonly boolean[], lights?: THREE.Node<'float'>, inPieces = false,
+  fitted?: readonly boolean[], sparse?: { index: number; shoots: THREE.BufferGeometry }): Generator<SliceStep, ImpostorAtlas | null> {
   // Frames with unlike texels across and up, whose edges take the tree's own colour.
   const fine = !!upright?.some(Boolean) || !!fitted?.some(Boolean)
   const t0 = performance.now()
@@ -240,80 +292,83 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
   const variants: ImpostorVariant[] = []
   const m = new THREE.Matrix4(), basis = new THREE.Matrix4(), shift = new THREE.Matrix4(), place = new THREE.Matrix4()
   const meshes: THREE.InstancedMesh[] = []
-  geometries.forEach((geometry, i) => {
-    const shoots = sparse?.index === i ? sparse.shoots : undefined
-    const parts = shoots ? [geometry, shoots] : [geometry]
-    const box = new THREE.Box3()
-    for (const part of parts) {
-      part.computeBoundingBox()
-      box.union(part.boundingBox!)
-    }
-    const centerY = (box.min.y + box.max.y) / 2
-    // A sphere round the vertical centre that holds every vertex.
-    let radius = 0, across = 0
-    for (const part of parts) {
-      const pos = part.getAttribute('position')
-      for (let k = 0; k < pos.count; k++) {
-        radius = Math.max(radius, Math.hypot(pos.getX(k), pos.getY(k) - centerY, pos.getZ(k)))
-        across = Math.max(across, Math.hypot(pos.getX(k), pos.getZ(k)))
+  let whole = false
+  try {
+    for (const [i, geometry] of geometries.entries()) {
+      const shoots = sparse?.index === i ? sparse.shoots : undefined
+      const parts = shoots ? [geometry, shoots] : [geometry]
+      const box = new THREE.Box3()
+      for (const part of parts) {
+        part.computeBoundingBox()
+        box.union(part.boundingBox!)
       }
+      const centerY = (box.min.y + box.max.y) / 2
+      // A sphere round the vertical centre that holds every vertex.
+      let radius = 0, across = 0
+      for (const part of parts) {
+        const pos = part.getAttribute('position')
+        for (let k = 0; k < pos.count; k++) {
+          radius = Math.max(radius, Math.hypot(pos.getX(k), pos.getY(k) - centerY, pos.getZ(k)))
+          across = Math.max(across, Math.hypot(pos.getX(k), pos.getZ(k)))
+        }
+      }
+      radius /= pictureExtent(frame)
+      // An upright or fitted frame is as wide as the tree's widest reach, with a texel and a half of empty gutter
+      // each side so the next frame's edge never filters into it.
+      const halfWidth = upright?.[i] || fitted?.[i] || shoots ? Math.min(radius, across / (1 - 3 / frame)) : radius
+      const col = i % cols, row = Math.floor(i / cols)
+      variants.push({ radius, halfWidth, centerY, col, row, upright: !!upright?.[i] })
+      const colour = shoots && pine ? pine.colour : regular.colour
+      const layers = parts.map(part => new THREE.InstancedMesh(part, colour, n * n))
+      for (let fy = 0; fy < n; fy++) for (let fx = 0; fx < n; fx++) {
+        const d = hemiOctDecode((fx + 0.5) / n, (fy + 0.5) / n)
+        const { right, up } = frameBasis(d)
+        // Rows of the rotation are the frame's right, up and view: the view direction maps to +z.
+        basis.set(right.x, right.y, right.z, 0, up.x, up.y, up.z, 0, d.x, d.y, d.z, 0, 0, 0, 0, 1)
+        shift.makeTranslation(0, -centerY, 0)
+        const cell = frame / (2 * radius)
+        place.makeTranslation((col * n + fx + 0.5) * frame, (row * n + fy + 0.5) * frame, 0)
+        m.copy(place).multiply(new THREE.Matrix4().makeScale(frame / (2 * halfWidth), cell, cell)).multiply(basis).multiply(shift)
+        for (const mesh of layers) mesh.setMatrixAt(fy * n + fx, m)
+      }
+      for (const mesh of layers) {
+        mesh.frustumCulled = false
+        meshes.push(mesh)
+        scene.add(mesh)
+      }
+      if (inPieces) yield
     }
-    radius /= pictureExtent(frame)
-    // An upright or fitted frame is as wide as the tree's widest reach, with a texel and a half of empty gutter
-    // each side so the next frame's edge never filters into it.
-    const halfWidth = upright?.[i] || fitted?.[i] || shoots ? Math.min(radius, across / (1 - 3 / frame)) : radius
-    const col = i % cols, row = Math.floor(i / cols)
-    variants.push({ radius, halfWidth, centerY, col, row, upright: !!upright?.[i] })
-    const colour = shoots && pine ? pine.colour : regular.colour
-    const layers = parts.map(part => new THREE.InstancedMesh(part, colour, n * n))
-    for (let fy = 0; fy < n; fy++) for (let fx = 0; fx < n; fx++) {
-      const d = hemiOctDecode((fx + 0.5) / n, (fy + 0.5) / n)
-      const { right, up } = frameBasis(d)
-      // Rows of the rotation are the frame's right, up and view: the view direction maps to +z.
-      basis.set(right.x, right.y, right.z, 0, up.x, up.y, up.z, 0, d.x, d.y, d.z, 0, 0, 0, 0, 1)
-      shift.makeTranslation(0, -centerY, 0)
-      const cell = frame / (2 * radius)
-      place.makeTranslation((col * n + fx + 0.5) * frame, (row * n + fy + 0.5) * frame, 0)
-      m.copy(place).multiply(new THREE.Matrix4().makeScale(frame / (2 * halfWidth), cell, cell)).multiply(basis).multiply(shift)
-      for (const mesh of layers) mesh.setMatrixAt(fy * n + fx, m)
-    }
-    for (const mesh of layers) {
-      mesh.frustumCulled = false
-      meshes.push(mesh)
-      scene.add(mesh)
-    }
-  })
-  const depth = Math.max(...variants.map(v => v.radius)) * frame
-  const camera = new THREE.OrthographicCamera(0, width, height, 0, -depth * 4, depth * 4)
-  camera.position.z = depth * 2
-  camera.updateProjectionMatrix()
+    const depth = Math.max(...variants.map(v => v.radius)) * frame
+    const camera = new THREE.OrthographicCamera(0, width, height, 0, -depth * 4, depth * 4)
+    camera.position.z = depth * 2
+    camera.updateProjectionMatrix()
 
-  const previous = renderer.getRenderTarget()
-  const clear = renderer.getClearColor(new THREE.Color()), clearAlpha = renderer.getClearAlpha()
-  const autoClear = renderer.autoClear
-  renderer.autoClear = true
-  // Clear colour is the mean foliage tone so filtered edges never pull in black.
-  renderer.setClearColor(0x2c4630, 0)
-  renderer.setRenderTarget(colorTarget)
-  renderer.render(scene, camera)
-  for (const mesh of meshes) mesh.material = pine && mesh.material === pine.colour ? pine.normals : regular.normals
-  renderer.setClearColor(0x808000, 0)
-  renderer.setRenderTarget(normalTarget)
-  renderer.render(scene, camera)
-  // Only for an atlas with fitted frames, the same switch as the anisotropy above: every other
-  // atlas (fire flora) keeps the texels it has always had.
-  if (fine) {
-    spreadEdges(renderer, colorTarget, true, frame)
-    spreadEdges(renderer, normalTarget, false, frame)
+    const batch = inPieces ? CoveredPipelines.forRenderer(renderer, scene) : null
+    const only = (from: number, to: number) => { for (const [i, mesh] of meshes.entries()) mesh.visible = i >= from && i < to }
+    for (const [target, clearTo] of [[colorTarget, COLOUR_CLEAR], [normalTarget, NORMAL_CLEAR]] as const) {
+      if (target === normalTarget) for (const mesh of meshes) mesh.material = pine && mesh.material === pine.colour ? pine.normals : regular.normals
+      const draw = (clears = true) => paint(renderer, target, clearTo, clears, () => renderer.render(scene, camera))
+      if (!inPieces) { draw(); continue }
+      if (batch) {
+        for (let i = 0; i < meshes.length; i++) { only(i, i + 1); batch.runHelpers(draw); yield }
+        if (!(yield* arrived(batch))) return null
+      }
+      // Each variant has a block of its own in the atlas, so a later piece leaves the ones before it alone.
+      for (let i = 0; i < meshes.length; i += PIECE) { only(i, i + PIECE); draw(i === 0); yield nextFrame() }
+    }
+    if (fine) {
+      if (!(yield* spreadEdges(renderer, colorTarget, true, batch, inPieces, frame))) return null
+      if (!(yield* spreadEdges(renderer, normalTarget, false, batch, inPieces, frame))) return null
+    }
+    whole = true
+  } finally {
+    for (const mesh of meshes) mesh.dispose()
+    regular.colour.dispose()
+    regular.normals.dispose()
+    pine?.colour.dispose()
+    pine?.normals.dispose()
+    if (!whole) { deferTextureDispose(colorTarget); deferTextureDispose(normalTarget) }
   }
-  renderer.setRenderTarget(previous)
-  renderer.setClearColor(clear, clearAlpha)
-  renderer.autoClear = autoClear
-  for (const mesh of meshes) mesh.dispose()
-  regular.colour.dispose()
-  regular.normals.dispose()
-  pine?.colour.dispose()
-  pine?.normals.dispose()
   return {
     color: colorTarget.texture, normal: normalTarget.texture, variants, cols, rows, frame, bakeMs: performance.now() - t0,
     dispose() { deferTextureDispose(colorTarget); deferTextureDispose(normalTarget) },

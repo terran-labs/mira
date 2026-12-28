@@ -289,6 +289,7 @@ export interface NetContext {
    * first sees the vehicle as it leaves the arch, moving.
    */
   arrivalHeld?(): boolean
+  arrivalReleased?(): boolean
   arrivedByArch?(at: THREE.Vector3, velocity: WireState['v']): boolean
   /**
    * World arch (#993): true while a driver let go drives on over the far ground before the rest of that
@@ -3227,12 +3228,13 @@ export class NetClient implements System {
   private portalWorldKey = worldIdentity()
 
   private onTerrainRegenerated(): void {
+    const entered = this.enteredWorld(this.ctx.arrivalReleased?.())
     // A reshape (#542: a brush, a road, plants, pieces) is the same world with edited ground:
     // gear, cords, rescue state, bots and every remote vehicle stay exactly as they are. Only the
     // hill is found again, since the summit may have moved; the player's own vehicle is seen to by
     // main.ts (settleAfterReshape), once.
     if (this.ctx.terrain.regeneratedByReshape?.()) {
-      if (!this.enteredWorld()) {
+      if (!entered) {
         this.zoneTimer = 0
         this.localZoneKey = ''
         return
@@ -3241,7 +3243,7 @@ export class NetClient implements System {
       this.rebuiltFor(true)
       return
     }
-    this.rebuiltFor(this.enteredWorld())
+    this.rebuiltFor(entered)
   }
 
   private rebuiltFor(entered: boolean): void {

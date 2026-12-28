@@ -1,5 +1,11 @@
+import { PerspectiveCamera, Scene } from 'three/webgpu'
+import { params } from '../../shared/params'
+import { applyPlanet } from '../../src/world/planets'
+import { snapSeaLevel } from '../../src/world/seaLevel'
+import { Volcanics } from '../../src/world/terrain/volcanics'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
+import { runSliced, type SliceStep } from '../../src/core/sliced'
 import { UnseenSolids } from '../../src/world/arch/unseenSolids'
 import type { TerrainStaticObstacle } from '../../src/world/Terrain'
 import { ResumeSession, type ResumeSnapshot } from '../../src/core/resume'
@@ -62,23 +68,23 @@ describe('a staged terrain rebuild', () => {
   /** A ProceduralTerrain that rebuilds its ground and nothing else, but for what `over` gives it. */
   function page(over: object) {
     const settings = currentTerrainSettings(), fresh = () => structuredClone(sharedTerrain(7, settings, { sealed: true }))
-    const quiet = new Proxy({}, { get: () => () => {} }), data = fresh(), noStone: TerrainStaticObstacle[] = []
+    const quiet = new Proxy({}, { get: (_, name) => name === 'slowSteps' || name === 'rebuildSteps' ? function* () {} : () => {} }), data = fresh(), noStone: TerrainStaticObstacle[] = []
     const names = ['look', 'volcanics', 'monument', 'spaceBases', 'spawnPad', 'benthic', 'seabed', 'sunken', 'badlandsFlora', 'obsidianFlora', 'arches', 'caverns', 'glowWorms', 'rtin',
       'cascadeFerns', 'tropicFlora', 'grottos', 'mireFlora', 'biomeFlora', 'marsRocks', 'outcroppings', 'lakeFloor', 'glacialFlora', 'marsPebbles', 'cover']
     return Object.assign(Object.create(ProceduralTerrain.prototype), {
       ...Object.fromEntries(names.map(name => [name, quiet])),
       seed: 7, data, generate: fresh, lastGenerateMs: 0, sampler: new HeightSampler(data), game: { world: createWorld(9.81) },
-      listeners: new Set(), pictures: new Set(), bloomSkin: {}, prepared: new Map(), preparing: new Map(), building: 0, serial: 0, version: 0, leads: new LeadKeeper(),
+      listeners: new Set(), pictures: new Set(), bloomSkin: {}, builders: new Map(), prepared: new Map(), preparing: new Map(), building: 0, serial: 0, version: 0, leads: new LeadKeeper(),
       colliderX: 0, colliderZ: 0, ice: null, iceKey: '', iceTop: -Infinity, restSurface: 0, restGround: 0,
       bodies: { sea: { kind: 'sea', liquid: 'water', frozen: false }, inland: { kind: 'inland', liquid: 'water', frozen: false } },
-      meshes: { updateSteps: () => [] }, trees: { rebuild() {}, *rebuildSteps() {} },
+      meshes: { updateSteps: () => [] }, trees: { rebuild() {}, *rebuildSteps() {}, *slowSteps() {} },
       moonMarker: { rebuild() {}, syncColliders() {}, obstacles: () => noStone },
       *faunaSteps() {}, rebuildAlienBase() {}, refreshMarsGround() {},
-      tropicFlora: { *planSteps() {}, rebuild() {} }, biomeFlora: { *planSteps() {}, rebuild() {} },
+      tropicFlora: { *planSteps() {}, rebuild() {} }, biomeFlora: { *planSteps() {}, rebuild() {}, *slowSteps() {} },
       grottos: { *rebuildSteps() {} },
       needsWaterLevelMap: () => false, buildSkyAccess() {}, refreshFauna() {},
       ...over,
-    }) as Pick<ProceduralTerrain, 'forEachSolidObstacleNear' | 'staticObstacles' | 'unseen'> & { rebuildSteps(token: number): Generator<unknown> }
+    }) as Pick<ProceduralTerrain, 'forEachSolidObstacleNear' | 'staticObstacles' | 'unseen' | 'spreadSlowWork' | 'buildsWithGround' | 'afterCamera'> & { sampler: HeightSampler; rebuildSteps(token: number, atOnce?: boolean): Generator<unknown> }
   }
 
   /**
@@ -159,6 +165,159 @@ describe('a staged terrain rebuild', () => {
     unseen.hiding = false
     expect(unseen.wake(null, 0)).toBe(true)
     expect(solid()).toEqual([10, 20, 30, 40])
+  }, 60_000)
+
+  it('lets the camera follow the sea at every pause of an Archipelago crossing', async () => {
+    await initPhysics()
+    const before = params.snapshot('world')
+    const world = createWorld(9.81), camera = new PerspectiveCamera()
+    let sea: Volcanics | undefined
+    try {
+      applyPlanet('archipelago', 8526, { source: 'preset', fresh: true })
+      params.set('world.arch', true, 'preset')
+      snapSeaLevel()
+      const t = page({ game: { world, camera, time: 0 }, building: 1, prepare() {}, followCamera() {} })
+      sea = new Volcanics(new Scene(), t.sampler, undefined, undefined, camera, undefined, world, true, true)
+      Object.assign(t, { volcanics: sea })
+      t.spreadSlowWork(true, () => true)
+      for (const _ of t.rebuildSteps(1, true)) {
+        camera.position.x += 1
+        t.afterCamera(0)
+      }
+      expect(camera.position.x).toBeGreaterThan(0)
+    } finally {
+      sea?.dispose()
+      world.free()
+      params.applySnapshot(before, 'preset')
+      snapSeaLevel()
+    }
+  }, 60_000)
+
+  it('shows a whole rock with its solids even when the crossing picture leaves halfway through it', async () => {
+    await initPhysics()
+    const rebuild = (how: 'whole' | 'covered' | 'interrupted') => {
+      const world = createWorld(9.81), high = 5000
+      const drawn: number[] = []
+      const outcroppings = {
+        *rebuildSteps() {
+          for (const x of [10, 20]) {
+            drawn.push(x)
+            world.createCollider(RAPIER.ColliderDesc.ball(1).setTranslation(x, high, 0))
+            yield
+          }
+        },
+        rebuild() { for (const _ of this.rebuildSteps()) { /* all at once */ } },
+      }
+      const t = page({ game: { world }, outcroppings, building: 1, prepare() {} })
+      const unseen = t.unseen = new UnseenSolids(world)
+      if (how !== 'whole') t.spreadSlowWork(true, () => true)
+      const steps = t.rebuildSteps(1)
+      while (!drawn.length && !steps.next().done) { /* reach the rocks */ }
+      if (how === 'interrupted') {
+        expect(drawn).toEqual([10])
+        t.spreadSlowWork(false)
+        expect(drawn).toEqual([10, 20])
+        steps.return(undefined)
+      } else for (const _ of steps) { /* finish the crossing */ }
+      const rocks: number[] = []
+      unseen.hiding = false
+      unseen.wake(null, 0)
+      world.forEachCollider(c => {
+        if (c.translation().y !== high) return
+        expect(c.isEnabled()).toBe(true)
+        rocks.push(c.translation().x)
+      })
+      world.free()
+      return { drawn, rocks: rocks.sort() }
+    }
+    const whole = rebuild('whole')
+    expect(whole).toEqual({ drawn: [10, 20], rocks: [10, 20] })
+    expect(rebuild('covered')).toEqual(whole)
+    expect(rebuild('interrupted')).toEqual(whole)
+  }, 60_000)
+
+  /**
+   * Behind a crossing's picture the caves are made a piece a frame. If the picture has to go halfway, the rest
+   * made in one go would freeze the world in the driver's view. Nor may they meet any of it before it is shown.
+   */
+  it('goes on with a cave a piece at a time when its cover goes early, solid only once it is shown', async () => {
+    await initPhysics()
+    const HIGH = 5000, world = createWorld(9.81)
+    let made = 0
+    const make = () => { world.createCollider(RAPIER.ColliderDesc.cuboid(1, 1, 1).setTranslation(60 + made++, HIGH, 0)) }
+    const caves = { rebuild() {}, syncColliders() {}, *slowSteps() { while (made < 5) { yield; make() } } }
+    const t = page({ game: { world }, caverns: caves, building: 1, spreadsSlowWork: true })
+    const solid = () => {
+      let n = 0
+      world.forEachCollider(c => { if (c.isEnabled() && c.translation().y === HIGH) n++ })
+      return n
+    }
+    const unseen = t.unseen = new UnseenSolids(world), steps = t.rebuildSteps(0)
+    for (let i = 0; i < 100 && made === 0; i++) steps.next()
+    expect([made, solid()]).toEqual([1, 0])
+    unseen.hiding = false
+    t.spreadSlowWork(false)
+    expect([made, solid()]).toEqual([1, 0])
+    for (let before = made; !steps.next().done; before = made) {
+      expect(made - before).toBeLessThanOrEqual(1)
+      expect(solid()).toBe(0)
+    }
+    expect(unseen.wake(null, 0)).toBe(true)
+    expect([made, solid()]).toEqual([5, 5])
+  }, 60_000)
+
+  it('keeps colliders made in an update asleep until shown', async () => {
+    await initPhysics()
+    const world = createWorld(9.81)
+    const caverns = { update: () => world.createCollider(RAPIER.ColliderDesc.ball(1)) }
+    const t = page({ game: { world }, caverns }), unseen = t.unseen = new UnseenSolids(world)
+    caverns.update()
+    const solid = () => { let n = 0; world.forEachCollider(c => { if (c.isEnabled()) n++ }); return n }
+    expect(solid()).toBe(0)
+    unseen.hiding = false
+    expect(unseen.wake(null, 0)).toBe(true)
+    expect(solid()).toBe(1)
+    t.unseen = null
+    caverns.update()
+    expect(solid()).toBe(2)
+  })
+
+  /**
+   * The ash plates of a Fire world stand on its ground and are not the terrain's own. Made in the frame that brings
+   * the ground they are its longest freeze, and made apart from the rebuild a driver let go would hit glass unseen.
+   */
+  it('makes what others stand on the ground a piece at a time, solid only once it is shown', async () => {
+    await initPhysics()
+    const HIGH = 5000, world = createWorld(9.81)
+    let made = 0
+    const t = page({ game: { world } })
+    t.buildsWithGround('glass', function* () {
+      while (made < 3) { yield; world.createCollider(RAPIER.ColliderDesc.cuboid(1, 1, 1).setTranslation(made++, HIGH, 0)) }
+    })
+    const solid = () => {
+      let n = 0
+      world.forEachCollider(c => { if (c.isEnabled() && c.translation().y === HIGH) n++ })
+      return n
+    }
+    const unseen = t.unseen = new UnseenSolids(world), steps = t.rebuildSteps(0)
+    steps.next()
+    expect(made).toBe(0)
+    for (let before = made; !steps.next().done; before = made) {
+      expect(made - before).toBeLessThanOrEqual(1)
+      expect(solid()).toBe(0)
+    }
+    unseen.hiding = false
+    expect(unseen.wake(null, 0)).toBe(true)
+    expect([made, solid()]).toEqual([3, 3])
+  }, 60_000)
+
+  // The far trees wait for their shaders. Not waited for, they were given up, and every tree stayed a full mesh out to the farthest.
+  it('waits for what a system waits for, when it does that system\'s slow work', async () => {
+    await initPhysics()
+    let there = false, found = false
+    const trees = { rebuild() {}, *rebuildSteps() {}, *slowSteps() { yield new Promise<void>(resolve => setTimeout(() => { there = true; resolve() }, 20)); found = there } }
+    await runSliced(page({ trees, building: 1, spreadsSlowWork: true }).rebuildSteps(0) as Generator<SliceStep>, 1000)
+    expect(found).toBe(true)
   }, 60_000)
 })
 

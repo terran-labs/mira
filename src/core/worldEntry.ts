@@ -27,13 +27,14 @@ export const worldIdentity = (): string => `${currentPlanet().id}|${currentWorld
  * Call on every terrain rebuild: true when the world is a different one from the last call's
  * (or the first call's own), false for the same world rebuilt.
  */
-export function createWorldEntry(identity: () => string = worldIdentity): () => boolean {
+export function createWorldEntry(identity: () => string = worldIdentity): (alreadyHere?: boolean) => boolean {
   let last = identity()
-  return () => {
+  return (alreadyHere = false) => {
     const now = identity()
     if (now === last) return false
+    // Still remember the room’s real identity after an arch release on provisional ground.
     last = now
-    return true
+    return !alreadyHere
   }
 }
 

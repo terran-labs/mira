@@ -29,9 +29,9 @@ export interface ArchWorld {
   readonly destinations?: readonly RecipeId[]
   /** How far the opening's foot stands above the ground under it, metres (`ArchSite`). */
   readonly groundDrop?: number
-  /** The footing stands in liquid: the forecourt runs on as a causeway to the shore. */
+  /** The footing stands in liquid: the deck runs on at both ends as a causeway to the shore. */
   readonly wet?: boolean
-  /** Causeway length when `wet` and no `ground` is given to find the shore with, metres. */
+  /** Length of each causeway when `wet` and no `ground` is given to find the shore with, metres. */
   readonly causewayLength?: number
   /**
    * Ground height at (right, n) in the arch's frame, metres, relative to the opening's FOOT
@@ -319,8 +319,8 @@ function ramp(k: Kit, z0: number, dir: 1 | -1, halfWidth: number): void {
 }
 
 /**
- * What every look stands on: the plinth with its forecourt, the ramps (or, on a wet site, the
- * causeway to the shore and its ramp), and the two floor plates.
+ * What every look stands on: the plinth with its forecourt, the ramps (on a wet site, each at the
+ * end of a causeway to the shore), and the two floor plates.
  */
 function footing(k: Kit, world: ArchWorld, halfWidth: number, back: number): number {
   const g = k.ground
@@ -336,7 +336,7 @@ function footing(k: Kit, world: ArchWorld, halfWidth: number, back: number): num
   // round than the one above, so a 6 m fall is the deck on one terrace, two 3 m walls. The ramps
   // still leave from the deck's own edge at the same slope and pass over the terraces (a terrace
   // top is always further below the deck than the ramp has fallen by its edge), so they meet the
-  // ground within the same 45 m. A wet footing does not step: its causeway carries the way out.
+  // ground within the same 45 m. A wet footing does not step: its causeways carry the ways off it.
   let fall = 0
   for (let i = 0; i < 16; i++) {
     const a = (i / 16) * Math.PI * 2, c = Math.cos(a), s2 = Math.sin(a)
@@ -365,24 +365,24 @@ function footing(k: Kit, world: ArchWorld, halfWidth: number, back: number): num
     k.box([0, (deep + top) / 2, zc], [hw, (top - deep) / 2, hl])
   }
 
-  ramp(k, -back, -1, Math.min(halfWidth, 7))
-  if (world.wet) {
-    // Run level until the ground comes up to within a metre of the deck: that is the shore.
-    const shore = world.ground ? archShore(z => g(0, z)) : FORECOURT + (world.causewayLength ?? 40)
-    const half = 4.5, thick = 1.1
-    prism(k, [along(-thick / 2, FORECOURT), along(-thick / 2, shore)], half, thick / 2, {
+  const half = Math.min(halfWidth, 7)
+  for (const [dir, edge] of [[-1, back], [1, FORECOURT]] as const) {
+    if (!world.wet) { ramp(k, dir * edge, dir, half); continue }
+    // Run level until the ground comes up to within a metre of the deck: that is the shore. As wide as
+    // a ramp: whoever arrives a little off the middle, with seven metres of deck to put it right, stays dry.
+    const shore = world.ground ? archShore(edge, out => g(0, dir * out)) : edge + (world.causewayLength ?? 40)
+    const thick = 1.1, mid = dir * (edge + shore) / 2
+    prism(k, [along(-thick / 2, dir * edge), along(-thick / 2, dir * shore)], half, thick / 2, {
       c: 0.08, paint: deck, capEnd: true,
     })
-    k.box([0, -thick / 2, (FORECOURT + shore) / 2], [half, thick / 2, (shore - FORECOURT) / 2])
+    k.box([0, -thick / 2, mid], [half, thick / 2, (shore - edge) / 2])
     // Blade piers under the deck, each sunk well below the bed.
-    for (let z = FORECOURT + 6; z < shore - 3; z += 9) {
-      prism(k, [level(0, anchorY(g, 0, z, 3), z, 1, 1), level(0, -thick, z, 0.9, 0.9)], 3.3, 0.55, {
+    for (let out = edge + 6; out < shore - 3; out += 9) {
+      prism(k, [level(0, anchorY(g, 0, dir * out, 3), dir * out, 1, 1), level(0, -thick, dir * out, 0.9, 0.9)], half - 1.2, 0.55, {
         c: 0.06, paint: { c: k.C.body, gloss: 0.3, course: 1 },
       })
     }
-    ramp(k, shore, 1, half)
-  } else {
-    ramp(k, FORECOURT, 1, Math.min(halfWidth, 7))
+    ramp(k, dir * shore, dir, half)
   }
 
   if (k.detail === 2) return steps - 1

@@ -140,6 +140,33 @@ export function between({ from, to }) {
   }
 }
 
+/** Runs in the page: the longest frame any part of which lay between two moments, `at` counted from the first of them. Null when none was seen. */
+export function longestFrame({ from, to }) {
+  const { frames } = window.__archProbe
+  let longest = null
+  for (let i = 1; i < frames.length; i++) {
+    const began = frames[i - 1], ms = frames[i] - began
+    if (frames[i] > from && began < to && ms > (longest?.ms ?? 0)) longest = { ms, at: began - from }
+  }
+  return longest
+}
+
+/** Runs in the page: what the crossing asked for before anybody sees it (`WorldArch.aheadOfSight`), or null when it asked for nothing. */
+export function askedAhead() {
+  const ahead = window.mira.worldArch?.aheadOfSight
+  return ahead ? { draws: ahead.ask.draws, longest: ahead.ask.longest, ...ahead.shaders } : null
+}
+
+/** Whether the picture kept moving while the vehicle was held and after: every frame counts here, not only the long ones the parts list. */
+export function describeHold({ hold, held, after, afterMs, ahead }) {
+  const told = frame => (frame ? `${Math.round(frame.ms)} ms, ${(frame.at / 1000).toFixed(1)} s in` : 'none seen')
+  const lines = [`HOLD of ${(hold.released / 1000).toFixed(1)} s, longest frame ${told(held)}; in the ${(afterMs / 1000).toFixed(0)} s after it ${told(after)}`]
+  if (!ahead) return [...lines, 'HOLD asked for nothing ahead of its being seen']
+  const late = (ahead.readyAt - hold.startedAt - hold.released) / 1000
+  const last = !ahead.asked ? '' : ahead.waiting ? `, ${ahead.waiting} of them still being built` : `, the last there ${Math.abs(late).toFixed(1)} s ${late > 0 ? 'after' : 'before'} the release`
+  return [...lines, `HOLD asked in ${ahead.draws} draws, for at most ${Math.round(ahead.longest)} ms of one, for what nobody sees yet: ${ahead.asked} shaders nobody waited for${last}`]
+}
+
 /** A short name for a key: FNV-1a over all of it. */
 export function hashOf(text) {
   let h = 0x811c9dc5

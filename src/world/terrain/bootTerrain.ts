@@ -23,6 +23,7 @@
  * default, the finest and dearest level, and thrown away on every device that plays below it. The
  * far terrain asks for them itself once the level is known, as it did before this change.
  */
+import { archSeatKey } from '../arch/archGround'
 import { groundKey, handWork } from './handWork'
 import { keepOutKey, scatterKey } from './scatter'
 import { type TerrainSettings, currentTerrainSettings } from './settings'
@@ -32,8 +33,10 @@ import { type TerrainResult, WORKER_TIMEOUT_MS, requestTerrain } from './terrain
  * One world's identity to the worker and the terrain: its seed, every setting that shapes it and what
  * was made there by hand (#542). `work` unsaid is what the world in the parameters is made with.
  */
-export function terrainKey(seed: number, settings: TerrainSettings, work = handWork()): string {
-  return `${groundKey(seed, settings, work.sculpt, work.paths)}${scatterKey(work.scatter)}${keepOutKey(work.keepOut)}`
+export function terrainKey(seed: number, settings: TerrainSettings, work = handWork(settings)): string {
+  const planted = `${scatterKey(work.scatter)}${keepOutKey(work.keepOut)}`
+  const ground = groundKey(seed, settings, work.sculpt, work.paths, work.arch ?? null)
+  return ground + planted + (planted && work.arch ? `:arch ${archSeatKey(work.arch)}` : '')
 }
 
 export interface BootTerrain {

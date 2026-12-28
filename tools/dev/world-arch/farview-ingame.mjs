@@ -40,6 +40,9 @@
  *    there, how much of the land is in the picture (`land`), and what the picture is at (`phase`). The
  *    last line for each way gives the same over every frame drawn, not only those saved.
  *
+ *  - with --land-hue alone, the live view into Alpine from Desert and Moon, buggy at 25, 15 and 7 m,
+ *    strengths 0 and 1. Also a WebM from Desert parked for one swell with the eye 15 m back, then driving
+ *    through. With time left in the 20 minute job, a phone page takes one painted Desert view at 25 m.
  *  - with --surface, in place of every other take: the opening's own surface at each of --strengths, the
  *    values of `arch.shimmer`, 0 being none. surface-<near>-into-<far>-<tier>-<place>-x<strength>, all from the
  *    same place in the same light, with the waves held at one point of their beat, so that nothing of the
@@ -129,7 +132,9 @@ const SOLID = has('--solid') || MOTION ? {
 /** The public worlds' own seeds (shared/publicWorldIdentity.ts). */
 function seedOf(world) { return { alpine: '373048', swamp: '562949', archipelago: '8526' }[world] }
 /** `--only` takes any two worlds, as near-into-far by recipe name, not only the usual three. */
-const PAIRS = SHADE || SOLID ? [] : only?.map(name => USUAL.find(p => name === nameOf(p)) ?? { near: name.split('-into-')[0], far: name.split('-into-')[1].replace(/-(night|dusk)$/, ''), late: /-(night|dusk)$/.exec(name)?.[1] }) ?? USUAL
+const HUE = has('--land-hue')
+const PAIRS = HUE ? [{ near: 'desert', far: 'alpine', drive: true }, { near: 'moon', far: 'alpine' }, { near: 'desert', far: 'alpine', phone: true }]
+  : SHADE || SOLID ? [] : only?.map(name => USUAL.find(p => name === nameOf(p)) ?? { near: name.split('-into-')[0], far: name.split('-into-')[1].replace(/-(night|dusk)$/, ''), late: /-(night|dusk)$/.exec(name)?.[1] }) ?? USUAL
 /** How high the sun may stand at an arch, degrees: well up and not overhead by day, well under by night, just up at dusk. And the hours tried, best first. */
 const DAY = { up: [20, 62], hours: [15, 9.5, 14, 10.5, 12, 16, 8, 17, 7, 18, 6, 19, 5, 20, 4, 21, 3, 22, 2, 23, 1, 0] }
 const NIGHT = { up: [-90, -25], hours: [0, 23, 1, 22, 2, 21, 3, 20, 4, 19, 5, 18, 6, 17, 7, 16, 8, 15, 9, 14, 10, 13, 11, 12] }
@@ -144,7 +149,7 @@ const EYE_ABOVE_SILL = 1.6
 /** The way past the ring: how far off, how high over the ground, metres, and how fast there and back, metres a second. */
 const ROUND = has('--round') ? { radius: 25, up: 2.5, ways: [['slow', 5, [0, 180]], ['fast', 20, [180, 0]]], tiers: PHONE ? [TIERS[0]] : [TIERS[0], LIVE] } : null
 /** Where the opening's surface is shown from: the car's distance, or the eye's and how far aside it stands, metres and degrees. */
-const SURFACE = has('--surface') ? { places: [['25m', 25, 0], ['8m', 8, 0], ['25m-aside', 25, 65]] } : null
+const SURFACE = HUE ? { places: [['25m', 25, 0], ['15m', 15, 0], ['7m', 7, 0]] } : has('--surface') ? { places: [['25m', 25, 0], ['8m', 8, 0], ['25m-aside', 25, 65]] } : null
 /**
  * The clips: frames a second; seconds under way before the first; how high the eye is, metres over the road; the way
  * of each take, from how far to how far off and how fast, metres and metres a second; and how far up it looks, degrees,
@@ -160,7 +165,7 @@ if (PARKED && !PARKED.every(x => x >= 3 && x <= 60)) throw new Error(`--parked t
 /** The clips of the pair at `index`. */
 const clipTakes = index => (PARKED ? (index ? [PARKED[PARKED.length >> 1]] : PARKED).map(m => ({ take: `parked-${m}m`, from: m, to: m, speed: 0, seconds: 3, pitch: null })) : CLIP.takes)
 const strengthsAt = process.argv.indexOf('--strengths')
-const STRENGTHS = (strengthsAt > 0 ? process.argv[strengthsAt + 1] : '0,0.5,1,2').split(',').map(Number)
+const STRENGTHS = HUE ? [0, 1] : (strengthsAt > 0 ? process.argv[strengthsAt + 1] : '0,0.5,1,2').split(',').map(Number)
 if (!STRENGTHS.every(x => x >= 0 && x <= 2)) throw new Error(`--strengths takes numbers from 0 to 2, not ${process.argv[strengthsAt + 1]}`)
 /** Where the waves are when a surface is shown, radians: the same for every strength. */
 const BEAT = [0, 2.1, 4.4]
@@ -176,7 +181,8 @@ let openingHeight = 0
 const ENTER_LIMIT_MS = 240000, SITE_LIMIT_MS = 60000, PICTURE_LIMIT_MS = 40000, SETTLE_LIMIT_MS = 10000, FAR_SUN_LIMIT_MS = 30000
 // A phone frame is a phone page: src/core/device.ts tells a phone by its user agent, not its size.
 const PHONE_AGENT = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
-const PAGE = PHONE ? { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: PHONE_AGENT } : { viewport: SURFACE || CLIP || SOLID ? { width: 1440, height: 900 } : { width: 1280, height: 800 } }
+const PHONE_PAGE = { viewport: { width: 412, height: 915 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: PHONE_AGENT }
+const PAGE = PHONE ? PHONE_PAGE : { viewport: SURFACE || CLIP || SOLID ? { width: 1440, height: 900 } : { width: 1280, height: 800 } }
 /** The takes the game's own frame of the far world is laid beside: which form, from how far. */
 const BESIDE = PHONE ? { label: 'painted', at: [60, 25] } : { label: 'live', at: [25] }
 const seed = process.env.ARCH_SEED ?? '1'
@@ -226,7 +232,7 @@ const hideInterface = page => page.evaluate(() => {
 })
 
 /** Enter `planet` in a room of its own, turn its arch on, and wait for the ground and the arch. */
-async function enter(ctx, planet, row, worldSeed, bases) {
+async function enter(ctx, planet, row, worldSeed, bases, phone = PHONE) {
   const page = await ctx.newPage()
   page.on('pageerror', e => row.errors.push(`pageerror: ${e.message}`))
   page.on('console', m => { if (m.type() === 'error') row.errors.push(`console: ${m.text()}`) })
@@ -247,7 +253,7 @@ async function enter(ctx, planet, row, worldSeed, bases) {
   if (resolved.arch !== true) throw new Error(`world.arch did not turn on: ${JSON.stringify(resolved)}`)
   openingHeight = await page.evaluate(async () => (await import('/src/world/arch/contract.ts')).ARCH_OPENING_HEIGHT)
   if (!(openingHeight > 0)) throw new Error(`the arch's contract gives no opening height: ${openingHeight}`)
-  if (PHONE) {
+  if (phone) {
     const profile = await page.evaluate(async () => (await import('/src/core/quality.ts')).resolvedQualityProfile())
     if (profile !== 'mobile') throw new Error(`not a phone page: it resolved the ${profile} quality profile`)
     console.log(`PHONE ${planet}: quality profile ${profile}`)
@@ -493,6 +499,70 @@ const setStrength = async (page, strength) => {
     return params.get('arch.shimmer').value
   }, strength)
   if (Math.abs(took - strength) > 1e-6) throw new Error(`arch.shimmer did not take ${strength}: it reads ${took}`)
+}
+
+/** Film the live draw. The frame stepping capture ends on a terrain rebuild, just as the car crosses. */
+async function landDrive(page, name) {
+  await setStrength(page, 1)
+  await seat(page, 15, 1)
+  await sleep(2000)
+  // The parked clip is 15 m from the eye. Leave the player in the ordinary chase camera through the crossing.
+  const { eyeBack, vehicleBack } = await measure(page)
+  await seat(page, 15 - (eyeBack - vehicleBack), 1)
+  await page.waitForFunction(() => window.mira.worldArch.view.settled && window.miraChat?.net?.connected, null, { timeout: PICTURE_LIMIT_MS })
+  await sleep(3000)
+  const start = await measure(page)
+  if (Math.abs(start.eyeBack - 15) > 1 || !(start.vehicleBack > 0) || !start.shown) throw new Error(`bad parked eye at ${start.eyeBack} m, car at ${start.vehicleBack} m`)
+  const { video, ...report } = await page.evaluate(async () => {
+    const s = window.mira, { game, archTransit, worldArch: { view } } = s, input = game.input.external
+    const canvas = game.renderer.domElement, stream = canvas.captureStream(30)
+    const film = new MediaRecorder(stream, { mimeType: 'video/webm', videoBitsPerSecond: 12000000 }), chunks = []
+    const saved = new Promise((resolve, reject) => {
+      film.ondataavailable = event => { if (event.data.size) chunks.push(event.data) }
+      film.onerror = event => reject(event.error)
+      film.onstop = resolve
+    })
+    const began = performance.now()
+    let drove = 0, shown = 0, wave = 0, phase = view.pool.beat[0]
+    try {
+      film.start()
+      // Wait for a whole swell even if the game takes short steps on slow frames.
+      while (!shown || performance.now() - shown < 1500) {
+        await new Promise(resolve => setTimeout(resolve, 20))
+        const now = performance.now()
+        if (now - began > 45000) throw new Error(`drive timed out after ${wave} radians of swell and ${drove ? now - drove : 0} ms driving`)
+        if (!drove) {
+          const next = view.pool.beat[0]
+          wave += (next - phase + Math.PI * 2) % (Math.PI * 2)
+          phase = next
+          if (wave < Math.PI * 2 || now - began < 7000) continue
+          drove = now
+        }
+        const v = s.player.body.linvel()
+        input.y = Math.max(0, Math.min(1, 0.25 + (15 - Math.hypot(v.x, v.y, v.z)) * 0.5))
+        if (!shown && archTransit.lastHold && !archTransit.changingWorlds && s.terrain.ready) shown = now
+      }
+    } finally {
+      input.y = 0
+      if (film.state !== 'inactive') film.stop()
+      stream.getTracks().forEach(track => track.stop())
+    }
+    await saved
+    const blob = new Blob(chunks, { type: film.mimeType })
+    if (!blob.size) throw new Error('the game canvas produced no video')
+    const reader = new FileReader()
+    const video = await new Promise((resolve, reject) => {
+      reader.onload = () => resolve(reader.result.split(',')[1])
+      reader.onerror = () => reject(reader.error)
+      reader.readAsDataURL(blob)
+    })
+    return { video, parkedMs: drove - began, wave, hold: archTransit.lastHold, recipe: s.planets.currentPlanet().id, revision: s.terrain.data.settings.alpineRevision }
+  })
+  const file = path.join(out, `${name}.webm`)
+  await writeFile(file, Buffer.from(video, 'base64'))
+  console.log(`DRIVE ${name} from ${start.eyeBack.toFixed(2)} m, parked ${report.parkedMs} ms, ${report.wave.toFixed(2)} radians, arrived by ${report.hold.how} in ${report.recipe} revision ${report.revision}`)
+  if (report.hold.how !== 'arch' || report.recipe !== 'alpine' || report.revision !== 2) throw new Error('the drive did not exit through the Alpine Sierra arch')
+  return { file, start, ...report }
 }
 
 /**
@@ -951,7 +1021,9 @@ try {
 
   let near = null, farWorld = null
   for (const [index, pair] of PAIRS.entries()) {
-    const name = nameOf(pair)
+    if (pair.phone && Date.now() - started > 600000) { console.log('Skipping the optional phone still to stay within the job limit'); break }
+    const phone = PHONE || pair.phone
+    const name = nameOf(pair) + (pair.phone ? '-phone' : '')
     const row = { name, takes: [], errors: [] }
     results.pairs.push(row)
     const take = async (label, body) => {
@@ -972,14 +1044,15 @@ try {
       if (near?.planet !== pair.near) {
         await near?.page.close()
         near = null
-        near = { planet: pair.near, ...(await enter(ctx, pair.near, row, seed, false)) }
+        const context = pair.phone ? await browser.newContext(PHONE_PAGE) : ctx
+        near = { planet: pair.near, ...(await enter(context, pair.near, row, seed, false, phone)) }
       }
       const { page } = near
       const shown = row.destination = await lookInto(page, pair.far)
 
       // The picture's ground first, with nothing else loading beside it: a wait that runs out here is the picture's own fault.
       const asked = Date.now()
-      await setTier(page, PHONE ? 0 : 2)
+      await setTier(page, phone ? 0 : 2)
       await seat(page, 25, 1)
       await page.waitForFunction(() => window.mira.worldArch.pictureSite?.() !== null, null, { timeout: PICTURE_LIMIT_MS, polling: 250 })
       console.log(`PICTURE ${name}: its ground is there after ${((Date.now() - asked) / 1000).toFixed(1)} s`)
@@ -1059,10 +1132,10 @@ try {
         const q = row.quality = await holdQuality(page)
         console.log(`QUALITY ${name}: held at level ${q.level}, rung ${q.rung}, scale ${q.ratio.toFixed(2)}, canvas ${q.canvas.join(' x ')}`)
       }
-      for (const [place, distance, aside] of SURFACE?.places ?? []) {
-        const [tier, label] = PHONE ? TIERS[0] : LIVE, stem = `surface-${name}-${label}-${place}`
+      for (const [place, distance, aside] of pair.phone ? SURFACE.places.slice(0, 1) : SURFACE?.places ?? []) {
+        const [tier, label] = phone ? TIERS[0] : LIVE, stem = `surface-${name}-${label}-${place}`
         let stood = null
-        for (const strength of STRENGTHS) await take(`${stem}-x${strength}`, async () => {
+        for (const strength of pair.phone ? [1] : STRENGTHS) await take(`${stem}-x${strength}`, async () => {
           if (!stood) {
             await setTier(page, tier)
             const placed = await seat(page, aside ? 60 : distance, 1)
@@ -1093,6 +1166,11 @@ try {
           return { strength, placed: stood, ...at, ...seen }
         })
         await page.evaluate(beat => { window.mira.camera.clearCinematicPose?.(); window.mira.worldArch.view.pool.beat = [...beat] }, BEAT)
+      }
+
+      if (pair.drive) {
+        const stem = `drive-${name}-live-15m-x1`
+        await take(stem, () => landDrive(page, stem))
       }
 
       if (CLIP) {
