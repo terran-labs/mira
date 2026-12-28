@@ -44,8 +44,8 @@ import { groundIsHeld } from './world/terrain/heldGround'
 import { pondRefusal, setSculptSource } from './world/terrain/sculpt'
 import { roomBuild } from './build/roomBuild'
 import { Quaternion, Vector3 } from 'three/webgpu'
-import { scatterKindsFor, setScatterKeepOutSource, setScatterSource, treeInsideKeepOut } from './world/terrain/scatter'
-import { makesRoom } from './world/terrain/madeGround'
+import { currentKeepOut, scatterKindsFor, setScatterKeepOutSource, setScatterSource, treeInsideKeepOut } from './world/terrain/scatter'
+import { makesRoom, pieceMissed } from './world/terrain/madeGround'
 import { hasGroundFlora } from './world/terrain/flora'
 import { currentTerrainSettings } from './world/terrain/settings'
 import { keepOutFor, scatterFor, scatterInPlay } from './build/scatterStore'
@@ -1542,6 +1542,10 @@ async function main(): Promise<void> {
     setPreview: placement => terrain.setBasePreview?.(placement),
     movePreview: (x, y, z, yaw) => terrain.moveBasePreview?.(x, y, z, yaw),
     onWorldRebuilt: listener => terrain.onRegenerate?.(listener) ?? (() => {}),
+    onPieceMissed: listener => terrain.onRegenerate?.(() => {
+      const data = (terrain as { data?: TerrainData }).data
+      if (data && pieceMissed(data, currentKeepOut())) listener()
+    }, true) ?? (() => {}),
     reshape: () => terrain.reshape?.(),
     groundMadeWith: (stamps, paths) => terrain.madeWith?.(stamps, paths) ?? true,
     scatterKinds: () => scatterKindsFor((terrain as { data?: TerrainData }).data ?? { trees: new Float32Array(0) }, hasGroundFlora(currentTerrainSettings().look)),

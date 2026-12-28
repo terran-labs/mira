@@ -92,6 +92,8 @@ export interface BuildHost {
   setPreview(placement: SpaceBasePlacement | null): void
   movePreview(x: number, y: number, z: number, yaw: number): void
   onWorldRebuilt(listener: () => void): () => void
+  /** The world stands again after a change, and a piece set down or taken away meanwhile was not allowed for (madeGround.ts pieceMissed). */
+  onPieceMissed?(listener: () => void): () => void
   /** The Build card in the side panel: there while this player may build here, taken out while not. */
   card(body: HTMLElement | null, summary: () => string): void
   /** Whether that card is open on screen. */
@@ -394,6 +396,8 @@ export class BuildMode {
     window.addEventListener('wheel', e => this.onWheel(e), { capture: true, passive: false, signal })
     const off = host.onWorldRebuilt(() => { this.shownShape = ''; this.pondGround = ''; this.renderPlants(); this.takeUp(true) })
     signal.addEventListener('abort', off, { once: true })
+    const offMissed = host.onPieceMissed?.(() => this.reshapeSoon())
+    if (offMissed) signal.addEventListener('abort', offMissed, { once: true })
     // Turning the seabed dome on or off shows or withdraws domes already built, and their air.
     const offSeabed = params.onChange(id => {
       if (id !== seabedDome.def.id) return
