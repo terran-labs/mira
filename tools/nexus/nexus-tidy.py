@@ -344,8 +344,9 @@ def released():
     """How the names begin of the commits that were released, and of those that are out now. The first: what the ledgers of the last release branches
     say, and what lies directly on any release branch, because the ledger learns of a release only with the next one. The second: the live production,
     the last two betas, and the tips of those branches."""
-    refs = [f'--glob=refs/{r}' for r in ('heads/release/*', 'remotes/*/release/*', 'tags/release-*')]
-    tips = git('rev-list', '--no-walk=sorted', '--max-count=3', *refs).split()
+    names = ('refs/heads/release/*', 'refs/remotes/*/release/*', 'refs/tags/release-*')
+    # Not `rev-list --no-walk --max-count`: that walks on from the newest one, and gives three commits of one branch.
+    tips = list(dict.fromkeys(git('for-each-ref', '--sort=-creatordate', '--format=%(if)%(*objectname)%(then)%(*objectname)%(else)%(objectname)%(end)', *names).split()))[:3]
     said = {ledger: set(re.findall(r'\b[0-9a-f]{9,40}\b', ''.join(git('show', f'{tip}:release-notes/{ledger}.tsv') for tip in tips))) for ledger in ('betas', 'history')}
     if len(said['betas']) < 20 or not said['history']:
         return set(), set()  # without the ledgers nothing says which older ones were released, and which one is live
@@ -354,7 +355,7 @@ def released():
         for tip in tips:
             rows = [row for row in git('show', f'{tip}:release-notes/{ledger}.tsv').splitlines() if re.search(r'\b[0-9a-f]{9,40}\b', row)]
             live |= {c for row in rows[-last:] for c in re.findall(r'\b[0-9a-f]{9,40}\b', row)}
-    return ({c[:9] for c in some} for some in (said['betas'] | said['history'] | set(git('rev-list', '--first-parent', '--since=30.days', *refs).split()), live))
+    return ({c[:9] for c in some} for some in (said['betas'] | said['history'] | set(git('rev-list', '--first-parent', '--since=30.days', *(f'--glob={n}' for n in names)).split()), live))
 
 
 def find(*args):
@@ -628,6 +629,7 @@ def tidy_archives(look):
                 finally:
                     new.unlink(missing_ok=True)
         ready.clear()
+        remember_bare()
 
     def remember_bare():
         note.write_text(json.dumps({name: was for name, was in bare.items() if (RESULTS / name).exists()}))

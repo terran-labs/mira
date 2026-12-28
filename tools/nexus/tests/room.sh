@@ -44,6 +44,7 @@ is 'with its error' "$(grep -c '^Error: the commit broke it' "$H/broken.said")" 
 is 'a commit from before the port had this name is captured as before' "$(cat "$H/old.got")" '0 went 1'
 is 'a commit without a room server is not held up' "$(cat "$H/none.got")" '0 went 1'
 is 'nor a server of the job itself' "$(cat "$H/own.got")" '0 went 1'
-sleep 1; left=0; for p in $(cat "$H/pids"); do kill -0 "$p" 2>/dev/null && left=$((left + 1)); done; is 'every server is stopped' "$left" 0
+# On a busy machine one was still there after a second (27 December 2026), so they get ten.
+for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 1; left=0; for p in $(cat "$H/pids"); do kill -0 "$p" 2>/dev/null && left=$((left + 1)); done; [ "$left" = 0 ] && break; done; is 'every server is stopped' "$left" 0
 export HOME="$REAL_HOME"
 if [ "$bad" = 0 ]; then rm -rf "$H"; echo "ROOM TEST PASS $n/$n"; else echo "ROOM TEST FAIL $((n - bad))/$n"; exit 1; fi
