@@ -4,6 +4,7 @@
  */
 import { expect, it, vi } from 'vitest'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import { Keepsakes } from '../../src/world/creatures/keepsakes'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { chimeObstacles, singerClearings } from '../../src/world/chime/sites'
 import { applyPlanet } from '../../src/world/planets'
@@ -24,7 +25,8 @@ it("the ground Fire's herds plan on refuses the Chime's plates and her paths", (
   expect(plates.length, 'plates on the public world').toBeGreaterThan(0)
   expect(paths.length, 'paths on the public world').toBe(2)
   const terrain = Object.assign(Object.create(ProceduralTerrain.prototype), {
-    data, sampler: new HeightSampler(data), marsRocks: { obstacles: () => [] }, grottos: { layout: () => [] }, leads: { plan: null }, firePlants: function* () { return [] },
+    data, sampler: new HeightSampler(data), marsRocks: { obstacles: () => [] }, grottos: { laid: () => [] },
+    leads: { plan: null }, faunaKeep: new Keepsakes(),
     volcanics: { banks: [] },
   }) as { refreshFauna(): void; fireRefresh: { now(): void }; faunaClear(x: number, z: number, r: number): boolean }
   terrain.refreshFauna()
