@@ -47,7 +47,8 @@ function open(shared = true, snapshot?: RoomSnapshot) {
       record: () => got.filter(m => m.type === 'clouds').at(-1)?.record ?? got.find(m => m.type === 'welcome')!.clouds ?? null,
     }
   }
-  const host = join('Host')
+  // The first player back in an empty room brings the world they were in, as a page does when its connection returns.
+  const host = join('Host', { largeWelcome: true, sparseWorld: true, params: snapshot?.params ?? {} })
   if (shared && !snapshot) host.set('weather.shared', 1)
   const law = (speed = CLOUD_SLIDERS.speed.default as number, storminess = CLOUD_SLIDERS.storminess.default as number, direction = 0): CloudLaw => {
     const seed = Number(room.snapshot().params['world.seed'] ?? 1)
@@ -77,7 +78,7 @@ describe('a room\'s clouds', () => {
 
   it('are the same for a third player who joins after the change, and move on alike', () => {
     const r = open(), guest = r.join('Guest')
-    r.wait(5000); r.host.set(SPEED, 0.0001); r.wait(20_000); guest.set(WIND, 140); r.wait(3_600_000)
+    r.wait(5000); r.host.set(SPEED, 0.0001); r.wait(20_000); guest.set(WIND, 140); r.wait(240_000)
     const late = r.join('Late')
     expect(late.welcome().clouds).toBeTruthy()
     expect(late.record()).toEqual(r.host.record())
@@ -187,6 +188,14 @@ describe('a room that keeps no record', () => {
     r.host.say({ type: 'reset' }); r.wait(1000)
     const left = r.room.snapshot()
     if (left.clouds) expect(left.clouds).toMatchObject(r.law(Number(left.params[SPEED] ?? CLOUD_SLIDERS.speed.default)))
+  })
+
+  it('goes with the world when nobody has moved for so long that the room starts afresh', () => {
+    const r = open()
+    r.wait(1000); r.host.set(SPEED, 1e-4); r.wait(3_600_000); r.room.tick()
+    expect(r.host.got.some(m => m.type === 'reset')).toBe(true)
+    expect(r.room.snapshot().clouds ?? null).toBeNull()
+    expect(r.join('Late').welcome().clouds).toBeNull()
   })
 })
 
