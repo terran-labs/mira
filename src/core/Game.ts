@@ -1153,7 +1153,8 @@ export class Game {
   /**
    * Ask for everything in that queue under the entry's cover, after all shaders the entry waits for (#1477). What joins
    * the queue later is warmed in play, as below. Three writes a shader's text at once and the dive is on screen
-   * meanwhile, so each mesh gets a turn of its own.
+   * meanwhile, so each mesh gets a turn of its own. The entry never waits for this list: once everything it does wait
+   * for is there (a fast computer, a second visit), what is left stays in the queue for play.
    */
   private async askLateShaders(batch: CoveredPipelines, turn: () => Promise<void>): Promise<void> {
     // A vehicle that came near under the cover is seen after all.
@@ -1162,7 +1163,8 @@ export class Game {
     for (const ring of lodRings) ring.askEarly(this.scene)
     for (const system of this.systems) system.queueLateShaders?.((meshes, ready) => this.warmHiddenMeshes(meshes, ready))
     for (const mesh of [...this.distantMeshes.keys()]) {
-      await turn()
+      if (!batch.answered) await turn()
+      if (batch.answered) return
       const listeners = this.distantMeshes.get(mesh)
       if (!listeners) continue // Let go of meanwhile.
       this.postChain?.setCovered?.(this.holdDraws || this.applyingQuality)

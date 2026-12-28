@@ -104,6 +104,9 @@ export class CoveredPipelines {
   private readonly pending: Promise<void>[] = []
   needsConfirmation = false
   get pendingCount(): number { return this.pending.length }
+  private open = 0
+  /** Whether everything asked for so far that ready() waits for has been answered. */
+  get answered(): boolean { return this.open === 0 }
   private constructor(private readonly backend: CoveredBackend, private readonly clock: FrameClock, private readonly scene: object, private readonly confirmed: ConfirmedDraws, private readonly onProgress?: () => void) {}
 
   static forRenderer(renderer: WebGPURenderer, scene: object, onProgress?: () => void): CoveredPipelines | null {
@@ -204,11 +207,16 @@ export class CoveredPipelines {
     return { materials: late.map(part => part.material), ready: Promise.allSettled(last).then(() => {}) }
   }
 
-  private track(requests: Promise<unknown>[]): void {
-    for (const request of requests) this.pending.push(request.then(() => { this.onProgress?.() }, error => {
+  private track(requests: Promise<unknown>[], failure = 'Covered graphics pipeline failed'): void {
+    this.open += requests.length
+    for (const request of requests) this.pending.push(request.then(() => {
+      this.open--
+      this.onProgress?.()
+    }, error => {
+      this.open--
       this.failed = true
       this.onProgress?.()
-      console.warn('Covered graphics pipeline failed', error)
+      console.warn(failure, error)
     }))
   }
 
@@ -330,11 +338,7 @@ export class CoveredPipelines {
     finally {
       backend.createRenderPipeline = create
       backend.draw = submit
-      for (const request of requests) this.pending.push(request.then(() => { this.onProgress?.() }, error => {
-        this.failed = true
-        this.onProgress?.()
-        console.warn('Covered helper pipeline failed', error)
-      }))
+      this.track(requests, 'Covered helper pipeline failed')
     }
   }
 
