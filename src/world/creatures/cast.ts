@@ -31,6 +31,9 @@ import type { Whereabouts } from './meet'
 import type { CreatureGroup } from './plan'
 import { MIRE_CAST } from './mireFauna'
 import { manateeSteps } from './mireFauna/manatees'
+import { MONK_SEALS, type MonkFamily } from './monkSeals'
+import type { SeaFamilyHandle } from './seaFauna/family'
+import type { TropicSeaPlan } from './seaFauna/world'
 import { CHIME_CAST } from './obsidianFauna/chimeSite'
 import { FIRE_GLASS_BIRDS } from './obsidianFauna/fireBirds'
 import { TROPIC_SEA_FAMILY } from './seaFauna'
@@ -82,7 +85,7 @@ export const CAST: readonly CastFamily[] = [
   CHIME_CAST, FIRE_GLASS_BIRDS,
   WAFT,
   MANATEES,
-  TROPIC_SEA_FAMILY, TROPIC_SHORE_BIRDS,
+  TROPIC_SEA_FAMILY, MONK_SEALS, TROPIC_SHORE_BIRDS,
   ALPINE_SKY_FAMILY,
   ALPINE_BIG_CAST, BIGFOOT_CAST, GOLDEN_TROUT,
   ARES_CAST,
@@ -210,8 +213,10 @@ export function reshapeCast(old: CastHandle, ctx: WorldFaunaContext, spared: (as
   const again = [...moved].some(({ member }) => !member.reseat), here = new Map<CastFamily, Living>()
   // Every animal's shield is drawn with one material, which goes with the last of them. Hold it while there may be none.
   acquireZorbShieldShared()
-  for (const one of old.living) {
-    if (again && !one.member.reseat) one.member.dispose()
+  // The seals borrow the reef's coat and turtle plan. Release them first if the reef will be replaced.
+  const replaceReef = again && old.living.some(one => one.family === TROPIC_SEA_FAMILY && !one.member.reseat)
+  for (const one of [...old.living].reverse()) {
+    if ((again && !one.member.reseat) || (replaceReef && one.family === MONK_SEALS)) one.member.dispose()
     else here.set(one.family, one)
   }
   const homes = residentsHomes(old.glacial), suited = old.living.map(one => one.family)
@@ -234,12 +239,20 @@ function* mount(ctx: WorldFaunaContext, suited: readonly CastFamily[], keep: Kee
   const arrival = ctx.arrival ?? new Arrival(ctx.data, ctx.sampler, ctx.clear, ctx.plants)
   let world: WorldFaunaContext = { ...ctx, arrival }
   let alpine: WorldFaunaHandle | undefined, elk: CastHandle['elk'], glacial: GlacialResidentsHandle | undefined, whole = false
-  const habitatOf = (family: CastFamily) => besideTheValley(world, family, alpine, elk)
+  const habitatOf = (family: CastFamily) => {
+    const habitat = besideTheValley(world, family, alpine, elk)
+    const sand = mounted.get(MONK_SEALS)?.member as MonkFamily | undefined
+    if (family === TROPIC_SHORE_BIRDS && sand) {
+      return { ...habitat, clear: (x: number, z: number, r: number) => sand.clear(x, z, r) && (habitat.clear?.(x, z, r) ?? true) }
+    }
+    return habitat
+  }
   const made = (family: CastFamily) => {
     const habitat = habitatOf(family)
     // The tortoises chose their bank first. The glass flock must not land on their walk.
     if (family === FIRE_GLASS_BIRDS) return FIRE_GLASS_BIRDS.create(habitat, mounted.get(VOLCANIC_CAST)?.member)
     if (family === MANATEES) return manateeSteps(habitat, mounted.get(WAFT)?.member as Gardeners | undefined)
+    if (family === MONK_SEALS) return MONK_SEALS.create(habitat, mounted.get(TROPIC_SEA_FAMILY)?.member as SeaFamilyHandle<TropicSeaPlan> | undefined)
     return family.create(habitat)
   }
   const turn = (family: CastFamily) => family === GLACIAL_RESIDENTS_RECIPE ? 1e9 : family.arrival ?? 0
@@ -268,7 +281,7 @@ function* mount(ctx: WorldFaunaContext, suited: readonly CastFamily[], keep: Kee
     }
     whole = true
   } finally {
-    if (!whole) for (const { member } of mounted.values()) member.dispose()
+    if (!whole) for (const { member } of [...mounted.values()].reverse()) member.dispose()
   }
   ground?.settle()
   const living = suited.flatMap(family => mounted.get(family) ?? []), ids = living.map(one => one.family.id), members = living.map(one => one.member)
@@ -276,7 +289,7 @@ function* mount(ctx: WorldFaunaContext, suited: readonly CastFamily[], keep: Kee
   return {
     ids, alpine, elk, glacial, goats: mounted.get(MOUNTAIN_GOATS_CAST)?.member as CastHandle['goats'], arrival, living, forest: mounted.get(BIGFOOT_CAST)?.member as CastHandle['forest'],
     update(seconds) { for (let i = 0; i < members.length; i++) members[i].update(seconds) },
-    dispose() { for (let i = 0; i < members.length; i++) members[i].dispose() },
+    dispose() { for (let i = members.length - 1; i >= 0; i--) members[i].dispose() },
     whereabouts(animal, t) {
       for (const member of members) {
         const at = member.whereabouts?.(animal, t)

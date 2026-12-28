@@ -147,10 +147,10 @@ export class GroundShade {
   private shown = 0
 
   /** `veiled`: the shade goes as the night's own lights come up, as under the octopuses. */
-  constructor(private plans: readonly (Footprint | undefined)[], private readonly ground: Ground, mobile: boolean, veiled = false) {
+  constructor(private plans: readonly (Footprint | undefined)[], private readonly ground: Ground, mobile: boolean, veiled = false, footprint?: THREE.BufferGeometry) {
     // The middle of the disc is hidden by the body itself. What is seen is the ground about its edge, three
     // quarters of the way out, so the shade is still a third as dark there.
-    const geometry = shadeGeometry(r => DARKEST * (1 - r * r) ** 1.25), n = Math.max(1, Math.ceil(plans.length / ROOM)) * ROOM
+    const geometry = footprint ?? shadeGeometry(r => DARKEST * (1 - r * r) ** 1.25), n = Math.max(1, Math.ceil(plans.length / ROOM)) * ROOM
     this.dark = new THREE.InstancedBufferAttribute(new Float32Array(n), 1).setUsage(THREE.StreamDrawUsage)
     geometry.setAttribute('aShade', this.dark)
     const material = keepsake(veiled ? 'veiled ground shade' : 'ground shade', () => {

@@ -36,6 +36,7 @@ export const MEET = {
   chime: { planet: 'volcanic', lives: 'A Chime sings' },
   capybara: { planet: 'swamp', lives: 'Capybaras live' },
   goat: { planet: 'alpine', lives: 'Mountain goats live' },
+  'monk-seals': { planet: 'archipelago', lives: 'Monk seals live' },
   manatee: { planet: 'swamp', lives: 'Manatees live' },
   'dust-skimmer': { planet: 'ares', lives: 'Dust skimmers glide' },
   'rust-tumbler': { planet: 'ares', lives: 'Rust tumblers roll' },

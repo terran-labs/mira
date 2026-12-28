@@ -256,6 +256,7 @@ export function buildSpaceCrabColonies(
   seaKind: number,
   maxCrabs: number = MAX_SPACE_CRABS,
   frozen = false,
+  ground?: HeightSampler,
 ): SpaceCrabColonies {
   const none: SpaceCrabColonies = { seeds: [], routes: [], colonySeeds: [], members: [] }
   const ctx = resolveBiomeContext({ settings: data.settings, sea, seaKind, seaFrozen: frozen })
@@ -272,7 +273,7 @@ export function buildSpaceCrabColonies(
     return none
   }
 
-  const sampler = new HeightSampler(data)
+  const sampler = ground ?? new HeightSampler(data)
   const occupancy = structuralOccupancy(data)
   const seed = subSeed(data.seed, 707)
   const size = data.size

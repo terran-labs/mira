@@ -30,6 +30,7 @@ const visits = {
   capybara: ['Capybaras', 'Join the capybaras in the wetlands of Mire.'],
   manatee: ['Mire Manatees', 'Look under the water for a calf tucked beneath its mother’s flipper.'],
   waft: ['The Waft Garden', 'Watch two Wafts tend their garden on Mire.'],
+  'monk-seals': ['Monk Seals', 'Watch a dark pup copy its mother’s roll on a Tropic beach.'],
   'garden-eel': ['Garden Eels', 'Park on the turquoise sand beside a swaying colony of spotted garden eels on Tropic.'],
   octopus: ['Day Octopus', 'Watch a day octopus beside its cobble den on the reef floor of Tropic.'],
   pufferfish: ['Pufferfish Sand Circle', 'Watch a white-spotted pufferfish rake its geometric sand mandala on Tropic.'],

@@ -124,6 +124,7 @@ export type FaunaFeatureId =
   | 'fauna:waft'
   | 'fauna:tropic-sea'
   | 'fauna:tropic-shore-birds'
+  | 'fauna:monk-seals'
   | 'fauna:abyssal-fauna'
   | 'fauna:whale-sharks'
   | 'fauna:space-crabs'
@@ -377,6 +378,7 @@ export const BIOME_CANON: Readonly<Record<RecipeId, BiomeCanonRow>> = {
     fauna: set([
       'fauna:tropic-sea',
       'fauna:tropic-shore-birds',
+      'fauna:monk-seals',
       'fauna:abyssal-fauna',
       'fauna:whale-sharks',
       'fauna:space-crabs',
@@ -1019,6 +1021,7 @@ export function defaultCanonPolicy(
 
     case 'fauna:tropic-sea':
     case 'fauna:tropic-shore-birds':
+    case 'fauna:monk-seals':
       if (ctx.dry || ctx.landlocked || ctx.freshwater || ctx.marsOceans || !ctx.hasLiquidWaterSea) return false
       break
 
@@ -1204,6 +1207,7 @@ export const CANON_CAST_FEATURES: Readonly<Record<string, FaunaFeatureId>> = {
   waft: 'fauna:waft',
   'tropic-sea': 'fauna:tropic-sea',
   'tropic-shore-birds': 'fauna:tropic-shore-birds',
+  'monk-seals': 'fauna:monk-seals',
 }
 
 /** Complete list of all canonical feature IDs enforced by the Biome Canon Registry. */
@@ -1261,6 +1265,7 @@ export const ALL_CANON_FEATURES: readonly BiomeCanonFeatureId[] = [
   'fauna:waft',
   'fauna:tropic-sea',
   'fauna:tropic-shore-birds',
+  'fauna:monk-seals',
   'fauna:abyssal-fauna',
   'fauna:whale-sharks',
   'fauna:space-crabs',

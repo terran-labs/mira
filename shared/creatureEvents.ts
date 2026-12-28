@@ -48,6 +48,7 @@ export const CREATURE_PLANS = {
   mireManatees: 18,
   mirePadFrogs: 19,
   goldenTrout: 27, // Room clock only. No visit record to transmit.
+  monkSeals: 26,
 } as const
 /** Glacial's residents (#1012): the Yeti who walk in the family's file, and the bears of each group. */
 export const YETI_WALKERS = 10
@@ -82,6 +83,8 @@ export const CREATURE_PLAN_SHAPES: Readonly<Record<number, readonly number[]>> =
   [CREATURE_PLANS.mireManatees]: [1],
   // Only the three pads can bring a hop forward. Bank frogs keep their round.
   [CREATURE_PLANS.mirePadFrogs]: [3],
+  // The elder alone comes over to rest in the vehicle's shade.
+  [CREATURE_PLANS.monkSeals]: [1],
   // A single reservation for all three skimmers. They choose a wing from the agreed track.
   [CREATURE_PLANS.aresFauna]: [1],
   [CREATURE_PLANS.aresTumblers]: [5],
