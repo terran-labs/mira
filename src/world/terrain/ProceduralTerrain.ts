@@ -49,6 +49,7 @@ import { lavaSurfaceAt, liquidFlowAt } from './lava'
 import { magmaGeyserForce } from './geysers'
 import { chimePlates } from '../chime/params'
 import { chimeObstacles, chimeSearchSteps, singerClearings } from '../chime/sites'
+import { slabObstacles } from '../creatures/drylandFauna/lizards/slab'
 import { monumentForceAt } from './monumentLayout'
 import { Monument } from './MonumentSystem'
 import { SpaceBaseSystem } from '../architecture/SpaceBaseSystem'
@@ -534,6 +535,7 @@ export class ProceduralTerrain implements Terrain {
   private staticObstacleMarsRocks = false
   private staticObstacleMarker?: readonly TerrainStaticObstacle[]
   private staticObstacleCamp?: readonly TerrainStaticObstacle[]
+  private staticObstacleSlabs?: readonly TerrainStaticObstacle[]
   private staticObstacleOutcroppings = false
   private staticObstacleChime = false
   private solidObstacleGrid: SolidObstacleGrid | null = null
@@ -542,6 +544,7 @@ export class ProceduralTerrain implements Terrain {
   private solidObstacleGridRocks = false
   private solidObstacleGridMarker?: readonly TerrainStaticObstacle[]
   private solidObstacleGridCamp?: readonly TerrainStaticObstacle[]
+  private solidObstacleGridSlabs?: readonly TerrainStaticObstacle[]
   private solidObstacleGridOutcroppings = false
   private solidObstacleGridChime = false
   private landmarksCache: TerrainLandmark[] = []
@@ -2957,6 +2960,7 @@ export class ProceduralTerrain implements Terrain {
 
   staticObstacles(): readonly TerrainStaticObstacle[] {
     const camp = this.fauna?.glacial?.campObstacles?.()
+    const slabs = slabObstacles(this.data)
     const archesOn = Boolean(worldArches.value)
     const archsOn = Boolean(worldArchitecture.value)
     const marsRocksOn = this.marsRocks.active
@@ -2971,6 +2975,7 @@ export class ProceduralTerrain implements Terrain {
       && marsRocksOn === this.staticObstacleMarsRocks
       && marker === this.staticObstacleMarker
       && camp === this.staticObstacleCamp
+      && slabs === this.staticObstacleSlabs
       && outcroppingsOn === this.staticObstacleOutcroppings
     ) return this.staticObstacleCache
     const obs: TerrainStaticObstacle[] = [...marker]
@@ -3033,6 +3038,7 @@ export class ProceduralTerrain implements Terrain {
     }
     // The Chime's ash plates (issue 1095), so bots plan a route round the glass.
     if (chimeOn) obs.push(...chimeObstacles(this.data, 'route'))
+    if (slabs) obs.push(...slabs)
     this.staticObstacleCache = obs
     this.staticObstacleVer = this.version
     this.staticObstacleChime = chimeOn
@@ -3041,6 +3047,7 @@ export class ProceduralTerrain implements Terrain {
     this.staticObstacleMarsRocks = marsRocksOn
     this.staticObstacleMarker = marker
     this.staticObstacleCamp = camp
+    this.staticObstacleSlabs = slabs
     this.staticObstacleOutcroppings = outcroppingsOn
     return obs
   }
@@ -3062,6 +3069,7 @@ export class ProceduralTerrain implements Terrain {
     const springs = Boolean(scenerySpringPhysics.value)
     const rocksOn = this.marsRocks.active
     const camp = this.fauna?.glacial?.campObstacles?.()
+    const slabs = slabObstacles(this.data)
     const marker = this.moonMarker.obstacles()
     const outcroppingsOn = this.outcroppings.active
     const chimeOn = Boolean(chimePlates.value)
@@ -3073,6 +3081,7 @@ export class ProceduralTerrain implements Terrain {
       || this.solidObstacleGridRocks !== rocksOn
       || this.solidObstacleGridMarker !== marker
       || this.solidObstacleGridCamp !== camp
+      || this.solidObstacleGridSlabs !== slabs
       || this.solidObstacleGridOutcroppings !== outcroppingsOn
     ) {
       this.solidObstacleGrid = buildSolidObstacleGrid(
@@ -3083,6 +3092,7 @@ export class ProceduralTerrain implements Terrain {
         outcroppingsOn ? this.outcroppings.obstacles() : undefined,
         camp,
         chimeOn ? chimeObstacles(this.data, 'steer') : undefined,
+        slabs,
       )
       this.solidObstacleGridChime = chimeOn
       this.solidObstacleGridVer = this.version
@@ -3090,6 +3100,7 @@ export class ProceduralTerrain implements Terrain {
       this.solidObstacleGridRocks = rocksOn
       this.solidObstacleGridMarker = marker
       this.solidObstacleGridCamp = camp
+      this.solidObstacleGridSlabs = slabs
       this.solidObstacleGridOutcroppings = outcroppingsOn
     }
     this.solidObstacleGrid.forEachNear(x, z, queryRadius, visit)
