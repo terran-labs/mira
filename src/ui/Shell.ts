@@ -1120,9 +1120,11 @@ export class Shell implements System {
       // The inspector extends below Close panels. Its bare layout boxes are backdrop.
       if (target === this.inspector.element || target === command || target === foot) return true
       if (target === cards) {
-        // Only the scroller's empty content area. A native scrollbar owns its gutter.
-        const left = cards.getBoundingClientRect().left + cards.clientLeft
-        return event.clientX >= left && event.clientX < left + cards.clientWidth
+        // The list's empty area, and any point off the list: Chrome hands it a touch that only
+        // came near it (#1463). A native scrollbar owns its gutter.
+        const box = cards.getBoundingClientRect(), x = event.clientX - box.left - cards.clientLeft
+        const off = event.clientX < box.left || event.clientX >= box.right || event.clientY < box.top || event.clientY >= box.bottom
+        return off || (x >= 0 && x < cards.clientWidth)
       }
       // Never swallow taps on another interactive button or control (including Close controls itself).
       if (target.closest('button, a, input, select, textarea, label, [role="button"]')) return false
