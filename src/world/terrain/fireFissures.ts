@@ -131,8 +131,8 @@ export interface FissureTrace {
   grand: number
   /** Share of fissures that run down a flank, where they face the country below; the rest follow a shoulder's crest. */
   flank: number
-  /** Share of the others with a second fissure on the far side of the summit. */
-  twin: number
+  /** The most fissures on one mountain: on the least, and on the grandest. Each takes a side of its own. */
+  fissures: readonly [number, number]
   /** A fissure's whole run, as a share of its mountain's radius, and its limits in metres. */
   run: readonly [number, number]
   runLimits: readonly [number, number]
@@ -158,7 +158,7 @@ export interface FissureTrace {
 }
 export const FISSURE_TRACE: FissureTrace = {
   minHeight: 24, minRise: 16, spacing: 110,
-  barren: [0.15, 0.7], grand: 90, flank: 0.6, twin: 0.3,
+  barren: [0.15, 0.7], grand: 200, flank: 0.6, fissures: [1, 4],
   run: [0.8, 1.6], runLimits: [140, 520],
   segment: [36, 126], bridge: [9, 23], offset: [2, 10], cold: 0.22,
   leak: 0.5, leakHeat: 0.45, streams: [1, 3],
@@ -201,7 +201,10 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
   // --- Mountains ------------------------------------------------------------------------------
   const t0 = performance.now()
   const hc = new Float32Array(n * n)
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) hc[j * n + i] = h(xs(i), xs(j))
+  // A texel's centre is a sample of the height grid when the grid is twice as fine: read it there.
+  const res = data.resolution
+  if (res - 1 === 2 * n) for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) hc[j * n + i] = data.heights[(2 * j + 1) * res + 2 * i + 1]
+  else for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) hc[j * n + i] = h(xs(i), xs(j))
   const win = Math.max(2, Math.round(40 / cell))
   const rowMax = new Float32Array(n * n), top = new Float32Array(n * n)
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
@@ -318,7 +321,8 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
   mountains.forEach((m, mi) => {
     const next = rng(subSeed(data.seed, 898) ^ hash2(Math.round(m.x), Math.round(m.z), data.seed | 0))
     // The grand mountains are the live ones; most small hills are cold.
-    if (next() < TUNE.barren[0] + (TUNE.barren[1] - TUNE.barren[0]) * (1 - smooth(TUNE.minRise, TUNE.grand, m.rise))) return
+    const grandness = smooth(TUNE.minRise, TUNE.grand, m.rise)
+    if (next() < TUNE.barren[0] + (TUNE.barren[1] - TUNE.barren[0]) * (1 - grandness)) return
     // The highest shoulder: where the ground stays up longest going out from the summit.
     const shoulders = Array.from({ length: 16 }, (_, a) => {
       const dx = Math.cos(a * TAU / 16), dz = Math.sin(a * TAU / 16)
@@ -326,12 +330,17 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
       for (const r of [30, 60, 90, 130]) sum += h(m.x + dx * r, m.z + dz * r)
       return { a: a * TAU / 16, score: sum / 4 + next() * m.rise * 0.12 }
     }).sort((p, q) => q.score - p.score)
-    // Along the crest of a high shoulder, or down a flank: there it faces the country below.
-    const flank = next() < TUNE.flank
-    const first = shoulders[flank ? 3 + Math.floor(next() * 13) : Math.floor(next() * 3)].a
-    const headings = [first]
-    if (next() < TUNE.twin) headings.push(first + Math.PI + (next() - 0.5) * 0.7)
-    for (const heading of headings) traceFissure(m, mi, heading, flank, next)
+    // A grand mountain may carry a few, each on a side of its own, so that most of it is still black.
+    const count = 1 + Math.floor(next() * Math.round(between(TUNE.fissures, grandness)))
+    let turn = 0
+    for (let k = 0; k < count; k++) {
+      // Along the crest of a high shoulder, or down a flank: there it faces the country below.
+      const flank = next() < TUNE.flank
+      const first = shoulders[flank ? 3 + Math.floor(next() * 13) : Math.floor(next() * 3)].a
+      const heading = k === 0 ? first : turn + TAU / count + (next() - 0.5) * 0.6
+      turn = heading
+      traceFissure(m, mi, heading, flank, next)
+    }
   })
 
   function traceFissure(m: FissureMountain, mi: number, heading: number, flank: boolean, next: () => number): void {
@@ -375,7 +384,8 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
       const u = (at + end) / 2 / run.length
       const cold = next() < TUNE.cold
       const peak = clamp((0.4 + 0.6 * Math.sin(Math.PI * Math.pow(u, 0.8))) * (0.6 + next() * 0.45) * (cold ? 0.3 : 1), 0.1, 1)
-      if (count >= 5) {
+      // A segment down a wall is short on the map and tall on the mountain: its fall counts as length.
+      if (count >= 5 || (count >= 3 && Math.abs(run[at].y - run[end].y) > 15)) {
         const pts: Pt[] = []
         for (let s = at; s <= end; s++) {
           const a = run[Math.max(0, s - 1)], b = run[Math.min(run.length - 1, s + 1)]
@@ -459,7 +469,8 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
       dx = nx; dz = nz; x = tx; z = tz; y = ty; length += e
       pts.push({ x, z, y, heat: 0 })
     }
-    if (pts.length < 7) return
+    // The same for a stream: 24 m over the ground, or a fall of 12 m.
+    if (pts.length < 7 && (pts.length < 4 || from.y - pts[pts.length - 1].y < 12)) return
     // Cooling along the way; a stream that ends on its own dies out over its last metres.
     const total = pts.length - 1
     pts.forEach((p, s) => {

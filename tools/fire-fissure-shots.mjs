@@ -15,7 +15,7 @@
  *   join    close on a stream running into another
  *   end     close on the end of the hottest fissure segment, where it pinches out
  *
- * The three close views stand the camera 13 m off on the lowest ground round the place, 2.5 m up.
+ * The three close views stand the camera 13 m off over the lowest ground round the place, 2.5 m up or level with it.
  * They are for judging the drawing, and a car need not reach them; the car stays parked at `far`.
  *
  * Beside the frames it writes `<seed>-map.png`, a plan of the whole world drawn in the page from the
@@ -50,7 +50,7 @@ const ticks = async (page, n) => {
 /** In the page: the poses for this world, the camera hold, and the map. */
 async function prepare(seed) {
   const s = window.mira, g = s.game, t = s.terrain, V = g.camera.position.constructor
-  const f = t.data.fireFissures
+  const f = t.data.fireFissures, sea = Number(s.params.get('world.lavaAltitude')?.value ?? 0)
   if (!f) throw new Error('this world has no traced fissures')
   const lengthOf = (l) => { let sum = 0; for (let i = 0; i + 4 < l.points.length; i += 4) sum += Math.hypot(l.points[i + 4] - l.points[i], l.points[i + 6] - l.points[i + 2]); return sum }
   const per = f.mountains.map((m, mi) => f.lines.filter((l) => l.mountain === mi).reduce((sum, l) => sum + lengthOf(l), 0))
@@ -65,8 +65,11 @@ async function prepare(seed) {
       if (!hot || l.points[i + 3] > hot.heat) hot = { x: l.points[i], y: l.points[i + 1], z: l.points[i + 2], heat: l.points[i + 3], line: l, i }
     }
     const cl = Math.hypot(cx, cz) || 1, dx = cx / cl, dz = cz / cl
-    let r = m.radius * 1.25
-    for (; r < m.radius * 2.2; r += 10) if (Math.abs(t.heightAt(m.x + dx * (r + 8), m.z + dz * (r + 8)) - t.heightAt(m.x + dx * r, m.z + dz * r)) < 1.5 && t.heightAt(m.x + dx * r, m.z + dz * r) > 3) break
+    // Dry ground outside the foot: the first level place above the lava sea, else the last dry place on the way out.
+    let r = m.radius * 1.25, dry = m.radius
+    for (let q = 20; q < m.radius * 3; q += 10) if (t.heightAt(m.x + dx * q, m.z + dz * q) > sea + 3) dry = q; else break
+    for (; r < Math.min(dry, m.radius * 3); r += 10) if (Math.abs(t.heightAt(m.x + dx * (r + 8), m.z + dz * (r + 8)) - t.heightAt(m.x + dx * r, m.z + dz * r)) < 1.5 && t.heightAt(m.x + dx * r, m.z + dz * r) > sea + 3) break
+    r = Math.min(r, dry)
     const fx = m.x + dx * r, fz = m.z + dz * r, fy = t.heightAt(fx, fz)
     found.far = { car: [fx - dx * 9, t.heightAt(fx - dx * 9, fz - dz * 9), fz - dz * 9], yaw: Math.atan2(dx, dz), camera: [fx, fy + 2.2, fz], look: [m.x, fy + (m.y - fy) * 0.45, m.z], fov: 55 }
     // Beside the hottest place, across the line from it and a little downhill, looking along the line.
@@ -87,7 +90,7 @@ async function prepare(seed) {
       const cx = x + 13 * Math.cos(a * Math.PI / 6), cz = z + 13 * Math.sin(a * Math.PI / 6), cy = t.heightAt(cx, cz)
       if (!best || cy < best[1]) best = [cx, cy, cz]
     }
-    return { car: found.far?.car ?? [x, y, z], yaw: found.far?.yaw ?? 0, camera: [best[0], best[1] + 2.5, best[2]], look: [x, y, z], fov: 60, stay: true, subject: [+x.toFixed(1), +y.toFixed(1), +z.toFixed(1)] }
+    return { car: found.far?.car ?? [x, y, z], yaw: found.far?.yaw ?? 0, camera: [best[0], Math.max(best[1] + 2.5, y - 4), best[2]], look: [x, y, z], fov: 60, stay: true, subject: [+x.toFixed(1), +y.toFixed(1), +z.toFixed(1)] }
   }
   // Where a line lies most along a wall: steep ground, and the line running across the fall.
   let wall = null
