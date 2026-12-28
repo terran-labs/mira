@@ -99,11 +99,14 @@ it('keeps the same rooted stones when a driver changes detail on the way to a ha
 
   // The phone uses a separate profile for the shoulder, drops and curtain.
   // A longer fold must still fit above the drive and stay joined to the roof.
-  const phone = new WonderBuilder()
-  const medium = buildGreatHall(phone, cave, plan.palette, 1, volume.rock, plan.ground!)!
-  expect(medium?.pleats).toBe(true)
-  expect(verticesReachClearLane(cave, phone.pos, 0, 0.45, plan.ground)).toBe(false)
-  expect(phone.data().normals.every(Number.isFinite)).toBe(true)
+  for (const detail of [1, 2] as const) {
+    const phone = new WonderBuilder()
+    const reduced = buildGreatHall(phone, cave, plan.palette, detail, volume.rock, plan.ground!)
+    expect(reduced).toBeDefined()
+    if (detail === 1) expect(reduced?.pleats).toBe(true)
+    expect(verticesReachClearLane(cave, phone.pos, 0, 0.45, plan.ground)).toBe(false)
+    expect(phone.data().normals.every(Number.isFinite)).toBe(true)
+  }
 
   const old = { lod, density: density / 2 }
   const port = new class extends EventTarget {

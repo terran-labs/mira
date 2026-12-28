@@ -354,8 +354,8 @@ export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: Biome
   }
   let straws = 0
   // The straws are 5 to 11 cm across. At the bend even the widest
-  // projects to less than two pixels on the phone's Medium profile.
-  for (let i = 0; i < [27, 0, 6][lod]; i++) {
+  // projects to less than two pixels on Medium and Low.
+  for (let i = 0; i < [27, 0, 0][lod]; i++) {
     const p = offset(joint, (i % 2 ? 2.3 : -2.5) + random() * 1.2, inward * (0.72 + random() * 0.48), 0.2)
     if (p && grow(p, 0.038 + random() * 0.044, 0.6 + random() ** 2 * 2.4, 'straw')) straws++
   }
