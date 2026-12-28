@@ -1121,8 +1121,8 @@ export class BenthicReef implements System {
     const was = this.layout, sea = seaLevel(), frozen = waterSeaFrozen.value
     if (!was || !Object.is(sea, this.builtSea) || worldSeaKind.value !== this.builtSeaKind || frozen !== this.builtSeaFrozen || this.planted !== plantedWith()) return false
     const next = worldReefLayout(this.sampler.data, sea, frozen)
-    // In a world nobody has shaped `from` is missing, as every formation is in its own place, and the solids carry more digits than their formations.
-    if (next.shapeSeed !== was.shapeSeed || next.look !== was.look || !sameValue(was.instances, next.instances) || !sameValue(was.colliders.map(c => c.index), next.colliders.map(c => c.index))) return false
+    // `from` is missing in a world nobody has shaped: every formation is then in its own place.
+    if (next.shapeSeed !== was.shapeSeed || next.look !== was.look || !sameValue(was.instances, next.instances) || !sameValue(was.colliders, next.colliders)) return false
     for (let i = next.instances.length / BENTHIC_STRIDE; i-- > 0;) if ((was.from?.[i] ?? i) !== (next.from?.[i] ?? i)) return false
     this.layout = next
     this.colliderSpecs = next.colliders
