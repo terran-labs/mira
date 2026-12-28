@@ -969,7 +969,7 @@ export function inlandWaterFor(world: Parameters<typeof waterBodiesOf>[0], sea: 
  * every metre under the hill, whatever the lip's own mesh says. It lets go of the snow through all that the cliffs behind
  * hold, powder on the shelves, then a cap on each bed, then bare slate, and LIP_SNOW.wander moves each of these borders.
  */
-const LIP_SNOW = { edge: 0.16, metre: 0.165, wander: 0.8 } as const
+const LIP_SNOW = { edge: 0.13, metre: 0.14, wander: 0.9 } as const
 
 export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapField').ClipmapField['nodes']>, sharedRoadField?: RoadField): TerrainMaterial {
   const surfaceNormal = clipmap?.normal ?? normalGeometry
