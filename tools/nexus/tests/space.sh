@@ -61,6 +61,16 @@ cat "$H/rule.txt" | grep '^ok\|^FAIL\|Error'; T=$((T + $(grep -c '^ok\|^FAIL' "$
 echo '200 298' > "$H/free"; queue space tell thread-of-coordinator > "$H/tell.txt"; queue space set home_gib=100 builds_most=9 -- the coordinator, a test > "$H/set.txt"
 ok 'a limit is changed with a word, and that is shown' 'grep -q "home_gib=100 builds_gib=8 builds_most=9" "$H/set.txt" && grep -q "^last changed .*: home_gib=100 builds_most=9, the coordinator, a test" "$H/set.txt" && grep -q "^told: thread-of-coordinator" "$H/set.txt"'
 for a in 'set home_gib=100' 'set home_gb=100 -- x' 'set home_gib=lots -- x' 'set free_gib=-1 -- x' 'set -- x'; do queue space $a > "$H/no.txt"; ok "and not without one, or with something that is no limit: space $a" 'grep -q "^Nothing was changed" "$H/no.txt" && queue space | grep -q "home_gib=100 "'; done
+# The queue is held on purpose: the message says who did it and why, through changes of other limits, and only while that is what stops the jobs.
+D='20[0-9-]* [0-9:]*'; now() { queue space | grep "^STOPPED"; }
+echo '80 298' > "$H/free"; queue space set free_gib=290 free_percent=100 -- rests for the suite of a release > /dev/null
+ok 'a limit that somebody raised says when and for what' 'now | grep -q "^STOPPED: 80.0 of 298 GiB are free, and 290 have to be (set by hand on $D: free_gib=290 free_percent=100, rests for the suite of a release)$"'
+queue space set home_gib=100 -- another matter, leave free_gib alone > "$H/set.txt"
+ok 'and still does after words about another limit' 'grep -q "^last changed .*another matter" "$H/set.txt" && now | grep -q "(set by hand on $D: free_gib=290 free_percent=100, rests for the suite of a release)$"'
+queue space set free_gib=290 -- rests for the next one > /dev/null; ok 'the same number for a new reason says the new one' 'now | grep -q "(set by hand on $D: free_gib=290, rests for the next one)$"'
+queue space set free_percent=15 -- half of it back > /dev/null; echo '14 100' > "$H/free"
+ok 'on a small disk where that changes nothing it says nothing' '[ "$(now)" = "STOPPED: 14.0 of 100 GiB are free, and 15 have to be" ]'
+queue space set free_gib=30 -- back > /dev/null; echo '29 298' > "$H/free"; ok 'nor does it once the limit is what it always was' '[ "$(now)" = "STOPPED: 29.0 of 298 GiB are free, and 30 have to be" ]'; echo '200 298' > "$H/free"
 
 # The worker. A long run is going when somebody else fills the disk: it finishes, nothing else starts in any lane, a release neither, and one job
 # is let through. Then the disk is free again.

@@ -88,8 +88,16 @@ def disk():
     return s.f_bavail * s.f_frsize / 2**30, s.f_blocks * s.f_frsize / 2**30
 
 
-def least(total):
-    return min(limits()['free_gib'], limits()['free_percent'] / 100 * total)
+def least(total, most=None):
+    most = most or limits()
+    return min(most['free_gib'], most['free_percent'] / 100 * total)
+
+
+def by_hand(total):
+    """What somebody said who made this disk stop earlier than it would by itself. On 27 December 2026 the queue was held for a release suite that way,
+    and three lanes read a full disk."""
+    why = settings().get('free_word')
+    return f' (set by hand on {why})' if why and least(total) > least(total, LIMITS) else ''
 
 
 def sizes():
@@ -108,7 +116,7 @@ def stops(running=(), stopped=False, up=0):
         (free, total), most, known = disk(), limits()['home_gib'], sizes()
         floor = least(total) + better
         if free < floor:
-            return f'{free:.1f} of {total:.0f} GiB are free, and {floor:.0f} have to be'
+            return f'{free:.1f} of {total:.0f} GiB are free, and {floor:.0f} have to be{by_hand(total)}'
         if ROOT.is_dir():  # where there is no queue, our home folder is somebody's own as well, and nobody measures it
             if time.time() - known.get('at', 0) < KNOWN_S:
                 if known['home'] > most - better:
@@ -117,7 +125,7 @@ def stops(running=(), stopped=False, up=0):
                 return 'our home folder ' + (f"was last measured at {time.strftime('%H:%M on %d %B', time.localtime(known['at']))}, and that is too long ago" if known else 'has never been measured')
         writes = sum(WRITES[k] for k in running)
         if running and free - writes < floor:
-            return f'{free:.1f} of {total:.0f} GiB are free, the {len(running)} that run may still write {writes}, and {floor:.0f} have to stay free'
+            return f'{free:.1f} of {total:.0f} GiB are free, the {len(running)} that run may still write {writes}, and {floor:.0f} have to stay free{by_hand(total)}'
     except (OSError, ValueError, KeyError, TypeError) as e:
         return f'what is free, or the limit for it, cannot be read ({type(e).__name__} {e})'
     return ''
@@ -269,5 +277,7 @@ def main(args, running=()):
         new = {}
     if args[0] != 'set' or not new or not args[cut + 1:] or set(new) - set(LIMITS) or not all(0 <= v < 1e6 for v in new.values()):
         raise SystemExit(f'{__doc__}\n\nNothing was changed. The limits are: {" ".join(LIMITS)}')
-    change({**new, 'word': f"{time.strftime('%Y-%m-%d %H:%M')}: {' '.join(args[1:cut])}, {' '.join(args[cut + 1:])}"})
+    said = f"{time.strftime('%Y-%m-%d %H:%M')}: {' '.join(args[1:cut])}, {' '.join(args[cut + 1:])}"
+    # The words about free space stay until somebody names that limit again, with the same number too: a hold that goes on for the next suite has a new reason.
+    change({**new, 'word': said, **({'free_word': said} if {'free_gib', 'free_percent'} & set(new) else {})})
     show(running)
