@@ -57,6 +57,7 @@ export const WEATHER_PICTURE_READERS: readonly string[] = [
   'post.clouds', // the clouds themselves, marched (src/fx/post/cloudStrata.ts)
   'weather.cloudShadows', // their shade on land and sea (cloudShadow.ts)
   'sky.limbShafts', // shafts in the planet's air (src/world/sky/atmoNodes.ts)
+  'sky.paintedDeck', // the clouds painted on the sky dome, and with them their shade (src/world/sky/paintedDeck.ts)
 ]
 /** Whether anything on the GPU reads the map's picture. Mist, falling weather and wet ground do not: they come from the CPU. */
 export const weatherPictureRead = (): boolean => WEATHER_PICTURE_READERS.some(id => Number(params.get(id)?.value ?? 0) > 0)

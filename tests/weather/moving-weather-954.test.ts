@@ -23,6 +23,7 @@ import { weatherSynoptic } from '../../shared/previewParams'
 import { EXTREME_MARGIN, columnExtremes } from '../../src/fx/post/cloudColumns'
 import { liftShare } from '../../src/fx/post/cloudLook'
 import { postCloudFogBridge, postClouds } from '../../src/fx/post/params'
+import '../../src/world/sky/skyParams' // declares one of the readers' settings
 import { createFogCloudBridge } from '../../src/world/weather/fogBridge'
 import { type FogMap, buildFogMap } from '../../src/world/weather/fogMap'
 import { type ColumnTable, KEY_METRES, type MovingWeather, SOAK_KEYS, type WeatherTrack, movingSteps } from '../../src/world/weather/movingWeather'

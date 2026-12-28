@@ -10,6 +10,7 @@ import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import { RAPIER, createWorld, initPhysics } from '../../src/core/physics'
 import { postClouds } from '../../src/fx/post/params'
+import '../../src/world/sky/skyParams' // declares one of the readers' settings
 import { applyPlanet } from '../../src/world/planets'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
@@ -47,7 +48,7 @@ describe('WeatherMap adaptive 128x128 resolution (Wave 36A, #151)', () => {
   it('selects 128x128 when nothing on the GPU reads the map and 256x256 if anything does', () => {
     for (const id of WEATHER_PICTURE_READERS) params.set(id, 0)
     expect(weatherMapTargetCells()).toBe(WEATHER_MAP_COARSE_CELLS)
-    for (const id of [postClouds.def.id, 'weather.cloudShadows', 'sky.limbShafts']) {
+    for (const id of [postClouds.def.id, 'weather.cloudShadows', 'sky.limbShafts', 'sky.paintedDeck']) {
       params.set(id, 0.5)
       expect(weatherMapTargetCells(), id).toBe(WEATHER_MAP_CELLS)
       params.set(id, 0)
