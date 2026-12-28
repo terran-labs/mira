@@ -132,8 +132,8 @@ export interface ArchTransitHooks {
   arrivalSite(): ArchArrivalSite
   /** The arch arrival could not be made: put the vehicle at this world's pad, keeping its modes. */
   seatAtPad(vehicle: TransitVehicle): void
-  /** The pad fallback used the old ground. Count the destination as entered before its heights arrive. */
-  enteredBeforeGround?(): void
+  /** The room we joined, independent of the name its welcome gives the world. */
+  room?(): string | undefined
   /**
    * The far view fills the screen (true, at the crossing) or hands back to the real world (false).
    * `front` is the side the driver went in by: true for this world's arch's front. `atOnce`: the
@@ -312,6 +312,10 @@ export class ArchTransit {
   private preparedFor: ArchDestination | null = null
   /** True from the arrival until the net client has asked about it once (`claimArrival`). */
   private unclaimedArrival = false
+  private arrivalRoom?: string
+  get releasedHere(): boolean {
+    return !this.crossing && this.arrivalRoom !== undefined && this.arrivalRoom === this.hooks.room?.()
+  }
 
   /** The last finished crossing's timings, for the hold breakdown. */
   lastHold: ArchHoldReport | null = null
@@ -418,6 +422,7 @@ export class ArchTransit {
    * when the far room never answered and so nobody asked about this one.
    */
   cancel(): void {
+    this.arrivalRoom = undefined
     this.unclaimedArrival = false
     const c = this.crossing ?? this.onward
     if (!c) return
@@ -458,6 +463,7 @@ export class ArchTransit {
     this.beginning = false
     // Refused: nothing has been touched, so the vehicle simply drives on where it is.
     if (!begun) { this.shut(destination, 'refused'); return }
+    this.arrivalRoom = this.hooks.room?.()
     const bodyType = body.bodyType()
     if (bodyType !== this.hooks.heldBodyType) body.setBodyType(this.hooks.heldBodyType, true)
     this.holdCamera(true)
@@ -494,7 +500,6 @@ export class ArchTransit {
       // `place` seats at the pad itself when the far world has no arch.
       if (c.swappedAt) this.place(c, true)
       else {
-        this.hooks.enteredBeforeGround?.()
         this.unhold(c)
         try { this.hooks.seatAtPad(c.vehicle) } catch (error) { console.warn('World arch: pad seat failed', error) }
       }

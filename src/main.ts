@@ -458,7 +458,6 @@ async function main(): Promise<void> {
   let slot!: PlayerSlot
   let ddgi!: ToroidalDDGI
   let swapper!: ReturnType<typeof createVehicleSwapper>
-  let enteredWorld!: ReturnType<typeof createWorldEntry>
   /** World arch (#993): the crossing between worlds, made once the room is joinable (below). */
   let archTransit: ArchTransit | undefined
   /** The far world's players while a crossing's picture hides them. */
@@ -544,9 +543,9 @@ async function main(): Promise<void> {
     // nothing carried over. A rebuild of the same world (a terrain slider or seed) leaves the
     // vehicle as it is, pose, velocity and modes, and raises it only if the new ground would
     // bury it (seatAfterRebuild, #945).
-    enteredWorld = createWorldEntry()
+    const enteredWorld = createWorldEntry()
     terrain.onRegenerate?.(() => {
-      const entered = enteredWorld()
+      const entered = enteredWorld(archTransit?.releasedHere)
       // The player's own brush, road, plants or pieces changed the ground (#542): the same world,
       // and they have gone nowhere. Nothing is seated or reset; only ground that rose through the
       // vehicle lifts it clear, motion and attitude kept (settleAfterReshape).
@@ -1093,6 +1092,7 @@ async function main(): Promise<void> {
       restoreArrivalPose: offline => archTransit?.claimArrival() === true || linkStart.orSaved(() => !preparedArrival && sessionResume?.restoreOnEntry(offline) === true),
       arrivalStart,
       arrivalHeld: () => archTransit?.arriving === true,
+      arrivalReleased: () => archTransit?.releasedHere === true,
       arrivedByArch: (at, velocity) => exitingArch(archNear(at), at, velocity),
       arrivalDrivesOn: () => archTransit?.drivingOn === true,
       remoteUnseen: () => unseenCars.wait(),
@@ -1408,12 +1408,7 @@ async function main(): Promise<void> {
       heightAt: (x, z) => terrain.heightAt(x, z),
     }),
     seatAtPad: () => seatAfterRebuild(slot.current, terrain, true, 0),
-    // The switch already chose the world. Both rebuild listeners must preserve the live drive
-    // when its ground arrives, just as for a slider that changes the ground under a vehicle.
-    enteredBeforeGround: () => {
-      enteredWorld()
-      sessionNetwork?.noteArchEntry()
-    },
+    room: () => sessionNetwork?.room,
     // The far view fills the screen at the crossing and hands back to the real world on release.
     fillView: (on, destination, front, atOnce) => {
       const arch = archSlot.arch

@@ -634,11 +634,11 @@ describe('the sequence', () => {
   })
 
   it('does not start a second arrival when the ground comes after the hold limit', () => {
-    let world = 'near'
+    let world = 'near', room = 'away'
     const entered = createWorldEntry(() => world)
     const { state, transit, step } = rig({
-      begin: () => { world = 'far'; return true },
-      enteredBeforeGround: entered,
+      begin: () => { room = 'home'; world = 'far'; return true },
+      room: () => room,
     })
     step(); step()
     runFrames(step, ARCH_HOLD_LIMIT_MS + 100)
@@ -646,8 +646,17 @@ describe('the sequence', () => {
     expect(state.padSeats).toBe(1)
     step(0.1)
     // A fresh entry here would reset the moving vehicle and place it on the new pad.
-    expect(entered()).toBe(false)
+    world = 'the name in the late welcome'
+    expect(entered(transit.releasedHere)).toBe(false)
     expect(transit.claimArrival()).toBe(true)
+    world = 'another name from home'
+    expect(entered(transit.releasedHere)).toBe(false)
+    room = 'elsewhere'
+    expect(transit.releasedHere).toBe(false)
+    room = 'home'
+    transit.cancel()
+    world = 'a deliberate pick'
+    expect(entered(transit.releasedHere)).toBe(true)
   })
 
   it('never holds a vehicle past the limit, whatever fails to happen', () => {
