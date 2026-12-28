@@ -30,9 +30,14 @@ const toPlayer = new T.Vector3()
 type Ground = Pick<Terrain, 'heightAt' | 'renderHeightAt' | 'surfaceAt' | 'liquidHeightAt' | 'lookIndex' | 'onRegenerate' | 'iceSurfaceLevel'>
 /** Trial for #1505, for pictures only. Shape 0 lays today's strips, 1 lays them on the sea ice as well, and 2 lays low
  * winding drift where the eye is over ice or level snow. */
-export const driftTrial = { shape: 0, strength: 2.8, width: 1.8, clear: 3 }
+export const driftTrial = { shape: 0, strength: 2.8, phoneStrength: 3.8, width: 1.8, clear: 6 }
 // Drift on the flat: slots further apart for longer strips, lanes along the wind, and gust fronts that run down them.
-const snake = { pitch: 10, lane: 5, front: 63, bend: 1.7, turns: .26 }
+const snake = { pitch: 10, phonePitch: 8, lane: 5, front: 63, bend: 1.5, turns: .24 }
+
+/** Metres between slots. Phones have fewer strips, so their low drift stands closer together. */
+function spacing(side: number, snakes: boolean) {
+  return snakes ? side === full.side ? snake.pitch : snake.phonePitch : flatPitch
+}
 
 /** The ground a strip lies on. A frozen sea's ice is a surface of its own above the drawn bed. */
 function surface(ground: Ground, x: number, z: number) {
@@ -106,9 +111,9 @@ class Gusts {
   }
 
   /** One strip of low drift. Strips of a lane share one winding line for a whole gust, so they join into a train. */
-  private snake(ground: Ground, alpine: boolean, index: number, x: number, z: number, heading: number, seconds: number) {
+  private snake(ground: Ground, alpine: boolean, index: number, x: number, z: number, pitch: number, heading: number, seconds: number) {
     const slot = this.slots[index], h = Math.round(heading * 16) / 16, dx = Math.cos(h), dz = Math.sin(h)
-    const s0 = (x * dx + z * dz) * snake.pitch, lane = Math.round((z * dx - x * dz) * snake.pitch / snake.lane)
+    const s0 = (x * dx + z * dz) * pitch, lane = Math.round((z * dx - x * dz) * pitch / snake.lane)
     const start = rng(worldSeed.value ^ Math.imul(lane, 73856093))() - s0 / snake.front
     const phase = start - Math.floor(start), cycle = Math.floor(seconds / 7 + start)
     if (slot.x === x && slot.z === z && slot.cycle === cycle) return false
@@ -145,14 +150,14 @@ class Gusts {
   }
 
   update(ground: Ground, alpine: boolean, eye: T.Vector3, side: number, heading: number, seconds: number, snakes = false) {
-    const pitch = snakes ? snake.pitch : flatPitch
+    const pitch = spacing(side, snakes)
     const x0 = Math.round(eye.x / pitch) - (side >> 1), z0 = Math.round(eye.z / pitch) - (side >> 1)
     let changed = false
     for (let x = x0; x < x0 + side; x++) for (let z = z0; z < z0 + side; z++) {
       const index = mod(x, side) + side * mod(z, side)
       const slot = this.slots[index]
       if (snakes) {
-        changed = this.snake(ground, alpine, index, x, z, heading, seconds) || changed
+        changed = this.snake(ground, alpine, index, x, z, pitch, heading, seconds) || changed
         continue
       }
       const seed = worldSeed.value ^ Math.imul(x, 73856093) ^ Math.imul(z, 19349663)
@@ -391,11 +396,11 @@ export class Spindrift implements System {
       this.snakes = wanted
       this.gusts.reset()
     }
-    const radius = (budget.side >> 1) * (this.snakes ? snake.pitch : flatPitch)
-    // Low drift hides nothing between the camera and the car, so it may run close by.
+    const radius = (budget.side >> 1) * spacing(budget.side, this.snakes)
+    // Low drift hides nothing between the camera and the car, so it may run close by. Nearer still, a strip shows its corners.
     const clearance = this.snakes ? driftTrial.clear : snowClearance(this.game.camera, this.game.scene.userData.playerVehicleCache?.active?.object.position)
     this.range.value.set(clearance * clearance, 1 / (radius * radius))
-    this.strength.value = Math.min(1, wind * 5) * (budget === light ? .18 : .28) * this.snow.value * this.turn * (this.snakes ? driftTrial.strength : 1)
+    this.strength.value = Math.min(1, wind * 5) * (budget === light ? .18 : .28) * this.snow.value * this.turn * (this.snakes ? budget === light ? driftTrial.phoneStrength : driftTrial.strength : 1)
     this.ribbons.visible = this.strength.value > 0 && above < radius
     if (this.ribbons.visible) this.gusts.update(this.ground, alpine, eye, budget.side, heading, this.clock.value, this.snakes)
     const g = this.motes.geometry as T.InstancedBufferGeometry
