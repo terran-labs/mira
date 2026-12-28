@@ -291,9 +291,9 @@ describe('surf break kinematics, wrapping, shoaling, and set envelope', () => {
 })
 
 describe('WGSL and GLSL water shaders', () => {
-  it('shares sea and river shader code without sharing their captured bindings', () => {
-    const sea = createWaterSurface('sea')
-    const river = createWaterSurface('river')
+  it.each([false, true])('shares sea and river shader code without sharing their captured bindings (song %s)', song => {
+    const sea = createWaterSurface(song ? 'singing-sea' : 'sea')
+    const river = createWaterSurface(song ? 'singing-river' : 'river')
     const ground = { size: 200, heightAt: () => -20 }
     const geo = apronGeometry(ground, 100)
     const seaMesh = new THREE.Mesh(geo, sea.material)
