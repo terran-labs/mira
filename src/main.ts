@@ -45,6 +45,7 @@ import { pondRefusal, setSculptSource } from './world/terrain/sculpt'
 import { roomBuild } from './build/roomBuild'
 import { Quaternion, Vector3 } from 'three/webgpu'
 import { scatterKindsFor, setScatterKeepOutSource, setScatterSource, treeInsideKeepOut } from './world/terrain/scatter'
+import { makesRoom } from './world/terrain/madeGround'
 import { hasGroundFlora } from './world/terrain/flora'
 import { currentTerrainSettings } from './world/terrain/settings'
 import { keepOutFor, scatterFor, scatterInPlay } from './build/scatterStore'
@@ -1526,6 +1527,7 @@ async function main(): Promise<void> {
     liquidCrestAt: terrain.liquidCrestAt ? (x, z) => terrain.liquidCrestAt!(x, z) : undefined,
     look: () => terrain.baseLook?.() ?? 0,
     worldKey: () => buildKey(),
+    kept: stands => shell.keepVillage(stands),
     playing: () => buildModeEnabled.value && shell.playing && !shell.transitioning && !game.input.suspended,
     // A touch-first device keeps its sticks and taps to place. A laptop with a touchscreen builds with the mouse.
     touch: () => matchMedia('(pointer: coarse)').matches,
@@ -1538,7 +1540,7 @@ async function main(): Promise<void> {
     scatterKinds: () => scatterKindsFor((terrain as { data?: TerrainData }).data ?? { trees: new Float32Array(0) }, hasGroundFlora(currentTerrainSettings().look)),
     solo: () => roomHumans() === 0,
     // Both read the world as it stands (scatter.ts, sculpt.ts); no answer before there is one.
-    treeIn: footprint => { const data = (terrain as { data?: TerrainData }).data; return !!data && treeInsideKeepOut(data, footprint) },
+    standsIn: footprint => { const data = (terrain as { data?: TerrainData }).data; return !!data && (treeInsideKeepOut(data, footprint) || makesRoom(data, footprint)) },
     pondRefusal: (x, z, r) => { const data = (terrain as { data?: TerrainData }).data; return data ? pondRefusal(data, x, z, r) : null },
     room: roomBuild,
     // The body, not the drawn vehicle: a reload has only just put it back, and the drawing follows at the next frame.
