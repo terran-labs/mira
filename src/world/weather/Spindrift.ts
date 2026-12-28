@@ -17,7 +17,7 @@ import { LOOK_ALPINE } from '../terrain/settings'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { prevailingWindHeading, prevailingWindStrength } from './wind'
 
-const steps = 14, pitch = 7
+const steps = 14, flatPitch = 7
 const light = { side: 5, crystals: 320 }
 const full = { side: 7, crystals: 960 }
 const vertices = (steps + 1) * 2
@@ -27,7 +27,18 @@ const lies = Math.tan(45 * Math.PI / 180), hangs = Math.tan(60 * Math.PI / 180)
 const mod = T.MathUtils.euclideanModulo
 const forward = new T.Vector3()
 const toPlayer = new T.Vector3()
-type Ground = Pick<Terrain, 'heightAt' | 'renderHeightAt' | 'surfaceAt' | 'liquidHeightAt' | 'lookIndex' | 'onRegenerate'>
+type Ground = Pick<Terrain, 'heightAt' | 'renderHeightAt' | 'surfaceAt' | 'liquidHeightAt' | 'lookIndex' | 'onRegenerate' | 'iceSurfaceLevel'>
+/** Trial for #1505, for pictures only. Shape 0 lays today's strips, 1 lays them on the sea ice as well, and 2 lays low
+ * winding drift where the eye is over ice or level snow. */
+export const driftTrial = { shape: 0, strength: 1.8, width: 1, rise: 1 }
+// Drift on the flat: slots further apart for longer strips, lanes along the wind, and gust fronts that run down them.
+const snake = { pitch: 12, lane: 6, front: 63 }
+
+/** The ground a strip lies on. A frozen sea's ice is a surface of its own above the drawn bed. */
+function surface(ground: Ground, x: number, z: number) {
+  const drawn = ground.renderHeightAt?.(x, z) ?? ground.heightAt(x, z)
+  return driftTrial.shape > 0 && drawn < (ground.iceSurfaceLevel ?? -Infinity) ? Math.max(drawn, ground.heightAt(x, z)) : drawn
+}
 type Sky = Pick<Environment, 'sunColor' | 'lightDirection' | 'horizonColor'> & { sunDirection?: T.Vector3 }
 
 /** Whether loose snow lies here to blow. Alpine's meadows and rock have none, nor has Glacial's bare slate (#1441).
@@ -94,12 +105,56 @@ class Gusts {
     return Math.abs(l[b + 1] - l[a + 1]) / Math.hypot(l[b] - l[a], l[b + 2] - l[a + 2])
   }
 
-  update(ground: Ground, alpine: boolean, eye: T.Vector3, side: number, heading: number, seconds: number) {
+  /** One strip of low drift. Strips of a lane share one winding line for a whole gust, so they join into a train. */
+  private snake(ground: Ground, alpine: boolean, index: number, x: number, z: number, heading: number, seconds: number) {
+    const slot = this.slots[index], h = Math.round(heading * 16) / 16, dx = Math.cos(h), dz = Math.sin(h)
+    const s0 = (x * dx + z * dz) * snake.pitch, lane = Math.round((z * dx - x * dz) * snake.pitch / snake.lane)
+    const start = rng(worldSeed.value ^ Math.imul(lane, 73856093))() - s0 / snake.front
+    const phase = start - Math.floor(start), cycle = Math.floor(seconds / 7 + start)
+    if (slot.x === x && slot.z === z && slot.cycle === cycle) return false
+    slot.x = x
+    slot.z = z
+    slot.cycle = cycle
+    const train = rng(worldSeed.value ^ Math.imul(lane, 19349663) ^ Math.imul(cycle, 83492791))
+    const across = lane * snake.lane + (train() - .5) * 4, bend = train() * 6.28, twist = train() * 6.28, force = Math.min(1, .3 + 1.1 * train())
+    const own = rng(worldSeed.value ^ Math.imul(x, 73856093) ^ Math.imul(z, 19349663) ^ Math.imul(cycle, 83492791))
+    const middle = s0 + (own() - .5) * 7, length = 22 + own() * 12, width = (.7 + own() * .9) * driftTrial.width, height = (.12 + own() * .3) * driftTrial.rise
+    const line = this.line, at = (s: number) => across + 1.3 * Math.sin(s * .233 + bend) + .25 * Math.sin(s * .483 + twist)
+    const cx = middle * dx - at(middle) * dz, cz = middle * dz + at(middle) * dx, snowy = loose(ground, alpine, cx, cz)
+    for (let edge = 0; edge < 2; edge++) {
+      for (let j = 0; j <= steps; j++) {
+        const u = j / steps, s = middle + length * (u - .5), t = at(s) + (edge - .5) * width * (u * .36 + .64)
+        const px = line[3 * j] = s * dx - t * dz, pz = line[3 * j + 2] = s * dz + t * dx
+        line[3 * j + 1] = surface(ground, px, pz)
+      }
+      for (let j = 0; j <= steps; j++) {
+        const u = j / steps, i = 3 * j, px = line[i], y = line[i + 1], pz = line[i + 2], s = middle + length * (u - .5)
+        const steep = Math.max(j > 0 ? this.climb(i - 3, i) : 0, j < steps ? this.climb(i, i + 3) : 0)
+        const rest = 1 - T.MathUtils.smoothstep(steep, lies, hangs)
+        const dry = snowy && rest > 0 && y >= (ground.liquidHeightAt?.(px, pz) ?? -Infinity) && loose(ground, alpine, px, pz, true)
+        const k = index * vertices + 2 * j + edge, slope = 1.3 * .233 * Math.cos(s * .233 + bend) + .25 * .483 * Math.cos(s * .483 + twist)
+        // The shader lifts every strip by 0.1 to 0.27 m; take the least of it back, so that the low edge lies on the ice.
+        this.points.setXYZ(k, px, Number.isFinite(y) ? y - .1 + (dry ? edge * height * (u * .36 + .64) : 0) : 0, pz)
+        this.shapes.setXYZW(k, u, edge, phase, dry ? force * rest : 0)
+        // It lies nearly flat, so it may be seen from almost any side. The long normal lets the fade for a sheet seen edge on
+        // begin only within a few degrees.
+        this.planes.setXYZW(k, cx, cz, -(dz + dx * slope) * 6, (dx - dz * slope) * 6)
+      }
+    }
+    return true
+  }
+
+  update(ground: Ground, alpine: boolean, eye: T.Vector3, side: number, heading: number, seconds: number, snakes = false) {
+    const pitch = snakes ? snake.pitch : flatPitch
     const x0 = Math.round(eye.x / pitch) - (side >> 1), z0 = Math.round(eye.z / pitch) - (side >> 1)
     let changed = false
     for (let x = x0; x < x0 + side; x++) for (let z = z0; z < z0 + side; z++) {
       const index = mod(x, side) + side * mod(z, side)
       const slot = this.slots[index]
+      if (snakes) {
+        changed = this.snake(ground, alpine, index, x, z, heading, seconds) || changed
+        continue
+      }
       const seed = worldSeed.value ^ Math.imul(x, 73856093) ^ Math.imul(z, 19349663)
       const phase = (seed & 65535) / 65536
       const cycle = Math.floor(seconds / 7 + phase)
@@ -116,7 +171,7 @@ class Gusts {
       for (let j = 0; j <= steps; j++) {
         const u = j / steps, along = length * (u - .5), bend = .46 * Math.sin(7 * u + phase * 23)
         const px = line[3 * j] = cx + dx * along - dz * bend, pz = line[3 * j + 2] = cz + dz * along + dx * bend
-        line[3 * j + 1] = ground.renderHeightAt?.(px, pz) ?? ground.heightAt(px, pz)
+        line[3 * j + 1] = surface(ground, px, pz)
       }
       for (let j = 0; j <= steps; j++) {
         const u = j / steps, i = 3 * j, px = line[i], y = line[i + 1], pz = line[i + 2]
@@ -208,6 +263,9 @@ export class Spindrift implements System {
   private readonly floor = uniform(0)
   private readonly unlisten?: () => void
   private readonly snow = uniform(0)
+  /** Whether low drift is laid now, and how far the change to it or back has faded in. */
+  private snakes = false
+  private turn = 1
 
   private disposed = false
 
@@ -293,6 +351,17 @@ export class Spindrift implements System {
     return loose(this.ground, alpine, eye.x, eye.z, !alpine)
   }
 
+  /** Over sea ice, or on ground that lies level for 14 m around. */
+  private level(eye: T.Vector3) {
+    let low = Infinity, high = -Infinity
+    for (let k = 0; k < 8; k++) {
+      const y = surface(this.ground, eye.x + 14 * Math.cos(k * Math.PI / 4), eye.z + 14 * Math.sin(k * Math.PI / 4))
+      low = Math.min(low, y)
+      high = Math.max(high, y)
+    }
+    return high - low < 2.2
+  }
+
   update(dt: number) {
     const eye = this.game.camera.position
     const look = this.ground.lookIndex?.()
@@ -316,12 +385,18 @@ export class Spindrift implements System {
     shift.set(mod(shift.x + speed * Math.cos(heading), 26), mod(shift.y - dt * .32, 13), mod(shift.z + speed * Math.sin(heading), 26))
     this.floor.value = Math.max(water, eye.y - 8)
     this.lighting.update(this.game.scene, this.sky)
-    const radius = (budget.side >> 1) * pitch
+    const wanted = driftTrial.shape === 2 && this.level(eye)
+    this.turn = wanted === this.snakes ? Math.min(1, this.turn + dt * 2) : Math.max(0, this.turn - dt * 2)
+    if (wanted !== this.snakes && this.turn === 0) {
+      this.snakes = wanted
+      this.gusts.reset()
+    }
+    const radius = (budget.side >> 1) * (this.snakes ? snake.pitch : flatPitch)
     const clearance = snowClearance(this.game.camera, this.game.scene.userData.playerVehicleCache?.active?.object.position)
     this.range.value.set(clearance * clearance, 1 / (radius * radius))
-    this.strength.value = Math.min(1, wind * 5) * (budget === light ? .18 : .28) * this.snow.value
+    this.strength.value = Math.min(1, wind * 5) * (budget === light ? .18 : .28) * this.snow.value * this.turn * (this.snakes ? driftTrial.strength : 1)
     this.ribbons.visible = this.strength.value > 0 && above < radius
-    if (this.ribbons.visible) this.gusts.update(this.ground, alpine, eye, budget.side, heading, this.clock.value)
+    if (this.ribbons.visible) this.gusts.update(this.ground, alpine, eye, budget.side, heading, this.clock.value, this.snakes)
     const g = this.motes.geometry as T.InstancedBufferGeometry
     g.instanceCount = budget.crystals
   }
