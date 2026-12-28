@@ -165,11 +165,12 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
   const centre = a.xyz, size = a.w, velocity = b.xyz
   const seed = c.x, ageFrac = c.y, kind = c.z, stretch = c.w
   const mist = kind.greaterThan(.5).and(kind.lessThan(1.5)), wisp = kind.greaterThan(1.5).and(kind.lessThan(2.5))
+  const footMist = mist.and(stretch.greaterThan(.5))
   const foot = kind.greaterThan(2.5), sheet = kind.greaterThan(3.5)
   const toCamera = cameraPosition.sub(centre).toVar()
   const toCamSq = max(dot(toCamera, toCamera), 1e-8).toVar(), invDist = inverseSqrt(toCamSq).toVar()
   const distance = toCamSq.mul(invDist).toVar(), view = toCamera.mul(invDist).toVar()
-  const minDist = select(mist, float(4.0), select(wisp, float(3.0), select(foot, float(.55), float(1.5))))
+  const minDist = select(foot.or(footMist), float(.55), select(mist, float(4), select(wisp, float(3), float(1.5))))
   const rawVertAlpha = select(mist, b.w.sub(2), select(wisp, b.w.sub(4), b.w))
   const activeVert = distance.greaterThan(minDist).and(rawVertAlpha.greaterThan(0.001)).toVar()
   const q = uv().mul(2).sub(1).toVar()
@@ -347,7 +348,7 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
       const rawAlpha = b.w.sub(2).max(0).toVar()
       const qLenSq = q.lengthSq().toVar()
       // Skip noise, trig, and pow on near-camera/faded mist and on outer quad corners (qLen >= 1.1045 -> mistEnv == 0).
-      If(rawAlpha.greaterThan(0.001).and(vDist.greaterThan(4.0)).and(qLenSq.lessThan(1.22)), () => {
+      If(rawAlpha.greaterThan(0.001).and(vDist.greaterThan(4.0).or(footMist)).and(qLenSq.lessThan(1.22)), () => {
         const coarse = mx_fractal_noise_float(vec3(vRQ.mul(2.3).add(vec2(seed.mul(37.1), seed.mul(19.7))), ageFrac.mul(.35)), octaves, 2, .5).mul(.5).add(.5).toVar()
         const mIn = qLenSq.sqrt().add(coarse.sub(.5).mul(.35)).add(ageFrac.mul(.16)).toVar()
         If(mIn.lessThan(0.92), () => {
@@ -356,7 +357,8 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
           const mistEnv = mistBase.pow(1.8)
           const puffAlpha = mistEnv.mul(coarse.mul(.4).add(.6)).mul(.34)
           const dFade = float(1).toVar()
-          If(vDist.lessThan(10.0), () => { dFade.assign(hermite(vDist, 4.0, 1 / 6.0)) })
+          If(footMist, () => { dFade.assign(smoothstep(.55, 1.1, vDist)) })
+            .ElseIf(vDist.lessThan(10.0), () => { dFade.assign(hermite(vDist, 4.0, 1 / 6.0)) })
           const soft = softParticleDepthFactor(vSpraySoft, {
             depthTex: sprayDepthTex,
             nearFade: false,
@@ -375,23 +377,31 @@ function dropletMaterial(light: N, tint: N, lava = false, octaves = 2) {
     }).ElseIf(sheet, () => {
       // The vehicle splash's curved rim and stretched noise, on a fan narrow at the toes.
       const rise = uv().y
-      const lateral = q.x.div(rise.mul(.82).add(.18)).toVar()
+      const flare = rise.mul(float(2).sub(rise)).mul(.86).add(.14)
+      const lateral = q.x.div(flare).toVar()
       If(lateral.abs().lessThan(1), () => {
-        const n = mx_fractal_noise_float(vec3(lateral.mul(4.8).add(seed.mul(26)), rise.mul(1.8).sub(ageFrac), seed.mul(9)), octaves, 2, .5).toVar()
-        const lip = float(.85).sub(lateral.mul(lateral).mul(.24)).add(n.mul(.32)).min(.97).toVar()
-        const depth = lip.sub(rise).toVar()
-        const rim = float(1).sub(smoothstep(.01, .18, depth.abs()))
-        const film = smoothstep(-.075, .03, depth).mul(float(1).sub(smoothstep(.68, 1, lateral.abs())))
-        const threads = smoothstep(-.36, .28, n.sub(ageFrac.mul(.18)))
-        const foam = rim.max(threads.mul(.75)).toVar()
+        // Round the lip over each tear, then feather the outer quarter on all three edges.
+        const n = mx_fractal_noise_float(vec3(lateral.mul(2.6).add(seed.mul(26)), ageFrac.mul(.6), seed.mul(9)), 1, 2, .5).toVar()
+        const arch = float(1).sub(lateral.mul(lateral)).max(0).sqrt()
+        const lip = arch.mul(.35).add(.63).sub(smoothstep(-.04, .54, n).mul(.31))
+        const height = rise.div(lip).toVar()
+        const film = float(1).sub(smoothstep(.75, 1, height.max(lateral.abs())))
+        const rim = smoothstep(.42, .79, height)
+        const threads = smoothstep(-.3, .36, n.negate().sub(ageFrac.mul(.12)))
+        const foam = rim.max(threads.mul(.68)).toVar()
         const colour = mix(mix(tint, vec3(.45,.79,.93), .6), vec3(1.18,1.20,1.22), foam)
-        const alpha = film.mul(foam.mul(.76).add(.19)).mul(b.w).mul(smoothstep(0,.17,rise))
+        const alpha = film.mul(foam.mul(.73).add(.24)).mul(b.w).mul(smoothstep(0,.17,rise))
         out.assign(vec4(colour, alpha.mul(smoothstep(.55, 1.1, vDist))))
       })
     }).ElseIf(foot, () => {
-      const across = float(1).sub(smoothstep(.18, 1, q.x.abs()))
-      const along = smoothstep(0, .59, uv().y).mul(float(1).sub(smoothstep(.78, 1, uv().y)))
-      out.assign(vec4(vec3(1.18,1.20,1.22), b.w.mul(across).mul(along).mul(smoothstep(.55, 1.1, vDist))))
+      // v²(1-v) reaches its widest point one third back from the leading tip.
+      const v = uv().y
+      const width = v.mul(v).mul(float(1).sub(v)).mul(6.75).max(.001)
+      const across = float(1).sub(smoothstep(.04, 1, q.x.abs().div(width)))
+      const ends = smoothstep(0, .32, v).mul(float(1).sub(smoothstep(.88, 1, v)))
+      const glint = mix(vec3(.75, .92, 1), vec3(1.18, 1.20, 1.22), seed.mul(.45).add(v.mul(.55)))
+      const alpha = b.w.mul(across).mul(ends).mul(smoothstep(.55, 1.1, vDist))
+      out.assign(vec4(glint, alpha))
     }).ElseIf(wisp, () => {
       const rawAlpha = b.w.sub(4).max(0).toVar()
       If(rawAlpha.greaterThan(0.001).and(vDist.greaterThan(3.0)), () => {
