@@ -137,8 +137,10 @@ it('walks round the wheels, plants each step and commits to a clear leap before 
     if (t > start && act === 'trot' && body.act === 'trot') slip = Math.max(slip,Math.abs(d-(pose.stride-stride)*.55))
     closest = Math.min(closest, Math.hypot(Math.max(0, Math.abs(body.x-car.x)-car.beam),
       Math.max(0, Math.abs(body.z-car.z)-car.long)))
+    const previous = { ...other }
     leaving.update(round,file,flat,lifted ? [] : [car])
     leaving.sample(file,0,flat,t,other,look)
+    if (t > start) longest = Math.max(longest,Math.hypot(other.x-previous.x,other.y-previous.y,other.z-previous.z))
     if (body.act === 'leap' || body.act === 'dig') {
       expect(other).toEqual(body)
       lifted = true
@@ -147,15 +149,39 @@ it('walks round the wheels, plants each step and commits to a clear leap before 
     if (body.act !== act) {
       const late = new FoxPassage()
       late.update(round,file,flat,[{...car,x:car.x+flat.size}])
-      late.sample(file,0,flat,t,other,look)
-      expect(other).toEqual(body)
-      expect(look).toEqual(pose)
+      const arrived = newBody(), onArrival = newFoxPose()
+      late.sample(file,0,flat,t,arrived,onArrival)
+      expect(arrived).toEqual(body)
+      expect(onArrival).toEqual(pose)
     }
   }
   expect(landed).toBe(true)
   expect(closest).toBeGreaterThan(.45)
   expect(longest).toBeLessThan(.5)
   expect(slip).toBeLessThan(.005)
+})
+
+it('waits on the same clear prints for a late observer when two cars block the chase', () => {
+  const { plan } = iceOf(526290)
+  const round = plan.foxes[0], file = plan.files[round.file]
+  const t = file.walkUp + file.dither + file.cascade + file.walkBack - file.offset + 2*round.trot + round.stay
+  const both = [newBody(), newBody()]
+  foxAt(round,file,0,flat,t+.5,both[0],newFoxPose())
+  foxAt(round,file,1,flat,t+.5,both[1],newFoxPose())
+  const cars = [-3,3].map((dx,id) => ({id, beam:1, long:2, x:(both[0].x+both[1].x)/2+dx, y:.4, z:(both[0].z+both[1].z)/2}))
+  const first = new FoxPassage(), later = new FoxPassage()
+  first.update(round,file,flat,cars)
+  later.update(round,file,flat,cars.slice().reverse())
+  for (const i of [0,1] as const) {
+    const a = newBody(), b = newBody()
+    first.sample(file,i,flat,t,a,newFoxPose())
+    expect(a.act).toBe('wait')
+    for (const car of cars) expect(Math.hypot(a.x-car.x,a.z-car.z)).toBeGreaterThan(Math.hypot(car.beam,car.long))
+    later.sample(file,i,flat,t+3,b,newFoxPose())
+    expect(b).toEqual(a)
+    both[i] = a
+  }
+  expect(Math.hypot(both[0].x-both[1].x,both[0].z-both[1].z)).toBeGreaterThan(.45)
 })
 
 function crossing(members: LeadCrossing['members']): LeadCrossing {

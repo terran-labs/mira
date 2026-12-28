@@ -138,11 +138,32 @@ function walker() {
   return { body: newBody(), pose: newFoxPose(), last: NaN, road: undefined as FoxRound | undefined }
 }
 
+/** No gap through the cars. Pick a clear pair of prints on their own
+ * trail, independent of when a spectator first saw the blockage. */
+function waitAt(round: FoxRound, cars: Park[]) {
+  const { pts } = round.route
+  let best = Infinity, x = pts[0], z = pts[2], yaw = 0
+  for (let i=0; i<pts.length; i+=3) {
+    let gap = Infinity, face = 0
+    for (const p of cars) {
+      const dx = p.x-pts[i], dz = p.z-pts[i+2]
+      const d = Math.hypot(dx,dz) - p.radius
+      if (d < gap) { gap = d; face = Math.atan2(-dz,dx) }
+    }
+    if (gap >= 0 && gap < best) {
+      best = gap; x = pts[i]; z = pts[i+2]; yaw = face
+    }
+  }
+  if (!Number.isFinite(best)) [x,z] = seat([x,z],cars)
+  return { x, z, yaw }
+}
+
 function wait(body: IceBody, pose: FoxPose) {
   body.act = 'wait'
   body.pitch = 0
   pose.ears = .85
-  pose.gait = pose.pounce = pose.snow = pose.crouch = pose.curl = pose.playBow = 0
+  pose.stride = pose.gait = pose.pounce = pose.snow = pose.crouch = pose.curl = pose.playBow = 0
+  pose.tailLift = 0
   pose.headPitch = pose.headRoll = pose.headYaw = 0
 }
 
@@ -186,6 +207,7 @@ export class FoxPassage {
   private readonly next: Park[] = []
   private plan?: FoxRound
   private path?: FoxRound
+  private stop?: ReturnType<typeof waitAt>
 
   update(round: FoxRound, file: PenguinFile, world: IceWorld, vehicles: readonly WorldPerson[], frozen = false) {
     if (frozen && this.plan === round) return
@@ -212,6 +234,7 @@ export class FoxPassage {
     for (const car of list) cars.push({...car})
     this.plan = round
     this.path = bypass(round,file,world,cars)
+    this.stop = this.path ? undefined : waitAt(round,cars)
   }
 
   sample(file: PenguinFile, which: 0|1, world: IceWorld, t: number, body: IceBody, pose: FoxPose, draw = true) {
@@ -225,22 +248,20 @@ export class FoxPassage {
     let road = this.path
     // A driver cannot change a leap after take-off. Finish it on the
     // original patch of snow, including the push up out of the snow.
-    if (continuous && f.road && road !== f.road && (f.body.act === 'leap' || f.body.act === 'dig')) {
+    if (continuous && f.road && road !== f.road && (f.body.act === 'leap' || f.body.act === 'dig' || f.pose.snow)) {
       foxAt(f.road,file,which,world,t,body,pose)
-      if (body.act === 'leap' || body.act === 'dig') road = f.road
+      if (body.act === 'leap' || body.act === 'dig' || pose.snow) road = f.road
     }
     foxAt(road ?? this.plan!,file,which,world,t,body,pose)
-    if (!road) {
-      // No path past a row of vehicles or open water. A pair already
-      // standing clear waits there. A new arrival starts outside the row.
-      if (continuous) Object.assign(body, f.body)
-      else {
-        const safe = seat([body.x,body.z],this.parked)
-        body.x = safe[0]; body.z = safe[1]
-      }
+    if (!road && this.stop) {
+      const side = which ? FOX_SIDE : -FOX_SIDE
+      body.x = this.stop.x - file.down[1]*side
+      body.z = this.stop.z + file.down[0]*side
+      body.yaw = this.stop.yaw
       body.y = world.ground(body.x,body.z)
       wait(body,pose)
-    } else if (continuous && (road !== f.road || f.body.act === 'rejoin' || f.body.act === 'wait')) {
+    }
+    if (continuous && (road !== f.road || f.body.act === 'rejoin' || f.body.act === 'wait')) {
       join(f,body,pose,dt,this.parked,world)
     }
     if (draw) {

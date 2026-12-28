@@ -629,9 +629,10 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
       a.pose.ears = Math.max(a.pose.ears, interest)
       a.pose.headRoll += 0.3 * interest * Math.sin(shown * 1.3)
       // A few short sniffs when a wheel is within reach. Leave the ears up.
-      if (who && !a.pose.gait && !a.pose.curl) {
-        const gap = Math.hypot(who.x-a.x, who.z-a.z) - (who.hull ?? 2)
-        const sniff = Math.max(0, Math.min(1, (1.45-gap)*2)) * interest
+      const wheel = who && !a.pose.gait && !a.pose.curl && vehicles.find(v => v.id === who.id && v.beam && standing(v))
+      if (wheel) {
+        const gap = Math.hypot(wheel.x-a.x, wheel.z-a.z) - Math.hypot(wheel.beam!, wheel.long ?? 0)
+        const sniff = Math.max(0, Math.min(1, (1.3-gap)*2)) * interest
         a.pose.headPitch += (.75 + .09*Math.sin(12*shown) - a.pose.headPitch)*sniff
       }
       if (!frozen) syncField(a, FOX_FIELD, a.body.y + 0.3, dt, last, passing, true)
