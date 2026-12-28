@@ -419,7 +419,7 @@ Fog and cloud coupled (`post.cloudFogBridge`, a world setting, issue #438 stage 
 
 The Mire's night glow (`water.mireNightGlow`, issue #402, 6 December 2026; graduated to default 9 December 2026) adds no mesh, pass, render target or texture. Its light is worked out in the underwater fog node that every material already evaluates (`src/world/water/underwater.ts`) and in the existing mote batch (`src/world/water/motes.ts`), behind one uniform (`mireGlowUniforms.strength` in `src/world/water/mireGlow.ts`): the code is in those shaders at every level, so the setting, a quality change, nightfall or a dive builds nothing. With the strength at 0 (any other world, daylight, out of water, Minimal and Low) a fragment pays two uniform branches. With it on, a submerged fragment adds two screen-space derivatives and about a dozen sines for the biofilm, and a fragment seen through the water adds six exponentials for the algal bands, the mist and underside terms, and a loop over the four nearest vents. Its frame cost has not been measured on a quiet machine or on the reference phone.
 
-A base's night lighting (`bases.nightLights`, issue #542, 23 December 2026, `src/world/architecture/baseNight.ts`) adds no light source, mesh, draw, pass, render target, texture or material. Landing lights, the beacon and warm glass are emissive terms in the two shared base materials, behind one uniform, so the setting, a quality change or nightfall builds nothing. By day, with the setting at 0, and at Minimal a base fragment pays one uniform comparison. After dusk a solid fragment adds three smoothsteps, two sines, one cosine, one power and two square roots; a glass fragment adds one sine. Its frame cost has not been measured.
+A base's night lighting (`bases.nightLights`, issue #542, 23 December 2026, `src/world/architecture/baseNight.ts`) adds no light source, mesh, draw, pass, render target, texture or material. Landing lights, the beacon and warm glass are emissive terms in the two shared base materials, behind one uniform, so the setting, a quality change or nightfall builds nothing. By day, with the setting at 0, and at Minimal a base fragment pays one uniform comparison. After dusk a solid fragment adds three smoothsteps, two sines, one cosine, one power and two square roots; a glass fragment adds one sine. The build-in sweep on a piece a player places (`build.arrival`, `src/world/architecture/baseArrival.ts`) is a branch of the same two materials: one comparison at rest, and for two and a half seconds on the one base being built, five smoothsteps and one square root. Neither has had its frame cost measured.
 
 The frame-rate cap, the render-scale axis and the thermal guard:
 
@@ -971,6 +971,9 @@ bundle and a bitmap is a separate request and megabytes on a phone. What the bui
   into the page for the loading bar, and the build fails if the emitted files do not add up to
   it. The physics WebAssembly, dynamically imported chunks, worklets and workers are outside it
   and load behind the lobby.
+- **One terrain generator ships in the worker** (#1483). Planets, Atmosphere and Space Bases
+  start their own instances of the game’s terrain worker. Only a laboratory request loads
+  the extra terrain passes from `assets/lab/`. The game fetches one file for the worker.
 - **Third-party code is split under half a megabyte a file** (`vite.config.ts`: the `three`
   and `vendor` groups, `maxSize` 480,000 bytes), so the loading bar counts files as they
   finish; the game's own code stays one file because its circular imports ran in the wrong
@@ -1130,6 +1133,3 @@ This is a living document under the policy in `AGENTS.md` (Living documents). It
 - **How to tell it has drifted.** `node tools/living-docs.mjs report` lists the commits that
   touched the files this document describes since it was last edited.
 - **Review line.** Change "Last reviewed" only after reading the whole document against the code.
-- **One terrain generator ships in the worker** (#1483). Planets, Atmosphere and Space Bases
-  start their own instances of the game’s terrain worker. Only a laboratory request loads
-  the extra terrain passes from `assets/lab/`. The game fetches one file for the worker.

@@ -506,9 +506,11 @@ describe('a link to an animal', () => {
                 const trodden = from ? Math.min(...Array.from({ length: 22 }, (_, t) => ask(now + 11 + t)!).flatMap(at => [at, ...at.herd ?? []]).map(one => wrapDistance(one.x, one.z, from.x, from.z, size))) : 0
                 // Nor is a place kept from where it is out of sight by now: under the cover they go to one with a picture.
                 const unseen = /out of sight/.test(car?.note ?? '') && !!car?.pose
+                // Nor one out of a lens's range with no picture to lose, for a nearer: 50 to 57 m from Mire 562949's capybaras, for 23 to 35 m (#542).
+                const nearer = !!car && !!from && !from.pose && wrapDistance(car.x, car.z, car.animal.x, car.animal.z, size) < wrapDistance(from.x, from.z, car.animal.x, car.animal.z, size)
                 asked++
-                if (far > .5 && unseen) lost++
-                if (far > .5 && trodden >= 3.4 && !unseen) wrong.push(`${say}: visitor ${slot} went ${far.toFixed(1)} m from a place that was still clear, ${wrapDistance(from!.x, from!.z, car!.animal.x, car!.animal.z, size).toFixed(1)} m from the animal, ${from!.pose ? 'with' : 'without'} a picture, to ${car!.pose ? 'one' : 'none'}; ${near(from!)}, ${trodden.toFixed(1)} m soon`)
+                if (far > .5 && (unseen || nearer)) lost++
+                if (far > .5 && trodden >= 3.4 && !unseen && !nearer) wrong.push(`${say}: visitor ${slot} went ${far.toFixed(1)} m from a place that was still clear, ${wrapDistance(from!.x, from!.z, car!.animal.x, car!.animal.z, size).toFixed(1)} m from the animal, ${from!.pose ? 'with' : 'without'} a picture, to ${car!.pose ? 'one' : 'none'}; ${near(from!)}, ${trodden.toFixed(1)} m soon`)
               }
               if (!cars[0]) continue
               // Two who know of the first one, and not of each other.
@@ -521,8 +523,8 @@ describe('a link to an animal', () => {
         } finally { fauna?.dispose() }
       }
       expect(wrong.slice(0, 30), `${wrong.length} faults`).toEqual([])
-      console.log('[meet any] moved as the cover lifts, for a picture', lost, 'of', asked)
-      expect(lost, `of ${asked} moved for a picture`).toBeLessThan(asked / 20)
+      console.log('[meet any] moved as the cover lifts, for a picture or a nearer place', lost, 'of', asked)
+      expect(lost, `of ${asked} moved for a picture or a nearer place`).toBeLessThan(asked / 20)
     } finally { sunTimeOfDay.value = hour; sunDayEpoch.value = epoch }
   }, 120_000)
 

@@ -26,7 +26,7 @@ import { animateManatee, CIRCUIT, poolTraffic, swim, swimmer, SWIM_SPEED } from 
 import type { WorldPerson } from '../../src/world/people'
 import { poolSteps } from '../../src/world/creatures/mireFauna/manateeSite'
 import { plantBedSteps } from '../../src/world/creatures/waft/plant'
-import { planGarden } from '../../src/world/creatures/waft/route'
+import { gardenRoute, planGarden } from '../../src/world/creatures/waft/route'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planetRecipes'
 import { buildGrottoLayout } from '../../src/world/terrain/Grottos'
@@ -96,7 +96,8 @@ function marsh(seed: number) {
   const garden = { layout: () => wild, plantGarden: () => true, tend() {}, lantern() {} }
   const ctx = { data, sampler, arrival: new Arrival(data, sampler), game: {} as Game, liquidHeightAt: level,
     grove: { waterAt: level, grottos: wild }, garden }
-  const waft = drain(plantBedSteps(ctx, wild)) ?? planGarden(seed, settings.look, wild, ground, level)
+  const bed = drain(plantBedSteps(ctx, wild))
+  const waft = bed ? gardenRoute(seed, settings.look, bed, ground, level) : planGarden(seed, settings.look, wild, ground, level)
   return { ctx, ground, waft }
 }
 

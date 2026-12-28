@@ -251,7 +251,7 @@ it('stretches the skin above a sloping bank and keeps each singer planted', () =
   let lift = 0
   const ground = (x: number, z: number) => lift + .12*x + .024*(x*x + z*z)
   const grove = createGrove(scene,terrain('swamp'),()=>0,[],undefined,undefined,{
-    sites: [], lobes: [], enabled: true, searchMs: 0, circles: [{kind:'reef', x:0, y:0, z:0, ground}],
+    sites: [], lobes: [], laid: { plants: [], lobes: [] }, enabled: true, searchMs: 0, circles: [{kind:'reef', x:0, y:0, z:0, ground}],
   })!
   const {cast,stages,concert} = grove.geckos
   const stage = stages[0]

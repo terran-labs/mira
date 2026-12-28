@@ -1,8 +1,10 @@
+import { worldLavaAltitude } from '../../../../shared/params'
 import { wrapDelta } from '../../../../shared/wrap'
 import { SPAWN_FLAT_RADIUS, type TerrainData } from '../../terrain/generate'
 import { lavaSurfaceAt } from '../../terrain/lava'
 import { hash2 } from '../../terrain/noise'
 import { ROAD_FLAT_HALF } from '../../terrain/roadConstants'
+import type { HomeRecipe } from '../home'
 import type { WorldFaunaContext } from '../worldFauna'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 
@@ -69,6 +71,7 @@ export function planDrylands(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | '
 
   /** How uneven a site is, or nothing where the four could not live or it rises more than `steep`. */
   function lie(x: number, z: number, steep = GENTLE, inView = false): { grade: number; floor: number } | undefined {
+    sampler.note(x,z)
     if (!safe(x,z,inView)) return
     const y = sampler.heightAt(x,z)
     if (!Number.isFinite(y) || y <= sea+2) return
@@ -119,4 +122,11 @@ export function planDrylands(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | '
     if (best && (score < .002 || (radius === 190 && from === ctx.arrival))) return best
   }
   return best
+}
+
+/** Where they live, in a world somebody may have shaped (home.ts). */
+export const DRYLAND_HOME: HomeRecipe<DrylandPlan> = {
+  family: 'drylands',
+  plan: ctx => planDrylands(ctx, worldLavaAltitude.value),
+  stands: ({ x, z }, untouched) => untouched(x, z, CLEARING + 2),
 }

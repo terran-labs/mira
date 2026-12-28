@@ -40,6 +40,7 @@ import type { TerrainData } from './generate'
 import { hasMarineEcosystem } from './worldTraits'
 import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 import { lavaSurfaceAt } from './lava'
+import { laidOnce } from './madeGround'
 import { hash2, subSeed } from './noise'
 import {
   CRAB_RADIUS, DANCE_WINDOW_S, FOLLOW_RATE, buildCrabRoute, crabPlace, danceAt, danceFloor, dancePose, limitCrabLead, walkPlan,
@@ -148,6 +149,8 @@ export interface SpaceCrabColonies {
   routes: CrabRoute[]
   colonySeeds: number[]
   members: number[]
+  /** Which of the places tried each colony settled at. */
+  beaches?: readonly { i: number; crabs: readonly number[] }[]
 }
 
 export interface SpaceCrabAgent {
@@ -311,8 +314,14 @@ export function buildSpaceCrabColonies(
     return b ? { seaX: Math.sin(b.yaw), seaZ: Math.cos(b.yaw) } : null
   }
 
-  // Scan candidate shoreline coves deterministically across the world tile.
-  for (let i = 0; i < 3600 && out.length < maxCrabs; i++) {
+  // Scan candidate shoreline coves deterministically across the world tile. On a shaped world the
+  // coves are those the made world chose (madeGround.ts), each laid again on its beach as it now is:
+  // a new beach dug on one shore would otherwise deal every colony after it afresh (#542). Each keeps
+  // the crabs it had there: a crab lost on one shore leaves no room under the limit for one on another.
+  const beaches: { i: number; crabs: number[] }[] = []
+  const chosen = data.made && (laidOnce(sampler, `crabs ${sea} ${seaKind} ${maxCrabs}`, () => buildSpaceCrabColonies(data.made!, sea, seaKind, maxCrabs)).beaches ?? [])
+  for (let k = 0; k < (chosen?.length ?? 3600) && out.length < maxCrabs; k++) {
+    const i = chosen ? chosen[k].i : k
     const x = (unit(hash2(i, 0, seed)) - 0.5) * size
     const z = (unit(hash2(i, 1, seed)) - 0.5) * size
     const spot = isBeachSpot(x, z)
@@ -332,10 +341,14 @@ export function buildSpaceCrabColonies(
     colonies.push({ x, z })
     routes.push(route)
     colonySeeds.push(subSeed(seed, 50000 + i))
+    const crabs: number[] = []
+    beaches.push({ i, crabs })
     members.push(0)
 
     const groupCount = 2 + (hash2(i, 2, seed) % 3) // 2..4 crabs per beach cove
+    const mayStand = chosen && chosen[k].crabs
     for (let k = 0; k < groupCount && out.length < maxCrabs; k++) {
+      if (mayStand && !mayStand.includes(k)) continue
       let cx: number
       let cz: number
       let subSpot: { y: number; yaw: number } | null
@@ -361,6 +374,7 @@ export function buildSpaceCrabColonies(
       if (clash) continue
 
       const crabSeed = subSeed(seed, i * 13 + k + 1)
+      crabs.push(k)
       out.push({
         homeX: cx,
         homeZ: cz,
@@ -381,7 +395,7 @@ export function buildSpaceCrabColonies(
     route.places ??= []
     route.places.push(crabPlace(route, home, out, size))
   }
-  return { seeds: out, routes, colonySeeds, members }
+  return { seeds: out, routes, colonySeeds, members, beaches }
 }
 
 /** Create initialized mutable crab agents from a deterministic beach layout. */

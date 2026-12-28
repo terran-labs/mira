@@ -5,6 +5,9 @@
  * main thread's. One request at a time, answered with the arrays transferred. A world's caves follow
  * its ground (#904).
  */
+import type { SculptStamp } from './sculpt'
+import type { KeepOut, ScatterStamp } from './scatter'
+import { parsePaths, hasPaths, type PathTuning } from './playerPaths'
 import '../../core/clientDefaults'
 import type { LabTerrainRequest } from '../../dev/theLab/planetWorkerClient'
 import type { ParamValue } from '../../../shared/params'
@@ -33,8 +36,9 @@ interface PlanetMapRequest {
 /**
  * `rtinLevels`: also build the far RTIN chunks at these levels from the new heights (#762).
  * `caves`: also mesh the caves, once the ground is sent, under this number (caves/caveWorkerJob.ts, #904).
+ * The rest is what a player made by hand (#542); `made`: send the unshaped world too.
  */
-interface Request { kind?: undefined; key: string; seed: number; settings: TerrainSettings; rtinLevels?: number[]; caves?: number }
+interface Request { kind?: undefined; key: string; seed: number; settings: TerrainSettings; rtinLevels?: number[]; caves?: number; sculpt?: SculptStamp[]; paths?: unknown; pathTuning?: PathTuning; scatter?: ScatterStamp[]; scatterKeepOut?: KeepOut[]; made?: boolean }
 const scope = self as unknown as { onmessage: ((event: MessageEvent<Request | LabTerrainRequest | RtinRequest | PlanetMapRequest | CavesFromPage | CavesOver | CaveFull>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
 const caveJob = new CaveJob((message, transfer) => scope.postMessage(message, transfer))
 scope.onmessage = event => {
@@ -73,7 +77,8 @@ scope.onmessage = event => {
     }
     return
   }
-  const { key, seed, settings, rtinLevels, caves } = event.data
+  const { key, seed, settings, rtinLevels, caves, sculpt, pathTuning, scatter, scatterKeepOut } = event.data
+  const paths = parsePaths(event.data.paths)
   // Another world is wanted: the caves of the last one are not.
   caveJob.end()
   try {
@@ -82,7 +87,9 @@ scope.onmessage = event => {
     const working = (stage: string) => scope.postMessage({ key, progress: stage })
     // The first word before any work: this worker runs (firstWorld.ts).
     working('started')
-    const data = generateTerrain(seed, settings, { onPass: working })
+    const data = generateTerrain(seed, settings, { onPass: working, ...(sculpt?.length ? { sculpt } : {}), ...(hasPaths(paths) ? { paths, pathTuning } : {}), ...(scatter?.length ? { scatter } : {}), ...(scatterKeepOut?.length ? { scatterKeepOut } : {}), made: event.data.made === true })
+    // The unshaped world gets the same last touches as the shaped one, and goes with it.
+    if (data.made) { sealSeam(data.made); applyRealHoleOpenings(data.made) }
     const seam = sealSeam(data)
     const holeState = applyRealHoleOpenings(data)
     const realHoles = holeState ? serializeRealHoleState(holeState) : null
@@ -95,9 +102,12 @@ scope.onmessage = event => {
     if (rtinLevels?.length) {
       try { rtin = buildRtinChunks(data, rtinLevels, insetHoleCells(data)) } catch (error) { console.warn('Far terrain build failed in the worker', error) }
     }
-    const transfer: Transferable[] = [data.heights.buffer, data.volcanic.buffer, data.roadDist.buffer, data.trees.buffer]
-    if (data.treeOriginalSlots) transfer.push(data.treeOriginalSlots.buffer)
-    if (data.treePlan) transfer.push(data.treePlan.buffer)
+    const transfer: Transferable[] = []
+    for (const world of data.made ? [data, data.made] : [data]) {
+      transfer.push(world.heights.buffer, world.volcanic.buffer, world.roadDist.buffer, world.trees.buffer)
+      if (world.treeOriginalSlots) transfer.push(world.treeOriginalSlots.buffer)
+      if (world.treePlan) transfer.push(world.treePlan.buffer)
+    }
     if (realHoles) transfer.push(...realHoleTransfers(realHoles))
     if (rtin) transfer.push(...rtinTransfers(rtin))
     const forCaves = caves !== undefined && data.caverns?.length ? keepForCaves(data) : null

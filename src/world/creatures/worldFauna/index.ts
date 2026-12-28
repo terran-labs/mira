@@ -25,13 +25,16 @@ import {
 import { CreatureShieldVisual } from '../shieldVisual'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import type { TerrainData } from '../../terrain/generate'
-import type { Grottos } from '../../terrain/Grottos'
+import type { Grottos, GrottoSite } from '../../terrain/Grottos'
 import type { TerrainMaterial } from '../../terrain/material'
 import type { HeightSampler } from '../../terrain/sampler'
+import type { Circle } from '../../terrain/mireFlora/geckoSites'
+import type { MirePlants } from '../../terrain/mireFlora/planting'
 import type { LavaBankField } from '../../terrain/lavaBanks'
 import type { LeadPlan } from '../../terrain/seaLeads'
 import type { WorldPlant } from '../plantClearance'
 import { sierraBasinFrame } from '../../terrain/glacialBasinFrame'
+import { madeWorld, type WaterIn } from '../../terrain/madeGround'
 import { alpineRevision } from '../../terrain/settings'
 import { hasAlpineFaunaHabitat, hasGlacialBasin, usesGlacialBasinPasses } from '../../terrain/worldTraits'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
@@ -41,6 +44,7 @@ import { CREATURE_SOUND_HOOVES, CREATURE_SOUND_LOON, LOON_SLOT_SECONDS, emitCrea
 import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import { joint, materials, randomStream, scenery, type Ground } from './sculpt'
 import { FaunaBatch } from './batch'
+import { keepsake } from '../keepsakes'
 import { faunaDetail, faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
 import { muleDeerSteps, type DeerLook } from './deer'
@@ -75,7 +79,7 @@ export {
 /** Maximum rise or fall from the waterline during the surface stroke, in metres. */
 export const BEAVER_SWIM_BOB = .007
 
-function wake(root: THREE.Group, mobile: boolean) {
+function wake(root: THREE.Group, mobile: boolean, whose: string) {
   const points: number[] = [], indices: number[] = [], colors: number[] = []
   for (const side of [-1,1]) {
     for (let ridge = 0; ridge < 3; ridge++) {
@@ -97,9 +101,9 @@ function wake(root: THREE.Group, mobile: boolean) {
   geometry.setAttribute('position',new THREE.Float32BufferAttribute(points,3))
   geometry.setAttribute('color',new THREE.Float32BufferAttribute(colors,4))
   geometry.setIndex(indices)
-  const ripple = new THREE.Mesh(geometry,scenery(new THREE.MeshBasicNodeMaterial({
+  const ripple = new THREE.Mesh(geometry,keepsake(`wake of the ${whose}`, () => scenery(new THREE.MeshBasicNodeMaterial({
     transparent:true, depthWrite:false, vertexColors:true, side:THREE.DoubleSide,
-  }),mobile))
+  }),mobile)))
   ripple.name = 'Water wake'
   ripple.material.forceSinglePass = true
   ripple.renderOrder = 3
@@ -309,12 +313,22 @@ export interface WorldFaunaContext {
   lakeHabitat?: FreshwaterHabitatAnchors
   /** The first view of the world, for a family that could live in it (#863). `createCast` sets it. */
   arrival?: Arrival
-  /** What the marsh grove is planted by, for animals that live on its plants (mireFauna). */
-  grove?: { geckos?: () => readonly import('../../terrain/mireFlora/geckoSites').Circle[] | undefined; waterAt: Ground; grottos: readonly { x: number; z: number }[] }
+  /**
+   * The marsh grove, for animals that live on its plants or plan round it. `grottos`: where they were laid (Grottos.laid).
+   * `plants`, `lobes`: the giants as they stand; without them they are planted afresh by `waterAt`.
+   * `geckos`: where the bands play now, once the grove has found them.
+   */
+  grove?: {
+    grottos: readonly GrottoSite[]; waterAt: WaterIn
+    plants?: MirePlants['plants']; lobes?: MirePlants['lobes']
+    geckos?: () => readonly Circle[] | undefined
+  }
   /** The Waft need individual caps, changes of layout and a way to light the ones they tend. */
-  garden?: Pick<Grottos, 'layout' | 'tend' | 'lantern'> & Partial<Pick<Grottos, 'plantGarden'>>
+  garden?: Pick<Grottos, 'layout' | 'tend' | 'lantern'> & Partial<Pick<Grottos, 'plantGarden' | 'laid'>>
   /** All planned plants before any client chooses what to draw. */
   plants?: readonly WorldPlant[]
+  /** The same plants, and the ground free of them, as the world was made, where somebody may shape it: homes are chosen among these (home.ts). */
+  asMade?: Pick<WorldFaunaContext, 'grove' | 'plants' | 'clear'>
   /** The open leads in a frozen sea (#892), planned before the animals. */
   leads?: LeadPlan | null
   /** The terrain's own look, for what an animal builds out of the ground. Labs and tests have none. */
@@ -378,7 +392,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   const seed = worldSeed.value
   const group = joint(scene,'Sierra wildlife')
   freezeMatrix(group)
-  const palette = materials(mobile)
+  const palette = keepsake('coat', () => materials(mobile))
   partial.drop = () => { group.removeFromParent(); palette.dispose() }
   yield
   // Every sculpted part of every animal goes into one shared draw per material.
@@ -386,9 +400,11 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   // Keep the plans and registry available during entry. Only construction
   // and fitting wait for the covered shader work, or for play if it timed out.
   const sculpts: Generator<SliceStep,void>[] = []
-  function later<T>(steps:Generator<SliceStep,T>) {
+  const shapes: string[] = []
+  function later<T>(shape: string, steps: () => Generator<SliceStep,T>) {
     let result: T
-    sculpts.push((function* () { result = yield* steps })())
+    shapes.push(shape)
+    sculpts.push((function* () { result = yield* batch.alikeSteps(shape, steps) })())
     return () => result
   }
   const ctx = { mobile, palette, batch, random:randomStream(seed ^ 0x72beaf) }
@@ -402,9 +418,9 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     : (frameWaterY !== undefined && Number.isFinite(frameWaterY) ? frameWaterY : 0)
   // The deer family: one plan for the world, the same in every client, sampled on the room clock.
   const pad = padKeepOut(frame)
-  const shadeMaterial = scenery(new THREE.MeshBasicNodeMaterial({
+  const shadeMaterial = keepsake('shade', () => scenery(new THREE.MeshBasicNodeMaterial({
     vertexColors:true, transparent:true, depthWrite:false, polygonOffset:true, polygonOffsetFactor:-2,
-  }),mobile)
+  }),mobile))
   // Fit shields on a level bank. At play time the muzzle and hooves follow the lake terrain.
   let fitting: number | undefined
   const deerGround: Ground = (x, z) => fitting ?? ground(x, z)
@@ -428,8 +444,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     const root = joint(group,name)
     root.position.set(member.x, land(member.x, member.z), member.z)
     root.scale.setScalar(member.spec.scale)
-    const {rig,animate} = yield* muleDeerSteps({...ctx,random:randomStream(seed ^ salt)},root,kind,
-      member.spec.species.legs,trunkHeight(member),deerGround)
+    const {rig,animate} = yield* batch.alikeSteps(`${name} ${seed}`, () => muleDeerSteps({...ctx,random:randomStream(seed ^ salt)},root,kind,
+      member.spec.species.legs,trunkHeight(member),deerGround))
     const patch = new THREE.Mesh(shade,shadeMaterial)
     patch.name = 'Deer shade'
     patch.position.y = .012
@@ -486,11 +502,11 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       root.scale.setScalar(member.spec.scale)
       const shaped = {...ctx,random:randomStream(seed ^ salt)}
       const legs = member.spec.species.legs, hips = trunkHeight(member)
-      const model = later((function* () {
+      const model = later(`${name} ${seed}`, function* () {
         if (kind === 'beaver') return yield* beaverBody(shaped,root,false)
         return kind === 'chipmunk' ? chipmunk(shaped,root,legs,hips)
           : cottontail(shaped,root,kind === 'kit',legs,hips)
-      })())
+      })
       const patch = new THREE.Mesh(shade,shadeMaterial)
       patch.name = `${name} shade`
       patch.position.y = .006
@@ -520,7 +536,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   /** The loon's last call slot considered (creatureSounds.ts); NaN until the first frame in view. */
   let loonSlot = Number.NaN
   const lane = swimHome(land, frame, lakeWaterY)
-  const freshwater = resolveFreshwaterHabitat(land, frame, lane, lakeHabitat)
+  const freshwater = resolveFreshwaterHabitat(land, frame, lane, lakeHabitat, wrapSize)
   const surface: Ground = (x, z) => {
     const y = water?.(x, z)
     return y !== undefined && Number.isFinite(y) && y > lakeWaterY - 2 ? y : lakeWaterY
@@ -534,13 +550,13 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     const root = joint(group,name,lane.x,lakeWaterY,lane.z)
     const swimmer = joint(root,'Swimming pose',0,-.293-BEAVER_RISE,0)
     swimmer.rotation.z = .19
-    const model = later(beaverBody(ctx,swimmer,true))
+    const model = later(`${name} ${seed}`, () => beaverBody(ctx,swimmer,true))
     const swim = (t: number, alert: number, turn: number, pace: number) => {
       const beaver = model()
       beaver.animate(t,{ alert,turn,pace,feed:0,rest:0,stride:0 })
       beaver.paddle(t,pace,1)
     }
-    const trail = wake(root,mobile)
+    const trail = wake(root,mobile,name)
     ripples.push(trail)
     const pose = newCreaturePose(0), member = swimPlan.groups[0].members[0]
     const cruise = member.spec.species.walk.speed*member.spec.scale
@@ -618,7 +634,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   // belly-up back-floating on the surface, and curious underwater curves past diving vehicles.
   if (freshwater.otterHome) {
     const otterHome = freshwater.otterHome
-    const otterLog = freshwater.sunkenLogs[0]
+    const otterLog = freshwater.otterLog
     const otterSpecs = [
       ['River otter', 1.0, 0, 0x710a3],
       ['Young river otter', 0.84, 15.5, 0x710b9],
@@ -627,7 +643,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       const root = joint(group, name, otterHome.x, lakeWaterY - 1.0, otterHome.z)
       const body = joint(root, `${name} pose`)
       yield
-      const drive = later(riverOtterSteps({ ...ctx, random: randomStream(seed ^ salt) }, body, scale))
+      const drive = later(`${name} ${seed}`, () => riverOtterSteps({ ...ctx, random: randomStream(seed ^ salt) }, body, scale))
       const aPose = newAquaticPose()
       const look: FreshwaterLook = { pace: 0.7, submerged: 1, rest: 0, play: 0, curiosity: 0, turn: 0 }
       const passage = new ValleyPassage(dxW,SWIM)
@@ -734,7 +750,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     for (const [name, scale, phaseOffset, salt, usesPrimaryBask] of turtleSpecs) {
       const root = joint(group, name, glide.x, lakeWaterY - 0.8, glide.z)
       const body = joint(root, `${name} pose`)
-      const drive = pondTurtle({ ...ctx, random: randomStream(seed ^ salt) }, body, scale)
+      const drive = batch.alike(`${name} ${seed}`, () => pondTurtle({ ...ctx, random: randomStream(seed ^ salt) }, body, scale))
       const aPose = newAquaticPose()
       const look: FreshwaterLook = { pace: 0.5, submerged: 1, rest: 0, play: 0, curiosity: 0, turn: 0 }
       const myBask = usesPrimaryBask ? bask : (bask ? {
@@ -773,8 +789,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     const loonHome = freshwater.loonHome
     const root = joint(group, 'Common loon', loonHome.x, lakeWaterY, loonHome.z)
     const body = joint(root, 'Common loon pose')
-    const drive = divingLoon({ ...ctx, random: randomStream(seed ^ 0x931f5) }, body)
-    const loonTrail = wake(root, mobile)
+    const drive = batch.alike(`Common loon ${seed}`, () => divingLoon({ ...ctx, random: randomStream(seed ^ 0x931f5) }, body))
+    const loonTrail = wake(root, mobile, 'common loon')
     ripples.push(loonTrail)
     const aPose = newAquaticPose()
     const look: FreshwaterLook = { pace: 0.5, submerged: 0, rest: 0, play: 0, curiosity: 0, turn: 0 }
@@ -818,6 +834,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     markStaticCurveTree(group)
     ready = true
   })())
+  // Made again after a brush stroke (#542), it wears the shapes it had: nobody is to see the valley without its animals.
+  const worn = batch.expect(shapes)
   // Pre-seed a small pool of real CreatureShieldVisual meshes (up to 2 idle) and warm the primary
   // one behind entry cover so bumping any animal never triggers a live NodeBuilder build (#408).
   const MAX_POOLED_CREATURE_SHIELDS = 2
@@ -1662,9 +1680,17 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     shown = Number.NaN
   }
   // Tools without a loading cover expect to leave with fully posed animals.
-  if (!warming) yield* bodies.steps()
+  if (!warming || worn) yield* bodies.steps()
   update(0)
   return { update, dispose, creatures: plan, smallCreatures: smallPlan, freshwater }
+}
+
+/**
+ * Where a world's herds and small residents are at home. On the world as it was made (#542): the shore is
+ * found by walking the ground, and a hollow dug on the way moved every one of them.
+ */
+export function faunaFrameOf(data: TerrainData, sampler: HeightSampler): FaunaFrame {
+  return usesGlacialBasinPasses(data) ? sierraBasinFrame(data) : multiLakeFaunaFrame(data.made ?? data, madeWorld(sampler))
 }
 
 /** Alpine valley deer herd & lakeside residents recipe for `createWorldFauna`. */
@@ -1681,7 +1707,7 @@ export const ALPINE_FAUNA_RECIPE: WorldFaunaRecipe = {
       ctx.liquidHeightAt,
       hasGlacialBasin(ctx.data),
       ctx.clear,
-      basin ? sierraBasinFrame(ctx.data) : multiLakeFaunaFrame(ctx.data, ctx.sampler),
+      faunaFrameOf(ctx.data, ctx.sampler),
       basin ? worldFaunaCover(ctx.sampler) : undefined,
       ctx.lakeHabitat,
       ctx.data.size,

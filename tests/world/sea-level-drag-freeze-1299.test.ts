@@ -27,7 +27,7 @@ function maps(frozen: boolean) {
   const terrain = Object.assign(Object.create(ProceduralTerrain.prototype), {
     data: { size: 2048, settings: { look: 1, kind: 1, dry: 0, snowLine: 2 }, layout: { summitHeight: 10 },
       roadDist: [], lava: { rivers: [], pools: [], lake: null } },
-    sampler: { heightAt: () => -10 }, version: 1, leads, iceTop: frozen ? 0 : -Infinity,
+    sampler: { heightAt: () => -10 }, version: 1, mapHold: -1, leads, iceTop: frozen ? 0 : -Infinity,
     waterRivers, heightAt: () => -10, viewHeightAt: undefined, liquidKindAt: undefined, summit: undefined,
   })
   const image = { width: 64, height: 64, data: new Uint8Array(64 * 64 * 4) }
@@ -39,7 +39,7 @@ function maps(frozen: boolean) {
   const ctx = { createImageData: vi.fn(() => ({ data: new Uint8ClampedArray(pixels * pixels * 4) })), putImageData() {} }
   const mini = Object.assign(Object.create(Minimap.prototype), {
     terrain, pixels, element: { dataset: {} }, base: { getContext: () => ctx }, cutaways: { prepare() {} },
-    draw() {}, placeNorth() {}, keyChecked: 0, baked: 0,
+    draw() {}, placeNorth() {}, keyChecked: 0, baked: 0, bakes: 0,
   }) as Minimap
   // Give every call a chance to pass the minimap's redraw throttle.
   let drawTime = performance.now()

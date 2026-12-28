@@ -73,6 +73,8 @@ export function findWhaleSite(data: TerrainData, sea: SwimSea, length: number): 
 export function* findWhaleSiteSteps(data: TerrainData, sea: SwimSea, length: number): Generator<SliceStep, WhaleSite | null> {
   if (!data.layout.spawns.length || !Number.isFinite(sea.sea) || !(length > 0)) return null
   const start = materializationPointOf(new HeightSampler(data))
+  // Worked out where it is read: once, so that a sea that moves during the search turns nothing halfway.
+  const { heading } = start
   const side = rng(subSeed(data.seed, 10890))() < .5 ? -1 : 1
   const half = data.size / 2
   function* ring(r: number) {
@@ -80,7 +82,7 @@ export function* findWhaleSiteSteps(data: TerrainData, sea: SwimSea, length: num
     for (let i = 0; i < n; i++) {
       if (i % 32 === 0) yield
       const step = (i % 2 === 1 ? 1 : -1) * Math.ceil(i / 2) * side
-      const angle = start.heading + step * 2 * Math.PI / n
+      const angle = heading + step * 2 * Math.PI / n
       const dx = -r * Math.sin(angle), dz = -r * Math.cos(angle)
       if (Math.abs(dx) > half || Math.abs(dz) > half) continue
       const x = wrapCoord(start.x + dx, data.size), z = wrapCoord(start.z + dz, data.size)
