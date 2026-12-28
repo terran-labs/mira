@@ -668,6 +668,8 @@ export class PortalGun implements System {
       else pair.b = created
     }
     this.updatePairLinks(pair)
+    // Either end can be the exit. Start on placement, including a guest's first end.
+    this.hooks.terrain().preparePortalCave?.(pose.p[0], pose.p[1], pose.p[2])
     this.syncWorldTransforms()
 
     const vehicle = this.hooks.localVehicle()

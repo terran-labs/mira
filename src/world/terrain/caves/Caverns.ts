@@ -31,6 +31,7 @@ import { wrapDelta } from '../../../../shared/wrap'
 import type { TerrainMaterial } from '../material'
 import type { GroundTiles } from '../groundTiles'
 import { cavernStands } from './cavernStands'
+import { nearOneCavern } from './cavernLayout'
 import type { HeightSampler } from '../sampler'
 import { worldSpringCaveGlow } from '../springCaveLayout'
 import { smoothstep } from '../noise'
@@ -242,6 +243,7 @@ interface CavernLevel {
 
 interface CavernEntry {
   placement: CavernPlacement
+  portalApproach?: boolean
   /** Full-detail (1 m) level, built lazily on approach when `lazyNear` is true. */
   near: CavernLevel | null
   /** Far (2 m) level, always built at `rebuild()` so covered warmup warms both materials. */
@@ -1146,6 +1148,7 @@ export class Caverns implements System {
     }
     this.group.add(near.ground, near.rock)
     entry.near = near
+    entry.portalApproach = false
     entry.lastUsedTick = ++this.nearTouchSeq
     // Lazily materialize procedural interior wonders sharing the precompiled cave-finds pipeline (#805).
     if (wonders) {
@@ -1518,6 +1521,18 @@ export class Caverns implements System {
     return waitForHalls(this.sampler.data, this.fromWorker, this.entries, px, pz, 2000)
   }
 
+  /** A linked exit is a possible approach even when the car is on the far side of the planet.
+   * Use the normal sliced build and its worker request. Never move the driver's collision ring. */
+  preparePortalCave(x: number, y: number, z: number): void {
+    if (!this.fromWorker) return
+    for (const e of this.entries) {
+      if (e.near || !nearOneCavern(this.sampler.data, e.placement, x, z, 0, y)) continue
+      e.portalApproach = true
+      this.hasDeferredNear = true
+      break
+    }
+  }
+
   /** Prepare solid arrival colliders and finish a nearby Yeti sanctuary before cover lifts (#1424). */
   prepareArrival(px: number, pz: number): void {
     if (!Number.isFinite(px + pz)) return
@@ -1650,6 +1665,8 @@ export class Caverns implements System {
         } else if (dSq <= (entry.nearBuildD + keep) ** 2 && this.canEvictFor(out, px, pz, movers)) {
           eligible = true
           playerRange = true
+        } else if (entry.portalApproach && this.fromWorker) {
+          eligible = this.canEvictFor(out, px, pz, movers)
         }
         if (movers && moverCount > 0) {
           const moverR = c.clearRadius + MOVER_BUILD_MARGIN + keep
