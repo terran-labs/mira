@@ -12,7 +12,11 @@ export function installShaderProbe(w = window) {
     for (const row of rows) row.pipelineId = pipelineIds.get(pipeline)
   }
   const openings = []
-  let current, discovery, last, opening, world, lastDraw, heldRequests
+  let current, discovery, last, opening, world, replay, mismatch
+  function incompatible(key) {
+    mismatch = new Error('Shader probe does not fit this game: missing or incompatible ' + key)
+    throw mismatch
+  }
   function exposed() {
     const { game, shell } = w.mira ?? {}
     if (!shell || (['loading', 'second world'].includes(w.__phase) && (!shell.playing || shell.transitioning))) return false
@@ -55,18 +59,21 @@ export function installShaderProbe(w = window) {
     }
     return event
   }
-  function watch(rows, ro, promises, held = false) {
+  function watch(rows, ro, promises, deferred) {
     const object = ro?.object
     const outer = compiling.get(object)
     const batch = { object, pipeline: ro?.pipeline }
     for (const row of rows) row.batch = batch
     if (!object) batch.problem = 'unattributed async build'
     else if (drawn.has(object)) batch.problem = 'already drawn'
-    else if (lastDraw?.hidden.has(object)) {
-      batch.via = 'askLast'
-      lastDraw.batches.push(batch)
-    } else if (held && excluded(object)) batch.via = 'askHeld'
-    else if (object !== discovery && !(outer && excluded(object))) batch.problem = 'no hidden discovery or detached compile'
+    else if (deferred) {
+      const { origin, matches, selected } = deferred
+      const guard = origin.wearers.get(ro)
+      batch.via = origin.via
+      if (!selected || !matches || ro.pipeline !== origin.pipeline ||
+          !guard || guard.object !== object) batch.problem = 'unverified deferred request'
+      else if (guard.problem || !excluded(object)) batch.problem = guard.problem || 'mounted before request'
+    } else if (object !== discovery && !(outer && excluded(object))) batch.problem = 'no hidden discovery or detached compile'
     pending.add(batch)
     // discoverHidden temporarily opens a hidden path within this synchronous traversal.
     queueMicrotask(() => inspect(batch))
@@ -92,63 +99,96 @@ export function installShaderProbe(w = window) {
   function attach() {
     const { game } = w.mira, { renderer } = game, b = renderer.backend
     const { _nodes, _pipelines } = renderer
-    const draw = b.draw, pipeline = b.createRenderPipeline, builder = b.createNodeBuilder
     if (exposed()) throw new Error('Shader probe attached after reveal')
-    // Entry can stop early and replay held requests without calling askLateShaders.
-    // Observe each batch once. Neither the entry nor its awaits grant permission.
-    const observed = new WeakSet()
-    for (const name of ['askLateShaders', 'askHeldBack']) {
-      const enter = game[name]
-      if (!enter) continue
+    // A lost hook invalidates the measurement. Entry catches some exceptions,
+    // so snapshot also reports the mismatch even if the game recovered.
+    function method(owner, key) {
+      if (typeof owner?.[key] !== 'function') incompatible(key)
+      return owner[key]
+    }
+    const draw = method(b, 'draw'), pipeline = method(b, 'createRenderPipeline'), builder = method(b, 'createNodeBuilder')
+    method(_pipelines, 'isReady')
+    const list = game.lateList
+    if (!list) incompatible('Game.lateList')
+    const add = method(list, 'add')
+    method(list, 'pump')
+    const select = method(game, 'nextDistantMesh')
+    const observed = new WeakSet(), origins = new WeakMap()
+    for (const name of ['askLateShaders', 'leaveHeldBack']) {
+      const enter = method(game, name)
       game[name] = function (batch, ...args) {
         if (!observed.has(batch)) {
-          observed.add(batch)
           observeBatch(batch)
+          observed.add(batch)
         }
         return enter.call(this, batch, ...args)
       }
     }
     function observeBatch(batch) {
-      const { askLast, askHeld } = batch
-      if (askLast) batch.askLast = function (meshes, draw) {
-        const list = [...meshes]
-        const scope = { hidden: new Set(list.filter(excluded)), batches: [] }
+      const leaveMeshes = method(batch, 'leaveMeshes'), leaveHeld = method(batch, 'leaveHeld')
+      batch.leaveMeshes = function (meshes, draw, leave) {
+        const candidates = [...meshes], hidden = new Set(candidates.filter(excluded))
+        const handed = []
         let result
         try {
-          result = askLast.call(this, list, () => {
-            const previous = lastDraw
-            lastDraw = scope
-            try { return draw() } finally { lastDraw = previous }
+          result = leaveMeshes.call(this, candidates, draw, (part, mesh) => {
+            // Three opens these paths only for this traversal. Capture the
+            // render object while getForRender is still on the stack.
+            const origin = { via: 'leaveMeshes', pipeline: part.pipeline, wearers: new Map() }
+            if (hidden.has(mesh) && current?.object === mesh && current.pipeline === part.pipeline) {
+              handed.push({ origin, ro: current, mesh })
+            }
+            origins.set(part, origin)
+            return leave(part, mesh)
           })
           return result
         } finally {
-          // The traversal temporarily exposes paths. Require the runtime to
-          // confirm each accepted mesh and close its path again on return.
-          const asked = new Set(result?.meshes)
-          for (const tracked of scope.batches) {
-            if (!asked.has(tracked.object)) tracked.problem ||= 'not accepted by askLast'
-            inspect(tracked)
+          const accepted = new Set(result?.meshes)
+          for (const { origin, ro, mesh } of handed) {
+            if (accepted.has(mesh) && ro.object === mesh) remember(origin, ro)
           }
         }
       }
-      if (askHeld) batch.askHeld = function (...args) {
-        // Only a replay using this exact promise list qualifies. A predicate
-        // or incidental render inside askHeld must not inherit its scope.
-        const originals = new Map()
-        for (const part of this.held ?? []) {
-          const ask = part.ask
-          originals.set(part, ask)
-          part.ask = function (requests) {
-            const previous = heldRequests
-            heldRequests = requests
-            try { return ask.call(this, requests) } finally { heldRequests = previous }
-          }
-        }
-        try { return askHeld.apply(this, args) }
-        finally { for (const [part, ask] of originals) part.ask = ask }
+      batch.leaveHeld = function (leave, ...args) {
+        // A retired render object may have a replacement on this pipeline.
+        // A renderer entry proves identity, never that it submitted a draw.
+        const objects = renderer._objects?._renderObjects
+        if (!(objects instanceof Set)) incompatible('_objects._renderObjects')
+        return leaveHeld.call(this, part => {
+          const origin = { via: 'leaveHeld', pipeline: part.pipeline, wearers: new Map() }
+          for (const ro of objects) if (ro.pipeline === part.pipeline) remember(origin, ro)
+          origins.set(part, origin)
+          return leave(part)
+        }, ...args)
       }
     }
-    const select = game.nextDistantMesh
+    function remember(origin, ro) {
+      if (!origin.pipeline || !excluded(ro.object) || drawn.has(ro.object)) return
+      const guard = { object: ro.object, pipeline: origin.pipeline }
+      origin.wearers.set(ro, guard)
+      pending.add(guard)
+    }
+    // Handing a part to the list does not request it. Watch while it waits,
+    // then scope attribution to the exact ask and its own request array.
+    list.add = function (kind, part, asked, ...args) {
+      const origin = origins.get(part)
+      if (!origin) incompatible('LatePart handoff')
+      const ask = method(part, 'ask')
+      const release = () => { for (const guard of origin.wearers.values()) pending.delete(guard) }
+      let selected = false
+      part.ask = function (requests) {
+        const previous = replay
+        replay = { origin, requests, selected }
+        try { return ask.call(this, requests) }
+        finally { replay = previous; selected = false; release() }
+      }
+      const ready = add.call(this, kind, part, inPlay => {
+        selected = true
+        asked?.(inPlay)
+      }, ...args)
+      ready.then(release, release) // clear() can cancel a queued part without asking.
+      return ready
+    }
     game.nextDistantMesh = function (...args) {
       const mesh = select.apply(this, args)
       if (mesh && excluded(mesh)) {
@@ -159,7 +199,7 @@ export function installShaderProbe(w = window) {
     }
     // Three's compileAsync may yield between stages. Wait for the whole call,
     // not just the first pipeline, and never grant unrelated work its promise.
-    const compile = renderer.compileAsync
+    const compile = method(renderer, 'compileAsync')
     renderer.compileAsync = function (root, ...args) {
       const objects = [], waiters = []
       root.traverse(o => {
@@ -191,7 +231,7 @@ export function installShaderProbe(w = window) {
     // Scope graph and native module creation to the exact RenderObject. Three
     // creates the shader stages before calling backend.createRenderPipeline.
     for (const owner of [_nodes, _pipelines]) {
-      const get = owner.getForRender
+      const get = method(owner, 'getForRender')
       owner.getForRender = function (ro, ...args) {
         const previous = current
         current = ro
@@ -239,7 +279,7 @@ export function installShaderProbe(w = window) {
       // A held call bypasses getForRender. Three may have replaced the
       // original wearer, so use the render object actually handed to us.
       const previous = current
-      const held = !!heldRequests && heldRequests === promises && !previous && !!ro.pipeline
+      const deferred = replay && { ...replay, matches: !previous && replay.requests === promises }
       current = ro
       let result
       try { result = pipeline.call(this, ro, promises) } finally { current = previous }
@@ -248,7 +288,7 @@ export function installShaderProbe(w = window) {
       groups.delete(ro)
       const added = promises?.slice(start)
       if (added?.length && added.every(p => typeof p?.then === 'function') && (b.device || b.parallel)) {
-        watch(rows, ro, added, held)
+        watch(rows, ro, added, deferred)
         if (ro.pipeline && !rows.some(row => row.sync)) {
           asyncPipelines.set(ro.pipeline, { promises: added, batch: event.batch, what: event.what })
         }
@@ -257,6 +297,7 @@ export function installShaderProbe(w = window) {
     }
   }
   function snapshot() {
+    if (mismatch) throw mismatch
     const rows = []
     for (const { kind, what, pipelineId, request, batch, sync, rejected, nativeFinish } of events) {
       const finish = batch?.finish ?? (!batch ? request : null)

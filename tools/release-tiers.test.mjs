@@ -234,7 +234,9 @@ async function lateBuild(mode, load = 1) {
       return outer.promise
     },
   }
-  const page = { mira: { game: { renderer, scene, nextDistantMesh: o => o }, shell }, __phase: 'loading',
+  const game = { renderer, scene, nextDistantMesh: o => o,
+    lateList: { add() {}, pump() {} }, askLateShaders() {}, leaveHeldBack() {} }
+  const page = { mira: { game, shell }, __phase: 'loading',
     requestAnimationFrame(fn) { tick = fn }, performance: { now: () => now } }
   installShaderProbe(page)
   page.__shaderProbe.attach()

@@ -1,59 +1,49 @@
-import { expect, it } from 'vitest'
-import { Group, Mesh, Scene } from 'three/webgpu'
+import { expect, it, vi } from 'vitest'
+import { Group, Mesh, Scene, type WebGPURenderer } from 'three/webgpu'
+import { Game } from '../../src/core/Game'
+import { CoveredPipelines } from '../../src/core/coveredPipelines'
+import { LateShaderList, SHADER_LANES } from '../../src/core/lateShaderList'
 import { installShaderProbe, shaderReport } from '../../tools/lib/shader-probe.mjs'
 
-// Reproduce the covered batch calls without depending on the integration
-// branch's Game. All meshes share a name. Identity is the only distinction.
+// Drive the real entry, covered traversal and queue. Only the renderer and
+// frame clock are substitutes. All meshes have the same name.
 function entry() {
   const scene = new Scene(), group = new Group(), info = { render: { drawCalls: 0 } }
   scene.add(group)
   group.visible = false
-  const wearer = () => {
+  function wearer() {
     const object = new Mesh()
     object.name = 'same'
     group.add(object)
-    return { object, pipeline: {}, material: object.material }
+    return { scene, object, pipeline: {}, material: { name: 'glass', side: 0 } }
   }
-  const a = wearer(), b = wearer(), other = wearer()
+  const a = wearer(), b = wearer(), objects = new Set([a, b])
   type Item = typeof a
-  type Requests = Promise<void>[]
+  let tick!: () => void, now = 0
+  const sent: Item[] = []
   let resolve!: () => void, fail!: (reason: Error) => void
   const request = new Promise<void>((done, reject) => { resolve = done; fail = reject })
-  let tick!: () => void, now = 0
   const backend = {
-    device: {},
+    device: {}, createNodeBuilder() {},
     draw(_ro: Item, stats: typeof info) { stats.render.drawCalls++ },
-    createRenderPipeline(_ro: Item, requests: Requests) {
+    createRenderPipeline(ro: Item, requests: Promise<unknown>[]) {
+      sent.push(ro)
       page.__shaderProbe.native('createRenderPipelineAsync', 'stage', request)
       requests.push(request)
     },
   }
   const renderer = {
-    backend, _nodes: {},
-    _pipelines: { getForRender(ro: Item) { backend.createRenderPipeline(ro, []); return ro.pipeline } },
+    backend, _nodes: { nodeFrame: { frameId: 0 }, getForRender() {} }, _objects: { _renderObjects: objects },
+    compileAsync: async () => {},
+    _pipelines: { isReady: () => false, getForRender(ro: Item) { backend.createRenderPipeline(ro, []); return ro.pipeline } },
+    render() { if (group.visible && a.object.visible) this._pipelines.getForRender(a) },
   }
-  const batch = {
-    askLast(meshes: Mesh[], draw: () => void) {
-      group.visible = true
-      try { draw() } finally { group.visible = false }
-      return { meshes }
-    },
-    held: [] as { ask(requests: Requests): void }[],
-    askHeld() {
-      const held = this.held
-      this.held = []
-      for (const part of held) part.ask([])
-    },
-  }
-  const game = {
-    scene, renderer,
-    askHeldBack(batch: { askHeld(): void }) { batch.askHeld() },
-    async askLateShaders(batch: { askHeld(): void }, late: () => void) {
-      this.askHeldBack(batch)
-      await Promise.resolve()
-      late()
-    },
-  }
+  const game = Object.assign(Object.create(Game.prototype), {
+    scene, renderer, camera: { position: { x: 0, z: 0 } }, systems: [],
+    distantMeshes: new Map(), distantVisibleMs: 1000, distantGoing: 0,
+  })
+  const list: LateShaderList = game.lateList
+  const batch = CoveredPipelines.forRenderer(renderer as unknown as WebGPURenderer, scene)!
   const page = {
     mira: { game, shell: { playing: false } }, __phase: 'loading',
     requestAnimationFrame(fn: () => void) { tick = fn }, performance: { now: () => now },
@@ -63,78 +53,127 @@ function entry() {
   }
   installShaderProbe(page)
   page.__shaderProbe.attach()
-  const frame = () => { now += 16; tick() }
+  const frame = (ms = 16) => { now += ms; tick() }
   frame(); frame(); frame()
-  const finish = async (reject = false) => {
-    page.mira.shell.playing = true
+  async function far() {
+    // Fill the covered slots so the real list leaves this request for play.
+    batch.track(Array(SHADER_LANES).fill(request))
+    game.warmHiddenMeshes([a.object])
+    await game.askLateShaders(batch, async () => {})
+    expect(sent).toHaveLength(0)
+    expect(list.busy).toBe(true)
+  }
+  function hold(items = [a]) {
+    batch.hold = () => true
+    batch.run(true, () => { for (const item of items) renderer._pipelines.getForRender(item) })
+    game.leaveHeldBack(batch)
+    expect(sent).toHaveLength(0)
+  }
+  function reveal() { page.mira.shell.playing = true; frame(); list.play() }
+  async function finish(reject = false) {
     frame()
     if (reject) fail(new Error('failed compilation'))
     else resolve()
-    await request.catch(() => { /* The report must still reject the request. */ })
+    while (list.building) await list.finished()
     frame(); frame()
     return shaderReport(page.__shaderProbe.snapshot(), { before: 1, after: 1, cores: 8 })
   }
-  return { a, b, other, scene, group, game, batch, backend, info, finish, get: renderer._pipelines.getForRender }
+  return { a, b, objects, group, batch, backend, info, game, page, list, sent, far, hold, frame, reveal, finish }
 }
 
-it('askLast credits only the requested hidden meshes during the covered traversal', async () => {
-  const { a, b, other, game, batch, get, finish } = entry()
-  await game.askLateShaders(batch, () => {
-    batch.askLast([a.object, b.object], () => { get(a); get(b); get(other) })
-    get(a)
-  })
-  const report = await finish()
-  expect(report.counts).toEqual({ builds: 8, pipelines: 2 })
-  expect(report.builds.filter(row => row.via === 'askLast')).toHaveLength(4)
-  expect(report.failures.map(row => row.problem)).toEqual(Array(4).fill('no hidden discovery or detached compile'))
+it('leaveMeshes hands a hidden object to the real list for a later frame', async () => {
+  const e = entry()
+  await e.far()
+  expect(e.group.visible).toBe(false)
+  e.frame()
+  e.reveal()
+  expect(e.sent).toEqual([e.a])
+  const report = await e.finish()
+  expect(report.failures).toEqual([])
+  expect(report.counts).toEqual({ builds: 2, pipelines: 1 })
+  expect(report.builds.map(row => row.via)).toEqual(['leaveMeshes', 'leaveMeshes'])
+  expect(report.lines.join(' ')).toContain('"exposed":true')
 })
 
-it.each(['visible', 'omitted', 'mount', 'draw', 'reject'] as const)('askLast rejects %s', async mode => {
-  const { a, other, group, scene, game, batch, backend, info, get, finish } = entry()
-  if (mode === 'visible') scene.add(a.object)
-  if (mode === 'omitted') {
-    const ask = batch.askLast
-    batch.askLast = (meshes, draw) => { ask(meshes, draw); return { meshes: [] } }
+it.each(['omitted', 'throw'] as const)('leaveMeshes rejects an unconfirmed handoff (%s)', async mode => {
+  const e = entry(), leave = e.batch.leaveMeshes.bind(e.batch)
+  e.batch.leaveMeshes = (...args) => {
+    const result = leave(...args)
+    if (mode === 'throw') throw new Error('entry interrupted')
+    return { ...result, meshes: [] }
   }
-  await game.askLateShaders(batch, () => batch.askLast([a.object], () => get(a)))
-  if (mode === 'mount') group.visible = true
-  if (mode === 'draw') backend.draw({ ...other, pipeline: a.pipeline }, info)
-  const { failures } = await finish(mode === 'reject')
-  expect(failures).toHaveLength(2)
-  expect(failures[0].problem).toBe({
-    visible: 'no hidden discovery or detached compile', omitted: 'not accepted by askLast',
-    mount: 'mounted before finish', draw: 'drawn before finish', reject: 'compile rejected',
-  }[mode])
+  const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  try { await e.far() } finally { warning.mockRestore() }
+  e.game.distantMeshes.clear()
+  e.reveal()
+  expect((await e.finish()).failures[0].problem).toBe('unverified deferred request')
 })
 
-it('askHeld attributes both passes to the replacement wearer and keeps native rows paired', async () => {
-  const { a, b, backend, game, batch, finish } = entry()
-  b.object.name = 'replacement'
-  b.pipeline = a.pipeline
-  for (const pipeline of [a.pipeline, {}]) {
-    batch.held.push({ ask: requests => backend.createRenderPipeline({ ...b, pipeline }, requests) })
-  }
-  await game.askLateShaders(batch, () => {})
-  const report = await finish()
+it('leaveHeld attributes two passes to the actual wearer, one at a time', async () => {
+  const e = entry()
+  const replacement = { ...e.b, pipeline: e.a.pipeline }
+  e.objects.add(replacement)
+  e.hold([e.a, e.b])
+  e.objects.delete(e.a)
+  e.reveal()
+  expect(e.sent).toHaveLength(1)
+  expect(e.sent[0]).toBe(replacement)
+  const report = await e.finish()
+  expect(e.sent[1]).toBe(e.b)
   expect(report.failures).toEqual([])
   expect(report.counts).toEqual({ builds: 4, pipelines: 2 })
   expect(report.builds.map(row => row.kind)).toEqual(['pipeline', 'createRenderPipelineAsync', 'pipeline', 'createRenderPipelineAsync'])
-  expect(report.builds.every(row => row.via === 'askHeld' && row.what.includes('replacement'))).toBe(true)
+  expect(report.builds.every(row => row.via === 'leaveHeld')).toBe(true)
   const ids = report.builds.map(row => row.pipelineId)
   expect(ids[0]).not.toBe(ids[2])
   expect(ids).toEqual([ids[0], ids[0], ids[2], ids[2]])
 })
 
-it.each(['visible', 'unrelated', 'draw', 'reject'] as const)('askHeld rejects %s even on an interrupted entry', async mode => {
-  const { a, scene, backend, info, game, batch, finish } = entry()
-  if (mode === 'visible') scene.add(a.object)
-  batch.held.push({ ask: requests => backend.createRenderPipeline(a, mode === 'unrelated' ? [] : requests) })
-  game.askHeldBack(batch)
-  if (mode === 'draw') backend.draw(a, info)
-  const { failures } = await finish(mode === 'reject')
-  expect(failures).toHaveLength(2)
-  expect(failures[0].problem).toBe({
-    visible: 'no hidden discovery or detached compile', unrelated: 'no hidden discovery or detached compile',
-    draw: 'drawn before finish', reject: 'compile rejected',
-  }[mode])
+it.each(['visible at handoff', 'new wearer', 'wrong list', 'wrong pipeline'] as const)('leaveHeld rejects %s', async mode => {
+  const e = entry()
+  e.group.visible = mode === 'visible at handoff'
+  e.hold()
+  e.group.visible = false
+  if (mode === 'new wearer') {
+    e.objects.delete(e.a)
+    e.b.pipeline = e.a.pipeline
+  }
+  const create = e.backend.createRenderPipeline.bind(e.backend)
+  e.backend.createRenderPipeline = (ro, requests) => {
+    if (mode === 'wrong pipeline') ro.pipeline = {}
+    create(ro, mode === 'wrong list' ? [] : requests)
+  }
+  e.reveal()
+  const report = await e.finish()
+  expect(report.failures).toHaveLength(2)
+  expect(report.failures[0].problem).toBe('unverified deferred request')
+})
+
+it.each(['visible while waiting', 'visible at request', 'draw while waiting', 'draw before finish', 'mount', 'reject'] as const)(
+  'the late list still fails on %s', async mode => {
+    const e = entry()
+    await e.far()
+    if (mode === 'visible while waiting') { e.group.visible = true; e.frame(); e.group.visible = false }
+    if (mode === 'draw while waiting') e.backend.draw({ ...e.b, pipeline: e.a.pipeline }, e.info)
+    e.page.mira.shell.playing = true
+    e.frame()
+    if (mode === 'visible at request') e.group.visible = true
+    e.list.play()
+    e.group.visible = mode === 'mount'
+    if (mode === 'draw before finish') e.backend.draw(e.a, e.info)
+    const report = await e.finish(mode === 'reject')
+    expect(report.failures).toHaveLength(2)
+    expect(report.failures[0].problem).toBe({
+      'visible while waiting': 'mounted before finish', 'visible at request': 'mounted before request',
+      'draw while waiting': 'drawn before finish', 'draw before finish': 'drawn before finish',
+      mount: 'mounted before finish', reject: 'compile rejected',
+    }[mode])
+  },
+)
+
+it('reports an incompatible game even if entry catches the hook error', () => {
+  const e = entry()
+  Object.defineProperty(e.batch, 'leaveMeshes', { value: undefined })
+  expect(() => e.game.leaveHeldBack(e.batch)).toThrow(/probe does not fit this game.*leaveMeshes/)
+  expect(() => e.page.__shaderProbe.snapshot()).toThrow(/probe does not fit this game.*leaveMeshes/)
 })

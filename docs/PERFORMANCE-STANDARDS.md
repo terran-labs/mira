@@ -869,9 +869,12 @@ Showroom shaders have a budget of 15 user-defined fragment input locations acros
   flag alone proves nothing. A hidden graph can reuse the exact pipeline of a proven
   async request if it creates no new native shader or program. The probe follows that
   promise and logs both ends of each late build, including requests made
-  under cover that finish in view. For a covered draw, `askLast` must return the
-  hidden mesh it requested. A held request belongs to the render object that
-  actually asks for the pipeline, even if Three replaced the original object.
+  under cover that finish in view. The entry hands deferred shaders to
+  `LateShaderList`. For a covered draw, `leaveMeshes` must return the same hidden
+  mesh with its path closed again. For `leaveHeld`, the render object that asks
+  must already have been excluded at handoff. The probe follows each part
+  through the queue, matches its pipeline and promise list at dispatch and
+  checks exclusion again through completion. A missing hook invalidates the run.
   The probe reports `graph_only` when Three builds a node graph, returns the
   exact ready pipeline and makes no new GPU request. The same visibility,
   draw, async origin and frame checks still apply.
