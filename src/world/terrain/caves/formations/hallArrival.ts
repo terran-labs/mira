@@ -3,6 +3,7 @@ import { wrapDelta } from '../../../../../shared/wrap'
 import type { TerrainData } from '../../generate'
 import { toWorld, type CavernPlacement } from '../cavernShape'
 import type { WorkerCaves } from '../caveWorkerClient'
+import { exitSide } from './selenite'
 import { hallVault } from './greatHall'
 import { canGrowHall, type HallSettings, type HallStone } from './hallStone'
 
@@ -98,7 +99,7 @@ export function waitForHalls(
     if (Math.hypot(wrapDelta(x, centre.x, data.size), wrapDelta(z, centre.z, data.size)) >
       REVEAL_DISTANCE + Math.max(hall.radiusLong, hall.radiusWide)) {
       if (c.exitPortal === undefined || !worker.hasExit(c)) continue
-      const mouth = toWorld(c, c.exitPortal - 6, 6, centre)
+      const mouth = toWorld(c, c.exitPortal - 6, 6 * exitSide(c), centre)
       if (Math.hypot(wrapDelta(x, mouth.x, data.size), wrapDelta(z, mouth.z, data.size)) > REVEAL_DISTANCE + 6) continue
     }
     const wait = entry.near

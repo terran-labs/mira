@@ -15,21 +15,27 @@ const V = (x: number, y: number, z: number) => new Vector3(x, y, z)
 const clamp = (t: number) => Math.max(0, Math.min(t, 1))
 const joint = (y: number) => -5.5 - 0.42 * y - 0.14 * Math.sin(3 * y)
 
+/** Follow the bend. The opposite wall is foreshortened on the approach. */
+export function exitSide(c: CavernPlacement) {
+  return c.bend < 0 ? -1 : 1
+}
+
 /** Work across, up and along the tunnel from the far portal. Cut into
  * the existing wall, leaving its outer skin and collision intact. */
 function exitWall(c: CavernPlacement, rock: CavernRockMesh, end: number, y0: number) {
+  const side = exitSide(c)
   const patch: number[] = [], points = new Map<number, Vector3>(), triangles: Vector3[] = []
   const p = rock.positions, q = { s: 0, t: 0 }
   for (let i = 0; i < p.length; i += 3) {
     const y = p[i + 1] - y0
     if (y < -4 || y > 10) continue
-    const { s, t } = toLocal(c, p[i] + c.centreX, p[i + 2] + c.centreZ, q)
-    const z = s - end
+    const { s, t: lateral } = toLocal(c, p[i] + c.centreX, p[i + 2] + c.centreZ, q)
+    const z = s - end, t = side * lateral
     if (z < -13 || z > 5 || t < -3 || t > 16) continue
     const across = Math.abs(joint(y) - z)
     const depth = 0.54 * clamp(1 - across * across / 1.32) * clamp(Math.min(y + 0.3, 4.8 - y))
     const cut = t > 4 && t < 11 && rock.skin[i / 3] < 0.01 ? depth : 0
-    if (cut > 0) patch.push(i / 3, -cut * c.dirZ, cut * c.dirX, 1 - 1.35 * cut)
+    if (cut > 0) patch.push(i / 3, -side * cut * c.dirZ, side * cut * c.dirX, 1 - 1.35 * cut)
     points.set(i / 3, V(t + cut, y, z))
   }
   if (!patch.length) return
@@ -53,13 +59,13 @@ function exitWall(c: CavernPlacement, rock: CavernRockMesh, end: number, y0: num
     return near
   }
   // Six uninterrupted metres of flank and a clear sight line into daylight.
-  if (distance(centreline(c, end - 9), 1.7, -9, 0, 0.15, 1) < 13) return
+  if (distance(side * centreline(c, end - 9), 1.7, -9, 0, 0.15, 1) < 13) return
   function wall(y: number, z: number) {
-    const x = centreline(c, end + z)
+    const x = side * centreline(c, end + z)
     return x + distance(x, y, z, 1, 0, 0)
   }
   for (let z = -9; z <= -3; z++) {
-    const span = wall(1.6, z) - centreline(c, end + z)
+    const span = wall(1.6, z) - side * centreline(c, end + z)
     if (span < 4.5 || span > 10) return
   }
   return { wall, split: new Float32Array(patch) }
@@ -75,11 +81,12 @@ export function growSelenite(c: CavernPlacement, rock: CavernRockMesh) {
   if (end === undefined || y0 === undefined) return
   const site = exitWall(c, rock, end, y0)
   if (!site) return
+  const side = exitSide(c)
   const random = rng(c.seed ^ 0x1e9ac)
   const positions: number[] = [], indices: number[] = [], normals: number[] = [], colors: number[] = [], attrs: number[] = []
   const standing: [number, number, number][] = [], fallen: typeof standing = []
   const point = (t: number, y: number, z: number) =>
-    V(c.x - c.centreX + (end + z) * c.dirX - t * c.dirZ, y0 + y, c.z - c.centreZ + (end + z) * c.dirZ + t * c.dirX)
+    V(c.x - c.centreX + (end + z) * c.dirX - side * t * c.dirZ, y0 + y, c.z - c.centreZ + (end + z) * c.dirZ + side * t * c.dirX)
   const far = (y: number) => V(site.wall(y, joint(y)), y, joint(y))
   const heel = far(0.55), twin = far(1.22), roof = far(3.68), bud = far(0.32)
   if ([heel, twin, roof, bud].some(p => p.x < 5.9 || p.x > 9)) return
@@ -88,6 +95,7 @@ export function growSelenite(c: CavernPlacement, rock: CavernRockMesh) {
   if (!floor) return
   const normal = new Vector3(), edge = new Vector3()
   function facet(a: Corner, b: Corner, d: Corner, sheen: number) {
+    if (side < 0) [b, d] = [d, b]
     normal.subVectors(b.p, a.p).cross(edge.subVectors(d.p, a.p)).normalize()
     const first = positions.length / 3
     for (const v of [a, b, d]) {
@@ -122,7 +130,7 @@ export function growSelenite(c: CavernPlacement, rock: CavernRockMesh) {
         } else if (q > 0 && !broken) z += 0.48 * x * width
         const v = root.clone().addScaledVector(a, z).addScaledVector(u, radius * (x + split * 0.5))
           .addScaledVector(n, y * thick * (1.1 - 0.37 * q))
-        if (clearLaneDistance(c, end! + v.z, v.x) < CLEAR_LANE_HALF + 1) clear = false
+        if (clearLaneDistance(c, end! + v.z, side * v.x) < CLEAR_LANE_HALF + 1) clear = false
         const p = point(v.x, v.y, v.z)
         ;(broken ? fallen : standing).push([p.x, p.y, p.z])
         const edge = i === 0 || i === 3
