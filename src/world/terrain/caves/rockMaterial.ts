@@ -495,8 +495,12 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
               const albedo = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)).max(1e-4)
               const darkGain = caveHeadlightDarkFloor.div(albedo).clamp(1, LAMP_DARK_GAIN_MAX)
               const beam = vec3(CAVE_HEADLIGHT_BEAM_R, CAVE_HEADLIGHT_BEAM_G, CAVE_HEADLIGHT_BEAM_B)
+              // The white centre of the phone beam washes out wet flutes. Fade
+              // back to the ordinary beam where the dripstone meets the roof.
+              const wet = a0.negate().clamp(0, 1)
+              const core = mix(float(CAVE_HEADLIGHT_CORE), float(CAVE_HEADLIGHT_CORE / 3), wet)
               const lit = beam.mul(diffuseColor.rgb.mul(darkGain)).mul(shape)
-                .add(beam.mul(shape.mul(shape).mul(CAVE_HEADLIGHT_CORE)))
+                .add(beam.mul(shape.mul(shape).mul(core)))
               out.addAssign(lit.mul(caveHeadlightParams.x).mul(nearFade))
             })
           })
