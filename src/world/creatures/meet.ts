@@ -84,7 +84,7 @@ interface Found extends Place {
   fixedLens?: boolean
   /** Extra cost for an otherwise safe view, such as low branches along the subject's way. */
   lensCost?(angle: number, back: number, looks: NonNullable<Whereabouts['looks']>): number
-  /** With a `lensCost` over `VEILED` for the first seconds, other ground and then another of its family are tried before the least bad is taken. */
+  /** It lives among trees: a lens pays for the boughs before it, and another of its family is met while they cover it. */
   openly?: true
   /** Signed angles from its face towards its work, in order of preference, in radians. */
   aside?: readonly number[]
@@ -224,6 +224,8 @@ export interface MeetGround {
   upAt(x: number, z: number): number
   /** False where a trunk or a rock fills the disc. */
   clear?(x: number, z: number, radius: number): boolean
+  /** For the trees about a place: how much of a line between two others there their branches hide, 0 to 1. */
+  boughs?(x: number, z: number): ((from: Place, to: Place) => number) | undefined
   /** The width of a world that repeats. Every place is brought inside it. */
   size?: number
   /** Toward the sun along the ground, a unit vector. Undefined when it is down, or too near overhead to light one flank more than the other. */
@@ -607,13 +609,37 @@ function lensBacks({ tall = 0, long = 0, keep, lensDistance, company }: Whereabo
   return backs.filter((back, i) => i === 0 || back !== backs[i - 1] && (!small || tall / (2 * MEET_LENS * back) >= MEET_LEAST))
 }
 
-/** What the first seconds of a lens may cost by the animal's own `lensCost` while something better may be near: a quarter of them hidden, for the bears. */
-const VEILED = 3.5, VEILED_FOR = 8
-/** That cost, from 0. It is written with the start, so that a picture and a number can be laid side by side. */
-function veilOf(animal: Whereabouts, pose: MeetPose | undefined, size?: number): number {
-  if (!animal.lensCost || !pose) return 0
-  const dx = size ? wrapCoord(pose.x - animal.x, size) : pose.x - animal.x, dz = size ? wrapCoord(pose.z - animal.z, size) : pose.z - animal.z
-  return animal.lensCost(Math.atan2(dx, dz), Math.hypot(dx, dz), (animal.looks ?? [animal]).slice(0, VEILED_FOR))
+/** What a lens costs whose animal is hidden by boughs all the time, and one with boughs right across the picture as the cover lifts. */
+const HIDDEN_BY_BOUGHS = 16, BOUGHS_BEFORE = 8
+/** How much of an animal boughs may hide before another of its family is tried, and how far off that one may be, metres. */
+const COVERED = .1, FAMILY = 12
+/** Where on it is looked: along its body from the middle, in parts of its length, and up it, in parts of its height. */
+const ON_IT = [[-.35, .5], [0, .3], [0, .8], [.4, .7]] as const
+/** How much of an `openly` animal its trees hide from a lens that goes with it, 0 to 1: the first eight seconds count three times. */
+function coveredBy(ground: MeetGround, animal: Whereabouts, pose: MeetPose): number {
+  const through = animal.openly && ground.boughs?.(animal.x, animal.z)
+  if (!through) return 0
+  const { looks = [animal], tall = 1, long = tall } = animal
+  let sum = 0, all = 0
+  for (let i = 0; i < looks.length; i += 2) {
+    const at = looks[i], y = at.y ?? animal.y, weight = i < 8 ? 3 : 1
+    const eye = { x: pose.x + at.x - animal.x, y: pose.y + y - animal.y, z: pose.z + at.z - animal.z }
+    for (const [along, up] of ON_IT) sum += weight * through(eye, { x: at.x + at.hx * long * along, y: y + tall * up, z: at.z + at.hz * long * along }) / ON_IT.length
+    all += weight
+  }
+  return sum / all
+}
+/** How much boughs within 3 m of the lens take of the middle of its first picture, 0 to 1. */
+function boughsBefore(ground: MeetGround, animal: Whereabouts, pose: MeetPose, aspect: number): number {
+  const through = animal.openly && ground.boughs?.(animal.x, animal.z)
+  if (!through) return 0
+  const at = animal.looks?.[0] ?? animal, eye = { x: pose.x + at.x - animal.x, y: pose.y + (at.y ?? animal.y) - animal.y, z: pose.z + at.z - animal.z }
+  let sum = 0
+  for (const across of [-.5, 0, .5]) for (const up of [0, .5]) {
+    const yaw = pose.yaw - Math.atan(across * MEET_LENS * aspect), pitch = pose.pitch + Math.atan(up * MEET_LENS), flat = 3 * Math.cos(pitch)
+    sum += through(eye, { x: eye.x - Math.sin(yaw) * flat, y: eye.y + 3 * Math.sin(pitch), z: eye.z - Math.cos(yaw) * flat }) / 6
+  }
+  return sum
 }
 /** Every how many of its `looks` a family's picture is asked about; and past what angle off the way its face looks a lens sees an animal's back, radians. */
 const JUDGED = 3, BACK = 100 * Math.PI / 180
@@ -772,6 +798,12 @@ function watch(ground: MeetGround, spot: Place & { look: number }, animal: Where
         const low = Math.atan(MEET_LENS), foot = LINK_POSE_CLEAR * Math.cos(low) / Math.sin(Math.max(.05, low - pitch))
         const pose: MeetPose = { ...eye, yaw: Math.atan2(ox, oz) - turned, pitch, near: small ? Math.min(NEAR, foot * .8) : NEAR, still: Math.max(1, Math.min(1.25, off / (back * Math.cos(way - car)))), ...(animal.fixedLens ? { fixed: true } : {}), ...turn }
         if (moves.some(by => showsHull(carried(pose, animal, by.at, size), spot, aspect, size))) continue
+        if (animal.openly) {
+          price += BOUGHS_BEFORE * boughsBefore(ground, animal, pose, aspect)
+          if (price >= (least?.price ?? limit)) continue
+          price += HIDDEN_BY_BOUGHS * coveredBy(ground, animal, pose)
+          if (price >= (least?.price ?? limit)) continue
+        }
         // Then the family: what is missing of it is one more part of the price, and is reckoned no further than the best so far.
         if (animal.company) {
           const room = (least?.price ?? limit) - price
@@ -891,13 +923,6 @@ function* findSteps(animal: Whereabouts, ground: MeetGround, aspect: number = ME
   const heard = animal.within === undefined ? [] : beside.filter(distance => distance <= animal.within!)
   // One more visitor's vehicle may stand further off, since the lens does not go with it.
   if (crowd) return (yield* look(heard, EASY, true)) ?? (yield* look(beside, BENCH, true)) ?? (yield* look(wide.filter(d => d <= CROWD_FAR), EASY, true)) ?? (yield* look(wide, EASY, false))
-  if (animal.openly) {
-    // The ring of places is whole already. What it leaves out is the rougher ground, which else is looked at only where no lens fits at all.
-    const flat = yield* look(beside, BENCH, true), veil = veilOf(at, flat?.pose, size)
-    if (flat && veil <= VEILED) return flat
-    const rough = yield* look(beside, EASY, true)
-    if (flat || rough) return rough && (!flat || veilOf(at, rough.pose, size) < veil) ? rough : flat
-  }
   return (yield* look(heard, BENCH, true)) ?? (yield* look(heard, EASY, true)) ?? (yield* look(beside, BENCH, true)) ?? (yield* look(beside, EASY, true)) ?? (animal.tall !== undefined && animal.tall < MEET_SMALL ? (yield* look(wide.filter(d => d < LINK_POSE_FAR), EASY, true)) : undefined) ?? (yield* look(wide, EASY, false)) ?? (yield* look(wide, EASY, false, false))
 }
 
@@ -1645,6 +1670,9 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
     const dx = near(car.x - seen.x), dz = near(car.z - seen.z)
     return meetWatch(ground, { ...car, look: Math.atan2(dx, dz) - asideAt(Math.hypot(dx, dz), shape) }, seen, shape)
   }
+  const covers = (seen: Whereabouts, pose?: MeetPose) => pose ? coveredBy(ground, seen, pose) : 0
+  /** For the console, so that a picture and a number can be laid side by side. */
+  const said = (seen: Whereabouts, pose?: MeetPose) => seen.openly && pose ? `, ${Math.round(covers(seen, pose) * 100)} % behind boughs` : ''
   const find = function* (name: string, met: Whereabouts, its: MeetAbout | undefined) {
     const seen = lookedAt(name, met), crowd = yield* crowdAt(met, (car, shape) => lensBy(car, seen, shape))
     const apart = crowd && (yield* findSteps(seen, ground, aspect, its, crowd))
@@ -1664,7 +1692,7 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
     const worth = !spot ? -1 : !spot.pose ? 0 : row ? row.length ? SHARED : .4 : 1 + companyIn(ground, spot.pose, { ...seen, x: near(met.x), z: near(met.z) }, aspect)
     // How far off its face the lens stands, for one with a neighbour before it.
     const turned = pose ? worstOff(Math.atan2(near(pose.x - near(met.x)), near(pose.z - near(met.z))), seen) : Infinity
-    return { name, met, spot, its, crowd, clear: !crowd || !!apart, worth, turned, veil: met.openly ? veilOf({ ...seen, x: near(met.x), z: near(met.z) }, pose, ground.size) : 0, row: row?.length ? row.slice(1) : undefined }
+    return { name, met, spot, its, crowd, clear: !crowd || !!apart, worth, turned, covered: covers(seen, pose), row: row?.length ? row.slice(1) : undefined }
   }
   type Tried = ReturnType<typeof find> extends Generator<unknown, infer One> ? One : never
   /** The first of `some` that is worth `enough`, or else the best of them and of `best`. */
@@ -1687,18 +1715,17 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
     best = (friend && friend.worth >= SHARED ? friend : yield* bestOf(names.filter(name => !joined.includes(name)), 1 + ONE_BACK, friend))!
   } else {
     best = yield* find(animal, first, about)
-    const veiled = best.veil > VEILED
-    if (best.spot?.pose && (best.turned > BACK || veiled)) for (const [i, one] of (first.herd ?? []).entries()) {
-      if (off(one, first) > NEIGHBOUR) continue
+    const hidden = best.covered > COVERED
+    if (best.spot?.pose && (best.turned > BACK || hidden)) for (const [i, one] of (first.herd ?? []).entries()) {
+      if (off(one, first) > (hidden ? FAMILY : NEIGHBOUR) || hidden && best.covered <= COVERED) continue
       const name = neighbourName(animal, i + 1), met = ask(now + untilView, name)
       // A calf beside a grown one is met by the grown one's lens, not by the one close to the ground.
       const tried = met && (yield* find(name, first.tall && first.tall >= MEET_SMALL ? { ...met, tall: Math.max(MEET_SMALL, met.tall ?? 0) } : met, about))
       // Nor is a neighbour met at somebody's vehicle when the one asked for has a place clear of them.
-      if (tried?.spot && (tried.clear || !best.clear) && tried.turned <= BACK && (veiled ? tried.veil < best.veil : tried.turned < best.turned)) best = tried
+      if (tried?.spot && (tried.clear || !best.clear) && tried.turned <= BACK && (hidden ? tried.spot.pose && tried.covered < best.covered : tried.turned < best.turned)) best = tried
     }
   }
   const { met, its, crowd, clear } = best
-  const costs = (one: Whereabouts, pose?: MeetPose) => one.lensCost && pose ? `, its view costs ${veilOf(one, pose, ground.size).toFixed(1)} for the first ${VEILED_FOR} s` : ''
   const { spot, row } = best
   const frame = (seat: MeetSpot) => {
     if (animal !== 'bigfoot') return
@@ -1751,9 +1778,9 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
       const which = bands.length < 2 || band.names.includes(best.name) ? best : yield* bestOf(band.names, 1 + ONE_BACK)
       if (!which?.spot || i !== begin && !which.spot.pose) continue
       const { met, its, spot } = which, seen = lookedAt(which.name, met)
-      const said = (one: Seated) => {
+      const told = (one: Seated) => {
         frame(one.spot)
-        return reply(met, one.spot, `${one.spot.distance.toFixed(0)} m from it${one.spot.pose ? '' : ', from behind the vehicle'}${which.name === animal ? '' : first.instead ? ', met in its place' : ', met in place of its neighbour'}${one.how}${costs(seen, one.spot.pose)}`, which.name, its, one.beside)
+        return reply(met, one.spot, `${one.spot.distance.toFixed(0)} m from it${one.spot.pose ? '' : ', from behind the vehicle'}${which.name === animal ? '' : first.instead ? ', met in its place' : ', met in place of its neighbour'}${one.how}${said(seen, one.spot.pose)}`, which.name, its, one.beside)
       }
       // Somebody who stands by another band looks at that one, not at the one met here; and whoever stands by one at any of its grown ones.
       const elsewhere: SeatLens[] = []
@@ -1773,10 +1800,10 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
       // Outside every band's close seats, the old park is still a fallback for the visit.
       const there = ask(now, which.name) ?? met, seat = ownSeat({ number, settle, counted, herds: seats && { seats: seats[i], all: given! }, stand: [there, ...there.herd ?? []], begins, mine: stood < 0 || i === stood ? mine : undefined, spot, met: seen, its, away, cars: others, crowd: which.crowd, aspect: shape, ground, elsewhere, spare: !begun.includes(band), firsts, alone })
       // The first in a room, with nobody heard from, has the best place itself.
-      if (!number && !others.length && !mine) return said({ spot, how: '', beside: seat.places.filter(one => off(one, spot) >= APART).slice(0, 6).map(({ x, z }) => ({ x, z })) })
-      if (seat.near) return said(seat.near)
+      if (!number && !others.length && !mine) return told({ spot, how: '', beside: seat.places.filter(one => off(one, spot) >= APART).slice(0, 6).map(({ x, z }) => ({ x, z })) })
+      if (seat.near) return told(seat.near)
       yield
-      far ??= () => { const one = seat.far(); return one && said(one) }
+      far ??= () => { const one = seat.far(); return one && told(one) }
     }
     const start = far?.()
     if (start) return start
@@ -1786,6 +1813,6 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
   const silent = crowd && met.within !== undefined && (!clear || !!spot && spot.distance > met.within)
   if (!spot || silent) return { animal: { x: here.x, y: here.y, z: here.z }, home, hour }
   frame(spot)
-  const how = `${spot.pose ? '' : spot.seen ? ', from behind the vehicle' : ', where the ground may hide it'}${best.name === animal ? '' : first.instead ? ', met in its place' : ', met in place of its neighbour'}${row ? ', in a row with those there' : ''}${costs(lookedAt(best.name, met), spot.pose)}`
+  const how = `${spot.pose ? '' : spot.seen ? ', from behind the vehicle' : ', where the ground may hide it'}${best.name === animal ? '' : first.instead ? ', met in its place' : ', met in place of its neighbour'}${row ? ', in a row with those there' : ''}${said(lookedAt(best.name, met), spot.pose)}`
   return reply(met, spot, `${spot.distance.toFixed(0)} m from it${how}`, best.name, its, row)
 }

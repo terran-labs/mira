@@ -2813,7 +2813,14 @@ export class ProceduralTerrain implements Terrain {
   private meetGround(): MeetGround {
     const up = new THREE.Vector3()
     const rawVis = params.get('water.underVisibility')?.value
+    // One search asks about the same few animals over and over.
+    const boughs = new Map<string, ReturnType<Trees['boughsNear']>>()
     return {
+      boughs: (x, z) => {
+        const key = `${x},${z}`
+        if (!boughs.has(key)) boughs.set(key, this.trees?.boughsNear(x, z))
+        return boughs.get(key)
+      },
       heightAt: (x, z) => this.heightAt(x, z), liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
       lavaAt: (x, z) => this.liquidKindAt(x, z) === 'lava', upAt: (x, z) => this.normalAt(x, z, up).y,
       clear: (x, z, r) => this.meetClear(x, z, r), size: this.wrapSize, sunAt: (x, z) => sunWhere(x, z, this.wrapSize),

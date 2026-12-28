@@ -13,6 +13,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { defineParam } from '../../../../shared/params'
+import { wrapCoord } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { drain, type SliceStep } from '../../../core/sliced'
@@ -21,8 +22,9 @@ import { PLANT_SHADOW_LAYER } from '../plantShadows'
 import { shadowSlide, slidSphereInView } from '../shadowInView'
 import { CONIFER_FADE } from './coniferMaterial'
 import { redwoodTree } from '../redwoods/redwoodTree'
-import type { RawMesh } from './coniferTree'
+import type { RawMesh, Vec } from './coniferTree'
 import { geometryFromRaw } from './rawGeometry'
+import { behindBoughs, boughsOf, type Boughs, type Stood } from './boughs'
 import { CONIFER_VARIANTS, growVariant } from './coniferVariants'
 import { takePreparedVariants } from './coniferPrep'
 export { CONIFER_VARIANTS, coniferVariant, type ConiferKind, type ConiferVariantDef } from './coniferVariants'
@@ -139,6 +141,8 @@ interface Built {
   far: THREE.BufferGeometry | null; farReach: number
   /** Mesh only out to this (a fallen log): no impostor. 0 for a variant that has a picture. */
   meshOnly: number
+  /** Where its needles hang, counted the first time a view is asked for (`boughsNear`). */
+  boughs?: Boughs
   /** How far from its axis the trunk stands at the soil, root flare and all (metres at unit scale, #1067). */
   trunk: number
 }
@@ -408,6 +412,18 @@ export class ConiferForest {
   private cellKey(cx: number, cz: number): number {
     const n = this.cellsPerSide
     return ((cz % n) + n) % n * n + ((cx % n) + n) % n
+  }
+
+  /** How much of a line between two places the trees within `reach` of here hide, 0 to 1. For a link's lens (#1065). */
+  boughsNear(x: number, z: number, reach = 20): (from: Vec, to: Vec) => number {
+    const d = this.data, near = (q: number) => wrapCoord(q, this.worldSize), trees: Stood[] = []
+    for (let o = 0; o < d.length; o += STRIDE) {
+      const girth = d[o + 4]
+      if (Math.hypot(near(d[o] - x), near(d[o + 2] - z)) > reach + 6 * girth) continue
+      const v = this.variants[d[o + 7]]
+      trees.push({ x: d[o], y: d[o + 1], z: d[o + 2], yaw: d[o + 3], girth, height: d[o + 5], boughs: v.boughs ??= boughsOf(v.base, v.detail) })
+    }
+    return (from, to) => behindBoughs(trees, from, to, near)
   }
 
   get baked(): boolean { return !!this.impostor }
