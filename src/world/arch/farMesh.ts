@@ -10,6 +10,7 @@ import {
   ARCH_RING_RADIUS, archRampRun, archShore, type ArchSite,
 } from './contract'
 import { mixc, monumentColours, rgb, type RGB } from '../terrain/monumentShapes'
+import { RAMP_HALF, RAMP_PANELS, rampSections, rampX } from './archRamp'
 import { FAR_FINE_CELL, FAR_FINE_SIDE, FAR_WORLD_CELLS, farHeightAt, type FarWorld } from './farWorld'
 
 /** Vertices a side of the far ground: two tiles of the coarse copy. Fixed, so its buffers never change layout. */
@@ -230,9 +231,7 @@ export interface FarDeck {
   indices: Uint16Array
 }
 
-/** Half the width of a ramp and of a wet site's causeways, metres (archShapes.ts `footing`). */
-const WAY_HALF = 7
-const LEVEL_ROWS = 6, RAMP_ROWS = 6
+const LEVEL_ROWS = 6
 
 /** The colour of the arch's stone on a world, linear, before its weather: archShapes.ts' `body` (`buildArchShape`), which paves the deck too. */
 export function farDeckStone(look: number): RGB {
@@ -283,16 +282,26 @@ export function buildFarDeck(w: FarWorld | null, site: ArchSite): FarDeck {
   wall(6, k => [hw, -back + long * k], [1, 0])
   wall(6, k => [-hw, -back + long * k], [-1, 0])
   // The way off each end: level to the shore where there is a causeway, then the ramp to the ground.
-  const half = WAY_HALF
+  const half = RAMP_HALF
   for (const { dir, from, start: shore, length, end } of ways) {
-    const rows = LEVEL_ROWS + RAMP_ROWS
-    const line = (j: number): [number, number] => (j <= LEVEL_ROWS ? [from + ((shore - from) * j) / LEVEL_ROWS, 0] : [shore + (length * (j - LEVEL_ROWS)) / RAMP_ROWS, (end * (j - LEVEL_ROWS)) / RAMP_ROWS])
-    grid(4, rows, (i, j) => { const [z, y] = line(j); return [-half + (half * i) / 2, y, dir * z] }, (_, j) => (j < LEVEL_ROWS ? [0, 1, 0] : [0, length, -end * dir]))
-    for (const side of [1, -1] as const) grid(rows, 1, (i, j) => {
-      const [z, y] = line(i)
-      if (j === 0) return [side * half, y, dir * z]
-      const deep = Math.min(y, ground(side * half, dir * z)) - 1.5
-      return [side * (half + 0.6 * (y - deep)), deep, dir * z]
+    const level = (i: number) => dir * (from + (shore - from) * i / LEVEL_ROWS)
+    grid(4, LEVEL_ROWS, (i, j) => [-half + half * i / 2, 0, level(j)], () => [0, 1, 0])
+    for (const side of [1, -1]) grid(LEVEL_ROWS, 1, (i, j) => {
+      const z = level(i), deep = Math.min(0, ground(side * half, z)) - 1.5
+      return j ? [side * (half - 0.6 * deep), deep, z] : [side * half, 0, z]
+    }, () => [side, 0.6, 0])
+
+    // Fixed index buffer. A straight ramp repeats the first row at the bend.
+    const rows = rampSections(over, half, dir * shore, dir, length, end)
+    const n = RAMP_PANELS
+    grid(n, 2, (i, j) => [-rampX(half, i), rows[j].top[n - i], rows[j].z], (i, j) => {
+      const k = n - i, l = Math.min(n, k + 1), r = Math.max(0, k - 1)
+      const a = rows[j === 2 ? 1 : 0], b = rows[j === 0 && rows[1].z !== rows[0].z ? 1 : 2]
+      return [(rows[j].top[l] - rows[j].top[r]) / (rampX(half, r) - rampX(half, l)), 1, (a.top[k] - b.top[k]) / (b.z - a.z)]
+    })
+    for (const side of [1, -1]) grid(2, 1, (i, j) => {
+      const { z, top, outer, base } = rows[i]
+      return j === (side > 0 ? 0 : 1) ? [side * half, top[side > 0 ? 0 : n], z] : [side * outer, base, z]
     }, () => [side, 0.6, 0])
   }
   return { positions: new Float32Array(positions), normals: new Float32Array(normals), local: new Float32Array(local), bed: new Float32Array(bed), indices: new Uint16Array(indices) }

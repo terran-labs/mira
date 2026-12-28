@@ -109,7 +109,7 @@ import type { TerrainSettings } from './settings'
 import { type TerrainResult, requestTerrain } from './terrainWorkerClient'
 import { WorkerCaves } from './caves/caveWorkerClient'
 import { type BootGround, terrainKey } from './bootTerrain'
-import { archOnPlanet, archSeatKey } from '../arch/archGround'
+import { archOnPlanet, type ArchSeat, archSeatKey } from '../arch/archGround'
 import { archSeaNow, groundKey, handWork, NO_HAND_WORK } from './handWork'
 import { type TerrainMaterial, createTerrainMaterial, inlandWaterFor, terrainBlendWidth } from './material'
 import { attachTerrainPbrRenderer } from './pbrTerrainPacks'
@@ -1412,11 +1412,12 @@ export class ProceduralTerrain implements Terrain {
       this.standing = groundKey(this.seed, settings, work.sculpt, work.paths, work.arch ?? null)
       const data = generateTerrain(this.seed, settings, {
         sculpt: work.sculpt, ...(hasPaths(work.paths) ? { paths: work.paths, pathTuning: pathTuning() } : {}),
-        scatter: work.scatter, scatterKeepOut: work.keepOut, made: !this.holdsMade(this.seed, settings),
+        scatter: work.scatter, scatterKeepOut: work.keepOut, made: !this.holdsMade(this.seed, settings, work.arch),
         ...(work.arch ? { arch: archOnPlanet(work.arch) } : {}),
       })
       if (data.made) { sealSeam(data.made); applyRealHoleOpenings(data.made) }
-      this.keepMade(data, currentTerrainSettings())
+      if (work.arch) this.worldArchSea = work.arch.sea
+      this.keepMade(data, currentTerrainSettings(), work.arch)
       configureWorldWater(data.size, this.seed)
       this.syncSurfBreaks(data)
       // Its seam and its caves' openings are still to come: the next stroke looks again, as whoever arrives after it does.
@@ -1433,23 +1434,25 @@ export class ProceduralTerrain implements Terrain {
 
   /** The standing world with nothing shaped on it, and the world it is (madeGround.ts, #542): one, kept while its shaped self is here. */
   private made: { key: string; data: TerrainData } | null = null
-  private madeKey(seed: number, settings: TerrainSettings): string {
+  private madeKey(seed: number, settings: TerrainSettings, arch?: ArchSeat): string {
     const key = `${seed | 0}:${JSON.stringify(settings)}`
-    // A court's spare banks and the Mire's plantings are cached by this ground. The sea can move the arch.
-    return worldArch.value ? `${key}:arch:${JSON.stringify(archSeaNow())}` : key
+    // A different clearing needs a fresh forest and its own planting reservations.
+    return arch ? `${key}:arch:${archSeatKey(arch)}` : key
   }
-  private holdsMade(seed: number, settings: TerrainSettings): boolean { return this.made?.key === this.madeKey(seed, settings) }
+  private holdsMade(seed: number, settings: TerrainSettings, arch?: ArchSeat): boolean {
+    return this.made?.key === this.madeKey(seed, settings, arch)
+  }
 
   /** Give a shaped world just adopted the unshaped one its scenery is laid on; an unshaped one is kept as its own. */
-  private keepMade(data: TerrainData, settings: TerrainSettings): void {
+  private keepMade(data: TerrainData, settings: TerrainSettings, arch?: ArchSeat): void {
+    const key = this.madeKey(data.seed, settings, arch)
     if (data.shaped && !data.made) {
-      if (this.made && this.holdsMade(data.seed, settings)) data.made = this.made.data
+      if (this.made?.key === key) data.made = this.made.data
       else { sealSeam(data.made = generateTerrain(data.seed, settings)); applyRealHoleOpenings(data.made) }
     }
     // Fire replaces the old snags and crystal props, including their tree colliders.
     if (data.settings.look === 0) for (const world of data.made ? [data, data.made] : [data]) { world.trees = new Float32Array(0); delete world.treePlan }
     // Shaped and put back as it was, it keeps the one its scenery was laid on: the next stroke starts from that.
-    const key = this.madeKey(data.seed, settings)
     if (data.made || this.made?.key !== key) this.made = { key, data: data.made ?? data }
   }
 
@@ -2109,7 +2112,10 @@ export class ProceduralTerrain implements Terrain {
   private adoptWorkerGround(ready: TerrainResult, settings: TerrainSettings, ground: string): RtinBuild | null {
     this.data = ready.data
     this.standing = ground
-    this.keepMade(ready.data, settings)
+    // A dig holds the site chosen at the request. The sea may have moved before the
+    // answer. An unshaped world chooses its site here instead, on the sea as it is now.
+    const sea = ready.data.worldArch && this.worldArchSea
+    this.keepMade(ready.data, settings, worldArch.value ? { recipe: this.worldArchRecipe(ready.data), sea: sea ?? archSeaNow() } : undefined)
     this.useWorkerCaves(realHoleTrial() ? null : ready.caves ?? null)
     configureWorldWater(ready.data.size, this.seed)
     this.syncSurfBreaks(ready.data)
@@ -2155,7 +2161,7 @@ export class ProceduralTerrain implements Terrain {
       //   downloading. This instance is ended and the next world makes a fresh one (undefined).
       //   A second silent worker in a row is not replaced, which bounds the waiting: no world
       //   waits more than one allowance, and a visit spends at most two on silent workers.
-      const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels, true, { ...work, made: !this.holdsMade(seed, settings) }).then(result => {
+      const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels, true, { ...work, made: !this.holdsMade(seed, settings, work.arch) }).then(result => {
         if ('data' in result) {
           let sites: PreparedSites | undefined
           if (this.outcroppings && MARS_OUTCROP_RECIPE.matches(result.data)) {

@@ -15,6 +15,7 @@ import {
   ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_TERRACE_TREAD, ARCH_RING_RADIUS, ARCH_RING_CENTRE,
   ARCH_RING_CENTRE_Y, ARCH_SILL_HALF_WIDTH, archOpeningOutlineTop, archRampRun, archShore, archTerraceLifts, type ArchLook, type ArchStepPlate,
 } from './contract'
+import { RAMP_HALF, rampSections, rampX } from './archRamp'
 import { DEFAULT_ARCH_DESTINATIONS, type Stroke, biomeColour, glyphStrokes, textStrokes } from './archGlyphs'
 
 /** What a look needs to know of the world it stands on. */
@@ -76,7 +77,7 @@ export interface ArchShape {
   /** LOD0 near, LOD1, LOD2: three separate builds, never one mesh thinned. */
   readonly lods: readonly [ArchLodMesh, ArchLodMesh, ArchLodMesh]
   readonly triangles: readonly [number, number, number]
-  /** Fitted hulls around the winding band and seat, boxes for their feet, deck and ramps. */
+  /** Fitted hulls around the band and seat, boxes for level stone and straight runs, welded ramps on slopes. */
   readonly colliders: MonumentCollider[]
   readonly plates: readonly [ArchStepPlate, ArchStepPlate]
   readonly aperture: ArchAperture
@@ -298,24 +299,19 @@ function plate(k: Kit, text: string, cx: number, cy: number, z: number, side: 1 
 function ramp(k: Kit, z0: number, dir: 1 | -1, halfWidth: number): void {
   const g = k.ground
   const { length, end: yEnd } = archRampRun(out => g(0, z0 + dir * out))
-  const z1 = z0 + dir * length
-  const deep = Math.min(anchorY(g, 0, z0, halfWidth), anchorY(g, 0, z1, halfWidth))
-  // The frames ride a metre under the ramp's top so the section holds its own origin.
-  // Flanks battered out as they go down, so the ramp comes out of the ground as a bank and not a box.
-  const spread = 0.6 * (1 - deep)
-  const section: Profile = [[-halfWidth - spread, deep], [halfWidth + spread, deep], [halfWidth, 1], [-halfWidth, 1]]
+  const rows = rampSections(g, halfWidth, z0, dir, length, yEnd)
+  if (rows[1].z === z0) rows.splice(1, 1)
+  const frames = rows.map(row => along(row.y - 1, row.z))
+  const sections: Profile[] = rows.map(({ top, base, outer, y }) => [
+    [-outer, base - y + 1], [outer, base - y + 1],
+    ...top.map((h, i): P2 => [rampX(halfWidth, i), h - y + 1]),
+  ])
   const paint: Paint = { c: k.C.body, gloss: 0.26, course: 1 }
-  k.b.sweep([along(-1, z0), along(yEnd - 1, z1)], section, () => paint, { capEnd: true })
+  const first = k.b.idx.length
+  k.b.sweep(frames, sections[0], () => paint, { sectionAt: i => sections[i] })
   k.seal()
-  // One box under the ramp's top, turned about x to lie along it.
-  const run = Math.hypot(yEnd, length)
-  const turn = -dir * Math.asin(yEnd / run)
-  const half = 0.6
-  k.box(
-    [0, yEnd / 2 - Math.cos(turn) * half, (z0 + z1) / 2 - Math.sin(turn) * half],
-    [halfWidth, half, run / 2],
-    [Math.sin(turn / 2), 0, 0, Math.cos(turn / 2)],
-  )
+  // The bank carries wheels too. Rapier smooths the shared edges under them.
+  if (k.detail === 0) k.b.solidMesh(first)
 }
 
 /**
@@ -365,7 +361,7 @@ function footing(k: Kit, world: ArchWorld, halfWidth: number, back: number): num
     k.box([0, (deep + top) / 2, zc], [hw, (top - deep) / 2, hl])
   }
 
-  const half = Math.min(halfWidth, 7)
+  const half = Math.min(halfWidth, RAMP_HALF)
   for (const [dir, edge] of [[-1, back], [1, FORECOURT]] as const) {
     if (!world.wet) { ramp(k, dir * edge, dir, half); continue }
     // Run level until the ground comes up to within a metre of the deck: that is the shore. As wide as
@@ -543,12 +539,12 @@ function ring(k: Kit, world: ArchWorld, recipes: readonly RecipeId[], look: Arch
       // One hull per two segments, as on the landmark. The seat is tangent
       // across that full span, so the hulls cannot shave the opening.
       k.b.hulls(liner, lip, -reach, 2)
-      k.colliders.push(...k.b.fitted)
     }
   }
   const top = k.b.top
   const foot = cradles(k, world, recipes, Math.max(width, half + split))
   const terraces = footing(k, world, ARCH_DECK_HALF_WIDTH, ARCH_DECK_BACK)
+  if (k.detail === 0) k.colliders.push(...k.b.fitted)
   return { depth: t * 2, terraces, ledges: [top, 0, foot, -100] }
 }
 
