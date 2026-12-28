@@ -17,6 +17,7 @@ import { fixed, skinPlacer, strand, type Link } from '../../src/world/creatures/
 import { HeadlightSpot } from '../../src/vehicles/effects/headlightSpot'
 import { LAMP_DARK_GAIN_MAX, lampsAsPainted } from '../../src/vehicles/effects/lampDarkGround'
 import { NIGHT_SKY_DIR_Y, STARLIGHT_KEY_SHARE } from '../../src/world/sky/starlightNight'
+import { geckoPalette } from '../../src/world/terrain/mireFlora/geckoModel'
 import { shadeBlueNode } from '../../src/world/terrain/snowShade'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import { sumOf } from '../lib/shaderSum'
@@ -245,7 +246,7 @@ describe('an animal in the light', () => {
     older.dispose()
   })
 
-  // Bugs this catches: a goat, a deer or Bigfoot black in the headlights of a phone, or lit twice; its pupils grey there;
+  // Bugs this catches: a goat, a deer, a gecko or Bigfoot black in the headlights of a phone, or lit twice; its pupils grey there;
   // and an animal that no browser can draw, as the grass once was on Fire (#1179).
   it('is lit once, as painted, where the headlights are a pool on the ground, and not at all with the setting off (#1233)', () => {
     const sun = [new THREE.DirectionalLight()]
@@ -254,9 +255,10 @@ describe('an animal in the light', () => {
       const was = headlightAnimals.value
       headlightAnimals.value = on
       try {
-        const own = materials(mobile, true), older = materials(mobile), bigfoot = materials(mobile, true)
+        const own = materials(mobile, true), older = materials(mobile), gecko = geckoPalette(mobile), bigfoot = materials(mobile, true)
         useWalnutLight(bigfoot.fur)
-        return { all: [own.fur, own.polished, older.fur, older.polished, bigfoot.fur], older, dispose() { own.dispose(); older.dispose(); bigfoot.dispose() } }
+        const plain = [older.fur, older.polished, gecko.fur, gecko.polished]
+        return { all: [own.fur, own.polished, bigfoot.fur, ...plain], plain, dispose() { for (const made of [own, older, gecko, bigfoot]) made.dispose() } }
       } finally { headlightAnimals.value = was }
     }
     for (const mobile of [false, true]) {
@@ -274,8 +276,8 @@ describe('an animal in the light', () => {
         const { vertex, fragment } = buildStages(block(material), THREE.GLSLNodeBuilder, sun)
         expect(shaderScopeErrors(vertex, fragment, 'glsl'), `${what}, glsl`).toEqual([])
       })
-      // Off, an older animal is on three's own lighting again: nothing of ours is in its key or its shader.
-      for (const material of [off.older.fur, off.older.polished]) expect(Object.keys(material)).not.toContain('setupLightingModel')
+      // Off, an older animal and a gecko are on three's own lighting again: nothing of ours is in their key or shader.
+      for (const material of off.plain) expect(Object.keys(material)).not.toContain('setupLightingModel')
       on.dispose(); off.dispose()
     }
   })

@@ -1142,7 +1142,11 @@ export class ProceduralTerrain implements Terrain {
       }
       // It picks the animals' shader, so they are made again, where the room's clock has them (#1233).
       if (id === headlightAnimals.def.id) {
-        const apply = () => { if (!this.disposed) this.refreshFauna() }
+        const apply = () => {
+          if (this.disposed) return
+          this.mireFlora.rebuild() // the geckos come with the Mire's plants
+          this.refreshFauna()
+        }
         if (game.quality) game.quality.preparePostChange('Lighting the animals', apply)
         else apply()
         return
