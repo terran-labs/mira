@@ -103,7 +103,7 @@ export interface MobileSeaHelpers {
 export type SunkIce = (eye: THREE.Node<'vec3'>, grazing: THREE.Node<'float'>, bed: THREE.Node<'float'>) => THREE.Node<'float'>
 
 export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHelpers, alpineAscentLake = false, calmLake = false, still = false, sunk?: SunkIce): WaterSurface {
-  const mode = variant === 'singing-sea' ? 'sea' : variant
+  const mode = variant === 'singing-sea' ? 'sea' : variant === 'singing-river' ? 'river' : variant
   const {
     hermite, invHermite, sightPath, callWaterOpacity, waterNoise3DFn,
     callChopSlot, swellSlotF16, waterBodyLiftedF16,
@@ -844,7 +844,7 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
   const prevOutput = matOut.setupOutput ?? Object.getPrototypeOf(material).setupOutput
   matOut.setupOutput = function probeOutput(builder, output) {
     const colour = prevOutput.call(this, builder, output) as THREE.Node<'vec4'>
-    const out = variant === 'singing-sea' ? songLight(colour, uIsSea) : colour
+    const out = variant === 'singing-sea' || variant === 'singing-river' ? songLight(colour, uIsSea) : colour
     return cutCockpit(select(probeCut, vec4(0, 2.2, 0, 1), out), positionWorld)
   }
 

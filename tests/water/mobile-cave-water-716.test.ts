@@ -108,19 +108,37 @@ describe('mobileSea cave sky-access darkening (#715, #724)', () => {
       expect(water['apron']?.material).toBe(material)
       return material
     }
-    const compile = () => buildWithFog(new THREE.Mesh(water['apron']!.geometry, active()), THREE.WGSLNodeBuilder, true)
+    const compile = () => {
+      const sea = active(), river = water['newRiver'].material
+      expect(water['newStill'].material).toBe(river)
+      expect(river.customProgramCacheKey()).not.toBe(sea.customProgramCacheKey())
+      const shader = (m: THREE.Material) => buildWithFog(new THREE.Mesh(water['apron']!.geometry, m), THREE.WGSLNodeBuilder, true)
+      const ocean = shader(sea)
+      // The river binds its own level and waves. Only the sea uniform enables the light.
+      expect(shader(river)).toEqual(ocean)
+      return ocean
+    }
     try {
       const ocean = active(), fire = compile()
       expect(fire.song).toBe(false)
       expect(fire.fragment.length).toBeLessThanOrEqual(50_000)
       expect(water['singingOcean']).toBeUndefined()
+      expect(water['singingRiver']).toBeUndefined()
+      const plain = water['newRiver'].material
 
       ground.data = world('archipelago')
       water.rebuild()
       expect(active()).toBe(ocean)
+      expect(water['newRiver'].material).toBe(plain)
+      // The veil can open after both the warm triangle and the real ribbons exist.
+      water['ensureWarmInlandMesh'](false, 2)
+      const inland = water['meshes'].filter(({ mesh }) => mesh.material === plain)
       expect(pending).toHaveLength(1)
       pending.shift()!()
       const tropic = compile()
+      expect(water['newRiver'].material).not.toBe(plain)
+      expect(water['warmInlandMesh']!.material).toBe(water['newRiver'].material)
+      for (const { mesh } of inland) expect(mesh.material).toBe(water['newRiver'].material)
       expect(tropic.song).toBe(true)
       expect(active().customProgramCacheKey()).not.toBe(ocean.customProgramCacheKey())
       console.log(`[mobile sea f16] Fire ${fire.fragment.length}, Tropic ${tropic.fragment.length} characters`)
@@ -128,6 +146,7 @@ describe('mobileSea cave sky-access darkening (#715, #724)', () => {
       ground.data = world('volcanic')
       water.rebuild()
       expect(active()).toBe(ocean)
+      expect(water['newRiver'].material).toBe(plain)
       const back = compile()
       expect(back.song).toBe(false)
       expect(back.fragment).toBe(fire.fragment)

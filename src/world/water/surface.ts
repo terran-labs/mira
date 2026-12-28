@@ -89,7 +89,7 @@ const hermite = (x: THREE.Node<'float'>, lo: number | THREE.Node<'float'>, invSp
 const invHermite = (x: THREE.Node<'float'>, lo: number | THREE.Node<'float'>, invSpan: number | THREE.Node<'float'>): THREE.Node<'float'> =>
   float(1).sub(hermite(x, lo, invSpan))
 
-export type WaterMode = 'sea' | 'singing-sea' | 'still' | 'river'
+export type WaterMode = 'sea' | 'singing-sea' | 'still' | 'river' | 'singing-river'
 
 export interface WaterSurface {
   material: THREE.MeshStandardNodeMaterial | THREE.MeshBasicNodeMaterial
@@ -755,8 +755,9 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
       chopLostBase, configureWaterBlending, filteredRoughness,
     }, alpineAscentLake, calmLake, still, sunk)
   }
-  // The singing sea shares the ocean's motion and optics, but has its own shader graph.
-  const mode = variant === 'singing-sea' ? 'sea' : variant
+  // Keep separate bindings but identical shader text for the sea and its rivers.
+  // The uniform below limits the song to the ocean.
+  const mode = variant === 'singing-sea' ? 'sea' : variant === 'singing-river' ? 'river' : variant
   // The level, waves and shoaling are one body's, the same for every mesh and pass that draws
   // it, and update() writes them once a frame. In the shared render group they are uploaded once
   // per pass; in the default per-object group every water mesh re-uploaded its own copy of the
@@ -2127,7 +2128,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   const prevOutput = matOut.setupOutput ?? Object.getPrototypeOf(material).setupOutput
   matOut.setupOutput = function probeOutput(builder, output) {
     const colour = prevOutput.call(this, builder, output) as THREE.Node<'vec4'>
-    const out = variant === 'singing-sea' ? songLight(colour, uIsSea) : colour
+    const out = variant === 'singing-sea' || variant === 'singing-river' ? songLight(colour, uIsSea) : colour
     // Last of all, the dry inside of the player's cockpit: those fragments are not drawn (vehicleCutout.ts).
     return cutCockpit(select(probeCut, vec4(0, 2.2, 0, 1), out), positionWorld)
   }
