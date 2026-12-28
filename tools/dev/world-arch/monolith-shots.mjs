@@ -446,7 +446,7 @@ try {
           await ticks(page, 240)
           // The world asked for, from the forecourt: its picture is only made with a vehicle near.
           if (into && look === looks[0]) {
-            for (let i = 0; i < 12 && await page.evaluate(() => window.mira.worldArch.destination?.()?.recipe) !== into; i++) {
+            for (let i = 0; i < 12 && await page.evaluate(() => window.mira.worldArch.selection?.()?.recipe) !== into; i++) {
               await page.evaluate(() => window.mira.worldArch.step(1))
               await ticks(page, 30)
             }

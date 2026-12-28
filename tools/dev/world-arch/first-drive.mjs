@@ -356,7 +356,7 @@ try {
   if (to) {
     let shown = null
     for (let i = 0; i < 12; i++) {
-      shown = await page.evaluate(() => window.mira.worldArch.destination()?.recipe ?? null)
+      shown = await page.evaluate(() => window.mira.worldArch.selection()?.recipe ?? null)
       if (shown === to) break
       await page.evaluate(() => window.mira.worldArch.step(1))
       await sleep(200)
@@ -536,8 +536,8 @@ try {
       const gone = await greeter.evaluate(({ recipe, hour }) => {
         const mira = window.mira, { terrain, worldArch, archTransit } = mira
         if (hour !== null) worldArch.options.hour = () => hour
-        for (let i = 0; i < 12 && worldArch.destination()?.recipe !== recipe; i++) worldArch.step(1)
-        const to = worldArch.destination(), staged = terrain.staged
+        for (let i = 0; i < 12 && worldArch.selection()?.recipe !== recipe; i++) worldArch.step(1)
+        const to = worldArch.selection(), staged = terrain.staged
         if (to?.recipe !== recipe || !archTransit.hooks.begin(to)) return false
         // The crossing would give the rebuild its share of each frame, and set it back at the end.
         terrain.stagedBudgetMs = () => 32

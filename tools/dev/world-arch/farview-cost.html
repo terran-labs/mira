@@ -101,8 +101,8 @@ async function run() {
   await until(() => s.terrain.ready !== false && s.terrain.worldArchSite?.() && s.worldArch.view, 60000, 'the arch')
   const arch = s.worldArch, view = arch.view, phone = opt.part === 'phone'
   const show = async far => {
-    for (let i = 0; i < 12 && arch.destination()?.recipe !== far; i++) { arch.step(1); await sleep(400) }
-    if (arch.destination()?.recipe !== far) throw new Error(`the arch does not offer ${far}`)
+    for (let i = 0; i < 12 && arch.selection()?.recipe !== far; i++) { arch.step(1); await sleep(400) }
+    if (arch.selection()?.recipe !== far) throw new Error(`the arch does not offer ${far}`)
   }
   await show(opt.far)
 

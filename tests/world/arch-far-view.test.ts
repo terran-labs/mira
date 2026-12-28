@@ -35,6 +35,7 @@ import { archWorldSettings, asPlayed } from '../../src/world/arch/archGround'
 import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE_Y, ARCH_RING_RADIUS, FAR_VIEW_LIVE, FAR_VIEW_PAINTED, archOpeningOutlineBottom, archOpeningOutlineTop, type ArchSite, type PortalPose } from '../../src/world/arch/contract'
 import { MARK_STONE, buildArchShape } from '../../src/world/arch/archShapes'
 import { FarView } from '../../src/world/arch/FarView'
+import { WorldArch } from '../../src/world/arch/WorldArch'
 import { FarDim } from '../../src/world/arch/farDim'
 import { FAR_GRADE_SIDE, gradeCube, graded, greyGrade, packFar, shownTone, toneMapped, unpackFar, worldGrade } from '../../src/world/arch/farGrade'
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
@@ -732,6 +733,48 @@ describe('world arch far light', () => {
 })
 
 describe('world arch far ground', () => {
+  it('drives to the planet still on show until the replacement ground takes its place', () => {
+    const first = { recipe: 'moon', seed: 7, nameSeed: 20 }, next = { recipe: 'moon', seed: 8, nameSeed: 21, preferredRoom: 'public-moon#2' }
+    const view = new FarView({ renderer: stubRenderer(), tier: () => FAR_VIEW_LIVE, worker: false })
+    const destinations = [first]
+    const arch = Object.assign(Object.create(WorldArch.prototype), { arch: {}, here: 'ice', shown: 0, destinations, view }) as WorldArch
+    const camera = new PerspectiveCamera(60, 1.6, 0.1, 5000), pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }
+    camera.position.set(0, 3, 9); camera.updateMatrixWorld()
+    const frame = () => view.update(camera, pose, 1 / 60)
+    try {
+      view.setDestination(first)
+      for (let i = 0; i < 20_000 && !view.settled; i++) frame()
+      expect(view.ready).toBe(true)
+      const ground = view.farPlants, site = arch.farSite()
+      // The directory answers after the driver has turned toward the ring.
+      view.crossingIn = 2
+      view.offerPlanet(next, view.crossingIn)
+      frame()
+      expect(view.ready).toBe(true)
+      expect(arch.destination()).toEqual(first)
+      // They turn away. The answer can now start a picture, but the old one still decides the drive.
+      view.crossingIn = null
+      frame()
+      expect(view.ready).toBe(false)
+      // The next picture may finish preparing while the driver is coming in again.
+      view.crossingIn = 1
+      for (let i = 0; i < 20_000 && !view.farSite; i++) frame()
+      expect(!!view.farSite).toBe(true)
+      for (let i = 0; i < 100; i++) frame()
+      expect(view.farPlants).toBe(ground)
+      expect(arch.destination()).toEqual(first)
+      view.crossingIn = null
+      for (let i = 0; i < 20_000 && view.farPlants === ground; i++) {
+        expect(arch.destination()).toEqual(first)
+        expect(arch.farSite()).toBe(site)
+        frame()
+      }
+      expect(view.ready).toBe(true)
+      expect(arch.destination()).toEqual(next)
+      expect(arch.farSite()).toBe(view.farSite)
+    } finally { view.dispose() }
+  })
+
   it('comes in under its own sun, whether its arch\'s place is handed in or found', () => {
     const dest = { recipe: 'moon', seed: 7 }, sun = [0.6, 0.64, 0.48] as const
     const camera = new PerspectiveCamera(60, 1.6, 0.1, 5000), pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }

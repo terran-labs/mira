@@ -413,7 +413,7 @@ function installPair(readSky, makeTools, pastStone, { HALF, SEEN, RING }) {
   }
   /** The next world's hour: from now on it goes on from `hour` as the game has it go, or with `still` it stands. */
   stage.farHour = async (hour, still = false) => {
-    const by = hour - own(arch.destination())
+    const by = hour - own(arch.selection())
     arch.options.hour = still ? () => hour : d => (((own(d) + by) % 24) + 24) % 24
     arch.farSun = null; arch.sunLook = 0
     // That sky goes on between two looks as fast as it last went, and hours apart is no pace: once it has the new hour, it is as if it had none before.
@@ -1160,8 +1160,8 @@ async function main() {
     const stepTo = async (page, recipe) => {
       const shows = await page.evaluate(async recipe => {
         const arch = window.mira.worldArch
-        for (let i = 0; i < 12 && arch.destination()?.recipe !== recipe; i++) { arch.step(1); await window.__stage.frames(2) }
-        return arch.destination()?.recipe ?? null
+        for (let i = 0; i < 12 && arch.selection()?.recipe !== recipe; i++) { arch.step(1); await window.__stage.frames(2) }
+        return arch.selection()?.recipe ?? null
       }, recipe)
       if (shows !== recipe) throw new Error(`the arch never showed ${recipe}: last ${shows}`)
     }
@@ -1330,7 +1330,7 @@ async function main() {
     await stand(near.page, first)
     const shown = await near.page.evaluate(async ({ site, hours, limit }) => {
       const arch = window.mira.worldArch, { view } = arch, end = performance.now() + limit
-      for (let i = 0; i < 12 && arch.destination()?.recipe !== 'archipelago'; i++) { arch.step(1); await window.__stage.frames(2) }
+      for (let i = 0; i < 12 && arch.selection()?.recipe !== 'archipelago'; i++) { arch.step(1); await window.__stage.frames(2) }
       view.setDestination({ recipe: 'archipelago', seed: 2, spaceBases: 0 }, site)
       view.prepare()
       const up = () => Math.asin(Math.max(-1, Math.min(1, view.uSun.value.y))) * 180 / Math.PI

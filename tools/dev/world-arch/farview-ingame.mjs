@@ -383,7 +383,7 @@ const sunAsAtArch = (page, eye, site) => page.evaluate(async ({ eye, site }) => 
 async function lookInto(page, far) {
   let shown = null
   for (let i = 0; i < 12; i++) {
-    shown = await page.evaluate(() => window.mira.worldArch.destination?.() ?? null)
+    shown = await page.evaluate(() => window.mira.worldArch.selection?.() ?? null)
     if (shown?.recipe === far) return shown
     await page.evaluate(() => window.mira.worldArch.step(1))
     await sleep(400)

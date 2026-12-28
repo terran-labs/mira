@@ -217,10 +217,18 @@ export class WorldArch implements System {
    */
   get standing(): ArchSite | null { return this.arch ? this.site : null }
 
+  /** What the floor plate selected. Its picture may still be on the way. */
+  selection(): ArchDestination | null {
+    if (!this.arch) return null
+    return this.view?.target ?? this.destinations[this.shown] ?? null
+  }
+
   /** The destination shown now, or null when there is no arch here. */
   destination(): ArchDestination | null {
     if (!this.arch || this.destinations.length === 0) return null
-    return this.destinations[this.shown] ?? null
+    const pictured = this.view?.pictured
+    // The view survives a crossing. Its last frame can still be this planet on the way out.
+    return pictured && pictured.recipe !== this.here ? pictured : this.selection()
   }
 
   /** The floor plates of the arch standing now, in its frame. */
@@ -244,7 +252,7 @@ export class WorldArch implements System {
     this.arch.setDestinationIndex(this.shown, 0)
     this.arch.pulsePlate(dir)
     this.showDestination()
-    const destination = this.destination()
+    const destination = this.selection()
     if (destination) {
       try { this.options.prepare?.(destination) } catch (error) { console.warn('World arch: prepare failed', error) }
     }
@@ -260,7 +268,8 @@ export class WorldArch implements System {
    * until it has). A world shown again before it is back has the view's stand-in, at the origin.
    */
   farSite(): ArchSite | null {
-    const site = this.view?.farSite ?? null
+    if (this.view?.pictured?.recipe === this.here) return null
+    const site = this.view?.picturedSite ?? null
     return site?.pose.p.some(v => v !== 0) ? site : null
   }
 
@@ -293,7 +302,11 @@ export class WorldArch implements System {
         // in, the opening was empty until now, and `covers` is asked in this same step.
         if (this.view) this.view.apertureMesh.visible = this.game.camera.getWorldPosition(this.v).distanceTo(this.ax.fromArray(pose.p)) < archFarRange.value
       }
-      if (destination && this.view) this.view.prepare()
+      if (destination && this.view) {
+        // A replacement that was still being made has lost the race to the car.
+        this.view.setDestination(destination)
+        this.view.prepare()
+      }
       this.hold?.stop()
       const onScreen = (object: object) => this.view?.owns(object as THREE.Object3D) === true || this.onVehicle(object as THREE.Object3D)
       // What waits for its shader is left out of the picture meanwhile. That is only unseen behind the
@@ -592,7 +605,7 @@ export class WorldArch implements System {
    * in minutes, so the hour a recipe opens at is soon not the hour a driver would come out to.
    */
   private followSun(step: number): void {
-    const view = this.view, destination = this.destination(), site = view?.farSite
+    const view = this.view, destination = view?.target, site = view?.farSite
     // Before the far world is ready there is no place to see its sun from.
     if (!view || !destination || !site || !this.options.hour) return
     this.sunLook -= step
@@ -832,7 +845,7 @@ export class WorldArch implements System {
 
   /** Give the far view the world shown now. Cheap: it generates nothing until a player is near and looking. */
   private showDestination(): void {
-    const destination = this.destination()
+    const destination = this.destinations[this.shown]
     // No pose handed in: the far view looks out from the site its own copy of that world finds.
     if (!destination || !this.view || this.filling || this.handingBack) return
     const previews = this.options.publicPreviews?.()
@@ -843,8 +856,7 @@ export class WorldArch implements System {
       return
     }
     this.publicView ??= new ArchPreviews(previews, planet => {
-      this.destinations[this.shown] = planet
-      this.view?.setDestination(planet)
+      this.view?.offerPlanet(planet, this.crossingIn)
     })
     this.publicView.select(destination.recipe)
   }
