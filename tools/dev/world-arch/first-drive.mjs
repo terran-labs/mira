@@ -658,7 +658,7 @@ try {
     while (Date.now() < until) { const at = await page.evaluate(tick, 'look'); result.after.push({ t: Date.now(), now: at.now, pos: at.pos, vy: at.vy, speed: at.speed, front: at.front, side: at.side, rise: at.rise, toward: at.toward, aside: at.aside }); await sleep(40) }
     // Nobody counted the physics steps here. There were none in the hold, and at most what the clock left beside it and one frame's worth, 0.1 s.
     const place = placeVerdict(plane, result.after[0], 0, (result.after[0].now - plane.now - last.lastHold.released) / 1000 + 0.1)
-    console.log(`PLACE ${place.line}`)
+    console.log(`PLACE ${place.line}. Physics steps were estimated from the clock. A shift along the way through can fit that estimate and go undetected.`)
     place.failures.forEach(fail)
     // The shaders nobody waited for come in here. A screenshot stops the page, so it is taken after.
     await sleep(AFTER_MS - 2500)
