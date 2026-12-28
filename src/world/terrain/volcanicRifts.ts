@@ -57,9 +57,15 @@ const FLOOR = { skin: 0.9, lift: -0.25, depth: 4.5, narrow: 2.4, tears: 0.4, wal
  * heat falls off from the middle and is gone a fifth of the way out, and the middle is ember, not yellow. `soft` is
  * the edge's softness in pixels (half of it to either side), a pixel wider than on the full ground. `dayWall` is how
  * much of its colour the opening keeps by day outside the melt: with no wall to catch the light the crack itself
- * must be the dark thing, darker than the rock beside it.
+ * must be the dark thing, darker than the rock beside it. `dayGlow` is the melt's light by day against the night's
+ * (0.6 on the full ground, where most of it is hidden behind the near wall): at most a dull red deep inside.
  */
-const LEAN = { lift: 0.6, soft: 1, dayWall: 0.25 } as const
+const LEAN = { lift: 0.6, soft: 1, dayWall: 0.25, dayGlow: 0.2 } as const
+/**
+ * Where a rift narrows its heat goes with its width: none below the first half width in metres, all of it from the
+ * second. A thin end is a dark crack. Lit, the thin tail of a rift drew its corners as a lightning sign.
+ */
+const NARROW_DARK = [0.2, 0.5] as const
 /** How much of its colour a cold opening keeps by day (a hot one keeps less: it is deep, and its floor glows). */
 const COLD_DAY = 0.6
 /** `?fissureFloor=off` draws no fissures at all: to tell a fault of theirs from one of the ground under them. */
@@ -243,7 +249,7 @@ export function volcanicRifts(
           .mul(day.oneMinus()).mul(0.06)
         const breath = plated ? sin(time.mul(0.5).add(up.mul(0.05))).mul(0.07).add(0.93) : float(1)
         // By day the melt still reads as hot from 30 m, amber, at six tenths of the night's light.
-        out.xyz.assign(fire.mul(open).mul(mix(float(1), float(0.6), day)).add(tint(RIFT.molten).mul(spill)).mul(thin).mul(heat.mul(0.6).add(0.55)).mul(breath))
+        out.xyz.assign(fire.mul(open).mul(mix(float(1), float(plated ? 0.6 : LEAN.dayGlow), day)).mul(smoothstep(NARROW_DARK[0], NARROW_DARK[1], halfWidth)).add(tint(RIFT.molten).mul(spill)).mul(thin).mul(heat.mul(0.6).add(0.55)).mul(breath))
       })
     })
     return out
