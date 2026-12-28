@@ -125,9 +125,9 @@ const BREACH_REACH = 7
 const UNDERLAP = 0.08
 /**
  * How strongly a magma pool lights the rock of its chamber (#1028). Weak on purpose: the night's exposure
- * lifts it about as far as it lifts the lava, and from 1 on the nearest wall is one flat orange plate.
+ * lifts it, and on pictures the rock beside the pool was one flat orange plate at midnight from 0.6 on.
  */
-export const MAGMA_LIGHT = 0.6
+export const MAGMA_LIGHT = 0.35
 /**
  * The pool's light fades from the first to the second number of pool radii from its middle. The nearest wall
  * of a chamber stands about 2.5 of them away, the far wall 8, which with the upper vault stays dark (#724).
@@ -539,6 +539,18 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
     }
     return seen
   }
+  /**
+   * The rock's relief round a corner: the mean of the field 1.8 m to four sides along the wall, in metres.
+   * Above 0 in a hollow, where rock stands on both sides; below 0 on a ridge.
+   */
+  const reliefAt = (gx: number, gy: number, gz: number): number => {
+    // Two directions along the wall, square to its normal and to each other.
+    const flat = Math.hypot(grad.x, grad.z), level = flat > 0.1
+    const ax = level ? -grad.z / flat : 1, az = level ? grad.x / flat : 0
+    const bx = grad.y * az, by = grad.z * ax - grad.x * az, bz = -grad.y * ax, q = 1.8 / voxel
+    const at = (x: number, y: number, z: number) => sampleField(field, nx, ny, nx - 1.001, ny - 1.001, nz - 1.001, nx, nx * ny, gx + x * q, gy + y * q, gz + z * q)
+    return (at(ax, 0, az) + at(-ax, 0, -az) + at(bx, by, bz) + at(-bx, -by, -bz)) / 4
+  }
 
   const step = (budgetMs: number): CavernVolume | null => {
     if (result) return result
@@ -862,10 +874,12 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
                     * smoothstep(mp.radius * MAGMA_LIGHT_REACH[1], mp.radius * MAGMA_LIGHT_REACH[0], d)
                   if (light > 0.002) {
                     light *= poolSeen(gx, gy, gz)
-                    // The glow carries no grain of the rock, so patches of 2 to 4 m break up an even wall.
-                    // Nothing narrower: there is one value per metre of rock, and it smears the rest.
-                    light *= 0.7 + 0.35 * noise3(s * 0.27, y * 0.31, t * 0.27, c.seed + 1028)
-                      + 0.2 * noise3(s * 0.52, y * 0.6, t * 0.52, c.seed + 1029)
+                    // The glow carries no grain of the rock and would paint an even wall flat. So hollows stay
+                    // darker and ridges catch more, with patches of 2 to 4 m over both. Nothing narrower:
+                    // there is one value per metre of rock, and it smears the rest.
+                    light *= Math.min(1.5, Math.max(0.15, 0.85 - 1.1 * reliefAt(gx, gy, gz)))
+                      * Math.max(0.2, 0.75 + 0.5 * noise3(s * 0.27, y * 0.31, t * 0.27, c.seed + 1028)
+                        + 0.3 * noise3(s * 0.52, y * 0.6, t * 0.52, c.seed + 1029))
                   }
                   vGlow[v] = Math.min(0.85, volcanicGlow * depthFactor * MAGMA_LIGHT * Math.max(0, light))
                 }
