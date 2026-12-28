@@ -272,13 +272,20 @@ export function matchFarShape(near: THREE.BufferGeometry, far: THREE.BufferGeome
 /** A repeatable 0..1 sequence for shaping, so geometry is the same on every client. */
 const r01 = (i: number, k: number) => (((i * k) % 97) / 97)
 
+/**
+ * How far under the ground a narrowed blade foot goes, metres, before the plant's own size. The ground's
+ * colour fades out from the foot up, so what is buried is lost to it: at 3 cm the blades met the sand green.
+ */
+const FOOT_DEEP = 0.01
+
 interface TuftOptions { glow?: number; curl?: number; width?: number; foot?: number }
 
 /**
  * A tuft of tapered blades leaning outward, each bent once partway up so it arcs instead
  * of standing as a flat spike. Three triangles per blade. The tuft takes the plant's tint.
  * `foot` is how wide a blade is where it leaves the ground, as a share of `width`: under about 0.6 it is
- * widest at its bend, as a blade is, and does not end on bare sand in a broad flat cut (#1067).
+ * widest at its bend, as a blade is, and does not end on bare sand in a broad flat cut (#1067). A narrowed
+ * foot also stands FOOT_DEEP lower, so the cut itself is under the sand.
  */
 export function tuft(blades: number, height: number, root: number, tip: number, opts: TuftOptions = {}): THREE.BufferGeometry {
   const { glow = 0, curl = 0, width = 0.028, foot = 1 } = opts
@@ -299,7 +306,8 @@ export function tuft(blades: number, height: number, root: number, tip: number, 
     const m = [cx + ox * mo, mh, cz + oz * mo]
     const t = [cx + ox * h * lean * 1.4, h, cz + oz * h * lean * 1.4]
     const w1 = 0.62
-    const a0 = [cx - wx * foot, 0, cz - wz * foot], a1 = [cx + wx * foot, 0, cz + wz * foot]
+    const deep = foot < 1 ? -FOOT_DEEP : 0
+    const a0 = [cx - wx * foot, deep, cz - wz * foot], a1 = [cx + wx * foot, deep, cz + wz * foot]
     const m0 = [m[0] - wx * w1, m[1], m[2] - wz * w1], m1 = [m[0] + wx * w1, m[1], m[2] + wz * w1]
     b.tri(a0, a1, m1, [cr, cr, cm], [0, 0, 0.45], 1)
     b.tri(a0, m1, m0, [cr, cm, cm], [0, 0.45, 0.45], 1)
@@ -312,6 +320,7 @@ export function tuft(blades: number, height: number, root: number, tip: number, 
  * The same tuft for the distance: about half the blades, one triangle each and about twice
  * as wide, so a far meadow keeps its height, colour and cover at a seventh of the
  * triangles. At 24 m a blade is a few pixels wide and its bend cannot be seen.
+ * It keeps its broad base whatever `foot` says: stood on its point, a far meadow turned into kites (#1067).
  */
 export function farTuft(blades: number, height: number, root: number, tip: number, opts: TuftOptions = {}): THREE.BufferGeometry {
   const { glow = 0, curl = 0, width = 0.028 } = opts
@@ -1844,7 +1853,7 @@ function archipelagoLayers(): LayerSpec[] {
   return [
     {
       // Short lush turf in clumps, greenest inland, sparse and salt-bleached at the shore.
-      n: 176, spacing: 0.8, shade: true, patch: false, ...grass(7, 0.4, 0x2e6a1c, 0xb8e070, { width: 0.034, foot: 0.5 }),
+      n: 176, spacing: 0.8, shade: true, patch: false, ...grass(7, 0.4, 0x2e6a1c, 0xb8e070, { width: 0.034, foot: 0.25 }),
       grow(c, h, out) {
         const k = clumped(c, h, out, 2.4)
         if (!k) return
