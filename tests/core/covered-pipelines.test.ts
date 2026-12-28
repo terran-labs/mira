@@ -2,7 +2,7 @@ import type { WebGPURenderer } from 'three/webgpu'
 import { expect, it, vi } from 'vitest'
 import { CoveredPipelines, registerCoveredComposite, registerCoveredPassNode } from '../../src/core/coveredPipelines'
 import { Game } from '../../src/core/Game'
-import { BackSide, DoubleSide, FrontSide, Group, Line2NodeMaterial, Mesh, Scene, WebGPUCoordinateSystem } from 'three/webgpu'
+import { BackSide, BoxGeometry, DoubleSide, FrontSide, Group, InstancedMesh, Line2NodeMaterial, Mesh, Scene, WebGPUCoordinateSystem } from 'three/webgpu'
 import { isLateVehiclePart, vehiclePartsAsked, vehiclePartsWait, vehiclesSeen } from '../../src/core/lateVehicleParts'
 import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
 import { SkyEnvironmentMap } from '../../src/world/sky/SkyEnvironmentMap'
@@ -120,6 +120,28 @@ it('holds back other vehicles\' own parts, asks for them last with the side they
   await wait
   expect(vehiclePartsWait('cyber')).toBeNull()
   expect(batch.askHeld(), 'each asked for once').toEqual([])
+})
+
+it('holds back only the instanced one of two shaders under one material name (#1477)', async () => {
+  const scene = {}, asked: object[] = []
+  const create = vi.fn((item: { object: object }, pending: Promise<void>[] | null) => { asked.push(item.object); pending?.push(Promise.resolve()) })
+  const backend = { device: {}, createRenderPipeline: create, draw: vi.fn() }
+  const batch = CoveredPipelines.forRenderer({ backend, _nodes: { nodeFrame: { frameId: 0 } } } as unknown as WebGPURenderer, scene)!
+  const material = { name: 'paint showroom 2', userData: { mergedPalette: true } }, body = new Mesh(), arms = new InstancedMesh(new BoxGeometry(), undefined, 4)
+  const draw = () => { for (const object of [arms, body]) backend.createRenderPipeline({ scene, object, geometry: {}, pipeline: {}, material } as never, null) }
+  batch.hold = name => isLateVehiclePart(name, new Set(['buggy']))
+  batch.run(true, draw)
+  expect(asked, 'the body is asked for at once').toEqual([body])
+  const parts = batch.askHeld(name => !isLateVehiclePart(name, new Set(['buggy'])))
+  expect(asked).toEqual([body, arms])
+  vehiclePartsAsked(parts.map(part => part.material), Promise.all(parts.map(part => part.ready)).then(() => {}))
+  expect([vehiclePartsWait('omega') === null, vehiclePartsWait('cyber') === null, vehiclePartsWait('buggy')], 'a switch to either waits').toEqual([false, false, null])
+  await vehiclePartsWait('cyber')
+  // With an Omega in sight its track hardware is needed: nothing is left for later.
+  batch.hold = name => isLateVehiclePart(name, new Set(['omega']))
+  batch.run(true, draw)
+  expect(asked.length).toBe(4)
+  expect(batch.askHeld()).toEqual([])
 })
 
 it('counts an Omega, Cyber or Rey near the landing and the player\'s own as seen, across the seam too (#1477)', () => {
