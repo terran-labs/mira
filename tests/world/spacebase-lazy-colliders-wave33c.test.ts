@@ -306,6 +306,16 @@ describe('SpaceBaseSystem lazy distant LOD1/LOD2 & mover-aware collider streamin
         else if (left < 260) onTheWay.push(solids)
       }
       expect(onTheWay).toContain(0)
+
+      // A bot at the door meets a solid one, however far off the driver is and whoever else is on the way there.
+      const reach = target.plan?.footprintRadius ?? r
+      const bot = (left: number) => ({ isValid: () => true, translation: () => ({ x: target.x + reach + left, y: target.y, z: target.z }) }) as RAPIER.RigidBody
+      for (const driver of [200, 400]) for (const [bots, there] of [[[150], false], [[150, 40], true], [[40, 150], true]] as const) {
+        stand(700); system.rebuild(); system.syncColliders(camera.position.x, camera.position.z)
+        for (let left = 700; left >= driver; left -= 50) system.syncColliders(target.x + reach + left, target.z)
+        system.syncColliders(target.x + reach + driver - 20, target.z, bots.map(bot))
+        expect(membershipsAt(world, target.x, target.y, target.z).length > 0, `the driver ${driver} m off, bots at ${bots} m`).toBe(there)
+      }
     } finally {
       now.mockRestore()
       system.dispose()

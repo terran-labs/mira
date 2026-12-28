@@ -1299,33 +1299,26 @@ export class SpaceBaseSystem implements System {
         continue
       }
 
-      let activate = false
+      const actR = BASE_ACTIVATE_R + r, byPlayer = pd2 <= actR * actR
+      let activate = byPlayer
       let tx = wx
       let tz = wz
-      let away = Math.sqrt(pd2) - r
-      const actR = BASE_ACTIVATE_R + r
-      if (pd2 <= actR * actR) {
+      // The nearest of everybody says how soon it has to be solid: a bot may be at the door with the player still far off.
+      let away = byPlayer ? Math.sqrt(pd2) - r : BASE_MOVER_ACTIVATE_R
+      for (let j = 0; j < activeMovers; j++) {
+        const mx = coords[j * 2]
+        const mz = coords[j * 2 + 1]
+        const dmx = p.x - mx
+        const dmz = p.z - mz
+        const mwx = dmx > halfSize || dmx < -halfSize ? p.x - size * Math.round(dmx * invSize) : p.x
+        const mwz = dmz > halfSize || dmz < -halfSize ? p.z - size * Math.round(dmz * invSize) : p.z
+        const near = Math.hypot(mwx - mx, mwz - mz) - r
+        if (!(near <= away)) continue
+        away = near
         activate = true
-      } else if (activeMovers > 0) {
-        const mActR = BASE_MOVER_ACTIVATE_R + r
-        const mActSq = mActR * mActR
-        for (let j = 0; j < activeMovers; j++) {
-          const mx = coords[j * 2]
-          const mz = coords[j * 2 + 1]
-          const dmx = p.x - mx
-          const dmz = p.z - mz
-          const mwx = dmx > halfSize || dmx < -halfSize ? p.x - size * Math.round(dmx * invSize) : p.x
-          const mwz = dmz > halfSize || dmz < -halfSize ? p.z - size * Math.round(dmz * invSize) : p.z
-          const mdx = mwx - mx
-          const mdz = mwz - mz
-          if (mdx * mdx + mdz * mdz <= mActSq) {
-            tx = mwx
-            tz = mwz
-            away = Math.hypot(mdx, mdz) - r
-            activate = true
-            break
-          }
-        }
+        if (byPlayer) continue
+        tx = mwx
+        tz = mwz
       }
       if (activate && !entry.colliderData && !entry.solidMeshes[1] && !jumped && away > BASE_SOLID_NOW_R) this.ask(entry, 1, away)
       else if (activate) {
