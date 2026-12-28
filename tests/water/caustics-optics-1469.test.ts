@@ -132,7 +132,8 @@ describe('#1469 which devices draw the traced map', () => {
   it('asks the adapter for the map\'s texture only when told to, and never for more than it offers', () => {
     expect(sampledTexturesToRequest(48)).toBe(GROUND_SAMPLED_TEXTURES)
     expect(sampledTexturesToRequest(48, false, CAUSTIC_MAP_TEXTURES)).toBe(GROUND_SAMPLED_TEXTURES + CAUSTIC_MAP_TEXTURES)
-    expect(sampledTexturesToRequest(16, false, CAUSTIC_MAP_TEXTURES)).toBe(16)
+    // An adapter at the default is asked for nothing, with or without the map.
+    expect(sampledTexturesToRequest(16, false, CAUSTIC_MAP_TEXTURES)).toBeUndefined()
     expect(sampledTexturesToRequest(17, false, CAUSTIC_MAP_TEXTURES)).toBe(17)
     expect(sampledTexturesToRequest(48, true, CAUSTIC_MAP_TEXTURES)).toBe(sampledTexturesToRequest(48, true))
     expect(sampledTexturesToRequest(undefined, false, CAUSTIC_MAP_TEXTURES)).toBe(sampledTexturesToRequest(undefined))
