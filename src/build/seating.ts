@@ -178,9 +178,10 @@ export function reseatedToo(gone: readonly BuildPiece[], standing: readonly Buil
  * whatever has moved below it, and neither does a bridge over the vehicle's head. Nought where nothing did.
  */
 export function carriedBy(at: { x: number; y: number; z: number }, moved: ReadonlyMap<BuildPiece, BuildPiece>, now: readonly BuildPiece[], size: number): number {
-  const came = new Set(moved.values())
+  // By where they stand and how high: a room hands back other objects for the pieces it was sent.
+  const same = (p: BuildPiece): string => `${placeOf(p)}|${round(p.y)}`, came = new Set([...moved.values()].map(same))
   let under = -Infinity, by = 0
-  for (const [was, is] of [...moved, ...now.filter(p => !came.has(p)).map(p => [p, p] as const)]) {
+  for (const [was, is] of [...moved, ...now.filter(p => !came.has(same(p))).map(p => [p, p] as const)]) {
     const f = pieceFootprint(was)
     if (!f) continue
     const ax = wrapDelta(f.x, at.x, size), az = wrapDelta(f.z, at.z, size), bx = wrapDelta(f.x, f.x2, size), bz = wrapDelta(f.z, f.z2, size)

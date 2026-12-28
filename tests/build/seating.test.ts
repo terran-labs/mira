@@ -81,6 +81,10 @@ describe('a base on ground that has moved', () => {
     const up = (p: BuildPiece, by: number) => ({ ...p, y: p.y + by })
     // The deck they were on stayed, and the one beneath it rose.
     expect(carriedBy(at, new Map([[low, up(low, 5)]]), [up(low, 5), high], 0)).toBe(0)
+    // The same said by a room, whose pieces are other objects under other numbers: the floor that went up is still the one that did.
+    const room = (p: BuildPiece) => ({ ...p, id: p.id + 900 })
+    expect(carriedBy(at, new Map([[low, up(low, 5)]]), [room(up(low, 5)), room(high)], 0)).toBe(0)
+    expect(carriedBy({ ...at, y: 47 }, new Map([[low, up(low, 5)], [high, up(high, 5)]]), [room(up(low, 5)), room(up(high, 5))], 0)).toBe(5)
     // Both moved, the lower one further.
     expect(carriedBy(at, new Map([[low, up(low, 5)], [high, up(high, 2)]]), [], 0)).toBe(2)
   })
