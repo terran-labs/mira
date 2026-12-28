@@ -1193,6 +1193,8 @@ export class Grottos implements System {
   }
 
   private readonly colPos = { x: 0, y: 0, z: 0 }
+  /** The last look at the stands in reach made a shape for one of them, and there may be more to make. */
+  private shapesLeft = false
 
   /** Keep each collider on the tile image nearest the player (`keepSeam()`), lazily building nearby stands. */
   syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
@@ -1209,11 +1211,9 @@ export class Grottos implements System {
     const moverCount = movers?.length ?? 0
     if (!moved) {
       if (this.unbuiltPhysicsCount === 0) return
-      if (moverCount === 0) {
-        if (this.lastMoverCount === 0) return
-        this.lastMoverCount = 0
-        this.moverSyncTick = 0
-      } else if (moverCount === this.lastMoverCount) {
+      if (moverCount === this.lastMoverCount) {
+        // With nobody else about, only for somebody who stopped on the way: the rest of the shapes come while they stand.
+        if (moverCount === 0 && !this.shapesLeft) return
         if (++this.moverSyncTick < GROTTO_MOVER_POLL_TICKS) return
         this.moverSyncTick = 0
       } else {
@@ -1271,6 +1271,7 @@ export class Grottos implements System {
         if (nearest > atOnceSq && (made || this.shapeAhead(s))) { made = true; continue }
         this.ensureStandPhysics(s)
       }
+      this.shapesLeft = made
     }
 
     if (moved && this.colliders.length > 0) this.shiftColliders(px, pz)

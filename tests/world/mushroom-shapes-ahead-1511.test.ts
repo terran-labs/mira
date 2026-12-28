@@ -43,6 +43,16 @@ it('has every mushroom solid before the driver is there, and never makes two sha
     expect(made.length).toBeGreaterThan(1)
     expect(most).toBe(1)
 
+    // Somebody who stops with one shape made gets the others where they stand, still one at a time.
+    grottos.dispose(); grottos = planted()
+    const waited = (grottos as unknown as Inside).stands[0], stop = goal.boundRadius + 110
+    const to = (away: number) => grottos.syncColliders(wrap(goal.x + (start.x - goal.x) * away / way), wrap(goal.z + (start.z - goal.z) * away / way))
+    for (let away = way; away > goal.boundRadius + 165; away -= 40) to(away)
+    to(stop)
+    expect(waited.physicsBuilt, 'on the way').toBe(false)
+    for (let i = 0, before = made.length; i < 900 && !waited.physicsBuilt; i++, before = made.length) { to(stop); expect(made.length - before).toBeLessThanOrEqual(1) }
+    expect(waited.physicsBuilt, 'standing there').toBe(true)
+
     // A jump to the edge of its reach is behind a cover, and waits for nothing.
     grottos.dispose(); grottos = planted()
     const again = (grottos as unknown as Inside).stands[0]
