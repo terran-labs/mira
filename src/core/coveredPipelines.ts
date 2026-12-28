@@ -1,4 +1,5 @@
 import type { Mesh, Object3D, WebGPURenderer } from 'three/webgpu'
+import { shaderName } from './lateVehicleParts'
 
 const composites = new WeakSet<object>()
 const deferredMaterials = new WeakSet<object>()
@@ -37,7 +38,7 @@ export function registerCoveredPassNode(node: object | null | undefined) {
   }
 }
 
-interface RenderObject { object: { isQuadMesh?: boolean } & object; material?: { name?: string; type?: string } & object; pipeline: object; geometry: object; scene: object }
+interface RenderObject { object: { isQuadMesh?: boolean } & object; material?: { name?: string; type?: string; userData?: Record<string, unknown> } & object; pipeline: object; geometry: object; scene: object }
 interface CoveredBackend {
   device?: GPUDevice
   parallel?: unknown
@@ -188,7 +189,7 @@ export class CoveredPipelines {
     return { meshes: asked, ready: Promise.all([...requests, ...this.pending]).then(() => {}) }
   }
 
-  /** Which materials' pipelines are held back until askHeld(), by name (#1477). Three leaves out what has no pipeline yet. */
+  /** Which materials' pipelines are held back until askHeld(), by shaderName (#1477). Three leaves out what has no pipeline yet. */
   hold: ((material: string | undefined) => boolean) | null = null
   private held: { material: string; ask(requests: Promise<unknown>[]): void }[] = []
 
@@ -243,10 +244,11 @@ export class CoveredPipelines {
         // pixels immediately. Only defer geometry from the world, its caster passes, and registered post passes.
         if (!isDeferred(object)) return create.call(this, object, promises)
         if (late?.has(object.object)) return requestPipeline(this, create, object, late.requests)
-        if (batch.hold?.(object.material?.name)) {
+        const held = batch.hold && shaderName(object.object, object.material)
+        if (held && batch.hold!(held)) {
           // Three turns a two-sided transparent material's side for each of its two passes, and the request reads it.
-          const material = object.material as { name: string; side?: number }, side = material.side
-          batch.held.push({ material: material.name, ask: requests => {
+          const material = object.material as { side?: number }, side = material.side
+          batch.held.push({ material: held, ask: requests => {
             const now = material.side
             material.side = side
             try { requestPipeline(backend, create, object, requests) } finally { material.side = now }
