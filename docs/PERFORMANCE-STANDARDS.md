@@ -617,6 +617,14 @@ map off for a visit, and `?causticMap=0` and `?causticMap=1` hold it off or ask 
 of level builds nothing, and the map's own pipeline is built behind the entry cover. Held by
 `tests/water/caustics-optics-1469.test.ts`. Frame cost has not been measured on any device.
 
+**Desktop Sierra pines (#1493).** The middle mesh stores the leaf weight in the fourth
+component of the shoot displacement. Its five vertex buffers leave three of WebGPU's
+eight for tint and the current and previous tree matrices at Cinematic and Ultra.
+The shader widens the shoot before applying either matrix, so both frames share
+the displacement without another four matrix columns. The test counts buffers and
+vertex inputs with 1,000 and 1,025 trees allocated, on either side of the 64 KiB
+uniform buffer limit, even with only two trees in view.
+
 **Alpine redwoods (#1044, 24 December 2026).** Measured from the generated meshes at
 unit scale. Each cell gives triangles / vertices. Near includes the middle mesh and
 its extra detail. The game bakes the middle mesh for the distant picture. Only mature
