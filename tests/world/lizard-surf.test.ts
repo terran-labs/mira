@@ -1,7 +1,9 @@
 import * as T from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
 import type { Game, System } from '../../src/core/Game'
+import { flashSwitches } from '../../src/core/flashSwitches'
 import { drain } from '../../src/core/sliced'
+import { setWorldPeople } from '../../src/world/people'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { MEET_LATER, MEET_NEAREST, meetReply, meetThrough, memberOf, type Whereabouts } from '../../src/world/creatures/meet'
 import { CREATURE_LIVE_PER_PERSON, creatureTripFits, type CreatureEvent } from '../../shared/creatureEvents'
@@ -469,8 +471,9 @@ describe('Surfing a fallen paddle leaf',()=>{
     }
   })
 
-  it.each([false,true])('prepares a distant family before the camera leaves the pad only for a visit (linked %s)',async linked=>{
+  it.each(['pad','visit','reload'])('prepares the family the visitor will see before the camera moves (%s)',async start=>{
     const {ctx,site}=slope()
+    const previous=flashSwitches.meet
     const clock=1798420346.747 // The throw at the end of the first phone visit.
     setDayClock(()=>clock)
     const scene=new T.Scene(),camera=new T.PerspectiveCamera()
@@ -482,11 +485,17 @@ describe('Surfing a fallen paddle leaf',()=>{
     try {
       const groups=scene.getObjectByName('Desert Lizards')!.userData.fauna.groups
       const family=groups.find((g:{crew:unknown})=>g.crew)
-      const before=linked ? system.whereabouts?.('lizard-surf',clock) : undefined
+      const other=groups.find((g:typeof family)=>g!==family)
+      if (start==='reload') {
+        flashSwitches.meet='lizard-surf'
+        setWorldPeople(()=>[{id:1,...other.site}])
+      }
+      const before=start==='visit' ? system.whereabouts?.('lizard-surf',clock) : undefined
       await cover.warmCpuDuringBatch!(async()=>{})
-      expect(family.bodies.done).toBe(linked)
-      if (!linked) return
-      expect(groups.every((g:typeof family)=>g===family || !g.bodies.done)).toBe(true)
+      expect(family.bodies.done).toBe(start!=='pad')
+      if (start==='pad') return
+      expect(other.bodies.done).toBe(start==='reload')
+      if (start==='reload') return
       if (!before) throw Error('Missing guide for the public link')
       const tracks=({root}:{root:T.Group})=>root.visible && root.getObjectByName('eyes') &&
         Math.hypot(root.position.x-before.x,root.position.y-before.y,root.position.z-before.z)<.01
@@ -502,6 +511,8 @@ describe('Surfing a fallen paddle leaf',()=>{
       expect(family.animals.some(tracks)).toBe(false)
     } finally {
       system.dispose()
+      flashSwitches.meet=previous
+      setWorldPeople(()=>[])
       setDayClock(()=>Date.now()/1000)
     }
   })

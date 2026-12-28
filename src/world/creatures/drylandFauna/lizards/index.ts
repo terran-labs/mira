@@ -366,17 +366,18 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     precompileMeshes:warm,precompileQualityMeshes:warm,dispose(){},
     async warmCpuDuringBatch(yieldFrame:(label:string)=>Promise<void>) {
       if (disposed) return
-      const asked=!!arriving
-      if (!game.worldInView) arriving??=destination(meetAnimal(flashSwitches.meet))
-      if (arriving) {
-        const home=arriving
+      const asked=arriving
+      const home=asked ?? (!game.worldInView ? destination(meetAnimal(flashSwitches.meet)) : undefined)
+      if (home) {
         await home.bodies.covered(yieldFrame,'Building desert lizards',2)
         if (!disposed) {
           home.update(game.isPaused ? last : dayNow(),true)
           home.batch.sync()
           console.info('[meet] Desert lizards ready under cover',asked ? 'after the start request' : 'from the link before the start request')
         }
-        return
+        // A reload keeps the query but resumes at the car. Only an
+        // actual request for a start supersedes the nearby court.
+        if (asked || disposed) return
       }
       const local=worldPeople()[0] ?? ctx.data.layout.spawns[0]
       const eye=game.camera.position
