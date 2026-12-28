@@ -1,4 +1,4 @@
-import { RAMP_BANK, RAMP_HALF } from '../../src/world/arch/archRamp'
+import { looseStone, RAMP_BANK, RAMP_HALF } from '../../src/world/arch/archRamp'
 import { buildArchShape } from '../../src/world/arch/archShapes'
 import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_OPENING_HEIGHT, archRampRun } from '../../src/world/arch/contract'
 import { buildFarDeck } from '../../src/world/arch/farMesh'
@@ -58,22 +58,7 @@ export function loosePatches(shape: ReturnType<typeof buildArchShape>, ground: (
     }
   }
   const peaks: number[] = []
-  for (let i = 0; i < heights.length; i++) {
-    if (heights[i] <= 1e-5) continue
-    const stack = [i]
-    let peak = 0
-    while (stack.length) {
-      const p = stack.pop()!
-      if (heights[p] <= 1e-5) continue
-      peak = Math.max(peak, heights[p])
-      heights[p] = 0
-      for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) {
-        const q = p + j * columns + k
-        if (heights[q] > 1e-5 && Math.abs(q % columns - p % columns) <= 1) stack.push(q)
-      }
-    }
-    if (i >= columns) peaks.push(peak)
-  }
+  looseStone(heights, columns, (_, peak) => peaks.push(peak))
   return peaks
 }
 

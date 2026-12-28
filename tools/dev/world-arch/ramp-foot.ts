@@ -11,6 +11,7 @@ import { LOBBY_ORBIT_HIDDEN, PLANETS } from '../../../src/world/planetRecipes'
 import { archWorldSea, archWorldSettings, asPlayed } from '../../../src/world/arch/archGround'
 import { archGroundOf, archSite, archSillY } from '../../../src/world/arch/archLayout'
 import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_OPENING_HEIGHT, archRampRun, archShore } from '../../../src/world/arch/contract'
+import { RAMP_HALF, RAMP_PANELS, rampOnGrade, rampSections } from '../../../src/world/arch/archRamp'
 import { generateTerrain } from '../../../src/world/terrain/generate'
 
 // The sign uses lobby glyphs. Their stylesheet has no work here.
@@ -20,6 +21,23 @@ const { buildArchShape } = await import('../../../src/world/arch/archShapes')
 const { bankDepths, loosePatches, rampCorners, slopeGround, hollowGround } = await import('../../../tests/world/archRampSlope')
 const asked = process.argv.slice(2)
 if (!asked.length || asked.includes('slope')) {
+  // The road bridges a drop from a flush deck, or just brushes a narrow crest.
+  // Either way it must keep its grade over the hollow.
+  const drop = (d: number) => -Math.min(4, Math.max(0, d))
+  const crest = (d: number) => {
+    const h = [-1.65, -0.09, -1.65, -0.05]
+    const t = Math.min(3, Math.max(0, (d + 0.875) / 2)), i = Math.min(2, Math.floor(t))
+    return h[i] + (h[i + 1] - h[i]) * (t - i)
+  }
+  for (const profile of [drop, crest]) {
+    const ground = (_x: number, z: number) => profile(z - ARCH_DECK_FRONT)
+    const { length, end } = archRampRun(profile)
+    const rows = rampSections(ground, RAMP_HALF, ARCH_DECK_FRONT, 1, length, end)
+    const shape = buildArchShape(0, { look: 2, designation: 'MIRA', ground })
+    const peaks = loosePatches(shape, ground, ARCH_DECK_FRONT, ARCH_DECK_FRONT + length)
+    console.log(profile.name, 'run', length, 'foot', rows[2].top[RAMP_PANELS / 2], 'loose patches', peaks.length)
+    if (rows[2].top[RAMP_PANELS / 2] !== end || peaks.length) process.exitCode = 1
+  }
   for (const ground of [slopeGround, hollowGround]) for (const corner of rampCorners(ground)) {
     console.log(ground.name, corner)
     const { stone, seen, upright } = corner
@@ -33,6 +51,7 @@ if (!asked.length) cases.push('archipelago:8526:flood')
 const banks: number[] = [], exposed = new Set<string>()
 const patches: number[] = [], loose = new Set<string>()
 const before: number[] = [], after: number[] = []
+let changed = 0, deepest = -Infinity, where = ''
 for (const name of cases) {
   if (name === 'slope') continue
   const [recipe, number, flood] = name.split(':')
@@ -43,12 +62,27 @@ for (const name of cases) {
   if (flood && !site.wet) throw Error('The flooded coast must exercise both causeways')
   const ground = (x: number, z: number) => land.heightAt(p[0] + x * n[2] + z * n[0], p[2] - x * n[0] + z * n[2]) - archSillY(site)
   const shape = buildArchShape(0, { look: settings.look, designation: 'MIRA', wet: site.wet, ground })
-  for (const dir of [1, -1]) {
+  for (const dir of [1, -1] as const) {
     const edge = dir > 0 ? ARCH_DECK_FRONT : ARCH_DECK_BACK
     const start = site.wet ? archShore(edge, d => ground(0, dir * d)) : edge
     const run = archRampRun(d => ground(0, dir * (start + d))), z = dir * (start + run.length)
     const depths = bankDepths(shape, ground, dir * start, z)
-    const peaks = loosePatches(shape, ground, dir * start, z)
+    const args = [ground, RAMP_HALF, dir * start, dir, run.length, run.end] as const
+    const original = rampOnGrade(...args)[2], foot = rampSections(...args)[2]
+    const fitted = foot.base !== original.base || foot.top.some((y, i) => y !== original.top[i])
+    if (fitted) changed++
+    let low = Infinity
+    const peaks = loosePatches(shape, (x, z) => {
+      const h = ground(x, z)
+      low = Math.min(low, h)
+      return h
+    }, dir * start, z)
+    const depth = low - foot.base
+    if (depth > deepest) {
+      deepest = depth
+      where = name + (dir > 0 ? ' front' : ' back')
+    }
+    if (fitted && depth > 1.00001) process.exitCode = 1
     patches.push(...peaks)
     if (peaks.length) { loose.add(name); process.exitCode = 1 }
     banks.push(...depths)
@@ -75,7 +109,7 @@ for (const name of cases) {
     before.push(Math.max(0, old))
     after.push(Math.max(0, now))
     console.log(name, dir > 0 ? 'front' : 'back', old.toFixed(3), now.toFixed(3), 'm', shape.triangles, 'bank depths', depths.map(d => d.toFixed(3)),
-      'loose patches', peaks.length, 'worst', Math.max(0, ...peaks).toFixed(3), 'm')
+      'refitted', fitted, 'foot below lowest ground', depth.toFixed(3), 'm', 'loose patches', peaks.length, 'worst', Math.max(0, ...peaks).toFixed(3), 'm')
     if (!(now <= 0.05)) process.exitCode = 1
   }
 }
@@ -86,3 +120,4 @@ for (const [label, heights] of Object.entries({ before, after })) {
 }
 console.log('Banks exposed', banks.filter(d => d < 0).length, 'of', banks.length, 'on', exposed.size, 'worlds, least depth', Math.min(...banks), 'm')
 console.log('Loose patches', patches.length, 'on', loose.size, 'worlds, worst height', Math.max(0, ...patches), 'm')
+console.log('Ramps changed', changed, 'of', after.length, 'deepest foot including banks', deepest.toFixed(3), 'm below lowest ground at', where)

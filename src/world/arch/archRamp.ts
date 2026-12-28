@@ -21,9 +21,9 @@ function rampFoot(g: (x: number, z: number) => number, half: number, z: number, 
   return drops
 }
 
-/** The same three cross sections for the stone, its solid and the view through the ring.
- * Even at the foot the bank must spread out, or one triangle stands upright beside a wheel. */
-export function rampSections(g: (x: number, z: number) => number, half: number, start: number, dir: 1 | -1, length: number, end: number) {
+/** The road before burying loose stone. Even at the foot the bank must
+ * spread out, or one triangle stands upright beside a wheel. */
+export function rampOnGrade(g: (x: number, z: number) => number, half: number, start: number, dir: 1 | -1, length: number, end: number) {
   const drops = rampFoot(g, half, start + dir * length, end)
   const toe = Math.max(4, Math.max(...drops) / ARCH_RAMP_SLOPE)
   const bend = Math.max(0, length - toe)
@@ -35,7 +35,7 @@ export function rampSections(g: (x: number, z: number) => number, half: number, 
     return low
   }
   const left = lowest(-outer), right = lowest(outer)
-  const rows = [0, bend, length].map(out => {
+  return [0, bend, length].map(out => {
     const z = start + dir * out, y = end * out / length
     const centre = g(0, z)
     const top = drops.map((drop, i) => {
@@ -60,90 +60,106 @@ export function rampSections(g: (x: number, z: number) => number, half: number, 
     }
     return { z, y, top, outer, base }
   })
-  if (looseStone(rows, half, g) === null) return rows
-  // At a short foot the bend can coincide with the deck. Put it before
-  // the first loose strip, still on grade. Only the last span turns down.
-  // Sinking a shared corner can uncover a gap in the next panel.
-  // The bend can move, but the ground samples are fixed to the run.
-  const samples: Float64Array[] = []
-  for (let pass = 0; pass <= RAMP_PANELS; pass++) {
-    const cut = looseStone(rows, half, g, samples)
-    if (cut === null) break
-    if (typeof cut === 'number') {
-      const a = rows[0], b = rows[1].z === start ? rows[2] : rows[1], t = (cut - start) / (b.z - start)
-      rows[1] = { z: cut, y: b.y * t, top: b.top.map(h => h * t), outer, base: a.base + (b.base - a.base) * t }
-    } else {
-      const foot = rows[2]
-      foot.top = foot.top.map((y, i) => y - cut[i + 1])
-      foot.base = Math.min(foot.base - Math.max(cut[0], cut[cut.length - 1]), Math.min(...foot.top) - 0.15)
-    }
-  }
-  return rows
 }
 
-type Section = { z: number; y: number; top: number[]; outer: number; base: number }
+// A road skimming a crest is still joined. Only a separate patch standing
+// more than the same clearance above ground needs to be buried.
+const CLEARANCE = Math.fround(0.05)
 
-// At quarter-metre spacing a narrow gap can look joined, or a tip buried.
-// Check the same ground at small offsets too before dismissing a ramp.
-const CHECK = [1e-5, 0.025, -0.025, 0.05, -0.05], FIT = [1e-5]
-
-/** Walk outwards across the road and banks. An exposed strip can widen over
- * a dip but must meet some stone in the previous strip. A suspect ramp gets
- * a finer walk to set the bend and the drops needed at the foot. */
-function looseStone(rows: Section[], half: number, ground: (x: number, z: number) => number, fine?: Float64Array[]): number[] | number | null {
-  const xs = [rows[0].outer, ...rows[0].top.map((_, i) => rampX(half, i)), -rows[0].outer]
-  const heights = rows.map(r => [r.base, ...r.top, r.base])
-  // Halve the spacing across the road, keeping the 1.75 m panel seams on
-  // the grid. Look twice as closely along it for narrow gaps between strips.
-  const density = fine ? 8 : 4, levels = fine ? FIT : CHECK
-  const last = Math.ceil(xs[0] * 2 * density)
-  const over = new Float64Array(last + 1), panel = new Uint8Array(last + 1)
-  const x = new Float64Array(last + 1), u = new Float64Array(last + 1)
-  for (let j = 0, i = 0; j <= last; j++) {
-    x[j] = xs[0] * (1 - 2 * j / last)
-    if (x[j] < xs[i + 1]) i++
-    panel[j] = i
-    u[j] = (xs[i] - x[j]) / (xs[i] - xs[i + 1])
-  }
-  const joined = levels.map(() => new Uint8Array(last + 1).fill(1))
-  const start = rows[0].z, bend = rows[1].z, run = rows[2].z - start, count = Math.ceil(Math.abs(run) * (fine ? 16 : 4))
-  let drops: number[] | null = null
-  for (let m = 0; m <= count; m++) {
-    const z = start + run * m / count
-    const k = m / count < (bend - start) / run ? 1 : 2
-    const a = heights[k - 1], b = heights[k], t = (z - rows[k - 1].z) / (rows[k].z - rows[k - 1].z)
-    let line = fine?.[m]
-    if (fine && !line) {
-      line = fine[m] = new Float64Array(last + 1)
-      for (let j = 0; j <= last; j++) line[j] = ground(x[j], z)
-    }
-    for (let j = 0; j <= last; j++) {
-      // Both meshes split each panel from the near right to the far left.
-      const i = panel[j], w = u[j], diagonal = Math.min(t, w)
-      const y = a[i] * (1 - Math.max(t, w)) + a[i + 1] * (w - diagonal) + b[i] * (t - diagonal) + b[i + 1] * diagonal
-      over[j] = y - (line ? line[j] : ground(x[j], z))
-    }
-    for (let l = 0; l < levels.length; l++) {
-      const attached = joined[l], clearance = levels[l]
-      for (let j = 0; j <= last;) {
-        if (!(over[j] > clearance)) { attached[j++] = 0; continue }
-        const from = j
-        let joins = false
-        while (j <= last && over[j] > clearance) { if (attached[j]) joins = true; j++ }
-        if (joins) { attached.fill(1, from, j); continue }
-        if (!fine) return start // On the first walk only the presence of a gap matters.
-        // Leave room to sink the foot. A bend right at the gap would
-        // take a very large drop to make even a small difference there.
-        if (bend === start || Math.abs(bend - start) > Math.abs(z - start) * 0.75) return (start + z) / 2
-        drops ??= xs.map(() => 0)
-        for (let p = from; p < j; p++) {
-          // Lowering both far corners by h lowers the strip by t * h.
-          const i = panel[p], sink = (over[p] + Math.min(0.1, Math.abs(z - bend) * 0.1)) / t
-          drops[i] = Math.max(drops[i], sink)
-          drops[i + 1] = Math.max(drops[i + 1], sink)
+/** Find connected patches on the road and banks, including diagonal joins.
+ * The first row touches the deck. The survey uses the same rule on the solid. */
+export function looseStone(over: Float32Array, columns: number, visit: (patch: number[], peak: number) => void) {
+  const seen = new Uint8Array(over.length)
+  const patch: number[] = []
+  for (let i = 0; i < over.length; i++) {
+    if (seen[i] || over[i] <= CLEARANCE) continue
+    patch.length = 0
+    patch.push(i)
+    seen[i] = 1
+    let joins = false, peak = 0
+    for (let k = 0; k < patch.length; k++) {
+      const p = patch[k]
+      if (p < columns) joins = true
+      peak = Math.max(peak, over[p])
+      const x = p % columns
+      const left = x ? -1 : 0, right = x < columns - 1 ? 1 : 0
+      for (let row = p - columns; row <= p + columns; row += columns) {
+        if (row < 0 || row >= over.length) continue
+        for (let q = row + left; q <= row + right; q++) {
+          if (seen[q] || over[q] <= -CLEARANCE) continue
+          seen[q] = 1
+          patch.push(q)
         }
       }
     }
+    if (!joins) visit(patch, peak)
   }
-  return drops
+}
+
+/** The same three cross sections for the stone, its solid and the view through the ring. */
+export function rampSections(g: (x: number, z: number) => number, half: number, start: number, dir: 1 | -1, length: number, end: number) {
+  const original = rampOnGrade(g, half, start, dir, length, end)
+  const rows = original.slice()
+  const outer = rows[0].outer
+  const xs = [outer, ...rows[0].top.map((_, i) => rampX(half, i)), -outer]
+  // Keep the panel seams on the grid. Read the ground just once, even
+  // when sinking a shared corner uncovers a gap in the next panel.
+  const density = 4 // samples per metre
+  const last = Math.ceil(outer * 2 * density), columns = last + 1, count = Math.ceil(length * density)
+  const panel = new Uint8Array(columns), u = new Float64Array(columns)
+  const ground = new Float64Array(columns * (count + 1)), over = new Float32Array(ground.length)
+  let low = Infinity
+  for (let j = 0, i = 0; j <= last; j++) {
+    const x = outer * (1 - 2 * j / last)
+    if (x < xs[i + 1]) i++
+    panel[j] = i
+    u[j] = (xs[i] - x) / (xs[i] - xs[i + 1])
+    for (let m = 0; m <= count; m++) {
+      const h = g(x, start + dir * length * m / count)
+      ground[m * columns + j] = h
+      low = Math.min(low, h)
+    }
+  }
+  for (let pass = 0; pass <= RAMP_PANELS; pass++) {
+    const heights = rows.map(r => [r.base, ...r.top, r.base])
+    const bend = dir * (rows[1].z - start)
+    for (let m = 0; m <= count; m++) {
+      const out = length * m / count, k = out < bend ? 1 : 2
+      const a = heights[k - 1], b = heights[k], t = k === 1 ? out / bend : (out - bend) / (length - bend)
+      for (let j = 0; j < columns; j++) {
+        // Both meshes split each panel from the near right to the far left.
+        const i = panel[j], w = u[j], diagonal = Math.min(t, w)
+        const y = a[i] * (1 - Math.max(t, w)) + a[i + 1] * (w - diagonal) + b[i] * (t - diagonal) + b[i + 1] * diagonal
+        over[m * columns + j] = y - ground[m * columns + j]
+      }
+    }
+    let first = Infinity
+    const sink = xs.map(() => 0)
+    looseStone(over, columns, patch => {
+      for (const p of patch) {
+        const out = length * Math.floor(p / columns) / count
+        first = Math.min(first, out)
+        if (out <= bend) continue
+        // Lower both far corners just enough to put the patch 10 cm under.
+        const i = panel[p % columns], drop = (over[p] + 0.1) * (length - bend) / (out - bend)
+        sink[i] = Math.max(sink[i], drop)
+        sink[i + 1] = Math.max(sink[i + 1], drop)
+      }
+    })
+    if (first === Infinity) return rows
+    if (!bend || bend > first * 0.75) {
+      // Move the bend towards the deck, still on grade, before turning down.
+      const a = rows[0], b = bend ? rows[1] : rows[2], t = first / 2 / (bend || length)
+      rows[1] = { z: start + dir * first / 2, y: b.y * t, top: b.top.map(h => h * t), outer, base: a.base + (b.base - a.base) * t }
+      continue
+    }
+    const foot = rows[2]
+    const top = foot.top.map((y, i) => y - sink[i + 1])
+    const base = Math.min(foot.base - Math.max(sink[0], sink[sink.length - 1]), Math.min(...top) - 0.15)
+    // Even the bottom of the bank must stay within a metre of the lowest ground.
+    if (base < low - 1) return original
+    rows[2] = { ...foot, top, base }
+  }
+  // If the loose stone cannot be buried safely, keep the entire road.
+  return original
 }
