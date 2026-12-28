@@ -30,6 +30,8 @@ it('the worker paints a planet of the sky exactly as the frame would, and no oth
   for (const [slot, id] of ['volcanic', 'ice'].entries()) {
     expect(atlas.syncSlot(slot, id, true, none())).toBe(-1)
     desk.work()
+    // It looks for no landing: that would generate the planet's whole world, and the cover of an entry waits for this map.
+    expect((scope.reply as { site?: number[] }).site).toEqual([0, 0, 0])
     expect(atlas.syncSlot(slot, id, true, none())).toBe(slot)
     expect(tileAt(atlas, slot)).toEqual(buildSkyPlanetTile(id))
   }
