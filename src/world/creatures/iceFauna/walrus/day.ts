@@ -22,7 +22,6 @@ export interface WalrusPlace {
   to: Posture
   blend: number
   warm: number
-  stroke: number
   rest: number
   water: number
   ride: number
@@ -41,7 +40,6 @@ export function place(): WalrusPlace {
     to: 'rest',
     blend: 0,
     warm: 1,
-    stroke: 0,
     rest: 1,
     water: 0,
     ride: 0,
@@ -115,8 +113,10 @@ export function walrusAt(h: HaulOut, i: number, seconds: number, p: WalrusPlace)
     const slow = 2 * sat(72, 77, t)
     u += 3.7 * sat(55, 67, t) + swimBack * sat(66, 80, t - slow)
     const arrival = LAND - toLead - toTurn + swimBack
-    const catchAt = lip - (calf ? 1.04 : 1.62) * scale
-    const pull = (calf ? 0.34 : 0.42) * scale
+    // Bring the chest to the lip. A short paddle can bear weight beside
+    // the tusks without stretching to the end of the neck's reach.
+    const catchAt = lip - (calf ? 1.04 : 1.285) * scale
+    const pull = (calf ? 0.34 : 0.085) * scale
     u += (catchAt - arrival) * approach + pull * sat(82, 86, t) + (LAND - catchAt - pull) * across
   }
   const slide = step(t / 4) * 0.085 * away * shuffle
@@ -148,7 +148,6 @@ export function walrusAt(h: HaulOut, i: number, seconds: number, p: WalrusPlace)
   // them on the bull. The calf floats sooner on the very same shelf.
   const immersion = 0.23 * scale
   p.water = sat(0, immersion + 0.57 * scale, -shelf)
-  p.stroke = sin(1.83 * t) * away * (1 - p.water)
   const floatY = -immersion + 0.045 * sin(0.8 * t) * p.water
   // When sliding, the grounded pose already raises the ribs off the ice.
   // Reaching and swimming both start with the spine at the root instead.

@@ -24,6 +24,8 @@ const sample = (a: number[][], t: number) => {
 
 export const sizes = [1, 0.815, 0.815, 0.414] as const
 export const CENTRE = 1.8
+// Distance along the paddle from the buried elbow to the load-bearing palm.
+export const PALM = 0.55
 const sections = [
   // rest x, centre y, depth, half width
   [0.098, 0.01, 0.06, 0.08],
@@ -86,17 +88,17 @@ export function walrusSkeleton(index: number) {
   bone('rump', 'hips', 2.824, -0.05)
   for (const s of [-1, 1]) {
     bone('lip' + s, 'head', 0.173, -0.035, s * 0.1 * face)
-    for (const hind of [0, 1]) {
-      const pre = hind ? 'aft' : 'fore',
-        x = hind ? 2.785 : 1.095,
-        y = hind ? -0.147 : -0.169,
-        z = s * (hind ? 0.239 : 0.383) * girth
-      bone(pre + s, hind ? 'hips' : 'chest', x, y, z)
-      bone(pre + 'Root' + s, hind ? 'hips' : 'chest', x, y, z)
-      bone(pre + 'E' + s, pre + s, x, y - (hind ? 0.19 : 0.3), z)
-      bone(pre + 'W' + s, pre + 'E' + s, x, y - (hind ? 0.397 : 0.57), z)
-      bone(pre + 'T' + s, pre + 'W' + s, x, y - (hind ? 0.54 : 0.741), z)
-    }
+    // In bind space the front paddle extends sideways. The palm can
+    // stay planted as the elbow travels with the chest under the skin.
+    const z = s * (0.432 * girth - 0.086)
+    bone('fore' + s, 'chest', 1.234, -0.345 * girth, z)
+    bone('foreW' + s, 'centre', 1.234, -0.345 * girth, z + s * PALM)
+    const hip = s * 0.239 * girth
+    bone('aft' + s, 'hips', 2.785, -0.147, hip)
+    bone('aftRoot' + s, 'hips', 2.785, -0.147, hip)
+    bone('aftE' + s, 'aft' + s, 2.785, -0.147 - 0.19, hip)
+    bone('aftW' + s, 'aftE' + s, 2.785, -0.147 - 0.397, hip)
+    bone('aftT' + s, 'aftW' + s, 2.785, -0.147 - 0.54, hip)
   }
 
   const rests = bones.map((b) => restOf(b, root))
@@ -256,11 +258,13 @@ function* sculpt(m: Walrus, lod: number): Generator<SliceStep, T.BufferGeometry>
         fold = x + 0.079 * t + 0.042 * sin(3 * a + 4 * x) + 0.025 * u
       const r = fold * 36 + 0.69 * sin(fold * 7)
       const rumple = (0.11 + 0.89 * ease(0.44, 0.76, x)) * (1 - ease(1.27, 2.1, x)) * (0.55 + 0.45 * ease(0.35, -0.47, t))
-      const skin = (lod < 3 ? 0.017 * (sin(r) - 0.23 * cos(2 * r)) * rumple : 0) + 0.012 * sin(4 * a + x * 7) * bell(x, 1.4, 1.04)
-      const boss = bull ? 0.008 * sin(15 * a + x) * sin(25 * x + 4 * t) * bell(x, 1, 0.5) : 0
+      const skin = (lod < 3 ? 0.008 * (sin(r) - 0.23 * cos(2 * r)) * rumple : 0) + 0.012 * sin(4 * a + x * 7) * bell(x, 1.4, 1.04)
+      const boss = bull ? 0.004 * sin(15 * a + x) * sin(25 * x + 4 * t) * bell(x, 1, 0.5) : 0
       const y = ym + (dy + skin + boss) * signed(t, 0.915),
         z = (dz + skin + boss) * signed(u, 0.954)
-      R.push(vtx(vec(x, y * h(x), z * h(x))))
+      // Let the rib carry the nape earlier on the inside of the bend.
+      const dorsal = 0.22 * ease(0.1, 0.93, t) * bell(x, 0.991, 0.51)
+      R.push(vtx(vec(x, y * h(x), z * h(x)), trunk(x + dorsal)))
     }
     if (last.length) bridge(last, R)
     else seal(R, 0)
@@ -432,7 +436,7 @@ function* sculpt(m: Walrus, lod: number): Generator<SliceStep, T.BufferGeometry>
 
   // Interpolate the actual triangles, including the wrinkles. Snapping
   // to a column would collapse adjacent points on the coarser skins.
-  const join: [vertex: number, skin: number, blend: number, centre: T.Vector3][] = []
+  const join: [vertex: number, skin: number, blend: number, centre?: T.Vector3][] = []
   function flank(x: number, angle: number) {
     let row = 0
     while (verts[row + ring].x < x) row += ring
@@ -447,94 +451,152 @@ function* sculpt(m: Walrus, lod: number): Generator<SliceStep, T.BufferGeometry>
     point.addScaledVector(verts[i + ring], min(u, 1 - v)).addScaledVector(verts[j], min(v, 1 - u))
     return { point, near: (v < 0.5 ? i : j) + (u < 0.5 ? 0 : ring) }
   }
-  for (const s of [-1, 1])
-    for (const hind of [0, 1]) {
-      const pre = hind ? 'aft' : 'fore',
-        names = [pre + s, pre + 'E' + s, pre + 'W' + s, pre + 'T' + s]
-      yield
-      const arm = ids[names[0]]
-      const A: T.Vector3 = arm.userData.p,
-        wristAt = hind ? 0.397 : 0.57
-      const len = hind ? 0.452 : 0.455
-      const bands = [
-        [-0.14, 0.061, 0.086],
-        [0, 0.201, 0.167],
-        [0.16, 0.193, 0.164],
-        [0.32, 0.183, 0.15],
-        [0.48, 0.174, 0.137],
-        [0.64, 0.166, 0.11],
-        [0.79, 0.16, 0.092],
-        [0.897, 0.164, 0.078],
-        [1, 0.171, 0.066],
-        [1.136, 0.194, 0.054],
-        [1.29, 0.213, 0.045],
-        [1.49, 0.233, 0.039],
-        [1.69, 0.238, 0.031],
-        [1.83, 0.233, 0.022],
-        [1.95, 0.221, 0.015],
-        [2, 0.209, 0.003],
-      ]
-      const ringsL = [18, 10, 8, 6][lod],
-        depth = [30, 20, 12, 10][lod]
-      const outward = vec(hind ? 0.38 : 0, -0.63, s * 0.84).normalize()
-      const anchors = Array.from({ length: depth }, (_, i) => {
-        const t = (tau * i) / depth
-        const angle = s * (hind ? 1.99 : 1.98) - (hind ? 0.266 : 0.234) * sin(t)
-        return flank(A.x + (hind ? 0.056 : 0.104) + (hind ? 0.11 : 0.144) * cos(t), angle)
-      })
-      for (let j = 0; j <= ringsL; j++) {
-        if (j % 7 === 0) yield
-        // Keep the same socket and first moving ring at every detail.
-        const along = j < 2 ? j : j === 2 ? 2.7 : max(3.32 + (j - 3) * 0.5, (15 * j) / ringsL)
-        const [u, bw, bd] = sample(bands, along),
-          R: number[] = [],
-          end = ease(1.28, 1.96, u)
-        const l = u <= 1 ? u * wristAt : wristAt + (u - 1) * len
-        for (let i = 0; i < depth; i++) {
-          const t = (tau * i) / depth,
-            a = cos(t),
-            across = mix(a, 4 * abs(0.5 - i / depth) - 1, end),
-            flat = sin(t),
-            rel = across * s
-          const delta = end * (-0.095 * across * across - 0.039 * rel + 0.015 * cos(PI * 5 * across))
-          const k = mix(hind ? 0.55 : 0.6, 1, ease(0.79, 1, u))
-          const p = A.clone().add(
-            vec(
-              across * bw * k * (u < 1 && hind ? 0.89 : 1),
-              -l - delta,
-              flat * bd * k * (1 + 0.174 * end * cos(PI * 5 * across)),
-            ),
-          )
-          // Cross the skin on a short, steep sleeve before the arm
-          // bends. Two rings on the trunk keep the fold out of the seam.
-          const { point, near } = anchors[i]
-          let weight: Grip
-          if (j < 2) {
-            p.copy(point).addScaledVector(outward, j ? 0.024 : -0.065)
-            weight = trunk(point.x)
-          } else if (l < wristAt + 0.131) {
-            const lower = ease(0.36, 0.91, u)
-            const endGrip = ease(0.43, 1, u)
-            weight = [
-              [pre + 'Root' + s, 1 - lower],
-              [names[1], lower * (1 - endGrip)],
-              [names[2], lower * endGrip],
-            ]
-          } else weight = pair(names[2], names[3], ease(wristAt + 0.131, wristAt + len * 0.78, l))
-          if (u < 0.54) join.push([verts.length, near, ease(0.54, 0.04, u), A])
-          R.push(vtx(p, weight))
+  for (const s of [-1, 1]) {
+    yield
+    const fore = 'fore' + s, palm = 'foreW' + s
+    const elbow: T.Vector3 = ids[fore].userData.p
+    const count = [32, 24, 16, 12][lod]
+    const rings = [16, 12, 10, 8][lod]
+    // The trailing web takes longer to leave the flank. The first ring
+    // is inside the barrel, and the last five spread the wrist bend.
+    const arc = Array.from({ length: count }, (_, k) => {
+      const a = tau * k / count
+      const x = cos(a), y = s * sin(a)
+      const { point, near } = flank(elbow.x + 0.138 * x + 0.023 * max(x, 0), s * (2.21 - 0.04 * x - 0.124 * y))
+      return { x, y, point, near }
+    })
+    for (let j = 0; j <= rings; j++) {
+      if (j % 6 === 0) yield
+      const d = j === 0 ? -0.061 : j === 1 ? 0 : 0.608 * (j - 1) / (rings - 1)
+      const u = max(0, d) / 0.608, fan = ease(0.2, 0.96, u), end = ease(0.56, 1, u)
+      const R: number[] = []
+      for (const { x, y, point, near } of arc) {
+        const fillet = 0.205 + 0.045 * x
+        const web = ease(0, fillet, d)
+        const bend = ease(fillet, PALM - 0.086, d)
+        const finger = cos((x + 1) * 5 * PI)
+        const edge = pow(abs(x), 2.35)
+        const wide = mix(x, signed(x, 0.83), 0.55 * fan)
+        const thick = mix(0.064, 0.023, ease(0.04, 0.94, u)) * (j === rings ? 0.23 : 1)
+        const reach = d - (0.071 * edge + 0.027 * x + 0.007 * finger) * end
+        const p = vec(
+          elbow.x + wide * (0.155 + 0.04 * fan + 0.013 * sin(PI * u) + 0.024 * max(0, x) * (1 - web)),
+          elbow.y + thick * signed(y, 0.84 - 0.24 * fan) + fan * (0.004 * finger + 0.008 * edge),
+          elbow.z + s * (0.086 + reach),
+        )
+        const skin = point.clone()
+        const rise = j === 0 ? d : 0.012 + 0.32 * d
+        skin.y -= 0.56 * rise
+        skin.z += 0.83 * s * rise
+        p.lerp(skin, 1 - ease(0, 0.115, d))
+        const grip = web < 1
+          ? trunk(point.x).map(([id, w]): [string, number] => [id, w * (1 - web)])
+          : []
+        if (web > 0 && grip.length === 4) {
+          // A trace of neck or back influence can reach this ring. Fold
+          // the lighter one into its neighbour to keep a slot for the arm.
+          if (grip[0][1] < grip[3][1]) grip[1][1] += grip.shift()![1]
+          else grip[2][1] += grip.pop()![1]
         }
-        // The trunk closes the inlet. A flat cap across the oval
-        // would cut through the folds when the shoulder compresses.
-        if (j > 0) bridge(last, R, 1)
-        last = R
+        if (web > 0) grip.push([fore, web * (1 - bend)])
+        if (bend > 0) grip.push([palm, web * bend])
+        if (d < 0.34) join.push([verts.length, near, 1 - ease(0.022, 0.34, d)])
+        R.push(vtx(p, grip))
       }
-      // Close each finger across its own thickness, never across the fan.
-      for (let j = 0; j < depth / 2; j++) {
-        if (j > 0) tri(last[j], last[j + 1], last[depth - j], 1)
-        if (j < depth / 2 - 1) tri(last[j + 1], last[depth - j - 1], last[(depth - j) % depth], 1)
-      }
+      if (j) bridge(last, R, 1)
+      last = R
     }
+    for (let j = 0; j < count / 2; j++) {
+      if (j > 0) tri(last[j], last[j + 1], last[count - j], 1)
+      if (j < count / 2 - 1) tri(last[j + 1], last[count - j - 1], last[(count - j) % count], 1)
+    }
+  }
+  for (const s of [-1, 1]) {
+    const pre = 'aft',
+      names = [pre + s, pre + 'E' + s, pre + 'W' + s, pre + 'T' + s]
+    yield
+    const A: T.Vector3 = ids[names[0]].userData.p,
+      wristAt = 0.397
+    const len = 0.452
+    const bands = [
+      [-0.14, 0.061, 0.086],
+      [0, 0.201, 0.167],
+      [0.16, 0.193, 0.164],
+      [0.32, 0.183, 0.15],
+      [0.48, 0.174, 0.137],
+      [0.64, 0.166, 0.11],
+      [0.79, 0.16, 0.092],
+      [0.897, 0.164, 0.078],
+      [1, 0.171, 0.066],
+      [1.136, 0.194, 0.054],
+      [1.29, 0.213, 0.045],
+      [1.49, 0.233, 0.039],
+      [1.69, 0.238, 0.031],
+      [1.83, 0.233, 0.022],
+      [1.95, 0.221, 0.015],
+      [2, 0.209, 0.003],
+    ]
+    const ringsL = [18, 10, 8, 6][lod],
+      depth = [30, 20, 12, 10][lod]
+    const outward = vec(0.38, -0.63, s * 0.84).normalize()
+    const anchors = Array.from({ length: depth }, (_, i) => {
+      const t = (tau * i) / depth
+      const angle = s * 1.99 - 0.266 * sin(t)
+      return flank(A.x + 0.056 + 0.11 * cos(t), angle)
+    })
+    for (let j = 0; j <= ringsL; j++) {
+      if (j % 7 === 0) yield
+      // Keep the same socket and first moving ring at every detail.
+      const along = j < 2 ? j : j === 2 ? 2.7 : max(3.32 + (j - 3) * 0.5, (15 * j) / ringsL)
+      const [u, bw, bd] = sample(bands, along),
+        R: number[] = [],
+        end = ease(1.28, 1.96, u)
+      const l = u <= 1 ? u * wristAt : wristAt + (u - 1) * len
+      for (let i = 0; i < depth; i++) {
+        const t = (tau * i) / depth,
+          a = cos(t),
+          across = mix(a, 4 * abs(0.5 - i / depth) - 1, end),
+          flat = sin(t),
+          rel = across * s
+        const delta = end * (-0.095 * across * across - 0.039 * rel + 0.015 * cos(PI * 5 * across))
+        const k = mix(0.55, 1, ease(0.79, 1, u))
+        const p = A.clone().add(
+          vec(
+            across * bw * k * (u < 1 ? 0.89 : 1),
+            -l - delta,
+            flat * bd * k * (1 + 0.174 * end * cos(PI * 5 * across)),
+          ),
+        )
+        // Cross the skin on a short, steep sleeve before the arm
+        // bends. Two rings on the trunk keep the fold out of the seam.
+        const { point, near } = anchors[i]
+        let weight: Grip
+        if (j < 2) {
+          p.copy(point).addScaledVector(outward, j ? 0.024 : -0.065)
+          weight = trunk(point.x)
+        } else if (l < wristAt + 0.131) {
+          const lower = ease(0.36, 0.91, u)
+          const endGrip = ease(0.43, 1, u)
+          weight = [
+            [pre + 'Root' + s, 1 - lower],
+            [names[1], lower * (1 - endGrip)],
+            [names[2], lower * endGrip],
+          ]
+        } else weight = pair(names[2], names[3], ease(wristAt + 0.131, wristAt + len * 0.78, l))
+        if (u < 0.54) join.push([verts.length, near, ease(0.54, 0.04, u), A])
+        R.push(vtx(p, weight))
+      }
+      // The trunk closes the inlet. A flat cap across the oval
+      // would cut through the folds when the shoulder compresses.
+      if (j > 0) bridge(last, R, 1)
+      last = R
+    }
+    // Close each finger across its own thickness, never across the fan.
+    for (let j = 0; j < depth / 2; j++) {
+      if (j > 0) tri(last[j], last[j + 1], last[depth - j], 1)
+      if (j < depth / 2 - 1) tri(last[j + 1], last[depth - j - 1], last[(depth - j) % depth], 1)
+    }
+  }
   yield
   const geometry = new T.BufferGeometry()
   const pos = new Float32Array(verts.length * 3),
@@ -569,7 +631,7 @@ function* sculpt(m: Walrus, lod: number): Generator<SliceStep, T.BufferGeometry>
     const value = 1 + 0.19 * back + 0.4 * thick + 0.089 * patch - 0.14 * crease
     if (skin) {
       c.setHex([0x806859, 0x977c69, 0x785b47][age]).multiplyScalar(value)
-      if (style === 1) c.multiplyScalar(1 - 0.43 * (1 - shoulder) * ease(-0.28, -0.86, y))
+      if (style === 1) c.multiplyScalar(x < CENTRE ? 1 - 0.27 * ease(0.49, 0.95, abs(z)) : 1 - 0.43 * ease(-0.28, -0.86, y))
       if (style === 3) c.lerp(padTint.setHex(pigments[style]).multiplyScalar(0.93 + 0.04 * patch), 1 - faceSkin)
     } else {
       c.setHex(pigments[style])
@@ -598,9 +660,10 @@ function* sculpt(m: Walrus, lod: number): Generator<SliceStep, T.BufferGeometry>
     normal.setXYZ(i, n.x, n.y, n.z)
   }
   for (const [i, near, blend, centre] of join) {
-    // The first moving ring uses the arm's bind axis. Its joint turns
-    // this towards the flank normal even when the wrist folds under.
+    // The front web blends directly into the flank. The hind root
+    // follows the axis of the folding leg.
     if (blend === 1) n.fromBufferAttribute(normal, near)
+    else if (!centre) n.fromBufferAttribute(normal, i).lerp(onto.fromBufferAttribute(normal, near), blend).normalize()
     else {
       const { x, z } = verts[i]
       n.set(x - centre.x, 0, z - centre.z).normalize().lerp(onto.set(0, -1, 0), blend).normalize()

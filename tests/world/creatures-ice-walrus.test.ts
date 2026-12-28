@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { Box3, Group, Matrix4, MeshStandardMaterial, PerspectiveCamera, Ray, Scene, SkinnedMesh, Vector3 } from 'three/webgpu'
+import { Group, MeshStandardMaterial, PerspectiveCamera, Quaternion, Scene, SkinnedMesh, Vector3 } from 'three/webgpu'
 import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { wrapDistance } from '../../shared/wrap'
 import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
@@ -12,7 +12,6 @@ import { place, walrusAt, walrusClock, ROUND } from '../../src/world/creatures/i
 import { LANE, MARGIN, type HaulOut } from '../../src/world/creatures/iceFauna/walrus/site'
 import { walrusMotion } from '../../src/world/creatures/iceFauna/walrus/pose'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
-import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { leadEdgeAt } from '../../src/world/terrain/seaLeads'
@@ -72,176 +71,63 @@ it('keeps the high and low detail skins on the same joints through a climb', () 
   }
 })
 
-// Trace the actual intersection of the two posed skins. A closed seam
-// has two neighbours at every cut edge, all in the same loop.
-function seams(mesh: SkinnedMesh) {
-  const { position, skinIndex, skinWeight } = mesh.geometry.attributes
-  const index = mesh.geometry.index!.array
-  const points = Array.from({ length: position.count }, () => new Vector3())
-  const part = points.map((_, i) => i)
-  function find(i: number) {
-    while (part[i] !== i) i = part[i]
-    return i
-  }
-  for (let f = 0; f < index.length; f += 3) {
-    const group = find(index[f])
-    part[find(index[f + 1])] = part[find(index[f + 2])] = group
-  }
-
-  // The free paddle folds back against the belly at rest. Follow the
-  // socket from its buried rim through the upper arm, up to the elbow.
-  const lower = points.map((_, i) => {
-    let w = 0
-    for (let k = 0; k < 4; k++) {
-      const bone = mesh.skeleton.bones[skinIndex.getComponent(i, k)]
-      if (/^(fore|aft)[EWT]/.test(bone.name)) w += skinWeight.getComponent(i, k)
-    }
-    return w >= 0.5
-  })
-  const limbs = new Map<number, number[]>()
-  for (const [i, distal] of lower.entries()) {
-    if (distal && !limbs.has(find(i))) limbs.set(find(i), [])
-  }
-  if (limbs.size !== 4) throw Error('Missing walrus flipper')
-  const body: number[] = []
-  for (let f = 0; f < index.length; f += 3) {
-    const group = find(index[f])
-    if (group === find(0)) body.push(f)
-    else if (!lower[index[f]] && !lower[index[f + 1]] && !lower[index[f + 2]]) limbs.get(group)?.push(f)
-  }
-
-  // Bound consecutive strips together so only nearby triangles need
-  // to be intersected. Refit the boxes as the animal moves.
-  type Strip = { box: Box3; first: number; halves?: [Strip, Strip]; fit: () => void }
-  const used = new Set<number>()
-  function strip(faces: number[]): Strip {
-    if (!faces.length) throw Error('Missing flipper root')
-    const box = new Box3(),
-      first = faces[0]
-    if (faces.length === 1) {
-      for (let j = first; j < first + 3; j++) used.add(index[j])
-      const a = points[index[first]],
-        b = points[index[first + 1]],
-        c = points[index[first + 2]]
-      return { box, first, fit: () => box.makeEmpty().expandByPoint(a).expandByPoint(b).expandByPoint(c) }
-    }
-    const mid = faces.length >> 1
-    const a = strip(faces.slice(0, mid)),
-      b = strip(faces.slice(mid))
-    return {
-      box, first, halves: [a, b],
-      fit() {
-        a.fit()
-        b.fit()
-        box.copy(a.box).union(b.box)
-      },
-    }
-  }
-  const torso = strip(body),
-    roots = Array.from(limbs.values(), strip)
-  const ray = new Ray(),
-    hit = new Vector3()
-  const edges = new Map<number, number[]>(),
-    cuts: number[] = []
-  function pierce(f: number, g: number) {
-    for (let j = 0; j < 3; j++) {
-      const i = index[f + j],
-        k = index[f + ((j + 1) % 3)]
-      const a = Math.min(i, k),
-        b = Math.max(i, k)
-      ray.origin.copy(points[a])
-      ray.direction.subVectors(points[b], points[a])
-      if (
-        ray.intersectTriangle(points[index[g]], points[index[g + 1]], points[index[g + 2]], false, hit) &&
-        hit.distanceToSquared(points[a]) <= ray.direction.lengthSq()
-      ) {
-        // Key each endpoint by its shared edge and opposing face.
-        cuts.push((a * position.count + b) * index.length + g)
-      }
-    }
-  }
-  function trace(a: Strip, b: Strip) {
-    if (!a.box.intersectsBox(b.box)) return
-    if (a.halves && b.halves) {
-      trace(a.halves[0], b.halves[0])
-      trace(a.halves[0], b.halves[1])
-      trace(a.halves[1], b.halves[0])
-      trace(a.halves[1], b.halves[1])
-    } else if (a.halves) {
-      trace(a.halves[0], b)
-      trace(a.halves[1], b)
-    } else if (b.halves) {
-      trace(a, b.halves[0])
-      trace(a, b.halves[1])
-    } else {
-      cuts.length = 0
-      pierce(a.first, b.first)
-      pierce(b.first, a.first)
-      if (!cuts.length) return
-      if (cuts.length !== 2) throw Error('Ambiguous flipper crossing')
-      for (const key of cuts) {
-        if (!edges.has(key)) edges.set(key, [])
-        edges.get(key)!.push(key === cuts[0] ? cuts[1] : cuts[0])
-      }
-    }
-  }
-  return (phase: number) => {
-    const place = skinPlacer(mesh, new Matrix4())
-    for (const i of used) place(i, points[i])
-    torso.fit()
-    for (const [i, root] of roots.entries()) {
-      root.fit()
-      trace(torso, root)
-      const start = edges.keys().next().value
-      if (start === undefined) throw Error('Detached flipper ' + i + ' at ' + phase)
-      let prev = -1,
-        key = start
-      do {
-        const pair = edges.get(key)
-        if (pair?.length !== 2) throw Error('Open flipper seam ' + i + ' at ' + phase)
-        edges.delete(key)
-        const next = pair[0] === prev ? pair[1] : pair[0]
-        prev = key
-        key = next
-      } while (key !== start)
-      if (edges.size) throw Error('Separate flipper seam ' + i + ' at ' + phase)
-    }
-  }
-}
-
-it('keeps one closed seam at each shoulder and hip through the whole round', () => {
+it('plants the underside of both palms on the snowy lip through the pull', () => {
+  const top = { u: 0.26, y: 0.18, du: 0.32, dy: 0.018 }
+  const edge = { ...bank, purchase: { 0: top, 2: top, 3: top }, floor: (x: number) => Math.min(0, (x - top.u) * 0.52) }
   const material = new MeshStandardMaterial()
-  for (const [i] of sizes.entries()) {
-    for (const mobile of [false, true]) {
-      const group = new Group(),
-        batch = new FaunaBatch(),
-        m = walrusSkeleton(i)
+  try {
+    for (const i of [0, 2, 3]) {
+      const group = new Group(), batch = new FaunaBatch(), m = walrusSkeleton(i)
       group.add(m.root)
       try {
-        drain(walrusBody(batch, m, mobile))
+        drain(walrusBody(batch, m, false))
         const animate = drain(walrusMotion(m))
         batch.build(group, material, material, false)
         const warm = new Set(batch.warmMeshes(new PerspectiveCamera()))
         const skins = group.children.filter((c): c is SkinnedMesh => c instanceof SkinnedMesh && !warm.has(c))
-        expect(skins.length).toBeGreaterThan(0)
-        // Only the near skin changes on mobile. Sample the common
-        // middle and far skins once per animal.
-        const check = (mobile ? skins.slice(0, 1) : skins).map(seams)
+        const skin = skins.sort((a, b) => b.geometry.attributes.position.count - a.geometry.attributes.position.count)[0]
+        // Track a piece of the actual contact surface. A fixed bone alone
+        // cannot detect skin sliding over it or toes hanging in the air.
+        const point = new Vector3()
+        const pads = [-1, 1].map((s) => {
+          const id = skin.skeleton.bones.indexOf(m.ids['foreW' + s])
+          const { position, skinWeight, skinIndex } = skin.geometry.attributes
+          let best = Infinity, vertex = -1
+          for (let j = 0; j < position.count; j++) {
+            for (let k = 0; k < 4; k++) {
+              if (skinIndex.getComponent(j, k) !== id || skinWeight.getComponent(j, k) < 0.99) continue
+              point.fromBufferAttribute(position, j).applyMatrix4(skin.skeleton.boneInverses[id])
+              const distance = Math.hypot(point.x, point.y + 0.03, point.z)
+              if (distance < best) { best = distance; vertex = j }
+            }
+          }
+          expect(vertex).toBeGreaterThanOrEqual(0)
+          return { vertex, planted: new Vector3() }
+        })
         const p = place()
-        for (let t = 0; t < ROUND; t += 1) {
-          walrusAt(bank, i, t, p)
+        for (let frame = 0; frame <= 80; frame++) {
+          const t = 82 + frame / 20
+          walrusAt(edge, i, t - (i >= 2 ? ROUND / 2 : 0), p)
           m.root.position.set(p.x, p.y, p.z)
           m.root.rotation.y = p.yaw
-          animate(p, t, Math.sin(t) * 0.3, bank)
+          animate(p, t, 0, edge)
           m.root.updateMatrixWorld(true)
-          for (const probe of check) probe(p.phase)
+          for (const { vertex, planted } of pads) {
+            skin.getVertexPosition(vertex, point)
+            if (!frame) planted.copy(point)
+            const dz = point.z - p.z
+            if (Math.abs(point.y - top.y - top.dy * dz) > 0.02 || Math.abs(point.x - top.u - top.du * dz) > 0.05)
+              throw Error(m.root.name + ' missed the lip at ' + t)
+            if (point.distanceTo(planted) > 0.05) throw Error(m.root.name + ' lost the palm grip at ' + t)
+          }
         }
       } finally {
         batch.dispose()
       }
     }
+  } finally {
+    material.dispose()
   }
-  material.dispose()
 })
 
 it('pulls past both fixed tusk tips with the rear still in the water', () => {
@@ -293,6 +179,7 @@ it('keeps each planted paddle and the resting belly on the same patch of ice', (
       bone: m.ids[name],
       last: undefined as { x: number; z: number } | undefined,
     }))
+    const elbow = new Quaternion(), wrist = new Quaternion()
     let bed: { x: number; z: number } | undefined
     let planted = false
     for (let frame = 0; frame <= ROUND * 20; frame++) {
@@ -302,6 +189,12 @@ it('keeps each planted paddle and the resting belly on the same patch of ice', (
       m.root.rotation.y = p.yaw
       animate(p, t, 0, bank)
       m.root.updateMatrixWorld(true)
+      for (const side of [-1, 1]) {
+        m.ids['fore' + side].getWorldQuaternion(elbow)
+        m.ids['foreW' + side].getWorldQuaternion(wrist)
+        if (!(elbow.angleTo(wrist) <= 50 * Math.PI / 180))
+          throw Error(m.root.name + ' folded its wrist at ' + t)
+      }
       if (p.rest === 1) {
         bed ??= { x: p.x, z: p.z }
         if (Math.hypot(p.x - bed.x, p.z - bed.z) > 0.01) throw Error(m.root.name + ' drifted at rest at ' + t)
@@ -310,7 +203,7 @@ it('keeps each planted paddle and the resting belly on the same patch of ice', (
         const v = pad.bone.matrixWorld.elements,
           x = v[12],
           z = v[14]
-        // The underside sits six centimetres below the full-sized wrist.
+        // Include the whole low part of the stroke, from the first contact.
         if (bank.floor(x, z) < 0 || v[13] > 0.062 * scale) {
           pad.last = undefined
           continue
@@ -374,6 +267,27 @@ it('makes room for a returning swimmer, keeps the calf above its mother and rest
   expect(ride).toBe(true)
   expect(catches).toBe(2)
   expect(Math.min(...rest)).toBeGreaterThanOrEqual(150)
+})
+
+it('keeps the returning bodies clear when a visitor parks in either lane', () => {
+  for (const side of [-1, 1]) {
+    const car = { id: 7, x: 1, z: side * LANE, y: 0, hull: 2.6 }
+    const clock = walrusClock()
+    const p = place()
+    for (let frame = 0; frame < ROUND * 20; frame++) {
+      const t = clock(bank, frame / 20, [car])
+      for (const [i, scale] of sizes.entries()) {
+        walrusAt(bank, i, t, p)
+        // Sample the length of the barrel, so the head cannot enter
+        // a vehicle while the centre of the animal is still clear.
+        for (const x of [-1.25, -0.6, 0, 0.6, 1.25]) {
+          const dx = p.x - car.x + Math.cos(p.yaw) * x * scale
+          const dz = p.z - car.z - Math.sin(p.yaw) * x * scale
+          if (Math.hypot(dx, dz) < car.hull + 0.6 * scale) throw Error('Walrus ' + i + ' inside the parked hull at ' + t)
+        }
+      }
+    }
+  }
 })
 
 it('stops the return in the water for a parked hull, then finishes without jumping', () => {

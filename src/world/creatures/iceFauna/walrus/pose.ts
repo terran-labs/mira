@@ -68,58 +68,39 @@ function solve(m: Walrus, pose: Posture) {
     b.updateMatrixWorld(true)
   }
   const bonePos = (b: T.Bone) => b.getWorldPosition(vec())
-  for (const s of [-1, 1])
-    for (const hind of [0, 1]) {
-      const pre = hind ? 'aft' : 'fore',
-        arm = ids[pre + s],
-        e = ids[pre + 'E' + s],
-        wrist = ids[pre + 'W' + s],
-        tip = ids[pre + 'T' + s]
-      const elbow = hind ? 0.19 : 0.3,
-        wristAt = hind ? 0.397 : 0.57,
-        len = hind ? 0.452 : 0.455
-      const O = bonePos(arm),
-        floating = water || (haul && hind)
-      if (floating) {
-        const V = hind ? vec(0.92, -0.16, s * 0.26) : vec(0.53, -0.58, s * 0.7)
-        const v = pose === 'ride' ? vec(0.09, -0.8, s * 0.64) : V
-        point(arm, v)
-        point(e, hind ? vec(1, 0.01, s * 0.18) : v.clone().add(vec(0.38, 0.35, 0.02 * s)))
-        point(wrist, hind ? vec(1, 0.03, s * 0.42) : vec(0.95, -0.12, 0.58 * s), s)
-        point(tip, hind ? vec(1, 0.11, s * 0.51) : vec(0.98, -0.07, 0.52 * s), s)
-      } else {
-        // Solve a bent elbow with the wrist kept on the shelf.
-        const lifted = pose === 'reach' || pose === 'plant'
-        const push = pose === 'pull'
-        const offset = s > 0 ? 0.025 : -0.022
-        const targetY = hind && pose === 'settle' ? -0.15 : lifted ? O.y - 0.32 : push ? 0.06 : 0.068
-        // Fold the flipper beside a neighbour under the brisket. Leave the outside one free.
-        const tucked = !haul && (m.index === 1 || m.index === 2 || s === (m.index === 0 ? 1 : -1))
-        const wish = tucked
-          ? vec(hind ? -0.11 : -0.28, targetY - O.y, -0.075 * s)
-          : hind
-            ? vec(-0.1, targetY - O.y, 0.228 * s)
-            : vec(-0.12 + offset - (lifted ? 0.24 : 0), targetY - O.y, (0.27 + offset) * s)
-        const d = cl(wish.length(), 0.14, wristAt - 0.002),
-          u = wish.normalize()
-        const along = (d * d + sq(elbow) - sq(wristAt - elbow)) / (2 * d)
-        const pole = vec(0.56, -0.52, 0.08 * s)
-        pole.addScaledVector(u, -pole.dot(u)).normalize()
-        const one = u
-          .clone()
-          .multiplyScalar(along)
-          .addScaledVector(pole, sqrt(max(0, sq(elbow) - sq(along))))
-        point(arm, one)
-        point(e, u.clone().multiplyScalar(d).sub(one))
-        const hgt = bonePos(wrist).y
-        const v = tucked
-          ? vec(-1, 0, 0.024 * s)
-          : vec(hind ? -0.778 : lifted ? -0.88 : -0.53 + offset, 0, s * (hind ? 0.71 : lifted ? 0.4 : 0.85))
-        const down = lifted ? (pose === 'plant' ? 0.13 : -0.48) : cl((0.018 - hgt) / len, -0.8, 0.12)
-        point(wrist, v.clone().setY(down), s)
-        point(tip, v.clone().setY(down - 0.013), s)
-      }
+  for (const s of [-1, 1]) {
+    const arm = ids['aft' + s],
+      e = ids['aftE' + s],
+      wrist = ids['aftW' + s],
+      tip = ids['aftT' + s]
+    const elbow = 0.19, wristAt = 0.397, len = 0.452
+    const O = bonePos(arm)
+    if (water || haul) {
+      point(arm, pose === 'ride' ? vec(0.09, -0.8, s * 0.64) : vec(0.92, -0.16, s * 0.26))
+      point(e, vec(1, 0.01, s * 0.18))
+      point(wrist, vec(1, 0.03, s * 0.42), s)
+      point(tip, vec(1, 0.11, s * 0.51), s)
+    } else {
+      const tucked = m.index === 1 || m.index === 2 || s === (m.index === 0 ? 1 : -1)
+      const wish = tucked ? vec(-0.11, 0.068 - O.y, -0.075 * s) : vec(-0.1, 0.068 - O.y, 0.228 * s)
+      const d = cl(wish.length(), 0.14, wristAt - 0.002),
+        u = wish.normalize()
+      const along = (d * d + sq(elbow) - sq(wristAt - elbow)) / (2 * d)
+      const pole = vec(0.56, -0.52, 0.08 * s)
+      pole.addScaledVector(u, -pole.dot(u)).normalize()
+      const one = u
+        .clone()
+        .multiplyScalar(along)
+        .addScaledVector(pole, sqrt(max(0, sq(elbow) - sq(along))))
+      point(arm, one)
+      point(e, u.clone().multiplyScalar(d).sub(one))
+      const hgt = bonePos(wrist).y
+      const v = tucked ? vec(-1, 0, 0.024 * s) : vec(-0.778, 0, s * 0.71)
+      const down = cl((0.018 - hgt) / len, -0.8, 0.12)
+      point(wrist, v.clone().setY(down), s)
+      point(tip, v.clone().setY(down - 0.013), s)
     }
+  }
   bones[0].updateMatrixWorld(true)
 
   return { height: sy, rotations: bones.map((b) => b.quaternion.clone()) }
@@ -219,22 +200,19 @@ export function* walrusMotion(m: Walrus) {
   // component even when the free paddle tucks under the belly.
   const down = vec(0, -1, 0)
   const axis = vec()
-  const roots = [-1, 1].flatMap((s) => ['fore', 'aft'].map((pre) => {
-    const upper = ids[pre + s],
-      elbow = ids[pre + 'E' + s],
-      joint = ids[pre + 'Root' + s]
-    const rear = pre === 'aft'
-    const out = vec(rear ? 0.37 : 0.025, -0.39, 0.94 * s).normalize()
-    joint.position.copy(upper.position).add(
-      vec(rear ? 0.059 : 0.118, rear ? -0.028 : -0.055, (rear ? 0.132 : 0.183) * s * m.girth),
-    )
-    joint.scale.y = rear ? 0.65 : 0.57
+  const roots = [-1, 1].map((s) => {
+    const upper = ids['aft' + s],
+      elbow = ids['aftE' + s],
+      joint = ids['aftRoot' + s]
+    const out = vec(0.37, -0.39, 0.94 * s).normalize()
+    joint.position.copy(upper.position).add(vec(0.059, -0.028, 0.132 * s * m.girth))
+    joint.scale.y = 0.65
     return () => {
       axis.copy(down).applyQuaternion(elbow.quaternion).multiplyScalar(0.71).add(down).applyQuaternion(upper.quaternion)
       axis.addScaledVector(out, 1.96 - axis.dot(out)).normalize()
       joint.quaternion.setFromUnitVectors(down, axis)
     }
-  }))
+  })
   const plant = paddleStrokes(m)
   const haul = haulMotion(m)
   return (p: WalrusPlace, t: number, look: number, h: HaulOut) => {
@@ -278,7 +256,6 @@ export function* walrusMotion(m: Walrus) {
     haul(p, h)
     for (const s of [-1, 1]) {
       turn('lip' + s, 0, 0.014 * s * breath, 0.016 * cos(0.9 * t))
-      turn('fore' + s, s * 0.07 * wave, 0, -0.18 * p.stroke)
       turn('aftW' + s, 0.065 * wave, 0, 0.15 * wave * s)
     }
     plant(p, h, t)
