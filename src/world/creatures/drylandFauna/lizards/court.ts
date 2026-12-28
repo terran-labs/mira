@@ -212,7 +212,7 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean,materia
   // The stones are scenery. A tyre can scatter them but can never
   // apply an impulse to a chassis. Rebuild only on a fresh round.
   const strikes=new Float64Array(9).fill(-Infinity)
-  let previous=''
+  let previous='',groundChanged=false
   function topple(id:number,x:number,z:number,r:number,hulls:readonly Hull[],time:number) {
     if (strikes[id]===-Infinity && hulls.some(h=>clearance(h,x,z)<r)) strikes[id]=time
     return Number.isFinite(strikes[id]) ? ease((time-strikes[id])*3.4) : 0
@@ -222,7 +222,10 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean,materia
     const carry=!away && m.game==='chase' && m.cast.length>1 && runner.root.visible && runner.root.userData.visiting===undefined
     group.visible ||= carry
     if (!group.visible) return
-    if (drawn?.patchAt(site.x,site.z,4,patch)) settle()
+    if (drawn?.patchAt(site.x,site.z,4,patch) || groundChanged) {
+      settle()
+      groundChanged=false
+    }
     count=fixed
     const round=m.cycle+'/'+m.game+(m.game==='bowling' && m.t>=courtStart+5 ? '/second' : '')
     if (round!==previous) { strikes.fill(-Infinity); previous=round }
@@ -306,5 +309,18 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean,materia
     boards.dispose(); pebbles.dispose(); rings.dispose()
     group.removeFromParent()
   }
-  return { group,draw,warm,dispose,strike,foam }
+  // The grooves and the props keep their geometry. Only their frame and
+  // contact with the drawn sand change when the court moves.
+  function reseat(next:Site) {
+    groundChanged=true
+    if (site===next) return
+    site=next
+    field.position.set(site.x,0,site.z)
+    field.rotation.y=-Math.atan2(site.dz,site.dx)
+    patch.morph=patch.spacing=patch.relief=0
+    previous=''
+    for (const hit of impacts) hit.time=-Infinity
+    rims.visible=false
+  }
+  return { group,draw,warm,dispose,strike,foam,reseat }
 }

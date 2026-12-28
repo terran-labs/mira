@@ -11,10 +11,12 @@ import { worldPeople, worldVehicles } from '../../../people'
 import { dayNow } from '../../../sky/dayCycle'
 import { waterStep } from '../../../water/splash'
 import { registerWildlifeSource } from '../../../wildlifeRegistry'
+import { sameValue } from '../../../terrain/groundTiles'
+import type { CastMember } from '../../cast'
 import { guardBodies } from '../../volcanicFauna/guards'
 import { meetAnimal, memberOf, type Whereabouts } from '../../meet'
 import type { WorldFaunaContext } from '../../worldFauna'
-import { keepsake } from '../../keepsakes'
+import { holding, keepsake } from '../../keepsakes'
 import { FaunaBatch } from '../../worldFauna/batch'
 import { joint, randomStream } from '../../worldFauna/sculpt'
 import { attention, clearance, footprints, inspect, makeRoom, stride, visitor } from './traffic'
@@ -22,13 +24,14 @@ import { court, courtMaterials, courtStandIns } from './court'
 import { rack } from './bowling'
 import { surfGuide, type Resident } from './company'
 import { period, play, schedule, type Match } from './games'
-import { paddleStands } from './grove'
+import { desertHome, followHome, originalHome } from '../homes'
+import { courtGrounds, LIZARD_HOME, slopeProfile, type Courts } from './home'
 import { paddleBed } from './paddles'
 import { surfCrew } from './surfCrew'
 import { edgeSand } from './surfSand'
 import { surfTrail } from './surfTrail'
 import { recordPaddleContacts } from '../../../terrain/sceneryFootprints'
-import { baskHeight, circuit, desert, shoulders, territories, world, type Site } from './habitat'
+import { baskHeight, circuit, desert, shoulders, world, type Site } from './habitat'
 import { basilisk, scales } from './model'
 import { newPose, stand, type Move, type Strike } from './motion'
 
@@ -106,19 +109,26 @@ function courtView(site:Site):NonNullable<Whereabouts['lensCost']> {
   }
 }
 
-function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,{
-  update:(seconds:number)=>void;dispose:()=>void;whereabouts?:(name:string,t:number)=>Whereabouts|undefined
-}> {
-  const {game,sampler,data:{size}}=ctx
-  const sites=yield* territories(ctx)
-  const {fans,slides}=yield* paddleStands(ctx,sites)
-  if (!sites.length && !fans.length) return { update(){},dispose(){} }
+function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,CastMember> {
+  const {game,data:{size}}=ctx
+  const living=yield* desertHome(ctx,LIZARD_HOME)
+  const original=living.asMade ? living.plan : yield* originalHome(ctx,LIZARD_HOME)
+  if (!original || (!original.sites.length && !original.fans.length))
+    return {update(){},dispose(){},stays:()=>true,reseat(){}}
+  const first=living.plan!
+  const fans=first.fans.slice()
+  let slides=first.slides
   yield
   const mobile=resolvedQualityProfile()==='mobile'
-  const ground=(x:number,z:number)=>sampler.heightAt(x,z)
-  const drawn=ctx.drawnGround?.heightAt ?? ground
+  const ground=(x:number,z:number)=>ctx.sampler.heightAt(x,z)
+  const drawn=(x:number,z:number)=>(ctx.drawnGround?.heightAt??ground)(x,z)
+  const patch:NonNullable<WorldFaunaContext['drawnGround']>={
+    heightAt:drawn,
+    patchAt:(x,z,r,out)=>ctx.drawnGround?.patchAt(x,z,r,out)??false,
+  }
   const top=joint(game.scene,'Desert Lizards')
   // What they and their courts are painted with waits for their next making after a brush stroke (#542, keepsakes.ts).
+  const keep=holding()
   const palette=keepsake('coat',()=>scales(mobile)), materials=keepsake('court',()=>courtMaterials(mobile))
   let standIns:ReturnType<typeof courtStandIns>
   let sand:ReturnType<typeof edgeSand> | undefined
@@ -136,38 +146,50 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   made.drop=dispose
   const paddles=paddleBed(top,fans,size,drawn,mobile)
   drop.push(paddles.dispose)
-  if (fans.length) {
+  let clearContacts:(()=>void)|undefined,releaseSprings:(()=>void)|undefined
+  function register() {
+    clearContacts?.()
+    if (!fans.length) return
     const runs=Array.from(slides,([home,{foot,uphill,length}])=>{
       const a=Math.atan2(home.dz,home.dx)+uphill
       return {...world(home,foot.u,foot.v),dx:Math.cos(a),dz:Math.sin(a),length}
     })
-    drop.push(recordPaddleContacts(ctx.data,fans,runs))
+    clearContacts=recordPaddleContacts(ctx.data,fans,runs)
   }
-  if (fans.length && ctx.desertSprings) drop.push(ctx.desertSprings(paddles.springSites(ground)))
+  let roots:number[]=[]
+  function springs() {
+    roots=fans.map(f=>ground(f.x,f.z))
+    releaseSprings?.()
+    releaseSprings=fans.length ? ctx.desertSprings?.(paddles.springSites(ground)) : undefined
+  }
+  register()
+  springs()
+  drop.push(()=>clearContacts?.(),()=>releaseSprings?.(),materials.dispose,palette.dispose)
   yield
   // All residents share a shape. Fit it once, before the first one is shown.
   const bounds=Array.from({length:4},()=>({offsetX:0,offsetY:0,rx:0,ry:0,rz:0,radius:0}))
-  let assigned=false
-  function group(site:Site) {
+  function group(slot:Site,riders:boolean) {
     const batch=new FaunaBatch()
     let arena:ReturnType<typeof court>
-    const games=schedule(site.seed,site)
-    const slide=slides.get(site)
-    const crew=slide && !assigned ? surfCrew(site,slide,games,ground,size,height,paddles.harvest) : undefined
-    if (crew) assigned=true
+    let home=first.sites.find(s=>s.shore===slot.shore)
+    let site=home??slot
+    let games=schedule(site.seed,site)
+    let slide=riders && home ? slides.get(home) : undefined
+    let profile=slide && slopeProfile(site,slide,ctx)
+    let crew=slide && surfCrew(site,slide,games,ground,size,height,paddles.harvest)
     const animals=games.pack.map((self,i)=>{
       const root=joint(top,'Desert lizard '+i)
-      const rig=basilisk(root,!!crew)
+      const rig=basilisk(root,riders)
       const p={...newPose(),x:site.x,y:site.y,z:site.z}
       root.visible=false
       root.userData.onLegs=true
       return { root,rig,p,self,bounds:bounds[i],drawn:undefined as Move|undefined }
     })
     // Two groups may be sculpted side by side, so each has shapes of its own.
-    const nth=groups.length, shapeOf=({self}:{self:{id:number}})=>`lizard ${nth} ${self.id} ${site.shore}`
+    const nth=groups.length, shapeOf=({self}:{self:{id:number}})=>`lizard ${nth} ${self.id} ${site.shore} ${ctx.data.seed} ${mobile}`
     const bodies=new LateJob((function*():Generator<SliceStep,void>{
       stage.now()
-      arena=court(top,site,drawn,mobile,materials,ctx.drawnGround)
+      arena=court(top,site,drawn,mobile,materials,patch)
       arena.group.visible=false
       drop.push(arena.dispose)
       yield
@@ -215,12 +237,14 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     }
     let offsetX=0,offsetZ=0
     const hear=onWildlifeHorn(pos=>{
-      if (Math.abs(pos.y-site.y)<8 && wrapDistance(site.x,site.z,pos.x,pos.z,size)<20) horn=dayNow()
+      if (home && Math.abs(pos.y-site.y)<8 && wrapDistance(site.x,site.z,pos.x,pos.z,size)<20) horn=dayNow()
     })
     drop.push(hear,registerWildlifeSource(visit=>{
+      if (!home) return
       for (const {p,self} of animals) visit(p.x,p.y+.11*self.coat.size,p.z,.4*self.coat.size,3.4,'desert-lizards','Desert Lizards · Lizard Games',true,attention,mark)
     }))
     function update(t:number,arriving=false) {
+      if (!home) return
       now=t
       const eye=game.camera.position
       offsetX=nearestImage(site.x,eye.x,size)-site.x
@@ -363,14 +387,55 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       // Reserve space for everyone, even those not offered to the lens.
       const herd=positions.slice(0,offers).filter((_,i)=>i!==which)
       lensCost??=courtView(site)
+      // The link can ask for its route after a stroke has moved the court.
+      const court=site, {plants}=slide
       return {...positions[which],herd,keep:7,roaming:true,lensCost,pinsUp:standingPins(match),about:()=>({
-        home:site.x,hour:16.5,
-        way:[site,...positions.slice(offers),...[...Array.from({length:24},(_,i)=>circuit(i*Math.PI/12)),...(site.shelves??[])]
-          .map(p=>world(site,p.u,p.v)),...slide.plants,...party.flatMap(({run})=>run.sweep.filter((_,i)=>i%8===0)
-          .map(p=>world(site,p.u,p.v)))],
+        home:court.x,hour:16.5,
+        way:[court,...positions.slice(offers),...[...Array.from({length:24},(_,i)=>circuit(i*Math.PI/12)),...(court.shelves??[])]
+          .map(p=>world(court,p.u,p.v)),...plants,...party.flatMap(({run})=>run.sweep.filter((_,i)=>i%8===0)
+          .map(p=>world(court,p.u,p.v)))],
       })}
     }
-    return {site,animals,batch,bodies,worn,games,crew,where,get arena(){return arena},update,surfing}
+    function* move(plan:Courts) {
+      const next=plan.sites.find(s=>s.shore===slot.shore)
+      const slope=riders && next ? plan.slides.get(next) : undefined
+      const heights=next && slope ? slopeProfile(next,slope,ctx) : undefined
+      if (home===next && slide===slope && sameValue(profile,heights)) {
+        if (arena && home) arena.reseat(home)
+        return
+      }
+      const timetable=next ? schedule(next.seed,next) : games
+      const party=next && slope ? surfCrew(next,slope,timetable,ground,size,height,paddles.harvest) : undefined
+      if (party) yield* party.prepare(dayNow())
+      if (slide) for (const f of slide.plants) if (!slope?.plants.includes(f)) paddles.harvest.delete(f)
+      home=next
+      site=next??slot
+      games=timetable
+      slide=slope
+      profile=heights
+      crew=party
+      visit=lensCost=undefined
+      horn=last=-Infinity
+      lastSound=0
+      if (riders) {
+        sand?.begin()
+        sand?.finish()
+        tracks?.begin(0,0)
+      }
+      if (arena) {
+        arena.group.visible=false
+        arena.reseat(site)
+      }
+      for (const a of animals) {
+        a.drawn=undefined
+        a.root.visible=false
+        a.root.userData.visiting=undefined
+        a.p.x=site.x; a.p.y=site.y; a.p.z=site.z
+      }
+      if (bodies.done) batch.sync()
+    }
+    return {get site(){return site},get active(){return !!home},animals,batch,bodies,worn,
+      get games(){return games},get crew(){return crew},where,get arena(){return arena},update,surfing,move}
   }
   const groups:ReturnType<typeof group>[]=[]
   // The car and eye may still be at the pad when the cover asks for
@@ -378,22 +443,22 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   let arriving:typeof groups[number]|undefined
   function destination(name?:string) {
     if (name==='lizard-surf') return groups.find(g=>g.crew)
-    if (name==='desert-lizard' && sites.length) return groups[0]
+    if (name==='desert-lizard') return groups.find(g=>g.active)
   }
   // Only the shader inputs need to exist for the covered GPU draw.
   const stage=new LateJob((function*():Generator<SliceStep,void>{
     standIns=courtStandIns(top,mobile,materials)
-    if (groups.some(g=>g.crew)) {
-      sand=edgeSand(top,materials.stone,drawn,mobile)
-      tracks=surfTrail(top,drawn,mobile,ctx.drawnGround)
+    if (first.riders!==undefined) {
+      sand=keep(()=>edgeSand(top,materials.stone,drawn,mobile))
+      tracks=keep(()=>surfTrail(top,drawn,mobile,patch))
       drop.push(sand.dispose,tracks.dispose)
     }
-    drop.push(standIns.dispose,materials.dispose,palette.dispose)
-    for (const g of groups) g.batch.standIn(top,palette.fur,palette.polished,!mobile,32,drawn)
+    drop.push(standIns.dispose)
+    for (const g of groups) keep(()=>g.batch.standIn(top,palette.fur,palette.polished,!mobile,32,drawn))
     markStaticCurveTree(top)
   })())
-  for (const site of sites) {
-    const g=group(site)
+  for (const site of original.sites) {
+    const g=group(site,site.shore===first.riders)
     groups.push(g)
     if (g.crew) yield* g.crew.prepare(dayNow())
     yield
@@ -459,13 +524,40 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     paddles.draw(last,game.camera,ctx.desertPlantReach?.())
     guards.update(dt,seconds,[],top.position)
   }
-  top.userData.fauna={groups,fans,slides}
+  top.userData.fauna={groups,fans,get slides(){return slides}}
+  function* move(next:Courts|undefined) {
+    if (!next) return
+    // A second stroke can return an equal plan with fresh objects. Keep
+    // both keys together: the site owns the slide, the fan owns the board.
+    const sites=next.sites.map(s=>groups.find(g=>g.active && sameValue(g.site,s))?.site??s)
+    const leaves=next.fans.map(f=>fans.find(old=>sameValue(old,f))??f)
+    const runs:Courts['slides']=new Map()
+    for (const [s,run] of next.slides) {
+      const site=sites[next.sites.indexOf(s)],old=slides.get(site)
+      if (old && sameValue(old,run)) runs.set(site,old)
+      else runs.set(site,{...run,plants:run.plants.map(f=>leaves[next.fans.indexOf(f)])})
+    }
+    const plan={...next,sites,slides:runs,fans:leaves}
+    // Only the surfing court yields while it prepares the new routes.
+    // Finish those first so a second stroke cannot leave half a plan live.
+    const riding=groups.find(g=>g.site.shore===plan.riders)
+    if (riding) yield* riding.move(plan)
+    for (const g of groups) if (g!==riding) yield* g.move(plan)
+    const changed=fans.length!==leaves.length || leaves.some((f,i)=>fans[i]!==f || roots[i]!==ground(f.x,f.z))
+    slides=runs
+    fans.splice(0,fans.length,...leaves)
+    register()
+    if (changed) springs()
+    update(previous)
+  }
+  const homes=followHome(ctx,LIZARD_HOME,living,original,courtGrounds,move)
+  drop.push(homes.dispose)
   // Headless simulations have no cover or render loop.
   for (const g of groups) if (!game.add || g.worn) g.bodies.now()
   update(0)
   /** `desert-lizard`, and `desert-lizard:1` to `:3`, of the family at the water where there is one (#1065). */
   function courtVisit(animal:string,t:number):Whereabouts|undefined {
-    const which=memberOf(animal,'desert-lizard'), home=sites.length ? groups[0] : undefined
+    const which=memberOf(animal,'desert-lizard'), home=destination('desert-lizard')
     if (which===undefined || which>3 || !home) return undefined
     const herd=home.where(t), [one]=herd.splice(which,1), {site}=home
     return {
@@ -482,7 +574,15 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     if (game.worldInView===false) arriving=home
     return home?.surfing(which,t)
   }
-  return {update,dispose,whereabouts}
+  return {update,dispose,whereabouts,
+    stays(now,spared,untouched) {
+      const changed=ctx.data!==now.data
+      ctx=now
+      if (changed) register()
+      return homes.stays(now,spared,untouched)
+    },
+    reseat(now){ctx=now; homes.reseat(now)},
+  }
 }
 
 export const LIZARDS={

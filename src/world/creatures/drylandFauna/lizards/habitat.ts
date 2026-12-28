@@ -1,3 +1,4 @@
+import { roadCame } from '../../../terrain/madeGround'
 import { hash2 } from '../../../terrain/noise'
 import type { TerrainData } from '../../../terrain/generate'
 import type { WorldFaunaContext } from '../../worldFauna'
@@ -40,7 +41,7 @@ export function circuit(angle: number) {
 
 type Habitat = Pick<WorldFaunaContext,'data'|'sampler'|'clear'|'bare'|'stillWater'|'liquidHeightAt'>
 
-export function* territories(ctx: Habitat) {
+export function* territories(ctx: Habitat, previous?:Site[]) {
   const { data, sampler } = ctx
   const sites:Site[]=[]
   if (!desert(data)) return sites
@@ -48,14 +49,15 @@ export function* territories(ctx: Habitat) {
   if (!pad) return sites
   const { seed, size, lava } = data
   const water = ctx.stillWater ?? ctx.liquidHeightAt
-  const clear = ctx.bare ?? ctx.clear
+  const clear = (x:number,z:number,r:number) => ctx.clear?.(x,z,r)!==false &&
+    ctx.bare?.(x,z,r)!==false && (!data.made || !roadCame(sampler,x,z,4+r))
   const height = (x: number,z: number) => sampler.heightAt(x,z)
   const dry = (x: number,z: number) => height(x,z) > water(x,z)
   function* siteAt(x: number,z: number,dx: number,dz: number,shore: boolean) {
     if (Math.max(Math.abs(x),Math.abs(z)) > size/2-28 || !dry(x,z)) return
     if (data.spaceBases?.some(b => Math.hypot(b.x-x,b.z-z)<b.footprintRadius+25)) return
     const y = height(x,z)
-    if (!Number.isFinite(y) || (clear && !clear(x,z,4))) return
+    if (!Number.isFinite(y) || !clear(x,z,4)) return
     const site = { x,z,y,dx,dz,shore,seed:hash2(1389,Number(shore),seed) }
     // Leave a clear rim for spectators, curious steps and a quick getaway.
     for (let i=-3;i<=3;i++) for (let j=-3;j<=3;j++) {
@@ -68,7 +70,7 @@ export function* territories(ctx: Habitat) {
       const {u,v} = circuit(i*Math.PI/48), p = world(site,u,v)
       const floor = height(p.x,p.z), w = water(p.x,p.z)
       const h = Math.max(floor,w)
-      if (!Number.isFinite(h) || Math.abs(last-h)>.42 || (clear && !clear(p.x,p.z,1.35))) return
+      if (!Number.isFinite(h) || Math.abs(last-h)>.42 || !clear(p.x,p.z,1.35)) return
       last = h
       if (w >= floor) wet++
     }
@@ -79,6 +81,24 @@ export function* territories(ctx: Habitat) {
   // radial transects from the landing area to the first wet sample.
   const pools = [...lava.pools, ...(lava.lake ? [lava.lake] : [])]
   for (const shore of [true,false]) {
+    // The two courts wear different coats. Keep the old centre and
+    // orientation first, even if another spot now passes the search earlier.
+    if (previous) {
+      const old=previous.find(site=>site.shore===shore)
+      if (!old) continue
+      const here=yield* siteAt(old.x,old.z,old.dx,old.dz,shore)
+      if (here && (old.shelves??shoulders).every(({u,v})=>{
+        const p=world(here,u,v),h=height(p.x,p.z)
+        return clear(p.x,p.z,1.3) && Math.abs(h-here.y)<=.46 &&
+          [-1,0,1].every(i=>[-.5,0,.5].every(j=>{
+            const q=world(here,u+i,v+j)
+            return dry(q.x,q.z) && Math.abs(height(q.x,q.z)-h)<=.095
+          }))
+      })) {
+        sites.push(here.y===old.y ? old : {...old,y:here.y})
+        continue
+      }
+    }
     const from = shore ? [...pools.slice(0,8),pad] : [pad]
     search: for (const center of from) {
       const inland = 'radius' in center
@@ -120,7 +140,7 @@ export function* territories(ctx: Habitat) {
                 yield
                 const u=shoulder.u*reach,v=shoulder.v*reach
                 const p=world(site,u,v), h=height(p.x,p.z)
-                if (Math.abs(h-site.y)>.46 || (clear && !clear(p.x,p.z,1.3))) break
+                if (Math.abs(h-site.y)>.46 || !clear(p.x,p.z,1.3)) break
                 if ([-1,0,1].some(i=>[-.5,0,.5].some(j=>{
                   const q=world(site,u+i,v+j)
                   return !dry(q.x,q.z) || Math.abs(height(q.x,q.z)-h)>.095

@@ -7,9 +7,10 @@ import { DESERT_SHADOWS } from '../../../terrain/biomeFlora/biomeFloraMaterial'
 import { chainShape } from '../../../terrain/plantChain'
 import type { SpringPlantSite } from '../../../terrain/astraFloraPhysics'
 import { desertPlantReach } from '../../../terrain/biomeFlora/biomeFloraForest'
+import { keepsake } from '../../keepsakes'
 import type { Ground } from '../../worldFauna/sculpt'
 import { paddleSkin, sheathGrid } from './paddleSkin'
-import type { Fan } from './grove'
+import { fanTarget, type Fan } from './grove'
 import { angleDiff, ease } from './motion'
 
 const sideWidth=(t:number,blade:number)=>
@@ -172,8 +173,9 @@ function fanShape(g:T.BufferGeometry) {
 }
 
 export function paddleBed(top:T.Group,fans:Fan[],size:number,h:Ground,mobile:boolean) {
-  const skins=[paddleSkin(true,mobile),paddleSkin(false,mobile)]
-  const capacity=Math.max(1,fans.length*8) // six blades, one loose and one stock
+  const skins=[true,false].map(near=>keepsake(`paddle ${near}`,()=>paddleSkin(near,mobile)))
+  // A stand can be replanted in the same buffers. The final cluster adds up to three fans.
+  const capacity=Math.max(fans.length,fanTarget+2)*8
   const dummy=new T.Object3D(), tint=new T.Color()
   function batch(level:number,shadow=false) {
     const g=paddleGeometry(level)
@@ -197,13 +199,15 @@ export function paddleBed(top:T.Group,fans:Fan[],size:number,h:Ground,mobile:boo
   const caster=batch(1,true), batches=[...meshes,caster]
   const harvest=new Map<Fan,Harvest>()
   const tilts=new Map<Fan,T.Quaternion>()
+  let shape:ReturnType<typeof fanShape>|undefined
   function springSites(ground:Ground):SpringPlantSite[] {
-    const shape=fanShape(meshes[2].geometry)
+    const chain=shape??=fanShape(meshes[2].geometry)
+    tilts.clear()
     return fans.map(f=>{
       const tilt=new T.Quaternion(), scale=(.9+.49*f.age)/1.39
       tilts.set(f,tilt)
       return {x:f.x,y:ground(f.x,f.z),z:f.z,yaw:Math.PI/2-f.direction,
-        girth:scale,scale,radius:1.55*scale,shape,tilt,soft:true,softBend:.72,wake:18}
+        girth:scale,scale,radius:1.55*scale,shape:chain,tilt,soft:true,softBend:.72,wake:18}
     })
   }
   let held=NaN, heading=0, strength=0

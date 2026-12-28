@@ -1,4 +1,5 @@
 import { isFeaturePermitted, resolveBiomeContext } from '../../../biomeCanon'
+import { roadCame } from '../../../terrain/madeGround'
 import { hash2 } from '../../../terrain/noise'
 import { plantStack, PlantSpace } from '../../../terrain/plantSpace'
 import { structuralOccupancy } from '../../../terrain/sceneryOccupancy'
@@ -21,6 +22,7 @@ export function along(p:Point, a:number, distance:number, side=0):Point {
   return { u:p.u+distance*Math.cos(a)-side*Math.sin(a), v:p.v+distance*Math.sin(a)+side*Math.cos(a) }
 }
 
+export const fanTarget=21
 const centre={u:0,v:0}
 const random=(seed:number,i:number)=>hash2(i,1389,seed)/4294967296
 // The outer pair ripens first. Each animal takes the leaf that fits its body.
@@ -34,16 +36,16 @@ const corridor={id:'path',bands:[
 
 /** Two pairs by each home, then scattered stands on the open sand. Read the
  * original canopy without adding to it when this world is replanted. */
-export function* paddleStands(ctx:Land, homes:Site[]) {
+export function* paddleStands(ctx:Land, homes:Site[], previous?:{sites:Site[];fans:Fan[];slides:Map<Site,Slide>}) {
   const {data,sampler,desertPlants}=ctx
   const fans:Fan[]=[], slides=new Map<Site,Slide>()
   if (!isFeaturePermitted(resolveBiomeContext({settings:data.settings}),'flora:desert-flora')) return {fans,slides}
-  const water=ctx.stillWater??ctx.liquidHeightAt, clear=ctx.bare??ctx.clear
+  const water=ctx.stillWater??ctx.liquidHeightAt
   const taken=structuralOccupancy(data), planted=new PlantSpace(data.size)
   const ground=(x:number,z:number)=>sampler.heightAt(x,z)
   function free(x:number,z:number,r:number,root=false) {
     if (Math.max(Math.abs(x),Math.abs(z))+r>=data.size/2 || taken.overlaps(x,z,r) ||
-        (clear && !clear(x,z,r))) return false
+        ctx.clear?.(x,z,r)===false || ctx.bare?.(x,z,r)===false || (data.made && roadCame(sampler,x,z,4+r))) return false
     const y=ground(x,z)
     if (!Number.isFinite(y) || !(y>water(x,z)+.09)) return false
     if (ctx.grove?.grottos.some(g=>(g.x-x)**2+(g.z-z)**2<(r+12)**2)) return false
@@ -119,6 +121,12 @@ export function* paddleStands(ctx:Land, homes:Site[]) {
         }
       }
       candidates.sort((a,b)=>b.score-a.score)
+      // The same strip still gets first refusal, subject to every grade,
+      // landing and clearance check below. Only a different site loses it.
+      const original=previous?.sites.find(s=>s.shore===site.shore && s.x===site.x && s.z===site.z &&
+        s.dx===site.dx && s.dz===site.dz)
+      const old=original && previous?.slides.get(original)
+      if (old) candidates.unshift({...old,score:Infinity})
       for (const [i,c] of candidates.entries()) {
         if (i%4===0) yield
         const {foot,uphill,length}=c
@@ -148,8 +156,9 @@ export function* paddleStands(ctx:Land, homes:Site[]) {
           if (!path(p,dest) || !path(dest,centre)) { ok=false; break }
         }
         if (!ok) continue
-        plant(grove.plants)
-        slides.set(site,{foot,uphill,length,reverse,...grove})
+        const slide=old && foot===old.foot ? old : {foot,uphill,length,reverse,...grove}
+        plant(slide.plants)
+        slides.set(site,slide)
         return
       }
     }
@@ -158,9 +167,24 @@ export function* paddleStands(ctx:Land, homes:Site[]) {
       if (grove) { plant(grove.plants); break }
     }
   }
+  if (previous) {
+    // Reserve the original distant stands before looking for another run.
+    for (const f of previous.fans) {
+      if (previous.sites.some(h=>Math.hypot(h.x-f.x,h.z-f.z)<16)) continue
+      if (homes.some(h=>Math.hypot(h.x-f.x,h.z-f.z)<16)) continue
+      if (fan(f.x,f.z,f.direction,f.seed,f.age,f.length)) plant([f])
+      yield
+    }
+  }
+  const distant=fans.length
   for (const home of homes) yield* atHome(home)
+  if (previous) {
+    // Keep the original court-first order of the instance and spring slots.
+    if (distant>0) fans.push(...fans.splice(0,distant))
+    return {fans,slides}
+  }
   const span=Math.min(data.size*.44,data.layout.islandRadius*.86)
-  for (let i=0;i<168 && fans.length<21;i++) {
+  for (let i=0;i<168 && fans.length<fanTarget;i++) {
     if (i%6===0) yield
     const seed=hash2(i,4103,data.seed)
     const phi=TAU*random(seed,11),r=span*Math.sqrt(.01+.99*random(seed,12))

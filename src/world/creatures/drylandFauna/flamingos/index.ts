@@ -8,10 +8,12 @@ import { markStaticCurveTree } from '../../../curve'
 import { lodHysteresis, lodViewFactor, wantedLevel } from '../../../lod/lodTransitions'
 import { worldPeople, worldVehicles, type WorldPerson } from '../../../people'
 import { dayNow } from '../../../sky/dayCycle'
+import { sameValue } from '../../../terrain/groundTiles'
 import { waterStep } from '../../../water/splash'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../../wildlifeMarks'
 import { registerWildlifeSource } from '../../../wildlifeRegistry'
 import type { CastFamily, CastMember } from '../../cast'
+import { keepsake } from '../../keepsakes'
 import { memberOf, type Whereabouts } from '../../meet'
 import { guardBodies } from '../../volcanicFauna/guards'
 import type { WorldFaunaContext } from '../../worldFauna'
@@ -19,7 +21,8 @@ import { FaunaBatch, shieldBetween, type ShieldEllipsoid } from '../../worldFaun
 import { joint, materials, randomStream } from '../../worldFauna/sculpt'
 import { lineDance } from './dance'
 import { flamingo, plumages } from './model'
-import { place, saltPool, shore, station } from './pool'
+import { desertHome, followHome, originalHome } from '../homes'
+import { FLAMINGO_HOME, place, poolGrounds, shore, station, type Pool } from './pool'
 import { invitations, NOTICE } from './visits'
 
 function sized(bounds:ShieldEllipsoid,s:number) {
@@ -27,16 +30,18 @@ function sized(bounds:ShieldEllipsoid,s:number) {
 }
 
 function* flock(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,CastMember> {
-  const pool=yield* saltPool(ctx)
-  if(!pool) return {update(){},dispose(){}}
-  const {game,sampler,data:{seed,size}}=ctx
-  const land=(x:number,z:number)=>sampler.heightAt(x,z)
-  const {x,z,hx,hz,water}=pool
+  const living=yield* desertHome(ctx,FLAMINGO_HOME)
+  const original=living.asMade ? living.plan : yield* originalHome(ctx,FLAMINGO_HOME)
+  if(!original) return {update(){},dispose(){},stays:()=>true,reseat(){}}
+  const {game,data:{seed,size}}=ctx
+  const land=(x:number,z:number)=>ctx.sampler.heightAt(x,z)
+  const clear=(x:number,z:number,r:number)=>ctx.clear?.(x,z,r)??true
   const mobile=resolvedQualityProfile()==='mobile'
-  const dance=lineDance(pool,land,randomStream(seed^0x31a4),ctx.clear)
-  const invite=invitations(pool)
+  const steps=(pool:Pool)=>lineDance(pool,land,randomStream(seed^0x31a4),clear)
+  let pool=living.plan
+  let dance=steps(pool??original),invite=invitations(pool??original)
   const top=joint(game.scene,'Salt pool flamingos')
-  const palette=materials(mobile,true),batch=new FaunaBatch()
+  const palette=keepsake('plumage',()=>materials(mobile,true)),batch=new FaunaBatch()
   let disposed=false
   const drop=[()=>batch.dispose(),palette.dispose]
   function dispose() {
@@ -57,7 +62,7 @@ function* flock(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     const variant=bird.young ? 3 : ((bird.i+seed)>>>0)%3
     const paint=plumages[variant]
     const coat={mobile,palette,batch,random:randomStream(seed^(0x2441+variant*6151))}
-    const rig=yield* batch.alikeSteps(paint,()=>flamingo(coat,root,paint))
+    const rig=yield* batch.alikeSteps(`flamingo ${seed} ${variant} ${mobile}`,()=>flamingo(coat,root,paint))
     return {root,rig,bird}
   }
   const rigs=[]
@@ -90,13 +95,13 @@ function* flock(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   game.add?.(cover,'Flamingos')
   drop.push(()=>game.remove?.(cover))
 
-  const mark:WildlifeMark={kind:'flamingos',x,z}
-  const home={x,z,y:water+.6}
+  const mark:WildlifeMark={kind:'flamingos',x:0,z:0}
+  const home={x:0,z:0,y:0}
   const family=()=>home
   const activity=()=>dance.birds[5].pose.stretch>.45 ? 'Dancing' : 'Wading'
-  drop.push(registerWildlifeMarkSource(emit=>{ if(faunaRange.value) emit(mark) }))
+  drop.push(registerWildlifeMarkSource(emit=>{ if(pool && faunaRange.value) emit(mark) }))
   drop.push(registerWildlifeSource(visit=>{
-    if(!faunaRange.value) return
+    if(!pool || !faunaRange.value) return
     for(const b of dance.birds) visit(b.x,b.y+.68*b.scale,b.z,.63*b.scale,4,'flamingos','Flamingos',true,NOTICE,family,activity)
   }))
 
@@ -108,6 +113,8 @@ function* flock(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   function update(seconds:number) {
     if(disposed || !Number.isFinite(seconds)) return
     guards.finishWarm()
+    if(!pool) return
+    const {x,z,water}=pool
     const fresh=!Number.isFinite(last)
     const dt=fresh || game.isPaused ? 0 : Math.min(.1,Math.max(0,seconds-last))
     if(fresh || (!game.isPaused && seconds!==last)) held=dayNow()
@@ -144,27 +151,59 @@ function* flock(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     guards.update(dt,seconds,passes,top.position)
     batch.sync()
   }
-  const line=dance.birds.map(b=>{
-    const u=station(b.i),p=place(pool,u,shore(pool,u))
-    return {...p,y:land(p.x,p.z),hx,hz,tall:1.37*b.scale}
-  })
-  // Look along the falling edge of the bank. Straight across it,
-  // the sand masks the feet even from above a driver's eye height.
-  const view={
-    entry:place(pool,6,13.2),
-    aim:{...place(pool,-6.1,-.65),y:water+.6},
-    eye:{...place(pool,-10.38,2.12),y:water+1.68},
-    portrait:{...place(pool,-12.03,.43),y:water+1.62},
-    halfWidth:.38,
+  function visit(pool:Pool) {
+    const {x,z,hx,hz,water}=pool
+    mark.x=home.x=x
+    mark.z=home.z=z
+    home.y=water+.6
+    const line=dance.birds.map(b=>{
+      const u=station(b.i),p=place(pool,u,shore(pool,u))
+      return {...p,y:land(p.x,p.z),hx,hz,tall:1.37*b.scale}
+    })
+    // Look along the falling edge of the bank, clear of the near sand.
+    const view={
+      entry:place(pool,6,13.2),
+      aim:{...place(pool,-6.1,-.65),y:water+.6},
+      eye:{...place(pool,-10.38,2.12),y:water+1.68},
+      portrait:{...place(pool,-12.03,.43),y:water+1.62},
+      halfWidth:.38,
+    }
+    const about=()=>({home:x,way:line,hour:16,view})
+    return (animal:string):Whereabouts|undefined=>{
+      const i=memberOf(animal,'flamingos')
+      if(i===undefined || !line[i] || !faunaRange.value) return
+      return {...line[i],herd:line.filter((_,k)=>i!==k),keep:8,company:11,about}
+    }
   }
-  const about=()=>({home:x,way:line,hour:16,view})
-  function whereabouts(animal:string):Whereabouts|undefined {
-    const i=memberOf(animal,'flamingos')
-    if(i===undefined || !line[i] || !faunaRange.value) return
-    return {...line[i],herd:line.filter((_,k)=>i!==k),keep:8,company:11,about}
+  let beside=pool && visit(pool)
+  function* move(next:Pool|undefined) {
+    if(sameValue(next,pool)) return
+    pool=next
+    beside=next && visit(next)
+    wasNear=false
+    last=-Infinity
+    if(!next) {
+      for(const a of flock) a.root.visible=false
+      guards.update(0,held,[],top.position)
+      batch.sync()
+      return
+    }
+    dance=steps(next)
+    invite=invitations(next)
+    for(const a of flock) a.bird=dance.birds[a.bird.i]
+    update(0)
   }
-  update(0)
-  return {update,whereabouts,dispose}
+  const homes=followHome(ctx,FLAMINGO_HOME,living,original,poolGrounds,move)
+  drop.push(homes.dispose)
+  if(pool) update(0)
+  else {
+    for(const a of flock) a.root.visible=false
+    batch.sync()
+  }
+  return {update,whereabouts:animal=>beside?.(animal),dispose,
+    stays(now,spared,untouched){ ctx=now; return homes.stays(now,spared,untouched) },
+    reseat(now){ ctx=now; homes.reseat(now) },
+  }
 }
 
 export const FLAMINGOS={
