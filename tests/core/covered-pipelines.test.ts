@@ -68,7 +68,7 @@ it('asks for hidden meshes last without making the entry wait for them or draw t
   const asked = new Set<object>()
   const draw = () => scene.traverseVisible(object => {
     if (!(object as Mesh).isMesh) return
-    const item = { scene, object, pipeline: object, geometry: object }
+    const item = { scene, object, pipeline: object, geometry: object, material: (object as Mesh).material }
     if (!asked.has(object)) { asked.add(object); backend.createRenderPipeline(item, null) } else (backend.draw as (item: object) => void)(item)
   })
   batch.run(true, draw)
