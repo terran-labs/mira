@@ -1,7 +1,7 @@
 import { plantStack } from '../../../terrain/plantSpace'
 import { structuralOccupancy } from '../../../terrain/sceneryOccupancy'
 import { saltPool, type Pool } from '../flamingos/pool'
-import { SLAB_RIM, RAMP_FOOT } from './slabPlan'
+import { slabPlan, SLAB_RIM, RAMP_FOOT } from './slabPlan'
 import { hash2 } from '../../../terrain/noise'
 import type { TerrainData } from '../../../terrain/generate'
 import type { WorldFaunaContext } from '../../worldFauna'
@@ -152,8 +152,8 @@ export function* territories(ctx:Habitat) {
     return best
   }
 
-  // Four metres includes the stone toe of the ramp and the broken edges.
-  // Keep the pool out of that footprint, and let the slab meet the sand.
+  // Fit the actual stone. Keep its centre on the ground when possible,
+  // otherwise bed it just low enough for the narrow ramp to meet the bank.
   function bank(pond:Pond,dx:number,dz:number,reach:number):Bank|undefined {
     const x=pond.x-reach*dx,z=pond.z-reach*dz
     if (Math.max(Math.abs(x),Math.abs(z))>size/2-28) return
@@ -162,11 +162,16 @@ export function* territories(ctx:Habitat) {
     const site:Site={x,z,y,dx,dz,shore:true,seed:0}
     const foot=world(site,RAMP_FOOT,0)
     site.rampY=height(foot.x,foot.z)
-    if (Math.abs(site.rampY-y)>.4) return
+    if (site.rampY<=water(foot.x,foot.z)+.08) return
+    let low=Math.max(y-.30,site.rampY-.40),high=Math.min(y+.30,site.rampY+.40)
     for (const {u,v} of footprint) {
       const px=x+dx*u-dz*v,pz=z+dz*u+dx*v,h=height(px,pz)
-      if (h<=water(px,pz)+.08 || Math.abs(h-y)>.30) return
+      if (h<=water(px,pz)+.08) return
+      low=Math.max(low,h-.30)
+      high=Math.min(high,h+.30)
+      if (low>high) return
     }
+    site.y=Math.min(high,Math.max(low,y))
     let lo=RAMP_FOOT,hi=SLAB_RIM+4
     if (!onPond(pond,x+hi*dx,z+hi*dz)) return
     for (let k=0;k<12;k++) {
@@ -180,7 +185,7 @@ export function* territories(ctx:Habitat) {
     const view=hi+4
     if (!onPond(pond,x+view*dx,z+view*dz)) return
     for (let i=.5;i<view;i+=.5) {
-      if (height(x+i*dx,z+i*dz)>y+1.2+(pond.surface-y-1.2)*i/view) return
+      if (height(x+i*dx,z+i*dz)>site.y+1.2+(pond.surface-site.y-1.2)*i/view) return
     }
     let wet=0,last=y
     for (const {u,v} of line) {
@@ -196,7 +201,7 @@ export function* territories(ctx:Habitat) {
     if (!Number.isFinite(slope)) return
     // Stay near the former court on its pond if two approaches are similar.
     const distance=before?.pond===pond ? Math.hypot(x-before.x,z-before.z) : 0
-    return {site,pond,gap,cost:slope+.002*distance}
+    return {site,pond,gap,cost:slope+.01*distance}
   }
 
   // First compare nearby banks around every pond. Search more closely if
@@ -238,7 +243,6 @@ export function* territories(ctx:Habitat) {
   return sites
 }
 
-const footprint=Array.from({length:24},(_,i)=>({
-  u:4*Math.cos(i*Math.PI/12),v:4*Math.sin(i*Math.PI/12),
-}))
-for (let u=-3;u<=3;u++) for (let v=-3;v<=3;v++) if (u*u+v*v<=16) footprint.push({u,v})
+// Enclose both variations of the broken edge before assigning family slots.
+const footprint:Shelf[]=slabPlan({seed:65535,y:0,dx:1,dz:0}).outline
+for (let u=-3;u<=3;u++) for (let v=-3;v<=3;v++) if (u*u+v*v<=10) footprint.push({u,v})
