@@ -665,11 +665,21 @@ export function applyRealHoleTrial(data: TerrainData): RealHoleState | null {
   return applyRealHoleOpenings(data)
 }
 
+/**
+ * Where a cave stands in the list of this ground, or -1. A stroke far from a cave keeps the cave as it was built and its
+ * placement with it, while the new ground brings a fresh list: there the same cave is another object, and may have
+ * another place. So its seed and its centre tell it when the object does not (#1383).
+ */
+export function cavernIndex(data: TerrainData, c: CavernPlacement): number {
+  const list = data.caverns ?? [], own = list.indexOf(c)
+  return own >= 0 ? own : list.findIndex(o => o.seed === c.seed && o.centreX === c.centreX && o.centreZ === c.centreZ)
+}
+
 /** Per-cavern owned terrain cell mask for terrainInsets.ts -> clipmap / RTIN / mesh fallback. */
 export function realHoleOwnSurface(data: TerrainData, c: CavernPlacement): InsetCells | null {
   const state = states.get(data)
   if (!state || !data.caverns) return null
-  const idx = data.caverns.indexOf(c)
+  const idx = cavernIndex(data, c)
   if (idx < 0) return null
   const skin = state.skins.get(idx)
   return skin && skin.insetCells.cellsX > 0 ? skin.insetCells : null
@@ -679,7 +689,7 @@ export function realHoleOwnSurface(data: TerrainData, c: CavernPlacement): Inset
 export function realHoleSkinFor(data: TerrainData, c: CavernPlacement): HoleSkin | null {
   const state = states.get(data)
   if (!state || !data.caverns) return null
-  const idx = data.caverns.indexOf(c)
+  const idx = cavernIndex(data, c)
   if (idx < 0) return null
   return state.skins.get(idx) ?? null
 }
