@@ -203,6 +203,9 @@ describe('undo while others build', () => {
     expect(host.me.told.at(-1), 'emptied again').toBe(false)
     host.brush(400, 0); play(3000, host, sam)
     expect(host.me.told.at(-1), 'a hill and no piece').toBe(true)
+    // Taken back as well for the tests after this one: the browsers of one file share the ground they remember (landStore.ts).
+    host.undo(); play(3000, host, sam)
+    expect(host.me.told.at(-1), 'the hill taken back').toBe(false)
     expect(sam.me.told).toEqual([])
   })
 
