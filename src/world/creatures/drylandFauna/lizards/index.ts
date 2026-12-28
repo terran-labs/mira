@@ -387,11 +387,13 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       // Reserve space for everyone, even those not offered to the lens.
       const herd=positions.slice(0,offers).filter((_,i)=>i!==which)
       lensCost??=courtView(site)
+      // The link can ask for its route after a stroke has moved the court.
+      const court=site, {plants}=slide
       return {...positions[which],herd,keep:7,roaming:true,lensCost,pinsUp:standingPins(match),about:()=>({
-        home:site.x,hour:16.5,
-        way:[site,...positions.slice(offers),...[...Array.from({length:24},(_,i)=>circuit(i*Math.PI/12)),...(site.shelves??[])]
-          .map(p=>world(site,p.u,p.v)),...slide.plants,...party.flatMap(({run})=>run.sweep.filter((_,i)=>i%8===0)
-          .map(p=>world(site,p.u,p.v)))],
+        home:court.x,hour:16.5,
+        way:[court,...positions.slice(offers),...[...Array.from({length:24},(_,i)=>circuit(i*Math.PI/12)),...(court.shelves??[])]
+          .map(p=>world(court,p.u,p.v)),...plants,...party.flatMap(({run})=>run.sweep.filter((_,i)=>i%8===0)
+          .map(p=>world(court,p.u,p.v)))],
       })}
     }
     function* move(plan:Courts) {
