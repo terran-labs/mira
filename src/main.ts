@@ -56,7 +56,7 @@ import { resolveInitialVehicleKind } from './vehicles/available'
 import { botCount, botsKeepCount } from './bots/params'
 import { CAMERA_MODE, camMode, ChaseCamera, normalizeCameraMode } from './core/ChaseCamera'
 import { linkCameraHold, type LinkCameraHold } from './core/linkCamera'
-import { readLinkStart, settleGeckoView } from './world/linkStart'
+import { readLinkStart, settleGeckoView, settleVisitLight } from './world/linkStart'
 import { canEditWorld, hostControls } from './ui/worldPermissions'
 import { flashSwitches, sunShadowsLine } from './core/flashSwitches'
 import { recordBlankFrames } from './core/blankFrames'
@@ -1200,7 +1200,10 @@ async function main(): Promise<void> {
     sessionNetwork?.finishArrivalPlacement()
     // A link's start may have been chosen before the plants were set out. They stand now, so it is asked for once more.
     if (first && linkHold) sessionNetwork?.placeAsCoverLifts()
-    if (first && linkStart.geckoVisit && linkHold?.posed) settleGeckoView(camera, environment, terrain)
+    if (first && linkHold?.posed) {
+      if (linkStart.geckoVisit) settleGeckoView(camera, environment, terrain)
+      else settleVisitLight(camera, environment)
+    }
     preparedArrival = true
     const restored = first && linkStart.orSaved(() => sessionResume?.restoreOnEntry(true) === true)
     const arrival = slot.current.body.translation()
