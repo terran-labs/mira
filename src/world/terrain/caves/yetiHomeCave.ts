@@ -11,7 +11,7 @@
  */
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { SEA_LEVEL, type TerrainData } from '../generate'
-import { drivableReach, reachable, publicYetiMeadow, type Reach, evaluateMeadowVista, scoreCampVista, yetiStructureClearance } from '../../creatures/glacialFauna/yetiVista'
+import { DRIVE_SLOPE, drivableReach, iceOrLand, reachable, publicYetiMeadow, type Reach, evaluateMeadowVista, scoreCampVista, yetiStructureClearance } from '../../creatures/glacialFauna/yetiVista'
 import { YETI_MAX_SLOPE } from '../../creatures/glacialFauna/yetiSpecies'
 import { LOOK_GLACIAL } from '../glacialFields'
 import { smoothstep } from '../noise'
@@ -92,6 +92,40 @@ function clearOfWaterAndBuilt(data: TerrainData, x: number, z: number, radius: n
   return true
 }
 
+/** The yard outside the mouth: level this far round its fire, this far round the cars at the end of the lane, and this far along it, m. */
+const YARD_R = 21, ARRIVAL_R = 27, LANE = 58
+const yardWidth = (along: number) => YARD_R + (ARRIVAL_R - YARD_R) * smoothstep(24, 42, along)
+/** The bank from the level ground to the hillside, m, wider where the yard has to be raised. */
+const yardShoulder = (raise: number) => 14.5 + 1.5 * raise
+/** Ways off the yard, in order round it: how far along the lane, and the bearing from it. */
+const WAYS_OFF = [
+  ...[0, 14, 28, 43].map(along => [along, -90]), ...Array.from({ length: 13 }, (_, k) => [LANE, 15 * k - 90]), ...[43, 28, 14, 0].map(along => [along, 90]),
+].map(([along, turn]) => ({ along, co: Math.cos(turn * Math.PI / 180), si: Math.sin(turn * Math.PI / 180) }))
+
+/**
+ * Whether anybody can still drive off a yard once it is level, which is whether they can drive to it. On a steep side it ends
+ * in a bank all round: the hillside was reached, the shelf cut into it was not, and the family camped half a kilometre from
+ * its own great hall. One Glacial world in twenty did that until 27 December 2026.
+ */
+function yardOpens(data: TerrainData, land: (x: number, z: number) => number, reach: Reach, x: number, z: number, y: number, raise: number, outX: number, outZ: number): boolean {
+  const shoulder = yardShoulder(raise)
+  let beside = false
+  for (const { along, co, si } of WAYS_OFF) {
+    const width = yardWidth(along), end = width + shoulder + 8, dx = outX * co - outZ * si, dz = outZ * co + outX * si
+    let open = reachable(reach, data.size, x + along * outX + end * dx, z + along * outZ + end * dz), before = y, last = y
+    for (let d = width + 4; open && d <= end; d += 4) {
+      const ground = land(x + along * outX + d * dx, z + along * outZ + d * dz)
+      const h = iceOrLand(ground + (y - ground) * (1 - smoothstep(width, width + shoulder, d)))
+      // Over 8 m, as the flood that decides what can be driven to steps.
+      if (Math.abs(h - before) > .9 * DRIVE_SLOPE * 8) open = false
+      before = last; last = h
+    }
+    if (open && beside) return true // Two ways off side by side: a way for a truck, not a gap.
+    beside = open
+  }
+  return false
+}
+
 /** Test the same meadow and visitor lane before and after the ordinary cave pass. */
 export function bestWelcomeMeadow(data: TerrainData, sampler: HeightSampler, c: CavernPlacement, reach: Reach) {
   const land = (x: number, z: number) => sampler.heightAt(x, z)
@@ -103,6 +137,8 @@ export function bestWelcomeMeadow(data: TerrainData, sampler: HeightSampler, c: 
     const access = reachable(reach, data.size, x, z) ? 0 : -800
     const meadow = evaluateMeadowVista(data, land, x, z)
     const gap = yetiStructureClearance(data, x, z)
+    // Where its floor stands high over the meadow, the yard is raised for a bank people can walk up.
+    const level = Math.max(y, SEA_LEVEL + 4, floorAt(c, 0) + FLOOR_LIFT - riseLimit(distance, data.cell))
     for (const angle of [0, .25, -.25, .5, -.5, .75, -.75, 1, -1, 1.3, -1.3, 1.55, -1.55, 1.8, -1.8, 2, -2]) {
       const co = Math.cos(angle), si = Math.sin(angle)
       const outX = -c.dirX * co + c.dirZ * si, outZ = -c.dirZ * co - c.dirX * si
@@ -118,7 +154,10 @@ export function bestWelcomeMeadow(data: TerrainData, sampler: HeightSampler, c: 
       // A cave without a perfect vista still gets the safest available yard.
       if (Math.abs(angle) > 1 && (!meadow.spaceBase || view < 4)) continue
       const framing = Number.isFinite(view) ? view : -400 + Math.min(gap.archEdge, gap.monumentEdge) * .1
-      const score = access + (meadow.spaceBase ? 8 : 0) + meadow.score + framing - Math.abs(angle) * 3 - delta * .35 - Math.max(0, meadow.nearRise45 - 10)
+      let score = access + (meadow.spaceBase ? 8 : 0) + meadow.score + framing - Math.abs(angle) * 3 - delta * .35 - Math.max(0, meadow.nearRise45 - 10)
+      if (winner && score <= winner.score) continue
+      // Better a yard with nothing to look at, or a finer search, than one nobody can drive to.
+      if (!yardOpens(data, land, reach, x, z, level, level - Math.max(y, SEA_LEVEL + 4), outX, outZ)) score -= 600
       if (!winner || score > winner.score) winner = { x, y: Math.max(y, SEA_LEVEL + 4), z, outX, outZ, score }
     }
   }
@@ -296,16 +335,14 @@ function gradeWelcomeTerrace(
   placed: readonly CavernPlacement[],
 ): void {
   const n = data.resolution, cell = data.cell, half = data.size / 2
-  const flatR = 21
   // Leave a second row at 52 m, 24 degrees either side of centre,
   // including the footprint of the car. Otherwise the twelfth driver
   // can end up behind a cliff on the far side of the camp.
-  const arrivalR = 27
-  const shoulder = 14.5 + 1.5 * raise
-  const blendR = arrivalR + shoulder
+  const shoulder = yardShoulder(raise)
+  const blendR = ARRIVAL_R + shoulder
   // Extend the gentle snowy bench along the visitor approach lane (0..58 m along +out) so the
   // outdoor hearth, seats, parking stop, and camera lookback all sit smoothly under tan(7 deg).
-  const laneLen = 58
+  const laneLen = LANE
   const minX = Math.min(tx, tx + laneLen * outX) - blendR
   const maxX = Math.max(tx, tx + laneLen * outX) + blendR
   const minZ = Math.min(tz, tz + laneLen * outZ) - blendR
@@ -324,7 +361,7 @@ function gradeWelcomeTerrace(
       const along = Math.max(0, Math.min(laneLen, vx * outX + vz * outZ))
       const px = tx + along * outX, pz = tz + along * outZ
       const dist = Math.hypot(wx - px, wz - pz)
-      const width = flatR + (arrivalR - flatR) * smoothstep(24, 42, along)
+      const width = yardWidth(along)
       if (dist >= width + shoulder) continue
       // Never disturb the hillside rock roof over the cave portal or chimney.
       const dx = wx - c.x, dz = wz - c.z
