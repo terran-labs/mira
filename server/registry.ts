@@ -10,7 +10,7 @@ import {
 import { cleanSearchPrefixes, PublicPrefixIndex, searchPlayerHint } from './publicSearch'
 import { REJOIN_GRACE } from '../src/modes/params'
 import {
-  createdPublicRoom, MAX_PUBLIC_DIRECTORY_SLOT, MAX_PUBLIC_ROOMS, PUBLIC_ROOM_PAGE_SIZE, PUBLIC_ROOM_TTL_MS,
+  createdPublicRoom, PUBLIC_EMPTY_MS, MAX_PUBLIC_DIRECTORY_SLOT, MAX_PUBLIC_ROOMS, PUBLIC_ROOM_PAGE_SIZE, PUBLIC_ROOM_TTL_MS,
   exactPublicRoom, PUBLIC_ROOM_AVAILABILITY_TTL_MS, publicAvailabilitySlot, publicDirectorySlot, publicRoomId, publicSlot,
   type PublicRankedRoomPage, type PublicRoomAvailability, type PublicRoomPage, type PublicRoomRow, type PublicRoomSummary,
 } from '../shared/publicRooms'
@@ -92,13 +92,14 @@ const SEARCH_LIVE_ROOMS = 4
 function publicWorldAliases(recipe: RecipeId, slot: number, entry?: RegistryEntry): string[] {
   const identity = publicPlanetIdentity(recipe, slot)
   if (slot === 1) {
-    const name = worldName(canonicalNameSeed(recipe), canonicalSeed(recipe))
+    const name = entry?.seed !== undefined && entry.nameSeed !== undefined
+      ? worldName(entry.nameSeed, entry.seed) : worldName(canonicalNameSeed(recipe), canonicalSeed(recipe))
     // A merged world's public room still opens from an old link (#1093). Search does not offer
     // it as a world of its own: it is found by its own name, and only while someone is there.
     if (isMergedWorld(recipe)) return entry?.players ? [name] : []
     return [name, BIOME_NAMES[RECIPE_IDS.indexOf(recipe)]]
   }
-  if (slot > MAX_PUBLIC_ROOMS) {
+  if (slot > MAX_PUBLIC_ROOMS || entry?.seed !== undefined) {
     if (entry?.seed === undefined || entry.nameSeed === undefined) return []
     const name = worldName(entry.nameSeed, entry.seed)
     return identity ? [name, identity.code] : [name]
@@ -117,6 +118,7 @@ export class RoomRegistry {
   /** Room name to its last reported count and when (ms). */
   private readonly entries = new Map<string, RegistryEntry>()
   private readonly publicEntries = new Map<RecipeId, Map<number, { room: string; entry: RegistryEntry }>>()
+  private readonly returning = new Map<RecipeId, { seed: number; nameSeed: number; until: number }>()
   private directory: PublicRoomSummary | null = null
   private directoryCapacity = -1
   private readonly rankings = new Map<RecipeId, RankedSnapshot[]>()
@@ -250,6 +252,15 @@ export class RoomRegistry {
   report(room: string, players: number, now: number, recipeId?: unknown, active?: unknown, held?: unknown, seed?: unknown, nameSeed?: unknown): Durability {
     if (typeof room !== 'string' || !room || room.length > 128 || !Number.isFinite(now)) return 'none'
     const h = cleanHeld(held)
+    const recipe = room.startsWith('public-') && cleanRecipeId(room.slice(7))
+    const prior = this.entries.get(room)
+    if (recipe && room === 'public-' + recipe) {
+      if (players > 0) this.returning.delete(recipe)
+      else if (players === 0 && prior?.players && prior.seed !== undefined && prior.nameSeed !== undefined) {
+        this.returning.set(recipe, { seed: prior.seed, nameSeed: prior.nameSeed, until: now + PUBLIC_EMPTY_MS })
+      }
+      if (!prior || prior.players !== players || prior.seed !== seed || prior.nameSeed !== nameSeed) this.directory = null
+    }
     if (!Number.isInteger(players) || players < 0 || players + h <= 0) {
       const deleted = this.entries.has(room)
       this.setEntry(room, null)
@@ -352,8 +363,8 @@ export class RoomRegistry {
     const availableSeats = Math.max(0, capacity - players - held - (this.seats?.pending(room, now) ?? 0))
     return {
       row: { room, recipeId, slot, players, active: entry.active ?? players, held, capacity, joinable: availableSeats > 0,
-        ...(createdPublicRoom(room) && entry.seed !== undefined && entry.nameSeed !== undefined
-          ? { name: worldName(entry.nameSeed, entry.seed) } : {}) },
+        ...(entry.seed !== undefined && entry.nameSeed !== undefined
+          ? { name: worldName(entry.nameSeed, entry.seed), seed: entry.seed, nameSeed: entry.nameSeed } : {}) },
       availableSeats,
     }
   }
@@ -425,8 +436,10 @@ export class RoomRegistry {
       }
       if (total) byRecipe.push({ recipeId, total, sample })
     }
+    const returning = [...this.returning].flatMap(([recipeId, pair]) => pair.until > now ? [{ recipeId, ...pair }] : [])
     this.directoryCapacity = capacity
-    return this.directory = { version: 1, generatedAt: now, ttlMs: PUBLIC_ROOM_TTL_MS, byRecipe }
+    return this.directory = { version: 1, generatedAt: now, ttlMs: PUBLIC_ROOM_TTL_MS, byRecipe,
+      ...(returning.length ? { returning } : {}) }
   }
 
   publicDirectory(query: URLSearchParams, now: number, capacity: number): PublicRoomPage | PublicRoomSummary | PublicRoomAvailability | 'expired' | null {

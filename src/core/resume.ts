@@ -3,7 +3,7 @@ import { DEFAULT_SKIN } from '../../shared/protocol'
 import { longFrames } from './longFrames'
 import { endRestoredOverlap, holdRestoredOverlap } from './restoredOverlap'
 import { Vector3, Quaternion } from 'three/webgpu'
-import { params, worldSeed, type ParamValue } from '../../shared/params'
+import { params, worldSeed, worldNameSeed, type ParamValue } from '../../shared/params'
 import type { Game, System } from './Game'
 import type { Vehicle } from '../vehicles/Vehicle'
 import type { VehicleKind } from '../vehicles'
@@ -353,7 +353,7 @@ export class ResumeSession implements System {
     const saved: ResumeSnapshot = {
       version: 1, savedAt: Date.now(), room: this.currentRoom(), seed: worldSeed.value,
       entrySeed, entryWorld,
-      wasHost: this.hostSeat, world: this.world,
+      wasHost: this.hostSeat, world: { ...this.world, 'world.nameSeed': worldNameSeed.value },
       kind: o.player.kind, colors: o.player.colors, p: state.p, q: state.q, v: state.v, w: state.w, ice: o.terrain.icePlace?.(o.player) ?? undefined,
       wingsOpen: o.player.wingsOpen, special: o.game.input.state.special, zorbed: Boolean(o.player.zorbed),
       cameraMode: normalizeCameraMode(Number((this.cameraModeParam ?? params.get('camera.mode'))?.value ?? 0)), timeOfDay: currentHour(),

@@ -38,11 +38,11 @@ describe('ordinary Alpine world version', () => {
     } finally { params.applySnapshot(before, 'preset') }
   })
 
-  it('opens bare Alpine on the canonical seed with standard planet curvature and a normal day', () => {
+  it('opens bare Alpine on a fresh draw with standard planet curvature and a normal day', () => {
     applyPlanet('alpine', canonicalSeed('alpine'), { source: 'preset' })
     params.set('sun.dayLength', 0, 'preset')
-    applyStartWorld(new URLSearchParams('planet=alpine'), none)
-    expect(worldSeed.value).toBe(canonicalSeed('alpine'))
+    applyStartWorld(new URLSearchParams('planet=alpine'), none, () => 44119)
+    expect(worldSeed.value).toBe(44119)
     expect(params.get('terrain.alpineRelief')?.value).toBe(4)
     expect(ALPINE_SIERRA_SETTINGS['world.curve']).toBeUndefined()
     expect(params.get('world.curve')?.value).toBe(0.75)

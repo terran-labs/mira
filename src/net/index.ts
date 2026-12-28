@@ -22,7 +22,8 @@ import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { alpineRevisionParam } from '../../shared/previewParams'
 /** The highest terrain generation revision this client builds for its world's biome (Alpine only so far, #762). */
 const TERRAIN_REVISION = alpineRevisionParam.def.max ?? 0
-import { createdPublicRoom, exactPublicBase, exactPublicRoom } from '../../shared/publicRooms'
+import { randomPublicPlanet, publicRecipeOf } from '../../shared/publicWorldIdentity'
+import { PUBLIC_EMPTY_MS, createdPublicRoom, exactPublicBase, exactPublicRoom } from '../../shared/publicRooms'
 import { clearPublicWorldClaim, publicWorldClaim, reopenPublicWorld } from './publicWorlds'
 import { type ParamValue, params, worldNameSeed, worldSeed } from '../../shared/params'
 import {
@@ -945,6 +946,13 @@ export class NetClient implements System {
       // Only a new room consumes the hello's world. An existing room sends its own clock back.
       const world = params.snapshot('world', true)
       const room = this.ctx.room
+      if (publicRecipeOf(room) && !createdPublicRoom(room)) {
+        // A sparse hello normally omits seed 1. The preview pair must travel together.
+        const pair = this.disconnectedAt && Date.now() - this.disconnectedAt >= PUBLIC_EMPTY_MS
+          ? randomPublicPlanet() : { seed: worldSeed.value, nameSeed: worldNameSeed.value }
+        world['world.seed'] = pair.seed
+        world['world.nameSeed'] = pair.nameSeed
+      }
       if (world['terrain.alpineRelief'] === undefined && resumesLegacyAlpineHost(room, worldSeed.value)) {
         world['terrain.alpineRelief'] = 0
       }
@@ -1207,6 +1215,7 @@ export class NetClient implements System {
     this.closeRoom()
     this.chat?.clearPendingEcho()
     this.ctx.proposeAlpineCreation = false
+    this.disconnectedAt = 0
     this.outsideWorld = false
     this.leaveVoiceRoom()
     this.resetGear()
@@ -3643,6 +3652,7 @@ export class NetClient implements System {
         this.hostTerm++
         longFrames.event('network.welcome')
         this.welcomedAt = performance.now()
+        this.disconnectedAt = 0
         // Bot-on-bot rams are reported only to a room that says it understands them.
         this.botRams.enabled = msg.botRams === true
         this.roomChargeAim = msg.chargeAim === true
@@ -4275,6 +4285,7 @@ export class NetClient implements System {
 
   /** True from losing the socket as host, while retrying, until the next welcome. */
   private hostThroughDrop = false
+  private disconnectedAt = 0
 
   private onDisconnect(retrying = true): void {
     this.leaveVoiceRoom()
@@ -4283,7 +4294,8 @@ export class NetClient implements System {
     this.looking = undefined
     this.pendingPadStack = null
     this.arrivalPlacedPad = null
-    if (this.welcomed && retrying) this.sessionDrops++
+    if (this.welcomed && retrying) { this.sessionDrops++; this.disconnectedAt = Date.now() }
+    if (!retrying) this.disconnectedAt = 0
     this.hostThroughDrop = retrying && this.wasHost
     if (retrying) { try { this.noteDrop() } catch { /* diagnostics only */ } }
     // A reconnect is a new connection: our bots' kinds are announced to the room afresh.
