@@ -10,6 +10,7 @@ import type { SliceStep } from '../../../core/sliced'
 import type { TerrainData } from '../generate'
 import { type CavernVolume, cavernVolumeSteps, nearestCavern, nearVoxel } from './cavernVolume'
 import { growHallStone, hallBuffers, type HallSettings, type HallVolume } from './formations/hallStone'
+import { openQuartz } from './formations/quartzPocket'
 import { adoptRealHoleState, realHoleState, type SerializedRealHoleState } from './realHoles'
 
 /** Metres to a voxel: 1 at full detail, 2 at the far level. */
@@ -138,12 +139,18 @@ export class CaveJob {
         const cave = world.ground.caverns![index]
         // The queue uses 1 for full detail even when the hall needs a larger cell.
         const volume: HallVolume = yield* cavernVolumeSteps(world.ground, cave, voxel === 1 ? nearVoxel(cave) : voxel, SLICE_MS)
-        const transfer = buffersOf(volume)
         if (request?.hall) {
           yield
           const hall = growHallStone(world.ground, cave, volume, request.hall)
           volume.hall = hall ?? null
-          if (hall) transfer.push(...hallBuffers(hall))
+          const finds = openQuartz(world.ground, cave, volume, request.hall.lod === 0)
+          if (finds) volume.finds = finds
+        }
+        const transfer = buffersOf(volume)
+        if (volume.hall) transfer.push(...hallBuffers(volume.hall))
+        if (volume.finds) {
+          const { positions, normals, indices, colors, attrs } = volume.finds
+          for (const a of [positions, normals, indices, colors, attrs]) transfer.push(a.buffer as ArrayBuffer)
         }
         this.say(world, { index, voxel, hall: request?.hall, volume }, transfer)
       } catch (error) { this.say(world, { index, voxel, hall: request?.hall, error: String(error) }) }

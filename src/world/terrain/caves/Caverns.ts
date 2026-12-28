@@ -1045,7 +1045,7 @@ export class Caverns implements System {
    */
   private *prepareNearMeshes(
     entry: CavernEntry,
-    volume: CavernVolume,
+    volume: HallVolume,
     wondersPlan: CavernWondersPlan | null,
     wx: number,
     wz: number,
@@ -1065,9 +1065,9 @@ export class Caverns implements System {
     }
     let wonders: CavernWondersObject | null = null
     const c = entry.placement
-    const finds = hasMinerals(c)
+    const finds = !volume.finds && hasMinerals(c)
       ? planCaveFinds(this.sampler.data, c, volume) : []
-    if (wondersPlan && (wondersPlan.ready || (this.fromWorker && wondersPlan.waiting) || wondersPlan.speleothems.length || finds.length || c.mineralPool)) {
+    if (wondersPlan && (wondersPlan.ready || (this.fromWorker && wondersPlan.waiting) || wondersPlan.speleothems.length || volume.finds || finds.length || c.mineralPool)) {
       if (!this.findMat) this.findMat = createCaveFindMaterial()
       const builtWonders = new CavernWondersObject(wondersPlan, this.findMat, wx, wz, !this.lazyNear, undefined, finds, volume, near.rock, this.fromWorker)
       if (builtWonders.drawCalls > 0) {

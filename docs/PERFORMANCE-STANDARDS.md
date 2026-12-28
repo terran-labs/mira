@@ -711,6 +711,11 @@ existing draw. With the fill enabled, the game updates the direct-sun share for 
 nearby cavern per frame, and measures again only after the sun has moved by a degree
 (`Caverns.setSun`, `sunReach.ts`).
 
+The Alpine quartz study replaces the finds in one network. The terrain worker
+cuts the visible wall and transfers the seam with the near cave. The collider
+remains closed. The seam and net wall change together have a budget of 1,500
+triangles at Medium and 4,000 at High.
+
 Cave planning (#1383) checks the distance to roads and the caldera before measuring
 the exact footprint. A descent also checks changed ground for other hazards. If a route hits
 a fixed obstacle or lacks rock overhead, raising its floor cannot save it. Excess rock can
