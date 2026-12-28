@@ -91,7 +91,7 @@ import { type GlacialFieldPhases, LOOK_GLACIAL, glacialFieldPhases, sampleGlacia
 import { type SliceStep, drain, LateJob, runSliced } from '../../core/sliced'
 import type { TerrainSettings } from './settings'
 import { type TerrainResult, requestTerrain } from './terrainWorkerClient'
-import type { WorkerCaves } from './caves/caveWorkerClient'
+import { WorkerCaves } from './caves/caveWorkerClient'
 import { type BootGround, terrainKey } from './bootTerrain'
 import { type TerrainMaterial, createTerrainMaterial, inlandWaterFor, terrainBlendWidth } from './material'
 import { attachTerrainPbrRenderer } from './pbrTerrainPacks'
@@ -606,6 +606,11 @@ export class ProceduralTerrain implements Terrain {
       this.data = this.generate()
       this.useWorkerCaves(null)
       applyRealHoleOpenings(this.data)
+      if (!boot && !realHoleTrial()) WorkerCaves.afterReload(this.data, ground => {
+        if (this.disposed || ground !== this.data || this.preparing.size || this.prepared.size) return
+        const worker = this.terrainWorker()
+        if (worker) this.useWorkerCaves(WorkerCaves.forGround(worker, ground))
+      })
     }
     // Fire replaces the old snags and crystal props, including their tree colliders.
     if (this.data.settings.look === 0) { this.data.trees = new Float32Array(0); delete this.data.treePlan }
@@ -1192,6 +1197,11 @@ export class ProceduralTerrain implements Terrain {
 
   prepareArrivalColliders(x: number, z: number): void {
     this.caverns.prepareArrival(x, z)
+  }
+
+  settleHalls(at?: { x: number; z: number }): Promise<void> | undefined {
+    const p = at ?? this.playerMotion()
+    return p ? this.caverns?.settleHalls(p.x, p.z) : undefined
   }
 
   /**
