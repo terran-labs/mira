@@ -46,7 +46,7 @@ function stage(worldInView = false, planet: 'archipelago' | 'alpine' = 'archipel
   if (publicWorld) params.set('world.spaceBases', 2)
   snapSeaLevel()
   const systems = new Set<System>()
-  const game = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), isPaused: false, worldInView,
+  const game = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), isPaused: false, worldInView, frames: 0,
     add: (s: System) => systems.add(s), remove: (s: System) => systems.delete(s) }
   const data = sharedTerrain(seed, currentTerrainSettings())
   return { data, game, systems, prepare: async () => { for (const s of systems) await s.warmCpuDuringBatch?.(async () => {}) } }
@@ -121,8 +121,13 @@ describe('animals sculpted while the shaders compile', () => {
       expect(warmHiddenMeshes).not.toHaveBeenCalled()
       s.game.worldInView = true
       family.update(2)
+      // A second pose in the same frame must not put the sand shader back on the reveal.
+      family.update(2)
+      expect(warmHiddenMeshes).not.toHaveBeenCalled()
+      expect(circle.visible).toBe(start === 'circle')
+      s.game.frames++
       visit()
-      family.update(3)
+      family.update(2 + 1 / 60)
       if (start === 'pad') {
         expect(warmHiddenMeshes).toHaveBeenCalledTimes(1)
         const [[sample], ready] = warmHiddenMeshes.mock.calls[0]

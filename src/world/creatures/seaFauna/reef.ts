@@ -22,6 +22,7 @@ export function* reef(stage: SeaStage, initial: TropicSeaPlan): Generator<SliceS
   // Build the relief during covered CPU preparation as before. Only the
   // pipeline can wait, and only with asynchronous compilation available.
   let sandReady = game.backend !== 'webgpu' || !game.warmHiddenMeshes
+  let firstView: number | undefined
   let cancelWarm: (() => void) | undefined
   const company: WorldPerson[] = []
   let plan = initial, shown = NaN
@@ -54,6 +55,10 @@ export function* reef(stage: SeaStage, initial: TropicSeaPlan): Generator<SliceS
       dwellers.update(shown, frame.dt, plan, frame.view, frame.bodies, company, frame.vehicles)
       puffers.update(frame, plan, company)
       if (!sandReady && !cancelWarm && game.worldInView && plan.puffers.dwellers.length) {
+        // Three builds the node graph synchronously before requesting the
+        // pipeline. Give the first visible frame to the arrival itself.
+        firstView ??= game.frames
+        if (game.frames === firstView) return
         // Both stand-ins have the same material. Submit just one speck,
         // without the shadow pass or the geometry of any of the nests.
         const [sample] = sand.warmMeshes(game.camera)
