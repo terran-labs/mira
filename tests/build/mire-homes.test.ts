@@ -1,5 +1,6 @@
 import { Mesh, PerspectiveCamera, Quaternion, Scene } from 'three/webgpu'
 import { afterEach, expect, it } from 'vitest'
+import { params, worldLavaAltitude } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import type { Game } from '../../src/core/Game'
 import { drain } from '../../src/core/sliced'
@@ -66,4 +67,26 @@ it('keeps sculpted swimmers through the loss of a pool and gives a new visitor t
     try { expect(joined.pools.map(r => r.p)).toEqual(lilies.pools.map(r => r.p)) }
     finally { joined.dispose() }
   } finally { lilies.dispose(); keep.dispose() }
+})
+
+it('finds the same pools as a new visitor after a change of water level and its reversal', () => {
+  const ctx = marsh(canonicalSeed('swamp')), height = worldLavaAltitude.value
+  const resident = drain(lilySteps(ctx))
+  const original = resident.pools.map(row => row.p)
+  expect(original.length).toBeGreaterThan(0)
+  try {
+    for (const level of [height + 1, height]) {
+      params.set(worldLavaAltitude.def.id, level)
+      snapSeaLevel()
+      resident.update(level + 3)
+      const guest = drain(lilySteps(ctx))
+      try { expect(resident.pools.map(row => row.p)).toEqual(guest.pools.map(row => row.p)) }
+      finally { guest.dispose() }
+    }
+    expect(resident.pools.map(row => row.p)).toEqual(original)
+  } finally {
+    resident.dispose()
+    params.set(worldLavaAltitude.def.id, height)
+    snapSeaLevel()
+  }
 })

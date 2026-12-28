@@ -29,7 +29,7 @@ export function canReturn({ game, data, sampler }: WorldFaunaContext, grounds: G
 
 /** In original preference order. Remember the ground of every choice so undo can reclaim the first one. */
 export function rankedHome<T>(ctx: WorldFaunaContext, choices: readonly T[], grounds: (place: T) => Grounds,
-    fits?: (place: T, world: WorldFaunaContext) => boolean) {
+    fits?: (place: T, world: WorldFaunaContext) => boolean, returning = false) {
   const tiles = new GroundTiles(ctx.data.size)
   const ranked = choices.map(place => ({ place, discs: grounds(place) }))
   for (const { discs } of ranked) for (const [x, z, r] of discs) tiles.cover(x, z, r)
@@ -38,7 +38,7 @@ export function rankedHome<T>(ctx: WorldFaunaContext, choices: readonly T[], gro
     return ranked.find(({ place, discs }) => allOf(discs, untouched) && (!fits || fits(place, ctx)))
   }
   let wanted = ctx.data.made ? choose() : ranked[0]
-  let present = wanted
+  let present = returning ? undefined : wanted
   return {
     get here() { return present?.place },
     get reserved() { return wanted?.place },
