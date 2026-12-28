@@ -28,7 +28,7 @@ class OpenGlassLighting extends THREE.PhysicalLightingModel {
 }
 
 /** The lighting of ground that carries `glass`; a road is swept, and `paved` keeps its shine. */
-export const openGlassLighting = (up: Signal, glass: Signal, paved: Signal): THREE.NodeMaterial['setupLightingModel'] => Object.assign(
+export const openGlassLighting = (up: Signal, glass: Signal, paved: Signal): (() => THREE.PhysicalLightingModel) => Object.assign(
   () => new OpenGlassLighting(float(1).sub(openGlass(up).mul(glass).mul(float(1).sub(paved)).mul(1 - GLASS_FLASH))),
   // Lets the sun's node skip ground turned away from it, as it does for the standard material (terminatorNodes.ts).
   { frontFacesOnly: true },
