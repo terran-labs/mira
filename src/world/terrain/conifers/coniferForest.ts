@@ -64,6 +64,11 @@ export const coniferPictureOpen = defineParam({
   id: 'trees.coniferPictureOpen', label: 'Sky through distant trees', group: 'Graphics', scope: 'client',
   default: 1, min: 0.5, max: 3, step: 0.05,
 })
+/** The leaf sheen on distant crowns, as the share of its full strength that all their leaves give together. */
+export const coniferPictureSheen = defineParam({
+  id: 'trees.coniferPictureSheen', label: 'Leaf sheen on distant trees', group: 'Graphics', scope: 'client',
+  default: 0.2, min: 0, max: 1, step: 0.05,
+})
 export const coniferMidReach = defineParam({
   id: 'trees.coniferMidReach', label: 'Mesh conifers out to, metres (impostors beyond)', group: 'Graphics', scope: 'client',
   default: 140, min: 30, max: 400, step: 5,
@@ -150,6 +155,8 @@ interface Built {
   far: THREE.BufferGeometry | null; farReach: number
   /** Mesh only out to this (a fallen log): no impostor. 0 for a variant that has a picture. */
   meshOnly: number
+  /** The variant's own mesh is kept out to this where the level's mesh reach is shorter, or 0. */
+  meshReach: number
   /** How far from its axis the trunk stands at the soil, root flare and all (metres at unit scale, #1067). */
   trunk: number
 }
@@ -248,7 +255,7 @@ export function* coniferVariantSteps(deep = true): Generator<SliceStep, Built[]>
     const centerY = (box.min.y + box.max.y) / 2
     const radius = Math.hypot(Math.max(-box.min.x, box.max.x), Math.max(-box.min.z, box.max.z), (box.max.y - box.min.y) / 2)
     const horizRadius = Math.max(maxHorizRadius(base), detail ? maxHorizRadius(detail) : 0)
-    made.push({ picture: pair?.picture, base, detail, radius, centerY, horizRadius, minY: box.min.y, maxY: box.max.y, top: box.max.y, far: far ?? null, farReach: far ? def.farReach ?? 0 : 0, meshOnly: def.meshOnly ?? 0, trunk: trunkAtSoil(base, def.stem.radius) })
+    made.push({ picture: pair?.picture, base, detail, radius, centerY, horizRadius, minY: box.min.y, maxY: box.max.y, top: box.max.y, far: far ?? null, farReach: far ? def.farReach ?? 0 : 0, meshOnly: def.meshOnly ?? 0, meshReach: def.meshReach ?? 0, trunk: trunkAtSoil(base, def.stem.radius) })
     // Wrapping the worker's is quick, and it hands them over only once: no pause a dropped world could end at.
     if (!pair) yield
   }
@@ -442,8 +449,10 @@ export class ConiferForest {
       }
       // How wide its foot is, for the ground's colour (coniferMaterial.ts trunkFoot).
       for (const mesh of [detail, this.mid[i], this.midShadow[i], this.farOf[i]]) if (mesh) mesh.userData.coniferTrunk = v.trunk
-      // A mesh-only variant stays a mesh out to its own reach and has nothing beyond.
-      if (v.meshOnly) for (const mesh of [detail, this.mid[i], this.midShadow[i]]) mesh.userData.coniferReach = v.meshOnly
+      // A mesh-only variant stays a mesh out to its own reach and has nothing beyond; one with a
+      // `meshReach` has its picture there.
+      const own = v.meshOnly || v.meshReach
+      if (own) for (const mesh of [detail, this.mid[i], this.midShadow[i]]) mesh.userData.coniferReach = own
       // Every pictured tree's mesh leaves over the second half of the handover band while its
       // impostor arrives in full over the first half, so one of the two is always whole (#1109).
       if (!v.meshOnly) {
@@ -500,16 +509,17 @@ export class ConiferForest {
       const pictured = this.variants.filter(v => !v.meshOnly)
       const upright = this.grove ? pictured.map((_, v) => !!CONIFER_VARIANTS[v].upright) : undefined
       const atlas = bakeForestPictures(renderer, pictured, sprays, frame, upright)
-      // A variant with a far mesh is a picture only past its own reach.
+      // A variant with a reach of its own is a picture only past it.
       pictured.forEach((v, i) => {
-        if (v.farReach > 0) atlas.variants[i].near = v.farReach
+        const own = v.farReach || v.meshReach
+        if (own > 0) atlas.variants[i].near = own
         atlas.variants[i].open = CONIFER_VARIANTS[i].open
       })
       impostorCache = { key, sprays, variants: this.variants.length, atlas }
     }
     if (!impostorCache.material) {
       const twigs: TwigEdges = { sprays, tiles: impostorCache.atlas.variants.map((_, v) => CONIFER_VARIANTS[v].twig), strength: () => coniferTwigEdges.value,
-        shade: () => coniferTwigShade.value, open: () => coniferPictureOpen.value }
+        shade: () => coniferTwigShade.value, open: () => coniferPictureOpen.value, sheen: () => coniferPictureSheen.value }
       impostorCache.material = impostorMaterial(impostorCache.atlas, this.uniforms, views, undefined, twigs)
       prepare?.(impostorCache.material)
     }
@@ -611,7 +621,7 @@ export class ConiferForest {
     // lies past the level's: there it draws the far mesh, and its impostor starts beyond.
     let gather = meshGather
     for (let v = 0; v < this.variants.length; v++) {
-      const ownReach = this.farOf[v] ? this.variants[v].farReach : this.variants[v].meshOnly
+      const ownReach = this.farOf[v] ? this.variants[v].farReach : this.variants[v].meshOnly || this.variants[v].meshReach
       const own = this.impostor && ownReach > midReach ? ownReach + view.band + meshMargin : 0
       this.limits[v] = Math.max(meshGather, own)
       gather = Math.max(gather, own)
@@ -673,8 +683,8 @@ export class ConiferForest {
         stats.far++
       }
       const v = this.variants[variant]
-      // A mesh-only variant keeps its one mesh out to its own reach.
-      if (dist > meshGather && !v.meshOnly) continue
+      // Any other variant gathered past the level's reach keeps its one mesh there.
+      if (far && dist > meshGather) continue
       // The shader fades shadows by fragment distance from CONIFER_FADE.eye. Check the exact
       // conservative 3D distance to the tree's bounding cylinder so trees whose every fragment
       // lies beyond shadowReach are not submitted to both shadow cascades (#1193).

@@ -37,6 +37,11 @@ export interface ConiferVariantDef {
    */
   farReach?: number
   /**
+   * Metres out to which this variant keeps its own mesh where the level's mesh reach is shorter. Its
+   * picture starts here. For a crown that leans towards the eye: a flat picture stands lower (#1498).
+   */
+  meshReach?: number
+  /**
    * No picture: it is drawn as its mesh out to this many metres, or the level's mesh reach where
    * that is farther, and not at all beyond (a fallen log, 2.5 m tall under 60 m trees). It takes no
    * block in the impostor atlas, so mesh-only variants come last of all in the table.
@@ -76,7 +81,7 @@ export const CONIFER_VARIANTS: readonly ConiferVariantDef[] = [
   // Riparian broadleaves on the lake's banks and islets (Track 1, riparianTree.ts): an aspen, a
   // cottonwood and a willow leaning over the water. They stand on conifer stems (FIR_STEM).
   { form: 'aspen', fitted: true, twig: 'aspen', seed: 13, stem: FIR_STEM },
-  { form: 'cottonwood', fitted: true, twig: 'aspen', seed: 15, stem: FIR_STEM },
+  { form: 'cottonwood', fitted: true, twig: 'aspen', meshReach: 54, seed: 15, stem: FIR_STEM },
   { form: 'willow', fitted: true, twig: 'willow', seed: 16, stem: FIR_STEM },
   // A tall ragged Sierra pine among the firs and hemlocks (Track 1).
   { form: 'sierraPine', fitted: true, twig: 'sierra', seed: 17, stem: FIR_STEM },

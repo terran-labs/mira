@@ -403,6 +403,8 @@ export interface TwigEdges {
   shade: () => number
   /** On top of each kind's own openness, for all of them. */
   open: () => number
+  /** The share of the leaf sheen that a crown's leaves give together. */
+  sheen: () => number
 }
 /**
  * The leaves are whole sprays laid in two layers of bricks, each spray turned and flipped by its own
@@ -488,6 +490,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   const twigHow = twigs ? varyingProperty('vec4', 'vImpostorTwigHow') : null
   const twigStrength = twigs ? uniform(twigs.strength()).onRenderUpdate(() => twigs.strength()) : null
   const twigShade = twigs ? uniform(twigs.shade()).onRenderUpdate(() => twigs.shade()) : null
+  const twigSheen = twigs ? uniform(twigs.sheen()).onRenderUpdate(() => twigs.sheen()) : null
   const allOpen = twigs ? uniform(twigs.open()).onRenderUpdate(() => twigs.open()) : null
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -633,8 +636,9 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   // The meshes' instance tint, warm-shifted as coniferForest.ts sets it. Between
   // the leaves of the spray lies more of the same crown in shade, not sky (#1498).
   const leaves = colorTex.rgb.mul(vec3(tint, tint.mul(0.98), tint.mul(0.94)))
+  const front = twig && smoothstep(0.05, 0.75, twig.spray)
   material.colorNode = twig
-    ? leaves.mul(mix(float(1), mix(float(TWIG_SHADE.deep), float(TWIG_SHADE.lit), smoothstep(0.05, 0.75, twig.spray)), twig.how.mul(twigShade!))) : leaves
+    ? leaves.mul(mix(float(1), mix(float(TWIG_SHADE.deep), float(TWIG_SHADE.lit), front!), twig.how.mul(twigShade!))) : leaves
   // Mips average coverage away; give it back so a far crown stays solid.
   // Masked by the screen-door dither in maskNode (never opacity, #1158), arriving over the first
   // half of the handover band while the 3D mesh stays solid (#1109).
@@ -658,7 +662,8 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     return normalize(cameraViewMatrix.mul(vec4(normalize(world), 0)).xyz)
   })()
   if (glow) material.emissiveNode = glow(normalTex.a)
-  useFoliageLighting(material, normalTex.z, false)
+  // The leaves in front carry the sheen, not the shade between them.
+  useFoliageLighting(material, normalTex.z, twig ? mix(float(1), front!, twig.how).mul(twigSheen!) : float(0))
   if (glow) holdPlantAtNight(material, normalTex.z)
   return material
 }
