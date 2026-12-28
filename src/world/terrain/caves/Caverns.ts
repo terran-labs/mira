@@ -449,6 +449,12 @@ const BANK_TILT = 0.6, BANK_REACH = 5
  * one terrain cell at a time, drew a row of white teeth over its flooded cave (#1383).
  */
 const LIP_TURN = 4, LIP_WANDER = 0.45
+/**
+ * Over the brow of any other mouth the light turns as over a worn edge: how often each corner's slope is mixed with its
+ * neighbours', a metre away, and how far under the hill, metres. The mesh leaves the hill along a staircase of its own
+ * cells, and every step of it caught the sun by itself, a row of glints on the brow of Fire's magma cave (#1383).
+ */
+const BROW_ROUNDS = 4, BROW_DEEP = 3
 
 /**
  * Split the rock mesh along a smooth per-vertex iso-contour (`outerScore == OUTER_ROCK_ISO`)
@@ -734,6 +740,35 @@ function* buildSplitRockGeometries(
     const l = Math.hypot(oNor[i3], 1, oNor[i3 + 2])
     oNor[i3] /= l; oNor[i3 + 1] = 1 / l; oNor[i3 + 2] /= l
   }
+  if (cover && !rim.length) {
+    const used = new Map<number, number>(), near: number[][] = Array.from({ length: oCount }, () => []), free = new Uint8Array(oCount)
+    for (let t = 0; t < outerIdx.length; t += 3) for (let k = 0; k < 3; k++) {
+      const a = outerIdx[t + k], b = outerIdx[t + (k + 1) % 3], key = Math.min(a, b) * 0x100000 + Math.max(a, b)
+      used.set(key, (used.get(key) ?? 0) + 1)
+    }
+    yield
+    for (let i = 0; i < oCount; i++) {
+      const x = oPos[i * 3] + wx, y = oPos[i * 3 + 1], z = oPos[i * 3 + 2] + wz
+      if (hillAt(x, z) - y < BROW_DEEP && y > floorAt(placement, toLocal(placement, x, z, local).s) + MOUTH_FLOOR) free[i] = 1
+    }
+    // The edges against the hill and against the cave's own stone keep the slope both sides share.
+    for (const [key, n] of used) {
+      const a = Math.floor(key / 0x100000), b = key % 0x100000
+      if (n === 1) free[a] = free[b] = 0
+      else { near[a].push(b); near[b].push(a) }
+    }
+    yield
+    for (let round = 0; round < BROW_ROUNDS; round++) {
+      const was = oNor.slice()
+      for (let i = 0; i < oCount; i++) if (free[i]) {
+        const sum = [was[i * 3], was[i * 3 + 1], was[i * 3 + 2]]
+        for (const j of near[i]) for (const k of [0, 1, 2]) sum[k] += was[j * 3 + k]
+        const l = Math.hypot(sum[0], sum[1], sum[2]) || 1
+        for (const k of [0, 1, 2]) oNor[i * 3 + k] = sum[k] / l
+      }
+      yield
+    }
+  }
   const outerGeo = yield* insetGeometry('cavern-outer-rock', oPos, oNor, outerIdx, sampler, wx, wz, oAo, cover, oLight, wrap && Boolean(placement.realHole))
   if (!wrap) return { rockGeo, outerGeo }
   // The hill's insets cast no shadow, so the arch lost its own when the hill's ground took it over (#1364). Its
@@ -992,7 +1027,7 @@ export class Caverns implements System {
     if (outerGeo && meshGround) {
       const child = new THREE.Mesh(outerGeo, meshGround)
       child.name = `cavern-outer-rock-${voxel}m`
-      child.userData.clipmapInset = 1
+      child.userData.clipmapInset = 3
       // Match clipmap & RTIN shadow flags so cavern insets share the single compiled terrain
       // pipeline instead of compiling a duplicate ~225 KB fragment_terrain + 16 KB shadow pass.
       child.castShadow = false

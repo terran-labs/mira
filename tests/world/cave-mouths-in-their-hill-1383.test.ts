@@ -11,6 +11,8 @@
  * and on Tropic that ground is silt, snow or sand and hung on the upright cut like wet clay, so there it runs over the
  * brow and the wall below is stone or ice: steep, never a plate of stone lying on the hill. The ground of a lip is lit like
  * the hill: it once took the throat's shade out in the open, and a dark patch with stepped edges lay round the mouth.
+ * And it turns over the brow as one worn edge: lit by each metre cell of the mesh, a flight of bright steps ran over
+ * Fire's magma mouth at low sun.
  */
 import type { World } from '@dimforge/rapier3d-compat'
 import * as THREE from 'three/webgpu'
@@ -33,19 +35,22 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 const GRID_ERROR = 0.4
 /** Rock this close to the cave's own floor is the floor, which may lie over a dip in front of the mouth, metres. */
 const FLOOR_BAND = 1
+/** How fast the light may turn over a brow, degrees a metre, on all but the sharpest twentieth of its edges. By the mesh's own cells it was up to 49. */
+const BROW_TURN = 40
 
 /**
  * What lies in front of a cave's portal: how far out its own stone is still drawn, metres, 0 when the hill runs up to
  * the portal, and how flat the flattest of it lies, 1 level and 0 upright; and the least light the hill's ground takes
- * there where the atlas knows only the pit. A point on the join between the two is on the brow itself and leans half way
+ * there where the atlas knows only the pit; and how fast the light turns over the brow, degrees a metre. A point on the join between the two is on the brow itself and leans half way
  * between wall and hill, so only stone past the join counts as lying on the hill.
  */
-function inFront(data: TerrainData, c: CavernPlacement): { stone: number; flat: number; light: number } {
+function inFront(data: TerrainData, c: CavernPlacement): { stone: number; flat: number; light: number; turn: number } {
   const look = createTerrainMaterial(), rock = createCaveRock(look), clip = new THREE.MeshStandardNodeMaterial(), at = { s: 0, t: 0 }
   const caves = new Caverns(new THREE.Scene(), {} as World, new HeightSampler({ ...data, caverns: [c] }),
     new THREE.PerspectiveCamera(), look, rock, true, false, () => clip)
   const out = (s: number) => c.through && c.exitPortal !== undefined ? Math.max(c.portal - s, s - c.exitPortal) : c.portal - s
   let far = 0, stones = 0, flat = -1, light = 1, lip = 0
+  const turns: number[] = []
   const spot = (p: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, i: number) => `${p.getX(i)},${p.getY(i)},${p.getZ(i)}`, join = new Set<string>()
   try {
     const meshes = [...caves.precompileMeshes()]
@@ -61,6 +66,17 @@ function inFront(data: TerrainData, c: CavernPlacement): { stone: number; flat: 
           const w = frame.getW(i), own = Math.floor(w / 2)
           if (w - 2 * own < 0.99) light = Math.min(light, own / 255)
         }
+        const brow = (v: number): boolean => {
+          const x = p.getX(v) + c.centreX, z = p.getZ(v) + c.centreZ, under = groundBefore(c, data.cell, data.size / 2, x, z) - p.getY(v)
+          return p.getY(v) > floorAt(c, toLocal(c, x, z, at).s) + 1.5 && under > -0.5 && under < 2.5
+        }
+        const index = m.geometry.getIndex()!.array, a = new THREE.Vector3(), b = new THREE.Vector3()
+        for (let i = 0; i < index.length; i++) {
+          const u = index[i], v = index[i % 3 === 2 ? i - 2 : i + 1]
+          if (!brow(u) || !brow(v)) continue
+          const long = a.fromBufferAttribute(p, u).distanceTo(b.fromBufferAttribute(p, v))
+          if (long > 0.3) turns.push(THREE.MathUtils.radToDeg(a.fromBufferAttribute(frame, u).angleTo(b.fromBufferAttribute(frame, v))) / long)
+        }
       }
       if (!m.name.startsWith('cavern-rock-')) continue
       const up = m.geometry.getAttribute('normal')
@@ -75,7 +91,8 @@ function inFront(data: TerrainData, c: CavernPlacement): { stone: number; flat: 
   } finally { caves.dispose(); rock.dispose(); clip.dispose(); look.dispose() }
   expect(stones).toBeGreaterThan(0)
   expect(lip).toBeGreaterThan(0)
-  return { stone: far, flat, light }
+  expect(turns.length).toBeGreaterThan(50)
+  return { stone: far, flat, light, turn: turns.sort((p, q) => p - q)[Math.floor(turns.length * 0.95)] }
 }
 
 describe('cave mouths lie in their hill (#1383)', () => {
@@ -100,6 +117,8 @@ describe('cave mouths lie in their hill (#1383)', () => {
           if (kind === 'flooded' || id === 'ice' || id === 'archipelago') expect(front.flat, `cave ${i}, stone lying on the hill in front of its portal`).toBeLessThan(0.6)
           else expect(front.stone, `cave ${i}, stone in front of its portal`).toBeLessThan(0.01)
           expect(front.light, `cave ${i}, light on the lip in front of its portal`).toBeGreaterThanOrEqual(AO_LEAST - 1 / 255)
+          // Tropic's sand runs down to the stone by a rule of its own.
+          if (id !== 'archipelago') expect(front.turn, `cave ${i}, how fast the light turns over its brow`).toBeLessThan(BROW_TURN)
         }
         if (kind) seen[kind]++
         const p = buildCavernVolume(data, c, 1).rock.positions
