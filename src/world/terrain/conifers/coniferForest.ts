@@ -57,12 +57,12 @@ export const coniferTwigEdges = defineParam({
 /** Light and shade the same sprays draw inside a distant crown, whose picture is too small to hold its leaves (#1498). */
 export const coniferTwigShade = defineParam({
   id: 'trees.coniferTwigShade', label: 'Leaves drawn inside distant trees', group: 'Graphics', scope: 'client',
-  default: 0.8, min: 0, max: 2, step: 0.05,
+  default: 1, min: 0, max: 1.5, step: 0.05,
 })
-/** How full distant trees are drawn, on top of each kind's own number (ConiferVariantDef.fill). */
-export const coniferPictureFill = defineParam({
-  id: 'trees.coniferPictureFill', label: 'Fullness of distant trees', group: 'Graphics', scope: 'client',
-  default: 1, min: 0.5, max: 1.2, step: 0.02,
+/** How far the thin parts of distant crowns open to the sky, on top of each kind's own number (ConiferVariantDef.open). */
+export const coniferPictureOpen = defineParam({
+  id: 'trees.coniferPictureOpen', label: 'Sky through distant trees', group: 'Graphics', scope: 'client',
+  default: 1, min: 0.5, max: 3, step: 0.05,
 })
 export const coniferMidReach = defineParam({
   id: 'trees.coniferMidReach', label: 'Mesh conifers out to, metres (impostors beyond)', group: 'Graphics', scope: 'client',
@@ -503,13 +503,13 @@ export class ConiferForest {
       // A variant with a far mesh is a picture only past its own reach.
       pictured.forEach((v, i) => {
         if (v.farReach > 0) atlas.variants[i].near = v.farReach
-        atlas.variants[i].fill = CONIFER_VARIANTS[i].fill
+        atlas.variants[i].open = CONIFER_VARIANTS[i].open
       })
       impostorCache = { key, sprays, variants: this.variants.length, atlas }
     }
     if (!impostorCache.material) {
       const twigs: TwigEdges = { sprays, tiles: impostorCache.atlas.variants.map((_, v) => CONIFER_VARIANTS[v].twig), strength: () => coniferTwigEdges.value,
-        shade: () => coniferTwigShade.value, fill: () => coniferPictureFill.value }
+        shade: () => coniferTwigShade.value, open: () => coniferPictureOpen.value }
       impostorCache.material = impostorMaterial(impostorCache.atlas, this.uniforms, views, undefined, twigs)
       prepare?.(impostorCache.material)
     }

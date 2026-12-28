@@ -28,8 +28,8 @@ export interface ConiferVariantDef {
   fitted?: true
   /** The atlas spray that breaks its distant picture's edge into twigs (TwigEdges, coniferImpostor.ts). */
   twig?: SprayTile
-  /** How full its distant picture is drawn beside its mesh, 1 for as baked: below 1 the gaps between its leaves open (#1498). */
-  fill?: number
+  /** How far the thin parts of its distant picture open to the sky, 1 for as baked (#1498). A thick clump never opens. */
+  open?: number
   /**
    * Metres out to which this variant stays a mesh whatever the level's mesh reach: past that reach
    * it draws its light far mesh (growVariant's `far`), and its impostor starts here. A giant at a
