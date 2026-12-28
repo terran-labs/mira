@@ -1,6 +1,6 @@
 import { Vector3 } from 'three/webgpu'
 import { nearestImage } from '../../../../shared/wrap'
-import { orTakenBack } from '../../../core/sliced'
+import { LateJob, orTakenBack } from '../../../core/sliced'
 import { worldPeople, worldVehicles } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
 import { daylightWhere, hourWhere } from '../../sky/hourWhere'
@@ -32,13 +32,23 @@ function* build(ctx: WorldFaunaContext, made: { drop(): void }) {
   const { game, data: { size } } = ctx
   const pools = yield* laidHomes(ctx, TROUT_HOME)
   if (!pools?.length) return { update() {}, dispose() {}, stays: () => true, reseat() {}, round: () => [] }
-  const bodies = school(troutCapacity(ctx))
-  const cleanup = [bodies.dispose]
+  const fishSkin = school(troutCapacity(ctx))
+  const bodies = new LateJob((function* () {
+    yield* fishSkin.build()
+    for (const mesh of fishSkin.meshes()) if (!mesh.parent) game.scene.add(mesh)
+  })())
+  const cleanup = [fishSkin.dispose, () => bodies.drop()]
   const dispose = made.drop = () => { while (cleanup.length) cleanup.pop()!() }
-  yield
-  yield* bodies.build()
-  for (const mesh of bodies.meshes()) game.scene.add(mesh)
-  const warm = { precompileMeshes: bodies.meshes, precompileQualityMeshes: bodies.meshes, dispose() {} }
+  for (const mesh of fishSkin.meshes()) game.scene.add(mesh)
+  const warm = {
+    precompileMeshes: fishSkin.meshes, precompileQualityMeshes: fishSkin.meshes,
+    async warmCpuDuringBatch(next: (label: string) => Promise<void>) {
+      if (bodies.done) return
+      await bodies.covered(next, 'Golden trout')
+      if (cleanup.length) update(frame)
+    },
+    dispose() {},
+  }
   game.add?.(warm, 'Golden trout')
   cleanup.push(() => game.remove?.(warm))
 
@@ -59,6 +69,8 @@ function* build(ctx: WorldFaunaContext, made: { drop(): void }) {
   const at = new Vector3()
   let last = -Infinity, frame = -Infinity
   function update(seconds: number) {
+    // Returning from the galaxy after a hidden rebuild can skip entry preparation.
+    if (!bodies.done && game.worldInView) void bodies.sliced()
     let arrived = false
     for (const home of homes) if (home.arrive()) arrived = true
     if (arrived) { schools = here(); last = -Infinity }
@@ -91,15 +103,16 @@ function* build(ctx: WorldFaunaContext, made: { drop(): void }) {
         prev.z = p.z
         prev.out = out
         prev.contact = contact
-        bodies.swim(p, x, z, d)
+        if (!bodies.done) continue
+        fishSkin.swim(p, x, z, d)
         if (!pool.drop && i % 3 === 0 && d < 24) {
           const r = pool.runs[i], drift = now * .31 + i
-          bodies.drift(r.x + .24 * r.dx - .24 * r.dz + .13 * Math.sin(drift), pool.y,
+          fishSkin.drift(r.x + .24 * r.dx - .24 * r.dz + .13 * Math.sin(drift), pool.y,
             r.z + .24 * r.dz + .24 * r.dx + .13 * Math.cos(drift), drift)
         }
       }
     }
-    bodies.flush()
+    fishSkin.flush()
   }
 
   const whereabouts: CastMember['whereabouts'] = name => {
@@ -114,14 +127,20 @@ function* build(ctx: WorldFaunaContext, made: { drop(): void }) {
     for (const home of homes) if (home.check(ctx, untouched)) left = true
     if (left) {
       schools = here()
-      bodies.flush()
+      fishSkin.flush()
     }
     return true
   }
   function reseat(after: WorldFaunaContext) { stays(after, () => false, () => false) }
+  if (typeof game.add !== 'function' || game.worldInView !== false) yield* bodies.steps()
   update(0)
   return {
     update, dispose, stays, reseat, whereabouts,
+    finishEntry() {
+      if (bodies.done) return
+      bodies.now()
+      update(frame)
+    },
     *grounds() { for (const home of homes) yield* home.grounds() },
     round: () => homes.map(home => home.reserved?.pool),
   }
