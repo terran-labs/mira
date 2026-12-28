@@ -806,7 +806,12 @@ try {
   const seedB = (await settle(() => onGround(b), landed)).value
   check('seed reaches B and B stays on the new ground', seedB.seed === 4242 && seedB.y > seedB.ground - 1 && seedB.y < seedB.ground + 6, seedB)
   const c = await open('Carol', '&seed=777')
-  await c.waitForFunction(() => window.miraNet?.connected, null, { timeout: 30000 })
+  // The third page gets the same time as the first two (#1490). On 28 December 2026 it connected just after the 30 s
+  // it had here, and it was not playing yet; the ground is asked for only once it is.
+  const opened = Date.now()
+  await c.waitForFunction(() => window.miraNet?.connected && window.mira?.shell?.playing && !window.mira.shell.transitioning, null, { timeout: 120000 })
+    .catch((error) => { throw new Error(`Carol's page was not connected and playing 120 s after it had opened: ${String(error?.message ?? error).split('\n')[0]}`) })
+  console.log(`Carol's page plays ${((Date.now() - opened) / 1000).toFixed(1)} s after it had opened.`)
   ids.set('Carol', await c.evaluate(() => window.miraNet.id))
   const seedC = (await settle(() => onGround(c), landed)).value
   check('late joiner gets the room seed and lands on that ground', seedC.seed === 4242 && seedC.y > seedC.ground - 1 && seedC.y < seedC.ground + 6, seedC)
