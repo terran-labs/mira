@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { caveDripstoneDensity } from '../../src/world/terrain/caves/formations'
-import { fitHangingStone } from '../../src/world/terrain/caves/formations/types'
+import { fitHangingStone, laneFloor } from '../../src/world/terrain/caves/formations/types'
 import { params } from '../../shared/params'
 import { terrainCaves } from '../../shared/previewParams'
 import { createWorld, initPhysics } from '../../src/core/physics'
@@ -20,6 +20,7 @@ import {
   type CavernPlacement,
   clearLaneDistance,
   floorAt,
+  FLOOR_LIFT,
   toLocal,
   tunnelEndS,
 } from '../../src/world/terrain/caves/cavernShape'
@@ -85,6 +86,17 @@ describe('cavern interior wonders (#805 Track B)', () => {
     const data = generateTerrain(7, currentTerrainSettings(), { size: 1024, passes: [] })
     const ground = new HeightSampler(data)
     const stone = [0, 7, 0, 0, 4.25, 1.55]
+    const tunnel = { ...c, realHole: true as const }
+    const original = stone.slice()
+    data.heights.fill(21)
+    expect(fitHangingStone(tunnel, stone, 0, ground, () => 7)).toBe(true)
+    expect(stone).toEqual(original)
+    // Walk the mouth from below grade, through the join, to the intact hill.
+    const floor = floorAt(tunnel, 0)
+    for (const rise of [-1, 0, FLOOR_LIFT / 2, FLOOR_LIFT, 21]) {
+      const y = laneFloor(tunnel, 0, 0, floor, floor + rise)
+      expect(y - floor).toBeCloseTo(Math.min(FLOOR_LIFT, Math.max(0, rise)), 6)
+    }
     data.heights.fill(1.43)
     expect(fitHangingStone(c, stone, 0, ground, () => 7)).toBe(true)
     expect(stone[1]).toBe(7)

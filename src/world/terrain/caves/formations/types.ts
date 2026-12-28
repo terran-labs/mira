@@ -2,11 +2,13 @@ import * as THREE from 'three/webgpu'
 import {
   CLEAR_LANE_HALF,
   CLEAR_LANE_TOP,
+  FLOOR_LIFT,
   type CavernBranch,
   type CavernPlacement,
   branchPlanDistance,
   clearLaneDistance,
   floorAt,
+  springBed,
   toLocal,
   tunnelEndS,
 } from '../cavernShape'
@@ -196,11 +198,18 @@ export class WonderBuilder {
 
 const _loc = { s: 0, t: 0 }
 
+/** The heightfield of a cut tunnel is the intact hill overhead. Its rock
+ * floor meets the exterior at the mouth, where the lower surface wins. */
+export function laneFloor(c: CavernPlacement, x: number, z: number, planned: number, terrain: number): number {
+  const surface = c.realHole ? Math.min(terrain, springBed(c, x, z, planned + FLOOR_LIFT)) : terrain
+  return Math.max(planned, surface)
+}
+
 /**
  * Strict `#705` vertex-level clear-lane and turnaround-room check for cavern interior wonders.
  * Returns true if ANY vertex from `startFloatIndex` onward intrudes into:
  *  - the main bore or any side branch clear lane (`CLEAR_LANE_HALF + extraMargin`) between
- *    `floor + 0.35 m` and `floor + CLEAR_LANE_TOP + 0.45 m`,
+ *    the underbody and the roof, including the planned floor's relief allowance,
  *  - a dead-end chamber's turnaround room (handled inside `clearLaneDistance`), or
  *  - a cavern's recessed magma pool.
  */
@@ -251,12 +260,16 @@ function laneScale(
     const sc = _loc.s < -c.apron ? -c.apron : _loc.s > endS ? endS : _loc.s
     const planned = floorAt(c, sc)
     if (!anchorY && wy < planned + 0.32) continue
-    // The cut can leave a higher shoulder than the planned floor (#1383, Alpine 7).
-    const floor = ground ? Math.max(planned, ground.heightAt(wx, wz)) : planned
-    const top = floor + CLEAR_LANE_TOP + 0.45
-    if (wy > top) continue
+    // The original 45 cm allowance already covers the rock floor's lift.
+    // A carved shoulder can rise farther into the lane (#1383, Alpine 7).
+    const limit = planned + CLEAR_LANE_TOP + 0.45
+    const floor = ground ? laneFloor(c, wx, wz, planned, ground.heightAt(wx, wz)) : planned
+    if (wy > limit && wy > floor + CLEAR_LANE_TOP) continue
     if (clearLaneDistance(c, _loc.s, _loc.t) >= laneHalf) continue
-    if (!anchorY) return 0
+    // Do not revive sites already excluded by the original placement rule.
+    if (!anchorY || wy <= limit) return 0
+    // Allow for rounding when the mesh is packed into floats.
+    const top = floor + CLEAR_LANE_TOP + 0.001
     const roof = anchorY(i)
     if (roof <= top) return 0
     scale = Math.min(scale, (roof - top) / (roof - wy))
