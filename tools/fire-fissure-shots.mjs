@@ -38,6 +38,8 @@ const seeds = flag('seeds', '333581,805284').split(',').map(Number)
 const sizes = flag('sizes', 'desktop').split(',')
 const hours = flag('hours', '22.97,12').split(',').map(Number)
 const countOnly = process.argv.includes('--count-only')
+// With --count-only another world's shader text can be counted (--planet=alpine): it must not change by a character.
+const planet = flag('planet', 'volcanic')
 const poses = flag('poses', 'owner,lip,foot,cliff,steep,grand,far,near,above').split(',')
 // `--floor=off` draws no fissures at all (the field switch ?fissureFloor=off).
 const floorLook = flag('floor', '')
@@ -273,7 +275,7 @@ try {
       }
     })
     try {
-      await page.goto(`${base}?autoplay=1&vehicle=omega&planet=volcanic&seed=${seed}&gfx=${gfx}&daydream=0${floorLook ? `&fissureFloor=${floorLook}` : ''}`, { timeout: 180000 })
+      await page.goto(`${base}?autoplay=1&vehicle=omega&planet=${planet}&seed=${seed}&gfx=${gfx}&daydream=0${floorLook ? `&fissureFloor=${floorLook}` : ''}`, { timeout: 180000 })
       await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning && window.mira.game.tick > 30, null, { timeout: 240000 })
       row.profile = await page.evaluate(async () => (await import('/src/core/quality.ts')).resolvedQualityProfile())
       row.backend = await page.evaluate(() => window.mira.game.renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL 2')
