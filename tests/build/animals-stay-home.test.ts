@@ -150,6 +150,19 @@ describe('a hill raised on a home', () => {
   it('holds no capybara and no frog', () => hill('swamp', 7, MIRE_HOME, ({ bank, lawn, frogs }) => [bank, ...(lawn ? [lawn] : []), ...frogs]), 60_000)
 })
 
+it('looks for the home a world was made with once, however often somebody shapes the marsh', () => {
+  let searches = 0
+  const recipe: HomeRecipe<unknown> = { ...MIRE_HOME, stands: () => true, plan: ctx => { searches++; return MIRE_HOME.plan(ctx) } }
+  const plain = world('swamp', 7), living = homeOf(plain, recipe), { x, z } = plain.arrival!
+  expect(searches).toBe(1)
+  for (const a of [4, 6]) {
+    const now = world('swamp', 7, { sculpt: [{ t: SCULPT.raise, x: x + 60, z, r: 12, a }] } as unknown as GenerateOptions)
+    now.data.made = plain.data
+    expect(staysHome(now, recipe, living)).toBe(true)
+  }
+  expect(searches, 'searches of the whole marsh after two strokes').toBe(1)
+}, 60_000)
+
 describe('a tower built on a home', () => {
   it('is no wall for a tortoise to walk through', () => tower('volcanic', 7, TORTOISES, ({ groups: [{ stops }] }) => stops), 60_000)
   it('nor for a fox', () => tower('desert', 7, DRYLAND_HOME, home => [home]), 60_000)
