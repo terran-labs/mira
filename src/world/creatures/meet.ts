@@ -118,6 +118,8 @@ export interface MeetAbout {
   /** A place chosen for looking at it: where the vehicle is put, where the lens stands and what it looks at. */
   view?: {
     entry: { x: number; z: number }; eye: Place; aim: Place
+    /** Optional field of view in degrees for a small subject on a wide screen. */
+    fov?: number
     /** Frame these residents when others come and go. Parking still considers everyone. */
     subjects?: readonly { x: number; z: number; long?: number }[]
   }
@@ -296,12 +298,17 @@ function sight(ground: MeetGround, eye: Place, to: Place, over: number, girth?: 
   return true
 }
 
+function lensTangent(fov: number | undefined, aspect: number) {
+  return fov !== undefined && aspect >= 1 && fov > 0 && fov < 180 ? Math.tan(fov * Math.PI / 360) : MEET_LENS
+}
+
 /** Where a point shows through a lens: its share of the width from the left and of the height from the bottom, and how far before the lens it is, metres. */
 export function meetThrough(pose: MeetPose, x: number, y: number, z: number, aspect: number = MEET_ASPECT, size?: number): { at: number; up: number; ahead: number } {
   const dx = size ? wrapCoord(x - pose.x, size) : x - pose.x, dz = size ? wrapCoord(z - pose.z, size) : z - pose.z, dy = y - pose.y
   const along = -Math.sin(pose.yaw) * dx - Math.cos(pose.yaw) * dz, across = Math.cos(pose.yaw) * dx - Math.sin(pose.yaw) * dz
   const c = Math.cos(pose.pitch), s = Math.sin(pose.pitch), ahead = along * c + dy * s
-  return { at: .5 + across / (2 * ahead * MEET_LENS * aspect), up: .5 + (dy * c - along * s) / (2 * ahead * MEET_LENS), ahead }
+  const lens = lensTangent(pose.fov, aspect)
+  return { at: .5 + across / (2 * ahead * lens * aspect), up: .5 + (dy * c - along * s) / (2 * ahead * lens), ahead }
 }
 
 /** Whether any part of a vehicle there shows through that lens. */
@@ -318,13 +325,13 @@ function showsHull(pose: MeetPose, at: Place, aspect: number, size?: number): bo
  * behind it, 0 neither. By the angle its disc covers, since it is asked of every lens that is tried. `by` is how far the lens has gone
  * with an animal that walks: there it keeps out of the vehicle, and what else it passes on the way counts as 1.
  */
-function bars(pose: { x: number; z: number; yaw: number }, car: { x: number; z: number }, aspect: number, back: number, size?: number, by?: { x: number; z: number }): 0 | 1 | 2 {
+function bars(pose: { x: number; z: number; yaw: number; fov?: number }, car: { x: number; z: number }, aspect: number, back: number, size?: number, by?: { x: number; z: number }): 0 | 1 | 2 {
   let dx = car.x - pose.x - (by?.x ?? 0), dz = car.z - pose.z - (by?.z ?? 0)
   if (size) { dx = wrapCoord(dx, size); dz = wrapCoord(dz, size) }
   const off = Math.hypot(dx, dz)
   if (off < CROWD_LENS) return by && off > HULL + HULL_ROOM / 2 ? 1 : 2
   const along = -Math.sin(pose.yaw) * dx - Math.cos(pose.yaw) * dz, across = Math.cos(pose.yaw) * dx - Math.sin(pose.yaw) * dz
-  if (Math.abs(Math.atan2(across, along)) > Math.atan(MEET_LENS * aspect) + Math.asin(HULL / off)) return 0
+  if (Math.abs(Math.atan2(across, along)) > Math.atan(lensTangent(pose.fov, aspect) * aspect) + Math.asin(HULL / off)) return 0
   return !by && off < back + HULL ? 2 : 1
 }
 /** What it costs to put a vehicle there: Infinity at another's, or in the way of the picture its driver opened with. */
@@ -466,19 +473,21 @@ export function meetView(view: NonNullable<MeetAbout['view']>, bodies: readonly 
   const x = near(entry.x), z = near(entry.z), y = footing(ground, x, z, EASY, MEET_BERTH)
   if (!Number.isFinite(y)) return undefined
   const dx = near(x - eye.x), dz = near(z - eye.z), room = Math.hypot(dx, dz) - HULL - HULL_ROOM / 2, high = eye.y - ground.heightAt(near(eye.x), near(eye.z))
-  const turned = aspect < 1 ? 0 : Math.atan((.5 - LENS_AT) * 2 * MEET_LENS * aspect), spot = { x, y, z }
+  const lens = lensTangent(view.fov, aspect)
+  const turned = aspect < 1 ? 0 : Math.atan((.5 - LENS_AT) * 2 * lens * aspect), spot = { x, y, z }
   let pose: MeetPose | undefined
   for (let back = 0; back <= room; back += .5) {
     const k = back / Math.hypot(dx, dz), lx = near(eye.x + dx * k), lz = near(eye.z + dz * k), ly = ground.heightAt(lx, lz) + high
     if (!Number.isFinite(ly) || ground.liquidHeightAt(lx, lz) > ly - high || ground.clear?.(lx, lz, NEAR * 5) === false || !sight(ground, { x: lx, y: ly, z: lz }, aim, 0)) continue
-    const ox = near(lx - aim.x), oz = near(lz - aim.z), pitch = Math.atan2(aim.y - ly, Math.hypot(ox, oz) * Math.cos(turned)) - Math.atan((VIEW_UP - .5) * 2 * MEET_LENS)
+    const ox = near(lx - aim.x), oz = near(lz - aim.z), pitch = Math.atan2(aim.y - ly, Math.hypot(ox, oz) * Math.cos(turned)) - Math.atan((VIEW_UP - .5) * 2 * lens)
     const tried: MeetPose = { x: lx, y: ly, z: lz, yaw: Math.atan2(ox, oz) - turned, pitch, near: NEAR, still: 1 }
+    if (view.fov !== undefined) tried.fov = view.fov
     if (showsHull(tried, spot, aspect, size)) continue
     pose = tried
     if ((view.subjects ?? bodies).every((body, i) => {
       const length = view.subjects?.[i].long
       const girth = length === undefined ? VIEW_GIRTH : length / 2
-      const { at, ahead } = meetThrough(tried, body.x, aim.y, body.z, aspect, size), half = girth / (2 * ahead * MEET_LENS * aspect)
+      const { at, ahead } = meetThrough(tried, body.x, aim.y, body.z, aspect, size), half = girth / (2 * ahead * lens * aspect)
       return ahead > 1 && at - half > .02 && at + half < .98
     })) break
   }
@@ -565,7 +574,7 @@ function companyIn(ground: MeetGround, pose: MeetPose, animal: Whereabouts, aspe
   if (!company) return 1
   const times = looks?.length ? looks.filter((_, i) => i % JUDGED === 0) : [animal], [low, high] = wholeIn(aspect)
   let sum = 0
-  const cos = Math.cos(pose.yaw), sin = Math.sin(pose.yaw), wide = MEET_LENS * aspect
+  const cos = Math.cos(pose.yaw), sin = Math.sin(pose.yaw), wide = lensTangent(pose.fov, aspect) * aspect
   for (const [i, now] of times.entries()) {
     if (sum + times.length - i <= atLeast * times.length) return 0
     // The lens goes with the animal it was made for.
