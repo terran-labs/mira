@@ -3349,7 +3349,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     } else {
       material.setupLightingModel = rich && curGlacial
         ? curGlacial.setupLightingModel
-        : biomeKalraith || biomeSeam ? openGlassLighting(vec3(surfaceNormal).y, curKalraithObs, curRoadPad.paved)
+        : biomeKalraith || biomeSeam ? openGlassLighting(vec3(surfaceNormal).y, curKalraithObs, curRoadPad.paved, () => curRift.w.min(1))
         : THREE.MeshStandardNodeMaterial.prototype.setupLightingModel
       delete (material as unknown as { __miraSubsurface?: unknown }).__miraSubsurface
     }

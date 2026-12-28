@@ -29,9 +29,13 @@ class OpenGlassLighting extends THREE.PhysicalLightingModel {
   }
 }
 
-/** The lighting of ground that carries `glass`; a road is swept, and `paved` keeps its shine. */
-export const openGlassLighting = (up: Signal, glass: Signal, paved: Signal): (() => THREE.PhysicalLightingModel) => Object.assign(
-  () => new OpenGlassLighting(float(1).sub(mix(1 - GLASS_FLASH.sheared, 1 - GLASS_FLASH.open, openGlass(up)).mul(glass).mul(float(1).sub(paved)))),
+/**
+ * The lighting of ground that carries `glass`; a road is swept, and `paved` keeps its shine. `dark` is what a fissure
+ * leaves of the ground's colour (1 outside one): the sun does not flash in an open crack or on its dark lip, where at
+ * noon it drew white bevels like folded sheet metal (#898). Asked for when the material is built, not before.
+ */
+export const openGlassLighting = (up: Signal, glass: Signal, paved: Signal, dark: () => Signal): (() => THREE.PhysicalLightingModel) => Object.assign(
+  () => new OpenGlassLighting(float(1).sub(mix(1 - GLASS_FLASH.sheared, 1 - GLASS_FLASH.open, openGlass(up)).mul(glass).mul(float(1).sub(paved))).mul(dark())),
   // Lets the sun's node skip ground turned away from it, as it does for the standard material (terminatorNodes.ts).
   { frontFacesOnly: true },
 )
@@ -201,9 +205,10 @@ export function volcanicRifts(
         const down: Signal = halfWidth.sub(s.abs()).div(max(slip.abs(), 0.02)).clamp(0, 1)
         const side: Signal = tint(RIFT.ember).mul(down.mul(down).mul(0.55))
         const fire: Signal = mix(side, floor, smoothstep(0, 0.3, floorAt))
-        // The lip: one dark edge with thickness round the opening, broader by day, when the dark must carry the crack.
+        // The lip: one dark edge with thickness round the opening, broader by day, when the dark must carry the crack
+        // (not round lava at the surface: there it was a black blot wider than the stream).
         const day = daylight().toVar()
-        const lip = float(1).sub(smoothstep(halfWidth, halfWidth.mul(day.mul(0.5).add(1)).add(aa).add(0.14), d)).toVar()
+        const lip = float(1).sub(smoothstep(halfWidth, halfWidth.mul(day.mul(0.5).mul(lava.oneMinus()).add(1)).add(aa).add(0.14), d)).toVar()
         out.w.mulAssign(float(1).sub(lip.mul(thin).mul(0.93)))
         // Its light on the rock beside it: it runs out to nothing by itself, a few metres from a wide part and well
         // inside the field's reach. None by day.
