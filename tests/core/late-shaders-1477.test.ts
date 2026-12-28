@@ -47,6 +47,15 @@ it('asks for every late shader while the entry still waits for others, one a tur
   expect(e.shown).toHaveBeenCalledTimes(1)
 })
 
+it('goes on with the others when one cannot be asked for, and leaves that one to play (#1477)', async () => {
+  const e = entry(), warn = vi.spyOn(console, 'warn').mockImplementation(() => {}), askLast = e.batch.askLast.bind(e.batch)
+  e.batch.askLast = (meshes, draw) => { if ([...meshes].includes(e.hidden[1])) throw new Error('no layout'); return askLast(meshes, draw) }
+  await e.run(async () => {})
+  expect([...e.built.keys()]).toEqual([e.ground, e.hidden[0], e.hidden[2], e.hidden[3]])
+  expect([...e.game.distantMeshes.keys()]).toEqual([e.hidden[1]])
+  expect(warn).toHaveBeenCalledTimes(1)
+})
+
 it('stops as soon as the entry has all it waits for, and leaves the rest to play without losing one (#1477)', async () => {
   const e = entry()
   let turns = 0

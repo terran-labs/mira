@@ -1,9 +1,12 @@
+import { readFileSync } from 'node:fs'
 import type { WebGPURenderer } from 'three/webgpu'
 import { expect, it, vi } from 'vitest'
 import { CoveredPipelines, registerCoveredComposite, registerCoveredPassNode } from '../../src/core/coveredPipelines'
 import { Game } from '../../src/core/Game'
 import { BackSide, BoxGeometry, DoubleSide, FrontSide, Group, InstancedMesh, Line2NodeMaterial, Mesh, Scene, WebGPUCoordinateSystem } from 'three/webgpu'
 import { isLateVehiclePart, vehiclePartsAsked, vehiclePartsWait, vehiclesSeen } from '../../src/core/lateVehicleParts'
+import { droppedShaders } from '../../src/core/unseenShaders'
+import { startupReportLines } from '../../src/core/diagnostics'
 import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
 import { SkyEnvironmentMap } from '../../src/world/sky/SkyEnvironmentMap'
 import { Ripples } from '../../src/world/water/ripples'
@@ -120,6 +123,70 @@ it('holds back other vehicles\' own parts, asks for them last with the side they
   await wait
   expect(vehiclePartsWait('cyber')).toBeNull()
   expect(batch.askHeld(), 'each asked for once').toEqual([])
+})
+
+/** Three's bookkeeping of who shares a pipeline: thrown away means no bindings, and an entry that exists is never asked for twice. */
+function threeLike() {
+  interface Drawn { scene: object; object: object; geometry: object; material: { name: string; side: number }; pipeline: object; bindings: boolean; dispose(): void }
+  const scene = {}, drawn = new Set<Drawn>(), entries = new Map<string, object>(), built: string[] = [], broken = new Set<string>()
+  const create = (item: Drawn, pending: Promise<void>[] | null) => {
+    if (!item.bindings) throw new TypeError("Cannot destructure property 'layoutGPU' of undefined")
+    if (broken.has(item.material.name)) throw new Error('the driver said no')
+    built.push(item.material.name); pending?.push(Promise.resolve())
+  }
+  const backend = { device: {}, createRenderPipeline: create, draw: vi.fn() }
+  const batch = CoveredPipelines.forRenderer({ backend, _objects: { _renderObjects: drawn }, _nodes: { nodeFrame: { frameId: 0 } } } as unknown as WebGPURenderer, scene)!
+  const draw = (name: string, key = name): Drawn => {
+    const known = entries.get(key), item: Drawn = { scene, object: {}, geometry: {}, material: { name, side: FrontSide }, pipeline: known ?? {}, bindings: true, dispose() {
+      item.bindings = false; drawn.delete(item)
+      if (![...drawn].some(other => other.pipeline === item.pipeline)) entries.delete(key)
+    } }
+    drawn.add(item)
+    if (!known) { entries.set(key, item.pipeline); backend.createRenderPipeline(item, null) }
+    return item
+  }
+  return { batch, built, broken, draw }
+}
+const cyberGlass = 'cyber-glass showroom 2', reyHead = 'rey-sculpt-head showroom 2'
+
+it('asks for a held shader whose first wearer three has thrown away, and never ends an entry over it (#1477)', () => {
+  const { batch, built, draw } = threeLike(), before = droppedShaders.length
+  batch.hold = name => isLateVehiclePart(name, new Set(['buggy']))
+  batch.run(true, () => {
+    // Another graphics level replaces the glass: the new one has a pipeline of its own.
+    draw(cyberGlass, 'level 4').dispose(); draw(cyberGlass, 'level 3')
+    // Two heads share one pipeline and the first goes: three would never ask for it again.
+    const head = draw(reyHead); draw(reyHead); head.dispose()
+  })
+  expect(built).toEqual([])
+  const asked = batch.askHeld()
+  expect(built, 'each once').toEqual([cyberGlass, reyHead])
+  expect(asked.map(part => part.material)).toEqual([cyberGlass, reyHead])
+  expect(droppedShaders.slice(before), 'the first glass, which nobody wears').toEqual([cyberGlass])
+})
+
+it('finds in the installed three the private list it looks for living wearers in (#1477)', () => {
+  const read = (file: string) => readFileSync(new URL(`../../node_modules/three/src/renderers/common/${file}`, import.meta.url), 'utf8')
+  // Without it every held request goes through its first wearer again, and one that is gone leaves its shader unbuilt.
+  expect(read('Renderer.js')).toContain('this._objects = new RenderObjects(')
+  for (const line of ['this._renderObjects = new Set()', 'this._renderObjects.add( renderObject )', 'this._renderObjects.delete( renderObject )']) expect(read('RenderObjects.js')).toContain(line)
+})
+
+it('lets one failing request neither stop the others nor stay invisible (#1477)', async () => {
+  const { batch, built, broken, draw } = threeLike(), warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    batch.hold = name => isLateVehiclePart(name, new Set(['buggy']))
+    batch.run(true, () => { draw(cyberGlass); draw(reyHead) })
+    batch.needsConfirmation = false
+    broken.add(cyberGlass)
+    expect(batch.askHeld().map(part => part.material)).toEqual([reyHead])
+    expect(warn).toHaveBeenCalledWith('Late shader request failed', cyberGlass, expect.any(Error))
+    expect(startupReportLines()).toContain('Late shader request failed x1')
+    expect([await batch.ready(), batch.needsConfirmation], 'the entry goes on and draws once more').toEqual([true, true])
+    broken.clear()
+    draw(cyberGlass)
+    expect(built, 'asked for anew when next drawn').toEqual([reyHead, cyberGlass])
+  } finally { warn.mockRestore() }
 })
 
 it('holds back only the instanced one of two shaders under one material name (#1477)', async () => {
