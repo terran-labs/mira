@@ -72,7 +72,7 @@ import { Game } from './core/Game'
 import { createNoticeAction } from './core/noticeAction'
 import { showStartFailure, startupTiming } from './core/diagnostics'
 import { canCreateWebGL2, startFailure } from './core/graphicsSupport'
-import { botColors, closePreconnectedSocket, loadSavedPublicSeat, net, preconnectRoom, ROOM_FULL_STATUS, startNetworking } from './net'
+import { botColors, closePreconnectedSocket, forgetPublicSeat, loadSavedPublicSeat, net, preconnectRoom, ROOM_FULL_STATUS, startNetworking } from './net'
 import { floeAuthority } from './net/floeSync'
 import { mountWhaleSharks } from './world/water/whaleSharks/mount'
 import { floeStartSteps, mountFloes, type FloeWorld } from './world/terrain/floes/mount'
@@ -1339,7 +1339,7 @@ async function main(): Promise<void> {
     publicPreviews: () => {
       const room = joinedRoom ?? saved?.room
       if (!room || !(isDefaultRoom(room) || exactPublicRoom(room))) return undefined
-      return archSeats ??= new ArchSeats(previews, loadSavedPublicSeat)
+      return archSeats ??= new ArchSeats(previews, loadSavedPublicSeat, forgetPublicSeat)
     },
     hour: archHourNow,
     prepare: destination => archTransit?.prepare(destination),
@@ -1409,7 +1409,7 @@ async function main(): Promise<void> {
       sessionNetwork.announceArchPose()
       // Before the room and the world change: the seed this room truly holds.
       const leaving = sessionNetwork.actualRoomName ?? joinedRoom
-      if (leaving) archSeats?.remember(currentPlanet().id, leaving, { seed: worldSeed.value, nameSeed: worldNameSeed.value })
+      if (leaving) archSeats?.remember(currentPlanet().id, leaving, { seed: worldSeed.value, nameSeed: worldNameSeed.value }, roomHumans())
       archHome = archHomeNow()
       if (archHome?.recipe === currentPlanet().id) archHomeDay = { hour: sunTimeOfDay.value, epoch: sunDayEpoch.value, length: effectiveDayLength() }
       joinedRoom = room

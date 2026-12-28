@@ -42,6 +42,7 @@ export class ArchPreviews {
     this.near = near
     if (near) {
       // A manually selected return seat can expire before the directory does.
+      // If both rooms emptied in the same 15 seconds, an unknown first planet can still differ at welcome.
       this.select(this.recipe)
     }
   }

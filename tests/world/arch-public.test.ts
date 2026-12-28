@@ -17,7 +17,7 @@ it('shows and requests the same numbered public planet on a return, including a 
     let saved: string | null = manual ? null : second
     const previews = new PublicPreviews(() => ({ ...first }))
     const seats = new ArchSeats(previews, () => saved)
-    if (manual) seats.remember('ice', second, home)
+    if (manual) seats.remember('ice', second, home, 1)
     const shown: ArchDestination[] = []
     const view = new ArchPreviews(seats, planet => shown.push(planet), async (_signal, recipe, seat): Promise<PublicRoomAvailability> => ({
       version: 1, kind: 'availability', recipeId: 'ice', generatedAt: Date.now(), ttlMs: 1000,
@@ -39,6 +39,27 @@ it('shows and requests the same numbered public planet on a return, including a 
   }
 })
 
+it('shows and requests the first planet immediately when the last driver leaves room two', () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('location', new URL('https://mira.cc/'))
+  const base = 'public-ice', second = base + '#2'
+  const first = { seed: 11, nameSeed: 12 }, home = { seed: 21, nameSeed: 22 }
+  let saved: string | null = second
+  const seats = new ArchSeats(new PublicPreviews(), () => saved, () => { saved = null })
+  seats.remember('ice', base, first, 0)
+  seats.remember('ice', second, home, 0)
+  const shown: ArchDestination[] = []
+  // The driver turns back before a directory answer can arrive.
+  const view = new ArchPreviews(seats, planet => shown.push(planet), () => new Promise<PublicRoomSummary>(() => {}))
+  view.select('ice')
+  const pictured = shown.at(-1)!
+  expect(pictured).toEqual({ recipe: 'ice', ...first, preferredRoom: base })
+  expect(new URL(roomWsUrl(base, pictured.preferredRoom)).searchParams.get('prefer')).toBe(base)
+  view.close()
+  vi.setSystemTime(Date.now() + PUBLIC_EMPTY_MS + 1)
+  expect(seats.pick(base).room).toBe(null)
+})
+
 it('shows and asks for the first free public slot when a seat is full or has emptied', async () => {
   vi.useFakeTimers()
   vi.stubGlobal('location', new URL('https://mira.cc/'))
@@ -48,7 +69,7 @@ it('shows and asks for the first free public slot when a seat is full or has emp
   ] as const) {
     const previews = new PublicPreviews(() => ({ seed: 91, nameSeed: 92 }))
     const seats = new ArchSeats(previews, () => null)
-    if (preferred) seats.remember('ice', preferred, { seed: 21, nameSeed: 22 })
+    if (preferred) seats.remember('ice', preferred, { seed: 21, nameSeed: 22 }, 1)
     const shown: ArchDestination[] = []
     const view = new ArchPreviews(seats, p => shown.push(p), async (): Promise<PublicRoomSummary> => ({
       version: 1, generatedAt: Date.now(), ttlMs: 1000,

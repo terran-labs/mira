@@ -19,12 +19,22 @@ export function publicSeat(preferred: string | null, rows: PublicRoomRow[]): num
 export class ArchSeats {
   private readonly left = new Map<string, { room: string; until: number }>()
 
-  constructor(readonly previews: PublicPreviews, private readonly saved: (base: string) => string | null) {}
+  constructor(
+    readonly previews: PublicPreviews,
+    private readonly saved: (base: string) => string | null,
+    private readonly forget?: (base: string) => void,
+  ) {}
 
-  remember(recipe: string, room: string, pair: PublicPlanetSeeds): void {
+  remember(recipe: string, room: string, pair: PublicPlanetSeeds, others: number): void {
     const base = publicRoomFor(recipe), until = Date.now() + PUBLIC_EMPTY_MS
     room = exactPublicRoom(room) ?? room
     if (room !== base && (!room.startsWith(base + '#') || createdPublicRoom(room))) return
+    if (room !== base && others === 0) {
+      // The registry will not reopen an empty overflow room. Leave the first room's own pair alone.
+      if (this.saved(base) === room) this.forget?.(base)
+      this.left.set(base, { room: base, until })
+      return
+    }
     this.left.set(base, { room, until })
     this.previews.show(room, pair, until)
   }
