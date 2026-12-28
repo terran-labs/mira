@@ -140,25 +140,31 @@ const listening = (browser, heard) => ({
     return page
   },
 })
-/** Runs in the page after a level's block: the names of what is asked for and left out, because its pipeline was refused at some time. */
+/**
+ * Runs in the page after a level's block: the names of what is asked for and left out, because its pipeline was refused at some time.
+ * three.js asks isReady for each object of a frame. A pipeline refused while it was built in the background never gets ready, so its
+ * object does not even reach backend.draw; one refused at once reaches it and is dropped there. Both pass this question.
+ */
 const leftOut = async () => {
-  let owner = window.mira.game.renderer?.backend
-  while (owner && !Object.hasOwn(owner, 'draw')) owner = Object.getPrototypeOf(owner)
-  if (typeof owner?.draw !== 'function' || typeof owner.compute !== 'function') throw Error('this build has no draw call to watch for refused pipelines')
-  const { draw, compute } = owner, names = new Set()
+  const { renderer } = window.mira.game, pipelines = renderer?._pipelines, backend = renderer?.backend
+  if (typeof pipelines?.isReady !== 'function' || typeof backend?.compute !== 'function') throw Error('this build has no place to watch for refused pipelines')
+  const { isReady } = pipelines, { compute } = backend, names = new Set(), waits = new Map(), FRAMES = 8
   let seen = 0
-  owner.draw = function (item, ...rest) {
+  pipelines.isReady = function (item) {
     seen++
-    if (this.get(item.pipeline).error) names.add(item.object?.name || item.material?.name || 'an unnamed object')
-    return draw.call(this, item, ...rest)
+    const pipeline = this.get(item).pipeline, ready = isReady.call(this, item), name = item.object?.name || item.material?.name || 'an unnamed object'
+    if (pipeline && backend.get(pipeline).error) names.add(name)
+    // Wanted in every frame and never ready, with no refusal to blame: why is not known, but it is not drawn.
+    else if (!ready) { waits.set(item, (waits.get(item) ?? 0) + 1); if (waits.get(item) === FRAMES) names.add(`${name} (never ready)`) }
+    return ready
   }
-  owner.compute = function (group, node, bindings, pipeline, ...rest) {
+  backend.compute = function (group, node, bindings, pipeline, ...rest) {
     if (this.get(pipeline).error) names.add(node?.name || 'an unnamed compute step')
     return compute.call(this, group, node, bindings, pipeline, ...rest)
   }
-  try { for (let i = 0; i < 8; i++) await new Promise((next) => requestAnimationFrame(next)) } finally { owner.draw = draw; owner.compute = compute }
-  // Not one draw in all those frames: the watch stood in the wrong place, and "nothing is missing" would be a guess.
-  if (!seen) throw Error('no draw was seen, so what is left out is not known')
+  try { for (let i = 0; i < FRAMES; i++) await new Promise((next) => requestAnimationFrame(next)) } finally { pipelines.isReady = isReady; backend.compute = compute }
+  // Not one object in all those frames: the watch stood in the wrong place, and "nothing is missing" would be a guess.
+  if (!seen) throw Error('no object was seen, so what is left out is not known')
   return [...names]
 }
 const METRICS = { gpu: 'gpu', script: 'script', total: 'full' }
