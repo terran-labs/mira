@@ -51,6 +51,8 @@ const twigs: TwigEdges = {
   sprays: map,
   tiles: pictured.map(v => v.twig),
   strength: () => 1,
+  shade: () => 0.8,
+  fill: () => 1,
 }
 
 describe('conifer LOD handover continuity (#1109) and twig-edge shader budgets (#1256)', () => {
