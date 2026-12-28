@@ -1613,7 +1613,8 @@ export class ProceduralTerrain implements Terrain {
   private iceX = NaN
   private iceZ = NaN
   private iceSea = NaN
-  private iceDirty = true
+  /** Points a side of the grid it was built on; 0 before there is any. */
+  private iceGrid = 0
   /** The ice sheet's top on solid ice, or -Infinity when the sea is open. */
   private iceTop = -Infinity
   /** Open leads in the frozen sea (#892): the plan, and the ice top on the terrain's grid (null with no leads, when the ice is the flat slab). */
@@ -1656,7 +1657,8 @@ export class ProceduralTerrain implements Terrain {
     this.syncLeads(frozen)
     const sea = frozen ? seaLevel() : NaN
     const tops = this.leads.tops, plannedAt = tops ? this.leads.plan.sea : null
-    if (!this.iceDirty && frozen === this.iceFrozen && tops === this.iceBuiltTops && (!frozen || (this.colliderX === this.iceX && this.colliderZ === this.iceZ))) {
+    // Nothing else goes into it: a stroke that cut none of it afresh (LeadKeeper.tops) leaves it as solid as it was (#1504).
+    if (this.iceGrid === this.data.resolution && frozen === this.iceFrozen && tops === this.iceBuiltTops && (!frozen || (this.colliderX === this.iceX && this.colliderZ === this.iceZ))) {
       if (!frozen || sea === this.iceSea) return
       // Only the sea moved (a glide): the same ice, carried with it. What sleeps on it has to feel it go.
       if (this.ice.length) {
@@ -1666,7 +1668,7 @@ export class ProceduralTerrain implements Terrain {
         return
       }
     }
-    this.iceDirty = false
+    this.iceGrid = this.data.resolution
     this.iceFrozen = frozen
     this.iceBuiltTops = tops
     this.iceX = this.colliderX; this.iceZ = this.colliderZ; this.iceSea = sea
@@ -2258,7 +2260,7 @@ export class ProceduralTerrain implements Terrain {
     this.mapHold = !reshaping ? -1 : this.mapHold < 0 ? this.version : this.mapHold
     this.version++
     // After the version moves on, or the leads would be planned again at the next step.
-    this.iceDirty = true; this.syncIce()
+    this.syncIce()
     console.info(`terrain regenerated: seed ${this.seed}, ${this.lastGenerateMs.toFixed(0)} ms${ready ? ' off the main thread' : ''}`)
     // Its listeners are told, with the ground it replaced (regeneratedByReshape, groundRiseAt).
     this.byReshape = reshaping
