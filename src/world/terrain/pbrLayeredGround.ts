@@ -213,9 +213,10 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
       if (bedded) copies.y.addAssign(drawn ? select(drawn, inBeds.floor().mul(5), float(0)) : inBeds.floor().mul(5))
       const betweens = turns.fract().toVar()
       // A wall is read from the sides it faces. Two sides averaged wash each other out, so the blend is
-      // narrow (the normal's eighth power, less a twentieth), and a side with almost no weight is not read.
+      // narrow (the normal's eighth power, less a quarter of the whole), and a side left with no weight is not
+      // read. The largest of three shares is a third at least, so one side always stays.
       const up2 = up.mul(up), up4 = up2.mul(up2), up8 = up4.mul(up4).toVar()
-      const cut = max(up8.div(dot(up8, vec3(1))).sub(0.05), vec3(0)).toVar()
+      const cut = max(up8.div(dot(up8, vec3(1))).sub(0.25), vec3(0)).toVar()
       const facing: GroundNode = cut.div(max(dot(cut, vec3(1)), 1e-4)).toVar()
 
       const wetOwn = look.wetDarken > 0 ? float(1).sub(wetK.mul(look.wetDarken)).toVar() : null
