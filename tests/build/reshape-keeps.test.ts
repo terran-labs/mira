@@ -361,7 +361,7 @@ describe('what a stroke changed', () => {
   })
 
   it('covers all the ground within reach of a place, also across the corner of its tile', () => {
-    for (const [x, z, reach] of [[30, 30, 6], [1, 31, 5], [-1022, 1021, 9], [16, 16, 40]]) {
+    for (const [x, z, reach] of [[30, 30, 6], [1, 31, 5], [-1022, 1021, 9], [16, 16, 40], [5, 5, 0]]) {
       const tiles = new GroundTiles(2048)
       tiles.cover(x, z, reach)
       for (let a = 0; a < 6.3; a += 0.1) for (const r of [0, 0.5, 0.99]) expect(tiles.has(x + Math.cos(a) * reach * r, z + Math.sin(a) * reach * r), `${x}, ${z}, ${reach}`).toBe(true)
