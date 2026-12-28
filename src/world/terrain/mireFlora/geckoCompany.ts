@@ -23,7 +23,7 @@ export function coat(i: number, shade = 1) {
 export interface Fan extends Spot {
   id: number; group: number; rank: number; size: number; colour: ReturnType<typeof coat>
   friends: number[]; favourite: number; style: number; phase: number
-  approach: Spot; yaw: number
+  approach: Spot; yaw: number; cushion: Spot
 }
 const distance = (a: Spot,b: Spot) => Math.hypot(a.x-b.x,a.z-b.z)
 const seats = roles.map((_,i) => bandSeat(i))
@@ -50,8 +50,8 @@ export function company(site: Circle, seed: number, index: number, patches: read
       const style = Math.floor(random()*4)
       const lead = fans[start]
       for (let t=0;t<96;t++) {
-        const a = base+(t===0 ? 0 : t*golden)
-        const r = lead ? .84+.23*random()+.34*(t/96) : 2.85+.28*random()+.013*t
+        const a = base+(rank===1 ? 1.32 : rank===2 ? -1.32 : 0)+t*golden
+        const r = lead ? .84+.23*random()+.34*(t/96) : (id===6 ? 2.69 : 2.91)+.17*random()+.013*t
         const x = (lead?.x ?? 0)+r*Math.cos(a), z = (lead?.z ?? 0)+r*Math.sin(a)
         const d = Math.hypot(x,z)
         if (d<2.53 || d>5.1) continue
@@ -60,13 +60,20 @@ export function company(site: Circle, seed: number, index: number, patches: read
         if (seats.some((s,i)=>distance(place,s)<.99*bandSize(i)+.63*size)) continue
         const yaw = Math.atan2(z,-x)+(random()-.5)*.57
         const approach = {x:-Math.cos(yaw)*size,z:Math.sin(yaw)*size}
+        // Leave each neighbour's tail room for its curl. Check the
+        // approach as well, so a latecomer never walks through a friend.
+        if (fans.some(f=>{
+          const dx=x-f.x, dz=z-f.z
+          return Math.hypot(dx+.78*approach.x,dz+.78*approach.z)<.53*size+.58*f.size ||
+            Math.hypot(dx-.78*f.approach.x,dz-.78*f.approach.z)<.58*size+.53*f.size
+        })) continue
         if (!free(place,.9*size) || !free({x:x+approach.x,z:z+approach.z},.65*size)) continue
         let favourite = Math.floor(random()*roles.length)
         if (id===3) for (const [i,s] of seats.entries()) {
           if (distance(s,place)<distance(seats[favourite],place)) favourite = i
         }
         fans.push({ id,group,rank,size,x,z,approach,yaw,style,phase:phase+rank*.31,
-          favourite,friends:[],colour:coat(dye+id,.86+random()*.32) })
+          favourite,cushion:seedSeat,friends:[],colour:coat(dye+id,.86+random()*.32) })
         break
       }
     }

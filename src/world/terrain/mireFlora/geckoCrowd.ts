@@ -121,17 +121,16 @@ export function crowdPlayers(moss: Moss, root: T.Matrix4) {
       const nod = (.5-.5*cos((f.style===1 ? PI : 2*PI)*beat+f.style*.19))*bob
       const lift = .015+.042*nod+.074*answer*affinity*bob+.078*welcome+.024*visitor
       const towards = (1-visitor)*sin(bearing(yaw,path,follow))+visitor*sin(bearing(yaw,path,car))
-      const turn = (.68*towards+.44*path.look)*(1-greet)
+      const turn = (.68*towards+.44*path.look)*(1-greet)*(1-ride)*(1-petal)*(f.id===8 ? .12 : 1)
       const actor = pose(turn,f.feet,fade,sway,lift)
       if (!actor) break
       const body = actor.root
       body.userData.dye.copy(f.colour)
-      body.userData.level = Math.max(1,body.userData.level)
       actor.neck.rotation.z += .25*nod+.18*welcome+.24*visitor+.14*greet-.18*(1-path.tap)
       actor.skull.rotation.x = (.3*visitor+.17*greet)*Math.sign(cross)
-      actor.skull.rotation.z += .14*answer*bob
+      actor.skull.rotation.z += .14*answer*bob-(f.id===8 ? .26 : 0)
       if (f.style===2) actor.skull.rotation.x += .28*nod
-      if (f.style===3) body.position.y += .062*f.size*dance*nod**4
+      if (f.style===3 && f.id!==0) body.position.y += .062*f.size*dance*nod**4
       actor.sac.scale.setScalar(1+.31*welcome+.07*sin(phase))
       actor.petal.scale.setScalar(Math.max(.001,Math.min(1,petal*5)))
       actor.petal.rotation.x = sin(phase)*.26
@@ -146,7 +145,7 @@ export function crowdPlayers(moss: Moss, root: T.Matrix4) {
       }
       if (f.id===0) back = actor
       if (ride && back) {
-        point.set(-.10,.33+.036*pulse.bass,0).multiply(back.root.scale).applyQuaternion(back.root.quaternion).add(back.root.position)
+        point.set(-.10,.325+.014*pulse.bass,0).multiply(back.root.scale).applyQuaternion(back.root.quaternion).add(back.root.position)
         point.y += (back.hips.position.y-.159)*back.root.scale.x
         body.position.x += (point.x-body.position.x)*ride
         body.position.z += (point.z-body.position.z)*ride

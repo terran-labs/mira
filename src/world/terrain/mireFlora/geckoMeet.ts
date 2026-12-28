@@ -23,6 +23,6 @@ export function geckoVisit({ data, grove, sampler }: WorldFaunaContext) {
     if (!site) return
     const {x,y,z} = site
     return { x,y,z,hx:0,hz:1,tall:.62,keep:6.8,lensUp:2.55,lensDistance:5.25,
-      fixedLens:true,within:8,about:()=>({home:x,hour:22,way:[{x,z}]}) }
+      fixedLens:true,within:8,about:()=>({home:x,hour:22,parkAcross:true,way:[{x,z}]}) }
   }
 }

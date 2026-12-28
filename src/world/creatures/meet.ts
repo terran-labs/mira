@@ -106,6 +106,8 @@ export interface MeetAbout {
   home: number
   /** The hour by that sun a visit opens at when the link names none, where it is best seen at one. */
   hour?: number
+  /** Park across the line of sight to keep a night visitor's beams off the subject. */
+  parkAcross?: boolean
   /** Where the family walks in the next while (`planWay`): no start is put on it. */
   way: readonly { x: number; z: number }[]
   camp?: MeetCamp
@@ -1267,8 +1269,14 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
   const here = ask(now)
   if (!here) return undefined
   const about = here.about?.(), camp = about?.camp, home = about?.home ?? here.x, hour = about?.hour, underwater = here.underwater === true
+  function parkHeading(spot: MeetSpot, across = false) {
+    if (!across || !spot.pose) return spot.heading
+    const dx = spot.pose.x-spot.x, dz = spot.pose.z-spot.z
+    const side = dx*Math.cos(spot.heading)-dz*Math.sin(spot.heading)
+    return spot.heading + (side>0 ? 1 : -1)*Math.PI/2
+  }
   const reply = (at: Place, spot: MeetSpot, note: string, follow?: string, its = about, row = besideStart(spot, at, here.keep ?? MEET_BIG, ground, its, underwater)): MeetStart => ({
-    animal: { x: at.x, y: at.y, z: at.z }, home: its?.home ?? home, hour, position: new Vector3(spot.x, spot.y, spot.z), heading: spot.heading, look: spot.look,
+    animal: { x: at.x, y: at.y, z: at.z }, home: its?.home ?? home, hour, position: new Vector3(spot.x, spot.y, spot.z), heading: parkHeading(spot,its?.parkAcross), look: spot.look,
     ...(spot.pose ? { pose: spot.pose, follow } : {}), note, beside: row,
   })
   const near = (d: number) => ground.size ? wrapCoord(d, ground.size) : d

@@ -83,17 +83,23 @@ export function visit(f: Fan, friend: Fan | undefined, clock: DanceTime) {
     yaw += Math.atan2(sin(turn),cos(turn))*ride
   }
   if (petal) {
-    const star = seats[f.favourite], d = Math.hypot(star.x-x,star.z-z)
-    const step = petal*max(0,1-1.08/d)
-    yaw += bearing(yaw,{x,z},star)*petal
-    x += (star.x-x)*step
-    z += (star.z-z)*step
+    const star = seats[f.favourite]
+    const side = (x*star.z-z*star.x)>0 ? 1 : -1
+    // Walk around the tail, ending alongside the cheek.
+    const across = side*(.85+.25*sin(PI*petal))
+    x += (star.x*.95-cos(star.a)*across-x)*petal
+    z += (star.z*.95-sin(star.a)*across-z)*petal
+    yaw += bearing(yaw,{x,z},{x:.69*star.x,z:.69*star.z})*petal
   }
   if (friend && (f.id===6 || f.id===7)) {
-    const d = Math.hypot(friend.x-x,friend.z-z)
-    const step = clock.share*max(0,1-.53*(friend.size+f.size)/d)*.5
-    x += (friend.x-x)*step
-    z += (friend.z-z)*step
+    const adult = f.id===6 ? f : friend
+    const young = f.id===7 ? f : friend
+    const sign = Math.sign((young.x-adult.x)*sin(adult.yaw)+(young.z-adult.z)*cos(adult.yaw)) || 1
+    const offset = sign*(f.id===6 ? -.19 : .32)
+    const seat = Math.hypot(adult.x-f.cushion.x,adult.z-f.cushion.z)<.54 ? f.cushion : adult
+    x += (seat.x+sin(adult.yaw)*offset-x)*clock.share
+    z += (seat.z+cos(adult.yaw)*offset-z)*clock.share
+    yaw += Math.atan2(sin(adult.yaw-yaw),cos(adult.yaw-yaw))*clock.share
   }
   return { x,z,yaw,ride,petal,...mood }
 }

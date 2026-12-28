@@ -201,7 +201,8 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
     body.userData.afloat = solo
     root.decompose(body.position, body.quaternion, body.scale)
     const d = Math.hypot(eye.x-body.position.x,eye.y-body.position.y,eye.z-body.position.z)/body.scale.x
-    body.userData.level = d < (mobile ? 3.5 : 6) ? 0 : d < 10 ? 1 : 2
+    const near = fan ? (mobile ? 2.65 : 4.3) : (mobile ? 3.5 : 6)
+    body.userData.level = d < near ? 0 : d < (fan && mobile ? 7.5 : 10) ? 1 : 2
     const role = roles[i], hit = solo ? 0 : beat[role]
     const singer = !solo && isBelly(role)
     const fill = singer ? beat.belly[role] : 0
