@@ -186,7 +186,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'sky.nightGlowPlanetshine': 'How much light from neighbouring worlds and moons adds to the night-side glow. A big, brightly lit neighbour above the horizon brightens and tints its side of the planet\'s edge. 0 leaves only the air\'s own glow and starlight.',
   'terrain.volcanicAccentBands': 'On Volcanic worlds, draws iron oxide along broken seams in the rock beds at 1. Set it to 0 for broad patches on steep faces.',
   'hover.maglevFeel': 'How expressively the hovercraft pitches and rolls under throttle, braking, steering and Q/E side thrust as its repulsor pads and thrusters pull the hull around. 0 restores the flatter turn-lean feel.',
-  'rey.railGrind': 'An experiment, off by default. With it on, Rey\'s hoverboard catches a space base\'s guard rail when it comes down onto one at speed and slides along it. Hop, carve hard or slow down to leave the rail.',
+  'rey.railGrind': 'Land along a space base guard rail at speed to grind it on the hoverboard. Steer, hop or slow down to leave the rail.',
   'rey.maglevFeel': 'How expressively Rey\'s energy hoverboard pitches and banks into carving, braking, Q/E edge-cuts and wakeboard pulls using the shared maglev attitude model.',
   'omega.crabFast': 'How much of the Q and E Crab Walk angle remains at 30 m/s and above. Set it to 1 for the full angle at any speed or 0 to fade it out.',
   'omega.airRoll': 'Continuous cooperative midair roll control when holding steer with throttle or reverse, with extra recovery leverage toward level and zero hands-off auto-levelling. 0 keeps legacy steer-rate precession.',

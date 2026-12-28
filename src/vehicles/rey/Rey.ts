@@ -169,7 +169,13 @@ export class Rey extends Vehicle {
   private readonly grind = newGrindState()
   private readonly grindInput: GrindInput = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, mass: 1, gravity: 9.81, dt: 0, jump: false, steer: 0 }
   /** True while a base rail carries the hoverboard (#880). For effects, traces and tests. */
-  railGrinding = false
+  get railGrinding(): boolean { return this.grind.rail !== null }
+  private readonly grindPoint = new THREE.Vector3()
+  private grindBlend = 0
+  private grindTurn = 0
+  override get railContact(): THREE.Vector3 | undefined {
+    return this.railGrinding ? this.grindPoint : undefined
+  }
   private prevJumpHeld = false
   private groundedNow = false
   private lastClearance = 0
@@ -473,6 +479,7 @@ export class Rey extends Vehicle {
   protected override applyForces(dt: number): void {
     const kinematic = this.stepPreReady ? this.stepKinematic : this.body.isKinematic()
     if (kinematic || this.zorbed) {
+      this.resetGrind()
       resetAirGyroState(this.boardArming)
       if (this.zorbed) {
         this.boardActive = false
@@ -544,7 +551,15 @@ export class Rey extends Vehicle {
 
     // Copy the centre sample before the four suspension probes reuse the sampler.
     const { liquidY, isLiquid, nx, ny, nz, surfaceVy } = gnd
-    const supportCount = this.boardActive ? this.applyBoardSupport(dt, m, g, p, v, w, surfaceY - gnd.surfaceY) : 0
+    const jumpHeld = this.input.brakes || this.input.z > 0.25
+    const jumpPressed = jumpHeld && !this.prevJumpHeld
+    this.prevJumpHeld = jumpHeld
+    if (this.input.special && !this.isWakeboarding && this.tmpUp.y > 0.7 && reyRailGrind.value >= 1) {
+      this.stepRailGrind(dt, m, g, p, v, w, fx, fz, jumpPressed)
+    } else this.resetGrind()
+
+    // A rail replaces the four pads. Stacking their lift would throw Rey off the lip.
+    const supportCount = this.railGrinding ? 1 : this.boardActive ? this.applyBoardSupport(dt, m, g, p, v, w, surfaceY - gnd.surfaceY) : 0
     const footY = p.y - REY_REST_HEIGHT
     const clearance = footY - surfaceY
     this.lastClearance = Math.max(0, clearance)
@@ -560,7 +575,7 @@ export class Rey extends Vehicle {
 
     // --- 1. Automatic Hoverboard Maglev Landing Cushion on tall drops / precipice glides (over solid terrain) ---
     const fromGlide = this.glideBlend > 0.08 || this.wasGlidingTimer > 0
-    const cushion = !isLiquid
+    const cushion = !isLiquid && !this.railGrinding
       ? computeMaglevLandingCushion(clearance, v.y, g, reyMaglevCushion.value, fromGlide)
       : { active: false, upwardAccel: 0, flare: 0 }
     if (cushion.active) {
@@ -591,13 +606,6 @@ export class Rey extends Vehicle {
       this.writer.applyImpulse(this.tmpImpulse, true)
     }
 
-    // --- 3. Jump / Ollie rising edge (`Shift` or `R`) ---
-    const jumpHeld = this.input.brakes || this.input.z > 0.25
-    const jumpPressed = jumpHeld && !this.prevJumpHeld
-    this.prevJumpHeld = jumpHeld
-    if (this.boardActive && reyRailGrind.value >= 1) this.stepRailGrind(dt, m, g, p, v, jumpPressed)
-    else if (this.railGrinding || this.grind.rail) { this.railGrinding = false; this.grind.rail = null }
-
     const forwardVel = v.x * fx + v.z * fz
     const lateralVel = v.x * rx + v.z * rz
     const inDeepLiquid = Number.isFinite(liquidY) && liquidY > p.y - 0.55
@@ -609,7 +617,7 @@ export class Rey extends Vehicle {
     // --- 4. Locomotion: On-Foot vs Energy Hoverboard ---
     if (!this.boardActive) {
       this.stepOnFoot(dt, m, g, fx, fz, rx, rz, nx, ny, nz, v, forwardVel, lateralVel, liquidY, inDeepLiquid, jumpPressed)
-    } else {
+    } else if (!this.railGrinding) {
       this.stepHoverboard(dt, m, g, fx, fz, rx, rz, v, w, forwardVel, lateralVel, clearance, isLiquid, nx, ny, nz, surfaceVy, wakeRamp, jumpPressed)
     }
 
@@ -700,37 +708,54 @@ export class Rey extends Vehicle {
     this.writer.applyImpulse(this.tmpImpulse, true)
   }
 
-  /**
-   * The rail grind experiment (#880). Pushes only: the rail guides and carries the board with
-   * capped impulses and never sets its position or speed (railGrind.ts).
-   */
+  private resetGrind(): void {
+    this.grind.rail = this.grind.released = null
+    this.grind.cooldown = this.grindTurn = 0
+  }
+
   private stepRailGrind(
     dt: number, mass: number, gravity: number,
-    p: { x: number; y: number; z: number }, v: { x: number; y: number; z: number }, jump: boolean,
+    p: { x: number; y: number; z: number }, v: { x: number; y: number; z: number },
+    w: { x: number; y: number; z: number }, fx: number, fz: number, jump: boolean,
   ): void {
     const rails = this.terrain.railsNear?.(p.x, p.z, 4)
-    if (!rails || rails.length === 0) { this.railGrinding = false; this.grind.rail = null; return }
+    if (!rails?.length) { this.resetGrind(); return }
     const q = this.grindInput
     q.x = p.x; q.y = p.y + REY_BOARD_Y; q.z = p.z
     q.vx = v.x; q.vy = v.y; q.vz = v.z
     q.mass = mass; q.gravity = gravity; q.dt = dt
-    q.jump = jump; q.steer = this.input.x
+    q.jump = jump
+    q.steer = Math.abs(this.input.x) >= Math.abs(this.input.w) ? this.input.x : this.input.w
     const step = stepGrind(this.grind, rails, q)
-    this.railGrinding = step.active
-    if (step.hopped && this.jumpCooldown <= 0) {
-      // Hopping off a rail is an ollie from it. The board is not on the ground, so the usual one does not fire.
-      this.tmpImpulse.x = 0
-      this.tmpImpulse.y = mass * Math.max(0, reyHoverOllie.value * 0.7 - Math.max(0, v.y))
-      this.tmpImpulse.z = 0
-      this.writer.applyImpulse(this.tmpImpulse, true)
-      this.jumpCooldown = 0.34
-      this.crouchPulse = 0.85
+    if (!step.active) {
+      // A short edge push clears the rail even when neither pad has found the deck yet.
+      // Use the regular ollie pop once, including on the first tick after contact.
+      if (step.hopped || step.carve) {
+        const kick = step.carve * mass * 2.6
+        this.tmpImpulse.x = -fz * kick
+        this.tmpImpulse.z = fx * kick
+        this.tmpImpulse.y = step.hopped ? mass * Math.max(0, reyHoverOllie.value - Math.max(0, v.y)) : 0
+        this.writer.applyImpulse(this.tmpImpulse, true)
+        if (step.hopped) {
+          this.jumpCooldown = 0.34
+          this.crouchPulse = 0.85
+        }
+      }
+      return
     }
-    if (!step.active) return
+    this.grindPoint.set(step.x, step.y, step.z)
     this.tmpImpulse.x = step.ix
     this.tmpImpulse.y = step.iy
     this.tmpImpulse.z = step.iz
     this.writer.applyImpulse(this.tmpImpulse, true)
+
+    // Follow the bend through the board's normal yaw torque. A rider entering
+    // backwards can keep riding switch without being spun through half a turn.
+    const facing = fx * step.tx + fz * step.tz < 0 ? -1 : 1
+    const error = (fz * step.tx - fx * step.tz) * facing
+    const yaw = Math.max(-2.4, Math.min(2.4, error * 9))
+    this.grindTurn = -yaw * 0.4
+    this.applyHoverboardMaglevAttitude(gravity, yaw, 0, 0, 0, this.grindTurn, 0, 0, 0, 1, 0, w)
   }
 
   /** Four independent deck contacts distribute lift across crests, shorelines and rails. */
@@ -1150,6 +1175,9 @@ export class Rey extends Vehicle {
 
     // Remote Rey copies derive hoverboard state cleanly from replicated `input.special`.
     const showBoard = !this.zorbed && (this.isLocal ? this.boardActive : this.input.special || this.maglevFlare > 0.05)
+    // Load the knees and counterbalance with the arms via the existing board pose.
+    const grinding = showBoard && this.isLocal && this.railGrinding
+    this.grindBlend += (Number(grinding) - this.grindBlend) * (1 - Math.exp(-14 * dt))
     const renderedBank = -Math.asin(Math.max(-1, Math.min(1, this.tmpRight.set(1, 0, 0).applyQuaternion(this.object.quaternion).y)))
     this.hoverboard.update(dt, showBoard, horizSpd, Math.max(-1, Math.min(1, this.input.x + this.input.w * 0.45)), this.maglevFlare)
     this.shieldVisual.update(dt, this.shieldReachVisual)
@@ -1167,7 +1195,7 @@ export class Rey extends Vehicle {
       forwardSpeed: fwdSpd,
       lateralSpeed: latSpd,
       verticalSpeed: v.y,
-      steer: this.input.x,
+      steer: grinding ? this.grindTurn : this.input.x,
       grounded: this.isLocal
         ? this.groundedNow
         : Math.abs(v.y) < 1.8 && (showBoard || !near || this.footProbe(x, z, y, this.remoteContact)),
@@ -1177,7 +1205,7 @@ export class Rey extends Vehicle {
       towed: this.towTimer > 0,
       towDirection: this.towDir,
       waving: this.waving && !this.zorbed,
-      crouch: this.crouchPulse,
+      crouch: showBoard ? Math.max(this.crouchPulse, this.grindBlend * 0.75) : this.crouchPulse,
       boardActive: showBoard,
       physicalBank: true,
       // Remote silhouettes do not need collision queries for each boot.
@@ -1197,6 +1225,7 @@ export class Rey extends Vehicle {
   }
 
   protected override onShiftBy(dx: number, dz: number): void {
+    if (this.railGrinding) { this.grindPoint.x += dx; this.grindPoint.z += dz }
     if (this.towTimer > 0) {
       this.towCraftPos.x += dx
       this.towCraftPos.z += dz
@@ -1204,6 +1233,8 @@ export class Rey extends Vehicle {
   }
 
   protected override onTeleportPose(_linvel: THREE.Vector3): void {
+    this.resetGrind()
+    this.grindBlend = 0
     resetAirGyroState(this.boardArming)
     this.resetMotion = true
     this.towTimer = 0
@@ -1214,6 +1245,8 @@ export class Rey extends Vehicle {
   override resetForWorld(): void {
     this.onBoardingReset?.()
     super.resetForWorld()
+    this.resetGrind()
+    this.grindBlend = 0
     resetAirGyroState(this.boardArming)
     this.resetMotion = true
     this.boardActive = false

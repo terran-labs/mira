@@ -1,25 +1,33 @@
 /**
- * The hoverboard rail grind experiment (issue 880) moves a rider by pushes only.
+ * The hoverboard rail grind (issue 880) moves a rider by pushes only.
  *
  * Bugs these catch: a rail that yanks a passing rider sideways or down onto it, a rider who
- * cannot get off a rail, a rail that throws a non-finite push, the experiment doing anything
+ * cannot get off a rail, a rail that throws a non-finite push, the board grinding
  * while its setting is off, and a base that reports rails somewhere other than where its guards
  * were built.
  *
  * The step is integrated here as a point mass under gravity, the same pushes the game applies.
  * Speeds and distances are not held to numbers: those are tuned by feel.
  */
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { Vector3 } from 'three/webgpu'
+import { defaultForChannel, params } from '../../shared/params'
+import { FIXED_DT, initPhysics } from '../../src/core/physics'
+import { Rey } from '../../src/vehicles/rey/Rey'
+import { REY_BOARD_Y } from '../../src/vehicles/rey/boardContact'
+import { harness } from './harness'
 import {
   GRIND_CAPTURE, GRIND_COOLDOWN, GRIND_HOLD, GRIND_SIDE_LIMIT,
   nearestOnRail, newGrindState, stepGrind, type GrindInput, type RailLine,
 } from '../../src/vehicles/rey/railGrind'
 import { reyRailGrind } from '../../src/vehicles/rey/params'
-import { buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
+import { attachSpaceBaseCollider, buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
 import { generateBaseArchetype } from '../../src/world/architecture/archetypes'
 import { BASE_ARCHETYPE_IDS } from '../../src/world/architecture/grammar'
 
-const G = 9.81, DT = 1 / 60, MASS = 80
+beforeAll(initPhysics)
+
+const G = 9.81, DT = FIXED_DT, MASS = 80
 
 /** A square loop 20 m on a side with its top at 5 m, and a straight open rail beside it. */
 const loop: RailLine = { points: new Float32Array([0, 5, 0, 20, 5, 0, 20, 5, 20, 0, 5, 20]), closed: true }
@@ -46,8 +54,104 @@ function run(body: Body, rails: readonly RailLine[], seconds: number, each?: (q:
 }
 
 describe('hoverboard rail grind (#880)', () => {
-  it('is off unless the experiment is switched on, on every channel', () => {
-    expect(reyRailGrind.def.default).toBe(0)
+  it('enables the same ride on beta and production', () => {
+    expect(defaultForChannel(reyRailGrind.def, 'beta')).toBe(1)
+    expect(defaultForChannel(reyRailGrind.def, 'production')).toBe(1)
+  })
+
+  it('only queries rails with a deployed, enabled board', () => {
+    const h = harness()
+    const query = h.terrain.railsNear = vi.fn(() => [straight])
+    const rey = new Rey(h.game, h.terrain, new Vector3(40, 5.5 - REY_BOARD_Y, 20))
+    try {
+      rey.body.setLinvel({ x: 0, y: -1, z: -9 }, true)
+      h.step(rey)
+      params.set(reyRailGrind.def.id, 0)
+      h.game.input.state.special = true
+      h.step(rey)
+      expect(query).not.toHaveBeenCalled()
+      params.set(reyRailGrind.def.id, 1)
+      h.step(rey)
+      expect(rey.railGrinding).toBe(true)
+      params.set(reyRailGrind.def.id, 0)
+      h.step(rey)
+      expect(rey.railContact).toBeUndefined()
+    } finally {
+      params.set(reyRailGrind.def.id, reyRailGrind.def.default)
+      rey.dispose()
+      h.world.free()
+    }
+  })
+
+  it.each(['left', 'right', 'edge', 'hop'] as const)('releases on the first input tick for %s without moving the body by hand', action => {
+    const h = harness()
+    h.terrain.railsNear = () => [straight]
+    const rey = new Rey(h.game, h.terrain, new Vector3(40, 5.4 - REY_BOARD_Y, 24))
+    try {
+      const input = h.game.input.state
+      input.special = true
+      rey.body.setLinvel({ x: 0, y: -1, z: -9 }, true)
+      const writes = [vi.spyOn(rey.body, 'setTranslation'), vi.spyOn(rey.body, 'setRotation'),
+        vi.spyOn(rey.body, 'setLinvel'), vi.spyOn(rey, 'teleport')]
+      h.step(rey, 5)
+      expect(rey.railGrinding).toBe(true)
+      if (action === 'hop') input.brakes = true
+      else if (action === 'edge') input.w = 1
+      else input.x = action === 'left' ? -0.4 : 0.4
+      h.step(rey)
+      expect(rey.railGrinding).toBe(false)
+      for (const write of writes) expect(write).not.toHaveBeenCalled()
+      const v = rey.body.linvel()
+      if (action === 'hop') expect(v.y).toBeGreaterThan(0)
+      else expect(v.x * (action === 'left' ? -1 : 1)).toBeGreaterThan(0)
+      input.brakes = false
+      input.x = input.w = 0
+      h.step(rey, Math.ceil(GRIND_COOLDOWN / DT) + 2)
+      expect(rey.railGrinding).toBe(false)
+    } finally { rey.dispose(); h.world.free() }
+  })
+
+  it('carries a real board through successive raised deck joints in either direction', () => {
+    const built = buildSpaceBaseGeometry({
+      ...generateBaseArchetype('mire-spire-atrium', 7),
+      primitives: [{ kind: 'deck', x: 0, y: 6, z: 0, radius: 24, innerRadius: 14,
+        thickness: 1, sides: 28, guardRails: true }],
+    })
+    const rails = built.collider.rails!
+    const ring = rails.find(r => r.closed && Math.hypot(r.points[0], r.points[2]) > 20)!
+    const p = ring.points
+    for (const direction of [-1, 1]) {
+      const h = harness()
+      attachSpaceBaseCollider(h.world, built)
+      h.terrain.railsNear = () => rails
+      const start = new Vector3((p[0] + p[3]) / 2, p[1] + 0.5 - REY_BOARD_Y, (p[2] + p[5]) / 2)
+      const vel = new Vector3(p[3] - p[0], 0, p[5] - p[2]).normalize().multiplyScalar(direction * 11)
+      const rey = new Rey(h.game, h.terrain, start, Math.atan2(-vel.x, -vel.z))
+      try {
+        h.game.input.state.special = true
+        rey.body.setLinvel(vel, true)
+        for (let i = 0; i < 2 / DT; i++) {
+          h.step(rey)
+          expect(rey.railGrinding).toBe(true)
+        }
+        const end = rey.body.translation()
+        expect(Math.hypot(end.x - start.x, end.z - start.z)).toBeGreaterThan(2 * Math.hypot(p[3] - p[0], p[5] - p[2]))
+        expect(end.y + REY_BOARD_Y).toBeGreaterThan(p[1])
+      } finally { rey.dispose(); h.world.free() }
+    }
+  })
+
+  it('stops supporting the board past either open end and never catches a diagonal crossing', () => {
+    for (const direction of [-1, 1]) {
+      const state = newGrindState()
+      const q = { x: 40, y: 5.3, z: direction > 0 ? 29.9 : 0.1,
+        vx: 0, vy: 0, vz: direction * 9, mass: MASS, gravity: G, dt: DT, jump: false, steer: 0 }
+      expect(stepGrind(state, [straight], q).active).toBe(true)
+      q.z += q.vz * DT
+      expect(stepGrind(state, [straight], q)).toMatchObject({ active: false, ix: 0, iy: 0, iz: 0 })
+      expect(stepGrind(newGrindState(), [straight], q).active).toBe(false)
+      expect(stepGrind(newGrindState(), [straight], { ...q, z: 12, vx: 8 }).active).toBe(false)
+    }
   })
 
   it('carries a board that lands on a rail while travelling along it', () => {
@@ -72,7 +176,7 @@ describe('hoverboard rail grind (#880)', () => {
     expect(run({ x: 10, y: 9, z: 0, vx: 9, vy: 0, vz: 0 }, [loop], 0.2).rode).toBe(0)
   })
 
-  it('lets the rider off: a hop, a held carve, or simply slowing down', () => {
+  it('lets the rider off: a hop, a steer, or simply slowing down', () => {
     const hop = run({ x: 2, y: 5.4, z: 0, vx: 9, vy: 0, vz: 0 }, [straight, loop], 1, (q, t) => { q.jump = t > 0.5 && t < 0.5 + DT * 1.5 })
     expect(hop.rode).toBeGreaterThan(0.3)
     expect(hop.rode).toBeLessThan(0.6)
@@ -129,6 +233,7 @@ describe('hoverboard rail grind (#880)', () => {
         expect(rail.points.length).toBeGreaterThanOrEqual(6)
         for (const value of rail.points) expect(Number.isFinite(value)).toBe(true)
         // Every rail point sits at the height of some guard vertex: the top of what was built.
+        expect(guards).toBeDefined()
         if (!guards) continue
         const tops = new Set<number>()
         for (let i = 1; i < guards.vertices.length; i += 3) tops.add(Math.round(guards.vertices[i] * 100))
