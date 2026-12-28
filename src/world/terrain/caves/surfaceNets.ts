@@ -180,7 +180,8 @@ export function surfaceNets(field: Float32Array, nx: number, ny: number, nz: num
   return createSurfaceNetsStepper(field, nx, ny, nz).finish()
 }
 
-function sampleField(
+/** The field between its samples; `max*` are the largest places, `sy` and `sz` the strides. */
+export function sampleField(
   field: Float32Array, nx: number, ny: number,
   maxX: number, maxY: number, maxZ: number, sy: number, sz: number,
   px: number, py: number, pz: number,

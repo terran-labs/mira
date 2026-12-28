@@ -22,9 +22,9 @@ import { distanceToPolyline } from '../../src/world/terrain/raster'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import {
   CAVERN_REACH, cavernMagmaPoolSurfaceAt, centreline, floorAt,
-  isVolcanoChamber, planDistance, toLocal, toWorld,
+  isVolcanoChamber, planDistance, rockField, toLocal, toWorld,
 } from '../../src/world/terrain/caves/cavernShape'
-import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
+import { buildCavernVolume, cavernRoofAt, MAGMA_LIGHT_REACH } from '../../src/world/terrain/caves/cavernVolume'
 import { FINDS_PER_CAVE, planCaveFinds } from '../../src/world/terrain/caves/caveFinds'
 import {
   MAX_VOLCANO_ENTRY_GRADE, VOLCANO_CALDERA_WALL_CLEARANCE, VOLCANO_ROAD_CLEARANCE,
@@ -179,6 +179,7 @@ describe('#705 Phase 3: Deep volcano interior chambers and catenary lava tubes',
 
   it('builds finite smooth trimesh volumes with unobstructed drive lanes, magma-crack glow, and non-trap aprons', () => {
     const w = { x: 0, z: 0 }
+    const rockSample = { value: 0, skin: 0 }
     let checkedMagmaPool = false
 
     for (const [planet, seed] of [['volcanic', 3], ['alpine', 7]] as const) {
@@ -208,8 +209,10 @@ describe('#705 Phase 3: Deep volcano interior chambers and catenary lava tubes',
         }
         if (planet === 'volcanic') expect(maxInteriorGlow, `${planet} ${seed} fissure and pool glow`).toBeGreaterThan(0)
         else expect(maxInteriorGlow, `${planet} ${seed} a cold world's chamber does not glow`).toBe(0)
-        // Wall light (rock well above the floor) only near a magma pool.
+        // The pool lights the rock that faces it (#1028); the far wall, the upper vault and rock that
+        // cannot see it stay dark, or the chamber reads as one orange flood (#724).
         const mp = c.magmaPool
+        let lit = 0
         for (let i = 0; i < vol.rock.glow.length; i++) {
           if (vol.rock.glow[i] === 0 || vol.rock.skin[i] >= 0.5) continue
           const lx = vol.rock.positions[i * 3], ly = vol.rock.positions[i * 3 + 1], lz = vol.rock.positions[i * 3 + 2]
@@ -217,7 +220,42 @@ describe('#705 Phase 3: Deep volcano interior chambers and catenary lava tubes',
           toLocal(c, lx + c.centreX, lz + c.centreZ, ls)
           if (ly - floorAt(c, Math.max(0, Math.min(c.length, ls.s))) < 1.5) continue
           expect(mp, `${planet} ${seed} wall glow without a pool`).toBeDefined()
-          expect(Math.hypot(lx + c.centreX - mp!.x, lz + c.centreZ - mp!.z), `${planet} ${seed} wall glow far from its pool`).toBeLessThan(mp!.radius + 7.5)
+          const dx = lx + c.centreX - mp!.x, dy = ly - mp!.surface, dz = lz + c.centreZ - mp!.z, d = Math.hypot(dx, dy, dz)
+          lit = Math.max(lit, vol.rock.glow[i])
+          expect(d, `${planet} ${seed} wall glow far from its pool`).toBeLessThan(mp!.radius * MAGMA_LIGHT_REACH)
+          expect(dx * vol.rock.normals[i * 3] + dy * vol.rock.normals[i * 3 + 1] + dz * vol.rock.normals[i * 3 + 2], `${planet} ${seed} lit rock turned from its pool`).toBeLessThan(0.01)
+          if (vol.rock.glow[i] < 0.02) continue
+          for (let q = 0.25; q < 0.8; q += 0.05) {
+            const x = lx + c.centreX - dx * q, z = lz + c.centreZ - dz * q, y = ly + (mp!.surface + 1 - ly) * q
+            toLocal(c, x, z, ls)
+            expect(rockField(c, ls.s, ls.t, y, cavernRoofAt(data, c, x, z), rockSample).value, `${planet} ${seed} lit rock behind rock`).toBeLessThan(1)
+          }
+        }
+        if (mp) {
+          expect(lit, `${planet} ${seed} the pool lights its chamber`).toBeGreaterThan(0.05)
+          // The 4 m ground never stands over both the rock's floor and the lava: a black slit at the pool's edge.
+          const floor = new Map<string, number[]>(), { positions: p, indices: ix } = vol.rock
+          const X = mp.x - c.centreX, Z = mp.z - c.centreZ, rim = mp.radius + 3
+          for (let k = 0; k < ix.length; k += 3) {
+            const [a, b, d] = [ix[k] * 3, ix[k + 1] * 3, ix[k + 2] * 3]
+            if (Math.max(p[a + 1], p[b + 1], p[d + 1]) > mp.surface + 1 || Math.hypot(p[a] - X, p[a + 2] - Z) > rim + 2) continue
+            for (let gx = Math.floor(Math.min(p[a], p[b], p[d])); gx <= Math.max(p[a], p[b], p[d]); gx++) for (let gz = Math.floor(Math.min(p[a + 2], p[b + 2], p[d + 2])); gz <= Math.max(p[a + 2], p[b + 2], p[d + 2]); gz++) {
+              const key = `${gx},${gz}`
+              if (!floor.has(key)) floor.set(key, [])
+              floor.get(key)!.push(a, b, d)
+            }
+          }
+          for (let r = mp.radius - 1; r <= rim; r += 0.2) for (let k = 0; k < 180; k++) {
+            const x = X + r * Math.cos(k * Math.PI / 90), z = Z + r * Math.sin(k * Math.PI / 90), near = floor.get(`${Math.floor(x)},${Math.floor(z)}`) ?? []
+            let top = r <= mp.radius + 1.5 ? mp.surface : -Infinity
+            for (let m = 0; m < near.length; m += 3) {
+              const [a, b, d] = [near[m], near[m + 1], near[m + 2]]
+              const den = (p[b + 2] - p[d + 2]) * (p[a] - p[d]) + (p[d] - p[b]) * (p[a + 2] - p[d + 2])
+              const u = ((p[b + 2] - p[d + 2]) * (x - p[d]) + (p[d] - p[b]) * (z - p[d + 2])) / den, v = ((p[d + 2] - p[a + 2]) * (x - p[d]) + (p[a] - p[d]) * (z - p[d + 2])) / den
+              if (u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6) top = Math.max(top, u * p[a + 1] + v * p[b + 1] + (1 - u - v) * p[d + 1])
+            }
+            expect(ground.heightAt(x + c.centreX, z + c.centreZ), `${planet} ${seed} dark ground at the pool's edge, ${r.toFixed(1)} m out, ${k * 2} degrees`).toBeLessThan(top)
+          }
         }
 
         // Unobstructed vehicle corridor from approach apron through portal into chamber, with solid roof overhead.
