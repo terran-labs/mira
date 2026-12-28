@@ -3,11 +3,10 @@ import { isBelly, roles, type Pulse } from '../../../audio/geckoJam'
 import { geckoResident } from './geckoWildlife'
 import type { Circle } from './geckoSites'
 import type { createMoss } from './geckoMoss'
-import type { sculptGecko } from './geckoModel'
+import { incline, rear, rest, type Body } from './geckoPoses'
 import { bearing, danceTime, secondsPerBeat, stride, visit, seats, type DanceTime } from './geckoDance'
 import { company, fanCount, type Spot } from './geckoCompany'
 
-type Body = ReturnType<typeof sculptGecko> extends Generator<unknown,infer Actor> ? Actor : never
 type Moss = ReturnType<typeof createMoss>
 
 export function invite(site: Circle, index: number, seed: number, mobile: boolean, moss: Moss, hanging: boolean) {
@@ -29,26 +28,41 @@ export function takeSolo(body: Body, i: number, clock: DanceTime) {
   const { solo, cheer } = clock, lead = i===solo.i
   const turn = bearing(-seats[i].a-PI/2,seats[i],solo)
   const watching = Math.min(1,Math.hypot(seats[i].x-solo.x,seats[i].z-solo.z))
-  body.neck.rotation.y += .56*Math.sin(turn)*watching
-  const accent = lead ? solo.strength : 0
-  const walk = lead ? solo.walk : 0
-  const lean = .084*accent*(1-walk)
-  const reach = .32
-  body.root.translateX(reach*walk*body.root.scale.x)
-  body.chest.position.x += lean
-  body.neck.rotation.z += .2*accent-(lead ? .24*solo.nod : 0)+.21*cheer
-  body.skull.rotation.x = lead ? .21*solo.nod : -.08*Math.sin(turn)
+  const distance = Math.abs(solo.i-i)
+  const neighbour = distance===1 || distance===roles.length-1
+  const face = Math.sin(turn)*watching
+  body.neck.rotation.y += .62*face
+  body.skull.rotation.x = -.16*face
   body.sac.scale.multiplyScalar(1+.36*cheer)
   if (isBelly(roles[i])) {
     body.belly.scale.z += .39*cheer
     body.belly.scale.y += .12*cheer
   }
-  if (!lead) return
-  for (const leg of body.legs) {
-    const step = stride(walk,leg.end*leg.side)
-    leg.foot.position.x += step.delta*reach-(leg.end>0 ? lean : 0)
-    leg.foot.position.y += .09*step.lift
+  if (!lead) {
+    if (neighbour) {
+      const lean = .073*solo.strength
+      body.chest.position.x -= lean
+      for (const l of body.legs) if (l.end>0) l.foot.position.x += lean
+      incline(body,.14*solo.strength,.42*face*solo.strength)
+    }
+    return
   }
+  const { walk, strength, bow } = solo
+  const lean = .10*strength*(1-walk)
+  const reach = .68
+  body.root.translateX(reach*walk*body.root.scale.x)
+  body.chest.position.x += lean
+  body.neck.rotation.z += .13*strength-.47*bow-.17*solo.nod
+  body.skull.rotation.x = .19*solo.nod
+  body.sac.scale.multiplyScalar(1+.58*strength)
+  body.belly.scale.z += .59*(1-body.root.userData.pressure)*strength
+  body.root.userData.voice.w += 2*strength
+  for (const leg of body.legs) {
+    const step = stride(walk,leg.end*leg.side,2)
+    leg.foot.position.x += step.delta*reach-(leg.end>0 ? lean : 0)
+    leg.foot.position.y += .105*step.lift
+  }
+  incline(body,.56*strength-.21*bow,0)
 }
 
 type Visit = ReturnType<typeof visit>
@@ -119,7 +133,7 @@ export function crowdPlayers(moss: Moss, root: T.Matrix4) {
     for (const f of fans) {
       const friend = fans.find(p=>p.id===f.friends[0])
       const path = visit(f,friend,clock)
-      const {yaw,ride,petal,dance,bob,greet} = path
+      const {yaw,ride,petal,dance,bob,greet,up:standing,lean} = path
       const visitor = 1-T.MathUtils.smoothstep(Math.hypot(car.x-f.x,car.z-f.z),1.4,4.6)
       const cross = car.x*f.z-car.z*f.x
       const gap = visitor*(cross>0 ? 1 : -1)*.43
@@ -134,11 +148,11 @@ export function crowdPlayers(moss: Moss, root: T.Matrix4) {
       const answer = side**3*follow.strength
       const affinity = f.favourite===follow.i ? 1 : .82
       const phase = PI*beat+f.phase
-      const sway = dance*((f.style===0 ? .58 : .28)*sin(phase)+.65*path.copy*sin(PI*beat))
+      const sway = (1-standing)*dance*((f.style===0 ? .58 : .28)*sin(phase)+.65*path.copy*sin(PI*beat))
       const nod = (.5-.5*cos((f.style===1 ? PI : 2*PI)*beat+f.style*.19))*bob
       const lift = .015+.042*nod+.074*answer*affinity*bob+.078*welcome+.024*visitor
       const towards = (1-visitor)*sin(bearing(yaw,path,follow))+visitor*sin(bearing(yaw,path,car))
-      const turn = (.68*towards+.44*path.look)*(1-greet)*(1-ride)*(1-petal)*(f.id===8 ? .12 : 1)
+      const turn = (.85*towards+.44*path.look)*(1-greet)*(1-ride)*(1-petal)*(f.id===8 ? .12 : 1)
       const actor = pose(turn,f.feet,fade,sway,lift)
       if (!actor) break
       const body = actor.root
@@ -147,19 +161,31 @@ export function crowdPlayers(moss: Moss, root: T.Matrix4) {
       actor.skull.rotation.x = (.3*visitor+.17*greet)*Math.sign(cross)
       actor.skull.rotation.z += .14*answer*bob-(f.id===8 ? .26 : 0)
       if (f.style===2) actor.skull.rotation.x += .28*nod
-      if (f.style===3 && f.id!==0) body.position.y += .062*f.size*dance*nod**4
+      if (f.style===3 && f.id!==0) body.position.y += .062*f.size*dance*nod**4*(1-standing)
       actor.sac.scale.setScalar(1+.31*welcome+.07*sin(phase))
       actor.petal.scale.setScalar(Math.max(.001,Math.min(1,petal*5)))
       actor.petal.rotation.x = sin(phase)*.26
       for (const [j,tail] of actor.tail.entries()) {
-        tail.rotation.z = -.12-.045*sin(phase-.5*j)*dance
+        // Unwind the baked curl gradually from the base towards the tip.
+        const shape = f.id%4
+        if (shape===1) tail.rotation.y += [0,.18,.62,.77][j]
+        if (shape===2) tail.rotation.y -= .23
+        tail.rotation.z = shape===3 ? -.27 : shape===0 ? -.045 : -.12
+        tail.rotation.z -= .045*sin(phase-.5*j)*dance
         tail.rotation.y += .12*path.copy*dance*sin(PI*beat-.42*j)
       }
-      if (path.outside || greet || ride || petal || (clock.share && (f.id===6 || f.id===7))) {
+      if (path.outside || greet || ride || petal || lean || (clock.share && (f.id===6 || f.id===7))) {
         track(actor,f,path,friend,clock,index)
       } else for (const l of actor.legs) {
-        l.foot.position.y += .084*path.tap*Math.max(0,sin(phase)*l.side*l.end)**3
+        l.foot.position.y += .084*(1-standing)*path.tap*Math.max(0,sin(phase)*l.side*l.end)**3
       }
+      if (f.id===8 || f.id===2) rest(actor,f.id===8,beat)
+      else if (standing) rear(actor,standing,beat)
+      else if (lean && friend) {
+        const sign = Math.sign(sin(bearing(yaw,f,friend)))
+        incline(actor,.12*lean,.24*lean*sign)
+        actor.neck.rotation.set(-.44*lean*sign,.17*lean*sign,.08)
+      } else if (!greet && !ride && !petal) incline(actor,0,.27*towards*dance)
       if (f.rank===0) greeter = actor
       if (greet && f.rank===1 && greeter && friend?.rank===0) nuzzle(greeter,actor,T.MathUtils.smoothstep(greet,.56,1))
       if (f.id===0) back = actor

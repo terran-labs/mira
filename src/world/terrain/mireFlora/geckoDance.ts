@@ -23,11 +23,12 @@ export function soloAt(seconds: number) {
   const length = (next.at>note.at ? next.at : next.at+song.loop)-note.at
   const age = max(0,at-note.at)
   const strength = windowAt(age,0,length,min(.26,length*.42))
-  const walk = length>=1.02 ? windowAt(age,.025,length-.02,.43) : 0
+  const walk = length>=1.02 ? windowAt(age,0,length,.385) : 0
+  const bow = windowAt(age,length-.31,length,.15)
   const previous = solos[(index+solos.length-1)%solos.length]
   const i = roles.indexOf(note.role), prev = roles.indexOf(previous.role)
   const mix = ease(age/.28)
-  return { i, age, strength, walk, nod:sin(PI*clamp(age/.29)),
+  return { i, age, strength, walk, bow, nod:sin(PI*clamp(age/.29)),
     x:seats[prev].x*(1-mix)+seats[i].x*mix, z:seats[prev].z*(1-mix)+seats[i].z*mix }
 }
 
@@ -50,7 +51,7 @@ export function bearing(yaw: number, from: Spot, to: Spot) {
  * others go off in search of snacks. The next entrance starts from rest. */
 export function reception(f: Fan, beat: number) {
   const age = mod(beat+f.group*31-44,128)
-  const idle = f.id===8
+  const idle = f.id===8 || f.id===2
   return {
     outside: idle ? 0 : 1-windowAt(age,0,128,4),
     look: idle ? 0 : windowAt(age,3,7,1)*sin((age-3)*PI*.5),
@@ -73,6 +74,19 @@ export function visit(f: Fan, friend: Fan | undefined, clock: DanceTime) {
     yaw += bearing(yaw,{x,z},friend)*mood.greet
     x += (friend.x-x)*close
     z += (friend.z-z)*close
+  }
+  // Shoulder to shoulder between stories. Ease apart before walking out.
+  const lean = (f.id===6 || f.id===7) && friend
+    ? mood.dance*(1-clock.share)*windowAt(mod(clock.beat+5,32),0,23,3) : 0
+  if (friend && lean) {
+    const adult = f.id===6 ? f : friend, young = f.id===7 ? f : friend
+    const side = Math.sign((young.x-adult.x)*sin(adult.yaw)+(young.z-adult.z)*cos(adult.yaw)) || 1
+    const offset = side*(f.id===6 ? -.19 : .26)
+    const dx = (adult.x+young.x)/2 + sin(adult.yaw)*offset
+    const dz = (adult.z+young.z)/2 + cos(adult.yaw)*offset
+    x += (dx-x)*lean
+    z += (dz-z)*lean
+    yaw += Math.atan2(sin(adult.yaw-yaw),cos(adult.yaw-yaw))*lean
   }
   const ride = f.id===1 && friend ? clock.ride : 0
   const petal = f.id===3 ? clock.gift : 0
@@ -101,14 +115,23 @@ export function visit(f: Fan, friend: Fan | undefined, clock: DanceTime) {
     z += (seat.z+cos(adult.yaw)*offset-z)*clock.share
     yaw += Math.atan2(sin(adult.yaw-yaw),cos(adult.yaw-yaw))*clock.share
   }
-  return { x,z,yaw,ride,petal,...mood }
+  // The friends take turns dancing in pairs. Neither partner rears up
+  // during an entrance, a ride, or while carrying a flower.
+  const turn = mod(clock.beat,128)
+  const first = windowAt(mod(turn+32,128),0,63,1.1)*(1-clock.ride)
+  const second = windowAt(turn,54,96,1.1)*(1-clock.gift)
+  const third = max(windowAt(turn,31,54,1.1),clock.ride*(1-first)*(1-second))
+  const up = mood.dance*(f.id<2 ? first : f.id===3 || f.id===4 ? second :
+    f.id===6 || f.id===7 ? third*(1-clock.share) : f.id===5 ? windowAt(turn,59,68,1) : 0)
+  return { x,z,yaw,ride,petal,lean,up,...mood }
 }
 
 /** One diagonal has a fixed foothold through the other pair's swing.
  * At either end of the stride both pairs come to rest under the body. */
-export function stride(progress:number, diagonal:number) {
+export function stride(progress:number, diagonal:number, cycles = 1) {
+  const lap = Math.min(cycles-1,Math.floor(progress*cycles))
   // Each diagonal must travel the *whole* distance while it owns the
   // swing. At the handoff one pair is ahead of the hips, the other behind.
-  const u = clamp(2*progress-(diagonal>0 ? 0 : 1))
-  return { delta:ease(u)-progress, lift:u===0 || u===1 ? 0 : sin(PI*u)**2 }
+  const u = clamp(2*(progress*cycles-lap)-(diagonal>0 ? 0 : 1))
+  return { delta:(lap+ease(u))/cycles-progress, lift:u===0 || u===1 ? 0 : sin(PI*u)**2 }
 }

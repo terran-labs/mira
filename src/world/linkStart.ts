@@ -65,6 +65,7 @@ export interface LinkWorld {
 export interface LinkStart {
   /** The link names a start of its own. */
   readonly asks: boolean
+  readonly geckoVisit: boolean
   /** A vehicle invitation enters without opening a lobby card. */
   readonly direct?: ReturnType<typeof directMeet>
   /** The planet whose card the lobby opens by itself. Undefined for a link that names a room or a world of its own, or no animal of its planet. */
@@ -173,6 +174,7 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
   }
   return {
     asks: destination !== undefined,
+    geckoVisit: destination === 'mire-gecko',
     direct, card, underwater,
     says: on => its && on === card && !taken ? `${its.lives} here.` : undefined,
     orSaved: saved => {

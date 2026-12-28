@@ -77,7 +77,11 @@ export function geckoPalette(mobile: boolean) {
   // The batch merges middle and far eyes into the coat. A separate UV tile
   // keeps the same iris and catchlight even on a very small ring of vertices.
   const eye = uv().x.lessThan(-4)
-  const irisColor = texture(lens,uv().add(vec2(8,0))).rgb
+  const lensUV = eye.select(uv().add(vec2(8,0)),uv())
+  const closed = uniform(0).onObjectUpdate(({object}) => Number(object?.userData.geckoRoot?.closed ?? 0))
+  const lidLine = lensUV.y.sub(.46).sub(lensUV.x.sub(.5).abs().pow(2).mul(.56)).abs()
+  const lid = vec3(.032,.27,.13).mul(smoothstep(.008,.041,lidLine).mul(.94).add(.06))
+  const irisColor = blend(texture(lens,lensUV).rgb,lid,closed)
   // U measures distance along each loft. Only the trunk reaches this tile.
   // The legs start again at zero, even where the elbows cross the flanks.
   const trunk = uv().x.greaterThan(3).select(1,0)
@@ -86,7 +90,11 @@ export function geckoPalette(mobile: boolean) {
   // Dye only the jade stripes. Cream bellies, eyes and lanterns keep their own colour.
   const stripe = smoothstep(.05,.28,pigment.g.sub(pigment.r))
   const skin = coat.mul(blend(vec3(1),dye,stripe)).mul(lip.mul(.74).add(nostril.mul(.93)).oneMinus())
-  fur.colorNode = eye.select(irisColor,skin.mul(stretch.mul(.65).add(1)))
+  // The lit coat multiplies the dye by the very low red channel of jade.
+  // Compensate there only, leaving both cream and reflected light alone.
+  const copper = smoothstep(3.5,5,dye.x).mul(stripe)
+  const sun = skin.mul(blend(vec3(1),vec3(4.8,.74,1),copper))
+  fur.colorNode = eye.select(irisColor,sun.mul(stretch.mul(.65).add(1)))
   // Radiance fades to zero before the pouch meets the jaw. Scales cast tiny shadows across it.
   const radial = p.x.sub(.35).div(.151).abs().pow(2).add(p.z.div(.143).abs().pow(2))
   const pouch = smoothstep(.01,1,radial).oneMinus().mul(smoothstep(.14,.24,p.y).oneMinus())
@@ -95,22 +103,29 @@ export function geckoPalette(mobile: boolean) {
     .mul(smoothstep(.065,.16,p.y).oneMinus())
   const warm = vec3(1,.48,.12).mul(flash).mul(scales.r.pow(2)).mul(.36)
   const moss = mossLight()
-  const day = warm.add(voice.xyz.mul(pouch).mul(scales.r.pow(2)).mul(voice.w.mul(1.38).add(.11)))
+  const day = warm.add(voice.xyz.mul(pouch).mul(scales.r.pow(2)).mul(voice.w.min(1).mul(1.38).add(.11)))
   // Reflect from the patterned skin, leaving the mouth crease dark. The
   // amber spreads up the sides instead of outlining the underside.
+  // Voices normally occupy [0,1]. The shared phrase lifts only the
+  // soloist above that range, holding the colour through a long note.
+  const featured = smoothstep(1,2,voice.w)
+  const soloLight = voice.xyz.mul(scales.r).mul(pigment.g.mul(.60).add(pouch.mul(.62))).mul(featured).mul(hotExposureNode())
   const wash = moss.light.mul(pigment.max(0).sqrt().add(.09)).mul(skin)
   const warmth = smoothstep(.91,1,pressure).mul(trunk).mul(smoothstep(.02,.145,p.y).oneMinus())
     .mul(smoothstep(.035,.24,p.x.add(.065).abs()).oneMinus())
   const bellyLight = vec3(1,.51,.15).mul(warmth).mul(scales.r).mul(.16).mul(hotExposureNode())
-  const glint = (iris: T.Node<'vec3'>) => smoothstep(.68,.97,iris.r.min(iris.g).min(iris.b))
-    .mul(hotExposureNode()).mul(.65)
-  const cornea = blend(irisColor.mul(.35),vec3(glint(irisColor)),moss.night)
-  fur.emissiveNode = eye.select(cornea,day.mul(moss.night.oneMinus()).add(wash).add(bellyLight.mul(moss.night)))
-  polished.emissiveNode = vec3(glint(texture(lens,uv()).rgb)).mul(moss.night)
+  // The white fleck in the texture disappears in the first few mip levels.
+  // Reflect the moss in the iris and retain one wet point on the cornea.
+  const fleck = smoothstep(.028,.083,lensUV.sub(vec2(.577,.633)).length()).oneMinus()
+  const catchlight = vec3(fleck.mul(1.08).mul(hotExposureNode()).mul(moss.night).mul(closed.oneMinus()))
+  const reflection = moss.light.mul(irisColor.r.mul(.44).add(irisColor.g.mul(.12))).add(catchlight)
+  const cornea = irisColor.mul(.35).mul(moss.night.oneMinus()).add(reflection)
+  fur.emissiveNode = eye.select(cornea,day.mul(moss.night.oneMinus()).add(wash).add(soloLight.mul(moss.night)).add(bellyLight.mul(moss.night)))
+  polished.emissiveNode = reflection
   const fade = uniform(1).onObjectUpdate(({object}) => Number(object?.userData.geckoRoot?.fade ?? 1))
   fur.maskNode = polished.maskNode = lodDitherKeep(fade)
-  polished.map = lens
-  polished.roughnessNode = smoothstep(.29,.37,uv().sub(.5).length()).mul(.77).add(.18)
+  polished.colorNode = irisColor
+  polished.roughnessNode = smoothstep(.29,.37,uv().sub(.5).length()).mul(.77).add(.18).max(closed)
   fur.outputNode = polished.outputNode = animalOutput
   return { fur, polished, moss, paintSteps, dispose() { lens.dispose(); map.dispose(); fur.dispose(); polished.dispose() } }
 }

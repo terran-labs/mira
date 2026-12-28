@@ -355,6 +355,7 @@ export interface Terrain {
   setSkyFloor?(at: { x: number; z: number } | null): void
   /** Named mountains, lakes, islands and falls (#1155), the same on every client. Cached until regeneration. */
   geography?(): readonly GeographyPlace[]
+  prepareGeckoVisit?(): Promise<void>
   readonly geckoRaves?: readonly { x: number; y: number; z: number; kind: 'reef' | 'cave' }[]
   /** Exact chamber landmark, queried only for a room-confirmed creator. */
   mapSanctum?(cave: CavernPlacement): { x: number; z: number } | null

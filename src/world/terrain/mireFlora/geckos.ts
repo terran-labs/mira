@@ -2,6 +2,7 @@ import type { Game } from '../../../core/Game'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { faunaRange } from '../../../../shared/faunaParams'
 import { bandSeat, bandSize, coat, fanCount } from './geckoCompany'
+import { neutral } from './geckoPoses'
 import { danceTime } from './geckoDance'
 import { crowdPlayers, invite, takeSolo } from './geckoCrowd'
 import { geckoResident, geckoWildlife } from './geckoWildlife'
@@ -193,8 +194,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
     feet: number[][] | undefined, dart: number, solo: boolean, eye: Vec3Like, fade: number, fan?: { sway:number; lift:number }) {
     if (used >= cast.length) return
     const actor = cast[used++], body = actor.root
-    actor.neck.position.set(.13,.059,0)
-    actor.skull.rotation.x = 0
+    neutral(actor)
     actor.petal.scale.setScalar(.001)
     body.userData.dye.set(1,1,1)
     body.visible = true
@@ -408,12 +408,14 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
         c.selected = true
         base.copy(resident.root.position)
         forward.subVectors(perch.end,perch.start).transformDirection(matrix)
+        if (c.site) forward.negate() // Wall spectators face down towards the ring.
         normal.copy(perch.normal).transformDirection(matrix)
         right.crossVectors(normal,forward).normalize()
         normal.crossVectors(forward,right)
         const s = (host?.p.scale ?? 1)*.68
         root.makeBasis(forward,normal,right.negate()).scale(scale.setScalar(s)).setPosition(base)
         gaze.set(nearestImage(target.x,base.x,size),target.y,nearestImage(target.z,base.z,size)).sub(base)
+        if (c.site) gaze.set(nearestImage(c.site.x,base.x,size),c.site.y,nearestImage(c.site.z,base.z,size)).sub(base)
         const t = seconds+phase
         const turn = gaze.lengthSq()<225 ? -.83*gaze.normalize().dot(right) : .17*sin(t)
         const distance = Math.hypot(base.x-eye.x,base.y-eye.y,base.z-eye.z)

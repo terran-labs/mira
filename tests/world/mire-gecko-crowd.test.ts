@@ -54,3 +54,16 @@ it('lets a newcomer settle before dancing and a friend pick up a sway two beats 
   for (let i=1;i<order.length;i++) expect(order[i]).toBeGreaterThan(order[i-1])
   for (let t=0;t<32;t++) expect(reception(first,t).copy).toBe(reception(friend,t+2).copy)
 })
+
+it('keeps both partners on their hind legs together and puts the rider down before a duet',()=>{
+  const [adult,young] = party
+  let duet = false
+  for (let t=0;t<128;t+=.25) {
+    const here=clock(t)
+    const a=visit(adult,young,here), b=visit(young,adult,here)
+    expect(a.up).toBe(b.up)
+    if (b.ride===1 || b.greet>0) expect(a.up).toBe(0)
+    if (a.up===1) duet=true
+  }
+  expect(duet).toBe(true)
+})

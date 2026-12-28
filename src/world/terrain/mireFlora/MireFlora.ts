@@ -1,4 +1,4 @@
-import { runSliced } from '../../../core/sliced'
+import { nextFrame, runSliced } from '../../../core/sliced'
 import { Frustum, Matrix4, type Mesh, type PerspectiveCamera, type Scene } from 'three/webgpu'
 import type { Game, System } from '../../../core/Game'
 import type { RAPIER } from '../../../core/physics'
@@ -122,6 +122,17 @@ export class MireFlora implements System {
       await this.grove.geckos.cover(this.driver?.() ?? this.camera.position, yieldFrame)
     }
     if (task) await yieldFrame('Mire flora')
+  }
+
+  /** A Meet link can place the driver after the warm draws at spawn.
+   * Finish just the bank chosen by geckoVisit before the first visible draw. */
+  async prepareGeckoVisit() {
+    await this.startLoad()
+    const band = this.geckos
+    const reef = band?.sites.find(site => site.kind === 'reef')
+    if (!band || !reef) return
+    await band.cover(reef, nextFrame)
+    if (band === this.geckos) band.update(0, reef, false)
   }
 
   *precompileMeshes(): Iterable<Mesh> {

@@ -1139,7 +1139,12 @@ async function main(): Promise<void> {
     ufoSession?.cancel()
   }
   // The place it will ask for is looked for beforehand, in pieces, while the cover is still down.
-  shell.onSettleWorldArrival = () => !preparedArrival && linkHold ? sessionNetwork?.settleAsCoverLifts() : undefined
+  shell.onSettleWorldArrival = () => {
+    if (preparedArrival) return
+    const placement = linkHold ? sessionNetwork?.settleAsCoverLifts() : undefined
+    if (!linkStart.geckoVisit) return placement
+    return Promise.resolve(placement).then(() => terrain.prepareGeckoVisit?.())
+  }
   shell.onPrepareWorldArrival = () => {
     const first = !preparedArrival
     sessionNetwork?.finishArrivalPlacement()
