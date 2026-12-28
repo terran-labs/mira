@@ -26,14 +26,14 @@ describe('readable shade by day (#1080)', () => {
     }
   })
 
-  it('never darkens a tone, never reverses two, and leaves the middle and up alone', () => {
+  it('never darkens a tone, never reverses two, and leaves everything brighter than shade alone', () => {
     for (const [name, g] of grades) {
       let last = -1
       for (let v = 0; v <= 0.95; v += 1 / 512) {
         const shown = gradeDisplay(v, { ...g, toe: 1 }), today = gradeDisplay(v, g)
         expect(shown, name).toBeGreaterThanOrEqual(today - 1e-9)
         expect(shown, name).toBeGreaterThan(last)
-        if (today >= 0.5) expect(shown, name).toBe(today)
+        if (v * g.gain >= 0.4) expect(shown, name).toBe(today)
         last = shown
       }
     }

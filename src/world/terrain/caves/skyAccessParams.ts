@@ -192,8 +192,8 @@ export function gradeDisplay(v: number, g: GreyGrade): number {
   const inv = 1 - c0
   const c1 = c0 + g.lift * inv * inv
   const sCurve = c1 * c1 * (3 - 2 * c1)
-  const t = Math.max(0, 1 - 2 * c1)
-  return c1 + (sCurve - c1) * g.contrast * (1 - (g.toe ?? 0) * t * t)
+  const e = 1 - Math.min(1, 9 * c1 * c1)
+  return c1 + (sCurve - c1) * g.contrast * (1 - (g.toe ?? 0) * e * e)
 }
 
 /** What the screen shows for a grey radiance already times the exposure, after tone map and grade. */

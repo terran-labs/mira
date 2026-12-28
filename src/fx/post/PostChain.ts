@@ -146,8 +146,8 @@ fn gradeDisplayF16(col: vec3<f32>, gain: vec3<f32>, lift: vec3<f32>, contrast: f
 `)
 /**
  * The same grade with its S curve eased in the darkest tones (post.shadowToe, #1080), used only while that is on.
- * All of the ease at black, none once the brightest channel is at the curve's middle, where the curve crosses
- * itself, so tones from there up are exactly those above, and a dark hue keeps its colour as more light would.
+ * All of the ease at black, none from a third of the range up, by the brightest channel: lava, sky and snow stay
+ * exactly as above, and a dark hue gains colour the way more light on it would.
  */
 const gradeDisplayToeF16 = wgslFn(`
 fn gradeDisplayToeF16(col: vec3<f32>, gain: vec3<f32>, lift: vec3<f32>, contrast: f32, saturation: f32, toe: f32) -> vec4<f32> {
@@ -155,8 +155,9 @@ fn gradeDisplayToeF16(col: vec3<f32>, gain: vec3<f32>, lift: vec3<f32>, contrast
   let inv = vec3<f16>(1.0h) - c0;
   let c1 = c0 + vec3<f16>(lift) * inv * inv;
   let s = c1 * c1 * (vec3<f16>(3.0h) - c1 * 2.0h);
-  let t = max(1.0h - 2.0h * max(c1.x, max(c1.y, c1.z)), 0.0h);
-  let c2 = mix(c1, s, f16(contrast) * (1.0h - f16(toe) * t * t));
+  let m = max(c1.x, max(c1.y, c1.z));
+  let e = 1.0h - min(9.0h * m * m, 1.0h);
+  let c2 = mix(c1, s, f16(contrast) * (1.0h - f16(toe) * e * e));
   let lum = dot(c2, vec3<f16>(0.2126h, 0.7152h, 0.0722h));
   let c3 = mix(vec3<f16>(lum), c2, f16(saturation));
   return vec4<f32>(vec3<f32>(c3), f32(lum));
@@ -3830,8 +3831,9 @@ export class PostChain {
         const s = c1.mul(c1).mul(float(3).sub(c1.mul(2)))
         let contrast: N = u.contrast
         if (spec.toeOn) {
-          const t = max(float(1).sub(max(c1.x, max(c1.y, c1.z)).mul(2)), 0).toVar()
-          contrast = contrast.mul(float(1).sub(u.toe.mul(t).mul(t)))
+          const m = max(c1.x, max(c1.y, c1.z)).toVar()
+          const e = float(1).sub(min(m.mul(m).mul(9), 1)).toVar()
+          contrast = contrast.mul(float(1).sub(u.toe.mul(e).mul(e)))
         }
         const c2 = mix(c1, s, contrast).toVar()
         lum = dot(c2, vec3(0.2126, 0.7152, 0.0722)).toVar()
