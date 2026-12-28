@@ -90,7 +90,7 @@ export type BrainDirective =
   | { kind: 'goto'; x: number; y: number; z: number; radius: number; until: number }
   | { kind: 'stay'; until: number }
   | { kind: 'avoid'; threat: Vehicle; until: number }
-  | { kind: 'control'; step(dt: number, input: InputState): boolean; playful?(): boolean }
+  | { kind: 'control'; step(dt: number, input: InputState): boolean; playful?(): boolean; rescue?: boolean }
 
 export class BotBrain implements System {
   directive: BrainDirective | null = null
@@ -560,7 +560,71 @@ export class BotBrain implements System {
   fixedUpdate(dt: number) {
     if (this.remote) { this.clearZorb(); this.gear?.cancel(); return }
     this.drive(dt)
+    if (!this.match && !this.raceGoal && !this.rescueControl && !this.clearing) this.leaveRoom(this.vehicle.input)
     if (!this.drivingCreatureGoal) this.gear?.step(dt, this.target, this.vehicle.input, this.mayUseGear(), p.canDrive.value)
+  }
+  private get rescueControl(): boolean {
+    return this.directive?.kind === 'control' && !!this.directive.rescue
+  }
+  private groundHeading(): Vector3 {
+    const { x, y, z, w } = this.vehicle.state.rotation()
+    return this.forward.set(-2 * (x * z + w * y), 0, 2 * (x * x + y * y) - 1).normalize()
+  }
+  /** A scripted approach (including wildlife watching) can bypass the pilot's parked-car detour.
+   * Brake only on a closing course, leaving a bot free to turn away or back out. */
+  private leaveRoom(input: InputState): void {
+    if (!input.y || this.vehicle.kind === 'jet' || this.vehicle.zorbed) return
+    const here = this.vehicle.state.translation(), v = this.vehicle.state.linvel()
+    const reach = KEEP_GAP + Math.min(12, (v.x * v.x + v.z * v.z) / 16)
+    for (const player of this.targets) {
+      if (player.botDriven || !player.body.isValid()) continue
+      const at = this.imageOf(player.state.translation(), here, this.peerImage)
+      const dx = at.x - here.x, dz = at.z - here.z
+      if (Math.abs(here.y - at.y) > 2 || dx * dx + dz * dz > reach * reach) continue
+      const pv = player.state.linvel()
+      if (pv.x * pv.x + pv.z * pv.z > 0.25) continue
+      const f = this.groundHeading()
+      if ((dx * f.x + dz * f.z) * input.y <= 0 || Math.abs(dx * f.z - dz * f.x) > 4) continue
+      input.y = 0
+      input.brakes = true
+      this.immobileTime = this.strategyTime = 0
+      return
+    }
+  }
+
+  private clearing: RAPIER.RigidBody | null = null
+  /** Keep going until both axles are clear, even after the last tyre loses roof contact.
+   * A car under a bridge never triggers this because no wheel is standing on it. */
+  private driveOffRoof(input: InputState): boolean {
+    const support = this.vehicle.wheelSupportBody ?? this.clearing
+    if (!support?.isValid()) { this.clearing = null; return false }
+    const here = this.vehicle.state.translation()
+    const at = this.imageOf(support.translation(), here, this.peerImage)
+    const dx = at.x - here.x, dz = at.z - here.z
+    if (dx * dx + dz * dz >= KEEP_GAP * KEEP_GAP || Math.abs(here.y - at.y) > 4) {
+      this.clearing = null
+      return false
+    }
+    this.clearing = support
+    const f = this.groundHeading()
+    const away = dx * f.x + dz * f.z > 0 ? -1 : 1
+    this.wildlifeObs.collect(here.x, here.y, here.z, 16, this.wildlifePad, this.terrain.wrapSize)
+    this.solidObs.collect(this.terrain, here.x, here.z, 10, this.trunkMargin)
+    const v = this.vehicle.state.linvel()
+    for (let i = 0; i < 2; i++) {
+      const sign = i === 0 ? away : -away
+      const ux = sign * f.x, uz = sign * f.z
+      if (this.vehicleAlong(here, ux, uz, 3, support) ||
+          this.wildlifeObs.firstHit(ux, uz, 4) < Infinity ||
+          this.solidObs.firstHit(ux, uz, 4) < Infinity ||
+          !this.standable(here.x + ux * 4, here.z + uz * 4)) continue
+      input.brakes = v.x * ux + v.z * uz > WILDLIFE_GENTLE_SPEED
+      input.y = input.brakes ? 0 : sign * p.topThrottle.value * 0.6
+      this.immobileTime = this.strategyTime = 0
+      return true
+    }
+    input.brakes = true
+    return true
   }
   private clearZorb(): void {
     this.zorbUntil = 0
@@ -846,13 +910,13 @@ export class BotBrain implements System {
     return this.hillPhase === 'contest'
   }
   /** True when another vehicle stands in the way within `reach` metres along `(ux, uz)`, so driving there would push it. One overhead, in the air or on a deck, does not. */
-  private vehicleAlong(here: { x: number; z: number }, ux: number, uz: number, reach: number): boolean {
+  private vehicleAlong(here: { x: number; z: number }, ux: number, uz: number, reach: number, ignore?: RAPIER.RigidBody): boolean {
     const wrap = this.terrain.wrapSize, y = this.vehicle.state.translation().y
     for (let pass = 0; pass < 2; pass++) {
       const list = pass === 0 ? this.targets : this.peers
       for (let i = 0; i < list.length; i++) {
         const other = list[i]
-        if (other === this.vehicle || !other.body.isValid()) continue
+        if (other === this.vehicle || other.body === ignore || !other.body.isValid()) continue
         const q = other.state.translation()
         if (Math.abs(q.y - y) > 4) continue
         const dx = (wrap ? nearestImage(q.x, here.x, wrap) : q.x) - here.x, dz = (wrap ? nearestImage(q.z, here.z, wrap) : q.z) - here.z
@@ -995,6 +1059,7 @@ export class BotBrain implements System {
     // VehicleBot.js:11 refreshes enemies every two seconds; invalid targets refresh immediately.
     if (this.targetTime >= 2 || !this.target?.body.isValid()) { this.selectTarget(); this.targetTime = 0 }
     const canDrive = p.canDrive.value, canMove = canDrive && p.topThrottle.value > 0
+    if (canMove && !this.rescueControl && this.driveOffRoof(input)) return
     const creature = this.creatureGoal
     if (creature && this.freeForCreature && this.encounterPilot) {
       if (!this.drivingCreatureGoal) { this.clearZorb(); this.gear?.cancel(); this.mind?.reset() }

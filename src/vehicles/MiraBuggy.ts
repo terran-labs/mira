@@ -1631,6 +1631,7 @@ export class MiraBuggy extends Vehicle {
       this.totalSuspensionCompression += this.hitCompress[i]
 
       const target = supportingVehicle(hitCollider)
+      if (target) this.wheelSupportBody = target
       const pv = ub.velocityAtPoint(worldOrigin, this.v3)
       if (target) {
         this.hitPoint.set(effPx, effPy, effPz)
