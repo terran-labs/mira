@@ -161,6 +161,23 @@ describe('choosing the starting level', () => {
     expect(veils).toBe(0)
   })
 
+  it('tries the remaining glass loads after one fails', async () => {
+    let crossing = true, done: Promise<void> | undefined
+    const shell = { applyGlassMaterial(load: () => Promise<void>) { done = load() } }
+    const kept = keepPicks({ manualChange() {}, showPick() {} }, shell, () => crossing)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const next = vi.fn(async () => {})
+    try {
+      shell.applyGlassMaterial(async () => { throw new Error('unavailable') })
+      shell.applyGlassMaterial(next)
+      crossing = false
+      kept.update()
+      await done
+      expect(next).toHaveBeenCalledOnce()
+      expect(warn).toHaveBeenCalledOnce()
+    } finally { warn.mockRestore() }
+  })
+
   it('keeps what a player picks while a crossing changes the worlds, shows it at once, and makes it when the far world is on show', async () => {
     const { c } = await boot()
     try {

@@ -290,7 +290,11 @@ export function keepPicks(
       const kept = take(), waiting = [...loads]
       loads.clear()
       if (kept) change.call(quality, kept.level, kept.apply)
-      if (waiting.length > 0 && needsGlass()) glass.call(shell, async () => { for (const load of waiting) await load() })
+      if (waiting.length > 0 && needsGlass()) glass.call(shell, async () => {
+        for (const load of waiting) {
+          try { await load() } catch (error) { console.warn('Glass preparation failed', error) }
+        }
+      })
     },
   }
 }
