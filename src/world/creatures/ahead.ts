@@ -9,7 +9,10 @@ import type { SliceStep } from '../../core/sliced'
 import { NotingSampler, type GroundTiles } from '../terrain/groundTiles'
 import type { WorldFaunaContext } from './worldFauna'
 
-const found = new WeakMap<WorldFaunaContext, Map<string, { plan: unknown; asked?: GroundTiles }>>()
+/** Whoever plans: the context a family is made with, its own object each time. */
+type Asker = Pick<WorldFaunaContext, 'data'> & Partial<Pick<WorldFaunaContext, 'sampler'>>
+
+const found = new WeakMap<Asker, Map<string, { plan: unknown; asked?: GroundTiles }>>()
 
 /** Find now what `planned` is asked for by the same name and with the same context. Nobody may be made between the two. */
 export function* planAhead<T>(ctx: WorldFaunaContext, name: string, find: () => Generator<SliceStep, T>): Generator<SliceStep, void> {
@@ -21,7 +24,7 @@ export function* planAhead<T>(ctx: WorldFaunaContext, name: string, find: () => 
 }
 
 /** A plan that was found ahead, once, with all the ground it was found by. Or else found now. */
-export function* planned<T>(ctx: WorldFaunaContext, name: string, find: () => Generator<SliceStep, T>): Generator<SliceStep, T> {
+export function* planned<T>(ctx: Asker, name: string, find: () => Generator<SliceStep, T>): Generator<SliceStep, T> {
   const mine = found.get(ctx), had = mine?.get(name), { sampler } = ctx
   if (!had) return yield* find()
   mine!.delete(name)
