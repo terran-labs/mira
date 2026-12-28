@@ -13,4 +13,4 @@ Give each thread one bounded responsibility and name its files, issue, review cr
 - **Peer domain leads.** NPCs and vegetation, Alpine and biomes, fleet and cinematography retain independent ownership. Coordinate shared seams before editing, especially water and terrain materials. Flag regressions before promotion.
 - **Scheduled maintenance.** Keep hourly beta checks, the Coordinator watchdog, [nightly planning](planning.md), weekly test audits and pruning, and executive reporting with their assigned operators. Respect active holds.
 
-Match visual and shader work to qualified visual profiles and systems work to qualified engineering profiles. Reserve 3D modeling for the designated Codex Astra Expert Modeler profile. If a required profile is unavailable, report the gap.
+Match visual and shader work to qualified visual profiles and systems work to qualified engineering profiles. Route all 3D modeling, including NPCs, characters, vegetation and vehicles, to the Codex Astra Expert Modeler profile. If a required profile is unavailable, report the gap.

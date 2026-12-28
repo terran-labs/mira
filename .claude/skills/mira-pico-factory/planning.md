@@ -13,10 +13,10 @@ An external Vorteo cron schedule triggers the Coordinator at 8:00 PM PST. Use th
 
 ## Unanswered at 9:30 PM PST
 
-On the default wake only, record the fallback in the journal and leave the card open for morning override. Refresh quota and holds. Apply the recommended split and account assignments to safe, reversible work on isolated branches only. Pair the named overnight moonshots with fixes. Limit ideas outside the authorized plan to read-only research. Never infer permission to add workers, exceed budgets, publish externally, merge, deploy or promote production from silence. If an override arrives, redirect unfinished work and preserve branch tips.
+On the default wake only, record the fallback in the journal and leave the card open for morning override. Refresh quota and holds. Limit the fallback to already-approved moonshots and routine backlog or bug fixes on isolated branches. Keep the work reversible. A proposal on an unanswered card never authorizes a new moonshot. Never infer permission to add workers, exceed budgets, publish externally, merge, deploy or promote production from silence. If an override arrives, redirect unfinished work and preserve branch tips.
 
 ## Expiring capacity
 
 When meaningful usable capacity will lapse within three days, pitch once per account and ending. Include weekly or longer resets, expiring saved resets and subscription ends. Use owner-supplied dates for the last two. Five-hour windows affect pacing only. Combine a pending pitch with the nightly card when practical.
 
-Ground the pitch in a short read-only code audit. Offer feasible visual or performance breakthroughs, playful discoveries or useful features and tools. Give the budget, odds and impact on active trains. Ask through a Global Question Card. Wait for explicit owner approval before starting a new moonshot branch outside the authorized overnight plan.
+Ground the pitch in a short read-only code audit. Offer feasible visual or performance breakthroughs, playful discoveries or useful features and tools. Give the budget, odds and impact on active trains. Ask through a Global Question Card. Launch a new moonshot only after the owner explicitly approves it on the Question Card.

@@ -26,7 +26,7 @@ Never substitute `renderOrder >= WATER_RENDER_ORDER`. Enforced by `waterSortOf`,
 
 ## Terrain and saved poses
 
-Apply better terrain to saves and old links too. Never add a setting or a link version for old ground. Restore the saved pose even in liquid. A same-world rebuild keeps the pose and lifts only a buried vehicle. Only a new world uses a spawn pad.
+Apply better terrain to saves and old links too. Never add a setting or a link row for old ground. Restore the saved pose even in liquid. A same-world rebuild keeps the pose and lifts only a buried vehicle. Only a new world uses a spawn pad.
 
 ## Vehicles resting on drifting ice slabs
 
