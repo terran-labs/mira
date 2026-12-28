@@ -159,6 +159,8 @@ try {
         leadsTo: exactPublicRoom(new URL(document.querySelector('.invite-link').textContent).searchParams.get('room')) }
     }, [planet, seat.room])
     assert.ok(invite.copy && invite.name === invite.copy, `${tag}: the invite names this copy (${JSON.stringify(invite)})`)
+    const top = await page.locator('.fh-top [data-t="world"]').textContent()
+    assert.ok(top.startsWith(`${invite.name} ·`), `${tag}: the top of the screen names the same copy (${top})`)
     assert.equal(invite.leadsTo, seat.room, `${tag}: the invite leads friends to this copy`)
     if (out) await page.screenshot({ path: `${out}/${motion}-copy-invite.png` })
     console.log(`${tag}, newcomer to a full planet: ${seat.room}, invite says "${invite.name}"`)
