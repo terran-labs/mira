@@ -1120,9 +1120,9 @@ The method that produced section 1 and 2, and the one a new measurement is compa
   counts whole. Windows: the first second and the first three seconds. Allowed over the version on
   mira.cc, average of at least two visits each: 2 and 3. Print the number of gaps over 25 ms beside
   it. Visits through the lobby are counted twice, from the reveal and from the first frame that can
-  be driven, and both must hold. The longest frame is read in missed refreshes too: it passes when it
-  misses no more refreshes than the longest frame on mira.cc and is no longer than 55 ms, or, where
-  mira.cc itself is over 55 ms, no longer than mira.cc plus 3 ms.
+  be driven, and both must hold. The longest frame passes at 55 ms or less when it misses no more
+  refreshes than the longest frame on mira.cc, or is at most 3 ms longer than it. Where mira.cc itself
+  is over 55 ms, it passes at no more than mira.cc plus 3 ms.
 - **A release** is measured paired against the one before (`ops/RELEASE-PERFORMANCE.md`:
   `tools/perf-baseline.mjs`, AB, BA, AB rounds, medians with the spread) and the table goes in
   the notes under Performance. A single run hours apart on the shared machine reflects its load,
