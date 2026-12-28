@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { positionLocal, texture, uniform, vec4 } from 'three/tsl'
+import { Fn, positionLocal, texture, uniform, vec4 } from 'three/tsl'
 import { params } from '../../shared/params'
 import { resolvedQualityProfile } from '../../src/core/quality'
 import { PostChain } from '../../src/fx/post/PostChain'
@@ -12,7 +12,7 @@ import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 const share = (on: number) => { params.set(weatherShared.def.id, on); adoptSharedWeather() }
 afterEach(() => share(weatherShared.def.default as number))
 
-/** The march's shader as it is sent to the GPU. Three's running numbers in names are counted from the first. */
+/** The march's shader as it is sent to the GPU. */
 function march(look: 1 | 2, Builder: typeof THREE.WGSLNodeBuilder | typeof THREE.GLSLNodeBuilder): string {
   const camera = { projInv: uniform(new THREE.Matrix4()), camWorld: uniform(new THREE.Matrix4()), camPos: uniform(new THREE.Vector3(0, 374, 0)) }
   const source = {
@@ -23,16 +23,17 @@ function march(look: 1 | 2, Builder: typeof THREE.WGSLNodeBuilder | typeof THREE
   try { return shaderOf(volume.node, Builder) } finally { volume.dispose?.() }
 }
 /** The dome's own clouds, whole as the sky draws them or lean as the sun's mask reads them. */
-const dome = (lean: boolean, Builder: typeof THREE.WGSLNodeBuilder | typeof THREE.GLSLNodeBuilder) => shaderOf(vec4(skyCloudField(positionLocal.normalize(), {
+const dome = (lean: boolean, Builder: typeof THREE.WGSLNodeBuilder | typeof THREE.GLSLNodeBuilder) => shaderOf(Fn(() => vec4(skyCloudField(positionLocal.normalize(), {
   coverage: uniform(0.4), density: uniform(0.16), scale: uniform(0.00017), elevation: uniform(0.8), speed: uniform(0.000008), offset: uniform(new THREE.Vector2()),
-} as never, undefined, lean).opacity), Builder)
+} as never, undefined, lean).opacity))(), Builder)
+/** Three numbers its functions across every shader built so far (fn188), so those are counted from the first here. */
 function shaderOf(node: THREE.Node, Builder: typeof THREE.WGSLNodeBuilder | typeof THREE.GLSLNodeBuilder): string {
   const material = new THREE.MeshBasicNodeMaterial(), plane = new THREE.PlaneGeometry(2, 2)
   material.fragmentNode = node
   try {
     const { vertex, fragment } = buildStages(new THREE.Mesh(plane, material), Builder), seen = new Map<string, string>()
     expect(shaderScopeErrors(vertex, fragment, Builder === THREE.GLSLNodeBuilder ? 'glsl' : 'wgsl')).toEqual([])
-    return fragment.replace(/\b([A-Za-z]\w*?_)(\d+)\b/g, (whole, stem) => { if (!seen.has(whole)) seen.set(whole, `${stem}#${seen.size}`); return seen.get(whole)! })
+    return fragment.replace(/\b([A-Za-z]\w*?_|fn)(\d+)\b/g, (whole, stem) => { if (!seen.has(whole)) seen.set(whole, `${stem}#${seen.size}`); return seen.get(whole)! })
   } finally { material.dispose(); plane.dispose() }
 }
 
