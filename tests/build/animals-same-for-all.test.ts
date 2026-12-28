@@ -200,6 +200,8 @@ describe('a house among the animals', () => {
       for (const { member } of me.cast.living) if (!seen.has(member)) {
         const { dispose } = member
         seen.add(member)
+        // The manatees are kept whole for their next making (keepsakes.ts): put away, they are as they were, and the same ones come back.
+        if (!Object.getOwnPropertyDescriptor(member, 'dispose')?.enumerable) continue
         member.dispose = () => { gone.add(member); dispose.call(member) }
       }
     }
