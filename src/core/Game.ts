@@ -1212,8 +1212,10 @@ export class Game {
    * itself counts as needed. That made Glacial wait two seconds for ice floes nobody could see.
    */
   private async askLateShaders(batch: CoveredPipelines, turn: () => Promise<void>, far: Iterable<THREE.Object3D> = []): Promise<void> {
-    // A vehicle that came near under the cover is seen after all, and so is gear somebody took up.
-    this.leaveHeldBack(batch, this.lateByName())
+    // Gear comes after everything else the entry waits for, but it is waited for: on a phone that costs about 0.3 s, and no
+    // press has to wait for its shaders in play. A vehicle that came near under the cover is seen after all.
+    const late = this.lateByName()
+    this.leaveHeldBack(batch, material => late(material) && !gearWearing(material).length)
     batch.onAnswer = () => this.lateList.pump()
     this.lateList.cover(() => batch.waitedFor)
     for (const ring of lodRings) ring.askEarly(this.scene)

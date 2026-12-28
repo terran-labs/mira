@@ -275,6 +275,31 @@ describe('the entry', () => {
     await settle()
   })
 
+  it('waits for all gear before the picture, and never for another vehicle or a far thing', async () => {
+    const e = entry(), meshes = ['ground', 'glass showroom 2', 'gear scorch', 'zorb-shield'].map(e.mesh), crabs = e.mesh('crabs'), done = (...names: string[]) => { for (const name of names) e.done.get(name)!() }
+    crabs.visible = false
+    e.scene.add(crabs)
+    e.game.renderer.render = () => { if (crabs.visible) e.backend.createRenderPipeline({ scene: e.scene, object: crabs, material: crabs.material } as never, null) }
+    e.game.warmHiddenMeshes([crabs])
+    e.batch.hold = e.game.lateByName()
+    e.batch.run(true, () => { for (const object of meshes) e.backend.createRenderPipeline({ scene: e.scene, object, material: object.material } as never, null) })
+    await e.game.askLateShaders(e.batch, async () => {})
+    expect(e.asked, 'the ground first, and no place is free for the others yet').toEqual(['ground', 'gear scorch', 'zorb-shield'])
+    expect([gearWaits('zorb', false), vehiclePartsWait('omega') !== null], 'only the Omega is left for later').toEqual([false, true])
+    let there = false
+    const ready = e.batch.ready().then(() => { there = true })
+    done('ground', 'gear scorch')
+    await settle()
+    expect(there, 'the shield is still being built').toBe(false)
+    expect(e.asked.slice(3), 'the free places are used').toEqual(['glass showroom 2', 'crabs'])
+    done('zorb-shield')
+    await ready
+    expect(vehiclePartsWait('omega'), 'nobody waited for its panes').not.toBeNull()
+    done('glass showroom 2', 'crabs')
+    await settle()
+    expect(vehiclePartsWait('omega')).toBeNull()
+  })
+
   it('takes a look it holds back for no fault, and one that fails to draw still for one', async () => {
     const e = entry(), late = e.mesh('gear scorch'), broken = e.mesh('paint')
     const looks = async (meshes: THREE.Mesh[]) => {
