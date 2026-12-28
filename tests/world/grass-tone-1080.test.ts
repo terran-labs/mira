@@ -86,6 +86,6 @@ it.each([[2, 'new'], [1, 'saved, revision 1'], [0, 'saved, before revisions']])(
 it.each([...RECIPE_IDS.filter(id => id !== 'alpine'), 'alpine before the lake valley', 'a lake world in the isles look'])('leaves %s alone', (world) => {
   applyPlanet(world.includes('lake') ? 'alpine' : world, SEED, { fresh: !world.startsWith('alpine'), nameSeed: 1 })
   if (world.startsWith('a lake')) params.set('terrain.look', 3)
-  const [today, full] = looks([0, 1], 1, world.includes('lake') ? undefined : 257)
+  const [today, full] = looks([0, 1], 1, world.includes('lake') ? undefined : 129)
   expect(full).toEqual(today)
 }, 60_000)

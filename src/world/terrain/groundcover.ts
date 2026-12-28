@@ -532,8 +532,12 @@ export const sierraUndergrowth = defineParam({
 export const grassTone = defineParam({
   id: 'terrain.grassTone', label: 'Alpine olive grass', group: 'Terrain', scope: 'world', default: 0, min: 0, max: 1, step: 0.05,
 })
-/** Linear red, green and blue on the blade's own paint. Above 1 lifts it: plant tints are floats from here to the shader. */
-export const OLIVE_BLADE = [1.3, 0.95, 1.6] as const
+/**
+ * Linear red, green and blue on the blade's own paint. Above 1 lifts it: plant tints are floats from here to the shader.
+ * Close to the colour of the turf. A third brighter comes nearer to sunlit turf too, but blades then glow in a tree's
+ * shadow, which grass does not take: they read 1.3 times the shaded ground, and 1.25 is the limit.
+ */
+export const OLIVE_BLADE = [0.975, 0.7125, 1.2] as const
 /** What today's greens average, counted from the grass planted at twelve places: revised lake worlds, then the first ones. */
 const MEADOW_GREEN = [[0.5208, 0.651, 0.3981], [0.7253, 0.8203, 0.5393]] as const
 const NO_SHADE = new THREE.Color(1, 1, 1)
