@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { retire } from '../../../../core/retire'
 import { uploadChanged } from '../../../../fx/updateRanges'
 import { nearestImage } from '../../../../../shared/wrap'
 import { lodViewFactor } from '../../../lod/lodTransitions'
@@ -314,7 +315,7 @@ export function paddleBed(top:T.Group,fans:readonly Fan[],size:number,h:Ground,m
     }
   }
   function dispose() {
-    for (const m of batches) { m.removeFromParent(); m.geometry.dispose(); m.dispose() }
+    for (const m of batches) { m.removeFromParent(); m.geometry.dispose(); retire(m) }
     for (const skin of skins) skin.dispose()
     tilts.clear()
     harvest.clear()

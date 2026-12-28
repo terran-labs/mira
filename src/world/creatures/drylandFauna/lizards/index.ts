@@ -4,6 +4,7 @@ import { faunaDetail, faunaRange } from '../../../../../shared/faunaParams'
 import { nearestImage, wrapDistance } from '../../../../../shared/wrap'
 import { flashSwitches } from '../../../../core/flashSwitches'
 import { resolvedQualityProfile } from '../../../../core/quality'
+import { retire } from '../../../../core/retire'
 import { drain, LateJob, orTakenBack, type SliceStep } from '../../../../core/sliced'
 import { CREATURE_SOUND_SLAP, emitCreatureSound, onWildlifeHorn } from '../../../creatureSounds'
 import { markStaticCurveTree } from '../../../curve'
@@ -163,6 +164,8 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     if (disposed) return
     disposed=true
     cancelWarm?.()
+    // Named before its parts are taken out: the next making draws before these give up their shaders (retire.ts).
+    retire(top)
     for (const fn of drop) fn()
     stage.drop()
     top.removeFromParent()

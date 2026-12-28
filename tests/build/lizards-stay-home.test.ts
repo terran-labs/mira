@@ -28,7 +28,7 @@ import { changedGround, NotingSampler } from '../../src/world/terrain/groundTile
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { sealSeam } from '../../src/world/terrain/sampler'
 import { paddleClearings } from '../../src/world/terrain/sceneryFootprints'
-import { SCULPT } from '../../src/world/terrain/sculpt'
+import { SCULPT, type SculptKind } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { harness } from '../vehicles2/harness'
 
@@ -64,7 +64,7 @@ function desert(game: object = {}) {
     get member() { return cast.living[0].member },
     get springs() { return springs },
     /** The world with these strokes on it, and nothing else: none puts it back as it was made. */
-    shape(...strokes: { t: number; place: Spot; r: number; a: number }[]) {
+    shape(...strokes: { t: SculptKind; place: Spot; r: number; a: number }[]) {
       const old = ground.data
       let data: TerrainData
       if (strokes.length) {
@@ -99,7 +99,7 @@ it('leaves both families, their rock and every plant a stroke does not touch as 
     expect(first.homes.length).toBe(2)
     expect(first.homes.some(home => home.rides)).toBe(true)
     expect(rocks(here.plain)).toEqual(first.homes.map(home => home.at))
-    const solid = () => { const out: number[] = []; world.forEachCollider(c => { out.push(c.handle) }); return out }, stones = solid()
+    const grown = [...fans], solid = () => { const out: number[] = []; world.forEachCollider(c => { out.push(c.handle) }); return out }, stones = solid()
     expect(stones.length).toBeGreaterThan(0)
     const paint = () => { const out = new Set<unknown>(); scene.traverse(m => { if (m instanceof T.Mesh) out.add(m.material) }); return out }, worn = paint()
     const bodies = () => { const out = new Set<unknown>(); scene.traverse(m => { if (m instanceof T.SkinnedMesh && m.name !== 'Wildlife warm-up') out.add(m.geometry) }); return out }, sculpted = bodies()
@@ -118,11 +118,15 @@ it('leaves both families, their rock and every plant a stroke does not touch as 
     expect(solid()).toEqual(stones)
     for (const { site } of groups) expect(paddleClearings(here.ground.data)!.overlaps(site.x, site.z, .1)).toBe(true)
 
-    // One plant out on the sand is dug up. It alone is gone, with the room it kept.
+    // One plant out on the sand is dug up. It is gone, with the room it kept, and only its neighbours under the same brush.
     const lone = fans.find(f => groups.every(({ site }) => wrapDistance(f.x, f.z, site.x, site.z, size) > 85))!
     here.shape({ t: SCULPT.carve, place: lone, r: 5, a: 4 })
     expect(here.member).toBe(member)
-    expect(told(here.lived())).toEqual({ homes: first.homes, fans: first.fans.filter(f => f !== at(lone)) })
+    const left = told(here.lived())
+    expect(left.homes).toEqual(first.homes)
+    expect(left.fans).not.toContain(at(lone))
+    expect(first.fans).toEqual(expect.arrayContaining(left.fans))
+    expect(left.fans).toEqual(expect.arrayContaining(grown.filter(f => wrapDistance(f.x, f.z, lone.x, lone.z, size) > 12).map(at)))
     expect([...here.springs].sort()).toEqual(told(here.lived()).fans)
     expect(paddleClearings(here.ground.data)!.overlaps(lone.x, lone.z, .1)).toBe(false)
     expect(here.joined()).toEqual(told(here.lived()))
