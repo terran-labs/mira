@@ -219,7 +219,8 @@ export class ChimePlates implements System {
       // Even a horn at the start of a rest must find loose ash by the end of the intake.
       const plate = new AshPlate(this.look, tuning, this.geometries[index], s * SITE_PLATES + index,
         master ? CHIME_INTAKE : undefined)
-      plate.group.position.set(at.x, at.y, at.z)
+      // A stroke may already have lifted the place while the plate waited to be cut.
+      plate.group.position.set(place.x, place.y, place.z)
       plate.group.rotation.y = site.yaw
       plate.group.scale.set(at.radius / PLATE_HALF, 1, at.radius / PLATE_HALF)
       plate.group.visible = false

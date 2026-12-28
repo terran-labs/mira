@@ -143,7 +143,7 @@ describe('merged ground cover draw', () => {
   it('leaves a world that is being rebuilt alone, and is then planted a piece at a time to the same plants', () => {
     const once = coverAt(true)
     let rebuilding = true
-    const cover = new GroundCover(new THREE.Scene(), sampler, once.camera, () => 1, null, undefined, true, () => rebuilding)
+    const cover = new GroundCover(new THREE.Scene(), sampler, once.camera, () => 1, null, undefined, true, undefined, () => rebuilding)
     try {
       const batches = () => (cover as unknown as { layers: LayerView[] }).layers.filter((l) => l.kind !== 'motes').flatMap((l) => l.allBatches)
       const group = cover.mergedDraw!.mesh.parent!

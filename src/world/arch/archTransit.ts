@@ -50,11 +50,7 @@ import { type ArchCarry, type ArchDestination, type ArchStepPlate, archExitPose,
 export const ARCH_ROOM_WAIT_MS = 2500
 /** The longest a vehicle is ever held, ms. Past it the vehicle is released wherever it can be. */
 export const ARCH_HOLD_LIMIT_MS = 12000
-/**
- * The most that one gap between two looks at a crossing counts toward its limits, ms. No frame runs in a paused game or a
- * hidden page, so nothing of the far world is built there either: a driver who comes back is still held, or still behind
- * the picture, for as long as was left.
- */
+/** The most a stalled frame counts toward the limits, ms. A pause or a hidden page stops the clock entirely. */
 export const ARCH_GAP_MS = 1000
 /** How long a slice of the ground's rebuild may take in each frame of a hold, ms (`ProceduralTerrain.stagedBudgetMs`). */
 export const ARCH_HOLD_SLICE_MS = 32
@@ -210,7 +206,7 @@ interface Crossing {
   groundAt: number
   drawnAt: number
   roomAt: number
-  lookedAt: number
+  lookedAt: number | null
   stall: { ms: number; at: number }
   /** How long it has run, ms, a gap without frames counted as `ARCH_GAP_MS` at most. The limits go by this; the times above are the page's. */
   ran: number
@@ -503,10 +499,16 @@ export class ArchTransit {
     }
   }
 
+  /** The game loop stops for a pause or a hidden page. Start timing again at the next frame. */
+  pauseClock(): void {
+    const c = this.crossing ?? this.onward
+    if (c) c.lookedAt = null
+  }
+
   /** Each look at a crossing: how long it has run, and the longest the page has gone without one. */
   private look(c: Crossing, now: number): void {
-    const gap = now - c.lookedAt
-    if (gap > c.stall.ms) c.stall = { ms: gap, at: c.lookedAt - c.startedAt }
+    const last = c.lookedAt ?? now, gap = now - last
+    if (gap > c.stall.ms) c.stall = { ms: gap, at: last - c.startedAt }
     c.ran += Math.min(gap, ARCH_GAP_MS)
     c.lookedAt = now
   }

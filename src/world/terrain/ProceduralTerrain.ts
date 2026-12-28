@@ -1769,7 +1769,8 @@ export class ProceduralTerrain implements Terrain {
    * True from such a change of the settings until its ground is in: they are the next world's already, and
    * whatever is worked out from both together would be of a world that never exists.
    */
-  get awaitsGround(): boolean { return this.spreadsSlowWork && (this.pending || (this.building !== 0 && this.groundOf !== this.building)) }
+  get awaitsGround(): boolean { return this.spreadsSlowWork && this.groundPending }
+  private get groundPending(): boolean { return this.pending || (this.building !== 0 && this.groundOf !== this.building) }
   /** The staged rebuild whose ground is in. */
   private groundOf = 0
   /**
@@ -2276,8 +2277,8 @@ export class ProceduralTerrain implements Terrain {
       if (superseded()) return
       mark = performance.now()
     }
-    // Under cover everything on the ground is made in one step, but for what the entry makes in pieces (#866).
-    // A reshape is watched, so it takes them one by one.
+    // Even under cover, building these systems together held the page for 105 ms on desktop.
+    // Check for a newer rebuild after every pause, including those inside a system.
     const standing = this.standingSteps(changed, rockChecks, ready?.sites, forest)
     try {
       for (;;) {
@@ -2320,16 +2321,15 @@ export class ProceduralTerrain implements Terrain {
   private owed: GroundTiles | null | undefined
 
   /**
-   * Everything that stands on the ground, one system a step for a reshape somebody watches. `changed`: see
+   * Everything that stands on the ground, one system a step during a staged rebuild. `changed`: see
    * SpaceBaseSystem.rebuild. `rockChecks`: vehicles to look at again once the rocks stand. `sites`: the rocks' places, if known.
    */
   private *standingSteps(changed: GroundTiles | null, rockChecks: ReadonlyMap<RAPIER.RigidBody, () => void>, sites?: PreparedSites, forest?: Generator<SliceStep, void>): Generator<SliceStep, void> {
     const watched = this.byReshape, look = Math.round(this.data.settings.look)
-    // The first build pauses inside systems. During a crossing the systems are live, so
-    // finish each before yielding. Covered entries and brush strokes keep their own pacing.
-    const crossing = !!forest, pause = watched || crossing
+    // The first build pauses inside systems. At a crossing finish each live system before yielding.
+    const crossing = !!forest, pause = watched || crossing || this.building !== 0
     // A meet link can change seeds after the lobby has built its world: keep the entry's own pieces for the Yeti village.
-    const village = !pause && !!this.data.caverns?.some(c => c.yetiSanctuary)
+    const village = !watched && !crossing && !!this.data.caverns?.some(c => c.yetiSanctuary)
     if (forest) drain(forest)
     else this.trees.rebuild()
     if (pause) yield
@@ -2360,22 +2360,23 @@ export class ProceduralTerrain implements Terrain {
     // Where a stroke is watched the old plants stand until the new take their place in the same step.
     this.mireFlora.reseat(); if (pause) yield
     if (watched) yield* this.obsidianFlora.reseatSteps()
-    else this.obsidianFlora.rebuild()
-    if (crossing) yield
+    else { this.obsidianFlora.rebuild(); if (pause) yield }
     if (watched) yield* this.badlandsFlora.reseatSteps()
-    else this.badlandsFlora.rebuild()
-    if (crossing) yield
+    else { this.badlandsFlora.rebuild(); if (pause) yield }
     this.starBlooms?.dispose()
     this.starBlooms = undefined
     if (watched) { this.replantBlooms?.(); yield }
     this.biomeFlora.rebuild(); if (pause) yield
     if (this.spreadsSlowWork) yield* this.biomeFlora.slowSteps()
     this.marsRocks.rebuild(changed); if (pause) yield
-    this.moonMarker.rebuild()
+    this.moonMarker.rebuild(); if (pause) yield
     this.rebuildAlienBase(); if (pause) yield
     if (watched) { yield* this.outcroppings.rebuildSteps(changed, true, sites); yield }
-    else this.outcroppings.rebuild(sites)
-    if (crossing) { this.solidObstacleGridVer = -1; yield }
+    else {
+      this.outcroppings.rebuild(sites)
+      if (crossing) this.solidObstacleGridVer = -1
+      if (pause) yield
+    }
     for (const [body, check] of rockChecks) if (body.isValid()) check()
     this.refreshMarsGround()
     this.lakeFloor.rebuild(undefined, changed); if (pause) yield
@@ -2386,12 +2387,14 @@ export class ProceduralTerrain implements Terrain {
     // With the animals that live among them.
     this.glacialFlora.rebuild()
     this.fireRefresh?.drop()
-    if (crossing) { yield; drain(this.faunaSteps()); yield }
+    if (pause && !watched) yield
+    if (crossing) drain(this.faunaSteps())
     else if (watched) { yield* this.faunaSteps(changed); yield }
     // The galaxy covers Glacial during entry. Keep the short slices for input and
     // cancellation without spending a refresh on each piece of the Yeti family.
     else if (village || look === 0) for (const step of this.faunaSteps()) yield step ?? (village && this.staged ? 'task' : undefined)
     else this.refreshFauna()
+    if (pause && !watched) yield
     this.marsPebbles.rebuild()
     if (!watched) return
     yield
@@ -3102,7 +3105,8 @@ export class ProceduralTerrain implements Terrain {
   /** Keep the live sea and ice levels here so deep-water animals clear as the sea moves. */
   mapColourKey(): string {
     const sea = seaLevel(), kind = worldSeaKind.value as number, ice = this.iceTop, version = this.mapVersion
-    const awaited = !this.ready && version === this.mapColourKeyVer
+    // Only keep the old world's key until the next ground arrives. A brush stroke can run while the sea moves.
+    const awaited = (this.staged || this.spreadsSlowWork) && this.groundPending && version === this.mapColourKeyVer
     if (!awaited && (
       version !== this.mapColourKeyVer || sea !== this.mapColourKeySea
       || kind !== this.mapColourKeyKind || ice !== this.mapColourKeyIce || this.leads.key !== this.mapColourKeyLeads

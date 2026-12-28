@@ -10,7 +10,7 @@ import * as THREE from 'three/webgpu'
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import type { Game } from '../../src/core/Game'
 import { ChimePlates } from '../../src/world/chime/ChimePlates'
-import { chimeSites, singerPlace } from '../../src/world/chime/sites'
+import { chimeSites, singerPlace, SKIRT_DEPTH, TABLE_HEIGHT } from '../../src/world/chime/sites'
 import { stoneSolids } from '../../src/world/chime/stone'
 import { mountChime } from '../../src/world/creatures/obsidianFauna/chimeSite'
 import { applyPlanet } from '../../src/world/planets'
@@ -83,6 +83,29 @@ it('keeps the words, the singer and every plate through strokes, and puts a row 
   plates.dispose()
   world.free()
 }, 60_000)
+
+it('draws a plate at its solid height when the ground rises before the plate is cut', () => {
+  const { made, terrain, shape } = kalraith(SEED)
+  const row = chimeSites(made).findIndex((_, i) => i !== singerPlace(made)!.site)
+  const { x, z, plates: original } = chimeSites(made)[row]
+  const raised = chimeSites(shape({ t: SCULPT.raise, x, z, r: 60, a: 1.5 }))[row].plates[0]
+  expect(raised.y).toBeGreaterThan(original[0].y + 1)
+  const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 }), scene = new THREE.Scene()
+  const plates = new ChimePlates({ scene, world } as unknown as Game, terrain)
+  try {
+    const drawn = scene.getObjectByName('chime-plates')!.children.find(o => o.position.x === raised.x && o.position.z === raised.z)
+    expect(drawn?.matrix.elements[13]).toBeCloseTo(raised.y, 6)
+    let solidY: number | undefined
+    world.forEachCollider(c => {
+      const p = c.translation()
+      if (p.x === Math.fround(raised.x) && p.z === Math.fround(raised.z)) solidY = p.y
+    })
+    expect(solidY).toBeCloseTo(raised.y + (TABLE_HEIGHT - SKIRT_DEPTH) / 2, 4)
+  } finally {
+    plates.dispose()
+    world.free()
+  }
+})
 
 it('puts the singer away when her home is dug out, and back when it is filled', () => {
   const { made, terrain, shape } = kalraith(SEED), home = singerPlace(made)!
