@@ -40,7 +40,7 @@ import { type ArchitecturePlacement, architecturePass, connectRampRoadsPass } fr
 import { type SpaceBasePlacement, spaceBasesPass } from '../architecture/spaceBaseLayout'
 import { type SpringCavePlacement, springCavesPass } from './springCaveLayout'
 import { archipelagoCascadesPass } from './archipelagoCascades'
-import type { CavernPlacement } from './caves/cavernShape'
+import type { CavernPlacement, CaveRoom } from './caves/cavernShape'
 import type { WaterBody } from '../water/waterBody'
 import { type InlandLake, inlandLakesPass } from './inlandLakes'
 import type { MarsRock } from './marsRockLayout'
@@ -376,6 +376,8 @@ export interface TerrainData {
   caves?: SpringCavePlacement[]
   /** The prototype cavern cut into a hillside, with the ground it replaced. See caves/cavernLayout.ts. */
   caverns?: CavernPlacement[]
+  /** Room the large caves leave free behind the springs (springCaveLayout.ts), while the ground is made. */
+  springRooms?: CaveRoom[]
   /** Drivable granite shelves and their approaches (#820, alpineGeo/shelves.ts). */
   graniteShelves?: GraniteShelf[]
   /** Goat ledges (#820): narrow benches on steep rock, the same shape as graniteShelves. */
@@ -1875,7 +1877,7 @@ export const ridgeSmoothPass: TerrainPass = {
         for (let along = -24; along <= 56; along += 8) {
           protectWriteDisk(a.terraceX + along * a.outX, a.terraceZ + along * a.outZ, 20)
         }
-      } else if (c.shelter || c.outletPilot !== undefined) {
+      } else if (c.shelter) {
         protectWriteDisk(c.centreX, c.centreZ, c.clearRadius + 28)
       }
     }
@@ -1935,7 +1937,7 @@ export const ridgeSmoothPass: TerrainPass = {
     // cells using the exact same writeback predicate so cavern roofs weld flush beneath smoothed
     // slopes and real-hole pre-carve restoration stays bit-exact against uncarved neighbours.
     for (const c of caverns) {
-      if (c.yetiSanctuary || c.shelter || c.outletPilot !== undefined) continue
+      if (c.yetiSanctuary || c.shelter) continue
       const g = c.ground
       if (!g) continue
       for (let dz = 0; dz < g.nz; dz++) {

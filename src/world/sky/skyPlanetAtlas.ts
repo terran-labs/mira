@@ -161,7 +161,8 @@ class TileWorker {
     worker.addEventListener('message', onMessage); worker.addEventListener('error', fail); worker.addEventListener('messageerror', fail)
     wait()
     try {
-      worker.postMessage({ kind: 'planetMap', key, id: recipe.id, seed: seedOf(recipe), width: SKY_TILE_W, height: SKY_TILE_H, resolution: SKY_TILE_TERRAIN_RES })
+      // Nobody lands on a planet in the sky. Without a `site` the worker would generate its whole world to look for one (#1477).
+      worker.postMessage({ kind: 'planetMap', key, id: recipe.id, seed: seedOf(recipe), width: SKY_TILE_W, height: SKY_TILE_H, resolution: SKY_TILE_TERRAIN_RES, site: [0, 0, 0] })
     } catch { fail() }
   }
 

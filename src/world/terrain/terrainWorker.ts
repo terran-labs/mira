@@ -33,6 +33,8 @@ interface PlanetMapRequest {
   overrides?: Record<string, ParamValue>
   /** Also paint the half-size ground height (planetMap.ts PlanetRelief, #747). */
   relief?: boolean
+  /** Its landing, when another map of the same world has it: finding it generates the whole world (#1477). */
+  site?: [number, number, number]
   /** Of the small ground it is painted from; planetMap.ts MAP_RESOLUTION without it. */
   resolution?: number
 }
@@ -72,7 +74,7 @@ scope.onmessage = event => {
       const map = paintPlanetMap(id, seed, width, height, overrides, resolution, relief === true)
       const transfer: Transferable[] = [map.data.buffer]
       if (map.relief) transfer.push(map.relief.data.buffer)
-      scope.postMessage({ key, width: map.width, height: map.height, site: map.site, data: map.data, ...(map.relief ? { relief: map.relief } : {}) }, transfer)
+      scope.postMessage({ key, width: map.width, height: map.height, site: event.data.site ?? map.site, data: map.data, ...(map.relief ? { relief: map.relief } : {}) }, transfer)
     } catch (error) {
       scope.postMessage({ key, error: String(error) })
     }

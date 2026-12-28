@@ -275,7 +275,7 @@ export function* replanWhaleSharksSteps(plan: WhaleSharkPlan, from: TerrainData,
   yield
   if (moved && !movedShore(moved, data, s.sea + 1)) {
     yield* chartPassages(data, plan)
-    if (plan.families.length) keepPlan(data, planKey(data, s, o), plan)
+    if (plan.families.length) keepPlan(unbuilt(data), planKey(data, s, o), plan)
     return plan
   }
   yield

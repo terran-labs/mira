@@ -34,7 +34,7 @@ import { freezeMatrix } from '../staticMatrix'
 import { pitchOf, plateTuning, wordFor, type PlateNote } from './figure'
 import { choirChord } from './choir'
 import { chimeStage } from '../../audio/song/chimeStage'
-import { resonanceStones, stoneMaterials, stoneSolids } from './stone'
+import { resonanceStones, stoneSolids, type ChimeCourt } from './stone'
 import { bindCourtView } from './courtView'
 import { PLATE_HALF, buildPlateGeometry, createChimeLook, type ChimeLook } from './look'
 import { chimeAshGrains, chimeGlow, chimeGrainPlates, chimePlates } from './params'
@@ -84,8 +84,7 @@ export class ChimePlates implements System {
   private cancelWarm?: () => void
   private standing: Standing[] = []
   private words: number[][] = []
-  private stoneLook?: ReturnType<typeof stoneMaterials>
-  private court?: ReturnType<typeof resonanceStones>
+  private court?: ChimeCourt
   private courtSite = -1
   private size = 0
   private seed = NaN
@@ -233,8 +232,7 @@ export class ChimePlates implements System {
       this.standing.push({ ...place, y: at.y, plate, pitch: drum?.pitch, near: false, distance: Infinity, said: NaN })
       if (master) {
         yield
-        this.stoneLook ??= stoneMaterials()
-        this.court = resonanceStones(site, this.stoneLook)
+        this.court = yield* resonanceStones(site, this.look.plate)
         bindCourtView(this.game, site, this.court.group, site)
         this.court.group.visible = false
         this.courtSite = s
@@ -253,7 +251,7 @@ export class ChimePlates implements System {
   }
 
   // The vault was often the last pipeline to finish on a cold Fire entry.
-  // Both stone and brass use it. Start one with the ground before the fleet.
+  // Stone, brass and every drum use it. Start one with the ground before the fleet.
   *precompileLongestMeshes(): Iterable<THREE.Mesh> {
     if (this.court) yield this.court.meshes[0]
   }
@@ -366,8 +364,6 @@ export class ChimePlates implements System {
     this.unsubscribeTerrain?.()
     this.unsubscribeParam()
     this.clear()
-    this.stoneLook?.dispose()
-    this.stoneLook = undefined
     this.look?.dispose()
     this.look = null
     this.root.parent?.remove(this.root)

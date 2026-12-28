@@ -124,8 +124,10 @@ function markPiece(out: GroundTiles, k: KeepOut): GroundTiles {
   return out
 }
 
+/** The ground under and beside all of these pieces. */
+export const pieceTiles = (pieces: readonly KeepOut[], size: number): GroundTiles => pieces.reduce(markPiece, new GroundTiles(size))
 /** Whether a plan that asked about this ground hangs on a piece: the same answer the piece gets as changed ground, once it is in the world. */
-export const pieceTouches = (asked: GroundTiles, piece: KeepOut): boolean => markPiece(new GroundTiles(asked.size), piece).meets(asked)
+export const pieceTouches = (asked: GroundTiles, piece: KeepOut): boolean => pieceTiles([piece], asked.size).meets(asked)
 
 /**
  * True when two plain values hold the same numbers, text, lists and records, however deep. With

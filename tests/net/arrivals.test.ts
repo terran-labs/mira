@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Object3D } from 'three/webgpu'
+import { vehiclePartsAsked } from '../../src/core/lateVehicleParts'
 import { RemoteArrivals, type ParkableVehicle } from '../../src/net/arrivals'
 
 /** A vehicle that records being parked and shown, and a compile the test resolves by hand. */
@@ -40,6 +41,24 @@ describe('remote arrivals', () => {
     arrivals.update(1000); expect(shown).toHaveLength(3)
     arrivals.update(2000); expect(shown).toHaveLength(4)
     expect([person, ...bots].every(v => !v.parked)).toBe(true)
+  })
+
+  it('shows somebody in a Cyber only once the shaders of its own parts have come, and everybody else at once (#1477)', async () => {
+    const shown: unknown[] = [], arrivals = new RemoteArrivals(v => shown.push(v), () => 1), game = { precompile() {} }
+    let come = () => {}
+    vehiclePartsAsked(['cyber-glass showroom 2'], new Promise<void>(resolve => { come = resolve }))
+    const cyber = { ...vehicle(), kind: 'cyber', game }, buggy = { ...vehicle(), kind: 'buggy', game }
+    cyber.setParked = p => { cyber.parked = p }
+    arrivals.admit(1, cyber, true)
+    arrivals.admit(2, buggy, true)
+    expect([cyber.parked, buggy.parked, arrivals.isWaiting(2)]).toEqual([true, false, false])
+    arrivals.update(0)
+    expect(shown, 'not in parts').toEqual([])
+    come()
+    await new Promise(done => setTimeout(done))
+    arrivals.update(1)
+    expect(shown).toEqual([cyber])
+    expect(cyber.parked).toBe(false)
   })
 
   it('shows at once where nothing can compile ahead', () => {

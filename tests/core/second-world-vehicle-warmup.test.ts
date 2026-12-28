@@ -37,6 +37,7 @@ function makeGame() {
     renderer,
     systems: [] as System[],
     renderUpdateSystems: [],
+    distantMeshes: new Map(),
     paused: false,
     started: true,
     postChain: null,

@@ -69,7 +69,6 @@ export const mapLandmarks = {
   burrow: layer(caves, 'Burrows', 'Hillside burrows'),
   sea: layer(caves, 'SeaCaves', 'Sea caves'),
   grotto: layer(caves, 'Grottos', 'Coastal grottos'),
-  'spring-outlet': layer(caves, 'Outlets', 'Spring outlets'),
   'volcano-chamber': layer(caves, 'Chambers', 'Volcano chambers'),
   'lava-tube': layer(caves, 'Tubes', 'Lava tubes'),
 } satisfies Record<Exclude<LandmarkKind, 'cavern'> | NonNullable<TerrainLandmark['feature']>, Param<boolean>>

@@ -162,7 +162,7 @@ export function botFinds(source: BotSource): WorldFind[] {
 const CAVES: Record<string, readonly [string, string]> = {
   inland: ['Cave', 'cavern'], sea: ['Sea cave', 'cavern grotto underwater'], grotto: ['Coastal grotto', 'cave cavern'],
   'through-tunnel': ['Tunnel', 'cave cavern through passage'],
-  'spring-outlet': ['Spring outlet', 'cave cavern'], 'volcano-chamber': ['Volcano chamber', 'cave cavern magma lava'],
+  'volcano-chamber': ['Volcano chamber', 'cave cavern magma lava'],
   'mountain-chamber': ['Mountain chamber', 'cave cavern vault rock'],
   'lava-tube': ['Lava tube', 'cave cavern tunnel'],
   'rock-tube': ['Rock passage', 'cave cavern tunnel passage'],

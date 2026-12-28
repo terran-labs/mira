@@ -284,6 +284,18 @@ export function overHorizon(x: number, z: number, radius: number, top: number): 
 }
 
 /**
+ * `overHorizon` for a camera that is not there yet, on a world that has not been drawn yet: nothing here is taken from the
+ * last frame, which may have shown another planet. `size` is that world's tile and `lowest` its lowestHeight. High up, where
+ * the planet is drawn larger with the height over the ground, that ground is taken as 0: it never hides what a frame shows.
+ */
+export function overHorizonFrom(eye: { readonly x: number; readonly y: number; readonly z: number }, size: number, lowest: number, x: number, z: number, radius: number, top: number): boolean {
+  const R = curveRadius(size, curveParam.value) * (1 + (flightRadius.value - 1) * flightBlend(eye.y, 0))
+  if (!Number.isFinite(R)) return false
+  const floor = viewFloor(eye.y, lowest)
+  return Math.hypot(x - eye.x, z - eye.z) - radius > (floorEyeAngle(R, Math.max(eye.y, floor + 1), floor) + 0.02 + Math.acos(R / (R + Math.max(0, top) + 2))) * R
+}
+
+/**
  * How far off, in metres over the ground, the camera can still see what lies in the sea's own flat surface at
  * height `level` and stands no more than `above` over it: Infinity on a flat world. For a frozen sea's cracks
  * (#1019). overHorizon gives everything two metres more for waves and tops, which from a driver's seat keeps

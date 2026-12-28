@@ -1,0 +1,99 @@
+import { afterEach, expect, it, vi } from 'vitest'
+import { Group, Mesh, Scene, type WebGPURenderer } from 'three/webgpu'
+import { CoveredPipelines } from '../../src/core/coveredPipelines'
+import { flashSwitches, readFlashSwitches } from '../../src/core/flashSwitches'
+import { Game } from '../../src/core/Game'
+import { entryLateShaders, LATE_SHADERS } from '../../src/core/quality'
+import { unseenShaders } from '../../src/core/unseenShaders'
+
+afterEach(() => { vi.restoreAllMocks() })
+
+/** A covered entry with one shader it needs still building, and four hidden things in the queue asked for last. */
+function entry() {
+  const scene = new Scene(), cave = new Group(), ground = new Mesh(), hidden = [0, 1, 2, 3].map(() => new Mesh())
+  cave.visible = false
+  cave.name = 'cave'
+  hidden.forEach((mesh, i) => { mesh.name = `find ${i}` })
+  cave.add(...hidden); scene.add(ground, cave)
+  const built = new Map<object, () => void>()
+  const backend = {
+    device: {}, draw: vi.fn(),
+    createRenderPipeline: (item: { object: object }, pending: Promise<void>[] | null) => { pending?.push(new Promise<void>(done => built.set(item.object, done))) },
+  }
+  const renderer = { backend, _nodes: { nodeFrame: { frameId: 0 } } } as unknown as WebGPURenderer
+  const draw = () => scene.traverseVisible(object => {
+    if ((object as Mesh).isMesh && !built.has(object)) backend.createRenderPipeline({ scene, object } as never, null)
+  })
+  const game = Object.assign(Object.create(Game.prototype), {
+    scene, renderer: Object.assign(renderer, { render: draw }), camera: { position: { x: 0, z: 0 } }, systems: [], distantMeshes: new Map(), drawsHeld: true,
+  })
+  const batch = CoveredPipelines.forRenderer(renderer, scene)!
+  batch.run(true, draw)
+  const shown = vi.fn()
+  game.warmHiddenMeshes(hidden, shown)
+  const settle = () => new Promise(done => setTimeout(done))
+  return { game, batch, built, ground, hidden, shown, settle, run: (turn: () => Promise<void>) => game.askLateShaders(batch, turn) as Promise<void> }
+}
+
+it('asks for every late shader while the entry still waits for others, one a turn (#1477)', async () => {
+  const e = entry(), perTurn: number[] = [], before = unseenShaders.length
+  await e.run(async () => { perTurn.push(e.built.size) })
+  expect(perTurn).toEqual([1, 2, 3, 4])
+  expect([...e.built.keys()]).toEqual([e.ground, ...e.hidden])
+  expect(e.game.distantMeshes.size, 'nothing left for play').toBe(0)
+  expect(unseenShaders.slice(before).map(s => [s.name, s.owner, s.hidden, s.inPlay]), 'each can be told from something built in view').toEqual([0, 1, 2, 3].map(i => [`find ${i}`, 'cave', true, false]))
+  for (const done of e.built.values()) done()
+  await e.settle()
+  expect(e.shown).toHaveBeenCalledTimes(1)
+})
+
+it('stops as soon as the entry has all it waits for, and leaves the rest to play without losing one (#1477)', async () => {
+  const e = entry()
+  let turns = 0
+  await e.run(async () => { if (++turns === 2) { e.built.get(e.ground)!(); await e.settle() } })
+  expect(turns, 'not a frame longer').toBe(2)
+  expect([...e.built.keys()]).toEqual([e.ground, e.hidden[0]])
+  expect([...e.game.distantMeshes.keys()]).toEqual(e.hidden.slice(1))
+  e.built.get(e.hidden[0])!()
+  await e.settle()
+  expect(e.shown, 'three are still to come').not.toHaveBeenCalled()
+  // Play takes them one by one and tells their owner once all are there.
+  for (const mesh of e.hidden.slice(1)) for (const complete of e.game.distantMeshes.get(mesh)) complete()
+  expect(e.shown).toHaveBeenCalledTimes(1)
+})
+
+it('costs an entry nothing when the browser already has every shader (#1477)', async () => {
+  const e = entry(), turn = vi.fn(async () => {})
+  e.built.get(e.ground)!()
+  await e.settle()
+  await e.run(turn)
+  expect(turn).not.toHaveBeenCalled()
+  expect(e.game.distantMeshes.size).toBe(4)
+})
+
+it.each([true, false])('follows its one constant, and a link decides for a visit, with the constant at %s (#1477)', constant => {
+  expect(entryLateShaders.def.default).toBe(LATE_SHADERS)
+  const late = (query: string, backend = 'webgpu') => {
+    flashSwitches.lateShaders = readFlashSwitches(query).lateShaders
+    return (Object.assign(Object.create(Game.prototype), { backend }) as { lateShaders: boolean }).lateShaders
+  }
+  const before = { link: flashSwitches.lateShaders, value: entryLateShaders.value }
+  try {
+    entryLateShaders.value = constant
+    expect(['', '?lateShaders=1', '?lateShaders=0'].map(query => late(query))).toEqual([constant, true, false])
+    expect(late('?lateShaders=1', 'webgl'), 'a browser that builds shaders where it draws them').toBe(false)
+  } finally {
+    flashSwitches.lateShaders = before.link
+    entryLateShaders.value = before.value
+  }
+})
+
+it('asks in one turn for all that wear one shader (#1477)', async () => {
+  const e = entry()
+  e.hidden[2].material = e.hidden[0].material
+  e.hidden[2].geometry = e.hidden[0].geometry
+  const perTurn: number[] = []
+  await e.run(async () => { perTurn.push(e.built.size) })
+  expect(perTurn).toEqual([1, 3, 4])
+  expect(e.game.distantMeshes.size).toBe(0)
+})

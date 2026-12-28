@@ -2,6 +2,7 @@ import { MAX_WORLD_VEHICLES, params, worldSeed } from '../../shared/params'
 import { uniqueBotName } from '../ui/data/names'
 import { attachVehicleEffects } from '../vehicles/effects'
 import { Vector3, type Mesh, type Object3D } from 'three/webgpu'
+import { vehiclePartsWait } from '../core/lateVehicleParts'
 import { longFrames } from '../core/longFrames'
 import { settleAfterReshape } from '../core/worldEntry'
 import type { CoveredWarm, Game, System } from '../core/Game'
@@ -10,6 +11,7 @@ import { canonicalVehicleKind, type VehicleKind } from '../vehicles'
 import { swapPlacement } from '../vehicles/swap'
 import { VehicleHidden, type Vehicle } from '../vehicles/Vehicle'
 import { RoundCull } from '../vehicles/roundCull'
+import { settled } from '../vehicles/unseenBody'
 import { BotBrain, isSafeGround, type BotMatch, type BotTerrain } from './BotBrain'
 import { BotRenderWarm } from './BotRenderWarm'
 import { botCount, botsKeepCount, botsSpawnNearPlayer, fleet, spawnRadius } from './params'
@@ -1031,6 +1033,12 @@ export class BotManager implements System {
    */
   private async arrive(index: number): Promise<boolean> {
     if (this.bots.length >= this.roomBotCap) return false
+    // In the first second of a visit its kind's own shaders may still be on their way (gfx.lateShaders, #1477): never in parts.
+    const parts = vehiclePartsWait(this.kindFor(index)), world = this.world
+    if (parts) {
+      await settled(parts)
+      if (this.disposed || this.world !== world || this.bots.length !== index || index >= this.roomBotCap) return false
+    }
     const built = this.build(index)
     if (!built) return false
     this.enter(built.bot, built.place, index)

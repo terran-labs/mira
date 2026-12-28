@@ -36,7 +36,7 @@ import { cssGlassLine, glassShaderSelected, liquidEligible, liquidSelected, rest
 import { glassStyle } from './ui/inspector/params'
 import { params, worldNameSeed, worldSeed } from '../shared/params'
 import { buildModeEnabled, worldSpaceBases } from '../shared/previewParams'
-import { BuildMode } from './build/BuildMode'
+import { BuildMode, buildWorkLight } from './build/BuildMode'
 import { STAND, WAY_CELL, WAY_REACH, WayOut, climbOf } from './build/wayOut'
 import { buildKey, landFor, landInPlay } from './build/landStore'
 import { pathsFor, pathsInPlay } from './build/pathStore'
@@ -44,8 +44,8 @@ import { groundIsHeld } from './world/terrain/heldGround'
 import { pondRefusal, setSculptSource } from './world/terrain/sculpt'
 import { roomBuild } from './build/roomBuild'
 import { Quaternion, Vector3 } from 'three/webgpu'
-import { scatterKindsFor, setScatterKeepOutSource, setScatterSource, treeInsideKeepOut } from './world/terrain/scatter'
-import { makesRoom } from './world/terrain/madeGround'
+import { currentKeepOut, scatterKindsFor, setScatterKeepOutSource, setScatterSource, treeComesBack, treeInsideKeepOut } from './world/terrain/scatter'
+import { makesRoom, pieceMissed } from './world/terrain/madeGround'
 import { hasGroundFlora } from './world/terrain/flora'
 import { currentTerrainSettings } from './world/terrain/settings'
 import { keepOutFor, scatterFor, scatterInPlay } from './build/scatterStore'
@@ -353,7 +353,7 @@ async function main(): Promise<void> {
   // and reads the material when it is built.
   const mode = query.get('glass')
   const stopMaterial = restoreGlassMaterial(mode === 'inline' || mode === 'target', flashSwitches.uiFlat)
-  const lobby = createLobby(game, physics, query.get('name'), () => firstWorld.hurry(), previews)
+  const lobby = createLobby(game, physics, query.get('name'), () => firstWorld.hurry(), previews, straightIn && !localView && !query.has('forge'))
   const { shell, audio } = lobby
   shell.hasWorldToResume = Boolean(saved)
   shell.linkGuest = recipe => linkStart.says(recipe)
@@ -1497,6 +1497,9 @@ async function main(): Promise<void> {
   // The Me settings' "Show my location" switch goes to the room joined now (join sets shareTo).
   const offShareLocation = params.onChange((id, value) => { if (id === shareLocation.def.id) shareTo?.(value !== false) })
   game.add({ dispose: offShareLocation }, 'Share location preference')
+  // Moved while somebody builds, the light's slider answers at once.
+  const offWorkLight = params.onChange(id => { if (id === buildWorkLight.def.id && cameraBeforeBuild !== null) environment.workLight = buildWorkLight.value })
+  game.add({ dispose: offWorkLight }, 'Building light')
   // The in-play vehicle selector calls this; the shell takes it if it has the hook.
   ;(shell as unknown as { setVehicleSwap?: (swap: (kind: VehicleKind, config?: number) => Vehicle | null) => void }).setVehicleSwap?.(swapVehicle)
   // In a seabed dome's air pocket the way out is down through the moonpool: a vehicle that floats
@@ -1747,7 +1750,8 @@ async function main(): Promise<void> {
   const vehicleAt = (v: { object: { position: { x: number; y: number; z: number } } }) => ({ x: v.object.position.x, y: v.object.position.y, z: v.object.position.z })
   const otherVehicles = () => [...bots.vehicles.map(vehicleAt), ...[...(sessionNetwork?.remotes.values() ?? [])].map(r => vehicleAt(r.vehicle))]
   // Far enough up and back that the cursor reaches the ground all round the vehicle, not only the horizon behind it.
-  const overVehicle = () => { const p = vehicleAt(slot.current); camera.buildCameraAt(p.x, p.y, p.z, 55) }
+  // An upright screen is narrow, so from twice as far: at 55 m the vehicles beside it filled its width (a Pixel, 28 December 2026).
+  const overVehicle = () => { const p = vehicleAt(slot.current); camera.buildCameraAt(p.x, p.y, p.z, 55 * Math.max(1, Math.min(1.8, 1 / game.camera.aspect))) }
   const build = new BuildMode({
     canvas: game.canvas,
     camera: game.camera,
@@ -1768,12 +1772,19 @@ async function main(): Promise<void> {
     setPreview: placement => terrain.setBasePreview?.(placement),
     movePreview: (x, y, z, yaw) => terrain.moveBasePreview?.(x, y, z, yaw),
     onWorldRebuilt: listener => terrain.onRegenerate?.(listener) ?? (() => {}),
+    onPieceMissed: listener => terrain.onRegenerate?.(() => {
+      const data = (terrain as { data?: TerrainData }).data
+      if (data && pieceMissed(data, currentKeepOut())) listener()
+    }, true) ?? (() => {}),
     reshape: () => terrain.reshape?.(),
     groundMadeWith: (stamps, paths) => terrain.madeWith?.(stamps, paths) ?? true,
     scatterKinds: () => scatterKindsFor((terrain as { data?: TerrainData }).data ?? { trees: new Float32Array(0) }, hasGroundFlora(currentTerrainSettings().look)),
     solo: () => roomHumans() === 0,
     // Both read the world as it stands (scatter.ts, sculpt.ts); no answer before there is one.
-    standsIn: footprint => { const data = (terrain as { data?: TerrainData }).data; return !!data && (treeInsideKeepOut(data, footprint) || makesRoom(data, footprint)) },
+    standsIn: (footprint, gone) => {
+      const data = (terrain as { data?: TerrainData }).data
+      return !!data && ((gone ? treeComesBack(data, footprint, currentKeepOut()) : treeInsideKeepOut(data, footprint)) || makesRoom(data, footprint))
+    },
     pondRefusal: (x, z, r) => { const data = (terrain as { data?: TerrainData }).data; return data ? pondRefusal(data, x, z, r) : null },
     room: roomBuild,
     // The body, not the drawn vehicle: a reload has only just put it back, and the drawing follows at the next frame.
@@ -1806,6 +1817,7 @@ async function main(): Promise<void> {
     cardOpen: () => shell.cardShown('build'),
     buildCamera: (reach, middle) => {
       game.input.brakesLocked = reach !== null
+      environment.workLight = reach ? buildWorkLight.value : 1
       if (reach) {
         cameraBeforeBuild = camMode.value
         // On a phone the drive stick flies this camera over the ground (TouchControls.steerElsewhere).

@@ -180,6 +180,8 @@ export interface Environment extends System {
    * world's own in half a second. That does nothing with no hold before it.
    */
   holdLight(at: THREE.Vector3Like | null, turn?: THREE.Matrix4): void
+  /** How many times its least brightness the night's ground and what stands on it show, for a player who is building (#542). 1 is the night as it is, and by day it does nothing. */
+  workLight: number
   /** The world's fog banks (src/world/weather/fogBanks.ts), for tools and for local haze. */
   readonly fogBanks: FogBanks
   /** The scene fog's layers (weather/fog.ts), for the pass that gives the sky the same banks (weather/unifiedFog.ts). */
@@ -684,6 +686,7 @@ export function createEnvironment(
     return made
   }
   let hemi = makeHemi()
+  let workLight = 1
   let hemiLand = landInGraph()
   scene.add(hemi)
   const rebuildHemi = () => {
@@ -1440,6 +1443,8 @@ export function createEnvironment(
     // legacy moonlight night (sky.starlightNight 0) nothing here changes.
     nightLevelNow = skyStarlightNight.value > 0 ? 1 + (skyStarlightBrightness.value - 1) * night : 1
     skyAccessLight.nightLevel = nightLevelNow
+    // Eased in and out like an eye getting used to it.
+    skyAccessLight.workLight += (workLight - skyAccessLight.workLight) * Math.min(1, dt * 4)
     updateFogLighting(night, nightLevelNow)
     fogState.density = P.fogDensity.value * fogLighting.densityScale
     const moon = moonAmount(sun[1])
@@ -2322,6 +2327,8 @@ export function createEnvironment(
   let envDisposed = false
 
   return {
+    get workLight() { return workLight },
+    set workLight(times) { workLight = Number.isFinite(times) ? Math.max(1, times) : 1 },
     celestialBodies,
     get celestialLimb() { return atmoLive.on ? atmoLive.limb : 0 },
     fogBanks: banks,
@@ -2416,6 +2423,7 @@ export function createEnvironment(
       localSolarHour.value = Number.NaN
       skyAccessLight.duskFloor = 0
       skyAccessLight.nightLevel = 1
+      skyAccessLight.workLight = 1
       delete scene.userData.headlightLevel
       scene.remove(sky, light, light.target, hemi)
       csm?.dispose()
