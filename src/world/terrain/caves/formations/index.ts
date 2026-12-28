@@ -89,7 +89,7 @@ export function buildCavernWondersGeometry(
   const pal = plan.palette
 
   const speleothems = buildSpeleothems(bd, c, plan.speleothems, pal, lod, plan.rock)
-  if (plan.rock && plan.speleothems.length && !isSeaCavern(c)) buildGreatHall(bd, c, pal, lod, plan.rock)
+  if (plan.rock && !isSeaCavern(c)) buildGreatHall(bd, c, pal, lod, plan.rock)
   return { ...bd.data(), counts: { speleothems } }
 }
 

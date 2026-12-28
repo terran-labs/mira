@@ -16,7 +16,7 @@ function vault(c: CavernPlacement) {
 
 /** Composition study. The free columns still need solid shells before release. */
 export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: BiomeWonderPalette, lod: WonderLod, rock: CavernRockMesh) {
-  if (c.yetiSanctuary || c.magmaPool || c.kind === 'burrow' || pal.icySpeleothems) return
+  if (c.yetiSanctuary || c.magmaPool || c.kind === 'burrow') return
   const hall = vault(c)
   const { radiusLong: a, radiusWide: b, height } = hall
   if (a < 12 || b < 10 || height < 10) return
