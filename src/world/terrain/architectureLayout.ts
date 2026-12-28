@@ -1009,6 +1009,7 @@ function profileConnector(pts: RoadPoint[], startY: number, endY: number): void 
 /**
  * The test that keeps ramp connectors clear of space bases, caverns and cave mouths. Built once for
  * all the searches of a world: they ask it tens of thousands of times, nearly always far from all of them.
+ * Once is enough: the pass that searches adds roads and pads, never a base or a cavern.
  */
 function rampLandmarkTest(data: TerrainData): (x: number, z: number) => boolean {
   const { size } = data
