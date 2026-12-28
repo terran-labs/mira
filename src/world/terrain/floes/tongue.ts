@@ -105,13 +105,14 @@ export const tongueFoot = (x: number): number => 3 + 10 * (x / TONGUE_RADIUS + 1
 
 /**
  * A tongue as a solid (geometry.ts floeSolid): one flat face over plates and cracks to where it meets its slab, then a
- * lip that goes down under the slab's top, so a wheel goes from the one to the other with nothing between. A body to
+ * lip that goes down under the slab's top, so a wheel goes from the one to the other with nothing between. The slab's
+ * top begins `inset` inside its rim, and the face goes on to there: a notch a centimetre deep jolts whoever has no tyres. A body to
  * each plate and to the rubble in each notch. Its keel stands on the shelf, all of a piece.
  */
 export function tongueSolid(under: number, inset: number): { top: Float32Array; topIndices: Uint32Array; slab: Float32Array[]; keel: Float32Array } {
-  const { joint, lip } = TONGUE, narrow = 1 - inset / 6
+  const { joint, lip } = TONGUE, face = joint + inset, narrow = 1 - inset / 6
   const side = (chains: readonly (readonly Point[])[], end: 0 | 1): Point[] => [BEHIND[end], AT_HINGE[end],
-    ...chains.flatMap((chain, k) => k < PLATES - 1 ? [...chain, CRACKS[k][end ? CRACKS[k].length - 1 : 0]] : chain), AT_SEA(joint)[end]]
+    ...chains.flatMap((chain, k) => k < PLATES - 1 ? [...chain, CRACKS[k][end ? CRACKS[k].length - 1 : 0]] : chain), AT_SEA(face)[end]]
   const right = side(RIGHT, 0), left = side(LEFT, 1), n = right.length, idx: number[] = []
   // Both sides run out to sea: lace the one to the other, the nearer next corner first. Facing up, as the drawn top is.
   for (let i = 0, j = 0; i < n - 1 || j < left.length - 1;) {
@@ -122,7 +123,7 @@ export function tongueSolid(under: number, inset: number): { top: Float32Array; 
   idx.push(a, b, end, end, b, end + 1)
   const stand = (points: readonly Point[], down: number): number[] => points.flatMap(([x, z]) => [x, -down, z, x, -(FLOE_FREEBOARD + 0.45), z])
   const slab = RIGHT.map((_, k) => Float32Array.from([
-    ...stand([...RIGHT[k], ...LEFT[k], ...(k > 0 ? CRACKS[k - 1] : [...AT_HINGE, ...BEHIND]), ...(k < PLATES - 1 ? CRACKS[k] : AT_SEA(joint))], under),
+    ...stand([...RIGHT[k], ...LEFT[k], ...(k > 0 ? CRACKS[k - 1] : [...AT_HINGE, ...BEHIND]), ...(k < PLATES - 1 ? CRACKS[k] : AT_SEA(face))], under),
     ...(k < PLATES - 1 ? [] : stand(AT_SEA(LIP_END), under + lip)),
   ]))
   notches().forEach((notch, n) => slab.push(Float32Array.from(stand(notch, RUBBLE[n >> 1]))))

@@ -61,15 +61,6 @@ export function floeLoadMass(mass: number, t: FloeTuning): number {
 
 /** A moored slab is so much slower to rock than one adrift of its size. */
 const MOORED_SLOW = 1.6
-/**
- * How far a moored slab leans across the way out to sea, as a share of how far the same load leans it along that way.
- * It is held on its shore side and turns about it. Its tongue lies level from side to side, so this lean is a sheer step
- * where the two join. With a Buggy and an Omega at one side rim this share makes it about 3 cm, 3 m off the middle. At a
- * fifth it was 10: the Jet's gear is a hard box 4.5 cm off the ice, and struck it. At 8 m/s that threw the Jet 65 cm up.
- * A lip over the step is no way out: under a car at the far rim the joint bends by 0.23, and a gentler lip would stand proud.
- */
-const ACROSS = 0.06
-
 /** Each floe's spring, worked out once from the tuning: tilt and heave stiffness, inertia and damping. */
 export interface FloeSprings {
   kTilt: Float64Array
@@ -78,7 +69,12 @@ export interface FloeSprings {
   kHeave: Float64Array
   mHeave: Float64Array
   cHeave: Float64Array
-  /** For a moored slab the way out to sea, a unit vector. 0, 0 for one adrift, which leans alike in every direction. */
+  /**
+   * For a moored slab the way out to sea, a unit vector. 0, 0 for one adrift, which leans alike in every direction.
+   * A moored one is held along its shore side and leans along that way alone. Its tongue lies level from side to side, so
+   * any lean across is a sheer step where the two join, and no step there is small enough: the Jet's gear is a hard box.
+   * With a Buggy and an Omega at one side rim 3 cm of it, 3 m off the middle, threw the Jet 80 cm up at full speed.
+   */
   wayX: Float64Array
   wayZ: Float64Array
 }
@@ -146,13 +142,13 @@ export function floeLift(plan: FloePlan, state: ArrayLike<number>, i: number): n
  * the slope the swell gives it now (plan.ts floeSwellAt). Everything that shows a floe or stands on one reads this; the
  * springs and the network keep to `state`, so the swell is never integrated or sent. The swell
  * fades as the load leans a slab toward its limit, so the two together never pass MAX_SLOPE. A moored slab takes
- * no more of it across its way out than of a load (ACROSS), which its springs tell.
+ * none of it across its way out, which its springs tell.
  */
 export function floeRide(state: ArrayLike<number>, i: number, swell: { x: number; z: number }, out: Float64Array, springs?: FloeSprings): Float64Array {
   const k = i * FLOE_STATE
   for (let n = 0; n < FLOE_STATE; n++) out[k + n] = state[k + n]
   const room = 1 - Math.min(1, Math.hypot(state[k + 1], state[k + 2]) / MAX_SLOPE)
-  const ux = springs ? springs.wayX[i] : 0, uz = springs ? springs.wayZ[i] : 0, held = (1 - ACROSS) * (swell.z * ux - swell.x * uz)
+  const ux = springs ? springs.wayX[i] : 0, uz = springs ? springs.wayZ[i] : 0, held = swell.z * ux - swell.x * uz
   out[k + 1] += (swell.x + held * uz) * room; out[k + 2] += (swell.z - held * ux) * room
   return out
 }
@@ -237,13 +233,13 @@ export function stepFloe(state: Float64Array, springs: FloeSprings, i: number, d
   const K = springs.kTilt[i], J = springs.jTilt[i], C = springs.cTilt[i]
   const Kh = springs.kHeave[i], M = springs.mHeave[i], Ch = springs.cHeave[i]
   let y = state[k], gx = state[k + 1], gz = state[k + 2], vy = state[k + 3], vx = state[k + 4], vz = state[k + 5]
-  // A moored slab: what would lean it across its way out counts for ACROSS of itself, and that lean stiffens as the full one would.
-  const ux = springs.wayX[i], uz = springs.wayZ[i], stiff = 1 / (ACROSS * ACROSS) - 1
-  const F = load ? load.force : 0, held = load ? (1 - ACROSS) * (load.momentZ * ux - load.momentX * uz) : 0
+  // A moored slab: what would lean it across its way out is held.
+  const ux = springs.wayX[i], uz = springs.wayZ[i]
+  const F = load ? load.force : 0, held = load ? load.momentZ * ux - load.momentX * uz : 0
   const mx = load ? load.momentX + held * uz : 0, mz = load ? load.momentZ - held * ux : 0
   if (load && load.impulse > 0) {
     vy -= load.impulse / M
-    const jolt = (1 - ACROSS) * (load.impulseZ * ux - load.impulseX * uz)
+    const jolt = load.impulseZ * ux - load.impulseX * uz
     if (Number.isFinite(K)) { vx -= (load.impulseX + jolt * uz) / J; vz -= (load.impulseZ - jolt * ux) / J }
   }
   const steps = Math.min(64, Math.max(1, Math.ceil(dt / MAX_STEP))), h = dt / steps
@@ -253,7 +249,7 @@ export function stepFloe(state: Float64Array, springs: FloeSprings, i: number, d
     vy += h * (-Kh * y * (1 + 3 * deepY * deepY) - Ch * vy - F) / M
     y += h * vy
     if (Number.isFinite(K)) {
-      const across = gz * ux - gx * uz, hard = 1 + (gx * gx + gz * gz + stiff * across * across) / (HARD_SLOPE * HARD_SLOPE)
+      const hard = 1 + (gx * gx + gz * gz) / (HARD_SLOPE * HARD_SLOPE)
       // A weight at +x pushes the top down there: the slope toward +x falls.
       vx += h * (-K * gx * hard - C * vx - mx) / J
       vz += h * (-K * gz * hard - C * vz - mz) / J

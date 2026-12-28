@@ -395,6 +395,8 @@ describe('a parked vehicle keeps its place on the ice', () => {
 describe('a slab moored to the shore', () => {
   // The owner played for minutes and never found a slab, and nothing on wheels could have got onto one from the water.
   const half = (s: ReturnType<typeof mooredScene>): number => Math.hypot(s.m.jointX, s.m.jointZ)
+  /** Faster than anything goes here, m/s: whoever is asked for it holds the throttle down. */
+  const FLAT_OUT = 99
   /** Metres from the hinge to the slab's middle. */
   const middle = (s: ReturnType<typeof mooredScene>): number => 28 + half(s)
 
@@ -432,7 +434,7 @@ describe('a slab moored to the shore', () => {
     expect(high, 'its far end goes up with the slab').toBeGreaterThan(2)
   })
 
-  it.each([['a buggy', 0.035, 0.1, false], ['a buggy and an omega', 0.05, 0.15, true]] as const)('with %s parked at one side rim, whoever drives on meets a step of at most %s m anywhere across the joint and %s m at the hinge', (_, most, mostHinge, both) => {
+  it.each([['a buggy', 0.1, false], ['a buggy and an omega', 0.15, true]] as const)('with %s parked at one side rim, whoever drives on meets no step anywhere across the joint, and at most %s m at the hinge', (_, most, both) => {
     // The bug: a slab leaning sideways under one player while its tongue lay level, which stood a wall of ice 36 cm high in the next one's way.
     for (const way of [-1, 1]) {
       const s = mooredScene('buggy'), other = both ? createVehicle(s.h.game, s.h.terrain, 'omega', new THREE.Vector3(0, 90, 0)) : null
@@ -452,24 +454,25 @@ describe('a slab moored to the shore', () => {
         }
       }
       expect(Math.abs(s.along().side), 'still parked there').toBeGreaterThan(rim - 1)
-      expect(joint, 'metres at the slab').toBeLessThan(most)
-      expect(hinge, 'metres at the firm ice').toBeLessThan(mostHinge)
+      expect(joint, 'metres at the slab').toBeLessThan(0.01)
+      expect(hinge, 'metres at the firm ice').toBeLessThan(most)
     }
   }, 60_000)
 
-  it.each(KINDS)('%s crosses the joint out and back at 8 m/s with a buggy and an omega parked at one side, and is not thrown', kind => {
-    // The bug: a sheer step of 10 cm where the slab leans sideways and its tongue does not. The Jet's gear struck it and the Jet flew 65 cm up, tipped by 21 degrees.
-    const alone = mooredScene(kind), freeOut = crossJoint(alone, 8, 3), freeBack = crossJoint(alone, 8, 3, -1)
-    const s = mooredScene(kind), parked = parkAtSide(s, 1)
-    // The step goes up on the side away from them on the way out, and on their side on the way back.
-    for (const way of [1, -1] as const) {
-      const was = way > 0 ? freeOut : freeBack, now = crossJoint(s, 8, -3 * way, way, parked), said = `${way > 0 ? 'out' : 'back'}: ${JSON.stringify(now)}, alone ${JSON.stringify(was)}`
-      expect(now.over, said).toBe(true)
-      expect(now.jolt, `jolt, m/s²; ${said}`).toBeLessThan(Math.max(15, 1.25 * freeOut.plain))
+  it.each(KINDS)('%s crosses the joint out and back, at 8 m/s and flat out, no worse past a buggy and an omega parked at one side than past nobody', kind => {
+    // The bugs: a slab that leaned sideways while its tongue lay level, and a notch a centimetre deep between the two solids. At full speed 3 cm of step threw the Jet 80 cm up, and the Rey 60.
+    const alone = mooredScene(kind), s = mooredScene(kind), parked = parkAtSide(s, 1)
+    for (const pace of [8, FLAT_OUT]) for (const way of [1, -1] as const) {
+      // A slab that leans toward the parked cars stands proud of its tongue on the other side on the way out, and under it on theirs on the way back.
+      const free = crossJoint(alone, pace, -3 * way, way), now = crossJoint(s, pace, -3 * way, way, parked)
+      const said = `${way > 0 ? 'out' : 'back'} at ${now.fast.toFixed(1)} m/s: ${JSON.stringify(now)}, past nobody ${JSON.stringify(free)}`
+      expect(free.over && now.over, said).toBe(true)
+      expect(free.lift, `metres up past nobody; ${said}`).toBeLessThan(0.1)
+      expect(now.jolt, `jolt, m/s²; ${said}`).toBeLessThan(Math.max(15, 1.25 * free.jolt))
+      expect(now.lift - free.lift, `metres up for the parked cars; ${said}`).toBeLessThan(0.05)
       expect(now.tip - now.lean, `degrees tipped past the ice; ${said}`).toBeLessThan(6)
-      expect(now.lift, `metres thrown up; ${said}`).toBeLessThan(kind === 'rey' ? 0.05 : 0.1)
-      expect(now.sunk, `metres down into the ice; ${said}`).toBeLessThan(Math.max(0.05, was.sunk + 0.05))
-      expect(now.fast, `speed gained, m/s; ${said}`).toBeLessThan(was.fast + 0.5)
+      expect(now.sunk - free.sunk, `metres into the ice; ${said}`).toBeLessThan(0.05)
+      expect(now.fast - free.fast, `speed gained, m/s; ${said}`).toBeLessThan(0.5)
     }
   }, 120_000)
 

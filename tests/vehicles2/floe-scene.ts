@@ -156,7 +156,7 @@ export function mooredScene(kind: VehicleKind, back = 20, plan = mooredPlan()) {
   return { ...s, m, along, spot, put, drive, heading }
 }
 /** What a vehicle went through in one pass over the joint of tongue and slab, and on the firm ice before it. */
-export interface Pass { over: boolean; plain: number; jolt: number; fast: number; slow: number; tip: number; lift: number; sunk: number; lean: number }
+export interface Pass { over: boolean; plain: number; jolt: number; where: number; fast: number; slow: number; tip: number; lift: number; sunk: number; lean: number }
 /**
  * Drive over the joint at `pace` m/s along a line `side` metres off the middle, out to sea or back (`way` -1), with the
  * `parked` ones beside. Jolts in m/s² and only going out also on the firm ice; tip and lean in degrees; how far the body
@@ -170,7 +170,7 @@ export function crossJoint(s: ReturnType<typeof mooredScene>, pace: number, side
   v.teleport(new THREE.Vector3(from.x, top(start, side) + v.restHeight() + 0.05, from.z), s.heading + (way > 0 ? 0 : Math.PI))
   Object.assign(s.input.state, { x: 0, y: 0, z: 0, w: 0, brakes: true })
   for (let i = 0; i < 3 / FIXED_DT; i++) step()
-  const pass: Pass = { over: false, plain: 0, jolt: 0, fast: 0, slow: Infinity, tip: 0, lift: -Infinity, sunk: -Infinity, lean: 0 }
+  const pass: Pass = { over: false, plain: 0, jolt: 0, where: 0, fast: 0, slow: Infinity, tip: 0, lift: -Infinity, sunk: -Infinity, lean: 0 }
   const height = (): number => { const p = v.body.translation(); return p.y - Math.max(shelfAt(p.x, p.z), s.floes.topAt(p.x, p.z)) }
   let vy = 0, ride = 0, rode = 0
   for (let t = 0; t < 40 && !pass.over; t += FIXED_DT) {
@@ -186,7 +186,8 @@ export function crossJoint(s: ReturnType<typeof mooredScene>, pace: number, side
     if (near > -14 && near < -8) { ride += height(); rode++ }
     if (near > -6 && near < 8) {
       const over = height() - ride / Math.max(1, rode), speed = Math.hypot(after.x, after.z)
-      pass.jolt = Math.max(pass.jolt, jolt); pass.fast = Math.max(pass.fast, speed); pass.slow = Math.min(pass.slow, speed)
+      if (jolt > pass.jolt) { pass.jolt = jolt; pass.where = at.out }
+      pass.fast = Math.max(pass.fast, speed); pass.slow = Math.min(pass.slow, speed)
       pass.lift = Math.max(pass.lift, over); pass.sunk = Math.max(pass.sunk, -over)
       pass.tip = Math.max(pass.tip, up.set(0, 1, 0).applyQuaternion(v.body.rotation() as unknown as THREE.Quaternion).angleTo(UP) * 180 / Math.PI)
       for (const out of [24, 31]) pass.lean = Math.max(pass.lean, Math.atan(Math.hypot(top(out + 1, 0) - top(out, 0), top(out, 1) - top(out, 0))) * 180 / Math.PI)
