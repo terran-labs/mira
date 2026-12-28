@@ -36,13 +36,15 @@ it('lays the bed over ground a stroke moved as if from nothing', () => {
   after[7] = before[7] - 90_000
   const world = (heights: Float32Array) => ({ heights, resolution: N, size: SIZE })
   const stood = buildBedTexture(world(before), 1.5), kept = (stood.texture.image.data as Uint16Array).slice()
+  // Counted: a list of every texel that differs takes minutes to print.
   const texels = (bed: { texture: THREE.DataTexture }) => bed.texture.image.data as Uint16Array
-  expect(texels(buildBedTexture(world(after), 1.5, { bed: stood, heights: before }))).toEqual(texels(buildBedTexture(world(after), 1.5)))
+  const differ = (a: Uint16Array, b: Uint16Array) => a.length === b.length ? a.reduce((n, v, i) => n + (v === b[i] ? 0 : 1), 0) : -1
+  expect(differ(texels(buildBedTexture(world(after), 1.5, { bed: stood, heights: before })), texels(buildBedTexture(world(after), 1.5)))).toBe(0)
   // Another sea level is another bed, and so is ground changed where it lay.
-  expect(texels(buildBedTexture(world(after), 2, { bed: stood, heights: before }))).toEqual(texels(buildBedTexture(world(after), 2)))
-  expect(texels(buildBedTexture(world(after), 1.5, { bed: stood, heights: after }))).toEqual(texels(buildBedTexture(world(after), 1.5)))
+  expect(differ(texels(buildBedTexture(world(after), 2, { bed: stood, heights: before })), texels(buildBedTexture(world(after), 2)))).toBe(0)
+  expect(differ(texels(buildBedTexture(world(after), 1.5, { bed: stood, heights: after })), texels(buildBedTexture(world(after), 1.5)))).toBe(0)
   // The one that stands is still drawn.
-  expect(texels(stood)).toEqual(kept)
+  expect(differ(texels(stood), kept)).toBe(0)
 })
 
 it('bounds a piece of the far ground by its corners', () => {
