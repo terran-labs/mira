@@ -447,6 +447,9 @@ How the governor applies them:
   the world; the idle lobby can still prepare retained vehicle and equipment looks. On
   the Fold8 the covered loop at 120 ticks a second held the main thread 40 to 50 per cent busy
   behind a lobby that drew at 30 (4 December 2026, `tools/lobby-timeline.mjs`).
+- **The galaxy is drawn only while it can be seen.** Its last picture is the cloud over an entry. Once
+  the shell has faded it out over the world, `Galaxy.restUnseen` stops its loop for the rest of the
+  fall; `home()` or the next flight starts it again (#904). What that saves on a phone is not measured.
 - **Render resolution follows the player's setting** (6 December 2026, #412). On Auto, the
   governor starts at the level's pixel ratio and changes it with frame time and heat, up to
   the lower of native resolution and the maximum automatic render scale. A manual percentage
