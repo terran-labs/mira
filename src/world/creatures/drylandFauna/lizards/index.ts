@@ -30,14 +30,14 @@ import { sunDayEpoch, sunTimeOfDay } from '../../../sky/skyParams'
 import { surfGuide, type Resident } from './company'
 import { backHome, chaseSeconds, circuitStart, courtStart, extraRun, leaveEarly, period,
   play, restStart, rideEnd, runStart, schedule, surfHour, within, type Match } from './games'
-import { answered, sameHomes, settled, settleSteps } from './settled'
+import { lacks, sameSpot, settled, settleSteps, stillThere, type Settled } from './settled'
 import { paddleBed } from './paddles'
 import { surfCrew } from './surfCrew'
 import { edgeSand } from './surfSand'
 import { surfTrail } from './surfTrail'
 import { paddleClearings, recordPaddleContacts } from '../../../terrain/sceneryFootprints'
 import type { TerrainData } from '../../../terrain/generate'
-import { sameValue } from '../../../terrain/groundTiles'
+import { sameValue, type GroundTiles } from '../../../terrain/groundTiles'
 import { circuit, desert, world, type Site } from './habitat'
 import { basilisk, scales } from './model'
 import { newPose, stand, type Move, type Strike } from './motion'
@@ -144,9 +144,12 @@ function courtView(site:Site):NonNullable<Whereabouts['lensCost']> {
 
 function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,CastMember> {
   const {game,sampler,data:{size}}=ctx
+  // The lists stay the same ones for as long as the family lives. What is in them changes when somebody shapes the ground.
   const {laid,plan}=yield* settled(ctx), {sites,slides,fans}=plan
   if (!sites.length && !fans.length) return { update(){},dispose(){} }
   yield
+  /** The world as somebody last shaped it (#542). */
+  let land=ctx
   const mobile=resolvedQualityProfile()==='mobile'
   const ground=(x:number,z:number)=>sampler.heightAt(x,z)
   const drawn=ctx.drawnGround?.heightAt ?? ground
@@ -154,10 +157,17 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   // What they and their courts are painted with waits for their next making after a brush stroke (#542, keepsakes.ts).
   const palette=keepsake('coat',()=>scales(mobile)), materials=keepsake('court',()=>courtMaterials(mobile,ctx.look))
   const later=holding()
+  /** The family that rides, though its slope be dug away for now: its bodies are made for it. */
+  const boards=laid.sites.find(site=>laid.slides.has(site))?.slot
   let standIns:ReturnType<typeof courtStandIns>
   let sand:ReturnType<typeof edgeSand> | undefined
   let tracks:ReturnType<typeof surfTrail> | undefined
   const drop:(()=>void)[]=[]
+  // Only the shader inputs need to exist for the covered GPU draw.
+  const stage=new LateJob((function*():Generator<SliceStep,void>{ later(prepare) })())
+  const groups:ReturnType<typeof group>[]=[]
+  /** Another bank for a court whose ground was shaped (#542). */
+  let search:LateJob|undefined
   let disposed=false
   let cancelWarm:(()=>void)|undefined
   function dispose() {
@@ -166,25 +176,26 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     cancelWarm?.()
     // Named before its parts are taken out: the next making draws before these give up their shaders (retire.ts).
     retire(top)
+    search?.drop()
+    for (const g of groups) g.leave()
     for (const fn of drop) fn()
     stage.drop()
     top.removeFromParent()
     top.clear()
   }
   made.drop=dispose
-  const paddles=paddleBed(top,fans,size,drawn,mobile,laid.fans.length+4*sites.length)
+  const paddles=paddleBed(top,fans,size,drawn,mobile,laid.fans.length+4*laid.sites.length)
   drop.push(paddles.dispose)
-  const runs=Array.from(slides,([home,{foot,uphill,length}])=>{
-    const a=Math.atan2(home.dz,home.dx)+uphill
-    return {...world(home,foot.u,foot.v),dx:Math.cos(a),dz:Math.sin(a),length}
-  })
   let solids:ReturnType<typeof slabSolids>|undefined
   let on:TerrainData, forget=()=>{}, unspring=()=>{}
   /** What the terrain knows of the rock and the plants it knows by its data, and a brush makes that anew (#542). */
   function publish(data:TerrainData) {
     forget()
     on=data
-    forget=recordPaddleContacts(data,fans,runs)
+    forget=recordPaddleContacts(data,fans,Array.from(slides,([home,{foot,uphill,length}])=>{
+      const a=Math.atan2(home.dz,home.dx)+uphill
+      return {...world(home,foot.u,foot.v),dx:Math.cos(a),dz:Math.sin(a),length}
+    }))
     // Keep stones and grass out from the start, even on a slow renderer.
     const clear=paddleClearings(data)
     for (const site of sites) clear?.register({x:site.x,z:site.z,radius:4,clearance:0,category:'rock'})
@@ -196,17 +207,11 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   }
   drop.push(()=>{ forget(); unspring(); solids?.dispose() })
   publish(ctx.data)
-  // The courts that stood here a moment ago stand on. One that has moved, or is back where it was made, comes in later (#542).
-  const spot=({x,z}:Site)=>`${x},${z}`
-  let first=false
-  const courts=keepsake('courts',()=>{ first=true; return {shown:new Set<string>(),dispose(){}} })
-  const away=new Set(first || !game.worldInView ? [] : sites.filter(s=>!courts.shown.has(spot(s))))
-  courts.shown=new Set()
+  /** Courts that have moved, or are back where they were made, and have not come in yet (#542). */
+  const away=new Set<Site>()
   function reveal() {
     top.visible=true
-    const here=sites.filter(s=>!away.has(s))
-    solids=slabSolids({game,data:on},here)
-    for (const site of here) courts.shown.add(spot(site))
+    solids=slabSolids({game,data:on},sites.filter(s=>!away.has(s)))
     if (fans.length) spring()
   }
   // A visible rebuild must keep the plants in place. On WebGL without
@@ -227,26 +232,26 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   /** How far off a court is drawn, metres at the reference lens. */
   const courtReach=()=>140*Math.max(1,faunaRange.value)
   function group(site:Site) {
-    const batch=new FaunaBatch()
+    const batch=new FaunaBatch(), own:(()=>void)[]=[]
     let arena:ReturnType<typeof court>
     const slide=site===plan.surf ? slides.get(site) : undefined
     const games=schedule(site.seed,site,size,slide?.harvest,plan.shared)
     const crew=slide ? surfCrew(site,slide,games,ground,size,height,paddles.harvest) : undefined
     const animals=games.pack.map((self,i)=>{
       const root=joint(top,'Desert lizard '+i)
-      const rig=basilisk(root,!!crew)
+      const rig=basilisk(root,site.slot===boards)
       const p={...newPose(),x:site.x,y:site.y,z:site.z}
       root.visible=false
       root.userData.onLegs=true
       return { root,rig,p,self,bounds:bounds[i],drawn:undefined as Move|undefined }
     })
     // Each family has shapes of its own, by its number: the other may be gone.
-    const shapeOf=({self}:{self:{id:number}})=>`lizard ${site.slot} ${self.id} ${!!crew}`
+    const shapeOf=({self}:{self:{id:number}})=>`lizard ${site.slot} ${self.id} ${site.slot===boards}`
     const bodies=new LateJob((function*():Generator<SliceStep,void>{
       stage.now()
-      arena=yield* courtSteps(top,site,drawn,mobile,materials,ctx.drawnGround,ctx)
+      arena=yield* courtSteps(top,site,drawn,mobile,materials,land.drawnGround,land)
       arena.group.visible=false
-      drop.push(arena.dispose)
+      own.push(arena.dispose)
       yield
       const coat={batch,palette,mobile,random:randomStream(ctx.data.seed)}
       for (const a of animals) {
@@ -271,16 +276,16 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       for (const a of animals) a.root.scale.setScalar(a.self.coat.size)
       markStaticCurveTree(top)
     })())
-    drop.push(()=>{ bodies.drop(); batch.dispose() })
+    own.push(()=>{ bodies.drop(); batch.dispose() })
     const worn=batch.expect(animals.map(shapeOf))
     function height(move:Move) {
       const {x,z}=world(site,move.u,move.v)
       const h=move.h??games.rock.topAt(move.u,move.v)
-      return (h===undefined ? Math.max(ground(x,z),ctx.liquidHeightAt(x,z)) : site.y+h)+move.hop
+      return (h===undefined ? Math.max(ground(x,z),land.liquidHeightAt(x,z)) : site.y+h)+move.hop
     }
     function dry(u:number,v:number) {
       const {x,z}=world(site,u,v)
-      return ground(x,z)>ctx.liquidHeightAt(x,z)+.035 && (!ctx.bare || ctx.bare(x,z,.55))
+      return ground(x,z)>land.liquidHeightAt(x,z)+.035 && (!land.bare || land.bare(x,z,.55))
     }
     let horn=-Infinity, last=-Infinity, lastSound=0, now=0
     let wasInView=false
@@ -298,7 +303,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     const hear=onWildlifeHorn(pos=>{
       if (Math.abs(pos.y-site.y)<8 && wrapDistance(site.x,site.z,pos.x,pos.z,size)<20) horn=dayNow()
     })
-    drop.push(hear,registerWildlifeSource(visit=>{
+    own.push(hear,registerWildlifeSource(visit=>{
       if (away.has(site)) return
       for (const {p,self} of animals) visit(p.x,p.y+.11*self.coat.size,p.z,.4*self.coat.size,3.4,'desert-lizards','Desert Lizards · Lizard Games',true,attention,mark)
     }))
@@ -411,7 +416,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
         }
         root.userData.visiting=visiting ? guest.id : undefined
         a.drawn=move
-        stand(p,site,move,t+i*.029,ground,ctx.liquidHeightAt,shown && t>last && t-last<.2 ? hit : undefined,games.rock)
+        stand(p,site,move,t+i*.029,ground,land.liquidHeightAt,shown && t>last && t-last<.2 ? hit : undefined,games.rock)
         const x=p.x+offsetX,z=p.z+offsetZ
         const dist=Math.hypot(x-eye.x,p.y-eye.y,z-eye.z)
         root.visible=shown && (arriving || dist<reach)
@@ -528,9 +533,14 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
               .map(p=>world(site,p.u,p.v)))],
         })}
     }
-    return {site,animals,batch,bodies,worn,games,crew,get arena(){return arena},update,locate}
+    /** It is no longer theirs: the rock and everybody on it go. */
+    function leave() {
+      for (const {root} of animals) { root.removeFromParent(); retire(root) }
+      if (arena) retire(arena.group)
+      for (const fn of own.splice(0)) fn()
+    }
+    return {site,slide,animals,batch,bodies,worn,games,crew,get arena(){return arena},update,locate,leave}
   }
-  const groups:ReturnType<typeof group>[]=[]
   // The car and eye may still be at the pad when the cover asks for
   // bodies. A solo fallback may even finish placing the car after warmup.
   let arriving:typeof groups[number]|undefined
@@ -550,11 +560,10 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   // The feet and boards have their own geometry but share the shade
   // program with other animals. Fade these discs' vertex alpha only.
   const shades:{colour:T.BufferAttribute|T.InterleavedBufferAttribute;alpha:number[]}[]=[]
-  // Only the shader inputs need to exist for the covered GPU draw.
-  const stage=new LateJob((function*():Generator<SliceStep,void>{ later(prepare) })())
   function prepare() {
     standIns=courtStandIns(top,mobile,materials)
-    if (groups.some(g=>g.crew)) {
+    // For as long as anybody may ride here, though the slope be dug away today.
+    if (laid.slides.size) {
       sand=edgeSand(top,materials.stone,drawn,mobile)
       tracks=surfTrail(top,drawn,mobile,ctx.drawnGround)
       tracks.mesh.material.opacity=1
@@ -580,8 +589,8 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     if (g.crew) yield* g.crew.prepare(dayNow())
     yield
   }
-  const guards=guardBodies(game,groups.flatMap(g=>g.animals),size,mobile)
-  drop.push(guards.dispose)
+  let guards=guardBodies(game,groups.flatMap(g=>g.animals),size,mobile)
+  drop.push(()=>guards.dispose())
   function* meshes() {
     stage.now()
     yield* paddles.warm(game.camera)
@@ -637,12 +646,66 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   }
   game.add?.(cover,'Desert lizards')
   drop.push(()=>game.remove?.(cover))
+  /** Take up another plan. A court that is as it was lives on untouched, and so does everybody on it. */
+  function settle(next:Settled) {
+    const ours=new Map<Site,Site>(), before=[...groups]
+    for (const g of before) {
+      const to=next.sites.find(s=>sameSpot(s,g.site) && s.slot===g.site.slot)
+      if (to && sameValue(g.slide,next.surf===to ? next.slides.get(to) : undefined)) {
+        ours.set(to,g.site)
+        g.site.approach=to.approach
+        continue
+      }
+      groups.splice(groups.indexOf(g),1)
+      away.delete(g.site)
+      solids?.remove(g.site)
+      if (g.crew) {
+        sand?.begin()
+        sand?.finish()
+        tracks?.begin(0,0)
+        for (const plant of g.slide!.plants) paddles.harvest.delete(plant)
+      }
+      if (arriving===g) arriving=undefined
+      g.leave()
+    }
+    // A leaf on its way knows its plant, so one found again is the one that stands.
+    const cut=new Set([...next.slides].flatMap(([site,{plants}])=>ours.has(site) ? [] : plants))
+    fans.splice(0,fans.length,...next.fans.map(f=>cut.has(f) ? f : fans.find(old=>sameValue(old,f))??f))
+    const rides=Array.from(next.slides,([site,slide])=>{
+      const home=ours.get(site), g=groups.find(g=>g.site===home)
+      return [home??site,g?.slide??slide] as const
+    })
+    slides.clear()
+    for (const [site,slide] of rides) slides.set(site,slide)
+    sites.splice(0,sites.length,...next.sites.map(s=>ours.get(s)??s))
+    plan.surf=next.surf && (ours.get(next.surf)??next.surf)
+    const come=sites.filter(s=>!groups.some(g=>g.site===s))
+    for (const site of come) {
+      const g=later(()=>group(site))
+      groups.push(g)
+      if (g.crew) drain(g.crew.prepare(dayNow()))
+      // The rock is where it was, and only the way to the slope is new: nobody is to see it gone.
+      if (game.worldInView && !before.some(old=>sameSpot(old.site,site))) away.add(site)
+      else {
+        g.bodies.now()
+        solids?.add(site)
+      }
+    }
+    groups.sort((a,b)=>(a.site.slot??0)-(b.site.slot??0))
+    if (come.length || groups.length<before.length) {
+      homeVisit=undefined
+      const old=guards
+      guards=guardBodies(game,groups.flatMap(g=>g.animals),size,mobile)
+      old.dispose()
+    }
+    if (solids) spring()
+  }
   const sees=new T.Frustum(), seen=new T.Matrix4(), rock=new T.Sphere()
   /** Whether a court may come in now: never through a vehicle, nor on new ground while somebody looks at the place. */
   function comes(site:Site) {
     const parked=(v:{x:number;z:number;radius?:number})=>wrapDistance(site.x,site.z,v.x,v.z,size)<4+(v.radius??2)
     if (worldVehicles().some(parked) || worldPeople().some(parked)) return false
-    if (laid.sites.some(s=>spot(s)===spot(site))) return true
+    if (laid.sites.some(s=>sameSpot(s,site))) return true
     const {camera}=game, eye=camera.position
     rock.center.set(nearestImage(site.x,eye.x,size),site.y+1,nearestImage(site.z,eye.z,size))
     rock.radius=6
@@ -658,7 +721,10 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     // The initial update can precede the shell attaching its entry state.
     const playing=game.worldInView && previous!==-Infinity && !game.isPreEntry?.()
     previous=seconds
-    if (playing) for (const g of groups) if (!g.bodies.done) void g.bodies.sliced(2)
+    if (playing) {
+      if (search) void search.sliced(2)
+      for (const g of groups) if (!g.bodies.done) void g.bodies.sliced(2)
+    }
     if (!compiled) {
       if (!cancelWarm && playing)
         cancelWarm=game.warmHiddenMeshes([...meshes()],()=>{ compiled=true })
@@ -688,7 +754,6 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       if (away.has(g.site)) {
         if (!comes(g.site)) continue
         away.delete(g.site)
-        courts.shown.add(spot(g.site))
         solids?.add(g.site)
       }
       g.update(last,g===arriving)
@@ -701,7 +766,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   }
   top.userData.fauna={groups,fans,slides}
   // Headless simulations have no cover or render loop.
-  for (const g of groups) if (!game.add || (g.worn && !away.has(g.site))) g.bodies.now()
+  for (const g of groups) if (!game.add || g.worn) g.bodies.now()
   update(0)
   function whereabouts(name:string,t:number) {
     const slope=memberOf(name,'lizard-surf')
@@ -711,23 +776,39 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     if (game.worldInView===false) arriving=home
     return home?.locate(which,t,slope!==undefined)
   }
-  /** After a stroke of a brush (#542). Spared, or with nothing but plants gone, they live on, and only the terrain is told again. */
-  function stays(now:WorldFaunaContext,spared:()=>boolean) {
-    if (!spared()) {
-      const next=drain(settleSteps(now,laid))
-      if (!sameHomes(plan,next)) {
-        answered(now.data,laid,next)
-        return false
+  /**
+   * After a stroke of a brush (#542). They are never made again: what the ground no longer takes goes at once, whatever is
+   * put back comes back, and a court whose own ground was shaped looks for another bank a slice at a time.
+   */
+  function stays(now:WorldFaunaContext,spared:()=>boolean,untouched:(asked:GroundTiles)=>boolean) {
+    land=now
+    if (lacks(laid,plan) || !spared()) {
+      search?.drop()
+      search=undefined
+      settle(drain(settleSteps(now,laid,stillThere(now,laid,plan,untouched))))
+      if (lacks(laid,plan)) {
+        search=new LateJob((function*():Generator<SliceStep,void>{
+          const steps=settleSteps(now,laid)
+          for (;;) {
+            // Shaped again meanwhile: that stroke is answered with a search of its own.
+            if (now.sampler.data!==now.data) return
+            const {done,value}=steps.next()
+            if (done) {
+              settle(value)
+              publish(on)
+              return
+            }
+            yield
+          }
+        })())
+        if (!game.add) search.now()
       }
-      for (const [i,site] of sites.entries()) site.approach=next.sites[i].approach
-      // A leaf on its way knows its plant, so one found again by a second search is the one that stands.
-      fans.splice(0,fans.length,...next.fans.map(f=>fans.find(old=>sameValue(old,f))??f))
-      if (solids) spring()
     }
     publish(now.data)
     return true
   }
-  return {update,dispose,whereabouts,stays}
+  // Another family may be made again beside them. They have nothing to plan for that.
+  return {update,dispose,whereabouts,stays,reseat(now:WorldFaunaContext) { stays(now,()=>false,()=>true) }}
 }
 
 export const LIZARDS={

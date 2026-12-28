@@ -6,7 +6,7 @@
  * other a new place; a rock comes up through a parked truck, or out of nothing before a player's eyes.
  */
 import * as T from 'three/webgpu'
-import { beforeAll, expect, it } from 'vitest'
+import { beforeAll, expect, it, vi } from 'vitest'
 import { worldLavaAltitude } from '../../shared/params'
 import { wrapCoord, wrapDistance } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
@@ -162,6 +162,7 @@ it('leaves both families, their rock and every plant a stroke does not touch as 
     here.shape()
     expect(told(here.lived())).toEqual(first)
     expect(solid().length).toBe(stones.length)
+    expect(here.member, 'the family is never made again').toBe(member)
   } finally { here.stop() }
 }, 120_000)
 
@@ -239,4 +240,37 @@ it('brings a court that moved in where nobody looks, and never under a vehicle',
     setWorldVehicles(() => [])
     here.stop()
   }
+}, 120_000)
+
+it('looks for another bank a slice at a time in play, and finds what somebody who joins finds', async () => {
+  const camera = new T.PerspectiveCamera(), here = desert({ worldInView: true, camera, add() {}, remove() {} })
+  camera.position.set(0, 4000, 0)
+  let clock = 0
+  const settle = (homes: number) => vi.waitUntil(() => { here.member.update(clock += .02); return rocks(here.ground.data).length === homes }, { timeout: 20_000, interval: 1 })
+  try {
+    await settle(2)
+    const { member } = here, first = told(here.lived()), home = here.lived().groups[0].site, stayed = first.homes.filter(h => h.at !== at(home))
+    const dig = { t: SCULPT.carve, place: { x: home.x, z: home.z }, r: 12, a: 5 }
+    here.shape(dig)
+    // Gone in the frame of the stroke, and nothing was searched for in it.
+    expect(told(here.lived()).homes).toEqual(stayed)
+    expect(rocks(here.ground.data)).toEqual(stayed.map(h => h.at))
+    here.member.update(clock += .02)
+    // A second stroke before the first one's search has ended.
+    const hill = { t: SCULPT.raise, place: { x: home.x + 600, z: home.z }, r: 20, a: 5 }
+    here.shape(dig, hill)
+    expect(told(here.lived()).homes).toEqual(stayed)
+    await settle(2)
+    const moved = told(here.lived())
+    expect(moved).toEqual(here.joined())
+    // While the next stroke's search runs, the court that has moved stands where it is.
+    const rock = rocks(here.ground.data)
+    here.shape(dig, hill, { ...hill, a: 3 })
+    expect(told(here.lived())).toEqual(moved)
+    expect(rocks(here.ground.data)).toEqual(rock)
+    here.shape()
+    await settle(2)
+    expect(told(here.lived())).toEqual(first)
+    expect(here.member).toBe(member)
+  } finally { here.stop() }
 }, 120_000)

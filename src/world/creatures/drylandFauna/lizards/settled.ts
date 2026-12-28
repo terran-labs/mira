@@ -3,14 +3,13 @@
  *
  * Both are looked for once, on the world as it was made (home.ts), so a hollow dug anywhere deals nobody a new place. A
  * court then stays for as long as its rock, its loop and its shore are as they were. Once they are not it goes whole,
- * rock, beds, slide and paths, and looks for another bank on the world as it now is. A slope that was dug is a slope
+ * rock, beds, slide and paths, and another bank is looked for on the world as it now is. A slope that was dug is a slope
  * nobody rides: the family stays home until it is put back. Every plant is asked for itself whether the ground still
  * takes it, like the rest of the Desert's (madeGround.ts).
  */
 import { worldLavaAltitude } from '../../../../../shared/params'
 import type { SliceStep } from '../../../../core/sliced'
-import type { TerrainData } from '../../../terrain/generate'
-import { sameValue } from '../../../terrain/groundTiles'
+import { GroundTiles } from '../../../terrain/groundTiles'
 import { lavaSurfaceAt } from '../../../terrain/lava'
 import { carried, type WaterIn } from '../../../terrain/madeGround'
 import { ROAD_FLAT_HALF } from '../../../terrain/roadConstants'
@@ -77,8 +76,30 @@ function takes({ sampler }: WorldFaunaContext): (fan: Fan) => boolean {
 
 const near = (a: { x: number; z: number }, b: { x: number; z: number }, metres: number) => Math.hypot(a.x - b.x, a.z - b.z) < metres
 
-/** All of it as the ground of the moment carries it. The sites are this answer's own; plants that stand are the laid ones. */
-export function* settleSteps(ctx: WorldFaunaContext, laid: Laid): Generator<SliceStep, Settled> {
+export const sameSpot = (a: Site, b: Site): boolean => a.x === b.x && a.z === b.z
+const moved = (laid: Laid, site: Site): boolean => !laid.sites.some(home => sameSpot(home, site))
+
+/** Whether a plan is still short of a court the world was made with, so that another bank has to be looked for. */
+export const lacks = (laid: Laid, { sites }: Settled): boolean => laid.sites.some(home => !sites.some(site => sameSpot(home, site)))
+
+/** Of a plan in force, what had moved before and stands on ground a stroke has left alone. */
+export function stillThere({ data }: WorldFaunaContext, laid: Laid, plan: Settled, untouched: (asked: GroundTiles) => boolean): Settled {
+  const spared = (grounds: Grounds) => {
+    const under = new GroundTiles(data.size)
+    for (const [x, z, radius] of grounds) under.cover(x, z, radius)
+    return untouched(under)
+  }
+  const sites = plan.sites.filter(site => moved(laid, site) && spared(courtGround(site)))
+  const rides = sites.flatMap(site => { const slide = plan.slides.get(site); return slide && spared(slideGround(site, slide)) ? [[site, slide] as const] : [] })
+  return { sites, slides: new Map(rides), fans: plan.fans.filter(fan => !laid.fans.includes(fan)) }
+}
+
+/**
+ * All of it as the ground of the moment carries it. The sites are this answer's own; plants that stand are the laid ones.
+ * `held`: what had moved before (`stillThere`), taken as it is. Without it every court that is gone is looked for, which
+ * is the one part that takes long.
+ */
+export function* settleSteps(ctx: WorldFaunaContext, laid: Laid, held?: Settled): Generator<SliceStep, Settled> {
   const sites: Site[] = [], slides = new Map<Site, Slide>(), gone: Site[] = [], shaped = !!ctx.data.made
   const untouched = untouchedIn(ctx), stands = (ground: Grounds) => !shaped || allOf(ground, untouched)
   let fans = shaped ? laid.fans.filter(takes(ctx)) : [...laid.fans]
@@ -89,18 +110,18 @@ export function* settleSteps(ctx: WorldFaunaContext, laid: Laid): Generator<Slic
     if (slide?.plants.every(plant => fans.includes(plant)) && stands(slideGround(site, slide))) slides.set(here, slide)
   }
   if (gone.length) {
-    const moved: Site[] = []
-    for (const place of yield* territories(ctx)) {
-      if (moved.length < gone.length && !sites.some(home => near(home, place, COURTS_APART))) {
-        const { slot, seed } = gone[moved.length]
-        moved.push({ ...place, slot, seed })
+    const found = held?.sites.filter(site => gone.some(home => home.slot === site.slot)) ?? []
+    if (!held) for (const place of yield* territories(ctx)) {
+      if (found.length < gone.length && !sites.some(home => near(home, place, COURTS_APART))) {
+        const { slot, seed } = gone[found.length]
+        found.push({ ...place, slot, seed })
       }
     }
-    fans = fans.filter(fan => !gone.some(home => near(home, fan, TENDED)) && !moved.some(home => near(home, fan, YARD)))
-    const planted = yield* paddleStands(ctx, moved, { fans, slides })
+    fans = fans.filter(fan => !gone.some(home => near(home, fan, TENDED)) && !found.some(home => near(home, fan, YARD)))
+    const planted = held ? { fans: [...fans, ...held.fans.filter(takes(ctx))], slides: held.slides } : yield* paddleStands(ctx, found, { fans, slides })
     fans = planted.fans
-    for (const [site, slide] of planted.slides) slides.set(site, slide)
-    sites.push(...moved)
+    for (const [site, slide] of planted.slides) if (found.includes(site) && slide.plants.every(plant => fans.includes(plant))) slides.set(site, slide)
+    sites.push(...found)
     sites.sort((a, b) => (a.slot ?? 0) - (b.slot ?? 0))
   }
   const rider = laid.sites.find(site => laid.slides.has(site))
@@ -110,20 +131,8 @@ export function* settleSteps(ctx: WorldFaunaContext, laid: Laid): Generator<Slic
   }
 }
 
-/** The homes and what the families do there are the same: a family that lives by one plan can live on by the other. */
-export function sameHomes(a: Settled, b: Settled): boolean {
-  // The way up to a court is only looked at when somebody asks for it.
-  const homes = ({ sites, slides, surf, shared }: Settled) => [shared, ...sites.map(site => [{ ...site, approach: undefined }, slides.get(site), site === surf])]
-  return sameValue(homes(a), homes(b))
-}
-
-/** What a family found out when it was asked whether it stays, for the one that is made next when it does not. */
-const answers = new WeakMap<TerrainData, { laid: Laid; plan: Settled }>()
-export const answered = (data: TerrainData, laid: Laid, plan: Settled): void => { answers.set(data, { laid, plan }) }
+/** Where they live when the family is made, however the ground was shaped before. */
 export function* settled(ctx: WorldFaunaContext): Generator<SliceStep, { laid: Laid; plan: Settled }> {
-  const known = answers.get(ctx.data)
-  answers.delete(ctx.data)
-  if (known) return known
   const laid = yield* laidSteps(ctx)
   return { laid, plan: yield* settleSteps(ctx, laid) }
 }
