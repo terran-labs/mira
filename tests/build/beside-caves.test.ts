@@ -5,13 +5,15 @@
  * player made within 130 m of one was gone, and one across the edge of that square ended in a wall.
  */
 import { describe, expect, it } from 'vitest'
-import { wrapCoord } from '../../shared/wrap'
+import { wrapCoord, wrapDelta } from '../../shared/wrap'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { cavesAlone } from '../../src/world/terrain/caves/cavernStands'
 import { applyRealHoleOpenings, isRealHoleEligible } from '../../src/world/terrain/caves/realHoles'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
-import { sameValue } from '../../src/world/terrain/groundTiles'
+import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
+import { enclosureFrame, worldEnclosures } from '../../src/world/terrain/caves/skyAccess'
+import { changedGround, sameValue } from '../../src/world/terrain/groundTiles'
 import { sealSeam } from '../../src/world/terrain/sampler'
 import { SCULPT, type SculptStamp } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -45,3 +47,35 @@ describe.each(PLANETS.map(p => p.id))('on %s', id => {
     expect(sameValue(cavesAlone(data.made!), cavesAlone(data), true), 'the caves are the ones they were').toBe(true)
   }, 60_000)
 })
+
+it('leaves the darkness of the caves as it is after a stroke in the hill one remembers but clear of them all, and not after one at a mouth', () => {
+  applyPlanet('alpine', 11, { nameSeed: 1, resetWorld: true, fresh: true })
+  snapSeaLevel()
+  const settings = currentTerrainSettings(), opened = (sculpt?: SculptStamp[]) => {
+    const data = generateTerrain(11, settings, sculpt && { sculpt, made: false })
+    sealSeam(data); applyRealHoleOpenings(data)
+    return data
+  }
+  const made = opened(), { cell, size } = made, frames = worldEnclosures(made).map(enclosureFrame)
+  /** Metres a place is clear of the ground any cave's darkness is worked out from. */
+  const clear = (x: number, z: number) => Math.min(...frames.map(f => Math.max(Math.abs(wrapDelta(x, f.centreX, size)), Math.abs(wrapDelta(z, f.centreZ, size))) - f.radius - 32))
+  const spots = (made.caverns ?? []).filter(isRealHoleEligible).flatMap(({ ground: g }) => [[0, 0], [1, 0], [0, 1], [1, 1], [0, 0.5], [1, 0.5], [0.5, 0], [0.5, 1]].map(([i, j]) => ({
+    x: wrapCoord((g.ix0 + i * (g.nx - 1)) * cell - size / 2, size), z: wrapCoord((g.iz0 + j * (g.nz - 1)) * cell - size / 2, size),
+  }))).sort((a, b) => clear(b.x, b.z) - clear(a.x, a.z)).slice(0, 5)
+  // Its own work stops at once: only whether it starts afresh is asked here.
+  const terrain = Object.assign(Object.create(ProceduralTerrain.prototype), { data: made, disposed: true })
+  terrain.buildSkyAccess()
+  const laid = terrain.skyAccessOf
+  const after = ({ x, z }: { x: number; z: number }) => {
+    const data = opened([{ t: SCULPT.raise, x, z, r: 14, a: 6 }]), changed = changedGround(made, data)!
+    expect(changed.empty, 'the stroke moved the ground').toBe(false)
+    Object.assign(terrain, { data, skyAccessOf: laid })
+    terrain.buildSkyAccess(changed)
+    return { hill: !sameValue(made.caverns, data.caverns, true), near: frames.some(f => changed.touches(f.centreX, f.centreZ, f.radius + 32)), same: terrain.skyAccessOf === laid }
+  }
+  const clearOfAll = spots.map(after).filter(s => s.hill && !s.near)
+  expect(clearOfAll.length, 'strokes in a remembered hill and clear of every cave').toBeGreaterThan(0)
+  for (const { same } of clearOfAll) expect(same, 'the darkness stays').toBe(true)
+  const mouth = made.caverns!.find(isRealHoleEligible)!
+  expect(after({ x: mouth.x - mouth.dirX * 40, z: mouth.z - mouth.dirZ * 40 }), 'at a mouth it is worked out again').toMatchObject({ near: true, same: false })
+}, 60_000)
