@@ -301,7 +301,7 @@ it('makes room for a piece somebody builds, and for nothing beside it', () => {
     const now = told(here.lived())
     expect(now.homes.map(h => h.at)).not.toContain(at(home))
     expect(now.homes).toEqual(expect.arrayContaining(first.homes.filter(h => h.at !== at(home))))
-    expect(rocks(here.ground.data)).toEqual(now.homes.map(h => h.at))
+    expect(rocks(here.ground.data)).toEqual(now.homes.map(h => h.at).sort())
     expect(here.joined()).toEqual(now)
 
     here.shape()
