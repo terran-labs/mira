@@ -1309,6 +1309,8 @@ export class ProceduralTerrain implements Terrain {
       this.keepMade(data, currentTerrainSettings())
       configureWorldWater(data.size, this.seed)
       this.syncSurfBreaks(data)
+      // Its seam and its caves' openings are still to come: the next stroke looks again, as whoever arrives after it does.
+      this.surfBreaksOf = undefined
       // The far row and column are the image of the first: make them identical so the
       // height field, mesh and collider are exactly periodic.
       this.lastSeamCorrection = sealSeam(data)
@@ -2620,14 +2622,17 @@ export class ProceduralTerrain implements Terrain {
   private syncSurfBreaks(data: TerrainData): void {
     const rawSea = seaLevel()
     const sea = Number.isFinite(rawSea) ? rawSea : 0
+    // Breaks are picked over the whole sea: they stay where the made world has them (madeGround.ts), so a stroke need not look again.
+    const world = data.made ?? data
+    if (world !== this.surfBreaksOf || sea !== this.surfBreaksSea) this.activeSurfBreaks = placeSurfBreaks(world, sea)
+    this.surfBreaksOf = world
     this.surfBreaksSea = sea
-    // Breaks are picked over the whole sea: they stay where the made world has them (madeGround.ts).
-    this.activeSurfBreaks = placeSurfBreaks(data.made ?? data, sea)
     setActiveSurfBreaks(this.activeSurfBreaks, data.size)
   }
 
   private activeSurfBreaks: SurfBreak[] = []
   private surfBreaksSea = 0
+  private surfBreaksOf?: TerrainData
   private readonly liquidSlopeScratch = { sx: 0, sz: 0 }
   private restSurface = 0
   private restGround = 0
