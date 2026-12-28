@@ -1,59 +1,139 @@
+import { sunSpatialScale } from '../../../../../shared/params'
 import { CREATURE_SOUND_CLATTER, CREATURE_SOUND_GIGGLE } from '../../../creatureSounds'
+import { currentDeclination, effectiveDayLength } from '../../../sky/dayCycle'
+import { hourWhere } from '../../../sky/hourWhere'
+import { daylightWindow, solarCoordinates, sunDirection } from '../../../sky/skyMath'
+import { sunAzimuth, sunTilt } from '../../../sky/skyParams'
 import { hash2 } from '../../../terrain/noise'
-import { bowling } from './bowling'
+import { bowling, rack } from './bowling'
 import { boardAt, boardPlayer, gridSeconds, matchbook, turnSeconds } from './board'
-import { outing, residents, sunning, type Activity } from './company'
-import { shoulders, type Site } from './habitat'
+import { outing, residents } from './company'
+import type { Site } from './habitat'
 import { angleDiff, clamp, ease, lap, sit, track, walk, type Move } from './motion'
+import { slabPlan } from './slabPlan'
 
-export const chaseSeconds=11, tagRound=22, outings=4
-const transfer=4
-export const courtStart=outings*tagRound+transfer, tossStart=courtStart+10+transfer
-export const gridStart=tossStart+12+transfer, restStart=gridStart+gridSeconds
-export const period=restStart+transfer
+// Leaf departures keep their positions on the room clock. The pond run
+// and one quiet game fit between the return and the next walk to the fans.
+export const chaseSeconds=11, tagRound=22, outings=4, period=240
+export const runStart=134, courtStart=154, gridStart=courtStart, restStart=gridStart+gridSeconds
+const rideEnd=outings*tagRound, waking=22
+export const within=(t:number,from:number,to:number,soft:number)=>ease(Math.min(t-from,to-t)/soft)
+type Find='leaf'|'stone'|'stick'
+type Restore={target:number;progress:number;carrier:number}
 
-export function toss(t:number,side:number,miss=0) {
-  const f=clamp(t/1.05)
-  const slide=ease((t-1.05)/.45)
-  const drop=miss ? .139*ease((t-1.18)*5) : .18*ease((t-1.05)*7)
-  return { f, u:side*(1.99-3.47*f+.27*slide*Math.abs(miss)), v:2+miss*(.21*f+.25*slide),
-    height:.12+.14*f+4*1.3*f*(1-f)-drop }
+/** Room seconds either side of the local horizon. Fixed sunlight still
+ * lets the animals play. A frozen night keeps them breathing in bed. */
+export function lightAt(site:Site,size:number,t:number) {
+  const hour=hourWhere(site.x,size,t)
+  const place={longitude:0,latitude:0}
+  solarCoordinates(0,site.z,size,sunSpatialScale.value,sunTilt.value,place)
+  const latitude=place.latitude*180/Math.PI, declination=currentDeclination(t)
+  const [x,y,z]=sunDirection(hour,latitude,sunAzimuth.value,[0,0,0],declination)
+  const day=effectiveDayLength()
+  const {sunrise,sunset,dayShare}=daylightWindow(latitude,declination)
+  const fixed=day===0 || dayShare===0 || dayShare===1
+  const eternal=y>0 ? Infinity : -Infinity
+  return {x,y,z,hour,up:fixed ? eternal : (hour-sunrise)*day/24,
+    left:fixed ? eternal : (sunset-hour)*day/24}
 }
 
-export function schedule(seed:number,site?:Site) {
-  const pack=residents(seed,site?.shore)
-  const shelves=site?.shelves ?? shoulders
-  const shore=site?.shore ?? true
-  const activities:Activity[]=['run','run','run','run','bowling','toss','grid']
-  function plan(slot:number) {
-    const activity=activities[(slot%activities.length+activities.length)%activities.length]
-    const cast=outing(pack,seed,slot,activity,shore)
-    const reverse=!!(hash2(slot,46,seed)&1)
-    // A solitary crossing is more likely for a water lover. Some
-    // invitations go unanswered, leaving the runner the whole pool.
-    if (activity==='run' && hash2(slot,38,seed)%5===0) cast.length=1
-    const curious=outing(pack,seed,slot,'visit',shore)
-    const seats=sunning(pack,seed,slot).map(({rock,offset,mate})=>{
-      const {u,v}=shelves[rock]
-      const heading=mate<0 ? Math.atan2(-v,-u) : Math.atan2(-.77*Math.sign(v),-offset)
-      return sit(u+offset,v,heading)
-    })
-    return {cast,curious,seats,activity,reverse}
+export function schedule(seed:number,site?:Site,size?:number,harvest?:readonly {u:number;v:number}[]) {
+  const home=site??{x:0,y:0,z:0,dx:1,dz:0,seed,shore:true}
+  const slot=(site as Site & {slot?:0|1} | undefined)?.slot??0
+  const pack=residents(seed,slot===0), rock=slabPlan(home)
+  const sun=(t:number)=>size ? lightAt(home,size,t) : {x:1,y:.7,z:0,hour:9,up:Infinity,left:Infinity}
+  const fits=(from:number,to:number)=>{
+    const mid=(to+from)*.5, light=sun(mid)
+    return Math.min(light.up,light.left)>(to-from)*.5+waking
   }
-  // One current choice and its neighbours suffice, even for a seek or
-  // a late arrival. No draw depends on the number of frames played.
-  const cache=new Map<number,ReturnType<typeof plan>>()
-  function choice(slot:number) {
-    let p=cache.get(slot)
-    if (!p) {
-      if (cache.size>=5) cache.delete(cache.keys().next().value!)
-      cache.set(slot,p=plan(slot))
+  function canSurf(round:number) {
+    return fits(round*period-35,round*period+rideEnd+16)
+  }
+  // The open places and the four recesses form pairs. Reserve one
+  // preference per resident, then fill the remaining sunlit places
+  // before assigning anyone a spot in shadow. No two share a place.
+  const seats=rock.spots.map(p=>sit(p.u,p.v,p.heading))
+  const sunny=new Map<number,Move[]>()
+  function places(t:number) {
+    const at=sun(t)
+    const hot=at.hour>=11 && at.hour<=14
+    let key=hot ? 256 : 0
+    for (const [i,p] of rock.spots.entries()) if (rock.lit(p,at)!==hot) key|=1<<i
+    let result=sunny.get(key)
+    if (result) return result
+    const order=seats.map((_,i)=>i).sort((a,b)=>
+      ((key>>b)&1)-((key>>a)&1) || (hot ? b-a : a-b))
+    const chosen=order.slice(0,4)
+    result=pack.map(a=>seats[chosen.find(j=>j%4===a.rock)??-1])
+    const spare=chosen.filter(j=>!result!.includes(seats[j]))
+    for (const a of pack) if (!result[a.id]) result[a.id]=seats[spare.pop()!]
+    sunny.set(key,result)
+    return result
+  }
+  // Sample in room time. Walk to the new place rather than exchanging
+  // two animals in a single frame when the shadow passes their feet.
+  function rest(t:number,i:number) {
+    const start=Math.floor(t/36)*36, elapsed=t-start-1.55*i
+    const b=places(start)[i]
+    if (elapsed>=6) return b
+    const a=places(start-36)[i]
+    return a===b ? a : walk(a,b,elapsed,6)
+  }
+  // The old surf timetable starts and ends on sand. Everyone uses the
+  // narrow ramp in single file before splitting up to collect leaves.
+  const waiting=pack.map((_,i)=>{
+    const p=harvest?.[i]
+    const bearing=p ? Math.atan2(p.v,p.u) : (i-1.5)*.22
+    const a=bearing+(i%2 ? .07 : -.07)
+    return sit(4.35*Math.cos(a),4.35*Math.sin(a),a)
+  })
+  const choice=(_slot:number)=>({seats:waiting})
+  const cache=new Map<number,ReturnType<typeof company>>()
+  function company(cycle:number) {
+    const game=(cycle+slot)%2===0 ? 'bowling' : 'grid'
+    const players=outing(pack,seed,cycle,game,true)
+    const runners=outing(pack,seed,cycle,'run',true).filter(id=>!players.includes(id))
+    for (const a of pack) if (!players.includes(a.id) && !runners.includes(a.id)) runners.push(a.id)
+    const curious=outing(pack,seed,cycle,'visit',true)
+    const luck=hash2(seed,cycle,1462)
+    const gather=luck%3===1
+    const find:Find=(luck>>4)%3===0 ? 'stick' : (luck&2) ? 'stone' : 'leaf'
+    return {game,players,runners,curious,gather,find,reverse:!!(luck&1),around:!gather && luck%5===0}
+  }
+  function round(cycle:number) {
+    let party=cache.get(cycle)
+    if (!party) {
+      if(cache.size>=4) cache.delete(cache.keys().next().value!)
+      cache.set(cycle,party=company(cycle))
     }
-    return p
+    return party
   }
-  return { seed,pack,choice,roll:bowling(seed),books:Array.from({length:8},(_,i)=>matchbook(seed+i*177)) }
+  return { seed,pack,slot,rock,waiting,choice,round,sun,rest,fits,canSurf,roll:bowling(seed),
+    books:Array.from({length:8},(_,i)=>matchbook(seed+i*177)) }
 }
 type Schedule=ReturnType<typeof schedule>
+
+/** The opening stretch unfolds over the forelegs. The head then scans
+ * both ways before the chest rises in a slow series of press ups. */
+export function warmUp(seat:Move,t:number,i:number):Move {
+  const m={...seat}
+  m.rest=1-ease(t/2)
+  m.stretch=within(t,0,4,1.65)
+  m.look=within(t,4,9,1)*Math.sin((t-4)*1.26)*.89
+  m.tilt=within(t,4,9,1)*.21*Math.cos((t-4)*1.26)
+  m.press=within(t,9,14,.55)*(.5-.5*Math.cos((t-9)*Math.PI*1.2))
+  m.nod=m.press*.6+m.stretch*.41
+  m.stage=t<0 ? 'lie' : t<4 ? 'stretch' : t<9 ? 'look' : t<14 ? 'push' : 'walk'
+  if (t<0) m.look=.15*Math.sin(t*.64+i)*ease(-t)
+  return m
+}
+
+function bask(seat:Move,t:number,i:number):Move {
+  if (seat.speed) return seat
+  const still=t*.41+i*2.1
+  return {...seat,rest:1,stage:'lie',tilt:.048*Math.sin(still),look:.16*Math.sin(still*.6),
+    nod:.06*Math.sin(still*.77)}
+}
 
 // One wide run, with a softer far turn. Keep both ends clear of the
 // board. Integrate the ramp so a foot leaves and lands at zero speed.
@@ -79,36 +159,105 @@ function race(time:number,rank:number,creativity:number,reverse:boolean) {
   const next=track(distance+sign*.88)
   const turn=angleDiff(Math.atan2(next.v-point.v,next.u-point.u)-heading)
   m.lean=.29*Math.tanh(3*turn)*clamp(speed/3)
+  // The old hairpin started on the edge of the new rock. Join its
+  // dry ends on the sand in front of the ramp, never through the rim.
+  const end=Math.min(along,lap-along)
+  const lead=ease((end-4.5)/5)
+  const out=along<lap/2
+  m.u=4.46+(m.u-4.46)*lead
+  m.v*=lead
+  const start=out ? 0 : Math.PI
+  m.heading=start+angleDiff(heading-start)*lead
   m.speed=speed
+  m.stage='run'
   return m
 }
 
-/** Sunning from its first second to its last. Every walk starts and ends in the plain seat, so ease in and out of it. */
-function bask(seat:Move,t:number,i:number,from=-Infinity,to=Infinity) {
-  const k=within(t,from,to,.6)
-  return {...seat,tilt:k*.12*Math.sin(t*1.4+i),look:k*.38*Math.sin(t*.9+i*2),nod:k*.27*Math.sin(t*2.3+i)}
-}
-/** 1 between two moments, 0 outside, with `soft` seconds to rise and to fall. */
-export const within=(t:number,from:number,to:number,soft:number)=>ease(Math.min(t-from,to-t)/soft)
 
-function run(s:Schedule,slot:number,leg:number,i:number) {
-  const {cast,seats,reverse}=s.choice(slot)
-  const rank=cast.indexOf(i),a=seats[i],b=s.choice(slot+1).seats[i],self=s.pack[i]
-  if (rank<0) {
-    const start=6+6*self.patience
-    return leg<start ? bask(a,leg,i,0,start) : walk(a,b,leg-start,7)
+// Walk on the rock first, then along the sloping bed. The return uses
+// the same holds in reverse. Four carriers take turns through the cut.
+function ramp(s:Schedule,seat:Move,finish:Move,t:number,duration:number,back=false) {
+  const {head,foot}=s.rock.ramp
+  const lip=sit(head.u,head.v,0),sand=sit(foot.u,foot.v,0)
+  const angle=Math.atan2(finish.v,finish.u)
+  const bend=Math.abs(angle)>.3
+  const onRock=duration*(bend ? .32 : .56), down=duration*(bend ? .20 : .30)
+  const clock=back ? duration-t : t
+  let m:Move
+  if (clock<=onRock) m=walk(seat,lip,clock,onRock)
+  else if (clock<=onRock+down) m=walk(lip,sand,clock-onRock,down)
+  else {
+    const f=clamp((clock-onRock-down)/(duration-onRock-down))
+    const k=ease(f), r=foot.u+(Math.hypot(finish.u,finish.v)-foot.u)*k
+    m=sit(r*Math.cos(angle*k),r*Math.sin(angle*k),angleDiff(finish.heading)*k)
+    // Follow the tangent out round the side, turning back towards
+    // the leaf for the last few steps.
+    m.heading+=Math.sign(angle)*1.44*Math.sin(Math.PI*f)*clamp(Math.abs(angle))
+    m.speed=Math.hypot(angle*r,Math.hypot(finish.u,finish.v)-foot.u)*6*f*(1-f)/(duration-onRock-down)
   }
-  const start=4.35+rank*.91, time=leg-start
-  const m=race(time,rank,self.creativity,reverse)
-  return time<0 ? walk(a,m,leg,start) : time>chaseSeconds
-    ? walk(m,b,time-chaseSeconds,tagRound-start-chaseSeconds) : m
+  if (back) {
+    const face=within(t,0,duration,1.1)
+    m={...m,heading:m.heading+Math.PI*face}
+  }
+  return {...m,stage:'walk' as const}
 }
 
+function cool(seat:Move,t:number,i:number) {
+  const m=bask(seat,t,i)
+  const look=within(t,0,4,1.1)
+  m.rest=ease((t-2)/2)
+  m.look=m.look*m.rest+.87*look*(i%2 ? -1 : 1)
+  m.tilt=.19*look
+  m.stage='cool'
+  return m
+}
+
+function outingMove(s:Schedule,i:number,rank:number,start:number,time:number,reverse:boolean,around:boolean) {
+  const seat=s.rest(start-26,i)
+  if (time< -12) return warmUp(seat,time+26,i)
+  const at=(t:number)=>{
+    if (!around) return race(t,rank,s.pack[i].creativity,reverse)
+    const {distance,speed}=pace(t)
+    const dir=reverse ? -1 : 1
+    const a=dir*2*Math.PI*(distance-4.5)/(lap-9)
+    const r=4.4+.15*Math.sin(3*a)
+    const m=sit(r*Math.cos(a),r*Math.sin(a),a+dir*Math.PI/2)
+    m.speed=speed*2*Math.PI*r/(lap-9)
+    m.stage='run'
+    m.lean=.21*dir*clamp(m.speed/2)
+    return m
+  }
+  if (time<0) return ramp(s,seat,at(0),time+12,12)
+  if (time<chaseSeconds) return at(time)
+  const home=s.rest(start+chaseSeconds+17,i), t=time-chaseSeconds
+  const m=t<13 ? ramp(s,home,at(chaseSeconds),t,13,true) : cool(home,t-13,i)
+  if (!around && t>10 && t<12.9) {
+    m.flick=within(t,10,12.9,.7)
+    m.stage='shake'
+  }
+  return m
+}
+
+function rideWalk(s:Schedule,i:number,at:number,local:number) {
+  if (local<0) {
+    const begin=-35+i*1.55
+    if (local<begin) return
+    const seat=s.rest(at+begin,i)
+    return local<begin+14 ? warmUp(seat,local-begin,i)
+      : ramp(s,seat,s.waiting[i],local-begin-14,-begin-14)
+  }
+  if (local<rideEnd) return
+  const t=local-rideEnd
+  const home=s.rest(at+rideEnd+16,i)
+  return t<12 ? ramp(s,home,s.waiting[i],t,12,true) : t<16 ? cool(home,t-12,i) : undefined
+}
+
+// One bowler crosses to the lane while the other circles behind.
+// Each takes the place just vacated before the next roll.
 function bowlPlayer(time:number,player:number) {
   const line=sit(-1.93,-2,0),seat=sit(-.74,-1.04,-.77)
-  const m=player ? walk(seat,line,time-3.45,2.22) : walk(line,seat,time-3.12,2.35)
-  const pass=Math.sin(Math.PI*clamp((time-3.45)/2))
-  m.v+=pass*(player ? -.54 : .54)
+  const m={...(player ? walk(seat,line,time-3.45,2.22) : walk(line,seat,time-3.12,2.35))}
+  m.v+=Math.sin(Math.PI*clamp((time-3.45)/2))*(player ? -.54 : .54)
   if (player===Math.floor(time/5)) {
     const wind=Math.sin(Math.PI*clamp((time%5-.65)/.6))
     m.u-=wind*.16
@@ -118,71 +267,134 @@ function bowlPlayer(time:number,player:number) {
   return m
 }
 
-function thrower(time:number,player:number) {
-  const side=player ? 1 : -1
-  const m=sit(2.37*side,2,player ? Math.PI : 0)
-  const flight=time%3
-  if (Math.floor(time/3)%2===player) {
-    const wind=Math.sin(Math.PI*clamp(flight/.75))
-    m.u+=side*.16*wind
-    m.tilt=side*.16*wind
-    m.nod=-wind
-  } else m.nod=Math.sin(clamp((flight-.75)/1.05)*Math.PI)
+function stones(s:Schedule,cycle:number,players:number[],time:number) {
+  const bowl=time<5 ? time : time-5
+  const pins=s.roll(cycle,time>=5,clamp((bowl-1.22)/2)*2).slice()
+  const fresh=s.roll(cycle,false,-1)
+  let rebuild:Restore|undefined
+  const helpers=[bowlPlayer(10,0),bowlPlayer(10,1)]
+  if (time<0 || time>=gridSeconds) return {pins:fresh,bowl,rebuild,helpers}
+  if (time>3.64) {
+    const ball=pins[0]
+    const f=ease((bowl-3.64)/1.36)
+    pins[0]={...ball,u:ball.u+(-1.55-ball.u)*f,v:ball.v+(-2-ball.v)*f}
+  }
+  if(time<10) return {pins,bowl,rebuild,helpers}
+  const down=pins.slice(1).map((p,i)=>p.hit<0 ? 0 : i+1).filter(Boolean)
+  const clock=(time-10)/4.6
+  for (let j=0;j<down.length;j++) {
+    const target=down[j], step=clock-j
+    if(step<0) break
+    if (step>=1) { pins[target]=fresh[target]; continue }
+    const rank=j%2, carrier=players[rank]
+    const point=pins[target], base=rack(target), rest=helpers[rank]
+    const pick=sit(point.u-.27,point.v+.26,-.78)
+    const set=sit(base.u-.25,base.v+.25,-.78)
+    const m=step<.35 ? walk(rest,pick,step,.35)
+      : step<.65 ? walk(pick,set,step-.35,.30) : walk(set,rest,step-.65,.35)
+    helpers[rank]={...m,nod:-.82*(within(step,.21,.45,.1)+within(step,.55,.79,.1))}
+    rebuild={target,progress:step,carrier}
+  }
+  return {pins,bowl,rebuild,helpers}
+}
+
+function tableMove(s:Schedule,i:number,rank:number,cycle:number,time:number,helpers:Move[]) {
+  const {game}=s.round(cycle)
+  const start=cycle*period+courtStart
+  const seat=s.rest(start-25-rank,i)
+  if (time< -11-rank) return warmUp(seat,time+25+rank,i)
+  const book=s.books[Math.floor(cycle/2)&7]
+  const at=(t:number)=>game==='grid' ? boardPlayer(book,t,rank,s.pack[i].coat.size)
+    : t<10 ? bowlPlayer(t,rank) : helpers[rank]
+  if (time<0) return walk(seat,at(0),time+11+rank,11+rank)
+  if (time<gridSeconds) return {...at(time),stage:'play' as const}
+  const home=s.rest(start+gridSeconds+11,i)
+  if (time<gridSeconds+7) return walk(at(gridSeconds),home,time-gridSeconds,7)
+  return cool(home,time-gridSeconds-7,i)
+}
+
+/** Use the inside holds rather than passing through the lower sling.
+ * The high sleeper goes up first and comes down last. Each side has
+ * its own route, with only one lizard on its vertical part at a time. */
+function hammock(s:Schedule,i:number,seconds:number,light:ReturnType<typeof lightAt>,weights:number[]) {
+  const bed=s.rock.beds[i]
+  const morning=light.up<=light.left
+  const elapsed=morning ? light.up : light.left
+  if (elapsed>=waking) return
+  const clock=elapsed-(bed.upper ? 7 : 0)-(i>=2 ? 1 : 0)
+  const stretch=morning ? within(clock,0,4,1.6) : 0
+  const leave=ease((clock-4)/1.8)
+  const load=1-leave
+  weights[i]=load
+  const centre=sit(bed.u,bed.v,bed.heading)
+  centre.stage='sleep'
+  centre.h=bed.h-load*bed.sag
+  centre.curl=1-ease(clock/4)
+  centre.rest=1-stretch
+  centre.stretch=stretch
+  centre.nod=.32*stretch
+  if (clock<=4) return centre
+  const anchor=seconds+(morning ? 1 : -1)*(waking-elapsed)
+  const rest=s.rest(anchor,i)
+  const first=bed.way[0]
+  const approach=sit(first.u,first.v,bed.heading)
+  if (clock>=10) {
+    const m=morning ? walk(approach,rest,clock-10,4) : walk(rest,approach,14-clock,4)
+    return {...m,rest:ease((clock-13)/1)}
+  }
+  const last=bed.way.length-1
+  const f=last*ease((10-clock)/6), index=Math.min(last-1,Math.floor(f))
+  const a=bed.way[index], b=bed.way[index+1], k=f-index
+  const hold=within(clock,4.6,10,1.4)
+  const heading=bed.heading+angleDiff(Math.PI-bed.heading)*hold
+  const m=sit(a.u+(b.u-a.u)*k,a.v+(b.v-a.v)*k,heading)
+  m.h=a.h+(b.h-a.h)*k-load*bed.sag
+  m.curl=centre.curl
+  m.rest=load
+  m.stage='climb'
+  m.climb=hold
+  m.speed=.54*within(clock,4,10,.9)
   return m
 }
 
-export function play(s:Schedule,seconds:number) {
-  const cycle=Math.floor(seconds/period),t=seconds-cycle*period
-  const book=s.books[cycle&7],leg=t%tagRound
-  const slot=cycle*7+(t<outings*tagRound ? Math.floor(t/tagRound) : t<courtStart+10 ? 4 : t<tossStart+12 ? 5 : 6)
-  const {cast,curious,seats,activity}=s.choice(slot)
-  const game=t<outings*tagRound ? leg>=4.35 && leg<4.35+chaseSeconds ? 'chase' : 'bask'
-    : t>=courtStart && t<courtStart+10 ? 'bowling' : t>=tossStart && t<tossStart+12 ? 'toss'
-    : t>=gridStart && t<restStart ? 'grid' : 'bask'
-  const bowl=(t-courtStart)%5, flight=(t-tossStart)%3, side=Math.floor((t-tossStart)/3)%2 ? 1 : -1
-  const tossIndex=Math.floor((t-tossStart)/3)
-  const luck=hash2(cycle,s.seed,1389)
-  const miss=tossIndex===(luck&3) ? (luck&4 ? 1 : -1) : 0
-  const rollTime=clamp((bowl-1.22)/2)*2
-  const pins=s.roll(cycle,t>=courtStart+5,game==='bowling' ? rollTime : -1)
+// A trip which straddles sunset stays at home in its entirety. No
+// animal in midair has to choose between a hammock and a landing.
+export function play(s:Schedule,seconds:number,surfing:readonly number[]=[]) {
+  const cycle=Math.floor(seconds/period), t=seconds-cycle*period
+  const at=cycle*period, light=s.sun(seconds)
+  const {players,runners,curious,reverse,around,game:turn}=s.round(cycle)
+  const runs=s.fits(at+runStart-26,at+runStart+chaseSeconds+20)
+  const table=s.fits(at+courtStart-26,at+restStart+11)
+  const leg=t-runStart
+  const racing=runs && leg>=0 && leg<chaseSeconds+1.7
+  const playing=table && t>=courtStart && t<restStart
+  const game=playing ? turn : racing ? 'chase' : 'bask'
+  const cast=playing ? players : runners
+  const runner=runners[0]
+  const {pins,bowl,rebuild,helpers}=stones(s,cycle,players,game==='bowling' ? t-courtStart : -1)
+  const book=s.books[cycle&7]
   const board=boardAt(book,t-gridStart)
   const joy=game==='bowling' ? pins[0].hit>=0 && bowl>=1.96 && bowl<3.08
-    : game==='toss' ? !miss && flight>1.81 && flight<2.6
     : game==='grid' ? board.done && !!book.result && board.active===book.turns.length
-    : activity==='run' && leg>17.3 && leg<18.2
-  // The cheer rises and dies down inside those moments. The sound needs only to know that there is one.
+    : racing && leg>8.2 && leg<9.1
   const cheer=!joy ? 0 : game==='bowling' ? within(bowl,Math.max(1.96,1.22+pins[0].hit),3.08,.25)
-    : game==='toss' ? within(flight,1.81,2.6,.25) : game==='grid' ? within(board.step,0,turnSeconds,.25)
-    : within(leg,17.3,18.2,.25)
-  const sound=game==='bowling' && pins[0].hit>=0 && rollTime-pins[0].hit<.18 ? CREATURE_SOUND_CLATTER
+    : game==='grid' ? within(board.step,0,turnSeconds,.25) : within(leg,8.2,9.1,.25)
+  const sound=game==='bowling' && pins[0].hit>=0 && Math.abs(bowl-1.22-pins[0].hit)<.18 ? CREATURE_SOUND_CLATTER
     : joy ? CREATURE_SOUND_GIGGLE : 0
-
-  function playerAt(i:number,which:number,at:number) {
-    const choice=s.choice(which),rank=choice.cast.indexOf(i)
-    // Whoever sits out the board game is off on an outing of its own.
-    if (rank<0) return choice.activity==='grid' ? choice.seats[i] : bask(choice.seats[i],at,i)
-    if (choice.activity==='bowling') return bowlPlayer(at-courtStart,rank)
-    if (choice.activity==='toss') return thrower(at-tossStart,rank)
-    return boardPlayer(book,at-gridStart,rank,s.pack[i].coat.size)
-  }
+  const beds=[0,0,0,0], fetch:(Find|undefined)[]=[undefined,undefined,undefined,undefined]
   const moves=s.pack.map(({id:i})=>{
+    const bed=hammock(s,i,seconds,light,beds)
+    if (bed) return bed
+    const rank=runners.indexOf(i), player=players.indexOf(i), clock=leg-rank*1.7
+    const trip=t>period-36 ? t-period : t
+    const ride=surfing.includes(i) ? rideWalk(s,i,seconds-trip,trip) : undefined
     let m:Move
-    if (activity==='run') m=run(s,slot,leg,i)
-    else if (t>=restStart) m=walk(playerAt(i,slot,restStart),s.choice(slot+1).seats[i],t-restStart,transfer)
-    else {
-      const begin=activity==='bowling' ? courtStart : activity==='toss' ? tossStart : gridStart
-      if (t<begin) {
-        const a=begin===courtStart ? seats[i] : playerAt(i,slot-1,begin-transfer)
-        m=walk(a,playerAt(i,slot,begin),t-begin+transfer,transfer)
-      } else if (activity==='grid' && !cast.includes(i)) {
-        // The rest have their own outing while the two play.
-        const other=s.choice(slot+1).seats[i], clock=t-begin
-        m=clock<8 ? walk(seats[i],other,clock,8) : clock<gridSeconds-8
-          ? bask(other,clock,i,8,gridSeconds-8) : walk(other,seats[i],clock-gridSeconds+8,8)
-      } else m=playerAt(i,slot,t)
-    }
-    // Seats are cached. Never let a visitor, a strike or a step aside
-    // change the next sampling of this plan.
+    if (ride) m=ride
+    else if (runs && rank>=0 && clock>=-26 && clock<chaseSeconds+17)
+      m=outingMove(s,i,rank,at+runStart+rank*1.7,clock,reverse,around)
+    else if (table && player>=0 && t>=courtStart-25-player && t<restStart+11)
+      m=tableMove(s,i,player,cycle,t-courtStart,helpers)
+    else m=bask(s.rest(seconds,i),seconds,i)
     const result={...m}
     if (cheer && cast.includes(i)) {
       result.joy=cheer
@@ -190,6 +402,7 @@ export function play(s:Schedule,seconds:number) {
     }
     return result
   })
-  return { game,t,cycle,moves,cast,curious,runner:cast[0],leg,slot,miss,pins,bowl,flight,side,book,...board,joy,sound }
+  return {game,t,cycle,moves,cast,curious,runner,leg,pins,bowl,book,...board,joy,sound,
+    light,beds,fetch,rebuild}
 }
 export type Match=ReturnType<typeof play>

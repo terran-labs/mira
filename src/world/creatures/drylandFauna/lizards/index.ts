@@ -17,6 +17,7 @@ import type { WorldFaunaContext } from '../../worldFauna'
 import { FaunaBatch } from '../../worldFauna/batch'
 import { joint, randomStream } from '../../worldFauna/sculpt'
 import { attention, clearance, footprints, inspect, makeRoom, stride, visitor } from './traffic'
+import { slabSolids } from './slab'
 import { court, courtMaterials, courtStandIns } from './court'
 import { rack } from './bowling'
 import { surfGuide, type Resident } from './company'
@@ -27,7 +28,7 @@ import { surfCrew } from './surfCrew'
 import { edgeSand } from './surfSand'
 import { surfTrail } from './surfTrail'
 import { recordPaddleContacts } from '../../../terrain/sceneryFootprints'
-import { baskHeight, circuit, desert, shoulders, territories, world, type Site } from './habitat'
+import { circuit, desert, shoulders, territories, world, type Site } from './habitat'
 import { basilisk, scales } from './model'
 import { newPose, stand, type Move, type Strike } from './motion'
 
@@ -133,12 +134,13 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   made.drop=dispose
   const paddles=paddleBed(top,fans,size,drawn,mobile)
   drop.push(paddles.dispose)
-  if (fans.length) {
+  if (fans.length || sites.length) {
     const runs=Array.from(slides,([home,{foot,uphill,length}])=>{
       const a=Math.atan2(home.dz,home.dx)+uphill
       return {...world(home,foot.u,foot.v),dx:Math.cos(a),dz:Math.sin(a),length}
     })
     drop.push(recordPaddleContacts(ctx.data,fans,runs))
+    drop.push(slabSolids(ctx,sites))
   }
   if (fans.length && ctx.desertSprings) drop.push(ctx.desertSprings(paddles.springSites(ground)))
   yield
@@ -148,8 +150,8 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   function group(site:Site) {
     const batch=new FaunaBatch()
     let arena:ReturnType<typeof court>
-    const games=schedule(site.seed,site)
     const slide=slides.get(site)
+    const games=schedule(site.seed,site,size,slide?.harvest)
     const crew=slide && !assigned ? surfCrew(site,slide,games,ground,size,height,paddles.harvest) : undefined
     if (crew) assigned=true
     const animals=games.pack.map((self,i)=>{
@@ -162,7 +164,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     })
     const bodies=new LateJob((function*():Generator<SliceStep,void>{
       stage.now()
-      arena=court(top,site,drawn,mobile,materials,ctx.drawnGround)
+      arena=court(top,site,drawn,mobile,materials,ctx.drawnGround,ctx)
       arena.group.visible=false
       drop.push(arena.dispose)
       yield
@@ -193,7 +195,8 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     drop.push(()=>{ bodies.drop(); batch.dispose() })
     function height(move:Move) {
       const {x,z}=world(site,move.u,move.v)
-      return Math.max(ground(x,z)+baskHeight(site,move.u,move.v),ctx.liquidHeightAt(x,z))+move.hop
+      const h=move.h??games.rock.topAt(move.u,move.v)
+      return (h===undefined ? Math.max(ground(x,z),ctx.liquidHeightAt(x,z)) : site.y+h)+move.hop
     }
     function dry(u:number,v:number) {
       const {x,z}=world(site,u,v)
@@ -227,7 +230,9 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       const zoom=lodViewFactor(game.camera.fov)
       const reach=(mobile ? 48 : 78)*range
       const shown=range>0 && (arriving || d<reach+(crew ? 70 : 24))
-      arena.group.visible=range>0 && (arriving || d<42*range)
+      arena.group.visible=arriving || d*zoom<140*Math.max(1,range)
+      arena.group.position.set(offsetX,0,offsetZ)
+      arena.view(d*zoom)
       if (crew) {
         sand?.begin()
         tracks?.begin(offsetX,offsetZ)
@@ -246,7 +251,8 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       const hulls=footprints(site,cars,size)
       const guest=visitor(hulls,people)
       const continuous=t>=last && t-last<.2
-      const match=play(games,t)
+      const walkers=crew && local>=period-36 ? crew.at(cycle+1) : riders
+      const match=play(games,t,walkers?.map(r=>r.run.id))
       if (crew && riders?.length) {
         crew.pose(local,cycle,cars,t-last,animals)
         for (const rider of riders) {
@@ -282,14 +288,14 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
         }
         root.userData.visiting=visiting ? guest.id : undefined
         a.drawn=move
-        stand(p,site,move,t+i*.029,ground,ctx.liquidHeightAt,shown && t>last && t-last<.2 ? hit : undefined)
+        stand(p,site,move,t+i*.029,ground,ctx.liquidHeightAt,shown && t>last && t-last<.2 ? hit : undefined,games.rock)
         const x=p.x+offsetX,z=p.z+offsetZ
         const dist=Math.hypot(x-eye.x,p.y-eye.y,z-eye.z)
         root.visible=shown && (arriving || dist<reach)
         if (!root.visible) continue
         const board=rider && surf?.run.place(rider,drawn)
         root.userData.level=wantedLevel(dist*zoom,reaches,root.userData.level ?? -1,lodHysteresis.value)
-        let y=p.y+(p.wet ? 0 : drawn(p.x,p.z)-ground(p.x,p.z))
+        let y=p.y+(p.wet || p.onStone ? 0 : drawn(p.x,p.z)-ground(p.x,p.z))
         if (rider && board) {
           // Only the walk to and from the crest has steps.
           p.run=Math.min(1,rider.move.speed/2.3)
@@ -313,7 +319,6 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
         sand?.finish()
         tracks?.finish()
       }
-      arena.group.position.set(offsetX,0,offsetZ)
       arena.draw(match,animals,covered,hulls,t)
       arena.foam(t)
       last=t
@@ -328,7 +333,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       const party=crew.at(round)
       visit??=surfVisit(games.pack,crew.at,t)
       const {order,offers}=visit
-      const match=play(games,t)
+      const match=play(games,t,(local>=period-36 ? crew.at(round+1) : party).map(r=>r.run.id))
       const positions=order.map(id=>{
         const a=animals[id], rider=party.find(r=>r.run.id===id)
         const trip=rider?.run.sample(local,round,rider.decision,true)

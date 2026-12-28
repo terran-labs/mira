@@ -4,7 +4,7 @@ import { setVehicleDeflector, setWorldPeople, setWorldVehicles } from '../../src
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { harness } from '../vehicles2/harness'
-import { period, gridStart, courtStart, tossStart, tagRound, chaseSeconds, restStart, pace } from '../../src/world/creatures/drylandFauna/lizards/games'
+import { period, gridStart, courtStart, runStart, chaseSeconds, restStart, pace } from '../../src/world/creatures/drylandFauna/lizards/games'
 import { court, courtMaterials } from '../../src/world/creatures/drylandFauna/lizards/court'
 import { footprints, inspect, makeRoom, stride, visitor, topSpeed } from '../../src/world/creatures/drylandFauna/lizards/traffic'
 import { world } from '../../src/world/creatures/drylandFauna/lizards/habitat'
@@ -12,12 +12,14 @@ import { describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { qualityProfile } from '../../src/core/quality'
 import { wildlifeHorn } from '../../src/world/creatureSounds'
+import { sunTimeOfDay } from '../../src/world/sky/skyParams'
+import { sunDayLength } from '../../src/world/sky/dayParams'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { drain } from '../../src/core/sliced'
 import type { Game, System } from '../../src/core/Game'
 import { LIZARDS } from '../../src/world/creatures/drylandFauna/lizards'
 import { square, matchbook, winner, contact, turnSeconds } from '../../src/world/creatures/drylandFauna/lizards/board'
-import { play, schedule, toss } from '../../src/world/creatures/drylandFauna/lizards/games'
+import { play, schedule } from '../../src/world/creatures/drylandFauna/lizards/games'
 import { territories } from '../../src/world/creatures/drylandFauna/lizards/habitat'
 import { angleDiff, lap, track, newPose, stand, type Move } from '../../src/world/creatures/drylandFauna/lizards/motion'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -31,7 +33,44 @@ const games=schedule(5)
 const site={x:0,y:1,z:0,dx:1,dz:0,seed:5,shore:true}
 
 describe('Desert lizards',()=>{
-  it.each([558900,856324,540219])('finds both kinds of court on Desert seed %i',seed=>{
+  it('settles four separate beds at night, wakes with a stretch and seeks shade in a fixed noon',()=>{
+    const previous=[sunTimeOfDay.value,sunDayLength.value]
+    const home=schedule(site.seed,site,1024)
+    try {
+      params.set(sunDayLength.def.id,0)
+      params.set(sunTimeOfDay.def.id,0)
+      for (const t of [10,runStart+2,courtStart+2,1746090423]) {
+        const night=play(home,t)
+        expect(night.beds).toEqual([1,1,1,1])
+        for(const [i,m] of night.moves.entries()) {
+          const bed=home.rock.beds[i]
+          expect([m.u,m.v,m.h,m.curl]).toEqual([bed.u,bed.v,bed.h-bed.sag,1])
+        }
+        expect(home.canSurf(Math.floor(t/period))).toBe(false)
+      }
+      for (const hour of [9,12]) {
+        params.set(sunTimeOfDay.def.id,hour)
+        const day=play(home,50)
+        expect(new Set(day.moves.map(m=>m.u+','+m.v)).size).toBe(4)
+        const free=home.rock.spots.filter(p=>home.rock.lit(p,day.light)===(hour===9))
+        const best=day.moves.filter(m=>home.rock.lit(m,day.light)===(hour===9))
+        expect(best.length).toBe(Math.min(4,free.length))
+        expect(day.beds).toEqual([0,0,0,0])
+      }
+      params.set(sunDayLength.def.id,1200)
+      const anchor=1746090423
+      const local=home.sun(anchor)
+      const dawn=anchor-local.up
+      const early=play(home,dawn+2)
+      expect(early.moves.some(m=>m.stretch && m.stretch>.7)).toBe(true)
+      expect(play(home,dawn+23).beds).toEqual([0,0,0,0])
+    } finally {
+      params.set(sunDayLength.def.id,previous[1])
+      params.set(sunTimeOfDay.def.id,previous[0])
+    }
+  })
+
+  it.each([558900,856324,540219])('finds a pond for every home on Desert seed %i',seed=>{
     const data=sharedTerrain(seed,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
     const sampler=new HeightSampler(data), {stillWater}=faunaGround(sampler,0)
     const search=territories({data,sampler,stillWater,liquidHeightAt:stillWater})
@@ -51,9 +90,8 @@ describe('Desert lizards',()=>{
         return {x:home.x,z:home.z,metres:Math.hypot(home.x-pad.x,home.z-pad.z),wet:wet/1000}
       })
       console.info('Court survey',JSON.stringify({seed,maxMs,slices,sites}))
-      expect(sites).toHaveLength(2)
-      expect(sites[0].wet).toBeGreaterThan(0)
-      expect(sites[1].wet).toBe(0)
+      expect(sites.length).toBeGreaterThan(0)
+      for(const pond of sites) expect(pond.wet).toBeGreaterThan(0)
       break
     }
   })
@@ -99,7 +137,8 @@ describe('Desert lizards',()=>{
     const {stillWater}=faunaGround(sampler,0)
     const ctx={data,sampler,stillWater,liquidHeightAt:stillWater}
     const sites=drain(territories(ctx))
-    expect(sites.map(s=>s.shore)).toEqual([true,false])
+    expect(sites.every(s=>s.shore)).toBe(true)
+    expect(new Set(sites.map(s=>s.slot)).size).toBe(sites.length)
     expect(drain(territories(ctx))).toEqual(sites)
     for (const look of [2,4,6]) {
       const other={...data,settings:{...settings,look}}
@@ -344,7 +383,7 @@ describe('Desert lizards',()=>{
       const fast={...car,...world(home,0,-8),vx:17}
       const peaks:Record<string,number>={}
       let cycle=0
-      for (const hz of [20,30,60]) for (const at of [courtStart+2,tossStart+2,gridStart+4,12]) {
+      for (const hz of [20,30,60]) for (const at of [courtStart+2,runStart+2,gridStart+4,12]) {
         for (const action of ['park','leave','horn','rush','interrupt']) {
           const begin=period*++cycle+at
           let vehicles=action==='leave' ? [car] : []
@@ -377,10 +416,10 @@ describe('Desert lizards',()=>{
     }
   })
 
-  it('knocks a cairn and pins over, leaves them down and resets at the next round',()=>{
+  it('topples the stacked stones with a roll and rebuilds only while a lizard is there',()=>{
     const materials=courtMaterials(false), arena=court(new T.Group(),site,()=>0,false,materials)
     const rocks=arena.group.getObjectByName('Court pebbles') as T.InstancedMesh
-    const car=footprints(site,[{id:1,x:1.8,y:1,z:-1,beam:1,long:1.5}],1024)
+    const players=games.pack.map(()=>({root:new T.Group(),rig:{jaw:new T.Group()}}))
     function height(u:number,v:number) {
       const a=new T.Matrix4()
       let high=0
@@ -392,15 +431,18 @@ describe('Desert lizards',()=>{
       return high
     }
     try {
-      const before=play(games,period-3)
-      arena.draw(before,[],true,[],0)
-      const standing=[height(2.42,0),height(.91,-2)]
-      arena.draw(before,[],true,car,.1)
-      arena.draw(before,[],true,[],.75)
-      expect(height(2.42,0)).toBeLessThan(standing[0])
-      expect(height(.91,-2)).toBeLessThan(standing[1])
-      arena.draw(play(games,period),[],true,[],3)
-      expect([height(2.42,0),height(.91,-2)]).toEqual(standing)
+      const start=Array.from({length:12},(_,i)=>2*period*i+courtStart)
+        .find(t=>play(games,t+8.9).pins[1].hit>=0)!
+      arena.draw(play(games,start),players,false,[],start)
+      const standing=height(.91,-2)
+      arena.draw(play(games,start+8.9),players,false,[],start+8.9)
+      expect(height(.91,-2)).toBeLessThan(standing)
+      const m=play(games,start+12.3)
+      expect(m.rebuild?.target).toBe(1)
+      const carrier=m.moves[m.rebuild!.carrier]
+      expect(Math.hypot(carrier.u-.91,carrier.v+2)).toBeLessThan(1.1)
+      arena.draw(play(games,start+39),players,false,[],start+39)
+      expect(height(.91,-2)).toBeCloseTo(standing)
     } finally {
       arena.dispose()
       materials.dispose()
@@ -467,24 +509,34 @@ describe('Desert lizards',()=>{
     console.info('Lizard roster',JSON.stringify(roster))
     expect(schedule(5).pack).toEqual(games.pack)
     expect(new Set(roster.map(r=>r.coat)).size).toBe(4)
-    const starts=Array.from({length:8},(_,i)=>play(games,period*Math.floor(i/4)+tagRound*(i%4)+8))
+    const starts=Array.from({length:8},(_,i)=>play(games,period*i+runStart+2))
     const companions=starts.map(m=>m.cast.map(i=>roster[i].coat))
-    console.info('Outings',JSON.stringify(companions))
     expect(new Set(companions.map(c=>c.join())).size).toBeGreaterThan(1)
-    expect(starts.some(m=>m.moves.some(a=>!a.speed && Math.abs(a.v)>=3))).toBe(true)
-    expect(play(games,8)).toEqual(starts[0])
-    let stage=0
-    for (let t=0;t<period;t+=.5)
-      stage+=play(games,t).moves.filter(m=>Math.abs(m.u)<2.75 && Math.abs(m.v)<2.75).length*.5
-    console.info('Fraction on court',stage/(4*period))
-    expect(stage/(4*period)).toBeLessThan(.5)
+    expect(play(games,runStart+2)).toEqual(starts[0])
+    expect(starts.every(m=>m.moves.some(a=>a.stage==='lie'))).toBe(true)
+  })
+
+  it('rests between outings and always warms up before sprinting',()=>{
+    let lying=0
+    for (let t=0;t<period;t+=.5) lying+=play(games,t).moves.filter(m=>m.stage==='lie').length*.5
+    expect(lying/(4*period)).toBeGreaterThan(.5)
+    const who=play(games,runStart).runner
+    const stages:string[]=[]
+    for (let t=runStart-30;t<runStart+chaseSeconds+20;t+=.1) {
+      const phase=play(games,t).moves[who].stage
+      if (phase && stages.at(-1)!==phase) stages.push(phase)
+    }
+    expect(stages.slice(0,6)).toEqual(['lie','stretch','look','push','walk','run'])
+    expect(stages.slice(-2)).toEqual(['cool','lie'])
+    console.info('Rest and run',lying/(4*period),stages)
   })
 
   it('rears up over a pool, working alternate feet at the waterline, then lands',()=>{
     const p=newPose(), strikes:number[]=[]
+    const begin=runStart+(games.round(0).around ? period : 0)
     let dry=false,wet=false
     for (let i=0;i<=chaseSeconds*60;i++) {
-      const t=4.35+i/60, match=play(games,t), move=match.moves[match.runner]
+      const t=begin+i/60, match=play(games,t), move=match.moves[match.runner]
       stand(p,site,move,t,x=>x>7 ? -1 : 1,()=>.25,(_,y,__,side)=>{
         expect(y).toBe(.25)
         strikes.push(side)
@@ -502,10 +554,10 @@ describe('Desert lizards',()=>{
   })
 
   it('scatters the rack on impact and resets it before the next bowl',()=>{
-    const rack=play(games,courtStart+1).pins.slice(1)
+    const rack=play(games,courtStart-1).pins.slice(1)
     const scattered=Array.from({length:12},(_,i)=>play(games,period*i+courtStart+2.6).pins.slice(1))
       .find(pins=>pins.some(p=>p.hit>=0))!
-    // A pin lying flat still occupies the full length of its body.
+    // A fallen stack still occupies the full length of its body.
     for(const [i,a] of scattered.entries()) for(const b of scattered.slice(i+1)) {
       let nearest=Infinity
       for(const x of [-.079,0,.079]) for(const z of [-.079,0,.079]) {
@@ -516,12 +568,12 @@ describe('Desert lizards',()=>{
       expect(nearest).toBeGreaterThan(.15)
     }
     expect(scattered.some((p,i)=>p.hit>=0 && p.v!==rack[i].v)).toBe(true)
-    expect(play(games,period+courtStart+1).pins.slice(1)).toEqual(rack)
+    expect(play(games,period*2+courtStart-1).pins.slice(1)).toEqual(rack)
   })
 
   it('leans into slower turns and changes pitch continuously on a straight bank',()=>{
     expect(pace(0).speed).toBeLessThan(pace(chaseSeconds/16).speed)
-    expect(play(games,4.35+chaseSeconds/4).moves.some(m=>Math.abs(m.lean??0)>.05)).toBe(true)
+    expect(play(games,runStart+chaseSeconds/4).moves.some(m=>Math.abs(m.lean??0)>.05)).toBe(true)
     const p=newPose(), move=play(games,2).moves[0]
     Object.assign(move,{heading:0,v:0,speed:20})
     for (const hz of [20,30,60]) {
@@ -537,7 +589,7 @@ describe('Desert lizards',()=>{
 
   it('varies rolls by cycle, including a gutter, a strike and a spare',()=>{
     const outcomes=new Set<string>()
-    for(let i=0;i<24;i++) {
+    for(let i=0;i<48;i+=2) {
       const count=(t:number)=>play(games,i*period+courtStart+t).pins.slice(1).filter(p=>!p.removed && p.hit<0).length
       const left=count(3.4)
       if (!left) outcomes.add('strike')
@@ -545,27 +597,13 @@ describe('Desert lizards',()=>{
       else if (!count(8.4)) outcomes.add('spare')
     }
     expect([...outcomes]).toEqual(expect.arrayContaining(['strike','spare','gutter']))
-    const throws=Array.from({length:4},(_,i)=>play(games,tossStart+i*3+2))
-    const wide=throws.find(m=>m.miss)!
-    expect(wide.joy).toBe(false)
-    expect(Math.abs(toss(1.6,wide.side,wide.miss).v-2)).toBeGreaterThan(.27)
-    expect(throws.some(m=>m.joy)).toBe(true)
-  })
-
-  it('lobs both directions, clearing the board before dropping through the hole',()=>{
-    for (const side of [-1,1]) {
-      const start=toss(0,side), top=toss(.525,side), end=toss(1.25,side)
-      expect(start.u*end.u).toBeLessThan(0)
-      expect(top.height).toBeGreaterThan(Math.max(start.height,end.height))
-      expect(end.height).toBeLessThan(toss(1.05,side).height)
-    }
   })
 
   it('keeps players clear of occupied squares while placing the next stone',()=>{
     for (let cycle=0;cycle<8;cycle++) {
       const book=games.books[cycle]
       for (let turn=0;turn<book.turns.length;turn++) {
-        const time=period*cycle+gridStart+turn*turnSeconds+contact
+        const time=period*(2*cycle+1)+gridStart+turn*turnSeconds+contact
         const move=play(games,time)
         const player=move.moves[move.cast[turn%2]]
         const cell=square(book.turns[turn])
@@ -587,7 +625,7 @@ describe('Desert lizards',()=>{
     const players=games.pack.map(()=>({root:new T.Group(),rig:{jaw:new T.Group()}}))
     const matrix=new T.Matrix4()
     function view(t:number) {
-      const m=play(games,t)
+      const m=play(games,t+period)
       arena.draw(m,players,false,[],t)
       const seen:number[]=[]
       for (const mesh of [stones,rings]) for (let i=0;i<mesh.count;i++) {
@@ -609,7 +647,7 @@ describe('Desert lizards',()=>{
         expect(view(t+.35)).toEqual(board)
       }
       expect(view(restStart-1)).toEqual(board)
-      console.info('Game on sand',JSON.stringify({book,board,players:play(games,gridStart).cast}))
+      console.info('Game on sand',JSON.stringify({book,board,players:play(games,period+gridStart).cast}))
     } finally { arena.dispose(); materials.dispose() }
   })
 
