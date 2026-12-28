@@ -3,7 +3,7 @@
  * offered for an animal nobody in its world answers to, so its visitor lands at the pad; a small animal that opens as a
  * speck, behind the ground, or with the vehicle before it; and any animal behind the buttons of a phone.
  */
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import type RAPIER from '@dimforge/rapier3d-compat'
 import type { System } from '../../src/core/Game'
@@ -83,6 +83,7 @@ function wingBefore(lens: MeetPose, at: { x: number; y: number; z: number; tall?
   return { share, close: off < back / 2, hides: wing.left <= it.left && wing.right >= it.right && wing.low <= it.low && wing.high >= it.high }
 }
 afterAll(() => setDayClock(roomSeconds))
+afterEach(() => setSeaLeads(false, () => Infinity, null))
 
 /** The physics a car meets the plants of the last world by, made as the game's planters make them. The world of bodies stays empty: nobody drives here. */
 let plants: AstraFloraPhysics | undefined
@@ -138,6 +139,9 @@ function plantOut(planet: RecipeId, sampler: HeightSampler, liquidHeightAt: (x: 
   return solids
 }
 
+// sharedTerrain reuses the same sealed ice world. Keep its surveyed shelf too.
+const iceLeads = new LeadKeeper()
+
 /** A planet's public world. */
 function worldOf(planet: RecipeId) {
   const seed = canonicalSeed(planet)
@@ -156,11 +160,13 @@ function worldOf(planet: RecipeId) {
   if (planet === 'ares') for (const r of plantMarsRocks(data, sampler)) if (r.solid) {
     trees.register({ x: r.x, z: r.z, radius: r.radius + .45, clearance: 0, category: 'rock' })
   }
-  // As the game has it (ProceduralTerrain heightAt, liquidHeightAt): the ice of a frozen sea is ground, and no liquid.
+  // The ice family needs the same leads and sloping shelf the vehicle will drive on.
   const sea = worldLavaAltitude.value, ice = params.get('world.seaFrozen')?.value === true ? sea : -Infinity
   // With its open leads, which the belugas live in (ProceduralTerrain handOverLeads, iceTopHere).
-  const keeper = ice === sea ? new LeadKeeper() : undefined
+  const startLeads = performance.now()
+  const keeper = planet === 'ice' && ice === sea ? iceLeads : undefined
   keeper?.sync(data, 1, true)
+  const leadMs = performance.now() - startLeads
   const leads = keeper?.plan
   setSeaLeads(Boolean(keeper?.tops), (x, z) => leads ? leadEdgeAt(leads, x, z) : Infinity, null, leads)
   const iceAt = (x: number, z: number) => {
@@ -205,7 +211,7 @@ function worldOf(planet: RecipeId) {
     if (planet === 'archipelago') tropicFloraAt(data, seaLevel())
     for (const system of systems) await system.warmCpuDuringBatch?.(async () => {})
   }
-  return { fauna, ground, size: data.size, camera: game.camera, plates, solids, camp, open, warm }
+  return { fauna, ground, size: data.size, camera: game.camera, plates, solids, camp, open, warm, leadMs }
 }
 /** The animals with links, by their planet: a world is built once for all of them. */
 const BY_PLANET = [...new Set(MEET_ANIMALS.map(name => MEET[name].planet))].map(planet => [planet, MEET_ANIMALS.filter(name => MEET[name].planet === planet)] as const)
@@ -214,9 +220,11 @@ const BY_PLANET = [...new Set(MEET_ANIMALS.map(name => MEET[name].planet))].map(
 it('keeps a vehicle company beside every animal that notices one, on each world, and nowhere else', async () => {
   const quiet = new Set(['cinder-moth', 'great-whale-calf'])
   for (const planet of ['alpine', 'ice', 'volcanic', 'desert', 'badlands', 'swamp', 'archipelago', 'ares'] as const) {
-    const { fauna, ground, size, warm } = worldOf(planet)
+    const start = performance.now()
+    const { fauna, ground, size, warm, leadMs } = worldOf(planet)
     try {
       await warm()
+      if (planet === 'ice') console.log('[meet any] Glacial setup ms', { leads: leadMs, includingWorldAndWarmup: performance.now() - start })
       fauna!.update(1)
       const all: { x: number; z: number; id: string; notices: number }[] = []
       forEachWildlife((x, _y, z, _radius, _buffer, id, _label, _admirable, notices) => { all.push({ x, z, id: id!, notices }) })

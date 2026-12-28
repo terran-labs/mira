@@ -23,6 +23,7 @@ const visits = {
   'black-bear': ['Black Bears', 'Watch two Alpine cubs take turns climbing onto their mother’s back.'],
   'golden-trout': ['Golden Trout', 'Watch the rings spread as trout rise in the last light on Alpine’s lake.'],
   'polar-bear': ['Polar Bears', 'Meet a polar bear on the ice of Glacial.'],
+  walrus: ['Walruses', 'Watch for a calf riding on its mother’s back at the ice edge.'],
   tortoise: ['Fire Tortoises', 'Catch up with the slowest locals on Fire.'],
   glasswing: ['Glasswings', 'Watch the low sun shine through a flock of Glasswings on Fire.'],
   emberling: ['Emberlings', 'Join the Emberlings warming their feathers on Fire’s glass banks.'],

@@ -514,6 +514,8 @@ export class Minimap {
   // A dolphin mid-leap, seen from the side: beak, swept dorsal fin, flukes (#863).
   private readonly dolphin = typeof Path2D === 'undefined' ? null : new Path2D(
     'M7.5 2.6 L5.6 1.2 Q4.6 -2.2 1.2 -3.4 L.2 -6.2 Q-.6 -4.4 -1.6 -3.4 Q-4.8 -2.6 -6.2 1 L-8.4 2.2 L-6.6 3 L-7.2 5.2 L-5 2.6 Q-2.6 -.4 .4 .2 L.6 2.8 L2.4 .6 Q4.4 1.4 5.2 2.4Z')
+  private readonly walrus = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-6 0 Q-6 -6.8 0 -6.8 Q6 -6.8 6 0 Q7.7 4.5 0 3.7 Q-7.7 4.5 -6 0Z')
   // Beluga lifting its rounded forehead to a bubble ring.
   private readonly beluga = typeof Path2D === 'undefined' ? null : new Path2D(
     'M-6 7 C-5 4 -6.8 1 -5.4 -3.4 C-4.1 -7.7 1.2 -7.6 2 -4.1 Q2.4 -2.9 3.7 -2.9 ' +
@@ -1560,6 +1562,31 @@ export class Minimap {
       ctx.beginPath()
       ctx.arc(-3.6, -.4, .85, 0, Math.PI * 2)
       ctx.fill()
+      ctx.restore()
+      return
+    }
+    if (kind === 'walrus') {
+      if (this.walrus) {
+        ctx.scale(m, m)
+        ctx.strokeStyle = '#352621'
+        ctx.lineWidth = 2
+        ctx.stroke(this.walrus)
+        ctx.fillStyle = '#c38e6e'
+        ctx.fill(this.walrus)
+        for (const side of [-1, 1]) {
+          ctx.beginPath()
+          ctx.arc(side * 2.9, -2.4, 1, 0, Math.PI * 2)
+          ctx.fillStyle = '#30221d'
+          ctx.fill()
+          ctx.beginPath()
+          ctx.moveTo(side * 4.4, 1)
+          ctx.quadraticCurveTo(side * 4.2, 6, side * 2.2, 7.3)
+          ctx.lineTo(side * 2.4, 1)
+          ctx.stroke()
+          ctx.fillStyle = '#fff4d9'
+          ctx.fill()
+        }
+      }
       ctx.restore()
       return
     }
