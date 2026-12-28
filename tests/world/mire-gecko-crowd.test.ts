@@ -36,13 +36,13 @@ it('waits a beat for the crowd, and passes the solo to the singer of the actual 
 })
 
 it('keeps a diagonal planted during the advance and returns all four pads to their marks',()=>{
-  for (const t of [0,1]) for (const pair of [-1,1]) expect(stride(t,pair,2).delta).toBe(0)
+  for (const t of [0,1]) for (const pair of [-1,1]) expect(stride(t,pair).delta).toBe(0)
   for (let n=1;n<100;n++) {
     const t = n/100
-    const [a,b] = [-1,1].map(side=>stride(t,side,2))
+    const [a,b] = [-1,1].map(side=>stride(t,side))
     expect(a.lift*b.lift).toBe(0)
     const planted = a.lift===0 ? a : b
-    expect(t+planted.delta).toBeCloseTo(t<=.5 ? 0 : .5)
+    expect(t+planted.delta).toBeCloseTo(t<=.5 ? 0 : 1)
   }
 })
 

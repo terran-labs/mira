@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { type Pulse } from '../../../audio/geckoJam'
+import { isBelly, roles, type Pulse } from '../../../audio/geckoJam'
 import { geckoResident } from './geckoWildlife'
 import type { Circle } from './geckoSites'
 import type { createMoss } from './geckoMoss'
@@ -28,7 +28,8 @@ const up = new T.Vector3(0,1,0)
 export function takeSolo(body: Body, i: number, clock: DanceTime) {
   const { solo, cheer } = clock, lead = i===solo.i
   const turn = bearing(-seats[i].a-PI/2,seats[i],solo)
-  if (!lead) body.neck.rotation.y += .56*Math.sin(turn)
+  const watching = Math.min(1,Math.hypot(seats[i].x-solo.x,seats[i].z-solo.z))
+  body.neck.rotation.y += .56*Math.sin(turn)*watching
   const accent = lead ? solo.strength : 0
   const walk = lead ? solo.walk : 0
   const lean = .084*accent*(1-walk)
@@ -38,13 +39,13 @@ export function takeSolo(body: Body, i: number, clock: DanceTime) {
   body.neck.rotation.z += .2*accent-(lead ? .24*solo.nod : 0)+.21*cheer
   body.skull.rotation.x = lead ? .21*solo.nod : -.08*Math.sin(turn)
   body.sac.scale.multiplyScalar(1+.36*cheer)
-  if (body.root.userData.pressure || i===0 || i===1 || i===6) {
+  if (isBelly(roles[i])) {
     body.belly.scale.z += .39*cheer
     body.belly.scale.y += .12*cheer
   }
   if (!lead) return
   for (const leg of body.legs) {
-    const step = stride(walk,leg.end*leg.side,2)
+    const step = stride(walk,leg.end*leg.side)
     leg.foot.position.x += step.delta*reach-(leg.end>0 ? lean : 0)
     leg.foot.position.y += .09*step.lift
   }
@@ -111,11 +112,13 @@ export function crowdPlayers(moss: Moss, root: T.Matrix4) {
       place(site,origin,f,x,z,yaw)
       const wave = clock.reply-.25*f.group-.11*f.rank
       const welcome = wave>0 && wave<1 ? sin(PI*wave)**2 : 0
-      const answer = Math.max(0,cos(bearing(yaw,f,follow)))*follow.strength
-      const affinity = f.favourite===follow.i ? 1 : .45
+      // Only the bunch behind the answering belly gives the big downbeat.
+      const side = Math.max(0,(f.x*follow.x+f.z*follow.z)/(d*1.48))
+      const answer = side**3*follow.strength
+      const affinity = f.favourite===follow.i ? 1 : .82
       const phase = PI*beat+f.phase
-      const sway = dance*((.31+.22*(f.style===0 ? 1 : 0))*sin(phase)+.65*path.copy*sin(PI*beat))
-      const nod = (.5-.5*cos(2*PI*beat+f.style*.19))*bob
+      const sway = dance*((f.style===0 ? .58 : .28)*sin(phase)+.65*path.copy*sin(PI*beat))
+      const nod = (.5-.5*cos((f.style===1 ? PI : 2*PI)*beat+f.style*.19))*bob
       const lift = .015+.042*nod+.074*answer*affinity*bob+.078*welcome+.024*visitor
       const towards = (1-visitor)*sin(bearing(yaw,path,follow))+visitor*sin(bearing(yaw,path,car))
       const turn = (.68*towards+.44*path.look)*(1-greet)
@@ -127,6 +130,8 @@ export function crowdPlayers(moss: Moss, root: T.Matrix4) {
       actor.neck.rotation.z += .25*nod+.18*welcome+.24*visitor+.14*greet-.18*(1-path.tap)
       actor.skull.rotation.x = (.3*visitor+.17*greet)*Math.sign(cross)
       actor.skull.rotation.z += .14*answer*bob
+      if (f.style===2) actor.skull.rotation.x += .28*nod
+      if (f.style===3) body.position.y += .062*f.size*dance*nod**4
       actor.sac.scale.setScalar(1+.31*welcome+.07*sin(phase))
       actor.petal.scale.setScalar(Math.max(.001,Math.min(1,petal*5)))
       actor.petal.rotation.x = sin(phase)*.26
@@ -143,10 +148,12 @@ export function crowdPlayers(moss: Moss, root: T.Matrix4) {
       if (ride && back) {
         point.set(-.10,.33+.036*pulse.bass,0).multiply(back.root.scale).applyQuaternion(back.root.quaternion).add(back.root.position)
         point.y += (back.hips.position.y-.159)*back.root.scale.x
+        body.position.x += (point.x-body.position.x)*ride
+        body.position.z += (point.z-body.position.z)*ride
         body.position.y += (point.y-body.position.y)*Math.min(1,ride*1.7)
         body.position.y += .11*sin(PI*ride)
         body.quaternion.slerp(back.root.quaternion,ride)
-        f.resident.root.position.y = body.position.y
+        f.resident.root.position.set(site.x+body.position.x-origin.x,body.position.y,site.z+body.position.z-origin.z)
       }
     }
   }

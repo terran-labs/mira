@@ -100,12 +100,9 @@ export function visit(f: Fan, friend: Fan | undefined, clock: DanceTime) {
 
 /** One diagonal has a fixed foothold through the other pair's swing.
  * At either end of the stride both pairs come to rest under the body. */
-export function stride(progress:number, diagonal:number, steps:number) {
-  const t = progress*steps
-  const slot = min(steps-1,Math.floor(t))
-  const phase = t-slot
-  const swinging = (slot%2===0) === (diagonal>0)
-  const first = max(0,slot-1), last = min(steps,slot+1)
-  const at = swinging ? first+(last-first)*ease(phase) : slot
-  return { delta:(at-t)/steps, lift:swinging ? sin(phase*PI)**2 : 0 }
+export function stride(progress:number, diagonal:number) {
+  // Each diagonal must travel the *whole* distance while it owns the
+  // swing. At the handoff one pair is ahead of the hips, the other behind.
+  const u = clamp(2*progress-(diagonal>0 ? 0 : 1))
+  return { delta:ease(u)-progress, lift:u===0 || u===1 ? 0 : sin(PI*u)**2 }
 }
