@@ -996,6 +996,9 @@ function emitRibbon(
   const [firstR, lastR] = guardSpan(edgeR, 1)
   const up: V3 = [0, 1, 0]
   const normals = m.clearanceOnly ? new Map<V3, V3>() : ribbonNormals(road.sections.flat())
+  // Only a road that begins at the ground meets it. By its height over the base's own level alone, a bridge a player hung
+  // between two decks came with a wall 12 m down to the ground under its first half (#1507).
+  const fromGround = !!localGroundY && !closed && pts[0][1] - localGroundY(pts[0][0], pts[0][2]) < 3.2
   for (let i = 0; i < count; i++) {
     const j = (i + 1) % n
     const p0 = pts[i], p1 = pts[j]
@@ -1006,7 +1009,7 @@ function emitRibbon(
     // side-slopes never show a floating gap beneath the ramp edges (#552).
     let botY0 = p0[1] - thickness
     let botY1 = p1[1] - thickness
-    if (localGroundY && !closed && i < 4 && (p0[1] < 3.2 || p1[1] < 3.2)) {
+    if (localGroundY && fromGround && i < 4 && (p0[1] < 3.2 || p1[1] < 3.2)) {
       const g0 = Math.min(localGroundY(lT0[0], lT0[2]), localGroundY(p0[0], p0[2]), localGroundY(rT0[0], rT0[2]))
       const g1 = Math.min(localGroundY(lT1[0], lT1[2]), localGroundY(p1[0], p1[2]), localGroundY(rT1[0], rT1[2]))
       botY0 = Math.min(botY0, g0 - 0.8)
