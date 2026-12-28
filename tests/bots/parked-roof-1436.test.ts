@@ -12,12 +12,13 @@ import { testWorld } from './pilot/world'
 beforeAll(initPhysics)
 
 // A parked player lies across the path to a capybara. A second bot waits alongside.
-function watch(startZ: number, perched: boolean, onBot = false) {
+function watch(startZ: number, perched: boolean, onBot = false, blockedExit = false) {
   const { game, world, terrain, free } = testWorld(() => 0, 100, 4)
   const ground = terrain as BotTerrain
   const player = new MiraBuggy(game, terrain, new Vector3(onBot ? 6 : 0, 1, 0), Math.PI / 2)
   const watcher = new MiraBuggy(game, terrain, new Vector3(0, perched ? 2.5 : 1, startZ), 0)
-  const neighbour = new MiraBuggy(game, terrain, new Vector3(onBot ? 0 : 6, 1, 0), onBot ? Math.PI / 2 : 0)
+  const beside = blockedExit ? new Vector3(0, 1, 11) : new Vector3(onBot ? 0 : 6, 1, 0)
+  const neighbour = new MiraBuggy(game, terrain, beside, onBot ? Math.PI / 2 : 0)
   const parked = onBot ? neighbour : player
   const cars = [player, watcher, neighbour]
   player.isLocal = true
@@ -50,9 +51,11 @@ function watch(startZ: number, perched: boolean, onBot = false) {
     director.update()
     expect(director.watchingBotId).toBe(100)
     let closest = Infinity, powered = false, minAnimal = Infinity
+    let droveBack = false
     for (let i = 0; i < 5 / FIXED_DT; i++) {
       for (const { brain } of bots) brain.fixedUpdate(FIXED_DT)
       if (watcher.input.y * startZ < 0 && !watcher.input.brakes) powered = true
+      if (blockedExit && watcher.body.translation().z > 4.5 && watcher.input.y > 0 && !watcher.input.brakes) droveBack = true
       step()
       const p = parked.body.translation(), w = watcher.body.translation()
       closest = Math.min(closest, Math.hypot(w.x - p.x, w.z - p.z))
@@ -62,6 +65,7 @@ function watch(startZ: number, perched: boolean, onBot = false) {
     for (const jump of jumps) expect(jump).not.toHaveBeenCalled()
     for (const car of cars) expect(car.teleportSeq).toBe(0)
     expect(minAnimal).toBeGreaterThan(5.4)
+    expect(droveBack).toBe(false)
     return { closest, powered, rise: initial.y - from.y, gap: Math.hypot(w.x - p.x, w.z - p.z),
       shoved: Math.hypot(p.x - from.x, p.z - from.z), height: w.y - p.y }
   } finally {
@@ -83,4 +87,10 @@ it.each([[-1.2, false], [1.2, false], [1.2, true]] as const)('drives off a parke
   expect(result.powered, JSON.stringify(result)).toBe(true)
   expect(result.gap).toBeGreaterThan(4.5)
   expect(Math.abs(result.height)).toBeLessThan(0.2)
+})
+
+it('stops between the two cars when the other bot blocks the end of the exit', () => {
+  const result = watch(1.2, true, false, true)
+  expect(result.gap).toBeGreaterThan(4.5)
+  expect(result.gap).toBeLessThan(7)
 })

@@ -613,7 +613,9 @@ export class BotBrain implements System {
     this.wildlifeObs.collect(here.x, here.y, here.z, 16, this.wildlifePad, this.terrain.wrapSize)
     this.solidObs.collect(this.terrain, here.x, here.z, 10, this.trunkMargin)
     const v = this.vehicle.state.linvel()
-    for (let i = 0; i < 2; i++) {
+    // Try the other end only while still on the roof. Once down, never drive back
+    // onto the car just because something blocks the last few metres of the exit.
+    for (let i = 0; i < (this.vehicle.wheelSupportBody ? 2 : 1); i++) {
       const sign = i === 0 ? away : -away
       const ux = sign * f.x, uz = sign * f.z
       if (this.vehicleAlong(here, ux, uz, 3, support) ||
@@ -625,6 +627,7 @@ export class BotBrain implements System {
       this.immobileTime = this.strategyTime = 0
       return true
     }
+    if (!this.vehicle.wheelSupportBody) { this.clearing = null; return false }
     input.brakes = true
     return true
   }
