@@ -44,10 +44,10 @@ it('meets a cub in the open while boughs hide the mother, and the mother while n
 })
 
 // A visitor was put beside a cub, and as the cover lifted the mother was met instead, with a branch before her face from there.
-it('stays with the cub while the mother is behind boughs from where the vehicle stands', () => {
+it.each([['stands still', false], ['turns round at play', true]])('stays with a cub that %s while the mother is behind boughs from where the vehicle stands', (_does, turns) => {
   const bears = [{ x: 0, z: 0, tall: 1.14, long: 1.95 }, { x: 11, z: 0, tall: .56, long: .95 }]
-  const ask = (_t: number, name = 'black-bear'): Whereabouts => {
-    const i = name === 'black-bear' ? 0 : 1, all = bears.map(one => ({ ...one, y: 0, hx: 0, hz: 1 }))
+  const ask = (t: number, name = 'black-bear'): Whereabouts => {
+    const i = name === 'black-bear' ? 0 : 1, all = bears.map(one => ({ ...one, y: 0, hx: 0, hz: one.tall < 1 && turns && t > 4 ? -1 : 1 }))
     return { ...all[i], herd: [all[1 - i]], keep: 8, openly: true, about: () => ({ home: 0, way: [] }) }
   }
   const visit = (covered: (from: { x: number; z: number }) => boolean, mine?: { x: number; z: number }) => meetReply('black-bear', ask, 0, {

@@ -2010,22 +2010,27 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
       }
       /**
        * Another of the family, where boughs stand before the one met here as seen from the visitor's own place: every one was chosen by the
-       * best view of it from anywhere, and the vehicle does not go there. A bear's face opened behind a branch (28 December 2026).
+       * best view of it from anywhere, and the vehicle does not go there. A bear's face opened behind a branch (28 December 2026). Cubs at
+       * play turn all the time, so one in the open that shows its back for a while goes before one behind boughs: of such, the one whose
+       * face is seen best as the picture opens.
        */
       const clearer = ({ spot: car, beside }: Seated): MeetStart | undefined => {
-        let least = first.openly && car.pose ? covers(seen, car.pose) : 0, top: MeetStart | undefined
-        if (least <= COVERED) return undefined
+        const before = first.openly && car.pose ? covers(seen, car.pose) : 0
+        if (before <= COVERED) return undefined
+        // Behind boughs 1 and more, in the open and turned away for a while less than 1, nothing wrong 0.
+        let least = 1 + before, top: MeetStart | undefined
         for (const name of [animal, ...(first.herd ?? []).flatMap((one, i) => off(one, first) <= FAMILY ? [neighbourName(animal, i + 1)] : [])]) {
           const at = name === which.name ? undefined : ask(now + untilView, name)
           if (!at) continue
           const met = name === animal ? at : grown(at), one = lookedAt(name, met), heading = Math.atan2(near(car.x - met.x), near(car.z - met.z)), distance = off(car, met)
           const spot: MeetSpot = { x: car.x, y: car.y, z: car.z, heading, look: heading - asideAt(distance, shape), distance, seen: true }, pose = watch(ground, spot, one, shape, which.crowd)?.pose
-          if (!pose || off(pose, car) > SEAT_REACH || worstOff(Math.atan2(near(pose.x - met.x), near(pose.z - met.z)), one) > BACK) continue
-          const hidden = covers(one, pose)
-          if (hidden >= least) continue
-          least = hidden
+          if (!pose || off(pose, car) > SEAT_REACH) continue
+          const way = Math.atan2(near(pose.x - met.x), near(pose.z - met.z)), hidden = covers(one, pose), turns = worstOff(way, one) > BACK
+          const wrong = hidden > COVERED ? turns ? 2 : 1 + hidden : turns ? angleTo(way, one.looks![0]) / Math.PI : 0
+          if (wrong >= least) continue
+          least = wrong
           top = reply(met, drawn({ ...spot, pose }, one), `${distance.toFixed(0)} m from it, clearer from their place than its neighbour${said(one, pose)}`, name, its, beside)
-          if (least <= COVERED) break
+          if (!least) break
         }
         return top
       }
