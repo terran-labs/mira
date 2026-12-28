@@ -7,6 +7,7 @@
 #   nexus-queue.py add capture <commit> 993-own-after-cost --server none --limit 5400 -- 'sh tools/dev/world-arch/own-after-job.sh film entry'
 #
 #   nexus-queue.py add capture <commit> 993-own-worlds --server none --limit 2700 -- 'sh tools/dev/world-arch/own-after-job.sh worlds'
+#   nexus-queue.py add capture <commit> 993-shader-texts --server none --limit 3600 -- 'sh tools/dev/world-arch/own-after-job.sh shaders'
 #
 #   sky     no planet a plain disc as a cover lifts: Medium to High in play, and first entries, desktop and phone
 #   drives  four still crossings, held and let go, with their long frames named and the planets without a map counted
@@ -14,6 +15,7 @@
 #   wet     the ring that stands in water, by day and after dark, and a drive off each end, desktop and phone
 #   film    three filmed crossings: to Fire held at desktop and phone size, and let go at desktop size
 #   entry   what the cover's last wait costs an ordinary entry: OWN_BEFORE and OWN_AFTER, two commits, by turns
+#   shaders compare WebGPU calls in Alpine and Fire at desktop and phone sizes, once per build
 #   worlds  no arch: Alpine to Fire, to Ice and back to Fire by the lobby's own tap, plates, leads and bears judged, in this
 #           checkout's build and in OWN_WAS; desktop, with OWN_GL=webgl on WebGL 2
 #
@@ -36,7 +38,8 @@ total=${OWN_SECONDS:-5200}
 # build's three changes of world, 540 and 90 for the other build, 600 for its changes and 30 round them. 2430 in all, so --limit 2530 or more.
 export ARCH_BUILD_S="${ARCH_BUILD_S:-480}"
 groups=${*:-sky drives pair wet film entry}
-for group in $groups; do case $group in sky | drives | pair | wet | film | entry | worlds) ;; *) echo "no such group: $group"; exit 2 ;; esac; done
+serve=no
+for group in $groups; do case $group in entry | shaders) ;; sky | drives | pair | wet | film | worlds) serve=yes ;; *) echo "no such group: $group"; exit 2 ;; esac; done
 mkdir -p "$out" || exit 2
 trap arch_stop EXIT
 trap 'limit_stop; exit 130' INT TERM
@@ -64,7 +67,7 @@ run() {
 }
 
 # The timed entries build and serve their two commits themselves; all the others share this build.
-if [ "$groups" != entry ]; then arch_serve "$out" || exit 1; fi
+if [ "$serve" = yes ]; then arch_serve "$out" || exit 1; fi
 
 for group in $groups; do
   case $group in
@@ -85,6 +88,7 @@ for group in $groups; do
       run 600 film volcanic on desktop
       ;;
     entry) for world in alpine volcanic; do run 2400 entry "$before" "$after" $world; done ;;
+    shaders) run 3500 shaders "${OWN_BEFORE:-52d336b1af18554234b7eba69cad23d0ae02debe}" "${OWN_AFTER:-cd99447e58bd3bdd33ef35e20a2eec8db13141f1}" ;;
     worlds) run 1860 worlds "$was" ${OWN_GL:-} ;;
   esac
 done
