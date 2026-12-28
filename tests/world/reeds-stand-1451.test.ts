@@ -13,22 +13,22 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { applyPlanet } from '../../src/world/planets'
 import { FLORA, type LayerSpec } from '../../src/world/terrain/flora'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
-import { GroundCover, coverHeights, grassDetailEnd, layerShapes, plantSize, plantTop } from '../../src/world/terrain/groundcover'
+import { GroundCover, coverHeights, grassDetailEnd, layerShapes, plantAxis, plantSize, plantTop, standing } from '../../src/world/terrain/groundcover'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { unpackTrackFoot } from '../../src/world/terrain/swish'
 import { validateShaderMesh } from '../lib/shaderScope'
-import { runShader } from '../lib/shaderSum'
+import { runShader, sumOf } from '../lib/shaderSum'
 
 const LOOKS = Object.keys(FLORA).map(Number)
-/** Seen from a cab as it grows, in metres: the owner's complaint. The turf and cushions below it are ground. */
-const TALL = 0.45
+/** Seen from a cab as it grows, in metres: the owner's complaint. The cushions below it are ground. */
+const TALL = 0.3
 /** Loose stones and fallen litter lie on the ground; every other kind is a plant. */
 const isPlant = (spec: LayerSpec) => !spec.motes && !spec.growsOnRock
 
 describe('tall ground plants stand at their full height while they come into reach', () => {
   // The glacial Alpine plants by the ground's own rules, so its plants are measured where they stand, below.
-  it('plants nothing near half a metre or over on any world that shrinks with distance', () => {
+  it('plants nothing of 0.3 m or over on any world that shrinks with distance', () => {
     for (const look of LOOKS) {
       const heights = coverHeights(look)
       FLORA[look].layers(100).forEach((spec, i) => {
@@ -39,7 +39,7 @@ describe('tall ground plants stand at their full height while they come into rea
 
   // The shader's own statements, run at every half metre a plant is drawn, on every reach and end the levels give.
   it('draws a plant that stands at its full height at every distance it is drawn', () => {
-    for (const stands of [1, 0]) for (const reach of [29, 38.4, 70.4]) for (const share of [0.5, 0.7, 0.95]) {
+    for (const stands of [2, 1, 0]) for (const reach of [29, 38.4, 70.4]) for (const share of [0.5, 0.7, 0.95]) {
       const goneAt = share * reach
       let widest = 0
       for (let d = 0.5; d < goneAt; d += 0.5) {
@@ -62,29 +62,31 @@ describe('tall ground plants stand at their full height while they come into rea
         const p = plantSize({ full: float(1.3), d: float(d), goneAt: float(45), dReach: float(56), invBandReach: float(5 / 56), glow: float(-1), stands: float(1) })
         return vec2(p.size, p.come)
       })
-      expect(size, `${d} m`).toBe(1.3)
-      // No width left where the shape without them takes over, and all of it two car lengths nearer.
-      if (d >= end) expect(come).toBeLessThanOrEqual(0)
+      // Full height or not drawn at all: gone where the shape without them takes over, and with all of their
+      // width two car lengths nearer.
+      expect(size, `${d} m`).toBe(d < end ? 1.3 : 0)
+      if (d < end) expect(come).toBeGreaterThan(0)
       if (d < end - 8) expect(come).toBeGreaterThan(1.5)
     }
   })
 
-  it('opens every blade and stalk about its own middle', () => {
+  // The shader's own line, worked out at every vertex of every shape that stands.
+  it('opens every blade, arm and stalk in its final place', () => {
+    const own = { flat: vec2(0, 0).toVar(), foot: vec2(0, 0).toVar(), tint: float(0).toVar(), sway: float(0).toVar(), stands: float(0).toVar() }, axis = plantAxis(own)
     for (const [look, lake] of [...LOOKS.map((look) => [look, false] as const), [2, true] as const]) FLORA[look].layers(100, lake).forEach((spec, li) => {
       if (!spec.stands) return
       for (const { geometry, far } of layerShapes(spec)) for (const g of [geometry, far ?? geometry]) {
         const pos = g.getAttribute('position'), col = g.getAttribute('color'), shape = g.getAttribute('aShape')
         const name = `look ${look} layer ${li}${g === far ? ' far' : ''}`, parts = new Map<number, { n: number; x: number; z: number }>()
         for (let i = 0; i < pos.count; i++) {
-          // The axis the shader narrows to (coverMaterialFrom), at this vertex's height.
-          const packed = col.itemSize > 3 ? col.getW(i) : 0, foot = unpackTrackFoot(packed), away = Math.max(1e-4, Math.hypot(foot.x, foot.z))
-          const leaf = spec.stands === 'leaves' ? shape.getY(i) : 0
-          const out = away + (pos.getX(i) * foot.x / away + pos.getZ(i) * foot.z / away - away) * leaf
-          const x = pos.getX(i) - foot.x / away * out, z = pos.getZ(i) - foot.z / away * out
-          // The widest things that open about a foot are a flower head and a fern's leaflets, both over the ground.
-          // What names no foot is one stem in the plant's middle, whatever spreads from it: its root is there.
-          if (packed !== 0 && pos.getY(i) > 0) expect(Math.hypot(x, z), `${name} vertex ${i}`).toBeLessThan(0.27)
-          if (packed === 0 && pos.getY(i) <= 0.02 && plantTop(g) > 0.2) expect(Math.hypot(x, z), `${name} vertex ${i}, no foot`).toBeLessThan(0.1)
+          const packed = col.itemSize > 3 ? col.getW(i) : 0, foot = unpackTrackFoot(packed), at = [pos.getX(i), pos.getZ(i)]
+          const line = sumOf(axis, new Map<unknown, number[]>([[own.flat, at], [own.foot, [foot.x, foot.z]], [own.tint, [shape.getY(i)]], [own.sway, [shape.getX(i)]], [own.stands, [standing(spec.stands)]]]))
+          const x = at[0] - line[0], z = at[1] - line[1], off = Math.hypot(x, z)
+          // The widest things that open about one line are a flower head and a fern's leaflets. An anemone's
+          // arms opened from its stalk like an umbrella, half a metre, before each had a line of its own.
+          if (pos.getY(i) > 0) expect(off, `${name} vertex ${i}`).toBeLessThan(0.27)
+          // A mat's blades lean every way, so what must hold still is each tip.
+          if (spec.stands === 'blades' && shape.getX(i) >= 1) expect(off, `${name} tip ${i}`).toBeLessThan(0.002)
           const part = parts.get(packed) ?? { n: 0, x: 0, z: 0 }
           parts.set(packed, { n: part.n + 1, x: part.x + x, z: part.z + z })
         }

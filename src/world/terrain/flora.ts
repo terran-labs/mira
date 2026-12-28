@@ -144,9 +144,10 @@ export interface LayerSpec {
    * and narrows about its own stems, where every other kind shrinks to its root (#1451). Each blade or
    * stalk must name its foot (Builder.blade), or it narrows about the plant's middle. `leaves` lean straight
    * out from the plant's middle and take its tint, as a petal or a plume does (what takes none stands upright
-   * at its foot); `stalks` all stand upright at theirs. Extra near blades narrow where they end too.
+   * at its foot); `stalks` all stand upright at theirs; `blades` are a mat's, each leaning its own way from its
+   * foot to a tip that is one point. Extra near blades narrow where they end too.
    */
-  stands?: 'leaves' | 'stalks'
+  stands?: 'leaves' | 'stalks' | 'blades'
 }
 
 export interface Flora {
@@ -1020,6 +1021,9 @@ export function rosette(): THREE.BufferGeometry {
   return b.build()
 }
 
+/** How far out of an anemone's middle its arms have their feet, in metres. */
+export const ANEMONE_FEET = 0.03
+
 /**
  * The alien bloom of the volcanic worlds: a dark stalk the colour of the soil, a small
  * glowing heart, and a crown of long arms that arch out and droop like a sea anemone's.
@@ -1046,6 +1050,10 @@ export function anemone(): THREE.BufferGeometry {
     const a = (k / ARMS) * Math.PI * 2 + 0.3 + 0.25 * r01(k, 17)
     const ox = Math.cos(a), oz = Math.sin(a), sx = -oz, sz = ox
     const len = 0.42 + 0.14 * r01(k, 23)
+    // Its foot is close by the stalk, out towards the arm's own middle: that is the line it opens from
+    // (LayerSpec.stands), and near enough to its neighbours' that a wheel track bends them together.
+    const mx = hx + ox * len * 0.55, mz = hz + oz * len * 0.55, near = ANEMONE_FEET / Math.hypot(mx, mz)
+    b.blade(mx * near, mz * near)
     const pts: number[][] = []
     for (let i = 0; i <= SEG; i++) {
       const t = i / SEG
@@ -1636,7 +1644,7 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
       // Short sward under and between the clumps, out through mid range (128 x 0.4 m: about 26 m at
       // full reach, scaled by the level's cover.reach).
       // Shapes: the meadow sward, and near the camera the subalpine heath and sedge turf.
-      n: 128, spacing: 0.4, geometry: sierraSward(), far: sierraSward(true), forestFloor: 'sward' as const, undergrowth: true,
+      n: 128, spacing: 0.4, geometry: sierraSward(), far: sierraSward(true), forestFloor: 'sward' as const, undergrowth: true, stands: 'blades' as const,
       shapes: [{ geometry: sierraSward(), far: sierraSward(true) }, { geometry: sierraHeathMat() }], share: 0.95,
       clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.95,
       grow() {},
@@ -1652,7 +1660,7 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
       // Bank sward: the far sward mat on a coarser grid that reaches the banks seen across a cove
       // (96 x 0.8 m: about 38 m at full reach). Banks only.
       // Shapes: the bank sward mat, and the heath and sedge turf of the subalpine and tree-limit bands.
-      n: 96, spacing: 0.8, geometry: sierraSward(true), forestFloor: 'bankSward' as const, undergrowth: true,
+      n: 96, spacing: 0.8, geometry: sierraSward(true), forestFloor: 'bankSward' as const, undergrowth: true, stands: 'blades' as const,
       shapes: [{ geometry: sierraSward(true) }, { geometry: sierraHeathMat() }], share: 0.8,
       clumps: false, patch: false, region: false, flow: false, maxRoll22: 0.8,
       grow() {},
@@ -1797,7 +1805,7 @@ function volcanicLayers(): LayerSpec[] {
     },
     {
       // Anemones, in groves that share a colour, densest along the lava.
-      n: 48, spacing: 3.2, geometry: anemone(), stands: 'stalks', ownRockRule: true, clumps: false,
+      n: 48, spacing: 3.2, geometry: anemone(), stands: 'leaves', ownRockRule: true, clumps: false,
       grow(c, h, out) {
         // Thin the growth on cooling banks. GroundCover checks the final root against the soil.
         if (c.rock > 0.9 && c.flow < 0.3) return
