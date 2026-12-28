@@ -2564,9 +2564,12 @@ export function plantSize({ full, d, goneAt, dReach, invBandReach, glow, stands 
     If(d.greaterThan(fadeStart), shrink)
   }
   // All three vertices of a detail blade carry the same negative glow marker.
-  // Shrink them together at the plant origin using the current eye distance.
+  // Shrink them together at the plant origin using the current eye distance; on a plant that
+  // stands they come in as the plant did, narrow at its full height (#1451).
   If(glow.lessThan(0), () => {
-    size.mulAssign(hermite(detailEnd.sub(d), 0, 1 / 5))
+    const shrinkDetail = () => { size.mulAssign(hermite(detailEnd.sub(d), 0, 1 / 5)) }
+    if (come) If(stands.greaterThan(-0.5), () => { come.assign(come.min(detailEnd.sub(d).mul(1 / 5))) }).Else(shrinkDetail)
+    else shrinkDetail()
   })
   return { size, come }
 }
