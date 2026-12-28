@@ -43,6 +43,16 @@ export function scales(mobile: boolean) {
   return { fur,polished,dispose() { fur.dispose(); polished.dispose() } }
 }
 
+// The whip doubles back down the inside of the sling. Headings are
+// cumulative in the frame of the weave, so the last link comes to
+// rest by the cheek, with room for folded toes inside the turn.
+const sleepers=[
+  {side:1,turn:.89,shoulder:.39,trail:[.50,1.54,2.56,3.05,3.21,3.36,3.66]},
+  {side:-1,turn:.72,shoulder:.22,trail:[.38,1.41,2.42,3.08,3.44,3.74,4.05]},
+  {side:1,turn:.68,shoulder:.24,trail:[.41,1.15,2.19,3.05,3.24,3.43,3.58]},
+  {side:-1,turn:1.02,shoulder:.43,trail:[.58,1.61,2.39,2.94,3.19,3.35,3.67]},
+]
+
 export function basilisk(root: T.Group, rider=false) {
   const frame = skeleton(root), hip = joint(frame,'hips',0,7)
   const ribs = joint(hip,'ribs',10), neck = joint(ribs,'neck',10,1)
@@ -121,23 +131,35 @@ export function basilisk(root: T.Group, rider=false) {
     onSand(frame,p)
     const {hold=0,ride=0,turn=0,grip=0,seated=0}=handling??{}
     fade.begin(t,ride ? 'carve' : grip ? 'lift' : p.curl ? 'sleep' : p.climb ? 'climb' : 'ground')
-    const { phase, bob, tilt, joy } = p
+    const { phase, bob, tilt, joy, curl } = p
+    const nap=sleepers[p.bed], side=nap.side, bend=side*curl
     const up=ease(hold/.54), lean=Math.max(-1,Math.min(1,turn))
     const run=p.run*(1-ride),rise=p.rise+(1-p.rise)*up
     const crouch=grip*(1-up)*(1-ride)
     const pitch=p.pitch+p.climb*1.22+(1.2-p.pitch)*up+(.89-p.pitch-.12*Math.abs(lean))*ride+.77*crouch+.29*seated
     const glance=p.glance+ride*(1.2-.19*lean)
     const swing = Math.sin(phase)*run
-    hip.position.y = (6+9*rise)+bob+run*1.13*Math.abs(swing)+ride*(9.3-2.9*Math.abs(lean))+1.9*crouch-8.1*seated
+    hip.position.x=-4.6*curl
+    hip.position.z=-5.4*bend
+    hip.position.y = .88*curl+(6+9*rise)+bob+run*1.13*Math.abs(swing)+ride*(9.3-2.9*Math.abs(lean))+1.9*crouch-8.1*seated
     const scoop=up*(1-ease((hold-.47)/.25))
     hip.rotation.set(p.lean+.37*lean+.32*scoop+.2*crouch,.19*swing*(1-up)-.17*lean,pitch,handling ? 'YXZ' : 'YZX')
-    ribs.rotation.y = -.32*swing*(1-up)+.15*glance+.28*p.curl
+    hip.rotation.y+=.14*bend
+    ribs.rotation.y = -.32*swing*(1-up)+.15*glance-nap.shoulder*bend
+    ribs.rotation.z=.065*curl
     neck.rotation.set(tilt*.32-.42*scoop,.27*glance,-pitch*.48-.71*up-.44*scoop,'YZX')
     head.rotation.set(tilt-.21*lean,.58*glance+.12*swing*(1-up),.08-pitch*.48+.04*bob+.9*up+.44*scoop,'YZX')
+    neck.rotation.y-=.46*nap.turn*bend
+    neck.rotation.z-=.22*curl
+    head.rotation.y-=.72*nap.turn*bend
+    head.rotation.z-=.14*curl
+    head.rotation.x+=.23*bend
     blink(Math.max(p.curl*(1-.84*p.peek),1-Math.abs(p.blink)*17,0))
     for (const [i,b] of tail.entries()) {
       b.rotation.z = i ? (i===2 ? -.047 : 0) : -pitch+(.11-run*.09)*(1-rise)-.1*rise
-      b.rotation.y = -.48*p.curl+.25*p.flick*Math.sin(phase*.47-i*.63)+(1-p.curl)*(.065+.21*run+.19*joy)*(Math.sin(phase-i*.86)*run+Math.sin(p.restPhase-i*.86)*(1-run))
+      b.rotation.z+=((i===0 ? -.17 : i===1 ? .062 : i===2 ? .047 : i===5 ? -.075 : 0))*curl
+      const turn=nap.trail[i]-(i ? nap.trail[i-1] : .14)
+      b.rotation.y = turn*bend+.25*p.flick*Math.sin(phase*.47-i*.63)+(1-p.curl)*(.065+.21*run+.19*joy)*(Math.sin(phase-i*.86)*run+Math.sin(p.restPhase-i*.86)*(1-run))
     }
     fade.carry()
     if (contact && handling?.board) contact.fit(p,handling,handling.board)
@@ -146,7 +168,18 @@ export function basilisk(root: T.Group, rider=false) {
       const legPhase = l.side*(l.fore ? -1 : 1)
       const lift = (1-legPhase*Math.cos(phase))*.5*run
       const step = -legPhase*swing
-      if (l.fore) {
+      if (curl) {
+        // On the outside, let one long hind foot drape over the rope.
+        // The sole crosses the high strand before the toes turn down.
+        const out=l.side===-side
+        const hang=out && !l.fore
+        const size=root.scale.x
+        const px=l.fore ? (out ? 13 : 11) : (hang ? -1 : -2)
+        const pz=l.side*(hang ? 23.6/size : l.fore ? out ? 11 : 4.2 : 2.4)
+        const py=hang ? 5.3/size : 1.1+.62*Number(l.fore)
+        l.plant(l.foot.x+(px-l.foot.x)*curl,py*curl,l.foot.z+(pz-l.foot.z)*curl,
+          hang ? -.89*curl : 0,l.side*(hang ? -1.53 : .47)*curl,.86,hang ? -.84*curl : -.16*curl)
+      } else if (l.fore) {
         const x=(l.foot.x+step*5+4.2*p.stretch-2*p.curl)*(1-rise)+(16+step*3)*rise
         const y=lift*5+26*rise
         const z=l.foot.z*(1-rise)*(1-.39*p.curl)+8*l.side*rise

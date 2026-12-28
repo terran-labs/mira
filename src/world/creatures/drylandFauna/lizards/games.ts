@@ -1,3 +1,4 @@
+import { cairnPiece } from './stones'
 import { sunSpatialScale } from '../../../../../shared/params'
 import { CREATURE_SOUND_CLATTER, CREATURE_SOUND_GIGGLE } from '../../../creatureSounds'
 import { currentDeclination, effectiveDayLength } from '../../../sky/dayCycle'
@@ -326,7 +327,7 @@ function stones(s:Schedule,cycle:number,players:number[],time:number) {
     if(step<0) break
     if (step>=1) { pins[target]=fresh[target]; continue }
     const rank=j%2, carrier=players[rank]
-    const point=pins[target], base=rack(target), rest=helpers[rank]
+    const point=cairnPiece(target,pins[target]), base=rack(target), rest=helpers[rank]
     const pick=sit(point.u-.27,point.v+.26,-.78)
     const set=sit(base.u-.25,base.v+.25,-.78)
     const m=step<.35 ? walk(rest,pick,step,.35)
@@ -367,7 +368,8 @@ function hammock(s:Schedule,i:number,seconds:number,light:ReturnType<typeof ligh
   weights[i]=load
   const centre=sit(bed.u,bed.v,bed.heading)
   centre.stage='sleep'
-  centre.h=bed.h-load*bed.sag
+  centre.bed=i
+  centre.h=bed.h-load*bed.sag+.009*load
   centre.curl=1-ease(clock/4)
   centre.rest=1-stretch
   centre.stretch=stretch
@@ -387,8 +389,9 @@ function hammock(s:Schedule,i:number,seconds:number,light:ReturnType<typeof ligh
   const hold=within(clock,4.6,10,1.4)
   const heading=bed.heading+angleDiff(Math.PI-bed.heading)*hold
   const m=sit(a.u+(b.u-a.u)*k,a.v+(b.v-a.v)*k,heading)
-  m.h=a.h+(b.h-a.h)*k-load*bed.sag
+  m.h=a.h+(b.h-a.h)*k-load*(bed.sag-.009)
   m.curl=centre.curl
+  m.bed=i
   m.rest=load
   m.stage='climb'
   m.climb=hold
@@ -411,7 +414,7 @@ export function play(s:Schedule,seconds:number,surfing:readonly number[]=[]) {
   const cast=playing ? players : runners
   const runner=runners[0]
   const {pins,bowl,rebuild,helpers}=stones(s,cycle,players,game==='bowling' ? t-courtStart : -1)
-  const book=s.books[cycle&7]
+  const book=s.books[Math.floor(cycle/2)&7]
   const board=boardAt(book,t-gridStart)
   const joy=game==='bowling' ? pins[0].hit>=0 && bowl>=1.96 && bowl<3.08
     : game==='grid' ? board.done && !!book.result && board.active===book.turns.length

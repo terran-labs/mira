@@ -13,6 +13,7 @@ import { drain } from '../../src/core/sliced'
 import { groundOf, shown } from '../../src/dev/theLab/animalStand'
 import { CAST } from '../../src/world/creatures/cast'
 import { setWorldPeople, setWorldVehicles, type WorldPerson } from '../../src/world/people'
+import { faunaGround } from '../../src/world/terrain/faunaGround'
 import { seaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 
@@ -49,7 +50,7 @@ async function mount(id: string, world: string, somebody: string) {
   ;[12, 0, 400].forEach((value, i) => { range[i].value = value })
   let clock = EPOCH, seconds = 0
   setDayClock(() => clock)
-  const made = CAST.find(family => family.id === id)!.create({ data, sampler, game, liquidHeightAt: seaLevel, leads: leads.plan } as never)
+  const made = CAST.find(family => family.id === id)!.create({ data, sampler, game, liquidHeightAt: world === 'desert' ? faunaGround(sampler, 0).stillWater : seaLevel, leads: leads.plan } as never)
   const cast = Symbol.iterator in made ? drain(made) : made
   for (const cover of covers) await cover.warmCpuDuringBatch?.(async () => {})
   const cars: WorldPerson[] = []

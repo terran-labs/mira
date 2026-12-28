@@ -87,12 +87,13 @@ export function inspect(plan:Plan,match:Match,h:Guest,i:number,dry:(u:number,v:n
     return false
   }
   const side=rank===0 ? 0 : rank===1 ? 1 : -1
-  const back=h.u<0
-  const reach=back ? -1.84 : 1.87
-  const u=Math.abs(h.v)>Math.abs(h.u)
-    ? Math.max(-1.52,Math.min(1.52,h.u*.44+side*.87)) : reach
-  const v=Math.abs(h.v)>Math.abs(h.u)
-    ? Math.sign(h.v)*2.43 : Math.max(-1.07,Math.min(1.08,h.v*.26))+.68*side
+  // Follow the bumper round the shoulder of the ledge. A hard
+  // choice of the nearest edge jumps across the rock at a corner.
+  const corner=ease((Math.abs(h.v)-Math.abs(h.u)+1.5)/3)
+  const along=Math.max(-1.52,Math.min(1.52,h.u*.44+side*.87))
+  const across=Math.max(-1.07,Math.min(1.08,h.v*.42))+.68*side
+  const u=(h.u<0 ? -1.84 : 1.87)*(1-corner)+along*corner
+  const v=across*(1-corner)+Math.sign(h.v)*2.43*corner
   if (plan.rock.topAt(u,v)===undefined && !dry(u,v)) return false
   const w=within(beat,0,23,6)*interest
   const heading=Math.atan2(h.v-v,h.u-u)
@@ -107,7 +108,7 @@ export function inspect(plan:Plan,match:Match,h:Guest,i:number,dry:(u:number,v:n
   m.speed+=interest*(path.speed-m.speed)
   m.press=answer*within(beat,6.2,13,.7)*(.5-.5*Math.cos(3.11*(beat-6.2)))
   m.nod+=.43*m.press
-  return w>.02
+  return w>0
 }
 const clampTravel=(beat:number)=>within(beat,0,23,1)
 export const warm=(match:Match)=>match.light.up>32 && match.light.left>22 && match.light.y>.065

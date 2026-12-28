@@ -19,7 +19,7 @@ import { joint, randomStream } from '../../worldFauna/sculpt'
 import { attention, clearance, footprints, inspect, makeRoom, revs, stride, visitor, warm as warmedUp } from './traffic'
 import { slabPlan } from './slabPlan'
 import { slabSolids } from './slab'
-import { court, courtMaterials, courtStandIns } from './court'
+import { type court, courtSteps, courtMaterials, courtStandIns } from './court'
 import { rack } from './bowling'
 import { surfGuide, type Resident } from './company'
 import { extraRun, period, play, schedule, within, type Match } from './games'
@@ -165,7 +165,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     })
     const bodies=new LateJob((function*():Generator<SliceStep,void>{
       stage.now()
-      arena=court(top,site,drawn,mobile,materials,ctx.drawnGround,ctx)
+      arena=yield* courtSteps(top,site,drawn,mobile,materials,ctx.drawnGround,ctx)
       arena.group.visible=false
       drop.push(arena.dispose)
       yield
@@ -276,7 +276,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       if (scout>=0) extraRun(games,match,scout,t,dash)
       if (match.find && match.find.u>games.rock.ramp.foot.u) {
         const {x,z}=world(site,match.find.u,match.find.v)
-        match.find.h=drawn(x,z)-site.y+.023
+        match.find.h=drawn(x,z)-site.y+(match.find.kind==='stone' ? .031 : .018)
       }
       if (crew && riders?.length) {
         crew.pose(local,cycle,cars,t-last,animals)

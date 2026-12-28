@@ -21,6 +21,7 @@ import type { Game, System } from '../../src/core/Game'
 import { LIZARDS } from '../../src/world/creatures/drylandFauna/lizards'
 import { square, matchbook, winner, contact, turnSeconds } from '../../src/world/creatures/drylandFauna/lizards/board'
 import { play, schedule } from '../../src/world/creatures/drylandFauna/lizards/games'
+import { paddleStands } from '../../src/world/creatures/drylandFauna/lizards/grove'
 import { territories } from '../../src/world/creatures/drylandFauna/lizards/habitat'
 import { angleDiff, lap, track, newPose, stand, type Move } from '../../src/world/creatures/drylandFauna/lizards/motion'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -54,7 +55,7 @@ describe('Desert lizards',()=>{
         expect(night.beds).toEqual([1,1,1,1])
         for(const [i,m] of night.moves.entries()) {
           const bed=home.rock.beds[i]
-          expect([m.u,m.v,m.h,m.curl]).toEqual([bed.u,bed.v,bed.h-bed.sag,1])
+          expect([m.u,m.v,m.h,m.curl]).toEqual([bed.u,bed.v,bed.h-bed.sag+.009,1])
         }
         expect(home.canSurf(Math.floor(t/period))).toBe(false)
       }
@@ -298,17 +299,22 @@ describe('Desert lizards',()=>{
     const data=sharedTerrain(seed,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
     const sampler=new HeightSampler(data), {stillWater}=faunaGround(sampler,0)
     const ctx={data,sampler,stillWater,liquidHeightAt:stillWater}
-    const home=drain(territories(ctx))[0]
+    // Visit the family at home, while its neighbours are on the dune.
+    const sites=drain(territories(ctx))
+    const {slides}=drain(paddleStands(ctx,sites))
+    const home=sites.find(s=>!slides.has(s))??sites[1]
     const hz=20, dt=1/hz
     let clock=0
     setDayClock(()=>clock)
     function car(id:number,u:number,v:number,speed=0) {
       const p=world(home,u,v)
       return {id,...shape,...p,y:sampler.heightAt(p.x,p.z)+.65,heading:-Math.atan2(home.dz,home.dx),
-        vx:speed*home.dz,vz:-speed*home.dx,driving:speed>0}
+        // Coast the last metre. Holding the throttle at walking
+        // speed would deliberately invite an extra pond run.
+        vx:speed*home.dz,vz:-speed*home.dx,driving:speed>1}
     }
     const witness=car(2,-18,8)
-    let driver=car(1,-5.8,5), flipped=false
+    let driver=car(1,5.8,5), flipped=false
     const list=()=>flipped ? [witness,driver] : [driver,witness]
     setWorldPeople(list)
     setWorldVehicles(list)
@@ -317,7 +323,7 @@ describe('Desert lizards',()=>{
       camera.position.set(home.x,home.y+2,home.z+5)
       const game={scene,camera,isPaused:false}
       const system=drain(LIZARDS.create({...ctx,game:game as Game}))
-      const group=scene.getObjectByName('Desert Lizards')!.userData.fauna.groups[0]
+      const group=scene.getObjectByName('Desert Lizards')!.userData.fauna.groups[home.slot??0]
       const animals:{p:ReturnType<typeof newPose>,root:T.Group}[]=group.animals
       return {system,animals,game}
     }
@@ -335,7 +341,7 @@ describe('Desert lizards',()=>{
         const depart=clock>50, travel=depart ? 23 : 8, seconds=depart ? 12 : 8
         const f=Math.min(1,Math.max(0,(clock-(depart ? 50 : 8))/seconds))
         const speed=travel*6*f*(1-f)/seconds
-        driver=car(1,-5.8,(depart ? -3 : 5)-travel*f*f*(3-2*f),speed)
+        driver=car(1,5.8,(depart ? -3 : 5)-travel*f*f*(3-2*f),speed)
         flipped=false
         first.system.update(clock)
         flipped=true
@@ -515,18 +521,18 @@ describe('Desert lizards',()=>{
   })
 
   it('keeps the scout on the same path after a reconnect as a second driver pulls closer',()=>{
-    const dryCourt={...site,shore:false}
+    const secondCourt={...site,slot:1 as const}
     const dt=.05, shape={beam:1,long:2,y:1,z:0}
     let peak=0, error=0, turn=0
     function observer(reverse:boolean) {
-      const plan=schedule(dryCourt.seed,dryCourt)
+      const plan=schedule(secondCourt.seed,secondCourt)
       let previous:Move|undefined
       return (frame:number)=>{
         // At ten seconds the second driver draws level, then stops just closer.
         const people=[{...shape,id:2,x:-10},
           {...shape,id:1,x:10-.5*Math.min(.6,frame*dt),vx:frame<12 ? -.5 : 0}]
         if (reverse) people.reverse()
-        const hulls=footprints(dryCourt,people,1024),guest=visitor(hulls,people)!
+        const hulls=footprints(secondCourt,people,1024),guest=visitor(hulls,people)!
         const match=play(plan,10+frame*dt), scout=match.curious[0]
         const visiting=inspect(plan,match,guest,scout,()=>true)
         if (frame===-20 || frame===40) expect(visiting).toBe(true)

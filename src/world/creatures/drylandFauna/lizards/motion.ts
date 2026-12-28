@@ -28,7 +28,7 @@ export function track(metres: number) {
 
 export function newPose() {
   return { x:0,y:0,z:0, yaw:0,slopeX:0,slopeZ:0, wet:false,phase:0,restPhase:0,run:0,
-    rise:0,lean:0,pitch:0,bob:0,blink:1,tilt:0,glance:0,joy:0,speed:0,beat:-1, onStone:false,rest:0,stretch:0,press:0,curl:0,flick:0,peek:0,climb:0 }
+    rise:0,lean:0,pitch:0,bob:0,blink:1,tilt:0,glance:0,joy:0,speed:0,beat:-1, onStone:false,rest:0,stretch:0,press:0,curl:0,flick:0,peek:0,climb:0,bed:0 }
 }
 export type Pose = ReturnType<typeof newPose>
 export interface Move {
@@ -36,7 +36,7 @@ export interface Move {
   lean?:number; joy:number; tilt:number; nod:number; look:number
   /** The speed its legs show, where that may not change as suddenly as its own. */
   pace?:number
-  h?:number
+  h?:number; bed?:number
   stage?:'sleep'|'climb'|'lie'|'stretch'|'look'|'push'|'walk'|'run'|'shake'|'cool'|'play'|'fetch'
   rest?:number; stretch?:number; press?:number; curl?:number; flick?:number; peek?:number; climb?:number
   /** Seconds its stride is behind the clock, for the ground its legs showed and it did not cover. */
@@ -56,6 +56,7 @@ export function stand(p:Pose, site:Site, move:Move, t:number, ground:Ground, wat
   p.stretch=move.stretch??0
   p.press=move.press??0
   p.curl=move.curl??0
+  p.bed=move.bed??0
   p.flick=move.flick??0
   p.peek=move.peek??0
   p.climb=move.climb??0
