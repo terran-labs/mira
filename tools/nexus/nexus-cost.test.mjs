@@ -222,6 +222,34 @@ test('a level with refused graphics commands gives no figure, and the other leve
   assert.match(both.stdout, /\nGRAPHICS ERRORS\. High: A 20 in 5 of 5 runs, control A 20 in 5 of 5 runs, B 20 in 5 of 5 runs\. /)
 })
 
+// Bug: a forced refresh that did not hold ended the run with 3, and a high load with 4 and without a word about the graphics errors,
+// so the run looked as if it only had to be started again.
+test('graphics errors come before a high load, a high load before a missed refresh, and every reason is printed', () => {
+  const args = ['--rounds', '5', '--levels', '2,3', '--cube'], counted = /\nGRAPHICS ERRORS\. High: B 20 in 5 of 5 runs\. /
+  const reasons = { graphics: /\nREFUSED: graphics errors at High, /, load: /\nUNMEASURED: the load was above the 32 cores/, cube: /\nREFUSED: a reflection cube refresh was asked for/ }
+  const whole = (saved) => saved, short = (saved) => { saved.runs.find((r) => r.arm === 'B').seen[3].pop() }
+  const loud = (saved) => { saved.runs[7].loadAfter = 33 }, both = (saved) => { short(saved); loud(saved) }
+  const bad = cost('plain', 'refusing', args), good = cost('plain', 'plain', args)
+  for (const [run, change, status, wanted, keys] of [
+    [bad, whole, 5, ['graphics'], null],
+    [bad, short, 5, ['graphics', 'cube'], ['refused', 'gpuErrors']],
+    [bad, loud, 5, ['graphics', 'load'], ['unmeasured', 'gpuErrors']],
+    [bad, both, 5, ['graphics', 'load', 'cube'], ['refused', 'unmeasured', 'gpuErrors']],
+    [good, short, 3, ['cube'], ['refused']],
+    [good, loud, 4, ['load'], ['unmeasured']],
+    [good, both, 4, ['load', 'cube'], ['refused', 'unmeasured']],
+  ]) {
+    const again = judged(run, change), what = `${wanted}: ${again.stderr}`
+    assert.equal(again.status, status, what)
+    for (const [name, text] of Object.entries(reasons)) assert.equal(text.test(again.stdout), wanted.includes(name), `${name} in ${what}`)
+    assert.equal(counted.test(again.stdout), run === bad, what)
+    if (!keys) continue
+    assert.doesNotMatch(again.stdout, /\| gpu \|/, what) // the whole comparison is withheld, clean levels too
+    assert.deepEqual(Object.keys(again.summary), keys, what)
+    if (run === bad) assert.deepEqual(again.summary.gpuErrors, { 3: 'B 20 in 5 of 5 runs' })
+  }
+})
+
 // Bug: three.js says once that a pipeline was refused and then leaves the object out in silence. Refused while the world loaded,
 // the pines were missing at every later visit, and nothing was heard there.
 test('a level that leaves something out since an earlier refusal is refused too', () => {
