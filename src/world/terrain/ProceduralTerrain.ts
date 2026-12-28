@@ -23,7 +23,8 @@ import { buildWaterLevelMapSteps, clearWaterLevelMap, type InlandBounds } from '
 import { recordInitialTerrainGeneration, recordStartupPhase } from '../../core/diagnostics'
 import type { Game, System } from '../../core/Game'
 import { FIXED_DT, type RAPIER } from '../../core/physics'
-import { glacialGroves, scenerySpringPhysics, terrainClipmap } from '../../../shared/previewParams'
+import { glacialGroves, scenerySpringPhysics, terrainBenchGround, terrainClipmap } from '../../../shared/previewParams'
+import { benchGroundSteps } from './alpineGeo/benchGround'
 import { createClipmap } from './clipmap'
 import { ClipmapField, GroundReader } from './clipmapField'
 import { currentFootGround, setFootGround } from './vegBlend'
@@ -160,7 +161,7 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
-import { castSteps, hasCast, reshapeCast, type CastHandle } from '../creatures/cast'
+import { castSteps, hasCast, reshapeCastSteps, type CastHandle } from '../creatures/cast'
 import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext } from '../creatures/worldFauna'
 import { leadsMoveBears } from '../creatures/glacialFauna/habitat'
 import { Keepsakes } from '../creatures/keepsakes'
@@ -601,11 +602,11 @@ export class ProceduralTerrain implements Terrain {
         patchAt: (x, z, radius, out) => this.updateGroundPatch(x, z, radius, out),
       },
     }
-    this.faunaPlan = { data, trees, rocks, plants, habitat, profile }
+    const plan = { data, trees, rocks, plants, habitat, profile }
     if (changed && living && before) {
       /** Everything a plan could hang on that is not as it was. Null: it could be anywhere. */
       let moved: GroundTiles | null | undefined
-      this.fauna = reshapeCast(living, context, asked => {
+      this.fauna = yield* reshapeCastSteps(living, context, asked => {
         if (moved === undefined) {
           moved = sameValue(before.data.caves, data.caves, true) && sameValue(before.habitat, habitat) ? movedWater(before.data.lava, data.lava, data.size) : null
           moved?.add(changed).add(movedThings(before.trees, trees, TREE_STRIDE, data.size))
@@ -613,10 +614,15 @@ export class ProceduralTerrain implements Terrain {
         }
         return !!moved && !moved.meets(asked)
       }, this.faunaKeep)
+      // Not before: closed early, the next one asks what has moved since the last time everybody was asked.
+      this.faunaPlan = plan
+      // The trails and the ground cover both ask for it, and find it baked.
+      if (terrainBenchGround.value > 0) yield* benchGroundSteps(data)
       this.syncGoatTrails(true)
       return
     }
     this.fauna = yield* castSteps(context, undefined, this.faunaKeep)
+    this.faunaPlan = plan
     this.syncGoatTrails(false)
     // The animals' own share of opening a world (#1113), in `miraStartup.phases` and as `mira:world animals`.
     if (!changed) recordStartupPhase('world animals', started, `look ${Math.round(data.settings.look)}`)

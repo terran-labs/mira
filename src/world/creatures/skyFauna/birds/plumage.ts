@@ -41,8 +41,6 @@ export interface Plumage {
 export function part(ctx: Coat, pivot: T.Group, name: string, draw: (s: Sculpt, tier: Tier) => void,
   glossy = false, levels = 3) {
   const anchor = joint(pivot, name)
-  // A bird of this shape has been sculpted: this one wears its feathers and needs only the joint (#542).
-  if (ctx.batch?.worn) { ctx.batch.add(anchor, glossy, []); return anchor }
   const local = { ...ctx, batch: undefined, mobile: false }
   const geometry = (tier: Tier) => {
     const s = new Sculpt(local, anchor, name, glossy)

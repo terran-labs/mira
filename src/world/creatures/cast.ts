@@ -28,6 +28,7 @@ import { LIZARDS } from './drylandFauna/lizards'
 import { GOLDEN_TROUT } from './goldenTrout'
 import { GLACIAL_RESIDENTS_RECIPE, type GlacialResidentsHandle } from './glacialFauna'
 import { ICE_FAMILY } from './iceFauna'
+import { homeAhead } from './home'
 import type { Keepsakes } from './keepsakes'
 import type { Whereabouts } from './meet'
 import type { CreatureGroup } from './plan'
@@ -96,8 +97,6 @@ export interface CastFamily {
   ahead?(ctx: WorldFaunaContext): Generator<SliceStep, void>
   /** For a family that can live in sight of the start (arrival.ts): the length or height of its largest animal, metres. */
   readonly arrival?: number
-  /** It never asks for a place in the first view, so it can be made again without the others. */
-  readonly apart?: boolean
 }
 
 const WAFT = { id: 'waft', matches: MIRE_CAST.matches, create: gardenerSteps, ahead: homeAhead(WAFT_HOME) }
@@ -239,7 +238,9 @@ export function* castSteps(ctx: WorldFaunaContext, cast: readonly CastFamily[] =
  * `spared`: whether all the ground a plan asked about, and what stands on it, is as it was.
  */
 export function reshapeCast(old: CastHandle, ctx: WorldFaunaContext, spared: (asked: GroundTiles) => boolean, keep?: Keepsakes): CastHandle | undefined {
-  return drain(reshapeCastSteps(old, ctx, spared, keep))
+  // On a list of its own: `old` still says who was there before.
+  const was = { ...old, living: [...old.living] }, now = drain(reshapeCastSteps(was, ctx, spared, keep))
+  return now === was ? old : now
 }
 
 /**
@@ -268,11 +269,11 @@ export function* reshapeCastSteps(old: CastHandle, ctx: WorldFaunaContext, asked
     return old
   }
   // Those who are made again share the first view out between them, in the order they were mounted: one goes, all go.
-  const again = !!old.halfway || [...moved].some(({ family, member }) => !member.reseat && !family.apart)
+  const again = !!old.halfway || [...moved].some(({ member }) => !member.reseat)
   const here = new Map<CastFamily, Living>(), leaving = new Map<CastFamily, Living>()
   // Every animal's shield is drawn with one material, which goes with the last of them. Hold it while there may be none.
   acquireZorbShieldShared()
-  const goes = (one: Living) => !one.member.reseat && (one.family.apart ? !!old.halfway || moved.has(one) : again)
+  const goes = (one: Living) => again && !one.member.reseat
   const replaceReef = old.living.some(one => one.family === TROPIC_SEA_FAMILY && goes(one))
   for (const one of old.living) (goes(one) || (replaceReef && one.family === MONK_SEALS) ? leaving : here).set(one.family, one)
   const suited = old.living.map(one => one.family)
