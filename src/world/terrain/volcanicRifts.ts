@@ -148,9 +148,10 @@ export function volcanicRifts(
         const slip = view.sub(normal.mul(facing)).xz.dot(dir).mul(halfWidth.mul(0.9).min(1)).div(max(0.2, facing)).mul(lava.oneMinus()).toVar()
         const floorAt = float(1).sub(s.sub(slip).abs().add(refuse).div(max(halfWidth, 0.02))).clamp(0, 1).toVar()
         // The floor is lava: dark crust in plates with bright seams between them, drifting slowly. The plates are the
-        // ground's own grit, thresholded; on a stream at the surface more of them close as it cools.
+        // ground's own grit, thresholded; on a stream at the surface more of them close as it cools. From afar the
+        // seams widen with the pixel, so a floor of plates smaller than a pixel is its glow and not its crust.
         const drift = sin(time.mul(0.17).add(up.mul(0.4))).mul(0.06)
-        const seam = float(1).sub(smoothstep(0.03, 0.13, grit.add(mid.mul(0.5)).add(drift).abs().sub(mix(heat.mul(0.1), heat.mul(0.28).sub(0.1), lava)))).toVar()
+        const seam = float(1).sub(smoothstep(0.03, 0.13, grit.add(mid.mul(0.5)).add(drift).abs().sub(mix(heat.mul(0.1), heat.mul(0.28).sub(0.1), lava)).sub(pixel.mul(0.6)))).toVar()
         const floor: Signal = mix(tint(RIFT.ember).mul(0.12), mix(tint(RIFT.molten), tint(RIFT.core), smoothstep(0.5, 1, heat)).mul(1.5), seam)
         // The walls: rock going in, black at the top and dull red further down, lit from below. How far down the eye's
         // ray meets the wall is how far in from the lip it started, against how far it slips.
@@ -163,12 +164,11 @@ export function volcanicRifts(
         out.w.mulAssign(float(1).sub(lip.mul(thin).mul(0.93)))
         const rim = lip.sub(open).max(0).mul(float(1).sub(smoothstep(0.15, 0.5, halfWidth))).mul(0.22)
         // Its light on the rock beside it: it runs out to nothing by itself, a few metres from a wide part and well
-        // inside the field's reach, and falls on rock turned towards the crack, so that a corner of the rock ends it
-        // and not a texel. None by day.
+        // inside the field's reach. None by day.
         const day = daylight().toVar()
         const out1 = d.sub(halfWidth).max(0).div(halfWidth.mul(4).add(3)).oneMinus().max(0)
         const spill: Signal = out1.mul(out1).mul(smoothstep(0.25, 1, halfWidth)).mul(open.oneMinus())
-          .mul(normal.xz.dot(toLine).mul(2).add(0.6).clamp(0, 1)).mul(day.oneMinus()).mul(0.08)
+          .mul(day.oneMinus()).mul(0.08)
         const breath = sin(time.mul(0.5).add(up.mul(0.05))).mul(0.07).add(0.93)
         // By day a dark seam with a hint of heat, never neon.
         out.xyz.assign(fire.mul(open).mul(mix(float(1), float(0.22), day)).add(tint(RIFT.molten).mul(spill.add(rim))).mul(thin).mul(heat.mul(0.6).add(0.55)).mul(breath))
