@@ -22,7 +22,10 @@ export function geckoVisit({ data, grove, sampler }: WorldFaunaContext) {
     const site = (live ?? early)?.find(s=>s.kind==='reef')
     if (!site) return
     const {x,y,z} = site
-    return { x,y,z,hx:0,hz:1,tall:.62,keep:6.8,lensUp:2.55,lensDistance:5.25,
+    // Look between two tails towards the three singers on the far arc.
+    // The spot search still rejects occupied or submerged camera positions.
+    const face = { hx:Math.sin(.19), hz:Math.cos(.19) }
+    return { x,y,z,...face,best:face,aside:[0,.24,-.24],tall:.62,keep:6.8,lensUp:2.16,lensDistance:4.22,
       fixedLens:true,within:8,about:()=>({home:x,hour:22,parkAcross:true,way:[{x,z}]}) }
   }
 }

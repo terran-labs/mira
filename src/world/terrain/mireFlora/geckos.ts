@@ -1,5 +1,6 @@
 import type { Game } from '../../../core/Game'
 import { resolvedQualityProfile } from '../../../core/quality'
+import { LOD_REFERENCE_FOV, lodViewFactor } from '../../lod/lodTransitions'
 import { faunaRange } from '../../../../shared/faunaParams'
 import { bandSeat, bandSize, coat, fanCount } from './geckoCompany'
 import { neutral } from './geckoPoses'
@@ -183,7 +184,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
   const base = new T.Vector3(), parent = new T.Matrix4(), gaze = new T.Vector3()
   const bounds = new T.Sphere(), accent = new T.Color()
   let shown: ReturnType<typeof concert.clock> | undefined
-  let used = 0
+  let used = 0, zoom = 1
   function faceVehicle(turn: number, visitor: typeof residents[number]['close']) {
     if (!visitor) return turn
     base.setFromMatrixPosition(root)
@@ -201,9 +202,9 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
     body.userData.fade = fade
     body.userData.afloat = solo
     root.decompose(body.position, body.quaternion, body.scale)
-    const d = Math.hypot(eye.x-body.position.x,eye.y-body.position.y,eye.z-body.position.z)/body.scale.x
-    const near = fan ? (mobile ? 2.65 : 4.3) : (mobile ? 3.5 : 6)
-    body.userData.level = d < near ? 0 : d < (fan && mobile ? 7.5 : 10) ? 1 : 2
+    const d = Math.hypot(eye.x-body.position.x,eye.y-body.position.y,eye.z-body.position.z)*zoom/body.scale.x
+    body.userData.level = d < (mobile ? 3.5 : 6) ? 0 : d < 10 ? 1 : 2
+    body.userData.iris = i
     const role = roles[i], hit = solo || fan ? 0 : beat[role]
     const singer = !solo && isBelly(role)
     const fill = singer ? beat.belly[role] : 0
@@ -322,10 +323,11 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
       yield* batch.warmMeshes(_camera)
       yield toes.mesh
     },
-    update(dt: number, eye: Vec3Like, small: boolean, target = eye, frustum?: T.Frustum) {
+    update(dt: number, eye: Vec3Like, small: boolean, target = eye, frustum?: T.Frustum, arriving = false) {
       if (!remaining.done && game?.worldInView) void remaining.sliced(2)
       if (!bodies.done || !cast.length) return
       used = 0
+      zoom = lodViewFactor(game?.camera?.fov ?? LOD_REFERENCE_FOV)
       for (const actor of cast) actor.root.visible = false
       if (!shown || !game?.isPaused) shown = concert.clock()
       const { seconds, cheering } = shown
@@ -423,7 +425,9 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
         perform(Math.floor(phase)%roles.length,beat,t,faceVehicle(turn,resident.close),resident.welcome,feet,c.dart,true,eye,fade)
       }
       wildlife.contact(dt, seconds)
-      batch.sync()
+      // The covered link poses this bank before the camera leaves spawn.
+      // Only a live camera knows which bank is beyond its horizon.
+      batch.sync(!arriving)
       lightBank(cast.length,stage,moss.centres,moss.wave.value)
       footShadows()
     },

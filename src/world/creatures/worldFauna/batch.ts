@@ -431,12 +431,12 @@ export class FaunaBatch {
    * driver's seat that is most of them past about 100 m, and nothing on a round world is culled by the view.
    * A family says each frame which of its animals are near enough, then calls this.
    */
-  sync(): void {
+  sync(cullHorizon = true): void {
     const at = this.top?.position
     this.shade?.begin()
     for (let n = 0; n < this.animals.length; n++) {
       const animal = this.animals[n], root = animal.root, p = root.position
-      if (at && root.visible && overHorizon(at.x + p.x, at.z + p.z, HORIZON_ROOM, at.y + p.y + HORIZON_ROOM)) root.visible = false
+      if (cullHorizon && at && root.visible && overHorizon(at.x + p.x, at.z + p.z, HORIZON_ROOM, at.y + p.y + HORIZON_ROOM)) root.visible = false
       this.shade?.lay(n, root, at?.x ?? 0, at?.z ?? 0)
       const shown = animal.root.visible, level = animal.root.userData.level ?? 0
       for (let i = 0; i < animal.meshes.length; i++) {

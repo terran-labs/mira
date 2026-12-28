@@ -91,20 +91,28 @@ it('anchors climbers to actual plants and cave rock and makes every band searcha
   const [first,second] = stages
   Object.assign(first.site,{x:second.site.x+12,y:second.site.y,z:second.site.z})
   const { concert, cast } = grove.geckos
-  let seconds = song.notes.find(h=>h.role==='low')!.at
+  const opening = song.notes.find(h=>h.role==='low')!.at
+  let seconds = opening + 2*song.step
   concert.clock = () => ({seconds,cheering:false})
+  // The singer takes a solo over the throat pulse. Resuming must give
+  // the same whole pose as arriving at that instant without a pause.
+  const pose = () => [cast[0].sac.scale.x, cast[0].chest.rotation.z,
+    cast[0].root.position.x, cast[0].root.position.z, cast[roles.length].chest.rotation.z]
+  grove.geckos.update(.016,second.site,true)
+  const uninterrupted = pose()
+  seconds = opening
   grove.geckos.update(.016,second.site,true)
   expect(first.pads.visible).toBe(false)
   expect(second.pads.visible).toBe(true)
-  const downbeat = cast[0].sac.scale.x
+  const downbeat = pose()
+  expect(uninterrupted).not.toEqual(downbeat)
   game.isPaused = true
   seconds += 2*song.step
   grove.geckos.update(.12,second.site,true)
-  expect(cast[0].sac.scale.x).toBe(downbeat)
+  expect(pose()).toEqual(downbeat)
   game.isPaused = false
   grove.geckos.update(.016,second.site,true)
-  expect(cast[0].sac.scale.x).toBeCloseTo(performanceAt(pulse(seconds,false),'low',0).throat)
-  expect(cast[0].sac.scale.x).toBeLessThan(downbeat)
+  expect(pose()).toEqual(uninterrupted)
   for (const h of score.filter(h=>isBelly(h.role))) {
     seconds = h.at
     grove.geckos.update(1/30,second.site,true)

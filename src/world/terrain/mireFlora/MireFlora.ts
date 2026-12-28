@@ -1,4 +1,4 @@
-import { nextFrame, runSliced } from '../../../core/sliced'
+import { nextTask, runSliced } from '../../../core/sliced'
 import { Frustum, Matrix4, type Mesh, type PerspectiveCamera, type Scene } from 'three/webgpu'
 import type { Game, System } from '../../../core/Game'
 import type { RAPIER } from '../../../core/physics'
@@ -131,8 +131,8 @@ export class MireFlora implements System {
     const band = this.geckos
     const reef = band?.sites.find(site => site.kind === 'reef')
     if (!band || !reef) return
-    await band.cover(reef, nextFrame)
-    if (band === this.geckos) band.update(0, reef, false)
+    await band.cover(reef, nextTask)
+    if (band === this.geckos) band.update(0, reef, false, reef, undefined, true)
   }
 
   *precompileMeshes(): Iterable<Mesh> {

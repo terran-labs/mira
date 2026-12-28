@@ -55,7 +55,7 @@ export function geckoPalette(mobile: boolean) {
     }
     map.needsUpdate = lens.needsUpdate = true
   }
-  const fur = scenery(new T.MeshStandardNodeMaterial({ name: 'Mire scales', vertexColors: true,
+  const fur = scenery(new T.MeshStandardNodeMaterial({ name: 'Mire scales',
     roughness: .97, bumpMap: mobile ? null : map, bumpScale: .00032 }), mobile)
   useRoughEnvironment(fur)
   const polished = scenery(new T.MeshStandardNodeMaterial({ name: 'Gecko eyes', vertexColors: true, roughness: .16 }), mobile)
@@ -80,8 +80,16 @@ export function geckoPalette(mobile: boolean) {
   const lensUV = eye.select(uv().add(vec2(8,0)),uv())
   const closed = uniform(0).onObjectUpdate(({object}) => Number(object?.userData.geckoRoot?.closed ?? 0))
   const lidLine = lensUV.y.sub(.46).sub(lensUV.x.sub(.5).abs().pow(2).mul(.56)).abs()
-  const lid = vec3(.032,.27,.13).mul(smoothstep(.008,.041,lidLine).mul(.94).add(.06))
-  const irisColor = blend(texture(lens,lensUV).rgb,lid,closed)
+  // The clear window and the coloured lid share the same dome on every tier.
+  const tones = [0xffa339,0xffd665,0xe87841,0x6fe1ad].map(hex=>new T.Vector3().fromArray(new T.Color(hex).toArray()))
+  const tone = uniform(tones[0]).onObjectUpdate(({object}) => tones[(object?.userData.geckoRoot?.iris ?? 0)%tones.length])
+  const rim = smoothstep(.309,.351,lensUV.sub(.5).length())
+  const base = texture(lens,lensUV).rgb
+  const rays = base.r.max(base.g)
+  const tint = blend(tone.mul(rays),base,smoothstep(.6,.9,base.b.min(base.r)))
+  const lid = blend(vec3(.019,.34,.122),vec3(.058,.23,.122),smoothstep(3.5,5,dye.x)).mul(dye)
+  const blink = smoothstep(.008,.041,lidLine).mul(.94).add(.06)
+  const irisColor = blend(tint,lid.mul(blink.sub(1).mul(closed).add(1)),rim.max(closed))
   // U measures distance along each loft. Only the trunk reaches this tile.
   // The legs start again at zero, even where the elbows cross the flanks.
   const trunk = uv().x.greaterThan(3).select(1,0)
@@ -90,11 +98,12 @@ export function geckoPalette(mobile: boolean) {
   // Dye only the jade stripes. Cream bellies, eyes and lanterns keep their own colour.
   const stripe = smoothstep(.05,.28,pigment.g.sub(pigment.r))
   const skin = coat.mul(blend(vec3(1),dye,stripe)).mul(lip.mul(.74).add(nostril.mul(.93)).oneMinus())
-  // The lit coat multiplies the dye by the very low red channel of jade.
-  // Compensate there only, leaving both cream and reflected light alone.
+  // Jade has almost no red. On warm coats take the stripe brightness
+  // from green instead. Never amplify red at the edge of the cream belly.
   const copper = smoothstep(3.5,5,dye.x).mul(stripe)
-  const sun = skin.mul(blend(vec3(1),vec3(4.8,.74,1),copper))
-  fur.colorNode = eye.select(irisColor,sun.mul(stretch.mul(.65).add(1)))
+  const dyed = vec3(pigment.g.mul(.17),pigment.g.mul(.68),pigment.b).mul(skin)
+  const albedo = blend(pigment.mul(skin),dyed,copper).mul(stretch.mul(.65).add(1))
+  fur.colorNode = eye.select(irisColor,albedo.min(.82))
   // Radiance fades to zero before the pouch meets the jaw. Scales cast tiny shadows across it.
   const radial = p.x.sub(.35).div(.151).abs().pow(2).add(p.z.div(.143).abs().pow(2))
   const pouch = smoothstep(.01,1,radial).oneMinus().mul(smoothstep(.14,.24,p.y).oneMinus())
@@ -103,7 +112,7 @@ export function geckoPalette(mobile: boolean) {
     .mul(smoothstep(.065,.16,p.y).oneMinus())
   const warm = vec3(1,.48,.12).mul(flash).mul(scales.r.pow(2)).mul(.36)
   const moss = mossLight()
-  const day = warm.add(voice.xyz.mul(pouch).mul(scales.r.pow(2)).mul(voice.w.min(1).mul(1.38).add(.11)))
+  const day = warm.add(voice.xyz.mul(pouch).mul(scales.r.pow(2)).mul(voice.w.min(1).mul(1.38).add(.11))).mul(.24)
   // Reflect from the patterned skin, leaving the mouth crease dark. The
   // amber spreads up the sides instead of outlining the underside.
   // Voices normally occupy [0,1]. The shared phrase lifts only the
@@ -118,7 +127,7 @@ export function geckoPalette(mobile: boolean) {
   // Reflect the moss in the iris and retain one wet point on the cornea.
   const fleck = smoothstep(.028,.083,lensUV.sub(vec2(.577,.633)).length()).oneMinus()
   const catchlight = vec3(fleck.mul(1.08).mul(hotExposureNode()).mul(moss.night).mul(closed.oneMinus()))
-  const reflection = moss.light.mul(irisColor.r.mul(.44).add(irisColor.g.mul(.12))).add(catchlight)
+  const reflection = moss.light.mul(blend(base.r.mul(.44).add(base.g.mul(.12)),irisColor.g.mul(.26),rim.max(closed))).add(catchlight)
   const cornea = irisColor.mul(.35).mul(moss.night.oneMinus()).add(reflection)
   fur.emissiveNode = eye.select(cornea,day.mul(moss.night.oneMinus()).add(wash).add(soloLight.mul(moss.night)).add(bellyLight.mul(moss.night)))
   polished.emissiveNode = reflection
@@ -141,8 +150,17 @@ const profile = [
   [.435,.295,0,.106,.21],[.51,.298,0,.099,.194],[.57,.298,0,.09,.164],
   [.665,.292,0,.077,.126],[.722,.29,0,.067,.109],[.758,.29,0,.057,.085],[.776,.286,0,.042,.059],[.783,.278,0,.022,.034],[.784,.262,0,0],
 ]
+// The far loft retains alternate sections. Subdivide just the curling end
+// so it keeps every bend and the other tiers get a smooth arc between bones.
+const outline = profile.flatMap((b,i) => {
+  if (i>=8) return [b]
+  const a=profile[Math.max(0,i-1)], c=profile[i+1], d=profile[i+2]
+  return [b,b.map((v,k)=>(9*(v+c[k])-a[k]-d[k])/16)]
+})
 const dorsal = color(0x24ad68), jade = color(0x04564e), sea = color(0x64ffd7), cream = color(0xecffbb)
 const paint: Paint = (p, top, flank, t) => {
+  const row = t*(outline.length-1)
+  t = (row<16 ? row*.5 : row-8)/(profile.length-1)
   const band = Math.sin(t * 59 + 1.4 * flank + .62 * Math.sin(8*flank))
   const skin = mix(jade, dorsal, .5 + .42 * band + .18 * top)
   const stripe = Math.abs(top - .45 - .14 * Math.sin(t * 38))
@@ -196,7 +214,7 @@ export function* sculptGecko(ctx: Coat) {
     },
   }
   const skin = new Sculpt(ctx, root, 'Gecko skin',false,body)
-  skin.loft(profile, paint, { rings: 33, nearRings: ctx.mobile ? 34 : 36, farRings: 8, steps: 3, grain: 1.8, fixedUp: [0,1,0], sockets: legs.map(l => l.socket) })
+  skin.loft(outline, paint, { rings: 33, nearRings: ctx.mobile ? 34 : 36, farRings: 10, steps: 3, grain: 1.8, fixedUp: [0,1,0], sockets: legs.map(l => l.socket) })
   for (const { socket, side: s, end: e, x, shoulder, elbow, foot } of legs) {
     yield
     skin.over(strand(root,shoulder,[
@@ -222,9 +240,12 @@ export function* sculptGecko(ctx: Coat) {
   // A folded hibiscus petal. It folds back inside the mouth between visits.
   const petal = joint(skull,'petal',.39,-.037)
   skin.over(fixed(root,petal))
-  skin.loft([[.74,.255,0,0],[.81,.26,0,.016,.038],[.94,.29,0,.026,.136],
-    [1.025,.327,0,.021,.115],[1.1,.365,0,0]],0xff6686,
-    {rings:8,steps:2,fixedUp:[0,1,0]})
+  const rose = color(0xec426a), blush = color(0xffb2ac)
+  skin.loft([[.74,.255,0,0],[.81,.258,0,.011,.03],[.865,.26,.005,.013,.068],
+    [.915,.27,.011,.014,.106],[.965,.294,.019,.015,.127],[1.01,.332,.028,.014,.135],
+    [1.04,.379,.04,.012,.118],[1.043,.413,.052,.01,.084],[1.023,.437,.069,0]],
+    (_,top,side,t)=>mix(rose,blush,.17+.29*t+.25*side*side+.12*top),
+    {rings:12,farRings:8,steps:2,fixedUp:[0,1,0]})
   const head = fixed(root,skull)
   const eyes = new Sculpt(ctx, root, 'Iris and pupil', true,head)
   for (const s of sides) {
@@ -240,6 +261,12 @@ export function* sculptGecko(ctx: Coat) {
     const round = new V(), before = new V()
     for (let i=0;i<p.count;i++) {
       const x = p.getX(i), y = p.getY(i), z = Math.abs(p.getZ(i))
+      // Roll up the margins of the petal, leaving the middle vein low.
+      if (x > .79) {
+        const across = p.getZ(i)-.04*smooth(x,.81,1.04)
+        p.setY(i,y+2.35*across*across)
+        continue
+      }
       // Project the rounded nose onto a plane so the scales do not converge on the pole.
       if (x > .665 && x < .79) {
         uv.setXY(i, 4 + p.getZ(i)*5, 4 + y*5)

@@ -1273,7 +1273,8 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
     if (!across || !spot.pose) return spot.heading
     const dx = spot.pose.x-spot.x, dz = spot.pose.z-spot.z
     const side = dx*Math.cos(spot.heading)-dz*Math.sin(spot.heading)
-    return spot.heading + (side>0 ? 1 : -1)*Math.PI/2
+    // Aim the beam a little outside the tangent, away from the dancers.
+    return spot.heading + (side>0 ? 1 : -1)*(Math.PI/2+.38)
   }
   const reply = (at: Place, spot: MeetSpot, note: string, follow?: string, its = about, row = besideStart(spot, at, here.keep ?? MEET_BIG, ground, its, underwater)): MeetStart => ({
     animal: { x: at.x, y: at.y, z: at.z }, home: its?.home ?? home, hour, position: new Vector3(spot.x, spot.y, spot.z), heading: parkHeading(spot,its?.parkAcross), look: spot.look,

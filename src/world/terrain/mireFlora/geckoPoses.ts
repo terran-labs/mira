@@ -60,15 +60,24 @@ export function rear(actor: Body, amount: number, beat: number) {
 }
 
 export function rest(actor: Body, asleep: boolean, beat: number) {
-  actor.hips.position.y = .144+.005*Math.cos(beat*1.8)
+  const height = .144+.005*Math.cos(beat*1.8)
+  const drop = actor.hips.position.y-height
+  actor.hips.position.y = height
   actor.sac.scale.setScalar(.82)
   actor.jaw.rotation.z = 0
-  for (const {foot,elbow} of actor.legs) {
-    elbow.position.y += .014
-    foot.position.y += .016
+  for (const {foot,elbow,end,side} of actor.legs) {
+    const lower = drop+(end>0 ? actor.chest.position.y-.005 : 0)
+    elbow.position.y += lower*.48
+    foot.position.y += lower*.52
+    if (asleep) {
+      elbow.position.z = .068*side
+      foot.position.z = -.028*side
+      foot.position.x = .118*end
+      foot.rotation.y = .5*side*end
+    }
   }
+  actor.chest.position.y = .005
   if (!asleep) {
-    actor.chest.position.y = .005
     actor.neck.rotation.set(0,.15*Math.sin(.34*beat),-.43)
     actor.skull.rotation.set(0,0,.16)
     return
@@ -79,7 +88,7 @@ export function rest(actor: Body, asleep: boolean, beat: number) {
   actor.chest.rotation.y = -1.04
   actor.belly.position.applyAxisAngle(vertical,-.56)
   actor.belly.rotation.y = -.56
-  actor.neck.rotation.set(0,-1.21,-.28)
+  actor.neck.rotation.set(0,-1.21,-.36)
   actor.skull.rotation.set(0,-.27,.04)
   for (const [j,bone] of actor.tail.entries()) bone.rotation.set(0,[.8,.43,.08,.14][j],-.026)
 }

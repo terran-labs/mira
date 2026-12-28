@@ -157,6 +157,7 @@ export function crowdPlayers(moss: Moss, root: T.Matrix4) {
       if (!actor) break
       const body = actor.root
       body.userData.dye.copy(f.colour)
+      body.userData.iris = f.id+index
       actor.neck.rotation.z += .25*nod+.18*welcome+.24*visitor+.14*greet-.18*(1-path.tap)
       actor.skull.rotation.x = (.3*visitor+.17*greet)*Math.sign(cross)
       actor.skull.rotation.z += .14*answer*bob-(f.id===8 ? .26 : 0)
