@@ -103,7 +103,11 @@ function courtView(site:Site):NonNullable<Whereabouts['lensCost']> {
         if (across<rock.radius) worst=Math.max(worst,weight*Math.min(1,(rock.radius-across)/(rock.radius-solid)))
       }
     }
-    return 2.6*worst
+    // From the open edge the bunks frame the family. Out on the
+    // sand the same lens follows the walker, with no preference.
+    const p=looks[0]
+    const onDeck=Math.hypot(p.x-site.x,p.z-site.z)<3.9
+    return 2.6*worst+(onDeck ? 2.4*(1-dx*site.dx-dz*site.dz) : 0)
   }
 }
 
@@ -395,7 +399,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
         family={order:[...order,1,0],offers:away(order[0])===away(order[1]) ? 2 : 1}
       }
       const {order,offers}=(slope ? visit : family)!
-      const ahead=local<rideEnd && Math.abs(t-last)>=.25 ? crew?.preview(local,round) : undefined
+      const ahead=local<rideEnd && Math.abs(t-last)>=.25 ? crew?.preview(local,round,party) : undefined
       const positions=order.map(id=>{
         const a=animals[id], rider=party.find(r=>r.run.id===id)
         const trip=ahead ? ahead.find(r=>r.run.id===id)?.trip : rider?.run.sample(local,round,rider.decision,true)
@@ -419,11 +423,12 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       // family. Leave the slope guide free to show the next turn.
       const side=asleep ? 0 : (site.approach?.side??0)*.42
       const norm=Math.hypot(1,side)
-      const best=slope && !asleep ? undefined : {
+      const onDeck=Math.hypot(positions[which].x-site.x,positions[which].z-site.z)<3.9
+      const best=!onDeck ? undefined : {
         hx:(site.dx-site.dz*side)/norm,hz:(site.dz+site.dx*side)/norm
       }
       return {...positions[which],herd,keep:7,roaming:true,lensCost,best,
-        lensUp:asleep ? .68 : undefined,pinsUp:standingPins(match),about:()=>({
+        lensUp:asleep ? .68 : onDeck ? 1.06 : undefined,pinsUp:standingPins(match),about:()=>({
           home:site.x,hour:slope ? surfHour(site,size,t) : 9,
           way:[site,...positions.slice(offers),...[...Array.from({length:24},(_,i)=>circuit(i*Math.PI/12)),
             ...games.rock.spots,games.rock.ramp.foot].map(p=>world(site,p.u,p.v)),

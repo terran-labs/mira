@@ -94,8 +94,8 @@ export function surfCrew(site:Site,slide:Slide,games:ReturnType<typeof schedule>
   }
   // Before the covered pose has been drawn, a link sees this same
   // separation between carriers. Previewing cannot lift a real leaf.
-  function preview(t:number,round:number) {
-    const samples=at(round).map(r=>({...r,hulls:[],trip:r.run.sample(t,round,r.decision,true)}))
+  function preview(t:number,round:number,party=at(round)) {
+    const samples=party.map(r=>({...r,hulls:[],trip:r.run.sample(t,round,r.decision,true)}))
     makeSpace(samples)
     return samples
   }
