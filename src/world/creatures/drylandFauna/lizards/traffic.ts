@@ -105,6 +105,7 @@ export function inspect(plan:Plan,match:Match,h:Guest,i:number,dry:(u:number,v:n
   m.v+=(path.v-m.v)*interest
   m.heading+=angleDiff(path.heading-m.heading)*place
   m.rest=(m.rest??0)*(1-w)
+  m.scan=(m.scan??0)*(1-w)
   m.speed+=interest*(path.speed-m.speed)
   m.press=answer*within(beat,6.2,13,.7)*(.5-.5*Math.cos(3.11*(beat-6.2)))
   m.nod+=.43*m.press

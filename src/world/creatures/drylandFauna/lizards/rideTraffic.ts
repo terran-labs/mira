@@ -109,7 +109,10 @@ export function rideTraffic(site:Site,run:Run,size:number,height:(m:Move)=>numbe
   function walk(trip:Trip,cars:readonly WorldPerson[],previous:Move|undefined,dt:number,interrupt:number,t:number) {
     const m=trip.move
     const hulls=footprints(site,cars,size,{u:m.u,v:m.v,y:height(m)})
-    const margin=trip.carried ? run.fan.length*.5+.25 : .68
+    // Make room for the leaf before the paws close on it. At the
+    // lift it is beside the body, only later centred over the crest.
+    const reach=run.fan.length*.5+.25+.18*(1-trip.handling.hold)*(1-trip.handling.ride)
+    const margin=.68+(reach-.68)*ease((t-run.pick+1.5)/1.5)*ease((run.release+3.5-t)/1.5)
     if (trip.handling.hold>0) {
       for (const car of hulls) {
         walkRound(run,m,car,margin,ease(trip.handling.hold))

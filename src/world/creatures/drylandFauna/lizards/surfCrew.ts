@@ -87,10 +87,17 @@ export function surfCrew(site:Site,slide:Slide,games:ReturnType<typeof schedule>
   function pose(t:number,round:number,cars:readonly WorldPerson[],dt:number,previous:readonly {drawn?:Move}[]) {
     for (const r of riders) {
       r.trip=r.run.sample(t,round,r.decision)
-      // Before pickup the court still handles visitors and their cars.
-      if (r.trip && t>=r.run.pick) r.hulls=r.traffic.walk(r.trip,cars,previous[r.run.id]?.drawn,dt,r.decision,t)
+      // Reserve shoulder room while the rider crouches to lift the leaf.
+      if (r.trip && t>=r.run.pick-1.5) r.hulls=r.traffic.walk(r.trip,cars,previous[r.run.id]?.drawn,dt,r.decision,t)
     }
     if (riders[0]?.trip) makeSpace(riders)
+  }
+  // Before the covered pose has been drawn, a link sees this same
+  // separation between carriers. Previewing cannot lift a real leaf.
+  function preview(t:number,round:number) {
+    const samples=at(round).map(r=>({...r,hulls:[],trip:r.run.sample(t,round,r.decision,true)}))
+    makeSpace(samples)
+    return samples
   }
   function take({round,chosen}:{round:number;chosen:Rider[]}) {
     cycle=round
@@ -129,9 +136,9 @@ export function surfCrew(site:Site,slide:Slide,games:ReturnType<typeof schedule>
   function at(round:number) {
     if (!games.canSurf(round)) return []
     if (cycle===round && enabled) return riders
-    if (ready?.round===round) return ready.chosen
+    if (ready?.round===round && ready.chosen.length) return ready.chosen
     if (forecast?.round!==round) forecast=drain(choose(round))
     return forecast.chosen
   }
-  return {prepare,clock,pose,at,get riders(){return riders}}
+  return {prepare,clock,pose,at,preview,get riders(){return riders}}
 }

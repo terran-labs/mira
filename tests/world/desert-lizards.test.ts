@@ -20,7 +20,7 @@ import { drain } from '../../src/core/sliced'
 import type { Game, System } from '../../src/core/Game'
 import { LIZARDS } from '../../src/world/creatures/drylandFauna/lizards'
 import { square, matchbook, winner, contact, turnSeconds } from '../../src/world/creatures/drylandFauna/lizards/board'
-import { play, schedule } from '../../src/world/creatures/drylandFauna/lizards/games'
+import { play, schedule, warmUp } from '../../src/world/creatures/drylandFauna/lizards/games'
 import { paddleStands } from '../../src/world/creatures/drylandFauna/lizards/grove'
 import { territories } from '../../src/world/creatures/drylandFauna/lizards/habitat'
 import { angleDiff, lap, track, newPose, stand, type Move } from '../../src/world/creatures/drylandFauna/lizards/motion'
@@ -59,13 +59,15 @@ describe('Desert lizards',()=>{
         }
         expect(home.canSurf(Math.floor(t/period))).toBe(false)
       }
-      for (const hour of [9,12]) {
+      for (const hour of [9,11,12,13]) {
         sunTimeOfDay.value=hour
         const day=play(home,50)
         expect(new Set(day.moves.map(m=>m.u+','+m.v)).size).toBe(4)
-        const free=home.rock.spots.filter(p=>home.rock.lit(p,day.light)===(hour===9))
-        const best=day.moves.filter(m=>home.rock.lit(m,day.light)===(hour===9))
-        expect(best.length).toBe(Math.min(4,free.length))
+        const lit=day.moves.filter(m=>home.rock.lit(m,day.light))
+        if (hour===12) {
+          expect(lit).toHaveLength(2)
+          for (const side of [-1,1]) expect(lit.some(m=>m.u>0 && side*m.v>0)).toBe(true)
+        } else expect(lit.length).toBe(Math.min(4,home.rock.spots.filter(p=>home.rock.lit(p,day.light)).length))
         expect(day.beds).toEqual([0,0,0,0])
       }
       sunDayLength.value=1200
@@ -115,7 +117,7 @@ describe('Desert lizards',()=>{
     camera.position.set(0,1000,0)
     let cover!:System
     const game={scene,camera,worldInView:false,add:(s:System)=>{cover=s}} as unknown as Game
-    const clock=period*4+105
+    const clock=period*4+122
     setDayClock(()=>clock)
     const system=drain(LIZARDS.create({data,sampler,stillWater,liquidHeightAt:stillWater,game}))
     try {
@@ -214,6 +216,23 @@ describe('Desert lizards',()=>{
       expect(animals[0].p.tilt).toBeGreaterThan(.16)
       const height=(name:string)=>root.getObjectByName(name).getWorldPosition(new T.Vector3()).y-root.position.y
       root.visible=true
+      // The steps need different silhouettes even with the same clock
+      // for breathing. No head bob can substitute for moving the hips.
+      function outline(t:number) {
+        const p=newPose()
+        stand(p,site,warmUp(games.rest(50,0),t,0),0,()=>1,()=>-1)
+        rig.pose(p)
+        scene.updateMatrixWorld(true)
+        const toe=root.getObjectByName('left fore paw')!.getWorldPosition(new T.Vector3())
+        root.worldToLocal(toe)
+        return {head:height('head'),hips:height('hips'),paw:toe.x}
+      }
+      const low=outline(-1), long=outline(2), tall=outline(6), high=outline(11.5)
+      expect(long.paw).toBeGreaterThan(low.paw)
+      expect(long.hips).toBeGreaterThan(long.head)
+      expect(tall.head).toBeGreaterThan(2*low.head)
+      expect(high.hips).toBeGreaterThan(low.hips)
+      expect(high.head).toBeGreaterThan(low.head)
       for (const phase of [0,Math.PI]) {
         rig.pose({...newPose(),wet:true,rise:1,pitch:1.04,run:1,phase})
         scene.updateMatrixWorld(true)
@@ -596,7 +615,7 @@ describe('Desert lizards',()=>{
 
   it('rears up over a pool, working alternate feet at the waterline, then lands',()=>{
     const p=newPose(), strikes:number[]=[]
-    const begin=runStart+(games.round(0).around ? period : 0)
+    const begin=runStart
     let dry=false,wet=false
     for (let i=0;i<=chaseSeconds*60;i++) {
       const t=begin+i/60, match=play(games,t), move=match.moves[match.runner]

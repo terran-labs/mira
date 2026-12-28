@@ -5,7 +5,7 @@ import type { Game, System } from '../../src/core/Game'
 import { flashSwitches } from '../../src/core/flashSwitches'
 import { drain } from '../../src/core/sliced'
 import { setWorldPeople } from '../../src/world/people'
-import { sunTimeOfDay } from '../../src/world/sky/skyParams'
+import { sunDayEpoch, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { sunDayLength } from '../../src/world/sky/dayParams'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { MEET_LATER, MEET_NEAREST, meetReply, meetThrough, memberOf, type Whereabouts } from '../../src/world/creatures/meet'
@@ -21,7 +21,7 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { faunaGround } from '../../src/world/terrain/faunaGround'
 import { LIZARDS, surfVisit } from '../../src/world/creatures/drylandFauna/lizards'
 import { rack } from '../../src/world/creatures/drylandFauna/lizards/bowling'
-import { schedule, period, tagRound, outings } from '../../src/world/creatures/drylandFauna/lizards/games'
+import { schedule, period, tagRound, outings, play, leaveEarly, backHome, surfHour } from '../../src/world/creatures/drylandFauna/lizards/games'
 import { paddleStands } from '../../src/world/creatures/drylandFauna/lizards/grove'
 import { territories, world } from '../../src/world/creatures/drylandFauna/lizards/habitat'
 import { paddleGeometry, shedding } from '../../src/world/creatures/drylandFauna/lizards/paddles'
@@ -43,12 +43,18 @@ function slope() {
   const data=sharedTerrain(558900,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
   const sampler=new HeightSampler(data),{stillWater}=faunaGround(sampler,0)
   const ctx={data,sampler,stillWater,liquidHeightAt:stillWater}
-  const {slides}=drain(paddleStands(ctx,drain(territories(ctx))))
+  const sites=drain(territories(ctx))
+  const {slides}=drain(paddleStands(ctx,sites))
   const [site,slide]=[...slides][0]
   const h=(x:number,z:number)=>sampler.heightAt(x,z)
-  const games=schedule(site.seed,site,ctx.data.size,slide.harvest)
+  const games=schedule(site.seed,site,ctx.data.size,slide.harvest,sites.length>1 ? site.seed : undefined)
   const outing=leafOuting(site,slide,games,h,{id:2,carve:slide.reverse ? 1.45 : -1.45,delay:0,again:false})!
   return {ctx,site,slide,h,games,outing}
+}
+
+function fullTrip(games:ReturnType<typeof schedule>) {
+  for(let i=0;i<64;i++) if (games.allOut(i)) return i
+  throw Error('No outing with both guides')
 }
 
 describe('Surfing a fallen paddle leaf',()=>{
@@ -98,9 +104,44 @@ describe('Surfing a fallen paddle leaf',()=>{
     expect({together,watching,secondRun}).toEqual({together:true,watching:true,secondRun:true})
   })
 
+  it('keeps two at home while pairs take turns, with an unhurried walk before every trip',()=>{
+    const {site,slide,games}=slope()
+    const neighbour=schedule(site.seed+1,undefined,undefined,undefined,site.seed)
+    const from=fullTrip(games)
+    let lastGuide=-1, lastLearner=-1
+    for(let cycle=from;cycle<=from+3;cycle++) {
+      const party=surfParty(games,cycle,slide).map(r=>r.id)
+      const at=cycle*period
+      if (cycle===from) {
+        expect(party.length).toBe(4)
+        for (let t=-leaveEarly;t<backHome;t+=2) {
+          expect(play(neighbour,at+t).moves.every(m=>m.stage==='lie')).toBe(true)
+        }
+      } else {
+        expect(party.length).toBe(2)
+        const guide=party.find(i=>i>=2), learner=party.find(i=>i<2)
+        expect(guide).toBeDefined()
+        expect(learner).toBeDefined()
+        expect(guide).not.toBe(lastGuide)
+        expect(learner).not.toBe(lastLearner)
+        lastGuide=guide!
+        lastLearner=learner!
+      }
+      for (const i of party) {
+        const phases=new Map<string,number>()
+        for (let t=-leaveEarly-1;t<0;t+=.25) {
+          const stage=play(games,at+t,party).moves[i].stage!
+          phases.set(stage,(phases.get(stage)??0)+.25)
+        }
+        expect([...phases.keys()]).toEqual(['lie','stretch','look','push','walk'])
+        expect(phases.get('walk')).toBeGreaterThanOrEqual(10)
+      }
+    }
+  })
+
   it('keeps room for all four riders to brake for the driver who cleared the slope',()=>{
     const {site,slide,games,h,ctx}=slope()
-    const round=(3-site.seed%3)%3,base=period*round
+    const round=fullTrip(games),base=period*round
     const crew=surfCrew(site,slide,games,h,ctx.data.size,()=>site.y,new Map())
     drain(crew.prepare(base))
     expect(crew.riders).toHaveLength(games.pack.length)
@@ -151,7 +192,7 @@ describe('Surfing a fallen paddle leaf',()=>{
 
   it('keeps a full leaf length between the four boards from pickup through the last turn and walk back',()=>{
     const {site,slide,games,h,ctx}=slope()
-    const round=(3-site.seed%3)%3
+    const round=fullTrip(games)
     const crew=surfCrew(site,slide,games,h,ctx.data.size,m=>{
       const p=world(site,m.u,m.v)
       return h(p.x,p.z)
@@ -224,7 +265,7 @@ describe('Surfing a fallen paddle leaf',()=>{
     expect(mismatch).toBeLessThan(.001)
     expect(previous!.x).toBeCloseTo(fan.landing.x)
     expect(previous!.z).toBeCloseTo(fan.landing.z)
-    const last=o.sample(end-.0001,0)!.move,next=games.choice(outings).seats[o.id]
+    const last=o.sample(end-.0001,0)!.move,next=games.waiting[o.id]
     expect(last.u).toBeCloseTo(next.u)
     expect(last.v).toBeCloseTo(next.v)
     expect(o.sample(end,0)).toBeUndefined()
@@ -265,7 +306,7 @@ describe('Surfing a fallen paddle leaf',()=>{
 
   it('lifts with both hands, clears the casque and plants both hind paws on the moving blade',()=>{
     const {ctx,site,h,games,slide}=slope()
-    const cycle=(3-site.seed%3)%3
+    const cycle=fullTrip(games)
     const start=cycle*period
     let clock=start
     setDayClock(()=>clock)
@@ -347,8 +388,11 @@ describe('Surfing a fallen paddle leaf',()=>{
       return h(at.x,at.z)
     }
     const middle=o.sweep[o.sweep.length>>1]
-    const walk={u:(o.plant.u+o.base.u)/2,v:(o.plant.v+o.base.v)/2}
-    for (const [where,p] of Object.entries({crest:o.lip,laying:o.sweep[0],lane:middle,foot:o.foot,walk})) {
+    // Halfway to the foot a parked Buggy also clips the run. Back
+    // it out along the fall line to leave only the carrying walk blocked.
+    const approach={u:(o.plant.u+o.base.u)/2,v:(o.plant.v+o.base.v)/2}
+    const walk={u:approach.u-1.2*Math.cos(o.uphill),v:approach.v-1.2*Math.sin(o.uphill)}
+    for (const [where,p] of Object.entries({crest:o.lip,laying:o.sweep[0],lane:middle,foot:o.foot,approach,walk,nearPlant:{u:o.plant.u*.7+o.base.u*.3,v:o.plant.v*.7+o.base.v*.3}})) {
       const car={id:2,...world(site,p.u,p.v),y:height(p)+.6,beam:1,long:1.86,radius:2.18,
         heading:-Math.atan2(site.dz,site.dx)-o.uphill+Math.PI/2}
       const traffic=rideTraffic(site,o,ctx.data.size,height)
@@ -378,8 +422,9 @@ describe('Surfing a fallen paddle leaf',()=>{
       expect(crossings,where).toBe(0)
       expect(jump,where).toBeLessThanOrEqual(topSpeed/30+.001)
       expect(boardJump,where).toBeLessThan(o.fan.length*.2)
-      expect(riding,where).toBe(where==='walk')
-      if (where!=='walk') expect(waited,where).toBe(true)
+      const clear=where==='walk' || where==='nearPlant'
+      expect(riding,where).toBe(clear)
+      if (!clear) expect(waited,where).toBe(true)
     }
   })
 
@@ -488,7 +533,7 @@ describe('Surfing a fallen paddle leaf',()=>{
   it.each(['pad','visit','reload'])('prepares the family the visitor will see before the camera moves (%s)',async start=>{
     const {ctx,site}=slope()
     const previous=flashSwitches.meet
-    const clock=1798420346.747 // The throw at the end of the first phone visit.
+    const clock=1798420346.747 // Between pickup and the crest.
     setDayClock(()=>clock)
     const scene=new T.Scene(),camera=new T.PerspectiveCamera()
     camera.position.set(site.x+Math.min(1000,ctx.data.size*.4),site.y+1,site.z)
@@ -586,9 +631,31 @@ describe('Surfing a fallen paddle leaf',()=>{
     }
   })
 
+  it('opens a fresh visit with daylight for the whole next trip, including the walk home',()=>{
+    const {ctx,site,games,slide,h}=slope()
+    const saved=sunDayEpoch.value
+    try {
+      sunDayLength.value=720
+      const crew=surfCrew(site,slide,games,h,ctx.data.size,()=>0,new Map())
+      for(const local of [0,31,45,46,80,141,234,period-1]) {
+        const t=period*3000000+local
+        sunDayEpoch.value=t
+        sunTimeOfDay.value=surfHour(site,ctx.data.size,t)
+        const guide=surfVisit(games.pack,crew.at,t).order[0]
+        const cycle=Math.floor(t/period)
+        const waits=[cycle,cycle+1].flatMap(n=>crew.at(n).flatMap(({run})=>{
+          if (run.id!==guide || n*period+run.stop+run.repeat<=t) return []
+          const launch=run.launch+(n*period+run.stop<=t ? run.repeat : 0)
+          return [Math.max(0,n*period+launch-t)]
+        }))
+        expect(Math.min(...waits),'guide at '+local).toBeLessThanOrEqual(300)
+      }
+    } finally { sunDayEpoch.value=saved }
+  })
+
   it('frames a rider on the public slope and cannot mistake the court link for the ride',()=>{
     const {ctx,site,h,games,slide}=slope()
-    const round=(3-site.seed%3)%3
+    const round=fullTrip(games)
     const rust=surfParty(games,round,slide).find(a=>a.id===2)!
     const run=leafOuting(site,slide,games,h,rust)!
     const other=leafOuting(site,slide,games,h,surfParty(games,round,slide).find(a=>a.id===3)!)!
@@ -604,6 +671,8 @@ describe('Surfing a fallen paddle leaf',()=>{
       const ask=(t:number,who='lizard-surf'):Whereabouts|undefined=>system.whereabouts?.(who,t)
       const crew=scene.getObjectByName('Desert Lizards')!.userData.fauna.groups.find((g:{crew:unknown})=>g.crew)
       const here=ask(clock)!
+      const home=ask(clock,'desert-lizard')!
+      expect(Math.hypot(home.x-site.x,home.z-site.z)).toBeGreaterThan(7)
       expect(here.herd).toHaveLength(1)
       const reserved=here.about!().way
       for (const name of ['lizard-surf:2','lizard-surf:3']) {
@@ -637,7 +706,7 @@ describe('Surfing a fallen paddle leaf',()=>{
   })
 
   it('follows the same four names across a change of riders and a round with no ride',()=>{
-    const {ctx,site}=slope()
+    const {ctx,site,games}=slope()
     const scene=new T.Scene(),camera=new T.PerspectiveCamera()
     camera.position.set(site.x,site.y+1,site.z)
     setDayClock(()=>0)
@@ -646,7 +715,7 @@ describe('Surfing a fallen paddle leaf',()=>{
       const groups=scene.getObjectByName('Desert Lizards')!.userData.fauna.groups
       const crew:ReturnType<typeof surfCrew>=groups.find((g:{crew:unknown})=>g.crew).crew
       const party=crew.at
-      const full=(3-site.seed%3)%3
+      const full=fullTrip(games)
       // Simulate a slope that cannot support the invited pair next time.
       crew.at=round=>round===full+1 ? [] : party(round)
       for (let i=0;i<4;i++) {

@@ -28,7 +28,7 @@ export function track(metres: number) {
 
 export function newPose() {
   return { x:0,y:0,z:0, yaw:0,slopeX:0,slopeZ:0, wet:false,phase:0,restPhase:0,run:0,
-    rise:0,lean:0,pitch:0,bob:0,blink:1,tilt:0,glance:0,joy:0,speed:0,beat:-1, onStone:false,rest:0,stretch:0,press:0,curl:0,flick:0,peek:0,climb:0,bed:0 }
+    rise:0,lean:0,pitch:0,bob:0,blink:1,tilt:0,glance:0,joy:0,speed:0,beat:-1, onStone:false,rest:0,stretch:0,scan:0,press:0,curl:0,flick:0,peek:0,climb:0,bed:0 }
 }
 export type Pose = ReturnType<typeof newPose>
 export interface Move {
@@ -38,7 +38,7 @@ export interface Move {
   pace?:number
   h?:number; bed?:number
   stage?:'sleep'|'climb'|'lie'|'stretch'|'look'|'push'|'walk'|'run'|'shake'|'cool'|'play'|'fetch'
-  rest?:number; stretch?:number; press?:number; curl?:number; flick?:number; peek?:number; climb?:number
+  rest?:number; stretch?:number; scan?:number; press?:number; curl?:number; flick?:number; peek?:number; climb?:number
   /** Seconds its stride is behind the clock, for the ground its legs showed and it did not cover. */
   lag?:number
 }
@@ -54,6 +54,7 @@ export function stand(p:Pose, site:Site, move:Move, t:number, ground:Ground, wat
   p.x=x; p.z=z; p.y=(floor===undefined ? Math.max(h,w) : site.y+floor)+move.hop
   p.rest=move.rest??0
   p.stretch=move.stretch??0
+  p.scan=move.scan??0
   p.press=move.press??0
   p.curl=move.curl??0
   p.bed=move.bed??0
@@ -95,10 +96,10 @@ export function stand(p:Pose, site:Site, move:Move, t:number, ground:Ground, wat
     rise=Math.max(rise,ease(1-lo))
   }
   p.rise=rise
-  const flat=.035+.082*move.nod+.06*p.run+.15*p.press+.10*p.stretch-.045*p.rest
+  const flat=.035+.082*move.nod+.06*p.run+.13*p.press-.294*p.stretch+.31*p.scan-.045*p.rest
   p.pitch=flat+(1.04-flat)*rise
   p.bob=move.nod*1.55+.26*Math.sin(t*4)*(1-p.rest)+p.joy*Math.sin(24*t)
-    +p.rest*(.25*Math.sin(t*1.62)-1.26)+.9*p.press
+    +p.rest*(.25*Math.sin(t*1.62)-1.26)+1.86*p.press+4.3*p.stretch
   p.blink=t%3.4-1.7
   p.glance=move.look
   p.tilt=move.tilt

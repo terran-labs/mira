@@ -21,8 +21,10 @@ import { slabPlan } from './slabPlan'
 import { slabSolids } from './slab'
 import { type court, courtSteps, courtMaterials, courtStandIns } from './court'
 import { rack } from './bowling'
+import { sunDayEpoch, sunTimeOfDay } from '../../../sky/skyParams'
 import { surfGuide, type Resident } from './company'
-import { extraRun, period, play, schedule, within, type Match } from './games'
+import { backHome, chaseSeconds, circuitStart, courtStart, extraRun, leaveEarly, period,
+  play, restStart, rideEnd, runStart, schedule, surfHour, within, type Match } from './games'
 import { paddleStands } from './grove'
 import { paddleBed } from './paddles'
 import { surfCrew } from './surfCrew'
@@ -147,14 +149,13 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   yield
   // All residents share a shape. Fit it once, before the first one is shown.
   const bounds=Array.from({length:4},()=>({offsetX:0,offsetY:0,rx:0,ry:0,rz:0,radius:0}))
-  let assigned=false
+  const surfHome=sites.find(site=>slides.has(site))
   function group(site:Site) {
     const batch=new FaunaBatch()
     let arena:ReturnType<typeof court>
-    const slide=slides.get(site)
-    const games=schedule(site.seed,site,size,slide?.harvest)
-    const crew=slide && !assigned ? surfCrew(site,slide,games,ground,size,height,paddles.harvest) : undefined
-    if (crew) assigned=true
+    const slide=site===surfHome ? slides.get(site) : undefined
+    const games=schedule(site.seed,site,size,slide?.harvest,sites.length>1 ? surfHome?.seed : undefined)
+    const crew=slide ? surfCrew(site,slide,games,ground,size,height,paddles.harvest) : undefined
     const animals=games.pack.map((self,i)=>{
       const root=joint(top,'Desert lizard '+i)
       const rig=basilisk(root,!!crew)
@@ -255,19 +256,21 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       }
       const guest=visitor(hulls,people)
       const continuous=t>=last && t-last<.2
-      const walkers=crew && local>=period-36 ? crew.at(cycle+1) : riders
+      const walkers=crew && local>=period-leaveEarly ? crew.at(cycle+1) : riders
       const match=play(games,t,walkers?.map(r=>r.run.id))
       if (rev) {
         horn=t
         if (warmedUp(match) && games.fits(t,t+54) && t>=dash+54) {
           // Check the full visit including the walk home. A visitor must
           // never cancel the lift of a leaf or a stone already in play.
-          const next=local+54>=period-35 ? crew?.at(cycle+1) : undefined
+          const end=local+54, plan=games.round(cycle)
           const id=match.curious.find(i=>{
             if (match.moves[i].stage!=='lie') return false
-            if ((local<104 && riders?.some(r=>r.run.id===i)) || next?.some(r=>r.run.id===i)) return false
-            const running=games.round(cycle).runners.includes(i)
-            return local+54<(running ? 108 : 128) || local>(running ? 180 : 205)
+            if (local<backHome && (riders?.length || games.allOut(cycle))) return false
+            if (end>=period-leaveEarly && (crew?.at(cycle+1).length || games.allOut(cycle+1))) return false
+            if (plan.lapTeam.includes(i) && end>=circuitStart-26 && local<circuitStart+chaseSeconds+20) return false
+            if (plan.players.includes(i) && end>=courtStart-26 && local<restStart+11) return false
+            return !plan.runners.includes(i) || end<runStart-26 || local>runStart+chaseSeconds+34
           })
           if (id!==undefined) { dash=t; scout=id }
         }
@@ -310,12 +313,13 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
             move.tilt+=.31*k
             if (warmedUp(match) && (move.stage==='lie' || move.stage==='push')) {
               move.rest=(move.rest??0)*(1-k)
+              move.scan=(move.scan??0)*(1-k)
               move.press=k*(.5-.5*Math.cos((t-horn)*Math.PI*1.2))
               move.nod+=move.press*.48
             } else move.nod+=.42*k
           }
         }
-        if (onFoot) {
+        if (onFoot && (!pickup || local<pickup.pick-1.5)) {
           makeRoom(move,hulls)
           if (continuous && a.drawn) stride(move,a.drawn,t-last,hulls,height)
         }
@@ -364,6 +368,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     // A visitor follows a real rider even between trips, when the slope
     // is empty. Parking must leave room on the run and by the fans.
     let visit:ReturnType<typeof surfVisit>|undefined
+    let visitEpoch=NaN,visitHour=NaN
     let lensCost:Whereabouts['lensCost']
     // Keep each name on one resident for the whole visit. The home
     // link favours a guide still on the rock when a party is away.
@@ -372,17 +377,28 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       if (slope && (!crew || !slide)) return
       const round=Math.floor(t/period), local=t-round*period
       const party=crew?.at(round)??[]
-      const match=play(games,t,(crew && local>=period-36 ? crew.at(round+1) : party).map(r=>r.run.id))
-      if (slope && crew) visit??=surfVisit(games.pack,crew.at,t)
-      else if (!family) {
-        const away=(id:number)=>Number(local<88 && party.some(r=>r.run.id===id))
+      const walkers=crew && local>=period-leaveEarly ? crew.at(round+1) : party
+      const match=play(games,t,walkers.map(r=>r.run.id))
+      if (slope && crew) {
+        // The first question can precede setting local daylight. Settle
+        // on the guide under the cover, then keep that name in play.
+        if (!visit || (game.worldInView===false &&
+          (visitEpoch!==sunDayEpoch.value || visitHour!==sunTimeOfDay.value))) {
+          visitEpoch=sunDayEpoch.value
+          visitHour=sunTimeOfDay.value
+          visit=surfVisit(games.pack,crew.at,t)
+        }
+      } else if (!family) {
+        const away=(id:number)=>Number(((local<backHome || local>=period-leaveEarly) && walkers.some(r=>r.run.id===id))
+          || match.moves[id].stage==='run' || match.moves[id].stage==='fetch')
         const order=[2,3].sort((a,b)=>away(a)-away(b))
         family={order:[...order,1,0],offers:away(order[0])===away(order[1]) ? 2 : 1}
       }
       const {order,offers}=(slope ? visit : family)!
+      const ahead=local<rideEnd && Math.abs(t-last)>=.25 ? crew?.preview(local,round) : undefined
       const positions=order.map(id=>{
         const a=animals[id], rider=party.find(r=>r.run.id===id)
-        const trip=rider?.run.sample(local,round,rider.decision,true)
+        const trip=ahead ? ahead.find(r=>r.run.id===id)?.trip : rider?.run.sample(local,round,rider.decision,true)
         const move=trip?.move??match.moves[id]
         const board=trip?.handling, size=a.self.coat.size
         const tall=(.28+.18*(board?.hold??0)+.055*(board?.ride??0))*size
@@ -399,10 +415,16 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       const herd=positions.slice(0,offers).filter((_,i)=>i!==which)
       lensCost??=courtView(site)
       const asleep=match.beds[order[which]]>.1
-      const best=asleep ? {hx:site.dx,hz:site.dz} : undefined
+      // From the water side the wall and its four bunks frame the
+      // family. Leave the slope guide free to show the next turn.
+      const side=asleep ? 0 : (site.approach?.side??0)*.42
+      const norm=Math.hypot(1,side)
+      const best=slope && !asleep ? undefined : {
+        hx:(site.dx-site.dz*side)/norm,hz:(site.dz+site.dx*side)/norm
+      }
       return {...positions[which],herd,keep:7,roaming:true,lensCost,best,
         lensUp:asleep ? .68 : undefined,pinsUp:standingPins(match),about:()=>({
-          home:site.x,hour:slope ? 16.5 : 9,
+          home:site.x,hour:slope ? surfHour(site,size,t) : 9,
           way:[site,...positions.slice(offers),...[...Array.from({length:24},(_,i)=>circuit(i*Math.PI/12)),
             ...games.rock.spots,games.rock.ramp.foot].map(p=>world(site,p.u,p.v)),
             ...(slide?.plants??[]),...party.flatMap(({run})=>run.sweep.filter((_,i)=>i%8===0)
@@ -415,9 +437,18 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   // The car and eye may still be at the pad when the cover asks for
   // bodies. A solo fallback may even finish placing the car after warmup.
   let arriving:typeof groups[number]|undefined
-  function destination(name?:string) {
+  let homeVisit:typeof arriving
+  function destination(name?:string,t=dayNow()) {
     if (name==='lizard-surf') return groups.find(g=>g.crew)
-    if (name==='desert-lizard' && sites.length) return groups[0]
+    if (name!=='desert-lizard' || !sites.length) return
+    // A late visit can land in the middle of a leaf outing. Select
+    // the occupied slab once and keep following that family.
+    if (!homeVisit) {
+      const round=Math.floor((t+leaveEarly)/period)
+      const away=t<round*period+backHome && groups[0].crew
+      homeVisit=away && groups[1] ? groups[1] : groups[0]
+    }
+    return homeVisit
   }
   // Only the shader inputs need to exist for the covered GPU draw.
   const stage=new LateJob((function*():Generator<SliceStep,void>{
@@ -508,7 +539,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     const slope=memberOf(name,'lizard-surf')
     const which=slope??memberOf(name,'desert-lizard')
     if (which===undefined || which>3) return
-    const home=destination(slope===undefined ? 'desert-lizard' : 'lizard-surf')
+    const home=destination(slope===undefined ? 'desert-lizard' : 'lizard-surf',t)
     if (game.worldInView===false) arriving=home
     return home?.locate(which,t,slope!==undefined)
   }
