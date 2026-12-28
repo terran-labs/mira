@@ -89,8 +89,8 @@ export function causticMapLight(at: N, depth: N, footprint: N, distance: N): N {
   /** One filtered read of one copy at one size: four texels, wrapped inside the copy by hand. */
   const tap = (uv: N, layer: N, level: N): N => {
     const size = float(CAUSTIC_MAP_TEXELS).mul(exp2(level.negate())).toVar()
-    const c = fract(uv).mul(size).sub(0.5).toVar()
-    const i0 = floor(c).toVar(), f = c.sub(i0).toVar()
+    const c: N = fract(uv).mul(size).sub(0.5).toVar()
+    const i0: N = floor(c).toVar(), f: N = c.sub(i0).toVar()
     const x0 = mod(i0.x.add(size), size).add(layer.mul(size)).toVar(), x1 = mod(i0.x.add(size).add(1), size).add(layer.mul(size)).toVar()
     const y0 = mod(i0.y.add(size), size).toVar(), y1 = mod(i0.y.add(size).add(1), size).toVar()
     const at4 = (x: N, y: N): N => map.load(ivec2(int(x), int(y))).level(int(level)).rgb
