@@ -95,33 +95,61 @@ function clearOfWaterAndBuilt(data: TerrainData, x: number, z: number, radius: n
 /** The yard outside the mouth: level this far round its fire, this far round the cars at the end of the lane, and this far along it, m. */
 const YARD_R = 21, ARRIVAL_R = 27, LANE = 58
 const yardWidth = (along: number) => YARD_R + (ARRIVAL_R - YARD_R) * smoothstep(24, 42, along)
+/** The most a yard may stand over the floor of its cave, m. */
+const YARD_OVER = 2
 /** The bank from the level ground to the hillside, m, wider where the yard has to be raised. */
 const yardShoulder = (raise: number) => 14.5 + 1.5 * raise
-/** Ways off the yard, in order round it: how far along the lane, and the bearing from it. */
-const WAYS_OFF = [
-  ...[0, 14, 28, 43].map(along => [along, -90]), ...Array.from({ length: 13 }, (_, k) => [LANE, 15 * k - 90]), ...[43, 28, 14, 0].map(along => [along, 90]),
-].map(([along, turn]) => ({ along, co: Math.cos(turn * Math.PI / 180), si: Math.sin(turn * Math.PI / 180) }))
+
+/**
+ * The ground at a point once a yard is levelled at height `y`, or undefined where the yard does not reach. The one rule for
+ * the levelling itself and for asking beforehand what it would leave.
+ */
+function levelledYard(data: TerrainData, c: CavernPlacement, x: number, z: number, outX: number, outZ: number, y: number, shoulder: number, wx: number, wz: number, road: number, before: number): number | undefined {
+  const vx = wx - x, vz = wz - z
+  const along = Math.max(0, Math.min(LANE, vx * outX + vz * outZ))
+  const dist = Math.hypot(wx - (x + along * outX), wz - (z + along * outZ))
+  const width = yardWidth(along)
+  if (dist >= width + shoulder) return
+  // Never disturb the hillside rock roof over the cave portal or chimney.
+  const portalGuard = smoothstep(c.portal - 6, c.portal - 16, (wx - c.x) * c.dirX + (wz - c.z) * c.dirZ)
+  if (portalGuard <= 0) return
+  // Leave the level road untouched. Finish the blend before the
+  // nearest possible seat or tyre at the edge of the clearing.
+  const roadGuard = smoothstep(10, 15, road)
+  if (roadGuard <= 0) return
+  const w = (1 - smoothstep(width, width + shoulder, dist)) * portalGuard * roadGuard
+  // A level approach hides the fire behind the buggy. Let the drive
+  // rise toward the family, levelling out before the parking circle.
+  const dip = Math.min(2.1, y - SEA_LEVEL - 2) * smoothstep(15, 44, along)
+  return before + (y - dip - before) * w
+}
 
 /**
  * Whether anybody can still drive off a yard once it is level, which is whether they can drive to it. On a steep side it ends
  * in a bank all round: the hillside was reached, the shelf cut into it was not, and the family camped half a kilometre from
- * its own great hall. One Glacial world in twenty did that until 27 December 2026.
+ * its own great hall. One Glacial world in twenty did that until 27 December 2026. Steps as `drivableReach` does, on its nodes.
  */
-function yardOpens(data: TerrainData, land: (x: number, z: number) => number, reach: Reach, x: number, z: number, y: number, raise: number, outX: number, outZ: number): boolean {
-  const shoulder = yardShoulder(raise)
-  let beside = false
-  for (const { along, co, si } of WAYS_OFF) {
-    const width = yardWidth(along), end = width + shoulder + 8, dx = outX * co - outZ * si, dz = outZ * co + outX * si
-    let open = reachable(reach, data.size, x + along * outX + end * dx, z + along * outZ + end * dz), before = y, last = y
-    for (let d = width + 4; open && d <= end; d += 4) {
-      const ground = land(x + along * outX + d * dx, z + along * outZ + d * dz)
-      const h = iceOrLand(ground + (y - ground) * (1 - smoothstep(width, width + shoulder, d)))
-      // Over 8 m, as the flood that decides what can be driven to steps.
-      if (Math.abs(h - before) > .9 * DRIVE_SLOPE * 8) open = false
-      before = last; last = h
+function yardOpens(data: TerrainData, land: (x: number, z: number) => number, reach: Reach, c: CavernPlacement, x: number, z: number, y: number, raise: number, outX: number, outZ: number): boolean {
+  const shoulder = yardShoulder(raise), { step, half } = reach, room = ARRIVAL_R + shoulder + 2 * step
+  const node = (v: number) => Math.floor((v + half) / step)
+  const i0 = node(Math.min(x, x + LANE * outX) - room), j0 = node(Math.min(z, z + LANE * outZ) - room)
+  const across = node(Math.max(x, x + LANE * outX) + room) - i0 + 1, down = node(Math.max(z, z + LANE * outZ) + room) - j0 + 1
+  const heights = new Float32Array(across * down), seen = new Uint8Array(across * down), queue = [(node(z) - j0) * across + node(x) - i0]
+  heights[queue[0]] = y
+  seen[queue[0]] = 1
+  for (let head = 0; head < queue.length; head++) {
+    const k = queue[head], i = k % across, j = (k - i) / across
+    for (let d = 0; d < 4; d++) {
+      const ni = i + (d === 0 ? 1 : d === 1 ? -1 : 0), nj = j + (d === 2 ? 1 : d === 3 ? -1 : 0), m = nj * across + ni
+      if (ni < 0 || nj < 0 || ni >= across || nj >= down || seen[m]) continue
+      const wx = -half + (i0 + ni + .5) * step, wz = -half + (j0 + nj + .5) * step, before = land(wx, wz)
+      const level = levelledYard(data, c, x, z, outX, outZ, y, shoulder, wx, wz, gridRoadDist(data, wx, wz), before), h = iceOrLand(level ?? before)
+      if (Math.abs(h - heights[k]) > DRIVE_SLOPE * step) continue
+      if (level === undefined && reachable(reach, data.size, wx, wz)) return true
+      seen[m] = 1
+      heights[m] = h
+      queue.push(m)
     }
-    if (open && beside) return true // Two ways off side by side: a way for a truck, not a gap.
-    beside = open
   }
   return false
 }
@@ -156,8 +184,9 @@ export function bestWelcomeMeadow(data: TerrainData, sampler: HeightSampler, c: 
       const framing = Number.isFinite(view) ? view : -400 + Math.min(gap.archEdge, gap.monumentEdge) * .1
       let score = access + (meadow.spaceBase ? 8 : 0) + meadow.score + framing - Math.abs(angle) * 3 - delta * .35 - Math.max(0, meadow.nearRise45 - 10)
       if (winner && score <= winner.score) continue
-      // Better a yard with nothing to look at, or a finer search, than one nobody can drive to.
-      if (!yardOpens(data, land, reach, x, z, level, level - Math.max(y, SEA_LEVEL + 4), outX, outZ)) score -= 600
+      // Better a yard with nothing to look at, or a finer search, than one nobody can drive to, or that stands over the cave's
+      // floor: the snow is graded up to a mouth, and down to one it ends at the edge of the cut.
+      if (level > floorAt(c, 0) + FLOOR_LIFT + YARD_OVER || !yardOpens(data, land, reach, c, x, z, level, level - Math.max(y, SEA_LEVEL + 4), outX, outZ)) score -= 600
       if (!winner || score > winner.score) winner = { x, y: Math.max(y, SEA_LEVEL + 4), z, outX, outZ, score }
     }
   }
@@ -357,27 +386,10 @@ function gradeWelcomeTerrace(
     const wz = -half + iz * cell
     for (let ix = ix0; ix <= ix1; ix++) {
       const wx = -half + ix * cell
-      const vx = wx - tx, vz = wz - tz
-      const along = Math.max(0, Math.min(laneLen, vx * outX + vz * outZ))
-      const px = tx + along * outX, pz = tz + along * outZ
-      const dist = Math.hypot(wx - px, wz - pz)
-      const width = yardWidth(along)
-      if (dist >= width + shoulder) continue
-      // Never disturb the hillside rock roof over the cave portal or chimney.
-      const dx = wx - c.x, dz = wz - c.z
-      const portalGuard = smoothstep(c.portal - 6, c.portal - 16, dx * c.dirX + dz * c.dirZ)
-      if (portalGuard <= 0) continue
-      // Leave the level road untouched. Finish the blend before the
-      // nearest possible seat or tyre at the edge of the clearing.
-      const roadGuard = smoothstep(10, 15, data.roadDist[iz * n + ix])
-      if (roadGuard <= 0) continue
-      const w = (1 - smoothstep(width, width + shoulder, dist)) * portalGuard * roadGuard
-      const idx = iz * n + ix
-      const before = data.heights[idx]
-      // A level approach hides the fire behind the buggy. Let the drive
-      // rise toward the family, levelling out before the parking circle.
-      const dip = Math.min(2.1, targetY - SEA_LEVEL - 2) * smoothstep(15, 44, along)
-      data.heights[idx] = before + (targetY - dip - before) * w
+      const idx = iz * n + ix, before = data.heights[idx]
+      const after = levelledYard(data, c, tx, tz, outX, outZ, targetY, shoulder, wx, wz, data.roadDist[idx], before)
+      if (after === undefined) continue
+      data.heights[idx] = after
       save(ix, iz, data.heights[idx])
     }
   }
