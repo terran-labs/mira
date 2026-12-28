@@ -60,6 +60,8 @@ export interface ImpostorVariant {
   upright?: boolean
   /** How far its crown's thin parts open to the sky, 1 for as baked (ConiferVariantDef.open). */
   open?: number
+  /** Metres a spray is long (ConiferVariantDef.twigLength), or the usual length. */
+  twigLength?: number
   /** Block origin in the atlas, in blocks. */
   col: number
   row: number
@@ -582,9 +584,9 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
       const sprays = table.map((_, i) => sprayTile(twigs.tiles[i] ?? 'fir', levels)).map(t => ({ ...t, mean: twigMean(t.mean) }))
       const of = (f: (i: number) => number) => pick(v => f(table.indexOf(v)))
       twigTile!.assign(vec4(of(i => sprays[i].u), of(i => sprays[i].v), of(i => sprays[i].width), of(i => sprays[i].height)))
-      const texels = (levels?.[0]?.width ?? 1024) / (atlas.frame * TWIG_LENGTH * TWIG_GROW)
-      twigAt!.assign(vec4(corner.mul(vec2(halfWidth, radius)).div(TWIG_LENGTH),
-        log2(radius.mul(2 * pictureExtent(atlas.frame)).mul(twigTile!.z).mul(texels).div(across).max(1)), pick(v => v.open ?? 1).mul(allOpen!)))
+      const texels = (levels?.[0]?.width ?? 1024) / (atlas.frame * TWIG_GROW), sprayLength = pick(v => v.twigLength ?? TWIG_LENGTH)
+      twigAt!.assign(vec4(corner.mul(vec2(halfWidth, radius)).div(sprayLength),
+        log2(radius.mul(2 * pictureExtent(atlas.frame)).mul(twigTile!.z).mul(texels).div(sprayLength).div(across).max(1)), pick(v => v.open ?? 1).mul(allOpen!)))
       // Pixels a texel covers up the tree. Twigs are whole from two and gone at one, where the
       // picture's own mips and coverageGain take over.
       const how = smoothstep(1, 2, across).mul(twigStrength!).mul(of(i => twigs.tiles[i] ? 1 : 0))

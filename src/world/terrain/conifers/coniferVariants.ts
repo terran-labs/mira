@@ -28,6 +28,8 @@ export interface ConiferVariantDef {
   fitted?: true
   /** The atlas spray that breaks its distant picture's edge into twigs (TwigEdges, coniferImpostor.ts). */
   twig?: SprayTile
+  /** Metres a spray on its distant picture is long, where the usual length is too coarse for its own (#1498). */
+  twigLength?: number
   /** Light on its distant picture's leaves, 1 for as painted, measured against its own mesh where the two change over (#1498). */
   pictureLight?: number
   /** How far the thin parts of its distant picture open to the sky, 1 for as baked (#1498). A thick clump never opens. */
@@ -74,7 +76,7 @@ export const CONIFER_VARIANTS: readonly ConiferVariantDef[] = [
   { form: 'fir', fitted: true, twig: 'fir', pictureLight: 1.06, seed: 2, stem: FIR_STEM },
   { form: 'old', fitted: true, twig: 'fir', seed: 3, stem: FIR_STEM },
   { form: 'young', fitted: true, twig: 'young', seed: 4, stem: YOUNG_STEM },
-  { form: 'hemlock', fitted: true, twig: 'fir', pictureLight: 0.92, seed: 8, stem: PINE_STEM },
+  { form: 'hemlock', fitted: true, twig: 'fir', pictureLight: 0.92, twigLength: 0.8, seed: 8, stem: PINE_STEM },
   // Bank broadleaves: a small alder and a thicket.
   { form: 'alder', fitted: true, twig: 'alder', stems: 1, seed: 9, stem: ALDER_STEM },
   { form: 'alderShrub', twig: 'alder', seed: 11, stem: ALDER_STEM },

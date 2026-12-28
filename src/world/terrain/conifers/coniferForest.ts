@@ -517,6 +517,7 @@ export class ConiferForest {
         const own = v.farReach || v.meshReach
         if (own > 0) atlas.variants[i].near = own
         atlas.variants[i].open = CONIFER_VARIANTS[i].open
+        atlas.variants[i].twigLength = CONIFER_VARIANTS[i].twigLength
       })
       impostorCache = { key, sprays, variants: this.variants.length, atlas }
     }
