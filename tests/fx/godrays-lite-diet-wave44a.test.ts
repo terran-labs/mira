@@ -123,13 +123,16 @@ describe('Wave 44A Mobile High lite god-ray diet & #699 cloud occlusion parity (
     saved.clear()
   })
 
-  it('compiles every god-ray pass on the lite and full tiers and keeps the sun probe identical on both (#699)', () => {
+  // A computer's sky and a phone's need not be the same one (sky.paintedDeck, #954), so both tiers are built with the same sky
+  // here: the dome's own clouds, then the painted ones.
+  it.each([0, 3])('compiles every god-ray pass on the lite and full tiers and keeps the sun probe identical on both, painted sky %i (#699)', (paintedSky) => {
     // 1. Mobile High `lite` (gfx=3)
     setParam(qualityProfile.def.id, 1)
     for (const [k, v] of Object.entries(presetFor(3, 'mobile'))) if (params.get(k)) setParam(k, v)
     setParam('post.shafts', 0.8)
     setParam('post.shaftRework', 1)
     setParam('post.clouds', 0)
+    setParam('sky.paintedDeck', paintedSky)
     const lite = buildGodRayTier('lite', 3)
 
     // 2. Desktop Cinematic `full` (gfx=4, sky clouds active for matched comparison)
@@ -138,6 +141,7 @@ describe('Wave 44A Mobile High lite god-ray diet & #699 cloud occlusion parity (
     setParam('post.shafts', 0.8)
     setParam('post.shaftRework', 1)
     setParam('post.clouds', 0)
+    setParam('sky.paintedDeck', paintedSky)
     const full = buildGodRayTier('full', 4)
 
     // All 5 passes compile with 0 shaderScopeErrors across WGSL f16, WGSL f32, and GLSL on both tiers.
