@@ -41,9 +41,11 @@ type Journey = ReturnType<typeof journey>
 function toBank(one: Resident, clear: NonNullable<Hall['bank']>) {
   const { pose, member, index } = one
   const radius = coatRadius(index)
-  const caught = !clear(pose.x, pose.z, radius)
-  if (!pose.moving && !caught) return
+  // A sleeve over the edge is no reason to walk into the river.
+  const caught = !clear(pose.x, pose.z, 0)
+  if (!caught && (!pose.moving || !clear(pose.x, pose.z, radius))) return
   let best: CreaturePath | undefined
+  const outward = member.legs.find(leg => !leg.still)
   for (const { path, still } of member.legs) {
     if (still) continue
     let first = -1, closest = .35
@@ -60,6 +62,23 @@ function toBank(one: Resident, clear: NonNullable<Hall['bank']>) {
       if (caught && dry) break
     }
     if (last <= first || !clear(path.x[last], path.z[last], radius)) continue
+    // Keep the file in order. Those approaching the water stop short of
+    // the leader. Those caught in it leave room behind for the next coat.
+    if (caught || last < path.n - 1) {
+      const slot = visitors.indexOf(index)
+      const ahead = path === outward?.path ? slot : visitors.length - 1 - slot
+      const places = caught ? visitors.length - 1 - ahead : ahead
+      const gap = Math.ceil(places * 3.15 / path.ds)
+      if (caught) {
+        for (let k = 0; k < gap && last + 1 < path.n; k++) {
+          if (!clear(path.x[last+1], path.z[last+1], radius + path.ds)) break
+          last++
+        }
+      } else {
+        last -= gap
+        if (last <= first) continue
+      }
+    }
     if (!best || (last-first)*path.ds < best.length) best = trailPart(path, first, last)
   }
   if (!best) return

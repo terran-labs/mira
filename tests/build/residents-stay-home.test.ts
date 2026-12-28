@@ -94,7 +94,7 @@ it.each([5, 9])('walks the Yeti family round a river drawn across their path, on
   expect(crossed, 'rivers across their old round').toBeGreaterThan(1)
 }, 60_000)
 
-it('holds cave visitors on their own bank until the file walks past again after undo', () => {
+it.each(['at the fire', 'on the way home'])('holds cave visitors on their bank when a spring appears %s and reunites them after undo', scene => {
   const plain = world(undefined, 9), ground = new HeightSampler(plain), before = planResidents(plain, ground)
   const { x, z, group } = before.yeti!
   // A spring across the shared snow approach on this world.
@@ -114,17 +114,22 @@ it('holds cave visitors on their own bank until the file walks past again after 
   const old = new Residents(before, ground, plain.size)
   const late = new Residents(cut, after, wet.size)
   let t = group.cycle - group.phase
-  // Change the ground as the first walker comes up to the river.
-  const first = trip.lanes[0].i
+  // The spring covers two seats at dawn. At dusk the same river cuts
+  // across the returning file while all three are still on dry ground.
+  const homeward = scene === 'on the way home'
+  const first = homeward ? trip.lanes.at(-1)!.i : trip.lanes[0].i
+  if (homeward) t += group.members[first].legs.filter(l => !l.still)[1].start
   const bank = cut.hall!.access.bank!
   const approach = () => {
-    for (let j = 0; j < trip.outward * 5; j++, t += .2) {
+    for (let j = 0; j < (homeward ? trip.inward : trip.outward) * 5; j++, t += .2) {
       const spots = positions(old, t), p = old.yeti[first].pose
       if (p.moving && !bank(p.x, p.z, 9)) return spots
     }
     throw new Error('nobody came near the spring')
   }
   let last = approach()
+  const dry = last.map(p => bank(p.x, p.z, 0))
+  expect(dry.filter(Boolean)).toHaveLength(homeward ? 3 : 1)
   const waiting = new Residents(cut, after, wet.size, old.crossing(cut))
   let largestStep = 0
   const advance = (family: Residents) => {
@@ -135,8 +140,15 @@ it('holds cave visitors on their own bank until the file walks past again after 
   }
   for (const p of positions(late, t)) expect(cut.hall!.access.inside(p.x, p.z)).toBe(true)
   for (let j = 0; j < 200; j++) {
+    const previous = last
     advance(waiting)
-    for (const p of last) expect(bank(p.x, p.z, 0)).toBe(true)
+    for (const [i, p] of last.entries()) {
+      // Once clear, never step back in. Even the two flooded seats must
+      // have emptied onto the bank and come to rest before undo.
+      if (dry[i] || j >= 175) expect(bank(p.x, p.z, 0)).toBe(true)
+      dry[i] = bank(p.x, p.z, 0)
+      if (j >= 175) expect(Math.hypot(p.x - previous[i].x, p.z - previous[i].z)).toBeLessThan(.001)
+    }
   }
   const restored = new Residents(before, ground, plain.size, waiting.crossing(before))
   const until = t + group.cycle
