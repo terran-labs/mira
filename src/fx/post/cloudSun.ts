@@ -3,22 +3,27 @@
  * (cloudStrata.ts) and by anything else that lights a cloud:
  *
  *  - The sky's own sun. The drawn sky is graded: its scattered light is raised to ATMO_POWER and scaled to match an
- *    older sky, so it stands for a sun 8 to 23 times the one that lights land and cloud, and no cloud lit by the weaker
- *    one could be as bright as the sky behind it. skySunCurve finds that ratio from the sky's own settings.
+ *    older sky, so at midday it stands for a sun 8 to 15 times the one that lights land and cloud, and no cloud lit by the weaker
+ *    one could be as bright as the sky behind it. skySunCurve finds that ratio from the sky's own settings, for the
+ *    sky seen from the ground, whatever height the camera is at.
  *  - The sunlit ground's light on a cloud's base, in the ground's own colour (cloudGroundLight).
  *
  * Neither touches the land, the shadows clouds cast or the exposure meter.
  */
 import { Color, SRGBColorSpace } from 'three/webgpu'
 import { params } from '../../../shared/params'
-import { skyPlanetaryAtmo } from '../../../shared/previewParams'
-import { curveFactor } from '../../world/curve'
 import {
-  ATMO_DEEP_COLUMN, ATMO_DEEP_GAIN, ATMO_EYE_HEIGHT, ATMO_POWER, atmoLive, atmoMarch, atmoRadius, createAtmoRay, createAtmoState, updateAtmoState,
+  skyMarsBlueLow, skyMarsBlueNoon, skyMarsBlueTightness, skyMarsDustSpread, skyMarsDustWarmth, skyMarsRealism, skyOrbitalTerminator, skyPlanetaryAtmo,
+  skyTerminatorScale, skyTerminatorScaleFrom,
+} from '../../../shared/previewParams'
+import { curveFactor, curveParam, curveRadius } from '../../world/curve'
+import { createDustOptics, marsDustOptics, marsSkyActive, type MarsSkySettings } from '../../world/sky/marsSky'
+import {
+  ATMO_DEEP_COLUMN, ATMO_DEEP_GAIN, ATMO_EYE_HEIGHT, ATMO_POWER, atmoMarch, atmoRadius, createAtmoRay, createAtmoState, updateAtmoState,
 } from '../../world/sky/planetaryAtmo'
 import type { RGB, SkyParams, Vec3 } from '../../world/sky/skyMath'
 import { skyAtmoDensity, skyAtmoHeight } from '../../world/sky/skyParams'
-import { terminatorLive } from '../../world/sky/terminator'
+import { terminatorLive, terminatorSpread } from '../../world/sky/terminator'
 import { paletteFor } from '../../world/terrain/palettes'
 import { SUN_LIFT, layerSunlight } from './cloudLook'
 
@@ -42,8 +47,11 @@ const luma = (r: number, g: number, b: number): number => 0.2126 * r + 0.7152 * 
 const atmo = createAtmoState()
 // Each stretch of air takes the sun over its own ground, so the sum does not hang on where the camera is.
 atmo.local = 1
+// The dust of the sun height being summed, not of the hour in play.
+const dust = atmo.dust = createDustOptics(), mars: MarsSkySettings = { warmth: 1, blueNoon: 0, blueLow: 0, tightness: 0.9, spread: 0.5 }
 const ray = createAtmoRay(), dir: Vec3 = [0, 1, 0], sun: Vec3 = [0, 1, 0], deck: RGB = [0, 0, 0]
-const curve: SkySunCurve = [0, 0, 0, 0], seen = new Array<number>(14).fill(NaN), now = new Array<number>(14).fill(0)
+const curve: SkySunCurve = [0, 0, 0, 0], seen = new Array<number>(18).fill(NaN), now = new Array<number>(18).fill(0)
+let lookParam: { value: unknown } | undefined
 const powered = (v: number): number => ATMO_POWER === 1.5 ? v * Math.sqrt(v) : Math.pow(v, ATMO_POWER)
 
 /** The sky's mean scattered light under the sun `sun`: per unit of sunlight in `sum[0]`, and as it is drawn in `sum[1]`. */
@@ -74,26 +82,38 @@ function skyLight(): void {
  * logarithm from one of SKY_SUN_KEYS to the next (skySunGain adds them up). The ratio is the light the sky is drawn
  * with over the light the clouds' sun would scatter into it, and it eases out as that scattered light does. It is worked
  * out again only when the sky's settings change. All 0 on a world with no air. The array returned is the module's own.
+ *
+ * Nothing here may follow the camera or the hour: the sum is too long for every frame. A climb draws a larger planet
+ * (terrain.flightRadius) and narrows the spread of day and night (sky.terminatorScale), so both are taken as they are on
+ * the ground of a world `worldSize` metres across. Following them cost a climb 1.5 ms a frame on an M3 Ultra (27 December
+ * 2026), nearly all of it the air's table for the new radius, and moved the clouds' sunlight by about 4 percent at most.
  */
-export function skySunCurve(p: SkyParams, intensity: number): SkySunCurve {
+export function skySunCurve(p: SkyParams, intensity: number, worldSize: number): SkySunCurve {
   // Eight steps whatever the graphics level takes, so every level has the same sun.
-  updateAtmoState(atmo, p, atmoRadius(curveFactor()), skyAtmoHeight.value, skyAtmoDensity.value, 8)
-  atmo.dust = atmoLive.dust
+  updateAtmoState(atmo, p, atmoRadius(1 / curveRadius(worldSize, curveParam.value)), skyAtmoHeight.value, skyAtmoDensity.value, 8)
+  if (!lookParam) lookParam = params.get('terrain.look')
+  const dusty = marsSkyActive(Number(lookParam?.value ?? 0), skyMarsRealism.value)
+  mars.warmth = skyMarsDustWarmth.value; mars.blueNoon = skyMarsBlueNoon.value; mars.blueLow = skyMarsBlueLow.value
+  mars.tightness = skyMarsBlueTightness.value; mars.spread = skyMarsDustSpread.value
+  const spread = skyOrbitalTerminator.value > 0 ? 1 / terminatorSpread(skyTerminatorScale.value, skyTerminatorScaleFrom.value, 0, atmo.shape.height) : 1
   const on = skyPlanetaryAtmo.value > 0 && atmo.sunScale > 0 && intensity > 0
   now[0] = on ? intensity : 0; now[1] = atmo.shape.radius; now[2] = atmo.shape.height; now[3] = atmo.sunScale; now[4] = atmo.g
   now[5] = atmo.tauR[0]; now[6] = atmo.tauR[1]; now[7] = atmo.tauR[2]; now[8] = atmo.tauM[0]; now[9] = atmo.tauM[1]; now[10] = atmo.tauM[2]
-  now[11] = atmo.dust.on; now[12] = atmo.dust.broad[0]; now[13] = terminatorLive.lightSpread
+  now[11] = dusty ? 1 : 0; now[12] = mars.warmth; now[13] = mars.blueNoon; now[14] = mars.blueLow; now[15] = mars.tightness; now[16] = mars.spread
+  now[17] = spread
   let same = true
   for (let i = 0; i < now.length; i++) if (now[i] !== seen[i]) { same = false; seen[i] = now[i] }
   if (same) return curve
   curve[0] = curve[1] = curve[2] = curve[3] = 0
   if (!on) return curve
-  // The dusk lift is the camera's hour, not the world's.
-  const dusk = terminatorLive.duskLift
+  // The dusk lift is the camera's hour and the spread the camera's height, not the world's.
+  const dusk = terminatorLive.duskLift, spreadNow = terminatorLive.lightSpread
   terminatorLive.duskLift = 0
+  terminatorLive.lightSpread = spread
   let high = 0
   for (let i = SKY_SUN_KEYS.length - 1; i >= 0; i--) {
     sun[1] = SKY_SUN_KEYS[i]; sun[0] = Math.sqrt(1 - sun[1] * sun[1])
+    marsDustOptics(dusty, sun[1], mars, dust)
     skyLight()
     if (i === SKY_SUN_KEYS.length - 1) high = sum[0]
     layerSunlight(sun, SUN_LIFT.low, p, 0, null, deck)
@@ -103,6 +123,7 @@ export function skySunCurve(p: SkyParams, intensity: number): SkySunCurve {
     curve[i] = Number.isFinite(ratio) ? fade * Math.log(Math.min(RATIO_MOST, Math.max(1, ratio))) : 0
   }
   terminatorLive.duskLift = dusk
+  terminatorLive.lightSpread = spreadNow
   // From the value at each height to the step from the one below it.
   for (let i = SKY_SUN_KEYS.length - 1; i > 0; i--) curve[i] -= curve[i - 1]
   return curve
@@ -120,7 +141,7 @@ const LOOK_ALPINE = 2
 /** Share of the light reaching a cloud's base that it sends on, once it has scattered about inside: a thick cloud is white. */
 const BASE_WHITE = 0.7
 const ground = new Color(), tone = new Color(), rock = new Color()
-let groundLook = NaN, lookParam: { value: unknown } | undefined
+let groundLook = NaN
 
 /**
  * The ground's mean colour, linear: what lightRig.applyBounce takes the sun's bounce off the land from (its reasons are

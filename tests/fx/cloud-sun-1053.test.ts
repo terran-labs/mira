@@ -8,12 +8,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
+import { skyMarsBlueLow, skyTerminatorScale, skyTerminatorScaleFrom } from '../../shared/previewParams'
 import { QualityController } from '../../src/core/quality'
 import { cloudGroundLight, groundColour, skySunCurve, skySunGain } from '../../src/fx/post/cloudSun'
 import { postCloudGround, postCloudSun } from '../../src/fx/post/params'
 import { applyBounce, lightBounce } from '../../src/world/lightRig'
+import { updateCurve } from '../../src/world/curve'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
-import { currentSkyParams, skyTurbidity, sunIntensity } from '../../src/world/sky/skyParams'
+import { atmoLive } from '../../src/world/sky/planetaryAtmo'
+import { currentSkyParams, skyAtmoHeight, skyTurbidity, sunIntensity } from '../../src/world/sky/skyParams'
+import { terminatorLive, terminatorSpread } from '../../src/world/sky/terminator'
 import { mireSporeVeil } from '../../src/world/weather/mireSporeVeil'
 import { atmosphereValue } from '../../src/world/weather/params'
 import { marchSource, shaderReads } from '../lib/cloudMarchSource'
@@ -25,14 +29,15 @@ afterEach(() => {
   for (const p of [...SETTINGS, mireSporeVeil]) params.set(p.def.id, p.def.default, 'preset')
   applyPlanet('volcanic', 1, { source: 'preset' })
 })
-const sky = () => ({ params: currentSkyParams(), intensity: sunIntensity.value })
+const SIZE = 2048
+const sunCurve = () => skySunCurve(currentSkyParams(), sunIntensity.value, SIZE)
 const HEIGHTS = Array.from({ length: 401 }, (_, i) => -1 + i / 200)
 
 describe("the sky's own sun on clouds (#1053)", () => {
   it('never darkens a cloud, leaves dusk and night alone, and moves with the sun without a step, on every world', () => {
     for (const { id } of PLANETS) {
       applyPlanet(id, 1, { source: 'preset' })
-      const curve = [...skySunCurve(sky().params, sky().intensity)]
+      const curve = [...sunCurve()]
       for (const strength of [0, 0.25, 0.5, 1]) {
         let last = 1
         for (const y of HEIGHTS) {
@@ -52,13 +57,54 @@ describe("the sky's own sun on clouds (#1053)", () => {
 
   it("is worked out from the sky's settings, so a player's own sky has its own", () => {
     applyPlanet('alpine', 1, { source: 'preset' })
-    const gain = (intensity = sunIntensity.value) => skySunGain(skySunCurve(currentSkyParams(), intensity), 1, 0.5)
+    const gain = (intensity = sunIntensity.value) => skySunGain(skySunCurve(currentSkyParams(), intensity, SIZE), 1, 0.5)
     const alpine = gain()
     expect(alpine).toBeGreaterThan(1)
     params.set(skyTurbidity.def.id, Number(skyTurbidity.value) * 2)
     expect(gain()).not.toBe(alpine)
     // No sunlight at all, and more than any slider gives: still a number.
     for (const intensity of [0, 1e-9, 1e6]) expect(Number.isFinite(gain(intensity))).toBe(true)
+  })
+
+  it('is one sum a world: a climb to orbit and a passing day neither do it again nor change it', () => {
+    const { lightSpread, duskLift } = terminatorLive, { altitude, dust } = atmoLive
+    /** What a frame at `height` with the sun at `sunY` leaves behind before the clouds ask. */
+    const frame = (height: number, sunY: number): void => {
+      updateCurve(new THREE.Vector3(0, height, 0), SIZE)
+      atmoLive.altitude = height
+      atmoLive.dust = { ...dust, on: 1, broad: [sunY, sunY, sunY], forward: [sunY, sunY, sunY] }
+      terminatorLive.lightSpread = 1 / terminatorSpread(skyTerminatorScale.value, skyTerminatorScaleFrom.value, height, skyAtmoHeight.value)
+      terminatorLive.duskLift = 1 - sunY
+    }
+    try {
+      for (const id of ['alpine', 'ares', 'ice']) {
+        applyPlanet(id, 1, { source: 'preset' })
+        const turbidity = Number(skyTurbidity.value)
+        const fresh = (height: number, sunY: number): number[] => {
+          params.set(skyTurbidity.def.id, turbidity + 1); sunCurve()
+          params.set(skyTurbidity.def.id, turbidity); frame(height, sunY)
+          return [...sunCurve()]
+        }
+        const ground = fresh(2, 0.9)
+        expect(ground.some(v => v > 0), id).toBe(true)
+        // The array is the module's own, so a sum done again would write over the mark.
+        const curve = sunCurve(), was = curve[0], mark = -123
+        curve[0] = mark
+        for (let height = 2; height < 3000; height += 7) { frame(height, Math.sin(height)); expect(sunCurve()[0], `${id} at ${height} m`).toBe(mark) }
+        curve[0] = was
+        // Joining a room in orbit at dusk gives the sun that a start on the ground at noon does.
+        expect(fresh(2500, 0.05), id).toEqual(ground)
+      }
+      // The dust's own settings are among the sky's.
+      applyPlanet('ares', 1, { source: 'preset' })
+      const before = [...sunCurve()], blue = Number(skyMarsBlueLow.value)
+      params.set(skyMarsBlueLow.def.id, blue + 2)
+      expect([...sunCurve()]).not.toEqual(before)
+      params.set(skyMarsBlueLow.def.id, blue)
+    } finally {
+      Object.assign(terminatorLive, { lightSpread, duskLift }); Object.assign(atmoLive, { altitude, dust })
+      updateCurve(new THREE.Vector3(0, 2, 0), SIZE)
+    }
   })
 })
 

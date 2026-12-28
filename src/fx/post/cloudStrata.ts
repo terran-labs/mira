@@ -584,7 +584,7 @@ export function cloudVolumeStrata(
     const keepsDark = mireSporeVeilActive(clouds.look)
     if (options.skySun) {
       const strength = keepsDark ? 0 : marchSetting(postCloudSun)
-      if (sky && strength > 0) s.skySun.fromArray(skySunCurve(sky.params, sky.intensity)).multiplyScalar(strength)
+      if (sky && strength > 0) s.skySun.fromArray(skySunCurve(sky.params, sky.intensity, clouds.worldSize)).multiplyScalar(strength)
       else s.skySun.set(0, 0, 0, 0)
     }
     if (options.groundLight) cloudGroundLight(s.base, sky && !keepsDark ? marchSetting(postCloudGround) : 0, s.ground)
