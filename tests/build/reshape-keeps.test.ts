@@ -88,6 +88,18 @@ const SYSTEMS: Record<string, Make> = {
   trees: (s, w, g) => new Trees(s, g, camera, w),
   cliffs: (s, w, g) => { const rocks = new TerrainOutcroppings(s, w, g, camera, DEFAULT_OUTCROP_RECIPES); return { rebuild: changed => drain(rocks.rebuildSteps(changed)), dispose: () => rocks.dispose() } },
   rocks: (s, w, g) => new MarsRocks(s, w, g, camera),
+  // As a stroke somebody watches has them: every rock is as solid as it was until the last step.
+  'rocks in view': (s, w, g) => {
+    const rocks = new MarsRocks(s, w, g, camera)
+    return {
+      rebuild: changed => {
+        if (!changed) return rocks.rebuild()
+        const solid = w.colliders.len(), steps = rocks.rebuildSteps(changed, true)
+        while (!steps.next().done) expect(w.colliders.len(), 'rocks taken away before the next ones stand').toBe(solid)
+      },
+      dispose: () => rocks.dispose(),
+    }
+  },
   'lake floor': (s, w, g) => { const floor = new LakeFloorScenery(s, w, g, camera); return { rebuild: changed => floor.rebuild(undefined, changed), dispose: () => floor.dispose() } },
   water: (s, w, g) => new Volcanics(s, g, () => 1, () => 1, camera, undefined, w),
   caverns: (s, w, g) => {
