@@ -460,7 +460,7 @@ function* chooseWalk(ctx: Habitat, water: number) {
   yield
   planAside(group, 0, creatureOrigin(group, 0, undefined, middle), middle, aside.x, aside.z, { until: middle + 6 })
   yield
-  return { redwoods: undefined, ...edge, length, plan, member, group, sync, crossing, get dusk() { return dusk() }, visitHour, beyond: yield* continuation(group, edge) }
+  return { redwoods: undefined, again: undefined, ...edge, length, plan, member, group, sync, crossing, get dusk() { return dusk() }, visitHour, beyond: yield* continuation(group, edge) }
 }
 
 /** The sampler changes worlds before the old cast is disposed. Leave the
