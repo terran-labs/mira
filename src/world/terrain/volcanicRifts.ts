@@ -66,8 +66,8 @@ const LEAN = { lift: 0.35, soft: 1, dayWall: 0.25, dayGlow: 0.2, hue: 0.4 } as c
  * second. A thin end is a dark crack. Lit, the thin tail of a rift drew its corners as a lightning sign.
  */
 const NARROW_DARK = [0.2, 0.5] as const
-/** How much of its colour a cold opening keeps by day (a hot one keeps less: it is deep, and its floor glows). */
-const COLD_DAY = 0.6
+/** How much of a hot opening's darkness a cold one has (a hot one is deep, and its floor glows). */
+const COLD_DARK = 0.43
 /** `?fissureFloor=off` draws no fissures at all: to tell a fault of theirs from one of the ground under them. */
 const FISSURES_OFF = flashSwitches.fissures0
 
@@ -240,9 +240,10 @@ export function volcanicRifts(
         // By night the opening and its lip are black. By day the far wall catches the light, most at its top, the
         // floor keeps a little, and the lip is only shaded: a crack by day is rock with depth, never black ink.
         // The crust of a stream at the surface is rock in daylight: the lava ends, then a hand's width of scorched lip.
-        // A cold opening is shaded rock by day, not a void: on a wall a wide cold arm read as a hole in the mountain.
-        const inDay = mix(float(COLD_DAY), mix(plated ? down.oneMinus().mul(0.5).add(0.1) : float(LEAN.dayWall), mix(float(0.3), float(0.75), lava), smoothstep(0, 0.3, floorAt)), smoothstep(0.1, 0.45, heat))
-        out.w.mulAssign(float(1).sub(thin.mul(open.mul(mix(float(0.93), inDay.oneMinus(), day)).add(lip.sub(open).max(0).mul(mix(float(0.93), float(0.55), day))))))
+        const inDay = mix(plated ? down.oneMinus().mul(0.5).add(0.1) : float(LEAN.dayWall), mix(float(0.3), float(0.75), lava), smoothstep(0, 0.3, floorAt))
+        // A cold opening is shaded rock, not a void: on a wall a wide cold arm read as a hole in the mountain. At every
+        // hour: in the shade at noon the ground counts as dark, and the arm was as black as at night.
+        out.w.mulAssign(float(1).sub(thin.mul(mix(float(COLD_DARK), float(1), smoothstep(0.1, 0.45, heat))).mul(open.mul(mix(float(0.93), inDay.oneMinus(), day)).add(lip.sub(open).max(0).mul(mix(float(0.93), float(0.55), day))))))
         // Its light on the rock beside it: it runs out to nothing by itself, a few metres from a wide part and well
         // inside the field's reach. None by day.
         // By the true distance over the ground, never the wall's own measure across: that one stays small all the
