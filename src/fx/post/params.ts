@@ -210,6 +210,15 @@ export const postCloudLightTaps = defineParam({ id: 'post.cloudLightTaps', label
 export const postCloudSilver = defineParam({ id: 'post.cloudSilver', label: 'Cloud silver lining toward the sun', group: g, scope: c, default: 1, min: 0, max: 3, step: 0.05 })
 export const postCloudPowder = defineParam({ id: 'post.cloudPowder', label: 'Cloud depth shading (powder)', group: g, scope: c, default: 0.7, min: 0, max: 1, step: 0.05 })
 export const postCloudFill = defineParam({ id: 'post.cloudFill', label: 'Cloud fill light from sky and ground', group: g, scope: c, default: 1, min: 0, max: 3, step: 0.05 })
+/**
+ * Issue 1053: the drawn sky stands for a sun many times the one that lights the clouds (cloudSun.ts). The clouds' sunlight
+ * times that ratio to this power: 0 the clouds' own sun, the shader as it was; 1 the sky's. It eases out by sunset. Only
+ * the clouds take it: not the land, not their shadows, not the exposure. Over 0 the march is built with it.
+ * The owner, 27 December 2026: "Yes, a bit more sun". High and up on computers (quality.ts), and not on the Mire.
+ */
+export const postCloudSun = defineParam({ id: 'post.cloudSun', label: 'Clouds lit by the sky\'s own sun', group: g, scope: c, default: 0.3, min: 0, max: 1, step: 0.05, deferred: true })
+/** Issue 1053: the sunlit ground's light on cloud bases, in the ground's own colour (cloudSun.ts cloudGroundLight). 0 the shader as it was; 1 what the ground sends up. Over 0 the march is built with it. */
+export const postCloudGround = defineParam({ id: 'post.cloudGround', label: 'Sunlit ground on cloud bases', group: g, scope: c, default: 0.5, min: 0, max: 1, step: 0.05, deferred: true })
 export const postCloudSunset = defineParam({ id: 'post.cloudSunset', label: 'Cloud sunset colour', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 export const postCloudBillow = defineParam({ id: 'post.cloudBillow', label: 'Cumulus heaping (0 flat sheet)', group: g, scope: c, default: 1, min: 0, max: 1.5, step: 0.05 })
 export const postCloudMid = defineParam({ id: 'post.cloudMid', label: 'Mid-level cloud rows and lenses', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
@@ -355,6 +364,13 @@ export const postFroxelLampForward = defineParam({ id: 'post.froxelLampForward',
  * from behind (cones.ts keptShare), where the two already match and more would be glare (#673). 0 keeps none.
  */
 export const postFroxelBeamKeep = defineParam<number>({ id: 'post.froxelBeamKeep', label: 'Froxel volume: beam kept from the side (0 none, preview)', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05 })
+/**
+ * Headlight beams added up exactly along each line of sight (#860, beamSum.ts) in place of the froxel
+ * volume's own, where the volume draws them: their brightness against the painted cones'. 0 builds none.
+ * The owner chose a third on 25 December 2026, from pictures drawn at 0.33 on the desktop. Phones and tablets
+ * hold 0 (core/quality.ts). Part of the post graph's key by being above 0; its value is live.
+ */
+export const postBeamSum = defineParam<number>({ id: 'post.beamSum', label: 'Froxel volume: headlight beams summed exactly (0 off)', group: g, scope: c, default: 0.33, min: 0, max: 1, step: 0.01, deferred: true })
 export const postVolumetricFogScale = defineParam({ id: 'post.volumetricFogScale', label: 'Volumetric fog resolution scale', group: g, scope: c, default: 0.3, min: 0.25, max: 0.35, step: 0.05, deferred: true })
 /** The pass's own mist, on top of the scene's haze: extinction per metre at sea level. It glows where the sun is on it. */
 export const postVolumetricFogDensity = defineParam({ id: 'post.volumetricFogDensity', label: 'Volumetric fog added mist at sea level (per m)', group: g, scope: c, default: 0.00035, min: 0, max: 0.004, step: 0.00005 })

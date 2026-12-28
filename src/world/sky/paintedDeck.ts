@@ -104,7 +104,7 @@ export const PAINTED_HIGH_SUN = 0.6
 /**
  * Where the shape noise is read up and down for a cloud turn of `turn`, in tiles of a noise that repeats on
  * every axis (cloudAtlas.ts): the billows' churn. The one place this arithmetic lives. The shader's term is
- * built from it both ways (createPaintedDeck, evShape): the room's turn through it in a shared room, and the
+ * built from it both ways (createPaintedDeck, churn): the room's turn through it in a shared room, and the
  * page's own `time x speed x 300` through it otherwise. The room's turn repeats every 250 (weatherState.ts
  * cloudTurnAt), which this makes one whole tile, so its wrap reads the same texel.
  */
@@ -465,7 +465,7 @@ export function paintedDeckLook(): 0 | 1 | 2 | 3 {
  * which, by slice A's sharedTurnKey(). Never by weatherShared.value itself, which moves before the veil is up.
  */
 export function paintedDeckKey(): string { const look = paintedDeckLook(); return look ? `|pd${look}${sharedTurnKey()}` : '' }
-/** Whether painted graphs built now put the churn on the room's clock: the dome's build flag (bit 22). False at look 0, which calls no sharedTurn of the deck's. */
+/** Whether painted graphs built now put the churn on the room's clock. False at look 0, which calls no sharedTurn of the deck's. */
 export function paintedDeckShared(): boolean { return paintedDeckLook() > 0 && sharedWeather() }
 /** The look and the clock together as one number, for the post chain to compare a kept graph by. */
 export function paintedDeckBuildId(): number { return paintedDeckLook() + (paintedDeckShared() ? 4 : 0) }
@@ -571,7 +571,9 @@ export function createPaintedDeck(): PaintedDeck {
   // whole tile of a shape noise that repeats up and down as well (cloudAtlas.ts), so the wrap shows nothing.
   // deckChurn(300) is the number 300 * 0.004 this line has always held, so built with weather.shared off the
   // node is today's exactly; deckChurn(1) is what a unit of the room's turn moves the read.
-  const evShape: N = sharedTurn(time.mul(speed).mul(deckChurn(300)), deckChurn(1))
+  // Asked for by each graph as it is built, as the look is: the deck is made once, with the sky, and a clock chosen
+  // there stayed the page's for a player whose room shared its weather later (#871).
+  const paged: N = time.mul(speed).mul(deckChurn(300)), churn = (): N => sharedTurn(paged, deckChurn(1))
   const OCTAVE_WEIGHTS = vec3(0.625, 0.25, 0.125)
 
   /** TODO(954, merge): slice A's weather node replaces this read. coverage, kind, moisture, lift at a place (fractions of the world tile). */
@@ -583,7 +585,7 @@ export function createPaintedDeck(): PaintedDeck {
     return float(1 - g * g).mul(invSqrtD).mul(invSqrtD).mul(invSqrtD)
   }
 
-  const build = (direction: N, origin: N, haze: HazeNodes | undefined, lit: boolean, look = paintedDeckLook()): N => Fn((_: unknown[], builder: N) => {
+  const build = (direction: N, origin: N, haze: HazeNodes | undefined, lit: boolean, look = paintedDeckLook(), evShape = churn()): N => Fn((_: unknown[], builder: N) => {
     deck.prepare()
     // The look is fixed when the graph is built (paintedDeckLook): its taps are counted here in JavaScript.
     const taps = look === 3 ? PAINTED_TAPS_3 : look === 2 ? PAINTED_TAPS_2 : PAINTED_TAPS_1

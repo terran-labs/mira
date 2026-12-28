@@ -256,13 +256,13 @@ it('keeps the ejected notice up until the player is back to read it', () => {
 
 it('keeps the default Alpine row title after entering a generated room', () => {
   const alpine = { id: 'alpine', recipe: 'alpine', label: 'Alpine', seed: canonicalSeed('alpine'), nameSeed: canonicalNameSeed('alpine') }
-  const shell = { galaxyWorlds: [alpine] } as unknown as Shell
+  const shell = { galaxyWorlds: [alpine], previews: { get: () => ({ seed: 7456, nameSeed: 6789 }) } } as unknown as Shell
   const name = (room: PublicRoomRow) => Shell.prototype['publicPlanetName'].call(shell, room)
   const anchor: PublicRoomRow = {
     recipeId: 'alpine', room: 'public-alpine', slot: 1,
     players: 1, active: 1, held: 0, capacity: 12, joinable: true,
   }
-  const canonicalTitle = worldName(alpine.nameSeed, alpine.seed)
+  const canonicalTitle = worldName(6789, 7456)
   const generatedSeeds = { seed: 42318, nameSeed: 88432 }
   const generatedTitle = worldName(generatedSeeds.nameSeed, generatedSeeds.seed)
   const generated: PublicRoomRow = {

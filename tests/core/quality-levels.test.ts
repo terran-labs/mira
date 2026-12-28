@@ -706,6 +706,28 @@ describe('levels, fine-tuning and the governor', () => {
     }
   })
 
+  // A player would see new headlight beams on a phone, or a freeze while a change of them is built in view.
+  it('leaves a phone the volume\'s own beams, and builds a change of them under the veil (#860)', async () => {
+    const { c } = await boot({ adapter: 'available' })
+    const beams = params.get('post.beamSum')!
+    try {
+      params.set('gfx.profile', 1)
+      for (const level of [3, 4, 5] as const) { c.setLevel(level); expect(beams.value, `level ${level}`).toBe(0) }
+      params.set('gfx.profile', 2)
+      c.setLevel(4)
+      expect(beams.value).toBe(beams.def.default)
+      const labels: string[] = []
+      c.needsPostWarm = () => true
+      c.preparePostChange = (label, apply) => { labels.push(label); apply() }
+      params.set('post.beamSum', 0)
+      expect(labels).toEqual(['Updating post effects'])
+    } finally {
+      params.set('gfx.profile', 0)
+      params.set('post.beamSum', beams.def.default)
+      c.dispose()
+    }
+  })
+
   it('reports the measured display rate (#105)', async () => {
     const { c } = await boot({ adapter: 'available' })
     for (let i = 0; i < 140; i++) c.governor.noteInterval(1000 / 120)

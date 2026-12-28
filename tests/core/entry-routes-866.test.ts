@@ -4,7 +4,7 @@ import { worldSpaceBases } from '../../shared/previewParams'
 import { exactPublicRoom } from '../../shared/publicRooms'
 import { EntryWorld } from '../../src/core/entryWorld'
 import { FirstVisit } from '../../src/core/firstVisit'
-import { canonicalNameSeed, canonicalSeed, isNamedWorldRoom } from '../../src/core/publicWorlds'
+import { PublicPreviews, isNamedWorldRoom } from '../../src/core/publicWorlds'
 import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from '../../src/core/roomAddress'
 import { applyStartWorld } from '../../src/core/startWorld'
 import { isParallelRoom } from '../../src/net/parallel'
@@ -19,18 +19,26 @@ import { nameSeedKeptAcross } from '../../src/world/worldName'
  * entry twice; the second time may change nothing, or the player waits for a rebuild.
  */
 const DRAW = 4242, NAME = 4343
+const pub = (id: string) => ['volcanic', 'ice', 'alpine'].indexOf(id) + 7100
+const previews = () => {
+  const result = new PublicPreviews()
+  for (const id of ['volcanic', 'ice', 'alpine']) result.show('public-' + id, { seed: pub(id), nameSeed: 8100 })
+  result.show('public-ice#2', { seed: pub('ice'), nameSeed: 8100 })
+  return result
+}
 const CREATED = 'public-alpine#1025~123e4567-e89b-42d3-a456-426614174000'
 
 class Lobby {
   room = DEFAULT_ROOM
   enteringSavedWorld = false
   readonly entry: EntryWorld
+  readonly previews = previews()
   constructor(link: string, ready: boolean) {
     const query = new URLSearchParams(link), draws = [DRAW, NAME]
     const { source, freshAlpineSelection } = applyStartWorld(query, null, () => draws.shift() ?? DRAW)
     this.room = isDefaultRoom(roomFromQuery(query)) ? DEFAULT_ROOM : roomFromQuery(query)
-    const firstVisit = ready && source === 'fresh' && isDefaultRoom(roomFromQuery(query)) ? new FirstVisit() : undefined
-    this.entry = new EntryWorld({ query, saved: false, freshAlpineSelection, shell: this, firstVisit })
+    const firstVisit = ready && source === 'fresh' && isDefaultRoom(roomFromQuery(query)) ? new FirstVisit(this.previews) : undefined
+    this.entry = new EntryWorld({ query, saved: false, freshAlpineSelection, shell: this, firstVisit, previews: this.previews })
   }
   name(room: string): void { this.room = room; this.entry.firstVisit?.nameRoom(room) }
   /** The World tab's seed field. */
@@ -40,7 +48,7 @@ class Lobby {
   }
 }
 /** A planet's card, or its globe, as Shell.applyGalaxyWorld enters it. */
-const card = (id: string, seed = canonicalSeed(id), nameSeed = canonicalNameSeed(id)) => (lobby: Lobby) => {
+const card = (id: string, seed = pub(id), nameSeed = 8100) => (lobby: Lobby) => {
   applyPlanet(id, seed, { nameSeed, fresh: id === 'alpine' && (isDefaultRoom(lobby.room) || isNamedWorldRoom(lobby.room)) })
 }
 const saved = (lobby: Lobby) => {
@@ -57,7 +65,6 @@ interface Route {
   tap?: (lobby: Lobby) => void
   world: [planet: string, seed: number, bases: number, room: 'public' | 'own' | 'named']
 }
-const pub = canonicalSeed
 const routes: Record<string, Route> = {
   'the public world on offer': { world: ['volcanic', pub('volcanic'), 2, 'public'] },
   'a planet card': { tap: card('ice'), world: ['ice', pub('ice'), 2, 'public'] },
@@ -132,7 +139,8 @@ describe('a first visit enters', () => {
       applyStartWorld(query, null, () => draws.shift() ?? DRAW)
       params.set('bots.count', 2, 'preset')
       const shell = { room: DEFAULT_ROOM, enteringSavedWorld: false }
-      const entry = new EntryWorld({ query, saved: false, freshAlpineSelection: false, shell, firstVisit: ready ? new FirstVisit() : undefined })
+      const drawsForLobby = previews()
+      const entry = new EntryWorld({ query, saved: false, freshAlpineSelection: false, shell, previews: drawsForLobby, firstVisit: ready ? new FirstVisit(drawsForLobby) : undefined })
       shell.room = 'ridge-friends'
       entry.firstVisit?.nameRoom(shell.room)
       entry.settle(entry.room().asked)

@@ -19,6 +19,7 @@
     "@dimforge/rapier3d-compat": "^0.21.0",
     "marked": "^18.2.0",
     "three": "^0.188.0",
+    "three-mesh-bvh": "0.10.1",
     "tweakpane": "^4.0.5"
   },
   "devDependencies": {

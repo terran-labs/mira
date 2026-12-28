@@ -6,7 +6,7 @@
  * public planet sending someone to a universe of another planet, or not back to its own.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { canonicalNameSeed, canonicalSeed, joinRoom, namesItsOwnWorld, publicRecipeOf, publicRoomFor } from '../../src/core/publicWorlds'
+import { PublicPreviews, canonicalNameSeed, canonicalSeed, joinRoom, namesItsOwnWorld, publicRecipeOf, publicRoomFor } from '../../src/core/publicWorlds'
 import { canonicalRoom, isDefaultRoom, roomFromQuery, roomLabel, writeRoom } from '../../src/core/roomAddress'
 import { inviteAddress, LobbyAddress, visiblePlayURL } from '../../src/ui/LobbyAddress'
 import { parseResume } from '../../src/core/resume'
@@ -29,10 +29,31 @@ it('reloads a changed lobby vehicle on the clicked public planet, preserving lau
   expect(joinRoom('', currentPlanet().id).room).toBe('public-archipelago')
 })
 
+it('keeps one preview through empty polls, follows a live room and redraws once when its grace ends', () => {
+  const lobby = new PublicPreviews()
+  const room = 'public-ice', now = Date.now()
+  const empty = { version: 1 as const, byRecipe: [], generatedAt: now, ttlMs: 45_000 }
+  const first = lobby.get(room)
+  lobby.update(empty)
+  expect(lobby.get(room)).toEqual(first)
+  const live = { seed: 6687, nameSeed: 93742 }
+  const row = { ...live, room, recipeId: 'ice' as const, slot: 1, players: 1, active: 1, held: 0, capacity: 12, joinable: true }
+  lobby.update({ ...empty, byRecipe: [{ recipeId: 'ice', total: 1, sample: [row] }] })
+  expect(lobby.get(room + '#1')).toEqual(live)
+  const until = now + 15_000
+  lobby.update({ ...empty, returning: [{ ...live, recipeId: 'ice', until }] })
+  expect(lobby.get(room, until - 1)).toEqual(live)
+  const next = lobby.get(room, until)
+  expect(next.seed).not.toBe(live.seed)
+  expect(next.nameSeed).not.toBe(live.nameSeed)
+  lobby.update(empty)
+  expect(lobby.get(room, until + 1)).toEqual(next)
+})
+
 const recipes = PLANETS.map(p => p.id)
 
 describe('a planet\'s public world', () => {
-  it('is one canonical world per planet: the same for every visitor and session, a different one per planet', () => {
+  it('keeps legacy reference seeds stable, in range and distinct across planets', () => {
     for (const id of recipes) {
       expect(canonicalSeed(id)).toBe(canonicalSeed(id)); expect(canonicalNameSeed(id)).toBe(canonicalNameSeed(id))
       expect(canonicalSeed(id)).toBeGreaterThanOrEqual(1); expect(canonicalSeed(id)).toBeLessThanOrEqual(999998)
@@ -101,19 +122,19 @@ describe('a link shared before planets had public worlds', () => {
 describe('a reload of a public planet', () => {
   const saved = (room: string) => ({
     getItem: () => JSON.stringify({
-      version: 1, savedAt: Date.now(), room, seed: 777, wasHost: false, world: {}, kind: 'buggy',
+      version: 1, savedAt: Date.now(), room, seed: 777, wasHost: false, world: { 'world.nameSeed': 888 }, kind: 'buggy',
       colors: { body: '#123456', accent: '#abcdef' }, p: [10, 12, 20], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0],
       wingsOpen: false, special: false, cameraMode: 0, timeOfDay: 10,
     }),
   })
   afterEach(() => { params.set(worldSeed.def.id, 1) })
 
-  it('resumes the same public room from the clean address, on its planet\'s canonical world', () => {
+  it('resumes the same public room from the clean address, on the saved planet', () => {
     expect(parseResume(saved('public-alpine').getItem(), roomFromQuery(new URLSearchParams()))).not.toBeNull()
     const { source } = applyStartWorld(new URLSearchParams(), saved('public-alpine'), () => 4242)
     expect(source).toBe('resume')
     expect(currentPlanet().id).toBe('alpine')
-    expect(worldSeed.value).toBe(canonicalSeed('alpine')); expect(worldNameSeed.value).toBe(canonicalNameSeed('alpine'))
+    expect(worldSeed.value).toBe(777); expect(worldNameSeed.value).toBe(888)
     expect(joinRoom(roomFromQuery(new URLSearchParams()), currentPlanet().id).room).toBe('public-alpine')
   })
   it('never resumes a private room from a clean address', () => {
