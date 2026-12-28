@@ -28,11 +28,17 @@ interface CampFireOptions {
 /** The hearth's stones at each distance, a stone at a time (#866). */
 export function* hearthSteps({ seed, ground, mobile }: Pick<CampFireOptions, 'seed' | 'ground' | 'mobile'>): Generator<SliceStep, THREE.BufferGeometry[]> {
   const made: THREE.BufferGeometry[] = []
-  for (const level of [0, 1, 2] as const) {
-    made.push(yield* hearthShapeSteps(seed, ground, level, mobile))
-    yield
+  let complete = false
+  try {
+    for (const level of [0, 1, 2] as const) {
+      made.push(yield* hearthShapeSteps(seed, ground, level, mobile))
+      yield
+    }
+    complete = true
+    return made
+  } finally {
+    if (!complete) for (const stone of made) stone.dispose()
   }
-  return made
 }
 
 // Small blue jets in sheltered coals, a downwind honey fire, a tall pale spiral.

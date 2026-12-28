@@ -682,11 +682,11 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     }
     yield* guards.warm()
   }
+  const near=(site:Site,p:{x:number;z:number})=>wrapDistance(site.x,site.z,p.x,p.z,size)<200
   function nearby({site}:typeof groups[number]) {
     const local=worldPeople()[0] ?? ctx.data.layout.spawns[0]
     const eye=game.camera.position
-    return wrapDistance(site.x,site.z,eye.x,eye.z,size)<200 ||
-      (local && wrapDistance(site.x,site.z,local.x,local.z,size)<200)
+    return near(site,eye) || (local && near(site,local))
   }
   // A reload can place the car after the survey. Decide at the covered
   // draw, using the same two positions as the CPU preparation below.
@@ -865,7 +865,10 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   }
   top.userData.fauna={groups,fans,slides}
   // Headless simulations have no cover or render loop.
-  for (const g of groups) if (!game.add || g.worn) g.bodies.now()
+  for (const g of groups) {
+    if (!game.add || g.worn) g.bodies.now()
+    else if (ctx.crossingAt && near(g.site,ctx.crossingAt)) yield* g.bodies.steps()
+  }
   update(0)
   function whereabouts(name:string,t:number) {
     const slope=memberOf(name,'lizard-surf')

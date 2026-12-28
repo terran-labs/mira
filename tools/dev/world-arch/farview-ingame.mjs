@@ -124,7 +124,7 @@ const SOLID = has('--solid') || MOTION ? {
   scenes: MOTION ? [{ near: 'alpine', seeds: [seedOf('alpine')], far: 'desert', does: ['pass'] }] : [
     { near: 'alpine', seeds: [seedOf('alpine')], far: 'desert', does: ['clear', 'range', 'pass'] },
     { near: 'swamp', seeds: [seedOf('swamp')], far: 'desert', does: ['mist'] },
-    { near: 'archipelago', seeds: [seedOf('archipelago'), '1', '3'], far: 'desert', does: ['sea'] },
+    { near: 'archipelago', seeds: ['12', '17', seedOf('archipelago')], far: 'desert', does: ['sea'] },
   ],
   // From high enough to look over the trees, which the ground's height knows nothing of.
   range: [415, 405, 395, 385, 365], lens: 8, over: { ups: [30, 40, 55, 75], clear: 6 },
@@ -800,7 +800,8 @@ const standOff = (page, way) => page.evaluate(({ radius, angle, ups, clear, fov,
 const findSea = page => page.evaluate(() => {
   const t = window.mira.terrain, { p, n } = t.worldArchSite().pose, wet = (x, z) => (t.liquidHeightAt?.(x, z) ?? -Infinity) > t.heightAt(x, z) + 0.3
   let best = null
-  for (const radius of [45, 60, 80, 105]) for (let angle = -70; angle <= 70; angle += 5) {
+  // Both faces show the far world. On a headland only one may have water close enough for the foreground.
+  for (const radius of [45, 60, 80, 105]) for (const face of [0, 180]) for (let angle = face - 70; angle <= face + 70; angle += 5) {
     const rad = angle * Math.PI / 180, c = Math.cos(rad), k = Math.sin(rad), ux = n[0] * c + n[2] * k, uz = n[2] * c - n[0] * k
     let before = 0, behind = 0
     for (let d = 18; d < radius - 4; d += 3) before += wet(p[0] + ux * d, p[2] + uz * d) ? 3 : 0

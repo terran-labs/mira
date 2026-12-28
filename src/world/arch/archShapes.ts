@@ -128,6 +128,7 @@ type Detail = 0 | 1 | 2
 /** What a look hands back: the hole's depth, and its ledges with y from the opening's foot. */
 interface Built { depth: number; ledges: readonly [number, number, number, number]; terraces: number }
 type P2 = readonly [number, number]
+type Ramps = Partial<Record<1 | -1, ReturnType<typeof rampSections>>>
 
 class Kit {
   readonly b = new ShapeBuilder()
@@ -135,7 +136,7 @@ class Kit {
   readonly colliders: MonumentCollider[] = []
   /** Whether the designation plate is drawn (`ArchWorld.plate`). */
   plateOn = true
-  constructor(readonly detail: Detail, readonly C: Colours, readonly ground: GroundFn) {}
+  constructor(readonly detail: Detail, readonly C: Colours, readonly ground: GroundFn, readonly ramps: Ramps) {}
 
   /** Give every vertex added since the last call its mark. */
   seal(mark = MARK_STONE): void {
@@ -298,9 +299,13 @@ function plate(k: Kit, text: string, cx: number, cy: number, z: number, side: 1 
 /** A ramp from the deck at z0 down (or up) to the ground, `dir` +1 to the front, -1 to the back. */
 function ramp(k: Kit, z0: number, dir: 1 | -1, halfWidth: number): void {
   const g = k.ground
-  const { length, end: yEnd } = archRampRun(out => g(0, z0 + dir * out))
-  const rows = rampSections(g, halfWidth, z0, dir, length, yEnd)
-  if (rows[1].z === z0) rows.splice(1, 1)
+  // All three details stand on the same two ramps. Read the ground once.
+  let rows = k.ramps[dir]
+  if (!rows) {
+    const { length, end } = archRampRun(out => g(0, z0 + dir * out))
+    rows = k.ramps[dir] = rampSections(g, halfWidth, z0, dir, length, end)
+    if (rows[1].z === z0) rows.splice(1, 1)
+  }
   const frames = rows.map(row => along(row.y - 1, row.z))
   const sections: Profile[] = rows.map(({ top, base, outer, y }) => [
     [-outer, base - y + 1], [outer, base - y + 1],
@@ -571,8 +576,9 @@ export function buildArchShape(look: ArchLook, world: ArchWorld): ArchShape {
   let ledges: readonly [number, number, number, number] = [-100, 0, -100, -100]
   let colliders: MonumentCollider[] = []
   let top = 0
+  const ramps: Ramps = {}
   const lods = ([0, 1, 2] as const).map((detail): ArchLodMesh => {
-    const k = new Kit(detail, C, ground)
+    const k = new Kit(detail, C, ground, ramps)
     k.plateOn = world.plate !== false
     const made = ring(k, world, recipes, look)
     if (detail === 0) {

@@ -518,8 +518,8 @@ export class ProceduralTerrain implements Terrain {
    * meanwhile: the older one finds that out before its next piece and stops. Going on, it left a second set in the scene that nobody moved.
    */
   private faunaMaking?: Generator<SliceStep, void>
-  private *faunaSteps(changed: GroundTiles | null = null): Generator<SliceStep, void> {
-    const making = this.faunaMaking = this.makeFauna(changed)
+  private *faunaSteps(changed: GroundTiles | null = null, crossingAt?: WorldFaunaContext['crossingAt']): Generator<SliceStep, void> {
+    const making = this.faunaMaking = this.makeFauna(changed, crossingAt)
     try {
       for (;;) {
         const step = making.next()
@@ -533,7 +533,7 @@ export class ProceduralTerrain implements Terrain {
     }
   }
 
-  private *makeFauna(changed: GroundTiles | null): Generator<SliceStep, void> {
+  private *makeFauna(changed: GroundTiles | null, crossingAt?: WorldFaunaContext['crossingAt']): Generator<SliceStep, void> {
     const data = this.data
     if (!hasCast(data)) {
       this.dropFauna()
@@ -609,6 +609,7 @@ export class ProceduralTerrain implements Terrain {
       }
     }
     const context: WorldFaunaContext = {
+      ...(crossingAt && { crossingAt }),
       interiorVisible: placement => this.caverns.interiorVisible(placement),
       data,
       game: this.game,
@@ -676,7 +677,7 @@ export class ProceduralTerrain implements Terrain {
     if (!changed) recordStartupPhase('world animals', started, `look ${Math.round(data.settings.look)}`)
     // The leads can be planned again between two pieces. Nobody has seen these animals yet, so no veil.
     const shores = this.fauna?.glacial?.plans.shores
-    if (shores && leadsMoveBears(shores, this.faunaLeads, this.leads.plan)) yield* this.makeFauna(changed)
+    if (shores && leadsMoveBears(shores, this.faunaLeads, this.leads.plan)) yield* this.makeFauna(changed, crossingAt)
   }
 
   /** Update the trail map before the cover replants, even when a stroke spared the herd. */
@@ -2516,7 +2517,9 @@ export class ProceduralTerrain implements Terrain {
     const forest = crossing ? this.trees.rebuildSteps() : undefined
     const colliderStart = longFrames.start()
     try {
-      this.unseen?.sleepAll(parked && new Set(parked.colliders))
+      // A dig can keep whole ground chunks and the same ice sheet and exit slopes.
+      // They must still carry the driver while the picture hides the scenery.
+      this.unseen?.sleepAll(new Set([...this.ice, ...(reshaping ? this.colliders : parked?.colliders ?? [])]))
       if (reshaping) this.colliders = reshapeTerrainColliders(this.game.world, this.colliders, this.data, this.colliderX, this.colliderZ)
       else {
         if (this.colliders) for (const c of this.colliders) this.game.world.removeCollider(c, true)
@@ -2811,8 +2814,10 @@ export class ProceduralTerrain implements Terrain {
     else this.glacialFlora.rebuild()
     this.fireRefresh?.drop()
     if (pause && !watched) yield
-    if (covered()) yield* this.underCover(this.faunaSteps())
-    else if (crossing) drain(this.faunaSteps())
+    if (covered()) {
+      const p = this.data.worldArch?.pose.p
+      yield* this.underCover(this.faunaSteps(null, p && { x: p[0], z: p[2] }))
+    } else if (crossing) drain(this.faunaSteps())
     else if (watched) { yield* this.faunaSteps(changed); yield }
     // The galaxy covers Glacial during entry. Keep the short slices for input and
     // cancellation without spending a refresh on each piece of the Yeti family.

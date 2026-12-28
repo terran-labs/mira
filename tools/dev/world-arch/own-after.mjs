@@ -7,9 +7,10 @@
  *   node tools/dev/world-arch/own-after.mjs <out-dir> drive <volcanic|archipelago> <held|on>
  *   node tools/dev/world-arch/own-after.mjs <out-dir> film <volcanic|archipelago> <held|on> <desktop|phone>
  *   node tools/dev/world-arch/own-after.mjs <out-dir> entry <before> <after> [alpine|volcanic] [level] [--loads 3] [--rest 5]
+ *   node tools/dev/world-arch/own-after.mjs <out-dir> shaders <before> <after>
  *   node tools/dev/world-arch/own-after.mjs <out-dir> worlds <before> [webgl]
  *
- * All but `entry` need a server at $NEXUS_URL and start none: own-after-job.sh builds, serves, runs these and stops it.
+ * All but `entry` and `shaders` need a server at $NEXUS_URL and start none: own-after-job.sh builds, serves, runs these and stops it.
  *
  * sky: may a planet be seen as a plain disc? Pictures at once and 0.25, 0.5, 1 and 2 s after the cover is gone, the eye
  *   on a planet over the horizon at night, and after each set a sheet of the discs alone, enlarged.
@@ -50,6 +51,8 @@
  *   is not counted, for the graphics driver keeps what it compiled; then `--loads` of each by turns, `--rest` seconds before each.
  *   On a phone, with NEXUS_CDP at its Chrome and two addresses it can reach, the same arguments work: it opens tabs of its own there.
  *   A phone at level 3 has no maps, so there the wait is near nothing on purpose; at 4 it has them.
+ * shaders: one ordinary press per build, world and size. The shaders folder keeps device texts by hash, calls by build,
+ *   counts and differences by pair. Each diff uses the nearest text in the other set, with the before build on the left.
  * worlds: a change of world with no arch anywhere: Alpine to Fire, Fire to Ice and back to Fire, picked in the lobby by the room's
  *   host, never a reload. First the build that is served here, then `before`, a commit or an address, for something to compare with. Desktop.
  *   In Fire every ash plate stands in the scene, its solids are awake and inside the shape that is drawn, and the physics world holds
@@ -71,6 +74,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
+import { benchLobby, entryWarmth } from '../../hitch-bench.mjs'
 import { installShots, readPicture } from './drive-on.mjs'
 
 const RECORD = process.env.OWN_AFTER_RECORD
@@ -928,7 +932,8 @@ else process.exit(await main())
 
 async function main() {
   const base = (process.env.NEXUS_URL ?? '').replace(/\/$/, ''), [dir, kind, ...rest] = process.argv.slice(2)
-  if (!dir || !['sky', 'pair', 'wet', 'drive', 'film', 'entry', 'worlds'].includes(kind) || (kind !== 'entry' && !base)) { console.error('name a folder and a run: sky, pair, wet, drive, film, entry or worlds; and set NEXUS_URL for all but entry'); return 2 }
+  const ownBuilds = kind === 'entry' || kind === 'shaders'
+  if (!dir || !['sky', 'pair', 'wet', 'drive', 'film', 'entry', 'shaders', 'worlds'].includes(kind) || (!ownBuilds && !base)) { console.error('name a folder and a run: sky, pair, wet, drive, film, entry, shaders or worlds; and set NEXUS_URL for all but entry and shaders'); return 2 }
   let ending = false
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGALRM']) process.on(signal, async () => {
     // A stop may come twice, from the clock round this and from the job's own shell.
@@ -943,7 +948,7 @@ async function main() {
   await mkdir(out, { recursive: true })
   const check = (ok, what) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${what}`); checks.push(!!ok) }
   if (!['sky', 'pair', 'wet', 'worlds'].includes(kind)) {
-    if (kind === 'entry') await entry(out, rest, check).catch(error => check(false, `entry: ${error?.message ?? error}`))
+    if (ownBuilds) await entry(out, rest, check, kind === 'shaders').catch(error => check(false, `${kind}: ${error?.message ?? error}`))
     else await drive(base, out, rest, kind === 'film', check)
     return checks.every(Boolean) && checks.length ? 0 : 1
   }
@@ -1531,16 +1536,28 @@ async function serveBuild(name, what) {
   return { name, url }
 }
 
+/** In the page. The level is marked incomplete throughout preparation, even on a successful entry. */
+function entryOutcome() {
+  const { game, shell } = window.mira, timing = window.miraStartup
+  if (timing?.deviceLost) return timing.deviceLost
+  if (game.incompleteEntryLevel != null && game.preparingWorld === false) return 'entry preparation stopped'
+  if (shell.transitioning) return false
+  if (!shell.playing && timing?.playRequestMs == null) return 'back in the lobby'
+  return shell.playing && typeof timing?.firstPlayableFrameMs === 'number' && 'playing'
+}
+
 /** One ordinary entry from the lobby, no arch, in two builds by turns: from the choice to play to play, and what the cover waited at its end. */
-async function entry(out, args, check) {
+async function entry(out, args, check, shaders = false) {
+  const trace = shaders ? await import('./entry-shaders.mjs') : null
   const option = (name, usual) => { const i = args.indexOf(name); return i < 0 ? usual : Number(args.splice(i, 2)[1]) }
   const loads = option('--loads', 3), rest = option('--rest', 5), [before, after, world = 'alpine', given = '3'] = args, level = Number(given)
-  const seed = { alpine: 373048, volcanic: 982014 }[world]
-  if (!before || !after || !seed || !(level >= 1 && level <= 6) || !(loads >= 1) || !(rest >= 0)) throw new Error('entry wants two addresses or commits, then alpine or volcanic and a level')
+  const seeds = { alpine: 373048, volcanic: 982014 }
+  if (!before || !after || !seeds[world] || !(level >= 1 && level <= 6) || !(loads >= 1) || !(rest >= 0)) throw new Error('entry wants two addresses or commits, then alpine or volcanic and a level')
   const runs = [], errors = new Set()
   let browser = null, phone = false
   const median = list => { const l = [...list].sort((a, b) => a - b), m = l.length >> 1; return l.length ? (l.length % 2 ? l[m] : (l[m - 1] + l[m]) / 2) : null }
-  const visit = async (build, called) => {
+  const visit = async (build, called, world, level, size = 'desktop') => {
+    const seed = seeds[world]
     await sleep(rest * 1000)
     // A browser of its own for each load. One that is there already, as a phone's, is used as it is, in a new tab.
     if (!process.env.NEXUS_CDP) { await browser?.close().catch(() => {}); browser = null }
@@ -1550,33 +1567,76 @@ async function entry(out, args, check) {
       phone = /Android/.test(userAgent)
       if (!runs.length) console.log(`BROWSER ${browser.version()}, ${phone ? "a phone's own" : 'desktop'}`)
     }
-    const context = phone ? browser.contexts()[0] : await browser.newContext(SIZES.desktop), page = await context.newPage()
-    page.on('pageerror', e => errors.add(`${build.name}: ${e.message}`))
+    if (trace && phone) throw Error('Shader comparison needs desktop Chrome for both viewport sizes')
+    const context = phone ? browser.contexts()[0] : await browser.newContext(SIZES[size]), page = await context.newPage()
+    const said = new Set()
+    let interrupted, entering = false
+    const broken = new Promise(resolve => { interrupted = resolve })
+    page.on('pageerror', e => { said.add(e.message); if (entering) interrupted(e.message) })
+    page.on('console', m => {
+      const message = m.text()
+      if (m.type() === 'error' || (m.type() === 'warning' && /failed/i.test(message))) said.add(message)
+      if (entering && /^(Covered entry warm-up failed|World descent failed|World preparation failed)/.test(message)) interrupted(message)
+    })
+    // A page that stopped answering must not hold its own failure report open.
+    const diagnose = (...args) => Promise.race([page.evaluate(...args).catch(() => null), sleep(500).then(() => null)])
     try {
+      if (trace) await page.addInitScript(trace.watchShaders)
       await page.goto(`${build.url}/?${new URLSearchParams({ planet: world, seed, room: `ownentry${Date.now().toString(36)}`, vehicle: 'buggy', daydream: 0, gfx: level })}`, { timeout: 120000 })
       if (phone) await page.bringToFront()
-      // The lobby as a player finds it: drawn, its world built, nothing still loading (gl-error-probe.mjs waits for the same), then five seconds more.
-      await page.waitForFunction(() => { const { mira } = window; return mira?.game?.renderer?.backend && mira.game.startupFrames >= 3 && !mira.game.startupWarm && !mira.game.quality.isLoading && mira.terrain?.ready !== false && !!document.querySelector('.shell-play') }, null, { timeout: ENTER_LIMIT_MS, polling: 200 })
-        .catch(() => { throw new Error(`the ${build.name} lobby was not ready in ${ENTER_LIMIT_MS / 1000} s`) })
+      const lobby = await page.waitForFunction(benchLobby, 'entry', { timeout: 60000, polling: 200 })
+        .catch(async error => {
+          if (error.name !== 'TimeoutError') throw error
+          const state = await diagnose(benchLobby, 'describe')
+          throw new Error(`lobby not ready in 60 s. ${state ? JSON.stringify(state, (_, v) => v ?? null) : 'Page did not answer'}`)
+        })
+      const mode = await lobby.jsonValue()
       await sleep(5000)
       const busy = load()
       // The form's own button, as biome-sweep.mjs presses it: the dive when there is a galaxy to dive from.
+      entering = true
       const dive = await page.evaluate(() => { document.querySelector('.shell-play').click(); return window.mira.shell.dropping === true })
-      await page.waitForFunction(() => typeof window.miraStartup?.firstPlayableFrameMs === 'number' && window.mira.shell.playing && !window.mira.shell.transitioning, null, { timeout: ENTER_LIMIT_MS, polling: 100 })
-        .catch(() => { throw new Error(`${build.name}: not in play ${ENTER_LIMIT_MS / 1000} s after the press`) })
+      const outcome = await Promise.race([broken, page.waitForFunction(entryOutcome, null, { timeout: ENTER_LIMIT_MS, polling: 100 }).then(h => h.jsonValue())])
+      if (outcome !== 'playing') throw new Error(outcome)
       const told = await page.evaluate(entryTimes), at = await page.evaluate(() => { const { mira } = window, { governor } = mira.game.quality; return { phone: governor.mobile, level: governor.level, recipe: mira.planets.currentPlanet().id, arch: mira.params.get('world.arch')?.value ?? null } })
-      const run = { build: build.name, called, dive, load: busy, loadAfter: load(), ...at, ...told, wait: told.steps.find(s => s.name === 'covered work wait')?.ms ?? null }
+      const run = { build: build.name, called, lobby: mode, dive, load: busy, loadAfter: load(), ...at, ...told, wait: told.steps.find(s => s.name === 'covered work wait')?.ms ?? null }
       runs.push(run)
-      console.log(`ENTRY ${world} level ${level} ${build.name} ${called}: ${ms(run.playable)} from the choice to play to the first frame to drive in, ${ms(run.reveal)} to the world on show, covered work wait ${run.wait === null ? 'not a step of this build' : ms(run.wait)}, ${dive ? 'by the dive' : 'WITHOUT THE DIVE'}; load ${busy.toFixed(1)} before and ${run.loadAfter.toFixed(1)} after`)
+      for (const message of said) errors.add(`${build.name}: ${message}`)
+      console.log(`ENTRY ${world} level ${level} ${build.name} ${called} (${mode}): ${ms(run.playable)} from the choice to play to the first frame to drive in, ${ms(run.reveal)} to the world on show, covered work wait ${run.wait === null ? 'not a step of this build' : ms(run.wait)}, ${dive ? 'by the dive' : 'WITHOUT THE DIVE'}; load ${busy.toFixed(1)} before and ${run.loadAfter.toFixed(1)} after`)
+      if (trace) {
+        const actual = await page.evaluate(() => ({ backend: window.mira.game.backend, seed: window.mira.params.get('world.seed').value }))
+        if (actual.backend !== 'webgpu' || actual.seed !== seed || at.phone !== (size === 'phone') || at.recipe !== world ||
+            at.level !== level || at.arch === true || typeof told.playable !== 'number') throw Error('Unexpected entry ' + JSON.stringify({ ...actual, ...at }))
+        return await trace.saveShaders(page, out, { ...run, ...actual, revision: build.name === 'before' ? before : after })
+      }
+    } catch (error) {
+      const warm = entering && await diagnose(() => {
+        const { game, shell } = window.mira ?? {}
+        return [game?.entryQualityLevel, game?.incompleteEntryLevel, shell?.performanceSource?.diagnosticReport?.()]
+      })
+      const reasons = new Set([error.message, ...said, ...(warm ? entryWarmth(...warm).warmReasons : [])])
+      throw new Error(`${world} ${build.name} ${called}: ${[...reasons].join('\n')}`)
     } finally {
       if (phone) await page.close().catch(() => {}); else await context.close().catch(() => {})
     }
   }
   try {
     const builds = [await serveBuild('before', before), await serveBuild('after', after)]
-    for (const build of builds) await visit(build, 'first, not counted')
+    if (trace) {
+      for (const recipe of Object.keys(seeds)) for (const [size, tier] of [['desktop', 3], ['phone', 2]]) {
+        const name = recipe + '-' + size
+        try {
+          const pair = []
+          for (const build of builds) pair.push(await visit(build, size, recipe, tier, size))
+          await trace.compareShaders(out, name, ...pair)
+          check(true, name + ' shader comparison recorded')
+        } catch (error) { check(false, name + ' ' + error.message) }
+      }
+      return
+    }
+    for (const build of builds) await visit(build, 'first, not counted', world, level)
     // Before and after, then the other way about, so that a machine growing warmer or busier falls on both.
-    for (let i = 0; i < loads; i++) for (const build of i % 2 ? [...builds].reverse() : builds) await visit(build, `load ${i + 1}`)
+    for (let i = 0; i < loads; i++) for (const build of i % 2 ? [...builds].reverse() : builds) await visit(build, `load ${i + 1}`, world, level)
     const of = name => runs.filter(r => r.build === name && r.called !== 'first, not counted'), a = of('before'), b = of('after')
     check(runs.every(r => r.recipe === world && r.level === level && r.arch !== true && r.phone === phone && typeof r.playable === 'number'), `entry ${world}: ${runs.length} entries into the world asked for at level ${level}, no arch, all timed`)
     check(runs.every(r => r.dive === runs[0].dive), `entry ${world}: all of them ${runs[0].dive ? 'by the dive' : 'without the dive'}`)
@@ -1596,6 +1656,6 @@ async function entry(out, args, check) {
     await browser?.close().catch(() => {})
     // The servers started here, by the processes kept, and nothing else.
     for (const child of started) if (child.exitCode === null) child.kill()
-    await writeFile(path.join(out, `entry-${world}-${level}.json`), JSON.stringify(runs, null, 2))
+    await writeFile(path.join(out, trace ? 'shader-runs.json' : `entry-${world}-${level}.json`), JSON.stringify(runs, null, 2))
   }
 }

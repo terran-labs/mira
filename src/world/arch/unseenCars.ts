@@ -21,10 +21,9 @@ export interface PassingVehicle {
 }
 
 export class UnseenCars {
-  /** While the picture covers the screen: what those waiting wait for, and what ends it. */
-  private covered: { until: Promise<void>; end: () => void } | null = null
-  /** How many waited and have not been shown yet. */
-  private waiting = 0
+  /** Keep the picture's promise after it lifts. Some vehicles still await their own bodies. */
+  private until: Promise<void> | null = null
+  private lift: (() => void) | null = null
   private shownAt = -Infinity
   /** Those shown and not clear of the driver yet, with what each of their colliders touched before. */
   private readonly passing = new Map<PassingVehicle, Map<RAPIER.Collider, number>>()
@@ -34,33 +33,28 @@ export class UnseenCars {
 
   /** The picture covers the screen and hides who is there (true), or the world is shown (false). */
   cover(on: boolean): void {
-    if (on === (this.covered !== null)) return
+    if (on === (this.lift !== null)) return
     if (on) {
-      let end = (): void => {}
-      this.covered = { until: new Promise(resolve => { end = resolve }), end }
-      this.waiting = 0
+      this.until = new Promise<void>(resolve => { this.lift = resolve })
     } else {
-      this.covered!.end()
-      this.covered = null
+      this.lift!()
+      this.lift = null
       this.shownAt = this.now()
     }
   }
 
   /** A remote vehicle has come: what it waits for before it is shown, or null when nothing hides it. */
   wait(): Promise<void> | null {
-    if (!this.covered) return null
-    this.waiting++
-    return this.covered.until
+    return this.lift ? this.until : null
   }
 
   /**
    * A remote vehicle is shown now. One that waited passes through the others until it is clear of the driver.
-   * Counted, not known by name: one that changed its kind while it waited is another vehicle by now. True
-   * when it comes into sight with the world, without an arrival of its own.
+   * The queue keeps the original promise through a change of vehicle and drops it when the player leaves.
+   * True when the vehicle comes into sight with the world, without an arrival of its own.
    */
-  shown(vehicle: PassingVehicle): boolean {
-    if (this.waiting === 0) return false
-    this.waiting--
+  shown(vehicle: PassingVehicle, turn: Promise<void> | null): boolean {
+    if (!turn || turn !== this.until) return false
     this.passing.set(vehicle, new Map())
     this.pass(vehicle)
     return this.now() - this.shownAt < WITH_THE_WORLD

@@ -306,7 +306,7 @@ export interface NetContext {
    */
   remoteUnseen?(vehicle: Vehicle): Promise<void> | null
   /** World arch (#993): true for one that waited so, as it is shown. It was there all along: no arrival cloud. */
-  remoteSeen?(vehicle: Vehicle): boolean
+  remoteSeen?(vehicle: Vehicle, turn: Promise<void> | null): boolean
   /**
    * World arch (#993): true when a remote vehicle that has just left was driving into this
    * world's arch. It is removed without the departure effect: it went through a door.
@@ -515,10 +515,12 @@ export class NetClient implements System {
   /** Remote players and remote bots, by id. */
   readonly remotes = new Map<number, RemotePlayer>()
   /** New remotes are compiled before they show, people first and bots one at a time (arrivals.ts). */
-  readonly arrivals = new RemoteArrivals(vehicle => {
-    if (this.ctx.remoteSeen?.(vehicle as Vehicle)) return
-    this.ctx.onRemoteVehicleChanged?.(vehicle as Vehicle)
-  }, undefined, (vehicle, person) => this.ctx.remoteUnseen?.(vehicle as Vehicle) ?? arrivalTurn(vehicle, person))
+  readonly arrivals = new RemoteArrivals(
+    vehicle => this.ctx.onRemoteVehicleChanged?.(vehicle as Vehicle),
+    undefined,
+    (vehicle, person) => this.ctx.remoteUnseen?.(vehicle as Vehicle) ?? arrivalTurn(vehicle, person),
+    (vehicle, turn) => this.ctx.remoteSeen?.(vehicle as Vehicle, turn),
+  )
   readonly players = new Map<number, PlayerInfo>()
   /** public, universe or private (welcome): who may moderate here (shared/moderation.ts). Unknown before welcome. */
   roomKind: RoomKind | null = null
@@ -3020,7 +3022,7 @@ export class NetClient implements System {
     r.arriving = byArch
     r.buffer.leadIn = byArch
     this.remotes.set(info.id, r)
-    this.arrivals?.admit(info.id, vehicle, !isBotId(info.id))
+    this.arrivals?.admit(info.id, vehicle, !isBotId(info.id), byArch)
     this.uiDirty = true
     // A paced arrival is heard when it is shown, with its cloud.
     // A vehicle driving out of the ring is already in motion. Pad placements still materialize.

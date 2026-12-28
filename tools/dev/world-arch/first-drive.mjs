@@ -144,7 +144,7 @@ const SEATS_M = clip || speedLimit > 18 ? [100, 90, 80, 70] : [70]
 /** Kept clear on either side of the line it drives, metres: half a buggy and what its steering strays. */
 const WAY_HALF_M = 2.3
 const CLIP_FPS = 30, CLIP_FROM_M = 60, CLIP_TO_M = 40
-const SETTLE_LIMIT_MS = 10000
+const SETTLE_SECONDS = 10
 const STUCK_MS = 5000
 const STUCK_SPEED = 0.5
 // A named room with ?planet=alpine and no saved session is created as today's Alpine.
@@ -194,7 +194,7 @@ function tick(command) {
   report.front = front; report.side = side; report.distance = Math.hypot(t.x - p[0], t.z - p[2])
   report.rise = t.y - p[1]; report.toward = v.x * n[0] + v.z * n[2]; report.aside = v.x * n[2] - v.z * n[0]
   if (command === 'look') return report
-  if (command === 'wait') { input.x = 0; input.y = 0; return report }
+  if (command === 'wait') { input.x = 0; input.y = 0; report.physics = mira.game.time; return report }
   // First a point well out in front of the opening, then straight through it.
   const lineX = p[0] + n[0] * 45, lineZ = p[2] + n[2] * 45
   if (!state.lined && Math.hypot(t.x - lineX, t.z - lineZ) < 10) state.lined = true
@@ -401,15 +401,24 @@ try {
     return { from: [at.x, at.y, at.z], to: [x, ground + 1.5, z], ground, heading, front }
   }, { front, turn, limit: speedLimit })
   const settle = async (of = page) => {
-    const by = Date.now() + SETTLE_LIMIT_MS
-    let still = 0, at = null
+    // On a cold Alpine entry ten wall seconds once bought eight physics steps. Give the wheels
+    // ten seconds of simulation and keep a separate deadline for a page that stops altogether.
+    const by = Date.now() + 60000
+    let start, quiet, last, still = 0, at = null
     while (Date.now() < by) {
       at = await of.evaluate(tick, 'wait')
-      still = at.speed < 0.3 ? still + 1 : 0
-      if (still >= 5) return at
+      start ??= at.physics
+      if (at.physics - start > SETTLE_SECONDS) break
+      if (at.physics !== last) {
+        last = at.physics
+        if (at.speed < 0.3) {
+          if (!still) quiet = last
+          if (++still >= 5 && last - quiet >= 1) return at
+        } else still = 0
+      }
       await sleep(250)
     }
-    throw new Error(`the seated vehicle did not come to rest in ${SETTLE_LIMIT_MS / 1000} s: ${JSON.stringify(at)}`)
+    throw new Error(`the seated vehicle did not come to rest after ${(at.physics - start).toFixed(2)} s of physics: ${JSON.stringify(at)}`)
   }
   const facing = () => page.evaluate(() => {
     const mira = window.mira, q = mira.player.body.rotation(), n = mira.terrain.worldArchSite().pose.n

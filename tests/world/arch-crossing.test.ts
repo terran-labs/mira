@@ -1097,6 +1097,35 @@ describe('what the picture over the screen does not show', () => {
 })
 
 describe('another player where the driver is as the world is shown', () => {
+  it('keeps the next arrival solid and gives it its cloud when a hidden driver leaves', async () => {
+    await initPhysics()
+    const world = createWorld(0), cars = new UnseenCars(() => undefined, () => 0)
+    const normal = groups(GROUP_VEHICLE, GROUP_ALL)
+    const make = () => {
+      const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic())
+      world.createCollider(RAPIER.ColliderDesc.ball(1).setCollisionGroups(normal), body)
+      return { body, object: new THREE.Object3D(), setParked: (parked: boolean) => body.setEnabled(!parked) }
+    }
+    const clouds: ParkableVehicle[] = []
+    const arrivals = new RemoteArrivals(v => clouds.push(v), undefined, () => cars.wait(),
+      (v, turn) => cars.shown(v as unknown as PassingVehicle, turn))
+    cars.cover(true)
+    const gone = make()
+    arrivals.admit(7, gone, true)
+    arrivals.drop(7)
+    world.removeRigidBody(gone.body)
+    cars.cover(false)
+    // An ordinary arrival also goes through the queue when its body is late.
+    const next = { ...make(), game: { precompile() {} }, mountsUnseen: true, bodyReady: false, waitForCoveredBody: async () => true }
+    arrivals.admit(7, next, true)
+    await new Promise(done => setTimeout(done))
+    arrivals.update(0)
+    expect(next.body.isEnabled()).toBe(true)
+    expect(next.body.collider(0).collisionGroups()).toBe(normal)
+    expect(clouds).toEqual([next])
+    world.free()
+  })
+
   it('is not solid until the driver is clear of them, and as solid as any other from then on', async () => {
     await initPhysics()
     const world = createWorld(0), RADIUS = 1
@@ -1107,7 +1136,8 @@ describe('another player where the driver is as the world is shown', () => {
       return { body, zorb: { active: false, radius: 0 }, hullPlanRadius: () => RADIUS, setParked: (parked: boolean) => body.setEnabled(!parked) }
     }
     const driver = make(0), cars = new UnseenCars(() => driver, () => now), clouds: unknown[] = []
-    const arrivals = new RemoteArrivals(v => { if (!cars.shown(v as unknown as PassingVehicle)) clouds.push(v) }, () => 1, () => cars.wait())
+    const arrivals = new RemoteArrivals(v => clouds.push(v), () => 1, () => cars.wait(),
+      (v, turn) => cars.shown(v as unknown as PassingVehicle, turn))
     const park = (v: ReturnType<typeof make>) => v as unknown as ParkableVehicle
     const drive = (seconds: number, speed: number) => {
       driver.body.setLinvel({ x: speed, y: 0, z: 0 }, true)
@@ -1143,7 +1173,7 @@ describe('another player where the driver is as the world is shown', () => {
     const late = make(-60)
     arrivals.admit(8, park(late), true)
     expect(late.body.isEnabled()).toBe(true)
-    expect(cars.shown(late)).toBe(false)
+    expect(cars.shown(late, null)).toBe(false)
   })
 })
 
