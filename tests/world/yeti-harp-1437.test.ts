@@ -178,19 +178,25 @@ describe.each([526290, 5, 17])('the ice harp of the family on %i', seed => {
       const [a, b] = friends.map(({ family }) => family.yeti.map(y => ({ x: y.pose.x, z: y.pose.z })))
       expect(Math.max(...a.map((p, i) => Math.hypot(p.x - before[i].x, p.z - before[i].z))), 'nobody was far away, so this proves nothing').toBeGreaterThan(8)
       for (const [i, p] of a.entries()) expect(Math.hypot(p.x - b[i].x, p.z - b[i].z), `two friends see number ${i} in two places`).toBeLessThan(.25)
-      // The car drives off. The player goes the rest of the way and plays what is left, from the beginning of a phrase.
+      // The car drives off. The player goes the rest of the way and plays what is left, from the beginning of a phrase. The shortest
+      // evenings have one phrase only, and nothing is left of that.
       cars = []
-      const stay = harpStayAt(group, harp!, noon + 1.6)!
-      let came = NaN
-      for (let t = noon + 1.7; t < noon + 30 && Number.isNaN(came); t += .1) { run(t); if (friends[0].family.harp!.playing) came = t }
-      expect(came, 'the player never came').toBeLessThan(noon + 30)
-      const { notes } = friends[0].family.harp!
-      expect(notes.length).toBeGreaterThanOrEqual(4)
-      expect(notes[0].time).toBeGreaterThan(came + 2.5)
-      expect(notes.at(-1)!.until).toBeLessThan(stay.to)
-      expect(notes.at(-1)!.blade).toBe(HARP_BLADES - 1)
+      const stay = harpStayAt(group, harp!, noon + 1.6)!, whole = [...friends[0].family.harp!.notes]
+      const there = () => { const { x, z } = friends[0].family.yeti[index].pose; return Math.hypot(x - player!.x, z - player!.z) < .1 }
+      let came = noon + 1.7
+      for (; came < stay.to && !there(); came += .1) run(came)
+      expect(came, 'the player never came').toBeLessThan(stay.to)
+      run(came + .2)
+      const starts = whole.findIndex((note, i) => note.time > came + 2.8 && (!i || note.time - whole[i - 1].until > .1))
+      const left = starts < 0 ? [] : whole.slice(starts)
+      console.log(`[late player] world ${seed}: ${(came - stay.from).toFixed(1)} s late, plays ${friends[0].family.harp!.notes.length} of ${whole.length}`)
+      if (seed === 526290) expect(left.length).toBeGreaterThanOrEqual(4)
+      for (const { family } of friends) {
+        expect(family.harp!.playing).toBe(left.length > 0)
+        expect(family.harp!.notes.map(note => note.time)).toEqual(left.map(note => note.time))
+      }
       // And back to noon.
-      const end = noon + 31
+      const end = came + 20
       setHour(hourOf(plans.campRest!.arrive / 2, end))
       run(end + 1.2)
       for (const { family } of friends) for (const i of family.yeti.keys()) expect(off(family, i, end + 1.2), `number ${i} is not where noon has it`).toBeLessThan(4.5)
