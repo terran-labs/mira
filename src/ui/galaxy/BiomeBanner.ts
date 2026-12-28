@@ -293,12 +293,7 @@ export class BiomeBanner {
     this.story.textContent = card?.history ?? ''
     const guest = this.options.guest?.(recipe)
     this.guest.textContent = guest ?? ''
-    this.guest.hidden = !guest
-    this.meet.hidden = !guest && !this.options.meet
-    if (this.options.meet) {
-      this.meet.querySelector('strong')!.textContent = guest ? 'Start Beside Them' : 'Enter Public World'
-      this.meet.querySelector('svg')!.style.display = guest ? '' : 'none'
-    }
+    this.guest.hidden = this.meet.hidden = !guest
     this.nameMeet()
     if (card) {
       const [land, sea] = card.swatch
