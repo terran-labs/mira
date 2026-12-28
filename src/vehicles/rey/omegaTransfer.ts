@@ -453,8 +453,12 @@ export class OmegaTransfer {
   }
 
   private foot(leg: Leg, from: Point, to: Point, t: number): void {
-    const swing = from === to ? 0 : .16 * Math.sin(Math.PI * t)
-    this.target(from, to, t, swing)
+    // Sweep the trailing heel under the tail before the hips rotate onto
+    // the seat. The usual high step would bring the cuff up into the tail.
+    const crossing = from === TRAILING && to !== from
+    const reach = crossing ? 1 - (1 - t) ** 2 : t
+    const swing = from === to ? 0 : (crossing ? .045 : .16) * Math.sin(Math.PI * reach)
+    this.target(from, to, reach, swing)
     this.bootRotation.copy(this.rig.object.quaternion)
     this.point.add(this.soleOffset.copy(SOLE_TO_ANKLE).applyQuaternion(this.bootRotation))
     this.ik.solve(leg.hip, leg.knee, this.point, this.pole, leg.ankle.position.length())

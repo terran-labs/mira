@@ -329,6 +329,9 @@ export class ReyDrape {
     const { rings, sides } = this.detail
     const tipX = this.tailTurn + Math.sin(this.phase - 1.5) * (0.043 + Math.min(0.04, speed * 0.005))
     const midX = this.tailTurn * 0.48 + Math.sin(this.phase) * 0.052
+    // Let the tail stream behind the runner. Rotate the curve as a unit so
+    // its length stays constant and the tip clears the recovering heel.
+    lift += (1 - board) * (1 - glide) * (1 - this.tow) * Math.min(.49, Math.max(0, speed - 2) * .072)
     const tipY = -.565 + .14 * glide + this.tailRise + .12 * this.lift
     const tipZ = .455 + .09 * board + .10 * glide + .13 * this.lift
     const rootY = -0.043, rootZ = 0.115

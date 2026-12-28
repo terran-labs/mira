@@ -99,6 +99,7 @@ export class ReyMotion {
   private pace = 0
   private turn = 0
   private airborne = 0
+  private flightArc = 0
   private readonly roll = new Quaternion()
   /** How far the right arm has gone from its own pose into the wave, 0 to 1, and the wave's clock. */
   private waveWeight = 0
@@ -157,7 +158,7 @@ export class ReyMotion {
     const phase = this.gait.phase
     const stride = this.strideWeight * (1 - blend)
     const run = this.gait.runBlend
-    const swing = Math.cos(phase + .32 * run) * stride
+    const swing = Math.cos(phase + .65 * run) * stride
     const twist = Math.sin(phase) * stride
     const stanceYaw = blend * 0.98
     const carve = blend * bankRad
@@ -171,6 +172,9 @@ export class ReyMotion {
     const drive = free * Math.max(-1, Math.min(1, (speed - this.pace) / 4))
     const bank = this.turn * free
     const air = free * this.airborne
+    // Carry the knee up on launch. Open both hands and reach down with
+    // the boots as vertical momentum reverses, even on an unplanned fall.
+    this.flightArc = air * Math.tanh(verticalSpeed / 4)
     const idle = free * (1 - this.strideWeight) * (1 - this.airborne)
     const breath = idle * Math.sin(2.55 * this.clock + .38 * Math.sin(this.clock))
     const balance = idle * Math.sin(1.36 * this.clock)
@@ -184,18 +188,21 @@ export class ReyMotion {
     // and draw the hips back over the deck rather than hinging at the feet.
     const load = blend * Math.min(1, speed / 10 + Math.abs(carve) * 0.75)
     const boardLean = blend * 0.14 + load * 0.18
+    const slope = Math.min(this.gait.left.sole.normal.y, this.gait.right.sole.normal.y)
+    const rise = .038 * (1 - run) * Math.max(0, Math.min(1, (slope - .90) * 10))
     rig.pelvis.position.y = -0.047 - blend * 0.16 - load * 0.065 - crouch * 0.095
-      - stride * (.083 + .023 * run - (.035 + .053 * run) * push)
+      - stride * (.083 - rise + .023 * run - (.035 + .053 * run) * push)
       + breath * .008 - .046 * Math.abs(drive) - .03 * Math.abs(bank)
     rig.pelvis.position.x = -carve * .16 + support * (.042 - .025 * run) + balance * .019 + bank * .038
     rig.pelvis.position.z = boardLean * .21 + blend * .04 * Math.max(-1, Math.min(1, -verticalSpeed / 5))
     const walkLean = (1 - blend) * (1 - glide) * Math.min(.19, Math.max(-.1, forwardSpeed * .037))
+    const sprintLean = .105 * run * stride * free
     const hips = -.095 * swing
     rig.pelvis.rotation.set(-boardLean - glide * 1.05 - walkLean * .54,
       stanceYaw + hips, -carve * .23 + support * .064 - bank * .11)
     // Counter-rotate the shoulder girdle, then let the neck stabilize the gaze.
     const chest = swing * (.18 + .085 * run) + bank * -.18 + balance * .041
-    rig.torso.rotation.set(-walkLean * .88 - drive * .15 - crouch * free * .14 - breath * .022,
+    rig.torso.rotation.set(-walkLean * .88 - sprintLean - drive * .15 - crouch * free * .14 - breath * .022,
       chest, -support * .099 - bank * .14 - balance * .032)
     this.inversePelvis.copy(rig.pelvis.quaternion).invert()
     if (onFoot && board === 0) {
@@ -226,11 +233,11 @@ export class ReyMotion {
     } else {
       const strafe = lateralSpeed / Math.max(1, speed)
       const longitudinal = forwardSpeed / Math.max(1, speed)
-      const armSwing = swing * longitudinal * (.42 + run * .56) + air * .44
-      const armX = (1 - blend) * .07 + glide * .35 - stride * (.14 + .33 * run) - drive * .21 - breath * .022
-      const armZ = .14 + .5 * air + .19 * Math.abs(bank) + blend * 0.94 + load * 0.29 + glide * 1.15 + Math.abs(strafe) * this.strideWeight * 0.16
+      const armSwing = swing * longitudinal * (.45 + run * .40) + air * .48 + .40 * this.flightArc
+      const armX = (1 - blend) * .07 + glide * .35 - stride * (.14 + .17 * run) - drive * .21 - breath * .022
+      const armZ = .14 + .56 * air - .31 * this.flightArc + .19 * Math.abs(bank) + blend * 0.94 + load * 0.29 + glide * 1.15 + Math.abs(strafe) * this.strideWeight * 0.16
       // Arms extend along -Y. Positive pitch swings the hands toward -Z.
-      const elbow = .22 + stride * (.23 + run * .86) + blend * .28 + air * .41
+      const elbow = .22 + stride * (.23 + run * 1.01) + blend * .28 + air * .52 + .27 * this.flightArc
       rig.leftArm.shoulder.rotation.set(armX - armSwing + blend * steer * 0.22, 0, -armZ + twist * strafe * 0.12)
       rig.rightArm.shoulder.rotation.set(armX + armSwing - blend * steer * 0.22, 0, armZ + twist * strafe * 0.12)
       rig.leftArm.elbow.rotation.set(elbow - .21 * armSwing, 0, 0)
@@ -256,7 +263,7 @@ export class ReyMotion {
     this.headYaw = mix(this.headYaw, -stanceYaw * 0.86 - steer * 0.32, 1 - Math.exp(-9 * dt))
     const glance = Math.sin(this.clock * 1.6 - .22)
     const curious = idle * Math.sign(glance) * Math.max(0, Math.abs(glance) - .75)
-    rig.head.rotation.set(boardLean * .6 - .06 + walkLean * 1.1 + drive * .1 + breath * .03,
+    rig.head.rotation.set(boardLean * .6 - .06 + walkLean * 1.1 + sprintLean * .8 + this.flightArc * .20 + drive * .1 + breath * .03,
       this.headYaw - (chest + hips) * .8 - curious * .69, carve * .3 + bank * .15 - curious * .31)
     if (p.towed || glide > 0) {
       if (!p.towed) {
@@ -338,8 +345,10 @@ export class ReyMotion {
       localPose.up.copy(foot.sole.normal).applyQuaternion(this.inverseRoot)
       localPose.facing.copy(foot.facing).applyQuaternion(this.inverseRoot)
     }
+    const tuck = .18 + glide * .12 - side * .105 * (1 - glide) + this.flightArc * (.04 - side * .075)
+    const flightReach = -.055 + side * .22 + glide * (.165 - side * .22) + this.flightArc * .09
     this.sole.copy(localPose.point)
-      .lerp(this.target.set(side * 0.16, -REY_REST_HEIGHT + .18 + glide * .12 - side * .105 * (1 - glide), -.055 + side * .22 + glide * (.165 - side * .22)), 1 - this.groundWeight)
+      .lerp(this.target.set(side * .16, -REY_REST_HEIGHT + tuck, flightReach), 1 - this.groundWeight)
     this.up.copy(localPose.up).lerp(UP, 1 - this.groundWeight)
     // The deck centreline carries both soles, longitudinally staggered and angled across the board.
     this.deck.set(side * 0.033, REY_BOARD_CAMBER, -side * 0.31)

@@ -2,7 +2,7 @@
  * Rey: the playable Space Gecko on foot and on his glowing energy hoverboard (#459, admin-only).
  *
  * Modes & Capabilities:
- *   1. On Foot (`!boardActive`): Third-person walk, run, strafe (`Q`/`E`), turn (`A`/`D`), jump
+ *   1. On Foot (`!boardActive`): Camera-relative walk and run, turn toward travel, jump
  *      (`Shift` or `R`), slopes, realistic articulated gait with swishing 5-segment tail & flowing
  *      tunic, and natural swimming/wading out of deep water or lava (no-reset compliant).
  *   2. Energy Hoverboard (`Space` toggle): Snowboard-style glowing energy force field with a
