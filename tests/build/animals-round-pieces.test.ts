@@ -13,6 +13,7 @@ import type { Game } from '../../src/core/Game'
 import { createCast, type CastHandle } from '../../src/world/creatures/cast'
 import { SEAT, type FlightPlan } from '../../src/world/creatures/flight/plan'
 import { GLACIAL_RESIDENTS_RECIPE } from '../../src/world/creatures/glacialFauna'
+import { CAMP } from '../../src/world/creatures/glacialFauna/residents'
 import { buildGrid, legOn, prepareReturns, sideTrip, type CreatureGroup } from '../../src/world/creatures/plan'
 import { drain } from '../../src/core/sliced'
 import { crossesWay, pathWays, piecesChanged, type Way } from '../../src/world/creatures/ways'
@@ -104,12 +105,13 @@ it('finds the same walks for the Yetis and bears whether it keeps those no house
 // The bug this catches: three Yetis on their way to the cave hall walked straight through a house in front of it. Their walk there is
 // no round, and asked about water a player poured and never about what they built. A house over the hall stands on its roof.
 it('goes round a house on the way to the cave hall, or stays in it where there is no way round', () => {
-  const { data, cast } = world('ice', 526290), { trip, access } = cast.glacial!.plans.hall!, { size } = data
-  // Where they walk in the open, clear of the door.
-  const open = [...pathWays(trip.lanes[0].path, 0)].filter(({ x, z }) => !access.inside(x, z) && Math.hypot(x - access.sill.x, z - access.sill.z) > 9)
+  const { data, cast } = world('ice', 526290), { size } = data, { gathering, hall } = cast.glacial!.plans, { trip, access } = hall!
+  // Where they walk in the open, clear of the door. A house at the camp moves the camp, and is another matter.
+  const open = [...pathWays(trip.lanes[0].path, 0)].filter(({ x, z }) => !access.inside(x, z)
+    && Math.hypot(x - access.sill.x, z - access.sill.z) > 9 && Math.hypot(x - gathering!.hearth.x, z - gathering!.hearth.z) > CAMP + 5)
   cast.dispose()
-  expect(open.length, 'steps in the open').toBeGreaterThan(20)
-  for (const share of [.2, .55, .95]) {
+  expect(open.length, 'steps in the open').toBeGreaterThan(5)
+  for (const share of [.1, .5, .9]) {
     const piece = pieceAt(open[Math.floor(open.length * share)], size, 4), where = `a house at ${piece.x.toFixed(0)}, ${piece.z.toFixed(0)}`
     const { cast: next } = world('ice', 526290, data, [piece], 'noted'), { hall } = next.glacial!.plans
     expect(next.living[0].member.displaced, where).toBe(true)
