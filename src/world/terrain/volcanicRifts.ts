@@ -101,7 +101,7 @@ export function volcanicRifts(
       const uv = vec2(p.x.add(uHalf), p.z.add(uHalf)).mul(uInvSize).toVar()
       const a = bankFissureSample(uv, 0).toVar(), b = bankFissureSample(uv, 1).toVar()
       If(max(a.z.abs(), b.z.abs()).greaterThan(0.004), () => {
-        const f = select(b.xy.length().sub(fissureWidth(b.z)).lessThan(a.xy.length().sub(fissureWidth(a.z))), b, a).toVar()
+        const f: Signal = select(b.xy.length().sub(fissureWidth(b.z)).lessThan(a.xy.length().sub(fissureWidth(a.z))), b, a).toVar()
         const heat = f.z.abs().min(1).toVar(), lava = float(1).sub(smoothstep(-0.02, 0.02, f.z)).toVar()
         const reach = max(f.xy.length(), 0.001).toVar(), toLine = f.xy.div(reach)
         // The plain distance refuses the line that the vectors of two neighbours would draw between them.
@@ -144,19 +144,19 @@ export function volcanicRifts(
         // Islands of crust in the wide parts, and on lava as it cools.
         // Few flat plates with sharp edges, not a sieve.
         const crust = smoothstep(0.3, 0.34, mid.add(grit.mul(0.25)).sub(mix(float(0.1), heat.mul(0.9).sub(0.4), lava)))
-          .mul(mix(smoothstep(0.5, 0.9, halfWidth), 1, lava)).mul(smoothstep(0.15, 0.3, floorAt)).toVar()
+          .mul(mix(smoothstep(0.5, 0.9, halfWidth), float(1), lava)).mul(smoothstep(0.15, 0.3, floorAt)).toVar()
         // Deep amber far inside, orange nearer the lip, dull red on the wall; lava from yellow at its source to red.
-        const inside = mix(color(RIFT.molten), color(RIFT.core), smoothstep(0.55, 1, mix(floorAt, heat, lava)))
-        const fire = mix(color(RIFT.ember).mul(0.35), inside.mul(1.4), smoothstep(0.02, 0.16, floorAt)).mul(crust.mul(0.92).oneMinus())
+        const inside: Signal = mix(color(RIFT.molten), color(RIFT.core), smoothstep(0.55, 1, mix(floorAt, heat, lava)))
+        const fire: Signal = mix(color(RIFT.ember).mul(0.35), inside.mul(1.4), smoothstep(0.02, 0.16, floorAt)).mul(crust.mul(0.92).oneMinus())
         // The lip: a dark edge with thickness round the opening.
         const lip = float(1).sub(smoothstep(halfWidth, halfWidth.add(aa).add(0.14), d)).toVar()
         out.w.mulAssign(float(1).sub(lip.mul(thin).mul(0.93)))
         // And its light on the rock beside it, some metres out from a wide part and falling off.
         const day = daylight().toVar()
-        const spill = d.sub(halfWidth).max(0).div(halfWidth.mul(1.6).add(0.5)).negate().exp().mul(smoothstep(0.25, 1, halfWidth)).mul(open.oneMinus()).mul(smoothstep(14, 6, d)).mul(day.oneMinus()).mul(0.05)
+        const spill: Signal = d.sub(halfWidth).max(0).div(halfWidth.mul(1.6).add(0.5)).negate().exp().mul(smoothstep(0.25, 1, halfWidth)).mul(open.oneMinus()).mul(smoothstep(14, 6, d)).mul(day.oneMinus()).mul(0.05)
         const breath = sin(time.mul(0.5).add(up.mul(0.05))).mul(0.07).add(0.93)
         // By day a dark seam with a hint of heat, never neon.
-        out.xyz.assign(fire.mul(open).mul(mix(1, 0.22, day)).add(color(RIFT.molten).mul(spill)).mul(thin).mul(heat.mul(0.6).add(0.55)).mul(breath))
+        out.xyz.assign(fire.mul(open).mul(mix(float(1), float(0.22), day)).add(color(RIFT.molten).mul(spill)).mul(thin).mul(heat.mul(0.6).add(0.55)).mul(breath))
       })
     })
     return out
