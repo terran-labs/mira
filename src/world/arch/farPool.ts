@@ -140,10 +140,10 @@ export function poolSurface(at: N, up: N, out: N, { pool, beat, grain, high, low
   const faces: N = smoothstep(FACES[0], FACES[1], dot(slope, sun).mul(0.9).add(along.mul(0.45)).add(0.5))
   const glint: N = exp(off.div(core.mul(core))).mul(faces).mul(min(lit, 1)).mul(GLINT)
   const edgeWide: N = max(sine.mul(0.5).add(1).mul(LINE_WIDE), grain.mul(LINE_PIXELS))
-  const line: N = exp(max(float(ARCH_RING_RADIUS).sub(far), 0).div(edgeWide).negate()).mul(smoothstep(0, 2.5, over)).mul(min(pool.y, 1))
+  const line: N = exp(max(float(ARCH_RING_RADIUS).sub(far), 0).div(edgeWide).negate()).mul(smoothstep(0, 2.5, over)).toVar()
   // Looked along, water gives back more of the light, by the fifth power.
   const edge: N = float(1).sub(out).toVar(), edge2: N = edge.mul(edge).toVar()
-  const cover: N = clamp(band.mul(BAND).add(sine.mul(0.5).add(0.5).mul(EVEN_SHEEN)).add(edge2.mul(edge2).mul(edge).mul(0.6)).mul(lit).add(line.mul(LINE)), 0, 0.8).toVar()
+  const cover: N = clamp(band.mul(BAND).add(sine.mul(0.5).add(0.5).mul(EVEN_SHEEN)).add(edge2.mul(edge2).mul(edge).mul(0.6)).mul(lit).add(line.mul(min(pool.y, 1)).mul(LINE)), 0, 0.8).toVar()
   // The face of the swell turns the sky over in it: the horizon, brightest, on the crest and the sky above it down its back.
   const sky: N = (mix as N)(vec3(low), vec3(high), smoothstep(-0.15, 0.85, up.add(cosine.mul(0.75)).add(0.25)))
   return {
