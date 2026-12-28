@@ -1,7 +1,8 @@
 import { Color, Group, Vector3 } from 'three/webgpu'
 import { faunaRange } from '../../../../../shared/faunaParams'
 import { worldLavaAltitude } from '../../../../../shared/params'
-import { nearestImage } from '../../../../../shared/wrap'
+import { nearestImage, wrapDistance } from '../../../../../shared/wrap'
+import { FarGroup } from '../../../../core/farGroup'
 import { LateJob, type SliceStep } from '../../../../core/sliced'
 import { markStaticCurveTree } from '../../../curve'
 import { registerLodKind } from '../../../lod/lodTransitions'
@@ -73,7 +74,19 @@ export function* lilySteps(ctx: WorldFaunaContext) {
     yield* fish.build()
     markStaticCurveTree(top)
   })())
+  const away = (eye: { x: number; z: number }) => {
+    if (tide && !tide.done) return 0
+    let nearest = Infinity
+    for (const home of homes) {
+      const p = home.reserved?.p
+      if (p) nearest = Math.min(nearest,wrapDistance(p.x,p.z,eye.x,eye.z,data.size))
+    }
+    return nearest
+  }
+  const far = new FarGroup('Mire lily pools',() => meshes,away,
+    eye => away(eye) <= RANGE*Math.min(1,faunaRange.value),'hidden',RANGE)
   const warm = {
+    farGroups: () => [far],
     precompileLongestMeshes: () => [shrimp.meshes[1]],
     precompileMeshes: () => meshes,
     precompileQualityMeshes: () => meshes,
@@ -148,7 +161,7 @@ export function* lilySteps(ctx: WorldFaunaContext) {
     }
     live = true
     if (!bodies.done && game.worldInView) void bodies.sliced()
-    if (!bodies.done) return
+    if (!bodies.done || !far.mayDraw(game.camera.position)) return
     const eye = game.camera.position
     const reach = Math.min(1,faunaRange.value)
     for (const {p,swim} of pools) {
@@ -185,6 +198,7 @@ export function* lilySteps(ctx: WorldFaunaContext) {
     live = false
     tide?.drop()
     bodies.drop()
+    far.dispose()
     unregister()
     unmark()
     if (typeof game.remove === 'function') game.remove(warm,false)
