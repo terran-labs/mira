@@ -14,6 +14,7 @@ import type { Game } from '../../src/core/Game'
 import { emptyInput } from '../../src/core/Input'
 import { linkCameraHold } from '../../src/core/linkCamera'
 import { Shell } from '../../src/ui/Shell'
+import { curveOffset, updateCurve } from '../../src/world/curve'
 import type { Terrain } from '../../src/world/Terrain'
 
 const DT = 1 / 60
@@ -24,8 +25,8 @@ const FAMILY = { x: 1.8, y: 2.3, z: -4.6, yaw: .24, pitch: -.1, near: .1 }
 interface Shot { at: THREE.Vector3; turn: THREE.Quaternion }
 
 /** A vehicle at rest that faces -Z on open ground, in a world that repeats every `wrap` metres (0: it does not). */
-function visit(link: boolean, wrap = 0, sea?: number, speed = 0) {
-  const lens = new THREE.PerspectiveCamera(65, 16 / 9, .5, 2000), object = new THREE.Object3D()
+function visit(link: boolean, wrap = 0, sea?: number, speed = 0, aspect = 16 / 9, borrowed: { fov?: number; uprightFov?: number } = {}) {
+  const lens = new THREE.PerspectiveCamera(65, aspect, .5, 2000), object = new THREE.Object3D()
   const terrain = { size: 2048, wrapSize: wrap || undefined, heightAt: () => sea === undefined ? 0 : -8, ...(sea === undefined ? {} : { liquidKindAt: () => 'water', liquidHeightAt: () => sea }) } as unknown as Terrain
   const chase = new ChaseCamera({ camera: lens, canvas: new EventTarget(), input: { state: emptyInput(), suspended: false } } as unknown as Game, terrain)
   object.position.set(0, .6, 0); object.updateMatrixWorld(true)
@@ -34,7 +35,7 @@ function visit(link: boolean, wrap = 0, sea?: number, speed = 0) {
   chase.update(DT)
   const hold = linkCameraHold(chase, () => wrap, { ground: () => terrain.heightAt(0, 0) })
   // Planned in the next copy of a world that repeats, as a start near its edge is.
-  if (link) hold.take({ heading: 0, pose: { ...FAMILY, x: FAMILY.x + wrap, ...(speed ? { turn: { hx: 1, hz: 0 } } : {}) }, animal: { x: wrap, y: 0, z: -9 } }, 0)
+  if (link) hold.take({ heading: 0, pose: { ...FAMILY, ...borrowed, x: FAMILY.x + wrap, ...(speed ? { turn: { hx: 1, hz: 0 } } : {}) }, animal: { x: wrap, y: 0, z: -9 } }, 0)
   const shell = { arrivalVehicle: () => ({ x: 0, z: 0, heading: 0, altitude: .6 }), ground: terrain, cinematic: chase, telemetry: { altitude: .6 } } as unknown as { descentTop?: THREE.Vector3 }
   const path = (Shell.prototype as unknown as { descentPose(this: unknown): (t: number) => void }).descentPose
   let flown = 0
@@ -88,6 +89,40 @@ describe('the fall into a world by a link to an animal', () => {
     expect(away(landed)).toBeLessThan(.3)
     expect(aside(landed)).toBeLessThan(.1)
     end()
+  })
+
+  // The bug: the fall ended at the player's own lens, and the picture then drew closer for a second and a half after the
+  // cover had lifted: a bear grew from 162 points to 294 (28 December 2026).
+  it.each([
+    ['computer', 16 / 9, undefined, 47], ['upright phone', 9 / 19.5, undefined, 62], ['computer under water', 16 / 9, 6, 47],
+  ] as const)('is at the lens the picture is held at when the fall ends, and stays there (%s)', (_, aspect, sea, fov) => {
+    const { chase, lens, fall, frame, end } = visit(true, 0, sea, 0, aspect, { fov: 47, uprightFov: 62 })
+    // The ordinary lens is far enough from both for this to see the bug.
+    expect(Math.abs(camFov.value - fov)).toBeGreaterThan(2)
+    fall(1.7)
+    expect(Math.abs(lens.fov - fov)).toBeLessThan(.5)
+    chase.clearCinematicPose(HANDOVER)
+    for (let i = 0; i < (HANDOVER + 1) / DT; i++) { frame(); expect(Math.abs(lens.fov - fov), `frame ${i} after the landing`).toBeLessThan(.5) }
+    expect(lens.fov).toBeCloseTo(fov)
+    end()
+  })
+
+  // The bug: the fall aimed where the curve of the planet draws a point 60 m off, and the held lens straight at it, so the whole
+  // picture slid by 2 degrees in the first second (28 December 2026).
+  it.each([['computer', 16 / 9, undefined], ['upright phone', 9 / 19.5, undefined], ['computer under water', 16 / 9, 6]] as const)('moves nothing in the picture once the fall is over, on a round planet (%s)', (_, aspect, sea) => {
+    const { chase, fall, run, end } = visit(true, 2048, sea, 0, aspect, { fov: 47, uprightFov: 62 }), bend = { x: 0, y: 0, z: 0 }
+    try {
+      updateCurve(new THREE.Vector3(0, 2, 0), 2048)
+      expect(curveOffset(0, 2, -60, bend).y, 'this planet is flat').toBeLessThan(-1)
+      const landed = fall(1.7).at(-1)!
+      expect(away(landed)).toBeLessThan(.02)
+      expect(aside(landed)).toBeLessThan(.002)
+      chase.clearCinematicPose(HANDOVER)
+      for (const [i, shot] of run(HANDOVER + 1).entries()) {
+        expect(away(shot), `frame ${i}`).toBeLessThan(.02)
+        expect(aside(shot), `frame ${i}`).toBeLessThan(.002)
+      }
+    } finally { updateCurve(new THREE.Vector3(), 0); end() }
   })
 
   // The bug: the camera trailed an eagle at 14 m/s by five metres of the lens's nine, and a beluga's face was cut off (27 December 2026).

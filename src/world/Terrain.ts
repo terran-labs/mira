@@ -68,8 +68,8 @@ export interface SpawnPoint {
  */
 export interface MeetPose {
   x: number; y: number; z: number; yaw: number; pitch: number; near: number
-  /** Vertical field of view in degrees while holding a wide-screen visit. */
-  fov?: number
+  /** Vertical field of view in degrees while holding a wide-screen visit, and while holding one on an upright screen. */
+  fov?: number; uprightFov?: number
   /** How many times as far from the animal the lens stands where motion is reduced. */
   still?: number
   /** True when the lens stays anchored over a stationary site (such as a sand circle) instead of sliding with the animal (#1259). */
@@ -98,6 +98,19 @@ export interface MeetStart extends MeetAnswer, SpawnPoint {
   beside: readonly { x: number; z: number }[]
   /** What was found, for the console line. */
   note: string
+}
+
+/** What a look for a start tells as it begins, for a visitor whose time is up before it is over. */
+export interface MeetSoFar {
+  /** As in the answer: where its home is, east, and the hour it is best seen at. */
+  readonly home: number
+  readonly hour?: number
+  /** Another of its kind may be met in its place, whose home is elsewhere. */
+  readonly wanders: boolean
+  /** A place with a picture of it has been found. */
+  readonly found: boolean
+  /** The best start there is at this moment: the best found, or else a plain place beside it. Undefined where no vehicle can stand near it. */
+  start(): MeetStart | undefined
 }
 
 /** One road centreline. Points are about 4 m apart; y is the road surface height. */
@@ -239,7 +252,11 @@ export interface Terrain {
    */
   meetStart?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }): MeetStart | (MeetAnswer & { position?: undefined }) | undefined
   /** The same, a view at a time, so that no frame waits for it. */
-  meetSteps?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }): Iterator<SliceStep, MeetStart | (MeetAnswer & { position?: undefined }) | undefined>
+  meetSteps?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }, soFar?: (one: MeetSoFar) => void): Iterator<SliceStep, MeetStart | (MeetAnswer & { position?: undefined }) | undefined>
+  /** A plain start beside it, at once: for a visitor whose time was up before the look had begun. */
+  meetPlain?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number): MeetStart | undefined
+  /** How many questions the looks have asked the ground so far, for the console. */
+  readonly meetAsked?: number
   /** Where that animal is now, by the plan that draws it: for a lens that goes with it. Moves nothing. */
   meetWhere?(animal: string): { x: number; y: number; z: number } | undefined
   /** False where a trunk, a rock or a pier stands within `r` metres of the place: for the same lens. */

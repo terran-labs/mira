@@ -5,9 +5,8 @@
  * personalities, clever movement patterns, delightful quirks", and for every animal "curiosity,
  * beauty, gentleness, absolutely no violence or threatening or malevolent energy".
  *
- * Where every bird is comes from `../flight`: a plan made once from the world's seed and terrain,
- * and the room clock. This module only builds the birds, shows each at its place, and picks its
- * level of detail. Nothing here hunts, and nothing a player does is fed back into the plan.
+ * Where every bird is comes from `../flight`, the world's original lookouts and the room clock.
+ * A stroke can take a lookout away. Only birds using that rock need another circuit.
  *
  *  - The eagles circle the thermals off the granite together, one a little below and behind the
  *    other, then cross the valley in a row of long swoops (the sky-dance) and sit side by side.
@@ -22,25 +21,25 @@ import { drain, LateJob, orTakenBack, type SliceStep } from '../../../core/slice
 import { faunaRange } from '../../../../shared/faunaParams'
 import { worldLavaAltitude, worldSeed } from '../../../../shared/params'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../../shared/wrap'
-import { markStaticCurveTree } from '../../curve'
+import { curveDrop, markStaticCurveTree } from '../../curve'
 import { dayNow } from '../../sky/dayCycle'
 import { freezeMatrix } from '../../staticMatrix'
 import type { TerrainData } from '../../terrain/generate'
 import { faunaGround } from '../../terrain/faunaGround'
-import { sierraBasinFrame } from '../../terrain/glacialBasinFrame'
+import { GroundTiles } from '../../terrain/groundTiles'
 import { alpineRevision } from '../../terrain/settings'
-import { hasAlpineFaunaHabitat, hasGlacialBasin, usesGlacialBasinPasses } from '../../terrain/worldTraits'
+import { hasAlpineFaunaHabitat, hasGlacialBasin } from '../../terrain/worldTraits'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import type { CastFamily, CastMember } from '../cast'
 import { memberOf, type Whereabouts } from '../meet'
-import { planFlightSteps, type FlightPlan, type FlightSpec, type FlightWorld } from '../flight/plan'
+import { planFlightSteps, SEAT, type FlightPath, type FlightPlan, type FlightSpec, type FlightWorld, type Perch } from '../flight/plan'
 import { flightPose, newFlightPose, type FlightPose } from '../flight/pose'
+import { asItWasMade, laidHomes, REACH, untouchedIn, type HomeRecipe, type Untouched } from '../home'
 import { keepsake } from '../keepsakes'
 import { FaunaBatch } from '../worldFauna/batch'
 import { joint, materials, randomStream, smooth } from '../worldFauna/sculpt'
-import { multiLakeFaunaFrame } from '../worldFauna/species'
-import type { WorldFaunaContext } from '../worldFauna'
-import { roundThePieces, type Way } from '../ways'
+import { faunaFrameOf, type WorldFaunaContext } from '../worldFauna'
+import type { Way } from '../ways'
 import { alpineAirSteps } from './ridge'
 import { RAPTOR_BONES } from './birds/raptor'
 import { goldenEagle } from './birds/goldenEagle'
@@ -99,6 +98,34 @@ export function* planAlpineSkySteps(world: FlightWorld, home: { x: number; z: nu
   const specs = ALPINE_SKY_CAST.map(kind => kind.spec)
   const air = yield* alpineAirSteps(world, area, terrain, specs)
   return yield* planFlightSteps(world, area, specs, air)
+}
+
+function skyWorld(ctx: WorldFaunaContext): FlightWorld {
+  const { sampler, clear, bare } = ctx
+  const survey = ctx.stillWater && ctx.grassy ? ctx : faunaGround(sampler, worldLavaAltitude.value)
+  return {
+    seed: worldSeed.value, canopy: ALPINE_CANOPY, ground: (x, z) => sampler.heightAt(x, z),
+    water: survey.stillWater, grassy: survey.grassy, clear, bare,
+  }
+}
+
+// The same disc the lookout survey clears for the pair and their opening wings.
+const seatRoom = (p: Perch) => p.watch ? 6 : SEAT + 1
+
+function stands(p: Perch, untouched: Untouched, ctx: WorldFaunaContext) {
+  const r = seatRoom(p)
+  return untouched(p.x, p.z, r) && ctx.clear?.(p.x, p.z, r) !== false && ctx.bare?.(p.x, p.z, r) !== false
+}
+
+interface SkyHome { home: { x: number; z: number }; plan: FlightPlan }
+
+export const ALPINE_SKY_HOME: HomeRecipe<SkyHome> = {
+  family: 'alpine-sky',
+  *plan(ctx) {
+    const home = faunaFrameOf(ctx.data, ctx.sampler).lake.centre
+    return { home, plan: yield* planAlpineSkySteps(skyWorld(ctx), home, ctx.data) }
+  },
+  stands: ({ plan }, untouched, ctx) => plan.perches.every(p => stands(p, untouched, ctx)),
 }
 
 /** Turn where a bird is in its circuit into how its model holds itself. */
@@ -200,12 +227,9 @@ interface Bird {
   seed: number
 }
 
-/** The tops the birds sit on, with room for a mate, and the open ground each is seen from (ridge.ts). */
+/** Every seat of the original survey and all the ground `stands` looks at there: a piece on it takes the seat away, and gone again it gives it back. */
 function* seatsOf({ perches }: FlightPlan): Generator<Way> {
-  for (const { x, z, watch } of perches) {
-    yield { x, z, radius: 6 }
-    if (watch) yield { x: x + watch.fx * 30, z: z + watch.fz * 30, radius: 3 }
-  }
+  for (const p of perches) yield { x: p.x, z: p.z, radius: seatRoom(p) + REACH }
 }
 
 type Sky = CastMember & { plan: FlightPlan; birds: readonly Bird[] }
@@ -220,21 +244,50 @@ function skySteps(ctx: WorldFaunaContext) {
 
 function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<SliceStep, Sky> {
   const game: Game = ctx.game
-  const { scene, camera } = game
+  const { scene } = game
   const mobile = resolvedQualityProfile() === 'mobile'
   const seed = worldSeed.value
   const size = ctx.data.size
-  const frame = usesGlacialBasinPasses(ctx.data) ? sierraBasinFrame(ctx.data) : multiLakeFaunaFrame(ctx.data, ctx.sampler)
-  const home = frame.lake.centre
-  const survey = ctx.stillWater && ctx.grassy ? ctx : faunaGround(ctx.sampler, worldLavaAltitude.value)
-  const { plan, displaced } = yield* roundThePieces(ctx, world => planAlpineSkySteps({
-    seed, canopy: ALPINE_CANOPY,
-    ground: (x, z) => ctx.sampler.heightAt(x, z),
-    water: survey.stillWater,
-    clear: world.clear,
-    bare: world.bare,
-    grassy: survey.grassy,
-  }, home, ctx.data), seatsOf)
+  const { home, plan: laid } = (yield* laidHomes(ctx, ALPINE_SKY_HOME))!
+  const sites = new GroundTiles(size)
+  for (const { x, z, radius } of seatsOf(laid)) sites.cover(x, z, radius)
+  const ground = (x: number, z: number) => ctx.sampler.heightAt(x, z)
+  let water = skyWorld(ctx).water
+  const surface = (x: number, z: number) => Math.max(ground(x, z), water?.(x, z) ?? -Infinity)
+  // A late joiner's original survey uses the unedited ground. The companions need the live surface.
+  const live = (path: FlightPath) => path.follow ? { ...path, follow: { ...path.follow, surface } } : path
+  const original = { ...laid, paths: laid.paths.map(live) }
+  let plan = original
+
+  // Keep the ranked seats of the original survey. Refit only the affected circuit, never resurvey the
+  // whole valley during a stroke. The mate and the other ravens always follow their own lead.
+  function* settle() {
+    const untouched = untouchedIn(ctx)
+    const perches = ctx.data.made ? laid.perches.filter(p => stands(p, untouched, ctx)) : laid.perches
+    if (perches.length === plan.perches.length && perches.every((p, i) => p === plan.perches[i])) return
+    const paths = plan.paths.slice()
+    for (const [i, { spec }] of ALPINE_SKY_CAST.entries()) {
+      if (spec.follows) continue
+      const seats = laid.paths[i].perches
+      const left = seats.filter(p => perches.includes(p))
+      if (seats.every(p => perches.includes(p) === plan.perches.includes(p))) continue
+      const specs = ALPINE_SKY_CAST.filter(k => k.spec.style === spec.style).map(k => k.spec)
+      if (left.length === seats.length) {
+        paths.splice(i, specs.length, ...original.paths.slice(i, i + specs.length))
+      } else {
+        const air = { thermals: laid.thermals, perches: left, reserved: { [spec.style]: left } }
+        // The same remaining seats give the same curve, whatever the order of the edits.
+        const circuit = yield* planFlightSteps(skyWorld(asItWasMade(ctx)), { ...home, range: ALPINE_SKY_RANGE }, specs, air)
+        paths.splice(i, specs.length, ...circuit.paths.map(live))
+      }
+    }
+    plan = perches.length === laid.perches.length ? original : { ...laid, paths, perches }
+  }
+  if (ctx.data.made) yield* settle()
+  // A world with no lookout to begin with has soaring birds. A pair displaced from its last rock stays away.
+  const present = (i: number) => !laid.paths[i].perches.length || !!plan.paths[i].perches.length
+  const flying: (FlightPath | undefined)[] = plan.paths.map((path, i) => present(i) ? path : undefined)
+  const offset = flying.map(() => 0)
   yield
 
   const group = joint(scene, 'Alpine sky')
@@ -248,7 +301,6 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     palette.dispose()
     group.removeFromParent()
   }
-  const ground = (x: number, z: number) => ctx.sampler.heightAt(x, z)
   // Birds are in the open sky: no shadow pass for them on any profile. One that sits has its shade on the rock.
   batch.standIn(group, palette.fur, palette.polished, false, SKY_BONES, ground)
   markStaticCurveTree(group)
@@ -271,10 +323,9 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     markStaticCurveTree(group)
     birds.push(...flock)
   })())
-  // Made again after a brush stroke (#542), they wear the shapes they had, and nobody sees them go and come.
   const worn = batch.expect(shapes)
 
-  const warmMeshes = function* (): Iterable<THREE.Mesh> { yield* batch.warmMeshes(camera) }
+  const warmMeshes = function* (): Iterable<THREE.Mesh> { yield* batch.warmMeshes(ctx.game.camera) }
   const warmUp = {
     precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes,
     async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
@@ -297,10 +348,12 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     if (!group.visible) return
     // Search may ask before they have bodies. They are where their plan has them, about a metre each way.
     if (!bodies.done) for (const [i, kind] of ALPINE_SKY_CAST.entries()) {
+      if (!present(i)) continue
       const { x, y, z } = flightPose(plan.paths[i], dayNow(), asked)
       visit(x + group.position.x, y, z + group.position.z, 1, undefined, speciesId(kind.name), kind.name, true, 0)
     }
-    for (const bird of birds) {
+    for (const [i, bird] of birds.entries()) {
+      if (!flying[i]) continue
       visit(bird.root.position.x + group.position.x, bird.root.position.y, bird.root.position.z + group.position.z,
         bird.model.span * bird.kind.scale * .5, undefined, speciesId(bird.kind.name), bird.kind.name, true, bird.glance.notices)
     }
@@ -310,14 +363,42 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   const eye = new THREE.Vector3()
   let shown = Number.NaN, last = 0, disposed = false
 
+  const clip = new THREE.Matrix4(), view = new THREE.Frustum(), wings = new THREE.Sphere()
+  function inView({ x, y, z }: FlightPose) {
+    x += group.position.x
+    z += group.position.z
+    wings.center.set(x, y - curveDrop(x, z), z)
+    wings.radius = 3
+    return view.intersectsSphere(wings)
+  }
+
+  // The camera can delay a change of circuit, never choose the new rock. Finish a visible pass,
+  // or leave a lost seat with the bird's usual slow opening of the wings, then rejoin the room clock.
+  function changeFlight(i: number, next: FlightPath | undefined) {
+    const old = flying[i]
+    if (ctx.game.worldInView) {
+      const { camera } = ctx.game
+      clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+      view.setFromProjectionMatrix(clip, camera.coordinateSystem, camera.reversedDepth)
+      if (old && birds[i].root.visible && inView(flightPose(old, shown + offset[i], asked))) {
+        const lost = asked.perched === 1 && !next?.perches.some(p => Math.hypot(p.x - asked.x, p.z - asked.z) < .01)
+        if (lost && asked.launch !== undefined && asked.launch < -.65) offset[i] += -.65 - asked.launch
+        return
+      }
+      if (next && inView(flightPose(next, shown, asked))) next = undefined
+    }
+    offset[i] = 0
+    flying[i] = next
+  }
+
   function update(seconds: number): void {
     if (disposed) return
-    camera.getWorldPosition(eye)
+    ctx.game.camera.getWorldPosition(eye)
     if (!Number.isFinite(eye.x + eye.y + eye.z)) return
     const initialized = Number.isFinite(shown)
     const rawDt = seconds - last
     // Paused, or an Ultra Shot redrawing a still frame: nothing moves (#796).
-    const frozen = initialized && (Boolean(game.isPaused) || !(rawDt > 0))
+    const frozen = initialized && (Boolean(ctx.game.isPaused) || !(rawDt > 0))
     const dt = frozen ? 0 : rawDt
     if (!frozen) {
       last = seconds
@@ -326,7 +407,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       else shown += dt * (1 + Math.max(-.5, Math.min(.5, (room - shown - dt) * .5)))
     }
     // Play that opened without them, after an entry that ran out of time.
-    if (!bodies.done && game.worldInView) void bodies.sliced()
+    if (!bodies.done && ctx.game.worldInView) void bodies.sliced()
     const reach = faunaRange.value
     group.visible = reach > 0
     if (!group.visible) return
@@ -342,7 +423,11 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     const far = 1400 * reach
     for (let i = 0; i < birds.length; i++) {
       const bird = birds[i]
-      const f = flightPose(plan.paths[i], shown, bird.flight)
+      const next = present(i) ? plan.paths[i] : undefined
+      if (next !== flying[i] || offset[i]) changeFlight(i, next)
+      const path = flying[i]
+      if (!path) { bird.root.visible = false; continue }
+      const f = flightPose(path, shown + offset[i], bird.flight)
       const d = Math.hypot(f.x + group.position.x - eye.x, f.y - eye.y, f.z + group.position.z - eye.z)
       bird.root.visible = d < far
       bird.root.position.set(f.x, f.y, f.z)
@@ -360,6 +445,29 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     batch.sync()
   }
 
+  const stays: NonNullable<CastMember['stays']> = (after, _spared, untouched) => {
+    ctx = after
+    water = skyWorld(ctx).water
+    return untouched(sites)
+  }
+
+  function reseat(after: WorldFaunaContext) {
+    ctx = after
+    water = skyWorld(ctx).water
+    const previous = plan
+    drain(settle())
+    if (plan === previous) return
+    // A companion clears the ground on every frame. On the way out keep the clearance of the old
+    // circuit, or raising the rock pushes the mate the full height of the stroke in one frame.
+    if (ctx.game.worldInView) for (const [i, path] of flying.entries()) {
+      if (!path?.follow || plan.paths[i] === previous.paths[i]) continue
+      const air = skyWorld(asItWasMade(ctx))
+      const under = (x: number, z: number) => Math.max(air.ground(x, z), air.water?.(x, z) ?? -Infinity)
+      flying[i] = { ...path, follow: { ...path.follow, surface: under } }
+    }
+    update(last)
+  }
+
   function dispose(): void {
     if (disposed) return
     disposed = true
@@ -374,7 +482,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   /** The eagles, for a link (`golden-eagle`, and `golden-eagle:1` the mate): by their plan, high over the valley or on their crag. */
   function whereabouts(animal: string, t: number): Whereabouts | undefined {
     const which = memberOf(animal, 'golden-eagle')
-    if (which === undefined || which > 1 || disposed || !Number.isFinite(t)) return undefined
+    if (which === undefined || which > 1 || disposed || !present(which) || !Number.isFinite(t)) return undefined
     const place = (i: number) => {
       const f = flightPose(plan.paths[i], t, newFlightPose()), { perched } = f, hx = Math.cos(f.yaw), hz = -Math.sin(f.yaw)
       // On the crag its feet are at the place, and in the air the middle of it is.
@@ -398,7 +506,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
 
   made.drop = dispose
   update(0)
-  return { update, dispose, whereabouts, plan, birds, displaced, ways: () => seatsOf(plan), round: () => plan }
+  return { update, stays, reseat, dispose, whereabouts, get plan() { return plan }, birds, ways: () => seatsOf(laid), round: () => plan }
 }
 
 /** The Alpine sky lives wherever the Alpine valley animals do. */

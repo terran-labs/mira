@@ -511,7 +511,7 @@ it('leaves the Buggy on dry ground while the manatee lens dives, then releases i
       meetReply(name, ask, time, land, aspect, others, slot, mine) }
     for (const [still, aspect] of [[false, 1.6], [false, 390 / 844], [true, 390 / 844]] as const) {
       const world = { terrain, aspect, opens: false, setHour() {} }
-      const link = readLinkStart(url, () => {})
+      const link = readLinkStart(url, () => {}, false, () => 0)
       const placed = link.take(world)
       if (!placed) throw Error('No shore parking')
       const start = link.again({ ...world, lifting: true, mine: placed.position })
@@ -549,7 +549,7 @@ it('leaves the Buggy on dry ground while the manatee lens dives, then releases i
       expect(Math.hypot(eye!.x - pose.x, eye!.z - pose.z)).toBeGreaterThan(.05)
       frame(time + 1, true)
       expect(released && !hold.held).toBe(true)
-      const reload = readLinkStart(url, () => {}, true)
+      const reload = readLinkStart(url, () => {}, true, () => 0)
       expect(reload.orSaved(() => true)).toBe(true)
       expect(reload.take(world)).toBeUndefined()
     }

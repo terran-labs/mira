@@ -11,6 +11,7 @@ import { worldLavaAltitude } from '../../shared/params'
 import { wrapCoord } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import { createCast, type CastHandle } from '../../src/world/creatures/cast'
+import { SEAT, type FlightPlan } from '../../src/world/creatures/flight/plan'
 import { sideTrip } from '../../src/world/creatures/plan'
 import { crossesWay, pathWays, piecesChanged, type Way } from '../../src/world/creatures/ways'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
@@ -48,7 +49,11 @@ function world(planet: string, seed: number, made?: TerrainData, pieces: KeepOut
 }
 
 const pieceAt = ({ x, z }: Way, size: number, r: number): KeepOut => ({ x: wrapCoord(x, size), z: wrapCoord(z, size), x2: wrapCoord(x, size), z2: wrapCoord(z, size), r })
-const walkers = (cast: CastHandle) => cast.living.flatMap(({ family, member }) => member.ways ? [{ id: family.id, ways: [...member.ways()] }] : [])
+const walkers = (cast: CastHandle) => cast.living.flatMap(({ family: { id }, member }) => {
+  // The eagles' ways are every seat they ever had, since one comes back once the house on it is gone. These are the seats they use.
+  const ways = id === 'alpine-sky' ? (member.round() as FlightPlan).perches.map(({ x, z }) => ({ x, z, radius: SEAT })) : member.ways?.()
+  return ways ? [{ id, ways: [...ways] }] : []
+})
 
 it.each([['alpine', 6], ['ice', 6]] as const)('goes round a plaza on every family\'s way on %s', (planet, seed) => {
   const { data, cast } = world(planet, seed), { size } = data, families = walkers(cast)
@@ -56,7 +61,7 @@ it.each([['alpine', 6], ['ice', 6]] as const)('goes round a plaza on every famil
   // Early on their round and late on it.
   const plazas = families.flatMap(({ id, ways }) => [.15, .7].map(share => {
     // The eagles land on tops and on nothing else. The others walk.
-    expect(ways.length, id).toBeGreaterThan(id === 'alpine-sky' ? 2 : 100)
+    expect(ways.length, id).toBeGreaterThan(id === 'alpine-sky' ? 0 : 100)
     const piece = pieceAt(ways[Math.floor(ways.length * share)], size, 7)
     return { piece, where: `${id}, a plaza at ${piece.x.toFixed(0)}, ${piece.z.toFixed(0)}` }
   }))
