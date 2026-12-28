@@ -2073,7 +2073,8 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
       // Keep the planning surface local to generation, out of the worker result.
       if (pass === cavernPass && terrainSettings.caves && terrainSettings.treeCover > 0 &&
           alpineRevision(terrainSettings) >= 2 && forestKindsPlanted(data)) {
-        forestGround = surveyCavernSites(data)
+        let first: CavernPlacement | null | undefined
+        forestGround = surveyCavernSites(data, site => { first = site })
         // Snapshot pre-finalization roads/roadDist onto forestGround so connectRampRoadsPass does not
         // mutate the multi-lake forest planning surface or renumber treeOriginalSlots (#1325, #1383).
         forestGround.roadDist = data.roadDist.slice()
@@ -2084,8 +2085,8 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
           forestGround.caverns!.push(cliff)
         }
         seaCavesPass.run(forestGround)
-      }
-      if (pass === graniteShelvesPass && terrainSettings.kind === KIND_ALPINE && terrainSettings.alpineShelves === 1 && data.trees.length) {
+        cavernPass.run(data, undefined, first)
+      } else if (pass === graniteShelvesPass && terrainSettings.kind === KIND_ALPINE && terrainSettings.alpineShelves === 1 && data.trees.length) {
         const before = data.heights.slice()
         pass.run(data)
         if (data.graniteShelves?.length || data.goatLedges?.length) reseatTrees(data, before)

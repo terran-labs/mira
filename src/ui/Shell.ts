@@ -24,6 +24,7 @@ import { clearShaderCoveredPredicate, markShaderReveal, setShaderCoveredPredicat
 import { frozenResourceURL } from '../core/frozenResources'
 import { LobbyAddress } from './LobbyAddress'
 import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from '../core/roomAddress'
+import { onCurrentAlpineGround } from '../core/alpineRooms'
 import { PublicPreviews, isNamedWorldRoom, publicRoomFor } from '../core/publicWorlds'
 import { modeChoices, modeName } from './modeAvailability'
 import { GEAR_LABELS, type GearRack, type GearId } from '../gear/Gear'
@@ -418,7 +419,7 @@ export class Shell implements System {
   handWorkOf?: (planetId: string, seed: number, nameSeed: number | undefined) => HandWork
   onCancelPreconnect?: () => void
   onLeaveWorld?: () => void
-  onSwitchPublicWorld?: (recipeId: string, timeOfDay?: number, address?: string, preset?: { seed: number; nameSeed: number }) => boolean
+  onSwitchPublicWorld?: (recipeId: string, timeOfDay?: number, address?: string, preset?: { seed: number; nameSeed: number }, currentGround?: boolean) => boolean
   onPrivateTwin?: (recipeId: string, worldCode: string) => void
   private readonly twins = lobbyTwinsEnabled()
   private twinChooser?: HTMLDialogElement
@@ -1128,20 +1129,29 @@ export class Shell implements System {
     // "tapping anywhere left of the panels ... should, of course, close the panels"), and does
     // nothing else: the touch never reaches the game, so no shot and no steer. Only a tap: a
     // drag, or a touch that started inside the panels, closes nothing.
-    let outside: { id: number; x: number; y: number; at: number } | null = null
+    let outside: { id: number; x: number; y: number; at: number; scrolls: boolean } | null = null
     // All touch screens (phones, foldables, tablets) show Close controls and allow tapping any
     // non-button area outside the open controls to close them and return to driving.
     // On a laptop's desktop layout a finger does the same; its mouse captures the cursor there instead (#972).
     const panelsUp = () => (this.touch.layout || this.touch.inUse) && this.playing && this.inspector.open && !this.worldInUse()
-    const beside = (event: PointerEvent) => {
+    /** Whether a press is beside the panels; 'scroll' when the list has the touch and may still scroll by it. */
+    const beside = (event: PointerEvent): boolean | 'scroll' => {
       const target = event.target
       if (!(target instanceof Element)) return false
+      // Chrome hands a finger that only came near a button to that button. Left of the cards' drawn
+      // edge it closes the panels all the same (#1463). The width handle there is not among these.
+      if (event.pointerType === 'touch' && this.inspector.element.contains(target) && target.closest('.wi-cards, .rail-command, .rail-foot, .panels-close')) {
+        const card = target.closest('.wi-card') ?? [...cards.querySelectorAll('.wi-card')].find(card => card.clientWidth) ?? command
+        if (event.clientX < card.getBoundingClientRect().left) return 'scroll'
+      }
       // The inspector extends below Close panels. Its bare layout boxes are backdrop.
       if (target === this.inspector.element || target === command || target === foot) return true
       if (target === cards) {
-        // Only the scroller's empty content area. A native scrollbar owns its gutter.
-        const left = cards.getBoundingClientRect().left + cards.clientLeft
-        return event.clientX >= left && event.clientX < left + cards.clientWidth
+        // The list's empty area, and any point off the list that Chrome handed to it. A native
+        // scrollbar owns its gutter.
+        const box = cards.getBoundingClientRect(), x = event.clientX - box.left - cards.clientLeft
+        const off = event.clientX < box.left || event.clientX >= box.right || event.clientY < box.top || event.clientY >= box.bottom
+        return off ? 'scroll' : x >= 0 && x < cards.clientWidth
       }
       // Never swallow taps on another interactive button or control (including Close controls itself).
       if (target.closest('button, a, input, select, textarea, label, [role="button"]')) return false
@@ -1149,11 +1159,17 @@ export class Shell implements System {
     }
     const swallow = (event: Event) => { event.stopImmediatePropagation(); if (event.cancelable) event.preventDefault() }
     window.addEventListener('pointerdown', event => {
-      outside = panelsUp() && beside(event) ? { id: event.pointerId, x: event.clientX, y: event.clientY, at: performance.now() } : null
+      const press = panelsUp() && beside(event)
+      outside = press ? { id: event.pointerId, x: event.clientX, y: event.clientY, at: performance.now(), scrolls: press === 'scroll' } : null
       if (outside) swallow(event)
     }, { capture: true, signal })
     for (const type of ['pointermove', 'touchstart', 'touchmove', 'touchend', 'mousedown', 'mouseup', 'click'] as const) {
-      window.addEventListener(type, event => { if (outside) swallow(event) }, { capture: true, passive: false, signal })
+      window.addEventListener(type, event => {
+        if (!outside) return
+        // Refusing the start or a move of a touch would keep it from scrolling the list.
+        if (outside.scrolls && (type === 'touchstart' || type === 'touchmove')) event.stopImmediatePropagation()
+        else swallow(event)
+      }, { capture: true, passive: false, signal })
     }
     window.addEventListener('pointerup', event => {
       const tap = outside; if (!tap || tap.id !== event.pointerId) return
@@ -2309,16 +2325,17 @@ export class Shell implements System {
       return true
     }
     if (!this.started) { this.requestEntryCursor(); this.unlockAudio() }
+    const currentGround = this.canSwitchPublicPlanet(id) ? onCurrentAlpineGround(publicRoomFor(id)) : undefined
     void this.descent(galaxyId, () => {
       // Under the light, where a hitch cannot be seen: the world is built and the room joined.
-      if (this.canSwitchPublicPlanet(id) && this.onSwitchPublicWorld?.(id, timeOfDay)) return
+      if (this.canSwitchPublicPlanet(id) && this.onSwitchPublicWorld?.(id, timeOfDay, undefined, undefined, currentGround)) return
       // A same-world return is never a request to change a peer's intervening edit.
       if (this.started && id === 'alpine' && id === current) return
       if (this.changesWorld(galaxyId)) {
         if (!this.applyGalaxyWorld(galaxyId, timeOfDay)) return false
       }
       if (!this.started) { this.begin(); this.onPlay?.({ timeOfDay }) }
-    })
+    }, undefined, currentGround)
     return true
   }
   private enterGalaxyWithoutFlight(galaxyId: string, capturedTimeOfDay?: number): void {
@@ -2329,7 +2346,7 @@ export class Shell implements System {
     if (this.started) {
       this.galaxy?.setSurfaceWorld(galaxyId)
       if (changed || this.canSwitchPublicPlanet(id)) void this.enterWithoutFlight(() => {
-        if (this.onSwitchPublicWorld?.(id, timeOfDay)) return
+        if (this.onSwitchPublicWorld?.(id, timeOfDay, undefined, undefined, onCurrentAlpineGround(publicRoomFor(id)))) return
         return this.applyGalaxyWorld(galaxyId, timeOfDay)
       })
       else this.closeMenu()
@@ -2362,9 +2379,11 @@ export class Shell implements System {
   private goBack(enter: () => void): void {
     const room = this.sessionNet()?.room
     if (room && this.leftWorld && this.isPublicSession && !createdPublicRoom(room)) {
-      const pair = this.previews.get(this.sessionNet()?.actualRoomName ?? room)
+      const actual = this.sessionNet()?.actualRoomName
+      const pair = this.previews.get(actual ?? room)
       if (pair.seed !== worldSeed.value || pair.nameSeed !== worldNameSeed.value) {
-        applyPlanet(currentPlanet().id, pair.seed, { nameSeed: pair.nameSeed, source: 'preset', resetWorld: true, fresh: true })
+        const currentGround = onCurrentAlpineGround(actual ? publicRoomAddress(actual) ?? room : room)
+        applyPlanet(currentPlanet().id, pair.seed, { nameSeed: pair.nameSeed, source: 'preset', resetWorld: true, currentGround })
       }
       enter()
       return
@@ -2603,6 +2622,10 @@ export class Shell implements System {
       if (game) { game.style.transition = 'none'; game.style.filter = skip ? 'none' : 'blur(12px) brightness(1.3)' }
       this.overlay.style.transition = `opacity ${skip ? 0.2 : 0.6}s ease-out`
       if (this.started && recordStartupReveal()) markShaderReveal()
+      // Faded out, the galaxy is drawn for nobody (#904). Its own event, not a time: a slow frame moves the fade.
+      this.overlay.addEventListener('transitionend', event => {
+        if (event.target === this.overlay && event.propertyName === 'opacity') galaxy.restUnseen()
+      }, { signal: skipping.signal })
       this.overlay.style.opacity = '0'
       await frame()
       if (game && !skip) { game.style.transition = `filter ${(length * 0.7 / 1000).toFixed(2)}s cubic-bezier(.1,.6,.3,1)`; game.style.filter = 'none' }
@@ -2939,6 +2962,7 @@ export class Shell implements System {
         status.textContent = 'Updating graphics settings'
         await this.game.prepareManualQuality(apply, this.qualityCheckSignal ?? this.abort.signal,
           phase => { status.textContent = phase })
+        if (!this.abort.signal.aborted) await this.ground?.settleHalls?.()
       }
     } finally {
       veil.remove()
@@ -4291,11 +4315,13 @@ export class Shell implements System {
       this.previews.show(row.room, { seed: row.seed, nameSeed: row.nameSeed })
     }
     let preset = this.previews.get(row.room)
+    // The preview, descent and entry all use the same ground until the room answers.
+    const currentGround = onCurrentAlpineGround(anySeat ? row.room : address)
     if (this.deferEntry?.(() => {
       if (this.selectedBiome === selected) void this.enterPublicInstance(row, anySeat)
     })) {
       this.chooseFirst(created ? undefined
-        : () => applyPlanet(recipeId, preset.seed, { nameSeed: preset.nameSeed, source: 'preset', fresh: true }))
+        : () => applyPlanet(recipeId, preset.seed, { nameSeed: preset.nameSeed, source: 'preset', currentGround }))
       return true
     }
     const net = this.started ? this.sessionNet() : undefined, here = net?.actualRoomName
@@ -4326,21 +4352,18 @@ export class Shell implements System {
       if (this.selectedBiome !== selected || !this.biomeBanner.open || !this.publicDirectoryVisible()) return false
     }
     const timeOfDay = this.lobbySolarHour(recipeId)
-    // The planet's own public Alpine is the mountains, as its planet picked in the lobby is. The room says so too, but with
-    // no answer from it a visitor was left in the old Alpine by the sea, where no elk or goat lives (#1065).
-    const fresh = !created, mountains = fresh && recipeId === 'alpine'
     const flight = !!this.galaxy?.live && this.menuVisible && !matchMedia('(prefers-reduced-motion: reduce)').matches
     if (this.started) {
       this.stopAttract()
       this.biomeBanner.close(false)
       const switchWorld = () => {
-        if (!this.onSwitchPublicWorld?.(recipeId, timeOfDay, anySeat ? undefined : address, preset)) {
+        if (!this.onSwitchPublicWorld?.(recipeId, timeOfDay, anySeat ? undefined : address, preset, currentGround)) {
           this.say('This session cannot switch public planets.'); return false
         }
         if (!flight) this.galaxy?.setSurfaceWorld(recipeId)
         return true
       }
-      if (flight) void this.descent(recipeId, switchWorld, preset.seed, mountains)
+      if (flight) void this.descent(recipeId, switchWorld, preset.seed, currentGround)
       else void this.enterWithoutFlight(switchWorld, true)
       return true
     }
@@ -4355,15 +4378,15 @@ export class Shell implements System {
       this.biomeBanner.close(false)
       void this.descent(recipeId, () => {
         this.roomInput.value = anySeat ? row.room : address
-        applyPlanet(recipeId, preset.seed, { nameSeed: preset.nameSeed, timeOfDay, source: 'preset', fresh })
+        applyPlanet(recipeId, preset.seed, { nameSeed: preset.nameSeed, timeOfDay, source: 'preset', currentGround })
         this.begin(false)
         this.onPlay?.({ timeOfDay, automatic: false })
-      }, preset.seed, mountains)
+      }, preset.seed, currentGround)
       return true
     }
     this.biomeBanner.close(false)
     this.roomInput.value = anySeat ? row.room : address
-    applyPlanet(recipeId, preset.seed, { nameSeed: preset.nameSeed, timeOfDay, source: 'preset', fresh })
+    applyPlanet(recipeId, preset.seed, { nameSeed: preset.nameSeed, timeOfDay, source: 'preset', currentGround })
     this.play(false, false, timeOfDay, recipeId)
     return true
   }

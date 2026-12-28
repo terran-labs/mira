@@ -342,6 +342,7 @@ export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, members:
 
   const surface = ctx.drawnGround
   return {
+    mesh,
     update(distance: number, eye: THREE.Vector3, room = dayNow()) {
       if (!tracks?.runs.length) return
       if (evening) {

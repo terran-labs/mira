@@ -17,6 +17,7 @@ import { ChatChannel } from './chat'
 import type { VoiceControl, VoiceSwitches } from '../voice/VoiceControl'
 import type { GameAudio } from '../audio'
 import { roomLabel, canonicalRoom, isDefaultRoom } from '../core/roomAddress'
+import { noteAlpineRoom } from '../core/alpineRooms'
 import { resumesLegacyAlpineHost } from '../core/startWorld'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { alpineRevisionParam } from '../../shared/previewParams'
@@ -3763,6 +3764,7 @@ export class NetClient implements System {
         // spawns, and onTerrainRegenerated seats us on the new ground.
         // The room's world replaces ours entirely, gaps included; see applyRoomWorld.
         applyRoomWorld(msg.params)
+        noteAlpineRoom(msg.room)
         // Terrain queues its rebuild while applying the snapshot. A matching snapshot must
         // not exempt the next deliberate world change from ordinary arrival placement.
         this.offlineArrival = this.offlineArrival === 'waiting' && this.ctx.terrain.ready === false ? 'rebuilding' : null

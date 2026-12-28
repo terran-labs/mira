@@ -26,7 +26,7 @@
  * Deterministic: no clocks, no random numbers, fixed tie breaking.
  */
 import { longFrames } from '../../core/longFrames'
-import type { NavPoint, NavProfile, Navigator, Route } from '../pilot/types'
+import type { NavPoint, NavProfile, Navigator, Route, RoutePlan } from '../pilot/types'
 import type { Terrain, TerrainStaticObstacle } from '../../world/Terrain'
 import { wrapDelta } from '../../../shared/wrap'
 import { NodeHeap } from './heap'
@@ -80,9 +80,13 @@ const EDGE_CACHES = 4
 export interface NavigatorOptions {
   /** Expansion cap per query. Defaults to MAX_EXPANSIONS. */
   maxExpansions?: number
+  /** Enable the render loop queue. Headless simulations have no frame pump. */
+  sliced?: boolean
 }
 
 export interface GridNavigator extends Navigator {
+  /** Spend one shared frame allowance. Returns the number of work chunks processed. */
+  advanceRoutes(ms?: number, chunks?: number, now?: () => number): number
   /** Stop listening for terrain regeneration. */
   dispose(): void
   /** What the last `route` call did, for tests and profiling. */
@@ -275,7 +279,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
   let seen = new Uint32Array(nc * nc)
   let closed = new Uint32Array(nc * nc)
   let stamp = 0
-  /** Per profile: the cost of each of the 8 steps out of every cell. NaN until computed. */
+  /** Per profile: the cost of each of the 8 steps out of every cell. Zero until computed (all steps have positive length). */
   let edgeCaches: { key: string; cost: Float32Array }[] = []
   let groundObs: { x: number; z: number; r: number; r2: number }[] | null = null
   let flyObs: { x: number; z: number; r: number; r2: number; topY: number }[] | null = null
@@ -284,7 +288,11 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
   const heap = new NodeHeap()
   const lastQuery = { expansions: 0, capped: false }
 
+  // One search owns the heap, parent links and stamps at a time. A cache reset
+  // restarts the unfinished query before any of those arrays can be read again.
+  let active: RoutePlan | null = null
   function allocate() {
+    active = null
     half = terrain.size / 2
     nf = Math.floor(terrain.size / FINE) + 1
     nc = Math.floor((nf - 1) / 2)
@@ -515,14 +523,14 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
   // ---- roads ----------------------------------------------------------------------------
 
   /** Mark coarse cells on a road whose surface agrees with the cell's ground. */
-  function buildRoads(): void {
-    roadsReady = true
+  function* buildRoads(): Generator<void> {
     const roads = terrain.roadPaths?.() ?? []
     for (const r of roads) {
       const reach = r.width * 0.5 + ROAD_REACH
       const reachSq = reach * reach
       const pts = r.points
       for (let p = 0; p < pts.length; p++) {
+        if ((p & 15) === 0) yield
         const a = pts[p]
         // Points are about 4 m apart; add the midpoint to the next so no cell is skipped.
         const b = pts[p + 1] ?? (r.closed ? pts[0] : a)
@@ -554,6 +562,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
         }
       }
     }
+    roadsReady = true
   }
 
   function roadMultiplier(a: number, b: number, L: Limits): number {
@@ -629,7 +638,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
   const centreZ = (cell: number) => -half + (Math.floor(cell / nc) + 0.5) * CELL
 
   /** The usable cell nearest (x, z) within SNAP_CELLS, or -1. */
-  function snap(x: number, z: number, L: Limits, radius = SNAP_CELLS): number {
+  function* snap(x: number, z: number, L: Limits, radius = SNAP_CELLS): Generator<void, number> {
     const ci = cellOf(x)
     const cj = cellOf(z)
     if (stand(2 * ci + 1, 2 * cj + 1, L)) return cj * nc + ci
@@ -638,6 +647,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     const j0 = Math.max(0, cj - radius), j1 = Math.min(nc - 1, cj + radius)
     const i0 = Math.max(0, ci - radius), i1 = Math.min(nc - 1, ci + radius)
     for (let j = j0; j <= j1; j++) {
+      if (radius > SNAP_CELLS) yield
       const dz = -half + (j + 0.5) * CELL - z
       const dz2 = dz * dz
       if (dz2 >= bestD) continue
@@ -660,13 +670,13 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
       if (i > 0) { edgeCaches.splice(i, 1); edgeCaches.unshift(hit) }
       return hit.cost
     }
-    const cost = new Float32Array(nc * nc * 8).fill(NaN)
+    const cost = new Float32Array(nc * nc * 8)
     edgeCaches.unshift({ key, cost })
     if (edgeCaches.length > EDGE_CACHES) edgeCaches.pop()
     return cost
   }
 
-  function search(start: number, goal: number, L: Limits, edges: Float32Array): { end: number; reached: boolean } {
+  function* search(start: number, goal: number, L: Limits, edges: Float32Array): Generator<void, { end: number; reached: boolean }> {
     stamp++
     if (stamp === 0xffffffff) { seen.fill(0); closed.fill(0); stamp = 1 }
     heap.clear()
@@ -688,7 +698,10 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     let bestH = startH
     let expansions = 0
     let capped = false
+    // Count pops, including stale entries, so even draining a heap is bounded.
+    let pops = 0
     while (heap.size > 0) {
+      if ((pops++ & 15) === 0) yield
       const cell = heap.pop()
       if (closed[cell] === stamp) continue
       closed[cell] = stamp
@@ -711,7 +724,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
         const next = nj * nc + ni
         if (closed[next] === stamp) continue
         let step = edges[edgeBase + d]
-        if (step !== step) {
+        if (step === 0) {
           const a = halfStep(fx, fz, fx + DX[d], fz + DZ[d], L)
           const b = a === Infinity ? Infinity : halfStep(fx + DX[d], fz + DZ[d], fx + 2 * DX[d], fz + 2 * DZ[d], L)
           // Rounded as the cache stores it, so a cold query and a warm one agree exactly.
@@ -740,13 +753,14 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
   interface Node { x: number; z: number; g: number }
 
   /** Replace runs of cells with straight segments that are no worse; see the header. */
-  function pull(path: Node[], L: Limits): Node[] {
+  function* pull(path: Node[], L: Limits): Generator<void, Node[]> {
     const out: Node[] = [path[0]]
     let a = 0
     while (a < path.length - 1) {
       let take = a + 1
       let misses = 0
       for (let t = a + 2; t < path.length && t <= a + PULL_LOOK; t++) {
+        yield
         const budget = (path[t].g - path[a].g) * PULL_SLACK + 0.5
         const c = segmentCost(path[a].x, path[a].z, path[t].x, path[t].z, L, budget)
         if (c <= budget) { take = t; misses = 0 } else if (++misses >= 3) break
@@ -758,7 +772,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
   }
 
   /** Drop points closer than MIN_SPACING where the straight line allows, then split long legs. */
-  function thin(path: Node[], L: Limits): Node[] {
+  function* thin(path: Node[], L: Limits): Generator<void, Node[]> {
     const kept: Node[] = [path[0]]
     for (let i = 1; i < path.length - 1; i++) {
       const last = kept[kept.length - 1]
@@ -766,6 +780,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
       const nextP = path[i + 1]
       const dpx = p.x - last.x, dpz = p.z - last.z
       if (dpx * dpx + dpz * dpz < MIN_SPACING_SQ) {
+        yield
         const budget = (nextP.g - last.g) * PULL_SLACK + 0.5
         if (segmentCost(last.x, last.z, nextP.x, nextP.z, L, budget) <= budget) continue
       }
@@ -787,7 +802,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
 
   // ---- aircraft ---------------------------------------------------------------------------
 
-  function flyRoute(from: NavPoint, to: NavPoint, profile: NavProfile): Route {
+  function* flyRoute(from: NavPoint, to: NavPoint, profile: NavProfile): Generator<void, Route> {
     const fdx = to.x - from.x, fdz = to.z - from.z
     const len = Math.sqrt(fdx * fdx + fdz * fdz)
     const n = Math.max(1, Math.ceil(len / FLY_STEP))
@@ -804,6 +819,7 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
     const size = terrain.size, halfSize = half
     let lastFx = -1, lastFz = -1, lastSurfTop = -Infinity
     for (let s = 0; s <= samples; s++) {
+      if ((s & 31) === 0) yield
       const t = s / samples
       const sx = from.x + (to.x - from.x) * t
       const sz = from.z + (to.z - from.z) * t
@@ -865,25 +881,23 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
 
   // ---- public -----------------------------------------------------------------------------
 
-  function route(from: NavPoint, to: NavPoint, profile: NavProfile): Route | null {
+  function* solve(from: NavPoint, to: NavPoint, profile: NavProfile): RoutePlan {
     if (!Number.isFinite(from.x) || !Number.isFinite(from.z) || !Number.isFinite(to.x) || !Number.isFinite(to.z)) return null
-    freshLeads()
-    if (profile.flies) return flyRoute(from, to, profile)
-    if (!roadsReady) buildRoads()
+    if (profile.flies) return yield* flyRoute(from, to, profile)
+    if (!roadsReady) yield* buildRoads()
     if (groundObs === null) ensureObstacles()
-    const L = limitsFor(profile)
-    let start = snap(from.x, from.z, L)
+    // passable() can change the shared limits cache between slices.
+    const L = { ...limitsFor(profile) }
+    let start = yield* snap(from.x, from.z, L)
     // Afloat far out in open water (the middle of a floe basin is 200 m from its ice): head for the
     // nearest place to stand, so a bot that went in is never left without a way out.
-    if (start < 0 && L.mode === LIQUID_BLOCKED) start = snap(from.x, from.z, L, AFLOAT_SNAP_CELLS)
+    if (start < 0 && L.mode === LIQUID_BLOCKED) start = yield* snap(from.x, from.z, L, AFLOAT_SNAP_CELLS)
     if (start < 0) return null
-    let goal = snap(to.x, to.z, L)
+    let goal = yield* snap(to.x, to.z, L)
     const goalUsable = goal >= 0
-    if (!goalUsable) goal = snap(to.x, to.z, L, GOAL_SNAP_CELLS)
+    if (!goalUsable) goal = yield* snap(to.x, to.z, L, GOAL_SNAP_CELLS)
     if (goal < 0) goal = cellOf(to.z) * nc + cellOf(to.x)
-    const searchStart = longFrames.start()
-    const found = search(start, goal, L, edgesFor(profile))
-    longFrames.end('bots.pathfinding', searchStart)
+    const found = yield* search(start, goal, L, edgesFor(profile))
     const reached = found.reached && goalUsable
     const cells: number[] = []
     for (let c = found.end; c !== -1; c = parent[c]) cells.push(c)
@@ -901,9 +915,66 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
       if (endLeg !== Infinity) path.push({ x: to.x, z: to.z, g: last.g + endLeg })
     }
     const cost = path[path.length - 1].g
-    if (path.length > 2) path = thin(pull(path, L), L)
+    if (path.length > 2) path = yield* thin(yield* pull(path, L), L)
     const points = path.map((p) => ({ x: p.x, z: p.z, y: exactSurface(p.x, p.z, L.mode) }))
     return { points, cost, reached }
+  }
+
+  function route(from: NavPoint, to: NavPoint, profile: NavProfile): Route | null {
+    freshLeads()
+    active = null
+    const start = longFrames.start()
+    const work = solve(from, to, profile)
+    let step = work.next()
+    while (!step.done) step = work.next()
+    longFrames.end('bots.pathfinding', start)
+    return step.value
+  }
+
+  interface Request {
+    from: NavPoint
+    to: NavPoint
+    profile: NavProfile
+    result?: Route | null
+  }
+  const queue: Request[] = []
+
+  function* plan(from: NavPoint, to: NavPoint, profile: NavProfile): RoutePlan {
+    // Physics poses and follow targets may be scratch objects reused on the next step.
+    const request: Request = { from: { ...from }, to: { ...to }, profile: { ...profile } }
+    queue.push(request)
+    try {
+      while (request.result === undefined) yield
+      return request.result
+    } finally {
+      const i = queue.indexOf(request)
+      if (i === 0) active = null
+      if (i >= 0) queue.splice(i, 1)
+    }
+  }
+
+  // The time limit covers the whole queue including setup and smoothing. The chunk
+  // ceiling also bounds work when the browser clock is coarse or stopped.
+  const clock = () => performance.now()
+  function advanceRoutes(ms = 1.25, chunks = 256, now = clock): number {
+    if (!queue.length) return 0
+    const start = longFrames.start()
+    const deadline = now() + ms
+    freshLeads()
+    let count = 0
+    while (queue.length && count < chunks && now() < deadline) {
+      const request = queue[0]
+      active ??= solve(request.from, request.to, request.profile)
+      const step = active.next()
+      count++
+      if (step.done) {
+        request.result = step.value
+        queue.shift()
+        active = null
+      }
+    }
+    longFrames.end('bots.pathfinding', start)
+    return count
   }
 
   function passable(x: number, z: number, profile: NavProfile): boolean {
@@ -926,9 +997,11 @@ export function createNavigator(terrain: Terrain, options: NavigatorOptions = {}
 
   return {
     route,
+    plan: options.sliced ? plan : undefined,
+    advanceRoutes,
     passable,
     invalidate: allocate,
-    dispose() { unsubscribe?.(); unsubscribeSea() },
+    dispose() { queue.length = 0; active = null; unsubscribe?.(); unsubscribeSea() },
     lastQuery,
     get memoryBytes() {
       const hashBytes =
