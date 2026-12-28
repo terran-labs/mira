@@ -150,7 +150,7 @@ describe('cloud relief (#954)', () => {
     for (const [name, Builder, f16] of paths) {
       const errors = (s: { vertex: string; fragment: string }): string[] => shaderScopeErrors(s.vertex, s.fragment, name === 'GLSL' ? 'glsl' : 'wgsl')
       const plain = errors(marchSource(Builder, f16))
-      for (const shape of [1, 2, 3]) expect(errors(marchSource(Builder, f16, { shape, steps: stepsForShape(24, shape), airFloor: true, skySun: true, groundLight: true })), `${name}, shape ${shape}`).toEqual(plain)
+      for (const shape of [1, 2, 3]) expect(errors(marchSource(Builder, f16, { shape, steps: stepsForShape(24, shape), skySun: true, groundLight: true })), `${name}, shape ${shape}`).toEqual(plain)
       // The soft edge builds too, reads no texture of its own, and is not there at 0 or in a march too short to draw a shape.
       const crisp = marchSource(Builder, f16, { shape: 3, steps: KNOB_STEPS }), soft = marchSource(Builder, f16, { shape: 3, steps: KNOB_STEPS, softEdge: true })
       expect(errors(soft), name).toEqual(plain)

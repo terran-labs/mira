@@ -39,8 +39,6 @@ import { marchSetting } from './cloudHandover'
 import { curveFactor } from '../../world/curve'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../../world/weather/haze'
 import { drawnSunHeight, placeLight, terminatorOn } from '../../world/sky/terminatorNodes'
-import { aerialLive, evalAerialInScope } from '../../world/sky/aerialPerspective'
-import { ATMO_DEEP_COLUMN, atmoLive } from '../../world/sky/planetaryAtmo'
 import { nightClouds } from '../../world/weather/params'
 import { neutralWeatherTexture } from '../../world/weather/weatherMap'
 import { sharedTurn } from '../../world/weather/weatherStateNodes'
@@ -57,7 +55,7 @@ import {
 } from './cloudLook'
 import { SKY_SUN_FROM, SKY_SUN_INV_SPAN, cloudGroundLight, skySunCurve } from './cloudSun'
 import {
-  postCloudAir, postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrusHeight, postCloudDepth, postCloudDetail, postCloudDetailFootprint, postCloudFill, postCloudUpsample,
+  postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrusHeight, postCloudDepth, postCloudDetail, postCloudDetailFootprint, postCloudFill, postCloudUpsample,
   postCloudFogBridge, postCloudFromGround, postCloudFromSpace, postCloudGround, postCloudLimbRing, postCloudMidHeight, postCloudMultiScatter, postCloudPowder, postCloudSilver, postCloudStarlight, postCloudSun, postCloudSunriseGlow, postCloudSunset, postCloudWeather, postClouds,
   postCloudBillowDomes, postCloudBillowLumps, postCloudBillowOutline, postCloudBody, postCloudBodySun, postCloudSelfShadow, postCloudSilverEdge, postCloudSoftEdge,
 } from './params'
@@ -384,31 +382,6 @@ export function filterCloudVolume(volume: N, depth: N, projInv: N, scale: number
   return target
 }
 
-/**
- * Issue 1053. The low deck stands above nearly all of this small planet's air, so most of a low sky's glow lies in front
- * of a cloud and no cloud can hide it. The march laid over the finished sky hid all of it, and pale cloud came out as
- * flat grey stains. `radiance` is the deck's light times its opacity `alpha`, `glow` the light of the air in front
- * of it. A cloud darker than that air is raised `share` of the way to it, by one factor for all three channels, so its
- * hue holds (#677). One as bright or brighter is not written at all.
- */
-export function liftToAir(radiance: N, glow: N, alpha: N, share: N): void {
-  const luma = vec3(0.2126, 0.7152, 0.0722)
-  const own = dot(radiance, luma).toVar(), least = dot(glow, luma).mul(alpha).toVar()
-  If(least.greaterThan(own), () => { radiance.mulAssign(max(mix(own, least, share).div(max(own, 1e-6)), 1)) })
-}
-/** CPU twin of liftToAir's factor, for tests. */
-export function liftToAirCpu(own: number, glow: number, alpha: number, share: number): number {
-  const least = glow * alpha
-  return least > own ? Math.max((own + (least - own) * share) / Math.max(own, 1e-6), 1) : 1
-}
-/**
- * How much of its day the air in front of the deck has, from the deck's light at its place (terminatorNodes.placeLight):
- * all of it by day, none where that place is in full night. Not `ambient`, the deck's sky light over the camera's: with the
- * sun overhead the camera's is read straight up, into the sun's own glow, and the factor took 60 percent of the air's
- * light away (#1053). `from1` is 1 minus a value, so that a test reads the same choice in plain numbers.
- */
-export const airPlace = <T>(deck: { ambient: T; night: T }, from1: (v: T) => T): T => from1(deck.night)
-
 export interface CloudSharedView {
   readonly dist: N
   readonly invDist: N
@@ -423,7 +396,7 @@ export function cloudVolumeStrata(
   depth: N,
   camera: { projInv: N; camWorld: N; camPos: N },
   source: SunSource & { clouds: CloudInputs },
-  options: { scale: number; steps: number; lightTaps: number; look?: number; skipHighLayers?: boolean; temporalJitter?: boolean; reduced?: boolean; adaptive?: boolean; shape?: number; softEdge?: boolean; airFloor?: boolean; skySun?: boolean; groundLight?: boolean },
+  options: { scale: number; steps: number; lightTaps: number; look?: number; skipHighLayers?: boolean; temporalJitter?: boolean; reduced?: boolean; adaptive?: boolean; shape?: number; softEdge?: boolean; skySun?: boolean; groundLight?: boolean },
   inlineDeck?: N,
   _sharedView?: CloudSharedView,
   surfaceView?: N,
@@ -467,8 +440,6 @@ export function cloudVolumeStrata(
     mireMorph: new Vector4(0, 0, 0, 0),
     mireRift: new Vector4(0, 0, 0, 0),
     mireExtras: new Vector4(0, 1, 1, 0),
-    // Issue 1053: all of the planet's air, as aerialPerspective.ts takes it.
-    airR: new Vector3(), airM: new Vector3(), airGrade: new Vector4(),
     // Issue 1053: the sky's own sun over the clouds', as the steps of its curve, the sunlit ground's light, and the sun's height (cloudSun.ts).
     skySun: new Vector4(), ground: new Vector3(), sunY: 0,
   }
@@ -644,16 +615,6 @@ export function cloudVolumeStrata(
     const starView = cloudStarlightViewShare(s.night, camY)
     cloudStarlightFill(1, nightClouds.value * postCloudStarlight.value * atmoCap, starView, rgb)
     s.starlight.set(rgb[0], rgb[1], rgb[2])
-    if (options.airFloor) {
-      // The dome's own optical depths: a thin air's share is in them already.
-      const a = aerialLive, dust = atmoLive.dust
-      for (let i = 0; i < 3; i++) {
-        s.airR.setComponent(i, atmoLive.tauR[i])
-        // Martian dust colours the haze as it does in front of the land (aerialPerspective.ts updateAerialLive).
-        s.airM.setComponent(i, atmoLive.tauM[i] * (dust.on > 0 ? dust.broad[i] : 1))
-      }
-      s.airGrade.set(a.pale, 1, 2 * a.radius, Math.exp(-Math.min(a.altitude, a.top) * a.invHr))
-    }
     s.sunY = sunDirection.y
     // The Mire keeps the dark sky of its own cloud look (#1321): neither light there, read each frame as that look is.
     const keepsDark = mireSporeVeilActive(clouds.look)
@@ -697,11 +658,6 @@ export function cloudVolumeStrata(
   const lowDir = frameVec(f => f.dir), lowSun = frameVec(f => f.sun)
   const zenith = frameVec(f => f.zenith), horizon = frameVec(f => f.horizon), horizonShade = frameVec(f => f.horizonShade), under = frameVec(f => f.under)
   const skyZenith = frameVec(f => f.skyZenith)
-  const airInFront = options.airFloor ? {
-    tauR: frameVec(f => f.airR), tauM: frameVec(f => f.airM),
-    grade: uniform(new Vector4()).setGroup(renderGroup).onRenderUpdate((frame: Frame, self: { value: Vector4 }) => { self.value.copy(refresh(frame).airGrade) }),
-    strength: live(() => postCloudAir.value),
-  } : null
   // Issue 1053 (cloudSun.ts): both are null at 0, and the march is as it was.
   const skySun: N = options.skySun
     ? uniform(new Vector4()).setGroup(renderGroup).onRenderUpdate((frame: Frame, self: { value: Vector4 }) => { self.value.copy(refresh(frame).skySun) })
@@ -1537,23 +1493,6 @@ export function cloudVolumeStrata(
             const deckAlpha = float(1).sub(transmission.clamp(0, 1)).toVar()
             radiance.assign(glacialFill(radiance, deckAlpha, hazeColour, deckSun, deckNight, direction))
           })
-          // post.cloudAir (#1053): a far, low cloud is not darker than the air between it and the eye. `start` is where
-          // the sight line meets the deck, 0 from inside it, where there is no air in front. Toward the sun the cloud
-          // shades that air by its own depth, so a thick core still covers the sun (#699). The lift comes in with the
-          // dome's own ramp for deep air, from 1 column of it to ATMO_DEEP_COLUMN: on Glacial none above 45 degrees up,
-          // a tenth at 30 and all of it at the horizon, so clouds overhead keep their dark bases (#954).
-          if (airInFront) {
-            const deckAlpha = float(1).sub(transmission.clamp(0, 1)).toVar()
-            If(deckAlpha.greaterThan(0.001).and(start.greaterThan(1)), () => {
-              const height = select(origin.y.lessThan(deckLow), deckLow, deckTop)
-              const lit = () => mix(float(1), transmission.clamp(0, 1), smoothstep(0.25, 0.9, cos))
-              const airColumn = float(0).toVar()
-              const day = airPlace<N>(deck, night => float(1).sub(night))
-              const glow = vec3(evalAerialInScope(height, start, direction, deckDir, lit, day, true, { ...airInFront, column: airColumn }).light).toVar()
-              if (air) If(hasDeckHaze, () => { glow.assign(mix(glow, hazeColour, skyHazeAmount(column, start.mul(invEnd)).mul(deckHazeWeight))) })
-              liftToAir(radiance, glow, deckAlpha, smoothstep(1, ATMO_DEEP_COLUMN, airColumn).mul(airInFront.strength))
-            })
-          }
           // Apply the limb weight and ground/space visibility to the deck's premultiplied contribution.
           If(deckVisibility.lessThan(1), () => {
             radiance.mulAssign(deckVisibility)

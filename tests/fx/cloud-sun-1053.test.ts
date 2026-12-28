@@ -153,14 +153,14 @@ describe('both settings in the march (#1053)', () => {
     for (const [name, Builder, f16] of paths) {
       const errors = (s: { vertex: string; fragment: string }): string[] => shaderScopeErrors(s.vertex, s.fragment, name === 'GLSL' ? 'glsl' : 'wgsl')
       const today = marchSource(Builder, f16), built = new Set([today.fragment])
-      for (const options of [{ skySun: true }, { groundLight: true }, { skySun: true, groundLight: true }, { skySun: true, groundLight: true, airFloor: true }]) {
+      for (const options of [{ skySun: true }, { groundLight: true }, { skySun: true, groundLight: true }]) {
         const with_ = marchSource(Builder, f16, options), at = `${name} ${JSON.stringify(options)}`
         built.add(with_.fragment)
         expect(errors(with_), at).toEqual(errors(today))
         expect(shaderReads(with_.fragment), at).toBe(shaderReads(today.fragment))
       }
       // Each is its own shader: neither setting is lost on the way in.
-      expect(built.size, name).toBe(5)
+      expect(built.size, name).toBe(4)
     }
   }, 30_000)
 

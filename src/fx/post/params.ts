@@ -211,12 +211,6 @@ export const postCloudSilver = defineParam({ id: 'post.cloudSilver', label: 'Clo
 export const postCloudPowder = defineParam({ id: 'post.cloudPowder', label: 'Cloud depth shading (powder)', group: g, scope: c, default: 0.7, min: 0, max: 1, step: 0.05 })
 export const postCloudFill = defineParam({ id: 'post.cloudFill', label: 'Cloud fill light from sky and ground', group: g, scope: c, default: 1, min: 0, max: 3, step: 0.05 })
 /**
- * Issue 1053: a far, low cloud may not be darker than the glow of the planet's air between the eye and the deck
- * (cloudStrata.ts liftToAir). How far such a cloud is raised to that glow: 0 not at all, the shader as it was; 0.5 half
- * the way; 1 all of it. Over 0 the march is built with it.
- */
-export const postCloudAir = defineParam({ id: 'post.cloudAir', label: 'Air glow in front of low cloud', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05, deferred: true })
-/**
  * Issue 1053: the drawn sky stands for a sun many times the one that lights the clouds (cloudSun.ts). The clouds' sunlight
  * times that ratio to this power: 0 the clouds' own sun, the shader as it was; 1 the sky's. It eases out by sunset. Only
  * the clouds take it: not the land, not their shadows, not the exposure. Over 0 the march is built with it.

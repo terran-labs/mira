@@ -330,9 +330,6 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // When Auto reduces post effects, smooth the quarter-resolution clouds (#709).
   'post.cloudUpsample': [0, 0, 0, 1, 1, 1],
   'post.cloudDetailFootprint': [0, 0, 0, 1, 1, 1],
-  // Air glow in front of low cloud (#1053, cloudStrata.ts liftToAir): the default at every level. The row is here so
-  // that a change by hand, which builds the cloud pass with or without it, is made behind the settings veil.
-  'post.cloudAir': [D, D, D, D, D, D],
   // The sky's own sun and the sunlit ground's light on the clouds (#1053, src/fx/post/cloudSun.ts): wherever a computer draws
   // the volumetric clouds. A change by hand rebuilds the cloud pass, so it is made behind the settings veil.
   'post.cloudSun': [0, 0, 0, D, D, D],
