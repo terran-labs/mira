@@ -2047,6 +2047,11 @@ export class Caverns implements System {
     if (Number.isFinite(dt) && dt > 0) this.lateWait += dt
     // Beside a cave: the player is about to reach its full detail.
     if (this.lateWait < LATE_SHADER_WAIT && !this.caveWithin(this.lastSyncX, this.lastSyncZ, LATE_SHADER_RING)) return
+    this.queueLateShaders(warm)
+  }
+
+  /** What this level's entry leaves out. Called by the entry itself, for the end of its covered preparation, where gfx.lateShaders is on (#1477). */
+  queueLateShaders(warm: (meshes: THREE.Mesh[]) => () => void): void {
     this.lateOwed = false
     this.lateLevel = qualityLevel.value
     this.lateWait = 0
