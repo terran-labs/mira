@@ -77,6 +77,8 @@ function watching(planet: string, seed: number, family: CastFamily, frozen: bool
 
 it('gives the walruses another bank for a house on theirs, and another again before they are back', () => {
   const w = watching('ice', 526290, ICE_FAMILY, true), NOON = 1_800_000_000
+  // Theirs from here on: somebody who joins and leaves takes the name of the active one along.
+  const ice = activeIceFauna()!
   const bankOf = (member: CastMember) => (member.round() as { walruses?: number[] }).walruses
   try {
     const first = bankOf(w.member)!, a = house({ x: first[0], z: first[1] })
@@ -86,7 +88,7 @@ it('gives the walruses another bank for a house on theirs, and another again bef
     const second = bankOf(w.member)!
     expect(second, 'another bank').toBeTruthy()
     expect(pieceGap(a, second[0], second[1], w.size), 'clear of the house').toBeGreaterThanOrEqual(a.r + WALRUS_ROOM)
-    expect(activeIceFauna()!.walrusHome(), 'not there yet').toBeNull()
+    expect(ice.walrusHome(), 'not there yet').toBeNull()
     expect(w.joining(bankOf), 'somebody who joins now').toEqual(second)
 
     // The herd is still on its way: nobody lies there, and the bank is theirs all the same.
@@ -105,7 +107,7 @@ it('gives the walruses another bank for a house on theirs, and another again bef
     expect(bankOf(w.member)).toEqual(first)
     expect(w.joining(bankOf)).toEqual(first)
     w.cast.update(2)
-    expect(activeIceFauna()!.walrusHome(), 'home again').toMatchObject({ x: first[0], z: first[1] })
+    expect(ice.walrusHome(), 'home again').toMatchObject({ x: first[0], z: first[1] })
   } finally { w.close() }
 }, 120_000)
 

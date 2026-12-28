@@ -50,7 +50,7 @@ export function standSwimmers(id: string, scene: T.Group, camera: T.Camera, now:
     const bones = rig.bones.map(joint => { const bone = new T.Bone(); joint.add(bone); return bone })
     const material = new T.MeshStandardNodeMaterial({ map: troutPigment(), vertexColors: true, metalness: .09, roughness: .35 })
     const detail = mount('Golden trout', root, bones, levels.map(l => [goldenTroutGeometry(rig, l)]), [material])
-    return { dispose: drop, update() {
+    return { dispose: drop, round: () => pool, update() {
       const p = troutAt(pool, 0, now(), 1, [], 2048, () => 0)!
       root.position.set(p.x, p.y, p.z)
       root.rotation.set(0, p.yaw, -p.pitch, 'YZX')
@@ -76,7 +76,7 @@ export function standSwimmers(id: string, scene: T.Group, camera: T.Camera, now:
       detail()
     }
   })
-  return { dispose: drop, update() {
+  return { dispose: drop, round: () => pool, update() {
     swim.sample(pool, now(), [], false)
     for (const move of pose) move()
   } }
