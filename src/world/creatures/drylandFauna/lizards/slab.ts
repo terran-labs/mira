@@ -144,6 +144,7 @@ export function* sandstoneSteps(site: Site, plan: SlabPlan, ground: Ground, fine
     [.593,.022,.79,1],[.612,-.027,.38,.76],[.684,.024,.72,1],
     [.713,.006,.78,1],[.723,-.048,.79,1],
   ]
+  const cheeks:number[][]=[[],[]]
   let last:number[]=[], shoulder:number[]=[]
   for (const [i,[height,step,pale,ao]] of beds.entries()) {
     if (!fine && ![0,2,5,8,9,12,13,15,16,18,19].includes(i)) continue
@@ -169,9 +170,17 @@ export function* sandstoneSteps(site: Site, plan: SlabPlan, ground: Ground, fine
         station.contact=blend(from,swell,(wash+depth-p[a+1])/(h-p[a+1]))
       }
       const foot=1-clamp((h-wash)*7)
+      if (fine && (k===0 || k===edge.length-1)) {
+        // The exposed ends of the beds turn the corner into the cut.
+        // Hard beds stand proud of the narrow, scoured seams.
+        const end=.027+.34*ledge+.012*sin(18*h+seed)
+        return point(u+end,h,v+Math.sign(v)*(.064+.013*cos(17*h)),pale,ao)
+      }
       return point(u+du*swell,h,v+dv*swell,pale+.13*ripple,
         (1-(1-ao)*(.32+.68*part))*(1-.44*j)*(1-.16*foot),.16*foot)
     })
+    cheeks[0].push(ring[0])
+    cheeks[1].push(ring[ring.length-1])
     if (i===beds.length-2) shoulder=ring
     if (last.length) strip(last,ring,false)
     last=ring
@@ -249,6 +258,28 @@ export function* sandstoneSteps(site: Site, plan: SlabPlan, ground: Ground, fine
   const slope=(x:number)=>deck+(ramp.foot.h-deck)*(x-head)/(toe-head)
   const stations=[...cuts.map(r=>mouth*r).reverse(),...(fine ? [3.29,3.42,3.49,3.61,3.77,toe] : [3.49,toe])]
   const across=fine ? 6 : 4
+  // Fraction up the cut, setback into the stone, weathering in the seam.
+  const courses=[
+    [.06,.006,.82],[.16,.001,.96],[.20,.025,.77],[.24,.028,.72],
+    [.29,.005,.94],[.48,.003,1],[.52,.034,.71],[.57,.03,.76],
+    [.62,.005,.95],[.79,.012,.98],[.86,-.018,.94],[.95,-.016,1],[.99,-.008,1],
+  ]
+  // The inclined path and the bed ends meet at different heights.
+  // Stitch their existing edges all the way down into the sand.
+  function closeCorner(outer:number[],inner:number[],sign:number) {
+    let i=0,j=0
+    const height=(k:number)=>p[k*3+1]
+    while (i<outer.length-1 || j<inner.length-1) {
+      const a=inner[j],b=outer[i]
+      const takeOuter=j===inner.length-1 ||
+        (i<outer.length-1 && height(outer[i+1])<height(inner[j+1]))
+      const tip=takeOuter ? outer[++i] : inner[++j]
+      if (tip!==a && tip!==b) {
+        if (sign>0) faces.push(a,tip,b)
+        else faces.push(b,tip,a)
+      }
+    }
+  }
   let flight:number[]=[]
   let bankRows:number[][]=[]
   for (const [i,x] of stations.entries()) {
@@ -272,7 +303,7 @@ export function* sandstoneSteps(site: Site, plan: SlabPlan, ground: Ground, fine
       row.push(point(xx,h,z,.8,.99+.12*cos(8*q+x),clamp(.29+.73*span+.23*cos(4*q+span))))
     }
     if (i) strip(row,flight,false)
-    const layers=fine ? 5 : 2
+    const layers=fine ? courses.length+1 : 2
     for (const [s,sign] of [1,-1].entries()) {
       const top=banks[s][cuts.length-1-i]
       const bottom=row[sign>0 ? across : 0]
@@ -280,15 +311,28 @@ export function* sandstoneSteps(site: Site, plan: SlabPlan, ground: Ground, fine
       if (i<cuts.length) {
         if (i) {
           for (let j=1;j<layers;j++) {
-            const t=j/layers
-            const z=blend(p[bottom*3+2],p[top*3+2],t)
-            wallRow.push(point(x,blend(p[bottom*3+1],p[top*3+1],t),
-              z+sign*(.035*sin(t*10+1.7*x)+.056*sin(Math.PI*t)),.48+.17*sin(t*10),.77+.19*t))
+            if (!fine) {
+              const z=blend(p[bottom*3+2],p[top*3+2],.5)
+              wallRow.push(point(x,blend(p[bottom*3+1],p[top*3+1],.5),
+                z+sign*(.035*sin(5+1.7*x)+.056),.48+.17*sin(5),.865))
+              continue
+            }
+            const [t,inset,shade]=courses[j-1]
+            const wave=sin(7*x+sign+seed+t*2)
+            const h=blend(p[bottom*3+1],p[top*3+1],t+.026*wave*sin(Math.PI*t))
+            const wear=.015*wave+inset
+            const z=blend(p[bottom*3+2],p[top*3+2],t)+sign*wear
+            const u=blend(p[bottom*3],x,t)+(.013*cos(16*h+sign)-inset)*sin(Math.PI*t)
+            wallRow.push(point(u,h,z,.65+.11*sin(18*h),shade))
           }
           wallRow.push(top)
           if (i===1) {
-            for(let j=1;j<=layers;j++) faces.push(bankRows[s][0],wallRow[j-1],wallRow[j])
-          } else strip(bankRows[s],wallRow,false)
+            for(let j=1;j<=layers;j++) {
+              if (fine && sign>0) faces.push(bankRows[s][0],wallRow[j],wallRow[j-1])
+              else faces.push(bankRows[s][0],wallRow[j-1],wallRow[j])
+            }
+          } else if (fine && sign>0) strip(wallRow,bankRows[s],false)
+          else strip(bankRows[s],wallRow,false)
         }
         bankRows[s]=wallRow
       }
@@ -297,7 +341,11 @@ export function* sandstoneSteps(site: Site, plan: SlabPlan, ground: Ground, fine
         const base=point(x,Math.min(slope(x)-.12,ground(q.x,q.z)-site.y-.08),
           p[bottom*3+2]+sign*(.073+.09*sin(span*4)),.6,.73,.97)
         const side=[bottom,base]
-        if (x>mouth) strip(bankRows[s],side,false)
+        if (fine && x===mouth) closeCorner([...cheeks[s],top],[base,...wallRow],sign)
+        if (x>mouth) {
+          if (fine && sign>0) strip(side,bankRows[s],false)
+          else strip(bankRows[s],side,false)
+        }
         bankRows[s]=side
       }
     }
@@ -311,16 +359,17 @@ export function* sandstoneSteps(site: Site, plan: SlabPlan, ground: Ground, fine
   // Vary the depth in the lee of broken beds, then feather the last
   // few centimetres into the terrain, including both sides of the cut.
   const drift=(depth:number,run:number)=>depth*(1-T.MathUtils.smoothstep(run,.035,.39))
+  function groundLook(u:number,v:number) {
+    const {x,z}=world(site,u,v)
+    const up=1/Math.hypot(1,ground(x-.5,z)-ground(x+.5,z),ground(x,z-.5)-ground(x,z+.5))
+    if (!data) return {up,mask:0}
+    const ix=Math.round((x+data.size/2)/data.cell), iz=Math.round((z+data.size/2)/data.cell)
+    return {up,mask:data.volcanic?.[iz*data.resolution+ix]??0}
+  }
   if (sheet) {
     const {positions,colors,indices,soil}=sheet
     const n=edge.length
-    const slopes=edge.map(({u,v})=>{
-      const {x,z}=world(site,u,v)
-      const up=1/Math.hypot(1,ground(x-.5,z)-ground(x+.5,z),ground(x,z-.5)-ground(x,z+.5))
-      if (!data) return {up,mask:0}
-      const ix=Math.round((x+data.size/2)/data.cell), iz=Math.round((z+data.size/2)/data.cell)
-      return {up,mask:data.volcanic?.[iz*data.resolution+ix]??0}
-    })
+    const slopes=edge.map(({u,v})=>groundLook(u,v))
     // Start inside the rock. The narrow band of occlusion stays with
     // the toe even when there are no sun shadows on the ground.
     const start=-.24
@@ -341,6 +390,64 @@ export function* sandstoneSteps(site: Site, plan: SlabPlan, ground: Ground, fine
       }
       yield
     }
+  }
+
+  // A fallen block sits outside the main drift. Wrap its own patch
+  // of occlusion over the ground in the same sand draw.
+  function contactSand(u:number,v:number,rx:number,rz:number,turn:number) {
+    if (!sheet) return
+    const {positions,indices,soil,colors}=sheet
+    const {up,mask}=groundLook(u,v)
+    const n=12,base=positions.length/3
+    for (const [i,[spread,opacity]] of [[0,1],[.88,.93],[1.21,.55],[1.82,0]].entries()) {
+      const first=positions.length/3
+      for (let j=0;j<(i ? n : 1);j++) {
+        const a=tau*j/n
+        const x=u+spread*(rx*cos(a)*cos(turn)+rz*sin(a)*sin(turn))
+        const z=v+spread*(rz*sin(a)*cos(turn)-rx*cos(a)*sin(turn))
+        const q=world(site,x,z)
+        positions.push(x,ground(q.x,q.z)-site.y+.01,z)
+        soil.push(up,mask,1)
+        colors.push(.36,.36,.36,opacity)
+        const k=first+j,next=first+(j+1)%n
+        if (i===1) indices.push(base,next,k)
+        if (i>1) indices.push(k-n,next-n,k,next-n,next,k)
+      }
+    }
+  }
+
+  // At the entrance, continue the dipping beds over a worn shoulder.
+  // The tilt follows the actual width at each height and tends to zero
+  // at the pole. A full tilt on the last narrow ring folds the crown.
+  function worn(u:number,v:number,rx:number,rz:number,lo:number,hi:number,
+    lean:number,tilt:number,turn:number,around:number,rows:number) {
+    const key=seed+u*6+v*17
+    const ca=cos(turn),sa=sin(turn)
+    const crown=Math.floor(.48*rows)
+    const height=hi-lo, upright=height>2*rz
+    let ring:number[]=[]
+    for (let i=0;i<rows;i++) {
+      const phi=Math.max(0,i-crown)/(rows-crown)*Math.PI/2
+      const rise=Math.min(1,i/crown)
+      const f=.62*(upright ? rise**.67 : rise)+.38*sin(phi)
+      const w=cos(phi)*(.97+.016*cos(17*f+key)-.08*(1-f)**5)
+      const row=Array.from({length:around},(_,j)=>{
+        // Stagger the contours and spend more of each upright ring on
+        // the exposed shoulders. The back is buried in the cliff.
+        const b=tau*(j+.5*i)/around
+        const a=upright ? b-.2*sin(b)+.13*sin(2*b) : b
+        const r=w*(1-.044*cos(4*a)+.039*sin(3*a+key)+.024*cos(2*a+key+f*3))
+        const x=cos(a)*r,z=sin(a)*r
+        const h=lo+f*(height*(1+.48*tilt*z+.035*x)+.018*x*z)
+        const streak=sin(28*h+key+.52*x)
+        return point(u+rx*x*ca+rz*z*sa+lean*(f-.5),h,v+rz*z*ca-rx*x*sa,
+          .58+.21*f+.08*streak,.69+.31*f+.044*streak,.14)
+      })
+      if (!ring.length) cap(row,point(u-lean*.5,lo,v,.25,.5),true)
+      else strip(ring,row)
+      ring=row
+    }
+    cap(ring,point(u+lean*.5,hi,v,.8,.99,.17))
   }
 
   // Break the face into joint-bounded blocks. A thick heel and a
@@ -378,14 +485,27 @@ export function* sandstoneSteps(site: Site, plan: SlabPlan, ground: Ground, fine
   for (const cut of breaks) {
     const a=cut.angle*mirror
     const q=edge.reduce((best,item)=>Math.abs(item.s-a)<Math.abs(best.s-a) ? item : best)
-    rubble(q.u+.28*q.du,q.v+.28*q.dv,.25,.39,.28,a*.43)
+    const u=q.u+.28*q.du,v=q.v+.28*q.dv
+    if (fine && cut===breaks[0]) {
+      const at=world(site,u,v),h=ground(at.x,at.z)-site.y-.28/5
+      worn(u,v,.25,.39,h-.075,h+.28,.03,.20,a*.43,mobile?14:18,mobile?6:8)
+      contactSand(u,v,.25,.39,a*.43)
+    } else rubble(u,v,.25,.39,.28,a*.43)
     rubble(q.u+.32*q.du-.29*q.dv,q.v+.32*q.dv+.29*q.du,.22,.13,.15,a)
   }
   for (const s of [-1,1]) {
     const x=s>0 ? 3.13 : 3.19
-    block(x,s*.67,.32,.36,-.43,s>0 ? .55 : .42,-.17,s*.27,s*.06)
-    block(x+.22,s*.56,.23,.26,-.44,slope(x+.22)+.135,-.09,s*.21,s*.19)
-    rubble(x+.45,s*.45,.24,.14,.11,.24)
+    if (fine) {
+      worn(x,s*.67,.32,.35,-.43,s>0 ? .69 : .54,-.17,s*.21,s*.06,mobile?16:21,mobile?21:26)
+      worn(x+.22,s*.56,.23,.23,-.44,slope(x+.22)+.195,-.09,s*.18,s*.19,mobile?12:16,mobile?10:14)
+      const at=world(site,x+.45,s*.45), h=ground(at.x,at.z)-site.y
+      worn(x+.45,s*.45,.24,.14,h-.075,h+.11,.03,.22,.24,mobile?11:14,mobile?4:5)
+      yield
+    } else {
+      block(x,s*.67,.32,.36,-.43,s>0 ? .55 : .42,-.17,s*.27,s*.06)
+      block(x+.22,s*.56,.23,.26,-.44,slope(x+.22)+.135,-.09,s*.21,s*.19)
+      rubble(x+.45,s*.45,.24,.14,.11,.24)
+    }
     // Flat flakes settle into the slope. Keep their buried halves
     // short so that the tilt cannot stand a chip on end.
     for (const k of (fine ? [3,6,8,10,11,14,17] : [3,8,14])) {
