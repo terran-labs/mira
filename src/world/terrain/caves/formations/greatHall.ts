@@ -87,16 +87,25 @@ export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: Biome
     [0.22, 1.30], [0.36, 1.29], [0.42, 1.25], [0.47, 1.16],
     [0.55, 1.13], [0.71, 1.11], [0.76, 1.08], [0.84, 1.01],
   ]
+  // Distance up the mound and radius of its successive spill lips.
+  // The last ring turns inwards around the small basin under the drip.
+  const mound = [
+    [0, 2.06], [0.06, 1.65], [0.14, 1.51], [0.22, 1.18],
+    [0.34, 1.13], [0.4, 0.95], [0.61, 0.86], [0.69, 0.64],
+    [0.83, 0.61], [0.94, 0.53], [1, 0.4], [0.965, 0.22],
+  ]
   function grow(p: Site, radius: number, length: number, kind: 'mass' | 'shaft' | 'floor' | 'drop' | 'straw') {
     const cp = bd.checkpoint()
     const mass = kind === 'mass', column = mass || kind === 'shaft'
     const down = kind === 'drop' || kind === 'straw'
-    const n = (mass ? [54, 30, 14] : column ? [19, 12, 7] : kind === 'straw' ? [5, 4, 3] : [13, 8, 5])[lod]
-    const rows = (mass ? [39, 25, 17] : column ? [19, 12, 8] : kind === 'straw' ? [3, 3, 2] : [11, 8, 5])[lod]
+    const floor = kind === 'floor'
+    const n = (mass ? [54, 30, 14] : column ? [19, 12, 7] : kind === 'straw' ? [5, 4, 3] : floor ? [16, 10, 6] : [13, 8, 5])[lod]
+    const rows = (mass ? [39, 25, 17] : column ? [19, 12, 8] : kind === 'straw' ? [3, 3, 2] : floor ? [12, 10, 7] : [11, 8, 5])[lod]
     const phase = random() * tau, lean = random() - 0.5
     const root = down ? p.roof : p.floor
     const steps = mass ? apron.length : 0
-    const caps = !down && !column ? Math.min(radius * 0.85, length * 0.42) : 0
+    const waist = 0.49 + 0.19 * Math.sin(phase * 3)
+    const rimScale = new Float32Array(n)
     const last = column ? rows - 1 : rows
     const fail = () => { bd.rollback(cp); return false }
     let prev = -1
@@ -105,9 +114,9 @@ export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: Biome
       const outside = !j || (column && j === rows)
       const ledge = j < steps
       const t = Math.max(0, Math.min(1, (j - 1) / (last - 1)))
-      const cap = caps && j >= rows - 3 ? (j - rows + 3) * Math.PI / 8 : 0
+      const tier = mound[Math.round(t * (mound.length - 1))]
       const h = ledge ? apron[j][0] : mass ? 0.84 + (length - 0.84) * (j - steps + 1) / (last - steps + 1)
-        : caps ? Math.min(1, (j - 1) / (rows - 4)) * (length - caps) + caps * Math.sin(cap)
+        : floor ? tier[0] * length
           : t * length
       const u = Math.max(0, Math.min(1, h / length))
       const at = bd.pos.length / 3
@@ -119,31 +128,50 @@ export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: Biome
         // channels between them all the way from the floor to the vault.
         const lobes = 0.17 * Math.cos(3 * rib + phase) - 0.044 * Math.cos(6 * rib + 2 * phase)
           + 0.09 * Math.sin(2 * angle + 4 * u) + 0.08 * Math.sin(4 * angle - 3 * u)
-        const flare = top || foot ? (outside ? 1.45 : 1.26) : 1
+        const neck = (u - waist) / (u < waist ? waist : 1 - waist)
+        const groove = 0.12 * Math.cos(5 * rib + phase) + 0.07 * Math.sin(3 * rib + 0.6 * u)
+        const onRoof = top || (down && foot)
         const size = mass ? (ledge ? apron[j][1] : 0.88 + 0.15 * (1 - u) ** 4 + 0.23 * u ** 7 + (outside ? 0.09 : 0))
-          : column ? flare * (0.75 + 0.31 * Math.sin(3 * u + phase) + 0.22 * (1 - u) ** 5 + 0.28 * u ** 4)
-            : down ? flare * (kind === 'straw' ? 0.65 : 0.05 + 0.95 * (1 - u) ** 1.32)
-              : flare * Math.cos(cap) * (0.84 + 0.25 * (1 - u) ** 4)
-        const r = radius * size * (1 + ridges + lobes * (mass ? 1 : 0.43))
+          : onRoof ? 3.25 * (outside ? 1 : 0.68)
+            : column ? 0.52 + 0.65 * neck ** 2 + 0.56 * neck ** 6
+              : down ? (kind === 'straw' ? 0.65 : 0.05 + 0.95 * (1 - u) ** 1.32 + (1 - u) ** 10)
+                : tier[1] * (1 + 0.12 * Math.sin(phase + u * 4))
+        const r = radius * size * (1 + ridges + (mass ? lobes : groove + 0.4 * lobes))
         const sway = Math.sin(u * Math.PI)
         const x = p.x + r * Math.cos(angle) + radius * sway * lean
         const z = p.z + r * Math.sin(angle) + radius * sway * 0.18 * Math.sin(5 * u + phase)
-        if (foot || top) {
-          const ceiling = down || top
-          const host = sample(x, z, (top ? p.roof : root).y, !ceiling, ceiling ? 5.5 : 1.4)
+        if (onRoof && !mass) {
+          // As on the fork, set two concentric rims into the roof.
+          // Shorten a rib where its outer edge runs off the ledge.
+          // The shaft visits the inner rim first, the pendant the outer.
+          // Choose a single span where both points meet the same rock.
+          const dx = (x - p.x) / (outside ? 1 : 0.68), dz = (z - p.z) / (outside ? 1 : 0.68)
+          const hit = (s: number) => sample(p.x + dx * s, p.z + dz * s, p.roof.y, false, 4 * radius)
+          if (!rimScale[i]) {
+            let span = 1
+            for (let k = 0; k < 3 && (!hit(span) || !hit(span * 0.68)); k++) span *= 0.75
+            rimScale[i] = span
+          }
+          const scale = rimScale[i] * (outside ? 1 : 0.68)
+          const host = hit(scale)
           if (!host) return fail()
-          vertex(x, host.y + (ceiling ? -1 : 1) * (outside ? -host.embed : 0.035), z, p, 0, host, outside ? 1 : 0.8)
+          vertex(p.x + dx * scale, host.y + (outside ? host.embed : -0.042), p.z + dz * scale, p, 0, host, outside ? 1 : 0.88)
+        } else if (foot || top) {
+          const host = sample(x, z, top ? p.roof.y : p.floor.y, !top, top ? 5.5 : 1.4)
+          if (!host) return fail()
+          vertex(x, host.y + (top ? -1 : 1) * (outside ? -host.embed : 0.035), z, p, 0, host, outside ? 1 : 0.8)
         } else {
           const y = root.y + (down ? -h : h)
           const ripple = ledge ? Math.min(1, h * 3) * 0.09 * Math.sin(3 * angle + phase) : sway * lobes * radius * 0.22
-          vertex(x, y + ripple, z, p, caps ? 0.38 + 0.62 * u : 0.55 + 1.5 * ridges)
+          const lip = floor ? Math.min(length * 0.07, radius * 0.21) * u * (Math.sin(2 * angle + phase) + 0.45 * Math.cos(3 * angle)) : 0
+          vertex(x, y + ripple + lip, z, p, floor ? 0.67 + 0.33 * u : 0.87 + ridges)
         }
       }
       if (prev >= 0) join(prev, at, n, down)
       prev = at
     }
     if (!column) {
-      const tip = vertex(p.x, root.y + (down ? -length - radius * 0.04 : length), p.z, p, 1)
+      const tip = vertex(p.x, root.y + (down ? -length - radius * 0.04 : 0.91 * length), p.z, p, 1)
       for (let i = 0; i < n; i++) {
         const j = (i + 1) % n
         bd.idx.push(prev + (down ? j : i), tip, prev + (down ? i : j))
@@ -171,7 +199,7 @@ export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: Biome
   let pillars = 1, pairs = 0
   function pair(p: Site, r: number, foot: number, gap: number) {
     const cp = bd.checkpoint()
-    if (grow(p, r, p.h - foot - gap, 'drop') && grow(p, r, foot, 'floor')) return true
+    if (grow(p, r * 0.7, p.h - foot - gap, 'drop') && grow(p, r, foot, 'floor')) return true
     bd.rollback(cp)
     return false
   }
@@ -205,7 +233,7 @@ export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: Biome
   // scalloped hem. Pin each fold to its own point on the roof.
   function curtain(p: Site) {
     const cp = bd.checkpoint()
-    const steps = [82, 44, 19][lod], rows = [9, 6, 4][lod]
+    const steps = [76, 44, 19][lod], rows = [9, 6, 4][lod]
     const phase = random() * tau
     const angle = axis + Math.atan2(c.dirZ, c.dirX)
     const ux = Math.cos(angle), uz = Math.sin(angle)
@@ -213,28 +241,33 @@ export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: Biome
     const start = bd.pos.length / 3
     for (let i = 0; i <= steps; i++) {
       const u = i / steps, along = (u - 0.5) * run
-      const fold = tau * 5.5 * u + phase + 0.64 * Math.cos(u * 12)
-      const pleat = Math.sin(fold) * 0.38 + Math.sin(fold * 2) * 0.07 + Math.cos(u * 6) * 0.41
-      const x = p.x + along * ux - pleat * uz, z = p.z + along * uz + pleat * ux
+      const fold = tau * (4.15 * u + 0.1 * Math.sin(8 * u)) + phase
+      const pleat = Math.sin(fold) + 0.17 * Math.sin(2 * fold + phase)
+      const seam = Math.sin(5 * u + phase) * 0.45 + pleat * 0.11
+      const x = p.x + along * ux - seam * uz, z = p.z + along * uz + seam * ux
       const roof = sample(x, z, p.roof.y, false, 5)
       if (!roof) { bd.rollback(cp); return }
-      // Run one slow, round hem through the folds. Small bumps on
-      // the roof should not repeat at the free edge of the curtain.
-      const drop = 0.31 + 0.26 * Math.sin(Math.PI * u) + 0.09 * Math.sin(9 * u + phase) + 0.025 * Math.cos(fold)
-      const hem = p.roof.y - p.h * drop
-      const length = roof.y - Math.max(p.floor.y + 4.45, Math.min(hem, roof.y - 0.6))
-      if (length < 0.45) { bd.rollback(cp); return }
+      // Tuck the ends into the vault. The lobes of the hem echo the
+      // deepening folds, with a thin rolled edge along their underside.
+      const end = Math.sin(Math.PI * u)
+      const drop = (0.47 + 0.083 * Math.sin(8 * u + phase) + 0.042 * Math.cos(fold + 0.7))
+        * Math.sqrt(end)
+      const length = Math.max(0.12, Math.min(roof.y - p.floor.y - 4.45, (roof.y - p.roof.y) * end + p.h * drop))
       for (let j = 0; j <= rows * 2; j++) {
-        const v = Math.sin((1 - Math.abs(j / rows - 1)) * Math.PI / 2)
+        const t = 1 - Math.abs(j / rows - 1)
+        const v = Math.sin(t * Math.PI / 2)
         const side = Math.sign(j - rows)
-        const width = (0.33 * (1 - v) ** 8 + 0.064 * (1 - v) + 0.028) * side
-        const off = width + v * pleat * 0.54 + 0.16 * Math.sin(v * Math.PI + u * 8)
+        const width = side * (0.28 * (1 - v) ** 8 + 0.07 * (1 - v) + 0.025 + 0.035 * v ** 6)
+        const wave = Math.sin(fold + v * 0.53 * Math.cos(u * 7))
+        const off = width + v * (0.49 * wave + 0.18 * pleat) + 0.12 * Math.sin(v * Math.PI) * Math.cos(9 * u)
         const px = x - off * uz, pz = z + off * ux
-        if (!v) {
-          const rim = sample(px, pz, roof.y, false, 1.7)
-          if (!rim) { bd.rollback(cp); return }
-          vertex(px, rim.y + rim.embed, pz, p, 0, rim)
-        } else vertex(px, roof.y - v * length, pz, p, 0.38 + 0.6 * v)
+        const rim = v < 0.4 ? sample(px, pz, roof.y, false, 2.5) : roof
+        if (!rim) { bd.rollback(cp); return }
+        if (!v) vertex(px, rim.y + rim.embed, pz, p, 0, rim)
+        else {
+          const y = roof.y + (rim.y - roof.y) * (1 - v) ** 3 - v * length
+          vertex(px, y, pz, p, 0.78 + 0.22 * v)
+        }
         if (i && j) {
           const k = bd.pos.length / 3 - 1, l = k - rows * 2 - 1
           bd.idx.push(l - 1, k - 1, k, l - 1, k, l)
@@ -253,11 +286,13 @@ export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: Biome
   curtain(joint)
   const pleats = bd.idx.length > beforeCurtain
   const gaps = pairs
-  for (const u of [-3.25, -1.4, 0.18, 1.66, 3.15]) {
-    const p = offset(joint, u, inward * (0.75 + random()), 0.78)
+  // Overlap the aprons below the joint. The hollows stay directly
+  // beneath their own tips even where the deposits have grown together.
+  for (const [u, rise, r] of [[0, 2.5, 0.63], [1.32, 0.57, 0.56], [-1.25, 1.28, 0.48]]) {
+    const p = offset(joint, u, inward * (1.1 + random() * 0.52), 2 * r)
     if (!p || grown.some(q => distance(p, q) < (q === focus ? 1.7 * width : 1.7))) continue
-    const foot = 0.82 + random() * 1.58
-    if (pair(p, 0.3 + random() * 0.27, foot, p.h * 0.55 - foot)) pairs++
+    const foot = rise * (0.88 + 0.24 * random())
+    if (pair(p, r, foot, p.h * 0.55 - foot)) pairs++
   }
   let straws = 0
   for (let i = 0; i < [27, 13, 6][lod]; i++) {
