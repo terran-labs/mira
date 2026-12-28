@@ -16,7 +16,7 @@ import { localSolarHour, skyClock } from './sky/localHour'
 import * as THREE from 'three/webgpu'
 import { Fn, If, Loop, array, clamp, floor, ivec2, step, textureLoad, vec4, cameraPosition, context, cos, dot, float, getCurrentStack, interleavedGradientNoise, max, min, mix, normalWorld, normalize, positionWorld, pow, reference, renderGroup, screenCoordinate, setCurrentStack, sin, smoothstep as smoothstepNode, texture, uniform, vec2, vec3, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../core/shaderF16'
-import { AMBIENT_HEIGHTS, LIGHT_KEYS, ambientAt, brightestSunHeight, keyHeight, limbClearance, skyGradeHeight, starFrame, terminatorLive, terminatorSpread, duskLiftAtSun, SUN_SET_HEIGHT } from './sky/terminator'
+import { AMBIENT_HEIGHTS, LIGHT_KEYS, ambientAt, brightestSunHeight, keyHeight, limbClearance, planetStarFrame, skyGradeHeight, terminatorLive, terminatorSpread, duskLiftAtSun, SUN_SET_HEIGHT } from './sky/terminator'
 import { TerminatorSkyLight, TerminatorSunLight, caveFogFloorAt, fogScaleAt, shadowTrust } from './sky/terminatorNodes'
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
 import { captureShadowFar, effectiveShadowFar } from '../core/captureLimits'
@@ -1179,8 +1179,6 @@ export function createEnvironment(
   const nightKeyDirScratch: Vec3 = [NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z]
   let sunKeysValid = false, lastTermK = NaN, lastTermWarmth = NaN, lastTermBx = NaN, lastTermBz = NaN
   let lastStarHour = NaN, lastStarLatDeg = NaN, lastStarAz = NaN
-  let starFrameLatDeg = 0, starFrameAz = 0
-  const starFrameDir = (h: number, declination: number, out: Vec3) => sunDirectionAt(h, starFrameLatDeg, starFrameAz, out, declination)
   // The pole side of the sky, by hemisphere alone: near the equator the season would
   // otherwise flip it from one day to the next. It turns over about twenty seconds when
   // the camera crosses the equator, and holds within a few degrees of it.
@@ -1794,8 +1792,7 @@ export function createEnvironment(
       const starLatDeg = P.sunTilt.value, azimuth = P.sunAzimuth.value
       if (starHour !== lastStarHour || starLatDeg !== lastStarLatDeg || azimuth !== lastStarAz) {
         lastStarHour = starHour; lastStarLatDeg = starLatDeg; lastStarAz = azimuth
-        starFrameLatDeg = starLatDeg; starFrameAz = azimuth
-        starFrame(starFrameDir, starHour, tl.starFrame)
+        planetStarFrame(starHour, starLatDeg, azimuth, tl.starFrame)
       }
       // Two directions square to the sun's, for the pattern of its rays.
       // Up x sun, or east x sun with the sun overhead.

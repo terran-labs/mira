@@ -51,7 +51,7 @@ export interface FarLight {
 /** The sky as the light needs it: its own radiance overhead and round the horizon, and the exposure the eye settles on under it. */
 export interface FarLightSky { zenith: RGB; mean: RGB; exposure: number }
 /** `plain`: the frame has no colour grade, as at the lowest quality level. */
-export interface FarLightWorld { kind: number; look: number; plain: boolean; intensity: number; ambient: number; azimuth: number; nightFill: number; fillSaturation: number }
+export interface FarLightWorld { kind: number; look: number; plain: boolean; intensity: number; ambient: number; azimuth: number; latitude: number; nightFill: number; fillSaturation: number }
 
 /** A player's own setting, or its default where the registry does not know it. */
 export function own(id: string, fallback: number): number {
@@ -70,10 +70,14 @@ export function farGroundAlbedo(look: number): RGB {
   return mix(stony, [l, l, l], 0.5)
 }
 
-/** The local hour a sun direction belongs to: `sunDirection` undone. The starlight key drifts with it. */
-export function farHourOf(sun: Vec3, azimuthDegrees: number): number {
-  const a = azimuthDegrees * Math.PI / 180, east = Math.min(1, Math.max(-1, sun[0] * Math.cos(a) - sun[2] * Math.sin(a)))
-  return wrapHour(12 + Math.atan2(-east, Math.sqrt(1 - east * east) * (sun[1] < 0 ? -1 : 1)) * 12 / Math.PI)
+/**
+ * The local hour a sun direction belongs to, seen from a latitude: `sunDirection` undone, whatever the season. The starlight key drifts with it.
+ * The height alone does not say it: in summer the sun is still up after 18 h, on the far side of the pole.
+ */
+export function farHourOf(sun: Vec3, azimuthDegrees: number, latitudeDegrees: number): number {
+  const a = azimuthDegrees * Math.PI / 180, lat = latitudeDegrees * Math.PI / 180
+  const east = sun[0] * Math.cos(a) - sun[2] * Math.sin(a), south = sun[0] * Math.sin(a) + sun[2] * Math.cos(a)
+  return wrapHour(12 + Math.atan2(-east, sun[1] * Math.cos(lat) + south * Math.sin(lat)) * 12 / Math.PI)
 }
 
 export function farLight(sun: Vec3, p: SkyParams, sky: FarLightSky, world: FarLightWorld): FarLight {
@@ -82,7 +86,7 @@ export function farLight(sun: Vec3, p: SkyParams, sky: FarLightSky, world: FarLi
   const level = own('sky.starlightBrightness', 0.25), nightLevel = 1 + (level - 1) * night
   const key: Vec3 = [sun[0], sun[1], sun[2]], keyLight: RGB = [0, 0, 0]
   if (moon > 0) {
-    starlightKeyDirection(world.azimuth, farHourOf(sun, world.azimuth), key)
+    starlightKeyDirection(world.azimuth, farHourOf(sun, world.azimuth, world.latitude), key)
     starlightKeyColor(moon, level, Math.max(exposure, 0.25), world.nightFill, keyLight)
   } else {
     sunlightColor(sun, p, keyLight)

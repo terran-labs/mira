@@ -29,10 +29,10 @@ import { dayNow, effectiveDayLength, hourAt } from '../sky/dayCycle'
 import { MAX_CELESTIAL_BODIES, surfaceSky } from '../sky/ephemeris'
 import { skyClock } from '../sky/localHour'
 import { ATMO_EYE_HEIGHT, ATMO_MIN_ALTITUDE, FLAT_WORLD_RADIUS, atmoMarch, createAtmoRay, limbSine } from '../sky/planetaryAtmo'
-import { luminance, nightAmount, solarCoordinates, sunDirection, twilightAmount, wrapHour, type Vec3 } from '../sky/skyMath'
+import { luminance, nightAmount, solarCoordinates, twilightAmount, wrapHour, type Vec3 } from '../sky/skyMath'
 import { sunAzimuth, sunSpatialScale, sunTilt } from '../sky/skyParams'
 import { skyBodyStyleForId, skyPlanetMaps, skyPlanetMapsDrawn } from '../sky/skyPlanetAtlas'
-import { starFrame } from '../sky/terminator'
+import { planetStarFrame } from '../sky/terminator'
 import { archWorldRecipe, archWorldSettings } from './archGround'
 import type { ArchDestination } from './contract'
 import { farHourOf } from './farLight'
@@ -122,11 +122,11 @@ export class FarPlanets {
     solarCoordinates(site[0], site[1], size, scale, tilt, here)
     solarCoordinates(eye.x, eye.z, size, scale, tilt, there)
     toward[0] = sun[0]; toward[1] = sun[1]; toward[2] = sun[2]
-    const told = this.hourNow(farHourOf(toward, azimuth), now)
+    const told = this.hourNow(farHourOf(toward, azimuth, here.latitude * DEGREES), now)
     if (!held) this.held = null
     const hour = wrapHour((held ? this.hourHeld(told, recipe.id, here.longitude * HOURS, now) : told) + (there.longitude - here.longitude) * HOURS)
     const latitude = there.latitude * DEGREES
-    starFrame((h, declination, out) => sunDirection(h, latitude, azimuth, out, declination), hour, this.stars)
+    planetStarFrame(wrapHour(hour - there.longitude * HOURS), tilt, azimuth, this.stars)
     // The time the sky over the player is drawn for: after a pause that one is still catching up.
     this.bodies = surfaceSky(recipe.id, Number.isFinite(skyClock.now) ? skyClock.now : now, hour, latitude, azimuth, this.sun, there.longitude, neighbours)
     // Even with the planets hidden, the destination orbit sets the season and the sun.

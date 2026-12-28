@@ -14,7 +14,7 @@
 import { tileSize } from '../../../shared/protocol'
 import { ALPINE_SIERRA_SETTINGS } from '../../../shared/alpineSierra'
 import { utcSolarHour } from '../../ui/galaxy/Galaxy'
-import { solarCoordinates, sunDirection, wrapHour, type Vec3 } from '../sky/skyMath'
+import { solarCoordinates, SUMMER_DECLINATION, sunDirection, wrapHour, type Vec3 } from '../sky/skyMath'
 import { sunAzimuth, sunSpatialScale, sunTilt } from '../sky/skyParams'
 import { archWorldRecipe, archWorldSettings } from './archGround'
 import type { ArchDestination } from './contract'
@@ -29,12 +29,13 @@ export function archHour(destination: ArchDestination, now: number): number {
 /**
  * Toward that world's sun at an hour of its day, from a place on it, as the game finds it for a
  * player standing there (Environment.ts): the hour moves on with the longitude, and the height of
- * its path with the latitude. Seasons are left out, as they are off by default.
+ * its path with the latitude. With seasons off, as they are by default, every world has the same mild
+ * summer (#1335); a year of seasons is left out.
  */
 export function archSun(destination: ArchDestination, hour: number, at: readonly number[]): Vec3 {
   const { values } = archWorldRecipe(destination)
   const of = (def: { id: string; default: unknown }): number => Number(values[def.id] ?? def.default)
   const place = { longitude: 0, latitude: 0 }
   solarCoordinates(at[0], at[2], tileSize(archWorldSettings(destination).planetSize), of(sunSpatialScale.def), of(sunTilt.def), place)
-  return sunDirection(wrapHour(hour + place.longitude * 12 / Math.PI), place.latitude * 180 / Math.PI, of(sunAzimuth.def), [0, 0, 0])
+  return sunDirection(wrapHour(hour + place.longitude * 12 / Math.PI), place.latitude * 180 / Math.PI, of(sunAzimuth.def), [0, 0, 0], SUMMER_DECLINATION)
 }

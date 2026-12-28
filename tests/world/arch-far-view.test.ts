@@ -18,8 +18,8 @@ import { applyPlanet, currentPlanet } from '../../src/world/planets'
 import { hourAt, planetDayLength, setDayClock } from '../../src/world/sky/dayCycle'
 import { surfaceSky } from '../../src/world/sky/ephemeris'
 import { skyClock } from '../../src/world/sky/localHour'
-import { starFrame } from '../../src/world/sky/terminator'
-import { solarCoordinates, sunDirection, wrapHour } from '../../src/world/sky/skyMath'
+import { planetStarFrame } from '../../src/world/sky/terminator'
+import { solarCoordinates, wrapHour } from '../../src/world/sky/skyMath'
 import { sunAzimuth, sunSpatialScale, sunTilt } from '../../src/world/sky/skyParams'
 import { archHour, archSun } from '../../src/world/arch/archClock'
 import type { FarPlanets } from '../../src/world/arch/farPlanets'
@@ -390,8 +390,8 @@ describe('world arch far colours', () => {
       const airless = Number(world.values['world.atmosphere'] ?? 1) <= 0
       if (hour === 0 || airless) expect(stars.gain, `${recipe} at ${hour}`).toBeGreaterThan(0)
       else expect(stars.gain, `${recipe} at ${hour}`).toBe(0)
-      // The frame's first axis is the sun's: out of step with it, the sky would turn at the hand-back.
-      expect(stars.frame[0] * sun[0] + stars.frame[1] * sun[1] + stars.frame[2] * sun[2]).toBeCloseTo(1, 5)
+      // Turned as the game turns them at that hour: out of step with it, the sky would turn at the hand-back.
+      planetStarFrame(hour, Number(world.values['sun.tilt'] ?? sunTilt.def.default), Number(world.values['sun.azimuth'] ?? sunAzimuth.def.default)).forEach((v, i) => expect(stars.frame[i]).toBeCloseTo(v, 5))
       // Turned on between two paintings, they must not jump when the next one comes.
       farStarFrame(world, sun, [120, -80]).forEach((v, i) => expect(v).toBeCloseTo(stars.frame[i], 5))
       expect(allFinite([...stars.frame, ...stars.clear, ...light.cloud.light, ...light.cloud.sky])).toBe(true)
@@ -531,7 +531,7 @@ describe('world arch far sun, stars and planets', () => {
       solarCoordinates(eye.x, eye.z, tileSize(currentTerrainSettings().planetSize), sunSpatialScale.value, sunTilt.value, at)
       const hour = wrapHour(planetHour + at.longitude * 12 / Math.PI), latitude = at.latitude * 180 / Math.PI, sun: Vec3 = [0, 0, 0]
       const bodies = surfaceSky(currentPlanet().id, now, hour, latitude, sunAzimuth.value, sun, at.longitude)
-      return { bodies, sun, stars: starFrame((h, declination, out) => sunDirection(h, latitude, sunAzimuth.value, out, declination), hour) }
+      return { bodies, sun, stars: planetStarFrame(planetHour, sunTilt.value, sunAzimuth.value) }
     }
     return { dest, view, camera, inside: view as unknown as Inside, real }
   }
@@ -555,6 +555,9 @@ describe('world arch far sun, stars and planets', () => {
         camera.updateMatrixWorld()
         for (let i = 0; i < (k ? 1 : 100); i++) view.update(camera, pose, 0.016)
         const back = turn.clone().transpose(), there = real(farEye, clock)
+        // The light on the land and in the sky is worked out from the ring's own place: the sun the game has for a player standing there.
+        const lit = real(new Vector3(...site.pose.p), clock).sun
+        archSun(dest, archHour(dest, clock), site.pose.p).forEach((v, i) => expect(v, `the light of ${recipe}'s sun`).toBeCloseTo(lit[i], 6))
         there.sun.forEach((v, i) => expect(uOpenSun.value.toArray()[i], `${recipe}'s sun`).toBeCloseTo(v, 6))
         // The stars' own axes, each toward one star: where the opening's shader looks for it.
         const stars = uStarTurn.value.clone().multiply(back).transpose().toArray()
