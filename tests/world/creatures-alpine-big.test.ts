@@ -4,13 +4,16 @@ import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { wrapCoord, wrapDelta } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import * as quality from '../../src/core/quality'
+import { FIXED_DT, initPhysics } from '../../src/core/physics'
+import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
+import { harness } from '../vehicles2/harness'
 import { ALPINE_BIG_CAST } from '../../src/world/creatures/alpineBig'
-import { blackBear, bearLegs, bearScale } from '../../src/world/creatures/alpineBig/models'
+import { blackBear, bearLegs, bearScale, elk } from '../../src/world/creatures/alpineBig/models'
 import { applyCreaturePose } from '../../src/world/creatures/rig'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import { planValley } from '../../src/world/creatures/alpineBig/plan'
-import { guardResidents } from '../../src/world/creatures/alpineBig/guards'
+import { guardResidents, movingShield } from '../../src/world/creatures/alpineBig/guards'
 import * as walking from '../../src/world/creatures/plan'
 import { bearPose, elkPose, herdClock, newFrame, prepareBear } from '../../src/world/creatures/alpineBig/pose'
 import { RIDE } from '../../src/world/creatures/alpineBig/ride'
@@ -883,6 +886,132 @@ it('keeps every elk within its gait and clear of cars, including across a room r
   }
 }, 30000)
 
+// A flash alone used to let the Buggy drive straight through a standing elk.
+it.each(['calf', 'cow', 'bull', 'adult', 'cub'] as const)('turns a Buggy away before its nose enters a standing %s', async kind => {
+  await initPhysics()
+  const bed = harness(), buggy = new MiraBuggy(bed.game, bed.terrain, new THREE.Vector3(0, 1, 0), 0)
+  const top = new THREE.Group(), root = new THREE.Group(), tile = new THREE.Vector3()
+  top.add(root)
+  root.name = kind
+  const batch = new FaunaBatch(), palette = materials(false)
+  const bear = kind === 'adult' || kind === 'cub'
+  const coatContext = { batch, palette, mobile: false, random: randomStream(373048) }
+  const model = bear ? blackBear(coatContext, root, kind) : elk(coatContext, root, kind)
+  batch.build(top, palette.fur, palette.polished, false)
+  const shield = movingShield(top, root)
+  model.pose({ graze: 0, listen: 0, bugle: 0, lie: 0, chew: 0, yaw: 0, blink: 0,
+    stand: 0, sit: 0, roll: 0, scratch: 0, sniff: 0 })
+  shield.fit()
+  const guards = guardResidents(bed.game, [{ root, bounds: shield.bounds, bear }], bed.terrain.size, false)
+  const car = { ...buggy.standingPlan(), id: 0, heading: 0, x: 0, y: .5, z: 0, vx: 0, vy: 0, vz: 0 }
+  const vehicles = vi.spyOn(people, 'worldVehicles').mockReturnValue([car])
+  const deflect = vi.spyOn(people, 'deflectVehicle').mockImplementation((id, vx, vy, vz) => {
+    if (id !== car.id) return false
+    Object.assign(car, { vx, vy, vz })
+    return true
+  })
+  try {
+    guards.ready()
+    // Broadside, the spine lies at z = 0. Use the outermost drawn skin
+    // and the whole front of the Buggy, a stricter check than its curved bow.
+    const coat = top.getObjectByName(kind + ', near coat') as THREE.SkinnedMesh
+    const place = skinPlacer(coat, new THREE.Matrix4()), point = new THREE.Vector3()
+    let flank = 0
+    for (let i = 0; i < coat.geometry.attributes.position.count; i++) flank = Math.max(flank, place(i, point).z)
+    expect(flank).toBeGreaterThan(0)
+    car.z = car.nose + flank
+    const parked = { ...car }
+    for (let i = 1; i <= 60; i++) guards.update(1/60, i/60, tile)
+    expect(deflect).not.toHaveBeenCalled()
+    expect(car).toEqual(parked)
+    let now = 1, clearance = Infinity
+    for (const hz of [20, 30, 60]) for (const speed of [5, 12, 25]) {
+      const dt = 1 / hz, label = kind + ' at ' + speed + ' m/s, ' + hz + ' fps'
+      Object.assign(car, { x: 0, y: .5, z: car.nose + 6, vx: 0, vy: 0, vz: -speed })
+      let nearest = Infinity
+      // Coast through the point of impact using only the guard's returned velocity.
+      for (let frame = 0; frame < hz * (6 / speed + 1); frame++) {
+        car.x += car.vx * dt
+        car.y += car.vy * dt
+        car.z += car.vz * dt
+        nearest = Math.min(nearest, car.z - car.nose)
+        now += dt
+        guards.update(dt, now, tile)
+      }
+      clearance = Math.min(clearance, nearest)
+      expect(nearest, label).toBeGreaterThan(0)
+      expect(flank - nearest, label).toBeLessThanOrEqual(.25)
+      expect(car.vz, label).toBeGreaterThan(0)
+    }
+    console.info('Alpine contact', kind, { clearance, brush: Math.max(0, flank - clearance) })
+  } finally {
+    deflect.mockRestore()
+    vehicles.mockRestore()
+    guards.dispose()
+    batch.dispose()
+    palette.dispose()
+    buggy.dispose()
+    bed.world.free()
+  }
+})
+
+it('cushions a Buggy sliding off one animal into its neighbour without moving it once parked', async () => {
+  await initPhysics()
+  const bed = harness(0, false), tile = new THREE.Vector3()
+  const first = new THREE.Group(), next = new THREE.Group()
+  next.position.set(1.6, 0, 1.2) // two metres apart
+  const bounds = { radius: .4, rx: .4, ry: .5, rz: .4, offsetX: 0, offsetY: .5 }
+  const guards = guardResidents(bed.game, [{ root: first, bounds }, { root: next, bounds }], bed.terrain.size, false)
+  const heading = -3 * Math.PI / 4
+  const buggy = new MiraBuggy(bed.game, bed.terrain, new THREE.Vector3(-.15, .5, 1.85), heading)
+  const body = buggy.body
+  const car = { ...buggy.standingPlan(), id: 0, heading, chassis: body, ...body.translation(), vx: 3, vy: 0, vz: 0 }
+  const vehicles = vi.spyOn(people, 'worldVehicles').mockReturnValue([car])
+  const deflect = vi.spyOn(people, 'deflectVehicle').mockImplementation((_id, x, y, z) => {
+    body.setLinvel({ x, y, z }, true)
+    return true
+  })
+  const away = () => {
+    const v = body.linvel(), p = body.translation()
+    return (p.x - next.position.x) * v.x + (p.z - next.position.z) * v.z
+  }
+  function advance(i: number) {
+    bed.world.step()
+    const v = body.linvel()
+    Object.assign(car, body.translation(), { vx: v.x, vy: v.y, vz: v.z })
+    guards.update(FIXED_DT, i * FIXED_DT, tile)
+  }
+  try {
+    guards.ready()
+    body.setLinvel({ x: car.vx, y: 0, z: 0 }, true)
+    guards.update(FIXED_DT, 0, tile)
+    expect(deflect).toHaveBeenCalledOnce()
+    expect(away()).toBeLessThan(0)
+    const rebound = body.linvel()
+    // The full rebound is still cooling down when the other flank meets the hull.
+    for (let i = 1; i <= 6; i++) advance(i)
+    expect(away()).toBeGreaterThan(0)
+    const cushion = body.linvel()
+    expect(Math.hypot(cushion.x, cushion.z)).toBeLessThanOrEqual(Math.hypot(rebound.x, rebound.z))
+    expect(cushion.y).toBeCloseTo(rebound.y)
+    body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+    const parked = body.translation()
+    deflect.mockClear()
+    for (let i = 7; i <= 60; i++) advance(i)
+    expect(deflect).not.toHaveBeenCalled()
+    const p = body.translation(), drift = Math.hypot(p.x - parked.x, p.y - parked.y, p.z - parked.z)
+    expect(drift).toBe(0)
+    console.info('Alpine contact between neighbours', { rebound: Math.hypot(rebound.x, rebound.z),
+      cushion: Math.hypot(cushion.x, cushion.z), parked: drift })
+  } finally {
+    deflect.mockRestore()
+    vehicles.mockRestore()
+    guards.dispose()
+    buggy.dispose()
+    bed.world.free()
+  }
+})
+
 it('holds a moving contact pulse on pause without pushing or pulsing at a parked car', () => {
   const game = gameAt(0), root = new THREE.Group(), tile = new THREE.Vector3()
   const bounds = { radius: 1, rx: 1, ry: 1, rz: 1, offsetX: 0, offsetY: 0 }
@@ -896,6 +1025,8 @@ it('holds a moving contact pulse on pause without pushing or pulsing at a parked
     const pulse = game.scene.getObjectByName('creature-zorb-shield')!
     expect(pulse.visible).toBe(true)
     const intensity = pulse.userData.zorbShield.alpha
+    expect(deflect).toHaveBeenCalledOnce()
+    deflect.mockClear()
     car.vx = 0
     guards.update(0, 1, tile)
     game.isPaused = true
