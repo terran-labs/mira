@@ -148,6 +148,29 @@ describe('A distant cave at the landing', () => {
     caverns.dispose()
   }, 60_000)
 
+  it('rests again when the player gets the controls after a flight, and then finishes what it had begun', () => {
+    const { caverns, place } = island(), at = place(SETTLE_MARGIN + 20, SETTLE_MARGIN + 80), hidden = caverns as any
+    let settled = true
+    caverns.settled = () => settled
+    const frame = () => { caverns.syncColliders(at.x, at.z); caverns.update() }
+    for (let i = 0; i < 400 && !hidden.pendingBuild; i++) frame()
+    const begun = hidden.pendingBuild
+    expect(begun, 'begun before the controls').toBeTruthy()
+    settled = false
+    const work = vi.spyOn(hidden, 'prepareNearMeshes'), stands = () => [begun.volume, begun.wondersPlan, begun.preparing, begun.prepared]
+    const before = stands()
+    for (let i = 0; i < 90; i++) frame()
+    expect(caverns.nearBuiltCount).toBe(0)
+    expect(hidden.pendingBuild, 'kept').toBe(begun)
+    expect(stands(), 'and not worked on').toEqual(before)
+    expect(work).not.toHaveBeenCalled()
+    settled = true
+    for (let i = 0; i < 4000 && caverns.nearBuiltCount === 0; i++) frame()
+    expect(caverns.nearBuiltCount).toBeGreaterThan(0)
+    work.mockRestore()
+    caverns.dispose()
+  }, 60_000)
+
   it('does not wait where a car could be at its edge', () => {
     const { caverns, place, stand } = island()
     caverns.settled = () => false
@@ -219,6 +242,18 @@ describe('The Yetis\' cave village at the landing', () => {
     expect(far.there(), 'but not for ever').toBe(true)
     expect(alone, 'one piece a frame').toBeGreaterThan(20)
     far.camp.dispose()
+
+    const flight = { landingSettled: true, caves: false }, flown = land(reach + 250, flight)
+    flown.game.worldInView = true
+    flown.frames(Math.floor(alone / 2))
+    expect(flown.there(), 'half made between the picture and the controls').toBe(false)
+    flight.landingSettled = false
+    flown.frames(200)
+    expect(flown.there(), 'rests once more from the controls').toBe(false)
+    flight.landingSettled = true
+    expect(flown.frames(400), 'and goes on where it was').toBeLessThan(alone)
+    expect(flown.there()).toBe(true)
+    flown.camp.dispose()
 
     const close = land(reach + 100, { landingSettled: false, caves: false })
     close.game.worldInView = true
