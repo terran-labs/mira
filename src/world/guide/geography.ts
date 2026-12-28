@@ -29,6 +29,7 @@ export interface GeographyWorld {
   heightAt(x: number, z: number): number
   /** The sea's level, or -Infinity where the world has none. */
   sea: number
+  seaFrozen?: boolean
   /** What the rivers and the summit lake hold. */
   liquid: 'water' | 'lava' | null
 }
@@ -83,7 +84,7 @@ export function geographyOf(world: GeographyWorld): GeographyPlace[] {
   // The great mountain at the centre. A massif is a range as well, under the same name.
   // Name the central landform from Biome Canon (#1296 P1): Moon is an impact crater, Mars/Fire/Obsidian
   // are volcanoes, and other worlds are summits (never infer volcano from shape 0 alone).
-  const ctx = resolveBiomeContext({ settings: data.settings, layout: data.layout, sea })
+  const ctx = resolveBiomeContext({ settings: data.settings, layout: data.layout, sea, seaFrozen: world.seaFrozen })
   const v = layout.volcano
   const root = placeRoot(seed, v.x, v.z, 1, taken)
   if (layout.massif) add('range', v.x, v.z, v.radius * 0.6, layout.summitHeight, root)

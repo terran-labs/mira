@@ -699,6 +699,8 @@ export function resolveBiomeContext(input: BiomeContextInput): BiomeContext {
     snowHeight = terrainSnowHeight(fullSettings, input.layout.summitHeight)
   }
 
+  if (seaFrozen && !hasMoltenInland) iceLine = -Infinity
+
   let oceanTemperature: OceanTemperature = 'none'
   if (seaKind === 'lava') {
     oceanTemperature = 'molten'
@@ -1160,7 +1162,7 @@ export function riverDropExposure(
   if (isLava) return 'liquid'
   const fLine = Math.fround(iceLine)
   // Wholly at or above the inland ice line: volcanics.ts clips the liquid sheet away (#598).
-  if (Number.isFinite(fLine) && Math.fround(exposedBot) >= fLine) return 'icefall'
+  if (Math.fround(exposedBot) >= fLine) return 'icefall'
   // Straddling the ice line: check whether the remaining liquid reach below the ice line is tall enough.
   if (Number.isFinite(fLine) && Math.fround(exposedTop) > fLine) {
     const liquidReach = fLine - exposedBot
