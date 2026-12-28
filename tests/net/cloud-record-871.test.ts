@@ -193,6 +193,38 @@ describe('a room that keeps no record', () => {
     if (left.clouds) expect(left.clouds).toMatchObject(r.law(Number(left.params[SPEED] ?? CLOUD_SLIDERS.speed.default)))
   })
 
+  it('starts afresh when one player resets the room in the middle of another\'s drag', () => {
+    // A guest's reset leaves the host's own setting, so the clouds stay on the room's clock.
+    const r = open(), drags = r.join('Drags'), resets = r.join('Resets'), all = [r.host, drags, resets]
+    const reset = () => {
+      const heard = all.map(p => p.got.length)
+      resets.say({ type: 'reset' })
+      expect(resets.got.slice(heard[2]).some(m => m.type === 'reset')).toBe(true)
+      expect(r.room.snapshot().params['weather.shared']).toBe(1)
+      return () => all.map((p, i) => p.got.slice(heard[i]).filter(m => m.type === 'clouds'))
+    }
+    // The second change waits for its turn, with a timer set, when the reset comes.
+    r.wait(1000); drags.set(SPEED, 1e-5); r.wait(10); drags.set(SPEED, 2e-5)
+    expect(r.timers.length).toBe(1)
+    const after = reset()
+    r.wait(1000)
+    expect(after(), 'the old world\'s record does not follow').toEqual([[], [], []])
+    expect(r.room.snapshot().clouds ?? null).toBeNull()
+
+    // And when the drag goes on over the reset, it moves the new world's clouds from where they are, for everyone.
+    drags.set(SPEED, 3e-5); r.wait(10); drags.set(SPEED, 4e-5)
+    const since = reset(), t = r.second(), fresh = { ...cloudPlaceAt(r.law(), t) }
+    drags.set(SPEED, 5e-5)
+    r.wait(1000)
+    for (const told of since()) {
+      expect(told.length).toBe(1)
+      expect(told[0].record).toEqual(r.room.snapshot().clouds)
+    }
+    expect(drags.record()).toMatchObject(r.law(5e-5))
+    expect(apart(cloudPlaceAt(drags.record()!, t), fresh)).toBeLessThan(1e-3)
+    expect(r.timers.length).toBe(0)
+  })
+
   it('goes with the world when everyone has fallen silent and the room starts afresh', () => {
     const r = open()
     r.wait(1000); r.host.set(SPEED, 1e-4); r.wait(3_600_000); r.room.tick()
