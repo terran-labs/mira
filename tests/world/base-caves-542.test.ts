@@ -15,7 +15,8 @@ it('knows all the ground its grading moved, and no cave opens in it or under a p
   const data = generateTerrain(3, currentTerrainSettings(), { passes }), base = data.spaceBases![0], n = data.resolution
   let moved = 0, unknown = 0
   for (let i = 0; i < after.length; i++) {
-    if (after[i] === before[i]) continue
+    // The last row and column repeat the first, and are copied from them wherever a base stands.
+    if (after[i] === before[i] || i % n === n - 1 || i >= n * (n - 1)) continue
     moved++
     if (clearOfBase(base, (i % n) * data.cell - data.size / 2, Math.floor(i / n) * data.cell - data.size / 2, 0, data.size)) unknown++
   }
