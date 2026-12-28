@@ -70,9 +70,12 @@ html[data-glass-material="flat"] {
   --button-held-on-fill: color-mix(in srgb, white 44%, var(--interface-tint));
   --button-on-ring: inset 0 0 0 1.5px rgb(255 255 255 / .9);
 }
-html[data-glass-material="flat"] .liquid-glass:hover:not(:disabled) {
-  background: color-mix(in srgb, white 12%, var(--interface-tint));
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .34), 0 0 10px rgb(255 255 255 / .09);
+/* Hover never covers a lit or held look, and stays off touch, where it sticks to the last button tapped (#1353). */
+@media (hover: hover) {
+  html[data-glass-material="flat"] .liquid-glass:hover:not(:disabled, [aria-pressed="true"], .is-current, :active, .held) {
+    background: color-mix(in srgb, white 12%, var(--interface-tint));
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / .34), 0 0 10px rgb(255 255 255 / .09);
+  }
 }
 html[data-glass-material="flat"] .liquid-glass:is(:active, .held) { background: var(--button-held-fill); }
 html[data-glass-material="flat"] .liquid-glass:is([aria-pressed="true"], .is-current) { background: var(--button-on-fill); box-shadow: var(--button-on-ring); }
@@ -593,11 +596,13 @@ html[data-glass-material="holodeck"] .liquid-glass {
 }
 html[data-glass-material="holodeck"] .liquid-glass::before,
 html[data-glass-material="holodeck"] .liquid-glass::after { content: none; }
-html[data-glass-material="holodeck"] .liquid-glass:not(.lobby-settings):not(.update-banner):not(.entry-warm-progress):hover:not(:disabled) {
-  background-color: var(--holo-surface-hover);
-  border-color: var(--holo-edge-hover);
-  box-shadow: var(--holo-hover-glow);
-  color: #fff;
+@media (hover: hover) {
+  html[data-glass-material="holodeck"] .liquid-glass:not(.lobby-settings):not(.update-banner):not(.entry-warm-progress):hover:not(:disabled, [aria-pressed="true"], .is-current, :active, .held) {
+    background-color: var(--holo-surface-hover);
+    border-color: var(--holo-edge-hover);
+    box-shadow: var(--holo-hover-glow);
+    color: #fff;
+  }
 }
 html[data-glass-material="holodeck"] .liquid-glass:not(.lobby-settings):not(.update-banner):not(.entry-warm-progress):is(:active, .held):not(:disabled) {
   background-color: var(--button-held-fill);

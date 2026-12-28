@@ -3,6 +3,7 @@
 // service says it is gone, they are led to the standing planet instead of being told so.
 import { afterEach, expect, it, vi } from 'vitest'
 import { MAX_PUBLIC_ROOMS } from '../../shared/publicRooms'
+import { PublicPreviews } from '../../src/core/publicWorlds'
 import { Shell } from '../../src/ui/Shell'
 import { currentPlanet } from '../../src/world/planets'
 
@@ -23,7 +24,7 @@ function leaveAndPress(room: string, ids: number[]) {
   const tapWorld = vi.fn(() => true), enterWithoutFlight = vi.fn(async () => {}), leaveWorld = vi.fn()
   const net = { id: 1, room, players: new Map(ids.map(id => [id, {}])), leaveWorld }
   const shell = Object.assign(Object.create(Shell.prototype), {
-    started: true, exitAsking: true, game: { input: {} }, setExitAsking() {}, stopAttract() {}, ascent: async () => {},
+    started: true, exitAsking: true, previews: new PublicPreviews(), game: { input: {} }, setExitAsking() {}, stopAttract() {}, ascent: async () => {},
     sessionNet: () => net, onSwitchPublicWorld: () => true, tapWorld, enterWithoutFlight,
   }) as { answerExit(leave: boolean): void; play(): void }
   shell.answerExit(true)

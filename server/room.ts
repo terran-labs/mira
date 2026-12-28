@@ -12,7 +12,7 @@ import {
   buildClearance, buildEveryone, buildGuestBrush, buildGuestShare, buildParts, cleanBuildKey, isBuildHalf, type BuildHalf, type BuildRefusal,
 } from '../shared/buildState'
 import { BUILDER_KEY, BuildBook, type EditDone } from './buildBook'
-import { publicRoomAddress, type CreatedPublicWorld } from '../shared/publicRooms'
+import { PUBLIC_EMPTY_MS, publicRoomAddress, type CreatedPublicWorld } from '../shared/publicRooms'
 import { foldPublicSearch, PUBLIC_SEARCH_LIMIT, publicPlayerQuery } from '../shared/publicSearch'
 import {
   type Common, type EventName, type Extra, type Geo, type SessionRecord, cleanDevice, cleanFacts, cleanSession, commonOf, endRows,
@@ -21,7 +21,7 @@ import {
 import { playerSearchHints } from './publicSearch'
 import { recipeIdForLook } from '../shared/recipes'
 import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
-import { canonicalNameSeed, canonicalSeed, publicRecipeOf } from '../shared/publicWorldIdentity'
+import { canonicalNameSeed, canonicalSeed, publicRecipeOf, randomPublicPlanet } from '../shared/publicWorldIdentity'
 import { planetById, recipeKeys, type PlanetRecipe } from '../src/world/planetRecipes'
 import { botManagement, canModerate, type Moderator, type RoomKind } from '../shared/moderation'
 import { cleanDeviceLabel, cleanDeviceModel } from '../shared/device'
@@ -248,6 +248,7 @@ export interface RoomSnapshot {
   zone?: HillZone | null
   /** Server ms when an active (not parked) player was last seen; see IDLE_RESET_MS. */
   activeAt?: number
+  publicEmptyUntil?: number
   /** The world was reset for being idle: the next player to join brings theirs. */
   vacant?: boolean
   /**
@@ -528,7 +529,7 @@ function cleanRevision(value: unknown): number {
 export function terrainRevisionOf(msg: { terrainRevision?: unknown }): number {
   return cleanRevision(msg.terrainRevision)
 }
-export const LEFT_RESET_MS = 15_000
+export const LEFT_RESET_MS = PUBLIC_EMPTY_MS
 const ACTIVE_STATE_MS = 5000
 const JOIN_GRACE_MS = 10_000
 /** At most one malformed-message line per connection in this time, ms. */
@@ -1180,7 +1181,7 @@ export class Room {
     this.releaseTiesTo(player.info.id)
     this.releaseCreatures(player.info.id)
     if (player.info.id === this.host) this.clearBots()
-    if (wasActive && !this.anyActive(this.now())) {
+    if ((wasActive && !this.anyActive(this.now())) || (this.rotatingPublic && this.players.size === this.heldCount)) {
       this.activeLeft = true
       this.activeAt = this.now()
     }
@@ -1205,11 +1206,20 @@ export class Room {
     if (!placed) this.players.set(to, player)
   }
 
+  /** A player-created address keeps its own planet even when everyone leaves. */
+  private get rotatingPublic(): boolean { return !!this.publicPlanet && !this.createdWorld }
+
+  get publicEmptyUntil(): number {
+    return this.rotatingPublic && this.establishedWorld && this.activeLeft && !this.vacant && this.players.size === this.heldCount
+      ? this.activeAt + LEFT_RESET_MS : 0
+  }
+
   /** Places whose hold has run out leave for real. Turning the rule off releases them all. */
   private tickHeld(now: number): void {
+    const until = this.publicEmptyUntil
     const on = this.rejoinOn()
     for (const [key, p] of [...this.players]) {
-      if (p.heldUntil && (!on || now >= p.heldUntil)) {
+      if (p.heldUntil && (!on || now >= p.heldUntil || (until && now >= until))) {
         logEvent('place_expired', { room: this.tag, player: p.info.id, rejoinOn: on })
         this.leave(key, p)
       }
@@ -1280,7 +1290,7 @@ export class Room {
     if (this.builder?.id === player.info.id) this.builder.id = 0
     this.releaseTiesTo(player.info.id)
     this.releaseCreatures(player.info.id)
-    if (wasActive && !this.anyActive(this.now())) {
+    if ((wasActive && !this.anyActive(this.now())) || (this.rotatingPublic && !player.heldUntil && this.players.size === this.heldCount)) {
       this.activeLeft = true
       this.activeAt = this.now()
     }
@@ -1348,7 +1358,7 @@ export class Room {
       channel: this.worldChannel,
       ...(this.createdWorld ? { createdWorld: this.createdWorld } : {}),
       params: Object.fromEntries(this.values), it: this.it, scores: { ...this.scores }, nextId: this.nextId,
-      host: this.host, locked: this.locked, ...(this.builder ? { builder: { ...this.builder } } : {}), ...(this.botTraits.size ? { botTraits: Object.fromEntries(this.botTraits) } : {}), ...(this.botKindOverrides.size ? { botKinds: Object.fromEntries(this.botKindOverrides) } : {}), ...(botPlay ? { botPlay } : {}), zone: this.koth.zone, activeAt: this.activeAt, vacant: this.vacant, modes: 2, days: 2, tag: this.tag,
+      host: this.host, locked: this.locked, ...(this.builder ? { builder: { ...this.builder } } : {}), ...(this.botTraits.size ? { botTraits: Object.fromEntries(this.botTraits) } : {}), ...(this.botKindOverrides.size ? { botKinds: Object.fromEntries(this.botKindOverrides) } : {}), ...(botPlay ? { botPlay } : {}), zone: this.koth.zone, activeAt: this.activeAt, ...(this.publicEmptyUntil ? { publicEmptyUntil: this.publicEmptyUntil } : {}), vacant: this.vacant, modes: 2, days: 2, tag: this.tag,
       ...(this.rejoinOn() ? { roster: this.roster() } : {}),
       race: { state: this.race, deadline: this.raceDeadline, cooldownUntil: this.raceCooldownUntil, lastId: this.lastRaceId },
     }
@@ -1607,6 +1617,11 @@ export class Room {
         player.droppedAt = entry.at
       }
     }
+    // Rebuilding held players above must not restart the empty countdown.
+    if (this.rotatingPublic && s.publicEmptyUntil) {
+      this.activeAt = s.publicEmptyUntil - LEFT_RESET_MS
+      this.activeLeft = true
+    }
     if (s.race) {
       this.race = s.race.state && { ...s.race.state,
         participants: s.race.state.participants.map(p => ({ ...p, name: this.allowedName(p.name, p.id, this.byId(p.id)?.info.role) })),
@@ -1720,7 +1735,10 @@ export class Room {
       peer.close(4000, 'protocol')
       return
     }
-    const bringsWorld = this.players.size === 0 || this.vacant
+    // A clean departure has no held player. Its world still belongs to the room until tickIdle.
+    const bringsWorld = this.rotatingPublic
+      ? this.players.size === 0 && !this.publicEmptyUntil
+      : this.players.size === 0 || this.vacant
     const alpinePublic = this.publicPlanet?.id === 'alpine'
     const establishedAlpine = alpinePublic && this.establishedWorld
     const reliefId = 'terrain.alpineRelief', sierraRelief = ALPINE_SIERRA_SETTINGS[reliefId]
@@ -1739,15 +1757,17 @@ export class Room {
     const sparse = freshChannel || msg.sparseWorld === true
     const alpine = establishedAlpine ? this.alpinePublicSettings() : null
     const planet = this.publicPlanet
-    const wrongPlanet = planet && ([
-      ['terrain.look', planet.values['terrain.look']], ['world.seed', canonicalSeed(planet.id)],
-      ['world.nameSeed', canonicalNameSeed(planet.id)],
-    ] as const).some(([id, expected]) => {
-      const value = supplied(id)
-      return value !== undefined && value !== expected
-    })
+    const look = supplied('terrain.look')
+    const wrongPlanet = planet && look !== undefined && look !== planet.values['terrain.look']
+    const seed = supplied('world.seed'), nameSeed = supplied('world.nameSeed')
+    // The first visitor proposes only the pair. The room still owns the biome and Alpine revision.
+    const preview = planet && this.rotatingPublic && !wrongPlanet && typeof seed === 'number'
+      && typeof nameSeed === 'number' && nameSeed > 0
+      && !(seed === canonicalSeed(planet.id) && nameSeed === canonicalNameSeed(planet.id))
+      ? { seed, nameSeed } : undefined
     const acceptsIncoming = (id: string) => {
       const identity = id === 'world.seed' || id === 'world.nameSeed' || recipeKeys.has(id)
+      if (planet && (id === 'world.seed' || id === 'world.nameSeed')) return false
       // A world starts closed: only its builder's own word, once it is theirs, opens it to everyone (onParam).
       return !BUILDER_PARAMS.has(id) && !((this.createdWorld || freshSierra) && (identity || id === 'terrain.look'))
         && !(alpine && Object.hasOwn(alpine, id)) && !(wrongPlanet && identity)
@@ -1820,6 +1840,7 @@ export class Room {
       const drop = cleanDropReport((msg as { drop?: unknown }).drop)
       logEvent('rejoin', { room: this.tag, player: player.info.id, from: player.heldUntil ? 'held' : 'quiet', ...(drop ? Object.fromEntries(Object.entries(drop).map(([k, v]) => [`drop${k[0].toUpperCase()}${k.slice(1)}`, v])) : {}) })
       player.heldUntil = 0
+      if (this.rotatingPublic) this.activeLeft = false
       player.droppedAt = undefined
       if (player.session) {
         player.session.rejoins++
@@ -1856,6 +1877,12 @@ export class Room {
     }
     this.pending.delete(peer)
 
+    const firstPublic = this.rotatingPublic && bringsWorld
+    const adoptPreview = () => {
+      if (!firstPublic || !preview) return
+      this.storeParam('world.seed', preview.seed)
+      this.storeParam('world.nameSeed', preview.nameSeed)
+    }
     // The first player into an empty room brings the world, as the host did in the original.
     // So does the first into a room reset for idleness; parked players there are told.
     let startsWorld = this.players.size === 0
@@ -1878,6 +1905,7 @@ export class Room {
         if (id === gameMode.def.id && msg.modes !== 2 && value === MODE_TAG) continue
         this.storeParam(id, value)
       }
+      adoptPreview()
       if (alpine || freshSierra) {
         const values = alpine ?? { ...ALPINE_SIERRA_SETTINGS, [sunDayLength.def.id]: this.paramDefault(sunDayLength.def.id) }
         for (const [id, value] of Object.entries(values)) this.storeParam(id, value)
@@ -1900,7 +1928,8 @@ export class Room {
       // and a host returning from a slow reload offers theirs back (#973). The seed, the
       // terrain settings and the name stay the room's.
       const prevValues = this.players.size > 0 ? new Map(this.values) : null
-      let changed = false
+      adoptPreview()
+      let changed = !!(firstPublic && preview)
       const accepts = (id: string) => {
         const identity = id === 'world.seed' || id === 'world.nameSeed' || recipeKeys.has(id)
         return !BUILDER_PARAMS.has(id) && !(this.createdWorld && (identity || id === 'terrain.look'))
@@ -1940,7 +1969,11 @@ export class Room {
         if (this.players.size > 0) this.broadcastReset('join', 0, prevValues)
       }
     }
-    if (keepTerrain) this.vacant = false
+    if (keepTerrain || this.rotatingPublic) this.vacant = false
+    if (this.rotatingPublic) {
+      this.activeLeft = false
+      this.activeAt = this.now()
+    }
     this.establishedWorld = true
 
     const used = new Set([...this.players.values()].map((p) => p.info.slot))
@@ -4204,7 +4237,8 @@ export class Room {
     if (this.vacant || this.createdWorld) return
     // Whoever started this world is still here, if only in a pocket, and so is what was built: it is not up for the next player to replace (#542).
     if (this.buildStands && this.builderId()) return
-    // A place is still held for someone whose connection dropped. A hello that takes a held
+    // In a vacant public biome tickHeld ends remaining holds at the 15 s boundary.
+    // Elsewhere a place may still be held for a dropped player. A hello that takes a held
     // place back never brings a world (onHello returns before that), so resetting now would
     // seat them in a default world they did not leave: the 15 s left reset used to run out
     // inside the 30 s hold (#995). Wait for the holds; the reset follows once they are gone.
@@ -4224,8 +4258,9 @@ export class Room {
     const recipe = this.publicPlanet
     if (!recipe) return
     for (const [id, value] of Object.entries(recipe.values)) this.storeParam(id, value)
-    this.storeParam('world.seed', this.createdWorld?.seed ?? canonicalSeed(recipe.id))
-    this.storeParam('world.nameSeed', this.createdWorld?.nameSeed ?? canonicalNameSeed(recipe.id))
+    const world = this.createdWorld ?? randomPublicPlanet()
+    this.storeParam('world.seed', world.seed)
+    this.storeParam('world.nameSeed', world.nameSeed)
   }
 
   private alpinePublicSettings(): Record<string, unknown> {
@@ -4303,6 +4338,16 @@ export class Room {
         for (const [id, value] of Object.entries(ALPINE_SIERRA_SETTINGS)) this.storeParam(id, value)
       }
       for (const [id, value] of terrain) this.storeParam(id, value)
+    }
+    if (this.rotatingPublic) {
+      // A host reset changes settings only. An idle Sierra room keeps its version but gets new ground.
+      if (reason === 'host') {
+        for (const id of ['world.seed', 'world.nameSeed']) this.storeParam(id, prevValues.get(id))
+      } else if (terrain) {
+        const fresh = randomPublicPlanet()
+        this.storeParam('world.seed', fresh.seed)
+        this.storeParam('world.nameSeed', fresh.nameSeed)
+      }
     }
     for (const [id, value] of keepHostParams) this.storeParam(id, value)
     this.resetRound()

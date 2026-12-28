@@ -11,7 +11,8 @@ import './core/legacyWindowNames'
 import { recipeIdForLook } from '../shared/recipes'
 import { installCrashReporting, installPerfReporting, recordRoomEntry, reportCrash, reportEvent, setReportContext } from './net/analytics'
 import { perfFacts } from './net/deviceFacts'
-import { levelNumber, qualityLevel } from './core/quality'
+import { levelNumber, qualityLevel, resolvedQualityProfile } from './core/quality'
+import { deviceClassSync } from './core/device'
 import { physicsLoadEvents, setPhysicsRetryNotice } from './core/physicsWasm'
 import { PhysicsGate } from './core/physicsGate'
 import { initPhysics } from './core/physics'
@@ -24,7 +25,7 @@ import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
 import { lobbyTwinsEnabled } from './core/twinPreview'
 import { privateTwinURL } from './ui/galaxy/privateTwinInvite'
 import { createNewWorldForMe } from './ui/galaxy/newWorldForMe'
-import { canonicalNameSeed, canonicalSeed, joinRoom, namesItsOwnWorld, proposesNamedAlpine, publicRoomFor } from './core/publicWorlds'
+import { PublicPreviews, joinRoom, namesItsOwnWorld, proposesNamedAlpine, publicRoomFor } from './core/publicWorlds'
 import { createdPublicRoom, exactPublicRoom, publicRoomAddress } from '../shared/publicRooms'
 import { createPublicWorld, publicWorldClaim, resolvePublicWorldLink } from './net/publicWorlds'
 import { twinWorldCode } from './ui/galaxy/twinActions'
@@ -255,8 +256,14 @@ async function main(): Promise<void> {
     query.set('autoplay', '1')
     query.set('vehicle', direct.vehicle)
   }
-  // A plain first visit enters a planet's public world: build that one, not the random draw (#866).
-  const firstVisit = source === 'fresh' && !query.has('forge') && isDefaultRoom(roomFromQuery(query)) ? new FirstVisit() : undefined
+  // Prebuilding and playing must use the same draw, even when the tap beats the first build.
+  const previews = new PublicPreviews()
+  if (saved && !createdPublicRoom(saved.room)) {
+    previews.offer(saved.room, { seed: worldSeed.value, nameSeed: worldNameSeed.value })
+  } else if (!saved && source === 'link' && !query.has('world') && !query.has('seed') && !query.has('room')) {
+    previews.offer(publicRoomFor(currentPlanet().id), { seed: worldSeed.value, nameSeed: worldNameSeed.value })
+  }
+  const firstVisit = source === 'fresh' && !query.has('forge') && isDefaultRoom(roomFromQuery(query)) ? new FirstVisit(previews) : undefined
   // What was made by hand in a world is part of what it is generated from (#542), so it is told
   // before the first world is asked for: a saved base's hills come up with it, not after it.
   const buildKey = (): string => `${currentPlanet().id}:${worldSeed.value}:${worldNameSeed.value}`
@@ -327,7 +334,7 @@ async function main(): Promise<void> {
   // and reads the material when it is built.
   const mode = query.get('glass')
   const stopMaterial = restoreGlassMaterial(mode === 'inline' || mode === 'target', flashSwitches.uiFlat)
-  const lobby = createLobby(game, physics, query.get('name'), () => firstWorld.hurry())
+  const lobby = createLobby(game, physics, query.get('name'), () => firstWorld.hurry(), previews)
   const { shell, audio } = lobby
   shell.hasWorldToResume = Boolean(saved)
   shell.linkGuest = recipe => linkStart.says(recipe)
@@ -348,7 +355,7 @@ async function main(): Promise<void> {
   // What exists in the lobby, for checks; replaced by the full set once the world is built.
   Object.assign(window, { mira: { planets, game, params, shell, audio, physics } })
 
-  const entry = new EntryWorld({ query, saved: Boolean(saved), freshAlpineSelection, shell, firstVisit })
+  const entry = new EntryWorld({ query, saved: Boolean(saved), freshAlpineSelection, shell, firstVisit, previews })
   shell.onRoomNamed = room => entry.firstVisit?.nameRoom(room)
   // An entry asked for before the first world is ready makes the world it is for the first one.
   shell.chooseFirstWorld = (apply, own) => firstWorld.choose(() => {
@@ -582,6 +589,11 @@ async function main(): Promise<void> {
     // 2-Cascade Toroidal DDGI outdoor global illumination (#1339): runs after camera & terrain updates,
     // no-op when gfx.ddgi is 0 (Mobile Medium/Low/Minimal, Desktop <= Medium, or ?ddgi=0).
     ddgi = game.add(new ToroidalDDGI(), 'Outdoor GI (DDGI)')
+    // Opt-in geometry trial. Ordinary DDGI and forced low-tier visits retain the CPU tracer.
+    if (flashSwitches.ddgi1 && deviceClassSync() === 'desktop') {
+      ddgi.enableCompute(game.renderer, game.scene,
+        () => isWebGPU() && resolvedQualityProfile() === 'desktop' && levelNumber(qualityLevel.value) >= 3)
+    }
     const ddgiVehicles: DdgiVehicleProxy[] = []
     const ddgiHeadlights: DdgiHeadlightProxy[] = []
     const ddgiFwd = new Vector3()
@@ -988,8 +1000,7 @@ async function main(): Promise<void> {
       return
     }
     joined = true
-    // A public join goes to this planet's own public room, which starts as the planet's canonical
-    // world (core/publicWorlds.ts); an occupied room's own world still replaces it on welcome.
+    // The lobby proposes its preview. An occupied room sends its own world on welcome.
     const sierraHour = currentPlanet().id === 'alpine' && ALPINE_SIERRA_SETTINGS['sun.timeOfDay'] !== undefined
       && params.get('terrain.alpineRelief')?.value === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
     const freshTime = !(request?.automatic && saved) && !claiming && !sierraHour
@@ -1237,8 +1248,7 @@ async function main(): Promise<void> {
     if (address && sessionNetwork.actualRoomName && publicRoomAddress(sessionNetwork.actualRoomName) === address) return false
     const created = createdPublicRoom(next.room)
     if (created && (!preset || created.recipeId !== recipe)) return false
-    const seed = preset?.seed ?? canonicalSeed(recipe)
-    const nameSeed = preset?.nameSeed ?? canonicalNameSeed(recipe)
+    const { seed, nameSeed } = preset ?? previews.get(next.room)
     ufoSession?.cancel()
     joinedRoom = next.room
     const claiming = Boolean(created && publicWorldClaim(next.room))

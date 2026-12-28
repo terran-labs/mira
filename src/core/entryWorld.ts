@@ -9,7 +9,7 @@ import { createdPublicRoom } from '../../shared/publicRooms'
 import { parallelRoomName } from '../net/parallel'
 import { applyPlanet, currentPlanet } from '../world/planets'
 import type { FirstVisit } from './firstVisit'
-import { canonicalNameSeed, canonicalSeed, joinRoom, namesItsOwnWorld } from './publicWorlds'
+import { joinRoom, namesItsOwnWorld, publicRoomFor, type PublicPreviews } from './publicWorlds'
 import { isDefaultRoom, roomFromQuery } from './roomAddress'
 
 interface EntryPage {
@@ -19,6 +19,7 @@ interface EntryPage {
   freshAlpineSelection: boolean
   /** The lobby: its room field, and whether a saved world is being entered. */
   shell: { readonly room: string; readonly enteringSavedWorld: boolean }
+  previews: PublicPreviews
   firstVisit?: FirstVisit
 }
 
@@ -33,7 +34,7 @@ export class EntryWorld {
     const { query, saved, freshAlpineSelection, shell } = this.page
     let asked = shell.room || roomFromQuery(query)
     // A saved world is the player's own: it opens in a parallel universe of itself (net/parallel.ts),
-    // never a planet's public room, whose canonical world would replace it.
+    // never a planet's public room, whose shared world would replace it.
     if (!joined && isDefaultRoom(asked) && shell.enteringSavedWorld) asked = parallelRoomName()
     // So does a link that names its world by seed with no room (a link shared before planets had
     // public worlds): it still shows the world it names.
@@ -43,14 +44,14 @@ export class EntryWorld {
     const newParallelAlpine = !joined && !saved && isDefaultRoom(asked) && !query.has('room') && !query.has('world')
       && currentPlanet().id === 'alpine'
       && ((seeded && freshAlpineSelection)
-        || (!query.has('planet') && !query.has('seed') && worldSeed.value !== canonicalSeed('alpine')))
+        || (!query.has('planet') && !query.has('seed') && worldSeed.value !== this.page.previews.get(publicRoomFor('alpine')).seed))
       && params.get('terrain.alpineRelief')?.value === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
     if (seeded || newParallelAlpine) asked = parallelRoomName()
     return { asked, newParallelAlpine }
   }
 
   /**
-   * Set the world an entry into that room starts from: a planet's public room is its canonical world
+   * Set the world an entry into that room starts from: a planet's public room is its lobby preview
    * (publicWorlds.ts); any other keeps the settings in hand. Done again, it changes nothing.
    */
   settle(asked: string, timeOfDay?: number): { target: ReturnType<typeof joinRoom>; appliedPreset: boolean } {
@@ -59,7 +60,7 @@ export class EntryWorld {
     const target = joinRoom(asked, currentPlanet().id)
     let appliedPreset = false
     if (target.recipe && !createdPublicRoom(target.room)) {
-      const seed = canonicalSeed(target.recipe), nameSeed = canonicalNameSeed(target.recipe)
+      const { seed, nameSeed } = this.page.previews.get(target.room)
       if (currentPlanet().id !== target.recipe || worldSeed.value !== seed || worldNameSeed.value !== nameSeed) {
         applyPlanet(target.recipe, seed, {
           nameSeed, source: 'preset',

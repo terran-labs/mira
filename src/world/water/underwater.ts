@@ -141,8 +141,7 @@ export function airFogOf(fogNode: unknown): unknown {
 
 /**
  * Single-scope water-surface fog composer registered per Underwater fogNode.
- * Evaluates air fog + fog banks once (via `evalAirLayers`) and shares them between the water's
- * underwater Snell window, shafts, Mire glow and lava.
+ * Evaluates air fog and fog banks only for the transition across the waterline.
  */
 export type WaterFogComposer = (
   plain: T.Node<'vec4'>,
@@ -872,39 +871,9 @@ export class Underwater {
         const absorb = exp(column.mul(columnAbsorbRate))
         seen.assign(mix(lit.mul(absorb), lit, here))
       })
-      const view = vec3(0, 1, 0).toVar()
-      const waterDist = float(0).toVar()
-      const emergesFlag = float(0).toVar()
-      const airPath = float(0).toVar()
-      const needAir = inWater.lessThanEqual(0.001).or(here.lessThan(0.999)).toVar()
-      If(here.greaterThan(0.001), () => {
-        const invDist = inverseSqrt(max(distSq, 1e-10)).toVar()
-        const distance = distSq.mul(invDist).toVar()
-        view.assign(cameraWorldMatrix.mul(vec4(positionView, 0)).xyz.mul(invDist))
-        const exits = view.y.greaterThan(0).and(lava.lessThan(0.5))
-        waterDist.assign(distance)
-        emergesFlag.assign(float(0))
-        airPath.assign(float(0))
-        If(exits, () => {
-          const toSurface = causticLevel.sub(cameraPosition.y).max(0).div(view.y.max(1e-5)).toVar()
-          waterDist.assign(distance.min(toSurface))
-          const emerges = distance.greaterThan(toSurface).toVar()
-          emergesFlag.assign(select(emerges, float(1), float(0)))
-          airPath.assign(distance.sub(toSurface).max(0))
-          If(emerges, () => { needAir.assign(true) })
-        })
-        // Inside a seabed dome the first stretch of every sight line is the dome's air: the water
-        // starts where the line leaves the glass's sphere (the camera is inside it, so it leaves once).
-        if (includeWater) If(inPocket.greaterThan(0.5), () => {
-          const oc = cameraPosition.sub(pocket.xyz).toVar()
-          const b = oc.dot(view).toVar()
-          const exitT = b.negate().add(b.mul(b).sub(oc.dot(oc).sub(pocket.w.mul(pocket.w))).max(0).sqrt())
-          waterDist.assign(waterDist.sub(exitT).max(0))
-        })
-      })
       const aboveRgb = vec3(seen).toVar()
       const airRgb = vec3(seen).toVar()
-      If(needAir, () => {
+      If(inWater.lessThanEqual(0.001).or(here.lessThan(0.999)), () => {
         const L = evalAirLayers()
         aboveRgb.assign(composeAbove(seen, L))
         const hazed = mix(seen, L.hazeColor, L.hazeFactor)
@@ -914,24 +883,31 @@ export class Underwater {
       If(inWater.greaterThan(0.001), () => {
         const whole = vec4(airRgb, plain.a).toVar()
         If(here.greaterThan(0.001), () => {
-          const window = float(1).toVar()
-          If(airPath.greaterThan(0.001).and(view.y.lessThan(0.72)), () => {
-            window.assign(mix(float(1), smoothstep(0.45, 0.72, view.y), smoothstep(0, 12, airPath)))
+          // This ray ends on the drawn underside. Testing for an earlier exit at
+          // mean sea level switched whole wave crests to air fog (#1466).
+          const invDist = inverseSqrt(max(distSq, 1e-10)).toVar()
+          const waterDist = distSq.mul(invDist).toVar()
+          const view = cameraWorldMatrix.mul(vec4(positionView, 0)).xyz.mul(invDist).toVar()
+          // Inside a seabed dome the first stretch of every sight line is the dome's air: the water
+          // starts where the line leaves the glass's sphere (the camera is inside it, so it leaves once).
+          if (includeWater) If(inPocket.greaterThan(0.5), () => {
+            const oc = cameraPosition.sub(pocket.xyz).toVar()
+            const b = oc.dot(view).toVar()
+            const exitT = b.negate().add(b.mul(b).sub(oc.dot(oc).sub(pocket.w.mul(pocket.w))).max(0).sqrt())
+            waterDist.assign(waterDist.sub(exitT).max(0))
           })
-          const kept = exp(waterDist.mul(extinction).negate()).mul(window).toVar()
+          const kept = exp(waterDist.mul(extinction).negate()).toVar()
           const water = vec3(0).toVar()
           If(lava.lessThan(0.999), () => {
-            const emerges = emergesFlag.greaterThan(0.5).toVar()
-            const incident = select(emerges, airRgb, lit)
-            const absorbed = incident.mul(mix(tintHue, vec3(1), kept))
+            const absorbed = lit.mul(mix(tintHue, vec3(1), kept))
             const shafts = float(0).toVar()
             If(causticGain.greaterThan(0.001), () => {
               shafts.assign(underwaterShafts(view, waterDist, causticLevel, sunDirection, causticGain.mul(float(1).sub(lava))))
             })
             const residual = kept.mul(smoothstep(0, 0.1, kept))
-            water.assign(mix(scatteredWater(tint.rgb, shafts), absorbed, select(emerges, kept, residual)))
+            water.assign(mix(scatteredWater(tint.rgb, shafts), absorbed, residual))
             if (includeMire) If(mire.greaterThan(0.001), () => {
-              const glow = callMireWaterGlow(cameraPosition, view, waterDist, causticLevel, kept, extinction, emergesFlag, float(1), time).toVar()
+              const glow = callMireWaterGlow(cameraPosition, view, waterDist, causticLevel, kept, extinction, float(0), float(1), time).toVar()
               let anyVent: N = mireGlowUniforms.vents[0].w
               for (let vi = 1; vi < mireGlowUniforms.vents.length; vi++) anyVent = anyVent.add(mireGlowUniforms.vents[vi].w)
               If(anyVent.greaterThan(0.5), () => {

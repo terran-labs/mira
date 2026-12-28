@@ -4,6 +4,7 @@
  * a cloud as it sets. No renderer imports, so tests and tools can read it; the shader in
  * cloudStrata.ts builds the same formulas as nodes and takes the per-frame colours from here.
  */
+import { weatherCapCloud } from '../../../shared/previewParams'
 import { moonAmount, nightAmount, smoothstep, sunlightColor, type RGB, type SkyParams, type Vec3 } from '../../world/sky/skyMath'
 
 /** What one planet's sky carries. Every amount is 0 for none. */
@@ -401,7 +402,7 @@ export function multiScatter(cos: number, tau: number, amount = 1): number {
  * COVER_FILL: share of the deck's volume that is cloud at full cover, low in the deck. The shape
  * noise is spread evenly (cloudAtlas.ts), so the threshold a sample must clear is one less that.
  * COVER_MOST: most cover a place takes; above it the deck closes into one mass with no heads.
- * LIFT_COVER: cover the weather map adds where the land lifts the air.
+ * LIFT_COVER: cover the weather map adds where the land lifts the air, times liftShare.
  */
 export const ATLAS_CELLS_PER_TILE = 4, COVER_FILL = 0.75, COVER_MOST = 0.8, LIFT_COVER = 0.3
 
@@ -410,13 +411,36 @@ export function atlasTiles(cells: number): number {
   return Math.max(1, Math.round(cells / ATLAS_CELLS_PER_TILE))
 }
 
+/** Planet cover at which its high ground begins to gather a cap (weather.capCloud), and at which the cap is whole. */
+const CAP_PLANET = [0.02, 0.12] as const
+
+/**
+ * How far the land's lift makes cloud on this planet: what LIFT_COVER is multiplied by, wherever that is drawn or
+ * answered for. The planet's own cover, so that a fair world's peaks stay nearly bare. With `weather.capCloud` over 0 a cap of
+ * that much cover instead where that is more, as far as the planet's cloud is low cloud (`cover`, the low deck's, over
+ * `planetCover`).
+ */
+export function liftShare(planetCover: number, cover: number): number {
+  const planet = Math.min(1, planetCover), cap = weatherCapCloud.value
+  if (!(cap > 0 && planetCover > 0)) return planet
+  return Math.max(planet, cap / LIFT_COVER * Math.min(1, cover / planetCover) * smoothstep(CAP_PLANET[0], CAP_PLANET[1], planetCover))
+}
+
+/**
+ * The cover a place gains for its whole lift, with `amount` of the weather map drawn. Everything that draws cloud, or its shadow,
+ * takes the number from here: one that works it out for itself loses the cap, and snow falls there out of clear air.
+ */
+export function liftScale(amount: number, planetCover: number, cover: number): number {
+  return amount * LIFT_COVER * liftShare(planetCover, cover)
+}
+
 /**
  * Cover at a place, 0 to COVER_MOST: the deck's own cover shaped by the weather map's coverage
  * and lift there. `weather` 0 ignores the map (even cover everywhere).
  */
 export function localCover(cover: number, planetCover: number, coverage: number, lift: number, weather = 1): number {
   const w = Math.max(0, Math.min(1, weather))
-  const shaped = cover * (1 + (coverage * 1.8 + 0.1 - 1) * w) + lift * w * LIFT_COVER * Math.min(1, planetCover)
+  const shaped = cover * (1 + (coverage * 1.8 + 0.1 - 1) * w) + liftScale(lift * w, planetCover, cover)
   return Math.max(0, Math.min(COVER_MOST, shaped))
 }
 
