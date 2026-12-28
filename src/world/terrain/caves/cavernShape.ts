@@ -1076,12 +1076,12 @@ function geologicalWallRelief(
 
 /**
  * How far a wall's ledges and ribs stand out, 0 to 1, `hill` metres under the hill's surface. At the mouth of a cave
- * under water they fade out toward the lip. Its rock is meshed at a metre and its ledges lie 2.4 m apart, so where
- * they met the hill at a low angle the lip was drawn as a row of teeth (#1383). The other caves keep theirs: a land
- * cave's lip is cut finely, and a tide grotto's or a magma chamber's reads as broken rock.
+ * under water, and of a chamber with a magma pool, they fade out toward the lip. The rock is meshed at a metre and
+ * its ledges lie 2.4 m apart, so where they met the hill at a low angle the lip was drawn as a row of teeth, on Fire
+ * as pale slivers half in the sun (#1383).
  */
 function ledgesUnder(c: CavernPlacement, hill: number): number {
-  return c.submerged ? smoothstep(0.5, 4.5, hill) : 1
+  return c.submerged || c.magmaPool ? smoothstep(0.5, 4.5, hill) : 1
 }
 
 /** Air kept round the clear lane beyond its own size, m: the rock is meshed on a grid as wide as a metre, which rounds a corner off. */
