@@ -8,6 +8,7 @@ vi.mock('../../src/world/terrain/mireFlora/grove', () => {
   loadAttempts++
   if (shouldFail) throw new TypeError('Failed to fetch dynamically imported module: grove')
   return {
+    prepareGrove: function* () { return null },
     createGrove: () => ({
       floraSprings: [],
       springPlantCount: 0,

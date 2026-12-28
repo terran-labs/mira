@@ -35,9 +35,9 @@ import { timberOf, timberSite } from '../../src/world/terrain/timber'
 import { grow as growIce } from '../../src/world/terrain/glacialFlora/glacialSpecies'
 import { glacialFootprint } from '../../src/world/terrain/glacialFlora/plantFootprints'
 import { grottoWithin } from '../../src/world/terrain/Grottos'
-import { MIRE_LOD, mireSites } from '../../src/world/terrain/mireFlora/grove'
+import { MIRE_LOD } from '../../src/world/terrain/mireFlora/grove'
+import { mirePlants } from '../../src/world/terrain/mireFlora/planting'
 import { lobeGrove } from '../../src/world/terrain/mireFlora/lobeGrove'
-import { lobeSites } from '../../src/world/terrain/mireFlora/lobeSites'
 import { LodField } from '../../src/world/lod/lodTransitions'
 import { grow as growMire } from '../../src/world/terrain/mireFlora/flora'
 import { plantChain, plantChainReach } from '../../src/world/terrain/plantChain'
@@ -95,7 +95,7 @@ function plantOut(planet: RecipeId, sampler: HeightSampler, liquidHeightAt: (x: 
     post(p.x, p.z, site.radius, p.kind)
   }
   const swamp = grottos && planet === 'swamp' ? grottos : undefined
-  const crowns = swamp ? mireSites(sampler, liquidHeightAt, swamp) : [], lobes = swamp ? lobeSites(sampler, liquidHeightAt, swamp, crowns) : []
+  const { plants: crowns, lobes } = swamp ? mirePlants(sampler, liquidHeightAt, swamp) : { plants: [], lobes: [] }
   for (const p of crowns) {
     const site = { x: p.x, y: p.y, z: p.z, yaw: p.yaw, girth: p.scale, scale: p.scale, radius: 4.1 * p.scale, shape: cachedAstraChainShape('mire:' + p.kind, growMire(p.kind, 1, 802)), soft: p.floating, tilt: new THREE.Quaternion() }
     const wood = timberOf(growMire, p.kind)

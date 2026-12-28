@@ -25,6 +25,7 @@ import { CreatureShieldVisual } from '../shieldVisual'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import type { TerrainData } from '../../terrain/generate'
 import type { Grottos, GrottoSite } from '../../terrain/Grottos'
+import type { MireCup } from '../../terrain/mireFlora/MireFlora'
 import type { TerrainMaterial } from '../../terrain/material'
 import type { HeightSampler } from '../../terrain/sampler'
 import type { mireSites } from '../../terrain/mireFlora/grove'
@@ -310,7 +311,13 @@ export interface WorldFaunaContext {
    * The marsh grove, for animals that live on its plants or plan round it. `grottos`: where they were laid (Grottos.laid).
    * `plants`: the giants as they stand; without them they are planted afresh by `waterAt`.
    */
-  grove?: { grottos: readonly GrottoSite[]; waterAt: WaterIn; plants?: ReturnType<typeof mireSites> }
+  grove?: {
+    waterAt: WaterIn
+    plants?: ReturnType<typeof mireSites>
+    grottos: readonly GrottoSite[]
+    cups?(): readonly MireCup[] | undefined
+    tiltAt?(x: number, z: number): THREE.Quaternion | undefined
+  }
   /** The Waft need individual caps, changes of layout and a way to light the ones they tend. */
   garden?: Pick<Grottos, 'layout' | 'tend' | 'lantern'> & Partial<Pick<Grottos, 'plantGarden' | 'laid'>>
   /** All planned plants before any client chooses what to draw. */
