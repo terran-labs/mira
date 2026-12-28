@@ -57,8 +57,8 @@ const glowArea = (l: FissureLine): number => {
  * crossings, the largest share of crossings that have another one the same distance on (2 m bins,
  * 6 to 80 m). A comb of joints scores near 1; lines that merely happen to be there score low.
  */
-function repeatScore(f: Pick<FireFissures, 'mountains'>, lit: (x: number, z: number) => boolean): { walks: number; busy: number; worst: number; mean: number } {
-  let walks = 0, busy = 0, worst = 0, sum = 0
+function repeatScore(f: Pick<FireFissures, 'mountains'>, lit: (x: number, z: number) => boolean): { walks: number; busy: number; worst: number; mean: number; combs: number } {
+  let walks = 0, busy = 0, worst = 0, sum = 0, combs = 0
   for (const m of f.mountains) for (let a = 0; a < 6; a++) {
     const dx = Math.cos(a * Math.PI / 6 + 0.2), dz = Math.sin(a * Math.PI / 6 + 0.2)
     for (const off of [-60, 0, 60]) {
@@ -81,10 +81,11 @@ function repeatScore(f: Pick<FireFissures, 'mountains'>, lit: (x: number, z: num
       // A comb is one spacing met three times or more. Two pairs of six crossings in one 2 m bin is chance (15 pairs
       // in 37 bins), and scored 0.33 on one walk of 720 on seed 333581 after the join on the 2805 branch.
       if (most >= 3) worst = Math.max(worst, score)
+      if (most >= 3 && score >= 0.3) combs++
       sum += score
     }
   }
-  return { walks, busy, worst, mean: busy ? sum / busy : 0 }
+  return { walks, busy, worst, mean: busy ? sum / busy : 0, combs }
 }
 
 /** The lattice this work replaced (volcanicRifts.ts `joint` at 5c0eab7dd), with a plain warp for its noise. */
@@ -219,10 +220,13 @@ describe("Fire's fissures", () => {
         return Math.abs(read.heat) > 0.02 && read.distance < Math.max(0.35, fissureHalfWidth(read.heat))
       })
       const old = repeatScore(f, oldLattice)
-      console.log(`seed ${seed}: walks ${now.walks}; old lattice busy ${old.busy}, mean ${old.mean.toFixed(2)}; traced busy ${now.busy}, worst ${now.worst.toFixed(2)}`)
+      console.log(`seed ${seed}: walks ${now.walks}; old lattice busy ${old.busy}, mean ${old.mean.toFixed(2)}, combs on ${old.combs} walks, worst ${old.worst.toFixed(2)}; traced busy ${now.busy}, worst ${now.worst.toFixed(2)}`)
       // The measure has teeth: the lattice fails it on nearly every walk.
       expect(old.busy / old.walks).toBeGreaterThan(0.9)
       expect(old.mean).toBeGreaterThan(0.35)
+      // And by the very rule the traced lines are held to: a spacing met three times or more, on most of its walks.
+      expect(old.worst).toBeGreaterThanOrEqual(0.3)
+      expect(old.combs / old.walks).toBeGreaterThan(0.5)
       // The traced lines: few walks meet six lines at all, and none of those is a comb.
       expect(now.busy / now.walks).toBeLessThan(0.05)
       expect(now.worst).toBeLessThan(0.3)
