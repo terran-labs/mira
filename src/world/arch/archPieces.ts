@@ -19,7 +19,7 @@ import { spaceBaseSolids } from '../architecture/baseFootprint'
 import { archClearingDiscs } from './archClearing'
 import type { ArchSite } from './contract'
 
-/** What build mode says of a piece in the way. */
+/** What build mode says when the arch needs this spot. */
 export const ARCH_WAY_OPEN = 'The way through the arch stays open.'
 
 /** The furthest any piece's body reaches past its own radius, m: a foundation at its deepest. */
@@ -37,6 +37,11 @@ function wayOf(site: ArchSite) {
   return way
 }
 
+/** The same discs hold the ground under a brush and keep out the bodies of pieces. */
+export function inArchWay(site: ArchSite, x: number, z: number, size: number, radius = 0): boolean {
+  return wayOf(site).discs.some(d => Math.hypot(wrapDelta(x, d.x, size), wrapDelta(z, d.z, size)) < radius + d.radius)
+}
+
 /**
  * True when a piece's body, seen from above, reaches into the way through the arch. The body is its
  * decks, ramps, walls and foundations where they really stand, not the circle round the piece: a whole
@@ -44,9 +49,9 @@ function wayOf(site: ArchSite) {
  */
 export function pieceInArchWay(site: ArchSite, piece: BuildPiece, world: BuildWorld, size: number): boolean {
   if (!pieceKind(piece.k)) return false
-  const { discs, reach } = wayOf(site), [ax, , az] = site.pose.p, at = pieceCenter(piece)
+  const { reach } = wayOf(site), [ax, , az] = site.pose.p, at = pieceCenter(piece)
   // Nearly every piece is far from the arch, and costs one distance.
   if (Math.hypot(wrapDelta(at.x, ax, size), wrapDelta(at.z, az, size)) > reach + pieceRadius(piece) + BODY_PAST_RADIUS) return false
   const placement = previewPlan(piece, world)
-  return !!placement && spaceBaseSolids(placement).some(b => discs.some(d => Math.hypot(wrapDelta(b.x, d.x, size), wrapDelta(b.z, d.z, size)) < b.r + d.radius))
+  return !!placement && spaceBaseSolids(placement).some(b => inArchWay(site, b.x, b.z, size, b.r))
 }

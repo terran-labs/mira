@@ -55,7 +55,7 @@ import { blockedByVehicle, clearArrival, movedFrom, piecesToHold } from './vehic
 import { MADE_WITH_NOTHING, reshapeAsk, type MadeWith } from './reshapeAsk'
 import { bedHeight, brushwork, carriedBy, keepSeats, readSeats, reseated, reseatedToo, seatHeight, takeSeats, type Seats } from './seating'
 import './build-mode.css'
-import { ARCH_WAY_OPEN, pieceInArchWay } from '../world/arch/archPieces'
+import { ARCH_WAY_OPEN, inArchWay, pieceInArchWay } from '../world/arch/archPieces'
 import type { ArchSite } from '../world/arch/contract'
 import { setDryPockets } from '../world/water/dryPocket'
 import { waterWaveHeight } from '../world/water/params'
@@ -322,7 +322,13 @@ export class BuildMode {
   private seats: Seats | null = null
   /** Pieces the ground has moved since the card last said so. */
   private reseatedCount = 0
-  /** Something this player built is left out for the arch, and the world they were last told so in. Only for the telling (clearOfArch). */
+  /**
+   * The build without what is left out for the arch (clearOfArch), each piece where it is to stand once
+   * nobody is parked on it. A piece in hand goes onto and beside these. Set by apply, and the pieces
+   * themselves when nothing is left out.
+   */
+  private mayStand: readonly BuildPiece[] = []
+  /** Something this player built is left out for it, and the world they have been told so in since they opened the card. */
   private outForArch = false
   private toldOfArch = ''
   /** What others in the room have changed since `takeUp` last ran. */
@@ -762,9 +768,14 @@ export class BuildMode {
   /** Set the pieces in hand in the world. */
   private apply(arrive?: BaseArrivalCue): void {
     this.changes++
+    this.mayStand = this.clearOfArch(this.now.p)
     this.held = this.waiting()
-    const standing = this.standing(), clear = new Set(this.clearOfArch(this.now.p))
-    this.outForArch = this.now.p.some(p => !clear.has(p) && !this.makers.has(p))
+    const standing = this.standing()
+    this.outForArch = false
+    if (this.mayStand.length < this.now.p.length) {
+      const may = new Set(this.mayStand)
+      this.outForArch = this.now.p.some(p => !may.has(p) && !this.makers.has(p))
+    }
     this.host.setPlayerBases(this.shown ? this.cache.placements({ v: 1, n: 0, pieces: standing }, this.world()) : [], arrive)
     // Air in every seabed dome that is drawn, in the same step as its glass (dryPocket.ts).
     setDryPockets(this.shown && seabedDome.value ? seabedPockets(standing) : [], this.size)
@@ -819,17 +830,16 @@ export class BuildMode {
    * with one the ground has moved still where it was, under whoever is on it.
    */
   private standing(): readonly BuildPiece[] {
-    const all = this.clearOfArch(this.now.p)
-    if (!this.held.size) return all
+    if (!this.held.size) return this.mayStand
     const from = movedFrom(this.placed ?? [], this.now.p)
-    return all.flatMap(p => this.held.has(p.id) ? from.get(p) ?? [] : p)
+    return this.mayStand.flatMap(p => this.held.has(p.id) ? from.get(p) ?? [] : p)
   }
 
   /**
    * These pieces without any that would stand in the way through the arch: the same list where there is
    * none. propose refuses the spot, so this is for a piece from before the arch was turned on or from
-   * an altered client. Asked afresh each time: when the arch goes such a piece is new to the world,
-   * and waits like any other for a vehicle where it goes (waiting).
+   * an altered client. Asked afresh by every apply: when the arch goes such a piece is new to the
+   * world, and waits like any other for a vehicle where it goes (waiting).
    */
   private clearOfArch(pieces: readonly BuildPiece[]): readonly BuildPiece[] {
     const arch = this.host.arch?.()
@@ -1005,11 +1015,12 @@ export class BuildMode {
     // where the ground, the water and the course clock all look for it.
     const gx = wrapCoord(spot.x, size), gz = wrapCoord(spot.z, size)
 
-    // The level tops of what is already built.
+    // The level tops of what is already built, at the heights they are to have: one the ground has moved
+    // is still drawn where it was while somebody is parked on it.
     let best: Hit | null = null
     let bestT = ground
     if (!groundOnly) {
-      for (const piece of this.placed ?? this.now.p) {
+      for (const piece of this.mayStand) {
         for (const top of pieceTops(piece)) {
           const t = levelUnder(ray, bend, top.y, spot)
           if (t >= bestT) continue
@@ -1107,6 +1118,9 @@ export class BuildMode {
 
   /** The same for the brush in hand at a point. */
   private brushRule(x: number, z: number): string | null {
+    const arch = this.host.arch?.()
+    if (arch && inArchWay(arch, x, z, this.size)) return ARCH_WAY_OPEN
+    if (!this.guest) return null
     if (this.brush.path === 'road') return this.guestRule('r', [x, z, x, z], !this.paths.drawing)
     if (this.brush.path) return this.guestRule('r', [x, z])
     if ('scatter' in this.brush) return this.guestRule('c', scatterStamp(this.brush.scatter, x, z, this.brushWidth, 0, this.drivers(), this.size))
@@ -1185,7 +1199,7 @@ export class BuildMode {
   private waiting(bots = this.host.bots?.() ?? []): ReadonlySet<number> {
     if (!this.shown || !this.placed) return new Set()
     const own = this.host.vehicle?.()
-    return piecesToHold(this.placed, this.clearOfArch(this.now.p), [...(own ? [own] : []), ...bots], this.size, (x, z) => this.host.heightAt(x, z))
+    return piecesToHold(this.placed, this.mayStand, [...(own ? [own] : []), ...bots], this.size, (x, z) => this.host.heightAt(x, z))
   }
 
   /** Lets waiting pieces in as their ground clears, and says in the card what they wait for. */
@@ -1239,7 +1253,7 @@ export class BuildMode {
     // to it, or the hill would come up through this one. A height the player chose gives way by less than a step.
     const near = this.lift ? 0.6 : JOIN
     let y = set
-    for (const other of this.now.p) {
+    for (const other of this.mayStand) {
       if (!other.g || pieceKind(other.k)?.form || Math.abs(other.y - set) >= JOIN) continue
       if (Math.hypot(wrapDelta(x, other.x, this.size), wrapDelta(z, other.z, this.size)) >= pieceRadius(other) + radius + 1) continue
       if (other.y < set - SUNK) { if (!this.lift) this.above = this.host.liquidKindAt?.(x, z) ? 'waves' : 'ground'; continue }
@@ -1287,9 +1301,12 @@ export class BuildMode {
       this.renderPlants()
       if (this.reseatedCount) this.refuse(`The ground here has changed since you built. ${this.reseatedCount === 1 ? 'One piece' : `${this.reseatedCount} pieces`} moved up or down to stand on it.`)
       this.reseatedCount = 0
+      this.toldOfArch = ''
       this.renderState()
     }
-    if (this.opened && this.outForArch && this.toldOfArch !== this.key) { this.toldOfArch = this.key; this.refuse(ARCH_WAY_OPEN) }
+    if (this.notice && performance.now() >= this.notice.until) this.notice = null
+    // Every time the card is opened, once any other line has had its time: neither is lost.
+    if (this.opened && this.outForArch && this.toldOfArch !== this.key && !this.notice) { this.toldOfArch = this.key; this.refuse(ARCH_WAY_OPEN) }
     // The player went to another camera by its own key: that is the build camera off.
     if (this.flying && !this.host.buildCameraHolds()) this.fly(false)
     this.runCourse(playing)
@@ -1307,13 +1324,13 @@ export class BuildMode {
     if (this.tool === 'land') {
       this.target = null
       this.candidate = null
-      if (hit && this.guest) this.rule = this.brushRule(hit.x, hit.z)
+      if (hit) this.rule = this.brushRule(hit.x, hit.z)
       this.showBrush(hit)
       if (this.stroke && hit) this.paint(hit)
     } else if (this.tool === 'erase') {
       this.target = this.mayRemove(this.pieceUnder(hit))
       this.candidate = null
-      this.showPreview(null)
+      this.showPlace(this.target)
     } else {
       this.target = null
       this.candidate = this.roomRule() ? null : this.propose(hit)
@@ -1421,26 +1438,40 @@ export class BuildMode {
     this.seed = (this.seed * 1664525 + 1013904223) >>> 0
   }
 
+  /** A thin lit ring `r` metres round, built from the same parts as a deck, and what is drawn with it. */
+  private litRing(r: number, more: ReturnType<typeof coursePreview> = []) {
+    const plan = previewPlan({ id: 0, k: 'pad', x: 0, y: 0, z: 0, r: 0, s: 1, g: 0 }, this.world())
+    if (!plan?.plan) return null
+    const ring = { kind: 'deck' as const, x: 0, y: 0, z: 0, radius: r, innerRadius: Math.max(r - 1.2, r * 0.9), sides: 32, thickness: 0.25, glowRim: true }
+    return { ...plan, footprintRadius: r, plan: { ...plan.plan, footprintRadius: r, primitives: [ring, ...more] } }
+  }
+
+  /**
+   * The brush's ring round the piece the remove tool is on, when that is one left out for the arch: nobody
+   * is to take away what they cannot see, and nobody can take a ring for the wall that is not there.
+   */
+  private showPlace(piece: BuildPiece | null): void {
+    if (!piece || this.mayStand.includes(piece)) { this.showPreview(null); return }
+    const { x, z } = pieceCenter(piece), r = pieceRadius(piece), shape = `place|${r}`
+    if (shape !== this.shownShape) { this.shownShape = shape; this.host.setPreview(this.litRing(r)) }
+    this.host.movePreview(x, (piece.y + (piece.y2 ?? piece.y)) / 2 + 0.6, z, 0)
+  }
+
   private showBrush(cursor: Hit | null): void {
-    const hit = this.pondAim(cursor).at
+    const hit = this.rule === ARCH_WAY_OPEN ? cursor : this.pondAim(cursor).at
     if (!hit) {
       if (this.shownShape) { this.host.setPreview(null); this.shownShape = '' }
       return
     }
-    // The brush is drawn as a thin lit ring, built from the same parts as a deck. A river brush
-    // also shows the course the water would take from here (pathBrushes.ts coursePreview).
+    // A river brush also shows the course the water would take from here (pathBrushes.ts coursePreview).
     const r = this.brush.path ? 6 : this.brushWidth
     const course = this.brush.path === 'river' && !worldPoursNothing()
     const shape = course ? courseKey(hit.x, hit.z) : `brush|${r}`
     if (shape !== this.shownShape) {
       this.shownShape = shape
-      const plan = previewPlan({ id: 0, k: 'pad', x: 0, y: 0, z: 0, r: 0, s: 1, g: 0 }, this.world())
-      if (!plan?.plan) return
-      const ring = { kind: 'deck' as const, x: 0, y: 0, z: 0, radius: r, innerRadius: Math.max(r - 1.2, r * 0.9), sides: 32, thickness: 0.25, glowRim: true }
-      this.host.setPreview({
-        ...plan, footprintRadius: r,
-        plan: { ...plan.plan, footprintRadius: r, primitives: [ring, ...(course ? coursePreview(hit.x, hit.z, (x, z) => this.host.heightAt(x, z), (x, z) => this.host.liquidHeightAt(x, z), (x, z) => this.host.groundHeld?.(x, z) ?? false) : [])] },
-      })
+      const ring = this.litRing(r, course ? coursePreview(hit.x, hit.z, (x, z) => this.host.heightAt(x, z), (x, z) => this.host.liquidHeightAt(x, z), (x, z) => this.host.groundHeld?.(x, z) ?? false) : [])
+      if (!ring) return
+      this.host.setPreview(ring)
       this.courseAt = { x: hit.x, y: hit.y, z: hit.z }
     }
     // A course is drawn where it was traced; a plain ring follows the cursor.
@@ -1480,6 +1511,8 @@ export class BuildMode {
   private pondLast: { x: number; z: number } | null = null
 
   private beginStroke(at: Hit): void {
+    // A pond search must not move a refused stroke to a different patch of ground.
+    if (this.host.arch?.() && !this.mayBrush(at)) return
     const pond = this.pondAim(at, true)
     if (pond.no) { this.renderState(); return }
     const hit = pond.at ?? at
@@ -1498,9 +1531,9 @@ export class BuildMode {
     this.paint(hit)
   }
 
-  /** Whether the room would take the brush in hand here, for a guest; the card says why not. */
+  /** Whether the brush in hand may start or continue here. The card says why. */
   private mayBrush(at: Hit): boolean {
-    this.rule = this.guest ? this.brushRule(at.x, at.z) : null
+    this.rule = this.brushRule(at.x, at.z)
     return !this.rule
   }
 
@@ -1960,11 +1993,14 @@ export class BuildMode {
           : this.kind.seabed ? `${touch ? 'Tap' : 'Point at'} open sea at least ${Math.ceil(seabedDepthNeeded(waterWaveHeight.value))} m deep.`
           : touch ? 'Tap the ground, a deck or a roof.' : 'Point at the ground, a deck or a roof.'
     }
+    // Nothing is drawn where a piece is left out for the arch, so this says why. The remove tool still takes
+    // it away, and says whose it is when it is not this player's. A piece in hand has its own answer for the
+    // spot (propose): much of a whole base's circle is outside the way, and can be built on.
+    const tells = !this.rule && (this.tool === 'land' || this.tool === 'erase')
+    const under = tells && this.mayStand.length < this.now.p.length ? this.pieceUnder(hit) : null
+    if (under && !this.mayStand.includes(under)) text = ARCH_WAY_OPEN
     if (this.canEdit && this.described) { name = this.described.name; text = this.described.blurb }
-    if (this.notice) {
-      if (performance.now() < this.notice.until) text = this.notice.text
-      else this.notice = null
-    }
+    if (this.notice) text = this.notice.text
     const state = `${name}|${text}|${action}|${can}`
     if (state === this.lastHint) return
     this.lastHint = state
