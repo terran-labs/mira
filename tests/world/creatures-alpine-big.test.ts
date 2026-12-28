@@ -111,13 +111,26 @@ for (const seed of [373048, 1, 4242, 90210]) {
   // cub's front paws hung in the air while its mother leaned down to dig (#863).
   it('digs and plays under open sky with the cubs planted on her back on Alpine ' + seed, () => {
     const ctx = habitat(seed), { data } = ctx, v = planValley(ctx, true)
-    const den = v.plan.groups[v.bears].stops[1]
+    const family = v.plan.groups[v.bears], den = family.stops[1]
+    const land = (x: number, z: number) => ctx.sampler.heightAt(x, z)
+    // Visitors used to lose all three bears under the same fir for the
+    // entire rub. Check the cubs' actual prints, including the family's tree.
+    const mother = newFrame(), cub = newFrame()
+    let rub = 0
+    while (rub < family.cycle && !mother.bear.scratch) bearPose(v, 0, ++rub, land, mother)
+    expect(mother.bear.scratch).not.toBe(0)
+    const site = v.sites.bears!
+    expect(Math.hypot(mother.body.x-site.x, mother.body.z-site.z)).toBeLessThan(.001)
+    const cubs = [newFrame(), newFrame()]
+    cubs.forEach((f, i) => bearPose(v, i + 1, rub, land, f))
     for (let i = 0; i < data.trees.length; i += TREE_STRIDE) {
       const d = Math.hypot(wrapDelta(den.x, data.trees[i], data.size), wrapDelta(den.z, data.trees[i + 2], data.size))
       if (d < data.trees[i + 3] * ALPINE_CROWN_RADIUS && v.sites.bears!.tree.x !== data.trees[i]) throw Error('Tree over the bears')
+      for (const { body } of cubs) {
+        const gap = Math.hypot(wrapDelta(body.x, data.trees[i], data.size), wrapDelta(body.z, data.trees[i + 2], data.size))
+        if (gap < data.trees[i + 3] * ALPINE_CROWN_RADIUS + 3) throw Error('Cub playing under the boughs')
+      }
     }
-    const land = (x: number, z: number) => ctx.sampler.heightAt(x, z)
-    const mother = newFrame(), cub = newFrame()
     let stood = 0
     for (const i of [1, 2]) for (let k = 0; k < 139 * 10; k++) {
       const t = k / 10
@@ -615,6 +628,15 @@ it('keeps the herd clear of the whole valley at every step', async () => {
       bears.forEach(({ frame, reach }, i) => {
         bearPose(v, i, t, ground, frame)
         const p = frame.body
+        for (let j = 0; j < i; j++) {
+          // A cub climbing onto her back is intentional contact. Otherwise
+          // the trunks (hips to shoulders) must stay apart as they pass.
+          if (j === 0 && frame.climb) continue
+          const b = bears[j].frame.body
+          if (bodiesOverlap(p.x, p.z, p.hx, p.hz, .65 * reach, b.x, b.z, b.hx, b.hz, .65 * bears[j].reach)) {
+            throw Error('Bears crossing one another at ' + [i, j, t, hz])
+          }
+        }
         if (!free(p.x, p.z, reach * .32) || p.feet.some(f => !free(f.x, f.z, .05))) {
           throw Error('Bear inside solid at ' + [i, t, hz])
         }
