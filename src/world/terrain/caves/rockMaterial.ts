@@ -20,7 +20,7 @@ import { resolvedQualityProfile } from '../../../core/quality'
 import { stoneLook } from '../BenthicReef'
 import { KALRAITH_OBSIDIAN_COLORS as glass } from '../regionalGeology'
 import { terrainLook } from '../settings'
-import { magmaLightCompiled, magmaLightOnRock } from './magmaLight'
+import { magmaLightCompiled, magmaLightOnRock, VEIN_LIGHT, veinLightOnRock } from './magmaLight'
 import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import type { GroundNode as N, TerrainMaterial } from '../material'
 import { caveBounce, caveBounceGround, caveBounceKnee, caveMouthSky, caveMouthSkyGain } from './caveBounce'
@@ -409,6 +409,8 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         const pulse = sin(clock.mul(1.28).add(shear)).mul(.085).add(.915)
         const glow = vec3(1.32, .269, .028).mul(fire).add(vec3(.95, .22, .05).mul(rim))
         out.addAssign(glow.mul(weight).mul(field).mul(pulse))
+        // A vein lights the rock right beside it (#1028).
+        if ((VEIN_LIGHT as number) > 0) veinLightOnRock(out, weight.mul(field).mul(pulse), { joint, a, b, width, pinch }, light)
       })
     }
     // Sunlight bounced in through a dry cavern's mouth (#602). The sunlit ground in front of the mouth
