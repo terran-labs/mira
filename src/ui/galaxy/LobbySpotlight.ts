@@ -1,5 +1,6 @@
 import { bindSearchState, rankedActions, settingWords, type SearchAction } from '../searchVocabulary'
-import { fillPlayGuide } from '../welcome/welcome'
+import { spatialGuide } from '../help/spatialGuide'
+import '../help/spatialGuide.css'
 import { CARD_CLOSE } from '../cardClose'
 import { SEARCH_TOOLS, bindSearchClear } from '../searchField'
 import { foldPublicSearch, PUBLIC_SEARCH_QUERY_MAX, publicPlayerQuery } from '../../../shared/publicSearch'
@@ -19,6 +20,8 @@ export interface SpotlightResult {
 }
 
 interface SpotlightOptions {
+  touch?(): boolean
+  leftHanded?(): boolean
   actions?(): readonly SearchAction[]
   settings(): readonly SpotlightResult[]
   controlsMounted?(): void
@@ -88,7 +91,7 @@ export class LobbySpotlight {
     dialog.setAttribute('aria-labelledby', 'lobby-spotlight-title')
     dialog.innerHTML = `<header data-scroll-header-rule>
       <h2 id="lobby-spotlight-title">Search Mira</h2>
-      <button type="button" class="spotlight-back"><span aria-hidden="true">‹</span> Back to Search</button>
+      <button type="button" class="spotlight-back"><span aria-hidden="true">‹</span>Search</button>
       <button type="button" class="card-close" aria-label="Close search">${CARD_CLOSE}</button>
       <div class="world-inspector spotlight-inspector"><div class="rail-command">
         <input class="wi-search wi-glass" type="search" role="combobox" aria-label="Search Mira" aria-autocomplete="list"
@@ -98,7 +101,7 @@ export class LobbySpotlight {
       </div></div>
     </header>
     <div class="lobby-spotlight-scroll" data-scroll-header-body>
-      <div class="spotlight-guide welcome-body" tabindex="0" role="region" aria-label="Playing Mira"></div>
+      <div class="spotlight-guide" role="region" aria-label="Playing Mira"></div>
       <div id="lobby-spotlight-results" role="grid" aria-label="Search results" hidden></div>
       <p role="status" class="lobby-spotlight-status"></p>
       <button type="button" class="panel-action lobby-spotlight-refresh" hidden>Refresh results</button>
@@ -110,6 +113,10 @@ export class LobbySpotlight {
     this.refresh = dialog.querySelector('.lobby-spotlight-refresh')!
     this.refresh.addEventListener('click', () => { this.input.focus(); this.search() }, { signal })
     dialog.querySelector('.card-close')!.addEventListener('click', () => this.close(), { signal })
+    // Capture before the result button opens Help, so its opening tap cannot also close it.
+    dialog.addEventListener('click', event => {
+      if (dialog.dataset.guide && !(event.target as Element).closest('button')) this.close()
+    }, { signal, capture: true })
     dialog.addEventListener('wheel', event => {
       if (event.ctrlKey) event.preventDefault()
     }, { passive: false, signal })
@@ -164,30 +171,38 @@ export class LobbySpotlight {
     this.input.focus({ preventScroll: true })
   }
 
-  showHelp(): void {
-    if (!this.open || this.element.dataset.guide) return
-    const back = this.element.querySelector<HTMLButtonElement>('.spotlight-back')!
-    fillPlayGuide(this.element.querySelector<HTMLElement>('.spotlight-guide')!)
-    this.switchGuide(true)
+  /** Search keeps its live results underneath Help. Direct entry never focuses a search field. */
+  showHelp(source: 'search' | 'pause' | 'welcome' = 'search', opener?: HTMLElement): void {
+    const dialog = this.element
+    if (this.open !== (source === 'search') || dialog.dataset.guide) return
+    const welcome = source === 'welcome'
+    const touch = welcome || !!this.options.touch?.()
+    dialog.querySelector<HTMLElement>('.spotlight-guide')!.innerHTML = spatialGuide(touch, !!this.options.leftHanded?.(), welcome)
+    dialog.dataset.guide = source
+    dialog.querySelector('h2')!.textContent = welcome ? 'Welcome to Mira' : 'Help & Controls'
+    const close = dialog.querySelector<HTMLButtonElement>('.card-close')!
+    close.setAttribute('aria-label', welcome ? 'Close welcome' : 'Close help')
+    dialog.querySelector('.lobby-spotlight-scroll')!.scrollTop = 0
+    if (source !== 'search') {
+      this.opener = opener
+      dialog.showModal()
+      close.focus({ preventScroll: true })
+      return
+    }
+    const back = dialog.querySelector<HTMLButtonElement>('.spotlight-back')!
     back.onclick = () => {
-      this.switchGuide(false)
+      this.leaveGuide()
       this.input.focus({ preventScroll: true })
     }
     back.focus({ preventScroll: true })
   }
 
-  private switchGuide(show: boolean): void {
+  private leaveGuide(): void {
     const dialog = this.element
-    const height = dialog.offsetHeight
-    if (show) dialog.dataset.guide = 'open'
-    else delete dialog.dataset.guide
-    dialog.querySelector('h2')!.textContent = show ? 'Help & Controls' : 'Search Mira'
-    dialog.querySelector('.card-close')!.setAttribute('aria-label', show ? 'Close help' : 'Close search')
+    delete dialog.dataset.guide
+    dialog.querySelector('h2')!.textContent = 'Search Mira'
+    dialog.querySelector('.card-close')!.setAttribute('aria-label', 'Close search')
     dialog.querySelector('.lobby-spotlight-scroll')!.scrollTop = 0
-    // Search fits its results. Measure both natural heights so short queries animate back too.
-    if (height && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      dialog.animate([{ height: height + 'px' }, { height: dialog.offsetHeight + 'px' }], { duration: 220, easing: 'ease-out' })
-    }
   }
 
   close(restoreFocus = true): void {
@@ -197,7 +212,7 @@ export class LobbySpotlight {
     this.savedWorlds = []
     this.settings = []
     this.element.close()
-    if (this.element.dataset.guide) this.switchGuide(false)
+    if (this.element.dataset.guide) this.leaveGuide()
     this.restoreControls()
     this.render([], '')
     this.options.closed?.()

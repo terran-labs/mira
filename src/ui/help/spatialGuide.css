@@ -1,0 +1,179 @@
+/* The same top-layer dialog holds Search and its guide. The world supplies the backdrop. */
+html .mira-shell.exploration-ui dialog#lobby-spotlight[open][data-guide] {
+  --edge: max(16px, min(5.13vw, 28px), env(safe-area-inset-left), env(safe-area-inset-right));
+  --rule: linear-gradient(90deg, transparent, #ffffff24 15% 85%, transparent);
+  --divider: linear-gradient(transparent, #ffffff40 18% 82%, transparent);
+  position: fixed;
+  inset: 0;
+  box-sizing: border-box;
+  margin: 0;
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  border: none;
+  border-radius: 0;
+  background: linear-gradient(#04070cc7, #04070ca8 44%, #04070cd1);
+  box-shadow: none;
+  -webkit-backdrop-filter: blur(2.5px);
+  backdrop-filter: blur(2.5px);
+  color: #f4f6f9;
+  font: 400 12px/1.3 system-ui, sans-serif;
+  letter-spacing: normal;
+}
+html .mira-shell.exploration-ui #lobby-spotlight[open][data-guide]::backdrop { background: transparent; }
+html .mira-shell.exploration-ui #lobby-spotlight[open][data-guide]::before,
+html .mira-shell.exploration-ui #lobby-spotlight[open][data-guide]::after { content: none; }
+.mira-shell:has(> #lobby-spotlight[open][data-guide]) :is(.pause-veil, .pause-actions) { display: none; }
+#lobby-spotlight[data-guide] > header {
+  padding: max(42px, env(safe-area-inset-top)) var(--edge) 0;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 0;
+}
+#lobby-spotlight[data-guide] h2 {
+  grid-column: 2;
+  text-transform: uppercase;
+  text-indent: .2em;
+  font: 500 clamp(10px, 3.08vw, 14px)/1.3 system-ui, sans-serif;
+  letter-spacing: .2em;
+  text-shadow: 0 1px 8px #0009;
+  color: inherit;
+}
+#lobby-spotlight[data-guide] header button {
+  background: none;
+  border: none;
+  padding: 0;
+  box-shadow: none;
+  transform: none;
+  translate: none;
+  color: #ffffffd6;
+  min-height: 48px;
+}
+#lobby-spotlight[data-guide] header .card-close { margin: 0 -6px 0 0; }
+#lobby-spotlight[data-guide] header .card-close svg { width: 24px; height: 24px; }
+#lobby-spotlight[data-guide] header .card-close path { stroke-width: 1.85; }
+#lobby-spotlight[data-guide="search"] header .spotlight-back {
+  grid-area: 1 / 1;
+  justify-self: start;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 500 13.5px/1 system-ui, sans-serif;
+  letter-spacing: normal;
+  text-transform: none;
+}
+#lobby-spotlight[data-guide] .spotlight-back span { font-size: 24px; }
+#lobby-spotlight[data-guide] .lobby-spotlight-scroll { padding: 0 var(--edge); }
+.spotlight-guide {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  padding-bottom: max(30px, env(safe-area-inset-bottom));
+  box-sizing: border-box;
+}
+.guide-halves, .guide-camera > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: center;
+  position: relative;
+  text-align: center;
+}
+.guide-halves { flex: 1; margin: 0 -6px; padding: 30px 0 18px; }
+.guide-halves::before, .guide-camera > div::before {
+  content: '';
+  position: absolute;
+  inset: 12% auto 6% 50%;
+  width: 1px;
+  background: var(--divider);
+}
+.guide-half, .guide-camera > div > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 0 5px;
+}
+.guide-half { font-size: 12.5px; color: #e0e6eed6; text-shadow: 0 1px 10px #000b; }
+.spotlight-guide strong { font-weight: 600; color: #fff; }
+.guide-half strong { font-size: 13.5px; }
+.guide-half svg { width: 90px; height: 90px; margin-bottom: 12px; filter: drop-shadow(0 4px 16px #0008); }
+.guide-cards {
+  display: grid;
+  gap: 11px;
+  align-self: center;
+  width: min(100%, 440px);
+}
+.guide-cards section {
+  border-radius: 18px;
+  background: linear-gradient(158deg, #ffffff0c, transparent 46%, #ffffff04), #080b10db;
+  border: 1px solid #ffffff24;
+  box-shadow: 0 18px 46px #0008, inset 0 1px #ffffff1f, inset 0 -1px #ffffff0a;
+  padding: 13px 14px 11px;
+  color: #dae0ead1;
+}
+#lobby-spotlight .guide-cards h3 {
+  margin: 0 0 8px;
+  text-align: center;
+  font: 600 10px/1 system-ui, sans-serif;
+  letter-spacing: .2em;
+  text-transform: uppercase;
+  color: #d2dae6b8;
+}
+.guide-cards .guide-camera { padding: 13px 10px 14px; }
+.guide-camera > div { background: var(--rule) top center / 95% 1px no-repeat; padding-top: 14px; margin-top: 11px; }
+.guide-camera > div > div { gap: 2px; line-height: 1.25; }
+.guide-camera strong { font-size: 13px; }
+.guide-camera small { font-size: 11px; color: #bcc4d2ad; }
+.guide-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  background: #ffffff0e;
+  border: 1px solid #ffffff1f;
+  border-radius: 50%;
+  color: #f4f6f9eb;
+}
+.guide-camera .guide-icon { width: 30px; height: 30px; margin-bottom: 5px; }
+.guide-icon svg { width: 55%; fill: none; stroke: currentColor; stroke-width: 1.55; stroke-linecap: round; stroke-linejoin: round; }
+.guide-tips > div { display: flex; align-items: center; gap: 10px; padding: 8px 0; }
+.guide-tips > div + div { background: var(--rule) top center / 100% 1px no-repeat; }
+.guide-tips kbd { font: 600 11px system-ui, sans-serif; letter-spacing: .05em; color: white; }
+.guide-prompt {
+  padding: 20px 0 4px;
+  text-align: center;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: #f4f6f9db;
+  letter-spacing: .025em;
+  text-shadow: 0 1px 8px #000a;
+}
+@media (max-width: 360px) {
+  #lobby-spotlight[data-guide="search"] header .spotlight-back { gap: 3px; font-size: 12px; }
+  #lobby-spotlight[data-guide] h2 { letter-spacing: .12em; }
+  .guide-half strong { font-size: 12px; }
+}
+@media (max-height: 710px) {
+  #lobby-spotlight[data-guide] > header { padding-top: env(safe-area-inset-top); }
+  .spotlight-guide { padding-bottom: max(6px, env(safe-area-inset-bottom)); }
+  .guide-halves { padding: 6px 0 12px; }
+  .guide-half svg { width: 58px; height: 58px; margin-bottom: 3px; }
+  .guide-tips > div { padding: 5px 0; }
+  .guide-prompt { padding-top: 10px; }
+}
+@media (min-width: 720px), (orientation: landscape) {
+  .guide-cards { width: min(100%, 820px); grid-template-columns: 1fr 1.15fr; }
+  .guide-camera > div { height: calc(100% - 21px); }
+  .guide-half strong { font-size: 16px; }
+  .guide-half { font-size: 14px; }
+}
+@media (orientation: landscape) and (max-height: 440px) {
+  .guide-half { flex-wrap: wrap; flex-direction: row; justify-content: center; gap: 5px; }
+  .guide-half strong { font-size: 13px; }
+  .guide-half span { font-size: 12px; }
+  .guide-half svg { width: 48px; height: 48px; }
+  .guide-cards section { padding: 10px; }
+  .guide-tips > div { padding: 4px 0; }
+  .guide-prompt { padding: 6px 0 0; }
+}
