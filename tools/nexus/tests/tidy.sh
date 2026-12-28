@@ -66,6 +66,27 @@ ok 'and for these very reasons' 'grep -q "^cut stays: its archive cannot be read
 ok 'no archive was removed' '[ "$(ls "$R" | cksum)" = "$A" ]'
 tidy > "$H/again.txt"; ok 'one that is not all in its archive is not read again while nothing is new' 'grep -q "^added stays" "$H/deaf.txt" && ! grep -q "stays: [0-9]" "$H/again.txt" && [ -e "$O/added/judged.md" ]'
 rm "$O/added/judged.md"; old added; tidy > "$H/third.txt"; ok 'and is when something is' '[ ! -e "$O/added" ]'
+# What was compared with its archive waits for the others, and may change until it goes: one byte with its old date put back, or the archive itself.
+for n in late-byte late-swap late-none; do made "$n"; done
+python3 -I - "$HERE" 2>&1 <<'PY' | grep -v -i 'safe-chain\|npm install' > "$H/late.txt"
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location('tidy', f'{sys.argv[1]}/nexus-tidy.py'); t = importlib.util.module_from_spec(spec); spec.loader.exec_module(t)
+was = t.missing
+def missing(held, archive):
+    said = was(held, archive)
+    f = {'late-byte.tgz': held.get('shots/a.png'), 'late-swap.tgz': str(archive)}.get(archive.name)
+    if f and not said:
+        s = os.stat(f)
+        with open(f, 'r+b') as file:
+            file.seek(30000); one = file.read(1); file.seek(30000); file.write(bytes([one[0] ^ 1]))
+        os.utime(f, ns=(s.st_atime_ns, s.st_mtime_ns)); print('changed', archive.name, os.stat(f).st_mtime_ns == s.st_mtime_ns, os.stat(f).st_size == s.st_size)
+    return said
+t.missing, sys.argv = missing, ['nexus-tidy.py']
+t.main()
+PY
+ok 'one in which a byte changes after it was compared stays, though its date and size are the old ones' 'grep -q "^changed late-byte.tgz True True$" "$H/late.txt" && [ -e "$O/late-byte/shots/a.png" ]'
+ok 'and one whose archive changes then' 'grep -q "^changed late-swap.tgz True True$" "$H/late.txt" && [ -e "$O/late-swap/shots/a.png" ]'
+ok 'no line says that they went, and the third one goes' '! grep -q "	late-\(byte\|swap\)	" "$Q/tidied.tsv" && [ ! -e "$O/late-none" ] && grep -q "	late-none	" "$Q/tidied.tsv" && grep -q "changed meanwhile.: 2[,}]" "$H/late.txt"'; rm -r "$O/late-byte" "$O/late-swap" "$R"/late-*
 # A job that may read any of them, however it says so, keeps them all, and the last line names it.
 all() { made any; python3 -I -c 'import json, sys; print(json.dumps({"id": "9", "args": ["abc", "p9", "--", sys.argv[1]]}))' "$1" 2>/dev/null | grep '^{' > "$Q/waiting/9-any.json"; tidy > "$H/any.txt"
   ok "one job keeps all of them: $1" '[ -e "$O/any" ] && grep -q "^removed 0 folders" "$H/any.txt" && grep -q "^9-any may read any folder" "$H/any.txt"'; rm "$Q/waiting/9-any.json"; }

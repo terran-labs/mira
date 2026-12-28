@@ -396,6 +396,10 @@ def tidy(p, archive, leaving, stays, now, late):
     if not spare and time.time() - archive.lstat().st_mtime < OLD_S:
         return 'young'  # its job has just ended, however long ago it wrote the last picture
     known = [last, len(held), archive.name if archive else '']
+
+    def as_they_are():  # by the date of the last change too, which nobody can set: one byte written over another, with the old date put back, shows there
+        return [as_it_is(f) for f in held.values()], None if spare else as_it_is(archive)
+    were = as_they_are()  # before anything is compared
     lack = '' if spare or stays.get(p.name) == known else missing(held, archive)
     if not spare and (lack or stays.get(p.name) == known):
         now[p.name] = known
@@ -406,7 +410,7 @@ def tidy(p, archive, leaving, stays, now, late):
 
     def asks(_):  # again, and last, because it can change while an archive is read
         return ('named by a job' if who_needs(p.name, just_now()) or spare and wanted(OUT.name, p.name) else 'a link leads to it' if spare and f'{OUT.name}/{p.name}' in links()
-                else 'changed meanwhile' if newest(p) != (last, held) or spare and look_into(p) != before or not spare and not archive.is_file() else '')
+                else 'changed meanwhile' if newest(p) != (last, held) or as_they_are() != were or spare and look_into(p) != before else '')
     leaving.add(p, len(held), asks, lambda: noted(p.name, len(held), size, archive.name if archive and archive.is_file()
                                                   else f'none: nobody used it for {SCRATCH_S / 3600:.0f} hours', lines), size)
     return ''
@@ -465,8 +469,8 @@ def links():
     for link in said.splitlines():
         try:
             to, folder = os.readlink(link), os.path.realpath(os.path.dirname(link))
-        except OSError:
-            continue  # it has just gone
+        except FileNotFoundError:
+            continue  # it has just gone. Any other error ends this, because that link may be the one that counts
         # As it stands, from the folder in which it lies, and where it ends when there are more links on the way.
         names = {n for way in (to, os.path.normpath(os.path.join(folder, to)), os.path.realpath(link)) for n in ours.findall(f'/{way}')}
         # One that leads from a thing into the same thing keeps nothing: each package folder is full of them.
