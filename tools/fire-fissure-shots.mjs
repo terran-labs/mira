@@ -216,6 +216,8 @@ try {
       for (const name of poses) {
         const pose = made.poses[name]
         if (!pose) continue
+        // A fault at one place costs that place's pictures only.
+        try {
         await page.evaluate((p) => { window.fissureRig.pose = null; window.fissurePlace(p) }, pose)
         await page.waitForFunction(() => window.mira.player.object.userData.materializing !== true, null, { timeout: 120000 })
         await ticks(page, 150)
@@ -234,6 +236,7 @@ try {
           await page.screenshot({ path: `${out}/${file}` })
           row.frames.push({ file, pose: name, hour, car: stood.at, speed: stood.speed, camera: pose.camera.map((v) => +v.toFixed(1)), look: pose.look.map((v) => +v.toFixed(1)), ...(pose.wall ? { slopeAndAlong: pose.wall } : {}) })
         }
+        } catch (err) { row.errors.push(`${name}: ${err.message}`.slice(0, 500)) }
       }
     } catch (err) { row.errors.push(`capture: ${err.message}`.slice(0, 500)) }
     report.push(row)
