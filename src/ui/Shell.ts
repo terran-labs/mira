@@ -3641,6 +3641,12 @@ export class Shell implements System {
     // The rail handles navigation on its own buttons. This listener runs in capture
     // phase, before their Escape handler and before arrows can capture the cursor.
     if (event.target instanceof Element && event.target.closest('.creator-portal, .wi-search-actions')) return
+    if (event.code === 'Escape' && event.target instanceof HTMLElement && this.guide.finder.element.contains(event.target)) {
+      event.preventDefault(); event.stopImmediatePropagation()
+      this.inspector.clearSearch()
+      event.target.blur()
+      return
+    }
     // Waiting for the tap that begins (TapToBegin.ts): that press only begins.
     if (document.documentElement.dataset.boot === 'ready') return
     // Search's shortcut (searchShortcut.ts), in the lobby and in a world; never from a text field,
