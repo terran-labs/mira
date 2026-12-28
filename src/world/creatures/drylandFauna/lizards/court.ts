@@ -1,6 +1,8 @@
 import * as T from 'three/webgpu'
-import { attribute } from 'three/tsl'
+import { attribute, positionGeometry, vec3 } from 'three/tsl'
 import { faunaDetail, faunaRange } from '../../../../../shared/faunaParams'
+import { drain } from '../../../../core/sliced'
+import { stoneLook } from '../../../terrain/BenthicReef'
 import { lodDitherKeep, lodFadeValue } from '../../../lod/lodFadeNode'
 import { lodLevelMesh } from '../../../lod/lodInstances'
 import { LodField, registerLodKind } from '../../../lod/lodTransitions'
@@ -9,9 +11,9 @@ import { joint, scenery, type Ground } from '../../worldFauna/sculpt'
 import { contact, square } from './board'
 import { restStart, type Match } from './games'
 import type { Site } from './habitat'
-import { hammocks } from './hammocks'
+import { hammockSteps } from './hammocks'
 import { ease } from './motion'
-import { sandstone } from './slab'
+import { sandstoneSteps } from './slab'
 import { slabPlan } from './slabPlan'
 import { basalt, pebbleCount, quartz, riverStone, stones, type Cargo } from './stones'
 import type { Hull } from './traffic'
@@ -27,9 +29,18 @@ export function courtMaterials(mobile:boolean) {
   const sand=scenery(new T.MeshStandardNodeMaterial({vertexColors:true,roughness:1,transparent:true,depthWrite:false}),mobile)
   const stone=scenery(new T.MeshStandardNodeMaterial({roughness:.92}),mobile)
   const bed=scenery(new T.MeshStandardNodeMaterial({vertexColors:true,roughness:1,side:T.DoubleSide}),mobile)
-  const pebble=scenery(new T.MeshStandardNodeMaterial({roughness:.93}),mobile)
-  for (const m of [bed,pebble]) m.maskNode=lodDitherKeep(attribute<'float'>('lodFade','float'))
-  return {sand,stone,bed,pebble,dispose(){ sand.dispose(); stone.dispose(); bed.dispose(); pebble.dispose() }}
+  const pebble=scenery(new T.MeshStandardNodeMaterial({vertexColors:true,roughness:.93}),mobile)
+  // The Desert arches' sediment, pits and grain at hand scale. The
+  // narrow laminations follow one plane through the face and the deck.
+  const rock=scenery(new T.MeshStandardNodeMaterial({vertexColors:true,side:T.DoubleSide}),mobile)
+  const p=positionGeometry
+  const layer=stoneLook(p,{scale:3,bedAt:vec3(p.x.mul(.46),p.y.mul(2.25),p.z.mul(.39)),
+    relief:.38,bedding:.68,silt:.42})
+  rock.colorNode=layer.gain.add(layer.anchor)
+  rock.roughnessNode=layer.roughness
+  rock.normalNode=layer.normal()
+  for (const m of [bed,rock,pebble]) m.maskNode=lodDitherKeep(attribute<'float'>('lodFade','float'))
+  return {sand,stone,rock,bed,pebble,dispose(){ sand.dispose(); stone.dispose(); rock.dispose(); bed.dispose(); pebble.dispose() }}
 }
 
 function carving(shape:T.BufferGeometry,material:T.Material,count:number,name:string,mobile:boolean) {
@@ -60,8 +71,9 @@ export function courtStandIns(top:T.Group,mobile:boolean,materials:ReturnType<ty
     mesh.castShadow=mesh.receiveShadow=count!==rimCount && !mobile
     return mesh
   })
-  const meshes=[grooves,...stones,carving(face,materials.bed,1,'Stone and weave',mobile).mesh,
-    carving(new T.PlaneGeometry(),materials.pebble,pebbleCount,'Pebbles',mobile).mesh]
+  const meshes=[grooves,...stones,carving(face,materials.bed,1,'Weave',mobile).mesh,
+    carving(face.clone(),materials.rock,1,'Sandstone',mobile).mesh,
+    carving(face.clone(),materials.pebble,pebbleCount,'Pebbles',mobile).mesh]
   for (const mesh of meshes) {
     mesh.visible=mesh.frustumCulled=false
     top.add(mesh)
@@ -75,17 +87,27 @@ export function courtStandIns(top:T.Group,mobile:boolean,materials:ReturnType<ty
   }}
 }
 
-export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean,materials:ReturnType<typeof courtMaterials>,
+export function court(...args:Parameters<typeof courtSteps>) { return drain(courtSteps(...args)) }
+
+export function* courtSteps(top:T.Group,site:Site,ground:Ground,mobile:boolean,materials:ReturnType<typeof courtMaterials>,
   _drawn?:WorldFaunaContext['drawnGround'],_ctx?:WorldFaunaContext) {
+  const plan=slabPlan(site)
+  // A cancelled late build leaves no partial home in the scene.
+  const shapes=[]
+  for (const fine of [true,false]) {
+    const rock=yield* sandstoneSteps(site,plan,ground,fine,mobile)
+    yield
+    const bed=yield* hammockSteps(plan,fine,mobile)
+    shapes.push({rock,bed,fine})
+    yield
+  }
   const group=joint(top,'Lizard Games')
   const field=joint(group,'Sand court',site.x,site.y,site.z)
   field.rotation.y=-Math.atan2(site.dz,site.dx)
-  const plan=slabPlan(site)
   const {deck}=plan
   const detail=new LodField(levels,1)
-  const forms=[true,false].map(fine=>{
-    const stone=carving(sandstone(site,plan,ground,fine,mobile),materials.bed,1,'Wind-cut sandstone',mobile)
-    const bed=hammocks(plan,fine,mobile)
+  const forms=shapes.map(({rock,bed,fine})=>{
+    const stone=carving(rock,materials.rock,1,'Wind-cut sandstone',mobile)
     const grass=carving(bed.geometry,materials.bed,1,'Plaited grass',mobile)
     const rocks=carving(riverStone(fine,mobile),materials.pebble,pebbleCount,'Court pebbles',mobile)
     const parts=[stone,grass,rocks]
@@ -126,10 +148,11 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean,materia
         const w=width*(j*.5+.046*Math.sin(i*2.2))*taper
         const u=x+f*(b-x)+w*(z-d)/len, v=z+f*(d-z)+w*(b-x)/len
         const k=positions.length/3
-        positions.push(u,deck+.009+(Math.abs(j)===1 ? .005*taper : 0),v)
         const lip=Math.abs(j)===1
-        tint.set(j===0 ? 0x351907 : 0xe5a85c)
-        colors.push(tint.r,tint.g,tint.b,(j===0 ? .94 : lip ? .32 : 0)*taper)
+        const pile=.013+.003*Math.sin(9*u+21*v)+.002*j
+        positions.push(u,deck+.001+(lip ? pile*taper : j===0 ? 0 : .003),v)
+        tint.set(j===0 ? 0x663512 : 0xefbe6b)
+        colors.push(tint.r,tint.g,tint.b,(j===0 ? .98 : lip ? .77 : 0)*taper)
         if (i && j>-2) indices.push(k-6,k,k-1,k-6,k-5,k)
       }
     }

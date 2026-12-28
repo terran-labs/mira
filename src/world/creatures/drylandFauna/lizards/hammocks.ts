@@ -3,7 +3,7 @@ import type { SlabPlan } from './slabPlan'
 
 /** Four grass slings in a single draw. Long blades run from horn to
  * horn. Each cross strand goes under the blades its neighbours go over. */
-export function hammocks(plan: SlabPlan, fine: boolean, mobile: boolean) {
+export function* hammockSteps(plan: SlabPlan, fine: boolean, mobile: boolean) {
   const p:number[]=[], c:number[]=[], weight:number[]=[], indices:number[]=[]
   const first:number[]=[]
   const grass = [0xcba049,0xbb8835,0xe2c466,0xa78d3b,0xd6ac54]
@@ -35,11 +35,11 @@ export function hammocks(plan: SlabPlan, fine: boolean, mobile: boolean) {
     // q across the sling, s along it. The edge cords rise into the
     // knots. A sleeper loads the centre, leaving both lashings still.
     function basket(s:number,q:number,lift:number,shade:number) {
-      const load=1-s*s
-      const width=.028+.194*Math.pow(Math.max(0,load),.77)
-      const rim=q*q*(.074+.009*sin(9*s+id))
-      const skew=.009*load*sin(4*s+id)
-      const y=h+.205*s*s+load*(rim+.006*sin(11*s+q*3+id))
+      const rise=s*s*(.22+.78*s*s), load=1-rise
+      const width=.028+.194*Math.pow(Math.max(0,1-s*s),.77)
+      const rim=q**4*(.046+.005*sin(9*s+id))
+      const skew=.005*load*sin(4*s+id)
+      const y=h+.205*rise+load*(rim+.003*sin(11*s+q*3+id))
       stitch(u+q*width+skew,y+lift,v+side*.68*s,sag*load,shade)
     }
     const offset = (x:number) => .043*sin(1.43*x+id)
@@ -47,13 +47,15 @@ export function hammocks(plan: SlabPlan, fine: boolean, mobile: boolean) {
       const q=(i+.5)*2/warp-1
       ribbon(weft*2,grass[(i+id)%grass.length],(t,b)=>{
         const lift=.009*sin((t*weft+i)*PI)
-        basket(2*t-1,q+(.86*b+offset(t*13))/warp,lift,.91+.056*b+lift*12)
+        const span=.83+.10*cos(4.6*i+id)+.05*sin(11*t+i)
+        basket(2*t-1,q+(span*b+offset(t*13))/warp,lift,.91+.056*b+lift*12)
       })
     }
     for (let j=0;j<weft;j++) {
       ribbon(warp*2,grass[(j*3+id+2)%grass.length],(t,b)=>{
         const lift=-.009*sin((t*warp+j)*PI)
-        basket((j+.5+.38*b+offset(6*t+j))*2/weft-1,2*t-1,lift,.93+.06*b+lift*14)
+        const span=.39+.06*sin(j*8+id)
+        basket((j+.5+span*b+offset(6*t+j))*2/weft-1,2*t-1,lift,.93+.06*b+lift*14)
       })
     }
     for (const sign of [-1,1]) {
@@ -64,23 +66,34 @@ export function hammocks(plan: SlabPlan, fine: boolean, mobile: boolean) {
       })
       const z=v+side*sign*.68
       // Two turns round the rock, the short end pulled under itself.
-      ribbon(fine ? 31 : 15,0xd7b257,(t,b)=>{
-        const a=t*4.67*PI+.29*id
-        stitch(u+.094*cos(a),h+.175+t*.076+.014*b,z+.103*sin(a),0,.89+.15*b)
+      ribbon(fine ? 34 : 15,0xd7b257,(t,b)=>{
+        const a=t*5.12*PI+.29*id
+        stitch(u+.075*cos(a),h+.178+t*.060+.011*b,z+.074*sin(a),0,.86+.20*b)
       })
       for (const bend of [-1,1]) ribbon(5,0xb88b3b,(t,b)=>{
-        stitch(u+.084+.054*t+.01*b,h+.22-.117*t*t,z+.039*bend*t+.009*b,0,1-.28*t)
+        stitch(u+.066+.067*t+.008*b,h+.22-.117*t*t,z+.039*bend*t+.009*b,0,1-.28*t)
+      })
+    }
+    if (fine) for (const s of [-.48,.17,.55]) {
+      const run=.063+.024*sin(8*s+id)
+      ribbon(6,grass[(id+2)%grass.length],(t,b)=>{
+        const r=s+t*.044*cos(id+s)
+        const rise=r*r*(.22+.78*r*r)
+        stitch(u+.028+.194*(1-r*r)**.77+run*t,
+          h+.205*rise+.045*(1-rise)-run*1.36*t*t,
+          v+side*.68*r+b*(.012-.009*t),sag*(1-rise),.93-.12*b)
       })
     }
     // The fresh patches cross the old plait at different angles.
     for (let j=0;j<(fine?3:1);j++) {
       ribbon(fine?10:5,leaf[(id+j)%4],(t,b)=>{
         const width=.026+.22*sin(PI*t)
-        const q=.55+.58*t+b*width
+        const q=.53+.55*t+b*width
         const s=.34+(j===2?-.87:j*.105)+(t-.5)*(.34-.09*id)
         basket(s,q,.019+.026*sin(PI*t)+.054*t*t,1.08-.23*b)
       })
     }
+    yield
   }
   first.push(weight.length)
   const geometry = new T.BufferGeometry()

@@ -65,7 +65,7 @@ const clamp = (x: number) => Math.max(0,Math.min(1,x))
 
 /** A single skin across the broken beds. Each station carries a stack
  * of ledges. The partings dip, die out and resume across a joint. */
-export function sandstone(site: Site, plan: SlabPlan, ground: Ground, fine: boolean, mobile: boolean) {
+export function* sandstoneSteps(site: Site, plan: SlabPlan, ground: Ground, fine: boolean, mobile: boolean) {
   const {outline,deck,ramp,wall,lip,sand} = plan
   const p: number[] = [], c: number[] = [], faces: number[] = []
   const palette = paletteFor(1)
@@ -92,99 +92,191 @@ export function sandstone(site: Site, plan: SlabPlan, ground: Ground, fine: bool
       else faces.push(centre,ring[j],ring[i])
     }
   }
-  // Start just above the gully and go the long way round to its
-  // opposite bank. Keep those two banks parallel back to the saddle.
-  const count = fine ? mobile ? 2 : 3 : 1
-  const edge:{u:number;v:number;s:number;j:number;wash:number;du:number;dv:number}[] = []
-  const n = outline.length, half = ramp.width/2
-  for (let k=0;k<=(n-1)*count;k++) {
-    const i = 1+Math.floor(k/count), t=k%count/count
-    const a=outline[i%n], b=outline[(i+1)%n]
-    const end = k===0 || k===(n-1)*count
-    const u=blend(a.u,b.u,t), v=blend(a.v,b.v,t)
-    const d = Math.hypot(u,v), s=Math.atan2(v,u)
-    const j = Math.pow(.5+.5*sin(13*s+.64*cos(11*s)+seed),12)
-    const shift = end ? 0 : .036*sin(9*s+seed)+.038*sin(21*s)-.076*j
-    const x=u+shift*u/d, z=v+shift*v/d
-    const foot = world(site,x,z)
-    const wash = ground(foot.x,foot.z)-site.y
-    edge.push({u:x,v:z,s,j,wash,du:end?0:u/d,dv:end?0:v/d})
-  }
-  // Heights, undercut in metres, pale mineral content, ambient light.
-  const beds = [
-    [-.57,.04,.18,.51],[-.04,.07,.36,.74],[.06,.105,.72,1],
-    [.12,.023,.17,.68],[.18,.009,.37,.9],[.25,.052,.71,1.07],
-    [.265,-.048,.13,.58],[.30,-.061,.16,.67],[.34,.033,.67,.99],
-    [.375,.049,.88,1.04],[.413,-.012,.36,.8],[.49,.021,.52,.99],
-    [.513,-.051,.27,.6],[.536,-.029,.18,.71],[.553,.036,.78,1],
-    [.58,.05,.69,1],[.606,.004,.29,.69],[.635,.038,.74,.98],
-    [.692,.026,.81,1.06],[.722,-.012,.93,1.04],
+  // Quarries of soft silt retreat between the harder beds. Three
+  // vertical joints take bites out of the highest beds only. Keep the
+  // ramp mouth and the two bed supports on their survey marks.
+  const half=ramp.width/2, mouth=outline[0].u, toe=ramp.foot.u, head=ramp.head.u
+  const mirror=site.seed & 0x10000 ? -1 : 1
+  const count=fine ? mobile ? 3 : 4 : 1
+  const breaks=[
+    {angle:.46, span:.163, loss:.49, height:.52},
+    {angle:-.61, span:.14, loss:.37, height:.38},
+    {angle:1.61, span:.22, loss:.39, height:.59},
   ]
-  let last:number[] = []
-  const skirts:number[][] = []
+  function station(k:number) {
+    const i=1+Math.floor(k/count), t=k%count/count
+    const a=outline[i%outline.length], b=outline[(i+1)%outline.length]
+    const end=k===0 || k===(outline.length-1)*count
+    const u=blend(a.u,b.u,t), v=blend(a.v,b.v,t)
+    const d=Math.hypot(u,v), s=Math.atan2(v,u)
+    const du=end?0:u/d, dv=end?0:v/d
+    const cut=breaks.find(j=>Math.abs(s*mirror-j.angle)<j.span+.07)
+    const shoulder=cut ? (cut.span-Math.abs(s*mirror-cut.angle))*d : -1
+    const split=clamp(1-Math.abs(shoulder)/.105)
+    const loss=cut ? clamp(shoulder*14+.55)*cut.loss : 0
+    const fault=Math.pow(.5+.5*sin(13*s+.64*cos(11*s)+seed),13)
+    const j=Math.max(fault,split)
+    const shift=.037*sin(9*s+seed)+.046*sin(21*s)-.07*j+.11*sin(s*3-1.4)
+    const x=u+shift*du, z=v+shift*dv
+    const foot=world(site,x,z)
+    const wash=ground(foot.x,foot.z)-site.y
+    return {u:x,v:z,s,j,wash,du,dv,loss,cut:cut?.height??0}
+  }
+  const edge=Array.from({length:(outline.length-1)*count+1},(_,k)=>station(k))
+  // Height, projection, mineral content, contact shading. The two
+  // thickest sandstone beds sit on thin, much softer partings.
+  const beds=[
+    [-.57,-.05,.19,.6],[-.08,.07,.35,.78],[.046,.09,.72,.99],
+    [.11,.06,.45,.88],[.135,-.066,.17,.56],[.17,-.06,.28,.59],
+    [.20,.04,.59,.86],[.34,.082,.72,1],[.371,.043,.83,1],
+    [.395,-.051,.28,.67],[.455,-.048,.33,.77],[.499,.057,.7,1],
+    [.514,.034,.87,1],[.531,-.054,.29,.62],[.568,-.008,.5,.84],
+    [.593,.022,.79,1],[.612,-.027,.38,.76],[.684,.024,.72,1],
+    [.713,.006,.78,1],[.723,-.048,.79,1],
+  ]
+  let last:number[]=[]
   for (const [i,[height,step,pale,ao]] of beds.entries()) {
-    if (!fine && ![0,2,6,9,12,15,18,19].includes(i)) continue
-    const ring = edge.map(({u,v,du,dv,s,j,wash}) => {
-      const part = .52+.48*sin(4*s+height*16+seed+sin(7*s))
-      const ripple = sin(7*s+height*3+seed)
-      const scale = Math.max(0,sin(Math.PI*(height+.06)/.79))
-      const dip = scale*(.052*ripple+.025*cos(3*s+height*5)-.022*j)
-      const exposed = .063 + .071*part
-      const drift = wash-.047
-      const cut = Math.min(.4,wash+exposed)
-      const h = i===0 ? Math.min(height,wash-.12) : i===1 ? Math.min(cut-.05,drift) : i===2 ? cut
-        : height+dip*(1-clamp(wash)) + Math.max(0,cut-.06)*(deck-height)/(deck-.06)
-      const swell = step*(.37+.85*part)+.04*ripple*scale-.078*scale*j
-      const sand = 1-clamp((h-wash-exposed)*8)
-      return point(u+du*swell,h,v+dv*swell,pale+.14*ripple,blend(ao,1,.44*(1-part))*(1-.32*j),sand)
+    if (!fine && ![0,2,5,8,9,12,13,15,16,18,19].includes(i)) continue
+    const ring=edge.map(({u,v,du,dv,s,j,wash,loss,cut})=>{
+      const ripple=sin(2.4*u-.76*v+1.1*height+seed)
+      const taper=clamp(1-(height-.5)*4.4)
+      const dip=taper*(.043*ripple+.047*cos(3*s+2*height)-.028*j)
+      const lift=clamp((height-.04)/.67)
+      const roll=.5+.5*sin(4*s+3.2*height+seed+.87*sin(7*s))
+      const h=i===0 ? Math.min(height,wash-.18)
+        : height+dip+(.74*wash+.023*cos(8*s))*(1-lift)
+      const part=.5+.5*sin(u*2.1+v*3.9+height*12+sin(6*s+seed))
+      const ledge=step*(.13+.94*part)
+      const w=clamp((height-cut)*40+.18)
+      const retreat=loss*w
+      const swell=ledge+(.16*roll-.07-.1*j+.017*sin(34*s+height*9))*(1-.68*lift)-retreat
+      const sand=1-clamp((h-wash-.045)*8)
+      return point(u+du*swell,h,v+dv*swell,pale+.13*ripple,
+        (1-(1-ao)*(.32+.68*part))*(1-.44*j),sand)
     })
     if (last.length) strip(last,ring,false)
-    skirts.push(ring)
     last=ring
+    if (i%5===3) yield
   }
-  // Raised toes frame a bed dipping continuously from the crown to the
-  // bank. Fill the two short end faces below the sloping floor.
-  const ends = [0,edge.length-1]
-  const saddle = ramp.head.u/outline[0].u
-  const crown = fine ? [1,.97,.9,.79,saddle,.58,.49,.4,.31,.23,.15,.08] : [1,saddle,.46,.2]
-  const inner:number[][] = [], banks:number[][] = [[],[]]
+
+  // On top, weathering follows the bedding across the rock, including
+  // the curtains of sand trapped in two shallow hollows. Keep the
+  // middle low enough that the raised sand around the grid shows.
+  function surface(x:number,z:number) {
+    const ripple=.0026*sin(8*z-2*x+sin(3*x+seed))+.0014*cos(19*z+4*x+seed)
+    const table=clamp((sand.radius+.12-Math.hypot(x,z))*5)
+    const sink=clamp(1-Math.min((x-1.58)**2*1.24+(z+.32)**2*4,(x+.6)**2*2+(z-1.78)**2*5))
+    return { h:deck+blend(ripple-.016*sink,-.006+ripple*.35,table), grit:Math.max(table,sink) }
+  }
+  const ends=[0,edge.length-1]
+  const saddle=head/mouth
+  const cuts=fine ? [1,.948,.854,.81,.747,saddle] : [1,.85,saddle]
+  const crown=[...cuts,...(fine ? [.575,.46,.356,.26,.154,.077] : [.49,.28,.11])]
+  const inner:number[][]=[], banks:number[][]=[[],[]]
+  const topFirst=p.length/3
   for (const r of crown) {
-    const row = edge.map(({u,v,s,j}) => {
-      const x = u*r, z=blend(half*clamp(Math.abs(v)/half)*Math.sign(v)*clamp(u),v,r)
-      const grain = .5*sin(8*x+6*z+seed)+.29*cos(11*z-3*x)+.21*sin(17*x+9*z)
-      const radius = Math.hypot(x,z)
-      const grit = clamp((sand.radius-radius+.12+.09*grain)*4)
-      const recess = clamp((-x-1.51)*1.4)*clamp(1.45-Math.abs(z))
-      const joint = j*clamp((r-.56+sin(5*s)*.13)*5)
-      return point(x,deck+.007*grain-.013*joint,z,.69+.21*grain,
-        (1-.39*joint-.36*recess)*(1+.059*grain),.18+grit*.8)
+    const row=edge.map(({u,v,du,dv,s,j,loss})=>{
+      const d=Math.hypot(u,v)
+      const turn=clamp((r-.54)/.46)
+      const scale=r-turn*(loss+.071)/d
+      const x=du===0 ? r*u : scale*u
+      const v0=scale*v
+      const z=dv===0 ? Math.sign(v)*half*Math.min(1,r/saddle)
+        : v0+Math.sign(v)*half*Math.max(0,Math.min(r/saddle,1)-scale)*clamp((u-1)*.8)
+      const {h,grit}=surface(x,z)
+      const shade=clamp((-x-1.55)*1.8)*clamp(1.53-Math.abs(z))
+      const joint=j*clamp((r-.87+sin(5*s)*.06)*8)
+      return point(x,h-.013*joint,z,.74+.087*sin(3*z+x+seed),
+        (1-.3*joint-.32*shade),.18+grit*.79)
     })
     strip(last,row,false)
     if (r<=saddle) inner.push([row[ends[1]],row[ends[0]]])
     if (r>=saddle) ends.forEach((end,i)=>banks[i].push(row[end]))
     last=row
   }
-  cap(last,point(0,deck,0,.75,1,1))
+  cap(last,point(0,surface(0,0).h,0,.75,1,1))
   for (let i=1;i<inner.length;i++) strip(inner[i-1],inner[i],false)
-  const slope = (u:number) => deck+(ramp.foot.h-deck)*(u-ramp.head.u)/(ramp.foot.u-ramp.head.u)
-  const toe = ramp.foot.u
-  const line = (x:number) => [-1,1].map(s=>point(x,slope(x),s*half,.78,.96,clamp((x-2.5)*.65)))
-  const mouth = line(outline[0].u), foot=line(toe)
-  strip(foot,mouth,false)
-  strip(mouth,inner[0],false)
-  for (const [i,end] of ends.entries()) {
-    const side = skirts.map(row=>row[end])
-    // Bridge the gully floor to the parallel cut banks.
-    const corner = mouth[1-i]
-    const rim = [side.at(-1)!,...banks[i]]
-    for (let j=1;j<rim.length;j++) {
-      if (i) faces.push(corner,rim[j-1],rim[j])
-      else faces.push(corner,rim[j],rim[j-1])
+  const topLast=p.length/3
+  yield
+
+  // A pair of narrow fissures across the grain. The soft sides taper
+  // away in the sand, leaving the walking surface intact.
+  if (fine) for (const [x,z,du,dv] of [[2.93,1.01,-1.31,.38],[-.77,-2.97,.57,1.43]]) {
+    let prev:number[]=[]
+    for (let k=0;k<=19;k++) {
+      const t=k/19
+      const u=x+t*du, v=z+t*dv+.026*sin(18*t)+.048*sin(8*t+seed)+.011*sin(41*t)
+      const width=.019*(1.04-t)
+      const row=[-1,0,1].map(q=>{
+        const a=u+q*dv*width,b=v-q*du*width
+        return point(a,surface(a,b).h+(q ? .004 : .0015),b,.61,q ? .99 : .41,.1)
+      })
+      if (k) strip(prev,row,false)
+      prev=row
     }
-    const toeBase = point(toe-.03,ramp.foot.h-.22,i ? -half : half,.67,.85,1)
-    if (i) faces.push(foot[0],corner,toeBase,corner,side[0],toeBase)
-    else faces.push(foot[1],toeBase,corner,corner,toeBase,side[0])
   }
+  // A short flight along a split in the bedding. Sand fills the
+  // centres of the steps. Their worn noses stand proud at the sides.
+  const slope=(x:number)=>deck+(ramp.foot.h-deck)*(x-head)/(toe-head)
+  const stations=[...cuts.map(r=>mouth*r).reverse(),...(fine ? [3.29,3.42,3.49,3.61,3.77,toe] : [3.49,toe])]
+  const across=fine ? 6 : 4
+  let flight:number[]=[]
+  let bankRows:number[][]=[]
+  for (const [i,x] of stations.entries()) {
+    const span=(x-head)/(toe-head)
+    const curve=sin(span*tau)*sin(Math.PI*span)
+    const row:number[]=[]
+    const nose=i===0 || x===toe ? 0 : (i%2===0 ? -.023 : .017)
+    for (let j=0;j<=across;j++) {
+      const q=j*2/across-1
+      if (i===0) {
+        const [a,b]=inner[0]
+        row.push(!j ? a : j===across ? b :
+          point(head,blend(p[a*3+1],p[b*3+1],j/across),q*half,.74,1,.24))
+        continue
+      }
+      const h=slope(x)+nose*(.69+.82*q*q)+.017*q*q*sin(span*11+.3)+.007*sin(5*q+12*x)
+      const bend=.067*curve
+      const width=half-.031*sin(Math.PI*span)**2+.017*sin(5*x)
+      const z=q*width+bend
+      const xx=x+.046*q*sin(8*x)*sin(Math.PI*span)
+      row.push(point(xx,h,z,.8,.99+.12*cos(8*q+x),clamp(.29+.73*span+.23*cos(4*q+span))))
+    }
+    if (i) strip(row,flight,false)
+    const layers=fine ? 5 : 2
+    for (const [s,sign] of [1,-1].entries()) {
+      const top=banks[s][cuts.length-1-i]
+      const bottom=row[sign>0 ? across : 0]
+      const wallRow:number[]=[bottom]
+      if (i<cuts.length) {
+        if (i) {
+          for (let j=1;j<layers;j++) {
+            const t=j/layers
+            const z=blend(p[bottom*3+2],p[top*3+2],t)
+            wallRow.push(point(x,blend(p[bottom*3+1],p[top*3+1],t),
+              z+sign*(.035*sin(t*10+1.7*x)+.056*sin(Math.PI*t)),.48+.17*sin(t*10),.77+.19*t))
+          }
+          wallRow.push(top)
+          if (i===1) {
+            for(let j=1;j<=layers;j++) faces.push(bankRows[s][0],wallRow[j-1],wallRow[j])
+          } else strip(bankRows[s],wallRow,false)
+        }
+        bankRows[s]=wallRow
+      }
+      if (x>=mouth) {
+        const q=world(site,x,p[bottom*3+2])
+        const base=point(x,Math.min(slope(x)-.12,ground(q.x,q.z)-site.y-.08),
+          p[bottom*3+2]+sign*(.073+.09*sin(span*4)),.6,.73,.97)
+        const side=[bottom,base]
+        if (x>mouth) strip(bankRows[s],side,false)
+        bankRows[s]=side
+      }
+    }
+    flight=row
+  }
+  // The ramp runs into the sand even on a slightly tilted shore.
+  const under=flight.map(j=>point(toe+.053,ramp.foot.h-.095,p[j*3+2],.54,.94,1))
+  strip(under,flight,false)
 
   // Debris and a sinuous apron of wind-blown sand. Let the foot of
   // the apron run under the terrain instead of leaving a hard joint.
@@ -202,61 +294,112 @@ export function sandstone(site: Site, plan: SlabPlan, ground: Ground, fine: bool
     previous=line
   }
 
-  // Worn outcrops. The flat beds open and pinch out across the face.
-  // The middle keeps its height, the shoulders weather down at the ends.
-  const round = (v:number) => Math.sign(v)*Math.pow(Math.abs(v),.63)
-  function outcrop(u:number,v:number,rx:number,rz:number,bottom:number,high:number,
-    lean:number,kind:'wall'|'ledge'|'spur'|'flake') {
-    const flake = kind==='flake', upright=kind==='wall'
-    const steps = fine ? flake ? 9 : (upright ? 44 : 20) : flake ? 6 : upright ? 24 : 10
-    const key=seed+u*4+v*11
-    const rows = flake ? [[.03,.69,.28],[.29,1,.49],[.79,.91,.71],[.97,.61,.86]]
-      : [[0,.7,.31],[.08,.91,.51],[.26,1,.6],[.3,.87,.23],[.34,.91,.35],[.46,.98,.73],
-         [.58,.84,.37],[.62,.94,.62],[.7,1,.87],[.73,.93,.47],[.79,.95,.66],[.92,.94,.87],[.98,.74,.95],[1,.43,.82]]
+  // Break the face into joint-bounded blocks. A thick heel and a
+  // planed, tilted top keep even the loose slabs recognisably bedded.
+  // The same seam crosses adjoining blocks at different depths.
+  const corners=[[-1,-.51],[-.79,-.91],[-.22,-1],[.65,-.90],[.98,-.54],
+    [.94,.36],[.78,.83],[.21,1],[-.73,.91],[-.97,.64]]
+  function block(u:number,v:number,rx:number,rz:number,lo:number,hi:number,
+    lean:number,tilt:number,turn=0,small=false) {
+    const key=seed+u*6+v*17
+    const cuts=small || !fine ? [[0,.84],[.22,1],[.85,.94],[1,.71]]
+      : [[0,.81],[.11,.98],[.27,1],[.37,.91],[.41,.98],[.76,.94],[.91,.98],[.99,.86],[1,.63]]
     let ring:number[]=[]
-    for (const [i,[f,r,tone]] of rows.entries()) {
-      if (!fine && !flake && ![0,2,6,8,11,13].includes(i)) continue
-      const row:number[]=[]
-      for (let j=0;j<steps;j++) {
-        const a=j/steps*tau, x=round(cos(a)), z=round(sin(a))
-        const joint = Math.pow(.5+.5*sin(7*a+key+.8*cos(3*a)),8)
-        const fold = sin(a*3+key+.6*f)+.48*sin(5*a+key*2-f)
-        const t = r+.057*fold-.12*joint
-        const lowEnd = upright ? .26*Math.pow(Math.abs(z),4)+.06*z : 0
-        const dip = .038*fold-.049*joint-lowEnd
-        const h=blend(bottom,high,f)+(high-bottom)*f*dip
-        row.push(point(u+rx*x*t+lean*(f-.5),h,v+rz*z*t,tone+.091*fold,
-          (.72+.33*tone-.22*joint)*(i<2 ? .76 : 1),flake ? .15 : .075))
-      }
+    const ca=cos(turn), sa=sin(turn)
+    for (const [f,r] of cuts) {
+      const row=corners.map(([a,b],i)=>{
+        const chip=.09*sin(5*i+key)+.046*cos(3*i+key+f)
+        const w=a*(r+chip)*rx, d=b*(r+chip)*rz
+        const h=lo+(hi-lo)*f*(1+tilt*b+.085*a+.033*sin(key+3*i))
+        return point(u+w*ca+d*sa+lean*(f-.5),h,v+d*ca-w*sa,
+          .53+.27*f+.15*cos(2*i+key),.66+.34*f+.086*sin(h*48+key),small ? .23 : .14)
+      })
       if (ring.length) strip(ring,row)
-      else cap(row,point(u-lean*.5,bottom,v,.28,.55),true)
+      else cap(row,point(u-lean*.5,lo,v,.25,.5),true)
       ring=row
     }
-    cap(ring,point(u+lean*.5,high+.011,v,.87,1,.18))
+    cap(ring,point(u+lean*.5,hi+.002,v,.8,.99,.26))
   }
-  const summit = deck+wall.height
-  outcrop(-2.99,0,.25,2.31,deck-.12,summit,-.035,'wall')
-  outcrop(-2.46,.02,.85,lip.half,deck+lip.low,deck+lip.high,-.18,'ledge')
-  // The sling hangs from a narrow boss on each of two projecting
-  // ribs. The low brow leaves the bowler's tail clear below it.
-  for (const bed of plan.beds) for (const end of bed.anchors) {
-    outcrop(-2.57,end.v,.55,.155,end.h-.19,end.h+.016,.12,'spur')
-    outcrop(end.u,end.v,.09,.096,end.h-.109,end.h+.115,.033,'flake')
+  // A fallen block and the canted slices either side of the gully.
+  // Sample the bed at the stone itself, not at the centre of the rock.
+  function rubble(u:number,v:number,rx:number,rz:number,high:number,turn:number) {
+    const q=world(site,u,v), h=ground(q.x,q.z)-site.y
+    block(u,v,rx,rz,h-.075,h+high,.03,.26,turn,true)
+  }
+  for (const cut of breaks) {
+    const a=cut.angle*mirror
+    const q=edge.reduce((best,item)=>Math.abs(item.s-a)<Math.abs(best.s-a) ? item : best)
+    rubble(q.u+.28*q.du,q.v+.28*q.dv,.25,.39,.28,a*.43)
+    rubble(q.u+.32*q.du-.29*q.dv,q.v+.32*q.dv+.29*q.du,.22,.13,.15,a)
   }
   for (const s of [-1,1]) {
-    outcrop(-2.88,s*2.06,.22,.35,deck-.065,deck+.91,.02,'wall')
-    outcrop(3.21,s*.53,.28,.204,-.25,deck-.13,.09,'spur')
-    outcrop(3.49,s*.52,.21,.17,-.29,slope(3.49)+.103,.08,'flake')
-    for (let k=0;k<(fine?9:4);k++) {
+    const x=s>0 ? 3.13 : 3.19
+    block(x,s*.67,.32,.36,-.43,s>0 ? .55 : .42,-.17,s*.27,s*.06)
+    block(x+.22,s*.56,.23,.26,-.44,slope(x+.22)+.135,-.09,s*.21,s*.19)
+    rubble(x+.45,s*.45,.24,.14,.11,.24)
+    for (let k=0;k<(fine?6:2);k++) {
       const q=edge[(k*7+3+(s+1)*8)*count%edge.length]
-      const r=.081+.076*sin(seed+k*2.3+s)
-      outcrop(q.u+.125*q.du,q.v+.125*q.dv,r,r*.85,q.wash-.06,q.wash+r*.92,.018,'flake')
+      const r=.093+.052*sin(seed+k*2.3+s)
+      rubble(q.u+.125*q.du,q.v+.125*q.dv,r*1.49,r*.74,r*.79,s*k)
     }
   }
-  const mesh = new T.BufferGeometry()
+  yield
+
+  // A broken spine, notched at its joints and eroded down at both
+  // ends. The forward ribs taper into it behind the bed lashings.
+  const summit=deck+wall.height
+  block(-3.02,-.13,.31,1.95,deck-.17,summit-.16,-.06,-.12)
+  block(-2.97,.24,.26,1.08,deck+.59,summit-.04,.05,.067,.06)
+  for (const s of [-1,1]) {
+    block(-2.92,s*1.57,.27,.7,deck-.09,summit-.25+.08*s,.04,-s*.17,-s*.05)
+    block(-2.86,s*2.16,.32,.48,deck-.12,summit-.48,-.08,-s*.19,.09*s)
+    // The outer rib supports both tips. Its shoulder stays behind
+    // the lashings to leave the sling open to the pond.
+    block(-2.68,s*2.31,.34,.28,deck-.095,summit-.29,.19,-s*.14,-.13*s)
+    block(-2.71,s*.987,.31,.245,deck-.09,summit-.22,.11,.04*s,-s*.17)
+  }
+  // A hard bed resists erosion above the four noon seats.
+  block(-2.4,0,.786,lip.half,deck+lip.low,deck+lip.high,-.14,.071,.017)
+  block(-2.51,-.14,.69,.89,deck+lip.high-.14,deck+lip.high+.11,-.21,-.137,.078)
+  yield
+  // The ties bite into a narrow waist at each split end of the shelf.
+  for (const bed of plan.beds) {
+    for (const {u,h,v} of bed.anchors) {
+      const sign=Math.sign(v)
+      block(u-.42,v,.49,.165,h-.305,h-.024,.176,-sign*.16,-sign*.034)
+      let last:number[]=[]
+      const rows=[[-.22,.155],[-.09,.119],[-.047,.081],[-.028,.069],
+        [.029,.067],[.053,.09],[.087,.082],[.114,.048]]
+      for (const [dy,r] of rows) {
+        const row=corners.map(([a,b])=>{
+          const run=dy<-.04 ? (dy+.04)*1.32 : 0
+          const cut=clamp((dy-.03)*13)
+          return point(u+run+r*a+cut*.043,h+dy+cut*(.039*b*sign+.023*a),
+            v+r*b,.64+.18*a+.12*b,dy<-.06 ? .79 : .94,.13)
+        })
+        if (last.length) strip(last,row)
+        else cap(row,point(u-.24,h+dy,v,.4,.73),true)
+        last=row
+      }
+      cap(last,point(u+.042,h+.119,v,.74,1,.24))
+    }
+    yield
+  }
+  const mesh=new T.BufferGeometry()
   mesh.setAttribute('position',new T.Float32BufferAttribute(p,3))
   mesh.setAttribute('color',new T.Float32BufferAttribute(c,3))
   mesh.setIndex(faces)
+  yield
   mesh.computeVertexNormals()
+  // Long narrow triangles meet at the centre of the deck. Sample
+  // their shading normal across the bedding, independent of the fan.
+  const normal=mesh.getAttribute('normal')
+  for (let i=topFirst+edge.length;i<topLast;i++) {
+    const x=p[i*3],z=p[i*3+2]
+    const a=surface(x-.02,z).h-surface(x+.02,z).h
+    const b=surface(x,z-.02).h-surface(x,z+.02).h
+    const norm=1/Math.hypot(a,.04,b)
+    normal.setXYZ(i,a*norm,.04*norm,b*norm)
+  }
   return mesh
 }
