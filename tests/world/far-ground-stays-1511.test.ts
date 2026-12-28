@@ -41,6 +41,8 @@ it('draws the far ground it has until the pieces of another level are here, and 
     await answer(asked[1])
     expect([shown(), asked.length], 'a late answer').toEqual([before, 2])
     params.set(rtinFinest.def.id, 4); shown(); await answer(asked[2])
+    // Paused here, the next picture still has all of it: nothing moves before the game goes on.
+    expect([pieces().filter(m => m.visible), rtinDrawn.ready, rtinDrawn.finest], 'paused').toEqual([before, true, 2])
     expect([shown().length > 0, rtinDrawn.finest]).toEqual([true, 4])
     expect(pieces().filter(m => before.includes(m) || m.name === 'terrain-rtin-2m'), 'left over').toEqual([])
   } finally { far.dispose(); material.dispose() }

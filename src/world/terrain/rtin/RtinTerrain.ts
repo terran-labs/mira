@@ -98,6 +98,11 @@ export class RtinTerrain implements System {
   private requested = 0
   /** The finest level of the chunks that stand. */
   private builtFinest = 0
+  /**
+   * Another level's pieces, come from the worker between two frames. `update` puts them up and picks which of them show:
+   * a game paused before that keeps what stands, where new pieces nobody had picked from left the horizon bare.
+   */
+  private arrived: { generation: number; putUp: () => void } | null = null
   /** Chunks the terrain worker built with the world's heights (ProceduralTerrain.prepare), for rebuild. */
   private offered: { build: RtinBuild; finest: number; data: unknown } | null = null
   private readonly frustum = new THREE.Frustum()
@@ -198,8 +203,10 @@ export class RtinTerrain implements System {
     const started = performance.now()
     void requestRtin(worker, `rtin:${generation}`, data, levels, holes).then(build => {
       if (generation !== this.generation || this.disposed) return
-      if (build) swap(build, true, performance.now() - started)
-      else swap(buildRtinChunks(data, levels, holes), false)
+      const waited = performance.now() - started
+      const putUp = () => build ? swap(build, true, waited) : swap(buildRtinChunks(data, levels, holes), false)
+      if (this.built) this.arrived = { generation, putUp }
+      else putUp()
     })
   }
 
@@ -293,6 +300,9 @@ export class RtinTerrain implements System {
       // Back to what stands before the others came: those are not wanted any more.
       else { this.generation++; this.requested = finest }
     }
+    const arrived = this.arrived
+    this.arrived = null
+    if (arrived?.generation === this.generation) arrived.putUp()
     this.group.visible = on && this.built
     rtinDrawn.ready = this.group.visible
     if (!this.group.visible || !this.camera) {
