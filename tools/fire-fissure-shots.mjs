@@ -38,7 +38,7 @@ const seeds = flag('seeds', '333581,805284').split(',').map(Number)
 const sizes = flag('sizes', 'desktop').split(',')
 const hours = flag('hours', '22.97,12').split(',').map(Number)
 const countOnly = process.argv.includes('--count-only')
-const poses = flag('poses', 'owner,lip,foot,grand,far,near,above,steep').split(',')
+const poses = flag('poses', 'owner,lip,foot,cliff,steep,grand,far,near,above').split(',')
 const overrides = flag('set', '').split(',').filter(Boolean).map((pair) => pair.split(':'))
 await mkdir(out, { recursive: true })
 setTimeout(() => { console.log('fire-fissure-shots: deadline reached, giving up'); process.exit(2) }, 25 * 60 * 1000).unref()
@@ -56,7 +56,7 @@ async function prepare(seed) {
   const lengthOf = (l) => { let sum = 0; for (let i = 0; i + 4 < l.points.length; i += 4) sum += Math.hypot(l.points[i + 4] - l.points[i], l.points[i + 6] - l.points[i + 2]); return sum }
   const per = f.mountains.map((m, mi) => f.lines.filter((l) => l.mountain === mi).reduce((sum, l) => sum + lengthOf(l), 0))
   const mi = per.indexOf(Math.max(...per)), m = f.mountains[mi]
-  const found = { owner: null, grand: null, lip: null, foot: null, far: null, near: null, above: null, steep: null, join: null, end: null }
+  const found = { owner: null, grand: null, lip: null, foot: null, far: null, near: null, above: null, steep: null, cliff: null, join: null, end: null }
   {
     // The closest a player comes: on the plain where a great fissure comes down. On the owner's world the one in
     // the middle of his view; elsewhere the hottest. `lip` stands 9 m off its lowest wide place and looks across
@@ -159,6 +159,22 @@ async function prepare(seed) {
     if (!wall || score > wall.score) wall = { score, x, y: l.points[i + 1], z, slope: +slope.toFixed(2), along: +along.toFixed(2) }
   }
   if (wall) found.steep = { ...close(wall.x, wall.y, wall.z), wall: [wall.slope, wall.along] }
+  // On the owner's world the cliff where the field reads a line least well (119, -334, run 1228-033700): `steep` close
+  // on that place, and `cliff` the whole line from beyond its foot, to see whether it fades and returns on the way up.
+  if (seed === 333581) {
+    let near = null
+    for (const l of f.lines) for (let i = 0; i < l.points.length; i += 4) {
+      const d = Math.hypot(l.points[i] - 120, l.points[i + 2] + 333)
+      if (!near || d < near.d) near = { d, l, i }
+    }
+    if (near && near.d < 20) {
+      const q = near.l.points, last = q.length - 4, top = q[1] > q[last + 1] ? 0 : last, foot = last - top
+      found.steep = { ...close(q[near.i], q[near.i + 1], q[near.i + 2]), wall: 'the gap place' }
+      const ox = q[foot] - q[top], oz = q[foot + 2] - q[top + 2], ol = Math.hypot(ox, oz) || 1
+      const cx = q[foot] + ox / ol * 30, cz = q[foot + 2] + oz / ol * 30
+      found.cliff = { car: found.far?.car ?? [cx, t.heightAt(cx, cz), cz], yaw: found.far?.yaw ?? 0, camera: [cx, Math.max(t.heightAt(cx, cz), q[foot + 1]) + 3, cz], look: [(q[top] + q[foot]) / 2, (q[top + 1] + q[foot + 1]) / 2, (q[top + 2] + q[foot + 2]) / 2], fov: 60, stay: true, subject: [+q[top + 1].toFixed(1), +q[foot + 1].toFixed(1), +(ol).toFixed(1)] }
+    }
+  }
   const joined = f.lines.find((l, i) => l.joins >= 0 && f.lines[l.joins].parent !== i) // not the place where one stream changes sheet
   if (joined) { const p = joined.points, i = p.length - 4; found.join = close(p[i], p[i + 1], p[i + 2]) }
   let tip = null
@@ -249,7 +265,7 @@ try {
       if (!proto) return
       const make = proto.createShaderModule
       proto.createShaderModule = function (d) {
-        if (typeof d?.code === 'string') window.shaderTexts.push({ bytes: d.code.length, stage: d.code.includes('@fragment') ? 'fragment' : d.code.includes('@vertex') ? 'vertex' : 'other', fissures: d.code.includes('Lava bank') })
+        if (typeof d?.code === 'string') window.shaderTexts.push({ bytes: d.code.length, stage: d.code.includes('@fragment') ? 'fragment' : d.code.includes('@vertex') ? 'vertex' : 'other', fissures: d.code.includes('Lava bank'), label: String(d.label ?? '') })
         return make.call(this, d)
       }
     })
@@ -271,7 +287,7 @@ try {
       await ticks(page, 60)
       row.shaders = await page.evaluate(() => {
         const all = window.shaderTexts ?? []
-        return { modules: all.length, bytes: all.reduce((sum, m) => sum + m.bytes, 0), largest: [...all].sort((a, b) => b.bytes - a.bytes).slice(0, 8).map((m) => `${m.stage} ${m.bytes}`) }
+        return { modules: all.length, bytes: all.reduce((sum, m) => sum + m.bytes, 0), largest: [...all].sort((a, b) => b.bytes - a.bytes).slice(0, 8).map((m) => `${m.stage} ${m.bytes}`), list: all.map((m) => `${m.stage} ${m.bytes} ${m.label}`).sort() }
       })
       if (countOnly) throw new Error('counted')
       const made = await page.evaluate(prepare, seed)
@@ -312,7 +328,7 @@ try {
   await browser.close()
 }
 for (const r of report) {
-  console.log(`${r.seed} ${r.size} gfx ${r.gfx} ${r.profile} ${r.backend} world ${JSON.stringify(r.world)} shaders ${JSON.stringify(r.shaders)} traced ${JSON.stringify(r.traced)} drawn ${JSON.stringify(r.drawn)} frames ${r.frames.length} errors ${r.errors.length}`)
+  console.log(`${r.seed} ${r.size} gfx ${r.gfx} ${r.profile} ${r.backend} world ${JSON.stringify(r.world)} shaders ${JSON.stringify({ ...r.shaders, list: undefined })} traced ${JSON.stringify(r.traced)} drawn ${JSON.stringify(r.drawn)} frames ${r.frames.length} errors ${r.errors.length}`)
   for (const e of r.errors.slice(0, 8)) console.log(`  ${e}`)
 }
 const failed = report.some((r) => r.errors.length || (!countOnly && !r.frames.length))

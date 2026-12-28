@@ -12,6 +12,7 @@ import {
   buildFireFissures, fissureAt, fissureHalfWidth, segmentsCross, type FireFissures, type FissureLine,
 } from '../../src/world/terrain/fireFissures'
 import { wrapDelta } from '../../src/world/terrain/landforms'
+import { HeightSampler } from '../../src/world/terrain/sampler'
 
 /** The owner's world of 27 December, and the two others every Fire study is judged on. */
 const SEEDS = [333581, 805284, 982014]
@@ -212,7 +213,7 @@ describe("Fire's fissures", () => {
     // each hot place on a traced line, the drawn line must exist (the read falls to nothing within
     // 1.5 m) and two metres from it the read must be about two metres.
     for (const seed of SEEDS) {
-      const f = fissures(seed), read = { distance: 0, heat: 0 }
+      const f = fissures(seed), read = { distance: 0, heat: 0 }, ground = new HeightSampler(worlds.get(seed)!)
       let checked = 0, walls = 0, gaps = 0, worstShift = 0, worstOff = 0, uneven = 0, faint = 0
       for (const l of f.lines) {
         const p = l.points
@@ -233,7 +234,7 @@ describe("Fire's fissures", () => {
             // On a wall (steeper than 40 degrees) 8 m of the map are 10 to 30 m of rock, more than the field can hold of a
             // crack's swelling: there the ground takes only the line's place from it and makes course and width from the
             // height (volcanicRifts.ts), wandering up to 2 m. So there the line must be found, and that is all.
-            const steep = Math.abs(p[s + 5] - p[s + 1]) / el >= 0.84
+            const steep = Math.hypot(ground.heightAt(mx + 2, mz) - ground.heightAt(mx - 2, mz), ground.heightAt(mx, mz + 2) - ground.heightAt(mx, mz - 2)) / 4 >= 0.84
             if (steep) walls++
             if (steep ? least > 2 : least > 0.6 * fissureHalfWidth(read.heat)) { gaps++; if (gaps <= 6) console.log(`  gap: seed ${seed} ${l.stream ? 'stream' : 'segment'} at ${mx.toFixed(0)}, ${mz.toFixed(0)} heat ${heat.toFixed(2)}: least ${least.toFixed(2)} m, half width ${fissureHalfWidth(read.heat).toFixed(2)} m`) }
             worstShift = Math.max(worstShift, Math.abs(at))

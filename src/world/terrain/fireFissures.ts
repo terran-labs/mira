@@ -508,8 +508,9 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
         const beside = !branch && s > 18 && other(x, z)
         if (beside) {
           const left = other(x + 20 * Math.cos(th + 1.3), z + 20 * Math.sin(th + 1.3)), right = other(x + 20 * Math.cos(th - 1.3), z + 20 * Math.sin(th - 1.3))
-          th += left && !right ? -0.3 : right && !left ? 0.3 : 0
-          if (++crowded > 8 && face && h(x, z) < (h(face.top.x, face.top.z) + face.low) / 2) { why = 'another fissure'; break }
+          // A turn off along the wall, not round in a ring: after four steps of it (some 70 degrees) it goes straight.
+          if (crowded < 4) th += left && !right ? -0.3 : right && !left ? 0.3 : 0
+          if (++crowded > 8 && (!face || h(x, z) < (h(face.top.x, face.top.z) + face.low) / 2)) { why = 'another fissure'; break }
         } else crowded = 0
         if (slope > 0.05 && !beside) {
           const d = Math.atan2(-gz, -gx) - th
@@ -559,10 +560,14 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
           // A lens, closed at both ends; a branch leaves its parent open and no hotter than it is there.
           const lens = root ? Math.pow(Math.cos(Math.PI / 2 * t), 0.7) : Math.pow(Math.sin(Math.PI * t), 0.45)
           const heat = root ? Math.min(root.heat, peak) * lens * (t < 0.2 ? 1 : swell(s * TUNE.step)) : peak * lens * swell(s * TUNE.step)
+          // A stretch set aside by more than its run's bend radius folds back on itself there, a knot of points a
+          // metre apart: a point is kept only if it goes on along the run from the one before.
+          const prev = pts[pts.length - 1]
+          if (prev && ((px - prev.x) * (b.x - a.x) + (pz - prev.z) * (b.z - a.z)) / tl < tl * 0.175) continue
           pts.push({ x: px, z: pz, y: h(px, pz), heat })
         }
         const index = lines.length
-        let ok = pts.every(p => neighbour(p.x, p.z, 2.5, line => lines[line].family === fam, sheet) < 0)
+        let ok = pts.length >= 4 && pts.every(p => neighbour(p.x, p.z, 2.5, line => lines[line].family === fam, sheet) < 0)
         for (let s = 0; ok && s + 1 < pts.length; s++) ok = !crosses(pts[s].x, pts[s].z, pts[s + 1].x, pts[s + 1].z, index)
         if (ok) {
           lay({ kind: 'crack', stream: false, sheet, mountain: mi, family: fam, parent: root ? root.parent : -1, joins: -1, points: new Float32Array(0) }, pts)
@@ -722,20 +727,35 @@ function rasterise(lines: readonly FissureLine[], n: number, size: number, sheet
     if (line.sheet !== sheet) continue
     const sign = line.kind === 'flow' ? -1 : 1
     const p = line.points
-    for (let s = 0; s + 4 < p.length; s += 4) {
-      const ax = p[s], az = p[s + 2], ex = p[s + 4] - ax, ez = p[s + 6] - az, len2 = ex * ex + ez * ez
+    // On a cliff the points lie a metre apart on the map, and each would visit over a hundred texels of 8 m. Points
+    // are passed over while the straight piece in their place stays within 0.1 m and 0.03 of heat of each of them.
+    for (let s = 0, e = 4; s + 4 < p.length; s = e, e = s + 4) {
+      const ax = p[s], az = p[s + 2]
+      for (let next = e + 4; next < p.length; next += 4) {
+        const cx = p[next] - ax, cz = p[next + 2] - az, c2 = cx * cx + cz * cz
+        if (c2 > cell * cell || c2 === 0) break
+        let fits = true
+        for (let m = s + 4; m < next && fits; m += 4) {
+          const mx = p[m] - ax, mz = p[m + 2] - az, t = (mx * cx + mz * cz) / c2
+          fits = t > 0 && t < 1 && Math.abs(mx * cz - mz * cx) < 0.1 * Math.sqrt(c2) && Math.abs(p[s + 3] + (p[next + 3] - p[s + 3]) * t - p[m + 3]) < 0.03
+        }
+        if (!fits) break
+        e = next
+      }
+      const ex = p[e] - ax, ez = p[e + 2] - az, len2 = ex * ex + ez * ez
       const i0 = Math.floor((ax + Math.min(0, ex) - reach + half) / cell - 0.5), i1 = Math.ceil((ax + Math.max(0, ex) + reach + half) / cell - 0.5)
       const j0 = Math.floor((az + Math.min(0, ez) - reach + half) / cell - 0.5), j1 = Math.ceil((az + Math.max(0, ez) + reach + half) / cell - 0.5)
       for (let jj = j0; jj <= j1; jj++) for (let ii = i0; ii <= i1; ii++) {
         // Texel centres in the segment's own frame, so a line across the tile's edge is one line.
         const px = -half + (ii + 0.5) * cell - ax, pz = -half + (jj + 0.5) * cell - az
         const t = len2 > 0 ? clamp((px * ex + pz * ez) / len2, 0, 1) : 0
-        const vx = ex * t - px, vz = ez * t - pz, d = Math.hypot(vx, vz)
+        const vx = ex * t - px, vz = ez * t - pz, d2 = vx * vx + vz * vz
         const k = (wrapIdx(jj) * n + wrapIdx(ii)) * 4
-        if (d >= field[k + 3]) continue
+        if (d2 >= field[k + 3] * field[k + 3]) continue
+        const d = Math.sqrt(d2)
         field[k] = vx; field[k + 1] = vz
         // Full heat near the line, none at the edge of what the field knows, so the read is smooth there.
-        field[k + 2] = sign * (p[s + 3] + (p[s + 7] - p[s + 3]) * t) * (1 - smooth(reach - 2 * cell, reach - cell, d))
+        field[k + 2] = sign * (p[s + 3] + (p[e + 3] - p[s + 3]) * t) * (1 - smooth(reach - 2 * cell, reach - cell, d))
         field[k + 3] = d
       }
     }
