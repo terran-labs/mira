@@ -3447,6 +3447,7 @@ export class Galaxy {
   /** For tests: true while returnHome's ease runs. */
   get returningHome(): boolean { return this.returnTo !== null && !this.returnTo.framing }
   home(fadeDive = false): void { this.handled = performance.now(); this.wake = 2; this.chosen = -1
+    this.drawAgain()
     this.finishDivePresentation(false)
     this.finishAscend()
     // Back in the lobby with the name gone (a choice cancelled, or the reverse flight out of a
@@ -3474,6 +3475,7 @@ export class Galaxy {
   }
   /** True after the full atmospheric frame has had a chance to paint. A cancelled flight never grants entry. */
   descend(id: string, quick = false): Promise<boolean> {
+    this.drawAgain()
     this.finishDivePresentation(false)
     const targetWorld = this.options.worlds.find(w => w.id === id)
     if (!this.active || !this.live || !targetWorld) return Promise.resolve(false)
@@ -3487,6 +3489,28 @@ export class Galaxy {
     this.flightDone = false
     this.flight = { start: this.present.now, duration: quick ? 1700 : 2400, from: [...this.target], reach: this.reach, yaw: this.yaw, pitch: this.pitch, last: this.reach, at: this.present.now }
     return new Promise(resolve => { this.divePresentation = { resolve } })
+  }
+  /** Faded out over the game, by the shell: nothing of the galaxy is on screen until home() or the next flight. */
+  private unseen = false
+  /** Whether a frame drawn now could be seen. */
+  private get drawn(): boolean { return this.active && !document.hidden && !this.unseen }
+  /**
+   * The shell has faded the galaxy out completely over the world it flew down to (Shell.descent). It
+   * stays whole, ready for home() if the fall is interrupted, but it is no longer drawn: it used to be
+   * drawn unseen until the player had the controls (#904).
+   */
+  restUnseen(): void {
+    if (!this.active || !this.diving) return
+    this.unseen = true
+    cancelAnimationFrame(this.frame)
+  }
+  /** Back on the next frame, from now: the clocks do not make up the time it was not drawn. */
+  private drawAgain(): void {
+    if (!this.unseen) return
+    this.unseen = false; this.last = -Infinity
+    this.present.resume(performance.now())
+    // Not at once: the caller is still setting the view that frame shows. Hidden, the page draws on return.
+    if (this.drawn) { cancelAnimationFrame(this.frame); this.frame = requestAnimationFrame(this.loop) }
   }
   /** A skip still draws the last frame before the shell can prepare the world. */
   skipDescent(): void {
@@ -3525,6 +3549,7 @@ export class Galaxy {
    * to the whole view at the resting tilt, and lets go there. `done` resolves when it has.
    */
   ascend(id: string, quick = false, look?: Pick<LobbyLook, 'air' | 'airDepth'>): { launch(): void; done: Promise<void> } {
+    this.drawAgain()
     this.finishDivePresentation(false)
     this.finishAscend()
     const index = this.options.worlds.findIndex(world => world.id === id)
@@ -4349,7 +4374,7 @@ export class Galaxy {
   /** One animation frame; `force` draws it even inside the frame budget (a resize, see the constructor). */
   private loop = (now: number, force = false, snapBannerFit = false): void => {
     this.syncPresence()
-    if (!this.active || document.hidden) return
+    if (!this.drawn) return
     this.frame = requestAnimationFrame(this.loop)
     const policy = this.options.quality?.()
     if (policy) setQualityFloor(policy.ladderFloor)

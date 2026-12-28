@@ -2550,6 +2550,10 @@ export class Shell implements System {
       if (game) { game.style.transition = 'none'; game.style.filter = skip ? 'none' : 'blur(12px) brightness(1.3)' }
       this.overlay.style.transition = `opacity ${skip ? 0.2 : 0.6}s ease-out`
       if (this.started && recordStartupReveal()) markShaderReveal()
+      // Faded out, the galaxy is drawn for nobody (#904). Its own event, not a time: a slow frame moves the fade.
+      this.overlay.addEventListener('transitionend', event => {
+        if (event.target === this.overlay && event.propertyName === 'opacity') galaxy.restUnseen()
+      }, { signal: skipping.signal })
       this.overlay.style.opacity = '0'
       await frame()
       if (game && !skip) { game.style.transition = `filter ${(length * 0.7 / 1000).toFixed(2)}s cubic-bezier(.1,.6,.3,1)`; game.style.filter = 'none' }
