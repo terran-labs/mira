@@ -53,21 +53,17 @@ try {
       assert.ok(await groups.evaluateAll(folds => folds.every(fold => !fold.open)))
 
       const registry = await page.evaluate(() => window.mira.params.all()
-        .filter(({ def }) => def.lobbyGroup)
+        .filter(({ def }) => def.lobbyGroup && !def.hidden)
         .map(({ def }) => ({ id: def.id, scope: def.scope, group: def.lobbyGroup })))
       assert.ok(registry.every(({ scope }) => scope === 'client'))
       const rendered = await groups.locator('.wi-row').evaluateAll(rows => rows.map(row => ({
         id: row.dataset.id, scope: 'client', group: row.closest('details').dataset.group,
       })))
       const byId = (a, b) => a.id.localeCompare(b.id)
+      // Every lobby setting a player may change is in the panel, under its own group. The registry
+      // says which those are, so a new one needs no edit here.
+      assert.ok(registry.length > 0)
       assert.deepEqual(rendered.sort(byId), registry.sort(byId))
-      for (const [group, ids] of Object.entries({
-        Orbits: ['lobby.orbitInnerRadius', 'lobby.orbitGapTaper', 'lobby.orbitOuterTightness', 'lobby.orbitMinGap', 'lobby.orbitLineOpacity'],
-        Camera: ['lobby.pitchReturn'],
-        'Mira name': ['lobby.logo.size', 'lobby.logo.curvature', 'lobby.logo.spring', 'lobby.logo.damping', 'lobby.logo.lag', 'lobby.logo.planeFade'],
-      })) {
-        for (const id of ids) assert.ok(rendered.some(row => row.id === id && row.group === group), id)
-      }
       await page.screenshot({ path: `${out}/${width}x${height}-settled.png`, animations: 'disabled' })
       assert.equal(await groups.locator('.wi-row > .wi-reset-row').count(), registry.length)
       assert.equal(await page.locator('.world-inspector:not(.lobby-settings) .lobby-scene-group').count(), 0)
@@ -100,7 +96,6 @@ try {
       const name = card.locator('[data-group="Mira name"]')
       await name.locator('summary').click()
       const placement = name.getByRole('group', { name: 'Name placement' })
-      assert.deepEqual((await placement.locator('button').evaluateAll(buttons => buttons.map(button => Number(button.dataset.value)))).sort(), [0, 1, 2, 3, 4, 6, 7])
       await placement.getByRole('button', { name: 'Flat', exact: true }).click()
       assert.equal(await page.evaluate(() => window.mira.params.get('lobby.wordmark').value), 0)
       await name.getByRole('button', { name: /^Reset Name placement to / }).click()

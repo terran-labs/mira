@@ -1407,7 +1407,7 @@ export class ChaseCamera implements System {
     if (eased && !calm) {
       // From where the lens stands, as low as it stands: the floor of the ease rises with it (`update`).
       const low = Math.max(0, camera.position.y - surfaceHeight(this.terrain, camera.position.x, camera.position.z))
-      this.blend = { from: camera.position.clone(), turn: camera.quaternion.clone(), fov: camera.fov, time: 0, length: LINK_POSE_EASE, own, low }
+      this.blend = { from: camera.position.clone(), turn: camera.quaternion.clone(), fov: camera.fov, time: 0, length: LINK_POSE_EASE, own, linkClearance: low }
     } else {
       this.blend = null
       camera.position.copy(own.position); camera.quaternion.copy(own.turn); camera.fov = own.fov
@@ -2241,7 +2241,7 @@ export class ChaseCamera implements System {
   private blend: {
     from: THREE.Vector3; turn: THREE.Quaternion; fov: number; time: number; length: number; own: { position: THREE.Vector3; turn: THREE.Quaternion; fov: number } | null
     /** How far over the ground the blend starts, metres, when that is lower than the camera's own clearance: out of a link's lens beside a small animal. */
-    low?: number
+    linkClearance?: number
   } | null = null
 
   /**
@@ -2329,6 +2329,7 @@ export class ChaseCamera implements System {
   update(dt: number, alpha = 1): void {
     // Whose seat the lens is in, null for none: `follow` says so again each frame it is in one.
     this.game.camera.userData.seat = null
+    this.game.camera.userData.animalLens = false
     // A scripted path (issue 535 / 619) owns the camera outright while it plays.
     if (this.path && this.applyPath(alpha)) return
     const safeDt = Number.isFinite(dt) ? clamp(dt, 0, 0.25) : 0
@@ -2370,6 +2371,9 @@ export class ChaseCamera implements System {
     // under a shot, such as the fall into a world, and the blend out of that shot ends at it: the picture never goes to the
     // vehicle first and then jumps to the animal.
     const pose = this.linkPose
+    // Nearby speech stays at the vehicle through the ease back from the animal.
+    const animalLens = !!pose || this.blend?.linkClearance !== undefined
+    camera.userData.animalLens = animalLens
     if (pose) {
       if (this.cinematic) pose.own = null
       else if (!this.blend) {
@@ -2395,7 +2399,7 @@ export class ChaseCamera implements System {
     }
     blend.time += safeDt
     const t = clamp(blend.time / blend.length, 0, 1), w = t * t * (3 - 2 * t)
-    const low = blend.low === undefined ? camClearance.value : Math.min(blend.low, camClearance.value)
+    const low = blend.linkClearance === undefined ? camClearance.value : Math.min(blend.linkClearance, camClearance.value)
     let end = blend.own.position, turned = blend.own.turn, rest = camClearance.value
     if (pose) {
       if (pose.own) { pose.own.position.copy(end); pose.own.turn.copy(turned); pose.own.fov = blend.own.fov }
@@ -2411,7 +2415,7 @@ export class ChaseCamera implements System {
     camera.position.y = Math.max(camera.position.y, surfaceHeight(this.terrain, camera.position.x, camera.position.z) + floor)
     camera.quaternion.slerpQuaternions(blend.turn, turned, w)
     // And the near plane stays as near as the lens had it until the ease is done, or it would cut the ground beside the animal.
-    if (blend.low !== undefined || pose) { camera.near = Math.min(camera.near, pose?.near ?? LINK_POSE_NEAR); this.lastProjNear = Number.NaN }
+    if (animalLens) { camera.near = Math.min(camera.near, pose?.near ?? LINK_POSE_NEAR); this.lastProjNear = Number.NaN }
     camera.fov = THREE.MathUtils.lerp(blend.fov, blend.own.fov, w); camera.updateProjectionMatrix()
     if (t >= 1) this.blend = null
   }
