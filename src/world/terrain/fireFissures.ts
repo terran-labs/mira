@@ -359,17 +359,23 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
       const dx = Math.cos(a * TAU / 16), dz = Math.sin(a * TAU / 16)
       let sum = 0
       for (const r of [30, 60, 90, 130]) sum += h(m.x + dx * r, m.z + dz * r)
-      return { a: a * TAU / 16, score: sum / 4 + next() * m.rise * 0.12 }
+      // And how far the ground falls that way: a face, where a ridge and a col fall little.
+      const fall = h(m.x + dx * 30, m.z + dz * 30) - h(m.x + dx * (30 + m.radius * 0.6), m.z + dz * (30 + m.radius * 0.6))
+      return { a: a * TAU / 16, score: sum / 4 + next() * m.rise * 0.12, fall: fall + next() * m.rise * 0.1 }
     }).sort((p, q) => q.score - p.score)
+    const faces = [...shoulders].sort((p, q) => q.fall - p.fall)
+    const apart = (a: number, b: number): number => Math.abs(a - b - TAU * Math.round((a - b) / TAU))
     // A grand mountain carries a few great ones, each on a side of its own, so that most of it is still black.
     const count = Math.max(1, Math.floor(between(TUNE.fissures, grandness) + next() * 0.8))
     let turn = 0
     for (let k = 0; k < count; k++) {
       // Down a flank, where it faces the country below, or along the crest of a high shoulder.
       const flank = next() < TUNE.flank
-      const first = shoulders[flank ? 3 + Math.floor(next() * 13) : Math.floor(next() * 3)].a
-      const heading = k === 0 ? first : turn + TAU / count + (next() - 0.5) * 0.6
-      turn = heading
+      // The first takes one of the steepest faces (or highest shoulders); each other the steepest face in its own part of the round.
+      const first = flank ? faces[Math.floor(next() * 4)].a : shoulders[Math.floor(next() * 3)].a
+      const aim = turn + TAU / count + (next() - 0.5) * 0.6
+      const heading = k === 0 ? first : flank ? (faces.find(f => apart(f.a, aim) < TAU / count * 0.4) ?? { a: aim }).a : aim
+      turn = k === 0 ? heading : aim
       // The first is the greatest; the others are unequal to it in length and in heat.
       const vigor = k === 0 ? 1 : between([TUNE.lesser, 1], next())
       traceFissure(m, mi, heading, flank, vigor, next, k === 0 && grandness > 0.5 && next() < TUNE.fork, null)
@@ -400,9 +406,19 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
       run.push({ x, z, y, open: soil === 0 && !onRoad(x, z, 11) && !nearLava(x, z, 12), cut })
       if (cut) { untilCut = stretch(); th += (next() - 0.5) * 2 * TUNE.kink }
       th += 0.012 * Math.sin(s * w1 + p1) + 0.008 * Math.sin(s * w2 + p2) + 0.006 * Math.sin(s * w3 + p3)
-      const left = h(x + 14 * Math.cos(th + 0.5), z + 14 * Math.sin(th + 0.5))
-      const right = h(x + 14 * Math.cos(th - 0.5), z + 14 * Math.sin(th - 0.5))
-      th += clamp((left - right) * 0.03, -0.07, 0.07) * ridge
+      if (flank) {
+        // Down a face it swings towards the fall line, slowly, so that it stays a crack and not a stream.
+        // (Leaning to the lower side alone keeps it on a ridge, where both sides are as low: it then ran along the skyline.)
+        const gx = h(x + 8, z) - h(x - 8, z), gz = h(x, z + 8) - h(x, z - 8)
+        if (Math.hypot(gx, gz) > 0.8) {
+          const d = Math.atan2(-gz, -gx) - th
+          th += clamp(d - TAU * Math.round(d / TAU), -0.06, 0.06) * -ridge * 1.3
+        }
+      } else {
+        const left = h(x + 14 * Math.cos(th + 0.5), z + 14 * Math.sin(th + 0.5))
+        const right = h(x + 14 * Math.cos(th - 0.5), z + 14 * Math.sin(th - 0.5))
+        th += clamp((left - right) * 0.03, -0.07, 0.07) * ridge
+      }
       x += TUNE.step * Math.cos(th); z += TUNE.step * Math.sin(th)
     }
     while (run.length && !run[run.length - 1].open) run.pop()

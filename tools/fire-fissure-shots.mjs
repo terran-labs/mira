@@ -67,10 +67,10 @@ async function prepare(seed) {
     const cl = Math.hypot(cx, cz) || 1, dx = cx / cl, dz = cz / cl
     // Level dry ground with a clear sight of the hottest place: searched on a fan round the side the lines lie on,
     // nearest first. A car left on a slope rolls, and a camera behind a shoulder of rock sees nothing.
-    const level = (x, z) => { const y = t.heightAt(x, z); return y > sea + 3 && Math.abs(t.heightAt(x + 6, z) - y) < 1 && Math.abs(t.heightAt(x - 6, z) - y) < 1 && Math.abs(t.heightAt(x, z + 6) - y) < 1 && Math.abs(t.heightAt(x, z - 6) - y) < 1 }
+    const level = (x, z) => { const y = t.heightAt(x, z); return y > sea + 3 && Math.abs(t.heightAt(x + 6, z) - y) < 1.8 && Math.abs(t.heightAt(x - 6, z) - y) < 1.8 && Math.abs(t.heightAt(x, z + 6) - y) < 1.8 && Math.abs(t.heightAt(x, z - 6) - y) < 1.8 }
     const sees = (x, z) => { const y = t.heightAt(x, z) + 2.2; for (let k = 1; k < 24; k++) { const u = k / 24; if (t.heightAt(x + (hot.x - x) * u, z + (hot.z - z) * u) > y + (hot.y + 1.5 - y) * u) return false } return true }
     let spot = null
-    for (let r = m.radius * 0.9; !spot && r < m.radius * 3.2; r += 12) for (const turn of [0, 0.25, -0.25, 0.5, -0.5, 0.8, -0.8, 1.2, -1.2]) {
+    for (let r = m.radius * 0.7; !spot && r < m.radius * 3.6; r += 12) for (const turn of [0, 0.25, -0.25, 0.5, -0.5, 0.8, -0.8, 1.2, -1.2, 1.6, -1.6]) {
       const c = Math.cos(turn), sn = Math.sin(turn), ux = dx * c - dz * sn, uz = dx * sn + dz * c
       const x = m.x + ux * r, z = m.z + uz * r
       if (level(x, z) && level(x - ux * 9, z - uz * 9) && sees(x, z)) { spot = { x, z, ux, uz }; break }
