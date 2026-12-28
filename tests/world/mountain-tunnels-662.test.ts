@@ -351,23 +351,26 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
     // Verify unobstructed Rapier drive-through bore + solid exterior mountain roof + zero hanging
     // portal ground triangles on Archipelago 7, Alpine 7, and steep-cliff Ice 7.
     for (const planet of ['archipelago', 'alpine', 'ice'] as const) {
-      const { data } = buildWorld(planet, 7, 1, true)
-      // Opened as the game opens it: the hill stands uncarved over the tunnel and the cave brings its own floor.
-      applyRealHoleOpenings(data)
+      const { data, ground } = buildWorld(planet, 7, 1)
       const grand = data.caverns!.find(c => c.archetype === 'grand-cathedral' && !c.yetiSanctuary)!
-      expect(grand.realHole, `${planet} grand cathedral is a real hole`).toBe(true)
       const vol = buildCavernVolume(data, grand, 1)
+      // The mouths as the game draws them, on a world of its own with its caves opened: the shared one stays as it was made.
+      const opened = buildWorld(planet, 7, 1, true).data
+      applyRealHoleOpenings(opened)
+      const drawn = opened.caverns!.find(c => c.archetype === 'grand-cathedral' && !c.yetiSanctuary)!
+      expect(drawn.realHole, `${planet} grand cathedral is a real hole`).toBe(true)
+      const hillside = buildCavernVolume(opened, drawn, 1).ground
       // No corner of the hillside hangs in the air of either opening. Measured on eleven tunnels it reaches 0.2 m past the
       // lip at most, and a hill left uncut stands 1.5 m or more inside.
-      const gP = vol.ground.positions, loc = { s: 0, t: 0 }, rock = { value: 0, skin: 0 }
-      for (const i of new Set(vol.ground.indices)) {
+      const gP = hillside.positions, loc = { s: 0, t: 0 }, rock = { value: 0, skin: 0 }
+      for (const i of new Set(hillside.indices)) {
         const y = gP[i * 3 + 1]
-        toLocal(grand, gP[i * 3] + grand.centreX, gP[i * 3 + 2] + grand.centreZ, loc)
-        const { s, t } = loc, along = Math.max(0, Math.min(grand.length, s))
-        const nearMouth = (s > -4 && s < grand.portal + 8) || (s > grand.exitPortal! - 8 && s < grand.length + 4)
-        if (!nearMouth || Math.abs(t - centreline(grand, along)) > grand.tunnelHalf || y < floorAt(grand, along) + 0.5) continue
+        toLocal(drawn, gP[i * 3] + drawn.centreX, gP[i * 3 + 2] + drawn.centreZ, loc)
+        const { s, t } = loc, along = Math.max(0, Math.min(drawn.length, s))
+        const nearMouth = (s > -4 && s < drawn.portal + 8) || (s > drawn.exitPortal! - 8 && s < drawn.length + 4)
+        if (!nearMouth || Math.abs(t - centreline(drawn, along)) > drawn.tunnelHalf || y < floorAt(drawn, along) + 0.5) continue
         // Under 30 m of hill only the tunnel's own air is left in the field: below 0 inside it.
-        const depth = -rockField(grand, s, t, y, y + 30, rock).value
+        const depth = -rockField(drawn, s, t, y, y + 30, rock).value
         expect(depth, `${planet} hillside must not hang into the mouth at s=${s.toFixed(1)} t=${t.toFixed(1)}`).toBeLessThan(0.5)
       }
       const physics = createWorld(9.81)
@@ -383,8 +386,8 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
         for (let s = -grand.apron; s < grand.length + (grand.exitApron ?? grand.apron) - 2; s += 2) {
           toWorld(grand, s, centreline(grand, Math.max(0, Math.min(grand.length, s))), w0)
           toWorld(grand, s + 2, centreline(grand, Math.max(0, Math.min(grand.length, s + 2))), w1)
-          const y0 = floorAt(grand, Math.max(0, Math.min(grand.length, s))) + 1.8
-          const y1 = floorAt(grand, Math.max(0, Math.min(grand.length, s + 2))) + 1.8
+          const y0 = ground.heightAt(w0.x, w0.z) + 1.8
+          const y1 = ground.heightAt(w1.x, w1.z) + 1.8
           const dx = w1.x - w0.x, dy = y1 - y0, dz = w1.z - w0.z
           const dist = Math.hypot(dx, dy, dz)
           const hit = physics.castRay(new RAPIER.Ray({ x: w0.x, y: y0, z: w0.z }, { x: dx / dist, y: dy / dist, z: dz / dist }), dist, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, filter)
