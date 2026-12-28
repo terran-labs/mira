@@ -14,7 +14,8 @@ const { sin, cos, PI, pow } = Math,
 const up = new V(0, 1, 0),
   east = new V(1, 0, 0)
 const radial = (a: number) => new V(cos(a), 0, sin(a))
-const groundEdges = new WeakMap<BufferGeometry, number[]>()
+type FootRing = { first: number; sides: number; reach: number; sink: number }
+const groundEdges = new WeakMap<BufferGeometry, FootRing[]>()
 function offset(p: V, a: number, r: number, h: number) {
   return p.clone().addScaledVector(radial(a), r).addScaledVector(up, h)
 }
@@ -30,7 +31,7 @@ class Plant {
   warmth: number[] = []
   indices: number[] = []
   grids: Grid[] = []
-  feet: number[] = []
+  feet: FootRing[] = []
   grid(
     rows: number,
     cols: number,
@@ -66,10 +67,13 @@ class Plant {
   }
   stem(path: Path, r: (t: number) => number, n: number, m: number, k: number = tile.bark, heat = 0, role?: HardRole) {
     if (role) this.measure?.record(role, path, r, .055)
-    // A trunk grows upwards and a root grows downwards. Keep both seam vertices.
-    if (role === 'trunk' || role === 'root') {
-      const first = this.leaf.length + (role === 'root' ? n * (m + 1) : 0)
-      for (let i = 0; i <= m; i++) this.feet.push(first + i)
+    if (role === 'trunk') this.feet.push({ first: this.leaf.length, sides: m, reach: 1, sink: 1 })
+    if (role === 'root') {
+      // Ease the last third out and down so the soil meets a slender tip.
+      for (let i = n; i > n / 2; i--) {
+        const u = 2 * i / n - 1
+        this.feet.push({ first: this.leaf.length + i * (m + 1), sides: m, reach: 1 + 0.35 * u * u, sink: u * u * u })
+      }
     }
     // Parallel transport prevents the cross section flipping on tight curls.
     let frame = east.clone()
@@ -138,13 +142,18 @@ class Plant {
   }
 }
 
-/** Extend only the open edges into the soil after measuring the standing tree.
+/** Seat the feet in the soil after measuring the standing tree.
  * Fire accepts slopes up to 0.62 m per metre. All instances share one mesh. */
 export function seatFireTree(g: BufferGeometry) {
   const feet = groundEdges.get(g)
   if (!feet) return
   const pos = g.getAttribute('position')
-  for (const i of feet) pos.setY(i, -0.62 * Math.hypot(pos.getX(i), pos.getZ(i)))
+  for (const { first, sides, reach, sink } of feet) {
+    for (let i = first; i <= first + sides; i++) {
+      const x = pos.getX(i) * reach, z = pos.getZ(i) * reach
+      pos.setXYZ(i, x, pos.getY(i) * (1 - sink) - 0.62 * Math.hypot(x, z) * sink, z)
+    }
+  }
   pos.needsUpdate = true
   g.computeBoundingBox()
   g.computeBoundingSphere()
@@ -171,11 +180,11 @@ export function grow(kind: Species, lod: Level, seed: number, measure?: HardPart
     if (!far)
       for (let i = 0; i < 9; i++) {
         const a = i * golden
-        // Keep the open rim under even the seven-sided bark. Let the root
-        // keep its girth through the bend, then narrow as it dives into soil.
+        // Keep the open rim under even the seven-sided bark, then taper
+        // well before the tip crosses the ground on the downhill side.
         p.stem(
           (t) => offset(trunk(0.12 * (1 - t)), a, r * 0.4 + 1.16 * t * t, 0.05),
-          (t) => 0.013 + (r * 0.4 - 0.013) * (1 - t * t),
+          (t) => 0.013 + (r * 0.4 - 0.013) * pow(1 - t * t, 3),
           tier(6, 3, 0),
           tier(5, 3, 0), tile.bark, 0, 'root',
         )
