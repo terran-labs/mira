@@ -133,6 +133,8 @@ export interface GroupSpec {
   flexibleLag?: boolean
   /** Lip reach in metres at unit scale. Seek dry footing with water this far ahead. */
   shallows?: number
+  /** Use the same planted forefoot on grass as at water. */
+  grazeStep?: boolean
   /** What it does at its stops, home's first and the rest drawn from them all. Mostly grazing when absent. */
   activities?: readonly CreatureActivity[]
   /** The steepest ground anybody stops on, rise over run across a body's length. They may walk over steeper. */
@@ -939,8 +941,9 @@ function bankWalks(world: CreatureWorld, spec: GroupSpec, g: Grid, seat: Drinkin
       if (arriving) {
         path.x.reverse(); path.z.reverse(); path.hx.reverse(); path.hz.reverse()
         for (let i = 0; i < path.n; i++) { path.hx[i] *= -1; path.hz[i] *= -1 }
-        path.ahead = old.path.ahead
       }
+      // The outgoing path can end at grass with a forefoot ahead, too.
+      if (old.path.ahead) path.ahead = old.path.ahead
       return legOn(path, old.gait, scale, old.speed, old.to)
     }
   }
@@ -984,9 +987,9 @@ function* seatAtWater(world: CreatureWorld, spec: GroupSpec, g: Grid, built: Cre
     stops[s].x = row[0].x; stops[s].z = row[0].z
     return
   }
-  // The old stop was a safe place to feed. No water, no drinking step.
+  // The old stop was a safe place to feed. Keep the step only for grazers that use it.
   stops[s].activity = 'graze'
-  for (const member of built) delete member.legs[before].path.ahead
+  if (!spec.grazeStep) for (const member of built) delete member.legs[before].path.ahead
 }
 
 function* planGroupSteps(world: CreatureWorld, spec: GroupSpec): Generator<SliceStep, CreatureGroup> {
@@ -1287,7 +1290,9 @@ function* planGroupSteps(world: CreatureWorld, spec: GroupSpec): Generator<Slice
             if (speed > 1.25 * species.walk.speed * scale && gentle) gait = species.fast
           }
           const leg = legOn(path, gait, scale, speed, to)
-          if (stagger && stops[to].activity === 'drink') path.ahead = stagger
+          if (stagger && (stops[to].activity === 'drink' || (spec.grazeStep && stops[to].activity === 'graze'))) {
+            path.ahead = stagger
+          }
           if (path.hx[0] !== hx || path.hz[0] !== hz) leg.turn = turnOnSpot(member, x, z, hx, hz, path.hx[0], path.hz[0], s)
           x = path.x[path.n - 1]; z = path.z[path.n - 1]
           hx = path.hx[path.n - 1]; hz = path.hz[path.n - 1]
