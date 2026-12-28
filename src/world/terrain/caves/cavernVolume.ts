@@ -30,7 +30,7 @@ import {
 import { noise3 } from './field'
 import { wrapDelta } from '../../../../shared/wrap'
 import { createSurfaceNetsStepper, fieldGradient, type NetMesh, type SurfaceNetsStepper } from './surfaceNets'
-import { realHoleOwnSurface, realHoleSkinFor } from './realHoles'
+import { borderStrip, realHoleOwnSurface, realHoleSkinFor } from './realHoles'
 
 export interface CavernGroundMesh {
   positions: Float32Array
@@ -947,8 +947,11 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           const surfaceCount = skin ? skin.positions.length / 3 : 0
           const rim = skin?.rimEdges
           const row = new Map<number, number>()
-          if (rim) for (const i of rim) if (!row.has(i)) row.set(i, surfaceCount + row.size)
-          const vCount = surfaceCount + row.size
+          // Under the outer edge, a strip that no sky can be seen past (#1383), then the turned lip's row.
+          const strip = skin ? borderStrip(data, skin) : null
+          const stripCount = strip ? strip.positions.length / 3 : 0
+          if (rim) for (const i of rim) if (!row.has(i)) row.set(i, surfaceCount + stripCount + row.size)
+          const vCount = surfaceCount + stripCount + row.size
           const skinPos = new Float32Array(vCount * 3)
           const skinNor = new Float32Array(vCount * 3)
           const skinVol = new Float32Array(vCount)
@@ -972,15 +975,26 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
               skinAo[i] = aoBefore(wx, wz)
             }
           }
+          if (strip) for (let k = 0; k < stripCount; k++) {
+            const i = surfaceCount + k, wx = strip.positions[k * 3], wz = strip.positions[k * 3 + 2]
+            skinPos[i * 3] = wx - c.centreX
+            skinPos[i * 3 + 1] = strip.positions[k * 3 + 1]
+            skinPos[i * 3 + 2] = wz - c.centreZ
+            skinNor.set(strip.normals.subarray(k * 3, k * 3 + 3), i * 3)
+            skinVol[i] = samplePatch(g, g.volcanic, cell, half, wx, wz, false)
+            skinAo[i] = aoBefore(wx, wz)
+          }
           const realGround: CavernGroundMesh = {
             positions: skinPos,
             normals: skinNor,
             volcanic: skinVol,
             road: skinRoad,
             ao: skinAo,
-            indices: new Uint32Array((skin?.indices.length ?? 0) + (rim?.length ?? 0) * 3),
+            indices: new Uint32Array((skin?.indices.length ?? 0) + (strip?.indices.length ?? 0) + (rim?.length ?? 0) * 3),
           }
           if (skin) realGround.indices.set(skin.indices)
+          // closeMouth writes the turned lip at the end of the list.
+          if (skin && strip) realGround.indices.set(strip.indices, skin.indices.length)
           if (rim?.length) closeMouth(realGround, rim, row)
           assertFiniteArrays(realGround.positions, realGround.normals, rock.positions, rock.normals, rock.glow)
           stage = 5

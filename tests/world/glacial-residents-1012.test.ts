@@ -870,36 +870,35 @@ describe('Glacial residents (#1012)', () => {
     }
   })
 
-  it('keeps both camp locations when graphics or the order of planting changes', () => {
+  // One world a test: each builds the whole land three times, and beside other work on the machine six took longer than the limit.
+  it.each([64, 25])('keeps both camp locations of world %i when graphics or the order of planting changes', seed => {
     const saved = params.snapshot('client')
     try {
-      for (const seed of [64, 25]) {
-        let first: ResidentPlans['gathering']
-        for (const [profile, level] of [['desktop', 3], ['desktop', 1], ['mobile', 2]] as const) {
-          params.applySnapshot({ ...presetFor(level, profile), 'gfx.profile': profile === 'mobile' ? 1 : 2,
-            'gfx.quality': level }, 'local')
-          const land = generateTerrain(seed, settingsForRecipe(planetById('ice')!))
-          sealSeam(land)
-          applyRealHoleOpenings(land)
-          const snow = new HeightSampler(land)
-          const camera = new THREE.PerspectiveCamera()
-          // Low enters from the lobby before any plant meshes exist.
-          let flora: GlacialFlora | undefined
-          try {
-            if (level === 1) vi.stubGlobal('document', { querySelector: () => null })
-            flora = new GlacialFlora(new THREE.Scene(), snow, camera)
-            flora.setDrawDistance(levelsForProfile(profile)[level].drawDistance)
-            flora.update()
-            const plants = flora.plan.map(glacialFootprint)
-            expect(plants.length).toBeGreaterThan(0)
-            const camp = planResidents(land, snow, 1, undefined, undefined, plants).gathering
-            expect(camp, `world ${seed}, ${profile} level ${level}`).toBeDefined()
-            first ??= camp
-            expect(camp).toEqual(first)
-          } finally {
-            flora?.dispose()
-            vi.unstubAllGlobals()
-          }
+      let first: ResidentPlans['gathering']
+      for (const [profile, level] of [['desktop', 3], ['desktop', 1], ['mobile', 2]] as const) {
+        params.applySnapshot({ ...presetFor(level, profile), 'gfx.profile': profile === 'mobile' ? 1 : 2,
+          'gfx.quality': level }, 'local')
+        const land = generateTerrain(seed, settingsForRecipe(planetById('ice')!))
+        sealSeam(land)
+        applyRealHoleOpenings(land)
+        const snow = new HeightSampler(land)
+        const camera = new THREE.PerspectiveCamera()
+        // Low enters from the lobby before any plant meshes exist.
+        let flora: GlacialFlora | undefined
+        try {
+          if (level === 1) vi.stubGlobal('document', { querySelector: () => null })
+          flora = new GlacialFlora(new THREE.Scene(), snow, camera)
+          flora.setDrawDistance(levelsForProfile(profile)[level].drawDistance)
+          flora.update()
+          const plants = flora.plan.map(glacialFootprint)
+          expect(plants.length).toBeGreaterThan(0)
+          const camp = planResidents(land, snow, 1, undefined, undefined, plants).gathering
+          expect(camp, `world ${seed}, ${profile} level ${level}`).toBeDefined()
+          first ??= camp
+          expect(camp).toEqual(first)
+        } finally {
+          flora?.dispose()
+          vi.unstubAllGlobals()
         }
       }
     } finally {

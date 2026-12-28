@@ -1,6 +1,7 @@
 import { HardParts } from '../hardParts'
 import * as T from 'three/webgpu'
 import { rng } from '../noise'
+import { closeTubes, type Grid } from '../tubeJoin'
 
 const { sin, cos, PI, pow, abs } = Math
 const tau = PI * 2
@@ -43,12 +44,15 @@ export function bloomGeometry(level: 'hero' | 'mid' | 'far', seed = 802) {
     (far ? .28 : Math.max(0, sin(t * 9 + i * 2.4 + 2 * abs(s)) * cos(s * 2.6 + i * 1.7)) ** .7) * sin(PI * Math.min(1, t * 1.15)) ** .5
   const random = rng(seed)
   const bud: number[] = [], flower: number[] = [], indices: number[] = []
+  const grids: Grid[] = []
   const surface: number[] = []
   function grid(nx: number, ny: number, sample: (u: number, v: number) => Point, point?: 'tip' | 'both') {
     // A pointed row on the far mesh needs one vertex. Join it to the
     // adjacent row with a fan so there are no folded or empty triangles.
     let previous = 0
     const pointedBase = far && point === 'both'
+    // A petal drawn to a single point is no tube, and its rows are not all as long.
+    if (!far || !point) grids.push([bud.length / 3, nx, ny])
     for (let j = 0; j <= ny; j++) {
       const start = bud.length / 3, pole = (pointedBase && j === 0) || (far && point && j === ny)
       for (let i = 0; i <= (pole ? 0 : nx); i++) {
@@ -202,10 +206,12 @@ export function bloomGeometry(level: 'hero' | 'mid' | 'far', seed = 802) {
   geo.setIndex(indices)
   geo.setAttribute('position', new T.Float32BufferAttribute(flower, 3))
   geo.computeVertexNormals()
+  closeTubes(geo, grids)
   geo.setAttribute('openNormal', geo.getAttribute('normal').clone())
   geo.setAttribute('openPosition', geo.getAttribute('position'))
   geo.setAttribute('position', new T.Float32BufferAttribute(bud, 3))
   geo.computeVertexNormals()
+  closeTubes(geo, grids)
   // Leave room for the instance matrix and phase on eight-buffer WebGPU devices.
   const data = new T.InterleavedBuffer(new Float32Array(surface), 15)
   geo.setAttribute('pigment', new T.InterleavedBufferAttribute(data, 3, 0))
