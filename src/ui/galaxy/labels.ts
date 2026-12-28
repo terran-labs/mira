@@ -70,6 +70,13 @@ export function captionMove(changed: boolean, oldSafe: boolean, fadeRemaining?: 
   return oldSafe && (fadeRemaining ?? Infinity) > 0 ? 'fade' : 'reanchor'
 }
 
+/** Keep a fading name's deadlines ahead of `now` while it is still drawn: its own until it is gone, its neighbours' until it is under half. */
+export function captionFadeHeld(held: { until: number; blockUntil: number }, now: number, opacity: number): void {
+  const next = now + 50
+  if (opacity >= .5) held.blockUntil = Math.max(held.blockUntil, next)
+  if (opacity >= .05) held.until = Math.max(held.until, next)
+}
+
 const CAPTION_SEPARATION = 2
 const MOON_CLEARANCE = 5
 // Match the widest canvas pick margin so a compact caption does not steal a neighbour's tap.
