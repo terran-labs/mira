@@ -410,7 +410,7 @@ function stamp(grid: Float32Array, n: number, size: number, x: number, z: number
   const cx = Math.round((x + half) / cell), cz = Math.round((z + half) / cell)
   for (let dz = -r; dz <= r; dz++) for (let dx = -r; dx <= r; dx++) {
     const px = -half + (cx + dx) * cell - x, pz = -half + (cz + dz) * cell - z
-    const v = clamp01(0.5 + (radius - Math.sqrt(px * px + pz * pz)) / (2 * cell))
+    const v = smooth(0.3, 0.6, 0.5 + (radius - Math.sqrt(px * px + pz * pz)) / (2 * cell))
     if (v <= 0) continue
     const ix = (((cx + dx) % last) + last) % last, iz = (((cz + dz) % last) + last) % last
     const i = iz * n + ix
@@ -529,18 +529,18 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
   // Keep thin rivers visible between samples. A lake's radius only bounds its bowl:
   // the water has to stand above the height drawn here, even where the fine grid eases onto the coarse one.
   const still = { ...data.lava, rivers: [] }
-  const wetAt = (x: number, z: number, h: number, river: number): number => {
-    const level = lavaSurfaceAt(still, x, z, -Infinity)
-    if (level === -Infinity) return river
-    if (level > h) return 1
-    return river > 0 && lavaSurfaceAt(data.lava, x, z, -Infinity) > h ? river : 0
-  }
+  const wetAt = (x: number, z: number, h: number, river: number): number =>
+    lavaSurfaceAt(still, x, z, -Infinity) > h ? 1 : river
   const riverMask = (side: number): Float32Array => {
     const mask = new Float32Array(side * side), between = size / (side - 1)
     for (const r of data.lava.rivers) for (const p of r.points) stamp(mask, side, size, p.x, p.z, Math.max(r.width * 0.5, between * 0.6))
+    // stamp wraps onto the first row and column. Interpolation also reads their far edges.
+    for (let i = 0; i < side - 1; i++) mask[i * side + side - 1] = mask[i * side]
+    mask.copyWithin(side * (side - 1), 0, side)
     return mask
   }
   const rivers = riverMask(n), riversFull = riverMask(full.resolution), trees = new Float32Array(n * n)
+  const coarseRiver = { resolution: n, size, cell, heights: rivers }
   const tr = data.trees
   for (let i = 0; i + TREE_STRIDE - 1 < tr.length; i += TREE_STRIDE) {
     const ix = Math.round((tr[i] + half) / cell), iz = Math.round((tr[i + 2] + half) / cell)
@@ -596,10 +596,9 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
         cover(C.snow, alpineBroaden ? clamp01(amt * 1.15) : amt)
       }
       if (road < wide) cover(C.road, smooth(wide, wide * 0.25, road) * share)
-      if (wetHere <= 0.3) return 1
-      const tWet = smooth(0.3, 0.6, wetHere)
-      cover(inlandLava ? LAVA_HOT : frozen ? rgb(SEA_ICE.floe) : C.shallow, tWet * (inlandLava ? 1 : 0.8))
-      return 1 - tWet
+      if (wetHere <= 0) return 1
+      cover(inlandLava ? LAVA_HOT : frozen ? rgb(SEA_ICE.floe) : C.shallow, wetHere * (inlandLava ? 1 : 0.8))
+      return 1 - wetHere
   }
   let lowest = Infinity, highest = -Infinity
   const inv2Cell = 0.5 / cell
@@ -625,12 +624,13 @@ export function* farWorldSteps(dest: ArchDestination, hour?: number, resolution 
       const x = fine.cx + (ix - fineHalf) * FAR_FINE_CELL, z = fine.cz + (iz - fineHalf) * FAR_FINE_CELL
       const gx = wrap(Math.round((x + half) / full.cell)), gz = wrap(Math.round((z + half) / full.cell)), at = gz * fn + gx
       const leaf = trees[wrapTo(Math.round((z + half) / cell), last) * n + wrapTo(Math.round((x + half) / cell), last)]
-      const i = iz * FAR_FINE_SIDE + ix, wet = wetAt(x, z, fine.heights[i], riversFull[at])
+      // Ease the river's coverage with the colour. The lake still follows the drawn height.
+      const i = iz * FAR_FINE_SIDE + ix, share = own(ix, iz), o = i * 4
+      const river = share < 1 ? farHeightAt(coarseRiver, x, z) * (1 - share) + riversFull[at] * share : riversFull[at]
+      const wet = wetAt(x, z, fine.heights[i], river)
       const dryness = colourAt(-half + gx * full.cell, -half + gz * full.cell, F[at], (F[gz * fn + wrap(gx + 1)] - F[gz * fn + wrap(gx - 1)]) / (2 * full.cell), (F[wrap(gz + 1) * fn + gx] - F[wrap(gz - 1) * fn + gx]) / (2 * full.cell), full.volcanic[at], wet, leaf * 0.5, full.roadDist[at], ROAD_SHOWN, 0.8)
-      const share = own(ix, iz), o = i * 4
       farColourAt(colors, n, size, x, z, under)
       for (let k = 0; k < 3; k++) fine.colors[o + k] = under[k] + (col[k] - under[k]) * share + 0.5
-      // Blending in the coarse water mask would wet the bank again.
       fine.colors[o + 3] = dryness * 255 + 0.5
       farColourAt(rocks, n, size, x, z, under)
       for (let k = 0; k < 3; k++) fine.rocks[o + k] = under[k] + (laid[k] * 255 - under[k]) * share + 0.5
