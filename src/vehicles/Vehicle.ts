@@ -339,6 +339,8 @@ export abstract class Vehicle implements System {
   config = 0
   /** Wheels (or tracks) touching the ground this step. For audio and effects. */
   wheelsGrounded = 0
+  /** A vehicle under a wheel or track last step. A bot can drive off even a sensor-only canopy. */
+  wheelSupportBody: RAPIER.RigidBody | null = null
   /**
    * The shared wheel gyro state (BrushDrivetrain) for a vehicle whose wheels turn it in the air
    * by throttle, with its arming latch (#712); null for a vehicle without one. Bots read it to
@@ -676,6 +678,7 @@ export abstract class Vehicle implements System {
   protected readonly stepRot = { x: 0, y: 0, z: 0, w: 1 }
 
   fixedUpdate(dt: number): void {
+    this.wheelSupportBody = null
     if (!Number.isFinite(dt) || !(dt > 0)) return
     // Ignore all new input while held, including rescue and mechanism toggles. The current
     // wing and zorb state stays intact; only the materialization system moves the body.
