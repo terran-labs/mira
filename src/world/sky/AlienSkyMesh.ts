@@ -261,8 +261,9 @@ fn celestialBodyDiscF16(
   // light, which is in front of it, and cut a dark hole in the day where a moon is unlit.
   let behindH = vec3<f16>(clamp(behind, vec3<f32>(0.0), vec3<f32>(65000.0)));
   let throughAir = bgH + (surface - behindH) * clamp(vec3<f16>(Fex) * f16(vis), vec3<f16>(0.0h), vec3<f16>(1.0h));
-  let curH = vec3<f16>(clamp(curCol, vec3<f32>(0.0), vec3<f32>(65000.0)));
-  return vec3<f32>(curH + (throughAir - curH) * (limb * f16(openAmt)));
+  // In full precision: the sun's own disc is about 60000 here, where half floats step by 32, so covering it in f16
+  // left the rounding behind and the sun shone through the moon.
+  return mix(curCol, vec3<f32>(throughAir), f32(limb) * openAmt);
 }
 `)
 
