@@ -55,7 +55,7 @@ export const FISSURE_SHEETS = 2
  * Half the width in metres of a line whose heat is `heat` (signed, see the file note). One function
  * for the ground, the animals' light and the tests.
  */
-export const FISSURE_WIDTH = { crack: [0.1, 0.8], flow: [0.22, 1.25] } as const
+export const FISSURE_WIDTH = { crack: [0.05, 1.25], flow: [0.22, 1.25] } as const
 export function fissureHalfWidth(heat: number): number {
   const [thin, wide] = heat < 0 ? FISSURE_WIDTH.flow : FISSURE_WIDTH.crack
   const h = Math.min(1, Math.abs(heat))
@@ -140,18 +140,33 @@ export interface FissureTrace {
   grand: number
   /** Share of fissures that run down a flank, where they face the country below; the rest follow a shoulder's crest. */
   flank: number
-  /** The most fissures on one mountain: on the least, and on the grandest. Each takes a side of its own. */
+  /** How many great fissures one mountain carries: the least, and the grandest (a fraction is a chance of one more). Each takes a side of its own. */
   fissures: readonly [number, number]
+  /** The least a mountain's lesser fissures may be of its greatest, in length and in heat. */
+  lesser: number
   /** A fissure's whole run, as a share of its mountain's radius, and its limits in metres. */
   run: readonly [number, number]
   runLimits: readonly [number, number]
-  /** One segment of a fissure, and the rock bridge to the next. */
+  /**
+   * One straight stretch of a fissure (short ones are commoner than long), the most it turns where one
+   * ends (radians), how far the next begins beyond that end (negative: they run alongside for so long),
+   * and how far it steps aside.
+   */
   segment: readonly [number, number]
+  kink: number
   bridge: readonly [number, number]
-  /** How far a segment steps aside from the one before. */
   offset: readonly [number, number]
   /** Share of segments that are nearly cold. */
   cold: number
+  /** Chance that a grand mountain's greatest fissure forks, the angle the branch leaves at, and its run as a share of its parent's. */
+  fork: number
+  forkAngle: readonly [number, number]
+  forkRun: number
+  /** Hairline cracks beside one long segment (most), their length, the angle they leave at, and their heat at the root. */
+  hairs: number
+  hair: readonly [number, number]
+  hairAngle: readonly [number, number]
+  hairHeat: number
   /** Share of fissures that leak, the heat their hottest segment needs for it, and how many streams. */
   leak: number
   leakHeat: number
@@ -167,14 +182,19 @@ export interface FissureTrace {
 }
 export const FISSURE_TRACE: FissureTrace = {
   minHeight: 24, minRise: 16, spacing: 110,
-  barren: [0.1, 0.7], grand: 120, flank: 0.6, fissures: [1, 4],
-  run: [0.8, 1.6], runLimits: [140, 520],
-  segment: [36, 126], bridge: [9, 23], offset: [2, 10], cold: 0.22,
-  leak: 0.5, leakHeat: 0.45, streams: [1, 3],
+  barren: [0.03, 0.7], grand: 120, flank: 0.85, fissures: [1, 3.5], lesser: 0.45,
+  run: [0.9, 1.5], runLimits: [140, 520],
+  segment: [24, 150], kink: 0.2, bridge: [-12, 8], offset: [2.5, 7], cold: 0.15,
+  fork: 0.75, forkAngle: [0.4, 0.75], forkRun: 0.55,
+  hairs: 3, hair: [6, 15], hairAngle: [0.6, 1.25], hairHeat: 0.3,
+  leak: 0.4, leakHeat: 0.45, streams: [1, 2],
   stream: [0.7, 1.8], streamLimits: [100, 480],
   step: 6, streamStep: 4, streamTurn: 0.22,
 }
 
+type Laid = { index: number; pts: Pt[]; peak: number; sheet: 0 | 1 }
+/** A fork: the line it leaves, that line's sheet's other, and the heat where it leaves. */
+type Branch = { fam: number; sheet: 0 | 1; parent: number; heat: number; x: number; z: number }
 type Pt = { x: number; z: number; y: number; heat: number }
 
 /** Trace a generated world's fissures, or null when the world is not Fire. */
@@ -339,90 +359,155 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
       for (const r of [30, 60, 90, 130]) sum += h(m.x + dx * r, m.z + dz * r)
       return { a: a * TAU / 16, score: sum / 4 + next() * m.rise * 0.12 }
     }).sort((p, q) => q.score - p.score)
-    // A grand mountain may carry a few, each on a side of its own, so that most of it is still black.
-    const count = 1 + Math.floor(next() * Math.round(between(TUNE.fissures, grandness)))
+    // A grand mountain carries a few great ones, each on a side of its own, so that most of it is still black.
+    const count = Math.max(1, Math.floor(between(TUNE.fissures, grandness) + next() * 0.8))
     let turn = 0
     for (let k = 0; k < count; k++) {
-      // Along the crest of a high shoulder, or down a flank: there it faces the country below.
+      // Down a flank, where it faces the country below, or along the crest of a high shoulder.
       const flank = next() < TUNE.flank
       const first = shoulders[flank ? 3 + Math.floor(next() * 13) : Math.floor(next() * 3)].a
       const heading = k === 0 ? first : turn + TAU / count + (next() - 0.5) * 0.6
       turn = heading
-      traceFissure(m, mi, heading, flank, next)
+      // The first is the greatest; the others are unequal to it in length and in heat.
+      const vigor = k === 0 ? 1 : between([TUNE.lesser, 1], next())
+      traceFissure(m, mi, heading, flank, vigor, next, k === 0 && grandness > 0.5 && next() < TUNE.fork, null)
     }
   })
 
-  function traceFissure(m: FissureMountain, mi: number, heading: number, flank: boolean, next: () => number): void {
-    const fam = family++
-    const want = clamp(m.radius * between(TUNE.run, next()), TUNE.runLimits[0], TUNE.runLimits[1])
+  function traceFissure(m: FissureMountain, mi: number, heading: number, flank: boolean, vigor: number, next: () => number, forks: boolean, branch: Branch | null): void {
+    const fam = branch ? branch.fam : family++
+    const want = clamp(m.radius * between(TUNE.run, next()) * (0.4 + 0.6 * vigor) * (branch ? TUNE.forkRun : 1), TUNE.runLimits[0] * (branch ? 0.4 : 1), TUNE.runLimits[1])
     // Above zero it leans towards the higher side and keeps to a crest; below, towards the lower and runs down.
     const ridge = flank ? -(0.25 + next() * 0.5) : 0.35 + next() * 0.65
-    const p1 = next() * TAU, p2 = next() * TAU, w1 = 0.011 + next() * 0.012, w2 = 0.031 + next() * 0.02
+    // A crack in glass: straight stretches that end in a small turn and a step aside, and under them a
+    // wander on three scales, none of them strong enough to read as a wave.
+    const p1 = next() * TAU, p2 = next() * TAU, p3 = next() * TAU
+    const w1 = 0.011 + next() * 0.012, w2 = 0.031 + next() * 0.02, w3 = 0.15 + next() * 0.1
+    const stretch = (): number => TUNE.segment[0] + (TUNE.segment[1] - TUNE.segment[0]) * Math.pow(next(), 1.7)
     let th = heading + (next() - 0.5) * 0.3
-    let x = m.x + Math.cos(th) * (8 + next() * 22), z = m.z + Math.sin(th) * (8 + next() * 22)
-    // The whole run first, 6 m a step; `open` is false where a road, lava or a pad breaks it.
-    const run: { x: number; z: number; y: number; open: boolean }[] = []
-    let soil = 0
+    let x = branch ? branch.x : m.x + Math.cos(th) * (8 + next() * 22), z = branch ? branch.z : m.z + Math.sin(th) * (8 + next() * 22)
+    // The whole run first, 6 m a step; `open` is false where a road, lava or a pad breaks it, `cut` where a stretch ends.
+    const run: { x: number; z: number; y: number; open: boolean; cut: boolean }[] = []
+    let soil = 0, untilCut = stretch()
     for (let s = 0; s < want; s += TUNE.step) {
       const y = h(x, z)
       if (y < 2 || nearPad(x, z)) break
       soil = glass(x, z, y) < 0.6 ? soil + 1 : 0
       if (soil >= 3) break
-      run.push({ x, z, y, open: soil === 0 && !onRoad(x, z, 11) && !nearLava(x, z, 12) })
-      // A rift wanders a little and leans as its kind does.
-      th += 0.035 * Math.sin(s * w1 + p1) + 0.02 * Math.sin(s * w2 + p2)
+      const cut = (untilCut -= TUNE.step) <= 0
+      run.push({ x, z, y, open: soil === 0 && !onRoad(x, z, 11) && !nearLava(x, z, 12), cut })
+      if (cut) { untilCut = stretch(); th += (next() - 0.5) * 2 * TUNE.kink }
+      th += 0.012 * Math.sin(s * w1 + p1) + 0.008 * Math.sin(s * w2 + p2) + 0.006 * Math.sin(s * w3 + p3)
       const left = h(x + 14 * Math.cos(th + 0.5), z + 14 * Math.sin(th + 0.5))
       const right = h(x + 14 * Math.cos(th - 0.5), z + 14 * Math.sin(th - 0.5))
       th += clamp((left - right) * 0.03, -0.07, 0.07) * ridge
       x += TUNE.step * Math.cos(th); z += TUNE.step * Math.sin(th)
     }
     while (run.length && !run[run.length - 1].open) run.pop()
-    if (run.length < 6) return
+    if (run.length < (branch ? 4 : 6)) return
 
-    // Offset segments with rock bridges between them, stepping to one side as real rifts do.
+    // The stretches, each stepped to one side of the last as real rifts are, some running on alongside
+    // the one before. Neighbours lie on different sheets of the field, so the ground can draw them so close.
     const side = next() < 0.5 ? -1 : 1
-    const leaks = next() < TUNE.leak
-    let shift = 0, at = 0
-    const laid: { index: number; pts: Pt[]; peak: number }[] = []
-    while (at < run.length - 4) {
+    const leaks = !branch && next() < TUNE.leak
+    // Its width: it swells and pinches along its way on three scales and closes for a few metres here and there.
+    const q1 = next() * TAU, q2 = next() * TAU, q3 = next() * TAU
+    const swell = (d: number): number => {
+      const v = clamp(0.62 + 0.3 * Math.sin(d * 0.045 + q1) + 0.22 * Math.sin(d * 0.13 + q2) + 0.14 * Math.sin(d * 0.31 + q3), 0, 1)
+      return v * smooth(0.02, 0.2, v)
+    }
+    let shift = 0, at = 0, reached = -1, sheet: 0 | 1 = branch ? branch.sheet : 0, root = branch
+    const laid: Laid[] = []
+    while (at < run.length - 2) {
       if (!run[at].open) { at++; continue }
       let end = at
-      const most = Math.round(between(TUNE.segment, next()) / TUNE.step)
-      while (end + 1 < run.length && run[end + 1].open && end - at < most) end++
+      while (end + 1 < run.length && run[end + 1].open && !(run[end].cut && end > reached)) end++
       const count = end - at + 1
       const u = (at + end) / 2 / run.length
       const cold = next() < TUNE.cold
-      const peak = clamp((0.4 + 0.6 * Math.sin(Math.PI * Math.pow(u, 0.8))) * (0.6 + next() * 0.45) * (cold ? 0.3 : 1), 0.1, 1)
+      const peak = clamp((0.4 + 0.6 * Math.sin(Math.PI * Math.pow(u, 0.8))) * (0.6 + next() * 0.45) * (cold ? 0.3 : 1) * vigor, 0.1, 1)
       // A segment down a wall is short on the map and tall on the mountain: its fall counts as length.
-      if (count >= 5 || (count >= 3 && Math.abs(run[at].y - run[end].y) > 15)) {
+      if (count >= 4 || (count >= 3 && Math.abs(run[at].y - run[end].y) > 15)) {
         const pts: Pt[] = []
         for (let s = at; s <= end; s++) {
           const a = run[Math.max(0, s - 1)], b = run[Math.min(run.length - 1, s + 1)]
           const tl = Math.hypot(b.x - a.x, b.z - a.z) || 1
           const px = run[s].x - (b.z - a.z) / tl * shift, pz = run[s].z + (b.x - a.x) / tl * shift
           const t = (s - at) / (count - 1)
-          pts.push({ x: px, z: pz, y: h(px, pz), heat: peak * Math.pow(Math.sin(Math.PI * t), 0.7) })
+          // A lens, closed at both ends; a branch leaves its parent open and no hotter than it is there.
+          const lens = root ? Math.pow(Math.cos(Math.PI / 2 * t), 0.7) : Math.pow(Math.sin(Math.PI * t), 0.7)
+          const heat = root ? Math.min(root.heat, peak) * lens * (t < 0.2 ? 1 : swell(s * TUNE.step)) : peak * lens * swell(s * TUNE.step)
+          pts.push({ x: px, z: pz, y: h(px, pz), heat })
         }
         const index = lines.length
         let ok = pts.every(p => neighbour(p.x, p.z, 2.5, line => lines[line].family === fam) < 0)
         for (let s = 0; ok && s + 1 < pts.length; s++) ok = !crosses(pts[s].x, pts[s].z, pts[s + 1].x, pts[s + 1].z, index)
         if (ok) {
-          lay({ kind: 'crack', stream: false, sheet: 0, mountain: mi, family: fam, parent: -1, joins: -1, points: new Float32Array(0) }, pts)
-          laid.push({ index, pts, peak })
-        }
-      }
+          lay({ kind: 'crack', stream: false, sheet, mountain: mi, family: fam, parent: root ? root.parent : -1, joins: -1, points: new Float32Array(0) }, pts)
+          laid.push({ index, pts, peak, sheet })
+        } else if (root) return
+      } else if (root) return
+      root = null
+      sheet = sheet === 0 ? 1 : 0
       shift += side * between(TUNE.offset, next())
-      at = end + 1 + Math.round(between(TUNE.bridge, next()) / TUNE.step)
+      reached = Math.max(reached, end)
+      at = Math.max(at + 1, end + 1 + Math.round(between(TUNE.bridge, next()) / TUNE.step))
     }
-    if (!leaks || !laid.length) return
-    // The hottest segment leaks: it and its streams are lava at the surface.
-    const source = laid.reduce((a, b) => (b.peak > a.peak ? b : a))
-    if (source.peak < TUNE.leakHeat) return
-    lines[source.index].kind = 'flow'
-    const streams = Math.min(TUNE.streams[1], Math.floor(between([TUNE.streams[0], TUNE.streams[1] + 1], next())))
-    for (let s = 0; s < streams; s++) {
-      const from = source.pts[Math.round((0.25 + 0.5 * (s + next()) / streams) * (source.pts.length - 1))]
-      traceStream(from, source.index, mi, fam, clamp(m.radius * between(TUNE.stream, next()), TUNE.streamLimits[0], TUNE.streamLimits[1]), next)
+    if (!laid.length) return
+
+    // One fork: a branch leaves a long stretch about half way down, at a sharp angle, and runs on downhill.
+    let forked = -1
+    if (forks) {
+      const long = laid.filter(l => l.pts.length >= 8)
+      const from = long[Math.floor(long.length * (0.3 + next() * 0.4))]
+      const i = from ? Math.round((0.35 + next() * 0.3) * (from.pts.length - 1)) : 0
+      // Only from where the stretch is open: a branch from a closed place would be born dead.
+      if (from && from.pts[i].heat >= 0.2) {
+        const p = from.pts[i], q = from.pts[i + 1]
+        const angle = Math.atan2(q.z - p.z, q.x - p.x) + (next() < 0.5 ? -1 : 1) * between(TUNE.forkAngle, next())
+        forked = from.index
+        traceFissure(m, mi, angle, true, vigor * 0.85, next, false, { fam, sheet: from.sheet === 0 ? 1 : 0, parent: from.index, heat: p.heat, x: p.x, z: p.z })
+      }
+    }
+
+    // The hottest segment leaks: it and its streams are lava at the surface. Not the one that forks:
+    // a branch and a stream would leave it on the same sheet.
+    let source: Laid | null = null
+    if (leaks) for (const l of laid) if (l.index !== forked && l.peak >= TUNE.leakHeat && (!source || l.peak > source.peak)) source = l
+    if (source) {
+      lines[source.index].kind = 'flow'
+      const streams = Math.min(TUNE.streams[1], Math.floor(between([TUNE.streams[0], TUNE.streams[1] + 1], next())))
+      for (let s = 0; s < streams; s++) {
+        const from = source.pts[Math.round((0.25 + 0.5 * (s + next()) / streams) * (source.pts.length - 1))]
+        traceStream(from, source.index, mi, fam, clamp(m.radius * between(TUNE.stream, next()), TUNE.streamLimits[0], TUNE.streamLimits[1]), next)
+      }
+    }
+
+    // Hairlines: thin cracks that leave a great one at a sharp angle and die within a few metres. They
+    // leave only the middle of a long stretch, well apart, so none lies beside another line of its own sheet.
+    for (const l of laid) {
+      if (l === source || l.index === forked || l.pts.length < 10) continue
+      let last = -99
+      const most = Math.floor(next() * (TUNE.hairs + 1))
+      for (let k = 0; k < most; k++) {
+        const i = 4 + Math.floor(next() * (l.pts.length - 9)), p = l.pts[i], q = l.pts[i + 1]
+        if (Math.abs(i - last) < 4 || p.heat < 0.2) continue
+        let a = Math.atan2(q.z - p.z, q.x - p.x) + (next() < 0.5 ? Math.PI : 0) + (next() < 0.5 ? -1 : 1) * between(TUNE.hairAngle, next())
+        const length = between(TUNE.hair, next()), steps = Math.max(2, Math.round(length / 3)), heat = Math.min(TUNE.hairHeat, p.heat * 0.55)
+        const pts: Pt[] = [{ x: p.x, z: p.z, y: p.y, heat }]
+        const index = lines.length
+        let hx = p.x, hz = p.z, ok = true
+        for (let s = 1; ok && s <= steps; s++) {
+          const tx = hx + 3 * Math.cos(a), tz = hz + 3 * Math.sin(a), ty = h(tx, tz)
+          ok = !crosses(hx, hz, tx, tz, index) && glass(tx, tz, ty) >= 0.6 && !onRoad(tx, tz, 11) && !nearLava(tx, tz, 12) && neighbour(tx, tz, 2.5, line => lines[line].family === fam) < 0
+          hx = tx; hz = tz
+          pts.push({ x: hx, z: hz, y: ty, heat: heat * Math.pow(1 - s / steps, 1.2) })
+          a += (next() - 0.5) * 0.3
+        }
+        if (!ok) continue
+        last = i
+        lay({ kind: 'crack', stream: false, sheet: l.sheet === 0 ? 1 : 0, mountain: mi, family: fam, parent: l.index, joins: -1, points: new Float32Array(0) }, pts)
+      }
     }
   }
 
@@ -431,6 +516,7 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
     const e = TUNE.streamStep
     const pts: Pt[] = [{ x: from.x, z: from.z, y: from.y, heat: from.heat }]
     let x = from.x, z = from.z, y = from.y, low = from.y, dx = 0, dz = 0, flat = 0, soil = 0, joins = -1, length = 0
+    const own: 0 | 1 = lines[parent].sheet === 0 ? 1 : 0
     const fall = from.heat, cools = want * (0.5 + next() * 0.3)
     while (length < want) {
       const gx = (h(x + e, z) - h(x - e, z)) / (2 * e), gz = (h(x, z + e) - h(x, z - e)) / (2 * e)
@@ -487,11 +573,11 @@ export function buildFireFissures(data: TerrainData, TUNE: FissureTrace = FISSUR
       const toe = joins >= 0 ? 1 : smooth(0, Math.min(6, total * 0.4), total - s)
       p.heat = clamp(fall * Math.exp(-run / cools) * toe, 0, 1)
     })
-    // It leaves its fissure on the second sheet. Where it runs into a stream of that same sheet its lower half changes sheet.
-    if (joins < 0 || lines[joins].sheet === 0) { lay({ kind: 'flow', stream: true, sheet: 1, mountain: mi, family: fam, parent, joins, points: new Float32Array(0) }, pts); return }
+    // It leaves its fissure on the sheet the fissure is not on. Where it runs into a stream of that same sheet its lower half changes sheet.
+    if (joins < 0 || lines[joins].sheet !== own) { lay({ kind: 'flow', stream: true, sheet: own, mountain: mi, family: fam, parent, joins, points: new Float32Array(0) }, pts); return }
     const mid = pts.length >> 1
-    const upper = lay({ kind: 'flow', stream: true, sheet: 1, mountain: mi, family: fam, parent, joins: index + 1, points: new Float32Array(0) }, pts.slice(0, mid + 1))
-    lay({ kind: 'flow', stream: true, sheet: 0, mountain: mi, family: fam, parent: upper, joins, points: new Float32Array(0) }, pts.slice(mid))
+    const upper = lay({ kind: 'flow', stream: true, sheet: own, mountain: mi, family: fam, parent, joins: index + 1, points: new Float32Array(0) }, pts.slice(0, mid + 1))
+    lay({ kind: 'flow', stream: true, sheet: own === 0 ? 1 : 0, mountain: mi, family: fam, parent: upper, joins, points: new Float32Array(0) }, pts.slice(mid))
   }
 
   const t2 = performance.now()

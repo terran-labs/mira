@@ -65,13 +65,20 @@ async function prepare(seed) {
       if (!hot || l.points[i + 3] > hot.heat) hot = { x: l.points[i], y: l.points[i + 1], z: l.points[i + 2], heat: l.points[i + 3], line: l, i }
     }
     const cl = Math.hypot(cx, cz) || 1, dx = cx / cl, dz = cz / cl
-    // Dry ground outside the foot: the first level place above the lava sea, else the last dry place on the way out.
-    let r = m.radius * 1.25, dry = m.radius
-    for (let q = 20; q < m.radius * 3; q += 10) if (t.heightAt(m.x + dx * q, m.z + dz * q) > sea + 3) dry = q; else break
-    for (; r < Math.min(dry, m.radius * 3); r += 10) if (Math.abs(t.heightAt(m.x + dx * (r + 8), m.z + dz * (r + 8)) - t.heightAt(m.x + dx * r, m.z + dz * r)) < 1.5 && t.heightAt(m.x + dx * r, m.z + dz * r) > sea + 3) break
-    r = Math.min(r, dry)
-    const fx = m.x + dx * r, fz = m.z + dz * r, fy = t.heightAt(fx, fz)
-    found.far = { car: [fx - dx * 9, t.heightAt(fx - dx * 9, fz - dz * 9), fz - dz * 9], yaw: Math.atan2(dx, dz), camera: [fx, fy + 2.2, fz], look: [m.x, fy + (m.y - fy) * 0.45, m.z], fov: 55 }
+    // Level dry ground with a clear sight of the hottest place: searched on a fan round the side the lines lie on,
+    // nearest first. A car left on a slope rolls, and a camera behind a shoulder of rock sees nothing.
+    const level = (x, z) => { const y = t.heightAt(x, z); return y > sea + 3 && Math.abs(t.heightAt(x + 6, z) - y) < 1 && Math.abs(t.heightAt(x - 6, z) - y) < 1 && Math.abs(t.heightAt(x, z + 6) - y) < 1 && Math.abs(t.heightAt(x, z - 6) - y) < 1 }
+    const sees = (x, z) => { const y = t.heightAt(x, z) + 2.2; for (let k = 1; k < 24; k++) { const u = k / 24; if (t.heightAt(x + (hot.x - x) * u, z + (hot.z - z) * u) > y + (hot.y + 1.5 - y) * u) return false } return true }
+    let spot = null
+    for (let r = m.radius * 0.9; !spot && r < m.radius * 3.2; r += 12) for (const turn of [0, 0.25, -0.25, 0.5, -0.5, 0.8, -0.8, 1.2, -1.2]) {
+      const c = Math.cos(turn), sn = Math.sin(turn), ux = dx * c - dz * sn, uz = dx * sn + dz * c
+      const x = m.x + ux * r, z = m.z + uz * r
+      if (level(x, z) && level(x - ux * 9, z - uz * 9) && sees(x, z)) { spot = { x, z, ux, uz }; break }
+    }
+    if (spot) {
+      const fx = spot.x, fz = spot.z, fy = t.heightAt(fx, fz)
+      found.far = { car: [fx - spot.ux * 9, t.heightAt(fx - spot.ux * 9, fz - spot.uz * 9), fz - spot.uz * 9], yaw: Math.atan2(spot.ux, spot.uz), camera: [fx, fy + 2.2, fz], look: [m.x, fy + (m.y - fy) * 0.45, m.z], fov: 55 }
+    }
     // Beside the hottest place, across the line from it and a little downhill, looking along the line.
     const p = hot.line.points, j = Math.min(Math.max(hot.i, 4), p.length - 8)
     const ex = p[j + 4] - p[j - 4], ez = p[j + 6] - p[j - 2], el = Math.hypot(ex, ez) || 1
@@ -81,7 +88,7 @@ async function prepare(seed) {
       if (!best || y < best.y) best = { x, y, z }
     }
     found.near = { car: [best.x, best.y, best.z], yaw: Math.atan2(-(hot.x - best.x), -(hot.z - best.z)), camera: [best.x, best.y + 1.7, best.z], look: [hot.x, hot.y, hot.z], fov: 60, park: [best.x + (best.x - hot.x) * 0.6, best.z + (best.z - hot.z) * 0.6] }
-    found.above = { car: found.far.car, yaw: found.far.yaw, camera: [m.x + dx * 40, m.y + 260, m.z + dz * 40 + 1], look: [m.x + dx * 40, m.y, m.z + dz * 40], fov: 60 }
+    found.above = { car: found.far?.car ?? [hot.x, hot.y, hot.z], yaw: found.far?.yaw ?? 0, camera: [m.x + dx * 40, m.y + 260, m.z + dz * 40 + 1], look: [m.x + dx * 40, m.y, m.z + dz * 40], fov: 60 }
   }
   /** A close view of a place on a line: from the lowest ground 13 m round it. */
   const close = (x, y, z) => {
