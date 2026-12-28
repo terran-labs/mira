@@ -208,7 +208,7 @@ export function createIceHarp({ harp, seed, mobile, size, cell, drawnGround, hei
   let figure: HarpNote | undefined, grown = 0, lies = 0, before = NaN
   const light = [0, 0, 0, 0, 0]
   const away = (eye: { x: number; z: number }) => Math.hypot(nearestImage(harp.x, eye.x, size) - eye.x, nearestImage(harp.z, eye.z, size) - eye.z)
-  const frostFar = new FarGroup('Ice harp frost', () => [patch], away, eye => away(eye) < FADE[1], FADE[1])
+  const frostFar = new FarGroup('Ice harp frost', () => [patch], away, eye => away(eye) < FADE[1], 'hidden', FADE[1])
   return {
     root, meshes, far: frostFar,
     triangles: { harp: levels[2].reduce((sum, m) => sum + m.geometry.index!.count / 3, 0), patch: kept.length / 3 },

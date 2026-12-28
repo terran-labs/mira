@@ -13,7 +13,7 @@ import { harpWorld } from './harpWorld'
 
 // The bugs this file would catch: a mallet that stops in the air or sinks into the blade as the note sounds, an
 // arm that snaps when the mallet is taken up or laid down, a harp one drives through and frost one drives into, and
-// swept ice that is drawn before its shader has come, without a word in the log (#1477).
+// swept ice that is drawn before the shader an entry left for later has come (#1477).
 
 beforeAll(initPhysics)
 afterAll(() => setDayClock(roomSeconds))
@@ -133,7 +133,7 @@ describe.each([[526290, 8], [5, 9]])('playing the ice harp on %i', (seed, index)
     } finally { keep.dispose() }
   })
 
-  it('leaves its swept ice for later only where nobody can see it, and logs a fault should somebody be there first', () => {
+  it('leaves its swept ice for later only where nobody can see it, and shows it only once its shader has come', () => {
     const fault = vi.spyOn(console, 'error').mockImplementation(() => {})
     const harp = createIceHarp({ harp: site, seed: family.plans.gathering!.seed, mobile: true, size: data.size, cell: data.cell, heightAt: (x, z) => sampler.heightAt(x, z) })
     const at = (metres: number) => new THREE.Vector3(site.x + metres, site.y, site.z)
@@ -151,10 +151,12 @@ describe.each([[526290, 8], [5, 9]])('playing the ice harp on %i', (seed, index)
       come()
       expect(shown(80)).toEqual(['Ice harp sled 0', 'Ice harp blades 0', 'Ice harp frost'])
       expect(fault).not.toHaveBeenCalled()
-      // Nobody drives that far in the second it takes. If somebody is there all the same, the ice is not missing.
-      harp.far.leave(() => () => {})
-      expect([shown(80), shown(80)].every(names => names.includes('Ice harp frost'))).toBe(true)
+      // Nobody drives that far in the second it takes. Somebody who is there all the same sees it a moment late.
+      harp.far.leave((_meshes, ready) => { come = ready; return () => {} })
+      expect(shown(80)).toEqual(['Ice harp sled 0', 'Ice harp blades 0'])
       expect(fault).toHaveBeenCalledOnce()
+      come()
+      expect(shown(80)).toContain('Ice harp frost')
     } finally { harp.dispose(); fault.mockRestore() }
   })
 

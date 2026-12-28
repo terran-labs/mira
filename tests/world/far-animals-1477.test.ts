@@ -46,8 +46,8 @@ function farFrom(group: FarGroup, size: number): Spot | undefined {
   }
 }
 
-/** Left for later from afar, in the picture only once built; beside a player at once, and logged as a fault. */
-function keepsTheRule(group: FarGroup, home: Spot & { y: number }, size: number, seen: () => boolean, standAt: (at: Spot & { y: number }) => void) {
+/** Left for later from afar, in the picture only once built. Beside a player too soon, a flat mark waits and all else is there; both are logged. */
+function keepsTheRule(group: FarGroup, home: Spot & { y: number }, size: number, seen: () => boolean, standAt: (at: Spot & { y: number }) => void, early: 'there' | 'hidden' = 'there') {
   const fault = vi.spyOn(console, 'error').mockImplementation(() => {})
   const far = farFrom(group, size)
   expect(far, `${group.name}: some landing is far enough`).toBeDefined()
@@ -60,10 +60,13 @@ function keepsTheRule(group: FarGroup, home: Spot & { y: number }, size: number,
   standAt(home)
   expect(seen(), `${group.name}: built, and somebody is there`).toBe(true)
   expect(fault).not.toHaveBeenCalled()
-  group.leave(() => () => {})
+  group.leave((_meshes, ready) => { built = ready; return () => {} })
   standAt(home)
-  expect(seen(), `${group.name}: a player is beside it too soon`).toBe(true)
+  expect(seen(), `${group.name}: a player is beside it too soon`).toBe(early === 'there')
   expect(fault).toHaveBeenCalledOnce()
+  built()
+  standAt(home)
+  expect(seen(), `${group.name}: a moment later`).toBe(true)
 }
 
 afterEach(() => {
@@ -100,7 +103,7 @@ it('leaves the small life under the ice and the seals\' polished ice for later o
     expect(which, 'a seal rests beside open water').toBeGreaterThanOrEqual(0)
     // The seal lies on the frozen sea, far above the ground under it.
     const track = scene.getObjectByName('Seal trail')!, seal = fauna.whereabouts('seal', NOW)!
-    keepsTheRule(group('Seal trail'), { x: seal.x, y: seal.y + 3, z: seal.z }, data.size, () => track.visible, standAt)
+    keepsTheRule(group('Seal trail'), { x: seal.x, y: seal.y + 3, z: seal.z }, data.size, () => track.visible, standAt, 'hidden')
   } finally { fauna.dispose() }
 })
 

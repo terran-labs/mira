@@ -5,35 +5,45 @@ import { entryFarAway } from './quality'
 interface Place { readonly x: number; readonly y: number; readonly z: number }
 /** Game.warmHiddenMeshes: queue hidden meshes, call back when all their shaders are there, return how to withdraw. */
 type Warm = (meshes: Mesh[], ready: () => void) => () => void
+/**
+ * What somebody finds who is near before the shaders have come. Whoever adds a group has to choose:
+ * `there` for what one can hit, drive on or has to avoid. It is drawn at once, and that frame waits for its shader.
+ * `hidden` for flat marks, such as tracks: a moment late they break nothing, and nothing is ever built in view.
+ * Either way it is a fault, and logged.
+ */
+type Early = 'there' | 'hidden'
 
 /**
  * Things that stand together, far from most landings, with shaders nothing near wears (#1477). At each landing the entry
  * asks whether anybody could see them. If not, it asks for their shaders last and does not wait, and their owner keeps
- * them out of the picture until `ready`.
+ * them out of the picture until `ready`. What somebody finds who gets there sooner is each group's own choice (`Early`).
  */
 export class FarGroup {
   private waiting = false
   private cancel: (() => void) | undefined
+  /** Somebody came too early, and that is logged. */
+  private told = false
   /** They were left for later, and their shaders have come. */
   built = false
 
   /**
    * `away` is the distance over the ground to the nearest of them, and `shown` whether they are drawn from there on this
-   * level: both are asked with the landing, so they must not rely on the last frame. Nearer than `close` metres they have
-   * to be there: solid things from where a driver has to see them, small ones from where they are drawn at all.
+   * level: both are asked with the landing, so they must not rely on the last frame. Nearer than `close` metres somebody
+   * is too early: for solid things from where a driver has to see them, for small ones from where they are drawn at all.
    */
   constructor(readonly name: string, private readonly meshes: () => Iterable<Mesh>,
-    private readonly away: (eye: Place) => number, private readonly shown: (eye: Place) => boolean, private readonly close = 120) {}
+    private readonly away: (eye: Place) => number, private readonly shown: (eye: Place) => boolean, private readonly early: Early, private readonly close = 120) {}
 
   /** Whether their shaders are there, or were never left for later. */
   get ready(): boolean { return !this.waiting }
 
   /** Asked by their owner in every frame that could draw them. */
   mayDraw(eye: Place): boolean {
-    if (this.waiting && this.away(eye) < this.close) {
-      this.dispose()
+    if (this.waiting && !this.told && this.away(eye) < this.close) {
+      this.told = true
       recordEntryWarmIssue('Far scenery not ready in time')
-      console.error('[mira] bug: far scenery is drawn before its shaders are there:', this.name)
+      console.error('[mira] bug: somebody is near far scenery before its shaders are there:', this.name)
+      if (this.early === 'there') this.dispose()
     }
     return !this.waiting
   }
@@ -53,6 +63,7 @@ export class FarGroup {
     this.cancel?.()
     const meshes = [...this.meshes()]
     this.waiting = true
+    this.told = false
     this.built = false
     this.cancel = warm(meshes, () => { this.waiting = false; this.built = true; this.cancel = undefined })
     return meshes

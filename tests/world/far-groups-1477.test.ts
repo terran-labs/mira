@@ -16,9 +16,9 @@ beforeEach(() => { params.set(qualityProfile.def.id, 1); faunaRange.value = .6 }
 afterEach(() => { params.set(qualityProfile.def.id, saved.profile); faunaRange.value = saved.range; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 /** One tent as a far group, 15 m across, drawn from 270 m. */
-function tent() {
+function tent(early: 'there' | 'hidden' = 'there') {
   const mesh = Object.assign(new THREE.Mesh(), { name: 'tent' }), eye = new THREE.Vector3()
-  const far = new FarGroup('Tent', () => [mesh], at => Math.abs(at.x) - 15, at => Math.abs(at.x) < 270)
+  const far = new FarGroup('Tent', () => [mesh], at => Math.abs(at.x) - 15, at => Math.abs(at.x) < 270, early)
   return { far, mesh, eye, stand: (metres: number) => eye.setX(metres), seen: () => Math.abs(eye.x) < 270 && far.mayDraw(eye) }
 }
 
@@ -29,7 +29,7 @@ it('leaves a thing for later only where nobody at the landing can see it or reac
   expect(far.unseenFrom([eye, new THREE.Vector3(40, 0, 0)]), 'the vehicle stands beside it').toBe(false)
   stand(260)
   expect(far.unseenFrom([eye]), 'drawn from there').toBe(false)
-  const hidden = new FarGroup('Hidden', () => [], () => entryFarAway.value - 10, () => false)
+  const hidden = new FarGroup('Hidden', () => [], () => entryFarAway.value - 10, () => false, 'there')
   expect(hidden.unseenFrom([eye]), 'hidden, but two seconds away').toBe(false)
 })
 
@@ -55,6 +55,23 @@ it('never leaves a solid thing invisible beside a player, and logs that as a fau
   expect(startupReportLines().join('\n')).toContain('Far scenery not ready in time')
 })
 
+it('keeps flat marks out of the picture beside a player until their shaders are there, and logs that once', () => {
+  const { far, stand, seen } = tent('hidden'), fault = vi.spyOn(console, 'error').mockImplementation(() => {}), withdraw = vi.fn()
+  let built = () => {}
+  for (const entry of [1, 2]) {
+    stand(300)
+    far.leave((_meshes, ready) => { built = ready; return withdraw })
+    stand(110)
+    expect([seen(), seen()], 'nothing is built in view').toEqual([false, false])
+    expect(fault, 'once at every entry').toHaveBeenCalledTimes(entry)
+    expect(withdraw, 'still asked for').toHaveBeenCalledTimes(entry - 1)
+    built()
+    expect(seen(), 'its shaders have come').toBe(true)
+    far.leave(() => withdraw)
+    far.dispose()
+  }
+})
+
 it('never leaves the Yeti camp for later: it is drawn from far off, and a driver must not see it appear. The frost before its harp can wait', () => {
   const camera = new THREE.PerspectiveCamera(), systems: System[] = [], hearth = { x: 1022, y: 15, z: 4 }
   camera.position.set(-1026 + 600, hearth.y, hearth.z)
@@ -73,7 +90,7 @@ it('never leaves the Yeti camp for later: it is drawn from far off, and a driver
 })
 
 it('asks for the nearest far thing first, whatever order the world keeps them in', () => {
-  const group = (name: string, metres: number, shown = false) => new FarGroup(name, () => [Object.assign(new THREE.Mesh(), { name })], () => metres, () => shown)
+  const group = (name: string, metres: number, shown = false) => new FarGroup(name, () => [Object.assign(new THREE.Mesh(), { name })], () => metres, () => shown, 'there')
   const game = Object.assign(Object.create(Game.prototype), { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), distantMeshes: new Map(),
     systems: [{ farGroups: () => [group('gone', Infinity), group('far', 900), group('in sight', 500, true)] }, {}, { farGroups: () => [group('near', 240), group('middle', 400)] }] })
   game.leaveFar()
@@ -90,7 +107,7 @@ it('does not wait for a far thing at the entry, and waits for the same thing nea
     home.visible = false
     // The hearth is prepared with the world, as the Yeti camp's is, and opens the group it shares with the far things.
     home.add(tent, twin, sled, hearth); scene.add(ground, home)
-    const far = new FarGroup('home', () => [tent, twin, sled], () => metres, () => false)
+    const far = new FarGroup('home', () => [tent, twin, sled], () => metres, () => false, 'there')
     const backend = {
       device: { queue: { onSubmittedWorkDone: async () => {} } }, draw() {},
       createRenderPipeline({ object }: { object: THREE.Mesh }, pending: Promise<void>[] | null) { order.push(object.name); pending?.push(new Promise<void>(resolve => done.set(object, resolve))) },
