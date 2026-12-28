@@ -75,7 +75,8 @@ it('stops on dry ground within reach of lake water at twilight', () => {
 })
 
 it.each(['rush','toot','park'])('replays a %s on the same feet and with the same gesture for a late observer', action => {
-  const { trail, data, tree, car, rest, dx, dz } = valley(856324)
+  // His first stop here has a redwood he can get behind. Where none is in reach he steps aside instead (856324).
+  const { trail, data, tree, car, rest, dx, dz } = valley(373048)
   if (action === 'rush') { car.vx = -9*dx; car.vz = -9*dz }
   car.honked = action === 'toot'
   const walker = bigfootWalker(trail,data.size)
