@@ -1,6 +1,6 @@
 import { wrapDelta } from '../../../../../shared/wrap'
 import type { WorldPerson } from '../../../people'
-import { gridStart, outings, tagRound, type Match, type schedule } from './games'
+import { within, type Match, type schedule } from './games'
 import type { Site } from './habitat'
 import { angleDiff, ease, sit, walk, type Move } from './motion'
 
@@ -65,57 +65,96 @@ export function visitor(hulls:readonly Hull[],people:readonly WorldPerson[]) {
 type Plan=ReturnType<typeof schedule>
 type Guest=NonNullable<ReturnType<typeof visitor>>
 
-/** A curious scout advances first. Friends trail her by a few strides,
- * fan out to inspect the driver, then lose interest at different times.
- * No "first seen" timestamp: a reconnect can sample the same visit. */
+/** A visit stays on the top of the rock. Never walk through the back
+ * wall, or step off a cliff to get closer to a driver below it. */
 export function inspect(plan:Plan,match:Match,h:Guest,i:number,dry:(u:number,v:number)=>boolean,
     pickup?:{pick:number;plant:Move}) {
-  const m=match.moves[i], self=plan.pack[i]
-  const grid=match.game==='grid', free=match.t<outings*tagRound
-  const turn=grid ? match.t-gridStart-8 : match.leg
-  const invited=grid ? match.curious.filter(j=>!match.cast.includes(j)) : match.curious
-  const rank=invited.indexOf(i)
-  const delay=(pickup ? .42 : .92)*rank
-  const clock=turn-delay
-  const end=pickup ? pickup.pick-delay : tagRound-1.45*rank
-  if (rank<0 || !(grid || (free && match.slot%7%2===0)) || clock<=0 || clock>=end) return false
-  const running=Math.hypot(h.du,h.dv)
-  const follow=ease(running/1.5)
-  const side=rank===0 ? 0 : rank===1 ? 1 : -1
-  const room=1.62-.55*self.boldness
-  // Take the near quarter of the car. Moving friends fall in behind,
-  // far enough apart for the full length of each animal.
-  const radius=Math.hypot(h.length,h.beam)+room
-  const away=Math.atan2(-h.v,-h.u)
-  const back=Math.atan2(-h.dv,-h.du)
-  const angle=away+angleDiff(back-away)*follow+side*.56
-  const u=h.u+radius*Math.cos(angle), v=h.v+radius*Math.sin(angle)
-  const visit=dry(u,v) ? h.visit*(pickup ? ease(clock/.65) : 1) : 0
-  if (!visit && !h.settle) return false
-  const seat=sit(u,v,angle+Math.PI)
-  seat.tilt=.27*Math.sin(3*clock+i)
-  seat.nod=.43*Math.cos(5*clock+i)
-  seat.look=.18*Math.sin(2*clock+i)
-  seat.speed=running
-  const first=plan.choice(match.slot+Number(grid)).seats[i]
-  // An invited rider can still come and look before the leaf is ready.
-  // Finish the visit at the fallen leaf so both hands are free to lift it.
-  const last=pickup?.plant??plan.choice(match.slot+1).seats[i]
-  const turnAt=pickup ? Math.min(3.5,end*.45) : end/2
-  const approach=clock<turnAt ? walk(first,seat,clock,pickup ? turnAt : 5.6)
-    : pickup ? walk(seat,last,clock-turnAt,end-turnAt) : walk(seat,last,clock-end+5.6,5.6)
-  // The ordinary outing can be on the far side of the pool. Stay near
-  // the rocks while deciding, even if this lizard was due to race.
-  const rest=h.settle ? walk(first,last,clock,end) : m
-  // The way it holds itself takes a moment to change as the visit begins and ends.
-  const held=ease(Math.min(clock,end-clock)/.6)
-  for (const key of ['u','v','speed','tilt','nod','look'] as const) {
-    const share=key==='u' || key==='v' || key==='speed' ? 1 : held
-    m[key]+=((approach[key]-m[key])*visit+(rest[key]-m[key])*h.settle)*share
+  const m=match.moves[i], rank=match.curious.indexOf(i)
+  const glance=angleDiff(Math.atan2(h.v-m.v,h.u-m.u)-m.heading)
+  const interest=h.visit*(m.welcome??1)
+  if (rank<0 || m.stage==='climb' || m.stage==='run' || m.stage==='play' || m.stage==='fetch') return false
+  if (m.stage==='sleep') {
+    if (!rank) m.peek=.8*interest*within(match.t%12,2,5,1)
+    return false
   }
-  m.heading+=angleDiff(approach.heading-m.heading)*visit+angleDiff(rest.heading-m.heading)*h.settle
-  m.joy*=(1-visit)*(1-h.settle)
-  return visit>0
+  const beat=match.t%60-rank*1.15
+  const answer=interest*within(beat,0,23,2.6)
+  if (!answer) return false
+  m.look+=answer*(Math.max(-.85,Math.min(.85,glance))-m.look)
+  m.tilt+=.21*answer
+  if (!warm(match) || pickup || m.stage!=='lie') {
+    m.nod+=.46*answer
+    return false
+  }
+  const side=rank===0 ? 0 : rank===1 ? 1 : -1
+  // Follow the bumper round the shoulder of the ledge. A hard
+  // choice of the nearest edge jumps across the rock at a corner.
+  const corner=ease((Math.abs(h.v)-Math.abs(h.u)+1.5)/3)
+  const along=Math.max(-1.52,Math.min(1.52,h.u*.44+side*.87))
+  const across=Math.max(-1.07,Math.min(1.08,h.v*.42))+.68*side
+  const u=(h.u<0 ? -1.84 : 1.87)*(1-corner)+along*corner
+  const v=across*(1-corner)+Math.sign(h.v)*2.43*corner
+  if (plan.rock.topAt(u,v)===undefined && !dry(u,v)) return false
+  const w=within(beat,0,23,6)*interest
+  const heading=Math.atan2(h.v-v,h.u-u)
+  const approach=walk(m,sit(u,v,heading),beat,6)
+  const home=walk(sit(u,v,heading),m,beat-17,6)
+  const path=beat<6 ? approach : home
+  const place=clampTravel(beat)*interest
+  m.u+=(path.u-m.u)*interest
+  m.v+=(path.v-m.v)*interest
+  m.heading+=angleDiff(path.heading-m.heading)*place
+  m.rest=(m.rest??0)*(1-w)
+  m.scan=(m.scan??0)*(1-w)
+  m.speed+=interest*(path.speed-m.speed)
+  m.press=answer*within(beat,6.2,13,.7)*(.5-.5*Math.cos(3.11*(beat-6.2)))
+  m.nod+=.43*m.press
+  return w>0
+}
+const clampTravel=(beat:number)=>within(beat,0,23,1)
+export const warm=(match:Match)=>match.light.up>32 && match.light.left>22 && match.light.y>.065
+
+/** An id retains at most the last 1.5 seconds of speed minima. Steering
+ * can count as intent too, so require an uninterrupted push at the rock.
+ * A missing sample or a pause must never manufacture a pull away. */
+export function revs() {
+  type Track={last:number;held:number;latched:boolean;samples:{at:number;speed:number}[]}
+  const near=new Map<number,Track>()
+  let next=-Infinity, last=-Infinity
+  return (seconds:number,hulls:readonly Hull[],cars:readonly WorldPerson[],people:readonly WorldPerson[])=>{
+    if (seconds===last) return false
+    if (seconds<last || seconds-last>.5) {
+      near.clear()
+      if (seconds<last) next=-Infinity
+    }
+    last=seconds
+    let fired=false
+    for (const h of hulls) {
+      if (h.u*h.u+h.v*h.v>625 || !people.some(p=>p.id===h.id)) continue
+      const driving=cars.find(c=>c.id===h.id)?.driving
+      const speed=Math.hypot(h.du,h.dv)
+      let p=near.get(h.id)
+      if (!p) {
+        p={last:seconds,held:seconds,latched:false,samples:[]}
+        near.set(h.id,p)
+      }
+      p.last=seconds
+      if (!driving || speed>=1) { p.held=Infinity; p.latched=false }
+      else if (p.held===Infinity) p.held=seconds
+      const a=p.samples
+      while (a.length && seconds-a[0].at>1.5) a.shift()
+      const hard=a.length && speed-a[0].speed>4
+      while (a.length && a[a.length-1].speed>=speed) a.pop()
+      a.push({at:seconds,speed})
+      if ((!p.latched && seconds-p.held>=.8) || hard) {
+        p.latched=true
+        a.length=0
+        if (seconds>=next) { next=seconds+40; fired=true }
+      }
+    }
+    for (const [id,p] of near) if (p.last!==seconds) near.delete(id)
+    return fired
+  }
 }
 
 export function makeRoom(m:Move,hulls:readonly Hull[]) {
@@ -189,9 +228,15 @@ export function stride(m:Move,previous:Move,dt:number,hulls:readonly Hull[],heig
   }
   keepClear(m,hulls,margin)
   const step=Math.hypot(m.u-previous.u,m.v-previous.v)
-  if (step>limit*.8 && !hulls.some(h=>clearance(h,previous.u,previous.v)<margin-.01)) {
-    const distance=Math.hypot(step,height(m)-height(previous))
-    if (distance>limit) {
+  // Allow the shield to act immediately when a vehicle enters the
+  // body. Expanding room for the leaf before pickup is still a walk.
+  if (step>limit*.8 && !hulls.some(h=>clearance(h,previous.u,previous.v)<Math.min(margin,bodyMargin)-.01)) {
+    // Crossing a terrain triangle can change the grade part way
+    // through a stride. Check the actual height at the shorter step.
+    const y=height(previous)
+    for (let i=0;i<3;i++) {
+      const distance=Math.hypot(m.u-previous.u,m.v-previous.v,height(m)-y)
+      if (distance<=limit) break
       const k=limit/distance
       m.u=previous.u+(m.u-previous.u)*k
       m.v=previous.v+(m.v-previous.v)*k

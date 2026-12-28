@@ -13,6 +13,7 @@ import { drain } from '../../src/core/sliced'
 import { groundOf, shown } from '../../src/dev/theLab/animalStand'
 import { CAST } from '../../src/world/creatures/cast'
 import { setWorldPeople, setWorldVehicles, type WorldPerson } from '../../src/world/people'
+import { faunaGround } from '../../src/world/terrain/faunaGround'
 import { seaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 
@@ -49,8 +50,14 @@ async function mount(id: string, world: string, somebody: string) {
   ;[12, 0, 400].forEach((value, i) => { range[i].value = value })
   let clock = EPOCH, seconds = 0
   setDayClock(() => clock)
-  const made = CAST.find(family => family.id === id)!.create({ data, sampler, game, liquidHeightAt: seaLevel, leads: leads.plan } as never)
+  const made = CAST.find(family => family.id === id)!.create({ data, sampler, game, liquidHeightAt: world === 'desert' ? faunaGround(sampler, 0).stillWater : seaLevel, leads: leads.plan } as never)
   const cast = Symbol.iterator in made ? drain(made) : made
+  // Both ponds may be far from the pad. Prepare the first family,
+  // whose joints the guard follows, before looking from above.
+  if (id === 'desert-lizards') {
+    const home = scene.getObjectByName('Desert Lizards')?.userData.fauna.groups[0]?.site
+    if (home) camera.position.set(home.x, home.y + 4, home.z)
+  }
   for (const cover of covers) await cover.warmCpuDuringBatch?.(async () => {})
   const cars: WorldPerson[] = []
   setWorldPeople(() => cars); setWorldVehicles(() => cars)
@@ -60,7 +67,7 @@ async function mount(id: string, world: string, somebody: string) {
     cast.update(seconds)
     scene.updateMatrixWorld()
   }
-  camera.position.set(0, 90, 0)
+  if (id !== 'desert-lizards') camera.position.set(0, 90, 0)
   draw(0, 1)
   // The birds of Fire get their bodies once the world is in view and their glass has been drawn.
   const drawn = () => { const of = scene.getObjectByName(somebody)?.parent; return !!of && shown(of) }

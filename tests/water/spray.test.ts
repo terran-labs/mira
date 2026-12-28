@@ -24,6 +24,38 @@ const strips = (f: ReturnType<typeof foam>, kind: number) => {
 }
 
 describe('spray simulation', () => {
+  it('opens a running splash on both sides of the print and leaves no airborne trail', () => {
+    const mobile = sprayCapacity(0), sim = new SpraySim(mobile, { liquidHeightAt: () => 8 })
+    const a = new Float32Array(mobile.droplets * 4), b = new Float32Array(a.length)
+    sim.footfall(1, 8, 3, Math.PI / 2, -1, 4, 1)
+    const shape = new Float32Array(a.length)
+    let left = false, right = false, streaks = false
+    for (let frame = 1; frame <= 60; frame++) {
+      sim.step(1 / 60)
+      const count = sim.packDroplets(a, b, shape)
+      for (let i = 0; i < count * 4; i += 4) {
+        if (b[i + 3] <= 0) continue
+        expect(a[i + 1]).toBeGreaterThan(8)
+        // Facing down the negative Z axis, no water should run ahead of the toes.
+        expect(a[i + 2]).toBeGreaterThan(3 - 4 * frame / 60)
+        if (shape[i + 3] > 1) {
+          // Only the connected sheet can be broader than a toe.
+          expect(2 * a[i + 3]).toBeLessThanOrEqual(.01)
+          streaks = true
+          continue
+        }
+        // The lip may rise and spread, but its base must stay on the print.
+        expect(a[i] - b[i]).toBeCloseTo(1, 4)
+        expect(a[i + 1] - b[i + 1]).toBeCloseTo(8, 4)
+        expect(a[i + 2] - b[i + 2]).toBeCloseTo(3, 4)
+        if (a[i] < 1) left = true
+        if (a[i] > 1) right = true
+      }
+    }
+    expect(left && right && streaks).toBe(true)
+    expect(sim.dropletCount).toBe(0)
+  })
+
   it('keeps the floating foam on the swell while spray beside it still lands', () => {
     let height = 2
     const mobile = sprayCapacity(1)
