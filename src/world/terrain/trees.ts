@@ -840,8 +840,22 @@ export class Trees implements System {
     return this.precompileMeshes()
   }
 
+  /** The grove ferns' places on this ground, found while the forest before still stood. */
+  private fernsAhead?: { data: TerrainData; sites: Float32Array }
+
   rebuild(): void {
     drain(this.rebuildSteps())
+  }
+
+  /**
+   * Find the grove ferns' places for the `rebuild` that follows, a few rows at a time (#542). A brush stroke has the whole forest
+   * planted again in view, and that search held the picture for a tenth of a second on a slow phone. Nothing is taken down here.
+   */
+  *planSteps(): Generator<SliceStep, void> {
+    const { data } = this.sampler
+    this.fernsAhead = undefined
+    if (this.disposed || !forestKindsPlanted(data)) return
+    this.fernsAhead = { data, sites: yield* groveFernSiteSteps(data, this.sampler) }
   }
 
   *rebuildSteps(): Generator<SliceStep, void> {
@@ -1114,8 +1128,9 @@ export class Trees implements System {
   private *plantGroveFernSteps(): Generator<SliceStep, void> {
     const data = this.sampler.data
     if (this.ferns || !forestKindsPlanted(data)) return
-    const started = performance.now()
-    const sites = yield* groveFernSiteSteps(data, this.sampler)
+    const started = performance.now(), ahead = this.fernsAhead
+    this.fernsAhead = undefined
+    const sites = ahead?.data === data ? ahead.sites : yield* groveFernSiteSteps(data, this.sampler)
     if (!sites.length) return
     yield
     this.fernMaterial ??= groveFernMaterial()

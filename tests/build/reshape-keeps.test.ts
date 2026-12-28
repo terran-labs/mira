@@ -86,6 +86,21 @@ const camera = new THREE.PerspectiveCamera()
 const SYSTEMS: Record<string, Make> = {
   bases: (s, w, g) => new SpaceBaseSystem(s, w, g, camera),
   trees: (s, w, g) => new Trees(s, g, camera, w),
+  // As a stroke somebody watches has them: the whole forest stands while the places of the next one's ferns are looked for.
+  'trees in view': (s, w, g) => {
+    const trees = new Trees(s, g, camera, w)
+    return {
+      rebuild: changed => {
+        if (changed) {
+          const stood = standing(s, w)
+          drain(trees.planSteps())
+          expect(standing(s, w), 'the forest before the next one stands').toEqual(stood)
+        }
+        trees.rebuild()
+      },
+      dispose: () => trees.dispose(),
+    }
+  },
   cliffs: (s, w, g) => { const rocks = new TerrainOutcroppings(s, w, g, camera, DEFAULT_OUTCROP_RECIPES); return { rebuild: changed => drain(rocks.rebuildSteps(changed)), dispose: () => rocks.dispose() } },
   rocks: (s, w, g) => new MarsRocks(s, w, g, camera),
   // As a stroke somebody watches has them: every rock is as solid as it was until the last step.

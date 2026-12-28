@@ -2364,6 +2364,8 @@ export class ProceduralTerrain implements Terrain {
     const watched = this.byReshape, look = Math.round(this.data.settings.look)
     // A meet link can change seeds after the lobby has built its world: keep the entry's own pieces for the Yeti village.
     const village = !watched && !!this.data.caverns?.some(c => c.yetiSanctuary)
+    // The long searches first, while the old forest and the old seabed still stand.
+    if (watched) { yield* this.trees.planSteps(); yield; yield* this.seabed.planSteps(); yield }
     this.trees.rebuild(); if (watched) yield
     this.monument.rebuild(); if (watched) yield
     this.spaceBases.rebuild(changed); if (watched) yield
