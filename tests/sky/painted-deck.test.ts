@@ -10,13 +10,14 @@
  * `localCover` (the cover formula the march and its ground shadows share) and
  * cloudShadow.ts `cloudShadowPlace`.
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { COVER_MOST, coverNeed, deckThickness, localCover, strataFor } from '../../src/fx/post/cloudLook'
 import {
   PAINTED_TAPS_2, PAINTED_TAPS_3, deckCoverInput, deckNoisePlace, deckPlacement, type DeckPlacementInputs, type DeckPlacementSettings,
 } from '../../src/world/sky/paintedDeck'
 import { advanceCloudDrift } from '../../src/world/weather/clouds'
 import { cloudShadowPlace } from '../../src/world/weather/cloudShadow'
+import { weatherCapCloud } from '../../src/world/weather/params'
 import { buildWeatherMap, sampleWeatherMap } from '../../src/world/weather/weatherMap'
 
 const settings: DeckPlacementSettings = { base: 300, depth: 160, billow: 1, spread: 0.95, breakup: 1, weather: 1 }
@@ -28,8 +29,12 @@ function sky(look: number, coverage: number, offset = { x: 0, y: 0 }): DeckPlace
 }
 
 describe('painted deck placement', () => {
+  afterEach(() => { weatherCapCloud.value = weatherCapCloud.def.default })
+
   it('takes the same cover from the weather map as the march and its shadows, at every place', () => {
-    for (const look of [0, 2, 3, 6, 8]) {
+    // With and without the cap that clouds put on a peak (weather.capCloud): snow falls from it, so it has to be there at every level.
+    for (const cap of [0, 0.3]) for (const look of [0, 2, 3, 6, 8]) {
+      weatherCapCloud.value = cap
       const map = buildWeatherMap(ground, 894493, look)
       for (const coverage of [0.15, 0.4, 0.9]) {
         const clouds = sky(look, coverage)

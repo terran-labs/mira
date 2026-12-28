@@ -48,9 +48,9 @@ import {
   BASE_DIP, BASE_LIFT, OROGRAPHIC_DIP, SHEET_FLATTEN, SHELF_FROM, SHELF_SPAN, TOWER_RISE, TOWER_STRETCH, WEATHER_WARP, WIND_LEAN, columnSpan, warpTiles,
 } from '../../fx/post/cloudColumns'
 import {
-  ATLAS_CELLS_PER_TILE, COVER_FILL, COVER_MOST, DEEP_SHARE, KIND_TOP, LIFT_COVER, MOIST_TOP, MS_ATTENUATION, MS_ECCENTRICITY, PHASE_BACK, PHASE_BACK_SHARE, PHASE_CAP,
+  ATLAS_CELLS_PER_TILE, COVER_FILL, COVER_MOST, DEEP_SHARE, KIND_TOP, MOIST_TOP, MS_ATTENUATION, MS_ECCENTRICITY, PHASE_BACK, PHASE_BACK_SHARE, PHASE_CAP,
   PHASE_FORWARD, PHASE_SILVER, SIERRA_CLOUD_FILL, SILVER_CAP, SUN_LIFT, cloudNightScattering, cloudPalette, cloudStarlightFill,
-  cloudStarlightViewShare, cloudZenith, deckThickness, fullNightMoonShare, layerLightShares, layerSunlight, nightAmbientShare, octaveShare,
+  cloudStarlightViewShare, cloudZenith, deckThickness, fullNightMoonShare, layerLightShares, layerSunlight, liftScale as coverLiftScale, nightAmbientShare, octaveShare,
   strataAltitudes, strataFor, sunriseGlowGain, type CloudPalette, type CloudSky,
 } from '../../fx/post/cloudLook'
 import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend, cloudPlanetRayLimitNode, cloudVisibilityNode } from '../../fx/post/cloudOrbit'
@@ -312,7 +312,7 @@ export function deckPlacement(clouds: DeckPlacementInputs, settings: DeckPlaceme
   out.density = clouds.density * Math.min(1, clouds.atmosphere) * postClouds.def.default
   out.coverBase = out.cover * (1 - 0.9 * w)
   out.coverScale = out.cover * 1.8 * w
-  out.liftScale = w * LIFT_COVER * Math.min(1, out.planetCover)
+  out.liftScale = coverLiftScale(w, out.planetCover, out.cover)
   out.anvilScale = strata.anvil * ANVIL_COVER
   out.moistScale = w * MOIST_TOP
   // The usual column's lower third: where a sight line is likeliest to meet cloud.
