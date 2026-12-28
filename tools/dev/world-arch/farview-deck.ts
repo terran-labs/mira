@@ -9,7 +9,7 @@
  * been found wet. A WET line names that world, so it can be asked for again without the search.
  *
  * Both are walked by the same functions (contract.ts `archShore`, `archRampRun`): the stone over the world's own
- * ground, the picture over its copy of it, points 4 m apart. The picture's ground is also held down beside the deck,
+ * ground, the picture over a grid of 145 by 145 points spaced 6 m apart. The picture's ground is held down beside the deck,
  * so that no dune lies across it, and comes back to its height by the ramp's foot (farMesh.ts `heldUnderDeck`).
  * A WAY line for each end gives metres out from the opening and up from its sill, the picture's and the stone's; then
  * the gap under the foot, the worst across its width: above nought it stands clear of the ground, below it is buried.
@@ -39,7 +39,7 @@ const over = (site: ArchSite, heightAt: (x: number, z: number) => number) => {
   return (right: number, out: number): number => heightAt(p[0] + n[2] * right + n[0] * out, p[2] - n[0] * right + n[2] * out) - sill
 }
 
-/** The height of the finer ring's triangles as they are drawn, which part from its points by as much as the ground bends in 4 m. */
+/** Height on the drawn triangle. The ground can bend between samples, 6 m apart. */
 function drawnHeight(fine: FarMesh, x: number, z: number): number {
   const s = FAR_FINE_SIDE, half = (s - 1) / 2, gx = x / FAR_FINE_CELL + half, gz = z / FAR_FINE_CELL + half
   const ix = Math.min(s - 2, Math.max(0, Math.floor(gx))), iz = Math.min(s - 2, Math.max(0, Math.floor(gz))), fx = gx - ix, fz = gz - iz
