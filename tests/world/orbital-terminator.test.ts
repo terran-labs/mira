@@ -10,6 +10,7 @@
 import { DirectionalLight, PerspectiveCamera, Scene } from 'three/webgpu'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
+import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { skyOrbitalTerminator, skySunLook } from '../../shared/previewParams'
 import type { Game } from '../../src/core/Game'
@@ -22,7 +23,7 @@ import { ATMO_LUT_SIZE, atmoDiscE, atmoLive, atmoMarch, buildAtmoLut, createAtmo
 import { luminance, sunDirection, sunE, type RGB, type Vec3 } from '../../src/world/sky/skyMath'
 import { currentSkyParams, skyAtmoDensity, skyAtmoHeight } from '../../src/world/sky/skyParams'
 import {
-  LIGHT_KEYS, SUN_SET_HEIGHT, ambientScaleAt, brightestSunHeight, directLightAt, discShowing, keyHeight, keyPosition, limbClearance, localSkyDirection,
+  AMBIENT_HEIGHTS, LIGHT_KEYS, SUN_SET_HEIGHT, ambientAt, ambientScaleAt, brightestSunHeight, directLightAt, discShowing, keyHeight, keyPosition, limbClearance, localSkyDirection,
   localSunHeight, nightAt, planetBlocks, sphereUp, starFrame, sunLit, terminatorLive,
 } from '../../src/world/sky/terminator'
 import { Vector3 } from 'three/webgpu'
@@ -246,6 +247,39 @@ describe('a place\'s sun height', () => {
       expect(local[1]).toBeCloseTo(localSunHeight(x, z, invR, v), 9)
     }
   })
+})
+
+it('keeps the Alpine ridge in twilight before the sun reaches it (#1457)', () => {
+  const saved = params.snapshot('all')
+  applyPlanet('alpine', 323801, { fresh: true })
+  for (const [id, value] of Object.entries(ALPINE_SIERRA_SETTINGS)) params.set(id, value)
+  params.set('sun.dayLength', 0)
+  params.set('sun.timeOfDay', 23.62) // 03:40 local at the camera
+  const camera = new PerspectiveCamera()
+  camera.position.set(345.4, 54.6, 64.3)
+  updateCurve(camera.position, SIZE)
+  const renderer = { toneMappingExposure: 1 }
+  const game = { scene: new Scene(), camera, renderer, worldDrawDue: () => false }
+  const env = createEnvironment(game as unknown as Game, { size: SIZE, heightAt: () => 0 } as unknown as Terrain)
+  try {
+    env.update!(1, 0)
+    const { sun, invR, camAmbient, ambientKeys } = terminatorLive
+    const eye = sun[1]
+    expect(eye).toBeCloseTo(-0.139, 3)
+    const ridge = localSunHeight(514 - camera.position.x, -392 - camera.position.z, invR, sun)
+    expect(ridge).toBeLessThan(SUN_SET_HEIGHT)
+    // The camera's adapted night fill must not amplify the daylight part of
+    // the curve. Even a white diffuse face looking into the first sun stays
+    // within display white. Include the actual ridge and the sunlit side.
+    expect(ambientAt(eye) - ambientKeys[0]).toBeLessThanOrEqual(camAmbient)
+    for (const h of [ridge, AMBIENT_HEIGHTS[1]]) {
+      const sky = camAmbient * ambientScaleAt(h, eye)
+      const key = luminance(directLightAt(h, eye))
+      expect(sky).toBeGreaterThan(camAmbient)
+      expect((sky + key) * renderer.toneMappingExposure / Math.PI).toBeLessThan(1)
+    }
+    expect(ambientScaleAt(eye, eye)).toBe(1)
+  } finally { env.dispose?.(); params.applySnapshot(saved) }
 })
 
 describe.each(['alpine', 'volcanic', 'archipelago'])('the light across %s from orbit', planet => {
