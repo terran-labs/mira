@@ -58,7 +58,7 @@ describe('Arriving beside the oasis',()=>{
         if (!parking) throw Error('No place for the Buggy at '+say)
         now=126
         const start=terrain.meetStart(name,aspect,[],0,parking)
-        if (!start?.pose) throw Error('Chase camera instead of a meeting lens at '+say)
+        if (!start?.position || !start.pose) throw Error('Chase camera instead of a meeting lens at '+say)
         const eye=start.pose, guide=fauna.whereabouts!(start.follow??name,now)!
         const distance=Math.hypot(eye.x-guide.x,eye.z-guide.z)
         expect(distance,say).toBeGreaterThanOrEqual(MEET_NEAREST-.01)
@@ -74,6 +74,23 @@ describe('Arriving beside the oasis',()=>{
           const f=i/16, x=eye.x+(guide.x-eye.x)*f,z=eye.z+(guide.z-eye.z)*f
           expect(terrain.meetClear(x,z,.15,eye.y+(chest-eye.y)*f),say).toBe(true)
           expect(Math.hypot(parking.x-x,parking.z-z),say).toBeGreaterThan(2.6)
+        }
+      }
+      if (seed===907400 || seed===558900) {
+        sunTimeOfDay.value=22
+        now+=1
+        const night=terrain.meetStart('desert-lizard',915/412)
+        if (!night?.position || !night.pose || night.follow) throw Error('No fixed view of the bunks on '+seed)
+        const names=['desert-lizard','desert-lizard:1','desert-lizard:2','desert-lizard:3']
+        const sleepers=names.map(n=>fauna.whereabouts!(n,now)!)
+        const aim=sleepers[0].about!().view!.aim
+        const near=sleepers.filter(p=>Math.hypot(p.x-aim.x,p.z-aim.z)<.3)
+        expect(near).toHaveLength(2)
+        for (const p of near) {
+          const body=meetThrough(night.pose,p.x,p.y+.08,p.z,915/412,data.size)
+          expect(body.ahead).toBeGreaterThan(0)
+          expect(Math.abs(body.at-.5)).toBeLessThan(.45)
+          expect(Math.abs(body.up-.5)).toBeLessThan(.45)
         }
       }
     } finally {

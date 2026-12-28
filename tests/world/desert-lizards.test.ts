@@ -5,7 +5,7 @@ import { setVehicleDeflector, setWorldPeople, setWorldVehicles } from '../../src
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { harness } from '../vehicles2/harness'
-import { period, gridStart, courtStart, runStart, chaseSeconds, restStart, pace } from '../../src/world/creatures/drylandFauna/lizards/games'
+import { period, gridStart, courtStart, circuitStart, runStart, chaseSeconds, restStart, pace } from '../../src/world/creatures/drylandFauna/lizards/games'
 import { court, courtMaterials } from '../../src/world/creatures/drylandFauna/lizards/court'
 import { revs, footprints, inspect, makeRoom, stride, visitor, topSpeed } from '../../src/world/creatures/drylandFauna/lizards/traffic'
 import { world } from '../../src/world/creatures/drylandFauna/lizards/habitat'
@@ -596,6 +596,23 @@ describe('Desert lizards',()=>{
     expect(new Set(companions.map(c=>c.join())).size).toBeGreaterThan(1)
     expect(play(games,runStart+2)).toEqual(starts[0])
     expect(starts.every(m=>m.moves.filter(a=>a.stage==='run').length<4)).toBe(true)
+  })
+
+  it('keeps the second walker clear while the first crosses the ramp lip',()=>{
+    const home=schedule(site.seed,site,1024)
+    const {head,foot,width}=home.rock.ramp
+    let shared=false, nearest=Infinity
+    for (const start of [circuitStart,runStart]) for(let frame=-240;frame<480;frame++) {
+      const onRamp=play(home,start+frame/20).moves.filter(p=>
+        p.stage==='walk' && p.u>=head.u-.25 && p.u<=foot.u && Math.abs(p.v)<width/2)
+      for(let i=1;i<onRamp.length;i++) {
+        shared=true
+        const a=onRamp[i-1],b=onRamp[i]
+        nearest=Math.min(nearest,Math.hypot(a.u-b.u,a.v-b.v))
+      }
+    }
+    expect(shared).toBe(true)
+    expect(nearest).toBeGreaterThan(.22)
   })
 
   it('rests between outings and always warms up before sprinting',()=>{

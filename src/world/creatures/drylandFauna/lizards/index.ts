@@ -419,6 +419,11 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       const herd=positions.slice(0,offers).filter((_,i)=>i!==which)
       lensCost??=courtView(site)
       const asleep=match.beds[order[which]]>.1
+      // The nearest wall disc cradles both sleepers. Frame the whole
+      // pair from outside the rock instead of chasing a point inside it.
+      const entry=site.approach
+      const bunk=entry && match.beds.every(load=>load>.98) ?
+        games.rock.beds[entry.side<0 ? 0 : 2] : undefined
       // From the water side the wall and its four bunks frame the
       // family. Leave the slope guide free to show the next turn.
       const side=asleep ? 0 : (site.approach?.side??0)*.42
@@ -428,8 +433,12 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
         hx:(site.dx-site.dz*side)/norm,hz:(site.dz+site.dx*side)/norm
       }
       return {...positions[which],herd,keep:7,roaming:true,lensCost,best,
-        lensUp:asleep ? .68 : onDeck ? 1.06 : undefined,pinsUp:standingPins(match),about:()=>({
+        lensUp:asleep ? .68 : onDeck ? .8 : positions[which].tall<.3 ? .46 : undefined,pinsUp:standingPins(match),about:()=>({
           home:site.x,hour:slope ? surfHour(site,size,t) : 9,
+          view:bunk && entry ? {entry,
+            eye:{...world(site,2.65,entry.side*3.63),y:site.y+1.96},
+            aim:{...world(site,bunk.u,bunk.v),y:site.y+bunk.h+.32},
+          } : undefined,
           way:[site,...positions.slice(offers),...[...Array.from({length:24},(_,i)=>circuit(i*Math.PI/12)),
             ...games.rock.spots,games.rock.ramp.foot].map(p=>world(site,p.u,p.v)),
             ...(slide?.plants??[]),...party.flatMap(({run})=>run.sweep.filter((_,i)=>i%8===0)
