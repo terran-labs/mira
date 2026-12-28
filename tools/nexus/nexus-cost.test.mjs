@@ -38,7 +38,8 @@ globalThis.setTimeout = (run, _ms, ...args) => wait(run, 0, ...args)
 // bare (no reflection cube); stuck (never refreshes); flaky (refreshes every other frame); capped (skips every
 // other frame until the rig lifts the cap); drift (every visit half as dear again); refusing (the device refuses two
 // things in every block at High); sour (it refuses one thing while the world loads); silent (it refuses the pines and shrubs while the
-// world loads, and from then on they are left out at High without a word); blind (its objects pass the watch by).
+// world loads, and from then on they are left out at High without a word); blind (its objects pass the watch by);
+// late (at High one object gets ready half way through the watch, and another is still waiting but not wanted in every frame).
 put('tools/node_modules/playwright-core/index.js', `
 const MARCH = [0, 0, 1, 3, 4, 5]
 let visits = 0
@@ -75,13 +76,24 @@ const world = (build) => {
   }
   const renderer = game.renderer = { backend: new Backend(), _pipelines: new Pipelines() }
   const items = {}
+  let frames = 0
   const show = (name, pipeline) => { const item = items[name] ??= { object: { name }, pipeline }; if (renderer._pipelines.isReady(item)) renderer.backend.draw(item) }
   globalThis.requestAnimationFrame = (next) => {
+    const at = frames++ % 8 // eight frames to a watch
     if (build !== 'blind') show('ground', { pipeline: {} })
     if (build === 'silent' && game.level === 3) {
       show('pines', { error: true }) // built in the background
       show('shrubs', { error: true, pipeline: {} }) // built at once
       show('moss', {}) // still waiting, and nobody says why
+      show('moss', {})
+    }
+    if (build === 'late' && game.level === 3) {
+      if (at === 0) delete items.fern
+      const fern = {}
+      if (at === 4) items.fern.pipeline.pipeline = {}
+      show('fern', fern) // twice a frame: eight calls in vain, in four frames
+      show('fern', fern)
+      if (at !== 3) show('reed', {})
     }
     next()
   }
@@ -284,8 +296,17 @@ test('an error before the first level is named as that and marks no row', () => 
 test('a watch that saw no object ends the run instead of calling it clean', () => {
   const run = cost('plain', 'blind', ['--rounds', '5', '--levels', '2'])
   assert.equal(run.status, 1)
-  assert.match(run.stderr, /no object was seen, so what is left out is not known/)
+  assert.match(run.stderr, /only 0 of 8 frames showed an object, so what is left out is not known/)
   assert.equal(run.summary, null)
+})
+
+// Bug: calls were counted and not frames. An object asked for twice a frame and ready after four frames was called "never ready",
+// and a clean level was refused.
+test('an object that only gets ready late, or is not wanted in every frame, does not spoil a level', () => {
+  const run = cost('plain', 'late', ['--rounds', '5', '--levels', '2,3'])
+  assert.equal(run.status, 0, run.stderr)
+  assert.match(run.stdout, /\nGraphics errors: none in any build at any level\.\n/)
+  assert.equal(run.summary['3.gpu'].change.length, 5)
 })
 
 test('a run saved before errors were counted does not claim that there were none', () => {

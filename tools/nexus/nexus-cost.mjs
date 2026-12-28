@@ -148,23 +148,28 @@ const listening = (browser, heard) => ({
 const leftOut = async () => {
   const { renderer } = window.mira.game, pipelines = renderer?._pipelines, backend = renderer?.backend
   if (typeof pipelines?.isReady !== 'function' || typeof backend?.compute !== 'function') throw Error('this build has no place to watch for refused pipelines')
-  const { isReady } = pipelines, { compute } = backend, names = new Set(), waits = new Map(), FRAMES = 8
-  let seen = 0
+  const { isReady } = pipelines, { compute } = backend, names = new Set(), items = new Map(), FRAMES = 8
+  let frame = 0
   pipelines.isReady = function (item) {
-    seen++
     const pipeline = this.get(item).pipeline, ready = isReady.call(this, item), name = item.object?.name || item.material?.name || 'an unnamed object'
     if (pipeline && backend.get(pipeline).error) names.add(name)
-    // Wanted in every frame and never ready, with no refusal to blame: why is not known, but it is not drawn.
-    else if (!ready) { waits.set(item, (waits.get(item) ?? 0) + 1); if (waits.get(item) === FRAMES) names.add(`${name} (never ready)`) }
+    // An object can be asked for several times in a frame, so its frames are kept and not its calls.
+    const known = items.get(item) ?? { name, frames: new Set(), ready: false }
+    items.set(item, known)
+    known.frames.add(frame)
+    known.ready ||= Boolean(ready || (pipeline && backend.get(pipeline).error)) // a refusal has its own line above
     return ready
   }
   backend.compute = function (group, node, bindings, pipeline, ...rest) {
     if (this.get(pipeline).error) names.add(node?.name || 'an unnamed compute step')
     return compute.call(this, group, node, bindings, pipeline, ...rest)
   }
-  try { for (let i = 0; i < FRAMES; i++) await new Promise((next) => requestAnimationFrame(next)) } finally { pipelines.isReady = isReady; backend.compute = compute }
-  // Not one object in all those frames: the watch stood in the wrong place, and "nothing is missing" would be a guess.
-  if (!seen) throw Error('no object was seen, so what is left out is not known')
+  try { for (; frame < FRAMES; frame++) await new Promise((next) => requestAnimationFrame(next)) } finally { pipelines.isReady = isReady; backend.compute = compute }
+  // Too few frames with any object: the watch stood in the wrong place or the game stood still, and "nothing is missing" would be a guess.
+  const drawn = new Set([...items.values()].flatMap((known) => [...known.frames])).size
+  if (drawn < FRAMES / 2) throw Error(`only ${drawn} of ${FRAMES} frames showed an object, so what is left out is not known`)
+  // Wanted in every one of them and not once ready, with no refusal to blame: why is not known, but it is not drawn.
+  for (const known of items.values()) if (!known.ready && known.frames.size === drawn) names.add(`${known.name} (never ready)`)
   return [...names]
 }
 const METRICS = { gpu: 'gpu', script: 'script', total: 'full' }
