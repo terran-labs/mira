@@ -144,7 +144,8 @@ function installStage(install, readSky, marks, first) {
   const stage = (window.__stage = { pose: null, run: null, wanted: [], error: null, up: false })
   const start = () => {
     const { mira } = window
-    if (!mira?.terrain || !mira.camera || !mira.worldArch || !mira.player) { requestAnimationFrame(start); return }
+    // A build from before the arch has no `worldArch` at all.
+    if (!mira?.terrain || !mira.camera || ('worldArch' in mira && !mira.worldArch) || !mira.player) { requestAnimationFrame(start); return }
     try { ready(mira); stage.up = true } catch (error) { stage.error = String(error?.stack ?? error) }
   }
   const ready = mira => {
@@ -1082,12 +1083,13 @@ async function main() {
   }
 
   async function worlds(before, how) {
-    // The public worlds' own seeds, which the lobby's globes show in a private room too.
+    // An empty public world draws a new planet for every lobby, so both builds are given the same two.
     const SEEDS = { volcanic: 982014, ice: 526290 }, told = {}
     if (!before || (how && how !== 'webgl')) throw new Error('worlds wants the build before, a commit or an address, and then webgl or nothing')
     /** As the host picks another world: the lobby, a tap on its globe, the flight down. Then until the ground has stood for three seconds with no veil. */
     const changeTo = async (page, called, recipe) => {
       await page.evaluate(() => { window.__stage.pose = null; window.mira.shell.openMenu() })
+      await page.evaluate(({ room, seed }) => { const { shell } = window.mira; shell.previews.show(room, { seed, nameSeed: 1 }, Date.now() + 36e5); shell.paintPublicPreviews() }, { room: `public-${recipe}`, seed: SEEDS[recipe] })
       await sleep(3000)
       const begun = Date.now(), dive = await page.evaluate(id => { const { shell } = window.mira; return shell.tapWorld(id) && shell.dropping === true }, recipe)
       await page.waitForFunction(id => { const { shell, planets, terrain } = window.mira; return planets.currentPlanet().id === id && shell.playing && !shell.transitioning && terrain.ready !== false }, recipe, { timeout: ENTER_LIMIT_MS, polling: 200 })
@@ -1099,7 +1101,7 @@ async function main() {
         return now - window.ownSince > 3000
       }, null, { timeout: PICTURE_LIMIT_MS, polling: 200 }).catch(() => { throw new Error(`${called}: the ground did not come to rest in ${PICTURE_LIMIT_MS / 1000} s`) })
       const seed = await page.evaluate(() => window.mira.params.get('world.seed').value)
-      check(seed === SEEDS[recipe], `${called}: the public world's own seed, ${SEEDS[recipe]}${seed === SEEDS[recipe] ? '' : `, and not ${seed}`}`)
+      check(seed === SEEDS[recipe], `${called}: the planet it was given, ${SEEDS[recipe]}${seed === SEEDS[recipe] ? '' : `, and not ${seed}`}`)
       await light(page, DAY)
     }
     const fire = async (page, called) => {
@@ -1126,7 +1128,7 @@ async function main() {
       const { page } = await enter(build.name, 'alpine.373048~v=1,terrain.alpineRevision=2', 'desktop', 3, null, { at: build.url, more: how ? { webgl: 1 } : {} })
       try {
         await page.evaluate(installWorlds)
-        const start = await page.evaluate(() => ({ ...window.__own.plates(), gl: window.mira.game.renderer.backend.isWebGLBackend === true, arch: window.mira.params.get('world.arch')?.value === true || !!window.mira.worldArch.standing }))
+        const start = await page.evaluate(() => ({ ...window.__own.plates(), gl: window.mira.game.renderer.backend.isWebGLBackend === true, arch: window.mira.params.get('world.arch')?.value === true || !!window.mira.worldArch?.standing }))
         console.log(`START ${build.name}: ${start.gl ? 'WebGL 2' : 'WebGPU'}`)
         check(!start.arch && start.gl === !!how, `${build.name}: no world arch, and the graphics asked for`)
         told[build.name] = []
@@ -1473,7 +1475,7 @@ function judgeBears(check, called, bears) {
  */
 function consoleFaults(heard, name, known) {
   const plain = text => text.replace(/own[0-9a-z]{6,}/g, 'own').replace(/\d+/g, '#'), old = new Set(heard.filter(h => h.name === known && h.type === 'error').map(h => plain(h.text)))
-  const bad = h => h.type === 'uncaught' || GONE.test(h.text) || h.text.includes('failed') || (h.type === 'error' && !old.has(plain(h.text)))
+  const bad = h => h.type === 'uncaught' || GONE.test(h.text) || /failed(?!":false)/.test(h.text) || (h.type === 'error' && !old.has(plain(h.text)))
   return [...new Set(heard.filter(h => h.name === name && bad(h)).map(h => h.text.slice(0, 300)))]
 }
 
