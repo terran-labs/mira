@@ -16,6 +16,8 @@ import {
   frameBasis,
   impostorGeometry,
   impostorMaterial,
+  lastPictureMip,
+  pictureExtent,
   type ImpostorAtlas,
   type TwigEdges,
 } from '../../src/world/terrain/conifers/coniferImpostor'
@@ -52,6 +54,24 @@ const twigs: TwigEdges = {
 }
 
 describe('conifer LOD handover continuity (#1109) and twig-edge shader budgets (#1256)', () => {
+  it.each([64, 80])('keeps the neighbouring trunk out of the top of a %i texel picture (#1136)', frame => {
+    const last = lastPictureMip(frame)
+    const edge = (1 - pictureExtent(frame)) / 2
+    expect(edge * frame).toBeCloseTo(1)
+    for (let i = 0; i <= last * 4; i++) {
+      const level = i / 4
+      const margin = Math.max(edge, 0.5 * 2 ** Math.ceil(level) / frame)
+      // Even the soft twig sample (level one near the tree) must have
+      // its two bilinear taps inside this frame in both bracketing mips.
+      for (const mip of [Math.floor(level), Math.ceil(level), Math.max(1, Math.ceil(level))]) {
+        const rows = frame / 2 ** mip
+        expect(Number.isInteger(rows)).toBe(true)
+        expect(margin * rows - 0.5).toBeGreaterThanOrEqual(-1e-9)
+        expect((1 - margin) * rows - 0.5).toBeLessThanOrEqual(rows - 1 + 1e-9)
+      }
+    }
+  })
+
   it('keeps the foot and top at their projected heights when looking up at a distant tree', () => {
     const heights = pictured.map(def => {
       const { base, detail, far } = growVariant(def, false)
