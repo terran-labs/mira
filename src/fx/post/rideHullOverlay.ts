@@ -15,10 +15,10 @@
 import * as THREE from 'three/webgpu'
 import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import {
-  Fn, If, abs, clamp, float, getViewPosition, length, max, min, mix, renderOutput,
+  Fn, If, abs, clamp, float, getViewPosition, max, min, renderOutput,
   smoothstep, step, texture, uniform, uv, vec2, vec3, vec4,
 } from 'three/tsl'
-import { RIDE_HULL_LAYER, rideOverlayState } from '../../vehicles/effects/rideOverlayState'
+import { RIDE_HULL_LAYER, rideOpacity, rideOverlayState } from '../../vehicles/effects/rideOverlayState'
 import { registerCoveredPassNode } from '../../core/coveredPipelines'
 
 type N = any // TSL node
@@ -92,9 +92,7 @@ const rideDepthJump = Fn(([zC, aNbr, pNbr, dNbr, projInv, curMax]: [N, N, N, N, 
 
 /** Pure radial screen-space vignette hull alpha (`rideA * solid * (1 - vignetteClear)`). */
 const rideHullAlpha = Fn(([at, rideA, solid, centreClear, edgeClear]: [N, N, N, N, N]) => {
-  const r = length(at.sub(0.5).mul(vec2(2, 2))).min(1)
-  const vignetteClear = mix(centreClear, edgeClear, smoothstep(0, 1, r))
-  return rideA.mul(solid).mul(float(1).sub(vignetteClear))
+  return rideA.mul(rideOpacity(at, solid, centreClear, edgeClear))
 }).setLayout({
   name: 'rideHullAlpha',
   type: 'float',
