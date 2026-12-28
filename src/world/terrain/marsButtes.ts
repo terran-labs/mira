@@ -229,7 +229,7 @@ function createMaterial(mobile: boolean) {
   material.emissiveNode = skipInNormalsPrePass(outdoorMinimum(normalView).floor, vec3(0))
   const relief = Fn(() => {
     const h = fine.mul(0.035).add(grain.mul(0.012)).add(drift.x.mul(2.35)).toVar()
-    marsWallRelief(h, wallRock, dist, inputs)
+    marsWallRelief(h, wallRock, dist, inputs, surface.z)
     return h
   })()
   const dx = positionView.dFdx(), dy = positionView.dFdy()

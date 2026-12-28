@@ -268,6 +268,8 @@ interface Block { x: number; y: number; z: number; radius: number; first: number
 export class LavaBankRocks {
   readonly group = new THREE.Group()
   private readonly material: THREE.MeshStandardNodeMaterial
+  /** The same surface behind a screen mask, for stones thinning out at the end of their reach. Kept through every rebuild (#1477). */
+  private readonly edgeMaterial: THREE.MeshStandardNodeMaterial
   /** Whether stones hand over through a screen mask; the material is built once, so this is settled with it. */
   private readonly masked = solidMask(resolvedQualityProfile() === 'mobile')
   private levels: LodLevelMesh[] = []
@@ -292,6 +294,7 @@ export class LavaBankRocks {
   private readonly sphere = new THREE.Sphere()
   private readonly matrix = new THREE.Matrix4()
   private readonly ring = new LodRing()
+  private edges: LodLevelMesh[] = []
   /** Stones planted for the world now drawn, whatever share of them shows. */
   planted = 0
 
@@ -301,6 +304,7 @@ export class LavaBankRocks {
     freezeMatrix(this.group)
     parent.add(this.group)
     this.material = this.stoneMaterial(false)
+    this.edgeMaterial = this.stoneMaterial(true)
   }
 
   private stoneMaterial(masked: boolean) {
@@ -428,23 +432,27 @@ export class LavaBankRocks {
     if (this.levels.length) return
     // Some to spare, so a river somebody pours or a bank they shape does not make the meshes again.
     this.room = Math.ceil(planted.length * 1.1) + 64
-    const edgeMaterial = () => this.stoneMaterial(true)
     this.levels = this.shapes!.map((shape, k) =>
       lodLevelMesh(shape.clone(), this.material, this.room, `Lava bank stones ${LAVA_STONE_LOD.levels[k]}`, { tinted: false, masked: false }))
     for (const level of this.levels) {
       const { mesh } = level
       mesh.receiveShadow = resolvedQualityProfile() !== 'mobile'
       freezeMatrix(mesh)
-      this.group.add(mesh)
-      freezeMatrix(this.ring.add(level, edgeMaterial, this.masked).mesh)
+      const edge = this.ring.add(level, this.edgeMaterial, this.masked) // Takes over the level's shadow flag.
+      freezeMatrix(edge.mesh)
+      this.edges.push(edge)
+      this.group.add(mesh, edge.mesh)
     }
     markStaticCurveTree(this.group)
   }
 
-  /** Both levels, for the covered preparation. One with no stone in reach gets a stone to draw; the next update puts back what is really there. */
+  /**
+   * Both levels and one masked edge, for the covered preparation: the first stones in sight can be thinning out
+   * already. One with no stone in reach gets a stone to draw; the next update puts back what is really there.
+   */
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (!this.planted) return
-    for (const { mesh } of this.levels) {
+    for (const { mesh } of [...this.levels, ...this.edges.slice(0, 1)]) {
       if (!mesh.count) {
         mesh.setMatrixAt(0, this.matrix.fromArray(this.poses))
         mesh.count = 1
@@ -517,6 +525,7 @@ export class LavaBankRocks {
       retire(mesh)
     }
     this.levels = []
+    this.edges = []
     this.room = 0
     this.banks = []
     this.blocks = []
@@ -530,6 +539,7 @@ export class LavaBankRocks {
     this.clear()
     for (const shape of this.shapes ?? []) shape.dispose()
     this.material.dispose()
+    this.edgeMaterial.dispose()
     this.group.parent?.remove(this.group)
   }
 }

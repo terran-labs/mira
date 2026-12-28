@@ -277,6 +277,18 @@ export function spaceBaseRoadClear(base: SpaceBasePlacement, reach: number): { x
 }
 
 const kept = new WeakMap<SpaceBasePlacement, { reach: number; discs: readonly Pick<BaseDisc, 'x' | 'z' | 'r'>[] }>()
+function caveGroundOf(base: SpaceBasePlacement, size: number): { reach: number; discs: readonly Pick<BaseDisc, 'x' | 'z' | 'r'>[] } {
+  let known = kept.get(base)
+  if (!known) {
+    const discs = base.caveGround ? [...spaceBaseBare(base), ...base.caveGround] : shapedGround(base)
+    known = { discs, reach: Math.max(...discs.map(d => Math.hypot(wrapDelta(d.x, base.x, size), wrapDelta(d.z, base.z, size)) + d.r)) }
+    kept.set(base, known)
+  }
+  return known
+}
+
+/** The ground `clearOfBase` keeps caves off, for a search that asks about thousands of points and gathers its discs first. */
+export function caveKeepOut(base: SpaceBasePlacement, size: number): readonly Pick<BaseDisc, 'x' | 'z' | 'r'>[] { return caveGroundOf(base, size).discs }
 
 /**
  * Whether a cave may open at (x, z), `margin` metres or more from a base, on a world `size` metres round. The wider search
@@ -285,12 +297,7 @@ const kept = new WeakMap<SpaceBasePlacement, { reach: number; discs: readonly Pi
  * off its parts and the ground it moved. Every other base keeps the circle it always had, or its caves would move too.
  */
 export function clearOfBase(base: SpaceBasePlacement, x: number, z: number, margin: number, size: number): boolean {
-  let known = kept.get(base)
-  if (!known) {
-    const discs = base.caveGround ? [...spaceBaseBare(base), ...base.caveGround] : shapedGround(base)
-    known = { discs, reach: Math.max(...discs.map(d => Math.hypot(wrapDelta(d.x, base.x, size), wrapDelta(d.z, base.z, size)) + d.r)) }
-    kept.set(base, known)
-  }
+  const known = caveGroundOf(base, size)
   const away = (cx: number, cz: number, r: number) => wrapDelta(x, cx, size) ** 2 + wrapDelta(z, cz, size) ** 2 >= r * r
   return away(base.x, base.z, known.reach + margin) || known.discs.every(d => away(d.x, d.z, d.r + margin))
 }
