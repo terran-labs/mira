@@ -55,8 +55,7 @@ import { blockedByVehicle, clearArrival, movedFrom, piecesToHold } from './vehic
 import { MADE_WITH_NOTHING, reshapeAsk, type MadeWith } from './reshapeAsk'
 import { bedHeight, brushwork, carriedBy, keepSeats, readSeats, reseated, reseatedToo, seatHeight, takeSeats, type Seats } from './seating'
 import './build-mode.css'
-import { HOLD_FADE } from '../world/terrain/heldGround'
-import { ARCH_WAY_OPEN, inArchWay, pieceInArchWay, restsOnHidden, standingByArch, type ArchEdits } from '../world/arch/archPieces'
+import { ARCH_WAY_OPEN, archPreview, inArchWay, pieceInArchWay, standingByArch } from '../world/arch/archPieces'
 import type { ArchSite } from '../world/arch/contract'
 import { setDryPockets } from '../world/water/dryPocket'
 import { waterWaveHeight } from '../world/water/params'
@@ -76,8 +75,6 @@ export interface BuildHost {
   groundHeld?(x: number, z: number): boolean
   /** Where this world's arch stands, or null: nothing is built in the way through it (arch/archPieces.ts). Absent: there is none. */
   arch?(): ArchSite | null
-  /** Grid spacing and the courses drawn from this world's saved river sources. */
-  archTerrain?(): ArchEdits['terrain']
   /** The liquid at a point, and where it stands without its waves. Absent: no seabed dome is offered. */
   liquidKindAt?(x: number, z: number): 'water' | 'lava' | null
   liquidLevelAt?(x: number, z: number): number
@@ -331,6 +328,7 @@ export class BuildMode {
    * themselves when nothing is left out.
    */
   private mayStand: readonly BuildPiece[] = []
+  private archPreview?: ReturnType<typeof archPreview>
   /** Something this player built is left out for it, and the world they have been told so in since they opened the card. */
   private outForArch = false
   private toldOfArch = ''
@@ -719,8 +717,8 @@ export class BuildMode {
     this.seats ??= readSeats(this.key)
     if (!this.grounded) return
     const ground = brushwork(this.now.s, this.now.r)
-    const all = [...this.now.p, ...this.taken()], visible = this.clearOfArch(all)
-    this.seats = takeSeats(all, this.seats, ground, this.underneath, visible === all ? undefined : new Set(visible))
+    const visible = this.clearOfArch([...this.now.p, ...this.taken()])
+    this.seats = takeSeats(visible, this.seats?.ground === ground ? this.seats : null, ground, this.underneath)
     keepSeats(this.key, this.seats)
   }
 
@@ -776,10 +774,14 @@ export class BuildMode {
     this.mayStand = this.clearOfArch(this.now.p)
     this.held = this.waiting()
     const standing = this.standing()
+    const arch = this.host.arch?.()
+    this.archPreview = undefined
     this.outForArch = false
-    if (this.mayStand.length < this.now.p.length) {
-      const may = new Set(this.mayStand)
-      this.outForArch = this.now.p.some(p => !may.has(p) && !this.makers.has(p))
+    if (arch) {
+      const may = this.mayStand.length < this.now.p.length ? new Set(this.mayStand) : null
+      const hidden = may ? this.now.p.filter(p => !may.has(p)) : []
+      this.outForArch = hidden.some(p => !this.makers.has(p))
+      this.archPreview = archPreview(arch, hidden, this.size)
     }
     this.host.setPlayerBases(this.shown ? this.cache.placements({ v: 1, n: 0, pieces: standing }, this.world()) : [], arrive)
     // Air in every seabed dome that is drawn, in the same step as its glass (dryPocket.ts).
@@ -848,17 +850,7 @@ export class BuildMode {
    */
   private clearOfArch(pieces: readonly BuildPiece[]): readonly BuildPiece[] {
     const arch = this.host.arch?.()
-    return arch && pieces.length ? standingByArch(arch, pieces, this.world(), this.size, this.archEdits()) : pieces
-  }
-
-  private archEdits(): ArchEdits {
-    return { sculpt: this.now.s, paths: this.now.r, terrain: this.host.archTerrain?.() }
-  }
-
-  private inWay(arch: ArchSite, piece: BuildPiece): boolean {
-    if (pieceInArchWay(arch, piece, this.world(), this.size, this.archEdits())) return true
-    if (piece.g || piece.g2 || this.mayStand.length === this.now.p.length) return false
-    return restsOnHidden(piece, this.now.p.filter(p => !this.mayStand.includes(p)).map(pieceAsSaved), this.size)
+    return arch && pieces.length ? standingByArch(arch, pieces, this.world(), this.size) : pieces
   }
 
   private refuse(text: string): void {
@@ -1099,7 +1091,7 @@ export class BuildMode {
     this.awaitingGuest = !!piece && this.host.arriving?.() === true
     this.parkedUnder = !!piece && !this.awaitingGuest && this.blockedByVehicle(piece)
     if (this.parkedUnder || this.awaitingGuest) return null
-    this.rule = piece && (this.roomRule(piece) ?? (arch && this.inWay(arch, piece)
+    this.rule = piece && (this.roomRule(piece) ?? (arch && pieceInArchWay(arch, piece, this.world(), this.size, this.archPreview)
       ? ARCH_WAY_OPEN : this.guestRule('p', piece)))
     return this.rule ? null : piece
   }
@@ -1137,7 +1129,7 @@ export class BuildMode {
   /** The same for the brush in hand at a point. */
   private brushRule(x: number, z: number): string | null {
     const arch = this.host.arch?.()
-    if (arch && inArchWay(arch, x, z, this.size, 'scatter' in this.brush ? 0 : HOLD_FADE)) return ARCH_WAY_OPEN
+    if (arch && inArchWay(arch, x, z, this.size)) return ARCH_WAY_OPEN
     if (!this.guest) return null
     if (this.brush.path === 'road') return this.guestRule('r', [x, z, x, z], !this.paths.drawing)
     if (this.brush.path) return this.guestRule('r', [x, z])
@@ -1404,7 +1396,7 @@ export class BuildMode {
       this.shownShape = shape
       this.shownAt = at
       this.settle = now
-      this.host.setPreview(previewPlan(piece, this.world()))
+      this.host.setPreview(this.archPreview?.plan ?? previewPlan(piece, this.world()))
       return
     }
     if (span) return
@@ -1415,7 +1407,7 @@ export class BuildMode {
     } else if (this.settle && piece.g && now - this.settle > 160) {
       // The cursor has come to rest: rebuild so the foundation and ramp feet fit this ground.
       this.settle = 0
-      this.host.setPreview(previewPlan(piece, this.world()))
+      this.host.setPreview(this.archPreview?.plan ?? previewPlan(piece, this.world()))
     } else {
       this.host.movePreview(piece.x, piece.y, piece.z, piece.r)
     }

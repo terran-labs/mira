@@ -743,10 +743,10 @@ export class PlacementCache {
 
   /** Geometry for the room's arch clearance, including a dome this client does not draw. */
   static geometry(piece: BuildPiece, world: BuildWorld): SpaceBasePlacement | null {
-    return new PlacementCache().island([piece], world, true)?.make() ?? null
+    return new PlacementCache().island([piece], world)?.make() ?? null
   }
 
-  private island(members: BuildPiece[], world: BuildWorld, footprint = false): { key: string; make(): SpaceBasePlacement } | null {
+  private island(members: BuildPiece[], world: BuildWorld): { key: string; make(): SpaceBasePlacement } | null {
     const first = members[0]
     const kind = pieceKind(first.k)!
     if (kind.form === 'base') {
@@ -778,8 +778,7 @@ export class PlacementCache {
       const dx = tileDelta(x, ox), dz = tileDelta(z, oz)
       return [dx * c - dz * s, y - oy, dx * s + dz * c]
     }
-    // For a saved footprint use the foundation at its own foot. Only drawing extends it down the hill.
-    const depths = members.map(p => (!footprint && p.g && pieceKind(p.k)!.make ? Math.round(fall(world, p, pieceRadius(p)) * 2) / 2 : 0))
+    const depths = members.map(p => (p.g && pieceKind(p.k)!.make ? Math.round(fall(world, p, pieceRadius(p)) * 2) / 2 : 0))
     const fuse = !!buildFuse.value
     const key = `i|${fuse ? 'f' : 'p'}|${origin.c ?? world.look}|` + members.map((p, i) =>
       `${seedOf(p)},${p.k},${p.x},${p.y},${p.z},${p.r},${p.s},${p.g},${p.x2 ?? ''},${p.y2 ?? ''},${p.z2 ?? ''},${p.g2 ?? ''},${depths[i]}`).join('|')
