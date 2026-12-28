@@ -12,6 +12,7 @@ import { WorkerCaves } from '../../src/world/terrain/caves/caveWorkerClient'
 import { buildCavernVolume, nearVoxel } from '../../src/world/terrain/caves/cavernVolume'
 import { CavernWondersObject, caveDripstoneDensity, planCavernWonders, wonderLodForCurrentQuality } from '../../src/world/terrain/caves/formations'
 import { buildGreatHall } from '../../src/world/terrain/caves/formations/greatHall'
+import { waitForHalls } from '../../src/world/terrain/caves/formations/hallArrival'
 import { canGrowHall, type HallVolume } from '../../src/world/terrain/caves/formations/hallStone'
 import { buildSpeleothems } from '../../src/world/terrain/caves/formations/speleothems'
 import { verticesReachClearLane, WonderBuilder } from '../../src/world/terrain/caves/formations/types'
@@ -123,6 +124,43 @@ it('keeps the same rooted stones when a driver changes detail on the way to a ha
   }
   expect(verticesReachClearLane(cave, Array.from(stone.solid.vertices), 0)).toBe(false)
   await driveAtColumn(object, hall)
+
+  // A jump can put the driver in the hall before its stone arrives. Facing the
+  // columns, or standing in their footprint, must never trigger the switch.
+  const late = new CavernWondersObject(plan, material, 0, 0, true, lod, [], volume, host, page)
+  const h = harness(9.81, false)
+  late.attachStone(h.world, cave.centreX, cave.centreZ)
+  const mesh = late.levelMeshes[0], before = mesh.geometry
+  const reply = () => emit({ caves: 1, world: 'desert', voxel: 1, index, volume: got, hall: { lod, density } })
+  reply()
+  expect(mesh.geometry).toBe(before)
+  const { x, z } = hall.focus
+  const eye = new THREE.Vector3(cave.centreX + x, 0, cave.centreZ + z)
+  const look = (visible: boolean, vehicleX: number) => late.hall!.afterCamera({ sees: () => visible }, eye, data.size, vehicleX, eye.z)
+  look(true, eye.x - 60)
+  look(false, eye.x)
+  await late.hall!.covered(10, x, z)
+  expect(mesh.geometry).toBe(before)
+  expect(h.world.colliders.len()).toBe(0)
+  look(false, eye.x - 60)
+  expect(mesh.geometry.getAttribute('position').array).toBe(stone.positions)
+  expect(h.world.colliders.len()).toBe(1)
+  late.dispose()
+  expect(h.world.colliders.len()).toBe(0)
+  h.world.free()
+
+  const entries = [{ placement: cave, near: null, wonders: null }]
+  expect(waitForHalls(data, page, entries, cave.centreX + data.size / 2, cave.centreZ, 10)).toBeUndefined()
+  const waiting = page.underCover(cave, 10)
+  expect(waiting).toBeDefined()
+  page.wantFull(data, null, null)
+  reply()
+  await waiting
+  expect(page.takeFull(data, cave)).toBe(got)
+  await page.underCover(cave, 1)
+  expect(page.hasFull(data, cave)).toBe(false)
+  reply()
+  expect(page.takeFull(data, cave)).toBe(got)
   host.geometry.dispose()
   material.dispose()
   page.close()

@@ -1142,7 +1142,13 @@ async function main(): Promise<void> {
     ufoSession?.cancel()
   }
   // The place it will ask for is looked for beforehand, in pieces, while the cover is still down.
-  shell.onSettleWorldArrival = () => !preparedArrival && linkHold ? sessionNetwork?.settleAsCoverLifts() : undefined
+  shell.onSettleWorldArrival = () => {
+    const link = !preparedArrival && linkHold ? sessionNetwork?.settleAsCoverLifts() : undefined
+    // A link has already placed the vehicle. A resume has yet to do so. Never consume either here.
+    const p = !preparedArrival && !linkHold && saved && sessionResume?.canRestore() ? saved.p : undefined
+    const hall = terrain.settleHalls?.(p ? { x: p[0], z: p[2] } : undefined)
+    return link && hall ? Promise.all([link, hall]).then(() => {}) : link ?? hall
+  }
   shell.onPrepareWorldArrival = () => {
     const first = !preparedArrival
     sessionNetwork?.finishArrivalPlacement()

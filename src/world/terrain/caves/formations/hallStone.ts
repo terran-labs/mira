@@ -13,6 +13,9 @@ export interface HallSettings { lod: WonderLod; density: number }
 /** Exactly the attributes of one draw with the vault material, including the ordinary drips. */
 export interface HallStone extends HallSettings {
   solid: SurfaceMesh
+  feet: { x: number; z: number; radius: number }[]
+  /** Local bounds of the new formations alone. The ordinary drips span the whole cave. */
+  bounds: [number, number, number, number, number, number]
   positions: Float32Array
   normals: Float32Array
   indices: Uint32Array
@@ -27,6 +30,7 @@ export type HallVolume = CavernVolume & { hall?: HallStone | null }
 
 export interface CavernWondersPlan {
   ready?: HallStone
+  deferred?: HallStone
   waiting?: boolean
   rock?: CavernRockMesh
   placement: CavernPlacement
@@ -64,11 +68,18 @@ export function growHallStone(data: TerrainData, c: CavernPlacement, volume: Cav
   if (!plan.rock) return
   const bd = new WonderBuilder()
   const speleothems = buildSpeleothems(bd, c, plan.speleothems, plan.palette, lod, plan.rock)
+  const start = bd.pos.length
   const hall = buildGreatHall(bd, c, plan.palette, lod, plan.rock)
   if (!hall) return
   const { positions, normals, indices } = bd.data()
+  const bounds: HallStone['bounds'] = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]
+  for (let i = start; i < positions.length; i += 3) for (let axis = 0; axis < 3; axis++) {
+    bounds[axis] = Math.min(bounds[axis], positions[i + axis])
+    bounds[axis + 3] = Math.max(bounds[axis + 3], positions[i + axis])
+  }
   return {
-    lod, density, positions, normals, indices, speleothems, hangingRoots: bd.hangingRoots, solid: hall.solid,
+    bounds, lod, density, positions, normals, indices, speleothems, hangingRoots: bd.hangingRoots,
+    solid: hall.solid, feet: hall.feet,
     rockData: new Float32Array(bd.rockData), fill: new Float32Array(bd.fill), mouth: new Float32Array(bd.mouth),
   }
 }

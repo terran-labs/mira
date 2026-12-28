@@ -39,6 +39,7 @@ import type { WorkerCaves } from './caveWorkerClient'
 import { LOOK_GLACIAL } from '../glacialFields'
 import { createCaveFindMaterial, planCaveFinds } from './caveFinds'
 import { COARSE_TILE, CaveSurface } from './caveSurface'
+import { overlapsColumn, waitForHalls } from './formations/hallArrival'
 import { type CavernWondersPlan, CavernWondersObject, caveDripstoneDensity, planCavernWonders } from './formations'
 import { terrainCavityAO, terrainClipmap } from '../../../../shared/previewParams'
 import { type CaveRock, caveRockGeometry, OUTER_ROCK_ISO } from './rockMaterial'
@@ -1095,6 +1096,13 @@ export class Caverns implements System {
       entry.lastUsedTick = ++this.nearTouchSeq
       return
     }
+    const stone = wondersPlan?.ready
+    if (stone && this.fromWorker && overlapsColumn(stone, this.driverX - wx, this.driverZ - wz)) {
+      this.disposePrepared(prepared)
+      prepared = null
+      wondersPlan = planCavernWonders(this.sampler.data, entry.placement, { ...volume, hall: undefined })
+      wondersPlan.deferred = stone
+    }
     const pack = prepared ?? drain(this.prepareNearMeshes(entry, volume, wondersPlan, wx, wz))
     const { near, wonders } = pack
     if (pack.wx !== wx || pack.wz !== wz) {
@@ -1384,6 +1392,9 @@ export class Caverns implements System {
 
   private lastSyncX = NaN
   private lastSyncZ = NaN
+  // Collider streaming can skip six metres. A pending column needs the actual position.
+  private driverX = NaN
+  private driverZ = NaN
   /** Where the vehicle is heading, as a unit vector: 0, 0 until it has moved. */
   private wayX = 0
   private wayZ = 0
@@ -1415,6 +1426,10 @@ export class Caverns implements System {
   /** True while a cave in range is still to be made, in pieces: its coarse surface, or its full detail (#408). */
   get hasPendingNearBuild(): boolean {
     return this.pendingBuild !== null || this.hasDeferredNear
+  }
+
+  settleHalls(px: number, pz: number): Promise<void> | undefined {
+    return waitForHalls(this.sampler.data, this.fromWorker, this.entries, px, pz, 2000)
   }
 
   /** Prepare solid arrival colliders and finish a nearby Yeti sanctuary before cover lifts (#1424). */
@@ -1457,6 +1472,8 @@ export class Caverns implements System {
 
   /** Shift each collider to the tile image nearest the player (`keepSeam()`), materializing lazy caverns for approaching players or movers. */
   syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
+    this.driverX = px
+    this.driverZ = pz
     if (!this.entries.length || !Number.isFinite(px + pz)) return
     if (this.pendingFar.length > 0) this.buildPendingFarNear(px, pz, movers)
     const sdx = px - this.lastSyncX, sdz = pz - this.lastSyncZ
@@ -1918,6 +1935,9 @@ export class Caverns implements System {
   afterCamera(): void {
     this.cameraLed = true
     this.place()
+    if (this.camera) for (const e of this.entries) {
+      e.wonders?.hall?.afterCamera(this.view, this.camera.position, this.sampler.data.size, this.driverX, this.driverZ)
+    }
   }
 
   update(dt = 0): void {

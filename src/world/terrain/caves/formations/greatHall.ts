@@ -7,7 +7,7 @@ import { buildHallFloor } from './hallFloor'
 import { verticesReachClearLane, WONDER_MODE_STONE, type BiomeWonderPalette, type WonderBuilder, type WonderLod } from './types'
 
 /** The largest vault by volume, including the ones off the main drive. */
-function vault(c: CavernPlacement) {
+export function hallVault(c: CavernPlacement) {
   const s = chamberCentreS(c)
   let hall = { s, t: centreline(c, s), radiusLong: c.chamberLong, radiusWide: c.chamberWide, height: c.chamberHeight }
   for (const ch of c.chambers ?? []) {
@@ -19,14 +19,14 @@ function vault(c: CavernPlacement) {
 /** Skip the rock search entirely in small chambers. */
 export function hasHallSpace(c: CavernPlacement): boolean {
   if (c.yetiSanctuary || c.magmaPool || c.kind === 'burrow') return false
-  const { radiusLong, radiusWide, height } = vault(c)
+  const { radiusLong, radiusWide, height } = hallVault(c)
   return radiusLong >= 12 && radiusWide >= 10 && height >= 10
 }
 
 /** The floor and columns have a separate collision surface from the prebuilt cave. */
 export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: BiomeWonderPalette, lod: WonderLod, rock: CavernRockMesh) {
   if (!hasHallSpace(c)) return
-  const hall = vault(c)
+  const hall = hallVault(c)
   const { radiusLong: a, radiusWide: b, height } = hall
   const sample = rockSampler(rock)
   const surface = new HallSurface()
@@ -187,7 +187,7 @@ export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: Biome
       }
     }
     if (verticesReachClearLane(c, bd.pos, cp.pos)) return fail()
-    if (!down) surface.rings(bd, cp.pos, n, rows, floor)
+    if (!down) surface.rings(bd, cp.pos, n, rows, floor, p.x, p.z)
     return true
   }
 
@@ -313,5 +313,5 @@ export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: Biome
   const floor = buildHallFloor(bd, c, pal, lod, sample, hall, focus, joint, sign)
   surface.floor(bd, floorStart.pos, floorStart.idx)
   return { pillars, focus, joint, pleats, pairs, gaps, straws, width, grown, floor,
-    triangles: (bd.idx.length - group.idx) / 3, solid: surface.mesh() }
+    triangles: (bd.idx.length - group.idx) / 3, solid: surface.mesh(), feet: surface.feet }
 }

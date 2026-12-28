@@ -1189,6 +1189,11 @@ export class ProceduralTerrain implements Terrain {
     this.caverns.prepareArrival(x, z)
   }
 
+  settleHalls(at?: { x: number; z: number }): Promise<void> | undefined {
+    const p = at ?? this.playerMotion()
+    return p ? this.caverns?.settleHalls(p.x, p.z) : undefined
+  }
+
   /**
    * The wrapping world, each physics step.
    *

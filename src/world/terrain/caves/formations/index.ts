@@ -11,6 +11,7 @@ import { buildFindGeometry, type CaveFind, type FindGeometryData } from '../cave
 import { mineralSpring } from '../mineralSpring'
 import { WonderBuilder, paletteForCavern, type WonderLod } from './types'
 import { buildSpeleothems } from './speleothems'
+import { HallArrival } from './hallArrival'
 import { canGrowHall, planStone, type CavernWondersPlan, type HallStone, type HallVolume } from './hallStone'
 
 export type { CavernWondersPlan } from './hallStone'
@@ -110,16 +111,16 @@ function meshOf(g: FindGeometryData | HallStone, material: THREE.Material, name:
 export class CavernWondersObject extends THREE.Group {
   readonly spring?: ReturnType<typeof mineralSpring>
   readonly levelMeshes: THREE.Mesh[] = []
-  readonly hangingRoots: Readonly<WonderBuilder['hangingRoots']>
-  private stopWaiting?: () => void
   private solid?: HallStone['solid']
   private collider?: RAPIER.Collider
   private world?: RAPIER.World
   private tileX = 0
   private tileZ = 0
+  hangingRoots: Readonly<WonderBuilder['hangingRoots']>
+  readonly hall?: HallArrival
   triangles: number
   readonly drawCalls: number
-  readonly level: WonderLod
+  level: WonderLod
   readonly counts: CavernWondersCounts
 
   constructor(
@@ -173,18 +174,20 @@ export class CavernWondersObject extends THREE.Group {
       this.add(mesh)
       this.levelMeshes.push(mesh)
     }
-    if (host && worker && wait) {
+    if (host && worker?.whenHall && (wait || ready)) {
       const mesh = this.levelMeshes[0]
-      this.stopWaiting = worker.whenHall?.(plan.placement, stone => {
-        if (stone.lod !== lod || stone.density !== caveDripstoneDensity.value) return
+      this.hall = new HallArrival(worker, plan.placement, stone => {
         const old = mesh.geometry
         this.solid = stone.solid
         if (this.world) this.attachStone(this.world, this.tileX, this.tileZ)
+        mesh.name = `cavern-dripstone-lod${stone.lod}`
         mesh.geometry = geometryOf(stone, mesh.name)
+        this.triangles += (stone.indices.length - old.index!.count) / 3
         old.dispose()
-        this.triangles += stone.indices.length / 3 - stoneTris
+        this.level = stone.lod
+        this.hangingRoots = stone.hangingRoots
         this.counts.speleothems = stone.speleothems
-      })
+      }, ready, plan.deferred)
     }
     this.drawCalls = this.levelMeshes.length + Number(!!this.spring)
     this.visible = visible
@@ -213,10 +216,10 @@ export class CavernWondersObject extends THREE.Group {
   }
 
   dispose(): void {
-    this.stopWaiting?.()
     if (this.collider?.isValid()) this.world?.removeCollider(this.collider, true)
     this.collider = undefined
     this.world = undefined
+    this.hall?.dispose()
     this.spring?.geometry.dispose()
     this.spring?.material.dispose()
     for (const m of this.levelMeshes) m.geometry.dispose()

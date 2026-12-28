@@ -64,6 +64,7 @@ export class WorkerCaves {
   private readonly asked = new Map<number, HallSettings | undefined>()
   private readonly full = new Map<number, HallVolume>()
   private readonly late = new Map<number, (stone: HallStone) => void>()
+  private readonly covered = new Map<number, () => void>()
   private heard = performance.now()
   private open = true
 
@@ -92,7 +93,7 @@ export class WorkerCaves {
    */
   wantFull(ground: TerrainData, a: CavernPlacement | null, b: CavernPlacement | null): void {
     const ia = a ? this.indexOf(ground, a) : -1, ib = b ? this.indexOf(ground, b) : -1
-    for (const i of this.asked.keys()) if (i !== ia && i !== ib && !this.late.has(i)) this.asked.delete(i)
+    for (const i of this.asked.keys()) if (i !== ia && i !== ib && !this.late.has(i) && !this.covered.has(i)) this.asked.delete(i)
     for (const i of this.full.keys()) if (i !== ia && i !== ib) this.full.delete(i)
     this.ask(ia)
     this.ask(ib)
@@ -103,6 +104,11 @@ export class WorkerCaves {
     return density > 0 && canGrowHall(this.ground.caverns![index]) ? { density, lod: wonderLodForCurrentQuality() } : undefined
   }
 
+  matches(cave: CavernPlacement, settings?: HallSettings): boolean {
+    const i = this.indexOf(this.ground, cave)
+    return i >= 0 && sameSettings(this.settings(i), settings)
+  }
+
   private ask(index: number): void {
     if (!this.open || index < 0 || this.full.has(index)) return
     const hall = this.settings(index)
@@ -111,6 +117,26 @@ export class WorkerCaves {
     if (!this.asked.size) this.heard = performance.now()
     this.asked.set(index, hall)
     this.worker.postMessage({ kind: 'caveFull', caves: this.caves, index, hall } satisfies CaveFull)
+  }
+
+  /** The cover may end before a reply. Keep the request for the driver's ordinary approach. */
+  underCover(cave: CavernPlacement, limit: number): Promise<void> | undefined {
+    const i = this.indexOf(this.ground, cave)
+    if (!this.open || i < 0 || !this.settings(i)) return
+    const volume = this.full.get(i)
+    if (volume && (!volume.hall || sameSettings(volume.hall, this.settings(i)))) return
+    this.full.delete(i)
+    this.covered.get(i)?.()
+    return new Promise(resolve => {
+      const done = () => {
+        clearTimeout(timer)
+        this.covered.delete(i)
+        resolve()
+      }
+      const timer = setTimeout(done, limit)
+      this.covered.set(i, done)
+      this.ask(i)
+    })
   }
 
   /** Direct arrivals may need the page's collision rock before the full worker reply. */
@@ -161,6 +187,7 @@ export class WorkerCaves {
     this.coming.clear()
     this.asked.clear()
     this.late.clear()
+    for (const done of this.covered.values()) done()
     this.worker.removeEventListener('message', this.hear)
     this.worker.removeEventListener('error', this.stop)
   }
@@ -178,6 +205,7 @@ export class WorkerCaves {
         if (!this.asked.has(i) || !sameSettings(said.hall, this.asked.get(i))) return
         // Quality may change between the last physics step and this reply.
         if (!sameSettings(said.hall, this.settings(i))) { this.ask(i); return }
+        this.covered.get(i)?.()
       }
       const wanted = (said.voxel === 1 ? this.asked : this.coming).delete(said.index!)
       const show = said.voxel === 1 && this.late.get(said.index!)
