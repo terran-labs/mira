@@ -12,12 +12,14 @@ import { GeckoConcert } from '../../../audio/GeckoBand'
 import { isBelly, pulse, roles, type Pulse, type Role } from '../../../audio/geckoJam'
 import { composeTiltedMatrix } from '../astraFloraPhysics'
 import { rng } from '../noise'
+import type { WaterIn } from '../madeGround'
 import type { HeightSampler, Vec3Like } from '../sampler'
+import type { LobeSite } from './lobeSites'
 import type { Perch } from './flora'
 import type { Plant, Water } from './sites'
 import { createMoss, mossWave } from './geckoMoss'
 import { dayNow } from '../../sky/dayCycle'
-import { dryPath, fitWall, type Circle } from './geckoSites'
+import { dryPath, fitWall, reefStands, reefSteps, type Circle } from './geckoSites'
 
 const { sin, cos, PI } = Math
 const tau = PI * 2
@@ -66,11 +68,20 @@ function* plantFeet(perch: Perch, plant: T.Mesh) {
   return offsets
 }
 
+export interface GeckoPlan {
+  circles: Circle[]
+  searchMs: number
+  flowers?: readonly { x: number; z: number }[]
+  drawn?: Water
+}
+
 export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host[],
-  prepared: { circles: Circle[]; searchMs: number }, water: Water,
+  prepared: GeckoPlan, water: Water,
   caves?: Pick<import('../caves/Caverns').Caverns, 'watchInterior'>, game?: Game) {
   const { size, seed } = sampler.data
-  const { circles: sites, searchMs } = prepared
+  const { circles, searchMs, flowers, drawn } = prepared
+  // Each moss mesh has a permanent index. Search and sound only visit occupied stages.
+  const sites = circles.slice()
   const concert = new GeckoConcert(sites, size, dayNow)
   const stop = sites.flatMap(site => site.wall && caves
     ? [caves.watchInterior(site.wall.cave, rock => fitWall(site, rock, water))] : [])
@@ -237,7 +248,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
   }
 
   // Keep the cushions fixed on the sampled ground as a wave travels around them.
-  const moss = createMoss(scene, sites, random, mobile, palette.moss.night)
+  const moss = createMoss(scene, circles, random, mobile, palette.moss.night)
   const band = new LateJob(measured(moss.plant()))
   // One shared time budget for the work left after the cover.
   const remaining = new LateJob((function* () {
@@ -245,7 +256,8 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
     yield* feet.steps()
     yield* band.steps()
   })())
-  const stages = sites.map((site, index) => {
+  const stages = circles.map((site, index) => {
+    const origin = { x: site.x, z: site.z }
     const floor = (x: number, z: number) => site.ground(site.x + x, site.z + z) - site.y
     const pads = moss.pads[index]
     const players = roles.map((role, i) => {
@@ -281,19 +293,72 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
       seat()
       moss.seat(index)
     }
-    return { site, pads, players, pools: moss.pools[index], followGround }
+    function take(place: Circle | undefined, now: HeightSampler) {
+      pads.visible = false
+      for (const p of players) {
+        p.resident.present = !!place
+        p.resident.root.visible = false
+        if (place) {
+          const x = place.x+p.x, z = place.z+p.z
+          p.resident.root.position.set(x,now.heightAt(x,z),z)
+        }
+      }
+      if (!place) return
+      const changed = site.x !== place.x || site.y !== place.y || site.z !== place.z
+      Object.assign(site,place)
+      if (changed || players.some(p => Math.abs(floor(p.x,p.z)-p.y) > .001)) {
+        seat()
+        if (moss.pools[index].length) moss.seat(index)
+      }
+    }
+    return { site, origin, take, pads, players, pools: moss.pools[index], followGround }
   })
   const residents = [...stages.flatMap(s => s.players.map(p => p.resident)), ...climbs.map(c => c.resident)]
   const wildlife = geckoWildlife(game,residents,sites,size,resolvedQualityProfile() === 'mobile')
+  let moving: LateJob | undefined
+  function moveBands(hosts: Host[], now: HeightSampler, level: WaterIn, lobes: readonly LobeSite[]) {
+    const surface = (x: number, z: number) => level(x,z,now.data)
+    const ground = drawn ?? ((x: number, z: number) => now.heightAt(x,z))
+    const lost: typeof stages = []
+    sites.length = 0
+    for (const stage of stages) {
+      const {site,origin:{x,z}} = stage
+      if (site.kind === 'reef') {
+        if (!reefStands(now,level,x,z)) {
+          stage.take(undefined,now)
+          lost.push(stage)
+          continue
+        }
+        stage.take({kind:'reef',x,y:now.heightAt(x,z),z,ground},now)
+      }
+      sites.push(site)
+    }
+    if (!lost.length) return
+    moving = new LateJob((function* () {
+      const plan = yield* reefSteps(now,surface,hosts.map(h => h.p),lobes,flowers ?? [],ground,sites.slice(),lost.length)
+      const kept = sites.length
+      lost.forEach((stage,i) => {
+        const place = plan[kept+i]
+        if (!place) return
+        stage.take(place,now)
+        sites.push(stage.site)
+      })
+    })())
+    if (game?.worldInView) void moving.sliced()
+    else moving.now()
+  }
   return {
     sites, stages, climbs, concert, searchMs, cast, batch, footShadows, meter,
-    // Keep the same actors and perches. Only the stem's tilt and height can change on a stroke.
-    reseat(hosts: Host[]) {
+    // The plant layer detaches the old hosts before passing the new shore.
+    reseat(hosts: Host[], after?: { sampler: HeightSampler; level: WaterIn; lobes: readonly LobeSite[] }) {
+      moving?.drop()
+      if (after) moveBands(hosts,after.sampler,after.level,after.lobes)
       for (const climb of climbs) {
         if (!climb.host) continue
         const { x, z } = climb.host.p
         const standing = hosts.find(h => h.p.x === x && h.p.z === z)
         climb.absent = !standing
+        climb.resident.present = !!standing
         if (standing) climb.host = standing
       }
     },
@@ -334,6 +399,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
       for (const item of stages) {
         const {site,pads} = item
         pads.visible = false
+        if (!item.players[0].resident.present) continue
         const x = nearestImage(site.x,eye.x,size), z = nearestImage(site.z,eye.z,size)
         const distance = Math.hypot(x-eye.x,z-eye.z,site.y-eye.y)
         if (distance >= nearest || (frustum && !frustum.intersectsSphere(bounds.set(base.set(x,site.y,z),3.6)))) continue
@@ -413,6 +479,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
       footShadows()
     },
     dispose() {
+      moving?.drop()
       remaining.drop()
       bodies.drop()
       band.drop()

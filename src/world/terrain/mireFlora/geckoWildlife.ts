@@ -14,7 +14,7 @@ export function geckoResident(x: number, y: number, z: number, scale = 1) {
   root.position.set(x,y,z)
   const radius = .94*scale
   root.visible = false
-  return { root, welcome: 0, close: undefined as WorldPerson | undefined, bounds: { radius, offsetX: 0, offsetY: .17*scale,
+  return { root, present: true, welcome: 0, close: undefined as WorldPerson | undefined, bounds: { radius, offsetX: 0, offsetY: .17*scale,
     rx: radius, ry: .49*scale, rz: .72*scale } }
 }
 export type Resident = ReturnType<typeof geckoResident>
@@ -29,7 +29,8 @@ export function geckoWildlife(game: Game | undefined, residents: Resident[], sit
   const bins = new Map<number,WorldPerson[]>(), moving: WorldPerson[] = []
   const unregister = registerWildlifeSource(visit => {
     if (!faunaRange.value) return
-    for (const { root, bounds } of residents) {
+    for (const { root, bounds, present } of residents) {
+      if (!present) continue
       const p = root.position
       visit(p.x,p.y+bounds.offsetY,p.z,bounds.radius,2,'mire-gecko','Mire geckos',true,8)
     }
@@ -37,7 +38,12 @@ export function geckoWildlife(game: Game | undefined, residents: Resident[], sit
   // One mark per gig keeps five icons from overlapping at driving scale.
   const marks: WildlifeMark[] = sites.map(({x,z},groupId) => ({kind:'gecko',groupId,x,z}))
   const unmark = registerWildlifeMarkSource(emit => {
-    if (faunaRange.value) for (const mark of marks) emit(mark)
+    if (faunaRange.value) sites.forEach(({x,z},i) => {
+      const mark = marks[i]
+      mark.x = x
+      mark.z = z
+      emit(mark)
+    })
   })
   return {
     fields,
@@ -60,6 +66,7 @@ export function geckoWildlife(game: Game | undefined, residents: Resident[], sit
         r.welcome = Math.max(0,r.welcome-dt*2)
         const last = r.close
         r.close = undefined
+        if (!r.present) continue
         const p = r.root.position, nearby = bins.get(cell(p.x)+cells*cell(p.z))
         if (!nearby?.length || !faunaRange.value) continue
         let nearest = Infinity

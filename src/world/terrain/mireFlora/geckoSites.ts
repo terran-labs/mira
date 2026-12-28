@@ -4,6 +4,8 @@ import { wrapDistance } from '../../../../shared/wrap'
 import { LOOK_MIRE } from '../SucculentGroves'
 import { centreline, chamberCentreS, floorAt, groundBefore, hasChamber, hasLiftedRockFloor, rockField, toLocal, toWorld } from '../caves/cavernShape'
 import { isSubmergedCavern } from '../caves/seaCaveLayout'
+import { carried, type WaterIn } from '../madeGround'
+import { ROAD_FLAT_HALF } from '../roadConstants'
 import type { HeightSampler } from '../sampler'
 import { structuralOccupancy } from '../sceneryOccupancy'
 import { stem, type Plant, type Water } from './sites'
@@ -80,7 +82,6 @@ export function* circleSteps(sampler: HeightSampler, water: Water, plants: reado
   const { data } = sampler, { size, cell } = data
   const sites: Circle[] = []
   if (Math.round(data.settings.look) !== LOOK_MIRE) return sites
-  const normal = new Vector3()
   for (const c of data.caverns ?? []) {
     yield
     if (isSubmergedCavern(c) || hasLiftedRockFloor(c)) continue
@@ -118,6 +119,31 @@ export function* circleSteps(sampler: HeightSampler, water: Water, plants: reado
       site.wall = { start, end, normal: new Vector3(side * c.dirZ, 0, -side * c.dirX), cave: c }
     }
   }
+  return yield* reefSteps(sampler,water,plants,lobes,blooms,drawn,sites,6)
+}
+
+const normal = new Vector3()
+function floorFits(sampler: HeightSampler, water: Water, x: number, z: number, y: number) {
+  const height = y - water(x,z)
+  if (!(height > .38 && height < 1.6) || sampler.normalAt(x,z,normal).y < .97) return false
+  for (let j = 0; j < 12; j++) {
+    const px = x + danceFloorRadius * Math.cos(j * Math.PI / 6), pz = z + danceFloorRadius * Math.sin(j * Math.PI / 6)
+    const h = sampler.heightAt(px,pz)
+    if (!(h > water(px,pz) + .12) || Math.abs(h - y) > .68) return false
+  }
+  return true
+}
+
+/** The moss and its players can ride a gentle change of height together. */
+export function reefStands(sampler: HeightSampler, level: WaterIn, x: number, z: number) {
+  const lift = carried(sampler,level,x,z,{radius:danceFloorRadius,up:.97,dry:.38,road:ROAD_FLAT_HALF+danceFloorRadius})
+  return lift !== null && floorFits(sampler,(u,v) => level(u,v,sampler.data),x,z,sampler.heightAt(x,z))
+}
+
+/** The same search replaces lost stages, keeping clear of the bands still playing. */
+export function* reefSteps(sampler: HeightSampler, water: Water, plants: readonly Plant[],
+  lobes: readonly LobeSite[], blooms: readonly { x:number; z:number }[], drawn: Water | undefined, sites: Circle[], count: number) {
+  const {data} = sampler, {size} = data
   // Only contact with the visible surface may depend on the camera. Search,
   // order and score all use the same full-resolution terrain for every player.
   const ground = drawn ?? ((x: number, z: number) => sampler.heightAt(x, z))
@@ -131,23 +157,15 @@ export function* circleSteps(sampler: HeightSampler, water: Water, plants: reado
   let reefs = 0
   // Follow a lily pool up onto its bank, checking the entire dance floor.
   for (const p of plants) {
-    if (reefs >= 6) break
+    if (reefs >= count) break
     if (!p.floating) continue
     yield
     if (sites.some(q => wrapDistance(q.x, q.z, p.x, p.z, size) < 105)) continue
     for (let i = 0; i < 72; i++) {
       const a = i * 2.39996, r = 5 + i * .16
       const x = p.x + r * Math.cos(a), z = p.z + r * Math.sin(a)
-      const y = sampler.heightAt(x, z), height = y - water(x, z)
-      if (!(height > .38 && height < 1.6) || sampler.normalAt(x, z, normal).y < .97) continue
-      if (occupied.overlaps(x,z,danceFloorRadius)) continue
-      let clear = true
-      for (let j = 0; j < 12; j++) {
-        const px = x + danceFloorRadius * Math.cos(j * Math.PI / 6), pz = z + danceFloorRadius * Math.sin(j * Math.PI / 6)
-        const h = sampler.heightAt(px,pz)
-        if (!(h > water(px, pz) + .12) || Math.abs(h - y) > .68) { clear = false; break }
-      }
-      if (!clear) continue
+      const y = sampler.heightAt(x,z)
+      if (!floorFits(sampler,water,x,z,y) || occupied.overlaps(x,z,danceFloorRadius)) continue
       sites.push({ kind: 'reef', x, y, z, ground })
       reefs++
       break

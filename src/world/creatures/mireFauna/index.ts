@@ -23,7 +23,7 @@ import type { WorldFaunaContext } from '../worldFauna'
 import { FaunaBatch, shieldBetween } from '../worldFauna/batch'
 import { materials, randomStream } from '../worldFauna/sculpt'
 import { treeFrogSkin } from './skin'
-import { homeSteps, staysHome } from '../home'
+import { homeSteps, livesAtSteps, staysHome } from '../home'
 import { keepsake } from '../keepsakes'
 import { CAPYBARA_SIZE, FROG_SCALE, frogPads, MIRE_HOME, type MirePlan } from './bank'
 import { frogLight } from './frogLight'
@@ -45,9 +45,13 @@ export interface MireFamily {
 }
 
 function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<SliceStep, MireFamily> {
-  const {data,game,sampler} = ctx
+  const {data,game} = ctx
   const {scene,camera} = game
-  const living = yield* homeSteps(ctx,MIRE_HOME), {plan} = living, stays = (now: WorldFaunaContext) => staysHome(now,MIRE_HOME,living)
+  const living = yield* homeSteps(ctx,MIRE_HOME), {plan} = living
+  const stays = (now: WorldFaunaContext) => {
+    ctx = now
+    return staysHome(now,MIRE_HOME,living)
+  }
   if (!plan) return { roots:[],triangles:[],update() {},dispose() {},stays }
   yield
 
@@ -86,11 +90,15 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     yield
   }
   const animals = [...family,...birds,...frogs]
-  const choosePads = frogPads(ctx,plan.bank)
+  // The bank itself may have moved. A late visitor still gets the same
+  // frogs on the surviving pads as somebody who watched the stroke.
+  const original = living.asMade ? plan : yield* livesAtSteps(ctx,{...MIRE_HOME, stands: () => true})
+  let choosePads = frogPads(ctx,plan.bank,original?.padOrder)
+  let chosenIn = ctx
   const roots = animals.map(a => a.root)
   top.add(...roots)
   for (const { root } of family) root.userData.onLegs = true
-  yield* batch.buildSteps(top,palette.fur,palette.polished,!mobile,(x,z) => sampler.heightAt(x,z))
+  yield* batch.buildSteps(top,palette.fur,palette.polished,!mobile,(x,z) => ctx.sampler.heightAt(x,z))
   yield* frogBatch.buildSteps(top,skin.fur,skin.polished,!mobile)
   // The detached coats at each distance use the same frog's call and daylight.
   for (const mesh of top.children) if (mesh instanceof SkinnedMesh && mesh.material===skin.fur) {
@@ -105,7 +113,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
 
   const frame: Moment = {
     t:0, now:0, night:0, size:data.size, visitors:[],
-    ground:(x,z) => sampler.heightAt(x,z),
+    ground:(x,z) => ctx.sampler.heightAt(x,z),
   }
   // Fit once in local space. The host always moves before its passenger.
   const fitted = (animal: typeof animals[number], i: number) => {
@@ -220,6 +228,10 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       // Leave the plan and registry in canonical coordinates. Only the
       // batch parent moves to the camera's nearest image of the bank.
       top.position.set(0,0,0)
+      if (ctx !== chosenIn) {
+        chosenIn = ctx
+        choosePads = frogPads(ctx,plan!.bank,original?.padOrder)
+      }
       const cups = ctx.grove?.cups?.()
       const pads = cups && choosePads(cups)
       for (let i=0;i<animals.length;i++) {
@@ -328,7 +340,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     })
     const at = {x:0,z:0}, yaw = places[which](second(t),at), scale = CAPYBARA_SCALE[which]
     // In the pool she floats, with her feet off the bed.
-    const y = Math.max(sampler.heightAt(at.x,at.z),plan!.water-(model.waterline+model.stand)*scale)
+    const y = Math.max(ctx.sampler.heightAt(at.x,at.z),plan!.water-(model.waterline+model.stand)*scale)
     const about = (): MeetAbout => {
       const way: {x: number; z: number}[] = []
       for (const place of places) for (let s=0; s<=60; s+=2) {
