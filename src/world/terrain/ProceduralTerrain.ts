@@ -2683,7 +2683,7 @@ export class ProceduralTerrain implements Terrain {
     }
     const coverStart = longFrames.start()
     try {
-      this.unpictured(() => this.cover.rebuild(reshaping))
+      this.unpictured(() => this.cover.rebuild(reshaping, changed))
     } finally {
       longFrames.end('terrain.rebuild.cover', coverStart)
     }

@@ -11,7 +11,7 @@ import { drain, type SliceStep } from '../../core/sliced'
 import type { TerrainData } from './generate'
 import type { LavaFeatures, LavaPool } from './lava'
 import { HeightSampler } from './sampler'
-import type { KeepOut } from './scatter'
+import type { KeepOut, ScatterStamp } from './scatter'
 
 /** Tiles along each side: 32 m each on a 2 km world. */
 const SIDE = 64
@@ -128,6 +128,14 @@ function markPiece(out: GroundTiles, k: KeepOut): GroundTiles {
 export const pieceTiles = (pieces: readonly KeepOut[], size: number): GroundTiles => pieces.reduce(markPiece, new GroundTiles(size))
 /** Whether a plan that asked about this ground hangs on a piece: the same answer the piece gets as changed ground, once it is in the world. */
 export const pieceTouches = (asked: GroundTiles, piece: KeepOut): boolean => pieceTiles([piece], asked.size).meets(asked)
+
+/** Marks in `out` where the player's brush sowed, cleared or planted since `was`, or where that was taken back. A stroke is put at the end of the list. */
+export function markPainted(out: GroundTiles, was: readonly ScatterStamp[] = [], now: readonly ScatterStamp[] = []): GroundTiles {
+  let same = 0
+  while (same < was.length && same < now.length && sameValue(was[same], now[same])) same++
+  for (const stamps of [was, now]) for (let i = same; i < stamps.length; i++) out.cover(stamps[i].x, stamps[i].z, stamps[i].r)
+  return out
+}
 
 /**
  * True when two plain values hold the same numbers, text, lists and records, however deep. With
