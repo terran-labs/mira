@@ -16,6 +16,7 @@ export interface Circle {
   kind: 'reef' | 'cave'
   x: number; y: number; z: number
   ground: Water
+  canStand?: (x: number, z: number, radius: number) => boolean
   wall?: Perch & { cave: CavernPlacement; meshId?: number; fitMs?: number }
 }
 
@@ -103,6 +104,11 @@ export function* circleSteps(sampler: HeightSampler, water: Water, plants: reado
       return field(s + 2.8 * Math.cos(a), t + 2.8 * Math.sin(a), y + 1.3) > -.25
     })) continue
     const site: Circle = { kind: 'cave', x, y, z, ground }
+    site.canStand = (a,b,r) => {
+      const local = toLocal(c,a,b,{s:0,t:0})
+      const h = ground(a,b)
+      return h > water(a,b)+.25 && Math.abs(h-y) < .9 && field(local.s,local.t,h+.72) < -r
+    }
     sites.push(site)
     // Intersect the same solid field as the chamber mesher, on two adjacent
     // rays. The lizard travels between their contacts, belly toward the rock.
@@ -148,7 +154,10 @@ export function* circleSteps(sampler: HeightSampler, water: Water, plants: reado
         if (!(h > water(px, pz) + .12) || Math.abs(h - y) > .68) { clear = false; break }
       }
       if (!clear) continue
-      sites.push({ kind: 'reef', x, y, z, ground })
+      sites.push({ kind: 'reef', x, y, z, ground, canStand(a,b,r) {
+        const h = sampler.heightAt(a,b)
+        return h > water(a,b)+.22 && Math.abs(h-y)<1 && sampler.normalAt(a,b,normal).y>.94 && !occupied.overlaps(a,b,r)
+      } })
       reefs++
       break
     }

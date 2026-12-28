@@ -7,6 +7,7 @@ import { emptyInput } from '../../src/core/Input'
 import { qualityLevel, qualityProfile } from '../../src/core/quality'
 import { composeTiltedMatrix } from '../../src/world/terrain/astraFloraPhysics'
 import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
+import { fanCount } from '../../src/world/terrain/mireFlora/geckoCompany'
 import { danceFloorRadius } from '../../src/world/terrain/mireFlora/geckoSites'
 import { ROUND } from '../../src/world/creatures/mireFauna/motion'
 import { createWorld, initPhysics } from '../../src/core/physics'
@@ -170,7 +171,16 @@ it('shares the public Mire floors across cameras and keeps the music clear of pl
             expect(p.y).toBeGreaterThan(terrain['plantWaterAt'](p.x,p.z))
           }
         }
+        const parties = grove.geckos.stages.map(({site,fans,hanging})=>{
+          for (const f of fans) {
+            expect(site.canStand?.(site.x+f.x,site.z+f.z,.9*f.size)).toBe(true)
+            expect(f.friends.length).toBeGreaterThan(0)
+          }
+          console.log('Mire party',site.kind,level,phone?'phone':'desktop',fans.length,'floor',Number(!!hanging),'perched')
+          return fans.filter(f=>f.id<fanCount(true)).map(({resident,feet,...plan})=>plan)
+        })
         results.push({
+          parties,
           floors: sites.map(s => [s.kind,...at(s)]),
           climbers: climbs.map(({host,perch,phase}) => [host?.p.kind,...at(host?.p ?? perch.start),phase]),
         })

@@ -44,7 +44,7 @@ it('anchors climbers to actual plants and cave rock and makes every band searcha
     if (id === 'mire-gecko' && r > 0 && buffer) registered++
   })
   forEachWildlifeMark(mark => { if (mark.kind === 'gecko') mapped++ })
-  expect(registered).toBe(climbs.length + sites.length * roles.length)
+  expect(registered).toBe(climbs.length + stages.reduce((n,s)=>n+s.players.length+s.fans.length,0))
   expect(mapped).toBe(sites.length)
   expect(climbs.some(c => c.host)).toBe(true)
   for (const c of climbs) {

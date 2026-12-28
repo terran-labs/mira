@@ -169,6 +169,15 @@ export function createMoss(scene: T.Scene, sites: Circle[], random: () => number
   scene.add(warm)
   return {
     pads, pools, wave, plant, centres, seat,
+    patches,
+    cushionHeight(x: number, z: number) {
+      let top = 0
+      for (const p of patches) {
+        const d = p.size*p.size - (x-p.x)**2 - ((z-p.z)/.78)**2
+        if (d > 0) top = Math.max(top, .321*Math.sqrt(d)-.015)
+      }
+      return top
+    },
     detail(mesh: T.InstancedMesh, distance: number) {
       if (geometry) mesh.geometry = distance > (mesh.geometry === far ? 14 : 16) ? far : geometry
     },

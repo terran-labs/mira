@@ -51,6 +51,7 @@ import { VISIT_FAR, VISIT_NEAR } from '../../shared/creatureEvents'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { cleanRecipeId, type RecipeId } from '../../shared/recipes'
+import { createGrove } from '../../src/world/terrain/mireFlora/grove'
 import { forEachWildlife, wildlifeCompanyAt } from '../../src/world/wildlifeRegistry'
 import { wrapDelta, wrapDistance } from '../../shared/wrap'
 import { sharedTerrain } from './sharedTerrain'
@@ -163,6 +164,12 @@ function worldOf(planet: RecipeId) {
   // The shore birds look for their beach during the covered warm-up, once the plants stand.
   async function warm() {
     if (planet === 'archipelago') tropicFloraAt(data, seaLevel())
+    // Geckos register through the plants they climb, outside the animal cast.
+    const grove = planet==='swamp' && grottos && createGrove(game.scene,sampler,liquidHeightAt,grottos)
+    if (grove && fauna) {
+      const dispose = fauna.dispose.bind(fauna)
+      fauna.dispose = () => { grove.dispose(); dispose() }
+    }
     for (const system of systems) await system.warmCpuDuringBatch?.(async () => {})
   }
   return { fauna, ground, size: data.size, plates, solids, camp, open, warm }

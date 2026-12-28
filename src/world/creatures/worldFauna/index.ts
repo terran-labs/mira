@@ -310,7 +310,7 @@ export interface WorldFaunaContext {
   /** The first view of the world, for a family that could live in it (#863). `createCast` sets it. */
   arrival?: Arrival
   /** What the marsh grove is planted by, for animals that live on its plants (mireFauna). */
-  grove?: { waterAt: Ground; grottos: readonly { x: number; z: number }[] }
+  grove?: { geckos?: () => readonly import('../../terrain/mireFlora/geckoSites').Circle[] | undefined; waterAt: Ground; grottos: readonly { x: number; z: number }[] }
   /** The Waft need individual caps, changes of layout and a way to light the ones they tend. */
   garden?: Pick<Grottos, 'layout' | 'tend' | 'lantern'> & Partial<Pick<Grottos, 'plantGarden'>>
   /** All planned plants before any client chooses what to draw. */

@@ -1,0 +1,154 @@
+import * as T from 'three/webgpu'
+import { type Pulse } from '../../../audio/geckoJam'
+import { geckoResident } from './geckoWildlife'
+import type { Circle } from './geckoSites'
+import type { createMoss } from './geckoMoss'
+import type { sculptGecko } from './geckoModel'
+import { bearing, danceTime, secondsPerBeat, stride, visit, seats, type DanceTime } from './geckoDance'
+import { company, fanCount, type Spot } from './geckoCompany'
+
+type Body = ReturnType<typeof sculptGecko> extends Generator<unknown,infer Actor> ? Actor : never
+type Moss = ReturnType<typeof createMoss>
+
+export function invite(site: Circle, index: number, seed: number, mobile: boolean, moss: Moss, hanging: boolean) {
+  const cushions = moss.centres.map(i=>moss.patches[i])
+  return company(site,seed,index,cushions).filter(f=>f.id<fanCount(mobile) && !(hanging && f.id===10)).map(f=>{
+    const x = site.x+f.x, z = site.z+f.z
+    const resident = geckoResident(x,site.ground(x,z),z,f.size)
+    return { ...f, resident, gap:0, feet:[ [0,0],[0,0],[0,0],[0,0] ] }
+  })
+}
+type Guest = ReturnType<typeof invite>[number]
+type Pose = (turn: number, feet: number[][], fade: number, sway: number, lift: number) => Body | undefined
+const {sin,cos,PI} = Math
+const up = new T.Vector3(0,1,0)
+
+/** Move the planted body along its slope. A short answer only leans.
+ * The forward shoulder is countered at the wrist just like the hip sway. */
+export function takeSolo(body: Body, i: number, clock: DanceTime) {
+  const { solo, cheer } = clock, lead = i===solo.i
+  const turn = bearing(-seats[i].a-PI/2,seats[i],solo)
+  if (!lead) body.neck.rotation.y += .56*Math.sin(turn)
+  const accent = lead ? solo.strength : 0
+  const walk = lead ? solo.walk : 0
+  const lean = .084*accent*(1-walk)
+  const reach = .32
+  body.root.translateX(reach*walk*body.root.scale.x)
+  body.chest.position.x += lean
+  body.neck.rotation.z += .2*accent-(lead ? .24*solo.nod : 0)+.21*cheer
+  body.skull.rotation.x = lead ? .21*solo.nod : -.08*Math.sin(turn)
+  body.sac.scale.multiplyScalar(1+.36*cheer)
+  if (body.root.userData.pressure || i===0 || i===1 || i===6) {
+    body.belly.scale.z += .39*cheer
+    body.belly.scale.y += .12*cheer
+  }
+  if (!lead) return
+  for (const leg of body.legs) {
+    const step = stride(walk,leg.end*leg.side,2)
+    leg.foot.position.x += step.delta*reach-(leg.end>0 ? lean : 0)
+    leg.foot.position.y += .09*step.lift
+  }
+}
+
+type Visit = ReturnType<typeof visit>
+function track(actor: Body, f: Guest, here: Visit, friend: Guest | undefined, clock: DanceTime, index: number) {
+  // The foot stays on its last landing spot until the next diagonal step.
+  const t = clock.beat*4, k = Math.floor(t), u = t-k
+  const sample = (n: number) => visit(f,friend,danceTime(n*secondsPerBeat/4,-Infinity,index))
+  const before = sample(k-1), anchor = sample(k), after = sample(k+1)
+  const pad = (p: Visit, x:number,z:number) => ({
+    x:p.x+f.size*(x*cos(p.yaw)+z*sin(p.yaw)),
+    z:p.z+f.size*(z*cos(p.yaw)-x*sin(p.yaw)),
+  })
+  for (const {side,end,foot} of actor.legs) {
+    const swing = (k%2===0)===(side*end>0)
+    const x=end>0 ? .24 : -.39, z=side*.39
+    const a=pad(swing ? before : anchor,x,z), b=pad(swing ? after : anchor,x,z), p=pad(here,x,z)
+    const mix=u*u*(3-2*u)
+    const dx=(a.x-p.x+mix*(b.x-a.x))/f.size, dz=(a.z-p.z+mix*(b.z-a.z))/f.size
+    foot.position.x += dx*cos(here.yaw)-dz*sin(here.yaw)
+    foot.position.z += dz*cos(here.yaw)+dx*sin(here.yaw)
+    if (swing) foot.position.y += .085*sin(PI*u)**2
+  }
+}
+
+/** The batch has room for one party. Crowd slots are lent to climbers beyond it. */
+export function crowdPlayers(moss: Moss, root: T.Matrix4) {
+  const tilt = new T.Quaternion(), normal = new T.Vector3(), point = new T.Vector3()
+  const scale = new T.Vector3(), frame = new T.Matrix4()
+  function place(site: Circle, origin: T.Vector3, fan: Guest, x: number, z: number, yaw: number) {
+    const {size,feet} = fan
+    const floor = (u: number,v: number) => site.ground(site.x+u,site.z+v)+moss.cushionHeight(u,v)
+    const h = floor(x,z), w = .35*size
+    normal.set(floor(x-w,z)-floor(x+w,z),2*w,floor(x,z-w)-floor(x,z+w)).normalize()
+    tilt.setFromUnitVectors(up,normal)
+    root.makeRotationY(yaw).premultiply(frame.makeRotationFromQuaternion(tilt)).scale(scale.setScalar(size))
+    let k=0
+    for (const side of [-1,1]) for (const end of [-1,1]) {
+      point.set(end>0 ? .24 : -.39,0,side*.39).applyMatrix4(root)
+      const dy = (floor(x+point.x,z+point.z)-h-point.y)*normal.y/size
+      feet[k][0] = feet[k][1] = T.MathUtils.clamp(dy,-.24,.16)
+      k++
+    }
+    root.setPosition(origin.x+x,h,origin.z+z)
+    fan.resident.root.position.set(site.x+x,h,site.z+z)
+    fan.resident.root.rotation.y = yaw
+  }
+  function play(site: Circle, origin: T.Vector3, fans: Guest[], pose: Pose, fade: number,
+    clock: DanceTime, pulse: Pulse, index: number, car: Spot, dt: number) {
+    const {beat,follow} = clock
+    let back: Body | undefined
+    for (const f of fans) {
+      const friend = fans.find(p=>p.id===f.friends[0])
+      const path = visit(f,friend,clock)
+      const {yaw,ride,petal,dance,bob,greet} = path
+      const visitor = 1-T.MathUtils.smoothstep(Math.hypot(car.x-f.x,car.z-f.z),1.4,4.6)
+      const cross = car.x*f.z-car.z*f.x
+      const gap = visitor*(cross>0 ? 1 : -1)*.43
+      f.gap = T.MathUtils.damp(f.gap,gap,4,dt)
+      const d = Math.hypot(f.x,f.z)
+      const x = path.x-f.z*f.gap/d, z = path.z+f.x*f.gap/d
+      place(site,origin,f,x,z,yaw)
+      const wave = clock.reply-.25*f.group-.11*f.rank
+      const welcome = wave>0 && wave<1 ? sin(PI*wave)**2 : 0
+      const answer = Math.max(0,cos(bearing(yaw,f,follow)))*follow.strength
+      const affinity = f.favourite===follow.i ? 1 : .45
+      const phase = PI*beat+f.phase
+      const sway = dance*((.31+.22*(f.style===0 ? 1 : 0))*sin(phase)+.65*path.copy*sin(PI*beat))
+      const nod = (.5-.5*cos(2*PI*beat+f.style*.19))*bob
+      const lift = .015+.042*nod+.074*answer*affinity*bob+.078*welcome+.024*visitor
+      const towards = (1-visitor)*sin(bearing(yaw,path,follow))+visitor*sin(bearing(yaw,path,car))
+      const turn = (.68*towards+.44*path.look)*(1-greet)
+      const actor = pose(turn,f.feet,fade,sway,lift)
+      if (!actor) break
+      const body = actor.root
+      body.userData.dye.copy(f.colour)
+      body.userData.level = Math.max(1,body.userData.level)
+      actor.neck.rotation.z += .25*nod+.18*welcome+.24*visitor+.14*greet-.18*(1-path.tap)
+      actor.skull.rotation.x = (.3*visitor+.17*greet)*Math.sign(cross)
+      actor.skull.rotation.z += .14*answer*bob
+      actor.sac.scale.setScalar(1+.31*welcome+.07*sin(phase))
+      actor.petal.scale.setScalar(Math.max(.001,Math.min(1,petal*5)))
+      actor.petal.rotation.x = sin(phase)*.26
+      for (const [j,tail] of actor.tail.entries()) {
+        tail.rotation.z = -.12-.045*sin(phase-.5*j)*dance
+        tail.rotation.y += .12*path.copy*dance*sin(PI*beat-.42*j)
+      }
+      if (path.outside || greet || ride || petal || (clock.share && (f.id===6 || f.id===7))) {
+        track(actor,f,path,friend,clock,index)
+      } else for (const l of actor.legs) {
+        l.foot.position.y += .084*path.tap*Math.max(0,sin(phase)*l.side*l.end)**3
+      }
+      if (f.id===0) back = actor
+      if (ride && back) {
+        point.set(-.10,.33+.036*pulse.bass,0).multiply(back.root.scale).applyQuaternion(back.root.quaternion).add(back.root.position)
+        point.y += (back.hips.position.y-.159)*back.root.scale.x
+        body.position.y += (point.y-body.position.y)*Math.min(1,ride*1.7)
+        body.position.y += .11*sin(PI*ride)
+        body.quaternion.slerp(back.root.quaternion,ride)
+        f.resident.root.position.y = body.position.y
+      }
+    }
+  }
+  return { play }
+}

@@ -100,7 +100,12 @@ export class GeckoConcert {
     // Only the parked or honking listener gets the extra fills.
     return { seconds: this.roomTime(), cheering: this.band?.cheering(this.band.context.currentTime) ?? false }
   }
-  honk() { if (this.distance < 42) this.band?.cheer() }
+  lastHorn = -Infinity
+  honk() {
+    if (this.distance >= 42) return
+    this.lastHorn = this.roomTime()
+    this.band?.cheer()
+  }
 
   private nearest(eye: Point) {
     let distance = Infinity, site: typeof this.sites[number] | undefined

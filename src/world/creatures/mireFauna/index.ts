@@ -1,3 +1,4 @@
+import { geckoVisit } from '../../terrain/mireFlora/geckoMeet'
 import { Group, type Mesh } from 'three/webgpu'
 import { faunaDetail, faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
 import { nearestImage, wrapDelta } from '../../../../shared/wrap'
@@ -43,8 +44,9 @@ export interface MireFamily {
 function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<SliceStep, MireFamily> {
   const {data,game,sampler} = ctx
   const {scene,camera} = game
+  const visit = geckoVisit(ctx)
   const plan = yield* planMireSteps(ctx)
-  if (!plan) return { roots:[],triangles:[],update() {},dispose() {} }
+  if (!plan) return { roots:[],triangles:[],update() {},dispose() {},whereabouts: name=>name==='mire-gecko' ? visit() : undefined }
   yield
 
   const mobile = resolvedQualityProfile() === 'mobile'
@@ -254,6 +256,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   const places = family.map((_,i) => capybaraPlace(plan,i)), {model} = family[0]
   /** For `?meet=capybara`: the grown one without a passenger, who grazes on the lawn in the first view where there is one. */
   function whereabouts(animal: string, t: number): Whereabouts | undefined {
+    if (!disposed && animal==='mire-gecko') return visit()
     const which = memberOf(animal,'capybara')
     if (disposed || which===undefined || !places[which] || worldSeaKind.value!==1) return undefined
     const second = (at: number) => mod(at+plan!.offset,ROUND), herd = [0,1,2].filter(i => i!==which).map(i => {

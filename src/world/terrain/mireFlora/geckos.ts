@@ -1,6 +1,9 @@
 import type { Game } from '../../../core/Game'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { faunaRange } from '../../../../shared/faunaParams'
+import { bandSeat, bandSize, coat, fanCount } from './geckoCompany'
+import { danceTime } from './geckoDance'
+import { crowdPlayers, invite, takeSolo } from './geckoCrowd'
 import { geckoResident, geckoWildlife } from './geckoWildlife'
 import * as T from 'three/webgpu'
 import { GroundShade } from '../../creatures/groundShade'
@@ -107,8 +110,8 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
   const cast: ReturnType<typeof sculptGecko> extends Generator<unknown,infer Actor> ? Actor[] : never = []
   let under = sites[0]
   const ground = (x: number,z: number) => under?.ground(x,z) ?? 0
-  // Match the final skeleton's 23 matrices in the covered shader warm-up.
-  batch.standIn(top,palette.fur,palette.polished,!mobile,23,ground)
+  // Match the final skeleton's 24 matrices in the covered shader warm-up.
+  batch.standIn(top,palette.fur,palette.polished,!mobile,24,ground)
   const lightBank = palette.moss.ground(batch.groundMesh!)
   const meter = { longestMs: 0, totalMs: 0 }
   function* measured(work: Generator<SliceStep,void>) {
@@ -126,9 +129,9 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
   }
   const bodies = new LateJob(measured((function* () {
     yield* palette.paintSteps()
-    for (let i=0;i<(mobile ? 14 : 22);i++) {
+    for (let i=0;i<roles.length+fanCount(mobile);i++) {
       const actor = yield* batch.alikeSteps(sculptGecko, () => sculptGecko({mobile,palette,batch,random}))
-      actor.root.userData.afloat = i >= roles.length
+      actor.root.userData.dye = new T.Vector3(1,1,1)
       actor.root.userData.voice = new T.Vector4()
       top.add(actor.root)
       cast.push(actor)
@@ -187,9 +190,12 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
     return -.82*gaze.normalize().dot(right.setFromMatrixColumn(root,2).normalize())
   }
   function perform(i: number, beat: Pulse, time: number, turn: number, welcome: number,
-    feet: number[][] | undefined, dart: number, solo: boolean, eye: Vec3Like, fade: number) {
+    feet: number[][] | undefined, dart: number, solo: boolean, eye: Vec3Like, fade: number, fan?: { sway:number; lift:number }) {
     if (used >= cast.length) return
     const actor = cast[used++], body = actor.root
+    actor.skull.rotation.x = 0
+    actor.petal.scale.setScalar(.001)
+    body.userData.dye.set(1,1,1)
     body.visible = true
     body.userData.fade = fade
     body.userData.afloat = solo
@@ -207,25 +213,25 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
     actor.belly.position.set(.225-tuck*.5,.058+.192*dome,0)
     actor.belly.scale.set(singer ? .92 : 1, singer ? 1.24+.26*fill+dome : 1, singer ? 1.34+.83*fill : 1)
     const action = performanceAt(beat,role,0)
-    const sway = solo ? .22*sin(2*time) : beat.sway*(i%2 ? 1 : -1)
-    const lift = solo ? 0 : singer ? .14*action.hop : action.hop
-    const jump = Math.max(0,lift-.082)
+    const sway = fan?.sway ?? (solo ? .22*sin(2*time) : beat.sway*(i%2 ? 1 : -1))
+    const lift = fan?.lift ?? (solo ? 0 : singer ? .14*action.hop : action.hop)
+    const jump = fan ? 0 : Math.max(0,lift-.082)
     const lean = lift-jump+.077*sin(PI*welcome)+(singer ? .053+.064*fill : 0)
     actor.hips.position.set(-.29,.159+lean+jump,.042*sway)
     actor.chest.position.set(.43-tuck,.034+.034*hit,-.063*sway)
     actor.neck.rotation.set(.08*sway,turn+.22*sway,.12*hit+.26*welcome)
     actor.skull.rotation.z = .048*sway+.086*hit
     actor.sac.scale.setScalar((solo ? 1+.042*sin(time*3) : action.throat)+.43*welcome)
-    actor.jaw.rotation.z = solo ? 0 : -action.jaw*2.25
+    actor.jaw.rotation.z = solo || fan ? 0 : -action.jaw*2.25
     accent.setHex(colors[i])
     body.userData.voice.set(accent.r,accent.g,accent.b,hit)
-    for (let j=0;j<actor.tail.length;j++) actor.tail[j].rotation.y = .19*sway+.09*sin((solo ? time*4 : time*PI/(4*beat.step))-j*.62)
+    for (let j=0;j<actor.tail.length;j++) actor.tail[j].rotation.set(0,.19*sway+.09*sin((solo ? time*4 : time*PI/(4*beat.step))-j*.62),0)
     for (let k=0;k<actor.legs.length;k++) {
       const leg = actor.legs[k], {side,end} = leg
       const pair = feet?.[k]
       const floor = pair ? pair[0]+(pair[1]-pair[0])*dart : 0
       const tap = solo ? .042*4*dart*(1-dart)*Math.max(0,sin(time*34)*side*end)
-        : singer ? 0 : .071*Math.max(0,sway*side*end)**3
+        : singer || fan ? 0 : .071*Math.max(0,sway*side*end)**3
       // Counter the exact hip/chest offsets at the wrist, leaving only the intended step.
       const dy = floor+tap-lean-(end > 0 ? .034*hit : 0)
       const dz = (end > 0 ? .021 : -.042)*sway
@@ -234,6 +240,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
       leg.elbow.position.set(-end*.105+(end>0?tuck:0),-.023+dy*.4,side*.161+dz*.5+spread)
       leg.foot.position.set(end*.18,-.092+dy*.6,side*.025+dz*.5-spread)
     }
+    return actor
   }
 
   // Keep the cushions fixed on the sampled ground as a wave travels around them.
@@ -245,16 +252,16 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
     yield* feet.steps()
     yield* band.steps()
   })())
+  const crowd = crowdPlayers(moss,root)
   const stages = sites.map((site, index) => {
     const floor = (x: number, z: number) => site.ground(site.x + x, site.z + z) - site.y
     const pads = moss.pads[index]
     const players = roles.map((role, i) => {
-      const a = tau * i / roles.length, x = 1.48 * sin(a), z = -1.48 * cos(a)
-      const size = role === 'low' ? 1.22 : role === 'middle' ? 1.04 : role === 'high' ? .84 : .94
+      const {x,z,a} = bandSeat(i), size = bandSize(i)
       const y = site.kind === 'reef' ? sampler.heightAt(site.x+x,site.z+z) : site.y+floor(x,z)
       const resident = geckoResident(site.x+x,y,site.z+z,size)
       resident.root.rotation.y = -a - PI/2
-      return { x,y:y-site.y,z,a,role,resident,tilt:new T.Matrix4(),feet:[] as number[][],size }
+      return { dye:coat(i), x,y:y-site.y,z,a,role,resident,tilt:new T.Matrix4(),feet:[] as number[][],size }
     })
     // The map mark and shields keep their shared positions. Only the visible
     // pose follows the finer ground triangles that arrive as the camera nears.
@@ -281,9 +288,12 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
       seat()
       moss.seat(index)
     }
-    return { site, pads, players, pools: moss.pools[index], followGround }
+    const hanging = climbs.find(c=>c.site===site && c.perch.start.distanceTo(base.set(site.x,site.y,site.z))<8)
+      ?? climbs.find(c=>c.host && wrapDistance(c.host.p.x,c.host.p.z,site.x,site.z,size)<5)
+    const fans = invite(site,index,seed,mobile,moss,!!hanging)
+    return { index, site, pads, players, fans, hanging, pools: moss.pools[index], followGround }
   })
-  const residents = [...stages.flatMap(s => s.players.map(p => p.resident)), ...climbs.map(c => c.resident)]
+  const residents = [...stages.flatMap(s => [...s.players,...s.fans].map(p => p.resident)), ...climbs.map(c => c.resident)]
   const wildlife = geckoWildlife(game,residents,sites,size,resolvedQualityProfile() === 'mobile')
   return {
     sites, stages, climbs, concert, searchMs, cast, batch, footShadows, meter,
@@ -322,11 +332,12 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
       const reach = band.done ? (mobile ? 78 : 69)*faunaRange.value : 0
       let nearest = reach, stage: typeof stages[number] | undefined
       for (const item of stages) {
+        if (!item) continue
         const {site,pads} = item
         pads.visible = false
         const x = nearestImage(site.x,eye.x,size), z = nearestImage(site.z,eye.z,size)
         const distance = Math.hypot(x-eye.x,z-eye.z,site.y-eye.y)
-        if (distance >= nearest || (frustum && !frustum.intersectsSphere(bounds.set(base.set(x,site.y,z),3.6)))) continue
+        if (distance >= nearest || (frustum && !frustum.intersectsSphere(bounds.set(base.set(x,site.y,z),6)))) continue
         nearest = distance
         stage = item
         pads.position.set(x,site.y,z)
@@ -341,13 +352,23 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
         moss.detail(pads,nearest)
         pads.visible = true
         pads.userData.fade = fade
+        const clock = danceTime(seconds,concert.lastHorn,stage.index)
         for (const [i,p] of players.entries()) {
           root.makeRotationY(-p.a-PI/2).premultiply(p.tilt).scale(scale.setScalar(p.size)).setPosition(x+p.x,site.y+p.y,z+p.z)
-          perform(i,beat,seconds,faceVehicle(0,p.resident.close),p.resident.welcome,p.feet,0,false,eye,fade)
+          const actor = perform(i,beat,seconds,faceVehicle(0,p.resident.close),p.resident.welcome,p.feet,0,false,eye,fade)
+          if (actor) {
+            actor.root.userData.dye.copy(p.dye)
+            takeSolo(actor,i,clock)
+          }
         }
+        const local = 1-T.MathUtils.smoothstep(nearest, mobile ? 14 : 20,mobile ? 21 : 29)
+        if (local>0) crowd.play(site,pads.position,stage.fans,
+          (turn,feet,f,sway,lift)=>perform(roles.indexOf('dancer'),beat,seconds,turn,0,feet,0,false,eye,f,{sway,lift}),
+          fade*local,clock,beat,stage.index,
+          {x:nearestImage(target.x,x,size)-x,z:nearestImage(target.z,z,size)-z},game?.isPaused ? 0 : dt)
       }
       // Keep the band's slots separate from climbers so their contact shadows stay on the ground.
-      used = roles.length
+      used = Math.max(used,roles.length)
       const range = (mobile ? 30 : small ? 18 : 33)*faunaRange.value
       candidates.length = 0
       for (const c of climbs) {
@@ -374,7 +395,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
         const held = c.selected
         c.selected = false
         if (d>=range || (frustum && !frustum.intersectsSphere(bounds.set(base,1.3)))) continue
-        c.rank = held ? d*.91 : d
+        c.rank = c===stage?.hanging ? -1 : held ? d*.91 : d
         c.matrix.copy(parent)
         candidates.push(c)
       }

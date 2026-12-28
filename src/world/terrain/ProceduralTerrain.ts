@@ -497,7 +497,7 @@ export class ProceduralTerrain implements Terrain {
         desertPlantReach: () => this.biomeFlora.reach,
         desertSprings: sites => this.biomeFlora.registerFans(sites),
       }),
-      grove: { waterAt: this.plantWaterAt, grottos: this.grottos.layout() },
+      grove: { geckos: () => this.geckoRaves, waterAt: this.plantWaterAt, grottos: this.grottos.layout() },
       garden: this.grottos,
       plants,
       leads: this.faunaLeads,

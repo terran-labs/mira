@@ -25,6 +25,7 @@ const visits = {
   chime: ['The Chime', 'Listen for a reply from the singing Chime on Fire.'],
   capybara: ['Capybaras', 'Join the capybaras in the wetlands of Mire.'],
   manatee: ['Mire Manatees', 'Look under the water for a calf tucked beneath its mother’s flipper.'],
+  'mire-gecko': ['Gecko Rave', 'Watch the crowd copy the bass geckos on a moonlit bank.'],
   waft: ['The Waft Garden', 'Watch two Wafts tend their garden on Mire.'],
   'garden-eel': ['Garden Eels', 'Park on the turquoise sand beside a swaying colony of spotted garden eels on Tropic.'],
   octopus: ['Day Octopus', 'Watch a day octopus beside its cobble den on the reef floor of Tropic.'],

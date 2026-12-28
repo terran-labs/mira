@@ -63,6 +63,8 @@ export function geckoPalette(mobile: boolean) {
   const quiet = new T.Vector4(0,0,0,0)
   const voice = uniform(quiet).onObjectUpdate(({object}) => object?.userData.geckoVoice ?? quiet)
   const pressure = uniform(0).onObjectUpdate(({object}) => Number(object?.userData.geckoRoot?.pressure ?? 0))
+  const white = new T.Vector3(1,1,1)
+  const dye = uniform(white).onObjectUpdate(({object}) => object?.userData.geckoRoot?.dye ?? white)
   const pigment = attribute<'vec3'>('color','vec3')
   const scales = texture(map,uv())
   const coat = blend(scales.rgb,vec3(2.9,.62,.085),scales.a.oneMinus().mul(pigment.g.sub(pigment.r).mul(2).clamp(0,1)))
@@ -81,7 +83,9 @@ export function geckoPalette(mobile: boolean) {
   const trunk = uv().x.greaterThan(3).select(1,0)
   const side = smoothstep(.05,.31,p.x.add(.065).abs()).oneMinus().mul(smoothstep(.15,.31,p.y).oneMinus()).mul(trunk)
   const stretch = side.mul(pressure)
-  const skin = coat.mul(lip.mul(.74).add(nostril.mul(.93)).oneMinus())
+  // Dye only the jade stripes. Cream bellies, eyes and lanterns keep their own colour.
+  const stripe = smoothstep(.05,.28,pigment.g.sub(pigment.r))
+  const skin = coat.mul(blend(vec3(1),dye,stripe)).mul(lip.mul(.74).add(nostril.mul(.93)).oneMinus())
   fur.colorNode = eye.select(irisColor,skin.mul(stretch.mul(.65).add(1)))
   // Radiance fades to zero before the pouch meets the jaw. Scales cast tiny shadows across it.
   const radial = p.x.sub(.35).div(.151).abs().pow(2).add(p.z.div(.143).abs().pow(2))
@@ -200,6 +204,12 @@ export function* sculptGecko(ctx: Coat) {
       (_,top,_side,t) => mix(dorsal, top < 0 ? cream : sea, t), { rings: 7, steps: 1, near: 'only', fixedUp: [0,1,0] })
     }
   }
+  // A folded hibiscus petal. It folds back inside the mouth between visits.
+  const petal = joint(skull,'petal',.39,-.037)
+  skin.over(fixed(root,petal))
+  skin.loft([[.74,.255,0,0],[.81,.26,0,.016,.038],[.94,.29,0,.026,.136],
+    [1.025,.327,0,.021,.115],[1.1,.365,0,0]],0xff6686,
+    {rings:8,steps:2,fixedUp:[0,1,0]})
   const head = fixed(root,skull)
   const eyes = new Sculpt(ctx, root, 'Iris and pupil', true,head)
   for (const s of sides) {
@@ -216,7 +226,7 @@ export function* sculptGecko(ctx: Coat) {
     for (let i=0;i<p.count;i++) {
       const x = p.getX(i), y = p.getY(i), z = Math.abs(p.getZ(i))
       // Project the rounded nose onto a plane so the scales do not converge on the pole.
-      if (x > .665) {
+      if (x > .665 && x < .79) {
         uv.setXY(i, 4 + p.getZ(i)*5, 4 + y*5)
         round.set((x-.678)/.106**2,(y-.29)/.074**2,p.getZ(i)/.124**2).normalize()
         before.fromBufferAttribute(normal,i).lerp(round,smooth(x,.665,.755)).normalize()
@@ -244,5 +254,5 @@ export function* sculptGecko(ctx: Coat) {
       uv.setXY(i,.5+a/3-(level ? 8 : 0),.5+b/3)
     }
   })
-  return { root, hips, belly, chest, neck, skull, sac, jaw, tail: tail.slice(1), legs }
+  return { root, hips, petal, belly, chest, neck, skull, sac, jaw, tail: tail.slice(1), legs }
 }
