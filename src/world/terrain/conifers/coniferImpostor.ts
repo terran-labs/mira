@@ -24,20 +24,20 @@ import { LEAF_TINT, useSubsurfaceLighting } from '../surfaceLook'
 
 export const IMPOSTOR_GRID = 8
 
-// Sierra pine, 64 texels per view. Each pair gives the first leaf alpha
+// Sierra pine, 128 texels per view. Each pair gives the first leaf alpha
 // byte to keep and the first supported row of the leader, from the top.
 // In frame order, match the base mesh projected at 288 rows from the same
 // direction, allowing for the narrower fitted cell. Trim the loose tips
 // before counting. The game needs no pixel readback or distance correction.
-const pineFit64 = [
-  [132, 3], [132, 2], [132, 3], [131, 2], [130, 2], [132, 2], [132, 2], [132, 2],
-  [134, 3], [133, 5], [133, 6], [131, 8], [130, 8], [132, 7], [131, 6], [131, 3],
-  [132, 2], [131, 7], [131, 15], [131, 17], [133, 16], [134, 14], [132, 7], [132, 3],
-  [130, 3], [132, 9], [133, 18], [137, 22], [135, 21], [133, 16], [133, 8], [131, 2],
-  [131, 3], [131, 9], [132, 19], [133, 23], [134, 21], [132, 15], [133, 8], [132, 3],
-  [131, 3], [131, 8], [132, 16], [132, 18], [136, 16], [132, 13], [135, 7], [132, 3],
-  [131, 3], [131, 6], [132, 7], [136, 8], [135, 8], [133, 7], [132, 6], [132, 3],
-  [131, 3], [131, 3], [131, 3], [131, 3], [132, 3], [132, 3], [134, 3], [131, 3],
+const pineFit128 = [
+  [132, 3], [132, 3], [131, 3], [129, 3], [129, 3], [131, 3], [132, 3], [130, 4],
+  [135, 4], [137, 10], [137, 12], [134, 14], [136, 14], [138, 11], [135, 9], [133, 3],
+  [134, 4], [136, 13], [137, 29], [138, 34], [139, 32], [140, 27], [134, 11], [133, 4],
+  [134, 4], [136, 16], [138, 34], [142, 43], [141, 41], [139, 31], [136, 14], [132, 3],
+  [131, 5], [135, 18], [136, 38], [139, 45], [140, 42], [138, 30], [136, 13], [133, 4],
+  [133, 5], [134, 15], [137, 32], [139, 35], [140, 31], [138, 26], [134, 11], [133, 4],
+  [133, 5], [134, 12], [136, 14], [137, 16], [141, 14], [136, 11], [134, 8], [133, 4],
+  [130, 4], [129, 5], [130, 5], [131, 5], [134, 3], [130, 2], [131, 4], [132, 4],
 ]
 
 /**
@@ -247,8 +247,8 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
     normals.colorNode = vec3(octEncode(attribute('normal', 'vec3')).mul(0.5).add(0.5) as any, attribute('leaf', 'float'))
     normals.opacityNode = tex.a
     normals.alphaTest = CONIFER_ALPHA_CUTOFF
-    if (pine && frame === 64 && n * n === pineFit64.length) {
-      const values = pineFit64.map(([alpha, top]) => new THREE.Vector2((alpha - 0.5) / 255, top))
+    if (pine && frame === 128 && n * n === pineFit128.length) {
+      const values = pineFit128.map(([alpha, top]) => new THREE.Vector2((alpha - 0.5) / 255, top))
       const fit = uniformArray<'vec2'>(values, 'vec2').element(instanceIndex).toVarying()
       const keep = screenCoordinate.y.mod(frame).greaterThanEqual(fit.y)
         .and(attribute('leaf', 'float').lessThanEqual(0.5).or(tex.a.greaterThanEqual(fit.x)))

@@ -277,7 +277,8 @@ export function bakeForestPictures(renderer: THREE.WebGPURenderer, pictured: Bui
 // One forest exists at a time. Its uniforms and the impostor material are shared by every
 // forest of the session so a rebuilt world reuses compiled pipelines.
 const UNIFORMS: ImpostorUniforms = { near: { value: 140 }, band: { value: 15 }, worldSize: { value: 0 }, far: { value: 2000 } }
-let impostorCache: { key: string; atlas: ImpostorAtlas; material?: THREE.MeshStandardNodeMaterial } | undefined
+type PictureSet = { atlas: ImpostorAtlas; material?: THREE.MeshStandardNodeMaterial }
+let impostorCache: (PictureSet & { key: string; pine?: PictureSet & { index: number } }) | undefined
 
 const CELL = 32
 /** Detail fade band, metres, and how far the near radius may move per update. */
@@ -323,6 +324,7 @@ export class ConiferForest {
   private readonly cells = new Map<number, number[]>()
   private readonly cellsPerSide: number
   private impostor?: THREE.Mesh
+  private pinePicture?: THREE.Mesh
   readonly uniforms = UNIFORMS
   /** Where the detail layer is fully faded out (it is fully in a band nearer). */
   private detailNear = 0
@@ -456,6 +458,8 @@ export class ConiferForest {
     if (!impostorCache || impostorCache.key !== key) {
       impostorCache?.atlas.dispose()
       impostorCache?.material?.dispose()
+      impostorCache?.pine?.atlas.dispose()
+      impostorCache?.pine?.material?.dispose()
       // Mesh-only variants, last in the table, take no block.
       const pictured = this.variants.filter(v => !v.meshOnly)
       const upright = this.grove ? pictured.map((_, v) => !!CONIFER_VARIANTS[v].upright) : undefined
@@ -463,31 +467,48 @@ export class ConiferForest {
       // A variant with a far mesh is a picture only past its own reach.
       pictured.forEach((v, i) => { if (v.farReach > 0) atlas.variants[i].near = v.farReach })
       impostorCache = { key, atlas }
+      // Trial D. Keep the normal atlas and give just the phone pine a
+      // separate pair of 1024 square targets for its 8 by 8 views.
+      const index = CONIFER_VARIANTS.findIndex(def => def.form === 'sierraPine')
+      const shoots = pictured[index]?.detail
+      if (frame === 64 && shoots) {
+        const extra = bakeImpostors(renderer, [pictured[index].base], sprays, 128,
+          undefined, undefined, [true], { index: 0, shoots })
+        impostorCache.pine = { index, atlas: extra }
+        console.info(`[conifers] pine impostors baked in ${extra.bakeMs} ms at 128 px, base ${atlas.bakeMs} ms`)
+      }
     }
-    const geometry = impostorGeometry(this.count)
-    const tree = geometry.getAttribute('tree') as THREE.InstancedBufferAttribute
-    const form = geometry.getAttribute('form') as THREE.InstancedBufferAttribute
-    let pictures = 0
-    for (let i = 0; i < this.count; i++) {
-      const o = i * STRIDE, d = this.data
-      if (this.variants[d[o + 7]].meshOnly) continue
-      tree.setXYZW(pictures, d[o], d[o + 1], d[o + 2], d[o + 3])
-      form.setXYZW(pictures, d[o + 4], d[o + 5], d[o + 7], d[o + 6])
-      pictures++
+    const pine = impostorCache.pine
+    this.stats.impostors = 0
+    const draw = (set: PictureSet) => {
+      const geometry = impostorGeometry(this.count)
+      const tree = geometry.getAttribute('tree') as THREE.InstancedBufferAttribute
+      const form = geometry.getAttribute('form') as THREE.InstancedBufferAttribute
+      let pictures = 0
+      for (let i = 0; i < this.count; i++) {
+        const o = i * STRIDE, d = this.data, v = d[o + 7]
+        if (this.variants[v].meshOnly || (v === pine?.index) !== (set === pine)) continue
+        tree.setXYZW(pictures, d[o], d[o + 1], d[o + 2], d[o + 3])
+        form.setXYZW(pictures, d[o + 4], d[o + 5], v, d[o + 6])
+        pictures++
+      }
+      geometry.instanceCount = pictures
+      if (!set.material) {
+        const tiles = set.atlas.variants.map((_, v) => CONIFER_VARIANTS[set === pine ? pine.index : v].twig)
+        const twigs: TwigEdges = { sprays, tiles, strength: () => coniferTwigEdges.value }
+        set.material = impostorMaterial(set.atlas, this.uniforms, views, undefined, twigs)
+        prepare?.(set.material)
+      }
+      const mesh = new THREE.Mesh(geometry, set.material)
+      mesh.name = set === pine ? 'Pine pictures' : 'Conifer impostors'
+      mesh.frustumCulled = false
+      mesh.receiveShadow = receiveShadow
+      this.group.add(mesh)
+      this.stats.impostors += pictures
+      return mesh
     }
-    geometry.instanceCount = pictures
-    if (!impostorCache.material) {
-      const twigs: TwigEdges = { sprays, tiles: impostorCache.atlas.variants.map((_, v) => CONIFER_VARIANTS[v].twig), strength: () => coniferTwigEdges.value }
-      impostorCache.material = impostorMaterial(impostorCache.atlas, this.uniforms, views, undefined, twigs)
-      prepare?.(impostorCache.material)
-    }
-    const material = impostorCache.material
-    this.impostor = new THREE.Mesh(geometry, material)
-    this.impostor.name = 'Conifer impostors'
-    this.impostor.frustumCulled = false
-    this.impostor.receiveShadow = receiveShadow
-    this.group.add(this.impostor)
-    this.stats.impostors = pictures
+    this.impostor = draw(impostorCache)
+    if (pine) this.pinePicture = draw(pine)
   }
 
   /** Drop the impostors so the next bake draws them again (after the atlas changed). */
@@ -498,9 +519,16 @@ export class ConiferForest {
     impostor.removeFromParent()
     impostor.geometry.dispose()
     retire(impostor)
+    if (this.pinePicture) {
+      const pine = this.pinePicture
+      this.pinePicture = undefined
+      pine.removeFromParent()
+      pine.geometry.dispose()
+      retire(pine)
+    }
   }
 
-  get bakeMs(): number { return impostorCache?.atlas.bakeMs ?? 0 }
+  get bakeMs(): number { return (impostorCache?.atlas.bakeMs ?? 0) + (impostorCache?.pine?.atlas.bakeMs ?? 0) }
 
   /**
    * One tiny instance of every level, material and shadow state, placed in front of the
@@ -533,6 +561,7 @@ export class ConiferForest {
       yield mesh
     }
     if (this.impostor) yield this.impostor
+    if (this.pinePicture) yield this.pinePicture
   }
 
   /** Choose each tree's level for this camera. */
@@ -541,6 +570,7 @@ export class ConiferForest {
     const size = this.worldSize, half = size / 2
     // Without impostors the meshes carry the whole draw distance.
     if (this.impostor && view.impostorShadows !== undefined) this.impostor.receiveShadow = view.impostorShadows
+    if (this.pinePicture && view.impostorShadows !== undefined) this.pinePicture.receiveShadow = view.impostorShadows
     const midReach = this.impostor ? view.midReach : view.far
     this.uniforms.near.value = midReach
     this.uniforms.band.value = view.band
