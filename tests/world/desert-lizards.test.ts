@@ -700,23 +700,27 @@ describe('Desert lizards',()=>{
     }
   })
 
-  it('places each visible cross and ring on contact and leaves the result to read',()=>{
+  it('lays down crossed twigs and pale stones at contact and leaves the result until the tail sweeps',()=>{
     const materials=courtMaterials(false), arena=court(new T.Group(),site,()=>0,false,materials)
     const stones=arena.group.getObjectByName('Court pebbles') as T.InstancedMesh
-    const rings=arena.group.getObjectByName('Ivory noughts') as T.InstancedMesh
-    const players=games.pack.map(()=>({root:new T.Group(),rig:{jaw:new T.Group()}}))
+    const twigs=arena.group.getObjectByName('Dry twigs') as T.InstancedMesh
+    const players=games.pack.map(()=>{
+      const jaw=new T.Group()
+      jaw.position.set(3,site.y+games.rock.deck+.2,0)
+      return {root:new T.Group(),rig:{jaw}}
+    })
     const matrix=new T.Matrix4()
     function view(t:number) {
       const m=play(games,t+period)
       arena.draw(m,players,false,[],t)
       const seen:number[]=[]
-      for (const mesh of [stones,rings]) for (let i=0;i<mesh.count;i++) {
+      for (const mesh of [stones,twigs]) for (let i=0;i<mesh.count;i++) {
         mesh.getMatrixAt(i,matrix)
-        const x=matrix.elements[12],z=matrix.elements[14]
-        if (Math.abs(x)>.55 || Math.abs(z)>.55) continue
+        const x=matrix.elements[12],z=matrix.elements[14],h=matrix.elements[13]-games.rock.deck
+        if (Math.abs(x)>.55 || Math.abs(z)>.55 || h<0 || h>.07) continue
         const cell=4+Math.round(x/.4)+3*Math.round(z/.4)
-        if (mesh===rings) seen[cell]=2
-        else if (matrix.elements[5]<.03) seen[cell]=1
+        const centre=square(cell)
+        if (Math.hypot(x-centre.u,z-centre.v)<.08) seen[cell]=mesh===twigs ? 1 : 2
       }
       return Array.from({length:9},(_,i)=>seen[i]??0)
     }
@@ -728,7 +732,8 @@ describe('Desert lizards',()=>{
         board[cell]=1+i%2
         expect(view(t+.35)).toEqual(board)
       }
-      expect(view(restStart-1)).toEqual(board)
+      expect(view(restStart-2.1)).toEqual(board)
+      expect(view(restStart+.1)).toEqual(Array(9).fill(0))
       console.info('Game on sand',JSON.stringify({book,board,players:play(games,period+gridStart).cast}))
     } finally { arena.dispose(); materials.dispose() }
   })

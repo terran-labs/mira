@@ -453,7 +453,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   // Only the shader inputs need to exist for the covered GPU draw.
   const stage=new LateJob((function*():Generator<SliceStep,void>{
     palette=scales(mobile)
-    materials=courtMaterials(mobile)
+    materials=courtMaterials(mobile,ctx.look)
     standIns=courtStandIns(top,mobile,materials)
     if (groups.some(g=>g.crew)) {
       sand=edgeSand(top,materials.stone,drawn,mobile)
