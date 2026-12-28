@@ -135,14 +135,16 @@ describe('local Rey / Omega transfer', () => {
       // Solid core of the stock belt moulding on the left front window.
       const sill = box([-.943, .459, -.60], [-.907, .472, .14])
       const roof = box([-.76, .925, -.65], [.76, 1, .2])
-      // The neck belongs to the head mesh. Keep both outside the steering
-      // rim's swept volume, including its 16 mm grip (stockMovingParts).
+      // The neck belongs to the head mesh. Keep both outside a sphere
+      // enclosing the rim and its 16 mm grip (stockMovingParts).
       const wheel = new T.Sphere(new T.Vector3(...STEERING_PIVOT), .17 + .016)
+      const nearest = new T.Vector3()
       // Straighten the slanted left B-pillar with the same glass profile used to build it.
       const pillar = box([-.008, .477, .176], [.019, .851, .263])
       const head = rey.rig.object.getObjectByName('rey-sculpt-head')
       const cape = rey.rig.object.getObjectByName('rey-drape')
       if (!(head instanceof T.Mesh) || !(cape instanceof T.Mesh)) throw Error('Expected visible head and cape meshes')
+      const upperMeshes: T.Mesh[] = [head, cape]
       const body = rey.rig.object.getObjectByName('rey-sculpt-body')
       if (!(body instanceof T.SkinnedMesh)) throw Error('Expected the near skinned body')
       // The sculpt mirrors the two ankle joints in left/right order. The boot
@@ -284,7 +286,7 @@ describe('local Rey / Omega transfer', () => {
           }
           const foundAtStep = (group: Group) => findings[direction].get(group)?.lastStep === i + 1
           let remainingCores = cabinCores.length + 2
-          for (const mesh of [head, cape]) {
+          for (const mesh of upperMeshes) {
             mesh.updateWorldMatrix(true, false)
             transform.multiplyMatrices(truckInverse, mesh.matrixWorld)
             const vertices = mesh.geometry.getAttribute('position')
@@ -305,7 +307,8 @@ describe('local Rey / Omega transfer', () => {
               for (const [core, bounds] of cabinCores) {
                 if (!foundAtStep(core) && bounds.intersectsTriangle(triangle)) recordCore(core, a, b, c, false)
               }
-              if (mesh === head && !foundAtStep('steering rim') && wheel.intersectsTriangle(triangle)) {
+              if (mesh === head && !foundAtStep('steering rim')
+                && wheel.containsPoint(triangle.closestPointToPoint(wheel.center, nearest))) {
                 recordCore('steering rim', a, b, c, false)
               }
               if (!foundAtStep('left B-pillar')) {
