@@ -115,6 +115,18 @@ const BASE_MOVER_ACTIVATE_R = 160
 const BASE_MOVER_PRUNE_R = 220
 const BASE_MOVER_POLL_TICKS = 15
 
+/**
+ * The shape somebody is coming up to is made ahead of them, a few milliseconds of every frame, and what stands stays
+ * until it is whole: made there and then it held the picture for 165 ms at a phone's speed (#542).
+ */
+const BASE_AHEAD_MS = 3
+/** Begun this far before it is first shown, metres, so it is ready at the usual distance. */
+const BASE_AHEAD_R = 90
+/** Only a jump covers this much between two looks, metres. After one it is made at once, as before: nobody sees the pause. */
+const BASE_JUMP_R = 60
+/** A vehicle this near a base's edge meets its solids now, made in pieces or not, metres. */
+const BASE_SOLID_NOW_R = 120
+
 interface PendingBaseBuild {
   readonly plan: SpaceBasePlan
   readonly detail?: BaseDetail
@@ -212,6 +224,11 @@ export class SpaceBaseSystem implements System {
   private readonly entries: BaseEntry[] = []
   private playerBases: readonly SpaceBasePlacement[] = []
   private playerRevision = 0
+  /** The nearer shape being made for a base somebody is coming up to, and the one to make after it: the closest asked for. */
+  private making: { entry: BaseEntry; lod: SpaceBaseLod; job: Generator<SliceStep, void> } | null = null
+  private wanted: { entry: BaseEntry; lod: 0 | 1 | 2; away: number } | null = null
+  /** A shape has come with the solids of its base: `syncColliders` looks again, moved or not. */
+  private solidsMade = false
   private preview: THREE.Group | null = null
   /** Hidden stand-ins for the shared materials this world's own bases do not draw. Made on first need. */
   private warm: { group: THREE.Group; solid: THREE.Mesh; glass: THREE.Mesh; mist: THREE.Mesh; butterflies: THREE.Mesh } | null = null
@@ -400,6 +417,8 @@ export class SpaceBaseSystem implements System {
   private disposeEntry(entry: BaseEntry): void {
     const arriving = this.arriving.indexOf(entry.root)
     if (arriving >= 0) this.arriving.splice(arriving, 1)
+    if (this.making?.entry === entry) this.making = null
+    if (this.wanted?.entry === entry) this.wanted = null
     entry.buildCtx = null
     entry.colliderData = null
     for (const sm of entry.solidMeshes) if (sm) sm.geometry.dispose()
@@ -593,7 +612,36 @@ export class SpaceBaseSystem implements System {
 
   /** Lazily build LOD0, LOD1, or LOD2 solid + glass meshes on demand when camera distance needs them (#151). */
   private ensureLod(entry: BaseEntry, lod: 0 | 1 | 2): void {
-    drain(this.ensureLodSteps(entry, lod))
+    const begun = this.making?.entry === entry && this.making.lod === lod ? this.making.job : null
+    if (begun) this.making = null
+    drain(begun ?? this.ensureLodSteps(entry, lod))
+  }
+
+  /** True when nobody travelled from the last place looked at to this one: a jump, or the first look. */
+  private jumped(x: number, z: number, wasX: number, wasZ: number): boolean {
+    const size = this.sampler.data.size
+    return !Number.isFinite(wasX + wasZ) || Math.hypot(wrapDelta(x, wasX, size), wrapDelta(z, wasZ, size)) >= BASE_JUMP_R
+  }
+
+  /** Have this shape made ahead, the closest first. */
+  private ask(entry: BaseEntry, lod: SpaceBaseLod, away: number): void {
+    if (lod === 3 || entry.solidMeshes[lod] || !entry.buildCtx || (this.making?.entry === entry && this.making.lod === lod)) return
+    if (!this.wanted || away < this.wanted.away) this.wanted = { entry, lod, away }
+  }
+
+  /** This frame's share of what was asked for. */
+  private makeAhead(): void {
+    if (!this.making) {
+      const next = this.wanted
+      this.wanted = null
+      if (!next) return
+      this.making = { entry: next.entry, lod: next.lod, job: this.ensureLodSteps(next.entry, next.lod) }
+    }
+    const end = performance.now() + BASE_AHEAD_MS
+    while (!this.making.job.next().done) if (performance.now() >= end) return
+    this.solidsMade ||= this.making.lod === 1
+    this.making = null
+    this.lastPlaceDrawDist = NaN // `place` shows it, and asks for the next.
   }
 
   private *ensureLodSteps(entry: BaseEntry, lod: 0 | 1 | 2): Generator<SliceStep, void> {
@@ -1024,7 +1072,8 @@ export class SpaceBaseSystem implements System {
   /** Shift and stream Rapier colliders around the player and movers (`keepSeam()`). */
   syncColliders(px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): void {
     if (this.entries.length === 0 || !Number.isFinite(px + pz)) return
-    const moved = !(Math.abs(px - this.syncX) < BASE_SYNC_STEP && Math.abs(pz - this.syncZ) < BASE_SYNC_STEP)
+    const moved = this.solidsMade || !(Math.abs(px - this.syncX) < BASE_SYNC_STEP && Math.abs(pz - this.syncZ) < BASE_SYNC_STEP)
+    this.solidsMade = false
     if (!this.streamColliders) {
       if (!moved) return
       this.syncX = px
@@ -1051,6 +1100,7 @@ export class SpaceBaseSystem implements System {
     }
 
     const moverCount = movers?.length ?? 0
+    const jumped = this.jumped(px, pz, this.syncX, this.syncZ)
     if (!moved) {
       if (moverCount === 0) {
         if (this.lastMoverCount === 0) return
@@ -1159,6 +1209,7 @@ export class SpaceBaseSystem implements System {
       let activate = false
       let tx = wx
       let tz = wz
+      let away = Math.sqrt(pd2) - r
       const actR = BASE_ACTIVATE_R + r
       if (pd2 <= actR * actR) {
         activate = true
@@ -1177,12 +1228,14 @@ export class SpaceBaseSystem implements System {
           if (mdx * mdx + mdz * mdz <= mActSq) {
             tx = mwx
             tz = mwz
+            away = Math.hypot(mdx, mdz) - r
             activate = true
             break
           }
         }
       }
-      if (activate) {
+      if (activate && !entry.colliderData && !entry.solidMeshes[1] && !jumped && away > BASE_SOLID_NOW_R) this.ask(entry, 1, away)
+      else if (activate) {
         const colData = this.ensureColliderData(entry)
         entry.collider = attachSpaceBaseCollider(
           this.world,
@@ -1209,6 +1262,7 @@ export class SpaceBaseSystem implements System {
       && hsInvR === this.lastPlaceInvR
       && (hsInvR <= 0 || (hs.x === this.lastPlaceHsX && hs.z === this.lastPlaceHsZ && hs.eyeAngleMargin === this.lastPlaceEyeM && hs.seaHorizonAngle === this.lastPlaceSeaA))
     ) return
+    const jumped = this.jumped(cam.x, cam.z, this.lastPlaceX, this.lastPlaceZ)
     this.lastPlaceX = cam.x; this.lastPlaceZ = cam.z
     this.lastPlaceDrawDist = this.drawDistance
     this.lastPlaceMinLod = this.minLod; this.lastPlaceLodScale = this.lodScale
@@ -1258,7 +1312,9 @@ export class SpaceBaseSystem implements System {
       const edgeDist = Math.max(0, Math.sqrt(distSq) - (p.plan?.footprintRadius ?? p.footprintRadius) * 0.5)
       const nextLod = selectSpaceBaseLod(edgeDist, entry.currentLod, this.minLod, this.lodScale)
       const castShadow = distSq <= entry.shDSq
-      this.applyEntryLod(entry, nextLod, castShadow)
+      const made = jumped || nextLod === 3 || entry.solidMeshes[nextLod] !== null
+      this.ask(entry, made ? selectSpaceBaseLod(Math.max(0, edgeDist - BASE_AHEAD_R), nextLod, this.minLod, this.lodScale) : nextLod, edgeDist)
+      this.applyEntryLod(entry, made ? nextLod : entry.currentLod, castShadow)
     }
   }
 
@@ -1333,6 +1389,7 @@ export class SpaceBaseSystem implements System {
     this.night.value = this.nightSky * basesNightLights.value
     if (this.arriving.length) this.settleArrivals()
     this.syncCelebration()
+    this.makeAhead()
     this.place()
   }
 
