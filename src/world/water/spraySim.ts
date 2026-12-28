@@ -36,8 +36,21 @@ export function sprayCapacity(tier: number): SprayCapacity {
   ][t]
 }
 
-// Droplet record layout: position, velocity, age, life, radius, floor, kind (0 drop, 1 mist, 2 wisp), seed, velocity stretch.
+// Droplet record layout: position, velocity, age, life, radius, floor, kind, seed, velocity stretch.
 const D = 13, DX = 0, DY = 1, DZ = 2, DVX = 3, DVY = 4, DVZ = 5, DAGE = 6, DLIFE = 7, DSIZE = 8, DFLOOR = 9, DKIND = 10, DSEED = 11, DSTRETCH = 12
+// Beyond the ordinary drop (0), mist (1) and wisp (2), two small forms share the same batch.
+const BEAD = 3, SHEET = 4
+// Forward carry as a fraction of running speed, sideways speed, launch speed up and radius.
+// The low fan opens at the print. The drops above it separate and trail the moving foot.
+const footSpray = [
+  [.18,  1.30, 1.79, .112],
+  [.03, -1.08, 1.56, .093],
+  [.71,   .72, 2.26, .079],
+  [.58,  -.94, 1.86, .052],
+  [.37,   .26, 1.65, .068],
+  [.78,  -.38, 2.37, .034],
+  [.46,  1.28, 2.06, .043],
+] as const
 // Wake point layout: position, outward drift velocity, age, life, starting half width, strength, linked to previous.
 const W = 12, WX = 0, WY = 1, WZ = 2, WVX = 3, WVZ = 4, WAGE = 5, WLIFE = 6, WWIDTH = 7, WSTRENGTH = 8, WLINK = 9, WSPREAD = 10, WRUN = 11
 // Ring layout.
@@ -423,7 +436,7 @@ export class SpraySim {
         const o = i * D, kind = d[o + DKIND]
         const nextAge = d[o + DAGE] + dt
         d[o + DAGE] = nextAge
-        if (kind === 0) {
+        if (kind === 0 || kind >= BEAD) {
           // Heavy drops (the majority) arc cleanly under gravity and light air drag.
           const vx = d[o + DVX] * dragDrop
           const vy = d[o + DVY] - gDrop
@@ -435,7 +448,8 @@ export class SpraySim {
           d[o + DX] = nx; d[o + DY] = ny; d[o + DZ] = nz
           const floor = d[o + DFLOOR]
           const landed = vy < 0 && ny <= floor
-          if (landed && d[o + DSIZE] >= RIPPLET_DROP) this.ripplet(nx, floor, nz, d[o + DSIZE])
+          // A foot already left one expanding ring at impact.
+          if (landed && kind === 0 && d[o + DSIZE] >= RIPPLET_DROP) this.ripplet(nx, floor, nz, d[o + DSIZE])
           if (nextAge >= d[o + DLIFE] || landed) {
             this.meanLife += (nextAge - this.meanLife) * .01
             const last = (--this.dropletCount) * D
@@ -811,14 +825,15 @@ export class SpraySim {
     const mist = kind === 1, wisp = kind === 2, seed = hashUnit(++this.drops)
     d[o + DAGE] = 0
     d[o + DLIFE] = life > 0 ? life : mist ? .75 + this.random() * .55 : wisp ? .48 + this.random() * .42 : 3
-    if (mist || wisp) {
+    if (kind !== 0) {
       d[o + DSIZE] = size * scale
     } else {
       const hu = hashUnit(++this.drops)
       d[o + DSIZE] = size * scale * (.6 + 1.1 * hu * Math.sqrt(hu))
     }
-    // A flick over dry ground fades in the air before it falls a metre.
-    d[o + DFLOOR] = floor === undefined ? y - 1 : this.surface(x, z, floor); d[o + DKIND] = kind
+    // The foot already sampled the wave at contact. A flick over dry ground fades in the air.
+    d[o + DFLOOR] = kind >= BEAD ? y : floor === undefined ? y - 1 : this.surface(x, z, floor)
+    d[o + DKIND] = kind
     d[o + DSEED] = seed; d[o + DSTRETCH] = mist ? 0 : stretch
   }
 
@@ -856,6 +871,24 @@ export class SpraySim {
     if (this.random() > this.throttle) return
     if (inAir) this.drop(x, y, z, vx, vy, vz, size, undefined, 0, scale, false, 1, .27)
     else this.drop(x, y, z, vx, vy, vz, size, y, wisp ? 2 : 0, scale)
+  }
+
+  /** Spray from one slap, in the contact frame. Reserve no particles when the pool is busy. */
+  footfall(x:number, y:number, z:number, yaw:number, side:number, speed:number, scale:number) {
+    const c = Math.cos(yaw), s = Math.sin(yaw)
+    const run = Math.min(1, Math.max(0, (speed - 1) / 3))
+    for (let i = 0; i < footSpray.length; i++) {
+      this.requested++
+      const roll = this.random()
+      if (roll > this.throttle) continue
+      const [carry, lateral, launch, radius] = footSpray[i]
+      const along = carry * Math.min(speed, 6)
+      const across = side * lateral * (.84 + roll * .32)
+      const up = launch * (.70 + .28 * run + roll * .06)
+      const sheet = i < 2
+      this.drop(x, y, z, along*c + across*s, up, across*c - along*s, radius, y,
+        sheet ? SHEET : BEAD, scale * (.48 + .52 * run), false, sheet ? 10 : 2.4, sheet ? .12 : 2*up/GRAVITY)
+    }
   }
 
   /**
@@ -1468,6 +1501,14 @@ export class SpraySim {
         alpha = Math.sin(Math.PI * ageFrac) * .38
         size = d[o + DSIZE] * (1 + ageFrac * .65)
         flaggedAlpha = alpha + 2
+      } else if (kind >= BEAD) {
+        // The usual 40 cm fade would swallow a whole footfall. Thin out just before landing.
+        const sheet = kind === SHEET
+        const above = d[o + DY] - d[o + DFLOOR]
+        const landing = d[o + DVY] < 0 ? Math.max(0, above * 16) : 1
+        alpha = Math.min(1, age * 80, landing, (1 - ageFrac) * (sheet ? 1.8 : 5))
+        size = d[o + DSIZE] * (sheet ? .55 + ageFrac * .65 : 1 - ageFrac * .27)
+        flaggedAlpha = alpha
       } else {
         const above = d[o + DY] - d[o + DFLOOR]
         const belowCut = d[o + DVY] < 0 ? Math.min(1, Math.max(0, above * invWispAbove)) : 1
