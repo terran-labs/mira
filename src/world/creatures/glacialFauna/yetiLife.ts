@@ -57,7 +57,7 @@ export interface YetiContext {
 
 const hand = (): YetiHandGoal => ({ x: 0, y: 0, z: 0, palm: { x: 0, y: 0, z: 0 }, weight: 0 })
 export function newYetiCue(): YetiCue {
-  return { left: hand(), right: hand(), nod: 0, turn: 0, tilt: 0, lean: 0, sway: 0, sit: 0, voiceOpen: 0 }
+  return { left: hand(), right: hand(), nod: 0, turn: 0, tilt: 0, lean: 0, sway: 0, sit: 0, voiceOpen: 0, twist: 0 }
 }
 
 function clearHand(goal: YetiHandGoal): void {
