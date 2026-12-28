@@ -29,6 +29,49 @@ describe('underwater depth', () => {
     for (const n of nodes) expect(n.disconnect).toHaveBeenCalledOnce()
   })
 
+  it('takes over the distant call mid-song, follows the mouth across a seam and lets the reef resume', () => {
+    const param = () => ({ value: 0, setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn(), setTargetAtTime: vi.fn() })
+    const node = () => ({ type: '', connect: vi.fn(n => n), disconnect: vi.fn(), start: vi.fn(), stop: vi.fn(), gain: param(), frequency: param(), Q: param(), delayTime: {}, setPeriodicWave: vi.fn() })
+    const calls: ReturnType<typeof node>[] = []
+    const pan = { ...node(), positionX: param(), positionY: param(), positionZ: param() }
+    const ctx = {
+      currentTime: 0, createPanner: () => pan, createPeriodicWave: vi.fn(), createGain: node,
+      createOscillator: () => { const n = node(); calls.push(n); return n },
+      createBiquadFilter: node, createDelay: node,
+    }
+    const bed = new UnderwaterAmbience(ctx as unknown as AudioContext, node() as unknown as AudioNode, {} as AudioBuffer, 4)
+    const deep = () => bed.update(28, 20, 1, { marine: true })
+    deep()
+    ctx.currentTime = 29
+    deep()
+    const distantCalls = () => calls.filter(n => n.type === 'triangle' && !n.setPeriodicWave.mock.calls.length)
+    const distant = distantCalls()[0]
+    expect(distant).toBeDefined()
+    const song = { singer: 0, x: 1023, y: 0, z: 0, seconds: 5, duration: 13, amplitude: 1, hz: 83,
+      other: { x: 965, y: 0, z: 6 }, throat: .6, night: 1, restingHz: 83, elapsed: 18 }
+    const extras = { song, listener: { x: -1020, y: 2, z: 0 }, mouth: { x: 1022, y: 6, z: 3 }, size: 2048, marine: true }
+    bed.update(0, 20, 1, extras)
+    expect(distant.stop).toHaveBeenCalledTimes(2)
+    expect(pan.positionX.setTargetAtTime.mock.calls[0][0]).toBe(-1026)
+    const singer = calls.find(n => n.setPeriodicWave.mock.calls.length)!
+    expect(singer.setPeriodicWave).toHaveBeenCalledOnce()
+    song.hz = 99
+    ctx.currentTime += 8
+    bed.update(28, 20, 1, extras)
+    expect(singer.frequency.setTargetAtTime.mock.calls.at(-1)![0]).toBe(song.hz)
+    for (let i = 0; i < 40; i++) { ctx.currentTime++; bed.update(28, 20, 1, extras) }
+    expect(singer.stop).not.toHaveBeenCalled()
+    expect(distantCalls()).toHaveLength(1)
+    ctx.currentTime += 1 / 60
+    deep()
+    expect(singer.stop).toHaveBeenCalledOnce()
+    // Let the reef scheduler wake after the last singing frame, then give
+    // the first distant call its full random delay.
+    for (let i = 0; i < 30; i++) { ctx.currentTime++; deep() }
+    expect(distantCalls()).toHaveLength(2)
+    bed.dispose()
+  })
+
   it('tears down looping vent and sea-cave beds after surfacing and makes double dispose idempotent', () => {
     const param = () => ({ value: 0, setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn(), setTargetAtTime: vi.fn() })
     const node = () => ({ connect: vi.fn(n => n), disconnect: vi.fn(), start: vi.fn(), stop: vi.fn(), gain: param(), frequency: param(), Q: param(), delayTime: param() })

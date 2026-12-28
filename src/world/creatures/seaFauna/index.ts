@@ -32,6 +32,7 @@ export const REEF_BONES = 44
 function together(parts: readonly SeaCast<TropicSeaPlan>[]): SeaCast<TropicSeaPlan> {
   return {
     later: parts.flatMap(part => part.later ?? []),
+    sceneryTriangles: i => parts.reduce((n, part) => n + (part.sceneryTriangles?.(i) ?? 0), 0),
     *built() {
       for (const part of parts) {
         const finishing = part.built?.()

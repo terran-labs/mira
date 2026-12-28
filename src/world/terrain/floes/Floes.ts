@@ -40,7 +40,7 @@ import { seaFloeMid, seaFloeNear, seaFloeSlick, seaFloeSlickAt, seaFloeSlickFrom
 import { wrapCoord } from '../../../../shared/wrap'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../../core/physics'
 import type { Vehicle } from '../../../vehicles/Vehicle'
-import { curveFactor, overHorizon } from '../../curve'
+import { curveFactor, overHorizon, overHorizonFrom } from '../../curve'
 import { CAP_RADII, FLOE_LODS, floeBuilds, floeSolid, type FloeMeshData } from './geometry'
 import { floeMaterial } from './material'
 import { fromIce, iceMotion, newIceFrame, toIce, type IceFrame, type IcePlace, type IcePose, type IceSeat, type IceSeen, type Quat, type Vec3 } from './place'
@@ -850,6 +850,31 @@ export class Floes {
       if (d < best) { best = d; _by.x = near[k]; _by.z = near[k + 1] }
     }
     return Math.sqrt(best) - plan.radius[i]
+  }
+
+  /** Metres over the ground from a place to the nearest slab's rim: Infinity with no slab. */
+  awayFrom(eye: { readonly x: number; readonly z: number }): number {
+    this.sync()
+    const plan = this.plan, t = this.now()
+    let least = Infinity
+    for (let i = 0; i < plan.count; i++) {
+      this.poseAt(i, t, _pose)
+      least = Math.min(least, Math.hypot(wrapDelta(_pose.x - eye.x, plan.size), wrapDelta(_pose.z - eye.z, plan.size)) - plan.radius[i])
+    }
+    return least
+  }
+
+  /** Whether `update` would draw any slab for a camera at that place, in this plan's world: the horizon alone hides them, at
+   * every graphics level. `lowest` is the lowestHeight of the world's ground. */
+  drawnFrom(eye: { readonly x: number; readonly y: number; readonly z: number }, lowest: number): boolean {
+    this.sync()
+    const plan = this.plan, t = this.now()
+    for (let i = 0; i < plan.count; i++) {
+      this.poseAt(i, t, _pose)
+      const x = eye.x + wrapDelta(_pose.x - eye.x, plan.size), z = eye.z + wrapDelta(_pose.z - eye.z, plan.size)
+      if (!overHorizonFrom(eye, plan.size, lowest, x, z, plan.radius[i], floeMiddleY(plan, this.rideAt(i, t), i) + 2)) return true
+    }
+    return false
   }
 
   /** Draw: every floe, at the build its distance and the graphics level give it. */

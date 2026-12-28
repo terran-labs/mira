@@ -11,6 +11,7 @@ import { structuralOccupancy } from '../../terrain/sceneryOccupancy'
 import { materializationPointOf } from '../../terrain/spawn'
 import type { Arrival } from '../arrival'
 import type { HomeRecipe } from '../home'
+import type { MireCup } from '../../terrain/mireFlora/MireFlora'
 import type { WorldFaunaContext } from '../worldFauna'
 
 export interface Bank extends Site {
@@ -43,6 +44,7 @@ export interface MirePlan {
   rise?: Bank
   water: number
   frogs: FrogPlant[]
+  padOrder?: Site[]
   offset: number
 }
 
@@ -53,6 +55,86 @@ export function bankPoint(bank: Bank, u: number, v: number, out: Site) {
 
 /** Eight ways round a stem. */
 const AROUND = [[1,0],[.707,.707],[0,1],[-.707,.707],[-1,0],[-.707,-.707],[0,-1],[.707,-.707]] as const
+
+export const FROG_SCALE = 1.6
+
+// The centre and height are in plant coordinates. Tilt is the outward normal.
+// The contact test checks this circle for the toes, in metres regardless of plant scale.
+function seat(x: number, height: number, z: number, nx: number, ny: number, nz: number) {
+  return { centre: { x, z }, height, radius: .05*FROG_SCALE, tilt: new Vector3(nx,ny,nz) }
+}
+
+// The two ends of each hop are surface vertices shared by the near and middle leaves.
+// Follow the lantern ribs six tenths down the bulb, below the curled
+// calyx. The crown frogs cross the keel on leaves 0, 2 and 3.
+export const frogSeats = {
+  lantern: [
+    [seat(2.321803,3.61776,.093585, .984245,.058293,.166927), seat(1.676415,3.61776,.551803, -.166927,.058293,.984245)],
+    [seat(-1.090729,2.72776,.446414, .984245,.058293,.166927), seat(-1.736117,2.72776,.904633, -.166927,.058293,.984245)],
+    [seat(.585071,1.75614,1.030375, .984245,.058293,.166927), seat(.082413,1.75614,1.387257, -.166927,.058293,.984245)],
+  ],
+  crown: [
+    [seat(2.0112,1.4164,.3393, .427,.902,-.06), seat(2.4469,1.2315,.4755, .198,.974,-.112)],
+    [seat(.4196,1.2613,-1.9135, -.017,.898,-.44), seat(.6082,1.047,-2.3727, -.071,.961,-.266)],
+    [seat(1.0528,1.4668,1.7243, .28,.929,.241), seat(1.1993,1.3321,2.1253, .183,.983,.016)],
+  ],
+  // Centres of the clear triangles on the facing lips of blades 2 and 3.
+  // Each is local to its own blade, before the spring bends the neck.
+  ripple: [
+    seat(2.806189,1.193394,-.975050, .031387,.962038,.271106),
+    seat(2.982025,1.353022,1.056673, .054366,.912458,-.405543),
+  ],
+} as const
+
+// The room chooses both landings at rest. Only the drawing and the local
+// measurement of a dip depend on a vehicle bending a leaf.
+export function rippleRest({ p, leaves }: MireCup, end: number, out: Vector3) {
+  const leaf = leaves[2+end], { centre, height } = frogSeats.ripple[end]
+  out.set(centre.x,height,centre.z).applyQuaternion(leaf.rest).multiplyScalar(leaf.scale)
+  out.x += p.x+leaf.x
+  out.y += p.y+leaf.y
+  out.z += p.z+leaf.z
+  return out
+}
+
+// Rank the original ripple plants once. Digging a new shore must not
+// reorder the frogs on the other side of the world.
+function padOrder({sampler, grove, data: {size}}: WorldFaunaContext, bank: Site, pads: readonly Site[]) {
+  function shore(p: Site) {
+    if (grove) for (const r of [8,16,32,64]) for (const [dx,dz] of AROUND) {
+      const x = wrapCoord(p.x+r*dx,size), z = wrapCoord(p.z+r*dz,size)
+      if (sampler.heightAt(x,z) < grove.waterAt(x,z,sampler.data)) return r
+    }
+    return Infinity
+  }
+  return pads.map(({x,z}) => ({x,z,water:shore({x,z}),distance:wrapDelta(bank.x,x,size)**2+wrapDelta(bank.z,z,size)**2}))
+    .sort((a,b) => a.water===b.water ? a.distance-b.distance : a.water-b.water)
+    .map(({x,z}) => ({x,z}))
+}
+
+export function frogPads(ctx: WorldFaunaContext, bank: Site, original?: readonly Site[]) {
+  const choices = new WeakMap<readonly MireCup[], number[]>()
+  const lip = new Vector3()
+  function dry(cup: MireCup, end: number) {
+    const { sampler, grove, data: { size } } = ctx
+    const { x, y, z } = rippleRest(cup,end,lip)
+    return grove && y > grove.waterAt(wrapCoord(x,size),wrapCoord(z,size),sampler.data)
+  }
+  return (cups: readonly MireCup[]) => {
+    const known = choices.get(cups)
+    if (known) return known
+    const dryPads = cups.flatMap((cup,index) => cup.p.kind === 'ripple' && dry(cup,0) && dry(cup,1) &&
+      ctx.clear?.(cup.p.x,cup.p.z,cup.p.radius) !== false ? [{ index, p:cup.p }] : [])
+    if (!original?.length) original = padOrder(ctx,bank,dryPads.map(item => item.p))
+    // Reserve each occupied seat first, even if an earlier one vanished.
+    const slots = original.map(({x,z}) => dryPads.find(item => item.p.x === x && item.p.z === z)?.index)
+    const spare = slots.slice(3).filter(i => i !== undefined)
+    const order = slots.slice(0,3).map(i => i ?? spare.shift() ?? -1)
+    choices.set(cups,order)
+    return order
+  }
+}
+
 export const lane = (i: number) => (i - 1) * 1.65
 export const edge = (i: number) => i ? 4.6 : -3.9
 
@@ -146,15 +228,21 @@ function vegetation({data, sampler, grove}: WorldFaunaContext, water: number) {
 }
 
 // Share the original bank and wild plant reservations for the lifetime of this cast.
-interface MireHome { free(x: number, z: number, r: number): boolean; plan?: MirePlan }
-// An arrival is one cast's view of one ground, so it stands for both.
-const homes = new WeakMap<Arrival, MireHome>()
+interface MireHome {
+  free(x: number, z: number, r: number): boolean
+  pads: readonly (Site & { scale: number })[]
+  plan?: MirePlan
+}
+// A stroke can keep the arrival while replacing the ground or grove. A tide alone
+// leaves the mounted bank alone. Gardeners surveying a new shore have their own arrival.
+const homes = new WeakMap<Arrival, { data: WorldFaunaContext['data']; grove: WorldFaunaContext['grove']; home: MireHome }>()
 /** The home, a row of the ground at a time (#866). A survey closed early leaves nothing behind. */
 export function* mireHomeSteps(ctx: WorldFaunaContext): Generator<SliceStep, MireHome> {
   const known = ctx.arrival && homes.get(ctx.arrival)
-  if (known) return known
+  const { data, grove } = ctx
+  if (known && known.data === data && known.grove === grove) return known.home
   const home = yield* surveyMire(ctx)
-  if (ctx.arrival && ctx.garden) homes.set(ctx.arrival, home)
+  if (ctx.arrival && ctx.garden) homes.set(ctx.arrival, { data, grove, home })
   return home
 }
 export function mireHome(ctx: WorldFaunaContext): MireHome {
@@ -264,7 +352,8 @@ function* surveyMire(ctx: WorldFaunaContext): Generator<SliceStep, MireHome> {
   }
   // Any new shore nearer than the bank might be the better one: whoever notes what this plan read hears of all that ground (#542).
   sampler.note(start.x,start.z,best ? Math.sqrt(score) : size)
-  if (!best) return { free, plan: undefined }
+  const pads = plants.filter(p => p.floating)
+  if (!best) return { free, pads }
   const bank = best
   const distance = (p: Site) => wrapDelta(bank.x,p.x,size)**2 + wrapDelta(bank.z,p.z,size)**2
   // The lowest leaf a frog hops to is a little over a plant's own scale up, and no more than 2.5 of it out from the stem (motion.ts).
@@ -298,8 +387,9 @@ function* surveyMire(ctx: WorldFaunaContext): Generator<SliceStep, MireHome> {
   if (ctx.garden) for (const p of [bank,lawn,rise]) {
     if (p) reserved.register({ x:p.x, z:p.z, category:'wildlife', radius:9, clearance:0 })
   }
-  const plan = { bank, ...(lawn ? { lawn } : {}), ...(rise ? { rise } : {}), water, frogs, offset: hash2(863,8,seed) % 120 }
-  return { free, plan }
+  const plan = { bank, ...(lawn ? { lawn } : {}), ...(rise ? { rise } : {}), water, frogs, offset: hash2(863,8,seed) % 120,
+    padOrder: padOrder(ctx,bank,lobes.filter(p => p.kind === 'ripple')) }
+  return { free, pads, plan }
 }
 
 /** Where they live, in a world somebody may have shaped (home.ts). */

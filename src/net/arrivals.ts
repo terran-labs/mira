@@ -14,11 +14,13 @@
  */
 import type { Object3D } from 'three/webgpu'
 import { arrivalInterval } from '../bots/pacing'
+import { vehiclePartsWait } from '../core/lateVehicleParts'
 import { settled } from '../vehicles/unseenBody'
 
 export interface ParkableVehicle {
   readonly object: Object3D
   readonly isLocal?: boolean
+  readonly kind?: string
   /** Its body arrives after it is built and must mount out of sight (Vehicle.mountsUnseen). */
   readonly mountsUnseen?: boolean
   readonly bodyReady?: boolean
@@ -33,8 +35,11 @@ export interface ParkableVehicle {
  * player. Bounded: a request that never answers shows the stand-in after the limit.
  */
 export function bodyWait(vehicle: ParkableVehicle): Promise<void> | null {
-  if (!vehicle.mountsUnseen || vehicle.bodyReady !== false || !vehicle.waitForCoveredBody || !runningGame(vehicle)) return null
-  return settled(vehicle.waitForCoveredBody())
+  if (!runningGame(vehicle)) return null
+  // In the first second of a visit the shaders of its own parts may still be on their way (gfx.lateShaders, #1477).
+  const parts = vehicle.kind ? vehiclePartsWait(vehicle.kind) : null
+  const body = vehicle.mountsUnseen && vehicle.bodyReady === false && vehicle.waitForCoveredBody ? settled(vehicle.waitForCoveredBody()) : null
+  return parts ? Promise.all([settled(parts.then(() => true)), body]).then(() => {}) : body
 }
 
 interface Waiting { id: number; vehicle: ParkableVehicle; person: boolean; ready: boolean }

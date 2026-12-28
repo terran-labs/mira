@@ -15,7 +15,7 @@ function nameFlags(): void {
 }
 
 interface Binding { isStorageBuffer?: boolean; attribute?: THREE.BufferAttribute; nodeUniform?: { array?: unknown } }
-interface RenderObject { object: THREE.Object3D; getBindings(): { bindings: Binding[] }[] }
+interface RenderObject { object: THREE.Object3D; getBindings(): { bindings: Binding[] }[]; getNodeBuilderState(): unknown }
 interface Inside {
   _objects: { _renderObjects: Set<RenderObject> }
   _nodes: { nodeBuilderCache: Map<string, unknown> }
@@ -30,6 +30,8 @@ export interface StandIn {
   reads(mesh: THREE.Object3D): { storage: Set<unknown>; arrays: Set<unknown> }
   /** Shader graphs three holds for sharing. */
   graphs(): number
+  /** The shader graphs the mesh is drawn with. */
+  graphsOf(mesh: THREE.Object3D): Set<unknown>
 }
 
 export async function standInRenderer(): Promise<StandIn> {
@@ -72,5 +74,6 @@ export async function standInRenderer(): Promise<StandIn> {
       return { storage, arrays }
     },
     graphs: () => inside._nodes.nodeBuilderCache.size,
+    graphsOf: mesh => new Set([...inside._objects._renderObjects].filter(ro => ro.object === mesh).map(ro => ro.getNodeBuilderState())),
   }
 }

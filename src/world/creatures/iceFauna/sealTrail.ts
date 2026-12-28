@@ -7,9 +7,9 @@ import { scenery, smooth } from '../worldFauna/sculpt'
 
 /** A seal polishes the snow from its inland stop to the lip of the lead.
  * Keep the snow visible through the edges, even where the lighting changes. */
-export function sealTrail(mobile: boolean) {
+export function sealTrailGeometry(tint: THREE.ColorRepresentation) {
   const points: number[] = [], colors: number[] = [], indices: number[] = []
-  const ice = new THREE.Color(SEA_ICE.scour)
+  const ice = new THREE.Color(tint)
   const start = -5.4, end = 4
   const drift = (x: number) => .12 * Math.sin(1.15*x) + .045 * Math.sin(2.7*x + .4)
   const width = (x: number) => .46 * (1 + .12 * Math.cos(2.5*x) + .05 * Math.sin(4.6*x))
@@ -43,6 +43,11 @@ export function sealTrail(mobile: boolean) {
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4))
   geometry.setIndex(indices)
   geometry.computeVertexNormals()
+  return geometry
+}
+
+export function sealTrail(mobile: boolean) {
+  const geometry = sealTrailGeometry(SEA_ICE.scour)
   const material = scenery(new THREE.MeshStandardNodeMaterial({
     name: 'Scoured ice', vertexColors: true, transparent: true, depthWrite: false,
     roughness: .83, polygonOffset: true, polygonOffsetFactor: -1,

@@ -94,12 +94,14 @@ import { thunderMapPing } from '../gear/thunderParams'
 import { aimError as botAimError, fireRate as botFireRate, gameGear, grappleRate as botGrappleRate, skill as botSkill, thunderShare as botThunderShare } from '../bots/skills'
 import { aimDirection } from '../bots/tactics'
 import { botGameOptions } from './bots'
+import { canFire as botTagBeams } from '../bots/params'
 import { BotRamReporter } from './botRams'
 import { RamContacts, type RamWorld } from './ramContacts'
 import { botManagement, canModerate, type ModerationReason, type RoomKind } from '../../shared/moderation'
 import type { ReportReasonId, ReportResult, ReportStatus } from '../../shared/report'
 import { deviceLabelSync, deviceModel } from '../core/device'
 import { localStore } from '../core/safeStorage'
+import { GEAR_PIECES, GEAR_SEEN, type GearPiece } from '../core/lateGear'
 import { CLOSE_EJECTED, cleanHornHz, cleanHornMs, type BanishChoice, type BotTraits, type BotTraitsPatch } from '../../shared/protocol'
 import type { BotGearOption } from '../bots/gear'
 import { seededRandom } from '../bots/random'
@@ -2497,6 +2499,23 @@ export class NetClient implements System {
     return ids
   }
 
+  /** For a covered entry (#1477): what the player or somebody within sight could use at once. */
+  *nearGear(): Iterable<GearPiece> {
+    if (this.ctx.game.input.state.zorb) yield 'zorb'
+    const here = this.ctx.player.object.position, size = this.wrapSize
+    const close = ({ object: { position: p } }: Vehicle) =>
+      Math.hypot((size > 0 ? nearestImage(p.x, here.x, size) : p.x) - here.x, (size > 0 ? nearestImage(p.z, here.z, size) : p.z) - here.z) < GEAR_SEEN
+    let bot = this.bots && !this.bots.remote ? this.bots.vehicles.some(close) : false
+    for (const [id, remote] of this.remotes) if (close(remote.vehicle)) {
+      if (!isBotId(id)) return yield* GEAR_PIECES
+      bot = true
+    }
+    if (!bot) return
+    if (this.mode === MODE_TAG || botTagBeams.value) return yield* GEAR_PIECES
+    // Everywhere else a bot takes up only the Grapple, and its Zorb for fun.
+    yield 'bungee'; yield 'zorb'
+  }
+
   /** Id of any vehicle here with this body handle: ours, a remote's, or a bot we simulate. */
   private vehicleIdOfBody(handle: number): number | null {
     if (handle === this.ctx.player.body.handle) return this.id
@@ -3380,8 +3399,10 @@ export class NetClient implements System {
     const wrap = this.ctx.terrain.wrapSize ?? 0
     const padGround = this.ctx.terrain.heightAt(pad.position.x, pad.position.z)
     const padLiquid = this.ctx.terrain.liquidHeightAt?.(pad.position.x, pad.position.z) ?? -Infinity
+    // On the bed, not merely lower than the wave: a crest over a start on the surface once sent a Hovercraft 58 m down (#1065).
     const underwater = Number.isFinite(padGround + padLiquid) && padLiquid > padGround + 0.15 &&
-      pad.position.y < padLiquid && this.ctx.terrain.liquidKindAt?.(pad.position.x, pad.position.z) !== 'lava'
+      pad.position.y < padLiquid && pad.position.y - padGround < Math.max(padLiquid - pad.position.y, this.ctx.player.restHeight() + 0.5) &&
+      this.ctx.terrain.liquidKindAt?.(pad.position.x, pad.position.z) !== 'lava'
     const padSpot = { x: pad.position.x, y: padGround + this.ctx.player.restHeight(), z: pad.position.z, heading: pad.heading }
     const places = this.besideStart ?? this.ctx.terrain.arrivalPlaces?.()
     const effective: MaterializationOccupant[] = [...occupants]

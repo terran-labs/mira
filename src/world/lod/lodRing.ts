@@ -2,7 +2,7 @@ import * as T from 'three/webgpu'
 import { retire } from '../../core/retire'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { lodWholeShape, uploadLod, type LodLevelMesh } from './lodInstances'
-import { lodWarmer } from './lodWarm'
+import { lodRings, lodWarmer } from './lodWarm'
 
 /** How the ring gets its masked material: made at the first play frame and thrown away with the ring, or the owner's own. */
 type EdgeMaterial = (() => T.Material) | T.Material
@@ -15,9 +15,10 @@ type EdgeMaterial = (() => T.Material) | T.Material
  * That builds the masked shader in play, about a second after the reveal. An owner whose edges are in sight that
  * early hands over a material of its own instead, puts one edge mesh in its covered preparation and keeps the
  * material for as long as it lives: a rebuild then plants new meshes on the shader already built (#1477).
+ * With gfx.lateShaders on, the entry asks for every ring's shader last under its cover (askEarly) and does not wait for it.
  */
 export class LodRing {
-  private readonly copies: { mesh: T.InstancedMesh; make: EdgeMaterial }[] = []
+  private readonly copies: { mesh: T.InstancedMesh; make: EdgeMaterial; source: T.InstancedMesh }[] = []
   private readonly materials = new Map<EdgeMaterial, T.Material>()
   private readonly pairs: { inner: LodLevelMesh; outer: LodLevelMesh }[] = []
   private cancel?: () => void
@@ -33,7 +34,8 @@ export class LodRing {
     mesh.instanceMatrix.setUsage(source.instanceMatrix.usage)
     mesh.visible = false
     mesh.count = 1 // Hidden warmup needs one instance.
-    this.copies.push({ mesh, make })
+    this.copies.push({ mesh, make, source })
+    lodRings.add(this)
     return mesh
   }
 
@@ -53,19 +55,33 @@ export class LodRing {
     if (!this.cancel) {
       const game = lodWarmer(parent)
       if (!game?.worldInView) return false
-      const warm = new Map<EdgeMaterial, T.Mesh>()
-      for (const { mesh, make } of this.copies) {
-        if (!this.materials.has(make)) this.materials.set(make, typeof make === 'function' ? make() : make)
-        if (!warm.has(make)) warm.set(make, mesh)
-        mesh.material = this.materials.get(make)!
-        parent.add(mesh)
-      }
-      this.cancel = game.warmHiddenMeshes([...warm.values()], () => { this.compiled = true })
+      this.ask(parent, game)
     }
     if (!this.compiled) return false
     for (const { inner, outer } of this.pairs) inner.ring = outer
     this.ready = true
     return true
+  }
+
+  /** Under the cover of an entry: hand the hidden meshes to the game's queue now. Its owner still starts the ring in play. */
+  askEarly(scene: T.Object3D): void {
+    if (this.ready || this.cancel) return
+    const parent = this.copies[0]?.source.parent
+    let root: T.Object3D | null = parent
+    while (root?.parent) root = root.parent
+    const game = root === scene && parent ? lodWarmer(parent) : undefined
+    if (game) this.ask(parent!, game)
+  }
+
+  private ask(parent: T.Object3D, game: NonNullable<ReturnType<typeof lodWarmer>>): void {
+    const warm = new Map<EdgeMaterial, T.Mesh>()
+    for (const { mesh, make } of this.copies) {
+      if (!this.materials.has(make)) this.materials.set(make, typeof make === 'function' ? make() : make)
+      if (!warm.has(make)) warm.set(make, mesh)
+      mesh.material = this.materials.get(make)!
+      parent.add(mesh)
+    }
+    this.cancel = game.warmHiddenMeshes([...warm.values()], () => { this.compiled = true })
   }
 
   reset(): void {
@@ -97,6 +113,7 @@ export class LodRing {
   }
 
   clear(): void {
+    lodRings.delete(this) // Not in leave(): a kept ring is asked for again on the next arrival.
     this.leave()
     for (const { mesh, make } of this.copies) {
       // The owner's material outlives this ring: its shader goes over to the next mesh (retire.ts).

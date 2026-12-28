@@ -1,6 +1,7 @@
 /** Cache each real player vehicle so repeat switches retain their compiled GPU programs. */
 import * as THREE from 'three/webgpu'
 import { recordEntryWarmIssue } from '../core/diagnostics'
+import { vehiclePartsWait } from '../core/lateVehicleParts'
 import { longFrames } from '../core/longFrames'
 import type { CoveredWarm, Game } from '../core/Game'
 import { KEEP_SPECIAL_ON_EXIT } from '../core/Input'
@@ -366,9 +367,12 @@ export function createVehicleSwapper(
       const cfg = resolveVehicleConfig(canonicalVehicleKind(kind), config)
       const vehicle = ensureParkedVehicle(kind, cfg)
       if (!vehicle) return Promise.resolve(false)
-      if (vehicle === slot.current || !vehicle.mountsUnseen || vehicle.bodyReady) return null
+      if (vehicle === slot.current) return null
       const key = cacheKey(kind, cfg)
-      return vehicle.waitForCoveredBody().then(ok => {
+      // Its own head or panes may still be on their way in the first second of play (gfx.lateShaders, #1477).
+      const parts = vehiclePartsWait(canonicalVehicleKind(kind), true)
+      if (!vehicle.mountsUnseen || vehicle.bodyReady) return parts && parts.then(() => !disposed && cache.get(key) === vehicle)
+      return Promise.all([vehicle.waitForCoveredBody(), parts]).then(([ok]) => {
         if (disposed || cache.get(key) !== vehicle) return false
         if (ok && vehicle.bodyReady) return true
         if (vehicle !== slot.current) {

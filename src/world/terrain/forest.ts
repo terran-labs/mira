@@ -1541,6 +1541,12 @@ export const forestPass = {
     const keptSlots = new Uint16Array(out.length / TREE_STRIDE)
     for (let i = 0, at = 0; at < out.length; i++, at += TREE_STRIDE) {
       if (onCliffFace(groundAt, out[at], out[at + 1], out[at + 2])) continue
+      // The original planting ground predates the shelves. Cull on the finished map after
+      // assigning slots so trees elsewhere keep their position and species.
+      if (target.graniteShelfClear) {
+        const i = Math.round((out[at] + half) * invCell), j = Math.round((out[at + 2] + half) * invCell)
+        if (target.graniteShelfClear[j * target.resolution + i]) continue
+      }
       if (finished) {
         const x = out[at], z = out[at + 2], scale = out[at + 3], sp = out[at + 4]
         if (nearCavern(target, planned[at], planned[at + 2], CAVERN_REACH)) continue

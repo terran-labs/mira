@@ -66,9 +66,9 @@ export function surfCrew(site:Site,slide:Slide,games:ReturnType<typeof schedule>
   let riders:Rider[]=[], enabled=false
   let cycle=NaN, next:ReturnType<typeof choose>|undefined
   let ready:{round:number;chosen:Rider[]}|undefined
-  function* choose(round:number) {
+  function* choose(round:number,previewDay=false) {
     const runs:Run[]=[]
-    if (!games.canSurf(round)) return {round,chosen:[] as Rider[]}
+    if (!previewDay && !games.canSurf(round)) return {round,chosen:[] as Rider[]}
     for (const invitation of surfParty(games,round,slide)) {
       const run=leafOuting(site,slide,games,ground,invitation)
       if (run) runs.push(run)
@@ -109,7 +109,8 @@ export function surfCrew(site:Site,slide:Slide,games:ReturnType<typeof schedule>
   function* prepare(seconds:number) {
     take(yield* choose(Math.floor(seconds/period)))
   }
-  function clock(t:number,round:number,cars:readonly WorldPerson[],paused:boolean) {
+  function clock(t:number,round:number,cars:readonly WorldPerson[],paused:boolean,
+      arrival?:{offset:number;waiting:boolean;starting:boolean}) {
     if (cycle!==round || enabled!==games.canSurf(round)) {
       // A room clock seek can skip the whole planning interval.
       const allowed=games.canSurf(round)
@@ -125,7 +126,7 @@ export function surfCrew(site:Site,slide:Slide,games:ReturnType<typeof schedule>
     }
     for (const [id,leaf] of loose.entries()) leaf.elapsed=ripenAt(id,t)
     for (const r of riders) {
-      r.decision=r.traffic.signal(t,round,cars,paused)
+      r.decision=arrival?.waiting ? Infinity : r.traffic.signal(t,round,cars,paused,arrival?.offset,arrival?.starting)
       r.run.ripen(t)
     }
     return riders
@@ -133,11 +134,11 @@ export function surfCrew(site:Site,slide:Slide,games:ReturnType<typeof schedule>
   // Look ahead without moving a real leaf, advancing the preparation
   // generator, or claiming another driver's view of the lane.
   let forecast:typeof ready
-  function at(round:number) {
-    if (!games.canSurf(round)) return []
+  function at(round:number,previewDay=false) {
+    if (!previewDay && !games.canSurf(round)) return []
     if (cycle===round && enabled) return riders
     if (ready?.round===round && ready.chosen.length) return ready.chosen
-    if (forecast?.round!==round) forecast=drain(choose(round))
+    if (forecast?.round!==round) forecast=drain(choose(round,previewDay))
     return forecast.chosen
   }
   return {prepare,clock,pose,at,preview,get riders(){return riders}}
