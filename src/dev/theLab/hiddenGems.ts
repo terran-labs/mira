@@ -31,6 +31,8 @@ const visits = {
   chime: ['The Chime', 'Listen for a reply from the singing Chime on Fire.'],
   capybara: ['Capybaras', 'Join the capybaras in the wetlands of Mire.'],
   manatee: ['Mire Manatees', 'Look under the water for a calf tucked beneath its mother’s flipper.'],
+  'glow-shrimp': ['Glow Shrimp', 'Look through a shell at the little lamp inside. Stir the water and watch the ripple travel through the cloud.'],
+  archerfish: ['Archerfish', 'Three silver fish take turns watering a blossom. Park beside them and one might water your bonnet.'],
   waft: ['The Waft Garden', 'Watch two Wafts tend their garden on Mire.'],
   'monk-seals': ['Monk Seals', 'Watch a dark pup copy its mother’s roll on a Tropic beach.'],
   'garden-eel': ['Garden Eels', 'Park on the turquoise sand beside a swaying colony of spotted garden eels on Tropic.'],

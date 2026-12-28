@@ -51,6 +51,7 @@ export const CREATURE_PLANS = {
   monkSeals: 26,
   glacialWalruses: 21,
   flamingos: 25,
+  mireWater: 24,
 } as const
 /** Glacial's residents (#1012): the Yeti who walk in the family's file, and the bears of each group. */
 export const YETI_WALKERS = 10
@@ -91,6 +92,8 @@ export const CREATURE_PLAN_SHAPES: Readonly<Record<number, readonly number[]>> =
   [CREATURE_PLANS.glacialWalruses]: [1],
   // One visitor draws a pair out of the line together.
   [CREATURE_PLANS.flamingos]: [1],
+  // Each lily pool has one ripple for the shrimp and one invitation for the fish.
+  [CREATURE_PLANS.mireWater]: [2, 2, 2],
   // A single reservation for all three skimmers. They choose a wing from the agreed track.
   [CREATURE_PLANS.aresFauna]: [1],
   [CREATURE_PLANS.aresTumblers]: [5],

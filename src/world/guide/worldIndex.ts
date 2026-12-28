@@ -97,6 +97,8 @@ const ALSO: readonly (readonly [RegExp, string])[] = [
   [/\bchime/, 'glass singer bell song obsidian sanctuary tribe choir cymatics ash tables'],
   [/\bmanatee/, 'sea cow sirenian calf mire'],
   [/\bflamingo/, 'pink bird salt pool flock dance wader wing desert'],
+  [/\bglow shrimp/, 'glass shrimp prawn lamp lights lily mire'],
+  [/\barcherfish/, 'archer fish silver water blossom lily mire'],
   [/\bglasswing/, 'bird glider wing glass obsidian flock fire'],
   [/\bemberling/, 'bird feather crest ember lava bank fire obsidian'],
   [/\bwaft/, 'mushroom gardener mycelium spore cap'],

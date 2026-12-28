@@ -223,7 +223,11 @@ function vegetation({data, sampler, grove}: WorldFaunaContext, water: number) {
 }
 
 // Share the original bank and wild plant reservations for the lifetime of this cast.
-interface MireHome { free(x: number, z: number, r: number): boolean; plan?: MirePlan }
+interface MireHome {
+  free(x: number, z: number, r: number): boolean
+  pads: readonly (Site & { scale: number })[]
+  plan?: MirePlan
+}
 // An arrival is one cast's view of one ground, so it stands for both.
 const homes = new WeakMap<Arrival, MireHome>()
 /** The home, a row of the ground at a time (#866). A survey closed early leaves nothing behind. */
@@ -341,7 +345,8 @@ function* surveyMire(ctx: WorldFaunaContext): Generator<SliceStep, MireHome> {
   }
   // Any new shore nearer than the bank might be the better one: whoever notes what this plan read hears of all that ground (#542).
   sampler.note(start.x,start.z,best ? Math.sqrt(score) : size)
-  if (!best) return { free, plan: undefined }
+  const pads = plants.filter(p => p.floating)
+  if (!best) return { free, pads }
   const bank = best
   const distance = (p: Site) => wrapDelta(bank.x,p.x,size)**2 + wrapDelta(bank.z,p.z,size)**2
   // The lowest leaf a frog hops to is a little over a plant's own scale up, and no more than 2.5 of it out from the stem (motion.ts).
@@ -376,7 +381,7 @@ function* surveyMire(ctx: WorldFaunaContext): Generator<SliceStep, MireHome> {
     if (p) reserved.register({ x:p.x, z:p.z, category:'wildlife', radius:9, clearance:0 })
   }
   const plan = { bank, ...(lawn ? { lawn } : {}), ...(rise ? { rise } : {}), water, frogs, offset: hash2(863,8,seed) % 120 }
-  return { free, plan }
+  return { free, pads, plan }
 }
 
 /** Where they live, in a world somebody may have shaped (home.ts). */

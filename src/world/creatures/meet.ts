@@ -1368,10 +1368,11 @@ function forestLens(ground: MeetGround, spot: MeetSpot, at: Whereabouts, path: r
 
 // Everyone uses the same seats around the pool, even if they see the
 // family at opposite ends of its circuit or arrive on different screens.
-function* shorePlaces(pool: NonNullable<MeetAbout['pool']>, ground: MeetGround) {
+export function* shorePlaces(pool: NonNullable<MeetAbout['pool']>, ground: MeetGround, lilies = false, firstOnly = false) {
   const seats: Place[] = []
   const near = (d: number) => ground.size ? wrapCoord(d, ground.size) : d
-  for (let r = 18; r <= LINK_POSE_FAR + 12 && seats.length < SEATS * 2; r += 2) {
+  const end = firstOnly ? 15 : LINK_POSE_FAR + 12
+  for (let r = lilies ? 8 : 18; r <= end && seats.length < SEATS * 2; r += r < 15 ? 1 : 2) {
     const count = Math.ceil(2 * Math.PI * r / 1.6)
     for (let i = 0; i < count; i++) {
       if (i % 24 === 0) yield
@@ -1380,7 +1381,10 @@ function* shorePlaces(pool: NonNullable<MeetAbout['pool']>, ground: MeetGround) 
       if (ground.heightAt(x, z) <= pool.water + .2 ||
           seats.some(p => Math.hypot(near(p.x - x), near(p.z - z)) < APART)) continue
       const y = footing(ground, x, z, EASY, MEET_BERTH)
-      if (Number.isFinite(y)) seats.push({ x, y, z })
+      if (Number.isFinite(y)) {
+        seats.push({ x, y, z })
+        if (firstOnly) return seats
+      }
     }
   }
   return seats
@@ -1545,12 +1549,13 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
       .map(({ x, z }) => ({ x, z }))
     return reply(camp.hearth, chosen, 'the family at its fire', undefined, about, backup)
   }
-  if (animal === 'manatee' && about?.pool) {
+  const lilies = animal === 'glow-shrimp' || animal === 'archerfish'
+  if ((animal === 'manatee' || lilies) && about?.pool) {
     // The first plan has to allow time to enter. Once the Buggy is
     // placed the cover asks again. Frame the middle of the first four
     // seconds of swimming so a fixed lens also sees the pair arrive.
     const first = ask(mine ? arrival + 2 : now + MEET_LATER) ?? here
-    const seats = yield* shorePlaces(about.pool, ground)
+    const seats = yield* shorePlaces(about.pool, ground, lilies)
     const free = (p: Place) => others.every(other => off(p, other) >= APART)
     const index = number ?? 0, reserved = seats[index]
     const keep = mine && seats.find(p => off(p, mine) < .5 && free(p))
@@ -1559,24 +1564,45 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
     const heading = Math.atan2(near(park.x - first.x), near(park.z - first.z))
     const spot: MeetSpot = { ...park, heading, look: heading, distance: off(park, first), seen: false }
     const portrait = (aspect ?? MEET_ASPECT) < 1
-    const back = portrait ? 6.1 : 2.95
+    const back = lilies ? (portrait ? 2.25 : 1.42) : portrait ? 6.1 : 2.95
     const aim = first.y + (first.tall ?? 1) * .5
+    // Look down through the ripples in portrait so a bright reflection
+    // cannot hide the trio. Centre the view between lips and flower.
+    // Both fish take their turns on the room clock, at most 10 s apart.
+    if (portrait && animal === 'archerfish') {
+      const water = about.pool.water
+      const tx = first.x+.57*first.hx, tz = first.z+.57*first.hz
+      const span = Math.max(2.15,.98/(aspect ?? MEET_ASPECT))
+      for (const side of [1,-1]) {
+        const x = near(tx-side*first.hz*span), z = near(tz+side*first.hx*span)
+        const y = Math.max(water+1.98,ground.liquidHeightAt(x,z)+.28,ground.heightAt(x,z)+LINK_POSE_CLEAR)
+        const eye = {x,y,z}
+        if (!Number.isFinite(y) || y > water+2.4 || off(park,eye) < CROWD_LENS || off(park,eye) > LINK_POSE_FAR ||
+            others.some(p => off(p,eye) < CROWD_LENS) || ground.clear?.(x,z,LINK_POSE_GIRTH) === false ||
+            !sight(ground,eye,first,aim-first.y,LINK_POSE_GIRTH)) continue
+        spot.pose = { ...eye, yaw:Math.atan2(-side*first.hz,side*first.hx), pitch:Math.atan2(water+.18-y,span),
+          near:NEAR, still:1, fixed:true }
+        spot.seen = true
+        break
+      }
+    }
     // Look in from the calf's side first. Test the whole line to the
     // swimmer and keep the lens over the bed, clear of rocks and hulls.
     // It turns with her, so test her whole round too: from outside it the
     // lens may meet the bank after a few seconds, and never from inside.
     const round: Whereabouts[] = []
-    for (let s = 0; s < ROUND_FOR; s += ROUND_STEP) { const at = ask((mine ? arrival : now + MEET_LATER) + 2 + s); if (at) round.push(at); yield }
+    for (let s = 0; !lilies && s < ROUND_FOR; s += ROUND_STEP) { const at = ask((mine ? arrival : now + MEET_LATER) + 2 + s); if (at) round.push(at); yield }
     const passes = (angle: number) => round.every(at => {
       const { eye, bed } = alongEye(at, angle, back, -.08, ground)
       return ground.liquidHeightAt(eye.x, eye.z) > bed + .8 && ground.clear?.(eye.x, eye.z, LINK_POSE_GIRTH) !== false
     })
     const angles = [portrait ? .9 : 1.3, portrait ? 1.3 : .94, 1.8, -.95, -1.5, .4, -2.3, 2.5, 0, Math.PI]
-    for (const angle of [...angles.filter(passes), ...angles]) {
+    for (const angle of lilies ? angles : [...angles.filter(passes), ...angles]) {
+      if (spot.pose) break
       const yaw = Math.atan2(first.hx, first.hz) + angle
       const x = near(first.x + back * Math.sin(yaw)), z = near(first.z + back * Math.cos(yaw))
       const surface = ground.liquidHeightAt(x, z)
-      const y = Math.max(ground.heightAt(x, z) + LINK_POSE_CLEAR + .22, aim - .08)
+      const y = Math.max(ground.heightAt(x, z) + LINK_POSE_CLEAR + .22, lilies ? Math.min(aim - .04, surface - .34) : aim - .08)
       const eye = { x, y, z }
       if (!Number.isFinite(surface + y) || y > surface - .2 || ground.lavaAt(x, z) ||
           off(park, eye) > LINK_POSE_FAR || off(park, eye) < CROWD_LENS ||
@@ -1587,6 +1613,8 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
       break
     }
     const beside = seats.filter(p => off(p, park) >= APART && free(p)).slice(0, 6).map(({ x, z }) => ({ x, z }))
+    if (lilies) return reply(first, spot, !spot.pose ? 'on the bank by the lilies'
+      : spot.pose.y > about.pool.water ? 'by the hanging flower' : 'under the lilies', animal, about, beside)
     return reply(first, spot, spot.pose ? 'underwater beside the manatees' : 'on the bank by the manatees', animal, about, beside)
   }
   if (here.film) {

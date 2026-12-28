@@ -35,6 +35,7 @@ import { manateeSteps } from './mireFauna/manatees'
 import { MONK_SEALS, type MonkFamily } from './monkSeals'
 import type { SeaFamilyHandle } from './seaFauna/family'
 import type { TropicSeaPlan } from './seaFauna/world'
+import { lilySteps } from './mireFauna/waterLife'
 import { CHIME_CAST } from './obsidianFauna/chimeSite'
 import { FIRE_GLASS_BIRDS } from './obsidianFauna/fireBirds'
 import { TROPIC_SEA_FAMILY } from './seaFauna'
@@ -86,6 +87,7 @@ export const CAST: readonly CastFamily[] = [
   CHIME_CAST, FIRE_GLASS_BIRDS,
   WAFT,
   MANATEES,
+  { id: 'mire-water-life', matches: MIRE_CAST.matches, create: lilySteps },
   TROPIC_SEA_FAMILY, MONK_SEALS, TROPIC_SHORE_BIRDS,
   ALPINE_SKY_FAMILY,
   ALPINE_BIG_CAST, BIGFOOT_CAST, GOLDEN_TROUT,
