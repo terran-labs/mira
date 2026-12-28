@@ -158,7 +158,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   const {game,sampler,data:{size}}=ctx
   // The lists stay the same ones for as long as the family lives. What is in them changes when somebody shapes the ground.
   const {laid,plan}=yield* settled(ctx), {sites,slides,fans}=plan
-  if (!sites.length && !fans.length) return { update(){},dispose(){} }
+  if (!sites.length && !fans.length) return { update(){},dispose(){},round:()=>undefined }
   yield
   /** The world as somebody last shaped it (#542). */
   let land=ctx

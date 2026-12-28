@@ -194,7 +194,7 @@ it('warms the skin before play, builds after entry, and releases the whole famil
   const before = wildlifeSourceCount(), sea = worldSeaKind.value
   params.set(worldSeaKind.def.id, 1)
   const start = performance.now()
-  const family = drain(manateeSteps(ctx, { route: waft, update() {}, dispose() {} }))
+  const family = drain(manateeSteps(ctx, { route: waft, update() {}, dispose() {}, round: () => undefined }))
   const released = new Set<T.BufferGeometry>()
   try {
     const opening = performance.now() - start
@@ -410,7 +410,7 @@ it('cancels a local visit on an empty welcome and refuses a visitor on dry groun
 it('keeps the far skin together across a tile seam and holds a paused visitor through a garden survey', async () => {
   const { ctx, waft, ground } = marsh(562949)
   if (!waft) throw Error('Missing garden')
-  const gardeners = { route: waft, update() {}, dispose() {} }
+  const gardeners = { route: waft, update() {}, dispose() {}, round: () => undefined }
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   const game = { scene, camera, worldInView: false, isPaused: false }
   ctx.game = game as unknown as Game
@@ -500,7 +500,7 @@ it('leaves the Buggy on dry ground while the manatee lens dives, then releases i
   ctx.game = { scene, camera } as Game
   const kind = worldSeaKind.value
   params.set(worldSeaKind.def.id, 1)
-  const family = drain(manateeSteps(ctx, { route: waft, update() {}, dispose() {} }))
+  const family = drain(manateeSteps(ctx, { route: waft, update() {}, dispose() {}, round: () => undefined }))
   try {
     const size = ctx.data.size, time = 960 + 15 - family.home!.phase
     const land = { size, heightAt: ground, liquidHeightAt: ctx.liquidHeightAt, lavaAt: () => false,
