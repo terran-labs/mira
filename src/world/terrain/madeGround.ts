@@ -15,7 +15,7 @@ import { waterSeaFrozen } from '../water/params'
 import { forestOccupancy } from './forest'
 import type { TerrainData } from './generate'
 import { HeightSampler } from './sampler'
-import { pieceGap, type KeepOut } from './scatter'
+import { keepOutKey, pieceGap, treeInsideKeepOut, type KeepOut } from './scatter'
 import { worldSeaKind } from './settings'
 
 /** The liquid's surface at rest at (x, z), in the world given: the one standing, or the one it was made as. */
@@ -114,6 +114,19 @@ export const keepRocks = <S extends Spot & { radius: number }>(world: TerrainDat
 export function makesRoom(data: TerrainData, k: KeepOut): boolean {
   for (const asks of inTheWay.get(data.made ?? data)?.values() ?? []) if (asks(k)) return true
   return false
+}
+
+/**
+ * Whether a piece set down or taken away since this world was made has something in its way, or something
+ * to give back. `now`: the pieces standing (scatter.ts currentKeepOut). While a stroke's rebuild runs, a new piece
+ * is asked about among the animals still shown; those that take their place were planned without it.
+ * So build mode asks this once they all stand, and has the world made again only for a yes.
+ */
+export function pieceMissed(data: TerrainData, now: readonly KeepOut[]): boolean {
+  const was = data.built ?? [], name = (k: KeepOut) => keepOutKey([k])
+  const wasThere = new Set(was.map(name)), isThere = new Set(now.map(name))
+  return [...now.filter(k => !wasThere.has(name(k))), ...was.filter(k => !isThere.has(name(k)))]
+    .some(k => treeInsideKeepOut(data, k) || makesRoom(data, k))
 }
 
 /** What one planted thing asks of ground that has changed under it. */
