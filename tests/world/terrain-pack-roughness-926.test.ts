@@ -23,4 +23,12 @@ describe('what a photograph does to the shine of the ground under it (#926)', ()
       expect(sky(laid(photo, own)), `gravel ${photo} on ground ${own}`).toBe(0)
     }
   })
+
+  it('never makes polished rock rougher than it is by itself', () => {
+    // A wall's photograph only varies the rock's own roughness; where it does not, the rock is as polished as before.
+    for (const own of steps(0.05, 0.5)) {
+      expect(laid(own, own)).toBeCloseTo(own, 10)
+      expect(laid(own - 0.4, own)).toBeGreaterThan(0)
+    }
+  })
 })

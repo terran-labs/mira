@@ -104,10 +104,11 @@ export const PHOTO_ROUGHEST = 0.5
 
 /**
  * The roughness a photograph leaves: its own (`photo`), held to what the generated ground under it (`own`) allows.
+ * The floor of 0.3 never lies above the ground's own: over polished glass it spread the sun's highlight across a wall.
  * Written once for the shader and for the test.
  */
 export function photoRoughness<T>(photo: T, own: T, min: (a: T, b: T | number) => T, max: (a: T, b: T | number) => T): T {
-  return min(max(photo, 0.3), max(own, PHOTO_ROUGHEST))
+  return min(max(photo, min(own, 0.3)), max(own, PHOTO_ROUGHEST))
 }
 
 const LaidGround = struct({ colour: 'vec3', tilt: 'vec4', weight: 'float' }, 'LaidGround')
