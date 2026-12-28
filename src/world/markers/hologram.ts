@@ -42,8 +42,11 @@ function material() {
   m.fog = false
   const tint = uniform(new THREE.Color()).onObjectUpdate(({ object }) => (object as Hologram).tint)
   const state = uniform(new THREE.Vector3()).onObjectUpdate(({ object }) => (object as Hologram).light)
+  const spread = uniform(0).onObjectUpdate(({ object }) => (object as Hologram).beamSpread)
+  const profile = attribute('optics', 'vec4')
+  // Widen only the filament, without stretching its height or the diamond.
+  m.positionNode = positionLocal.add(vec3(profile.x.mul(profile.z).mul(spread), 0, 0))
   const surface = Fn(() => {
-    const profile = attribute('optics', 'vec4')
     const edge = profile.x.abs()
     const grazing = float(1).sub(normalView.dot(positionViewDirection).abs()).toVar()
     const fresnel = grazing.mul(grazing)
@@ -53,11 +56,11 @@ function material() {
       const rim = float(1).sub(smoothstep(0, 0.13, depth))
       const spine = float(1).sub(smoothstep(0, 0.085, edge))
       const core = depth.mul(depth)
-      const glass = tint.rgb.mul(tint.rgb).mul(profile.y).add(tint.mul(core.mul(1.4).add(0.18)))
-      const glint = rim.mul(0.9).add(spine.mul(1.55)).add(fresnel.mul(0.6))
+      const glass = tint.rgb.mul(tint.rgb).mul(profile.y.mul(1.95)).add(tint.mul(core.mul(2.2).add(0.38)))
+      const glint = rim.mul(1.7).add(spine.mul(3.6)).add(fresnel.mul(0.65))
       // Only the outward faces contribute. Blending through the back would
       // double the highlights and make their order depend on the bearing.
-      rgba.assign(vec4(glass.add(tint.add(0.65).mul(glint)), float(frontFacing).mul(core.mul(0.16).add(0.82))))
+      rgba.assign(vec4(glass.add(tint.add(0.85).mul(glint)), float(frontFacing).mul(core.mul(0.07).add(0.91))))
     }).Else(() => {
       const core = float(1).sub(smoothstep(0.28, 0.51, edge))
       const glint = positionLocal.y.add(positionLocal.z).mul(8).sub(state.z).sin().mul(0.13)
@@ -80,6 +83,7 @@ const shared = new WeakMap<Game, { material: THREE.MeshBasicNodeMaterial; users:
 export class Hologram extends THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicNodeMaterial> {
   readonly tint = new THREE.Color()
   readonly light = new THREE.Vector3(1, 1, 0)
+  beamSpread = 0
   private released = false
 
   constructor(private readonly game: Game, geometry: THREE.BufferGeometry) {

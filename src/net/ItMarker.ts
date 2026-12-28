@@ -2,7 +2,7 @@
 import * as THREE from 'three/webgpu'
 import type { Game, System } from '../core/Game'
 import type { Vehicle } from '../vehicles/Vehicle'
-import { buildItMarkerGeometry } from '../world/markers/glyphs'
+import { BEAM_HALF_WIDTH, buildItMarkerGeometry } from '../world/markers/glyphs'
 import { Hologram } from '../world/markers/hologram'
 import { overheadLayout } from '../world/markers/overheadLayout'
 import { registerAcrossWater, unregisterAcrossWater } from '../world/water/acrossSurface'
@@ -42,6 +42,12 @@ export class ItMarker implements System {
       const distance = this.cam.distanceTo(v.object.position)
       if (Number.isFinite(distance) && itMarkerVisible(v, this.local, distance)) {
         this.layout.placeMode(v, this.mesh, this.cam, v === this.local, step)
+        // The luminous centre covers about 40% of the ribbon. Below four
+        // pixels across, it can miss alternate rows of pixels at a distance.
+        const { renderer, camera } = this.game
+        const height = renderer?.domElement?.height / renderer?.getPixelRatio?.() || 900
+        const halfWidth = 4 * distance / (height * camera.projectionMatrix.elements[5])
+        this.mesh.beamSpread = THREE.MathUtils.clamp(halfWidth - BEAM_HALF_WIDTH, 0, 1)
         this.mesh.light.z = this.t * 2.2
         return
       }

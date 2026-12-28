@@ -35,6 +35,7 @@ export function buildGuideArrowGeometry() {
 export const EMBLEM_RADIUS = 0.46
 export const EMBLEM_DEPTH = 0.18
 export const BEAM_FOOT = EMBLEM_RADIUS + 0.12
+export const BEAM_HALF_WIDTH = 0.04
 
 /** The same cut upright, with a higher crown and a long lower point. */
 export function buildItMarkerGeometry() {
@@ -46,7 +47,7 @@ export function buildItMarkerGeometry() {
   // Keep the full height for a distant driver, but leave air above the tip
   // and let the shaft dissolve into the sky at both ends.
   const stops = [[0, 0], [0.55, 0.34], [3, 0.24], [13, 0.12], [40, 0]]
-  const at = (y: number, side: number) => new Vector3(side * (0.04 + y * 0.0015), BEAM_FOOT + y, 0)
+  const at = (y: number, side: number) => new Vector3(side * (BEAM_HALF_WIDTH + y * 0.0015), BEAM_FOOT + y, 0)
   for (let i = 1; i < stops.length; i++) {
     const [a, start] = stops[i - 1], [b, end] = stops[i]
     diamond.band(at(a, -1), at(a, 1), at(b, -1), at(b, 1), start, end, 1)
