@@ -16,7 +16,7 @@ import { createGrove } from '../../src/world/terrain/mireFlora/grove'
 import { makesRoom } from '../../src/world/terrain/madeGround'
 import { MireFlora } from '../../src/world/terrain/mireFlora/MireFlora'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
-import { SCULPT } from '../../src/world/terrain/sculpt'
+import { SCULPT, type SculptKind } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { forEachWildlife } from '../../src/world/wildlifeRegistry'
 import { forEachWildlifeMark } from '../../src/world/wildlifeMarks'
@@ -33,7 +33,7 @@ function marsh() {
   return {
     plain,
     water: (x: number, z: number, of: TerrainData) => lavaSurfaceAt(of.lava, wrapCoord(x, of.size), wrapCoord(z, of.size), sea),
-    shaped(t: number, place: Spot, r: number, a: number) {
+    shaped(t: SculptKind, place: Spot, r: number, a: number) {
       return this.made({ sculpt: [{ t, x: wrapCoord(place.x, plain.size), z: wrapCoord(place.z, plain.size), r, a }] })
     },
     made(work: GenerateOptions) {

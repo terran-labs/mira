@@ -104,7 +104,7 @@ it('keeps every tree of the Mire where it stands, and gives a player who was the
     expect(blooms.length).toBeGreaterThan(0)
     const { size } = host.terrain.data
     for (const b of blooms) {
-      expect(host.terrain['plantWaterAt'](b.at[0], b.at[2]) - b.at[1]).toBeLessThan(.8)
+      expect(host.terrain['openWaterIn'](b.at[0], b.at[2], host.terrain.data) - b.at[1]).toBeLessThan(.8)
       for (const p of trees) expect(wrapDistance(b.at[0], b.at[2], p.at[0], p.at[2], size)).toBeGreaterThan(stem(p.kind, p.scale))
     }
   }
@@ -170,7 +170,7 @@ it('shares the public Mire floors across cameras and keeps the music clear of pl
           }
           for (const t of [0,.5,1]) {
             const p = new T.Vector3().lerpVectors(perch.start,perch.end,t).applyMatrix4(transform)
-            expect(p.y).toBeGreaterThan(terrain['plantWaterAt'](p.x,p.z))
+            expect(p.y).toBeGreaterThan(terrain['openWaterIn'](p.x,p.z,terrain.data))
           }
         }
         const parties = grove.geckos.stages.map(({site,fans,hanging})=>{

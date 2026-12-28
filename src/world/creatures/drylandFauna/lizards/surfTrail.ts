@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { retire } from '../../../../core/retire'
 import { uploadChanged } from '../../../../fx/updateRanges'
 import { groundColour } from '../../../../vehicles/effects/groundTone'
 import { GROUND_SHADE_ORDER } from '../../groundShade'
@@ -109,5 +110,5 @@ export function surfTrail(top:T.Group,ground:Ground,mobile:boolean,drawn:WorldFa
   }
   // The covered draw needs a normal attribute even before the first ride.
   g.setAttribute('normal',new T.BufferAttribute(new Float32Array(capacity*3),3))
-  return {mesh,begin,draw,finish,dispose(){mesh.removeFromParent();g.dispose();mat.dispose()}}
+  return {mesh,begin,draw,finish,dispose(){mesh.removeFromParent();g.dispose();retire(mesh);mat.dispose()}}
 }
