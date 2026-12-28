@@ -16,6 +16,7 @@ import { freezeMatrix } from '../staticMatrix'
 import { ditherThreshold } from '../lod/ditherThreshold'
 import { weatheredGranite, type GraniteForm } from './graniteBoulders/weathered'
 import { graniteMaterial } from './graniteBoulders/surface'
+import { WEATHERED_TINT } from './alpineCliffs/meadow'
 import { terrainSnowHeight } from './alpineIce'
 import { zoneTop } from './elevationZones'
 import { zoneSnowLine, zoneSnowOn } from './elevationZonesShader'
@@ -37,6 +38,8 @@ export const SHORE_FULL_RADIUS = 2.5, SHORE_COBBLE_FULL_RADIUS = 0.45
 const SHORE_SMALL_REACH = 0.35
 /** A solid stone keeps its fine form, which is its collider, within this many metres of its edge at every level. */
 const SOLID_NEAR = 12
+/** Stones without the meadow's weathering carry it at nothing: then all of them wear one shader, not two of 66,000 characters (#1477). */
+const unweathered = () => ({ amount: () => 0, tint: WEATHERED_TINT })
 
 export function shoreShareNow(): number {
   const value = Number(terrainSierraShoreStones.value)
@@ -137,7 +140,7 @@ export class ShoreBoulders {
 
   /** `chips`: draw the small stones as broken talus chips rather than rounded cobbles (#821). */
   constructor(parent: THREE.Object3D, private readonly chips = false,
-    weathering?: { amount: () => number; tint: readonly [number, number, number] }) {
+    weathering: { amount: () => number; tint: readonly [number, number, number] } = unweathered()) {
     const create = () => graniteMaterial(true, () =>
       this.summit > 0 && zoneSnowOn.value > 0.5 ? this.summit * zoneSnowLine.value : this.snowHeight, weathering)
     this.material = create()
