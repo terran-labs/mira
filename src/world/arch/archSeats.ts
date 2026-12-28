@@ -29,14 +29,15 @@ export class ArchSeats {
     const base = publicRoomFor(recipe), until = Date.now() + PUBLIC_EMPTY_MS
     room = exactPublicRoom(room) ?? room
     if (room !== base && (!room.startsWith(base + '#') || createdPublicRoom(room))) return
+    // The room keeps this planet for the grace period, whoever is sent to it: with the first room full, the driver is.
+    this.previews.show(room, pair, until)
     if (room !== base && others === 0) {
-      // The registry will not reopen an empty overflow room. Leave the first room's own pair alone.
+      // The registry takes no wish for an empty overflow room. Leave the first room's own pair alone.
       if (this.saved(base) === room) this.forget?.(base)
       this.left.set(base, { room: base, until })
       return
     }
     this.left.set(base, { room, until })
-    this.previews.show(room, pair, until)
   }
 
   pick(base: string) {

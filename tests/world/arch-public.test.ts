@@ -60,6 +60,26 @@ it('shows and requests the first planet immediately when the last driver leaves 
   expect(seats.pick(base).room).toBe(null)
 })
 
+it('shows the planet just left when its empty room is the first with a free place', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('location', new URL('https://mira.cc/'))
+  const base = 'public-ice', home = { seed: 21, nameSeed: 22 }
+  const seats = new ArchSeats(new PublicPreviews(() => ({ seed: 91, nameSeed: 92 })), () => null)
+  seats.remember('ice', base + '#2', home, 0)
+  const shown: ArchDestination[] = []
+  // The first room is full, and the directory leaves out the room that has just emptied.
+  const view = new ArchPreviews(seats, planet => shown.push(planet), async (): Promise<PublicRoomSummary> => ({
+    version: 1, generatedAt: Date.now(), ttlMs: 1000,
+    byRecipe: [{ recipeId: 'ice', total: 1, sample: [{
+      recipeId: 'ice', room: base, slot: 1, players: 8, active: 8, held: 0, capacity: 8, joinable: false, seed: 11, nameSeed: 12,
+    }] }],
+  }))
+  view.select('ice')
+  await vi.advanceTimersByTimeAsync(0)
+  expect(shown.at(-1)).toMatchObject({ recipe: 'ice', ...home, preferredRoom: base + '#2' })
+  view.close()
+})
+
 it('shows and asks for the first free public slot when a seat is full or has emptied', async () => {
   vi.useFakeTimers()
   vi.stubGlobal('location', new URL('https://mira.cc/'))
