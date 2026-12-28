@@ -289,6 +289,12 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // once: at most three texture reads a step on sky pixels (8 to 12 steps at High to Ultra on
   // desktop; Cinematic and Ultra only on phones at 8 to 10 steps). Default is 1.
   'sky.limbShafts': [0, 0, 0, D, D, D],
+  // One sky at every level (issue 954): below High a computer paints the clouds High marches (src/world/sky/paintedDeck.ts),
+  // with the shadows mountains and clouds cast in the air (shadeTable.ts). Both choose shader code, so a computer has one
+  // value at all six levels and no change of level builds a sky in view. At High and up a uniform skips the painted clouds.
+  // Phones and tablets keep the dome's own clouds (MOBILE_PRESET_OVERRIDES).
+  'sky.paintedDeck': [3, 3, 3, 3, 3, 3],
+  'sky.shadeTable': [1, 1, 1, 1, 1, 1],
   // The arrival's cloud (src/vehicles/effects/Materialize.ts): the coarse cloud at Minimal, the full
   // one with its second layer of noise from High. The phone profile stops at the standard cloud.
   'materialize.detail': [0, 1, 1, 2, 2, 2],
@@ -324,10 +330,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // When Auto reduces post effects, smooth the quarter-resolution clouds (#709).
   'post.cloudUpsample': [0, 0, 0, 1, 1, 1],
   'post.cloudDetailFootprint': [0, 0, 0, 1, 1, 1],
-  // The sky's own sun and the sunlit ground's light on the clouds (#1053, src/fx/post/cloudSun.ts): wherever a computer draws
-  // the volumetric clouds. A change by hand rebuilds the cloud pass, so it is made behind the settings veil.
-  'post.cloudSun': [0, 0, 0, D, D, D],
-  'post.cloudGround': [0, 0, 0, D, D, D],
+  // The sky's own sun and the sunlit ground's light on the clouds (#1053, src/fx/post/cloudSun.ts): on a computer's marched
+  // clouds and on the painted ones below High. A change by hand rebuilds the cloud pass, so it is made behind the settings veil.
+  'post.cloudSun': [D, D, D, D, D, D],
+  'post.cloudGround': [D, D, D, D, D, D],
   // Cloud shadows on the ground (issue 386) follow the volumetric clouds they are cut from.
   'weather.cloudShadows': highOn,
   'post.flare': highOn,
@@ -480,6 +486,9 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'sky.atmoRaySteps': [4, 4, 4, 6, 8, 10],
   'sky.viewLut': [1, 1, 1, 1, 0, 0],
   'sky.ionoLayers': [0, 0, 3, 4, 6, 8],
+  // The painted clouds are for computers: a phone's cheaper version still loses some of the clouds High shows (#954).
+  'sky.paintedDeck': [0, 0, 0, 0, 0, 0],
+  'sky.shadeTable': [0, 0, 0, 0, 0, 0],
   // Minimal has the chain on a phone, for its upscaler (#1041).
   'post.on': [true, true, true, true, true, true],
   'post.temporal': [false, false, false, false, false, true],

@@ -10,8 +10,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params, type ParamValue } from '../../shared/params'
-import { autoQuality, levelsForProfile, presetFor, qualityProfile, type QualityLevel } from '../../src/core/quality'
+import { autoQuality, levelsForProfile, presetFor, qualityLevel, qualityProfile, type QualityLevel } from '../../src/core/quality'
 import { PostChain } from '../../src/fx/post/PostChain'
+import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
 import { skyPaintedDeck } from '../../src/world/sky/skyParams'
 
 describe('painted deck and the post chain kept through an eased level', () => {
@@ -65,5 +66,28 @@ describe('painted deck and the post chain kept through an eased level', () => {
     } finally {
       chain.dispose()
     }
+  })
+
+  // sky.paintedDeck and sky.shadeTable choose shader code. A level with a value of its own would build a new sky, seconds long
+  // on a slow computer, in the middle of a drive whenever Auto stepped onto it.
+  it('has one sky shader for all of a device\'s levels', () => {
+    for (const profile of ['desktop', 'mobile'] as const) for (const id of ['sky.paintedDeck', 'sky.shadeTable'])
+      expect(new Set(([0, 1, 2, 3, 4, 5] as QualityLevel[]).map(level => presetFor(level, profile)[id])).size, `${profile} ${id}`).toBe(1)
+  })
+
+  it('builds no sky when Auto steps a computer from High to Medium and back', () => {
+    setParam(autoQuality.def.id, true)
+    const step = (level: QualityLevel) => { applyPreset(level); setParam(qualityLevel.def.id, level); sky.syncShaderFeatures() }
+    applyPreset(3); setParam(qualityLevel.def.id, 3)
+    const sky = new AlienSkyMesh(), material = sky.material as THREE.Material & { colorNode: unknown }
+    try {
+      step(3)
+      const built = material.colorNode, version = material.version
+      for (const level of [2, 3, 2, 3] as QualityLevel[]) {
+        step(level)
+        expect(material.colorNode === built, `level ${level}`).toBe(true)
+        expect(material.version, `level ${level}`).toBe(version)
+      }
+    } finally { sky.geometry.dispose(); material.dispose() }
   })
 })

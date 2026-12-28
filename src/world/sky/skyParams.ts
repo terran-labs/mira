@@ -61,7 +61,7 @@ export const skyViewLut = defineParam({ id: 'sky.viewLut', label: 'Sky-View LUT 
  * The painted deck (issue 954, paintedDeck.ts): at the levels that do not march clouds, the dome paints
  * the march's own deck from the same weather map, shape noise, wind drift and light. 0 keeps the dome's
  * own noise clouds; 1 two taps lit flat; 2 the same with shaded bases and a silver rim; 3 three taps
- * with depth through the slab. A look the owner has not picked yet, so 0, the same on beta and production.
+ * with depth through the slab. Computers have 3 at every level and phones 0 (src/core/quality.ts).
  */
 export const skyPaintedDeck = defineParam<number>({ id: 'sky.paintedDeck', label: 'Painted cloud deck: 0 dome clouds, 1 flat, 2 shaded, 3 depth (preview)', group: 'Graphics', scope: 'client', default: 0, min: 0, max: 3, step: 1, deferred: true })
 /**
@@ -69,7 +69,7 @@ export const skyPaintedDeck = defineParam<number>({ id: 'sky.paintedDeck', label
  * whose sky takes no shade in its own steps (sky.limbShafts 0: desktop Minimal to Medium, phone Minimal to High).
  * It is part of the painted deck's sky and acts only while sky.paintedDeck is above 0: with either of the two at 0
  * no table is made, no shade is worked out for it and the sky's shader is the shipped one. The value is how strong
- * the shade is. A look the owner has not picked yet, so 0, the same on beta and production.
+ * the shade is. Set with the painted deck: 1 at every level on computers, 0 on phones (src/core/quality.ts).
  */
 export const skyShadeTable = defineParam<number>({ id: 'sky.shadeTable', label: 'Mountain and cloud shadows in the painted sky, only with the painted cloud deck on (preview)', group: 'Graphics', scope: 'client', default: 0, min: 0, max: 1, step: 0.05, deferred: true })
 /** How soft the painted deck's cloud edges are, in the shape noise's own units: the march softens a long step the same way. */
