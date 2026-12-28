@@ -36,7 +36,7 @@ import { cssGlassLine, glassShaderSelected, liquidEligible, liquidSelected, rest
 import { glassStyle } from './ui/inspector/params'
 import { params, worldNameSeed, worldSeed } from '../shared/params'
 import { buildModeEnabled } from '../shared/previewParams'
-import { BuildMode } from './build/BuildMode'
+import { BuildMode, buildWorkLight } from './build/BuildMode'
 import { STAND, WAY_CELL, WAY_REACH, WayOut, climbOf } from './build/wayOut'
 import { buildKey, landFor, landInPlay } from './build/landStore'
 import { pathsFor, pathsInPlay } from './build/pathStore'
@@ -1515,7 +1515,8 @@ async function main(): Promise<void> {
   const vehicleAt = (v: { object: { position: { x: number; y: number; z: number } } }) => ({ x: v.object.position.x, y: v.object.position.y, z: v.object.position.z })
   const otherVehicles = () => [...bots.vehicles.map(vehicleAt), ...[...(sessionNetwork?.remotes.values() ?? [])].map(r => vehicleAt(r.vehicle))]
   // Far enough up and back that the cursor reaches the ground all round the vehicle, not only the horizon behind it.
-  const overVehicle = () => { const p = vehicleAt(slot.current); camera.buildCameraAt(p.x, p.y, p.z, 55) }
+  // An upright screen is narrow, so from twice as far: at 55 m the vehicles beside it filled its width (a Pixel, 28 December 2026).
+  const overVehicle = () => { const p = vehicleAt(slot.current); camera.buildCameraAt(p.x, p.y, p.z, 55 * Math.max(1, Math.min(1.8, 1 / game.camera.aspect))) }
   const build = new BuildMode({
     canvas: game.canvas,
     camera: game.camera,
@@ -1573,6 +1574,7 @@ async function main(): Promise<void> {
     cardOpen: () => shell.cardShown('build'),
     buildCamera: (reach, middle) => {
       game.input.brakesLocked = reach !== null
+      environment.workLight = reach ? buildWorkLight.value : 1
       if (reach) {
         cameraBeforeBuild = camMode.value
         // On a phone the drive stick flies this camera over the ground (TouchControls.steerElsewhere).

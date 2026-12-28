@@ -51,6 +51,7 @@ import { BUILD_HALVES, BUILD_SPAN_PER_PIECE, buildClearance, buildEveryone, buil
 import { nearestImage, wrapCoord, wrapDelta } from '../../shared/wrap'
 import { groundUnder, levelUnder, type Spot } from './cursorRay'
 import { copyCurveState } from '../world/curve'
+import { ACCORDION_ARROW } from '../ui/accordionArrow'
 import { createSwitch, type Switch } from '../ui/inspector/switch'
 import { blockedByVehicle, clearArrival, movedFrom, piecesToHold } from './vehicleGuard'
 import { MADE_WITH_NOTHING, reshapeAsk, type MadeWith } from './reshapeAsk'
@@ -158,6 +159,10 @@ export interface BuildHost {
 /** Remembered from the switch at the top of the Build card: whether the build camera comes on with the first piece picked up. */
 const cameraComesOn = defineParam<boolean>({
   id: 'build.camera', label: 'Build camera comes on when you start building', group: 'Build', scope: 'client', default: true,
+})
+/** Building at night is by your own light: on a phone the ground under the card was nearly black (#542, 28 December 2026). */
+export const buildWorkLight = defineParam<number>({
+  id: 'build.workLight', label: 'Light to build by at night, times the night\'s own', group: 'Build', scope: 'client', default: 3, min: 1, max: 8, step: 0.25,
 })
 const STORE = 'mira.build.v1:'
 /** The least time between two remakings of the world for ground other players shape, painted or paved, s: each costs this device a stretch of slower frames. */
@@ -1282,6 +1287,7 @@ export class BuildMode {
     if (!opened) this.leave()
     else if (!this.opened) {
       this.opened = true
+      this.foldList(false)
       this.renderPlants()
       if (this.reseatedCount) this.refuse(`The ground here has changed since you built. ${this.reseatedCount === 1 ? 'One piece' : `${this.reseatedCount} pieces`} moved up or down to stand on it.`)
       this.reseatedCount = 0
@@ -1847,8 +1853,12 @@ export class BuildMode {
     measures.append(stepper(t.smaller, this.sizeName, t.size, t.bigger), stepper(t.lower, this.liftName, t.lift, t.raise), this.primary)
     const say = el('p', 'mb-say')
     say.append(this.inHand, this.hint)
+    this.fold.type = 'button'
+    this.fold.innerHTML = ACCORDION_ARROW
+    this.fold.addEventListener('click', e => { this.foldList(!this.body.classList.contains('is-folded')); if (e.detail) this.fold.blur() })
+    this.foldList(false)
     const foot = el('div', 'mb-foot')
-    foot.append(say, tools, measures)
+    foot.append(say, this.fold, tools, measures)
     this.body.append(camera, scroll, foot)
     // A switch clicked with a mouse lets the focus go too, or the keys that drive would be typed at it (Input.ts isEditableTarget).
     this.body.addEventListener('change', e => { const box = e.target as HTMLElement; if (!box.matches(':focus-visible')) box.blur() }, { signal })
@@ -1860,6 +1870,15 @@ export class BuildMode {
     this.renderSeabed()
     this.renderPlants()
     this.renderState()
+  }
+
+  /** An upright phone only (build-mode.css): the list put away, so more of the ground shows while one piece or brush is in hand. */
+  private readonly fold = el('button', 'mb-tool mb-fold')
+  private foldList(away: boolean): void {
+    this.body.classList.toggle('is-folded', away)
+    this.fold.setAttribute('aria-expanded', String(!away))
+    this.fold.setAttribute('aria-label', away ? 'Show the list' : 'Hide the list')
+    this.fold.dataset.tip = away ? 'Show the list' : 'Hide the list'
   }
 
   /** The seabed dome is there to pick while its setting is on, where the sea's depth is known. */

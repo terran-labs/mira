@@ -171,6 +171,8 @@ export interface Environment extends System {
   /** Current staged nocturnal act and per-night event state (#808 Phase 3). */
   readonly nocturnal: Readonly<NocturnalStage>
   resumeVisualClock(catchUp: boolean): void
+  /** How many times brighter the night lights the ground and what stands on it: a player's own lamp to build by (#542). 1 is the night as it is; the sky, the haze and lamps keep theirs. */
+  workLight: number
   /** The world's fog banks (src/world/weather/fogBanks.ts), for tools and for local haze. */
   readonly fogBanks: FogBanks
   /** The scene fog's layers (weather/fog.ts), for the pass that gives the sky the same banks (weather/unifiedFog.ts). */
@@ -674,6 +676,7 @@ export function createEnvironment(
     return made
   }
   let hemi = makeHemi()
+  let workLightAsked = 1, workLight = 1
   let hemiLand = landInGraph()
   scene.add(hemi)
   const rebuildHemi = () => {
@@ -1898,7 +1901,9 @@ export function createEnvironment(
     updateShowroomLightUniforms(lightDirection, sunColor, hemi.color, Math.max(low, night))
     // Written only when the slider moves, so the underwater look can still set its own.
     if (lightSkyReflection.value !== reflectionSet) { reflectionSet = lightSkyReflection.value; scene.environmentIntensity = reflectionSet }
-    hemi.intensity = 1
+    // Eased in and out like an eye getting used to it, and only as far as it is night.
+    workLight += (workLightAsked - workLight) * Math.min(1, dt * 4)
+    hemi.intensity = light.intensity = 1 + (workLight - 1) * night
     horizonColor.setRGB(m[0], m[1], m[2], THREE.LinearSRGBColorSpace)
     if (terminator) {
       // The sky light's luminance at three sun heights, by the sums above. Cached while sky
@@ -2257,6 +2262,8 @@ export function createEnvironment(
   let envDisposed = false
 
   return {
+    get workLight() { return workLightAsked },
+    set workLight(times) { workLightAsked = Math.max(1, Number.isFinite(times) ? times : 1) },
     celestialBodies,
     get celestialLimb() { return atmoLive.on ? atmoLive.limb : 0 },
     fogBanks: banks,
