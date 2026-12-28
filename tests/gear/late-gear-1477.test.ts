@@ -168,6 +168,13 @@ describe('a press before the gear can be seen working', () => {
       await build('zorb-shield')
       h.step(v)
       expect(v.zorb.active).toBe(true)
+      expect(v.zorb.shown, 'no words while the ball is still inside the vehicle').toBe(false)
+      for (let i = 0; i < 120 && !v.zorb.shown; i++) h.step(v)
+      expect(v.zorb.shown).toBe(true)
+      expect(v.zorb.radius).toBeGreaterThan(v.zorb.target / 4)
+      h.game.input.state.zorb = false
+      for (let i = 0; i < 300 && v.zorb.active; i++) { h.step(v); expect(v.zorb.shown).toBe(v.zorb.active) }
+      expect(v.zorb.shown).toBe(false)
     } finally { v.dispose() }
   })
 })
