@@ -15,8 +15,9 @@
  *   must stay as it is for both, and the console must say the link did nothing.
  * - shared: `planet=alpine&arch=1`, the planet's shared world. The same.
  *
- * The ring's own files must be asked for by the first page and by none of the others, and the world in the
- * ring must come from the worker, not from slices of the first page's frames.
+ * The ring's own files must be asked for by the first page, and never by a page without `arch=1` or on the
+ * planet's shared world. The world in the ring must come from the worker, not from slices of
+ * the first page's frames.
  *
  * It prints one PASS or FAIL line for each and exits non-zero on a failure. Every wait has a limit.
  */
@@ -131,8 +132,9 @@ try {
     result.pages.open = { had, host, guest, said: second.said }
     check(second.joined.host === false && !host.arch && !guest.arch && !guest.stands && guest.seed === had.seed, `a room that is already open keeps its world: ${JSON.stringify({ had, host, guest })}`)
     check(second.said.length === 1, `the console says so once: ${second.said.join(' ') || 'nothing said'}`)
-    // The guest requests the ring from the link before it learns the room is open.
-    check(first.files.length === 0, `the host downloads no ring: ${first.files.join(' ') || 'none'}`)
+    check(first.files.length === 0, `the one who opened it downloads no ring: ${first.files.join(' ') || 'none'}`)
+    // The guest's link asks for a ring until the room has answered, so the file may be under way by then.
+    console.log(`GUEST asked for: ${second.files.join(' ') || 'none'}`)
     await second.page.context().close()
     await first.page.context().close()
   }

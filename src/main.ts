@@ -1396,7 +1396,7 @@ async function main(): Promise<void> {
       if (room) preconnectRoom(room, false, destination.preferredRoom ?? null)
       // The far ground's heights, off the main thread, ahead of the crossing: from the settings the
       // switch below leaves in the registry, or the rebuild would not find them (archGround.ts).
-      const work = shell.handWorkOf?.(destination.recipe, destination.seed, undefined)
+      const work = shell.handWorkOf?.(destination.recipe, destination.seed)
       void (terrain as { prepare?: ProceduralTerrain['prepare'] }).prepare?.(destination.seed, archWorldSettings(destination), work && { ...work, arch: { recipe: destination.recipe, sea: archWorldSea(destination) } })
     },
     // The rooms share one server: while this room answers, the destination's can be reached.
