@@ -65,6 +65,7 @@ import { SUN_LOOK_FULL_COS, SUN_LOOK_GONE_COS } from './sunLookReach'
 import { spaceSunU, atmoMarchNode, atmoOn, atmoShade, atmoTransmittanceNode, atmoU, cloudShellNode, type AtmoRayVars } from './atmoNodes'
 import { SkyViewLut, type SkyTableKind } from './SkyViewLut'
 import { shadeTableBuilt } from './shadeTable'
+import { SkyCloudMap, skyMapMode } from './skyCloudMap'
 import { galacticSkyNode } from './galacticSky'
 import { milkyWayLook } from './milkyWayParams'
 import { drawnSunHeight, terminatorOn, terminatorU } from './terminatorNodes'
@@ -1484,6 +1485,10 @@ export class AlienSkyMesh extends Mesh {
     /** How much of the shade table shows: none until the table has been drawn, so the sky is never read from an empty one. */
     const shadeShareU = uniform(0).setGroup(renderGroup).onRenderUpdate(() => tables.shade?.ready ? atmoShade.table : 0) as N
 
+    /** The cost trial's stored clouds (skyCloudMap.ts), only on a page whose address asks for it. */
+    let cloudMap: SkyCloudMap | null = null
+    const ensureCloudMap = (): SkyCloudMap => cloudMap ??= new SkyCloudMap(() => this.paintedDeck.source, this.haze as never)
+
     const buildSkyColorNode = (
       sunLookMode: number,
       includeIono: boolean,
@@ -2027,11 +2032,11 @@ export class AlienSkyMesh extends Mesh {
           If((this.volcanicVent as N).w.greaterThan(0).and(openSky), () => {
             volcanicDeck(volcanic, texColor, direction, sunDir, this.volcanicVent, this.volcanicSpire, this.volcanicStorm, this.starExposure, noise)
           })
-        } else if (paintedLook) If((this.paintedDeck.ready as N).greaterThan(0.5).and(coverage.greaterThan(0.0)).and(this.cloudVisibility.greaterThan(0)), () => {
+        } else if (paintedLook || skyMapMode) If((skyMapMode ? ensureCloudMap().ready : this.paintedDeck.ready as N).greaterThan(0.5).and(coverage.greaterThan(0.0)).and(this.cloudVisibility.greaterThan(0)), () => {
           // The deck at its own opacity. Every look term below reads this, never the faded share: a solid cloud
           // at a tenth of its share during a level's cross-fade is still a solid cloud, not a thin edge.
           // From the deck's own eye, not cameraPosition: a reflection capture's camera stands at the world's origin.
-          const deck = (this.paintedDeck.node(direction, this.paintedDeck.eye, paintedLook, this.haze as never) as N).toVar()
+          const deck = (skyMapMode ? ensureCloudMap().node(direction) : this.paintedDeck.node(direction, this.paintedDeck.eye, paintedLook as PaintedLook, this.haze as never) as N).toVar()
           If(deck.a.greaterThan(0.0005), () => {
             // Thin Alpine edges take the sky behind them (PostChain's backdrop composite, issue 800).
             const daylight = this.cloudGlacialDaylight as N
@@ -2583,6 +2588,7 @@ export class AlienSkyMesh extends Mesh {
         // appends the LUT raymarch to the very fragment shader it replaces.
         if (f.useViewLut) ensureTable(f.shadeTable ? 'shadedSky' : 'sky')
         else if (f.shadeTable) ensureTable('shade')
+        if (skyMapMode) ensureCloudMap()
         cached = buildSkyColorNode(
           f.sunLookMode, f.includeIono, f.domeAuroraMask, f.includeLimbShafts, f.includeMarsCirrus, f.useViewLut,
           f.includePreethamFallback, f.includeLegacyStars, f.includeTexturedPlanets,
@@ -2636,8 +2642,9 @@ export class AlienSkyMesh extends Mesh {
       // While the sky's own steps take the shade the table is only built, on a covered draw, ready for an Auto drop.
       if (table?.kind === 'shade' && !(atmoShade.table > 0)) table.discover(renderer)
       else table?.update(renderer)
+      cloudMap?.update(renderer)
     }
-    this.discoverViewLut = (renderer: WebGPURenderer) => { tableInUse()?.discover(renderer) }
+    this.discoverViewLut = (renderer: WebGPURenderer) => { tableInUse()?.discover(renderer); cloudMap?.discover(renderer) }
     this.disposeViewLut = () => {
       for (const kind of Object.keys(tables) as SkyTableKind[]) {
         tables[kind]?.dispose()
@@ -2687,6 +2694,7 @@ export class AlienSkyMesh extends Mesh {
       disposed = true
       unlistenTier()
       this.paintedDeck.dispose()
+      cloudMap?.dispose()
       this.disposeViewLut()
       this.skyPlanetAtlas.dispose()
       deferTextureDispose(this.orbitMap)
