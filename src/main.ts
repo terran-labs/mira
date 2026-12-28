@@ -36,7 +36,7 @@ import { cssGlassLine, glassShaderSelected, liquidEligible, liquidSelected, rest
 import { glassStyle } from './ui/inspector/params'
 import { params, worldNameSeed, worldSeed } from '../shared/params'
 import { buildModeEnabled } from '../shared/previewParams'
-import { BuildMode } from './build/BuildMode'
+import { BuildMode, buildWorkLight } from './build/BuildMode'
 import { STAND, WAY_CELL, WAY_REACH, WayOut, climbOf } from './build/wayOut'
 import { buildKey, landFor, landInPlay } from './build/landStore'
 import { pathsFor, pathsInPlay } from './build/pathStore'
@@ -1277,6 +1277,9 @@ async function main(): Promise<void> {
   // The Me settings' "Show my location" switch goes to the room joined now (join sets shareTo).
   const offShareLocation = params.onChange((id, value) => { if (id === shareLocation.def.id) shareTo?.(value !== false) })
   game.add({ dispose: offShareLocation }, 'Share location preference')
+  // Moved while somebody builds, the light's slider answers at once.
+  const offWorkLight = params.onChange(id => { if (id === buildWorkLight.def.id && cameraBeforeBuild !== null) environment.workLight = buildWorkLight.value })
+  game.add({ dispose: offWorkLight }, 'Building light')
   // The in-play vehicle selector calls this; the shell takes it if it has the hook.
   ;(shell as unknown as { setVehicleSwap?: (swap: (kind: VehicleKind, config?: number) => Vehicle | null) => void }).setVehicleSwap?.(swapVehicle)
   // In a seabed dome's air pocket the way out is down through the moonpool: a vehicle that floats
@@ -1587,6 +1590,7 @@ async function main(): Promise<void> {
     cardOpen: () => shell.cardShown('build'),
     buildCamera: (reach, middle) => {
       game.input.brakesLocked = reach !== null
+      environment.workLight = reach ? buildWorkLight.value : 1
       if (reach) {
         cameraBeforeBuild = camMode.value
         // On a phone the drive stick flies this camera over the ground (TouchControls.steerElsewhere).
