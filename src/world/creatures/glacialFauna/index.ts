@@ -16,6 +16,7 @@
  */
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../../core/Game'
+import { FarGroup } from '../../../core/farGroup'
 import { qualityBudget, resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { drain, type SliceStep } from '../../../core/sliced'
@@ -338,6 +339,11 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     registerAcrossWater(mesh, 'above')
     holes.push(mesh)
   }
+  const drawnTo = () => (mobile ? DRAWN_MOBILE : DRAWN) * faunaRange.value
+  const from = (at: { x: number; z: number }, eye: { x: number; z: number }) => wrapSize
+    ? Math.hypot(nearestImage(at.x, eye.x, wrapSize) - eye.x, nearestImage(at.z, eye.z, wrapSize) - eye.z) : Math.hypot(at.x - eye.x, at.z - eye.z)
+  const farHoles = new FarGroup('Fishing holes', () => holes, eye => Math.min(Infinity, ...holes.map(hole => from(hole.position, eye))),
+    eye => holes.some(hole => { const home = homes[hole.userData.home as number]!; return from(home, eye) < drawnTo() + home.radius + 12 }))
   batch.build(group, palette.fur, palette.polished, !mobile)
 
   // Keystone species global holiday wardrobe (#1264): built while skeletons stand in rest pose.
@@ -401,7 +407,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     const warm = shieldPool[0]
     if (warm) { warm.prepareForWarm(camera); shieldWarmPending = true; yield warm.mesh }
   }
-  const warmUp = { precompileLongestMeshes: warmSkins, precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes, dispose() {} }
+  const warmUp = { precompileLongestMeshes: warmSkins, precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes, farGroups: () => holes.length ? [farHoles] : [], dispose() {} }
   const warming = typeof (game as Game).add === 'function'
   if (warming) (game as Game).add(warmUp, 'Glacial residents warm-up')
   markStaticCurveTree(group)
@@ -694,7 +700,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     const dt = frozen ? 0 : rawDt, now = frozen ? last : seconds
     if (!frozen) { last = seconds; previous.copy(eye) }
     const reach = faunaRange.value
-    const drawn = (mobile ? DRAWN_MOBILE : DRAWN) * reach
+    const drawn = drawnTo()
     group.visible = residentsOn.value > 0 && reach > 0
     let anyNear = false
     for (const [h, home] of homes.entries()) {
@@ -709,7 +715,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       if (h === 0) gatheringMargin = o.near ? margin : 0
       anyNear ||= o.near
     }
-    for (const hole of holes) hole.visible = offset[hole.userData.home as number].near
+    for (const hole of holes) hole.visible = offset[hole.userData.home as number].near && farHoles.mayDraw(eye)
     // The clock goes on with nobody near: whoever pauses and flies up sees them where they are now.
     let previousTime = shown
     if (!frozen) {
@@ -898,6 +904,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     celebrationWardrobe.dispose()
     batch.dispose()
     for (const b of bodies) { unregisterAcrossWater(b.shade); b.shieldVisual?.dispose(); b.shieldVisual = undefined }
+    farHoles.dispose()
     for (const hole of holes) unregisterAcrossWater(hole)
     for (const pooled of shieldPool) pooled.dispose()
     shieldPool.length = 0

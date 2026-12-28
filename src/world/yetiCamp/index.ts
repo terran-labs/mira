@@ -130,7 +130,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   const margin = (distance: number) => (mobile ? 450 : 800) * faunaRange.value - distance
   const inRange = (distance: number) => residentsOn.value > 0 && (distance < OBSTACLES || margin(distance) > 0)
   // Its seats, shelter and sleds stand within CAMP_RADIUS of the fire.
-  const far = new FarGroup('Yeti camp', () => outdoors, eye => awayFrom(eye) - CAMP_RADIUS, eye => inRange(Math.hypot(awayFrom(eye), hearth.y - eye.y)))
+  const far = new FarGroup('Yeti camp', () => outdoors, eye => awayFrom(eye) - CAMP_RADIUS, eye => inRange(Math.hypot(awayFrom(eye), hearth.y - eye.y)), OBSTACLES)
   if (caveVillage) {
     caveVillage.mount()
     meshes.push(...caveVillage.meshes)
@@ -190,8 +190,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
     }
     const distance = Math.hypot(x - eye.x, hearth.y - eye.y, z - eye.z)
     const campMargin = margin(distance)
-    if (distance < OBSTACLES) far.need()
-    if (!inRange(distance) || !far.ready) {
+    if (!inRange(distance) || !far.mayDraw(eye)) {
       hideGathering(frame)
       if (camp.visible) {
         camp.visible = false

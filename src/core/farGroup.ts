@@ -14,16 +14,29 @@ type Warm = (meshes: Mesh[], ready: () => void) => () => void
 export class FarGroup {
   private waiting = false
   private cancel: (() => void) | undefined
+  /** They were left for later, and their shaders have come. */
+  built = false
 
   /**
    * `away` is the distance over the ground to the nearest of them, and `shown` whether they are drawn from there on this
-   * level: both are asked with the landing, so they must not rely on the last frame.
+   * level: both are asked with the landing, so they must not rely on the last frame. Nearer than `close` metres they have
+   * to be there: solid things from where a driver has to see them, small ones from where they are drawn at all.
    */
   constructor(readonly name: string, private readonly meshes: () => Iterable<Mesh>,
-    private readonly away: (eye: Place) => number, private readonly shown: (eye: Place) => boolean) {}
+    private readonly away: (eye: Place) => number, private readonly shown: (eye: Place) => boolean, private readonly close = 120) {}
 
-  /** Whether they may be drawn. */
+  /** Whether their shaders are there, or were never left for later. */
   get ready(): boolean { return !this.waiting }
+
+  /** Asked by their owner in every frame that could draw them. */
+  mayDraw(eye: Place): boolean {
+    if (this.waiting && this.away(eye) < this.close) {
+      this.dispose()
+      recordEntryWarmIssue('Far scenery not ready in time')
+      console.error('[mira] bug: far scenery is drawn before its shaders are there:', this.name)
+    }
+    return !this.waiting
+  }
 
   /** Nobody at these places can see them, or reach them before their shaders are there. */
   unseenFrom(eyes: readonly Place[]): boolean {
@@ -35,16 +48,9 @@ export class FarGroup {
     this.cancel?.()
     const meshes = [...this.meshes()]
     this.waiting = true
-    this.cancel = warm(meshes, () => { this.waiting = false; this.cancel = undefined })
+    this.built = false
+    this.cancel = warm(meshes, () => { this.waiting = false; this.built = true; this.cancel = undefined })
     return meshes
-  }
-
-  /** Somebody stands beside them now. They have to be there, whatever it costs: that is a fault, and logged as one. */
-  need(): void {
-    if (!this.waiting) return
-    this.dispose()
-    recordEntryWarmIssue('Far scenery not ready in time')
-    console.error('[mira] bug: far scenery is drawn before its shaders are there:', this.name)
   }
 
   dispose(): void {

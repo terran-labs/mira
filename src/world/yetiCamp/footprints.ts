@@ -324,14 +324,13 @@ export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, members:
       Math.hypot(wrapDelta(eye.x, site.hearth.x + run.dx, ctx.data.size), wrapDelta(eye.z, site.hearth.z + run.dz, ctx.data.size)) - run.radius)
     return nearest
   }
-  const far = new FarGroup('Yeti tracks', () => [mesh], away, eye => away(eye) < fadeEnd)
+  const far = new FarGroup('Yeti tracks', () => [mesh], away, eye => away(eye) < fadeEnd, fadeEnd)
   return {
     mesh, far,
     update(distance: number, eye: THREE.Vector3) {
       if (!tracks?.runs.length) return
       const { reach, runs, seat } = tracks
-      if (!far.ready && away(eye) < fadeEnd) far.need()
-      mesh.visible = distance < reach + fadeEnd && far.ready
+      mesh.visible = distance < reach + fadeEnd && far.mayDraw(eye)
       if (!mesh.visible || !surface) return
       const { x, z } = camp.position
       for (const run of runs) {
