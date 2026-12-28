@@ -2254,6 +2254,8 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
 
 /** Metres between cross sections of a river ribbon by default: fine enough for falls. */
 const RIVER_STEP = 3
+/** A stream's edge is whole up to this far over the ground just beyond it, metres, and faded out at the second. */
+const RIM_AIR = [0.4, 1.2] as const
 /** Highest a ribbon edge may stand above the bank under it, metres. */
 const RIVER_EDGE_CLEARANCE = 0.25
 /**
@@ -2697,6 +2699,15 @@ export function buildRiverSurface(
         index[ii++] = aj + cols
       }
     }
+  }
+  // A bank cuts the sheet's edge where it dives into it. Where none holds it, beside a road or over a cliff, the skirt
+  // hung down as a wall of water: there the sheet thins out over its last column instead, and the wall is gone.
+  if (banks && bankTucked) for (let i = 0; i < pathLen; i++) for (const [skirt, rim] of [[i * cols, i * cols + 1], [i * cols + cols - 1, i * cols + cols - 2]]) {
+    const y = positions[rim * 3 + 1]
+    if (seatFn && seatFn(positions[skirt * 3], positions[skirt * 3 + 2]) >= y - 0.3) continue
+    const t = Math.min(1, Math.max(0, (y - bed[skirt] - RIM_AIR[0]) / (RIM_AIR[1] - RIM_AIR[0]))), left = 1 - t * t * (3 - 2 * t)
+    confluence[skirt * 2 + 1] *= left
+    confluence[rim * 2 + 1] *= left
   }
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3))

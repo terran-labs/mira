@@ -64,6 +64,18 @@ describe('spring and cascade edges', () => {
     g.dispose()
   })
 
+  it('thins a stream out where no bank holds it, and leaves it whole against its bank', () => {
+    // A stream along a ledge: a bank on its left, a 6 m drop on its right.
+    const points = Array.from({ length: 21 }, (_, x) => ({ x: x * 2, y: 10 - x * 0.02, z: 0 }))
+    const g = buildRiverSurface({ heightAt: (_, z) => z > 4.2 ? 4 : z < -4.2 ? 12 : 9 }, points, 10.5, () => 1, 1.5,
+      { bankTucked: true, waterBanks: { cell: 4, carvedHead: false }, halfWidths: points.map(() => ({ left: 4, right: 4 })) })
+    const weights = g.getAttribute('confluence'), across = g.getAttribute('uv'), held = [], open = [], core = []
+    for (let i = 0; i < weights.count; i++) (across.getX(i) < -3.9 ? held : across.getX(i) > 3.9 ? open : core).push(weights.getY(i))
+    expect(Math.min(...held, ...core)).toBe(1)
+    expect(Math.max(...open)).toBe(0)
+    g.dispose()
+  })
+
   it('aerates the foot of a chute even without a detached sheet', () => {
     const y = (x: number) => Math.max(0, Math.min(24, 36 - x))
     const points = Array.from({ length: 51 }, (_, x) => ({ x, y: y(x), z: 0 }))
