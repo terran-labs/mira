@@ -27,6 +27,7 @@ beforeEach(()=>{
 // A start tested against sand alone could pass while every actual visit
 // fell back to the chase camera, with the Buggy hiding the family.
 describe('Arriving beside the oasis',()=>{
+  const screens=[1600/900,915/412,390/844]
   it.each([907400,558900,1,2,3])('sees across the deck from both links in Desert %i',seed=>{
     const data=sharedTerrain(seed,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
     const sampler=new HeightSampler(data),{stillWater}=faunaGround(sampler,0)
@@ -51,7 +52,7 @@ describe('Arriving beside the oasis',()=>{
       expect(terrain.meetClear(deck.x,deck.z,.3,deck.topY-.05)).toBe(false)
       expect(terrain.meetClear(deck.x,deck.z,.3,deck.topY+.15)).toBe(true)
       expect(terrain.meetClear(wall.x,wall.z,.3,wall.topY+.15)).toBe(false)
-      for(const name of ['desert-lizard','lizard-surf']) for(const aspect of [1600/900,915/412]) {
+      for(const name of ['desert-lizard','lizard-surf']) for(const aspect of screens) {
         const say=seed+' '+name+' '+aspect
         now=126-MEET_LATER
         const parking=terrain.meetStart(name,aspect)?.position
@@ -79,18 +80,21 @@ describe('Arriving beside the oasis',()=>{
       if (seed===907400 || seed===558900) {
         sunTimeOfDay.value=22
         now+=1
-        const night=terrain.meetStart('desert-lizard',915/412)
-        if (!night?.position || !night.pose || night.follow) throw Error('No fixed view of the bunks on '+seed)
         const names=['desert-lizard','desert-lizard:1','desert-lizard:2','desert-lizard:3']
         const sleepers=names.map(n=>fauna.whereabouts!(n,now)!)
         const aim=sleepers[0].about!().view!.aim
         const near=sleepers.filter(p=>Math.hypot(p.x-aim.x,p.z-aim.z)<.3)
         expect(near).toHaveLength(2)
-        for (const p of near) {
-          const body=meetThrough(night.pose,p.x,p.y+.08,p.z,915/412,data.size)
-          expect(body.ahead).toBeGreaterThan(0)
-          expect(Math.abs(body.at-.5)).toBeLessThan(.45)
-          expect(Math.abs(body.up-.5)).toBeLessThan(.45)
+        for (const aspect of screens) {
+          const night=terrain.meetStart('desert-lizard',aspect)
+          const say=seed+' night '+aspect
+          if (!night?.position || !night.pose || night.follow) throw Error('No fixed view of the bunks on '+say)
+          for (const p of near) {
+            const body=meetThrough(night.pose,p.x,p.y+.08,p.z,aspect,data.size)
+            expect(body.ahead,say).toBeGreaterThan(0)
+            expect(Math.abs(body.at-.5),say).toBeLessThan(.45)
+            expect(Math.abs(body.up-.5),say).toBeLessThan(.45)
+          }
         }
       }
     } finally {
