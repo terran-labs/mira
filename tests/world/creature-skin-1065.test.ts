@@ -11,7 +11,7 @@ import type { CreatureMember, LegSpec, SpeciesSpec } from '../../src/world/creat
 import { newCreaturePose, type CreaturePose } from '../../src/world/creatures/pose'
 import { TREAD_LIMIT, applyCreatureLegs, applyCreaturePose, padTurn, solveLimb, standLeg, type CreatureRig, type LegJoints, type LimbSpec } from '../../src/world/creatures/rig'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
-import { evenSky, groundLightAtNight } from '../../src/world/creatures/worldFauna/coatLight'
+import { evenSky, groundLightAtNight, headlightAnimals, useWalnutLight } from '../../src/world/creatures/worldFauna/coatLight'
 import { Sculpt, joint, materials, randomStream, type Coat, type Socket } from '../../src/world/creatures/worldFauna/sculpt'
 import { fixed, skinPlacer, strand, type Link } from '../../src/world/creatures/worldFauna/skin'
 import { HeadlightSpot } from '../../src/vehicles/effects/headlightSpot'
@@ -243,6 +243,41 @@ describe('an animal in the light', () => {
       expect(raised(material)).toBe(true)
     }
     older.dispose()
+  })
+
+  // Bugs this catches: a goat, a deer or Bigfoot black in the headlights of a phone, or lit twice; its pupils grey there;
+  // and an animal that no browser can draw, as the grass once was on Fire (#1179).
+  it('is lit once, as painted, where the headlights are a pool on the ground, and not at all with the setting off (#1233)', () => {
+    const sun = [new THREE.DirectionalLight()]
+    const pools = (fragment: string) => (fragment.match(/inverseSqrt\(/g) ?? []).length
+    const make = (on: boolean, mobile: boolean) => {
+      const was = headlightAnimals.value
+      headlightAnimals.value = on
+      try {
+        const own = materials(mobile, true), older = materials(mobile), bigfoot = materials(mobile, true)
+        useWalnutLight(bigfoot.fur)
+        return { all: [own.fur, own.polished, older.fur, older.polished, bigfoot.fur], older, dispose() { own.dispose(); older.dispose(); bigfoot.dispose() } }
+      } finally { headlightAnimals.value = was }
+    }
+    for (const mobile of [false, true]) {
+      const on = make(true, mobile), off = make(false, mobile)
+      on.all.forEach((material, i) => {
+        const what = `${material.name} ${i}, ${mobile ? 'phone' : 'desktop'}`
+        const before = buildStages(block(off.all[i]), THREE.WGSLNodeBuilder, sun).fragment
+        for (const features of [[], ['shader-f16']]) {
+          const { vertex, fragment } = buildStages(block(material), THREE.WGSLNodeBuilder, sun, features)
+          expect(shaderScopeErrors(vertex, fragment, 'wgsl'), `${what}, wgsl ${features}`).toEqual([])
+          expect(pools(fragment) - pools(before), what).toBe(1)
+          expect(fragment, `${what}: a pupil is raised as dark ground is`).not.toMatch(new RegExp(`1\\.0, ${LAMP_DARK_GAIN_MAX}\\.0 \\)`))
+          expect(fragment.match(/:\s*sampler\b/g)?.length, `${what}: samplers`).toBe(before.match(/:\s*sampler\b/g)?.length)
+        }
+        const { vertex, fragment } = buildStages(block(material), THREE.GLSLNodeBuilder, sun)
+        expect(shaderScopeErrors(vertex, fragment, 'glsl'), `${what}, glsl`).toEqual([])
+      })
+      // Off, an older animal is on three's own lighting again: nothing of ours is in its key or its shader.
+      for (const material of [off.older.fur, off.older.polished]) expect(Object.keys(material)).not.toContain('setupLightingModel')
+      on.dispose(); off.dispose()
+    }
   })
 
   type RGB = [number, number, number]
