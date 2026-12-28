@@ -72,7 +72,7 @@ describe('cloud relief (#954)', () => {
   it('gives every player the same shared cloud whatever they set their own to', () => {
     const before = cloudBody.number(0.5, 0.5, 0.5)
     try {
-      for (const [id, value] of [['post.clouds', 0.3], ['post.cloudDepth', 400], ['post.cloudBillow', 0], ['post.cloudShape', 3], ['post.cloudBody', 0.5]] as const) expect(params.set(id, value), id).toBe(true)
+      for (const [id, value] of [['post.clouds', 0.3], ['post.cloudDepth', 400], ['post.cloudBillow', 0], ['post.cloudShape', 0], ['post.cloudBody', 0.5]] as const) expect(params.set(id, value), id).toBe(true)
       expect(cloudBody.number(0.5, 0.5, 0.5)).toBe(before)
     } finally {
       for (const p of [postClouds, postCloudDepth, postCloudBillow, postCloudShape, postCloudBody]) params.set(p.def.id, p.def.default)
@@ -115,18 +115,15 @@ describe('cloud relief (#954)', () => {
     }
   })
 
-  it('gives a shape to no graphics level that cannot draw it in the outline, whatever the default becomes', () => {
-    const def = postCloudShape.def as { default: number }, before = def.default
-    try {
-      def.default = 3
-      let shaped = 0
-      for (const profile of ['desktop', 'mobile'] as const) for (const level of [0, 1, 2, 3, 4, 5] as const) {
-        const row = presetFor(level, profile), steps = Number(row['post.cloudSteps']), shape = Number(row['post.cloudShape'])
-        if (steps < OUTLINE_STEPS) expect(shape, `${profile} level ${level}, ${steps} steps`).toBe(0)
-        if (shape) shaped++
-      }
-      expect(shaped).toBeGreaterThan(0)
-    } finally { def.default = before }
+  it('draws billowed clouds with see-through edges at Cinematic and Ultra on computers, and plain ones everywhere else', () => {
+    for (const profile of ['desktop', 'mobile'] as const) for (const level of [0, 1, 2, 3, 4, 5] as const) {
+      const row = presetFor(level, profile), steps = Number(row['post.cloudSteps']), shape = cloudShapeStep(row['post.cloudShape']), at = `${profile} level ${level}`
+      expect(shape > 0, at).toBe(profile === 'desktop' && level >= 4)
+      if (!shape) continue
+      // Fewer steps only make the plain outline thicker.
+      expect(steps, at).toBeGreaterThanOrEqual(OUTLINE_STEPS)
+      expect(Number(row['post.cloudSoftEdge']), at).toBeGreaterThan(0)
+    }
   })
 
   it('takes the same near tap and stands for the same length of cloud with two sun taps or three', () => {

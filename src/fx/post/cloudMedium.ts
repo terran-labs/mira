@@ -88,11 +88,13 @@ const sharedThickness = uniform(0).setGroup(renderGroup).onRenderUpdate(() => sh
 /**
  * How much of the sky the deck takes where the weather map's cover is `cover` (cloudLook.ts localCover, 0 to
  * COVER_MOST), for numbers and for nodes: the share of the shape noise that clears it low in the deck, times how
- * solid a cloud there is. `kind` and `moisture` are the map's there. This is the CloudBody that weatherState.ts
- * setCloudBody takes, which hands the result to every slice as `solid`.
+ * solid a cloud there is. `kind` and `moisture` are the map's there. This is a CloudBody as weatherState.ts
+ * setCloudBody takes it, which would hand the result to every slice as `solid`.
  *
- * TODO(954, merge): call setCloudBody(cloudBody) here once weatherState.ts is on this branch, and have the sky
- * import this file: the body cannot be set once a shader holds one.
+ * TODO(954, travelling weather): nothing in the game reads this or sharedDeck yet. Until setCloudBody is called, weatherState.ts
+ * takes a cloud to be as solid as its cover. Whoever wires it decides first what phones should get: sharedDeck follows the
+ * default post.cloudShape, so it is the solid deck of Cinematic and Ultra on computers, while phones, tablets and High and
+ * below draw the plain thin one. It must then be set before the sky builds a shader, which keeps the body it finds.
  */
 export const cloudBody = {
   number(cover: number, kind: number, moisture: number): number {
