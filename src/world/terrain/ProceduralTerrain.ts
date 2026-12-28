@@ -396,6 +396,9 @@ export class ProceduralTerrain implements Terrain {
 
   /** What the animals living here planned their rounds from. Their ground keeps following the world. */
   private faunaPlan: { data: TerrainData; trees: ArrayLike<number>; rocks: number[]; plants: number[]; habitat: unknown; profile: string } | null = null
+  /** All that had moved when some of them were asked last, while a later stroke keeps the rest from it: a tree cut and planted again
+   * between the two shows in neither world, and those who were asked may live by the one without it. */
+  private faunaMoved?: GroundTiles | null
   /** The ground they are given: one for as long as the terrain lasts, and it follows the world. */
   private faunaSampler?: NotingSampler
   /** What they leave to themselves when a stroke has them made again (creatures/keepsakes.ts). */
@@ -633,11 +636,14 @@ export class ProceduralTerrain implements Terrain {
           moved = sameValue(before.data.caves, data.caves, true) && sameValue(before.habitat, habitat) ? movedWater(before.data.lava, data.lava, data.size) : null
           moved?.add(changed).add(movedThings(before.trees, trees, TREE_STRIDE, data.size))
             .add(movedThings(before.rocks, rocks, 3, data.size)).add(movedThings(before.plants, plants, 4, data.size))
+          if (moved && this.faunaMoved !== undefined) moved = this.faunaMoved && moved.add(this.faunaMoved)
+          this.faunaMoved = moved
         }
         return !!moved && !moved.meets(asked)
       }, this.faunaKeep)
       // Not before: closed early, the next one asks what has moved since the last time everybody was asked.
       this.faunaPlan = plan
+      this.faunaMoved = undefined
       // The trails and the ground cover both ask for it, and find it baked.
       if (terrainBenchGround.value > 0) yield* benchGroundSteps(data)
       this.syncGoatTrails(true)
@@ -645,6 +651,7 @@ export class ProceduralTerrain implements Terrain {
     }
     this.fauna = yield* castSteps(context, undefined, this.faunaKeep)
     this.faunaPlan = plan
+    this.faunaMoved = undefined
     this.syncGoatTrails(false)
     // The animals' own share of opening a world (#1113), in `miraStartup.phases` and as `mira:world animals`.
     if (!changed) recordStartupPhase('world animals', started, `look ${Math.round(data.settings.look)}`)
@@ -672,6 +679,7 @@ export class ProceduralTerrain implements Terrain {
     this.fauna?.dispose()
     this.fauna = undefined
     this.faunaPlan = null
+    this.faunaMoved = undefined
     this.faunaKeep.dispose()
   }
   /** Worn paths where the mountain goats walk (#820): a look, and bare ground for the cover. */

@@ -113,7 +113,7 @@ interface Body {
 
 export interface GlacialResidentsHandle extends WorldFaunaHandle {
   /** After somebody shaped the world (cast.ts). They plan again on it, and live on where that comes out the same. */
-  stays(ctx: WorldFaunaContext, spared: () => boolean, untouched?: EarlierRounds['untouched']): boolean
+  stays(ctx: WorldFaunaContext, spared: () => boolean, untouched?: EarlierRounds['untouched']): Generator<SliceStep, boolean>
   campObstacles?: () => readonly import('../../Terrain').TerrainStaticObstacle[] | undefined
   /** The plans and every resident's live pose, for tools, the lab and tests. */
   residents: Residents
@@ -1080,9 +1080,9 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     }
     return { ...at, keep: MEET_BIG, about }
   }
-  function stays(now: WorldFaunaContext, spared: () => boolean, untouched?: EarlierRounds['untouched']): boolean {
+  function* stays(now: WorldFaunaContext, spared: () => boolean, untouched?: EarlierRounds['untouched']): Generator<SliceStep, boolean> {
     if (leadsMoveBears(plans.shores, leads, now.leads) || !spared()) {
-      const next = drain(settledPlanSteps(now, residentLinger.value, untouched && { plans, untouched }))
+      const next = yield* settledPlanSteps(now, residentLinger.value, untouched && { plans, untouched })
       if (!samePlans(plans, next) || !sameValue(standing, footings(plans, land))) {
         const waiting = offset[0].near && Number.isFinite(shown) ? residents.crossing(next) : undefined
         planned.set(now.data, { leads: now.leads, plans: next, waiting })

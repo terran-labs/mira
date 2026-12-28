@@ -58,9 +58,10 @@ export interface CastMember {
   /**
    * After somebody shaped the world: true when it lives on as it does, false when it cannot, undefined when only the ground it
    * planned from can tell (home.ts). `spared` answers that, for a family that would rather plan again than be made again, and
-   * `untouched` the same of any part of that ground, for one whose plan has parts that can be kept.
+   * `untouched` the same of any part of that ground, for one whose plan has parts that can be kept. One that takes long to say answers in
+   * pieces. Closed early it has said nothing, and lives on as it did.
    */
-  stays?(ctx: WorldFaunaContext, spared: () => boolean, untouched: (asked: GroundTiles) => boolean): boolean | undefined
+  stays?(ctx: WorldFaunaContext, spared: () => boolean, untouched: (asked: GroundTiles) => boolean): boolean | undefined | Generator<SliceStep, boolean | undefined>
   /** Plan again on the world as it now is, for a family whose bodies fit any plan: false where they do not fit this one. A family without this is made again when it cannot stay. */
   reseat?(ctx: WorldFaunaContext): void | false
   /**
@@ -253,18 +254,20 @@ export function* reshapeCastSteps(old: CastHandle, ctx: WorldFaunaContext, asked
   const spared = old.halfway ? () => false : asked
   const moved = new Set<Living>(), ground = noted(ctx), looked = new Map<CastFamily, GroundTiles>(), world = { ...ctx, arrival: old.arrival }
   const seals = old.living.find(one => one.family === MONK_SEALS)?.member as MonkFamily | undefined
-  // All of them are asked: each may keep the world it is shown. One that planned again to answer read other ground than before.
+  // All of them are asked: each may keep the world it is shown. One that planned again to answer read other ground than before, and
+  // what the rest ask for between two pieces of that is not on its list.
+  ground?.settle()
   for (const one of old.living) {
-    const { family, member } = one, now = ground?.ask(), here = () => !!one.asked && spared(one.asked)
+    const { family, member } = one, here = () => !!one.asked && spared(one.asked)
     const current = family === ICE_FAMILY && old.glacial ? besideResidents(world, old.glacial) : world
-    const stays = member.stays?.(besideTheValley(current, family, old.alpine, old.elk, seals), here, spared) ?? here()
-    if (!stays) moved.add(one)
+    const answer = () => finished(member.stays?.(besideTheValley(current, family, old.alpine, old.elk, seals), here, spared))
+    const { made: stays, asked: now } = ground ? yield* ground.during(answer, true) : { made: yield* answer(), asked: undefined }
+    if (!(stays ?? here())) moved.add(one)
     if (now && !now.empty) {
       looked.set(family, now)
       one.asked?.add(now)
     }
   }
-  ground?.settle()
   if (!moved.size) {
     // Each has answered for this world.
     old.halfway = false
