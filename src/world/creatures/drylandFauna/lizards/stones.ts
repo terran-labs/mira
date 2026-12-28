@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { rng, subSeed } from '../../../terrain/noise'
 import { paletteFor } from '../../../terrain/palettes'
 import { rack, type Stone } from './bowling'
 import { ease } from './motion'
@@ -26,22 +27,40 @@ export function cairnPiece(target:number,p:Pick<Stone,'u'|'v'|'yaw'|'fall'>,
   return out
 }
 
-/** The same tumbled shape serves the rolling stone, thin shale flakes,
- * and the little pieces of quartz the players leave on the sand. */
-export function riverStone(fine:boolean,mobile:boolean) {
-  const geo=new T.SphereGeometry(1,fine ? mobile ? 10 : 12 : 7,fine ? mobile ? 6 : 8 : 4)
-  const p=geo.attributes.position
-  const light=[]
-  for (let i=0;i<p.count;i++) {
-    const x=p.getX(i),y=p.getY(i),z=p.getZ(i)
-    const grain=Math.cos(x*7-z*6+2*y)
-    const edge=.087*Math.sin(x*4+z*2)*Math.cos(3*y-z)+.026*grain
-    const k=1+edge+.055*x*y+.115*y*y
-    p.setXYZ(i,x*k,y*(1.25-.25*y*y)+.06*x*z,z*k)
-    const worn=.94+.13*y+.079*grain+edge
-    light.push(worn,worn+.061*y,worn+.077*y)
+/** Close each latitude on its first vertex so grazing light can run
+ * right around the worn edge without a seam. Both levels sample the
+ * same asymmetric shoulders and the same pale mineral streak. */
+export function riverStone(fine:boolean,mobile:boolean,seed:number) {
+  const around=fine ? mobile ? 18 : 24 : 8
+  const rings=fine ? mobile ? 5 : 6 : 3
+  const {sin,cos,PI}=Math
+  const phase=rng(subSeed(seed,1462))()*2*PI
+  const p:number[]=[], light:number[]=[], faces:number[]=[]
+  function point(x:number,y:number,z:number) {
+    const vein=cos(x*5+z*3-y*6+phase)
+    const k=1+.055*sin(4*x+phase)*cos(2*z-y)+.028*vein+.058*x*z+.067*y*y
+    const worn=.94+.12*y+.043*vein+.09*Math.max(0,vein)**6
+    p.push(x*k,y*(1.23-.23*y*y)+.054*x*z,z*k)
+    light.push(worn,worn+.028*y,worn+.046*y)
   }
+  point(0,-1,0)
+  for (let i=0;i<rings;i++) {
+    const lat=PI*((i+1)/(rings+1)-.5)
+    const start=1+i*around
+    for (let j=0;j<around;j++) {
+      const a=j*2*PI/around
+      point(cos(a)*cos(lat),sin(lat),sin(a)*cos(lat))
+      const k=start+j, next=start+(j+1)%around
+      if (!i) faces.push(0,k,next)
+      else faces.push(k-around,k,next-around,next-around,k,next)
+      if (i===rings-1) faces.push(1+rings*around,next,k)
+    }
+  }
+  point(0,1,0)
+  const geo=new T.BufferGeometry()
+  geo.setAttribute('position',new T.Float32BufferAttribute(p,3))
   geo.setAttribute('color',new T.Float32BufferAttribute(light,3))
+  geo.setIndex(faces)
   geo.computeVertexNormals()
   return geo
 }
@@ -50,7 +69,18 @@ export function stones(plan: SlabPlan, put:(x:number,y:number,z:number,a:number,
   color:number,tilt?:number,yaw?:number)=>void) {
   const {deck,lane}=plan
   const palette=paletteFor(1)
-  const stone=[palette.rockDark,palette.darkRockB,palette.rockLight,palette.groundDark,palette.darkRockA]
+  // Pick each flake once. Removing a stack or rebuilding it must not
+  // change any other stone or the position the carrier aims for.
+  const pick=rng(subSeed(plan.seed,1463))
+  const pale=new T.Color(palette.rockLight)
+  const oxide=new T.Color(palette.rockDark)
+  const cairns=lane.counts.map(count=>Array.from({length:count},(_,i)=>{
+    const size=.096-.008*i+.012*pick()
+    return {size,width:size*(.62+.29*pick()),half:.018+.011*pick(),
+      tilt:(pick()-.5)*.13,yaw:pick()*Math.PI*2,
+      color:oxide.clone().lerp(pale,.26+.64*pick()).getHex()}
+  }))
+  const looseLeaf=pick()*Math.PI
   const {sin,cos,PI}=Math
   const mix=T.MathUtils.lerp
   const at={u:0,v:0}
@@ -62,7 +92,7 @@ export function stones(plan: SlabPlan, put:(x:number,y:number,z:number,a:number,
     } else if (kind==='leaf') {
       put(x,y,z,.105,.009,.045,0x99aa4f,.13,angle)
       put(x,y+.009,z,.119,.006,.006,0xe1c070,.13,angle)
-    } else put(x,y,z,.059,.031,.044,palette.groundLight,.07,angle)
+    } else put(x,y,z,.059,.031,.044,palette.rockLight,.07,angle)
   }
   const standing = [lane.ball,...lane.counts.map((_,i)=>rack(i+1))].map(
     ({u,v},i)=>({u,v,fall:0,yaw:0,removed:false,r:i ? .088 : .125}))
@@ -80,8 +110,8 @@ export function stones(plan: SlabPlan, put:(x:number,y:number,z:number,a:number,
       const grip=carry && jaw(carry.carrier)
       let top=deck
       for (let i=0;i<count;i++) {
-        const key=2*id+i, size=.106-.009*i+.008*sin(key)
-        const half=.023+.005*cos(3*key)
+        const key=2*id+i
+        const {size,width,half,color,tilt,yaw}=cairns[id-1][i]
         // Wind the pieces back in bottom first. The last one travels
         // in the jaw so its arrival follows the lizard's head.
         const f=p.fall
@@ -99,15 +129,14 @@ export function stones(plan: SlabPlan, put:(x:number,y:number,z:number,a:number,
           z=mix(mix(piece.v,grip.z,lift),v,set)
           y=mix(mix(deck+half,grip.y,lift),standingH,set)
         } else y+=.092*sin(k*PI)
-        put(x,y,z,size,half,size*(.77+.115*cos(4*key+id)),stone[(id+2*i)%stone.length],
-          .064*sin(key)+.31*sin(f*PI),key*.86+p.yaw*f*(1-k))
+        put(x,y,z,size,half,width,color,tilt+.31*sin(f*PI),yaw+p.yaw*f*(1-k))
       }
     }
     const loose=cargo.find
     if (loose && !cargo.fetch?.includes(loose.kind)) find(loose.kind,loose.u,loose.h,loose.v,1.43)
     if (loose?.kind!=='stick' && !cargo.fetch?.includes('stick')) find('stick',.88,deck+.018,1.42,.39)
     if (loose?.kind!=='stone' && !cargo.fetch?.includes('stone')) find('stone',.71,deck+.031,1.55,1.3)
-    if (loose?.kind!=='leaf' && !cargo.fetch?.includes('leaf')) find('leaf',-.23,deck+.019,2.8,-.5)
+    if (loose?.kind!=='leaf' && !cargo.fetch?.includes('leaf')) find('leaf',-.23,deck+.019,2.8,looseLeaf)
     cargo.fetch?.forEach((kind,i)=>{
       if (!kind) return
       const q=jaw(i)

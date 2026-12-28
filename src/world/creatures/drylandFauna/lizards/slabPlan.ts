@@ -99,7 +99,7 @@ export function slabPlan(site: Pick<Site,'seed'|'y'|'dx'|'dz'> & { rampY?: numbe
     { rim:[at(wall.u,-lip.half),at(lip.u,-lip.half),at(lip.u,lip.half),at(wall.u,lip.half)],
       low:deck+lip.low, high:deck+lip.high },
   ]
-  return { outline,deck,wall,lip,ramp,beds,spots,lit,lane,sand,solids,topAt }
+  return { seed:site.seed,outline,deck,wall,lip,ramp,beds,spots,lit,lane,sand,solids,topAt }
 }
 
 export type SlabPlan = ReturnType<typeof slabPlan>
