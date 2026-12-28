@@ -1,13 +1,15 @@
 import { wrapCoord, wrapDelta, wrapDistance } from '../../../../../shared/wrap'
 import type { SliceStep } from '../../../../core/sliced'
 import type { FloePlan } from '../../../terrain/floes/plan'
-import type { TerrainData } from '../../../terrain/generate'
+import type { GroundTiles } from '../../../terrain/groundTiles'
 import { currentSeaLeads, seaLeadWalls } from '../../../terrain/seaIce'
 import { leadEdgeAt, RAGGED_AMP, shelfSampler, WALL_TILE, type WallTile } from '../../../terrain/seaLeads'
+import type { HomeRecipe } from '../../home'
+import type { WorldFaunaContext } from '../../worldFauna'
 import { apart, BELUGA_RADIUS, type BelugaHome } from '../belugas'
 import type { LeadCrossing } from '../leadPenguins'
 import type { NarwhalPod } from '../narwhals'
-import type { IcePlan, IceRoute, IceWorld } from '../plan'
+import type { IcePlan, IceRoute } from '../plan'
 
 // Position on the snowy top and tangent across the two tusk tips, in bank coordinates.
 interface Purchase {
@@ -32,9 +34,10 @@ export interface HaulOut {
 
 export const MARGIN = 8
 // Includes the turn in the water, the paddles, and the calf's wider return.
-const reserve = 17 + MARGIN
+export const WALRUS_ROOM = 17 + MARGIN
 export const LANE = 3.65
-export function bankPoint(h: HaulOut, u: number, v: number) {
+type Bank = Omit<HaulOut, 'purchase' | 'floor'>
+export function bankPoint(h: Bank, u: number, v: number) {
   return { x: wrapCoord(h.x + u * h.nx - v * h.nz, h.size), z: wrapCoord(h.z + u * h.nz + v * h.nx, h.size) }
 }
 
@@ -64,10 +67,10 @@ function purchase(h: HaulOut, walls: readonly WallTile[], lane: number): Purchas
   return hit
 }
 
-function clearOfRoutes(world: IceWorld, plan: IcePlan, crossings: LeadCrossing[], x: number, z: number) {
+function clearOfRoutes(world: WorldFaunaContext, plan: IcePlan, crossings: LeadCrossing[], x: number, z: number) {
   // The cast folds the bears' and Yetis' entire home discs into clear.
-  if (world.clear?.(x, z, reserve) === false) return false
-  const near = (a: number, b: number, r: number) => wrapDistance(a, b, x, z, world.size) < reserve + r
+  if (world.clear?.(x, z, WALRUS_ROOM) === false) return false
+  const near = (a: number, b: number, r: number) => wrapDistance(a, b, x, z, world.data.size) < WALRUS_ROOM + r
   function touches({ pts }: IceRoute) {
     for (let j = 0; j < pts.length; j += 3) if (near(pts[j], pts[j + 2], 12)) return true
     return false
@@ -82,11 +85,14 @@ function clearOfRoutes(world: IceWorld, plan: IcePlan, crossings: LeadCrossing[]
 // Both lanes have to carry the full belly from deep water across the
 // shallow shelf to a level turning space. Don't approximate the collider
 // with the painted waterline. It starts a cell further into the lead.
-function usable(h: HaulOut, world: IceWorld) {
+function usable(h: Bank, { sampler, leads }: WorldFaunaContext, top: (x: number, z: number) => number) {
+  if (!leads || leads.sea !== h.sea) return false
+  // The shelf is cut on the terrain grid. A raised bed can break through it.
+  sampler.note(h.x, h.z, WALRUS_ROOM)
   for (const u of [2, 4, 6, 8, 10])
     for (let v = -7; v <= 7; v += 1) {
       const { x, z } = bankPoint(h, u, v)
-      if (leadEdgeAt(world.leads!, x, z) < 0.15 || Math.abs(world.ground(x, z) - h.sea) > 0.025 || h.floor(x, z) < -0.025)
+      if (leadEdgeAt(leads, x, z) < 0.15 || sampler.heightAt(x, z) > h.sea + 0.025 || top(x, z) < h.sea - 0.025)
         return false
     }
   for (const lane of [-LANE, LANE])
@@ -94,7 +100,7 @@ function usable(h: HaulOut, world: IceWorld) {
       let last = 0
       for (let u = 1; u >= -15; u--) {
         const { x, z } = bankPoint(h, u, lane + side)
-        const y = h.floor(x, z)
+        const y = Math.max(top(x, z), sampler.heightAt(x, z)) - h.sea
         if (y > last + 0.17 || (u <= -9 && y > -1.15) || (u <= -5 && y > -0.28)) return false
         last = y
       }
@@ -102,17 +108,42 @@ function usable(h: HaulOut, world: IceWorld) {
   return true
 }
 
-export function* walrusSiteSteps(
-  data: TerrainData,
-  world: IceWorld,
+// The other ice animals have already chosen their routes. Check their current
+// reservations both on a new search and before keeping the original bank.
+export function walrusRecipe(
   plan: IcePlan,
   crossings: LeadCrossing[],
   pod: NarwhalPod | null,
   floes: FloePlan | undefined,
   whales: BelugaHome | null,
-): Generator<SliceStep, HaulOut | null> {
-  const leads = world.leads
-  if (!leads?.count || !Number.isFinite(world.ice)) return null
+  watched: GroundTiles,
+): HomeRecipe<Bank> & { fits: (bank: Bank, ctx: WorldFaunaContext) => boolean } {
+  const free = (ctx: WorldFaunaContext, x: number, z: number) => {
+    const { size } = ctx.data
+    if (whales && wrapDistance(x, z, whales.x, whales.z, size) < WALRUS_ROOM + Math.max(BELUGA_RADIUS, whales.advance) + 4) return false
+    return apart(x, z, size, pod, floes, WALRUS_ROOM) && clearOfRoutes(ctx, plan, crossings, x, z)
+  }
+  // A stroke under thick ice may change the bed without touching either lane.
+  const fits = (h: Bank, ctx: WorldFaunaContext) =>
+    !!ctx.leads?.count && free(ctx, h.x, h.z) && usable(h, ctx, shelfSampler(ctx.data, ctx.leads))
+  return {
+    family: 'walrus',
+    plan: (ctx) => walrusSiteSteps(ctx, free),
+    stands(h, _untouched, ctx) {
+      // A later stroke can uncover this bank while the herd lives elsewhere.
+      watched.cover(h.x, h.z, WALRUS_ROOM)
+      return fits(h, ctx)
+    },
+    fits,
+  }
+}
+
+function* walrusSiteSteps(
+  ctx: WorldFaunaContext,
+  free: (ctx: WorldFaunaContext, x: number, z: number) => boolean,
+): Generator<SliceStep, Bank | undefined> {
+  const { data, leads } = ctx
+  if (!leads?.count) return
   const { size, sea, caps } = leads,
     top = shelfSampler(data, leads)
   const pad = RAGGED_AMP * leads.ragged + 1
@@ -138,17 +169,24 @@ export function* walrusSiteSteps(
       }
       const x = wrapCoord(bx + nx * hi, size),
         z = wrapCoord(bz + nz * hi, size)
-      if (whales && wrapDistance(x, z, whales.x, whales.z, size) < reserve + Math.max(BELUGA_RADIUS, whales.advance) + 4) continue
-      if (!apart(x, z, size, pod, floes, reserve) || !clearOfRoutes(world, plan, crossings, x, z)) continue
-      const h: HaulOut = { x, z, nx, nz, size, sea, phase: (data.seed >>> 0) % 270, floor: (px, pz) => top(px, pz) - sea }
+      if (!free(ctx, x, z)) continue
+      const bank = { x, z, nx, nz, size, sea, phase: (data.seed >>> 0) % 270 }
       yield
-      if (!usable(h, world)) continue
-      if (currentSeaLeads() === leads) {
-        const walls = seaLeadWalls()
-        h.purchase = { 0: purchase(h, walls, -LANE), 2: purchase(h, walls, LANE), 3: purchase(h, walls, LANE + 1.216) }
-      }
-      return h
+      if (usable(bank, ctx, top)) return bank
     }
   }
-  return null
+}
+
+// Only the location is kept. The floor and the tusks' purchase belong to
+// the shelf as it stands after the stroke, even if the bank stayed put.
+export function haulOut(ctx: WorldFaunaContext, bank: Bank): HaulOut {
+  const leads = ctx.leads!
+  const top = shelfSampler(ctx.data, leads)
+  const h: HaulOut = { ...bank, purchase: undefined, floor: (x, z) => top(x, z) - bank.sea }
+  ctx.sampler.note(h.x, h.z, WALRUS_ROOM)
+  if (currentSeaLeads() === leads) {
+    const walls = seaLeadWalls()
+    h.purchase = { 0: purchase(h, walls, -LANE), 2: purchase(h, walls, LANE), 3: purchase(h, walls, LANE + 1.216) }
+  }
+  return h
 }
