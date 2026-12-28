@@ -28,6 +28,7 @@ import {
 } from './atmospherePresets'
 import { createAtmosphereScene } from './atmosphereScene'
 import type { Study, studyTerrain } from './planetTerrain'
+import { createPlanetWorker, requestLabTerrain } from './planetWorkerClient'
 import { sculptDefaults } from './volcanoArchetypes'
 
 interface SliderSpec {
@@ -419,7 +420,7 @@ export async function mountAtmosphere(panel: HTMLElement, q: URLSearchParams, si
   }
 
   // Terrain worker (reusing the Forge's stock terrain generator so each planet looks genuine)
-  const worker = new Worker(new URL('./planetWorker.ts', import.meta.url), { type: 'module' })
+  const worker = createPlanetWorker()
   signal.addEventListener(
     'abort',
     () => {
@@ -451,7 +452,7 @@ export async function mountAtmosphere(panel: HTMLElement, q: URLSearchParams, si
     renderPresetCards()
     updateTitleBanner()
     panel.setAttribute('aria-busy', 'true')
-    worker.postMessage({
+    requestLabTerrain(worker, {
       ...sculptDefaults,
       kind: 'stock',
       seed: currentSeed,

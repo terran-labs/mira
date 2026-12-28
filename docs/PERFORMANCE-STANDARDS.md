@@ -1130,3 +1130,6 @@ This is a living document under the policy in `AGENTS.md` (Living documents). It
 - **How to tell it has drifted.** `node tools/living-docs.mjs report` lists the commits that
   touched the files this document describes since it was last edited.
 - **Review line.** Change "Last reviewed" only after reading the whole document against the code.
+- **One terrain generator ships in the worker** (#1483). Planets, Atmosphere and Space Bases
+  start their own instances of the game’s terrain worker. Only a laboratory request loads
+  the extra terrain passes from `assets/lab/`. The game fetches one file for the worker.

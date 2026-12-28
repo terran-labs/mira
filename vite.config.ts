@@ -222,10 +222,11 @@ export default defineConfig({
   // Keep worker URLs relative to their package, including the range worker's nested workers.
   optimizeDeps: { exclude: ['three-mesh-bvh'] },
   worker: {
+    // Only a laboratory request loads the workbench passes from the terrain worker.
+    format: 'es',
     rolldownOptions: {
       output: {
-        // Keep the SolarForge-only planet worker under assets/lab/ so deployed size reporting stays clear.
-        entryFileNames: chunk => chunk.name === 'planetWorker'
+        chunkFileNames: chunk => chunk.name === 'planetWorker'
           ? 'assets/lab/[name]-[hash].js'
           : 'assets/[name]-[hash].js',
       },

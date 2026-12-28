@@ -6,6 +6,7 @@
  * its ground (#904).
  */
 import '../../core/clientDefaults'
+import type { LabTerrainRequest } from '../../dev/theLab/planetWorkerClient'
 import type { ParamValue } from '../../../shared/params'
 import { paintPlanetMap } from '../planetMap'
 import { generateTerrain } from './generate'
@@ -34,10 +35,17 @@ interface PlanetMapRequest {
  * `caves`: also mesh the caves, once the ground is sent, under this number (caves/caveWorkerJob.ts, #904).
  */
 interface Request { kind?: undefined; key: string; seed: number; settings: TerrainSettings; rtinLevels?: number[]; caves?: number }
-const scope = self as unknown as { onmessage: ((event: MessageEvent<Request | RtinRequest | PlanetMapRequest | CavesFromPage | CavesOver | CaveFull>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
+const scope = self as unknown as { onmessage: ((event: MessageEvent<Request | LabTerrainRequest | RtinRequest | PlanetMapRequest | CavesFromPage | CavesOver | CaveFull>) => void) | null; postMessage(message: unknown, transfer?: Transferable[]): void }
 const caveJob = new CaveJob((message, transfer) => scope.postMessage(message, transfer))
 scope.onmessage = event => {
   if (!event.data) return
+  if (event.data.kind === 'labTerrain') {
+    const { request } = event.data
+    void import('../../dev/theLab/planetWorker')
+      .then(({ buildLabTerrain }) => buildLabTerrain(request))
+      .catch(error => scope.postMessage({ ...('id' in request && { id: request.id }), error: String(error) }))
+    return
+  }
   if (event.data.kind === 'cavesFromPage') { caveJob.fromPage(event.data); return }
   if (event.data.kind === 'cavesOver') { caveJob.end(event.data.caves); return }
   if (event.data.kind === 'caveFull') { caveJob.full(event.data.caves, event.data.index); return }
