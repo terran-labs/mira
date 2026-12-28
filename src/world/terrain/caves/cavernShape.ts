@@ -610,6 +610,22 @@ export function toLocal(c: CavernPlacement, x: number, z: number, out: { s: numb
   return out
 }
 
+/** Room taken by a cave, or left free behind a spring (springCaveLayout.ts): its middle and its radius, metres. */
+export type CaveRoom = Pick<CavernPlacement, 'centreX' | 'centreZ' | 'clearRadius'>
+
+/** Whether a cave of this size keeps `pad` metres from every cave that stands, and from the room the springs keep. */
+export function clearOfCaves(
+  { size, springRooms }: { size: number; springRooms?: readonly CaveRoom[] }, existing: readonly CaveRoom[], x: number, z: number, clearRadius: number, pad: number,
+): boolean {
+  for (const rooms of [existing, springRooms ?? []]) {
+    for (let i = 0; i < rooms.length; i++) {
+      const dx = wrapDelta(x, rooms[i].centreX, size), dz = wrapDelta(z, rooms[i].centreZ, size), reach = rooms[i].clearRadius + clearRadius + pad
+      if (dx * dx + dz * dz < reach * reach) return false
+    }
+  }
+  return true
+}
+
 /** World position of local coordinates. */
 export function toWorld(c: CavernPlacement, s: number, t: number, out: { x: number; z: number }): { x: number; z: number } {
   out.x = c.x + s * c.dirX - t * c.dirZ

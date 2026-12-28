@@ -34,7 +34,7 @@ import { type ArchitecturePlacement, architecturePass, connectRampRoadsPass } fr
 import { type SpaceBasePlacement, spaceBasesPass } from '../architecture/spaceBaseLayout'
 import { type SpringCavePlacement, springCavesPass } from './springCaveLayout'
 import { archipelagoCascadesPass } from './archipelagoCascades'
-import type { CavernPlacement } from './caves/cavernShape'
+import type { CavernPlacement, CaveRoom } from './caves/cavernShape'
 import type { WaterBody } from '../water/waterBody'
 import { type InlandLake, inlandLakesPass } from './inlandLakes'
 import type { MarsRock } from './marsRockLayout'
@@ -351,6 +351,8 @@ export interface TerrainData {
   caves?: SpringCavePlacement[]
   /** The prototype cavern cut into a hillside, with the ground it replaced. See caves/cavernLayout.ts. */
   caverns?: CavernPlacement[]
+  /** Room the large caves leave free behind the springs (springCaveLayout.ts), while the ground is made. */
+  springRooms?: CaveRoom[]
   /** Original exclusion shapes for the seeded Fire groves. No terrain buffers. */
   firePlantingSites?: CavernPlacement[]
   /** Rock transforms on the original Martian surface, shared by drawing and collision. */

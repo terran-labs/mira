@@ -1,6 +1,5 @@
 import { alpineValleyActive } from './alpineValley'
 import type { TerrainData, TerrainPass } from './generate'
-import type { LavaPool } from './lava'
 import { smoothstep } from './noise'
 import { distanceToPolyline } from './raster'
 import { HeightSampler } from './sampler'
@@ -9,7 +8,10 @@ export const alpineTurnout = {
   x: 217,
   z: -274,
   rise: 6.8,
-  springGuard: 54,
+  /** The spring below it as surveyed, and how far off it may rise, metres. */
+  spring: { x: 228.6, y: 221, z: -191.2, reach: 20 },
+  /** The hill round that spring stays as it is. */
+  springGuard: { x: 214.86, z: -197.39, radius: 54 },
 }
 
 function waterClearance(data: TerrainData, x: number, z: number, margin: number): number {
@@ -29,22 +31,25 @@ function waterClearance(data: TerrainData, x: number, z: number, margin: number)
   return clearance
 }
 
-/** The spring this lookout stands over: the hill round its head stays as it is. */
-export function springBeside(data: TerrainData): LavaPool | undefined {
-  const { x, z } = alpineTurnout
-  const away = (p: LavaPool): number => Math.hypot(p.x - x, p.z - z)
-  return data.lava.rivers.flatMap(r => r.source && !r.overflow && away(r.source) < 130 ? [r.source] : []).sort((a, b) => away(a) - away(b))[0]
+/** Whether a spring rises where the one below the lookout was surveyed, height and all. */
+export function isSurveyedSpring({ x, y, z }: { x: number; y: number; z: number }): boolean {
+  const { spring } = alpineTurnout
+  return Math.hypot(x - spring.x, y - spring.y, z - spring.z) < spring.reach
 }
+
+/**
+ * Whether this is the hill the lookout was surveyed on. Under other settings the same seed is another hill, its spring
+ * over a hundred metres lower: it has no lookout, and a car parked on it must not load inside one.
+ */
+export const onSurveyedHill = (data: TerrainData): boolean => data.lava.rivers.some(r => r.headwater && isSurveyedSpring(r.headwater.mouth))
 
 /** Raised bedrock lookout spur on the upper Alpine 373048 valley road (#572). Its long ramp follows
  * the road uphill; the outer face feathers back into the existing granite beyond the turning shoulder. */
 export const alpineTurnoutPass: TerrainPass = {
   name: 'alpineTurnout',
   run(data) {
-    if (!alpineValleyActive(data) || data.size !== 2048) return
+    if (!alpineValleyActive(data) || data.size !== 2048 || data.roads.length === 0 || !onSurveyedHill(data)) return
     const { x, z, rise, springGuard } = alpineTurnout
-    const spring = springBeside(data)
-    if (!spring || data.roads.length === 0) return
     const { cell, heights, resolution, roadDist, size } = data
     const half = size * 0.5
     const centreHeight = new HeightSampler(data).heightAt(x, z)
@@ -68,8 +73,8 @@ export const alpineTurnoutPass: TerrainPass = {
         const lateral = wx - axis
         const crest = smoothstep(lateral > 0 ? 24 : 29, 11, Math.abs(lateral))
         const clearRoad = smoothstep(roadHalfWidth + margin, roadHalfWidth + margin + 7, roadDist[index])
-        const springDistance = Math.hypot(wx - spring.x, wz - spring.z)
-        const clearSpring = smoothstep(springGuard + margin, springGuard + margin + 8, springDistance)
+        const springDistance = Math.hypot(wx - springGuard.x, wz - springGuard.z)
+        const clearSpring = smoothstep(springGuard.radius + margin, springGuard.radius + margin + 8, springDistance)
         const footprint = shoulder * crest * clearRoad * clearSpring
         if (footprint <= 0) continue
         const clearWater = smoothstep(waterMargin, waterMargin + 6, waterClearance(data, wx, wz, waterMargin + 6))

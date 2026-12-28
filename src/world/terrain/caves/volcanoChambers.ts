@@ -19,7 +19,7 @@ import { wrapDelta } from '../../../../shared/wrap'
 import { shapedGround } from '../../architecture/baseFootprint'
 import {
   CAVERN_REACH, type CavernKind, type CavernPlacement,
-  besideTurnRoom, centreline, deriveOpeningParams, floorAt, outsidePlanReach, planDistance, planReachBoxes, planReachWindow, toLocal, toWorld,
+  besideTurnRoom, centreline, deriveOpeningParams, floorAt, outsidePlanReach, planDistance, planReachBoxes, planReachWindow, toLocal, toWorld, clearOfCaves
 } from './cavernShape'
 
 /** Minimum clearance from the caldera lava lake rim to any carved cavity or heightfield cell (m). */
@@ -164,23 +164,6 @@ function gridRoadDist(data: TerrainData, x: number, z: number): number {
   const ix = Math.min(n - 1, Math.max(0, Math.round((x + half) / data.cell)))
   const iz = Math.min(n - 1, Math.max(0, Math.round((z + half) / data.cell)))
   return data.roadDist[iz * n + ix]
-}
-
-function clearOfExisting(
-  existing: readonly CavernPlacement[],
-  cx: number,
-  cz: number,
-  clearRadius: number,
-  size: number,
-): boolean {
-  for (let i = 0; i < existing.length; i++) {
-    const ex = existing[i]
-    const minD = ex.clearRadius + clearRadius + 44
-    const dx = wrapDelta(cx, ex.centreX, size)
-    const dz = wrapDelta(cz, ex.centreZ, size)
-    if (dx * dx + dz * dz < minD * minD) return false
-  }
-  return true
 }
 
 function clearOfVolcanoHazards(
@@ -412,7 +395,7 @@ function findSingleVolcanoChamber(
           const candCX = w.x, candCZ = w.z
           if (Math.abs(candCX) > half - clearRadius - CAVERN_REACH - 8) continue
           if (Math.abs(candCZ) > half - clearRadius - CAVERN_REACH - 8) continue
-          if (!clearOfExisting(existing, candCX, candCZ, clearRadius, data.size)) continue
+          if (!clearOfCaves(data, existing, candCX, candCZ, clearRadius, 44)) continue
 
           // Verify solid rock overburden along the full lava-tube bore and vaulted back chamber.
           let ok = true

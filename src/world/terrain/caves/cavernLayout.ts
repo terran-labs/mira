@@ -25,7 +25,7 @@ import { wrapDelta } from '../../../../shared/wrap'
 import { shapedGround } from '../../architecture/baseFootprint'
 import {
   CAVERN_REACH, FLOOR_MARGIN, PIT_EDGE, type CavernArchetype, type CavernPlacement,
-  centreline, chamberCentreS, deriveOpeningParams, floorAt, groundBefore, hasChamber, magmaBasinDrop, springBed, outsidePlanReach, planDistance, planReachBoxes, planReachWindow, toLocal, toWorld,
+  centreline, chamberCentreS, deriveOpeningParams, floorAt, groundBefore, hasChamber, magmaBasinDrop, springBed, outsidePlanReach, planDistance, planReachBoxes, planReachWindow, toLocal, toWorld, clearOfCaves
 } from './cavernShape'
 import { findVolcanoChambers } from './volcanoChambers'
 import { approachRefusedAt, reachableMouthFloor, searchPoints } from './mouthApproach'
@@ -215,9 +215,9 @@ function surveyHillsides(data: TerrainData, existing: readonly CavernPlacement[]
       if (floor === null) continue
       cand.y = floor
 
-      if (existing.length > 0) {
+      if (existing.length > 0 || data.springRooms?.length) {
         toWorld(cand, midOff, bend * 0.5, w)
-        if (!clearOfExistingCaverns(existing, w.x, w.z, candClearRadius, data.size)) continue
+        if (!clearOfCaves(data, existing, w.x, w.z, candClearRadius, 40)) continue
       }
 
       // Open, falling ground in front of the mouth, and a mouth that is not on a knife edge.
@@ -411,20 +411,6 @@ const TIGHT_BORE_FALLBACK_SPEC: TunnelArchetypeSpec = {
   maxGrade: 0.11,
 }
 
-function clearOfExistingCaverns(
-  existing: readonly CavernPlacement[],
-  cx: number, cz: number, clearRadius: number, size: number,
-): boolean {
-  for (let i = 0; i < existing.length; i++) {
-    const ex = existing[i]
-    const minD = ex.clearRadius + clearRadius + 40
-    const dx = wrapDelta(cx, ex.centreX, size)
-    const dz = wrapDelta(cz, ex.centreZ, size)
-    if (dx * dx + dz * dz < minD * minD) return false
-  }
-  return true
-}
-
 /**
  * Scan mountain ridges separating two valley floors for a valley-to-valley through-tunnel matching
  * `spec`, verifying drivable grade, rock overburden across the ridge (and over any mid-mountain
@@ -548,7 +534,7 @@ function findThroughTunnel(
         const mid = L * 0.5
         toWorld(cand, mid, bend * 0.5, w)
         const candCX = w.x, candCZ = w.z
-        if (!clearOfExistingCaverns(existing, candCX, candCZ, clearRadius, data.size)) continue
+        if (!clearOfCaves(data, existing, candCX, candCZ, clearRadius, 40)) continue
 
         // Verify solid rock overburden across the full interior ridge and over any cathedral chamber.
         let ok = true
