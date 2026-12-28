@@ -79,8 +79,8 @@ in the command of a job that compares with an old picture. Held by `tests/tidy.s
 home folder when what it leads to is ours, and reads scripts and lists there as before, by either path. A `../` in a script there leads to that disk,
 where everything that stayed at home has a link too. The runner's own folders may lie there as well. They go together, because packages are clones, and
 those work only within one disk: `mira`, `mira-nm`, `mira-builds` and `mira-wt.noindex` at the very least. Each keeps its name there, and
-`nexus-queue.py space disk <folder>` says which folder on that disk is ours: the cleaning removes nothing behind a link that leads anywhere else. The disk that counts for `space` is the one
-with the queue. A job's checkout has its real path, because a tool of ours that is called through a link does nothing and says nothing. Held by
+`nexus-queue.py space disk <folder>` says which folder on that disk is ours: the cleaning removes nothing behind a link that leads anywhere else. For `space` both disks count, the one
+with the queue and the one with our home folder. A job's checkout has its real path, because a tool of ours that is called through a link does nothing and says nothing. Held by
 `tests/moved.sh` and `tests/scratch.sh`.
 
 **What nobody used for two days goes** (the owner, 27 December 2026, when 30 GiB of it lay on Nexus and nothing would ever have removed it). That is all in

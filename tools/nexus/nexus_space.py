@@ -89,12 +89,13 @@ def lies(name):
     return real if real.is_dir() and real in [home / name for home in homes()] else None
 
 
-def queue_is_there(moving=False):
+def queue_is_there(own=None):
     """An error when the queue is no folder, or not where it has to be. Once `space disk` has named a disk of our own it lies there, and ~/mira-queue
-    leads to it. When that link is gone or leads elsewhere, a new and empty queue in our home folder would take jobs on the wrong disk."""
+    leads to it. When that link is gone or leads elsewhere, a new and empty queue in our home folder would take jobs on the wrong disk. `own` is the
+    disk that somebody is about to name."""
     os.scandir(ROOT).close()
-    own = settings().get('own_disk')
-    if own and not moving and os.path.realpath(ROOT) != os.path.join(own, ROOT.name):
+    own = own or settings().get('own_disk')
+    if own and os.path.realpath(ROOT) != os.path.join(own, ROOT.name):
         raise OSError(f'it is {os.path.realpath(ROOT)}, and it has to lie in {own}')
 
 
@@ -150,7 +151,14 @@ def held():
         said = json.loads(HOLD.read_text())
     except FileNotFoundError:
         return {}
+    if not (isinstance(said, dict) and all(isinstance(said.get(k), str) and said[k] for k in ('id', 'word')) and math.isfinite(said['until'])):
+        raise ValueError(f'{HOLD} is not what `space hold` writes')
     return said if time.time() < said['until'] else {}
+
+
+def way_past(why, jid='<job id>'):
+    """What lets one job start although `why` stops the others. For a hold by hand that is not the word that goes past a short disk as well."""
+    return f"space quiet {jid} {held().get('id', '<hold id>')}" if why.startswith(HELD) else f'space pass {jid} <whose word>'
 
 
 def hold(what, said):
@@ -330,7 +338,7 @@ def show(running=()):
 
 
 def main(args, running=()):
-    """Everything but `pass` and `quiet`, which are about a job and so the queue's."""
+    """Everything but `pass` and `quiet`, which are about a job and so the queue's. `disk` comes here before the queue has made a folder."""
     if not args:
         return show(running)
     if args[0] == 'tell' and len(args) == 2 and len(args[1]) >= 8:
@@ -340,8 +348,10 @@ def main(args, running=()):
         own = os.path.realpath(args[1])
         if not os.path.isdir(own) or os.stat(own).st_uid != os.getuid():
             raise SystemExit(f'{args[1]} is no folder of ours, so nothing was changed')
-        if os.path.realpath(ROOT) != os.path.join(own, ROOT.name):
-            raise SystemExit(f'nothing was changed: the queue is {os.path.realpath(ROOT)}. Move it to {own}/{ROOT.name} first and leave a link to it')
+        try:
+            queue_is_there(own)
+        except OSError as e:
+            raise SystemExit(f'nothing was changed: {ROOT} has to be the queue in {own} already ({e}). Move it to {own}/{ROOT.name} first and leave a link')
         change({'own_disk': own})
         return show(running)
     if args[0] == 'open' and len(args) == 2:

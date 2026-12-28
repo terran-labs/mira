@@ -728,7 +728,7 @@ def show():
         pass
     disk = nexus_space.stops([slot_kind(j) for j in jobs(RUNNING) if 'type' in j])
     if disk:
-        print(f'no job starts in any lane without a `space pass`: {disk}. Say `space` for more')
+        print(f'no job starts in any lane without `{nexus_space.way_past(disk)}`: {disk}. Say `space` for more')
     try:
         nexus_keep.kept()
     except (OSError, ValueError, KeyError) as e:
@@ -1310,7 +1310,7 @@ def passes(by):
 def by_hand(by):
     """The words after it: what somebody can let through for one job while `by` holds the line (may_pass)."""
     some = [f"a release's suite named with `release`, once it has waited {RELEASE_WAITS_S / 60:.0f} minutes"] if 'cores' in by or 'load' in by else []
-    some += ['a job with a `space pass`'] if 'space' in by else []
+    some += ['a job with a `space pass`, or with a `space quiet` for this hold by hand'] if 'space' in by else []
     return f". Let through by hand, each past its own limit: {' and '.join(some)}" if some else ''
 
 
@@ -1360,7 +1360,7 @@ def say_release_waits(jid):
     why = short or why or f"{order.index(jid) if jid in order else 0} jobs go before it and {len([j for j in jobs(RUNNING) if 'type' in j])} are running"
     print(f"NEXUS RELEASE WAITS {jid} has not started after {RELEASE_WAITS_S / 60:.0f} minutes: {why}.\n"
           'It keeps its place in the line. '
-          + (f'No name helps against that. On the coordinator\'s word: python3 ~/mira-runner/nexus-queue.py space pass {jid} <whose word>' if short else
+          + (f'No name helps against that. On the coordinator\'s word: python3 ~/mira-runner/nexus-queue.py {nexus_space.way_past(short, jid)}' if short else
              'It was named and should have started: see that a worker runs and that no other suite does (list).' if job.get('release') else
              f'If a release needs it now, its operator names it and it starts within seconds:\n  python3 ~/mira-runner/nexus-queue.py release {jid}'))
     sys.exit(3)
@@ -1710,9 +1710,11 @@ def work(hours, memory):
 
 
 what, rest = (sys.argv[1] if len(sys.argv) > 1 else ''), sys.argv[2:]
+if what == 'space' and rest[:1] == ['disk']:  # it looks where the queue is itself, and makes nothing there
+    sys.exit(nexus_space.main(rest))
 try:  # A machine that never had a queue gets one here. One whose queue lies on a disk of our own does not get a second one when the way to it is lost.
     if os.path.lexists(ROOT) or nexus_space.settings().get('own_disk'):
-        nexus_space.queue_is_there(moving=what == 'space' and rest[:1] == ['disk'])
+        nexus_space.queue_is_there()
 except (OSError, ValueError, TypeError) as e:
     sys.exit(f'NEXUS QUEUE LOST: {ROOT} cannot be taken for the queue ({type(e).__name__} {e}). Nothing was made and nothing was changed. Mend the link, or the disk')
 for folder in (WAITING, RUNNING, DONE, RESULTS):
