@@ -9,6 +9,7 @@
  *  - Hanging stone clears the higher of the planned floor and the driven ground.
  *  - Check every vertex, including the roof seams, before accepting a formation.
  */
+import { drain } from '../../../../core/sliced'
 import { rng } from '../../noise'
 import type { HeightSampler } from '../../sampler'
 import type { CavernRockMesh } from '../cavernVolume'
@@ -308,14 +309,20 @@ function emitDrip(
   return fitHangingStone(c, bd.pos, startFloat, ground, i => i < free ? bd.pos[i + 1] : centre.y)
 }
 
-export function buildSpeleothems(
+export function buildSpeleothems(...args: Parameters<typeof speleothemSteps>): number {
+  return drain(speleothemSteps(...args))
+}
+
+/** `buildSpeleothems`, one stone at a time: a hall full of them held a frame of play for 10 ms on a fast computer (#1477). */
+export function* speleothemSteps(
   bd: WonderBuilder, c: CavernPlacement, sites: readonly SpeleothemSite[],
   pal: BiomeWonderPalette, lod: WonderLod, rock?: CavernRockMesh, ground?: HeightSampler,
-): number {
+): Generator<void, number> {
   if (!rock || !ground || !sites.length) return 0
   const sample = rockSampler(rock)
   let built = 0
   for (let i = 0; i < sites.length; i += lod === 2 ? 2 : 1) {
+    yield
     const cp = bd.checkpoint()
     const start = bd.roots.length
     if (!emitDrip(bd, sites[i], pal, lod, sample, c, ground)) {

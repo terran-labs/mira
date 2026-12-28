@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { drain } from '../../../core/sliced'
 import type { Ground } from '../../creatures/worldFauna/sculpt'
 
 export const V = THREE.Vector3
@@ -52,11 +53,15 @@ class Surface {
     }
   }
 
-  geometry() {
+  geometry() { return drain(this.geometrySteps()) }
+
+  /** Its normals take as long as the rest: between the two a frame of play may end (#1477). */
+  *geometrySteps(): Generator<void, THREE.BufferGeometry> {
     const g = new THREE.BufferGeometry()
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.positions, 3))
     g.setAttribute(this.wool ? 'uv' : 'color', new THREE.Float32BufferAttribute(this.data, this.wool ? 2 : 3))
     g.setIndex(this.indices)
+    yield
     g.computeVertexNormals()
     return g
   }

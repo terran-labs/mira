@@ -565,6 +565,7 @@ export class ProceduralTerrain implements Terrain {
     }
     const context: WorldFaunaContext = {
       interiorVisible: placement => this.caverns.interiorVisible(placement),
+      cavesAtWork: () => this.caverns.atWork,
       data,
       game: this.game,
       sampler: ground,
@@ -1125,6 +1126,7 @@ export class ProceduralTerrain implements Terrain {
     this.caverns.holdFarFlush = () => this.warmUpComing()
     // The room has placed the player before the covered preparation begins (Shell.waitForEntryWorld).
     this.caverns.landing = () => this.seam?.player.body.translation() ?? null
+    this.caverns.settled = () => game.landingSettled
     // Nothing is asked for during the fall, behind a cover or while a photograph or a new level is being made (#1130).
     this.caverns.warmBehind = () => {
       const player = this.seam?.player

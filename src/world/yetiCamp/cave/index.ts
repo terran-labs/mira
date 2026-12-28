@@ -21,6 +21,9 @@ import { createCampFire, hearthSteps } from '../fire'
 import { createChimneyPlume } from './chimneyPlume'
 import { interiorVillageSteps } from './village'
 
+/** Metres from the eye within which the village is drawn on this machine. */
+export const caveVillageReach = (mobile: boolean): number => (mobile ? 480 : 850) * faunaRange.value
+
 export interface YetiCaveVillageHandle {
   readonly root: THREE.Group
   mount(): void
@@ -103,9 +106,7 @@ function* buildVillage(
       placed = true
     }
     const distance = Math.hypot(x - eye.x, hearthBaseY - eye.y, z - eye.z)
-    const reach = faunaRange.value
-    const maxDist = (mobile ? 480 : 850) * reach
-    const visible = residentsOn.value > 0 && (distance < 150 || distance < maxDist)
+    const visible = residentsOn.value > 0 && (distance < 150 || distance < caveVillageReach(mobile))
     if (!visible) {
       if (root.visible) {
         root.visible = false
