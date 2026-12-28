@@ -1492,7 +1492,7 @@ export function createEnvironment(
       if (!snowLineParam) snowLineParam = params.get('terrain.snowLine')
       const summit = Math.max(1, terrainShade.maxCeiling)
       const cold = freezingAir(Number(snowLineParam?.value ?? 2), game.camera.position.y / summit)
-      // Cirrus is ice cloud: it rings the sun on any world with air, cold or not, when a Sun Dog window is active (#671).
+      // Cirrus is ice cloud, but only a cold world has a Sun Dog window for it to ring the sun in (#671, #1467).
       const cirrusIce = air > 0 && volumetricClouds && postCloudLook.value > 0 && clouds.coverage > 0 && clouds.density > 0
         ? Math.min(1, strataFor(lookIdx, air).cirrus * postCloudCirrus.value * Math.min(1, marchSetting(postClouds)))
         : 0
