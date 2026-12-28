@@ -63,7 +63,7 @@ import { slabObstacles } from '../creatures/drylandFauna/lizards/slab'
 import { monumentForceAt } from './monumentLayout'
 import { Monument } from './MonumentSystem'
 import { type BaseDisc, spaceBaseOverhangs, spaceBaseSolids, spaceBaseSteerSolids, spaceBaseTop } from '../architecture/baseFootprint'
-import { SpaceBaseSystem, type BaseArrivalCue } from '../architecture/SpaceBaseSystem'
+import { SpaceBaseSystem, type BaseArrivalCue, type Occupant } from '../architecture/SpaceBaseSystem'
 import { builtSolidAt } from '../../build/builtSolid'
 import { builtPassage, type Passage } from '../../build/builtPassage'
 import type { SpaceBasePlacement } from '../architecture/spaceBaseLayout'
@@ -772,6 +772,7 @@ export class ProceduralTerrain implements Terrain {
   private staticObstacleVer = -1
   /** What players built here, for bots to go round, and who asked to hear when that changes. */
   private playerBases: readonly SpaceBasePlacement[] = []
+  private builtHeard: readonly SpaceBasePlacement[] | undefined
   private readonly builtListeners = new Set<() => void>()
   private staticObstacleArches = false
   private staticObstacleArchs = false
@@ -1018,7 +1019,7 @@ export class ProceduralTerrain implements Terrain {
       },
       // Before each physics step, and before the vehicles' own steps: carry things across
       // the seam and keep the ground under them.
-      fixedUpdate: dt => { this.keepSeam(dt); this.syncIce() },
+      fixedUpdate: dt => { this.keepSeam(dt); this.syncIce(); this.followBuilt() },
       // Until something calls afterCamera() itself, do the camera-dependent work here.
       update: dt => {
         if (!isCoveredIdle()) this.clip?.field.ensureCavityBuilt()
@@ -4496,12 +4497,20 @@ export class ProceduralTerrain implements Terrain {
   }
   groundMovedNear(x: number, z: number, reach: number): boolean { return this.movedNow?.touches(x, z, reach) ?? true }
   /** Bases the player built in this world, drawn and collided by the world's base system (#542). */
-  setPlayerBases(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue): void {
-    this.spaceBases.setPlayerBases(placements, arrive)
-    // Build mode hands over the same placements again after every change that touched none of them.
-    const before = this.playerBases
-    if (placements.length === before.length && placements.every((p, i) => p === before[i])) return
-    this.playerBases = [...placements]
+  setPlayerBases(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue, occupants?: () => readonly Occupant[]): void {
+    this.spaceBases.setPlayerBases(placements, arrive, occupants)
+    this.followBuilt()
+  }
+  /** True while a change of the bases waits for a vehicle to drive clear of it (#1507). */
+  basesWait(): boolean { return this.spaceBases.waits }
+  /** Tells everybody who goes round the bases which of them stand: at once, or later when one had to wait for a vehicle. */
+  private followBuilt(): void {
+    const now = this.spaceBases.built, before = this.playerBases
+    // The same list until one of them changes: build mode hands them over again after every change that touched none.
+    if (now === this.builtHeard) return
+    this.builtHeard = now
+    if (now.length === before.length && now.every((p, i) => p === before[i])) return
+    this.playerBases = [...now]
     piecesChanged(this.wrapSize)
     this.staticObstacleVer = -1
     for (const listener of this.builtListeners) listener()

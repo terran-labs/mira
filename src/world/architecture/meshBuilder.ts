@@ -2683,6 +2683,11 @@ export function translateSpaceBaseCollider(
   for (const other of companions.get(surface) ?? []) if (other.isValid()) other.setTranslation(position)
 }
 
+/** Keep a base's solids for asking about, out of everybody's way. */
+export function sleepSpaceBaseCollider(surface: RAPIER.Collider): void {
+  for (const c of [surface, ...companions.get(surface) ?? []]) if (c.isValid()) c.setEnabled(false)
+}
+
 /** Remove every solid of the base; the road's handle is the base's identity. */
 export function removeSpaceBaseCollider(world: RAPIER.World, surface: RAPIER.Collider): void {
   for (const other of companions.get(surface) ?? []) if (other.isValid()) world.removeCollider(other, true)

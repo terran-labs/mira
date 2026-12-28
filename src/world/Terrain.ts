@@ -8,7 +8,7 @@
  * so every player in a room generates the identical world locally and nothing is downloaded.
  */
 import type { SpaceBasePlacement } from './architecture/spaceBaseLayout'
-import type { BaseArrivalCue } from './architecture/SpaceBaseSystem'
+import type { BaseArrivalCue, Occupant } from './architecture/SpaceBaseSystem'
 import type { Passage } from '../build/builtPassage'
 import * as THREE from 'three/webgpu'
 import type { BaseMap } from './architecture/baseMap'
@@ -374,7 +374,9 @@ export interface Terrain {
   onRegenerate?(listener: () => void | Iterable<undefined>, picture?: boolean): () => void
   /** Build mode (#542): the architectural look, and the bases a player built in this world. */
   baseLook?(): number
-  setPlayerBases?(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue): void
+  /** `occupants`: the vehicles no change of a base may come down on. One that would waits until they have driven clear (#1507). */
+  setPlayerBases?(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue, occupants?: () => readonly Occupant[]): void
+  basesWait?(): boolean
   /** Whether a vehicle with its body centre here, `rest` above its wheels, is in the solid parts of what players built (#542, builtSolid.ts). */
   builtSolidAt?(x: number, y: number, z: number, rest: number): boolean
   /** Floors and walls of everything built here, for finding a way past it; null where nothing stands. */

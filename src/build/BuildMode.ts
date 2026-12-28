@@ -94,6 +94,8 @@ export interface BuildHost {
   touch(): boolean
   /** `arrive` marks the piece the player has just placed, so only it builds itself in. */
   setPlayerBases(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue): void
+  /** True while a change of those waits, because a column would come down on a vehicle (SpaceBaseSystem). */
+  basesWait?(): boolean
   setPreview(placement: SpaceBasePlacement | null): void
   movePreview(x: number, y: number, z: number, yaw: number): void
   onWorldRebuilt(listener: () => void): () => void
@@ -1274,7 +1276,11 @@ export class BuildMode {
   /** Lets waiting pieces in as their ground clears, and says in the card what they wait for. */
   private watchHeld(): void {
     // Ten times a second is soon enough: somebody who parks on a deck may stay there all evening.
-    if (!this.held.size && !this.kept.length || performance.now() - this.heldAt < 100) return
+    if (!this.held.size && !this.kept.length) {
+      if (this.opened && this.host.basesWait?.()) this.refuse('A column would come down on a vehicle. The change goes through once it has driven off.')
+      return
+    }
+    if (performance.now() - this.heldAt < 100) return
     this.heldAt = performance.now()
     const now = this.waiting(), keep = this.keeping()
     if ([...this.held].some(id => !now.has(id)) || this.kept.some(p => !keep.includes(p))) this.apply()
