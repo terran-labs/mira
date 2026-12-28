@@ -26,6 +26,7 @@ import { materials } from '../../src/world/creatures/worldFauna/sculpt'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { buildPenguin, buildSeal, type FoxPose, type IceBuilder } from '../../src/world/creatures/iceFauna/models'
 import { iceSkin } from '../../src/world/creatures/iceFauna/skin'
+import { FoxPassage } from '../../src/world/creatures/iceFauna/foxPassage'
 import { crossingPenguinAt, planLeadCrossings, type LeadCrossing } from '../../src/world/creatures/iceFauna/leadPenguins'
 import { FOXES, PENGUIN_FILES, PENGUIN_FILE_MOST, PENGUIN_WALK, SEALS, planIce, type IcePlan, type IceWorld } from '../../src/world/creatures/iceFauna/plan'
 import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, penguinAt, sealAt, type IceBody } from '../../src/world/creatures/iceFauna/pose'
@@ -109,6 +110,53 @@ function animal<P>(build: IceBuilder<P>, pose: P) {
 
 const angle = (a: THREE.Quaternion, b: THREE.Quaternion) => a.angleTo(b)
 const flat: IceWorld = { seed: 1, size: 2048, ground: () => 0, ice: 0 }
+
+// Parking on a landing used to put both foxes in the chassis. A visitor
+// arriving during the detour must see the same tracks and the same dive.
+it('walks round the wheels, plants each step and commits to a clear leap before takeoff', () => {
+  const { plan } = iceOf(526290)
+  const round = plan.foxes[0], file = plan.files[round.file]
+  const start = file.walkUp + file.dither + file.cascade + file.walkBack - file.offset
+  const body = newBody(), pose = newFoxPose()
+  let landing = start
+  do {
+    landing += .1
+    foxAt(round,file,0,flat,landing,body,pose)
+  } while (body.act !== 'dig' && landing < start + file.period)
+  expect(body.act).toBe('dig')
+  const car = { id: 3, x: body.x, z: body.z, y: .4, beam: 1, long: 2, radius: 2, heading: 0 }
+  const by = new FoxPassage(), leaving = new FoxPassage()
+  const other = newBody(), look = newFoxPose()
+  let lifted = false, landed = false, closest = Infinity, longest = 0, slip = 0
+  for (let t=start; t<landing+round.stay+round.trot; t+=1/30) {
+    const x = body.x, z = body.z, act = body.act, stride = pose.stride
+    by.update(round,file,flat,[car])
+    by.sample(file,0,flat,t,body,pose)
+    const d = Math.hypot(body.x-x,body.z-z)
+    if (t > start) longest = Math.max(longest,d)
+    if (t > start && act === 'trot' && body.act === 'trot') slip = Math.max(slip,Math.abs(d-(pose.stride-stride)*.55))
+    closest = Math.min(closest, Math.hypot(Math.max(0, Math.abs(body.x-car.x)-car.beam),
+      Math.max(0, Math.abs(body.z-car.z)-car.long)))
+    leaving.update(round,file,flat,lifted ? [] : [car])
+    leaving.sample(file,0,flat,t,other,look)
+    if (body.act === 'leap' || body.act === 'dig') {
+      expect(other).toEqual(body)
+      lifted = true
+      landed ||= body.act === 'dig'
+    }
+    if (body.act !== act) {
+      const late = new FoxPassage()
+      late.update(round,file,flat,[{...car,x:car.x+flat.size}])
+      late.sample(file,0,flat,t,other,look)
+      expect(other).toEqual(body)
+      expect(look).toEqual(pose)
+    }
+  }
+  expect(landed).toBe(true)
+  expect(closest).toBeGreaterThan(.45)
+  expect(longest).toBeLessThan(.5)
+  expect(slip).toBeLessThan(.005)
+})
 
 function crossing(members: LeadCrossing['members']): LeadCrossing {
   return {

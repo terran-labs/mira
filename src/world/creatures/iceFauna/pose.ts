@@ -341,13 +341,15 @@ const DUG = .05
 /** How long it takes to push itself out again and onto its feet, seconds. */
 export const FOX_OUT = .55
 /** How far a fox leaps on along its way, metres. It goes on from where it comes down. */
-const LEAP = 2.2
+export const LEAP = 2.2
+export const FOX_SIDE = .95
 /** At which stops the pair plays. At the others it hunts, but for the last. */
-const plays = (stop: number) => stop % 3 === 1
+export const plays = (stop: number) => stop % 3 === 1
 /** All its ways have the same time. On a short one it stays at its stop longer rather than go slower than this, metres a second. */
 const FOX_SLOWEST = 1
 /** The chase, one lap: seconds, how many of them it takes to get up to speed, metres from the middle, and over how much of the lap it gets out there. */
-const CHASE = 5.5, QUICKEN = .9, WIDE = 2.2, OUT = 2
+export const WIDE = 2.2
+const CHASE = 5.5, QUICKEN = .9, OUT = 2
 /** How far round a fox is after `q` seconds, radians, and how far from the middle it is there when it began at `own`. */
 const lapAt = (q: number): number => {
   const run = (q: number) => { const u = clamp01(q / QUICKEN); return QUICKEN * u ** 3 * (1 - u / 2) + Math.max(0, q - QUICKEN) }
@@ -374,7 +376,7 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
   pose.headYaw = 0; pose.headPitch = 0; pose.headRoll = 0
   pose.tailLift = 0; pose.tailSway = 0.2 * Math.sin(t * 1.1 + which)
   body.roll = 0; body.pitch = 0
-  const side = which ? .95 : -.95
+  const side = which ? FOX_SIDE : -FOX_SIDE
   // The two keep a fixed sideways spacing across the file's slide line, so neither ever jumps sideways
   // when the route turns a corner (an offset off the route's own heading snaps at every corner).
   const ox = -file.down[1] * side, oz = file.down[0] * side
@@ -382,12 +384,14 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
     // Trailing the file home, at the last penguin's pace, ears forward.
     const raw = file.back.length - round.keep - (file.walkBack - v) * PENGUIN_WALK
     const dist = Math.max(-round.lookout, raw)
-    routeAt(file.back, Math.max(0, dist), at)
-    const turn = ease((dist + round.lookout) / round.lookout)
-    body.x = at.x + ox - file.down[0] * Math.min(0, dist)
-    body.z = at.z + oz - file.down[1] * Math.min(0, dist)
+    const trail = round.trail
+    const walk = trail ? trail.length * (dist + round.lookout) / (file.back.length - round.keep + round.lookout) : dist
+    routeAt(trail ?? file.back, Math.max(0, walk), at)
+    const turn = trail ? ease(v) : ease((dist + round.lookout) / round.lookout)
+    body.x = at.x + ox - file.down[0] * (trail ? 0 : Math.min(0, dist))
+    body.z = at.z + oz - file.down[1] * (trail ? 0 : Math.min(0, dist))
     body.y = world.ground(body.x, body.z)
-    const along = dist > .42 ? track(file, file.up.length + file.slide.length + dist, spotA) : yawOf(at.hx, at.hz)
+    const along = !trail && dist > .42 ? track(file, file.up.length + file.slide.length + dist, spotA) : yawOf(at.hx, at.hz)
     body.yaw = turnTo(yawOf(-file.down[0], -file.down[1]), along, turn)
     if (v > file.walkBack - 1) {
       routeAt(round.route, 0, at)
@@ -396,7 +400,7 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
     body.pitch = 0.6 * slopePitch(world, body.x, body.z, Math.cos(body.yaw), -Math.sin(body.yaw))
     const moving = raw > -round.lookout ? 1 : 0
     pose.gait = 0.25 * moving
-    pose.stride = dist / 0.4
+    pose.stride = walk / 0.4
     pose.ears = 0.9
     pose.crouch = 0.15
     pose.headPitch = 0.1

@@ -118,6 +118,8 @@ export interface SealMember {
 }
 
 export interface FoxRound {
+  /** When a car blocks the file, the foxes have their own walk back from the lookout. */
+  trail?: IceRoute
   /** The penguin file the pair follows home at a polite distance, by index into `files`. */
   file: number
   /**
