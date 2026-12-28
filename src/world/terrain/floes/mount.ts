@@ -13,6 +13,7 @@ import {
 import { FarGroup } from '../../../core/farGroup'
 import type { Game, System } from '../../../core/Game'
 import { drain, type SliceStep } from '../../../core/sliced'
+import { lowestHeight } from '../../curve'
 import { waterTime } from '../../water/seaWaves'
 import { seaLevel } from '../../seaLevel'
 import { seaLeadRevision } from '../seaIce'
@@ -254,7 +255,10 @@ export function mountFloes(game: Game, hooks: FloeGameHooks, start?: FloeStart):
   }, game.world, start?.builds)
   active = floes
   // No slab in sight from the landing and none near it: the entry asks for their shader last (#1477). They are solid all the while.
-  const far = new FarGroup('Ice floes', () => floes.precompileMeshes(), eye => floes.awayFrom(eye), eye => floes.drawnFrom(eye))
+  const far = new FarGroup('Ice floes', () => floes.precompileMeshes(), eye => floes.awayFrom(eye), eye => {
+    const ground = hooks.data()?.heights
+    return floes.drawnFrom(eye, ground ? lowestHeight(ground) : 0)
+  })
   /** The slabs for a covered preparation: all of them on a world with open water, none on any other. */
   const prepare = (): Iterable<THREE.Mesh> => {
     prepared = !!hooks.leads()?.count

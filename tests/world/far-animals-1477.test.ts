@@ -10,7 +10,7 @@ import { createGlacialResidents } from '../../src/world/creatures/glacialFauna'
 import { createIceFauna } from '../../src/world/creatures/iceFauna'
 import { atBank } from '../../src/world/creatures/obsidianFauna/fireBirds'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
-import { updateCurve } from '../../src/world/curve'
+import { lowestHeight, setWorldLowest, updateCurve } from '../../src/world/curve'
 import { applyPlanet } from '../../src/world/planets'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
@@ -70,6 +70,7 @@ afterEach(() => {
   vi.restoreAllMocks()
   setDayClock(() => Date.now() / 1000)
   setSeaLeads(false, () => Infinity, null)
+  setWorldLowest(0)
   applyPlanet('volcanic', 1)
   snapSeaLevel()
 })
@@ -121,13 +122,21 @@ it('leaves the ice floes for later only where the planet hides every one of them
   try {
     expect([...system.precompileMeshes!()].length).toBeGreaterThan(0)
     const slab = floes.arrival()!, home = { x: slab.x, y: slab.y + 3, z: slab.z }
-    // What the entry is told about a landing is what a frame there draws, from a driver's seat and from the air.
-    const said = new Set<boolean>()
-    for (const above of [3, 60]) for (let i = 0; i < 256; i++) {
+    // What the entry is told about a landing: never hidden when a frame there draws one, from a driver's seat and from the
+    // air, and in a driver's seat exactly what that frame draws.
+    const said = new Set<boolean>(), lowest = lowestHeight(data.heights)
+    setWorldLowest(lowest)
+    for (const above of [3, 60, 300]) for (let i = 0; i < 256; i++) {
       const at = { x: (i % 16 / 16 - .5) * data.size, y: home.y + above, z: (Math.floor(i / 16) / 16 - .5) * data.size }
       standAt(at)
-      expect(floes.drawnFrom(at), `${at.x}, ${at.y}, ${at.z}`).toBe(shown())
-      said.add(shown())
+      const told = floes.drawnFrom(at, lowest), where = `${at.x}, ${at.y}, ${at.z}`
+      if (above === 3) { expect(told, where).toBe(shown()); said.add(told) } else if (shown()) expect(told, where).toBe(true)
+      // The same answer when the last frame showed another planet, half as large and with no ground below 0: a change of world.
+      updateCurve(camera.position, data.size / 2)
+      setWorldLowest(0)
+      expect(floes.drawnFrom(at, lowest), `${where}, after a smaller planet`).toBe(told)
+      expect(group('Ice floes').unseenFrom([at]) && told, where).toBe(false)
+      setWorldLowest(lowest)
     }
     expect(said.size, 'some places see slabs and some do not').toBe(2)
     standAt(home)

@@ -864,14 +864,15 @@ export class Floes {
     return least
   }
 
-  /** Whether `update` would draw any slab for a camera at that place: the horizon alone hides them, at every graphics level. */
-  drawnFrom(eye: { readonly x: number; readonly y: number; readonly z: number }): boolean {
+  /** Whether `update` would draw any slab for a camera at that place, in this plan's world: the horizon alone hides them, at
+   * every graphics level. `lowest` is the lowestHeight of the world's ground. */
+  drawnFrom(eye: { readonly x: number; readonly y: number; readonly z: number }, lowest: number): boolean {
     this.sync()
     const plan = this.plan, t = this.now()
     for (let i = 0; i < plan.count; i++) {
       this.poseAt(i, t, _pose)
       const x = eye.x + wrapDelta(_pose.x - eye.x, plan.size), z = eye.z + wrapDelta(_pose.z - eye.z, plan.size)
-      if (!overHorizonFrom(eye, x, z, plan.radius[i], floeMiddleY(plan, this.rideAt(i, t), i) + 2)) return true
+      if (!overHorizonFrom(eye, plan.size, lowest, x, z, plan.radius[i], floeMiddleY(plan, this.rideAt(i, t), i) + 2)) return true
     }
     return false
   }
