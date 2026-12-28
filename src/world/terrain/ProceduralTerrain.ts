@@ -2478,7 +2478,8 @@ export class ProceduralTerrain implements Terrain {
       this.settleGround()
     }
     // A reshape of the same world is told apart from a rebuild: what it left alone stays (#542).
-    const reshaping = asked && old.seed === this.data.seed && old.size === this.data.size && sameValue(old.worldArch ?? null, this.data.worldArch ?? null)
+    // The settings are asked too: a host's other biome keeps the seed, and a guest still on the way in asks for it as for a stroke.
+    const reshaping = asked && old.seed === this.data.seed && old.size === this.data.size && sameValue(old.settings, this.data.settings) && sameValue(old.worldArch ?? null, this.data.worldArch ?? null)
     // Its plants stand where they are until `standingSteps` comes to them, and are not begun anew on the way there.
     if (!reshaping || !this.fireFlora) {
       this.fireFlora?.dispose()
