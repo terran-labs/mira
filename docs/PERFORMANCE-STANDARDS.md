@@ -565,7 +565,7 @@ that map as one sampled texture and no sampler, texel by texel, so the ground's 
 untouched (#1262). A desktop asks its adapter for 18 sampled textures instead of 17, and the map is
 compiled only where 18 were granted (`causticMapFits` in `src/core/textureBudget.ts`); a device granted
 16 or 17 keeps every sun cascade it had and uses the per-pixel form. `?textures=16` therefore turns the
-map off for a visit. The choice between the forms is a uniform in shaders that hold both, so a change
+map off for a visit, and `?causticMap=0` and `?causticMap=1` hold it off or ask for it at every level. The choice between the forms is a uniform in shaders that hold both, so a change
 of level builds nothing, and the map's own pipeline is built behind the entry cover. Held by
 `tests/water/caustics-optics-1469.test.ts`. Frame cost has not been measured on any device.
 

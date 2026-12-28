@@ -133,6 +133,8 @@ effect at once or after a reload). This table is written from the switch list in
 | `?tapPipes=0` | `0` | World shaders built at the tap: Never keep or hand over shader requests: every entry builds its shaders after the flight down. | after a reload |
 | `?ddgi=0` | `0` | Outdoor GI (DDGI): Disable 2-cascade toroidal DDGI outdoor global illumination at every level (zero DDGI shader code compiled). | after a reload |
 | `?ddgi=1` | `1` | Outdoor GI (DDGI): Force 2-cascade toroidal DDGI outdoor global illumination on at every WebGPU level for this visit. | after a reload |
+| `?causticMap=0` | `0` | Traced caustic map: Keep the traced caustic map off at every level: the bed under water uses the per-pixel caustics every other device draws. | at once |
+| `?causticMap=1` | `1` | Traced caustic map: Ask for the traced caustic map at every level. It is still drawn only by a desktop on WebGPU that was granted the one extra texture it needs. | at once |
 | `?gridStep=2` | `2` | Heightfield grid step: Generate a 2 m physical heightfield, Rapier collider and terrain atlas (1025x1025 on a 2048 m world) for this visit. | after a reload |
 | `?gridStep=4` | `4` | Heightfield grid step: Force the standard 4 m physical heightfield (513x513 on a 2048 m world) for this visit. | after a reload |
 | `?ownNumbers=1` | `1` | Move numbers that many places of the ground's shader share to neighbouring ones, by a few parts in a million, so some phones build that shader sooner. | after a reload |
