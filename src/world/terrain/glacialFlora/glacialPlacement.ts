@@ -337,9 +337,11 @@ function* standSteps(sampler: HeightSampler, options: PlanOptions, groves: boole
   for (let cz = 0; cz < flowerCells; cz++) {
     if ((cz & 15) === 15) yield
     for (let cx = 0; cx < flowerCells; cx++) {
+      // 279 here and 0x72ff below start the flowers' dice. Any numbers would do for one meadow or another; these two leave
+      // the flowers round the Yetis' fires as they were, on eight worlds, when each cell got its own dice (#1383).
       const h = hash2(cx, cz, seed ^ 0x4c4f5455) // 'LOTU'
       const x = -half + (cx + 0.15 + 0.7 * unit(h)) * flowerSpacing
-      const z = -half + (cz + 0.15 + 0.7 * unit(hash2(cx, cz, seed + 61))) * flowerSpacing
+      const z = -half + (cz + 0.15 + 0.7 * unit(hash2(cx, cz, seed + 279))) * flowerSpacing
       if (x * x + z * z > reachSq) continue
 
       const colony = fbm(x * 0.0068 - 5.7, z * 0.0068 + 13.4, seed ^ 0x2468, 3)
@@ -364,7 +366,7 @@ function* standSteps(sampler: HeightSampler, options: PlanOptions, groves: boole
       const h2 = hash2(cx, cz, seed + 89)
       const scale = lerp(0.8, 1.38, unit(h2))
       if (within(built, x, z)) continue
-      const turn = hash2(cx, cz, seed ^ 0x7262), dice = rng(turn), inYard = within(yards, x, z)
+      const turn = hash2(cx, cz, seed ^ 0x72ff), dice = rng(turn), inYard = within(yards, x, z)
       const girth = scale * lerp(0.92, 1.12, dice())
       const yaw = dice() * Math.PI * 2
       const tint = lerp(0.92, 1.08, unit(hash2(cx, cz, seed + 107)))

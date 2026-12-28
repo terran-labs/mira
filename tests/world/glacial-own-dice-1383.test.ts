@@ -17,17 +17,20 @@ import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 it('keeps the flowers on low snow where they are when a clearing opens far away', () => {
   const data = generateTerrain(526290, settingsForRecipe(planetById('ice')!))
   sealSeam(data)
-  const sampler = new HeightSampler(data), phases = glacialFieldPhases(data.seed)
-  const plants = planGlacialFlora(sampler)
-  const flowers = plants.filter(p => p.kind !== 'bristlecone' && p.y < SEA_LEVEL + 7 && sampleGlacialField(p.x, p.z, data.size, phases) > .9)
-  // The northernmost flower on low snow: with one run of dice, all the others there came after it.
-  const spot = flowers.reduce((a, p) => p.z < a.z ? p : a)
-  data.caves = [...(data.caves ?? []), { x: spot.x, z: spot.z, clearRadius: 20 } as NonNullable<typeof data.caves>[number]]
+  const sampler = new HeightSampler(data), phases = glacialFieldPhases(data.seed), caves = data.caves ?? []
   const place = (p: PlacedGlacialPlant): string => `${p.kind} ${p.x} ${p.z}`
-  const after = new Set(planGlacialFlora(sampler).map(place))
-  expect(after.has(place(spot)), 'a flower in the clearing').toBe(false)
-  const far = flowers.filter(p => Math.hypot(wrapDelta(spot.x, p.x, data.size), wrapDelta(spot.z, p.z, data.size)) > 60)
-  expect(far.length).toBeGreaterThan(20)
-  // A world's plants are shared out among its groves, so one or two may still gain or lose their last flower.
-  expect(far.filter(p => after.has(place(p))).length / far.length).toBeGreaterThan(.9)
-}, 30_000)
+  const flowers = planGlacialFlora(sampler).filter(p => p.kind !== 'bristlecone' && p.y < SEA_LEVEL + 7 && sampleGlacialField(p.x, p.z, data.size, phases) > .9)
+  expect(flowers.length).toBeGreaterThan(30)
+  // Not every clearing shows it: with one run of dice some flowers have nothing after them. The worst one counts.
+  let worst = 1
+  for (let i = 0; i < flowers.length; i += 4) {
+    const spot = flowers[i]
+    data.caves = [...caves, { x: spot.x, z: spot.z, clearRadius: 20 } as typeof caves[number]]
+    const after = new Set(planGlacialFlora(sampler).map(place))
+    expect(after.has(place(spot)), 'a flower in the clearing').toBe(false)
+    const far = flowers.filter(p => Math.hypot(wrapDelta(spot.x, p.x, data.size), wrapDelta(spot.z, p.z, data.size)) > 60)
+    worst = Math.min(worst, far.filter(p => after.has(place(p))).length / far.length)
+  }
+  // The groves share out a world's plants, so one or two may still gain or lose their last flower.
+  expect(worst).toBeGreaterThan(.9)
+}, 60_000)
