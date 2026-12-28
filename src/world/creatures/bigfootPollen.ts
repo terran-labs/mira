@@ -6,6 +6,10 @@ import type { HomeDay } from './bigfootDay'
 
 type Height = (x:number,z:number)=>number
 export const grains=324
+const samples = 45, spacing = .64, steps = 23, stride = .135
+// Clear the whole possible patch once. Moving the reservation when the
+// survey finishes would make a floating branch disappear in sight.
+export const POLLEN_REACH = spacing*Math.sqrt(samples-1) + stride*steps
 
 /** Measure a wet patch beside the selected bank. A stream can be much
  * narrower than a lake. Find a centre in open water, then clip each ray
@@ -16,9 +20,9 @@ export function* pollenBed(site:BigfootHomeSite,ground:Height,water?:Height) {
   if(!p || !water) return
   const wet=(x:number,z:number)=>Math.abs(water(x,z)-p.y)<.032 && ground(x,z)<p.y-.035
   let score=0, cx=p.x, cz=p.z
-  for(let k=0;k<45;k++) {
+  for(let k=0;k<samples;k++) {
     if(k%3===0) yield
-    const a=k*2.39996, r=.64*Math.sqrt(k)
+    const a=k*2.39996, r=spacing*Math.sqrt(k)
     const x=p.x+r*Math.sin(a), z=p.z+r*Math.cos(a)
     if(!wet(x,z)) continue
     let free=0
@@ -35,9 +39,9 @@ export function* pollenBed(site:BigfootHomeSite,ground:Height,water?:Height) {
   for(let i=0;i<grains;i++) {
     if(i%12===0) yield
     const a=i*Math.PI*2/grains
-    for(let j=1;j<=23;j++) {
-      if(!wet(cx+.135*j*Math.cos(a),cz+.135*j*Math.sin(a))) break
-      radii[i]=.135*j
+    for(let j=1;j<=steps;j++) {
+      if(!wet(cx+stride*j*Math.cos(a),cz+stride*j*Math.sin(a))) break
+      radii[i]=stride*j
     }
   }
   return {x:cx-site.log.x,y:p.y-site.log.y+.017,z:cz-site.log.z,radii}

@@ -25,7 +25,7 @@ function stage(planet: 'alpine' | 'swamp') {
   const data = sharedTerrain(seed, currentTerrainSettings(), { sealed: true })
   const sampler = new HeightSampler(data)
   const scene = new Scene(), camera = new PerspectiveCamera(), systems: System[] = []
-  const game = { scene, camera, worldInView: false, isPaused: false,
+  const game = { scene, camera, worldInView: false, landingSettled: true, isPaused: false,
     add: (s: System) => systems.push(s), remove() {} }
   const ctx = { data, sampler, game: game as unknown as Game, liquidHeightAt: () => 0 }
   const group = (name: string) => systems.flatMap(s => [...s.farGroups?.() ?? []]).find(g => g.name === name)!
@@ -125,10 +125,17 @@ it('keeps a site found in play private until the hollow can be drawn', async () 
     expect(hollow.from([game.camera.position])).toBeLessThan(Number.MAX_VALUE)
     const finish = hold(hollow)
     game.worldInView = true
+    game.landingSettled = false
+    walker.update(.5)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(walker.trail).toBeUndefined()
+    game.landingSettled = true
     walker.update(1)
     await vi.waitFor(() => expect(walker.trail).toBeDefined(), { timeout: 6000 })
     const { log } = walker.walker!.day!.site
-    game.camera.position.set(log.x + 50, log.y, log.z)
+    game.camera.position.set(log.x + 90, log.y + 3, log.z)
+    game.camera.lookAt(log.x, log.y, log.z)
+    game.camera.updateMatrixWorld()
     const issue = vi.spyOn(diagnostics, 'recordEntryWarmIssue')
     walker.update(2)
     expect(issue).not.toHaveBeenCalled()
@@ -136,6 +143,14 @@ it('keeps a site found in play private until the hollow can be drawn', async () 
     expect(walker.house.obstacles).toBeUndefined()
     expect(walker.whereabouts('bigfoot-home', 2)).toBeUndefined()
     finish()
+    const day = walker.walker!.day!
+    await vi.waitFor(() => expect(walker.house.stage(day.site,day).done).toBe(true))
+    walker.update(2.5)
+    expect(walker.home).toBeUndefined()
+    expect(walker.house.obstacles).toBeUndefined()
+    expect(game.scene.getObjectByName('Redwood hollow')!.visible).toBe(false)
+    game.camera.lookAt(log.x + 180, log.y, log.z)
+    game.camera.updateMatrixWorld()
     walker.update(3)
     expect(walker.home?.log).toBe(log)
     expect(hollow.unseenFrom([log])).toBe(false)
