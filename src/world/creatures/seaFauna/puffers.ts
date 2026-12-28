@@ -1,7 +1,8 @@
 /** White-spotted pufferfish. Each works along one ridge of its sand circle,
  * glides to the next and comes a little closer to a visitor between strokes. */
 import * as THREE from 'three/webgpu'
-import { wrapCoord } from '../../../../shared/wrap'
+import { faunaRange } from '../../../../shared/faunaParams'
+import { wrapCoord, wrapDistance } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
 import type { WildlifeVisitor } from '../../wildlifeRegistry'
 import { memberOf, type Whereabouts } from '../meet'
@@ -254,5 +255,10 @@ export function* sandCircles(stage: CircleStage, sand = stage.coat.batch!) {
     return base
   }
 
-  return { update, visit, whereabouts, hide() { fish.forEach(hide) } }
+  function inRange(eye: THREE.Vector3, plan: TropicSeaPlan) {
+    return plan.puffers.dwellers.some(d =>
+      wrapDistance(eye.x, eye.z, d.x, d.z, plan.bed.size) <= PUFFER_FAR * faunaRange.value + 1)
+  }
+
+  return { update, visit, whereabouts, inRange, hide() { fish.forEach(hide) } }
 }

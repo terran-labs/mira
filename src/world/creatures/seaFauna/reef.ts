@@ -1,3 +1,4 @@
+import { recordStartupPhase } from '../../../core/diagnostics'
 import type { SliceStep } from '../../../core/sliced'
 import type { WorldPerson } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
@@ -17,6 +18,11 @@ export function* reef(stage: SeaStage, initial: TropicSeaPlan): Generator<SliceS
   const material = circleMaterial(stage.look)
   sand.standIn(stage.group, material, material, !stage.mobile, 1)
   const puffers = yield* sandCircles(stage, sand)
+  const { game } = stage
+  // Build the relief during covered CPU preparation as before. Only the
+  // pipeline can wait, and only with asynchronous compilation available.
+  let sandReady = game.backend !== 'webgpu' || !game.warmHiddenMeshes
+  let cancelWarm: (() => void) | undefined
   const company: WorldPerson[] = []
   let plan = initial, shown = NaN
   return {
@@ -32,7 +38,10 @@ export function* reef(stage: SeaStage, initial: TropicSeaPlan): Generator<SliceS
     sceneryTriangles: i => sand.triangles[i],
     *meshes() {
       yield* dwellers.meshes
-      yield* sand.warmMeshes(stage.game.camera)
+      // A link or a saved game can start right beside a circle. In that
+      // case prepare it with the rest of the reef before lifting the cover.
+      if (!cancelWarm && !game.worldInView && puffers.inRange(game.camera.position, plan)) sandReady = true
+      if (sandReady) yield* sand.warmMeshes(game.camera)
     },
     update(frame, current) {
       plan = current
@@ -44,7 +53,18 @@ export function* reef(stage: SeaStage, initial: TropicSeaPlan): Generator<SliceS
       // quiet approach from the shared hulls, once per driver.
       dwellers.update(shown, frame.dt, plan, frame.view, frame.bodies, company, frame.vehicles)
       puffers.update(frame, plan, company)
-      sand.sync()
+      if (!sandReady && !cancelWarm && game.worldInView && plan.puffers.dwellers.length) {
+        // Both stand-ins have the same material. Submit just one speck,
+        // without the shadow pass or the geometry of any of the nests.
+        const [sample] = sand.warmMeshes(game.camera)
+        sample.castShadow = false
+        const start = performance.now()
+        cancelWarm = game.warmHiddenMeshes([sample], () => {
+          sandReady = true
+          recordStartupPhase('puffer sand warmup', start)
+        })
+      }
+      if (sandReady) sand.sync()
     },
     visit(visit) {
       const t = Number.isFinite(shown) ? shown : dayNow()
@@ -55,6 +75,6 @@ export function* reef(stage: SeaStage, initial: TropicSeaPlan): Generator<SliceS
       return dwellers.whereabouts(animal, t, current) ?? puffers.whereabouts(animal, t, current)
     },
     hide() { dwellers.hide(); puffers.hide(); sand.sync() },
-    dispose() { dwellers.dispose(); sand.dispose(); material.dispose() },
+    dispose() { cancelWarm?.(); dwellers.dispose(); sand.dispose(); material.dispose() },
   }
 }

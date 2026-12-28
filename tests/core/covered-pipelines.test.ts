@@ -1,5 +1,6 @@
 import type { WebGPURenderer } from 'three/webgpu'
 import { expect, it, vi } from 'vitest'
+import { Game } from '../../src/core/Game'
 import { CoveredPipelines, registerCoveredComposite, registerCoveredPassNode } from '../../src/core/coveredPipelines'
 import { Group, Line2NodeMaterial, Mesh, Scene, WebGPUCoordinateSystem } from 'three/webgpu'
 import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
@@ -35,6 +36,49 @@ it('warms only the hidden mesh without losing a live frame or revealing siblings
   expect([court.visible, sibling.visible, drum.frustumCulled]).toEqual([false, true, true])
   expect(backend.draw).toBe(submit)
   expect(backend.createRenderPipeline).toBe(create)
+})
+
+it('shows late scenery only when every hidden pipeline is ready and its owner is still present', async () => {
+  const scene = new Scene(), a = new Mesh(), b = new Mesh()
+  scene.add(a, b)
+  a.visible = b.visible = false
+  const finish: (() => void)[] = []
+  const backend = {
+    device: {}, draw: vi.fn(),
+    createRenderPipeline(_object: object, pending: Promise<void>[] | null) {
+      pending!.push(new Promise<void>(resolve => finish.push(resolve)))
+    },
+  }
+  const game = Object.assign(Object.create(Game.prototype), {
+    scene, distantMeshes: new Map(), renderer: { backend, _nodes: { nodeFrame: { frameId: 0 } } },
+    postChain: { render() {
+      for (const object of [a, b]) if (object.visible) backend.createRenderPipeline({ scene, object }, null)
+    } },
+    pause() {}, systems: [], quality: { dispose() {} },
+  }) as Game
+  const draw = () => game['drawPresentedWorld'](16)
+  const settle = () => new Promise(resolve => setTimeout(resolve, 0))
+  const ready = vi.fn(), gone = vi.fn(), closed = vi.fn()
+  game.warmHiddenMeshes([a, b, a], ready)
+  const cancel = game.warmHiddenMeshes([b], gone)
+  draw()
+  draw()
+  expect(finish).toHaveLength(2)
+  cancel()
+  finish[1]()
+  await settle()
+  expect(ready).not.toHaveBeenCalled()
+  expect(gone).not.toHaveBeenCalled()
+  finish[0]()
+  await settle()
+  expect(ready).toHaveBeenCalledTimes(1)
+  game.warmHiddenMeshes([a], closed)
+  draw()
+  game.dispose()
+  finish[2]()
+  await settle()
+  expect(closed).not.toHaveBeenCalled()
+  expect(ready).toHaveBeenCalledTimes(1)
 })
 
 it('requires the selected material to submit geometry before reusing a vehicle look', () => {
