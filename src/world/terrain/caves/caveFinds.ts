@@ -593,6 +593,7 @@ export function findCount(c: CavernPlacement): number {
 /**
  * Plans a cave's finds: a few deliberate formations, each family in turn, on interior rock a driver
  * will see, apart from one another and clear of every lane, turning room and magma pool.
+ * They follow the corner numbers of the cave's mesh: any change to that mesh moves every find in the cave.
  */
 export function planCaveFinds(data: TerrainData, c: CavernPlacement, volume: CavernVolume): CaveFind[] {
   const palette = isSeaCavern(c) ? SEA_PALETTE : (PALETTES[data.settings.look] ?? PALETTES[0])

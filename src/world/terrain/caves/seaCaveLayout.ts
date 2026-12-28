@@ -76,8 +76,6 @@ export type SeaCavernKind = 'cavern' | 'through-tunnel'
  * fields so Surface Nets picks up varied geological mouth profiles automatically.
  */
 export interface SeaCavernPlacement extends CavernPlacement {
-  /** True for fully submerged submarine cliff/seamount caves (`groundBefore < sea - 2`). */
-  submerged?: boolean
   /** True for half-submerged coastal sea-cliff tide-grottos (`floor < sea < roof`). */
   coastalGrotto?: boolean
   /** Semantic role aligned with `#705` Phase 1 `CavernKind`. */

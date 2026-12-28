@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import type { Node } from 'three/webgpu'
 import { focusedLight, wetShare } from '../../src/world/water/projectedLight'
-import { bedZones } from '../../src/world/water/sediment'
+import { bedLies, bedZones } from '../../src/world/water/sediment'
 
 // Evaluate the shader expressions themselves on scalars. A second implementation of the
 // pattern would keep moving even if the live one stopped reading the clock.
@@ -40,4 +40,12 @@ it('lets silt settle in deep pools and exposes cobbles on scoured banks and bars
   expect(deep.silt).toBeGreaterThan(bar.silt)
   expect(deep.stone).toBeLessThan(bed(3, 0.5, 0).stone)
   expect(bar.stone).toBeLessThan(bed(0.3, 0, 0.4).stone)
+})
+
+it('keeps loose stones on a bank and off an upright wall, where they smeared into stripes (#1383)', () => {
+  const lies = (slope: number, rock: number) => Number(bedLies(scalar(slope), scalar(rock)))
+  expect(lies(0, 1)).toBe(1)
+  expect(lies(0.23, 1)).toBe(1) // 40 degrees, about as steep as loose stone lies
+  expect(lies(1, 1)).toBe(0)
+  expect(lies(0.6, 0)).toBe(1) // no rock to show there: lawn stood green under the water
 })

@@ -88,7 +88,7 @@ export function cavernSunShare(data: TerrainData, c: CavernPlacement, sun: { x: 
     for (let d = STEP; d <= REACH; d += STEP) {
       const x = x0 + dx * d, y = y0 + dy * d, z = z0 + dz * d
       const ground = cavernRoofAt(data, c, x, z)
-      // Clear of the hill and its collar: nothing above can shade it.
+      // Clear of the hill: nothing above can shade it.
       if (y > ground + 6) return true
       toLocal(c, x, z, _l)
       if (hasSkylightAt(c, _l.s, _l.t, x, z, data.size)) continue

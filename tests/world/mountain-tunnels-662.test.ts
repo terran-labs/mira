@@ -32,8 +32,9 @@ import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { Caverns } from '../../src/world/terrain/caves/Caverns'
 import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
-import { centreline, chamberCentreS, floorAt, toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { centreline, chamberCentreS, floorAt, rockField, toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume, cavernRoofAt } from '../../src/world/terrain/caves/cavernVolume'
+import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import {
   CaveFindsObject, FIND_SPACING, FINDS_PER_CAVE, buildFindGeometry, createCaveFindMaterial, planCaveFinds,
 } from '../../src/world/terrain/caves/caveFinds'
@@ -347,23 +348,24 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
       const { data, ground } = buildWorld(planet, 7, 1)
       const grand = data.caverns!.find(c => c.archetype === 'grand-cathedral' && !c.yetiSanctuary)!
       const vol = buildCavernVolume(data, grand, 1)
-      // Verify zero exterior ground grid triangles hang in mid-air across either portal opening on steep cliffs.
-      const gP = vol.ground.positions, gI = vol.ground.indices
-      const loc = { s: 0, t: 0 }
-      for (let i = 0; i < gI.length; i += 3) {
-        const a = gI[i] * 3, b = gI[i + 1] * 3, c = gI[i + 2] * 3
-        const minY = Math.min(gP[a + 1], gP[b + 1], gP[c + 1])
-        const maxY = Math.max(gP[a + 1], gP[b + 1], gP[c + 1])
-        const mx = (gP[a] + gP[b] + gP[c]) / 3 + grand.centreX
-        const mz = (gP[a + 2] + gP[b + 2] + gP[c + 2]) / 3 + grand.centreZ
-        toLocal(grand, mx, mz, loc)
-        const nearMouth = (loc.s > -4 && loc.s < grand.portal + 8) || (loc.s > grand.exitPortal! - 8 && loc.s < grand.length + 4)
-        if (nearMouth && Math.abs(loc.t - centreline(grand, Math.max(0, Math.min(grand.length, loc.s)))) < grand.tunnelHalf - 0.5) {
-          const fl = floorAt(grand, Math.max(0, Math.min(grand.length, loc.s)))
-          if (maxY > fl + 0.5) {
-            expect(minY, `${planet} ground tri must not hang into portal mouth at s=${loc.s.toFixed(1)}`).toBeGreaterThanOrEqual(fl + grand.tunnelHeight - 1.0)
-          }
-        }
+      // The mouths as the game draws them, on a world of its own with its caves opened: the shared one stays as it was made.
+      const opened = buildWorld(planet, 7, 1, true).data
+      applyRealHoleOpenings(opened)
+      const drawn = opened.caverns!.find(c => c.archetype === 'grand-cathedral' && !c.yetiSanctuary)!
+      expect(drawn.realHole, `${planet} grand cathedral is a real hole`).toBe(true)
+      const hillside = buildCavernVolume(opened, drawn, 1).ground
+      // No corner of the hillside hangs in the air of either opening. Measured on eleven tunnels it reaches 0.2 m past the
+      // lip at most, and a hill left uncut stands 1.5 m or more inside.
+      const gP = hillside.positions, loc = { s: 0, t: 0 }, rock = { value: 0, skin: 0 }
+      for (const i of new Set(hillside.indices)) {
+        const y = gP[i * 3 + 1]
+        toLocal(drawn, gP[i * 3] + drawn.centreX, gP[i * 3 + 2] + drawn.centreZ, loc)
+        const { s, t } = loc, along = Math.max(0, Math.min(drawn.length, s))
+        const nearMouth = (s > -4 && s < drawn.portal + 8) || (s > drawn.exitPortal! - 8 && s < drawn.length + 4)
+        if (!nearMouth || Math.abs(t - centreline(drawn, along)) > drawn.tunnelHalf || y < floorAt(drawn, along) + 0.5) continue
+        // Under 30 m of hill only the tunnel's own air is left in the field: below 0 inside it.
+        const depth = -rockField(drawn, s, t, y, y + 30, rock).value
+        expect(depth, `${planet} hillside must not hang into the mouth at s=${s.toFixed(1)} t=${t.toFixed(1)}`).toBeLessThan(0.5)
       }
       const physics = createWorld(9.81)
       try {
