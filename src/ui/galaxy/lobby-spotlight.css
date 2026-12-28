@@ -133,6 +133,20 @@ html[data-glass-material="frost"] .mira-shell:not([data-ui-frost="off"]) #lobby-
   line-height: 1.25;
   padding-block: 0;
 }
+@media (max-width: 440px) {
+  #lobby-spotlight .spotlight-setting:has(> .wi-row:is(.spotlight-field, [data-id="audio.master"], [data-id="audio.music"])) {
+    container-type: inline-size;
+    padding-inline: clamp(2px, 20% - 56px, 10px);
+    --spotlight-gap: 2px;
+    --spotlight-value: 42px;
+    /* Size both tracks against the row with the mute. The label can wrap when space is short. */
+    --spotlight-track: clamp(44px, 100cqi - 7.4em - var(--spotlight-inset) - var(--reset-slot, 24px)
+      - var(--spotlight-mute) - var(--spotlight-value) - 3 * var(--spotlight-gap), 100px);
+  }
+  #lobby-spotlight .spotlight-setting > .wi-row:is([data-id="audio.master"], [data-id="audio.music"]) > .wi-num {
+    padding-inline: 1px;
+  }
+}
 @media (max-width: 340px) {
   /* Extend the highlight into the scroll padding and keep the controls in place. */
   #lobby-spotlight [role=row]:has(> .spotlight-inspector > .spotlight-setting > .wi-row:is(.spotlight-field, [data-id="audio.master"], [data-id="audio.music"])) {
@@ -180,10 +194,6 @@ html[data-focus-by="keyboard"] #lobby-spotlight .spotlight-field > :is(select, i
 }
 #lobby-spotlight .spotlight-destination[data-search-action="help"]::after {
   content: "›"; margin-inline-start: auto; font-size: 22px;
-}
-@media (max-width: 440px) {
-  #lobby-spotlight[data-guide] > header { gap: 6px; }
-  #lobby-spotlight .spotlight-back { padding-inline: 6px; font-size: 12px; }
 }
 @media (forced-colors: active) {
   #lobby-spotlight[open], #lobby-spotlight .rail-command > input.wi-search[type=search] {
