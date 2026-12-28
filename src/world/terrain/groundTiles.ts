@@ -223,16 +223,28 @@ export class NotingSampler extends HeightSampler {
   settle(): void { this.noting = false }
   /**
    * Make something, and list what it asked about by itself: whoever is noted now asked about that too. No list while nobody is,
-   * unless `always`: a search in play may then list what others ask between its slices as well.
+   * unless `always`, for a search in play. What others ask of this ground between its slices is not on its list.
    */
   *during<T>(make: () => Generator<SliceStep, T>, always = false): Generator<SliceStep, { made: T; asked?: GroundTiles }> {
-    if (!this.noting) {
-      if (!always) return { made: yield* make() }
-      const asked = this.ask()
-      try { return { made: yield* make(), asked } } finally { if (this.asked === asked) this.settle() }
+    if (!this.noting && !always) return { made: yield* make() }
+    const asked = new GroundTiles(this.data.size), job = make()
+    const slice = <R>(work: () => R): R => {
+      const outer = this.asked, noting = this.noting
+      this.asked = asked
+      this.noting = true
+      try { return work() } finally { this.asked = outer; this.noting = noting }
     }
-    const all = this.asked, asked = this.asked = new GroundTiles(this.data.size)
-    try { return { made: yield* make(), asked } } finally { this.asked = all.add(asked) }
+    try {
+      for (;;) {
+        const step = slice(() => job.next())
+        if (step.done) return { made: step.value, asked }
+        yield step.value
+      }
+    } finally {
+      // Closed early, it puts away what it had made.
+      slice(() => job.return(undefined as T))
+      if (this.noting) this.asked.add(asked)
+    }
   }
   /** As if every place in `asked` had been asked about again. */
   recall(asked: GroundTiles): void { if (this.noting) this.asked.add(asked) }
