@@ -19,6 +19,10 @@ import { MAGMA_LIGHT } from './cavernVolume'
 export const MAGMA_LIGHT_ON_ROCK = 12
 /** How low the pool lies before a wall: 0 is straight ahead, 1 would leave level ground without a direction. */
 const FROM_BELOW = 0.9
+/** How far round a slope the light reaches, as the cosine it adds: a pool metres wide still lights rock that tips away from it. */
+const BROAD = 0.5
+/** What a slope that faces right away still gets. The slopes come in blocks of 2 by 2 pixels, and a black block beside a lit one shows as a step. */
+const LEAST = 0.1
 
 /** How strongly a glowing vein lights the rock right beside it (#1028). 0 leaves it out of the shader. Judged by eye. */
 export const VEIN_LIGHT = 0.35
@@ -28,10 +32,13 @@ const VEIN_REACH = 0.45
 /** With the strength at 0 no corner carries such light, and the shader is the one without it. */
 export const magmaLightCompiled = (hot: boolean): boolean => hot && (MAGMA_LIGHT as number) > 0
 
-/** The rock's own colour without its baked darkening, times how much more its relief turns toward `from` than the bare surface does. */
+/**
+ * The rock's own colour without its baked darkening, times how much more light its relief catches from a broad source at
+ * `from` than the bare surface would. Both callers keep `from` in front of the bare surface.
+ */
 function rockLitFrom(from: N, cave: N): N {
-  const relief = normalWorld.dot(from).max(0).div(normalWorldGeometry.dot(from).max(0.2)).toVar()
-  return diffuseColor.rgb.div(cave.max(0.25)).mul(relief.mul(relief))
+  const relief = normalWorld.dot(from).add(BROAD).max(LEAST).div(normalWorldGeometry.dot(from).add(BROAD))
+  return diffuseColor.rgb.div(cave.max(0.25)).mul(relief)
 }
 
 /**
@@ -78,6 +85,6 @@ export function veinLightOnRock(out: N, amount: N, { joint, a, b, width, pinch }
     // From the vein's side, low over the rock, so the relief that faces the vein catches it.
     const side = sign(s.mul(cos(joint))).mul(fall)
     const from = normalWorldGeometry.sub(alongA.mul(side.x)).sub(alongB.mul(side.y)).normalize().toVar()
-    out.addAssign(rockLitFrom(from, cave).mul(vec3(1.32, 0.269, 0.028)).mul(amount).mul(most).mul(VEIN_LIGHT * MAGMA_LIGHT_ON_ROCK))
+    out.addAssign(rockLitFrom(from, cave).mul(vec3(1.32, 0.269, 0.028)).mul(amount).mul(most).mul(VEIN_LIGHT).mul(MAGMA_LIGHT_ON_ROCK))
   })
 }
