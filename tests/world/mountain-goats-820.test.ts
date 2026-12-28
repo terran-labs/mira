@@ -20,7 +20,7 @@ import {
 } from '../../shared/creatureEvents'
 import { faunaShield, goatAhead, goatBands, goatHeed, goatLinger, goatPace, goatScurry, goatsDrawn } from '../../shared/faunaParams'
 import { wrapDelta, wrapDistance } from '../../shared/wrap'
-import { creatureTrip, planHold, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
+import { creatureTrip, planHold, receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
 import { creatureStep, heedVehicle, NEAR, type Passing } from '../../src/world/creatures/makeWay'
 import { creatureHip, creaturePose, creatureStanding, legReach, newCreaturePose, REACH, seatOnPath, type CreatureGround, type CreaturePose } from '../../src/world/creatures/pose'
 import type { CreatureGroup, CreatureMember, CreaturePlan } from '../../src/world/creatures/plan'
@@ -28,7 +28,7 @@ import { MEET_LATER, MEET_LEAST, MEET_LENS, meetReply, meetThrough, type MeetGro
 import { applyFieldLift, BODY, comerOf, newFieldLift, stayPut, stepFieldLift, type Comer } from '../../src/world/creatures/fieldLift'
 import { applyCreatureLegs, applyCreaturePose, trunkHeight } from '../../src/world/creatures/rig'
 import { planVisit, visitPose, type CreatureVisit } from '../../src/world/creatures/visit'
-import { setVehicleDeflector, setWorldVehicles, type WorldPerson } from '../../src/world/people'
+import { setVehicleDeflector, setWorldPeople, setWorldVehicles, type WorldPerson } from '../../src/world/people'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { createMountainGoats } from '../../src/world/creatures/worldFauna/goats'
 import { goatSkeleton, limits } from '../../src/world/creatures/worldFauna/goatSkeleton'
@@ -725,8 +725,7 @@ it('one set of bodies stands in for the nearest band, on its ground, across the 
 })
 
 /** A Buggy among the nearest band, driven where the test says, twenty frames a second. */
-function buggyAmongGoats(clear = worlds.get(SEEDS[0])!.clear) {
-  const { data, sampler, ground } = worlds.get(SEEDS[0])!
+function buggyAmongGoats({ data, sampler, ground, clear } = worlds.get(SEEDS[0])!) {
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
   let clock = 1_800_000_000, seconds = 0
   setDayClock(() => clock)
@@ -1021,6 +1020,57 @@ function kidVisit({ fauna, camera, drive, goOn }: ReturnType<typeof buggyAmongGo
   }
   throw Error('No reachable visit for the kid')
 }
+
+// On this hillside every ordinary visit took longer than the family would wait.
+it('lets a parked driver meet the kid on the hillside and see her walk home, offline and in a room', () => {
+  const hill = world(894493), when = 71.5, distance = 5.5, heading = 5 * Math.PI / 6
+  const stops = [false, true].map(online => {
+    const { fauna, camera, buggy, seat, goat, names, drive, goOn } = buggyAmongGoats(hill)
+    try {
+      const { plan } = fauna.bands(), start = 1_800_000_000 + when
+      const remaining = creatureStanding(plan, 0, 1, start, seat)
+      const hx = -Math.sin(heading), hz = -Math.cos(heading)
+      const x = seat.x - distance * hx, z = seat.z - distance * hz
+      expect(hill.clear(x, z, 3)).toBe(true)
+      expect(parkedOn(hill.ground, x, z, hx, hz, BUGGY).steep).toBeLessThan(.35)
+      buggy.heading = heading
+      setWorldPeople(() => [buggy])
+      camera.position.set(x, hill.ground(x, z) + 1.5, z)
+      const records: CreatureEvent[] = []
+      if (online) setCreatureRoom({ active: () => true, speaksFor: id => id === buggy.id, send(e) {
+        const record = decodeCreatureEvent(encodeCreatureEvent(e))!
+        records.push(record)
+        receiveCreatureEvent(record)
+      } })
+      // The driver has to be quiet for three seconds before the kid will set off.
+      goOn(when - 3.3)
+      const kid = goat(names[1]), previous = new THREE.Vector3()
+      let step = 0, closest = distance, stop = [0, 0]
+      for (let frame = 0; frame < (3.3 + remaining - 1) * 20; frame++) {
+        drive(x, z, 0, 0)
+        const here = kid.position, gap = Math.hypot(here.x - x, here.z - z)
+        if (frame >= 60) step = Math.max(step, here.distanceTo(previous))
+        previous.copy(here)
+        if (frame > 66 && !kid.userData.stance.moving && gap < closest) {
+          closest = gap
+          stop = [here.x, here.z]
+        }
+      }
+      expect(distance - closest, 'came closer and stopped').toBeGreaterThanOrEqual(.3)
+      expect(step, 'metres per frame at 20 fps').toBeLessThan(.15)
+      expect(Math.hypot(kid.position.x - seat.x, kid.position.z - seat.z), 'back with the band').toBeLessThan(.02)
+      if (online) {
+        const visit = records.find(e => e.member === 1)!
+        expect(stop).toEqual([visit.x / 4, visit.z / 4])
+      }
+      return stop
+    } finally {
+      fauna.dispose()
+      setWorldPeople(() => [])
+    }
+  })
+  expect(stops[1]).toEqual(stops[0])
+}, 60_000)
 
 it.each(['walking out', 'waiting'])('walks the kid home when the welcome omits a local visit (%s)', phase => {
   const band = buggyAmongGoats()
