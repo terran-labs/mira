@@ -133,9 +133,9 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
   const root = Fn((_: unknown[], builder: { object: THREE.Object3D }) =>
     builder.object instanceof THREE.InstancedMesh ? batchCurvePivot('instance') : modelPosition)()
   if (fade && relief > 0) {
-    const matrix = referenceAttribute('instanceMatrix', 'mat4')
-    material.positionNode = Fn((_: unknown[], builder: { geometry: THREE.BufferGeometry }) => {
-      if (!builder.geometry.hasAttribute('pineShoot')) return positionLocal
+    const matrix = referenceAttribute('instanceMatrix', 'mat4') as unknown as Node<'mat4'>
+    material.positionNode = Fn((_: unknown[], builder: { object: THREE.Object3D }) => {
+      if (!(builder.object instanceof THREE.InstancedMesh) || !builder.object.geometry.hasAttribute('pineShoot')) return positionLocal
       // Position is already instanced. Rotate and scale just the displacement.
       const shift = matrix.mul(vec4(attribute('pineShoot', 'vec3'), 0)).xyz
       return positionLocal.add(shift.mul(smoothstep(72, 132, length(root.sub(cameraPosition)))))
