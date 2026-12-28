@@ -4,7 +4,7 @@ import type { SlabPlan } from './slabPlan'
 
 /** Four grass slings in a single draw. Long blades run from horn to
  * horn. Each cross strand goes under the blades its neighbours go over. */
-export function* hammockSteps(plan: SlabPlan, fine: boolean, mobile: boolean) {
+export function* hammockSteps(plan: SlabPlan, fine: boolean, mobile: boolean, heap?: T.InstancedMesh) {
   const p:number[]=[], c:number[]=[], weight:number[]=[], indices:number[]=[]
   const first:number[]=[]
   const grass = [0xcba049,0xbb8835,0xe2c466,0xa78d3b,0xd6ac54]
@@ -118,6 +118,26 @@ export function* hammockSteps(plan: SlabPlan, fine: boolean, mobile: boolean) {
     yield
   }
   first.push(weight.length)
+  // At rest, draw the picked twigs with the grass. During a game the
+  // same twigs move independently and this last range stays hidden.
+  const fabric=indices.length
+  if (heap) {
+    const shape=heap.geometry, faces=shape.index!
+    const verts=shape.getAttribute('position'), colours=shape.getAttribute('color')
+    const matrix=new T.Matrix4(), vertex=new T.Vector3()
+    for (let i=0;i<heap.count;i++) {
+      heap.getMatrixAt(i,matrix)
+      heap.getColorAt(i,tint)
+      const base=p.length/3
+      for (let j=0;j<verts.count;j++) {
+        vertex.fromBufferAttribute(verts,j).applyMatrix4(matrix)
+        p.push(vertex.x,vertex.y,vertex.z)
+        c.push(tint.r*colours.getX(j),tint.g*colours.getY(j),tint.b*colours.getZ(j))
+      }
+      for (let j=0;j<faces.count;j++) indices.push(base+faces.getX(j))
+    }
+    yield
+  }
   const geometry = new T.BufferGeometry()
   const positions = new T.Float32BufferAttribute(p,3).setUsage(T.DynamicDrawUsage)
   geometry.setAttribute('position',positions)
@@ -134,5 +154,6 @@ export function* hammockSteps(plan: SlabPlan, fine: boolean, mobile: boolean) {
       positions.needsUpdate=true
     }
   }
-  return {geometry,settle}
+  function showHeap(visible:boolean) { geometry.setDrawRange(0,visible ? geometry.index!.count : fabric) }
+  return {geometry,settle,showHeap}
 }
