@@ -47,7 +47,8 @@ import { Trees } from '../../src/world/terrain/trees'
 import '../../src/world/water/params'
 import { sharedTerrain } from './sharedTerrain'
 
-type Ground = Pick<ProceduralTerrain, 'worldArchSite' | 'spreadSlowWork'> & {
+type Ground = Pick<ProceduralTerrain, 'worldArchSite' | 'spreadSlowWork' | 'regeneratedByReshape'> & {
+  listeners: Set<() => void>
   colliders: RAPIER.Collider[]; data: TerrainData; prepared: Map<string, unknown>; seed: number; sampler: HeightSampler; trees: Pick<Trees, 'rebuildSteps' | 'syncColliders'>; game: { world: RAPIER.World }
   seatWorldArch(): void; settleGround(): void; rebuildSteps(token: number): Generator<unknown>
   buildSteps(boot?: BootGround): Generator<unknown>; generate(): TerrainData; unsubscribe(): void; dispose(): void
@@ -79,6 +80,31 @@ function firstWorld(game: object, seed: number, fresh: () => TerrainData): Groun
 }
 
 describe('world arch ground (#993)', () => {
+  it('tells a brush stroke from another planet on the same seed, which a guest on the way in may ask for alike (#1508)', () => {
+    const seed = 1, stroke: boolean[] = []
+    const enter = (recipe: string) => {
+      applyPlanet(recipe, seed, { source: 'preset', fresh: true })
+      params.set(worldArch.def.id, false, 'preset') // Their arches differ, which would tell them apart too.
+      snapSeaLevel()
+      return currentTerrainSettings()
+    }
+    const page = ground(seed, () => ({ ...sharedTerrain(seed, enter('desert'), { sealed: true }) })), { size } = page.data
+    page.listeners.add(() => stroke.push(page.regeneratedByReshape()))
+    try {
+      for (const recipe of ['desert', 'badlands']) {
+        const settings = enter(recipe)
+        page.prepared.set(terrainKey(seed, settings), { data: { ...sharedTerrain(seed, settings, { sealed: true }) }, ms: 0 })
+        Object.assign(page, { building: 1, reshapeToken: 1 })
+        const steps = page.rebuildSteps(1)
+        steps.next()
+        steps.return(undefined)
+        expect(page.data.settings, recipe).toEqual(settings)
+      }
+      expect(page.data.size).toBe(size)
+      expect(stroke).toEqual([true, false])
+    } finally { page.game.world.free() }
+  }, 60_000)
+
   it('keeps the same trees, desert plants and lizard runs when the sea moves the ring during a dig', async () => {
     const seed = 1, recipe = 'desert'
     applyPlanet(recipe, seed, { source: 'preset', fresh: true })

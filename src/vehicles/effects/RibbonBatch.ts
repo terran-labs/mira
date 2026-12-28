@@ -489,20 +489,33 @@ export class RibbonBatch {
    */
   expire(){
     if(this.live===0){if(this.count>0)this.clear();this.settle();return}
-    const now=this.clock.value,a=this.vertices.array as Float32Array,cap=this.span,S=this.stride
+    const now=this.clock.value,cap=this.span
     let changed=false
     while(this.live>0&&this.expiry[this.oldest]<=now){
-      // Collapse the quad onto its first corner: it draws nothing.
-      const i=this.oldest,base=i*4*S
-      const x0=a[base+POS],y0=a[base+POS+1],z0=a[base+POS+2]
-      for(let k=1;k<4;k++){const o=base+k*S+POS;a[o]=x0;a[o+1]=y0;a[o+2]=z0}
-      markRange(this.vertices,base,4*S);changed=true
+      const i=this.oldest
+      this.collapse(i);changed=true
       let next=i+1;if(next===cap)next=0
       this.oldest=next;this.live--
     }
     if(changed&&this.live>0)this.vertices.needsUpdate=true
     if(this.live===0&&this.count>0)this.clear()
     this.settle()
+  }
+  /** Put a quad's corners onto its first one: it draws nothing. */
+  private collapse(i:number){
+    const a=this.vertices.array as Float32Array,S=this.stride,base=i*4*S
+    const x0=a[base+POS],y0=a[base+POS+1],z0=a[base+POS+2]
+    for(let k=1;k<4;k++){const o=base+k*S+POS;a[o]=x0;a[o+1]=y0;a[o+2]=z0}
+    markRange(this.vertices,base,4*S)
+  }
+  /** Take away the quads whose place is `gone`, as the ground there moved (#1508). The others live on; expire() frees these in their turn. */
+  drop(gone:(x:number,z:number)=>boolean){
+    const now=this.clock.value,a=this.vertices.array as Float32Array,S=this.stride*4
+    for(let i=0;i<this.count;i++){
+      if(this.expiry[i]<=now||!gone(a[i*S+POS],a[i*S+POS+2]))continue
+      this.expiry[i]=-Infinity
+      this.collapse(i);this.vertices.needsUpdate=true
+    }
   }
   /**
    * Once a frame, from expire(), before anything is drawn: an empty batch (nothing emitted, or

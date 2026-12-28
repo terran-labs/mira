@@ -142,7 +142,7 @@ export const waterAbyssalGlow = defineParam({
 
 /** The terrain questions the fauna asks. A stand-in may leave the optional ones out. */
 export type FaunaWater = Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'liquidLevelAt' | 'liquidKindAt' | 'liquidBodyAt' | 'isInsideCavernAt' | 'isFreshwaterSea' | 'waterPropertiesAt'> & { data?: TerrainData }
-export type FaunaTerrain = FaunaWater & Partial<Pick<Terrain, 'size' | 'wrapSize' | 'lookIndex' | 'mapColourKey' | 'onRegenerate'>>
+export type FaunaTerrain = FaunaWater & Partial<Pick<Terrain, 'size' | 'wrapSize' | 'lookIndex' | 'mapColourKey' | 'onRegenerate' | 'regeneratedByReshape'>>
 
 /** A vehicle near the camera, in the camera's image of the world. `f` is its unit forward. */
 export interface FaunaStimulus {
@@ -1411,7 +1411,7 @@ export class AbyssalFauna {
     this.field = new AbyssalField(terrain, terrain.wrapSize ?? terrain.size ?? 2048, terrain.lookIndex?.())
     this.lastMapKey = terrain.mapColourKey?.() ?? ''
     this.lastLookIdx = terrain.lookIndex?.() ?? 0
-    this.unsubscribe = terrain.onRegenerate?.(() => { clearFaunaFlashes(); this.field.clear(terrain.lookIndex?.()) })
+    this.unsubscribe = terrain.onRegenerate?.(() => { if (!terrain.regeneratedByReshape?.()) clearFaunaFlashes(); this.field.clear(terrain.lookIndex?.()) })
 
     // Precompute frame-constant night smoothstep, base emission, -1/range, and daylight factor on CPU.
     const envVec = new T.Vector3(0.055, -1 / 14, 0.94)

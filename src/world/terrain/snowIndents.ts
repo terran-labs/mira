@@ -256,9 +256,13 @@ export function shiftDynamicSnowIndents(dx: number, dz: number): void {
   dirty = true
 }
 
-/** Clear all dynamic tire ruts and bootprints (called on world reset or effects dispose). */
-export function clearDynamicSnowIndents(): void {
+/** Clear all dynamic tire ruts and bootprints (called on world reset or effects dispose), or those whose place is `gone`, as a brush stroke moved the ground there (#1508). */
+export function clearDynamicSnowIndents(gone?: (x: number, z: number) => boolean): void {
   if (dynamicCount === 0 && dynamicSerial === 0) return
+  if (gone) {
+    for (const slot of dynamicRing) if (slot.life > 0 && gone(slot.ax, slot.az)) { slot.life = 0; slot.serial = 0; dirty = true }
+    return
+  }
   for (let i = 0; i < MAX_DYNAMIC_RUTS; i++) {
     dynamicRing[i].life = 0
     dynamicRing[i].serial = 0

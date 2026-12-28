@@ -19,6 +19,7 @@ import { BenthicReef } from '../../src/world/terrain/BenthicReef'
 import { LakeFloorScenery } from '../../src/world/terrain/LakeFloorScenery'
 import { MarsRocks } from '../../src/world/terrain/MarsRocks'
 import { Monument } from '../../src/world/terrain/MonumentSystem'
+import { SpaceCrabs } from '../../src/world/terrain/SpaceCrabs'
 import { SunkenStructures } from '../../src/world/terrain/SunkenStructureSystem'
 import { DEFAULT_OUTCROP_RECIPES } from '../../src/world/terrain/outcropRecipes'
 import { TerrainOutcroppings, type TerrainOutcropping } from '../../src/world/terrain/TerrainOutcroppings'
@@ -344,6 +345,36 @@ describe('a stroke by the sea', () => {
     }
     expect(again).toEqual(expect.arrayContaining([...touched]))
     if (!touched.length) expect(again).toEqual([])
+  }, 60_000)
+
+  it('lets a crab go on with what it was doing, unless the stroke moved its beach (#1508)', () => {
+    let data = old, sameWorld = true, tell = () => {}
+    const on = (at: () => TerrainData) => new SpaceCrabs({ scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera() } as never, {
+      get data() { return at() }, heightAt: (x, z) => new HeightSampler(at()).heightAt(x, z), onRegenerate: told => { tell = told; return () => {} }, regeneratedByReshape: () => sameWorld,
+    }, { fillVehicles: () => {} })
+    const crabs = on(() => data), homes = (c: SpaceCrabs) => c.crabs.map(a => [a.homeX, a.homeZ, a.colony, a.member, a.scale, a.seed])
+    const first = [...crabs.crabs], ground = new HeightSampler(old)
+    expect(first.length).toBeGreaterThan(4)
+    for (const c of first) c.burrowProgress = 1
+    const far = Array.from({ length: 1600 }, (_, i) => ({ x: (i % 40) * 50 - 975, z: Math.floor(i / 40) * 50 - 975 }))
+      .find(p => ground.heightAt(p.x, p.z) > seaLevel() + 6 && first.every(c => Math.hypot(c.homeX - p.x, c.homeZ - p.z) > 200))!
+    const inland: SculptStamp = { t: SCULPT.raise, ...far, r: 18, a: 4 }, beach: SculptStamp = { t: SCULPT.raise, x: first[0].homeX, z: first[0].homeZ, r: 18, a: 8 }
+    data = world([inland]); tell()
+    expect(crabs.crabs.length).toBe(first.length)
+    expect(crabs.crabs.every((c, i) => c === first[i] && c.burrowProgress === 1), 'a stroke inland').toBe(true)
+
+    data = world([inland, beach]); tell()
+    const theirs = world([inland, beach], true), newcomer = on(() => theirs)
+    expect(homes(crabs), 'a stroke on a beach').toEqual(homes(newcomer))
+    expect(crabs.crabs).not.toContain(first[0])
+    const stayed = crabs.crabs.filter(c => first.includes(c))
+    expect(stayed.length).toBeGreaterThan(first.length / 2)
+    expect(crabs.crabs.every(c => c.burrowProgress === (stayed.includes(c) ? 1 : 0))).toBe(true)
+
+    sameWorld = false
+    data = old; crabs.rebuild()
+    expect(crabs.crabs.some(c => first.includes(c)), 'another world').toBe(false)
+    crabs.dispose(); newcomer.dispose()
   }, 60_000)
 })
 
