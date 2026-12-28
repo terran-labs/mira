@@ -1018,6 +1018,9 @@ bundle and a bitmap is a separate request and megabytes on a phone. What the bui
 - **DDGI workers** (#1339) load only for the desktop WebGPU triangle tracing trial.
   Isolated pages use the parallel worker and other pages use the single worker. In a
   production build the Blob retry reuses the same compiled file for each worker.
+- **One terrain generator ships in the worker** (#1483). Planets, Atmosphere and Space Bases
+  start their own instances of the game’s terrain worker. Only a laboratory request loads
+  the extra terrain passes from `assets/lab/`. The game fetches one file for the worker.
 - **Third-party code is split under half a megabyte a file** (`vite.config.ts`: the `three`
   and `vendor` groups, `maxSize` 480,000 bytes), so the loading bar counts files as they
   finish; the game's own code stays one file because its circular imports ran in the wrong
