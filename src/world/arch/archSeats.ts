@@ -1,5 +1,19 @@
-import { createdPublicRoom, exactPublicRoom, PUBLIC_EMPTY_MS, type PublicPlanetSeeds } from '../../../shared/publicRooms'
+import { createdPublicRoom, exactPublicRoom, MAX_PUBLIC_ROOMS, PUBLIC_EMPTY_MS, type PublicPlanetSeeds, type PublicRoomRow } from '../../../shared/publicRooms'
 import { publicRoomFor, type PublicPreviews } from '../../core/publicWorlds'
+
+/** Registry order without a meet request. Only the server knows about later reservations and refusals. */
+export function publicSeat(preferred: string | null, rows: PublicRoomRow[]): number | null {
+  const open = (r: PublicRoomRow) => r.joinable && r.players + r.held < r.capacity
+  // An empty numbered room loses its preference even during the grace period. Show and ask for the first free slot.
+  const back = rows.find(r => r.room === preferred && open(r))
+  if (back) return back.slot
+  const slots = new Map(rows.map(r => [r.slot, r]))
+  for (let slot = 1; slot <= MAX_PUBLIC_ROOMS; slot++) {
+    const row = slots.get(slot)
+    if (!row || open(row)) return slot
+  }
+  return null
+}
 
 /** A manually picked seat has no tab preference. Remember it for the same return window as its planet. */
 export class ArchSeats {

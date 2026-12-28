@@ -39,6 +39,33 @@ it('shows and requests the same numbered public planet on a return, including a 
   }
 })
 
+it('shows and asks for the first free public slot when a seat is full or has emptied', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('location', new URL('https://mira.cc/'))
+  const base = 'public-ice', second = base + '#2'
+  for (const [preferred, counts, wanted] of [
+    [null, [8, 3], 2], [second, [8, 8, 4], 3], [second, [1, 8], 1], [second, [1], 1],
+  ] as const) {
+    const previews = new PublicPreviews(() => ({ seed: 91, nameSeed: 92 }))
+    const seats = new ArchSeats(previews, () => null)
+    if (preferred) seats.remember('ice', preferred, { seed: 21, nameSeed: 22 })
+    const shown: ArchDestination[] = []
+    const view = new ArchPreviews(seats, p => shown.push(p), async (): Promise<PublicRoomSummary> => ({
+      version: 1, generatedAt: Date.now(), ttlMs: 1000,
+      byRecipe: [{ recipeId: 'ice', total: counts.length, sample: counts.map((players, i) => ({
+        recipeId: 'ice' as const, room: i ? base + '#' + (i + 1) : base, slot: i + 1, players,
+        active: players, held: 0, capacity: 8, joinable: players < 8, seed: 10 + i, nameSeed: 20 + i,
+      })) }],
+    }))
+    view.select('ice')
+    await vi.advanceTimersByTimeAsync(0)
+    const pictured = shown.at(-1)!, room = wanted === 1 ? base : base + '#' + wanted
+    expect(pictured).toEqual({ recipe: 'ice', seed: 9 + wanted, nameSeed: 19 + wanted, preferredRoom: room })
+    expect(new URL(roomWsUrl(base, pictured.preferredRoom)).searchParams.get('prefer')).toBe(room)
+    view.close()
+  }
+})
+
 it('shows the public planet just left, refreshes on a later approach and ignores an answer during the drive', async () => {
   vi.useFakeTimers()
   const home = { seed: 100, nameSeed: 200 }, next = { seed: 300, nameSeed: 400 }

@@ -1,7 +1,7 @@
 import type { RecipeId } from '../../../shared/recipes'
-import type { PublicRoomSummary, PublicRoomAvailability } from '../../../shared/publicRooms'
+import { publicRoomId, type PublicRoomSummary, type PublicRoomAvailability, type PublicRoomPage, type PublicRoomRow } from '../../../shared/publicRooms'
 import { publicRoomFor } from '../../core/publicWorlds'
-import type { ArchSeats } from './archSeats'
+import { publicSeat, type ArchSeats } from './archSeats'
 import { fetchPublicDirectory, fetchPublicRoomAvailability } from '../../ui/galaxy/publicDirectory'
 import type { ArchDestination } from './contract'
 
@@ -20,7 +20,7 @@ export class ArchPreviews {
     private readonly show: (planet: ArchDestination) => void,
     private readonly read = (signal: AbortSignal, recipe: string, room: string | null): Promise<PublicRoomSummary | PublicRoomAvailability> =>
       room?.includes('#')
-        ? fetchPublicRoomAvailability(recipe as RecipeId, [room, publicRoomFor(recipe)], signal)
+        ? fetchPublicRoomAvailability(recipe as RecipeId, [...new Set([room, ...[1, 2, 3].map(slot => publicRoomId(publicRoomFor(recipe), slot))])], signal)
         : fetchPublicDirectory<PublicRoomSummary>(new URLSearchParams(), signal),
   ) {}
 
@@ -56,20 +56,30 @@ export class ArchPreviews {
   private refresh(): void {
     if (this.request || Date.now() < this.until) return
     const request = this.request = new AbortController()
-    void this.read(request.signal, this.recipe, this.preferred).then(summary => {
+    const recipe = this.recipe, base = publicRoomFor(recipe), preferred = this.preferred
+    void this.read(request.signal, recipe, preferred).then(async summary => {
       if (request.signal.aborted) return
+      const group = 'byRecipe' in summary ? summary.byRecipe.find(g => g.recipeId === recipe) : undefined
+      const rows: PublicRoomRow[] = 'rows' in summary ? summary.rows.slice() : group?.sample.slice() ?? []
+      let slot = publicSeat(preferred, rows)
+      // The summary samples the first three occupied slots. Read further only if all three
+      // are full, in registry order, stopping at the first gap or room with a free seat.
+      let after: number | null = group && group.total <= rows.length ? null : 3
+      while (after !== null && slot !== null && slot > after && !rows.some(r => r.slot === slot)) {
+        const page: PublicRoomPage = await fetchPublicDirectory<PublicRoomPage>(new URLSearchParams({ recipe, after: String(after) }), request.signal)
+        if (request.signal.aborted) return
+        rows.push(...page.rows)
+        slot = publicSeat(null, rows)
+        after = page.next !== null && page.next > after ? page.next : null
+      }
       this.until = summary.generatedAt + summary.ttlMs
       const { previews } = this.seats
       if ('byRecipe' in summary) previews.update(summary)
-      else {
-        // The summary only samples three rooms. Ask for the numbered seat itself. The
-        // server falls back to ordinary assignment if that room has emptied.
-        const row = summary.rows.find(r => r.room === this.preferred) ?? summary.rows.find(r => r.room === publicRoomFor(this.recipe))
-        if (!row && this.returnUntil === Infinity) this.preferred = null
-        if (row && row.seed !== undefined && row.nameSeed !== undefined && Number.isSafeInteger(row.seed) && Number.isSafeInteger(row.nameSeed)) {
-          this.preferred = row.room
-          previews.show(row.room, { seed: row.seed, nameSeed: row.nameSeed })
-        }
+      const room = slot === null ? null : publicRoomId(base, slot)
+      const row = rows.find(r => r.room === room)
+      this.preferred = room === base && !preferred ? null : room
+      if (row && row.seed !== undefined && row.nameSeed !== undefined && Number.isSafeInteger(row.seed) && Number.isSafeInteger(row.nameSeed)) {
+        previews.show(row.room, { seed: row.seed, nameSeed: row.nameSeed })
       }
       this.paint()
     }).catch(() => {
