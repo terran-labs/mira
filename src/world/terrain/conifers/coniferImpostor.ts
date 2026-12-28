@@ -21,7 +21,7 @@ import {
 import { CONIFER_ALPHA_CUTOFF, sprayMiddle, sprayUV, type SprayTile } from './coniferAtlas'
 import { holdPlantAtNight } from '../barkGround'
 import { ditherThreshold } from '../../lod/ditherThreshold'
-import { LEAF_TINT, useSubsurfaceLighting } from '../surfaceLook'
+import { useFoliageLighting } from './coniferMaterial'
 
 export const IMPOSTOR_GRID = 8
 
@@ -627,7 +627,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     return normalize(cameraViewMatrix.mul(vec4(normalize(world), 0)).xyz)
   })()
   if (glow) material.emissiveNode = glow(normalTex.a)
-  useSubsurfaceLighting(material, normalTex.z, LEAF_TINT, false, 'needles')
+  useFoliageLighting(material, normalTex.z)
   if (glow) holdPlantAtNight(material, normalTex.z)
   return material
 }

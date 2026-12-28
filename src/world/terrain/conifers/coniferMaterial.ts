@@ -197,6 +197,7 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
  *  - a faint waxy sheen where a spray turns edge on to the eye on its sunlit side.
  * Both follow the scene's own light (the sky's irradiance, the sun's colour), so dusk and night
  * dim them with everything else. Bark is untouched. No texture reads, no new pipeline.
+ * The distant pictures use it too, or every crown darkens where its mesh hands over (#1498).
  */
 export const FOLIAGE_LIGHT = { sky: uniform(0.16), bounce: uniform(0.3), sheen: uniform(0.05) }
 const BOUNCE_TINT = vec3(1.0, 0.84, 0.52)
@@ -224,7 +225,7 @@ class FoliageLighting extends SubsurfaceLighting {
   }
 }
 
-function useFoliageLighting(material: THREE.MeshStandardNodeMaterial, leaf: Node<'float'>): void {
+export function useFoliageLighting(material: THREE.MeshStandardNodeMaterial, leaf: Node<'float'>): void {
   material.setupLightingModel = () => new FoliageLighting(leaf)
   // The shared subsurface preview switch finds the material the same way as before.
   ;(material as unknown as { __miraSubsurface?: { grazing: boolean; active: unknown } }).__miraSubsurface = { grazing: false, active: subsurfaceU }
