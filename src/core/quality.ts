@@ -787,6 +787,8 @@ export const entryTapPipelines = defineParam<boolean>({
   id: 'gfx.entryTapPipelines', label: 'Start building a world\'s shaders at the tap (after a reload)', group: 'Graphics',
   scope: 'client', default: false,
 })
+/** Whether every entry works as `entryLateShaders` says, on both channels: the one place to turn it off (#1477). */
+export const LATE_SHADERS = true
 /**
  * #1477. Shaders of things nobody sees from the landing (finds and pools deep in caves, the thinning edge of far plants and
  * stones) are asked for last under the entry's cover, and the entry does not wait for them. Off, they are asked for during
@@ -796,7 +798,7 @@ export const entryTapPipelines = defineParam<boolean>({
  */
 export const entryLateShaders = defineParam<boolean>({
   id: 'gfx.lateShaders', label: 'Build shaders nobody sees at the landing last, without waiting', group: 'Graphics',
-  scope: 'client', default: true,
+  scope: 'client', default: LATE_SHADERS,
 })
 const MANUAL_POST_IDS = ['post.bloom', 'post.shafts', 'post.flare', 'post.ao', 'post.contact', 'post.clouds', 'post.motionBlur', 'post.gi', 'post.heat', 'post.temporal'] as const
 

@@ -1,7 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { Group, Mesh, Scene, type WebGPURenderer } from 'three/webgpu'
 import { CoveredPipelines } from '../../src/core/coveredPipelines'
+import { flashSwitches, readFlashSwitches } from '../../src/core/flashSwitches'
 import { Game } from '../../src/core/Game'
+import { entryLateShaders, LATE_SHADERS } from '../../src/core/quality'
 import { unseenShaders } from '../../src/core/unseenShaders'
 
 afterEach(() => { vi.restoreAllMocks() })
@@ -67,4 +69,21 @@ it('costs an entry nothing when the browser already has every shader (#1477)', a
   await e.run(turn)
   expect(turn).not.toHaveBeenCalled()
   expect(e.game.distantMeshes.size).toBe(4)
+})
+
+it.each([true, false])('follows its one constant, and a link decides for a visit, with the constant at %s (#1477)', constant => {
+  expect(entryLateShaders.def.default).toBe(LATE_SHADERS)
+  const late = (query: string, backend = 'webgpu') => {
+    flashSwitches.lateShaders = readFlashSwitches(query).lateShaders
+    return (Object.assign(Object.create(Game.prototype), { backend }) as { lateShaders: boolean }).lateShaders
+  }
+  const before = { link: flashSwitches.lateShaders, value: entryLateShaders.value }
+  try {
+    entryLateShaders.value = constant
+    expect(['', '?lateShaders=1', '?lateShaders=0'].map(query => late(query))).toEqual([constant, true, false])
+    expect(late('?lateShaders=1', 'webgl'), 'a browser that builds shaders where it draws them').toBe(false)
+  } finally {
+    flashSwitches.lateShaders = before.link
+    entryLateShaders.value = before.value
+  }
 })
