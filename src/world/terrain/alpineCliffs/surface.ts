@@ -66,8 +66,8 @@ export function graniteSurfaceNodes(p: GroundNode, up: GroundNode, n: GroundNode
   // Of the two families of cracks: the smooth field each is cut along, and how steep a crack's side is across it.
   // Their product is the slope of a crack at this very pixel (#1497). Taken from the finished relief like the rest,
   // it was one slope for four pixels with the fine grain's in it, and a lit crack became a row of stitches.
-  const along: GroundNode = property('vec2', 'Along')
-  const steep: GroundNode = property('vec2', 'Steep')
+  const along: GroundNode = property('vec2', 'Cut')
+  const steep: GroundNode = property('vec2', 'Lip')
   const surface = Fn(() => {
     const result = vec4(0).toVar()
     If(amount.greaterThan(0), () => {
@@ -96,11 +96,11 @@ export function graniteSurfaceNodes(p: GroundNode, up: GroundNode, n: GroundNode
       const split = p.x.mul(0.127).add(p.z.mul(0.085)).sub(p.y.mul(0.034))
         .add(macro.mul(0.46)).add(fault.mul(0.078))
       along.assign(vec2(bed, split))
-      const across: GroundNode = along.add(grain.mul(vec2(0.028, 0.023))).fract().sub(0.5).toVar()
+      const across: GroundNode = along.add(grain.mul(0.026)).fract().sub(0.5).toVar()
       const rise: GroundNode = smoothstep(0.0025, 0.0345, across.abs()).toVar()
       const cuts: GroundNode = float(1).sub(rise)
-        .mul(vec2(smoothstep(-0.35, 0.33, runoff), smoothstep(-0.28, 0.21, macro))).mul(near).toVar()
-      const seam: GroundNode = cuts.x.max(cuts.y)
+        .mul(vec2(smoothstep(-0.35, 0.33, runoff), smoothstep(-0.28, 0.21, macro))).toVar()
+      const seam: GroundNode = cuts.x.max(cuts.y).mul(near)
       const mineral = macro.mul(0.23).add(fault.mul(0.26)).add(grain.mul(0.46))
         .add(bed.floor().mul(2.37).sin().mul(0.036)).add(0.59).clamp()
       // Streaks of mica run down the wall. Keep the fine flecks out of
@@ -121,8 +121,9 @@ export function graniteSurfaceNodes(p: GroundNode, up: GroundNode, n: GroundNode
         .mul(smoothstep(0.42, 0.56, up.add(drift))).mul(smoothstep(0.25, 0.46, up)).mul(snowOn).toVar()
       const bared: GroundNode = float(1).sub(snow.mul(0.84))
       const relief: GroundNode = grain.mul(0.012).add(fault.mul(0.071)).mul(bared)
-      // `rise * cuts` is nearly the slope of a side; 7.78 of it over a side 0.032 wide is the whole depth, 0.073 m.
-      steep.assign(rise.mul(cuts).mul(across.sign()).mul(bared.mul(7.78 * 0.073 / 0.032)))
+      // `rise * cuts` is nearly the slope of a side; 17.75 = 7.78 * 0.073 / 0.032 of it over a side 0.032 wide is the whole
+      // depth, 0.073 m. Where a pixel covers more rock than a side is wide, the crack keeps its dark line only, or it glitters.
+      steep.assign(rise.mul(cuts).mul(across.sign()).mul(bared.mul(17.75).mul(float(1).sub(smoothstep(0.1, 0.2, footprint)))))
       result.assign(vec4(mix(rock, color(0xeef2f6), float(snow)), float(relief)))
     })
     return result
