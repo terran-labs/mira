@@ -3,7 +3,12 @@
  * pieces they built. The terrain reads it at every generation (sculpt.ts, setSculptSource), so a
  * shaped world comes back shaped.
  */
+import { worldSeed } from '../../shared/params'
+import { currentPlanet } from '../world/planets'
 import { parseSculpt, type SculptStamp } from '../world/terrain/sculpt'
+
+/** The world a base is kept under: its planet and seed. Not its name, which its host may change with the base standing. */
+export const buildKey = (planet = currentPlanet().id as string, seed = worldSeed.value): string => `${planet}:${seed}`
 
 const STORE = 'mira.land.v1:'
 const cache = new Map<string, readonly SculptStamp[]>()
