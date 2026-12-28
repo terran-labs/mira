@@ -61,6 +61,8 @@ export interface GlowWormColony {
   normals: Float32Array
   /** Per light: seed 0..1, brightness 0..1, thread length in metres, water level below (or -1e9). */
   data: Float32Array
+  /** The same light field also reaches a dripstone when its near mesh arrives. */
+  glowAt: ReturnType<typeof glowWormField>
   /** The drawn rock that the lights fall on, relative to (centreX, 0, centreZ), and how strongly at each vertex. */
   lit: { positions: Float32Array; glow: Float32Array; indices: Uint32Array }
   /** The brightest lights that hang over water, as rising indices into the arrays above. */
@@ -94,7 +96,7 @@ const GLOW_REACH = 1.9
 const GLOW_GAIN = 0.78
 const GLOW_MOST = 1.2
 /** Glow too faint to draw, and the least bend in it that is worth more triangles. */
-const GLOW_LEAST = 0.012
+export const GLOW_LEAST = 0.012
 const GLOW_BEND = 0.03
 /** How far a light sits off the drawn rock (m). */
 const OFF_ROCK = 0.05
@@ -252,7 +254,8 @@ export function* planGlowWormSteps(
   }
   yield
 
-  const lit = yield* lightRock(c, drawn, plan, positions, out)
+  const glowAt = glowWormField(positions, out)
+  const lit = yield* lightRock(c, drawn, plan, glowAt)
 
   const wetOnes: number[] = []
   for (let i = 0; i < count; i++) if (out[i * 4 + 3] > NO_WATER / 2) wetOnes.push(i)
@@ -271,7 +274,7 @@ export function* planGlowWormSteps(
     lips.set(lip, k * 3)
   }
 
-  return { count, positions, normals, data: out, lit, overWater: new Uint32Array(wetOnes), lips }
+  return { count, positions, normals, data: out, glowAt, lit, overWater: new Uint32Array(wetOnes), lips }
 }
 
 /** The roof that stands lowest in the way of a light over (s, t) for an eye at the mouth, by its reflection in water at `level`. */
@@ -291,14 +294,8 @@ function* lipBefore(c: CavernPlacement, drawn: DrawnRock, s: number, t: number, 
   return [x - c.centreX, ly, z - c.centreZ]
 }
 
-/**
- * The light the colony throws on its rock. Every triangle of the drawn rock within reach of a light is
- * taken as it is, cut finer where the light bends across it, and the light reaching each corner added
- * up. It is laid back over the rock in one layer (material.ts), so it follows the rock wherever it is
- * seen from.
- */
-function* lightRock(c: CavernPlacement, drawn: DrawnRock, plan: readonly number[], lights: Float32Array, data: Float32Array): Generator<undefined, GlowWormColony['lit'], unknown> {
-  // The lights by the square of roof they are in, and the tiles any of them reaches into.
+/** Index the lights once per colony, in metres relative to its centre. */
+export function glowWormField(lights: Float32Array, data: Float32Array) {
   const cells = new Map<number, number[]>()
   const cellOf = (x: number, z: number): number => (Math.floor(x / GLOW_REACH) + 4096) * 8192 + Math.floor(z / GLOW_REACH) + 4096
   for (let i = 0; i < data.length / 4; i++) {
@@ -306,15 +303,8 @@ function* lightRock(c: CavernPlacement, drawn: DrawnRock, plan: readonly number[
     if (cell) cell.push(i)
     else cells.set(key, [i])
   }
-  const tiles = new Set<RockTile>()
-  for (let i = 0; i < plan.length; i += 2) {
-    for (const ds of [-GLOW_REACH, GLOW_REACH]) for (const dt of [-GLOW_REACH, GLOW_REACH]) tiles.add(yield* drawn.over(plan[i] + ds, plan[i + 1] + dt))
-    if (i % 512 === 510) yield
-  }
-  yield
-
   /** Light at a place on the rock, from every light near enough. */
-  const glowAt = (x: number, y: number, z: number, nx: number, ny: number, nz: number): number => {
+  return (x: number, y: number, z: number, nx: number, ny: number, nz: number): number => {
     let sum = 0
     for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
       for (const i of cells.get(cellOf(x + a * GLOW_REACH, z + b * GLOW_REACH)) ?? []) {
@@ -330,6 +320,21 @@ function* lightRock(c: CavernPlacement, drawn: DrawnRock, plan: readonly number[
     }
     return GLOW_MOST * (1 - Math.exp(-sum * GLOW_GAIN / GLOW_MOST))
   }
+}
+
+/**
+ * The light the colony throws on its rock. Every triangle of the drawn rock within reach of a light is
+ * taken as it is, cut finer where the light bends across it, and the light reaching each corner added
+ * up. It is laid back over the rock in one layer (material.ts), so it follows the rock wherever it is
+ * seen from.
+ */
+function* lightRock(c: CavernPlacement, drawn: DrawnRock, plan: readonly number[], glowAt: GlowWormColony['glowAt']): Generator<undefined, GlowWormColony['lit'], unknown> {
+  const tiles = new Set<RockTile>()
+  for (let i = 0; i < plan.length; i += 2) {
+    for (const ds of [-GLOW_REACH, GLOW_REACH]) for (const dt of [-GLOW_REACH, GLOW_REACH]) tiles.add(yield* drawn.over(plan[i] + ds, plan[i + 1] + dt))
+    if (i % 512 === 510) yield
+  }
+  yield
 
   const positions: number[] = [], glow: number[] = [], indices: number[] = []
   const w = { x: 0, z: 0 }

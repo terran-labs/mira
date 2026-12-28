@@ -8,6 +8,7 @@ import type { CavernRockMesh, CavernVolume } from '../cavernVolume'
 import { isSubmergedCavern } from '../seaCaveLayout'
 import { buildFindGeometry, type CaveFind, type FindGeometryData } from '../caveFinds'
 import { mineralSpring } from '../mineralSpring'
+import { trackDripstone } from './wash'
 import {
   type BiomeWonderPalette,
   WonderBuilder,
@@ -146,6 +147,7 @@ export class CavernWondersObject extends THREE.Group {
       g.setAttribute('caveFill', new THREE.Float32BufferAttribute(submerged ? builder.fill.length : builder.fill, 1))
       g.setAttribute('caveMouth', new THREE.Float32BufferAttribute(submerged ? builder.mouth.length : builder.mouth, 1))
       mesh.userData = host.userData
+      trackDripstone(this, plan.placement, mesh)
       this.add(mesh)
       this.levelMeshes.push(mesh)
     }

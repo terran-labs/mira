@@ -35,6 +35,7 @@ import {
   applyGlowWormLook, createGlowWormMaterial, createGlowWormWashMaterial, glowWormQuad, glowWormUniforms,
 } from './material'
 import { type GlowWormColony, NO_WATER, cavernHostsGlowWorms, planGlowWormSteps } from './plan'
+import { dripstoneAt, lightDripstone } from '../formations/wash'
 
 const P = { group: 'Caves', scope: 'client' } as const
 /** Whether caves hold glow worms. The same default on beta and production. */
@@ -83,6 +84,9 @@ interface Colony {
   group: THREE.Group
   lights: THREE.Mesh
   washes: THREE.Mesh | null
+  stone?: THREE.Mesh
+  stoneWash?: THREE.Mesh
+  lighting?: ReturnType<typeof lightDripstone>
   silk: THREE.Mesh | null
   mirrors: THREE.Mesh | null
   count: number
@@ -255,7 +259,7 @@ export class CaveGlowWorms implements System {
   }
 
   private drop(colony: Colony): void {
-    for (const mesh of [colony.lights, colony.washes, colony.silk, colony.mirrors]) {
+    for (const mesh of [colony.lights, colony.washes, colony.stoneWash, colony.silk, colony.mirrors]) {
       if (!mesh) continue
       unregisterAcrossWater(mesh)
       mesh.geometry.dispose()
@@ -322,6 +326,7 @@ export class CaveGlowWorms implements System {
     glowWormUniforms.exposure.value = 1 / Math.max(0.02, this.exposureNow())
 
     const size = this.sampler.data.size
+    const until = performance.now() + PLAN_BUDGET_MS
     let nearest: CavernPlacement | null = null, nearestD = Infinity, farthestD = -Infinity
     for (const c of this.hosts) {
       const dx = size > 0 ? wrapDelta(cam.x, c.centreX, size) : c.centreX - cam.x
@@ -340,6 +345,7 @@ export class CaveGlowWorms implements System {
             colony.group.updateMatrix()
             colony.group.updateMatrixWorld(true)
           }
+          this.lightStone(colony, until)
           this.applyLevel(colony)
         }
       } else if (d < PLAN_AHEAD && d < nearestD && !this.empty.has(c)) {
@@ -350,20 +356,53 @@ export class CaveGlowWorms implements System {
     // Past the cap a colony is only ever swapped for one clearly nearer. Without that, four caves
     // close together would push each other out and be planned again for ever.
     if (nearest && !this.planning && (this.colonies.size < COLONY_CAP || nearestD < farthestD - CLEARLY_NEARER)) this.startPlan(nearest)
-    this.stepPlan(PLAN_BUDGET_MS)
+    if (this.planning && performance.now() < until) this.stepPlan(until - performance.now())
     this.disturb(step, cam)
   }
 
   /** Bring a colony up to a share of its light, all of its meshes together. */
   private raise(colony: Colony, rise: number): void {
     colony.rise = Math.min(1, rise)
-    for (const mesh of [colony.lights, colony.washes, colony.silk, colony.mirrors]) {
+    for (const mesh of [colony.lights, colony.washes, colony.stoneWash, colony.silk, colony.mirrors]) {
       if (mesh) mesh.userData.glowWormRise = colony.rise * colony.rise * (3 - 2 * colony.rise)
+    }
+  }
+
+  /** The colony and its near rock can arrive in either order. Look up
+   * the current receiver even when a rebuild kept the colony alive. */
+  private lightStone(colony: Colony, until: number): void {
+    const stone = dripstoneAt(this.scene, colony.cavern)
+    if (stone !== colony.stone) {
+      const old = colony.stoneWash
+      if (old) {
+        unregisterAcrossWater(old)
+        colony.group.remove(old)
+        old.geometry.dispose()
+        retire(old)
+        colony.stoneWash = undefined
+      }
+      colony.stone = stone
+      colony.lighting = stone ? lightDripstone(stone.geometry, colony.cavern, colony.plan.glowAt, this.waterAt) : undefined
+    }
+    while (colony.lighting && performance.now() < until) {
+      const step = colony.lighting.next()
+      if (!step.done) continue
+      colony.lighting = undefined
+      if (!step.value) return
+      const mesh = litRock(this.washMaterial!, 'cave-glow-worm-dripstone', step.value)
+      mesh.renderOrder = 1
+      colony.stoneWash = mesh
+      colony.group.add(mesh)
+      mesh.updateMatrixWorld(true)
+      registerAcrossWater(mesh, 'above')
+      markStaticCurveTree(this.group)
+      this.raise(colony, colony.rise)
     }
   }
 
   /** The level's rows, applied to a colony: counts and visibility only, nothing is rebuilt. */
   private applyLevel(colony: Colony): void {
+    if (colony.stoneWash) colony.stoneWash.visible = !!colony.stone?.parent?.visible
     const share = Math.min(1, Math.max(0.05, Number(glowWormShare.value)))
     const drawn = Math.max(1, Math.round(colony.count * share))
     const lights = colony.lights.geometry as THREE.InstancedBufferGeometry

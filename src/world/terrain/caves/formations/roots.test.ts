@@ -3,6 +3,8 @@ import * as THREE from 'three/webgpu'
 import type { CavernPlacement } from '../cavernShape'
 import { buildCavernWondersGeometry, CavernWondersObject, paletteForCavern } from './index'
 import { rockSampler } from './surface'
+import { dripstoneAt, lightDripstone } from './wash'
+import { glowWormField, NO_WATER } from '../glowWorms/plan'
 
 it('keeps a hanging root inside a thin return of the ceiling', () => {
   const rock = {
@@ -33,6 +35,36 @@ function hangingPair() {
     speleothems: [{ kind: 'curtain' as const, x: 0, y: 12, z: 0, length: 3, radius: 0.4, light: 1, seed: 5 }],
   }
 }
+
+it('carries the colony light onto dry stone and leaves no lit ghost when the stone goes', () => {
+  const plan = hangingPair()
+  for (let i = 1; i < plan.rock.positions.length; i += 3) plan.rock.positions[i] = 12
+  const scene = new THREE.Scene(), caves = new THREE.Group()
+  scene.add(caves)
+  const mat = new THREE.MeshBasicMaterial()
+  const host = new THREE.Mesh(new THREE.BufferGeometry(), mat)
+  const group = new CavernWondersObject(plan, mat, 0, 0, true, 1, [], undefined, host)
+  const rebuilt = { ...plan.placement }
+  expect(dripstoneAt(scene, rebuilt)).toBeUndefined()
+  caves.add(group)
+  const stone = dripstoneAt(scene, rebuilt)!
+  expect(stone).toBe(group.levelMeshes[0])
+  const glowAt = glowWormField(new Float32Array([0, 11.4, 1.1]), new Float32Array([0, 1, 0, NO_WATER]))
+  const water = 11.25
+  const steps = lightDripstone(stone.geometry, rebuilt, glowAt, () => water)
+  let step = steps.next()
+  while (!step.done) step = steps.next()
+  const wash = step.value!
+  expect(wash.glow.some(x => x > 0)).toBe(true)
+  for (let i = 1; i < wash.positions.length; i += 3) expect(wash.positions[i]).toBeGreaterThan(water)
+  caves.remove(group)
+  expect(dripstoneAt(scene, rebuilt)).toBeUndefined()
+  caves.add(group)
+  group.dispose()
+  expect(dripstoneAt(scene, rebuilt)).toBeUndefined()
+  host.geometry.dispose()
+  mat.dispose()
+})
 
 it('narrows from the shared saddle without a projecting ledge on either tip', () => {
   const plan = hangingPair()
