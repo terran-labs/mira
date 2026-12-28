@@ -17,6 +17,7 @@ import { BuildMode, type BuildHost } from '../../src/build/BuildMode'
 import { MAX_PIECES, PIECE_KINDS, pieceTops } from '../../src/build/playerBase'
 import { RoomBuild } from '../../src/build/roomBuild'
 import { decodeBase, encodeBase } from '../../src/build/shareBase'
+import { MAX_DRY_POCKETS } from '../../src/world/water/dryPocket'
 import { joinRoom } from './joinRoom'
 
 /** As much of a page as the Build card needs: it is made and labelled, never drawn. */
@@ -165,6 +166,34 @@ describe('a base that came in a link (#877)', () => {
     expect(before).toBe(MAX_PIECES - 2)
     hold(host); set(host, 0); play(1500, host)
     expect(host.xs().length).toBe(before)
+  })
+})
+
+describe('seabed domes', () => {
+  it('stop at as many as the world can keep dry, one at a time or out of a link', () => {
+    const dome = (id: number) => ({ id, k: 'seabed', x: id * 120 - 1100, y: 0, z: 0, r: 0, s: 1, g: 1 as const })
+    const most = Array.from({ length: MAX_DRY_POCKETS - 1 }, (_, i) => dome(i + 1))
+    const store = new Map([['mira.build.v1:' + KEY, JSON.stringify({ v: 1, n: most.length + 1, pieces: most })]])
+    const host = player('Host', HOST, store, false, 0, 70), kind = PIECE_KINDS.find(k => k.id === 'seabed')!
+    Object.assign((host.mode as unknown as { host: BuildHost }).host, { liquidKindAt: () => 'water' })
+    const link = () => host.on(() => {
+      if (host.dock.tool !== 'linked') (host.dock as unknown as { chooseLinked(): void }).chooseLinked()
+      host.dock.pick = () => ({ x: 1000, y: 0, z: -300 }); host.mode.act()
+    })
+    expect(host.mode.pieces).toHaveLength(MAX_DRY_POCKETS - 1)
+    host.build(1000, 300, kind); play(400, host)
+    expect(host.mode.pieces, 'the last one there is air for').toHaveLength(MAX_DRY_POCKETS)
+    host.build(1000, -300, kind); play(400, host)
+    expect(host.mode.pieces, 'a dome that would stand full of water').toHaveLength(MAX_DRY_POCKETS)
+    Object.assign(host.mode, { linked: decodeBase(encodeBase({ v: 1, n: 1, pieces: [dome(1)] })) })
+    link()
+    expect(host.mode.pieces, 'the same out of a link').toHaveLength(MAX_DRY_POCKETS)
+    // With one gone there is air for it again.
+    host.undo(); play(400, host)
+    expect(host.mode.pieces).toHaveLength(MAX_DRY_POCKETS - 1)
+    link()
+    expect(host.mode.pieces, 'after one was taken back').toHaveLength(MAX_DRY_POCKETS)
+    expect(host.mode.pieces.some(p => p.z < -200)).toBe(true)
   })
 })
 
