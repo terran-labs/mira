@@ -502,6 +502,30 @@ it('draws distant waterfall mist through the main camera chain before a pinned e
   mist.clear()
 })
 
+it('builds the hidden mist of a world without falls together with the world, not in a draw before it (#1477)', async () => {
+  const mist: { made?: WaterfallMist } = {}
+  const { shell, entering } = entry([{
+    drawEntryMist: draw => mist.made!.drawCovered(draw),
+    precompileMeshes: () => [mist.made!.coveredMesh!],
+  }], async () => {})
+  const game = shell.game
+  game.camera = new PerspectiveCamera()
+  mist.made = new WaterfallMist(game.scene)
+  mist.made.set([], 2048)
+  mist.made.update(0, 0, 0)
+  const puff = mist.made.coveredMesh!, other = new Mesh()
+  game.scene.add(other)
+  const draws: { puff: boolean; world: boolean; covered: boolean }[] = []
+  game.postChain = { render: () => { draws.push({ puff: puff.visible, world: other.layers.mask !== 0, covered: !!game.holdDraws }) } }
+  await vi.advanceTimersByTimeAsync(16_000)
+  await entering
+  expect(draws.length).toBeGreaterThan(0)
+  expect(draws.every(draw => draw.world), 'no draw leaves the world out').toBe(true)
+  expect(draws.some(draw => draw.puff && draw.covered), 'its shaders are built under the cover').toBe(true)
+  expect(puff.visible).toBe(false)
+  mist.made.clear()
+})
+
 it('keeps a slow WebGL discovery and confirmation covered while both advance', async () => {
   const sent = entryReports()
   vi.useFakeTimers()
