@@ -389,17 +389,22 @@ describe('on Glacial', () => {
   })
 
   it('finds a Yeti on its morning walk and a polar bear, with a start off their way', () => {
+    let harps = 0
     for (const at of worlds) for (const animal of MEET_ANIMALS) for (const aspect of [DESKTOP, PHONE]) {
       // This fixture only mounts the walkers. The ice family needs the real leads in meet-any.
       if (MEET[animal].planet !== 'ice' || animal === 'walrus') continue
       if (animal === 'polar-bear' && !at.family.residents.bears.length) continue
       // These worlds have a closed sheet of ice. The belugas' open lead is in meet-any-1065.test.ts.
       if (animal === 'beluga') continue
+      // A camp without the room for an ice harp has none (#1437).
+      if (animal === 'yeti-harp' && !at.family.plans.harp) continue
+      if (animal === 'yeti-harp') harps++
       const start = visit(at, animal, aspect, 10)
       expect(start, `no start beside the ${animal} of ${at.seed}`).toBeDefined()
       expect(wrapDistance(start!.animal.x, start!.animal.z, start!.position.x, start!.position.z, at.size)).toBeGreaterThanOrEqual(MEET_BIG - .01)
       starts(at, start!, animal, aspect)
     }
+    expect(harps, 'no world of these has a harp').toBeGreaterThan(0)
   })
 })
 
