@@ -1147,8 +1147,14 @@ export class Inspector {
           for (let node = current.parentElement; node && node !== this.element; node = node.parentElement) {
             if (node instanceof HTMLDetailsElement) node.open = true
           }
-          current.querySelector<HTMLElement>('input:enabled, select:enabled, button:enabled')?.focus({ preventScroll: true })
           current.scrollIntoView({ block: 'center' })
+          // On touch the rail may have just returned to the page. Let the dialog's
+          // tap finish before focusing the control, unless the player has moved on.
+          const previous = document.activeElement
+          requestAnimationFrame(() => {
+            if (this.settingsFilter !== query || (document.activeElement !== previous && document.activeElement !== document.body)) return
+            this.rows.get(id)?.row.querySelector<HTMLElement>('input:enabled, select:enabled, button:enabled')?.focus({ preventScroll: true })
+          })
         },
       })
     }
