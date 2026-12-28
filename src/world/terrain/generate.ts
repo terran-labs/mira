@@ -44,6 +44,7 @@ import type { WaterBody } from '../water/waterBody'
 import { type InlandLake, inlandLakesPass } from './inlandLakes'
 import type { MarsRock } from './marsRockLayout'
 import { cavernPass, carveCavern, surveyCavernSites } from './caves/cavernLayout'
+import { shapedHillPasses } from './caves/shapedHill'
 import { seaCavesPass } from './caves/seaCaveLayout'
 import { alpineTurnoutPass } from './alpineTurnout'
 import { alpineAscentPass, type AlpineAscentRegion } from './alpineAscent'
@@ -2162,6 +2163,11 @@ function splitPasses(base: TerrainPass[], options: PlayerWork): { planet: Terrai
   // Painted plants after every generated one stands.
   if (options.scatter?.length) plants.push(scatterPass(options.scatter, options.scatterKeepOut ?? []))
   if (!ground.length && !plants.length) return { planet: base, after: [] }
+  if (ground.length) {
+    const { remember, carry } = shapedHillPasses()
+    ground.unshift(remember)
+    ground.push(carry)
+  }
   // The forest is planted on the world as it was made. After a stroke it is only asked to stand (standingForest.ts).
   if (ground.length && base.includes(forestPass)) {
     const { remember, settle } = standingForestPasses()
