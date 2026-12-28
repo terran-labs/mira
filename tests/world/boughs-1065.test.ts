@@ -89,10 +89,10 @@ it('draws a family that stands together closer, from the same place, and never l
 // On a phone the lens stepped back to hold all three, and a visitor saw a forest with a bear in it (28 December 2026).
 it('gives an upright phone the mother herself, large, wherever she stands clear, and a computer the family', () => {
   const bears = [{ x: 0, z: 0, tall: 1.14, long: 1.95 }, { x: 5, z: 1, tall: .56, long: .95 }, { x: -5, z: 1, tall: .56, long: .95 }], phone = 390 / 844
-  const visit = (aspect: number, open: number) => {
-    const ask = (_t: number, name = 'black-bear'): Whereabouts => {
-      const i = name === 'black-bear' ? 0 : Number(name.slice(-1)), all = bears.map(one => ({ ...one, y: 0, hx: 0, hz: 1 }))
-      return { ...all[i], herd: all.filter((_, k) => k !== i), keep: 8, company: 2, uprightAlone: true, openly: true, about: () => ({ home: 0, way: [] }) }
+  const visit = (aspect: number, open: number, stands = false) => {
+    const ask = (t: number, name = 'black-bear'): Whereabouts => {
+      const i = name === 'black-bear' ? 0 : Number(name.slice(-1)), all = bears.map((one, k) => ({ ...one, tall: one.tall * (!k && stands && Math.abs(t - 10) < 1.5 ? 1.64 : 1), y: 0, hx: 0, hz: 1 }))
+      return { ...all[i], herd: all.filter((_, k) => k !== i), keep: 8, company: 2, uprightAlone: true, openly: true, close: { wide: 47, upright: 62 }, about: () => ({ home: 0, way: [] }) }
     }
     const start = meetReply('black-bear', ask, 0, {
       heightAt: () => 0, liquidHeightAt: () => -Infinity, lavaAt: () => false, upAt: () => 1,
@@ -103,6 +103,8 @@ it('gives an upright phone the mother herself, large, wherever she stands clear,
     const { pose, follow } = start, high = (at: { x: number; z: number; tall: number }) => meetThrough(pose, at.x, at.tall, at.z, aspect).up - meetThrough(pose, at.x, 0, at.z, aspect).up
     return { follow, high: high(bears[0]), back: Math.hypot(pose.x, pose.z) }
   }
+  // Her lens is placed for her as she stands up, and she is on her feet again when the cover lifts.
+  expect(visit(phone, 4, true).high * 844).toBeGreaterThanOrEqual(100)
   // From one of twelve sides, which is few enough for a computer to look at a cub first.
   for (const open of [4, .4]) {
     const her = visit(phone, open)

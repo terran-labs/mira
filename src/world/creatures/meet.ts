@@ -122,7 +122,7 @@ interface Found extends Place {
   /** Where the game draws it at this moment, for one whose drawn course can leave its timetable: for a lens that goes with it, never for a start. */
   drawn?(): (Place & { hx?: number; hz?: number }) | undefined
   /** Where it stands and the way it faces at each of `LOOKS`, while a visitor may be looking (`meetReply` asks). */
-  looks?: readonly { x: number; z: number; hx: number; hz: number; y?: number; herd?: readonly Relative[]; among?: Found['among'] }[]
+  looks?: readonly { x: number; z: number; hx: number; hz: number; y?: number; tall?: number; herd?: readonly Relative[]; among?: Found['among'] }[]
   /**
    * How many of its `herd` are to be whole in the picture with it, for a family that is met as one. Its lens steps back for them as
    * long as the animal stays over `MEET_LEAST`, and of all its starts the one whose picture holds them longest is taken (`companyIn`).
@@ -707,6 +707,9 @@ const PANEL = .72
  * The same lens with a narrower field, for a family that stands small in its picture (`close`): the eye stays where it is, and the new
  * picture is cut out of the old one, so nothing can come into it that was not there. As narrow as wanted where the animal and all of
  * its family who were whole stay whole over the first seconds of the visit, and wider for a family that stands further apart.
+ *
+ * For one with an upright phone's picture to itself (`uprightAlone`) as narrow as it takes for the wanted share of it at its lowest (`SHARES`),
+ * whoever of the family goes out of it: a bear's lens was placed for her as she stood up, and she was 76 points high back on her feet (28 December 2026).
  */
 function closeUp(pose: MeetPose, animal: Whereabouts, aspect: number, size?: number): MeetPose {
   const { close, looks = [animal], tall = 0, visit: [from, to] = VISIT_NOW } = animal
@@ -714,26 +717,34 @@ function closeUp(pose: MeetPose, animal: Whereabouts, aspect: number, size?: num
   const near = (d: number) => size ? wrapCoord(d, size) : d, upright = aspect < 1, [low, high] = wholeIn(aspect)
   const times = looks.filter((_, i) => i >= from && i <= to && i % 2 === 0)
   /** Who of the family is whole in it at each of those moments, and whether left of the panel. */
-  const who = (lens: MeetPose) => (times.length ? times : [animal]).map(now => {
+  const who = (lens: MeetPose, only: boolean) => (times.length ? times : [animal]).map(now => {
     const y = now.y ?? animal.y, eye = { ...lens, x: lens.x + near(now.x - animal.x), y: lens.y + y - animal.y, z: lens.z + near(now.z - animal.z) }
-    return [{ ...now, y, tall }, ...now.herd ?? []].map(({ x, z, y: feet = y, hx = 0, hz = 0, tall: height = tall }) => {
+    return [{ ...now, y, tall }, ...only ? [] : now.herd ?? []].map(({ x, z, y: feet = y, hx = 0, hz = 0, tall: height = tall }) => {
       const at = [-.7, .7].flatMap(end => [0, height].map(over => meetThrough(eye, eye.x + near(x - eye.x) + hx * height * end, feet + over, eye.z + near(z - eye.z) + hz * height * end, aspect)))
       return !at.every(one => one.ahead > .3 && one.at > .02 && one.at < .98 && one.up > low && one.up < high) ? 0 : !upright && at.some(one => one.at > PANEL) ? 1 : 2
     })
   })
-  const before = who(pose), dx = near(pose.x - animal.x), dz = near(pose.z - animal.z), wide = Math.atan(MEET_LENS * aspect), tallest = Math.atan(MEET_LENS)
-  for (let fov = upright ? close.upright : close.wide; fov < 78; fov += 4) {
-    const lens = Math.tan(fov * Math.PI / 360), turned = upright ? 0 : Math.atan((.5 - LENS_AT) * 2 * lens * aspect)
-    const pitch = Math.atan2(animal.y - pose.y, Math.hypot(dx, dz) * Math.cos(turned)) - Math.atan((footOf(aspect) - .5) * 2 * lens)
-    if (Math.abs(pitch - pose.pitch) + Math.atan(lens) > tallest) continue
-    for (const aside of [0, 3, -3, 6, -6, 9, -9, 12, -12, 16, -16]) {
-      const yaw = Math.atan2(dx, dz) - turned + aside * Math.PI / 180, off = yaw - pose.yaw
-      if (Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) + Math.atan(lens * aspect) > wide) continue
-      const tried: MeetPose = { ...pose, yaw, pitch, ...(upright ? { uprightFov: fov } : { fov }) }, after = who(tried)
-      if (before.every((all, i) => all.every((one, k) => after[i][k] >= one))) return tried
+  const dx = near(pose.x - animal.x), dz = near(pose.z - animal.z), wide = Math.atan(MEET_LENS * aspect), tallest = Math.atan(MEET_LENS)
+  const narrower = (from: number, only: boolean): MeetPose | undefined => {
+    const before = who(pose, only)
+    for (let fov = from; fov < 78; fov += 4) {
+      const lens = Math.tan(fov * Math.PI / 360), turned = upright ? 0 : Math.atan((.5 - LENS_AT) * 2 * lens * aspect)
+      const pitch = Math.atan2(animal.y - pose.y, Math.hypot(dx, dz) * Math.cos(turned)) - Math.atan((footOf(aspect) - .5) * 2 * lens)
+      if (Math.abs(pitch - pose.pitch) + Math.atan(lens) > tallest) continue
+      for (const aside of [0, 3, -3, 6, -6, 9, -9, 12, -12, 16, -16]) {
+        const yaw = Math.atan2(dx, dz) - turned + aside * Math.PI / 180, off = yaw - pose.yaw
+        if (Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) + Math.atan(lens * aspect) > wide) continue
+        const tried: MeetPose = { ...pose, yaw, pitch, ...(upright ? { uprightFov: fov } : { fov }) }, after = who(tried, only)
+        if (before.every((all, i) => all.every((one, k) => after[i][k] >= one))) return tried
+      }
     }
+    return undefined
   }
-  return pose
+  const kept = narrower(upright ? close.upright : close.wide, false) ?? pose
+  // A small one has its share by its length, from as near as a lens may come.
+  if (!upright || !animal.uprightAlone || tall <= MEET_SMALL) return kept
+  const lens = Math.min(tall, ...times.map(now => now.tall ?? tall)) / (2 * SHARES[0] * Math.hypot(dx, dz))
+  return lens >= lensTangent(kept, aspect) ? kept : narrower(Math.atan(lens) * 360 / Math.PI, true) ?? kept
 }
 /** Every how many of its `looks` a family's picture is asked about; and past what angle off the way its face looks a lens sees an animal's back, radians. */
 const JUDGED = 3, BACK = 100 * Math.PI / 180
