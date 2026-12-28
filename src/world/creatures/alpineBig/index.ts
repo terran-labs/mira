@@ -12,6 +12,8 @@ import { hourWhere } from '../../sky/hourWhere'
 import { freezeMatrix } from '../../staticMatrix'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
+import { ALPINE_CROWN_RADIUS } from '../../terrain/alpineCanopy'
+import { TREE_STRIDE } from '../../terrain/forest'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { applyCreaturePose } from '../rig'
 import { type WorldFaunaContext } from '../worldFauna'
@@ -223,6 +225,40 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
     }
     return 14 * own / all + (others ? 4 * theirs / others : 0)
   }
+  /** The trees about the bears: where each stands, how far its boughs reach and how thick it is. */
+  const canopy = (() => {
+    const home = valley.sites.bears, near: { x: number; z: number; crown: number; stem: number }[] = []
+    for (let i = 0; home && i < data.trees.length; i += TREE_STRIDE) {
+      const x = data.trees[i], z = data.trees[i + 2], scale = data.trees[i + 3]
+      if (Math.hypot(wrapDelta(home.x, x, data.size), wrapDelta(home.z, z, data.size)) < 50) near.push({ x, z, crown: scale * ALPINE_CROWN_RADIUS, stem: scale + .3 })
+    }
+    return near
+  })()
+  /**
+   * What the firs cost the bears' lens. They walk to and from the tree they rub on, and a lens that was clear of everything ten seconds on
+   * opened behind its trunk (Pixel 11 Pro, 27 December 2026). So it is asked at every moment, and those just after the cover lifts count
+   * most: no lens under a crown, whose boughs hang almost to the grass, and neither a trunk nor another crown before the bear.
+   */
+  function firs(way: number, back: number, looks: NonNullable<Whereabouts['looks']>): number {
+    const ox = Math.sin(way) * back, oz = Math.cos(way) * back
+    let sum = 0, all = 0
+    for (let i = 0; i < looks.length; i += 2) {
+      const at = looks[i], weight = i < 8 ? 3 : 1
+      let worst = 0
+      for (const tree of canopy) {
+        // From the bear: how far along the line to the lens the tree stands, and how far off that line.
+        const dx = wrapDelta(at.x, tree.x, data.size), dz = wrapDelta(at.z, tree.z, data.size)
+        const along = Math.max(0, Math.min(1, (dx * ox + dz * oz) / (back * back))), off = Math.hypot(dx - ox * along, dz - oz * along)
+        if (off >= tree.crown) continue
+        const under = Math.hypot(dx, dz) < tree.crown
+        if (Math.hypot(dx - ox, dz - oz) < tree.crown || along > 0 && off < tree.stem) { worst = 1; break }
+        if (!under) worst = .7
+      }
+      sum += weight * worst
+      all += weight
+    }
+    return 14 * sum / all
+  }
   function whereabouts(animal: string, t: number): Whereabouts | undefined {
     if (disposed) return
     const bear = memberOf(animal, 'black-bear')
@@ -240,7 +276,7 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
       // with the chosen animal and give two arrivals the same parking spot.
       return {
         ...family[bear], herd: family.filter((_, i) => i !== bear),
-        keep: MEET_BIG, long: bear ? .95 : 1.95, company: 2,
+        keep: MEET_BIG, long: bear ? .95 : 1.95, company: 2, lensCost: firs,
         about: () => ({ home: valley.sites.bears!.x, way: planWay(plan, bears, time, ground) }),
       }
     }
