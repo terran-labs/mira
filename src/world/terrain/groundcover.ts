@@ -823,6 +823,8 @@ const SHAPE_FLOATS = 12
  * that were: wind, bending and tracks move vertices after that choice.
  */
 export class MergedCover {
+  /** Meadows made so far, so each can have a shader name of its own. */
+  private static made = 0
   readonly mesh: THREE.Mesh
   private readonly geometry = new THREE.BufferGeometry()
   private readonly batches: Batch[]
@@ -927,7 +929,12 @@ export class MergedCover {
       invBandReach: invReachScale.mul(reachRow.y) as unknown as CoverF,
       invFarReach: invReachScale.mul(reachRow.z) as unknown as CoverF,
     }
-    this.material = coverMaterialFrom(inputs, look, coverMap)
+    // A name no other meadow has, kept for this one's life (#1247). three builds one graph for each name
+    // and hands it, buffers included, to every material that gives the same one. The graph here holds
+    // this meadow's own plants, so under a shared name the next world drew the last world's plants, at
+    // the last world's places, and its own ground was bare. The name is not in the shader's text, and
+    // three finds a compiled pipeline by that text: the next meadow still compiles nothing (#1133).
+    this.material = coverMaterialFrom(inputs, look, coverMap, `:merged${++MergedCover.made}`)
     // Nothing is read per vertex from the geometry, but three's own position node declares the
     // attribute: one zero vertex repeated (stride 0), what three reads in place of a missing one,
     // with no vertex count of its own to cap the draw. Bounds are set so nothing walks it.
@@ -938,6 +945,8 @@ export class MergedCover {
     this.geometry.setDrawRange(0, 0)
     this.mesh = new THREE.Mesh(this.geometry, this.material)
     this.mesh.name = 'groundcover-merged'
+    // No later meadow can take this one's graph over, so retire() must not hold the mesh for it.
+    this.mesh.userData.ownGraph = true
     this.mesh.visible = false
     this.mesh.frustumCulled = false
     this.mesh.matrixAutoUpdate = false
@@ -2541,7 +2550,8 @@ function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: TH
   return coverMaterialFrom(attributeInputs(reach), look, coverMap)
 }
 
-function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, coverMap: THREE.Texture | null = null): THREE.MeshStandardNodeMaterial {
+/** `ownName` is added to the shader's name when `inputs` read buffers that belong to this material alone (MergedCover). */
+function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, coverMap: THREE.Texture | null = null, ownName = ''): THREE.MeshStandardNodeMaterial {
   const { origin, param, plantTint, groundAttr, local, baseColor, shape, trackFoot } = inputs
   const sway = shape.x
   const tintMix = shape.y
@@ -2854,7 +2864,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
   let currentBlendOn = Boolean(vegBlend.value)
   let currentBiomeKey = look?.groundBiomeKey ?? ''
   applyCoverGraph()
-  material.customProgramCacheKey = () => `groundcover:${vegBlend.value ? 'blend' : 'plain'}${look?.groundBiomeKey ?? ''}`
+  material.customProgramCacheKey = () => `groundcover:${vegBlend.value ? 'blend' : 'plain'}${look?.groundBiomeKey ?? ''}${ownName}`
   const rebuildCoverGraph = () => {
     const nextBlendOn = Boolean(vegBlend.value)
     const nextBiomeKey = look?.groundBiomeKey ?? ''

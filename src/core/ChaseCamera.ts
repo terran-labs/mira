@@ -652,8 +652,11 @@ export function holdLensInOpen(
 const ease = (dt: number, rate: number) => 1 - Math.exp(-Math.max(0, dt) * rate)
 /** How fast the camera comes back from a link's arm to the player's own distance, per second: about two seconds, so nothing on screen jumps (#1065). */
 const LINK_ARM_EASE = 1.5
-/** How closely the camera follows the fall into a world down to a link's lens, per second: within half a metre of it when the fall ends. */
-const LINK_FALL_EASE = 6
+/**
+ * How closely the camera follows the fall into a world down to a link's lens, per second. At 6 it was still up to 1.8 m short of the lens
+ * when the fall ended, and an eagle's wing tip was cut off in the first picture on a phone (27 December 2026).
+ */
+const LINK_FALL_EASE = 18
 /** How long the view takes to ease back from a link's lens of its own to the chase camera, seconds; and the nearest that lens's near plane comes, metres. */
 const LINK_POSE_EASE = 1.1, LINK_POSE_NEAR = 0.1
 /** A lens of its own further than this from the vehicle's camera, metres, is left by a cut. */

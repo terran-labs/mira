@@ -4,7 +4,7 @@
  */
 import { expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { meetReply, meetThrough, MEET_LATER, type MeetGround } from '../../src/world/creatures/meet'
+import { meetReply, meetThrough, MEET_LATER, MEET_LENS, type MeetGround } from '../../src/world/creatures/meet'
 import { whaleSeat, whaleSwell } from '../../src/world/creatures/seaFauna/whaleSeat'
 import { WHALE_DEPTH, type WhaleSite } from '../../src/world/creatures/seaFauna/whaleSite'
 import { WHALE_NOTICE, WhaleSky, WhaleWatch, watchClock } from '../../src/world/creatures/seaFauna/whaleWatch'
@@ -47,9 +47,10 @@ function live(home: WhaleSite, who: number, from: number, hull: { x: number; z: 
   return eyes
 }
 
-it('has a great whale up before its visitor in seconds at night, in the picture of a phone and a desktop, at any moment of the watch', () => {
+// At dusk she is met against the glow, and late at night in the moon's light: from another side of her each time.
+it.each([20.1, 23])('has a great whale up before its visitor in seconds at %s o\'clock, in the picture of a phone and a desktop, at any moment of the watch', hour => {
   // Each moment of her 108 seconds, for the smallest family and the largest, one of them across the seam of the world.
-  for (const home of [site(.75), site(1), site(1, 1023)]) at(23, home, () => {
+  for (const home of [site(.75), site(1), site(1, 1023)]) at(hour, home, () => {
     // With the second in which one of them has sunk and has not swum on yet (her watch ends a second before she travels).
     const last = (73.5 - watchClock(T + home.bearing * 13) + 108) % 108
     for (const c of [...Array.from({ length: 18 }, (_, i) => i * 6), last]) for (const aspect of SCREENS) {
@@ -59,6 +60,9 @@ it('has a great whale up before its visitor in seconds at night, in the picture 
       const eyes = live(home, whaleSeat(home, SIZE, 0, now).who, now, { x, z }, 20, true), first = eyes.findIndex(eye => eye.y > .3)
       expect(first, `${say}: nobody comes up`).toBeGreaterThanOrEqual(0)
       expect(first, `${say}: a long wait at an empty sea`).toBeLessThan(100)
+      // What stands out of the water, in points of a phone's 844: her answer names no height, so no other check measures her.
+      const shows = whaleSeat(home, SIZE, 0, now).shows, points = shows * 844 / (2 * MEET_LENS * wrapDistance(pose.x, pose.z, eyes[first].x, eyes[first].z, SIZE))
+      expect(points, `${say}: ${shows.toFixed(1)} m of her out of the water`).toBeGreaterThan(100)
       // Beside her, where she notices somebody: once the hull was laid a quarter of the circle away, and only the picture was right.
       expect(wrapDistance(x, z, eyes[first].x, eyes[first].z, SIZE), `${say}: the hull is not beside her`).toBeLessThan(WHALE_NOTICE - 9)
       for (const eye of eyes.slice(first, first + 60).filter(one => one.y > .3)) {
@@ -67,6 +71,18 @@ it('has a great whale up before its visitor in seconds at night, in the picture 
         const side = aspect < 1 ? .2 : .15
         expect(shown.ahead > 5 && shown.at > side && shown.at < 1 - side && shown.up > .335 && shown.up < .7, `${say}: she is out of the picture`).toBe(true)
       }
+    }
+  })
+})
+
+// The bug: on a phone she was a dark cone against a dark sky (27 December 2026).
+it('looks towards the glow at dusk, as far as her circle leaves the visitor room beside it', () => {
+  for (const home of [site(.75), site(1)]) at(20.1, home, () => {
+    for (let c = 0; c < 380; c += 19) {
+      const heavens = new WhaleSky()
+      expect(heavens.at(home, SIZE, T + c).dark).toBeGreaterThan(.63)
+      const { places, aim } = whaleSeat(home, SIZE, 0, T + c), dx = wrapCoord(aim.x - places[0].x, SIZE), dz = wrapCoord(aim.z - places[0].z, SIZE), [x, , z] = heavens.sun
+      expect((dx * x + dz * z) / Math.hypot(dx, dz) / Math.hypot(x, z), `scale ${home.scale}, ${c} s`).toBeGreaterThan(Math.cos(75 * Math.PI / 180))
     }
   })
 })
@@ -91,8 +107,8 @@ it('looks by day where she comes up to whoever waits, at any moment of the waves
   } finally { performance.now = clock; setWaterClock(() => 0); setWeatherClock(roomSeconds) }
 })
 
-it('rests twelve friends in the water apart from each other and out of every first picture, and nobody over a shoal', () => {
-  for (const home of [site(.75), site(1), site(1.4)]) at(23, home, () => {
+it.each([20.1, 23])('rests twelve friends in the water apart from each other and out of every first picture, and nobody over a shoal, at %s o\'clock', hour => {
+  for (const home of [site(.75), site(1), site(1.4)]) at(hour, home, () => {
     const starts = Array.from({ length: 12 }, (_, slot) => linkTo(home, T, slot % 2 ? 390 / 844 : 1.6, [], true, slot)), say = `scale ${home.scale}`
     for (const [a, one] of starts.entries()) {
       expect(one?.position && one.pose, `${say}, visitor ${a}: no place`).toBeDefined()

@@ -191,11 +191,8 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
     const distance = wrapDelta(liveX,eye.x,size)**2 + wrapDelta(liveZ,eye.z,size)**2 + (floor-eye.y)**2
     aboveLava = dry()
     const range = present() ? faunaRange.value : 0
-    field.visible = range > 0
-    for (const member of ensemble) member.field.visible = field.visible
     field.position.set(liveX,floor,liveZ)
     tile.set(object.position.x-x,0,object.position.z-z)
-    if (dt > 0 || !field.visible) guard?.update(dt,seconds,vehicles,tile)
     // Carry the cue beyond even the longest visual range, without
     // solving bones for a singer that only the listener can hear.
     const inEarshot = range > 0 && distance < 240**2
@@ -207,19 +204,22 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
     // Keep the lit crest past 60 m even at the smallest phone preset.
     object.visible = range > 0 && distance < drawReach(range)**2
     if (!object.visible) {
-      for (const {actor} of ensemble) actor.object.visible = false
+      field.visible = false
+      for (const member of ensemble) member.actor.object.visible = member.field.visible = false
+      guard?.update(dt,seconds,vehicles,tile)
       return
     }
     const level = distance < ((mobile ? 4 : 6)*range)**2 ? 0
       : faunaDetail.value >= 1 && distance < ((mobile ? 12 : 20)*range)**2 ? 1 : 2
-    bones.root.visible = true
     light(dt,field.position)
     const active = (i: number) => !choir || !cue || cue.plate === 3 || i === choir.seatFor(cue.plate,cue.noteAt)
     singer.pose('listen',level,room,ground,choir ? { ...motion, cue: active(0) ? cue : undefined } : motion,distance)
+    // Guard only bodies that survived this frame's range and horizon checks.
+    field.visible = bones.root.visible
     for (const [i, member] of ensemble.entries()) {
       const actor = member.actor, at = member.field.position
       actor.object.position.copy(at).add(tile)
-      actor.object.visible = member.field.visible
+      actor.object.visible = true
       member.light(dt,at)
       const d = actor.object.position.distanceToSquared(eye)
       const detail = d < ((mobile ? 4 : 6)*range)**2 ? 0
@@ -228,7 +228,9 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
         cue: active(i+1) ? cue : undefined, strides: 0, pace: 0, sideways: false,
         listening: motion.listening, look: .2*Math.sin(room*(1+i*.17)+i),
       }, d)
+      member.field.visible = actor.bones.root.visible
     }
+    if (dt > 0) guard?.update(dt,seconds,vehicles,tile)
   }
   function dispose() {
     if (disposed) return

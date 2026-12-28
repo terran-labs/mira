@@ -1,5 +1,7 @@
 import { nearestImage } from '../../shared/wrap'
 import { UnderwaterAmbience, type UnderwaterAcousticExtras } from './UnderwaterAmbience'
+import { activeTropicWhales } from '../world/creatures/seaFauna/activeWhales'
+import type { WhaleVoice } from '../world/creatures/seaFauna/whales'
 import { newWaterProperties } from '../world/water/waterProperties'
 import { CavernAcoustics, cavernAcousticsAt, cavernWindAttenuation, seaCaveEnclosureAt, thermalVentProximityAt, type CavernSample } from './CavernAcoustics'
 import { hoverJumpFeedback, underwaterAmbience } from '../../shared/previewParams'
@@ -1818,6 +1820,11 @@ export class GameAudio implements System {
   private remoteVel?: { x: number; y: number; z: number }
   private cavernSample?: CavernSample
   private underwaterExtras?: UnderwaterAcousticExtras
+  private readonly singingMouth = (voice: WhaleVoice, member: number) => {
+    const extras = this.underwaterExtras
+    if (extras?.song?.singer === member) extras.mouth = voice.mouth
+    else if (extras?.song && member < 2) extras.reply = voice.mouth
+  }
   /** Live cavern, tunnel, hydrothermal vent, and sea-cave acoustic telemetry (#662 + #694). */
   readonly acoustics = {
     cavernEnclosure: 0,
@@ -2313,10 +2320,20 @@ export class GameAudio implements System {
       }
       if (volume > 0 || this.ambience) {
         const depth = volume > 0 ? waterDepth : 0
-        if (depth > 0 && !this.ambience) this.ambience = new UnderwaterAmbience(this.context, this.master!, this.engine!.noise, worldSeed.value)
-        const extras = this.underwaterExtras ?? (this.underwaterExtras = { ventProximity: 0, seaCaveEnclosure: 0, marine: false })
+        const whales = this.enabled ? activeTropicWhales() : null
+        const song = whales?.song
+        if ((depth > 0 || song) && !this.ambience) this.ambience = new UnderwaterAmbience(this.context, this.master!, this.engine!.noise, worldSeed.value)
+        const extras: UnderwaterAcousticExtras = this.underwaterExtras ?? (this.underwaterExtras = {})
         extras.ventProximity = ventProx
         extras.seaCaveEnclosure = seaCaveEnc
+        extras.song = song
+        extras.mouth = undefined
+        extras.reply = undefined
+        if (song && whales) {
+          extras.listener = p
+          extras.size = this.worldSize()
+          whales.voices(this.singingMouth)
+        }
         // Whales only in water that carries them (#563 water/waterProperties.ts): asked twice a second while
         // under water, written into one reused object. Unknown or pending water carries none.
         if (depth <= 0) extras.marine = false

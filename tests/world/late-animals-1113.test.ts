@@ -77,7 +77,8 @@ describe('animals sculpted while the shaders compile', () => {
     try {
       const before = skins(s.game.scene)
       expect(before.animals).toEqual([])
-      expect(before.speck.size, 'a coat and an eye for each skin').toBe(2 * kinds)
+      if (make === reefOf) expect(before.speck.size, 'a coat, an eye and the puffer’s raked sand').toBe(3)
+      else expect(before.speck.size, 'a coat and an eye for each skin').toBe(2 * kinds)
       const shown = [...s.systems].flatMap(x => [...x.precompileMeshes?.() ?? []])
       for (const mesh of shown) if (mesh instanceof THREE.SkinnedMesh) expect(before.speck).toContain(shader(mesh))
       await s.prepare()
