@@ -13,6 +13,7 @@ import type { Game } from '../../src/core/Game'
 import { createCast, type CastHandle } from '../../src/world/creatures/cast'
 import { SEAT, type FlightPlan } from '../../src/world/creatures/flight/plan'
 import { GLACIAL_RESIDENTS_RECIPE } from '../../src/world/creatures/glacialFauna'
+import { CAMP } from '../../src/world/creatures/glacialFauna/residents'
 import { buildGrid, legOn, prepareReturns, sideTrip, type CreatureGroup } from '../../src/world/creatures/plan'
 import { drain } from '../../src/core/sliced'
 import { crossesWay, pathWays, piecesChanged, type Way } from '../../src/world/creatures/ways'
@@ -26,9 +27,10 @@ import { NotingSampler, sameValue } from '../../src/world/terrain/groundTiles'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { builtOn, makesRoom } from '../../src/world/terrain/madeGround'
-import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { HeightSampler } from '../../src/world/terrain/sampler'
 import { setScatterKeepOutSource, type KeepOut } from '../../src/world/terrain/scatter'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { openGround } from './homeGround'
 
 const NOON = 1_800_000_000
 afterEach(() => setDayClock(() => Date.now() / 1000))
@@ -40,7 +42,7 @@ function world(planet: string, seed: number, made?: TerrainData, pieces: KeepOut
   applyPlanet(planet, seed, { nameSeed: 1, resetWorld: true, fresh: true })
   snapSeaLevel()
   const data = generateTerrain(seed, currentTerrainSettings(), pieces.length ? { scatterKeepOut: pieces } : {})
-  sealSeam(data)
+  openGround(data)
   if (made) data.made = made
   const sampler = residents === 'noted' ? new NotingSampler(data) : new HeightSampler(data), forest = forestOccupancy(data), leads = new LeadKeeper(), sea = worldLavaAltitude.value
   leads.sync(data, 1, planet === 'ice')
@@ -97,6 +99,25 @@ it('finds the same walks for the Yetis and bears whether it keeps those no house
       return round
     })
     expect(sameValue(kept, afresh), where).toBe(true)
+  }
+}, 120_000)
+
+// The bug this catches: three Yetis on their way to the cave hall walked straight through a house in front of it. Their walk there is
+// no round, and asked about water a player poured and never about what they built. A house over the hall stands on its roof.
+it('goes round a house on the way to the cave hall, or stays in it where there is no way round', () => {
+  const { data, cast } = world('ice', 526290), { size } = data, { gathering, hall } = cast.glacial!.plans, { trip, access } = hall!
+  // Where they walk in the open, clear of the door. A house at the camp moves the camp, and is another matter.
+  const open = [...pathWays(trip.lanes[0].path, 0)].filter(({ x, z }) => !access.inside(x, z)
+    && Math.hypot(x - access.sill.x, z - access.sill.z) > 9 && Math.hypot(x - gathering!.hearth.x, z - gathering!.hearth.z) > CAMP + 5)
+  cast.dispose()
+  expect(open.length, 'steps in the open').toBeGreaterThan(5)
+  for (const share of [.1, .5, .9]) {
+    const piece = pieceAt(open[Math.floor(open.length * share)], size, 4), where = `a house at ${piece.x.toFixed(0)}, ${piece.z.toFixed(0)}`
+    const { cast: next } = world('ice', 526290, data, [piece], 'noted'), { hall } = next.glacial!.plans
+    expect(next.living[0].member.displaced, where).toBe(true)
+    expect(crossesWay({ ...piece, r: piece.r - .5 }, next.glacial!.ways!(), size), `somebody walks through ${where}`).toBe(false)
+    expect(hall && (hall.trip.blocked || hall.trip.lanes.length === trip.lanes.length), `nobody visits the hall for ${where}`).toBe(true)
+    next.dispose()
   }
 }, 120_000)
 

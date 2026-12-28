@@ -103,7 +103,7 @@ export function* settledPlanSteps(ctx: Pick<WorldFaunaContext, 'data' | 'sampler
       const pieces = pieceTiles(data.built ?? [], data.size)
       known = { plans: { found: unbuilt }, untouched: (asked: GroundTiles) => !pieces.meets(asked) }
     }
-    const plans = yield* residentPlanSteps(data, sampler, linger, clear, undefined, plants, leads, known)
+    const plans = yield* residentPlanSteps(data, sampler, linger, clear, undefined, plants, leads, known, built)
     if (!built) unbuilt = plans.found
     return plans
   }, residentWays)
@@ -119,7 +119,8 @@ export function planResidents(...args: Parameters<typeof residentPlanSteps>): Re
 export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, linger = 1,
   clear?: (x: number, z: number, radius: number) => boolean, bare?: typeof clear,
   plants?: readonly WorldPlant[], leads?: LeadPlan | null,
-  earlier?: { plans: Pick<ResidentPlans, 'found'>; untouched: EarlierRounds['untouched'] }): Generator<SliceStep, ResidentPlans> {
+  earlier?: { plans: Pick<ResidentPlans, 'found'>; untouched: EarlierRounds['untouched'] },
+  built?: (x: number, z: number, radius: number) => boolean): Generator<SliceStep, ResidentPlans> {
   const known = earlier?.plans.found.linger === linger ? { rounds: earlier.plans.found.rounds, untouched: earlier.untouched } : undefined
   plants ??= (yield* glacialFloraPlanSteps(sampler)).map(glacialFootprint)
   const planting = campPlantings.get(plants[0])?.survey ?? plants
@@ -228,7 +229,7 @@ export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, li
     }
     if (gathering && round) {
       yield
-      const access = yetiHallAccess(data, sampler)
+      const access = yetiHallAccess(data, sampler, built)
       if (access) {
         const trip = yield* round.connect(gathering, { ...meadow, plants }, access)
         if (trip) hall = { access, trip }
