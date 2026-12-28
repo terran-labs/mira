@@ -1115,7 +1115,7 @@ async function main(): Promise<void> {
       arrivedByArch: (at, velocity) => exitingArch(archNear(at), at, velocity),
       arrivalDrivesOn: () => archTransit?.drivingOn === true,
       remoteUnseen: () => unseenCars.wait(),
-      remoteSeen: vehicle => unseenCars.shown(vehicle),
+      remoteSeen: (vehicle, turn) => unseenCars.shown(vehicle, turn),
       leftByArch: vehicle => {
         const at = vehicle.body.translation(), arch = archNear(at)
         if (!arch || !inArchDoorway(arch, at)) return false

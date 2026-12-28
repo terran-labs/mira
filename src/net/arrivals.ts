@@ -84,7 +84,7 @@ export class RemoteArrivals {
      */
     private readonly compile: (vehicle: ParkableVehicle, person: boolean) => Promise<void> | null = arrivalTurn,
     /** A vehicle hidden by the crossing may need collision protection even on a quiet arrival. */
-    private readonly seen?: (vehicle: ParkableVehicle) => boolean | undefined,
+    private readonly seen?: (vehicle: ParkableVehicle, turn: Promise<void> | null) => boolean | undefined,
   ) {}
 
   /** Remotes still waiting to be shown. */
@@ -166,7 +166,7 @@ export class RemoteArrivals {
   private show(w: Waiting): void {
     try { w.vehicle.setParked(false) } catch (error) { console.warn('Remote vehicle could not be shown', error); return }
     try {
-      if (!this.seen?.(w.vehicle) && !w.byArch) this.reveal(w.vehicle)
+      if (!this.seen?.(w.vehicle, w.turn) && !w.byArch) this.reveal(w.vehicle)
     } catch (error) { console.warn('Remote arrival effect failed', error) }
   }
 

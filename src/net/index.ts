@@ -306,7 +306,7 @@ export interface NetContext {
    */
   remoteUnseen?(vehicle: Vehicle): Promise<void> | null
   /** World arch (#993): true for one that waited so, as it is shown. It was there all along: no arrival cloud. */
-  remoteSeen?(vehicle: Vehicle): boolean
+  remoteSeen?(vehicle: Vehicle, turn: Promise<void> | null): boolean
   /**
    * World arch (#993): true when a remote vehicle that has just left was driving into this
    * world's arch. It is removed without the departure effect: it went through a door.
@@ -519,7 +519,7 @@ export class NetClient implements System {
     vehicle => this.ctx.onRemoteVehicleChanged?.(vehicle as Vehicle),
     undefined,
     (vehicle, person) => this.ctx.remoteUnseen?.(vehicle as Vehicle) ?? arrivalTurn(vehicle, person),
-    vehicle => this.ctx.remoteSeen?.(vehicle as Vehicle),
+    (vehicle, turn) => this.ctx.remoteSeen?.(vehicle as Vehicle, turn),
   )
   readonly players = new Map<number, PlayerInfo>()
   /** public, universe or private (welcome): who may moderate here (shared/moderation.ts). Unknown before welcome. */
