@@ -25,12 +25,13 @@ import { smoothstep } from '../noise'
 import type { SliceStep } from '../../../core/sliced'
 import {
   CAVERN_REACH, FLOOR_LIFT, VOLUME_HEADROOM, type CavernPlacement, type RockSample,
-  centreline, floorAt, hasChamber, hasLiftedRockFloor, isVolcanoChamber, magmaBasinDrop, springBed, openGroundSink, planDistance, rockField, rockFieldColumn, samplePatch, toLocal, toWorld, tunnelEndS,
+  centreline, floorAt, hasChamber, hasLiftedRockFloor, isVolcanoChamber, magmaBasinDrop, springProfile as springBed, openGroundSink, planDistance, rockField, rockFieldColumn, samplePatch, toLocal, toWorld, tunnelEndS,
 } from './cavernShape'
 import { noise3 } from './field'
 import { wrapDelta } from '../../../../shared/wrap'
 import { createSurfaceNetsStepper, fieldGradient, type NetMesh, type SurfaceNetsStepper } from './surfaceNets'
 import { borderStrip, realHoleOwnSurface, realHoleSkinFor } from './realHoles'
+import { growSpring, type SpringPatch } from './springGeometry'
 
 export interface CavernGroundMesh {
   positions: Float32Array
@@ -42,7 +43,7 @@ export interface CavernGroundMesh {
   indices: Uint32Array
 }
 
-export interface CavernRockMesh {
+export interface CavernRockMesh extends SpringPatch {
   positions: Float32Array
   normals: Float32Array
   volcanic: Float32Array
@@ -64,7 +65,7 @@ export interface CavernRockMesh {
    * on the mouth's own rock only. 0 on the hill's skin (the open ground) everywhere.
    */
   mouth: Float32Array
-  /** Interior volcanic magma-fissure and ember-wall bounce glow (#705 Phase 3; 0 on cold caverns). */
+  /** Positive for warm bounce. Negative for Glacial ice or a cold mineral spring. */
   glow: Float32Array
   indices: Uint32Array
 }
@@ -983,6 +984,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           // closeMouth writes the turned lip at the end of the list.
           if (skin && strip) realGround.indices.set(strip.indices, skin.indices.length)
           if (rim?.length) closeMouth(realGround, rim, row)
+          if (voxel === nearVoxel(c) && c.mineralPool) growSpring(c, rock, data.settings.look)
           assertFiniteArrays(realGround.positions, realGround.normals, rock.positions, rock.normals, rock.glow)
           stage = 5
           result = {

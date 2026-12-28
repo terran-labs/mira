@@ -729,6 +729,11 @@ near a hall the cover can wait up to two seconds alongside the existing settle s
 A late reply waits until the hall is out of sight or beyond 60 m and the vehicle is
 clear before the columns and their collision appear together.
 
+The spring refines the near rock before copying it to the collider. Both quality
+profiles share the same floor. Splitting up to 1,100 edges adds up to 2,200 faces.
+The pool, terraces, film and reflected lights share a further 1,300 triangles.
+The pool uses 352 of these. In the Mire, up to 60 reflected lights use two each.
+
 Cave mineral finds (#724, 15 December 2026; `caveFinds.ts`) replace the #662 shard scatter: two to
 five finds a cave (`FINDS_PER_CAVE`), one draw a cave in one shared pipeline (`cave-finds`), built
 with the cave's near detail. The pipeline is warmed with the cave materials through
