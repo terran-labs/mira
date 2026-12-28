@@ -177,7 +177,7 @@ export class MireFlora implements System {
     await band.cover(reef, nextTask)
   }
 
-  queueLateShaders: NonNullable<System['queueLateShaders']> = warm => this.grove?.geckos.queueLateShaders(warm)
+  queueLateShaders: NonNullable<System['queueLateShaders']> = warm => this.grove?.geckos.queueLateShaders(warm);
 
   *precompileMeshes(): Iterable<Mesh> {
     if (!this.grove) return
