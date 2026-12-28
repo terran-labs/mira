@@ -512,6 +512,40 @@ describe('Surfing a fallen paddle leaf',()=>{
     }
   })
 
+  it('follows the same four names across a change of riders and a round with no ride',()=>{
+    const {ctx,site}=slope()
+    const scene=new T.Scene(),camera=new T.PerspectiveCamera()
+    camera.position.set(site.x,site.y+1,site.z)
+    setDayClock(()=>0)
+    const system=drain(LIZARDS.create({...ctx,game:{scene,camera} as Game}))
+    try {
+      const groups=scene.getObjectByName('Desert Lizards')!.userData.fauna.groups
+      const crew:ReturnType<typeof surfCrew>=groups.find((g:{crew:unknown})=>g.crew).crew
+      const party=crew.at
+      const full=(3-site.seed%3)%3
+      // Simulate a slope that cannot support the invited pair next time.
+      crew.at=round=>round===full+1 ? [] : party(round)
+      for (let i=0;i<4;i++) {
+        const name=i ? 'lizard-surf:'+i : 'lizard-surf'
+        for(let round=full+1;round<=full+3;round++) {
+          let previous:Whereabouts|undefined
+          for(let frame=-10;frame<=10;frame++) {
+            const at=system.whereabouts?.(name,round*period+frame/20)
+            if(!at) throw Error(name+' lost at round '+round)
+            if(previous) {
+              const step=Math.hypot(at.x-previous.x,at.y-previous.y,at.z-previous.z)
+              expect(step,name+' at round '+round).toBeLessThanOrEqual(topSpeed/20+.001)
+            }
+            previous=at
+          }
+        }
+      }
+    } finally {
+      system.dispose()
+      setDayClock(()=>Date.now()/1000)
+    }
+  })
+
   it('holds the rider and board through pause and shows a late arrival the same turn',()=>{
     const {ctx,site,h,games,slide}=slope()
     const o=leafOuting(site,slide,games,h,surfParty(games,7,slide)[0])!

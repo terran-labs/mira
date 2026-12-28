@@ -24,7 +24,7 @@ import { surfCrew } from './surfCrew'
 import { edgeSand } from './surfSand'
 import { surfTrail } from './surfTrail'
 import { recordPaddleContacts } from '../../../terrain/sceneryFootprints'
-import { baskHeight, desert, territories, world, type Site } from './habitat'
+import { baskHeight, circuit, desert, territories, world, type Site } from './habitat'
 import { basilisk, scales } from './model'
 import { newPose, stand, type Move, type Strike } from './motion'
 
@@ -243,13 +243,18 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     }
     // A visitor follows a real rider even between trips, when the slope
     // is empty. Parking must leave room on the run and by the fans.
+    let order:number[]|undefined
     function surfing(which:number,t:number):Whereabouts|undefined {
       if (!crew || !slide) return
       const round=Math.floor(t/period), local=t-round*period
       const party=crew.at(round)
-      if (!party.length) return
-      const order=party.map(r=>r.run.id).sort((a,b)=>animals[b].self.coat.size-animals[a].self.coat.size)
-      for (const a of animals) if (!order.includes(a.self.id)) order.push(a.self.id)
+      // The link follows a name for the entire visit. Choose the biggest
+      // rider on first sight, then keep that name even on a day at home.
+      if (!order) {
+        const invited=new Set(party.map(r=>r.run.id))
+        order=animals.map(a=>a.self.id).sort((a,b)=>Number(invited.has(b))-Number(invited.has(a))
+          || animals[b].self.coat.size-animals[a].self.coat.size)
+      }
       const moves=play(games,t).moves
       const herd=order.map(id=>{
         const a=animals[id], rider=party.find(r=>r.run.id===id)
@@ -266,7 +271,8 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       const [one]=herd.splice(which,1)
       return {...one,herd,keep:7,long:1.5,roaming:true,about:()=>({
         home:site.x,hour:16.5,
-        way:[site,...slide.plants,...party.flatMap(({run})=>run.sweep.filter((_,i)=>i%8===0)
+        way:[site,...[...Array.from({length:24},(_,i)=>circuit(i*Math.PI/12)),...(site.shelves??[])]
+          .map(p=>world(site,p.u,p.v)),...slide.plants,...party.flatMap(({run})=>run.sweep.filter((_,i)=>i%8===0)
           .map(p=>world(site,p.u,p.v)))],
       })}
     }
