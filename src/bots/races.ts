@@ -4,6 +4,7 @@ import type { Terrain } from '../world/Terrain'
 import type { Vehicle } from '../vehicles/Vehicle'
 import type { Navigator } from './pilot/types'
 import type { PointOfInterest } from './nav'
+import { planRoute } from './nav/budget'
 import { GROUND_PROFILE } from './pilot/ground'
 
 export interface BotRaceCandidate { id: number; vehicle: Vehicle; active: boolean; human: boolean }
@@ -33,11 +34,13 @@ export class BotRaces {
   private endsAt = 0
   private nextAt = 0
   private serial = 0
+  private planning: Generator<void, void, void> | null = null
   private readonly previous = new Map<number, { x: number; y: number; z: number; teleportSeq: number }>()
   private readonly candidateById = new Map<number, BotRaceCandidate>()
   constructor(private readonly terrain: Terrain, private readonly navigator: Navigator, private readonly places: () => readonly PointOfInterest[]) {}
   setHooks(hooks: BotRaceHooks | null) {
     if (hooks === this.hooks) return
+    this.stopPlanning()
     this.hooks = hooks; this.state = null; this.acknowledged = false; this.previous.clear()
     this.nextAt = hooks ? hooks.now() + 30 : Infinity
   }
@@ -57,7 +60,12 @@ export class BotRaces {
     this.acknowledged = true
     if (state.phase === 'finished' || state.phase === 'cancelled') this.nextAt = Math.max(this.nextAt, updatedAt + COOLDOWN)
   }
+  private stopPlanning() {
+    this.planning?.return()
+    this.planning = null
+  }
   cancel(reason = 'world-changed') {
+    this.stopPlanning()
     if (this.state && this.state.phase !== 'finished' && this.state.phase !== 'cancelled') this.transition('cancelled', RESULT, null, reason)
   }
   /** Destination for a participating bot. Countdown asks it to wait; humans keep control. */
@@ -93,12 +101,16 @@ export class BotRaces {
         if (c.human && c.active && c.vehicle.body.isValid() && groundVehicle(c.vehicle)) { hasHumanGround = true; break }
       }
       if (!hasHumanGround) {
+        this.stopPlanning()
         this.nextAt = Math.max(this.nextAt, now + 30)
         return
       }
-      if (now < this.nextAt) return
-      this.nextAt = now + 10
-      this.start(now)
+      if (!this.planning && now < this.nextAt) return
+      this.planning ??= this.start()
+      if (this.planning.next().done) {
+        this.planning = null
+        this.nextAt = now + 10
+      }
       return
     }
     if (!this.acknowledged) {
@@ -192,7 +204,7 @@ export class BotRaces {
     if (phase === 'finished' || phase === 'cancelled') this.nextAt = this.hooks.now() + COOLDOWN
     this.publish()
   }
-  private start(now: number) {
+  private *start(): Generator<void, void, void> {
     const all = this.hooks!.candidates().filter(c => c.active && c.vehicle.body.isValid() && groundVehicle(c.vehicle)).sort((a, b) => a.id - b.id)
     const human = all.find(c => c.human)
     if (!human) return
@@ -241,9 +253,10 @@ export class BotRaces {
       const dest = { x: cx, z: cz }
       for (let ci = 0; ci < nearby.length; ci++) {
         const c = nearby[ci]
+        if (!c.vehicle.body.isValid()) continue
         const p = c.vehicle.body.translation()
         const start = { x: w ? wrapCoord(p.x, w) : p.x, z: w ? wrapCoord(p.z, w) : p.z }
-        const route = this.navigator.route(start, dest, GROUND_PROFILE)
+        const route = yield* planRoute(this.navigator, start, dest, GROUND_PROFILE)
         if (!route?.reached || !route.points.length) continue
         const pts = route.points
         let length = 0
@@ -260,6 +273,10 @@ export class BotRaces {
         if (length <= 500 && ex * ex + ez * ez < 144) eligible.push(c)
       }
       if (!eligible.includes(human) || eligible.length < 2) continue
+      // Candidates can leave or switch vehicles while the search runs.
+      const current = this.hooks!.candidates()
+      if (!eligible.every(c => current.some(v => v.active && v.id === c.id && v.vehicle === c.vehicle && v.vehicle.body.isValid()))) return
+      const now = this.hooks!.now()
       this.state = { id: `race-${human.id}-${Math.floor(now * 1000)}-${++this.serial}`, revision: 0, phase: 'countdown', remainingMs: COUNTDOWN * 1000, destination: { label: place.name ?? 'Landmark', x: cx, y: destY, z: cz, radius: 10 }, participants: eligible.map(c => ({ id: c.id, name: c.vehicle.name, status: 'racing' })), winnerId: null }
       this.endsAt = now + COUNTDOWN
       this.publish()
