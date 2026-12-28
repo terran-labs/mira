@@ -318,9 +318,10 @@ export default defineConfig({
     // Keep default concurrency on the M2's performance cores (6 workers on 12-core M2) rather than
     // oversubscribing E-cores; tools/heavy.sh still caps ordinary builder slots at 2 (#706).
     maxWorkers: defaultWorkers,
-    // Keep full per-file isolation (zero cross-file singleton/material-cache flakes) while
-    // persisting Vite's transform cache and source-hashed read-only terrain fixtures across runs (#706).
-    fsModuleCache: true,
+    // Keep full per-file isolation (zero cross-file singleton/material-cache flakes) while keeping
+    // source-hashed read-only terrain fixtures across runs (#706). Vite's transform cache stays off:
+    // it is kept per worktree and never cleared, had grown to 88 GB, and a full run was no faster with it (#1063).
+    fsModuleCache: false,
     globalSetup: ['./tests/global-setup-terrain-cache.ts'],
     // A timeout is there to stop a hung test, not to time one: vitest's 5 s default failed
     // world generation tests at a machine load of 45 with nothing wrong (AGENTS.md, testing:
