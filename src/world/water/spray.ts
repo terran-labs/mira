@@ -953,6 +953,17 @@ export class Spray {
     if (!this.sim) this.allocate(Math.max(0, Math.min(2, Math.round(graphicsLevel.value))))
     this.sim!.fling(position.x, position.y, position.z, vx, vy, vz, size, waterSprayScale.value * waterTyreSpraySize.value, wisp)
   }
+  /** Water shaken off a wet body, with no disturbance underneath it. */
+  shed(at:T.Vector3, yaw:number, strength:number) {
+    if (!waterSpray.value || this.liquid==='lava' || !(strength>0) || !Number.isFinite(yaw+strength)) return
+    if (!this.sim) this.allocate(Math.max(0, Math.min(2, Math.round(graphicsLevel.value))))
+    const c=Math.cos(yaw),s=Math.sin(yaw)
+    for (let i=0;i<Math.ceil(5*strength);i++) {
+      const along=(.85+.3*i)*strength,across=(i%2 ? -.5 : .36)*strength
+      this.sim!.fling(at.x,at.y,at.z,along*c+across*s,(1.15+.25*(i%3))*strength,
+        -along*s+across*c,.014+.002*i,waterSprayScale.value,false,true)
+    }
+  }
   /** A little froth worked up where a tyre churns the water: a small, soft ripple. */
   tyreFoam(x: number, z: number, strength: number) {
     if (this.liquid === 'lava' || !(strength > 0)) return

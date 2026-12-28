@@ -796,7 +796,7 @@ export class SpraySim {
     return entering
   }
 
-  private drop(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, floor: number, kind: number, scale: number, priority = false, stretch = 1, life = 0) {
+  private drop(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, floor: number | undefined, kind: number, scale: number, priority = false, stretch = 1, life = 0) {
     // When full, new spray is refused; a splash with priority (the Zorb breach) takes the oldest
     // live droplet instead, so the showpiece is whole at the smallest pool.
     let i: number
@@ -817,7 +817,8 @@ export class SpraySim {
       const hu = hashUnit(++this.drops)
       d[o + DSIZE] = size * scale * (.6 + 1.1 * hu * Math.sqrt(hu))
     }
-    d[o + DFLOOR] = this.surface(x, z, floor); d[o + DKIND] = kind
+    // A flick over dry ground fades in the air before it falls a metre.
+    d[o + DFLOOR] = floor === undefined ? y - 1 : this.surface(x, z, floor); d[o + DKIND] = kind
     d[o + DSEED] = seed; d[o + DSTRETCH] = mist ? 0 : stretch
   }
 
@@ -850,10 +851,11 @@ export class SpraySim {
    * of froth when `wisp`. Thinned by the pool's throttle like every other spray, so a crowd of
    * paddling buggies cannot starve a splash. Draws one number from the shared random sequence.
    */
-  fling(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, scale: number, wisp = false): void {
+  fling(x: number, y: number, z: number, vx: number, vy: number, vz: number, size: number, scale: number, wisp = false, inAir = false): void {
     this.requested++
     if (this.random() > this.throttle) return
-    this.drop(x, y, z, vx, vy, vz, size, y, wisp ? 2 : 0, scale)
+    if (inAir) this.drop(x, y, z, vx, vy, vz, size, undefined, 0, scale, false, 1, .27)
+    else this.drop(x, y, z, vx, vy, vz, size, y, wisp ? 2 : 0, scale)
   }
 
   /**
