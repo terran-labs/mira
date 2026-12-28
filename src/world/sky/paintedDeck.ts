@@ -880,6 +880,10 @@ export function createPaintedDeck(): PaintedDeck {
         const fromAbove = origin.y.greaterThan(base.add(refHeight.mul(thickness))).toVar()
         const transmission = float(1).toVar(), radiance = vec3(0).toVar()
         const tau = float(0).toVar()
+        // Look 2's one read toward the sun, taken when the first cloud is found (under 0 until then) and always from the same
+        // place, the nearest tap's, cloud there or not. Taken only where that tap had cloud, the taps behind it lost their
+        // shade along a hard, jagged line where its cloud ran out (the Mire at dusk, cover 0.7).
+        const sunOnce = L && look === 2 ? { from: refPoint.toVar(), tau: float(-1).toVar(), keep: float(1).toVar() } : null
         Loop({ start: 0, end: tapCount, type: 'int', condition: '<', name: 'tap' } as never, ({ tap }: N) => {
           const k = select(fromAbove, int(tapCount - 1).sub(tap), tap).toVar()
           const at = pick(k, 0).toVar()
@@ -887,6 +891,7 @@ export function createPaintedDeck(): PaintedDeck {
           const t = reach(rShift.add(at.mul(rSpan))).toVar()
           If(t.greaterThan(0).and(t.lessThan(stop)).and(transmission.greaterThan(0.02)), () => {
             const point = origin.add(direction.mul(t)).toVar()
+            if (sunOnce) If(tap.equal(0), () => { sunOnce.from.assign(point) })
             const rho = float(0).toVar(), within = float(0).toVar()
             // Look 1 alone asks how deep in the billow its tap stands, and only where light is worked out.
             const depth: N | null = L && look === 1 ? float(0).toVar() : null
@@ -905,17 +910,20 @@ export function createPaintedDeck(): PaintedDeck {
                 .add(underTerm.mul(lower.mul(lower)).mul(float(1).sub(rho.min(1).mul(0.3)))).toVar()
               const direct = vec3(0).toVar()
               If(hasSun, () => {
-                // Look 2 reads toward the sun at its first tap and lets each one after it keep a share of that depth;
+                // Look 2 reads toward the sun once and lets each tap behind the first keep a share of that depth;
                 // look 3 reads at every tap. Look 1 has nothing in the sun's way.
                 // Softened like the taps: the march's own sun tap is sharp, but it averages one at every step. With two or
                 // three, a sharp one drew its edge across the cloud as a hard dark bite (look 3 at dusk on Alpine).
-                const sunTap = () => {
+                const sunTap = (from: N, into: N) => {
                   const rhoSun = float(0).toVar(), unused = float(0).toVar()
-                  sampleDeck(point.add(sunTapVec), sunSoftness, float(SUN_TAP_HALF), rhoSun, unused)
-                  tau.assign(rhoSun.mul(PAINTED_SUN_TAP[1]).mul(lightK))
+                  sampleDeck(from.add(sunTapVec), sunSoftness, float(SUN_TAP_HALF), rhoSun, unused)
+                  into.assign(rhoSun.mul(PAINTED_SUN_TAP[1]).mul(lightK))
                 }
-                if (look === 3) sunTap()
-                else if (look === 2) If(tap.equal(0), sunTap).Else(() => { tau.mulAssign(0.6) })
+                if (look === 3) sunTap(point, tau)
+                else if (sunOnce) {
+                  If(sunOnce.tau.lessThan(0), () => { sunTap(sunOnce.from, sunOnce.tau) })
+                  tau.assign(sunOnce.tau.mul(sunOnce.keep))
+                }
                 // Look 1: no tap. The depth toward the sun is this tap's own density, by how deep in the billow it
                 // stands, through the same light step and gains as the march's sun tap (lightK carries the sun's
                 // height). An edge stays sunlit, a core takes the march's shaded tint, and everything after this
@@ -969,6 +977,7 @@ export function createPaintedDeck(): PaintedDeck {
               transmission.mulAssign(float(1).sub(alpha))
             })
           })
+          if (sunOnce) sunOnce.keep.mulAssign(0.6)
         })
         const left = transmission.clamp(0, 1).toVar()
         If(left.lessThan(0.045), () => { transmission.assign(left.mul(smoothstep(0.018, 0.045, left))) })
