@@ -1740,7 +1740,7 @@ export class ProceduralTerrain implements Terrain {
     const was = this.stagedNow
     this.stagedNow = on
     // The shell clears this before it lets the world draw again. Whatever the entry warm-up left
-    // of the deferred caverns and hood (it timed out, or threw) is built here, still under the cover,
+    // of the deferred caverns (it timed out, or threw) is built here, still under the cover,
     // and not on the first frame in view (#904). Usually nothing is left and this costs nothing.
     if (was && !on && this.building === 0) this.caverns.flushDeferredFar()
   }

@@ -1189,40 +1189,32 @@ export class Volcanics implements System {
   }
 
   async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
-    for (const label of this.slowSteps()) await yieldFrame(label)
+    for (const label of this.warmInlandSteps()) await yieldFrame(label)
     // Where the lava is, round the arrival: all of it in the first frame of play stood still for 0.4 s on a phone (#1343).
     const at = this.camera?.position
     if (at && this.banksWanted) await new LateJob(this.banks.fillSteps(at.x, at.z)).covered(yieldFrame, 'Mapping lava banks')
   }
 
-  /** Build deferred inland water, lava, and bank-stone meshes while entry pipelines compile (#151). */
-  *slowSteps(): Generator<string, void> {
+  /** Entry and crossing pause before each piece of the same job used for quality changes. */
+  private *warmInlandSteps(): Generator<string, void> {
     const p = this.pendingInland
     if (!p) return
-    const rev = p.revision
-    while (p.stills.length > 0) {
-      yield (p.hot ? 'Building lava lakes' : 'Building inland water')
-      if (rev !== this.warmRevision || this.pendingInland !== p) return
-      this.buildPendingStill(p, p.stills.shift()!)
-    }
-    while (p.waterRivers.length > 0) {
-      yield ('Building inland rivers')
-      if (rev !== this.warmRevision || this.pendingInland !== p) return
-      this.buildPendingWaterRiver(p, p.waterRivers.shift()!)
-    }
-    while (p.lavaRivers.length > 0) {
-      yield ('Building lava rivers')
-      if (rev !== this.warmRevision || this.pendingInland !== p) return
-      this.buildPendingLavaRiver(p, p.lavaRivers.shift()!)
-    }
-    if (p.needBankDress) {
-      yield ('Building lava banks')
-      if (rev !== this.warmRevision || this.pendingInland !== p) return
-      p.needBankDress = false
-      this.makeBankDress()
-    }
-    if (rev !== this.warmRevision || this.pendingInland !== p) return
+    const job = this.pendingSteps(p)
+    do {
+      if (p.stills.length) yield p.hot ? 'Building lava lakes' : 'Building inland water'
+      else if (p.waterRivers.length) yield 'Building inland rivers'
+      else if (p.lavaRivers.length) yield 'Building lava rivers'
+      else if (p.needBankDress) yield 'Building lava banks'
+      if (p.revision !== this.warmRevision || this.pendingInland !== p) return
+    } while (!job.next().done)
     this.finishPendingInland()
+  }
+
+  /** Map the banks a tile at a time before letting the first draw take over. */
+  *slowSteps(): Generator<SliceStep, void> {
+    const at = this.camera?.position
+    if (at && this.pendingInland && this.banksWanted) yield* this.banks.fillSteps(at.x, at.z)
+    for (const _ of this.warmInlandSteps()) yield
   }
 
   private rebuildSurfaces(qualityOnly: boolean): void {
@@ -2220,7 +2212,7 @@ export class Volcanics implements System {
       }
     }
     if (!this.cameraLed) this.syncDrawnSea(level)
-    if (this.banks.update(this.camera?.position.x ?? 0, this.camera?.position.z ?? 0, dim) >= 0 && this.banksWanted) this.lightBanks()
+    if (!(this.pendingInland && this.leavesInland()) && this.banks.update(this.camera?.position.x ?? 0, this.camera?.position.z ?? 0, dim) >= 0 && this.banksWanted) this.lightBanks()
     if (flowsAreLava) {
       if (this.hasStillMesh || this.hasRiverMesh) this.lavaRiver.update(dt, 0, dim, crustDim)
     }
