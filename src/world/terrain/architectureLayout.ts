@@ -1116,6 +1116,32 @@ function planRampConnector(
     }
   }
 
+  const clearOfStreams = (x: number, z: number): boolean => {
+    const cell = data.cell
+    const rivers = data.lava.rivers
+    for (let i = 0; i < rivers.length; i++) {
+      const r = rivers[i]
+      const b = r.bounds
+      const lim = Math.max(RIVER_ROAD_CLEARANCE + 2, reach + r.width * 0.5 + cell + 2)
+      if (x >= b.minX - lim && x <= b.maxX + lim && z >= b.minZ - lim && z <= b.maxZ + lim) {
+        if (withinPolyline(r.points, false, x, z, lim)) return false
+      }
+      if (r.source) {
+        const sLim = reach + r.source.radius + cell + 2
+        const wx = wrapDelta(x, r.source.x, data.size), wz = wrapDelta(z, r.source.z, data.size)
+        if (wx * wx + wz * wz < sLim * sLim) return false
+      }
+    }
+    const pools = data.lava.pools
+    for (let i = 0; i < pools.length; i++) {
+      const p = pools[i]
+      const pLim = reach + p.radius + cell + 2
+      const wx = wrapDelta(x, p.x, data.size), wz = wrapDelta(z, p.z, data.size)
+      if (wx * wx + wz * wz < pLim * pLim) return false
+    }
+    return true
+  }
+
   // Gather ranked candidate goals on targetRoads (prefer valley-floor joins within 520 m).
   const goals: { pt: RoadPoint; score: number }[] = []
   if (explicitGoal) {
@@ -1127,7 +1153,7 @@ function planRampConnector(
       for (let i = 0; i < tr.points.length; i += step) {
         const p = tr.points[i]
         if (Math.abs(p.x) > half - 24 || Math.abs(p.z) > half - 24) continue
-        if (!clearOfSpawns(p.x, p.z) || !clearOfWorldLandmarks(p.x, p.z)) continue
+        if (!clearOfSpawns(p.x, p.z) || !clearOfWorldLandmarks(p.x, p.z) || !clearOfStreams(p.x, p.z)) continue
         if (p.y < minCenterY) continue
         const dx = p.x - fromPt.x, dz = p.z - fromPt.z
         const dist = Math.hypot(dx, dz)
@@ -1182,11 +1208,7 @@ function planRampConnector(
     if (sampler.heightAt(x + 6, z) < minEdgeY || sampler.heightAt(x - 6, z) < minEdgeY
         || sampler.heightAt(x, z + 6) < minEdgeY || sampler.heightAt(x, z - 6) < minEdgeY) return false
     if (!liquidClear(data, x, z, ROAD_FLAT_HALF, poolGrid)) return false
-    if (data.lava.rivers.some(r => {
-      const b = r.bounds, lim = RIVER_ROAD_CLEARANCE + 2
-      if (x < b.minX - lim || x > b.maxX + lim || z < b.minZ - lim || z > b.maxZ + lim) return false
-      return withinPolyline(r.points, false, x, z, lim)
-    })) return false
+    if (!clearOfStreams(x, z)) return false
     // Keep well clear of the springs' hollows.
     for (let ci = 0; ci < caves.length; ci++) {
       const c = caves[ci]
@@ -1228,7 +1250,7 @@ function planRampConnector(
         const p = pts[i]
         const dx = p.x - x, dz = p.z - z
         if (dx * dx + dz * dz >= bestD * bestD) continue
-        if (!clearOfSpawns(p.x, p.z) || !clearOfWorldLandmarks(p.x, p.z)) continue
+        if (!clearOfSpawns(p.x, p.z) || !clearOfWorldLandmarks(p.x, p.z) || !clearOfStreams(p.x, p.z)) continue
         const d = Math.sqrt(dx * dx + dz * dz)
         if (d < bestD && Math.abs(p.y - curY) <= Math.min(2.0, d * 0.16)) {
           bestD = d
@@ -1343,9 +1365,11 @@ function planRampConnector(
         if (!clearOfSpawns(p.x, p.z) || !clearOfWorldLandmarks(p.x, p.z)) { valid = false; break }
         if (Math.abs(p.y - sampler.heightAt(p.x, p.z)) > 14.0) { valid = false; break }
         if (!liquidClear(data, p.x, p.z, ROAD_FLAT_HALF, poolGrid)) { valid = false; break }
+        if (!clearOfStreams(p.x, p.z)) { valid = false; break }
       }
       if (i > 0) {
         const q = pts[i - 1]
+        if (!clearOfStreams((p.x + q.x) * 0.5, (p.z + q.z) * 0.5)) { valid = false; break }
         const ds = Math.hypot(p.x - q.x, p.z - q.z)
         if (ds < 1e-4 || Math.abs(p.y - q.y) > (MAX_GRADE + 1e-3) * ds) { valid = false; break }
       }
