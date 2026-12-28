@@ -534,7 +534,7 @@ describe('Surfing a fallen paddle leaf',()=>{
       const parking=meetReply('lizard-surf',ask,clock-MEET_LATER,ground,aspect)?.position
       if (!parking) throw Error('No place for the visiting Buggy')
       const start=meetReply('lizard-surf',ask,clock,ground,aspect,[],0,parking)
-      if (!start?.pose) throw Error('No view at the court')
+      if (!start?.position || !start.pose) throw Error('No view at the court')
       const eye=start.pose
       const guide=ask(clock,start.follow)!
       const dx=eye.x-guide.x,dz=eye.z-guide.z
