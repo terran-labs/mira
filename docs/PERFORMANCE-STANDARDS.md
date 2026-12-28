@@ -617,6 +617,12 @@ map off for a visit, and `?causticMap=0` and `?causticMap=1` hold it off or ask 
 of level builds nothing, and the map's own pipeline is built behind the entry cover. Held by
 `tests/water/caustics-optics-1469.test.ts`. Frame cost has not been measured on any device.
 
+**Fire plants (#1502).** Leaf weight and warmth share a pair of floats in one vertex
+buffer. With the fade between shapes this makes six buffers, leaving two for the
+current and previous instance matrices at Cinematic and Ultra. The matrices need
+those buffers once a batch exceeds 1,024 slots, including room for edits. Fire seed
+11685 at 4,096 metres exceeds that limit even without the spare slots.
+
 **Desktop Sierra pines (#1493).** The middle mesh stores the leaf weight in the fourth
 component of the shoot displacement. Its five vertex buffers leave three of WebGPU's
 eight for tint and the current and previous tree matrices at Cinematic and Ultra.
