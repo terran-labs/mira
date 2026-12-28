@@ -82,8 +82,15 @@ describe('vehicle overhead slots', () => {
     } finally { dispose() }
   })
 
-  it('keeps the projected compass below the emblem during an orbit and steep dives', () => {
+  it.each([
+    { aspect: 390 / 844, distance: 7 },
+    { aspect: 1440 / 900, distance: 10 },
+    { aspect: 390 / 844, distance: 23 },
+    { aspect: 1440 / 900, distance: 32 },
+  ])('keeps the dart and diamond apart in projection at $distance metres through orbits and dives', ({ aspect, distance }) => {
     const { camera, guide, tag, pick, step, dispose } = sceneWithMarkers()
+    camera.aspect = aspect
+    camera.updateProjectionMatrix()
     const p = new THREE.Vector3()
     function screenRange(mesh: THREE.Mesh) {
       mesh.updateMatrixWorld(true)
@@ -103,15 +110,48 @@ describe('vehicle overhead slots', () => {
       let together = 0
       for (let i = 0; i < 180; i++) {
         const angle = i * Math.PI / 90
-        camera.position.set(10 * Math.sin(angle), 2 + 8 * Math.sin(angle), 10 * Math.cos(angle))
+        camera.position.set(distance * Math.sin(angle), 2 + distance * 0.8 * Math.sin(angle), distance * Math.cos(angle))
         camera.lookAt(0, 1.2, 0)
         step()
         if (!guide.mesh.visible || !tag.mesh.visible) continue
-        expect(screenRange(guide.mesh).top).toBeLessThan(screenRange(tag.mesh).bottom)
-        together++
+        const dart = screenRange(guide.mesh), diamond = screenRange(tag.mesh)
+        expect(dart.top).toBeLessThan(diamond.bottom)
+        if (dart.bottom > -1 && diamond.bottom < 1) together++
       }
       expect(together).toBeGreaterThan(0)
     } finally { dispose() }
+  })
+
+  it('closes both glass shapes without gaps and retires their geometry independently', () => {
+    const { guide, tag, dispose } = sceneWithMarkers()
+    const released: THREE.BufferGeometry[] = []
+    try {
+      for (const mesh of [guide.mesh, tag.mesh]) {
+        const g = mesh.geometry, p = g.getAttribute('position'), optics = g.getAttribute('optics')
+        g.addEventListener('dispose', () => released.push(g))
+        expect(mesh.material.transparent && mesh.material.forceSinglePass).toBe(true)
+        expect(mesh.material.depthWrite).toBe(false)
+        // With only front faces lit, every facet edge must have an oppositely
+        // wound neighbour. Otherwise a turn reveals a hole in the glass.
+        const edges = new Set<string>()
+        const point = (i: number) => new THREE.Vector3().fromBufferAttribute(p, i)
+        let volume = 0
+        for (let i = 0; i < p.count; i += 3) {
+          if (optics.getZ(i) !== 0) continue // the beam is an open strip
+          const a = point(i), b = point(i + 1), c = point(i + 2)
+          volume += a.dot(b.clone().cross(c)) / 6
+          for (const [u, v] of [[a, b], [b, c], [c, a]]) {
+            const start = u.toArray().join(','), end = v.toArray().join(',')
+            if (!edges.delete(end + '/' + start)) edges.add(start + '/' + end)
+          }
+        }
+        expect(volume).toBeGreaterThan(0)
+        expect(edges.size).toBe(0)
+      }
+      tag.dispose()
+      expect(released).toEqual([tag.mesh.geometry])
+    } finally { dispose() }
+    expect(released).toEqual([tag.mesh.geometry, guide.mesh.geometry])
   })
 
   it('does not move a remote carrier or dispose the compass material when modes change', () => {

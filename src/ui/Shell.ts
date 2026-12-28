@@ -66,11 +66,11 @@ import { lookupPublicWorld, PublicWorldError } from '../net/publicWorlds'
 import { parallelRoomName } from '../net/parallel'
 import { linkedPublicSlot } from './galaxy/publicDirectory'
 import { proposeNewWorld, type ClaimedPublicWorld, type createNewWorldForMe, type NewWorldProposal } from './galaxy/newWorldForMe'
-import { publicPlanetIdentity } from '../../shared/publicPlanetNames'
+import { extraPlanetName, publicPlanetIdentity } from '../../shared/publicPlanetNames'
 import { nextTwinControl, twinWorldCode, type TwinAction } from './galaxy/twinActions'
 import { lobbyTwinsEnabled } from '../core/twinPreview'
 import { wordmarkSvg } from './brand/logo'
-import { Galaxy, GALAXY_MAX, compactLandscapeSky, pickLobbyTarget, utcSolarHour, type GalaxyOptions, type GalaxyWorld, type LobbyFailure } from './galaxy/Galaxy'
+import { Galaxy, GALAXY_MAX, compactLandscapeSky, pickLobbyTarget, shortLandscapeLayout, utcSolarHour, type GalaxyOptions, type GalaxyWorld, type LobbyFailure } from './galaxy/Galaxy'
 import { lobbyQualityPolicy } from './galaxy/lobbyQuality'
 import { deviceClassSync } from '../core/device'
 import { onThermal, setNativeGameState, thermalStatus } from '../core/thermal'
@@ -191,6 +191,7 @@ import { drawShotWatermark } from './shotWatermark'
 import { ReportSheet, chatOnPage } from './report/ReportSheet'
 import { REPORT_ICON } from './report/sheetHtml'
 import { Lessons, type TipInput, type TipLine } from './help/lessons'
+import { welcomeOnEntry } from './help/spatialGuide'
 import { keyFor } from './help/bindings'
 import { keycap } from './keycap'
 import { nearestImage, wrapDelta } from '../../shared/wrap'
@@ -514,6 +515,8 @@ export class Shell implements System {
   private readonly lobbySpotlight: LobbySpotlight
   /** Search is open over a world: driving is held until it closes (openSearch). */
   private searchInPlay = false
+  private welcomePaused = false
+  private firstEntry?: 'automatic' | 'manual'
   /** Dimensional portal is open over a world: driving and panels are held until it closes (#1367). */
   private portalInPlay = false
   private logoStudyEscape?: (event: KeyboardEvent) => boolean
@@ -659,7 +662,7 @@ export class Shell implements System {
       </div>
       <div class="pause-utility">
         <button type="button" class="pause-exit liquid-glass" aria-haspopup="dialog">${pauseIcon(LEAVE_WORLD_ICON)}<span>Exit world</span></button>
-        <button type="button" class="pause-about liquid-glass" aria-haspopup="dialog" aria-label="Welcome and how to play">${pauseIcon(WELCOME_ICON)}<span>Welcome</span></button>
+        <button type="button" class="pause-about liquid-glass" aria-haspopup="dialog" aria-label="Help and controls">${pauseIcon(WELCOME_ICON)}<span>Help</span></button>
         <button type="button" class="pause-switch liquid-glass" aria-haspopup="dialog">${pauseVehicleIcon()}<span>Switch Vehicles</span></button>
         <button type="button" class="pause-report liquid-glass" aria-haspopup="dialog" aria-label="Report a bug" data-tip="Report a bug">${pauseIcon(REPORT_ICON)}<span class="pause-long">Report a bug</span></button>
         <button type="button" class="pause-daydream liquid-glass" aria-label="Start Daydream" data-tip="Start Daydream">${pauseIcon(DAYDREAM_ICON)}<span class="pause-long">Daydream</span></button>
@@ -842,7 +845,7 @@ export class Shell implements System {
       ${switchHtml('rail-bots-near', 'Materialize near player')}
       ${switchHtml('rail-diagnostics', 'Connection diagnostics')}
       <div class="rail-banished" hidden></div>
-      <div class="card-actions rail-actions rail-session-actions"><button type="button" class="panel-action rail-invite">Invite players</button><button type="button" class="panel-action rail-about" aria-haspopup="dialog">Welcome &amp; how to play</button></div>
+      <div class="card-actions rail-actions rail-session-actions"><button type="button" class="panel-action rail-invite">Invite players</button><button type="button" class="panel-action rail-about" aria-haspopup="dialog">About Mira</button></div>
     </div>`
     players.querySelector('.rail-player-body')!.prepend(this.element.querySelector('.hud-scoreboard')!)
     // Players-card rows open the player panel, beside the sidebar (src/ui/players).
@@ -971,11 +974,18 @@ export class Shell implements System {
     })
     this.element.querySelector('.galaxy-ui')!.append(this.lobbySettings.dock, this.lobbySettings.versionDock)
     this.lobbySpotlight = new LobbySpotlight(this.element, signal, {
+      touch: () => this.touch.layout || this.touch.inUse,
+      leftHanded: () => Boolean(params.get('touch.leftHanded')?.value),
       closed: () => {
         if (this.galaxy?.backdrop === SHEET_BACKDROP) this.galaxy.backdrop = 1
         if (this.searchInPlay) {
           // Back to the world as after the guide: driving resumes on the next press, nothing held over.
           this.searchInPlay = false
+          if (this.welcomePaused && this.userPaused) {
+            if (this.pauseControl) this.pauseControl.resume('user')
+            else this.applyPause(false, null)
+          }
+          this.welcomePaused = false
           this.game.input.suspended = this.userPaused || this.menuVisible || this.inviteOpen || this.exitAsking || this._livePhotoOpen || Boolean(this.portalInPlay)
           this.touch.enabled = !this.game.input.suspended
           this.syncPanels()
@@ -983,7 +993,7 @@ export class Shell implements System {
       },
       settings: () => {
         const results = this.lobbySettings.spotlightSettings()
-        if (this.playing) this.inspector.addSearchSettings(results, id => this.showCard(id))
+        if (this.playing) this.inspector.addSearchSettings(results, (id, query) => this.showCard(id, query))
         return results
       },
       actions: () => this.searchCommands(),
@@ -1194,7 +1204,8 @@ export class Shell implements System {
     // sits just under the wordmark, and the galaxy leaves it that band (updateBand).
     this.element.querySelector('.galaxy-ui')!.prepend(this.updateNotice.banner)
     foot.append(this.updateNotice.chip)
-    this.element.querySelector('.pause-about')!.addEventListener('click', () => this.openAbout(), { signal })
+    const pauseHelp = this.element.querySelector<HTMLButtonElement>('.pause-about')!
+    pauseHelp.addEventListener('click', () => this.openSearch(pauseHelp, 'pause'), { signal })
     this.element.querySelector('.pause-daydream')!.addEventListener('click', () => this.startDaydreamFromPause(), { signal })
     this.element.querySelector('.pause-switch')!.addEventListener('click', () => this.openVehicleSwitcher(), { signal })
     // The pause actions sit beside the veil so their clicks never also resume.
@@ -1217,7 +1228,7 @@ export class Shell implements System {
       onDolly: (deltaY, deltaMode, source) => { this.cinematic?.livePhotoDolly?.(deltaY, deltaMode, source) },
     })
     // Report a bug (src/ui/report): the same picture and diagnostics, ready to post. Diagnostics' own button pauses first.
-    this.reportSheet = new ReportSheet(this.element, { capture: () => this.captureShot(), report: () => this.performanceSource?.diagnosticReport?.(), secrets: () => { const chat = chatOnPage(this.element); return { room: this.room, chat: chat.chat, names: [this.nameInput.value, ...(chat.names ?? [])] } }, fileName: () => shotFileName(currentWorldName(), currentPlanet().label, new Date()), touch: () => this.touch.available, closed: () => {} }, signal)
+    this.reportSheet = new ReportSheet(this.element, { capture: () => this.captureShot(), report: () => this.performanceSource?.diagnosticReport?.(), secrets: () => { const chat = chatOnPage(this.element); return { room: this.room, chat: chat.chat, names: [this.nameInput.value, ...(chat.names ?? [])] } }, fileName: () => shotFileName(this.placeName(), currentPlanet().label, new Date()), touch: () => this.touch.available, closed: () => {} }, signal)
     this.element.querySelector('.pause-report')!.addEventListener('click', () => { void this.reportSheet.open() }, { signal })
     document.addEventListener('mira:report-bug', () => { this.requestPause(); if (this.userPaused) void this.reportSheet.open() }, { signal })
     const guide = this.element.querySelector<HTMLDialogElement>('.in-play-about')!
@@ -1475,6 +1486,24 @@ export class Shell implements System {
     const url = this.lobbyAddress?.inviteURL(room, world) ?? inviteUrl(location.origin, room, world)
     this.invite.update(url, room, this.playerCount, createdPublicRoom(room) ? currentWorldName() : undefined)
   }
+  private place?: { asked: string; seat: string; room: string; recipe: string; nameSeed: number; name: string | null }
+  /**
+   * What the planet the player is on is called: an extra public planet by its own name, every other
+   * world by its name setting. Read every frame, so it is worked out only when the room or the world
+   * changes. The seat is remembered through a dropped connection: the name must not change with it.
+   */
+  placeName(): string {
+    const p = this.place ??= { asked: '', seat: '', room: '', recipe: '', nameSeed: -1, name: null }, net = this.sessionNet(), asked = net?.room ?? this.room, recipe = currentPlanet().id
+    if (asked !== p.asked) { p.asked = asked; p.seat = '' }
+    if (net?.actualRoomName) p.seat = net.actualRoomName
+    const room = p.seat || asked
+    if (room !== p.room || recipe !== p.recipe || worldNameSeed.value !== p.nameSeed) {
+      p.room = room; p.recipe = recipe; p.nameSeed = worldNameSeed.value
+      const name = extraPlanetName(room, recipe, p.nameSeed)
+      if (name !== p.name) { p.name = name; this.worldDirty = true }
+    }
+    return p.name ?? currentWorldName()
+  }
   private inviteRoom(): string {
     const net = this.sessionNet(), actual = net?.actualRoomName
     return (actual && publicRoomAddress(actual)) || net?.room || this.room
@@ -1572,7 +1601,7 @@ export class Shell implements System {
     const actions: SearchAction[] = [
       { id: PORTAL_SEARCH_ID, label: PORTAL_TITLE, detail: PORTAL_SEARCH_DETAIL,
         match: matchesPortalSearch, activate: () => this.openPortalFromSearch() },
-      command('settings', 'Settings', () => this.playing ? this.showCard('performance') : this.lobbySettings.open()),
+      command('settings', 'Settings', query => this.playing ? this.showCard('performance', query) : this.lobbySettings.open(query)),
       command('help', 'Help & Controls', showGuide),
       command('scope', 'Quick Ride Scope', showGuide, 'Hold T and scroll to zoom'),
       command('about', 'Welcome / About', () => this.playing ? this.openAbout() : this.showLobbyAbout()),
@@ -2005,7 +2034,7 @@ export class Shell implements System {
     if (id === 'world') {
       const planetHour = currentHour()
       const minKey = solarClockMinute(localHourOr(planetHour))
-      const wn = currentWorldName(), pl = currentPlanet().label
+      const wn = this.placeName(), pl = currentPlanet().label
       if (minKey !== this.lastWorldSumMin || wn !== this.lastWorldSumName || pl !== this.lastWorldSumPlanet) {
         this.lastWorldSumMin = minKey; this.lastWorldSumName = wn; this.lastWorldSumPlanet = pl
         this.lastWorldSumText = formatWorldRowSummary(wn, pl, planetHour)
@@ -2227,6 +2256,7 @@ export class Shell implements System {
   }
   /** The session starts: the name is kept and the choices that cannot change in play are fixed. */
   private begin(automatic = false): void {
+    this.firstEntry = automatic ? 'automatic' : 'manual'
     longFrames.event('Join world')
     // A world the player chose replaces the link that could not be opened (#1036). One the tab resumed
     // by itself does not: Reload still takes them to what they asked for.
@@ -2804,6 +2834,11 @@ export class Shell implements System {
     this.sayApart()
     this.element.querySelector<HTMLElement>('.hud-navigation')!.hidden = false
     this.touchPanels = false; this.syncPanels()
+    if (this.firstEntry) {
+      const automatic = this.firstEntry === 'automatic'
+      this.firstEntry = undefined
+      welcomeOnEntry(this.touch.layout || this.touch.inUse, automatic, () => this.openSearch(this.element, 'welcome'))
+    }
   }
   get lobbyGlassContextLost() { return this.galaxy?.glassContextLost === true }
   refreshLobbyGlass() { this.galaxy?.refreshGlass() }
@@ -3185,12 +3220,14 @@ export class Shell implements System {
    * Show the panels with this card open (Y and the left column's Chat row). Freeing the cursor
    * returns the interface to Full; the mode the player had comes back with returnToDriving.
    */
-  showCard(id: string): void {
+  showCard(id: string, query?: string): void {
     if (!this.playing) return
     if (!this.inspector.open) this.modeBeforeCard = Math.round(interfaceMode.value)
     // Full now, not when the cursor is let go: the card's field must be focusable at once.
     if (Math.round(interfaceMode.value) !== 0) setInterfaceMode(0)
-    this.showPanels(); this.inspector.revealCard(id)
+    this.showPanels()
+    if (query !== undefined) this.inspector.filterSettings(query)
+    this.inspector.revealCard(id)
   }
   /** Whether a card is open and the panels are showing it. */
   cardShown(id: string): boolean { return this.inspector.open && this.inspector.isCardOpen(id) }
@@ -3455,7 +3492,7 @@ export class Shell implements System {
               if (!this.game.isPaused) { this.game.pause(); pausedForUltra = true }
             }
             return this.captureShot(ultra)
-          })(), shotFileName(currentWorldName(), currentPlanet().label, new Date()), this.touch.available)
+          })(), shotFileName(this.placeName(), currentPlanet().label, new Date()), this.touch.available)
       if (!this._livePhotoOpen) return
       if (!result) {
         this.setLivePhotoStatus('The view could not be captured', true)
@@ -3518,7 +3555,7 @@ export class Shell implements System {
           if (!this.userPaused) return null
         }
         return kind === "bugshot" ? this.captureBugshot() : this.captureShot(kind === "ultrashot")
-      })(), shotFileName(kind === "bugshot" ? "bugshot-" + (build ?? "dev") : currentWorldName(), currentPlanet().label, new Date()), this.touch.available)
+      })(), shotFileName(kind === "bugshot" ? "bugshot-" + (build ?? "dev") : this.placeName(), currentPlanet().label, new Date()), this.touch.available)
       if (!result) { say('The view could not be captured', false); return }
       if (result.outcome === 'blocked' && result.file) {
         this.shotReadyKind = kind
@@ -3583,7 +3620,7 @@ export class Shell implements System {
     const environment = this.skyEnvironment?.()
     const profiler = this.game.profiler
     const sections = bugshotSections(this.performanceSource?.getPerformanceSnapshot() ?? null, [
-      currentWorldName() + " · " + currentPlanet().label,
+      this.placeName() + " · " + currentPlanet().label,
       "Seed " + worldSeed.value + " · local solar hour " + (environment?.hour.toFixed(2) ?? "unavailable") +
         " · room hour " + currentHour().toFixed(2) + " · sunY " + (environment?.sunDirection.y.toFixed(3) ?? "unavailable"),
       "Camera " + cameraModeName(camMode.value).toLowerCase() + " · XYZ " + camera.toArray().map(n => n.toFixed(1)).join(", "),
@@ -3615,8 +3652,9 @@ export class Shell implements System {
    * the guide does: every held key and the throttle are let go first (Input.releaseHeld), the cursor
    * is freed and touch controls rest; closing gives them back (the spotlight's closed()).
    */
-  private openSearch(opener: HTMLElement): boolean {
-    if (this.lobbySpotlight.open || this.transitioning || this.creationOpen || this.element.querySelector('dialog[open]')) return false
+  private openSearch(opener: HTMLElement, guide?: 'welcome' | 'pause'): boolean {
+    if (guide && !this.playing) return false
+    if (this.lobbySpotlight.open || (this.transitioning && guide !== 'welcome') || this.creationOpen || this.element.querySelector('dialog[open]')) return false
     if (this.menuVisible) {
       // The lobby's own overlay is inert under the invite or a descent; in a world it always is.
       if (this.overlay.inert || this.biomeBanner?.open || this.planetCardEntry || this.lobbySettings.isOpen) return false
@@ -3635,8 +3673,14 @@ export class Shell implements System {
     this.game.input.suspended = true
     this.game.input.poll()
     this.touch.enabled = false
-    this.audio.cue('click')
-    this.lobbySpotlight.show(opener)
+    if (guide !== 'welcome') this.audio.cue('click')
+    if (guide === 'welcome' && !this.userPaused) {
+      this.welcomePaused = true
+      if (this.pauseControl) this.pauseControl.pause('user')
+      else this.applyPause(true, 'user')
+    }
+    if (guide) this.lobbySpotlight.showHelp(guide, opener)
+    else this.lobbySpotlight.show(opener)
     return true
   }
   private keydown(event: KeyboardEvent): void {
@@ -3645,6 +3689,12 @@ export class Shell implements System {
     // The rail handles navigation on its own buttons. This listener runs in capture
     // phase, before their Escape handler and before arrows can capture the cursor.
     if (event.target instanceof Element && event.target.closest('.creator-portal, .wi-search-actions')) return
+    if (event.code === 'Escape' && event.target instanceof HTMLElement && this.guide.finder.element.contains(event.target)) {
+      event.preventDefault(); event.stopImmediatePropagation()
+      this.inspector.clearSearch()
+      event.target.blur()
+      return
+    }
     // Waiting for the tap that begins (TapToBegin.ts): that press only begins.
     if (document.documentElement.dataset.boot === 'ready') return
     // Search's shortcut (searchShortcut.ts), in the lobby and in a world; never from a text field,
@@ -4362,6 +4412,7 @@ export class Shell implements System {
   private biomeEntryPending?: AbortController
   private openingPublicWorld = false
   private refreshOpenBiomeBanner?: () => void
+  private syncLandscapeLayout?: () => void
 
   /** `tapped`: a pointer tap on the globe itself, whose first card reveal may wait for the globe to clear the card (#747). */
   private activateGalaxyWorld(world: GalaxyWorld, opener?: HTMLElement, tapped = false): void {
@@ -4373,8 +4424,8 @@ export class Shell implements System {
         this.biomeEntryPending = undefined
         this.selectedBiome = { recipe, proposal: proposeNewWorld(world) }
       }
-      this.galaxy?.selectBiome(recipe)
       this.trackBiomeSelection()
+      this.galaxy?.selectBiome(recipe)
       const galaxy = this.galaxy
       this.biomeBanner.show(recipe, opener, this.selectedBiome.proposal.name,
         tapped && galaxy ? release => galaxy.holdFirstReveal(release) : undefined)
@@ -4406,6 +4457,7 @@ export class Shell implements System {
   private trackBiomeSelection(): void {
     const selected = this.selectedBiome?.recipe
     this.element.classList.toggle('biome-banner-open', selected !== undefined)
+    this.syncLandscapeLayout?.()
     if (selected) {
       for (const control of this.overlay.querySelectorAll<HTMLElement>(BIOME_LOWER_CONTROLS)) {
         if (control.inert) continue
@@ -4851,8 +4903,8 @@ export class Shell implements System {
         this.biomeEntryPending?.abort()
         this.biomeEntryPending = undefined
         this.selectedBiome = undefined
-        this.galaxy?.selectBiome(undefined)
         this.trackBiomeSelection()
+        this.galaxy?.selectBiome(undefined)
         redrawClosedBanner?.()
       },
     })
@@ -4895,8 +4947,32 @@ export class Shell implements System {
     let settings: HTMLElement | null = null, measureFrame = 0
     let space: CaptionSpace | undefined, overviewDock: ScreenBox | undefined
     let bannerTop: number | undefined
+    let compactLandscape: ReturnType<typeof compactLandscapeSky>
     let landscapeSky: ReturnType<typeof compactLandscapeSky>
+    let landscapeMetrics: { width: number; height: number; scale: number } | undefined
     let wordmarkAnchor: number | undefined
+    let cachedLogoBox: { x: number; y: number; width: number; height: number } | null = null
+    const applyLandscapeLayout = () => {
+      if (this.mqShortLandscape.matches && landscapeMetrics) {
+        const next = shortLandscapeLayout(
+          landscapeMetrics.width,
+          landscapeMetrics.height,
+          landscapeMetrics.scale,
+          compactLandscape,
+          Boolean(this.selectedBiome || banner.open),
+        )
+        landscapeSky = next.sky
+        if (next.skyCenterPx !== undefined) this.overlay.style.setProperty('--lobby-landscape-sky-x', `${next.skyCenterPx}px`)
+        else this.overlay.style.removeProperty('--lobby-landscape-sky-x')
+        this.galaxyFrame = next.frame
+      } else {
+        landscapeSky = undefined
+        this.overlay.style.removeProperty('--lobby-landscape-sky-x')
+        this.galaxyFrame = undefined
+      }
+      cachedLogoBox = null
+    }
+    this.syncLandscapeLayout = applyLandscapeLayout
     // The open card sits centred in the free band below the scene (#747). The lift is held while
     // the card stays open: it is set when the lobby reports where its scene ends, never from the
     // card's own size changing, so new rows grow the card in place instead of moving it.
@@ -4938,8 +5014,8 @@ export class Shell implements System {
         const layer = labels.getBoundingClientRect()
         if (!layer.width || !layer.height) { space = overviewDock = undefined; bannerTop = undefined; return }
         const edges = safeArea()
-        landscapeSky = compactLandscapeSky(layer.width, layer.height, coarsePointer.matches, edges.top, edges.right)
-        if (landscapeSky) {
+        compactLandscape = compactLandscapeSky(layer.width, layer.height, coarsePointer.matches, edges.top, edges.right)
+        if (compactLandscape) {
           const clearTop = Math.max(safeTop() + 10, this.updateBand())
           this.element.style.setProperty('--lobby-compact-clear-top', `${clearTop}px`)
         } else this.element.style.removeProperty('--lobby-compact-clear-top')
@@ -4985,23 +5061,14 @@ export class Shell implements System {
           this.linksTop = innerHeight - 8
           const top = this.brandBottom + 4
           const scale = 1.5 * (this.linksTop - top) / innerHeight
-          if (landscapeSky) {
-            const skyWidth = landscapeSky.width
-            const skyCenter = skyWidth / 2
-            this.overlay.style.setProperty('--lobby-landscape-sky-x', `${skyCenter}px`)
-            this.galaxyFrame = [skyCenter / layer.width, 0.5, Math.min(scale, skyWidth / layer.height * 0.85)]
-          } else {
-            this.overlay.style.removeProperty('--lobby-landscape-sky-x')
-            this.galaxyFrame = [0.5, 0.5, scale]
-          }
+          landscapeMetrics = { width: layer.width, height: layer.height, scale }
         } else {
           const navTop = nav.getBoundingClientRect().top
-          this.overlay.style.removeProperty('--lobby-landscape-sky-x')
-          this.galaxyFrame = undefined
+          landscapeMetrics = undefined
           this.linksTop = navTop > innerHeight / 2 ? navTop - 24 : innerHeight - 152
         }
+        applyLandscapeLayout()
         this.element.style.setProperty('--lobby-footer-space', `${innerHeight - this.linksTop}px`)
-        cachedLogoBox = null
         this.galaxy?.refreshCaptions()
       }
       if (immediate) {
@@ -5022,9 +5089,9 @@ export class Shell implements System {
     this.refreshOpenBiomeBanner = () => {
       const galaxy = reducedBannerGalaxy()
       if (!galaxy) { measure(); return }
-      const previousTop = bannerTop
+      const previousTop = bannerTop, previousSky = landscapeSky
       measure(true)
-      if (bannerTop === previousTop) return
+      if (bannerTop === previousTop && landscapeSky === previousSky) return
       const frames = galaxy.frames
       // If the controller opened the card inside a draw, that draw already sees the new
       // banner top. Otherwise publish the fitted sky and its hit targets before paint.
@@ -5033,7 +5100,6 @@ export class Shell implements System {
       })
     }
     const logoMark = this.element.querySelector<SVGElement>('.shell-logo')!
-    let cachedLogoBox: { x: number; y: number; width: number; height: number } | null = null
     const readLogoBox = () => {
       if (!cachedLogoBox) {
         const box = logoMark.getBoundingClientRect(), host = this.overlay.getBoundingClientRect()
@@ -5073,6 +5139,7 @@ export class Shell implements System {
     coarsePointer.addEventListener('change', () => measure(), { signal: this.abort.signal })
     this.abort.signal.addEventListener('abort', () => {
       cancelAnimationFrame(measureFrame); captionSpace.disconnect(); captionControls.disconnect(); dockVisibility.disconnect()
+      this.syncLandscapeLayout = undefined
     }, { once: true })
     measure()
     type WorldPlaces = Parameters<NonNullable<GalaxyOptions['onLayout']>>[0]
@@ -5386,8 +5453,8 @@ export class Shell implements System {
       safeTop,
       bannerTop: () => bannerTop,
       bannerDrawnTop: () => bannerTop === undefined ? undefined : bannerTop - cardLift,
-      measureOpenBannerOnResize: () => {
-        if (!banner.open) return false
+      measureOpenBannerOnResize: (rotated = false) => {
+        if (!banner.open && !rotated) return false
         safeEdges = undefined
         measure(true)
         return true
@@ -6669,7 +6736,7 @@ export class Shell implements System {
     if (this.inspector.open) this.updateGI()
     if (this.started && !this.menuVisible) {
       if (!focus && this.inspector.open) this.inspector.update()
-      const wn = currentWorldName(), pl = currentPlanet().label
+      const wn = this.placeName(), pl = currentPlanet().label
       if (wn !== this.lastWorldName || pl !== this.lastPlanetLabel) {
         this.lastWorldName = wn; this.lastPlanetLabel = pl; this.lastWorldTitle = `${wn} · ${pl}`
       }
@@ -6757,7 +6824,7 @@ export class Shell implements System {
     const invitedOnly = this.invited && !this.started
     if (this.worldDirty) {
       this.worldDirty = false
-      dom.planetCurrent.textContent = `${currentWorldName()}, ${/^[aeiou]/i.test(planet.label) ? 'an' : 'a'} ${planet.label.toLowerCase()} world. ${planet.centre}.${invitedOnly ? ' You were invited to this world.' : ''}`
+      dom.planetCurrent.textContent = `${this.placeName()}, ${/^[aeiou]/i.test(planet.label) ? 'an' : 'a'} ${planet.label.toLowerCase()} world. ${planet.centre}.${invitedOnly ? ' You were invited to this world.' : ''}`
       this.updateInvite()
     }
     this.refreshGalaxyLabels(editable && !invitedOnly)

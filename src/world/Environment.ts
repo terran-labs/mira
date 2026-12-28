@@ -16,7 +16,7 @@ import { localSolarHour } from './sky/localHour'
 import * as THREE from 'three/webgpu'
 import { Fn, If, Loop, array, clamp, floor, ivec2, step, textureLoad, vec4, cameraPosition, context, cos, dot, float, getCurrentStack, interleavedGradientNoise, max, min, mix, normalWorld, normalize, positionWorld, pow, reference, renderGroup, screenCoordinate, setCurrentStack, sin, smoothstep as smoothstepNode, texture, uniform, vec2, vec3, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../core/shaderF16'
-import { AMBIENT_HEIGHTS, LIGHT_KEYS, brightestSunHeight, keyHeight, limbClearance, skyGradeHeight, starFrame, terminatorLive, terminatorSpread, duskLiftAtSun } from './sky/terminator'
+import { AMBIENT_HEIGHTS, LIGHT_KEYS, ambientAt, brightestSunHeight, keyHeight, limbClearance, skyGradeHeight, starFrame, terminatorLive, terminatorSpread, duskLiftAtSun, SUN_SET_HEIGHT } from './sky/terminator'
 import { TerminatorSkyLight, TerminatorSunLight, caveFogFloorAt, fogScaleAt, shadowTrust } from './sky/terminatorNodes'
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
 import { captureShadowFar, effectiveShadowFar } from '../core/captureLimits'
@@ -1946,6 +1946,26 @@ export function createEnvironment(
       for (let i = 1; i < AMBIENT_HEIGHTS.length; i++) tl.ambientKeys[i] = cachedAmbientRaw[i]
       keyRgb[0] = hemi.color.r; keyRgb[1] = hemi.color.g; keyRgb[2] = hemi.color.b
       tl.camAmbient = luminance(keyRgb)
+      // At twilight the three-key curve already mixes in daylight where the camera's
+      // actual sky is still dark (#1457). Dividing that estimate by the measured fill
+      // amplified even a ridge with its sun below the cutoff. Meter both ends on the
+      // same curve, keeping the night key and the camera's own light unchanged.
+      if (tl.skyGradeHeight < 0 && sun[1] > AMBIENT_HEIGHTS[0]) {
+        const here = ambientAt(sun[1], tl.ambientKeys, tl.softness)
+        if (here > tl.camAmbient) {
+          // Only the excess above night is daylight. The exposure meter can see
+          // the bright limb before the local sky does, especially over Glacial.
+          const floor = tl.ambientKeys[0]
+          const excess = Math.min(1, (here - tl.camAmbient) / Math.max(here - floor, 1e-6))
+          // Below the curve's twilight onset, fade back to the original keys.
+          // At full night the camera can be darker than the night key itself.
+          const twilight = smoothstep(AMBIENT_HEIGHTS[0], -0.2, sun[1])
+          const reduction = twilight * smoothstep(0, SUN_SET_HEIGHT, tl.skyGradeHeight) * excess
+          for (let i = 1; i < AMBIENT_HEIGHTS.length; i++) {
+            tl.ambientKeys[i] -= Math.max(0, tl.ambientKeys[i] - floor) * reduction
+          }
+        }
+      }
     } else ambientKeysReady = false
     // What the cloud strata light themselves with (src/fx/post/cloudStrata.ts).
     cloudSky.params = sp

@@ -64,6 +64,7 @@ import { seamShift } from './seamShift'
 import { hash2, phash2, pperlin, smoothstep, subSeed } from './noise'
 import { ZONE_WIND, zoneTop } from './elevationZones'
 import { zoneSnowAspect, zoneSnowHold, zoneSnowLine, zoneSnowOn, zoneSnowSoftness, zoneTalusAmount, zoneTint, zoneWindScour } from './elevationZonesShader'
+import { LOOK_GLACIAL } from './glacialFields'
 import { evalTerrainSnowCover, shaderNoise3, zoneSnowCover, type TerrainSnowQuery } from './snowCover'
 import { terrainSnowHeight } from './alpineIce'
 import { outdoorMinimum } from './alpineCliffs/surface'
@@ -3962,7 +3963,8 @@ export class GroundCover implements System {
       zoneSnowHold: zoneSnowHold.value, zoneWindScour: zoneWindScour.value,
     }
     const stoneSnowFree = (sx: number, sy: number, sz: number, nx: number, ny: number, nz: number): number => {
-      if (!(stoneSnowHeight < 10000)) return 1
+      // Glacial's snow is drawn over its ground and does not decide where its stones lie (#1441).
+      if (!(stoneSnowHeight < 10000) || data.settings.look === LOOK_GLACIAL) return 1
       stoneSnowQuery.x = sx; stoneSnowQuery.y = sy; stoneSnowQuery.z = sz
       stoneSnowQuery.nx = nx; stoneSnowQuery.ny = ny; stoneSnowQuery.nz = nz
       stoneSnowQuery.cavity = stoneSnowCavity ? sampleCavity(stoneSnowCavity, data.size, data.cell, sx, sz) : 0

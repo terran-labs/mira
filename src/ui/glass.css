@@ -448,9 +448,7 @@ html[data-glass-material="holodeck"] {
   --holo-control-glow:
     0 4px 14px rgb(0 0 0 / .28),
     inset 0 1px 0 rgb(255 255 255 / .1);
-  --holo-float-glow:
-    0 4px 14px rgb(0 0 0 / .22),
-    inset 0 1px 0 rgb(255 255 255 / .08);
+  --holo-float-glow: 0 1px 8px -1px rgb(0 0 0 / .14);
   --holo-hover-glow:
     0 4px 16px rgb(0 0 0 / .28),
     0 0 12px rgb(255 255 255 / .12),
@@ -540,10 +538,6 @@ html[data-glass-material="holodeck"] .mira-shell.exploration-ui.is-playing ~ .to
     0 12px 32px rgb(0 0 0 / .36),
     0 0 16px color-mix(in srgb, var(--holo-tint-air) 10%, transparent),
     inset 0 1px 0 color-mix(in srgb, var(--holo-tint-land) 20%, rgb(255 255 255 / .12));
-  --holo-float-glow:
-    0 4px 14px rgb(0 0 0 / .2),
-    0 0 14px transparent, /* Match the hover shadow order so the inset interpolates. */
-    inset 0 1px 0 color-mix(in srgb, var(--holo-tint-land) 14%, rgb(255 255 255 / .08));
   --holo-hover-glow:
     0 4px 16px rgb(0 0 0 / .26),
     0 0 14px color-mix(in srgb, var(--holo-tint-air) 22%, transparent),
@@ -634,7 +628,7 @@ html[data-glass-material="holodeck"] .mira-shell.exploration-ui > .world-inspect
   background-color: var(--holo-surface);
   background-image: var(--holo-sheen);
   border: 1px solid var(--holo-edge);
-  box-shadow: var(--holo-panel-glow);
+  box-shadow: var(--holo-float-glow);
   -webkit-backdrop-filter: var(--holo-card-filter, none);
   backdrop-filter: var(--holo-card-filter, none);
   transition: background-color 180ms var(--holo-ease), border-color 180ms var(--holo-ease), box-shadow 180ms var(--holo-ease);
@@ -663,7 +657,6 @@ html[data-glass-material="holodeck"] .mira-shell.exploration-ui > .world-inspect
 .wi-cards > .wi-card:not(.is-open):hover {
   background-color: var(--holo-float-surface-hover);
   border-color: var(--holo-edge-hover);
-  box-shadow: var(--holo-hover-glow);
 }
 :root[data-glass-material="holodeck"] .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings)
 .rail-command > button:is(:hover, :focus-visible) {
