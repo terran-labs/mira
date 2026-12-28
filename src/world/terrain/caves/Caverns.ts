@@ -788,6 +788,12 @@ export class Caverns implements System {
     return out
   }
 
+  /** The colony can use a bare roof immediately. An unbuilt roof is still unknown. */
+  hangingRoots(c: CavernPlacement): CavernWondersObject['hangingRoots'] | undefined {
+    const entry = this.entries.find(e => e.placement === c)
+    return entry?.near ? entry.wonders?.hangingRoots ?? [] : undefined
+  }
+
   private *buildLevelMeshes(
     volume: CavernVolume,
     placement: CavernPlacement,
@@ -1033,7 +1039,7 @@ export class Caverns implements System {
       ? planCaveFinds(this.sampler.data, c, volume) : []
     if (wondersPlan && (wondersPlan.speleothems.length || finds.length || c.mineralPool)) {
       if (!this.findMat) this.findMat = createCaveFindMaterial()
-      const builtWonders = new CavernWondersObject(wondersPlan, this.findMat, wx, wz, !this.lazyNear, undefined, finds, volume)
+      const builtWonders = new CavernWondersObject(wondersPlan, this.findMat, wx, wz, !this.lazyNear, undefined, finds, volume, near.rock)
       if (builtWonders.drawCalls > 0) {
         wonders = builtWonders
       } else {
