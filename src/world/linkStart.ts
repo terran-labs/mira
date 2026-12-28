@@ -21,7 +21,7 @@ import { runSliced, type SliceStep } from '../core/sliced'
 import { currentHour, dayNow } from './sky/dayCycle'
 import { hourWhere } from './sky/hourWhere'
 import { wrapHour } from './sky/skyMath'
-import type { MeetStart, Terrain } from './Terrain'
+import type { MeetSoFar, MeetStart, Terrain } from './Terrain'
 import type { Environment } from './Environment'
 
 /** The normal frame updates flora and sunlight before the chase camera.
@@ -61,7 +61,7 @@ export function planetHourFor(x: number, size: number, wanted: number, now: numb
 
 /** What the start asks of the game at the moment of the first arrival. */
 export interface LinkWorld {
-  terrain: Pick<Terrain, 'meetStart' | 'meetSteps' | 'wrapSize' | 'size'>
+  terrain: Pick<Terrain, 'meetStart' | 'meetSteps' | 'meetPlain' | 'meetAsked' | 'wrapSize' | 'size'>
   /** This visitor opened the room, or plays alone, and may set its hour. */
   opens: boolean
   /** Set the planet's hour, as the sky card's slider does. */
@@ -123,7 +123,9 @@ const whom = (others: LinkWorld['others'] = []): string => others.map(one => `${
 
 /**
  * The longest a link holds the entry cover for all its looks together, milliseconds. On a phone the black bears' took twelve seconds
- * (Pixel 11 Pro, 27 December 2026). After it the visit opens with what was found, or at the pad, and nothing is looked for again.
+ * (Pixel 11 Pro, 27 December 2026). After it the visit opens with the best that was found, or at a plain place beside the animal
+ * (`meetPlain`): a loaded machine opened the bears' link at the pad, and a slow phone is a loaded machine every day (28 December
+ * 2026). The pad is only for a world without the animal, or with no ground for a vehicle near it. Nothing is looked for again.
  */
 export const LINK_WAIT = 2000
 /** How long the last look of all holds once it is over, milliseconds: by then the animal has walked on. */
@@ -153,17 +155,39 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
   /** Null: no room for one more. Undefined: the pad, or the start as it is. */
   type Found = { start: MeetStart | null | undefined }
   /** One question to the world, a view at a time where it can. */
-  const ask = function* ({ terrain, aspect, others, mine }: LinkWorld, slot: number | undefined): Generator<SliceStep, ReturnType<NonNullable<Terrain['meetStart']>>> {
-    const steps = terrain.meetSteps?.(destination!, aspect, others, slot, mine)
+  const ask = function* ({ terrain, aspect, others, mine }: LinkWorld, slot: number | undefined, soFar?: (one: MeetSoFar) => void): Generator<SliceStep, ReturnType<NonNullable<Terrain['meetStart']>>> {
+    const steps = terrain.meetSteps?.(destination!, aspect, others, slot, mine, soFar)
     if (!steps) return terrain.meetStart?.(destination!, aspect, others, slot, mine)
     for (;;) { const step = steps.next(); if (step.done) return step.value; yield step.value }
   }
+  const elsewhere = ({ planet: at }: LinkWorld): boolean => planet !== undefined && at !== undefined && at !== planet
+  const lightFor = ({ terrain, setHour }: LinkWorld, { home, hour }: { home: number; hour?: number }): void =>
+    setHour(planetHourFor(home, terrain.wrapSize ?? terrain.size, asked ?? hour ?? LINK_HOUR))
   /** `soFar` is told of every start that would do, should there be no time for a better one. */
-  const taking = function* (world: LinkWorld, soFar: (found: Found) => void): Generator<SliceStep, Found | undefined> {
-    const { terrain, opens, setHour, planet: at, slot } = world
-    if (planet !== undefined && at !== undefined && at !== planet) { log(`[meet] the link's ${destination} is on another planet; starting at the pad`); return undefined }
+  const taking = function* (world: LinkWorld, look: Pick<Look, 'soFar' | 'lit' | 'found'>): Generator<SliceStep, Found | undefined> {
+    const { terrain, opens, setHour, slot } = world, soFar = (one: MeetSoFar) => { look.soFar = one }
+    if (elsewhere(world)) { log(`[meet] the link's ${destination} is on another planet; starting at the pad`); return undefined }
     // Where it is depends on nobody's number: the visitor's own place is looked for once, when the hour is set.
-    let start = yield* ask(world, opens ? undefined : slot)
+    // Whoever sets the hour needs only its home and its hour for that. Those are told at once, and the whole look is made in that light.
+    // Not where another band may be met: only a whole look says whose home it is.
+    let start: ReturnType<NonNullable<Terrain['meetStart']>>
+    if (opens) {
+      let told: MeetSoFar | undefined
+      const first = ask(world, undefined, one => { told = one; soFar(one) })
+      for (;;) {
+        const step = first.next()
+        if (step.done) { start = step.value; break }
+        if (told && !told.wanders) {
+          first.return(undefined)
+          lightFor(world, told)
+          look.lit = true
+          start = (yield* ask(world, undefined, soFar)) ?? told.start()
+          if (start?.position) look.found = { start: start as MeetStart }
+          break
+        }
+        yield step.value
+      }
+    } else start = yield* ask(world, slot, soFar)
     if (!start) { log(`[meet] no start for ${destination} in this world; starting at the pad`); return { start: undefined } }
     let light = 'the hour is left alone, this room was already running'
     if (opens) {
@@ -171,10 +195,11 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
       if (animal === 'goat') goatHour = hour
       // They keep the hours of the sun over their home, so the one asked for may be elsewhere at the new hour: it is asked
       // again, and a second round settles what the first left.
-      for (let round = 0; round < 2; round++) {
+      for (let round = look.lit ? 1 : 0; round < 2; round++) {
         setHour(planetHourFor(start.home, terrain.wrapSize ?? terrain.size, hour))
-        start = (yield* ask(world, round > 0 ? slot : undefined)) ?? start
-        if (start.position) soFar({ start: start as MeetStart })
+        look.lit = true
+        start = (yield* ask(world, round > 0 ? slot : undefined, soFar)) ?? start
+        if (start.position) look.found = { start: start as MeetStart }
       }
       light = `it is ${hour.toFixed(1)} by the sun there`
     }
@@ -192,7 +217,15 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
     return { start: start as MeetStart }
   }
   type Kind = 'take' | 'again' | 'lifting'
-  interface Look { kind: Kind; others: LinkWorld['others']; job: Iterator<SliceStep, void>; found?: Found; /** Up to when its time is counted, and when it was over. */ at: number; over?: number }
+  interface Look {
+    kind: Kind; world: LinkWorld; others: LinkWorld['others']; job: Iterator<SliceStep, void>; found?: Found
+    /** Up to when its time is counted, and when it was over. */
+    at: number; over?: number
+    /** The best there is before the whole look is over, and whether the hour is set that it is looked for in. */
+    soFar?: MeetSoFar; lit?: boolean
+    /** For the console: when it began, how long it was at work itself, when it had a first picture, milliseconds, and what the ground had been asked by then. */
+    began: number; work: number; first?: number; asked?: number
+  }
   /** The look that is under way or over, and not yet asked for. */
   let going: Look | undefined
   /** Nobody asks for it any more: it goes no further, and sets no hour in a room they may be in by then. */
@@ -203,27 +236,49 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
     if (typeof document === 'undefined' || !document.hidden) left = Math.max(0, left - (now - look.at))
     look.at = now
   }
-  const end = (look: Look): void => { if (look.over === undefined) { count(look); look.over = look.at } }
+  const end = (look: Look): void => {
+    if (look.over !== undefined) return
+    count(look)
+    look.over = look.at
+    // So that an odd visit explains itself: little work in much time is a busy machine, and much work is a poor search.
+    const asked = look.world.terrain.meetAsked, s = (ms: number) => (ms / 1000).toFixed(2)
+    if (asked !== undefined) log(`[meet] looked for ${s(look.over - look.began)} s, at work for ${s(look.work)} s of it, ${Math.round((asked - (look.asked ?? 0)) / 1000)} thousand questions; ${look.first === undefined ? 'no picture before the end' : `a first picture after ${s(look.first)} s`}`)
+  }
   const begin = (kind: Kind, world: LinkWorld): Look | undefined => {
     if (destination === undefined || (kind === 'take' ? taken : !used || !left)) return undefined
-    const look: Omit<Look, 'job'> = { kind, others: world.others, at: clock() }
-    const steps = kind === 'take' ? taking(world, found => { look.found = found }) : asking(world)
+    const at = clock(), look: Omit<Look, 'job'> = { kind, world, others: world.others, at, began: at, work: 0, asked: world.terrain.meetAsked }
+    const steps = kind === 'take' ? taking(world, look) : asking(world)
     return Object.assign(look, { job: (function* () { look.found = yield* steps })() })
+  }
+  /** The start of a visitor whose time is up. The hour is theirs to set still, and who keeps the sun's hours may then be elsewhere. */
+  const late = ({ world, soFar, lit, found }: Look): { found: Found; says: string } => {
+    if (found?.start) return { found, says: 'starting at the best place so far' }
+    if (elsewhere(world)) return { found: { start: undefined }, says: 'starting at the pad' }
+    const plain = () => world.terrain.meetPlain?.(destination!, world.aspect, world.others, world.slot)
+    let start = (!world.opens || lit ? soFar?.start() : undefined) ?? plain()
+    if (start && world.opens && !lit) {
+      lightFor(world, start)
+      if (animal === 'goat') goatHour = asked ?? start.hour ?? LINK_HOUR
+      start = plain() ?? start
+    }
+    return { found: { start }, says: start ? `starting at ${start.position.x.toFixed(0)}, ${start.position.z.toFixed(0)}: ${start.note}` : 'starting at the pad' }
   }
   /** One piece of a look. Undefined when it is over, or the link's time is: then it stays with what it has found. */
   const step = (look: Look): { wait: SliceStep } | undefined => {
     if (look.over !== undefined) return undefined
     count(look)
     if (left) {
-      const piece = look.job.next()
+      const began = clock(), piece = look.job.next(), now = clock()
+      look.work += now - began
+      if (look.soFar?.found) look.first ??= now - look.began
       if (!piece.done) return { wait: piece.value }
       end(look)
       return undefined
     }
     drop(look)
-    // Told apart from a world that has no such animal: this start is spent, and the visit begins at the pad.
-    if (look.kind === 'take') look.found ??= { start: undefined }
-    log(`[meet] the search for ${destination} has had its ${LINK_WAIT / 1000} s; ${look.kind !== 'take' ? 'staying at the start chosen before' : look.found?.start ? 'starting at the best place so far' : 'starting at the pad'}`)
+    const { found, says } = look.kind === 'take' ? late(look) : { found: undefined, says: 'staying at the start chosen before' }
+    look.found = found
+    log(`[meet] the search for ${destination} has had its ${LINK_WAIT / 1000} s; ${says}`)
     return undefined
   }
   /** A look under the cover, where nothing moves: it has most of every frame. */

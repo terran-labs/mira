@@ -13,7 +13,7 @@ import * as THREE from 'three/webgpu'
 import { params, worldLavaAltitude, worldSeed } from '../../../shared/params'
 import { onSeaSettled, seaLevel, seaLevelSpeed, seaSettled, snapSeaLevel } from '../seaLevel'
 import { nearestImage, wrapCoord, wrapDelta, wrapDistance } from '../../../shared/wrap'
-import { meetReply, meetSteps, type MeetGround, type MeetReply, type Whereabouts } from '../creatures/meet'
+import { meetPlain, meetReply, meetSteps, type MeetGround, type MeetReply, type Whereabouts } from '../creatures/meet'
 import { activeAbyssalFauna } from '../water/activeAbyssalFauna'
 import { dayNow } from '../sky/dayCycle'
 import { sunWhere } from '../sky/sunWhere'
@@ -33,7 +33,7 @@ import { localTerrainCeiling, updateGroundClearance } from './limbEase'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import { geographyOf, type GeographyPlace } from '../guide/geography'
 import { isHotSpringExposed, resolveBiomeContext, riverDropExposure, worldHasMoltenLava } from '../biomeCanon'
-import type { FloraPick, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
+import type { FloraPick, MeetSoFar, MeetStart, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
 import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
 import { GroundTiles, NotingSampler, changedGround, changedGroundSteps, movedShore, movedThings, movedWater, sameValue } from './groundTiles'
@@ -3214,14 +3214,22 @@ export class ProceduralTerrain implements Terrain {
   }
 
   /** The same, a view at a time: for a look that no frame waits for. One that the land changes under begins again on the new. */
-  *meetSteps(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }): Generator<SliceStep, MeetReply | undefined> {
+  *meetSteps(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }, soFar?: (one: MeetSoFar) => void): Generator<SliceStep, MeetReply | undefined> {
     for (;;) {
       // Fire's animals can be planned anew a piece at a time. Meanwhile there are none to ask, and a link would end at the pad.
       if (this.fireRefresh) yield* this.fireRefresh.steps()
-      const { data } = this, reply = yield* meetSteps(animal, (t, name = animal) => this.whereabouts(name, t), dayNow(), this.meetGround(), aspect, others, slot, mine)
+      const { data } = this, reply = yield* meetSteps(animal, (t, name = animal) => this.whereabouts(name, t), dayNow(), this.meetGround(), aspect, others, slot, mine,
+        // A place on land that has changed since is none.
+        soFar && (one => soFar({ home: one.home, hour: one.hour, wanders: one.wanders, get found() { return one.found }, start: () => data === this.data ? one.start() : undefined })))
       if (data === this.data) return reply
     }
   }
+
+  meetPlain(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number): MeetStart | undefined {
+    this.fireRefresh?.now()
+    return meetPlain(animal, (t, name = animal) => this.whereabouts(name, t), dayNow(), this.meetGround(), aspect, others, slot)
+  }
+  meetAsked = 0
 
   /** Where one of them is now, by the plan that draws it, or as it is drawn where that can differ: for a link's lens that goes with it. */
   meetWhere(animal: string): { x: number; y: number; z: number } | undefined {
@@ -3281,9 +3289,9 @@ export class ProceduralTerrain implements Terrain {
         if (!boughs.has(key)) boughs.set(key, this.trees?.boughsNear(x, z))
         return boughs.get(key)
       },
-      heightAt: (x, z) => this.heightAt(x, z), liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
+      heightAt: (x, z) => { this.meetAsked++; return this.heightAt(x, z) }, liquidHeightAt: (x, z) => { this.meetAsked++; return this.liquidHeightAt(x, z) },
       lavaAt: (x, z) => this.liquidKindAt(x, z) === 'lava', upAt: (x, z) => this.normalAt(x, z, up).y,
-      clear: (x, z, r, rayY) => this.meetClear(x, z, r, rayY), size: this.wrapSize, sunAt: (x, z) => sunWhere(x, z, this.wrapSize),
+      clear: (x, z, r, rayY) => { this.meetAsked++; return this.meetClear(x, z, r, rayY) }, size: this.wrapSize, sunAt: (x, z) => sunWhere(x, z, this.wrapSize),
       ...(typeof rawVis === 'number' && Number.isFinite(rawVis) ? { waterVisibility: rawVis } : {}),
     }
   }

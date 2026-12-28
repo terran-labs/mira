@@ -9,12 +9,12 @@ import type RAPIER from '@dimforge/rapier3d-compat'
 import type { System } from '../../src/core/Game'
 import { roomSeconds } from '../../src/core/clock'
 import { LINK_POSE_CLEAR, LINK_POSE_FAR, LINK_POSE_HULL, linkCameraHold } from '../../src/core/linkCamera'
-import { CROWD_LENS, MEET, MEET_ANIMALS, MEET_BERTH, MEET_CAMERA_BACK, MEET_CAMERA_UP, MEET_LATER, MEET_LEAST, MEET_LENS, MEET_NEAREST, MEET_SMALL, MEET_STAY, meetFind, memberOf, meetReply, meetThrough, planWhereabouts, type MeetGround } from '../../src/world/creatures/meet'
+import { CROWD_LENS, MEET, MEET_ANIMALS, MEET_BERTH, MEET_CAMERA_BACK, MEET_CAMERA_UP, MEET_LATER, MEET_LEAST, MEET_LENS, MEET_NEAREST, MEET_SMALL, MEET_STAY, meetFind, memberOf, meetPlain, meetReply, meetSteps, meetThrough, planWhereabouts, type MeetGround } from '../../src/world/creatures/meet'
 import { createCast } from '../../src/world/creatures/cast'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { lobbyOrbitPlanets } from '../../src/world/planetRecipes'
 import { applyPlanet } from '../../src/world/planets'
-import type { MeetPose } from '../../src/world/Terrain'
+import type { MeetPose, MeetSoFar } from '../../src/world/Terrain'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { planetHourFor, readLinkStart, type LinkWorld } from '../../src/world/linkStart'
 import { AbyssalField, mantaWhereabouts } from '../../src/world/water/AbyssalFauna'
@@ -277,6 +277,31 @@ describe('a link to an animal', () => {
         }
         expect(fauna?.whereabouts?.('nobody', T)).toBeUndefined()
       } finally { fauna?.dispose() }
+    }
+  }, 120_000)
+
+  // A visitor whose time is up before the search is starts beside the animal all the same, and nobody at the pad (28 December 2026).
+  it('has a start beside every animal from the first moment of the search, and one of their own for each who comes', () => {
+    for (const [planet, names] of BY_PLANET) {
+      const { fauna, ground, size } = worldOf(planet)
+      try { for (const name of names) for (const aspect of [1.6, 390 / 844]) {
+        const ask = (t: number, who: string = name) => fauna?.whereabouts?.(who, t), say = `${name}, ${aspect.toFixed(2)}`
+        const all = Array.from({ length: 12 }, (_, slot) => meetPlain(name, ask, T, ground, aspect, [], slot))
+        for (const [slot, one] of all.entries()) {
+          expect(one, `${say}: number ${slot} is left at the pad`).toBeDefined()
+          for (const [other, two] of all.slice(0, slot).entries()) expect(wrapDistance(one!.position.x, one!.position.z, two!.position.x, two!.position.z, size), `${say}: ${other} and ${slot} on one place`).toBeGreaterThan(6.9)
+          // The nose is to it, but for one parked across the way to the Lanterns' floor.
+          const { x, z } = one!.animal, way = Math.atan2(wrapDelta(x, one!.position.x, size), wrapDelta(z, one!.position.z, size))
+          if (!ask(T)?.about?.()?.parkAcross) expect(Math.cos(way - one!.heading), `${say}: number ${slot} faces away`).toBeGreaterThan(.7)
+        }
+        // And while it is looked for there always is one, with its picture once that has been found.
+        let soFar: MeetSoFar | undefined
+        const steps = meetSteps(name, ask, T, ground, aspect, [], 0, undefined, one => { soFar = one })
+        for (let i = 0; i < 40 && !steps.next().done; i++) if (i % 8 === 0) {
+          const one = soFar?.start()
+          expect(one, `${say}: none after piece ${i}`).toBeDefined()
+        }
+      } } finally { fauna?.dispose() }
     }
   }, 120_000)
 

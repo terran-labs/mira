@@ -225,6 +225,31 @@ describe('the link', () => {
       await look
     } finally { vi.useRealTimers() }
   })
+
+  // On a loaded machine the bears' link opened at the pad, with no bear: its 2 s were over before the search was (28 December 2026).
+  it('starts beside the animal when its time is up, whatever has been found by then', async () => {
+    const plain = { ...start, note: 'plain' }, best = { ...start, note: 'best' }
+    for (const opens of [true, false]) for (const [when, tells, lives, want] of [
+      ['before the first piece', undefined, true, plain], ['with nothing told', undefined, true, plain], ['with a place found', best, true, best],
+      ['with a place on land that has changed', null, true, plain], ['in a world without the animal', undefined, false, undefined],
+    ] as const) {
+      let now = 0
+      const hours: number[] = [], here: LinkWorld = { ...world(() => start, hours, opens), terrain: {
+        size: 2048, wrapSize: 2048, meetPlain: () => lives ? plain : undefined,
+        *meetSteps(_animal, _aspect, _others, _slot, _mine, soFar) {
+          if (tells !== undefined) soFar?.({ home: 0, wanders: false, found: true, start: () => tells ?? undefined })
+          for (;;) { now += 30; yield }
+        },
+      } }
+      const link = readLinkStart(new URLSearchParams('meet=yeti'), () => {}, false, () => now), look = link.look(here, false)
+      if (when === 'before the first piece') now += LINK_WAIT
+      expect(link.take(here), `${when}, ${opens ? 'the first in the room' : 'a guest'}`).toBe(want)
+      expect(now, when).toBeLessThanOrEqual(LINK_WAIT + 60)
+      // Whoever opens the room has them by daylight, and a guest changes nothing.
+      expect(hours.length > 0, when).toBe(opens && lives)
+      await look
+    }
+  })
 })
 
 describe('on Glacial', () => {
