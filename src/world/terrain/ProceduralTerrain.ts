@@ -149,7 +149,7 @@ import { timberImpact } from './timber'
 import { Trees, forEachTreeSolidNear, type TreeSolid } from './trees'
 import type { createFireFlora } from './fireFlora/FireFlora'
 import { plantedSolidWithin } from './plantedSolids'
-import { buildSolidObstacleGrid, type SolidObstacleGrid } from './solidObstacleGrid'
+import { buildSolidObstacleGrid, SolidObstacleGrid } from './solidObstacleGrid'
 import { prefetchConiferPrep } from './conifers/coniferPrep'
 import { coniferDeepCrowns } from './conifers/coniferForest'
 
@@ -711,6 +711,8 @@ export class ProceduralTerrain implements Terrain {
   private staticObstacleOutcroppings = false
   private staticObstacleChime = false
   private solidObstacleGrid: SolidObstacleGrid | null = null
+  /** `staticObstacles` by place, without what only flyers meet, and the list it was made from. */
+  private groundObstacles?: { of: readonly TerrainStaticObstacle[]; grid: SolidObstacleGrid }
   private solidObstacleGridVer = -1
   private solidObstacleGridSprings = false
   private solidObstacleGridRocks = false
@@ -3249,15 +3251,36 @@ export class ProceduralTerrain implements Terrain {
           Math.fround(o.radius) === radius && Math.abs(wrapDelta(Math.fround(o.x), ox, size)) < 1e-6 &&
           Math.abs(wrapDelta(Math.fround(o.z), oz, size)) < 1e-6))
     let open = true
-    this.forEachSolidObstacleNear(x, z, r, (ox, oz, radius) => { if (open && within(ox, oz, radius)) open = false })
-    return open && !this.staticObstacles().some(o => !o.airOnly && within(o.x, o.z, o.radius))
+    const visit = (ox: number, oz: number, radius: number) => { if (open && within(ox, oz, radius)) open = false }
+    this.forEachSolidObstacleNear(x, z, r, visit)
+    if (open) this.groundObstacleGrid().forEachNear(x, z, r, visit)
+    return open
+  }
+  /**
+   * A link's search asks `meetClear` eighty thousand times beside the black bears. Going through Alpine's whole list of rocks for
+   * each was more than half of a search that held the entry cover for twelve seconds on a phone (#1065).
+   */
+  private groundObstacleGrid(): SolidObstacleGrid {
+    const of = this.staticObstacles()
+    if (this.groundObstacles?.of !== of) {
+      const all = of.filter(o => !o.airOnly), list = (pick: (o: TerrainStaticObstacle) => number) => Float32Array.from(all, pick)
+      this.groundObstacles = { of, grid: new SolidObstacleGrid(this.data.size, list(o => o.x), list(o => o.z), list(o => o.radius), all.length) }
+    }
+    return this.groundObstacles!.grid
   }
 
   /** What a link's start asks of this world: its own answers, nothing kept. */
   private meetGround(): MeetGround {
     const up = new THREE.Vector3()
     const rawVis = params.get('water.underVisibility')?.value
+    // One search asks about the same few animals over and over.
+    const boughs = new Map<string, ReturnType<Trees['boughsNear']>>()
     return {
+      boughs: (x, z) => {
+        const key = `${x},${z}`
+        if (!boughs.has(key)) boughs.set(key, this.trees?.boughsNear(x, z))
+        return boughs.get(key)
+      },
       heightAt: (x, z) => this.heightAt(x, z), liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
       lavaAt: (x, z) => this.liquidKindAt(x, z) === 'lava', upAt: (x, z) => this.normalAt(x, z, up).y,
       clear: (x, z, r, rayY) => this.meetClear(x, z, r, rayY), size: this.wrapSize, sunAt: (x, z) => sunWhere(x, z, this.wrapSize),

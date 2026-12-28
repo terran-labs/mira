@@ -17,7 +17,7 @@
  */
 import { cleanRecipeId, type RecipeId } from '../../shared/recipes'
 import { directMeet, MEET, MEET_LINKS, meetAnimal, type MeetEntry } from './meetLinks'
-import { drain, runSliced, type SliceStep } from '../core/sliced'
+import { runSliced, type SliceStep } from '../core/sliced'
 import { currentHour, dayNow } from './sky/dayCycle'
 import { hourWhere } from './sky/hourWhere'
 import { wrapHour } from './sky/skyMath'
@@ -121,12 +121,20 @@ export interface LinkStart {
 /** Those who stand somewhere, to the metre, since they settle on their wheels meanwhile. */
 const whom = (others: LinkWorld['others'] = []): string => others.map(one => `${Math.round(one.x)} ${Math.round(one.z)}`).sort().join()
 
+/**
+ * The longest a link holds the entry cover for all its looks together, milliseconds. On a phone the black bears' took twelve seconds
+ * (Pixel 11 Pro, 27 December 2026). After it the visit opens with what was found, or at the pad, and nothing is looked for again.
+ */
+export const LINK_WAIT = 2000
+/** How long the last look of all holds once it is over, milliseconds: by then the animal has walked on. */
+const LOOK_HOLDS = 3000
+
 /** Read the link once. `reloaded`: this page is a reload, and not a visit that has just opened the link. `log` is the console. */
-export function readLinkStart(query: URLSearchParams, log: (line: string) => void = line => console.info(line), reloaded = false): LinkStart {
+export function readLinkStart(query: URLSearchParams, log: (line: string) => void = line => console.info(line), reloaded = false, clock: () => number = () => performance.now()): LinkStart {
   const raw = query.get('meet'), direct = directMeet(query), animal = meetAnimal(raw), asked = linkHour(query.get('time'))
   const destination = animal ?? direct?.vehicle
   if (raw && !destination) log(`[meet] "${raw}" is not a destination this link knows (${MEET_LINKS.join(', ')}); starting at the pad`)
-  let taken = false, restored = false, used = false
+  let taken = false, restored = false, used = false, left = LINK_WAIT
   // A different ledge may be half a world away. Keep the requested local hour with the
   // final band, only for the visitor who opened the room, before anyone sees the world.
   let goatHour: number | undefined
@@ -150,7 +158,8 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
     if (!steps) return terrain.meetStart?.(destination!, aspect, others, slot, mine)
     for (;;) { const step = steps.next(); if (step.done) return step.value; yield step.value }
   }
-  const taking = function* (world: LinkWorld): Generator<SliceStep, Found | undefined> {
+  /** `soFar` is told of every start that would do, should there be no time for a better one. */
+  const taking = function* (world: LinkWorld, soFar: (found: Found) => void): Generator<SliceStep, Found | undefined> {
     const { terrain, opens, setHour, planet: at, slot } = world
     if (planet !== undefined && at !== undefined && at !== planet) { log(`[meet] the link's ${destination} is on another planet; starting at the pad`); return undefined }
     // Where it is depends on nobody's number: the visitor's own place is looked for once, when the hour is set.
@@ -165,6 +174,7 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
       for (let round = 0; round < 2; round++) {
         setHour(planetHourFor(start.home, terrain.wrapSize ?? terrain.size, hour))
         start = (yield* ask(world, round > 0 ? slot : undefined)) ?? start
+        if (start.position) soFar({ start: start as MeetStart })
       }
       light = `it is ${hour.toFixed(1)} by the sun there`
     }
@@ -182,24 +192,50 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
     return { start: start as MeetStart }
   }
   type Kind = 'take' | 'again' | 'lifting'
-  interface Look { kind: Kind; others: LinkWorld['others']; since: number; job: Iterator<SliceStep, void>; found?: Found }
+  interface Look { kind: Kind; others: LinkWorld['others']; job: Iterator<SliceStep, void>; found?: Found; /** Up to when its time is counted, and when it was over. */ at: number; over?: number }
   /** The look that is under way or over, and not yet asked for. */
   let going: Look | undefined
   /** Nobody asks for it any more: it goes no further, and sets no hour in a room they may be in by then. */
-  const drop = (look: Look | undefined): void => { look?.job.return?.() }
+  const drop = (look: Look | undefined): void => { if (look) { end(look); look.job.return?.() } }
+  /** What it took since is taken from what the link has. Not on a hidden page: nobody waits there, and it has one timer a second. */
+  const count = (look: Look): void => {
+    const now = clock()
+    if (typeof document === 'undefined' || !document.hidden) left = Math.max(0, left - (now - look.at))
+    look.at = now
+  }
+  const end = (look: Look): void => { if (look.over === undefined) { count(look); look.over = look.at } }
   const begin = (kind: Kind, world: LinkWorld): Look | undefined => {
-    if (destination === undefined || (kind === 'take' ? taken : !used)) return undefined
-    const steps = kind === 'take' ? taking(world) : asking(world)
-    const look: Omit<Look, 'job'> = { kind, others: world.others, since: performance.now() }
+    if (destination === undefined || (kind === 'take' ? taken : !used || !left)) return undefined
+    const look: Omit<Look, 'job'> = { kind, others: world.others, at: clock() }
+    const steps = kind === 'take' ? taking(world, found => { look.found = found }) : asking(world)
     return Object.assign(look, { job: (function* () { look.found = yield* steps })() })
   }
+  /** One piece of a look. Undefined when it is over, or the link's time is: then it stays with what it has found. */
+  const step = (look: Look): { wait: SliceStep } | undefined => {
+    if (look.over !== undefined) return undefined
+    count(look)
+    if (left) {
+      const piece = look.job.next()
+      if (!piece.done) return { wait: piece.value }
+      end(look)
+      return undefined
+    }
+    drop(look)
+    // Told apart from a world that has no such animal: this start is spent, and the visit begins at the pad.
+    if (look.kind === 'take') look.found ??= { start: undefined }
+    log(`[meet] the search for ${destination} has had its ${LINK_WAIT / 1000} s; ${look.kind !== 'take' ? 'staying at the start chosen before' : look.found?.start ? 'starting at the best place so far' : 'starting at the pad'}`)
+    return undefined
+  }
+  /** A look under the cover, where nothing moves: it has most of every frame. */
+  const pieces = function* (look: Look): Generator<SliceStep, void> { for (let piece = step(look); piece; piece = step(look)) yield piece.wait ?? 'task' }
   const finish = (kind: Kind, world: LinkWorld): Found | undefined => {
     const had = going
     going = undefined
-    // The last look of all holds only for whom it had heard of, and not for long. After the others comes one more.
-    const holds = had?.kind === kind && (kind !== 'lifting' || performance.now() - had.since < 3000 && whom(had.others) === whom(world.others)), look = holds ? had : begin(kind, world)
+    // The last look of all holds only for whom it had heard of, and not for long once it is over: on a phone the look itself
+    // may take longer than that, and was then thrown away and made again in one frame. After the others comes one more.
+    const holds = had?.kind === kind && (kind !== 'lifting' || clock() - (had.over ?? clock()) < LOOK_HOLDS && whom(had.others) === whom(world.others)), look = holds ? had : begin(kind, world)
     if (!holds) drop(had)
-    if (look) drain(look.job)
+    if (look) while (step(look));
     return look?.found
   }
   return {
@@ -234,7 +270,10 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
     look(world, again) {
       drop(going)
       going = begin(again ? world.lifting ? 'lifting' : 'again' : 'take', world)
-      return going && runSliced(going.job)
+      if (!going) return undefined
+      // A piece that waits for something else, a worker's answer, may wait no longer than the link either.
+      let timer: ReturnType<typeof setTimeout> | undefined
+      return Promise.race([runSliced(pieces(going)), new Promise<void>(resolve => { timer = setTimeout(resolve, left) })]).finally(() => { clearTimeout(timer) })
     },
   }
 }

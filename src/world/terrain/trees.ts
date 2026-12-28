@@ -1194,6 +1194,9 @@ export class Trees implements System {
     console.info(`[conifers] adopted the ${levels[0].width} px needle atlas painted in a worker`)
   }
 
+  /** How much the planted firs about a place hide of a line between two others there. Undefined where none are planted tree by tree. */
+  boughsNear(x: number, z: number) { return this.conifers?.boughsNear(x, z) }
+
   /**
    * Bake the far conifers once the renderer exists, behind the cover. With `readyOnly`, only where the
    * session has painted these pictures already: placing the trees is all that is left, and may be done in view.

@@ -291,7 +291,7 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
       // with the chosen animal and give two arrivals the same parking spot.
       return {
         ...family[bear], herd: family.filter((_, i) => i !== bear),
-        keep: MEET_BIG, long: bear ? .95 : 1.95, company: 2,
+        keep: MEET_BIG, long: bear ? .95 : 1.95, company: 2, openly: true,
         about: () => ({ home: valley.sites.bears!.x, way: planWay(plan, bears, time, ground) }),
       }
     }
