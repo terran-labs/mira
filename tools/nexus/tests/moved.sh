@@ -13,6 +13,7 @@ made() {
   mkdir -p "$O/$1"; head -c 9000 /dev/urandom > "$O/$1/a.png"; echo log > "$H/log.txt"; tar -C "$O" -czf "$Q/results/$1.tgz" -s "#^$1#out#" "$1"
   echo "NEXUS CAPTURE DONE abc rc=0 wall=1s checkout=fresh out=$O/$1" > "$Q/results/$1.txt"; find "$O/$1" "$Q/results/$1.tgz" -exec touch -t "$(date -v-7H +%Y%m%d%H%M)" {} +
 }
+mkdir "$H/bundles"; echo packed > "$H/bundles/x-dist.tgz"; python3 -I "$NEW" keep --by thread-one bundles/x-dist.tgz -- 'without a list of what is kept nothing goes' > /dev/null 2>&1
 for n in nobody by-home by-disk by-cd by-star by-var by-inner; do made "$n"; done
 # The moved folder, as steward-move-in leaves it: the real one there, a link here, and links the other way for what stayed here.
 mkdir -p "$D/lane/lists" "$D/lane/kit/try"; ln -s "$D/lane" "$H/lane"; ln -s "$O" "$D/mira-out"; ln -s /usr/share "$H/not-ours"
