@@ -169,7 +169,7 @@ starts reads its words, and it ends when its minutes are over, also when whoever
     python3 ~/mira-runner/nexus-queue.py space quiet <job id> <hold id>                 # this job starts past that hold, not past a short disk
     python3 ~/mira-runner/nexus-queue.py space open <hold id>                           # ends that hold, and never another one
 
-Once `space disk` has named a disk of our own, the queue has to lie there. When `~/mira-queue` is gone or leads elsewhere, every command ends with
+Once `space disk` has named a disk of our own, the queue has to lie there. When `~/mira-queue` is gone, empty or leads elsewhere, every command ends with
 NEXUS QUEUE LOST and makes no new one.
 
 Folders that a lane makes by hand count as well, and nothing removes them but that lane. Delete yours when the work is done. On another Mac

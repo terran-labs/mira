@@ -52,7 +52,7 @@ free(50, 100, 137, 298); home(139); ok('and our home folder its limit', '138 is 
 hold('B', 60); ok('who may go past one hold may not go past the next', past('A') == s.stops() and 'for B' in past('A') and past('B') == '')
 hold('A', -1); ok('a hold ends at its time, and what may go past it is worth nothing then', s.stops() == '' and past('A') == 'the hold that this job may pass is over')
 later = time.time() + 60
-for text in ('{"id": ', '[]', 'null', *(json.dumps({'id': 'A', 'until': later, 'word': 'w', **x}) for x in ({'id': None}, {'id': ''}, {'id': 7}, {'word': ''}, {'until': None}, {'until': float('nan')}, {'until': float('inf')})), json.dumps({'until': later, 'word': 'no id'})):
+for text in ('{"id": ', '[]', 'null', *(json.dumps({'id': 'A', 'until': later, 'word': 'w', **x}) for x in ({'id': None}, {'id': ''}, {'id': 7}, {'word': ''}, {'until': None}, {'until': float('nan')}, {'until': float('inf')}, {'until': True}, {'until': False}, {'until': 10 ** 400}, {'until': '9999999999'})), json.dumps({'until': later, 'word': 'no id'})):
     s.HOLD.write_text(text); ok(f'a hold that is not whole stops the jobs, and nothing goes past it: {text[:40]}', 'cannot be read' in s.stops() and 'cannot be read' in past('A') and 'cannot be read' in past(None))
 hold('A', 60); ok('the way past a hold is not the one past a short disk', s.way_past(s.stops(), 'j') == 'space quiet j A' and s.way_past('29.9 of 298 GiB are free', 'j') == 'space pass j <whose word>'); s.HOLD.unlink(); ok('and none is none', s.stops() == '' and past('A') == 'the hold that this job may pass is over')
 heard = []; hold('A', 60); s.news(s.stops(), 1, 2, heard.append); free(50, 100, 29, 298); s.news(s.stops(), 1, 2, heard.append); s.HOLD.unlink(); free(50, 100, 137, 298); s.news(s.stops(), 0, 0, heard.append); s.TOLD.unlink()
@@ -193,13 +193,15 @@ queue space hold 0.05 -- three seconds > /dev/null; now > "$H/short1.txt"; sleep
 W="$(cd "$H" && pwd -P)/other-disk"; mkdir "$W" "$H/elsewhere"; queue space disk "$W" > "$H/early.txt"; mv "$Q" "$W/mira-queue"; ln -s "$W/mira-queue" "$Q"; queue space disk "$W" > "$H/named.txt"; C=$(git -C "$H/mira" rev-parse HEAD)
 ok 'a disk is named once the queue lies there' 'grep -q "^nothing was changed: .*Move it to $W/mira-queue first" "$H/early.txt" && grep -q "^our folders may lie in .* and $W$" "$H/named.txt" && queue list > /dev/null'
 lost() { local a; for a in list space "space set free_gib=30 -- x" "space hold 5 -- x" "add --by thread-four run $C lost -- true" ended; do python3 -I "$H/mira-runner/nexus-queue.py" $a > "$H/lost.txt" 2>&1 && return 1; grep -q '^NEXUS QUEUE LOST: ' "$H/lost.txt" || return 1; done; }
-HAD="$(find "$W" | sort | shasum)"
+HAD="$(find "$W" | sort | shasum)"; SET="$(shasum < "$H/mira-runner/limits.json")"
 rm "$Q"; ok 'when the link is gone every command says so, and none makes a queue' 'lost && ! [ -L "$Q" ] && ! [ -e "$Q" ]'
 # named: neither do the commands that name a disk, whole or half, for the disk that is named already or for the one where the wrong queue lies.
-named() { local a; for a in "$W" "$H" "$H/elsewhere" ""; do python3 -I "$H/mira-runner/nexus-queue.py" space disk $a > "$H/no-disk.txt" 2>&1 && return 1; grep -qi '^nothing was changed' "$H/no-disk.txt" || return 1; done; grep -q "\"own_disk\": \"$W\"" "$H/mira-runner/limits.json"; }
+named() { local a; for a in "$W" "$H" "$H/elsewhere" ""; do python3 -I "$H/mira-runner/nexus-queue.py" space disk $a > "$H/no-disk.txt" 2>&1 && return 1; grep -qi '^nothing was changed' "$H/no-disk.txt" || return 1; done; [ "$(shasum < "$H/mira-runner/limits.json")" = "$SET" ]; }
 ok 'nor does the one that names the disk' 'named && ! [ -L "$Q" ] && ! [ -e "$Q" ]'
 ln -s "$H/no-such-disk/mira-queue" "$Q"; ok 'nor when it leads to a disk that is gone' 'lost && named && [ -L "$Q" ] && ! [ -e "$H/no-such-disk" ]'; rm "$Q"
-mkdir "$Q"; ok 'an empty folder in its place takes no job, and none is made in it' 'lost && ! python3 -I "$H/mira-runner/nexus-queue.py" space disk "$W" > /dev/null 2>&1 && ! python3 -I "$H/mira-runner/nexus-queue.py" space disk > /dev/null 2>&1 && [ -z "$(ls -A "$Q")" ]'; rmdir "$Q"
+mkdir "$Q"; ok 'an empty folder in its place takes no job, also when somebody names our home folder as the disk' 'lost && named && [ -z "$(ls -A "$Q")" ]'
+mkdir "$Q/waiting" "$Q/running" "$Q/done"; ok 'nor does half a queue' 'lost && named && [ "$(ls -A "$Q" | tr "\n" " ")" = "done running waiting " ]'; rmdir "$Q/waiting" "$Q/running" "$Q/done" "$Q"
+mv "$W/mira-queue" "$W/aside"; mkdir "$W/mira-queue"; ln -s "$W/mira-queue" "$Q"; ok 'nor does an empty one at the very place where the queue has to be' 'lost && named && [ -z "$(ls -A "$W/mira-queue")" ]'; rm "$Q"; rmdir "$W/mira-queue"; mv "$W/aside" "$W/mira-queue"
 ln -s "$H/elsewhere" "$Q"; ok 'nor does another folder of ours' 'lost && named && [ -z "$(ls -A "$H/elsewhere")" ]'; rm "$Q"
 ln -s "$W/mira-queue" "$Q"; ok 'with the link mended all is as it was' '[ "$(find "$W" | sort | shasum)" = "$HAD" ] && queue list > /dev/null && queue space | grep -q "^jobs may start"'
 rm "$Q"; mv "$W/mira-queue" "$Q"; queue space disk "$H" > "$H/home.txt"; ok 'and it can come home again' 'grep -q "^jobs may start" "$H/home.txt" && queue list > /dev/null'

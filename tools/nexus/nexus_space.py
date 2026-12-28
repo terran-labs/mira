@@ -91,12 +91,14 @@ def lies(name):
 
 def queue_is_there(own=None):
     """An error when the queue is no folder, or not where it has to be. Once `space disk` has named a disk of our own it lies there, and ~/mira-queue
-    leads to it. When that link is gone or leads elsewhere, a new and empty queue in our home folder would take jobs on the wrong disk. `own` is the
-    disk that somebody is about to name."""
+    leads to it, with the folders of a queue that has worked before. When the link is gone or leads elsewhere, or an empty folder stands there, a new
+    queue would take jobs while the old one with its jobs and its hold is out of sight. `own` is the disk that somebody is about to name."""
     os.scandir(ROOT).close()
     own = own or settings().get('own_disk')
     if own and os.path.realpath(ROOT) != os.path.join(own, ROOT.name):
         raise OSError(f'it is {os.path.realpath(ROOT)}, and it has to lie in {own}')
+    for part in ('waiting', 'running', 'done', 'results') if own else ():
+        os.scandir(ROOT / part).close()
 
 
 def disks(queue=True):
@@ -151,7 +153,7 @@ def held():
         said = json.loads(HOLD.read_text())
     except FileNotFoundError:
         return {}
-    if not (isinstance(said, dict) and all(isinstance(said.get(k), str) and said[k] for k in ('id', 'word')) and math.isfinite(said['until'])):
+    if not (isinstance(said, dict) and all(isinstance(said.get(k), str) and said[k] for k in ('id', 'word')) and type(said.get('until')) in (int, float) and 0 < said['until'] < 1e11):
         raise ValueError(f'{HOLD} is not what `space hold` writes')
     return said if time.time() < said['until'] else {}
 
