@@ -9,7 +9,9 @@ import type { Ground } from '../../worldFauna/sculpt'
 import { world, type Site } from './habitat'
 import { insideRim, slabPlan, type SlabPlan } from './slabPlan'
 
-const obstacles = new WeakMap<TerrainData, TerrainStaticObstacle[]>()
+// The meeting lens can see over the deck before it clears the back wall.
+type SlabObstacle = TerrainStaticObstacle & { deck?: true }
+const obstacles = new WeakMap<TerrainData, SlabObstacle[]>()
 export const slabObstacles = (data: TerrainData) => obstacles.get(data)
 
 /** Install during the site survey, before a camera or lizard comes near.
@@ -17,13 +19,13 @@ export const slabObstacles = (data: TerrainData) => obstacles.get(data)
  * by identity so that rebuilding the same terrain retires the old sites. */
 export function slabSolids(ctx: Pick<WorldFaunaContext,'game'|'data'>, sites: readonly Site[]) {
   const {data,game:{world:physics}} = ctx
-  const rocks: TerrainStaticObstacle[] = []
+  const rocks: SlabObstacle[] = []
   const pieces: RAPIER.Collider[] = []
   const clear = paddleClearings(data)
   for (const site of sites) {
     const { solids, deck, ramp, wall } = slabPlan(site)
     clear?.register({x:site.x,z:site.z,radius:4,clearance:0,category:'rock'})
-    rocks.push({x:site.x,z:site.z,radius:3.79,topY:site.y+deck})
+    rocks.push({x:site.x,z:site.z,radius:3.79,topY:site.y+deck,deck:true})
     for (const v of [-1.6,0,1.6])
       rocks.push({...world(site,-2.57,v),radius:1.06,topY:site.y+deck+wall.height})
     if (!physics) continue // The drawing stand has no physics world.
