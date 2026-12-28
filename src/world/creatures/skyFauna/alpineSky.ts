@@ -5,9 +5,8 @@
  * personalities, clever movement patterns, delightful quirks", and for every animal "curiosity,
  * beauty, gentleness, absolutely no violence or threatening or malevolent energy".
  *
- * Where every bird is comes from `../flight`: a plan made once from the world's seed and terrain,
- * and the room clock. This module only builds the birds, shows each at its place, and picks its
- * level of detail. Nothing here hunts, and nothing a player does is fed back into the plan.
+ * Where every bird is comes from `../flight`, the world's original lookouts and the room clock.
+ * A stroke can take a lookout away. Only birds using that rock need another circuit.
  *
  *  - The eagles circle the thermals off the granite together, one a little below and behind the
  *    other, then cross the valley in a row of long swoops (the sky-dance) and sit side by side.
@@ -237,7 +236,7 @@ function skySteps(ctx: WorldFaunaContext) {
 
 function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<SliceStep, Sky> {
   const game: Game = ctx.game
-  const { scene, camera } = game
+  const { scene } = game
   const mobile = resolvedQualityProfile() === 'mobile'
   const seed = worldSeed.value
   const size = ctx.data.size
@@ -318,7 +317,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   })())
   const worn = batch.expect(shapes)
 
-  const warmMeshes = function* (): Iterable<THREE.Mesh> { yield* batch.warmMeshes(camera) }
+  const warmMeshes = function* (): Iterable<THREE.Mesh> { yield* batch.warmMeshes(ctx.game.camera) }
   const warmUp = {
     precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes,
     async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
@@ -369,11 +368,13 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   // or leave a lost seat with the bird's usual slow opening of the wings, then rejoin the room clock.
   function changeFlight(i: number, next: FlightPath | undefined) {
     const old = flying[i]
-    if (game.worldInView) {
+    if (ctx.game.worldInView) {
+      const { camera } = ctx.game
       clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
       view.setFromProjectionMatrix(clip, camera.coordinateSystem, camera.reversedDepth)
       if (old && birds[i].root.visible && inView(flightPose(old, shown + offset[i], asked))) {
-        if (asked.perched === 1 && asked.launch !== undefined && asked.launch < -.65) offset[i] += -.65 - asked.launch
+        const lost = asked.perched === 1 && !next?.perches.some(p => Math.hypot(p.x - asked.x, p.z - asked.z) < .01)
+        if (lost && asked.launch !== undefined && asked.launch < -.65) offset[i] += -.65 - asked.launch
         return
       }
       if (next && inView(flightPose(next, shown, asked))) next = undefined
@@ -384,12 +385,12 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
 
   function update(seconds: number): void {
     if (disposed) return
-    camera.getWorldPosition(eye)
+    ctx.game.camera.getWorldPosition(eye)
     if (!Number.isFinite(eye.x + eye.y + eye.z)) return
     const initialized = Number.isFinite(shown)
     const rawDt = seconds - last
     // Paused, or an Ultra Shot redrawing a still frame: nothing moves (#796).
-    const frozen = initialized && (Boolean(game.isPaused) || !(rawDt > 0))
+    const frozen = initialized && (Boolean(ctx.game.isPaused) || !(rawDt > 0))
     const dt = frozen ? 0 : rawDt
     if (!frozen) {
       last = seconds
@@ -398,7 +399,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       else shown += dt * (1 + Math.max(-.5, Math.min(.5, (room - shown - dt) * .5)))
     }
     // Play that opened without them, after an entry that ran out of time.
-    if (!bodies.done && game.worldInView) void bodies.sliced()
+    if (!bodies.done && ctx.game.worldInView) void bodies.sliced()
     const reach = faunaRange.value
     group.visible = reach > 0
     if (!group.visible) return
@@ -445,7 +446,17 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   function reseat(after: WorldFaunaContext) {
     ctx = after
     water = skyWorld(ctx).water
+    const previous = plan
     drain(settle())
+    if (plan === previous) return
+    // A companion clears the ground on every frame. On the way out keep the clearance of the old
+    // circuit, or raising the rock pushes the mate the full height of the stroke in one frame.
+    if (ctx.game.worldInView) for (const [i, path] of flying.entries()) {
+      if (!path?.follow || plan.paths[i] === previous.paths[i]) continue
+      const air = skyWorld(asItWasMade(ctx))
+      const under = (x: number, z: number) => Math.max(air.ground(x, z), air.water?.(x, z) ?? -Infinity)
+      flying[i] = { ...path, follow: { ...path.follow, surface: under } }
+    }
     update(last)
   }
 

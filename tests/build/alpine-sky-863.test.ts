@@ -94,11 +94,12 @@ it('keeps the Alpine sky through a distant stroke, a dug eagle perch and undo', 
     game.worldInView = true
     cast.update(1)
     expect(eagle.flight.perched).toBe(1)
-    const at = eagle.root.position.clone()
+    const at = eagle.root.position.clone(), mate = sky.birds[1], beside = mate.root.position.clone()
     edit('perch', shape([dig(rock)]))
     expect(sampler.heightAt(rock.x, rock.z)).toBeLessThan(rock.y)
     expect(eagle.root.visible).toBe(true)
     expect(eagle.root.position.distanceTo(at)).toBeLessThan(.01)
+    expect(mate.root.position.distanceTo(beside)).toBeLessThan(.01)
     expect(sky.plan.paths[0].perches).toEqual(path.perches.slice(1))
     expect(sky.plan.paths[2] === first.paths[2]).toBe(true)
     const joined = createCast(context(new NotingSampler(sampler.data), { ...game, scene: new THREE.Scene() }), [ALPINE_SKY_FAMILY])!
@@ -117,6 +118,13 @@ it('keeps the Alpine sky through a distant stroke, a dug eagle perch and undo', 
     expect(eagle.root.visible).toBe(true)
     expect(eagle.root.position.distanceTo(at)).toBeLessThan(.01)
     expect(cast.whereabouts('golden-eagle', time)?.y).toBeCloseTo(rock.y, 4)
+
+    // The mate's clearance check must not throw it straight up when a hill rises under the pair.
+    game.worldInView = true
+    edit('raise', shape([{ ...dig(rock), t: SCULPT.raise }]))
+    expect(sampler.heightAt(rock.x, rock.z)).toBeGreaterThan(rock.y)
+    expect(eagle.root.position.distanceTo(at)).toBeLessThan(.01)
+    expect(mate.root.position.distanceTo(beside)).toBeLessThan(.01)
   } finally {
     cast.dispose()
     keep.dispose()
