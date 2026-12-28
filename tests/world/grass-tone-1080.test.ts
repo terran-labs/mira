@@ -1,5 +1,5 @@
 /**
- * terrain.grassTone (#1080): the lake meadow's grass from today's green to olive.
+ * terrain.grassTone (#1080): the lake meadow's grass from its first green, at 0, to olive. `today` below is 0.
  *
  * Which plants change: the meadow clumps, the short sward and the bank sward. Everything else in the kit keeps its
  * own colour: seed heads, daisies and wildflowers, lupins, ferns, shrubs, cushions, waterline sedge, heath turf,
@@ -7,7 +7,7 @@
  * Alpine world from before the lake valley, whose meadow is another plant with its own paint.
  *
  * The bugs this catches: a slider that does nothing until the world is loaded again, a value of 0 that is not
- * exactly today's meadow, a saved lake world left in the old colour or fitted to another revision's greens, a meadow
+ * exactly that first meadow, a saved lake world left in the old colour or fitted to another revision's greens, a meadow
  * whose dry and moist ground turn one flat colour, and a change that spills onto another plant or another world's
  * grass or soil.
  */
