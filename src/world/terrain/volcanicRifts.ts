@@ -214,8 +214,10 @@ export function volcanicRifts(
         const floor: Signal = mix(mix(tint(RIFT.ember).mul(0.1), mix(tint(RIFT.ember), tint(RIFT.molten), 0.5), smoothstep(0, 0.3, hot)), mix(tint(RIFT.molten), tint(RIFT.core).mul(1.15), smoothstep(0.6, 1, hot)), smoothstep(0.3, 0.6, hot))
         // The walls: rock going in, black at the top and dull red further down, lit from below. How far down the eye's
         // ray meets the wall is how far in from the lip it started, against how far it slips.
+        // (From the lip the ray came in over, not from the nearer lip: by the nearer one the wall was brightest along
+        // the middle of the opening and dark again before the floor, two bands of heat with a black one between.)
         // Lava at the surface has no wall above it.
-        const down: Signal = plated ? halfWidth.sub(s.abs()).div(max(slip.abs(), 0.02)).clamp(0, 1).mul(lava.oneMinus()).toVar() : float(0)
+        const down: Signal = plated ? halfWidth.add(s.mul(slip.sign())).div(max(slip.abs(), 0.02)).clamp(0, 1).mul(lava.oneMinus()).toVar() : float(0)
         const side: Signal = mix(tint(RIFT.ember), tint(RIFT.molten), 0.3).mul(down.mul(down).mul(FLOOR.walls))
         const fire: Signal = plated ? mix(side, floor, smoothstep(0, 0.3, floorAt)) : floor
         // The lip: one dark edge with thickness round the opening, broader by day, when the dark must carry the crack
