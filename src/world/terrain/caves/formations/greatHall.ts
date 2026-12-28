@@ -3,6 +3,7 @@ import { centreline, chamberCentreS, clearLaneDistance, CLEAR_LANE_HALF, floorAt
 import type { CavernRockMesh } from '../cavernVolume'
 import { rockSampler, type RockHit } from './surface'
 import { HallSurface } from './hallSurface'
+import { buildHallFloor } from './hallFloor'
 import { verticesReachClearLane, WONDER_MODE_STONE, type BiomeWonderPalette, type WonderBuilder, type WonderLod } from './types'
 
 /** The largest vault by volume, including the ones off the main drive. */
@@ -308,5 +309,9 @@ export function buildGreatHall(bd: WonderBuilder, c: CavernPlacement, pal: Biome
     const p = offset(joint, (i % 2 ? 2.3 : -2.5) + random() * 1.2, inward * (0.72 + random() * 0.48), 0.2)
     if (p && grow(p, 0.038 + random() * 0.044, 0.6 + random() ** 2 * 2.4, 'straw')) straws++
   }
-  return { pillars, focus, joint, pleats, pairs, gaps, straws, width, grown, triangles: (bd.idx.length - group.idx) / 3, solid: surface.mesh() }
+  const floorStart = bd.checkpoint()
+  const floor = buildHallFloor(bd, c, pal, lod, sample, hall, focus, joint, sign)
+  surface.floor(bd, floorStart.pos, floorStart.idx)
+  return { pillars, focus, joint, pleats, pairs, gaps, straws, width, grown, floor,
+    triangles: (bd.idx.length - group.idx) / 3, solid: surface.mesh() }
 }

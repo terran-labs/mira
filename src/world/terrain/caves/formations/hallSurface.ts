@@ -30,6 +30,13 @@ export class HallSurface {
     }
   }
 
+  /** The relief is already coarse. Share its shape exactly with the wheels. */
+  floor(bd: WonderBuilder, start: number, index: number): void {
+    const offset = (this.positions.length - start) / 3
+    for (let i = start; i < bd.pos.length; i++) this.positions.push(bd.pos[i])
+    for (let i = index; i < bd.idx.length; i++) this.triangles.push(bd.idx[i] + offset)
+  }
+
   mesh(): SurfaceMesh {
     return { vertices: new Float32Array(this.positions), indices: new Uint32Array(this.triangles) }
   }
