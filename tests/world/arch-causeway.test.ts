@@ -6,6 +6,11 @@
  */
 import { describe, expect, it } from 'vitest'
 import { wrapCoord } from '../../shared/wrap'
+import type { BuildPiece } from '../../src/build/playerBase'
+import { pieceInArchWay } from '../../src/world/arch/archPieces'
+import type { TerrainData } from '../../src/world/terrain/generate'
+import { groundIsHeld } from '../../src/world/terrain/heldGround'
+import { SCULPT, sculptPass } from '../../src/world/terrain/sculpt'
 import {
   ARCH_APPROACH, ARCH_APPROACH_FLARE, ARCH_CORRIDOR_HALF_WIDTH, ARCH_RUNOUT, archClearingDiscs, archFootprintRadius, inArchClearing,
 } from '../../src/world/arch/archClearing'
@@ -53,6 +58,33 @@ describe('an arch that stands in water', () => {
     for (let i = 2; i < stone.length; i += 3) end = Math.max(end, stone[i])
     expect(end, 'where the stone ends').toBeCloseTo(FOOT, 2)
     expect(kept(wet) - end).toBeCloseTo(kept(uncounted) - ARCH_APPROACH, 2)
+  })
+
+  it('keeps its ground where somebody digs at the foot of the causeway', () => {
+    const n = SIZE / 4 + 1, foot = out(FOOT)
+    const world = (worldArch: ArchSite) => ({
+      size: SIZE, resolution: n, cell: 4, heights: Float32Array.from({ length: n * n }, (_, i) => bed((i % n) * 4 - SIZE / 2)), worldArch,
+      layout: { summitHeight: 4, spawns: [] }, lava: { lake: null, rivers: [], pools: [] }, roads: [], vents: [],
+    }) as unknown as TerrainData
+    const at = Math.round((foot.z + SIZE / 2) / 4) * n + Math.round((foot.x + SIZE / 2) / 4)
+    /** Metres dug out at the foot by a brush there. */
+    const dug = (site: ArchSite) => {
+      const d = world(site), before = d.heights[at]
+      sculptPass([{ t: SCULPT.carve, ...foot, r: 20, a: 12 }]).run(d)
+      return before - d.heights[at]
+    }
+    expect(dug(uncounted), 'before the causeway was counted').toBeGreaterThan(6)
+    expect(dug(wet)).toBe(0)
+    // What build mode asks, to say why under the brush.
+    expect(groundIsHeld(world(wet), foot.x, foot.z)).toBe(true)
+  })
+
+  it('refuses a wall laid across the causeway at its far end', () => {
+    const a = out(FOOT, -30), b = out(FOOT, 30)
+    const wall: BuildPiece = { id: 1, k: 'span', x: a.x, y: 6, z: a.z, r: 0, s: 1, g: 0, x2: b.x, y2: 6, z2: b.z, g2: 0 }
+    const refused = (site: ArchSite) => pieceInArchWay(site, wall, { look: 3, ground: bed }, SIZE)
+    expect(refused(uncounted), 'before the causeway was counted').toBe(false)
+    expect(refused(wet)).toBe(true)
   })
 
   it('comes ashore: a place whose causeway would end over open water is passed over', () => {

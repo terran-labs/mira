@@ -3,9 +3,8 @@
  *
  * The plinth's footprint, and the corridor a vehicle drives through it: the approach in front
  * and the run-out behind. Where the arch stands in water the approach is its whole causeway. One
- * shape, used three ways: the scenery systems reserve it (terrain/sceneryOccupancy.ts), the
- * forest's plants inside it are left out at planting (ProceduralTerrain), and the test checks
- * nothing stands in it.
+ * shape sets the scenery and forest clearances, holds the ground under a brush (heldGround.ts)
+ * and keeps pieces people build out of the way (archPieces.ts).
  *
  * Imports only the contract, so the terrain's layout modules can use it without a cycle.
  */
