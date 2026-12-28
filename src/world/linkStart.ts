@@ -22,6 +22,19 @@ import { currentHour, dayNow } from './sky/dayCycle'
 import { hourWhere } from './sky/hourWhere'
 import { wrapHour } from './sky/skyMath'
 import type { MeetStart, Terrain } from './Terrain'
+import type { Environment } from './Environment'
+
+/** The normal frame updates flora and sunlight before the chase camera.
+ * On the first draw that would sample the pad's horizon and longitude.
+ * Settle the held lens once under cover after the room places the car.
+ * Read the room's actual hour, including when another player chose it. */
+export function settleGeckoView(camera: { update(dt: number): void },
+  sky: Pick<Environment,'resumeVisualClock'|'update'>, terrain: Pick<Terrain,'showGeckoVisit'>) {
+  camera.update(0)
+  sky.resumeVisualClock(false)
+  sky.update?.(0,0)
+  terrain.showGeckoVisit?.()
+}
 
 /** The hour by the sun, at the animal, that a link's visit opens at when neither it nor the animal names one. */
 export const LINK_HOUR = 10
@@ -65,6 +78,7 @@ export interface LinkWorld {
 export interface LinkStart {
   /** The link names a start of its own. */
   readonly asks: boolean
+  readonly geckoVisit: boolean
   /** A vehicle invitation enters without opening a lobby card. */
   readonly direct?: ReturnType<typeof directMeet>
   /** The planet whose card the lobby opens by itself. Undefined for a link that names a room or a world of its own, or no animal of its planet. */
@@ -173,6 +187,7 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
   }
   return {
     asks: destination !== undefined,
+    geckoVisit: destination === 'mire-gecko',
     direct, card, underwater,
     says: on => its && on === card && !taken ? `${its.lives} here.` : undefined,
     orSaved: saved => {

@@ -56,13 +56,13 @@ try {
   // 2. Entering a world in its public room adds no room parameter. Pick Alpine (not the default
   // volcanic), so the reload below cannot pass by landing on the default planet, and verify its
   // compact rev-1 invite fits inside QR v10 in step 4 (`public-alpine#1`, #762 / #791 / #793).
-  const canonicalAlpine = await page.evaluate(async () => {
-    const { canonicalSeed } = await import('/shared/publicWorldIdentity.ts')
-    mira.planets.applyPlanet('alpine')
-    return canonicalSeed('alpine')
+  const alpinePreview = await page.evaluate(() => {
+    const world = mira.shell.galaxyWorlds.find(world => world.id === 'alpine')
+    mira.planets.applyPlanet('alpine', world.seed, { nameSeed: world.nameSeed })
+    return world.seed
   })
   await enter()
-  assert.deepEqual(await world(), { seed: canonicalAlpine, planet: 'alpine' }, 'Alpine public room opens its canonical world')
+  assert.deepEqual(await world(), { seed: alpinePreview, planet: 'alpine' }, 'Alpine public room opens the previewed world')
   assert.equal(roomOf(page.url()), null, page.url())
   assert.equal(await page.evaluate(() => miraNet.ctx.room), 'public-alpine', 'joins Alpine public room internally')
   const before = await world()

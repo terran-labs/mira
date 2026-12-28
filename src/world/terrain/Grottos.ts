@@ -821,10 +821,13 @@ export class Grottos implements System {
   onLayoutChange?: (replant: () => boolean) => void
   private layoutPending = false
 
+  /** Whether this world plants its mushrooms by one water level at every tide. The Mire's stand where the trees leave them room. */
+  tideless?: () => boolean
+
   private layoutChanged(): boolean {
     if (seaSettled()) this.seaQ = Math.round(seaLevel() * 10)
     const treatment = Math.round(worldGrottos.value)
-    const seaKey = treatment > 0 ? this.seaQ : -1e9
+    const seaKey = treatment > 0 && !this.tideless?.() ? this.seaQ : -1e9
     return treatment !== this.builtTreatment
       || Math.round(worldGrottoSeed.value) !== this.builtGrottoSeed
       || worldGrottoDensity.value !== this.builtDensity
@@ -840,7 +843,7 @@ export class Grottos implements System {
     this.builtTreatment = Math.round(worldGrottos.value)
     this.builtGrottoSeed = Math.round(worldGrottoSeed.value)
     this.builtDensity = worldGrottoDensity.value
-    this.builtSeaQ = this.builtTreatment > 0 ? this.seaQ : -1e9
+    this.builtSeaQ = this.builtTreatment > 0 && !this.tideless?.() ? this.seaQ : -1e9
   }
 
   private clear(): void {

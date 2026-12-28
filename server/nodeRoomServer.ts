@@ -25,6 +25,7 @@ export interface NodeRoom {
   readonly heldCount?: number
   readonly connectionCount?: number
   readonly holdDeadline?: number
+  readonly publicEmptyUntil?: number
   readonly worldNameSeed?: number
   connect(peer: Peer, channel?: Channel): void
   disconnect(peer: Peer): void
@@ -548,7 +549,20 @@ export function createNodeRoomService(deps: NodeRoomServiceDeps, options: NodeRo
       logEvent('socket_close', { room: r.tag ?? r.name, player: playerId, code, clean: code !== 1006, openMs: Date.now() - openedAt })
       r.disconnect(peer)
       report(r)
-      if (r.connectionCount === 0 && rooms.get(name) === r) {
+      const until = r.publicEmptyUntil ?? 0
+      if (until > Date.now() && rooms.get(name) === r) {
+        stopClock(r, 'empty')
+        clearTimeout(holds.get(r))
+        holds.set(r, setTimeout(() => {
+          holds.delete(r)
+          r.tick?.()
+          report(r)
+          if (r.connectionCount === 0 && rooms.get(name) === r) {
+            rooms.delete(name)
+            reporters.delete(name)
+          }
+        }, until - Date.now() + 1))
+      } else if (r.connectionCount === 0 && rooms.get(name) === r) {
         rooms.delete(name)
         reporters.delete(name)
         clearTimeout(holds.get(r))

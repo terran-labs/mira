@@ -233,8 +233,10 @@ export function crossingPenguinAt(cr: LeadCrossing, m: number, world: IceWorld, 
   if (body.act === 'mill') {
     // Turning round over two seconds to face the lead again, then preening, the odd head-up call.
     const arrive = (homeD - (cr.r + 1.2) + (cr.members[cr.members.length - 1].gap - member.gap)) / PENGUIN_WALK
-    body.yaw = turnTo(yawOf(nx, nz), yawOf(-nx, -nz), ease((w - arrive) / 2))
-    const preen = Math.max(0, Math.sin(t * 0.21 + member.phase))
+    // It stops preening before it sets off again: both begin and end at the pose it walks in (#1148).
+    const settled = ease((w - arrive) / 2), off = ease((w - (cr.walkOff + cr.mill - 2)) / 2)
+    body.yaw = turnTo(yawOf(nx, nz), yawOf(-nx, -nz), settled)
+    const preen = Math.max(0, Math.sin(t * 0.21 + member.phase)) * settled * (1 - off)
     pose.headPitch = 0.6 * preen * preen
     pose.headYaw = 0.9 * Math.sin(t * 0.33 + member.phase) * preen
   }

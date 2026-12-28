@@ -20,6 +20,7 @@
  * a tenth of a second or more to mesh, and no frame may wait for it.
  */
 import type { TerrainData } from '../../generate'
+import type { HangingRoot } from '../formations/types'
 import {
   type CavernPlacement,
   centreline,
@@ -53,6 +54,8 @@ export interface GlowWormPlanLook {
 }
 
 export interface GlowWormColony {
+  /** A fast approach reached the lights before the detailed roof arrived. */
+  waitingForRoots: boolean
   /** Lights, shuffled, so any leading share of them is an even sample of the whole. */
   count: number
   /** Per light: x, y, z relative to (centreX, 0, centreZ). */
@@ -177,6 +180,7 @@ export function* planGlowWormSteps(
   c: CavernPlacement,
   look: GlowWormPlanLook,
   waterAt: (x: number, z: number) => number = () => -Infinity,
+  roots: readonly HangingRoot[] | null = [],
 ): Generator<undefined, GlowWormColony | null, unknown> {
   if (!cavernHostsGlowWorms(data, c)) return null
   const e = cavernEnclosure(data, c)
@@ -186,6 +190,18 @@ export function* planGlowWormSteps(
   const drawn = new DrawnRock(data, c)
   yield
   const pos: number[] = [], nrm: number[] = [], dat: number[] = [], plan: number[] = []
+  // Reserve one other hanging place per sheltered half metre. Use a separate
+  // jitter so a worm moving off a root never lands on an existing light.
+  const places: number[] = []
+  const displaced: number[] = []
+  const clearance = (x: number, z: number) => {
+    let gap = Infinity
+    if (!roots) return gap
+    for (const r of roots) {
+      gap = Math.min(gap, Math.sqrt((x - r.x) ** 2 + (z - r.z) ** 2) - r.radius - GLOW_REACH)
+    }
+    return gap
+  }
   let work = 0
   const ns = Math.ceil((e.sMax - e.sMin) / CELL), nt = Math.ceil((e.tMax - e.tMin) / CELL)
   for (let i = 0; i < ns && pos.length < GLOW_WORM_MAX * 3; i++) {
@@ -195,6 +211,13 @@ export function* planGlowWormSteps(
       if (planDistance(c, s0, t0) > -0.4) continue
       const shelter = glowWormShelter(c, s0, t0)
       if (shelter <= 0) continue
+      if (roots?.length) {
+        const s = s0 + (hash(i, j, seed + 61) - 0.5) * CELL
+        const t = t0 + (hash(i, j, seed + 62) - 0.5) * CELL
+        const { x, z } = toWorld(c, s, t, _w)
+        const gap = clearance(x - c.centreX, z - c.centreZ) - OFF_ROCK
+        if (gap >= 0) places.push(s, t, gap)
+      }
       // Drifts: a slow noise picks which stretches of roof are taken at all, a finer one gathers
       // the lights inside a drift into knots.
       const big = noise(s0 / look.drift, t0 / look.drift, seed)
@@ -220,12 +243,16 @@ export function* planGlowWormSteps(
         if (_roof.y - floor < HEADROOM || _roof.nu > -0.25) continue
         const { x, z } = toWorld(c, s, t, _w)
         const nx = _roof.ns * c.dirX - _roof.nt * c.dirZ, ny = _roof.nu, nz = _roof.ns * c.dirZ + _roof.nt * c.dirX
+        // The wash follows the roof, so stop it short of any skirt covering the roof.
+        const lx = x - c.centreX + nx * OFF_ROCK, lz = z - c.centreZ + nz * OFF_ROCK
+        // Feather the edge over a cell so the untouched lights have no hard border either.
+        if (roots?.length && clearance(lx, lz) < CELL * hash(i, j * 4 + k, seed + 63)) displaced.push(pos.length / 3)
         const r1 = hash(i * 8 + k, j * 8 + 3, seed + 31), r2 = hash(i * 8 + 5, j * 8 + k, seed + 32)
         // Most are faint and a few are brilliant, as stars are (a hungry larva burns brighter).
         const bright = 0.06 + 0.94 * r1 ** 4
         const still = shelter * (wet ? 1 : 0.6)
         const thread = look.thread * (0.25 + 0.75 * r2) * (0.35 + 0.65 * still)
-        pos.push(x - c.centreX + nx * OFF_ROCK, _roof.y + ny * OFF_ROCK, z - c.centreZ + nz * OFF_ROCK)
+        pos.push(lx, _roof.y + ny * OFF_ROCK, lz)
         nrm.push(nx, ny, nz)
         plan.push(s, t)
         dat.push(hash(i * 16 + k, j * 16 + k, seed + 41), bright, thread, wet ? level : NO_WATER)
@@ -235,6 +262,44 @@ export function* planGlowWormSteps(
   const count = pos.length / 3
   if (count === 0) return null
   yield
+
+  // A common clearance packs the nearest places into a bright ring. Give
+  // each worm its own margin, sampled by area across one drift. On a small
+  // roof, any free sheltered spot beyond the glow's reach will do.
+  for (const i of displaced) {
+    const margin = look.drift * Math.sqrt(hash(i, count, seed + 64))
+    while (places.length) {
+      let best = -1, distance = Infinity
+      for (let j = 0; j < places.length; j += 3) {
+        if (places[j + 2] < margin) continue
+        const d = (places[j] - plan[2 * i]) ** 2 + (places[j + 1] - plan[2 * i + 1]) ** 2
+        if (d < distance) { best = j; distance = d }
+      }
+      work += 4 + Math.ceil(places.length / 128)
+      if (work >= 400) { work = 0; yield }
+      if (best < 0) best = 3 * Math.floor(hash(i, places.length, seed + 65) * (places.length / 3))
+      const s = places[best], t = places[best + 1]
+      for (let k = 0; k < 3; k++) places[best + k] = places[places.length - 3 + k]
+      places.length -= 3
+      const shelter = glowWormShelter(c, s, t)
+      if (shelter <= 0 || planDistance(c, s, t) > -0.4) continue
+      const { x, z } = toWorld(c, s, t, _w)
+      const floor = floorAt(c, Math.min(endS, Math.max(-c.apron, s)))
+      const level = waterAt(x, z), wet = level > floor + 0.05
+      const tile = yield* drawn.over(s, t)
+      if (!tile.roofOver(s, t, wet ? Math.max(floor + 1.2, level + OVER_WATER) : floor + 1.2, _roof)) continue
+      if (_roof.y - floor < HEADROOM || _roof.nu > -0.25) continue
+      const nx = _roof.ns * c.dirX - _roof.nt * c.dirZ, ny = _roof.nu, nz = _roof.ns * c.dirZ + _roof.nt * c.dirX
+      pos[3 * i] = x - c.centreX + nx * OFF_ROCK
+      pos[3 * i + 1] = _roof.y + ny * OFF_ROCK
+      pos[3 * i + 2] = z - c.centreZ + nz * OFF_ROCK
+      nrm[3 * i] = nx; nrm[3 * i + 1] = ny; nrm[3 * i + 2] = nz
+      plan[2 * i] = s; plan[2 * i + 1] = t
+      dat[4 * i + 2] = Math.min(dat[4 * i + 2], look.thread * (0.35 + 0.65 * shelter * (wet ? 1 : 0.6)))
+      dat[4 * i + 3] = wet ? level : NO_WATER
+      break
+    }
+  }
 
   // Shuffle, so drawing the first share of the lights thins the whole sky evenly.
   const order = new Uint32Array(count)
@@ -271,7 +336,7 @@ export function* planGlowWormSteps(
     lips.set(lip, k * 3)
   }
 
-  return { count, positions, normals, data: out, lit, overWater: new Uint32Array(wetOnes), lips }
+  return { count, positions, normals, data: out, lit, overWater: new Uint32Array(wetOnes), lips, waitingForRoots: roots === null }
 }
 
 /** The roof that stands lowest in the way of a light over (s, t) for an eye at the mouth, by its reflection in water at `level`. */
@@ -400,8 +465,9 @@ export function planGlowWorms(
   c: CavernPlacement,
   look: GlowWormPlanLook,
   waterAt?: (x: number, z: number) => number,
+  roots?: readonly HangingRoot[],
 ): GlowWormColony | null {
-  const steps = planGlowWormSteps(data, c, look, waterAt)
+  const steps = planGlowWormSteps(data, c, look, waterAt, roots)
   for (;;) {
     const r = steps.next()
     if (r.done) return r.value

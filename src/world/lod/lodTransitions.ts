@@ -47,9 +47,10 @@ export const fireFarDots = defineParam({
 
 /**
  * Whether kinds that are solid today hand over through a screen mask. The mask discards pixels, and
- * on a phone that gives up some of the hidden surface removal its GPU does for free. The cost is
- * not measured yet, so phones leave it off (docs/PERFORMANCE-STANDARDS.md, section 4). Kinds with
- * leaf cutouts discard already and always hand over.
+ * on a phone that gives up some of the hidden surface removal its GPU does for free, so phones
+ * leave it off. Lava stones were timed there and stay off too: their change cannot be seen
+ * (docs/PERFORMANCE-STANDARDS.md, section 4). Kinds with leaf cutouts discard already and always
+ * hand over.
  */
 export const lodSolidMask = defineParam({
   id: 'lod.solidMask', label: 'Solid shapes fade between levels (0 not on phones, 1 always, 2 never)', group: 'Graphics', scope: 'client',

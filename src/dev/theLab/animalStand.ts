@@ -23,6 +23,7 @@ import { seaLevel, snapSeaLevel } from '../../world/seaLevel'
 import { setDayClock } from '../../world/sky/dayCycle'
 import { generateTerrain, type TerrainData } from '../../world/terrain/generate'
 import { LeadKeeper } from '../../world/terrain/leadKeeper'
+import { faunaGround } from '../../world/terrain/faunaGround'
 import { HeightSampler } from '../../world/terrain/sampler'
 import { seaFrozen, setSeaLeads } from '../../world/terrain/seaIce'
 import { leadEdgeAt } from '../../world/terrain/seaLeads'
@@ -162,7 +163,7 @@ async function mountFamily(id: string, world: string, phone: boolean) {
   setDayClock(() => clock)
   profile.value = phone ? 1 : 2
   try {
-    const made = family.create({ data, sampler, game: game as unknown as Game, liquidHeightAt: () => 0, leads: leads.plan })
+    const made = family.create({ data, sampler, game: game as unknown as Game, liquidHeightAt: world === 'desert' ? faunaGround(sampler, 0).stillWater : () => 0, leads: leads.plan })
     // The game makes a large family a piece a frame. Here nobody is driving meanwhile.
     const cast: CastMember = Symbol.iterator in made ? drain(made) : made
     for (const name of ASKED) cast.whereabouts?.(name, EPOCH)

@@ -122,7 +122,7 @@ it('keeps the same Mire meshes through a flood during warmup and undo after it',
   eye.position.set(root.x, root.y, root.z + MIRE_PHONE_REACH * .99)
   const flora = new MireFlora(view, sampler, eye, () => true, () => caves, water, () => 1)
   const kept: { skin?: BloomSkin } = {}
-  const flowers = () => createStarBlooms(view, sampler, water, [], () => new T.Texture(), undefined, kept)!
+  const flowers = () => createStarBlooms(view, sampler, water, [], () => new T.Texture(), undefined, undefined, kept)!
   let bed = flowers()
   const frame = () => { flora.update(.016); bed.update(.016, eye.position, undefined, 1) }
   const reshape = (data: typeof made) => {
@@ -152,7 +152,8 @@ it('keeps the same Mire meshes through a flood during warmup and undo after it',
     expect(atRoot()?.name).not.toContain(' edge')
     const queued = [...pending.keys()]
     expect(queued.length).toBeGreaterThan(0)
-    reshape({ ...made, made })
+    // Poured where the crown stands: the trees ask the world's own water, the pads the water of the moment.
+    reshape({ ...made, made, lava: { ...made.lava, pools: [...made.lava.pools, { player: true, x: root.x, z: root.z, radius: 2, surface: root.y + 5 }] } })
     sameDraws()
     expect(atRoot()).toBeUndefined()
     expect([...pending.keys()]).toEqual(queued)

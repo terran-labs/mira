@@ -32,7 +32,7 @@ import { generateTerrain, type GenerateOptions, type TerrainData } from '../../s
 import { NotingSampler, changedGround, type GroundTiles } from '../../src/world/terrain/groundTiles'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
-import { mireLaid, mireSites } from '../../src/world/terrain/mireFlora/grove'
+import { mireLaid, mirePlants } from '../../src/world/terrain/mireFlora/planting'
 import { sealSeam } from '../../src/world/terrain/sampler'
 import { SCULPT } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -71,7 +71,7 @@ function world(planet: string, seed: number) {
     const { data } = sampler, forest = forestOccupancy(data), { liquid, banks } = fireBaseGround(sampler)
     const asMade = planet === 'volcanic' ? { plants: fireLaid(sampler).map(fireFootprint) } : undefined
     const flora = asMade ? { plants: data.made ? fireSites(sampler, liquid, banks, FIRE_BANK_MARGIN).map(fireFootprint) : asMade.plants, asMade }
-      : planet === 'swamp' ? { grove: { waterAt: water, grottos: [], plants: mireSites(sampler, water, []) }, asMade: { grove: { waterAt: water, grottos: [], plants: mireLaid(sampler, water, []) } } } : {}
+      : planet === 'swamp' ? { grove: { waterAt: water, grottos: [], ...mirePlants(sampler, water, []) }, asMade: { grove: { waterAt: water, grottos: [], ...mireLaid(sampler, water, []) } } } : {}
     const game = { scene, camera: new THREE.PerspectiveCamera(), isPaused: false, add() {}, remove() {} } as unknown as Game
     return {
       data, game, sampler, leads: leads.plan, clear: (x, z, r) => { sampler.note(x, z); return !forest.overlaps(x, z, r) },

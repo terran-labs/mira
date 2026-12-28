@@ -3,6 +3,7 @@ import {
   attribute, float, mix, normalView, positionViewDirection, step, texture, uniform, uv, varying, vec3, vec4,
 } from 'three/tsl'
 import { applyCurve } from '../../curve'
+import { terminatorLive } from '../../sky/terminator'
 import { LOOK_DESERT } from './desertLayout'
 import { BarkMaterial } from '../barkGround'
 import { stationaryHistory } from '../chainSlots'
@@ -13,6 +14,10 @@ import { lodDitherKeep } from '../../lod/lodFadeNode'
 
 /** Whole to 142 m, 17 m on phones, as the drawn plants' shadows were. */
 export const DESERT_SHADOWS = new PlantShadowReach(() => resolvedQualityProfile() === 'mobile' ? 17 : 142)
+
+export function desertDaylight() {
+  return T.MathUtils.smoothstep(terminatorLive.sun[1], -.055, .24)
+}
 
 export function desertSurface(atlas: T.Texture, mobile: boolean) {
   const daylight = uniform(1)

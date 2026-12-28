@@ -667,7 +667,7 @@ export class BiomeBanner {
     return { item, button, name: button.querySelector('strong')!, occupancy: button.querySelector('small')!, seats: button.querySelector('.biome-banner-seats')! }
   }
 
-  private nameMeet(): void {
+  nameMeet(): void {
     if (this.recipe && !this.meet.hidden) this.meet.querySelector('small')!.textContent = this.options.meetName?.(this.recipe, this.rows) ?? ''
   }
 

@@ -11,6 +11,7 @@
 import { worldLavaAltitude } from '../../../shared/params'
 import { wrapCoord } from '../../../shared/wrap'
 import { drain, finished, type SliceStep } from '../../core/sliced'
+import { faunaGround } from '../terrain/faunaGround'
 import { forestOccupancy } from '../terrain/forest'
 import type { TerrainData } from '../terrain/generate'
 import { GroundTiles, sameValue } from '../terrain/groundTiles'
@@ -46,6 +47,14 @@ const LOOK = 2
 /** How near a new road may come to the ground a family uses, metres from the middle of the road. */
 const ROAD = ROAD_FLAT_HALF + 4
 
+/** The world a family is given, as it was made: the same one while nobody has shaped it. */
+export function asItWasMade(ctx: WorldFaunaContext): WorldFaunaContext {
+  const ground = madeGround(ctx.sampler), made = ground.data
+  if (ground === ctx.sampler) return ctx
+  const clear = ctx.asMade?.clear ?? madeClear(made)
+  return { ...ctx, ...faunaGround(ground, worldLavaAltitude.value), ...ctx.asMade, data: made, sampler: ground, clear, bare: ctx.bare && clear }
+}
+
 /** The home the world was made with, or nothing where its ground has changed. `mount`: for a family about to be built from `ctx`. */
 function* madeHome<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>, mount: boolean): Generator<SliceStep, Home<T> | undefined> {
   const { sampler } = ctx, ground = madeGround(sampler), made = ground.data, own = ground === sampler
@@ -54,8 +63,8 @@ function* madeHome<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>, mount: bool
   const wants = [worldLavaAltitude.value, seaFrozen(), !!ctx.arrival, ctx.asMade?.plants ?? ctx.asMade?.grove]
   let home = homes.get(recipe.family)
   if ((own && mount) || !home || !sameValue(home.for, wants)) {
-    const clear = own ? ctx.clear : ctx.asMade?.clear ?? madeClear(made), arrival = own && mount ? ctx.arrival : ctx.arrival && new Arrival(made, ground, clear)
-    const plan = yield* finished(recipe.plan(own ? { ...ctx, arrival } : { ...ctx, ...ctx.asMade, data: made, sampler: ground, clear, arrival }))
+    const world = asItWasMade(ctx), arrival = own && mount ? ctx.arrival : ctx.arrival && new Arrival(made, ground, world.clear)
+    const plan = yield* finished(recipe.plan({ ...world, arrival }))
     homes.set(recipe.family, home = { for: wants, plan, taken: arrival?.taken })
   }
   const plan = home.plan as T | undefined
@@ -107,7 +116,8 @@ const madeClear = (made: TerrainData) => {
   return (x: number, z: number, radius: number): boolean => !forest.overlaps(x, z, radius)
 }
 
-function untouchedIn({ data, sampler, clear, asMade }: WorldFaunaContext): Untouched {
+/** `Untouched` on the world as it now is. */
+export function untouchedIn({ data, sampler, clear, asMade }: WorldFaunaContext): Untouched {
   const ground = madeGround(sampler), made = ground.data, before = asMade?.clear ?? madeClear(made)
   return (x, z, radius) => {
     const n = Math.ceil(radius / LOOK)
