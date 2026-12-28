@@ -4,6 +4,7 @@ import type { System } from '../../src/core/Game'
 import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { Materialize } from '../../src/vehicles/effects/Materialize'
 import { Omega } from '../../src/vehicles/omega/Omega'
+import { STEERING_PIVOT } from '../../src/vehicles/omega/omegaGlb'
 import { loadOmegaShape } from '../../src/vehicles/omega/stockBase'
 import { glassX } from '../../src/vehicles/omega/stockTrim'
 import { VEHICLE_KINDS } from '../../src/vehicles'
@@ -134,6 +135,9 @@ describe('local Rey / Omega transfer', () => {
       // Solid core of the stock belt moulding on the left front window.
       const sill = box([-.943, .459, -.60], [-.907, .472, .14])
       const roof = box([-.76, .925, -.65], [.76, 1, .2])
+      // The neck belongs to the head mesh. Keep both outside the steering
+      // rim's swept volume, including its 16 mm grip (stockMovingParts).
+      const wheel = new T.Sphere(new T.Vector3(...STEERING_PIVOT), .17 + .016)
       // Straighten the slanted left B-pillar with the same glass profile used to build it.
       const pillar = box([-.008, .477, .176], [.019, .851, .263])
       const head = rey.rig.object.getObjectByName('rey-sculpt-head')
@@ -212,7 +216,7 @@ describe('local Rey / Omega transfer', () => {
       const palm = new T.Vector3()
       const groups = [
         'right boot vs cape', 'right boot vs tail', 'left boot vs sill', 'right boot vs sill',
-        'roof', 'windshield header', 'B-pillar bow', 'dash', 'left B-pillar',
+        'roof', 'windshield header', 'B-pillar bow', 'dash', 'left B-pillar', 'steering rim',
         'left palm near dash', 'right palm near dash', 'transfer ended early', 'seated driver handoff',
       ] as const
       type Group = typeof groups[number]
@@ -279,7 +283,7 @@ describe('local Rey / Omega transfer', () => {
             }
           }
           const foundAtStep = (group: Group) => findings[direction].get(group)?.lastStep === i + 1
-          let remainingCores = cabinCores.length + 1
+          let remainingCores = cabinCores.length + 2
           for (const mesh of [head, cape]) {
             mesh.updateWorldMatrix(true, false)
             transform.multiplyMatrices(truckInverse, mesh.matrixWorld)
@@ -300,6 +304,9 @@ describe('local Rey / Omega transfer', () => {
               triangle.c.fromBufferAttribute(vertices, c).applyMatrix4(transform)
               for (const [core, bounds] of cabinCores) {
                 if (!foundAtStep(core) && bounds.intersectsTriangle(triangle)) recordCore(core, a, b, c, false)
+              }
+              if (mesh === head && !foundAtStep('steering rim') && wheel.intersectsTriangle(triangle)) {
+                recordCore('steering rim', a, b, c, false)
               }
               if (!foundAtStep('left B-pillar')) {
                 triangle.a.x += glassX(triangle.a.y)

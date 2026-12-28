@@ -58,11 +58,13 @@ function transferBeats(groundLeft: number, groundRight: number): readonly Beat[]
       leftBoot: leftGround, rightBoot: rightGround, leftHand: [-1.37, ground + 1.13, -.44], rightHand: [-1.53, ground + .92, .04] },
     { time: .62, hips: [-1.43, ground + .69, -.24], yaw: -1.56, duck: .42,
       leftBoot: ROCKER, rightBoot: rightGround, leftHand: [-.96, .29, -.66], rightHand: JAMB },
-    { time: .85, hips: [-1.13, -.07, -.25], yaw: -Math.PI / 2, duck: .8,
+    { time: .85, hips: [-1.13, -.07, -.25], yaw: -Math.PI / 2, duck: .46,
       leftBoot: ROCKER, rightBoot: TRAILING, leftHand: [-.72, .31, -.44], rightHand: JAMB },
-    { time: 1.05, hips: [-.91, -.075, -.235], yaw: -1.37, duck: .78,
+    // Lead with the hips once the head clears the rail. Sitting back before
+    // squaring the shoulders keeps the neck and chin behind the steering rim.
+    { time: 1.05, hips: [-.935, -.075, -.14], yaw: -1.48, duck: .14,
       leftBoot: INSIDE, rightBoot: TRAILING, leftHand: WHEEL_LEFT, rightHand: JAMB },
-    { time: 1.28, hips: [-.59, -.09, -.08], yaw: -.71, duck: .45,
+    { time: 1.28, hips: [-.59, -.09, .12], yaw: -.82, duck: -.12,
       leftBoot: FLOOR_LEFT, rightBoot: [-.54, -.31, -.14], leftHand: WHEEL_LEFT, rightHand: [-.41, .27, -.12] },
     { time: 1.48, hips: OMEGA_SEAT, yaw: 0, duck: .08,
       leftBoot: FLOOR_LEFT, rightBoot: FLOOR_RIGHT, leftHand: WHEEL_LEFT, rightHand: WHEEL_RIGHT },
