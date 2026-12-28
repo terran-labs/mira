@@ -8,8 +8,9 @@
 import * as THREE from 'three/webgpu'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { worldLavaAltitude } from '../../shared/params'
-import { wrapCoord } from '../../shared/wrap'
+import { wrapCoord, wrapDistance } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
+import { ALPINE_BIG_CAST } from '../../src/world/creatures/alpineBig'
 import { Arrival } from '../../src/world/creatures/arrival'
 import type { BigfootTrail } from '../../src/world/creatures/bigfootTrail'
 import { createCast, reshapeCast, type CastHandle } from '../../src/world/creatures/cast'
@@ -21,7 +22,7 @@ import { MIRE_HOME } from '../../src/world/creatures/mireFauna/bank'
 import type { TropicSeaPlan } from '../../src/world/creatures/seaFauna/world'
 import type { Shore } from '../../src/world/creatures/tropicBirds/shore'
 import { TORTOISES } from '../../src/world/creatures/volcanicFauna/plan'
-import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
+import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
@@ -36,6 +37,7 @@ import { mireLaid, mireSites } from '../../src/world/terrain/mireFlora/grove'
 import { sealSeam } from '../../src/world/terrain/sampler'
 import { SCULPT } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { forEachWildlifeMark, type WildlifeMark } from '../../src/world/wildlifeMarks'
 
 /** Everything handed over to be freed in the renderer, with what hung on it at that moment. */
 const retired = vi.hoisted(() => new Set<unknown>())
@@ -172,6 +174,41 @@ it.each(HOMES)('makes the animals of %s %i again out of what they were, when the
   next.dispose()
   keep.dispose()
 }, 120_000)
+
+it('keeps every elk and bear on the map while a distant deer meadow is reshaped', () => {
+  const { ground, context, stroke } = world('alpine', 373048), scene = new THREE.Scene(), keep = new Keepsakes()
+  const marks = () => {
+    const out: WildlifeMark[] = []
+    forEachWildlifeMark(mark => { if (mark.kind === 'elk' || mark.kind === 'bear') out.push({ ...mark }) })
+    return out
+  }
+  let cast = createCast(context(scene), [ALPINE_FAUNA_RECIPE, ALPINE_BIG_CAST], keep)!
+  try {
+    const deer = cast.alpine!, { plan, elk, bears } = cast.elk!.valley, before = marks()
+    for (const group of [elk, bears]) {
+      expect(group).toBeGreaterThanOrEqual(0)
+      const herd = plan.groups[group]
+      expect(before.filter(m => m.groupId === herd.id)).toHaveLength(herd.members.length)
+    }
+    const stops = plan.groups.flatMap(g => g.stops)
+    const away = deer.creatures.groups.flatMap(g => g.stops).find(p =>
+      stops.every(q => wrapDistance(p.x, p.z, q.x, q.z, ground.data.size) > 64))
+    expect(away).toBeDefined()
+    const moved = stroke(SCULPT.carve, away!, 24, 9)
+    cast = reshapeCast(cast, context(scene), asked => !moved.meets(asked), keep)!
+    expect(cast.alpine).not.toBe(deer)
+    // The room clock is fixed. A replacement must have its positions even before the next draw.
+    expect(marks()).toEqual(before)
+    for (const t of [1 / 60, 2 / 60]) {
+      cast.update(t)
+      expect(marks()).toEqual(before)
+    }
+  } finally {
+    cast.dispose()
+    keep.dispose()
+  }
+  expect(marks()).toEqual([])
+}, 60_000)
 
 it('keeps what a family makes in play, like the village in the cave, until the world goes', () => {
   const keep = new Keepsakes(), free = vi.fn(), hut = () => keepsake('hut', () => ({ dispose: free }))
