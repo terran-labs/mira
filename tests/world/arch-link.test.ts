@@ -13,7 +13,7 @@ import { type Peer, Room } from '../../server/room'
 import type { Game } from '../../src/core/Game'
 import { EntryWorld } from '../../src/core/entryWorld'
 import { FirstVisit } from '../../src/core/firstVisit'
-import { canonicalNameSeed, canonicalSeed, joinRoom } from '../../src/core/publicWorlds'
+import { PublicPreviews, canonicalNameSeed, canonicalSeed, joinRoom } from '../../src/core/publicWorlds'
 import { DEFAULT_ROOM, isDefaultRoom, roomFromQuery } from '../../src/core/roomAddress'
 import { applyStartWorld } from '../../src/core/startWorld'
 import { applyRoomWorld } from '../../src/net/params'
@@ -160,9 +160,10 @@ describe('somebody who asks to enter before the first world stands', () => {
     const { source, freshAlpineSelection } = applyStartWorld(query, null, () => 4242)
     const link = new ArchLink(query.get('arch') === '1', () => {})
     link.start(query, currentPlanet().id, false)
-    const firstVisit = source === 'fresh' && isDefaultRoom(asked) ? new FirstVisit() : undefined
+    const previews = new PublicPreviews(() => ({ seed: 7111, nameSeed: 8111 }))
+    const firstVisit = source === 'fresh' && isDefaultRoom(asked) ? new FirstVisit(previews) : undefined
     const first = new FirstWorld(), shell = { room: isDefaultRoom(asked) ? DEFAULT_ROOM : asked, enteringSavedWorld: false }
-    const entry = new EntryWorld({ query, saved: false, freshAlpineSelection, shell, firstVisit })
+    const entry = new EntryWorld({ query, saved: false, freshAlpineSelection, shell, firstVisit, previews })
     const own = () => entry.settle(entry.room().asked).target.recipe === null
     return {
       room(name: string) { shell.room = name; entry.firstVisit?.nameRoom(name) },

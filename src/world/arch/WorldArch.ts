@@ -31,7 +31,10 @@ import { RAPIER } from '../../core/physics'
 import { headingOf } from '../../core/worldEntry'
 import { showsSky } from '../../fx/post/glowMark'
 import { orthonormalPortalFrame } from '../../gear/portal/portalMath'
-import { nearestImage } from '../../../shared/wrap'
+import type { PublicPreviews } from '../../core/publicWorlds'
+import { ArchPreviews } from './archPreviews'
+import { ARCH_PREPARE_RANGE } from './archTransit'
+import { nearestImage, wrapDistance } from '../../../shared/wrap'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import { setCurveOwner } from '../curve'
 import { monumentColliderDesc } from '../terrain/MonumentSystem'
@@ -96,6 +99,7 @@ export interface WorldArchOptions {
   world(): { recipe: string; name: string; seed: number }
   /** The private home world this room's group came from, when there is one (`archHomeWorld`). */
   home?(): ArchDestination | null
+  publicPreviews?(): PublicPreviews | undefined
   /** The hour of day a player who crossed to it now would find there. Absent: the hour its recipe opens at. */
   hour?(destination: ArchDestination): number
   /** Warm a destination's room and ground (the crossing's `prepare`). */
@@ -125,6 +129,7 @@ export class WorldArch implements System {
   /** The side it is seen from: the camera's, and from a crossing to its hand-back the side the driver went in by. */
   private front = true
   private destinations: ArchDestination[] = []
+  private publicView?: ArchPreviews
   private shown = 0
   private blend = 1
   /** The recipe last crossed from: the arch on the far side opens showing the way back. */
@@ -261,6 +266,8 @@ export class WorldArch implements System {
    */
   fill(on: boolean, destination?: ArchDestination, front = this.front, atOnce = false): void {
     if (on) {
+      this.publicView?.close()
+      this.publicView = undefined
       this.setSide(front)
       this.filling = true
       this.following = false
@@ -302,6 +309,7 @@ export class WorldArch implements System {
       this.view.fill = 0
       this.view.driveOn = this.following = false
       this.settleOrder()
+      if (this.arch) this.showDestination()
     } else if (this.view) {
       this.view.release(RELEASE_SECONDS)
       this.handingBack = true
@@ -420,7 +428,11 @@ export class WorldArch implements System {
     if (this.dirty && !this.awaitingGround) this.rebuild()
     if (!this.entered && this.options.playing?.()) {
       this.entered = true
-      if (this.arch) this.sayEntry()
+      if (this.arch) {
+        // A ring built before Play may only now know whether the player chose a public room.
+        if (!this.publicView && this.options.publicPreviews?.() && !this.filling) this.showDestination()
+        this.sayEntry()
+      }
     }
     const step = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0
     if (!this.filling && this.hold && (this.late -= step) <= 0) {
@@ -471,6 +483,10 @@ export class WorldArch implements System {
       // the camera: it would be drawn in front of the vehicle for one frame.
       if (this.handingBack && !view.isReleasing) view.apertureMesh.visible = false
       return
+    }
+    if (this.publicView && this.site) {
+      const p = this.site.pose.p, at = this.options.vehicle?.()?.body.translation()
+      this.publicView.approach(!!at && wrapDistance(at.x, at.z, p[0], p[2], this.terrain.wrapSize ?? 0) < ARCH_PREPARE_RANGE)
     }
     // Out of range or out of view the far view returns at once and draws nothing.
     this.lookFrom(camera)
@@ -779,7 +795,19 @@ export class WorldArch implements System {
   private showDestination(): void {
     const destination = this.destination()
     // No pose handed in: the far view looks out from the site its own copy of that world finds.
-    if (destination && this.view) this.view.setDestination(destination)
+    if (!destination || !this.view || this.filling || this.handingBack) return
+    const previews = this.options.publicPreviews?.()
+    if (!previews) {
+      this.publicView?.close()
+      this.publicView = undefined
+      this.view.setDestination(destination)
+      return
+    }
+    this.publicView ??= new ArchPreviews(previews, planet => {
+      this.destinations[this.shown] = planet
+      this.view?.setDestination(planet)
+    })
+    this.publicView.select(destination.recipe)
   }
 
   private poseMatrix(pose: PortalPose, out: THREE.Matrix4): THREE.Matrix4 {
@@ -805,6 +833,8 @@ export class WorldArch implements System {
 
   /** What is kept between builds: gone when the world has no arch. */
   private removeShared(): void {
+    this.publicView?.close()
+    this.publicView = undefined
     liquidsAhead.water = liquidsAhead.lava = liquidsAhead.mire = false
     this.view?.dispose()
     this.view = null

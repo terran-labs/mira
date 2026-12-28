@@ -26,7 +26,7 @@ import { lobbyTwinsEnabled } from './core/twinPreview'
 import { privateTwinURL } from './ui/galaxy/privateTwinInvite'
 import { createNewWorldForMe } from './ui/galaxy/newWorldForMe'
 import { PublicPreviews, canonicalNameSeed, joinRoom, namesItsOwnWorld, proposesNamedAlpine, publicRoomFor } from './core/publicWorlds'
-import { createdPublicRoom, exactPublicRoom, publicRoomAddress } from '../shared/publicRooms'
+import { PUBLIC_EMPTY_MS, createdPublicRoom, exactPublicRoom, publicRoomAddress } from '../shared/publicRooms'
 import { createPublicWorld, publicWorldClaim, resolvePublicWorldLink } from './net/publicWorlds'
 import { twinWorldCode } from './ui/galaxy/twinActions'
 import { ParallelUniverses, gameOnScreen, holdVeil, moveVeilLine, nextPlanetLine } from './ui/parallelUniverse'
@@ -1329,6 +1329,10 @@ async function main(): Promise<void> {
     game, terrain,
     world: () => ({ recipe: currentPlanet().id, name: currentWorldName(), seed: worldSeed.value }),
     home: archHomeNow,
+    publicPreviews: () => {
+      const room = joinedRoom ?? saved?.room
+      return room && (isDefaultRoom(room) || exactPublicRoom(room)) ? previews : undefined
+    },
     hour: archHourNow,
     prepare: destination => archTransit?.prepare(destination),
     vehicle: () => slot.current,
@@ -1387,7 +1391,7 @@ async function main(): Promise<void> {
     begin: destination => {
       const room = archRoom(destination)
       if (!joined || !sessionNetwork || !room) return false
-      const nameSeed = canonicalNameSeed(destination.recipe)
+      const nameSeed = destination.nameSeed ?? canonicalNameSeed(destination.recipe)
       const settings = archWorldSettings(destination), found = archSlot.arch?.farSite()
       // The far arch's place is known: the rebuild need not search for it again while the vehicle waits.
       if (found) (terrain as { offerWorldArch?: ProceduralTerrain['offerWorldArch'] }).offerWorldArch?.(destination.recipe, destination.seed, settings, archWorldSea(destination), found)
@@ -1396,6 +1400,10 @@ async function main(): Promise<void> {
       // Those left behind last see the vehicle in the opening.
       sessionNetwork.announceArchPose()
       // Before the room and the world change: the seed this room truly holds.
+      const leaving = sessionNetwork.actualRoomName ?? joinedRoom
+      if (leaving === publicRoomFor(currentPlanet().id)) {
+        previews.show(leaving, { seed: worldSeed.value, nameSeed: worldNameSeed.value }, Date.now() + PUBLIC_EMPTY_MS)
+      }
       archHome = archHomeNow()
       if (archHome?.recipe === currentPlanet().id) archHomeDay = { hour: sunTimeOfDay.value, epoch: sunDayEpoch.value, length: effectiveDayLength() }
       joinedRoom = room
@@ -1438,10 +1446,9 @@ async function main(): Promise<void> {
       ;(terrain as { stagedAtOnce?: boolean }).stagedAtOnce = false
     },
     // Let go before the far world is drawn, where the picture can follow and shows the very ground
-    // that stands. A private room is asked first: its friends may have changed that world.
+    // that stands. Wait for welcome even in public rooms. Another visitor may have opened a different planet.
     canDriveOn: () => archSlot.arch?.canDriveOn === true,
     asPictured: () => (terrain as { worldArchAsOffered?: boolean }).worldArchAsOffered === true,
-    asksRoom: destination => !joinedRoom || archDestinationRoom(joinedRoom, currentPlanet().id, destination.recipe)?.shared !== 'public',
     // A ground the room changes now is built in one go, under a paused frame, as when a host changes it in play.
     driveOn: () => { archUnstage(); archSlot.arch?.driveOn() },
     // The camera stands with the held vehicle and goes through the same turn, so it has nothing to catch up on.

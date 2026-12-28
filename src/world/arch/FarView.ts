@@ -901,7 +901,7 @@ export class FarView {
     const given = farSite ?? null
     const same = this.dest !== null && keyOf(dest, given) === keyOf(this.dest, this.given) && hour === this.hour
     if (same) return
-    this.dest = { recipe: dest.recipe, seed: dest.seed, ...(dest.spaceBases === undefined ? {} : { spaceBases: dest.spaceBases }) }
+    this.dest = { ...dest }
     this.given = given
     this.hour = hour
     this.pendingWorld = null

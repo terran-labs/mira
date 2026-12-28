@@ -537,14 +537,14 @@ describe('the sequence', () => {
 
   describe('with a picture that can follow the driver', () => {
     /**
-     * A crossing with the far ground just swapped in and nothing else done. `asked`: the arch leads to a
-     * private room. `pictured`: the ground that stands is the one in the picture.
+     * A crossing with the far ground just swapped in and nothing else done. `asked`: wait for welcome.
+     * Omit it for the game's default. `pictured`: the ground that stands is the one in the picture.
      */
-    function crossed(asked: boolean) {
+    function crossed(asked?: boolean) {
       const seen = { pictured: true, drawn: false, picture: [] as string[], arch: NEAR }
       const r = rig({
         nearArch: () => seen.arch,
-        canDriveOn: () => true, asPictured: () => seen.pictured, asksRoom: () => asked, drawn: () => seen.drawn,
+        canDriveOn: () => true, asPictured: () => seen.pictured, ...(asked === undefined ? {} : { asksRoom: () => asked }), drawn: () => seen.drawn,
         driveOn: () => { seen.picture.push('follows') },
         fillView: (on, _d, _front, atOnce) => { seen.picture.push(on ? 'over the screen' : atOnce ? 'dropped' : 'dissolves') },
       })
@@ -608,8 +608,8 @@ describe('the sequence', () => {
      * A friend there has moved the sea or changed the ground, and the ring with it. Let go on the ground
      * in the picture, the driver would have it change under them a moment later.
      */
-    it('holds the driver while a private room\'s own world is built, and lets them out of that world\'s ring', () => {
-      const { state, transit, seen, step, run, free } = crossed(true)
+    it('holds the driver while welcome replaces a stale picture and lets them out of the room\'s own ring', () => {
+      const { state, transit, seen, step, run, free } = crossed()
       const theirs: PortalPose = { p: [-300, 40 + ARCH_OPENING_HEIGHT / 2, 120], n: [0, 0, -1], up: [0, 1, 0] }
       run(300)
       // The room answers, and its world is not the one in the picture: that ground is asked for.

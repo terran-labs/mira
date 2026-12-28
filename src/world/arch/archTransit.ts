@@ -115,7 +115,7 @@ export interface ArchTransitHooks {
   canDriveOn?(): boolean
   /** True while the far ground that stands, and all that has been asked for since, is the world in the picture. */
   asPictured?(): boolean
-  /** True where the room is asked before the vehicle is let go: a private one, whose world a friend may have changed. */
+  /** Wait for the room by default. A local simulation without one can opt out. */
   asksRoom?(destination: ArchDestination): boolean
   /** The vehicle has been let go behind the picture, which follows its camera from here until `fillView(false)`. */
   driveOn?(): void
@@ -437,7 +437,7 @@ export class ArchTransit {
 
   /**
    * Whether a vehicle that stands on the far ground can be let go before its world is drawn: the
-   * picture can follow it, the ground is the picture's, and a private room has said so, or has not
+   * picture can follow it, the ground is the picture's, and the room has said so, or has not
    * answered in time.
    */
   private mayDriveOn(c: Crossing, elapsed: number): boolean {
