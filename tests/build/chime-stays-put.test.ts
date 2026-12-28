@@ -16,7 +16,8 @@ import { mountChime } from '../../src/world/creatures/obsidianFauna/chimeSite'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { generateTerrain, type GenerateOptions, type TerrainData } from '../../src/world/terrain/generate'
-import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { openGround } from './homeGround'
 import { SCULPT, type SculptStamp } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 
@@ -29,7 +30,7 @@ afterEach(() => { applyPlanet('volcanic', 1); snapSeaLevel() })
 function kalraith(seed: number) {
   applyPlanet('volcanic', seed, { nameSeed: 1, resetWorld: true, fresh: true })
   snapSeaLevel()
-  const make = (how?: GenerateOptions) => { const data = generateTerrain(seed, currentTerrainSettings(), how); sealSeam(data); return data }
+  const make = (how?: GenerateOptions) => { const data = generateTerrain(seed, currentTerrainSettings(), how); openGround(data); return data }
   const made = make(), told = new Set<() => void>()
   const terrain = { data: made, onRegenerate: (l: () => void) => { told.add(l); return () => told.delete(l) } }
   const shape = (...sculpt: SculptStamp[]): TerrainData => {

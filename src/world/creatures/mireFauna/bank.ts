@@ -233,15 +233,16 @@ interface MireHome {
   pads: readonly (Site & { scale: number })[]
   plan?: MirePlan
 }
-// A retained cast can keep its arrival while the ground or water changes.
-const homes = new WeakMap<Arrival, { data: WorldFaunaContext['data']; water: number; grove: WorldFaunaContext['grove']; home: MireHome }>()
+// A stroke can keep the arrival while replacing the ground or grove. A tide alone
+// leaves the mounted bank alone. Gardeners surveying a new shore have their own arrival.
+const homes = new WeakMap<Arrival, { data: WorldFaunaContext['data']; grove: WorldFaunaContext['grove']; home: MireHome }>()
 /** The home, a row of the ground at a time (#866). A survey closed early leaves nothing behind. */
 export function* mireHomeSteps(ctx: WorldFaunaContext): Generator<SliceStep, MireHome> {
   const known = ctx.arrival && homes.get(ctx.arrival)
-  const { data, grove } = ctx, water = worldLavaAltitude.value
-  if (known && known.data === data && known.water === water && known.grove === grove) return known.home
+  const { data, grove } = ctx
+  if (known && known.data === data && known.grove === grove) return known.home
   const home = yield* surveyMire(ctx)
-  if (ctx.arrival && ctx.garden) homes.set(ctx.arrival, { data, water, grove, home })
+  if (ctx.arrival && ctx.garden) homes.set(ctx.arrival, { data, grove, home })
   return home
 }
 export function mireHome(ctx: WorldFaunaContext): MireHome {

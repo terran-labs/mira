@@ -14,7 +14,8 @@ import { generateTerrain, type TerrainData } from '../../src/world/terrain/gener
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { createGrove } from '../../src/world/terrain/mireFlora/grove'
 import { MireFlora } from '../../src/world/terrain/mireFlora/MireFlora'
-import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { openGround } from './homeGround'
 import { SCULPT, type SculptKind } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { forEachWildlife } from '../../src/world/wildlifeRegistry'
@@ -28,13 +29,13 @@ function marsh() {
   applyPlanet('swamp', 1, { nameSeed: 1, resetWorld: true, fresh: true })
   snapSeaLevel()
   const settings = currentTerrainSettings(), plain = generateTerrain(1, settings), sea = worldLavaAltitude.value
-  sealSeam(plain)
+  openGround(plain)
   return {
     plain,
     water: (x: number, z: number, of: TerrainData) => lavaSurfaceAt(of.lava, wrapCoord(x, of.size), wrapCoord(z, of.size), sea),
     shaped(t: SculptKind, place: Spot, r: number, a: number) {
       const data = generateTerrain(1, settings, { sculpt: [{ t, x: wrapCoord(place.x, plain.size), z: wrapCoord(place.z, plain.size), r, a }] })
-      sealSeam(data)
+      openGround(data)
       data.made = plain
       return data
     },

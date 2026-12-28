@@ -15,7 +15,8 @@ import { MIN_POND, SCULPT, pondRefusal } from '../../src/world/terrain/sculpt'
 import { riverEdgeDistance } from '../../src/world/terrain/forest'
 import { planResidents } from '../../src/world/creatures/glacialFauna/residents'
 import { generateTerrain, type GenerateOptions } from '../../src/world/terrain/generate'
-import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { openGround } from './homeGround'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { wrapCoord, wrapDelta } from '../../shared/wrap'
 
@@ -23,8 +24,7 @@ function world(how?: GenerateOptions, seed = 6) {
   applyPlanet('ice', seed, { nameSeed: 1, resetWorld: true, fresh: true })
   snapSeaLevel()
   const d = generateTerrain(seed, currentTerrainSettings(), how ? { ...how, made: true } : {})
-  sealSeam(d)
-  if (d.made) sealSeam(d.made)
+  openGround(d)
   return d
 }
 

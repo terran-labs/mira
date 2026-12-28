@@ -12,6 +12,7 @@ import { seaFrozen } from '../../../terrain/seaIce'
 import { worldSeaKind } from '../../../terrain/settings'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../../wildlifeMarks'
 import { registerWildlifeSource } from '../../../wildlifeRegistry'
+import { Arrival } from '../../arrival'
 import type { CastMember } from '../../cast'
 import { homeSteps } from '../../home'
 import { rankedHome } from '../../returnHome'
@@ -48,11 +49,14 @@ export function* lilySteps(ctx: WorldFaunaContext) {
   const {game,data} = ctx
   const surface = (x: number, z: number) => ctx.liquidHeightAt(x,z)
   const populate = (p: Pool & { slot: number }) => resident(p,p.slot,surface)
-  const {plan} = yield* homeSteps(ctx,{...LILY_HOME,stands:()=>true})
-  const choices = plan ?? []
-  const slots = [...new Set(choices.map(p => p.slot))]
-  const homes = slots.map(slot => rankedHome(ctx,choices.filter(p => p.slot === slot).map(populate),
-    ({p}) => [[p.x,p.z,5]], ({p},now) => p.water === worldLavaAltitude.value && padStands(p,now)))
+  function* survey(world: WorldFaunaContext, returning: boolean) {
+    const {plan} = yield* homeSteps(world,{...LILY_HOME,stands:()=>true})
+    const choices = plan ?? [], slots = [...new Set(choices.map(p => p.slot))]
+    return slots.map(slot => rankedHome(world,choices.filter(p => p.slot === slot).map(populate),
+      ({p}) => [[p.x,p.z,5]], ({p},now) => p.water === worldLavaAltitude.value && padStands(p,now), returning))
+  }
+  let homes = yield* survey(ctx,false)
+  let tide: LateJob | undefined
   const here = () => homes.flatMap(home => home.here ? [home.here] : [])
   let pools = here()
   const top = new Group(), base = new Vector3()
@@ -94,6 +98,10 @@ export function* lilySteps(ctx: WorldFaunaContext) {
 
   const stays: NonNullable<CastMember['stays']> = (after, _spared, untouched) => {
     ctx = after
+    if (tide && !tide.done) {
+      tide.drop()
+      water = NaN
+    }
     let left = false
     for (const home of homes) if (home.check(after,untouched)) left = true
     if (left) {
@@ -103,7 +111,6 @@ export function* lilySteps(ctx: WorldFaunaContext) {
     return true
   }
   function reseat(after: WorldFaunaContext) {
-    water = worldLavaAltitude.value
     stays(after,()=>false,()=>false)
   }
 
@@ -112,8 +119,20 @@ export function* lilySteps(ctx: WorldFaunaContext) {
     live = top.visible = false
     if (worldSeaKind.value !== 1 || seaFrozen() || !seaSettled() || faunaRange.value <= 0) return
     if (water !== worldLavaAltitude.value) {
-      const grove = ctx.grove && ctx.garden ? {...ctx.grove,grottos:ctx.garden.layout()} : ctx.grove
-      reseat({...ctx,grove})
+      // A new sea level changes the entire planting layout. Only this setting
+      // starts another survey. Strokes use the choices already laid out for it.
+      tide?.drop()
+      water = worldLavaAltitude.value
+      homes = []
+      pools = []
+      const grove = ctx.grove && ctx.garden ? {waterAt:ctx.grove.waterAt,grottos:ctx.garden.layout()} : ctx.grove
+      const arrival = new Arrival(ctx.data,ctx.sampler,ctx.clear,ctx.plants)
+      const world = {...ctx,grove,arrival,asMade:ctx.asMade && {...ctx.asMade,grove}}
+      tide = new LateJob((function* () {
+        homes = yield* survey(world,true)
+      })())
+      if (game.worldInView) void tide.sliced()
+      else tide.now()
     }
     let added = false
     for (const home of homes) if (home.arrive()) added = true
@@ -164,6 +183,7 @@ export function* lilySteps(ctx: WorldFaunaContext) {
     if (disposed) return
     disposed = true
     live = false
+    tide?.drop()
     bodies.drop()
     unregister()
     unmark()

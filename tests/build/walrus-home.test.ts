@@ -10,7 +10,8 @@ import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { changedGround, NotingSampler } from '../../src/world/terrain/groundTiles'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
-import { applySculpt, SCULPT, type SculptStamp } from '../../src/world/terrain/sculpt'
+import { homeGround } from './homeGround'
+import { SCULPT, type SculptStamp } from '../../src/world/terrain/sculpt'
 import { setSeaLeads } from '../../src/world/terrain/seaIce'
 import { leadEdgeAt } from '../../src/world/terrain/seaLeads'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -20,7 +21,7 @@ it('keeps the walruses on sound ice and moves the same bodies when a hill covers
   const seed = 526290
   applyPlanet('ice', seed, { nameSeed: 1, resetWorld: true, fresh: true })
   snapSeaLevel()
-  const made = sharedTerrain(seed, currentTerrainSettings(), { sealed: true })
+  const { made, shape } = homeGround(sharedTerrain(seed, currentTerrainSettings()))
   const keeper = new LeadKeeper()
   keeper.sync(made, 1, true)
   const leads = keeper.plan
@@ -42,10 +43,12 @@ it('keeps the walruses on sound ice and moves the same bodies when a hill covers
     )
     const before = bodies().map(mesh => ({ mesh, shape: mesh.geometry, paint: mesh.material }))
     expect(before.length).toBeGreaterThanOrEqual(4)
+    const strokes: SculptStamp[] = []
     const stroke = (stamp?: SculptStamp) => {
       const was = ground.data
-      ground.data = stamp ? { ...was, made, heights: was.heights.slice() } : made
-      if (stamp) applySculpt(ground.data, [stamp])
+      if (stamp) strokes.push(stamp)
+      else strokes.length = 0
+      ground.data = stamp ? shape(strokes) : made
       const moved = changedGround(was, ground.data)!
       expect(moved.empty).toBe(false)
       cast = reshapeCast(cast, context(ground, scene), asked => !moved.meets(asked), keep)!
