@@ -20,6 +20,10 @@ export VITEST_MAX_WORKERS=$WORKERS VITEST_MAX_THREADS=$WORKERS VITEST_MAX_FORKS=
 ulimit -n 10240
 TREES="$HOME/mira-wt.noindex" # a name Spotlight leaves alone
 mkdir -p "$TREES" "$HOME/mira-nm" "$HOME/mira-logs" "$HOME/mira-out"
+# These two may each be a link to our own disk, and a checkout or a tool of ours has to be called by its real path as well.
+TREES="$(cd "$TREES" && pwd -P)" || { echo "no folder for checkouts" >&2; exit 2; }
+real="$(cd "$RUNNER" 2>/dev/null && pwd -P)" && RUNNER="$real"
+KEPT="$TREES/kept"
 
 say() { echo "[nexus $(date '+%H:%M:%S')] $*"; }
 die() { say "ERROR: $*"; exit 2; }
@@ -65,7 +69,7 @@ limit() {
 # release operator's jobs or one marked `first`, and nothing on another Mac. A job marks its end with ENDED=1; one that was
 # stopped leaves nothing to keep. Whoever takes a kept checkout looks first, and throws it away when anything is odd.
 export NEXUS_CHECKOUT=fresh  # or reused: nexus-result.py writes it down, and a release reads only a suite that says fresh
-WT=""; ENDED=""; KEPT="$TREES/kept"; KEEP_MOST=7
+WT=""; ENDED=""; KEEP_MOST=7
 remove_tree() { git -C "$HOME/mira" worktree remove --force "$1" 2>/dev/null || say "could not remove $1"; rm -f "$KEPT/$(basename "$1").stamp"; }
 # What tools keep for themselves among the packages. No job's checkout begins with any of it, fresh or used. The store had
 # 4,183 such files on 24 December 2026, of 10,376 in all, from checkouts elsewhere that link to it. Vitest names an entry

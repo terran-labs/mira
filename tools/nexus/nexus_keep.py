@@ -4,8 +4,9 @@
   keep --by <thread id> <file>[=<sha256>]... -- <why>        keep these. With its sha256 a file must be exactly that one
   keep --by <thread id> --release <file>... -- <why>         this thread needs them no longer. Another thread's word stays
 
-An archive over 10 MB loses its pictures and clips after `pictures_hours` (nexus-tidy.py, the owner, 24 December 2026). One that is kept here, or that a
-waiting job needs (`add --needs`), loses nothing. One that has lost them is called `<job id>.no-pictures.tar.gz` and can no longer be kept.
+An archive loses its pictures and clips after 12 hours when it is over 10 MB and after 24 when it is smaller, and goes after a week. What lies in ~/bundles
+or beside the builds goes 48 hours after it was last used (nexus-tidy.py, the owner, 24 and 27 December 2026). What is kept here stays, all of it, and a
+result that a waiting job needs (`add --needs`) does too. One that has lost them is called `<job id>.no-pictures.tar.gz` and can no longer be kept.
 
 A file is a result, `<job id>.tgz` or `<job id>.txt`, where a job id alone is its archive, or a file that lies right in one of FOLDERS, such as
 `bundles/x-dist.tgz`. All of them are taken or none: when one is missing, is another one or is reached through a link, that is said, nothing is
@@ -26,6 +27,8 @@ import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
+
+import nexus_space
 
 HOME = Path.home()
 ROOT = HOME / 'mira-queue'
@@ -118,6 +121,8 @@ def main(args):
     names = names[1:] if release else names
     if not re.fullmatch(r'[\w-]{8,}', by) or not names or not why:
         sys.exit(__doc__)
+    there = {p.name: str(p) for p in nexus_space.moved()}
+    homes = {there.get(f, os.path.join(os.path.realpath(HOME), f)) for f in FOLDERS} | {os.path.join(there.get(ROOT.name, os.path.join(os.path.realpath(HOME), ROOT.name)), RESULTS.name)}
     with locked():
         try:
             held, wrong, new, fresh = kept() if LIST.exists() or written() else {}, [], [], []
@@ -138,7 +143,8 @@ def main(args):
             if not path.is_file():
                 wrong.append(f"{name} is not there{', its pictures were removed and the rest is in ' + m[1] + THIN if m[1] and (RESULTS / (m[1] + THIN)).exists() else ''}")
                 continue
-            if os.path.realpath(path) != os.path.join(os.path.realpath(HOME), path.relative_to(HOME)):
+            folder = os.path.realpath(path.parent)  # one of ours at home, or on our own disk with a link at home
+            if os.path.realpath(path) != os.path.join(folder, path.name) or folder not in homes:
                 wrong.append(f'{name} is reached through a link')
                 continue
             try:

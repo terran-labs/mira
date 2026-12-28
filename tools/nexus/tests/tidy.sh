@@ -93,7 +93,8 @@ rm "$Q"/waiting/*.json "$Q"/running/*.json; M="$H/mira"; B="$H/mira-builds"; mkd
 git init -q "$M"; commit() { git -C "$M" commit -q --allow-empty -m "$1" && git -C "$M" rev-parse HEAD; }
 built() { D="$B/${1:0:9}"; mkdir -p "$D/dist" "$D/node_modules"; echo "$1" > "$D/dist/build.json"; touch -t "$(date -v-"${2:-13}"H +%Y%m%d%H%M)" "$D/dist/build.json" "$D"; }
 IN_LEDGER=$(commit ledger); git -C "$M" checkout -q -b release/beta-1; mkdir "$M/release-notes"; { echo "1 $IN_LEDGER"; for n in $(seq 30); do echo "$n" | shasum | cut -c1-40; done; } > "$M/release-notes/betas.tsv"
-echo > "$M/release-notes/history.tsv"; git -C "$M" add -A; ON_BRANCH=$(commit released); LATER=$(commit record); git -C "$M" checkout -q -b work
+OUT_NOW=(); for n in live beta-1 beta-2; do OUT_NOW+=("$(git -C "$M" commit-tree -m "$n" "HEAD^{tree}")"); done; for n in 1 2; do echo "$n ${OUT_NOW[$n]}"; done >> "$M/release-notes/betas.tsv"
+echo "1 ${OUT_NOW[0]}" > "$M/release-notes/history.tsv"; git -C "$M" add -A; ON_BRANCH=$(commit released); LATER=$(commit record); git -C "$M" checkout -q -b work
 PLAIN=$(commit plain); YOUNG=$(commit young); WHOLE=$(commit whole); SHORT=$(commit short); OPENED=$(commit opened); LINKED=$(commit linked); TRIED=$(commit tried); SHUT=$(commit shut)
 LOOSE=$(git -C "$M" commit-tree -m loose "HEAD^{tree}"); for c in "$IN_LEDGER" "$ON_BRANCH" "$PLAIN" "$WHOLE" "$SHORT" "$OPENED" "$LINKED" "$LOOSE" "$TRIED" 0123456789abcdef; do built "$c"; done
 mkdir -p "$B/${SHUT:0:9}/src/shut"; built "$SHUT"; chmod 000 "$B/${SHUT:0:9}/src/shut"; built "$YOUNG" 1
@@ -127,6 +128,11 @@ echo '{"at": 1, "home": 0.00586, "kinds": {"mira-builds": 0.00586}}' > "$Q/space
 ok 'and no more than the limit asks for, also before our home folder is measured again' '! there "${M_N[1]}" && ! there "${M_N[2]}" && there "${M_N[3]}" && grep -q "^removed 0 builds" "$H/b-again.txt"'
 bash "$HERE/nexus-build.sh" "${M_N[3]}" > "$H/b-wanted.txt" 2>&1; ok 'one that is asked for again is a new one from then on' '[ "$(tail -1 "$H/b-wanted.txt")" = "$B/${M_N[3]:0:9}" ] && [ $(($(date +%s) - $(stat -f %m "$B/${M_N[3]:0:9}"))) -lt 60 ]'
 rm "$Q/space.json" "$H/mira-runner/limits.json"
+# A released one goes a day later like any other. What is out now stays, whatever its age: the live production, the last two betas, the tip of the last branch.
+for c in "${OUT_NOW[@]}" "$LATER"; do git -C "$M" branch -q "out-${c:0:9}" "$c"; built "$c" 40; done; MARKED=$(commit marked); built "$MARKED"; touch "$B/${MARKED:0:9}/.keep"
+NEXUS_TIDY_RELEASED_S=60 tidy > "$H/b-day.txt"; ok 'a released build goes a day after it was made or last asked for' '! there "$IN_LEDGER" && ! there "$ON_BRANCH"'
+ok 'the live production, the last two betas and the tip of the last release branch stay' 'there "${OUT_NOW[0]}" && there "${OUT_NOW[1]}" && there "${OUT_NOW[2]}" && there "$LATER" && grep -q "out now.: 4[,}]" "$H/b-day.txt"'
+ok 'and one with a file .keep in it' 'there "$MARKED" && grep -q "marked with .keep.: 1[,}]" "$H/b-day.txt"'
 # A folder whose job has just ended stays, however old its files are.
 made ended-now; touch "$R/ended-now.tgz"; tidy > "$H/ended.txt"; ok 'the folder of a job that has just ended stays, however old its files are' '[ -e "$O/ended-now" ]'; old ended-now; tidy > /dev/null; ok 'and goes ten minutes later' '[ ! -e "$O/ended-now" ]'
 # Two caches of ours, and what our home folder holds. The packages of a build are clones: `du` would count them each time.

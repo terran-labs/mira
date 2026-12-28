@@ -22,13 +22,15 @@ Without the word `out` at its end: what lay in the folder before that job began 
 A build in ~/mira-builds goes too, because nexus-build.sh makes it again from its commit: when it is two hours old (`builds_hours`), when ten
 newer ones that nobody names are there (`builds_most`), or, the oldest first, while all of them take more than 8 GiB (`builds_gib`). The limits
 are those of nexus_space.py, and none of them is stronger than a reason to stay. A build stays when it is ten minutes old, when its commit was
-released or is on no branch here, when a file in it was put there or changed after the build was made, when a waiting or running job names
-it, and when something of ours uses it or links to it. What was packed there by hand stays. A package that somebody changed in its
+released and it is no day old (`released_hours`), when that is the live production, one of the last two betas or a tip of the last three release
+branches, when its commit is on no branch here, when somebody put a file into it in the last two days or marked it with one called .keep, when a
+waiting or running job names it, and when something of ours uses it or links to it. A package that somebody changed in its
 node_modules is not noticed, and goes with it. A job that puts the folder together from a variable, as in
 `~/mira-builds/$1` or join(home, 'mira-builds', sha), keeps only the builds whose commit stands somewhere in what it says.
 
-An archive over 10 MB loses its pictures and clips 12 hours after its job ended (`pictures_hours`; the owner, 24 December 2026), and nothing else:
-PICTURES below are the endings that go. The hours do not count in which no worker ran or a measurement had the machine alone; those count in which
+An archive over 10 MB loses its pictures and clips 12 hours after its job ended (`pictures_hours`; the owner, 24 December 2026), a smaller one after 24
+(`small_pictures_hours`; the owner, 27 December 2026), and from then on both lose every other file over 1 MB that is no log or text. PICTURES below are
+the endings that go. A week after its job (`results_days`) an archive goes whole, and its .txt stays. The hours do not count in which no worker ran or a measurement had the machine alone; those count in which
 the disk or busy cores held the line. The rest is then <id>.no-pictures.tar.gz, and <id>.tgz is gone, so a job that did not say what it needs stops with "no
 such file" and does not compare nothing with nothing. PICTURES-REMOVED.txt, the first file in it, lists what went and how the job was asked for,
 and ~/mira-queue/pictures-removed.tsv has the old sha256. One stays whole when a thread keeps it, when it is locked, when a waiting or running job
@@ -37,9 +39,12 @@ to make it again, and when it cannot be read to its end.
 
 Nothing at all goes while the list of what threads keep (nexus_keep.py) is missing or not whole.
 
---all also removes what two caches of ours in ~/.tmp have not written for a day, and then measures our home folder for nexus_space.py.
+--all also removes what two caches of ours in ~/.tmp have not written for a day, what nobody used for two days in the folders that hold things for jobs
+(SCRATCH, `scratch_hours`; `small_days` for what is small, `temp_hours` in ~/.tmp; see tidy_scratch), and checkouts that no job came back to. Then it
+measures our home folder for nexus_space.py.
 --look says what would go and removes nothing."""
 import fcntl
+import fnmatch
 import functools
 import glob
 import io
@@ -48,6 +53,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -67,28 +73,30 @@ BUILDS = HOME / 'mira-builds'
 OLD_S = float(os.environ.get('NEXUS_TIDY_S') or nexus_space.limits()['folder_minutes'] * 60)
 CACHES, CACHE_OLD_S = ('node-compile-cache', 'tsx-*'), 24 * 3600  # in ~/.tmp. Whoever misses something there makes it again
 BIG = int(os.environ.get('NEXUS_TIDY_BIG') or 10 << 20)
+HEAVY = int(os.environ.get('NEXUS_TIDY_HEAVY') or 1 << 20)  # what is smaller takes no room worth a risk, and stays longer
 THIN_S = float(os.environ.get('NEXUS_TIDY_THIN_S') or nexus_space.limits()['pictures_hours'] * 3600)
-THIN_MOST = int(os.environ.get('NEXUS_TIDY_THIN_MOST') or 50)  # in one run
+SMALL_THIN_S = float(os.environ.get('NEXUS_TIDY_SMALL_THIN_S') or nexus_space.limits()['small_pictures_hours'] * 3600)
+THIN_MOST = int(os.environ.get('NEXUS_TIDY_THIN_MOST') or 1000)  # in one run
+THIN_BYTES = int(os.environ.get('NEXUS_TIDY_THIN_BYTES') or 2 << 30)  # and of so many bytes
 THIN_FOR_S = float(os.environ.get('NEXUS_TIDY_THIN_FOR_S') or 600)  # and for so long: the worker ends a cleaning after 30 minutes, and the rest has the next run
-THIN_AT_ONCE = 5  # until the old ones are replaced both lie on the disk
+THIN_AT_ONCE, THIN_BYTES_AT_ONCE = 100, 300 << 20  # until the old ones are replaced both lie on the disk
+TEXTS = {'.log', '.md', '.txt'}  # what a job said, however long
+SCRATCH_S = float(os.environ.get('NEXUS_TIDY_SCRATCH_S') or nexus_space.limits()['scratch_hours'] * 3600)
+TEMP_S = float(os.environ.get('NEXUS_TIDY_TEMP_S') or nexus_space.limits()['temp_hours'] * 3600)
+SMALL_S = float(os.environ.get('NEXUS_TIDY_SMALL_S') or nexus_space.limits()['small_days'] * 86400)
+RESULTS_S = float(os.environ.get('NEXUS_TIDY_RESULTS_S') or nexus_space.limits()['results_days'] * 86400)
+RELEASED_S = float(os.environ.get('NEXUS_TIDY_RELEASED_S') or nexus_space.limits()['released_hours'] * 3600)
+REST_S = float(os.environ.get('NEXUS_TIDY_REST_S') or 3)  # after some 8,000 files, because macOS reports every one
+# The folders that hold things for a job. In ~/mira-out and ~/mira-builds these are the loose files: their folders have rules of their own.
+SCRATCH = ('bundles', 'mira-in', 'npc-out', 'mira-tmp', 'mira-logs', 'mira-builds', 'mira-out', '.tmp')
+TREES = HOME / 'mira-wt.noindex'
 PICTURES = {'.avi', '.avif', '.bmp', '.gif', '.heic', '.jpeg', '.jpg', '.m4v', '.mkv', '.mov', '.mp4', '.png', '.tif', '.tiff', '.webm', '.webp'}
 OWN_S = float(os.environ.get('NEXUS_TIDY_OWN_S') or 60)  # a file that came this long after build.json is not the build's
 RUNNER, REPO = HOME / 'mira-runner', HOME / 'mira'  # their scripts write a job's own folder only
 
 
-def moved():
-    """Our folders on another disk that a link right in our home folder leads to: since 27 December 2026 the lanes' older folders lie on a disk of
-    our own, and their old paths go on working. A link to something that is not ours, or to a file, is none."""
-    found = []
-    for e in os.scandir(REAL):
-        try:
-            if e.is_symlink() and e.is_dir() and e.stat().st_uid == os.getuid() and REAL not in (p := Path(os.path.realpath(e.path))).parents and p != REAL:
-                found.append(p)
-        except OSError:
-            continue  # it leads nowhere
-    return found
-
-
+moved = nexus_space.moved
+OWN_CODE = {Path(os.path.realpath(p)) for p in (RUNNER, REPO)}
 # Our home folder under each of its names. On that other disk a folder has the name that it had at home, so the disk's own path is one more.
 HOMES = list(dict.fromkeys([HOME, REAL, *(p.parent for p in moved() if (REAL / p.name).is_symlink())]))
 AT_HOME = r'(?:~|\$HOME|\$\{HOME\}|' + '|'.join(re.escape(str(h)) for h in HOMES) + ')'
@@ -152,7 +160,7 @@ def texts_of(command):
                     continue
             for f in fits:
                 f = Path(os.path.realpath(f))
-                if f in seen and beside <= seen[f][1] or not ours & set(f.parents) or REAL / RUNNER.name in f.parents or REAL / REPO.name in f.parents or not os.path.isfile(f):
+                if f in seen and beside <= seen[f][1] or not ours & set(f.parents) or OWN_CODE & set(f.parents) or not os.path.isfile(f):
                     continue
                 try:
                     if f not in seen:
@@ -283,20 +291,28 @@ def archives():
     return {name: RESULTS / tgz for name, (_, tgz) in last.items()}
 
 
-def tidy(p, archive, going, stays, now, look):
-    """Remove one folder, or say why it stays: (why, bytes)."""
+def tidy(p, archive, going, stays, now, look, late):
+    """Remove one folder, or say why it stays: (why, bytes). `late` says when a job that named one of them last ended, and is None when nobody has
+    looked: then one that no archive holds stays."""
     if who_needs(p.name):
         return 'named by a job', 0
     last, held = newest(p)
     if time.time() - last < OLD_S:
         return 'young', 0
-    if not archive or not archive.is_file():
+    # Nobody makes a second copy of what no archive holds, and it was nearly all that was left here on 27 December 2026: 10 GiB. After two days it goes.
+    spare = late is not None and time.time() - max(last, late.get(f'{OUT.name}/{p.name}', 0)) > SCRATCH_S
+    if spare:
+        changed, _, _, own = look_into(p)
+        spare = time.time() - changed > SCRATCH_S
+        if spare and own:
+            return own, 0
+    if not spare and (not archive or not archive.is_file()):
         return 'no archive', 0
-    if time.time() - archive.lstat().st_mtime < OLD_S:
+    if not spare and time.time() - archive.lstat().st_mtime < OLD_S:
         return 'young', 0  # its job has just ended, however long ago it wrote the last picture
-    known = [last, len(held), archive.name]
-    lack = '' if stays.get(p.name) == known else missing(held, archive)
-    if lack or stays.get(p.name) == known:
+    known = [last, len(held), archive.name if archive else '']
+    lack = '' if spare or stays.get(p.name) == known else missing(held, archive)
+    if not spare and (lack or stays.get(p.name) == known):
         now[p.name] = known
         if lack:
             print(f'{p.name} stays: {lack}')
@@ -312,7 +328,7 @@ def tidy(p, archive, going, stays, now, look):
         return 'changed meanwhile', 0
     if not look:
         with open(ROOT / 'tidied.tsv', 'a') as log:  # written first: a folder that is half gone can still be found
-            log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}\t{p.name}\t{len(held)}\t{size}\t{archive.name}\n")
+            log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}\t{p.name}\t{len(held)}\t{size}\t{archive.name if archive and archive.is_file() else f'none: nobody used it for {SCRATCH_S / 3600:.0f} hours'}\n")
         aside = going / f'{p.name}.{time.time_ns()}'
         os.rename(p, aside)
         shutil.rmtree(aside)
@@ -324,14 +340,20 @@ def git(*args):
 
 
 def released():
-    """How the names begin of the commits that were released: what the ledgers of the last release branches say, and what lies directly on
-    any release branch, because the ledger learns of a release only with the next one."""
+    """How the names begin of the commits that were released, and of those that are out now. The first: what the ledgers of the last release branches
+    say, and what lies directly on any release branch, because the ledger learns of a release only with the next one. The second: the live production,
+    the last two betas, and the tips of those branches."""
     refs = [f'--glob=refs/{r}' for r in ('heads/release/*', 'remotes/*/release/*', 'tags/release-*')]
     tips = git('rev-list', '--no-walk=sorted', '--max-count=3', *refs).split()
     said = {ledger: set(re.findall(r'\b[0-9a-f]{9,40}\b', ''.join(git('show', f'{tip}:release-notes/{ledger}.tsv') for tip in tips))) for ledger in ('betas', 'history')}
-    if len(said['betas']) < 20:
-        return set()  # without the ledger nothing says which older ones were released
-    return {c[:9] for c in said['betas'] | said['history'] | set(git('rev-list', '--first-parent', '--since=30.days', *refs).split())}
+    if len(said['betas']) < 20 or not said['history']:
+        return set(), set()  # without the ledgers nothing says which older ones were released, and which one is live
+    live = set(tips)
+    for ledger, last in (('betas', 2), ('history', 1)):
+        for tip in tips:
+            rows = [row for row in git('show', f'{tip}:release-notes/{ledger}.tsv').splitlines() if re.search(r'\b[0-9a-f]{9,40}\b', row)]
+            live |= {c for row in rows[-last:] for c in re.findall(r'\b[0-9a-f]{9,40}\b', row)}
+    return ({c[:9] for c in some} for some in (said['betas'] | said['history'] | set(git('rev-list', '--first-parent', '--since=30.days', *refs).split()), live))
 
 
 def find(*args):
@@ -348,13 +370,15 @@ def find(*args):
 
 @functools.lru_cache(None)
 def links():
-    """Builds that a link of our home folder points to: a checkout made by hand may borrow a build's packages."""
+    """Builds, and things in the folders of SCRATCH, that a link of our home folder points to, as `mira-builds/<name>`: a checkout made by hand may
+    borrow a build's packages."""
     # From the real folder: `find` does not go into a home folder that is a link itself, and says nothing of it.
-    skip = [x for name in ('Library', OUT.name, BUILDS.name, 'mira-wt.noindex') for x in ('-path', str(REAL / name), '-o')]
+    passed = ('Library', OUT.name, BUILDS.name, TREES.name)
+    skip = [x for name in passed for x in ('-path', str(REAL / name), '-o')]
     said = find(str(REAL), '-maxdepth', '4', '(', *skip[:-1], ')', '-prune', '-o', '-type', 'l', '-print')
-    if there := moved():  # `find` does not follow the links to them, and one level of the four is the folder itself
+    if there := [p for p in moved() if p.name not in passed]:  # `find` does not follow the links to them, and one level of the four is the folder itself
         said += find(*map(str, there), '-maxdepth', '3', '-type', 'l', '-print')
-    return {m[1] for link in said.splitlines() if os.path.islink(link) for m in [re.search(r'mira-builds/([^/]+)', os.readlink(link))] if m}
+    return {m[1] for link in said.splitlines() if os.path.islink(link) for m in [re.search('/((?:' + '|'.join(map(re.escape, SCRATCH)) + ')/[^/]+)', os.readlink(link))] if m}
 
 
 @functools.lru_cache(None)
@@ -383,12 +407,13 @@ def tidy_builds(going, look):
     old = sorted((p for p in made if time.time() - made[p] > OLD_S), key=made.get)  # the oldest first
     if not old:
         return print('no build is old enough')
-    gone, freed, kept, out = 0, 0, {}, released()
+    gone, freed, kept, (out, live) = 0, 0, {}, released()
     takes = nexus_space.sizes().get('kinds', {}).get(BUILDS.name, 0)  # GiB, as last measured
 
     def stays(p):
         """Why it stays, for all that is quickly said."""
-        return ('which ones were released cannot be told' if not out else 'released' if p.name in out else 'named by a job' if who_builds(p.name) else '')
+        return ('which ones were released cannot be told' if not out else 'out now' if p.name in live else 'marked with .keep' if (p / '.keep').exists()
+                else 'released' if p.name in out and time.time() - made[p] <= RELEASED_S else 'named by a job' if who_builds(p.name) else '')
     free = []
     for p in old:
         why = stays(p)
@@ -403,12 +428,13 @@ def tidy_builds(going, look):
         else:
             busy = in_use(BUILDS)
             why = ('its commit is on no branch here' if not on_a_branch(p.name) else 'asked for again' if os.lstat(p).st_mtime > made[p]
-                   else 'lsof did not answer' if busy is None else 'in use' if p.name in busy or p.name in links() else stays(p))  # once more, and last
+                   else 'lsof did not answer' if busy is None else 'in use' if p.name in busy or f'{BUILDS.name}/{p.name}' in links() else stays(p))  # once more, and last
         if why:
             kept[why] = kept.get(why, 0) + 1
             continue
         # What nexus-build.sh put there it can put there again, and build.json was its last file. Anything later is somebody's own. By ctime,
         # which nobody can set: a file that `cp -p` or `rsync -a` puts there keeps the date of its original, and that is older than the build.
+        # Nobody used that for two days: then it goes like all else that lies about.
         size, files, own = 0, 0, ''
         try:
             built = os.lstat(p / 'dist/build.json').st_ctime if (p / 'dist/build.json').exists() else 0
@@ -417,7 +443,7 @@ def tidy_builds(going, look):
                     folders.remove('node_modules')  # a clone of the store: some 8,000 files, and next to no bytes of its own
                 for f in [os.path.join(d, n) for n in names + [x for x in folders if os.path.islink(os.path.join(d, x))]]:
                     files, size = files + 1, size + os.lstat(f).st_size
-                    own = own or (os.path.relpath(f, p) if os.lstat(f).st_ctime > built + OWN_S else '')
+                    own = own or (os.path.relpath(f, p) if os.lstat(f).st_ctime > max(built + OWN_S, time.time() - SCRATCH_S) else '')
         except OSError as e:
             print(f'{p.name}: {e}')
             kept['an error'] = kept.get('an error', 0) + 1
@@ -437,7 +463,7 @@ def tidy_builds(going, look):
                 print(f'{p.name}: {e}')
                 kept['an error'] = kept.get('an error', 0) + 1
                 continue
-            time.sleep(float(os.environ.get('NEXUS_TIDY_REST_S') or 3))  # some 8,000 files each, and macOS reports every one
+            time.sleep(REST_S)
         gone, freed = gone + 1, freed + size
     if not look:
         nexus_space.freed(BUILDS.name, freed / 2**30)
@@ -471,14 +497,16 @@ def needed():
     return ids, any_of_them
 
 
-def pictures_in(archive):
-    """[(bytes, name)] of its pictures and clips. It is read to its end, because the checksum of the whole comes last."""
+def pictures_in(archive, dumps):
+    """[(bytes, name)] of its pictures and clips, and with `dumps` of every other large file that is no text. It is read to its end, because the
+    checksum of the whole comes last."""
     with tarfile.open(archive) as tar:
         found = []
         for m in tar:
             if m.islnk():  # it may point to a picture that goes
                 raise ValueError(f'{m.name} is a hard link')
-            if m.isfile() and os.path.splitext(m.name)[1].lower() in PICTURES:
+            kind = os.path.splitext(m.name)[1].lower()
+            if m.isfile() and (kind in PICTURES or dumps and m.size > HEAVY and kind not in TEXTS):
                 found.append((m.size, m.name))
         while tar.fileobj.read(1 << 20):
             pass
@@ -487,7 +515,7 @@ def pictures_in(archive):
 
 def thinned(archive, new, gone, asked):
     """Write the archive without what is gone into `new`, and a list of that as its first file. It is on the disk when this returns."""
-    say = '\n'.join([f"The pictures and clips of this archive were removed on {time.strftime('%Y-%m-%d')}, {THIN_S / 3600:.0f} hours after its job had ended, to keep the disk of Nexus free (#1066).",
+    say = '\n'.join([f"The pictures and clips of this archive, and any large file listed here, were removed on {time.strftime('%Y-%m-%d')}, to keep the disk of Nexus free (#1066).",
                      f'Everything else is as it was. To make them again, add the job once more. It was asked for as: {json.dumps(asked)}', '', 'bytes\tfile',
                      *(f'{size}\t{name}' for size, name in gone), '']).encode()
     names, left = {name for _, name in gone}, []
@@ -512,7 +540,8 @@ def thinned(archive, new, gone, asked):
 
 
 def tidy_archives(look):
-    """Take the pictures out of the large old archives. One without a picture is read once, and tidy-bare.json says so from then on."""
+    """Take the pictures out of the old archives, and what else is large in them: of those over BIG after THIN_S, of the others after SMALL_THIN_S. One
+    with nothing to take is read once, and tidy-bare.json says so from then on."""
     for f in RESULTS.glob('.*.thin'):  # of a run that was cut off
         f.unlink()
     note = ROOT / 'tidy-bare.json'
@@ -525,9 +554,14 @@ def tidy_archives(look):
         s = os.lstat(f)
         return [s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns]
 
-    def is_old(f):
+    times = json.loads(nexus_space.OPEN.read_text())
+
+    def age(f):
         s = os.lstat(f)
-        return s.st_size > BIG and not f.is_symlink() and re.fullmatch(nexus_keep.RESULT, f.stem) and nexus_space.open_since(max(s.st_mtime, s.st_ctime)) > THIN_S
+        return nexus_space.open_since(max(s.st_mtime, s.st_ctime), times)
+
+    def is_old(f):
+        return not f.is_symlink() and re.fullmatch(nexus_keep.RESULT, f.stem) and age(f) > (THIN_S if os.lstat(f).st_size > BIG else SMALL_THIN_S)
     old = [f for f in sorted(RESULTS.glob('*.tgz'), key=lambda f: f.lstat().st_mtime) if is_old(f)]
     held, need, count, freed, stay, ready = nexus_keep.kept(), needed(), 0, 0, {}, []
 
@@ -577,9 +611,12 @@ def tidy_archives(look):
                 finally:
                     new.unlink(missing_ok=True)
         ready.clear()
-    began, taken = time.time(), 0
+
+    def remember_bare():
+        note.write_text(json.dumps({name: was for name, was in bare.items() if (RESULTS / name).exists()}))
+    began, taken, size, noted = time.time(), 0, 0, time.time()
     for n, f in enumerate(old):
-        if taken == THIN_MOST or taken and time.time() - began > THIN_FOR_S:
+        if taken == THIN_MOST or taken and (size > THIN_BYTES or time.time() - began > THIN_FOR_S):
             stay['their turn comes with the next run'] = len(old) - n
             break
         new = RESULTS / f'.{f.name}.thin'  # a dot first: no `*.tgz` finds it
@@ -588,22 +625,24 @@ def tidy_archives(look):
             asked = None if why else asked_for(f)
             if not why and asked is None:
                 why = 'its commit is on no branch here'
-            if not why and bare.get(f.name) != was:
-                gone = pictures_in(f)
+            dumps = age(f) > SMALL_THIN_S  # what is large and no picture goes after the longer time only
+            if not why and bare.get(f.name) not in ([*was, True], [*was, dumps]):
+                gone = pictures_in(f, dumps)
                 if gone and look:
                     print(f'would take {len(gone)} pictures, {sum(size for size, _ in gone) / 2**20:.1f} MB, out of {f.name}, {was[1] / 2**20:.1f} MB')
                     count, freed = count + 1, freed + sum(size for size, _ in gone)
                 elif gone:
                     thinned(f, new, gone, asked)
                     ready.append((f, new, was, len(gone), nexus_keep.sha256(f)))
-                    taken += 1
-                    if len(ready) >= THIN_AT_ONCE:
+                    taken, size = taken + 1, size + was[1]
+                    if len(ready) >= THIN_AT_ONCE or sum(r[2][1] for r in ready) > THIN_BYTES_AT_ONCE:
                         put_in_place()
                 if gone:
                     continue
-                bare[f.name] = was
-                if not look:  # at once: a run may be cut off, and the next one need not read this one again
-                    note.write_text(json.dumps({name: was for name, was in bare.items() if (RESULTS / name).exists()}))
+                bare[f.name] = [*was, dumps]
+                if not look and time.time() - noted > 10:  # a run may be cut off, and the next one need not read them all again
+                    remember_bare()
+                    noted = time.time()
             stays_whole(why or 'no picture in it')
         except (OSError, EOFError, zlib.error, tarfile.TarError, ValueError) as e:
             print(f'{f.name} stays whole: {type(e).__name__} {e}')
@@ -611,6 +650,8 @@ def tidy_archives(look):
             new.unlink(missing_ok=True)
     if ready:
         put_in_place()
+    if not look:
+        remember_bare()
     print(f"{'would take' if look else 'took'} the pictures out of {count} archives, {freed / 2**30:.2f} GiB; {len(old)} were old enough, and stay whole: {stay or 'none'}")
 
 
@@ -631,9 +672,196 @@ def tidy_caches(look):
     print(f"{'would remove' if look else 'removed'} {count} files of caches, {freed / 2**30:.2f} GiB")
 
 
+def tidy_results(look):
+    """What is left of a result goes a week after its job ended: its log and what it wrote down. The .txt with its last lines stays."""
+    held, (need, any_of_them), count, freed, stay = nexus_keep.kept(), needed(), 0, 0, {}
+    for f in [*RESULTS.glob('*.tgz'), *RESULTS.glob('*' + nexus_keep.THIN)]:
+        s, jid = os.lstat(f), f.name.partition('.')[0]
+        if time.time() - s.st_mtime <= RESULTS_S or f.is_symlink() or not re.fullmatch(nexus_keep.RESULT, jid):
+            continue
+        why = 'kept by a thread' if f.name in held else 'locked' if nexus_keep.is_locked(f) else 'needed by a job' if jid in need else f'{any_of_them} may need any' if any_of_them else ''
+        if why:
+            stay[why] = stay.get(why, 0) + 1
+            continue
+        if not look:
+            noted(f'results/{f.name}', 1, s.st_size, f'none: its job ended {RESULTS_S / 86400:.0f} days ago')
+            f.unlink()
+        count, freed = count + 1, freed + s.st_size
+    if not look:
+        nexus_space.freed(ROOT.name, freed / 2**30)
+    print(f"{'would remove' if look else 'removed'} {count} old results, {freed / 2**30:.2f} GiB, and stay: {stay or 'none'}")
+
+
+def noted(name, files, size, why):
+    """Written before something goes, so that what is half gone can still be found."""
+    with open(ROOT / 'tidied.tsv', 'a') as log:
+        log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}\t{name}\t{files}\t{size}\t{why}\n")
+
+
+def look_into(p, enough=None):
+    """When anything of it was last written, moved or changed, its bytes, its files, and why nobody but its owner may remove it: by the later of its two
+    dates, because nobody can set the second one. It ends early at the first thing that is younger than `enough` seconds."""
+    s = os.lstat(p)
+    last, size, files, why = max(s.st_mtime, s.st_ctime), 0 if stat.S_ISDIR(s.st_mode) else s.st_size, 1, 'locked' if s.st_flags & stat.UF_IMMUTABLE else ''
+    for d, folders, names in os.walk(p, onerror=fail) if stat.S_ISDIR(s.st_mode) else ():
+        if '.git' in folders or '.git' in names or 'HEAD' in names and 'objects' in folders:
+            why = 'a checkout in it'
+        elif d == str(p) and '.keep' in names:
+            why = 'marked with .keep'
+        for n in folders + names:
+            s = os.lstat(os.path.join(d, n))
+            last, files, why = max(last, s.st_mtime, s.st_ctime), files + 1, why or ('locked' if s.st_flags & stat.UF_IMMUTABLE else '')
+            size += 0 if stat.S_ISDIR(s.st_mode) else s.st_size
+        if enough and time.time() - last < enough:
+            break
+    return last, size, files, why
+
+
+@functools.lru_cache(None)
+def reaches(area, text):
+    """How the names begin in this folder that a text may use; '' is all of them: `~/bundles/x-$n.tgz`, `ls ~/bundles`."""
+    at = re.escape(area)
+    return {n.rstrip('.') for n in re.findall(rf'(?:(?<=/){at}|(?<![\w.-]){at}(?=/))(?![\w.-])(?:/+([\w.~+@,-]*))?', text)}
+
+
+def lately_used():
+    """{'<folder>/<name>': when a job that named it last ended}, for SCRATCH. What a lane's jobs use every day is no scratch, however long ago it was
+    written. Each ended job is read once, and scratch.json has the rest."""
+    note, begun = ROOT / 'scratch.json', time.time()
+    try:
+        said = json.loads(note.read_text())
+        since, used = float(said['upto']), {k: float(v) for k, v in said['used'].items()}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        since, used = begun - SCRATCH_S, {}
+    there = {area: [n for n in os.listdir(HOME / area)] for area in SCRATCH if (HOME / area).is_dir()}
+    times = {}
+    for f in (ROOT / 'done').glob('*.json') if (ROOT / 'done').is_dir() else ():
+        try:
+            if (at := f.stat().st_mtime) > since:
+                times.setdefault(int(at // 7200), []).append((at, f))
+        except FileNotFoundError:
+            continue
+    for some in times.values():  # two hours of them together: the names are many, and are compared once for each
+        texts = set()
+        for _, f in some:
+            try:
+                texts |= set(filter(None, texts_of('\n'.join(map(str, json.loads(f.read_text()).get('args', []))))[0]))
+            except (OSError, ValueError):
+                continue
+        words = {w for t in texts for w in re.findall(r'[\w.~+@,-]+', t)}
+        for area, names in there.items():
+            begin = tuple({b for t in texts for b in reaches(area, t)} - {''})
+            used.update({f'{area}/{n}': max(at for at, _ in some) for n in names if n in words or n.startswith(begin)})
+    used = {k: at for k, at in used.items() if begun - at < max(SMALL_S, SCRATCH_S)}
+    note.write_text(json.dumps({'upto': begun - 60, 'used': used}))
+    return used
+
+
+def wanted(area, name):
+    """The job that waits or runs and may use this, or None. One that cannot be read may use anything."""
+    return next((jid for jid, _, _, text, unsure, _ in jobs() if unsure or name in text or name.startswith(tuple(reaches(area, text)))), None)
+
+
+@functools.lru_cache(None)
+def commits_here():
+    return set(git('rev-list', '--all').split()) | set(git('for-each-ref', '--format=%(objectname)').split())
+
+
+def only_copy(bundle):
+    """Whether this bundle holds a commit that our clone has on no branch, or cannot be read."""
+    r = subprocess.run(['git', 'bundle', 'list-heads', str(bundle)], capture_output=True, text=True, errors='replace', timeout=60)
+    heads = {line.split()[0] for line in r.stdout.splitlines() if line.strip()}
+    return bool(r.returncode or not heads or heads - commits_here())
+
+
+def tidy_scratch(look, late):
+    """What lies in the folders of SCRATCH and nobody used for two days: written, changed, or named by a job. Small things stay two weeks. It never takes
+    a checkout, what a thread keeps, what is locked or marked with .keep, a commit that is nowhere else, or what a waiting job may use."""
+    held = nexus_keep.kept()
+    for area in SCRATCH:
+        top = Path(os.path.realpath(HOME / area))
+        if not top.is_dir():
+            continue
+        going, count, freed, stay, named = top / '.tidied', 0, 0, {}, []
+        if not look:
+            shutil.rmtree(going, ignore_errors=True)
+        limit = TEMP_S if area == '.tmp' else SCRATCH_S
+        loose = area in (OUT.name, BUILDS.name)
+        for e in list(os.scandir(top)):
+            if e.is_symlink() or e.name == going.name or e.name.startswith('.') and area != '.tmp' or loose and e.is_dir() or area == '.tmp' and any(fnmatch.fnmatch(e.name, c) for c in CACHES):
+                continue
+            name, why = f'{area}/{e.name}', ''
+            try:
+                before = last, size, files, own = look_into(e.path, limit)
+                if time.time() - max(last, late.get(name, 0)) < (limit if size > HEAVY or area == '.tmp' else max(SMALL_S, limit)):
+                    why = 'young'
+                elif name in held:
+                    why = 'kept by a thread'
+                elif own:
+                    why = own
+                elif wanted(area, e.name):
+                    why = 'named by a job'
+                elif any(only_copy(b) for b in ([e.path] if e.name.endswith('.bundle') else glob.iglob(f'{glob.escape(e.path)}/**/*.bundle', recursive=True))):
+                    why = 'commits that are nowhere else'
+                elif name in links():
+                    why = 'a link leads to it'
+                elif (busy := in_use(top)) is None or e.name in busy:
+                    why = 'lsof did not answer' if busy is None else 'in use'
+                elif wanted(area, e.name) or name in nexus_keep.kept() or look_into(e.path) != before:  # once more, and last
+                    why = 'changed meanwhile'
+                elif not look:
+                    noted(name, files, size, f'none: nobody used it for {limit / 3600:.0f} hours')
+                    going.mkdir(exist_ok=True)
+                    aside = going / f'{e.name}.{time.time_ns()}'
+                    os.rename(e.path, aside)
+                    shutil.rmtree(aside) if aside.is_dir() else aside.unlink()
+                    time.sleep(REST_S * files / 8000)
+            except FileNotFoundError:
+                continue  # somebody else was quicker
+            except OSError as error:
+                print(f'{name}: {error}')
+                why = 'an error'
+            if why:
+                stay[why] = stay.get(why, 0) + 1
+                if why in ('a checkout in it', 'commits that are nowhere else', 'marked with .keep', 'locked'):
+                    named.append(e.name)
+            else:
+                count, freed = count + 1, freed + size
+        if not look:
+            shutil.rmtree(going, ignore_errors=True)
+            nexus_space.freed(area, freed / 2**30)
+        print(f"{area}: {'would remove' if look else 'removed'} {count}, {freed / 2**30:.2f} GiB, and stay: {stay or 'none'}{'; look at these: ' + ' '.join(sorted(named)[:8]) if named else ''}")
+
+
+def tidy_trees(look):
+    """Checkouts of ours that no job has come back to for two days, and that hold nothing but their commit and their packages. Git itself refuses to
+    remove one with a change in it."""
+    top = Path(os.path.realpath(TREES))
+    waits = {Path(f.read_text().strip()).name for f in top.glob('kept/*.ready')} if top.is_dir() else set()
+    count, stay = 0, {}
+    for p in sorted(top.iterdir()) if top.is_dir() else ():
+        if p.name in ('kept', '.keep') or p.name in waits or p.is_symlink() or not (p / '.git').is_file() or time.time() - p.lstat().st_mtime < SCRATCH_S:
+            continue
+        where = Path((p / '.git').read_text().partition('gitdir:')[2].strip())
+        r = subprocess.run(['git', '-C', str(p), 'status', '--porcelain', '--ignored'], capture_output=True, text=True, errors='replace', timeout=120)
+        more = [line for line in r.stdout.splitlines() if line.strip() != '!! node_modules/']
+        busy = in_use(top)
+        why = ('git cannot read it' if r.returncode else 'something of its own in it' if more else 'lsof did not answer' if busy is None else 'in use' if p.name in busy
+               else 'named by a job' if wanted(TREES.name, p.name) else 'young' if any(time.time() - f.lstat().st_mtime < SCRATCH_S for f in (where / 'HEAD', where / 'index') if f.exists())
+               else 'its commit is on no branch here' if not on_a_branch(subprocess.run(['git', '-C', str(p), 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip() or 'none') else '')
+        if not why and not look:
+            r = subprocess.run(['git', '-C', str(REPO), 'worktree', 'remove', str(p)], capture_output=True, text=True, timeout=300)
+            why = '' if r.returncode == 0 else 'git refused'
+        if why:
+            stay[why] = stay.get(why, []) + [p.name]
+        else:
+            count += 1
+    print(f"{'would remove' if look else 'removed'} {count} checkouts, and stay: {stay or 'none'}")
+
+
 def main():
     look, whole = '--look' in sys.argv[1:], '--all' in sys.argv[1:]
-    if OUT.is_symlink() or not OUT.is_dir():
+    if not OUT.is_dir() or Path(os.path.realpath(OUT)) not in (REAL / OUT.name, *moved()):
         print(f'nothing is removed, because {OUT} is not a folder of its own')
         return measured(whole)
     lock = open(ROOT / 'tidy.lock', 'a')  # held until this ends: two workers overlap for a while when one takes over
@@ -659,12 +887,17 @@ def main():
         shutil.rmtree(going, ignore_errors=True)
         going.mkdir(exist_ok=True)
     old = [p for p in sorted(OUT.iterdir()) if not p.name.startswith('.') and p.is_dir() and not p.is_symlink() and time.time() - p.lstat().st_mtime > OLD_S]
-    kept, gone, freed, now = {}, 0, 0, {}
+    kept, gone, freed, now, late = {}, 0, 0, {}, None
+    if whole:
+        try:
+            late = lately_used()
+        except (OSError, ValueError) as e:
+            print(f'what the last jobs used cannot be told, so only what an archive holds goes: {type(e).__name__} {e}')
     packed = archives() if old else {}
     for p in old:
         try:
             known = len(now)
-            why, size = tidy(p, packed.get(p.name), going, stays, now, look)
+            why, size = tidy(p, packed.get(p.name), going, stays, now, look, late)
             if len(now) > known and now[p.name] != stays.get(p.name) and not look:  # it took reading a whole archive, and a run may be cut off
                 note.write_text(json.dumps({**stays, **now}))
         except OSError as e:  # a file that went away meanwhile, a delete that is refused: this one, and not the others after it
@@ -678,7 +911,8 @@ def main():
         print(f'{jid} may read any folder, so none goes before it has ended')
     if not look:
         note.write_text(json.dumps(now))
-    steps(('builds', lambda: tidy_builds(going, look)), *([('caches', lambda: tidy_caches(look))] if whole else []))
+    steps(('builds', lambda: tidy_builds(going, look)), *([('caches', lambda: tidy_caches(look))] if whole else []),
+          *([('scratch', lambda: tidy_scratch(look, late)), ('checkouts', lambda: tidy_trees(look)), ('results', lambda: tidy_results(look))] if late is not None else []))
     if not look:
         nexus_space.freed(OUT.name, freed / 2**30)
     print(f"{'would remove' if look else 'removed'} {gone} folders, {freed / 2**30:.2f} GiB; {len(old)} were old enough, and stay: {kept or 'none'}")

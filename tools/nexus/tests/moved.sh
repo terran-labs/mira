@@ -37,7 +37,7 @@ ok 'and goes when the jobs have gone' 'grep -q "^removed 8 folders" "$H/out.txt"
 # Builds: one from which a checkout in the moved folder borrows its packages stays, and one that nobody uses goes.
 git init -q "$M"; commit() { git -C "$M" commit -q --allow-empty -m "$1" && git -C "$M" rev-parse HEAD; }
 built() { local b="$B/${1:0:9}"; mkdir -p "$b/dist" "$b/node_modules"; echo "$1" > "$b/dist/build.json"; touch -t "$(date -v-13H +%Y%m%d%H%M)" "$b/dist/build.json" "$b"; }
-A=$(commit ledger); git -C "$M" checkout -q -b release/beta-1; mkdir "$M/release-notes"; { echo "1 $A"; for n in $(seq 30); do echo "$n" | shasum | cut -c1-40; done; } > "$M/release-notes/betas.tsv"; echo > "$M/release-notes/history.tsv"
+A=$(commit ledger); git -C "$M" checkout -q -b release/beta-1; mkdir "$M/release-notes"; { echo "1 $A"; for n in $(seq 30); do echo "$n" | shasum | cut -c1-40; done; } > "$M/release-notes/betas.tsv"; echo "1 $(echo live | shasum | cut -c1-40)" > "$M/release-notes/history.tsv"
 git -C "$M" add -A; commit released > /dev/null; git -C "$M" checkout -q -b work; PLAIN=$(commit plain); LENT=$(commit lent); OLD_COPY=$(commit copy); for c in "$PLAIN" "$LENT" "$OLD_COPY"; do built "$c"; done
 ln -s "$B/${LENT:0:9}/node_modules" "$D/lane/kit/try/node_modules"; mkdir -p "$D/.not-moved-yet/other"; ln -s "$B/${OLD_COPY:0:9}/node_modules" "$D/.not-moved-yet/other/node_modules"
 mkdir "$H/closed"; for shut in "$D/lane/kit" "$H/closed"; do

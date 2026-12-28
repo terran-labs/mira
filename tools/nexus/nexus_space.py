@@ -26,7 +26,8 @@ SETTINGS = HOME / 'mira-runner/limits.json'  # each machine its own; install-run
 SIZES = ROOT / 'space.json'  # what our home folder held when nexus-tidy.py last measured it
 TOLD = ROOT / 'space-told'  # what `news` said last
 OPEN = ROOT / 'open.json'  # when the queue went on: [[from, to], ...]
-LIMITS = {'free_gib': 30, 'free_percent': 15, 'home_gib': 140, 'builds_gib': 8, 'builds_most': 10, 'builds_hours': 2, 'folder_minutes': 10, 'pictures_hours': 12}
+LIMITS = {'free_gib': 30, 'free_percent': 15, 'home_gib': 140, 'builds_gib': 8, 'builds_most': 10, 'builds_hours': 2, 'folder_minutes': 10, 'pictures_hours': 12,
+          'released_hours': 24, 'small_pictures_hours': 24, 'scratch_hours': 48, 'temp_hours': 24, 'small_days': 14, 'results_days': 7}
 # GiB that a job may write before it ends: its checkout, its folder, the archive of that, a browser's own files. Set high and not measured.
 WRITES = {'suite': 1, 'capture': 1, 'film': 4, 'run': 1, 'fast': 1, 'rest': 1, 'cost': 1}
 AGAIN_GIB = 2  # so much better than the limit it has to be before jobs start again, or they would stop and start by turns
@@ -50,12 +51,25 @@ def limits():
     return {k: float(settings().get(k, v)) for k, v in LIMITS.items()}
 
 
+def moved():
+    """Our folders on another disk that a link right in our home folder leads to: since 27 December 2026 more and more of ours lies on a disk of our
+    own, and the old paths go on working. A link to something that is not ours, or to a file, is none."""
+    real, found = Path(os.path.realpath(HOME)), []
+    for e in os.scandir(real):
+        try:
+            if e.is_symlink() and e.is_dir() and e.stat().st_uid == os.getuid() and real not in (p := Path(os.path.realpath(e.path))).parents and p != real:
+                found.append(p)
+        except OSError:
+            continue  # it leads nowhere
+    return found
+
+
 def disk():
-    """(GiB free to us, GiB in all) on the disk of our home folder, or in this script's own test what a file says."""
+    """(GiB free to us, GiB in all) on the disk of the queue, where nearly all is written, or in this script's own test what a file says."""
     given = os.environ.get('NEXUS_FREE_FOR_TEST')
     if given:
         return tuple(map(float, Path(given).read_text().split()))
-    s = os.statvfs(HOME)
+    s = os.statvfs(ROOT if ROOT.is_dir() else HOME)
     return s.f_bavail * s.f_frsize / 2**30, s.f_blocks * s.f_frsize / 2**30
 
 
@@ -153,17 +167,18 @@ def stays_open(held=False):
         said_last = 'held'  # what comes next is not joined to what was written last
 
 
-def open_since(then):
-    """For how many seconds since then the queue went on. An error when nobody can say."""
-    return sum(max(0, end - max(begin, then)) for begin, end in json.loads(OPEN.read_text()))
+def open_since(then, times=None):
+    """For how many seconds since then the queue went on. An error when nobody can say. Who asks for thousands of files reads OPEN once."""
+    return sum(max(0, end - max(begin, then)) for begin, end in (json.loads(OPEN.read_text()) if times is None else times))
 
 
 def measure():
     """What each thing in our home folder takes, in GiB. The packages of a build and of a checkout are clones of those in mira-nm and take no
     room of their own, but `du` counts them each time: on 24 December 2026 it saw 157 GiB of builds where there were 20."""
-    cloned = [p for p in (HOME / 'mira-builds', HOME / 'mira-wt.noindex') if p.is_dir()]
+    there = {p.name: p for p in moved()}  # `du` counts a link as nothing, so these are asked by their own path
+    cloned = [there.get(n, HOME / n) for n in ('mira-builds', 'mira-wt.noindex') if (HOME / n).is_dir()]
     found, shut = {}, []  # one that nobody may open counts as nothing and is named: it must not stop every job of everybody
-    for some, options in (([p for p in HOME.iterdir() if p not in cloned], []), (cloned, ['-I', 'node_modules'])):
+    for some, options in (([p for n in HOME.iterdir() for p in [there.get(n.name, n)] if p not in cloned], []), (cloned, ['-I', 'node_modules'])):
         said = subprocess.run(['du', '-skx', *options, '--', *map(str, some)], capture_output=True, text=True, errors='replace', timeout=900).stdout if some else ''
         for line in said.splitlines():
             size, _, path = line.partition('\t')

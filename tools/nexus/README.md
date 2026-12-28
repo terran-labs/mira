@@ -72,21 +72,36 @@ archive matches nothing there (#1063):
 byte. So look at pictures in the archive. The folder stays when somebody has put a file of their own in it, and while a waiting or running job names it: in its command, or in a
 file of our home folder that the command names. A script inside the commit is not read. A command that only says
 `~/mira-out/$n` keeps every folder until it has run, so write the names out. The archive
-stays. `~/mira-queue/tidied.tsv` says which archive has a folder that is gone, and `nexus-tidy.py` how to unpack it: do that
+stays. A folder that no archive holds goes 48 hours after its last use. `~/mira-queue/tidied.tsv` says which archive has a folder that is gone, and `nexus-tidy.py` how to unpack it: do that
 in the command of a job that compares with an old picture. Held by `tests/tidy.sh`.
 
 **Older lane folders lie on a disk of our own**, and a link stands at their old place, since 27 December 2026. The cleaning follows a link right in our
 home folder when what it leads to is ours, and reads scripts and lists there as before, by either path. A `../` in a script there leads to that disk,
-where everything that stayed at home has a link too. The queue, its results, the builds, the packages and `~/mira-out` stay where they are: packages
-are clones, which work only within one disk. Held by `tests/moved.sh`.
+where everything that stayed at home has a link too. The runner's own folders may lie there as well. They go together, because packages are clones, and
+those work only within one disk: `mira`, `mira-nm`, `mira-builds` and `mira-wt.noindex` at the very least. The disk that counts for `space` is the one
+with the queue. A job's checkout has its real path, because a tool of ours that is called through a link does nothing and says nothing. Held by
+`tests/moved.sh` and `tests/scratch.sh`.
+
+**What nobody used for two days goes** (the owner, 27 December 2026, when 30 GiB of it lay on Nexus and nothing would ever have removed it). That is all in
+`~/bundles`, `~/mira-in`, `~/npc-out`, `~/mira-tmp` and `~/mira-logs`, and what lies loose in `~/mira-out` and `~/mira-builds`. A use is the last
+write to it, or the end of the last job that named it, in its command or in a script that this names. Small things, 1 MB or less in all, stay 14 days. What
+is in `~/.tmp` goes after 24 hours. These stay as long as their reason holds:
+
+- what a waiting or running job names. `~/bundles/$x` or `cd ~/bundles` keeps all of that folder until the job has run, so write the names out,
+- what a thread keeps (`keep`, below), what is locked, and a folder with a file `.keep` in it,
+- a git checkout, and a bundle with a commit that our clone has on no branch. The log of the worker names both,
+- what is in use, and what a link of our home folder leads to.
+
+A checkout of ours in `~/mira-wt.noindex` goes too when no job came back to it for two days, unless it holds a change or a commit of its own. `add` says it
+when a job names something that has gone. Lane folders beside these are nobody's but their lane's: no rule touches them. Held by `tests/scratch.sh`.
 
 **Two jobs of one name never run at once**, here or on another Mac, because both write `~/mira-out/<name>`: on 25 December 2026 a before and after
 pair ran side by side and left two equal archives, a perfect comparison of one build with itself. Give each a name of its own and they run together.
 What an earlier job left in the folder is under `earlier/` in the next one's archive, and a line of the log says so: under `out/` is only what that
 job wrote, so a picture that it failed to make is missing there instead of being the old one. `list` says which job one waits for. Held by `tests/pair.sh`.
 
-**A large archive loses its pictures and clips after twelve hours** (the owner, 24 December 2026). Only one over 10 MB does, and only these go: every
-log, measurement and small archive stays. The rest is then `<id>.no-pictures.tar.gz` and `<id>.tgz` is gone, so a job that still wants the pictures
+**An archive loses its pictures and clips after twelve hours when it is over 10 MB, and after 24 when it is smaller** (the owner, 24 and 27 December 2026).
+After 24 hours every other file over 1 MB goes from it as well, unless it is a log or a text. A week after its job the whole archive goes, and `<id>.txt` stays. The rest is then `<id>.no-pictures.tar.gz` and `<id>.tgz` is gone, so a job that still wants the pictures
 stops with "no such file" and never compares nothing with nothing. `PICTURES-REMOVED.txt`, the first file in it, says what went and how the job was
 asked for, so that the same pictures can be made again. The clock stands still while no worker runs, during a drain, and while a measurement has the
 machine alone. It goes on while busy cores hold the line, because results can be fetched then, and during a disk stop, because the cleaning is what
@@ -108,7 +123,8 @@ starts, a script of our home folder that is not there yet or that stands more th
 Post or copy the pictures that somebody has to judge while they are there. Held by `tests/thin.sh`.
 
 **A build stays two hours.** After that `~/mira-builds/<commit>` goes, because `nexus-build.sh <commit>` makes it again in a
-few minutes, and before that when ten newer ones are there or all of them take more than 8 GiB. It stays when the commit was released, when a waiting or running job names it (seven letters are enough), and when
+few minutes, and before that when ten newer ones are there or all of them take more than 8 GiB. It stays for a day when the commit was released, and for as long as it is the live
+production, one of the last two betas or the tip of one of the last three release branches. It stays when it has a file `.keep` in it, when a waiting or running job names it (seven letters are enough), and when
 something of ours uses it. So let a script that needs a build call `nexus-build.sh` and take the folder it prints; do
 not count on one that was there this morning. What was packed there by hand stays, and so does a build into which somebody put or
 changed a file. A package changed in its `node_modules` is not noticed, so keep such a change elsewhere.
@@ -537,8 +553,9 @@ checkout of the commit:
     bash tools/nexus/tests/gate.sh "$PWD/tools/nexus/nexus-queue.py"    # ends GATE TEST PASS 18/18
     bash tools/nexus/tests/alone-release.sh "$PWD/tools/nexus/nexus-queue.py"  # ends ALONE RELEASE TEST PASS 15/15
     bash tools/nexus/tests/space.sh "$PWD/tools/nexus/nexus-queue.py"   # ends SPACE TEST PASS 49/49
-    bash tools/nexus/tests/tidy.sh "$PWD/tools/nexus/nexus-queue.py"    # ends TIDY TEST PASS 87/87
+    bash tools/nexus/tests/tidy.sh "$PWD/tools/nexus/nexus-queue.py"    # ends TIDY TEST PASS 90/90
     bash tools/nexus/tests/moved.sh "$PWD/tools/nexus/nexus-queue.py"   # ends MOVED TEST PASS 13/13
+    bash tools/nexus/tests/scratch.sh "$PWD/tools/nexus/nexus-queue.py" # ends SCRATCH TEST PASS 34/34
     bash tools/nexus/tests/thin.sh "$PWD/tools/nexus/nexus-queue.py"    # ends THIN TEST PASS 96/96
     bash tools/nexus/tests/fast.sh "$PWD/tools/nexus/nexus-queue.py"    # ends FAST TEST PASS 12/12
     bash tools/nexus/tests/pair.sh "$PWD/tools/nexus/nexus-queue.py"    # ends PAIR TEST PASS 13/13

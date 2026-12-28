@@ -27,7 +27,7 @@
         pass on, and a mark does not go along. Under the same name on the same branch none of this is needed: `add`
         alone replaces the older one. Do not `drop` it first, or its place is gone
         `add --needs <id>[,<id>...] ...` names the older results that the job unpacks, or `none`. They stay whole until it has ended; every
-        other one over 10 MB loses its pictures after twelve hours and is then called <id>.no-pictures.tar.gz. An id that stands in the command
+        other one loses its pictures after twelve hours, or 24 when it is under 10 MB, and is then called <id>.no-pictures.tar.gz. An id that stands in the command
         or in a script it names counts by itself. Without either, a job that speaks of ~/mira-queue is refused, because it may need any
   list                  every job in the order it will start, its state and its last line
   stale [tips file]     waiting jobs that probably need not run: on a commit that is no longer a branch's tip,
@@ -536,11 +536,24 @@ def needs_of(job, said):
     gone = [n for n in dict.fromkeys(re.findall(r'mira-out/([\w~-][\w.~-]*)', text)) if n != (job['args'] + [''])[1] and not (HOME / 'mira-out' / n).exists()]
     tidied = (ROOT / 'tidied.tsv').read_text(errors='replace') if gone and (ROOT / 'tidied.tsv').exists() else ''
     for n, tgz in ((n, line.split('\t')[4]) for n in gone[:5] for line in tidied.splitlines()[::-1] if line.split('\t')[1:2] == [n]):
+        if not tgz.endswith('.tgz'):
+            print(f'~/mira-out/{n} is gone, and no archive holds it: nobody had used it for two days. Whatever this job wants there has to be made again', file=sys.stderr)
+            break
         thin = re.sub(r'\.tgz$', nexus_keep.THIN, tgz)
         print(f'~/mira-out/{n} is gone and its archive has lost its pictures. The rest is in ~/mira-queue/results/{thin}, and its first file says how to make them again' if (RESULTS / thin).exists() and not (RESULTS / tgz).exists() else
               f'~/mira-out/{n} is gone and its archive is {tgz}. Unpack it in the command itself: mkdir -p ~/mira-out/{n} && tar -xzf ~/mira-queue/results/{tgz} -C ~/mira-out/{n} --strip-components 1', file=sys.stderr)
         break
+    say_what_went(text)
     return sorted({*(said or ()), *named} - {i for i in named if not there(i) and not comes(i)})
+
+
+def say_what_went(text):
+    """Tell whoever adds a job which of the things it names nexus-tidy.py has removed: it would fail when its turn comes."""
+    named = {f'{a}/{n}' for a, n in re.findall(r'(?<![\w.-])(bundles|mira-in|npc-out|mira-tmp|mira-logs|mira-builds)/([\w.~+@-]*\w)', text)}
+    gone = {n for n in named if not (HOME / n).exists()}
+    log = ROOT / 'tidied.tsv'
+    for n in sorted(gone & {line.split('\t')[1] for line in log.read_text(errors='replace').splitlines() if line.count('\t') > 3} if gone and log.exists() else ()):
+        print(f'~/{n} is gone: nobody had used it for a while, and nexus-tidy.py removed it. Put it there again, or this job fails', file=sys.stderr)
 
 
 def add(kind, args, by=None, base=False, here=False, away=False, night=False, lone=False, replaces=None, needs=None):
