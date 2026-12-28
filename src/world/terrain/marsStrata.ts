@@ -1,4 +1,4 @@
-import { If, color, float, max, min, mix, mx_noise_float, pow, sin, smoothstep, vec3 } from 'three/tsl'
+import { If, color, float, max, min, mix, mx_noise_float, pow, sin, smoothstep, vec2, vec3 } from 'three/tsl'
 import type { GroundNode } from './material'
 import {
   MARS_BASALT_ROUGHNESS, MARS_BEDS, MARS_COLORS, MARS_CROSS, MARS_DUST_ROUGHNESS, MARS_FINE_AMP,
@@ -46,17 +46,24 @@ function smoothBedRelief(phase: GroundNode): GroundNode {
 }
 
 /** Bed-offset conjugate vertical fracture network cutting across sedimentary sandstone and ironstone walls. */
-function conjugateJointMask(pN: GroundNode, bedId: GroundNode, mid: GroundNode, fine: GroundNode, worldFoot: GroundNode): GroundNode {
+function conjugateJointMask(pN: GroundNode, bedId: GroundNode, mid: GroundNode, fine: GroundNode, worldFoot: GroundNode, relief = false): GroundNode {
   const warpJ = mid.mul(0.72).add(fine.mul(0.42)).toVar()
+  const groove = (phase: GroundNode, shift: number, radius: number, feather: GroundNode) => {
+    const across = sin(phase.add(bedId.mul(shift))).abs()
+    const mask = float(1).sub(smoothstep(float(radius), float(radius).add(feather), across))
+    if (!relief) return mask
+    // Measure across the groove, before the abrupt shift between beds. Near a
+    // zero of sin, the full-depth core spans 2 * radius in phase. Keep its
+    // colour, but lose the depth as the core narrows from 3 to 1.5 pixels.
+    const step = vec2(phase.dFdx(), phase.dFdy()).length()
+    return mask.mul(float(1).sub(smoothstep(2 * radius / 3, 2 * radius / 1.5, step)))
+  }
   const jW = max(float(0.095), worldFoot.mul(0.85)).toVar()
-  const u1 = sin(pN.x.mul(1.05).add(pN.z.mul(0.62)).add(warpJ.mul(2.3)).add(bedId.mul(1.73))).abs()
-  const u2 = sin(pN.x.mul(-0.54).add(pN.z.mul(0.96)).sub(warpJ.mul(2.0)).add(bedId.mul(2.41))).abs()
-  const j1 = float(1).sub(smoothstep(float(0.018), float(0.018).add(jW), u1))
-  const j2 = float(1).sub(smoothstep(float(0.018), float(0.018).add(jW), u2))
+  const j1 = groove(pN.x.mul(1.05).add(pN.z.mul(0.62)).add(warpJ.mul(2.3)), 1.73, 0.018, jW)
+  const j2 = groove(pN.x.mul(-0.54).add(pN.z.mul(0.96)).sub(warpJ.mul(2.0)), 2.41, 0.018, jW)
   // Secondary tighter vertical cleavage on exposed resistant faces.
   const jW2 = max(float(0.11), worldFoot.mul(1.2)).toVar()
-  const u3 = sin(pN.x.mul(2.15).sub(pN.z.mul(1.45)).add(warpJ.mul(3.1)).add(bedId.mul(3.17))).abs()
-  const j3 = float(1).sub(smoothstep(float(0.015), float(0.015).add(jW2), u3))
+  const j3 = groove(pN.x.mul(2.15).sub(pN.z.mul(1.45)).add(warpJ.mul(3.1)), 3.17, 0.015, jW2)
   return max(max(j1, j2.mul(0.72)), j3.mul(0.48))
 }
 
@@ -141,7 +148,7 @@ export function marsWallRelief(height: GroundNode, wallRock: GroundNode, dist: G
     const jointResN = resolved(0.92).mul(invHermite(dist, 42, 1 / 78)).toVar()
     If(jointResN.greaterThan(0.002), () => {
       const hardBedN = hermite(sin(unevenN.mul(2.15).add(0.6)), -0.35, 1 / 0.95).mul(0.65).add(0.35)
-      const seamGroove = conjugateJointMask(pN, unevenN.floor(), mid, fine, worldFoot)
+      const seamGroove = conjugateJointMask(pN, unevenN.floor(), mid, fine, worldFoot, true)
         .mul(jointResN).mul(hardBedN).mul(ms.w.mul(0.40).add(0.60)).mul(wallN)
       // The joint shifts at each bed boundary. Ease its depth to zero there so the height
       // derivative never crosses a step. As on Fire, keep only colour once a pixel spans 8 cm.
