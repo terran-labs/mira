@@ -548,6 +548,7 @@ export class ProceduralTerrain implements Terrain {
   private landmarksGrottosRef: readonly unknown[] | null = null
   private landmarksSunkenRef: readonly unknown[] | null = null
   private landmarksSkyFloorRef: TerrainLandmark | null = null
+  private landmarksHomeRef?: { x: number; z: number }
   private landmarksSea = Number.NaN
   private landmarksIceLine = Number.NaN
 
@@ -2881,6 +2882,8 @@ export class ProceduralTerrain implements Terrain {
   }
 
   landmarks(): readonly TerrainLandmark[] {
+    const site = this.fauna?.forest?.home
+    const redwood = site?.hollow ?? site?.log
     const archesOn = Boolean(worldArches.value)
     const archsOn = Boolean(worldArchitecture.value)
     const sunkenSites = this.sunken.sites()
@@ -2895,6 +2898,7 @@ export class ProceduralTerrain implements Terrain {
       && sunkenSites === this.landmarksSunkenRef
       && grottoSites === this.landmarksGrottosRef
       && this.skyFloorMark === this.landmarksSkyFloorRef
+      && redwood === this.landmarksHomeRef
       && seaKey === this.landmarksSea
       && iceLine === this.landmarksIceLine
     ) return this.landmarksCache
@@ -2949,6 +2953,8 @@ export class ProceduralTerrain implements Terrain {
         })
       }
     }
+    if (redwood) out.push({ x: redwood.x, z: redwood.z, kind: 'grove', redwoodHome: true })
+    this.landmarksHomeRef = redwood
     this.landmarksCache = out
     this.landmarksVer = this.version
     this.landmarksArches = archesOn

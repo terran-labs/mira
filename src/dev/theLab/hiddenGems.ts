@@ -16,6 +16,7 @@ const visits = {
   'rust-tumbler': ['Rust Tumblers', 'Follow five tumblers as they curl up and roll across Mars.'],
   yeti: ['The Yeti Family', 'Visit the family at their camp on Glacial.'],
   bigfoot: ['Bigfoot', 'Track down Alpine’s elusive forest giant.'],
+  'bigfoot-home': ['Bigfoot’s home', 'Visit his clearing in the redwoods by daylight.'],
   elk: ['Elk Herd', 'Watch the calves follow their mother across an Alpine meadow.'],
   'black-bear': ['Black Bears', 'Watch two Alpine cubs take turns climbing onto their mother’s back.'],
   'polar-bear': ['Polar Bears', 'Meet a polar bear on the ice of Glacial.'],

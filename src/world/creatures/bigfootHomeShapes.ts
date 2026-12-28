@@ -6,6 +6,7 @@ import { barkUV, sprayUV } from '../terrain/conifers/coniferAtlasPaint'
 import { CONIFER_VARIANTS, plantedConiferVariant } from '../terrain/conifers/coniferVariants'
 import { redwoodTrunk } from '../terrain/redwoods/redwoodTree'
 import { barkTint, DEFAULT_REDWOOD_LOOK } from '../terrain/redwoods/redwoodLook'
+import { grains } from './bigfootPollen'
 import type { BigfootHomeSite, Facing } from './bigfootHomeSite'
 
 type V = [number, number, number]
@@ -24,6 +25,9 @@ const plain = barkUV('pine',.61,.54)
  * its few small wooden objects into the bark draw as well. */
 class Carving {
   private positions: number[] = []
+  readonly finds:number[] = []
+  get countPoints() { return this.positions.length/3 }
+  markFind() { this.finds.push(this.positions.length/3) }
   private colours: number[] = []
   private uv: number[] = []
   private leaf: number[] = []
@@ -197,8 +201,14 @@ function* hollow(m:Carving, h:Hollow, soil:Color, ground:Ground) {
     if (y===rows[0]) y = Math.min(y,ground(h.x+h.dz*px+h.dx*pz,h.z-h.dx*px+h.dz*pz)-h.y-.26)
     return [px,y,pz]
   }
-  function face(p:V, a:number, shade:number, u:number,v:number) {
-    const y = p[1], tone = barkTint(DEFAULT_REDWOOD_LOOK,a,y,sin(a+stem.phase))
+  // Carry the unwrapped coordinates through interpolation. The material
+  // wraps inside the bark tile, including on the arch and at the shoulders.
+  function face(p:V, spoke:number, step = 0) {
+    const [x,y,z] = p
+    const angle = Math.atan2(x,z+d)
+    const a = Math.PI/2+turn-angle-tau*Math.round((spoke-angle)/tau)-.009*sourceY(y)
+    const tone = barkTint(DEFAULT_REDWOOD_LOOK,a,y,sin(a+stem.phase))
+    const shade = .81+.19*ease((Math.hypot(x,z+d)-bark)*2)
     const weather = .5+.5*cos(a-stem.phase)
     tone[0] *= 1-.26*weather
     tone[1] *= .98*(1+.13*weather)
@@ -207,24 +217,17 @@ function* hollow(m:Carving, h:Hollow, soil:Color, ground:Ground) {
     tone[0] *= 1-moss*(1-soil.r)
     tone[1] += moss*(.45+soil.g)
     tone[2] *= 1-moss*.57
-    return m.point(p,tone,tint*shade*(.5+.5*ease((y+.4)/1.8)),barkUV('redwood',u,v))
+    const char = ease((step-5)/5)
+    const rub = Math.exp(-((y-1.65)**2)*2.3)*sat(1-Math.abs(step-7)/2)
+    const ash = (.84+.16*cos(19*x+1.6*sin(x*8)))*(.7+.3*ease(y))
+    tone[0] = blend(tone[0]*(1+.42*rub),.245*ash,char)
+    tone[1] = blend(tone[1]*(1+.33*rub),.102*ash,char)
+    tone[2] = blend(tone[2]*(1+.15*rub),.049*ash,char)
+    const grainU = blend(a*6/tau,-x*.62,char)
+    return m.point(p,tone,tint*shade*(.5+.5*ease((y+.4)/1.8)),[20+grainU,(sourceY(y)-4.5)/4])
   }
   function course(start:number,end:number,heights:number[],lo:number,hi:number) {
-    // A tile ends on the same spoke as it does in the forest mesh.
-    for (let i=start;i<end;) {
-      const slot = station-i*48/around
-      const span = ((slot%8)+8)%8 || 8
-      const count = Math.min(end-i,Math.max(1,Math.round(span*around/48)))
-      m.grid(count,hi-lo,(k,j)=>{
-        const y = heights[lo+j], p = outside(i+k,y)
-        const a = (slot-k*48/around)*tau/48
-        const u = sat((span-k*48/around)/8)
-        const v = (y-heights[lo])/(heights[hi]-heights[lo])
-        const shade = .81+.19*ease((Math.hypot(p[0],p[2]+d)-bark)*2)
-        return face(p,a,shade,u,v)
-      })
-      i += count
-    }
+    m.grid(end-start,hi-lo,(k,j)=>face(outside(start+k,heights[lo+j]),tau*(start+k)/around))
   }
   const edge = arc/2, shoulder = rows.indexOf(1.7)
   if (shoulder>0 && !m.far) course(edge,around-edge,rows,0,shoulder)
@@ -277,16 +280,7 @@ function* hollow(m:Carving, h:Hollow, soil:Color, ground:Ground) {
   for (const [start,end] of [[0,sides],[sides,sides+arc],[sides+arc,span]]) {
     m.grid(end-start,profile.length-1,(i,j)=>{
       const n = end-i, step = profile[j], p = cuts[n].row[step]
-      const [x,y] = p
-      const rub = Math.exp(-((y-1.65)**2)*2.3)*sat(1-Math.abs(step-7)/2)
-      const black = ease((step-5)/5)
-      const tone = barkTint(DEFAULT_REDWOOD_LOOK,.75*x,y,.4)
-      tone[0] *= 1-.92*black+.42*rub
-      tone[1] *= 1-.88*black+.36*rub
-      tone[2] *= 1-.79*black+.19*rub
-      const u = start===sides ? sat(.5-x/3.7) : step/11
-      const v = start===sides ? sat((y-1.18)/3.02) : sat((y+1.3)/5.45)
-      return m.point(p,tone,(.73+.26*sat(y+.1))*(1-.34*black),barkUV('redwood',u,v))
+      return face(p,0,step)
     })
   }
   for (let band=0;band<2;band++) {
@@ -294,7 +288,7 @@ function* hollow(m:Carving, h:Hollow, soil:Color, ground:Ground) {
       const k = band*edge+i, top = cuts[sides+k]
       const f = (rows[j]-rows[0])/(rows[sides]-rows[0])
       const p = top.back(top.end[0],blend(rows[0],top.end[1],f))
-      return m.point(p,[.05,.082,.15],.41+.22*f,barkUV('redwood',i/edge,f))
+      return face(p,0,11)
     })
   }
   yield
@@ -328,11 +322,17 @@ function shelf(wood:Carving,m:Carving) {
     burl = m.ring(n,a=>m.point(knot(a,10,f),c,.97+.07*grain(a)),burl)
   }
   m.cap(burl!,m.point([.96,1.14,-.48],0xcd9555))
+  m.markFind()
   if (m.far) {
     m.lump([.29,1.25,-.26],[.19,.12,.13],0xaba298,5,1)
+    m.markFind()
     m.tri(m.point([.5,1.14,-.19],0xe2c395),m.point([.54,1.48,-.2],0xddab69),m.point([.76,1.76,-.3],0xfae6c8))
+    m.markFind()
     const rim = m.ring(8,t=>m.point([1.05+.3*sin(t),1.44+.3*cos(t),-.35],0x81abc4))
     m.cap(rim,m.point([1.05,1.44,-.28],0xf4e0b7))
+    m.markFind()
+    m.lump([.29,1.24,-.26],[.13,.1,.1],0xb97e4c,4,1)
+    m.markFind()
     return
   }
   // Round a tilted cobble through the quartz seam instead of joining
@@ -352,6 +352,7 @@ function shelf(wood:Carving,m:Carving) {
     if (a===profileStone[0]) m.cap(stone,m.point([.29,1.145,-.26],0x595458))
   }
   m.cap(stone!,m.point([.29,1.375,-.26],0xa3a19e),true)
+  m.markFind()
   // A barred feather, one vane wider than the other.
   const quill = (f:number): V => [.515+.19*f+.042*f*f,1.14+.61*f,-.185-.115*f]
   m.branch([quill(0),quill(.54),quill(1)],.011,.004,0xffdfac,4)
@@ -366,6 +367,7 @@ function shelf(wood:Carving,m:Carving) {
     m.tri(a,b,c)
     m.tri(a,c,d)
   }
+  m.markFind()
   // Weathered blue enamel rim, dish, six raised ribs and a polished boss.
   const wheel = (t:number,r:number,z:number): V => [1.055+r*sin(t)*(1-.086*Math.exp(28*(cos(t-1.2)-1))),1.44+r*cos(t),-.385+z-.25*r*cos(t)]
   let cap: number[] | undefined
@@ -380,6 +382,9 @@ function shelf(wood:Carving,m:Carving) {
     m.tri(a,c,d)
   }
   m.lump([1.055,1.44,-.33],[.099,.099,.073],0xe0cfaf,10,3)
+  m.markFind()
+  m.lump([.29,1.24,-.26],[.13,.1,.1],0xb97e4c,m.near?9:6,3)
+  m.markFind()
 }
 
 /** Paired needles from the same atlas card as a redwood bough. */
@@ -405,32 +410,25 @@ function nest(wood:Carving, finds:Carving, ground:Ground) {
     return [x,y+.042+lift+rim*(.175+.029*grain(a)),z]
   }
   if (!wood.far) {
-    const n = wood.count(24,14,8,18)
-    let row: number[] | undefined
-    for (const r of [1.18,.88,.54,.21]) {
-      row = finds.ring(n,a=>finds.point(bed(a,r,r>1?-.15:-.018),
-        r>.7 ? 0x54421e : 0x81502e,.95+.16*grain(a+r)),row)
-    }
-    finds.cap(row!,finds.point(bed(0,0,-.01),0x784425))
-    const leaves = wood.count(26,13,0,20), cuts = wood.count(6,4,0,5)
+    const leaves = wood.count(31,16,0,23), cuts = wood.count(6,4,0,5)
     for (let i=0;i<leaves;i++) {
-      const start = i*2.4, radius = .73+.16*sin(i*4.2), curl = .93+.31*grain(i)
+      const start = i*2.4, radius = .66+.26*sin(i*4.2), curl = .93+.31*grain(i)
       finds.grid(2,cuts,(j,k)=>{
         const t = k/cuts, s = j-1
         const width = (.045+.147*Math.sqrt(sat(sin(Math.PI*t))))*s
-        const r = radius+width+.08*cos(3.6*t+i)
+        const r = radius+width+.13*cos(3.6*t+i)
         const lift = .035+.027*sin(t*Math.PI)-.017*Math.abs(s)+.022*grain(i)
-        return finds.point(bed(start+curl*t,r,lift),i%4===0 ? 0xbc8d44 : i%3 ? 0x8eab45 : 0x749839,
+        return finds.point(bed(start+curl*t,r,lift),i%5===0 ? 0x85873a : i%3 ? 0x80633b : 0x685026,
           .65+.35*t,[t,s],1)
       })
     }
   }
   const count = wood.count(52,25,10,39)
   for (let i=0;i<count;i++) {
-    const a = 2.4*i, r = .46+.38*sin(i*5.67)
+    const a = 2.4*i, r = .54+.51*sin(i*5.67)
     const span = wood.far ? .52 : .23+.12*cos(i)
     spray(wood,bed(a,r,.018+.014*sin(4*i)),a+1.21,span,.091,.061,-.096,
-      r>.6 ? [2.2,1.91,.59] : [4.18,1.41,.62],.13*sin(i))
+      r>.6 ? [2.43,1.31,.51] : [2.98,1.13,.56],.13*sin(i))
   }
 }
 
@@ -477,15 +475,14 @@ function drum(wood:Carving,m:Carving,ground:Ground) {
   const p = m.feet
   const centre = (x:number) => ground(p.x+p.dz*x,p.z-p.dx*x)-p.y+.401
   const n = m.count(32,22,12,26)
-  const split = (a:number,end:number) => end*(1.36+.043*cos(3*a)+
-    .036*sin(5*a+.68*end)+.014*cos(9*a)+.061*cos(a+.24))
-  const radius = (a:number,end:number) => .516-.018*end+.013*cos(3*a)+.009*sin(5*a+1)
+  const split = (end:number) => end*1.36
+  const radius = (a:number,end:number) => .516-.018*end+.006*cos(3*a)+.005*sin(5*a+1)
   const cut = (x:number,r:number,a:number):V => [x,centre(x)+r*cos(a),r*sin(a)]
   const count = m.count(5,3,2,4)
   for (let j=0;j<2;j++) {
     wood.grid(n/2,count,(i,k)=>{
       const u = i*2/n, v = k/count, a = Math.PI*(j+u)
-      const x = blend(split(a,-1),split(a,1),v)
+      const x = blend(split(-1),split(1),v)
       const tint = barkTint(DEFAULT_REDWOOD_LOOK,a,.92+.36*grain(x),cos(3*x+a))
       const r = radius(a,2*v-1)+.012*sin(Math.PI*v)*cos(a+x)
       return wood.point(cut(x,r,a),tint,.84+.15*cos(a),barkUV('redwood',u,v))
@@ -503,7 +500,7 @@ function drum(wood:Carving,m:Carving,ground:Ground) {
     for (const [r,colour] of bands) {
       row = m.ring(n,t=>{
         const a = t*end
-        return m.point(cut(split(a,end),radius(a,end)-r,a),colour,.93+.13*grain(a))
+        return m.point(cut(split(end),radius(a,end)-r,a),colour,.93+.13*grain(a))
       },row)
     }
   }
@@ -511,15 +508,14 @@ function drum(wood:Carving,m:Carving,ground:Ground) {
   m.grid(n,bore.length-1,(i,k)=>{
     const a = -tau*i/n, t = bore[k]
     const r = radius(a,t)-.178-.033*(1-t*t)
-    return m.point(cut(blend(split(a,-1),split(a,1),(t+1)/2),r,a),
+    return m.point(cut(blend(split(-1),split(1),(t+1)/2),r,a),
       Math.abs(t)===1 ? 0x694024 : Math.abs(t)>.8 ? 0x311a12 : 0x100c0b,.82+.13*grain(a))
   })
   if (m.far) return
   // A handful of longitudinal fibre bundles torn apart together. Their
   // broken tips have real thickness, even when seen along the log.
-  for (const [a,length,width] of [[-.86,.22,.044],[-.68,.31,.033],[-.53,.16,.022],
-    [.22,.115,.042],[1.52,.23,.035],[1.69,.14,.026]]) {
-    const x = split(a,1), r = radius(a,1)-.065
+  for (const [a,length,width] of [[-.86,.17,.031],[-.68,.22,.026],[1.52,.14,.028]]) {
+    const x = split(1), r = radius(a,1)-.065
     const path = (t:number) => cut(x+t*length,r+.036*t*t,a+.022*t)
     m.branch([path(-.25),path(.48),path(1)],width,width*.46,0xb97a45,m.near?6:4)
     if (m.near) m.branch([path(.23),cut(x+length*.72,r+.041,a+.06),cut(x+length*1.16,r+.069,a+.068)],
@@ -557,7 +553,22 @@ export function* carveHome(site:BigfootHomeSite,ground:Ground,level:HomeLevel,lo
     sapling(wood,m,.49+.35*stage,ground)
     yield
   }
+  const pollen=m.countPoints
+  if (site.shore && !m.far) {
+    m.feet=log
+    const {x,y,z}=site.shore
+    const water:V=[(x-log.x)*log.dz-(z-log.z)*log.dx,y-log.y,(x-log.x)*log.dx+(z-log.z)*log.dz]
+    for(let i=0;i<grains;i++) {
+      const c=i%3 ? 0xffda57 : 0xffee9c
+      m.tri(m.point(water,c,1.7),m.point(water,c,1.45),m.point(water,c,1.15))
+    }
+  }
   const body = wood.geometry()
   yield
-  return { body, finds:wood.far ? undefined : m.geometry() }
+  const finds=wood.far ? undefined : m.geometry()
+  if (finds && site.shore) {
+    const normal=finds.getAttribute('normal')
+    for(let i=pollen;i<normal.count;i++) normal.setXYZ(i,0,1,0)
+  }
+  return { body,pollen, ranges:m.finds, finds }
 }

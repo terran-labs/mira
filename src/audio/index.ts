@@ -133,7 +133,7 @@ import { dayNow } from '../world/sky/dayCycle'
 import { BaseHumVoice } from './BaseHum'
 import { newBaseHumSample, type BaseHumSample } from '../world/architecture/baseHum'
 import { CREATURE_SOUND_HOOVES, CREATURE_SOUND_LOON, CREATURE_SOUND_SLAP,
-  CREATURE_SOUND_GIGGLE, CREATURE_SOUND_CLATTER, onCreatureSound, wildlifeHorn } from '../world/creatureSounds'
+  CREATURE_SOUND_GIGGLE, CREATURE_SOUND_CLATTER, CREATURE_SOUND_REDWOOD, onCreatureSound, wildlifeHorn } from '../world/creatureSounds'
 import { YETI_EARLY, YETI_LATE, YETI_PHRASE_MAX, onYetiPhrase, type YetiPhrase } from '../world/yetiSpeech'
 import { YetiTalkers } from './YetiTalkers'
 import { synthYetiVoice } from './YetiVoice'
@@ -646,7 +646,7 @@ export class GameAudio implements System {
     this.landmark = new LandmarkVoice(context, this.ambientBus)
     this.baseHum = new BaseHumVoice(context, this.ambientBus, this.engine.noise)
     this.stopCreatureSounds?.()
-    this.stopCreatureSounds = onCreatureSound((kind, x, y, z) => this.creatureSound(kind, x, y, z))
+    this.stopCreatureSounds = onCreatureSound((kind, x, y, z, knock) => this.creatureSound(kind, x, y, z, knock))
     this.stopYetis?.()
     this.stopYetis = onYetiPhrase({ phrase: phrase => this.yetiPhrase(phrase), cancel: speaker => this.yetis.stop(speaker) })
     this.unlockCost.voices = lap()
@@ -1732,20 +1732,45 @@ export class GameAudio implements System {
    * is within earshot, the game is in play and the listener is not under water. Hooves carry
    * HOOVES_REACH metres and are heard at most every few seconds however many deer move.
    */
-  private creatureSound(kind: number, x: number, y: number, z: number): void {
+  private creatureSound(kind: number, x: number, y: number, z: number, knock?:Float32Array): void {
     const context = this.context
     if (!this.enabled || this.paused || context?.state !== 'running' || !(wildlifeVolume.value > 0) || this.submergeDepth > 0) return
+    const wood = kind === CREATURE_SOUND_REDWOOD && knock
     const loon = kind === CREATURE_SOUND_LOON
     const game = kind === CREATURE_SOUND_SLAP ? 'footSlap' : kind === CREATURE_SOUND_GIGGLE ? 'giggle'
       : kind === CREATURE_SOUND_CLATTER ? 'clatter' : undefined
-    if (!game && !loon && kind !== CREATURE_SOUND_HOOVES) return
+    if (!wood && !game && !loon && kind !== CREATURE_SOUND_HOOVES) return
     const size = this.worldSize(), at = this.creatureAt
     at.x = size > 0 ? nearestImage(x, this.position.x, size) : x; at.y = y
     at.z = size > 0 ? nearestImage(z, this.position.z, size) : z
     const dx = at.x - this.position.x, dy = y - this.position.y, dz = at.z - this.position.z
-    const reach = game ? 23 : loon ? LOON_REACH : HOOVES_REACH
+    const reach = wood ? 76 : game ? 23 : loon ? LOON_REACH : HOOVES_REACH
     if (!(dx * dx + dy * dy + dz * dz < reach * reach)) return
     const now = context.currentTime
+    if (wood) {
+      if (this.cueStops.size>=16) return
+      // Use the same air, distance and pause controls as the other forest sounds.
+      const route=this.cueRoute('hooves',at,false)
+      if(!route) return
+      const source=context.createBufferSource(), gain=context.createGain()
+      const buffer=context.createBuffer(1,wood.length,48000)
+      buffer.getChannelData(0).set(wood)
+      source.buffer=buffer
+      gain.gain.value=wildlifeVolume.value
+      source.connect(gain).connect(route.node)
+      const finish=()=>{
+        source.onended=null
+        source.disconnect()
+        gain.disconnect()
+        route.dispose()
+        this.cueStops.delete(stop)
+      }
+      const stop=()=>{ source.stop();finish() }
+      source.onended=finish
+      this.cueStops.add(stop)
+      source.start()
+      return
+    }
     if (game) {
       // Several animals can land on the same beat. Leave room for vehicle cues.
       if (game === 'footSlap') {

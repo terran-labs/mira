@@ -7,6 +7,7 @@ import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { carveHome } from '../../src/world/creatures/bigfootHomeShapes'
 import { homeSolids } from '../../src/world/creatures/bigfootHomeSolids'
 import { bigfootHomeSite } from '../../src/world/creatures/bigfootHomeSite'
+import { prepareHomeDay } from '../../src/world/creatures/bigfootDay'
 import { planBigfoot } from '../../src/world/creatures/bigfootTrail'
 import { bigfootWalker } from '../../src/world/creatures/bigfootWalker'
 import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
@@ -133,6 +134,44 @@ it('keeps the trunk rooted through each handover and leaves water to the terrain
       finds?.dispose()
     }
   }
+})
+
+it('keeps a blocked find in hand and agrees with a late guest after the next exchange', () => {
+  function observer() {
+    const { trail, data } = valley(373048)
+    const site = drain(bigfootHomeSite(trail,data))!
+    const day = drain(prepareHomeDay(trail,site,data.size))!
+    const walker = bigfootWalker(trail,data.size,day)
+    return { day, walker, group:trail.group }
+  }
+  const first = observer(), late = observer()
+  const { day, walker, group } = first
+  const { x,y,z } = day.site.hollow!
+  const car = { id: 1, x, y:y+.5, z, hull:2 }
+  const windows = day.windows.filter(w=>Number.isFinite(w.shelf))
+  expect(windows.length).toBeGreaterThan(0)
+  const t = group.cycle - group.phase + windows[0].start + windows[0].shelf
+  const next = t + (windows[1] ? windows[1].start+windows[1].shelf-windows[0].start-windows[0].shelf : group.cycle)
+  walker.advance(t+1,[],[car])
+  expect(day.waiting).toBe(true)
+  const carried = day.places[3]
+  walker.advance(t+10,[],[car])
+  expect(day.places[3]).toBe(carried)
+  late.walker.advance(t+10,[],[])
+  expect(late.day.places).not.toEqual(day.places)
+  walker.advance(next+1,[],[])
+  expect(day.places[3]).toBe(carried)
+  for (let i=0;i<=240;i++) {
+    const at = next+1+i/20
+    walker.advance(at,[],[])
+    late.walker.advance(at,[],[])
+    expect(day.atShelf).toBeCloseTo(at-next)
+    expect([...day.places].sort()).toEqual([0,1,2,3])
+    expect(walker.pose.x).toBeCloseTo(late.walker.pose.x)
+    expect(walker.pose.z).toBeCloseTo(late.walker.pose.z)
+  }
+  expect(day.places).toEqual(late.day.places)
+  expect(day.places[3]).not.toBe(carried)
 })
 
 it('lets a saved driver out and blocks driving back into the hollow', async () => {

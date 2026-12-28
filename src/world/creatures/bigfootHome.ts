@@ -11,6 +11,11 @@ import { LodField, lodViewFactor, registerLodKind } from '../lod/lodTransitions'
 import { BARK_RELIEF, coniferMaterial } from '../terrain/conifers/coniferMaterial'
 import { fernSurface } from '../terrain/redwoods/largeFern'
 import { usePlantIrradiance, useRoughEnvironment } from '../terrain/vegBlend'
+import { CREATURE_SOUND_REDWOOD, emitCreatureSound } from '../creatureSounds'
+import { prepareKnocks } from './redwoodKnocks'
+import type { HomeDay } from './bigfootDay'
+import { driftPollen, pollenBed } from './bigfootPollen'
+import { movableFinds } from './bigfootHands'
 import { carveHome } from './bigfootHomeShapes'
 import type { BigfootHomeSite } from './bigfootHomeSite'
 import { homeSolids } from './bigfootHomeSolids'
@@ -34,7 +39,7 @@ function sample() {
   return g
 }
 
-export function redwoodHome({ game, data, sampler, groveAtlas }: WorldFaunaContext) {
+export function redwoodHome({ game, data, sampler, grove, groveAtlas }: WorldFaunaContext) {
   const { scene, camera } = game
   const root = new T.Group()
   root.name = 'Redwood hollow'
@@ -84,21 +89,41 @@ export function redwoodHome({ game, data, sampler, groveAtlas }: WorldFaunaConte
   scene.add(root)
   let site: BigfootHomeSite | undefined
   let job: LateJob | undefined, solids: ReturnType<typeof homeSolids> | undefined
+  const moves: ReturnType<typeof movableFinds>[] = []
+  const drift: ReturnType<typeof driftPollen>[] = []
   let built = false
   const ground = (x:number,z:number) => sampler.heightAt(x,z)
-  function* make(place: BigfootHomeSite) {
+  function* make(place: BigfootHomeSite,day?:HomeDay) {
+    const bed=yield* pollenBed(place,ground,grove?.waterAt)
     for (const [i,detail] of (['near','mid','far'] as const).entries()) {
-      const { body,finds } = yield* carveHome(place,ground,detail,data.settings.look,phone)
+      const { body,finds,ranges,pollen } = yield* carveHome(place,ground,detail,data.settings.look,phone)
       views[i].wood.geometry = body
       if (finds) views[i].finds!.geometry = finds
+      const detailMesh = views[i].finds ?? views[i].wood
+      if(bed && finds) drift[i]=driftPollen(finds.getAttribute('position') as T.BufferAttribute,pollen,bed)
+      moves.push(movableFinds((finds??body).getAttribute('position') as T.BufferAttribute,ranges,place))
+      // A carried find can leave the tree's static bounding sphere.
+      detailMesh.frustumCulled = false
       yield
     }
-    for (const mesh of parts) mesh.frustumCulled = true
+    for (const v of views) if (v.finds) v.wood.frustumCulled = true
     if (game.world) solids = homeSolids(game.world,data.size,place)
     built = true
+    if(day) {
+      const bank:Float32Array[]=[]
+      const log=place.log
+      day.onStrike=(pattern,hit)=>{
+        const sample=bank[pattern*3+hit]
+        if(sample) emitCreatureSound(CREATURE_SOUND_REDWOOD,log.x,log.y+.88,log.z,sample)
+      }
+      yield* prepareKnocks(day.echo,bank)
+    }
   }
 
   return {
+    showFinds(points:T.Vector3[],day:HomeDay,visible:boolean) {
+      if (root.visible) for (const [i,move] of moves.entries()) if(views[i].wood.visible) move?.(points,day.places,visible)
+    },
     get obstacles() { return solids?.obstacles },
     syncColliders(...args: Parameters<ReturnType<typeof homeSolids>['syncColliders']>) {
       solids?.syncColliders(...args)
@@ -107,11 +132,11 @@ export function redwoodHome({ game, data, sampler, groveAtlas }: WorldFaunaConte
       if (!built) camera.getWorldDirection(root.position).multiplyScalar(4).add(camera.position)
       yield* parts
     },
-    update(place: BigfootHomeSite, dt: number) {
+    update(place: BigfootHomeSite, dt: number, day?:HomeDay) {
       if (!game.worldInView) return
       if (!site) {
         site = place
-        job = new LateJob(make(place))
+        job = new LateJob(make(place,day))
         void job.sliced(1)
       }
       if (!built) return
@@ -127,6 +152,7 @@ export function redwoodHome({ game, data, sampler, groveAtlas }: WorldFaunaConte
         const v = views[i]
         v.wood.visible = i===level || (mix<1 && i===field.from[0])
         if (v.finds) v.finds.visible = v.wood.visible
+        if(day && v.wood.visible) drift[i]?.(day)
         v.fade.value = lodFadeValue(mix,i!==level)
       }
     },

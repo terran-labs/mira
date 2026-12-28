@@ -19,6 +19,9 @@ import { guardWalker } from './bigfootShield'
 import { bigfootPlacement, bigfootSeed, bigfootSliceMs, forestView, type BigfootTrail } from './bigfootTrail'
 import { bigfootWalker } from './bigfootWalker'
 import { meetAnimal, planWay, planWhereabouts, type Whereabouts } from './meet'
+import { prepareHomeDay } from './bigfootDay'
+import { homeHands } from './bigfootHands'
+import { onWildlifeHorn } from '../creatureSounds'
 import { creaturePose } from './pose'
 import { applyCreatureLegs, applyCreaturePose } from './rig'
 import type { WorldFaunaContext } from './worldFauna'
@@ -36,7 +39,8 @@ function forestWalkerSteps(ctx: WorldFaunaContext) {
 function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
   // A link needs a parking place before the cover lifts. Other visitors
   // can start driving while the same search runs in the background.
-  let started = !ctx.game.worldInView && meetAnimal(flashSwitches.meet) === 'bigfoot'
+  const meet = meetAnimal(flashSwitches.meet)
+  let started = !ctx.game.worldInView && (meet === 'bigfoot' || meet === 'bigfoot-home')
   let introduced = false, disposed = false
   let trail: BigfootTrail | undefined, walker: ReturnType<typeof bigfootWalker> | undefined
   let home: BigfootHomeSite | undefined
@@ -50,8 +54,12 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
   const root = joint(top, 'Bigfoot')
   const batch = new FaunaBatch(), palette = bigfootMaterials(mobile)
   const house = redwoodHome(ctx)
+  const stopHearing = onWildlifeHorn(at=>{
+    if(!game.isPaused && game.worldInView) walker?.day?.hear(at)
+  })
   made.drop = releaseBody
   const adult = yield* bigfootSteps({ batch, palette, mobile, detail: 1, random: randomStream(bigfootSeed(data.seed)) }, root)
+  const hands = homeHands(adult.bones)
   yield* batch.buildSteps(top, palette.fur, palette.polished, !mobile, (x, z) => ctx.sampler.heightAt(x, z))
   root.visible = false
   batch.sync()
@@ -83,8 +91,9 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
           if (next.done) {
             home = next.value
             if (home) releaseFloor = keepGroveFloor(data,home.solids)
+            const day = home ? yield* prepareHomeDay(found, home, size) : undefined
             trail = found
-            walker = bigfootWalker(found, size)
+            walker = bigfootWalker(found, size, day)
             break
           }
           yield
@@ -96,7 +105,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
   }
 
   function whereabouts(animal: string, t: number): Whereabouts | undefined {
-    if (animal !== 'bigfoot' || disposed || ctx.sampler.data !== data) return
+    if ((animal !== 'bigfoot' && animal !== 'bigfoot-home') || disposed || ctx.sampler.data !== data) return
     if (!introduced && !game.worldInView) {
       // An offline study can ask for a visit without opening a link.
       if (!started) {
@@ -112,7 +121,27 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     if (!trail) return
     // The link can set the room's hour between the two questions.
     trail.sync()
+    walker?.day?.sync()
     const { plan, world, line, visitHour } = trail
+    if (animal === 'bigfoot-home') {
+      if (!home) return
+      const { hollow, log, solids } = home
+      const { x, y, z, dx, dz } = hollow ?? log
+      const bank = hollow?.approach
+      // The sightline can end in the river. Park part way back from
+      // the water and let the normal arrival search check the footing.
+      const entry = bank && {x:x+(bank.x-x)*.72,z:z+(bank.z-z)*.72}
+      const ex = bank ? x + (bank.x - x)*.39 : x
+      const ez = bank ? z + (bank.z - z)*.39 : z
+      const view = entry && {
+        entry, eye: { x: ex, y: world.ground(ex,ez)+2.1, z: ez }, aim: { x, y: y+1.9, z },
+      }
+      return {
+        x, y, z, hx: dx, hz: dz, tall: hollow ? 3.4 : 1, keep: 14, fixedLens: true,
+        lensDistance: aspect => aspect < 1 ? 12 : 8,
+        about: () => ({ home: x, hour: 9.5, way: planWay(plan,0,t,world.ground), solids, view }),
+      }
+    }
     const at = planWhereabouts(plan, 0, 0, t, world.ground)
     if (!at) return
     if (walker && introduced && game.worldInView) {
@@ -141,13 +170,13 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     const first = !Number.isFinite(last)
     const frozen = !first && (game.isPaused || seconds <= last)
     const dt = frozen || first ? 0 : seconds - last
-    if (home) house.update(home,dt)
     const vehicles = worldVehicles()
     if (!frozen) {
       last = seconds
       shown = dayNow()
       walker.advance(shown, worldPeople(), vehicles)
     }
+    if (home) house.update(home,dt,walker.day)
     const x = nearestImage(pose.x, eye.x, size), z = nearestImage(pose.z, eye.z, size)
     const distance = Math.hypot(x - eye.x, pose.y - eye.y, z - eye.z)
     const range = (mobile ? 84 : 148) * faunaRange.value
@@ -162,14 +191,20 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     }
     root.visible = introduced && distance < range
     root.userData.level = distance > residentMid.value ? 2 : distance < residentNear.value ? 0 : 1
+    const day=walker.day
     if (root.visible || first) {
+      if(day) hands.begin(day,shown)
       adult.posture(pose, member, look, world.ground)
       applyCreaturePose(adult.rig, member, pose)
       adult.animate(shown % 3600, look)
+      if(day) {
+        hands.reach(day,pose)
+      }
       applyCreatureLegs(adult.rig, member, pose)
       root.position.x = x
       root.position.z = z
     }
+    if (day) house.showFinds(hands.targets,day,root.visible)
     // A driver who beat the search into the meadow must never get a
     // marker for a walker still waiting to appear out of sight.
     if (introduced) guards.update(pose, dt, seconds, vehicles, activity)
@@ -184,6 +219,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     releaseBody()
   }
   function releaseBody() {
+    stopHearing()
     house.dispose()
     releaseFloor?.()
     top.removeFromParent()
