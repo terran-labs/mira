@@ -1,6 +1,8 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
+import { rigidCurve } from '../../shared/previewParams'
+import { chaseRadius } from '../../src/world/curve'
 import { camAutoDelay, camSensitivity, ChaseCamera, nearCornerFactor, vehicleRoofTop } from '../../src/core/ChaseCamera'
 import { GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
 import { createVehicle } from '../../src/vehicles'
@@ -61,7 +63,9 @@ function sweep(scene: Scene, driving: boolean, kind: 'buggy' | 'cyber' | 'omega'
     if (frame > 1) expect(relative.distanceTo(last), label).toBeLessThan(1)
     last.copy(relative)
     camera.getWorldDirection(forward)
-    return Math.asin(forward.y) / degrees
+    // The world bends away below this straight drive along -Z.
+    const tilt = rigidCurve.value ? relative.z / chaseRadius(terrain.size) : 0
+    return (Math.asin(forward.y) + tilt) / degrees
   }
   try {
     chase.setVehicle(v)

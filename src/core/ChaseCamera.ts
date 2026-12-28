@@ -2655,8 +2655,11 @@ export class ChaseCamera implements System {
         const oz = nearestImage(this.desired.z, target.position.z, size) - this.desired.z
         if (ox || oz) { this.desired.x += ox; this.desired.z += oz; camera.position.x += ox; camera.position.z += oz }
       }
-    } else if (corridor && this.lookingUp && this.shownPitch > 0) this.lookUpBoom(corridor, distance, allowUnderwater)
-    else if (mode === CAMERA_MODE.stationary && !first && !reset) this.desired.copy(camera.position)
+    } else if (corridor && this.lookingUp && this.shownPitch > 0) {
+      this.lookUpBoom(corridor, distance, allowUnderwater)
+      // A slope may lift the boom, but must not lengthen it.
+      distance = this.pivot.distanceTo(this.desired)
+    } else if (mode === CAMERA_MODE.stationary && !first && !reset) this.desired.copy(camera.position)
     else this.desired.set(0, 0, distance).applyQuaternion(this.rotation).add(this.pivot)
     const armRadius = rigidCurve.value && (first || mode === CAMERA_MODE.orbit)
       ? chaseRadius(this.terrain.size) : Infinity
@@ -2742,8 +2745,7 @@ export class ChaseCamera implements System {
         camera.position.y = ground + Math.min(0.5, clearance)
       }
     } else if (corridor) {
-      const length = this.lookingUp ? this.pivot.distanceTo(this.desired) : distance
-      this.solveBoom(corridor, dt, skipHistory, length, radius, this.lookingUp || !autoFollow || this.elapsed - this.lastManual <= autoDelay, allowUnderwater)
+      this.solveBoom(corridor, dt, skipHistory, distance, radius, this.lookingUp || !autoFollow || this.elapsed - this.lastManual <= autoDelay, allowUnderwater)
     } else {
       camera.position.copy(constrainCamera(this.terrain, mode === CAMERA_MODE.roam ? camera.position : this.pivot, this.desired, clearance * (1 - close * 0.8), mode === CAMERA_MODE.roam ? 0 : from, this.constrained, subLava, allowUnderwater, mode === CAMERA_MODE.roam))
       if (mode !== CAMERA_MODE.roam) {
