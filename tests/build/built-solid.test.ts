@@ -6,7 +6,8 @@
  * or on a pad being moved out of it (the game moving a player who is somewhere a vehicle can be),
  * and a guest whose saved spot is now inside a wall, a column, a tower or a foundation being left
  * there, wedged in geometry with no way out. And a deck stacked on another one hanging in the air, or a column of it
- * standing where a ramp arrives.
+ * standing where a ramp arrives, in front of a door or in a pool. And a dome whose doorways point another way as soon
+ * as the piece beside it makes them one base.
  */
 import { beforeAll, describe, expect, it } from 'vitest'
 import { initPhysics, createWorld, type RAPIER } from '../../src/core/physics'
@@ -32,6 +33,13 @@ function built(...pieces: BuildPiece[]): RAPIER.Collider[] {
 }
 /** A vehicle standing on a floor at height `floor`. */
 const on = (colliders: RAPIER.Collider[], x: number, floor: number, z: number) => builtSolidAt(colliders, x, floor + REST, z, REST)
+
+/** No column within these bounds, so a vehicle can pass. */
+function free(colliders: RAPIER.Collider[], floor: number, xs: [number, number], zs: [number, number], what: string): void {
+  const met: string[] = []
+  for (let x = xs[0]; x <= xs[1]; x += 0.5) for (let z = zs[0]; z <= zs[1]; z += 0.5) if (on(colliders, x, floor, z)) met.push(`${x}, ${z}`)
+  expect(met, `in the way of ${what}`).toEqual([])
+}
 
 describe('what is solid in what a player built', () => {
   it('a hangar: its hall and its roof are places to be, its wall is not', () => {
@@ -71,6 +79,35 @@ describe('what is solid in what a player built', () => {
     }
     expect(on(reached, -r, floors[1], 0), 'where the ramp arrives').toBe(false)
     expect(on(reached, -r, floors[0], 0), 'under it').toBe(true)
+    // Two lanes side by side: the way in from the second is as free as from the first.
+    const second: BuildPiece = { ...ramp, id: 5, z: 9.6, x2: -8.5, z2: 9.6 }
+    free(built(...tower, ramp, second), floors[1], [-12, -7.5], [-3, 3], 'where the first of two ramps arrives')
+    free(built(...tower, ramp, second), floors[1], [-7.5, -3], [7, 9], 'where the second arrives')
+  })
+
+  it('a deck beside a hangar, a dome or a pool on one floor: its columns leave the doors and the water free', () => {
+    const court = piece(1, 'plaza', 0, 10, 0), floor = 10.25
+    free(built(court, piece(2, 'hangar', 0, floor, 0, 0), piece(3, 'terrace', 0, floor, 28, 0)), floor, [-4, 4], [16, 20], 'the hall')
+    free(built(court, piece(2, 'dome', 0, floor, 0, 0), piece(3, 'terrace', 0, floor, 25, 0)), floor, [-3, 3], [14, 17], 'the dome')
+    free(built(court, piece(2, 'pool', 0, floor, 0, 0), piece(3, 'terrace', 9, floor, 0, 0)), floor, [-1, 1], [3, 6], 'the pool')
+  })
+
+  it('a dome keeps the turn it was given when the piece beside it makes them one base', () => {
+    const dome = { ...piece(2, 'dome', 24, 0, 0), r: Math.PI / 4 }
+    const low = (...pieces: BuildPiece[]): string[] => {
+      const placed = new PlacementCache().placements(save(...pieces), { look: 0, ground })
+      expect(placed).toHaveLength(1)
+      const p = placed[0], at = buildSpaceBaseGeometry(p.plan!, 1, true, () => -p.y).meshes.glass.positions, cos = Math.cos(p.yaw), sin = Math.sin(p.yaw), out = new Set<string>()
+      for (let i = 0; i < at.length; i += 3) {
+        if (at[i + 1] + p.y > 4) continue
+        const x = p.x + at[i] * cos + at[i + 2] * sin - dome.x, z = p.z - at[i] * sin + at[i + 2] * cos - dome.z
+        out.add(`${Math.round(x * 10) / 10 + 0}, ${Math.round(z * 10) / 10 + 0}`)
+      }
+      return [...out].sort()
+    }
+    const alone = low(dome)
+    expect(alone.length).toBeGreaterThan(4)
+    expect(low(piece(1, 'pad', 0, 0, 0), dome)).toEqual(alone)
   })
 
   it('a pad on a foundation: on it is a place to be, the ground it buried is not', () => {

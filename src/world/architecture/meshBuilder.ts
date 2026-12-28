@@ -162,6 +162,8 @@ class MeshCollector {
   collectFaces = true
   roadDepth = 0
   elevatedFloor = false
+  /** While set, everything is turned about this upright line: for the shapes that know no turn of their own. */
+  turnedAbout?: { readonly x: number; readonly z: number; readonly cos: number; readonly sin: number }
 
   deferSupport(emit: () => void): void {
     this.supports.push({ owner: this.clearance.owner, emit })
@@ -403,6 +405,13 @@ class MeshCollector {
   ): void {
     // A quad with a held (shared) corner is one triangle; skip the empty one.
     if (a === b || b === c || a === c) return
+    const about = this.turnedAbout
+    if (about) {
+      const { x, z, cos, sin } = about
+      const turn = (p: V3, ox: number, oz: number): V3 => [ox + (p[0] - ox) * cos + (p[2] - oz) * sin, p[1], oz - (p[0] - ox) * sin + (p[2] - oz) * cos]
+      a = turn(a, x, z); b = turn(b, x, z); c = turn(c, x, z)
+      if (normals) normals = [turn(normals[0], 0, 0), turn(normals[1], 0, 0), turn(normals[2], 0, 0)]
+    }
     if (this.routeSurface && collide && (role === 'deck' || role === 'glass') && !this.clearanceOnly
       && (b[2] - a[2]) * (c[0] - a[0]) > (b[0] - a[0]) * (c[2] - a[2])) {
       this.guards.addSurface(this.clearance.owner, a, b, c)
@@ -739,6 +748,34 @@ function floorsIn(primitives: readonly ArchPrimitive[]): FloorUnder {
       floor = top
     }
     return floor
+  }
+}
+
+type Circle = readonly [x: number, z: number, radius: number, bottom: number, top: number]
+
+/** Where a column would be in the way: in front of a door, in a pool, and where a ramp or a bridge arrives. */
+function* keptFree(p: ArchPrimitive): Generator<Circle> {
+  switch (p.kind) {
+    case 'ramp':
+    case 'skybridge': {
+      const ends = p.kind === 'skybridge' ? [p.from, p.to] : [...(p.groundEntry ? [] : [p.points[0]]), p.points[p.points.length - 1]]
+      for (const [x, y, z] of ends) yield [x, z, p.halfWidth + 1, y + 0.3, y + LEVIATHAN_MIN_CEILING]
+      return
+    }
+    case 'room':
+    case 'dome':
+    case 'onion-dome': {
+      const half = p.portalHalfWidth ?? 0, high = p.portalHeight ?? 0
+      if (half <= 0 || high <= 0 || p.kind === 'dome' && p.biosphere) return
+      const out = p.kind === 'room' ? p.length * 0.5 : p.radius, yaw = p.yaw ?? 0
+      const sides = p.kind !== 'room' && (p.portalAxes ?? 4) === 4 ? 4 : 2
+      for (let i = 0; i < sides; i++) {
+        const a = yaw + i * Math.PI * 2 / sides
+        yield [p.x + Math.sin(a) * out, p.z + Math.cos(a) * out, half + 1, p.y, p.y + high]
+      }
+      return
+    }
+    case 'oasis-pool': yield [p.x, p.z, p.radius, p.y, p.y + 1]
   }
 }
 
@@ -2309,11 +2346,7 @@ function* emitBasePrimitives(
     ? fuseDecks(plan.primitives.filter((p): p is DeckSpec => p.kind === 'deck'), d => deckSideCount(d, lod), d => d.radius + DECK_RIM_OFFSET)
     : null
   const floorUnder = plan.fuseDecks ? floorsIn(plan.primitives) : undefined
-  // A column on a floor leaves the way free where a ramp or a bridge arrives on it.
-  if (collectFaces && floorUnder) for (const p of plan.primitives) {
-    const ends = p.kind === 'ramp' ? [p.groundEntry ? undefined : p.points[0], p.points[p.points.length - 1]] : p.kind === 'skybridge' ? [p.from, p.to] : []
-    for (const end of ends) if (end && 'halfWidth' in p) m.clearance.reserve(end[0], end[2], p.halfWidth + 1, end[1] + 0.3, end[1] + LEVIATHAN_MIN_CEILING)
-  }
+  if (collectFaces && floorUnder) for (const p of plan.primitives) for (const circle of keptFree(p)) m.clearance.keepFree(...circle)
   for (const [index, prim] of plan.primitives.entries()) {
     yield
     m.clearance.owner = index
@@ -2323,6 +2356,8 @@ function* emitBasePrimitives(
     m.roadDepth = prim.kind === 'room' ? 0.7 : 'thickness' in prim ? prim.thickness : 0
     m.elevatedFloor = prim.kind === 'girih-rosette' && prim.orientation === 'horizontal' ||
       prim.kind === 'oasis-pool' || prim.kind === 'room'
+    m.turnedAbout = (prim.kind === 'dome' || prim.kind === 'spire' || prim.kind === 'minaret' || prim.kind === 'oasis-pool') && prim.yaw
+      ? { x: prim.x, z: prim.z, cos: Math.cos(prim.yaw), sin: Math.sin(prim.yaw) } : undefined
     if (collectFaces && prim.kind === 'ramp' && !prim.openTip) addGroundApproach(m.clearance, prim, localGroundY)
     switch (prim.kind) {
       case 'plinth': emitPlinth(m, prim, lod, localGroundY); break
@@ -2344,6 +2379,7 @@ function* emitBasePrimitives(
       case 'shard': m.volcanicGlass(() => emitShard(m, prim, lod, localGroundY)); break
     }
   }
+  m.turnedAbout = undefined
 }
 
 /** Above 0 is weathered (spaceBaseFinish.ts). Volcanic glass is below it: nothing settles on it. */

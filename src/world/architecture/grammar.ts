@@ -377,6 +377,8 @@ export interface DomeSpec {
   readonly x: number
   readonly y: number
   readonly z: number
+  /** Turn about its own middle (radians), as a player may turn it. */
+  readonly yaw?: number
   readonly radius: number
   /** Geodesic icosahedral frequency (1, 2, or 3). Higher gives finer Buckminster triangles. */
   readonly subdivisions: 1 | 2 | 3
@@ -401,6 +403,8 @@ export interface SpireSpec {
   readonly x: number
   readonly y: number
   readonly z: number
+  /** Turn about its own middle (radians), as a player may turn it. */
+  readonly yaw?: number
   readonly baseRadius: number
   readonly height: number
   readonly fins: number
@@ -509,6 +513,8 @@ export interface MinaretSpireSpec {
   readonly x: number
   readonly y: number
   readonly z: number
+  /** Turn about its own middle (radians), as a player may turn it. */
+  readonly yaw?: number
   readonly baseRadius: number
   readonly height: number
   readonly flutes: number
@@ -537,6 +543,8 @@ export interface OasisPoolSpec {
   readonly x: number
   readonly y: number
   readonly z: number
+  /** Turn about its own middle (radians), as a player may turn it. */
+  readonly yaw?: number
   readonly radius: number
   readonly sides: 8 | 12
   readonly fountain?: boolean

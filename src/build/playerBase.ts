@@ -614,9 +614,7 @@ function movePrimitive(p: ArchPrimitive, dx: number, dy: number, dz: number, yaw
     case 'skybridge': return { ...p, from: point(p.from), to: point(p.to) }
     default: {
       const [x, y, z] = point([p.x, p.y, p.z])
-      return 'yaw' in p || p.kind === 'deck' || p.kind === 'plinth' || p.kind === 'onion-dome' || p.kind === 'girih-rosette'
-        ? { ...p, x, y, z, yaw: ((p as { yaw?: number }).yaw ?? 0) + yaw } as ArchPrimitive
-        : { ...p, x, y, z } as ArchPrimitive
+      return { ...p, x, y, z, yaw: ((p as { yaw?: number }).yaw ?? 0) + yaw } as ArchPrimitive
     }
   }
 }

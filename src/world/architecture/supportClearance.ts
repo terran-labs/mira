@@ -79,6 +79,11 @@ export class SupportClearance {
     return true
   }
 
+  /** Nothing may stand in this circle from here on, however close to it something else is already kept free. */
+  keepFree(x: number, z: number, radius: number, bottom: number, top: number): void {
+    this.supports.push({ x, z, radius, bottom, top })
+  }
+
   isClear(x: number, z: number, radius: number, bottom: number, top: number, standing = false): boolean {
     const reach = radius + 0.3
     for (const face of this.faces) {
