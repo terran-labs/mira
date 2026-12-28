@@ -8,6 +8,11 @@ import { color, joint, mix, scenery, Sculpt, sides, smooth, type Coat } from '..
 import { fixed, strand } from '../../worldFauna/skin'
 import { dark, eyes, leg, milk, onSand, paw, skeleton, socket, V } from '../models/skeleton'
 import type { Pose } from './motion'
+import { PoseFade } from '../../fade'
+import type { Handling } from './surf'
+import { boardPose } from './boardPose'
+import { placeOf } from '../../chain'
+import { ease } from './motion'
 
 import type { Resident } from './company'
 
@@ -27,14 +32,18 @@ export function scales(mobile: boolean) {
   const cell = fract(vec2(grid.x.add(grid.y.floor().mul(.5)),grid.y)).sub(.5)
   const enamel = smoothstep(.21,.47,cell.length()).oneMinus()
     .mul(smoothstep(.18,.65,grid.fwidth().length()).oneMinus())
-  const edge = normalView.dot(positionViewDirection).abs().oneMinus().pow(3)
-  fur.colorNode = vec3(.88).add(enamel.mul(.24)).add(vec3(.02,.32,.45).mul(edge))
+  const angle = normalView.dot(positionViewDirection).abs()
+  const edge = angle.oneMinus().pow(3)
+  fur.colorNode = vec3(.88).add(enamel.mul(.24)).add(vec3(.02,.32,.45).mul(edge).mul(nightVisNode.oneMinus()))
   fur.roughnessNode = enamel.mul(-.23).add(.61)
-  fur.emissiveNode = vec3(.008,.085,.065).mul(edge).mul(nightVisNode)
+  // A thin self-lit edge breaks into dots below a pixel. Spread the faint
+  // night reflection over the flank and drop it on unresolved scales.
+  const resolved = smoothstep(.12,.45,angle.fwidth()).oneMinus()
+  fur.emissiveNode = vec3(.0025,.009,.007).mul(angle.oneMinus()).mul(resolved).mul(nightVisNode)
   return { fur,polished,dispose() { fur.dispose(); polished.dispose() } }
 }
 
-export function basilisk(root: T.Group) {
+export function basilisk(root: T.Group, rider=false) {
   const frame = skeleton(root), hip = joint(frame,'hips',0,7)
   const ribs = joint(hip,'ribs',10), neck = joint(ribs,'neck',10,1)
   const head = joint(neck,'head',5,2), jaw = joint(head,'pebble grip',10.9,-1.55)
@@ -105,27 +114,59 @@ export function basilisk(root: T.Group) {
     body.finish()
     blink = eyes(coat,frame,head,3.28,1,4,1.69,color(0xffab22))
   }
-  function pose(p: Pose) {
+  const fade=rider ? new PoseFade([hip,ribs,neck,head,...tail],[hip.position]) : undefined
+  const contact=rider ? boardPose(root,frame,head) : undefined
+  const shoulder=V()
+  function pose(p: Pose, handling?:Handling, t=0) {
     onSand(frame,p)
-    const { phase, run, rise, pitch, bob, glance, tilt, joy } = p
+    const {hold=0,ride=0,turn=0,grip=0,seated=0}=handling??{}
+    fade?.begin(t,ride ? 'carve' : grip ? 'lift' : 'ground')
+    const { phase, bob, tilt, joy } = p
+    const up=ease(hold/.54), lean=Math.max(-1,Math.min(1,turn))
+    const run=p.run*(1-ride),rise=p.rise+(1-p.rise)*up
+    const crouch=grip*(1-up)*(1-ride)
+    const pitch=p.pitch+(1.2-p.pitch)*up+(.89-p.pitch-.12*Math.abs(lean))*ride+.77*crouch+.29*seated
+    const glance=p.glance+ride*(1.2-.19*lean)
     const swing = Math.sin(phase)*run
-    hip.position.y = (6+9*rise)+bob+run*1.13*Math.abs(swing)
-    hip.rotation.set(p.lean,.19*swing,pitch,'YZX')
-    ribs.rotation.y = -.32*swing+.15*glance
-    neck.rotation.set(tilt*.32,.27*glance,-pitch*.48,'YZX')
-    head.rotation.set(tilt,.58*glance+.12*swing,.08-pitch*.48+.04*bob,'YZX')
+    hip.position.y = (6+9*rise)+bob+run*1.13*Math.abs(swing)+ride*(9.3-2.9*Math.abs(lean))+1.9*crouch-8.1*seated
+    const scoop=up*(1-ease((hold-.47)/.25))
+    hip.rotation.set(p.lean+.37*lean+.32*scoop+.2*crouch,.19*swing*(1-up)-.17*lean,pitch,handling ? 'YXZ' : 'YZX')
+    ribs.rotation.y = -.32*swing*(1-up)+.15*glance
+    neck.rotation.set(tilt*.32-.42*scoop,.27*glance,-pitch*.48-.71*up-.44*scoop,'YZX')
+    head.rotation.set(tilt-.21*lean,.58*glance+.12*swing*(1-up),.08-pitch*.48+.04*bob+.9*up+.44*scoop,'YZX')
     blink(Math.max(0,1-Math.abs(p.blink)*17))
     for (const [i,b] of tail.entries()) {
       b.rotation.z = i ? (i===2 ? -.047 : 0) : -pitch+(.11-run*.09)*(1-rise)-.1*rise
       b.rotation.y = (.065+.21*run+.19*joy)*(Math.sin(phase-i*.86)*run+Math.sin(p.restPhase-i*.86)*(1-run))
     }
+    fade?.carry()
+    if (contact && handling?.board) contact.fit(p,handling,handling.board)
+    if (contact && ride) contact.balance(hip,tail,ride,lean)
     for (const l of legs) {
       const legPhase = l.side*(l.fore ? -1 : 1)
       const lift = (1-legPhase*Math.cos(phase))*.5*run
       const step = -legPhase*swing
-      if (l.fore) l.plant((l.foot.x+step*5)*(1-rise)+(16+step*3)*rise,
-        lift*5+26*rise,l.foot.z*(1-rise)+8*l.side*rise,-lift*.51*(1-rise)-.84*rise,0,.92+.08*rise)
-      else l.plant(l.foot.x+step*10,lift*(5+8*rise),l.foot.z,-lift*.51,0,.92)
+      if (l.fore) {
+        const x=(l.foot.x+step*5)*(1-rise)+(16+step*3)*rise
+        const y=lift*5+26*rise
+        const z=l.foot.z*(1-rise)+8*l.side*rise
+        const wrist=-lift*.51*(1-rise)-.84*rise
+        if (grip && contact && handling?.board) {
+          contact.grasp(l,x,y,z,wrist,grip)
+        } else if (ride) {
+          // From the posed shoulder, so the lower arm still reaches
+          // out over the rail while the upper arm lifts into the turn.
+          placeOf(l.arm,frame,shoulder)
+          const reach=l.side*(10.9-5*seated), lift=lean*l.side
+          l.plant(x+(shoulder.x+1.2-l.side*2+5*seated-x)*ride,
+            y+(shoulder.y+.6+4.4*lift-7*seated-y)*ride,z+(shoulder.z+reach-z)*ride,
+            wrist+(.25*lift-wrist)*ride,-1.44*l.side*ride,.52,1)
+        } else l.plant(x,y,z,wrist,0,.92+.08*rise)
+      } else {
+        const x=l.foot.x+step*10
+        if (ride && contact) contact.stand(l,x,l.foot.z,ride,seated)
+        else l.plant(x,lift*(5+8*rise),l.foot.z,-lift*.51,0,.92)
+      }
     }
   }
   return { pose,jaw,frame,sculpt }

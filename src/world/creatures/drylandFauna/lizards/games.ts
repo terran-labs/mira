@@ -1,7 +1,7 @@
 import { CREATURE_SOUND_CLATTER, CREATURE_SOUND_GIGGLE } from '../../../creatureSounds'
 import { hash2 } from '../../../terrain/noise'
 import { bowling } from './bowling'
-import { boardAt, boardPlayer, gridSeconds, matchbook } from './board'
+import { boardAt, boardPlayer, gridSeconds, matchbook, turnSeconds } from './board'
 import { outing, residents, sunning, type Activity } from './company'
 import { shoulders, type Site } from './habitat'
 import { angleDiff, clamp, ease, lap, sit, track, walk, type Move } from './motion'
@@ -83,16 +83,20 @@ function race(time:number,rank:number,creativity:number,reverse:boolean) {
   return m
 }
 
-function bask(seat:Move,t:number,i:number) {
-  return {...seat,tilt:.12*Math.sin(t*1.4+i),look:.38*Math.sin(t*.9+i*2),nod:.27*Math.sin(t*2.3+i)}
+/** Sunning from its first second to its last. Every walk starts and ends in the plain seat, so ease in and out of it. */
+function bask(seat:Move,t:number,i:number,from=-Infinity,to=Infinity) {
+  const k=within(t,from,to,.6)
+  return {...seat,tilt:k*.12*Math.sin(t*1.4+i),look:k*.38*Math.sin(t*.9+i*2),nod:k*.27*Math.sin(t*2.3+i)}
 }
+/** 1 between two moments, 0 outside, with `soft` seconds to rise and to fall. */
+export const within=(t:number,from:number,to:number,soft:number)=>ease(Math.min(t-from,to-t)/soft)
 
 function run(s:Schedule,slot:number,leg:number,i:number) {
   const {cast,seats,reverse}=s.choice(slot)
   const rank=cast.indexOf(i),a=seats[i],b=s.choice(slot+1).seats[i],self=s.pack[i]
   if (rank<0) {
     const start=6+6*self.patience
-    return leg<start ? bask(a,leg,i) : walk(a,b,leg-start,7)
+    return leg<start ? bask(a,leg,i,0,start) : walk(a,b,leg-start,7)
   }
   const start=4.35+rank*.91, time=leg-start
   const m=race(time,rank,self.creativity,reverse)
@@ -110,7 +114,7 @@ function bowlPlayer(time:number,player:number) {
     m.u-=wind*.16
     m.nod=wind
     m.tilt=-wind*.24
-  } else m.look=.26*Math.sin(time*2)
+  } else m.look=.26*Math.sin(time*2)*within(time%5,0,5,.4)
   return m
 }
 
@@ -146,12 +150,17 @@ export function play(s:Schedule,seconds:number) {
     : game==='toss' ? !miss && flight>1.81 && flight<2.6
     : game==='grid' ? board.done && !!book.result && board.active===book.turns.length
     : activity==='run' && leg>17.3 && leg<18.2
+  // The cheer rises and dies down inside those moments. The sound needs only to know that there is one.
+  const cheer=!joy ? 0 : game==='bowling' ? within(bowl,Math.max(1.96,1.22+pins[0].hit),3.08,.25)
+    : game==='toss' ? within(flight,1.81,2.6,.25) : game==='grid' ? within(board.step,0,turnSeconds,.25)
+    : within(leg,17.3,18.2,.25)
   const sound=game==='bowling' && pins[0].hit>=0 && rollTime-pins[0].hit<.18 ? CREATURE_SOUND_CLATTER
     : joy ? CREATURE_SOUND_GIGGLE : 0
 
   function playerAt(i:number,which:number,at:number) {
     const choice=s.choice(which),rank=choice.cast.indexOf(i)
-    if (rank<0) return bask(choice.seats[i],at,i)
+    // Whoever sits out the board game is off on an outing of its own.
+    if (rank<0) return choice.activity==='grid' ? choice.seats[i] : bask(choice.seats[i],at,i)
     if (choice.activity==='bowling') return bowlPlayer(at-courtStart,rank)
     if (choice.activity==='toss') return thrower(at-tossStart,rank)
     return boardPlayer(book,at-gridStart,rank,s.pack[i].coat.size)
@@ -169,15 +178,15 @@ export function play(s:Schedule,seconds:number) {
         // The rest have their own outing while the two play.
         const other=s.choice(slot+1).seats[i], clock=t-begin
         m=clock<8 ? walk(seats[i],other,clock,8) : clock<gridSeconds-8
-          ? bask(other,t,i) : walk(other,seats[i],clock-gridSeconds+8,8)
+          ? bask(other,clock,i,8,gridSeconds-8) : walk(other,seats[i],clock-gridSeconds+8,8)
       } else m=playerAt(i,slot,t)
     }
     // Seats are cached. Never let a visitor, a strike or a step aside
     // change the next sampling of this plan.
     const result={...m}
-    if (joy && cast.includes(i)) {
-      result.joy=1
-      result.nod=.4+.38*Math.cos(t*12+i)
+    if (cheer && cast.includes(i)) {
+      result.joy=cheer
+      result.nod+=(.4+.38*Math.cos(t*12+i)-result.nod)*cheer
     }
     return result
   })

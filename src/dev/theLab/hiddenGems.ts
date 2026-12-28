@@ -14,6 +14,7 @@ const visits = {
   cyber: ['Cybertruck on Mars', 'Fire the cold-gas thrusters on a Martian plain.'],
   'dust-skimmer': ['Dust Skimmers', 'Watch three skimmers bank over the red sand of Mars.'],
   'rust-tumbler': ['Rust Tumblers', 'Follow five tumblers as they curl up and roll across Mars.'],
+  'lizard-surf': ['Leaf Surfers', 'Watch Desert lizards ride fallen leaves down the sand.'],
   yeti: ['The Yeti Family', 'Visit the family at their camp on Glacial.'],
   bigfoot: ['Bigfoot', 'Track down Alpine’s elusive forest giant.'],
   elk: ['Elk Herd', 'Watch the calves follow their mother across an Alpine meadow.'],

@@ -143,7 +143,7 @@ export function basaltTortoise(ctx: Coat, root: THREE.Group, variant = 0) {
   }
   face.finish()
   gloss.finish()
-  const goal = {at:point(0),turn:new THREE.Quaternion(),pole:point(0)}
+  const goal = {at:point(0),turn:new THREE.Quaternion(),pole:point(0),walk:1}
   const pad = point(0), fold = new THREE.Quaternion(), up = point(0,1), across = point(0,0,1)
   shell.userData.volcanicLight = .21
   return {rig,nose,eyes,shellLength:1.68,
@@ -192,6 +192,7 @@ export function basaltTortoise(ctx: Coat, root: THREE.Group, variant = 0) {
           goal.turn.multiply(fold.setFromAxisAngle(up,side*(fore ? 1.26 : -.41)*foldIn))
         }
         goal.pole.set(fore ? -1 : 1,0,side*foldIn)
+        goal.walk = 1-foldIn // it takes over from the stride, and its bones would spin as it does
         solveLimb(leg,root,spec,goal)
       }
 
