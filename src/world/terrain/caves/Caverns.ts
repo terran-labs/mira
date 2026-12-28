@@ -30,9 +30,9 @@ import { wrapDelta } from '../../../../shared/wrap'
 import type { TerrainMaterial } from '../material'
 import type { HeightSampler } from '../sampler'
 import { worldSpringCaveGlow } from '../springCaveLayout'
-import { smoothstep } from '../noise'
+import { perlin, smoothstep } from '../noise'
 import { shapeYetiVault } from './yetiVault'
-import { type CavernPlacement, floorAt, isVolcanoChamber, toLocal } from './cavernShape'
+import { type CavernPlacement, floorAt, isVolcanoChamber, samplePatch, toLocal } from './cavernShape'
 import { terrainNormalAt } from './realHoles'
 import { isSubmergedCavern } from './seaCaveLayout'
 import { type CavernVolume, type CavernVolumeStepper, buildCavernVolume, cavernVolumeSteps, createCavernVolumeStepper, nearestCavern, nearVoxel } from './cavernVolume'
@@ -424,6 +424,12 @@ const MOUTH_FLOOR = 1.5
  * in is reckoned from the hill's height over the floor, the root of twice that: a hill rises over its mouth ever steeper.
  */
 const BANK_TILT = 0.6, BANK_REACH = 5
+/**
+ * How far from the cave's own stone a lip of sand turns down to it, metres, and by how much that wanders. The ground is
+ * painted by its slope and Tropic's lies just under the slope at which sand turns to rock, so the mesh's own first lean,
+ * one terrain cell at a time, drew a row of white teeth over its flooded cave (#1383).
+ */
+const LIP_TURN = 4, LIP_WANDER = 0.45
 
 /**
  * Split the rock mesh along a smooth per-vertex iso-contour (`outerScore == OUTER_ROCK_ISO`)
@@ -640,6 +646,26 @@ function* buildSplitRockGeometries(
   const cover = wrap ? new Float32Array(oCount) : undefined
   const oLight = wrap ? new Float32Array(oCount) : undefined
   const hillNormal = [0, 1, 0]
+  // The lip's two edges: `rim`, where the cave's stone begins, and `hem`, the cells' outline where the hill goes on.
+  const rim: number[] = [], hem: number[] = []
+  const ground = placement.ground, step = sampler.data.cell, half = sampler.data.size / 2
+  const hillAt = (x: number, z: number): number => samplePatch(ground, ground.heights, step, half, x, z, false)
+  if (stoneWall && look === LOOK_ARCHIPELAGO) {
+    const used = new Map<number, number>()
+    for (let t = 0; t < outer.length; t += 3) for (let k = 0; k < 3; k++) {
+      const a = outer[t + k], b = outer[t + (k + 1) % 3], key = Math.min(a, b) * 0x100000 + Math.max(a, b)
+      used.set(key, (used.get(key) ?? 0) + 1)
+    }
+    yield
+    const seen = new Set<number>()
+    for (const [key, n] of used) if (n === 1) for (const vi of [Math.floor(key / 0x100000), key % 0x100000]) {
+      if (seen.has(vi)) continue
+      seen.add(vi)
+      if (vi >= baseCount) rim.push(vi * 3)
+      else if (Math.abs(hillAt(positions[vi * 3] + wx, positions[vi * 3 + 2] + wz) - positions[vi * 3 + 1]) < 0.5) hem.push(vi * 3)
+    }
+    yield
+  }
   for (let i = 0; i < oCount; i++) {
     if (i % MESH_BATCH === 0) yield
     const vi = order[i], vi3 = vi * 3, i3 = i * 3
@@ -650,6 +676,26 @@ function* buildSplitRockGeometries(
     oAo[i] = aoF[vi]
     if (cover) cover[i] = vi >= baseCount ? 1 : 1 - smoothstep(OUTER_ROCK_ISO, 2 * OUTER_ROCK_ISO, outerScore[vi])
     if (oLight) oLight[i] = lightF[vi]
+    if (rim.length && vi < baseCount) {
+      const x = oPos[i3], y = oPos[i3 + 1], z = oPos[i3 + 2]
+      let toRim = Infinity, toHem = Infinity, nx = 0, ny = 0, nz = 0
+      for (const e of rim) {
+        const d = Math.hypot(x - positions[e], y - positions[e + 1], z - positions[e + 2]), w = 1 / (d * d * d + 0.05)
+        toRim = Math.min(toRim, d); nx += normals[e] * w; ny += normals[e + 1] * w; nz += normals[e + 2] * w
+      }
+      for (const e of hem) toHem = Math.min(toHem, Math.hypot(x - positions[e], y - positions[e + 1], z - positions[e + 2]))
+      // From the hill's slope to the rim's by the distance from the rim, never by the mesh's own corners, and all of the
+      // hill's where the hill goes on. The border of sand and rock then lies where the noise puts it, as on the open hill.
+      const reach = Math.min(toRim + toHem, LIP_TURN * (1 + LIP_WANDER * perlin((x + wx) * 0.19, (z + wz) * 0.19, 1383)))
+      const turn = reach > 0 ? Math.max(0, 1 - toRim / reach) ** 2 : 1, hillY = hillAt(x + wx, z + wz)
+      const sx = (hillAt(x + wx - step, z + wz) - hillAt(x + wx + step, z + wz)) / (2 * step)
+      const sz = (hillAt(x + wx, z + wz - step) - hillAt(x + wx, z + wz + step)) / (2 * step)
+      // Further under the hill, on a mouth's floor or a cheek, the surface is its own.
+      const own = smoothstep(0.75, 2.5, hillY - y), up = Math.hypot(sx, 1, sz), rl = Math.hypot(nx, ny, nz) || 1
+      for (const [k, h, r] of [[0, sx, nx], [1, 1, ny], [2, sz, nz]]) oNor[i3 + k] = (h / up * (1 - turn) + r / rl * turn) * (1 - own) + oNor[i3 + k] * own
+      const l = Math.hypot(oNor[i3], oNor[i3 + 1], oNor[i3 + 2]) || 1
+      oNor[i3] /= l; oNor[i3 + 1] /= l; oNor[i3 + 2] /= l
+    }
     // The floor of a land cave's mouth crosses the hill's own ground in front of it. In the open the two are one
     // surface and take one light: the hill's daylight, down to 1.5 m under the hill, and the hill's slope. The ground is
     // painted by its slope, so the floor's own comes in slowly behind the crossing: half a metre down it is a gentle
