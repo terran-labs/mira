@@ -16,14 +16,13 @@
  *    wider angle than blue. At grazing angles the horizon takes on the water's colour and the
  *    light fades into the mirror before the Fresnel curve can draw a hard contour on each wave.
  *  - Inside, the sky is seen along the refracted ray: zenith blue overhead, the sun where the
- *    refracted ray finds it. The captured sky
- *    (the scene copy, with its clouds) shows through in the middle of the window, where it lies.
+ *    refracted ray finds it. The captured sky and clouds show through the middle of the window.
  *  - Outside is total internal reflection of the water below: bright where the reflected ray runs
  *    level through the lit water, dark where it looks down. The ripples turn it into ribbons.
  *
  * No texture is sampled. Everything here runs only for underside pixels (faceDirection < 0).
  */
-import { Fn, cos, dot, float, max, mix, pow, sin, smoothstep, sqrt, vec3, vec4, wgslFn } from 'three/tsl'
+import { Fn, cos, dot, float, max, mix, pow, sin, smoothstep, sqrt, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { compact, enableF16, useShaderF16 } from '../../core/shaderF16'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -89,20 +88,22 @@ export interface UndersideInputs {
 
 /** Both tiers resolve the window in full precision before doing any colour math in half. */
 function snellWindow(o: UndersideInputs) {
-  const cosI = dot(o.lookUp, o.normal).toVar()
-  const edge = max(o.pixelCos, o.minEdge).toVar()
-  const critical = vec3(DISPERSION_COS.red, 0, DISPERSION_COS.blue).add(o.critCos).toVar()
+  const cosI = dot(o.lookUp, o.normal).toConst()
+  const edge = max(o.pixelCos, o.minEdge).toConst()
+  const critical = vec3(DISPERSION_COS.red, 0, DISPERSION_COS.blue).add(o.critCos).toConst()
   const win = smoothstep(critical.sub(edge), critical.add(edge), vec3(cosI))
   const n = WATER_IOR
-  const cosT2 = cosI.mul(cosI).mul(n * n).add(1 - n * n).max(0).toVar()
-  const cosT = sqrt(cosT2).toVar()
-  const rs = cosI.mul(n).sub(cosT).div(cosI.mul(n).add(cosT).max(1e-5))
-  const rp = cosT.mul(n).sub(cosI).div(cosT.mul(n).add(cosI).max(1e-5))
-  const fresnel = rs.mul(rs).add(rp.mul(rp)).mul(0.5).min(1)
+  const cosT2 = cosI.mul(cosI).mul(n * n).add(1 - n * n).max(0).toConst()
+  const cosT = sqrt(cosT2).toConst()
+  // Pack the two polarisations together. The s and p terms swap the cosines.
+  const scaled = vec2(cosI, cosT).mul(n).toConst()
+  const opposite = vec2(cosT, cosI).toConst()
+  const r = scaled.sub(opposite).div(scaled.add(opposite).max(1e-5)).toConst()
+  const fresnel = dot(r, r).mul(0.5).min(1)
   // The wave mask is already half open at the critical angle. Fresnel alone then rises
   // like sqrt(cosT2). Fade grazing light in cosT2 so even the slope starts at zero (#1466).
   const grazing = smoothstep(0, 0.25, cosT2)
-  const transmit = win.mul(float(1).sub(fresnel).mul(grazing)).toVar()
+  const transmit = win.mul(float(1).sub(fresnel).mul(grazing)).toConst()
   return { cosI, cosT, transmit }
 }
 

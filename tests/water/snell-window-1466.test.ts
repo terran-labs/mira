@@ -2,7 +2,7 @@ import { float, vec3 } from 'three/tsl'
 import { expect, it } from 'vitest'
 import { waterUnderTirAngle, waterUnderWindowSoftness } from '../../src/world/water/params'
 import { undersideShade, WATER_IOR } from '../../src/world/water/underside'
-import { runShader } from '../lib/shaderSum'
+import { sumOf } from '../lib/shaderSum'
 
 const halfBuilder = {
   enableShaderF16() {}, enableDirective() {},
@@ -19,9 +19,10 @@ function transmission(cosI: number) {
     critCos: float(Math.cos(critical)), minEdge: float(edge), pixelCos: float(0),
     sunDir: vec3(0, 1, 0), sunCol: vec3(0), shallow: vec3(0), deep: vec3(0), dayLight: float(1),
   })
-  const [, , , through] = runShader(() => shade)
-  // Evaluate the actual full precision input to the WGSL half colour mix.
-  const [, green] = runShader(() => shade.shaderNode.jsFunc([], halfBuilder).getParameters().transmit)
+  const [, , , through] = sumOf(shade)
+  // Stop at the actual transmission input. The colour mix itself is native WGSL.
+  const half = shade.shaderNode.jsFunc([], halfBuilder)
+  const [, green] = sumOf(half.getParameters().transmit)
   expect(green).toBeCloseTo(through, 6)
   return through
 }
