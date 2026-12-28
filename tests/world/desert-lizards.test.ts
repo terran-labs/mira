@@ -192,6 +192,47 @@ describe('Desert lizards',()=>{
     } finally { setDayClock(()=>Date.now()/1000) }
   })
 
+  it('walks to the holds and climbs when the sky slider jumps from noon to night in view',()=>{
+    const data=sharedTerrain(558900,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
+    const sampler=new HeightSampler(data),{stillWater}=faunaGround(sampler,0)
+    const scene=new T.Scene(),camera=new T.PerspectiveCamera()
+    const entry={scene,camera,worldInView:true}
+    let clock=period*4+122
+    setDayClock(()=>clock)
+    const system=drain(LIZARDS.create({data,sampler,stillWater,liquidHeightAt:stillWater,game:entry as unknown as Game}))
+    try {
+      const homes=scene.getObjectByName('Desert Lizards')!.userData.fauna.groups
+      expect(homes).toHaveLength(2)
+      for(const {site,animals,games} of homes) {
+        camera.position.set(site.x,site.y+2,site.z)
+        sunTimeOfDay.value=12
+        clock=(Math.floor(clock/period)+1)*period+122
+        system.update(clock)
+        const last=animals.map(({root}:{root:T.Group})=>root.position.clone())
+        const climbed=new Set<number>()
+        let biggest=0
+        sunTimeOfDay.value=22
+        for(let frame=1;frame<=30*24;frame++) {
+          system.update(clock+=1/30)
+          for (const {root,self,drawn} of animals) {
+            if (!root.visible) throw Error('Lost a sleeper during the climb')
+            const prev=last[self.id]
+            biggest=Math.max(biggest,prev.distanceTo(root.position))
+            prev.copy(root.position)
+            if(drawn.stage==='climb') climbed.add(self.id)
+          }
+        }
+        console.info('Bedtime on deck',site.slot,'largest step at 30 Hz',biggest,'climbers',climbed.size)
+        expect(biggest).toBeLessThanOrEqual(topSpeed/30+.001)
+        expect(climbed.size).toBe(4)
+        for(const {self,root} of animals) {
+          const bed=games.rock.beds[self.id], {x,z}=world(site,bed.u,bed.v)
+          expect(root.position.distanceTo(new T.Vector3(x,site.y+bed.h-bed.sag,z))).toBeLessThan(.05)
+        }
+      }
+    } finally {system.dispose();setDayClock(()=>Date.now()/1000)}
+  })
+
   it('warms distant homes after entry and brings their rock and colliders in together',async()=>{
     await initPhysics()
     const data=sharedTerrain(558900,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))

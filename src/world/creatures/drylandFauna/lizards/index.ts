@@ -28,7 +28,7 @@ import { type court, courtSteps, courtMaterials, courtStandIns } from './court'
 import { rack } from './bowling'
 import { sunDayEpoch, sunTimeOfDay } from '../../../sky/skyParams'
 import { surfGuide, type Resident } from './company'
-import { backHome, chaseSeconds, circuitStart, courtStart, extraRun, leaveEarly, period,
+import { backHome, bedtime, chaseSeconds, circuitStart, courtStart, extraRun, leaveEarly, period,
   play, restStart, rideEnd, runStart, schedule, surfHour, within, type Match } from './games'
 import { lacks, sameSpot, settled, settleSteps, stillThere, type Settled } from './settled'
 import { paddleBed } from './paddles'
@@ -245,7 +245,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       const p={...newPose(),x:site.x,y:site.y,z:site.z}
       root.visible=false
       root.userData.onLegs=true
-      return { root,rig,p,self,bounds:bounds[i],drawn:undefined as Move|undefined }
+      return { root,rig,p,self,bounds:bounds[i],drawn:undefined as Move|undefined,bedtime:bedtime(games,i) }
     })
     // Each family has shapes of its own, by its number: the other may be gone.
     const shapeOf=({self}:{self:{id:number}})=>`lizard ${site.slot} ${self.id} ${site.slot===boards}`
@@ -393,6 +393,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       lastSound=match.sound
       for (const [i,a] of animals.entries()) {
         const {root,rig,p}=a
+        a.bedtime(t,match,continuous && root.visible && shown ? a.drawn : undefined)
         const move=match.moves[i]
         const surf=riders?.find(r=>r.run.id===i)
         const rider=surf?.trip
