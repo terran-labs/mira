@@ -68,6 +68,11 @@ export const OUTLINE_STEPS = 24
  * keeps its steps and has no knobs, and no graphics level under them has a shape (quality.ts).
  */
 export const KNOB_STEPS = 32
+/**
+ * What a metre into a cloud is in the units its shape is cut in, for post.cloudSoftEdge. At a rim the baked heads climb 0.022 a
+ * metre and the lumps 0.017 (BILLOWS, twice `steep` over a ball's radius).
+ */
+export const SOFT_SLOPE = 0.02
 /** The march steps for a level's own `steps` and a post.cloudShape. */
 export const stepsForShape = (steps: number, shape: number): number => shape === 3 && steps >= OUTLINE_STEPS ? Math.max(steps, KNOB_STEPS) : steps
 /**

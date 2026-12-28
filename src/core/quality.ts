@@ -316,6 +316,8 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // the outline (OUTLINE_STEPS). In fewer it only makes today's outline thicker. The row also puts a change by hand,
   // which rebuilds the cloud pass, behind the settings veil.
   'post.cloudShape': [0, 0, 0, 0, D, D],
+  // The see-through edge of a shaped cloud (#859): a row for the same reason, and read by nothing where there is no shape.
+  'post.cloudSoftEdge': [D, D, D, D, D, D],
   // Full-resolution high cloud layers inline +47 KB / +92 branches into the native fullscreen
   // composite shader; keep them in the sub-resolution cloud pass below Cinematic on desktop
   // and below Ultra on mobile (MOBILE_PRESET_OVERRIDES).

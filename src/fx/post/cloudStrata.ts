@@ -58,11 +58,11 @@ import { SKY_SUN_FROM, SKY_SUN_INV_SPAN, cloudGroundLight, skySunCurve } from '.
 import {
   postCloudAir, postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrusHeight, postCloudDepth, postCloudDetail, postCloudDetailFootprint, postCloudFill, postCloudUpsample,
   postCloudFogBridge, postCloudFromGround, postCloudFromSpace, postCloudGround, postCloudLimbRing, postCloudMidHeight, postCloudMultiScatter, postCloudPowder, postCloudSilver, postCloudStarlight, postCloudSun, postCloudSunriseGlow, postCloudSunset, postCloudWeather, postClouds,
-  postCloudBillowDomes, postCloudBillowLumps, postCloudBillowOutline, postCloudBody, postCloudBodySun, postCloudSelfShadow, postCloudSilverEdge,
+  postCloudBillowDomes, postCloudBillowLumps, postCloudBillowOutline, postCloudBody, postCloudBodySun, postCloudSelfShadow, postCloudSilverEdge, postCloudSoftEdge,
 } from './params'
 import {
   BASE_DARK, BLEED_LESS, CELL_FADE, CREASE_CUT, CREASE_FADE, CREASE_FROM, CREASE_TO, FILL_LESS, FOLD_FLAT, FOLD_FROM, FOLD_SKY, FOLD_SUN, FOLD_TO, FOLD_WEIGHTS, HEAD_GAIN,
-  LOW_KEEPS, LOW_SUN_FROM, LOW_SUN_TO, NEAR_LEAST, NEAR_MOST, NEAR_TAP, KNOB_STEPS, OUTLINE_STEPS, OVER_LESS, RIM_CAP, RIM_GAIN, RIM_PHASE, SHADE_SOFT, SOLID_FROM, SOLID_TO, STEP_FADE, SUN_TAPS,
+  LOW_KEEPS, LOW_SUN_FROM, LOW_SUN_TO, NEAR_LEAST, NEAR_MOST, NEAR_TAP, KNOB_STEPS, OUTLINE_STEPS, SOFT_SLOPE, OVER_LESS, RIM_CAP, RIM_GAIN, RIM_PHASE, SHADE_SOFT, SOLID_FROM, SOLID_TO, STEP_FADE, SUN_TAPS,
   type Arithmetic, cloudShapeStep, solidShare,
 } from './cloudRelief'
 import { BILLOWS, BODY_LOW, BODY_SPAN, KNOBS, billowBlend, cloudBillows, knobMean, knobbed, knobsKept } from './cloudBillows'
@@ -422,7 +422,7 @@ export function cloudVolumeStrata(
   depth: N,
   camera: { projInv: N; camWorld: N; camPos: N },
   source: SunSource & { clouds: CloudInputs },
-  options: { scale: number; steps: number; lightTaps: number; look?: number; skipHighLayers?: boolean; temporalJitter?: boolean; reduced?: boolean; adaptive?: boolean; shape?: number; airFloor?: boolean; skySun?: boolean; groundLight?: boolean },
+  options: { scale: number; steps: number; lightTaps: number; look?: number; skipHighLayers?: boolean; temporalJitter?: boolean; reduced?: boolean; adaptive?: boolean; shape?: number; softEdge?: boolean; airFloor?: boolean; skySun?: boolean; groundLight?: boolean },
   inlineDeck?: N,
   _sharedView?: CloudSharedView,
   surfaceView?: N,
@@ -869,6 +869,8 @@ export function cloudVolumeStrata(
   const sunDensity: N = relief ? frameNumber(f => f.sunDensity) : deckDensity
   /** How much of the heads and of the lumps there is: in the light, and in the outline. */
   const billowLight: N = billowy ? vec2(tuned(() => postCloudBillowDomes.value), tuned(() => postCloudBillowLumps.value)) : null
+  /** How far into the body, in the units it is cut in, its density goes on building up from the thin cloud's (post.cloudSoftEdge). */
+  const softEdge: N = outlined && options.softEdge ? live(() => Math.max(1e-3, postCloudSoftEdge.value * SOFT_SLOPE)) : null
   const billowOutline: N = outlined ? billowLight.mul(tuned(() => postCloudBillowOutline.value)) : null
   const evShape = evolve.mul(0.004)
   const evDetail = evolve.mul(0.02)
@@ -987,6 +989,8 @@ export function cloudVolumeStrata(
           fold.assign(mix(float(FOLD_FLAT), smoothstep(FOLD_FROM, FOLD_TO, dot(shape.gba, vec3(...FOLD_WEIGHTS))).oneMinus(), dot(keep, vec3(...FOLD_WEIGHTS))))
         }
         const tapSoft: N = relief && coarse ? softness.y : null
+        /** The body's density here: the deck's, or on the way to it from the thin cloud's at the rim. */
+        const solidHere = (): N => softEdge ? mix(density, deckDensity, smoothstep(0, softEdge, billowBody.sub(needUse))) : deckDensity
         if (useF16) {
           const soften = tapSoft ?? (coarse ? float(0) : blur.mul(1.5))
           const dense = (billowBody
@@ -1002,7 +1006,7 @@ export function cloudVolumeStrata(
                 const wisps = nearWisps ?? detailNode.sample(place.mul(DETAIL_TILES).add(vec3(0, evDetail, 0))).level(float(0)).rgb
                 kept.assign(cloudAtlasDetailF16({ wisps, denseIn: dense, hbIn: hb, detailWeightIn: detailWeight }))
               })
-              result.assign(kept.mul(deckDensity).mul(hb.min(1).mul(DENSITY_RISE).add(DENSITY_FOOT)))
+              result.assign(kept.mul(solidHere()).mul(hb.min(1).mul(DENSITY_RISE).add(DENSITY_FOOT)))
             }
           })
         } else {
@@ -1025,7 +1029,7 @@ export function cloudVolumeStrata(
                   // Eats most where the cloud is thin (its edge) and leaves the core whole.
                   kept.assign(clamp(dense.sub(eaten.mul(float(1).sub(dense))).div(float(1).sub(eaten.mul(0.6))), 0, 1))
                 })
-                result.assign(kept.mul(deckDensity).mul(hb.min(1).mul(DENSITY_RISE).add(DENSITY_FOOT)))
+                result.assign(kept.mul(solidHere()).mul(hb.min(1).mul(DENSITY_RISE).add(DENSITY_FOOT)))
               }
             })
           })

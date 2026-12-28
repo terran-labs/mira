@@ -13,7 +13,7 @@ import { postCloudBillow, postCloudBody, postCloudDepth, postCloudShape, postClo
 import { BILLOWS, BODY_LOW, BODY_SPAN, REACH, bakeCloudBillows, billowBlend, knobMean, knobbed, knobsKept, plainCloud } from '../../src/fx/post/cloudBillows'
 import { KNOB_STEPS, NUMBERS, OUTLINE_STEPS, cloudShapeStep, stepsForShape, sunTaps } from '../../src/fx/post/cloudRelief'
 import { EXTINCTION } from '../../src/fx/post/cloudStrata'
-import { marchSource } from '../lib/cloudMarchSource'
+import { marchSource, shaderReads } from '../lib/cloudMarchSource'
 import { shaderScopeErrors } from '../lib/shaderScope'
 
 describe('cloud relief (#954)', () => {
@@ -151,6 +151,11 @@ describe('cloud relief (#954)', () => {
       const errors = (s: { vertex: string; fragment: string }): string[] => shaderScopeErrors(s.vertex, s.fragment, name === 'GLSL' ? 'glsl' : 'wgsl')
       const plain = errors(marchSource(Builder, f16))
       for (const shape of [1, 2, 3]) expect(errors(marchSource(Builder, f16, { shape, steps: stepsForShape(24, shape), airFloor: true, skySun: true, groundLight: true })), `${name}, shape ${shape}`).toEqual(plain)
+      // The soft edge builds too, reads no texture of its own, and is not there at 0 or in a march too short to draw a shape.
+      const crisp = marchSource(Builder, f16, { shape: 3, steps: KNOB_STEPS }), soft = marchSource(Builder, f16, { shape: 3, steps: KNOB_STEPS, softEdge: true })
+      expect(errors(soft), name).toEqual(plain)
+      expect(soft.fragment, name).not.toBe(crisp.fragment)
+      expect(shaderReads(soft.fragment), name).toBe(shaderReads(crisp.fragment))
     }
   })
 })

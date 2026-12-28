@@ -271,6 +271,11 @@ export const postCloudDetail = defineParam({ id: 'post.cloudDetail', label: 'Clo
  * a change rebuilds the cloud pass behind the settings veil (a row of PRESET_TABLE). 0 is the shader as it was.
  */
 export const postCloudShape = defineParam({ id: 'post.cloudShape', label: 'Cloud shape: 0 as now, 1 solid with light and shade, 2 and round billows, 3 and small knobs on them, in more march steps', group: g, scope: c, default: 0, min: 0, max: 3, step: 1, deferred: true })
+/**
+ * The owner, 27 December 2026, shown shape 3: "Yes, but softer edges first". How deep into a cloud, in metres, its edge goes on
+ * building up from the thin cloud of shape 0 to the solid body. 0 is the shader without it, and over 0 the march is built with it.
+ */
+export const postCloudSoftEdge = defineParam({ id: 'post.cloudSoftEdge', label: 'Cloud shape 2 up: see-through edge, in metres', group: g, scope: c, default: 0, min: 0, max: 40, step: 1, deferred: true })
 /** Tuning inside a build that has them, each a uniform: free to drag, and read by nothing while the shape is 0. */
 export const postCloudSelfShadow = defineParam({ id: 'post.cloudSelfShadow', label: 'Cloud shape 1 up: dark bases and folds, bright heads', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
 export const postCloudSilverEdge = defineParam({ id: 'post.cloudSilverEdge', label: 'Cloud shape 2 up: silver edge against the sun', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
