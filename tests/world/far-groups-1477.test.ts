@@ -55,17 +55,20 @@ it('never leaves a solid thing invisible beside a player, and logs that as a fau
   expect(startupReportLines().join('\n')).toContain('Far scenery not ready in time')
 })
 
-it('never leaves the Yeti camp for later: it is drawn from far off, and a driver must not see it appear', () => {
+it('never leaves the Yeti camp for later: it is drawn from far off, and a driver must not see it appear. The frost before its harp can wait', () => {
   const camera = new THREE.PerspectiveCamera(), systems: System[] = [], hearth = { x: 1022, y: 15, z: 4 }
   camera.position.set(-1026 + 600, hearth.y, hearth.z)
   const game = { scene: new THREE.Scene(), camera, world: {}, isPaused: false, add: (system: System) => { systems.push(system) }, remove: vi.fn() }
   const ctx = { game, data: { size: 2048, settings: { look: LOOK_GLACIAL } }, sampler: { heightAt: () => hearth.y } } as unknown as WorldFaunaContext
-  const family = { group: new THREE.Group(), plans: { yeti: hearth, gathering: { seed: 526290, phase: 0, hearth, approach: { x: 1, z: 0 }, seats: [] } },
+  const family = { group: new THREE.Group(), plans: { yeti: hearth, gathering: { seed: 526290, phase: 0, hearth, approach: { x: 1, z: 0 }, seats: [] }, harp: { x: 1040, y: hearth.y, z: 4, hx: 1, hz: 0 } },
     shownSeconds: NaN, gatheringState: 'present', gatheringMargin: Infinity, residents: { yeti: [] }, update() {}, dispose() {} } as unknown as GlacialResidentsHandle
   const handle = createYetiCamp(ctx, family), camp = systems.find(s => s.precompileMeshes)!
   expect([...camp.precompileMeshes!()].length).toBeGreaterThan(0)
   const late = systems.flatMap(s => [...(s.farGroups?.() ?? [])] as FarGroup[])
-  expect(late.map(group => group.name)).not.toContain('Yeti camp')
+  expect(late.map(group => group.name)).toEqual(['Ice harp frost'])
+  expect(late[0].unseenFrom([camera.position]), 'nobody near the camp').toBe(true)
+  expect(late[0].unseenFrom([camera.position, new THREE.Vector3(960, hearth.y, 4)]), 'a vehicle stands 80 m from the harp').toBe(false)
+  expect(late[0].leave(() => () => {}).map(mesh => mesh.name), 'the blades and the sled are seen from afar').toEqual(['Ice harp frost'])
   handle.dispose()
 })
 
