@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
+import { presetFor } from '../../src/core/quality'
 import { bakeCloudDetail, bakeCloudShape } from '../../src/fx/post/cloudAtlas'
 import { kindTop } from '../../src/fx/post/cloudLook'
 import { BODY_DENSITY, CLOUD_EXTINCTION, DENSITY_FOOT, DENSITY_RISE, cloudBody, cloudBodyDensity, cloudSolidity } from '../../src/fx/post/cloudMedium'
@@ -112,6 +113,20 @@ describe('cloud relief (#954)', () => {
       for (const shape of [0, 1, 2]) expect(stepsForShape(steps, shape)).toBe(steps)
       expect(stepsForShape(steps, 3)).toBe(steps < OUTLINE_STEPS ? steps : KNOB_STEPS)
     }
+  })
+
+  it('gives a shape to no graphics level that cannot draw it in the outline, whatever the default becomes', () => {
+    const def = postCloudShape.def as { default: number }, before = def.default
+    try {
+      def.default = 3
+      let shaped = 0
+      for (const profile of ['desktop', 'mobile'] as const) for (const level of [0, 1, 2, 3, 4, 5] as const) {
+        const row = presetFor(level, profile), steps = Number(row['post.cloudSteps']), shape = Number(row['post.cloudShape'])
+        if (steps < OUTLINE_STEPS) expect(shape, `${profile} level ${level}, ${steps} steps`).toBe(0)
+        if (shape) shaped++
+      }
+      expect(shaped).toBeGreaterThan(0)
+    } finally { def.default = before }
   })
 
   it('takes the same near tap and stands for the same length of cloud with two sun taps or three', () => {

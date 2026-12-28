@@ -1628,7 +1628,10 @@ export class PostChain {
     // A drop that parks every atmospheric effect can reuse either order.
     if ((raw.cloudsOn || raw.fogSteps > 0 || raw.froxelSlices > 0) && raw.cloudBeforeTaau !== latched.cloudBeforeTaau) return false
     if (raw.cloudsOn) {
-      if (!latched.cloudsOn || raw.cloudLook !== latched.cloudLook || raw.cloudShape !== latched.cloudShape) return false
+      if (!latched.cloudsOn || raw.cloudLook !== latched.cloudLook) return false
+      // A level without a shape keeps the clouds of the level above it, which look better and are already built: Cinematic's
+      // shaped clouds stay through an automatic step down to High. Never the reverse, and never one shape for another.
+      if (raw.cloudShape && raw.cloudShape !== latched.cloudShape) return false
       if (raw.cloudScale > latched.cloudScale + 1e-4 || raw.cloudSteps > latched.cloudSteps || raw.cloudLightTaps > latched.cloudLightTaps) return false
       if ((raw.cloudHighRes && !latched.cloudHighRes) || (raw.cloudTemporal && !latched.cloudTemporal)) return false
       if (raw.cloudChromaClamp !== latched.cloudChromaClamp || raw.cloudAdaptive !== latched.cloudAdaptive || raw.cloudAirFloor !== latched.cloudAirFloor || raw.cloudSkySun !== latched.cloudSkySun || raw.cloudGroundLight !== latched.cloudGroundLight) return false

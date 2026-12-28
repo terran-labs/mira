@@ -141,6 +141,7 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 | `post.cloudScale` | default | default | default | default | 0.5 | 0.5 |
 | `post.cloudSteps` | default | default | default | default | 24 | 24 |
 | `post.cloudLightTaps` | 2 | 2 | 2 | 2 | 3 | 3 |
+| `post.cloudShape` | 0 | 0 | 0 | 0 | default | default |
 | `post.cloudHighRes` | false | false | false | false | default | default |
 | `weather.cloudShadows` | 0 | 0 | 0 | default | default | default |
 | `post.underwaterFocus` | 0 | 0 | 0 | default | default | default |
@@ -233,6 +234,8 @@ The inland water level map (#631 audit row A7; `src/world/weather/waterLevelMap.
 
 
 Cloud look 2 (`post.cloudLook` 2, issue #384, 6 December 2026; graduated to default 9 December 2026) draws the low deck from two 3D textures baked once on the main thread when the first look 2 cloud graph is built, behind the entry cover or the settings veil: 64 cubed and 32 cubed RGBA8, 1,179,648 bytes of video memory together, kept for the life of the page (`src/fx/post/cloudAtlas.ts`). The bake took 32 ms warm and 58 ms cold in Node on an M2 Max; in Chrome 158 on the same machine at a load of 31 to 36 it took 61 to 329 ms (`performance.measure` entry `cloud-atlas-bake`). Each world also builds one 256 by 256 RGBA8 weather map with its terrain (`src/world/weather/weatherMap.ts`, entry `weather-map-build`): 5 to 94 ms in the same loaded runs. Neither has been timed on a quiet machine or on the reference phone. A march step reads the weather map once and the shape texture once, and the detail texture where cloud stands; a shadow tap reads the first two. Its frame cost against look 1 has not been measured: every desktop run was taken at a machine load of 17 to 52, where the numbers moved more between runs than between looks. It runs where the levels draw volumetric clouds: High and above on desktops, Cinematic and above on phones and tablets.
+
+Cloud shapes (`post.cloudShape`, #859 and #954, 27 December 2026) default to 0, and at 0 the march is built without them. A level draws one only where its march takes 24 steps or more (`OUTLINE_STEPS`, `src/fx/post/cloudRelief.ts`): Cinematic and Ultra on desktops, no level on phones and tablets. In fewer steps a shape only makes the plain outline thicker. An automatic step down to High keeps the shaped clouds and builds nothing. A shape adds no draw, pass or render target. From shape 2 the march reads a volume of billows in place of the shape texture: 64 cubed RGBA8, 1,048,576 bytes, baked once on the main thread when the first such graph is built, behind the entry cover or the settings veil (`src/fx/post/cloudBillows.ts`, `performance.measure` entry `cloud-billow-bake`). Shape 3 takes 32 march steps where a level takes 24 or more. From shape 1 the full resolution composite scales cloud over open sky up with the cubic of `post.cloudUpsample`: four bilinear cloud reads and twelve depth checks where there is cloud. The clouds' lights (`post.cloudSun`, `post.cloudGround`, `post.cloudAir`, #1053) read no texture and default to 0. Frame cost and the bake's time have not been measured.
 
 Cloud shadows (`weather.cloudShadows`, issue #386, 6 December 2026; graduated to default 9 December 2026) run at High, Cinematic and Ultra on desktops and at Cinematic and Ultra on phones and tablets, the levels that draw the volumetric clouds, and only under cloud look 2. The shade is one node in the sun light's shadow node (`QualitySunShadow` in `src/world/Environment.ts`) and in the water surface's colour and sun glint, so it is in those shaders at every level behind a uniform (`cloudShade` in `src/world/weather/cloudShadow.ts`): a level change or the setting moves numbers and builds nothing. With the strength at 0 a lit fragment pays one branch. With it on, a lit fragment that takes shadows reads the weather map once and the 64 cubed shape texture once; a water fragment does the same. It adds no pass, no render target and no texture of its own. Its frame cost has not been measured on a quiet machine or on the reference phone.
 
@@ -363,6 +366,7 @@ Phone and tablet levels (`MOBILE_LEVELS`) and every row from the settings table 
 | `post.cloudScale` | 0.25 | 0.25 | 0.25 | 0.25 | 0.25 | 0.35 |
 | `post.cloudSteps` | 12 | 12 | 12 | 12 | 12 | 16 |
 | `post.cloudLightTaps` | 2 | 2 | 2 | 2 | 2 | 3 |
+| `post.cloudShape` | 0 | 0 | 0 | 0 | 0 | 0 |
 | `post.cloudHighRes` | false | false | false | false | false | default |
 | `weather.cloudShadows` | 0 | 0 | 0 | 0 | default | default |
 | `post.underwaterFocus` | 0 | 0 | 0 | 0 | default | default |

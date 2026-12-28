@@ -64,8 +64,8 @@ export const OUTLINE_STEPS = 24
  * the model of the march (#954), knobs of 16 m crawl up to 45 percent more than shape 1's plain outline at 24 steps. At
  * 32 they crawl 1 to 21 percent less than shape 1 does at 24. That is against shape 1, whose bodies are as solid, and not
  * against shape 0: its cloud is thin and faint, and in the same model shape 3 crawls 6 to 7 times as much as it over
- * Alpine and about twice as much in Swamp, some 0.3 percent of a sunlit cloud's brightness. A level under OUTLINE_STEPS
- * keeps its steps and has no knobs.
+ * Alpine and about twice as much in Swamp, some 0.3 percent of a sunlit cloud's brightness. A march under OUTLINE_STEPS
+ * keeps its steps and has no knobs, and no graphics level under them has a shape (quality.ts).
  */
 export const KNOB_STEPS = 32
 /** The march steps for a level's own `steps` and a post.cloudShape. */

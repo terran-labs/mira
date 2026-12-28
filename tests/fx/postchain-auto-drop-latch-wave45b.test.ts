@@ -314,6 +314,39 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
     }
   })
 
+  it("keeps Cinematic's shaped clouds on an automatic step to High, whose own have no shape, and never plain clouds for a level that has one (#859)", () => {
+    setParam('post.cloudHandover', 0)
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(60, 1280 / 720, 0.1, 2000)
+    const renderSpy = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    try {
+      for (const [above, below, rebuilds] of [[3, 0, false], [0, 3, true], [3, 2, true], [3, 3, false]] as const) {
+        let level: QualityLevel = 4
+        const chain = new PostChain(
+          { quality: { get postTier() { return levelsForProfile('desktop')[level].postTier }, postBudget: 1, getQualityState: () => ({ level }) } },
+          { sunDirection: new THREE.Vector3(0.3, 0.5, -0.8).normalize(), clouds: makeStubClouds() },
+        )
+        const renderer = makeRenderer(1280, 720), at = `${above} above, ${below} below`
+        try {
+          applyPreset(4, 'desktop'); setParam('post.cloudShape', above)
+          chain.render(renderer, scene, camera)
+          const key = chain.activeGraphKey
+          level = 3
+          applyPreset(3, 'desktop'); setParam('post.cloudShape', below)
+          expect(chain.needsLiveBuild(), at).toBe(rebuilds)
+          if (rebuilds) continue
+          chain.render(renderer, scene, camera)
+          expect(chain.activeGraphKey, at).toBe(key)
+          // And back up again with nothing built.
+          level = 4
+          applyPreset(4, 'desktop'); setParam('post.cloudShape', above)
+          expect(chain.needsLiveBuild(), at).toBe(false)
+          chain.render(renderer, scene, camera)
+          expect(chain.builds, at).toBe(1)
+        } finally { chain.dispose() }
+      }
+    } finally { renderSpy.mockRestore() }
+  })
+
   it('draws manual Desktop Minimal (?gfx=0) on the single-sample base post chain while keeping ?post=off direct (#1252)', () => {
     const renderer = makeRenderer(1280, 720)
     const scene = new THREE.Scene()
