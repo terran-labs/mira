@@ -32,8 +32,9 @@ import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { Caverns } from '../../src/world/terrain/caves/Caverns'
 import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
-import { centreline, chamberCentreS, floorAt, toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { centreline, chamberCentreS, floorAt, rockField, toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume, cavernRoofAt } from '../../src/world/terrain/caves/cavernVolume'
+import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import {
   CaveFindsObject, FIND_SPACING, FINDS_PER_CAVE, buildFindGeometry, createCaveFindMaterial, planCaveFinds,
 } from '../../src/world/terrain/caves/caveFinds'
@@ -350,26 +351,24 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
     // Verify unobstructed Rapier drive-through bore + solid exterior mountain roof + zero hanging
     // portal ground triangles on Archipelago 7, Alpine 7, and steep-cliff Ice 7.
     for (const planet of ['archipelago', 'alpine', 'ice'] as const) {
-      const { data, ground } = buildWorld(planet, 7, 1)
+      const { data } = buildWorld(planet, 7, 1, true)
+      // Opened as the game opens it: the hill stands uncarved over the tunnel and the cave brings its own floor.
+      applyRealHoleOpenings(data)
       const grand = data.caverns!.find(c => c.archetype === 'grand-cathedral' && !c.yetiSanctuary)!
+      expect(grand.realHole, `${planet} grand cathedral is a real hole`).toBe(true)
       const vol = buildCavernVolume(data, grand, 1)
-      // Verify zero exterior ground grid triangles hang in mid-air across either portal opening on steep cliffs.
-      const gP = vol.ground.positions, gI = vol.ground.indices
-      const loc = { s: 0, t: 0 }
-      for (let i = 0; i < gI.length; i += 3) {
-        const a = gI[i] * 3, b = gI[i + 1] * 3, c = gI[i + 2] * 3
-        const minY = Math.min(gP[a + 1], gP[b + 1], gP[c + 1])
-        const maxY = Math.max(gP[a + 1], gP[b + 1], gP[c + 1])
-        const mx = (gP[a] + gP[b] + gP[c]) / 3 + grand.centreX
-        const mz = (gP[a + 2] + gP[b + 2] + gP[c + 2]) / 3 + grand.centreZ
-        toLocal(grand, mx, mz, loc)
-        const nearMouth = (loc.s > -4 && loc.s < grand.portal + 8) || (loc.s > grand.exitPortal! - 8 && loc.s < grand.length + 4)
-        if (nearMouth && Math.abs(loc.t - centreline(grand, Math.max(0, Math.min(grand.length, loc.s)))) < grand.tunnelHalf - 0.5) {
-          const fl = floorAt(grand, Math.max(0, Math.min(grand.length, loc.s)))
-          if (maxY > fl + 0.5) {
-            expect(minY, `${planet} ground tri must not hang into portal mouth at s=${loc.s.toFixed(1)}`).toBeGreaterThanOrEqual(fl + grand.tunnelHeight - 1.0)
-          }
-        }
+      // No corner of the hillside hangs in the air of either opening. Measured on eleven tunnels it reaches 0.2 m past the
+      // lip at most, and a hill left uncut stands 1.5 m or more inside.
+      const gP = vol.ground.positions, loc = { s: 0, t: 0 }, rock = { value: 0, skin: 0 }
+      for (const i of new Set(vol.ground.indices)) {
+        const y = gP[i * 3 + 1]
+        toLocal(grand, gP[i * 3] + grand.centreX, gP[i * 3 + 2] + grand.centreZ, loc)
+        const { s, t } = loc, along = Math.max(0, Math.min(grand.length, s))
+        const nearMouth = (s > -4 && s < grand.portal + 8) || (s > grand.exitPortal! - 8 && s < grand.length + 4)
+        if (!nearMouth || Math.abs(t - centreline(grand, along)) > grand.tunnelHalf || y < floorAt(grand, along) + 0.5) continue
+        // Under 30 m of hill only the tunnel's own air is left in the field: below 0 inside it.
+        const depth = -rockField(grand, s, t, y, y + 30, rock).value
+        expect(depth, `${planet} hillside must not hang into the mouth at s=${s.toFixed(1)} t=${t.toFixed(1)}`).toBeLessThan(0.5)
       }
       const physics = createWorld(9.81)
       try {
@@ -384,8 +383,8 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
         for (let s = -grand.apron; s < grand.length + (grand.exitApron ?? grand.apron) - 2; s += 2) {
           toWorld(grand, s, centreline(grand, Math.max(0, Math.min(grand.length, s))), w0)
           toWorld(grand, s + 2, centreline(grand, Math.max(0, Math.min(grand.length, s + 2))), w1)
-          const y0 = ground.heightAt(w0.x, w0.z) + 1.8
-          const y1 = ground.heightAt(w1.x, w1.z) + 1.8
+          const y0 = floorAt(grand, Math.max(0, Math.min(grand.length, s))) + 1.8
+          const y1 = floorAt(grand, Math.max(0, Math.min(grand.length, s + 2))) + 1.8
           const dx = w1.x - w0.x, dy = y1 - y0, dz = w1.z - w0.z
           const dist = Math.hypot(dx, dy, dz)
           const hit = physics.castRay(new RAPIER.Ray({ x: w0.x, y: y0, z: w0.z }, { x: dx / dist, y: dy / dist, z: dz / dist }), dist, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, filter)
