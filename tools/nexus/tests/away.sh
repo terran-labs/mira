@@ -25,7 +25,7 @@ git -C "$HOME/mira" cat-file -e "$C^{commit}" && echo "has the commit"
 for a in "$@"; do case "$a" in *.mjs) cat "$a" > "$O/copy.txt" ;; esac; done
 echo $$ >> "$HOME/started"; env | cut -d= -f1 | sort | tr '\n' ' ' > "$HOME/saw.txt"; [ "${@: -1}" != 1.5 ] || { rm -rf "$O"; ln -s "$HOME/keep" "$O"; }; sleep "${@: -1}"; echo "a picture" > "$O/look.png"; [ "${@: -1}" != 1.3 ] || dd if=/dev/zero of="$O/big.bin" bs=1048576 count=250 2>/dev/null; [ "${@: -1}" != 1.2 ] || chmod 000 "$O/look.png"; echo "NEXUS CAPTURE DONE $C rc=0 wall=1s out=$O"
 SH
-for s in capture run suite; do printf '#!/bin/bash\nO="$HOME/mira-out/$2"; mkdir -p "$O"; echo "a picture from here" > "$O/look.png"; echo "made here"; sleep "$(cat "%s/takes")"; echo "NEXUS CAPTURE DONE $1 rc=0 wall=1s out=$O"\n' "$B" > "$N/mira-runner/nexus-$s.sh"; done; echo 1 > "$B/takes"
+for s in capture run suite; do printf '#!/bin/bash\nO="$HOME/mira-out/$2"; mkdir -p "$O"; echo "a picture from here" > "$O/look.png"; echo "made here"; sleep "$(cat "%s/takes")"; while [ -e "%s/on" ]; do sleep 0.3; done; echo "NEXUS CAPTURE DONE $1 rc=0 wall=1s out=$O"\n' "$B" "$B" > "$N/mira-runner/nexus-$s.sh"; done; echo 1 > "$B/takes"
 git init -q "$N/mira"; G() { git -C "$N/mira" -c user.name=t -c user.email=t@t "$@"; }
 echo '{}' > "$N/mira/package-lock.json"; G add package-lock.json; G commit -q -m a; git clone -q "$N/mira" "$M/mira"; G commit -q --allow-empty -m b; C=$(G rev-parse HEAD); G update-ref refs/remotes/origin/feat/900 "$C"
 mkdir -p "$M/mira-nm/$(shasum -a 256 "$N/mira/package-lock.json" | cut -c1-16)"
@@ -113,10 +113,10 @@ touch "$B/full"; V4=$(Q add --away capture "$C" 921-full -- 1 | tail -1); until_
 # Nexus cannot be reached when a job ends there: the result waits and arrives afterwards.
 K=$(Q add capture "$C" 908-cut -- 2 | tail -1); until_ 'grep -q "908-cut started" "$M/away.log"'; touch "$B/cut"; sleep 4; has done "$K" > "$N/cut.txt"; rm "$B/cut"; until_ '[ "$(has done "$K")" = 1 ]'
 # The other Mac sleeps through the end of a job, as a laptop with its lid closed does. Nexus takes the job back and is in
-# the middle of it when the other Mac wakes up and sends what it made.
+# the middle of it when the other Mac wakes up and sends what it made. It goes on until that word has come, however long a busy machine takes for it.
 S=$(Q add capture "$C" 912-late -- 2 | tail -1); until_ 'grep -q "912-late started" "$M/away.log"'; kill -STOP "$AWAY"; until_ '[ "$(has waiting "$S")" = 1 ]'
-echo 8 > "$B/takes"; echo 90 > "$B/cores"; until_ '[ "$(has running "$S")" = 1 ]'; sleep 1; kill -CONT "$AWAY"; until_ 'grep -q "is not lent to this Mac any more" "$M/away.log"'; has running "$S" > "$N/late.txt"; until_ '[ "$(has done "$S")" = 1 ]'
-echo 1 > "$B/takes"; full; ls "$N/mira-queue/back" > "$N/back.txt"
+touch "$B/on"; echo 90 > "$B/cores"; until_ '[ "$(has running "$S")" = 1 ]'; sleep 1; kill -CONT "$AWAY"; until_ 'grep -q "is not lent to this Mac any more" "$M/away.log"'; has running "$S" > "$N/late.txt"; rm "$B/on"; until_ '[ "$(has done "$S")" = 1 ]'
+full; ls "$N/mira-queue/back" > "$N/back.txt"
 # The other Mac dies in the middle of a job.
 L=$(Q add capture "$C" 907-lost -- 6 | tail -1); until_ 'grep -q "907-lost started" "$M/away.log"'; kill -9 "$AWAY"; wait "$AWAY" 2>/dev/null
 until_ '[ "$(has waiting "$L")" = 1 ]'; Q list > "$N/list-lost.txt"; echo 90 > "$B/cores"; until_ '[ "$(has done "$L")" = 1 ]'
