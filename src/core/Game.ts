@@ -3,7 +3,7 @@ import { CoveredPipelines } from './coveredPipelines'
 import type { FarGroup } from './farGroup'
 import { gearAsked, gearAtWork, gearWearing, isLateGear, type GearPiece } from './lateGear'
 import { isLateVehiclePart, lateVehiclePartOwners, vehiclePartsAsked, vehiclesSeen } from './lateVehicleParts'
-import { noteUnseen, noteUnseenMesh, unseenShaders, wearsSame, type UnseenShader } from './unseenShaders'
+import { droppedShaders, noteUnseen, noteUnseenMesh, unseenShaders, wearsSame, type UnseenShader } from './unseenShaders'
 import { KeptPipelines, type KeptWorker } from './keptPipelines'
 import { drawLobbyLook, LobbyWarm } from './lobbyWarm'
 import { stageCoveredFleet, warmCoveredFleet, type StageCoveredPose, type StagedCoveredFleet } from './coveredFleet'
@@ -1156,6 +1156,8 @@ export class Game {
   private get lateShaders(): boolean { return this.backend === 'webgpu' && (flashSwitches.lateShaders === null ? entryLateShaders.value : flashSwitches.lateShaders === 1) }
   /** For browser checks: what was asked for unseen, and whether it was. */
   get unseenShaders(): readonly UnseenShader[] { return unseenShaders }
+  /** Held shaders whose wearers were replaced before they were asked for. Each name should be among those above as well. */
+  get droppedShaders(): readonly string[] { return droppedShaders }
   /** The entry's batch while other vehicles' parts and gear may be held back in it. */
   private holding: CoveredPipelines | null = null
   private vehiclesSeen(): Set<string> {
@@ -1216,6 +1218,10 @@ export class Game {
           this.distantMeshes.delete(asked)
           if (listeners) void ready.then(() => { for (const complete of listeners) complete() })
         }
+      } catch (error) {
+        // What failed stays in the queue for play. No single shader may end an entry.
+        recordEntryWarmIssue('Late shader request failed')
+        console.warn('Late shader request failed', mesh.name, error)
       } finally { this.postChain?.setCovered?.(false) }
     }
   }
