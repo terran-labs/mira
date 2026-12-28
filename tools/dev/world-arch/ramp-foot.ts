@@ -17,7 +17,7 @@ import { generateTerrain } from '../../../src/world/terrain/generate'
 registerHooks({ load: (url, context, next) => url.endsWith('.css') ? { format: 'module', source: 'export {}', shortCircuit: true } : next(url, context) })
 const { buildArchShape } = await import('../../../src/world/arch/archShapes')
 
-const { bankDepths, rampCorners, slopeGround, hollowGround } = await import('../../../tests/world/archRampSlope')
+const { bankDepths, loosePatches, rampCorners, slopeGround, hollowGround } = await import('../../../tests/world/archRampSlope')
 const asked = process.argv.slice(2)
 if (!asked.length || asked.includes('slope')) {
   for (const ground of [slopeGround, hollowGround]) for (const corner of rampCorners(ground)) {
@@ -31,6 +31,7 @@ const cases = asked.length ? asked : PLANETS.filter(p => !LOBBY_ORBIT_HIDDEN.has
   Array.from({ length: 40 }, (_, i) => id + ':' + (i ? canonicalSeed(id + ':' + i) : canonicalSeed(id))))
 if (!asked.length) cases.push('archipelago:8526:flood')
 const banks: number[] = [], exposed = new Set<string>()
+const patches: number[] = [], loose = new Set<string>()
 const before: number[] = [], after: number[] = []
 for (const name of cases) {
   if (name === 'slope') continue
@@ -47,6 +48,9 @@ for (const name of cases) {
     const start = site.wet ? archShore(edge, d => ground(0, dir * d)) : edge
     const run = archRampRun(d => ground(0, dir * (start + d))), z = dir * (start + run.length)
     const depths = bankDepths(shape, ground, dir * start, z)
+    const peaks = loosePatches(shape, ground, dir * start, z)
+    patches.push(...peaks)
+    if (peaks.length) { loose.add(name); process.exitCode = 1 }
     banks.push(...depths)
     if (Math.min(...depths) < 0) { exposed.add(name); process.exitCode = 1 }
     let old = -Infinity, now = -Infinity
@@ -70,7 +74,8 @@ for (const name of cases) {
     for (let i = -350; i <= 350; i++) old = Math.max(old, run.end - ground(i / 50, z))
     before.push(Math.max(0, old))
     after.push(Math.max(0, now))
-    console.log(name, dir > 0 ? 'front' : 'back', old.toFixed(3), now.toFixed(3), 'm', shape.triangles, 'bank depths', depths.map(d => d.toFixed(3)))
+    console.log(name, dir > 0 ? 'front' : 'back', old.toFixed(3), now.toFixed(3), 'm', shape.triangles, 'bank depths', depths.map(d => d.toFixed(3)),
+      'loose patches', peaks.length, 'worst', Math.max(0, ...peaks).toFixed(3), 'm')
     if (!(now <= 0.05)) process.exitCode = 1
   }
 }
@@ -80,3 +85,4 @@ for (const [label, heights] of Object.entries({ before, after })) {
   console.log(label, heights.length, 'ends, proud in metres, median', (heights[m - 1] + heights[m]) / 2, 'worst', heights.at(-1))
 }
 console.log('Banks exposed', banks.filter(d => d < 0).length, 'of', banks.length, 'on', exposed.size, 'worlds, least depth', Math.min(...banks), 'm')
+console.log('Loose patches', patches.length, 'on', loose.size, 'worlds, worst height', Math.max(0, ...patches), 'm')

@@ -14,10 +14,10 @@ import { createVehicle, type VehicleKind } from '../../src/vehicles'
 import { archReach, checkArchCrossing } from '../../src/world/arch/archCrossing'
 import { buildArchShape } from '../../src/world/arch/archShapes'
 import { ArchTransit } from '../../src/world/arch/archTransit'
-import { ARCH_OPENING_HEIGHT, archRingGap, ARCH_SILL_HALF_WIDTH, type PortalPose } from '../../src/world/arch/contract'
+import { ARCH_DECK_BACK, ARCH_OPENING_HEIGHT, archRampRun, archRingGap, ARCH_SILL_HALF_WIDTH, type PortalPose } from '../../src/world/arch/contract'
 import { monumentColliderDesc } from '../../src/world/terrain/MonumentSystem'
 import { harness } from '../vehicles2/harness'
-import { hollowGround, rampCorners, slopeGround } from './archRampSlope'
+import { hollowGround, loosePatches, rampCorners, slopeGround } from './archRampSlope'
 
 beforeAll(initPhysics)
 
@@ -128,6 +128,14 @@ it.each(['buggy', 'cyber'] as const)('drives out of the far ring at the height i
   expect(least).toBeGreaterThan(left - 0.02)
   expect(most).toBeLessThan(left + 0.02)
   h.world.free()
+})
+
+it('keeps the short road buried when a hollow opens under it beside the pool', () => {
+  const ground = (x: number, z: number) => -0.15 - Math.max(0, 1 - Math.hypot(x - 5, z + 11))
+  const shape = buildArchShape(0, { look: 3, designation: 'MIRA', ground })
+  const start = -ARCH_DECK_BACK
+  const { length } = archRampRun(out => ground(0, start - out))
+  expect(loosePatches(shape, ground, start, start - length)).toEqual([])
 })
 
 for (const ground of [slopeGround, hollowGround]) {

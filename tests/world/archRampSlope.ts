@@ -32,6 +32,51 @@ export function bankDepths(shape: ReturnType<typeof buildArchShape>, ground: (x:
 export const slopeGround = (x: number, _z: number) => 0.1 * x - 1.65
 export const hollowGround = (x: number, z: number) => slopeGround(x, z) - Math.max(0, 1 - Math.abs(z - 18) / 3)
 
+/** Sample the actual road and banks every 5 cm. An exposed patch must join the deck
+ * (or the causeway). Return the height of each piece that comes up on its own. */
+export function loosePatches(shape: ReturnType<typeof buildArchShape>, ground: (x: number, z: number) => number, start: number, end: number): number[] {
+  const edge = RAMP_HALF + RAMP_BANK
+  const columns = 40 * edge + 1, rows = Math.ceil(Math.abs(end - start) * 20) + 1
+  const dz = (end - start) / (rows - 1), heights = new Float32Array(columns * rows)
+  const mesh = shape.colliders.find(c => c.kind === 'trimesh' && c.points && Math.abs(c.points[2] - start) < 0.001)
+  if (!mesh?.points || !mesh.indices) throw Error('Missing ramp solid')
+  const { points: v, indices } = mesh
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = 3 * indices[i], b = 3 * indices[i + 1], c = 3 * indices[i + 2]
+    const ax = v[a] - v[b], az = v[a + 2] - v[b + 2], cx = v[c] - v[b], cz = v[c + 2] - v[b + 2]
+    const det = ax * cz - az * cx
+    if (det <= 0) continue // bottom
+    const first = Math.round((edge + Math.min(v[a], v[b], v[c])) * 20)
+    const last = Math.round((edge + Math.max(v[a], v[b], v[c])) * 20)
+    for (let j = 0; j < rows; j++) for (let k = first; k <= last; k++) {
+      const x = k / 20 - edge, z = start + j * dz
+      const u = ((x - v[b]) * cz - (z - v[b + 2]) * cx) / det
+      const w = ((z - v[b + 2]) * ax - (x - v[b]) * az) / det
+      if (u < -1e-5 || w < -1e-5 || u + w > 1.00001) continue
+      const y = v[b + 1] + u * (v[a + 1] - v[b + 1]) + w * (v[c + 1] - v[b + 1])
+      heights[j * columns + k] = y - ground(x, z)
+    }
+  }
+  const peaks: number[] = []
+  for (let i = 0; i < heights.length; i++) {
+    if (heights[i] <= 1e-5) continue
+    const stack = [i]
+    let peak = 0
+    while (stack.length) {
+      const p = stack.pop()!
+      if (heights[p] <= 1e-5) continue
+      peak = Math.max(peak, heights[p])
+      heights[p] = 0
+      for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) {
+        const q = p + j * columns + k
+        if (heights[q] > 1e-5 && Math.abs(q % columns - p % columns) <= 1) stack.push(q)
+      }
+    }
+    if (i >= columns) peaks.push(peak)
+  }
+  return peaks
+}
+
 /** A cross slope exposes a vertical triangle when just one end of the bank is flared. */
 export function* rampCorners(ground = slopeGround) {
   const shape = buildArchShape(0, { look: 2, designation: 'MIRA', ground })
