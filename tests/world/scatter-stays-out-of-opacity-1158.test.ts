@@ -35,7 +35,7 @@ describe('a tree stays solid while it changes to its distant picture (#1158)', (
     'Tropic lagoon plant on a phone': () => fragment(treeGeometry(), createTropicLagoonMaterial(map, true)),
     'distant picture': () => buildStages(new THREE.Mesh(impostorGeometry(2), impostorMaterial(atlas, reach)), THREE.WGSLNodeBuilder).fragment,
     'distant picture with twig edges (#1256)': () => buildStages(new THREE.Mesh(impostorGeometry(2),
-      impostorMaterial(atlas, reach, 2, undefined, { sprays: map, tiles: ['fir'], strength: () => 1 })), THREE.WGSLNodeBuilder).fragment,
+      impostorMaterial(atlas, reach, 2, undefined, { sprays: map, tiles: ['fir'], strength: () => 1, shade: () => 1, open: () => 1, sheen: () => 1 })), THREE.WGSLNodeBuilder).fragment,
   }
   for (const [name, build] of Object.entries(cases)) it(`${name}: no texture is read inside a branch on the scatter`, () => {
     const text = build()

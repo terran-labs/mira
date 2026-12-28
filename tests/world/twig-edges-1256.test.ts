@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { CONIFER_ALPHA_CUTOFF, coniferAtlasLevels, sprayMiddle } from '../../src/world/terrain/conifers/coniferAtlasPaint'
-import { twigPush } from '../../src/world/terrain/conifers/coniferImpostor'
+import { CONIFER_ALPHA_CUTOFF, coniferAtlasLevels, sprayTile } from '../../src/world/terrain/conifers/coniferAtlasPaint'
+import { twigMean, twigPush } from '../../src/world/terrain/conifers/coniferImpostor'
 import { CONIFER_VARIANTS } from '../../src/world/terrain/conifers/coniferVariants'
 
 /*
@@ -14,7 +14,7 @@ describe('twigs on a distant tree (#1256)', () => {
   it('every pictured tree has a painted spray, with leaf and air in it', () => {
     for (const v of pictured) {
       expect(v.twig, v.form).toBeDefined()
-      const { mean } = sprayMiddle(v.twig!, levels)
+      const mean = twigMean(sprayTile(v.twig!, levels).mean)
       expect(mean, v.form).toBeGreaterThan(0.1)
       expect(mean, v.form).toBeLessThan(0.9)
     }
@@ -22,7 +22,7 @@ describe('twigs on a distant tree (#1256)', () => {
 
   it('puts no leaf in clear air, opens no hole in a full crown and keeps the covered area', () => {
     for (const v of pictured) {
-      const full = v.upright ? 0.68 : 1, { mean } = sprayMiddle(v.twig!, levels), push = twigPush(mean, full)
+      const full = v.upright ? 0.68 : 1, mean = twigMean(sprayTile(v.twig!, levels).mean), push = twigPush(mean, full)
       expect(push, v.form).toBeGreaterThan(0)
       expect(push * (1 - mean), v.form).toBeLessThan(CONIFER_ALPHA_CUTOFF)
       expect(full - push * mean, v.form).toBeGreaterThan(CONIFER_ALPHA_CUTOFF)
