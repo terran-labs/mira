@@ -4,6 +4,7 @@ import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { drain } from '../../src/core/sliced'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
+import { LEVIATHAN_SHAPE } from '../../src/vehicles/cyber/shape'
 import { carveHome } from '../../src/world/creatures/bigfootHomeShapes'
 import { homeSolids } from '../../src/world/creatures/bigfootHomeSolids'
 import { bigfootHomeSite } from '../../src/world/creatures/bigfootHomeSite'
@@ -140,11 +141,19 @@ it.each([373048,856324,894493,4242])('reaches the shelf and exchanges one find e
   const { trail,data } = valley(seed)
   const site = drain(bigfootHomeSite(trail,data))!
   if (!site.hollow) return
-  const day = drain(prepareHomeDay(trail,site,data.size))!
+  const day = prepareHomeDay(trail,site,data.size)!
+  const h = site.hollow, stations = LEVIATHAN_SHAPE.stations
+  const beam = Math.max(...stations.map(s=>s.belt[0]))
+  const length = stations[stations.length-1].z-stations[0].z
   const path = site.shelfWalk![0].path
   const direct = Math.hypot(path.x[0]-path.x[path.n-1],path.z[0]-path.z[path.n-1])
   expect(path.length).toBeLessThanOrEqual(2*direct)
   for (const p of site.solids) if (p.low) {
+    // A saved vehicle can start in the doorway before the house loads.
+    // Its tail must clear the mouth before its nose meets the log.
+    const x = p.x-h.x, z = p.z-h.z
+    const along = x*h.dx+z*h.dz, across = Math.abs(x*h.dz-z*h.dx)
+    if (along>=-p.radius && along<=length+p.radius) expect(across-p.radius).toBeGreaterThan(beam)
     for (let i=0; i<path.n; i++) {
       if (Math.hypot(path.x[i]-p.x,path.z[i]-p.z) < p.radius+trail.member.spec.species.radius)
         throw Error('The log or a seedling blocks the shelf')
@@ -172,7 +181,7 @@ it('keeps a blocked find in hand and agrees with a late guest after the next exc
   function observer() {
     const { trail, data } = valley(373048)
     const site = drain(bigfootHomeSite(trail,data))!
-    const day = drain(prepareHomeDay(trail,site,data.size))!
+    const day = prepareHomeDay(trail,site,data.size)!
     const walker = bigfootWalker(trail,data.size,day)
     return { day, walker, group:trail.group }
   }

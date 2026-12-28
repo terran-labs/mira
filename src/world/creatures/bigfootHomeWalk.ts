@@ -104,9 +104,8 @@ export function* homeWalk(trail:BigfootTrail, site:Pick<BigfootHomeSite,'solids'
     const gait=member.spec.species.walk
     return legOn(p,gait,1,gait.speed,to)
   }
-  // Candidates do not change the plan. Only the chosen walk gets a stop.
-  const stop = trail.group.stops.length
-  return [path(curve,stop),path(curve.reverse(),0)] as const
+  // The timetable assigns the outbound stop after the site is chosen.
+  return [path(curve,0),path(curve.reverse(),0)] as const
 }
 
 export function shelfPosition(h:NonNullable<BigfootHomeSite['hollow']>) {

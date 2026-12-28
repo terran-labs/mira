@@ -98,7 +98,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
               const sill = home.hollow?.cheeks.slice(1,-1)
               lensSolids = home.solids.map(p => sill?.includes(p) ? { ...p, low:true } : p)
             }
-            const day = home ? yield* prepareHomeDay(found, home, size) : undefined
+            const day = home ? prepareHomeDay(found, home, size) : undefined
             trail = found
             walker = bigfootWalker(found, size, day)
             break

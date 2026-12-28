@@ -2,7 +2,7 @@ import { wrapDelta } from '../../../shared/wrap'
 import type { WorldPerson } from '../people'
 import type { BigfootTrail } from './bigfootTrail'
 import type { BigfootHomeSite } from './bigfootHomeSite'
-import { homeWalk, shelfPosition } from './bigfootHomeWalk'
+import { shelfPosition } from './bigfootHomeWalk'
 import { turnOnSpot, type CreatureLeg } from './plan'
 import { knocks, echoDelay } from './redwoodKnocks'
 import { walkPose, settlePose, type CreaturePose } from './pose'
@@ -27,16 +27,20 @@ export function shelfAfter(number:number) {
   return places
 }
 
-export function* prepareHomeDay(trail:BigfootTrail, home:BigfootHomeSite, size:number) {
+export function prepareHomeDay(trail:BigfootTrail, home:BigfootHomeSite, size:number) {
   if (!trail.redwoods) return
   const h=home.hollow, log=home.log, rest=trail.group.stops[0]
   const door = h && shelfPosition(h)
-  const shelf = home.shelfWalk
-  if(door && shelf) trail.group.stops.push({...door,activity:'rest'})
+  // Commit only the two chosen walks, after all placement trials.
+  function stop(p:Bearing, walk?:Pair):Pair|undefined {
+    if (!walk) return
+    const to = trail.group.stops.push({...p,activity:'rest'})-1
+    return [{...walk[0],to},walk[1]]
+  }
+  const shelf = door && stop(door,home.shelfWalk)
   const bank = {...home.stand,dx:log.dx,dz:log.dz}
   const beside = Math.hypot(bank.x-rest.x,bank.z-rest.z)<.05
-  const wood = beside ? undefined : yield* homeWalk(trail,home,bank)
-  if(wood) trail.group.stops.push({...bank,activity:'rest'})
+  const wood = stop(bank,home.logWalk)
   return new HomeDay(trail,home,size,door,shelf,bank,wood,beside)
 }
 

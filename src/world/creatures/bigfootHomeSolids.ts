@@ -1,7 +1,7 @@
 import { Quaternion, Vector3 } from 'three/webgpu'
 import { nearestImage } from '../../../shared/wrap'
 import { GROUP_ALL, GROUP_TERRAIN, groups, RAPIER, TIMBER_GROUPS } from '../../core/physics'
-import type { BigfootHomeSite, Facing } from './bigfootHomeSite'
+import { DOOR_HALF_WIDTH, type BigfootHomeSite, type Facing } from './bigfootHomeSite'
 import type { TerrainStaticObstacle } from '../Terrain'
 
 /** The whole recess is occupied. Use one solid across both doorposts
@@ -24,7 +24,7 @@ export function homeSolids(world: RAPIER.World, size: number, site: BigfootHomeS
   }
   const { hollow, log } = site
   if (hollow) {
-    add(hollow,1.78,-1.12,3.38,.8,.54,TIMBER_GROUPS)
+    add(hollow,DOOR_HALF_WIDTH,-1.12,3.38,.8,.54,TIMBER_GROUPS)
     // The old trunk already has a solid core. Round the wider base into
     // it so neither shoulder has a slot between the tree and the jamb.
     add({ ...hollow, ...hollow.skirt },2.46,-1.35,3.7,2.48,2.35,TIMBER_GROUPS)

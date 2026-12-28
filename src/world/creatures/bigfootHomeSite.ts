@@ -16,9 +16,14 @@ type Point = { x: number; z: number }
 type Position = Point & { y: number }
 export type HomeDisc = Point & { radius: number; low?: boolean }
 export type Facing = Position & { dx: number; dz: number }
+/** Half the solid doorway. Keep its full width clear until the back of
+ * even a seven metre truck has passed the threshold. */
+export const DOOR_HALF_WIDTH = 1.78
+const EXIT_LENGTH = 8
 export interface BigfootHomeSite {
   hollow?: Facing & { tree: Giant; skirt: HomeDisc; cheeks: HomeDisc[]; approach: Position }
   shelfWalk?: RoundTrip
+  logWalk?: RoundTrip
   log: Facing
   stand: Position
   shore?: Position
@@ -189,11 +194,32 @@ export function* bigfootHomeSite(trail: BigfootTrail, data: TerrainData, waterAt
     const shore = yield* shoreBy(home,data,ground,waterAt)
     return { hollow:undefined, shelfWalk:undefined, shore }
   }
-  const { hollow, shore, shelfWalk } = yield* door()
+  let { hollow, shore, shelfWalk } = yield* door()
   if (hollow) solids.push(...hollow.cheeks,hollow.skirt)
   // The path to his shelf has the same priority as the forest trails.
   // Neither a new log nor a seedling may force him to take a detour.
   if (shelfWalk) paths.push(shelfWalk[0].path)
+
+  function outsideExit(p:HomeDisc) {
+    if (!hollow) return true
+    const x = p.x-hollow.x, z = p.z-hollow.z
+    const along = x*hollow.dx+z*hollow.dz, across = x*hollow.dz-z*hollow.dx
+    // The log's collision box can project past the end disc at an angle.
+    const room = p.radius+.08
+    return along < -room || along > EXIT_LENGTH+room || Math.abs(across) > DOOR_HALF_WIDTH+room
+  }
+  function inSight(log:Facing) {
+    if (!hollow) return true
+    const start = shelfPosition(hollow)
+    const x = log.x-start.x, z = log.z-start.z
+    if (x*hollow.dx+z*hollow.dz < 0) return false
+    const eye = hollow.y+2, n = Math.ceil(Math.hypot(x,z)/.4)
+    for (let i=1; i<n; i++) {
+      const f=i/n, a=start.x+x*f, b=start.z+z*f
+      if (world.clear?.(a,b,.2) === false || ground(a,b) > eye+(log.y+.8-eye)*f) return false
+    }
+    return true
+  }
 
   // Rest and patrol stops first. If the trees enclose both, try beside
   // the existing route. Always leave him the drum, even away from water.
@@ -207,32 +233,55 @@ export function* bigfootHomeSite(trail: BigfootTrail, data: TerrainData, waterAt
       }
     }
   }
-  type Bank = Pick<BigfootHomeSite, 'log' | 'stand'> & { feet: HomeDisc[]; score: number }
-  function* drum() {
+  function* sides() {
+    const from = hollow ?? { ...home, dx:1, dz:0 }
+    for (let side=2; side<=14; side+=1.5) {
+      for (const sign of [-1,1]) for (let d=2; d<=16; d+=2)
+        yield step(from,from.dx,from.dz,d,side*sign)
+    }
+  }
+  type Bank = Pick<BigfootHomeSite, 'log' | 'stand' | 'logWalk'> & { feet: HomeDisc[]; score: number }
+  function* drum(spots:Iterable<Point>) {
     let best: Bank | undefined
-    for (const stand of banks()) {
+    for (const stand of spots) {
       const walk = gap(home,stand)
       if (best && walk > best.score) continue
       // Only the shelf visit enters the recess. He knocks from outside.
       if (solids.some(p => gap(p,stand) < p.radius + room + .025)) continue
+      if (world.clear?.(stand.x,stand.z,room) === false) continue
       for (let i=0; i<32; i++) {
         if (i%4 === 0) yield
         const a = i*Math.PI/16, dx = Math.cos(a), dz = Math.sin(a)
         const log = { ...seated(step(stand,dx,dz,1.73)), dx, dz }
         const feet = [-1.12,-.56,0,.56,1.12].map(side => disc(step(log,dx,dz,0,side),.61))
-        if (!feet.every(clear)) continue
+        if (!feet.every(outsideExit) || !feet.every(clear)) continue
         const ends = feet.map(p => ground(p.x,p.z))
         const slope = Math.max(...ends)-Math.min(...ends)
         if (slope>.52) continue
         const toward = shore ? (dx*(shore.x-stand.x)+dz*(shore.z-stand.z))/Math.max(.01,gap(stand,shore)) : 0
         const score = walk + slope*3 + 4*(1-toward)
-        if (!best || score<best.score) best = { log, feet, stand:seated(stand), score }
+        if ((best && score>=best.score) || !inSight(log)) continue
+        const needWalk = trail.redwoods && walk>=.05
+        const logWalk = needWalk ? yield* homeWalk(trail,{hollow,solids:[...solids,...feet]},stand) : undefined
+        if (needWalk && !logWalk) continue
+        best = { log, logWalk, feet, stand:seated(stand), score }
       }
     }
     return best
   }
-  const bank = yield* drum()
+  let bank = (yield* drum(banks())) ?? (yield* drum(sides()))
+  if (!bank && hollow) {
+    // A stand too tight even for the side search is like one without
+    // a giant. Keep the drum and the staked trees on the forest walk.
+    solids.length = 0
+    if (shelfWalk) paths.pop()
+    hollow = undefined
+    shelfWalk = undefined
+    shore = yield* shoreBy(home,data,ground,waterAt)
+    bank = (yield* drum(banks())) ?? (yield* drum(sides()))
+  }
   if (!bank) return
+  if (bank.logWalk) paths.push(bank.logWalk[0].path)
   solids.push(...bank.feet)
   // Plant from the path, one long arm to either side of a footfall.
   const plants: Facing[] = []
@@ -243,7 +292,7 @@ export function* bigfootHomeSite(trail: BigfootTrail, data: TerrainData, waterAt
         const dx = sign*path.hz[i], dz = -sign*path.hx[i]
         const p = step({ x:path.x[i], z:path.z[i] },dx,dz,1.62)
         const roots = disc(p,.5)
-        if (!clear(roots) || plants.some(q => gap(p,q)<4)) continue
+        if (!outsideExit(roots) || !clear(roots) || plants.some(q => gap(p,q)<4)) continue
         if (levels(p,.45,ground).rise > .28) continue
         plants.push({ ...seated(p), dx, dz })
         solids.push(roots)
@@ -258,5 +307,5 @@ export function* bigfootHomeSite(trail: BigfootTrail, data: TerrainData, waterAt
     const terrain = grid.clearPath
     grid.clearPath = (path,r) => (terrain?.(path,r) ?? true) && solids.every(p => besidePath(path,p,r))
   }
-  return { hollow, shelfWalk, log:bank.log, stand:bank.stand, shore, plants, solids }
+  return { hollow, shelfWalk, logWalk:bank.logWalk, log:bank.log, stand:bank.stand, shore, plants, solids }
 }
