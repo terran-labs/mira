@@ -31,7 +31,7 @@ import type { LeadPlan } from '../../terrain/seaLeads'
 import { bearGroup, BEAR_FAMILIES } from './bearFamily'
 import { BEAR_FROM_YETI, RESIDENT_PAD_CLEAR, bearHomeSteps, fishingHole, iceOrLand, reachable, surveyResidentSteps, yetiHomeSteps, type EarlierRounds, type FoundRounds, type ResidentHome, type ResidentSurvey } from './habitat'
 import { yetiHallAccess } from '../../yetiCamp/cave/access'
-import type { Hall, HallTrip } from './yetiHallWalk'
+import { waitAtBank, type Hall, type HallTrip } from './yetiHallWalk'
 import { campRoundSteps, localRound } from './yetiRound'
 import type { HarpSite } from './yetiHarpWalk'
 import { HarpTurn } from './yetiHarpPlay'
@@ -285,7 +285,19 @@ export class Residents {
   private vehicles: readonly WorldPerson[] = []
   private readonly standing = { x: 0, z: 0, hx: 1, hz: 0 }
 
-  constructor(readonly plans: ResidentPlans, sampler: HeightSampler, private readonly wrapSize = 0) {
+  /** Only a witness to the cut carries a wait across the change of plans. */
+  crossing(next: ResidentPlans) {
+    const was = this.plans.hall, now = next.hall
+    if (!was || !now || !(was.trip.blocked || now.trip.blocked || this.waiting?.size)) return
+    const waits = new Map<number, ReturnType<typeof waitAtBank>>()
+    for (const one of this.yeti) if (was.trip.includes(one.index)) {
+      waits.set(one.index, waitAtBank(one, now.access, now.trip.blocked))
+    }
+    return waits
+  }
+
+  constructor(readonly plans: ResidentPlans, sampler: HeightSampler, private readonly wrapSize = 0,
+    readonly waiting?: Map<number, ReturnType<typeof waitAtBank>>) {
     const land: CreatureGround = (x, z) => sampler.heightAt(x, z)
     const ice: CreatureGround = (x, z) => iceOrLand(sampler.heightAt(x, z))
     const add = (kind: Resident['kind'], plan: CreaturePlan, planKey: number, group: number, ground: CreatureGround, curious: number) => {
@@ -384,6 +396,11 @@ export class Residents {
     one.activity = creaturePose(plan, group, index, shown, ground, pose)
     one.spareSeat = undefined
     one.yielding = false
+    const wait = one.kind === 'yeti' && this.waiting?.get(index)
+    if (wait) {
+      if (wait(one, shown)) return
+      this.waiting!.delete(index)
+    }
     const byFire = one.kind === 'yeti' && atFire(this.plans.gathering, index, pose.x, pose.z)
     if (one.kind === 'yeti') this.passage?.approach(one, byFire, frozen)
     if (byFire && !one.member.legs.length) {

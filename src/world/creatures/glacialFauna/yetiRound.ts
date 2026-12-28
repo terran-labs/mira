@@ -183,7 +183,7 @@ function campClock(home: ResidentHome, size: number, plan: (day: number, dayligh
     const phase = day ? ((cyclePhaseFromSolarHour(start) - dawn + 2) * day - epoch % day) % day : 0
     // A shortened day must still leave time for a real visit and for
     // night at the camp. Otherwise keep the ordinary meadow timetable.
-    const visit = trip && day * 2/3 >= trip.outward + trip.inward + 34 ? trip : undefined
+    const visit = trip && (trip.blocked || day * 2/3 >= trip.outward + trip.inward + 34) ? trip : undefined
     plan(day, daylight, phase, !day && local >= leave && local < gather, rest, visit)
     if (trip) trip.active = !!visit
     visit?.install(home.group, 2, rest.arrive-2)
@@ -194,6 +194,8 @@ function campClock(home: ResidentHome, size: number, plan: (day: number, dayligh
   return { rest, sync,
     /** The ice harp, last of all: nothing planned before it moves (#1437). */
     *addHarp(work: Omit<HarpWork, 'group' | 'reverse' | 'approach' | 'paths'>, seconds: number) {
+      // Both possible players are among the three visitors sheltering in the hall.
+      if (trip?.blocked) return
       const paths: HarpWork['paths'] = trails.flatMap(({ i, back, forage }) =>
         [{ i, path: back.path }, ...(forage ? [{ i, path: forage.path }] : [])])
       if (trip) paths.push(...trip.lanes)

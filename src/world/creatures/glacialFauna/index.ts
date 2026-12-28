@@ -175,12 +175,9 @@ function layShade(patch: THREE.Mesh, pose: CreaturePose, ground: CreatureGround)
 }
 
 /** Plans made to learn whether a family stays, for the family that is made next when it does not. */
-const planned = new WeakMap<TerrainData, { leads: LeadPlan | null | undefined; plans: ResidentPlans }>()
-function* plansFor({ data, sampler, clear, plants, leads }: WorldFaunaContext): Generator<SliceStep, ResidentPlans> {
-  const known = planned.get(data)
-  planned.delete(data)
-  return known && known.leads === leads ? known.plans : yield* residentPlanSteps(data, sampler, residentLinger.value, clear, undefined, plants, leads)
-}
+const planned = new WeakMap<TerrainData, {
+  leads: LeadPlan | null | undefined; plans: ResidentPlans; waiting: ReturnType<Residents['crossing']>
+}>()
 
 /** Metres round the hearth that the camp lies on: its back wall stands nearly nine away. */
 const CAMP = 13
@@ -219,9 +216,13 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
   const mobile = profile === 'mobile'
   const seed = worldSeed.value
   const land = (x: number, z: number) => sampler.heightAt(x, z)
-  const plans = yield* plansFor(ctx), standing = footings(plans, land)
+  const known = planned.get(data)
+  planned.delete(data)
+  const same = known && known.leads === ctx.leads ? known : undefined
+  const plans = same?.plans ?? (yield* residentPlanSteps(data, sampler, residentLinger.value, ctx.clear, undefined, ctx.plants, ctx.leads))
+  const standing = footings(plans, land)
   let leads = ctx.leads
-  const residents = new Residents(plans, sampler, wrapSize)
+  const residents = new Residents(plans, sampler, wrapSize, same?.waiting)
   const gathering = plans.gathering
   const exchange = gathering ? createYetiSpeechCue() : undefined
   const singing = gathering && createSingingPose(gathering)
@@ -749,6 +750,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
         shown = room
       } else shown += dt * (1 + Math.max(-.5, Math.min(.5, (room - shown - dt) * .5)))
     }
+    if (!offset[0].near) residents.waiting?.clear()
     if (!anyNear) {
       context.speech = undefined
       if (!frozen) for (const b of bodies) { b.root.visible = false; hideShield(b) }
@@ -1084,7 +1086,8 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     if (leadsMoveBears(plans.shores, leads, now.leads) || !spared()) {
       const next = planResidents(now.data, now.sampler, residentLinger.value, now.clear, undefined, now.plants, now.leads, untouched && { plans, untouched })
       if (!samePlans(plans, next) || !sameValue(standing, footings(plans, land))) {
-        planned.set(now.data, { leads: now.leads, plans: next })
+        const waiting = offset[0].near && Number.isFinite(shown) ? residents.crossing(next) : undefined
+        planned.set(now.data, { leads: now.leads, plans: next, waiting })
         return false
       }
       walkBy(plans, next)

@@ -13,7 +13,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { MIN_POND, SCULPT, pondRefusal } from '../../src/world/terrain/sculpt'
 import { riverEdgeDistance } from '../../src/world/terrain/forest'
-import { planResidents } from '../../src/world/creatures/glacialFauna/residents'
+import { planResidents, Residents } from '../../src/world/creatures/glacialFauna/residents'
 import { generateTerrain, type GenerateOptions } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { openGround } from './homeGround'
@@ -92,4 +92,56 @@ it.each([5, 9])('walks the Yeti family round a river drawn across their path, on
     for (const p of roundOn(wet)) expect(riverEdgeDistance(own, p.x, p.z, 20), `a step at ${p.x.toFixed(0)}, ${p.z.toFixed(0)}`).toBeGreaterThan(0)
   }
   expect(crossed, 'rivers across their old round').toBeGreaterThan(1)
+}, 60_000)
+
+it('holds cave visitors on their own bank until the file walks past again after undo', () => {
+  const plain = world(undefined, 9), ground = new HeightSampler(plain), before = planResidents(plain, ground)
+  const { x, z, group } = before.yeti!
+  // A spring across the shared snow approach on this world.
+  const spring = [x + Math.cos(7 * 2.4) * 32, z + Math.sin(7 * 2.4) * 32] as const
+  const wet = world({ paths: { v: 1, r: [], s: [spring] } }, 9)
+  const after = new HeightSampler(wet), cut = planResidents(wet, after)
+  expect(cut.hall?.trip.blocked).toBe(true)
+  const trip = before.hall!.trip
+  expect(trip.active).toBe(true)
+  const visitors = group.members.map((_, i) => i).filter(i => trip.includes(i))
+  expect(visitors).toHaveLength(3)
+  const positions = (family: Residents, t: number) => visitors.map(i => {
+    const one = family.yeti[i]
+    family.advance(one, t, t, [], [])
+    return { x: one.pose.x, z: one.pose.z }
+  })
+  const old = new Residents(before, ground, plain.size)
+  const late = new Residents(cut, after, wet.size)
+  let t = group.cycle - group.phase
+  // Change the ground as the first walker comes up to the river.
+  const first = trip.lanes[0].i
+  const bank = cut.hall!.access.bank!
+  const approach = () => {
+    for (let j = 0; j < trip.outward * 5; j++, t += .2) {
+      const spots = positions(old, t), p = old.yeti[first].pose
+      if (p.moving && !bank(p.x, p.z, 9)) return spots
+    }
+    throw new Error('nobody came near the spring')
+  }
+  let last = approach()
+  const waiting = new Residents(cut, after, wet.size, old.crossing(cut))
+  let largestStep = 0
+  const advance = (family: Residents) => {
+    const now = positions(family, t)
+    for (const [i, p] of now.entries()) largestStep = Math.max(largestStep, Math.hypot(p.x-last[i].x, p.z-last[i].z))
+    last = now
+    t += .2
+  }
+  for (const p of positions(late, t)) expect(cut.hall!.access.inside(p.x, p.z)).toBe(true)
+  for (let j = 0; j < 200; j++) {
+    advance(waiting)
+    for (const p of last) expect(bank(p.x, p.z, 0)).toBe(true)
+  }
+  const restored = new Residents(before, ground, plain.size, waiting.crossing(before))
+  const until = t + group.cycle
+  while (t < until && restored.waiting?.size) advance(restored)
+  expect(restored.waiting?.size).toBe(0)
+  expect(largestStep, 'metres walked in a fifth of a second').toBeLessThan(.5)
+  for (const family of [old, late, waiting, restored]) family.dispose()
 }, 60_000)
