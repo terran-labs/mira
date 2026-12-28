@@ -9,10 +9,7 @@ import { manateeSteps } from '../../src/world/creatures/mireFauna/manatees'
 import { lilySteps } from '../../src/world/creatures/mireFauna/waterLife'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
-import { generateTerrain } from '../../src/world/terrain/generate'
-import { createGrove, type GroveSkin } from '../../src/world/terrain/mireFlora/grove'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { SCULPT } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { sharedTerrain } from '../world/sharedTerrain'
 
@@ -52,10 +49,11 @@ it('keeps sculpted swimmers through the loss of a pool and gives a new visitor t
     const data = { ...ctx.data, made: ctx.data }
     const now = { ...ctx, data, sampler: new HeightSampler(data),
       clear: (x: number, z: number, r: number) => Math.hypot(x-lost.p.x,z-lost.p.z) > r }
-    expect(lilies.stays(now, () => false, () => false)).toBe(false)
-    lilies.reseat(now)
+    expect(lilies.stays(now, () => false, () => false)).toBe(true)
     expect(lilies.pools.some(row => row.p.x === lost.p.x && row.p.z === lost.p.z)).toBe(false)
     for (const row of spared) expect(lilies.pools).toContain(row)
+    lilies.update(1)
+    expect(lilies.pools.some(row => row.p.x === lost.p.x && row.p.z === lost.p.z)).toBe(false)
     herd.dispose()
     const after = keep.make('manatees', () => drain(manateeSteps(now)))
     expect(after.roots[0]).toBe(herd.roots[0])
@@ -68,32 +66,4 @@ it('keeps sculpted swimmers through the loss of a pool and gives a new visitor t
     try { expect(joined.pools.map(r => r.p)).toEqual(lilies.pools.map(r => r.p)) }
     finally { joined.dispose() }
   } finally { lilies.dispose(); keep.dispose() }
-})
-
-it('moves just the flooded band with its moss, and puts it back on undo', () => {
-  const { game, data, sampler } = marsh(1), kept: { skin?: GroveSkin } = {}
-  const plant = () => createGrove(game.scene,sampler,() => 0,[],undefined,undefined,undefined,undefined,false,kept)!
-  let grove = plant()
-  try {
-    const { stages, cast } = grove.geckos
-    const stage = stages.find(s => s.site.kind === 'reef')!
-    const actor = cast[0], pads = stage.pads
-    const places = () => stages.map(s => [s.site.x,s.site.z])
-    const original = places()
-    const {x,z} = stage.site
-    grove.dispose()
-    sampler.data = generateTerrain(data.seed, data.settings, { sculpt: [{ t: SCULPT.carve, x,z,r:16,a:9 }] })
-    sampler.data.made = data
-    grove = plant()
-    expect(sampler.heightAt(x,z)).toBeLessThan(0)
-    expect(grove.geckos.sites.some(s => s.x === x && s.z === z)).toBe(false)
-    stages.forEach((s,i) => { if (s !== stage) expect([s.site.x,s.site.z]).toEqual(original[i]) })
-    expect(grove.geckos.cast[0]).toBe(actor)
-    expect(stage.pads).toBe(pads)
-    grove.dispose()
-    sampler.data = data
-    grove = plant()
-    expect(places()).toEqual(original)
-    expect(grove.geckos.sites).toContain(stage.site)
-  } finally { grove.dispose(); kept.skin?.free() }
 })

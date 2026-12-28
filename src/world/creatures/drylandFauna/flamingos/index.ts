@@ -21,7 +21,8 @@ import { FaunaBatch, shieldBetween, type ShieldEllipsoid } from '../../worldFaun
 import { joint, materials, randomStream } from '../../worldFauna/sculpt'
 import { lineDance } from './dance'
 import { flamingo, plumages } from './model'
-import { desertHome, followHome, originalHome } from '../homes'
+import { laidHomes } from '../../home'
+import { rankedHome } from '../../returnHome'
 import { FLAMINGO_HOME, place, poolGrounds, shore, station, type Pool } from './pool'
 import { invitations, NOTICE } from './visits'
 
@@ -30,15 +31,16 @@ function sized(bounds:ShieldEllipsoid,s:number) {
 }
 
 function* flock(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,CastMember> {
-  const living=yield* desertHome(ctx,FLAMINGO_HOME)
-  const original=living.asMade ? living.plan : yield* originalHome(ctx,FLAMINGO_HOME)
+  const choices=yield* laidHomes(ctx,FLAMINGO_HOME)
+  const site=rankedHome(ctx,choices??[],poolGrounds)
+  const original=choices?.[0]
   if(!original) return {update(){},dispose(){},stays:()=>true,reseat(){}}
   const {game,data:{seed,size}}=ctx
   const land=(x:number,z:number)=>ctx.sampler.heightAt(x,z)
   const clear=(x:number,z:number,r:number)=>ctx.clear?.(x,z,r)??true
   const mobile=resolvedQualityProfile()==='mobile'
   const steps=(pool:Pool)=>lineDance(pool,land,randomStream(seed^0x31a4),clear)
-  let pool=living.plan
+  let pool=site.here
   let dance=steps(pool??original),invite=invitations(pool??original)
   const top=joint(game.scene,'Salt pool flamingos')
   const palette=keepsake('plumage',()=>materials(mobile,true)),batch=new FaunaBatch()
@@ -112,6 +114,7 @@ function* flock(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   let last=-Infinity,held=dayNow(),wasNear=false
   function update(seconds:number) {
     if(disposed || !Number.isFinite(seconds)) return
+    if(site.arrive()) move(site.here)
     guards.finishWarm()
     if(!pool) return
     const {x,z,water}=pool
@@ -176,7 +179,7 @@ function* flock(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     }
   }
   let beside=pool && visit(pool)
-  function* move(next:Pool|undefined) {
+  function move(next:Pool|undefined) {
     if(sameValue(next,pool)) return
     pool=next
     beside=next && visit(next)
@@ -191,18 +194,20 @@ function* flock(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     dance=steps(next)
     invite=invitations(next)
     for(const a of flock) a.bird=dance.birds[a.bird.i]
-    update(0)
   }
-  const homes=followHome(ctx,FLAMINGO_HOME,living,original,poolGrounds,move)
-  drop.push(homes.dispose)
+  function settle(now:WorldFaunaContext,untouched?:Parameters<typeof site.check>[1]) {
+    ctx=now
+    if(site.check(now,untouched)) move(undefined)
+    return true
+  }
   if(pool) update(0)
   else {
     for(const a of flock) a.root.visible=false
     batch.sync()
   }
   return {update,whereabouts:animal=>beside?.(animal),dispose,
-    stays(now,spared,untouched){ ctx=now; return homes.stays(now,spared,untouched) },
-    reseat(now){ ctx=now; homes.reseat(now) },
+    stays(now,_spared,untouched){ return settle(now,untouched) },
+    reseat(now){ settle(now) },
   }
 }
 

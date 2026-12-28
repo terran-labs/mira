@@ -5,7 +5,7 @@ import { wrapCoord, wrapDistance } from '../../../../../shared/wrap'
 import type { SliceStep } from '../../../../core/sliced'
 import { hash2 } from '../../../terrain/noise'
 import { materializationPointOf } from '../../../terrain/spawn'
-import { livesAtSteps, type HomeRecipe } from '../../home'
+import { type HomeRecipe } from '../../home'
 import { shorePlaces } from '../../meet'
 import type { WorldFaunaContext } from '../../worldFauna'
 import { mireHomeSteps } from '../bank'
@@ -39,7 +39,7 @@ export function* lilyPools(ctx: WorldFaunaContext): Generator<SliceStep, LilyPoo
   const start = materializationPointOf(sampler), water = worldLavaAltitude.value
   const fromStart = (p: { x: number; z: number }) => wrapDistance(p.x,p.z,start.x,start.z,size)
   const places = CREATURE_PLAN_SHAPES[CREATURE_PLANS.mireWater].length
-  const pools: (Pool | undefined)[] = Array(places).fill(undefined)
+  const pools: (Pool | undefined)[] = Array(places * 2).fill(undefined)
   const ordered = pads.slice().sort((a,b) => fromStart(a) - fromStart(b))
   const depth = (x: number, z: number) => water - sampler.heightAt(x,z)
 
@@ -56,16 +56,8 @@ export function* lilyPools(ctx: WorldFaunaContext): Generator<SliceStep, LilyPoo
     return {x,z,dx,dz,size,phase,water,floor,foot}
   }
 
-  // The room addresses a visit by pool number. Reserve every surviving
-  // pad in its original slot before giving away a displaced family's place.
-  if (ctx.data.made) {
-    const original = yield* livesAtSteps(ctx,{...LILY_HOME, stands: () => true})
-    for (const p of original ?? []) {
-      if (!padStands(p,ctx) || !pads.some(q => q.x === p.x && q.z === p.z)) continue
-      pools[p.slot] = poolAt(p.x,p.z,p.dx,p.dz,p.phase,1.05)
-    }
-  }
-  const filled = () => pools.flatMap((pool,slot) => pool ? [{...pool,slot}] : [])
+  // Rank a second, disjoint row on the original pond. Each spare inherits just its own room number.
+  const filled = () => pools.flatMap((pool,i) => pool ? [{...pool,slot:i%places}] : [])
   let slot = pools.indexOf(undefined)
   if (slot < 0) return filled()
 
@@ -93,7 +85,7 @@ export function* lilyPools(ctx: WorldFaunaContext): Generator<SliceStep, LilyPoo
         const a = phase + j*Math.PI/6, dx = Math.cos(a), dz = Math.sin(a)
         const pool = poolAt(x,z,dx,dz,phase,least)
         if (!pool) continue
-        if (slot === 0) {
+        if (slot % places === 0) {
           const fx = wrapCoord(x+dx*SCHOOL,size), fz = wrapCoord(z+dz*SCHOOL,size)
           fallback ??= pool
           bank ??= (yield* shorePlaces(pool,ground,true,true)).length > 0

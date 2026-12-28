@@ -27,7 +27,7 @@ import { sunSpatialScale, worldLavaAltitude } from '../../../../shared/params'
 import { faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
-import { drain, LateJob, orTakenBack, type SliceStep } from '../../../core/sliced'
+import { drain, orTakenBack, type SliceStep } from '../../../core/sliced'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { markStaticCurveTree, overHorizon } from '../../curve'
 import { currentPlanet } from '../../planets'
@@ -48,7 +48,7 @@ import { FaunaBatch } from '../worldFauna/batch'
 import { materials, randomStream, type Coat } from '../worldFauna/sculpt'
 import { sealTrail } from './sealTrail'
 import { meetWalrus, walrusLife, type IceShield } from './walrus'
-import { haulOut, walrusRecipe, WALRUS_ROOM, type HaulOut } from './walrus/site'
+import { haulOut, walrusRecipe, WALRUS_ROOM, type Bank, type HaulOut } from './walrus/site'
 import { smallLife } from './smallLife'
 import { approach, forget, glance, newAttention, type Attention } from './attention'
 import { iceSkin } from './skin'
@@ -64,7 +64,8 @@ import { belugaSteps, buildBeluga, buildBelugaCalf } from './models/beluga'
 import type { IceModelBuild } from './models/types'
 import { leadEdgeAt, nearestLead, type LeadPlan } from '../../terrain/seaLeads'
 import { seaLevel } from '../../seaLevel'
-import { homeSteps } from '../home'
+import { laidHomes } from '../home'
+import { canReturn } from '../returnHome'
 import { GroundTiles } from '../../terrain/groundTiles'
 import type { WorldFaunaContext } from '../worldFauna'
 import { MEET_BIG, memberOf, type Whereabouts } from '../meet'
@@ -199,40 +200,31 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   let haul: HaulOut | null = null
   let slabs: FloeHomes | undefined
   let leadsNow: LeadPlan | null = null
-  let bankSearch: LateJob | undefined
-  let originalBank = false
+  let banks: Bank[] = []
+  let waiting: Bank | undefined
   // A replacement bank may have been found after the cast stopped noting
   // terrain reads. Ask about that ground explicitly on the next stroke.
   let bankGround = new GroundTiles(data.size)
   function* findBank(reshaped = false): Generator<SliceStep, void> {
-    bankSearch?.drop()
     slabs = leadsNow?.count ? yield* floeHomesSteps(leadsNow, data.seed, data, pod) : undefined
     family = yield* planBelugaSteps(data, world, leadsNow, pod, slabs?.plan, ctx.arrival)
     bankGround = new GroundTiles(data.size)
+    waiting = undefined
     if (!leadsNow?.count) { haul = null; return }
-    const recipe = walrusRecipe(plan, crossings, pod, slabs?.plan, family, bankGround)
-    // Penguins and belugas have already chosen their first view. A walrus
-    // takes no part in that choice and must not reset the arrival.
+    const recipe = walrusRecipe(plan, crossings, pod, slabs?.plan, family)
     const here = { ...ctx, arrival: undefined, leads: leadsNow }
-    function settle(bank: HaulOut) {
-      bankGround.cover(bank.x, bank.z, WALRUS_ROOM)
-      // The clock remembers this object while a vehicle blocks the way.
-      if (haul && haul.x === bank.x && haul.z === bank.z) Object.assign(haul, bank)
-      else haul = bank
-    }
-    function* search(): Generator<SliceStep, void> {
-      const home = yield* homeSteps(here, recipe)
-      originalBank = home.asMade
-      if (home.plan) settle(haulOut(here, home.plan))
-      else haul = null
-    }
-    if (!reshaped) return yield* search()
-    if (haul && recipe.fits(haul, here)) {
-      settle(haulOut(here, haul))
-      if (originalBank) return
-    } else haul = null
-    bankSearch = new LateJob(search())
-    void bankSearch.sliced()
+    if (!reshaped) banks = (yield* laidHomes(here, recipe)) ?? []
+    // Watch the rejected banks too. Undo may make an earlier one usable again.
+    const bank = banks.find(b => {
+      bankGround.cover(b.x, b.z, WALRUS_ROOM)
+      return recipe.fits(b, here)
+    })
+    if (bank && haul && haul.x === bank.x && haul.z === bank.z) {
+      Object.assign(haul, haulOut(here, bank))
+    } else if (reshaped) {
+      haul = null
+      waiting = bank
+    } else haul = bank ? haulOut(here, bank) : null
   }
   const settled = () => (seaFrozen() ? (currentSeaLeads()?.sea ?? worldLavaAltitude.value) : -Infinity)
   function* replan(reshaped = false): Generator<SliceStep, void> {
@@ -468,6 +460,10 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
 
   const update = (seconds: number): void => {
     const p = current()
+    if (waiting && canReturn(ctx, [[waiting.x, waiting.z, WALRUS_ROOM]])) {
+      haul = haulOut({ ...ctx, leads: leadsNow }, waiting)
+      waiting = undefined
+    }
     track.frustumCulled = true
     lift = seaLevel() - world.ice
     camera.getWorldPosition(eye)
@@ -833,7 +829,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       x: a.x, y: a.body.y, z: a.z, shown: a.root.visible,
     })).concat(small.animals(), walruses.animals()),
     stays(now, spared, untouched): boolean {
-      if (loose || (bankSearch && !bankSearch.done) || !spared() || (untouched && !untouched(bankGround))) return false
+      if (loose || !spared() || (untouched && !untouched(bankGround))) return false
       if (haul && now.clear?.(haul.x, haul.z, WALRUS_ROOM) === false) return false
       ctx = now
       ;({ data, sampler, clear } = now)
@@ -844,12 +840,12 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       ctx = now
       ;({ data, sampler, clear } = now)
       drain(replan(true))
+      if (!haul) walruses.update(shown, 0, last, eye, 0, lift)
       small.replan()
       loose = false
     },
     dispose(): void {
       if (active === handle) active = null
-      bankSearch?.drop()
       small.dispose()
       walruses.dispose()
       disposed = true

@@ -1,7 +1,6 @@
 import { wrapCoord, wrapDelta, wrapDistance } from '../../../../../shared/wrap'
 import type { SliceStep } from '../../../../core/sliced'
 import type { FloePlan } from '../../../terrain/floes/plan'
-import type { GroundTiles } from '../../../terrain/groundTiles'
 import { currentSeaLeads, seaLeadWalls } from '../../../terrain/seaIce'
 import { leadEdgeAt, RAGGED_AMP, shelfSampler, WALL_TILE, type WallTile } from '../../../terrain/seaLeads'
 import type { HomeRecipe } from '../../home'
@@ -36,7 +35,7 @@ export const MARGIN = 8
 // Includes the turn in the water, the paddles, and the calf's wider return.
 export const WALRUS_ROOM = 17 + MARGIN
 export const LANE = 3.65
-type Bank = Omit<HaulOut, 'purchase' | 'floor'>
+export type Bank = Omit<HaulOut, 'purchase' | 'floor'>
 export function bankPoint(h: Bank, u: number, v: number) {
   return { x: wrapCoord(h.x + u * h.nx - v * h.nz, h.size), z: wrapCoord(h.z + u * h.nz + v * h.nx, h.size) }
 }
@@ -116,8 +115,7 @@ export function walrusRecipe(
   pod: NarwhalPod | null,
   floes: FloePlan | undefined,
   whales: BelugaHome | null,
-  watched: GroundTiles,
-): HomeRecipe<Bank> & { fits: (bank: Bank, ctx: WorldFaunaContext) => boolean } {
+): HomeRecipe<Bank[]> & { fits: (bank: Bank, ctx: WorldFaunaContext) => boolean } {
   const free = (ctx: WorldFaunaContext, x: number, z: number) => {
     const { size } = ctx.data
     if (whales && wrapDistance(x, z, whales.x, whales.z, size) < WALRUS_ROOM + Math.max(BELUGA_RADIUS, whales.advance) + 4) return false
@@ -128,22 +126,17 @@ export function walrusRecipe(
     !!ctx.leads?.count && free(ctx, h.x, h.z) && usable(h, ctx, shelfSampler(ctx.data, ctx.leads))
   return {
     family: 'walrus',
-    plan: (ctx) => walrusSiteSteps(ctx, free),
-    stands(h, _untouched, ctx) {
-      // A later stroke can uncover this bank while the herd lives elsewhere.
-      watched.cover(h.x, h.z, WALRUS_ROOM)
-      return fits(h, ctx)
-    },
+    plan: walrusSiteSteps,
+    stands: (banks, _untouched, ctx) => banks.some(bank => fits(bank, ctx)),
     fits,
   }
 }
 
-function* walrusSiteSteps(
-  ctx: WorldFaunaContext,
-  free: (ctx: WorldFaunaContext, x: number, z: number) => boolean,
-): Generator<SliceStep, Bank | undefined> {
-  const { data, leads } = ctx
-  if (!leads?.count) return
+// The order depends only on the original shelf. The other ice families can veto a bank,
+// but their current routes must not change the order for a player joining after a stroke.
+function* walrusSiteSteps(ctx: WorldFaunaContext): Generator<SliceStep, Bank[]> {
+  const { data, leads } = ctx, banks: Bank[] = []
+  if (!leads?.count) return banks
   const { size, sea, caps } = leads,
     top = shelfSampler(data, leads)
   const pad = RAGGED_AMP * leads.ragged + 1
@@ -169,12 +162,15 @@ function* walrusSiteSteps(
       }
       const x = wrapCoord(bx + nx * hi, size),
         z = wrapCoord(bz + nz * hi, size)
-      if (!free(ctx, x, z)) continue
       const bank = { x, z, nx, nz, size, sea, phase: (data.seed >>> 0) % 270 }
       yield
-      if (usable(bank, ctx, top)) return bank
+      if (!usable(bank, ctx, top)) continue
+      banks.push(bank)
+      // A short list bounds the work when the whole occupied bank is buried.
+      if (banks.length >= 12 && wrapDistance(x, z, banks[0].x, banks[0].z, size) > WALRUS_ROOM * 2) return banks
     }
   }
+  return banks
 }
 
 // Only the location is kept. The floor and the tusks' purchase belong to

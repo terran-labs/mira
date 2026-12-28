@@ -29,7 +29,7 @@ export const inlets = [4.25, 12] as const
 
 /** Sample the shore in a seeded order independent of camera, clock and quality.
  * The two dry beds share one swim across the bay. Reserve the entire crossing. */
-export function* beachSteps(ctx: WorldFaunaContext, sea: number, turtles: TropicSeaPlan['turtles']) {
+export function* beachSteps(ctx: WorldFaunaContext, sea: number, turtles: TropicSeaPlan['turtles'], ranked?: Beach[]) {
   const { sampler, data } = ctx
   const { size } = data
   const { layout } = yield* settleTropicFlora(data, sea)
@@ -94,8 +94,13 @@ export function* beachSteps(ctx: WorldFaunaContext, sea: number, turtles: Tropic
     const len = Math.hypot(dx,dz)
     if (len<.6) continue
     const b = { x,z,ux:dz/len,uz:-dx/len,sea,size,offshore:26,clear }
-    if (tryBeach(b)) return b
+    if (ranked?.length && wrapDistance(x,z,ranked[0].x,ranked[0].z,size)<52) continue
+    if (!tryBeach(b)) continue
+    if (!ranked) return b
+    ranked.push(b)
+    if (ranked.length===2) return ranked[0]
   }
+  return ranked?.[0]
 }
 
 /** The birds survey later, including in worlds where they must go

@@ -16,7 +16,8 @@ import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { applyCreaturePose } from '../rig'
 import { type WorldFaunaContext } from '../worldFauna'
 import { keepsake } from '../keepsakes'
-import { allOf, homeOf, keepsHome, type HomeRecipe, type Grounds } from '../home'
+import { rankedHome } from '../returnHome'
+import { allOf, homeOf, type HomeRecipe, type Grounds } from '../home'
 import type { CastMember } from '../cast'
 import { at } from './habitat'
 import { FaunaBatch } from '../worldFauna/batch'
@@ -81,18 +82,29 @@ export const VALLEY_HOME: HomeRecipe<ValleyPlan> = {
 export function createAlpineBig(ctx: WorldFaunaContext) {
   const { game, data } = ctx
   const { scene, camera } = game
-  const home = homeOf({ ...ctx, arrival: undefined }, VALLEY_HOME)
-  const valley = home.plan!
-  // A replacement valley can have either family or both. Cast remounts
-  // the matching actors using the coats and named shapes kept below.
+  const valley = homeOf({ ...ctx, arrival: undefined }, { ...VALLEY_HOME, stands: () => true }).plan!
+  const { plan, elk: index, bears } = valley
+  const discs = grounds(valley)
+  // The two groups share a batch, but losing the den must not take the elk or their marks with it.
+  const elkHome = rankedHome(ctx, index < 0 ? [] : [true], () => [discs[0]])
+  const bearHome = rankedHome(ctx, bears < 0 ? [] : [true], () => [discs[discs.length - 1]])
+  const present = (bear: boolean) => (bear ? bearHome : elkHome).here
   const stays: CastMember['stays'] = (after, _spared, untouched) => {
     ctx = { ...after, arrival: undefined }
-    return keepsHome(ctx, VALLEY_HOME, home, grounds(valley), untouched)
+    const elkLeft = elkHome.check(ctx, untouched), bearsLeft = bearHome.check(ctx, untouched)
+    if (elkLeft || bearsLeft) {
+      for (const a of actors) if (!present(a.bear)) a.root.visible = false
+      if (bodies.done) {
+        guards.update(0, last, top.position)
+        batch.sync()
+      }
+    }
+    return true
   }
-  const { plan, elk: index, bears } = valley
+  function reseat(now: WorldFaunaContext) { stays(now, () => false, () => false) }
   const frames = plan.groups.map(group => group.members.map(() => newFrame()))
   const group = plan.groups[index]
-  if (!plan.groups.length) return { valley, frames, update() {}, dispose() {}, whereabouts: () => undefined }
+  if (!plan.groups.length) return { valley, frames, stays: () => true, reseat() {}, update() {}, dispose() {}, whereabouts: () => undefined }
 
   const ground = (x: number, z: number) => ctx.sampler.heightAt(x, z)
   const clockAt = (t: number) => herdClock(t, hourWhere(valley.sites.elk!.x, data.size, t), effectiveDayLength())
@@ -118,12 +130,13 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
   const unregister = registerWildlifeSource(visit => {
     if (!faunaRange.value) return
     for (const { frame: { body }, member: { spec }, bear } of actors) {
+      if (!present(bear)) continue
       visit(body.x, body.y + spec.scale * spec.species.legs[0].hipY, body.z,
         spec.scale * spec.species.radius, 4, bear ? 'black-bear' : 'elk', bear ? 'Black bear' : 'Elk', true, curiosity.value)
     }
   })
   const unmark = registerWildlifeMarkSource(emit => {
-    if (faunaRange.value) for (const a of actors) emit(a.mark)
+    if (faunaRange.value) for (const a of actors) if (present(a.bear)) emit(a.mark)
   })
 
   const guards = guardResidents(game, residents, data.size, mobile)
@@ -176,6 +189,8 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
 
   function update(seconds: number) {
     if (disposed || !Number.isFinite(seconds)) return
+    if (elkHome.arrive()) last = NaN
+    if (bearHome.arrive()) last = NaN
     guards.finishWarm()
     const eye = ctx.game.camera.position, first = !Number.isFinite(last)
     if (!Number.isFinite(eye.x + eye.y + eye.z)) return
@@ -187,6 +202,7 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
       const clock = group ? clockAt(t) : 0, route = passing?.advance(t, clock, vehicles)
       const family = grove?.advance(t, vehicles) ?? t
       for (const { i, frame, gaze, mark, bear } of actors) {
+        if (!present(bear)) continue
         const p = frame.body
         watch(p, gaze, vehicles, data.size, dt)
         if (bear) bearPose(valley, i, family, ground, frame, gaze, t)
@@ -212,7 +228,7 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
       const x = nearestImage(p.x, eye.x, data.size), z = nearestImage(p.z, eye.z, data.size)
       const d = (eye.x - x) ** 2 + (eye.y - p.y) ** 2 + (eye.z - z) ** 2
       const hidden = !root.visible
-      root.visible = d < ((mobile ? 84 : 148) * range) ** 2
+      root.visible = !!present(a.bear) && d < ((mobile ? 84 : 148) * range) ** 2
       root.userData.level = d < near * near ? 0 : d < middle * middle ? 1 : 2
       if (root.visible && (advancing || hidden)) {
         a.show()
@@ -261,7 +277,7 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
   function whereabouts(animal: string, t: number): Whereabouts | undefined {
     if (disposed) return
     const bear = memberOf(animal, 'black-bear')
-    if (bear !== undefined && grove) {
+    if (bear !== undefined && grove && bearHome.here) {
       const time = grove.at(t)
       const family = plan.groups[bears].members.map((_, i) => {
         const frame = newFrame()
@@ -280,7 +296,7 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
       }
     }
     const which = memberOf(animal, 'elk')
-    if (!group || which === undefined) return
+    if (!elkHome.here || !group || which === undefined) return
     const clock = clockAt(t), route = passing.at(t, clock)
     const at = planWhereabouts(route ?? plan, route ? 0 : index, which, clock, ground)
     if (!at) return
@@ -294,7 +310,7 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
       about: () => ({ home: valley.sites.elk!.x, hour: 12, way: planWay(route ?? plan, route ? 0 : index, clock, ground) }),
     }
   }
-  const handle = { valley, frames, stays, update, dispose, whereabouts }
+  const handle = { valley, frames, stays, reseat, update, dispose, whereabouts }
   top.userData.fauna = handle
   try {
     if (!warming || worn || game.worldInView === undefined) bodies.now()

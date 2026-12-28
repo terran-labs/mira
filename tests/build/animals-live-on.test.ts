@@ -205,6 +205,12 @@ it('keeps every elk and bear on the map while a distant deer meadow is reshaped'
       cast.update(t)
       expect(marks()).toEqual(before)
     }
+    const valley = cast.elk!, den = valley.valley.sites.bears!
+    const dug = stroke(SCULPT.carve, den, 20, 9)
+    cast = reshapeCast(cast, context(scene), asked => !dug.meets(asked), keep)!
+    expect(cast.elk).toBe(valley)
+    expect(marks()).toEqual(before.filter(m => m.kind === 'elk'))
+    expect(cast.whereabouts('black-bear', 0)).toBeUndefined()
   } finally {
     cast.dispose()
     keep.dispose()

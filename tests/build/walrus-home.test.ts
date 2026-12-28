@@ -1,5 +1,5 @@
 import { PerspectiveCamera, Scene, SkinnedMesh } from 'three/webgpu'
-import { expect, it, vi } from 'vitest'
+import { expect, it } from 'vitest'
 import type { Game } from '../../src/core/Game'
 import { createCast, reshapeCast } from '../../src/world/creatures/cast'
 import { activeIceFauna, ICE_FAMILY } from '../../src/world/creatures/iceFauna'
@@ -16,7 +16,7 @@ import { leadEdgeAt } from '../../src/world/terrain/seaLeads'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { sharedTerrain } from '../world/sharedTerrain'
 
-it('keeps the walruses on sound ice and moves the same bodies when a hill covers the bank', async () => {
+it('keeps the walruses on sound ice and moves the same bodies when a hill covers the bank', () => {
   const seed = 526290
   applyPlanet('ice', seed, { nameSeed: 1, resetWorld: true, fresh: true })
   snapSeaLevel()
@@ -60,8 +60,10 @@ it('keeps the walruses on sound ice and moves the same bodies when a hill covers
 
     stroke({ t: SCULPT.level, ...bed, r: 26, a: home.sea + 12 })
     expect(ground.heightAt(bed.x, bed.z)).toBeGreaterThan(home.sea)
-    expect(ice.walrusHome() === home).toBe(false)
-    await vi.waitFor(() => expect(ice.walrusHome()).toBeTruthy(), { timeout: 5000 })
+    expect(ice.walrusHome()).toBeNull()
+    expect(cast.whereabouts('walrus', 0)).toBeUndefined()
+    cast.update(1)
+    expect(ice.walrusHome()).toBeTruthy()
     const t = 1_800_000_000
     const moved = cast.whereabouts('walrus', t)!
     expect(moved.herd).toHaveLength(3)
@@ -79,10 +81,9 @@ it('keeps the walruses on sound ice and moves the same bodies when a hill covers
 
     // Undoing the hill must reach the herd even though it moved off those tiles.
     stroke()
-    await vi.waitFor(() => {
-      const back = ice.walrusHome()
-      expect([back?.x, back?.z]).toEqual([home.x, home.z])
-    }, { timeout: 5000 })
+    cast.update(2)
+    const back = ice.walrusHome()
+    expect([back?.x, back?.z]).toEqual([home.x, home.z])
   } finally {
     cast.dispose()
     keep.dispose()

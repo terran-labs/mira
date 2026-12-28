@@ -43,7 +43,8 @@ import { VISIT_FAR, VISIT_NEAR, planVisit, visitPlay, visitPose, type CreatureVi
 import { FaunaBatch, type ShieldEllipsoid } from './batch'
 import type { DeerLook } from './deer'
 import { GOAT_MEMBERS, goatLedgesOf, goatPlanSteps, highLedgesOf, type GoatBands, type GoatTuning } from './goatHabitat'
-import { allOf, homeOf, homeSteps, keepsHome, type Grounds, type HomeRecipe } from '../home'
+import { rankedHome } from '../returnHome'
+import { allOf, laidHomes, type Grounds, type HomeRecipe } from '../home'
 import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext } from './index'
 import { sculptGoat } from './mountainGoat'
 import { joint, materials, randomStream, type Ground } from './sculpt'
@@ -163,10 +164,21 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
   const mobile = resolvedQualityProfile() === 'mobile', seed = worldSeed.value
 
   const tuning: GoatTuning = { bands: goatBands.value, scurry: goatScurry.value, linger: goatLinger.value, pace: goatPace.value }
-  let recipe = goatHome(tuning)
-  let habitat = yield* homeSteps({ ...ctx, arrival: undefined }, recipe)
-  let bands = habitat.plan!
-  let search: LateJob | undefined
+  // A cliff circuit belongs to one band. Another ledge needs a whole new route.
+  function homesFor(laid: GoatBands) {
+    const homes = laid.homes.map((home, i) => rankedHome(ctx, [i], () => [[home.x, home.z, home.radius]]))
+    function here(): GoatBands {
+      const indices = homes.flatMap(row => row.here === undefined ? [] : [row.here])
+      if (indices.length === homes.length) return laid
+      return {
+        homes: indices.map(i => laid.homes[i]), sight: indices.map(i => laid.sight[i]),
+        plan: { groups: indices.map(i => laid.plan.groups[i]) },
+      }
+    }
+    return { homes, here, slot: (g: number) => laid.homes.indexOf(bands.homes[g]) }
+  }
+  let places = homesFor((yield* laidHomes(ctx, goatHome(tuning)))!)
+  let bands: GoatBands = places.here()
   yield
   /** The band the bodies stand in for, and the image of the world it is seen in. */
   let band = -1, offX = 0, offZ = 0
@@ -354,13 +366,13 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
   function gather(eye: THREE.Vector3, range: number, frozen: boolean): boolean {
     if (!frozen && (tuning.bands !== goatBands.value || tuning.scurry !== goatScurry.value || tuning.linger !== goatLinger.value || tuning.pace !== goatPace.value)) {
       tuning.bands = goatBands.value; tuning.scurry = goatScurry.value; tuning.linger = goatLinger.value; tuning.pace = goatPace.value
-      search?.drop()
-      search = undefined
-      recipe = goatHome(tuning)
-      habitat = homeOf({ ...ctx, arrival: undefined }, recipe)
-      bands = habitat.plan!
+      places = homesFor(drain(laidHomes(ctx, goatHome(tuning)))!)
+      bands = places.here()
       band = -1
     }
+    let returned = false
+    for (const place of places.homes) if (place.arrive()) returned = true
+    if (returned) syncBands()
     let nearest = -1, best = Infinity
     for (let g = 0; g < bands.homes.length; g++) {
       // Near enough and they make way whether this screen draws them or not: another player's may.
@@ -633,7 +645,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
   const unregisterMarks = registerWildlifeMarkSource(emit => {
     for (let g = 0; g < bands.homes.length; g++) {
       const p = placeOf(g, 0, FLAT)
-      mark.x = p.x; mark.z = p.z; mark.heading = p.yaw; mark.groupId = g
+      mark.x = p.x; mark.z = p.z; mark.heading = p.yaw; mark.groupId = places.slot(g)
       emit(mark)
     }
   })
@@ -648,7 +660,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
       for (let i = 0; i < GOATS_PER_BAND; i++) {
         const p = placeOf(g, i, land), goat = flock[i]
         // Whoever stops this near may be walked over to by the kid.
-        visit(p.x, p.y, p.z, goat?.shield.radius ?? GOAT_MEMBERS[i].species.radius * GOAT_MEMBERS[i].scale, BUFFER, `alpine-goats:${g}`, 'mountain goats', !(top.visible && g === band && goat.trip), VISIT_FAR)
+        visit(p.x, p.y, p.z, goat?.shield.radius ?? GOAT_MEMBERS[i].species.radius * GOAT_MEMBERS[i].scale, BUFFER, `alpine-goats:${places.slot(g)}`, 'mountain goats', !(top.visible && g === band && goat.trip), VISIT_FAR)
       }
     }
   })
@@ -691,28 +703,23 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
     }
   }
 
-  // All bands wear the same four bodies. Finish a new round between frames
-  // before handing it to the animals, their map marks and their trails together.
+  function syncBands() {
+    const current = bands.homes[band]
+    bands = places.here()
+    band = current ? bands.homes.indexOf(current) : -1
+    if (band < 0) { hide(); if (bodies.done) batch.sync() }
+  }
   const stays: CastMember['stays'] = (after, _spared, untouched) => {
     ctx = { ...after, arrival: undefined }
-    return !search && !!bands.homes.length && keepsHome(ctx, recipe, habitat, ranges(bands), untouched)
+    let left = false
+    for (const place of places.homes) if (place.check(ctx, untouched)) left = true
+    if (left) syncBands()
+    return true
   }
-  function reseat(after: WorldFaunaContext) {
-    ctx = { ...after, arrival: undefined }
-    search?.drop()
-    search = new LateJob((function* () {
-      habitat = yield* homeSteps(ctx, recipe)
-      bands = habitat.plan!
-      band = -1
-      search = undefined
-    })())
-    if (game.worldInView) void search.sliced()
-    else search.now()
-  }
+  function reseat(after: WorldFaunaContext) { stays(after, () => false, () => false) }
   function dispose() {
     if (disposed) return
     disposed = true
-    search?.drop()
     bodies.drop()
     unregisterMarks(); unregisterWildlife(); unhear()
     top.removeFromParent()

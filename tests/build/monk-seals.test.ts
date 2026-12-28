@@ -1,8 +1,7 @@
 import { Mesh, PerspectiveCamera, Scene } from 'three/webgpu'
-import { expect, it, vi } from 'vitest'
+import { expect, it } from 'vitest'
 import { createCast, reshapeCast } from '../../src/world/creatures/cast'
-import { homeOf } from '../../src/world/creatures/home'
-import { MONK_SEALS, monkHome } from '../../src/world/creatures/monkSeals'
+import { MONK_SEALS } from '../../src/world/creatures/monkSeals'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
@@ -13,7 +12,7 @@ import { sealSeam } from '../../src/world/terrain/sampler'
 import { SCULPT } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 
-it('keeps the monk seals and their trail through a distant hill, a lost beach and undo', async () => {
+it('keeps the monk seals and their trail through a distant hill, a lost beach and undo', () => {
   const seed = 8526
   applyPlanet('archipelago', seed, { nameSeed: 1, resetWorld: true, fresh: true })
   snapSeaLevel()
@@ -45,18 +44,21 @@ it('keeps the monk seals and their trail through a distant hill, a lost beach an
   try {
     shape(start.x+300, start.z)
     expect(beach()).toBe(start)
-    expect(homeOf(context(), monkHome).asMade).toBe(true)
     shape(start.x, start.z)
-    expect(beach()).toBe(start)
-    const joined = homeOf(context(), monkHome)
-    expect(joined.asMade).toBe(false)
-    await vi.waitFor(() => expect(beach()).not.toBe(start), { timeout: 3500 })
-    expect([beach()?.x, beach()?.z]).toEqual([joined.plan?.x, joined.plan?.z])
-    if (joined.plan) expect(positions.array).not.toEqual(original)
+    expect(beach()).toBeUndefined()
+    expect(trail.parent!.visible).toBe(false)
+    cast.update(1)
+    const joined = createCast({ ...context(), game: { ...game, scene: new Scene() } as typeof game }, [MONK_SEALS])!
+    try {
+      const where = joined.whereabouts('monk-seals', 0)
+      expect(cast.whereabouts('monk-seals', 0)?.x).toEqual(where?.x)
+    } finally { joined.dispose() }
+    if (beach()) expect(positions.array).not.toEqual(original)
     // Each stroke in this fixture replaces the previous one. Undo the
     // hill at home while leaving the distant hill standing.
     shape(start.x+300, start.z)
-    await vi.waitFor(() => expect(beach()).toBe(start), { timeout: 3500 })
+    cast.update(2)
+    expect(beach()).toBe(start)
     expect(positions.array).toEqual(original)
     for (const [mesh, material] of meshes) {
       expect(scene.getObjectById(mesh.id) === mesh, mesh.name).toBe(true)

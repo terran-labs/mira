@@ -52,7 +52,7 @@ export function asItWasMade(ctx: WorldFaunaContext): WorldFaunaContext {
   const ground = madeGround(ctx.sampler), made = ground.data
   if (ground === ctx.sampler) return ctx
   const clear = ctx.asMade?.clear ?? madeClear(made)
-  return { ...ctx, ...faunaGround(ground, worldLavaAltitude.value), ...ctx.asMade, data: made, sampler: ground, clear, bare: ctx.bare && clear }
+  return { ...ctx, ...faunaGround(ground, worldLavaAltitude.value), ...ctx.asMade, data: made, sampler: ground, clear, bare: ctx.asMade?.bare ?? (ctx.bare && clear) }
 }
 
 /** The home the world was made with, or nothing where its ground has changed. `mount`: for a family about to be built from `ctx`. */
@@ -77,6 +77,11 @@ export const homeOf = <T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>): Home<T
 /** `homeOf`, in the pieces its recipe plans in (#866). */
 export function* homeSteps<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>): Generator<SliceStep, Home<T>> {
   return (yield* madeHome(ctx, recipe, true)) ?? { plan: yield* finished(recipe.plan(ctx)), asMade: false }
+}
+
+/** The original survey, including sites that cannot be used right now. The caller checks each site separately. */
+export function* laidHomes<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>) {
+  return (yield* homeSteps({ ...ctx, arrival: undefined }, { ...recipe, stands: () => true })).plan
 }
 
 /** Where a family lives, for another that keeps clear of it: nothing is mounted, and nobody's place in the first view is taken. */

@@ -1,6 +1,6 @@
 import type { SliceStep } from '../../../../core/sliced'
 import { roadCame } from '../../../terrain/madeGround'
-import { originalHome } from '../homes'
+import { wrapDistance } from '../../../../../shared/wrap'
 import { allOf, type Grounds, type HomeRecipe } from '../../home'
 import type { WorldFaunaContext } from '../../worldFauna'
 
@@ -29,7 +29,7 @@ type Habitat=Pick<WorldFaunaContext,'sampler'|'data'|'clear'|'stillWater'|'liqui
 
 /** Survey a hand of water, not just the centre of a pool. A step must
  * land on the same shelf, and a visitor needs a dry approach to it. */
-export function* saltPool(ctx:Habitat,preferred?:Pool):Generator<SliceStep,Pool|undefined> {
+export function* saltPool(ctx:Habitat,ranked?:Pool[]):Generator<SliceStep,Pool|undefined> {
   const {sampler,data:{size,lava,seed}}=ctx
   const waterAt=ctx.stillWater ?? ctx.liquidHeightAt
   const depth=(x:number,z:number)=>waterAt(x,z)-sampler.heightAt(x,z)
@@ -62,13 +62,12 @@ export function* saltPool(ctx:Habitat,preferred?:Pool):Generator<SliceStep,Pool|
   }
   // The long westward view across the public salt pool. Re-survey the
   // shelf even here, since a player can change this seed's ground.
-  if(preferred) {
-    const home=yield* line(preferred.x,preferred.z)
-    if(home) return home
-  }
   if(seed===558900) {
     const home=yield* line(58.639136,-318.650425)
-    if(home) return home
+    if(home) {
+      if(!ranked) return home
+      ranked.push(home)
+    }
   }
   const pools=lava.lake ? [lava.lake,...lava.pools] : lava.pools
   for(const pond of pools) {
@@ -83,9 +82,13 @@ export function* saltPool(ctx:Habitat,preferred?:Pool):Generator<SliceStep,Pool|
         else hi=mid
       }
       const home=yield* line(pond.x+lo*dx,pond.z+lo*dz)
-      if(home) return home
+      if(!home) continue
+      if(!ranked) return home
+      if(!ranked.length || wrapDistance(home.x,home.z,ranked[0].x,ranked[0].z,size)>32) ranked.push(home)
+      if(ranked.length===2) return ranked[0]
     }
   }
+  return ranked?.[0]
 }
 
 // The full line, a bow around a car and the short walk onto the bank.
@@ -96,11 +99,12 @@ export function poolGrounds(pool:Pool):Grounds {
   })
 }
 
-export const FLAMINGO_HOME:HomeRecipe<Pool>={
+export const FLAMINGO_HOME:HomeRecipe<Pool[]>={
   family:'desert-flamingos',
   *plan(ctx) {
-    const preferred=ctx.data.made ? yield* originalHome(ctx,FLAMINGO_HOME) : undefined
-    return yield* saltPool(ctx,preferred)
+    const ranked:Pool[]=[]
+    yield* saltPool(ctx,ranked)
+    return ranked
   },
-  stands:(pool,untouched)=>allOf(poolGrounds(pool),untouched),
+  stands:(pools,untouched)=>pools.every(pool=>allOf(poolGrounds(pool),untouched)),
 }

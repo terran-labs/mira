@@ -8,14 +8,13 @@ import { registerLodKind } from '../../../lod/lodTransitions'
 import { worldVehicles } from '../../../people'
 import { seaSettled } from '../../../seaLevel'
 import { dayNow } from '../../../sky/dayCycle'
-import { GroundTiles } from '../../../terrain/groundTiles'
 import { seaFrozen } from '../../../terrain/seaIce'
 import { worldSeaKind } from '../../../terrain/settings'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../../wildlifeMarks'
 import { registerWildlifeSource } from '../../../wildlifeRegistry'
-import { Arrival } from '../../arrival'
 import type { CastMember } from '../../cast'
-import { homeSteps, livesAtSteps } from '../../home'
+import { homeSteps } from '../../home'
+import { rankedHome } from '../../returnHome'
 import { SwimDraw } from '../../iceFauna/smallLife/draw'
 import type { Whereabouts } from '../../meet'
 import type { WorldFaunaContext } from '../../worldFauna'
@@ -49,16 +48,13 @@ export function* lilySteps(ctx: WorldFaunaContext) {
   const {game,data} = ctx
   const surface = (x: number, z: number) => ctx.liquidHeightAt(x,z)
   const populate = (p: Pool & { slot: number }) => resident(p,p.slot,surface)
-  let grounds = new GroundTiles(data.size)
-  function* survey(next: WorldFaunaContext) {
-    const {plan,asMade} = yield* homeSteps(next,LILY_HOME)
-    // Listen for undo at the lost pads too.
-    const original = asMade ? [] : yield* livesAtSteps(next,{...LILY_HOME, stands: () => true})
-    grounds = new GroundTiles(data.size)
-    for (const p of [...plan ?? [],...original ?? []]) grounds.cover(p.x,p.z,5)
-    return plan ?? []
-  }
-  let pools = (yield* survey(ctx)).map(populate)
+  const {plan} = yield* homeSteps(ctx,{...LILY_HOME,stands:()=>true})
+  const choices = plan ?? []
+  const slots = [...new Set(choices.map(p => p.slot))]
+  const homes = slots.map(slot => rankedHome(ctx,choices.filter(p => p.slot === slot).map(populate),
+    ({p}) => [[p.x,p.z,5]], ({p},now) => p.water === worldLavaAltitude.value && padStands(p,now)))
+  const here = () => homes.flatMap(home => home.here ? [home.here] : [])
+  let pools = here()
   const top = new Group(), base = new Vector3()
   top.name = 'Among the lilies'
   const shrimp = new SwimDraw({
@@ -85,7 +81,7 @@ export function* lilySteps(ctx: WorldFaunaContext) {
   else bodies.now()
 
   let last = -Infinity, now = NaN, water = worldLavaAltitude.value
-  let disposed = false, live = false, pending: LateJob | undefined
+  let disposed = false, live = false
   const unmark = registerWildlifeMarkSource(emit => {
     if (live) for (const {cloud,school} of pools) { emit(cloud); emit(school) }
   })
@@ -96,32 +92,19 @@ export function* lilySteps(ctx: WorldFaunaContext) {
     }
   })
 
-  // Every pool shares the same draws, even after losing the last pad.
-  // Keep an untouched pool swimming while the lost one is being replaced.
   const stays: CastMember['stays'] = (after, _spared, untouched) => {
     ctx = after
-    return (!pending || pending.done) && untouched(grounds) && pools.every(({p}) => padStands(p,after))
+    let left = false
+    for (const home of homes) if (home.check(after,untouched)) left = true
+    if (left) {
+      pools = here()
+      top.visible = false
+    }
+    return true
   }
   function reseat(after: WorldFaunaContext) {
-    ctx = after
-    pending?.drop()
     water = worldLavaAltitude.value
-    pools = pools.filter(({p}) => p.water === water && padStands(p,after))
-    const arrival = after.arrival && new Arrival(after.data,after.sampler,after.clear,after.plants)
-    pending = new LateJob((function* () {
-      const next = {...after,arrival}
-      const plan = yield* survey(next)
-      pools = plan.map(p => {
-        const kept = pools.find(row => row.cloud.groupId === 2*p.slot && row.p.x === p.x && row.p.z === p.z &&
-          row.p.dx === p.dx && row.p.dz === p.dz)
-        if (!kept) return populate(p)
-        kept.p = p
-        return kept
-      })
-      last = -Infinity
-    })())
-    if (game.worldInView) void pending.sliced()
-    else pending.now()
+    stays(after,()=>false,()=>false)
   }
 
   function update(seconds: number) {
@@ -132,6 +115,9 @@ export function* lilySteps(ctx: WorldFaunaContext) {
       const grove = ctx.grove && ctx.garden ? {...ctx.grove,grottos:ctx.garden.layout()} : ctx.grove
       reseat({...ctx,grove})
     }
+    let added = false
+    for (const home of homes) if (home.arrive()) added = true
+    if (added) { pools = here(); last = -Infinity }
     if (!pools.length || (game.isPaused && !Number.isFinite(last) && Number.isFinite(now))) return
     const advance = !Number.isFinite(last) || (!game.isPaused && seconds > last)
     const dt = advance && Number.isFinite(last) ? seconds-last : 0
@@ -178,7 +164,6 @@ export function* lilySteps(ctx: WorldFaunaContext) {
     if (disposed) return
     disposed = true
     live = false
-    pending?.drop()
     bodies.drop()
     unregister()
     unmark()

@@ -4,7 +4,7 @@ import { worldLavaAltitude } from '../../../../shared/params'
 import { nearestImage } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
-import { LateJob, orTakenBack, type SliceStep } from '../../../core/sliced'
+import { orTakenBack, type SliceStep } from '../../../core/sliced'
 import { markStaticCurveTree } from '../../curve'
 import { worldVehicles } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
@@ -13,7 +13,8 @@ import { worldSeaKind } from '../../terrain/settings'
 import { registerWildlifeMarkSource } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import type { CastMember } from '../cast'
-import { allOf, homeSteps, keepsHome, type Grounds, type HomeRecipe } from '../home'
+import { rankedHome } from '../returnHome'
+import { allOf, laidHomes, type Grounds, type HomeRecipe } from '../home'
 import { keepsake } from '../keepsakes'
 import { memberOf, type Whereabouts } from '../meet'
 import { REEF_BONES } from '../seaFauna'
@@ -50,29 +51,25 @@ function groundsOf(b: Beach): Grounds {
   return [[b.x,b.z,17], [crossing.x,crossing.z,b.offshore/2+7]]
 }
 
-export const monkHome: HomeRecipe<Beach> = {
-  family:kind,
-  *plan(ctx) {
-    const sea = worldLavaAltitude.value
-    const turtles = yield* turtleRoundsForBeach(ctx.sampler,{sea,seaKind:worldSeaKind.value,frozen:seaFrozen()})
-    return yield* beachSteps(ctx,sea,turtles)
-  },
-  stands(b, untouched, ctx) {
-    return b.size===ctx.data.size && allOf(groundsOf(b),untouched)
-  },
+function monkHome(bed: WorldFaunaContext, reef?: Neighbours): HomeRecipe<Beach[]> {
+  return {
+    family:kind,
+    *plan(ctx) {
+      const sea = worldLavaAltitude.value, beaches: Beach[] = []
+      const turtles = reef && ctx.sampler === bed.sampler ? reef.plan().turtles :
+        yield* turtleRoundsForBeach(ctx.sampler,{sea,seaKind:worldSeaKind.value,frozen:seaFrozen()})
+      yield* beachSteps(ctx,sea,turtles,beaches)
+      return beaches
+    },
+    stands: (beaches, untouched) => beaches.every(b => allOf(groundsOf(b),untouched)),
+  }
 }
 
 function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Generator<SliceStep,MonkFamily> {
   const {game,data} = ctx, {camera,scene} = game
-  // At entry the reef has already surveyed this bed. A player joining
-  // after a stroke also needs the original beach, on its own bed.
-  let home = yield* homeSteps({...ctx,arrival:undefined}, {
-    ...monkHome,
-    plan: where => reef && where.sampler===ctx.sampler
-      ? beachSteps(where,worldLavaAltitude.value,reef.plan().turtles)
-      : monkHome.plan(where),
-  })
-  let beach = home.plan
+  const beaches = yield* laidHomes(ctx,monkHome(ctx,reef))
+  const home = rankedHome(ctx,beaches ?? [],groundsOf)
+  let beach = home.here
   const ground = (x:number,z:number) => ctx.sampler.heightAt(x,z)
   const mobile = resolvedQualityProfile()==='mobile'
   // The lagoon adds detail to seaSkin before warming it. Use that very
@@ -88,7 +85,6 @@ function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Ge
     return greeter({...b,clear:(x,z,r) => b.clear(x,z,r) && (ctx.clear?.(x,z,r) ?? true)},ground)
   }
   let trip:Visit | undefined, invite = beach && welcome(beach)
-  let search: LateJob | undefined
   const tracks = sandTracks(ground,mobile)
   let registered = false, disposed = false
   let unmark:()=>void = () => {}, unregister:()=>void = () => {}
@@ -111,7 +107,6 @@ function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Ge
     unregister()
     unmark()
     if (registered) game.remove(warmUp)
-    search?.drop()
     tracks.dispose()
     fields.dispose()
     batch.dispose()
@@ -144,6 +139,12 @@ function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Ge
 
   const poses: ReturnType<typeof sealAt>[] = []
   function update(seconds:number) {
+    if (home.arrive()) {
+      beach = home.here!
+      invite = welcome(beach)
+      tracks.lay(beach)
+      frame.now = NaN
+    }
     const b = live()
     top.visible = false
     if (!b) { fields.gather(); return }
@@ -216,26 +217,16 @@ function* build(made:{drop():void}, ctx:WorldFaunaContext, reef?:Neighbours): Ge
   })
   const stays: CastMember['stays'] = (next, _spared, untouched) => {
     ctx = next
-    // A second stroke during a search invalidates the unfinished plan.
-    // If an earlier stroke displaced them, undo can restore their first beach.
-    return !search && home.asMade && keepsHome({...next,arrival:undefined},monkHome,home,beach ? groundsOf(beach) : [],untouched)
+    if (home.check(next,untouched)) {
+      beach = invite = trip = undefined
+      top.visible = false
+      fields.gather()
+    }
+    return true
   }
-  function* move(next:WorldFaunaContext) {
-    home = yield* homeSteps({...next,arrival:undefined},monkHome)
-    beach = home.plan
-    invite = beach && welcome(beach)
-    trip = undefined
-    frame.now = NaN
-    if (beach) tracks.lay(beach)
-    update(0)
-  }
-  function reseat(next:WorldFaunaContext) {
-    ctx = next
-    search?.drop()
-    const job = search = new LateJob(move(next))
-    void job.sliced(3).then(() => { if (search===job) search=undefined })
-  }
-  const clear = (x:number,z:number,r:number) => !beach || offBeach(beach,x,z,r)
+  function reseat(next:WorldFaunaContext) { stays(next,()=>false,()=>false) }
+  // Keep the chosen sand free even while a camera delays their return.
+  const clear = (x:number,z:number,r:number) => !home.reserved || offBeach(home.reserved,x,z,r)
   top.userData.fauna = {get beach(){return beach}, seals, poses, frame, update, triangles:batch.triangles}
   update(0)
   return { update, dispose, whereabouts, clear, stays, reseat }

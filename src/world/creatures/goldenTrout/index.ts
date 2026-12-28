@@ -1,6 +1,6 @@
 import { Vector3 } from 'three/webgpu'
 import { nearestImage } from '../../../../shared/wrap'
-import { LateJob, orTakenBack } from '../../../core/sliced'
+import { orTakenBack } from '../../../core/sliced'
 import { worldPeople, worldVehicles } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
 import { daylightWhere, hourWhere } from '../../sky/hourWhere'
@@ -13,9 +13,10 @@ import { registerWildlifeSource } from '../../wildlifeRegistry'
 import type { CastFamily, CastMember } from '../cast'
 import type { WorldFaunaContext } from '../worldFauna'
 import { lastLight, troutAt } from './motion'
-import { allOf, homeSteps, keepsHome, type Grounds, type HomeRecipe } from '../home'
+import { allOf, laidHomes, type Grounds, type HomeRecipe } from '../home'
 import { troutCapacity, troutHomes, type Pool } from './plan'
 import { school } from './school'
+import { rankedHome } from '../returnHome'
 
 const id = 'golden-trout'
 
@@ -29,11 +30,10 @@ export const TROUT_HOME: HomeRecipe<Pool[]> = {
 
 function* build(ctx: WorldFaunaContext, made: { drop(): void }) {
   const { game, data: { size } } = ctx
-  let home = yield* homeSteps({ ...ctx, arrival: undefined }, TROUT_HOME)
-  if (!home.plan?.length) return { update() {}, dispose() {} }
+  const pools = yield* laidHomes(ctx, TROUT_HOME)
+  if (!pools?.length) return { update() {}, dispose() {}, stays: () => true, reseat() {} }
   const bodies = school(troutCapacity(ctx))
-  let search: LateJob | undefined
-  const cleanup = [bodies.dispose, () => search?.drop()]
+  const cleanup = [bodies.dispose]
   const dispose = made.drop = () => { while (cleanup.length) cleanup.pop()!() }
   yield
   yield* bodies.build()
@@ -46,7 +46,9 @@ function* build(ctx: WorldFaunaContext, made: { drop(): void }) {
     pool, mark: { kind: id, groupId, x: pool.x, z: pool.z } as const, home: () => pool,
     fish: pool.runs.map(r => ({ x: r.x, z: r.z, y: pool.y, contact: false, out: false })),
   }))
-  let schools = place(home.plan)
+  const homes = place(pools).map(s => rankedHome(ctx, [s], row => grounds([row.pool])))
+  const here = () => homes.flatMap(home => home.here ? [home.here] : [])
+  let schools = here()
   cleanup.push(registerWildlifeMarkSource(show => { for (const s of schools) show(s.mark) }))
   cleanup.push(registerWildlifeSource(visit => {
     for (const s of schools) for (const p of s.fish) {
@@ -57,6 +59,9 @@ function* build(ctx: WorldFaunaContext, made: { drop(): void }) {
   const at = new Vector3()
   let last = -Infinity, frame = -Infinity
   function update(seconds: number) {
+    let arrived = false
+    for (const home of homes) if (home.arrive()) arrived = true
+    if (arrived) { schools = here(); last = -Infinity }
     const now = last === -Infinity || (!game.isPaused && seconds !== frame) ? dayNow() : last
     const emit = now > last && now - last < .3
     last = now
@@ -98,27 +103,22 @@ function* build(ctx: WorldFaunaContext, made: { drop(): void }) {
   }
 
   const whereabouts: CastMember['whereabouts'] = name => {
-    const shore = home.plan?.find(p => p.view)
+    const shore = schools.find(s => s.pool.view)?.pool
     if (name !== id || !shore?.view) return
     const { view } = shore, r = shore.runs[0]
     return { ...view.aim, hx: r.dz, hz: -r.dx, about: () => ({ view, way: [], home: shore.x, hour: 15 }) }
   }
   const stays: CastMember['stays'] = (after, _spared, untouched) => {
     ctx = { ...after, arrival: undefined }
-    return !search && !!home.plan?.length && keepsHome(ctx, TROUT_HOME, home, grounds(home.plan), untouched)
+    let left = false
+    for (const home of homes) if (home.check(ctx, untouched)) left = true
+    if (left) {
+      schools = here()
+      bodies.flush()
+    }
+    return true
   }
-  function reseat(after: WorldFaunaContext) {
-    ctx = { ...after, arrival: undefined }
-    search?.drop()
-    search = new LateJob((function* () {
-      home = yield* homeSteps(ctx, TROUT_HOME)
-      schools = place(home.plan!)
-      last = -Infinity
-      search = undefined
-    })())
-    if (game.worldInView) void search.sliced()
-    else search.now()
-  }
+  function reseat(after: WorldFaunaContext) { stays(after, () => false, () => false) }
   update(0)
   return { update, dispose, stays, reseat, whereabouts }
 }
