@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu'
 import { attribute, cameraPosition, min, mix, modelViewMatrix, normalViewGeometry, positionWorld, smoothstep, storage, uint, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { params } from '../../../shared/params'
 import { sunDayLength, sunNightShare } from '../sky/dayParams'
+import { dayNow } from '../sky/dayCycle'
 import { wrapDelta } from '../../../shared/wrap'
 import type { YetiGathering } from '../creatures/glacialFauna/yetiLife'
 import type { Hall } from '../creatures/glacialFauna/yetiHallWalk'
@@ -24,7 +25,7 @@ import { shelterBack, shelterFront, sleds } from './layout'
 type Site = Pick<YetiGathering, 'hearth' | 'approach' | 'seed' | 'seats'>
 type Snow = Pick<WorldFaunaContext, 'data' | 'sampler' | 'drawnGround' | 'liquidHeightAt'>
 type Step = { x: number; z: number; heading: number; side: number; scale: number; depth: number; drag: number }
-type Trail = { steps: Step[]; member: CreatureMember; path: CreaturePath }
+type Trail = { steps: Step[]; member: CreatureMember; path: CreaturePath; end: number }
 const fadeEnd = 44
 const printBudget = 245 // 2,940 triangles, the original public meadow mesh.
 
@@ -72,7 +73,7 @@ export function foragingTrails(ctx: Snow, site: Site, members: readonly Creature
       }
       // The shared route already bends around the leaves and ends at the
       // picking spot. A separate circle here would invent a second outing.
-      trails.push({ member, path, steps })
+      trails.push({ member, path, steps, end: leg.start + leg.pre + leg.move + leg.post })
     }
   }
   return trails
@@ -169,7 +170,7 @@ function snowAt(ctx: Snow) {
   }
 }
 
-function trackGeometry(ctx: Snow, site: Site, members: readonly CreatureMember[], hall?: ResidentPlans['hall'], keepEmpty = false) {
+function trackGeometry(ctx: Snow, site: Site, members: readonly CreatureMember[], hall?: ResidentPlans['hall'], keepEmpty = false, timed = false) {
   const trails = foragingTrails(ctx, site, members)
   if (!trails.length && !keepEmpty) return
   const { approach: a, hearth: h } = site
@@ -222,8 +223,9 @@ function trackGeometry(ctx: Snow, site: Site, members: readonly CreatureMember[]
     }
   }
   // Keep neighbours in the same clipmap run even though the walks took turns.
-  for (const { steps } of trails) for (const step of steps) {
-    if (!kept.has(step)) continue
+  const reveals: { end: number; indices: number; prints: number }[] = []
+  if (timed) trails.sort((a, b) => a.end - b.end)
+  function draw(step: Step) {
     const dx = Math.cos(step.heading) * step.scale, dz = Math.sin(step.heading) * step.scale
     const heelL = .04 - step.drag * .6, toeL = .24
     const hx = step.x + heelL * dx, hz = step.z + heelL * dz
@@ -247,6 +249,11 @@ function trackGeometry(ctx: Snow, site: Site, members: readonly CreatureMember[]
       axes.push(dx / step.scale, dz / step.scale, step.side, step.depth)
       if (i && j) indices.push(k - 4, k - 3, k, k - 4, k, k - 1)
     }
+  }
+  for (const { steps, end } of trails) {
+    const start = indices.length
+    for (const step of steps) if (kept.has(step)) draw(step)
+    if (timed && indices.length > start) reveals.push({ end, indices: indices.length, prints: snowIndents.length })
   }
   if (!pos.length && !keepEmpty) return
   const geometry = new THREE.BufferGeometry()
@@ -280,22 +287,39 @@ function trackGeometry(ctx: Snow, site: Site, members: readonly CreatureMember[]
   seat(h.x, h.z, 0, positions.count)
   geometry.computeBoundingSphere()
   const reach = geometry.boundingSphere!.center.length() + geometry.boundingSphere!.radius
-  return { geometry, reach, runs, seat, snowIndents }
+  return { geometry, reach, runs, seat, snowIndents, reveals }
 }
 
 export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, members: readonly CreatureMember[],
-  webgpu: boolean, warmth?: THREE.Node<'vec3'>, { syncCamp, hall }: Pick<ResidentPlans, 'syncCamp' | 'hall'> = {}) {
+  webgpu: boolean, warmth?: THREE.Node<'vec3'>, { syncCamp, hall, campRest }: Pick<ResidentPlans, 'syncCamp' | 'hall' | 'campRest'> = {}) {
   if (!members.length || ctx.data.settings.look !== LOOK_GLACIAL || !ctx.liquidHeightAt) return
   // A camp may open at a stopped dusk with no outings. Keep the same vertex
   // layout ready for warmup and listen for the clock starting again.
-  let tracks = trackGeometry(ctx, site, members, hall, !!syncCamp)
+  // At a stopped dusk the sun stands still but the harp player keeps room time.
+  // Prepare both paths once. Reveal the drawing and the dents together after each walk.
+  let evening = sunDayLength.value === 0 ? campRest?.leave ?? 0 : 0
+  let tracks = trackGeometry(ctx, site, members, hall, !!syncCamp, evening > 0)
   if (!tracks) return
   const mesh = new THREE.Mesh(tracks.geometry, keepsake('yeti tracks', () => snowIndent(webgpu, warmth), warmth))
   mesh.name = 'Yeti foraging trails'
   mesh.visible = tracks.runs.length > 0
   camp.add(mesh)
   registerAcrossWater(mesh, 'above')
-  registerSnowFootprints(mesh, tracks.snowIndents)
+  let shown = -1
+  function showWalks(room: number) {
+    if (!tracks) return
+    const clock = room % evening
+    let count = 0
+    while (count < tracks.reveals.length && tracks.reveals[count].end <= clock) count++
+    if (count === shown) return
+    shown = count
+    const walk = tracks.reveals[count - 1]
+    mesh.geometry.setDrawRange(0, walk?.indices ?? 0)
+    registerSnowFootprints(mesh, tracks.snowIndents.slice(0, walk?.prints ?? 0))
+    mesh.visible = !!walk
+  }
+  if (evening) showWalks(dayNow())
+  else registerSnowFootprints(mesh, tracks.snowIndents)
 
   // The room can shorten the provisional day after camp construction and
   // cancel an outing. Keep the warmed material and replace only the snow.
@@ -304,6 +328,7 @@ export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, members:
     if (id !== sunDayLength.def.id && id !== sunNightShare.def.id) return
     if (sunDayLength.value === 0) return
     syncCamp()
+    evening = 0
     tracks = trackGeometry(ctx, site, members, hall)
     if (!tracks) {
       mesh.visible = false
@@ -317,8 +342,12 @@ export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, members:
 
   const surface = ctx.drawnGround
   return {
-    update(distance: number, eye: THREE.Vector3) {
+    update(distance: number, eye: THREE.Vector3, room = dayNow()) {
       if (!tracks?.runs.length) return
+      if (evening) {
+        showWalks(room)
+        if (!shown) return
+      }
       const { reach, runs, seat } = tracks
       mesh.visible = distance < reach + fadeEnd
       if (!mesh.visible || !surface) return
