@@ -913,6 +913,8 @@ export class ProceduralTerrain implements Terrain {
       }
     }.bind(this)
     this.lodSystem = game.add({
+      // A ring of the clipmap: all of them, and the far chunks, wear one shader.
+      entryGround: () => this.clip ? this.meshes.group.children.find(mesh => mesh.visible) : undefined,
       drawCoveredMinimal: draw => this.look.drawCoveredMinimal(() => this.clip ? this.clip.look.drawCoveredMinimal(draw) : draw()),
       prepareCoveredDraw: () => {
         if (this.disposed) return
