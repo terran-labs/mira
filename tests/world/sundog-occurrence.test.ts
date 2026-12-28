@@ -24,7 +24,6 @@ import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
 import {
   SUNDOG_DEFAULT_FREQUENCY,
   SUNDOG_WORLD_AFFINITY,
-  sunDogDayChance,
   sunDogElevationWeight,
   sunDogForceFloor,
   sunDogOccurrence,
