@@ -2124,7 +2124,10 @@ export class ProceduralTerrain implements Terrain {
 
   /** See Terrain.groundAt: a cave's floor is rock, whatever the hill over it is (#724). */
   groundAt(x: number, y: number, z: number): SurfaceKind {
-    if (insideEnclosureAt(this.data, x, y, z)) return 'rock'
+    if (insideEnclosureAt(this.data, x, y, z)) {
+      if (waterSeaFrozen.value && Math.abs(y - this.inlandIceHeightAt(x, z)) < 0.1) return 'ice'
+      return 'rock'
+    }
     // On an ice floe (#1019) the wheel is on ice, not on the seabed far below it.
     if (this.iceTop > -Infinity && activeFloes()?.under(x, y, z)) return 'ice'
     return this.surfaceAt(x, z)
@@ -2147,7 +2150,7 @@ export class ProceduralTerrain implements Terrain {
     const size = this.data.size, half = size * 0.5
     const wx = x >= -half && x < half ? x : wrapCoord(x, size)
     const wz = z >= -half && z < half ? z : wrapCoord(z, size)
-    return this.sampleHeightWrapped(wx, wz) < top
+    return this.sampleHeightWrapped(wx, wz) < top && this.inlandIceHeightAt(wx, wz) <= top
   }
 
   setBurrows(sites: readonly { x: number; z: number; radius: number }[]): void { this.cover.setBurrows(sites) }
@@ -2413,8 +2416,8 @@ export class ProceduralTerrain implements Terrain {
 
   private liquidBodyFor(code: number, x: number, z: number): LiquidBody | null {
     if (code === 0) return null
-    if (code === 3) return this.bodies.spring
-    if (this.inlandIceHeightAt(x, z) > this.restGround) {
+    if (code === 3 && !this.bodies.inland.frozen) return this.bodies.spring
+    if (code === 3 || this.inlandIceHeightAt(x, z) > this.restGround) {
       this.restSurface = -Infinity
       return null
     }

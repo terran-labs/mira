@@ -1284,6 +1284,12 @@ export class Volcanics implements System {
         }
         yield
       }
+      // Cave springs normally supply their own liquid disc, curtain and spray.
+      // Keep the carved basin and give it the same solid lid as an outdoor pool.
+      if (this.builtFrozen) for (const c of data.caverns ?? []) {
+        const p = c.mineralPool
+        if (p && aboveSea(p.surface)) yield* queueStill(p.x, p.surface, p.z, p.radius, false, false)
+      }
       const caves = data.caves ?? []
       for (const c of caves) {
         if (c.poolRadius > 0 && aboveSea(c.surfaceY)) {
