@@ -34,7 +34,11 @@ export const HUD_REVEAL_SKIP = 'data-reveal-skip'
  * come into being a frame or two after play begins, and they are what the reveal is for.
  */
 const OPENABLE = '.world-inspector'
-const shown = (e: Element): boolean => getComputedStyle(e).display !== 'none'
+/**
+ * In play a panel shows unless it is `hidden` (inspector.css). Asking for its computed display instead
+ * made the browser style and lay out the whole page as the player got the controls (#904).
+ */
+const shown = (e: Element): boolean => !e.hasAttribute('hidden')
 
 /** The whole reveal's length in milliseconds at the current settings. */
 export const hudRevealTotal = (): number => hudRevealMs.value + hudRevealStep.value * HUD_REVEAL_LAST

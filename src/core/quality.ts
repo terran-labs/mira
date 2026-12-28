@@ -10,6 +10,7 @@ import { adaptiveTerrainDetail, autoTerrainDetail, defineParam, MAX_WORLD_BOTS, 
 import { TERRAIN_LOD_RADII } from '../../shared/terrainLod'
 import '../fx/gi/ddgiParams'
 import { PerformanceHistory, RECOMMENDATION_IGNORE_KEY } from './performanceHistory'
+import { viewportSize } from './viewportSize'
 import type { PerformanceBots, PerformanceEnvironment, PerformanceSnapshot } from './performance'
 import type { WebGPURenderer } from 'three/webgpu'
 /**
@@ -2693,7 +2694,8 @@ export class QualityController implements QualitySource {
     if (this.appliedIds.size < PRESET_IDS.length && this.writePreset()) this.publishQuality()
     // ?freeze=1 (core/flashSwitches.ts): no governor step at all, and the render scale stays put.
     if (!this.loading && !flashSwitches.freeze) {
-      const moved = this.governor.setDevicePixelRatio(window.devicePixelRatio || 1) ?? this.governor.setViewport(window.innerWidth, window.innerHeight)
+      const view = viewportSize() // As of the last resize: reading it here laid the page out in every frame on a phone (#904).
+      const moved = this.governor.setDevicePixelRatio(window.devicePixelRatio || 1) ?? this.governor.setViewport(view.width, view.height)
       const change = this.governor.sample(metrics.frameMs, judge && !hidden, metrics.physicsMs) ?? moved
       if (change) { this.lastReason = change.reason; this.apply('governor') }
     }
