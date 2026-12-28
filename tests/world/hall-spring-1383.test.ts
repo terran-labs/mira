@@ -11,7 +11,7 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { applyRealHoleOpenings, supportBelowAt } from '../../src/world/terrain/caves/realHoles'
-import { cavernPoolAt, hasSpringFan, springBed } from '../../src/world/terrain/caves/cavernShape'
+import { cavernPoolAt, CLEAR_LANE_HALF, clearLaneDistance, hasSpringFan, springBed, toLocal } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { mineralSpring } from '../../src/world/terrain/caves/mineralSpring'
 import { rockSampler } from '../../src/world/terrain/caves/formations/surface'
@@ -59,6 +59,23 @@ it.each([['desert', 558900, 242, -25], ['swamp', 562949, 639, 399]] as const)(
       expect(springBed(cave, wx, wz, surface)).toBeCloseTo(hit.y, 5)
     }
     expect(dry).toBe(true)
+    // On Mire the shelf reached the wall's first steep triangle inside
+    // the turn. Check the solid approach on both sides of the waterline.
+    const read = (wx: number, wz: number) => sample(wx - cave.centreX, wz - cave.centreZ, surface, true, 1)?.y
+    const local = { s: 0, t: 0 }
+    const dx = (fallX - x) / distance, dz = (fallZ - z) / distance
+    let steepest = 0
+    for (let i = -100; i <= 150; i++) for (let j = -100; j <= 100; j++) {
+      const wx = x + 0.1 * (i * dx - j * dz), wz = z + 0.1 * (i * dz + j * dx)
+      const { s, t } = toLocal(cave, wx, wz, local)
+      if (clearLaneDistance(cave, s, t) >= CLEAR_LANE_HALF) continue
+      const h = read(wx, wz)
+      if (h === undefined || h > surface + 0.05) continue
+      const a = read(wx + 0.04, wz), b = read(wx, wz + 0.04)
+      if (a === undefined || b === undefined || Math.min(h, a, b) >= surface) continue
+      steepest = Math.max(steepest, Math.hypot(a - h, b - h) / 0.04)
+    }
+    expect(steepest).toBeLessThanOrEqual(1 / 8)
     const ground = new HeightSampler(data)
     const { game, terrain, world } = harness(9.81, false)
     Object.assign(terrain, { data, size: data.size, wrapSize: data.size })

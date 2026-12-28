@@ -20,12 +20,15 @@
  * a tenth of a second or more to mesh, and no frame may wait for it.
  */
 import type { TerrainData } from '../../generate'
+import { LOOK_SWAMP } from '../../routeSurface'
 import type { HangingRoot } from '../formations/types'
+import { SPRING_MIRRORS } from '../springBed'
 import {
   type CavernPlacement,
   centreline,
   floorAt,
   hasChamber,
+  hasSpringFan,
   chamberCentreS,
   isBurrow,
   isVolcanoChamber,
@@ -319,10 +322,31 @@ export function* planGlowWormSteps(
 
   const lit = yield* lightRock(c, drawn, plan, positions, out)
 
+  // A spring lies below the gallery grade, unlike a flooded grotto.
+  // Mirror nearby lights after planning so their density, threads and
+  // light on the vault stay the same. The solid bank hides the reflected
+  // ray outside the pool. Cancel the sea mirror's four cm wave offset.
+  const pool = data.settings.look === LOOK_SWAMP && hasSpringFan(c) ? c.mineralPool : undefined
   const wetOnes: number[] = []
-  for (let i = 0; i < count; i++) if (out[i * 4 + 3] > NO_WATER / 2) wetOnes.push(i)
-  wetOnes.sort((p, q) => out[q * 4 + 1] - out[p * 4 + 1])
-  wetOnes.length = Math.min(wetOnes.length, GLOW_WORM_MAX_MIRRORS)
+  const gleam = pool ? new Float32Array(count) : null
+  for (let i = 0; i < count; i++) {
+    if (pool && gleam) {
+      const dx = positions[i*3] + c.centreX - pool.x
+      const dz = positions[i*3+2] + c.centreZ - pool.z
+      const reach = pool.radius / 0.64
+      const h = positions[i*3+1] - pool.surface
+      if (dx*dx + dz*dz > reach*reach || h < OVER_WATER) continue
+      // A high light directly overhead reflects onto dry ground. Prefer
+      // low, grazing rays from across the pool, seen from the approach
+      // at chase height. This changes selection only, never brightness.
+      const along = (dx*(pool.fallX-pool.x) + dz*(pool.fallZ-pool.z)) / (0.56*pool.radius)
+      gleam[i] = out[i*4+1] * ((reach+along) / (3+h)) ** 3
+      out[i*4+3] = pool.surface - 0.04
+    }
+    if (out[i * 4 + 3] > NO_WATER / 2) wetOnes.push(i)
+  }
+  wetOnes.sort((p, q) => gleam ? gleam[q] - gleam[p] : out[q * 4 + 1] - out[p * 4 + 1])
+  wetOnes.length = Math.min(wetOnes.length, pool ? SPRING_MIRRORS : GLOW_WORM_MAX_MIRRORS)
   // In the lights' own order again, so the first of them are the reflections of the first lights.
   wetOnes.sort((p, q) => p - q)
 

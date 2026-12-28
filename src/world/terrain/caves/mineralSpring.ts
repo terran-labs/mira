@@ -136,13 +136,15 @@ function createSpringMaterial(): THREE.MeshStandardNodeMaterial {
   const f = attribute('springFlow', 'vec4')
   const radius = f.xy.length()
   // The wall spring shares this pipeline. Negative modes mark its pool
-  // (-1) and surface film (-2 minus height). The pool carries depth in
-  // metres where the other surfaces carry opacity.
+  // (-1, or -1.5 for the Mire's tea water) and film (-2 minus height).
+  // A pool carries signed depth in metres instead of opacity.
   const wall = f.z.negate().clamp(0, 1)
   const height = mix(f.z, f.z.negate().sub(1), wall)
-  const fall = height.clamp(0, 1)
+  const fall = height.sub(wall.mul(0.5)).mul(wall.add(1)).clamp(0, 1)
   const pool = wall.mul(fall.oneMinus())
-  const deep = f.w.div(f.w.max(0).add(0.18)).mul(pool)
+  const tea = f.z.lessThan(-1.25).select(pool, float(0))
+  const depth = f.w.max(0)
+  const deep = depth.div(depth.add(0.18)).mul(pool)
   const film = wall.mul(fall)
   const swell = sin(f.x.mul(7).add(time).add(sin(f.y.mul(5).sub(time))))
   const cross = sin(f.y.mul(13).add(f.x.mul(4)).sub(time.mul(1.7)).add(swell))
@@ -154,7 +156,7 @@ function createSpringMaterial(): THREE.MeshStandardNodeMaterial {
   const foam = mix(spray, streak.mul(0.23).add(threads.mul(0.16)).add(0.61), fall).mul(wall.oneMinus())
   const facing = abs(normalView.dot(positionViewDirection)).clamp(0, 1)
   const fresnel = pow(float(1).sub(facing), 4)
-  const slope = vec3(swell.add(ripples), cross.add(ripples), 0).mul(float(0.028).add(spray.mul(0.11)))
+  const slope = vec3(swell.add(ripples), cross.add(ripples), 0).mul(float(0.028).add(spray.mul(0.11))).mul(tea.mul(-0.74).add(1))
   mat.normalNode = normalView.add(slope).normalize()
   // Refract into a shallow bed of mineral silt. Project onto a plane at
   // the basin's maximum depth so this needs no screen copy on a phone.
@@ -164,23 +166,28 @@ function createSpringMaterial(): THREE.MeshStandardNodeMaterial {
   const lattice = sin(bed.x.mul(5).add(swell)).add(sin(bed.y.mul(8).add(cross))).mul(0.5)
   const caustic = pow(abs(lattice), 7).mul(float(1).sub(fall))
   const mineral = vec3(0.01, 0.035, 0.036).mul(caustic.mul(0.8).add(0.78))
-  mat.colorNode = mix(mix(mineral, vec3(0.54, 0.68, 0.7), foam), mineral.mul(0.38), deep)
+  const silt = mix(mix(mineral, vec3(0.54, 0.68, 0.7), foam), mineral.mul(0.38), deep)
+  mat.colorNode = mix(silt, vec3(0.014, 0.005, 0.0018), tea)
   // Pale rock reflected in the steep ripples under the falling water.
   const glint = pow(fresnel.add(slope.x).clamp(0, 1), 3)
   const reflected = vec3(0.12, 0.18, 0.22).mul(glint.mul(0.48).add(caustic.mul(0.09)).add(spray.mul(0.32)).add(foam.mul(0.24)))
-  const shore = smoothstep(0, 0.09, f.w).mul(pool)
+  const edge = smoothstep(0, 0.05, f.w)
+  const shore = edge.mul(pool)
   // A broken warm reflection below the lip, visible at grazing angles.
   // Only the flutes get travelling glints. No pale foam on the stone.
-  const mirror = float(1).sub(smoothstep(0, 2.7, abs(f.y.add(cross.mul(0.23)))))
+  const mirror = smoothstep(0.1, 2.3, abs(f.y.add(cross.mul(0.27)).add(rings.mul(0.32)))).oneMinus()
+    .mul(smoothstep(-9, -1, f.x)).mul(fresnel).mul(rings.mul(0.26).add(swell.mul(0.08)).add(0.43))
   const glints = smoothstep(0.58, 1, threads.mul(0.77).add(streak.mul(0.23)))
-  const shine = mirror.mul(glint).mul(shore).mul(0.33).add(film.mul(glints).mul(0.22))
+  const shine = mirror.mul(shore).mul(tea.oneMinus()).add(film.mul(glints).mul(0.22))
+  const seep = smoothstep(0.2, 4.2, radius).oneMinus()
   mat.emissiveNode = reflected.mul(wall.oneMinus())
-    .add(springLight.mul(deep).mul(rings.mul(0.085).add(0.41)))
+    .add(springLight.mul(deep).mul(rings.mul(0.085).add(0.41)).mul(mix(float(1), seep.mul(0.31), tea)))
     .add(vec3(0.79, 0.63, 0.41).mul(shine))
-  mat.roughnessNode = foam.mul(0.28).add(ripples.mul(0.035)).add(0.11)
+  mat.roughnessNode = foam.mul(0.28).add(ripples.mul(0.035)).add(0.11).sub(tea.mul(0.04))
   const opacity = mix(fresnel.mul(0.48).add(0.33).add(spray), foam.mul(0.52), fall).mul(f.w)
   const sheet = glints.mul(0.26).add(0.13).mul(f.w)
-  mat.opacityNode = mix(mix(opacity, sheet, film), shore.mul(0.42).add(deep.mul(0.62)), pool)
+  const absorption = mix(float(0.42).add(deep.mul(0.62)), float(0.96), tea)
+  mat.opacityNode = mix(mix(opacity, sheet, film), edge.mul(absorption), pool)
   applyCurve(mat)
   return mat
 }

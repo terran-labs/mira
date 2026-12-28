@@ -1,6 +1,7 @@
 import { smoothstep as ease } from '../noise'
+import { LOOK_GLACIAL, LOOK_SWAMP } from '../routeSurface'
 import { CLEAR_LANE_HALF, clearLaneDistance, floorAt, FLOOR_LIFT, hasSpringFan, springProfile, toLocal, type CavernPlacement } from './cavernShape'
-import { fanReach, poolFloor, terrace } from './springBed'
+import { fanReach, poolFloor, SPRING_MIRRORS, terrace } from './springBed'
 import type { CavernRockMesh } from './cavernVolume'
 
 const { abs, cos, exp, hypot, max, min, sin } = Math
@@ -104,8 +105,9 @@ function outlet(c: CavernPlacement) {
 
 /** Grow calcite directly on the cave's own triangles before making the
  * collider. Wetness is applied to the existing rock material after AO. */
-export function growSpring(c: CavernPlacement, rock: CavernRockMesh, coldLight: boolean) {
+export function growSpring(c: CavernPlacement, rock: CavernRockMesh, look: number) {
   if (!hasSpringFan(c)) return
+  const mire = look === LOOK_SWAMP
   const pool = c.mineralPool!
   const x = pool.x - c.centreX, z = pool.z - c.centreZ
   const dx = (pool.fallX - pool.x) / (0.56 * pool.radius)
@@ -142,11 +144,15 @@ export function growSpring(c: CavernPlacement, rock: CavernRockMesh, coldLight: 
     const grade = floorAt(c, s) + FLOOR_LIFT
     const floor = ease(0.3, 0.84, n[i+1]) * ease(2.5, 1.6, h)
     let wet = run(s,t) * floor
+    let shore = 0, calcite = 0
     const u = fanReach(c, (p[i]-x)*dx + (p[i+2]-z)*dz), v = sign * ((p[i+2]-z)*dx - (p[i]-x)*dz)
     if (u > -10 && u < 16 && abs(v) < 13) {
       const clearance = clearLaneDistance(c, s, t) - CLEAR_LANE_HALF
       const bed = springProfile(c, wx, wz, grade)
-      const bank = ease(0.38, -0.02, bed - pool.surface)
+      // Across the shallow bank the floor rises about six cm per metre.
+      // Wick water a little farther up the rough patches of the shoreline.
+      const wick = 0.043 + 0.012 * sin(2.7*u + phase) + 0.008 * cos(3.1*v)
+      const bank = ease(wick + 0.018, 0.002, bed - pool.surface)
       const foot = ease(6, 10, u) * ease(7.5, 5, abs(v)) * ease(15, 13, u)
       const fall = ease(height, 0, h)
       const seam = h - height + 0.14*(v+1.8) + 0.052*sin(4*v + phase)
@@ -168,6 +174,8 @@ export function growSpring(c: CavernPlacement, rock: CavernRockMesh, coldLight: 
       p[i] += grow * (0.24*n[i] - 0.76*dx)
       p[i+2] += grow * (0.24*n[i+2] - 0.76*dz)
       p[i+1] += floor * (bed-p[i+1]) + grow * 0.15*n[i+1]
+      shore = floor * bank
+      if (mire) calcite = foot * floor * ease(0.05, 0.24, p[i+1] - pool.surface)
       if (floor > 0.95) {
         const level = terrace(c, u, v, clearance)
         const depth = pool.surface + level - p[i+1]
@@ -176,7 +184,7 @@ export function growSpring(c: CavernPlacement, rock: CavernRockMesh, coldLight: 
       mask[i/3] = min(1, floor * (bank + foot + 0.8) + face * 2)
       wet = max(wet, floor * max(bank, foot * 0.84), face * (0.76 + 0.18*cos(6*flute)))
     }
-    if (wet > 0) patch.push(i/3, 1 - 0.4*wet, wet)
+    if (wet > 0) patch.push(i/3, 1 - max(0.4*wet, 0.74*shore) + 0.72*calcite, wet)
   }
   rock.springWet = new Float32Array(patch)
   const acc = new Float32Array(n.length)
@@ -199,14 +207,14 @@ export function growSpring(c: CavernPlacement, rock: CavernRockMesh, coldLight: 
     const length = hypot(n[i], n[i+1], n[i+2]) || 1
     for (let j=i;j<i+3;j++) n[j] /= length
   }
-  springWater(c, rock, film, levels)
-  if (coldLight) bakeSpringLight(c, rock, levels)
+  springWater(c, rock, film, levels, mire)
+  if (look !== LOOK_GLACIAL) bakeSpringLight(c, rock, levels, mire)
 }
 
 /** Integrate patches of the flooded bed, not a lamp at the pool centre.
  * Grid squares cover equal areas even under the finely divided fan.
  * Use only the inside of the cave. Light dies away within seven metres. */
-function bakeSpringLight(c: CavernPlacement, rock: CavernRockMesh, levels: Float32Array) {
+function bakeSpringLight(c: CavernPlacement, rock: CavernRockMesh, levels: Float32Array, mire: boolean) {
   // Cold and hot light must never meet across a triangle. A mixed cave
   // keeps all of its original lighting, including any distant hearth.
   if (rock.glow.some(value => value !== 0)) return
@@ -251,14 +259,14 @@ function bakeSpringLight(c: CavernPlacement, rock: CavernRockMesh, levels: Float
     const u = fanReach(c, (p[i] - cx)*alongX + (p[i+2] - cz)*alongZ)
     const v = (p[i+2] - cz)*alongX - (p[i] - cx)*alongZ
     const foot = ease(6, 9, u) * ease(14, 12, u) * ease(6, 3, abs(v)) * ease(-4.2, -0.5, dy)
-    const strength = light * (0.68 + 2.4 * foot)
+    const strength = light * ((mire ? 0.055 : 0.68) + 2.4 * foot)
     if (strength > 0) rock.glow[k] = -0.105 * strength / (1 + strength)
   }
 }
 
 /** The floor clips this surface at the waterline. Its outside row lies
  * under dry stone. The wet film above it follows the rock normals. */
-function springWater(c: CavernPlacement, rock: CavernRockMesh, film: Float32Array, levels: Float32Array) {
+function springWater(c: CavernPlacement, rock: CavernRockMesh, film: Float32Array, levels: Float32Array, mire: boolean) {
   const pool = c.mineralPool!
   const x = pool.x - c.centreX, z = pool.z - c.centreZ
   const dx = (pool.fallX - pool.x) / (pool.radius * 0.56)
@@ -276,7 +284,7 @@ function springWater(c: CavernPlacement, rock: CavernRockMesh, film: Float32Arra
       const i = p.length / 3, next = i + (j === sides-1 ? 1-sides : 1)
       p.push(px, pool.surface, pz)
       n.push(0,1,0)
-      flow.push(u - 7.65 - extension, v + (c.kind === 'volcano-chamber' ? 0.9 : -0.9), -1, 0)
+      flow.push(u - 7.65 - extension, v + (c.kind === 'volcano-chamber' ? 0.9 : -0.9), mire ? -1.5 : -1, 0)
       if (row === 1) faces.push(0,next,i)
       else if (row > 1) faces.push(i-sides,next,i, i-sides,next-sides,next)
     }
@@ -319,7 +327,7 @@ function springWater(c: CavernPlacement, rock: CavernRockMesh, film: Float32Arra
   const uses = new Uint16Array(film.length)
   for (const index of rock.indices) uses[index]++
   const selected = new Set<number>()
-  let remaining = 1300 - faces.length / 3
+  let remaining = 1300 - faces.length / 3 - (mire ? 2*SPRING_MIRRORS : 0)
   const candidates: number[] = []
   for (let i = 0; i < film.length; i++) if (film[i] > 0.035) candidates.push(i)
   for (const i of candidates.sort((a, b) => film[b] - film[a])) {
@@ -355,11 +363,14 @@ function springWater(c: CavernPlacement, rock: CavernRockMesh, film: Float32Arra
     if (up > 1e-7) floor.push(xyz[i],xyz[i+1],xyz[i+2], xyz[j],xyz[j+1],xyz[j+2], xyz[l],xyz[l+1],xyz[l+2])
   }
   rock.springFloor = new Float32Array(floor)
-  // The last ring lies under the dry bank. Interpolate the depth of the
-  // flooded triangles to zero there, leaving the film's opacity intact.
-  for (let i = 0; i < 1 + (rings - 1) * sides; i++) {
-    const bed = poolFloor(c, rock.springFloor, p[3*i] + c.centreX, p[3*i+2] + c.centreZ)
-    flow[4*i+3] = max(0, pool.surface - (bed ?? pool.surface))
+  // Carry signed depth over the dry side as well. Interpolating from a
+  // row of zeros made shallow water extend as far as the next dry row.
+  for (let i = 0; i < 1 + rings * sides; i++) {
+    const wx = p[3*i] + c.centreX, wz = p[3*i+2] + c.centreZ
+    const bed = poolFloor(c, rock.springFloor, wx, wz)
+    const s = (wx - c.x) * c.dirX + (wz - c.z) * c.dirZ
+    const dry = bed ?? max(pool.surface, springProfile(c, wx, wz, floorAt(c,s) + FLOOR_LIFT))
+    flow[4*i+3] = max(-0.15, pool.surface - dry)
   }
   rock.springPositions = new Float32Array(p)
   rock.springNormals = new Float32Array(n)

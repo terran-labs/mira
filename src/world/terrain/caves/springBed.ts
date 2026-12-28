@@ -1,6 +1,9 @@
 import { smoothstep } from '../noise'
 import type { CavernPlacement } from './cavernShape'
 
+// Two triangles per reflected light, out of the spring's water budget.
+export const SPRING_MIRRORS = 60
+
 // Keep the pool centre fixed. Stretch the quiet run to the foot in deep
 // side galleries, leaving the upper fan at the same scale on the wall.
 export function fanReach(c: CavernPlacement, u: number) {
@@ -51,18 +54,28 @@ export function fanBed(c: CavernPlacement, u: number, v: number, clearance: numb
   // side channel. Taking the steeper surface avoids adding the gradients.
   // A low shelf joins the side channel to the turning pool. Two tongues
   // of dry sand reach into the opposite bank without steepening the lane.
-  const shelf = smoothstep(0, 6, side) * 2.65
+  const inlet = tall ? 2.85 * smoothstep(0, -5, u) * smoothstep(8, 1, Math.abs(side)) : 0
+  const shelf = Math.max(smoothstep(0, 6, side) * 2.65, inlet)
   const spit = Math.exp(-((u - 1.1 + side * 0.35) ** 2) / 6) * smoothstep(0, -5, side)
   const bar = Math.exp(-((side - 1.8 + u * 0.38) ** 2) / 5) * smoothstep(1, -3, u)
   const ramp = (shore - 7.55 - shelf + 2.1 * spit + 1.75 * bar) * 0.052
   const shallows = -0.097 + 0.017 * Math.sin(0.59*u + phase) * Math.cos(0.52*side) - 0.009*shelf
-  const bank = softMax(shallows, -softMax(-grade, -ramp))
+  // In small turnarounds the wide shelf can reach the last floor cell.
+  // Bring it above water before that cell climbs into the gallery wall.
+  const toWall = c.mineralPool!.radius / 0.64 - distance
+  const approach = softMax(ramp, (2.25 - toWall) * 0.064)
+  const bank = softMax(shallows, -softMax(-grade, -approach))
   // Keep one whole floor cell beside the lane on the gentle grade. Otherwise
   // a triangle connecting the channel to the lane cuts across the turn.
   const channel = softMax(-0.56, softMax(0.38 - 0.26 * clearance, 0.71 - 0.2 * side))
-  const outer = (r - 10.9) * 0.214
-  const wall = (distance - c.mineralPool!.radius / 0.64 + 0.7) * 0.255
-  const bed = -softMax(-bank, -softMax(channel, softMax(wall, outer)))
+  // A return of rock closes the near end of the deep channel. Two low
+  // shoulders break the grazing silhouette where it meets the wall.
+  const outer = softMax((r - 10.9) * 0.214, (3.35 - u) * 0.21)
+  const wall = (0.7 - toWall) * 0.255
+  const shoulder = softMax(3.15 - Math.hypot(u - 2.6, side - 10), 2.3 - Math.hypot(u - 7, side - 11.1))
+  const shallowsEdge = softMax(bank, 0.061 * shoulder)
+  const channelEdge = softMax(outer, 0.23 * shoulder)
+  const bed = -softMax(-shallowsEdge, -softMax(channel, softMax(wall, channelEdge)))
   return terrace(c, u, side, clearance, bed)
 }
 
