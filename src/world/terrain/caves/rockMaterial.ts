@@ -191,8 +191,11 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // Frost fills sediment seams. Sample the same rock at metre scale
   // in all three world axes so the flat floor has grain without stripes.
   const frost = biomeA.y.mul(archOn.select(float(0), float(1)))
+  // Fade the relief of the host beds along with their colour. The
+  // sandstone seams otherwise catch the beam across a smooth wet tip.
+  const bedShare = float(1).sub(a0.negate().clamp(0, 1))
   const stone = stoneLook(p, { scale: stoneU.x.add(frost.mul(.64)), relief: stoneU.y,
-    bedding: stoneU.z.mul(float(1).sub(frost.mul(.92))), silt: stoneU.w })
+    bedding: stoneU.z.mul(float(1).sub(frost.mul(.92))).mul(bedShare), silt: stoneU.w })
   // The split edge must reach full ground albedo, roughness and relief together.
   const inside = select(archOn, float(1).sub(a0.mul(0.67)), float(1).sub(smoothstep(0, OUTER_ROCK_ISO, a0))).toVar()
   const exteriorStoneFade = inside
@@ -275,7 +278,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         const strataGain = float(0.81).add(bandBroad.mul(0.25)).add(bandFine.mul(0.11)).sub(parting.mul(0.22))
         // Dripstone grew after the beds formed. The embedded rim has
         // the host's skin value, so its bands meet the roof unchanged.
-        const bedding = inside.mul(float(1).sub(a0.negate().clamp(0, 1))).toVar()
+        const bedding = inside.mul(bedShare).toVar()
         rockCol.mulAssign(mix(float(1), strataGain, bedding))
         // Layered sandstone and terracotta canyon bands on Desert, Badlands, and Mars.
         const canyonW = biomeA.w.mul(bedding).toVar()
