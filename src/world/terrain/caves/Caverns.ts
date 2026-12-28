@@ -1884,6 +1884,15 @@ export class Caverns implements System {
     }
   }
 
+  /**
+   * One cave's rock, for the first covered draw: its shader is among the longest to build, and every cave shares it.
+   * Asked for with the rest of the world it finished alone, last of all (#1477). Nothing while no cave is built yet.
+   */
+  *precompileLongestMeshes(): Iterable<THREE.Mesh> {
+    const entry = this.entries.find(e => (e.far.rock.geometry.index?.count ?? 0) > 0)
+    if (entry) yield entry.far.rock
+  }
+
   *precompileMeshes(): Iterable<THREE.Mesh> {
     for (const entry of this.entries) {
       if (entry.near) { yield entry.near.ground; yield entry.near.rock; yield* outerOf(entry.near.rock) }
