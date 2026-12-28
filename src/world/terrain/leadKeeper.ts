@@ -20,7 +20,7 @@ import {
 import { drain, type SliceStep } from '../../core/sliced'
 import { seaLevel, seaSettled } from '../seaLevel'
 import type { TerrainData } from './generate'
-import { changedGround } from './groundTiles'
+import { changedGround, sameValue } from './groundTiles'
 import { NO_SEA_LEVEL, emptyLeadPlan, iceTopGridSteps, planLeadsSteps, reshapeIceTop, type LeadPlan } from './seaLeads'
 
 export class LeadKeeper {
@@ -68,7 +68,8 @@ export class LeadKeeper {
     let sea = NO_SEA_LEVEL
     if (frozen) {
       // The last stroke taken back leaves the same world, made afresh.
-      same &&= this.made === made ? this.version === version || made !== data : changedGround(this.made, made)?.empty === true
+      same &&= this.made === made ? this.version === version || made !== data
+        : sameValue(this.made?.worldArch, made.worldArch) && changedGround(this.made, made)?.empty === true
       if (same) { this.made = made; this.version = version }
       sea = same && !seaSettled() ? this.plan.sea : Number(worldLavaAltitude.value)
       same &&= this.plan.sea === sea

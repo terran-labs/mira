@@ -516,8 +516,8 @@ export class ProceduralTerrain implements Terrain {
       : (flora.plants ?? []).flatMap(p => [p.x, p.reach, p.z, p.trunkRadius])
     const forest = forestOccupancy(data), solid = new SceneryOccupancy(data.size)
     for (let i = 0; i < rocks.length; i += 3) solid.register({ x: rocks[i], z: rocks[i + 2], radius: rocks[i + 1], clearance: 0, category: 'rock' })
-    const [arch, ...archWay] = data.worldArch ? archClearingDiscs(data.worldArch) : []
-    if (arch) solid.register({ ...arch, clearance: 0, category: 'worldArch' })
+    const archWay = data.worldArch ? archClearingDiscs(data.worldArch) : []
+    if (archWay.length) solid.register({ ...archWay[0], clearance: 0, category: 'worldArch' })
     this.faunaClear = (x: number, z: number, r: number) => !forest.overlaps(x, z, r) && !solid.overlaps(x, z, r)
     // Reserve both paths and the glass for herd planning even if the host hides the plates, and as the world was
     // made with them: no brush stroke moves them (#542). The visitor camera sees through empty paths and checks
@@ -1343,8 +1343,12 @@ export class ProceduralTerrain implements Terrain {
 
   /** The standing world with nothing shaped on it, and the world it is (madeGround.ts, #542): one, kept while its shaped self is here. */
   private made: { key: string; data: TerrainData } | null = null
-  private static madeKey(seed: number, settings: TerrainSettings): string { return `${seed | 0}:${JSON.stringify(settings)}` }
-  private holdsMade(seed: number, settings: TerrainSettings): boolean { return this.made?.key === ProceduralTerrain.madeKey(seed, settings) }
+  private madeKey(seed: number, settings: TerrainSettings): string {
+    const key = `${seed | 0}:${JSON.stringify(settings)}`
+    // A court's spare banks and the Mire's plantings are cached by this ground. The sea can move the arch.
+    return worldArch.value ? `${key}:arch:${JSON.stringify(this.worldArchSeaNow())}` : key
+  }
+  private holdsMade(seed: number, settings: TerrainSettings): boolean { return this.made?.key === this.madeKey(seed, settings) }
 
   /** Give a shaped world just adopted the unshaped one its scenery is laid on; an unshaped one is kept as its own. */
   private keepMade(data: TerrainData, settings: TerrainSettings): void {
@@ -1355,7 +1359,7 @@ export class ProceduralTerrain implements Terrain {
     // Fire replaces the old snags and crystal props, including their tree colliders.
     if (data.settings.look === 0) for (const world of data.made ? [data, data.made] : [data]) { world.trees = new Float32Array(0); delete world.treePlan }
     // Shaped and put back as it was, it keeps the one its scenery was laid on: the next stroke starts from that.
-    const key = ProceduralTerrain.madeKey(data.seed, settings)
+    const key = this.madeKey(data.seed, settings)
     if (data.made || this.made?.key !== key) this.made = { key, data: data.made ?? data }
   }
 
@@ -3422,6 +3426,9 @@ export class ProceduralTerrain implements Terrain {
     if (!worldArch.value) return
     const sea = this.worldArchSea = this.worldArchSeaNow()
     const site = data.worldArch = this.findWorldArch(sea)
+    // A saved build has a second ground. Courts, their leaves, bands, blooms and ice leads
+    // choose their places there before asking which of them still stand on the shaped ground.
+    if (data.made) data.made.worldArch = site
     const cleared = withoutArchPlants(site, data.trees, data.treeOriginalSlots, TREE_STRIDE, data.size, wrapCoord, plantSpread)
     if (!cleared) return
     data.trees = cleared.trees

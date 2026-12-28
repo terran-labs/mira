@@ -19,6 +19,8 @@ import { archWorldSea, archWorldSettings, asPlayed } from '../../src/world/arch/
 import { archGroundOf, archSite } from '../../src/world/arch/archLayout'
 import type { ArchSite } from '../../src/world/arch/contract'
 import { worldArch } from '../../src/world/arch/params'
+import { archClearingDiscs } from '../../src/world/arch/archClearing'
+import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { LOBBY_ORBIT_HIDDEN, PLANETS } from '../../src/world/planetRecipes'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
@@ -64,6 +66,19 @@ function firstWorld(game: object, seed: number, fresh: () => TerrainData): Groun
 }
 
 describe('world arch ground (#993)', () => {
+  it('reserves the way on the original banks that choose the lizards’ courts after a saved dig', () => {
+    const seed = canonicalSeed('desert')
+    applyPlanet('desert', seed, { source: 'preset', fresh: true })
+    params.set(worldArch.def.id, true, 'preset')
+    snapSeaLevel()
+    const made = structuredClone(sharedTerrain(seed, currentTerrainSettings(), { sealed: true }))
+    const page = ground(seed, () => ({ ...structuredClone(made), made }))
+    page.settleGround()
+    const site = page.worldArchSite()!
+    const taken = structuralOccupancy(made)
+    for (const { x, z } of archClearingDiscs(site)) expect(taken.overlaps(x, z, 4)).toBe(true)
+  })
+
   it.each(offered)('%s: the arch stands in one place on first load, on a rebuild and from the worker', recipe => {
     const seed = canonicalSeed(recipe)
     applyPlanet(recipe, seed, { source: 'preset', fresh: true })
