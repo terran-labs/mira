@@ -899,14 +899,20 @@ export class FarView {
     const shown = this.dayShown
     if (!shown) { this.planets.none(); return }
     // The sun handed in last is the wanted world's, and the one on show may still be the world before it.
-    const sun: ArrayLike<number> = shown.dest === this.dest && this.starSun ? this.starSun : this.dayNow.at.sun, place = this.sunPlace
+    const localSun = shown.dest === this.dest ? this.starSun : null
+    const sun: ArrayLike<number> = localSun ?? this.dayNow.at.sun, place = this.sunPlace
     const turned = (sky: { sun: ArrayLike<number>; stars: readonly number[] }): void => {
       const f = sky.stars
       this.uOpenSun.value.fromArray(sky.sun)
       this.uStarTurn.value.multiplyMatrices(this.starFrame.set(f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7], f[8]), this.turn)
     }
-    // Until the far arch has its place there is no telling where a planet stands: the bare hour's sun and stars are shown.
-    if (!place) { this.planets.none(); turned({ sun, stars: farStarFrame(farRecipe(shown.dest), [sun[0], sun[1], sun[2]]) }); return }
+    if (!place) {
+      this.planets.none()
+      // The supplied sun can already be local to the far arch while the stand-in sky is still showing.
+      const p = localSun ? this.farSite?.pose.p : undefined
+      turned({ sun, stars: farStarFrame(farRecipe(shown.dest), [sun[0], sun[1], sun[2]], p ? [p[0], p[2]] : undefined) })
+      return
+    }
     const [screen, ring] = this.sights, lens = camera.projectionMatrix.elements, off = toRing.length(), reach = this.sphere.radius
     // A sight line that leans on the opening's surface sees a little past either.
     const lean = this.pool.lean * POOL_STEEPEST

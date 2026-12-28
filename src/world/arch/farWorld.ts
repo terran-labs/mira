@@ -29,7 +29,7 @@ import {
 } from '../terrain/regionalGeology'
 import { KIND_VOLCANIC } from '../terrain/settings'
 import { SKY_PRESETS } from '../sky/presets'
-import { autoExposure, horizonColors, lowSunGrade, luminance, moonAmount, nightAmount, skyRadiance, solarCoordinates, SUMMER_DECLINATION, sunDirection, wrapHour, type RGB, type SkyParams, type Vec3 } from '../sky/skyMath'
+import { autoExposure, DEFAULT_LATITUDE, horizonColors, lowSunGrade, luminance, moonAmount, nightAmount, skyRadiance, solarCoordinates, SUMMER_DECLINATION, sunDirection, wrapHour, type RGB, type SkyParams, type Vec3 } from '../sky/skyMath'
 import { archWorldRecipe, archWorldSea, archWorldSettings, asPlayed } from './archGround'
 import { farHourOf, farLight, own, type FarLight } from './farLight'
 import { addFarPlants } from './farPlants'
@@ -262,7 +262,7 @@ export interface FarSkyAt {
  * `east`: how far that hour is ahead of the planet's own.
  */
 function sunAt(recipe: PlanetRecipe, hour: number, place: readonly [number, number] | undefined): { sun: Vec3; hour: number; latitude: number; east: number } {
-  const tilt = num(recipe, 'sun.tilt', 30), azimuth = num(recipe, 'sun.azimuth', 0)
+  const tilt = num(recipe, 'sun.tilt', DEFAULT_LATITUDE), azimuth = num(recipe, 'sun.azimuth', 0)
   if (!place) return { sun: sunDirection(hour, tilt, azimuth, [0, 0, 0], SUMMER_DECLINATION), hour, latitude: tilt, east: 0 }
   const observer = { longitude: 0, latitude: 0 }
   solarCoordinates(place[0], place[1], tileSize(settingsForRecipe(recipe).planetSize), num(recipe, 'sun.spatialScale', 1), tilt, observer)
@@ -275,7 +275,7 @@ export function farStarFrame(recipe: PlanetRecipe, sun: readonly [number, number
   const { latitude, east } = sunAt(recipe, 0, place)
   return starsTurned(recipe, farHourOf([sun[0], sun[1], sun[2]], num(recipe, 'sun.azimuth', 0), latitude) - east)
 }
-const starsTurned = (recipe: PlanetRecipe, planetHour: number): number[] => planetStarFrame(wrapHour(planetHour), num(recipe, 'sun.tilt', 30), num(recipe, 'sun.azimuth', 0))
+const starsTurned = (recipe: PlanetRecipe, planetHour: number): number[] => planetStarFrame(wrapHour(planetHour), num(recipe, 'sun.tilt', DEFAULT_LATITUDE), num(recipe, 'sun.azimuth', 0))
 
 /** The stars at the planet's own hour, by the sums the game's sky takes them from (`Environment.ts`). `clear`: what the air lets through, by row. */
 function starsAt(recipe: PlanetRecipe, sun: Vec3, planetHour: number, clear: Float32Array): FarStars {
