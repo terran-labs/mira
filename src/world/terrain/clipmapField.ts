@@ -904,6 +904,21 @@ export class ClipmapField {
         return corner.mul(float(1).sub(b).sub(c))
           .add(readHeight(vec2(1, 0)).mul(b)).add(readHeight(vec2(0, 1)).mul(c))
       },
+      // One minus the land's normal y at the fragment, blended across the native cell's four corners. The normal
+      // the rings carry is mixed over their own triangles, which grow with distance: an edge drawn at a slope
+      // follows them and comes out as a row of teeth along a cliff's foot (#1441).
+      nativeSlope: (xz: GroundNode): GroundNode => {
+        const at = xz.mul(this.invCell).add(this.halfPeriod).toVar()
+        const ij = at.floor().toVar(), f = at.fract().toVar()
+        const up = (x: number, z: number) =>
+          unpackNormal(unpackBits(texture(this.atlas, ij.add(vec2(x, z)).add(0.5).mul(this.invPeriod)).level(float(0)).toVar()))
+        return float(1).sub(mix(mix(up(0, 0), up(1, 0), f.x), mix(up(0, 1), up(1, 1), f.x), f.y).normalize().y)
+      },
+      /** How far the atlas describes the surface being drawn: 1, but 0 on a cave's hill surface over the pit carved under it. */
+      native: Fn(() => {
+        const share = insetFrame.w.sub(insetFrame.w.mul(0.5).floor().mul(2)).clamp(0, 1)
+        return select(isInset, share, float(1))
+      })().toVarying('vClipNative'),
       hasMicro: () => this.hasMicro(),
       onMicroEnable: (listener: () => void) => this.onMicroEnable(listener),
     }

@@ -292,6 +292,8 @@ The froxel volume (`post.froxelSlices`, setting `post.froxelFog`, issue #403 sta
 
 Stage 2b (8 December 2026) uses the same four atlas allocations (three active per frame) and preset slice counts. With both `post.froxelFog` and `post.froxelSun` enabled, the injection pass also lights occupied cells from the sky and the active sun or moon. It reads the existing terrain shadow ceiling, sun cascades and cloud shadow inputs in the post pass. Terrain and sky materials gain no bindings. The combined path omits the separate sunlight march and its two filter targets. In air with mist the atlas runs even with the lamps off. In a vacuum its materials can warm behind the entry cover, then skip both passes during play. A world change invalidates the accumulated light in place.
 
+Headlight beams summed along the line of sight (`post.beamSum`, issue #860, default since 25 December 2026; `src/fx/post/beamSum.ts`) run inside the post chain's existing output shader where the froxel volume runs on a desktop, at Cinematic and Ultra. They add no pass, render target or texture: one uniform array of four rows for each of at most eight lamps, and a loop over the lit lamps at each pixel. The volume's cells then hold no lamp light. With no lamp lit the loop is skipped. Phones and tablets hold the setting at 0 (`MOBILE_PRESET_OVERRIDES`), which builds none of it. Its frame cost has not been measured.
+
 On 8 December 2026, native Chrome on the M2 Max drew both Ultra Volcanic sky fragment variants with four sampled textures and four samplers. Terrain fragment variants used either 14 or 16 of each. With the same production build command on the base and candidate, the game entry grew by 5,967 bytes raw and 1,880 bytes gzip. The matched Cinematic captures established the lighting change; they did not establish a GPU frame-time delta.
 
 Cliff geology (`terrain.cliffGeology`, issue #448, 8 December 2026; graduated to default 9 December 2026; `src/world/terrain/cliffGeology.ts`) adds no texture, sampler, draw or pass to the ground, and no noise call: its beds are sines of the position and the slow noise the colour already computes, and its grain is the three close octaves the normal already computed. `terrain.cliffGeologyDetail` sets what a level draws (desktop draws beds at Medium and full detail from High, while phones and tablets draw none through Medium, beds at High and full detail from Cinematic); it is a uniform, so a change builds nothing. Every part is skipped past 320 m, off rock, and where a bed is under two pixels thick. Its frame cost has not been measured.
@@ -411,7 +413,7 @@ On the phone and tablet profile (issue #445, 8 December 2026; `src/core/quality.
 - On a phone or tablet the governor's highest ratio for a level is lowered so the render buffer stays within that level's megapixels (`MOBILE_RENDER_MEGAPIXELS`: 0.9 at Minimal, Low and Medium, 1.4 at High, 1.9 at Cinematic, 2.4 at Ultra), never below the floor. Ordinary phones sit under it at every rung; it bites on an unfolded foldable, where a Medium boost drew about 1.8 MP. A render resolution chosen by hand is not capped. Owner-approved 23 December 2026 (#810), after a Pixel 11 Pro measured 3.09 ms saved at a 0.75 render scale.
 - While playing below High (Minimal, Low, Medium) interface glass keeps its dark translucent body and drops its blur (`gfx.glassBlur`, table above; `src/ui/hudFrost.ts`); High and above keep it, and the lobby keeps it at every level that allows frost. That covers both renderers of the glass: the stylesheets' `backdrop-filter`, and the glass drawn in the WebGPU frame on Android and for the Liquid style (`src/fx/post/GlassPost.ts`), whose two blur passes are not drawn while it is off. The switch is a uniform there, so a level change builds no shader and the blur fades over 240 ms. The owner, 23 December 2026 (#810): "re in-play hud blur - sounds like we should disable it on all layers below high", after the blur measured 1.84 ms on a Pixel 11 Pro.
 - A level drop the governor takes on frame times gives back up to two rungs of resolution (`LEVEL_DROP_RESTORE`), never the post budget. When the lower level starts at the terrain radius already reduced under pressure, only output resolution can recover on the second step. On high-DPR manual resolution with post effects shed, recovery restores internal TAAU sharpness before re-enabling post effects; while warm, mobile levels hold reduced terrain radius and continue recovering sharpness and resolution toward base. A thermal drop and a drop the player asks for keep what was shed, as before.
-- Recovery follows `MOBILE_RECOVERY`: a window counts as headroom when 93% of its frames are on time (95% elsewhere); headroom leaks away through a window that is neither clean nor slow and is lost only to a slow one; a resolution rung comes back after 6 s of headroom (10 s elsewhere); and a rung climb that keeps failing waits at most 4 times that (32 times elsewhere). A level climb keeps the shared rules.
+- Under `MOBILE_RECOVERY`, 93% of frames must be on time for a window to count as headroom (95% on desktop). A borderline window reduces the accumulated time. A slow window clears it. A phone retries a resolution step after 6 s of headroom and waits at most four times that after repeated failures. A level climb keeps the shared rules.
 - Mobile High draws no shafts in the planet's air (`sky.limbShafts`), and Mobile Medium draws no land shadows (`light.landShadow`) and no sun rays (`post.shafts`), so each level down sheds real work.
 - Apart from the two Pixel 11 Pro measurements quoted above (#810), none of these has been measured on a phone. The desktop profile's ladder, timings and presets are unchanged.
 
@@ -454,6 +456,16 @@ How the governor applies them:
   the lower of native resolution and the maximum automatic render scale. A manual percentage
   fixes the ratio at that share of native across levels, reloads and thermal entry. Auto
   quality can still reduce effects, bot load and graphics level.
+- **Returning to Auto on desktop** restores the current preset's starting resolution,
+  effects and terrain radius. Manual native resolution can reduce internal TAAU scale to
+  0.55, below Auto's minimum of 0.65. Auto discards the manual steps and their retry
+  delays. With dynamic TAAU, Desktop High and above keep at least one output pixel per
+  CSS pixel unless the display or an explicit ceiling limits the starting ratio (#1459).
+- **Desktop recovery** takes 10 seconds of headroom per step after a slowdown. When a
+  resolution increase fails and the ratio falls back to 1 or less below the preset,
+  Auto waits at most 40 seconds of headroom to retry. A faster loading probe can coexist
+  with steady 60 fps play. For steps within a level, Auto accepts a window whose fastest
+  tenth matches 60 Hz, mean is within 2% of target and 95th percentile is within 10%.
 - **Heat is heard before it is felt**, in the Mira app only. The app reports Android's thermal
   status (`src/core/thermal.ts`, `gfx.thermalGuard`, on by default); the governor stops level
   climbs at the hold status and drops a level at each step to the drop status and past it. A
@@ -520,7 +532,15 @@ distance: plants, vehicles, creatures, structures, terrain and effects.
   share.
 - **Solid kinds get no screen mask on phones by default** until a device run shows what it costs.
   A mask discards pixels, which gives up some of the hidden surface removal a phone's GPU does
-  for free. Plants with leaf cutouts already discard.
+  for free. Plants with leaf cutouts already discard. Each kind needs its own run.
+- **Fire's lava stones were timed and stay without the mask on phones** (#1015, 26 December
+  2026), because it bought nothing we could see. A stone changes shape when it is about 20 pixels
+  across, and its two shapes share their points: in the phone view on an Apple chip, at noon, both
+  looked the same even a few metres from the camera. Pixel 11 Pro, Chrome 159 with WebGPU, High held
+  at render scale 1.25, heat status 1, standing with 234 small stones in view and none changing,
+  four readings of 30 s each way: 10.68 to 10.88 ms of GPU time without the mask, 10.81 with it.
+  Brought to one graphics clock, the medians differ by 0.15 ms. Driving was too short to settle a
+  difference. Near stones filling the screen, other levels and other phones were not measured.
 - **A new kind ships with its transition.** The change that adds it registers it and shows a
   clip of driving toward it at desktop and phone size.
 
@@ -545,6 +565,14 @@ That run came before the fuller middle and far shapes of the Tropic trees. Count
 220 trees of seed 751482 at High (24 December 2026), median and 95th percentile of the Tropic
 triangles submitted: a phone 52,468 (67,696) with the earlier level rule and shapes, 38,228 (66,112)
 now, because it changes shape closer in; desktop 146,712 (248,458) then, 199,766 (352,806) now.
+
+Timed afterwards with those shapes, on the same phone (Pixel 11 Pro, Chrome 158, WebGPU, High, seed
+751482, 24 December 2026, thermal status 1), four readings each: driving, 10.16 ms of GPU time a
+frame in v26.12.2408 and 10.88 with the new Tropic trees and plant shadows (`3bc9e5420`); standing,
+10.50 and 10.50. A second session with the fade off and on read 10.62 and 11.03 ms driving, 10.38 and
+10.37 standing. So of the 0.7 ms while driving, about 0.4 is the fade and about 0.3 the rest; the
+shares are rough. Every reading held 60 frames a second. Changes made after `3bc9e5420` have not been
+timed on a phone, and the reference phone has not been timed at all.
 
 **Creatures (owner approved, 24 December 2026, `#1065`; not yet enforced by a test).** An ordinary
 creature has at most 12,000 triangles near on desktop and 5,000 near on a phone, 3,000 in the middle
@@ -648,14 +676,27 @@ colliders when the camera or a moving body approaches. Calls without a camera bu
 (`#151`, 13 December 2026; `Caverns.ts`).
 
 Cave mineral finds (#724, 15 December 2026; `caveFinds.ts`) replace the #662 shard scatter: two to
-five finds a cave (`FINDS_PER_CAVE`), one draw a cave in one shared pipeline (`cave-finds`, warmed
-with the cave materials through `Caverns.precompileMeshes`), built with the cave's near detail.
+five finds a cave (`FINDS_PER_CAVE`), one draw a cave in one shared pipeline (`cave-finds`), built
+with the cave's near detail. The pipeline is warmed with the cave materials through
+`Caverns.precompileMeshes`, except on phones at Medium and below outside Glacial, where the entry
+leaves it out unless the landing is within 280 m of a cave: that cave is in view during the fall, before
+anything can be prepared in the background. Where it is left out, and for the pools' `cavern-spring` on every level, `Caverns.warmLate` asks for
+it in the background after the landing: at once within 360 m of a cave, else after six seconds, and
+again after a change of level or world (#1130, 27 December 2026).
 Two discrete levels chosen by graphics level: LOD0 on desktop profiles, LOD1 on the mobile
 profile. Measured on 40 caves of Alpine 373048, Volcanic 3, Desert 1, Archipelago 7 and
 Moon 1 (15 December 2026, script count of generated geometry): 3,730 triangles a cave at LOD0
 and 425 at LOD1 on average, against 10,566 for the shard scatter before; by family, a geode
 2,990 / 224, a cluster 258 / 96 and a quartz seam 489 / 96. Volcano chambers on cold worlds bake no glow, and on hot
 worlds the wall glow is limited to the ground near a magma pool; neither adds a draw.
+
+**Vehicle shadows (#1015, 27 December 2026; `src/vehicles/shadowFade.ts`).** On a computer the shadow of another
+player's vehicle dissolves over `lod.fadeSeconds` at the end of its reach, `vehicle.shadowFar`, and comes back the same
+way. While it leaves, each texel of the shadow map keeps or drops the vehicle by the shared screen threshold. A whole
+shadow uses the same shader, so none is built in play. On phones it still ends in one frame, because a mask on
+a solid shape has not been timed in a phone's shadow maps. From High up on a computer a Buggy casts as far as
+every other vehicle, where it stopped at 20 m; phones keep its 14 m. What the longer reach costs is not measured yet,
+planned for the night of 28 December.
 
 **Plant shadows (issue 1007, 24 December 2026; `light.plantShadowReach`; `src/world/terrain/plantShadows.ts`).** Plants do not
 cast from the shapes that are drawn. Each plant kind that casts has one instanced caster on a layer only the

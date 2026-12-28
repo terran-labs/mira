@@ -112,10 +112,7 @@ export function worldName(nameSeed: number, seed: number): string {
   return seedName(seed)
 }
 
-/** A fresh name seed, for a newly rolled world. Not used for generation, so Math.random is fine. */
-export function randomNameSeed(): number {
-  return 1 + Math.floor(Math.random() * 999999998)
-}
+export { randomNameSeed } from '../../shared/publicWorldIdentity'
 
 /**
  * The name setting to keep when a world's terrain seed changes from `seed`: a name already

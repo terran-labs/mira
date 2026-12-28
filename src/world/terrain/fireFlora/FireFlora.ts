@@ -24,7 +24,7 @@ import type { BankSources } from '../lavaBanks'
 import type { HeightSampler } from '../sampler'
 import { rootInGround, usePlantIrradiance } from '../vegBlend'
 import { firePlantAboveSea, fireSites } from './layout'
-import { grow, species, type Level } from './plants'
+import { grow, seatFireTree, species, type Level } from './plants'
 import { atlas, bakedLights, FIRE_FLORA_NIGHT_BOUNCE, fireSurface } from './surface'
 
 const levels = ['hero', 'mid', 'far'] as const
@@ -145,12 +145,15 @@ export function createFireFlora(
     const count = Math.max(1, sites.filter((p) => p.kind === kind).length)
     return meshed.map((lod) => {
       const geometry = lod === 0 ? growTimber(grow, kind) : grow(kind, lod, 802)
+      // Buried tips must not promote a tree to a closer level or pull it into view.
+      const crown = geometry.boundingSphere!.clone()
+      if (kind === 'araucaria' || kind === 'fern') seatFireTree(geometry)
       const level = lodLevelMesh(geometry, surface.material, count, 'Fire ' + kind + ' ' + levels[lod], {
         tinted: false,
       })
       if (kind === 'fern' || kind === 'cycad') level.mesh.userData.chainPatch = landChainPatch()
       scene.add(level.mesh)
-      return level
+      return { ...level, crown }
     })
   })
   const baked = bakeFireImpostors(
@@ -202,7 +205,7 @@ export function createFireFlora(
     p,
     index,
     variant: species.indexOf(p.kind),
-    size: (tiers[species.indexOf(p.kind)][0].mesh.geometry.boundingSphere!.radius * p.scale) / TREE,
+    size: (tiers[species.indexOf(p.kind)][0].crown.radius * p.scale) / TREE,
     x: p.x,
     z: p.z,
     d: 0,
@@ -382,7 +385,7 @@ export function createFireFlora(
           }
           // Draw no trunk behind the driver.
           // Enclose both the upright and curved positions, including the crown.
-          const crown = tiers[entry.variant][0].mesh.geometry.boundingSphere!
+          const crown = tiers[entry.variant][0].crown
           const drop = Math.abs(curveDrop(entry.x, entry.z))
           bounds.center.set(entry.x, p.y + crown.center.y * p.scale - drop * 0.5, entry.z)
           bounds.radius = (crown.radius + Math.hypot(crown.center.x, crown.center.z)) * p.scale + drop * 0.5 + 1

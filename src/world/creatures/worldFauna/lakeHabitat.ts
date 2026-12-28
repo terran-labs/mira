@@ -636,15 +636,16 @@ export function evaluatePondTurtlePose(
   const safePhase = Number.isFinite(phase) ? phase : 0
   const cycleLen = 52
   const localT = (((safeT + safePhase) % cycleLen) + cycleLen) % cycleLen
-  // Symmetric calm plateau: bask 2..22 s when a sunlit perch exists, glide underwater 25..49 s.
+  const climb = .5, leave = 22, slide = 3.2
   const plateau = bask
-    ? smooth01((localT - 0.5) / 2.8) * (1 - smooth01((localT - 22.0) / 3.2))
+    ? smooth01((localT - climb) / 2.8) * (1 - smooth01((localT - leave) / slide))
     : 0
   const baskWeight = clamp(plateau * (1 - clamp(disturbed, 0, 1)), 0, 1)
 
   // Quiet underwater figure-oval just above the cobble lake bed.
   const omega = 0.13
-  const ang = (safeT + safePhase * 0.7) * omega
+  const offset = safePhase * .7
+  const ang = (safeT + offset) * omega
   const rx = glide.radius * 0.78
   const rz = glide.radius * 0.56
   const gx = glide.x + Math.cos(ang) * rx
@@ -660,14 +661,16 @@ export function evaluatePondTurtlePose(
   const sunlitFloor = Math.max(fY + 0.42, sY - 2.3)
   const gy = Math.min(sY - 0.32, sunlitFloor + 0.16 * Math.sin(ang * 2.0))
   const gYaw = Math.atan2(-gvz, gvx)
+  const gPitch = .08 * Math.cos(2 * ang)
+  const gRoll = -.10 * Math.sin(ang)
 
-  if (!bask || baskWeight <= 1e-4) {
+  if (!bask || !baskWeight) {
     out.x = gx
     out.y = gy
     out.z = gz
     out.yaw = gYaw
-    out.pitch = 0.08 * Math.cos(ang * 2.0)
-    out.roll = -0.10 * Math.sin(ang)
+    out.pitch = gPitch
+    out.roll = gRoll
     out.submerged = 1
     out.pace = 0.65
     out.rest = 0
@@ -680,15 +683,23 @@ export function evaluatePondTurtlePose(
   const x = lerp(gx, bask.x, baskWeight)
   const z = lerp(gz, bask.z, baskWeight)
   const y = lerp(gy, bask.y, baskWeight)
-  const yawDiff = Math.atan2(Math.sin(bask.yaw - gYaw), Math.cos(bask.yaw - gYaw))
+  // Choose the turn once per visit. The oval's tangent can pass opposite
+  // the log during a climb, making the shorter turn flip sides mid-stroke.
+  // Neither half of the visit covers half the oval, so the tangent stays
+  // on the same arc relative to the midpoint, even on a partial climb.
+  const start = Math.floor((safeT + safePhase) / cycleLen) * cycleLen - safePhase
+  const mid = (start + (climb + leave + slide) / 2 + offset) * omega
+  const heading = Math.atan2(-rz * Math.cos(mid), -rx * Math.sin(mid))
+  const yawDiff = Math.atan2(Math.sin(bask.yaw - heading), Math.cos(bask.yaw - heading))
+    + Math.atan2(Math.sin(heading - gYaw), Math.cos(heading - gYaw))
   out.x = x
   out.y = y
   out.z = z
   out.yaw = gYaw + yawDiff * baskWeight
   // Gentle downward pitch while sliding smoothly into the water.
   const sliding = 4 * baskWeight * (1 - baskWeight)
-  out.pitch = lerp(0.06, 0.04, baskWeight) - 0.28 * sliding
-  out.roll = 0
+  out.pitch = lerp(gPitch, .04, baskWeight) - .28 * sliding
+  out.roll = gRoll * (1 - baskWeight)
   out.submerged = 1 - baskWeight
   out.pace = 0.65 * (1 - baskWeight)
   out.rest = baskWeight

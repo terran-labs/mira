@@ -139,6 +139,13 @@ export interface LayerSpec {
   maxRoll22?: number
   /** Early-reject elevation ceiling: cells above this never grow. */
   maxHeight?: number
+  /**
+   * Tall enough to be seen from a cab: at the edge of its reach the plant stands at its full height
+   * and narrows about its own stems, where every other kind shrinks to its root (#1451). Each blade or
+   * stalk must name its foot (Builder.blade). `leaves` lean straight out from the plant's middle and
+   * take its tint (what takes none stands upright at its foot); `stalks` all stand upright at theirs.
+   */
+  stands?: 'leaves' | 'stalks'
 }
 
 export interface Flora {
@@ -1136,6 +1143,7 @@ export function glowcaps(): THREE.BufferGeometry {
     const a = i * 2.4 + 0.3, r = 0.04 + 0.12 * r01(i, 29)
     const x = Math.cos(a) * r, z = Math.sin(a) * r
     const h = 0.07 + 0.16 * r01(i, 41)
+    b.blade(x + 0.01, z) // under the middle of its cap, which narrows to it (LayerSpec.stands)
     stem(b, [[x, 0, z], [x + 0.01, h, z]], 0.008, 0.006, soil, soil, { earth: 0.6, s1: 0.3 })
     const R = 0.03 + 0.03 * r01(i, 7)
     for (let k = 0; k < 5; k++) {
@@ -1866,7 +1874,7 @@ function swampLayers(): LayerSpec[] {
   return [
     {
       // Low olive sedge in clumps over the mud.
-      n: 176, spacing: 0.8, shade: true, region: false, ...grass(6, 0.36, 0x262a10, 0x8a9440, { width: 0.026, curl: 0.1 }),
+      n: 176, spacing: 0.8, shade: true, region: false, stands: 'leaves', ...grass(6, 0.36, 0x262a10, 0x8a9440, { width: 0.026, curl: 0.1 }),
       grow(c, h, out) {
         const roll = unit(h, 2)
         if (roll > 0.6 + 0.4 * c.flow && roll > 0.6 + 0.4 * smooth(0.4, 0.7, c.patch)) return
@@ -1879,7 +1887,7 @@ function swampLayers(): LayerSpec[] {
     },
     {
       // Reed beds, thickest along the water.
-      n: 80, spacing: 1.6, geometry: reeds(), clumps: false, region: false,
+      n: 80, spacing: 1.6, geometry: reeds(), clumps: false, region: false, stands: 'leaves',
       grow(c, h, out) {
         const roll = unit(h, 22)
         const base = 0.06 + (c.flow > 0.2 ? 0.85 * smooth(0.2, 0.8, c.flow) : 0)
@@ -1891,7 +1899,7 @@ function swampLayers(): LayerSpec[] {
     },
     {
       // Glowcaps in the damp hollows: teal, now and then a sickly green.
-      n: 80, spacing: 1.6, geometry: glowcaps(), clumps: false, region: false,
+      n: 80, spacing: 1.6, geometry: glowcaps(), clumps: false, region: false, stands: 'stalks',
       grow(c, h, out) {
         const roll = unit(h, 22)
         const damp = 0.5 * (0.5 + 0.5 * c.flow)

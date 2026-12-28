@@ -42,6 +42,8 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
   const guests = new Map<number, Guest>()
   const parked: Parked[] = []
   let nextCheck = -Infinity, awaiting = -Infinity, last = NaN
+  /** What he does at a stop, as shown. */
+  let idle = 0, forage = 0, stars = 0
 
   function detour(origin: ReturnType<typeof creatureOrigin>, start: number, until: number, who: number, tx: number, tz: number, minimumHold = 0) {
     const { seat } = origin
@@ -253,31 +255,32 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
     const noticed = 1 - smooth(best, gazeFull, bigfootNotice)
     const watch = Math.max(visiting, glance) * noticed
     look.gaze = followGaze(look.gaze, angle*watch, 1.85, dt > 0 ? dt : Infinity)
+    // A detour can begin and end deep into a stop, from one frame to the
+    // next. Whatever he does there comes and goes within a second.
+    const within = dt > 0 ? 1.1*dt : Infinity
+    const calmly = (was: number, to: number) => Math.max(was - within, Math.min(was + within, to))
+    idle = calmly(idle, pose.rest + pose.look)
+    forage = calmly(forage, visiting < 0 && trail.redwoods ? pose.drink + pose.graze : 0)
+    stars = calmly(stars, trail.redwoods ? pose.look : 0)
     // Watch the upper branches between crossings. The planted turn and
     // any visit take precedence over the idle glance.
-    // The round may already be deep into a rest when a detour finishes.
-    // Ease into its idle scan from the planted return, not the old arrival.
-    const settled = state.tripEnd === undefined ? 1 : smooth(t - state.tripEnd, 0, 1.5)
     // He still glances into the trees, but a visitor draws his attention
     // back. Every screen uses the same room clock and nearest person.
     const attention = noticed * (.8 - .4 * smooth(Math.cos(.93 * t), 0, 1))
-    const quiet = (pose.rest + pose.look) * smooth(best, 13, 25) * settled * (1 - attention)
-    look.glance = quiet * (.36 + .32 * Math.sin(.33 * t + .6 * Math.sin(.17 * t)))
+    const quiet = idle * smooth(best, 13, 25) * (1 - attention)
+    look.glance = quiet * (1 - Math.min(1, forage + stars)) * (.36 + .32 * Math.sin(.33 * t + .6 * Math.sin(.17 * t)))
     // Draw back into cover if the car closes in, even if there isn't
     // another reachable tree beyond this one.
     const duck = hiding ? smooth(best,5,10) : 1
     const peek = lean*duck
     const wave = state.trip ? visitPlay(state.trip,t) : 0
-    const forage = visiting < 0 && trail.redwoods ? pose.drink + pose.graze : 0
-    const stars = trail.redwoods ? pose.look : 0
     look.wave = wave
     look.tilt = .84*peek + wave*(.48+.17*Math.sin(2.6*t-.9))
     look.rock = .43*peek + .07*wave*Math.sin(2.6*t-.6)
     look.sit = .36*forage + .15*(1-duck)*Math.abs(lean)
     cue.lean = .44*forage
     cue.nod = forage*(.48+.16*Math.sin(t*1.8)) + .13*wave*Math.sin(2.6*t) - .55*stars
-    if (hiding || forage || stars) look.glance = 0
-    look.alert = hiding ? 1 : 1 - .74 * quiet
+    look.alert = 1 - .74 * quiet
     const headingHome = purpose === 'rest' && pose.moving
     activity = wave ? 'Waving hello' : state.trip?.gaze ? 'Curious about a visitor'
       : hiding ? peek ? 'Peeking past the bark' : 'Slipping behind a redwood'
