@@ -1272,6 +1272,9 @@ async function main(): Promise<void> {
   // The Me settings' "Show my location" switch goes to the room joined now (join sets shareTo).
   const offShareLocation = params.onChange((id, value) => { if (id === shareLocation.def.id) shareTo?.(value !== false) })
   game.add({ dispose: offShareLocation }, 'Share location preference')
+  // Moved while somebody builds, the light's slider answers at once.
+  const offWorkLight = params.onChange(id => { if (id === buildWorkLight.def.id && cameraBeforeBuild !== null) environment.workLight = buildWorkLight.value })
+  game.add({ dispose: offWorkLight }, 'Building light')
   // The in-play vehicle selector calls this; the shell takes it if it has the hook.
   ;(shell as unknown as { setVehicleSwap?: (swap: (kind: VehicleKind, config?: number) => Vehicle | null) => void }).setVehicleSwap?.(swapVehicle)
   // In a seabed dome's air pocket the way out is down through the moonpool: a vehicle that floats
