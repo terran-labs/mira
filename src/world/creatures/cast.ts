@@ -203,7 +203,8 @@ export function reshapeCast(old: CastHandle, ctx: WorldFaunaContext, spared: (as
   // All of them are asked: each may keep the world it is shown. One that planned again to answer read other ground than before.
   for (const one of old.living) {
     const { family, member } = one, now = ground?.ask(), here = () => !!one.asked && spared(one.asked)
-    const stays = member.stays?.(besideTheValley(world, family, old.alpine, old.elk), here, spared) ?? here()
+    const current = family === ICE_FAMILY && old.glacial ? besideResidents(world, old.glacial) : world
+    const stays = member.stays?.(besideTheValley(current, family, old.alpine, old.elk), here, spared) ?? here()
     if (!stays) moved.add(one)
     if (now && !now.empty) {
       looked.set(family, now)
