@@ -32,9 +32,12 @@ export function bankDepths(shape: ReturnType<typeof buildArchShape>, ground: (x:
 export const slopeGround = (x: number, _z: number) => 0.1 * x - 1.65
 export const hollowGround = (x: number, z: number) => slopeGround(x, z) - Math.max(0, 1 - Math.abs(z - 18) / 3)
 
-/** Sample the actual road and banks every 5 cm. An exposed patch must join the deck
- * (or the causeway). Return the height of each piece that comes up on its own. */
-export function loosePatches(shape: ReturnType<typeof buildArchShape>, ground: (x: number, z: number) => number, start: number, end: number): number[] {
+/** Sample the solid every 5 cm. Report a road over a hollow separately
+ * only if one cross section of the same patch stands clear from edge to edge. */
+export function loosePatches(
+  shape: ReturnType<typeof buildArchShape>, ground: (x: number, z: number) => number, start: number, end: number,
+  road?: (height: number, length: number) => void,
+): number[] {
   const edge = RAMP_HALF + RAMP_BANK
   const columns = 40 * edge + 1, rows = Math.ceil(Math.abs(end - start) * 20) + 1
   const dz = (end - start) / (rows - 1), heights = new Float32Array(columns * rows)
@@ -58,7 +61,19 @@ export function loosePatches(shape: ReturnType<typeof buildArchShape>, ground: (
     }
   }
   const peaks: number[] = []
-  looseStone(heights, columns, (_, peak) => peaks.push(peak))
+  looseStone(heights, columns, (patch, peak) => {
+    const proud = new Uint16Array(rows)
+    let first = rows, last = 0
+    for (const p of patch) {
+      if (heights[p] <= 0) continue
+      const row = Math.floor(p / columns)
+      first = Math.min(first, row)
+      last = Math.max(last, row)
+      if (Math.abs(p % columns - edge * 20) <= RAMP_HALF * 20) proud[row]++
+    }
+    if (proud.includes(2 * RAMP_HALF * 20 + 1)) road?.(peak, (last - first) * Math.abs(dz))
+    else peaks.push(peak)
+  })
   return peaks
 }
 

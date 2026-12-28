@@ -76,7 +76,9 @@ for (const name of cases) {
       const h = ground(x, z)
       low = Math.min(low, h)
       return h
-    }, dir * start, z)
+    }, dir * start, z, (height, length) => {
+      console.log('Road over a hollow', name, dir > 0 ? 'front' : 'back', 'height', height.toFixed(3), 'm, length', length.toFixed(3), 'm')
+    })
     const depth = low - foot.base
     if (depth > deepest) {
       deepest = depth
