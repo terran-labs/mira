@@ -634,13 +634,13 @@ describe('Desert lizards',()=>{
     expect(nearest).toBeGreaterThan(.22)
   })
 
-  it.each([558900,907400])('leaves room for a find beside the game as swimmers return on %i',seed=>{
+  it.each([558900,907400])('keeps returning swimmers and the two players clear beside the game on %i',seed=>{
     const family=hash2(1389,0,seed)
     const plan=schedule(family,{...site,seed:family,slot:1},undefined,undefined,hash2(1389,1,seed))
     let closest=Infinity, overlap='', finds=0
     for(let cycle=0;cycle<16;cycle++) {
       const start=cycle*period
-      for(let frame=-120;frame<160;frame++) {
+      for(let frame=-120;frame<(restStart+7-courtStart)*10;frame++) {
         const at=courtStart+frame/10, m=play(plan,start+at)
         if (m.fetch.some(Boolean)) finds++
         for (const [i,a] of m.moves.entries()) for(let j=0;j<i;j++) {

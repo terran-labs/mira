@@ -422,10 +422,19 @@ function tableMove(s:Schedule,i:number,rank:number,cycle:number,time:number,help
     : t<10 ? bowlPlayer(t,rank) : helpers[rank]??bowlPlayer(10,rank)
   // Be in place before the swimmers return over the ramp head.
   // The second player sets out first, leaving room to cross.
-  if (time<0) return walk(seat,at(0),time+11+rank,5.2-rank)
+  if (time<0) {
+    // The line to the bowling mark passes through the waiting player's
+    // seat. Approach from the wall side, as does the pebble player.
+    const around=rank===(game==='grid' ? 1 : 0) ? {u:-.8,v:1.5} : undefined
+    return walk(seat,at(0),time+11+rank,5.2-rank,around)
+  }
   if (time<gridSeconds) return {...at(time),stage:'play' as const}
   const home=s.rest(start+gridSeconds+11,i)
-  if (time<gridSeconds+7) return walk(at(gridSeconds),home,time-gridSeconds,7)
+  if (time<gridSeconds+7) {
+    // After the sweep, watch the other player set off before crossing.
+    const wait=game==='grid' && rank===0 ? 2.4 : 0
+    return walk(at(gridSeconds),home,time-gridSeconds-wait,7-wait)
+  }
   return cool(home,time-gridSeconds-7,i)
 }
 
