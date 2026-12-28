@@ -685,7 +685,7 @@ def add(kind, args, by=None, base=False, here=False, away=False, night=False, lo
     put(WAITING / f'{jid}.json', job)
     short = nexus_space.stops([slot_kind(j) for j in jobs(RUNNING) if 'type' in j])
     if short:
-        print(f'it waits like all the others until the disk has room again: {short}', file=sys.stderr)
+        print(f'it waits like all the others until that is over: {short}', file=sys.stderr)
     print(jid)
 
 
@@ -728,7 +728,7 @@ def show():
         pass
     disk = nexus_space.stops([slot_kind(j) for j in jobs(RUNNING) if 'type' in j])
     if disk:
-        print(f'no job starts in any lane without a `space pass`, because the disk is short: {disk}. Say `space` for more')
+        print(f'no job starts in any lane without a `space pass`: {disk}. Say `space` for more')
     try:
         nexus_keep.kept()
     except (OSError, ValueError, KeyError) as e:
@@ -1330,9 +1330,9 @@ def may_pass(job, why, short, kinds, up):
 
 
 def may_pass_space(job, kinds, up):
-    """With a `space pass` always. With a `space quiet` only past limits that somebody raised to hold the queue: each disk still needs what it needs
-    by itself, with what the running `kinds` may write and what it takes to begin again, and it has to be measured."""
-    return bool(job.get('space')) or bool(job.get('quiet')) and not nexus_space.stops(kinds, stopped=True, up=up, need=nexus_space.by_itself)
+    """With a `space pass` always. With a `space quiet` only past the one hold by hand that it names, while that is in force: the disks still need their
+    room, with what the running `kinds` may write and what it takes to begin again, and they have to be measured."""
+    return bool(job.get('space')) or bool(job.get('quiet')) and not nexus_space.stops(kinds, stopped=True, up=up, past=job['quiet'])
 
 
 def may_pass_gate(job):
@@ -1360,7 +1360,7 @@ def say_release_waits(jid):
     why = short or why or f"{order.index(jid) if jid in order else 0} jobs go before it and {len([j for j in jobs(RUNNING) if 'type' in j])} are running"
     print(f"NEXUS RELEASE WAITS {jid} has not started after {RELEASE_WAITS_S / 60:.0f} minutes: {why}.\n"
           'It keeps its place in the line. '
-          + (f'No name helps against a full disk. On the coordinator\'s word: python3 ~/mira-runner/nexus-queue.py space pass {jid} <whose word>' if short else
+          + (f'No name helps against that. On the coordinator\'s word: python3 ~/mira-runner/nexus-queue.py space pass {jid} <whose word>' if short else
              'It was named and should have started: see that a worker runs and that no other suite does (list).' if job.get('release') else
              f'If a release needs it now, its operator names it and it starts within seconds:\n  python3 ~/mira-runner/nexus-queue.py release {jid}'))
     sys.exit(3)
@@ -1709,9 +1709,14 @@ def work(hours, memory):
         GATE.unlink(missing_ok=True)  # the next worker writes its own
 
 
+what, rest = (sys.argv[1] if len(sys.argv) > 1 else ''), sys.argv[2:]
+try:  # A machine that never had a queue gets one here. One whose queue lies on a disk of our own does not get a second one when the way to it is lost.
+    if os.path.lexists(ROOT) or nexus_space.settings().get('own_disk'):
+        nexus_space.queue_is_there(moving=what == 'space' and rest[:1] == ['disk'])
+except (OSError, ValueError, TypeError) as e:
+    sys.exit(f'NEXUS QUEUE LOST: {ROOT} cannot be taken for the queue ({type(e).__name__} {e}). Nothing was made and nothing was changed. Mend the link, or the disk')
 for folder in (WAITING, RUNNING, DONE, RESULTS):
     folder.mkdir(parents=True, exist_ok=True)
-what, rest = (sys.argv[1] if len(sys.argv) > 1 else ''), sys.argv[2:]
 who = rest[1] if what in ('drop', 'next') and rest[:1] == ['--by'] and len(rest) > 2 else None
 if who:
     rest = rest[2:]
@@ -1783,13 +1788,17 @@ elif what == 'release' and rest:
 elif what == 'keep':
     nexus_keep.main(rest)
 elif what == 'space' and rest[:1] in (['pass'], ['quiet']):
-    if not rest[2:]:
-        sys.exit(f'say which job, and on whose word: space {rest[0]} <job id> <whose word>')
+    if rest[0] == 'pass' and not rest[2:]:
+        sys.exit('say which job, and on whose word: space pass <job id> <whose word>')
+    if rest[0] == 'quiet' and len(rest) != 3:
+        sys.exit('say which job, and past which hold: space quiet <job id> <hold id>')
     waiting_job(rest[1])
-    if not change(rest[1], **{'space' if rest[0] == 'pass' else 'quiet': ' '.join(rest[2:])}):
+    if rest[0] == 'quiet' and nexus_space.held().get('id') != rest[2]:
+        sys.exit(f'{rest[2]} does not hold the queue, so nothing was changed')
+    if not change(rest[1], **({'space': ' '.join(rest[2:])} if rest[0] == 'pass' else {'quiet': rest[2]})):
         waiting_job(rest[1])  # it has started or ended, and this says so and ends
         sys.exit(f'somebody else was changing {rest[1]} at that moment, so nothing was changed. Try again')
-    print(f'{rest[1]} starts {"however short the disk is" if rest[0] == "pass" else "past a hold by hand, but not while a disk is really short"}, when its turn comes')
+    print(f'{rest[1]} starts {"however short the disk is" if rest[0] == "pass" else f"past {rest[2]}, but not while a disk is short"}, when its turn comes')
 elif what == 'space':
     nexus_space.main(rest, [slot_kind(j) for j in jobs(RUNNING) if 'type' in j])
 elif what in ('accept', 'urgent', 'away', 'operator', 'closed'):

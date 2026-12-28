@@ -4,10 +4,13 @@ asked that it never comes to that again.
   nexus-queue.py space                                              what is free, what our home folder holds, the limits, and what waits
   nexus-queue.py space set <limit>=<number>... -- <whose word>      change limits of this machine. They stand in ~/mira-runner/limits.json
   nexus-queue.py space tell <thread id>                             who hears it when the jobs stop, and when they go on
-  nexus-queue.py space disk <folder>                                the folder on a disk of our own in which our folders may lie as well
+  nexus-queue.py space disk <folder>                                the folder on a disk of our own in which the queue lies, and our other
+                                                                    folders may. Move the queue there first and leave a link to it
   nexus-queue.py space pass <job id> <whose word>                   let this one job start all the same, however short the disk is
-  nexus-queue.py space quiet <job id> <whose word>                  let it start past limits that somebody raised to hold the queue, but only while
-                                                                    each disk has the room that it needs by itself. A script takes this one
+  nexus-queue.py space hold <minutes> -- <whose word>               hold the queue by hand, whatever is free: no new job starts until the minutes are over
+                                                                    or it is opened. Prints the id of the hold. There is one at a time
+  nexus-queue.py space open <hold id>                               end that hold. Another one that came after it stays
+  nexus-queue.py space quiet <job id> <hold id>                     let this one job start past that hold and no other, and only while the disks have room
 
 A new job starts only while so much of the disk is free, whoever fills it: `free_gib`, or `free_percent` of a disk so small that this is less.
 That goes for the disk of the queue and, when our home folder lies on another one, for that as well. What runs already may still write, so WRITES
@@ -17,6 +20,7 @@ as nothing. A queue that is not there, such as a link to a disk that is gone, is
 nexus-tidy.py cleans after every job and when this stops them. It never removes what it has a reason to keep, whatever the limits say: when
 the rest is too much, the jobs stay stopped, and the thread named with `tell` hears it at once, with the sizes. Then somebody clears something
 by hand, raises a limit, or lets one job through."""
+import fcntl
 import json
 import math
 import os
@@ -30,6 +34,8 @@ SETTINGS = HOME / 'mira-runner/limits.json'  # each machine its own; install-run
 SIZES = ROOT / 'space.json'  # what our home folder held when nexus-tidy.py last measured it
 TOLD = ROOT / 'space-told'  # what `news` said last
 OPEN = ROOT / 'open.json'  # when the queue went on: [[from, to], ...]
+HOLD = ROOT / 'hold.json'  # the hold by hand: its id, until when, and on whose word
+HELD = 'held by hand'  # how the reason begins when that is what stops the jobs
 LIMITS = {'free_gib': 30, 'free_percent': 15, 'home_gib': 140, 'builds_gib': 8, 'builds_most': 10, 'builds_hours': 2, 'folder_minutes': 10, 'pictures_hours': 12,
           'released_hours': 24, 'small_pictures_hours': 24, 'scratch_hours': 48, 'temp_hours': 24, 'small_days': 14, 'results_days': 7}
 # GiB that a job may write before it ends: its checkout, its folder, the archive of that, a browser's own files. Set high and not measured.
@@ -37,6 +43,7 @@ WRITES = {'suite': 1, 'capture': 1, 'film': 4, 'run': 1, 'fast': 1, 'rest': 1, '
 AGAIN_GIB = 2  # so much better than the limit it has to be before jobs start again, or they would stop and start by turns
 LOW_GIB = 10  # and so far above the limit the one who is told hears it for the first time
 OPEN_EVERY_S = 60  # how often it is written down that the queue goes on
+HOLD_MOST = 240  # minutes that a hold by hand may last
 KNOWN_S = 4 * 3600  # a measurement is good for so long: it is made every half hour, but not beside a frame cost run
 MEASURE_S = float(os.environ.get('NEXUS_MEASURE_S') or 600)  # and so long a worker that has just begun may take for its first one
 
@@ -82,6 +89,15 @@ def lies(name):
     return real if real.is_dir() and real in [home / name for home in homes()] else None
 
 
+def queue_is_there(moving=False):
+    """An error when the queue is no folder, or not where it has to be. Once `space disk` has named a disk of our own it lies there, and ~/mira-queue
+    leads to it. When that link is gone or leads elsewhere, a new and empty queue in our home folder would take jobs on the wrong disk."""
+    os.scandir(ROOT).close()
+    own = settings().get('own_disk')
+    if own and not moving and os.path.realpath(ROOT) != os.path.join(own, ROOT.name):
+        raise OSError(f'it is {os.path.realpath(ROOT)}, and it has to lie in {own}')
+
+
 def disks(queue=True):
     """[(GiB free to us, GiB in all, which one), ...]: the disk of the queue, where nearly all is written, and that of our home folder when it is
     another one. Since 28 December 2026 the queue of Nexus lies on a disk of our own, but what a job writes for the moment (~/.tmp) still goes to the
@@ -89,7 +105,7 @@ def disks(queue=True):
     from a queue elsewhere `queue` is False, and our home folder alone is asked. Whatever cannot be right is an error, and so no room. In this
     script's own test a file says the numbers, those of the queue first."""
     if queue:
-        os.scandir(ROOT).close()  # an error when it is no folder, or a link to a disk that is gone
+        queue_is_there()
     given = os.environ.get('NEXUS_FREE_FOR_TEST')
     if given:
         said = [float(x) for x in Path(given).read_text().split()]
@@ -113,11 +129,6 @@ def least(total, most=None):
     return min(most['free_gib'], most['free_percent'] / 100 * total)
 
 
-def by_itself(total):
-    """What this disk needs when nobody holds the queue by hand with higher limits."""
-    return min(least(total), least(total, LIMITS))
-
-
 def by_hand(total):
     """What somebody said who made this disk stop earlier than it would by itself. On 27 December 2026 the queue was held for a release suite that way,
     and three lanes read a full disk."""
@@ -133,15 +144,45 @@ def sizes():
         return {}
 
 
-def stops(running=(), stopped=False, up=0, queue=True, need=least):
+def held():
+    """The hold by hand that is in force, {'id', 'until', 'word'}, or {}. It ends at its time also when whoever made it is gone."""
+    try:
+        said = json.loads(HOLD.read_text())
+    except FileNotFoundError:
+        return {}
+    return said if time.time() < said['until'] else {}
+
+
+def hold(what, said):
+    """`space hold` and `space open`, one at a time. Nobody ends or replaces a hold that is not their own."""
+    with open(ROOT / 'hold.lock', 'a') as turn:
+        fcntl.flock(turn, fcntl.LOCK_EX)
+        now = held()
+        until = f"{now['id']} holds the queue until {time.strftime('%H:%M', time.localtime(now['until']))}: {now['word']}" if now else ''
+        if what == 'open':
+            if now.get('id') == said:
+                HOLD.unlink()
+                return print(f'{said} is over')
+            return print(f'{said} does not hold the queue, so nothing was changed' + (f'. {until}' if now else ''))
+        if now:
+            raise SystemExit(f'nothing was changed, because {until}')
+        minutes, word = said
+        name = f"hold-{time.strftime('%m%d-%H%M%S')}-{os.getpid()}"
+        draft = HOLD.with_name(f'.hold.json.{os.getpid()}')
+        draft.write_text(json.dumps({'id': name, 'until': time.time() + minutes * 60, 'word': word}))
+        os.replace(draft, HOLD)
+        print(name)
+
+
+def stops(running=(), stopped=False, up=0, queue=True, past=None):
     """Why no new job may start beside those of the kinds in `running`, or ''. `stopped` says that it was so a moment ago, `up` for how many seconds
-    the worker has been there, `queue` is as in disks(), and `need` says what a disk must have free: least, or by_itself past a hold by hand."""
+    the worker has been there, `queue` is as in disks(), and `past` is the hold by hand that does not count here, while that one is in force."""
     better = AGAIN_GIB if stopped else 0
     try:
         there, most, known = disks(queue), limits()['home_gib'], sizes()
         for free, total, which in there:
-            if free < need(total) + better:
-                return f'{free:.1f} of {total:.0f} GiB are free{which}, and {need(total) + better:.0f} have to be{by_hand(total)}'
+            if free < least(total) + better:
+                return f'{free:.1f} of {total:.0f} GiB are free{which}, and {least(total) + better:.0f} have to be{by_hand(total)}'
         if queue:  # where there is no queue, our home folder is somebody's own as well, and nobody measures it
             if time.time() - known.get('at', 0) < KNOWN_S:
                 if known['home'] > most - better:
@@ -150,8 +191,11 @@ def stops(running=(), stopped=False, up=0, queue=True, need=least):
                 return 'our home folder ' + (f"was last measured at {time.strftime('%H:%M on %d %B', time.localtime(known['at']))}, and that is too long ago" if known else 'has never been measured')
         writes = sum(WRITES[k] for k in running)
         for free, total, which in there:  # nobody knows which of the two a job will fill, so each has to have room for all of it
-            if running and free - writes < need(total) + better:
-                return f'{free:.1f} of {total:.0f} GiB are free{which}, the {len(running)} that run may still write {writes}, and {need(total) + better:.0f} have to stay free{by_hand(total)}'
+            if running and free - writes < least(total) + better:
+                return f'{free:.1f} of {total:.0f} GiB are free{which}, the {len(running)} that run may still write {writes}, and {least(total) + better:.0f} have to stay free{by_hand(total)}'
+        now = held()
+        if now.get('id') != past:
+            return f"{HELD} until {time.strftime('%H:%M', time.localtime(now['until']))}, the disks have room: {now['word']}" if now else 'the hold that this job may pass is over'
     except (OSError, ValueError, KeyError, TypeError) as e:
         return f'what is free, or the limit for it, cannot be read ({type(e).__name__} {e})'
     return ''
@@ -169,12 +213,13 @@ def news(why, running, waiting, send):
         low = free < floor + LOW_GIB + (AGAIN_GIB if was == 'low' else 0)
     except (OSError, ValueError, TypeError) as e:
         left, floor, tell, low = f'what is free cannot be read ({type(e).__name__})', 0, None, True
-    now = 'stop' if why else 'low' if low else 'clear'
+    now = 'held' if why.startswith(HELD) else 'stop' if why else 'low' if low else 'clear'  # a disk that gets short during a hold is news of its own
     if now == was:
         return
-    if now != 'clear' or was == 'stop':
-        said = (f'NEXUS SPACE STOP: {why}. No new job starts, {running} running finish, {waiting} wait. If the cleaning is not enough: clear something, or `space pass <job id> <whose word>`' if why
-                else f'NEXUS SPACE CLEAR: jobs start again, {left}' if was == 'stop' else f'NEXUS SPACE LOW: {left}, and under {floor:.0f} no new job starts')
+    if now != 'clear' or was in ('stop', 'held'):
+        said = (f'NEXUS QUEUE HELD: {why}. No new job starts, {running} running finish, {waiting} wait' if now == 'held'
+                else f'NEXUS SPACE STOP: {why}. No new job starts, {running} running finish, {waiting} wait. If the cleaning is not enough: clear something, or `space pass <job id> <whose word>`' if why
+                else f'NEXUS SPACE CLEAR: jobs start again, {left}' if was in ('stop', 'held') else f'NEXUS SPACE LOW: {left}, and under {floor:.0f} no new job starts')
         send({'id': time.strftime('space-%m%d-%H%M%S'), 'type': 'space', 'name': f'disk-{now}', 'rc': now, 'by': tell, 'host': None,
               'started': time.time(), 'finished': time.time(), 'commit': None, 'ended_by': None, 'line': f'{said}. Ours in GiB: {by_size()}'[:300], 'doubt': None, 'log': str(SIZES), 'result': None})
     TOLD.write_text(now)
@@ -278,6 +323,8 @@ def show(running=()):
     if settings().get('word'):
         print('last changed', settings()['word'])
     print('our folders may lie in', ' and '.join(map(str, homes())))
+    if held():
+        print(f"{held()['id']} holds the queue. End it with: space open {held()['id']}")
     print('told:', settings().get('tell') or 'NOBODY. Name a thread with: space tell <thread id>')
     print(f'STOPPED: {stops(running)}' if stops(running) else 'jobs may start')
 
@@ -290,11 +337,22 @@ def main(args, running=()):
         change({'tell': args[1]})
         return show(running)
     if args[0] == 'disk' and len(args) == 2:
-        change({'own_disk': os.path.realpath(args[1])})
-        if len(homes()) < 2:
-            change({'own_disk': None})
-            raise SystemExit(f'{args[1]} is no folder of ours, so our folders may lie in our home folder only')
+        own = os.path.realpath(args[1])
+        if not os.path.isdir(own) or os.stat(own).st_uid != os.getuid():
+            raise SystemExit(f'{args[1]} is no folder of ours, so nothing was changed')
+        if os.path.realpath(ROOT) != os.path.join(own, ROOT.name):
+            raise SystemExit(f'nothing was changed: the queue is {os.path.realpath(ROOT)}. Move it to {own}/{ROOT.name} first and leave a link to it')
+        change({'own_disk': own})
         return show(running)
+    if args[0] == 'open' and len(args) == 2:
+        return hold('open', args[1])
+    if args[0] == 'hold' and len(args) > 3 and args[2] == '--':
+        try:
+            minutes = float(args[1])
+        except ValueError:
+            minutes = 0
+        if 0 < minutes <= HOLD_MOST:
+            return hold('hold', (minutes, ' '.join(args[3:])))
     cut = args.index('--') if '--' in args else 0
     given = [a.partition('=') for a in args[1:cut]]
     try:

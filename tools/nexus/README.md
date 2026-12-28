@@ -161,10 +161,16 @@ hears it with the sizes, and somebody decides:
     python3 ~/mira-runner/nexus-queue.py space set home_gib=100 -- <whose word>         # each machine has limits of its own
     python3 ~/mira-runner/nexus-queue.py space tell <thread id>
     python3 ~/mira-runner/nexus-queue.py space pass <job id> <whose word>               # this one job starts all the same, however short the disk is
-    python3 ~/mira-runner/nexus-queue.py space quiet <job id> <whose word>              # and this one past a hold by hand, not past a short disk
 
-Whoever raises `free_gib` to hold the queue for a while says why behind the `--`: everybody who asks why nothing starts then reads those words, and not
-that the disk is full.
+To hold the queue for a while, for instance for the suite of a release, nobody touches the limits. A hold has an id, everybody who asks why nothing
+starts reads its words, and it ends when its minutes are over, also when whoever made it is gone:
+
+    python3 ~/mira-runner/nexus-queue.py space hold <minutes> -- <whose word>           # prints the id of the hold, 240 minutes at most
+    python3 ~/mira-runner/nexus-queue.py space quiet <job id> <hold id>                 # this job starts past that hold, not past a short disk
+    python3 ~/mira-runner/nexus-queue.py space open <hold id>                           # ends that hold, and never another one
+
+Once `space disk` has named a disk of our own, the queue has to lie there. When `~/mira-queue` is gone or leads elsewhere, every command ends with
+NEXUS QUEUE LOST and makes no new one.
 
 Folders that a lane makes by hand count as well, and nothing removes them but that lane. Delete yours when the work is done. On another Mac
 the runner looks only at the free space, because the home folder there is not ours alone. Held by `tests/space.sh`.

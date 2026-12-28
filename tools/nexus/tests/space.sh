@@ -40,14 +40,20 @@ heard = []; s.news('', 0, 0, heard.append); free(20, 100, 137, 298); s.TOLD.unli
 ok('who is told hears of the one that is closest to its limit, before it is reached', [x['line'].split('. Ours')[0] for x in heard] == ['NEXUS SPACE LOW: 31.0 of 298 GiB are free on the disk of our home folder, and under 30 no new job starts', 'NEXUS SPACE LOW: 20.0 of 100 GiB are free on the disk of the queue, and under 15 no new job starts'])
 for text in ('', '52', '52 100 0', '52 100 137 298 9', '52 100 137 298 9 9', 'nan 100', '52 100 nan 298', '52 100 inf inf', '52 100 137 0', '0 0', '-1 100', '101 100', 'many 100'):
     (h / 'free').write_text(text); ok(f'numbers that cannot be right are no room: "{text}"', 'cannot be read' in s.stops())
-def raised(free_gib, percent): s.SETTINGS.write_text(json.dumps({'free_gib': free_gib, 'free_percent': percent}))
-def past(running=(), **more): return s.stops(running, stopped=True, need=s.by_itself, **more)
-raised(290, 100); free(50, 100, 137, 298); ok('a hold by hand stops the jobs, and by itself each disk has room', 'and 100 have to be' in s.stops() and past(['suite']) == '')
-free(16.9, 100, 137, 298); ok('past the hold the disk of the queue still needs its 15 and the 2 to begin again', 'on the disk of the queue, and 17 have to be' in past())
-free(50, 100, 31.9, 298); ok('and the shared one its 30 and those 2', 'on the disk of our home folder, and 32 have to be' in past())
-free(50, 100, 33.5, 298); ok('and room for what runs', past(['run']) == '' and 'the 2 that run may still write 2, and 32 have to stay free' in past(['run', 'capture']))
-free(50, 100, 137, 298); home(139); ok('and our home folder its limit', '138 is the most' in past()); home(100, ago=5 * 3600); ok('and a measurement', 'was last measured at' in past(up=601)); home(100)
-raised(20, 10); free(50, 100, 23, 298); ok('limits that somebody lowered count past a hold as well', past() == ''); s.SETTINGS.unlink()
+# A hold by hand, and a job that may go past that one.
+def hold(name, seconds): s.HOLD.write_text(json.dumps({'id': name, 'until': time.time() + seconds, 'word': f'for {name}'}))
+def past(name, running=(), **more): return s.stops(running, stopped=True, past=name, **more)
+free(50, 100, 137, 298); hold('A', 60); ok('a hold stops the jobs, with its words, although the disks have room', s.stops().startswith('held by hand until ') and s.stops().endswith(', the disks have room: for A') and past('A', ['suite']) == '')
+free(16.9, 100, 137, 298); ok('past it the disk of the queue still needs its 15 and the 2 to begin again', 'on the disk of the queue, and 17 have to be' in past('A'))
+free(50, 100, 31.9, 298); ok('and the shared one its 30 and those 2', 'on the disk of our home folder, and 32 have to be' in past('A'))
+free(50, 100, 33.5, 298); ok('and room for what runs', past('A', ['run']) == '' and 'the 2 that run may still write 2, and 32 have to stay free' in past('A', ['run', 'capture']))
+s.SETTINGS.write_text('{"free_gib": 40}'); ok('and what somebody has set as its limit', '42 have to be' in past('A')); s.SETTINGS.unlink()
+free(50, 100, 137, 298); home(139); ok('and our home folder its limit', '138 is the most' in past('A')); home(100, ago=5 * 3600); ok('and a measurement', 'was last measured at' in past('A', up=601)); home(100)
+hold('B', 60); ok('who may go past one hold may not go past the next', past('A') == s.stops() and 'for B' in past('A') and past('B') == '')
+hold('A', -1); ok('a hold ends at its time, and what may go past it is worth nothing then', s.stops() == '' and past('A') == 'the hold that this job may pass is over')
+s.HOLD.write_text('{"id": '); ok('one that cannot be read stops the jobs', 'cannot be read' in s.stops() and 'cannot be read' in past('A')); s.HOLD.unlink(); ok('and none is none', s.stops() == '' and past('A') == 'the hold that this job may pass is over')
+heard = []; hold('A', 60); s.news(s.stops(), 1, 2, heard.append); free(50, 100, 29, 298); s.news(s.stops(), 1, 2, heard.append); s.HOLD.unlink(); free(50, 100, 137, 298); s.news(s.stops(), 0, 0, heard.append); s.TOLD.unlink()
+ok('who is told hears of a hold, of a disk that gets short meanwhile, and of the end', [x['rc'] for x in heard] == ['held', 'stop', 'clear'] and heard[0]['line'].startswith('NEXUS QUEUE HELD: held by hand until ') and '29.0 of 298' in heard[1]['line'])
 given = s.os.environ.pop('NEXUS_FREE_FOR_TEST'); one = s.disks(); q = s.ROOT; s.ROOT = pathlib.Path('/dev'); two = s.disks(); s.ROOT = q; s.os.environ['NEXUS_FREE_FOR_TEST'] = given
 ok('what is free is asked of each disk once: here of one, and of two when the queue lies elsewhere', [x[2] for x in one] == [''] and one[0][1] > 1 and [x[2] for x in two] == [' on the disk of the queue', ' on the disk of our home folder'] and two[1][1] == one[0][1])
 real, asked, ruled = s.os.statvfs, [], s.limits
@@ -124,7 +130,7 @@ ok 'nothing else starts, in no lane and no release' '[ "$(tr "\n" " " < "$H/wait
 ok 'but the one that was let through' '[ "$(rc chosen)" = 0 ] && grep -q "^chosen starts however short the disk is" "$H/pass.txt" && grep -q "\"space\": \"the coordinator, a test\"" "$Q/done/chosen.json"'
 ok 'the log says it once' '[ "$(grep -c "held: 20.0 of 298 GiB are free, and 3[02] have to be" "$H/work.log")" = 1 ]'
 ok 'and so do the list and the command' 'grep -q "^held since .*: 20.0 of 298 GiB are free, and 32 have to be. No new job starts until that clears; what" "$H/list.txt" && grep -q "^STOPPED: 20.0 of 298" "$H/space.txt"'
-ok 'a job can still be added, and is told that it waits' 'grep -q "^it waits like all the others until the disk has room again" "$H/add.txt" && tail -1 "$H/add.txt" | grep -q -- "-run-"'
+ok 'a job can still be added, and is told that it waits' 'grep -q "^it waits like all the others until that is over: 20.0 of 298" "$H/add.txt" && tail -1 "$H/add.txt" | grep -q -- "-run-"'
 ok 'a little over the limit is not enough to begin again' 'grep -q beta.json "$H/almost.txt" && grep -q short.json "$H/almost.txt"'
 ok 'and with room all of them run' '[ "$(rc short) $(rc picture) $(rc beta) $(rc last)" = "0 0 0 0" ]'
 queue ended --since 0 | grep '"type": "space"' > "$H/told.txt"
@@ -158,16 +164,40 @@ rm -f "$Q"/done/*; echo '32.5 298' > "$H/free"; for n in 1 2 3 4 5 6; do J many$
 ( for _ in $(seq 60); do ls "$Q/running" | grep -c many; sleep 0.25; done > "$H/many.txt"; seen '[ "$(ls "$Q/done" | grep -c many)" = 6 ]'; queue drain ) & queue work --hours 0.02 --memory 40 > "$H/many.log"; wait
 ok 'so many start together as there is room for what all of them may write' '[ "$(sort -n "$H/many.txt" | tail -1)" = 3 ] && [ "$(ls "$Q/done" | grep -c many)" = 6 ]'
 
-# The queue is held by hand for the suite of a release. `space quiet` lets a job past that, but not past a disk that turns out short after it was said, nor
-# past one that nobody can measure. `space pass` does. Nothing else starts before the hold is over.
-rm -f "$Q"/done/*; echo '52 100 137 298' > "$H/free"; queue space set free_gib=290 free_percent=100 -- held, a test > /dev/null; for n in plain forced; do J $n 0; done; J shared 0 suite release/beta-2
-queue space quiet shared the coordinator, a test > "$H/quiet.txt"; queue space quiet shared > "$H/quiet-no.txt"; echo '52 100 29 298' > "$H/free"; left() { ls "$Q/waiting" | tr '\n' ' '; }
-( sleep 6; left > "$H/q1.txt"; queue space pass forced the coordinator, a test > /dev/null; seen '[ -e "$Q/done/forced.json" ]'; echo '52 100 137' > "$H/free"; sleep 5; left > "$H/q2.txt"
-  echo '52 100 137 298' > "$H/free"; seen '[ -e "$Q/done/shared.json" ]'; sleep 3; left > "$H/q3.txt"; queue space set free_gib=30 free_percent=15 -- the hold is over > /dev/null; seen '[ -e "$Q/done/plain.json" ]'; queue drain ) & queue work --hours 0.03 --memory 40 > "$H/quiet.log"; wait
-ok 'a job is let past a hold with a word, and not without one' 'grep -q "^shared starts past a hold by hand, but not while a disk is really short, when its turn comes" "$H/quiet.txt" && grep -q "space quiet <job id> <whose word>" "$H/quiet-no.txt"'
+# A hold by hand has an id. There is one at a time, and nobody ends or passes one that is not named.
+rm -f "$Q"/done/*; echo '52 100 137 298' > "$H/free"; for n in plain forced; do J $n 0; done; J shared 0 suite release/beta-2; id() { tail -1 "$H/$1.txt"; }
+queue space hold 10 -- the coordinator, hold A > "$H/A.txt"; queue space > "$H/held.txt"; queue space hold 10 -- somebody else > "$H/second.txt"; queue space open hold-of-nobody > "$H/nobody.txt"
+ok 'a hold says until when and on whose word, and how to end it' 'grep -q "^STOPPED: held by hand until [0-9:]*, the disks have room: the coordinator, hold A$" "$H/held.txt" && grep -q "^$(id A) holds the queue. End it with: space open $(id A)$" "$H/held.txt"'
+ok 'a second one is refused, and one that is not named stays' 'grep -q "^nothing was changed, because $(id A) holds the queue until" "$H/second.txt" && grep -q "^hold-of-nobody does not hold the queue, so nothing was changed. $(id A) holds" "$H/nobody.txt" && now | grep -q "hold A$"'
+for a in 'hold 10' 'hold -- x' 'hold 0 -- x' 'hold 241 -- x' 'hold nan -- x' 'hold some -- x' 'hold 10 --'; do queue space $a > "$H/no.txt"; ok "nor one without a word, or for ever: space $a" 'grep -q "Nothing was changed" "$H/no.txt"'; done
+queue space quiet shared > "$H/quiet-no.txt"; queue space quiet shared hold-of-nobody > "$H/quiet-other.txt"; queue space quiet shared "$(id A)" > "$H/quiet.txt"
+ok 'a job is let past the hold that is there, and past no other' 'grep -q "space quiet <job id> <hold id>" "$H/quiet-no.txt" && grep -q "^hold-of-nobody does not hold the queue" "$H/quiet-other.txt" && grep -q "^shared starts past $(id A), but not while a disk is short, when its turn comes" "$H/quiet.txt"'
+# The shared disk gets short after the job was let past hold A. That hold ends and B begins before there is room again: A counts for nothing then.
+echo '52 100 29 298' > "$H/free"; left() { ls "$Q/waiting" | tr '\n' ' '; }
+( sleep 5; left > "$H/q1.txt"; queue space pass forced the coordinator, a test > /dev/null; seen '[ -e "$Q/done/forced.json" ]'
+  queue space open "$(id A)" > "$H/openA.txt"; queue space hold 10 -- hold B > "$H/B.txt"; echo '52 100 137 298' > "$H/free"; sleep 5; left > "$H/q2.txt"; queue space open "$(id A)" > "$H/again.txt"
+  echo '52 100 137' > "$H/free"; queue space quiet shared "$(id B)" > /dev/null; sleep 5; left > "$H/q3.txt"
+  echo '52 100 137 298' > "$H/free"; seen '[ -e "$Q/done/shared.json" ]'; sleep 3; left > "$H/q4.txt"; queue space open "$(id B)" > /dev/null; seen '[ -e "$Q/done/plain.json" ]'; queue drain ) & queue work --hours 0.04 --memory 40 > "$H/quiet.log"; wait
 ok 'it does not start when the shared disk is short by then, a release neither' '[ "$(cat "$H/q1.txt")" = "forced.json plain.json shared.json " ]'
-ok 'nor while the disks cannot be measured, and only a pass goes past both' '[ "$(cat "$H/q2.txt")" = "plain.json shared.json " ] && [ "$(rc forced)" = 0 ]'
-ok 'with room on both disks it runs while the hold goes on, and the others when that is over' '[ "$(cat "$H/q3.txt")" = "plain.json " ] && [ "$(rc shared) $(rc plain)" = "0 0" ]'
+ok 'nor past the next hold' '[ "$(id A)" != "$(id B)" ] && grep -q "is over$" "$H/openA.txt" && [ "$(cat "$H/q2.txt")" = "plain.json shared.json " ]'
+ok 'and whoever ends the first hold once more leaves the second one alone' 'grep -q "^$(id A) does not hold the queue, so nothing was changed. $(id B) holds the queue until" "$H/again.txt"'
+ok 'nor while the disks cannot be measured, and only a pass goes past everything' '[ "$(cat "$H/q3.txt")" = "plain.json shared.json " ] && [ "$(rc forced)" = 0 ]'
+ok 'with room on both disks it runs while the hold goes on, and the others when that is over' '[ "$(cat "$H/q4.txt")" = "plain.json " ] && [ "$(rc shared) $(rc plain)" = "0 0" ]'
+queue space hold 0.05 -- three seconds > /dev/null; now > "$H/short1.txt"; sleep 4; now > "$H/short2.txt"; ok 'a hold ends by itself' 'grep -q "three seconds" "$H/short1.txt" && ! [ -s "$H/short2.txt" ]'
+
+# The queue lies on a disk of our own. When the way to it is lost, no command makes a second one in our home folder.
+W="$(cd "$H" && pwd -P)/other-disk"; mkdir "$W" "$H/elsewhere"; queue space disk "$W" > "$H/early.txt"; mv "$Q" "$W/mira-queue"; ln -s "$W/mira-queue" "$Q"; queue space disk "$W" > "$H/named.txt"; C=$(git -C "$H/mira" rev-parse HEAD)
+ok 'a disk is named once the queue lies there' 'grep -q "^nothing was changed: the queue is .*Move it to $W/mira-queue first" "$H/early.txt" && grep -q "^our folders may lie in .* and $W$" "$H/named.txt" && queue list > /dev/null'
+lost() { local a; for a in list space "space set free_gib=30 -- x" "space hold 5 -- x" "add --by thread-four run $C lost -- true" ended; do python3 -I "$H/mira-runner/nexus-queue.py" $a > "$H/lost.txt" 2>&1 && return 1; grep -q '^NEXUS QUEUE LOST: ' "$H/lost.txt" || return 1; done; }
+HAD="$(find "$W" | sort | shasum)"
+rm "$Q"; ok 'when the link is gone every command says so, and none makes a queue' 'lost && ! [ -L "$Q" ] && ! [ -e "$Q" ]'
+queue space disk "$W" > "$H/no-disk.txt"; ok 'nor does the one that names the disk' 'grep -q "^NEXUS QUEUE LOST" "$H/no-disk.txt" && ! [ -e "$Q" ]'
+ln -s "$H/no-such-disk/mira-queue" "$Q"; ok 'nor when it leads to a disk that is gone' 'lost && [ -L "$Q" ] && ! [ -e "$H/no-such-disk" ]'; rm "$Q"
+mkdir "$Q"; ok 'an empty folder in its place takes no job' 'lost && [ -z "$(ls -A "$Q")" ]'; rmdir "$Q"
+ln -s "$H/elsewhere" "$Q"; ok 'nor does another folder of ours' 'lost && [ -z "$(ls -A "$H/elsewhere")" ]'; rm "$Q"
+ln -s "$W/mira-queue" "$Q"; ok 'with the link mended all is as it was' '[ "$(find "$W" | sort | shasum)" = "$HAD" ] && queue list > /dev/null && queue space | grep -q "^jobs may start"'
+rm "$Q"; mv "$W/mira-queue" "$Q"; queue space disk "$H" > "$H/home.txt"; ok 'and it can come home again' 'grep -q "^jobs may start" "$H/home.txt" && queue list > /dev/null'
+mkdir -p "$H/fresh/mira-runner"; HOME="$H/fresh" queue list > /dev/null; ok 'a machine that never had a queue gets one' '[ "$(ls "$H/fresh/mira-queue" | tr "\n" " ")" = "done results running waiting " ]'
 
 # A cleaning that fails or hangs does not harm a job, and the worker ends the one that hangs. It is a hang after 2 seconds here.
 sed -i '' 's/^TIDY_LIMIT_S = 1800/TIDY_LIMIT_S = 2/' "$H/mira-runner/nexus-queue.py"; echo '200 298' > "$H/free"
