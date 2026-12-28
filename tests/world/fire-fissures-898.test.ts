@@ -189,6 +189,25 @@ describe("Fire's fissures", () => {
     expect(dark / mountains).toBeLessThan(0.75)
   })
 
+  it('no line folds back on itself: every step goes on along its way', () => {
+    // A stretch set aside from its run by more than the run's bend radius once folded back in a knot of
+    // points a metre apart, which the ground drew as a blot with gaps round it.
+    for (const seed of SEEDS) {
+      let turns = 0, sharpest = 1
+      fissures(seed).lines.forEach((l, li) => {
+        const p = l.points
+        for (let s = 4; s + 4 < p.length; s += 4) {
+          const ax = p[s] - p[s - 4], az = p[s + 2] - p[s - 2], bx = p[s + 4] - p[s], bz = p[s + 6] - p[s + 2]
+          const cos = (ax * bx + az * bz) / ((Math.hypot(ax, az) * Math.hypot(bx, bz)) || 1)
+          sharpest = Math.min(sharpest, cos)
+          if (cos <= 0) { turns++; if (turns <= 4) console.log(`  seed ${seed} line ${li} turns back at ${p[s].toFixed(0)}, ${p[s + 2].toFixed(0)}`) }
+        }
+      })
+      console.log(`seed ${seed}: sharpest turn between two steps ${(Math.acos(Math.max(-1, sharpest)) * 180 / Math.PI).toFixed(0)} degrees`)
+      expect(turns, `seed ${seed}: steps that turn by a right angle or more`).toBe(0)
+    }
+  })
+
   it('repeat at no spacing, where the old lattice did', () => {
     for (const seed of SEEDS) {
       const f = fissures(seed), read = { distance: 0, heat: 0 }

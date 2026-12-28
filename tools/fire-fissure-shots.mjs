@@ -39,6 +39,8 @@ const sizes = flag('sizes', 'desktop').split(',')
 const hours = flag('hours', '22.97,12').split(',').map(Number)
 const countOnly = process.argv.includes('--count-only')
 const poses = flag('poses', 'owner,lip,foot,cliff,steep,grand,far,near,above').split(',')
+// One of the three floors offered to the owner (volcanicRifts.ts FISSURE_FLOORS): open, skin or deep.
+const floorLook = flag('floor', '')
 const overrides = flag('set', '').split(',').filter(Boolean).map((pair) => pair.split(':'))
 await mkdir(out, { recursive: true })
 setTimeout(() => { console.log('fire-fissure-shots: deadline reached, giving up'); process.exit(2) }, 25 * 60 * 1000).unref()
@@ -270,7 +272,7 @@ try {
       }
     })
     try {
-      await page.goto(`${base}?autoplay=1&vehicle=omega&planet=volcanic&seed=${seed}&gfx=${gfx}&daydream=0`)
+      await page.goto(`${base}?autoplay=1&vehicle=omega&planet=volcanic&seed=${seed}&gfx=${gfx}&daydream=0${floorLook ? `&fissureFloor=${floorLook}` : ''}`)
       await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning && window.mira.game.tick > 30, null, { timeout: 240000 })
       row.profile = await page.evaluate(async () => (await import('/src/core/quality.ts')).resolvedQualityProfile())
       row.backend = await page.evaluate(() => window.mira.game.renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL 2')

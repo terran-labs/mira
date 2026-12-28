@@ -37,6 +37,19 @@ export const openGlassLighting = (up: Signal, glass: Signal, paved: Signal): (()
 )
 
 /** 1 while a world's fissures are loaded, then 1 / tile size, half the tile, and metres per texel of the field. */
+/**
+ * The floor of a fissure, three looks for the owner to choose from (#898): `?fissureFloor=open`, `skin` or `deep`.
+ * `skin` and `lift` say how much dark skin lies on the melt from the walls inwards, `depth` how far below the lip the
+ * floor lies (in half widths, times two), `narrow` how much of the width the melt keeps, `tears` how bright the tears are.
+ */
+export const FISSURE_FLOORS = {
+  open: { skin: 0.8, lift: -0.2, depth: 1.25, narrow: 1, tears: 0.5 },
+  skin: { skin: 1.5, lift: 0.4, depth: 1.25, narrow: 1, tears: 0.9 },
+  deep: { skin: 1.1, lift: 0.05, depth: 3.2, narrow: 1.8, tears: 0.6 },
+} as const
+const pickedFloor = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('fissureFloor')
+const FLOOR = FISSURE_FLOORS[pickedFloor === 'open' || pickedFloor === 'deep' ? pickedFloor : 'skin']
+
 const uLoaded = uniform(0), uInvSize = uniform(1 / 1024), uHalf = uniform(512), uCell = uniform(4)
 let loaded: FireFissures | null = null
 let owner: unknown = null
@@ -145,59 +158,56 @@ export function volcanicRifts(
         // Depth: the eye's ray is followed down to the floor, deeper where the crack is wider. Only what is seen
         // through the opening shines from the floor; at a slant the near wall hides it and shows its own dull red.
         const view = cameraPosition.sub(p).normalize().toVar(), facing = view.dot(normal).toVar()
-        // The floor lies about one and a quarter widths below the lip (a stream of lava at the surface). Its border and
-        // its pattern are both moved by the eye's direction, so the far wall shows and the near lip cuts the floor off.
-        const sunk: Signal = view.sub(normal.mul(facing)).mul(halfWidth.mul(2.5).min(3)).div(max(0.2, facing)).mul(lava.oneMinus()).toVar()
+        // The floor lies below the lip (a stream of lava at the surface). Its border and its pattern are both
+        // moved by the eye's direction, so the far wall shows and the near lip cuts the floor off.
+        const sunk: Signal = view.sub(normal.mul(facing)).mul(halfWidth.mul(2 * FLOOR.depth).min(2.4 * FLOOR.depth)).div(max(0.2, facing)).mul(lava.oneMinus()).toVar()
         const slip: Signal = sunk.xz.dot(dir).toVar()
         const floorAt = float(1).sub(s.sub(slip).abs().add(refuse).div(max(halfWidth, 0.02))).clamp(0, 1).toVar()
-        // The floor is cooling lava. Its leading voice at every distance is the heat across the width: open and nearly
-        // white in the middle, redder towards the walls, almost black at them.
-        const across1: Signal = mix(floorAt, heat.mul(floorAt.mul(0.5).add(0.5)), lava)
-        const glow: Signal = mix(tint(RIFT.ember).mul(0.5), mix(tint(RIFT.molten), tint(RIFT.core), smoothstep(0.55, 1, across1)).mul(1.4), smoothstep(0.02, 0.6, across1))
-        // The plates are compiled only into the full ground (`plated`); below it the floor is the gradient alone,
-        // which is all a phone's pixel holds beyond some 15 m.
-        const crust = (): Signal => {
-        // On it, crust in plates of 0.3 to 0.8 m with straight sides, like broken slate: three families of parallel
-        // breaks at uneven distances, taken at the floor's own depth. A threshold on soft noise gave round patches.
-        const at3: Signal = p.sub(sunk)
-        const on: Signal = vec2(at3.x.add(at3.z.mul(0.37)), at3.y.add(at3.z.mul(0.93)).sub(at3.x.mul(0.21))).toVar()
-        const breakAt = (lean: Signal, turn: number): Signal => {
-          const t = on.dot(lean).div(0.55).add(turn).toVar()
-          return vec2(t.fract().sub(throwOf(t.floor()).mul(0.6).add(0.2)).abs().mul(0.55), t.floor())
-        }
-        const b1: Signal = breakAt(vec2(1, 0.12), 0).toVar(), b2: Signal = breakAt(vec2(-0.45, 0.89), 3.3).toVar(), b3: Signal = breakAt(vec2(-0.55, -0.83), 7.1).toVar()
-        // Seams 3 to 10 cm, widest in the hot middle, brightest where three plates meet.
-        const seamWide = across1.mul(0.035).add(0.015).add(pixel.mul(0.7))
-        const lit = (g: Signal): Signal => float(1).sub(smoothstep(seamWide, seamWide.add(pixel).add(0.01), g))
-        const seams = lit(b1.x).add(lit(b2.x)).add(lit(b3.x)).min(1.5)
-        // In the middle the plates are few and torn: each has its own throw, and the hotter the place the more are gone.
-        const gone = smoothstep(0, 0.12, across1.mul(1.25).sub(0.3).sub(throwOf(b1.y.add(b2.y.mul(7)).add(b3.y.mul(13)))))
-        // A plate is black rock with a rough skin that catches a little red from the seams beside it.
-        const skin: Signal = tint(RIFT.ember).mul(grit.max(0).mul(0.12).add(0.03)).add(glow.mul(float(1).sub(smoothstep(0, 0.14, b1.x.min(b2.x).min(b3.x))).mul(0.1)))
-        const plates: Signal = mix(skin, glow, seams.max(gone).min(1)).add(glow.mul(seams.sub(1).max(0).mul(0.6)))
-        // From afar the plates are below a pixel and only their mean is left: the heat across the width.
-        return mix(plates, glow.mul(across1.mul(0.6).add(0.4)), smoothstep(0.05, 0.14, pixel))
-        }
-        const floor: Signal = plated ? crust() : glow.mul(across1.mul(0.6).add(0.4))
+        // Across the width: 1 in the middle, 0 at the walls (`FLOOR.narrow` keeps the melt to the middle).
+        const inner = FLOOR.narrow > 1 ? floorAt.mul(FLOOR.narrow).sub(FLOOR.narrow - 1).max(0) : floorAt
+        const across1: Signal = mix(inner, heat.mul(inner.mul(0.5).add(0.5)), lava).toVar()
+        // The floor is melt under a dark skin that grows from the walls inwards. One value says how much skin; it
+        // is the leading voice at every distance, and all a pixel holds from afar or below the full ground (`plated`).
+        // No pattern of closed pieces lies on it: grid, round patches and a trellis of plates all read as a tiling.
+        const skin: Signal = across1.oneMinus().mul(FLOOR.skin).add(FLOOR.lift).toVar()
+        if (plated) If(pixel.lessThan(0.14), () => {
+          // Close by the flow moves the skin: warped waves several metres long in the world, so that inside a crack
+          // one or two metres wide they run along it (the under-lava glow is made the same way, lavaMedium.ts).
+          const w: Signal = p.sub(sunk)
+          const near = float(1).sub(smoothstep(0.05, 0.14, pixel))
+          const flow = sin(w.x.mul(0.9).add(sin(w.z.mul(0.7).add(w.y.mul(0.8))).mul(1.3))).mul(sin(w.z.mul(0.8).sub(sin(w.x.mul(0.6).sub(w.y.mul(0.9))).mul(1.3)))).toVar()
+          // Now and then a loose raft in the middle, longer than wide.
+          const raft = smoothstep(0.8, 0.9, sin(w.x.mul(0.61).add(w.z.mul(0.2)).add(w.y.mul(0.5))).mul(sin(w.z.mul(0.67).sub(w.x.mul(0.23)).add(w.y.mul(0.3)).add(1.7)))).mul(smoothstep(0.55, 0.8, across1))
+          // A few long tears in the skin, along the flow: where the place across the width meets a level that
+          // wanders along the crack. The two sides get different levels, and a tear ends where its own wave falls.
+          const sideOf = toLine.dot(vec2(0.6, 0.8)).toVar()
+          const level = sin(w.x.mul(0.53).sub(w.z.mul(0.71)).add(w.y.mul(0.6)).add(flow.mul(1.5)).add(sideOf.mul(1.7))).mul(0.3).add(0.45).add(sideOf.mul(across1.oneMinus()).mul(0.3))
+          const fine = pixel.add(0.025)
+          const tear = float(1).sub(smoothstep(fine, fine.mul(2), across1.sub(level).abs())).mul(smoothstep(-0.2, 0.3, sin(w.x.mul(0.31).add(w.z.mul(0.43)).add(w.y.mul(0.37)).add(2)))).mul(smoothstep(0.03, 0.12, across1))
+          skin.assign(mix(skin, skin.add(flow.mul(0.4)).max(raft.mul(1.1)).sub(tear.mul(FLOOR.tears)), near))
+        })
+        // Dark where the skin is whole, hot where there is none, and every red and orange between.
+        const hot = skin.oneMinus().clamp(0, 1).toVar()
+        const floor: Signal = mix(mix(tint(RIFT.ember).mul(0.1), tint(RIFT.ember).mul(0.9), smoothstep(0, 0.3, hot)), mix(tint(RIFT.molten), tint(RIFT.core).mul(1.15), smoothstep(0.6, 1, hot)), smoothstep(0.3, 0.6, hot))
         // The walls: rock going in, black at the top and dull red further down, lit from below. How far down the eye's
         // ray meets the wall is how far in from the lip it started, against how far it slips.
         const down: Signal = halfWidth.sub(s.abs()).div(max(slip.abs(), 0.02)).clamp(0, 1)
         const side: Signal = tint(RIFT.ember).mul(down.mul(down).mul(0.55))
-        const fire: Signal = mix(side, floor, smoothstep(0.02, 0.1, floorAt))
-        // The lip: a dark edge with thickness round the opening, and a thin bright rim only where the crack is narrow
-        // and its floor close under it.
-        const lip = float(1).sub(smoothstep(halfWidth, halfWidth.add(aa).add(0.14), d)).toVar()
+        const fire: Signal = mix(side, floor, smoothstep(0, 0.3, floorAt))
+        // The lip: one dark edge with thickness round the opening, broader by day, when the dark must carry the crack.
+        const day = daylight().toVar()
+        const lip = float(1).sub(smoothstep(halfWidth, halfWidth.mul(day.mul(0.5).add(1)).add(aa).add(0.14), d)).toVar()
         out.w.mulAssign(float(1).sub(lip.mul(thin).mul(0.93)))
-        const rim = lip.sub(open).max(0).mul(float(1).sub(smoothstep(0.15, 0.5, halfWidth))).mul(0.22)
         // Its light on the rock beside it: it runs out to nothing by itself, a few metres from a wide part and well
         // inside the field's reach. None by day.
-        const day = daylight().toVar()
-        const out1 = d.sub(halfWidth).max(0).div(halfWidth.mul(4).add(3)).oneMinus().max(0)
+        // By the true distance over the ground, never the wall's own measure across: that one stays small all the
+        // way up and down a wall and lit it as a band.
+        const out1 = reach.mul(climb.mul(climb).add(1).sqrt()).add(refuse).sub(halfWidth).max(0).div(halfWidth.mul(2).add(2)).oneMinus().max(0)
         const spill: Signal = out1.mul(out1).mul(smoothstep(0.25, 1, halfWidth)).mul(open.oneMinus())
           .mul(day.oneMinus()).mul(0.08)
         const breath = sin(time.mul(0.5).add(up.mul(0.05))).mul(0.07).add(0.93)
         // By day a dark seam with a hint of heat, never neon.
-        out.xyz.assign(fire.mul(open).mul(mix(float(1), float(0.22), day)).add(tint(RIFT.molten).mul(spill.add(rim))).mul(thin).mul(heat.mul(0.6).add(0.55)).mul(breath))
+        out.xyz.assign(fire.mul(open).mul(mix(float(1), float(0.22), day)).add(tint(RIFT.molten).mul(spill)).mul(thin).mul(heat.mul(0.6).add(0.55)).mul(breath))
       })
     })
     return out
