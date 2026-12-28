@@ -978,7 +978,7 @@ export class Shell implements System {
       },
       settings: () => {
         const results = this.lobbySettings.spotlightSettings()
-        if (this.playing) this.inspector.addSearchSettings(results, id => this.showCard(id))
+        if (this.playing) this.inspector.addSearchSettings(results, (id, query) => this.showCard(id, query))
         return results
       },
       actions: () => this.searchCommands(),
@@ -1567,7 +1567,7 @@ export class Shell implements System {
     const actions: SearchAction[] = [
       { id: PORTAL_SEARCH_ID, label: PORTAL_TITLE, detail: PORTAL_SEARCH_DETAIL,
         match: matchesPortalSearch, activate: () => this.openPortalFromSearch() },
-      command('settings', 'Settings', () => this.playing ? this.showCard('performance') : this.lobbySettings.open()),
+      command('settings', 'Settings', query => this.playing ? this.showCard('performance', query) : this.lobbySettings.open(query)),
       command('help', 'Help & Controls', showGuide),
       command('scope', 'Quick Ride Scope', showGuide, 'Hold T and scroll to zoom'),
       command('about', 'Welcome / About', () => this.playing ? this.openAbout() : this.showLobbyAbout()),
@@ -3170,12 +3170,14 @@ export class Shell implements System {
    * Show the panels with this card open (Y and the left column's Chat row). Freeing the cursor
    * returns the interface to Full; the mode the player had comes back with returnToDriving.
    */
-  showCard(id: string): void {
+  showCard(id: string, query?: string): void {
     if (!this.playing) return
     if (!this.inspector.open) this.modeBeforeCard = Math.round(interfaceMode.value)
     // Full now, not when the cursor is let go: the card's field must be focusable at once.
     if (Math.round(interfaceMode.value) !== 0) setInterfaceMode(0)
-    this.showPanels(); this.inspector.revealCard(id)
+    this.showPanels()
+    if (query !== undefined) this.inspector.filterSettings(query)
+    this.inspector.revealCard(id)
   }
   private modeBeforeCard: number | null = null
   /** True while the sidebar is showing. */

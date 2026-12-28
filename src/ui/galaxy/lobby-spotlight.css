@@ -83,6 +83,12 @@ html[data-glass-material="frost"] .mira-shell:not([data-ui-frost="off"]) #lobby-
   margin: 0 10px 3px; color: var(--s3-soft); font: 500 11px/1.4 system-ui, sans-serif;
   letter-spacing: .16em; text-transform: uppercase;
 }
+#lobby-spotlight .lobby-spotlight-group h3 button {
+  padding: 4px 10px; margin: -4px -10px; border: 0; background: none; color: inherit;
+  font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer;
+}
+#lobby-spotlight .lobby-spotlight-group h3 button::after { content: ' ›'; }
+#lobby-spotlight .lobby-spotlight-group h3 button:hover { color: var(--s3-ink); }
 #lobby-spotlight [role=row] { min-width: 0; border-radius: 12px; transition: background-color 180ms ease; }
 #lobby-spotlight [role=row]:is(:hover, :focus-within) { background-color: rgb(255 255 255 / .06); }
 #lobby-spotlight [role=row][aria-selected=true] {

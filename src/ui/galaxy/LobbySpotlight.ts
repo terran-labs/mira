@@ -14,7 +14,7 @@ export interface SpotlightResult {
   keywords?: string
   match?(query: string): boolean
   control?: HTMLElement
-  activate(): void
+  activate(query?: string): void
   confirm?(signal: AbortSignal): Promise<(() => void) | undefined>
 }
 
@@ -282,8 +282,19 @@ export class LobbySpotlight {
       group.setAttribute('aria-label', title)
       if (!local(kind as SpotlightResult['kind'])) group.dataset.directory = ''
       const heading = document.createElement('h3')
-      heading.textContent = title
-      heading.setAttribute('aria-hidden', 'true')
+      if (kind === 'setting' && !empty && this.options.actions) {
+        const button = document.createElement('button')
+        button.type = 'button'
+        button.textContent = title
+        button.onclick = () => {
+          const settings = this.options.actions?.().find(action => action.id === 'settings')
+          if (settings) this.navigate(settings)
+        }
+        heading.append(button)
+      } else {
+        heading.textContent = title
+        heading.setAttribute('aria-hidden', 'true')
+      }
       if (!empty || kind !== 'action') group.append(heading)
       for (const item of matches) {
         const index = this.rows.length
@@ -381,7 +392,12 @@ export class LobbySpotlight {
       }
       return
     }
+    this.navigate(result)
+  }
+
+  private navigate(result: Pick<SpotlightResult, 'activate'>): void {
+    const query = this.input.value.trim()
     this.close()
-    result.activate()
+    result.activate(query)
   }
 }

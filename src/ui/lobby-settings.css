@@ -142,6 +142,7 @@ html .mira-shell.exploration-ui:not(.is-playing) .world-inspector.lobby-settings
 /* No rule between the sections: each heading row is its own divider, the same space apart (the
    owner, 17 December 2026, #747). */
 html .mira-shell.exploration-ui:is([data-glass], *) .world-inspector.lobby-settings .wi-card + .wi-card:not([hidden]) { border-top: 0; border-image: none; }
+.mira-shell.exploration-ui .world-inspector.lobby-settings:not(.is-searching) > .rail-command { display: none; }
 /* Player Name uses the unified pillbox text field (#1353): smaller inline left label inside the
    capsule border and larger editable input beside it, matching Game -> Me. */
 html .mira-shell.exploration-ui .world-inspector.lobby-settings > .lobby-player-name.wi-pill-field {
