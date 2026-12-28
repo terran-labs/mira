@@ -1,5 +1,8 @@
 import { rng, smoothstep } from '../noise'
-import { CLEAR_LANE_HALF, CLEAR_LANE_TOP, clearLaneDistance, toLocal, type CavernPlacement } from './cavernShape'
+import {
+  CLEAR_LANE_HALF, CLEAR_LANE_TOP, clearLaneDistance, floorAt, hasLiftedRockFloor, springBed,
+  toLocal, type CavernPlacement,
+} from './cavernShape'
 import type { CavernRockMesh } from './cavernVolume'
 import { rockSampler, type RockHit } from './formations/surface'
 import type { WonderLod } from './formations/types'
@@ -91,7 +94,8 @@ export function buildSpringGeometry(c: CavernPlacement, rock: CavernRockMesh, lo
   // drapes follow the bank back under rock. Leave the approach open.
   const sides = [88, 44, 24][lod], phase = random() * tau, skew = random() * tau
   const folds = 7 + Math.floor(random() * 6)
-  const shelf = p.radius > 8 && !c.through
+  const hasFloor = c.realHole || hasLiftedRockFloor(c)
+  const shelf = hasFloor && p.radius > 8 && !c.through
   const fx = p.fallX - c.centreX, fz = p.fallZ - c.centreZ
   const pool = (a: number, b: number, depth: number) =>
     drop(a, b, y, a - fx, b - fz, 0, ease(depth / 0.14))
@@ -103,14 +107,24 @@ export function buildSpringGeometry(c: CavernPlacement, rock: CavernRockMesh, lo
     const ca = Math.cos(angle), sa = Math.sin(angle)
     const ax = dx * ca - dz * sa, az = dz * ca + dx * sa
     const floor = (r: number) => sample(x + r * ax, z + r * az, y, true, 2)
+    // In cold caves the terrain grid carries the pool. Use its spring
+    // profile for the shallows, leaving an open shore without a rock lip.
+    const bed = (r: number) => {
+      if (hasFloor) {
+        const hit = floor(r)
+        if (hit) return hit.y
+      }
+      const wx = p.x + r * ax, wz = p.z + r * az
+      toLocal(c, wx, wz, local)
+      return springBed(c, wx, wz, floorAt(c, local.s))
+    }
     let lo = 0, hi = p.radius
     for (let j = 0; j < 9; ++j) {
       const r = (lo + hi) * 0.5
-      if ((floor(r)?.y ?? Infinity) < y - 0.06) lo = r
+      if (bed(r) < y - 0.06) lo = r
       else hi = r
     }
-    const edge = floor(lo)
-    if (!edge || lo < 0.65) { last = lastPool = lastFilm = -1; continue }
+    const edge = hasFloor ? floor(lo) : null
     const bent = folds * angle + phase + 0.87 * Math.sin(3 * angle + skew) + 0.5 * Math.sin(5 * angle)
     const scallop = Math.sqrt(0.51 + 0.5 * Math.cos(bent))
     const lobe = 0.5 + 0.22 * Math.sin(3 * angle + skew) + 0.28 * Math.cos(2 * angle + phase)
@@ -123,15 +137,15 @@ export function buildSpringGeometry(c: CavernPlacement, rock: CavernRockMesh, lo
     const crown = 0.022 + (0.044 + 0.035 * scallop) * (1 - spill) * ease((clearance + 2) / 2)
     const width = 0.26 + outer
     const apron = r - 0.32 * width
-    const inner = pool(x + ax * (apron - 0.3), z + az * (apron - 0.3), y - (floor(apron - 0.3)?.y ?? y))
-    pool(x + ax * lo, z + az * lo, y - edge.y)
+    const inner = pool(x + ax * (apron - 0.3), z + az * (apron - 0.3), y - bed(apron - 0.3))
+    pool(x + ax * lo, z + az * lo, y - bed(lo))
     pool(x + ax * hi * 1.09, z + az * hi * 1.09, 0)
     if (lastPool >= 0) {
       water.idx.push(centre, inner, lastPool)
       water.join(lastPool, inner, 3)
     }
     lastPool = inner
-    if (size < 0.04) { last = lastFilm = -1; continue }
+    if (!edge || lo < 0.65 || size < 0.04) { last = lastFilm = -1; continue }
     const first = stone.pos.length / 3
     let film = -1, filmCount = 0
     for (const f of bank) {
@@ -161,7 +175,7 @@ export function buildSpringGeometry(c: CavernPlacement, rock: CavernRockMesh, lo
   const roof = (a: number, b: number) => sample(a, b, y + 4, false, 32)
   const hit = roof(fx, fz)
   if (hit && hit.y > y + 4) {
-    const split = !c.through && hit.y > y + 8
+    const split = hasFloor && !c.through && hit.y > y + 8
     const span = split ? 2.9 : 1.45 + random() * 0.65
     const depth = 0.6 + random() * 0.43
     const along = (u: number, v: number) => {
