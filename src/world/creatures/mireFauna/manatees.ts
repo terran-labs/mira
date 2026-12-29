@@ -2,12 +2,12 @@ import { DoubleSide, Group } from 'three/webgpu'
 import { materialColor, mix, positionGeometry, sin, smoothstep, uniform, uv, vec3 } from 'three/tsl'
 import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
 import { worldLavaAltitude } from '../../../../shared/params'
-import { nearestImage } from '../../../../shared/wrap'
+import { nearestImage, wrapDistance } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { LateJob, orTakenBack, type SliceStep } from '../../../core/sliced'
 import { markStaticCurveTree } from '../../curve'
-import { worldVehicles, type WorldPerson } from '../../people'
+import { worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { seaSettled } from '../../seaLevel'
 import { dayNow } from '../../sky/dayCycle'
 import { GroundTiles } from '../../terrain/groundTiles'
@@ -106,7 +106,18 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
     return Number.isFinite(surface) && surface > ground(x, z)
   }
   const warm = () => batch.warmMeshes(camera)
-  const warmUp = { precompileMeshes: warm, precompileQualityMeshes: warm, dispose() {} }
+  const drawRange = () => (mobile ? 75 : 120) * faunaRange.value
+  const warmUp = {
+    precompileMeshes: warm, precompileQualityMeshes: warm, dispose() {},
+    async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
+      if (!home || bodies.done) return
+      // The saved car and the opening camera can be on opposite sides of a seam.
+      for (const p of [camera.position, worldPeople()[0]]) {
+        if (p && wrapDistance(p.x, p.z, home.x, home.z, data.size) < drawRange())
+          return bodies.covered(yieldFrame, 'Mire manatees', 2)
+      }
+    },
+  }
   const registered = typeof game.add === 'function'
   if (registered) game.add(warmUp, 'Mire manatees')
   const mark: WildlifeMark = { kind: 'manatee', x: 0, z: 0, groupId: data.seed }
@@ -171,7 +182,6 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
     // A survey can finish on a paused frame. Leave it covered until the
     // room clock can be sampled again, without booking a visit on a redraw.
     if (game.isPaused && Number.isFinite(shown) && !Number.isFinite(last)) return
-    if (!bodies.done && game.worldInView) void bodies.sliced(1.5)
     const eye = camera.position
     top.position.set(nearestImage(home.x, eye.x, data.size), 0, nearestImage(home.z, eye.z, data.size))
     if (!Number.isFinite(last) || (!game.isPaused && seconds > last)) {
@@ -191,10 +201,15 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
       }
     }
     afloat = true
-    if (!bodies.done) return
     const range = faunaRange.value
     const distance = Math.hypot(top.position.x - eye.x, top.position.z - eye.z, home.water - eye.y)
-    top.visible = distance < (mobile ? 75 : 120) * range
+    const inRange = distance < drawRange()
+    if (!bodies.done && game.worldInView) {
+      if (inRange) bodies.now()
+      else if (game.landingSettled !== false) void bodies.sliced(1.5)
+    }
+    if (!bodies.done) return
+    top.visible = inRange
     far.visible = distance > 32 * range
     const near = (faunaDetail.value ? 12 : 7) * range
     for (const root of roots) {

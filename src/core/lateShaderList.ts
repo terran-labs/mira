@@ -13,11 +13,22 @@ export interface LatePart {
   readonly pipeline: object
   /** Ask for it. False when nobody wears it any more. */
   ask(requests: Promise<unknown>[]): boolean
+  /** False while what it is drawn into has no format yet, as between a resize and the next frame. Asked then, it would be refused. */
+  askable?(): boolean
 }
+/**
+ * Milliseconds a part may wait for its target. After that it is asked all the same, and its wearers start anew. Only one
+ * stretch counts: nobody looks while another shader is built or the page is hidden, and the target may have been back since.
+ */
+const TARGET_WAIT_MS = 2000, TARGET_LOOK_MS = 500
 export type LateKind = 'vehicles' | 'gear' | 'far'
 /** Metres a driver still has before this far thing is needed, asked when a place comes free. Infinity: nobody can get to it. */
 export type Reach = () => number
-interface Waiting { part: LatePart; kind: LateKind; asked(inPlay: boolean): void; reach?: Reach; done(): void }
+interface Waiting {
+  part: LatePart; kind: LateKind; asked(inPlay: boolean): void; reach?: Reach; done(): void
+  /** Since when its turn has come and what it is drawn into was missing, and when that was last seen. */
+  stuck?: { since: number; seen: number }
+}
 /** What play builds itself, outside this list: things asked for since the landing (Game.nextDistantMesh). */
 interface Elsewhere {
   building(): number
@@ -50,7 +61,8 @@ function turnOf({ kind, part, reach }: Waiting, covered: boolean): number {
  */
 export class LateShaderList {
   private line: Waiting[] = []
-  private readonly underWay = new Set<Promise<void>>()
+  /** Those being built, and since when. */
+  private readonly underWay = new Map<Promise<void>, number>()
   private needed: (() => number) | null = null
 
   constructor(private readonly elsewhere: Elsewhere = { building: () => 0, due: () => false, within: () => Infinity }) {}
@@ -58,13 +70,21 @@ export class LateShaderList {
   /** Whether one is being built now. */
   get building(): boolean { return this.underWay.size > 0 }
   /** Resolves once those being built now are there. */
-  finished(): Promise<unknown> { return Promise.all(this.underWay) }
+  finished(): Promise<unknown> { return Promise.all(this.underWay.keys()) }
+  /**
+   * Milliseconds until each of those being built has been at it for `ms`: how long waiting for them makes sense. A short one is
+   * there by then. One that is not is long, and the end of an entry would wait for it in vain.
+   */
+  worthWaiting(ms: number): number {
+    const now = performance.now()
+    return Math.max(0, ...[...this.underWay.values()].map(since => since + ms - now))
+  }
 
   /** Whether anything is still to be built. */
   get busy(): boolean { return this.building || this.line.length > 0 }
 
   /** Whether one is being built, or something is next that goes before what play asks for itself. */
-  get ahead(): boolean { return this.building || this.line.some(item => turnOf(item, false) < GEAR * PLACE) }
+  get ahead(): boolean { return this.building || this.line.some(item => item.stuck === undefined && turnOf(item, false) < GEAR * PLACE) }
 
   /** Leave a shader for later. `asked` is told when its turn comes. Resolves once it is built, or nobody wears it any more. */
   add(kind: LateKind, part: LatePart, asked: (inPlay: boolean) => void = () => {}, reach?: Reach): Promise<void> {
@@ -98,8 +118,16 @@ export class LateShaderList {
       item.done()
       this.pump()
     })
-    this.underWay.add(built)
+    this.underWay.set(built, performance.now())
     return requests
+  }
+
+  /** Whether it can be asked for now. One that cannot keeps its place, lets the others pass, and is looked at again in the next frame. */
+  private askable(item: Waiting): boolean {
+    if (item.part.askable?.() ?? true) { item.stuck = undefined; return true }
+    const now = performance.now(), { stuck } = item
+    item.stuck = { since: stuck && now - stuck.seen <= TARGET_LOOK_MS ? stuck.since : now, seen: now }
+    return now - item.stuck.since >= TARGET_WAIT_MS
   }
 
   private next(): number {
@@ -119,7 +147,7 @@ export class LateShaderList {
       if (beside && finger < 0) return
       if (within < Infinity && finger < 0 && !(item.kind === 'vehicles' ? vehicleAwaited(item.part.material) : (item.reach?.() ?? Infinity) <= within)) return
       const mine = finger >= 0 ? finger - 9 * PLACE : turnOf(item, covered)
-      if (mine < turn && mine < last) { turn = mine; best = i }
+      if (mine < turn && mine < last && this.askable(item)) { turn = mine; best = i }
     })
     return best
   }

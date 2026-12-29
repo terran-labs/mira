@@ -482,7 +482,8 @@ function forkedAntler(head: Sculpt, side: number, variation: number) {
   // The main beam divides and both branches fork again. Tips are rubbed pale.
   const bone: Paint = (p, h, f, t) => mix(chocolate, cream, .13 + .15*h + .56*t*t)
   function branch(rows: number[][]) {
-    head.tube(rows.map(([x,y,z,r]) => [x,y*variation,side*z,r]), bone, 7, 2)
+    head.loft(rows.map(([x,y,z,r]) => [x,y*variation,side*z,r]), bone,
+      { rings: head.mobile ? 10 : 7, farRings: head.mobile ? 6 : undefined, thin: true })
   }
   // Rise above the ear before sweeping back into the fork.
   branch([[-.035,.078,.052,.023],[-.039,.139,.067,.025],[-.079,.218,.12,.018],

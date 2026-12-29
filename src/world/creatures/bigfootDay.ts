@@ -57,6 +57,8 @@ export class HomeDay {
   private lastContact=-Infinity
   // The audio bank is prepared in slices after entering the valley.
   onStrike?: (pattern:number,hit:number,delay:number)=>void
+  waitingForKnocks = false
+  private quietVisit = -Infinity
   private lastWindow = NaN
   private blocked = false
   private runs: {start:number;duration:number;steps:CreatureLeg[];home?:Window; pivot?:CreatureLeg}[]=[]
@@ -283,6 +285,9 @@ export class HomeDay {
     const answer=this.reply<natural+4 ? natural+5 : this.reply
     this.knock=Number.isFinite(this.atLog) && t>=answer && this.reply>=natural-w.log-2
       ? t-answer : this.atLog-2
+    // Keep the clock and the walk running, but never swing at a silent log.
+    if (this.waitingForKnocks && Number.isFinite(this.atLog)) this.quietVisit = t - this.atLog
+    if (this.waitingForKnocks || Math.abs(t - this.atLog - this.quietVisit) < .01) this.knock = this.atLog = -Infinity
     if(this.onStrike && Number.isFinite(this.knock)) {
       for(const [i,hit] of knocks[this.pattern].entries()) {
         const age=this.knock-hit

@@ -20,6 +20,7 @@ import { keepInView, madeGround, roadCame } from '../terrain/madeGround'
 import { ROAD_FLAT_HALF } from '../terrain/roadConstants'
 import { pieceGap } from '../terrain/scatter'
 import { seaFrozen } from '../terrain/seaIce'
+import { planAhead, planned } from './ahead'
 import { Arrival } from './arrival'
 import type { WorldFaunaContext } from './worldFauna'
 
@@ -91,8 +92,14 @@ function inView<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>, { plan, asMade
 }
 
 export const homeOf = <T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>): Home<T> => drain(homeSteps(ctx, recipe))
-/** `homeOf`, in the pieces its recipe plans in (#866). */
-export function* homeSteps<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>): Generator<SliceStep, Home<T>> {
+/** `homeOf`, in the pieces its recipe plans in (#866), or as `homeAhead` found it. */
+export const homeSteps = <T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>): Generator<SliceStep, Home<T>> =>
+  planned(ctx, `home ${recipe.family}`, () => findHome(ctx, recipe))
+/** For `CastFamily.ahead`: the home, for a family whose making asks `homeSteps` for it with the context it is given. */
+export const homeAhead = <T>(recipe: HomeRecipe<T>) => (ctx: WorldFaunaContext): Generator<SliceStep, void> =>
+  planAhead(ctx, `home ${recipe.family}`, () => findHome(ctx, recipe))
+
+function* findHome<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>): Generator<SliceStep, Home<T>> {
   const { sampler } = ctx, look = function* (): Generator<SliceStep, Home<T>> {
     return (yield* madeHome(ctx, recipe, true)) ?? { plan: yield* finished(recipe.plan(ctx)), asMade: false }
   }

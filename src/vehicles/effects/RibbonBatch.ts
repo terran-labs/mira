@@ -1,7 +1,7 @@
 import {applyCurve} from '../../world/curve'
 import {hotExposureNode} from '../skins/hotExposure'
 import * as T from 'three/webgpu'
-import {Fn,If,attribute,cameraPosition,cross,dFdx,dFdy,float,inverseSqrt,max,mrt,positionLocal,positionView,positionWorld,renderGroup,smoothstep,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
+import {Fn,If,attribute,cameraPosition,cross,dFdx,dFdy,float,inverseSqrt,max,mix,mrt,positionLocal,positionView,positionWorld,renderGroup,smoothstep,uniform,uv,vec2,vec3,vec4} from 'three/tsl'
 import {SHOULDER_TREAD,markAcross,markAlong,markOpacity,markShoulder,nodeOps,unlitShadeNode,type MarkAlpha} from './sprites'
 import {groundSeenThroughWaterNode} from '../../world/water/sight'
 import {attachWaterHalf,waterHalfWeight} from '../../world/water/sideOfSurface'
@@ -130,6 +130,10 @@ export class RibbonBatch {
   readonly beyond:T.Mesh<T.BufferGeometry,T.MeshBasicNodeMaterial|T.MeshStandardNodeMaterial>
   /** Set once a frame by the effects update; shared render group, so one copy per pass rather than per mesh. */
   readonly clock=uniform(0).setGroup(renderGroup)
+  /** Monotonic snow-refill clock for pressed snow tracks (#1473): advances >= clock in wind/storms. */
+  readonly snowClock=uniform(0).setGroup(renderGroup)
+  /** 1 when snowfall rim slumping is active on snow marks, 0 for legacy uniform fade (#1473). */
+  readonly snowRefill=uniform(1).setGroup(renderGroup)
   /** Tyre marks: multiplies every alpha (markParams.ts). */
   readonly strength=uniform(1)
   /** Tyre marks: share of each side that fades to nothing. */
@@ -152,6 +156,7 @@ export class RibbonBatch {
   private oldest=0
   private serial=0
   private readonly expiry:Float64Array
+  private readonly quadTint:Float32Array
   private readonly serials:Float64Array
   /** Every vertex's streamed values in one buffer (POS to SIDE): a quad laid, stretched or ended is one upload, not four. */
   private readonly vertices:T.InterleavedBuffer
@@ -189,7 +194,7 @@ export class RibbonBatch {
       uvs[u]=0;uvs[u+1]=0;uvs[u+2]=1;uvs[u+3]=0;uvs[u+4]=0;uvs[u+5]=1;uvs[u+6]=1;uvs[u+7]=1
       indices[k]=v;indices[k+1]=v+2;indices[k+2]=v+1;indices[k+3]=v+1;indices[k+4]=v+2;indices[k+5]=v+3
     }
-    this.expiry=new Float64Array(capacity);this.serials=new Float64Array(capacity)
+    this.expiry=new Float64Array(capacity);this.quadTint=new Float32Array(capacity);this.serials=new Float64Array(capacity)
     // Streamed, to avoid a full upload on every render pass. A run starts open at both ends.
     this.facing=!!o.facing;this.marked=!!mark
     if(this.facing&&this.marked)throw new Error('RibbonBatch: a tyre mark batch cannot face the camera')
@@ -252,17 +257,27 @@ export class RibbonBatch {
           // Per channel share of the ground's light taken away, 0 to 1.
           const take=vec3(0).toVar()
           If(s.greaterThan(0.001),()=>{
-            const arrive=this.clock.sub(d.x).mul(this.invFadeIn).clamp(0,1)
-            const along=markAlong(nodeOps,r.x,r.y,age,endFade,arrive)
+            // Affine clock blend: exact wall clock on non-snow (tintMode=0), exact snow-refill clock
+            // on pressed snow (tintMode=1), and exact linear age blend across rock<->snow seam quads.
+            const effSnowClock=max(this.clock,this.snowClock)
+            const markClock=this.clock.add(effSnowClock.sub(this.clock).mul(tintMode))
+            const markAge=markClock.sub(d.x).div(d.y).toVar()
+            const arrive=markClock.sub(d.x).mul(this.invFadeIn).clamp(0,1)
+            const along=markAlong(nodeOps,r.x,r.y,markAge,endFade,arrive)
             const body=markOpacity(nodeOps,d.z,this.strength).mul(along).toVar()
             // Skip tread pattern, shoulder rim, and across math on faded-out mark ends.
             If(body.greaterThan(0.001),()=>{
               const u=uv().toVar()
+              // Raised snow rims and sharp inner-wall shadows slump first (age 0.12..0.58) before
+              // the trough fills completely by age 1.0, matching snowIndents.ts (#1473).
+              const rimSlump=float(1).sub(smoothstep(0.12,0.58,markAge))
+              const rimKeep=mix(float(1),rimSlump,tintMode.mul(this.snowRefill).clamp(0,1)).toVar()
               // A mark that tints is crisp when fresh and softens as it ages (issue 511), and every
               // mark softens its outer shoulders toward 0.5 across its leading and trailing ends so
               // wide snow ruts taper smoothly instead of starting or ending as a flat rectangle (#812).
               const endTaper=smoothstep(float(0),float(endFade),r.x).mul(smoothstep(float(0),float(endFade),r.y))
-              const baseSoft=tintMode.greaterThan(0).select(tintMode.mix(this.softness,age.clamp(0,1).mix(this.softness.mul(.55),this.softness.mul(1.25).min(.5))),this.softness)
+              const snowSoftHi=mix(this.softness.mul(1.25),this.softness.mul(1.38),this.snowRefill).min(.5)
+              const baseSoft=tintMode.greaterThan(0).select(tintMode.mix(this.softness,markAge.clamp(0,1).mix(this.softness.mul(.55),snowSoftHi)),this.softness)
               const soft=endTaper.mix(float(.5),baseSoft).toVar()
               const filtered=float(.7).toVar()
               const rim=float(0).toVar()
@@ -276,16 +291,16 @@ export class RibbonBatch {
                 })
                 const pattern=mark(u.x,u.y,tint.w,viewDist,tintMode)
                 filtered.assign(fade70.greaterThan(0).select(fade70.mix(pattern,float(.7)),pattern))
-                rim.assign(body.mul(markShoulder(nodeOps,u.x,soft)).mul(tint.w.min(SHOULDER_TREAD)).mul(this.shoulder).mul(float(1).sub(fade70)).clamp(0,1).mul(s))
+                rim.assign(body.mul(markShoulder(nodeOps,u.x,soft)).mul(tint.w.min(SHOULDER_TREAD)).mul(this.shoulder).mul(rimKeep).mul(float(1).sub(fade70)).clamp(0,1).mul(s))
                 // At a low sun the rut's sunward wall shades a thin band of its floor (marks that
                 // tint only). Which side is sunward: the world direction of increasing u, from
                 // screen derivatives (dP/du up to a positive scale, signed by the uv Jacobian).
-                If(tintMode.mul(this.lowSun).mul(this.wallShade).greaterThan(0.001),()=>{
+                If(tintMode.mul(this.lowSun).mul(this.wallShade).mul(rimKeep).greaterThan(0.001),()=>{
                   const px=dFdx(positionWorld),py=dFdy(positionWorld),ux=dFdx(u.x),uy=dFdy(u.x),vx=dFdx(u.y),vy=dFdy(u.y)
                   const toward=px.mul(vy).sub(py.mul(vx)).xz.dot(this.sun.xz).mul(ux.mul(vy).sub(uy.mul(vx)))
                   const x=toward.greaterThan(0).select(float(1).sub(u.x),u.x)
                   const band=smoothstep(soft.mul(.45),soft.mul(.8),x).mul(float(1).sub(smoothstep(soft.mul(.95),soft.mul(1.5),x)))
-                  wall.assign(body.mul(band).mul(this.wallShade).mul(this.lowSun).mul(tintMode).mul(float(1).sub(fade70)).mul(s))
+                  wall.assign(body.mul(band).mul(this.wallShade).mul(this.lowSun).mul(tintMode).mul(rimKeep).mul(float(1).sub(fade70)).mul(s))
                 })
               })
               const amount=body.mul(markAcross(nodeOps,u.x,soft)).mul(filtered).clamp(0,1).mul(s)
@@ -377,34 +392,43 @@ export class RibbonBatch {
    * frame. A quad since reused by the ring is not touched; a new one is taken instead.
    * Returns an id for `endAt` and `into`, or -1 if the quad was refused.
    */
-  mark(a:T.Vector3,b:T.Vector3,side:T.Vector3,width:number,life:number,alphaA:number,alphaB:number,colorA:T.Color,colorB:T.Color,tread=1,startA=OPEN_END,startB=OPEN_END,bornA=this.clock.value,into=-1,tint=0,join?:MarkJoin):number{
+  /** Active clock for a mark vertex/quad with snow tint weight `tint` in [0, 1]. */
+  private clockFor(tint:number):number{
+    const c=this.clock.value
+    if(!this.marked||!(tint>0))return c
+    const s=this.snowClock.value>c?this.snowClock.value:c
+    return c+(s-c)*(tint>1?1:tint)
+  }
+  mark(a:T.Vector3,b:T.Vector3,side:T.Vector3,width:number,life:number,alphaA:number,alphaB:number,colorA:T.Color,colorB:T.Color,tread=1,startA=OPEN_END,startB=OPEN_END,bornA?:number,into=-1,tint=0,join?:MarkJoin):number{
     const sA=join?.sideA??side
     const widthA=join?.widthA??width
     const treadA=join?.treadA??tread
-    if(!Number.isFinite(a.x+a.y+a.z+b.x+b.y+b.z+side.x+side.y+side.z+sA.x+sA.y+sA.z+width+widthA+life+alphaA+alphaB+bornA+tread+treadA)||a.distanceToSquared(b)>900||!(life>0))return -1
+    const kB=tint>0?Math.min(1,tint):0
+    const rawA=join?.tintA
+    const kA=rawA!==undefined?(rawA>0?Math.min(1,rawA):0):kB
+    const bornAVal=bornA!==undefined?bornA:this.clockFor(kA)
+    if(!Number.isFinite(a.x+a.y+a.z+b.x+b.y+b.z+side.x+side.y+side.z+sA.x+sA.y+sA.z+width+widthA+life+alphaA+alphaB+bornAVal+tread+treadA)||a.distanceToSquared(b)>900||!(life>0))return -1
     const i=this.take(into)
     if(i===-1)return -1
     const serial=this.takenSerial
-    const halfA=widthA*.5,halfB=width*.5,now=this.clock.value
+    const halfA=widthA*.5,halfB=width*.5,nowB=this.clockFor(kB),wallNow=this.clock.value
     const v=this.vertices.array as Float32Array,S=this.stride,q=i*4*S
     const axH=sA.x*halfA,ayH=sA.y*halfA,azH=sA.z*halfA
     const bxH=side.x*halfB,byH=side.y*halfB,bzH=side.z*halfB
-    // Corners a+sideA, a-sideA, b+sideB, b-sideB; end a laid at bornA, end b now.
-    this.corner(v,q,a.x+axH,a.y+ayH,a.z+azH,bornA,life,alphaA,colorA,treadA)
-    this.corner(v,q+S,a.x-axH,a.y-ayH,a.z-azH,bornA,life,alphaA,colorA,treadA)
-    this.corner(v,q+2*S,b.x+bxH,b.y+byH,b.z+bzH,now,life,alphaB,colorB,tread)
-    this.corner(v,q+3*S,b.x-bxH,b.y-byH,b.z-bzH,now,life,alphaB,colorB,tread)
+    // Corners a+sideA, a-sideA, b+sideB, b-sideB; end a laid at bornAVal, end b now.
+    this.corner(v,q,a.x+axH,a.y+ayH,a.z+azH,bornAVal,life,alphaA,colorA,treadA)
+    this.corner(v,q+S,a.x-axH,a.y-ayH,a.z-azH,bornAVal,life,alphaA,colorA,treadA)
+    this.corner(v,q+2*S,b.x+bxH,b.y+byH,b.z+bzH,nowB,life,alphaB,colorB,tread)
+    this.corner(v,q+3*S,b.x-bxH,b.y-byH,b.z-bzH,nowB,life,alphaB,colorB,tread)
     v[q+RUN]=startA;v[q+RUN+1]=OPEN_END;v[q+S+RUN]=startA;v[q+S+RUN+1]=OPEN_END
     v[q+2*S+RUN]=startB;v[q+2*S+RUN+1]=OPEN_END;v[q+3*S+RUN]=startB;v[q+3*S+RUN+1]=OPEN_END
     if(this.marked){
-      const kB=tint>0?Math.min(1,tint):0
-      const rawA=join?.tintA
-      const kA=rawA!==undefined?(rawA>0?Math.min(1,rawA):0):kB
       v[q+TINT]=kA;v[q+S+TINT]=kA;v[q+2*S+TINT]=kB;v[q+3*S+TINT]=kB
     }
-    this.expiry[i]=now+life
+    this.quadTint[i]=this.marked?kB:0
+    this.expiry[i]=nowB+life
     const maxHalf=halfA>halfB?halfA:halfB
-    this.heights.add(Math.min(a.y,b.y)-maxHalf,Math.max(a.y,b.y)+maxHalf,now+life,now)
+    this.heights.add(Math.min(a.y,b.y)-maxHalf,Math.max(a.y,b.y)+maxHalf,wallNow+life,wallNow)
     // Neighbouring quads share one range, so a frame's quads are one upload (fx/updateRanges.ts).
     markRange(this.vertices,q,4*S);this.vertices.needsUpdate=true
     this.mesh.geometry.setDrawRange(0,this.count*6);this.mesh.visible=true
@@ -469,7 +493,7 @@ export class RibbonBatch {
   private slotOf(id:number){
     if(id<0)return -1
     const i=id%this.capacity
-    return this.serials[i]===(id-i)*this.invCapacity&&this.expiry[i]>this.clock.value?i:-1
+    return this.serials[i]===(id-i)*this.invCapacity&&this.expiry[i]>this.clockFor(this.quadTint[i])?i:-1
   }
   /**
    * A mark ended: give quad `id` its distance to the end at each end, `endA` and `endB` metres,
@@ -489,20 +513,33 @@ export class RibbonBatch {
    */
   expire(){
     if(this.live===0){if(this.count>0)this.clear();this.settle();return}
-    const now=this.clock.value,a=this.vertices.array as Float32Array,cap=this.span,S=this.stride
+    const cap=this.span
     let changed=false
-    while(this.live>0&&this.expiry[this.oldest]<=now){
-      // Collapse the quad onto its first corner: it draws nothing.
-      const i=this.oldest,base=i*4*S
-      const x0=a[base+POS],y0=a[base+POS+1],z0=a[base+POS+2]
-      for(let k=1;k<4;k++){const o=base+k*S+POS;a[o]=x0;a[o+1]=y0;a[o+2]=z0}
-      markRange(this.vertices,base,4*S);changed=true
+    while(this.live>0&&this.expiry[this.oldest]<=this.clockFor(this.quadTint[this.oldest])){
+      const i=this.oldest
+      this.collapse(i);changed=true
       let next=i+1;if(next===cap)next=0
       this.oldest=next;this.live--
     }
     if(changed&&this.live>0)this.vertices.needsUpdate=true
     if(this.live===0&&this.count>0)this.clear()
     this.settle()
+  }
+  /** Put a quad's corners onto its first one: it draws nothing. */
+  private collapse(i:number){
+    const a=this.vertices.array as Float32Array,S=this.stride,base=i*4*S
+    const x0=a[base+POS],y0=a[base+POS+1],z0=a[base+POS+2]
+    for(let k=1;k<4;k++){const o=base+k*S+POS;a[o]=x0;a[o+1]=y0;a[o+2]=z0}
+    markRange(this.vertices,base,4*S)
+  }
+  /** Take away the quads whose place is `gone`, as the ground there moved (#1508). The others live on; expire() frees these in their turn. */
+  drop(gone:(x:number,z:number)=>boolean){
+    const now=this.clock.value,a=this.vertices.array as Float32Array,S=this.stride*4
+    for(let i=0;i<this.count;i++){
+      if(this.expiry[i]<=now||!gone(a[i*S+POS],a[i*S+POS+2]))continue
+      this.expiry[i]=-Infinity
+      this.collapse(i);this.vertices.needsUpdate=true
+    }
   }
   /**
    * Once a frame, from expire(), before anything is drawn: an empty batch (nothing emitted, or

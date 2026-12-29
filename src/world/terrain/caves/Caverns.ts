@@ -36,16 +36,16 @@ import type { HeightSampler } from '../sampler'
 import { worldSpringCaveGlow } from '../springCaveLayout'
 import { smoothstep } from '../noise'
 import { shapeYetiVault } from './yetiVault'
-import { type CavernPlacement, isVolcanoChamber, toLocal } from './cavernShape'
+import { type CavernPlacement, isVolcanoChamber, keepSpringSurface, toLocal } from './cavernShape'
 import { isSubmergedCavern } from './seaCaveLayout'
 import { type CavernVolume, type CavernVolumeStepper, buildCavernVolume, cavernVolumeSteps, createCavernVolumeStepper, nearestCavern, nearVoxel } from './cavernVolume'
 import type { WorkerCaves } from './caveWorkerClient'
 import { LOOK_GLACIAL } from '../glacialFields'
-import { createCaveFindMaterial, planCaveFinds } from './caveFinds'
+import { caveFindsSteps, createCaveFindMaterial } from './caveFinds'
 import { COARSE_TILE, CaveSurface } from './caveSurface'
 import { overlapsColumn, waitForHalls } from './formations/hallArrival'
 import type { HallVolume } from './formations/hallStone'
-import { type CavernWondersPlan, CavernWondersObject, caveDripstoneDensity, planCavernWonders } from './formations'
+import { type CavernWondersPlan, type CavernWondersObject, caveDripstoneDensity, cavernWondersSteps, planCavernWonders } from './formations'
 import { springStandIn } from './mineralSpring'
 import { terrainCavityAO, terrainClipmap } from '../../../../shared/previewParams'
 import { type CaveRock, caveRockGeometry, OUTER_ROCK_ISO } from './rockMaterial'
@@ -163,6 +163,11 @@ const HELD_SWAP = 150
 export const URGENT_COLLIDER_MARGIN = 55
 /** Per-frame CPU budget (ms) for distant volumes, mesh preparation and collider tiles. */
 export const NON_URGENT_SLICE_BUDGET_MS = 2
+/**
+ * Metres to a cave's edge beyond which its full detail waits until the landing has settled (#1477). The game holds it for
+ * 1.5 seconds at most and never above 50 m/s, so the urgent ring is still ahead of whoever sets off at once.
+ */
+export const SETTLE_MARGIN = 130
 /** Check the clock between batches of vertices or triangles, including on the clipmap path. */
 const MESH_BATCH = 2048
 /**
@@ -700,6 +705,21 @@ export class Caverns implements System {
     return true
   }
 
+  /**
+   * The rock at a cave's mouth that wears the outdoor ground, at the level on screen, for the headlights that light
+   * it (#1028). Metres from the placement's centre, heights of the world; `insetFrame` holds the normals.
+   */
+  mouthRock(c: CavernPlacement): THREE.BufferGeometry | null {
+    for (const e of this.entries) {
+      // By the cave's middle: a stroke hands over the same caves as new objects (#542).
+      if (e.placement.centreX !== c.centreX || e.placement.centreZ !== c.centreZ) continue
+      const rock = e.near?.rock.visible ? e.near.rock : e.far.rock.visible ? e.far.rock : null
+      if (rock) for (const mesh of outerOf(rock)) return mesh.geometry
+      return null
+    }
+    return null
+  }
+
   /** By the cave's middle: a stroke hands over the same caves as new objects (#542). */
   private readonly interiorFits = new Map<string, (rock: THREE.Mesh) => void>()
 
@@ -724,11 +744,17 @@ export class Caverns implements System {
     }
   }
 
+  /** The meshes of a build that is given up, whole or half made. */
+  private disposeMeshes(pending: Pick<PendingNearBuild, 'preparing' | 'prepared'>): void {
+    pending.preparing?.return?.(undefined as never)
+    this.disposePrepared(pending.prepared)
+  }
+
   /** Give up the 1 m build under way, with whatever it has made. */
   private dropPendingBuild(): void {
     const pending = this.pendingBuild
     if (!pending) return
-    this.disposePrepared(pending.prepared)
+    this.disposeMeshes(pending)
     pending.surface?.remove()
     this.pendingBuild = null
   }
@@ -1025,7 +1051,7 @@ export class Caverns implements System {
     if (!pending) return
     this.pendingBuild = null
     if (pending.entry.near !== null) {
-      this.disposePrepared(pending.prepared)
+      this.disposeMeshes(pending)
       pending.surface?.remove()
       pending.entry.lastUsedTick = ++this.nearTouchSeq
       return
@@ -1050,7 +1076,9 @@ export class Caverns implements System {
     wx: number,
     wz: number,
   ): Generator<void, PreparedNearMeshes> {
-    const submerged = isSubmergedCavern(entry.placement)
+    const submerged = isSubmergedCavern(entry.placement), c = entry.placement
+    // Before any mesh is made: given up between two of them, nothing is left behind.
+    const finds = hasMinerals(c) ? yield* caveFindsSteps(this.sampler.data, c, volume) : []
     const near = yield* this.buildLevelMeshes(volume, entry.placement, nearVoxel(entry.placement), wx, wz, !this.lazyNear, submerged, false)
     this.interiorFits.get(middleOf(entry.placement))?.(near.rock)
     const sunShare = entry.far.ground.userData.caveSunShare
@@ -1063,20 +1091,24 @@ export class Caverns implements System {
       near.ground.userData.caveMouthSky = mouthSky
       near.rock.userData.caveMouthSky = mouthSky
     }
-    let wonders: CavernWondersObject | null = null
-    const c = entry.placement
-    const finds = hasMinerals(c)
-      ? planCaveFinds(this.sampler.data, c, volume) : []
-    if (wondersPlan && (wondersPlan.ready || (this.fromWorker && wondersPlan.waiting) || wondersPlan.speleothems.length || finds.length || c.mineralPool)) {
-      if (!this.findMat) this.findMat = createCaveFindMaterial()
-      const builtWonders = new CavernWondersObject(wondersPlan, this.findMat, wx, wz, !this.lazyNear, undefined, finds, volume, near.rock, this.fromWorker)
-      if (builtWonders.drawCalls > 0) {
-        wonders = builtWonders
-      } else {
-        builtWonders.dispose()
+    let whole = false
+    try {
+      let wonders: CavernWondersObject | null = null
+      if (wondersPlan && (wondersPlan.ready || (this.fromWorker && wondersPlan.waiting) || wondersPlan.speleothems.length || finds.length || c.mineralPool)) {
+        if (!this.findMat) this.findMat = createCaveFindMaterial()
+        const builtWonders = yield* cavernWondersSteps(wondersPlan, this.findMat, wx, wz, !this.lazyNear, finds, volume, near.rock, this.fromWorker)
+        if (builtWonders.drawCalls > 0) {
+          wonders = builtWonders
+        } else {
+          builtWonders.dispose()
+        }
       }
+      whole = true
+      return { near, wonders, wx, wz }
+    } finally {
+      // The stone is made in pieces, and the cave can be given up between two of them.
+      if (!whole) this.disposePrepared({ near, wonders: null, wx, wz })
     }
-    return { near, wonders, wx, wz }
   }
 
   /**
@@ -1301,6 +1333,15 @@ export class Caverns implements System {
     return false
   }
 
+  /** Continue the same far volumes as a covered entry, including work already taken from the worker. */
+  *slowSteps(budgetMs = NON_URGENT_SLICE_BUDGET_MS): Generator<Promise<void> | undefined> {
+    const rev = this.warmRevision
+    while (this.pendingFar.length || this.farWork) {
+      yield this.onlyWaiting() ? new Promise<void>(resolve => setTimeout(resolve, WORKER_LOOK_MS)) : undefined
+      if (rev !== this.warmRevision || this.buildPendingFar(budgetMs)) return
+    }
+  }
+
   private onlyWaiting(): boolean {
     return this.farNow === null && this.pendingFar.length > 0 && this.pendingFar.every(c => this.isComing(c))
   }
@@ -1375,13 +1416,10 @@ export class Caverns implements System {
 
   /** Build the caves still to come while the entry's shaders compile, a piece at a time (#151, #904). */
   async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
-    if (!this.pendingFar.length && !this.farWork) return
-    const rev = this.warmRevision
-    do {
-      if (this.onlyWaiting()) await new Promise<void>(resolve => setTimeout(resolve, WORKER_LOOK_MS))
+    for (const waiting of this.slowSteps(FAR_WARM_BUDGET_MS)) {
+      if (waiting) await waiting
       await yieldFrame('Building caverns')
-      if (rev !== this.warmRevision) return
-    } while (!this.buildPendingFar(FAR_WARM_BUDGET_MS))
+    }
   }
 
   /**
@@ -1460,6 +1498,7 @@ export class Caverns implements System {
       if (entry) old.delete(entry)
       const still = entry && !waiting.has(entry) && cavernStands(entry.placement, c, data, changed)
       if (!still) redo.push({ entry, placement: c })
+      else if (c.mineralPool) keepSpringSurface(entry.placement, c)
     }
     for (const entry of old) { this.entries.splice(this.entries.indexOf(entry), 1); this.removeEntry(entry) }
     this.cancelRedo()
@@ -1541,6 +1580,10 @@ export class Caverns implements System {
   private hasDeferredNear = false
   private sawUpdate = false
   private nonUrgentRanThisFrame = false
+  private stageRan = false
+  private stageJustRan = false
+  /** Whether a cave was worked on in this frame, asked before or after `update`. What can wait takes another frame. */
+  get atWork(): boolean { return this.stageRan || this.stageJustRan }
   private placedCamX = NaN
   private placedCamY = NaN
   private placedCamZ = NaN
@@ -1640,7 +1683,7 @@ export class Caverns implements System {
     const size = this.sampler.data.size, half = size * 0.5, invSize = 1 / size
     let didUrgentBuild = false
     let pendingStillEligible = false
-    let pendingWx = 0, pendingWz = 0, pendingOut = Infinity, pendingBy = Infinity
+    let pendingWx = 0, pendingWz = 0, pendingOut = Infinity, pendingBy = Infinity, pendingMetres = Infinity
     let bestNonUrgent: { entry: CavernEntry; wx: number; wz: number; dSq: number; by: number; playerRange: boolean; urgentApproach: boolean } | null = null
     let nonUrgentCount = 0
     let ahead: CavernEntry | null = null, aheadBy = Infinity, aheadOut = 0, aheadWx = 0, aheadWz = 0
@@ -1773,6 +1816,7 @@ export class Caverns implements System {
             pendingStillEligible = true
             pendingWx = nonUrgentWx
             pendingWz = nonUrgentWz
+            pendingMetres = Math.sqrt(nonUrgentDSq) - c.clearRadius
           }
           if (eligible && (
             !bestNonUrgent
@@ -1844,20 +1888,23 @@ export class Caverns implements System {
       if ((inHand ?? this.held.get(entry)?.surface)?.whole) toCoarse = null
     }
     // Advance at most one time-sliced cavern build stage per visual frame when no urgent build ran (#408).
-    if (didUrgentBuild) this.nonUrgentRanThisFrame = true
+    if (didUrgentBuild) this.nonUrgentRanThisFrame = this.stageRan = true
     const allowNonUrgent = !didUrgentBuild && (!this.sawUpdate || !this.nonUrgentRanThisFrame)
+    // Nobody can be at a distant cave before the first second of play is over, which has enough to do without it.
+    const metres = this.pendingBuild ? pendingMetres : bestNonUrgent ? Math.sqrt(bestNonUrgent.dSq) - bestNonUrgent.entry.placement.clearRadius : 0
+    const waitsForLanding = !toCoarse && !early && metres > SETTLE_MARGIN && this.settled?.() === false
     if (allowNonUrgent && toCoarse) {
       // Ahead of any full detail: this is what the vehicle stands on if it gets there first.
-      this.nonUrgentRanThisFrame = true
+      this.nonUrgentRanThisFrame = this.stageRan = true
       if (!spanStart) spanStart = longFrames.start()
       const coarse = toCoarse.coarse ??= new CaveSurface(this.world, toCoarse.farCollider!, coarseWx, coarseWz, COARSE_TILE)
       coarse.place(coarseWx, coarseWz)
       coarse.step(NON_URGENT_SLICE_BUDGET_MS)
     } else if (allowNonUrgent && early) {
-      this.nonUrgentRanThisFrame = true
+      this.nonUrgentRanThisFrame = this.stageRan = true
       if (!spanStart) spanStart = longFrames.start()
       early.surface.step(NON_URGENT_SLICE_BUDGET_MS)
-    } else if (allowNonUrgent) {
+    } else if (allowNonUrgent && !waitsForLanding) {
       if (!this.pendingBuild && bestNonUrgent) {
         const held = this.takeHeld(bestNonUrgent.entry)
         this.pendingBuild = {
@@ -1884,6 +1931,7 @@ export class Caverns implements System {
           pending.volume = this.fromWorker?.takeFull(data, c) ?? null
           if (!pending.volume && !this.fromWorker?.expectsFull(data, c)) pending.stepper = createCavernVolumeStepper(data, c, nearVoxel(c))
         }
+        if (pending.stepper || pending.volume) this.stageRan = true
         if (pending.stepper) {
           const sliceBudget = pending.entry.coarse?.solid ? URGENT_UPGRADE_SLICE_BUDGET_MS : NON_URGENT_SLICE_BUDGET_MS
           const volume = pending.stepper.step(sliceBudget)
@@ -1915,7 +1963,7 @@ export class Caverns implements System {
         }
       }
     }
-    this.hasDeferredNear = this.pendingBuild !== null || toCoarse !== null || nonUrgentCount > (allowNonUrgent && !early ? 1 : 0)
+    this.hasDeferredNear = this.pendingBuild !== null || toCoarse !== null || nonUrgentCount > (allowNonUrgent && !early && !waitsForLanding ? 1 : 0)
     if (spanStart) longFrames.end('caverns.syncColliders', spanStart)
   }
 
@@ -2079,6 +2127,8 @@ export class Caverns implements System {
 
   /** Where the player lands, or stands while a new level is prepared. Set by the owner of the game (#1130). */
   landing?: () => { readonly x: number; readonly z: number } | null
+  /** Whether the first second or so of play is over (`Game.landingSettled`). Unset: nothing waits. */
+  settled?: () => boolean
   /** The landing is inside a cave's ring: its full detail, with the finds, is built for the fall and seen in it. */
   private caveByLanding(): boolean {
     const at = this.landing?.()
@@ -2193,6 +2243,8 @@ export class Caverns implements System {
   update(dt = 0): void {
     this.sawUpdate = true
     this.nonUrgentRanThisFrame = false
+    this.stageJustRan = this.stageRan
+    this.stageRan = false
     if ((this.pendingFar.length > 0 || this.farWork) && !this.holdFarFlush?.()) this.flushPendingFar()
     this.stepRedo()
     if (this.hasVolcanoChamber) {

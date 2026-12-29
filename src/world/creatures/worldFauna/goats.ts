@@ -6,7 +6,7 @@
  * Local scenery only, like every family: no bodies in the physics, and nothing here ever moves a vehicle.
  */
 import * as THREE from 'three/webgpu'
-import { CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_VISIT, GOATS_PER_BAND, GOAT_ASIDE_FAR } from '../../../../shared/creatureEvents'
+import { CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_VISIT, GOATS_PER_BAND, GOAT_ASIDE_FAR, toQuarters } from '../../../../shared/creatureEvents'
 import {
   faunaDetail, faunaRange, faunaShield, goatAhead, goatBands, goatHeed, goatLinger, goatPace, goatScurry, goatsDrawn,
 } from '../../../../shared/faunaParams'
@@ -25,21 +25,21 @@ import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSu
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import type { CastFamily, CastMember } from '../cast'
-import { creatureKept, creatureRoom, followCreatureTrip, planHold, proposeCreatureTrip, retellCreatureEvents, type CreatureTripState } from '../events'
+import { creatureKept, creatureRoom, followCreatureTrip, planHold, retellCreatureEvents, sendChosenTrip, type CreatureTripState } from '../events'
 import { applyFieldLift, buggyDeckSteps, comerOf, hangs, newFieldLift, stayPut, stepFieldLift, type Comer, type FieldLift } from '../fieldLift'
 import { followGaze, type Gaze } from '../gaze'
 import { footShade, shadeGeometry } from '../groundShade'
 import { asideUntil, heedVehicle } from '../makeWay'
 import { MEET_HERD, memberOf, planWhereabouts, type Whereabouts } from '../meet'
-import type { CreatureMember, CreaturePlan } from '../plan'
-import { creaturePose, creatureStanding, newCreaturePose, type CreaturePose } from '../pose'
+import type { CreatureGroup, CreatureMember, CreaturePlan } from '../plan'
+import { creaturePose, creatureStanding, newCreaturePose, type CreaturePose, type CreatureSeat } from '../pose'
 import { applyCreatureLegs, applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
 import {
   absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState,
   type CreatureShieldState, type ShieldActor,
 } from '../shield'
 import { CreatureShieldVisual } from '../shieldVisual'
-import { VISIT_FAR, VISIT_NEAR, planVisit, visitPlay, visitPose, type CreatureVisit } from '../visit'
+import { VISIT_FAR, VISIT_KEEPS, VISIT_NEAR, VISIT_TRIP, clearsHerd, planTrip, planVisit, visitPlay, visitPose, type CreatureVisit } from '../visit'
 import { FaunaBatch, type ShieldEllipsoid } from './batch'
 import type { DeerLook } from './deer'
 import { GOAT_MEMBERS, goatLedgesOf, goatPlanSteps, highLedgesOf, type GoatBands, type GoatTuning } from './goatHabitat'
@@ -58,6 +58,23 @@ const GOATS = [
 const SHOWS = 1
 /** The kid is the curious one: it walks over to a person who has waited quietly nearby. */
 const CURIOUS = 1
+
+/** On short pauses the kid can still take a few steps and look. Judge the gain after
+ * rounding to the stop the room will send, and leave time to walk back and turn. */
+export function planKidVisit(group: CreatureGroup, home: CreatureSeat, start: number, x: number, z: number, spare: number): CreatureVisit | undefined {
+  const usual = planVisit(group, CURIOUS, home, start, x, z, spare)
+  if (usual) return usual
+  const dx = x - home.x, dz = z - home.z, distance = Math.hypot(dx, dz)
+  if (!(distance > VISIT_NEAR && distance < VISIT_FAR)) return
+  for (const step of [.75, .4]) {
+    const tx = toQuarters(home.x + dx / distance * step) / 4, tz = toQuarters(home.z + dz / distance * step) / 4
+    const left = Math.hypot(x - tx, z - tz)
+    if (distance - left < .3 || left < VISIT_KEEPS) continue
+    const trip = planTrip(group, CURIOUS, home, start, tx, tz, VISIT_TRIP.rest, VISIT_TRIP.least, spare, VISIT_TRIP.gaze)
+    if (trip && clearsHerd(group, trip)) return trip
+  }
+}
+
 /** How far bots keep from one, as from the deer, metres. */
 const BUFFER = 5.4
 /** Level ground, for whoever only asks where on the map one is to be. */
@@ -486,12 +503,13 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
           const gx = standing.x + dx(standing.x, guest.x), gz = standing.z + dx(standing.z, guest.z)
           // Planning searches the ground, so it is not repeated every frame: one visit per stop, and a few seconds
           // before trying again when the ground would not allow one. In a room it plays once the room's record comes back.
-          let planned: boolean
-          if (agreeing) planned = Boolean(proposeCreatureTrip(plan, key, band, index, CREATURE_VISIT, shown, gx, gz, guest.id))
-          else {
-            goat.localVisit = goat.trip = planVisit(group, index, standing, Math.ceil(shown * 2) / 2, gx, gz, spare)
+          const start = Math.ceil(shown * 2) / 2 + (agreeing ? CREATURE_EVENT_LEAD : 0)
+          const time = agreeing ? creatureStanding(plan, band, index, start, standing) - 3 : spare
+          const trip = time > 0 ? planKidVisit(group, standing, start, gx, gz, time) : undefined
+          const planned = trip && agreeing ? sendChosenTrip(agreeing, key, band, CREATURE_VISIT, guest.id, trip) : trip
+          if (!agreeing) {
+            goat.localVisit = goat.trip = planned
             goat.visitor = guest.id
-            planned = Boolean(goat.trip)
           }
           goat.settled = planned ? shown + spare : shown + 4
         }

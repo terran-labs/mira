@@ -706,7 +706,7 @@ export function* interiorVillageSteps(
     yield
     for (const line of signs) c.rod(line, .04, scoredIce)
     yield
-    const meshes: THREE.Mesh[] = [new THREE.Mesh(c.frame.geometry(), timber)]
+    const meshes: THREE.Mesh[] = [new THREE.Mesh(yield* c.frame.geometrySteps(), timber)]
     yield
     meshes.push(new THREE.Mesh(c.wool.geometry(), wool))
     yield

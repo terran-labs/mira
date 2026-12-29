@@ -9,7 +9,9 @@ import { resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
 import { drain, type SliceStep } from '../../core/sliced'
 import type { GlacialResidentsHandle } from '../creatures/glacialFauna'
+import type { ResidentPlans } from '../creatures/glacialFauna/residents'
 import type { WorldFaunaContext, WorldFaunaHandle } from '../creatures/worldFauna'
+import { planAhead, planned } from '../creatures/ahead'
 import { atFire, gatheringWeight } from '../creatures/glacialFauna/yetiLife'
 import { markStaticCurveTree } from '../curve'
 import { dayNow } from '../sky/dayCycle'
@@ -17,9 +19,10 @@ import { hourWhere } from '../sky/hourWhere'
 import { nightAmount, solarCoordinates, sunDirection, type Vec3 } from '../sky/skyMath'
 import { sunAzimuth, sunTilt } from '../sky/skyParams'
 import { holding } from '../creatures/keepsakes'
-import { addFootprints } from './footprints'
+import { addFootprints, footprintSteps } from './footprints'
 import { createCampFire, hearthSteps } from './fire'
 import { fireLight } from './fire/warmth'
+import { SIDE, paintCampSteps } from './contactMap'
 import { createContactShadows } from './contactShadows'
 import { harpStage, type HarpPart } from '../../audio/song/harpStage'
 import { createIceHarp } from './iceHarp'
@@ -29,18 +32,25 @@ import { onWildlifeHorn } from '../creatureSounds'
 import { worldVehicles } from '../people'
 import { hideGathering, showGathering } from './gathering'
 import { createYetiSpeechCue, createYetiSpeechEmitter, yetiGlyph } from './language'
-import { createCampObjects } from './objects'
-import { createCampCelebration } from './celebration'
+import { campObjectSteps, createCampObjects } from './objects'
+import { campCelebrationSteps, createCampCelebration } from './celebration'
 import { createCampAir } from './coldAir'
 import { keystoneCelebrationFor } from '../creatures/celebrations'
-import { caveVillageSteps, type YetiCaveVillageHandle } from './cave'
+import { caveVillageReach, caveVillageSteps, type YetiCaveVillageHandle } from './cave'
 import { findYetiHomeCavern } from '../terrain/caves/yetiHomeCave'
+import { sameValue } from '../terrain/groundTiles'
 import { glacialDeclinationAt } from './sky'
 
 const fireLook = defineParam({
   id: 'fauna.yetiFireLook', label: 'Hearth (1 coals, 2 gold, 3 spiral)', group: 'World: Animals',
   scope: 'client', default: 2, min: 1, max: 3, step: 1,
 })
+/** Metres from the cave's hall within which a village still missing in play is finished at once. */
+const AT_ONCE = 320
+/** Metres past the reach of the village's drawing within which it does not wait for the landing to settle: a driver gets there. */
+const HEAD_START = 130
+/** Frames the village leaves to the caves in all, before it goes on beside them. */
+const LEFT_TO_CAVES = 60
 export type Camp = Pick<WorldFaunaHandle, 'update' | 'dispose'>
 const empty: Camp = { update() {}, dispose() {} }
 
@@ -48,6 +58,31 @@ const empty: Camp = { update() {}, dispose() {} }
 export const HARP_WARMTH = 13
 export function createYetiCamp(ctx: WorldFaunaContext, family?: GlacialResidentsHandle): Camp {
   return drain(yetiCampSteps(ctx, family))
+}
+
+/** The ground round a hearth in the camp's own metres: +Z points out through the opening, the basis its planner uses, so that the stones
+ * and the soles agree, across a tile seam too. */
+const groundAt = ({ sampler }: WorldFaunaContext, { hearth, approach }: NonNullable<ResidentPlans['gathering']>) => (x: number, z: number) => sampler.heightAt(
+  hearth.x + x * approach.z + z * approach.x,
+  hearth.z - x * approach.x + z * approach.z,
+) - hearth.y
+
+/** Every shape of a camp that follows the ground, with its shade and its tracks: most of the work of making one, and none of it is in the world yet. */
+function* campShapeSteps(ctx: WorldFaunaContext, plans: ResidentPlans) {
+  const plan = plans.gathering!, { seed } = plan, mobile = resolvedQualityProfile() === 'mobile', ground = groundAt(ctx, plan)
+  const cycle = keystoneCelebrationFor('glacial-yeti')
+  const stones = yield* hearthSteps({ seed, mobile, ground })
+  const objects = yield* campObjectSteps({ seed, mobile, ground, glyph: yetiGlyph })
+  const festive = yield* campCelebrationSteps({ seed, mobile, ground }, cycle)
+  const { knit, frame, glow } = festive[2] ?? {}, shade = new Uint8Array(SIDE * SIDE)
+  yield* paintCampSteps(shade, [stones[2], ...objects[2], ...[knit, frame, glow].filter(g => !!g)], ground)
+  const tracks = yield* footprintSteps(ctx, plan, plans.yeti?.group?.members ?? [], plans)
+  return { of: [plan, mobile, cycle?.id], stones, objects, cycle, festive, shade, tracks }
+}
+
+/** The shapes of the camp a family is about to have, made while the old one still stands (ahead.ts, #1504). */
+export function* yetiCampAhead(ctx: WorldFaunaContext, plans: ResidentPlans): Generator<SliceStep, void> {
+  if (plans.gathering && plans.yeti) yield* planAhead(ctx, 'yeti camp', () => campShapeSteps(ctx, plans))
 }
 
 /** `createYetiCamp` in pieces. Until its last one there is nothing to take down (#866). */
@@ -60,20 +95,18 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   const { hearth, approach, seed } = plan
   const { size } = data
   const mobile = resolvedQualityProfile() === 'mobile'
-  // Local +Z points out through the opening. Sample in the same basis used by
-  // the planner so the stones and the soles agree, including across a tile seam.
-  const ground = (x: number, z: number) => sampler.heightAt(
-    hearth.x + x * approach.z + z * approach.x,
-    hearth.z - x * approach.x + z * approach.z,
-  ) - hearth.y
-  const stones = yield* hearthSteps({ seed, mobile, ground })
+  const ground = groundAt(ctx, plan), make = () => campShapeSteps(ctx, family.plans)
+  let shapes = yield* planned(ctx, 'yeti camp', make)
+  // A holiday can begin, or the device settle on another quality, between the two.
+  if (!sameValue(shapes.of, [plan, mobile, keystoneCelebrationFor('glacial-yeti')?.id])) shapes = yield* make()
   const homeCavern = findYetiHomeCavern(data)
   const sanctuary = homeCavern?.yetiSanctuary
-  // Only close arrivals need the village under cover. The surface camp can be
-  // visible while the cave is still hundreds of metres away.
-  const nearHall = (x: number, z: number) => sanctuary && Math.hypot(
+  // The village is built under the cover wherever it can be drawn from the landing: its smoke stands over the ridge by day
+  // and its lanterns by night, 850 m off on a computer (#1477). Further off it is built in play, before a driver sees it.
+  const nearHall = (x: number, z: number, within = Math.max(AT_ONCE, caveVillageReach(mobile))) => sanctuary && Math.hypot(
     nearestImage(sanctuary.hearthX, x, size) - x, nearestImage(sanctuary.hearthZ, z, size) - z,
-  ) < 320
+  ) < within
+  let leftToCaves = 0
   const initialEye = game.camera?.position
   const pad = data.layout?.spawns?.[0]
   const refX = initialEye && (initialEye.x !== 0 || initialEye.z !== 0) ? initialEye.x : (pad?.x ?? 0)
@@ -93,14 +126,15 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   const camp = new THREE.Group()
   camp.name = 'Yeti camp'
   camp.rotation.y = Math.atan2(approach.x, approach.z)
-  const objects = createCampObjects({ seed, mobile, ground, glyph: yetiGlyph })
+  const objects = createCampObjects({ seed, mobile, ground, glyph: yetiGlyph, shapes: shapes.objects })
   const surface = drawnGround && { ...drawnGround, hearth, approach, cell: data.cell }
-  const fire = createCampFire({ seed, mobile, ground, worldSize: size, stones, surface })
+  const fire = createCampFire({ seed, mobile, ground, worldSize: size, stones: shapes.stones, surface })
   const celebration = createCampCelebration({
     seed,
     mobile,
     ground,
-    initialCycle: keystoneCelebrationFor('glacial-yeti'),
+    initialCycle: shapes.cycle,
+    shapes: shapes.festive,
     onRebuild: rebuilt => {
       fire.warm(rebuilt, 13)
       markStaticCurveTree(rebuilt)
@@ -108,8 +142,8 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   })
   const shade = createContactShadows(ground, surface, family, game.scene, size)
   let holiday = celebration.stats.activeId
-  const paint = () => shade.rebuild([fire.stones, ...objects.contactGeometry, ...celebration.contactGeometry])
-  paint()
+  const paint = (painted?: Uint8Array) => shade.rebuild([fire.stones, ...objects.contactGeometry, ...celebration.contactGeometry], painted)
+  paint(shapes.shade)
   const air = createCampAir(ground)
   camp.add(objects.root, celebration.root, fire.root, shade.mesh, air.mesh)
   // The back wall sits nearly nine metres away, beyond the ring of seats.
@@ -120,7 +154,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   // Mounting the cave later only changes uniforms, never these materials.
   caveLight?.warm(family.group, 22)
   const prints = addFootprints(camp, ctx, plan, home.group?.members ?? [],
-    game.backend === 'webgpu', fire.warmth, family.plans)
+    game.backend === 'webgpu', fire.warmth, family.plans, shapes.tracks)
   markStaticCurveTree(camp)
   game.scene.add(camp)
   const harpSite = family.plans.harp
@@ -189,10 +223,14 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
       placed = true
     }
     if (caveVillageWork && residentsOn.value > 0) {
-      // Handle a close arrival immediately. Otherwise build one slice per
-      // update in play, then discover hidden surfaces across frames.
-      const close = nearHall(eye.x, eye.z)
-      if (close || (game.worldInView && seconds > 0)) {
+      // Handle a close arrival immediately. Otherwise build one slice per update in play, once the landing has settled and
+      // in frames without cave work (#1477), then discover hidden surfaces across frames.
+      const close = game.worldInView ? nearHall(eye.x, eye.z, AT_ONCE) : nearHall(eye.x, eye.z)
+      const mayBuild = () => {
+        if (game.landingSettled === false && !nearHall(eye.x, eye.z, Math.max(AT_ONCE, caveVillageReach(mobile)) + HEAD_START)) return false
+        return !(leftToCaves < LEFT_TO_CAVES && ctx.cavesAtWork?.() && ++leftToCaves)
+      }
+      if (close || (game.worldInView && seconds > 0 && mayBuild())) {
         const work = caveVillageWork, step = () => later(() => work.next())
         let next = step()
         while (close && !next.done) next = step()

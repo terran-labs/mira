@@ -168,6 +168,7 @@ describe('bot-play room sync (#978)', () => {
       event: () => {},
       syncBotPlayerCount: () => {},
       removeRemote: () => {},
+      leftThroughArch: () => false,
     }
     onMessage.call(fakeLeave, { type: 'leave', id: 3 })
     expect(fake.botPlay.has(3)).toBe(false)

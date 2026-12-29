@@ -186,6 +186,26 @@ describe('the link', () => {
     }
   })
 
+  it('gives a starved first look time to find the animal before using the plain start', async () => {
+    for (const opens of [false, true]) for (const endless of [false, true]) {
+      let now = 0
+      const plain = { ...start, note: 'plain' }
+      const here: LinkWorld = { ...world(() => start, [], opens), terrain: {
+        size: 2048, wrapSize: 2048, meetPlain: () => plain,
+        *meetSteps() {
+          do { now += 4; yield } while (endless)
+          return start
+        },
+      } }
+      const link = readLinkStart(new URLSearchParams('meet=yeti'), () => {}, false, () => now)
+      const look = link.look(here, false)
+      now = 6710 // The first frame arrived after the wall timer expired.
+      expect(link.take(here)).toBe(endless ? plain : start)
+      expect(now - 6710).toBeLessThanOrEqual(500)
+      await look
+    }
+  })
+
   it('never holds the entry cover for longer than its time, however long the search is', async () => {
     let now = 0, asks = 0
     // The first `good` questions are answered at once, the next one never.

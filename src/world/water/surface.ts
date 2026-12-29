@@ -26,7 +26,7 @@ import {
 } from 'three/tsl'
 import { SEA_COMPONENTS as WAVE_COUNT, waterTime, waveScale } from './seaWaves'
 import { rippleField } from './ripples'
-import { worldGravity } from '../../../shared/params'
+import { waterMeniscus, worldGravity } from '../../../shared/params'
 import {
   MAX_SURF_BREAKS, SURF_CELL_FADE_MAX, SURF_CELL_FADE_MIN, SURF_GROUP_K_RATIO, SURF_HARMONIC_ALPHA,
   SURF_HARMONIC_R, SURF_VIS_FADE_MAX, SURF_VIS_FADE_MIN, packSurfUniformFrame,
@@ -57,7 +57,12 @@ import { ABSORB_SPREAD, CLARITY_TENTH, SSS_CREST, SSS_GAIN, SSS_NORMAL_BEND, abs
 import { waterLakeStreaks, waterOpticalLook, weatherCloudShadows } from '../../../shared/previewParams'
 import { cutCockpit } from './vehicleCutout'
 import { songLight } from '../creatures/seaFauna/songRings'
-import { useWaterLighting, WaterLightingModel } from './headlightGlint'
+import { useWaterLighting, WaterLightingModel, type WaterLightingOptions } from './headlightGlint'
+import { flashSwitches } from '../../core/flashSwitches'
+import {
+  LEAN_SOLAR_VARIANCE, LEAN_UNRES_FAR, LEAN_UNRES_NEAR, LEAN_WAVE_COV_SCALE, leanReflectionNormal, leanSunSpecular,
+  rotateWindCov, slopeAaCovariance, windFoamStreakCoord,
+} from './leanGlitter'
 import { daylightAt } from '../sky/terminatorNodes'
 import { caveSkyAccess } from '../terrain/caves/skyAccessNodes'
 export { buildBedTexture, type WaterBed } from './bed'
@@ -489,6 +494,34 @@ const chopLostBase = uniform(chopLostBaseVec).setGroup(renderGroup).onRenderUpda
   return chopLostBaseVec.set(cSum, rSum)
 })
 
+const chopCovLongVec = new THREE.Vector4()
+const chopCovFineVec = new THREE.Vector4()
+/** Precomputed wind-frame 2x2 slope covariance (wAA, wRR, wAR, trace) for long chop and fine ripples (#1431). */
+const chopCovLong = uniform(chopCovLongVec).setGroup(renderGroup).onRenderUpdate(() => {
+  const weights = currentSeaDetailSnapshot().weights
+  let aa = 0, rr = 0, ar = 0, tr = 0
+  for (let i = 0; i < CHOP.length; i++) {
+    if (CHOP[i][0] < RIPPLE_LENGTH) continue
+    const sw = CHOP[i][2] * weights[i]
+    const v = 0.5 * sw * sw
+    const c = Math.cos(CHOP[i][1]), s = Math.sin(CHOP[i][1])
+    aa += v * c * c; rr += v * s * s; ar += v * c * s; tr += v
+  }
+  return chopCovLongVec.set(aa, rr, ar, tr)
+})
+const chopCovFine = uniform(chopCovFineVec).setGroup(renderGroup).onRenderUpdate(() => {
+  const weights = currentSeaDetailSnapshot().weights
+  let aa = 0, rr = 0, ar = 0, tr = 0
+  for (let i = 0; i < CHOP.length; i++) {
+    if (CHOP[i][0] >= RIPPLE_LENGTH) continue
+    const sw = CHOP[i][2] * weights[i]
+    const v = 0.5 * sw * sw
+    const c = Math.cos(CHOP[i][1]), s = Math.sin(CHOP[i][1])
+    aa += v * c * c; rr += v * s * s; ar += v * c * s; tr += v
+  }
+  return chopCovFineVec.set(aa, rr, ar, tr)
+})
+
 /** Share of a cloud shadow's shade the water's body colour takes (its sun glint takes all of it). */
 export const WATER_BODY_SUN = 0.5
 
@@ -758,6 +791,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   // Keep separate bindings but identical shader text for the sea and its rivers.
   // The uniform below limits the song to the ocean.
   const mode = variant === 'singing-sea' ? 'sea' : variant === 'singing-river' ? 'river' : variant
+  const leanOn = !flashSwitches.waterLean0
   // The level, waves and shoaling are one body's, the same for every mesh and pass that draws
   // it, and update() writes them once a frame. In the shared render group they are uploaded once
   // per pass; in the default per-object group every water mesh re-uploaded its own copy of the
@@ -805,8 +839,6 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.08, metalness: 0, side: THREE.DoubleSide })
   waterSurfaceMaterials.add(material)
   configureWaterBlending(material)
-  // Headlights glint on the surface and never light it as a patch (headlightGlint.ts).
-  useWaterLighting(material)
   const p = positionWorld
   const bedMap = texture(NO_BED)
   const glacialGravel = alpineAscentLake && (mode === 'sea' || calmLake) ? uniform(0).setGroup(renderGroup) : null
@@ -927,6 +959,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   const shoalHere = shoalNode(depth).toVar()
 
   const glitter = uniform(waterGlitter.value).setGroup(renderGroup).onRenderUpdate(() => waterGlitter.value)
+  const meniscus = uniform(0).setGroup(renderGroup).onRenderUpdate(() => waterMeniscus.value)
   const rippleStrength = uniform(waterRipple.value).setGroup(renderGroup).onRenderUpdate(() => waterRipple.value)
   const altBreakup = uniform(waterAltitudeBreakup.value).setGroup(renderGroup).onRenderUpdate(() => waterAltitudeBreakup.value)
   const underTirCos = uniform(Math.cos((waterUnderTirAngle.value * Math.PI) / 180)).setGroup(renderGroup).onRenderUpdate(() => Math.cos((waterUnderTirAngle.value * Math.PI) / 180))
@@ -1097,6 +1130,10 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   const footprintSq = max(pDx.dot(pDx), pDy.dot(pDy)).max(1e-8).toVar()
   const invFootprint = inverseSqrt(footprintSq).toVar()
   const footprint = footprintSq.mul(invFootprint).toVar()
+  // Evaluate fwidth outside the divergent receiver branches. A near edge catches a
+  // few centimetres of light. A distant one fades instead of thickening indefinitely.
+  const contactPixel = abs(pDx).add(abs(pDy)).toVar()
+  const contactSpan = max(contactPixel.x, contactPixel.y).toVar()
   const fpGone = footprint.mul(FOOTPRINT_GONE).toVar()
   const invFpSpan = invFootprint.mul(1 / (FOOTPRINT_WHOLE - FOOTPRINT_GONE)).toVar()
   const resolved = (length: THREE.Node<'float'> | number) => hermite(typeof length === 'number' ? float(length) : length, fpGone, invFpSpan)
@@ -1105,6 +1142,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   let sz: Sum = float(0)
   let crest: Sum = float(0)
   let crestFar: Sum = float(0)
+  let cov: Sum = vec3(0, 0, 0)
   const camAlt = max(cameraPosition.y.sub(level), float(0))
   // Rivers keep their own running texture: uBreaks is 0 on rivers so farBreak == 0 skips farNoise and bands.
   const farBreak = max(hermite(camAlt, BREAK_HEIGHT[0], 1 / (BREAK_HEIGHT[1] - BREAK_HEIGHT[0])), hermite(dist, BREAK_DISTANCE[0], 1 / (BREAK_DISTANCE[1] - BREAK_DISTANCE[0]))).mul(altBreakup.min(2)).mul(uBreaks).toVar()
@@ -1161,6 +1199,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
     const swellWarpArr = array(SWELL_WARP.map(([a, b]) => vec2(a, b))).toConst() as N
     const swellSum = Fn(() => {
       const acc = vec4(0, 0, 0, 0).toVar() as N
+      const accCov = vec3(0, 0, 0).toVar() as N
       if (!still) If(anySwell.greaterThan(0.0001), () => {
         const shadeDistFade = invHermite(dist, 150, 1 / 750).toVar()
         const aboveWater = select(faceDirection.greaterThan(0), float(1), float(0)).toVar()
@@ -1208,30 +1247,44 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
               out.assign(vec4(sxW, szW, csW, dl))
             })
             return out
-          })()
+          })().toVar() as N
           acc.addAssign(slot)
+          const dl = slot.w
+          If(dl.greaterThan(1e-7), () => {
+            const nxW = u.x.mul(wMeta.w).toConst()
+            const nzW = u.y.mul(wMeta.w).toConst()
+            accCov.addAssign(vec3(nxW.mul(nxW), nzW.mul(nzW), nxW.mul(nzW)).mul(dl))
+          })
         })
       })
-      return acc
-    })().toVar()
-    sx = swellSum.x
-    sz = swellSum.y
-    crest = swellSum.z
-    lost = swellSum.w
+      return mat3(vec3(acc.x, acc.y, acc.z), vec3(acc.w, 0, 0), accCov)
+    })().toVar() as N
+    sx = swellSum.element(0).x
+    sz = swellSum.element(0).y
+    crest = swellSum.element(0).z
+    lost = swellSum.element(1).x
+    const swellCov = swellSum.element(2)
     {
       // The far sea's shape: three bands of noise, each the slope along its own travel and a lesser
       // one along its crests, turned back from its frame into the world's. Skipped on rivers (farBreak == 0).
       const bands = Fn(() => {
-        const out = vec4(0, 0, 0, 0).toVar()
+        const slopeX = float(0).toVar(), slopeZ = float(0).toVar(), gone = float(0).toVar(), high = float(0).toVar()
+        const bCov = vec3(0, 0, 0).toVar()
         const fb = farBreak.min(1.2).toVar()
         If(fb.greaterThan(0.001), () => {
-          const slopeX = float(0).toVar(), slopeZ = float(0).toVar(), gone = float(0).toVar(), high = float(0).toVar()
+          const addBandCov = (b: number, g: THREE.Node<'float'>) => {
+            const d = bandDir[b]
+            const dx2 = d.x.mul(d.x), dy2 = d.y.mul(d.y), dxy = d.x.mul(d.y)
+            bCov.addAssign(vec3(dx2.mul(0.8).add(dy2.mul(0.2)), dy2.mul(0.8).add(dx2.mul(0.2)), dxy.mul(0.6)).mul(g))
+          }
           const put = (b: number, along: THREE.Node<'float'>, across: THREE.Node<'float'>, w: THREE.Node<'float'>) => {
             const sl = fb.mul(OCEAN_BANDS[b][2]).mul(uStillScale).toVar()
             const d = bandDir[b], a = along.mul(sl).mul(w).toVar(), c = across.mul(sl).mul(w).mul(1 / BAND_STRETCH).toVar()
             slopeX.addAssign(a.mul(d.x).sub(c.mul(d.y)))
             slopeZ.addAssign(a.mul(d.y).add(c.mul(d.x)))
-            gone.addAssign(sl.mul(sl).mul(0.5).mul(float(1).sub(w.mul(w))))
+            const g = sl.mul(sl).mul(0.5).mul(float(1).sub(w.mul(w))).toVar()
+            gone.addAssign(g)
+            addBandCov(b, g)
           }
           const w1 = bandW1, w2 = bandW2, w3 = bandW3
           put(1, wMid, wMidB, w2)
@@ -1245,25 +1298,30 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
             high.addAssign(n.mul(w1))
           }).Else(() => {
             const sl = fb.mul(OCEAN_BANDS[0][2]).mul(uStillScale)
-            gone.addAssign(sl.mul(sl).mul(0.5))
+            const g = sl.mul(sl).mul(0.5).toVar()
+            gone.addAssign(g)
+            addBandCov(0, g)
           })
           // A little of the two finer bands' height for the crest colour: far sunlit crests with no stripes.
-          out.assign(vec4(slopeX, slopeZ, gone, high.add(wMid.mul(w2)).mul(fb).mul(0.12)))
+          high.assign(high.add(wMid.mul(w2)).mul(fb).mul(0.12))
         })
-        return out
-      })().toVar()
-      sx = sx.add(bands.x)
-      sz = sz.add(bands.y)
-      lost = lost.add(bands.z)
-      crestFar = bands.w
+        return mat3(vec3(slopeX, slopeZ, gone), vec3(high, 0, 0), bCov)
+      })().toVar() as N
+      sx = sx.add(bands.element(0).x)
+      sz = sz.add(bands.element(0).y)
+      lost = lost.add(bands.element(0).z)
+      crestFar = bands.element(1).x
+      cov = swellCov.add(bands.element(2))
     }
     // No steepening with distance: the old far-field boost (up to 2.6 times) printed the
     // swell's interference lattice to the horizon. The far sea reads by its sheen instead.
     // Nor does wind raise a swell on a running stream: its slopes banded the water with the hillside (#816).
     const calmSwell = select(churn.lessThan(-0.5), float(0.08), mix(float(1), settle, waterModeU.y))
-    sx = sx.mul(shoalHere).mul(calmSwell)
-    sz = sz.mul(shoalHere).mul(calmSwell)
+    const swellScale = shoalHere.mul(calmSwell).toVar()
+    sx = sx.mul(swellScale)
+    sz = sz.mul(swellScale)
     crest = crest.mul(calmSwell)
+    cov = cov.mul(swellScale.mul(swellScale))
   }
 
   const surfFrag = Fn(() => {
@@ -1339,6 +1397,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   // The sea and still water: chop and fine ripples driven by the room's shared wind and clock.
   const windDetailData = Fn(() => {
       const nx = float(0).toVar(), cx = float(0).toVar(), cz = float(0).toVar(), lostDetail = float(0).toVar()
+      const wAA = float(0).toVar(), wRR = float(0).toVar(), wAR = float(0).toVar(), noiseVar = float(0).toVar()
       const lakeRipples = canopyBed ? vec2(0).toVar() : null
       const where = detailOn.greaterThan(0.5).and(uIsRiver.not().or(settle.greaterThan(0.001)))
       If(where, () => {
@@ -1368,7 +1427,9 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
           const facet = mix(float(1), mix(float(0.45), float(1), glitter), hermite(dist, 30, 1 / 120)).toVar()
           const add = (gx: THREE.Node<'float'>, gz: THREE.Node<'float'>, length: number, slope: THREE.Node<'float'>, keep: THREE.Node<'float'>) => {
             const sl = slope.toVar(), kp = keep.toVar()
-            lostDetail.addAssign(sl.mul(sl).mul(0.5).mul(float(1).sub(kp.mul(kp))))
+            const nv = sl.mul(sl).mul(0.5).mul(float(1).sub(kp.mul(kp))).toVar()
+            lostDetail.addAssign(nv)
+            noiseVar.addAssign(nv)
             cx.addAssign(gx.mul(sl).mul(kp))
             cz.addAssign(gz.mul(sl).mul(kp))
           }
@@ -1384,8 +1445,9 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
             const slope = chopShare.mul(cp.x).mul(weight)
             const keep = resolved(cg.x).mul(facet).mul(chopKeep)
             const warp = n1.mul(cp.y).add(n2.mul(cp.z)).add(pushLo.mul(cp.w)).add(pushMid.mul((chopWarpMidVec as N).element(i)))
-            const r = callChopSlot(along, across, cg.y, cg.z, cg.w, phase, slope, keep, warp)
+            const r = callChopSlot(along, across, cg.y, cg.z, cg.w, phase, slope, keep, warp).toVar()
             cAlong.addAssign(r.x); cAcross.addAssign(r.y); lostDetail.addAssign(r.z)
+            wAA.addAssign(r.z.mul(cg.z).mul(cg.z)); wRR.addAssign(r.z.mul(cg.w).mul(cg.w)); wAR.addAssign(r.z.mul(cg.z).mul(cg.w))
           })
           if (longCount >= 0) {
             // CHOP is sorted descending by wavelength: if the longest fine ripple is out of range or
@@ -1404,9 +1466,9 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
                 const slope = rippleShare.mul(cp.x).mul(weight)
                 const keep = resolved(cg.x).mul(facet).mul(rippleSeen.mul(rippleResolved(cg.x)))
                 const warp = n1.mul(cp.y).add(n2.mul(cp.z)).add(n3.mul(cp.w))
-                const slot = callChopSlot(along, across, cg.y, cg.z, cg.w, phase, slope, keep, warp)
-                const r = fineSlope ? slot.toVar() : slot
+                const r = callChopSlot(along, across, cg.y, cg.z, cg.w, phase, slope, keep, warp).toVar()
                 cAlong.addAssign(r.x); cAcross.addAssign(r.y); lostDetail.addAssign(r.z)
+                wAA.addAssign(r.z.mul(cg.z).mul(cg.z)); wRR.addAssign(r.z.mul(cg.w).mul(cg.w)); wAR.addAssign(r.z.mul(cg.z).mul(cg.w))
                 if (fineSlope) fineSlope.addAssign(r.xy)
               })
               if (lakeRipples && fineSlope) {
@@ -1416,7 +1478,9 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
                 ))
               }
             }).Else(() => {
-              lostDetail.addAssign(rippleShare.mul(rippleShare).mul(chopLostBase.y))
+              const rs2 = rippleShare.mul(rippleShare).toVar()
+              lostDetail.addAssign(rs2.mul(chopCovFine.w))
+              wAA.addAssign(rs2.mul(chopCovFine.x)); wRR.addAssign(rs2.mul(chopCovFine.y)); wAR.addAssign(rs2.mul(chopCovFine.z))
             })
           }
           cx.assign(cAlong.mul(seaWindDir.x).sub(cAcross.mul(seaWindDir.y)))
@@ -1424,21 +1488,29 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
           // A little noise in the slope near the camera, scaled down cleanly in calm air.
           add(n1, n2, 3, near.mul(SLOPE_NOISE).mul(chop.min(1)).mul(uStillScale).mul(calmChop), resolved(3))
         }).Else(() => {
-          lostDetail.addAssign(chopShare.mul(chopShare).mul(chopLostBase.x).add(rippleShare.mul(rippleShare).mul(chopLostBase.y)))
+          const cs2 = chopShare.mul(chopShare).toVar()
+          const rs2 = rippleShare.mul(rippleShare).toVar()
+          lostDetail.addAssign(cs2.mul(chopCovLong.w).add(rs2.mul(chopCovFine.w)))
+          wAA.addAssign(cs2.mul(chopCovLong.x).add(rs2.mul(chopCovFine.x)))
+          wRR.addAssign(cs2.mul(chopCovLong.y).add(rs2.mul(chopCovFine.y)))
+          wAR.addAssign(cs2.mul(chopCovLong.z).add(rs2.mul(chopCovFine.z)))
           const noiseSlope = near.mul(SLOPE_NOISE).mul(chop.min(1)).mul(uStillScale).mul(calmChop).toVar()
-          lostDetail.addAssign(noiseSlope.mul(noiseSlope).mul(0.5))
+          const nv = noiseSlope.mul(noiseSlope).mul(0.5).toVar()
+          lostDetail.addAssign(nv)
+          noiseVar.addAssign(nv)
         })
       })
-      // Sierra carries the short slope alongside the existing result. Both consumers
-      // depend on the same evaluation of the wind field.
-      return lakeRipples ? mat3(vec3(cx, cz, lostDetail), vec3(nx, lakeRipples), vec3(0)) : vec4(cx, cz, lostDetail, nx)
+      const wCov = rotateWindCov(wAA, wRR, wAR, seaWindDir.x, seaWindDir.y).add(vec3(noiseVar.mul(0.5), noiseVar.mul(0.5), 0))
+      // Column 0: (cx, cz, lostDetail), column 1: (nx, lakeRipples), column 2: world 2x2 slope covariance.
+      return mat3(vec3(cx, cz, lostDetail), lakeRipples ? vec3(nx, lakeRipples) : vec3(nx, 0, 0), wCov)
     })().toVar() as N
-  const windDetail = canopyBed ? vec4(windDetailData.element(0), windDetailData.element(1).x) : windDetailData
+  const windDetail = vec4(windDetailData.element(0), windDetailData.element(1).x)
   const lakeRipples = canopyBed ? windDetailData.element(1).yz : null
   const detailShare = mix(float(1), settle, waterModeU.y)
   lost = lost.add(windDetail.z.mul(detailShare))
   sx = sx.add(windDetail.x.mul(detailShare))
   sz = sz.add(windDetail.y.mul(detailShare))
+  cov = cov.add(windDetailData.element(2).mul(detailShare))
   const riverSlope = Fn(() => {
     const out = vec4(0, 0, 0, windDetail.w).toVar()
     If(uIsRiver, () => {
@@ -1475,6 +1547,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   sx = sx.add(riverSlope.x)
   sz = sz.add(riverSlope.y)
   lost = lost.add(riverSlope.z)
+  cov = cov.add(vec3(riverSlope.z.mul(0.5), riverSlope.z.mul(0.5), 0))
   const rx: Sum = riverSlope.w
   // The simulated ripples round the camera (water.ripples): vehicle wakes and splashes. Zero
   // outside their window and while they are off. Seen in the lighting, on still water too.
@@ -1489,6 +1562,8 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   // shading, underside Snell window, sun-path glint, and specular anti-aliasing.
   sx = sx.toVar()
   sz = sz.toVar()
+  // Screen-space anisotropic slope AA covariance (#1431), evaluated in uniform top-level flow.
+  const slopeAaCov = slopeAaCovariance(sx, sz).toVar()
   const slopeSq = sx.mul(sx).add(sz.mul(sz)).toVar()
   const toEye = toCam.mul(invDist)
   const current = waterModeU.y.mul(float(1).sub(settle)).mul(smoothstep(0.08, 0.58, steep)).toVar()
@@ -1546,8 +1621,27 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   const lakeNormal = calm ? calm.reflectionNormal(upNormal, depth, lakeGust, reflectionRipples.add(capillary)) : upNormal
   const skySlope = (lakeRipples ? upNormal.xz.sub(reflectionRipples.mul(upNormal.y)) : upNormal.xz).sub(capillary.mul(upNormal.y))
   const surfaceNormal = select(faceDirection.greaterThan(0), vec3(skySlope.x, upNormal.y, skySlope.y).normalize(), upNormal)
+  // Phase 1A+1B (#1431): calibrated Cox-Munk slope covariance + visible-facet grazing reflection tilt.
+  // Bypass tilt on calm Alpine lakes so traced shore and SSR silhouettes stay aligned to banks.
+  const unresFloor = float(LEAN_UNRES_NEAR).add(smoothstep(30, 500, dist).mul(LEAN_UNRES_FAR))
+    .mul(calm ? float(0.25).add(lakeGust.mul(0.75)) : float(0.35).add(seaWindStrength.mul(0.65))).toVar()
+  const waveCov = cov.mul(LEAN_WAVE_COV_SCALE).add(slopeAaCov).add(vec3(unresFloor, unresFloor, 0)).toVar()
+  const reflectTiltStrength = (!leanOn || calm) ? float(0) : detailShare.mul(select(faceDirection.greaterThan(0), float(1), float(0)))
+  const tiltedNormal = (!leanOn || calm) ? surfaceNormal : leanReflectionNormal(surfaceNormal, toEye, waveCov, reflectTiltStrength).toVar()
+  // Decouple tilted reflection direction from grazing Fresnel (matching Noniv/web-ocean nV vs nF):
+  // tilting material.normalNode lifts the sky reflection ray cleanly above the horizon, while
+  // fresnelComp restores the exact un-tilted dielectric Fresnel reflectance on indirectSpecular.
+  const fresnelComp = Fn(() => {
+    const nvU = surfaceNormal.dot(toEye).clamp(0.002, 1)
+    const nvT = tiltedNormal.dot(toEye).clamp(0.002, 1)
+    const fu1 = float(1).sub(nvU), fu2 = fu1.mul(fu1)
+    const ft1 = float(1).sub(nvT), ft2 = ft1.mul(ft1)
+    const frU = float(0.04).add(fu2.mul(fu2).mul(fu1).mul(0.96))
+    const frT = float(0.04).add(ft2.mul(ft2).mul(ft1).mul(0.96))
+    return frU.div(max(frT, float(0.04))).clamp(1, 1.85)
+  })()
   // cameraViewMatrix is orthonormal, so the view-space normal needs no further normalization.
-  material.normalNode = cameraViewMatrix.mul(vec4(surfaceNormal.mul(faceDirection), 0)).xyz
+  material.normalNode = cameraViewMatrix.mul(vec4(tiltedNormal.mul(faceDirection), 0)).xyz
   const opticalGrazing = clearLook ? clearLook.grazing(grazingHere, upNormal, toEye) : grazingHere
   // The water's own colour by the length of water along the sight line (#731), not the depth below.
   const path = sightPath(depth, grazingHere).toVar()
@@ -1656,7 +1750,12 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
         If(faceDirection.greaterThan(0).and(mayCapHere), () => {
           const rough = hermite(ampTotal.mul(2), 0.45, 1 / 1.55).mul(windCap)
           const steepness = slopeSq.sqrt()
-          const capBreakup = hermite(breakup, capParams.z, capParams.w)
+          const capBreakup = hermite(breakup, capParams.z, capParams.w).toVar()
+          if (!calm && leanOn) {
+            // Phase 1C (#1431): elongate open-sea wind whitecaps into downwind Langmuir streaks.
+            const streakN = waterNoise3DFn(windFoamStreakCoord(p.xz, vec2(seaWindDir.x, seaWindDir.y), seaSeedOffset, seaDrift.mul(0.35))).mul(0.5).add(0.5).clamp(0, 1)
+            capBreakup.mulAssign(float(0.45).add(streakN.mul(0.75)))
+          }
           const gustBoost = float(0.6).add(gustBandsAt(p.xz).mul(0.4))
           sFoam.assign(max(sFoam, capCrest.mul(max(rough, hermite(steepness, 0.11, 1 / 0.11).mul(windCap))).mul(capBreakup).mul(gustBoost).mul(visual.min(1.2))))
         })
@@ -1688,7 +1787,8 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
     // whitecap reduction would apply a second attenuation to even a hull wake.
     if (foamInGraph && localFoam) {
       const lace = () => waterNoise3DFn(vec3(p.x.mul(4.2), p.z.mul(4.2), time.mul(.62)))
-      outFoam.assign(max(outFoam, localFoam.foam(p.xz, lace).mul(shoreFoam.min(1).sqrt())))
+      const streak = (!leanOn || calm) ? undefined : () => waterNoise3DFn(windFoamStreakCoord(p.xz, vec2(seaWindDir.x, seaWindDir.y), seaSeedOffset, seaDrift.mul(0.4)))
+      outFoam.assign(max(outFoam, localFoam.foam(p.xz, lace, streak).mul(shoreFoam.min(1).sqrt())))
     }
     return vec4(outClear, outFoam, outRiverFade, outMargin)
   })().toVar()
@@ -1697,6 +1797,21 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   const riverFade: THREE.Node<'float'> = shoreFoamState.z
   // A running stream, 0 at sea, in a lake and where a river has settled into one.
   const running: THREE.Node<'float'> = waterModeU.y.mul(settle.oneMinus())
+  // Follow a row of constant downstream distance across the ribbon.
+  // A waterfall can be vertical along the current and level across it.
+  const rolled = calm ? Fn(() => {
+    const across = dFdx(p).mul(dFdy(riverUv.y)).sub(dFdy(p).mul(dFdx(riverUv.y)))
+    const tilt = across.y.abs().mul(inverseSqrt(across.dot(across).max(1e-20)))
+    const side = smoothstep(0.436, 0.8, tilt)
+    const facing = lakeNormal.dot(toEye)
+    const up = lakeNormal.y.mul(facing).mul(2).sub(toEye.y)
+    const mirror = smoothstep(0, 0.2, facing).mul(smoothstep(-0.12, 0.2, up))
+    // At grazing angles the valley trace persists over the top of the
+    // shoulder, even where the lip has rolled back towards horizontal.
+    const shoulder = smoothstep(0.02, 0.08, tilt.max(steep))
+    const grazing = smoothstep(0.045, 0.105, toEye.y).oneMinus()
+    return running.mul(side.mul(mirror.oneMinus()).max(shoulder.mul(grazing)))
+  })().toVar() : null
   const negInvClarity1 = uniform(-CLARITY_TENTH / Math.max(1e-4, waterClarity.value))
     .setGroup(renderGroup)
     .onRenderUpdate(() => -CLARITY_TENTH / Math.max(1e-4, waterClarity.value))
@@ -1792,6 +1907,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
     // faceDirection branch so colorNode, opacityNode, normalNode, roughnessNode, emissiveNode,
     // water fog, and refractThrough reuse ONE evaluation instead of re-emitting them in every If().
     const anchor = near
+      .add(contactSpan)
       .add(toShore)
       .add(fpGone)
       .add(invFpSpan)
@@ -1802,6 +1918,9 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
       .add(swellKeep)
       .add(chopKeep)
       .add(upNormal.x)
+      .add(slopeAaCov.x)
+      .add(waveCov.x)
+      .add(tiltedNormal.x)
       .add(surfFrag.x)
       .add(surfFrag.z)
       .add(surfFrag.w)
@@ -1824,10 +1943,10 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
     If(faceDirection.greaterThan(0), () => { out.assign(vec3(above).mul(landLit.oneMinus().mul(LAND_SHADE_SEA - 1).add(1)).mul(float(1).sub(float(1).sub(waterCloudLit).mul(WATER_BODY_SUN)))) })
     return out
   })()
-  // Anisotropic grazing low-sun specular glitter column plus distant micro-facets kept alive toward the horizon.
-  // Compute the narrow cross-axis alignment first so >90% of ocean pixels outside the glitter column
-  // (and 100% at night) skip both 3D Simplex noises and high-exponent specular math.
-  const sunPathGlow = Fn((_: unknown[], builder: N) => {
+  // Legacy sun-path glow: compiled only when `?waterLean=0` selects pre-LEAN fallback.
+  // When LEAN is active (default), sun specular is unified inside WaterLightingModel.direct()
+  // with zero double-counting and zero 3D Simplex noise calls (`gWave1`, `gWave2`).
+  const sunPathGlow = leanOn ? vec3(0) : Fn((_: unknown[], builder: N) => {
     const out = vec3(0).toVar()
     // sunDir is already unit-length on CPU; also skip underwater back-face pixels completely.
     If(faceDirection.greaterThan(0).and(sunDir.y.greaterThan(0.001)).and(sunPathStrength.greaterThan(0.001)).and(glitter.greaterThan(0.001)), () => {
@@ -1913,7 +2032,72 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   const glint = calm ? sunPathGlow.mul(calm.glint(depth, lakeGust)) : clearLook ? sunPathGlow.mul(clearLook.glint) : sunPathGlow
   // Light scattered inside aerated water persists on the shaded side of the ravine.
   const sprayLight = aerationLight(foam, current, liquidDaylightNode)
-  const aboveLight = glint.add(crestLight).add(sprayLight)
+  const contactLight = (gap: THREE.Node<'float'>) => {
+    // A narrow bright reflection just inside the wet edge with a wider
+    // shoulder on its water side. Keep both resolved on a grazing sight line.
+    const reflected = vec3(0).toVar()
+    If(gap.greaterThan(0).and(gap.lessThan(.20)).and(contactSpan.lessThan(.20)), () => {
+      // Local wavelets bend the lip and break the bright line into glints.
+      // Evaluate the extra noise only within reach of the contact band.
+      const wave = waterNoise3DFn(vec3(p.xz.mul(5.2), time.mul(.82))).toVar()
+      const width = contactSpan.clamp(.018, .046).mul(wave.mul(.27).add(1))
+      const d = gap.div(width).toVar()
+      const lip = smoothstep(.08, .85, d).mul(smoothstep(.85, 1.85, d).oneMinus())
+      const shoulder = smoothstep(.3, 1, d).mul(smoothstep(1, 3.4, d).oneMinus())
+      const fade = smoothstep(.06, .20, contactSpan).oneMinus()
+      const sparkle = upNormal.dot(toEye).abs().oneMinus().clamp(0, 1)
+      const day: THREE.Node<'float'> = daylightAt(p, float(1))
+      const glints = smoothstep(-.35, .42, wave).mul(.98).add(.25)
+      const band = lip.mul(glints).add(shoulder.mul(.14))
+      const gain = band.mul(fade).mul(meniscus).mul(sparkle.mul(.86).add(.57))
+      reflected.assign(sunLightCol.mul(gain).mul(landLit).mul(waterCloudLit).mul(day))
+    })
+    return reflected
+  }
+  const bankLight = Fn(() => {
+    const light = vec3(0).toVar()
+    If(meniscus.greaterThan(0).and(waterSceneCopy.lessThan(.5)), () => {
+      light.assign(contactLight(toShore))
+    })
+    return light
+  })()
+  const aboveLight = glint.add(crestLight).add(sprayLight).add(bankLight)
+  // Phase 1A (#1431): unified analytical LEAN directional-sun specular injected into
+  // WaterLightingModel.direct() so directional sun specular is never double-counted with GGX.
+  const leanSunSpec = Fn(() => {
+    const out = vec3(0).toVar()
+    If(faceDirection.greaterThan(0).and(sunDir.y.greaterThan(0.001)), () => {
+      const glitterSoft = float(1).sub(glitter).mul(0.035)
+      const foamVar = foam.mul(foam).mul(0.12)
+      const extraFloor = float(LEAN_SOLAR_VARIANCE).add(glitterSoft).add(foamVar).toConst()
+      const finalCov = waveCov.add(vec3(extraFloor, extraFloor, 0)).toVar()
+      if (glacialGravel) {
+        If(glacialGravel.greaterThan(0.5), () => {
+          const rCeil = calmLakeOptics.roughnessCeiling(lakeGust).toConst()
+          const aCeil = rCeil.mul(rCeil)
+          const maxTrace = max(aCeil.mul(aCeil).mul(2), float(0.0002))
+          const tr = max(finalCov.x.add(finalCov.y), float(1e-6))
+          finalCov.mulAssign(min(float(1), maxTrace.div(tr)))
+        })
+      }
+      const depthMask = mix(riverFade, shoreClear, waterModeU.x)
+      const foamMask = float(1).sub(float(foam).mul(0.85)).max(0)
+      const sunGain = mix(float(0.25), float(1), sunPathStrength.clamp(0, 1)).mul(max(sunPathStrength, float(1)))
+      const lakeMod = float(calm ? calm.glint(depth, lakeGust) : clearLook ? clearLook.glint : 1)
+      const mask = foamMask.mul(depthMask).mul(sunGain).mul(lakeMod).mul(float(landLit).mul(float(landLit))).mul(float(waterCloudLit))
+      const glintNormal = calm ? lakeNormal : surfaceNormal
+      const glintSlope = vec2(glintNormal.x.negate(), glintNormal.z.negate()).div(max(glintNormal.y, float(0.05)))
+      out.assign(leanSunSpecular({
+        viewDir: toEye, sunDir, slope: glintSlope, cov: finalCov,
+        sunCol: sunLightCol, mask, sunMax: sunPathParams.z, invSunMax: sunPathParams.w,
+      }).mul(caveSkyAccess(positionWorld)))
+    })
+    return out
+  })()
+  const lightingOptions: WaterLightingOptions = leanOn
+    ? { leanSunSpec, fresnelComp: calm ? undefined : fresnelComp }
+    : {}
+  useWaterLighting(material, lightingOptions)
   if (calm && glacialGravel) {
     const cosine = lakeNormal.dot(toEye).clamp(0, 1).toVar()
     const ray = lakeNormal.mul(cosine.mul(2)).sub(toEye).toVar()
@@ -1927,10 +2111,13 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
     const strength = uniform(waterReflection.value).setGroup(renderGroup).onRenderUpdate(() => waterReflection.value)
     const fresnel = calm.fresnel(cosine, depth, float(1))
     const gain = strength.mul(fresnel).mul(float(1).sub(foamOpacity)).mul(daylightAt(p, float(1)))
-    const landReflection = land.rgb.mul(gain).mul(caveSkyAccess(positionWorld))
+    // Even falling water rolls sideways. Keep the sky glints on that sheet,
+    // but a mirror tipped over the bank cannot reflect the opposite shore.
+    const landReflection = land.rgb.mul(gain).mul(caveSkyAccess(positionWorld)).mul(rolled!.oneMinus())
     // Mask the reflected sky in the lighting model. Using material AO here also
     // darkens indirect diffuse across the lake wherever the terrain trace hits.
     material.setupLightingModel = () => new class extends WaterLightingModel {
+      constructor() { super(lightingOptions) }
       override indirect(builder: THREE.NodeBuilder): void {
         super.indirect(builder)
         const { indirectSpecular } = (builder.context as { reflectedLight: { indirectSpecular: N } }).reflectedLight
@@ -1949,7 +2136,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   {
     const ssrOn = uniform(0).setGroup(renderGroup).onRenderUpdate(() => (Number(waterSsr.value) > 0.5 ? 1 : 0))
     const ssrStrength = uniform(waterReflection.value).setGroup(renderGroup).onRenderUpdate(() => waterReflection.value)
-    const reflectNormal = calm ? lakeNormal : surfaceNormal
+    const reflectNormal = calm ? lakeNormal : tiltedNormal
     const copies = sceneCopyNodes()
     const baseModel = material.setupLightingModel
     material.setupLightingModel = function withScreenReflections(this: unknown, builder: THREE.NodeBuilder) {
@@ -2070,7 +2257,12 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
     return out
   })
   // A fall is a thin sheet, however long the sight line down it: its lip is not deep water.
-  const sheet = (distance: N): N => calm ? distance : distance.min(mix(float(1e4), float(0.5), current))
+  const sheet = (distance: N): N => rolled
+    ? mix(distance, distance.min(0.5), rolled)
+    : distance.min(mix(float(1e4), float(0.5), current))
+  // A fading reflection gives its share back to the existing receiver.
+  // Keep the same absolute cosine at sea and on level water.
+  const throughAngle = rolled ? abs(opticalGrazing).max(rolled) : opticalGrazing
   // What a receiver marked in part is hidden by: a share of the cover, not of the metres, because water darkens so fast
   // with its depth that half the metres hide nearly all.
   const hiding = (distance: N, marked: N | undefined, cover: (metres: N) => N): N => least && marked
@@ -2078,7 +2270,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
     : cover(distance)
   refractThrough(material, { x: sx.add(undersideRipple.x), z: sz.add(undersideRipple.y) }, depth, {
     marked: least !== undefined,
-    opacity: (distance, marked) => hiding(distance, marked, metres => callWaterOpacity(float(0), foamOpacity, sheet(metres), extinction, opticalGrazing)),
+    opacity: (distance, marked) => hiding(distance, marked, metres => callWaterOpacity(float(0), foamOpacity, sheet(metres), extinction, throughAngle)),
     // What `least` hides it hides evenly: the light loses its colours to the water it really came through. By the
     // taken depth a pale shelf went through a glowing violet blue before it was gone.
     absorb: distance => absorbExtra(sheet(distance)),
@@ -2098,7 +2290,13 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
       const lip = fpGone.mul(0.25).max(0.012)
       const curl = float(1).sub(smoothstep(0, lip, under.sub(lip).abs())).mul(smoothstep(-0.3, 0.4, riverSlope.w))
       // Off Alpine the mirror is rough, which would spread the sun's glint into pale petals: keep it under the sky's.
-      return mirrored.add(glint).min(calm ? 1.5 : 0.16).mul(opacity.oneMinus()).add(vec3(0.06, 0.07, 0.075).mul(curl).mul(liquidDaylightNode)).mul(running)
+      const sheen = mirrored.add(glint).min(calm ? 1.5 : 0.16).mul(opacity.oneMinus()).add(vec3(0.06, 0.07, 0.075).mul(curl).mul(liquidDaylightNode)).mul(running).toVar()
+      // Reuse the actual refracted rock, bank or hull. This sum takes shared air once
+      // in refractThrough, after the copied receiver's air has been removed.
+      If(meniscus.greaterThan(0), () => {
+        sheen.addAssign(contactLight(under).mul(caveSkyAccess(positionWorld)).mul(opacity.oneMinus()))
+      })
+      return sheen
     },
     // The copied receiver already carries the projected light. Only contact shade and
     // absorption belong here, otherwise the same stone is lit twice.
@@ -2116,6 +2314,9 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
       receiver.assign(mix(receiver, silt.mul(luma), turf.mul(stream).mul(smoothstep(0.02, 0.3, submerged))))
       // The middle of the channel cools a little with depth, as river water does.
       receiver.mulAssign(mix(vec3(1), vec3(0.7, 0.84, 0.84), smoothstep(0.05, 1.3, submerged).mul(stream)))
+      // Light scattered in the thin curtain over the shaded bed. Retain the
+      // detail in the sampled stone, including at the foot of the fall.
+      if (rolled) receiver.addAssign(vec3(0.029, 0.085, 0.061).mul(rolled).mul(liquidDaylightNode))
       const contact = mix(float(CONTACT_FLOOR), float(1), smoothstep(0.02, CONTACT_DEPTH, submerged))
       return mix(contact, float(1), stream)
     },
@@ -2233,7 +2434,7 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
             cachedKx[i] = kx; cachedKz[i] = kz; cachedK[i] = k; cachedLen[i] = wLen
           }
           waveVecs[i].set(kx, kz, c.phase, geo)
-          waveMetaVecs[i].set(c.amplitude, k, wLen, 0)
+          waveMetaVecs[i].set(c.amplitude, k, wLen, k > 1e-4 ? 1 / k : 0)
           total += geo
           shadeTotal += c.amplitude
         } else {

@@ -48,7 +48,7 @@ import { sierraBasinFrame } from './glacialBasinFrame'
 import { recordSierraErraticContacts } from './sceneryFootprints'
 import { sierraPad, sierraWorldPoint } from './forestLayout'
 import { ShoreBoulders, type GraniteInstance } from './ShoreBoulders'
-import { arrivalLaneClears, shoreBoulderSteps } from './shoreBoulderLayout'
+import { arrivalLaneClears, shoreBoulderSteps, type ShoreBoulder } from './shoreBoulderLayout'
 import { drain, type SliceStep } from '../../core/sliced'
 import { hasBasaltRegolith, hasGlacialBasin } from './worldTraits'
 
@@ -462,7 +462,11 @@ export class MarsRocks implements System {
     drain(this.rebuildSteps(changed))
   }
 
-  *rebuildSteps(changed: GroundTiles | null = null): Generator<SliceStep, void> {
+  /**
+   * `inPlace`: somebody is watching. Only the search for their places is taken in pieces then: the old rocks stand,
+   * solid as they were, until the new ones take their place in one step.
+   */
+  *rebuildSteps(changed: GroundTiles | null = null, inPlace = false): Generator<SliceStep, void> {
     if (this.disposed) return
     const data = this.sampler.data
     const recipe = DEFAULT_ROCK_RECIPES.find((r) => r.matches(data))
@@ -472,7 +476,16 @@ export class MarsRocks implements System {
     const laid = { rocks, stones, recipe: recipe?.groupName, snow: snowKey(data) }
     if (changed && this.laid && this.size === data.size && sameValue(this.laid, laid, true)
       && ![...rocks, ...stones].some(r => changed.touches(r.x, r.z, r.radius + 8))) return
-    this.clear(!!changed)
+    const making = this.makeSteps(data, recipe, rocks, stones, laid, !!changed)
+    if (!inPlace) { yield* making; return }
+    yield
+    if (!this.disposed) drain(making)
+  }
+
+  /** Take away the rocks that stand and make these. */
+  private *makeSteps(data: TerrainData, recipe: TerrainRockRecipe | undefined, rocks: MarsRock[], stones: readonly ShoreBoulder[],
+    laid: NonNullable<MarsRocks['laid']>, reshape: boolean): Generator<SliceStep, void> {
+    this.clear(reshape)
     this.laid = laid
     this.size = data.size
     this.lastCamX = NaN

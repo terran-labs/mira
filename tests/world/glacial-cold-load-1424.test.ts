@@ -23,6 +23,7 @@ import { leadEdgeAt } from '../../src/world/terrain/seaLeads'
 import { seaLevel } from '../../src/world/seaLevel'
 import { GLACIAL_RESIDENTS_RECIPE } from '../../src/world/creatures/glacialFauna'
 import { setCelebrationOverride } from '../../src/world/creatures/celebrations'
+import { caveVillageReach } from '../../src/world/yetiCamp/cave'
 import type { Game, System } from '../../src/core/Game'
 
 const initialMeet = flashSwitches.meet
@@ -174,7 +175,11 @@ describe('Glacial cold-load recovery invariants (#1424)', () => {
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera()
     const pad = data.layout.spawns[0]
-    camera.position.set(pad.x, sampler.heightAt(pad.x, pad.z) + 5, pad.z)
+    // Built later only where it cannot be drawn from the landing (#1477), so arrive on the far side of the world from it.
+    const hall = data.caverns!.find(c => c.yetiSanctuary)!.yetiSanctuary!
+    const from = mode === 'meet' ? pad : { x: hall.hearthX + data.size / 2, z: hall.hearthZ + data.size / 2 }
+    if (mode !== 'meet') expect(Math.hypot(data.size / 2, data.size / 2)).toBeGreaterThan(caveVillageReach(false))
+    camera.position.set(from.x, sampler.heightAt(from.x, from.z) + 5, from.z)
     const systems: System[] = []
     let playing = false
     let hidden: THREE.Mesh[] = []
@@ -226,8 +231,7 @@ describe('Glacial cold-load recovery invariants (#1424)', () => {
       for (const mesh of primary) expect(confirmation).toContain(mesh)
       assertWarmed()
       if (mode === 'approach') {
-        const s = data.caverns!.find(c => c.yetiSanctuary)!.yetiSanctuary!
-        camera.position.set(s.terraceX, s.terraceY + 3, s.terraceZ)
+        camera.position.set(hall.terraceX, hall.terraceY + 3, hall.terraceZ)
         family.update(2)
       } else {
         playing = true
