@@ -473,7 +473,8 @@ describe('tunnel mouth seam and hanging fringe elimination (#1254)', () => {
         // so both carry light and depth picks the one on top.
         for (let s = Math.max(tunnel.portal + back + 4, tunnel.portal - 8); s < tunnel.portal + 6; s += 0.23) {
           toWorld(tunnel, s, centreline(tunnel, s) + 0.013, worldPt)
-          const road = Math.min(hill(worldPt.x, worldPt.z), floorAt(tunnel, s) + FLOOR_LIFT)
+          const bank = hill(worldPt.x, worldPt.z), floor = floorAt(tunnel, s) + FLOOR_LIFT
+          const road = Math.min(bank, floor)
           let sum = 0, most = 0
           for (let k = 0; k < g.drawRange.count; k += 3) {
             const [a, b, c] = [index.getX(k), index.getX(k + 1), index.getX(k + 2)]
@@ -488,7 +489,9 @@ describe('tunnel mouth seam and hanging fringe elimination (#1254)', () => {
             most = Math.max(most, light)
           }
           expect(most, `light on the road ${(s - tunnel.portal).toFixed(1)} m past the portal, from ${back} m`).toBeGreaterThan(0.9)
-          if (Math.abs(s - tunnel.portal + 2) > 1) expect(sum, `light laid twice ${(s - tunnel.portal).toFixed(1)} m past the portal`).toBeLessThan(1.1)
+          // Before the cut, only the bank should carry the beam. A second lit
+          // face peeking through the bank makes its triangle edges visible.
+          if (bank < floor || Math.abs(s - tunnel.portal + 2) > 1) expect(sum, `light laid twice ${(s - tunnel.portal).toFixed(1)} m past the portal`).toBeLessThan(1.1)
         }
       }
       // Driving in, the light on the rock stays with the car on every frame, as the hill's own sheet does.

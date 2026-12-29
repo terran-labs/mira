@@ -115,7 +115,7 @@ export interface PoolSource {
 }
 
 /** The colour of the surface a pool lies on; `beneath` when it lies on the bed under water, `inCave` on a cave's floor, `onIce` on ice whose edge is nearer than the place. */
-export type TintAt = (x: number, z: number, out: { r: number; g: number; b: number }, beneath?: boolean, inCave?: boolean, onIce?: boolean) => void
+export type TintAt = (x: number, z: number, out: { r: number; g: number; b: number }, beneath?: boolean, inCave?: boolean, onIce?: boolean, bankRock?: number) => void
 /** The cave a lamp shines in, if any (Terrain.lampCave). */
 export type CaveAt = (x: number, y: number, z: number, dirX: number, dirZ: number, reach: number) => LampCave | null
 /** The edge of a frozen sea's ice by a lamp, if any (Terrain.lampIce). */
@@ -139,6 +139,12 @@ export const CAVE_MOUTH_SOFT = 0.16
 /** Vertical range (m) below the mouth floor over which steep approach bank normals round gently toward the cave floor grade (#1254). */
 const CAVE_LIP_SLOPE_BEVEL = 1.4
 const CAVE_LIP_SLOPE_FLOOR = 0.50
+// The bank turns down 32 cm behind the floor (realHoles.ts). Keep the
+// existing fade clear of that overlap. Otherwise the bank hides an already
+// lit floor triangle and its silhouette cuts a notch out of the beam.
+const FLOOR_START = 0.32 + CAVE_MOUTH_SOFT
+const FLOOR_FADE = 0.24
+const FLOOR_END = FLOOR_START + FLOOR_FADE
 
 const POOL_RANGE_SQ = POOL_RANGE * POOL_RANGE
 const POOL_FADE_START_SQ = (POOL_RANGE - FADE_FAR) * (POOL_RANGE - FADE_FAR)
@@ -242,9 +248,12 @@ class MouthLight {
     for (let v = 0; v < this.corners; v++) {
       const i = mouth.chosen[v], o = v * STRIDE, nx = normal[i * 4], ny = normal[i * 4 + 1], nz = normal[i * 4 + 2]
       d[o + POS] = p[i * 3] + this.ox + nx * MOUTH_LIFT; d[o + POS + 1] = p[i * 3 + 1] + ny * MOUTH_LIFT; d[o + POS + 2] = p[i * 3 + 2] + this.oz + nz * MOUTH_LIFT
-      d[o + SLOPE] = -nx; d[o + SLOPE + 1] = -nz; d[o + SLOPE + 2] = this.wet; d[o + UP] = ny
       d[o + BENEATH] = 0; d[o + WATER_DELTA] = -100; d[o + EDGE] = mouth.corners[i * MOUTH_AT]
       const level = smooth01((ny - MOUTH_WALL_UP) / (MOUTH_GROUND_UP - MOUTH_WALL_UP))
+      // The daylight normal carries hillside paint onto the level floor.
+      // Do not let that slope turn the floor away from a lamp driving out.
+      const tilt = 1 - level
+      d[o + SLOPE] = -nx * tilt; d[o + SLOPE + 1] = -nz * tilt; d[o + SLOPE + 2] = this.wet; d[o + UP] = ny
       d[o + TINT] = wall.r + (ground.r - wall.r) * level
       d[o + TINT + 1] = wall.g + (ground.g - wall.g) * level
       d[o + TINT + 2] = wall.b + (ground.b - wall.b) * level
@@ -281,7 +290,7 @@ class MouthLight {
     this.chosenSpread = spread; this.reach = reach; this.wet = wet; this.dark = headlightDarkGround.value
     this.choose(rock, cave, room, hillAt)
     tintAt(lx + ax * 8, lz + az * 8, this.tints[0], false, true)
-    tintAt(cave.frontX, cave.frontZ, this.tints[1], true)
+    tintAt(cave.frontX, cave.frontZ, this.tints[1], true, false, false, cave.bankRock)
     for (const tint of this.tints) {
       const lift = lampGroundGain(0.2126 * tint.r + 0.7152 * tint.g + 0.0722 * tint.b, this.dark)
       tint.r *= lift; tint.g *= lift; tint.b *= lift
@@ -297,6 +306,7 @@ class MouthLight {
 
   private choose(rock: T.BufferGeometry, cave: LampCave, room: number, hillAt: (x: number, z: number) => number): void {
     const p = rock.getAttribute('position').array, triangles = rock.index!.array, count = p.length / 3
+    const normal = rock.getAttribute('insetFrame')
     let mouth = this.mouths.get(rock)
     if (!mouth) this.mouths.set(rock, mouth = { rock, corners: new Float32Array(count * MOUTH_AT).fill(NaN), at: new Int32Array(count), chosen: new Int32Array(count), triangles: new Uint32Array(triangles.length) })
     const c = mouth.corners, at = mouth.at, ox = this.ox = cave.mouthRockX, oz = this.oz = cave.mouthRockZ
@@ -324,7 +334,9 @@ class MouthLight {
           const cover = hillAt(x, z) - p[i * 3 + 1]
           const inside = cover > 1 ? cover - 0.5 : Math.max(cover - 0.5, -cave.groundEdge(x, z))
           cave.placeAt(x, z, inCave)
-          c[q] = ICE_CLEAR + (inside + CAVE_MOUTH_SOFT - CAVE_MOUTH_SHIFT) * (ICE_SOFT / CAVE_MOUTH_SOFT)
+          const floor = p[i * 3 + 1] <= inCave.floor + 0.5 && normal.getY(i) > MOUTH_WALL_UP
+          const weight = floor ? (inside - FLOOR_START) / FLOOR_FADE : (inside + CAVE_MOUTH_SOFT - CAVE_MOUTH_SHIFT) / CAVE_MOUTH_SOFT
+          c[q] = ICE_CLEAR + weight * ICE_SOFT
           c[q + 1] = inCave.s; c[q + 2] = inCave.t; c[q + 3] = inCave.floor
         }
         light ||= c[q] > ICE_CLEAR
@@ -605,9 +617,13 @@ export class GroundPools {
             d[o + BENEATH] = isUnder ? 1 : 0
             d[o + WATER_DELTA] = isUnder ? waterSurface - y : -100
             const iceEdge = onIce ? ice.edgeAt(x, z) : ICE_EDGE_FAR
+            const ce = caveEdgeAt ? caveEdgeAt(x, z) : ICE_EDGE_FAR
+            // Keep the floor transition off the arch. Return to the normal
+            // ground tint over the last two metres of the approach bank.
+            const bank = mouth && ce < ICE_EDGE_FAR ? smooth01((4 - Math.abs(y - cave!.floorAt(x, z))) / 2) : 0
             let tr = baseTr, tg = baseTg, tb = baseTb
             if (inReach && alongV + conePad >= distV * cosSpread) {
-              tintAt(x, z, this.tint, isUnder, false, onIce && iceEdge < 0)
+              tintAt(x, z, this.tint, isUnder, false, onIce && iceEdge < 0, bank && !isUnder ? bank * cave!.bankRock : 0)
               const lift = lampGroundGain(0.2126 * this.tint.r + 0.7152 * this.tint.g + 0.0722 * this.tint.b, darkGround)
               tr = this.tint.r * lift; tg = this.tint.g * lift; tb = this.tint.b * lift
             }
@@ -616,8 +632,7 @@ export class GroundPools {
             d[o + AXIS] = ax; d[o + AXIS + 1] = ay; d[o + AXIS + 2] = az; d[o + AXIS + 3] = reach
             let edge = iceEdge
             if (caveEdgeAt !== null) {
-              const ce = caveEdgeAt(x, z)
-              const mapped = ce < ICE_EDGE_FAR
+              const mapped = bank ? ICE_CLEAR + (ce + FLOOR_END) * (ICE_SOFT / FLOOR_FADE) : ce < ICE_EDGE_FAR
                 ? ICE_CLEAR + (onFloor ? ce + (mouthSoft - CAVE_MOUTH_SHIFT) : ce + CAVE_MOUTH_SHIFT) * caveEdgeScale
                 : caveEdgeFarMapped
               // Never clamp positive cave-mouth edges down to ICE_EDGE_FAR (= 5): capping the
@@ -650,7 +665,7 @@ export class GroundPools {
               let sz = surfaceAt(vx, vz + 0.5) - surfaceAt(vx, vz - 0.5)
               if (s.skipCaveFloor === true) {
                 const belowLip = cave!.floorAt(vx, vz) - (d[o + POS + 1] - LIFT)
-                if (belowLip > -0.2 && belowLip < CAVE_LIP_SLOPE_BEVEL) {
+                if (belowLip > (mouth ? -FLOOR_END : -0.2) && belowLip < CAVE_LIP_SLOPE_BEVEL) {
                   const t = Math.max(0, Math.min(1, belowLip / CAVE_LIP_SLOPE_BEVEL))
                   const round = CAVE_LIP_SLOPE_FLOOR + (1 - CAVE_LIP_SLOPE_FLOOR) * t * t * (3 - 2 * t)
                   sx *= round
