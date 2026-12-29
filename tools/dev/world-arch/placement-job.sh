@@ -4,6 +4,16 @@
 cd "$(dirname "$0")/../../.." || exit 2
 # Independent survey jobs. Report site misses without failing a batch of measurements.
 case ${1:-} in
+  --landing)
+    . tools/dev/world-arch/room-lib.sh
+    out=${NEXUS_OUT:-/tmp/arch-landing-$$}
+    mkdir -p "$out" || exit 2
+    trap arch_stop EXIT
+    trap 'exit 130' INT TERM
+    arch_serve "$out" || exit 1
+    NEXUS_URL="$ARCH_URL" limit 2400 node tools/dev/world-arch/landing-view.mjs "$out" --only alpine,desert,ice,archipelago --day --arrival
+    exit $?
+    ;;
   --survey) shift; exec npx tsx tools/dev/world-arch/site-sight.ts --survey "$@" ;;
   --part) exec npx tsx tools/dev/world-arch/site-sight.ts --survey "$@" ;;
 esac
