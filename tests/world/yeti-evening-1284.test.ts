@@ -201,4 +201,4 @@ it.each(seeds)('seats the whole family by dusk regardless of join time on %i', s
       } finally { family.dispose() }
     }
   } finally { sunDayLength.value = saved }
-}, 30_000)
+})

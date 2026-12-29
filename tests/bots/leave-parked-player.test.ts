@@ -70,5 +70,5 @@ describe('leaving a parked player', () => {
     const r = leave(3.4, Math.PI, null, Math.PI / 2, ahead)
     expect(r.shoved, 'the player was moved').toBeLessThan(0.05)
     expect(r.went, 'the bot drove').toBeLessThan(0.6)
-  }, 30000)
+  })
 })
