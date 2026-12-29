@@ -69,11 +69,15 @@ const fraction = (seed: number, stream: number) => hash2(seed, stream, 0x51e107a
 
 function candidateCells(c: CavernPlacement, allBranches: readonly CavernBranch[]) {
   const roofs: Cell[] = [], feet: Cell[] = []
+  const pitch = 3.2
+  // A branch's terminal pocket identifies it even when two galleries share a fork.
+  const pockets = allBranches.map(b => hash2(
+    Math.round((b.startS + b.dirS * b.length) / pitch),
+    Math.round((b.startT + b.dirT * b.length) / pitch), c.seed))
   const end = tunnelEndS(c)
   const cs = chamberCentreS(c)
   const vaults = [{ s: cs, t: centreline(c, cs), radiusLong: c.chamberLong, radiusWide: c.chamberWide }, ...(c.chambers ?? [])]
   const boxes = planReachBoxes(c, 0)
-  const pitch = 3.2
   const visited = new Set<number>()
   const world = { x: 0, z: 0 }
   // The boxes can overlap at forks. Visit each along/across cell only once.
@@ -95,12 +99,13 @@ function candidateCells(c: CavernPlacement, allBranches: readonly CavernBranch[]
         const pool = c.magmaPool
         if (pool && (world.x - pool.x) ** 2 + (world.z - pool.z) ** 2 < (pool.radius + 2.2) ** 2) continue
         const gallery = allBranches.findIndex(branch => branchPlanDistance(branch, s, t) <= 2.4)
+        const salt = pockets[gallery] ?? c.seed
         const lane = clearLaneDistance(c, s, t)
         const x = world.x - c.centreX, z = world.z - c.centreZ
         const floor = floorAt(c, Math.min(s, end))
         const overLane = lane < CLEAR_LANE_HALF + 0.9
         if (d > -3 && lane >= CLEAR_LANE_HALF + 1.25) {
-          const seed = hash2(i, j, c.seed ^ (gallery + 1) ^ 0x6c8e9cf5)
+          const seed = hash2(i, j, salt ^ 0x6c8e9cf5)
           feet.push({ x, z, floor, overLane, gallery, seed, rank: fraction(seed, 2) + Math.abs(d + 1.4) * 0.45 })
         }
         if (d > -1.8 || c.skylights?.some(sk => (s - sk.s) ** 2 + (t - sk.t) ** 2 <= (sk.radius + 2) ** 2)) continue
@@ -108,7 +113,7 @@ function candidateCells(c: CavernPlacement, allBranches: readonly CavernBranch[]
         // including the main chamber when a larger one lies off the drive.
         const middle = vaults.some(v => v.radiusLong >= 12 && v.radiusWide >= 10 &&
           ((s - v.s) / v.radiusLong) ** 2 + ((t - v.t) / v.radiusWide) ** 2 < 0.3)
-        const seed = hash2(i, j, c.seed ^ (gallery + 1) ^ 0x51e107a)
+        const seed = hash2(i, j, salt ^ 0x51e107a)
         roofs.push({ x, z, floor, overLane, gallery, seed, rank: fraction(seed, 2) - (middle ? 1 : 0) })
       }
     }
@@ -313,7 +318,7 @@ function emitDrip(
   // Narrow each lobe around its own bent axis, ending on a rounded cap.
   const drop = (first: number[], side: number) => {
     const n = first.length
-    const rows = (sheet ? [14, 6, 3] : [8, 5, 3])[lod]
+    const rows = (sheet ? [11, 6, 3] : [8, 5, 3])[lod]
     const spin = phase + side * 1.8
     const short = side < 0
     const height = length * (short ? 0.68 + 0.06 * Math.sin(phase) : 1)
