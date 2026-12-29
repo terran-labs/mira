@@ -95,7 +95,7 @@ export interface GodRayLook {
   /** Power on a cloud's transmittance: higher and thin cloud blocks more. */
   cloudPower: number
   /**
-   * Half the angle (radians, round the sun) the second blur spreads its taps over. A beam
+   * Half the angle (radians, round the sun) the first blur spreads its taps over. A beam
    * through a small gap widens with distance as a real one does, and a ridge's jagged edge
    * in front of the sun throws soft rays, not needles.
    */
@@ -475,10 +475,8 @@ export function godRayEmitter(cosAngle: N, g: GodRayUniforms): N {
 /**
  * One radial blur of the cascade. Reads the light in r, the openness in g and the unoccluded light
  * in b of `source` at `taps` points from the pixel toward the sun and returns their decayed means. The first
- * pass (`spread` null) is jittered along the ray by a share of its own step, which the second
- * pass's taps average away. The second turns each tap a little round the sun, by up to
- * `spread` radians either way in an order that differs per pixel, so a beam is feathered
- * across its width as well as along it.
+ * pass samples across the beam within each short stretch of the ray. Only its distance
+ * along the ray is jittered. The second pass combines these stretches on the centre line.
  */
 export function godRayBlur(source: N, sunUv: N, stepShare: N, decay: N, invWeight: N, taps: number, aspect: N, invAspect: N, spread: N | null, inCone: N | null = null, ditherOffset: N | null = null): N {
   return Fn(() => {
@@ -487,27 +485,30 @@ export function godRayBlur(source: N, sunUv: N, stepShare: N, decay: N, invWeigh
       const p = uv().toVar()
       const toSun = sunUv.sub(p).toVar()
       const step = toSun.mul(stepShare).toVar()
-      const noise = interleavedGradientNoise(ditherOffset ? screenCoordinate.add(ditherOffset) : screenCoordinate)
       const sum = vec3(0).toVar()
       const w = float(1).toVar()
       if (spread) {
+        const noise = interleavedGradientNoise(ditherOffset ? screenCoordinate.add(ditherOffset) : screenCoordinate).toVar()
+        p.addAssign(step.mul(noise))
         // Square to the way to the sun, on a screen that is not square: a turn of one radian,
         // pre-scaled by angular spread outside the tap loop.
         const turnSpread = vec2(toSun.y.negate().mul(invAspect), toSun.x.mul(aspect)).mul(spread).toVar()
-        // The golden ratio spreads the taps' turns evenly; the pixel's noise shifts the whole set.
-        const sidePhase = noise.toVar()
-        const left = float(1).toVar()
+        // A different turn per pixel in the final blur stamped the noise lattice
+        // onto every shadow edge (#1537). Centre the golden sequence so opposite
+        // taps turn equally far either side, even on the six tap phone pass.
+        const turn = 0.6180339887
+        const sidePhase = float(0.5 - (taps - 1) * turn / 2).toVar()
+        const left = float(1).sub(stepShare.mul(noise)).toVar()
         Loop({ start: 0, end: taps, type: 'int' }, () => {
           const side = fract(sidePhase).mul(2).sub(1)
           const s = source.sample(p.add(turnSpread.mul(side.mul(left)))).level(float(0))
           sum.addAssign(s.rgb.mul(w))
           p.addAssign(step)
           w.mulAssign(decay)
-          sidePhase.addAssign(0.6180339887)
+          sidePhase.addAssign(turn)
           left.subAssign(stepShare)
         })
       } else {
-        p.addAssign(step.mul(noise))
         Loop({ start: 0, end: taps, type: 'int' }, () => {
           const s = source.sample(p).level(float(0))
           sum.addAssign(s.rgb.mul(w))
