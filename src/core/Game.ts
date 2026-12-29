@@ -252,6 +252,8 @@ export interface System {
   warmCovered?(warm: CoveredWarm): Promise<void>
   /** This session retains the real vehicle or equipment that this system prepares. */
   readonly warmInLobby?: boolean
+  /** One visible piece of the ground, whose shader is the longest of an entry. It is asked for before everything else (#1477). */
+  entryGround?(): THREE.Object3D | undefined
   /** Submit the distance-hidden waterfall plume on the live scene target before the world sweep. */
   drawEntryMist?(draw: (root: THREE.Mesh) => void): void
   /** Submit the active Lowwing's hidden submarine variant before the fleet consumes the entry budget. */
@@ -2453,7 +2455,6 @@ export class Game {
     const submarine = this.systems.find(system => system.drawEntrySubmarine)
     let drewPriority = false
     const drawOnly = (root: THREE.Object3D, kind?: string) => {
-      drewPriority = true
       const keep = new Set<THREE.Object3D>()
       root.traverse(object => keep.add(object))
       const omit: THREE.Object3D[] = []
@@ -2465,10 +2466,12 @@ export class Game {
     }
     const drawPriority = () => {
       volcanics?.drawEntryMist?.(mesh => {
+        drewPriority = true
         progress?.('Preparing waterfall mist')
         drawOnly(mesh)
       })
       submarine?.drawEntrySubmarine?.(root => {
+        drewPriority = true
         progress?.('Preparing submarine fittings')
         drawOnly(root, 'hovercraft')
       })
@@ -2482,6 +2485,13 @@ export class Game {
     }
     let phaseAt = performance.now()
     recordEntryStep('precompile setup', phaseAt)
+    // A phone builds three shaders at a time, in the order they are asked for. The ground's takes longer than any other: on
+    // Alpine 38 stood before it, and the picture waited for it alone (#1477). Later draws find it asked for already.
+    const ground = batch && this.systems.find(system => system.entryGround)?.entryGround?.()
+    if (ground) {
+      drawOnly(ground)
+      await yieldFrame('Preparing world') // Its text alone takes a tenth of a second: a picture goes out before the next one.
+    }
     drawPriority()
     const fleet = this.systems.filter(system => system.warmInLobby)
     // A cold autoplay can arrive before there has been a live scene target. One
