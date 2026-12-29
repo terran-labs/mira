@@ -91,11 +91,11 @@ export const CONIFER_VARIANTS: readonly ConiferVariantDef[] = [
   { form: 'sierraPine', fitted: true, twig: 'sierra', seed: 17, stem: FIR_STEM },
   // Coast redwoods (#1044), 62 m at unit scale: a giant with a broken top and a second leader, a
   // giant with a torn side, an old tree and a slim young one. Upright, and last (see `upright`).
-  // The young one is too open for a small picture to hold its boughs whole: light mesh to 75 m (#1498).
+  // The young one is too open for a small picture to hold its boughs whole: light mesh to 70 m (#1498).
   { form: 'redwood', age: 'giant', upright: true, twig: 'pine', farReach: REDWOOD_SPECIES.redwood.farReach, seed: 18, stem: REDWOOD_STEM },
   { form: 'redwood', age: 'giant', upright: true, twig: 'pine', farReach: REDWOOD_SPECIES.redwood.farReach, seed: 19, stem: REDWOOD_STEM },
   { form: 'redwood', age: 'old', upright: true, twig: 'pine', farReach: REDWOOD_SPECIES.redwood.farReach, seed: 20, stem: REDWOOD_STEM },
-  { form: 'redwood', age: 'young', upright: true, twig: 'pine', farReach: 75, seed: 21, stem: REDWOOD_YOUNG_STEM },
+  { form: 'redwood', age: 'young', upright: true, twig: 'pine', farReach: 70, seed: 21, stem: REDWOOD_YOUNG_STEM },
   // A fallen redwood (#1044): mesh only, last (see `meshOnly`). Its collider is a lying capsule (trees.ts), not a stem.
   { form: 'redwoodLog', meshOnly: 120, seed: 23, stem: REDWOOD_STEM },
   // The hollow stump at the heart of a ring (#1044): mesh only too. Its collider is an upright cylinder (trees.ts).
