@@ -55,6 +55,30 @@ function sevenDrops() {
   return song
 }
 
+function sevenDropsPulse() {
+  // Keep the exact rib performance, including the timing and force draws
+  // between passes. Only the accompanying hands get a new pattern.
+  const original = sevenDrops()
+  const song = score('A-Seven-Drops-Pulse', original.bpm, original.beats, original.seconds)
+  song.strokes.push(...original.strokes.filter(hit => hit.type === 'Rib'))
+  const random = stream(1101)
+  const weight = [.57, .27, .45, .24, .54, .26, .42, .21]
+  for (const [pass, swell] of [.73, .85, .96, 1.08].entries()) {
+    const last = [2, 4, 6, 6][pass]
+    for (const [i, level] of weight.entries()) {
+      const who = Math.min(i, last)
+      const beat = pass * 8 + i
+      // As in Walking Home, let D3's second partial carry the D4 through
+      // the last soft tap. There is no extra strike on the rib.
+      const hold = beat === 30 ? 3.3 : 1
+      const force = level * swell * (beat === 31 ? .45 : 1)
+      song.play(beat, i % 2 ? 'tap' : 'D3', who + 1, (who - 3) * .18,
+        force, hold, .003 * random())
+    }
+  }
+  return song
+}
+
 function callAndAnswer() {
   const song = score('B-Call-and-Answer', 60, 2, 24.5)
   const call = ['A4', 'C5', 'A4', 'G4', 'F4', 'G4', 'D4']
@@ -400,4 +424,4 @@ function render(song) {
 }
 
 mkdirSync(out, { recursive: true })
-for (const song of [sevenDrops(), callAndAnswer(), walkingHome()]) render(song)
+for (const song of [sevenDropsPulse(), callAndAnswer(), walkingHome()]) render(song)
