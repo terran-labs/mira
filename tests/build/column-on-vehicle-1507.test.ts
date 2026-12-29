@@ -59,15 +59,16 @@ describe('a change of a base that would put a column on somebody', () => {
   })
 
   it('waits for somebody on a plaza that a bridge now needs a pillar on', () => {
-    const plaza = piece(1, 'plaza', 0, 0, 0), bridge: BuildPiece = { ...piece(2, 'span', -60, 12, 0, 0), x2: 60, y2: 12, z2: 0, g2: 0 }
-    const line = Array.from({ length: 41 }, (_, i) => ({ x: i - 20, y: LOW + REST, z: 0 }))
-    show(bridge)
+    // The plaza touches the tower's pad, and the bridge leaves the tower's deck: one base. The plaza keeps the pillars off it.
+    const plaza = piece(5, 'plaza', 40, 0, 0), bridge = [TOWER[0], TOWER[1], { ...piece(6, 'span', 12.5, DECK, 0, 0), x2: 90, y2: DECK, z2: 0, g2: 0 as const }]
+    const line = Array.from({ length: 97 }, (_, i) => ({ x: 16 + i / 2, y: LOW + REST, z: 0 }))
+    show(...bridge)
     const pillars = line.filter(solid)
-    show(plaza, bridge)
+    show(...bridge, plaza)
     const spot = pillars.find(p => !solid(p))
     expect(spot, 'a pillar that ends on nothing of the plaza').toBeDefined()
     vehicles = [{ ...spot!, rest: REST }]
-    show(bridge); pass()
+    show(...bridge); pass()
     expect([solid(spot!), system.waits]).toEqual([false, true])
     vehicles = []; pass()
     expect([solid(spot!), system.waits]).toEqual([true, false])

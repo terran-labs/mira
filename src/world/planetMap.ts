@@ -763,7 +763,7 @@ export function paintPlanetMap(recipeId: string, seed: number, width = 1024, hei
   return map
 }
 
-// Sky tiles only read pixels. Defer the full terrain until a worker asks for
+// Sky tiles only read pixels. Defer the full-size terrain until a worker asks for
 // the arrival, without retaining the painter's terrain and scratch buffers.
 function customMap(width: number, height: number, data: Uint8ClampedArray, seed: number, settings: TerrainSettings): PlanetMap {
   let site: PlanetMap['site'] | undefined
@@ -775,7 +775,7 @@ let lastSite: { key: string; site: PlanetMap['site'] } | undefined
 function customSite(seed: number, settings: TerrainSettings): PlanetMap['site'] {
   const key = JSON.stringify([seed, settings])
   if (lastSite?.key === key) return [...lastSite.site]
-  const terrain = generateTerrain(seed, settings)
+  const terrain = generateTerrain(seed, settings, { landing: true })
   const pad = designedArrival(new HeightSampler(terrain))
   const site = planetMapSite(pad.x, pad.z, terrain.size)
   lastSite = { key, site }

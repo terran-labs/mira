@@ -89,7 +89,8 @@ describe('world arch ground (#993)', () => {
       return currentTerrainSettings()
     }
     const page = ground(seed, () => ({ ...sharedTerrain(seed, enter('desert'), { sealed: true }) })), { size } = page.data
-    page.colliders = []
+    // A stroke goes on past its listeners without a pause, to the ground's own shapes.
+    Object.assign(page, { colliders: [], meshes: { *updateSteps() { yield } } })
     page.listeners.add(() => stroke.push(page.regeneratedByReshape()))
     try {
       for (const recipe of ['desert', 'badlands']) {

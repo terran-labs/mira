@@ -487,7 +487,8 @@ export function resolveRoads(
       plans.set(index, { spec, points: spec.points, landings: [], closed: Boolean(spec.closed) })
     } else if (spec.kind === 'ramp' || spec.kind === 'skybridge') {
       const points = spec.kind === 'skybridge' ? skybridgeCenterline(spec.from, spec.to, spec.halfWidth)
-        : spec.terrainSeated ? spec.points : anchorRampPointsToTerrain(spec.points, spec.halfWidth, ground, spec.groundEntry)
+        // By height alone, a ramp up from the lowest pad was led on under it, down to the soil, and its rails came up through the paving.
+        : spec.terrainSeated || spec.terrainFooting === false ? spec.points : anchorRampPointsToTerrain(spec.points, spec.halfWidth, ground, spec.groundEntry)
       plans.set(index, { spec, ...resolveFlatLandings(points, spec.halfWidth, flats), closed: false })
     }
   }

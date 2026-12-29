@@ -140,6 +140,12 @@ function footingBottomY(
     localGroundY(x + radius, z) - 4, localGroundY(x, z - radius) - 4, localGroundY(x, z + radius) - 4)
 }
 
+/**
+ * The longest level run a triangle of a player's base is drawn with, m. The planet bends it only at its corners: with one
+ * triangle from the middle to the edge of the largest plaza, the floor was drawn 0.36 m under the wheels halfway out (#1519).
+ */
+const DRAWN_SIDE = 15
+
 class MeshCollector {
   private readonly pos: Record<ArchMaterialRole, number[]> = {
     shell: [], deck: [], glass: [], glow: [], trim: [], accent: [], foliage: [], soil: [], blossom: [],
@@ -169,6 +175,8 @@ class MeshCollector {
   readonly clearance = new SupportClearance()
   readonly supports: Array<{ owner: number; emit: () => void }> = []
   collectFaces = true
+  /** Draw everything in pieces that run no farther than DRAWN_SIDE. What is solid stays as it is. */
+  drawnRound = false
   roadDepth = 0
   elevatedFloor = false
   /** While set, everything is turned about this upright line: for the shapes that know no turn of their own. */
@@ -441,25 +449,54 @@ class MeshCollector {
       this.clearance.addFace(a, b, c, road ? this.roadDepth : 0, road)
     }
     if (this.clearanceOnly) return
-    const p = this.pos[role], id = this.idx[role]
-    const base = p.length / 3
-    p.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
-    id.push(base, base + 1, base + 2)
-    if (normals) {
-      const overrides = this.normalOverrides[role] ??= new Map()
-      for (let i = 0; i < normals.length; i++) overrides.set(base + i, normals[i])
-    }
+    const base = this.pos[role].length / 3
+    this.draw(role, a, b, c, normals)
     if (avenuePavement) {
-      const ranges = this.avenueRanges[role] ??= []
+      const ranges = this.avenueRanges[role] ??= [], end = this.pos[role].length / 3
       const last = ranges.at(-1)
-      if (last?.end === base) last.end += 3
-      else ranges.push({ start: base, end: base + 3 })
+      if (last?.end === base) last.end = end
+      else ranges.push({ start: base, end })
     }
     if (collide && this.buildCollider) {
       const pos = this.twoSided ? this.shellPos : this.colPos, idx = this.twoSided ? this.shellIdx : this.colIdx
       const cb = pos.length / 3
       pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
       idx.push(cb, cb + 1, cb + 2)
+    }
+  }
+
+  /**
+   * One triangle, or while `drawnRound` is set its halves: cut at the side that runs farthest until none runs too far. Two
+   * triangles that share a side cut it at the same points, whatever their colour or tilt, so no gap opens between them.
+   */
+  private draw(role: ArchMaterialRole, a: V3, b: V3, c: V3, normals?: readonly [V3, V3, V3]): void {
+    if (this.drawnRound) {
+      const run = (p: V3, q: V3) => Math.hypot(q[0] - p[0], q[2] - p[2])
+      const ab = run(a, b), bc = run(b, c), ca = run(c, a), most = Math.max(ab, bc, ca)
+      if (most > DRAWN_SIDE) {
+        const middle = (p: V3, q: V3): V3 => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2, (p[2] + q[2]) / 2]
+        const [p, q, r] = most === ab ? [a, b, c] : most === bc ? [b, c, a] : [c, a, b]
+        const m = middle(p, q)
+        if (!normals) {
+          this.draw(role, p, m, r)
+          this.draw(role, m, q, r)
+          return
+        }
+        const [na, nb, nc] = normals
+        const [np, nq, nr] = most === ab ? [na, nb, nc] : most === bc ? [nb, nc, na] : [nc, na, nb]
+        const n = middle(np, nq), l = Math.hypot(n[0], n[1], n[2]) || 1
+        const nm: V3 = [n[0] / l, n[1] / l, n[2] / l]
+        this.draw(role, p, m, r, [np, nm, nr])
+        this.draw(role, m, q, r, [nm, nq, nr])
+        return
+      }
+    }
+    const pos = this.pos[role], base = pos.length / 3
+    pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2])
+    this.idx[role].push(base, base + 1, base + 2)
+    if (normals) {
+      const overrides = this.normalOverrides[role] ??= new Map()
+      for (let i = 0; i < normals.length; i++) overrides.set(base + i, normals[i])
     }
   }
 
@@ -812,7 +849,10 @@ function emitDeck(
   // Keep LOD0 and LOD1 polygon counts identical on drivable decks so LOD0 rims & railings match the LOD1 Rapier collider.
   const sides = deckSideCount(d, lod)
   const yTop = y, yBot = y - thickness
-  const isGroundPlaza = innerRadius <= 0.2 && y > 0.08 && y <= 0.65
+  // By its height in the base alone, a floor laid uphill of the first one lost its rim: an open ring 1.6 m wide was left
+  // between it and its foundation (#542). What a player lays asks for the rim.
+  const isGroundPlaza = d.apron ?? (innerRadius <= 0.2 && y > 0.08 && y <= 0.65)
+  const toe = d.apron ? yTop - 0.4 : -0.15
   const apronR = radius + 2.0
   for (let i = 0; i < sides; i++) {
     const a0 = yaw + (i / sides) * Math.PI * 2
@@ -844,13 +884,15 @@ function emitDeck(
       if (isGroundPlaza) {
         const ax0 = x + c0 * apronR, az0 = z + s0 * apronR
         const ax1 = x + c1 * apronR, az1 = z + s1 * apronR
-        const g0 = localGroundY ? Math.min(-0.15, localGroundY(ax0, az0) - 0.12) : -0.15
-        const g1 = localGroundY ? Math.min(-0.15, localGroundY(ax1, az1) - 0.12) : -0.15
+        const g0 = localGroundY ? Math.min(toe, localGroundY(ax0, az0) - 0.12) : toe
+        const g1 = localGroundY ? Math.min(toe, localGroundY(ax1, az1) - 0.12) : toe
         const toeY0 = Math.max(yTop - 0.70, g0)
         const toeY1 = Math.max(yTop - 0.70, g1)
         const aB0: V3 = [ax0, toeY0, az0]
         const aB1: V3 = [ax1, toeY1, az1]
         m.addQuad('deck', oT0, oT1, aB1, aB0, true)
+        // Over the edge of a deck it hangs in the open, where somebody below looks up at it.
+        if (d.apron && localGroundY && Math.max(toeY0 - localGroundY(ax0, az0), toeY1 - localGroundY(ax1, az1)) > 0.3) m.addQuad('shell', aB0, aB1, oB1, oB0, false)
       }
     }
 
@@ -957,7 +999,12 @@ function emitRibbon(
   railHeight: number,
   openTip: boolean,
   lod: SpaceBaseLod,
-  localGroundY?: (lx: number, lz: number) => number,
+  localGroundY: ((lx: number, lz: number) => number) | undefined,
+  /**
+   * It comes up from the ground: its sides go down into it there, and its first section has no rails to drive in between.
+   * 'ground' for a foot that may stand uphill of the base's own level (RampSpec.terrainFooting).
+   */
+  foot: boolean | 'ground',
 ): void {
   const pts = road.points
   const n = pts.length
@@ -996,9 +1043,6 @@ function emitRibbon(
   const [firstR, lastR] = guardSpan(edgeR, 1)
   const up: V3 = [0, 1, 0]
   const normals = m.clearanceOnly ? new Map<V3, V3>() : ribbonNormals(road.sections.flat())
-  // Only a road that begins at the ground meets it. By its height over the base's own level alone, a bridge a player hung
-  // between two decks came with a wall 12 m down to the ground under its first half (#1507).
-  const fromGround = !!localGroundY && !closed && pts[0][1] - localGroundY(pts[0][0], pts[0][2]) < 3.2
   for (let i = 0; i < count; i++) {
     const j = (i + 1) % n
     const p0 = pts[i], p1 = pts[j]
@@ -1009,11 +1053,13 @@ function emitRibbon(
     // side-slopes never show a floating gap beneath the ramp edges (#552).
     let botY0 = p0[1] - thickness
     let botY1 = p1[1] - thickness
-    if (localGroundY && fromGround && i < 4 && (p0[1] < 3.2 || p1[1] < 3.2)) {
+    if (localGroundY && foot && i < 4) {
       const g0 = Math.min(localGroundY(lT0[0], lT0[2]), localGroundY(p0[0], p0[2]), localGroundY(rT0[0], rT0[2]))
       const g1 = Math.min(localGroundY(lT1[0], lT1[2]), localGroundY(p1[0], p1[2]), localGroundY(rT1[0], rT1[2]))
-      botY0 = Math.min(botY0, g0 - 0.8)
-      botY1 = Math.min(botY1, g1 - 0.8)
+      if (p0[1] < 3.2 || p1[1] < 3.2 || (foot === 'ground' && (p0[1] - g0 < 3.2 || p1[1] - g1 < 3.2))) {
+        botY0 = Math.min(botY0, g0 - 0.8)
+        botY1 = Math.min(botY1, g1 - 0.8)
+      }
     }
     const base = (edge: V3, center: readonly [number, number, number], y: number): V3 => [
       center[0] + (edge[0] - center[0]) * 0.88, y, center[2] + (edge[2] - center[2]) * 0.88,
@@ -1047,7 +1093,7 @@ function emitRibbon(
     // Keep the fitted footprint through a join where the deck replaces the ribbon top.
     // The donor approach still defines the opening in the recipient's guard.
     m.addGuardApproach(i, road.approach[i])
-    const groundEntryFlare = !closed && i === 0 && (p0[1] <= 0.45 || (localGroundY ? p0[1] - localGroundY(p0[0], p0[2]) <= 0.55 : false))
+    const groundEntryFlare = foot && !closed && i === 0 && (p0[1] <= 0.45 || (localGroundY ? p0[1] - localGroundY(p0[0], p0[2]) <= 0.55 : false))
     if (guardRails && !groundEntryFlare && !(openTip && i === count - 1)) {
       const outwardX = r0[0] + r1[0], outwardZ = r0[1] + r1[1]
       const adjacent: [number, number, number] = [i, closed ? (i + count - 1) % count : i - 1, closed ? (i + 1) % count : i + 1]
@@ -1148,7 +1194,7 @@ function emitRamp(
   emitRibbon(
     m, road, r.thickness, false,
     r.curbHeight ?? 0.35, columnEvery(r, r.points.length), Boolean(r.glowRails),
-    Boolean(r.guardRails), r.railHeight ?? 1.15, Boolean(r.openTip), lod, localGroundY,
+    Boolean(r.guardRails), r.railHeight ?? 1.15, Boolean(r.openTip), lod, localGroundY, r.terrainFooting ? 'ground' : r.groundEntry !== false,
   )
 }
 
@@ -1163,7 +1209,7 @@ function emitOverpass(
   emitRibbon(
     m, road, o.thickness, Boolean(o.closed),
     0.42, step, Boolean(o.glowRails),
-    Boolean(o.guardRails), o.railHeight ?? 1.15, false, lod, localGroundY,
+    Boolean(o.guardRails), o.railHeight ?? 1.15, false, lod, localGroundY, !o.closed,
   )
 }
 
@@ -1179,6 +1225,9 @@ function emitSkybridge(
     m, road, s.thickness, false,
     0.42, supportStep, s.glowRails ?? true,
     s.guardRails ?? true, s.railHeight ?? 1.18, false, lod, localGroundY,
+    // From deck to deck: by its height over the base's own level alone, the bridge from a pad on a hill walled off the
+    // valley under its first half (#1507).
+    false,
   )
 }
 
@@ -1689,7 +1738,7 @@ function emitSpire(
   const { x, y, z, baseRadius, height, fins, haloRings, leanX = 0, leanZ = 0 } = s
   const shaftSides = lod === 0 ? 14 : lod === 1 ? 10 : lod === 2 ? 8 : 6
   // Anchor ground spire bases deep into terrain so outer spires never float on steep slopes.
-  const baseY = y <= 1.5 ? footingBottomY(x, z, y - 5.0, localGroundY) : y - 1.2
+  const baseY = s.terrainFooting || y <= 1.5 ? footingBottomY(x, z, y - 5.0, localGroundY) : y - 1.2
   m.addCylinder('shell', x, baseY, z, baseRadius * 1.08, baseRadius * 0.16, y + height * 0.88 - baseY, shaftSides, true, leanX, leanZ)
   m.addCylinder('glow', x + leanX * 0.88, y + height * 0.84, z + leanZ * 0.88, baseRadius * 0.32, 0.05, height * 0.18, Math.max(6, shaftSides - 2), false, leanX * 0.12, leanZ * 0.12)
 
@@ -2052,7 +2101,7 @@ function emitOgeeArch(
   for (const side of [-1, 1]) {
     const pierCenterX = side * (halfSpan + frameWidth * 0.5)
     const [fx, , fz] = pt(pierCenterX, 0, 0)
-    const pierBot = y <= 1.5 ? footingBottomY(fx, fz, y - 1.5, localGroundY) : y - 1.5
+    const pierBot = a.terrainFooting || y <= 1.5 ? footingBottomY(fx, fz, y - 1.5, localGroundY) : y - 1.5
     const pierTop = y + springY
     const pierH = Math.max(0.2, pierTop - pierBot)
     m.addBox('shell', fx, pierBot + pierH * 0.5, fz, frameWidth * 0.5, pierH * 0.5, halfD, yaw, true)
@@ -2170,7 +2219,7 @@ function emitMinaret(
   const { x, y, z, baseRadius, height, flutes, balconies, haloRings, finialHeight = height * 0.16 } = s
 
   const plinthH = Math.min(6.0, height * 0.14)
-  const baseY = y <= 1.5 ? footingBottomY(x, z, y - 5.5, localGroundY) : y - 1.5
+  const baseY = s.terrainFooting || y <= 1.5 ? footingBottomY(x, z, y - 5.5, localGroundY) : y - 1.5
   m.addCylinder('shell', x, baseY, z, baseRadius * 1.48, baseRadius * 1.28, y + plinthH - baseY, lod <= 1 ? 8 : 6, true)
   if (lod <= 2) {
     m.addTorusRing('accent', x, y + plinthH, z, baseRadius * 1.30, 0.22, lod === 0 ? 12 : 8, 5)
@@ -2340,6 +2389,8 @@ export function* spaceBaseGeometrySteps(
     yield
   }
   const m = new MeshCollector(buildCollider)
+  // Only a base a player built asks for this (fuseDecks). On the lowest graphics level tier 2 is what somebody stands on.
+  m.drawnRound = Boolean(plan.fuseDecks) && lod <= 2
   yield* emitBasePrimitives(m, plan, lod, hasSupports && !choices, localGroundY)
   m.routeSurface = false
   yield

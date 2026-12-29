@@ -397,7 +397,7 @@ export function* footprintSteps(camp: THREE.Group, ctx: Snow, site: Site, member
       Math.hypot(wrapDelta(eye.x, site.hearth.x + run.dx, ctx.data.size), wrapDelta(eye.z, site.hearth.z + run.dz, ctx.data.size)) - run.radius)
     return nearest
   }
-  const far = new FarGroup('Yeti tracks', () => [mesh], away, eye => away(eye) < fadeEnd, fadeEnd)
+  const far = new FarGroup('Yeti tracks', () => [mesh], away, eye => away(eye) < fadeEnd, 'hidden', fadeEnd)
   return {
     mesh, far,
     update(distance: number, eye: THREE.Vector3, room = dayNow()) {
