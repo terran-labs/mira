@@ -30,6 +30,7 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import '../../src/world/water/params'
 import { presetCell } from '../../src/core/quality'
 import { glowMarked, markGlow } from '../../src/fx/post/glowMark'
+import { shadowToeNow } from '../../src/fx/post/looks'
 import { PostChain } from '../../src/fx/post/PostChain'
 import { archWorldSettings, asPlayed } from '../../src/world/arch/archGround'
 import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE_Y, ARCH_RING_RADIUS, FAR_VIEW_LIVE, FAR_VIEW_LOW_RATE, FAR_VIEW_PAINTED, archOpeningOutlineBottom, archOpeningOutlineTop, type ArchSite, type PortalPose } from '../../src/world/arch/contract'
@@ -54,7 +55,7 @@ import { DIM_FROM, DIM_GROUND_PART, dimAmount, dimGain, dimShown, lightDimContra
 import { luminance, type RGB, type Vec3 } from '../../src/world/sky/skyMath'
 import { NIGHT_SKY_DIR_Y, STARLIGHT_EXPOSED_TARGET } from '../../src/world/sky/starlightNight'
 import { openGroundMinimumShape } from '../../src/world/terrain/caves/skyAccessNodes'
-import { CAVE_MIN_TINT, caveMinimum, exposedForShown, nightGroundMinimum, nightGroundOwnColour, nightGroundRelief, nightGroundShown, nightLightOnFace, nightReliefOnFace, openGroundTarget } from '../../src/world/terrain/caves/skyAccessParams'
+import { CAVE_MIN_TINT, caveMinimum, exposedForShown, gradeDisplay, nightGroundMinimum, nightGroundOwnColour, nightGroundRelief, nightGroundShown, nightLightOnFace, nightReliefOnFace, openGroundTarget } from '../../src/world/terrain/caves/skyAccessParams'
 import { FAR_FINE_CELL, FAR_FINE_SIDE, FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, buildFarWorld, farHeightAt, farPlanetRadius, farRecipe, farSky, farStarFrame, farWorldSteps, inOneGo, terrainSteps } from '../../src/world/arch/farWorld'
 import { archFarView, archShimmer, farViewTier } from '../../src/world/arch/farViewParams'
 import { archGroundOf, archSite } from '../../src/world/arch/archLayout'
@@ -566,6 +567,22 @@ describe('world arch far colours', () => {
       // Turned on between two paintings, they must not jump when the next one comes.
       farStarFrame(world, sun, [120, -80]).forEach((v, i) => expect(v).toBeCloseTo(stars.frame[i], 5))
       expect(allFinite([...stars.frame, ...stars.clear, ...light.cloud.light, ...light.cloud.sky])).toBe(true)
+    }
+  })
+
+  it('keeps shade at the brightness of the arriving frame when only one sun is up', () => {
+    // One dark grey exactly on a cube sample. Check the two sides through the game's display curve.
+    const n = FAR_GRADE_SIDE, at = 2, grey = unpackFar(at / (n - 1))
+    const fire = farRecipe({ recipe: 'volcanic', seed: 982014 }).values
+    const day = shadowToeNow(0.7, 0.8)
+    for (const [from, to] of [[0, day], [day, 0]]) {
+      const grade = (toe: number) => worldGrade(Number(fire['terrain.kind'] ?? 0), Number(fire['terrain.look']), false, undefined, toe)
+      const here = grade(from), there = grade(to), table = gradeCube(1, here, there)
+      const i = 4 * at * (n * n + n + 1)
+      const bent = toneMapped(1, [unpackFar(table[i]), unpackFar(table[i + 1]), unpackFar(table[i + 2])])
+      const before = gradeDisplay(luminance(bent), { ...greyGrade(here), toe: from })
+      const after = gradeDisplay(luminance(toneMapped(1, [grey, grey, grey])), { ...greyGrade(there), toe: to })
+      expect(Math.abs(after - before) * 255).toBeLessThan(1)
     }
   })
 

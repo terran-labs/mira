@@ -60,7 +60,8 @@ import { registerPrePassSkip } from '../../core/prePassSkip'
 import { qualityBudget, qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
 import { fastFractalNoise3, fastNoise3 } from '../../core/shaderF16'
 import { glowShare, opens, showsSky } from '../../fx/post/glowMark'
-import type { Grade } from '../../fx/post/looks'
+import { shadowToeNow } from '../../fx/post/looks'
+import { liveGrade } from '../terrain/caves/skyAccessParams'
 import { rigidCurve } from '../../../shared/previewParams'
 import { orthonormalPortalFrame } from '../../gear/portal/portalMath'
 import { applyCurve, copyCurveState, curveOffsetAt, rigidCurveMatrix } from '../curve'
@@ -415,7 +416,8 @@ export class FarView {
   /** The grades the cube was made for, the tone map, and the far world's kind and look; and this frame's, to compare. */
   private readonly gradeHere = noGrade()
   private readonly gradeThere = noGrade()
-  private readonly gradeNow: [Grade, Grade] = [noGrade(), noGrade()]
+  private readonly gradeNow = [noGrade(), noGrade()] as const
+  private openSunY = 0
   private gradeTone = -1
   private plainAt = NaN
   private plainNow = false
@@ -1683,7 +1685,9 @@ export class FarView {
    */
   private matchGrades(): void {
     const plain = this.plain(), [here, there] = this.gradeNow, tone = frameTone()
-    frameGrade(plain, here); worldGrade(this.gradeKind, this.gradeLook, plain, there)
+    // PostChain has the near sun and sky access. The far side opens onto the sky of the day on show.
+    frameGrade(plain, here, liveGrade.toe)
+    worldGrade(this.gradeKind, this.gradeLook, plain, there, shadowToeNow(own('post.shadowToe', 0.7), this.openSunY))
     if (tone === this.gradeTone && sameGrade(here, this.gradeHere) && sameGrade(there, this.gradeThere)) return
     this.gradeTone = tone
     copyGrade(here, this.gradeHere); copyGrade(there, this.gradeThere)
@@ -1791,6 +1795,7 @@ export class FarView {
     this.openSky.needsUpdate = true
     this.uOpenDisc.value.fromArray(at.keyLight).multiplyScalar(at.sunUp[0])
     this.uOpenSide.value.fromArray(at.side)
+    this.openSunY = at.sun[1]
     this.farExposure = this.uOpenExpose.value = at.exposure[0]
     this.uClouds.value = at.clouds[0]
     this.uCloudLight.value.fromArray(at.cloudLight); this.uCloudSky.value.fromArray(at.cloudSky)
