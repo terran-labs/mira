@@ -136,7 +136,11 @@ describe('resume validation', () => {
       const player = { kind: 'buggy', colors: s.colors, teleport, body: { setRotation: vi.fn(), setLinvel: vi.fn(), setAngvel: vi.fn() }, postPhysics: vi.fn(), input: { special: false }, setColors: vi.fn(), getState: () => ({ p: s.p, q: s.q, v: s.v, w: s.w }) }
       const icePose = vi.fn(() => pose)
       const session = new ResumeSession({ game: { input: { state: { special: false } } }, player, terrain: { size: 100, heightAt: () => 10, icePose, icePlace: () => ice }, room: 'lobby', saved: s, storage: { setItem: (_k: string, v: string) => writes.push(v) }, toast: vi.fn() } as never)
+      expect(session.pendingResume()?.p).toEqual(wanted)
+      expect(session.pendingResume()?.v).toEqual(pose?.v ?? s.v)
+      expect(teleport).not.toHaveBeenCalled()
       session.update(2)
+      expect(session.pendingResume()).toBeUndefined()
       expect(icePose).toHaveBeenCalledWith(ice)
       expect(teleport.mock.calls[0][0].toArray()).toEqual(wanted)
       expect(JSON.parse(writes[0]).ice).toEqual(ice)
@@ -277,6 +281,7 @@ describe('resume validation', () => {
       expect(session.restoreOnEntry(true)).toBe(false)
       session.retire()
       expect(session.canRestore()).toBe(false)
+      expect(session.pendingResume()).toBeUndefined()
       terrain.ready = true
       network.connected = true
       expect(session.restoreOnEntry(false)).toBe(false)

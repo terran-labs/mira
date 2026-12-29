@@ -286,6 +286,8 @@ export interface System {
   nearGear?(): Iterable<GearPiece>
   /** Things that stand together and can be prepared after the landing when nobody sees them from there (#1477). */
   farGroups?(): Iterable<FarGroup>
+  /** A saved landing still to come after graphics preparation if no room answered. */
+  pendingResume?(): { p: number[]; v: number[] } | undefined
   /** World-space fixtures that depend on the vehicle currently being prepared. */
   precompileVehicleMeshes?(vehicleRoot?: THREE.Object3D): Iterable<THREE.Mesh>
   /** Already-planted scenery a live quality change can reveal at this camera. */
@@ -1192,6 +1194,14 @@ export class Game {
     const eyes = this.eyes(), left = new Set<THREE.Object3D>()
     // A reload gives a jet its speed back, and a new level can be prepared at full speed: far is then a second away. The entry waits for all of it.
     if (this.ownSpeed() > FAST_LANDING) return left
+    // Offline, the vehicle still stands on the pad. Keep both possible landings
+    // covered until the room and the terrain have settled the restore.
+    for (const system of this.systems) {
+      const at = system.pendingResume?.()
+      if (!at) continue
+      if (Math.hypot(...at.v) > FAST_LANDING) return left
+      eyes.push(new THREE.Vector3(...at.p))
+    }
     const groups = this.systems.flatMap(system => [...system.farGroups?.() ?? []]).filter(group => group.unseenFrom(eyes)).map(group => ({ group, metres: group.from(eyes) }))
     for (const { group, metres } of groups.sort((a, b) => a.metres - b.metres)) {
       const reach = () => group.reach(this.eyes())
