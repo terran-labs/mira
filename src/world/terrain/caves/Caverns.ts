@@ -688,7 +688,8 @@ function* buildSplitRockGeometries(
   const oAo = new Float32Array(oCount)
   const cover = wrap ? new Float32Array(oCount) : undefined
   const oLight = wrap ? new Float32Array(oCount) : undefined, oVol = placement.realHole ? undefined : new Float32Array(oCount)
-  // How far a lip over a pit has turned from its hill, 0 at the cut: there the atlas knows only the pit, so the shader cannot tell.
+  // How far a lip over a pit has turned from its hill, by its depth across the slope, 0 at the cut: there the atlas knows only
+  // the pit, so the shader cannot tell.
   const oTurn = oVol ? new Float32Array(oCount) : undefined
   const hillNormal = [0, 1, 0]
   // The lip's two edges: `rim`, where the cave's stone begins, and `hem`, the cells' outline where the hill goes on.
@@ -722,7 +723,11 @@ function* buildSplitRockGeometries(
     if (cover) cover[i] = vi >= baseCount ? 1 : 1 - smoothstep(OUTER_ROCK_ISO, 2 * OUTER_ROCK_ISO, outerScore[vi])
     if (oLight) oLight[i] = stoneLight.getY(vi)
     if (oVol) oVol[i] = volcanicF[vi]
-    if (oTurn) oTurn[i] = smoothstep(0.1, 1.2, hillAt(oPos[i3] + wx, oPos[i3 + 2] + wz) - oPos[i3 + 1])
+    if (oTurn) {
+      const x = oPos[i3] + wx, z = oPos[i3 + 2] + wz
+      const sx = (hillAt(x - step, z) - hillAt(x + step, z)) / (2 * step), sz = (hillAt(x, z - step) - hillAt(x, z + step)) / (2 * step)
+      oTurn[i] = smoothstep(0.2, 1.2, (hillAt(x, z) - oPos[i3 + 1]) / Math.hypot(sx, 1, sz))
+    }
     if (rim.length && vi < baseCount) {
       const x = oPos[i3], y = oPos[i3 + 1], z = oPos[i3 + 2]
       let toRim = Infinity, toHem = Infinity, nx = 0, ny = 0, nz = 0

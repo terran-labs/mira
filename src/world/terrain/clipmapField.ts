@@ -826,11 +826,12 @@ export class ClipmapField {
     })().toVar()
     // A land cave's lip leaves the hill along the outline of its own cells. It starts with the very slope the hill is drawn
     // with and turns to its own within a metre under it: with its own from the edge on, each of those cells showed as the
-    // tooth of a saw (#1364).
+    // tooth of a saw (#1364). The depth counts across the slope: straight down, a corner on the outline of a steep hill lay
+    // half a metre deep already, and the lip began part turned along a dead straight edge.
     const insetNormal = (): GroundNode => {
       const own = insetFrame.xyz.normalize()
       // Its floor goes under the hill level: with the slope overhead it took the shade of a cliff before the sill.
-      const turned = smoothstep(0.1, 1.2, elevation.sub(positionGeometry.y)).max(smoothstep(0.75, 0.95, own.y))
+      const turned = smoothstep(0.2, 1.2, elevation.sub(positionGeometry.y).mul(shaded.y)).max(smoothstep(0.75, 0.95, own.y))
       return select(insetFrame.w.lessThan(0), mix(shaded, own, turned).normalize(), own)
     }
     const normal = Fn(() => {
@@ -910,7 +911,7 @@ export class ClipmapField {
         const under = elevation.sub(positionGeometry.y).max(0).toVar()
         const steeper = shaded.y.sub(insetNormal().y).max(0).toVar()
         // The cave's piece of hill too: its cut edge turns in behind the lip, and what shows of it holds the hill's snow.
-        out.assign(select(insetFrame.w.lessThan(0), vec4(share.sub(1), float(1).sub(smoothstep(0.1, 0.8, under)), steeper, under),
+        out.assign(select(insetFrame.w.lessThan(0), vec4(share.sub(1), float(1).sub(smoothstep(0.2, 1, under.mul(shaded.y))), steeper, under),
           vec4(share, float(1).sub(insetFrame.w.mul(1 / 8192).floor().mul(1 / 7)), inset.lessThan(1.5).select(steeper.mul(share), float(0)), under)))
       })
       return out
