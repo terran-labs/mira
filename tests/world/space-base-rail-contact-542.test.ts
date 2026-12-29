@@ -258,7 +258,7 @@ describe('Space-base guardrails (#542)', () => {
       }
     }
     expect(held, held.join('\n')).toEqual([])
-  }, 30_000)
+  })
 
   it('stands a tower at the rail that is solid right through', () => {
     // #1115: it was a hollow shell. A truck sliding along the rail got a corner inside, was pushed from both faces at once and stayed.
@@ -339,7 +339,7 @@ describe('Space-base guardrails (#542)', () => {
       }
     }
     expect(faults, faults.join('\n')).toEqual([])
-  }, 30_000)
+  })
 })
 
 type BrushScene = {
