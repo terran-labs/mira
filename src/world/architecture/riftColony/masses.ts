@@ -46,7 +46,7 @@ function buildingKit(m: Builder, ground: Ground, detail: Detail, spill: Spill[],
     }
     const y = Math.ceil(hi*10)/10+0.56
     block('trim',x,lo-1,z,w-0.05,y-lo+0.94,d-0.05,angle,true)
-    if (!far) block('accent',x,y-0.34,z,w,0.34,d,angle)
+    if (near) block('accent',x,y-0.34,z,w,0.34,d,angle)
     return y
   }
 
@@ -113,7 +113,7 @@ function buildingKit(m: Builder, ground: Ground, detail: Detail, spill: Spill[],
       for (let floor=0;floor<floors;floor++) {
         const row = (key+side*7+floor*13)%17
         const bottom = floor*storey, top = Math.min(bottom+storey,h-roll)
-        if (!near && (side===2 || (far && side!==0 && floors<20))) continue
+        if (!near && (side===2 || (side!==0 && floors<20 && (far || (!street && side===3))))) continue
         const door = entry && floor===0
         const blind = !door && !garden && ((row===1 && floor>0) || (side===2 && row%3!==1))
         if (near && side===0 && floor>0) panel('deck',-half,half,bottom+0.01,bottom+0.048,0.01)
@@ -202,7 +202,7 @@ function buildingKit(m: Builder, ground: Ground, detail: Detail, spill: Spill[],
 
   function court(x: number, y: number, z: number, r: number) {
     m.addCylinder('trim',x,y,z,r,r,0.55,near?12:6,true)
-    m.addCylinder('foliage',x,y+0.55,z,r*0.94,r*0.94,0.1,near?12:6)
+    m.addCylinder('soil',x,y+0.55,z,r*0.94,r*0.94,0.1,near?12:6)
     const count = r>6 ? 4 : r>3 ? 2 : 1
     for (let i=0;i<count;i++) {
       const [u,v] = spin(i*tau/count+x,0,count>1 ? r*0.53 : 0)
@@ -214,11 +214,11 @@ function buildingKit(m: Builder, ground: Ground, detail: Detail, spill: Spill[],
         m.addCylinder('foliage',x+u,y+height*0.73,z+v,w,0,height*0.37,5)
       }
     }
-    if (!far) m.addTorusRing('glow',x,y+0.58,z,r*0.97,0.11,12,3)
+    if (near) m.addTorusRing('glow',x,y+0.58,z,r*0.97,0.11,12,3)
   }
 
   function canopy(x: number, y: number, z: number, radius: number, rise: number, street = false, sill?: number) {
-    const n = near ? 32 : 20
+    const n = radius<6 ? (near ? 12 : 8) : near ? 32 : 20
     const levels = n/4
     const at = (i: number, j: number): Point => {
       const a = (i + (j%2)*0.5) * tau/n, t = j*tau/(4*levels)
@@ -284,10 +284,10 @@ function hub({m,canopy,court,sides}: Kit) {
   m.addCylinder('shell',0,32,0,5,1.7,height-32,sides,true)
   const {climb,top} = spiralRoad()
   // A continuous light under the outside rail makes the full climb visible from the valley.
-  const edges = ribbonEdges(climb.points,climb.halfWidth,false)
+  const edges = ribbonEdges(climb.points,climb.halfWidth+0.07,false)
   const edge = (i:number): Point => {
     const [x,y,z] = edges.right[i]
-    return [x,y-0.12,z]
+    return [x,y+1.3,z]
   }
   for (let i=2;i<climb.points.length-2;i++) m.addBeam('glow',edge(i-1),edge(i),0.28)
   m.addTorusRing('glow',top.x,top.y-0.68,top.z,16,0.32,36,4)
@@ -347,7 +347,7 @@ function neighbourhood(kit: Kit) {
       block('trim',u,roof+0.44,v,5.8,0.9,0.1,angle)
     } else {
       // Most roofs are pressure vaults. A narrow glazed end faces the walk.
-      const n = near ? 8 : far ? 3 : 5
+      const n = near ? 8 : far ? 3 : 4
       const end = d/2-0.56
       const rim = (i:number,v:number) => p((w/2-0.6)*Math.cos(i*Math.PI/n),roof+3.1*Math.sin(i*Math.PI/n),v)
       m.solid(()=>{
@@ -363,9 +363,9 @@ function neighbourhood(kit: Kit) {
     const apron = avenue && Math.abs(row)===1 ? 4.15 : 1.9
     const [u,,v]=p(0,0,d/2+apron/2-0.16)
     const base=Math.min(ground(u,v)-0.85,y-0.84)
-    block('deck',u,base,v,avenue?11.95:w,y-base-0.47,apron,angle,true)
+    if (near || avenue) block('deck',u,base,v,avenue?11.95:w,y-base-0.47,apron,angle,true)
     if (near || avenue) {
-      block('accent',u,y-0.47,v,avenue?11.78:w-0.05,0.06,apron-0.1,angle)
+      if (near) block('accent',u,y-0.47,v,avenue?11.78:w-0.05,0.06,apron-0.1,angle)
       const lip=d/2+apron-0.4
       m.addBeam('glow',p(-3.5,y-0.38,lip),p(3.5,y-0.38,lip),0.085)
     }
@@ -374,13 +374,14 @@ function neighbourhood(kit: Kit) {
       block('trim',a,y,b,0.2,2.42,1.5,angle,true)
       const [i,,j] = p(side*1.45,0,d/2+0.47)
       block('glass',i,y+0.51,j,0.08,1.67,1.32,angle)
+      m.addBeam('glow',p(side*1.35,y+0.06,d/2+1.28),p(side*1.35,y+2.31,d/2+1.28),0.063)
     }
     if (last && last.lot.row===row && last.lot.index===index-1) {
       const dx=x-last.lot.x,dz=z-last.lot.z
       const yaw=Math.atan2(-dz,dx), span=Math.hypot(dx,dz)-w+2.1
       const cx=x-dx/2, cz=z-dz/2, sill=Math.max(y,last.y)+0.32
       block('accent',cx,sill,cz,span,2.85,4.2,yaw,true)
-      if (!far) for (const sign of [-1,1]) {
+      if (near) for (const sign of [-1,1]) {
         const [a,b]=spin(yaw,0,sign*2.12)
         block('glow',cx+a,sill+1.15,cz+b,span-0.8,0.58,0.09,yaw)
       }

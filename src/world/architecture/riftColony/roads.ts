@@ -1,4 +1,5 @@
-import { resolveRoads } from '../roadLanding'
+import { wrapDelta } from '../../../../shared/wrap'
+import { landingSurfaces, resolveRoads } from '../roadLanding'
 import { MAX_DRIVABLE_RAMP_TAN, type ArchPrimitive, type RampSpec } from '../grammar'
 
 export type Ground = (x: number, z: number) => number
@@ -93,5 +94,49 @@ export function townRoutes(town: TownSite, ground: Terrain, entryRun = 96) {
   return {
     entry: approach(1), left: approach(2), right: approach(3),
     climb: [hub,...paths.get(4)!.points.map(world),world([top.x,top.y,top.z])],
+  }
+}
+
+// Traffic on the spiral crosses the same patch of ground several times.
+// Interpolate on the very triangles used to build the road collider, keeping
+// every level in each cell so a wheel follows its own turn of the road.
+export function roadSampler(town: TownSite, ground: Terrain, size: number, pieces: ArchPrimitive[]) {
+  const cell = 12
+  const cells = new Map<number, Point[][]>()
+  const bin = (u: number) => Math.floor(u/cell)
+  const key = (x: number, z: number) => x*128+z
+  function add(face: Point[]) {
+    const [a,b,c] = face
+    const iz = bin(Math.min(a[2],b[2],c[2])), jz = bin(Math.max(a[2],b[2],c[2]))
+    const ix = bin(Math.min(a[0],b[0],c[0])), jx = bin(Math.max(a[0],b[0],c[0]))
+    for (let x=ix;x<=jx;x++) for (let z=iz;z<=jz;z++) {
+      const id = key(x,z), list = cells.get(id)
+      if (list) list.push(face)
+      else cells.set(id,[face])
+    }
+  }
+  for (const road of resolveRoads(pieces,1).values()) {
+    for (const faces of road.sections) for (const face of faces) add([...face])
+  }
+  for (const {outer} of landingSurfaces(pieces,1)) {
+    for (let i=2;i<outer.length;i++) add([outer[0],outer[i-1],outer[i]])
+  }
+  const cos = Math.cos(town.yaw), sin = Math.sin(town.yaw)
+  return (x: number, z: number, referenceY = town.y+roadY) => {
+    const dx = wrapDelta(town.x,x,size), dz = wrapDelta(town.z,z,size)
+    const u = cos*dx-sin*dz, v = sin*dx+cos*dz
+    const faces = cells.get(key(bin(u),bin(v)))
+    if (!faces) return
+    let y: number | undefined
+    for (const [a,b,c] of faces) {
+      const bx = b[0]-a[0], bz = b[2]-a[2], cx = c[0]-a[0], cz = c[2]-a[2]
+      const det = bx*cz-bz*cx
+      if (Math.abs(det)<1e-10) continue
+      const s = ((u-a[0])*cz-(v-a[2])*cx)/det, t = ((v-a[2])*bx-(u-a[0])*bz)/det
+      if (s < -1e-7 || t < -1e-7 || s+t > 1.0000001) continue
+      const hit = town.y+a[1]+s*(b[1]-a[1])+t*(c[1]-a[1])
+      if (y===undefined || Math.abs(hit-referenceY)<Math.abs(y-referenceY)) y = hit
+    }
+    if (y!==undefined) return Math.max(y,ground.heightAt(x,z))
   }
 }
