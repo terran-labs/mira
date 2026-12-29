@@ -3420,11 +3420,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       setSunWall(material, { normal: baseHeadlightNormal, keeps: glowing ? curGlacial!.held : null })
       material.setupLightingModel = rich && curGlacial
         ? curGlacial.setupLightingModel
-        : biomeKalraith || biomeSeam ? openGlassLighting(vec3(surfaceNormal).y, curKalraithObs, curRoadPad.paved, () => {
-            // Nor in a fault's crack: the wall of its dent faces a low sun and flashed as pale slabs along the crack (#1545).
-            const crack = crackDark()
-            return crack ? curRift.w.min(1).mul(float(1).sub(crack)) : curRift.w.min(1)
-          })
+        : biomeKalraith || biomeSeam ? openGlassLighting(vec3(surfaceNormal).y, curKalraithObs, curRoadPad.paved, () => curRift.w.min(1))
         : THREE.MeshStandardNodeMaterial.prototype.setupLightingModel
       const lit = material as unknown as { __miraSubsurface?: { grazing: boolean; active: GroundNode } }
       if (glowing) lit.__miraSubsurface = { grazing: true, active: subsurfaceU }
