@@ -44,8 +44,9 @@ it('keeps each sole planted through a turn and both hands on the rising shell', 
   // would still pass if the fingers were too short or bound to the arm.
   const coat = set.top.getObjectByName('Fan 1, near coat') as T.SkinnedMesh
   const world = new T.Matrix4()
+  const joints: readonly T.Object3D[] = coat.skeleton.bones
   const fingers = fan.arms.map(hand => {
-    const slot = coat.skeleton.bones.indexOf(hand.palm)
+    const slot = joints.indexOf(hand.palm)
     const { skinIndex, skinWeight } = coat.geometry.attributes
     const indices: number[] = []
     for (let i=0; i<skinIndex.count; i++) {
