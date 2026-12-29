@@ -95,15 +95,15 @@ it('keeps the same rooted stones when a driver changes detail on the way to a ha
   // rounded wall is the one that stops a car, with its floor left intact.
   const attachments = volume.placementRock ?? volume.rock
   expect(plan.rock).toBe(attachments)
-  const p = volume.rock.positions, before = attachments.positions
+  const p = volume.rock.positions, anchorPositions = attachments.positions
   expect(volume.collider.vertices.every((n, i) => n === p[i])).toBe(true)
   const local = { s: 0, t: 0 }
   const ground = new HeightSampler(data)
   let lowest = Infinity, cover = Infinity
   for (let i = 0; i < p.length; i += 3) {
-    if (p[i] === before[i] && p[i + 1] === before[i + 1] && p[i + 2] === before[i + 2]) continue
-    toLocal(cave, before[i] + cave.centreX, before[i + 2] + cave.centreZ, local)
-    lowest = Math.min(lowest, before[i + 1] - floorAt(cave, local.s))
+    if (p[i] === anchorPositions[i] && p[i + 1] === anchorPositions[i + 1] && p[i + 2] === anchorPositions[i + 2]) continue
+    toLocal(cave, anchorPositions[i] + cave.centreX, anchorPositions[i + 2] + cave.centreZ, local)
+    lowest = Math.min(lowest, anchorPositions[i + 1] - floorAt(cave, local.s))
     cover = Math.min(cover, ground.heightAt(p[i] + cave.centreX, p[i + 2] + cave.centreZ) - p[i + 1])
   }
   expect(Number.isFinite(lowest)).toBe(true)
