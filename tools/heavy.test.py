@@ -71,24 +71,25 @@ class HeavyCase(unittest.TestCase):
 
 
 class HeavyTests(HeavyCase):
-    def test_slots_and_logs_follow_tmpdir_unless_overridden(self):
+    def test_slots_follow_tmpdir_unless_overridden(self):
         scratch = self.root / 'temporary files'
         scratch.mkdir()
         env = {**self.env, 'TMPDIR': str(scratch) + '/'}
         self.assertEqual(self.heavy('true', env=env).wait(timeout=LIMIT), 0)
-        self.assertTrue((self.slots / 'heavy.log').is_file())
+        self.assertTrue((self.slots / 'slot-1.lock').is_file())
         self.assertFalse((scratch / 'syn3h-heavy-v2').exists())
         del env['MIRA_HEAVY_ROOT']
         self.assertEqual(self.heavy('true', env=env).wait(timeout=LIMIT), 0)
-        self.assertTrue((scratch / 'syn3h-heavy-v2' / 'heavy.log').is_file())
+        self.assertTrue((scratch / 'syn3h-heavy-v2' / 'slot-1.lock').is_file())
 
     def test_a_job_over_its_time_limit_is_stopped_and_frees_its_slot(self):
         # A hung job held a slot for 84 minutes on 25 November.
-        env = {**self.env, 'MIRA_HEAVY_SLOTS': '1', 'MIRA_HEAVY_TIMEOUT_S': '1'}
+        env = {**self.env, 'MIRA_HEAVY_SLOTS': '1', 'MIRA_HEAVY_TIMEOUT_S': '1', 'TMPDIR': str(self.root)}
+        del env['MIRA_HEAVY_ROOT']
         hung = subprocess.run(['sh', str(SCRIPT), 'python3', '-c', f'import time; time.sleep({LONG})'], env=env, capture_output=True, text=True, timeout=LIMIT)
         self.assertEqual(hung.returncode, 124)
         self.assertIn('stopped pid', hung.stderr)
-        logged = (self.root / 'slots' / 'heavy.log').read_text()
+        logged = (self.root / 'syn3h-heavy-v2' / 'heavy.log').read_text()
         self.assertIn(f'time.sleep({LONG})', logged)
         self.assertIn(f' in {os.getcwd()}:', logged, 'the log names the worktree the job ran in')
         # The next job has all the time it needs: on a busy machine even `true` can take longer than a second.
