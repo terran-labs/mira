@@ -15,7 +15,7 @@
 import { tileSize } from '../../../shared/protocol'
 import { wrapDelta } from '../../../shared/wrap'
 import type { PlanetRecipe } from '../planetRecipes'
-import { ATMO_EYE_HEIGHT, FLAT_WORLD_RADIUS, atmoMarch, createAtmoState, planetarySkyRadiance, updateAtmoState, type AtmoState } from '../sky/planetaryAtmo'
+import { ATMO_EYE_HEIGHT, ATMO_MIN_ALTITUDE, FLAT_WORLD_RADIUS, atmoMarch, createAtmoState, planetarySkyRadiance, updateAtmoState, type AtmoState } from '../sky/planetaryAtmo'
 import { duskLiftAtSun, planetStarFrame } from '../sky/terminator'
 import { volcanicSky } from '../weather/volcanicSky'
 import { settingsForRecipe } from '../planetMap'
@@ -243,6 +243,8 @@ export function farSeaDip(radius: number, overSea: number): { game: number; draw
 
 /** When and where the far sky is seen: the hour of the destination's day, or the sun's own direction there if the caller knows it. */
 export interface FarSkyAt {
+  /** Camera height in the destination's atmosphere once the ring has a site. */
+  eye?: number
   hour?: number | undefined
   /**
    * Toward the far world's sun (y up), as that world's own clock and the far arch's place on its
@@ -349,10 +351,11 @@ export function* farSkySteps(recipe: PlanetRecipe, at?: number | FarSkyAt, dome:
   /** Between steps another world's sky may have been worked out: bring the one table of air back to this one's. */
   function* rest(): Generator<void, void, void> { yield; if (atmo) farAtmo(recipe, p) }
   if (atmo) {
-    seen = (dir, sunDir, params, out) => planetarySkyRadiance(dir, sunDir, ATMO_EYE_HEIGHT, atmo, params, out)
+    const eye = when.place ? Math.max(ATMO_MIN_ALTITUDE, when.eye ?? ATMO_EYE_HEIGHT) : ATMO_EYE_HEIGHT
+    seen = (dir, sunDir, params, out) => planetarySkyRadiance(dir, sunDir, eye, atmo, params, out)
     for (let j = 0; j < FAR_SKY_EL; j++) {
       const el = Math.max(farSkyElevation(j), 0.02)
-      clear[j] = clamp01(luminance(atmoMarch([Math.cos(el), Math.sin(el), 0], sun, ATMO_EYE_HEIGHT, atmo).through))
+      clear[j] = clamp01(luminance(atmoMarch([Math.cos(el), Math.sin(el), 0], sun, eye, atmo).through))
     }
   }
   const hs = horizonColors(sun, p, undefined, seen)
