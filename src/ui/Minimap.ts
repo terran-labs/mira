@@ -530,6 +530,13 @@ export class Minimap {
   // A capybara standing, seen from the side: blunt square muzzle, small ear, barrel body, short legs (#863).
   private readonly capybara = typeof Path2D === 'undefined' ? null : new Path2D(
     'M-7.6 -.6 Q-7 -3.2 -3 -3.4 L3 -3.6 L3.6 -4.8 L4.8 -4.6 L5 -3.6 Q7.8 -3.4 8.2 -1.6 L8.2 .4 Q7 1.6 5 1.6 L4.6 5 L3 5 L2.8 2.6 L-3.2 2.8 L-3.4 5 L-5 5 L-5.4 2.6 Q-7.8 2 -7.6 -.6Z')
+  // The shell owns the silhouette. A small drop hangs below its hinge.
+  private readonly dewFan = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-1.4 3 Q-7 0 -9 -4 Q-8 -8 -5 -7 Q0 -11 5 -7 Q8 -8 9 -4 Q7 0 1.4 3Z')
+  private readonly dewRibs = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-2 .3 L-5.8 -4.5 M0 .7 L0 -6 M2 .3 L5.8 -4.5')
+  private readonly dewDrop = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M0 4 C-7 11 7 11 0 4Z')
   private readonly flamingos = typeof Path2D === 'undefined' ? null : new Path2D(
     'M-8 0 Q-4 -2 1 0 C5 0 -2 -5 2 -8 Q6 -11 8 -6 L7 -4 L5 -6 C1 -7 5 -2 4 1 Q3 4 0 4 L0 9 L-1.5 9 L-1.5 4 Q-6 4 -8 0Z')
   private readonly glasswing = typeof Path2D === 'undefined' ? null : new Path2D(
@@ -1690,6 +1697,25 @@ export class Minimap {
         ctx.fill(this.yetiFace)
         ctx.fillStyle = '#0b1726'
         ctx.fill(this.yetiEyes)
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'dew-carriers') {
+      if (this.dewFan && this.dewRibs && this.dewDrop) {
+        ctx.scale(m, m)
+        ctx.strokeStyle = '#201331'
+        ctx.lineWidth = 3.2
+        ctx.stroke(this.dewFan)
+        ctx.stroke(this.dewDrop)
+        ctx.fillStyle = '#ba9aff'
+        ctx.fill(this.dewFan)
+        ctx.lineWidth = 1.5
+        ctx.stroke(this.dewRibs)
+        ctx.strokeStyle = ctx.fillStyle = '#ffdf78'
+        ctx.lineWidth = 1
+        ctx.stroke(this.dewFan)
+        ctx.fill(this.dewDrop)
       }
       ctx.restore()
       return
