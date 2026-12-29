@@ -122,12 +122,15 @@ export interface LinkStart {
 const whom = (others: LinkWorld['others'] = []): string => others.map(one => `${Math.round(one.x)} ${Math.round(one.z)}`).sort().join()
 
 /**
- * The longest a link holds the entry cover for all its looks together, milliseconds. On a phone the black bears' took twelve seconds
+ * Wall time for all looks together, before the bounded first look below. On a phone the black bears' took twelve seconds
  * (Pixel 11 Pro, 27 December 2026). After it the visit opens with the best that was found, or at a plain place beside the animal
  * (`meetPlain`): a loaded machine opened the bears' link at the pad, and a slow phone is a loaded machine every day (28 December
  * 2026). The pad is only for a world without the animal, or with no ground for a vehicle near it. Nothing is looked for again.
  */
 export const LINK_WAIT = 2000
+// A busy machine can miss the first frame altogether. Reserve this
+// much actual work for finding one picture, never for refining it.
+const FIRST_LOOK_MS = 48
 /** How long the last look of all holds once it is over, milliseconds: by then the animal has walked on. */
 const LOOK_HOLDS = 3000
 
@@ -267,13 +270,17 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
   const step = (look: Look): { wait: SliceStep } | undefined => {
     if (look.over !== undefined) return undefined
     count(look)
-    if (left) {
+    // After the timer, spend only the unused part of that reserve,
+    // without waiting for another frame or a worker. Check between
+    // pieces, just as in the ordinary sliced search.
+    const until = look.at + FIRST_LOOK_MS - look.work
+    while (left || (look.kind === 'take' && !look.found && look.first === undefined && clock() < until)) {
       const began = clock(), piece = look.job.next(), now = clock()
       look.work += now - began
       if (look.soFar?.found) look.first ??= now - look.began
-      if (!piece.done) return { wait: piece.value }
-      end(look)
-      return undefined
+      if (piece.done) { end(look); return undefined }
+      if (left) return { wait: piece.value }
+      if (piece.value && typeof piece.value !== 'string') break
     }
     drop(look)
     const { found, says } = look.kind === 'take' ? late(look) : { found: undefined, says: 'staying at the start chosen before' }

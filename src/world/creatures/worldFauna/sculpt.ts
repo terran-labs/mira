@@ -6,6 +6,7 @@ import { lampsAsPainted } from '../../../vehicles/effects/lampDarkGround'
 import { applyCurve } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
 import { useRoughEnvironment } from '../../terrain/vegBlend'
+import { thinParts, thinRed } from '../thinParts'
 import type { FaunaBatch } from './batch'
 import { useAnimalLight, useHeadlightsOnly } from './coatLight'
 import { grip, restOf, type Hold, type Shares } from './skin'
@@ -32,6 +33,8 @@ export interface Coat {
   random: () => number
 }
 interface LoftOptions {
+  /** Mark a whole thin limb or only selected rings of a larger phone mesh. */
+  thin?: true | ((center: THREE.Vector3) => boolean)
   rings?: number
   /** Sides at the near level only, where a large round part shows its outline; the other levels keep `rings`. */
   nearRings?: number
@@ -43,6 +46,8 @@ interface LoftOptions {
   /** Alternate sections for a bare part at middle distance. Only loft() reads these. Avoid sockets and shag,
    *  since moving a rim changes its join and changing the locks shifts the random stream for later parts. */
   middlePoints?: number[][]
+  /** Alternate limb sections for the far shape. The first ring still joins the body socket. */
+  farPoints?: number[][]
   steps?: number
   coat?: number
   grain?: number
@@ -237,7 +242,8 @@ export class Sculpt {
     this.material = glossy ? ctx.palette.polished : ctx.palette.fur
     this.gain = glossy ? 1 : 1.34
     this.batch = ctx.batch
-    this.glossy = glossy
+    // A palette with one material keeps the eye tint but shares the coat draw.
+    this.glossy = this.material !== ctx.palette.fur
     this.worn = ctx.batch?.worn ?? false
     if (!hold) return
     if (!ctx.batch) throw new Error(`${name} bends, and only a batch draws a part that bends`)
@@ -267,6 +273,7 @@ export class Sculpt {
 
   // Section entries are [x, y, z, height radius, width radius]. Local +X is forward.
   loft(points: number[][], paint: THREE.ColorRepresentation | Paint, options: LoftOptions = {}) {
+    if (this.mobile && options.thin) thinParts(this.material, 'stroke')
     if (this.worn) return
     this.loftAt(0, points, paint, options)
     if (this.batch) {
@@ -283,12 +290,17 @@ export class Sculpt {
    * it, the limb follows its own bones; the rim keeps the body's.
    */
   limb(socket: Socket, points: number[][], paint: THREE.ColorRepresentation | Paint, options: LoftOptions = {}) {
+    if (this.mobile && options.thin) thinParts(this.material, 'stroke')
     if (this.worn) return
-    for (const level of this.batch ? [0, 1, 2] : [0]) this.loftAt(level, points, paint, options, socket)
+    this.loftAt(0, points, paint, options, socket)
+    if (this.batch) {
+      this.loftAt(1, points, paint, options, socket)
+      this.loftAt(2, options.farPoints ?? points, paint, options, socket)
+    }
     this.b = this.builds[0]
   }
 
-  private loftAt(level: number, points: number[][], paint: THREE.ColorRepresentation | Paint, { rings = 12, nearRings = rings, farRings, steps = 2, coat: fur = 0, grain = 1, axis, direction = -1, near = false, shag = 0, shagDensity = 300, shagWidth = 1, sockets, fixedUp }: LoftOptions, from?: Socket) {
+  private loftAt(level: number, points: number[][], paint: THREE.ColorRepresentation | Paint, { rings = 12, nearRings = rings, farRings, steps = 2, coat: fur = 0, grain = 1, axis, direction = -1, near = false, shag = 0, shagDensity = 300, shagWidth = 1, sockets, fixedUp, thin }: LoftOptions, from?: Socket) {
     const mid = level === 1, far = level === 2
     this.b = this.builds[level]
     // From a distance whiskers, lashes and toes are below a pixel: leave them out.
@@ -300,7 +312,9 @@ export class Sculpt {
     const subdivisions = far ? 1 : mid ? Math.max(1, Math.floor(steps * .5)) : this.mobile ? Math.max(1, Math.floor(steps * .68)) : steps
     const coat = level ? 0 : fur
     let profile = points.map(([x,y,z,h,w=h]) => [x,y,z,h,w])
-    if (far && profile.length > 5) profile = profile.filter((_, i) => i % 2 === 0 || i === profile.length - 1)
+    // At the far level the rows either side of a pink joint keep its
+    // colour from interpolating down the entire length of a slate shin.
+    if (far && !(this.mobile && thin === true) && profile.length > 5) profile = profile.filter((_, i) => i % 2 === 0 || i === profile.length - 1)
     const rows = []
     for (let j = 0; j < profile.length - 1; j++) {
       const a = profile[j-1] ?? profile[j]
@@ -327,6 +341,7 @@ export class Sculpt {
     const invCount = 1 / count
     for (let i = 0; i < rows.length; i++) {
       const center = centers[i]
+      const mark = this.mobile && (thin === true || thin?.(center))
       const prev = centers[i - 1] ?? center, next = centers[i + 1] ?? center
       sTangent.subVectors(next, prev).normalize()
       if (Math.abs(sSide.dot(sTangent)) > .995) sSide.set(0, 1, 0)
@@ -343,6 +358,10 @@ export class Sculpt {
         sPt.copy(center).addScaledVector(sUp, rh * top).addScaledVector(sSide, rw * flank)
         const shade = shadeAt(sPt, top, flank, along)
         this.vertex(sPt, shade, u, k * wraps * invCount)
+        if (mark) {
+          const red = this.b.colors.length - 3
+          this.b.colors[red] = thinRed(this.b.colors[red], Math.min(rh, rw))
+        }
         if (i && k) {
           const end = start + k
           const base = previousRing + k - 1

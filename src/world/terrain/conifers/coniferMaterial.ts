@@ -231,12 +231,13 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
  *  - a faint waxy sheen where a spray turns edge on to the eye on its sunlit side.
  * Both follow the scene's own light (the sky's irradiance, the sun's colour), so dusk and night
  * dim them with everything else. Bark is untouched. No texture reads, no new pipeline.
+ * The distant pictures use both, or every crown darkens where its mesh hands over (#1498).
  */
 export const FOLIAGE_LIGHT = { sky: uniform(0.16), bounce: uniform(0.3), sheen: uniform(0.05) }
 const BOUNCE_TINT = vec3(1.0, 0.84, 0.52)
 
 class FoliageLighting extends SubsurfaceLighting {
-  constructor(private readonly leafWeight: Node<'float'>) { super(leafWeight, LEAF_TINT, false, 'needles') }
+  constructor(private readonly leafWeight: Node<'float'>, private readonly even: Node<'float'> | null) { super(leafWeight, LEAF_TINT, false, 'needles') }
 
   override direct(input: Parameters<SubsurfaceLighting['direct']>[0], builder: THREE.NodeBuilder): void {
     super.direct(input, builder)
@@ -244,7 +245,7 @@ class FoliageLighting extends SubsurfaceLighting {
     const leaf = this.leafWeight.clamp()
     const nl = normalView.dot(lightDirection).clamp()
     const rim = float(1).sub(normalView.dot(positionViewDirection).abs()).clamp()
-    const rim4 = rim.mul(rim).mul(rim).mul(rim)
+    const rim4 = this.even ?? rim.mul(rim).mul(rim).mul(rim)
     ;(reflectedLight.directDiffuse as any).addAssign((lightColor as any).mul(leaf.mul(nl).mul(rim4).mul(FOLIAGE_LIGHT.sheen)))
   }
 
@@ -258,8 +259,12 @@ class FoliageLighting extends SubsurfaceLighting {
   }
 }
 
-function useFoliageLighting(material: THREE.MeshStandardNodeMaterial, leaf: Node<'float'>): void {
-  material.setupLightingModel = () => new FoliageLighting(leaf)
+/**
+ * `even` is for a distant picture: the share of the sheen its leaves, turned every way, give together. Its
+ * smooth normals would draw the sheen of each point as pale contour lines (#1498).
+ */
+export function useFoliageLighting(material: THREE.MeshStandardNodeMaterial, leaf: Node<'float'>, even: Node<'float'> | null = null): void {
+  material.setupLightingModel = () => new FoliageLighting(leaf, even)
   // The shared subsurface preview switch finds the material the same way as before.
   ;(material as unknown as { __miraSubsurface?: { grazing: boolean; active: unknown } }).__miraSubsurface = { grazing: false, active: subsurfaceU }
 }

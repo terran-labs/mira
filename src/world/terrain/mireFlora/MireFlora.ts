@@ -167,6 +167,10 @@ export class MireFlora implements System {
     if (task) await yieldFrame('Mire flora')
   }
 
+  async finishCovered(turn: () => Promise<void>) {
+    await this.geckos?.finishCovered(turn)
+  }
+
   /** A Meet link can place the driver after the warm draws at spawn.
    * Finish just the bank chosen by geckoVisit before the first visible draw. */
   async prepareGeckoVisit() {
@@ -177,9 +181,11 @@ export class MireFlora implements System {
     await band.cover(reef, nextTask, true)
   }
 
+  queueLateShaders: NonNullable<System['queueLateShaders']> = warm => this.grove?.geckos.queueLateShaders(warm);
+
   *precompileMeshes(): Iterable<Mesh> {
     if (!this.grove) return
-    yield* this.grove.precompileMeshes(this.camera)
+    yield* this.grove.precompileMeshes(this.camera, this.driver?.())
   }
 
   precompileQualityMeshes(): Iterable<Mesh> {

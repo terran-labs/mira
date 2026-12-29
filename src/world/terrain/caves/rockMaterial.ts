@@ -12,7 +12,7 @@
  * set of pipelines however many caves there are.
  */
 import * as THREE from 'three/webgpu'
-import { abs, attribute, cameraPosition, clamp, color, cos, diffuseColor, dot, float, Fn, fract, If, max, min, mix, normalGeometry, normalView, normalViewGeometry, normalWorldGeometry, positionLocal, positionWorld, renderGroup, select, sin, smoothstep, uniform, varying, vec2, vec3 } from 'three/tsl'
+import { abs, attribute, cameraPosition, clamp, color, cos, diffuseColor, dot, float, Fn, fract, If, max, min, mix, normalGeometry, normalView, normalViewGeometry, normalWorldGeometry, positionLocal, positionWorld, renderGroup, select, sin, smoothstep, step, time, uniform, varying, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { applyCurve } from '../../curve'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
@@ -20,6 +20,7 @@ import { resolvedQualityProfile } from '../../../core/quality'
 import { stoneLook } from '../BenthicReef'
 import { KALRAITH_OBSIDIAN_COLORS as glass } from '../regionalGeology'
 import { terrainLook } from '../settings'
+import { terminatorLive } from '../../sky/terminator'
 import { useAdaptiveRoughEnvironment } from '../vegBlend'
 import type { GroundNode as N, TerrainMaterial } from '../material'
 import { caveBounce, caveBounceGround, caveBounceKnee, caveMouthSky, caveMouthSkyGain } from './caveBounce'
@@ -36,18 +37,31 @@ export const OUTER_ROCK_ISO = 0.14
  * was half as bright by day as by night. At 1.2 its vault is about a third brighter at noon than at midnight.
  */
 export const ICE_DAYLIGHT = 1.2
-/** How much of the ice's own light on the floor one unit of sunlight makes up for. */
-const ICE_FLOOR_SUN = 0.8
+/** How much of the ice's own light on the floor one unit of sunlight makes up for. The low sun of LOW and less does not reach in and makes up for none. */
+const ICE_FLOOR_SUN = 0.8, ICE_FLOOR_SUN_LOW = 0.7, ICE_FLOOR_SUN_FULL = 1.25
+/** The floor keeps a little more than the ice's own light in full night: the night sky lights it too, and less so under a low exposure. */
+const ICE_FLOOR_NIGHT = 1.05
+/** Share of that light the floor gets. With more of it a lamp no longer stands out there (28 December 2026: a half takes 12 % off the beam on a phone). */
+const ICE_FLOOR_SHARE = 1 / 3
+/** The colour of the light that comes through the ice, on the ice's own blue: a step towards turquoise at the same brightness (the owner, 28 December 2026). */
+const ICE_TURQUOISE = [0.55, 1.08, 1] as const
+/** How that light falls: less in hollows, more where the ice bulges out, and most by far through the thin ice of icicles. */
+const ICE_HOLLOW = 0.75, ICE_BULGE = 1.15, ICE_ICICLE = 0.6
 /**
  * What the day adds to the ice's own light, as multiples of it: x on walls and vault, y on the floor. `sun` is the sunlight on open
  * ground, `exposure` the picture's exposure now and `nightExposure` the one it has in full night. A low sun gives the ice little
- * light while the sky still holds the exposure down, so both keep at least the brightness of the night. The floor asks for less the
- * more sun it gets, and for next to none at noon, so a lamp stands out on it. Both are 0 in full night.
+ * light while the sky still holds the exposure down, so both keep at least the brightness of the night. x and y are 0 in full night.
+ *
+ * z is how much of x is the sun's own, 1 by day, falling to 0 as it sets: the turquoise, the hollows and the icicles come with it.
+ * w is the least share of x and y a hollow keeps, so that none falls below the night either.
  */
-export function iceDaylight(sun: number, exposure: number, nightExposure: number, out = new THREE.Vector2()): THREE.Vector2 {
-  const held = nightExposure / Math.max(exposure, 0.02) - 1
-  return out.set(Math.max(0, ICE_DAYLIGHT * sun, held), Math.max(0, held - ICE_FLOOR_SUN * sun))
+export function iceDaylight(sun: number, exposure: number, nightExposure: number, out = new THREE.Vector4()): THREE.Vector4 {
+  const through = Math.max(0, ICE_DAYLIGHT * sun), held = Math.max(0, nightExposure / Math.max(exposure, 0.02) - 1), most = Math.max(through, held)
+  const reaches = THREE.MathUtils.smoothstep(sun, ICE_FLOOR_SUN_LOW, ICE_FLOOR_SUN_FULL)
+  return out.set(most, Math.max(through * ICE_FLOOR_SHARE, held * ICE_FLOOR_NIGHT - ICE_FLOOR_SUN * sun * reaches, 0), most > 0 ? through / most : 0, most > 0 ? held / most : 1)
 }
+/** The least and the most a place's shape makes of the light through the ice. For tests. */
+export const ICE_FORM_RANGE = [ICE_HOLLOW, ICE_BULGE + ICE_ICICLE] as const
 
 /** Procedural cave-rock biome profile (#805). */
 export interface CaveRockBiomeProfile {
@@ -95,6 +109,18 @@ export function caveRockBiomeProfile(look: number): CaveRockBiomeProfile {
   return CAVE_ROCK_PROFILES[idx]
 }
 
+// Both materials read the same mineral colour. Glacial keeps the original
+// signed hearth and ice lighting on its rock. Let the sun subdue the glow.
+const springColour = new THREE.Vector3()
+export const springLight = uniform(springColour).setGroup(renderGroup).onRenderUpdate(() => {
+  const { moss, frost } = caveRockBiomeProfile(terrainLook.value)
+  if (moss === 1) springColour.set(0.075, 0.68, 0.36)
+  else if (moss > 0 || frost > 0) springColour.set(0.08, 0.42, 0.81)
+  else springColour.set(0.045, 0.64, 0.69)
+  const sun = terminatorLive.on ? terminatorLive.sun[1] : 0
+  return springColour.multiplyScalar(1 + 0.02 * THREE.MathUtils.smoothstep(sun, 0, 0.5))
+})
+
 export interface CaveRock {
   material: THREE.MeshStandardNodeMaterial
   /**
@@ -125,7 +151,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const lavaGlow = uniform(1).setGroup(renderGroup), clock = uniform(0).setGroup(renderGroup)
   // Sunlight on the ground outside (#602, light.caveBounce), set once a frame for every cave.
   const sunOnGround = uniform(new THREE.Color(0, 0, 0)).setGroup(renderGroup)
-  const iceDayValue = new THREE.Vector2()
+  const iceDayValue = new THREE.Vector4()
   const iceDay = uniform(iceDayValue).setGroup(renderGroup).onRenderUpdate((frame) => iceDaylight(sunOnGround.value.g,
     (frame.renderer as { toneMappingExposure?: number } | null)?.toneMappingExposure ?? 1, skyAccessLight.nightExposure, iceDayValue))
   const outsideGround = uniform(new THREE.Vector3(1, 1, 1)).setGroup(renderGroup)
@@ -390,7 +416,12 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         // Warm golden campfire bounce on Glacial Yeti home caverns (#1272); molten magma orange on hot worlds.
         const blend = smoothstep(-.04, .05, glow)
         const ice = mix(vec3(.36, .79, 1.44), vec3(1.58, .76, .36), blend)
-        const glowHue = mix(vec3(1.25, .28, .03), ice, biomeA.y)
+        // Outside Glacial only a cold spring can write negative cavernData.z.
+        // Broader, fainter bounce farther from the water carries more
+        // movement. At the foot the stronger negative weight steadies it.
+        const drift = sin(time.add(p.x).add(p.z)).mul(glow.add(0.1)).add(1)
+        const bounce = mix(springLight.mul(drift), vec3(1.25, .28, .03), step(0, glow))
+        const glowHue = mix(bounce, ice, biomeA.y)
         const tint = mix(vec3(1), diffuseColor.rgb.mul(.7).add(.67), biomeA.y)
         const dusk = float(1).sub(smoothstep(.02, .35, sunOnGround.g).mul(biomeA.y).mul(.75))
           .add(float(1).sub(dayCover).mul(blend).mul(2.1))
@@ -458,9 +489,11 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     out.addAssign(diffuseColor.rgb.div(light.max(0.32)).mul(vec3(.24, .29, .33)).mul(indirect))
     // Ice scatters cool skylight between the lantern pools, even where
     // their warm contribution cancels the blue of the shaft.
-    // By day the sun comes through the ice as well (#1028): on the walls and the vault, and nothing at night.
+    // By day the sun comes through the ice as well (#1028): on the walls and the vault, less on the floor, and nothing at night.
     const throughIce = mix(iceDay.x, iceDay.y, normalGeometry.y.clamp(0, 1)).mul(within)
-    out.addAssign(vec3(.013, .022, .035).mul(frost).mul(fill).mul(inside).mul(form).mul(throughIce.add(1)))
+    const iceForm = mix(float(ICE_HOLLOW), float(ICE_BULGE), smoothstep(0.38, 0.75, light)).add(a0.negate().clamp(0, 1).mul(ICE_ICICLE))
+    const iceHue = mix(vec3(1), vec3(...ICE_TURQUOISE), iceDay.z).mul(max(iceDay.w, mix(float(1), iceForm, iceDay.z)))
+    out.addAssign(vec3(.013, .022, .035).mul(frost).mul(fill).mul(inside).mul(form).mul(iceHue.mul(throughIce).add(1)))
     If(fill.greaterThan(0.001).and(bounce.greaterThan(0)).and(waterBounce.lessThan(0.5)), () => {
       // The rock's own colour, before the baked darkening with depth (`light`, down to 0.38): that
       // darkening stands for the direct light lost deep in, so keeping it would darken the bounce

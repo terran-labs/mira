@@ -9,6 +9,7 @@ import type { WorldFaunaContext } from '../worldFauna'
 import { randomStream } from '../worldFauna/sculpt'
 
 export const COUNT = 7, FOOT = 14
+const { abs, max, min, cos, sin } = Math
 /** The middle of the crest and the downhill direction on the oasis side. */
 export interface Dune { x: number; z: number; dx: number; dz: number; hand?: number }
 
@@ -45,19 +46,21 @@ export function* dunes({ data,sampler,clear,stillWater,liquidHeightAt,desertPlan
   const height = (x: number,z: number) => sampler.heightAt(x,z)
   const open = (x: number,z: number,r: number) => !desertPlants?.count ||
     desertPlants.mayStand(plantStack(passage,'passage',{ x,z,y:height(x,z),yaw:0,girth:r,height:1 }))
-  const wind = Math.abs(layout.windX)>Math.abs(layout.windZ) ? 0 : Math.PI/2
+  const wind = abs(layout.windX)>abs(layout.windZ) ? 0 : Math.PI/2
+  const inner = (lava.lake?.radius ?? 0) + 45, span = min(size*.42,520)
   const choices: { site:Dune; score:number }[] = []
   const snap = (x: number) => Math.round((wrapCoord(x,size)+size/2)/cell)*cell-size/2
   for (let i=0; i<2600; i++) {
     if (i%32===0) yield
-    const a = i*2.399963, r = (lava.lake?.radius ?? 0) + 45 + rand()*Math.min(size*.42,520)
-    const x = snap(oasis.x+r*Math.cos(a)), z = snap(oasis.z+r*Math.sin(a))
-    if (Math.max(Math.abs(x),Math.abs(z))>size/2-24) continue
+    const a = i*2.399963, r = inner + rand()*span
+    const x = snap(oasis.x+r*cos(a)), z = snap(oasis.z+r*sin(a))
+    if (max(abs(x),abs(z))>size/2-24) continue
     const ax = wrapDelta(x,oasis.x,size), az = wrapDelta(z,oasis.z,size)
     const direction = i%2 ? wind : wind+(rand()-.5)*.64
-    const side = ax*Math.cos(direction)+az*Math.sin(direction)>0 ? 1 : -1
-    const dx = side*Math.cos(direction), dz = side*Math.sin(direction)
-    if (ax*dx+az*dz < .31*Math.hypot(ax,az)) continue
+    const c = cos(direction), s = sin(direction), dot = ax*c+az*s
+    if (abs(dot) < .31*Math.hypot(ax,az)) continue
+    const side = dot>0 ? 1 : -1
+    const dx = side*c, dz = side*s
     const site: Dune = { x,z,dx,dz }
     const h = (u: number,v: number) => height(x+dx*v-dz*u,z+dz*v+dx*u)
     const y = h(0,0), fall = y-h(0,FOOT)
@@ -70,7 +73,7 @@ export function* dunes({ data,sampler,clear,stillWater,liquidHeightAt,desertPlan
         let last=h(3*side,d)
         for (let u=4; u<=6; u++) {
           const here=h(u*side,d)
-          if (Math.abs(here-last)>.43 || Math.abs(here-h(u*side,d+1))>.43) return false
+          if (abs(here-last)>.43 || abs(here-h(u*side,d+1))>.43) return false
           last=here
         }
       }
@@ -89,29 +92,29 @@ export function* dunes({ data,sampler,clear,stillWater,liquidHeightAt,desertPlan
     const eye = h(0,18)+1.5, closer = h(0,13)+1.25
     for (const u of [-4,-2,0,2,4]) {
       const crown = h(u,0)
-      uneven = Math.max(uneven,Math.abs(crown-y),h(u,-3)-crown,h(u,3)-crown)
+      uneven = max(uneven,abs(crown-y),h(u,-3)-crown,h(u,3)-crown)
       // Continue a driver's ray past each place, including the two
       // outermost. A bare centre can conceal half a line behind sand.
       const rise = (crown-eye)/18
       for (const d of [5,10,18,30,48,72,100,140,190,260,340]) {
-        skyline = Math.max(skyline,(h(u*(1+d/18),-d)-crown)/d-rise)
+        skyline = max(skyline,(h(u*(1+d/18),-d)-crown)/d-rise)
       }
       for (let d=1; d<18; d++) {
-        lip = Math.max(lip,h(u*(1-d/18),d)-(crown-d*rise))
-        if (d<13) lip = Math.max(lip,h(u*(1-d/13),d)-crown+(crown-closer)*d/13)
+        lip = max(lip,h(u*(1-d/18),d)-(crown-d*rise))
+        if (d<13) lip = max(lip,h(u*(1-d/13),d)-crown+(crown-closer)*d/13)
       }
       let last = crown
       for (let v=2; v<=FOOT+2; v+=2) {
-        const p = across(site,u,v), now = h(u,v)
-        grade = Math.max(grade,Math.abs(last-now)/2,now<=water(p.x,p.z)+.4 ? Infinity : 0)
-        if (v>=FOOT) floor = Math.max(floor,Math.abs(last-now)/2)
+        const p = across(site,u,v), now = height(p.x,p.z), slope = abs(last-now)/2
+        grade = now<=water(p.x,p.z)+.4 ? Infinity : max(grade,slope)
+        if (v>=FOOT) floor = max(floor,slope)
         last = now
       }
     }
     if (grade>.43 || uneven>.65 || floor>.32) continue
     const back = across(site,0,-10)
     const clearSky = open(back.x,back.z,8) ? 0 : 1
-    const score = Math.min(fall,3.4) - uneven*2 - 35*skyline - 18*lip - floor*4 - grade - r*.0005 - clearSky
+    const score = min(fall,3.4) - uneven*2 - 35*skyline - 18*lip - floor*4 - grade - r*.0005 - clearSky
     choices.push({site,score})
   }
   const ranked: Dune[] = []

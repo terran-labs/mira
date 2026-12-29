@@ -12,7 +12,7 @@ import { riparianTree, type RiparianKind } from './riparianTree'
 import { REDWOOD_SPECIES, redwoodTree, type RedwoodForm } from '../redwoods/redwoodTree'
 import { redwoodLog } from '../redwoods/redwoodLog'
 import { redwoodStump } from '../redwoods/redwoodStump'
-import { REDWOOD_STUMP } from '../forestKinds'
+import { REDWOOD_STUMP } from '../redwoods/dimensions'
 
 export interface ConiferVariantDef {
   form: ConiferForm | 'alder' | 'alderShrub' | 'krumMat' | RiparianKind | 'redwood' | 'redwoodLog' | 'redwoodStump'
@@ -28,12 +28,23 @@ export interface ConiferVariantDef {
   fitted?: true
   /** The atlas spray that breaks its distant picture's edge into twigs (TwigEdges, coniferImpostor.ts). */
   twig?: SprayTile
+  /** Metres a spray on its distant picture is long, where the usual length is too coarse for its own (#1498). */
+  twigLength?: number
+  /** Light on its distant picture's leaves, 1 for as painted, measured against its own mesh where the two change over (#1498). */
+  pictureLight?: number
+  /** How far the thin parts of its distant picture open to the sky, 1 for as baked (#1498). A thick clump never opens. */
+  open?: number
   /**
    * Metres out to which this variant stays a mesh whatever the level's mesh reach: past that reach
    * it draws its light far mesh (growVariant's `far`), and its impostor starts here. A giant at a
    * phone's 75 m would be a 64 px picture stretched over the whole screen.
    */
   farReach?: number
+  /**
+   * Metres out to which this variant keeps its own mesh where the level's mesh reach is shorter. Its
+   * picture starts here. For a crown that leans towards the eye: a flat picture stands lower (#1498).
+   */
+  meshReach?: number
   /**
    * No picture: it is drawn as its mesh out to this many metres, or the level's mesh reach where
    * that is farther, and not at all beyond (a fallen log, 2.5 m tall under 60 m trees). It takes no
@@ -61,29 +72,30 @@ const REDWOOD_YOUNG_STEM = { height: 24, radius: 1.05, tip: 0.7, lean: 0 }
  * colour and normals with their mips. A seventeenth variant would widen it to 5 columns.
  */
 export const CONIFER_VARIANTS: readonly ConiferVariantDef[] = [
-  { form: 'fir', fitted: true, twig: 'fir', seed: 1, stem: FIR_STEM },
-  { form: 'fir', fitted: true, twig: 'fir', seed: 2, stem: FIR_STEM },
+  { form: 'fir', fitted: true, twig: 'fir', pictureLight: 1.06, seed: 1, stem: FIR_STEM },
+  { form: 'fir', fitted: true, twig: 'fir', pictureLight: 1.06, seed: 2, stem: FIR_STEM },
   { form: 'old', fitted: true, twig: 'fir', seed: 3, stem: FIR_STEM },
   { form: 'young', fitted: true, twig: 'young', seed: 4, stem: YOUNG_STEM },
-  { form: 'hemlock', fitted: true, twig: 'fir', seed: 8, stem: PINE_STEM },
+  { form: 'hemlock', fitted: true, twig: 'fir', pictureLight: 0.92, twigLength: 0.8, seed: 8, stem: PINE_STEM },
   // Bank broadleaves: a small alder and a thicket.
-  { form: 'alder', twig: 'alder', stems: 1, seed: 9, stem: ALDER_STEM },
+  { form: 'alder', fitted: true, twig: 'alder', stems: 1, seed: 9, stem: ALDER_STEM },
   { form: 'alderShrub', twig: 'alder', seed: 11, stem: ALDER_STEM },
   // Treeline krummholz: a low wind-flagged mat with one leader on the collider's axis.
   { form: 'krumMat', twig: 'fir', seed: 12, stem: KRUM_STEM },
   // Riparian broadleaves on the lake's banks and islets (Track 1, riparianTree.ts): an aspen, a
   // cottonwood and a willow leaning over the water. They stand on conifer stems (FIR_STEM).
-  { form: 'aspen', twig: 'aspen', seed: 13, stem: FIR_STEM },
-  { form: 'cottonwood', twig: 'aspen', seed: 15, stem: FIR_STEM },
-  { form: 'willow', twig: 'willow', seed: 16, stem: FIR_STEM },
+  { form: 'aspen', fitted: true, twig: 'aspen', seed: 13, stem: FIR_STEM },
+  { form: 'cottonwood', fitted: true, twig: 'aspen', meshReach: 58, seed: 15, stem: FIR_STEM },
+  { form: 'willow', fitted: true, twig: 'willow', seed: 16, stem: FIR_STEM },
   // A tall ragged Sierra pine among the firs and hemlocks (Track 1).
   { form: 'sierraPine', fitted: true, twig: 'sierra', seed: 17, stem: FIR_STEM },
   // Coast redwoods (#1044), 62 m at unit scale: a giant with a broken top and a second leader, a
   // giant with a torn side, an old tree and a slim young one. Upright, and last (see `upright`).
+  // The young one is too open for a small picture to hold its boughs whole: light mesh to 70 m (#1498).
   { form: 'redwood', age: 'giant', upright: true, twig: 'pine', farReach: REDWOOD_SPECIES.redwood.farReach, seed: 18, stem: REDWOOD_STEM },
   { form: 'redwood', age: 'giant', upright: true, twig: 'pine', farReach: REDWOOD_SPECIES.redwood.farReach, seed: 19, stem: REDWOOD_STEM },
   { form: 'redwood', age: 'old', upright: true, twig: 'pine', farReach: REDWOOD_SPECIES.redwood.farReach, seed: 20, stem: REDWOOD_STEM },
-  { form: 'redwood', age: 'young', upright: true, twig: 'pine', seed: 21, stem: REDWOOD_YOUNG_STEM },
+  { form: 'redwood', age: 'young', upright: true, twig: 'pine', farReach: 70, seed: 21, stem: REDWOOD_YOUNG_STEM },
   // A fallen redwood (#1044): mesh only, last (see `meshOnly`). Its collider is a lying capsule (trees.ts), not a stem.
   { form: 'redwoodLog', meshOnly: 120, seed: 23, stem: REDWOOD_STEM },
   // The hollow stump at the heart of a ring (#1044): mesh only too. Its collider is an upright cylinder (trees.ts).

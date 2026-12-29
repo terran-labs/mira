@@ -36,7 +36,7 @@ import { campObjectSteps, createCampObjects } from './objects'
 import { campCelebrationSteps, createCampCelebration } from './celebration'
 import { createCampAir } from './coldAir'
 import { keystoneCelebrationFor } from '../creatures/celebrations'
-import { caveVillageSteps, type YetiCaveVillageHandle } from './cave'
+import { caveVillageReach, caveVillageSteps, type YetiCaveVillageHandle } from './cave'
 import { findYetiHomeCavern } from '../terrain/caves/yetiHomeCave'
 import { sameValue } from '../terrain/groundTiles'
 import { glacialDeclinationAt } from './sky'
@@ -45,6 +45,12 @@ const fireLook = defineParam({
   id: 'fauna.yetiFireLook', label: 'Hearth (1 coals, 2 gold, 3 spiral)', group: 'World: Animals',
   scope: 'client', default: 2, min: 1, max: 3, step: 1,
 })
+/** Metres from the cave's hall within which a village still missing in play is finished at once. */
+const AT_ONCE = 320
+/** Metres past the reach of the village's drawing within which it does not wait for the landing to settle: a driver gets there. */
+const HEAD_START = 130
+/** Frames the village leaves to the caves in all, before it goes on beside them. */
+const LEFT_TO_CAVES = 60
 export type Camp = Pick<WorldFaunaHandle, 'update' | 'dispose'>
 const empty: Camp = { update() {}, dispose() {} }
 
@@ -95,11 +101,12 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   if (!sameValue(shapes.of, [plan, mobile, keystoneCelebrationFor('glacial-yeti')?.id])) shapes = yield* make()
   const homeCavern = findYetiHomeCavern(data)
   const sanctuary = homeCavern?.yetiSanctuary
-  // Only close arrivals need the village under cover. The surface camp can be
-  // visible while the cave is still hundreds of metres away.
-  const nearHall = (x: number, z: number) => sanctuary && Math.hypot(
+  // The village is built under the cover wherever it can be drawn from the landing: its smoke stands over the ridge by day
+  // and its lanterns by night, 850 m off on a computer (#1477). Further off it is built in play, before a driver sees it.
+  const nearHall = (x: number, z: number, within = Math.max(AT_ONCE, caveVillageReach(mobile))) => sanctuary && Math.hypot(
     nearestImage(sanctuary.hearthX, x, size) - x, nearestImage(sanctuary.hearthZ, z, size) - z,
-  ) < 320
+  ) < within
+  let leftToCaves = 0
   const initialEye = game.camera?.position
   const pad = data.layout?.spawns?.[0]
   const refX = initialEye && (initialEye.x !== 0 || initialEye.z !== 0) ? initialEye.x : (pad?.x ?? 0)
@@ -216,10 +223,14 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
       placed = true
     }
     if (caveVillageWork && residentsOn.value > 0) {
-      // Handle a close arrival immediately. Otherwise build one slice per
-      // update in play, then discover hidden surfaces across frames.
-      const close = nearHall(eye.x, eye.z)
-      if (close || (game.worldInView && seconds > 0)) {
+      // Handle a close arrival immediately. Otherwise build one slice per update in play, once the landing has settled and
+      // in frames without cave work (#1477), then discover hidden surfaces across frames.
+      const close = game.worldInView ? nearHall(eye.x, eye.z, AT_ONCE) : nearHall(eye.x, eye.z)
+      const mayBuild = () => {
+        if (game.landingSettled === false && !nearHall(eye.x, eye.z, Math.max(AT_ONCE, caveVillageReach(mobile)) + HEAD_START)) return false
+        return !(leftToCaves < LEFT_TO_CAVES && ctx.cavesAtWork?.() && ++leftToCaves)
+      }
+      if (close || (game.worldInView && seconds > 0 && mayBuild())) {
         const work = caveVillageWork, step = () => later(() => work.next())
         let next = step()
         while (close && !next.done) next = step()

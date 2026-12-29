@@ -240,6 +240,8 @@ export interface System {
   warmCovered?(warm: CoveredWarm): Promise<void>
   /** This session retains the real vehicle or equipment that this system prepares. */
   readonly warmInLobby?: boolean
+  /** One visible piece of the ground, whose shader is the longest of an entry. It is asked for before everything else (#1477). */
+  entryGround?(): THREE.Object3D | undefined
   /** Submit the distance-hidden waterfall plume on the live scene target before the world sweep. */
   drawEntryMist?(draw: (root: THREE.Mesh) => void): void
   /** Submit the active Lowwing's hidden submarine variant before the fleet consumes the entry budget. */
@@ -284,6 +286,8 @@ export interface System {
   nearGear?(): Iterable<GearPiece>
   /** Things that stand together and can be prepared after the landing when nobody sees them from there (#1477). */
   farGroups?(): Iterable<FarGroup>
+  /** A saved landing still to come after graphics preparation if no room answered. */
+  pendingResume?(): { p: number[]; v: number[] } | undefined
   /** World-space fixtures that depend on the vehicle currently being prepared. */
   precompileVehicleMeshes?(vehicleRoot?: THREE.Object3D): Iterable<THREE.Mesh>
   /** Already-planted scenery a live quality change can reveal at this camera. */
@@ -341,10 +345,16 @@ recordStartupPhase('fetch and run modules up to Game.ts', 0)
 const ENTRY_SHARES = 6
 /** Milliseconds the end of an entry waits at most for a late shader that is still being built (#1477). */
 const LATE_FINISH_MS = 150
+/** Milliseconds a phone builds at most at a short late shader: gear takes 50 to 290. A redwood's hollow takes 800, and no wait at the end would catch it. */
+const SHORT_LATE_MS = 300
 /** Seconds in which a late shader is there, with those before it: what the driver covers in them at a landing cannot wait for it to settle (#1477). */
 const LATE_BUILD_SECONDS = 2
 /** #1477, m/s. From `entryFarAway`, 224 m, to where a solid far thing has to be drawn, 120 m, this takes two seconds: as long as their shaders may need. */
 const FAST_LANDING = 50
+/** Milliseconds in view after which a landing counts as settled, whatever is still being built. */
+const SETTLED_AT_LAST = 1500
+/** Milliseconds before a flight in ends from which no late shader starts: most take about this long on a phone, and would still be building at the wheel. */
+const BEFORE_CONTROLS = 600
 
 /**
  * The scene never moves, so its own matrix is not recomposed each frame. In three r187 a node that
@@ -1221,6 +1231,14 @@ export class Game {
     const eyes = this.eyes(), left = new Set<THREE.Object3D>()
     // A reload gives a jet its speed back, and a new level can be prepared at full speed: far is then a second away. The entry waits for all of it.
     if (this.ownSpeed() > FAST_LANDING) return left
+    // Offline, the vehicle still stands on the pad. Keep both possible landings
+    // covered until the room and the terrain have settled the restore.
+    for (const system of this.systems) {
+      const at = system.pendingResume?.()
+      if (!at) continue
+      if (Math.hypot(...at.v) > FAST_LANDING) return left
+      eyes.push(new THREE.Vector3(...at.p))
+    }
     const groups = this.systems.flatMap(system => [...system.farGroups?.() ?? []]).filter(group => group.unseenFrom(eyes)).map(group => ({ group, metres: group.from(eyes) }))
     for (const { group, metres } of groups.sort((a, b) => a.metres - b.metres)) {
       const reach = () => group.reach(this.eyes())
@@ -1250,8 +1268,8 @@ export class Game {
   private get lateList(): LateShaderList {
     return this.leftForLater ??= new LateShaderList({
       building: () => this.distantGoing ?? 0,
-      due: () => this.distantMeshes?.size > 0 && (this.distantVisibleMs ?? 0) >= 1000,
-      within: () => (this.distantVisibleMs ?? 0) >= 1000 ? Infinity : this.ownSpeed() * LATE_BUILD_SECONDS,
+      due: () => this.distantMeshes?.size > 0 && !this.quietLanding,
+      within: () => this.quietLanding ? this.ownSpeed() * LATE_BUILD_SECONDS : Infinity,
     })
   }
   /** Hand on what the entry held back and does not wait for. The list decides about whose turn it is. */
@@ -1321,6 +1339,29 @@ export class Game {
   private distantVisibleMs: number | null = null
   private distantGap = 0
   private distantGoing = 0
+  /** When the flight in from the galaxy should give the player the controls. Null without a flight: a link gives picture and controls at once. */
+  private flightEnds: number | null = null
+  /**
+   * The picture is there, and the player gets the controls in `ms` (#1477). A flight has two moments that must stay smooth, so the
+   * quiet second counts once from the picture and once more from the controls. In between is the time to build in.
+   */
+  flyIn(ms: number): void { this.flightEnds = ms > 0 ? performance.now() + ms : null }
+  /** Whether shaders wait that nobody needs yet: for a second after the picture and after the controls, and just before the controls. */
+  private get quietLanding(): boolean {
+    return (this.distantVisibleMs ?? 0) < 1000 || (this.flightEnds != null && performance.now() > this.flightEnds - BEFORE_CONTROLS)
+  }
+  /**
+   * Whether the landing is over, for work that can wait but not for ever (#1477): building what nobody can see or reach yet.
+   * False for the first second in view, and for up to half a second more while a shader is being built. After a flight in from
+   * the galaxy it is false once more in the same way from the moment the player gets the controls. Never false behind
+   * the cover, where everything may be built, nor for a vehicle so fast that it could be there before the work is done.
+   */
+  get landingSettled(): boolean {
+    if (!this.worldInView) return true
+    const seen = this.distantVisibleMs ?? 0
+    if (seen >= SETTLED_AT_LAST || (seen >= 1000 && !this.lateList.building && !this.distantGoing)) return true
+    return this.ownSpeed() > FAST_LANDING
+  }
   private nextDistantMesh(sinceDraw: number): THREE.Mesh | undefined {
     // The first draw can include the entire time spent behind the cover.
     if (this.distantVisibleMs == null) {
@@ -1328,10 +1369,11 @@ export class Game {
       this.distantGap = 0
       return
     }
-    if (this.distantVisibleMs < 1000) {
-      this.distantVisibleMs += sinceDraw
-      if (this.distantVisibleMs < 1000) return
-    }
+    if (this.flightEnds != null && this.view() === 'playing') {
+      this.flightEnds = null
+      this.distantVisibleMs = 0
+    } else if (this.distantVisibleMs < SETTLED_AT_LAST) this.distantVisibleMs += sinceDraw
+    if (this.quietLanding) return
     // One at a time: not beside another, and after what the entry left for later that stands nearer or that somebody waits for.
     if (this.lateShaders && (this.lateList.ahead || this.distantGoing)) return
     if (this.distantGap > 0) {
@@ -2459,7 +2501,6 @@ export class Game {
     const submarine = this.systems.find(system => system.drawEntrySubmarine)
     let drewPriority = false
     const drawOnly = (root: THREE.Object3D, kind?: string) => {
-      drewPriority = true
       const keep = new Set<THREE.Object3D>()
       root.traverse(object => keep.add(object))
       const omit: THREE.Object3D[] = []
@@ -2471,10 +2512,12 @@ export class Game {
     }
     const drawPriority = () => {
       volcanics?.drawEntryMist?.(mesh => {
+        drewPriority = true
         progress?.('Preparing waterfall mist')
         drawOnly(mesh)
       })
       submarine?.drawEntrySubmarine?.(root => {
+        drewPriority = true
         progress?.('Preparing submarine fittings')
         drawOnly(root, 'hovercraft')
       })
@@ -2488,6 +2531,13 @@ export class Game {
     }
     let phaseAt = performance.now()
     recordEntryStep('precompile setup', phaseAt)
+    // A phone builds three shaders at a time, in the order they are asked for. The ground's takes longer than any other: on
+    // Alpine 38 stood before it, and the picture waited for it alone (#1477). Later draws find it asked for already.
+    const ground = batch && this.systems.find(system => system.entryGround)?.entryGround?.()
+    if (ground) {
+      drawOnly(ground)
+      await yieldFrame('Preparing world') // Its text alone takes a tenth of a second: a picture goes out before the next one.
+    }
     drawPriority()
     const fleet = this.systems.filter(system => system.warmInLobby)
     // A cold autoplay can arrive before there has been a live scene target. One
@@ -2758,8 +2808,9 @@ export class Game {
     this.quality?.markVehicleShadingWarmed?.(vehicleShading.value)
     recordEntryStep('queue drain')
     // A late shader still building would be the first thing to stutter in the picture. None starts any more by now.
-    if (this.lateShaders && this.lateList.building) {
-      await withDeadline(this.lateList.finished(), LATE_FINISH_MS)
+    const lateMs = this.lateShaders ? Math.min(LATE_FINISH_MS, this.lateList.worthWaiting(SHORT_LATE_MS)) : 0
+    if (lateMs > 0) {
+      await withDeadline(this.lateList.finished(), lateMs)
       recordEntryStep('late shader finish')
     }
     for (const level of preparedLevels) this.rememberVehicleLevel(level)

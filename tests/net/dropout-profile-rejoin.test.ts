@@ -9,6 +9,7 @@ import { PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
 import { type Peer, Room } from '../../server/room'
 import { CLOSE_BUSY, DEFAULT_SKIN, DEFAULT_TRIM, PROTOCOL_VERSION, RENAME_INTERVAL_MS, type PlayerInfo, type ServerMessage } from '../../shared/protocol'
 import { NetClient, type PlayerColors } from '../../src/net'
+import { defaultReportTransport, PAGE_KEY, setReportTransport } from '../../src/net/analytics'
 import { emptyInputLike } from './helpers'
 
 class ObserverPeer implements Peer {
@@ -224,9 +225,43 @@ function makeRoomHarness(opts: VehicleChoice & { holdMessages?: boolean; room?: 
 }
 
 afterEach(() => {
+  setReportTransport(defaultReportTransport)
   vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+})
+
+it('explains a visible but disconnected page, reassignment and stop without copying private text', () => {
+  vi.useFakeTimers()
+  const h = makeRoomHarness({ holdMessages: true })
+  const reports: unknown[] = []
+  setReportTransport((body, key, privatePost) => reports.push({ ...JSON.parse(body), key, privatePost }))
+  try {
+    Object.assign(document, { hasFocus: () => false })
+    h.net.conn.open()
+    const first = h.sockets[0]
+    first.openOnRoom()
+    // A first assignment to overflow is normal. Being sent back to the base after a drop is a move.
+    first.pendingServer = first.pendingServer.map(data => {
+      if (typeof data !== 'string') return data
+      const msg = JSON.parse(data)
+      return msg.type === 'welcome' ? JSON.stringify({ ...msg, room: 'public-alpine#2' }) : data
+    })
+    first.flushServer()
+    expect(reports).toHaveLength(0)
+    first.drop()
+    expect(h.net.diagnosticLine()).toMatch(/closed.*host false, retry in \d+ ms, visible true, focus false.*recent closes 1006/)
+    h.setHoldServer(false)
+    vi.advanceTimersByTime(5000)
+    const next = h.sockets.at(-1)!
+    next.openOnRoom()
+    expect(h.net.diagnosticLine()).toContain('move (public seat reassigned, 1006)')
+    next.peer.close(4003, 'sensitive text')
+    expect(h.net.diagnosticLine()).toMatch(/retry none.*recent closes 1006, 4003.*stop \(replaced, 4003\)/)
+    expect(reports).toEqual([['room_drop', 1006], ['room_move', 1006], ['room_stop', 4003]].map(([kind, code]) =>
+      expect.objectContaining({ type: 'event', kind, code, key: PAGE_KEY, privatePost: true })))
+    expect(h.net.diagnosticLine() + JSON.stringify(reports)).not.toMatch(/public-alpine|sensitive text|Observer/)
+  } finally { h.net.dispose() }
 })
 
 describe('profile changes during a connection dropout (#949)', () => {

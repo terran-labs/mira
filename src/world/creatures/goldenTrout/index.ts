@@ -135,7 +135,32 @@ function* build(ctx: WorldFaunaContext, made: { drop(): void }) {
     const shore = schools.find(s => s.pool.view)?.pool
     if (name !== id || !shore?.view) return
     const { view } = shore, r = shore.runs[0]
-    return { ...view.aim, hx: r.dz, hz: -r.dx, about: () => ({ view, way: [], home: shore.x, hour: 15 }) }
+    // Look in from open water across the last row. A lane stays in
+    // frame through both turns. Prefer one showing its flank as the
+    // cover lifts and again three seconds later, whatever the room time.
+    const lanes = (arrival: number) => {
+      const depth = (x: number, z: number) => (z - shore.z) * r.dx - (x - shore.x) * r.dz
+      const edge = Math.max(...shore.runs.map(run => depth(run.x, run.z)))
+      const light = lastLight(hourWhere(shore.x, size, arrival), daylightWhere(shore.z, size, arrival).sunset)
+      const cars = worldVehicles(), visitors = cars.length ? cars : worldPeople()
+      return shore.runs.flatMap((run, i) => {
+        if (depth(run.x, run.z) < edge - .5) return []
+        let right = 0
+        const flank = (dt: number) => {
+          const p = troutAt(shore, i, arrival + dt, light, visitors, size, ctx.liquidHeightAt)
+          if (!p || p.air) return 0
+          right = Math.max(right, (p.x - run.x) * r.dx + (p.z - run.z) * r.dz)
+          // The old trout is longer. Give a regular fish showing a
+          // better profile the same chance to lead the picture.
+          return Math.min(.49, p.length) * Math.abs(r.dx * Math.cos(p.yaw) - r.dz * Math.sin(p.yaw))
+        }
+        const width = Math.min(flank(0), flank(3))
+        // Keep the right turn clear of the vehicle panel.
+        const shift = Math.max(0, right - .46)
+        return [{ x: run.x + shift * r.dx, z: run.z + shift * r.dz, y: shore.y, width }]
+      }).sort((a, b) => b.width - a.width)
+    }
+    return { ...view.aim, hx: r.dz, hz: -r.dx, about: () => ({ view: { ...view, lanes }, way: [], home: shore.x, hour: 15 }) }
   }
   const stays: NonNullable<CastMember['stays']> = (after, _spared, untouched) => {
     ctx = { ...after, arrival: undefined }

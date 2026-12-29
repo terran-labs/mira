@@ -3,12 +3,13 @@ import { Fn, If, attribute, float, materialColor, max, mix, positionView, smooth
 import { fastNoise3 } from '../../core/shaderF16'
 import { DROP_FALL, RIVER_DRAPE_DEPTH, findDrops, riverSpeed, type LavaFeatures, type RiverDrop } from '../terrain/lava'
 import { distanceToPolyline } from '../terrain/raster'
+import { RIVER_WIDEN } from '../terrain/riverConstants'
 import { KIND_VOLCANIC } from '../terrain/settings'
 
 type Point = { x: number; y: number; z: number }
 type Ground = { heightAt(x: number, z: number): number }
 
-export { RIVER_DRAPE_DEPTH }
+export { RIVER_DRAPE_DEPTH, RIVER_WIDEN }
 
 /**
  * Where a water river is, drawn and floated on alike (drapedRivers; physics reads it through
@@ -344,9 +345,6 @@ export interface ContainedHalfWidth {
   /** Contained wet half-width along `+side` (right of downstream flow), metres. */
   right: number
 }
-
-/** Metres a drawn river may run past its own half width to meet the bank of a wider channel. */
-export const RIVER_WIDEN = 3
 
 /**
  * Compute per-point contained wet half-widths for a bank-seated river (#569):

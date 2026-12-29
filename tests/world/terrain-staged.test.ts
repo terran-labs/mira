@@ -79,7 +79,7 @@ describe('a staged terrain rebuild', () => {
       bodies: { sea: { kind: 'sea', liquid: 'water', frozen: false }, inland: { kind: 'inland', liquid: 'water', frozen: false } },
       meshes: { updateSteps: () => [] }, trees: { rebuild() {}, *rebuildSteps() {}, *slowSteps() {} },
       moonMarker: { rebuild() {}, syncColliders() {}, obstacles: () => noStone },
-      *faunaSteps() {}, rebuildAlienBase() {}, refreshMarsGround() {},
+      *faunaSteps() {}, *rebuildAlienBase() {}, refreshMarsGround() {},
       tropicFlora: { *planSteps() {}, rebuild() {} }, biomeFlora: { *planSteps() {}, rebuild() {}, *slowSteps() {} },
       grottos: { *rebuildSteps() {} },
       needsWaterLevelMap: () => false, buildSkyAccess() {}, refreshFauna() {},
