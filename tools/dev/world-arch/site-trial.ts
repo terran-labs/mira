@@ -21,15 +21,16 @@ edit('const tie = hash32(salt, ix, iz)', `if (forward && -(toX * faceX + toZ * f
         if (omit && wrapCoord(x, size) === omit[0] && wrapCoord(z, size) === omit[2]) continue
         const tie = hash32(salt, ix, iz)`)
 // Wet pass 2 already walks both shores. Also check the actual feet, including on a relaxed dry pass.
-edit('if (score < best.score) Object.assign(best, trial)', `if (score < best.score && (!forward || feetDry(ground, trial))) Object.assign(best, trial)`)
+edit('if (score < beat) {', 'if (score < beat && (!forward || feetDry(ground, trial))) {')
 edit('if (!found) {', 'if (!found && (forward || omit)) return null; if (!found) {')
 code += `
 let forward = false, omit
 function feetDry(g, t) {
+  const sill = deckSill(g, t)
   for (const sign of [1, -1]) {
     const deck = sign > 0 ? ARCH_DECK_FRONT : ARCH_DECK_BACK
     const dx = sign * t.nx, dz = sign * t.nz
-    const over = d => g.heightAt(t.x + d * dx, t.z + d * dz) - t.sill
+    const over = d => g.heightAt(t.x + d * dx, t.z + d * dz) - sill
     const foot = t.wet ? archCausewayFoot(deck, over) : deck + archRampRun(d => over(deck + d)).length
     if (Number.isFinite(g.liquidAt(t.x + dx * foot, t.z + dz * foot))) return false
   }
