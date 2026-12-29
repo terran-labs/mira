@@ -365,7 +365,7 @@ Phone and tablet levels (`MOBILE_LEVELS`) and every row from the settings table 
 <!-- generated:mobilePresets (from MOBILE_PRESET_OVERRIDES in src/core/quality.ts; do not edit, run: node tools/living-docs.mjs sync) -->
 | Setting (phone override) | Minimal | Low | Medium | High | Cinematic | Ultra |
 |---|---|---|---|---|---|---|
-| `terrain.clipmapSpacing` | 4 | 4 | 2 | 1 | 1 | 0.5 |
+| `terrain.clipmapSpacing` | 4 | 4 | 2 | 2 | 2 | 0.5 |
 | `terrain.lodRadius` | 32 | 32 | 32 | 32 | 48 | 80 |
 | `terrain.lodMaxStep` | 0 | 0 | 64 | 64 | 32 | 16 |
 | `terrain.microDisplacementScale` | 0 | 0 | 0 | 0 | 0 | 0.65 |
@@ -420,7 +420,9 @@ What each phone and tablet level draws where it starts (issue #1041, 24 December
 
 Minimal and Low draw no post effects, and the upscaler used to be tied to the effects, so both ignored their scale and drew the whole canvas. Measured on a Pixel 11 Pro in Chrome, river view, frame cap off, 24 December 2026, before the change: the scene pass took 16.0 ms at a chosen Low against 13.5 and 13.6 ms at Medium, and when Auto stepped from Low to Minimal it went from 11.1 and 11.2 ms up to 13.1 ms. After it, on the same phone the same day, two readings each: 11.1 and 11.0 ms at a chosen Low, 10.4 and 9.1 ms at a chosen Minimal, against 13.6 and 13.5 ms at Medium; Auto's own step from Low to Minimal went from 10.8 ms down to 9.4 and 9.2 ms. `post.upscaleAlone` turns the upscaler on for a level without effects: on at phone Minimal and Low, off on desktops. Phone Minimal therefore has the base post chain, where desktop Minimal has none. A drop for heat arrives at no more than the lower level's own starting pixel ratio.
 
-Phone Cinematic draws the ground around the camera at phone High's grid spacing (issue #1047, 24 December 2026; `terrain.clipmapSpacing` in `MOBILE_PRESET_OVERRIDES`; the settings table above gives the desktop row). Its detail radius and coarsest cell are its own, as before, and phone Ultra and every desktop level are unchanged. Measured on the built change (issue #1047) on a Pixel 11 Pro in Chrome 158, 24 December 2026, one fixed Alpine view, frame cap off, GPU at its full 1286 MHz: GPU time a frame was 38.67 and 38.54 ms on beta v26.12.2406 at the 1 m spacing (one load, thermal status 1) against 35.13 ms at 2 m (three loads, thermal status 2), and triangles went from 336,434 to 322,610. The Pixel is not the reference phone: the Galaxy Z Fold8 has not been measured. The spacing is a uniform and a mesh scale, so the change builds no material. The owner, 24 December 2026: "Yes: 2 m grid only".
+Mobile Medium, High and Cinematic use 2 m spacing for the terrain grid around the camera (`terrain.clipmapSpacing` in `MOBILE_PRESET_OVERRIDES`, #1047 and #1573). High keeps a radius of 32 cells and a 64 m outer cell limit. Cinematic keeps 48 cells and a 32 m limit. Mobile Ultra and all desktop levels retain their own spacing.
+
+Measured on the built change (issue #1047) on a Pixel 11 Pro in Chrome 158, 24 December 2026, one fixed Alpine view, frame cap off, GPU at its full 1286 MHz: GPU time a frame was 38.67 and 38.54 ms on beta v26.12.2406 at the 1 m spacing (one load, thermal status 1) against 35.13 ms at 2 m (three loads, thermal status 2), and triangles went from 336,434 to 322,610. The Pixel is not the reference phone: the Galaxy Z Fold8 has not been measured. The spacing is a uniform and a mesh scale, so the change builds no material. The owner, 24 December 2026: "Yes: 2 m grid only".
 
 On the phone and tablet profile (issue #445, 8 December 2026; `src/core/quality.ts`):
 
