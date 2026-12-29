@@ -458,8 +458,10 @@ const LIP_TURN = 4, LIP_WANDER = 0.45
 const FRONT_WANDER = 0.8, FRONT_SPAN = 5
 /** The least way behind that border over which the stone still takes on the hill's colour, metres. On a steep wall it changed within one triangle (#1364). */
 const FRONT_BLEND = 3
-/** The same on a cave's floor: from dark grass to pale rock in three metres, it grew lighter by half on the way into Tropic's caves. */
+/** The same on a cave's floor, where dark grass gives way to pale rock. */
 const FRONT_FLOOR = 7
+/** How far behind that border a cave's floor has all of the light its walls throw back, metres. */
+const FLOOR_FILL = 14
 /**
  * Over the brow of any other mouth the light turns as over a worn edge: how often each corner's slope is mixed with its
  * neighbours', a metre away, and how far under the hill, metres. The mesh leaves the hill along a staircase of its own
@@ -500,7 +502,7 @@ function* buildSplitRockGeometries(
   // tunnel daylight reaches farther past the crown than in a tight bore.
   const covered = (placement.exitPortal ?? placement.length) - placement.portal
   const throat = Math.min(placement.tunnelHalf * 1.25, Math.max(1, covered * 0.22))
-  const local = { s: 0, t: 0 }
+  const local = { s: 0, t: 0 }, wayIn = new Float32Array(baseCount)
   let anyOuter = false
   for (let i = 0; i < baseCount; i++) {
     if (i % MESH_BATCH === 0) yield
@@ -512,6 +514,7 @@ function* buildSplitRockGeometries(
       let depth = placement.through && placement.exitPortal !== undefined
         ? Math.min(local.s - placement.portal, placement.exitPortal - local.s)
         : local.s - placement.portal
+      wayIn[i] = depth
       if (depth > 0) {
         const x = rk.positions[i * 3] + wx, y = rk.positions[i * 3 + 1], z = rk.positions[i * 3 + 2] + wz
         depth += throat * FRONT_WANDER * smoothstep(0, 0.6 * throat, depth) * perlin((x + 0.7 * y) / FRONT_SPAN, (z - 0.6 * y) / FRONT_SPAN, 1364)
@@ -643,11 +646,12 @@ function* buildSplitRockGeometries(
       }
     }
     for (let i = 0; i < baseCount; i++) {
-      const span = FRONT_BLEND + (FRONT_FLOOR - FRONT_BLEND) * smoothstep(0.5, 0.85, normals[i * 3 + 1])
+      const level = smoothstep(0.5, 0.85, normals[i * 3 + 1]), span = FRONT_BLEND + (FRONT_FLOOR - FRONT_BLEND) * level
       skinF[i] = Math.min(OUTER_ROCK_ISO, Math.max(outerScore[i], OUTER_ROCK_ISO * (1 - toFront[i] / span)))
       const inside = 1 - smoothstep(0, OUTER_ROCK_ISO, skinF[i])
-      // Slower than the daylight goes, so that the floor does not grow lighter on the way in.
-      fillF[i] *= inside * inside
+      // Slower than the daylight goes, and slowest on the floor, which the bounce lights most: it grew lighter by half on the
+      // way in. Counted from the stone's own edge, a throat behind the portal.
+      fillF[i] *= inside * inside * (1 - level * (1 - smoothstep(throat, throat + FLOOR_FILL, wayIn[i])))
       mouthF[i] *= inside * inside
     }
   }
