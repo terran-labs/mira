@@ -3,6 +3,7 @@ import { BOT_ID_BASE } from '../../shared/protocol'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { faunaRange } from '../../shared/faunaParams'
 import { params, worldLavaAltitude } from '../../shared/params'
+import type { System } from '../../src/core/Game'
 import { initPhysics, RAPIER } from '../../src/core/physics'
 import { decodeCreatureEvent, encodeCreatureEvent, VISIT_FAR, type CreatureEvent } from '../../shared/creatureEvents'
 import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
@@ -397,6 +398,28 @@ it('plants the same seven caps after a slider settles as for a player joining th
     snapSeaLevel()
     clock.mockRestore()
   }
+})
+
+it('requests one mantle first among Mire animals and keeps both gardeners in the meeting view', () => {
+  const { ctx } = mireWorld(canonicalSeed('swamp'))
+  const systems: System[] = []
+  ctx.game.add = system => { systems.push(system); return system }
+  const cast = createCast(ctx)!
+  try {
+    const view = () => cast.whereabouts('waft', 42)!.about!().view!
+    const before = view()
+    const early = systems.flatMap(s => [...s.precompileLongestMeshes?.() ?? []])
+    const mantles = ctx.game.scene.getObjectsByProperty('name', 'Waft folded mantle')
+    expect(early[0]?.name).toBe('Waft folded mantle')
+    expect(early.filter(mesh => mantles.includes(mesh))).toHaveLength(1)
+    expect(mantles.map(mesh => mesh.visible)).toEqual([false, false])
+    expect(view()).toEqual(before)
+
+    const { x, y, z } = before.eye
+    ctx.game.camera.position.set(x, y, z)
+    cast.living.find(one => one.family.id === 'waft')!.member.update(42)
+    expect(mantles.map(mesh => mesh.visible)).toEqual([true, true])
+  } finally { cast.dispose() }
 })
 
 it.each([canonicalSeed('swamp'), 90210, 4242])('locates both gardeners at the requested time before drawing seed %i', seed => {
