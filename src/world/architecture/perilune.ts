@@ -2,11 +2,11 @@ import { worldIdForLook } from '../../../shared/recipes'
 import { wrapDelta } from '../../../shared/wrap'
 import type { HeightSampler } from '../terrain/sampler'
 import { ARCH_PALETTES, type ArchMaterialRole, type SpaceBasePlan } from './grammar'
-import { lunarCircuit, offset, roadMesh, type Ground, type Point, type Ribbon, type Section } from './lunarCircuit'
+import { landingEnd, lunarCircuit, offset, roadMesh, type Ground, type Point, type Ribbon, type Section } from './lunarCircuit'
 import type { BaseDetail, SpaceBaseLod } from './meshBuilder'
 import type { SpaceBasePlacement } from './spaceBaseLayout'
 
-const reach = 410
+const reach = Math.ceil(Math.hypot(128, landingEnd))
 type Builder = Parameters<BaseDetail>[0]
 
 /** Look for a shelf with an open approach. The park leaves the arrival pad,
@@ -28,10 +28,10 @@ export function periluneSite(sampler: HeightSampler): SpaceBasePlacement | undef
     const x = ix * size/12, z = iz * size/12
     if (stayClear.some(p => {
       const u = wrapDelta(x, p.x, size), v = wrapDelta(z, p.z, size)
-      return u > -148-p.r && u < 244+p.r && v > -342-p.r && v < 410+p.r
+      return u > -148-p.r && u < 316+p.r && v > landingEnd-16-p.r && v < 410+p.r
     })) continue
     let low = Infinity, high = -Infinity
-    for (let a = -128; a <= 224; a += 32) for (let b = -320; b <= 320; b += 32) {
+    for (let a = -128; a <= 320; a += 32) for (let b = landingEnd; b <= 364; b += 32) {
       const h = sampler.heightAt(x+a, z+b)
       high = Math.max(high, h)
       low = Math.min(low, h)
@@ -47,7 +47,7 @@ export function periluneSite(sampler: HeightSampler): SpaceBasePlacement | undef
   if (!where) return
   // Refine the height against the actual terrain lattice, including bank edges.
   const cell = sampler.data.cell
-  for (let a = -128; a <= 226; a += cell) for (let b = -324; b <= 326; b += cell) {
+  for (let a = -128; a <= 304; a += cell) for (let b = landingEnd-cell; b <= 368; b += cell) {
     where.y = Math.max(where.y, sampler.heightAt(where.x+a, where.z+b) + 15)
   }
   const plan: SpaceBasePlan = {
@@ -105,7 +105,7 @@ function loopArch(m: Builder, rows: Section[], lod: SpaceBaseLod) {
 }
 
 /** Sweep an edged box girder. Paint bands replace the deck where they run,
- * keeping the entire top in one plane even at grazing angles. */
+ * so markings follow the bank and the raised shoulders. */
 function drawRibbon(m: Builder, road: Ribbon, lod: SpaceBaseLod, ground: Ground) {
   const { rows, id } = road
   const jump = id.startsWith('jump'), landing = id.startsWith('land'), loop = id === 'loop'
@@ -116,7 +116,7 @@ function drawRibbon(m: Builder, road: Ribbon, lod: SpaceBaseLod, ground: Ground)
   const rowsToDraw = rows.filter((_, i) => i % stride === 0 || i === rows.length-1)
   function strip(role: ArchMaterialRole, left: number, h1: number, right: number, h2: number, smooth = false) {
     const point = (r: Section, side: number, height: number) =>
-      offset(r, side + Math.sign(side)*(r.half-half), height)
+      offset(r, loop && Math.abs(side) === half/2 ? side*r.half/half : side + Math.sign(side)*(r.half-half), height)
     let a = point(rowsToDraw[0], left, h1), b = point(rowsToDraw[0], right, h2)
     for (let i = 1; i < rowsToDraw.length; i++) {
       const r = rowsToDraw[i], prev = rowsToDraw[i-1]
@@ -127,14 +127,16 @@ function drawRibbon(m: Builder, road: Ribbon, lod: SpaceBaseLod, ground: Ground)
       b = c
     }
   }
-  strip('deck', -edge, 0, edge, 0, true)
+  const flat = loop ? half/2 : edge
+  strip('deck', -flat, 0, flat, 0, true)
   for (const side of [-1, 1]) {
     const l = side*edge, h = side*half
     const ribbon = (role: ArchMaterialRole, a: number, b: number, c: number, d: number, top = false) => {
       if (side > 0) strip(role, a, b, c, d, top)
       else strip(role, c, d, a, b, top)
     }
-    ribbon(jump || loop ? 'accent' : 'shell', l, 0, h, 0, true)
+    if (loop) ribbon('deck', side*flat, 0, l, 0)
+    ribbon(jump || loop ? 'accent' : 'shell', l, 0, h, 0, !loop)
     ribbon('shell', h, 0, h+side*0.28, -0.26)
     if (lod < 2) {
       ribbon('glow', h+side*0.28, -0.26, h+side*0.28, -0.46)
@@ -142,7 +144,11 @@ function drawRibbon(m: Builder, road: Ribbon, lod: SpaceBaseLod, ground: Ground)
     } else ribbon('trim', h+side*0.28, -0.26, h, -1.05)
     ribbon('shell', h, -1.05, l, -1.35)
   }
-  strip('trim', edge, -1.35, -edge, -1.35)
+  if (loop) {
+    strip('trim', edge, -1.35, flat, -1.35)
+    strip('trim', -flat, -1.35, -edge, -1.35)
+  }
+  strip('trim', flat, -1.35, -flat, -1.35)
   if (jump || landing || id === 'access' || id === 'apron') for (const r of [rows[0], rows[rows.length-1]]) {
     m.addQuad('trim', offset(r, -half), offset(r, half), offset(r, edge, -1.35), offset(r, -edge, -1.35))
   }

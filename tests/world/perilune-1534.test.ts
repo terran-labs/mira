@@ -48,9 +48,16 @@ it('keeps the same road under the wheels through both banks, the inversion and t
     // Every loop seam shares actual Rapier vertex indices. A single ray
     // exactly on the edge can round outside both triangles in float32.
     const loop = built.collider.loop!
-    for (let i = 6; i < loop.indices.length; i += 6) {
-      expect(loop.indices[i]).toBe(loop.indices[i-1])
-      expect(loop.indices[i+1]).toBe(loop.indices[i-2])
+    const stride = 4 * 6
+    for (let i = 0; i < loop.indices.length; i += 6) {
+      if (i >= stride) {
+        expect(loop.indices[i]).toBe(loop.indices[i-stride+5])
+        expect(loop.indices[i+1]).toBe(loop.indices[i-stride+2])
+      }
+      if (i % stride) {
+        expect(loop.indices[i]).toBe(loop.indices[i-5])
+        expect(loop.indices[i+5]).toBe(loop.indices[i-4])
+      }
     }
     const hitVolume = createWheelVolumeHit()
     const probe = tyreProbe(1, 0.49, 5)

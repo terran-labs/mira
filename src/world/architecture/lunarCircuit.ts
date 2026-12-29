@@ -5,6 +5,8 @@ export interface Section {
   right: Point
   up: Point
   half: number
+  /** Height above the flat central lane at either edge. */
+  shoulder?: number
 }
 export interface Ribbon {
   id: string
@@ -18,19 +20,23 @@ const RAD = Math.PI / 180
 const smooth = (t: number) => t * t * (3 - 2 * t)
 const Y: Point = [0, 1, 0], X: Point = [1, 0, 0]
 export const jumps = [
-  { x: -44, degrees: 8 }, { x: -76, degrees: 16 }, { x: -108, degrees: 26 },
+  { x: -44, degrees: 8, start: 157 }, { x: -76, degrees: 16, start: 157 }, { x: -108, degrees: 26, start: 144 },
 ] as const
 const lane = 12
 // Spread the descending lane into a runoff. Leave a clear slot between
-// the two feet even at full width (36.73 m between centrelines).
+// the two feet even at full width.
 const runoff = 22
 const end = 208
-const back = 208
+const northRadius = 120
+const bankHalf = 16
+export const landingEnd = -532
 const lip = 76
-export const loopLength = 440
+const ramp = 56, radius = 61
+export const loopLength = TAU*radius + ramp
 const steps = 640
 
-export function offset({ centre: p, right: r, up: u }: Section, side: number, lift = 0): Point {
+export function offset({ centre: p, right: r, up: u, shoulder, half }: Section, side: number, lift = 0): Point {
+  if (shoulder) lift += shoulder * Math.max(0, 2*Math.abs(side)/half - 1)
   return [p[0] + side*r[0] + lift*u[0], p[1] + side*r[1] + lift*u[1], p[2] + side*r[2] + lift*u[2]]
 }
 
@@ -49,7 +55,6 @@ function sample(count: number, make: (fraction: number) => Section): Section[] {
  * down the runway. The tyre normal is perpendicular to both tangent and axle.
  */
 export function loopRows(): Section[] {
-  const ramp = 56, radius = (loopLength - ramp) / TAU
   const k = 0.096, n = Math.hypot(1, k), ds = loopLength / steps
   const angle = (s: number) => {
     const d = Math.min(s, loopLength - s)
@@ -70,6 +75,7 @@ export function loopRows(): Section[] {
       centre: [k * (s-run)/n, rise, -(run + k*k*s)/n],
       right: [(1+k*k*c)/(n*n), -k*h/n, k*(c-1)/(n*n)],
       up: [k*h/n, c, h/n],
+      shoulder: 1.44 * Math.min(1, i/24, (steps-i)/24),
       half: lane + (runoff-lane)*smooth(Math.min(1, Math.max(0, (i/steps-.52)/.34))),
     })
   }
@@ -82,10 +88,13 @@ export function loopRows(): Section[] {
 function bend(x: number, z: number, dir: number, radius: number): Section[] {
   return sample(192, t => {
     const c = Math.cos(Math.PI*t) * dir, s = Math.sin(Math.PI*t) * dir
-    const roll = RAD * 54 * smooth(Math.min(1, t*4, (1-t)*4))
+    // Roll in before the apex and release the camber over a longer
+    // distance on the faster departure.
+    const arc = Math.PI * radius
+    const roll = RAD * 54 * smooth(Math.min(1, t*arc/78, (1-t)*arc/125))
     const a = Math.cos(roll), b = Math.sin(roll)
     return {
-      centre: [x - radius*c, 0, z - radius*s], half: lane,
+      centre: [x - radius*c, 0, z - radius*s], half: bankHalf,
       right: [a*c, -b, a*s], up: [b*c, a, b*s],
     }
   })
@@ -108,28 +117,30 @@ export type Ground = (x: number, z: number) => number
 export function lunarCircuit(ground: Ground): Ribbon[] {
   const loop = loopRows()
   const [out, , exitZ] = loop[steps].centre
+  const back = out + 2*northRadius
   const straight = (x: number, from: number, to: number, count: number, half = lane) =>
     sample(count, t => row(x, 0, from + (to-from)*t, half))
   const roads: Ribbon[] = [
-    { id: 'approach', rows: straight(0, end, -exitZ, 48), pier: 12 },
+    { id: 'approach', rows: straight(0, end, -exitZ, 48).map((r, i) =>
+      ({ ...r, half: lane + (bankHalf-lane)*smooth(Math.max(0, Math.min(1, (22-i)/16))) })), pier: 12 },
     { id: 'loop', rows: loop, pier: 0 },
     { id: 'exit', rows: sample(48, t => row(out, 0, exitZ - t*(end+exitZ),
-      runoff - (runoff-lane)*smooth(Math.max(0, (t-.3)/.7)))), pier: 12 },
+      runoff - (runoff-bankHalf)*smooth(Math.max(0, (t-.3)/.7)))), pier: 12 },
     { id: 'north', rows: bend((back+out)/2, -end, 1, (back-out)/2), pier: 32 },
-    { id: 'return', rows: straight(back, -end, end, 96).map(r => ({ ...r, right: [-1,0,0] })), pier: 12 },
+    { id: 'return', rows: straight(back, -end, end, 96, bankHalf).map(r => ({ ...r, right: [-1,0,0] })), pier: 12 },
     { id: 'south', rows: bend(back/2, end, -1, back/2), pier: 24 },
   ]
   for (const { x, degrees } of jumps) {
     roads.push({ id: 'jump' + degrees, rows: takeoff(x, degrees*RAD), pier: 16 })
-    roads.push({ id: 'land' + degrees, rows: straight(x, lip + 1, -308, 96, 14), pier: 12 })
+    roads.push({ id: 'land' + degrees, rows: straight(x, lip + 1, landingEnd, 152, 14), pier: 12 })
   }
   // A level junction against the inside edge of the straight lets a driver
   // turn off the common launch apron and line up with the amber stripe.
-  roads.push({ id: 'apron', rows: straight(-67, 234, 188, 12, 55), pier: 6 })
+  roads.push({ id: 'apron', rows: straight(-69, 208, 188, 8, 53), pier: 6 })
   const toe = Math.min(ground(-94, 388), ground(-58, 388), ground(-76, 388)) - 1
   roads.push({ id: 'access', pier: 8, rows: sample(48, t => {
     const u = 1-t
-    return row(-76, toe*u*u, 388-154*t, 18, Math.atan(-2*toe*u/154))
+    return row(-76, toe*u*u, 388-180*t, 18, Math.atan(-2*toe*u/180))
   }) })
   return roads
 }
@@ -148,13 +159,18 @@ export function roadMesh(roads: readonly Ribbon[]) {
     corners.set(key, id)
     return id
   }
-  for (const { rows } of roads) {
-    let a = -1, b = -1
+  for (const { rows, id } of roads) {
+    // Use the same quarter points at the seams between roads. The flat
+    // middle two panels share a normal, the outer pair lift at the loop.
+    const panels = ['approach', 'loop', 'exit', 'north', 'return', 'south'].includes(id) ? 4 : 1
+    let prev: number[] = []
     for (const r of rows) {
-      const left = vertex(offset(r, -r.half)), right = vertex(offset(r, r.half))
-      if (a >= 0) indices.push(a, b, right, a, right, left)
-      a = left
-      b = right
+      const curr: number[] = []
+      for (let j = 0; j <= panels; j++) {
+        curr.push(vertex(offset(r, r.half * (2*j/panels-1))))
+        if (prev.length && j > 0) indices.push(prev[j-1], prev[j], curr[j], prev[j-1], curr[j], curr[j-1])
+      }
+      prev = curr
     }
   }
   return { vertices: new Float32Array(vertices), indices: new Uint32Array(indices) }

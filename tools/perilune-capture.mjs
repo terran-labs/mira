@@ -1,6 +1,6 @@
 /** Nexus capture lane. One fresh, private local room per entry. Nothing
- * writes a vehicle pose or velocity. The only driving inputs are pedals
- * and steering through the same external axes as the touch controls. */
+ * writes a vehicle pose or velocity. The only driving inputs are a held W
+ * or full touch axis, plus ordinary steering through the bank. */
 import { chromium } from 'playwright-core'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -128,8 +128,9 @@ async function run(line) {
     const start = await page.evaluate(() => { window.trace.length=0; return window.sample() })
     const fired = new Set()
     const jump = ['low','medium','steep'].includes(line)
-    // The centre of the north turn balances a lunar buggy around 14 m/s.
-    const throttle = jump ? .75 : line === 'bank' ? .32 : .55
+    const throttle = 1
+    if (!phone) await page.keyboard.down('w')
+    const centre = start.x + 120
     const once = async (id, ...args) => {
       if (fired.has(id)) return
       fired.add(id)
@@ -137,19 +138,19 @@ async function run(line) {
     }
     let inverted = false, cleared = false, airborne = false, landedAt
     for (let i=0; i<550; i++) {
-      const a = await page.evaluate(({throttle, line}) => {
+      const a = await page.evaluate(({phone, line, centre}) => {
         const s = window.mira, input = s.game.input.external
         const p = window.sample()
-        input.y = throttle
+        if (phone) input.y = 1
         if (line === 'bank' && p.z < -205) {
-          const dx = p.x-122.3, dz = p.z+208
+          const dx = p.x-centre, dz = p.z+208
           const v = s.player.body.linvel()
           const radius = Math.hypot(dx,dz), radial = (dx*v.x+dz*v.z)/radius
-          input.x = Math.min(1,Math.max(-1,.13 + .035*(radius-85.7) + .08*radial))
+          input.x = Math.min(1,Math.max(-1,.093 + .035*(radius-120) + .08*radial))
         }
         s.capture.step(80)
         return window.sample()
-      }, { throttle, line })
+      }, { phone, line, centre })
       if (a.y < (line === 'bank' ? -11 : -2) || a.sequence !== start.sequence) break
       if (jump) {
         if (a.z < 72 && !a.wheels) airborne = true
@@ -164,7 +165,7 @@ async function run(line) {
           await once(line+'-touch')
         }
         if (landedAt && a.tick >= landedAt+50) {
-          cleared = Math.abs(a.x-start.x)<13 && a.z > -308 && a.up > .85 && a.y > -1
+          cleared = Math.abs(a.x-start.x)<13 && a.z > -532 && a.up > .85 && a.y > -1
           break
         }
       } else if (line === 'bank') {
@@ -172,13 +173,13 @@ async function run(line) {
           await once('bank')
           await once('bank-wide', [a.x-18,a.y+8,a.z+26], [a.x+5,a.y,a.z-6], 49)
         }
-        if (a.x>120 && a.wheels) await once('bank-apex')
-        if ((a.x>150 && a.z > -209) || a.z < -314) {
-          cleared = fired.has('bank-apex') && a.wheels>0 && Math.abs(a.x-208)<12
+        if (a.x>centre && a.wheels) await once('bank-apex')
+        if ((a.x>centre+30 && a.z > -209) || a.z < -349) {
+          cleared = fired.has('bank-apex') && a.wheels>0 && Math.abs(a.x-centre-120)<15 && a.up>.94
           break
         }
       } else {
-        if (a.loop && a.up < -.99 && a.wheels > 0 && a.y > 120) {
+        if (a.loop && a.up < -.99 && a.wheels > 0 && a.y > 90) {
           inverted = true
           await once(phone ? 'phone-crown' : 'chase')
           if (!phone) {
@@ -193,6 +194,7 @@ async function run(line) {
         }
       }
     }
+    if (!phone) await page.keyboard.up('w')
     const data = await page.evaluate(async () => {
       const s=window.mira
       s.game.input.external.x = s.game.input.external.y = 0
@@ -204,14 +206,15 @@ async function run(line) {
     const on = trace.findIndex(p => p.loop)
     const section = on < 0 ? trace : trace.slice(on)
     const top = section.reduce((a,p) => !a || p.y>a.y ? p : a, null)
-    const report = {line, cleared, inverted, throttle, errors, gpu, frames, setup, samples:trace.length, entry:section[0], top,
+    const fullPower = trace.filter(p => p.throttle === throttle).length
+    const report = {line, cleared, inverted, throttle, fullPower, errors, gpu, frames, setup, samples:trace.length, entry:section[0], top,
       final:trace.at(-1), grounded:section.filter(p=>p.wheels>0).length, section:section.length,
       allFour:section.filter(p=>p.wheels===4).length, peak:Math.max(...trace.map(p=>p.y)),
       sequences:[...new Set(trace.map(p=>p.sequence))], firstSecond:trace.slice(0,50) }
     await writeFile(join(out,line+'.json'), JSON.stringify({...report, trace}))
     summary.push(report)
     console.log(JSON.stringify({ ...report,setup:undefined,frames:frames.map(f=>f.id), firstSecond:undefined }))
-    if (!cleared || !trace.length || errors.length || gpu.length || report.sequences.length !== 1) failures++
+    if (!cleared || fullPower !== trace.length || !trace.length || errors.length || gpu.length || report.sequences.length !== 1) failures++
     await page.evaluate(() => window.mira.capture.end())
   } catch (e) {
     failures++
