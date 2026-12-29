@@ -18,7 +18,7 @@ import { applyPlanet, currentPlanet } from '../../src/world/planets'
 import { hourAt, planetDayLength, setDayClock } from '../../src/world/sky/dayCycle'
 import { surfaceSky } from '../../src/world/sky/ephemeris'
 import { skyClock } from '../../src/world/sky/localHour'
-import { planetStarFrame } from '../../src/world/sky/terminator'
+import { duskLiftAtSun, planetStarFrame, terminatorLive } from '../../src/world/sky/terminator'
 import { solarCoordinates, wrapHour } from '../../src/world/sky/skyMath'
 import { sunAzimuth, sunSpatialScale, sunTilt } from '../../src/world/sky/skyParams'
 import { archHour, archSun } from '../../src/world/arch/archClock'
@@ -381,6 +381,19 @@ describe('world arch far world', () => {
     // The sky alone, which the opening shows before the ground arrives, needs no terrain and is the same sky.
     const early = farSky(farRecipe({ recipe: 'desert', seed: 3 }))
     expect(Array.from(early.sky.dome)).toEqual(Array.from(buildFarWorld({ recipe: 'desert', seed: 3 }).sky.dome))
+  })
+
+  it('keeps the daylight sky of Fire the same through the ring at noon, dusk and night', () => {
+    const fire = farRecipe({ recipe: 'volcanic', seed: 982014 }), saved = terminatorLive.duskLift
+    const through = (nearSunY: number) => {
+      terminatorLive.duskLift = duskLiftAtSun(4, nearSunY)
+      return farSky(fire, { sun: [-0.39, 0.75, 0.53] }).sky.dome
+    }
+    try {
+      const day = through(1)
+      expect(through(0)).toEqual(day)
+      expect(through(-1)).toEqual(day)
+    } finally { terminatorLive.duskLift = saved }
   })
 
   it('lights the far ground as the game lights its own, at every hour: never a black cut-out at night', () => {

@@ -16,7 +16,7 @@ import { tileSize } from '../../../shared/protocol'
 import { wrapDelta } from '../../../shared/wrap'
 import type { PlanetRecipe } from '../planetRecipes'
 import { ATMO_EYE_HEIGHT, FLAT_WORLD_RADIUS, atmoMarch, createAtmoState, planetarySkyRadiance, updateAtmoState, type AtmoState } from '../sky/planetaryAtmo'
-import { planetStarFrame } from '../sky/terminator'
+import { duskLiftAtSun, planetStarFrame } from '../sky/terminator'
 import { volcanicSky } from '../weather/volcanicSky'
 import { settingsForRecipe } from '../planetMap'
 import { generateTerrain, passesForWorld, terrainPassRunner, type TerrainData, type TerrainPass } from '../terrain/generate'
@@ -294,7 +294,7 @@ function starsAt(recipe: PlanetRecipe, sun: Vec3, planetHour: number, clear: Flo
 }
 
 /** One atmosphere table, refilled per call. Ray steps as at the default quality, and the sunrise air path at its default. */
-const ATMO = createAtmoState()
+const ATMO = { ...createAtmoState(), duskLift: 0 }
 const ATMO_STEPS = 8, ATMO_SUN_PATH = 1
 
 /** The low sun's share in the eye's adaptation: the game's own number (`Environment.ts`). */
@@ -342,7 +342,10 @@ export function* farSkySteps(recipe: PlanetRecipe, at?: number | FarSkyAt, dome:
   // same scattering marched through the round planet's shell of air.
   let seen: typeof skyRadiance = skyRadiance
   const clear = new Float32Array(FAR_SKY_EL).fill(1)
-  const atmo = farAtmo(recipe, p)
+  // The two faces share the air tables between steps. Keep this sun's dusk lift with its sky.
+  const air = farAtmo(recipe, p)
+  const duskLift = num(recipe, 'sky.orbitalTerminator', 1) > 0 ? duskLiftAtSun(own('sky.duskSkyLift', 4), sun[1]) : 0
+  const atmo = air && { ...air, duskLift }
   /** Between steps another world's sky may have been worked out: bring the one table of air back to this one's. */
   function* rest(): Generator<void, void, void> { yield; if (atmo) farAtmo(recipe, p) }
   if (atmo) {
