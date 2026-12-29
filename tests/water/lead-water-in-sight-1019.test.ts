@@ -6,6 +6,8 @@
  * the shelf or the water left out of the covered draw, or out of the one a climb in quality makes in play, so
  * their shaders are built in view at the first crack.
  * The first water of a visit built in open play, by a host who freezes the sea: its shader stops the game for everyone.
+ * The shelf and the walls of the whole world made over again at a change of quality, which changes neither: a pause of a
+ * quarter of a second on a slow device, at the moment it is given less to do because it is slow.
  * And a camera low over solid ice taken for one at the water's surface: the open sea's swell, which a frozen
  * sea does not have and nobody draws, rose over the lens and turned the whole sky the green of deep water.
  */
@@ -160,6 +162,36 @@ describe('the water in the open leads', () => {
         expect(covered, how).toHaveLength(1)
       } finally { water.dispose() }
     }
+  })
+
+  it('has its shelf and its walls kept through a change of quality, and made anew for a new plan', () => {
+    const { data, volcanics, rings } = glacial()
+    type Tiles = { mesh: THREE.Mesh }[]
+    const inside = volcanics as unknown as { leadShelf: Tiles; leadWalls: Tiles; group: THREE.Group; rebuildSurfaces(qualityOnly: boolean): void; syncLeadWater(): void }
+    const ice = () => [...inside.leadShelf, ...inside.leadWalls].map(t => t.mesh)
+    try {
+      const first = ice(), water = rings()[0]
+      expect(inside.leadShelf.length * inside.leadWalls.length).toBeGreaterThan(0)
+      inside.rebuildSurfaces(true)
+      expect(rings()[0], 'the water has the new sea\'s rings').not.toBe(water)
+      const kept = ice()
+      expect(kept).toHaveLength(first.length)
+      expect(kept.every((mesh, i) => mesh === first[i] && mesh.parent === inside.group)).toBe(true)
+
+      const again = new LeadKeeper()
+      again.sync(data, 1, true)
+      const { plan: next, tops } = again
+      setSeaLeads(true, (x, z) => leadEdgeAt(next, x, z), shelfGeometry(data, next, tops!), next, leadWallTiles(next))
+      inside.rebuildSurfaces(true)
+      const made = ice()
+      expect(made.length).toBeGreaterThan(0)
+      expect(made.some(mesh => first.includes(mesh))).toBe(false)
+      expect(first.every(mesh => mesh.parent === null)).toBe(true)
+
+      setSeaLeads(false, () => Infinity, null)
+      inside.syncLeadWater()
+      expect(ice()).toHaveLength(0)
+    } finally { volcanics.dispose() }
   })
 
   it('is prepared with them when the quality climbs in play, though none is in sight', () => {

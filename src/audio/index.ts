@@ -1510,6 +1510,8 @@ export class GameAudio implements System {
       this.stopRollingTerrainWatch?.()
       this.stopRollingTerrainWatch = terrain.onRegenerate?.(() => {
         this.rollingSample = undefined
+        // A brush stroke (#1508) may have moved water: it is listened for again at once, and nothing playing stops.
+        if (terrain.regeneratedByReshape?.()) { this.nextSpatial = 0; return }
         this.lavaNear = 0; this.waterfallNear = 0; this.nextSpatial = 0; if (this.baseHumSample) this.baseHumSample.near = 0
         if (this.ascentAmbience) this.ascentAmbience.active = false
         this.ambience?.dispose(); this.ambience = undefined; this.marineAt = -Infinity

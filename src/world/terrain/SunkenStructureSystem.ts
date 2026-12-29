@@ -23,6 +23,7 @@ import { solidGeometry } from './BenthicReef'
 import { sharedArchitecturalSolidMaterial, type ArchitecturalSolidState } from './MonumentSystem'
 import { nightVisNode } from './bioGlow'
 import { MONUMENT_ACCENT_HEX } from './monumentShapes'
+import { type GroundTiles, sameValue } from './groundTiles'
 import type { HeightSampler } from './sampler'
 import { worldSeaKind } from './settings'
 import {
@@ -464,7 +465,19 @@ export class SunkenStructures implements System {
   private syncX = NaN
   private syncZ = NaN
 
-  rebuild(): void {
+  private laidOut(sea: number, kind: number): readonly SunkenSite[] {
+    const data = this.sampler.data
+    return data.settings.dry > 0 || kind !== 1 ? [] : buildSunkenLayout(data, sea)
+  }
+
+  private stands(): boolean {
+    const sea = seaLevel(), kind = worldSeaKind.value as number
+    return this.built && Object.is(sea, this.builtSea) && kind === this.builtSeaKind && sameValue(this.placed.map(p => p.site), this.laidOut(sea, kind))
+  }
+
+  /** `changed`: see BenthicReef.rebuild. A wreck is shaped by its place alone, so the same places are the same wrecks. */
+  rebuild(changed?: GroundTiles | null): void {
+    if (changed && this.stands()) return
     this.clear()
     this.syncX = NaN
     this.syncZ = NaN
@@ -480,9 +493,7 @@ export class SunkenStructures implements System {
     const tintHex = look === 8 ? 0x72d85a : look === 2 || look === 4 ? 0x58c4d8 : look === 3 ? 0x42e096 : look === 6 || look === 1 ? 0xd48e48 : 0x46b89a
     const c = new THREE.Color(tintHex)
     this.growthTintVec.set(c.r, c.g, c.b)
-    if (data.settings.dry > 0 || kind !== 1) return
-
-    for (const site of buildSunkenLayout(data, sea)) {
+    for (const site of this.laidOut(sea, kind)) {
       const shape = buildSunkenShape(site)
       const geometry = sunkenGeometry(shape)
       const wreckLod = site.kind === SUNKEN_KIND.starship

@@ -15,16 +15,22 @@ export interface WaterBed { texture: THREE.DataTexture; size: number; reference:
  * size gives foam and shallows straight polygon edges. The height field has a sample every
  * four metres and the GPU interpolates it per pixel, so the shore follows the land. Heights
  * are stored relative to `reference` (the sea level), where half floats are finest.
+ *
+ * `was`: the bed laid over other heights of the same world. Where a height is the same its texel is
+ * taken from there: a brush stroke moves a few hundred of a quarter of a million (#542).
  */
-export function buildBedTexture(data: { heights: Float32Array; resolution: number; size: number }, reference: number): WaterBed {
+export function buildBedTexture(data: { heights: Float32Array; resolution: number; size: number }, reference: number, was?: { bed: WaterBed; heights: Float32Array }): WaterBed {
   // The last row and column repeat the first on a wrapping tile.
   const res = data.resolution
   const n = res - 1
   const heights = data.heights
   const toHalf = THREE.DataUtils.toHalfFloat
-  const out = new Uint16Array(n * n)
+  const old = was && was.heights !== heights && was.heights.length === heights.length && Object.is(was.bed.reference, reference) && was.bed.texture.image.width === n
+    ? was.heights : null
+  const out = old ? (was!.bed.texture.image.data as Uint16Array<ArrayBuffer>).slice() : new Uint16Array(n * n)
   for (let iz = 0, outRow = 0, inRow = 0; iz < n; iz++, outRow += n, inRow += res) {
     for (let ix = 0; ix < n; ix++) {
+      if (old && old[inRow + ix] === heights[inRow + ix]) continue
       const v = heights[inRow + ix] - reference
       out[outRow + ix] = toHalf(v < -60000 ? -60000 : v > 60000 ? 60000 : v)
     }

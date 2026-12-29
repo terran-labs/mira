@@ -436,6 +436,21 @@ The Mire's night glow (`water.mireNightGlow`, issue #402, 6 December 2026; gradu
 
 A base's night lighting (`bases.nightLights`, issue #542, 23 December 2026, `src/world/architecture/baseNight.ts`) adds no light source, mesh, draw, pass, render target, texture or material. Landing lights, the beacon and warm glass are emissive terms in the two shared base materials, behind one uniform, so the setting, a quality change or nightfall builds nothing. By day, with the setting at 0, and at Minimal a base fragment pays one uniform comparison. After dusk a solid fragment adds three smoothsteps, two sines, one cosine, one power and two square roots; a glass fragment adds one sine. The build-in sweep on a piece a player places (`build.arrival`, `src/world/architecture/baseArrival.ts`) is a branch of the same two materials: one comparison at rest, and for two and a half seconds on the one base being built, five smoothsteps and one square root. Neither has had its frame cost measured.
 
+The world arch (`world.arch`, a world setting, issue #993, 25 December 2026, off by default on every channel; `src/world/arch/`). With it off nothing of it is built, drawn or requested, and the code of the ring and of the view through it is not downloaded: it is a file of its own, fetched when the setting comes on (`archSlot.ts`). With it on, the view of the next world is made only within `arch.farRange` (420 m) of the ring and while the opening is in sight. `arch.farView` sets how: painted at Minimal and Low and at every phone level, a small picture redrawn about ten times a second at Medium and High, and one redrawn every frame at Cinematic and Ultra. The painted form is laid in twelve pieces, one a frame, and its working picture (6 MB) is freed when it ends. No level below Cinematic redraws the next world every frame.
+
+Measured on one desktop on 25 December 2026: an Apple M3 Ultra, headless Chrome 159, WebGPU, High, 1920 by 1080 at pixel ratio 1, Alpine looking into Desert from 25 m, 48 frames a case. This was a shared machine whose one-minute load rose from 2.7 to 30.3 on 32 cores during the run, and the frames of one case spread from 9.6 to 13.0 ms, so a difference under about half a millisecond is not a finding. These measurements predate the increase from 32,768 to 41,472 triangles in the finer ground around the far arch.
+
+| Form of the view | GPU a frame | Against no opening | Its picture |
+| --- | --- | --- | --- |
+| No opening | 10.54 ms | | |
+| Painted | 10.79 ms | +0.25 ms | 13.2 MB |
+| Ten times a second (Medium and High) | 10.69 ms | +0.15 ms | 2.1 MB |
+| Every frame (Cinematic and Ultra; measured at High) | 11.73 ms | +1.18 ms | 8.5 MB |
+
+What a player downloads for it, from two production builds on 25 December 2026, beta v26.12.2507 and the same with the arch, gzip: with the setting off, 21 KB more at the start (2,913,541 to 2,934,736 bytes; the crossing's own code, the ring's place on the map and the settings). With it on, 64 KB more for the ring and the view, and 244 KB for the worker that built the next world, asked for when the view was first made. Since 28 December 2026 that work runs in the terrain worker the game has already fetched, with one small file more. A first load with and without an arch has not been timed.
+
+The view of the next world also holds 6.0 MB of ground, shapes and tables, made in a worker in 477 ms. Desert has few trees. A wooded far world draws at most 2,600 plants in the same one draw: Alpine's public world has 580 in its picture, 38,737 triangles, and that has not been timed. Painting it anew when its sun has moved cost at most 0.49 ms of GPU in any one frame. Not measured: any phone, the ring's cost on a world's first load, and the crossing's length on a quiet machine. The setting stays off until a phone's first load has been measured with and without a ring.
+
 The frame-rate cap, the render-scale axis and the thermal guard:
 
 <!-- generated:axis (from src/core/quality.ts; do not edit, run: node tools/living-docs.mjs sync) -->
@@ -1071,9 +1086,10 @@ bundle and a bitmap is a separate request and megabytes on a phone. What the bui
 - **DDGI workers** (#1339) load only for the desktop WebGPU triangle tracing trial.
   Isolated pages use the parallel worker and other pages use the single worker. In a
   production build the Blob retry reuses the same compiled file for each worker.
-- **One terrain generator ships in the worker** (#1483). Planets, Atmosphere and Space Bases
-  start their own instances of the game’s terrain worker. Only a laboratory request loads
-  the extra terrain passes from `assets/lab/`. The game fetches one file for the worker.
+- **One terrain generator ships in the worker** (#1483, #993). Planets, Atmosphere, Space Bases and the
+  ring's far view start their own instances of the game's terrain worker. Only a laboratory request loads
+  the extra terrain passes from `assets/lab/`. Only a far view request loads `farWorldJob`. Workers use
+  ES modules so both jobs can load on demand without shipping a second copy of the planet generator.
 - **Third-party code is split under half a megabyte a file** (`vite.config.ts`: the `three`
   and `vendor` groups, `maxSize` 480,000 bytes), so the loading bar counts files as they
   finish; the game's own code stays one file because its circular imports ran in the wrong

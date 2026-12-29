@@ -15,12 +15,14 @@ import { resolvedQualityProfile } from '../../core/quality'
 import { GROUP_ALL, GROUP_TERRAIN, RAMP_DECK_GROUPS, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
 import { params } from '../../../shared/params'
+import { worldArch } from '../arch/params'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { paletteFor } from "./palettes"
+import { type GroundTiles, sameValue } from './groundTiles'
 import type { HeightSampler } from './sampler'
 import { worldMonumentEffect, worldMonumentVariant, type MonumentPlacement } from './monumentLayout'
-import { GLACIAL_ICE, MONUMENT_ACCENT_HEX, type MonumentCollider, type ShapeMesh, buildMonumentShape, clampMonumentVariant } from './monumentShapes'
+import { GLACIAL_ICE, MONUMENT_ACCENT_HEX, type MonumentCollider, type ShapeMesh, buildMonumentShape, clampMonumentVariant, monumentVariantBeside } from './monumentShapes'
 import { type ArchitecturePlacement, worldArchitecture } from './architectureLayout'
 import { architectureFinish, structureDetail, structureInlay, structurePolish } from './architectureFinish'
 import { buildArchitectureShape } from './architectureShapes'
@@ -1208,6 +1210,11 @@ export class Monument implements System {
     }
   }
 
+  /** The design to stand here now: the one asked for, or this world's (-1), or its answer to the arch. */
+  private wantedVariant(): number {
+    return monumentVariantBeside(worldArch.value, worldMonumentVariant.value, this.placement?.kind ?? -1)
+  }
+
   private buildMainMonument(m: MonumentPlacement): void {
     const yaw = Math.atan2(m.dirX, m.dirZ)
     const sinY = Math.sin(yaw)
@@ -1323,8 +1330,23 @@ export class Monument implements System {
     this.ensureMainBuilt(true)
   }
 
-  rebuild(): void {
+  /** `changed`: the ground that moved since the last one, in the same world. A landmark none of it lies under stays as it is (#542). */
+  rebuild(changed?: GroundTiles | null): void {
+    if (changed && this.stands(changed)) return
     this.rebuildInternal(false)
+  }
+
+  private stands(changed: GroundTiles): boolean {
+    const { monument = null, architectures = [] } = this.sampler.data
+    if (!sameValue(this.placement, monument) || !sameValue(this.archEntries.map(e => e.placement), architectures)) return false
+    if (this.wantedVariant() !== this.builtVariant || Boolean(worldArchitecture.value) !== this.archEnabled) return false
+    // The ground is read under every corner and a step beside it. What is not built yet reads the new ground when it is.
+    const moved = (at: { x: number; z: number }, ...parts: (THREE.Mesh | null)[]): boolean => parts.some(part => {
+      if (!part) return false
+      const { center, radius } = part.geometry.boundingSphere!
+      return changed.touches(at.x, at.z, Math.hypot(center.x, center.z) + radius + 4)
+    })
+    return !(monument && moved(monument, this.solidMesh, this.pavingMesh)) && !this.archEntries.some(e => moved(e.placement, e.mesh, e.paving))
   }
 
   private rebuildInternal(deferMain: boolean): void {
@@ -1333,7 +1355,7 @@ export class Monument implements System {
     const m = this.sampler.data.monument ?? null
     const archs = this.sampler.data.architectures ?? []
     this.placement = m
-    this.builtVariant = clampMonumentVariant(worldMonumentVariant.value)
+    this.builtVariant = this.wantedVariant()
     this.archEnabled = Boolean(worldArchitecture.value)
     this.archGroup.visible = this.archEnabled
     if (!m && !archs.length) {
@@ -1857,7 +1879,7 @@ export class Monument implements System {
 
   update(dt: number): void {
     // A new design is new geometry and colliders on the same material: no shader is built.
-    if (clampMonumentVariant(worldMonumentVariant.value) !== this.builtVariant) {
+    if (this.wantedVariant() !== this.builtVariant) {
       const px = Number.isFinite(this.syncX) ? this.syncX : this.colTileX
       const pz = Number.isFinite(this.syncZ) ? this.syncZ : this.colTileZ
       this.rebuild()

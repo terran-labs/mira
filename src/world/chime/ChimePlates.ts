@@ -96,19 +96,26 @@ export class ChimePlates implements System {
   private readonly unsubscribeTerrain: (() => void) | undefined
   private readonly unsubscribeParam: () => void
 
-  constructor(private readonly game: Game, private readonly terrain: Pick<Terrain, 'onRegenerate'> & { readonly data?: TerrainData }, private readonly hooks: ChimePlatesHooks = {}) {
+  constructor(private readonly game: Game, private readonly terrain: Pick<Terrain, 'onRegenerate' | 'buildsWithGround'> & { readonly data?: TerrainData; readonly unseen?: { during(make: () => void): void } | null; readonly spreadsSlowWork?: boolean }, private readonly hooks: ChimePlatesHooks = {}) {
     this.root.name = 'chime-plates'
     freezeMatrix(this.root)
     game.scene.add(this.root)
-    this.unsubscribeTerrain = terrain.onRegenerate?.(() => this.regenerated())
+    const off = terrain.onRegenerate?.(() => this.withSolids(() => this.regenerated()))
+    const steps = terrain.buildsWithGround?.('chimePlates', () => terrain.spreadsSlowWork && this.build ? this.build.steps() : [][Symbol.iterator]())
+    this.unsubscribeTerrain = () => { off?.(); steps?.() }
     this.unsubscribeParam = params.onChange((id) => {
-      if (id === chimePlates.def.id) this.rebuild()
+      if (id === chimePlates.def.id) this.withSolids(() => this.rebuild())
     })
     this.rebuild()
   }
 
   /** The plates now standing, for diagnostics and captures. */
   get sites(): readonly Place[] { return this.places.filter(p => p.up) }
+
+  private withSolids(make: () => void): void {
+    if (this.terrain.unseen) this.terrain.unseen.during(make)
+    else make()
+  }
 
   private regenerated(): void {
     const data = this.terrain.data
@@ -135,7 +142,7 @@ export class ChimePlates implements System {
     this.settle(chimeSites(data))
     this.build = new LateJob(this.sculpt(sites, data.seed))
     // WebGL may lack parallel pipeline requests. Keep its covered entry.
-    if (this.game.backend !== 'webgpu') this.build.now()
+    if (this.game.backend !== 'webgpu' && !this.terrain.spreadsSlowWork) this.build.now()
   }
 
   /** Put every site on the ground as it now is, and those away that have none. Only a site whose ground changed is touched. */
@@ -198,7 +205,13 @@ export class ChimePlates implements System {
     for (let i = 0; i < SITE_PLATES; i++) {
       yield
       const variant = (Math.abs(Math.round(seed)) % 97) * SITE_PLATES + i
-      this.geometries.push({ near: buildPlateGeometry('near', variant), far: buildPlateGeometry('far', variant) })
+      const near = buildPlateGeometry('near', variant)
+      try {
+        yield
+        this.geometries.push({ near, far: buildPlateGeometry('far', variant) })
+      } finally {
+        if (this.geometries[i]?.near !== near) near.dispose()
+      }
     }
     for (const place of this.places) {
       yield
@@ -266,7 +279,7 @@ export class ChimePlates implements System {
   update(dt: number): void {
     if (!this.build) return
     if (!this.build.done) {
-      if (this.game.worldInView) void this.build.sliced()
+      if (this.game.worldInView && !this.terrain.spreadsSlowWork) void this.build.sliced()
       return
     }
     if (!this.look) return

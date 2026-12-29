@@ -24,7 +24,7 @@ import { sameValue } from '../groundTiles'
 import type { HeightSampler } from '../sampler'
 import { insetHoleCells } from '../terrainInsets'
 import type { TerrainWorkerLike } from '../terrainWorkerClient'
-import { type RtinBuild, type RtinChunk, buildRtinChunks, chunkCellsFor, levelsDownTo, maxFinestCellsFor } from './rtinMesh'
+import { type RtinBuild, type RtinChunk, buildRtinChunks, chunkCellsFor, levelsDownTo, maxFinestCellsFor, skirtDepth } from './rtinMesh'
 import { rtinDrawn, rtinFinest, rtinOn, rtinPixels } from './rtinParams'
 import { requestRtin } from './rtinWorkerClient'
 
@@ -77,6 +77,16 @@ interface ChunkEntry {
   images: ChunkImage[]
 }
 
+/**
+ * The box round a level of a chunk, and the sphere round that box, from the heights the builder read: nobody walks the
+ * corners again. That walk held one frame for 138 ms at a phone's speed each time the game lowered its own graphics
+ * level in play (#542).
+ */
+export function bound(g: THREE.BufferGeometry, chunk: Pick<RtinChunk, 'yMin' | 'yMax'>, span: number, finest: number): void {
+  g.boundingBox = new THREE.Box3(new THREE.Vector3(0, chunk.yMin - skirtDepth(finest), 0), new THREE.Vector3(span, chunk.yMax, span))
+  g.boundingSphere = g.boundingBox.getBoundingSphere(new THREE.Sphere())
+}
+
 export class RtinTerrain implements System {
   private readonly group = new THREE.Group()
   private entries: ChunkEntry[] = []
@@ -86,8 +96,13 @@ export class RtinTerrain implements System {
   private generation = 0
   /** The finest level asked for by the build held or in flight (0: none). */
   private requested = 0
-  /** The finest bound the held meshes were built down to (terrain.rtinFinest at the build). */
+  /** The finest level of the chunks that stand. */
   private builtFinest = 0
+  /**
+   * Another level's pieces, come from the worker between two frames. `update` puts them up and picks which of them show:
+   * a game paused before that keeps what stands, where new pieces nobody had picked from left the horizon bare.
+   */
+  private arrived: { generation: number; putUp: () => void } | null = null
   /** Chunks the terrain worker built with the world's heights (ProceduralTerrain.prepare), for rebuild. */
   private offered: { build: RtinBuild; finest: number; data: unknown } | null = null
   private readonly frustum = new THREE.Frustum()
@@ -162,7 +177,6 @@ export class RtinTerrain implements System {
     if (!this.materialOf() || rtinOn.value <= 0.5) return
     // Only the levels the quality level can choose: a phone at Medium holds 8 m and 4 m.
     const finest = finestWanted()
-    const levels = levelsDownTo(finest)
     const data = this.sampler.data
     // Built with these heights in the worker's terrain job: no second request, nothing to wait for.
     const offered = this.offered
@@ -173,17 +187,26 @@ export class RtinTerrain implements System {
       return
     }
     for (const e of old) this.drop(e)
+    this.build(finest)
+  }
+
+  /** Ask for the chunks down to `finest`. What stands is drawn until they are here. */
+  private build(finest: number): void {
+    const data = this.sampler.data, levels = levelsDownTo(finest)
     // The cells caves and other insets draw themselves, left out of the chunks (as the clipmap sinks them).
     const holes = insetHoleCells(data)
-    const generation = this.generation
+    const generation = ++this.generation
     this.requested = finest
     const worker = this.workerOf()
-    if (!worker) { this.adopt(buildRtinChunks(data, levels, holes), finest, false); return }
+    const swap = (build: RtinBuild, made: boolean, waitMs = 0) => this.adopt(build, finest, made, waitMs, this.materialOf() ? this.entries.splice(0) : [])
+    if (!worker) { swap(buildRtinChunks(data, levels, holes), false); return }
     const started = performance.now()
     void requestRtin(worker, `rtin:${generation}`, data, levels, holes).then(build => {
       if (generation !== this.generation || this.disposed) return
-      if (build) this.adopt(build, finest, true, performance.now() - started)
-      else this.adopt(buildRtinChunks(data, levels, holes), finest, false)
+      const waited = performance.now() - started
+      const putUp = () => build ? swap(build, true, waited) : swap(buildRtinChunks(data, levels, holes), false)
+      if (this.built) this.arrived = { generation, putUp }
+      else putUp()
     })
   }
 
@@ -192,6 +215,7 @@ export class RtinTerrain implements System {
     const material = this.materialOf()
     if (!material) { this.requested = 0; return }
     const t0 = performance.now()
+    const span = this.sampler.data.size / Math.sqrt(build.chunks.length)
     const standing = new Map(old.map(e => [`${e.chunk.x0},${e.chunk.z0}`, e]))
     for (const chunk of build.chunks) {
       const at = `${chunk.x0},${chunk.z0}`, stands = standing.get(at)
@@ -206,8 +230,7 @@ export class RtinTerrain implements System {
         g.setAttribute('position', new THREE.BufferAttribute(level.positions, 3))
         g.setAttribute('insetFrame', new THREE.BufferAttribute(level.frame, 4))
         g.setIndex(new THREE.BufferAttribute(level.indices, 1))
-        g.computeBoundingBox()
-        g.computeBoundingSphere()
+        bound(g, chunk, span, level.bound)
         return g
       })
       const entry: ChunkEntry = { chunk, geometries, images: [] }
@@ -224,9 +247,9 @@ export class RtinTerrain implements System {
     this.stats.waitMs = waitMs
     this.stats.adoptMs = performance.now() - t0
     this.built = true
-    this.builtFinest = finest
     // Set here as well as each frame, so the clipmap cuts its rings back on the frame the chunks show.
     rtinDrawn.ready = rtinOn.value > 0.5
+    rtinDrawn.finest = this.builtFinest = finest
     markStaticCurveTree(this.group)
   }
 
@@ -267,8 +290,19 @@ export class RtinTerrain implements System {
 
   update(): void {
     const on = rtinOn.value > 0.5
-    // A quality change that moves the finest level rebuilds (behind the settings veil).
-    if (on && this.requested !== finestWanted()) this.rebuild()
+    // Another finest level of the same ground. The game lowers its own graphics level in play, with nothing over the
+    // view: the pieces that stand stay until the new ones are here, where the near rings used to draw the whole land
+    // to the horizon on a device that was too slow already (#1511).
+    const finest = finestWanted()
+    if (on && this.requested !== finest) {
+      if (!this.built) this.rebuild()
+      else if (this.builtFinest !== finest) this.build(finest)
+      // Back to what stands before the others came: those are not wanted any more.
+      else { this.generation++; this.requested = finest }
+    }
+    const arrived = this.arrived
+    this.arrived = null
+    if (arrived?.generation === this.generation) arrived.putUp()
     this.group.visible = on && this.built
     rtinDrawn.ready = this.group.visible
     if (!this.group.visible || !this.camera) {

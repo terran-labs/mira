@@ -58,23 +58,27 @@ export function createContactShadows(ground: Ground, surface: SnowSurface | unde
     g.getAttribute('normal').setXYZ(i, 0, 1, 0)
   }
   let fixed = 0
-  function rebuild(geometry: readonly THREE.BufferGeometry[]) {
-    paintCamp(bytes, geometry, ground)
+  /** `painted`: the sheet these shapes make, when it was painted beforehand (`paintCampSteps`). */
+  function rebuild(geometry: readonly THREE.BufferGeometry[], painted?: Uint8Array) {
+    if (painted) bytes.set(painted)
+    else paintCamp(bytes, geometry, ground)
     map.needsUpdate = true
     fixed = 0
+    // How much ink lies above and to the left of each corner of the sheet: any rectangle of it is known from four of them.
+    const ink = new Uint32Array((SIDE + 1) ** 2)
+    for (let j = 0; j < SIDE; j++) for (let k = 0, row = 0; k < SIDE; k++) {
+      row += bytes[j * SIDE + k] ? 1 : 0
+      ink[(j + 1) * (SIDE + 1) + k + 1] = ink[j * (SIDE + 1) + k + 1] + row
+    }
     const pad = Math.ceil(Math.SQRT1_2 * pitch * SIDE / SPAN + 1)
     for (let i = 0; i < grid.count; i += 6) {
       const b = grid.getX(i + 1), c = grid.getX(i + 2)
       const x = Math.floor((uv.getX(b) + uv.getX(c)) * .5 * SIDE)
       const z = Math.floor((uv.getY(b) + uv.getY(c)) * .5 * SIDE)
       if ((x - SIDE / 2) ** 2 + (z - SIDE / 2) ** 2 > (SIDE / 2) ** 2) continue
-      let ink = false
-      for (let j = z - pad; j <= z + pad && !ink; j++) {
-        for (let k = x - pad; k <= x + pad; k++) {
-          if (bytes[j * SIDE + k]) { ink = true; break }
-        }
-      }
-      if (ink) {
+      const left = Math.max(0, x - pad), right = Math.min(SIDE, x + pad + 1)
+      const top = Math.max(0, z - pad) * (SIDE + 1), bottom = Math.min(SIDE, z + pad + 1) * (SIDE + 1)
+      if (ink[bottom + right] - ink[top + right] - ink[bottom + left] + ink[top + left]) {
         for (let n = 0; n < 6; n++) indices.setX(fixed++, grid.getX(i + n))
       }
     }

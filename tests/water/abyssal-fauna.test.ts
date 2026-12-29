@@ -6,6 +6,10 @@
  * Depths and reaches come from the module's own constants, so retuning moves these with it.
  */
 import { expect, it } from 'vitest'
+import { drain } from '../../src/core/sliced'
+import type { TerrainData } from '../../src/world/terrain/generate'
+import { chartPassages } from '../../src/world/water/seaPassages'
+import type { WhaleSharkPlan } from '../../src/world/water/whaleSharks/plan'
 import {
   AbyssalField, FAUNA_REACH, JELLY_BODY, JELLY_CAPACITY, LENS_CLEAR, JELLY_MIN_DEPTH, MANTA_CAPACITY, MANTA_MIN_DEPTH,
   layoutCell, stimulusResponse, waterDepthAt, type FaunaStimulus, type FaunaWater,
@@ -208,6 +212,58 @@ it('builds two batches once, kept in the scene, and frees them on disposal', asy
   } finally {
     params.set('gfx.quality', level)
     params.set('water.abyssalFauna', waterAbyssalFauna.def.default)
+  }
+})
+
+it('swims on through a brush stroke, still lit, and leaves only water that became too shallow (#1508)', async () => {
+  const T = await import('three/webgpu')
+  const { AbyssalFauna } = await import('../../src/world/water/AbyssalFauna')
+  const { params } = await import('../../shared/params')
+  const { qualityLevel } = await import('../../src/core/quality')
+  let bed = (_x: number, _z: number) => -30, data = {} as TerrainData, version = 1, tell = () => {}
+  /** The big swimmers' routes, which come some time after the ground: the others keep out of their depth. */
+  const chart = () => drain(chartPassages(data, { size: SIZE, sea: 0, families: [], watch: { x: 300, z: 0, radius: 60 } } as unknown as WhaleSharkPlan))
+  const water = {
+    ...sea((x, z) => bed(x, z)), get data() { return data }, size: SIZE, wrapSize: SIZE, mapColourKey: () => `${version}:0:1`,
+    regeneratedByReshape: () => true, onRegenerate: (run: () => void) => { tell = run; return () => {} },
+  }
+  const level = qualityLevel.value, camera = new T.PerspectiveCamera(), places = (f: AbyssalField) => Array.from({ length: (SIZE / CELL) ** 2 }, (_, k) => {
+    const { jellies, mantas } = f.cellAt(k % (SIZE / CELL), Math.floor(k / (SIZE / CELL)))
+    return [...jellies.map(j => [j.x, j.y, j.z]), ...mantas.map(m => [m.cx, m.y, m.cz, m.a])]
+  })
+  const without = places(new AbyssalField(water, SIZE))
+  chart()
+  const fauna = new AbyssalFauna(new T.Scene(), water, camera), { field } = fauna, homes = places(new AbyssalField(water, SIZE))
+  expect(homes, 'the big swimmers have some of them make room').not.toEqual(without)
+  try {
+    params.set('gfx.quality', 3)
+    camera.position.set(0, -12, 0)
+    fauna.update(0.016, [])
+    const [x, y, z] = field.jellyAt, lamp: FaunaStimulus = { ...still, x: x + 14, y, z, fx: -1, fy: 0, fz: 0, beam: 1 }
+    for (let i = 0; i < 30; i++) fauna.update(0.016, [lamp])
+    const drawn = () => [field.jellyCount, field.mantaCount], before = drawn(), lit = field.jellyPose[3], at = [...field.jellyAt.slice(0, 3)]
+    expect(lit).toBeGreaterThan(0.3)
+    // Two strokes somewhere else. The map follows the ground a few frames later, and the chart after that.
+    for (let frame = 0; frame < 40; frame++) {
+      if (frame % 20 === 0) { data = {} as TerrainData; tell() }
+      if (frame % 20 === 6) version++
+      if (frame % 20 === 12) chart()
+      fauna.update(0.016, [lamp])
+      expect(drawn(), `frame ${frame}`).toEqual(before)
+      expect(field.jellyPose[3], `frame ${frame}`).toBeGreaterThan(lit * 0.9)
+      for (let k = 0; k < 3; k++) expect(Math.abs(field.jellyAt[k] - at[k]), `frame ${frame}`).toBeLessThan(0.5)
+      expect(places(field), `where they all live, frame ${frame}`).toEqual(homes)
+    }
+    // A bank raised under the lit one: its swarm is gone, and everybody is where somebody who comes now sees them.
+    bed = (a, b) => Math.hypot(a - x, b - z) < 20 ? -2 : -30
+    data = {} as TerrainData; tell(); version++; chart()
+    fauna.update(0.016, [lamp])
+    expect(drawn()[0]).toBeLessThan(before[0])
+    expect(drawn()[0]).toBeGreaterThan(0)
+    expect(places(field)).toEqual(places(new AbyssalField(water, SIZE)))
+  } finally {
+    fauna.dispose()
+    params.set('gfx.quality', level)
   }
 })
 

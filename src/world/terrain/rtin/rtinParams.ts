@@ -29,5 +29,6 @@ export const rtinFinest = defineParam({
  * Whether far chunks are built and drawn this frame (RtinTerrain sets it). The clipmap stops its
  * rings at the grid's spacing only while this holds, so the horizon never goes missing while the
  * terrain worker is still building the chunks (rtinWorkerClient.ts).
+ * `finest`: the finest level of the chunks that are drawn, which a change of quality moves only when its own are here.
  */
-export const rtinDrawn = { ready: false }
+export const rtinDrawn = { ready: false, finest: 1 }

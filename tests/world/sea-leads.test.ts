@@ -397,6 +397,37 @@ describe('where a frozen sea has water', () => {
     expect(gripAt(terrain, x, z, sea + 5)).toBeCloseTo(surfaceIceGrip.value)
   })
 
+  it('leaves the ice as solid as it was when somebody shapes the land, and cuts it again over a lead they shape (#1504)', () => {
+    const { terrain, data, sea, leads } = frozenSea(634380), world = createWorld(-9.81)
+    const its = Object.assign(terrain, {
+      game: { world }, ice: [], iceGrid: 0, iceFrozen: false, iceBuiltTops: null, colliderX: 0, colliderZ: 0, *handOverLeads() {},
+    }) as unknown as { data: typeof data; version: number; ice: RAPIER.Collider[]; syncIce(): void }
+    const { resolution: n, cell, size } = data, solid = () => its.ice.map(c => c.handle)
+    /** The same world with a hill 3 m high round the point `i` of its grid. */
+    const shape = (i: number) => {
+      const heights = data.heights.slice()
+      for (const j of [i, i - 1, i + 1, i - n, i + n]) heights[j] += 3
+      its.data = { ...data, heights, made: data }
+      its.version++
+      its.syncIce()
+    }
+    try {
+      its.syncIce()
+      const first = solid()
+      expect(first.length).toBeGreaterThan(0)
+      shape(data.heights.findIndex((h, i) => h > sea + 5 && i > 2 * n))
+      expect(solid()).toEqual(first)
+      shape(Math.round((-733 + size / 2) / cell) * n + Math.round((600.7 + size / 2) / cell))
+      expect(solid()).not.toEqual(first)
+      expect(leads.tops).toEqual(iceTopGrid(its.data, leads.plan))
+      const fresh = createSeaIceColliders(createWorld(-9.81), its.data, 0, 0, leads.plan.sea, leads.tops)
+      expect(its.ice.map(c => c.vertices())).toEqual(fresh.map(c => c.vertices()))
+      surfaceSeaIceFriction.value = 0.5
+      its.syncIce()
+      expect(its.ice.some(c => Math.abs(c.friction() - 0.5) < 1e-6), 'the host makes the ice less slippery').toBe(true)
+    } finally { world.free(); surfaceSeaIceFriction.value = surfaceSeaIceFriction.def.default }
+  })
+
   it('Omega climbs the submerged hill on Lunoix IX from rest under throttle (#1471)', () => {
     const { terrain, data, leads, sea } = frozenSea(634380)
     const h = harness(worldGravity.value, false)

@@ -157,7 +157,7 @@ describe('space-base obstacle clearance for Daydream and bots (#1200)', () => {
         }
       }
     }
-  })
+  }, 90000) // It makes five worlds of its own.
 
   it.each([
     { pid: 'ice', label: 'Glacial' },

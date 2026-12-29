@@ -420,6 +420,7 @@ export class Shell implements System {
   /** What this player has made by hand in a world they are not in yet (#542). */
   handWorkOf?: (planetId: string, seed: number) => HandWork
   onCancelPreconnect?: () => void
+  onChooseWorld?: () => void
   onLeaveWorld?: () => void
   onSwitchPublicWorld?: (recipeId: string, timeOfDay?: number, address?: string, preset?: { seed: number; nameSeed: number }, currentGround?: boolean) => boolean
   onPrivateTwin?: (recipeId: string, worldCode: string) => void
@@ -1323,6 +1324,7 @@ export class Shell implements System {
     }) as EventListener, { signal })
     const unsubscribeInterface = params.onChange(id => {
       if (id === interfaceMode.def.id) this.syncPanels()
+      if (id === 'world.arch') this.inspector.rebuild()
       if ((id === skyPlanetTooltips.def.id && !skyPlanetTooltips.value) ||
           (id === nameplateMode.def.id && nameplateMode.value === 2) ||
           (id === interfaceMode.def.id && interfaceMode.value === 2)) this.skyTooltip?.hide()
@@ -2890,6 +2892,8 @@ export class Shell implements System {
   }
 
   private qualityVeil: HTMLDivElement | null = null
+  /** True while a change of graphics is made behind its veil: the world is not drawn, though it goes on. */
+  get veiled(): boolean { return this.qualityVeil !== null }
   private vehicleSwitcher: HTMLDialogElement | null = null
   private colorPalette: ColorPaletteModal | null = null
   private colorPaletteWasLocked = false
@@ -5866,6 +5870,7 @@ export class Shell implements System {
       if (currentPlanet().id === id) return true
       if (!fresh) { this.say('This room controls its world settings.'); return false }
     }
+    this.onChooseWorld?.()
     this.selectedFreshAlpine = fresh
     this.chosenWorld = undefined
     applyPlanet(id, world?.seed, {

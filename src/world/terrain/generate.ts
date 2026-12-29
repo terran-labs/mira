@@ -30,6 +30,7 @@ import { playerRiversPass, playerRoadsPass, type PathTuning, type PlayerPaths } 
 import { createPfbmRow, createPperlinRow, fillPperlinRow, hash2, perlin, pfbm, pfbmAtX, phash2, pperlin, pperlinAtX, preparePfbmRow, preparePperlinRow, pridged, ridged, rng, smoothstep, subSeed, type PperlinRow } from './noise'
 import { type LavaFeatures, type Vent, summitLakeDepth, LAKE_DEPTH, lavaPass, ventsPass } from './lava'
 import { forestKindsPlanted, forestPass, onCliffFace, TREE_STRIDE } from './forest'
+import type { ArchSite } from '../arch/contract'
 import { sierraBasinPass } from './glacialBasin'
 import { usesGlacialBasinPasses } from './worldTraits'
 import { cliffShelterPass, findMultiLakeCliffShelter } from './caves/cliffShelter'
@@ -359,6 +360,8 @@ export interface TerrainData {
   trees: Float32Array
   /** Each retained tree's accepted slot before grove compaction. Absent when slots are unchanged. */
   treeOriginalSlots?: Uint16Array<ArrayBuffer>
+  /** Each standing tree's row just before the arch cleared its way. Bears use that row, not the species variant slot. */
+  archTreeRows?: readonly number[]
   /** The flora and clear stamps the player painted, for the ground cover (scatter.ts floraAt). Absent on a world with none. */
   scatter?: readonly ScatterStamp[]
   /**
@@ -410,6 +413,11 @@ export interface TerrainData {
    * trial layer is turned up; undefined until then, null on every other world. See fireHistory.ts.
    */
   fireHistory?: FireHistory | null
+  /**
+   * Where the world arch stands (#993), set before player passes on a shaped world and by
+   * ProceduralTerrain otherwise. Absent when the arch is off.
+   */
+  worldArch?: ArchSite | null
   /** Pre-finalization Glacial road/terrain snapshot so flora RNG stays stable across workers (#1325). */
   baselineFlora?: BaselineTerrainSnapshot
   /** Milliseconds spent in each pass, for profiling. */
@@ -440,6 +448,8 @@ export interface GenerateOptions {
   pathTuning?: PathTuning
   /** On a shaped world, make the unshaped one too (TerrainData.made): for whoever does not already hold it. */
   made?: boolean
+  /** Find the arch on the untouched planet so the player passes hold its ground (#993). */
+  arch?: { readonly key: string; find(planet: TerrainData): ArchSite }
   /** Called as each pass finishes, and during a long one, with its name: the terrain worker reports it is still at work (#840). */
   onPass?: (name: string) => void
 }
@@ -2068,9 +2078,40 @@ function now(): number {
  * Every edit of one world starts from the same planet, so each one starts from a copy of this and
  * runs only the player's passes. One world's worth, and only once something is shaped.
  */
-let lastPlanet: { key: string; data: TerrainData } | null = null
+let lastPlanet: { key: string; data: TerrainData; arch?: { key: string; site: ArchSite } } | null = null
 /** Forget it, so the next world is generated whole (tests compare the two). */
 export function forgetPlanet(): void { lastPlanet = null }
+
+/** Keep the forest's planning ground across passes, including when the arch yields between them. */
+export function terrainPassRunner(data: TerrainData): (pass: TerrainPass, working?: () => void) => void {
+  const terrainSettings = data.settings
+  let forestGround: TerrainData | undefined
+  return (pass, working) => {
+    // The multi-lake forest seeds its groves on the original lake banks.
+    // Keep the planning surface local to generation, out of the worker result.
+    if (pass === cavernPass && terrainSettings.caves && terrainSettings.treeCover > 0 &&
+        alpineRevision(terrainSettings) >= 2 && forestKindsPlanted(data)) {
+      let first: CavernPlacement | null | undefined
+      forestGround = surveyCavernSites(data, site => { first = site })
+      // Snapshot pre-finalization roads/roadDist onto forestGround so connectRampRoadsPass does not
+      // mutate the multi-lake forest planning surface or renumber treeOriginalSlots (#1325, #1383).
+      forestGround.roadDist = data.roadDist.slice()
+      forestGround.roads = data.roads.map(r => ({ ...r, points: r.points.slice() }))
+      const cliff = findMultiLakeCliffShelter(forestGround, forestGround.inlandLakes ?? [])
+      if (cliff) {
+        carveCavern(forestGround, cliff)
+        forestGround.caverns!.push(cliff)
+      }
+      seaCavesPass.run(forestGround)
+      cavernPass.run(data, working, first)
+    } else if (pass === graniteShelvesPass && terrainSettings.kind === KIND_ALPINE && terrainSettings.alpineShelves === 1 && data.trees.length) {
+      const before = data.heights.slice()
+      pass.run(data)
+      if (data.graniteShelves?.length || data.goatLedges?.length) reseatTrees(data, before)
+    } else if (pass === forestPass && forestGround) forestPass.plant(forestGround, data)
+    else pass.run(data, working)
+  }
+}
 
 export function generateTerrain(seed: number, settings: TerrainSettings, options: GenerateOptions = {}): TerrainData {
   // The planet size setting picks the tile, 1024 to 4096 m in 256 m steps (shared/protocol.ts
@@ -2086,32 +2127,10 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
     ?? (options.landing ? landingPasses({ seed: seed | 0, settings: terrainSettings }) : passesForWorld({ settings: terrainSettings }))
   const { planet, after } = options.passes ? { planet: base, after: [] } : splitPasses(base, options)
   const run = (data: TerrainData, passes: readonly TerrainPass[]): void => {
-    let forestGround: TerrainData | undefined
+    const runPass = terrainPassRunner(data)
     for (const pass of passes) {
       t = now()
-      // The multi-lake forest seeds its groves on the original lake banks.
-      // Keep the planning surface local to generation, out of the worker result.
-      if (pass === cavernPass && terrainSettings.caves && terrainSettings.treeCover > 0 &&
-          alpineRevision(terrainSettings) >= 2 && forestKindsPlanted(data)) {
-        let first: CavernPlacement | null | undefined
-        forestGround = surveyCavernSites(data, site => { first = site })
-        // Snapshot pre-finalization roads/roadDist onto forestGround so connectRampRoadsPass does not
-        // mutate the multi-lake forest planning surface or renumber treeOriginalSlots (#1325, #1383).
-        forestGround.roadDist = data.roadDist.slice()
-        forestGround.roads = data.roads.map(r => ({ ...r, points: r.points.slice() }))
-        const cliff = findMultiLakeCliffShelter(forestGround, forestGround.inlandLakes ?? [])
-        if (cliff) {
-          carveCavern(forestGround, cliff)
-          forestGround.caverns!.push(cliff)
-        }
-        seaCavesPass.run(forestGround)
-        cavernPass.run(data, undefined, first)
-      } else if (pass === graniteShelvesPass && terrainSettings.kind === KIND_ALPINE && terrainSettings.alpineShelves === 1 && data.trees.length) {
-        const before = data.heights.slice()
-        pass.run(data)
-        if (data.graniteShelves?.length || data.goatLedges?.length) reseatTrees(data, before)
-      } else if (pass === forestPass && forestGround) forestPass.plant(forestGround, data)
-      else pass.run(data, options.onPass && (() => options.onPass!(pass.name)))
+      runPass(pass, options.onPass && (() => options.onPass!(pass.name)))
       timings[pass.name] = now() - t
       options.onPass?.(pass.name)
     }
@@ -2127,6 +2146,19 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
   const finish = (data: TerrainData): TerrainData => {
     if (!after.length) return complete(data, after)
     const made = options.made ? complete(structuredClone(data), []) : undefined
+    // The planet already includes the complete forest. Search a copy, since opening caves
+    // changes heights. A brush stroke never changes the site, but a new sea can.
+    const arch = options.arch
+    if (arch && lastPlanet) {
+      if (lastPlanet.arch?.key !== arch.key) {
+        const from = now()
+        const site = arch.find(made ?? complete(structuredClone(data), []))
+        lastPlanet.arch = { key: arch.key, site }
+        timings.worldArch = now() - from
+        options.onPass?.('worldArch')
+      }
+      data.worldArch = lastPlanet.arch.site
+    }
     // Closed at the edge the way the finished world is, before a brush copies one side onto the other:
     // or one stroke anywhere shifts the ground all along the edge.
     sealSeam(data)

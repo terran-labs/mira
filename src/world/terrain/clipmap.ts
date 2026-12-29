@@ -14,7 +14,7 @@ import { SMOOTH_FLAG, type ClipmapField } from './clipmapField'
 import type { TerrainData } from './generate'
 import type { TerrainMeshes } from './mesh'
 import { HeightSampler } from './sampler'
-import { rtinDrawn, rtinFinest, rtinOn } from './rtin/rtinParams'
+import { rtinDrawn, rtinOn } from './rtin/rtinParams'
 
 const CELL_OFFSETS = [0, -1, 1] as const
 
@@ -174,7 +174,7 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     field.farReach.value = farMode ? nearReach : 0
     if (farMode) {
       field.farBox.value.set(boxMinX, boxMinZ, boxMaxX, boxMaxZ)
-      field.farCollar.value = Math.max(0.6, Math.max(1, Number(rtinFinest.value) || 1) + 0.35)
+      field.farCollar.value = Math.max(0.6, rtinDrawn.finest + 0.35)
     } else {
       field.farBox.value.set(0, 0, 0, 0)
     }

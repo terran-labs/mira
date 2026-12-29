@@ -27,7 +27,7 @@ const lies = Math.tan(45 * Math.PI / 180), hangs = Math.tan(60 * Math.PI / 180)
 const mod = T.MathUtils.euclideanModulo
 const forward = new T.Vector3()
 const toPlayer = new T.Vector3()
-type Ground = Pick<Terrain, 'heightAt' | 'renderHeightAt' | 'surfaceAt' | 'liquidHeightAt' | 'lookIndex' | 'onRegenerate'>
+type Ground = Pick<Terrain, 'heightAt' | 'renderHeightAt' | 'surfaceAt' | 'liquidHeightAt' | 'lookIndex' | 'onRegenerate' | 'regeneratedByReshape'>
 type Sky = Pick<Environment, 'sunColor' | 'lightDirection' | 'horizonColor'> & { sunDirection?: T.Vector3 }
 
 /** Whether loose snow lies here to blow. Alpine's meadows and rock have none, nor has Glacial's bare slate (#1441).
@@ -214,7 +214,7 @@ export class Spindrift implements System {
   constructor(private readonly game: Pick<Game, 'scene' | 'camera'>, private readonly ground: Ground, private readonly sky: Sky) {
     this.buildRibbons()
     this.buildMotes()
-    this.unlisten = ground.onRegenerate?.(() => this.gusts.reset())
+    this.unlisten = ground.onRegenerate?.(() => { if (!ground.regeneratedByReshape?.()) this.gusts.reset() })
     game.scene.add(this.ribbons, this.motes)
   }
 

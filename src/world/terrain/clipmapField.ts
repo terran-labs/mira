@@ -170,6 +170,7 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
       for (const p of data.lava?.pools ?? []) {
         if (p.radius > 0) stampWeldedDisk(p.x, p.z, p.radius + 8)
       }
+      yield
     }
     if (hasBases) {
       const margin = cell * 1.5
@@ -216,7 +217,7 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
   let top = 0
   const nM1 = n - 1
   for (let z = 0; z < n; z++) {
-    if ((z & 127) === 127) yield
+    if ((z & 31) === 31) yield
     const zRow = z * row
     const zm = z === 0 ? nM1 : z - 1
     const zp = z === nM1 ? 0 : z + 1

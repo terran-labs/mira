@@ -40,6 +40,7 @@ import type { TerrainData } from './generate'
 import { hasMarineEcosystem } from './worldTraits'
 import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 import { lavaSurfaceAt } from './lava'
+import { sameValue } from './groundTiles'
 import { laidOnce } from './madeGround'
 import { hash2, subSeed } from './noise'
 import {
@@ -927,6 +928,7 @@ export interface SpaceCrabsTerrain {
   meetClear?(x: number, z: number, radius: number): boolean
   normalAt?(x: number, z: number, out?: THREE.Vector3): THREE.Vector3
   onRegenerate?(cb: () => void): () => void
+  regeneratedByReshape?(): boolean
 }
 
 export interface SpaceCrabsLaserSource {
@@ -1036,7 +1038,7 @@ export class SpaceCrabs implements System {
       normalYAt: (x, z) => (terrain.normalAt ? terrain.normalAt(x, z, this.dummyNormal).y : 1),
     }
 
-    this.unsubscribeTerrain = terrain.onRegenerate?.(() => this.rebuild())
+    this.unsubscribeTerrain = terrain.onRegenerate?.(() => this.rebuild(terrain.regeneratedByReshape?.()))
     this.unsubscribeParam = params.onChange((id) => {
       if (id === worldSpaceCrabs.def.id) this.rebuild()
     })
@@ -1071,7 +1073,8 @@ export class SpaceCrabs implements System {
     return [this.near, this.far]
   }
 
-  rebuild(): void {
+  /** `sameWorld`: a brush stroke moved some of its ground. A crab whose home and beach did not change goes on with what it was doing (#1508). */
+  rebuild(sameWorld = false): void {
     const data = this.terrain.data
     const sea = seaLevel()
     const seaKind = Math.round(worldSeaKind.value)
@@ -1083,8 +1086,10 @@ export class SpaceCrabs implements System {
     this.near.geometry.instanceCount = 0
     this.far.geometry.instanceCount = 0
     // Expire any previous world's burrow marks immediately so old beach dents never appear on a new planet.
-    this.marks.clear()
-    this.terrain.setBurrows?.([])
+    if (!sameWorld) {
+      this.marks.clear()
+      this.terrain.setBurrows?.([])
+    }
     if (!data || !enabled || frozen) {
       this.agents = []
       this.colonies = { seeds: [], routes: [], colonySeeds: [], members: [] }
@@ -1099,8 +1104,14 @@ export class SpaceCrabs implements System {
     // The colour the owner was shown and liked ("super cute") was the palette's linear colour squared: the
     // first material applied it twice by accident. Kept on purpose, applied once.
     for (let i = 0; i < 3; i++) { const c = pal[i % pal.length]; this.palette[i].set(c.r * c.r, c.g * c.g, c.b * c.b) }
-    this.colonies = buildSpaceCrabColonies(data, sea, seaKind, MAX_SPACE_CRABS, frozen)
-    this.agents = createSpaceCrabAgents(this.colonies.seeds, look)
+    const was = sameWorld ? this.colonies : null, living = new Map(was?.seeds.map((s, i) => [s.seed, i]))
+    const colonies = this.colonies = buildSpaceCrabColonies(data, sea, seaKind, MAX_SPACE_CRABS, frozen), agents = this.agents
+    const stays = (s: SpaceCrabSeed, i: number | undefined): i is number => i !== undefined && !!was
+      && sameValue({ ...was.seeds[i], colony: s.colony }, s) && sameValue(was.routes[was.seeds[i].colony!], colonies.routes[s.colony!])
+    this.agents = createSpaceCrabAgents(colonies.seeds, look).map((fresh, k) => {
+      const s = colonies.seeds[k], i = living.get(s.seed)
+      return stays(s, i) ? Object.assign(agents[i], { colony: fresh.colony }) : fresh
+    })
     // Each colony's members' seeds in member order, for the dance floor.
     this.memberSeeds = this.colonies.members.map(() => [])
     for (const sd of this.colonies.seeds) if (sd.colony != null && sd.colony >= 0) this.memberSeeds[sd.colony][sd.member ?? 0] = sd.seed

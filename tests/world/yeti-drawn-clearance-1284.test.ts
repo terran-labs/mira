@@ -238,4 +238,5 @@ it('leaves five centimetres between dressed Yetis for a full Glacial day, includ
     setWorldPeople(() => [])
     setCelebrationOverride('auto')
   }
-}, 240_000)
+// 77 to 119 s in 38 suites on 28 December 2026. Once a busy machine took it past 120 s, and by itself it passed on the same commit: the limit is for a hang.
+}, 300_000)

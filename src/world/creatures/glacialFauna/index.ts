@@ -27,7 +27,7 @@ import { markStaticCurveTree } from '../../curve'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
 import { clearCampViews } from '../../flora/campViews'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
-import { yetiCampSteps, type Camp } from '../../yetiCamp'
+import { yetiCampAhead, yetiCampSteps, type Camp } from '../../yetiCamp'
 import { campSolids } from '../../yetiCamp/solids'
 import { interiorVillageSolids } from '../../yetiCamp/cave/solids'
 import { findYetiHomeCavern } from '../../terrain/caves/yetiHomeCave'
@@ -45,8 +45,8 @@ import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMar
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { followGaze, type Gaze } from '../gaze'
 import { shadeGeometry as groundDisc } from '../groundShade'
-import type { CreatureMember } from '../plan'
-import { creaturePose, newCreaturePose, type CreatureGround, type CreaturePose } from '../pose'
+import { legOn, type CreatureLeg, type CreatureMember, type GaitSpec } from '../plan'
+import { creaturePose, newCreaturePose, settlePose, standPose, walkPose, type CreatureGround, type CreaturePose } from '../pose'
 import { MEET_BIG, MEET_LATER, memberOf, planWay, planWhereabouts, type MeetAbout, type Whereabouts } from '../meet'
 import { applyCreatureLegs, applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
 import {
@@ -55,6 +55,7 @@ import {
 } from '../shield'
 import { CreatureShieldVisual } from '../shieldVisual'
 import { keepsake } from '../keepsakes'
+import { planAhead, planned as plannedAhead } from '../ahead'
 import { FaunaBatch } from '../worldFauna/batch'
 import { joint, materials, randomStream, scenery } from '../worldFauna/sculpt'
 import type { WorldFaunaContext, WorldFaunaHandle, WorldFaunaRecipe } from '../worldFauna'
@@ -114,7 +115,7 @@ interface Body {
 
 export interface GlacialResidentsHandle extends WorldFaunaHandle {
   /** After somebody shaped the world (cast.ts). They plan again on it, and live on where that comes out the same. */
-  stays(ctx: WorldFaunaContext, spared: () => boolean, untouched?: EarlierRounds['untouched']): boolean
+  stays(ctx: WorldFaunaContext, spared: () => boolean, untouched?: EarlierRounds['untouched']): Generator<SliceStep, boolean>
   campObstacles?: () => readonly import('../../Terrain').TerrainStaticObstacle[] | undefined
   /** The plans and every resident's live pose, for tools, the lab and tests. */
   residents: Residents
@@ -175,6 +176,15 @@ function layShade(patch: THREE.Mesh, pose: CreaturePose, ground: CreatureGround)
   patch.rotation.set(Math.atan2(-right, 2 * d), 0, Math.atan2(ahead, 2 * d))
 }
 
+/** A straight and level walk at a gait's own pace, fourteen strides of it. */
+function onTheFlat({ spec: { scale } }: CreatureMember, gait: GaitSpec): CreatureLeg {
+  const n = 225, length = 14 * gait.stride * scale, ds = length / (n - 1)
+  return legOn({
+    n, ds, length, x: Float64Array.from({ length: n }, (_, i) => i * ds), z: new Float64Array(n),
+    hx: new Float64Array(n).fill(1), hz: new Float64Array(n), u: new Float64Array(n),
+  }, gait, scale, gait.speed * scale, 0)
+}
+
 /** Plans made to learn whether a family stays, for the family that is made next when it does not. */
 const planned = new WeakMap<TerrainData, {
   leads: LeadPlan | null | undefined; plans: ResidentPlans; waiting: ReturnType<Residents['crossing']>
@@ -218,7 +228,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
   const known = planned.get(data)
   planned.delete(data)
   const same = known && known.leads === ctx.leads ? known : undefined
-  const plans = same?.plans ?? (yield* settledPlanSteps(ctx, residentLinger.value))
+  const plans = same?.plans ?? (yield* plannedAhead(ctx, 'residents', () => settledPlanSteps(ctx, residentLinger.value)))
   const standing = footings(plans, land)
   let leads = ctx.leads
   const residents = new Residents(plans, sampler, wrapSize, same?.waiting)
@@ -958,6 +968,8 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
 
   // Fit each one's shield to its whole posed outline: standing, turned, seated and arm raised, at every part of its
   // stride, a bear at every place of its round, and the young with their arms flung up at play.
+  // A family made again after a brush stroke keeps the shields that would come out the same (#1504).
+  const { fits } = keepsake('shields', () => ({ fits: new Map<string, { of: readonly unknown[]; shield: Body['shield'] }>(), dispose() {} }))
   for (const b of bodies) {
     const one = b.one
     if (b.caveVillager) {
@@ -968,36 +980,54 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     }
     if (!one) continue
     const stand = (t = 0, on: CreatureGround = flat) => { creaturePose(one.plan, one.group, one.index, t, on, one.pose); b.pose = one.pose }
-    const samples: (() => void)[] = [], { walk } = one.member.spec.species, { cycle } = one.plan.groups[one.group]
-    /** The first second of its round at which that is so, if there is one. */
-    const first = (is: (t: number) => boolean) => { for (let t = 0; t < cycle; t += .5) if (is(t)) return t; return undefined }
-    const under = (t: number) => { stand(t); return one.pose.moving && one.pose.speed > .97 * walk.speed * one.member.spec.scale }
-    // Eight parts of a stride, from the first moment at which it is well under way.
-    const going = first(t => under(t) && under(t + walk.stride / walk.speed))
-    const strides = going === undefined ? [] : [0, 1, 2, 3, 4, 5, 6, 7].map(k => going + k / 8 * walk.stride / walk.speed)
+    const herd = one.plan.groups[one.group], { cycle } = herd, hole = b.bear && plans.holes[one.group]
+    // A Yeti's shield hangs on its body alone. A bear's hangs on its round too: a round nothing touched keeps its very legs (habitat.ts).
+    const of = b.yeti ? [cut, one.member.spec.scale]
+      : [bearVariant, seed, cycle, herd.phase, b.phase, ...herd.stops, ...herd.members.flatMap(m => m.legs), ...hole ? [hole.stop, hole.x, hole.z] : []]
+    const who = `${one.kind} ${one.group} ${one.index}`, had = fits.get(who)
+    if (had && had.of.length === of.length && had.of.every((v, i) => Object.is(v, of[i]))) {
+      stand()
+      b.root.userData.shieldBounds = b.shield = { ...had.shield }
+      continue
+    }
+    const samples: (() => void)[] = [], { walk, fast } = one.member.spec.species
     if (b.yeti) {
       const y = b.yeti, play = y.age === 'young' ? 1 : y.age === 'adolescent' ? .6 : 0
       // Half way down it leans furthest over its feet, and an arm on its way up to a wave points straight out.
       const sets: Partial<YetiLook>[] = [{}, { alert: 1, turn: .7 }, { alert: 1, turn: -.7 }, { wave: .6 }, { wave: 1 }, { sit: .5 }, { sit: 1 }]
       if (y.pack) sets.push({ pace: 1, stride: .25 }, { pace: 1, stride: .75 }, { sit: 1, down: .65, lower: 1 })
-      const looks: [set: Partial<YetiLook>, t: number, round?: number][] = sets.map(set => [set, 0])
-      for (const t of strides) looks.push([{ pace: 1 }, 0, t])
+      const looks: [set: Partial<YetiLook>, t: number, step?: number, leg?: CreatureLeg][] = sets.map(set => [set, 0])
+      // Eight parts of a stride at each pace it has.
+      for (const gait of walk === fast ? [walk] : [walk, fast]) {
+        const leg = onTheFlat(one.member, gait)
+        for (let k = 0; k < 8; k++) looks.push([{ pace: 1 }, 0, leg.pre + leg.ramp + (2 + k / 8) * gait.stride / gait.speed, leg])
+      }
       // Seconds at which one arm or the other is right up, with the body turned most to either side.
       if (play) for (const t of [.476, 1.428, 3.332, 4.284, 6.188]) looks.push([{ play, alert: .6 * play }, t])
-      for (const [set, t, round] of looks) {
+      // On level snow, straight ahead. Fitted by its round, a shield kept through a stroke would not be the one that whoever joins later sees.
+      const at = newCreaturePose(one.member.spec.species.legs.length), from = { x: 0, z: 0, hx: 1, hz: 0 }
+      for (const [set, t, step, leg] of looks) {
         samples.push(() => {
-          stand(round)
-          const v = { ...yetiLookAtRest(), ...(round === undefined ? {} : { stride: one.pose.stride }), ...set }
-          y.posture(one.pose, one.member, v, flat)
-          applyCreaturePose(b.rig, one.member, one.pose)
+          if (leg) walkPose(one.member, leg, step!, from, flat, at)
+          else standPose(one.member, from, flat, at)
+          settlePose(one.member, flat, at)
+          const v = { ...yetiLookAtRest(), ...(leg ? { stride: at.stride } : {}), ...set }
+          y.posture(at, one.member, v, flat)
+          applyCreaturePose(b.rig, one.member, at)
           y.animate(t, v)
-          applyCreatureLegs(b.rig, one.member, one.pose)
+          applyCreatureLegs(b.rig, one.member, at)
           foldKnees(y.bones, one.member.spec.species.legs, v.sit)
-          restHands(y.bones, v, one.pose, t, flat)
+          restHands(y.bones, v, at, t, flat)
         })
       }
     } else if (b.bear) {
-      const bear = b.bear, hole = plans.holes[one.group]
+      const bear = b.bear
+      /** The first second of its round at which that is so, if there is one. */
+      const first = (is: (t: number) => boolean) => { for (let t = 0; t < cycle; t += .5) if (is(t)) return t; return undefined }
+      const under = (t: number) => { stand(t); return one.pose.moving && one.pose.speed > .97 * walk.speed * one.member.spec.scale }
+      // Eight parts of a stride, from the first moment at which it is well under way.
+      const going = first(t => under(t) && under(t + walk.stride / walk.speed))
+      const strides = going === undefined ? [] : [0, 1, 2, 3, 4, 5, 6, 7].map(k => going + k / 8 * walk.stride / walk.speed)
       const take = (set: Partial<BearLook>, t = 0) => samples.push(() => {
         stand(t)
         const v = { ...bearLookAtRest(), ...set, stride: one.pose.stride }
@@ -1012,7 +1042,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       for (const t of strides) take({ pace: 1 }, t)
       // At every place of its round as it is there in play, on that ground and at the moment it is busiest: lying down its paws
       // follow a slope, and at the hole the leader's goes right down in the water. Then half way there.
-      const { stops } = one.plan.groups[one.group], busiest = stops.map(() => ({ t: NaN, most: 0 }))
+      const { stops } = herd, busiest = stops.map(() => ({ t: NaN, most: 0 }))
       for (let t = 0; t < cycle; t += .5) {
         stand(t)
         const { x, z, moving, graze, look, rest, drink } = one.pose, busy = Math.max(graze, look, rest, drink)
@@ -1029,7 +1059,9 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     if (fitted) {
       b.yeti?.pack?.protect(fitted, samples)
       b.root.userData.shieldBounds = b.shield = fitted
+      fits.set(who, { of, shield: { ...fitted } })
     }
+    stand()
     // Nobody has looked at anything yet.
     if (b.bear) Object.assign(b.bear.look, { gaze: undefined, gazeAt: undefined })
     yield
@@ -1087,9 +1119,9 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     }
     return { ...at, keep: MEET_BIG, about }
   }
-  function stays(now: WorldFaunaContext, spared: () => boolean, untouched?: EarlierRounds['untouched']): boolean {
+  function* stays(now: WorldFaunaContext, spared: () => boolean, untouched?: EarlierRounds['untouched']): Generator<SliceStep, boolean> {
     if (leadsMoveBears(plans.shores, leads, now.leads) || !spared()) {
-      const next = drain(settledPlanSteps(now, residentLinger.value, untouched && { plans, untouched }))
+      const next = yield* settledPlanSteps(now, residentLinger.value, untouched && { plans, untouched })
       if (!samePlans(plans, next) || !sameValue(standing, footings(plans, land))) {
         const waiting = offset[0].near && Number.isFinite(shown) ? residents.crossing(next) : undefined
         planned.set(now.data, { leads: now.leads, plans: next, waiting })
@@ -1160,6 +1192,13 @@ function holeGeometry(random: () => number): THREE.BufferGeometry {
 export const GLACIAL_RESIDENTS_RECIPE: WorldFaunaRecipe = {
   id: 'glacial-residents',
   matches: data => isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'fauna:glacial-residents') && isGlacialWorld(data),
+  *ahead(ctx) {
+    // They have planned already, to learn whether they stay. Those who go though they could stay have not.
+    const known = planned.get(ctx.data)
+    let plans = known && known.leads === ctx.leads ? known.plans : undefined
+    if (!plans) yield* planAhead(ctx, 'residents', function* () { return plans = yield* settledPlanSteps(ctx, residentLinger.value) })
+    if (plans) yield* yetiCampAhead(ctx, plans)
+  },
   *create(ctx) {
     const family = yield* glacialResidentSteps(ctx)
     if (!family.plans.gathering) return family

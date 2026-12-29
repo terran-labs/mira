@@ -30,6 +30,8 @@ import { WhaleSharks } from './WhaleSharks'
 export interface WhaleSharkGameHooks {
   /** The generated world in play, or null before one exists. */
   data(): TerrainData | null
+  /** True while the settings are already the next world's and `data` is still the last one's. */
+  awaitsGround?(): boolean
   /** This player's vehicle position. */
   vehicle(out: THREE.Vector3): THREE.Vector3
   /** This player's room id (0 offline). */
@@ -57,7 +59,7 @@ export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System
     const o = whaleSharkOptions()
     const sea = seaNow()
     const k = `${sea.sea}|${sea.seaKind}|${sea.frozen}|${tropicWhaleLength.value}|${JSON.stringify(o)}`
-    if (!data || (data === lastData && k === key)) return plan
+    if (!data || hooks.awaitsGround?.() || (data === lastData && k === key)) return plan
     // A stroke, or the last one taken back: the same world, with somebody's work on it before or after.
     // Another planet under the same seed is another world, and the old one's routes are not swum on it.
     if (lastData && k === key && (data.shaped || lastData.shaped) && data.seed === lastData.seed && data.size === lastData.size && sameValue(data.settings, lastData.settings)) {

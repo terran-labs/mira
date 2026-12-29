@@ -194,8 +194,8 @@ export class UnderwaterBubbles {
   private readonly lookAttr:T.InstancedBufferAttribute
   private unsubscribe: (()=>void)|undefined
   private warmed = false
-  constructor(private scene:T.Scene,private terrain:Water & Pick<Terrain,"onRegenerate"|"thermalVentSites"|"size"|"wrapSize">,private camera:T.Camera){
-    this.unsubscribe=terrain.onRegenerate?.(()=>this.clear())
+  constructor(private scene:T.Scene,private terrain:Water & Pick<Terrain,"onRegenerate"|"regeneratedByReshape"|"thermalVentSites"|"size"|"wrapSize">,private camera:T.Camera){
+    this.unsubscribe=terrain.onRegenerate?.(()=>{if(!terrain.regeneratedByReshape?.())this.clear()})
     this.field.exclude=isInsideActiveCockpit
     live=this
     const plane=new T.PlaneGeometry(1,1),g=new T.InstancedBufferGeometry().copy(plane as unknown as T.InstancedBufferGeometry);plane.dispose()

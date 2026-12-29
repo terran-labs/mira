@@ -1,4 +1,5 @@
 import type { BufferGeometry } from 'three/webgpu'
+import { drain, type SliceStep } from '../../core/sliced'
 import type { Ground } from './fire/hearth'
 
 export const SIDE = 256, SPAN = 26
@@ -10,7 +11,12 @@ export const CAST = .36
 
 /** Sample the same near geometry at every quality and viewing distance. All
  * three builders already emit their points in metres relative to the fire. */
-export function paintCamp(bytes: Uint8Array, geometry: readonly BufferGeometry[], ground: Ground) {
+export function paintCamp(...args: Parameters<typeof paintCampSteps>): void {
+  drain(paintCampSteps(...args))
+}
+
+/** `paintCamp`, some rows at a time. */
+export function* paintCampSteps(bytes: Uint8Array, geometry: readonly BufferGeometry[], ground: Ground): Generator<SliceStep, void> {
   const low = new Float32Array(bytes.length), body = new Float32Array(bytes.length)
   const snow = new Float32Array(bytes.length).fill(NaN)
   for (const g of geometry) {
@@ -25,6 +31,7 @@ export function paintCamp(bytes: Uint8Array, geometry: readonly BufferGeometry[]
       low[k] = Math.max(low[k], 1 - Math.max(0, h - .04) / .28)
       body[k] = Math.max(body[k], 1 - Math.max(0, h - .55) / .65)
     }
+    yield
   }
 
   // Maximum coverage keeps a pile of parcels from turning into a black hole.
@@ -40,6 +47,7 @@ export function paintCamp(bytes: Uint8Array, geometry: readonly BufferGeometry[]
     }
   }
   for (let k = 0; k < body.length; k++) {
+    if (k % (24 * SIDE) === 0) yield
     if (!body[k]) continue
     const x = k % SIDE, z = Math.floor(k / SIDE)
     const dx = x + .5 - SIDE / 2, dz = z + .5 - SIDE / 2

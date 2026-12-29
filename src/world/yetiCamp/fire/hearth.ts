@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { weatheredGranite, type GraniteForm } from '../../terrain/graniteBoulders/weathered'
 import { perlin, rng, smoothstep } from '../../terrain/noise'
 
@@ -6,8 +7,12 @@ export type Ground = (x: number, z: number) => number
 export type Detail = 0 | 1 | 2
 const turn = Math.PI * 2
 
+export function hearth(...args: Parameters<typeof hearthShapeSteps>): THREE.BufferGeometry {
+  return drain(hearthShapeSteps(...args))
+}
+
 /** One solid draw. A separate stream for each craft keeps the same arrangement across LODs. */
-export function hearth(seed: number, ground: Ground, detail: Detail, mobile: boolean) {
+export function* hearthShapeSteps(seed: number, ground: Ground, detail: Detail, mobile: boolean): Generator<SliceStep, THREE.BufferGeometry> {
   const positions: number[] = [], colors: number[] = [], heat: number[] = [], indices: number[] = []
   const p = new THREE.Vector3(), color = new THREE.Color()
   const close = detail === 2, fine = close && !mobile
@@ -63,6 +68,7 @@ export function hearth(seed: number, ground: Ground, detail: Detail, mobile: boo
       .145 + .105 * ring() + Math.max(0, -z) * .105, .19 + .082 * ring(),
       mid + Math.PI * .5 + (ring() - .5) * .45, .76 + ring() * .52)
     angle += arc
+    yield
   }
 
   // The char bed is a low mound with an irregular lip buried in the snow.
@@ -92,6 +98,7 @@ export function hearth(seed: number, ground: Ground, detail: Detail, mobile: boo
     const a = i * 2.4, r = .13 + bed() * .52, size = .079 + bed() * .079
     stone(i % 4 as GraniteForm, Math.cos(a) * r, Math.sin(a) * r, size, size * .8, size * .76,
       a, .42 + bed() * .83, true)
+    if (i % 8 === 7) yield
   }
   for (const template of templates.values()) template.dispose()
 
@@ -127,6 +134,7 @@ export function hearth(seed: number, ground: Ground, detail: Detail, mobile: boo
       indices.push(first, first + i, first + i + 1, last, last + i + 1, last + i)
     }
   }
+  yield
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3))

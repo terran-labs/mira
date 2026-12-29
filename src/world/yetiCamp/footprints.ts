@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { attribute, cameraPosition, min, mix, modelViewMatrix, normalViewGeometry, positionWorld, smoothstep, storage, uint, uv, vec2, vec3, vec4 } from 'three/tsl'
 import { params } from '../../../shared/params'
+import { drain, type SliceStep } from '../../core/sliced'
 import { sunDayLength, sunNightShare } from '../sky/dayParams'
 import { dayNow } from '../sky/dayCycle'
 import { wrapDelta } from '../../../shared/wrap'
@@ -16,6 +17,7 @@ import { keepsake } from '../creatures/keepsakes'
 import type { WorldFaunaContext } from '../creatures/worldFauna'
 import { applyCurve } from '../curve'
 import type { GroundPatch } from '../terrain/groundPatch'
+import { sameValue } from '../terrain/groundTiles'
 import { glacialFissure } from '../flora/glacialFissure'
 import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from '../terrain/glacialFields'
 import { registerSnowFootprints, SNOW_INDENT_KIND_PRINT, unregisterSnowFootprints, type SnowIndentInput } from '../terrain/snowIndents'
@@ -171,8 +173,9 @@ function snowAt(ctx: Snow) {
   }
 }
 
-function trackGeometry(ctx: Snow, site: Site, members: readonly CreatureMember[], hall?: ResidentPlans['hall'], keepEmpty = false, timed = false) {
+function* trackSteps(ctx: Snow, site: Site, members: readonly CreatureMember[], hall?: ResidentPlans['hall'], keepEmpty = false, timed = false) {
   const trails = foragingTrails(ctx, site, members)
+  yield
   if (!trails.length && !keepEmpty) return
   const { approach: a, hearth: h } = site
   const snow = snowAt(ctx)
@@ -223,6 +226,7 @@ function trackGeometry(ctx: Snow, site: Site, members: readonly CreatureMember[]
       if (next.done) walks.splice(i, 1)
     }
   }
+  yield
   // Keep neighbours in the same clipmap run even though the walks took turns.
   const reveals: { end: number; indices: number; prints: number }[] = []
   if (timed) trails.sort((a, b) => a.end - b.end)
@@ -291,15 +295,35 @@ function trackGeometry(ctx: Snow, site: Site, members: readonly CreatureMember[]
   return { geometry, reach, runs, seat, snowIndents, reveals }
 }
 
+type Tracks = ReturnType<typeof trackSteps> extends Generator<unknown, infer T> ? T : never
+type Outings = Pick<ResidentPlans, 'syncCamp' | 'hall' | 'campRest'>
+/** The tracks of the walks the family goes on as its round stands, and what they were made from. */
+export interface MadeTracks { of: readonly unknown[]; tracks: Tracks }
+
+const walked = (ctx: Snow, members: readonly CreatureMember[]) => members.length > 0 && ctx.data.settings.look === LOOK_GLACIAL && !!ctx.liquidHeightAt
+const eveningOf = ({ campRest }: Outings) => sunDayLength.value === 0 ? campRest?.leave ?? 0 : 0
+/** The day's clock gives the walkers other legs. */
+const outingsOf = (members: readonly CreatureMember[], plans: Outings) => [eveningOf(plans), ...members.flatMap(m => m.legs)]
+
+/** The tracks `addFootprints` lays, made beforehand. */
+export function* footprintSteps(ctx: Snow, site: Site, members: readonly CreatureMember[], plans: Outings): Generator<SliceStep, MadeTracks | undefined> {
+  if (!walked(ctx, members)) return
+  const of = outingsOf(members, plans)
+  return { of, tracks: yield* trackSteps(ctx, site, members, plans.hall, !!plans.syncCamp, eveningOf(plans) > 0) }
+}
+
+/** `made`: from `footprintSteps`. If the family has other walks since, they are made here. */
 export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, members: readonly CreatureMember[],
-  webgpu: boolean, warmth?: THREE.Node<'vec3'>, { syncCamp, hall, campRest }: Pick<ResidentPlans, 'syncCamp' | 'hall' | 'campRest'> = {}) {
-  if (!members.length || ctx.data.settings.look !== LOOK_GLACIAL || !ctx.liquidHeightAt) return
+  webgpu: boolean, warmth?: THREE.Node<'vec3'>, plans: Outings = {}, made?: MadeTracks) {
+  if (!walked(ctx, members)) return
+  const { syncCamp, hall } = plans
   // A camp may open at a stopped dusk with no outings. Keep the same vertex
   // layout ready for warmup and listen for the clock starting again.
   // At a stopped dusk the sun stands still but the harp player keeps room time.
   // Prepare both paths once. Reveal the drawing and the dents together after each walk.
-  let evening = sunDayLength.value === 0 ? campRest?.leave ?? 0 : 0
-  let tracks = trackGeometry(ctx, site, members, hall, !!syncCamp, evening > 0)
+  let evening = eveningOf(plans)
+  let tracks = made && sameValue(made.of, outingsOf(members, plans)) ? made.tracks
+    : drain(trackSteps(ctx, site, members, hall, !!syncCamp, evening > 0))
   if (!tracks) return
   const mesh = new THREE.Mesh(tracks.geometry, keepsake('yeti tracks', () => snowIndent(webgpu, warmth), warmth))
   mesh.name = 'Yeti foraging trails'
@@ -330,7 +354,7 @@ export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, members:
     if (sunDayLength.value === 0) return
     syncCamp()
     evening = 0
-    tracks = trackGeometry(ctx, site, members, hall)
+    tracks = drain(trackSteps(ctx, site, members, hall))
     if (!tracks) {
       mesh.visible = false
       unregisterSnowFootprints(mesh)

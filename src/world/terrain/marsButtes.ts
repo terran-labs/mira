@@ -43,7 +43,9 @@ function* plant(data: TerrainData, sampler: HeightSampler): Generator<SliceStep,
 function* lay(data: TerrainData, sampler: HeightSampler): Generator<SliceStep, TerrainOutcropping[]> {
   const sites: TerrainOutcropping[] = []
   // Includes space bases, monuments, architecture, arches, insets and pads.
-  const occupied = structuralOccupancy(data)
+  // Preparation runs before the arch is seated. Use the same search on first entry,
+  // then let TerrainOutcroppings remove blocked sites without rerolling the rest.
+  const occupied = structuralOccupancy(data.worldArch ? { ...data, worldArch: null } : data)
   const seed = subSeed(data.seed, 895)
   const normal = { x: 0, y: 1, z: 0 }
   const wind = -Math.atan2(MARS_WIND[1], MARS_WIND[0])

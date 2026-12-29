@@ -295,6 +295,7 @@ class EffectWorld implements System {
     this.marks=new RibbonBatch(1024,tyreMarkAlpha,false,MARK_END_FADE);this.trails=new RibbonBatch(TRAIL_CAPACITY,undefined,true,1,{facing:true,keepLive:true});this.trails.fadeIn.value=TRAIL_TIP_FADE
     this.marks.mesh.visible=this.marks.beyond.visible=false
     this.lamps.frustumCulled=false;this.lamps.count=0
+    this.lamps.name = 'vehicle-lamps'
     this.lamps.instanceMatrix.setUsage(T.StreamDrawUsage)
     addCurvePivots(this.lamps.geometry, 512)
     applyCurve(this.lamps.material, 'vehicle')
@@ -910,7 +911,16 @@ class VehicleEffects {
         this.spots.push(spot);this.spotX.push(x);this.headlightRig.add(spot,spot.target)
       }
     }
-    this.unlisten=terrain.onRegenerate?.(()=>{this.reset();world.marks.clear();world.trails.clear();clearDynamicSnowIndents()})
+    this.unlisten=terrain.onRegenerate?.(()=>{
+      if(terrain.regeneratedByReshape?.()){
+        // A brush stroke (#1508): marks go only from the ground it moved, and a trail hangs in the air.
+        const moved=(x:number,z:number)=>terrain.groundMovedNear?.(x,z,1)??true,at=vehicle.object.position
+        if(moved(at.x,at.z))this.reset()
+        world.marks.drop(moved);clearDynamicSnowIndents(moved)
+        return
+      }
+      this.reset();world.marks.clear();world.trails.clear();clearDynamicSnowIndents()
+    })
     // A world seam. The terrain moves the local player a whole tile and redraws the world around
     // it, so everything already drawn moves the same way, and so does this vehicle's history, so
     // its marks and trails carry on unbroken. Any other vehicle shifted here is being re-imaged
