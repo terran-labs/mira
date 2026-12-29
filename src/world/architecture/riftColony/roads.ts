@@ -84,7 +84,10 @@ export function localGround(town: TownSite, ground: Terrain): Ground {
 
 export function townRoutes(town: TownSite, ground: Terrain, entryRun = 96) {
   const pieces = colonyRoads(localGround(town,ground),entryRun)
-  const paths = resolveRoads(pieces,1)
+  return routesFromPaths(town,resolveRoads(pieces,1))
+}
+
+export function routesFromPaths(town: TownSite, paths: ReturnType<typeof resolveRoads>) {
   const c = Math.cos(town.yaw), s = Math.sin(town.yaw)
   const world = ([x,y,z]: readonly number[]) =>
     ({x:town.x+c*x+s*z, y:town.y+y, z:town.z+c*z-s*x})
@@ -100,7 +103,7 @@ export function townRoutes(town: TownSite, ground: Terrain, entryRun = 96) {
 // Traffic on the spiral crosses the same patch of ground several times.
 // Interpolate on the very triangles used to build the road collider, keeping
 // every level in each cell so a wheel follows its own turn of the road.
-export function roadSampler(town: TownSite, ground: Terrain, size: number, pieces: ArchPrimitive[]) {
+export function roadSampler(town: TownSite, ground: Terrain, size: number, pieces: ArchPrimitive[], paths = resolveRoads(pieces,1)) {
   const cell = 12, pad = 1e-5
   const cells = new Map<number, Point[][]>()
   const bin = (u: number) => Math.floor(u/cell)
@@ -117,7 +120,7 @@ export function roadSampler(town: TownSite, ground: Terrain, size: number, piece
       else cells.set(id,[face])
     }
   }
-  for (const road of resolveRoads(pieces,1).values()) {
+  for (const road of paths.values()) {
     for (const faces of road.sections) for (const face of faces) add(face)
   }
   for (const {outer} of landingSurfaces(pieces,1)) {
