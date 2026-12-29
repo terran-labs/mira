@@ -67,7 +67,11 @@ function routes(plan: SpaceBasePlan, ground: Ground) {
     const start: P = [x*scale,ground(x*scale,z*scale),z*scale]
     return [start,...r.points,hub]
   })
-  if (ramps[3]) approaches.push([hub,...ramps[3].points])
+  if (ramps[3]) {
+    const lookout = plan.primitives.find(p => p.kind==='deck' && p.y>roadY)
+    if (lookout?.kind!=='deck') throw new Error('The spiral needs a turnaround')
+    approaches.push([hub,...ramps[3].points,[lookout.x,lookout.y,lookout.z]])
+  }
   return approaches
 }
 
@@ -135,10 +139,9 @@ for (const seed of [102488,558900]) describe('Rift '+seed, () => {
           h.world.step()
           if (route===path) checkTracks(h.world,path,terrain.ground)
           const error = followRoute(h,route,look,'cyber',3,gravity)
-          expect.soft(error,look+' from '+route[0]).toBeNull()
+          expect.soft(error,look+' from '+route[0]+' to '+route.at(-1)).toBeNull()
         } finally { h.world.free() }
       }
     })
   }
 })
-
