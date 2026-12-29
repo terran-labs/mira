@@ -51,7 +51,7 @@ export interface FarLight {
 /** The sky as the light needs it: its own radiance overhead and round the horizon, and the exposure the eye settles on under it. */
 export interface FarLightSky { zenith: RGB; mean: RGB; exposure: number }
 /** `plain`: the frame has no colour grade, as at the lowest quality level. */
-export interface FarLightWorld { kind: number; look: number; plain: boolean; intensity: number; ambient: number; azimuth: number; latitude: number; nightFill: number; fillSaturation: number }
+export interface FarLightWorld { kind: number; look: number; plain: boolean; intensity: number; ambient: number; azimuth: number; latitude: number; nightFill: number; fillSaturation: number; nightClouds: number }
 
 /** A player's own setting, or its default where the registry does not know it. */
 export function own(id: string, fallback: number): number {
@@ -131,7 +131,7 @@ export function farLight(sun: Vec3, p: SkyParams, sky: FarLightSky, world: FarLi
   // them and the sun on top, or a white cloud is a grey patch on a bright horizon; after dark the sky
   // behind them, the land's own fill and a little starlight; each in that world's cloud colours. The
   // neighbour planets' light on them is left out.
-  const glow = own('post.nightClouds', 1), dark = night * Math.min(1, glow), tints = cloudPalette(strataFor(world.look, air), night)
+  const glow = world.nightClouds, dark = night * Math.min(1, glow), tints = cloudPalette(strataFor(world.look, air), night)
   const starry = cloudStarlightFill(night, glow * own('post.cloudStarlight', 1) * air), share = FLAT_CLOUD_FILL * nightAmbientShare(glow)
   const raised = Math.max(0.02, smoothstep(-0.08, 0.3, sun[1])), sunlit = moon > 0 ? 0 : sunE(1) * CLOUD_SUN * CLOUD_LIT / Math.max(world.intensity, 1e-6)
   const cloud: FarLight['cloud'] = { light: [0, 0, 0], sky: [0, 0, 0] }

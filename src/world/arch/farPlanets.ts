@@ -28,7 +28,7 @@ import { currentPlanet } from '../planets'
 import { dayNow, effectiveDayLength, hourAt } from '../sky/dayCycle'
 import { MAX_CELESTIAL_BODIES, surfaceSky } from '../sky/ephemeris'
 import { skyClock } from '../sky/localHour'
-import { ATMO_EYE_HEIGHT, ATMO_MIN_ALTITUDE, FLAT_WORLD_RADIUS, atmoMarch, createAtmoRay, limbSine } from '../sky/planetaryAtmo'
+import { ATMO_MIN_ALTITUDE, FLAT_WORLD_RADIUS, atmoMarch, createAtmoRay, limbSine } from '../sky/planetaryAtmo'
 import { luminance, nightAmount, solarCoordinates, twilightAmount, wrapHour, type Vec3 } from '../sky/skyMath'
 import { sunAzimuth, sunSpatialScale, sunTilt } from '../sky/skyParams'
 import { skyBodyStyleForId, skyPlanetMaps, skyPlanetMapsDrawn } from '../sky/skyPlanetAtlas'
@@ -132,7 +132,8 @@ export class FarPlanets {
     // Even with the planets hidden, the destination orbit sets the season and the sun.
     if (!on) { this.none(); return }
     // From here on as Environment.ts and the sky's shader have it.
-    const horizon = -limbSine(Math.min(radius, FLAT_WORLD_RADIUS), Math.max(eye.y, ATMO_MIN_ALTITUDE)), high = this.sun[1], atmo = farAtmo(recipe)
+    const altitude = Math.max(eye.y, ATMO_MIN_ALTITUDE)
+    const horizon = -limbSine(Math.min(radius, FLAT_WORLD_RADIUS), altitude), high = this.sun[1], atmo = farAtmo(recipe)
     const byDay = Math.min(1, Math.max(0, (high + 0.1) / 0.45)), glow = atmo && skyAtmoOptics.value > 0 ? Math.max(nightAmount(high), Math.min(1, twilightAmount(high) * 0.55)) : 0
     const mapped = skyPlanetMapsDrawn(), maps = mapped ? skyPlanetMaps() : null
     this.maps.value = maps?.texture ?? this.blank
@@ -150,7 +151,7 @@ export class FarPlanets {
       air.set(1, 1, 1, 0)
       if (!atmo) continue
       toward[0] = at[0]; toward[1] = Math.max(at[1], LOWEST); toward[2] = at[2]
-      const { through, column } = atmoMarch(toward, this.sun, ATMO_EYE_HEIGHT, atmo, ray), all = Math.max(luminance(through), 1e-4)
+      const { through, column } = atmoMarch(toward, this.sun, altitude, atmo, ray), all = Math.max(luminance(through), 1e-4)
       air.set(through[0] / all, through[1] / all, through[2] / all, Math.min(column, 1) * atmo.air)
     }
     if (shown.length < MAX_CELESTIAL_BODIES) this.slots[shown.length].disk.value.w = 0

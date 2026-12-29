@@ -30,6 +30,7 @@ import {
   badlandsProvinces, kalraithObsidianZone, type BadlandsProvinces,
 } from '../terrain/regionalGeology'
 import { KIND_VOLCANIC } from '../terrain/settings'
+import { nightClouds } from '../weather/params'
 import { SKY_PRESETS } from '../sky/presets'
 import { autoExposure, DEFAULT_LATITUDE, horizonColors, lowSunGrade, luminance, moonAmount, nightAmount, skyRadiance, solarCoordinates, SUMMER_DECLINATION, sunDirection, wrapHour, type RGB, type SkyParams, type Vec3 } from '../sky/skyMath'
 import { archWorldRecipe, archWorldSea, archWorldSettings, asPlayed } from './archGround'
@@ -390,6 +391,7 @@ export function* farSkySteps(recipe: PlanetRecipe, at?: number | FarSkyAt, dome:
   const look = Math.round(num(recipe, 'terrain.look', 0))
   const light = farLight(sun, p, { zenith, mean, exposure }, {
     kind: num(recipe, 'terrain.kind', 0), look, plain: when.plain === true, intensity: num(recipe, 'sun.intensity', 12), ambient: num(recipe, 'sun.ambient', 0.6),
+    nightClouds: num(recipe, nightClouds.def.id, nightClouds.def.default),
     azimuth: num(recipe, 'sun.azimuth', 0), latitude: from.latitude, nightFill: num(recipe, 'sun.nightSkyFill', 0.38), fillSaturation: num(recipe, 'sky.fillSaturation', 1),
   })
   return {
