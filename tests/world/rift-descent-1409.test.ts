@@ -4,10 +4,30 @@ import { params, worldLavaAltitude } from '../../shared/params'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { applyPlanet, PLANETS } from '../../src/world/planets'
 import { terrainKey } from '../../src/world/terrain/bootTerrain'
+import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 import { currentTerrainSettings, TERRAIN_PARAM_IDS } from '../../src/world/terrain/settings'
 import { requestTerrain } from '../../src/world/terrain/terrainWorkerClient'
 
 afterEach(() => vi.unstubAllGlobals())
+
+it('releases the previous colony without requesting a builder for a world with no plan', async () => {
+  const dispose = vi.fn(), add = vi.fn()
+  const load = vi.fn(() => ({ makeColony: vi.fn() }))
+  vi.doMock('../../src/world/riftTraffic/colony', load)
+  try {
+    const terrain = Object.assign(Object.create(ProceduralTerrain.prototype), {
+      data: {}, game: { add }, colony: { dispose }, colonyReady: Promise.resolve(),
+    })
+    terrain.prepareColony()
+    await terrain.colonyReady
+    expect(dispose).toHaveBeenCalledOnce()
+    expect(terrain.colonyReady).toBeUndefined()
+    expect(add).not.toHaveBeenCalled()
+    expect(load).not.toHaveBeenCalled()
+  } finally {
+    vi.doUnmock('../../src/world/riftTraffic/colony')
+  }
+})
 
 it('leaves other recipes and their terrain keys alone during a Rift tap', async () => {
   const worker = Object.assign(new EventTarget(), {

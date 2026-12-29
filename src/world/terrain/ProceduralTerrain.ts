@@ -1156,6 +1156,8 @@ export class ProceduralTerrain implements Terrain {
     this.spaceBases = new SpaceBaseSystem(game.scene, game.world, this.sampler, game.camera, true, true)
     yield* this.spaceBases.rebuildSteps()
     game.add(this.spaceBases, 'Space bases')
+    // The town borrows the base materials. Register its cleanup after the base's.
+    if (this.data.riftTraffic) this.prepareColony()
     yield
     this.spawnPad = game.add(new MaterializationPad(game.scene, this.sampler, game.camera), 'Materialization pad')
     yield
@@ -1255,7 +1257,6 @@ export class ProceduralTerrain implements Terrain {
     yield
     this.moonMarker = game.add(new MoonMarker(game.scene, game.world, this.sampler, game.camera), 'Moon stone')
     this.rebuildAlienBase()
-    this.prepareColony()
     yield
     this.outcroppings = new TerrainOutcroppings(game.scene, game.world, this.sampler, game.camera, DEFAULT_OUTCROP_RECIPES, true, true)
     yield* this.outcroppings.rebuildSteps()
@@ -2272,6 +2273,9 @@ export class ProceduralTerrain implements Terrain {
       this.badlandsFlora?.clear()
     }
     this.sampler.data = this.data
+    // The new plan and sampler now agree. Let the colony build during the
+    // terrain steps below. A watched reshape keeps the old sites until replanting.
+    if (!reshaping && this.data.riftTraffic) this.prepareColony()
     if (reshaping) this.obsidianFlora?.shaped()
     if (this.faunaSampler) this.faunaSampler.data = this.data
     if (!reshaping || !this.starBlooms) {
@@ -2472,7 +2476,7 @@ export class ProceduralTerrain implements Terrain {
     this.marsRocks.rebuild(changed); if (watched) yield
     this.moonMarker.rebuild()
     this.rebuildAlienBase(); if (watched) yield
-    this.prepareColony()
+    if (watched || !this.data.riftTraffic) this.prepareColony()
     if (watched) { yield* this.outcroppings.rebuildSteps(changed, true, sites); yield }
     else this.outcroppings.rebuild(sites)
     for (const [body, check] of rockChecks) if (body.isValid()) check()
