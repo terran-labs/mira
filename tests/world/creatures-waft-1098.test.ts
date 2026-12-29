@@ -400,7 +400,7 @@ it('plants the same seven caps after a slider settles as for a player joining th
   }
 })
 
-it('requests one mantle first among Mire animals and keeps both gardeners in the meeting view', () => {
+it('requests each shader of the gardeners once, first among Mire animals, and keeps both gardeners in the meeting view', () => {
   const { ctx } = mireWorld(canonicalSeed('swamp'))
   const systems: System[] = []
   ctx.game.add = system => { systems.push(system); return system }
@@ -412,6 +412,12 @@ it('requests one mantle first among Mire animals and keeps both gardeners in the
     const mantles = ctx.game.scene.getObjectsByProperty('name', 'Waft folded mantle')
     expect(early[0]?.name).toBe('Waft folded mantle')
     expect(early.filter(mesh => mantles.includes(mesh))).toHaveLength(1)
+    // Every shader two gardeners wear has started, and none is asked for twice (#1477).
+    const skins = mantles.flatMap(mesh => mesh.parent!.children.filter(o => o instanceof SkinnedMesh)).map(mesh => (mesh as SkinnedMesh).material)
+    expect(new Set(skins).size).toBe(2)
+    const started = early.map(mesh => mesh.material).filter(material => skins.includes(material))
+    expect(started).toHaveLength(2)
+    expect(new Set(started)).toEqual(new Set(skins))
     expect(mantles.map(mesh => mesh.visible)).toEqual([false, false])
     expect(view()).toEqual(before)
 

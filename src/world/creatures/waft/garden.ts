@@ -193,10 +193,11 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     return { body, pool, follow, dispose, point: new Vector3(), patch: new Vector3(), light: 0 }
   })
   const warm = () => residents.flatMap(({ body, pool }) => [body.inner, body.mantle, pool])
-  // Both gardeners use the same mantle shader. Start one with the terrain
-  // so the phone can compile it alongside the other creature shaders.
+  // Both gardeners use the same two shaders. Start them with the terrain so
+  // the phone can compile them alongside the other creature shaders. Asked for
+  // with the hidden scenery, the eyes were ready 0.33 s after all else (#1477).
   const warming = {
-    precompileLongestMeshes: () => [first.mantle],
+    precompileLongestMeshes: () => [first.mantle, first.inner],
     precompileMeshes: warm, precompileQualityMeshes: warm, dispose() {},
   }
   game.add(warming, 'Waft warm-up')
