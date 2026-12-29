@@ -1,0 +1,157 @@
+import { Group, Mesh, Quaternion, Vector3, Euler } from 'three/webgpu'
+import { nearestImage, wrapDistance } from '../../../shared/wrap'
+import type { CoveredWarm, Game } from '../../core/Game'
+import { groups, GROUP_VEHICLE, RAPIER } from '../../core/physics'
+import { CYBER_WHEELS } from '../../vehicles/cyber/Cyber'
+import { CyberSkin } from '../../vehicles/cyber/CyberSkin'
+import { CYBER_CONFIG } from '../../vehicles/cyber/params'
+import { CYBER_SHAPE } from '../../vehicles/cyber/shape'
+import { detailDistances } from '../../vehicles/skins/mergeStatic'
+import { worldVehicles } from '../people'
+import { dayNow } from '../sky/dayCycle'
+import type { HeightSampler } from '../terrain/sampler'
+import { Lane, traffic, envelope } from './motion'
+import type { TrafficPlan } from './plan'
+
+const paint=[0xced1d2,0xdf6a26,0x305a71,0x353c43,0xb69d78,0x913d2c]
+const lift=CYBER_SHAPE.ground
+const up=new Vector3(0,1,0)
+const wheel=new Vector3()
+const euler=new Euler(0,0,0,'YXZ')
+const rotation=new Quaternion()
+const pos=new Vector3()
+
+export async function makeFleet(game: Game, ground: HeightSampler, plan: TrafficPlan, cancelled:()=>boolean) {
+  const root=new Group()
+  root.name='Rift road traffic'
+  const size=ground.data.size, lane=new Lane(plan)
+  const height=(x:number,z:number)=>ground.heightAt(x,z)
+  function model(id:number) {
+    const config=id%4===1?CYBER_CONFIG.knobby:CYBER_CONFIG.standard
+    const skin=new CyberSkin(CYBER_WHEELS,CYBER_SHAPE,config)
+    let detail: (d:number,remote:boolean)=>void=()=>{}
+    skin.object.userData.registerVehicleDetail=(fn:typeof detail)=>{
+      detail=fn
+      return ()=>{detail=()=>{}}
+    }
+    skin.setColors(paint[id%paint.length],paint[(id+1)%paint.length])
+    root.add(skin.object)
+    return {skin,select:(d:number)=>detail(d,true),distance:0,body:null as RAPIER.RigidBody|null}
+  }
+  const models:ReturnType<typeof model>[]=[]
+  let ready=false
+  try {
+    for(let i=0;i<12;i++){
+      if(cancelled())return
+      const m=model(i)
+      models.push(m)
+      await m.skin.ready
+      const plume=m.skin.object.getObjectByName('cyber-cold-gas-plume')
+      if(plume)plume.visible=false
+    }
+    ready=true
+  } finally {
+    if(cancelled()||!ready) for(const m of models)m.skin.dispose()
+  }
+  if(cancelled())return
+  const sim=traffic(lane,size,height,dayNow())
+  const order=sim.trucks.slice()
+  const {world,camera}=game
+  function pose(id:number,ref:PointRef) {
+    const p=sim.trucks[id].pose
+    rotation.setFromEuler(euler.set(p.pitch,Math.atan2(-p.dx,-p.dz),p.roll))
+    pos.copy(up).applyQuaternion(rotation).multiplyScalar(lift)
+    pos.x+=nearestImage(p.x,ref.x,size)
+    pos.y+=p.y
+    pos.z+=nearestImage(p.z,ref.z,size)
+  }
+  let presented=false
+  function draw(){
+    if (!presented && game.worldInView) presented=true
+    const {near:full,far}=detailDistances()
+    const middle=(full+far)/2
+    for(const t of sim.trucks){
+      const m=models[t.id],obj=m.skin.object
+      pose(t.id,camera.position)
+      obj.position.copy(pos)
+      obj.quaternion.copy(rotation)
+      m.distance=pos.distanceTo(camera.position)
+    }
+    order.sort((a,b)=>models[a.id].distance-models[b.id].distance)
+    for(const [rank,t] of order.entries()){
+      const {skin,select,distance}=models[t.id]
+      const near=rank===0&&distance<55
+      select(near?0:rank<4&&distance<150?middle:2000)
+      skin.setLights(t.held>0,!t.blink)
+      if(!near)continue
+      const next=lane.sample(t.s+5)
+      const side=(next.x-t.pose.x)*t.pose.dz-(next.z-t.pose.z)*t.pose.dx
+      const steer=t.parked?0:Math.max(-.55,Math.min(.55,side*.25))
+      CYBER_WHEELS.forEach((w,i)=>{
+        wheel.set(w.side*CYBER_SHAPE.hub.x,CYBER_SHAPE.wheelRadius-lift,-CYBER_SHAPE.hub.z*w.axle)
+        skin.setWheel(i,wheel,w.front?steer:0,-t.s/CYBER_SHAPE.wheelRadius)
+      })
+    }
+  }
+  function tick(dt:number) {
+    const vehicles=worldVehicles()
+    if(!presented && !game.worldInView){
+      sim.sync(dayNow())
+      return
+    }
+    sim.tick(dayNow(),dt,vehicles)
+    const ref=vehicles[0]??camera.position
+    for(const t of sim.trucks){
+      const m=models[t.id]
+      pose(t.id,ref)
+      // A solid chassis, never a floor for the suspension rays. Keep the
+      // same bodies as the player crosses a seam or moves the camera.
+      if(!m.body){
+        // Never insert a solid into a saved pose or a late loading player.
+        if(vehicles.some(v=>Math.abs(v.y-pos.y)<envelope(v)+2 &&
+          wrapDistance(v.x,v.z,pos.x,pos.z,size)<envelope(v)+3.3))continue
+        m.body=world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased()
+          .setTranslation(pos.x,pos.y,pos.z).setRotation(rotation))
+        world.createCollider(RAPIER.ColliderDesc.cuboid(1.06,.75,2.8)
+          .setTranslation(0,.24,0).setRestitution(0).setFriction(.1)
+          .setCollisionGroups(groups(GROUP_VEHICLE,GROUP_VEHICLE)),m.body)
+      }
+      const old=m.body.translation()
+      if(Math.abs(old.x-pos.x)>size/2||Math.abs(old.z-pos.z)>size/2)m.body.setTranslation(pos,false)
+      m.body.setNextKinematicTranslation(pos)
+      m.body.setNextKinematicRotation(rotation)
+    }
+  }
+  function* meshes(){
+    for(const m of models){
+      const list:Mesh[]=[]
+      m.skin.object.traverse(o=>{if(o instanceof Mesh)list.push(o)})
+      yield* list
+    }
+  }
+  function warm(cover:CoveredWarm){
+    const aim=camera.getWorldDirection(new Vector3()).multiplyScalar(12).add(camera.position)
+    try{
+      const {near,far}=detailDistances()
+      for (const d of [0,(near+far)/2,2000]){
+        for(const m of models.slice(0,2)){
+          m.select(d)
+          m.skin.object.position.copy(aim)
+        }
+        cover.draw()
+      }
+    } finally {if(!presented)sim.sync(dayNow());draw()}
+  }
+  function dispose(){
+    root.removeFromParent()
+    for(const m of models){
+      if(m.body?.isValid())world.removeRigidBody(m.body)
+      m.skin.dispose()
+    }
+  }
+  draw()
+  game.scene.add(root)
+  return {tick,draw,meshes,warm,dispose,sim}
+}
+
+interface PointRef { x:number; z:number }

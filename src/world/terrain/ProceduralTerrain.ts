@@ -382,6 +382,7 @@ export class ProceduralTerrain implements Terrain {
     const at = this.game.time + share * FIXED_DT
     if (at >= this.animalsAt || at < this.animalsAt - FIXED_DT) this.animalsAt = at
     this.fauna?.update(this.animalsAt)
+    this.traffic?.draw()
     this.goatTrails?.update(this.fauna?.goats?.bands(), this.game.camera, this.game.worldInView)
   }
   private fauna?: CastHandle
@@ -702,6 +703,21 @@ export class ProceduralTerrain implements Terrain {
   /** The one stone that stands on the Moon (#1100). On no map or label. */
   private moonMarker!: MoonMarker
   alienBase?: MoonAlienBase
+  private traffic?: Awaited<ReturnType<typeof import('../riftTraffic/fleet').makeFleet>>
+  private trafficReady?: Promise<void>
+
+  private prepareTraffic() {
+    this.traffic?.dispose()
+    this.traffic = undefined
+    const data = this.data, plan = data.riftTraffic
+    const stale = () => this.disposed || this.data !== data
+    this.trafficReady = plan ? import('../riftTraffic/fleet').then(async ({ makeFleet }) => {
+      if (stale()) return
+      const fleet = await makeFleet(this.game, this.sampler, plan, stale)
+      if (stale()) fleet?.dispose()
+      else this.traffic = fleet
+    }) : undefined
+  }
 
   private rebuildAlienBase() {
     if (this.alienBase) this.game.remove(this.alienBase)
@@ -908,6 +924,7 @@ export class ProceduralTerrain implements Terrain {
       })
     }
     const warmTerrainMeshes = function* (this: ProceduralTerrain): Iterable<THREE.Mesh> {
+      if (this.traffic) yield* this.traffic.meshes()
       if (this.clip) yield* (this.meshes.group.children as THREE.Mesh[])
       if (this.starBlooms) yield* this.starBlooms.precompileMeshes(game.camera)
       if (this.fireFlora) {
@@ -927,6 +944,7 @@ export class ProceduralTerrain implements Terrain {
       precompileQualityMeshes: warmTerrainMeshes,
       warmCpuDuringBatch: async yieldFrame => {
         if (this.disposed) return
+        if (this.trafficReady) await this.trafficReady
         await this.clip?.field.warmCavity(yieldFrame)
         if (this.disposed) return
         ensureStarBlooms()
@@ -935,6 +953,8 @@ export class ProceduralTerrain implements Terrain {
       // The forest and its impostors can finish loading after the first world sweep.
       // Include them in discovery before the batch closes, alongside the obsidian grove.
       warmCovered: async warm => {
+        if (this.trafficReady) await this.trafficReady
+        this.traffic?.warm(warm)
         if (this.disposed || (this.fireFlora && fireExposed)) return
         const data = this.data
         const modPromise = prefetchFireFlora()
@@ -962,7 +982,7 @@ export class ProceduralTerrain implements Terrain {
       },
       // Before each physics step, and before the vehicles' own steps: carry things across
       // the seam and keep the ground under them.
-      fixedUpdate: dt => { this.keepSeam(dt); this.syncIce() },
+      fixedUpdate: dt => { this.keepSeam(dt); this.syncIce(); this.traffic?.tick(dt) },
       // Until something calls afterCamera() itself, do the camera-dependent work here.
       update: dt => {
         if (!isCoveredIdle()) this.clip?.field.ensureCavityBuilt()
@@ -1203,6 +1223,7 @@ export class ProceduralTerrain implements Terrain {
     yield
     this.moonMarker = game.add(new MoonMarker(game.scene, game.world, this.sampler, game.camera), 'Moon stone')
     this.rebuildAlienBase()
+    this.prepareTraffic()
     yield
     this.outcroppings = new TerrainOutcroppings(game.scene, game.world, this.sampler, game.camera, DEFAULT_OUTCROP_RECIPES, true, true)
     yield* this.outcroppings.rebuildSteps()
@@ -2414,6 +2435,7 @@ export class ProceduralTerrain implements Terrain {
     this.marsRocks.rebuild(changed); if (watched) yield
     this.moonMarker.rebuild()
     this.rebuildAlienBase(); if (watched) yield
+    this.prepareTraffic()
     if (watched) { yield* this.outcroppings.rebuildSteps(changed, true, sites); yield }
     else this.outcroppings.rebuild(sites)
     for (const [body, check] of rockChecks) if (body.isValid()) check()
@@ -4015,6 +4037,8 @@ export class ProceduralTerrain implements Terrain {
 
   dispose(): void {
     this.disposed = true
+    this.traffic?.dispose()
+    this.traffic = undefined
     this.offDryPockets?.()
     this.fireRefresh?.drop()
     // A world dropped while it was being built (`build`) has only some of its parts.
