@@ -58,14 +58,16 @@ const FLOOR = { skin: 0.9, lift: -0.25, depth: 4.5, narrow: 2.4, tears: 0.4, wal
  * an even band was a flat scarlet strip, and a narrow even core a hard line, where the owner's card has a dull ember
  * with soft sides. Its colour is `hue` of the way from ember to molten, times `cap`, which holds the peak under the
  * card's. Along a crack it is not one brightness: it goes with the slow swell that also sets a wall crack's width,
- * down to `low` of itself (a stream of lava at the surface keeps all of it). `soft` is
+ * down to `low` of itself (a stream of lava at the surface keeps all of it). All of that is the crack in a wall, as
+ * the owner's seat shows it; `open` holds the same four for a fissure on open ground, where they left a black river
+ * with a trace of dark red: cap, the hue in the middle, the day's share of the night's light, and the dim stretches. `soft` is
  * the edge's softness in pixels (half of it to either side), a pixel wider than on the full ground. `dayWall` is how
  * much of its colour the opening keeps by day outside the melt: with no wall to catch the light the crack itself
  * must be the dark thing, darker than the rock beside it; that is its middle, and at the lip it keeps `dayLip`, half
  * as dark, since one flat tone from lip to lip read as a stain. `dayGlow` is the melt's light by day against the night's
  * (0.6 on the full ground, where most of it is hidden behind the near wall): at most a dull red deep inside.
  */
-const LEAN = { lift: 0.35, soft: 1, dayWall: 0.25, dayLip: 0.62, dayGlow: 0.2, cap: 0.18, hue: 0.3, full: 0.65, low: 0.15, core: [0, 1] } as const
+const LEAN = { lift: 0.35, soft: 1, dayWall: 0.25, dayLip: 0.62, dayGlow: 0.2, cap: 0.18, hue: 0.3, full: 0.65, low: 0.15, core: [0, 1], open: { cap: 0.6, hue: 0.7, dayGlow: 0.6, low: 0.5 } } as const
 /**
  * Where a rift narrows its heat goes with its width: none below the first half width in metres, all of it from the
  * second. A thin end is a dark crack. Lit, the thin tail of a rift drew its corners as a lightning sign.
@@ -228,8 +230,14 @@ export function volcanicRifts(
         // Dark where the skin is whole, hot where there is none, and every red and orange between.
         const hot = skin.oneMinus().clamp(0, 1).mul(streak.oneMinus()).toVar()
         // (Below the full ground the ramp stops at ember: Deep ember has no yellow, and there nothing hides the floor.)
+        // On open ground a phone's fissure is seen from above and close by, and must read as hot at noon too: there the
+        // middle goes to molten, brighter and narrower with a wide soft fall, and its dim stretches stay half lit. On a
+        // wall, seen from the owner's seat, it stays the dull ember of his card.
+        const glow: Signal = plated ? float(0) : smoothstep(0, LEAN.full, hot)
+        const dim: Signal = plated ? float(0) : mix(float(LEAN.open.low), float(LEAN.low), wall)
         const floor: Signal = plated ? mix(mix(tint(RIFT.ember).mul(0.1), mix(tint(RIFT.ember), tint(RIFT.molten), 0.5), smoothstep(0, 0.3, hot)), mix(tint(RIFT.molten), tint(RIFT.core).mul(1.15), smoothstep(0.6, 1, hot)), smoothstep(0.3, 0.6, hot))
-          : mix(tint(RIFT.ember), tint(RIFT.molten), LEAN.hue).mul(smoothstep(0, LEAN.full, hot)).mul(wide.mul(1 - LEAN.low).add(LEAN.low).max(lava)).mul(LEAN.cap)
+          : mix(tint(RIFT.ember), tint(RIFT.molten), glow.mul(wall.oneMinus()).mul(LEAN.open.hue - LEAN.hue).add(LEAN.hue)).mul(glow).mul(mix(glow, float(1), wall))
+            .mul(wide.mul(dim.oneMinus()).add(dim).max(lava)).mul(mix(float(LEAN.open.cap), float(LEAN.cap), wall))
         // The walls: rock going in, black at the top and dull red further down, lit from below. How far down the eye's
         // ray meets the wall is how far in from the lip it started, against how far it slips.
         // (Measured from the nearer lip, which is not the lip the ray came in over: so the wall is brightest along the
@@ -261,7 +269,7 @@ export function volcanicRifts(
           .mul(day.oneMinus()).mul(0.06)
         const breath = plated ? sin(time.mul(0.5).add(up.mul(0.05))).mul(0.07).add(0.93) : float(1)
         // By day the melt still reads as hot from 30 m, amber, at six tenths of the night's light.
-        out.xyz.assign(fire.mul(open).mul(mix(float(1), float(plated ? 0.6 : LEAN.dayGlow), day)).mul(smoothstep(NARROW_DARK[0], NARROW_DARK[1], halfWidth)).add(tint(RIFT.molten).mul(spill)).mul(thin).mul(heat.mul(0.6).add(0.55)).mul(breath))
+        out.xyz.assign(fire.mul(open).mul(mix(float(1), plated ? float(0.6) : mix(float(LEAN.open.dayGlow), float(LEAN.dayGlow), wall), day)).mul(smoothstep(NARROW_DARK[0], NARROW_DARK[1], halfWidth)).add(tint(RIFT.molten).mul(spill)).mul(thin).mul(heat.mul(0.6).add(0.55)).mul(breath))
       })
     })
     return out

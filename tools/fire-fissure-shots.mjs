@@ -332,7 +332,8 @@ try {
           // The first frame after a change of hour is softer than the rest: thrown away.
           await page.screenshot()
           await ticks(page, 20)
-          const file = `${seed}-${name}-${hour >= 6 && hour < 18 ? 'noon' : 'night'}-${size}.png`
+          // (With more than two hours the hour itself is in the name, or 18 h and midnight would share one file.)
+          const file = `${seed}-${name}-${hours.length > 2 ? `h${hour}` : hour >= 6 && hour < 18 ? 'noon' : 'night'}-${size}.png`
           await page.screenshot({ path: `${out}/${file}` })
           row.frames.push({ file, pose: name, hour, car: stood.at, speed: stood.speed, camera: pose.camera.map((v) => +v.toFixed(1)), look: pose.look.map((v) => +v.toFixed(1)), ...(pose.wall ? { slopeAndAlong: pose.wall } : {}) })
         }
