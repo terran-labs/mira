@@ -63,7 +63,15 @@ interface Cell {
   seed: number
   rank: number
   overLane: boolean
+  vault?: number
+  passage?: boolean
+  fold?: boolean
+  neighbour?: boolean
+  priority?: number
 }
+
+const ROOF_GAP = 4.2
+const MIDDLE = 0.3 // fraction of the vault's plan area
 
 const fraction = (seed: number, stream: number) => hash2(seed, stream, 0x51e107a) / 0x100000000
 
@@ -111,19 +119,26 @@ function candidateCells(c: CavernPlacement, allBranches: readonly CavernBranch[]
         if (d > -1.8 || c.skylights?.some(sk => (s - sk.s) ** 2 + (t - sk.t) ** 2 <= (sk.radius + 2) ** 2)) continue
         // Give the middle of every vaulted room first pick of the ceiling,
         // including the main chamber when a larger one lies off the drive.
-        const middle = vaults.some(v => v.radiusLong >= 12 && v.radiusWide >= 10 &&
-          ((s - v.s) / v.radiusLong) ** 2 + ((t - v.t) / v.radiusWide) ** 2 < 0.3)
+        let vault = -1, passage = true
+        for (let k = 0; k < vaults.length; k++) {
+          const v = vaults[k]
+          if (v.radiusLong < 12 || v.radiusWide < 10) continue
+          const d2 = ((s - v.s) / v.radiusLong) ** 2 + ((t - v.t) / v.radiusWide) ** 2
+          if (d2 < 1) passage = false
+          if (d2 < MIDDLE) { vault = k; break }
+        }
         const seed = hash2(i, j, salt ^ 0x51e107a)
-        roofs.push({ x, z, floor, overLane, gallery, seed, rank: fraction(seed, 2) - (middle ? 1 : 0) })
+        const rank = fraction(seed, 2) - (vault >= 0 ? 1 : 0)
+        roofs.push({ x, z, floor, overLane, gallery, seed, rank, vault, passage })
       }
     }
   }
-  return { roofs, feet }
+  return { roofs, feet, vaults }
 }
 
 /** Reserve the quotas against the cave plan first. A lost attachment leaves a
  * vacancy, never a replacement in a different gallery. */
-export function planSpeleothems(c: CavernPlacement, rock: CavernRockMesh): SpeleothemSite[] {
+export function planSpeleothems(c: CavernPlacement, rock: CavernRockMesh, density = 1): SpeleothemSite[] {
   const allBranches = [...(c.branches ?? []), ...(c.subBranches ?? [])]
   const branchBonus = Math.min(18, allBranches.length * 3)
   const lengthBudget = Math.min(28, Math.max(5, Math.round(c.length / 14)))
@@ -135,11 +150,11 @@ export function planSpeleothems(c: CavernPlacement, rock: CavernRockMesh): Spele
     ? Math.min(8, Math.max(2, Math.round(lengthBudget * 0.45) + Math.floor(allBranches.length * 0.5)))
     : Math.min(18, Math.max(4, Math.round(lengthBudget * 0.55) + Math.floor(chamberBonus * 0.5) + Math.min(8, allBranches.length * 2)))
 
-  const { roofs, feet } = candidateCells(c, allBranches)
+  const { roofs, feet, vaults } = candidateCells(c, allBranches)
   const chosen: Cell[] = []
   const reserve = (cells: Cell[], up: boolean, limit: number) => {
     const first = chosen.length
-    const gap = up ? 4.6 : 4.2
+    const gap = up ? 4.6 : ROOF_GAP
     cells.sort((a, b) => a.rank - b.rank)
     const take = (gallery: number, quota: number) => {
       for (const a of cells) {
@@ -160,12 +175,34 @@ export function planSpeleothems(c: CavernPlacement, rock: CavernRockMesh): Spele
     take(-1, limit)
   }
   reserve(roofs, false, maxStalactites)
+  // Give the middle one priority site per two spacing squares. Trade
+  // density thresholds with narrow passages, leaving the total unchanged
+  // at every density. Only the plan participates, never the rock hits.
+  const passages = chosen.filter(a => a.passage).sort((a, b) => a.seed - b.seed)
+  let donor = 0
+  vaults.forEach((v, k) => {
+    const middle = chosen.filter(a => a.vault === k).sort((a, b) => a.rank - b.rank)
+    if (!middle.length) return
+    const lead = middle[0]
+    lead.fold = true
+    const area = Math.PI * v.radiusLong * v.radiusWide * MIDDLE
+    const share = Math.max(1, Math.round(area / (2 * ROOF_GAP ** 2)))
+    for (const [i, a] of middle.entries()) {
+      a.neighbour = i > 0 && (a.x - lead.x) ** 2 + (a.z - lead.z) ** 2 < (1.65 * ROOF_GAP) ** 2
+      const p = passages[donor]
+      if (i < share && p && p.seed < a.seed) {
+        a.priority = p.seed
+        p.priority = a.seed
+        donor++
+      }
+    }
+  })
   const roofCount = chosen.length
   reserve(feet, true, maxStalagmites)
-  return attachToRock(rock, chosen, roofCount)
+  return attachToRock(rock, chosen, roofCount, density)
 }
 
-function attachToRock(rock: CavernRockMesh, chosen: Cell[], roofCount: number): SpeleothemSite[] {
+function attachToRock(rock: CavernRockMesh, chosen: Cell[], roofCount: number, density: number): SpeleothemSite[] {
   // Only the nearest piece of supporting rock supplies height and light.
   // Bucket all points, with no mesh-size stride or dependence on insertion order.
   const { positions, normals, skin, occlusion } = rock
@@ -179,6 +216,7 @@ function attachToRock(rock: CavernRockMesh, chosen: Cell[], roofCount: number): 
   }
   const sites: SpeleothemSite[] = []
   for (const [i, a] of chosen.entries()) {
+    if ((a.priority ?? a.seed) / 0x100000000 >= density) continue
     const up = i >= roofCount
     const { x, z, seed, overLane } = a
     const reach = up ? 3 : 2
@@ -202,10 +240,13 @@ function attachToRock(rock: CavernRockMesh, chosen: Cell[], roofCount: number): 
     }
     if (hit < 0) continue
     const y = up ? a.floor - 0.25 : positions[hit * 3 + 1]
-    const length = up ? 0.9 + fraction(seed, 3) * 2.25
-      : Math.min(y - a.floor - (overLane ? CLEAR_LANE_TOP + 0.85 : 1.5), 1.45 + fraction(seed, 3) * (overLane ? 2.1 : 2.9))
+    const variation = fraction(seed, 3)
+    const desired = a.fold ? 3.7 + variation * 0.65 : a.neighbour ? 1.1 + variation * 0.65
+      : 1.45 + variation * (overLane ? 2.1 : 2.9)
+    const length = up ? 0.9 + variation * 2.25
+      : Math.min(y - a.floor - (overLane ? CLEAR_LANE_TOP + 0.85 : 1.5), desired)
     const radius = Math.min(up ? 0.62 : 0.55, Math.max(up ? 0.2 : 0.14, length * ((up ? 0.2 : 0.14) + fraction(seed, 4) * 0.08)))
-    const kind = up ? 'stalagmite' : length > 1.5 && fraction(seed, 5) < 0.26 ? 'curtain' : 'stalactite'
+    const kind = up ? 'stalagmite' : length > 1.5 && (a.fold || fraction(seed, 5) < 0.26) ? 'curtain' : 'stalactite'
     sites.push({ kind, x, y, z, length, radius, light: Math.max(0.32, Math.min(1, 0.3 + 0.7 * occlusion[hit])), seed })
   }
   return sites

@@ -59,8 +59,8 @@ export function planStone(
   if (density <= 0 || hotChamber || !isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'geology:cave-dripstone')) {
     return { placement: c, palette, speleothems: [] }
   }
-  const sites = planSpeleothems(c, volume.rock)
-  return { placement: c, palette, ground: new HeightSampler(data), rock: volume.rock, speleothems: sites.filter(site => site.seed / 0x100000000 < density) }
+  const speleothems = planSpeleothems(c, volume.rock, density)
+  return { placement: c, palette, ground: new HeightSampler(data), rock: volume.rock, speleothems }
 }
 
 /** Only called by the terrain worker, after the full rock is available. */
