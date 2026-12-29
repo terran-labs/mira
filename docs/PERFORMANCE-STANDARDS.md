@@ -531,6 +531,11 @@ Owner's decision, 4 December 2026: an object has a number of discrete levels of 
 the game switches between them per object by proximity and graphics level. Do not make one
 mesh and thin it by graphics level. Other vehicles use the detail distance in section 3.
 
+The Glacial Solstice Drum (#1597) follows the resident distance settings. The near and
+middle shapes draw the hide, stand and frost together, with a second draw for the striker.
+The far shape draws once. All three use the camp contact map and procedural paint.
+The middle shape keeps the painted sun and frost because phone Medium skips the near shape.
+
 **A change of level is a transition, never a swap (owner, 24 December 2026, #1015).** The owner
 adopted these rules for everything in the game that changes shape, material or presence with
 distance: plants, vehicles, creatures, structures, terrain and effects.
