@@ -36,8 +36,10 @@ export const OUTER_ROCK_ISO = 0.14
  * was half as bright by day as by night. At 1.2 its vault is about a third brighter at noon than at midnight.
  */
 export const ICE_DAYLIGHT = 1.2
-/** How much of the ice's own light on the floor one unit of sunlight makes up for. */
-const ICE_FLOOR_SUN = 0.8
+/** How much of the ice's own light on the floor one unit of sunlight makes up for. The low sun of LOW and less does not reach in and makes up for none. */
+const ICE_FLOOR_SUN = 0.8, ICE_FLOOR_SUN_LOW = 0.7, ICE_FLOOR_SUN_FULL = 1.25
+/** The floor keeps a little more than the ice's own light in full night: the night sky lights it too, and less so under a low exposure. */
+const ICE_FLOOR_NIGHT = 1.05
 /** Share of that light the floor gets. With more of it a lamp no longer stands out there (28 December 2026: a half takes 12 % off the beam on a phone). */
 const ICE_FLOOR_SHARE = 1 / 3
 /** The colour of the light that comes through the ice, on the ice's own blue: a step towards turquoise at the same brightness (the owner, 28 December 2026). */
@@ -54,7 +56,8 @@ const ICE_HOLLOW = 0.75, ICE_BULGE = 1.15, ICE_ICICLE = 0.6
  */
 export function iceDaylight(sun: number, exposure: number, nightExposure: number, out = new THREE.Vector4()): THREE.Vector4 {
   const through = Math.max(0, ICE_DAYLIGHT * sun), held = Math.max(0, nightExposure / Math.max(exposure, 0.02) - 1), most = Math.max(through, held)
-  return out.set(most, Math.max(through * ICE_FLOOR_SHARE, held - ICE_FLOOR_SUN * sun, 0), most > 0 ? through / most : 0, most > 0 ? held / most : 1)
+  const reaches = THREE.MathUtils.smoothstep(sun, ICE_FLOOR_SUN_LOW, ICE_FLOOR_SUN_FULL)
+  return out.set(most, Math.max(through * ICE_FLOOR_SHARE, held * ICE_FLOOR_NIGHT - ICE_FLOOR_SUN * sun * reaches, 0), most > 0 ? through / most : 0, most > 0 ? held / most : 1)
 }
 /** The least and the most a place's shape makes of the light through the ice. For tests. */
 export const ICE_FORM_RANGE = [ICE_HOLLOW, ICE_BULGE + ICE_ICICLE] as const

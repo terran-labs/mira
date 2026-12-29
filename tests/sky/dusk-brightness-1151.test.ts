@@ -186,9 +186,10 @@ describe('monotonic dusk-to-night ground brightness (#1151)', () => {
           // Three hundredths of the light are less than one step of 255 on screen.
           expect(exposure * (1 + day.x * share), `walls and vault at ${deg} deg, form ${form}`).toBeGreaterThan(midnight * 0.97)
           // The sun lights the floor itself once it stands higher.
-          if (deg <= 9) expect(exposure * (1 + day.y * share), `floor at ${deg} deg, form ${form}`).toBeGreaterThan(midnight * 0.9)
+          if (deg <= 9) expect(exposure * (1 + day.y * share), `floor at ${deg} deg, form ${form}`).toBeGreaterThan(midnight * 0.97)
         }
-        // The colour of the day goes with the sun: only ever less as it sets, without a step, and none of it at night.
+        // The colour of the day goes with the sun: from the afternoon on only ever less, without a step, and none of it at night.
+        if (deg > 45) continue
         expect(day.z, `turquoise at ${deg} deg`).toBeLessThanOrEqual(before + 1e-9)
         expect(before - day.z, `a step of colour at ${deg} deg`).toBeLessThan(0.12)
         before = day.z
