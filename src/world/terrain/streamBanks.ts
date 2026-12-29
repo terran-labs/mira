@@ -22,12 +22,20 @@ import { HeightSampler } from './sampler'
 import { KIND_VOLCANIC } from './settings'
 
 /** Most the ground is built up under and beside a stream, metres. */
-const FILL = 8
+const FILL = 4
 /** Most the water is left standing over the ground beside it before it is lowered instead, metres. */
-const STAND = 5
-/** How far a bank stands over the water, metres, and how much more its crest wanders. */
-const FREEBOARD = 1.2, WANDER = 0.35
-/** The slope of a built bank's far side and of a wall cut above lowered water, rise over run. */
+const STAND = Infinity, LOWER = false as boolean
+/** The least a bank stands over the water, metres. */
+const FREEBOARD = 1.2
+/** How wide its top is, in cells: two rows of samples have to lie on it whichever way the stream runs, or its crest is a row of teeth. */
+const TOP = 1.8
+/** So that it does not look built, its crest swells up to this much higher and its top grows up to this much wider, metres. */
+const SWELL = 1.6, LEDGE = 3
+/** The slope of its far side, rise over run: at the gentlest and at the steepest. */
+const LAY = [0.45, 0.85] as const
+/** How steeply its last metres may stand over the hill they run out on, rise over run. */
+const TAPER = 0.7
+/** The slope of a bank beside a footprint and of a wall cut above lowered water, rise over run. */
 const TALUS = 0.6, WALL = 0.7
 /** A stream this near a footprint keeps its level, metres, and past `FAR` a footprint no longer counts. */
 const HOLD = 12, FAR = 40
@@ -41,8 +49,10 @@ const STEP = 2
 const SHOAL = 0.3
 /** How far up and down the stream a bank runs out, metres. */
 const EASE = 12
+/** How fast a stream goes down into the hill and comes back out of it, metres per metre. */
+const SLIDE = 0.5
 /** How often the streams are built again without the stretches that came out worse, before they are left as they were. */
-const ROUNDS = 14
+const ROUNDS = 18
 /** How much of a stream goes back to its old bed on either side of a place that came out worse, metres. */
 const BAR = 8
 
@@ -86,6 +96,18 @@ function clearOf(data: TerrainData): (x: number, z: number, i: number) => number
     }
     return Math.max(0, free)
   }
+}
+
+/** How a bank wanders at one place: how much higher its crest is, how much wider its top, and how steep its far side. */
+interface Shape { up: number; out: number; lay: number }
+
+/**
+ * Swells of some 13 and 28 metres: on a ground of 4 m cells anything shorter comes out as teeth. They only ever add to
+ * what the water needs. Beside a footprint the bank is even.
+ */
+function shapeAt(x: number, z: number, seed: number, clear: number): Shape {
+  const swell = (length: number, k: number) => smoothstep(0.25, 0.75, 0.5 + 0.5 * perlin(x / length, z / length, seed + k)), free = smoothstep(HOLD, FAR, clear)
+  return { up: free * SWELL * (0.7 * swell(28, 0) + 0.3 * swell(13, 1)), out: free * LEDGE * swell(24, 2), lay: TALUS + free * (LAY[0] + (LAY[1] - LAY[0]) * swell(31, 3) - TALUS) }
 }
 
 /** A place on a stream's line. `at` counts along the stream's own points. */
@@ -138,8 +160,8 @@ function openness(line: readonly Step[], level: Float64Array, ground: HeightSamp
   return open
 }
 
-/** The stream's new surface: at most STAND over its lower bank, never rising downstream, and as it was wherever `held`. */
-function lowered(flow: Float64Array, open: Float64Array, held: Uint8Array): Float64Array {
+/** The stream's new surface: at most STAND over its lower bank, low enough for a whole bank (`short`), never rising downstream, and as it was wherever `held`. */
+function lowered(flow: Float64Array, open: Float64Array, short: Float64Array, held: Uint8Array): Float64Array {
   const n = flow.length, y = flow.slice(), least = new Float64Array(n), fall = 0.003 * STEP
   let need = -Infinity
   for (let i = n - 1; i >= 0; i--) {
@@ -147,7 +169,7 @@ function lowered(flow: Float64Array, open: Float64Array, held: Uint8Array): Floa
     least[i] = Math.min(y[i], need)
   }
   for (let i = 0, last = Infinity; i < n; i++) {
-    const down = Math.max(0, open[i * 2] - STAND, open[i * 2 + 1] - STAND)
+    const down = Math.max(0, open[i * 2] - STAND, open[i * 2 + 1] - STAND, short[i])
     if (!held[i]) y[i] = Math.min(y[i], Math.max(least[i], Math.min(last - fall, down > 0 ? y[i] - down : Infinity)))
     last = y[i]
   }
@@ -160,6 +182,8 @@ interface Work {
   line: Step[]
   wet: number
   crestTo: number
+  /** Where a cut above lowered water has run out, and where a built bank has. */
+  cutTo: number
   reach: number
   was: number[]
   /** The drawn water, and the lowest line over it that never climbs downstream: what the banks are built for. */
@@ -169,18 +193,21 @@ interface Work {
   frayed: Float64Array
   /** How deep the plan lay over the ground at each step, metres. */
   deep: Float64Array
+  /** How far the water has to come down before the whole top of its bank is within reach of the fill, metres. */
+  short: Float64Array
   held: Uint8Array
+  /** 1: the bed and the water stay as they were, and only a bank beside it runs out here. 2: nothing changes. */
   barred: Uint8Array
   taken: Uint8Array
-  nearest: Map<number, { d: number; at: number }>
-  /** The steps a sample of ground lies straight across from, step and distance in turn: its bank has to hold all of them. */
+  /** `most`: how much the sample may change, metres. */
+  nearest: Map<number, { d: number; at: number; most: number; shape: Shape }>
+  /** The steps a sample of ground lies across from: step, distance and how far off straight across, in turn. Its bank has to hold all of them. */
   beside: Map<number, number[]>
-  seed: number
 }
 
 function survey(data: TerrainData, r: LavaRiver, clear: (x: number, z: number, i: number) => number, ground: HeightSampler): Work {
   const { cell, resolution: n } = data, half = data.size / 2, line = walk(r), count = line.length, ends = r.points.length - (r.seaMouth ? 10 : 5)
-  const wet = r.width / 2, crestTo = wet + Math.max(5.5, cell * 1.45), reach = crestTo + FILL / TALUS + cell
+  const wet = r.width / 2, crestTo = wet + Math.max(5.5, cell * TOP), cutTo = crestTo + FILL / TALUS + cell, reach = cutTo + LEDGE
   const index = (x: number, z: number): number => Math.min(n - 1, Math.max(0, Math.round((z + half) / cell))) * n + Math.min(n - 1, Math.max(0, Math.round((x + half) / cell)))
   const held = new Uint8Array(count), taken = new Uint8Array(data.heights.length)
   for (let i = 0; i < count; i++) {
@@ -196,56 +223,70 @@ function survey(data: TerrainData, r: LavaRiver, clear: (x: number, z: number, i
     visitNearPolyline(data, other.points, false, other.width / 2 + 6, i => { taken[i] = 1 })
   }
   // Nearest cross section once per sample, as in the stream step: the lowest of several would undercut a drop.
-  const nearest = new Map<number, { d: number; at: number }>()
-  visitNearPolyline(data, line, false, reach, (i, d, seg, t) => { const q = nearest.get(i); if (!q || d < q.d) nearest.set(i, { d, at: seg + t }) })
+  const nearest: Work['nearest'] = new Map(), seed = subSeed(data.seed, 91), even: Shape = { up: 0, out: 0, lay: TALUS }
+  visitNearPolyline(data, line, false, reach, (i, d, seg, t) => { const q = nearest.get(i); if (!q || d < q.d) nearest.set(i, { d, at: seg + t, most: 0, shape: even }) })
+  for (const [i, q] of nearest) { const x = (i % n) * cell - half, z = Math.floor(i / n) * cell - half, free = clear(x, z, i); q.most = toe(free); q.shape = shapeAt(x, z, seed, free) }
   // Inside a bend the nearest water is often further down the stream, and lower, than the water the bank has to hold.
-  const beside = new Map<number, number[]>(), far = Math.ceil((crestTo + cell) / cell)
+  const beside = new Map<number, number[]>(), far = Math.ceil((crestTo + LEDGE + cell) / cell)
   for (let j = 0; j < count; j++) {
     const { x, z } = line[j], [nx, nz] = across(line, j), ix = Math.round((x + half) / cell), iz = Math.round((z + half) / cell)
     for (let b = Math.max(0, iz - far); b <= Math.min(n - 1, iz + far); b++) for (let a = Math.max(0, ix - far); a <= Math.min(n - 1, ix + far); a++) {
-      const dx = a * cell - half - x, dz = b * cell - half - z, d = Math.abs(dx * nx + dz * nz)
-      if (Math.abs(dx * nz - dz * nx) > cell * 0.6 || d < wet + 0.9 || d > crestTo + cell) continue
+      const dx = a * cell - half - x, dz = b * cell - half - z, d = Math.abs(dx * nx + dz * nz), along = Math.abs(dx * nz - dz * nx)
+      if (along > cell * 0.6 || d < wet + 0.9 || d > crestTo + LEDGE + cell) continue
       const i = b * n + a, list = beside.get(i)
-      if (list) list.push(j, d); else beside.set(i, [j, d])
+      if (list) list.push(j, d, along); else beside.set(i, [j, d, along])
     }
   }
   const was = r.points.map(p => p.y), drawn = drawnLine(data, r, line, was, ground), flow = drawn.slice()
   for (let i = count - 2; i >= 0; i--) flow[i] = Math.max(flow[i], flow[i + 1])
-  return { r, line, wet, crestTo, reach, was, drawn, flow, before: openness(line, drawn, ground, wet), frayed: hanging(data, r, line, ground), deep: depths(line, was, ground), held, barred: new Uint8Array(count), taken, nearest, beside, seed: subSeed(data.seed, 91) }
+  // Where the hill falls away faster than the fill can follow, the crest would be the hill's own, a tooth at every sample
+  // that happens to lie near the water. There the stream goes down until its bank can have its whole top.
+  const short = new Float64Array(count)
+  if (LOWER) for (const [i, list] of beside) {
+    const q = nearest.get(i)
+    if (!q || taken[i]) continue
+    const top = data.heights[i] + Math.min(FILL, q.most, (reach - q.d) * TAPER)
+    for (let k = 0; k < list.length; k += 3) if (list[k + 1] <= crestTo) short[list[k]] = Math.max(short[list[k]], flow[list[k]] + FREEBOARD + q.shape.up - list[k + 2] - top)
+  }
+  for (let i = 1; i < count; i++) short[i] = Math.max(short[i], short[i - 1] - STEP * SLIDE)
+  for (let i = count - 2; i >= 0; i--) short[i] = Math.max(short[i], short[i + 1] - STEP * SLIDE)
+  return { r, line, wet, crestTo, cutTo, reach, was, drawn, flow, short, before: openness(line, drawn, ground, wet), frayed: hanging(data, r, line, ground), deep: depths(line, was, ground), held, barred: new Uint8Array(count), taken, nearest, beside }
 }
 
-function bankStream(data: TerrainData, work: Work, clear: (x: number, z: number, i: number) => number, base: Float32Array): void {
-  const { heights: h, cell, resolution: n } = data, half = data.size / 2, { r, line, wet, crestTo, reach, was, drawn, flow, before, held, barred, taken, nearest, beside, seed } = work
+function bankStream(data: TerrainData, work: Work, base: Float32Array): void {
+  const { heights: h } = data, { r, line, wet, crestTo, cutTo, reach, was, drawn, flow, short, before, held, barred, taken, nearest, beside } = work
   const count = line.length, fixed = held.map((v, i) => v | barred[i])
   // The plan is drawn between the stream's own points: a stretch that keeps its water needs the point on either side of it.
   const own = line.flatMap(({ at }, i) => Number.isInteger(at) ? [i] : [])
   for (let i = 0; i < count; i++) if (barred[i]) fixed[own[Math.floor(line[i].at)]] = fixed[own[Math.ceil(line[i].at)]] = 1
-  const y = lowered(flow, before.map((v, k) => v + flow[k >> 1] - drawn[k >> 1]), fixed)
+  const y = lowered(flow, before.map((v, k) => v + flow[k >> 1] - drawn[k >> 1]), short, fixed)
   // Where the water is not held, or has been lowered, with a soft end up and down the stream.
   const weight = Float64Array.from(line, (_, i) => !barred[i] && (Math.max(before[i * 2], before[i * 2 + 1]) > -0.1 || y[i] < flow[i] - 0.02) ? 1 : 0)
   for (let i = 1; i < count; i++) if (!barred[i]) weight[i] = Math.max(weight[i], weight[i - 1] - STEP / EASE)
   for (let i = count - 2; i >= 0; i--) if (!barred[i]) weight[i] = Math.max(weight[i], weight[i + 1] - STEP / EASE)
+  // Beside a stretch that keeps its old bed the bank does not stop short: it runs out along it, outside the water.
+  const bank = weight.slice()
+  for (let i = 1; i < count; i++) if (barred[i] < 2) bank[i] = Math.max(bank[i], bank[i - 1] - STEP / EASE)
+  for (let i = count - 2; i >= 0; i--) if (barred[i] < 2) bank[i] = Math.max(bank[i], bank[i + 1] - STEP / EASE)
   // The plan stays where it was, except over lowered water; the bed lies as deep under the water as it is drawn.
   const plan = was.slice()
   line.forEach(({ at }, i) => { if (Number.isInteger(at) && y[i] < flow[i] - 0.001) plan[at] = y[i] })
   for (let i = plan.length - 2; i >= 0; i--) plan[i] = Math.max(plan[i], plan[i + 1])
   const depth = line.map(({ at }, i) => { const top = mix(plan, at); y[i] = Math.min(y[i], top); return Math.min(RIVER_DRAPE_DEPTH, RIVER_LAVA_DEPTH + top - y[i]) })
-  for (const [i, { d, at }] of nearest) {
-    const w = mix(weight, at)
-    if (!(w > 0) || taken[i]) continue
-    const x = (i % n) * cell - half, z = Math.floor(i / n) * cell - half, most = toe(clear(x, z, i))
-    if (!(most > 0)) continue
+  for (const [i, { d, at, most, shape: { up, out: ledge, lay } }] of nearest) {
+    const w = mix(weight, at), b = d < wet + 0.9 ? w : mix(bank, at)
+    if (!(b > 0) || taken[i] || !(most > 0)) continue
     const surface = mix(y, at), cut = mix(flow, at) - surface, out = Math.max(0, d - wet * 0.55) / wet
-    const over = FREEBOARD + WANDER * (0.5 + 0.5 * perlin(x * 0.045, z * 0.045, seed)), bed = surface - mix(depth, at) + 2.4 * out * out, crest = surface + over
-    let to = h[i]
+    const over = FREEBOARD + up, top = crestTo + ledge, bed = surface - mix(depth, at) + 2.4 * out * out, crest = surface + over
+    const limit = (change: number) => Math.max(-most, Math.min(most, change))
     // The hill comes down with the water, by no more than the water does and not at all at the edge of the reach: a
     // cliff over the stream stays the cliff it was.
-    if (cut > 0.02) to = Math.min(to, Math.max(d <= wet + 0.65 ? bed : crest + (d - wet) * WALL, to - cut * (1 - smoothstep(crestTo, reach, d))))
-    let least = d < wet + 0.9 ? bed + Math.max(0, crest - bed) * smoothstep(wet * 0.72, wet + 0.9, d) : crest - Math.max(0, d - crestTo) * TALUS
+    if (cut > 0.02) h[i] += limit(Math.min(0, Math.max(d <= wet + 0.65 ? bed : crest + (d - wet) * WALL, h[i] - cut * (1 - smoothstep(crestTo, cutTo, d))) - h[i])) * w
+    let least = d < wet + 0.9 ? bed + Math.max(0, crest - bed) * smoothstep(wet * 0.72, wet + 0.9, d) : crest - Math.max(0, d - top) * lay
     const list = d < wet + 0.9 ? undefined : beside.get(i)
-    if (list) for (let k = 0; k < list.length; k += 2) if (weight[list[k]] >= 1) least = Math.max(least, y[list[k]] + over - Math.max(0, list[k + 1] - crestTo) * TALUS)
-    if (to < least) to = Math.min(least, Math.max(to, base[i] + FILL))
-    h[i] += Math.max(-most, Math.min(most, to - h[i])) * w
+    // Straight across counts in full, up and down the stream less: on a steep stream the crest would climb in steps.
+    if (list) for (let k = 0; k < list.length; k += 3) if (weight[list[k]] >= 1) least = Math.max(least, y[list[k]] + over - list[k + 2] - Math.max(0, list[k + 1] - top) * lay)
+    if (h[i] < least) h[i] += limit(Math.min(least, Math.max(h[i], base[i] + Math.min(FILL, (reach - d) * TAPER))) - h[i]) * b
   }
   r.points.forEach((p, i) => { p.y = plan[i] })
 }
@@ -302,19 +343,23 @@ export const streamBanksPass: TerrainPass = {
     const built = all.filter(w => !w.r.cascade)
     if (!built.length) return
     for (let round = 0; ; round++) {
-      for (const w of built) bankStream(data, w, clear, before)
+      for (const w of built) bankStream(data, w, before)
       let worse = all.map(w => spoilt(data, w, ground, false))
       if (worse.every(list => !list.length)) worse = all.map(w => spoilt(data, w, ground, true))
       if (round === ROUNDS || worse.every(list => !list.length)) break
       h.set(before)
       for (const w of built) w.r.points.forEach((p, i) => { p.y = w.was[i] })
+      const barred = built.map(w => w.barred.slice())
       // The stretch keeps what it had, and so does any other stream beside it: one stream's cut can be the next one's bank.
       for (const [k, list] of worse.entries()) for (const i of list) {
         const { r, line } = all[k], q = line[i]
-        for (const w of built) {
+        for (const [m, w] of built.entries()) {
           // Still not settled: first that stream, then every stream, stays as it was.
-          if (round >= ROUNDS - 2 && (w.r === r || round === ROUNDS - 1)) { w.barred.fill(1); continue }
-          for (let j = 0; j < w.barred.length; j++) if (w.r === r ? Math.abs(j - i) * STEP <= BAR : Math.hypot(wrapDelta(w.line[j].x, q.x, size), wrapDelta(w.line[j].z, q.z, size)) < w.reach) w.barred[j] = 1
+          if (round >= ROUNDS - 2 && (w.r === r || round === ROUNDS - 1)) { w.barred.fill(2); continue }
+          for (let j = 0; j < w.barred.length; j++) if (w.r === r ? Math.abs(j - i) * STEP <= BAR : Math.hypot(wrapDelta(w.line[j].x, q.x, size), wrapDelta(w.line[j].z, q.z, size)) < w.reach) {
+            // Worse a second time, with only a bank running out there: then without it.
+            w.barred[j] = Math.max(w.barred[j], barred[m][w.r === r ? i : j] ? 2 : 1)
+          }
         }
       }
     }
