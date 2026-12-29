@@ -248,8 +248,10 @@ class MouthLight {
     for (let v = 0; v < this.corners; v++) {
       const i = mouth.chosen[v], o = v * STRIDE, nx = normal[i * 4], ny = normal[i * 4 + 1], nz = normal[i * 4 + 2]
       d[o + POS] = p[i * 3] + this.ox + nx * MOUTH_LIFT; d[o + POS + 1] = p[i * 3 + 1] + ny * MOUTH_LIFT; d[o + POS + 2] = p[i * 3 + 2] + this.oz + nz * MOUTH_LIFT
-      d[o + BENEATH] = 0; d[o + WATER_DELTA] = -100; d[o + EDGE] = mouth.corners[i * MOUTH_AT]
-      const level = smooth01((ny - MOUTH_WALL_UP) / (MOUTH_GROUND_UP - MOUTH_WALL_UP))
+      d[o + BENEATH] = 0; d[o + WATER_DELTA] = -100
+      const rise = p[i * 3 + 1] - mouth.corners[i * MOUTH_AT + 3]
+      const bank = smooth01((0.5 - rise) / 0.25) * smooth01((ny - 0.3) / (MOUTH_WALL_UP - 0.3))
+      const level = Math.max(bank, smooth01((ny - MOUTH_WALL_UP) / (MOUTH_GROUND_UP - MOUTH_WALL_UP)))
       // The daylight normal carries hillside paint onto the level floor.
       // Do not let that slope turn the floor away from a lamp driving out.
       const tilt = 1 - level
@@ -274,8 +276,14 @@ class MouthLight {
       this.strength = strength; this.cosSpread = cosSpread; this.near0 = near0; this.near1 = near1; this.farRatio = farRatio
       const d = this.d, c = this.mouth!.corners, chosen = this.mouth!.chosen
       const share = rock.getAttribute('lampShare')
+      // Looking out, the floor hides the bank instead. Let the beam on
+      // that floor reach the lip as the lamp passes under the hill.
+      const floorEdge = FLOOR_START - FLOOR_END * cave.underHill
       for (let v = 0, o = 0; v < this.corners; v++, o += STRIDE) {
         const q = chosen[v] * MOUTH_AT
+        const floor = d[o + POS + 1] <= c[q + 3] + 0.5 && d[o + UP] > 0.3
+        d[o + EDGE] = ICE_CLEAR + ICE_SOFT * (floor ? (c[q] - floorEdge) / FLOOR_FADE
+          : (c[q] + CAVE_MOUTH_SOFT - CAVE_MOUTH_SHIFT) / CAVE_MOUTH_SOFT)
         const dryEnv = near1 > 0 ? rideDistanceEnvelope(Math.hypot(d[o + POS] - lx, d[o + POS + 1] - ly, d[o + POS + 2] - lz), near0, near1, farRatio) : 1
         d[o + STRENGTH] = strength * cave.mouthShareAt(c[q + 1], c[q + 2], c[q + 3]) * dryEnv * (share?.getX(chosen[v]) ?? 1)
         d[o + LAMP] = lx; d[o + LAMP + 1] = ly; d[o + LAMP + 2] = lz; d[o + LAMP + 3] = cosSpread
@@ -306,7 +314,6 @@ class MouthLight {
 
   private choose(rock: T.BufferGeometry, cave: LampCave, room: number, hillAt: (x: number, z: number) => number): void {
     const p = rock.getAttribute('position').array, triangles = rock.index!.array, count = p.length / 3
-    const normal = rock.getAttribute('insetFrame')
     let mouth = this.mouths.get(rock)
     if (!mouth) this.mouths.set(rock, mouth = { rock, corners: new Float32Array(count * MOUTH_AT).fill(NaN), at: new Int32Array(count), chosen: new Int32Array(count), triangles: new Uint32Array(triangles.length) })
     const c = mouth.corners, at = mouth.at, ox = this.ox = cave.mouthRockX, oz = this.oz = cave.mouthRockZ
@@ -332,14 +339,11 @@ class MouthLight {
           const x = p[i * 3] + ox, z = p[i * 3 + 2] + oz
           // All of the light under the hill; where the rock comes out to the hill's surface, what the hill's own sheet leaves.
           const cover = hillAt(x, z) - p[i * 3 + 1]
-          const inside = cover > 1 ? cover - 0.5 : Math.max(cover - 0.5, -cave.groundEdge(x, z))
+          c[q] = cover > 1 ? cover - 0.5 : Math.max(cover - 0.5, -cave.groundEdge(x, z))
           cave.placeAt(x, z, inCave)
-          const floor = p[i * 3 + 1] <= inCave.floor + 0.5 && normal.getY(i) > MOUTH_WALL_UP
-          const weight = floor ? (inside - FLOOR_START) / FLOOR_FADE : (inside + CAVE_MOUTH_SOFT - CAVE_MOUTH_SHIFT) / CAVE_MOUTH_SOFT
-          c[q] = ICE_CLEAR + weight * ICE_SOFT
           c[q + 1] = inCave.s; c[q + 2] = inCave.t; c[q + 3] = inCave.floor
         }
-        light ||= c[q] > ICE_CLEAR
+        light ||= c[q] > -FLOOR_FADE
       }
       // What lies on the hill's surface is lit by the hill's own sheet.
       if (!known || !light) continue

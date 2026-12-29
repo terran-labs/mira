@@ -65,6 +65,8 @@ export interface LampCave {
   readonly frontZ: number
   /** Exposed stone on the sloping bank, which can still drive like grass. */
   readonly bankRock: number
+  /** How far the lamp has crossed under the hill at the nearer mouth, from zero to one. */
+  readonly underHill: number
   /** The one ground a beam along the lamp's axis meets at a place: the floor, or `hill` where the light is still outside. */
   readonly beamGround: (x: number, z: number, hill: number) => number
 }
@@ -102,6 +104,7 @@ export class LampCaves implements LampCave {
   frontX = 0
   frontZ = 0
   bankRock = 0
+  underHill = 0
   private cave: CavernPlacement | null = null
   /** Added to a world position near the lamp to put it in the cavern's own copy of the wrapping world. */
   private shiftX = 0
@@ -188,6 +191,7 @@ export class LampCaves implements LampCave {
     const nearExit = c.through && c.exitPortal !== undefined && Math.abs(s - c.exitPortal) < Math.abs(s - c.portal)
     const refS = nearExit ? c.exitPortal! : c.portal
     const inward = nearExit ? -1 : 1
+    this.underHill = smoothstep(0, this.world.data.cell, (s - refS) * inward)
     const front = nearExit ? c.length + FRONT : -FRONT
     toWorld(c, front, centreline(c, front), lipPt)
     this.frontX = lipPt.x - shiftX; this.frontZ = lipPt.z - shiftZ
