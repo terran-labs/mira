@@ -15,8 +15,7 @@ import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { seaLevel } from '../seaLevel'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import type { HeightSampler } from './sampler'
-import { PAD_DECK_RADIUS } from './roadConstants'
-import { rings } from './padProfile'
+import { PAD_DECK_RADIUS, PAD_RIM_HEIGHT } from './roadConstants'
 import { materializationPointOf } from './spawn'
 import { freezeMatrix } from '../staticMatrix'
 import { sharedArchitecturalSolidMaterial, type ArchitecturalSolidState } from './MonumentSystem'
@@ -33,6 +32,15 @@ function hash(i: number): number {
 /** Build the low-profile beveled disc geometry once in local XZ coordinates (-Z faces heading). */
 function buildPadGeometry(): THREE.BufferGeometry {
   const segs = 48
+  const rings: { r: number; y: number }[] = [
+    { r: 0.0, y: 0.036 },
+    { r: 1.5, y: 0.036 },
+    { r: 2.1, y: 0.026 },
+    { r: 4.5, y: 0.026 },
+    { r: 5.15, y: PAD_RIM_HEIGHT },
+    { r: 5.65, y: 0.048 },
+    { r: PAD_OUTER_RADIUS, y: -0.025 },
+  ]
   const ringCount = rings.length
   const vertCount = 1 + (ringCount - 1) * segs
   const positions = new Float32Array(vertCount * 3)

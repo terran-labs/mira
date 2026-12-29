@@ -8,8 +8,7 @@ import { activeVehicles, type WheelEffect } from '../vehicles/Vehicle'
 import { footShade } from './footShade'
 import type { Terrain } from './Terrain'
 import { skyAccessHere } from './terrain/caves/skyAccessNodes'
-import { padRise } from './terrain/padProfile'
-import { PAD_DECK_RADIUS } from './terrain/roadConstants'
+import { PAD_DECK_RADIUS, PAD_RIM_HEIGHT } from './terrain/roadConstants'
 import { registerAcrossWater, unregisterAcrossWater } from './water/acrossSurface'
 
 /** A traffic renderer can supply the same footprint as a live Vehicle. */
@@ -75,13 +74,15 @@ class Receiver {
   slopeZ = 0
   rim = new Float32Array(SPOKES)
   frame = -1
+  contact = false
+  hasRim = false
   wet = false
 
   fit(wheels: readonly WheelEffect[] | undefined, x: number, z: number, size: number) {
     let count = 0, px = 0, py = 0, pz = 0, nx = 0, ny = 0, nz = 0
     if (wheels) for (let i = 0; i < wheels.length; i++) {
       const { grounded, point, normal } = wheels[i]
-      if (!grounded || normal.y < .45) continue
+      if (!grounded || normal.y < .45 || !Number.isFinite(point.x + point.y + point.z + normal.x + normal.y + normal.z)) continue
       px += size ? wrapDelta(x, point.x, size) : point.x - x
       pz += size ? wrapDelta(z, point.z, size) : point.z - z
       py += point.y
@@ -135,16 +136,9 @@ export class VehicleShade implements System {
   precompileQualityMeshes() { return this.precompileMeshes() }
 
   private height(x: number, z: number) {
-    const land = this.land, pad = this.pad, size = land.wrapSize
-    let y = land.renderHeightAt ? land.renderHeightAt(x, z) : land.heightAt(x, z)
-    if (pad) {
-      const dx = size ? wrapDelta(pad.x, x, size) : x - pad.x
-      const dz = size ? wrapDelta(pad.z, z, size) : z - pad.z
-      const r2 = dx * dx + dz * dz
-      if (r2 < PAD_DECK_RADIUS ** 2) y = Math.max(y, pad.y + padRise(Math.sqrt(r2)))
-    }
-    if (land.floeTopAt) y = Math.max(y, land.floeTopAt(x, z))
-    return y
+    const land = this.land
+    const y = land.renderHeightAt ? land.renderHeightAt(x, z) : land.heightAt(x, z)
+    return land.floeTopAt ? Math.max(y, land.floeTopAt(x, z)) : y
   }
 
   private lay(source: ShadeSource) {
@@ -169,12 +163,19 @@ export class VehicleShade implements System {
     let floor = this.receivers.get(source)
     if (!floor) this.receivers.set(source, floor = new Receiver())
     const contact = floor.fit(source.getWheelEffects?.(), x, z, size)
-    // Stagger distant airborne probes. Always resample after a jump or re-entry.
-    const refresh = contact || source.isLocal || this.frame - floor.frame >= 3 ||
+    // Reuse the last sample for two frames in remote flight. Refresh at
+    // takeoff so a bridge deck isn't carried out into the air.
+    const refresh = contact || floor.contact || source.isLocal || this.frame - floor.frame >= 3 ||
       floor.frame < 0 || (floor.x - x) ** 2 + (floor.z - z) ** 2 > 1
-    if (!contact && refresh) {
-      floor.y = this.height(x, z)
-      floor.slopeX = floor.slopeZ = 0
+    floor.contact = contact
+    if (refresh) {
+      floor.frame = this.frame; floor.x = x; floor.z = z
+      floor.hasRim = false
+      if (!contact) {
+        const surface = this.height(x, z)
+        floor.y = surface > pos.y ? this.land.supportBelow?.(x, pos.y, z) ?? surface : surface
+        floor.slopeX = floor.slopeZ = 0
+      }
     }
     const y = floor.y, lift = contact ? 0 : pos.y - source.restHeight() - y
     if (!(lift > -1 && lift < 3)) return
@@ -186,15 +187,15 @@ export class VehicleShade implements System {
     const long = length * 1.40 * spread, wide = width * 1.48 * spread
     const sun = this.sun, height = Math.min(length, plan.top + source.restHeight())
     const cast = Math.min(1.55 * length, height * .52 / Math.max(.16, sun.y))
-    // Stretch only the down-sun half. The innermost ring stays under the chassis.
+    // Stretch only the down-sun half, keeping the darkest point under the chassis.
     for (let s = 0; s < SPOKES; s++) {
       const u = fx * cos[s] - fz * sin[s], v = fz * cos[s] + fx * sin[s]
       const extra = Math.max(0, -u * sun.x - v * sun.z) * cast
       this.rx[s] = fx * long * cos[s] - fz * wide * sin[s] - sun.x * extra
       this.rz[s] = fz * long * cos[s] + fx * wide * sin[s] - sun.z * extra
     }
-    if (refresh) {
-      floor.frame = this.frame; floor.x = x; floor.z = z
+    if (!floor.hasRim) {
+      floor.hasRim = true
       floor.wet = y <= (this.land.liquidCrestAt?.(x, z) ?? -Infinity)
       if (floor.wet) return
       for (let s = 0; s < SPOKES; s += 2) {
@@ -204,7 +205,7 @@ export class VehicleShade implements System {
         // Keep a deck's plane above the field below it. A steep bank hides the
         // shade by depth instead of pulling its edge up the wall.
         const bend = edge - plane
-        const point = contact && Math.abs(bend) > .42 ? plane : edge
+        const point = Math.abs(bend) > (contact ? .42 : Math.max(Math.abs(u), Math.abs(v))) ? plane : edge
         floor.rim[s] = point - y
         if (point <= (this.land.liquidCrestAt?.(x + u, z + v) ?? -Infinity)) floor.wet = true
       }
@@ -214,7 +215,16 @@ export class VehicleShade implements System {
     }
     if (floor.wet) return
     const { p, c } = this.batch, start = this.used++ * VERTICES
-    const base = y + .028
+    let base = y + .028
+    // The flat collider runs under the pad bevel. Sampling the bevel only at
+    // the rim of the patch leaves a bright cut where a wheel straddles it.
+    const pad = this.pad
+    if (pad && Math.abs(y - pad.y) < .10) {
+      const u = size ? wrapDelta(pad.x, x, size) : x - pad.x
+      const v = size ? wrapDelta(pad.z, z, size) : z - pad.z
+      const reach = PAD_DECK_RADIUS + Math.max(long, wide) + cast
+      if (u * u + v * v <= reach * reach) base = Math.max(base, pad.y + PAD_RIM_HEIGHT + .012)
+    }
     p.setXYZ(start, x, base, z)
     c.setW(start, dark)
     for (let r = 0; r < RADII.length; r++) {

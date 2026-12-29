@@ -8,6 +8,7 @@ import { activeVehicles, type Vehicle } from '../../src/vehicles/Vehicle'
 import { shadowQuality } from '../../src/world/sky/skyParams'
 import type { Terrain } from '../../src/world/Terrain'
 import { setSkyAccessGrids } from '../../src/world/terrain/caves/skyAccessNodes'
+import { PAD_RIM_HEIGHT } from '../../src/world/terrain/roadConstants'
 import { VehicleShade, type ShadeSource } from '../../src/world/vehicleShade'
 import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
 
@@ -112,6 +113,17 @@ it('keeps wheel contacts over a sloped deck above water, and clears the patch at
   expect(shade.mesh.visible).toBe(false)
 })
 
+it('clears the top of the pad bevel when a tyre crosses the rim', () => {
+  const v = car(5)
+  v.getWheelEffects = () => [4, 6].map(x => ({ point: new Vector3(x, 0, 0), normal: new Vector3(0, 1, 0), grounded: true, slip: 0 }))
+  setup([v], { materializationPoint: () => ({ position: new Vector3(0, 2, 0), heading: 0 }) })
+  shade.renderUpdate()
+  const g = shade.mesh.geometry
+  expect(shade.mesh.visible).toBe(true)
+  for (let i = 0; i < g.drawRange.count; i++)
+    expect(g.getAttribute('position').getY(g.index!.getX(i))).toBeGreaterThan(PAD_RIM_HEIGHT)
+})
+
 it('widens and softens in flight, fades at the edge, and stretches away from the sun', () => {
   const v = car()
   setup([v])
@@ -138,6 +150,21 @@ it('widens and softens in flight, fades at the edge, and stretches away from the
   const low = read()
   expect(low.left).toBeLessThan(down.left)
   expect(low.right).toBeCloseTo(down.right)
+})
+
+it('reuses high remote flight probes and resamples on landing at a new place', () => {
+  const v = car()
+  v.isLocal = false
+  v.object.position.y = 7
+  let samples = 0
+  setup([v], { renderHeightAt: () => { samples++; return 0 } })
+  shade.renderUpdate()
+  shade.renderUpdate()
+  expect(samples).toBe(1)
+  v.object.position.set(4, 1, 0)
+  shade.renderUpdate()
+  expect(shade.mesh.visible).toBe(true)
+  expect(samples).toBeGreaterThan(1)
 })
 
 it('leaves night, enclosed ground, water, distant cars and high jumps clear', () => {
