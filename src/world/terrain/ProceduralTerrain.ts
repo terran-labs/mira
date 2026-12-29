@@ -736,6 +736,7 @@ export class ProceduralTerrain implements Terrain {
   private readonly bloomSkin: { skin?: BloomSkin } = {}
   /** Plant them again on this ground now, where the world is being played (`standingSteps`). */
   private replantBlooms?: () => void
+  private plantWhatWaits?: () => void
   private replantFire?: () => void
   private mireFlora!: MireFlora
   get geckoConcert() { return this.mireFlora?.geckos?.concert }
@@ -975,7 +976,24 @@ export class ProceduralTerrain implements Terrain {
         fireExposed = true
       }
     }.bind(this)
+    // A world opened straight from a link or a reload asks for its first shaders before its seabed is planted (#1477). That is in
+    // none of their texts. A vehicle in or over water could rest on a reef, though: there the reef stands before the first step.
+    let waited = false
+    const plantingWaits = () => {
+      if (!game.firstAsksDue || !game.holdDraws) return false
+      const own = this.seam?.player.body.translation()
+      if (!own || !(this.sampler.heightAt(own.x, own.z) > this.liquidLevelAt(own.x, own.z))) return false
+      return waited = true
+    }
+    // Twice: the first time plants, the second leaves out what the camera does not see.
+    const plantSeabed = () => { waited = false; for (let i = 0; i < 2; i++) { this.benthic.update(); this.seabed.update() } }
+    this.plantWhatWaits = () => { if (waited) plantSeabed() }
     this.lodSystem = game.add({
+      afterFirstAsks: () => {
+        if (!waited || this.disposed) return []
+        plantSeabed()
+        return [this.benthic.group, this.seabed.group]
+      },
       // A ring of the clipmap: all of them, and the far chunks, wear one shader.
       entryGround: () => this.clip ? this.meshes.group.children.find(mesh => mesh.visible) : undefined,
       drawCoveredMinimal: draw => this.look.drawCoveredMinimal(() => this.clip ? this.clip.look.drawCoveredMinimal(draw) : draw()),
@@ -1024,7 +1042,7 @@ export class ProceduralTerrain implements Terrain {
       },
       // Before each physics step, and before the vehicles' own steps: carry things across
       // the seam and keep the ground under them.
-      fixedUpdate: dt => { this.keepSeam(dt); this.syncIce(); this.followBuilt() },
+      fixedUpdate: dt => { if (waited && !plantingWaits()) plantSeabed(); this.keepSeam(dt); this.syncIce(); this.followBuilt() },
       // Until something calls afterCamera() itself, do the camera-dependent work here.
       update: dt => {
         if (!isCoveredIdle()) this.clip?.field.ensureCavityBuilt()
@@ -1175,7 +1193,7 @@ export class ProceduralTerrain implements Terrain {
     // A staged rebuild replants both, and the grottos, in its trees stage; until then a replant for the new sea would
     // be on the old ground and thrown away (#904).
     const replantComing = () => this.building !== 0
-    this.benthic.holdRebuild = this.seabed.holdRebuild = replantComing
+    this.benthic.holdRebuild = this.seabed.holdRebuild = () => replantComing() || plantingWaits()
     yield
     this.sunken = game.add(new SunkenStructures(game.scene, game.world, this.sampler, game.camera, true), 'Sunken structures')
     this.caveRock = createCaveRock(this.look)
@@ -3735,6 +3753,7 @@ export class ProceduralTerrain implements Terrain {
    * somebody at Fire's tortoises could be seated against a tree (25 December 2026).
    */
   meetClear(x: number, z: number, r: number, rayY?: number): boolean {
+    this.plantWhatWaits?.()
     if (this.faunaClear?.(x, z, r) === false || plantedSolidWithin(x, z, r) || this.grottos.solidWithin(x, z, r) || this.seabed.kelpWithin(x, z, r)) return false
     const size = this.wrapSize
     // Only sight lines may pass above the deck. Its wall still blocks them.

@@ -2273,6 +2273,8 @@ export class Shell implements System {
     const releaseAudio = this.audio.holdLoadingAudio()
     try {
       this.galaxy?.setSurfaceWorld(galaxyId)
+      // Nobody flies there: the world's first tick would stand before its first shaders.
+      this.game.firstAsksDue = true
       // A direct join publishes its world before covered preparation stages any terrain.
       join(); void this.enterWithoutFlight(undefined, false, { arrivalCue: !automatic })
     } finally { releaseAudio() }

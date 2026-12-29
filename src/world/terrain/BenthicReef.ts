@@ -763,7 +763,7 @@ export class BenthicReef implements System {
   private readonly probe = { x: 0, y: 0, z: 0 }
   private readonly dragImpulse = { x: 0, y: 0, z: 0 }
   private readonly springForce: ShaftForce = { x: 0, y: 0, z: 0 }
-  private readonly group = new THREE.Group()
+  readonly group = new THREE.Group()
   // Rock, mineral, polyp reef formations, seabed cobbles, and hydrothermal chimneys share one
   // unified opaque shader (`createOpaqueStoneMaterial`), saving ~280 KB of fragment shaders and pipelines.
   private readonly rockMaterial = createOpaqueStoneMaterial({ isPolyp: 0 })

@@ -242,6 +242,11 @@ export interface System {
   readonly warmInLobby?: boolean
   /** One visible piece of the ground, whose shader is the longest of an entry. It is asked for before everything else (#1477). */
   entryGround?(): THREE.Object3D | undefined
+  /**
+   * The first shaders of an entry that went straight in are asked for: make now what waited for that (Game.firstAsksDue), and
+   * hand over what stands there since. Nothing may wait that changes a shader's text or that a vehicle could rest on (#1477).
+   */
+  afterFirstAsks?(): Iterable<THREE.Object3D>
   /** Submit the distance-hidden waterfall plume on the live scene target before the world sweep. */
   drawEntryMist?(draw: (root: THREE.Mesh) => void): void
   /** Submit the active Lowwing's hidden submarine variant before the fleet consumes the entry budget. */
@@ -2151,6 +2156,17 @@ export class Game {
     if (this.incompleteEntryLevel === undefined && this.entryQualityLevel === this.quality?.governor.level) this.kept?.entered(this.keptLevel(), planet, String(seed))
   }
 
+  /**
+   * Set where a player goes straight into the first world, until its first shaders are asked for. They take the longest of all,
+   * and three at a time: what is dear to make and is in none of their texts comes after them (System.afterFirstAsks, #1477).
+   */
+  firstAsksDue = false
+  private makeWhatWaited(): THREE.Object3D[] {
+    if (!this.firstAsksDue) return []
+    this.firstAsksDue = false
+    return this.systems.flatMap(system => [...system.afterFirstAsks?.() ?? []])
+  }
+
   /** Start non-GPU entry fleet downloads (Cyber/Omega GLBs and tread modules) after Play is clicked. */
   prefetchEntryFleet(): void {
     for (const system of this.systems) system.prefetchEntryFleet?.()
@@ -2164,6 +2180,7 @@ export class Game {
     let batch = CoveredPipelines.forRenderer(this.renderer, this.scene, touchProgress)
     // What the entry before this one left and play has not built yet: this world may show it, and three asks for it only once.
     batch?.track(this.lateList.flush())
+    if (!batch) this.makeWhatWaited()
     const check = () => {
       signal.throwIfAborted()
       if ((this.renderer as unknown as GuardedRenderer)._isDeviceLost) throw new Error('GPU device lost during entry')
@@ -2453,15 +2470,15 @@ export class Game {
     const volcanics = this.systems.find(system => system.drawEntryMist)
     const submarine = this.systems.find(system => system.drawEntrySubmarine)
     let drewPriority = false
-    const drawOnly = (root: THREE.Object3D, kind?: string) => {
-      const keep = new Set<THREE.Object3D>()
-      root.traverse(object => keep.add(object))
+    const drawOnly = (root: THREE.Object3D | THREE.Object3D[], kind?: string) => {
+      const keep = new Set<THREE.Object3D>(), roots = Array.isArray(root) ? root : [root]
+      for (const one of roots) one.traverse(object => keep.add(object))
       const omit: THREE.Object3D[] = []
       this.scene.traverse(object => {
         if ((object as THREE.Mesh).material && !keep.has(object)) omit.push(object)
       })
       // "settled" uses precisely the visible mist, including both transparent sides.
-      draw(kind, kind ? 'all' : 'settled', root, omit)
+      draw(kind, kind ? 'all' : 'settled', roots[0], omit)
     }
     const drawPriority = () => {
       volcanics?.drawEntryMist?.(mesh => {
@@ -2680,6 +2697,11 @@ export class Game {
       if (staging.length) await withDeadline(Promise.all(staging), entrySliceMs.value)
       if (this.lateShaders) far = this.leaveFar()
       draw(undefined, 'settled')
+      const waited = this.makeWhatWaited()
+      if (waited.length) {
+        await yieldFrame('Preparing world')
+        drawOnly(waited)
+      }
       // From here on other vehicles and gear are asked for: the player's own parts and what is in sight were in the draw above.
       if (this.lateShaders) {
         batch.hold = this.lateByName()

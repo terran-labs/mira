@@ -8,7 +8,7 @@ import { Game, type System } from '../../src/core/Game'
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
 
-async function enter(systems: (named: Record<string, THREE.Mesh>) => System[]) {
+async function enter(systems: (named: Record<string, THREE.Mesh>, scene: THREE.Scene) => System[], firstAsksDue = false) {
   vi.useFakeTimers()
   vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 1))
   const scene = new THREE.Scene(), order: string[] = [], built = new Set<object>()
@@ -24,7 +24,7 @@ async function enter(systems: (named: Record<string, THREE.Mesh>) => System[]) {
     backend.createRenderPipeline({ object, scene, material: (object as THREE.Mesh).material, geometry: (object as THREE.Mesh).geometry, pipeline: {} } as never, null)
   })
   const game = Object.assign(Object.create(Game.prototype), {
-    systems: systems(named), scene, backend: 'webgpu', camera: new THREE.PerspectiveCamera(), distantMeshes: new Map(),
+    systems: systems(named, scene), firstAsksDue, scene, backend: 'webgpu', camera: new THREE.PerspectiveCamera(), distantMeshes: new Map(),
     postChain: { render }, confirmedVehicleLooks: () => new Set(), drawVehicleLook: () => true,
     quality: { governor: { level: 3, auto: false }, renderPreset: (level: number) => ({ level }), markVehicleShadingWarmed() {} },
     renderer: { render() {}, _nodes: { nodeFrame: { frameId: 0 } }, backend },
@@ -43,4 +43,15 @@ it('asks for the ground before the mist and the rest of the world, once', async 
 
 it('enters a world whose ground is not there yet as before', async () => {
   expect((await enter(({ mist }) => [{ drawEntryMist: draw => draw(mist) }, { entryGround: () => undefined }])).order).toEqual(['mist', 'sky', 'tree', 'ground'])
+})
+
+/** Bug this catches: opened by a link, the Mire planted its seabed for 72 ms before the first of its shaders was asked for (#1477). */
+it('makes what waited for the first shaders right after them, and asks for its own before the vehicles', async () => {
+  const reef = Object.assign(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial()), { name: 'reef' })
+  let made = 0
+  const waits = (_: unknown, scene: THREE.Scene): System[] => [{ afterFirstAsks: () => { made++; scene.add(reef); return [reef] } }]
+  expect((await enter(waits, true)).order).toEqual(['sky', 'tree', 'mist', 'ground', 'reef'])
+  expect(made).toBe(1)
+  await enter(waits)
+  expect(made, 'nothing waited: nobody went straight in').toBe(1)
 })

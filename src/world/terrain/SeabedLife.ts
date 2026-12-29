@@ -2774,7 +2774,7 @@ export class SeabedLife implements System {
   /** Every tall plant's shaft, for a vehicle to brush (seaShaft.ts). */
   private shafts: SeaShafts | null = null
 
-  private readonly group = new THREE.Group()
+  readonly group = new THREE.Group()
   private cobbleGeo: THREE.BufferGeometry | null = null
   private grassBase: IndexedBase | null = null
   private kelpForms: ReturnType<typeof buildKelpForms> | null = null
