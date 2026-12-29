@@ -83,6 +83,10 @@ export function terraces(data: TerrainData, town: Point, yaw: number,
     const limit=Math.max(0,edge)*SIDE_GRADE
     const next=y+Math.max(-limit,Math.min(limit,heights[k]-y))
     heights[k]=next
-    if (edge<=0 || next!==natural) road[k]=Math.min(road[k],Math.max(9,edge))
+    // Check both rails of the whole approach, including every triangle
+    // that touches the 18 m deck. Trucks alone use a narrower strip.
+    const entry=Math.abs(x*u-z*v)<9+cell*Math.SQRT2 && x*v+z*u>=0
+    if (entry && edge<=0) road[k]=Math.min(road[k],8)
+    else if (edge<=0 || next!==natural) road[k]=Math.min(road[k],Math.max(9,edge))
   }
 }

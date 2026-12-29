@@ -12,6 +12,7 @@ import { hasMarsOceans } from '../terrain/settings'
 import { materializationPointOf } from '../terrain/spawn'
 import type { TerrainOutcropping } from '../terrain/TerrainOutcroppings'
 import { destinations } from './sites'
+import { portRoad, type PortRoad } from './portRoad'
 import { terraces } from './terraces'
 import { apron, surface, townLanding, type Pad } from './apron'
 import { canonical, distance, offset, routes, type Point } from './tracks'
@@ -24,6 +25,7 @@ export interface TrafficPlan {
   points: Point[]
   portStop: number
   townStop: number
+  link?: PortRoad
   rocks: TerrainOutcropping[]
 }
 
@@ -92,8 +94,28 @@ function joinLanes(data: TerrainData, heights: Float32Array, road: Float32Array)
   }
 }
 
+function drivable(check:HeightSampler,points:Point[]) {
+  for(let i=1;i<points.length;i++) {
+    const a=points[i-1],b=points[i],len=distance(a,b)
+    if(len<.01) return false
+    const dx=(b.x-a.x)/len,dz=(b.z-a.z)/len
+    const steps=Math.ceil(len/2),step=len/steps
+    for(const side of [-1,0,1]){
+      let x=a.x-side*dz,z=a.z+side*dx,y=check.heightAt(x,z)
+      for(let j=0;j<steps;j++){
+        x+=dx*step
+        z+=dz*step
+        const next=check.heightAt(x,z)
+        if(Math.abs(next-y)>step*(MAX_GRADE+.001))return false
+        y=next
+      }
+    }
+  }
+  return true
+}
+
 function grade(data: TerrainData, ground: HeightSampler, path: Point[], protect: (x:number,z:number)=>boolean,
-  port: ReturnType<typeof surface>, townPad: ReturnType<typeof surface>, town: Point, yaw: number) {
+  port: ReturnType<typeof surface>, townPad: ReturnType<typeof surface>, town: Point, yaw: number, link?: PortRoad) {
   const points=path.map(p=>({...p,y:ground.heightAt(p.x,p.z)}))
   // The tallest lower bound and lowest upper bound from either direction
   // have the same grade limit. Their mean splits a hill into cut and fill.
@@ -110,6 +132,10 @@ function grade(data: TerrainData, ground: HeightSampler, path: Point[], protect:
   for(let i=0;i<points.length;i++) points[i].y=(lo[i]+hi[i])/2
   points.push(points[0])
   const roads=roadPieces(points,data.size)
+  if(link) {
+    const spur=link.points.map(p=>({...p,y:ground.heightAt(p.x,p.z)}))
+    roads.push(...roadPieces(spur,data.size))
+  }
   // flattenRoads owns the distance buffer. Give it only the new tracks,
   // otherwise every previous road without a new target is lowered to zero.
   const heights=data.heights.slice(), roadDist=new Float32Array(heights.length).fill(64)
@@ -134,20 +160,10 @@ function grade(data: TerrainData, ground: HeightSampler, path: Point[], protect:
   const staged={...data,heights,roadDist}
   sealSeam(staged)
   const check=new HeightSampler(staged)
-  for(let i=1;i<points.length;i++) {
-    const a=points[i-1],b=points[i],len=distance(a,b)
-    if(len<.01) return false
-    const dx=(b.x-a.x)/len,dz=(b.z-a.z)/len
-    const steps=Math.ceil(len/2),step=len/steps
-    for(const side of [-1,0,1]){
-      let x=a.x-side*dz,z=a.z+side*dx,y=check.heightAt(x,z)
-      for(let j=0;j<steps;j++){
-        x+=dx*step
-        z+=dz*step
-        const next=check.heightAt(x,z)
-        if(Math.abs(next-y)>step*(MAX_GRADE+.001))return false
-        y=next
-      }
+  if(!drivable(check,points)|| (link && !drivable(check,link.points)))return false
+  if(link) {
+    for(const p of link.points) {
+      if(Math.abs(ground.heightAt(p.x,p.z)-check.heightAt(p.x,p.z))>6)return false
     }
   }
   data.heights.set(heights)
@@ -201,9 +217,18 @@ export function planTraffic(data: TerrainData, sea: number): TrafficPlan | undef
     const route=routes(ground,meet,targets.town,targets.port,clear,ahead<0)
     if (!route) continue
     const pad=townLanding(ground,targets.town,route.points,clearanceBlocked)
-    if(!pad||!grade(data,ground,route.points,(x,z)=>occupied(x,z,6)||blocked(x,z,1),port,pad,targets.town,route.yaw))continue
+    if(!pad)continue
+    let link=portRoad(ground,targets.town,route.yaw,targets.port,pad.centre,route.points,route.port,clear)
+    const lay=(shortcut?:PortRoad)=>grade(data,ground,route.points,(x,z)=>occupied(x,z,6)||blocked(x,z,1),
+      port,pad,targets.town,route.yaw,shortcut)
+    if(!lay(link)){
+      // The grader only commits a finished circuit. Retry the original
+      // route alone if the extra connection cannot carry a heavy vehicle.
+      if(!link || !lay())continue
+      link=undefined
+    }
     const town={...targets.town,yaw:route.yaw,y:ground.heightAt(targets.town.x,targets.town.z)}
-    return {town,port:port.centre,townPad:pad.centre,solar:canonical(route.solar,size),
+    return {town,link,port:port.centre,townPad:pad.centre,solar:canonical(route.solar,size),
       points:route.points,portStop:route.port,townStop:route.town,rocks}
   }
   function clearanceBlocked(x:number,z:number,r:number) {

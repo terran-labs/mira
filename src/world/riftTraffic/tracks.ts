@@ -12,13 +12,12 @@ export const distance = (a: Point, b: Point) => Math.hypot(b.x-a.x, b.z-a.z)
 export const offset = (p: Point, dx: number, dz: number, forward: number, side: number) =>
   ({ x:p.x + forward*dx - side*dz, z:p.z + forward*dz + side*dx })
 
-/** Search the periodic grid in metres. The heap and tie breaks are shared
- * with bot navigation. Both halves depart the same point near the canyon. */
-export function routes(ground: HeightSampler, start: Point, town: Point, port: Point,
-  clear: (x: number, z: number, r: number) => boolean, reverse: boolean) {
-  const {size} = ground.data
+type Clearance = (x: number, z: number, r: number) => boolean
+
+export function pathfinder(ground: HeightSampler, clear: Clearance) {
+  const {size}=ground.data
   const heap = new NodeHeap()
-  function path(to: Point, step: number, margin: number, used: Set<number>, uphill: number) {
+  return function path(start: Point, to: Point, step: number, margin: number, used: Set<number>, uphill: number) {
     const n = Math.round(size / step), half = size / 2
     const index = (x: number, z: number) => ((z+n)%n)*n + (x+n)%n
     const key = (p: Point) => index(Math.round((p.x+half)/step), Math.round((p.z+half)/step))
@@ -68,11 +67,19 @@ export function routes(ground: HeightSampler, start: Point, town: Point, port: P
       }
     }
   }
+}
+
+/** Search the periodic grid in metres. The heap and tie breaks are shared
+ * with bot navigation. Both halves depart the same point near the canyon. */
+export function routes(ground: HeightSampler, start: Point, town: Point, port: Point,
+  clear: (x: number, z: number, r: number) => boolean, reverse: boolean) {
+  const {size} = ground.data
+  const path=pathfinder(ground,clear)
   for (const [step,margin,uphill] of [[8,12,.53],[8,9,.76]]) {
     const used = new Set<number>()
-    const a = path(reverse?port:town,step,margin,used,uphill)
+    const a = path(start,reverse?port:town,step,margin,used,uphill)
     if (!a) continue
-    const b = path(reverse?town:port,step,margin,used,uphill)
+    const b = path(start,reverse?town:port,step,margin,used,uphill)
     if (!b) continue
     const line = a.reverse().concat(b.slice(1))
     if(reverse)line.reverse()
@@ -125,7 +132,7 @@ export function routes(ground: HeightSampler, start: Point, town: Point, port: P
 
 // Compare the swept lanes in periodic cells. A convoy cannot negotiate
 // a crossing with its own tail on the timetable alone.
-function separated(path: Point[], size: number) {
+export function separated(path: Point[], size: number) {
   const bins=new Map<number,Array<Point & {s:number}>>()
   const n=Math.ceil(size/8), cell=size/n
   const key=(x:number,z:number)=>((x%n+n)%n)+n*((z%n+n)%n)
@@ -154,7 +161,7 @@ function separated(path: Point[], size: number) {
   return true
 }
 
-function smooth(line: Point[], passes: number) {
+export function smooth(line: Point[], passes: number) {
   for (let j=0;j<passes;j++) {
     line = line.map((p,i) => {
       const a=line[i-1],b=line[i+1]
