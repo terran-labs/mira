@@ -108,8 +108,12 @@ export function graniteSurfaceNodes(p: GroundNode, up: GroundNode, n: GroundNode
       const drift = fault.mul(0.32).add(grain.mul(0.23)).add(macro.mul(0.23))
       const snow: GroundNode = smoothstep(-1, 2, p.y.sub(summit.mul(line)).add(macro.mul(8)).add(drift.mul(9)))
         .mul(smoothstep(0.42, 0.56, up.add(drift))).mul(smoothstep(0.25, 0.46, up)).mul(snowOn).toVar()
-      const relief: GroundNode = grain.mul(0.012).add(fault.mul(0.071)).sub(seam.mul(0.073))
-        .mul(float(1).sub(snow.mul(0.84)))
+      // The seam follows the same 4 cm grit. Across a grazing face a pixel
+      // can cover most of a grain. Keep its colour but stop differentiating
+      // both heights before the grain spans fewer than four pixels.
+      const resolved = float(1).sub(smoothstep(0.003, 0.01, footprint))
+      const relief: GroundNode = grain.mul(0.012).sub(seam.mul(0.073)).mul(resolved)
+        .add(fault.mul(0.071)).mul(float(1).sub(snow.mul(0.84)))
       result.assign(vec4(mix(rock, color(0xeef2f6), float(snow)), float(relief)))
     })
     return result
