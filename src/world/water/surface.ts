@@ -1697,15 +1697,19 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   const riverFade: THREE.Node<'float'> = shoreFoamState.z
   // A running stream, 0 at sea, in a lake and where a river has settled into one.
   const running: THREE.Node<'float'> = waterModeU.y.mul(settle.oneMinus())
-  // The ripples assume a level mirror. Only the rolled side of a ribbon
-  // tips out of that plane. Keep the full mirror on gentle water.
+  // Follow a row of constant downstream distance across the ribbon.
+  // A waterfall can be vertical along the current and level across it.
   const rolled = calm ? Fn(() => {
-    const face = dFdx(p).cross(dFdy(p))
-    const rise = face.y.abs().mul(inverseSqrt(face.dot(face).max(1e-20)))
+    const across = dFdx(p).mul(dFdy(riverUv.y)).sub(dFdy(p).mul(dFdx(riverUv.y)))
+    const tilt = across.y.abs().mul(inverseSqrt(across.dot(across).max(1e-20)))
+    // From below the bank the shallow shoulder at the top of the roll
+    // also reflects the wrong side of the valley. Leave level water alone.
+    const below = smoothstep(0, 0.12, toEye.y.negate())
+    const side = smoothstep(mix(0.436, 0.06, below), mix(0.8, 0.3, below), tilt)
     const facing = lakeNormal.dot(toEye)
     const up = lakeNormal.y.mul(facing).mul(2).sub(toEye.y)
     const mirror = smoothstep(0, 0.2, facing).mul(smoothstep(-0.12, 0.2, up))
-    return running.mul(smoothstep(0.6, 0.9, rise).oneMinus()).mul(mirror.oneMinus())
+    return running.mul(side).mul(mirror.oneMinus())
   })().toVar() : null
   const negInvClarity1 = uniform(-CLARITY_TENTH / Math.max(1e-4, waterClarity.value))
     .setGroup(renderGroup)
