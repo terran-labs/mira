@@ -114,7 +114,7 @@ quiet() { load="$(sysctl -n vm.loadavg | awk '{print $2}')"; awk "BEGIN{exit !($
 # Whether a release holds this Mac, by the rules of hold_phase in tools/heavy.py: the file names its process, and
 # neither a process that is gone nor a file over three hours old holds anything.
 release_holds() {
-  hold="${MIRA_HEAVY_ROOT:-/tmp/syn3h-heavy-v2}/hold"
+  hold="${MIRA_HEAVY_ROOT:-${TMPDIR:-/tmp}/syn3h-heavy-v2}/hold"
   # The release may take its file away between any two of these, and an empty time in the sum would end the turn.
   made="$(stat -f %m "$hold" 2>/dev/null)" || return 1
   holder="$(awk '{print $1; exit}' "$hold" 2>/dev/null)" || return 1

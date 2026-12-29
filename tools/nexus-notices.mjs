@@ -113,7 +113,7 @@ export function notice(jobs, quiet) {
 
 /** Whether a release holds this Mac, by the rules of hold_phase in tools/heavy.py. Signal 0 only asks if the process is there. */
 function releaseHolds() {
-  const hold = join(process.env.MIRA_HEAVY_ROOT || '/tmp/syn3h-heavy-v2', 'hold')
+  const hold = join(process.env.MIRA_HEAVY_ROOT || join(process.env.TMPDIR || '/tmp', 'syn3h-heavy-v2'), 'hold')
   try {
     const pid = Number(readFileSync(hold, 'utf8').split(/\s/)[0])
     if (!(pid > 0) || Date.now() - statSync(hold).mtimeMs >= 3 * 3_600_000) return false

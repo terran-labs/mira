@@ -1,4 +1,4 @@
-# Shared by nexus-suite.sh and nexus-capture.sh. Everything lives in our own home folder.
+# Shared by nexus-suite.sh and nexus-capture.sh. Keep scratch on the configured temporary disk.
 NODE_HOME="$HOME/toolchains/node-v24.18.0-darwin-arm64"
 [ -d "$NODE_HOME" ] || NODE_HOME="$HOME/.nvm/versions/node/v24.18.0"  # another Mac that lends a hand (nexus-away.py)
 RUNNER="$HOME/mira-runner"
@@ -15,7 +15,10 @@ WORKERS=4; [ "$FREE" -lt 8 ] || WORKERS=8
 export VITEST_MAX_WORKERS=$WORKERS VITEST_MAX_THREADS=$WORKERS VITEST_MAX_FORKS=$WORKERS
 ulimit -n 10240
 TREES="$HOME/mira-wt.noindex" # a name Spotlight leaves alone
-mkdir -p "$TREES" "$HOME/mira-nm" "$HOME/mira-logs" "$HOME/mira-out"
+# Keep build, install and suite logs with the job scratch. The queue stores durable receipts separately.
+export TMPDIR="${MIRA_TMP_DIR:-${TMPDIR:-/tmp}}"
+NEXUS_LOGS="$TMPDIR/mira-logs"
+mkdir -p "$TREES" "$HOME/mira-nm" "$NEXUS_LOGS" "$HOME/mira-out" || exit 2
 
 say() { echo "[nexus $(date '+%H:%M:%S')] $*"; }
 die() { say "ERROR: $*"; exit 2; }
@@ -158,8 +161,8 @@ make_tree() {
   if [ ! -d "$store" ]; then
     say "new lockfile $lock: installing"
     new="$store.$$"; mkdir -p "$new"; cp "$WT/package.json" "$WT/package-lock.json" "$new/"
-    ( cd "$new" && limit 900 npm ci --no-audit --no-fund && limit 600 npx playwright-core install chromium webkit && node "$RUNNER/nexus-chrome.mjs" "$new" ) >"$HOME/mira-logs/install-$lock.log" 2>&1 \
-      || { tail -20 "$HOME/mira-logs/install-$lock.log"; die "install failed"; }
+    ( cd "$new" && limit 900 npm ci --no-audit --no-fund && limit 600 npx playwright-core install chromium webkit && node "$RUNNER/nexus-chrome.mjs" "$new" ) >"$NEXUS_LOGS/install-$lock.log" 2>&1 \
+      || { tail -20 "$NEXUS_LOGS/install-$lock.log"; die "install failed"; }
     # Another job may have finished the same install first: keep one.
     if [ -d "$store" ]; then rm -rf "$new"; else mv "$new" "$store"; fi
   fi

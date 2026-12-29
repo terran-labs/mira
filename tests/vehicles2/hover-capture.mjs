@@ -2,9 +2,9 @@
  * Capture driving inputs, PNG frames, a labelled contact sheet and per-frame telemetry.
  *
  * node tools/drive-capture.mjs --url http://localhost:5186/ \
- *   --scenario tools/scenarios/sprint-brake.json --out /tmp/syn3h-drive --interval 500
+ *   --scenario tools/scenarios/sprint-brake.json --out $TMPDIR/syn3h-drive --interval 500
  * node tools/drive-capture.mjs --scenario tools/scenarios/slalom.json \
- *   --compare buggy-syn3h,buggy-classic --out /tmp/syn3h-compare
+ *   --compare buggy-syn3h,buggy-classic --out $TMPDIR/syn3h-compare
  *
  * JSON: {durationMs, captureEveryMs, settleMs, events:[{atMs,down:["KeyW"],
  * up:["KeyW"], params:{"bots.count":0}, teleport:{x,z,y?,clearance?:2,heading?:0}}]}.
@@ -20,6 +20,7 @@
  * use --network true to capture multiplayer.
  * No image libraries required: Chrome canvas builds the timestamped contact sheet.
  */
+import { tmpdir } from 'node:os'
 import { chromium } from 'playwright-core'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { resolve, join } from 'node:path'
@@ -32,7 +33,7 @@ const scenario = JSON.parse(await readFile(options.scenario ?? 'tools/scenarios/
 const interval = Number(options.interval ?? scenario.captureEveryMs ?? 500)
 if (!(interval >= 50) || !(scenario.durationMs > 0) || scenario.durationMs > 120000) throw new Error('Interval must be >=50ms and duration <=120000ms')
 for (const event of scenario.events) if (!(event.atMs >= 0 && event.atMs <= scenario.durationMs)) throw new Error('Event outside scenario duration')
-const output = resolve(options.out ?? '/tmp/syn3h-drive')
+const output = resolve(options.out ?? `${tmpdir()}/syn3h-drive`)
 await mkdir(output, { recursive: true })
 const kinds = options.compare ? options.compare.split(',') : [options.vehicle ?? 'current']
 if (kinds.length > 2 || kinds.some(kind => !/^[\w-]+$/.test(kind))) throw new Error('Use one or two vehicle names')

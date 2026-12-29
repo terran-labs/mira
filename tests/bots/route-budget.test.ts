@@ -9,6 +9,7 @@
  *
  * Wall time is recorded too, but only logged: the machine running tests may be busy.
  */
+import { tmpdir } from 'node:os'
 import { appendFileSync } from 'node:fs'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { Scene, Vector3 } from 'three/webgpu'
@@ -30,7 +31,7 @@ import '../../src/bots/params'
 beforeAll(async () => { await initPhysics() })
 
 const DT = 0.02
-const LOG = process.env.BOT_BUDGET_LOG ?? '/tmp/syn3h-route-budget.log'
+const LOG = process.env.BOT_BUDGET_LOG ?? `${tmpdir()}/syn3h-route-budget.log`
 /** The game's mixed fleet, as BotManager spawns it, plus the daydreaming player. */
 const FLEET = ['buggy', 'hovercraft', 'buggy', 'jet', 'buggy', 'hovercraft', 'buggy', 'jet'] as const
 

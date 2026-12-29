@@ -26,7 +26,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
-import { availableParallelism, hostname, loadavg } from 'node:os'
+import { availableParallelism, hostname, loadavg, tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { serveStable } from './serve-stable.mjs'
@@ -1153,7 +1153,7 @@ function readJson(file) {
 async function inCheckoutOf(commit, label, fn, { clean = false } = {}) {
   if (!commit || (gitHeadCommit(REPO_ROOT) === commit && (!clean || checkoutState(REPO_ROOT).unmodified))) return fn(REPO_ROOT)
   spawnSync('git', ['-C', REPO_ROOT, 'worktree', 'prune'], { stdio: 'ignore', timeout: GIT_STEP_TIMEOUT_MS })
-  const wtRoot = mkdtempSync(`/tmp/mira-tier-${label}-`)
+  const wtRoot = mkdtempSync(`${tmpdir()}/mira-tier-${label}-`)
   const wtDir = join(wtRoot, 'checkout')
   try {
     const add = spawnSync('git', ['-C', REPO_ROOT, 'worktree', 'add', '--detach', wtDir, commit], { encoding: 'utf8', timeout: GIT_STEP_TIMEOUT_MS })
@@ -1653,7 +1653,7 @@ async function runProductionTier(opts) {
 
   const switchLevels = (opts.switchLevels || '3').split(',').map((s) => s.trim()).filter(Boolean)
   const expectedSwitches = 2 * switchLevels.length * 12 // 2 backends * levels * (2 rounds * 6 ordered pairs)
-  const tmpRunDir = mkdtempSync('/tmp/mira-prod-tier-')
+  const tmpRunDir = mkdtempSync(`${tmpdir()}/mira-prod-tier-`)
 
   const record = (name, parsed, durationS, output = '') => {
     const entry = { name, ...parsed, ...(durationS !== undefined ? { durationS } : {}), ...(CHECK_BROWSERS[name] ? { ranBy: ranBy(name) } : {}) }
