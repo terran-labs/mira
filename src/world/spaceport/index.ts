@@ -8,7 +8,8 @@ import { landingEffects } from './effects'
 import { portCollision } from './collision'
 import { batchDistant, details, distanceLevels } from './distance'
 import type { Ground } from './metalwork'
-import { clearPortSound, cueEngine, portSound } from './portSound'
+import { cueEngine } from './portSound'
+import { prepareSound } from './prepareSound'
 import { flightAt, hopperAt, hopperLeg, PERIOD, portTime, sinceCatch } from './schedule'
 import type { HeightSampler } from '../terrain/sampler'
 import type { AlienSkyMesh } from '../sky/AlienSkyMesh'
@@ -49,6 +50,7 @@ export function createSpaceport(game: Pick<Game, 'camera' | 'scene' | 'world'>, 
   // Every coordinate on a leg is monotone. A sphere spanning the one-second
   // box covers every sub-frame, including turns at the ends of a crossing.
   // Prepare the bounds once so an invisible route needs no pose evaluation.
+  const sound = prepareSound(), { ship, hopper } = sound.state
   const mounts = site.mounts.map(p => canonical(site, p))
   const bounds = Array.from({ length: PERIOD }, (_, second) => {
     const a = hopperAt(second, site), b = hopperAt(second + 1, site)
@@ -66,15 +68,15 @@ export function createSpaceport(game: Pick<Game, 'camera' | 'scene' | 'world'>, 
     const clock = time()
     const second = Math.floor(clock), fraction = clock - second, q = bounds[second]
     // Sound follows the watch even when the camera is pointing away.
-    clearPortSound()
-    portSound.present = true
+    ship.active = hopper.active = false
+    ship.burn = hopper.burn = 0
     for (let i = 0; i < 2; i++) {
       const age = q.ages[i] + fraction
       const launch = age >= 294
-      cueEngine(portSound.ship, launch ? age - 300 : age, launch, mounts[i], eye, size)
+      cueEngine(ship, launch ? age - 300 : age, launch, mounts[i], eye, size)
     }
     const leg = q.leg + fraction
-    cueEngine(portSound.hopper, leg < 14 ? leg : leg - 28, leg < 14, q, eye, size)
+    cueEngine(hopper, leg < 14 ? leg : leg - 28, leg < 14, q, eye, size)
     levels.begin()
     view.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
       camera.coordinateSystem, camera.reversedDepth)
@@ -116,7 +118,7 @@ export function createSpaceport(game: Pick<Game, 'camera' | 'scene' | 'world'>, 
     fixedUpdate, renderUpdate, precompileMeshes, precompileFirstMeshes: precompileMeshes,
     precompileQualityMeshes: precompileMeshes,
     dispose() {
-      clearPortSound()
+      sound.dispose()
       scene.remove(port, shuttle)
       collision.dispose()
       effects.dispose()

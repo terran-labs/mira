@@ -1,15 +1,15 @@
-import { describe, expect, it, vi } from 'vitest'
-import { PortVoice, engineRenderer } from '../../audio/portVoice'
-import { clearPortSound, cueEngine, HOPPER_RATE, portSound } from './portSound'
+import { describe, expect, it } from 'vitest'
+import { PortVoice } from '../../audio/portVoice'
+import { renderRumble } from './rumble'
+import { clearPortSound, PORT_RATE, cueEngine, HOPPER_RATE, portSound } from './portSound'
 
 describe('Rift engine sound', () => {
   it('keeps each second of the approved 37 m landing and reverses it for departure', () => {
     // RMS dBFS measured in consecutive one-second blocks of the approved PCM16 WAV.
     const reference = [-39.5374, -26.7218, -21.1296, -20.2145, -20.7569, -20.3524, -19.8133, -19.8204, -19.3959, -19.0145,
       -18.6964, -19.2271, -19.113, -21.5458, -24.4781, -30.1229, -43.608, -63.8984, -81.2006, -102.9081]
-    const rate = 44100, data = new Float32Array(rate * 40)
-    const render = engineRenderer(data)
-    while (!render()) { /* same slices as in the mixer */ }
+    const rate = PORT_RATE, data = renderRumble()
+    expect(data.length).toBe(rate * 40)
     let error = 0
     for (let s = 0; s < reference.length; s++) {
       let power = 0
@@ -53,15 +53,12 @@ describe('Rift engine sound', () => {
     expect(portSound.ship.x).toBe(-1057)
     step(false)
     expect(voice.nodeCount).toBe(0)
-    vi.useFakeTimers()
-    try {
-      step()
-      vi.runAllTimers()
-    } finally {
-      vi.useRealTimers()
-    }
+    step()
+    expect(voice.nodeCount).toBe(0)
+    portSound.samples = new Float32Array(40 * PORT_RATE)
     step()
     expect(starts).toEqual([12])
+    expect(portSound.samples).toBeUndefined()
     eye.x += 686
     cueEngine(portSound.ship, -5, false, p, eye, 2048)
     expect(portSound.ship.offset).toBe(10)

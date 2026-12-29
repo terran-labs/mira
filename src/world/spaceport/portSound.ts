@@ -15,13 +15,32 @@ function engine(kind: PortEngine['kind']): PortEngine {
 }
 
 // The two heavy burns never overlap. The hopper can leave during a heavy burn.
-export const portSound = { present: false, ship: engine('ship'), hopper: engine('hopper') }
-export type PortSound = typeof portSound
+export interface PortSound {
+  present: boolean
+  ship: PortEngine
+  hopper: PortEngine
+  samples?: Float32Array
+}
+
+function state(present: boolean): PortSound {
+  return { present, ship: engine('ship'), hopper: engine('hopper') }
+}
+
+export let portSound = state(false)
+export const PORT_RATE = 22050
+
+// Rebuilding ground can overlap the disposal of the previous world.
+export function beginPortSound() {
+  portSound = state(true)
+  return portSound
+}
+
 export const HOPPER_RATE = 1.6
 
-export function clearPortSound() {
-  portSound.present = portSound.ship.active = portSound.hopper.active = false
-  portSound.ship.burn = portSound.hopper.burn = 0
+export function clearPortSound(s = portSound) {
+  s.present = s.ship.active = s.hopper.active = false
+  s.ship.burn = s.hopper.burn = 0
+  s.samples = undefined
 }
 
 /** The landing already contains the rise and release heard at 37 metres.
