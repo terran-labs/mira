@@ -157,7 +157,7 @@ describe('space-base obstacle clearance for Daydream and bots (#1200)', () => {
         }
       }
     }
-  }, 30000)
+  })
 
   it.each([
     { pid: 'ice', label: 'Glacial' },

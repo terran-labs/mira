@@ -160,6 +160,7 @@ rememberSettings([
 ])
 
 export interface CameraVehicle extends Vehicle {
+  readonly isHoverboarding?: boolean
   wingOpen?: boolean
   camSmooth?: boolean
   camOffset?: number
@@ -2632,7 +2633,10 @@ export class ChaseCamera implements System {
     this.tunnel = !!corridor && this.crossesPortal(corridor, distance)
     // CoreCamera.cs:642-703: delay manual recentering, follow velocity above 1m/s when auto-follow is enabled.
     // In Orbit mode during Daydream, hold manual scenic orbit longer so the camera feels relaxed.
-    const autoFollow = first || (mode === CAMERA_MODE.orbit && camAutoFollow.value)
+    // Following Rey's velocity turns a held sideways input into a spiral.
+    // Keep the view independent of the feet, including in Ride.
+    const onFoot = vehicle?.kind === 'rey' && !vehicle.isHoverboarding && !vehicle.zorbed
+    const autoFollow = !onFoot && (first || (mode === CAMERA_MODE.orbit && camAutoFollow.value))
     const autoDelay = this.director.active && mode === CAMERA_MODE.orbit && !first ? Math.max(camAutoDelay.value, DAYDREAM_ORBIT_HOLD_SECONDS) : camAutoDelay.value
     if (autoFollow && this.elapsed - this.lastManual > autoDelay && speed > 1 && (first || flight || this.velocity.x * this.velocity.x + this.velocity.z * this.velocity.z > 1)) {
       const tq = target.quaternion

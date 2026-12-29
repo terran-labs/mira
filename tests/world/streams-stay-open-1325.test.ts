@@ -71,6 +71,6 @@ describe('no road of the last road pass buries a stream (#1325)', () => {
       for (const q of held) {
         expect(banked(ground, q, q.side, 5), `river ${q.river} lost its bank at ${q.x.toFixed(0)}, ${q.z.toFixed(0)}`).toBe(true)
       }
-    }, 30_000)
+    })
   }
 })

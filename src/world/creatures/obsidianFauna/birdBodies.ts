@@ -113,7 +113,7 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
     yield pane
   }
   const away = (eye:{x:number; z:number}) => wrapDistance(bank.x,bank.z,eye.x,eye.z,data.size)-BANK_REACH
-  const far = new FarGroup('Fire glass birds',warm,away,eye => away(eye) < 160*faunaRange.value)
+  const far = new FarGroup('Fire glass birds',warm,away,eye => away(eye) < 160*faunaRange.value,'there')
   const cover = { precompileMeshes:warm, precompileQualityMeshes:warm, farGroups:() => [far], dispose() {} }
   game.add(cover,'Fire glass bird warm-up')
   let requested = false

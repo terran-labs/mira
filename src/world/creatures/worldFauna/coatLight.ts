@@ -22,8 +22,15 @@
  * half over what is turned right away, where the ground lies in the animal's own shadow, so a body keeps its shape. A
  * dark coat stays dark, and where there is no moonlight, as deep in a cave, there is none of this either. Dark ground
  * gives back as much less as it is darker than snow (snowShade.ts): over black glass there is next to nothing.
+ *
+ * IN THE HEADLIGHTS (#1233). Up to High on a phone and Medium on a computer the player's lamps are no lights in the
+ * scene, only a pool of light laid on the ground. The grass and the trees in it are lit by the shared function of
+ * poolLight.ts, and so is every animal here: on the side turned to the lamps, in its own colours, so a pupil and a nose
+ * stay as dark as they are painted. Where the lamps are real lights that function adds nothing.
  */
 import * as THREE from 'three/webgpu'
+import { defineParam } from '../../../../shared/params'
+import { addPoolHeadlightDiffuse } from '../../../vehicles/effects/poolLight'
 import { diffuseColor, luminance, max, mix, normalView, normalWorld, positionViewDirection, positionWorld, renderGroup, smoothstep, uniform, vec3 } from 'three/tsl'
 import { NIGHT_SKY_DIR_Y, STARLIGHT_KEY_SHARE } from '../../sky/starlightNight'
 import { keyIsSkyU, skyAccessLight } from '../../terrain/caves/skyAccessNodes'
@@ -74,7 +81,23 @@ export function groundLightAtNight(nl: N, up: N): N {
   return up.mul(-BENEATH).add(MOST).mul(LEVEL).mul(smoothstep(-.05, .4, away)).mul(smoothstep(.3, 1, away).mul(-SHADOWED).add(1))
 }
 
-class AnimalLighting extends THREE.PhysicalLightingModel {
+/** Read when an animal's materials are made. A change makes the animals again behind the settings veil (ProceduralTerrain.ts). */
+export const headlightAnimals = defineParam({
+  id: 'light.headlightAnimals', label: 'Headlights light animals where the lamps are a pool on the ground', group: 'Light', scope: 'client',
+  default: true,
+})
+
+/** Three's own lighting, and with `lamps` the light of the player's headlights where a pool on the ground stands in for them. */
+class LampLitLighting extends THREE.PhysicalLightingModel {
+  constructor(private readonly lamps: boolean) { super() }
+  override indirect(builder: THREE.NodeBuilder): void {
+    super.indirect(builder)
+    // As painted on every animal, whether or not its material is marked for the real lamps: an animal is no ground.
+    if (this.lamps) addPoolHeadlightDiffuse(builder, { asPainted: true })
+  }
+}
+
+class AnimalLighting extends LampLitLighting {
   override direct(input: N, builder: THREE.NodeBuilder): void {
     super.direct(input, builder)
     // The night's own light alone: a lamp or a glowing plant does not reach round an animal.
@@ -97,7 +120,7 @@ class CoatLighting extends AnimalLighting {
 
 /** Alpine's dark walnut fur. The pale ends of the guard hairs scatter
  * skylight even where the low sun leaves the dense coat nearly red. */
-export class WalnutCoatLighting extends CoatLighting {
+class WalnutCoatLighting extends CoatLighting {
   override indirect(builder: THREE.NodeBuilder): void {
     super.indirect(builder)
     const { indirectDiffuse } = (builder as unknown as { context: { reflectedLight: Record<string, N> } }).context.reflectedLight
@@ -113,9 +136,26 @@ export class WalnutCoatLighting extends CoatLighting {
   }
 }
 
+type Setup = THREE.MeshStandardNodeMaterial['setupLightingModel']
+
+// Below, each setting has a function of its own and none reads a flag: three takes the function's text into the program's
+// key, so an animal made with the setting off can never be handed the shader of one made with it on.
+
 /** Light this material as part of an animal, and as a coat of hair for as long as it has the hair's texture. */
 export function useAnimalLight(material: THREE.MeshStandardNodeMaterial): void {
-  material.setupLightingModel = function (this: THREE.MeshStandardNodeMaterial) {
-    return this.map ? new CoatLighting() : new AnimalLighting()
-  } as THREE.MeshStandardNodeMaterial['setupLightingModel']
+  material.setupLightingModel = (headlightAnimals.value
+    ? function (this: THREE.MeshStandardNodeMaterial) { return this.map ? new CoatLighting(true) : new AnimalLighting(true) }
+    : function (this: THREE.MeshStandardNodeMaterial) { return this.map ? new CoatLighting(false) : new AnimalLighting(false) }) as Setup
+}
+
+/** Light this coat as Bigfoot's. */
+export function useWalnutLight(material: THREE.MeshStandardNodeMaterial): void {
+  material.setupLightingModel = headlightAnimals.value ? () => new WalnutCoatLighting(true) : () => new WalnutCoatLighting(false)
+}
+
+/** For the older animals: three's own lighting as before, and the headlights. */
+export function useHeadlightsOnly(material: THREE.MeshStandardNodeMaterial): void {
+  if (!headlightAnimals.value) return
+  // It adds nothing to a face turned from the sun, so no shadow is looked up there, as under three's own (terminatorNodes.ts).
+  material.setupLightingModel = Object.assign(() => new LampLitLighting(true), { frontFacesOnly: true })
 }

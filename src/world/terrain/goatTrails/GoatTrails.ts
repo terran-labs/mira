@@ -16,6 +16,7 @@ import * as T from 'three/webgpu'
 import { attribute, cameraPosition, cameraViewMatrix, float, hash, length, mix, normalWorld, normalize, positionWorld, smoothstep, step, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../../../shared/params'
 import { nearestImage } from '../../../../shared/wrap'
+import { LateJob } from '../../../core/sliced'
 import { fastNoise3, shaderF16Enabled } from '../../../core/shaderF16'
 import { seaLevel } from '../../seaLevel'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
@@ -72,6 +73,7 @@ export class GoatTrails {
   /** The lines as a lookup for the grass, or undefined while there are none to draw. */
   map: TrailMap | undefined
   private chunks: Chunk[] = []
+  private ribbons?: LateJob
   /** A stroke changes the ribbon vertices. Keep the meshes for the next set of chunks. */
   private readonly spare: T.Mesh[] = []
   private bands: GoatBands | undefined
@@ -169,7 +171,7 @@ export class GoatTrails {
   snowMoved(): void { this.built = '' }
 
   /** Follow the goats' current bands, rebuilding the ribbon when they or the trail settings change. */
-  update(goats: GoatBands | undefined, camera: T.Camera): void {
+  update(goats: GoatBands | undefined, camera: T.Camera, inView = true): void {
     const strength = goatTrailStrength.value
     this.strength.value = strength
     this.reach.value = goatTrailReach.value
@@ -177,19 +179,35 @@ export class GoatTrails {
     if (goats !== this.bands || key !== this.built) {
       this.bands = goats
       this.built = key
-      this.rebuild()
+      this.rebuild(camera, !inView)
+      return
     }
+    if (this.ribbons && !this.ribbons.done) {
+      // A hidden rebuild after entry need not have another loading cover.
+      if (inView) void this.ribbons.sliced()
+      return
+    }
+    this.place(camera)
+  }
+
+  private place(camera: T.Camera): void {
     const data = this.sampler.data, size = data.size
     const eye = camera.getWorldPosition(scratch)
     const far = goatTrailReach.value + CHUNK
     for (const c of this.chunks) {
       const x = nearestImage(c.cx, eye.x, size), z = nearestImage(c.cz, eye.z, size)
       c.mesh.position.set(x - c.cx, 0, z - c.cz)
-      c.mesh.visible = strength > 0 && Math.hypot(x - eye.x, z - eye.z) < far
+      c.mesh.visible = this.strength.value > 0 && Math.hypot(x - eye.x, z - eye.z) < far
     }
   }
 
-  private rebuild(): void {
+  warm(next: (label: string) => Promise<void>) {
+    return this.ribbons?.covered(next, 'Goat trails')
+  }
+
+  finishEntry(): void { this.ribbons?.now() }
+
+  private rebuild(camera: T.Camera, defer: boolean): void {
     this.clear()
     const data = this.sampler.data
     const palette = PALETTES[data.settings.look] ?? PALETTES[2]
@@ -206,7 +224,14 @@ export class GoatTrails {
     const ground = (x: number, z: number) => this.sampler.heightAt(x, z)
     const lines = goatTrailLines(this.bands, trailLedges(data), ground, data.size, { half: goatTrailWidth.value, trees: data.trees })
     if (!lines.length) return
+    // Grass reads this map at planting. Only the drawing can wait for the shaders.
     this.map = new TrailMap(lines, data.size)
+    this.ribbons = new LateJob(this.draw(lines, ground, camera))
+    if (!defer) this.finishEntry()
+  }
+
+  private *draw(lines: TrailLine[], ground: (x: number, z: number) => number, camera: T.Camera) {
+    const data = this.sampler.data
     const hard = hardGround(data, ground, seaLevel(), { pbr: pbrRocksActive(), useF16: shaderF16Enabled.value, shift: seamShift.value })
     const byChunk = new Map<string, TrailLine[]>()
     for (const line of lines) {
@@ -221,16 +246,21 @@ export class GoatTrails {
       const mesh = this.spare.pop() ?? new T.Mesh(geometry, this.material)
       mesh.geometry = geometry
       mesh.name = 'goat trail'
+      mesh.visible = false
       mesh.receiveShadow = true
       mesh.castShadow = false
       mesh.frustumCulled = true
       registerAcrossWater(mesh, 'above')
       this.group.add(mesh)
       this.chunks.push({ mesh, cx: (cx + 0.5) * CHUNK, cz: (cz + 0.5) * CHUNK })
+      yield
     }
+    this.place(camera)
   }
 
   private clear(): void {
+    this.ribbons?.drop()
+    this.ribbons = undefined
     for (const c of this.chunks) {
       unregisterAcrossWater(c.mesh)
       c.mesh.geometry.dispose()

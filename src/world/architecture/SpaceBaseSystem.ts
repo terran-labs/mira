@@ -121,6 +121,12 @@ interface PendingBaseBuild {
   readonly localGroundY?: (lx: number, lz: number) => number
 }
 
+interface WorldRail {
+  readonly points: Float32Array
+  readonly closed: boolean
+  readonly minX: number; readonly maxX: number; readonly minZ: number; readonly maxZ: number
+}
+
 /** The piece a player has just placed, in world coordinates: its centre, its foot and its radius (m). */
 export interface BaseArrivalCue {
   readonly x: number
@@ -155,6 +161,12 @@ interface BaseEntry {
   readonly butterflyMesh: THREE.Mesh | null
   collider: RAPIER.Collider | null
   colliderData: ColliderMeshData | null
+  /**
+   * The guard rails of this base's collider, in the base's own frame (#880). Kept apart from
+   * `colliderData`, which the arrival base never holds: its collider is attached straight from
+   * its first build.
+   */
+  rails: ColliderMeshData['rails']
   readonly height: number
   currentLod: SpaceBaseLod
   colTileX: number
@@ -390,6 +402,7 @@ export class SpaceBaseSystem implements System {
     if (arriving >= 0) this.arriving.splice(arriving, 1)
     entry.buildCtx = null
     entry.colliderData = null
+    entry.rails = undefined
     for (const sm of entry.solidMeshes) if (sm) sm.geometry.dispose()
     for (const gm of entry.glassMeshes) {
       if (!gm) continue
@@ -594,7 +607,10 @@ export class SpaceBaseSystem implements System {
     const solidGeom = yield* mergedSolidBufferSteps(built)
     // Cleared, or built by a frame that could not wait, since this began.
     if (entry.solidMeshes[lod] || !entry.buildCtx) { solidGeom.dispose(); return }
-    if (needCollider) entry.colliderData = built.collider
+    if (needCollider) {
+      entry.colliderData = built.collider
+      entry.rails = built.collider.rails
+    }
     const solidMesh = new THREE.Mesh(solidGeom, this.solidMaterial)
     solidMesh.name = `${entry.root.name}-solid-lod${lod}`
     solidMesh.castShadow = false
@@ -633,6 +649,7 @@ export class SpaceBaseSystem implements System {
     const ctx = entry.buildCtx!
     const built = buildSpaceBaseGeometry(ctx.plan, 1, true, ctx.localGroundY, ctx.detail)
     entry.colliderData = built.collider
+    entry.rails = built.collider.rails
     this.maybeReleaseBuildCtx(entry)
     return entry.colliderData
   }
@@ -757,9 +774,11 @@ export class SpaceBaseSystem implements System {
     root.name = isArrival ? 'arrival-court' : player ? `player-base-${i}` : `space-base-${p.archetype}-${i}`
     root.position.set(p.x, p.y, p.z)
     root.rotation.y = p.yaw
-    // A rigid pivot lifts distant road vertices off the curved planet by
-    // roughly distance² / (2R). The road and pad must bend with the ground.
-    if (!p.featured) root.userData.rigidCurveRoot = true
+    // A rigid base lifts the rim by roughly distance² / (2R), leaving a board on
+    // the physical guard riding through thin air. Bend guarded rings per vertex
+    // like the featured road and pad, so the drawn rail meets the rider.
+    const guardedRing = plan.primitives.some(part => part.kind === 'deck' && part.innerRadius && part.guardRails)
+    if (!p.featured && !guardedRing) root.userData.rigidCurveRoot = true
 
     const acrossMode = glassAcrossMode(p, isArrival)
     const solidList: [THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null, THREE.Mesh | null] = [null, null, null, null]
@@ -768,6 +787,7 @@ export class SpaceBaseSystem implements System {
     let initLod: SpaceBaseLod
     let refBuilt: BuiltSpaceBase
     let collider: RAPIER.Collider | null = null
+    let rails: ColliderMeshData['rails']
 
     if (deferDistant) {
       // Distant non-arrival station in streaming mode (#151): build only ultra-light LOD3 silhouette
@@ -849,6 +869,7 @@ export class SpaceBaseSystem implements System {
         }
         glassList[lod] = glassMesh
       }
+      rails = built1.collider.rails
       collider = attachSpaceBaseCollider(this.world, built1, { x: p.x, y: p.y, z: p.z }, p.yaw)
     }
 
@@ -918,6 +939,7 @@ export class SpaceBaseSystem implements System {
       butterflyMesh,
       collider,
       colliderData: null,
+      rails,
       height: maxH,
       currentLod: initLod,
       colTileX: collider ? p.x : NaN,
@@ -1259,6 +1281,48 @@ export class SpaceBaseSystem implements System {
     }
     this.scene.add(group)
     return this.warm
+  }
+
+  private readonly worldRails = new WeakMap<object, { x: number; y: number; z: number; lines: WorldRail[] }>()
+  private readonly railsOut: WorldRail[] = []
+
+  /**
+   * Read the rails of attached colliders only. The result list is reused on the next query.
+   */
+  railsNear(x: number, z: number, radius: number): readonly WorldRail[] {
+    const found = this.railsOut
+    found.length = 0
+    for (const entry of this.entries) {
+      const rails = entry.rails
+      if (!entry.collider || !rails?.length) continue
+      // Use the physical tile. The camera can draw another copy across a world seam.
+      const { colTileX: x0, colTileZ: z0, placement: { y: y0 } } = entry
+      const reach = (entry.placement.plan?.footprintRadius ?? entry.placement.footprintRadius) + radius
+      if ((x0 - x) ** 2 + (z0 - z) ** 2 > reach * reach) continue
+      let world = this.worldRails.get(rails)
+      // Recompute only when a wrapped collider moves.
+      if (!world || world.x !== x0 || world.y !== y0 || world.z !== z0) {
+        const c = Math.cos(entry.placement.yaw), s = Math.sin(entry.placement.yaw)
+        const lines = rails.map((rail): WorldRail => {
+          const points = new Float32Array(rail.points.length)
+          let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
+          for (let i = 0; i < points.length; i += 3) {
+            const lx = rail.points[i], lz = rail.points[i + 2]
+            const wx = x0 + lx * c + lz * s, wz = z0 - lx * s + lz * c
+            points[i] = wx; points[i + 1] = y0 + rail.points[i + 1]; points[i + 2] = wz
+            minX = Math.min(minX, wx); maxX = Math.max(maxX, wx); minZ = Math.min(minZ, wz); maxZ = Math.max(maxZ, wz)
+          }
+          return { points, closed: rail.closed, minX, maxX, minZ, maxZ }
+        })
+        world = { x: x0, y: y0, z: z0, lines }
+        this.worldRails.set(rails, world)
+      }
+      for (const line of world.lines) {
+        if (x < line.minX - radius || x > line.maxX + radius || z < line.minZ - radius || z > line.maxZ + radius) continue
+        found.push(line)
+      }
+    }
+    return found
   }
 
   precompileQualityMeshes(): Iterable<THREE.Mesh> {

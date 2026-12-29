@@ -113,7 +113,7 @@ describe('Multi-biome procedural planet road surfaces (#319)', () => {
     expect(on.roads.length).toBe(off.roads.length)
   })
 
-  it('compiles cleanly on Mobile Medium (L2) and Desktop Very High (L4) for newly wired biomes', () => {
+  it('compiles every road biome including Alpine on Mobile Medium (L2) and Desktop Very High (L4)', () => {
     const geo = new THREE.PlaneGeometry(4, 4)
     const count = geo.attributes.position.count
     for (const name of ['volcanic', 'road', 'cavity']) {
@@ -123,7 +123,7 @@ describe('Multi-biome procedural planet road surfaces (#319)', () => {
       for (const [profile, level] of [[1, 2], [2, 4]] as const) {
         params.set(qualityProfile.def.id, profile)
         params.set(qualityLevel.def.id, level)
-        for (const look of [0, 1, 3, 4, 5, 7, 8]) {
+        for (const look of RECIPE_IDS.keys()) {
           const tm = createTerrainMaterial()
           try {
             tm.setLook(look, look === 0, look === 0, look === 4 ? 1e6 : 120)

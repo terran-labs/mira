@@ -179,7 +179,7 @@ describe('spray simulation', () => {
       }
       expect([sim.droplets.length, sim.points.length, sim.rings.length]).toEqual(sizes)
     }
-  }, 20000)
+  })
 
   it('thins every source evenly instead of overwriting when the pool is full', () => {
     const c = sprayCapacity(0), sim = new SpraySim(c, sea)

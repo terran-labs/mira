@@ -69,8 +69,16 @@ interface TriangleMeshData {
   readonly indices: Uint32Array
 }
 
+/** The top line of one welded guard rail in base-local space: x, y, z per point (#880, read-only). */
+export interface GuardRail {
+  readonly points: Float32Array
+  readonly closed: boolean
+}
+
 export interface ColliderMeshData extends TriangleMeshData {
   readonly guards?: TriangleMeshData
+  /** Where each guard's top runs. Nothing is built from this; it only reports what was built. */
+  readonly rails?: readonly GuardRail[]
   /**
    * Glass of a dome a vehicle can enter (#542): a thin shell pressed from inside or outside. It is its own
    * two-sided collider because the main one fixes internal edges, which makes it one-sided: a body
@@ -146,6 +154,7 @@ class MeshCollector {
   private readonly solids: [number, number][] = []
   private readonly guardPos: number[] = []
   private readonly guardIdx: number[] = []
+  private readonly rails: GuardRail[] = []
   private readonly shellPos: number[] = []
   private readonly shellIdx: number[] = []
   /** While set, colliding triangles go to the two-sided shell collider (dome glass, #542). */
@@ -238,6 +247,16 @@ class MeshCollector {
     const closed = chain[0] === chain[chain.length - 1]
     const points = closed ? chain.slice(0, -1) : chain
     const height = Math.max(...edges.map(edge => edge.height))
+    if (this.buildCollider && points.length > 1) {
+      const top = new Float32Array(points.length * 3)
+      for (let i = 0; i < points.length; i++) {
+        const p = points[i]
+        top[i * 3] = p[0]
+        top[i * 3 + 1] = p[1] + height
+        top[i * 3 + 2] = p[2]
+      }
+      this.rails.push({ points: top, closed })
+    }
     const segments = Array.from(edges, (_, i) => {
       const a = points[i], b = points[(i + 1) % points.length]
       const dx = b[0] - a[0], dz = b[2] - a[2]
@@ -666,6 +685,7 @@ class MeshCollector {
         vertices: new Float32Array(this.colPos),
         indices: new Uint32Array(this.colIdx),
         guards: this.guardIdx.length ? { vertices: new Float32Array(this.guardPos), indices: new Uint32Array(this.guardIdx) } : undefined,
+        rails: this.rails.length ? this.rails : undefined,
         shell: this.shellIdx.length ? { vertices: new Float32Array(this.shellPos), indices: new Uint32Array(this.shellIdx) } : undefined,
         solids: this.solids,
       },

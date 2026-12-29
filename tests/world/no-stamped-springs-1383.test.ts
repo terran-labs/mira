@@ -97,6 +97,6 @@ describe('streams start in open rock or in a real cave (#1383)', () => {
           if (!crossing(px, pz)) expect(surface - ground.heightAt(px, pz), `river ${i}: its pool stands in the air at ${px.toFixed(0)}, ${pz.toFixed(0)}`).toBeLessThan(0.3)
         }
       }
-    }, 30_000)
+    })
   }
 })

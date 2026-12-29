@@ -73,7 +73,7 @@ describe('the ground and a cave\'s piece of hill leave no slit between them (#13
         expect(below, `cave ${cave}: strip under the ground`).toBeLessThan(BORDER_STRIP_DEPTH + 1e-3)
         expect(facingDown, `cave ${cave}: strip triangles seen only from below`).toBe(0)
       }
-    }, 30_000)
+    })
   }
 
   it('is in the mesh that is drawn, at both details, and not in the one that is driven on', () => {
@@ -88,5 +88,5 @@ describe('the ground and a cave\'s piece of hill leave no slit between them (#13
       for (let k = 0; k < strip.positions.length; k += 3) expect(ground.positions[first * 3 + k + 1]).toBe(strip.positions[k + 1])
       expect(collider.vertices).toEqual(rock.positions)
     }
-  }, 30_000)
+  })
 })

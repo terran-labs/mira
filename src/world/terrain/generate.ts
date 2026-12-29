@@ -49,6 +49,7 @@ import { seaCavesPass } from './caves/seaCaveLayout'
 import { alpineTurnoutPass } from './alpineTurnout'
 import { alpineAscentPass, type AlpineAscentRegion } from './alpineAscent'
 import { alpineLandformPass } from './alpineLandform'
+import { alpineAscentActive } from './alpineValley'
 import { alpineGeomorphPass, graniteShelvesPass, benchPatchesPass } from './alpineGeo/pass'
 import type { GraniteShelf } from './alpineGeo/shelves'
 import type { BenchLink, BenchPatch } from './alpineGeo/benchPatches'
@@ -426,6 +427,8 @@ export interface GenerateOptions {
   resolution?: number
   /** Replace the pass list (tests, future features). Defaults to defaultPasses(). */
   passes?: TerrainPass[]
+  /** Stop once the arrival's place is settled (landingPasses): for whoever wants only that, as the lobby's painter does. */
+  landing?: boolean
   /** Ground the player shaped by hand, applied once the planet has placed everything (sculpt.ts). */
   sculpt?: readonly SculptStamp[]
   /** Plants the player painted by hand, applied last (scatter.ts). */
@@ -2043,6 +2046,18 @@ export function passesForWorld(data: Pick<TerrainData, 'settings'>): TerrainPass
   return defaultPasses()
 }
 
+/**
+ * The first part of a world's passes, up to the one that places its base (#1477). Where a player arrives
+ * (spawn.ts designedArrival) is known from there on, so caves, forest and the last smoothing need not be made
+ * to ask for it. The old Alpine with its built route arrives at the route's start, which is laid later: that
+ * world, and one without the base pass, runs whole. tests/world/planetMapSite.test.ts fails if a later pass
+ * moves the arrival.
+ */
+export function landingPasses(data: Pick<TerrainData, 'seed' | 'settings'>): TerrainPass[] {
+  const passes = passesForWorld(data), base = passes.indexOf(spaceBasesPass)
+  return base < 0 || alpineAscentActive(data) ? passes : passes.slice(0, base + 1)
+}
+
 /** Only for profiling: never feeds into heights. */
 function now(): number {
   return performance.now()
@@ -2067,7 +2082,8 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
   const timings: Record<string, number> = {}
   let t = now()
   // Composed from core world traits (rev 0 & rev 1 identical), then the player's own passes.
-  const base = options.passes ?? passesForWorld({ settings: terrainSettings })
+  const base = options.passes
+    ?? (options.landing ? landingPasses({ seed: seed | 0, settings: terrainSettings }) : passesForWorld({ settings: terrainSettings }))
   const { planet, after } = options.passes ? { planet: base, after: [] } : splitPasses(base, options)
   const run = (data: TerrainData, passes: readonly TerrainPass[]): void => {
     let forestGround: TerrainData | undefined

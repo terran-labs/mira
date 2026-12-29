@@ -127,5 +127,5 @@ describe('Alpine water-clustered aspen groves (#1324)', () => {
     snapSeaLevel()
     const repeat = generateTerrain(105754, currentTerrainSettings())
     expect(repeat.trees).toEqual(d.trees)
-  }, 30_000)
+  })
 })

@@ -44,6 +44,8 @@ const fireLook = defineParam({
 export type Camp = Pick<WorldFaunaHandle, 'update' | 'dispose'>
 const empty: Camp = { update() {}, dispose() {} }
 
+/** Metres the fire's light reaches on the harp's timber: nearer than any harp stands. Its value is the camp's own, so that both wear one shader (#1477). */
+export const HARP_WARMTH = 13
 export function createYetiCamp(ctx: WorldFaunaContext, family?: GlacialResidentsHandle): Camp {
   return drain(yetiCampSteps(ctx, family))
 }
@@ -126,7 +128,11 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
     harp: harpSite, seed, mobile, size, cell: data.cell, drawnGround, heightAt: (x, z) => sampler.heightAt(x, z),
     fire: fire.tint,
   })
-  if (harp) game.scene.add(harp.root)
+  if (harp) {
+    // Too far off for the fire to reach it, so it looks the same. But unlit its timber would need a shader of its own (#1477).
+    for (const mesh of harp.timber) fire.warm(mesh, HARP_WARMTH)
+    game.scene.add(harp.root)
+  }
 
   // Include hidden distance shapes in both covered draws. Swapping looks at
   // the hearth only changes uniforms on materials prepared at entry.

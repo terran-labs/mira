@@ -59,4 +59,4 @@ it('keeps the high trail through a distant stroke and reuses the same goats when
     cast.dispose()
     keep.dispose()
   }
-}, 30_000)
+})

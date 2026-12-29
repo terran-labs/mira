@@ -27,4 +27,4 @@ for(const seed of [1,42])it(`keeps the hull clear through the island route on se
  }
  expect(min).toBeGreaterThanOrEqual(0);expect(v.body.translation().y).toBeGreaterThan(-1)
  v.dispose();h.world.free()
-},15000)
+})

@@ -5,7 +5,7 @@
  * wedge across the snow, a strip of brown soil lying on snow or painted across bare granite, or two
  * trails crossing in a clean X.
  */
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { goatBands, goatLinger, goatPace, goatScurry } from '../../shared/faunaParams'
 import { wrapDelta } from '../../shared/wrap'
 import { planGoats } from '../../src/world/creatures/worldFauna/goatHabitat'
@@ -135,6 +135,36 @@ describe('goat trails', () => {
     expect(Array.from(faint.along!.slice(0, 31)), 'the fainter reaches it').toEqual(Array(31).fill(1))
     expect(faint.along![45], 'and is back beyond it').toBe(1)
     expect(faint.pts).toEqual(crossed[0].pts)
+  })
+
+  it.each([true, false])('plants against the final map and draws the same trails with a warm-up of %s', async warm => {
+    const { data, sampler } = worlds.get(SEEDS[0])!
+    const trees = forestOccupancy(data)
+    const bands = planGoats(data, sampler, TUNING, (x, z, r) => !trees.overlaps(x, z, r))
+    const camera = new THREE.PerspectiveCamera()
+    const trails = new GoatTrails(new THREE.Scene(), sampler, { at: () => 0, sun: new THREE.Vector3(0, 1, 0) })
+    try {
+      trails.update(bands, camera, false)
+      const planted = trails.map!
+      expect(planted.empty).toBe(false)
+      trails.update(bands, camera, false)
+      expect(trails.triangles()).toBe(0)
+      if (warm) await trails.warm(async () => {})
+      else {
+        const line = planted.lines[0]
+        camera.position.set(line.pts[0], 1, line.pts[1])
+        await vi.waitFor(() => {
+          trails.update(bands, camera, true)
+          expect(trails.group.children.some(m => m.name === 'goat trail' && m.visible)).toBe(true)
+        }, { timeout: 5000, interval: 10 })
+      }
+      expect(trails.map).toBe(planted)
+      const triangles = trails.triangles()
+      expect(triangles).toBeGreaterThan(0)
+      trails.snowMoved()
+      trails.update(bands, camera)
+      expect(trails.triangles()).toBe(triangles)
+    } finally { trails.dispose() }
   })
 
   it('knows the snow it crosses, and is built before it is seen', () => {

@@ -58,7 +58,7 @@ it.each(PLANETS)('there is a way between the arrival pad of $label and open grou
   expect(obstacles.length).toBeGreaterThan(0)
   const ground = (discs: readonly { r: number }[]) => discs.reduce((sum, d) => sum + d.r ** 2, 0)
   expect(ground(spaceBaseDiscs(base))).toBeGreaterThan(ground(spaceBaseSolids(base)))
-}, 30000)
+})
 
 it('keeps the graded ground round an older station open', () => {
   const [disc, ...more] = spaceBaseSolids({ x: 40, y: 3, z: -20, yaw: 0, archetype: 'overlook', look: 0, seed: 1, footprintRadius: 30, plinthRadius: 24, gradeRadius: 95 } as unknown as SpaceBasePlacement)

@@ -273,7 +273,7 @@ it('withdraws pending plant draws when the shore moves and shows each new root o
       draw()
     }
   } finally { terrain.dispose() }
-}, 30_000)
+})
 
 it('lets a vehicle drive out of a star-bloom that came up under it, and is solid after that', () => {
   applyPlanet('swamp', 1); snapSeaLevel()

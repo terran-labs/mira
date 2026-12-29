@@ -350,7 +350,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
   const from = (at: { x: number; z: number }, eye: { x: number; z: number }) => wrapSize
     ? Math.hypot(nearestImage(at.x, eye.x, wrapSize) - eye.x, nearestImage(at.z, eye.z, wrapSize) - eye.z) : Math.hypot(at.x - eye.x, at.z - eye.z)
   const farHoles = new FarGroup('Fishing holes', () => holes, eye => Math.min(Infinity, ...holes.map(hole => from(hole.position, eye))),
-    eye => holes.some(hole => { const home = homes[hole.userData.home as number]!; return from(home, eye) < drawnTo() + home.radius + 12 }))
+    eye => holes.some(hole => { const home = homes[hole.userData.home as number]!; return from(home, eye) < drawnTo() + home.radius + 12 }), 'there')
   batch.build(group, palette.fur, palette.polished, !mobile)
 
   // Keystone species global holiday wardrobe (#1264): built while skeletons stand in rest pose.

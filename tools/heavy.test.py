@@ -844,6 +844,8 @@ class PhaseTests(HeavyCase):
         self.until('the job marked idle', lambda: list(self.slots.glob('slot-*.idle')))
         go.touch()
         self.until('the mark gone', lambda: not list(self.slots.glob('slot-*.idle')))
+        # The start of the grandchild already counts as work. On a busy machine it has not written its number by then.
+        self.until('the burner at work', lambda: pid.exists() and pid.read_text())
         self.stop(job)
         burner = pid.read_text()
         self.until('the burner ended', lambda: subprocess.run(['ps', '-p', burner], capture_output=True).returncode != 0)

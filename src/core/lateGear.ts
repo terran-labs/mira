@@ -30,6 +30,8 @@ export const GEAR_PIECES = Object.keys(WEARS) as GearPiece[]
 export const GEAR_SEEN = 300
 /** Milliseconds a press waits for its shaders. After that the piece works without its effect. */
 export const GEAR_WAIT_MS = 1000
+/** Milliseconds after which a press nobody has asked about was let go of. */
+const PRESS_GONE_MS = 250
 
 const plain = (material: string | undefined): string => (material ?? '').replace(/[ -]beyond[ -]water$/, '')
 const wearers = new Map<string, GearPiece[]>()
@@ -65,12 +67,18 @@ export function gearAtWork(scene: Object3D, near: Set<GearPiece>): void {
   })
 }
 
-/** Materials asked for late and not built yet, with the request that will build them. */
+/** Materials left for later and not built yet, with when they will be. */
 const building = new Map<string, Promise<void>>()
 /** Since when each piece's press has waited, and when it was last seen waiting. */
 const presses = new Map<GearPiece, { since: number; last: number }>()
 
-/** These materials' shaders are on their way. */
+/** The pieces somebody waits for with a press now, the longest first. */
+export function pressedGear(now = performance.now()): GearPiece[] {
+  if (!presses.size) return []
+  return [...presses].filter(([, press]) => now - press.last <= PRESS_GONE_MS).sort((a, b) => a[1].since - b[1].since).map(([piece]) => piece)
+}
+
+/** These materials' shaders are to come. */
 export function gearAsked(asked: readonly { material: string; ready: Promise<void> }[]): void {
   for (const { material, ready } of asked) {
     const name = plain(material), before = building.get(name)
@@ -92,7 +100,7 @@ export function gearWaits(piece: GearPiece, pressed: boolean, now = performance.
   if (!missing.length || !pressed) return missing.length > 0
   const press = presses.get(piece)
   // A press nobody has asked about for a moment was let go of: the next one is a new one.
-  if (!press || now - press.last > 250) { presses.set(piece, { since: now, last: now }); return true }
+  if (!press || now - press.last > PRESS_GONE_MS) { presses.set(piece, { since: now, last: now }); return true }
   press.last = now
   if (now - press.since < GEAR_WAIT_MS) return true
   for (const material of missing) building.delete(material)

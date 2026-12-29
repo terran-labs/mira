@@ -1418,11 +1418,16 @@ export class GameAudio implements System {
   vehicleRub(other: Vehicle): void {
     const me = this.local
     if (!this.enabled || this.paused || !me || me.zorbed || !alive(me) || !alive(other) || this.context?.state !== 'running') return
-    const pair = this.pair(me, other), now = this.context.currentTime
+    const pair = this.pair(me, other)
+    this.slideSound(me, other, pair.at, pair.slide, unit(0.3 + Math.max(0, pair.along) / 3))
+  }
+  private slideSound(me: Vehicle, other: Vehicle, point: Position, speed: number, pressure: number): void {
+    if (this.context?.state !== 'running') return
+    const now = this.context.currentTime
     let scrape = this.scrapes.get(other)
     if (!scrape) {
-      if (pair.slide < 1 || this.scrapes.size >= 3 || this.cueStops.size >= ACTION_TRANSIENT_LIMIT) return
-      const panner = this.output(pair.at)
+      if (speed < 1 || this.scrapes.size >= 3 || this.cueStops.size >= ACTION_TRANSIENT_LIMIT) return
+      const panner = this.output(point)
       const stop = () => voice.stop()
       const voice = new ScrapeVoice(this.context, panner.node, me.kind, ++this.impactSeed, () => {
         this.cueStops.delete(stop); panner.dispose(); if (this.scrapes.get(other)?.voice === voice) this.scrapes.delete(other)
@@ -1431,8 +1436,8 @@ export class GameAudio implements System {
       this.scrapes.set(other, scrape = { voice, panner, at: now })
     }
     scrape.at = now
-    this.placePanner(scrape.panner.node, pair.at)
-    scrape.voice.update(pair.slide, unit(0.3 + Math.max(0, pair.along) / 3))
+    this.placePanner(scrape.panner.node, point)
+    scrape.voice.update(speed, pressure)
   }
   /** Release scrapes whose contact has ended (no `vehicleRub` for a few steps). */
   private sweepScrapes(all = false, immediate = false): void {
@@ -2041,6 +2046,11 @@ export class GameAudio implements System {
       const rise=(knownVel??v.body.linvel()).y
       if(this.enabled&&rise>EMERGE_RISE)this.cue('emerge',p,{level:THREE.MathUtils.clamp(rise/4*(1+.08*Math.min(30,deepest)),.2,1.2)*(r?1.6:1)})
       under=false;deepest=0
+    }
+    // The local vehicle owns its own rail voice. Contact loss uses the same fade as a rub.
+    if (v === this.local && this.enabled && !this.paused && !v.zorbed && v.railContact) {
+      const vel = knownVel ?? v.body.linvel()
+      this.slideSound(v, v, v.railContact, Math.hypot(vel.x, vel.z) * 0.65, 0.35)
     }
     const steps = v.footfalls ?? 0
     if (previous && steps !== (previous.steps ?? steps)) this.footstep(v, p, liquid, rawKind, knownVel)

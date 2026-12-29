@@ -211,5 +211,5 @@ describe.each(['archipelago', 'swamp'] as const)('on the public %s', planet => {
       host.dispose()
       world.free()
     }
-  }, 40_000)
+  })
 })

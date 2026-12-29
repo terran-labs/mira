@@ -32,7 +32,7 @@ beforeAll(() => {
   other = drain(beachSteps(world,sea,turtles))!
   expect([other.x,other.z]).toEqual([b.x,b.z])
   height = (x,z) => sampler.heightAt(x,z)
-},10000)
+})
 
 it('opens the public beach visit within reach of the curious seal on both screens', () => {
   const palette = seaSkin(false)

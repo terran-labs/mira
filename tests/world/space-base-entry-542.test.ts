@@ -182,7 +182,7 @@ it.each(lobbyOrbitPlanets())('lands before a ramp it can drive up when dropping 
   // Allow the thin asphalt decal, but no floating road or curb across the ramp mouth.
   expect(separation).toBeLessThan(0.05)
   expect(step).toBeLessThan(0.2)
-}, 15000)
+})
 
 // A base picked for its shelf alone stood on an isle or a ledge of its own: on the lobby's Fire and Alpine nobody could
 // drive from it to the mountain, and every bot that arrived there stayed there (#1119). Of 55 Alpine worlds 9 had no
@@ -197,7 +197,7 @@ it.each(drivable)('leaves a way to drive from the base to the mountain and back 
   const base = materializationPointOf(new HeightSampler(data)), rim = data.roads.find(r => r.kind === 'rim')!.points[0]
   expect(nav.route(base, rim, GROUND)?.reached, 'to the mountain').toBe(true)
   expect(nav.route(rim, base, GROUND)?.reached, 'back to the base').toBe(true)
-}, 15000)
+})
 
 // #1119: the places for everyone after the first stayed at the old pad, 1 km from the base. A bot appeared at the base
 // while a friend stood at the pad, and a stuck bot hopped back to where nobody was. Whoever joined while the arrival was
@@ -229,7 +229,7 @@ it.each(lobbyOrbitPlanets())('sets a full room down together, on level clear gro
       for (const other of spots.slice(0, i)) expect(Math.hypot(x - other.x, z - other.z), `${how} ${i} on another`).toBeGreaterThan(6)
     })
   } finally { bases.dispose(); world.free() }
-}, 15000)
+})
 
 // Mire paved the very lane picked for the pad. Include the merged Obsidian recipe
 // here and reuse the other worlds below to check every planet without rebuilding it.
@@ -262,7 +262,7 @@ it.each(views)('gives the first friends who join as clear a view as the first ar
     }).filter(Boolean)
     expect(faults).toEqual([])
   } finally { bases.dispose(); world.free() }
-}, 15000)
+})
 
 // The owner, 24 December 2026, asked whether you may arrive facing a base: "Face open country" (#1119). Every landing
 // looked up its ramp. In the lobby's Glacial the only way off its old landing that was not the base was a cliff.
@@ -291,7 +291,7 @@ it.each(views)('faces open country, with the base beside or behind: $0.label, se
       expect(Math.abs(on(k + 4) - on(k)) / 4, `grade ${k} m from the landing`).toBeLessThan(MAX_DRIVABLE_RAMP_TAN + 0.05)
     }
   } finally { bases.dispose(); world.free() }
-}, 15000)
+})
 
 // A world of islands set you down behind the crest of the beach, with no water in sight whichever way you turned (#1251).
 it.each([canonicalSeed('archipelago'), 7, 1009])('shows the sea to whoever lands on Tropic: seed %i', seed => {
@@ -303,7 +303,7 @@ it.each([canonicalSeed('archipelago'), 7, 1009])('shows the sea to whoever lands
     return seaFromChaseCamera((u, v) => sampler.heightAt(u, v), x, z, floor, carDx, carDz, 0, bend, false, undefined, -Math.sin(a), -Math.cos(a))?.shown ?? 0
   })
   expect(turns.reduce((sum, shown) => sum + shown, 0) / turns.length, 'degrees of sea ahead from chase camera').toBeGreaterThan(1.6)
-}, 15000)
+})
 
 /** The foot of the ramp a landing stands before, in the world, and the way there. */
 function rampAhead(site: NonNullable<ReturnType<typeof generateTerrain>['spaceBases']>[number]) {
@@ -325,7 +325,7 @@ it.each([42, 1042])('lands where a car can drive up to its ramp: Desert %i', see
     const on = (d: number) => sampler.heightAt(pad.x + dx * d + dz * side, pad.z + dz * d - dx * side)
     expect(Math.abs(on(k + 4) - on(k)) / 4, `grade ${k} m from the landing`).toBeLessThan(MAX_DRIVABLE_RAMP_TAN + 0.05)
   }
-}, 15000)
+})
 
 // The level ground of a landing set lower than its ramp took the ground from under the ramp's foot (#1119). In this
 // Mire it left a ledge of half a metre between the arrival and the base.
@@ -336,4 +336,4 @@ it('keeps the ground up to the foot of the ramp before a landing', () => {
     const edge = side * foot.halfWidth
     expect(foot.y - sampler.heightAt(foot.x + edge * dz, foot.z - edge * dx), 'ledge at the foot of the ramp').toBeLessThan(0.3)
   }
-}, 15000)
+})

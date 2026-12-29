@@ -380,7 +380,7 @@ async function rejoined(hostBefore) {
 
 try {
   const a = await open('Alice')
-  await a.waitForFunction(() => window.miraNet?.connected, null, { timeout: 30000 })
+  await a.waitForFunction(() => window.miraNet?.connected, null, { timeout: 120000 })
   check('new room defaults to Explore', await a.evaluate(() => window.miraNet.game.mode === 2 && window.miraNet.game.it === 0))
   // The host keeps the bots it asked for whatever its frame rate (bots.keepCount, v26.11.1713):
   // on a loaded test machine the pacer otherwise judges the first bot costly and allows none
@@ -393,7 +393,11 @@ try {
   if (!hadBots) console.log('No host bot arrived before the late join. Checking human admission only.')
   const b = await open('Bob')
   const both = (fn, arg) => Promise.all([a.evaluate(fn, arg), b.evaluate(fn, arg)])
-  await Promise.all([a, b].map((p) => p.waitForFunction(() => window.miraNet?.connected && [...window.miraNet.players.values()].filter(p => !p.bot).length === 2, null, { timeout: 30000 })))
+  // On 27 December 2026, at a load of 74, this took longer than the 30 s it had here (#1490). How long it takes is printed instead.
+  const bobOpened = Date.now()
+  await Promise.all([['Alice', a], ['Bob', b]].map(([name, page]) => page.waitForFunction(() => window.miraNet?.connected && [...window.miraNet.players.values()].filter(p => !p.bot).length === 2, null, { timeout: 120000 })
+    .catch((error) => { throw new Error(`${name}'s page did not have two players 120 s after Bob's had opened: ${String(error?.message ?? error).split('\n')[0]}`) })))
+  console.log(`Both have joined ${((Date.now() - bobOpened) / 1000).toFixed(1)} s after Bob's page had opened.`)
   const [idA, idB] = await both(() => window.miraNet.id)
   ids.set('Alice', idA); ids.set('Bob', idB)
   const humanViews = await both(() => [...window.miraNet.players.values()].filter(p => !p.bot))
@@ -407,6 +411,13 @@ try {
     }
     check('late join receives the host roster including its bots', JSON.stringify(rosters[0]) === JSON.stringify(rosters[1]), rosters)
   }
+  // The ten seconds the bots have to leave begin when both pages are playing (#1490). On a busy machine Bob is
+  // connected long before: his page was still preparing vehicles under its cover, at under one frame a second, and
+  // the bots had left the host while his list still named them. The limit for the bots stays as it is.
+  const joined = Date.now()
+  await Promise.all([['Alice', a], ['Bob', b]].map(([name, page]) => page.waitForFunction(() => window.mira?.shell?.playing && !window.mira.shell.transitioning, null, { timeout: 120000 })
+    .catch((error) => { throw new Error(`${name}'s page was not playing 120 s after both had joined: ${String(error?.message ?? error).split('\n')[0]}`) })))
+  console.log(`Both pages play ${((Date.now() - joined) / 1000).toFixed(1)} s after both had joined.`)
   // Preserve normal-default coverage above, then isolate the two-human scoring fixture.
   // Section 9 separately exercises the real manager and bot hit authority.
   await a.evaluate(() => window.mira.params.set('bots.count', 0))
@@ -799,7 +810,12 @@ try {
   const seedB = (await settle(() => onGround(b), landed)).value
   check('seed reaches B and B stays on the new ground', seedB.seed === 4242 && seedB.y > seedB.ground - 1 && seedB.y < seedB.ground + 6, seedB)
   const c = await open('Carol', '&seed=777')
-  await c.waitForFunction(() => window.miraNet?.connected, null, { timeout: 30000 })
+  // The third page gets the same time as the first two (#1490). On 28 December 2026 it connected just after the 30 s
+  // it had here, and it was not playing yet; the ground is asked for only once it is.
+  const opened = Date.now()
+  await c.waitForFunction(() => window.miraNet?.connected && window.mira?.shell?.playing && !window.mira.shell.transitioning, null, { timeout: 120000 })
+    .catch((error) => { throw new Error(`Carol's page was not connected and playing 120 s after it had opened: ${String(error?.message ?? error).split('\n')[0]}`) })
+  console.log(`Carol's page plays ${((Date.now() - opened) / 1000).toFixed(1)} s after it had opened.`)
   ids.set('Carol', await c.evaluate(() => window.miraNet.id))
   const seedC = (await settle(() => onGround(c), landed)).value
   check('late joiner gets the room seed and lands on that ground', seedC.seed === 4242 && seedC.y > seedC.ground - 1 && seedC.y < seedC.ground + 6, seedC)

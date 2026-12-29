@@ -14,8 +14,7 @@ const RANGE = 7.5 // The chase camera cuts at eight metres.
 /** One search per switch. A truck needs the width of its body even if Rey
  * is walking, in the ride camera or skipping the climb for reduced motion. */
 export function vehicleSpace(world: RAPIER.World, terrain: Terrain, previous: Vehicle, next: Vehicle,
-  pose: PlayerSwapPose, inPlace: Vector3, rotation: Quaternion, climb: boolean,
-  parked?: { at: Vector3; facing: Quaternion }) {
+  pose: PlayerSwapPose, inPlace: Vector3, rotation: Quaternion, climb: boolean) {
   const ordinary = { at: inPlace, facing: rotation, climb: false }
   const { x, y, z } = pose.position
   const floor = boardingGround(terrain, x, y, z)
@@ -65,15 +64,6 @@ export function vehicleSpace(world: RAPIER.World, terrain: Terrain, previous: Ve
       if (world.intersectionWithShape(probe, turn, part.shape, skip, SOLIDS, undefined, previous.body, obstacle)) return false
     }
     return true
-  }
-
-  // A parked car has a fixed position and door. Recheck the path and hull
-  // here too, in case another player has occupied the landing or the seat.
-  if (parked) {
-    const { at, facing } = parked
-    const ground = boardingGround(terrain, at.x, at.y, at.z)
-    if (Number.isFinite(ground) && clear(at, facing, ground)) return { at, facing, climb: true }
-    if (next instanceof Rey) return ordinary
   }
 
   if (next instanceof Rey) {

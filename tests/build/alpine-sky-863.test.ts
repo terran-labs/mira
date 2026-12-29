@@ -129,4 +129,4 @@ it('keeps the Alpine sky through a distant stroke, a dug eagle perch and undo', 
     cast.dispose()
     keep.dispose()
   }
-}, 30_000)
+})

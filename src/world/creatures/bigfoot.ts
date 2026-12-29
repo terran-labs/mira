@@ -8,7 +8,7 @@ import { legOn, type CreatureMember, type SpeciesSpec } from './plan'
 import { newCreaturePose, settlePose, standPose, walkPose } from './pose'
 import { applyCreatureLegs, applyCreaturePose } from './rig'
 import { FaunaBatch } from './worldFauna/batch'
-import { WalnutCoatLighting } from './worldFauna/coatLight'
+import { useWalnutLight } from './worldFauna/coatLight'
 import { color, joint, materials, randomStream, smooth, type Coat } from './worldFauna/sculpt'
 
 const walnut: BipedPalette = {
@@ -19,7 +19,7 @@ const walnut: BipedPalette = {
 
 export function bigfootMaterials(mobile: boolean) {
   const palette = materials(mobile, true)
-  palette.fur.setupLightingModel = () => new WalnutCoatLighting()
+  useWalnutLight(palette.fur)
   return palette
 }
 

@@ -185,7 +185,7 @@ it('lays the groves anew when the sea moves, though every one of them comes out 
   grottos.rebuild()
   expect(grottos.laid()).toEqual(before)
   expect(grottos.laid()).not.toBe(before)
-}, 30_000)
+})
 
 /**
  * The bug this catches: the manatees keep clear of the gardeners' bed. After a stroke had moved it, whoever joined chose the pool
