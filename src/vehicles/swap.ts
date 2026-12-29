@@ -23,6 +23,7 @@ import { hoverSubMode } from '../../shared/previewParams'
 import { MiraBuggy } from './MiraBuggy'
 import { Cyber, cyberBuildFor } from './cyber/Cyber'
 import { Omega } from './omega/Omega'
+import { loadOmegaShape } from './omega/stockBase'
 import { Rey } from './rey/Rey'
 import { canTransfer, OmegaTransfer } from './rey/omegaTransfer'
 import { vehicleSpace } from './rey/vehicleSpace'
@@ -524,11 +525,18 @@ export function createVehicleSwapper(
     prefetchEntryFleet() {
       if (disposed) return
       const kinds = entryWarmKinds()
+      // Straight into the first world, its first shaders come before the trucks: only the file starts on its way (#1477).
+      if (game.firstAsksDue) {
+        if (kinds.includes('omega') && !cache.has(cacheKey('omega', 0))) void loadOmegaShape(0)
+        return
+      }
       // Prepare both selectable trucks while entry warms the rest of the fleet.
       for (const kind of ['cyber', 'omega'] as const) {
         if (kinds.includes(kind) && !cache.has(cacheKey(kind, 0))) ensureParkedVehicle(kind, 0)
       }
     },
+    // Hidden, and without a light of their own: there is nothing of them to ask for yet.
+    afterFirstAsks() { this.prefetchEntryFleet!(); return [] },
     async warmCpuDuringBatch(yieldFrame) {
       if (disposed || treadsWarmed) return
       // The alternate builds' tyre contact points (pure CPU ConvexHull, issue 592), overlapped with async shader compilation.

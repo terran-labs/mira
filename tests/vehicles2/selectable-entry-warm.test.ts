@@ -144,6 +144,32 @@ describe('selectable cold-entry warming (#151)', () => {
     }
   })
 
+  // Bug this catches: opened by a link, a world built both parked trucks for 55 ms before it asked for its first shader (#1477).
+  it('builds the parked trucks after the first shaders where a player goes straight in', () => {
+    params.set(newTrucks.def.id, 1)
+    const factory = stubBrowserSkins(), w = makeWorld()
+    const buggy = w.game.add(vehicles.createVehicle(w.game, w.terrain, 'buggy', new T.Vector3(0, 2, 0), 0))
+    const swapper = createVehicleSwapper(w.game, w.terrain, new PlayerSlot(buggy))
+    const trucks = () => (['cyber', 'omega'] as const).map(kind => !!swapper.cached(kind, 0))
+    const lights = () => { let n = 0; w.game.scene.traverse(o => { if ((o as T.Light).isLight) n++ }); return n }
+    try {
+      w.game.firstAsksDue = true
+      const cache = w.systems.find(s => s.prefetchEntryFleet)!
+      cache.prefetchEntryFleet!()
+      expect(trucks()).toEqual([false, false])
+      const before = lights()
+      w.game.firstAsksDue = false
+      expect([...cache.afterFirstAsks!()]).toEqual([])
+      expect(trucks()).toEqual([true, true])
+      expect(lights(), 'another light would be in the text of every shader asked for before').toBe(before)
+    } finally {
+      swapper.dispose()
+      buggy.dispose()
+      factory.mockRestore()
+      w.physics.free()
+    }
+  })
+
   it('warms Cyber and admin-only Rey across swapper, treadWarm, and BotRenderWarm for authenticated creator sessions', async () => {
     params.set(newTrucks.def.id, 1)
     setCreatorSession(true)
