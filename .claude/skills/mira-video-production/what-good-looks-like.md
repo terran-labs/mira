@@ -41,3 +41,4 @@ Every item below caused an actual rework in earlier Mira shoots. Reject any take
 - **Accidental night/twilight when noon was intended** because longitude offset was forgotten (`localHour = wrapHour(timeOfDay + 24 * x / 2048)`).
 - **High-floating portrait credits** colliding with subjects in 9:16; keep the `AF` monogram and `An Aubrey Falconer project` cleanly anchored low (`y = 0.94`).
 - **Banned music styles:** synth-pop, glossy 80s synth anthems, big-room EDM, euphoric trance, or raw sawtooth synths (`LANES.md`).
+- **Robotic scratch TTS (`macOS say` or synthetic placeholder voices) over music in first-draft previews:** ruins the emotional impact of great soundtracks. Always deliver first-draft narrated previews with 100% pure unducked music (`-14 LUFS`) and crisp smoked-glass burned-in `.ass` closed captions of the proposed lines until the owner's real Voice Memo arrives.

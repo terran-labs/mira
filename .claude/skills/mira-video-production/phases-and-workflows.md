@@ -61,7 +61,7 @@ Every Video Director subthread initializes its Vorteo checklist with these 8 mil
 
 ### Phase 5: Score-Synced Rough Cut and Picture Lock
 1. **Render the Episode 1-style closing card** (or format-appropriate end title) over live serene in-engine closing footage. Never use a flat solid slate.
-2. **Assemble the rough cut** synced to the approved music track. **For every narrated video, always layer a fast, cheap scratch narration track** (e.g., quick TTS / macOS `say`) reading the exact proposed script ducked cleanly over the music so the owner feels visuals + music + spoken words together before recording his real Voice Memo. Fade music cleanly, normalize to `-14 LUFS`, and render a **12-tile QC storyboard**.
+2. **Assemble the rough cut** synced to the approved music track. **For every narrated first-draft preview, NEVER use robotic TTS (such as `macOS say`) over music.** Keep the approved soundtrack **100% pure and unducked (`-14 LUFS`)** and burn in crisp, clean smoked-glass closed captions (`.ass`) displaying the exact proposed narration lines in time with the cut so the owner feels the full music, visuals, and script cadence cleanly before recording his real Voice Memo. Fade music cleanly and render a **12-tile QC storyboard**.
 3. **Inspect the 12-tile storyboard with `read_file`** to catch any cross-scene mismatch, watermark, or framing flaw.
 4. **Gate:** Publish the storyboard via `publish_artifact` (`kind: "image"`) and open an owner Question Card (`audience: "owner"`) attaching the playable `.mp4` and storyboard directly to option `media`. Iterate on any owner creative notes cleanly until **Picture Lock**.
 

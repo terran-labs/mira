@@ -90,7 +90,8 @@ Generate and read with `read_file` for EVERY scene and EVERY assembled cut:
 ## 5. Audio Production and Broadcast Mix
 
 - **Music generation:** read `tools/cinema-edit/briefs/LANES.md` first. Read ElevenLabs API key at runtime from macOS Keychain (`security find-generic-password -s mira-elevenlabs -a mira -w`) or `ELEVENLABS_API_KEY`; never print or commit keys. Archive every generated track + brief under `$MIRA_MEDIA/projects/<slug>/music/archive/`.
-- **Owner narration cleanup chain (`ffmpeg`):**
+- **First-draft narrated previews (zero robotic TTS):** NEVER lay `macOS say` or robotic synthetic TTS over the music. Keep the ElevenLabs soundtrack 100% pure and unducked (`loudnorm=I=-14:TP=-2.0:LRA=11`) and burn in clean smoked-glass `.ass` closed captions (`ass=captions.ass`) showing the exact proposed narration lines in time with the cut.
+- **Owner narration cleanup chain (`ffmpeg`, once real Voice Memo arrives):**
   ```sh
   highpass=f=80,acompressor=threshold=-18dB:ratio=3:attack=8:release=120:makeup=3,alimiter=limit=-2.0dB
   ```
