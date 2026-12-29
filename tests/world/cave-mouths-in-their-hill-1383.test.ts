@@ -63,8 +63,8 @@ function inFront(data: TerrainData, c: CavernPlacement): { stone: number; flat: 
         for (let i = 0; i < p.count; i++) {
           if (out(toLocal(c, p.getX(i) + c.centreX, p.getZ(i) + c.centreZ, at).s) < 0) continue
           lip++
-          const w = frame.getW(i), own = Math.floor(w / 2)
-          if (w - 2 * own < 0.99) light = Math.min(light, own / 255)
+          const w = frame.getW(i), own = Math.floor(w / 2) % 256
+          if (w % 2 < 0.99) light = Math.min(light, own / 255)
         }
         const brow = (v: number): boolean => {
           const x = p.getX(v) + c.centreX, z = p.getZ(v) + c.centreZ, under = groundBefore(c, data.cell, data.size / 2, x, z) - p.getY(v)

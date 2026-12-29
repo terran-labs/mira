@@ -968,8 +968,9 @@ export function inlandWaterFor(world: Parameters<typeof waterBodiesOf>[0], sea: 
  * How steep Glacial's snow may find a land cave's lip (#1364, #1441), whatever the lip's own mesh says: LIP_SNOW.edge down to
  * LIP_SNOW.deep metres under the hill, which covers the ledge over the arch, then a bare cliff within LIP_SNOW.turn metres.
  * Let go slowly, the snow stood on every bed of the flanks as a row of teeth. LIP_SNOW.wander, metres, moves the border.
+ * Away from the cave's stone it reaches LIP_SNOW.far down: a hill's steep face lies metres under its own top.
  */
-const LIP_SNOW = { edge: 0.13, bare: 0.62, deep: 3.4, turn: 0.7, wander: 0.5 } as const
+const LIP_SNOW = { edge: 0.13, bare: 0.62, deep: 3.4, far: 7, turn: 0.7, wander: 0.5 } as const
 
 export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapField').ClipmapField['nodes']>, sharedRoadField?: RoadField): TerrainMaterial {
   const surfaceNormal = clipmap?.normal ?? normalGeometry
@@ -4231,7 +4232,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           if (clipmap) If(clipmap.steeper.greaterThan(0.001), () => {
             const hill = s.sub(leanMobile ? clipmap.steeper : clipmap.steeper.mul(float(1).sub(clipmap.native)))
             const under = clipmap.under.add(float(mid).add(float(fine).mul(0.35)).mul(LIP_SNOW.wander))
-            s.assign(min(s, max(hill, smoothstep(LIP_SNOW.deep, LIP_SNOW.deep + LIP_SNOW.turn, under).mul(LIP_SNOW.bare - LIP_SNOW.edge).add(LIP_SNOW.edge))))
+            const over = under.sub(LIP_SNOW.far).add(clipmap.stone.mul(LIP_SNOW.far - LIP_SNOW.deep))
+            s.assign(min(s, max(hill, smoothstep(0, LIP_SNOW.turn, over).mul(LIP_SNOW.bare - LIP_SNOW.edge).add(LIP_SNOW.edge))))
           })
           s.assign(max(s, tilt.mul(smoothstep(0.34, 0.50, tilt)).mul(smoothstep(60, 140, camDist))))
         })
@@ -4653,7 +4655,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       If(wantGround, () => {
         const soilCol = vec3(0).toVar()
         If(cliff.lessThan(0.999), () => {
-          soilCol.assign(mix(pal.groundDark, pal.groundLight, smoothstep(-1.1, 1.1, huge.mul(0.9).add(big.mul(0.45)).add(mid.mul(0.25)))))
+          // The Alpine valley's own turf, as the land beside it wears: the plain soil drew a pale strip behind every sill (#1364).
+          if (plantTurf()) {
+            const water = inlandWaterAt(at).toVar()
+            soilCol.assign(alpinePlantSoil(at.y, mix(at.y, water.y, water.x).toVar(), mix(summit, zTop, zOn).toVar(), float(0), float(0), big, mid, grit,
+              smoothstep(0.08, 0.83, sunDir.y).mul(sunDaylight).toVar()))
+          } else soilCol.assign(mix(pal.groundDark, pal.groundLight, smoothstep(-1.1, 1.1, huge.mul(0.9).add(big.mul(0.45)).add(mid.mul(0.25)))))
           groundInit.assign(soilCol)
         })
         If(cliff.greaterThan(0.001), () => {

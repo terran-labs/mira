@@ -25,7 +25,7 @@ import type { GroundNode as N, TerrainMaterial } from '../material'
 import { caveBounce, caveBounceGround, caveBounceKnee, caveMouthSky, caveMouthSkyGain } from './caveBounce'
 import { outdoorMinimum } from '../alpineCliffs/surface'
 import { caveFillFollowsAccess } from './skyAccessParams'
-import { caveInside, caveMinimumRadiance, caveSkyAccess, skyAccessLight } from './skyAccessNodes'
+import { caveInside, caveMinimumRadiance, caveSkyAccess, setSkyAccessShare, skyAccessLight } from './skyAccessNodes'
 import { addCaveHeadlight } from './caveHeadlight'
 
 /** Skin weight where the clipmap takes over the entire surface. */
@@ -187,7 +187,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const glow = cavernData.z
   // Only the Yeti hall writes negative volcanic weights. Attenuate
   // the outside light without changing the colour of the fire at night.
-  const volcanic = cavernData.w.max(0)
+  // Two more on the stone behind a land cave's lip (LAND_LIP).
+  const landLip = step(1.5, cavernData.w)
+  const volcanic = cavernData.w.max(0).sub(landLip.mul(LAND_LIP))
   const dayCover = float(1).add(cavernData.w.min(0).mul(smoothstep(.001, .055, sunOnGround.g)))
   // Keep fill, mouth light and unsigned glow in separate channels of
   // one varying. Three scalar locations overflow Ultra's 16 input limit.
@@ -218,6 +220,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   // A cave's walls span the air they are seen through: they keep the per-pixel air (#771).
   material.userData.airVolume = false
   useAdaptiveRoughEnvironment(material, 0.84)
+  if (!isArch) setSkyAccessShare(material, float(1).sub(smoothstep(0, OUTER_ROCK_ISO, a0).mul(landLip)))
   // Evaluate stone.gain at top level (stone.normal already requires stone's height unconditionally
   // for 2x2 quad derivatives) so Three.js r187 emits stoneLook strictly once across color,
   // roughness, and normal instead of re-emitting it inside each If/ElseIf branch.
@@ -333,7 +336,12 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
           rockCol.assign(mix(rockCol, relief, frostW.mul(.91)))
         })
       })
-      const blended = inside.greaterThanEqual(0.999).select(rockCol, inside.lessThanEqual(0.001).select(groundShaded, mix(groundShaded, rockCol, inside)))
+      // The hill's ground gives way to the cave's along a ragged edge, not one even front (#1364).
+      const front = inside.toVar()
+      If(inside.greaterThan(0.001).and(inside.lessThan(0.999)), () => {
+        front.assign(inside.add(fastNoise3(p.mul(1.3)).mul(inside).mul(float(1).sub(inside)).mul(2.4)).clamp(0, 1))
+      })
+      const blended = inside.greaterThanEqual(0.999).select(rockCol, inside.lessThanEqual(0.001).select(groundShaded, mix(groundShaded, rockCol, front)))
       // On exterior hill skin (inside = 0), `light` carries pre-carve #428 baked cavity AO
       // applied through `aoNode` below (matching clipmap material.aoNode) plus gentle crevice
       // weathering matching clipmap `weathered`, while interior rock (inside = 1) scales albedo by
@@ -539,6 +547,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   applyCurve(material)
   return { material, lavaGlow, clock, sunOnGround, outsideGround, skyLight, dispose: () => material.dispose() }
 }
+
+/** Added to the volcanic share (0 to 1) of stone that goes on from a land cave's lip: only there the lip has the open sky. */
+export const LAND_LIP = 2
 
 /** A geometry for the cave rock material from plain arrays. `fill` is the cavity fill, 0 where absent. */
 export function caveRockGeometry(name: string, a: {

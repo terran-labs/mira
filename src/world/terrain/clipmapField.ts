@@ -829,7 +829,9 @@ export class ClipmapField {
     // tooth of a saw (#1364).
     const insetNormal = (): GroundNode => {
       const own = insetFrame.xyz.normalize()
-      return select(insetFrame.w.lessThan(0), mix(shaded, own, smoothstep(0.1, 1.2, elevation.sub(positionGeometry.y))).normalize(), own)
+      // Its floor goes under the hill level: with the slope overhead it took the shade of a cliff before the sill.
+      const turned = smoothstep(0.1, 1.2, elevation.sub(positionGeometry.y)).max(smoothstep(0.75, 0.95, own.y))
+      return select(insetFrame.w.lessThan(0), mix(shaded, own, turned).normalize(), own)
     }
     const normal = Fn(() => {
       const n = shaded.toVar()
@@ -856,7 +858,7 @@ export class ClipmapField {
         const cav = interpolateTri(unpackCavity(corner), unpackCavity(b), unpackCavity(c))
         out.xyz.assign(cav)
       })
-      // insetFrame.w = share + 2 * round(ao * 255): where the inset stands over a carved pit its own
+      // insetFrame.w = share + 2 * round(ao * 255) + 512 * round(volcanic * 63): where the inset stands over a carved pit its own
       // pre-carve occlusion stands in for the atlas's, which describes the pit. Below zero the atlas
       // holds the hill itself, over a land cave: there only the light is the inset's own, and its ash,
       // cavity and road stay the hill's (#1383).
@@ -864,8 +866,9 @@ export class ClipmapField {
         const w = insetFrame.w.abs()
         const code = w.mul(0.5).floor()
         const share = w.sub(code.mul(2)).clamp(0, 1)
-        const own = code.mul(1 / 255)
-        out.assign(mix(select(insetFrame.w.lessThan(0), vec4(out.x, own, out.zw), vec4(0, own, 0, ROAD_DIST_CAP)), out, share))
+        const hot = code.mul(1 / 256).floor()
+        const own = code.sub(hot.mul(256)).mul(1 / 255)
+        out.assign(mix(select(insetFrame.w.lessThan(0), vec4(out.x, own, out.zw), vec4(hot.mul(1 / 63), own, 0, ROAD_DIST_CAP)), out, share))
       })
       return out
     })().toVarying('vClipAttrs')
