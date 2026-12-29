@@ -18,7 +18,7 @@ import { currentTerrainSettings } from '../../src/world/terrain/settings'
 it('the height a goat feels is the same surface the player sees', () => {
   const mesh = mineralMesh(), ground = (x: number, z: number) => x * .18 + z * .09
   try {
-    const surface = mineralSurface({ x: 0, z: 0, hx: .6, hz: .8 }, ground, { x: .25, z: .1 }, { x: 3, z: -13 })
+    const surface = mineralSurface({ x: 0, z: 0, hx: .6, hz: .8 }, ground, { x: .25, z: .1 }, { x: 3, z: -13 }, { x: -.32, z: .2 })
     surface.seat(mesh)
     const ray = new Raycaster(new Vector3(), new Vector3(0, -1, 0))
     for (let x = -.71; x < .7; x += .093) for (let z = -.81; z < .85; z += .11) {
@@ -51,6 +51,8 @@ it('the same four turns fit the existing pause and yield to a parked vehicle', (
   const x = kid.x + kid.hx * reach, z = kid.z + kid.hz * reach
   const eye = land(site.park.x, site.park.z) + BUGGY_EYE + BUGGY_REST
   const nose = site.rock.height(x, z)
+  const billy = site.walks[3].at, adult = goatMineral.reach * group.members[3].spec.scale
+  expect(nose).toBeLessThan(site.rock.height(billy.x + billy.hx * adult, billy.z + billy.hz * adult))
   for (let i = 1; i <= 40; i++) {
     const t = i / 400
     const rim = site.rock.height(x + (site.park.x - x) * t, z + (site.park.z - z) * t)

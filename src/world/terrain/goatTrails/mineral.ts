@@ -38,11 +38,15 @@ export function mineralMesh() {
 
 type Point = { x: number; z: number }
 
-export function mineralSurface(site: Rib, ground: Height, low: Point, edge: Point) {
+export function mineralSurface(site: Rib, ground: Height, low: Point, edge: Point, high: Point) {
   const { x, z, hx, hz } = site
   const y = ground(x, z)
   const length = Math.hypot(edge.x - low.x, edge.z - low.z)
   const ex = (edge.x - low.x) / length, ez = (edge.z - low.z) / length
+  // When viewed end on, a channel to the edge can cut right through the
+  // billy's spot. Keep a round cup in that case.
+  const bx = high.x - low.x, bz = high.z - low.z
+  const open = bx * ex + bz * ez <= 0 || Math.abs(bx * ez - bz * ex) >= 2 * mineral.runnelWidth
   const geometry = mineralGeometry()
   const points = geometry.getAttribute('position').array
   const ao = geometry.getAttribute('aStoneAo').array, joint = geometry.getAttribute('aStoneJoint').array
@@ -58,7 +62,7 @@ export function mineralSurface(site: Rib, ground: Height, low: Point, edge: Poin
     // Open the kid's hollow into a shallow runnel. A closed rim hides her muzzle
     // at eye level. The edge faces the fixed parking place regardless of camera.
     const rx = x + dx - low.x, rz = z + dz - low.z
-    const along = Math.max(0, rx * ex + rz * ez)
+    const along = open ? Math.max(0, rx * ex + rz * ez) : 0
     const across = Math.hypot(rx - along * ex, rz - along * ez)
     const trough = 1 - smoothstep(across, mineral.runnelWidth * .6, mineral.runnelWidth * 2)
     const lower = trough * (mineral.lowLip + along * mineral.runnelFall)
