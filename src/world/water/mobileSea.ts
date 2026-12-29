@@ -45,7 +45,8 @@ import { calmLakeOptics, clearLakeOptics } from './calmOptics'
 import { MOBILE_CAPILLARY_OCTAVES, capillarySlope, waterCapillary } from './capillary'
 import { createCanopyBed } from './canopyBed'
 import { undersideRippleSlope, undersideShade } from './underside'
-import { caveSkyAccess } from '../terrain/caves/skyAccessNodes'
+import { caveMinimumRadiance, caveSkyAccess } from '../terrain/caves/skyAccessNodes'
+import { CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
 import { flashSwitches } from '../../core/flashSwitches'
 import {
   LEAN_AA_MAX, LEAN_MOBILE_WIND_ANISO, LEAN_SOLAR_VARIANCE, LEAN_SPEC_CAP, LEAN_SUN_WGSL_BODY,
@@ -867,7 +868,10 @@ export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHel
         // A lead is a hole in the open sea's ice: there is no roof over it and no air beaten into it.
         const skyOpen: THREE.Node<'float'> = lead ? float(1) : caveSkyAccess(p, 1).toConst()
         const shine = envSpec.mul(fresnel).add(glint).mul(skyOpen).toConst()
-        const body = (lead ? diffuse : diffuse.add(aerationLight(foam, current, liquidDaylightNode))).mul(skyOpen).toConst()
+        // Water deep in a cave never goes black: the rock's least light (light.caveMinimum, #1555) is its floor, lower at a flat view as on
+        // the rock, so that its edge still shows. A floor and not an addition, which greyed the water by day. Keep it this short: Fire's
+        // sea is close to the longest text a phone may get (mobile-cave-water-716.test.ts).
+        const body = (lead ? diffuse.mul(skyOpen) : max(caveMinimumRadiance.mul(mix(CAVE_MIN_EDGE, 1, grazingHere).mul(skyOpen.oneMinus())), diffuse.add(aerationLight(foam, current, liquidDaylightNode)).mul(skyOpen))).toConst()
         const foamOp = foam.mul(0.9).toConst()
         const opticalGrazing = clearLook ? clearLook.grazing(grazingHere, upNormal, viewDir) : grazingHere
         const waterOp = callWaterOpacity(float(0), foamOp, path, extinction, opticalGrazing)

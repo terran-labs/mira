@@ -15,6 +15,7 @@ import type { Terrain } from '../../src/world/Terrain'
 import { prepareSongRings } from '../../src/world/creatures/seaFauna/songRings'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
+import { caveMinimumRadiance } from '../../src/world/terrain/caves/skyAccessNodes'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { apronGeometry, Volcanics } from '../../src/world/terrain/volcanics'
@@ -31,7 +32,8 @@ function buildWithFog(
   mesh: THREE.Mesh,
   Builder: typeof THREE.WGSLNodeBuilder | typeof THREE.GLSLNodeBuilder,
   f16: boolean,
-): { vertex: string; fragment: string; song: boolean } {
+  fog = true,
+): { vertex: string; fragment: string; song: boolean; least: boolean } {
   const renderer = new THREE.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
   Object.assign(renderer, { _bindings: undefined })
   Object.assign(renderer.backend, { renderer })
@@ -46,15 +48,15 @@ function buildWithFog(
   scene.add(mesh, sky)
   try {
     const b = new Builder(mesh, renderer) as unknown as {
-      scene: THREE.Scene; camera: THREE.Camera; lightsNode: THREE.LightsNode; fogNode: unknown; build(): void; vertexShader: string; fragmentShader: string
+      scene: THREE.Scene; camera: THREE.Camera; lightsNode: THREE.LightsNode; fogNode: unknown; uniforms: { fragment: Array<{ node: unknown }> }; build(): void; vertexShader: string; fragmentShader: string
       getBindings(): Array<{ bindings: Array<{ texture?: THREE.Texture }> }>
     }
     b.scene = scene; b.camera = camera; b.lightsNode = new THREE.LightsNode().setLights([sky])
-    b.fogNode = scene.fogNode
+    b.fogNode = fog ? scene.fogNode : null
     b.build()
     const song = b.getBindings().some(group =>
       group.bindings.some(binding => binding.texture?.name === 'Standing waves of the whale song'))
-    return { vertex: b.vertexShader, fragment: b.fragmentShader, song }
+    return { vertex: b.vertexShader, fragment: b.fragmentShader, song, least: b.uniforms.fragment.some(u => u.node === caveMinimumRadiance) }
   } finally {
     scene.remove(mesh)
     underwater.dispose()
@@ -62,6 +64,18 @@ function buildWithFog(
 }
 
 describe('mobileSea cave sky-access darkening (#715, #724)', () => {
+  it('leaves a pool deep in a cave the least light the rock round it has, on phones and computers (#1555)', () => {
+    const geo = apronGeometry({ size: 200, heightAt: () => -20 }, 100)
+    try {
+      for (const profile of [1, 2]) {
+        params.set(qualityProfile.def.id, profile)
+        const { material } = createWaterSurface('sea')
+        // Without fog: the fog has a least light of its own, and it would answer for the water.
+        try { expect(buildWithFog(new THREE.Mesh(geo, material), THREE.WGSLNodeBuilder, false, false).least, `profile ${profile}`).toBe(true) } finally { material.dispose() }
+      }
+    } finally { geo.dispose() }
+  })
+
   it('darkens mobile sea and river water inside roofed caves in WGSL f16, WGSL f32, and GLSL', () => {
     const ground = { size: 200, heightAt: () => -20 }
     const geo = apronGeometry(ground, 100)
