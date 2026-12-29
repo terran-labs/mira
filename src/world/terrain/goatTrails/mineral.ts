@@ -1,20 +1,26 @@
 /** The rubbed seam on an Alpine ledge (#1528). One continuous surface down into the hillside. */
 import * as T from 'three/webgpu'
 import { goatMineral as mineral } from '../../../../shared/faunaParams'
-import { graniteMaterial } from '../graniteBoulders/surface'
+import { attribute, float, mix, normalView, normalWorldGeometry, positionWorld, vec3 } from 'three/tsl'
+import { skipInNormalsPrePass } from '../../../core/prePassSkip'
+import { resolvedQualityProfile } from '../../../core/quality'
+import { applyCurve } from '../../curve'
+import { graniteSurfaceNodes } from '../alpineCliffs/surface'
+import { shadeAt } from '../seamShift'
+import { useAdaptiveRoughEnvironment } from '../vegBlend'
 
 type Height = (x: number, z: number) => number
 export interface Rib { x: number; z: number; hx: number; hz: number }
 
 // The same triangles tell the lips where the rock is. Rows run along the vein.
 const U = 44, V = 28, stride = U + 1
-const { halfLength: a, halfWidth: b, rise, hollow, vein, polish } = mineral
+const { halfLength: a, halfWidth: b, rise, hollow, vein } = mineral
 const { smoothstep } = T.MathUtils
 
 function mineralGeometry() {
   const geometry = new T.BufferGeometry()
   const n = stride * (V + 1)
-  for (const [key, size] of [['position', 3], ['aStoneAo', 1], ['aStoneJoint', 4]] as const) {
+  for (const [key, size] of [['position', 3], ['mineral', 2]] as const) {
     geometry.setAttribute(key, new T.BufferAttribute(new Float32Array(n * size), size))
   }
   const index = []
@@ -29,7 +35,21 @@ function mineralGeometry() {
 export function mineralMesh() {
   const geometry = mineralGeometry()
   geometry.computeVertexNormals()
-  const mesh = new T.Mesh(geometry, graniteMaterial(false, undefined, { amount: () => 1, tint: mineral.graniteTint }))
+  // Use the cliff's beds, stains and grain at this exact place. These bare
+  // ledges do not need the cliff's snow or the lakeshore's wet reflections.
+  const mobile = resolvedQualityProfile() === 'mobile'
+  const material = new T.MeshStandardNodeMaterial({ roughness: 1 })
+  material.name = 'Dry Sierra granite'
+  if (mobile) material.userData.leanFog = 'fx'
+  useAdaptiveRoughEnvironment(material)
+  const mask = attribute<'vec2'>('mineral', 'vec2')
+  const rock = graniteSurfaceNodes(shadeAt(positionWorld), normalWorldGeometry.y, normalView,
+    float(0), float(0), float(0), mobile, float(1), mask.x)
+  const tint = mix(vec3(1), vec3(...mineral.saltTint), mask.y)
+  material.colorNode = skipInNormalsPrePass(rock.colour.mul(tint), vec3(.5))
+  material.normalNode = rock.normal
+  applyCurve(material)
+  const mesh = new T.Mesh(geometry, material)
   mesh.name = 'Goat mineral seam'
   mesh.visible = false
   mesh.receiveShadow = true
@@ -49,7 +69,7 @@ export function mineralSurface(site: Rib, ground: Height, low: Point, edge: Poin
   const open = bx * ex + bz * ez <= 0 || Math.abs(bx * ez - bz * ex) >= 2 * mineral.runnelWidth
   const geometry = mineralGeometry()
   const points = geometry.getAttribute('position').array
-  const ao = geometry.getAttribute('aStoneAo').array, joint = geometry.getAttribute('aStoneJoint').array
+  const mask = geometry.getAttribute('mineral').array
   for (let j = 0; j <= V; j++) for (let i = 0; i <= U; i++) {
     const u = i * 2 / U - 1, v = j * 2 / V - 1, k = j * stride + i
     const dx = hx * a * u - hz * b * v, dz = hz * a * u + hx * b * v
@@ -83,8 +103,16 @@ export function mineralSurface(site: Rib, ground: Height, low: Point, edge: Poin
     const thickness = rise * (1 - .42 * v * v + .07 * grain) + rock - lower
       - hollow * bed - mineral.jointDepth * fracture - lip * (rise + .16)
     points.set([dx, ground(x + dx, z + dz) - y + thickness, dz], k * 3)
-    ao[k] = Math.max(.04, .39 + .09 * grain - .32 * lip - .31 * fracture + polish * worn)
-    joint.set([.25 + split - .14 * v, v, .36 + .77 * worn, .83 - .51 * lip - .48 * fracture], k * 4)
+    // The runnel is carved all the way out, but only the two hollows
+    // collect salt. Short traces follow the line between the contact points.
+    const span = Math.max(.0001, bx * bx + bz * bz)
+    const t = (rx * bx + rz * bz) / span
+    const cross = Math.abs(rx * bz - rz * bx) / Math.sqrt(span)
+    const flecks = smoothstep(Math.sin(27 * t + grain), .24, .88) * (1 - smoothstep(cross, .01, vein))
+    const trace = t > .2 && t < .8 ? flecks * .7 : 0
+    const kid = 1 - smoothstep(Math.hypot(rx, rz), .066, mineral.wornRadius)
+    const salt = Math.max(kid, cup, trace) * (1 - smoothstep(rim, .5, .7))
+    mask.set([.84 - .5 * lip - .55 * fracture, salt], k * 2)
   }
   geometry.computeVertexNormals()
   geometry.computeBoundingSphere()
@@ -93,7 +121,7 @@ export function mineralSurface(site: Rib, ground: Height, low: Point, edge: Poin
     seat(mesh: ReturnType<typeof mineralMesh>) {
       const g = mesh.geometry
       // Only copy into the already warm buffers when the nearest band changes.
-      for (const name of ['position', 'normal', 'aStoneAo', 'aStoneJoint']) {
+      for (const name of ['position', 'normal', 'mineral']) {
         const attr = g.getAttribute(name)
         attr.array.set(geometry.getAttribute(name).array)
         attr.needsUpdate = true

@@ -155,9 +155,15 @@ export class GoatTrails {
     const core: N = float(1).sub(smoothstep(t.z.mul(0.2), t.z.mul(0.9), across))
     const toEye: N = p.sub(cameraPosition).length()
     const near: N = float(1).sub(smoothstep(this.reach.mul(0.7), this.reach, toEye))
-    const wear: N = t.y.min(1)
+    // Only closed treads carry the extra two in the wear channel. Their
+    // inner edge is under the rib, with bare earth out to the ragged verge.
+    const ring: N = step(1.5, t.y)
+    const wear: N = t.y.sub(ring.mul(2)).min(1)
+    const verge: N = fine.mul(.09).add(pebble.mul(.14)).add(blade.mul(.08)).max(0)
+    const packed: N = smoothstep(-.07, 0, t.x.add(mineral.bareEdge).add(verge)).mul(ring)
     const rock: N = smoothstep(0.35, 0.8, lies.z.add(fine.mul(0.15))).toVar()
-    const worn: N = tread.mul(wear.mul(0.8).add(0.12).min(0.92)).mul(smoothstep(-0.55, -0.2, fine.add(wear.mul(0.6))))
+    const track: N = tread.mul(wear.mul(0.8).add(0.12).min(0.92)).mul(smoothstep(-0.55, -0.2, fine.add(wear.mul(0.6))))
+    const worn: N = mix(track, packed, ring)
       .mul(float(1).sub(snow)).mul(float(1).sub(rock)).toVar()
     const long: N = fastNoise3(p.mul(0.11)).toVar()
     // On rock: a rubbed streak with no edge of its own, in broken stretches a few metres long.
@@ -182,8 +188,11 @@ export class GoatTrails {
     const dish: N = length(vec2(dx.div(0.06), dz.div(0.07))).toVar()
     const dent: N = float(1).sub(smoothstep(0.4, 1.2, dish))
     // The followers leave fewer than the leader, and none is seen from far off.
-    const print: N = toes.max(dent.mul(0.4)).mul(step(odds.mul(7.3).fract(), wear.mul(0.9).add(0.3)))
-      .mul(float(1).sub(smoothstep(16, 34, toEye))).mul(snow).toVar()
+    const imprint: N = toes.max(dent.mul(0.4)).mul(step(odds.mul(7.3).fract(), wear.mul(0.9).add(0.3)))
+      .mul(float(1).sub(smoothstep(16, 34, toEye))).toVar()
+    const print: N = imprint.mul(snow).toVar()
+    const earth: N = bare.mul(vec3(...mineral.drySoil))
+      .mul(float(1).sub(wear.mul(.12)).add(pebble.mul(.18)).sub(imprint.mul(.42)))
     // Its walls lean in toward its middle, so it is lit as a hollow in the snow.
     const inward: N = vec3(side.x, 0, side.y).mul(dx).add(vec3(side.y, 0, side.x.negate()).mul(dz)).negate().div(length(vec2(dx, dz)).max(0.004))
     const normal: N = normalize(mix(normalWorld, inward, print.mul(smoothstep(0.2, 0.8, dish)).mul(0.4))).toVar()
@@ -192,7 +201,7 @@ export class GoatTrails {
     const mark: N = print.mul(0.8)
     const polish: N = rubbed.div(worn.add(rubbed).max(0.001)).toVar(), shown: N = worn.add(rubbed).add(mark).toVar()
     m.opacityNode = shown.mul(this.strength).mul(near)
-    m.colorNode = mix(mix(bare, this.rubbedRock, polish), pressed, mark.div(shown.max(0.001)))
+    m.colorNode = mix(mix(mix(bare, earth, ring), this.rubbedRock, polish), pressed, mark.div(shown.max(0.001)))
     m.roughnessNode = mix(float(0.96).sub(stones.mul(0.08)), float(0.7), polish)
     m.metalnessNode = float(0)
     return m
@@ -408,7 +417,7 @@ export function ribbon(lines: readonly TrailLine[], ground: (x: number, z: numbe
         nrm.push(-gx * ni, ni, -gz * ni)
         // Ends taper so a line that stops does not end in a square cut.
         const end = line.centre ? 1 : Math.min(1, Math.min(i, count - 1 - i) / 3 + 0.25)
-        trail.push(reach * s, line.wear * end * (line.along?.[i] ?? 1), line.half)
+        trail.push(reach * s, (line.centre ? 2 : 0) + line.wear * end * (line.along?.[i] ?? 1), line.half)
         if (withSide) side.push(-tz, tx)
       }
       if (i) {
