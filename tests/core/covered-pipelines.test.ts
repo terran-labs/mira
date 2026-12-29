@@ -26,6 +26,37 @@ function askAll(leaving: (leave: (part: LatePart) => Promise<void>) => void) {
 }
 const askHeld = (batch: CoveredPipelines, needed?: (material: string) => boolean) => askAll(leave => batch.leaveHeld(leave, needed))
 
+it('prepares a late arrival under cover and leaves unrelated scenery in the distance queue', async () => {
+  const scene = new Scene(), stage = new Mesh(), far = new Mesh()
+  stage.visible = far.visible = false
+  scene.add(stage, far)
+  let finish!: () => void
+  const ticket = new Promise<void>(done => { finish = done })
+  const backend = {
+    device: {}, draw() {},
+    createRenderPipeline(_object: object, requests: Promise<void>[] | null) { requests?.push(ticket) },
+  }
+  const renderer = { backend, _nodes: { nodeFrame: { frameId: 0 } }, render() {
+    expect([stage.visible, stage.frustumCulled, far.visible]).toEqual([true, false, false])
+    backend.createRenderPipeline({ scene, object: stage }, null)
+  } }
+  const game = Object.assign(Object.create(Game.prototype), { scene, renderer, distantMeshes: new Map(), drawsHeld: false })
+  const arrived = vi.fn(), unrelated = vi.fn()
+  game.warmHiddenMeshes([stage], arrived)
+  game.warmHiddenMeshes([far], unrelated)
+  await game.warmArrivalMeshes([stage])
+  expect(arrived).not.toHaveBeenCalled()
+  game.drawsHeld = true
+  const pending = game.warmArrivalMeshes([stage])
+  expect([stage.visible, stage.frustumCulled]).toEqual([false, true])
+  expect(arrived).not.toHaveBeenCalled()
+  finish()
+  await pending
+  expect(arrived).toHaveBeenCalledOnce()
+  expect(unrelated).not.toHaveBeenCalled()
+  expect([...game.distantMeshes.keys()]).toEqual([far])
+})
+
 it('warms only the hidden mesh without losing a live frame or revealing siblings', async () => {
   const scene = new Scene(), court = new Group(), drum = new Mesh(), sibling = new Mesh(), live = new Mesh()
   scene.add(court, live)

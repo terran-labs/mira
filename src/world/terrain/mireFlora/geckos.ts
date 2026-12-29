@@ -377,13 +377,13 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, laid: reado
     },
     get ready() { return compiled && (!visitingHall || !!venue?.ready) && (remaining.done || (bodies.done && band.done && feet.done)) },
     finish() { remaining.now() },
-    async cover(eye: Vec3Like, yieldFrame: (label: string) => Promise<void>) {
+    async cover(eye: Vec3Like, yieldFrame: (label: string) => Promise<void>, visit=false) {
       const nearby = (p: Vec3Like) => wrapDistance(p.x,p.z,eye.x,eye.z,size) < 100
       const atBand = here.some(nearby)
       visitingHall = !!hall && nearby(hall)
       if (visitingHall) {
         await prepareHall()
-        await venue?.cover(yieldFrame)
+        await venue?.cover(yieldFrame,visit)
       }
       const local = climbs.filter(c => nearby(c.host?.p ?? c.perch.start))
       if (atBand || local.length) await bodies.covered(yieldFrame,'Mire geckos',4)

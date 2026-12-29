@@ -112,8 +112,13 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
   return {
     get ready() { return live.length>0 },
     warm() { return warming.length ? warming : live },
-    async cover(yieldFrame: (label:string)=>Promise<void>) {
-      await work?.covered(yieldFrame,'Tidal cave',3)
+    async cover(yieldFrame: (label:string)=>Promise<void>, visit=false) {
+      // The near rock can replace a coarse shell during a yield.
+      while (work && !work.done) await work.covered(yieldFrame,'Tidal cave',3)
+      if (visit) {
+        await game.warmArrivalMeshes(warming)
+        if (live.length) arrival=1
+      }
     },
     beforeFrame() {
       if (work && !work.done) void work.sliced(1.25)

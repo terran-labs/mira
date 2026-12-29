@@ -174,7 +174,7 @@ export class MireFlora implements System {
     const band = this.geckos
     const reef = band?.here.find(site => site.tidal) ?? band?.here.find(site => site.kind === 'reef')
     if (!band || !reef) return
-    await band.cover(reef, nextTask)
+    await band.cover(reef, nextTask, true)
   }
 
   *precompileMeshes(): Iterable<Mesh> {
