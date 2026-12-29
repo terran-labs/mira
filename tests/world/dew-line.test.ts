@@ -12,7 +12,8 @@ import { Waypoint } from '../../src/world/guide/waypoint'
 import { creatureFinds, searchFinds } from '../../src/world/guide/worldIndex'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planetRecipes'
-import { sunDayLength, sunTilt, sunTimeOfDay } from '../../src/world/sky/skyParams'
+import { dayNow } from '../../src/world/sky/dayCycle'
+import { sunDayEpoch, sunDayLength, sunTilt, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { faunaGround } from '../../src/world/terrain/faunaGround'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { forEachWildlifeMark } from '../../src/world/wildlifeMarks'
@@ -179,7 +180,7 @@ it('keeps one real carrier on the Desert map and in Search even with the camera 
     forEachWildlife((x,_y,z,_r,_b,id)=>{ if (id==='dew-carriers') spots.push([x,z]) })
     return spots
   }
-  const restore = [sunDayLength,sunSpatialScale,sunTilt,sunTimeOfDay].map(p=>[p.def.id,p.value] as const)
+  const restore = [sunDayLength,sunSpatialScale,sunTilt,sunTimeOfDay,sunDayEpoch].map(p=>[p.def.id,p.value] as const)
   try {
     const [body,dew] = systems.flatMap(s=>[...s.farGroups?.() ?? []])
     const [x,z] = members()[COUNT>>1]
@@ -217,6 +218,23 @@ it('keeps one real carrier on the Desert map and in Search even with the camera 
     game.camera.position.set(x,sampler.heightAt(x,z)+1,z)
     cast.update(2)
     expect(game.scene.getObjectByName('Fan 4')!.visible).toBe(true)
+    // A clock change while loading can move dawn within the preparation
+    // window. It must not cancel the request while the shells are dry.
+    params.set('sun.timeOfDay',18)
+    dew.leave((_meshes,done)=>{ ready = done; return ()=>{} })
+    params.set('sun.dayLength',60)
+    params.set('sun.timeOfDay',22)
+    params.set('sun.dayEpoch',dayNow())
+    expect(dew.unseenFrom([near])).toBe(false)
+    cast.update(3)
+    expect(dew.ready).toBe(false)
+    const drops = game.scene.getObjectByName('Dew beads')!
+    expect(drops.visible).toBe(false)
+    ready()
+    params.set('sun.dayLength',0)
+    params.set('sun.timeOfDay',6)
+    cast.update(4)
+    expect(drops.visible).toBe(true)
   } finally {
     cast.dispose()
     for (const [id,value] of restore) params.set(id,value)

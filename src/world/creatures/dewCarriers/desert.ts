@@ -100,6 +100,8 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
     guards.finishWarm()
     if (home.arrive()) {
       group = gatherLine()
+      // An edit can bring the dune back while the shells are still dry.
+      beads.mayDraw(camera.position)
       last = -Infinity
     }
     const site = home.here
@@ -134,8 +136,10 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
     visible = true
     guards.update(Math.max(0,dt),seconds,cars,top.position)
     batch.sync(detail)
-    if (beads.mayDraw(eye)) dew.update(morning.since,eye)
-    else dew.mesh.visible = false
+    // Shortening the day brings the deadline forward. Only a real drop
+    // can be too early for the shader, never the countdown to it.
+    dew.update(morning.since,eye)
+    if (dew.mesh.visible && !beads.mayDraw(eye)) dew.mesh.visible = false
   }
 
   function settle(now: WorldFaunaContext, untouched?: Parameters<typeof home.check>[1]) {
