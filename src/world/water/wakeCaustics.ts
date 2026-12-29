@@ -38,7 +38,7 @@ function kernels(buffer: T.StorageBufferAttribute, initial: T.Texture) {
   const flux = storage(buffer, 'uint', WORDS)
   // Two adjacent X cells per word. One workgroup owns both entire columns,
   // so the vertical pass can finish all its reads before overwriting them.
-  const pass = (vertical: boolean) => Fn(() => {
+  const kernel = (vertical: boolean) => Fn(() => {
     const pair: N = int(workgroupId.x)
     const row: N = int(localId.x)
     const index = row.mul(PAIRS).add(pair)
@@ -74,7 +74,14 @@ function kernels(buffer: T.StorageBufferAttribute, initial: T.Texture) {
     }
     if (vertical) storageBarrier()
     flux.element(index).assign(packHalf2x16(sum) as N)
-  })().compute([PAIRS, 1, 1], [SIDE, 1, 1])
+  })().computeKernel([SIDE, 1, 1])
+  const pass = (vertical: boolean) => {
+    // A fixed dispatch keeps every lane at the storage barrier. A count
+    // would let Three insert an early return before it.
+    const node = kernel(vertical)
+    node.dispatchSize = [PAIRS, 1, 1]
+    return node
+  }
   return { source, bend, passes: [pass(false), pass(true)] }
 }
 

@@ -57,7 +57,10 @@ describe('wake and splash lighting', () => {
       const passes = compile.mock.calls[0][0] as T.ComputeNode[]
       expect(passes).toHaveLength(2)
       for (const node of passes) {
-        const builder = new T.WGSLNodeBuilder(node as unknown as T.Mesh, renderer)
+        const builder = new T.WGSLNodeBuilder(null as never, renderer) as unknown as {
+          compute: T.ComputeNode; build(): void; computeShader: string
+        }
+        builder.compute = node
         builder.build()
         expect(builder.computeShader).toContain('textureLoad(')
         expect(builder.computeShader).not.toMatch(/:\s*sampler\b/)
@@ -94,7 +97,9 @@ describe('wake and splash lighting', () => {
       return vec4(light, 1)
     })()
     try {
-      const builder = new T.WGSLNodeBuilder(mesh, renderer)
+      const builder = new T.WGSLNodeBuilder(mesh, renderer) as unknown as {
+        scene: T.Scene; camera: T.Camera; build(): void; fragmentShader: string
+      }
       builder.scene = new T.Scene()
       builder.camera = new T.PerspectiveCamera()
       builder.build()
