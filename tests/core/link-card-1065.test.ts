@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { PublicPreviews } from '../../src/core/publicWorlds'
 import { Galaxy } from '../../src/ui/galaxy/Galaxy'
 import { Shell } from '../../src/ui/Shell'
 import { readLinkStart, type LinkWorld } from '../../src/world/linkStart'
 import type { MeetStart } from '../../src/world/Terrain'
+import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
+import { params, worldSeed } from '../../shared/params'
 
 // Bugs caught: a plain ?meet= link left at a lobby that says nothing of it; its start used up by entering another planet first; a card
 // opened over what the visitor had opened, or in an ordinary visit.
@@ -150,6 +153,37 @@ describe('the lobby a plain ?meet= link opens', () => {
     expect(calm.play).toHaveBeenCalledWith(false, false, 14, 'ice')
   })
 
+  // The bug: the card's button put back the old Alpine by the sea, and only an answer from the room brought the mountains.
+  // Without one, a link to the elk began at the pad in a world where no elk lives.
+  it('enters public Alpine as the mountains the elk live in, whether or not its room has answered (#1065)', async () => {
+    const enter = (Shell.prototype as unknown as { enterPublicInstance(row: object, anySeat?: boolean): Promise<boolean> }).enterPublicInstance
+    const row = { room: 'public-alpine', recipeId: 'alpine', slot: 1, joinable: true }, before = params.snapshot()
+    const preview = { seed: 7111, nameSeed: 8111 }
+    const relief = () => params.get('terrain.alpineRelief')!.value
+    try {
+      for (const flies of [true, false]) {
+        vi.stubGlobal('matchMedia', () => ({ matches: !flies }))
+        params.set('terrain.alpineRelief', 0)
+        const descent = vi.fn(async (_id: string, under: () => void, _seed: number, _mountains: boolean) => { under() })
+        const shell = {
+          previews: new PublicPreviews(() => preview),
+          dropping: false, savedEntering: false, started: false, menuVisible: true, leftWorld: false,
+          selectedBiome: { recipe: 'alpine' }, biomeBanner: { open: true, close: vi.fn(), showEntryNotice: vi.fn() },
+          publicDirectoryVisible: () => true, galaxy: { live: true, setSurfaceWorld: vi.fn() }, lobbySolarHour: () => 14, roomInput: { value: '' },
+          stopAttract: vi.fn(), requestEntryCursor: vi.fn(), syncWorldBiome: vi.fn(), unlockAudio: vi.fn(), begin: vi.fn(), onPlay: vi.fn(), say: vi.fn(),
+          descent, play: vi.fn(),
+        }
+        expect(await enter.call(shell, row, true)).toBe(true)
+        expect(worldSeed.value).toBe(preview.seed)
+        expect(relief()).toBe(ALPINE_SIERRA_SETTINGS['terrain.alpineRelief'])
+        if (flies) {
+          expect(descent.mock.calls[0][2]).toBe(preview.seed)
+          expect(descent.mock.calls[0][3]).toBe(true)
+        }
+      }
+    } finally { params.applySnapshot(before, 'preset') }
+  })
+
   // #1275: closing a BiomeBanner calls selectBiome(undefined) -> easeTo(freshPose) right before descend().
   // Galaxy.descend must cancel that return ease so stepReturn never fights the dive flight and radial blur.
   it('cancels any pending biome-close return ease when Galaxy.descend starts', () => {
@@ -158,7 +192,7 @@ describe('the lobby a plain ?meet= link opens', () => {
       options: { worlds: [{ id: 'ice' }] },
       finishDivePresentation: vi.fn(), drawAgain: vi.fn(),
       lookOf: () => ({ air: [0.6, 0.8, 1], airDepth: 1 }),
-      choose: vi.fn(),
+      choose: vi.fn(), stopMaps: vi.fn(),
       present: { now: 1000 },
       target: [1, 2, 3], reach: 14, yaw: 0.5, pitch: 0.3,
       returnTo: { framing: true },

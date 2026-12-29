@@ -261,6 +261,34 @@ export const postCloudLimbRing = defineParam({ id: 'post.cloudLimbRing', label: 
  * uniform: dragging one rebuilds nothing.
  */
 export const postCloudDetail = defineParam({ id: 'post.cloudDetail', label: 'Cloud edge wisps (detail erosion)', group: g, scope: c, default: 0.5, min: 0, max: 1, step: 0.05 })
+/**
+ * Shape and self-shadow of the low deck (#954, #859; cloudRelief.ts). This chooses what the march is built with, so
+ * a change rebuilds the cloud pass behind the settings veil (a row of PRESET_TABLE). 0 is the shader as it was, and what
+ * every level draws but Cinematic and Ultra on computers. The owner, 27 December 2026, shown shape 3: "Yes, but softer edges first".
+ */
+export const postCloudShape = defineParam({ id: 'post.cloudShape', label: 'Cloud shape: 0 plain, 1 solid with light and shade, 2 and round billows, 3 and small knobs on them, in more march steps', group: g, scope: c, default: 3, min: 0, max: 3, step: 1, deferred: true })
+/**
+ * How deep into a cloud, in metres, its edge goes on building up from the thin cloud of shape 0 to the solid body. 0 is the shader
+ * without it, and over 0 the march is built with it. The owner, 27 December 2026, shown 6, 12 and 20 m: "Middle".
+ */
+export const postCloudSoftEdge = defineParam({ id: 'post.cloudSoftEdge', label: 'Cloud shape 2 up: see-through edge, in metres', group: g, scope: c, default: 12, min: 0, max: 40, step: 1, deferred: true })
+/** Tuning inside a build that has them, each a uniform: free to drag, and read by nothing while the shape is 0. */
+export const postCloudSelfShadow = defineParam({ id: 'post.cloudSelfShadow', label: 'Cloud shape 1 up: dark bases and folds, bright heads', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
+export const postCloudSilverEdge = defineParam({ id: 'post.cloudSilverEdge', label: 'Cloud shape 2 up: silver edge against the sun', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
+export const postCloudBody = defineParam({ id: 'post.cloudBody', label: 'Cloud shape 1 up: solid bodies', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
+/**
+ * The eye gets the whole body, the way to the sun this share of it. The whole would make that way six times as deep
+ * over Alpine, and at dusk, when light crosses the deck at a slant, each cloud would put out the ones behind it and
+ * the sky's pink underlighting (#646, #649) with them. The default is worked out, not measured: at dusk Alpine's
+ * light step is 94 m, so a cloud 200 m sunward is seen by the far sun tap alone, at an optical depth of 1.4 with
+ * three taps and 1.7 with two before any body. At 0.1 that is 2.1 and 3.0, and the cloud behind keeps 60 to 75
+ * percent of the direct light it has now. Seen away from the sun it would keep about 40 at 0.45, a third at 1.
+ */
+export const postCloudBodySun = defineParam({ id: 'post.cloudBodySun', label: 'Cloud shape 1 up: how much of that the sunlight must cross', group: g, scope: c, default: 0.1, min: 0, max: 1, step: 0.05 })
+export const postCloudBillowDomes = defineParam({ id: 'post.cloudBillowDomes', label: 'Cloud shape 2 up: round heads', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
+export const postCloudBillowLumps = defineParam({ id: 'post.cloudBillowLumps', label: 'Cloud shape 2 up: lumps on the heads', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
+/** How much of the billows a cloud's outline takes: 0 draws them in light alone, as a level with few march steps does (cloudRelief.ts OUTLINE_STEPS). */
+export const postCloudBillowOutline = defineParam({ id: 'post.cloudBillowOutline', label: 'Cloud shape 2 up: billows in the outline (0 in light only)', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
 export const postCloudMultiScatter = defineParam({ id: 'post.cloudMultiScatter', label: 'Cloud light scattered many times', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 export const postCloudWeather = defineParam({ id: 'post.cloudWeather', label: 'Cloud weather map (0 even cover)', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
 /**
@@ -406,6 +434,14 @@ export const postLook = defineParam({ id: 'post.look', label: 'Planet colour loo
 export const postContrast = defineParam({ id: 'post.contrast', label: 'Contrast', group: g, scope: c, default: 0, min: -0.5, max: 0.5, step: 0.01 })
 export const postSaturation = defineParam({ id: 'post.saturation', label: 'Saturation', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.01 })
 export const postWarmth = defineParam({ id: 'post.warmth', label: 'Warmth', group: g, scope: c, default: 0, min: -1, max: 1, step: 0.01 })
+/**
+ * How much of the slope at black the planet's grade takes away is given back by day (#1080). The S curve keeps
+ * 1 minus its contrast of a dark tone (0.18 on Fire, 0.34 on Alpine, 0.45 on Desert), so shaded slopes there turned
+ * black under a bright sky. Only the darkest tones ease, by the brightest channel, so lit rock, snow, sky and lava
+ * stay; none at dusk, by night or deep in a cave (looks.ts shadowToeNow). A world with little contrast of its own
+ * hardly changes. The default is the owner's "Medium", 27 December 2026. 0 builds the shader without it.
+ */
+export const postShadowToe = defineParam({ id: 'post.shadowToe', label: 'Readable shade by day (0 off)', group: g, scope: c, default: 0.7, min: 0, max: 1, step: 0.05, deferred: true })
 export const postVignette = defineParam({ id: 'post.vignette', label: 'Vignette', group: g, scope: c, default: 0.3, min: 0, max: 1, step: 0.01 })
 export const postGrain = defineParam({ id: 'post.grain', label: 'Film grain', group: g, scope: c, default: 0.35, min: 0, max: 2, step: 0.05 })
 

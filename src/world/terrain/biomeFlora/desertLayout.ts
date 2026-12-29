@@ -39,6 +39,14 @@ export interface DesertGroveCenter {
   readonly kind: 'arrival' | 'oasis' | 'bench'
 }
 
+const targetGroves = 18, shoreGroves = 9
+const plantsPerGrove = { arrival: 28, oasis: 24, bench: 20 }
+
+// One arrival grove at most. Oases fill the remaining shore slots, then benches fill the gaps.
+const shore = Math.max(plantsPerGrove.oasis, plantsPerGrove.bench)
+export const MAX_DESERT_PLANTS = Math.max(plantsPerGrove.arrival, shore)
+  + (shoreGroves - 1) * shore + (targetGroves - shoreGroves) * plantsPerGrove.bench
+
 export interface DesertFloraLayout {
   readonly sites: readonly DesertFloraSite[]
   readonly groves: readonly DesertGroveCenter[]
@@ -90,8 +98,8 @@ type WetIn = (x: number, z: number, world: TerrainData) => boolean
 
 /** What was laid on the world as it was made, as the ground now carries it. */
 function carriedDesert(now: HeightSampler, laid: DesertFloraLayout, water?: WaterIn): DesertFloraLayout {
-  if (!now.data.made) return laid
-  return { ...laid, sites: standing(now, water ?? (() => 0), [...laid.sites], () => ({ radius: 2.2, up: 0.78, dry: 1.1, road: ROAD_CLEAR })) }
+  const sites = standing(now, 'desert', water ?? (() => 0), laid.sites as DesertFloraSite[], () => ({ radius: 2.2, up: 0.78, dry: 1.1, road: ROAD_CLEAR }))
+  return sites === laid.sites ? laid : { ...laid, sites }
 }
 
 function layOnMade(now: HeightSampler, water?: WaterIn, wet?: WetIn, options?: DesertOptions) {
@@ -263,7 +271,7 @@ function* layDesertFlora(
       })
     }
   }
-  for (let pi = 0; pi < pools.length && groves.length < 9; pi++) {
+  for (let pi = 0; pi < pools.length && groves.length < shoreGroves; pi++) {
     const pool = pools[pi]
     for (let k = 0; k < 10; k++) {
       const h = hash2(pi, 37 + k, seed)
@@ -285,7 +293,6 @@ function* layDesertFlora(
   }
 
   // 3. Sandstone-Bench / Rock-Margin & Dune-Valley Groves (respecting #763 open dune spaces)
-  const targetGroves = 18
   const candidates: { x: number; z: number; score: number; angle: number }[] = []
   const ringSteps = 180
   for (let i = 0; i < ringSteps; i++) {
@@ -325,7 +332,7 @@ function* layDesertFlora(
     const g = groves[gIdx]
     const cosC = Math.cos(g.corridorAngle)
     const sinC = Math.sin(g.corridorAngle)
-    const targetPlants = g.kind === 'arrival' ? 28 : g.kind === 'oasis' ? 24 : 20
+    const targetPlants = plantsPerGrove[g.kind]
     const placedInGrove: { x: number; z: number; minR: number }[] = []
 
     for (let attempt = 0; attempt < targetPlants * 6 && placedInGrove.length < targetPlants; attempt++) {

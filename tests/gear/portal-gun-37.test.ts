@@ -675,7 +675,7 @@ describe('Portal Gun live physics, cooldown, tileshift, shader, and GearRack (#3
       winEvents.dispatchEvent(Object.assign(new Event('keydown'), { code: 'Digit1', repeat: false }))
       expect(rack.current).toBe('beam')
     } finally {
-      gun.dispose()
+      rack.dispose(); gun.dispose()
       vi.unstubAllGlobals()
       expect(clearListeners.size).toBe(0)
       world.free()

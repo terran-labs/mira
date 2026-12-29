@@ -1,6 +1,7 @@
 import { MathUtils, Vector3, type Object3D } from 'three/webgpu'
 import { wrapDelta, wrapDistance } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
+import { bowAround, hull } from '../../water/swimClearance'
 import type { Ground } from '../worldFauna/sculpt'
 import { CHEST, lengths, type Manatee } from './manateeBody'
 import { POOL_RADIUS, type ManateePool } from './manateeSite'
@@ -31,14 +32,7 @@ type Stroke = ReturnType<typeof swimmer>
 const bout = (t: number, a: number, b: number, ramp: number) =>
   smoothstep(t, a, a + ramp) * (1 - smoothstep(t, b - ramp, b))
 
-// A smooth upper bound on the positive part, so the hull is still
-// clear while the swimmer starts its turn.
-function excess(x: number) {
-  return x > 1 ? x : x < -1 ? 0 : .25 * (1 + x) ** 2
-}
-export function hull(v: WorldPerson) {
-  return max(v.hull ?? v.radius ?? 2.6, hypot(v.beam ?? 0, max(v.long ?? 0, v.nose ?? 0, v.tail ?? 0)))
-}
+export { hull }
 
 const byId = (a: WorldPerson, b: WorldPerson) => a.id - b.id
 export function poolTraffic(home: ManateePool, vehicles: readonly WorldPerson[], traffic: WorldPerson[]) {
@@ -135,7 +129,7 @@ function pass(p: Stroke, home: ManateePool, vehicles: readonly WorldPerson[], pa
     const nx = radial ? rx / radial : 1, nz = radial ? rz / radial : 0
     const along = (p.x - x) * nx + (p.z - z) * nz
     const across = (p.z - z) * nx - (p.x - x) * nz
-    const move = weight * pressure * excess(along + keep - across * across / (2 * keep))
+    const move = weight * pressure * bowAround(along, across, keep)
     p.x -= move * nx
     p.z -= move * nz
   }

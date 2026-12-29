@@ -8,6 +8,7 @@ import { asLaid, laidOnce, madeGround, settled, skirtLeft } from '../madeGround'
 import { hash2 } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from '../roadConstants'
+import { onGraniteShelf } from '../alpineGeo/shelfKeepOut'
 import type { HeightSampler } from '../sampler'
 import type { TerrainOutcropping } from '../TerrainOutcroppings'
 import { seatKnob } from './meadow'
@@ -49,7 +50,7 @@ export function composeBands(now: HeightSampler, anchors: TerrainOutcropping[]):
 export function planBands(now: HeightSampler, anchors: TerrainOutcropping[]): BandPlan {
   const laid = asLaid(anchors) as TerrainOutcropping[]
   const plan = laidOnce(now, `cliffs ${laid.length}`, () => layBands(madeGround(now), laid))
-  const cliffs = settled(now, plan.standing, ROAD_FLAT_HALF + 6, skirtLeft)
+  const cliffs = settled(now, 'cliffs', plan.standing, ROAD_FLAT_HALF + 6, skirtLeft)
   // In place: `asLaid` knows this list.
   for (let i = 0; i < cliffs.length; i++) cliffs[i] = { ...cliffs[i] }
   return { standing: cliffs, planned: plan.planned }
@@ -143,6 +144,8 @@ function layBands(sampler: HeightSampler, anchors: TerrainOutcropping[]): BandPl
   const lakes = freshwaterLakesOf(data)
   const origin = frame.pad
   function clear(x: number, z: number, r: number): boolean {
+    // Granite shelves and their approaches stay open (#820).
+    if (onGraniteShelf(data, x, z, r)) return false
     // Beyond the painted shoulder roadDist may already read its sentinel.
     // Test the actual centreline, including its other image near a tile edge.
     for (const road of data.roads) {

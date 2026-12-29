@@ -131,6 +131,38 @@ const coats = (scene: THREE.Scene) => {
 }
 
 describe('travelling swimmers', () => {
+  it('lets the spinner close and open its left fin smoothly when picking up and dropping seaweed', () => {
+    const { family, scene, camera } = mount(373048, [lagoon])
+    try {
+      const { dolphins, sea } = family.plan()
+      const passes = dolphins.events.filter(e => e.kind === 'pass')
+      expect(passes.length).toBeGreaterThan(0)
+      let room = 0
+      setDayClock(() => room)
+      const pose = newSwimPose()
+      for (const pass of passes) {
+        for (const [member, edge] of [[pass.member, pass.start], [pass.turns, pass.start + pass.duration]]) {
+          podPose(dolphins, sea, member, edge, pose)
+          camera.position.set(pose.x, pose.y + 1, pose.z + 3)
+          const root = scene.getObjectByName('Spinner dolphin ' + member)!
+          const fin = root.getObjectsByProperty('name', 'fin').find(j => j.position.z < 0)!
+          const at = (offset: number) => {
+            room = edge + offset
+            family.update(room)
+            expect(root.visible).toBe(true)
+            return fin.quaternion.clone()
+          }
+          // A snap survives subdivision. Even a fast stroke should share
+          // its turn across the frame instead of spending it in the middle 1/32.
+          const half = 1 / 120
+          const first = at(-half), before = at(-half / 32), after = at(half / 32), last = at(half)
+          const turn = first.angleTo(before) + before.angleTo(after) + after.angleTo(last)
+          expect(before.angleTo(after)).toBeLessThan(turn / 4 + 1e-5)
+        }
+      }
+    } finally { family.dispose() }
+  })
+
   it.each([8526, 4242])('keeps the whole circuit over water and rests clear of the bed in world %i', seed => {
     const { data, sea } = worldFor('archipelago', seed)
     const plan = planTropicSea(data, sea)
@@ -321,8 +353,8 @@ describe('the family in a game', () => {
     const { scene, systems, family } = mount(8526, parts)
     try {
       for (const system of systems) await system.warmCpuDuringBatch?.(async () => {})
-      // The octopus has a modelled pupil until the far level. Its skin
-      // dapples come from the vertices at every distance.
+      // The octopus has a modelled pupil until the far level. The pupil
+      // keeps its own patch even while the surrounding skin blushes.
       const coat = (name: string) => {
         const level = name === 'Day octopus' ? 'far' : 'middle'
         return scene.getObjectByName(name + ' 0, ' + level + ' coat') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardNodeMaterial>

@@ -6,7 +6,7 @@
  *    icosahedral geodesic domes, sleek futuristic guard railings, plinth skirts, and lush
  *    procedural biosphere interior gardens with ferns, succulents, and glowing blossoms),
  *  - a single merged opaque `BufferGeometry` (`buildMergedSolidBuffer`) with vertex colours and
- *    packed `aSurface` PBR/emissive attributes so each grand station draws all solid architecture
+ *    a packed `aPaint` (SPACE_BASE_PARTS) so each grand station draws all solid architecture
  *    and biosphere flora in 1 opaque draw call,
  *  - `biosphereDomes` anchors for swirling interior atmosphere mist and animated fluttering butterflies,
  *  - Rapier static trimesh collider descriptors covering every drivable surface, safety curb,
@@ -18,12 +18,13 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { drain, type SliceStep } from '../../core/sliced'
 import { RouteGuards } from './routeJoins'
 import { guardChains, type GuardChain } from './guardChains'
-import { ribbonEdges, ribbonNormals } from './roadRibbon'
+import { columnEvery, ribbonEdges, ribbonNormals } from './roadRibbon'
 import { deckSideCount, resolveRoads, roomRoofFlank, type ResolvedRoad } from './roadLanding'
 import { fuseDecks, type FusedDeck } from './deckFuse'
 import { avenueNormalSampler, terrainAvenueSurface } from './avenueSurface'
 import { SupportClearance } from './supportClearance'
 import { emitShard } from './shardMesh'
+import { VOLCANIC_GLASS_BODY, VOLCANIC_GLASS_SURFACE } from './volcanicGlass'
 import {
   RAMP_APPROACH,
   LEVIATHAN_MIN_CEILING,
@@ -57,6 +58,8 @@ export interface RoleMeshData {
   readonly normals: Float32Array
   readonly indices: Uint32Array
   readonly avenueRanges?: ReadonlyArray<{ start: number; end: number }>
+  /** Vertices of volcanic glass (volcanicGlass.ts), start to end. */
+  readonly glassRanges?: ReadonlyArray<{ start: number; end: number }>
 }
 
 export { anchorRampPointsToTerrain } from './rampGrounding'
@@ -66,8 +69,16 @@ interface TriangleMeshData {
   readonly indices: Uint32Array
 }
 
+/** The top line of one welded guard rail in base-local space: x, y, z per point (#880, read-only). */
+export interface GuardRail {
+  readonly points: Float32Array
+  readonly closed: boolean
+}
+
 export interface ColliderMeshData extends TriangleMeshData {
   readonly guards?: TriangleMeshData
+  /** Where each guard's top runs. Nothing is built from this; it only reports what was built. */
+  readonly rails?: readonly GuardRail[]
   /**
    * Glass of a dome a vehicle can enter (#542): a thin shell pressed from inside or outside. It is its own
    * two-sided collider because the main one fixes internal edges, which makes it one-sided: a body
@@ -137,11 +148,13 @@ class MeshCollector {
   }
   private readonly normalOverrides: Partial<Record<ArchMaterialRole, Map<number, V3>>> = {}
   private readonly avenueRanges: Partial<Record<ArchMaterialRole, Array<{ start: number; end: number }>>> = {}
+  private readonly glassRanges: Array<{ start: number; end: number }> = []
   private readonly colPos: number[] = []
   private readonly colIdx: number[] = []
   private readonly solids: [number, number][] = []
   private readonly guardPos: number[] = []
   private readonly guardIdx: number[] = []
+  private readonly rails: GuardRail[] = []
   private readonly shellPos: number[] = []
   private readonly shellIdx: number[] = []
   /** While set, colliding triangles go to the two-sided shell collider (dome glass, #542). */
@@ -234,6 +247,16 @@ class MeshCollector {
     const closed = chain[0] === chain[chain.length - 1]
     const points = closed ? chain.slice(0, -1) : chain
     const height = Math.max(...edges.map(edge => edge.height))
+    if (this.buildCollider && points.length > 1) {
+      const top = new Float32Array(points.length * 3)
+      for (let i = 0; i < points.length; i++) {
+        const p = points[i]
+        top[i * 3] = p[0]
+        top[i * 3 + 1] = p[1] + height
+        top[i * 3 + 2] = p[2]
+      }
+      this.rails.push({ points: top, closed })
+    }
     const segments = Array.from(edges, (_, i) => {
       const a = points[i], b = points[(i + 1) % points.length]
       const dx = b[0] - a[0], dz = b[2] - a[2]
@@ -435,6 +458,14 @@ class MeshCollector {
     const start = this.colIdx.length
     emit()
     if (this.colIdx.length > start) this.solids.push([start, this.colIdx.length])
+  }
+
+  /** Everything `build` adds to the trim is volcanic glass. */
+  volcanicGlass(build: () => void): void {
+    const start = this.pos.trim.length / 3
+    build()
+    const end = this.pos.trim.length / 3
+    if (end > start) this.glassRanges.push({ start, end })
   }
 
   addQuad(role: ArchMaterialRole, a: V3, b: V3, c: V3, d: V3, collide = false): void {
@@ -644,7 +675,7 @@ class MeshCollector {
       }
       for (const [vertex, normal] of this.normalOverrides[role] ?? []) nArr.set(normal, vertex * 3)
       triCount += iArr.length / 3
-      meshes[role] = { positions: pArr, normals: nArr, indices: iArr, avenueRanges: this.avenueRanges[role] }
+      meshes[role] = { positions: pArr, normals: nArr, indices: iArr, avenueRanges: this.avenueRanges[role], ...(role === 'trim' && this.glassRanges.length ? { glassRanges: this.glassRanges } : {}) }
     }
     return {
       plan,
@@ -654,6 +685,7 @@ class MeshCollector {
         vertices: new Float32Array(this.colPos),
         indices: new Uint32Array(this.colIdx),
         guards: this.guardIdx.length ? { vertices: new Float32Array(this.guardPos), indices: new Uint32Array(this.guardIdx) } : undefined,
+        rails: this.rails.length ? this.rails : undefined,
         shell: this.shellIdx.length ? { vertices: new Float32Array(this.shellPos), indices: new Uint32Array(this.shellIdx) } : undefined,
         solids: this.solids,
       },
@@ -1040,7 +1072,7 @@ function emitRamp(
 ): void {
   emitRibbon(
     m, road, r.thickness, false,
-    r.curbHeight ?? 0.35, r.supportEvery ?? 4, Boolean(r.glowRails),
+    r.curbHeight ?? 0.35, columnEvery(r, r.points.length), Boolean(r.glowRails),
     Boolean(r.guardRails), r.railHeight ?? 1.15, Boolean(r.openTip), lod, localGroundY,
   )
 }
@@ -1052,7 +1084,7 @@ function emitOverpass(
   road: ResolvedRoad,
   localGroundY?: (lx: number, lz: number) => number,
 ): void {
-  const step = o.pylons && o.pylons > 0 ? Math.max(2, Math.floor(o.points.length / o.pylons)) : 4
+  const step = columnEvery(o, o.points.length)
   emitRibbon(
     m, road, o.thickness, Boolean(o.closed),
     0.42, step, Boolean(o.glowRails),
@@ -1067,8 +1099,7 @@ function emitSkybridge(
   road: ResolvedRoad,
   localGroundY?: (lx: number, lz: number) => number,
 ): void {
-  const steps = road.points.length - 1
-  const supportStep = s.pylons && s.pylons > 0 ? Math.max(2, Math.floor(steps / (s.pylons + 1))) : 0
+  const supportStep = columnEvery(s, road.points.length)
   emitRibbon(
     m, road, s.thickness, false,
     0.42, supportStep, s.glowRails ?? true,
@@ -2289,12 +2320,13 @@ function* emitBasePrimitives(
       case 'girih-rosette': emitGirihRosette(m, prim, lod); break
       case 'oasis-pool': emitOasisPool(m, prim, lod); break
       case 'sail': emitSail(m, prim, lod, footingBottomY(prim.x, prim.z, -6, localGroundY)); break
-      case 'shard': emitShard(m, prim, lod, localGroundY); break
+      case 'shard': m.volcanicGlass(() => emitShard(m, prim, lod, localGroundY)); break
     }
   }
 }
 
-export const SPACE_BASE_FINISH = { plain: 0, shell: 1, concrete: 2, trim: 3, asphalt: 4 } as const
+/** Above 0 is weathered (spaceBaseFinish.ts). Volcanic glass is below it: nothing settles on it. */
+export const SPACE_BASE_FINISH = { volcanicGlass: -1, plain: 0, shell: 1, concrete: 2, trim: 3, asphalt: 4 } as const
 
 const ROLE_FINISH: Partial<Record<ArchMaterialRole, number>> = {
   deck: SPACE_BASE_FINISH.concrete,
@@ -2326,9 +2358,42 @@ const MOON_SURFACE: typeof ROLE_SURFACE = {
 }
 
 /**
- * Merge all opaque architectural + botanical roles into 1 vertex-coloured `BufferGeometry`
- * with packed `aSurface` (`vec4(roughness, metalness, emissiveBoost, pulseAmount)`) and the
- * `aFinish` selector so a whole multi-structure space base draws in one opaque draw call.
+ * What a vertex can be made of: its `surface` is [roughness, metalness, emissiveBoost, pulseAmount], its `finish`
+ * one of SPACE_BASE_FINISH. A vertex says which by its place in this list, and the shader has the list
+ * (spaceBaseFinish.ts): written out in full on every vertex it was half of all the memory a base took.
+ */
+export const SPACE_BASE_PARTS: { readonly surface: readonly [number, number, number, number]; readonly finish: number }[] = []
+/** The place of a part in that list, where it is put when nothing before it was the same. */
+function partAt(surface: readonly [number, number, number, number], finish: number): number {
+  const at = SPACE_BASE_PARTS.findIndex(p => p.finish === finish && p.surface.every((v, i) => v === surface[i]))
+  return at < 0 ? SPACE_BASE_PARTS.push({ surface, finish }) - 1 : at
+}
+/** Each opaque role's own part, and the pavement laid over it: only decks and trim carry an avenue. */
+const partsOf = (table: typeof ROLE_SURFACE) => OPAQUE_ARCH_ROLES.map(role => {
+  const surface = table[role as Exclude<ArchMaterialRole, 'glass'>], own = partAt(surface, ROLE_FINISH[role] ?? SPACE_BASE_FINISH.plain)
+  return { own, paved: role === 'deck' || role === 'trim' ? partAt([0.94, 0, surface[2], surface[3]], SPACE_BASE_FINISH.asphalt) : own }
+})
+const ROLE_PARTS = partsOf(ROLE_SURFACE), MOON_PARTS = partsOf(MOON_SURFACE)
+const VOLCANIC_GLASS_PART = partAt(VOLCANIC_GLASS_SURFACE, SPACE_BASE_FINISH.volcanicGlass)
+
+/** Normals to within half a degree, in four bytes instead of twelve. */
+function packedNormals(normals: Float32Array, out = new Int8Array(normals.length / 3 * 4), at = 0): Int8Array {
+  for (let i = 0, k = at * 4; i < normals.length; i += 3, k += 4) {
+    out[k] = Math.round(normals[i] * 127)
+    out[k + 1] = Math.round(normals[i + 1] * 127)
+    out[k + 2] = Math.round(normals[i + 2] * 127)
+  }
+  return out
+}
+
+/** Two bytes an index wherever they reach. */
+const packedIndex = (indices: ArrayLike<number>, vertices: number): Uint16Array | Uint32Array =>
+  vertices <= 65535 ? Uint16Array.from(indices) : Uint32Array.from(indices)
+
+/**
+ * Merge all opaque architectural + botanical roles into one `BufferGeometry` with a packed `aPaint` per vertex:
+ * the square roots of its linear colour (dark colours keep their steps small) and its place in SPACE_BASE_PARTS.
+ * So a whole multi-structure space base draws in one opaque draw call, at 20 bytes a vertex.
  */
 export function buildMergedSolidBuffer(built: BuiltSpaceBase): THREE.BufferGeometry {
   return drain(mergedSolidBufferSteps(built))
@@ -2344,47 +2409,35 @@ export function* mergedSolidBufferSteps(built: BuiltSpaceBase): Generator<SliceS
     totalIdx += d.indices.length
   }
   const positions = new Float32Array(totalVerts * 3)
-  const normals = new Float32Array(totalVerts * 3)
-  const colors = new Float32Array(totalVerts * 3)
-  const surfaces = new Float32Array(totalVerts * 4)
-  const finishes = new Float32Array(totalVerts)
-  const indices = new Uint32Array(totalIdx)
-  const tmpColor = new THREE.Color()
-  const pavementColor = new THREE.Color()
+  const normals = new Int8Array(totalVerts * 4)
+  const paint = new Uint8Array(totalVerts * 4)
+  const indices = totalVerts <= 65535 ? new Uint16Array(totalIdx) : new Uint32Array(totalIdx)
+  const color = new THREE.Color()
+  const painted = (from: number, to: number, part: number) => {
+    const r = Math.round(Math.sqrt(color.r) * 255), g = Math.round(Math.sqrt(color.g) * 255), b = Math.round(Math.sqrt(color.b) * 255)
+    for (let k = from * 4; k < to * 4; k += 4) { paint[k] = r; paint[k + 1] = g; paint[k + 2] = b; paint[k + 3] = part }
+  }
 
   let vCursor = 0
   let iCursor = 0
   const pal = built.plan.palette
-  const surface = pal.id === 'moon' ? MOON_SURFACE : ROLE_SURFACE
-  for (const role of OPAQUE_ARCH_ROLES) {
+  const parts = pal.id === 'moon' ? MOON_PARTS : ROLE_PARTS
+  for (const [r, role] of OPAQUE_ARCH_ROLES.entries()) {
     const d = built.meshes[role]
     const vCount = d.positions.length / 3
     if (vCount === 0) continue
     positions.set(d.positions, vCursor * 3)
-    normals.set(d.normals, vCursor * 3)
-    tmpColor.set(pal[role])
-    const [rough, metal, emis, pulse] = surface[role as Exclude<ArchMaterialRole, 'glass'>]
-    finishes.fill(ROLE_FINISH[role] ?? SPACE_BASE_FINISH.plain, vCursor, vCursor + vCount)
-    for (let v = 0; v < vCount; v++) {
-      const cOff = (vCursor + v) * 3
-      colors[cOff] = tmpColor.r
-      colors[cOff + 1] = tmpColor.g
-      colors[cOff + 2] = tmpColor.b
-      const sOff = (vCursor + v) * 4
-      surfaces[sOff] = rough
-      surfaces[sOff + 1] = metal
-      surfaces[sOff + 2] = emis
-      surfaces[sOff + 3] = pulse
-    }
+    packedNormals(d.normals, normals, vCursor)
+    color.set(pal[role])
+    painted(vCursor, vCursor + vCount, parts[r].own)
     for (const { start, end } of d.avenueRanges ?? []) {
       // The shoulder stays lighter than the lane. Both are rough pavement, not architectural trim.
-      pavementColor.set(role === 'deck' ? pal.deck : pal.trim).multiplyScalar(role === 'deck' ? 0.58 : 0.86)
-      for (let v = vCursor + start; v < vCursor + end; v++) {
-        pavementColor.toArray(colors, v * 3)
-        surfaces[v * 4] = 0.94
-        surfaces[v * 4 + 1] = 0.0
-        finishes[v] = SPACE_BASE_FINISH.asphalt
-      }
+      color.set(role === 'deck' ? pal.deck : pal.trim).multiplyScalar(role === 'deck' ? 0.58 : 0.86)
+      painted(vCursor + start, vCursor + end, parts[r].paved)
+    }
+    for (const { start, end } of d.glassRanges ?? []) {
+      color.set(pal[role]).multiplyScalar(VOLCANIC_GLASS_BODY)
+      painted(vCursor + start, vCursor + end, VOLCANIC_GLASS_PART)
     }
     for (let k = 0; k < d.indices.length; k++) {
       indices[iCursor + k] = d.indices[k] + vCursor
@@ -2396,10 +2449,8 @@ export function* mergedSolidBufferSteps(built: BuiltSpaceBase): Generator<SliceS
 
   const geom = new THREE.BufferGeometry()
   geom.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-  geom.setAttribute('normal', new THREE.BufferAttribute(normals, 3))
-  geom.setAttribute('color', new THREE.BufferAttribute(colors, 3))
-  geom.setAttribute('aSurface', new THREE.BufferAttribute(surfaces, 4))
-  geom.setAttribute('aFinish', new THREE.BufferAttribute(finishes, 1))
+  geom.setAttribute('normal', new THREE.BufferAttribute(normals, 4, true))
+  geom.setAttribute('aPaint', new THREE.BufferAttribute(paint, 4, true))
   geom.setIndex(new THREE.BufferAttribute(indices, 1))
   geom.computeBoundingBox()
   geom.computeBoundingSphere()
@@ -2412,8 +2463,8 @@ export function buildGlassBuffer(built: BuiltSpaceBase): THREE.BufferGeometry | 
   if (d.indices.length === 0) return null
   const geom = new THREE.BufferGeometry()
   geom.setAttribute('position', new THREE.BufferAttribute(d.positions, 3))
-  geom.setAttribute('normal', new THREE.BufferAttribute(d.normals, 3))
-  geom.setIndex(new THREE.BufferAttribute(d.indices, 1))
+  geom.setAttribute('normal', new THREE.BufferAttribute(packedNormals(d.normals), 4, true))
+  geom.setIndex(new THREE.BufferAttribute(packedIndex(d.indices, d.positions.length / 3), 1))
   geom.computeBoundingBox()
   geom.computeBoundingSphere()
   return geom

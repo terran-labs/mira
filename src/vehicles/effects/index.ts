@@ -215,6 +215,7 @@ export function lavaHullFootprint(vehicle: HullMeasurable): LavaHullFootprint {
     : box.colliderBelow > 0 ? box.colliderBelow : DEFAULT_LAVA_BELLY
   return { belly: baseReach + airReach, halfW: box.halfW, halfL: box.halfL, centerX: box.centerX, centerF: box.centerF }
 }
+const RAIL_SPARK=new T.Color(4,2.4,.8)
 const FIRE_WHITE=new T.Color(1,1,1),SOOT=new T.Color(.05,.04,.04)
 /** Shares of the wind velocity given to a new dust particle and to exhaust and energy trails. */
 export const DUST_WIND=.6,EXHAUST_WIND=.3
@@ -822,6 +823,7 @@ class VehicleEffects {
   private fireDue=0
   private emberDue=0
   private sparkDue=0
+  private railSparkDue=0
   private sootDue=0
   /** Whether the vehicle was touching lava last frame: the first touch throws a burst. */
   private inLava=false
@@ -1393,6 +1395,16 @@ class VehicleEffects {
     if(v.zorbed){this.steps=v.footfalls;this.reset();return}
     // Suppress distant emissions. Existing particles continue their bounded shader lifetime.
     if(far){this.steps=v.footfalls;return}
+    // Reuse the warm additive batch. Leave short flecks at the actual rail contact.
+    const rail=this.local&&v.railContact
+    if(rail){
+      this.railSparkDue+=dt*Math.min(55,speed*4)*rateScale
+      while(this.railSparkDue>=1){
+        this.railSparkDue--
+        velocity.set(w.noise()*3-1.5-raw.x*.13,.3+w.noise()*1.6,w.noise()*3-1.5-raw.z*.13)
+        w.redSparks.emit(rail,velocity,.09+w.noise()*.11,.06+w.noise()*.07,0,RAIL_SPARK)
+      }
+    }else this.railSparkDue=0
     this.dustTimer+=dt;this.trailTimer+=dt
     const grounded=v.wheelsGrounded>0
     const impact=this.pendingLanding||(!this.buggy&&grounded&&!this.wasGrounded?-this.lastVertical:0)

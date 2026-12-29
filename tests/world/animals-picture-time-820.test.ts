@@ -19,7 +19,7 @@ afterEach(() => { setDayClock(() => Date.now() / 1000); setWorldPeople(() => [])
 function playing(update: (seconds: number) => void, late = 0) {
   const game = { time: 100, camera: new THREE.PerspectiveCamera() }
   const terrain = Object.assign(Object.create(ProceduralTerrain.prototype), {
-    game, share: 0, animalsAt: -Infinity, followCamera: vi.fn(), volcanics: { afterCamera: vi.fn() }, caverns: { afterCamera: vi.fn() }, fauna: { update },
+    game, share: 0, animalsAt: -Infinity, followCamera: vi.fn(), volcanics: { afterCamera: vi.fn() }, caverns: { afterCamera: vi.fn() }, goatTrails: { update: vi.fn() }, fauna: { update },
   }) as ProceduralTerrain
   let left = late
   return {
@@ -101,4 +101,4 @@ it('shows two players the same animals at the same time, one at 60 pictures a se
     for (let i = 0; i < 60; i++) { now += 1 / 60; ann.again() }
     expect(places(ann)).toEqual(held)
   } finally { ann.animals.dispose(); ben.animals.dispose() }
-}, 30_000)
+})

@@ -92,8 +92,8 @@ let source: (() => readonly ScatterStamp[]) | null = null
 
 /**
  * Ground a painted tree must keep off that the terrain does not hold: the pieces the player built
- * (playerBase.ts pieceFootprint), as capsules from (x, z) to (x2, z2) of radius r. They are an
- * input to the scatter pass only and never stored on the terrain data.
+ * (playerBase.ts pieceFootprint), as capsules from (x, z) to (x2, z2) of radius r. The world keeps
+ * them (TerrainData.built) for everything else that makes room for a piece (madeGround.ts).
  */
 export interface KeepOut {
   readonly x: number; readonly z: number; readonly x2: number; readonly z2: number; readonly r: number
@@ -122,7 +122,7 @@ export function keepOffPieces(data: TerrainData, keepOut: readonly KeepOut[]): v
   const { size } = data, t = data.trees, slots = data.treeOriginalSlots
   const keep: number[] = []
   for (let i = 0, j = 0; i < t.length; i += TREE_STRIDE, j++) {
-    if (!treeStands(t, i, data.seed, (x, z, foot) => keepOut.some(k => keepOutGap(k, x, z, size) < k.r + foot + KEEP_OUT_CLEAR))) keep.push(j)
+    if (!treeStands(t, i, data.seed, (x, z, foot) => keepOut.some(k => pieceGap(k, x, z, size) < k.r + foot + KEEP_OUT_CLEAR))) keep.push(j)
   }
   if (keep.length === t.length / TREE_STRIDE) return
   const trees = new Float32Array(keep.length * TREE_STRIDE)
@@ -141,17 +141,36 @@ export function keepOffPieces(data: TerrainData, keepOut: readonly KeepOut[]): v
  */
 export function treeInsideKeepOut(data: Pick<TerrainData, 'trees' | 'size' | 'seed'>, k: KeepOut): boolean {
   const { trees, size, seed } = data
-  const inside = (x: number, z: number, foot: number) => keepOutGap(k, x, z, size) < k.r + foot + KEEP_OUT_CLEAR
+  const inside = (x: number, z: number, foot: number) => pieceGap(k, x, z, size) < k.r + foot + KEEP_OUT_CLEAR
   for (let i = 0; i < trees.length; i += TREE_STRIDE) if (treeStands(trees, i, seed, inside)) return true
+  return false
+}
+
+/**
+ * The same for a piece that is gone: true when a tree it kept off has room again. Whoever comes later has that tree, solid as it is.
+ * `now`: the pieces still standing. It may say yes for a tree something else took away, never for one that stands.
+ */
+export function treeComesBack(data: Pick<TerrainData, 'trees' | 'treePlan' | 'size' | 'seed'>, k: KeepOut, now: readonly KeepOut[]): boolean {
+  const { size, seed } = data, trees = plannedTrees(data)
+  if (trees === data.trees) return false
+  const under = (piece: KeepOut) => (x: number, z: number, foot: number) => pieceGap(piece, x, z, size) < piece.r + foot + KEEP_OUT_CLEAR
+  const stands = (x: number, z: number) => {
+    for (let i = 0; i < data.trees.length; i += TREE_STRIDE) if (data.trees[i] === x && data.trees[i + 2] === z) return true
+    return false
+  }
+  for (let i = 0; i < trees.length; i += TREE_STRIDE) {
+    if (treeStands(trees, i, seed, under(k)) && !now.some(piece => treeStands(trees, i, seed, under(piece))) && !stands(trees[i], trees[i + 2])) return true
+  }
   return false
 }
 
 /** The pass that keeps the world's own trees off built pieces. */
 export function keepOffPass(keepOut: readonly KeepOut[]): TerrainPass {
-  return { name: 'keep-off-pieces', run: data => keepOffPieces(data, keepOut) }
+  return { name: 'keep-off-pieces', run: data => { data.built = keepOut; keepOffPieces(data, keepOut) } }
 }
-/** Distance from (x, z) to a keep-out's centre line, on the wrapping world. */
-function keepOutGap(k: KeepOut, x: number, z: number, size: number): number {
+
+/** Distance from (x, z) to the centre line of the ground a player's piece covers, on the wrapping world. */
+export function pieceGap(k: KeepOut, x: number, z: number, size: number): number {
   const ax = wrapCoord(x - k.x, size), az = wrapCoord(z - k.z, size)
   const bx = wrapCoord(k.x2 - k.x, size), bz = wrapCoord(k.z2 - k.z, size)
   const len2 = bx * bx + bz * bz
@@ -284,7 +303,7 @@ export function applyScatter(data: TerrainData, stamps: readonly ScatterStamp[],
     if (lake && Math.hypot(wrapCoord(x - lake.x, size), wrapCoord(z - lake.z, size)) < lake.radius + POOL_CLEAR + trunk) return false
     for (const c of caves) if (Math.hypot(wrapCoord(x - c.x, size), wrapCoord(z - c.z, size)) < c.r) return false
     if (nearCavern(data, x, z, CAVERN_CLEAR)) return false
-    for (const k of keepOut) if (keepOutGap(k, x, z, size) < k.r + trunk + KEEP_OUT_CLEAR) return false
+    for (const k of keepOut) if (pieceGap(k, x, z, size) < k.r + trunk + KEEP_OUT_CLEAR) return false
     for (let v = 0; v + 1 < parked.length; v += 2) {
       if (Math.hypot(wrapCoord(x - parked[v], size), wrapCoord(z - parked[v + 1], size)) < VEHICLE_REACH + trunk + KEEP_OUT_CLEAR) return false
     }

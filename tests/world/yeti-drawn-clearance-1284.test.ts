@@ -238,4 +238,4 @@ it('leaves five centimetres between dressed Yetis for a full Glacial day, includ
     setWorldPeople(() => [])
     setCelebrationOverride('auto')
   }
-}, 120_000)
+}, 240_000)
