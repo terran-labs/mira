@@ -303,9 +303,9 @@ function relay({m,ground,far}: Kit, {x,z,height}: Beacon) {
   const y=ground(x,z)
   m.addCylinder('trim',x,y-5,z,4.6,3.4,7,n,true)
   for (const side of [-1,0,1]) {
-    const h=height*(side<0?.67:side>0?.81:1)
+    const h=height*(side<0 ? .67 : side>0 ? .81 : 1)
     const u=x+side*2.65
-    m.addCylinder('shell',u,y+1,z,side?.87:1.45,.52,h-5,n,true)
+    m.addCylinder('shell',u,y+1,z,side ? .87 : 1.45,.52,h-5,n,true)
     m.addCylinder('trim',u,y+h-5,z,.66,1.05,1,n)
     m.addCylinder('glow',u,y+h-4,z,.91,.58,3,n)
     m.addCylinder('shell',u,y+h-1,z,.7,.12,1.6,n)

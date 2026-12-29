@@ -54,13 +54,13 @@ export function createSpaceport(game: Pick<Game, 'camera' | 'scene' | 'world'>, 
   const c=Math.cos(site.yaw), s=Math.sin(site.yaw)
   const bounds = Array.from({ length: PERIOD }, (_, second) => {
     const a = hopperAt(second, site), b = hopperAt(second + 1, site)
-    const centre = canonical(site, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2 })
-    // The return switches to a different wrapped town image while parked.
-    if (a.parked && b.parked) Object.assign(centre,canonical(site,a))
+    const start=canonical(site,a), end=canonical(site,b)
+    const dx=wrapDelta(start.x,end.x,size), dz=wrapDelta(start.z,end.z,size)
+    const centre={x:start.x+dx/2,y:(a.y+b.y)/2,z:start.z+dz/2}
     return {
       ...centre, leg: hopperLeg(second, site).t,
       ages: [sinceCatch(second, 0), sinceCatch(second, 1)],
-      radius: a.parked && b.parked ? 9 : 9 + .5 * Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
+      radius: a.parked && b.parked ? 9 : 9 + .5 * Math.hypot(dx, a.y - b.y, dz)
         + (site.crossing && hopperLeg(second,site).a===site.town ? 22 : 0),
     }
   })
@@ -108,12 +108,12 @@ export function createSpaceport(game: Pick<Game, 'camera' | 'scene' | 'world'>, 
         port.visible ||= eye.distanceTo(sphere.center)<=reach+sphere.radius && view.intersectsSphere(sphere)
       }
       if (port.visible) {
-      const sun = daylight()
-      const metres = eye.distanceTo(port.position)
-      effects.ships(clock, ships, metres)
-      levels.show(0, metres * lodViewFactor(camera.fov), dt)
-      for (const w of watches) if (w.root.visible) w.fly(ships, sun)
-      if (watches[2].root.visible) writeArms()
+        const sun = daylight()
+        const metres = eye.distanceTo(port.position)
+        effects.ships(clock, ships, metres)
+        levels.show(0, metres * lodViewFactor(camera.fov), dt)
+        for (const w of watches) if (w.root.visible) w.fly(ships, sun)
+        if (watches[2].root.visible) writeArms()
       }
     }
 

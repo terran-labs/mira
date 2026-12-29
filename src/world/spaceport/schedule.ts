@@ -108,6 +108,9 @@ export function crossingPoint(site: FlightSite, pad: SitePoint, u: number) {
 
 export function hopperAt(clock: number, site: FlightSite) {
   const { a, b, t } = hopperLeg(clock, site)
+  // Exact pad coordinates while parked, including at the instant of
+  // touchdown. The return arc may use another image of the same town.
+  if (t<=0 || t>=28) return {...(t<=0?a:b), thrust:0, parked:t<0 || t>=28}
   const lift = smooth(t / 6), across = smooth((t - 5) / 18), land = smooth((t - 22) / 6)
   const crossing = a===site.town && site.crossing
   const point = crossing ? crossingPoint(site,b,Math.max(0,Math.min(1,(t-5)/18))) :
@@ -117,7 +120,7 @@ export function hopperAt(clock: number, site: FlightSite) {
     ...point,
     y: a.y + (height - a.y) * lift + (b.y - height) * land,
     thrust: smooth(t / 2) * smooth((28 - t) / 2) * (1 - .65 * smooth((t - 3) / 5) * smooth((25 - t) / 5)),
-    parked: t < 0 || t >= 28,
+    parked: false,
   }
 }
 
