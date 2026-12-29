@@ -153,11 +153,18 @@ export class SubsurfaceLighting extends THREE.PhysicalLightingModel {
     private readonly weight: N | null,
     private readonly tint: readonly [number, number, number],
     private readonly grazing: boolean,
-    /** Or a normal for the lights' own highlights alone, made anew for each light: each stands in a scope of its own. */
+    /** Or a normal for the lights' own highlights alone. */
     private readonly highlights?: 'needles' | (() => N),
   ) {
     super()
     this.hasPoolHeadlight = !grazing
+  }
+
+  private facet: N
+  /** Outside every light's own scope, so all of them share one tilted normal. */
+  override start(builder: THREE.NodeBuilder): void {
+    if (this.highlights && this.highlights !== 'needles') this.facet = this.highlights().toVar()
+    super.start(builder)
   }
 
   override direct(input: DirectInput, builder: THREE.NodeBuilder): void {
@@ -167,7 +174,7 @@ export class SubsurfaceLighting extends THREE.PhysicalLightingModel {
     } else if (this.highlights) {
       // The standard highlight is dropped before it reaches the shader; the shading and the sky's mirror image keep the plain normal.
       super.direct({ ...input, reflectedLight: { ...reflectedLight, directSpecular: { addAssign() {} } } }, builder)
-      const facet = this.highlights().toVar()
+      const facet = this.facet
       reflectedLight.directSpecular.addAssign(facet.dot(lightDirection).clamp().mul(lightColor)
         .mul(BRDF_GGX({ lightDirection, f0: specularColorBlended, f90: specularF90, roughness, normalView: facet } as N))
         .mul((this as N).multiScatteringCompensation))
