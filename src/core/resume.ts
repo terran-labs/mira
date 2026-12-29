@@ -134,7 +134,7 @@ export function resumesHere(saved: ResumeSnapshot | null, room: string, kind: st
 
 type ResumeGround = Pick<Terrain, 'size' | 'heightAt' | 'supportBelow'> & { data?: TerrainData }
 /** The ground at a saved position. Under a roof (#705 trial) it is the floor beneath, not the hill above. */
-const savedGround = ({ p: [x, y, z] }: ResumeSnapshot, terrain: ResumeGround): number =>
+const savedGround = ({ p: [x, y, z] }: Pick<ResumeSnapshot, 'p'>, terrain: ResumeGround): number =>
   terrain.supportBelow ? terrain.supportBelow(x, y, z) : terrain.heightAt(x, z)
 
 /**
@@ -143,7 +143,7 @@ const savedGround = ({ p: [x, y, z] }: ResumeSnapshot, terrain: ResumeGround): n
  * there (the owner's rule of 18 November 2026: the game never moves a player for where they
  * drove; see AGENTS.md). One the ground has risen over resumes on top of it (`groundRoseOver`).
  */
-export function safeResumePosition(saved: ResumeSnapshot, terrain: ResumeGround): boolean {
+export function safeResumePosition(saved: Pick<ResumeSnapshot, 'p'>, terrain: ResumeGround): boolean {
   const [x, y, z] = saved.p
   if (![x, y, z].every(Number.isFinite)) return false
   if (Math.abs(x) > terrain.size / 2 + 2 || Math.abs(z) > terrain.size / 2 + 2) return false
@@ -213,11 +213,15 @@ export class ResumeSession implements System {
   private currentRoom(): string {
     return canonicalRoom(this.options.room)
   }
-  canRestore(): boolean {
+  /** Read the same pose as the restore, including the current position of a drifting slab. */
+  pendingResume() {
     const o = this.options
     const saved = o.saved
-    return !this.settled && resumesHere(saved, this.currentRoom(), o.player.kind) && safeResumePosition({ ...saved, ...resumePose(saved, o.terrain) }, o.terrain)
+    if (this.settled || !resumesHere(saved, this.currentRoom(), o.player.kind)) return
+    const at = resumePose(saved, o.terrain)
+    if (safeResumePosition(at, o.terrain)) return at
   }
+  canRestore(): boolean { return !!this.pendingResume() }
   private snapshotInitialWorld(): void {
     const o = this.options
     // Keep non-default world choices applied before listeners saw the room or link.
@@ -253,12 +257,11 @@ export class ResumeSession implements System {
     const o = this.options
     if (this.settled) return this.restored
     if ((!offline && o.network && !o.network.connected) || o.terrain.ready === false) return false
-    const restore = this.canRestore()
+    const at = this.pendingResume()
     this.settled = true
     this.snapshotInitialWorld()
     const s = o.saved
-    if (s && restore) {
-      const at = resumePose(s, o.terrain)
+    if (s && at) {
       const q = new Quaternion(...at.q).normalize()
       const heading = headingOf(q)
       // Its ice slab first (#1019): what now stands on the saved spot is not where that slab has drifted to.
