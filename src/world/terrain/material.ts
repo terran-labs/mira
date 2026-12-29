@@ -4662,7 +4662,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             soilCol.assign(alpinePlantSoil(at.y, mix(at.y, water.y, water.x).toVar(), mix(summit, zTop, zOn).toVar(), float(0), float(0), big, mid, grit,
               smoothstep(0.08, 0.83, sunDir.y).mul(sunDaylight).toVar())
               // The land's grain is a photograph. Two fields of noise stand in for it here, with no texture read.
-              .mul(float(1).add(fastNoise3(at.mul(5.3)).mul(0.5)).add(grit.mul(0.55)).max(0.3)))
+              .mul(float(1).add(mx_noise_float(at.mul(5.3)).mul(0.5)).add(grit.mul(0.55)).max(0.3)))
           } else soilCol.assign(mix(pal.groundDark, pal.groundLight, smoothstep(-1.1, 1.1, huge.mul(0.9).add(big.mul(0.45)).add(mid.mul(0.25)))))
           groundInit.assign(soilCol)
         })
