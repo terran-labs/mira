@@ -438,6 +438,8 @@ export interface Terrain {
   readonly ready?: boolean
   /** Resolves when the current staged rebuild (if any) has finished. */
   whenReady?(): Promise<void>
+  /** What an entry's first step would build at once, a piece at a time ahead of it (ProceduralTerrain). */
+  aheadSteps?(eye: { x: number; z: number }, vehicle: { x: number; z: number }): Generator<SliceStep, void>
   /**
    * Road centrelines of the current world, identical on every client. The arrays are
    * replaced on regeneration, so read them again in an `onRegenerate` listener.

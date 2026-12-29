@@ -1319,6 +1319,14 @@ export class Caverns implements System {
   }
 
   /**
+   * The caves still to build, a piece at a time, before an entry needs them (ProceduralTerrain.aheadSteps).
+   * Those the worker is still at work on are left to the entry.
+   */
+  *aheadSteps(): Generator<SliceStep, void> {
+    while (!this.buildPendingFar(0) && !this.onlyWaiting()) yield
+  }
+
+  /**
    * Go on with the caves still to build for about `budgetMs`. True once every cave stands. With a
    * limit it leaves those the worker is still at work on; without one it builds them here.
    */

@@ -1731,7 +1731,10 @@ export class ProceduralTerrain implements Terrain {
   private syncLeads(frozen: boolean): void {
     if (this.leads.sync(this.data, this.version, frozen)) drain(this.handOverLeads())
   }
-  /** The leads just planned, handed on. In pieces for the first world (#866). */
+  /**
+   * The leads just planned, handed on. In pieces for the first world (#866), where nothing plans anew
+   * meanwhile. Whoever runs these steps later must check between them that the plan is still the current one.
+   */
   private *handOverLeads(): Generator<SliceStep, void> {
     const publish = yield* this.leadSteps(this.data, this.leads)
     publish()
@@ -2125,6 +2128,37 @@ export class ProceduralTerrain implements Terrain {
    */
   private warmUpComing(): boolean {
     return this.staged || this.building !== 0 || (this.game as { coveredIdle?: boolean }).coveredIdle === true
+  }
+
+  /**
+   * What the first step of a world nobody has entered would build in one frame, a piece at a time,
+   * for a lobby with nothing to do (#866). `eye` is where the camera will first look from and
+   * `vehicle` where the player stands. Whatever is not finished when it is closed is built by the
+   * entry as before, and it ends by itself once another world is asked for: that one's rebuild
+   * clears what was made here like anything else of the old world.
+   */
+  *aheadSteps(eye: { x: number; z: number }, vehicle: { x: number; z: number }): Generator<SliceStep, void> {
+    const version = this.version
+    const parts = [
+      () => this.cover.aheadSteps(eye.x, eye.z),
+      () => this.benthic.aheadSteps(),
+      () => this.seabed.aheadSteps(),
+      () => this.spaceBases.aheadSteps(vehicle.x, vehicle.z),
+      () => this.monument.aheadSteps(),
+      () => this.mapAheadSteps(),
+      // Last: an entry builds these in pieces already.
+      () => this.caverns.aheadSteps(),
+    ]
+    for (const part of parts) {
+      const job = part()
+      try {
+        for (;;) {
+          if (this.disposed || this.version !== version || !this.ready) return
+          if (job.next().done) break
+          yield
+        }
+      } finally { job.return() }
+    }
   }
 
   /** Resolves when the world in the parameters is fully built (now, if it already is). */
@@ -3552,6 +3586,15 @@ export class ProceduralTerrain implements Terrain {
   /** The version whose ground the maps still show, while a reshape is under way; -1 when they are up to date. */
   private mapHold = -1
   private get mapVersion(): number { return this.mapHold < 0 ? this.version : this.mapHold }
+
+  /** The map's first picture, before anybody asks for it. A reader who could not wait has made it already. */
+  private *mapAheadSteps(): Generator<SliceStep, void> {
+    const key = this.mapPictureKey()
+    if (this.mapGrid) return
+    const { water } = this.picture!
+    const grid = yield* mapColourSteps(this.data, this.sampler, water, this.waterRivers(water.sea))
+    if (key === this.mapPictureKey()) this.mapGrid ??= grid
+  }
   private mapColourKeyVer = -1
   private mapColourKeySea = Number.NaN
   private mapColourKeyKind = -1
