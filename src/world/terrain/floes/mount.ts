@@ -275,6 +275,9 @@ export function mountFloes(game: Game, hooks: FloeGameHooks, start?: FloeStart):
     // veil of a change of graphics level, shown or not. Any other world has no slab and prepares nothing (#1113).
     precompileMeshes: prepare,
     precompileQualityMeshes: prepare,
+    // One slab for the first covered draw: all share its shader, which is long to build. Asked for with the rest of the world
+    // it was ready 0.25 s after all else (#1477). The entry leaves it out here when every floe is far.
+    precompileLongestMeshes: () => hooks.leads()?.count ? [...floes.precompileMeshes()].slice(0, 1) : [],
     farGroups: () => hooks.leads()?.count ? [far] : [],
     fixedUpdate: (dt: number) => { if (!game.isPaused) floes.fixedUpdate(dt) },
     renderUpdate: () => { floes.update() },

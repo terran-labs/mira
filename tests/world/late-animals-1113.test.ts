@@ -258,6 +258,7 @@ describe('floating ice', () => {
     const { system, slabs, veils } = mounted()
     expect([...system.precompileMeshes!()]).toEqual([])
     expect([...system.precompileQualityMeshes!()]).toEqual([])
+    expect([...system.precompileLongestMeshes!()]).toEqual([])
     system.renderUpdate!(0, 0)
     expect(slabs()).toEqual([])
     expect(veils).toEqual([])
@@ -270,6 +271,10 @@ describe('floating ice', () => {
     freeze()
     expect([...system.precompileMeshes!()]).toEqual(slabs())
     expect(slabs().length).toBeGreaterThan(5)
+    // One of them starts the shader all others wear, with the first covered draw (#1477).
+    const first = [...system.precompileLongestMeshes!()]
+    expect(first).toHaveLength(1)
+    expect(new Set([...first, ...slabs()].map(mesh => mesh.material)).size).toBe(1)
     const before = shaped.times
     for (let i = 0; i < 5; i++) system.renderUpdate!(0, 0)
     expect(shaped.times, 'a frame works out the shapes again').toBe(before)
