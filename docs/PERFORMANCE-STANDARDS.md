@@ -1074,6 +1074,8 @@ at a time with a frame of the lobby between pieces (`src/world/terrain/firstWorl
 asked to enter. A new part of the world gives the build a pause (`yield`) before any work that would hold
 the lobby still, and every other caller runs the same steps at once. A tap on another world drops the
 build and makes the tapped world the first one. A plain first visit builds the public world it enters.
+A fresh automatic Rift entry also uses the terrain worker, which picks a canyon and room for the
+other drivers while generating the ground (#1097). A saved pose still uses the usual reload path.
 
 Cold entry overlaps tread hull preparation with fleet prefetch and staging, then joins that work before it needs the vehicle draw (#151, 12 December 2026).
 

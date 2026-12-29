@@ -3,6 +3,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { params, worldSeed } from '../../shared/params'
 import type { Game, System } from '../../src/core/Game'
 import { startupTiming } from '../../src/core/diagnostics'
+import { freshLanding } from '../../src/core/entryWorld'
 import { emptyInput } from '../../src/core/Input'
 import { createWorld, initPhysics } from '../../src/core/physics'
 import type { SliceStep } from '../../src/core/sliced'
@@ -171,6 +172,24 @@ describe('an entry before the first world is ready', () => {
     expect(await world).toMatchObject({ planet: 'volcanic', seed: 4711, groundFor: undefined })
     expect(startupTiming.initialTerrainReadyMs).toBeUndefined()
     expect(startupTiming.initialTerrainWaitStartMs).toBeUndefined()
+  })
+
+  it.each([
+    ['ares', 'seed=5&autoplay=1', false, true],
+    ['ares', 'autoplay=1', true, false],
+    ['ares', 'room=crew&autoplay=1', false, false],
+    ['ares', 'world=ares.5&autoplay=1', false, false],
+    ['archipelago', 'seed=5&autoplay=1', false, false],
+  ] as const)('automatic entry on %s with %s and saved pose %s asks for a canyon only when needed', async (planet, link, saved, canyon) => {
+    vi.stubGlobal('Worker', FakeWorker)
+    applyPlanet(planet, 5, { nameSeed: 9, source: 'preset' })
+    const first = new FirstWorld(true, freshLanding(new URLSearchParams(link), saved))
+    const world = first.build({} as Game, builder().steps)
+    if (canyon) {
+      expect(latest()?.posted[0]).toMatchObject({ seed: 5, arrivalSea: expect.any(Number) })
+      latest().answer()
+    } else expect(FakeWorker.made).toHaveLength(0)
+    expect((await world).groundFor).toBe(canyon ? 5 : undefined)
   })
 
   it('a page that starts play by itself makes the world it is set to, and leaves the worker to later ones', async () => {

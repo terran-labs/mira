@@ -111,7 +111,7 @@ import { createEnvironment } from './world/Environment'
 import { PostChain } from './fx/post/PostChain'
 import { type createTerrain, terrainSteps } from './world'
 import { FirstWorld } from './world/terrain/firstWorld'
-import { EntryWorld } from './core/entryWorld'
+import { EntryWorld, freshLanding } from './core/entryWorld'
 import { FirstVisit } from './core/firstVisit'
 import * as planets from './world/planets'
 import { WaterEffects } from './world/water/WaterEffects'
@@ -280,7 +280,8 @@ async function main(): Promise<void> {
   // physics start, and build the rest behind the lobby a piece at a time (#866).
   // A reload into a saved world and ?autoplay=1 enter as soon as they can: nobody uses the lobby.
   const straightIn = Boolean(saved || recoveredRoom || query.has('autoplay'))
-  const firstWorld = new FirstWorld(straightIn && !localView && !query.has('forge'))
+  const freshStart = !linkStart.asks && freshLanding(query, Boolean(saved))
+  const firstWorld = new FirstWorld(straightIn && !localView && !query.has('forge'), freshStart)
   if (firstWorld.standstill) bootLoading?.keep(firstWorld.standstill)
   // Keep the original entry/resume URL until all startup consumers have read it.
   // Record an invite/room-link arrival before LobbyAddress cleans ?room=lobby from the bar (#252).

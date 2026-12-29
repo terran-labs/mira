@@ -23,19 +23,23 @@ interface EntryPage {
   firstVisit?: FirstVisit
 }
 
+/** An invite, a world code and a saved game each have their own destination.
+ * Public invites name only the planet. A vehicle reload from the lobby adds autoplay. */
+export function freshLanding(query: URLSearchParams, saved: boolean): boolean {
+  return !saved && !query.has('room') && !query.has('world') && !query.has('forge')
+    && !(query.has('planet') && !query.has('seed') && !query.has('autoplay'))
+}
+
 export class EntryWorld {
   /** Until the first entry, on a plain first visit. */
   firstVisit?: FirstVisit
 
   constructor(private readonly page: EntryPage) { this.firstVisit = page.firstVisit }
 
-  /** Ordinary lobby entries include named rooms and occupied public rooms. An invite keeps its
-   * destination. Public invites name only the planet, as distinct from a new seeded world or
-   * the lobby's automatic reload after choosing a vehicle. */
+  /** Ordinary lobby entries include named rooms and occupied public rooms. */
   freshLanding(): boolean {
     const { query, saved, shell } = this.page
-    return !saved && !shell.enteringSavedWorld && !query.has('room') && !query.has('world') && !query.has('forge')
-      && !(query.has('planet') && !query.has('seed') && !query.has('autoplay'))
+    return !shell.enteringSavedWorld && freshLanding(query, saved)
   }
 
   /** The room an entry made now asks for. */
