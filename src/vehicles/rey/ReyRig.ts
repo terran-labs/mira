@@ -257,7 +257,8 @@ export class ReyRig {
     this.turn = lerp(this.turn, -right * .76 * interest, follow)
     this.nod = lerp(this.nod, up * .75 * interest, follow)
     const check = this.check
-    const hang = free && !p.waving && Number.isFinite(p.boardBlend + p.speed) ? (1 - p.boardBlend) * (1 - smoothstep(p.speed, 0, 2)) : 0
+    const hang = free && !p.busy && !p.waving && Number.isFinite(p.boardBlend + p.speed)
+      ? (1 - p.boardBlend) * (1 - smoothstep(p.speed, 0, 2)) : 0
     this.leftArm.wrist.rotation.set(.15 * check - .12 * hang, -.46 * check + .16 * hang, -.18 * check)
     this.rightArm.wrist.rotation.set(-.12 * hang, -.16 * hang, 0)
     if (!free) return

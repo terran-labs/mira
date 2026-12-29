@@ -435,7 +435,7 @@ export class ReyDrape {
    * just the end point. The tip continues to move when the hips stop. */
   private tailChain(p: ReyPoseInput, speed: number, flick: number): number {
     const run = smoothstep(speed, 1, 10)
-    const arch = .63 * run + .29 * this.arc.value + .65 * this.tailRise
+    const arch = .63 * run + (.45 - .17 * run) * this.arc.value + .65 * this.tailRise
     this.spine[0].set(0, -.043, .115)
     for (let i = 1; i <= LINKS; i++) {
       const t = (i - .5) / LINKS
@@ -470,9 +470,9 @@ export class ReyDrape {
       // Tangent from the yoke over the thickest part of the tail, in
       // torso space. Reserve space for the deepest inward linen pleat.
       const v = this.point.copy(joint).applyMatrix4(this.local)
-      if (Math.abs(v.x) < .42 && v.distanceToSquared(this.cross.set(0, .37, .245)) < 1.04) {
-        clearance = Math.max(clearance, Math.atan2(v.z - .245, .37 - v.y) + .11)
-      }
+      const reach = v.distanceToSquared(this.cross.set(0, .37, .245))
+      const under = (1 - smoothstep(Math.abs(v.x), .36, .5)) * (1 - smoothstep(reach, .96, 1.22))
+      clearance = Math.max(clearance, under * (Math.atan2(v.z - .245, .37 - v.y) + .11))
     }
     return clearance
   }

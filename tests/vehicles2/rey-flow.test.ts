@@ -86,6 +86,40 @@ it('keeps the tail above rising snow and both surfaces bounded through spikes, j
   }
 })
 
+it('keeps the loose linen off the elbows and tail while accelerating into a turn', () => {
+  const { rig, position, tail, mesh } = fixture()
+  const index = mesh.geometry.index!
+  const triangle = new T.Triangle(), nearest = new T.Vector3(), sample = new T.Vector3()
+  const centers = Array.from({ length: 11 }, () => new T.Vector3())
+  const elbows = [new T.Vector3(), new T.Vector3()]
+  let gap = Infinity
+  for (let frame = 0; frame < 90; frame++) {
+    const speed = reyRunSpeed.value * Math.sin(Math.PI * frame / 90)
+    rig.object.position.z -= speed * idle.dt
+    rig.update({ ...idle, speed, forwardSpeed: speed, steer: Math.sin(frame * .09) })
+    centers.forEach((center, ring) => {
+      center.set(0, 0, 0)
+      for (let j = 0; j < 10; j++) center.add(sample.fromBufferAttribute(position, tail + 10 * ring + j))
+      center.multiplyScalar(.1)
+    })
+    rig.object.worldToLocal(rig.leftArm.elbow.getWorldPosition(elbows[0]))
+    rig.object.worldToLocal(rig.rightArm.elbow.getWorldPosition(elbows[1]))
+    for (let i = 0; index.getX(i) < tail; i += 3) {
+      triangle.a.fromBufferAttribute(position, index.getX(i))
+      triangle.b.fromBufferAttribute(position, index.getX(i + 1))
+      triangle.c.fromBufferAttribute(position, index.getX(i + 2))
+      for (const elbow of elbows) {
+        gap = Math.min(gap, triangle.closestPointToPoint(elbow, nearest).distanceTo(elbow) - .044)
+      }
+      for (let j = 0; j < centers.length; j++) {
+        const r = .065 * (1 - j / centers.length) ** 1.18
+        gap = Math.min(gap, triangle.closestPointToPoint(centers[j], nearest).distanceTo(centers[j]) - r)
+      }
+    }
+  }
+  expect(gap).toBeGreaterThan(0)
+})
+
 it('keeps the loaded edge still while rolling through a walking plant', () => {
   const { rig } = fixture()
   const ankle = rig.leftLeg.ankle
