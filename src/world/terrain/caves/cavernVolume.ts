@@ -129,10 +129,19 @@ const UNDERLAP = 0.08
  */
 export const MAGMA_LIGHT = 0.6
 /**
- * The pool's light fades from the first to the second number of pool radii from its middle. The nearest wall
- * of a chamber stands about 2.5 of them away, the far wall 8, which with the upper vault stays dark (#724).
+ * The pool's own light fades from the first to the second number of pool radii from its middle. The nearest wall
+ * of a chamber stands about 2.5 of them away, the far wall 8.
  */
 export const MAGMA_LIGHT_REACH = [3, 6.5] as const
+/**
+ * Past that a weaker light goes on to all rock that sees the pool, so the far wall is dim and warm. It fades from
+ * the first to the second number of pool radii above the lava: the upper vault stays dark (#724).
+ */
+export const MAGMA_LIGHT_HEIGHT = [1.2, 3.5] as const
+/** The pool looks round itself in this many directions, and in this many steps from just below level to straight up. */
+const POOL_TURNS = 96, POOL_RISES = 28, POOL_LOWEST = -0.26
+/** Metres the pool looks out to. A chamber's far wall stands about 40 m away. */
+const POOL_SIGHT = 80
 
 /**
  * Exact local `#428` cavity AO (`cavity.ts`) over a cavern's uncarved hill patch using a 2D prefix
@@ -524,20 +533,40 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
     return samplePatch(g, poolGround, cell, half, x, z, true)
   }
   const poolLocal = pool ? toLocal(c, pool.x, pool.z, { s: 0, t: 0 }) : null
-  /**
-   * How much of the magma pool a corner of the rock sees, 0 to 1: a walk through the sampled field
-   * from a metre off the rock to a metre over the lava. Behind a pillar or round a corner it is 0.
-   */
-  const poolSeen = (gx: number, gy: number, gz: number): number => {
-    const px = (poolLocal!.s - s0) / voxel, py = (pool!.surface + 1 - y0) / voxel, pz = (poolLocal!.t - t0) / voxel
-    const x = gx - grad.x / voxel, y = gy - grad.y / voxel, z = gz - grad.z / voxel
-    const n = Math.max(2, Math.ceil(Math.hypot(px - x, py - y, pz - z) * voxel))
-    let seen = 1
-    for (let i = 0; i < n && seen > 0; i++) {
-      const q = i / n
-      seen = Math.min(seen, smoothstep(0.5, -0.5, sampleField(field, nx, ny, nx - 1.001, ny - 1.001, nz - 1.001, nx, nx * ny, x + (px - x) * q, y + (py - y) * q, z + (pz - z) * q)))
+  /** The magma pool's view of its chamber: the metres to the rock in each direction from a metre over the lava. Built once, when the first corner asks. */
+  let poolView: Float32Array | null = null
+  let poolX = 0, poolY = 0, poolZ = 0
+  const lookFromPool = (): Float32Array => {
+    // Only now: the box the grid begins at is not known before the first stage.
+    poolX = (poolLocal!.s - s0) / voxel; poolY = (pool!.surface + 1 - y0) / voxel; poolZ = (poolLocal!.t - t0) / voxel
+    const view = new Float32Array(POOL_TURNS * (POOL_RISES + 1))
+    for (let r = 0, i = 0; r <= POOL_RISES; r++) {
+      const rise = POOL_LOWEST + (Math.PI / 2 - POOL_LOWEST) * r / POOL_RISES, up = Math.sin(rise) / voxel, out = Math.cos(rise) / voxel
+      for (let a = 0; a < POOL_TURNS; a++, i++) {
+        const turn = 2 * Math.PI * a / POOL_TURNS, dx = out * Math.cos(turn), dz = out * Math.sin(turn)
+        // The field is about the metres of air to the nearest rock, so in the open a step may be nearly that long.
+        let d = 1, step = 1, before = -1
+        view[i] = POOL_SIGHT
+        while (d < POOL_SIGHT) {
+          const rock = sampleField(field, nx, ny, nx - 1.001, ny - 1.001, nz - 1.001, nx, nx * ny, poolX + dx * d, poolY + up * d, poolZ + dz * d)
+          if (rock >= 0) { view[i] = d - step * rock / (rock - before); break }
+          before = rock; step = Math.max(0.8, -0.9 * rock); d += step
+        }
+      }
     }
-    return seen
+    return view
+  }
+  /** How much of the magma pool a corner of the rock sees, 0 to 1. Behind a pillar or round a corner it is 0. */
+  const poolSeen = (gx: number, gy: number, gz: number): number => {
+    const view = poolView ??= lookFromPool()
+    // From a metre off the rock.
+    const dx = (gx - poolX) * voxel - grad.x, dy = (gy - poolY) * voxel - grad.y, dz = (gz - poolZ) * voxel - grad.z
+    const flat = Math.sqrt(dx * dx + dz * dz)
+    const turn = (Math.atan2(dz, dx) / (2 * Math.PI) + 1) * POOL_TURNS
+    const rise = Math.min(POOL_RISES - 1e-3, Math.max(0, (Math.atan2(dy, flat) - POOL_LOWEST) / (Math.PI / 2 - POOL_LOWEST) * POOL_RISES))
+    const a = turn | 0, r = rise | 0, u = turn - a, v = rise - r, a0 = a % POOL_TURNS, a1 = (a + 1) % POOL_TURNS, low = r * POOL_TURNS, high = low + POOL_TURNS
+    const clear = (view[low + a0] * (1 - u) + view[low + a1] * u) * (1 - v) + (view[high + a0] * (1 - u) + view[high + a1] * u) * v
+    return smoothstep(3, 1, Math.sqrt(flat * flat + dy * dy) - clear)
   }
   /**
    * The rock's relief round a corner: the mean of the field 1.8 m to four sides along the wall, in metres.
@@ -854,8 +883,8 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
               // and only faintly elsewhere, and the pool lights the walls and the vault that face it (#1028).
               // Nothing glows evenly across a chamber, and a chamber with no pool has no light on its walls at all.
               const mp = c.magmaPool
-              const poolLight = mp ? 1 - smoothstep(mp.radius * 0.7, mp.radius + 7, Math.hypot(world.x - mp.x, world.z - mp.z)) : 0
               if (onFloor) {
+                const poolLight = mp ? 1 - smoothstep(mp.radius * 0.7, mp.radius + 7, Math.hypot(world.x - mp.x, world.z - mp.z)) : 0
                 const n1 = 1 - Math.abs(noise3(s * 0.21, 0.4, t * 0.21, c.seed + 7051))
                 const n2 = 1 - Math.abs(noise3(s * 0.48 + 7, 1.3, t * 0.48 - 5, c.seed + 7059))
                 const crack = Math.pow(Math.max(0, n1), 7) * 1.05 + Math.pow(Math.max(0, n2), 9) * 0.55
@@ -866,19 +895,23 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
                 vGlow[v] = Math.min(1.25, volcanicGlow * depthFactor * (crack * (mp ? 0.05 + 0.95 * poolLight : 0.05) + hearth))
               } else if (mp) {
                 const dx = world.x - mp.x, dy = y - mp.surface, dz = world.z - mp.z
-                const d = Math.hypot(dx, dy, dz), r2 = mp.radius * mp.radius
+                const d = Math.sqrt(dx * dx + dy * dy + dz * dz), r2 = mp.radius * mp.radius
                 const facing = -(dx * nX + dy * nY + dz * nZ) / Math.max(0.5, d)
-                if (facing > 0 && d < mp.radius * MAGMA_LIGHT_REACH[1]) {
-                  // A lying disc shines up more than sideways, and weaker with the square of the distance.
-                  let light = facing * (0.5 + 0.5 * Math.max(0, dy) / Math.max(0.5, d)) * r2 / (r2 + d * d)
-                    * smoothstep(mp.radius * MAGMA_LIGHT_REACH[1], mp.radius * MAGMA_LIGHT_REACH[0], d)
-                  if (light > 0.002) {
-                    light *= poolSeen(gx, gy, gz)
+                if (facing > 0) {
+                  // A lying disc shines up more than sideways, and weaker with the square of the distance. From
+                  // 3 radii on the light that crosses the chamber falls with the distance alone.
+                  const square = r2 / (r2 + d * d)
+                  let light = facing * (0.5 + 0.5 * Math.max(0, dy) / Math.max(0.5, d)) * Math.max(
+                    square * smoothstep(mp.radius * MAGMA_LIGHT_REACH[1], mp.radius * MAGMA_LIGHT_REACH[0], d),
+                    Math.max(square, Math.sqrt(square * 0.1)) * smoothstep(mp.radius * MAGMA_LIGHT_HEIGHT[1], mp.radius * MAGMA_LIGHT_HEIGHT[0], dy))
+                  if (light > 0.002 && (light *= poolSeen(gx, gy, gz)) > 0) {
                     // Hollows stay darker and ridges catch more, with patches of 2 to 4 m over both. Nothing
-                    // narrower: there is one value per metre of rock. The rock's grain is the shader's.
-                    light *= Math.min(1.5, Math.max(0.15, 0.85 - 1.1 * reliefAt(gx, gy, gz)))
-                      * Math.max(0.2, 0.75 + 0.5 * noise3(s * 0.27, y * 0.31, t * 0.27, c.seed + 1028)
-                        + 0.3 * noise3(s * 0.52, y * 0.6, t * 0.52, c.seed + 1029))
+                    // narrower: there is one value per metre of rock. The rock's grain is the shader's. On the
+                    // far wall the light is too dim to show more than the larger patches.
+                    const patch = 0.75 + 0.5 * noise3(s * 0.27, y * 0.31, t * 0.27, c.seed + 1028)
+                    const close = smoothstep(mp.radius * 5, mp.radius * 3.5, d), dim = 0.85 * patch
+                    light *= close === 0 ? dim : dim + close * (Math.min(1.5, Math.max(0.15, 0.85 - 1.1 * reliefAt(gx, gy, gz)))
+                      * Math.max(0.2, patch + 0.3 * noise3(s * 0.52, y * 0.6, t * 0.52, c.seed + 1029)) - dim)
                     // Negative: light that falls on the rock, where a positive glow is the ground's own.
                     if (MAGMA_LIGHT * light > 0) vGlow[v] = -Math.min(0.85, volcanicGlow * depthFactor * MAGMA_LIGHT * light)
                   }

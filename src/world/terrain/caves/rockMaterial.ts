@@ -250,8 +250,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     return min(d.x, d.y.add(pinch))
   }
   const surfaceGap = gap(joint)
-  // What the glass's thin bright crests add to the rock's colour. By day and in the lamps they are faint glints, but a magma
-  // pool's light (#1028) is strong enough to draw every one: even lines, like a contour map. That light leaves them out.
+  // What the glass's thin bright crests and the mineral hairlines add to the rock's colour. By day and in the lamps they are
+  // faint glints, but a magma pool's light (#1028) is strong enough to draw every one: even lines, like a contour map, and
+  // thin red curves on the far wall. That light leaves them out.
   const crests = property('vec3', 'caveGlassCrests')
   const buildColorNode = () => skipInNormalsPrePass(Fn(() => {
     const ny = normalGeometry.y.toVar()
@@ -324,7 +325,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         const veinPhase = abs(sin(p.x.mul(0.73).add(p.y.mul(1.45)).sub(p.z.mul(0.61)).add(veinWarp)))
         const veinPatch = smoothstep(0.52, 0.90, sin(p.x.mul(0.29).add(p.z.mul(0.23))).mul(cos(p.y.mul(0.37).sub(p.x.mul(0.17)))).mul(0.5).add(0.5))
         const calcite = smoothstep(0.976, 0.996, veinPhase).mul(veinPatch).mul(veinWall).mul(inside).mul(0.085)
-        rockCol.assign(mix(rockCol, vec3(0.80, 0.82, 0.85), calcite))
+        const mineral = vec3(0.80, 0.82, 0.85)
+        if (magmaLightCompiled(hot())) crests.addAssign(mineral.sub(rockCol).mul(calcite).mul(light))
+        rockCol.assign(mix(rockCol, mineral, calcite))
         // Organic crystalline rime frost and blue-ice glazing on Glacial caves (lit only, never self-luminous).
         const frostW = biomeA.y.mul(inside).toVar()
         If(frostW.greaterThan(0.001), () => {
