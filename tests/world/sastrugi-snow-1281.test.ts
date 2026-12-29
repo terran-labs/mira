@@ -40,7 +40,9 @@ describe('wind-carved snow (#1281) and sunlit microfacet glints (#1473)', () => 
     }
   })
 
-  it('compiles sunlit microfacet snow glints inside SubsurfaceLighting with zero textures or samplers', () => {
+  it('compiles sunlit microfacet snow glints inside SubsurfaceLighting with zero extra textures or samplers', () => {
+    const baseMat = new T.MeshStandardNodeMaterial()
+    const baseMesh = new T.Mesh(new T.PlaneGeometry(), baseMat)
     const mat = new T.MeshStandardNodeMaterial()
     const mesh = new T.Mesh(new T.PlaneGeometry(), mat)
     const eye = cameraPosition.sub(positionWorld)
@@ -50,16 +52,22 @@ describe('wind-carved snow (#1281) and sunlit microfacet glints (#1473)', () => 
     const glint = snowSunGlint(positionWorld.xz, float(1), vec3(0, 1, 0), eye, sunDir, eye.length(), width)
     mat.colorNode = vec3(snow.x, snow.y, snow.w).mul(snow.z)
     useSubsurfaceLighting(mat, float(SNOW_SHARE), SNOW_TINT, true, undefined, glint)
+    const sun = new T.DirectionalLight(0xffffff, 1)
     try {
       for (const [builder, lang] of [[T.WGSLNodeBuilder, 'wgsl'], [T.GLSLNodeBuilder, 'glsl']] as const) {
-        const { vertex, fragment } = buildStages(mesh, builder)
+        const base = buildStages(baseMesh, builder, [sun])
+        const { vertex, fragment } = buildStages(mesh, builder, [sun])
         expect(shaderScopeErrors(vertex, fragment, lang)).toEqual([])
         const binding = lang === 'wgsl'
-          ? /\bvar\s+\w+\s*:\s*(?:texture_|sampler)/
-          : /\buniform\s+(?:(?:lowp|mediump|highp)\s+)?[iu]?sampler/
-        expect(fragment).not.toMatch(binding)
+          ? /\bvar\s+\w+\s*:\s*(?:texture_|sampler)/g
+          : /\buniform\s+(?:(?:lowp|mediump|highp)\s+)?[iu]?sampler/g
+        const baseCount = [...base.fragment.matchAll(binding)].length
+        const glintCount = [...fragment.matchAll(binding)].length
+        expect(glintCount, `${lang} adds zero texture or sampler bindings`).toBe(baseCount)
       }
     } finally {
+      baseMesh.geometry.dispose()
+      baseMat.dispose()
       mesh.geometry.dispose()
       mat.dispose()
     }
