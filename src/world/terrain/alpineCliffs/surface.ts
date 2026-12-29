@@ -114,8 +114,19 @@ export function graniteSurfaceNodes(p: GroundNode, up: GroundNode, n: GroundNode
       const drift = fault.mul(0.32).add(grain.mul(0.23)).add(macro.mul(0.23))
       const snow: GroundNode = smoothstep(-1, 2, p.y.sub(summit.mul(line)).add(macro.mul(8)).add(drift.mul(9)))
         .mul(smoothstep(0.42, 0.56, up.add(drift))).mul(smoothstep(0.25, 0.46, up)).mul(snowOn).toVar()
+      // Keep colour detail everywhere. The fine relief only reads on a close
+      // desktop face. At grazing angles the smooth normal can turn away from
+      // the eye even while its triangle still projects a small footprint.
+      let height: GroundNode = fault.mul(0.071)
+      if (!mobile) {
+        // The separate outcrop mesh already follows the face. Only the
+        // smooth ground needs the additional grazing angle test.
+        const detail = float(1).sub(smoothstep(0.0035, 0.006, footprint))
+        const resolved = dress ? detail : detail.mul(smoothstep(0.6, 0.88, n.dot(positionViewDirection)))
+        height = height.add(grain.mul(0.012).mul(resolved))
+      }
       const bared: GroundNode = float(1).sub(snow.mul(0.84))
-      const relief: GroundNode = grain.mul(0.012).add(fault.mul(0.071)).mul(bared)
+      const relief: GroundNode = height.mul(bared)
       // Scale the slope for a 73 mm cut. Keep just the dark line where the
       // pixel footprint is too wide to resolve its two sides.
       If(cuts.x.max(cuts.y).greaterThan(0), () => {
