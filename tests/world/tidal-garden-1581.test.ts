@@ -37,7 +37,7 @@ test('the cave waits for both shader variants, switches rock and withdraws every
   const scene=new Scene()
   const rock=new Mesh(new BoxGeometry(30,12,34).translate(0,3,0))
   const site={x:0,y:1,z:0,kind:'cave',ground:(_:number,z:number)=>z<9?1:-1,
-    tidal:{centreX:0,centreZ:0,dirX:0,dirZ:-1}} as Circle
+    tidal:{centreX:0,centreZ:0,dirX:0,dirZ:-1,tidalHall:{floorY:.875,sea:0}}} as Circle
   let warmed:()=>void=()=>{}, changed:(m:Mesh)=>void=()=>{}
   let stopped=false
   const game={scene,input:{state:{x:0,w:0}},warmHiddenMeshes(meshes:Mesh[],done:()=>void){
@@ -81,7 +81,7 @@ test('the cave waits for both shader variants, switches rock and withdraws every
   } finally {
     venue.dispose()
     rock.geometry.dispose()
-    rock.material.dispose()
+    for (const material of [rock.material].flat()) material.dispose()
   }
   expect(stopped).toBe(true)
   expect(scene.children).toHaveLength(0)

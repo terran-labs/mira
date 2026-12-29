@@ -55,19 +55,44 @@ export class Tissue {
     })
   }
   pearl(c: Vector3, r: number, colour: number, light: number, band: number, bend = 0, aspect = 1) {
-    const n = this.sample(6,4)
-    this.rings(this.sample(9,6),n+1,(j,a) => {
+    const small = r<.08
+    const n = small ? this.sample(3,2) : this.sample(5,3)
+    this.rings(small ? this.sample(5,4) : this.sample(8,6),n+1,(j,a) => {
       const t = PI*(.001+.998*j/n), w = r*sin(t)
       this.vertex(v(c.x+w*cos(a),c.y-r*aspect*cos(t),c.z+w*sin(a)),colour,light,band,bend)
     })
   }
-  geometry() {
+  *geometry() {
     const g = new BufferGeometry()
     g.setAttribute('position',new Float32BufferAttribute(this.xyz,3))
     g.setAttribute('color',new Float32BufferAttribute(this.rgb,3))
     g.setAttribute('response',new Float32BufferAttribute(this.response,4))
     g.setIndex(this.indices)
-    g.computeVertexNormals()
+    yield
+    // A whole colony can have thousands of rings. Accumulate the shared
+    // normals in small slices so a phone need not process them in one frame.
+    const normals = new Float32Array(this.xyz.length)
+    const a=v(0,0,0), b=a.clone(), c=a.clone()
+    for (let i=0;i<this.indices.length;i+=3) {
+      if (i%6144===0) yield
+      const x=3*this.indices[i], y=3*this.indices[i+1], z=3*this.indices[i+2]
+      a.fromArray(this.xyz,x)
+      b.fromArray(this.xyz,y).sub(a)
+      c.fromArray(this.xyz,z).sub(a)
+      b.cross(c)
+      for (let k=i;k<i+3;k++) {
+        const j=this.indices[k]*3
+        normals[j]+=b.x
+        normals[j+1]+=b.y
+        normals[j+2]+=b.z
+      }
+    }
+    for (let i=0;i<normals.length;i+=3) {
+      if (i%12288===0) yield
+      a.fromArray(normals,i).normalize().toArray(normals,i)
+    }
+    g.setAttribute('normal',new Float32BufferAttribute(normals,3))
+    yield
     g.computeBoundingSphere()
     g.boundingSphere!.radius += .35
     return g

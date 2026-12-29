@@ -53,7 +53,7 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
   const lights = tidalLight(), lod = new LodField(detail,1)
   const invitation = new Invitation(), wake = new Vector4()
   const player = new Vector3(), previous = new Vector3()
-  const sea = -site.y
+  const sea = site.tidal!.tidalHall!.sea-site.y
   let splashed = -Infinity, waiting = true, lastBeat = -Infinity
   let perches: Contacts['perches'] = []
   let live: Mesh[] = [], warming: Mesh[] = [], cancel: (()=>void) | undefined
@@ -81,7 +81,7 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
       yield* garden(solid,glass,contacts,ground,sea,seed)
       for (const tissue of [solid,glass]) {
         const clear = tissue===glass
-        const mesh = new Mesh(tissue.geometry(),clear ? lights.glass : lights.solid)
+        const mesh = new Mesh(yield* tissue.geometry(),clear ? lights.glass : lights.solid)
         mesh.visible=false
         mesh.name=mesh.material.name+(near ? ' near' : ' far')
         mesh.rotation.y=yaw
@@ -111,6 +111,7 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
   const response = { x:0,z:0,strength:0 }
   return {
     get ready() { return live.length>0 },
+    warm() { return warming.length ? warming : live },
     async cover(yieldFrame: (label:string)=>Promise<void>) {
       await work?.covered(yieldFrame,'Tidal cave',3)
     },
@@ -137,7 +138,7 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
       const own = game.scene.userData.playerVehicleCache?.active
       const rey = own?.kind==='rey'
       const near = player.lengthSq()<12*12
-      const horn = worldPeople()[0]?.honked ?? false
+      const horn = near && !!worldPeople()[0]?.honked
       if (dt>0 && invitation.update(now,near,headlightsEnabled.value,rey && !!own.waving,
         rey ? game.input.state.x+game.input.state.w : 0,horn) && !horn) cheer()
       response.x=player.x

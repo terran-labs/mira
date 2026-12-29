@@ -305,7 +305,7 @@ export interface CavernPlacement {
   /** Optional extra vaulted cathedral/junction chambers with off-lane rock pillars (#805). */
   chambers?: CavernChamber[]
   /** The inland dome of a Mire tide grotto, also in chambers for rock, light and clearance. */
-  tidalHall?: CavernChamber & { floorY: number }
+  tidalHall?: CavernChamber & { floorY: number; sea: number }
   /** Optional natural skylight chimneys punched upward through the hillside roof (#805). */
   skylights?: CavernSkylight[]
   /** Grand Glacial Yeti home cave sanctuary & natural rock convection chimney metadata (#1272). */

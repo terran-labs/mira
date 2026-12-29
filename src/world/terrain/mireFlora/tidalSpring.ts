@@ -7,6 +7,25 @@ const { sin, cos, PI } = Math
 export function springCourse(ground: Floor, sea: number) {
   const path = [[7,-9,1.65],[7.5,-7,1.12],[8,-4,.63],[8.5,0,.18],[8,3,.12],[6.5,6,.07],[4,9,-.22],[2,12,sea]]
   const points = path.map(([x,z,min])=>v(x,Math.max(min,ground(x,z)+.077),z))
+  // Reserve headroom over both banks as well as the centre of the sheet.
+  // Coarse heightfield diagonals can put the highest point between pools.
+  for (let i=points.length-1;i>0;i--) {
+    const a=points[i-1], b=points[i]
+    const axis=b.clone().sub(a).setY(0).normalize()
+    for (let j=15;j>=0;j--) {
+      const u=j/16, f=i<4 ? Math.max(0,(u-.34)/.66)**2 : u
+      const q=a.clone().lerp(b,u)
+      for (const w of [-.55,0,.55]) {
+        const y=ground(q.x-axis.z*w,q.z+axis.x*w)+.077
+        if (y<=sea) continue
+        // Do not lift the ocean to clear a steep bank at the outlet.
+        const gap=y-(a.y+(b.y-a.y)*f)
+        if (gap<=0) continue
+        a.y+=gap
+        if (i<points.length-1) b.y+=gap
+      }
+    }
+  }
   for (let i=points.length-2;i>=0;i--) points[i].y = Math.max(points[i].y,points[i+1].y+.026)
   return points
 }
@@ -41,7 +60,9 @@ export function* spring(out: Tissue, glass: Tissue, ground: Floor, sea: number) 
       const u=j/n, fall=i<4 ? Math.max(0,(u-.34)/.66)**2 : u
       const q = prev.clone().lerp(p,u)
       const w = width*cos(a)*(1+.08*sin(8*u))
-      q.y = prev.y+(p.y-prev.y)*fall + .042*sin(a)-.043
+      // The translucent sheet ends at the tide. Below this line only the
+      // opaque ribbons continue, seen through the real refracting surface.
+      q.y = Math.max(sea+.008,prev.y+(p.y-prev.y)*fall + .042*sin(a)-.043)
       const glint = (.5+.5*cos(22*w+sin(q.z*5)+i))**5
       glass.vertex(q.add(v(-axis.z*w,0,axis.x*w)),0x38d5dc,.09+.58*glint,voice.water,0,.61)
     })

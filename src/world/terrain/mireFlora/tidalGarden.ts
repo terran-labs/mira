@@ -90,7 +90,7 @@ function* gardens(solid: Tissue, glass: Tissue, contacts: Contacts, ground: Floo
     if (height<.5) continue
     const path = Array.from({length:7},(_,j)=>top.clone().add(v(.078*sin(i+j*.55)*j/6,-height*j/6,.03*j/6)))
     glass.stem(path,.015,0x9dbaaf,0x52b9e7,.54,voice.silk,.12,.41,.45)
-    for (let j=1;j<7;j++) {
+    for (let j=solid.near ? 2 : 3;j<=6;j+=solid.near ? 2 : 3) {
       solid.pearl(path[j],j===6 ? .046 : .021, j%2 ? 0x4ae2ff : 0x4e91ff,1.3+random(),voice.silk,.12*j/6,1.46)
     }
     if (i%12===0) pipe(glass,top,-height*.84,i)
@@ -115,7 +115,7 @@ function* gardens(solid: Tissue, glass: Tissue, contacts: Contacts, ground: Floo
     }
     // Dark velvet in lobes round the luminous seam. Let bare stone
     // separate the colonies, especially in the paths of the climbers.
-    for (let j=0;j<8;j++) {
+    for (let j=0;j<8;j+=solid.near ? 1 : 2) {
       const q = p.clone().addScaledVector(tangent,.16*sin(j*gold)).add(v(0,(j-4)*.16,0))
       solid.pearl(q,.23+.1*sin(j),0x407345,.058,voice.moss,0,1.32)
       q.addScaledVector(normal,.24)

@@ -1150,7 +1150,7 @@ export function placeExcavatedSeaCaves(data: TerrainData, sea: number = SEA_LEVE
       // the usual rock field, so the arch and its collider share one skin.
       const hall = {
         s: grotto.length, t: grotto.bend, radiusLong: grotto.chamberLong,
-        radiusWide: grotto.chamberWide, height: grotto.chamberHeight, floorY: sea + .875,
+        radiusWide: grotto.chamberWide, height: grotto.chamberHeight, floorY: sea + .875, sea,
       }
       const end = hall.s - hall.radiusLong
       grotto.bend = centreline(grotto, end)
