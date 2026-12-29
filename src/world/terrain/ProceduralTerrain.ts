@@ -91,6 +91,7 @@ import { cavesAlone } from './caves/cavernStands'
 import { grottoEasterEggPlacement } from './caves/grottoEasterEggs'
 import { CAVERN_REACH, type CavernPlacement, planDistance, toLocal } from './caves/cavernShape'
 import { insetHoleCells, insetRoofAt } from './terrainInsets'
+import { flashSwitches } from '../../core/flashSwitches'
 import { insideEnclosureAt } from './caves/enclosurePlan'
 import { COASTAL_GROTTO_MARKER_COLOR, SEA_CAVE_MARKER_COLOR, isCoastalGrotto, isSeaCavern, isSubmergedCavern } from './caves/seaCaveLayout'
 import { smoothstep } from './noise'
@@ -2950,14 +2951,15 @@ export class ProceduralTerrain implements Terrain {
 
   /** See Terrain.viewHeightAt: over a cavern, a lens above the hill's surface stays above it. */
   viewHeightAt(x: number, z: number, y: number): number {
-    const ground = this.supportBelow(x, y, z)
+    const filter = !flashSwitches.cameraCaves0
+    const ground = filter ? supportBelowAt(this.data, x, y, z, this.heightAt(x, z), true).y : this.supportBelow(x, y, z)
     const caverns = this.data.caverns
     if (!caverns || caverns.length === 0) return ground
     const size = this.data.size
     const cx = wrapCoord(x, size), cz = wrapCoord(z, size)
     // The general inset roof query (terrainInsets.ts): inside, the lens is metres under the roof's
     // rock, so only a lens at the surface takes it.
-    const roof = insetRoofAt(this.data, cx, cz)
+    const roof = insetRoofAt(this.data, cx, cz, filter ? ground : undefined)
     if (roof === roof && roof - ground > 1 && y > roof - 2) return roof
     return ground
   }

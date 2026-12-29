@@ -26,7 +26,7 @@
  */
 import type { TerrainData } from '../generate'
 import { wrapDelta } from '../../../../shared/wrap'
-import { CAVERN_REACH, FLOOR_LIFT, type CavernPlacement, type RockSample, springBed, floorAt, planDistance, rockField, toLocal } from './cavernShape'
+import { CAVERN_REACH, FLOOR_LIFT, type CavernPlacement, type RockSample, springBed, floorAt, outsidePlanReach, planDistance, planReachBoxes, rockField, toLocal } from './cavernShape'
 import { isSeaCavern } from './seaCaveLayout'
 import type { InsetCells } from './cavernVolume'
 
@@ -760,6 +760,10 @@ const supportSample: RockSample = { value: 0, skin: 0 }
  * open air or contactable wall skin inside a real-hole cavern (#705).
  */
 const CAVITY_WALL_REACH = 3.5
+const SURFACE_REACH = 14
+// The camera can make hundreds of probes on a single arm. Reuse the same
+// conservative plan boxes as the cutter. A new cave plan gets new bounds.
+const supportBoxes = new WeakMap<CavernPlacement, number[]>()
 /**
  * Signed-distance allowance (metres) on the 3D cavity `rockField` past `planDistance > 0`:
  * negative is open air inside a wall alcove or tunnel-to-chamber smooth-min join; the positive
@@ -813,7 +817,7 @@ export function buriedInCaveRock(data: TerrainData, x: number, y: number, z: num
  * only where neither applies (the exterior's height is still returned, so callers keep their old
  * answer).
  */
-export function supportBelowAt(data: TerrainData, x: number, y: number, z: number, h: number): Support {
+export function supportBelowAt(data: TerrainData, x: number, y: number, z: number, h: number, filterDistant = false): Support {
   if (!Number.isFinite(x + y + z)) return { y: Number.isFinite(h) ? h : 0, kind: 'exterior' }
   const state = states.get(data)
   if (!state) return { y: h, kind: 'exterior' }
@@ -826,6 +830,14 @@ export function supportBelowAt(data: TerrainData, x: number, y: number, z: numbe
     const dx = wrapDelta(x, c.centreX, data.size), dz = wrapDelta(z, c.centreZ, data.size)
     const wx = c.centreX - dx, wz = c.centreZ - dz
     toLocal(c, wx, wz, supportLocal)
+    if (filterDistant) {
+      let boxes = supportBoxes.get(c)
+      if (!boxes) {
+        boxes = planReachBoxes(c, SURFACE_REACH)
+        supportBoxes.set(c, boxes)
+      }
+      if (outsidePlanReach(boxes, supportLocal.s, supportLocal.t)) continue
+    }
     const pd = planDistance(c, supportLocal.s, supportLocal.t)
     if (pd > c.clearRadius) continue
     const floor = springBed(c, wx, wz, floorAt(c, supportLocal.s) + FLOOR_LIFT)
@@ -849,7 +861,7 @@ export function supportBelowAt(data: TerrainData, x: number, y: number, z: numbe
       if (floor <= y + tol && floor > best) { best = floor; kind = 'cave' }
       else if (floor > y + tol && floor - y <= 3.5 && floor < nearestCaveFloor) nearestCaveFloor = floor
     }
-    if (pd >= 14 || surfaceField(data, c, wx, wz, 0, supportSample) >= 0) continue
+    if (pd >= SURFACE_REACH || surfaceField(data, c, wx, wz, 0, supportSample) >= 0) continue
     opened = true
     if (inCavity || floor > h) continue
     // A flared shaft can cut through the hill beyond the plan of its
