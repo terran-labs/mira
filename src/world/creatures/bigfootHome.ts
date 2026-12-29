@@ -3,6 +3,7 @@ import { attribute, float, mix, positionView, uniform, vec3 } from 'three/tsl'
 import { resolvedQualityProfile } from '../../core/quality'
 import { faunaRange } from '../../../shared/faunaParams'
 import { nearestImage } from '../../../shared/wrap'
+import { FarGroup } from '../../core/farGroup'
 import { retire } from '../../core/retire'
 import { LateJob, nextFrame, type SliceStep } from '../../core/sliced'
 import { applyCurve, markStaticCurveTree } from '../curve'
@@ -60,7 +61,8 @@ export class HomeJob extends LateJob {
   }
 }
 
-export function redwoodHome({ game, data, sampler, grove, groveAtlas }: WorldFaunaContext) {
+export function redwoodHome({ game, data, sampler, grove, groveAtlas }: WorldFaunaContext,
+  away: (eye: { x: number; z: number }) => number) {
   const { scene, camera } = game
   const root = new T.Group()
   root.name = 'Redwood hollow'
@@ -106,6 +108,27 @@ export function redwoodHome({ game, data, sampler, grove, groveAtlas }: WorldFau
   }
   const views = [level('Fire hollow'),level('Redwood base'),level('Redwood clearing',true)]
   const parts = views.flatMap(v=>v.finds ? [v.wood,v.finds] : [v.wood])
+  // The far mesh contains the whole clearing. Prepare it first, so even
+  // a fast driver needn't wait for the four closer meshes. Never show
+  // one half of a closer level while its other shader is still pending.
+  const shaders = views.map(v => (v.finds ? [v.wood,v.finds] : [v.wood]).map(mesh =>
+    new FarGroup(v.finds ? mesh.name : 'Bigfoot hollow', () => [mesh], away,
+      eye => away(eye) < HOLLOW_RANGE*faunaRange.value, 'hidden', HOLLOW_RANGE)))
+  const groups = [...shaders].reverse().flat()
+  const ready = (level:number) => shaders[level].every(group => group.ready)
+  let warming: FarGroup | undefined, nextWrite = 0
+  function approach() {
+    if (warming) {
+      if (!warming.ready) return
+      // Count from completion. A queued write can wait behind other work.
+      warming = undefined
+      nextWrite = performance.now() + 1000
+    }
+    const next = groups.find(group => !group.ready)
+    if (!next || performance.now() < nextWrite || !Number.isFinite(away(camera.position))) return
+    warming = next
+    next.mayDraw(camera.position)
+  }
   markStaticCurveTree(root)
   scene.add(root)
   const ground = (x:number,z:number) => sampler.heightAt(x,z)
@@ -122,7 +145,8 @@ export function redwoodHome({ game, data, sampler, grove, groveAtlas }: WorldFau
   // Carve off scene. The view, reservations and colliders must change
   // together, even if another stroke interrupts the carving.
   function prepare(place:BigfootHomeSite, day?:HomeDay) {
-    const first = wantedLevel(distance(place)*lodViewFactor(camera.fov),levels.reaches(),-1,0)
+    const wanted = wantedLevel(distance(place)*lodViewFactor(camera.fov),levels.reaches(),-1,0)
+    const first = ready(wanted) ? wanted : views.length-1
     const bounds = new T.Box3()
     const parts: Array<Shape | undefined> = []
     const drift: ReturnType<typeof driftPollen>[] = []
@@ -216,14 +240,14 @@ export function redwoodHome({ game, data, sampler, grove, groveAtlas }: WorldFau
   }
 
   return {
-    clearSite, clearBank, inRange,
+    clearSite, clearBank, inRange, groups, approach,
     stage(place: BigfootHomeSite, day?: HomeDay) {
       staged ??= prepare(place,day)
       return staged.entry
     },
     // A stroke can replace the same tree in sight, in a single frame.
     publish(covered:boolean) {
-      if (!staged?.entry.done) return false
+      if (!staged?.entry.done || !ready(staged.first)) return false
       const next = staged, place = next.place
       const old = active?.place
       const same = old && old.hollow?.tree.x === place.hollow?.tree.x && old.hollow?.tree.z === place.hollow?.tree.z
@@ -259,7 +283,9 @@ export function redwoodHome({ game, data, sampler, grove, groveAtlas }: WorldFau
       field.begin()
       if (!root.visible) return
       // Hold the complete arrival shape until another level can replace it.
-      const choice = field.step(0,d*lodViewFactor(camera.fov),dt)
+      const reaches = levels.reaches()
+      const nearest = ready(0) ? 0 : ready(1) ? reaches[0] : Infinity
+      const choice = field.step(0,Math.max(nearest,d*lodViewFactor(camera.fov)),dt,reaches)
       const level = active.parts[choice] ? choice : active.first
       const mix = level===choice && active.parts[field.from[0]] ? field.mix[0] : 1
       for (let i=0;i<views.length;i++) {
@@ -271,6 +297,7 @@ export function redwoodHome({ game, data, sampler, grove, groveAtlas }: WorldFau
       }
     },
     dispose() {
+      for (const group of groups) group.dispose()
       clearSite()
       root.removeFromParent()
       for (const mesh of parts) mesh.material.dispose()
