@@ -17,23 +17,25 @@ function engines(mobile: boolean, small = false) {
   const ports = small || mobile ? [{ x: 0, y: small ? .8 : .2, z: 0, r: small ? 1.3 : 3.55 }]
     : Array.from({ length: 3 }, (_, i) => {
       const a = i * 2 * Math.PI / 3
-      return { x: Math.sin(a) * 2.86, y: .03, z: Math.cos(a) * 2.86, r: 1.6 }
+      return { x: Math.sin(a) * 2.86, y: .03, z: Math.cos(a) * 2.86, r: 1.85 }
     })
   const jet = new JetPlume({ nozzles: [], ports }, undefined,
-    { main: 8, port: (small ? 5 : 26) / ports[0].r, ports: mobile ? 'cone' : 'frustum', portWidth: [1, 1.38] }, 32)
+    { main: 8, port: (small ? 5 : 26) / ports[0].r, ports: small && mobile ? 'cone' : 'frustum',
+      portWidth: [1, small ? 1.38 : 1.8], softExhaust: !small }, 32)
   jet.setLook({
     hue: mobile ? 32 : 37, length: 1, brightness: mobile ? 1.85 : 2.5, heat: mobile ? .54 : .75, diamonds: 4, pinch: .12,
-    sheath: 1.5, flicker: .48, portRings: 4, portSpeed: 4, portSolid: .84,
-    portSharp: 1.4, portJet: mobile ? 1 : .24, portFade: mobile ? 1.2 : 1.6,
+    sheath: 1.5, flicker: .48, portSolid: .84, portSharp: 1.4,
+    ...(small ? { portRings: 4, portSpeed: 4, portJet: mobile ? 1 : .24, portFade: mobile ? 1.2 : 1.6 }
+      : { portRings: 2.6, portSpeed: .32, portJet: 0, portFade: .95 }),
   })
   const root = new T.Group()
   root.add(jet.mesh, jet.beyond)
   root.visible = false
   return {
     root,
-    fire(strength: number) {
+    fire(strength: number, height = Infinity) {
       root.visible = strength > .001
-      if (root.visible) jet.setLevels(0, 0, Math.sqrt(strength), strength)
+      if (root.visible) jet.setLevels(0, 0, Math.min(Math.sqrt(strength), (height - 10) / 26), strength)
     },
     dispose: () => jet.dispose(),
   }
@@ -183,7 +185,7 @@ export function landingEffects(scene: T.Scene, port: T.Group, shuttle: T.Group, 
       for (const i of towers) {
         const f = flights[i], p = site.mounts[i], jet = heavy[i]
         const heat = trail.draw(i, f)
-        jet.fire(f.present ? Math.max(f.thrust, .4 * heat) : 0)
+        jet.fire(f.present ? Math.max(f.thrust, .4 * heat) : 0, f.y)
         jet.root.position.set(p.x, p.y + f.y, p.z + f.z)
         jet.root.rotation.x = f.pitch
         const strength = f.thrust * Math.max(0, 1 - f.y / 46)
