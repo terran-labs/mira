@@ -43,7 +43,7 @@ describe('bot jet winged flight, tactical passes and formation', () => {
       jet.dispose()
       w.free()
     }
-  }, 30_000)
+  })
 
   it('holds left/right wingtip formation without mid-air collisions', () => {
     const w = testWorld(() => 0, 2400, 12)
@@ -101,7 +101,7 @@ describe('bot jet winged flight, tactical passes and formation', () => {
       leader.dispose(); wingR.dispose(); wingL.dispose()
       w.free()
     }
-  }, 30_000)
+  })
 
   it('executes high-speed overhead passes above a ground player and winged chases of airborne jets', () => {
     const w = testWorld(() => 0, 2400, 12)
@@ -155,5 +155,5 @@ describe('bot jet winged flight, tactical passes and formation', () => {
       groundTarget.dispose(); passJet.dispose(); preyJet.dispose(); hunterJet.dispose()
       w.free()
     }
-  }, 30_000)
+  })
 })

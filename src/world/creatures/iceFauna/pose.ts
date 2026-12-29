@@ -340,6 +340,25 @@ export function sealAt(seal: SealMember, index: number, world: IceWorld, t: numb
 const DUG = .05
 /** How long it takes to push itself out again and onto its feet, seconds. */
 export const FOX_OUT = .55
+/** How far a fox leaps on along its way, metres. It goes on from where it comes down. */
+export const LEAP = 2.2
+export const FOX_SIDE = .95
+/** At which stops the pair plays. At the others it hunts, but for the last. */
+export const plays = (stop: number) => stop % 3 === 1
+/** All its ways have the same time. On a short one it stays at its stop longer rather than go slower than this, metres a second. */
+const FOX_SLOWEST = 1
+/** The chase, one lap: seconds, how many of them it takes to get up to speed, metres from the middle, and over how much of the lap it gets out there. */
+export const WIDE = 2.2
+const CHASE = 5.5, QUICKEN = .9, OUT = 2
+/** How far round a fox is after `q` seconds, radians, and how far from the middle it is there when it began at `own`. */
+const lapAt = (q: number): number => {
+  const run = (q: number) => { const u = clamp01(q / QUICKEN); return QUICKEN * u ** 3 * (1 - u / 2) + Math.max(0, q - QUICKEN) }
+  return 2 * Math.PI * (q < CHASE / 2 ? run(q) / (CHASE - QUICKEN) : 1 - run(CHASE - q) / (CHASE - QUICKEN))
+}
+const wideAt = (lap: number, own: number): number => {
+  const u = clamp01(Math.min(lap, 2 * Math.PI - lap) / OUT)
+  return own + (WIDE - own) * u ** 3 * (10 - 15 * u + 6 * u * u) // no kink in its turning where it meets the circle
+}
 
 /**
  * A fox of the pair at time t. The pair's cycle is its penguin file's: while the file waddles home
@@ -357,7 +376,7 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
   pose.headYaw = 0; pose.headPitch = 0; pose.headRoll = 0
   pose.tailLift = 0; pose.tailSway = 0.2 * Math.sin(t * 1.1 + which)
   body.roll = 0; body.pitch = 0
-  const side = which ? .95 : -.95
+  const side = which ? FOX_SIDE : -FOX_SIDE
   // The two keep a fixed sideways spacing across the file's slide line, so neither ever jumps sideways
   // when the route turns a corner (an offset off the route's own heading snaps at every corner).
   const ox = -file.down[1] * side, oz = file.down[0] * side
@@ -365,12 +384,14 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
     // Trailing the file home, at the last penguin's pace, ears forward.
     const raw = file.back.length - round.keep - (file.walkBack - v) * PENGUIN_WALK
     const dist = Math.max(-round.lookout, raw)
-    routeAt(file.back, Math.max(0, dist), at)
-    const turn = ease((dist + round.lookout) / round.lookout)
-    body.x = at.x + ox - file.down[0] * Math.min(0, dist)
-    body.z = at.z + oz - file.down[1] * Math.min(0, dist)
+    const trail = round.trail
+    const walk = trail ? trail.length * (dist + round.lookout) / (file.back.length - round.keep + round.lookout) : dist
+    routeAt(trail ?? file.back, Math.max(0, walk), at)
+    const turn = trail ? ease(v) : ease((dist + round.lookout) / round.lookout)
+    body.x = at.x + ox - file.down[0] * (trail ? 0 : Math.min(0, dist))
+    body.z = at.z + oz - file.down[1] * (trail ? 0 : Math.min(0, dist))
     body.y = world.ground(body.x, body.z)
-    const along = dist > .42 ? track(file, file.up.length + file.slide.length + dist, spotA) : yawOf(at.hx, at.hz)
+    const along = !trail && dist > .42 ? track(file, file.up.length + file.slide.length + dist, spotA) : yawOf(at.hx, at.hz)
     body.yaw = turnTo(yawOf(-file.down[0], -file.down[1]), along, turn)
     if (v > file.walkBack - 1) {
       routeAt(round.route, 0, at)
@@ -379,7 +400,7 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
     body.pitch = 0.6 * slopePitch(world, body.x, body.z, Math.cos(body.yaw), -Math.sin(body.yaw))
     const moving = raw > -round.lookout ? 1 : 0
     pose.gait = 0.25 * moving
-    pose.stride = dist / 0.4
+    pose.stride = walk / 0.4
     pose.ears = 0.9
     pose.crouch = 0.15
     pose.headPitch = 0.1
@@ -390,12 +411,15 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
   const w = v - file.walkBack
   const leg = round.trot + round.stay
   const legs = round.stops.length
-  const i = Math.min(legs - 1, Math.floor(w / leg))
-  const u = w - i * leg
-  const sAt = round.stops[i]
-  const sNext = i + 1 < legs ? round.stops[i + 1] : round.route.length
+  let i = Math.min(legs - 1, Math.floor(w / leg))
+  let u = w - i * leg
+  let sNext = i + 1 < legs ? round.stops[i + 1] : round.route.length
+  // A hunt has brought it a leap on its way already.
+  const from = round.stops[i] + (i && !plays(i - 1) ? LEAP : 0), way = sNext - from
+  const late = i ? Math.max(0, round.trot - way / FOX_SLOWEST) : 0
+  if (u < late) { i--; u += leg; sNext = round.stops[i + 1] }
   if (u < round.trot) {
-    const dist = sAt + (sNext - sAt) * (u / round.trot)
+    const dist = from + way * ((u - late) / (round.trot - late))
     routeAt(round.route, dist, at)
     body.x = at.x + ox; body.z = at.z + oz
     body.y = world.ground(body.x, body.z)
@@ -428,35 +452,30 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
     body.y = world.ground(body.x, body.z)
     return
   }
-  if (i % 3 === 1) {
-    // Play: a bow to the other fox, then a chase round a small loop, then back to its spot.
-    const cx = at.x, cz = at.z
-    const loop = (q: number, out: { x: number; z: number }): number => {
-      // Start and finish on their own sides, half a lap apart throughout.
-      const a = Math.atan2(oz, ox) + q * (2 * Math.PI / 5.5)
-      out.x = cx + Math.cos(a) * 2.2; out.z = cz + Math.sin(a) * 2.2
-      return -a - Math.PI / 2
-    }
+  if (plays(i)) {
+    // Play: a bow to the other fox, then a chase of one lap round the middle, out from its own side and back to it.
+    // They start and finish on their own sides, half a lap apart throughout, and each looks where it runs.
+    const own = Math.hypot(ox, oz), side = Math.atan2(oz, ox), across = yawOf(-oz, ox)
     if (s < 2) {
-      body.yaw = turnTo(incoming, yawOf(-ox, -oz), ease(s)) // turning to face each other
+      // Turning to face each other, and out of the bow the way it will run.
+      body.yaw = turnTo(incoming, yawOf(-ox, -oz), ease(s))
+      body.yaw = turnTo(body.yaw, across, ease((s - 1.2) / 0.8))
       pose.playBow = Math.sin(clamp01(s / 2) * Math.PI)
       pose.tailLift = 0.8 * pose.playBow
       pose.tailSway = 0.6 * Math.sin(t * 8)
       body.act = 'play'
-    } else if (s < 7.5) {
-      const k = Math.min(ease((s - 2) / 0.8), ease((7.5 - s) / 0.8))
-      const y = loop(s - 2, spotA)
-      body.x = lx + (spotA.x - lx) * k; body.z = lz + (spotA.z - lz) * k
-      // Ease into the tangent from the bow. Interpolate fixed headings
-      // so that the shortest turn cannot flip mid-stride.
-      const tangent = yawOf(ox, oz) - Math.PI / 2
-      body.yaw = s < 4.75 ? turnTo(yawOf(-ox, -oz), tangent, k) + (y - tangent)
-        : turnTo(tangent, yawOf(hx, hz), 1-k) + (y - tangent)
-      pose.gait = k > 0.2 ? 1 : 0.4
-      pose.stride = (s - 2) * 6
+    } else if (s < 2 + CHASE) {
+      const lap = lapAt(s - 2), wide = wideAt(lap, own)
+      const slope = (lap: number) => (wideAt(lap + .01, own) - wideAt(lap - .01, own)) / .02
+      body.x = at.x + Math.cos(side + lap) * wide; body.z = at.z + Math.sin(side + lap) * wide
+      body.yaw = across - lap + Math.atan2(slope(lap), wide)
+      pose.gait = Math.min(s - 2, 2 + CHASE - s) > QUICKEN / 2 ? 1 : 0.5
+      // Its feet cover the way it has run, .587 m a stride (models/fox.ts).
+      for (let k = .5; k < 12; k++) pose.stride += Math.hypot(wideAt(lap * k / 12, own), slope(lap * k / 12)) * lap / 12 / .587
       pose.tailLift = 0.4
       body.act = 'play'
     } else {
+      body.yaw = turnTo(across, yawOf(hx, hz), ease(s - 2 - CHASE))
       pose.crouch = 0.5 * ease((s - 7.5) / 1)
       pose.ears = 0.5
       pose.curl = ease((s-8)/1.4) * ease((round.stay-s)/1.4)
@@ -467,9 +486,6 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
   }
   // Listen, then the leap: up and over in a high arc, nose first into the snow, a moment buried, out and shake.
   const listen = 3.2, leap = 1.0, buried = 0.9
-  const reach = 2.2
-  // Back to its own spot beside the stop by the end of the stay, so the next leg starts where it stands.
-  const home = ease((s - (round.stay - 1.5)) / 1.5)
   if (s < listen) {
     pose.ears = 1
     pose.crouch = 0.25
@@ -479,7 +495,7 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
     body.act = 'listen'
   } else if (s < listen + leap) {
     const k = (s - listen) / leap
-    body.x = lx + hx * reach * k; body.z = lz + hz * reach * k
+    body.x = lx + hx * LEAP * k; body.z = lz + hz * LEAP * k
     body.y = world.ground(body.x, body.z) + 2.4 * k * (1 - k) + DUG * k
     pose.pounce = Math.sin(k * Math.PI * 0.5 + 0.2)
     body.pitch = -1.4 * k * k // nose over into the dive
@@ -488,7 +504,7 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
     body.act = 'leap'
     return
   } else if (s < listen + leap + buried) {
-    body.x = lx + hx * reach; body.z = lz + hz * reach
+    body.x = lx + hx * LEAP; body.z = lz + hz * LEAP
     body.y = world.ground(body.x, body.z) + DUG // the head is in the snow, the body is not
     body.pitch = -1.2
     pose.pounce = 1
@@ -498,8 +514,7 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
     body.act = 'dig'
     return
   } else {
-    const back = reach * (1 - home)
-    body.x = lx + hx * back; body.z = lz + hz * back
+    body.x = lx + hx * LEAP; body.z = lz + hz * LEAP
     const k = s - listen - leap - buried
     // The shake: a full-body shiver, then a look round, pleased with itself.
     pose.snow = 1-ease((k-.23)/.72)
@@ -507,8 +522,6 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
     const calm = ease((k - .8) / .6)
     pose.headYaw = 0.6 * Math.sin(k * 0.8) * calm
     pose.tailSway = 0.9 * Math.sin(k * 26) * (1 - calm) + 0.3 * Math.sin(t) * calm
-    pose.gait = home > 0 && home < 1 ? 0.3 : 0
-    pose.stride = back / 0.4
     body.y = world.ground(body.x, body.z) + DUG * (1 - ease(k / FOX_OUT))
     body.act = 'shake'
     return

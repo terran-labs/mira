@@ -29,8 +29,9 @@ import { generateTerrain, type GenerateOptions, type TerrainData } from '../../s
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { builtOn, makesRoom } from '../../src/world/terrain/madeGround'
 import { mireLaid, mirePlants } from '../../src/world/terrain/mireFlora/planting'
-import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { HeightSampler } from '../../src/world/terrain/sampler'
 import { pieceGap } from '../../src/world/terrain/scatter'
+import { openGround } from './homeGround'
 import { SCULPT } from '../../src/world/terrain/sculpt'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 
@@ -41,8 +42,7 @@ function world(planet: string, seed: number, how?: GenerateOptions): WorldFaunaC
   applyPlanet(planet, seed, { nameSeed: 1, resetWorld: true, fresh: true })
   snapSeaLevel()
   const data = generateTerrain(seed, currentTerrainSettings(), how ? { ...how, made: true } : {})
-  sealSeam(data)
-  if (data.made) sealSeam(data.made)
+  openGround(data)
   const sampler = new HeightSampler(data), sea = worldLavaAltitude.value, forest = forestOccupancy(data)
   const water = (x: number, z: number, of: TerrainData) => lavaSurfaceAt(of.lava, wrapCoord(x, of.size), wrapCoord(z, of.size), sea)
   const clear = (x: number, z: number, r: number) => !forest.overlaps(x, z, r) && !builtOn(data, x, z, r)

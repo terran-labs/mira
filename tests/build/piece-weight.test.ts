@@ -30,7 +30,7 @@ it('a world full of any one piece is one a phone can hold', () => {
     heaviest[kind.id] = Math.max(...forms.map(p => Math.floor(MAX_BUILD_PIECES / pieceWeight(p)) * megabytes(p)))
   }
   expect(Object.entries(heaviest).filter(([, mb]) => !(mb < FULL_WORLD_MB))).toEqual([])
-}, 30_000)
+})
 
 it('counts a bridge by its length, wherever it stands', () => {
   for (const pieces of [1, 2, 3, 4]) for (let i = 0; i < 4000; i++) {

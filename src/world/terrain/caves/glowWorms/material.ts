@@ -271,7 +271,7 @@ export function createGlowWormMaterial(): THREE.MeshBasicNodeMaterial {
   })().toVar()
 
   const material = new THREE.MeshBasicNodeMaterial({
-    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, forceSinglePass: true, fog: false,
   })
   material.name = 'cave-glow-worms'
   lightItself(material)

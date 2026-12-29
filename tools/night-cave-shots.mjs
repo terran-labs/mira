@@ -80,7 +80,7 @@ const cavePath = ({ pick, near }) => {
     const sea = Boolean(c.coastalGrotto || c.seaCave || c.submarine)
     const ok = pick === 'near' || (pick === 'sea' && sea) || (pick === c.kind)
       || (pick === 'tube' && (c.kind === 'lava-tube' || c.kind === 'burrow'))
-      || (pick === 'longest' && !sea && c.kind !== 'spring-outlet')
+      || (pick === 'longest' && !sea)
     if (!ok) continue
     // 'longest' takes the deepest dry cave: the darkest wall the world has.
     const d = pick === 'longest' ? -c.length : dist(c.x, c.z)
@@ -98,7 +98,7 @@ const cavePath = ({ pick, near }) => {
     const floor = (sv) => {
       const along = rise(sv) - rise(sv - c.length)
       if (c.through && c.exitY !== undefined) return c.y + (c.exitY - c.y) / Math.max(1, c.length) * along
-      const slope = c.kind === 'spring-outlet' ? 0.025 : c.kind === 'volcano-chamber' ? -0.015 : c.kind === 'burrow' ? -0.012 : -0.02
+      const slope = c.kind === 'volcano-chamber' ? -0.015 : c.kind === 'burrow' ? -0.012 : -0.02
       return c.y + slope * along
     }
     const line = (sv) => {

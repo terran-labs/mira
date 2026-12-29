@@ -23,6 +23,7 @@ import {applyVehicleLiquid,createLiquidState,registerLiquidTerrain} from './lava
  * each step. A remote one has its `input` and target state written by the network layer,
  * which is why all control state lives in `input` and `getState`/`setState` here.
  */
+import { gearWaits } from '../core/lateGear'
 import { reportRescue } from '../core/rescueLog'
 import { LiftOut } from './liftOut'
 import { worldGravity } from '../../shared/params'
@@ -225,7 +226,7 @@ export abstract class Vehicle implements System {
   liquidTransitionFx(_out: LiquidTransitionFx): boolean { return false }
   private planRadius = 0
   /** The solid hull's horizontal extents from the body centre in metres. */
-  private readonly planReach = { beam: 0, nose: 0, tail: 0 }
+  private readonly planReach = { top: 0, beam: 0, nose: 0, tail: 0 }
   private planColliders = -1
   /**
    * The radius of a circle as big as the hull seen from above, metres: from the extents of its
@@ -237,18 +238,20 @@ export abstract class Vehicle implements System {
     if (!body) return 0
     const n = body.numColliders()
     if (n === this.planColliders) return this.planRadius
-    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, top = 0
     for (let i = 0; i < n; i++) {
       const col = body.collider(i)
       if (col.isSensor()) continue
       const box = localBox(col)
       if (!box) continue
       const t = col.translationWrtParent() ?? { x: 0, y: 0, z: 0 }
+      top = Math.max(top, t.y + box.c.y + box.h.y)
       const cx = t.x + box.c.x, cz = t.z + box.c.z
       x0 = Math.min(x0, cx - box.h.x); x1 = Math.max(x1, cx + box.h.x)
       z0 = Math.min(z0, cz - box.h.z); z1 = Math.max(z1, cz + box.h.z)
     }
     const halfBeam = (x1 - x0) / 2, halfLength = (z1 - z0) / 2
+    this.planReach.top = top
     this.planReach.beam = halfBeam > 0 ? Math.max(-x0, x1) : 0
     this.planReach.nose = Math.max(0, -z0)
     this.planReach.tail = Math.max(0, z1)
@@ -257,7 +260,7 @@ export abstract class Vehicle implements System {
     this.standKey = NaN
     return this.planRadius
   }
-  private readonly stand = { beam: 0, nose: 0, tail: 0, long: 0, radius: 0 }
+  private readonly stand = { top: 0, beam: 0, nose: 0, tail: 0, long: 0, radius: 0 }
   private standKey = NaN
   /** Only a change to the wheel footprint invalidates the plan. Suspension travel leaves it alone. */
   protected get wheelPlanKey(): number { return 0 }
@@ -270,6 +273,7 @@ export abstract class Vehicle implements System {
     const { stand, wheelPlanKey } = this
     if (this.standKey === wheelPlanKey) return stand
     this.standKey = wheelPlanKey
+    stand.top = this.planReach.top
     stand.beam = this.planReach.beam
     stand.nose = this.planReach.nose
     stand.tail = this.planReach.tail
@@ -373,6 +377,8 @@ export abstract class Vehicle implements System {
   get footfalls(): number { return 0 }
   /** Where the newest of those feet came down, in world space; undefined for anything that does not walk (#887). */
   get lastFootfall(): Footfall | undefined { return undefined }
+  /** World contact for the local rail sparks and sliding sound. */
+  get railContact(): THREE.Vector3 | undefined { return undefined }
   /** True on the fixed step the wheels touched down after being fully airborne. For effects. */
   landedThisStep = false
   /** Downward speed in m/s at the last touchdown (valid when `landedThisStep`). For effects. */
@@ -752,7 +758,9 @@ export abstract class Vehicle implements System {
     this.body.resetTorques(true)
     // Before the controller, so its guards see this step's ball. Messaging.js 67: no zorbing
     // while zorbSpeed is 0.
-    this.zorb.sync(this.input.zorb && zorbSpeed.value > 0, dt, this.terrain)
+    // The player's own ball opens once its shield can be seen; the press stands in input.zorb meanwhile (#1477).
+    const shieldWaits = this.isLocal && !this.zorb.active && gearWaits('zorb', this.input.zorb)
+    this.zorb.sync(this.input.zorb && !shieldWaits && zorbSpeed.value > 0, dt, this.terrain)
     const riding = this.movingGround.on && !kinematic && !this.zorbed
     if (riding) this.shiftMotion(-1)
     // Through the snapshot (bodyState.ts): copied below, before applyForces can change the body.

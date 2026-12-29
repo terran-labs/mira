@@ -8,6 +8,11 @@ import { pitchOf, wordFor } from './figure'
 
 const REPLY_SECONDS = 4
 
+export function choirChord(word: readonly number[]): number[] {
+  const [low, middle, high] = word.map(pitchOf)
+  return [low / 2, middle, high < 440 ? high * 2 : high]
+}
+
 /** Bass, middle and treble are shared by the skins, the ash and the
  * three spatial voices. The two children take turns leading the treble. */
 export class Choir {
@@ -20,8 +25,7 @@ export class Choir {
   private previous = -Infinity
   constructor(public site: ChimeSite, readonly size: number, seed: number, index: number) {
     this.seats = site.sanctuary!.choir
-    const [low, middle, high] = wordFor(seed, index).map(pitchOf)
-    this.chord = [low / 2, middle, high < 440 ? high * 2 : high]
+    this.chord = choirChord(wordFor(seed, index))
   }
 
   /** The same court on ground somebody has shaped (#542). */

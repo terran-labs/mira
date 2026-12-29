@@ -5,13 +5,13 @@ import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { generateTerrain } from '../../src/world/terrain/generate'
-import { sealSeam } from '../../src/world/terrain/sampler'
+import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { CaveJob, type CaveFull } from '../../src/world/terrain/caves/caveWorkerJob'
 import { WorkerCaves } from '../../src/world/terrain/caves/caveWorkerClient'
 import { buildCavernVolume, nearVoxel } from '../../src/world/terrain/caves/cavernVolume'
 import { CavernWondersObject, caveDripstoneDensity, planCavernWonders, wonderLodForCurrentQuality } from '../../src/world/terrain/caves/formations'
-import { buildGreatHall } from '../../src/world/terrain/caves/formations/greatHall'
+import { buildGreatHall, hallVault } from '../../src/world/terrain/caves/formations/greatHall'
 import { waitForHalls } from '../../src/world/terrain/caves/formations/hallArrival'
 import { canGrowHall, type HallVolume } from '../../src/world/terrain/caves/formations/hallStone'
 import { buildSpeleothems } from '../../src/world/terrain/caves/formations/speleothems'
@@ -19,6 +19,11 @@ import { verticesReachClearLane, WonderBuilder } from '../../src/world/terrain/c
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, initPhysics } from '../../src/core/physics'
 import { createVehicle } from '../../src/vehicles'
 import { harness } from '../vehicles2/harness'
+import { PortalGun } from '../../src/gear/portal/PortalGun'
+import { Caverns } from '../../src/world/terrain/caves/Caverns'
+import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
+import { createTerrainMaterial } from '../../src/world/terrain/material'
+import { floorAt, toWorld } from '../../src/world/terrain/caves/cavernShape'
 
 // Isolate the worker's stone on level ground so a cave wall cannot stop the buggy for it.
 async function driveAtColumn(object: CavernWondersObject, hall: NonNullable<ReturnType<typeof buildGreatHall>>) {
@@ -91,6 +96,17 @@ it('keeps the same rooted stones when a driver changes detail on the way to a ha
   const hall = buildGreatHall(bd, cave, plan.palette, lod, volume.rock, plan.ground!)!
   expect(hall).toBeTruthy()
   const want = bd.data()
+
+  // The phone uses a separate profile for the shoulder, drops and curtain.
+  // A longer fold must still fit above the drive and stay joined to the roof.
+  for (const detail of [1, 2] as const) {
+    const phone = new WonderBuilder()
+    const reduced = buildGreatHall(phone, cave, plan.palette, detail, volume.rock, plan.ground!)
+    expect(reduced).toBeDefined()
+    if (detail === 1) expect(reduced?.pleats).toBe(true)
+    expect(verticesReachClearLane(cave, phone.pos, 0, 0.45, plan.ground)).toBe(false)
+    expect(phone.data().normals.every(Number.isFinite)).toBe(true)
+  }
 
   const old = { lod, density: density / 2 }
   const port = new class extends EventTarget {
@@ -176,4 +192,46 @@ it('keeps the same rooted stones when a driver changes detail on the way to a ha
   host.geometry.dispose()
   material.dispose()
   page.close()
-}, 30_000)
+
+  // A guest's portal reaches the hall before our driver approaches its streaming ring.
+  // Use the transferred worker answer above, with only this cave in the scene.
+  data.caverns = [cave]
+  const visit = harness(9.81, false), camera = new THREE.PerspectiveCamera()
+  Object.assign(visit.game, { camera, time: 1 })
+  const terrainMaterial = createTerrainMaterial(), rock = createCaveRock(terrainMaterial)
+  const caves = new Caverns(visit.game.scene, visit.world, new HeightSampler(data), camera, terrainMaterial, rock)
+  const worker = new WorkerCaves(port, 2, data, false)
+  caves.fromWorker = worker
+  visit.terrain.preparePortalCave = (x, y, z) => caves.preparePortalCave(x, y, z)
+  const gun = new PortalGun(visit.game, {
+    self: () => 1, localVehicle: () => undefined, terrain: () => visit.terrain,
+    wrapSize: () => data.size, inHand: () => false,
+  })
+  try {
+    const room = hallVault(cave), exit = toWorld(cave, room.s, room.t, { x: 0, z: 0 })
+    const y = floorAt(cave, room.s) + 2
+    camera.position.set(cave.centreX - data.size * 0.45, y, cave.centreZ)
+    const step = () => { caves.syncColliders(camera.position.x, camera.position.z); caves.update(1 / 60) }
+    const place = (slot: 0 | 1, x: number, z: number) =>
+      gun.applyRemote(2, { slot, p: [x, y, z], n: [0, 0, 1], up: [0, 1, 0] })
+    port.sent = undefined
+    place(0, camera.position.x, camera.position.z)
+    place(1, camera.position.x + 10, camera.position.z)
+    step()
+    expect(port.sent).toBeUndefined()
+    place(1, exit.x, exit.z)
+    step()
+    expect(port.sent).toMatchObject({ kind: 'caveFull', caves: 2, index: 0, hall: { density, lod } })
+    emit({ caves: 2, world: 'desert', voxel: 1, index: 0, volume: got, hall: { lod, density } })
+    for (let i = 0; i < 120 && !caves.nearBuiltCount; i++) step()
+    expect(caves.wonderMeshes()[0]?.levelMeshes[0].geometry.getAttribute('position').array).toBe(stone.positions)
+    expect(caves.solidCaves).toBe(1)
+  } finally {
+    gun.dispose()
+    worker.close()
+    caves.dispose()
+    rock.dispose()
+    terrainMaterial.dispose()
+    visit.world.free()
+  }
+})
