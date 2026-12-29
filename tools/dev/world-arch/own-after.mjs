@@ -4,7 +4,7 @@
  *   node tools/dev/world-arch/own-after.mjs <out-dir> sky <alpine|volcanic> <desktop|phone>
  *   node tools/dev/world-arch/own-after.mjs <out-dir> pair <desktop|phone> [night] [dusk] [day]
  *   node tools/dev/world-arch/own-after.mjs <out-dir> wet <desktop|phone> [--day]
- *   node tools/dev/world-arch/own-after.mjs <out-dir> <ways|faces|approach> <desktop|phone>
+ *   node tools/dev/world-arch/own-after.mjs <out-dir> <ways|circle|faces|approach> <desktop|phone>
  *   node tools/dev/world-arch/own-after.mjs <out-dir> drive <volcanic|archipelago> <held|on>
  *   node tools/dev/world-arch/own-after.mjs <out-dir> film <volcanic|archipelago> <held|on> <desktop|phone>
  *   node tools/dev/world-arch/own-after.mjs <out-dir> entry <before> <after> [alpine|volcanic] [level] [--loads 3] [--rest 5]
@@ -934,7 +934,7 @@ else process.exit(await main())
 async function main() {
   const base = (process.env.NEXUS_URL ?? '').replace(/\/$/, ''), [dir, kind, ...rest] = process.argv.slice(2)
   const ownBuilds = kind === 'entry' || kind === 'shaders'
-  if (!dir || !['sky', 'pair', 'wet', 'ways', 'faces', 'approach', 'drive', 'film', 'entry', 'shaders', 'worlds'].includes(kind) || (!ownBuilds && !base)) { console.error('name a folder and a run: sky, pair, wet, ways, faces, approach, drive, film, entry, shaders or worlds; and set NEXUS_URL for all but entry and shaders'); return 2 }
+  if (!dir || !['sky', 'pair', 'wet', 'ways', 'circle', 'faces', 'approach', 'drive', 'film', 'entry', 'shaders', 'worlds'].includes(kind) || (!ownBuilds && !base)) { console.error('name a folder and a run: sky, pair, wet, ways, circle, faces, approach, drive, film, entry, shaders or worlds; and set NEXUS_URL for all but entry and shaders'); return 2 }
   let ending = false
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGALRM']) process.on(signal, async () => {
     // A stop may come twice, from the clock round this and from the job's own shell.
@@ -948,7 +948,7 @@ async function main() {
   const out = path.resolve(dir), checks = [], errors = new Set(), heard = []
   await mkdir(out, { recursive: true })
   const check = (ok, what) => { console.log(`${ok ? 'PASS' : 'FAIL'} ${what}`); checks.push(!!ok) }
-  if (!['sky', 'pair', 'wet', 'ways', 'faces', 'approach', 'worlds'].includes(kind)) {
+  if (!['sky', 'pair', 'wet', 'ways', 'circle', 'faces', 'approach', 'worlds'].includes(kind)) {
     if (ownBuilds) await entry(out, rest, check, kind === 'shaders').catch(error => check(false, `${kind}: ${error?.message ?? error}`))
     else await drive(base, out, rest, kind === 'film', check)
     return checks.every(Boolean) && checks.length ? 0 : 1
@@ -1009,14 +1009,18 @@ async function main() {
     const made = await page.evaluate(n => window.__stage.sheet(n), names)
     if (made) { await writeFile(path.join(out, `${name}-discs.png`), Buffer.from(made.png, 'base64')); console.log(`SHEET ${name}-discs: columns ${names.join(', ')}; rows ${made.ids.join(', ')}`) }
   }
+  // Save each leg of a long drive before starting the next one, even if the page dies later.
+  const saveOne = async (page, i, told) => {
+    const { png, ...picture } = await page.evaluate(readPicture, i)
+    if (png) await writeFile(path.join(out, `${picture.name}.png`), Buffer.from(png, 'base64'))
+    console.log(`FRAME ${picture.name}: ${png ? told(picture.about) : `NOT SAVED, ${picture.error}`}`)
+    return picture
+  }
   /** Writes down every picture of a page, with a line for each, then closes it. What was seen in each. */
   const save = async (page, told) => {
     const frames = [], failed = await page.evaluate(() => window.__archShots.error)
     for (let i = 0, n = await page.evaluate(() => window.__archShots.pictures.length); i < n; i++) {
-      const { png, ...picture } = await page.evaluate(readPicture, i)
-      if (png) await writeFile(path.join(out, `${picture.name}.png`), Buffer.from(png, 'base64'))
-      frames.push(picture)
-      console.log(`FRAME ${picture.name}: ${png ? told(picture.about) : `NOT SAVED, ${picture.error}`}`)
+      frames.push(await saveOne(page, i, told))
     }
     check(frames.length > 0 && frames.every(f => !f.error) && !failed, `${frames.length} pictures saved${failed ? `: ${failed}` : ''}`)
     await page.context().close()
@@ -1034,7 +1038,7 @@ async function main() {
   }, { eye, look, fov, over, half: HALF })
 
   try {
-    if (kind === 'ways') await ways(...rest)
+    if (kind === 'ways' || kind === 'circle') await ways(rest[0], kind === 'circle')
     else if (kind === 'faces') await faces(...rest)
     else if (kind === 'approach') await approach(...rest)
     else if (kind === 'sky') await sky(...rest)
@@ -1047,23 +1051,31 @@ async function main() {
   }
   return checks.length && checks.every(Boolean) ? 0 : 1
 
-  /** Only the initial line-up is placed. The turn and both crossings use the buggy's stick. */
-  async function ways(size) {
+  /** Only the initial line-up is placed. All turns and crossings use the buggy's stick. */
+  async function ways(size, circle) {
+    if (size !== 'desktop' && size !== 'phone') throw Error('Choose desktop or phone')
+    const verifyStep = (ok, what) => {
+      if (circle && !ok) throw Error(what)
+      check(ok, what)
+    }
     const { tsImport } = await import('tsx/esm/api')
     const { buildArchShape, MARK_LETTER } = await tsImport('../../../src/world/arch/archShapes.ts', import.meta.url)
     const { WORLD_NAMES } = await tsImport('../../../shared/recipes.ts', import.meta.url)
     // Compare the actual lettering cut in the two shoes with the named planets, independently of the seat.
-    const neighbours = { alpine: ['archipelago', 'desert'], archipelago: ['ice', 'alpine'], ice: ['moon', 'archipelago'] }
-    const seeds = { alpine: 373048, archipelago: 8526, ice: 526290 }
+    const lap = ['alpine', 'archipelago', 'ice', 'moon', 'swamp', 'volcanic', 'desert']
+    const neighbours = Object.fromEntries(lap.map((id, i) => [id, [lap[(i + 1) % lap.length], lap.at(i - 1)]]))
+    const seeds = { alpine: 373048, archipelago: 8526, ice: 526290, moon: 594610, swamp: 562949, volcanic: 982014, desert: 558900 }
     const letters = (position, mark, sign) => {
       const xy = []
       for (let i = 0; i < mark.length; i++) if (mark[i] === MARK_LETTER && position[i * 3 + 2] * sign > 0) xy.push(position[i * 3], position[i * 3 + 1])
       return JSON.stringify(xy)
     }
-    for (const around of [false, true]) {
-      const name = `ways-${size}-${around ? 'around' : 'return'}`
+    for (const around of circle ? [true] : [false, true]) {
+      const name = circle ? `circle-${size}` : `ways-${size}-${around ? 'around' : 'return'}`
       const { page, room } = await enter(name, alpine, size, 3)
-      const rooms = { alpine: room, archipelago: room + '__23', ice: room + '__24' }
+      const rooms = { alpine: room, archipelago: room + '__23', ice: room + '__24',
+        moon: room + '__27', swamp: room + '__28', volcanic: room + '__20', desert: room + '__21' }
+      let saved = 0
       const verify = async world => {
         await ringUp(page)
         await page.waitForFunction(() => (window.miraNet ?? window.miraChat?.net)?.connected, null, { timeout: 30000 })
@@ -1074,17 +1086,17 @@ async function main() {
           return { world: mira.planets.currentPlanet().id, seed: mira.params.get('world.seed').value, room: (window.miraNet ?? window.miraChat.net).room,
             look: mira.params.get('arch.look').value, exits: [arch.destination(true), arch.destination(false)], signs }
         }, MARK_LETTER)
-        check(at.world === world && at.seed === seeds[world] && at.room === rooms[world], `${name} on ${at.world}.${at.seed} in ${at.room}, expected ${world} in ${rooms[world]}`)
+        verifyStep(at.world === world && at.seed === seeds[world] && at.room === rooms[world], `${name} on ${at.world}.${at.seed} in ${at.room}, expected ${world}.${seeds[world]} in ${rooms[world]}`)
         const { position, mark } = buildArchShape(at.look, { look: 2, designation: '', destinations: neighbours[world] }).lods[0]
         for (const [i, recipe] of neighbours[world].entries()) {
           const sign = at.signs[i]
-          check(at.exits[i].recipe === recipe && sign.length && JSON.stringify(sign) === letters(position, mark, i ? -1 : 1),
+          verifyStep(at.exits[i].recipe === recipe && sign.length && JSON.stringify(sign) === letters(position, mark, i ? -1 : 1),
             `${name} ${world} ${i ? 'back' : 'front'} sign and destination read ${WORLD_NAMES[recipe]}`)
         }
       }
       const pictures = async (world, sign) => {
         const side = sign > 0 ? 'front' : 'back', recipe = neighbours[world][sign > 0 ? 0 : 1]
-        for (const distance of [25, 9]) {
+        for (const distance of circle ? [25] : [25, 9]) {
           const frame = `${name}-${world}-${side}-${WORLD_NAMES[recipe]}-${distance}m`
           await stand(page, { eye: [distance * sign, 0, 3], look: [0, 0, distance === 25 ? 8 : 4], fov: size === 'phone' ? 78 : 58 })
           await page.evaluate(() => window.__stage.frames(6))
@@ -1095,9 +1107,13 @@ async function main() {
             await stage.frames(4)
             return arch.front === (sign > 0) && arch.view.pictured?.recipe === recipe && arch.view.pictured.seed === arch.destination(sign > 0).seed
           }, { frame, sign, recipe })
-          check(whole && correct, `${frame} shows the world on the sign`)
+          if (circle) {
+            const shot = await saveOne(page, saved++, JSON.stringify)
+            if (shot.name !== frame || shot.error) throw Error(`Could not save ${frame}: ${shot.error ?? shot.name}`)
+          }
+          verifyStep(whole && correct, `${frame} shows the world on the sign`)
         }
-        const x = await page.evaluate(({ side, letter }) => {
+        const x = circle ? NaN : await page.evaluate(({ side, letter }) => {
           const { position, mark } = window.mira.worldArch.arch.lods[0].geometry.attributes
           let lo = Infinity, hi = -Infinity
           for (let i = 0; i < mark.count; i++) if (mark.getX(i) === letter && position.getZ(i) * side > 0) {
@@ -1198,13 +1214,28 @@ async function main() {
       const cross = async (world, front, points = []) => {
         const leg = await drive(points, front)
         console.log(`DRIVE ${name} ${JSON.stringify(leg)}`)
-        check(leg.entry === front && leg.exit * (front ? -1 : 1) > 0 && leg.how === 'arch' && leg.swaps === 1 &&
+        verifyStep(leg.entry === front && leg.exit * (front ? -1 : 1) > 0 && leg.how === 'arch' && leg.swaps === 1 &&
           leg.destination.recipe === world && leg.destination.seed === seeds[world],
           `${name} entered at the ${front ? 'front' : 'back'} and drove out at the ${front ? 'back' : 'front'} on ${world}`)
         await verify(world)
       }
       try {
         await verify('alpine')
+        if (circle) {
+          if (checks.includes(false)) throw Error('Wrong starting page')
+          // Start behind Alpine facing away, just as we emerge at each of the next six rings.
+          await park(page, -30, 0, true)
+          for (const world of lap) {
+            console.log(`LEG ${name} ${world} to ${neighbours[world][0]}`)
+            if (world !== 'alpine') await drive([[-18, 0], [-34, 0]])
+            await drive(await wayRound(), null, true)
+            await pictures(world, 1)
+            await cross(neighbours[world][0], true)
+          }
+          const error = await page.evaluate(() => window.__archShots.error)
+          verifyStep(saved === lap.length && !error, `${name} returned to Alpine in ${room}, ${saved} pictures saved${error ? ': ' + error : ''}`)
+          return
+        }
         await park(page, -40, 0)
         await pictures('alpine', -1)
         await park(page, 40, 0)
@@ -1218,7 +1249,10 @@ async function main() {
           await cross('ice', true)
         } else await cross('alpine', false, [[-39, -6], [-35, -15], [-24, -16], [-16, -10], [-10, -3]])
       } catch (error) { check(false, `${name}: ${error.message}`) }
-      finally { await save(page, a => JSON.stringify(a)) }
+      finally {
+        if (circle) await page.context().close()
+        else await save(page, a => JSON.stringify(a))
+      }
     }
   }
 

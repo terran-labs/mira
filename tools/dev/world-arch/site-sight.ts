@@ -26,11 +26,12 @@ import { ALPINE_OUTCROP_RECIPE } from '../../../src/world/terrain/outcropRecipes
 import { HeightSampler } from '../../../src/world/terrain/sampler'
 import { iceTopAt, LEAD_WATER_EPS } from '../../../src/world/terrain/seaLeads'
 import { outsideArchClearing } from '../../../src/world/terrain/TerrainOutcroppings'
-import { params, worldLavaAltitude } from '../../../shared/params'
+import { params } from '../../../shared/params'
 import { wrapDelta } from '../../../shared/wrap'
 import { archGroundOf, archSiteSearch, ARCH_FAR, ARCH_NEAR, archSillY, type ArchGround } from '../../../src/world/arch/archLayout'
 import { applyPlanet } from '../../../src/world/planets'
 import { snapSeaLevel } from '../../../src/world/seaLevel'
+import { archSeaNow } from '../../../src/world/terrain/handWork'
 import { currentTerrainSettings } from '../../../src/world/terrain/settings'
 import '../../../src/world/water/params'
 import { sharedTerrain } from '../../../tests/world/sharedTerrain'
@@ -47,7 +48,7 @@ else for (const text of asked.length > 0 ? asked : ['ice:526290:2']) {
   applyPlanet(recipe, seed, { source: 'preset', fresh: true })
   params.set('world.spaceBases', Number(bases ?? 0), 'preset')
   snapSeaLevel()
-  const ground = archGroundOf(sharedTerrain(seed, currentTerrainSettings()), { level: worldLavaAltitude.value as number, frozen: params.get('world.seaFrozen')?.value === true })
+  const ground = archGroundOf(sharedTerrain(seed, currentTerrainSettings()), archSeaNow())
   const { landing, size } = ground, foot = ground.heightAt(landing.x, landing.z), eye = foot + EYE
   // The planet's fall, as the search takes it: 1 / (2 x 0.37613 x size) a metre squared.
   const fall = 1 / (2 * 0.37613 * size), degrees = (r: number): number => Math.round(((r * 180 / Math.PI) % 360 + 360) % 360)
