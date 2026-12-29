@@ -32,9 +32,9 @@ import { presetCell } from '../../src/core/quality'
 import { glowMarked, markGlow } from '../../src/fx/post/glowMark'
 import { PostChain } from '../../src/fx/post/PostChain'
 import { archWorldSettings, asPlayed } from '../../src/world/arch/archGround'
-import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE_Y, ARCH_RING_RADIUS, FAR_VIEW_LIVE, FAR_VIEW_PAINTED, archOpeningOutlineBottom, archOpeningOutlineTop, type ArchSite, type PortalPose } from '../../src/world/arch/contract'
+import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_HEIGHT, ARCH_OPENING_WIDTH, ARCH_RING_CENTRE_Y, ARCH_RING_RADIUS, FAR_VIEW_LIVE, FAR_VIEW_LOW_RATE, FAR_VIEW_PAINTED, archOpeningOutlineBottom, archOpeningOutlineTop, type ArchSite, type PortalPose } from '../../src/world/arch/contract'
 import { MARK_STONE, buildArchShape } from '../../src/world/arch/archShapes'
-import { FarView } from '../../src/world/arch/FarView'
+import { FarView, FarWorldQueue } from '../../src/world/arch/FarView'
 import { WorldArch } from '../../src/world/arch/WorldArch'
 import { FarDim } from '../../src/world/arch/farDim'
 import { FAR_GRADE_SIDE, gradeCube, graded, greyGrade, packFar, shownTone, toneMapped, unpackFar, worldGrade } from '../../src/world/arch/farGrade'
@@ -114,6 +114,37 @@ const stubRenderer = () => ({
 const allFinite = (a: ArrayLike<number>) => { for (let i = 0; i < a.length; i++) if (!Number.isFinite(a[i])) return false; return true }
 
 describe('world arch far world', () => {
+  it('draws only the side in sight, immediately on a turn, even with both worlds still loading', () => {
+    const queue = new FarWorldQueue(), renderer = stubRenderer()
+    const make = () => new FarView({ renderer, queue, tier: () => FAR_VIEW_LOW_RATE, worker: false, holdGround: true })
+    const front = make(), back = make()
+    const camera = new PerspectiveCamera(60, 1.6, 0.1, 5000)
+    const turn = (sign: number) => {
+      camera.position.set(0, 4, 25 * sign)
+      camera.lookAt(0, 6, 0)
+      camera.updateMatrixWorld()
+      front.update(camera, { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }, 0.001, sign < 0)
+      back.update(camera, { p: [0, 6.5, 0], n: [0, 0, -1], up: [0, 1, 0] }, 0.001, sign > 0)
+      expect([front.apertureMesh.visible, back.apertureMesh.visible]).toEqual([sign > 0, sign < 0])
+      return [front.stats.renders, back.stats.renders]
+    }
+    try {
+      front.setDestination({ recipe: 'archipelago', seed: 8526 })
+      back.setSide(false)
+      back.setDestination({ recipe: 'desert', seed: 7 })
+      expect(turn(1)).toEqual([1, 0])
+      expect(turn(-1)).toEqual([1, 1])
+      expect(turn(1)).toEqual([2, 1])
+      front.setDestination({ recipe: 'ice', seed: 7 })
+      turn(1)
+      expect(front.pictured?.recipe).toBe('ice')
+    } finally {
+      front.dispose()
+      back.dispose()
+      queue.dispose()
+    }
+  })
+
   it('sees a lake across the seam when choosing the ring site', () => {
     const settings = archWorldSettings({ recipe: 'desert', seed: 7, spaceBases: 0 })
     const data = inOneGo(terrainSteps(7, { ...settings, planetSize: 0 }, {}))
