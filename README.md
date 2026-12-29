@@ -130,6 +130,7 @@ effect at once or after a reload). This table is written from the switch list in
 | `?blank=1` | `1` | Turn the blank-frame recorder on, with its counter on screen in play and a Test flash button that shows whether the recorder can see frames in this browser. | at once |
 | `?airVolume=0` | `0` | Vehicles, smoke, sparks and small props work out the distance haze, aerial light and fog banks in their own shaders, as the land does, instead of reading them from the shared air volume. Slower to prepare and to draw; for finding a fault in the volume. | after a reload |
 | `?pbrRocks=0` | `0` | Use the procedural granite, talus, lakebed and boulder shaders instead of the lazy-loaded KTX2 PBR terrain packs. | at once |
+| `?fissureFloor=off` | `off` | Draw no glowing fissures on Fire and Seam ground, to tell a fault of theirs from one of the ground under them. | after a reload |
 | `?waterLean=0` | `0` | Revert water sun glitter, grazing reflection tilt and wind-aligned aged foam streaks to the legacy sun-path shading. | at once |
 | `?tapPipes=1` | `1` | World shaders built at the tap: Keep each planet's shader requests on this device and hand them to the browser at the next tap on it, so they are built during the flight down. The first entry to a planet still builds them after it. | after a reload |
 | `?tapPipes=0` | `0` | World shaders built at the tap: Never keep or hand over shader requests: every entry builds its shaders after the flight down. | after a reload |

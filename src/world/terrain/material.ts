@@ -33,7 +33,7 @@ import type { GroundReading } from './clipmapField'
 import { acrossWind, sastrugi, snowSunGlint } from './sastrugi'
 import { setSnowIndentWorldSize, snowIndentSlopeNode } from './snowIndents'
 import { applyFireHistory } from './fireHistoryShading'
-import { exposedGlass, openGlassLighting, volcanicRifts } from './volcanicRifts'
+import { exposedGlass, openGlass, openGlassLighting, volcanicRifts } from './volcanicRifts'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
 import { PLANET_ROAD_SURFACES, rasterCauseway, roadSurfacePaletteFor, volcanicMasonry } from './routeSurface'
 import type { Road } from './roads'
@@ -1233,6 +1233,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     return out
   })().toVar()
   const bedWarp = (): GroundNode => vec3(terrainMidSlow.z, terrainMidSlow.x, terrainMid)
+  // Volcanic glass has no beds to throw: with the crack closed there (crackOpen) the step between two fault blocks
+  // was still cut into the relief, and the glass mirrored the sky along it as a thin white line (#898). So on Fire and
+  // Seam ground the throw goes with the share of glass. Every other world passes the uniform as it is.
+  // Glass that lies open to the sky: there a fault has neither crack nor throw. On a wall both stay: the owner chose a
+  // noon picture with two such cracks on the wall, and closed by the glass alone they left a dotted pale row there.
+  const lyingGlass = (): GroundNode => curKalraithObs.mul(openGlass(vec3(surfaceNormal).y))
+  const bedStyle = (): GroundNode => biomeKalraith || biomeSeam
+    ? vec4(uBedBreak.x, uBedBreak.y.mul(float(1).sub(lyingGlass())), uBedBreak.z, uBedBreak.w)
+    : uBedBreak
   const makeBedNodes = (): void => {
     curBlock = curBed = curWide = curParting = null
     if (!bedBreakOn) return
@@ -1245,7 +1254,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const block = curBlock = onSteepRock(() => vec4(0, 0, 1, 0), () => [], () => bedBlockFn(p.mul(float(BED_BREAK.cell).div(uBedSeam.y)), uBedBreak.w))
     // Always worked out: the near beds are counted from it. Without a dip or a throw it moves nothing.
     const bed = curBed = onSteepRock(() => vec4(0, 0, 0, 0.5), () => [vec4(block), bedWarp(), worldFoot, vec3(surfaceNormal)],
-      (at, wave, foot, up) => bedMoveFn(at, p, uBedBreak, vec3(geologyRock.x, uBedSeam.y, foot), wave, up), true)
+      (at, wave, foot, up) => bedMoveFn(at, p, bedStyle(), vec3(geologyRock.x, uBedSeam.y, foot), wave, up), true)
     curWide = onSteepRock(() => vec2(0.5, 0), () => [vec4(bed), bedWarp(), worldFoot],
       (at, wave, foot) => bedWideFn(at, p, uBedBreak.w, vec3(geologyRock.x, uBedSeam.y, foot), wave))
     // Without near beds (a phone at Medium) the veins have no parting to share.
@@ -1255,8 +1264,18 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const bedCalm = (core: GroundNode): GroundNode => float(1).sub(smoothstep(FAULT_CRACK.bedsTo, FAULT_CRACK.bedsGone, core.y))
   /** How far into a fault's crack a pixel is while the crack can still be seen, 0 to 1, or null where no beds are broken (#898). */
   const crackDark = (): GroundNode | null => curBed && !bedBlocks
-    ? float(vec4(curBed).y).mul(terrainCliff).mul(float(1).sub(curRoadPad.paved))
+    // (A cold crack does not cross open melt: on volcanic glass it gives way where a fissure has darkened the ground, #1545.)
+    ? glassWorld() ? crackOpen().mul(terrainCliff).mul(float(1).sub(curRoadPad.paved)).mul(curRift.w.min(1))
+      : crackOpen().mul(terrainCliff).mul(float(1).sub(curRoadPad.paved))
     : null
+  /**
+   * A fault's crack as the ground draws it: the beds' own value, but closed on volcanic glass (#898). There its groove
+   * tilted a mirror to the sky, white faces beside a black line, and Fire's fissures now tell of cracks in glass.
+   * Every reader takes it from here (darkness, relief, shade), so the three cannot disagree.
+   */
+  const crackOpen = (): GroundNode => biomeKalraith || biomeSeam
+    ? float(vec4(curBed).y).mul(float(1).sub(lyingGlass()))
+    : float(vec4(curBed).y)
   const geologyDust = uniform(new THREE.Vector2(0.5, 0.8))
   /** Photorealistic Mars regolith, megaripples and basalt geology (issue 486): 1 on Mars with preview on, 0 otherwise. */
   const uMarsRealism = uniform(0)
@@ -2637,7 +2656,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const ledge: GroundNode = Fn(() => {
       const out = float(0).toVar()
       const bedIn = vec4(bed).toVar()
-      const stateIn = state ? vec4(state).toVar() : null, jointIn = joint ? float(joint).toVar() : null
+      const stateIn = state ? vec4(state).toVar() : null
+      // On glass the narrow groove reflects a dotted line beside the joint.
+      // Keep its dark mark above and leave the glass surface intact (#1545).
+      const jointIn = joint && !glassWorld() ? float(joint).toVar() : null
       const foot = state ? worldFoot.toVar() : null
       const rockBase = state ? float(baseRock).toVar() : null
       If(bedIn.y.mul(bedIn.z).greaterThan(0.002), () => {
@@ -3422,7 +3444,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       setSunWall(material, { normal: baseHeadlightNormal, keeps: glowing ? curGlacial!.held : null })
       material.setupLightingModel = rich && curGlacial
         ? (curSnowGlint && !leanMobile ? curGlacial.lightingModel(curSnowGlint) : curGlacial.setupLightingModel)
-        : biomeKalraith || biomeSeam ? openGlassLighting(vec3(surfaceNormal).y, curKalraithObs, curRoadPad.paved)
+        : biomeKalraith || biomeSeam ? openGlassLighting(vec3(surfaceNormal).y, curKalraithObs, curRoadPad.paved, () => curRift.w.min(1))
         : THREE.MeshStandardNodeMaterial.prototype.setupLightingModel
       const lit = material as unknown as { __miraSubsurface?: { grazing: boolean; active: GroundNode } }
       if (glowing) lit.__miraSubsurface = { grazing: true, active: subsurfaceU }
@@ -3644,7 +3666,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const withGlass = (r: GroundNode): GroundNode => {
       if (!biomeKalraith && !biomeSeam) return r
       const polish = curKalraithObs.mul(float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))))
-      const cut = curRift.w.sub(1).mul(0.33).add(biomeSeam ? 0.41 : 0.13)
+      // Inside a fissure's dark lip the glass is rough: a polished lip mirrored the noon sky as white bevels (#898).
+      const cut = curRift.w.sub(1).mul(select(curRift.w.lessThan(1), 2, 0.33)).add(biomeSeam ? 0.41 : 0.13)
       return float(r).sub(polish.mul(cut)).max(0.11)
     }
     if (!rich) {
@@ -3910,10 +3933,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // fract() derivative spikes on overhang bevels or horizontal cliff striping on tilted fallen slabs.
     const bedRelief = withMars ? uGeologyRelief.mul(float(1).sub(uMarsRealism.clamp(0, 1)))
       : glacial ? uGeologyRelief.mul(0.8) : uGeologyRelief
-    let terrainHeight: GroundNode = withGeo ? height.mul(uRelief).add(curGeo.ledge.mul(bedRelief)) : height.mul(uRelief)
-    if (withGeo && curBed && !bedBlocks) {
+    const glassFault = withGeo && glassWorld() ? curBlock : null
+    let terrainHeight: GroundNode = withGeo && !glassFault ? height.mul(uRelief).add(curGeo.ledge.mul(bedRelief)) : height.mul(uRelief)
+    // Not on volcanic glass (#1545): the dent's near wall lies outside the crack's own darkness, and as tilted glass it
+    // lit up in pale blue faces along the crack. Without the dent the crack is as dark and reads as deep.
+    if (withGeo && curBed && !bedBlocks && !glassWorld()) {
       const deep = invHermite(worldFoot, FAULT_CRACK.deepFrom, 1 / (FAULT_CRACK.deepGone - FAULT_CRACK.deepFrom)).mul(FAULT_CRACK.deep)
-      terrainHeight = terrainHeight.sub(float(curBed.y).mul(deep).mul(terrainCliff).mul(bedRelief))
+      terrainHeight = terrainHeight.sub(crackOpen().mul(deep).mul(terrainCliff).mul(bedRelief))
     }
     if (ascentStone) terrainHeight = terrainHeight.add(ascentStone.z.mul(uCliffRelief).mul(uRelief))
     // Ledge steps and joint grooves on exposed Sierra granite (#762).
@@ -3925,6 +3951,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       : terrainHeight
     ).toVar()
     const dH = vec2(totalH.dFdx(), totalH.dFdy()).toVar()
+    if (glassFault) {
+      // A fault shifts the beds. Comparing heights across that jump tilts the glass
+      // into bright dots, even across molten rock (#1545). Fade the slope after
+      // differentiation so the edge of the fade cannot make another ledge.
+      const distance = glassFault.z.abs().mul(uBedSeam.y).sub(worldFoot)
+      const resolved = smoothstep(BED_BREAK.crack, 2 * BED_BREAK.crack, distance)
+      const ledge = curGeo.ledge
+      dH.addAssign(vec2(ledge.dFdx(), ledge.dFdy()).mul(bedRelief).mul(resolved))
+    }
     const sx = positionView.dFdx().toVar()
     const sy = positionView.dFdy().toVar()
     const n = (clipmap?.viewNormal ?? normalView).toVar()
@@ -4169,6 +4204,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const roadWeather = biomeAscent && biomeSnow
         ? ascentRoadWeather(p.y, snowLine, surfaceNormal, roadDist, edge, big, mid, fine)
         : null
+      // Both Fire and the old Obsidian look use the same deposits as the root planner.
+      // (Read before the beds: a fault's throw fades with the glass, makeBedNodes.)
+      const volcanicGround = biomeKalraith || biomeSeam
+      curKalraithObs = volcanicGround ? exposedGlass(p.y, surfaceNormal.y, volcanic, makeKalraithObsidian()) : float(0)
       makeBedNodes()
       base = ground(p, surfaceNormal.y, volcanic, false, {
         beds: true, alpine: biomeAlpine, snow: biomeSnow, lava: biomeLava,
@@ -4283,11 +4322,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const effectiveGeo = geologyOn && !usePbrAlpine
       curGeo = effectiveGeo ? makeGeologyNodes(curGlacial ? curGlacial.held : curSnowNode, biomeAlpine, curRoadPad.paved, geoTier2, curAscentGranite?.w) : curGeo
       curMarsSignal = biomeMars ? makeMarsSignal(curSnowNode, base.rockAmount, curRoadPad.paved) : vec4(0, 0, 0, 0)
-      // Both Fire and the old Obsidian look use the same deposits as the root planner.
-      const volcanicGround = biomeKalraith || biomeSeam
-      curKalraithObs = volcanicGround ? exposedGlass(p.y, surfaceNormal.y, volcanic, makeKalraithObsidian()) : float(0)
       curRift = volcanicGround
-        ? volcanicRifts(p, pN, surfaceNormal, curKalraithObs, natural, big, mid, fine, worldFoot)
+        ? volcanicRifts(p, pN, surfaceNormal, curKalraithObs, natural, big, mid, fine, worldFoot, () => daylightAt(positionWorld, sunDaylight), tier >= 2 && !leanMobile, leanMobile ? camDist : null)
         : vec4(0, 0, 0, 1)
       curBadlandsProv = biomeBadlands ? makeBadlandsProvinces() : vec4(1, 0, 0, 0)
       curKerbMarkerEmissive = biomeRouteLook && includeDecking ? makeKerbMarkerEmissive(curLookAux, biomeAlpine ? base.zone : float(0)) : vec3(0)

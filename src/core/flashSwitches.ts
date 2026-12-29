@@ -46,6 +46,7 @@
  *   ?shadowUpdate=once  sun shadow maps drawn once and then reused (and again on a level change)
  *   ?shadowUpdate=2     sun shadow maps drawn every second frame
  *   ?pbrRocks=0         procedural terrain and boulder rock shaders instead of KTX2 PBR packs (#762)
+ *   ?fissureFloor=off   no glowing fissures on Fire and Seam ground (#898)
  *   ?arch=1             the world arch standing, in a room this visit opens (world/arch/archLink.ts)
  *   ?capture=1          capture mode for filming (tools/cinema.mjs): nothing on the page but the
  *                       canvas, no interface glass in the picture, and the game's frame clock
@@ -94,6 +95,8 @@ export interface FlashSwitches {
   airVolume0: boolean
   /** ?pbrRocks=0: procedural terrain and boulder rock shaders instead of KTX2 PBR packs (#762). */
   pbrRocks0: boolean
+  /** No glowing fissures on Fire and Seam ground: tells a fault of theirs from one of the ground under them (#898). */
+  fissures0: boolean
   /** ?arch=1 (#993): the world arch stands from the start, in a room of this visit's own (world/arch/archLink.ts). */
   arch: boolean
   /** ?waterLean=0: revert water sun glitter, grazing reflection tilt, and aged foam streaks to pre-LEAN shading (#1431). */
@@ -175,6 +178,7 @@ export function readFlashSwitches(search: string): FlashSwitches {
     shadowEvery2: on(q, 'shadowUpdate', '2'),
     airVolume0: on(q, 'airVolume', '0'),
     pbrRocks0: on(q, 'pbrRocks', '0'),
+    fissures0: on(q, 'fissureFloor', 'off'),
     arch: on(q, 'arch'),
     waterLean0: on(q, 'waterLean', '0'),
     tapPipes: on(q, 'tapPipes') ? 1 : on(q, 'tapPipes', '0') ? 0 : null,
@@ -242,6 +246,7 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   if (s.shadowEvery2) out.push('shadowUpdate=2')
   if (s.airVolume0) out.push('airVolume=0')
   if (s.pbrRocks0) out.push('pbrRocks=0')
+  if (s.fissures0) out.push('fissureFloor=off')
   if (s.arch) out.push('arch=1')
   if (s.waterLean0) out.push('waterLean=0')
   if (s.tapPipes !== null) out.push('tapPipes=' + s.tapPipes)
