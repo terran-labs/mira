@@ -31,6 +31,7 @@ import { noise3 } from './field'
 import { wrapDelta } from '../../../../shared/wrap'
 import { createSurfaceNetsStepper, fieldGradient, type NetMesh, type SurfaceNetsStepper } from './surfaceNets'
 import { borderStrip, realHoleOwnSurface, realHoleSkinFor } from './realHoles'
+import { roundShaftFoot } from './shaftFoot'
 
 export interface CavernGroundMesh {
   positions: Float32Array
@@ -110,6 +111,8 @@ function closeMouth(ground: CavernGroundMesh, rim: Uint32Array, row: ReadonlyMap
 export interface CavernVolume {
   ground: CavernGroundMesh
   rock: CavernRockMesh
+  /** Unmoved attachment sites for the minerals and hall in a rounded shaft. */
+  placementRock?: CavernRockMesh
   collider: { vertices: Float32Array; indices: Uint32Array }
   /** A land cave's cut edge in its hill: corners of `ground`, two to an edge (realHoles.ts). */
   rim?: Uint32Array
@@ -992,8 +995,10 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             rock,
             collider: { vertices: rock.positions.slice(), indices: rock.indices.slice() },
             ...(rim?.length ? { rim: rim.slice() } : {}),
-            ms: totalMs + (performance.now() - sliceStart),
+            ms: 0,
           }
+          roundShaftFoot(data, c, result, voxel < 2)
+          result.ms = totalMs + (performance.now() - sliceStart)
           return result
         }
 
