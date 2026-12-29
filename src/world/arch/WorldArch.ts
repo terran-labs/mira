@@ -804,7 +804,6 @@ export class WorldArch implements System {
   /** Give the far view the world shown now. Cheap: it generates nothing until a player is near and looking. */
   private showDestination(): void {
     const destination = this.destinations[this.front ? 0 : 1]
-    this.arch?.setDestinationIndex(this.front ? 0 : 1, 1)
     // No pose handed in: the far view looks out from the site its own copy of that world finds.
     if (!destination || !this.view || this.filling || this.handingBack) return
     const previews = this.options.publicPreviews?.()

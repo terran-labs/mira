@@ -195,7 +195,6 @@ const stand = ({ look, worldLook, name }) => {
     }, material)
     buildMs = +(performance.now() - t0).toFixed(1)
     built.seat(site.x, site.y + H / 2, site.z, yaw)
-    built.setDestinationIndex(3)
     s.game.scene.add(built.group)
     // The same boxes the game gives it, so the buggy stands on the deck.
     const origin = { x: site.x, y: site.y + H / 2, z: site.z, scale: 1 }
@@ -205,7 +204,7 @@ const stand = ({ look, worldLook, name }) => {
   window.archWorld = world
   window.archYaw = yaw
   window.archImage = { x: 0, z: 0 }
-  // The buggy on the forecourt, left of the approach line and clear of the floor plates, nose to the door.
+  // The buggy on the forecourt, left of the approach line, nose to the door.
   // Near the forecourt's front left corner, so the wide camera sees it over the deck's edge.
   const car = world(-12.5, 12)
   s.player.teleport(new V(car.x, site.y + 1.1, car.z), yaw + Math.PI)
@@ -484,10 +483,7 @@ try {
             const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
             await frame()
             const built0 = { ...window.gpuBuilt }
-            const destination = a.material.uniforms.destination.value.y
-            a.setDestinationIndex(6, 0.5); a.pulsePlate(1); await frame()
             a.selectLod(300); await frame(); a.selectLod(900); await frame(); a.selectLod(10); await frame()
-            a.setDestinationIndex(destination)
             return { switchModules: window.gpuBuilt.modules - built0.modules, switchPipelines: window.gpuBuilt.pipelines - built0.pipelines }
           })
           const after = await page.evaluate(() => ({ ...window.gpuBuilt }))
