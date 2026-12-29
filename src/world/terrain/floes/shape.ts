@@ -77,10 +77,12 @@ function buildOutline(shape: number): Float32Array {
  * short of the slab (`end`), which leaves the crack a player sees.
  */
 export const TONGUE = { hinge: -14.25, joint: 13.75, end: 13.6, lip: 0.35, half: 6.9 } as const
+/** Across the last plate, metres. Leave room for the outside gear on either side of the approach. */
+export const MOUTH = { right: -5.2, left: 5.3 } as const
 /** Its corners, counter-clockwise: broad where it broke off the shelf, narrower and askew at the slab. */
 const TONGUE_CORNERS: readonly (readonly [number, number])[] = [
-  [14.75, -3.4], [14.75, 3.7], [12.6, 5], [6, 6.2], [-2.5, 6.9], [-9, 6.8], [-13.4, 5.9],
-  [-14.75, 4.6], [-14.75, -4.9], [-13.6, -6.1], [-8, -6.6], [0.5, -6.3], [8.5, -5.3], [12.8, -4.4],
+  [14.75, MOUTH.right], [14.75, MOUTH.left], [12.6, 5.65], [6, 6.2], [-2.5, 6.9], [-9, 6.8], [-13.4, 5.9],
+  [-14.75, 4.6], [-14.75, -4.9], [-13.6, -6.1], [-8, -6.6], [0.5, -6.3], [8.5, -5.8], [12.8, -5.5],
 ]
 /** The circle round it, metres: every tongue is this size. */
 export const TONGUE_RADIUS = Math.sqrt(Math.max(...TONGUE_CORNERS.map(([x, z]) => x * x + z * z)))

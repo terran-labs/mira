@@ -13,7 +13,7 @@
  */
 import { rng } from '../noise'
 import { FLOE_FREEBOARD } from './plan'
-import { TONGUE, TONGUE_RADIUS, TONGUE_SHAPE, floeOutline } from './shape'
+import { MOUTH, TONGUE, TONGUE_RADIUS, TONGUE_SHAPE, floeOutline } from './shape'
 
 type Point = readonly [x: number, z: number]
 /** The cracks, from the hinge out, each from the right side (-z) to the left: its ends are the notches in the sides. */
@@ -38,14 +38,14 @@ const SHARDS = [[0.12, 0.4, 1.35], [-0.95, 0.08, 0.7], [0.9, -0.12, 0.58]] as co
 const TILTS: readonly Point[] = [[-0.011, 0.001], [-0.0048, -0.0009], [-0.0042, 0.0012], [-0.0035, -0.0014]]
 /** Each plate's right side and left side, from the hinge out, between the notches. */
 const RIGHT: readonly (readonly Point[])[] = [
-  [[-13.3, -6.05], [-11.9, -6]], [[-9.6, -6.3], [-7.2, -6.45], [-5.6, -6.1]], [[-3.5, -5.9], [0.2, -6.15], [1.6, -5.7]], [[3.6, -5.5], [7.6, -5.2], [12.2, -4.4]],
+  [[-13.3, -6.05], [-11.9, -6]], [[-9.6, -6.3], [-7.2, -6.45], [-5.6, -6.1]], [[-3.5, -5.9], [0.2, -6.15], [1.6, -5.7]], [[3.6, -5.5], [7.6, -5.75], [12.2, -5.24]],
 ]
 const LEFT: readonly (readonly Point[])[] = [
-  [[-13.5, 5.6], [-12.9, 5.7]], [[-11.4, 5.9], [-8.8, 6.7], [-4.6, 6.75]], [[-1.4, 6], [2.6, 6.1], [6.4, 5.6]], [[8.6, 5.3], [11.6, 4.9]],
+  [[-13.5, 5.6], [-12.9, 5.7]], [[-11.4, 5.9], [-8.8, 6.7], [-4.6, 6.75]], [[-1.4, 6], [2.6, 6.1], [6.4, 5.6]], [[8.6, 5.86], [11.6, 5.4]],
 ]
 /** Right and left corner of the tongue at the hinge, under the firm ice behind it, and out to sea. */
 const AT_HINGE: readonly Point[] = [[TONGUE.hinge, -5.4], [TONGUE.hinge, 4.9]], BEHIND: readonly Point[] = [[-14.75, -4.8], [-14.75, 4.5]]
-const AT_SEA = (x: number): readonly Point[] => [[x, -3.3], [x, 3.5]]
+const AT_SEA = (x: number): readonly Point[] => [[x, MOUTH.right], [x, MOUTH.left]]
 const PLATES = RIGHT.length, LIP_END = TONGUE.joint + 1
 
 /** One lip of a crack: `way` 1 for its seaward side, -1 for its landward one. */

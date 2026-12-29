@@ -63,6 +63,9 @@ import {
 export const FLOE_BODIES = 12
 /** A floe gets a body when a simulated vehicle is within this of its rim, metres, and keeps it a little further. */
 const BODY_NEAR = 70, BODY_KEEP = 110
+// At the end of the 1.5 m bend, both slopes drifting this far in
+// opposite directions changes the height by about 1.5 mm.
+const BEND_SLOPE_EPS = 0.0005
 /** A contact this near a floe's top, metres, is on the floe. */
 const ON_TOP = 1.2
 /** A wheel's bottom or a hull's underside within this of the top is standing on it, metres. */
@@ -146,7 +149,7 @@ interface Slot {
   colliders: RAPIER.Collider[]
   floe: number
   frame: IceFrame
-  tongue?: { top: Float32Array; topIndices: Uint32Array }
+  tongue?: { top: Float32Array; topIndices: Uint32Array; ramp: number; slab: number }
 }
 
 /** Shortest wrapped offset on a tile of side `size`. */
@@ -723,7 +726,7 @@ export class Floes {
         world.createCollider(keel.setCollisionGroups(ice).setFriction(0).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min).setRestitution(0), slot.body),
       )
       slot.floe = i
-      if (this.tongues[i]) slot.tongue = { top: solid.top, topIndices: solid.topIndices }
+      if (this.tongues[i]) slot.tongue = { top: solid.top, topIndices: solid.topIndices, ramp: Infinity, slab: Infinity }
       // A new body starts where its floe is: no sweep from wherever the slot last was.
       this.seat(slot, next)
     }
@@ -738,9 +741,15 @@ export class Floes {
       if (m && s.tongue) {
         const { top, topIndices } = s.tongue
         const t = m.tongue * FLOE_STATE, f = m.slab * FLOE_STATE
-        bendTongue(top, this.ride[t + 1] * m.x + this.ride[t + 2] * m.z,
-          this.ride[f + 1] * m.x + this.ride[f + 2] * m.z)
-        s.colliders[0].setShape(new RAPIER.TriMesh(top, topIndices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES))
+        const ramp = this.ride[t + 1] * m.x + this.ride[t + 2] * m.z
+        const slab = this.ride[f + 1] * m.x + this.ride[f + 2] * m.z
+        // Compare with the last shape installed, so slow changes accumulate.
+        if (Math.abs(ramp - s.tongue.ramp) > BEND_SLOPE_EPS || Math.abs(slab - s.tongue.slab) > BEND_SLOPE_EPS) {
+          bendTongue(top, ramp, slab)
+          s.colliders[0].setShape(new RAPIER.TriMesh(top, topIndices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES))
+          s.tongue.ramp = ramp
+          s.tongue.slab = slab
+        }
       }
       // The world wraps and a slab may lie across its edge: its body stands on the side its nearest vehicle is on.
       // One side is enough. The bots this client drives are kept on their player's side of the edge
