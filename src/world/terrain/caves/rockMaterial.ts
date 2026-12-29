@@ -12,7 +12,7 @@
  * set of pipelines however many caves there are.
  */
 import * as THREE from 'three/webgpu'
-import { abs, attribute, cameraPosition, clamp, color, cos, diffuseColor, dot, float, Fn, fract, If, max, min, mix, normalGeometry, normalView, normalViewGeometry, normalWorldGeometry, positionLocal, positionWorld, renderGroup, select, sin, smoothstep, uniform, varying, vec2, vec3 } from 'three/tsl'
+import { abs, attribute, cameraPosition, clamp, color, cos, diffuseColor, dot, float, Fn, fract, If, max, min, mix, normalGeometry, normalView, normalViewGeometry, normalWorldGeometry, positionLocal, positionWorld, renderGroup, select, sin, smoothstep, step, uniform, varying, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { applyCurve } from '../../curve'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
