@@ -39,9 +39,9 @@ afterEach(() => {
   snapSeaLevel()
 })
 
-function hold(group: FarGroup) {
+function hold(group: FarGroup, asleep = false) {
   let finish = () => {}
-  const meshes = group.leave((_meshes, ready) => { finish = ready; return () => {} })
+  const meshes = group.leave((_meshes, ready) => { finish = ready; return () => {} }, asleep)
   expect(meshes.length).toBeGreaterThan(0)
   return finish
 }
@@ -123,8 +123,8 @@ it('keeps a site found in play private until the hollow can be drawn', async () 
     const hollow = group('Bigfoot hollow')
     game.camera.position.set(-833, 10, 393)
     expect(hollow.unseenFrom([game.camera.position])).toBe(true)
-    expect(hollow.from([game.camera.position])).toBeLessThan(Number.MAX_VALUE)
-    const finish = hold(hollow)
+    expect(hollow.from([game.camera.position])).toBe(Number.MAX_VALUE)
+    const finish = hold(hollow, true)
     game.worldInView = true
     game.landingSettled = false
     walker.update(.5)
@@ -175,3 +175,67 @@ it('keeps a site found in play private until the hollow can be drawn', async () 
     expect(walker.whereabouts('bigfoot-home', 3)).toBeDefined()
   } finally { walker.dispose() }
 })
+
+it('waits for the approach and warms one hollow mesh at a time, distant view first', async () => {
+  const { game, ctx, systems } = stage('alpine')
+  const walker = createForestWalker({ ...ctx, liquidHeightAt: faunaGround(ctx.sampler, seaLevel()).stillWater })
+  const eye = game.camera.position
+  const asked: string[] = []
+  let finish = () => {}
+  try {
+    eye.set(-833, 10, 393)
+    const groups = systems.flatMap(s => [...s.farGroups?.() ?? []])
+    for (const group of groups) {
+      expect(group.unseenFrom([eye])).toBe(true)
+      group.leave((meshes, ready) => {
+        asked.push(...meshes.map(m => m.name))
+        finish = ready
+        return () => {}
+      }, group.from([eye]) === Number.MAX_VALUE)
+    }
+    game.worldInView = true
+    walker.update(1)
+    await vi.waitFor(() => expect(walker.trail).toBeDefined(), { timeout: 6000 })
+    const day = walker.walker!.day!
+    const { log } = day.site
+    walker.house.stage(day.site,day).now()
+    eye.set(log.x + 601, log.y, log.z)
+    walker.update(2)
+    expect(asked).toEqual([])
+    vi.useFakeTimers()
+    try {
+      eye.x = log.x + 599
+      walker.update(3)
+      expect(asked).toEqual(['Redwood clearing'])
+      eye.x = log.x + 700
+      walker.update(4)
+      eye.x = log.x + 560
+      walker.update(5)
+      expect(asked).toHaveLength(1)
+      expect(walker.home).toBeUndefined()
+      finish()
+      walker.update(6)
+      expect(walker.home?.log).toBe(log)
+      eye.x = log.x + 45
+      game.camera.lookAt(log.x, log.y, log.z)
+      game.camera.updateMatrixWorld()
+      const clearing = game.scene.getObjectByName('Redwood hollow')!
+      for (let i = 1; i < groups.length; i++) {
+        await vi.advanceTimersByTimeAsync(999)
+        walker.update(6 + i - .001)
+        expect(asked).toHaveLength(i)
+        expect(clearing.visible).toBe(true)
+        expect(clearing.getObjectByName('Redwood base')!.visible)
+          .toBe(clearing.getObjectByName('Redwood base interior')!.visible)
+        if (i < 3) expect(clearing.getObjectByName('Redwood clearing')!.visible).toBe(true)
+        await vi.advanceTimersByTimeAsync(1)
+        walker.update(6 + i)
+        expect(asked).toHaveLength(i + 1)
+        finish()
+        walker.update(6 + i)
+      }
+      expect(new Set(asked).size).toBe([...walker.house.warm()].length)
+      expect(clearing.getObjectByName('Redwood base')!.visible).toBe(true)
+    } finally { vi.useRealTimers() }
+  } finally { walker.dispose() }
+}, 15000)

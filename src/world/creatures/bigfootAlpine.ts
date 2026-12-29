@@ -2,7 +2,6 @@
 import * as THREE from 'three/webgpu'
 import { faunaRange, residentMid, residentNear } from '../../../shared/faunaParams'
 import { nearestImage, wrapDistance } from '../../../shared/wrap'
-import { FarGroup } from '../../core/farGroup'
 import { flashSwitches } from '../../core/flashSwitches'
 import { resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
@@ -76,7 +75,6 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
   freezeMatrix(top)
   const root = joint(top, 'Bigfoot')
   const batch = new FaunaBatch(), palette = keepsake('coat', () => bigfootMaterials(mobile))
-  const house = redwoodHome(ctx)
   // Rank the same sites once. No walking grid or path search for a distant
   // arrival. An edited world may need both the original and the new survey.
   let survey: RedwoodSurvey
@@ -86,14 +84,14 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
   const possible = (eye: { x: number; z: number }) => !survey?.tried.length ||
     survey.tried.some(p => wrapDistance(p.x,p.z,eye.x,eye.z,size) < HOLLOW_RANGE*faunaRange.value + 55)
   let pending: BigfootHomeSite | undefined
-  const away = (eye: { x: number; z: number }) => {
-    const log = (home ?? pending)?.log
-    if (log) return wrapDistance(log.x, log.z, eye.x, eye.z, size)
-    if (trail || (selected && !selected.plan)) return Infinity
-    return !game.worldInView && possible(eye) ? 0 : 1e6
-  }
-  const hollow = new FarGroup('Bigfoot hollow', house.warm, away,
-    eye => away(eye) < HOLLOW_RANGE*faunaRange.value, 'hidden', HOLLOW_RANGE)
+  const house = redwoodHome(ctx, eye => {
+    const log = (pending ?? home)?.log
+    // Infinity leaves the warm request asleep until the camera approaches.
+    // A nearby save must prepare the whole view even before the walk is known.
+    if (!log) return !game.worldInView && !trail && !selected && possible(eye) ? 0 : Infinity
+    const distance = wrapDistance(log.x,log.z,eye.x,eye.z,size)
+    return distance > 600 ? Infinity : game.worldInView ? distance : 0
+  })
   const stopHearing = onWildlifeHorn(at=>{
     if(!game.isPaused && game.worldInView) walker?.day?.hear(at)
   })
@@ -124,7 +122,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     }
     if (!pending || !trail || !house.inRange(pending)) return
     yield* house.stage(pending,walker?.day).steps()
-    if (!disposed && pending && hollow.ready && house.publish(true)) {
+    if (!disposed && pending && house.publish(true)) {
       placeHome(trail)
       house.update(0,walker?.day)
     }
@@ -137,7 +135,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
   }
   const warmUp = {
     precompileMeshes: warm, precompileQualityMeshes: warm,
-    farGroups: () => home || meet === 'bigfoot-home' ? [] : [hollow],
+    farGroups: () => home || meet === 'bigfoot-home' ? [] : house.groups,
     async warmCpuDuringBatch(next: (label: string) => Promise<void>) {
       await arrival()?.covered(next, 'Bigfoot’s home', 3)
     },
@@ -145,7 +143,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
   }
   // An in-play rebuild can miss the entry batch entirely.
   if (game.worldInView && game.backend === 'webgpu') {
-    hollow.leave((meshes,ready) => game.warmHiddenMeshes(meshes,ready))
+    for (const group of house.groups) group.leave((meshes,ready) => game.warmHiddenMeshes(meshes,ready), true)
   }
   game.add(warmUp, 'Bigfoot warm-up')
 
@@ -256,19 +254,25 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
           if (!entry || !bank) return choice
           // The camera starts downhill on the bank. Test a line to each
           // foot, not just the upper half of the arch above the crest.
-          const eye = { x:x+(bank.x-x)*.39, y:y+3.2, z:z+(bank.z-z)*.39 }
           const rest = plan.groups[0].stops[0]
           const at = Math.min(.46,1.95/Math.hypot(rest.x-x,rest.z-z))
           const aim = { x:x+at*(rest.x-x), y:y+1.8, z:z+at*(rest.z-z) }
-          for (const p of [rest,{x,z}]) {
-            const floor = world.ground(p.x,p.z)
-            for(let i=1;i<=32;i++) {
-              const f=i/32
-              const ridge=world.ground(p.x+(eye.x-p.x)*f,p.z+(eye.z-p.z)*f)
-              eye.y=Math.max(eye.y,floor+(ridge-floor)/f+.58)
+          const lens = (back: number) => {
+            const eye = { x:x+(bank.x-x)*back, y:y+3.2, z:z+(bank.z-z)*back }
+            for (const p of [rest,{x,z}]) {
+              const floor = world.ground(p.x,p.z)
+              for(let i=1;i<=32;i++) {
+                const f=i/32
+                const ridge=world.ground(p.x+(eye.x-p.x)*f,p.z+(eye.z-p.z)*f)
+                eye.y=Math.max(eye.y,floor+(ridge-floor)/f+.58)
+              }
             }
+            return eye
           }
-          return { ...choice, view:{entry,eye,aim} }
+          // Back up along the same clear line to fit both ends of the log
+          // in portrait. Keep the wide view and the parking place unchanged.
+          const eye = lens(.39), portrait = lens(.48)
+          return { ...choice, view:{entry,eye,portrait,aim} }
         },
       }
     }
@@ -312,10 +316,11 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
       walker.advance(shown, worldPeople(), vehicles)
     }
     // The log, the clearing and the colliders wait with the visible house.
+    if (settled && (pending || home)) house.approach()
     if (pending && settled) {
       const job = house.stage(pending,walker.day)
       if (!job.done) void job.sliced(1)
-      else if (hollow.mayDraw(eye) && house.publish(false)) placeHome(trail)
+      else if (house.publish(false)) placeHome(trail)
     }
     if (home) house.update(dt, pending ? undefined : walker.day)
     const x = nearestImage(pose.x, eye.x, size), z = nearestImage(pose.z, eye.z, size)
@@ -403,7 +408,6 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     entry?.drop()
     stopHearing()
     restorePath?.()
-    hollow.dispose()
     house.dispose()
     releaseFloor?.()
     top.removeFromParent()

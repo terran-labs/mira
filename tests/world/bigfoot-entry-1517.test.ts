@@ -3,6 +3,7 @@ import { type BufferGeometry, PerspectiveCamera, Scene } from 'three/webgpu'
 import type { Game, System } from '../../src/core/Game'
 import { flashSwitches } from '../../src/core/flashSwitches'
 import { createForestWalker } from '../../src/world/creatures/bigfootAlpine'
+import { meetThrough, meetView, type MeetGround } from '../../src/world/creatures/meet'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel, seaLevel } from '../../src/world/seaLevel'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
@@ -72,8 +73,29 @@ it('shows the whole clearing on the first frame from the link and on return with
         expect(actor.home?.hollow).toBeDefined()
         expect(parts.filter(m => m.visible).every(m => m.geometry.getAttribute('position').count > 3)).toBe(true)
         expect(parts.map(m => layout(m.geometry))).toEqual(warmed)
-        // A neighbouring stroke invalidates his walk but leaves the tree standing.
         const log = actor.home!.log
+        if (meet) {
+          const up = { x: 0, y: 1, z: 0 }
+          const ground: MeetGround = {
+            heightAt: (x, z) => sampler.heightAt(x, z), liquidHeightAt: ctx.liquidHeightAt, size: data.size,
+            upAt: (x, z) => sampler.normalAt(x, z, up).y, lavaAt: () => false,
+          }
+          const view = actor.whereabouts(meet, 0)!.about!().view!
+          const door = actor.home!.hollow!, rest = actor.trail!.group.stops[0]
+          const wide = meetView(view, [door], ground, camera.aspect)
+          expect(wide?.pose).toBeDefined()
+          expect(wide).toEqual(meetView({ ...view, portrait: undefined }, [door], ground, camera.aspect))
+          const aspect = 390 / 844, pose = meetView(view, [door], ground, aspect)!.pose!
+          const inFrame = (x: number, z: number, height: number) => {
+            const p = meetThrough(pose, x, ground.heightAt(x, z) + height, z, aspect, data.size)
+            expect(p.ahead > 0 && p.at > 0 && p.at < 1 && p.up > 0 && p.up < 1, JSON.stringify(p)).toBe(true)
+          }
+          // Both ends of the knocking log, including the outside of the bark.
+          for (const end of [-1.36, 1.36]) for (const side of [-.55, .55])
+            inFrame(log.x + log.dz * end + log.dx * side, log.z - log.dx * end + log.dz * side, .4)
+          for (const body of [door, rest]) for (const height of [0, 3.4]) inFrame(body.x, body.z, height)
+        }
+        // A neighbouring stroke invalidates his walk but leaves the tree standing.
         actor.reseat(ctx)
         expect(hollow.visible).toBe(true)
         let t = 1, gap = false
