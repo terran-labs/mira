@@ -34,7 +34,11 @@ export class ArchLink {
     params.onChange((id, value, source) => { if (id === worldArch.def.id && source === 'local') this.refused = value === false })
     const room = roomFromQuery(query)
     // The same question `join` in main.ts asks: a seed with no room opens a private room of that world.
-    if (joinRoom(room, recipe).recipe === null || (isDefaultRoom(room) && namesItsOwnWorld(query, worldSeed.value))) this.raise()
+    if (joinRoom(room, recipe).recipe === null || (isDefaultRoom(room) && namesItsOwnWorld(query, worldSeed.value))) {
+      this.raise()
+      // Like a vehicle invitation, skip the lobby in memory only. Forge owns its own entry.
+      if (!query.has('forge')) query.set('autoplay', '1')
+    }
   }
 
   /**

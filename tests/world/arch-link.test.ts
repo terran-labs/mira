@@ -50,7 +50,7 @@ function open(address: string, resumed = false) {
   if (seed) params.set(worldSeed.def.id, seed)
   const link = new ArchLink(query.get('arch') === '1', line => said.push(line))
   link.start(query, 'alpine', resumed)
-  return { link, said, arch: () => worldArch.value }
+  return { link, said, query, arch: () => worldArch.value }
 }
 
 /** The room's answer to a hello that says of its world and of what it can read what the real client's says (src/net/index.ts). */
@@ -68,6 +68,17 @@ function welcomed(page: ReturnType<typeof open>, room: Room): void {
 }
 
 describe('a link that asks for the world arch', () => {
+  it('skips the lobby only for an arch link opening its own world', () => {
+    const alpine = `planet=alpine&seed=${SEED}`
+    const direct = (address: string, resumed = false) => open(address, resumed).query.has('autoplay')
+    expect(direct(`${alpine}&arch=1`)).toBe(true)
+    expect(direct('room=our-own&arch=1')).toBe(true)
+    expect(direct('planet=alpine&arch=1')).toBe(false)
+    expect(direct(`${alpine}&arch=1`, true)).toBe(false)
+    expect(direct(`${alpine}&arch=1&forge`)).toBe(false)
+    expect(direct(alpine)).toBe(false)
+  })
+
   it.each([`planet=alpine&seed=${SEED}&arch=1`, 'planet=alpine&room=our-own&arch=1', `seed=${SEED}&room=our-own&arch=1`])('has it in the first ground of a world of its own: %s', address => {
     const page = open(address)
     expect(page.arch()).toBe(true)
