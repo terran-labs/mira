@@ -46,6 +46,44 @@ export const SNOW_INDENT_RIM_RATIO = 0.13
 /** Indent kinds stored in record d1.w: 0 = continuous tire rut, 1 = discrete boot/Yeti footprint. */
 export const SNOW_INDENT_KIND_RUT = 0
 export const SNOW_INDENT_KIND_PRINT = 1
+/** Normalized snow-track refill windows shared with RibbonBatch (#1473): raised rims slump before troughs fill. */
+export const SNOW_REFILL_RIM_START = 0.12
+export const SNOW_REFILL_RIM_END = 0.58
+export const SNOW_REFILL_TROUGH_START = 0.30
+export const SNOW_REFILL_TROUGH_END = 1.0
+
+function smooth01(lo: number, hi: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - lo) / (hi - lo)))
+  return t * t * (3 - 2 * t)
+}
+
+/** Share of a snow track's trough depth remaining at normalized refill age `age` (matches sprites.ts `markAlong`). */
+export function snowTrackTroughKeep(age: number): number {
+  if (!Number.isFinite(age)) return 0
+  if (age <= SNOW_REFILL_TROUGH_START) return 1
+  if (age >= SNOW_REFILL_TROUGH_END) return 0
+  return 1 - smooth01(SNOW_REFILL_TROUGH_START, SNOW_REFILL_TROUGH_END, age)
+}
+
+/** Share of a snow track's raised rim remaining at normalized refill age `age`: slumps first when refill is on. */
+export function snowTrackRimKeep(age: number, refillOn = true): number {
+  if (!Number.isFinite(age)) return 0
+  if (!refillOn) return snowTrackTroughKeep(age)
+  if (age <= SNOW_REFILL_RIM_START) return 1
+  if (age >= SNOW_REFILL_RIM_END) return 0
+  return 1 - smooth01(SNOW_REFILL_RIM_START, SNOW_REFILL_RIM_END, age)
+}
+
+/**
+ * Effective snow-track refill rate multiplier (>= 1): 1 in calm air or when disabled, rising up to
+ * 6x in strong wind and storms so fresh tracks drift over naturally without altering terrain height or grip.
+ */
+export function snowTrackRefillRate(windStrength: number, storm: number, setting = 1): number {
+  if (!(setting > 0.5)) return 1
+  const w = Number.isFinite(windStrength) ? Math.max(0, Math.min(1, windStrength)) : 0
+  const s = Number.isFinite(storm) ? Math.max(0, Math.min(1, storm)) : 0
+  return 1 + Math.min(5, w * 2.4 + s * 2.6)
+}
 
 const MAX_DYNAMIC_RUTS = 256
 const RECENTER_STEP = SNOW_INDENT_CELL * 0.5 // 1.75 m hysteresis avoids unnecessary CPU rebuilds
@@ -108,6 +146,7 @@ let dynamicCursor = 0
 let dynamicSerial = 0
 let dynamicCount = 0
 let currentClock = 0
+let refillEnabled = true
 let lastFadeClock = -1e9
 let currentWorldSize = 2048
 let originX = NaN
@@ -172,10 +211,15 @@ export function unregisterSnowFootprints(owner: object): void {
   if (staticGroups.delete(owner)) dirty = true
 }
 
-/** Advance the fade clock for dynamic tire ruts and bootprints. */
-export function setSnowIndentClock(clock: number): void {
+/** Advance the fade/refill clock for dynamic tire ruts and bootprints. */
+export function setSnowIndentClock(clock: number, refillOn = true): void {
   if (!Number.isFinite(clock)) return
   currentClock = clock
+  const nextRefill = Boolean(refillOn)
+  if (nextRefill !== refillEnabled) {
+    refillEnabled = nextRefill
+    if (dynamicCount > 0) dirty = true
+  }
   if (dynamicCount > 0 && Math.abs(clock - lastFadeClock) >= FADE_TICK_S) {
     lastFadeClock = clock
     dirty = true
@@ -256,9 +300,13 @@ export function shiftDynamicSnowIndents(dx: number, dz: number): void {
   dirty = true
 }
 
-/** Clear all dynamic tire ruts and bootprints (called on world reset or effects dispose). */
-export function clearDynamicSnowIndents(): void {
+/** Clear all dynamic tire ruts and bootprints (called on world reset or effects dispose), or those whose place is `gone`, as a brush stroke moved the ground there (#1508). */
+export function clearDynamicSnowIndents(gone?: (x: number, z: number) => boolean): void {
   if (dynamicCount === 0 && dynamicSerial === 0) return
+  if (gone) {
+    for (const slot of dynamicRing) if (slot.life > 0 && gone(slot.ax, slot.az)) { slot.life = 0; slot.serial = 0; dirty = true }
+    return
+  }
   for (let i = 0; i < MAX_DYNAMIC_RUTS; i++) {
     dynamicRing[i].life = 0
     dynamicRing[i].serial = 0
@@ -273,6 +321,7 @@ export function resetSnowIndents(): void {
   staticGroups.clear()
   clearDynamicSnowIndents()
   currentClock = 0
+  refillEnabled = true
   lastFadeClock = -1e9
   originX = NaN
   originZ = NaN
@@ -295,13 +344,14 @@ export function snowIndentDebugState(): {
   return { activeCount, originX, originZ, buffer: sharedBuffer, data: bufferData }
 }
 
-/** Fade factor over a dynamic rut's lifetime: full for first 70%, smooth fade over final 30%. */
-function dynamicFade(born: number, life: number, clock: number): number {
+/** Fade factors over a dynamic snow rut's lifetime: rim slumps first, then trough fills in lockstep with RibbonBatch. */
+function dynamicFade(born: number, life: number, clock: number): { depth: number; rim: number } {
   const age = (clock - born) / life
-  if (age >= 1) return 0
-  if (age <= 0.7) return 1
-  const t = (1 - age) / 0.3
-  return t * t * (3 - 2 * t)
+  if (age >= 1) return { depth: 0, rim: 0 }
+  return {
+    depth: snowTrackTroughKeep(age),
+    rim: snowTrackRimKeep(age, refillEnabled),
+  }
 }
 
 /**
@@ -377,13 +427,13 @@ export function syncSnowIndents(camX: number, camZ: number, worldSize = currentW
       const slot = dynamicRing[i]
       if (slot.life <= 0) continue
       const fade = dynamicFade(slot.born, slot.life, currentClock)
-      if (fade <= 0.02) {
+      if (fade.depth <= 0.02) {
         slot.life = 0
         slot.serial = 0
         continue
       }
       liveDynamic++
-      pushCandidate(slot.ax, slot.az, slot.bx, slot.bz, slot.halfWidth, slot.depth * fade, slot.rim, slot.kind)
+      pushCandidate(slot.ax, slot.az, slot.bx, slot.bz, slot.halfWidth, slot.depth * fade.depth, slot.rim * fade.rim, slot.kind)
     }
     dynamicCount = liveDynamic
   }

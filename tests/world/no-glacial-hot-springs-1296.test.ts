@@ -1,4 +1,5 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
+import * as biome from '../../src/world/biomeCanon'
 import { planResidents } from '../../src/world/creatures/glacialFauna/residents'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
@@ -8,7 +9,6 @@ import { generateTerrain, passesForWorld, type TerrainData, type TerrainPass } f
 import { planGlacialFlora } from '../../src/world/terrain/glacialFlora/glacialPlacement'
 import { lavaPass } from '../../src/world/terrain/lava'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
-import { LOOK_ALPINE } from '../../src/world/terrain/settings'
 import { sharedTerrain } from './sharedTerrain'
 
 const glacial = settingsForRecipe(planetById('ice')!)
@@ -16,15 +16,13 @@ const springs = (data: TerrainData) => data.lava.pools.filter(p => p.hotSpring)
 
 // On seed 1, freeing a single former bank moved the base and put the hearth in its yard.
 it.each([526290, 1])('removes only optional springs without moving the base, camp or groves on Glacial seed %i', seed => {
-  // Reproduce the former survey on the same Glacial ground. Only the water pass
-  // gets permission to place springs, then every later planner sees Glacial again.
+  // Change only spring eligibility. Switching to Alpine here would also
+  // replace the Glacial river banks and move plants beside them (#1470).
   const withSprings: TerrainPass = {
     name: lavaPass.name,
     run(data) {
-      const settings = data.settings
-      data.settings = { ...settings, look: LOOK_ALPINE, alpineIceLine: 0 }
-      lavaPass.run(data)
-      data.settings = settings
+      const springs = vi.spyOn(biome, 'isHotSpringExposed').mockReturnValue(true)
+      try { lavaPass.run(data) } finally { springs.mockRestore() }
     },
   }
   const passes = passesForWorld({ settings: glacial }).map(pass => pass === lavaPass ? withSprings : pass)

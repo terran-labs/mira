@@ -67,11 +67,11 @@ import {groundColour,markRatio,terrainDustColour,type RGB} from './groundTone'
 import {deckBelow,dustSourceAt,type DustTerrain} from './dustSource'
 import {terrainMarsRealism} from '../../../shared/previewParams'
 import {marsRealismActive} from '../../world/terrain/marsRegolith'
-import {clearDynamicSnowIndents,recordSnowIndent,setSnowIndentClock,shiftDynamicSnowIndents,SNOW_INDENT_KIND_PRINT,SNOW_INDENT_KIND_RUT} from '../../world/terrain/snowIndents'
-import {MARK_END_FADE,bootprintStrength,seabedSilt,tyreMarkFadeIn,tyreMarkLife,tyreMarkPressedSnow,tyreMarkShoulder,tyreMarkSoftness,tyreMarkStrength,tyreMarkWallShade} from './markParams'
+import {clearDynamicSnowIndents,recordSnowIndent,setSnowIndentClock,shiftDynamicSnowIndents,SNOW_INDENT_KIND_PRINT,SNOW_INDENT_KIND_RUT,snowTrackRefillRate} from '../../world/terrain/snowIndents'
+import {MARK_END_FADE,bootprintStrength,seabedSilt,tyreMarkFadeIn,tyreMarkLife,tyreMarkPressedSnow,tyreMarkShoulder,tyreMarkSnowRefill,tyreMarkSoftness,tyreMarkStrength,tyreMarkWallShade} from './markParams'
 import {baseGround} from '../../world/terrain/surface'
 import type {SurfaceKind} from '../../world/terrain/surface'
-import {windDrift} from '../../world/weather'
+import {prevailingWindStrength,storminess,windDrift} from '../../world/weather'
 import {warmGear} from '../../gear/warm'
 import {MK2_FITTINGS} from '../jetgen/shipped'
 import {hoverPadRange} from '../Hovercraft'
@@ -296,12 +296,20 @@ class EffectWorld implements System {
   crustSparks!:ParticleBatch
   readonly lamps=new T.InstancedMesh(new T.SphereGeometry(.09,8,6),new T.MeshBasicMaterial({color:0xffffff}),512)
   clock=0
+  /** Monotonic snow-track refill clock (#1473): advances >= clock in wind and storms. */
+  snowClock=0
+  /** Birth timestamp for a mark vertex with snow tint weight `tint` in [0, 1] (affine seam parity). */
+  markBornAt(tint:number):number{
+    const k=tint>0?(tint>1?1:tint):0
+    return this.clock+(this.snowClock-this.clock)*k
+  }
   readonly stats={vehicles:0,particles:0,marks:0,emitted:0,updateMs:0,peakUpdateMs:0,batches:9,pools:0}
   constructor(readonly game:Game){
     // Every sprite and the tyre mark are generated in the shader (sprites.ts); nothing is loaded.
     this.marks=new RibbonBatch(1024,tyreMarkAlpha,false,MARK_END_FADE);this.trails=new RibbonBatch(TRAIL_CAPACITY,undefined,true,1,{facing:true,keepLive:true});this.trails.fadeIn.value=TRAIL_TIP_FADE
     this.marks.mesh.visible=this.marks.beyond.visible=false
     this.lamps.frustumCulled=false;this.lamps.count=0
+    this.lamps.name = 'vehicle-lamps'
     this.lamps.instanceMatrix.setUsage(T.StreamDrawUsage)
     addCurvePivots(this.lamps.geometry, 512)
     applyCurve(this.lamps.material, 'vehicle')
@@ -587,10 +595,13 @@ class EffectWorld implements System {
     const start=performance.now()
     const safeRawDt=Number.isFinite(dt)&&dt>0?dt:0
     const lightDt=safeRawDt;dt=Math.min(.1,safeRawDt);this.clock+=dt
+    const snowRefillSetting=tyreMarkSnowRefill.value
+    const refillOn=snowRefillSetting>0.5
+    this.snowClock+=dt*snowTrackRefillRate(prevailingWindStrength(),storminess.value,snowRefillSetting)
     this.coneFrame=-1;this.lampFrame=-1;this.lampBatchFrame=-1
     if(this.level!==graphicsLevel.value)this.rebudget()
-    const clock=this.clock;this.dust.clock.value=clock;this.sparks.clock.value=clock;this.redSparks.clock.value=clock;this.marks.clock.value=clock;this.trails.clock.value=clock
-    setSnowIndentClock(clock)
+    const clock=this.clock;this.dust.clock.value=clock;this.sparks.clock.value=clock;this.redSparks.clock.value=clock;this.marks.clock.value=clock;this.marks.snowClock.value=this.snowClock;this.marks.snowRefill.value=refillOn?1:0;this.trails.clock.value=clock
+    setSnowIndentClock(this.snowClock,refillOn)
     this.fire.clock.value=clock;this.embers.clock.value=clock;this.crustSparks.clock.value=clock;this.crustSparks.windShare=fleckWind.value;fireBodyValue.value=flameBody.value
     this.marks.strength.value=tyreMarkStrength.value;this.marks.softness.value=tyreMarkSoftness.value;this.marks.fadeIn.value=tyreMarkFadeIn.value;this.marks.shoulder.value=tyreMarkShoulder.value;this.marks.wallShade.value=tyreMarkWallShade.value
     // The trail ring in use grows with the trail's life, so the shipped 0.8 s draws what it always did (issue 650).
@@ -916,7 +927,16 @@ class VehicleEffects {
         this.spots.push(spot);this.spotX.push(x);this.headlightRig.add(spot,spot.target)
       }
     }
-    this.unlisten=terrain.onRegenerate?.(()=>{this.reset();world.marks.clear();world.trails.clear();clearDynamicSnowIndents()})
+    this.unlisten=terrain.onRegenerate?.(()=>{
+      if(terrain.regeneratedByReshape?.()){
+        // A brush stroke (#1508): marks go only from the ground it moved, and a trail hangs in the air.
+        const moved=(x:number,z:number)=>terrain.groundMovedNear?.(x,z,1)??true,at=vehicle.object.position
+        if(moved(at.x,at.z))this.reset()
+        world.marks.drop(moved);clearDynamicSnowIndents(moved)
+        return
+      }
+      this.reset();world.marks.clear();world.trails.clear();clearDynamicSnowIndents()
+    })
     // A world seam. The terrain moves the local player a whole tile and redraws the world around
     // it, so everything already drawn moves the same way, and so does this vehicle's history, so
     // its marks and trails carry on unbroken. Any other vehicle shifted here is being re-imaged
@@ -1252,10 +1272,11 @@ class VehicleEffects {
     bootToe.copy(markWp).addScaledVector(bootAlong,BOOT_TOE)
     // The heel is a little narrower than the ball of the foot.
     bootJoin.widthA=width*.8
-    w.marks.mark(bootHeel,markWp,side,width,life,alpha,alpha,markColor,markColor,laid.tread,BOOT_END_RUN,MARK_END_FADE,w.clock,-1,laid.tint,bootJoin)
-    const toe=w.marks.mark(markWp,bootToe,side,width*.9,life,alpha,alpha,markColor,markColor,laid.tread,OPEN_END,OPEN_END,w.clock,-1,laid.tint)
+    const bootBorn=w.markBornAt(laid.tint)
+    w.marks.mark(bootHeel,markWp,side,width,life,alpha,alpha,markColor,markColor,laid.tread,BOOT_END_RUN,MARK_END_FADE,bootBorn,-1,laid.tint,bootJoin)
+    const toe=w.marks.mark(markWp,bootToe,side,width*.9,life,alpha,alpha,markColor,markColor,laid.tread,OPEN_END,OPEN_END,bootBorn,-1,laid.tint)
     if(toe>=0)w.marks.endAt(toe,MARK_END_FADE,BOOT_END_RUN)
-    if(kind==='snow')recordSnowIndent(bootHeel.x,bootHeel.z,bootToe.x,bootToe.z,width*.55,Math.min(1,alpha*1.1),life,w.clock,SNOW_INDENT_KIND_PRINT)
+    if(kind==='snow')recordSnowIndent(bootHeel.x,bootHeel.z,bootToe.x,bootToe.z,width*.55,Math.min(1,alpha*1.1),life,w.snowClock,SNOW_INDENT_KIND_PRINT)
   }
   private endMark(i:number){
     if(!this.hasMark[i])return
@@ -1545,7 +1566,7 @@ class VehicleEffects {
             const targetWidth=trailWidthAt(rawWidth,markWp.y,markInvR)
             if(!hasMark||isEffectDiscontinuity(stepSq,speed,dt)){
               if(hasMark)this.endMark(i)
-              this.seedMark(i,markWp,alpha,markColor,targetWidth,laid.tread,laid.tint,w.clock)
+              this.seedMark(i,markWp,alpha,markColor,targetWidth,laid.tread,laid.tint,w.markBornAt(laid.tint))
             }else{
               const step=Math.sqrt(stepSq)
               side.copy(markWp).sub(prev).cross(normal)
@@ -1554,7 +1575,7 @@ class VehicleEffects {
                 if(this.hasLastSide[i]&&side.dot(this.lastSide[i])<.2){
                   // Reversing direction sharply starts a fresh softly tapered track instead of twisting the ribbon.
                   this.endMark(i)
-                  this.seedMark(i,markWp,alpha,markColor,targetWidth,laid.tread,laid.tint,w.clock)
+                  this.seedMark(i,markWp,alpha,markColor,targetWidth,laid.tread,laid.tint,w.markBornAt(laid.tint))
                 }else{
                   const mixT=1-Math.exp(-step/SURFACE_BLEND_DIST)
                   const endAlpha=this.lastAlpha[i]+(alpha-this.lastAlpha[i])*mixT
@@ -1570,18 +1591,18 @@ class VehicleEffects {
                   const id=w.marks.mark(prev,markWp,side,endWidth,laid.life*lifeScale,this.lastAlpha[i],endAlpha,this.lastTint[i],blendedMarkColor,endTread,start,end,this.lastBorn[i],this.head[i],endTintMode,markJoin)
                   if(id<0){
                     this.endMark(i)
-                    this.seedMark(i,markWp,alpha,markColor,targetWidth,laid.tread,laid.tint,w.clock)
+                    this.seedMark(i,markWp,alpha,markColor,targetWidth,laid.tread,laid.tint,w.markBornAt(laid.tint))
                   }else{
                     this.head[i]=id;this.headEnd[i]=end
                     this.syncLiveEnd(i,end)
                     if(kind==='snow'){
-                      this.snowIndentHead[i]=recordSnowIndent(prev.x,prev.z,markWp.x,markWp.z,endWidth,Math.min(1,endAlpha*1.15),laid.life*lifeScale,w.clock,SNOW_INDENT_KIND_RUT,this.snowIndentHead[i])
+                      this.snowIndentHead[i]=recordSnowIndent(prev.x,prev.z,markWp.x,markWp.z,endWidth,Math.min(1,endAlpha*1.15),laid.life*lifeScale,w.snowClock,SNOW_INDENT_KIND_RUT,this.snowIndentHead[i])
                     }else{
                       this.snowIndentHead[i]=-1
                     }
                     if(step>=clamp(speed*.1,.75,2.5)){
                       this.remember(i,id,start,end);this.head[i]=-1;this.snowIndentHead[i]=-1
-                      this.runLength[i]=end;this.lastAlpha[i]=endAlpha;this.lastTint[i].copy(blendedMarkColor);this.lastBorn[i]=w.clock
+                      this.runLength[i]=end;this.lastAlpha[i]=endAlpha;this.lastTint[i].copy(blendedMarkColor);this.lastBorn[i]=w.markBornAt(endTintMode)
                       this.lastWidth[i]=endWidth;this.lastTread[i]=endTread;this.lastTintMode[i]=endTintMode
                       this.lastSide[i].copy(side);this.hasLastSide[i]=true;prev.copy(markWp)
                     }

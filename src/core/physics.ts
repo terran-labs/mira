@@ -43,6 +43,8 @@ export const GROUP_WHEEL = 0x0040
 export const GROUP_RAMP = 0x0080
 /** Someone on foot, beside being a vehicle like any other: what only they are stopped by filters for this. */
 export const GROUP_WALKER = 0x0020
+/** A vehicle nobody can touch yet (world/arch/unseenCars.ts): it stands on the ground, and nothing may filter for it. */
+export const GROUP_PASSING = 0x0100
 export const GROUP_ALL = 0xffff
 
 /** Pack Rapier interaction groups: what I am, and what I interact with. */

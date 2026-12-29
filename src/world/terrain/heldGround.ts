@@ -8,10 +8,11 @@
  * on the far side of the world.
  *
  * What stands on the ground at a fixed height must then keep its ground, or a carve would leave it
- * in the air. This says how firmly each sample is held: 1 under a landmark, a base, a cave or an
- * arrival pad, fading to 0 a little beyond it. Roads are not held: they lie on the ground, so a road
+ * in the air. This says how firmly each sample is held: 1 under a landmark, a base, a cave, an arrival
+ * pad or the world arch and the way through it (#993), fading to 0 a little beyond it. Roads are not held: they lie on the ground, so a road
  * rises over a hill raised under it (sculpt.ts).
  */
+import { archClearingDiscs } from '../arch/archClearing'
 import { spaceBaseDiscs } from '../architecture/baseFootprint'
 import type { TerrainData } from './generate'
 
@@ -75,6 +76,7 @@ export function structureHold(data: TerrainData): Hold {
     for (const d of spaceBaseDiscs(base)) discs.push({ x: d.x, z: d.z, r: d.r })
     if (base.featured) discs.push({ x: base.featured.x, z: base.featured.z, r: 36 })
   }
+  if (data.worldArch) for (const d of archClearingDiscs(data.worldArch)) discs.push({ x: d.x, z: d.z, r: d.radius })
   let hold: Hold = null
   if (discs.length) {
     hold = new Float32Array(data.resolution * data.resolution)
@@ -127,7 +129,7 @@ export function holdAt(data: Pick<TerrainData, 'resolution' | 'cell' | 'size'>, 
   return hold[wrap(Math.round((z + half) / cell)) * n + wrap(Math.round((x + half) / cell))]
 }
 
-/** True where a landmark, a base, a cave or an arrival pad stands, for the build dock's hints. */
+/** True where a landmark, a base, a cave, an arrival pad or the world arch stands, for the build dock's hints. */
 export function groundIsHeld(data: TerrainData, x: number, z: number): boolean {
   return holdAt(data, structureHold(data), x, z) > HELD
 }
