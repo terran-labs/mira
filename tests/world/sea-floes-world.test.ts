@@ -13,6 +13,7 @@ import * as THREE from 'three/webgpu'
 import { afterEach, describe, expect, it } from 'vitest'
 import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
+import { registerSunCover, sunCoverAt, syncSunCover } from '../../src/world/water/sunCover'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { LEAD_KIND, emptyLeadPlan, leadEdgeAt, planLeads, type LeadPlan } from '../../src/world/terrain/seaLeads'
@@ -203,6 +204,48 @@ describe('floes on the Glacial worlds', () => {
       floes.view()
       expect(homes(floes.currentPlan())).toEqual(homes(planWorldFloes(other.leads, 4242, narwhalWater(other.data, other.leads))))
     } finally { dispose?.() }
+  })
+
+  it('shades the bed as ice drifts, without redrawing distant decks or leaving shade after disposal', () => {
+    const { data, leads, sea } = glacial(1)
+    const world = { leads: () => leads, seed: () => 1, data: () => data }
+    const start = drain(floeStartSteps(world))
+    const plan = start.plan = structuredClone(start.plan)
+    expect(plan.count).toBeGreaterThan(0)
+    // Isolate one slab at the two ends of its drift, independent of the wall clock.
+    plan.count = 1
+    plan.radius[0] = 12
+    plan.amp[0] = 15
+    plan.rate[0] = plan.phaseB[0] = 0
+    plan.phaseA[0] = -Math.PI / 2
+    const camera = new THREE.PerspectiveCamera()
+    const game = { scene: new THREE.Scene(), camera, world: null } as unknown as Game
+    const { floes, dispose } = mountFloes(game, { ...world, riders: () => [] }, start)
+    const x = plan.homeX[0], z = plan.homeZ[0], far = x + plan.size / 3
+    const look = (eye: number, dt = 0) => {
+      camera.position.set(eye, sea - 4, z)
+      syncSunCover(undefined, dt, eye, z, sea, { x: 0, y: 1, z: 0 }, plan.size)
+    }
+    let draws = 0, right: number
+    const release = registerSunCover({ pieces(add) { draws++; add([far, z], 8, sea + 2) } })
+    try {
+      const left = floes.view().x[0]
+      look(far)
+      expect(sunCoverAt(far, sea - 8, z)).toBe(1)
+      look(far, 1)
+      expect(draws).toBe(1)
+      look(x)
+      expect(sunCoverAt(left, sea - 8, z)).toBe(1)
+      plan.phaseA[0] = Math.PI / 2
+      right = floes.view().x[0]
+      look(x, 0.125)
+      expect(sunCoverAt(right, sea - 8, z)).toBe(0)
+      look(x, 0.125)
+      expect(sunCoverAt(left, sea - 8, z)).toBe(0)
+      expect(sunCoverAt(right, sea - 8, z)).toBe(1)
+    } finally { dispose?.(); release() }
+    look(x, 1)
+    expect(sunCoverAt(right, sea - 8, z)).toBe(0)
   })
 
   it('floats no slab in a pool that penguins may swim across, whatever the shape of its edge', () => {
