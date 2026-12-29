@@ -83,8 +83,8 @@ export function riftLanding(data: TerrainData, sea: number): RiftStart | undefin
       }
     }
     return (turn: number) => {
-      // Positive heading turns left. The rays above run from left to right.
-      const centre = 2 * (outer - turn)
+      // The rays and the heading both increase towards the left.
+      const centre = 2 * (outer + turn)
       const width = (n: number) => Math.max(prefix[centre - 10] - prefix[centre - n], prefix[centre + n] - prefix[centre + 10])
       // If both walls miss the central 30°, favour one at the outer edge
       // of the portrait camera. Even a single central bin ranks higher.
