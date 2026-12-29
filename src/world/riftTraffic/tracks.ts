@@ -136,13 +136,17 @@ export function separated(path: Point[], size: number, closed=true) {
   const bins=new Map<number,Array<Point & {s:number}>>()
   const n=Math.ceil(size/8), cell=size/n
   const key=(x:number,z:number)=>((x%n+n)%n)+n*((z%n+n)%n)
-  const length=closed?path.reduce((sum,p,i)=>sum+distance(p,path[(i+1)%path.length]),0):Infinity
+  const length=closed?path.reduce((sum,p,i)=>{
+    const q=path[(i+1)%path.length]
+    return sum+wrapDistance(p.x,p.z,q.x,q.z,size)
+  },0):Infinity
   let s=0
   for(let i=0;i<(closed?path.length:path.length-1);i++){
-    const a=path[i],b=path[(i+1)%path.length],len=distance(a,b)
+    const a=path[i],b=path[(i+1)%path.length]
+    const dx=wrapDelta(a.x,b.x,size),dz=wrapDelta(a.z,b.z,size),len=Math.hypot(dx,dz)
     const count=Math.ceil(len/2)
     for(let j=0;j<count;j++){
-      const x=a.x+(b.x-a.x)*j/count,z=a.z+(b.z-a.z)*j/count
+      const x=a.x+dx*j/count,z=a.z+dz*j/count
       const gx=Math.floor(x/cell),gz=Math.floor(z/cell)
       for(let u=gx-1;u<=gx+1;u++)for(let v=gz-1;v<=gz+1;v++){
         const bucket=bins.get(key(u,v))

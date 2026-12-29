@@ -67,10 +67,7 @@ export function portRoad(ground:HeightSampler, town:Point, yaw:number, port:Poin
     if(lane.some(p=>!clear(p.x,p.z,3)))continue
     // Continue from the gate along the canyon road towards town. The
     // hub closes the loop on a deck, not on this strip of ground.
-    const end=lane[lane.length-1],gate=canyon[join+3]
-    for(let i=join+4;i<canyon.length-39;i++){
-      lane.push({x:end.x+(canyon[i].x-gate.x),z:end.z+(canyon[i].z-gate.z)})
-    }
+    lane.push(...canyon.slice(join+4,-39))
     if(separated(lane,size,false))return link
   }
 }
