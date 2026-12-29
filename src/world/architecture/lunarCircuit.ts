@@ -20,7 +20,9 @@ const RAD = Math.PI / 180
 const smooth = (t: number) => t * t * (3 - 2 * t)
 const Y: Point = [0, 1, 0], X: Point = [1, 0, 0]
 export const jumps = [
-  { x: -44, degrees: 8, start: 143 }, { x: -76, degrees: 16, start: 157 }, { x: -108, degrees: 26, start: 146 },
+  { x: -44, degrees: 8, radius: 60, start: 102 },
+  { x: -76, degrees: 16, radius: 120, start: 143 },
+  { x: -108, degrees: 26, radius: 90, start: 146 },
 ] as const
 const lane = 11
 export const flatFraction = .8
@@ -92,7 +94,7 @@ function bend(x: number, z: number, dir: number, radius: number): Section[] {
     // Roll in before the apex and release the camber over a longer
     // distance on the faster departure.
     const arc = Math.PI * radius
-    const roll = RAD * 54 * smooth(Math.min(1, t*arc/78, (1-t)*arc/125))
+    const roll = RAD * 54 * smooth(Math.min(1, t*arc/78, (1-t)*arc/185))
     const a = Math.cos(roll), b = Math.sin(roll)
     return {
       centre: [x - radius*c, 0, z - radius*s], half: bankHalf + (dir > 0 ? 8*smooth(Math.max(0, 3*t-2)) : 0),
@@ -103,8 +105,8 @@ function bend(x: number, z: number, dir: number, radius: number): Section[] {
 
 /** The lip ends tangent to the last eight metres. Short shots land on the
  * apron below, with no vertical face to strike on the far side of a gap. */
-function takeoff(x: number, angle: number): Section[] {
-  const radius = 90, toe = lip + radius*Math.sin(angle) + 8*Math.cos(angle)
+function takeoff(x: number, angle: number, radius: number): Section[] {
+  const toe = lip + radius*Math.sin(angle) + 8*Math.cos(angle)
   const rows = sample(16, t => row(x, 0, 188 + (toe-188)*t, 14))
   for (let i = 1; i <= 48; i++) {
     const p = angle * i/48
@@ -132,8 +134,8 @@ export function lunarCircuit(ground: Ground): Ribbon[] {
       ({ ...r, half: bankHalf + 8*smooth(Math.max(0, 1-i/40)), right: [-1,0,0] })), pier: 12 },
     { id: 'south', rows: bend(back/2, end, -1, back/2), pier: 24 },
   ]
-  for (const { x, degrees } of jumps) {
-    roads.push({ id: 'jump' + degrees, rows: takeoff(x, degrees*RAD), pier: 16 })
+  for (const { x, degrees, radius } of jumps) {
+    roads.push({ id: 'jump' + degrees, rows: takeoff(x, degrees*RAD, radius), pier: 16 })
     const apron = straight(x, lip + 1, landingEnd, 152, 14)
     // Catch the long flight on the far face of a knuckle. Its tangent
     // runs with the descending buggy before easing onto level ground.
@@ -171,10 +173,14 @@ export function roadMesh(roads: readonly Ribbon[]) {
     corners.set(key, id)
     return id
   }
+  // Short facets across a twisting bank keep its triangle normals close
+  // to the design roll, including on the flared departure.
+  const bank = Array.from({ length: 10 }, (_, j) => 2*j/9-1)
   for (const { rows, id } of roads) {
     // The centre is a single panel so a tyre following the stripe never
     // tracks along a lengthwise seam. The two wings carry the shoulders.
-    const sides = id === 'loop' ? [-1, -flatFraction, flatFraction, 1] : [-1, 1]
+    const sides = id === 'loop' ? [-1, -flatFraction, flatFraction, 1]
+      : ['north', 'south', 'return', 'approach', 'exit'].includes(id) ? bank : [-1, 1]
     let prev: number[] = []
     for (const r of rows) {
       const curr: number[] = []

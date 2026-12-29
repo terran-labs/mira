@@ -3302,7 +3302,7 @@ export class ProceduralTerrain implements Terrain {
     const jump = jumps[['low', 'medium', 'steep'].indexOf(line)]
     const entry = line === 'bank' ? loopRows().at(-1)! : loopRows()[0]
     const x = site.x + (jump?.x ?? entry.centre[0])
-    const z = site.z + (jump?.start ?? (line === 'bank' ? -184 : entry.centre[2] + 10))
+    const z = site.z + (jump?.start ?? (line === 'bank' ? -184 : entry.centre[2] + 8))
     const position = new THREE.Vector3(x, site.y + 1.15, z)
     if (others?.some(p => Math.hypot(wrapDelta(x, p.x, this.wrapSize), wrapDelta(z, p.z, this.wrapSize)) < 8)) return
     return { position, deckY: site.y, heading: 0, look: 0, animal: { x: site.x, y: site.y, z: site.z },

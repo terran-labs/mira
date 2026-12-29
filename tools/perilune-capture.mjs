@@ -181,7 +181,7 @@ async function run(line) {
           break
         }
       } else {
-        if (a.loop && a.up < -.99 && a.wheels > 0 && a.y > 90) {
+        if (a.loop && a.up < -.93 && a.wheels >= 2 && a.y > 99 && Math.abs(a.z)<10) {
           inverted = true
           await once(phone ? 'phone-crown' : 'chase')
           if (!phone) {
@@ -189,6 +189,7 @@ async function run(line) {
             await once('crown-wide',[a.x+22,a.y-6,a.z-7],[a.x,a.y-6,a.z],41)
           }
         }
+        if (a.z < -100 && !a.loop) break
         if (inverted && a.up>.98 && a.z < -55 && a.wheels >= 2 && !a.loop && Math.abs(a.x-30)<16) {
           cleared = true
           if (!phone) await once('exit')
