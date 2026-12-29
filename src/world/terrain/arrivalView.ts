@@ -205,13 +205,15 @@ export function readArrivalView(sampler: HeightSampler, x: number, z: number, de
   }
 
   for (const b of ring) b.closed = b.wall > wallAngle
-  // The base an arrival stands beside: whatever its height, it is not open country.
+  // The base an arrival stands beside: whatever its height, it is not open country. It has thousands of parts, and every brush stroke
+  // asks again, so each bearing's direction is worked out once and not for every part (#1557).
+  const dxs = ring.map((_, i) => -Math.sin(i * step)), dzs = ring.map((_, i) => -Math.cos(i * step))
   for (const p of base ?? []) {
     const ox = wrapDelta(x, p.x, size), oz = wrapDelta(z, p.z, size)
     if (Math.hypot(ox, oz) > wallReach) continue
     ring[((Math.round(Math.atan2(-ox, -oz) / step) % ARRIVAL_RING) + ARRIVAL_RING) % ARRIVAL_RING].closed = true
     for (let i = 0; i < ARRIVAL_RING; i++) {
-      const dx = -Math.sin(i * step), dz = -Math.cos(i * step)
+      const dx = dxs[i], dz = dzs[i]
       if (ox * dx + oz * dz > 0) ring[i].clearance = Math.min(ring[i].clearance, Math.abs(ox * dz - oz * dx))
     }
   }

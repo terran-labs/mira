@@ -13,7 +13,7 @@ import { wideSkyOn } from '../weather/skyReach'
 import { CANOPY_SCALE, ROAD_STEPS, canopyCoverSteps, packRoadCanopy } from './canopyCover'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START, reliefExclusions, reliefProfile, reliefHarmonics } from './clipmapMicro'
 import { realHoleState } from './caves/realHoles'
-import { insetHoleCells, insetSinkLevels } from './terrainInsets'
+import { insetHoleCellsSteps, insetSinkLevels } from './terrainInsets'
 import { ROAD_DIST_CAP } from './generate'
 import { crownReach, hasGlassCrown } from './massif'
 import { drain, type SliceStep } from '../../core/sliced'
@@ -33,7 +33,7 @@ export const HOLE_FLAG = 2 ** 22
  * inset's own surface: under the pit's floor and the rock's lowest wall.
  */
 export const HOLE_SINK = 40
-interface PackedClipmap { rgba: Float32Array; relief: number; cells: ReturnType<typeof insetHoleCells> | null }
+interface PackedClipmap { rgba: Float32Array; relief: number; cells: Uint8Array | null }
 
 function packClipmapWithRelief(data: TerrainData, cavity = false, holes = false): PackedClipmap {
   return drain(packClipmapSteps(data, cavity, holes))
@@ -301,12 +301,16 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
   }
   for (let i = 0, k = 3, len = excluded.length; i < len; i++, k += 4) if (!excluded[i]) rgba[k] += MICRO_FLAG
   yield
-  const cells = holes ? insetHoleCells(data) : null
+  const cells = holes ? yield* insetHoleCellsSteps(data) : null
+  if (cells) yield
   const sink = cells ? insetSinkLevels(data, cells) : null
   if (sink) for (let i = 0, k = 3, len = sink.length; i < len; i++, k += 4) if (sink[i]) rgba[k] += sink[i] * HOLE_FLAG
   if (cavity) {
     const baked = cachedShade(data, true)
-    for (let i = 0; i < baked.ao.length; i++) rgba[4 * i + 1] = packCavity(rgba[4 * i + 1], baked.ao[i], baked.cavity[i])
+    for (let i = 0; i < baked.ao.length; i++) {
+      if (i % (64 * n) === 0) yield
+      rgba[4 * i + 1] = packCavity(rgba[4 * i + 1], baked.ao[i], baked.cavity[i])
+    }
   }
   return { rgba, relief: top, cells }
 }

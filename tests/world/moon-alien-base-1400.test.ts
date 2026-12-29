@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
-import { wrapDistance } from '../../shared/wrap'
+import { wrapCoord, wrapDistance } from '../../shared/wrap'
 import { params } from '../../shared/params'
 import { createTerrainCollider } from '../../src/world/terrain/collider'
 import { harness } from '../vehicles2/harness'
@@ -8,7 +8,8 @@ import { followRoute } from './spaceBaseDriver'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { applyPlanet, PLANETS } from '../../src/world/planets'
 import { findRank, placeFinds } from '../../src/world/guide/worldIndex'
-import { buildAlienBase } from '../../src/world/moonAlienBase'
+import { alienBaseSteps, buildAlienBase } from '../../src/world/moonAlienBase'
+import { changedGround } from '../../src/world/terrain/groundTiles'
 import { Flight } from '../../src/world/moonAlienBase/flight'
 import { alienMark, alienSite, deck, lip } from '../../src/world/moonAlienBase/site'
 import { blades } from '../../src/world/moonAlienBase/shapes'
@@ -92,6 +93,33 @@ it('orbits clear of the ground and answers a stationary driver without changing 
   expect(f.pitch).toBe(220)
   f.step(.7, park, ground)
   expect(f.strength).toBeGreaterThan(0)
+})
+
+it('stands through a brush stroke elsewhere, its craft in the air, and is made again where a stroke moved its ground (#1557)', () => {
+  const ground = moon(), world = createWorld(0), scene = new T.Scene(), camera = new T.PerspectiveCamera(), stone = moonMarkerSite(ground.data)
+  const base = buildAlienBase(scene, world, ground, camera, stone)!, { x, z } = base.site
+  /** What stands after a low mound was raised there, and in how many pieces it was found. */
+  const after = (cx: number, cz: number) => {
+    const { size, cell, resolution } = ground.data, heights = ground.data.heights.slice()
+    const at = (v: number) => Math.round((wrapCoord(v, size) + size / 2) / cell)
+    for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) heights[at(cz + j * cell) * resolution + at(cx + i * cell)] += 0.4
+    const data = { ...ground.data, heights }, job = alienBaseSteps(scene, world, new HeightSampler(data), camera, stone, base, changedGround(ground.data, data))
+    let step = job.next(), pieces = 1
+    for (; !step.done; pieces++) step = job.next()
+    return { stands: step.value, pieces }
+  }
+  try {
+    const far = after(x + ground.data.size / 2, z)
+    expect(far.stands).toBe(base)
+    expect(far.pieces, 'looking for its place holds no frame').toBeGreaterThan(10)
+    const near = after(x, z)
+    expect(near.stands).toBeTruthy()
+    expect(near.stands).not.toBe(base)
+    near.stands!.dispose()
+  } finally {
+    base.dispose()
+    world.free()
+  }
 })
 
 it.each(['buggy', 'omega', 'cyber'] as const)('%s drives from open regolith onto the court', kind => {
