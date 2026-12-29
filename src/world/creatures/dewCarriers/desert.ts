@@ -1,5 +1,6 @@
 import { faunaRange } from '../../../../shared/faunaParams'
 import { nearestImage, wrapDistance } from '../../../../shared/wrap'
+import { dropStage } from '../../../audio/song/sevenDrops'
 import { FarGroup } from '../../../core/farGroup'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { orTakenBack, type SliceStep } from '../../../core/sliced'
@@ -14,7 +15,7 @@ import { rankedHome } from '../returnHome'
 import { guardBodies } from '../volcanicFauna/guards'
 import type { WorldFaunaContext } from '../worldFauna'
 import { FAN_SCALE } from './body'
-import { morningAt } from './day'
+import { circleStart, morningAt } from './day'
 import { dewDue, dewOnFans } from './dew'
 import { COUNT, DUNE_HOME, duneGrounds } from './dune'
 import { guideToCarriers } from './guide'
@@ -86,8 +87,12 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
   drop.push(()=>{ far.dispose(); beads.dispose(); game.remove?.(cover) })
   drop.push(guideToCarriers(()=>home.here && faunaRange.value ? group.line : undefined,()=>group.activity()))
   const detail = new LodField(fanLevels,COUNT)
+  const circle = { x:0, y:0, z:0, start:-Infinity }
+  const quiet = () => { if (dropStage.circle===circle) dropStage.circle = undefined }
+  drop.push(quiet)
   let last = -Infinity, shown = 0, visible = true
   function hide() {
+    quiet()
     if (!visible) return
     for (const fan of fans) fan.root.visible = false
     dew.mesh.visible = false
@@ -118,6 +123,16 @@ function* gather(made: { drop:()=>void }, ctx: WorldFaunaContext): Generator<Sli
     detail.begin()
     const eye = camera.position, range = reach(), zoom = lodViewFactor(camera.fov)
     if (!far.mayDraw(eye) || !range || away(eye)>=range/zoom) return hide()
+    circle.start = circleStart(site,size,shown,morning)
+    if (Number.isFinite(circle.start)) {
+      circle.x = circle.y = circle.z = 0
+      for (const m of group.line) {
+        circle.x += m.x/COUNT
+        circle.y += m.y/COUNT
+        circle.z += m.z/COUNT
+      }
+      dropStage.circle = circle
+    } else quiet()
     const { x,z } = site
     top.position.set(nearestImage(x,eye.x,size)-x,0,nearestImage(z,eye.z,size)-z)
     const ex = eye.x-top.position.x, ez = eye.z-top.position.z

@@ -1,0 +1,103 @@
+import { nearestImage } from '../../../shared/wrap'
+import { dropStage, duration, rate, strokes } from './sevenDrops'
+
+type Position = { x: number; y: number; z: number }
+
+/** Preserve the stereo image and the returns from the sand beside the
+ * circle. Across the dune the same take loses volume and treble. */
+export function dropLevel(distance: number) {
+  const t = Math.min(1, Math.max(0, (distance - 4) / 24))
+  return (1 - t) ** 2
+}
+
+export class DropVoice {
+  private worker?: Worker
+  private sound?: AudioBuffer
+  private source?: AudioBufferSourceNode
+  private air?: BiquadFilterNode
+  private mix?: GainNode
+  private origin = 0
+  private failed = -Infinity
+  nearby = false
+
+  constructor(private readonly ctx: BaseAudioContext, private readonly output: AudioNode) {}
+
+  get nodeCount() { return this.source ? 3 : 0 }
+
+  private prepare(start: number) {
+    if (this.worker || this.failed === start) return
+    try {
+      const worker = this.worker = new Worker(new URL('./stoneWorker.ts', import.meta.url), { type: 'module' })
+      worker.onmessage = ({ data }: MessageEvent<Float32Array<ArrayBuffer>[]>) => {
+        if (worker !== this.worker) return
+        this.sound = this.ctx.createBuffer(2, data[0].length, rate)
+        this.sound.copyToChannel(data[0], 0)
+        this.sound.copyToChannel(data[1], 1)
+        worker.terminate()
+        this.worker = undefined
+      }
+      worker.onerror = () => {
+        if (worker !== this.worker) return
+        this.failed = start
+        this.dispose()
+      }
+      worker.postMessage(strokes)
+    } catch {
+      this.failed = start
+      this.dispose()
+    }
+  }
+
+  update(listener: Position, level: number, room: number, size: number) {
+    const circle = dropStage.circle
+    if (!circle || !(level > 0) || !Number.isFinite(level + room)) return this.dispose()
+    const x = size > 0 ? nearestImage(circle.x, listener.x, size) : circle.x
+    const z = size > 0 ? nearestImage(circle.z, listener.z, size) : circle.z
+    const distance = Math.hypot(x - listener.x, circle.y - listener.y, z - listener.z)
+    const elapsed = room - circle.start
+    if (!(distance < 72) || elapsed >= duration || elapsed < -10) return this.dispose()
+    if (!this.sound) return this.prepare(circle.start)
+
+    const ctx = this.ctx, now = ctx.currentTime
+    const origin = now - elapsed
+    // Recover from a suspended context or a room clock correction. Join
+    // at the current sample, including the tails of earlier strokes.
+    if (this.source && Math.abs(origin - this.origin) > .06) this.stop()
+    if (elapsed < -.5) return
+    const open = dropLevel(distance)
+    this.nearby = distance < 12
+    const cutoff = ctx.sampleRate * .5
+    const hz = Math.min(cutoff, 900 + open * (cutoff - 900))
+    if (!this.source) {
+      if (!open) return
+      this.source = ctx.createBufferSource()
+      this.source.buffer = this.sound
+      this.air = ctx.createBiquadFilter()
+      this.air.type = 'lowpass'
+      this.air.Q.value = -3
+      this.air.frequency.value = hz
+      this.mix = ctx.createGain()
+      this.mix.gain.value = elapsed > 0 ? 0 : level * open
+      this.source.connect(this.air).connect(this.mix).connect(this.output)
+      this.origin = origin
+      this.source.start(Math.max(now, origin), Math.max(0, elapsed))
+    }
+    this.air!.frequency.setTargetAtTime(hz, now, .04)
+    this.mix!.gain.setTargetAtTime(level * open, now, .025)
+  }
+
+  private stop() {
+    this.source?.stop()
+    this.source?.disconnect()
+    this.air?.disconnect()
+    this.mix?.disconnect()
+    this.source = this.air = this.mix = undefined
+    this.nearby = false
+  }
+
+  dispose() {
+    this.stop()
+    this.worker?.terminate()
+    this.worker = this.sound = undefined
+  }
+}
