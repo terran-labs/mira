@@ -8,7 +8,7 @@
  * The mesh stores the light that arrives as a negative glow, and ground that glows by itself as a positive one. So the
  * shader needs no value it did not have, and only a world with lava compiles this at all.
  */
-import { diffuseColor, If, mix, normalWorld, normalWorldGeometry, vec3 } from 'three/tsl'
+import { If, mix, normalWorld, normalWorldGeometry, vec3 } from 'three/tsl'
 import type { GroundNode as N } from '../material'
 import { MAGMA_LIGHT } from './cavernVolume'
 
@@ -16,7 +16,7 @@ import { MAGMA_LIGHT } from './cavernVolume'
  * How much brighter the light that arrives is than a glow of the same number. This glassy rock throws back about 3
  * percent of what falls on it, so without it no strength up to 1 could be seen at all. Judged by eye.
  */
-export const MAGMA_LIGHT_ON_ROCK = 12
+export const MAGMA_LIGHT_ON_ROCK = 14
 /** How low the pool lies before a wall: 0 is straight ahead, 1 would leave level ground without a direction. */
 const FROM_BELOW = 0.9
 /** How far round a slope the light reaches, as the cosine it adds: a pool metres wide still lights rock that tips away from it. */
@@ -28,23 +28,24 @@ const LEAST = 0.1
 export const magmaLightCompiled = (hot: boolean): boolean => hot && (MAGMA_LIGHT as number) > 0
 
 /**
- * The rock's own colour without its baked darkening, times how much more light its relief catches from a broad source at
+ * The colour `rock` without its baked darkening, times how much more light its relief catches from a broad source at
  * `from` than the bare surface would. `from` has to lie in front of the bare surface.
  */
-function rockLitFrom(from: N, cave: N): N {
+function rockLitFrom(from: N, rock: N, cave: N): N {
   const relief = normalWorld.dot(from).add(BROAD).max(LEAST).div(normalWorldGeometry.dot(from).add(BROAD))
-  return diffuseColor.rgb.div(cave.max(0.25)).mul(relief)
+  return rock.div(cave.max(0.25)).mul(relief)
 }
 
 /**
  * Turns the glow in `out` into light on rock where the mesh says so. `signed` is the glow with its sign, `amount` the
- * same interpolated without it, `cave` the baked darkening the rock's colour already carries and this light must not.
+ * same interpolated without it, `rock` the rock's colour, `cave` the baked darkening that colour already carries and
+ * this light must not.
  */
-export function magmaLightOnRock(out: N, signed: N, amount: N, cave: N): void {
+export function magmaLightOnRock(out: N, signed: N, amount: N, rock: N, cave: N): void {
   // A triangle from glowing floor to lit rock goes over from one to the other, with no line where the sign turns.
   const share = signed.div(amount.max(1e-4)).mul(-0.5).add(0.5).clamp(0, 1).toVar()
   If(share.greaterThan(0.001), () => {
     const from = normalWorldGeometry.sub(vec3(0, FROM_BELOW, 0)).normalize().toVar()
-    out.mulAssign(mix(vec3(1), rockLitFrom(from, cave).mul(MAGMA_LIGHT_ON_ROCK), share))
+    out.mulAssign(mix(vec3(1), rockLitFrom(from, rock, cave).mul(MAGMA_LIGHT_ON_ROCK), share))
   })
 }

@@ -12,7 +12,7 @@
  * set of pipelines however many caves there are.
  */
 import * as THREE from 'three/webgpu'
-import { abs, attribute, cameraPosition, clamp, color, cos, diffuseColor, dot, float, Fn, fract, If, inverseSqrt, max, min, mix, normalGeometry, normalView, normalViewGeometry, normalWorld, normalWorldGeometry, positionLocal, positionViewDirection, positionWorld, renderGroup, select, sin, smoothstep, uniform, varying, vec2, vec3 } from 'three/tsl'
+import { abs, attribute, cameraPosition, clamp, color, cos, diffuseColor, dot, float, Fn, fract, If, inverseSqrt, max, min, mix, normalGeometry, normalView, normalViewGeometry, normalWorld, normalWorldGeometry, positionLocal, positionViewDirection, positionWorld, property, renderGroup, select, sin, smoothstep, uniform, varying, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { applyCurve } from '../../curve'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
@@ -241,11 +241,15 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     return min(d.x, d.y.add(pinch))
   }
   const surfaceGap = gap(joint)
+  // What the glass's thin bright crests add to the rock's colour. By day and in the lamps they are faint glints, but a magma
+  // pool's light (#1028) is strong enough to draw every one: even lines, like a contour map. That light leaves them out.
+  const crests = property('vec3', 'caveGlassCrests')
   const buildColorNode = () => skipInNormalsPrePass(Fn(() => {
     const ny = normalGeometry.y.toVar()
     const stoneGain = stone.gain.toVar()
     const rockVol = select(archOn, volcanic, volcanic.max(0.55))
     const outCol = vec3(stone.anchor, stone.anchor, stone.anchor).toVar()
+    if (magmaLightCompiled(hot())) crests.assign(vec3(0))
     const wantRock = archOn.or(inside.greaterThan(0.001))
     const wantGround = archOn.not().and(inside.lessThan(0.999))
     const { rockBase, groundCol } = look.groundColourPair(p, ny, rockVol, volcanic, wantRock, wantGround)
@@ -292,8 +296,10 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
           const cleft = mix(color(glass.facetDeep), color(glass.rockLight), polished)
           const band = mix(cleft, color(glass.facetEdge), smoothstep(.91, 1, grain).mul(.34))
           const crust = float(1).sub(smoothstep(gapWidth, gapWidth.add(.16), surfaceGap)).mul(hotZone)
-          const bevel = band.mul(stoneGain).mul(float(1).sub(crust.mul(.78)))
-          rockCol.assign(mix(rockCol, bevel, glassW.mul(.92)))
+          const open = float(1).sub(crust.mul(.78)), glassShare = glassW.mul(.92)
+          const bevel = band.mul(stoneGain).mul(open)
+          rockCol.assign(mix(rockCol, bevel, glassShare))
+          if (magmaLightCompiled(hot())) crests.assign(band.sub(cleft).mul(stoneGain).mul(open).mul(glassShare).mul(inside).mul(light))
         }
         // Damp moss and mineral streaks on Alpine, Tropic, and Mire cave ledges and walls.
         const mossW = biomeA.x.mul(inside).toVar()
@@ -380,7 +386,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
           .add(float(1).sub(dayCover).mul(blend).mul(2.1))
         out.assign(glowHue.mul(g).mul(pulse).mul(distFade).mul(tint).mul(dusk))
         // What a magma pool throws on the rock is light, not a glow of the rock (#1028).
-        if (magmaLightCompiled(hot())) magmaLightOnRock(out, glow, caveLight.z, light)
+        if (magmaLightCompiled(hot())) magmaLightOnRock(out, glow, caveLight.z, diffuseColor.rgb.sub(crests), light)
       })
     })
     if (hot()) {
