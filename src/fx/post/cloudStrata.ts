@@ -57,7 +57,7 @@ import { SKY_SUN_FROM, SKY_SUN_INV_SPAN, cloudGroundLight, skySunCurve } from '.
 import {
   postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrusHeight, postCloudDepth, postCloudDetail, postCloudDetailFootprint, postCloudFill, postCloudUpsample,
   postCloudFogBridge, postCloudFromGround, postCloudFromSpace, postCloudGround, postCloudLimbRing, postCloudMidHeight, postCloudMultiScatter, postCloudPowder, postCloudSilver, postCloudStarlight, postCloudSun, postCloudSunriseGlow, postCloudSunset, postCloudWeather, postClouds,
-  postCloudBillowDomes, postCloudBillowLumps, postCloudBillowOutline, postCloudBody, postCloudBodySun, postCloudSelfShadow, postCloudSilverEdge, postCloudSoftEdge,
+  postCloudBillowDomes, postCloudBillowLumps, postCloudBillowOutline, postCloudBody, postCloudBodySun, postCloudSelfShadow, postCloudSilverEdge, postCloudSoftEdge, postCloudThinEdge, postCloudThinFade,
 } from './params'
 import {
   BASE_DARK, BLEED_LESS, CELL_FADE, CREASE_CUT, CREASE_FADE, CREASE_FROM, CREASE_TO, FILL_LESS, FOLD_FLAT, FOLD_FROM, FOLD_SKY, FOLD_SUN, FOLD_TO, FOLD_WEIGHTS, HEAD_GAIN,
@@ -421,6 +421,8 @@ export function cloudVolumeStrata(
   const outlined = billowy !== null && marchSteps >= OUTLINE_STEPS
   /** Whether the outline takes shape 3's knobs too (KNOB_STEPS). */
   const knobby = billowy === 3 && marchSteps >= KNOB_STEPS
+  /** Whether the plain cloud is drawn as vapour where it is thin (#1053). */
+  const vapour = atlasLook && !relief && options.softEdge === true
   const live = (read: () => number): N => uniform(0).setGroup(renderGroup).onRenderUpdate(read)
 
   // Everything a frame's light and layout need, worked out once a render and read by the
@@ -839,6 +841,10 @@ export function cloudVolumeStrata(
   const billowLight: N = billowy ? vec2(tuned(() => postCloudBillowDomes.value), tuned(() => postCloudBillowLumps.value)) : null
   /** How far into the body, in the units it is cut in, its density goes on building up from the thin cloud's (post.cloudSoftEdge). */
   const softEdge: N = outlined && options.softEdge ? live(() => Math.max(1e-3, postCloudSoftEdge.value * SOFT_SLOPE)) : null
+  /** How much wider the plain cloud's edge is, in the units its shape is cut in, for the eye and the sun taps alike (post.cloudThinEdge). */
+  const thinEdge: N = vapour ? frameNumber(f => postCloudThinEdge.value * SOFT_SLOPE * solidShare(f.density)) : null
+  /** The opacity from which a finished sight line is left as it is (post.cloudThinFade). */
+  const thinFade: N = vapour ? frameNumber(f => postCloudThinFade.value * solidShare(f.density)) : null
   const billowOutline: N = outlined ? billowLight.mul(tuned(() => postCloudBillowOutline.value)) : null
   const evShape = evolve.mul(0.004)
   const evDetail = evolve.mul(0.02)
@@ -960,7 +966,7 @@ export function cloudVolumeStrata(
         /** The body's density here: the deck's, or on the way to it from the thin cloud's at the rim. */
         const solidHere = (): N => softEdge ? mix(density, deckDensity, smoothstep(0, softEdge, billowBody.sub(needUse))) : deckDensity
         if (useF16) {
-          const soften = tapSoft ?? (coarse ? float(0) : blur.mul(1.5))
+          const soften = tapSoft ?? (coarse ? thinEdge ?? float(0) : thinEdge ? blur.mul(1.5).add(thinEdge) : blur.mul(1.5))
           const dense = (billowBody
             ? smoothstep(needUse, needUse.add(w.mul(0.03).add(0.025).add(soften)), billowBody)
             : cloudAtlasShapeF16({ shape, needIn: needUse, wIn: w, blur15: soften }) as N).toVar()
@@ -982,7 +988,8 @@ export function cloudVolumeStrata(
             // The base shape with creases cut into it by the cell noise.
             const body = billowBody ?? shape.r.sub(float(1).sub(dot(shape.gba, OCTAVE_WEIGHTS)).mul(CREASE_CUT)).add(CREASE_CUT * 0.5).toVar()
             If(body.greaterThan(needUse), () => {
-              const edge = tapSoft ? w.mul(0.03).add(0.025).add(tapSoft) : coarse ? w.mul(0.03).add(0.025) : w.mul(0.03).add(0.025).add(blur.mul(1.5))
+              const crisp = tapSoft ? w.mul(0.03).add(0.025).add(tapSoft) : coarse ? w.mul(0.03).add(0.025) : w.mul(0.03).add(0.025).add(blur.mul(1.5))
+              const edge = thinEdge ? crisp.add(thinEdge) : crisp
               const dense = smoothstep(needUse, needUse.add(edge), body).toVar()
               if (coarse) {
                 result.assign(dense.mul(sunDensity))
@@ -1464,6 +1471,12 @@ export function cloudVolumeStrata(
           const deckTauRaw = transmission.clamp(0, 1).toVar()
           If(deckTauRaw.lessThan(0.045), () => {
             transmission.assign(deckTauRaw.mul(smoothstep(0.018, 0.045, deckTauRaw)))
+          })
+          // Thin cloud fades out as a whole, its light with it (#1053): it keeps its colour and lets the sky through.
+          if (vapour) If(thinFade.greaterThan(0.001), () => {
+            const kept = smoothstep(0, thinFade, float(1).sub(transmission.clamp(0, 1))).toVar()
+            radiance.mulAssign(kept)
+            transmission.assign(mix(float(1), transmission, kept))
           })
           // The silver edge (#954). Where a sight line passes through a body's thin rim with the sun behind it, the
           // light comes on toward the eye. It is strongest where the deck is half opaque and dies in the body. Narrower

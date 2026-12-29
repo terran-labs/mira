@@ -493,7 +493,10 @@ interface GraphSpec {
   cloudLightTaps: number
   /** post.cloudShape (#954), 0 the march as it was. A graph of its own from 1 up. */
   cloudShape: number
-  /** post.cloudSoftEdge over 0 (#859), where the march draws a shape in the outline: it is built with see-through edges. */
+  /**
+   * post.cloudSoftEdge over 0 (#859), where the march draws a shape in the outline: it is built with see-through edges.
+   * With the plain cloud, post.cloudThinEdge or post.cloudThinFade over 0 (#1053).
+   */
   cloudSoftEdge: boolean
   /** The clock the clouds' noise turns over on, the march's look 2 and the sun mask's dome (#954, weatherStateNodes.ts sharedTurnKey): '' is the page's own. */
   cloudClock: string
@@ -1521,7 +1524,9 @@ export class PostChain {
     const cloudLightTaps = cloudLook && vPostCloudLightTaps < 2.5 ? 2 : 3
     const cloudShape = cloudShapeStep(postValue(P.postCloudShape, preset), cloudLook)
     const cloudSteps = cloudsOn ? (cloudsKept ? 12 : stepsForShape(Math.max(8, Math.min(32, Math.round(Number(vPostCloudSteps) / 4) * 4)), cloudShape)) : 24
-    const cloudSoftEdge = cloudShape >= 2 && cloudSteps >= OUTLINE_STEPS && postValue(P.postCloudSoftEdge, preset) > 0
+    // The plain cloud has a see-through edge of its own (#1053).
+    const cloudSoftEdge = cloudShape ? cloudShape >= 2 && cloudSteps >= OUTLINE_STEPS && postValue(P.postCloudSoftEdge, preset) > 0
+      : cloudLook >= 2 && !cloudsKept && (postValue(P.postCloudThinEdge, preset) > 0 || postValue(P.postCloudThinFade, preset) > 0)
     const cloudClock = sharedTurnKey()
     // The froxel volume (issue 403): the level gives the slices (PRESET_TABLE: 0 below Cinematic); post.froxelFog is the preview switch.
     const vFroxelFog = preset ? postValue(P.postFroxelFog, preset) : P.postFroxelFog.value
