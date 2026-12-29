@@ -1018,9 +1018,10 @@ export class SpraySim {
       const dx = fx*ahead - fz*side, dz = fz*ahead + fx*side
       const px = x + dx*reach, pz = z + dz*reach
       const carry = exiting ? .32 : .24
-      const ux = vx*carry + dx*outward, uz = vz*carry + dz*outward
+      const speedOut = outward * (.75 + .5 * hashUnit(i + 1))
+      const ux = vx*carry + dx*speedOut, uz = vz*carry + dz*speedOut
       const lift = up * (.68 + .35*this.random())
-      // Stretch controls the spacing of the tears across a connected sheet.
+      // Stretch controls the vertical scale of the tears across a connected sheet.
       this.drop(px, y + .03, pz, ux, lift, uz, .36 + reach*.32, y, SHEET, 1, !exiting,
         1.8 + .55*t, Math.min(.52, lift / GRAVITY))
       for (let j = 0; j < 2; j++) {
