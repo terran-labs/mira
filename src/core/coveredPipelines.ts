@@ -106,7 +106,7 @@ interface FrameClock { frameId: number }
 interface DrawnQuad extends RenderObject {
   pipeline: { fragmentProgram?: { code?: string } }
   context?: Target & { stencil?: boolean; sampleCount?: number }
-  getBindings(): object[]
+  getBindings(): { bindings: readonly { isSampledTexture?: boolean; texture?: object | null; generation?: number | null }[] }[]
   getVertexBuffers(): object[]
   getIndex(): object | null
   getIndirect(): object | null
@@ -340,29 +340,43 @@ export class CoveredPipelines {
   readyPass(): ReadyPass | undefined {
     const { backend } = this, kept = (key: object) => backend.get!(key) as OnDevice
     if (!backend.device || !backend.get) return
-    let best: { object: DrawnQuad; texture: GPUTexture; size: number; length: number } | undefined
+    let best: { object: DrawnQuad; texture: GPUTexture; depth?: GPUTextureFormat; size: number; length: number } | undefined
     for (const each of this.drawn ?? []) {
       if (!each.object?.isQuadMesh || !each.pipeline || !this.inTheEntry(each)) continue
       const object = each as DrawnQuad, { context } = object, target = context?.textures?.length === 1 ? context.textures[0] : null
-      if (!context || !target || context.depth || context.stencil || (context.sampleCount ?? 1) > 1) continue
-      const { pipeline, error } = kept(object.pipeline), { texture } = kept(target)
-      if (!pipeline || error || !texture || texture.sampleCount > 1 || object.getIndex() || object.getIndirect()) continue
+      if (!context || !target || context.stencil || (context.sampleCount ?? 1) > 1) continue
+      const { texture } = kept(target), depth = context.depth ? context.depthTexture && kept(context.depthTexture).texture?.format : undefined
+      if (!texture || texture.sampleCount > 1 || (context.depth && (!depth || depth.includes('stencil'))) || !this.ownDraw(object, object.pipeline)) continue
       const size = texture.width * texture.height, length = object.pipeline.fragmentProgram?.code?.length ?? 0
-      if (!best || size > best.size || (size === best.size && length > best.length)) best = { object, texture, size, length }
+      if (!best || size > best.size || (size === best.size && length > best.length)) best = { object, texture, depth: depth ?? undefined, size, length }
     }
     if (!best) return
-    const { object, texture: { format, width, height } } = best, { pipeline: asked } = object
-    return { name: object.material?.name ?? '', format, width, height, record: pass => {
-      const { pipeline } = kept(asked), draw = object.getDrawParameters()
-      if (!this.drawn?.has(object) || object.pipeline !== asked || !pipeline || !draw) return false
-      const groups = object.getBindings().map(group => kept(group).group), buffers = object.getVertexBuffers().map(buffer => kept(buffer).buffer)
-      if (!groups.every(Boolean) || !buffers.every(Boolean)) return false
+    const { object, depth, texture: { format, width, height } } = best, { pipeline } = object
+    return { name: object.material?.name ?? '', format, width, height, depth, draw: () => this.drawn?.has(object) ? this.ownDraw(object, pipeline) : undefined }
+  }
+
+  /** What records this quad's draw, if its shader is there and all it reads is what three has now, not a texture replaced since. */
+  private ownDraw(object: DrawnQuad, asked: object): ((pass: GPURenderPassEncoder) => void) | undefined {
+    const kept = (key: object) => this.backend.get!(key) as OnDevice, textures = (this.renderer as unknown as { _textures?: { get(texture: object): { generation?: number } } })._textures
+    const { pipeline, error } = kept(asked), draw = object.getDrawParameters()
+    if (!textures || object.pipeline !== asked || !pipeline || error || !draw || object.getIndex() || object.getIndirect()) return
+    const groups: GPUBindGroup[] = [], buffers: GPUBuffer[] = []
+    for (const each of object.getBindings()) {
+      const { group } = kept(each)
+      if (!group || each.bindings.some(({ isSampledTexture, texture, generation }) => isSampledTexture && (!texture || !kept(texture).texture || textures.get(texture).generation !== generation))) return
+      groups.push(group)
+    }
+    for (const each of object.getVertexBuffers()) {
+      const { buffer } = kept(each)
+      if (!buffer) return
+      buffers.push(buffer)
+    }
+    return pass => {
       pass.setPipeline(pipeline)
-      groups.forEach((group, i) => pass.setBindGroup(i, group!))
-      buffers.forEach((buffer, i) => pass.setVertexBuffer(i, buffer!))
+      groups.forEach((group, i) => pass.setBindGroup(i, group))
+      buffers.forEach((buffer, i) => pass.setVertexBuffer(i, buffer))
       pass.draw(draw.vertexCount, draw.instanceCount, draw.firstVertex)
-      return true
-    } }
+    }
   }
 
   /** Whether this belongs to the world, its shadows or its post passes. What does not is a generator that needs its pixels at once. */

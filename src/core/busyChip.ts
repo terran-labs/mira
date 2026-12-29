@@ -12,8 +12,10 @@ const RENDER_ATTACHMENT = 0x10
 export interface ReadyPass {
   readonly name: string
   readonly format: GPUTextureFormat; readonly width: number; readonly height: number
-  /** Record its one draw. False when three no longer has it. */
-  record(pass: GPURenderPassEncoder): boolean
+  /** The format of the depth it is drawn with, if it has one. */
+  readonly depth?: GPUTextureFormat
+  /** What records its one draw. Nothing when three no longer has it, or has replaced something it reads. */
+  draw(): ((pass: GPURenderPassEncoder) => void) | undefined
 }
 interface Waiting { readonly waitedFor: number; readyPass(): ReadyPass | undefined }
 /** What it did, for the entry's measures and a browser check. */
@@ -28,25 +30,40 @@ export interface BusyChip { pass: string; at: number; submissions: number; passe
  */
 export function keepChipBusy(device: GPUDevice, waiting: Waiting, go: () => boolean, failed: (error: unknown) => void): () => BusyChip {
   const did: BusyChip = { pass: '', at: 0, submissions: 0, passes: 0, most: 0, scriptMs: 0, chipMs: 0, longestMs: 0, ms: 0 }
-  let on = true, spare: GPUTexture | undefined, view: GPUTextureView | undefined, ready: ReadyPass | undefined
+  let on = true, target: GPURenderPassDescriptor | undefined, ready: ReadyPass | undefined
+  const spares: GPUTexture[] = []
+  const spare = (format: GPUTextureFormat) => {
+    const texture = device.createTexture({ label: 'busy chip', size: [ready!.width, ready!.height], format, usage: RENDER_ATTACHMENT })
+    spares.push(texture)
+    return texture.createView()
+  }
+  /** Choose a pass and make what it is drawn into. False when none is ready. */
+  const choose = (): boolean => {
+    ready = waiting.readyPass()
+    if (!ready) return false
+    for (const texture of spares.splice(0)) texture.destroy()
+    did.pass = `${ready.name} ${ready.width}x${ready.height} ${ready.format}`
+    target = { colorAttachments: [{ view: spare(ready.format), loadOp: 'clear', storeOp: 'store' }],
+      depthStencilAttachment: ready.depth && { view: spare(ready.depth), depthClearValue: 1, depthLoadOp: 'clear', depthStoreOp: 'discard' } }
+    return true
+  }
   const stop = () => {
     if (on && did.at) did.ms = performance.now() - did.at
     on = false
-    // The device keeps it until the submission that uses it is through.
-    spare?.destroy()
-    spare = undefined
+    // The device keeps them until the submission that uses them is through.
+    for (const texture of spares.splice(0)) texture.destroy()
     return did
   }
   const submit = (passes: number): boolean => {
-    const start = performance.now(), encoder = device.createCommandEncoder({ label: 'busy chip' })
-    let drawn = true
+    const start = performance.now(), draw = ready!.draw()
+    if (!draw) return false
+    const encoder = device.createCommandEncoder({ label: 'busy chip' })
     // A pass each: a phone's chip shades only the last of several opaque layers within one.
-    for (let i = 0; i < passes && drawn; i++) {
-      const pass = encoder.beginRenderPass({ colorAttachments: [{ view: view!, loadOp: 'clear', storeOp: 'store' }] })
-      drawn = ready!.record(pass)
+    for (let i = 0; i < passes; i++) {
+      const pass = encoder.beginRenderPass(target!)
+      draw(pass)
       pass.end()
     }
-    if (!drawn) return false
     device.queue.submit([encoder.finish()])
     did.submissions++
     did.passes += passes
@@ -55,36 +72,37 @@ export function keepChipBusy(device: GPUDevice, waiting: Waiting, go: () => bool
     return true
   }
   const work = async () => {
-    // How long the answer itself takes, so that it is not taken for work. At most 6 ms of it: something else may be running.
-    let start = performance.now()
-    await device.queue.onSubmittedWorkDone()
-    const answer = Math.min(6, performance.now() - start)
+    // How long an answer takes that has next to no work before it, so that it is not taken for work. At most 6 ms of it.
+    let answer = 6
     for (let passes = 1; on && go() && performance.now() - did.at < BUSY_MS;) {
-      start = performance.now()
+      const start = performance.now()
       device.pushErrorScope('validation')
       let error: Promise<GPUError | null>, drawn: boolean
       try { drawn = submit(passes) } finally { error = device.popErrorScope() }
       const [refused] = await Promise.all([error, device.queue.onSubmittedWorkDone()])
       if (refused) throw new Error(refused.message)
-      if (!drawn) break
-      const chip = Math.max(0.1, performance.now() - start - answer)
+      if (!drawn) {
+        // The game replaced something this pass reads. Another may do.
+        if (on && choose()) continue
+        break
+      }
+      const took = performance.now() - start
+      answer = Math.min(answer, took)
+      const chip = Math.max(0.1, took - answer)
       did.chipMs += chip
-      did.longestMs = Math.max(did.longestMs, performance.now() - start)
-      if (chip < BUSY_TURN_MS) passes = Math.min(BUSY_PASSES, Math.ceil(passes * Math.min(4, BUSY_TURN_MS / chip)))
+      did.longestMs = Math.max(did.longestMs, took)
+      passes = Math.min(BUSY_PASSES, Math.ceil(passes * Math.min(4, BUSY_TURN_MS / chip)))
     }
     stop()
   }
   const turn = () => {
     if (!on) return
-    if (go() && waiting.waitedFor <= BUSY_OPEN && (ready = waiting.readyPass())) {
-      did.at = performance.now()
-      did.pass = `${ready.name} ${ready.width}x${ready.height} ${ready.format}`
-      try {
-        spare = device.createTexture({ label: 'busy chip', size: [ready.width, ready.height], format: ready.format, usage: RENDER_ATTACHMENT })
-        view = spare.createView()
-      } catch (error) { stop(); return failed(error) }
-      return void work().catch(error => { stop(); failed(error) })
-    }
+    try {
+      if (go() && waiting.waitedFor <= BUSY_OPEN && choose()) {
+        did.at = performance.now()
+        return void work().catch(error => { stop(); failed(error) })
+      }
+    } catch (error) { stop(); return failed(error) }
     requestAnimationFrame(turn)
   }
   requestAnimationFrame(turn)
