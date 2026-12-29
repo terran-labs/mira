@@ -851,7 +851,7 @@ it.each([60, 120])('are lifted and set down a little further in every picture at
       expect(next / went, `picture ${i - from} on its way ${way > 0 ? 'up' : 'down'}, beside the next`).toBeLessThan(1.6)
     }
   } finally { fauna.dispose() }
-}, 30_000)
+})
 
 it.each([30, 45, 60, 75, 90, 120, 144])('judge how a vehicle falls and turns the same at %i pictures a second', rate => {
   // Its speed is a new one fifty times a second, whatever the pictures. Too little of a fall, and one that comes down on a goat is thought to pass over it.

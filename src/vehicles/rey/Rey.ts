@@ -2,7 +2,7 @@
  * Rey: the playable Space Gecko on foot and on his glowing energy hoverboard (#459, admin-only).
  *
  * Modes & Capabilities:
- *   1. On Foot (`!boardActive`): Third-person walk, run, strafe (`Q`/`E`), turn (`A`/`D`), jump
+ *   1. On Foot (`!boardActive`): Camera-relative walk and run, turn toward travel, jump
  *      (`Shift` or `R`), slopes, realistic articulated gait with swishing 5-segment tail & flowing
  *      tunic, and natural swimming/wading out of deep water or lava (no-reset compliant).
  *   2. Energy Hoverboard (`Space` toggle): Snowboard-style glowing energy force field with a
@@ -200,6 +200,7 @@ export class Rey extends Vehicle {
 
   // Scratch vectors (zero per-step allocations)
   private readonly tmpQuat = new THREE.Quaternion()
+  private readonly viewForward = new THREE.Vector3()
   private readonly tmpFwd = new THREE.Vector3()
   private readonly tmpRight = new THREE.Vector3()
   private readonly tmpUp = new THREE.Vector3()
@@ -637,13 +638,34 @@ export class Rey extends Vehicle {
     forwardVel: number, lateralVel: number,
     liquidY: number, inDeepLiquid: boolean, jumpPressed: boolean,
   ): void {
-    const moveFwd = this.input.y
-    const strafe = this.input.w
-    const turn = this.input.x
-
-    // Natural upright body stabilization on foot (smooth yaw turn, zero awkward toppling).
-    const yawRate = -turn * (reyTurnRate.value * Math.PI / 180)
-    this.stabilizeUpright(dt, yawRate, 14)
+    // All three input devices feed the same axes. Only the local player owns
+    // the view. A bot or replay without a camera keeps its chassis controls.
+    const camera = this.isLocal && !this.object.userData.autopilot ? this.game.camera : undefined
+    const turnLimit = reyTurnRate.value * Math.PI / 180
+    let yawRate = -this.input.x * turnLimit
+    let moveFwd = this.input.y, strafe = this.input.w
+    if (camera) {
+      const view = camera.getWorldDirection(this.viewForward).setY(0)
+      if (view.lengthSq() < 1e-6) {
+        // Looking straight down, screen right still defines compass east.
+        view.set(1, 0, 0).applyQuaternion(camera.quaternion)
+        view.set(view.z, 0, -view.x)
+      }
+      view.normalize()
+      const across = THREE.MathUtils.clamp(this.input.x + strafe, -1, 1)
+      const scale = Math.max(1, Math.hypot(across, moveFwd))
+      moveFwd /= scale
+      strafe = across / scale
+      const dx = view.x * moveFwd - view.z * strafe
+      const dz = view.z * moveFwd + view.x * strafe
+      const error = Math.atan2(fx * dz - fz * dx, fx * dx + fz * dz)
+      const limit = turnLimit * 4
+      yawRate = Math.hypot(dx, dz) < .05 ? 0 : -THREE.MathUtils.clamp(error * 12, -limit, limit)
+      fx = view.x; fz = view.z; rx = -fz; rz = fx
+      forwardVel = v.x * fx + v.z * fz
+      lateralVel = v.x * rx + v.z * rz
+    }
+    this.stabilizeUpright(dt, yawRate, 14, 0, 1, 0, 0, camera ? 34 : 10)
     this.bankRad *= Math.exp(-10 * dt)
     this.pitchRad *= Math.exp(-10 * dt)
 
@@ -654,8 +676,8 @@ export class Rey extends Vehicle {
       const subDepth = Math.max(0, Math.min(2.5, (liquidY - 0.35) - (p.y - 0.55)))
       const buoyAccel = g * Math.min(2.2, 0.45 + subDepth * 1.15) - v.y * 2.6
       const swimSpeed = Math.max(8.5, reyWalkSpeed.value * 1.15)
-      const wantVx = fx * moveFwd * swimSpeed + rx * strafe * (swimSpeed * 0.7)
-      const wantVz = fz * moveFwd * swimSpeed + rz * strafe * (swimSpeed * 0.7)
+      const wantVx = fx * moveFwd * swimSpeed + rx * strafe * swimSpeed
+      const wantVz = fz * moveFwd * swimSpeed + rz * strafe * swimSpeed
       const swimGain = 11.5
       this.tmpImpulse.x = m * (wantVx - v.x) * swimGain * dt
       this.tmpImpulse.y = m * buoyAccel * dt
@@ -684,11 +706,14 @@ export class Rey extends Vehicle {
       return
     }
 
-    const baseSpeed = Math.abs(moveFwd) > 0.65 ? reyRunSpeed.value : reyWalkSpeed.value
+    const effort = Math.hypot(moveFwd, strafe)
+    const baseSpeed = camera
+      ? THREE.MathUtils.lerp(reyWalkSpeed.value, reyRunSpeed.value, THREE.MathUtils.smoothstep(effort, .55, 1))
+      : Math.abs(moveFwd) > .65 ? reyRunSpeed.value : reyWalkSpeed.value
     const wantFwd = moveFwd * baseSpeed
-    const wantLat = strafe * reyStrafeSpeed.value
+    const wantLat = strafe * (camera ? baseSpeed : reyStrafeSpeed.value)
     // Preserve ballistic horizontal momentum in mid-air when hands are off; brake smoothly on touchdown.
-    const coastingFast = Math.abs(moveFwd) < 0.05 && Math.abs(strafe) < 0.05 && Math.abs(forwardVel) > 4.5
+    const coastingFast = !camera && Math.abs(moveFwd) < 0.05 && Math.abs(strafe) < 0.05 && Math.abs(forwardVel) > 4.5
     const accelGain = coastingFast ? 1.8 : walkGain
     const dvFwd = this.groundedNow
       ? (wantFwd - forwardVel) * Math.min(1, accelGain * dt)
@@ -1022,7 +1047,7 @@ export class Rey extends Vehicle {
   /** Keep Rey upright on foot, squared up before landing, or at legacy scripted bank when rey.maglevFeel is 0. */
   private stabilizeUpright(
     dt: number, targetYawRate: number, stiffness: number,
-    baseNx = 0, baseNy = 1, baseNz = 0, targetBank = 0,
+    baseNx = 0, baseNy = 1, baseNz = 0, targetBank = 0, yawGain = 10,
   ): void {
     const w = this.body.angvel()
     const up = this.tmpUp
@@ -1042,7 +1067,7 @@ export class Rey extends Vehicle {
 
     const blend = Math.min(1, stiffness * dt)
     this.tmpAng.x = w.x * (1 - blend * 0.7) + cx * stiffness * 0.85
-    this.tmpAng.y = w.y + (targetYawRate - w.y) * Math.min(1, 10 * dt) + cy * stiffness * 0.25
+    this.tmpAng.y = w.y + (targetYawRate - w.y) * Math.min(1, yawGain * dt) + cy * stiffness * 0.25
     this.tmpAng.z = w.z * (1 - blend * 0.7) + cz * stiffness * 0.85
     this.writer.setAngvel(this.tmpAng, true)
   }
@@ -1196,7 +1221,7 @@ export class Rey extends Vehicle {
       forwardSpeed: fwdSpd,
       lateralSpeed: latSpd,
       verticalSpeed: v.y,
-      steer: this.input.x,
+      steer: showBoard ? this.input.x : THREE.MathUtils.clamp(-this.body.angvel().y / 6, -1, 1),
       grounded: this.isLocal
         ? this.groundedNow
         : Math.abs(v.y) < 1.8 && (showBoard || !near || this.footProbe(x, z, y, this.remoteContact)),
@@ -1243,10 +1268,7 @@ export class Rey extends Vehicle {
     this.towTimer = 0
   }
 
-  onBoardingReset?: () => void
-
   override resetForWorld(): void {
-    this.onBoardingReset?.()
     super.resetForWorld()
     this.resetGrind()
     this.grindBlend = 0

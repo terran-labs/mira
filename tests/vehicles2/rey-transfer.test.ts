@@ -4,8 +4,10 @@ import type { System } from '../../src/core/Game'
 import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { Materialize } from '../../src/vehicles/effects/Materialize'
 import { Omega } from '../../src/vehicles/omega/Omega'
+import { STEERING_PIVOT } from '../../src/vehicles/omega/omegaGlb'
 import { loadOmegaShape } from '../../src/vehicles/omega/stockBase'
 import { glassX } from '../../src/vehicles/omega/stockTrim'
+import { VEHICLE_KINDS } from '../../src/vehicles'
 import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
 import { Rey } from '../../src/vehicles/rey/Rey'
 import { canTransfer } from '../../src/vehicles/rey/omegaTransfer'
@@ -39,6 +41,19 @@ async function setup() {
 }
 
 describe('local Rey / Omega transfer', () => {
+  it.each(VEHICLE_KINDS.filter(({ kind }) => kind !== 'omega' && kind !== 'rey'))(
+    'keeps the rig on Rey through both directions of a $kind switch', async ({ kind }) => {
+      const { rey, swapper, presentation, world, dispose } = await setup()
+      try {
+        const car = swapper.swap(kind, 0, capturePlayerSwap(rey, world, true), presentation)
+        expect(car.kind).toBe(kind)
+        expect(rey.rig.object.parent).toBe(rey.object)
+        expect(swapper.swap('rey', 0, capturePlayerSwap(car, world, true), presentation)).toBe(rey)
+        expect(rey.rig.object.parent).toBe(rey.object)
+        expect(car.body.isEnabled()).toBe(false)
+      } finally { dispose() }
+    })
+
   it('reuses one rider and a parked hull in reverse without changing the active swap pose', async () => {
     const { game, world, rey, omega, slot, swapper, presentation, frame, dispose } = await setup()
     try {
@@ -57,13 +72,15 @@ describe('local Rey / Omega transfer', () => {
       expect(rey.rig.object.position).toEqual(start)
       omega.wheelsGrounded = 4
       for (let i = 0; i < 4; i++) frame(.05)
-      frame(.49)
+      frame(.85)
       expect(rey.rig.object.position.distanceTo(start)).toBeGreaterThan(.1)
       const sole = omega.object.worldToLocal(rey.rig.leftLeg.ankle.localToWorld(new T.Vector3(0, -.109, -.039)))
-      const palm = omega.object.worldToLocal(rey.rig.leftArm.elbow.localToWorld(new T.Vector3(0, -.263, -.003)))
+      const palm = omega.object.worldToLocal(rey.rig.rightArm.elbow.localToWorld(new T.Vector3(0, -.263, -.003)))
       expect(sole.distanceTo(new T.Vector3(-1.06, -.502, -.346))).toBeLessThan(.025)
-      expect(palm.distanceTo(new T.Vector3(-.93, .52, -.48))).toBeLessThan(.035)
+      expect(palm.distanceTo(new T.Vector3(-.89, .40, .145))).toBeLessThan(.035)
+      expect(omega.craft.driverDoorOffset!.z).toBeGreaterThan(1)
       frame(1.5)
+      expect(omega.craft.driverDoorOffset!.length()).toBe(0)
       expect(rey.rig.object.parent).toBe(rey.object)
       expect(omega.craft.driver.object.visible).toBe(true)
 
@@ -117,11 +134,17 @@ describe('local Rey / Omega transfer', () => {
       const dash = box([-.64, .350, -.97], [.64, .402, -.598])
       // Solid core of the stock belt moulding on the left front window.
       const sill = box([-.943, .459, -.60], [-.907, .472, .14])
+      const roof = box([-.76, .925, -.65], [.76, 1, .2])
+      // The neck belongs to the head mesh. Keep both outside a sphere
+      // enclosing the rim and its 16 mm grip (stockMovingParts).
+      const wheel = new T.Sphere(new T.Vector3(...STEERING_PIVOT), .17 + .016)
+      const nearest = new T.Vector3()
       // Straighten the slanted left B-pillar with the same glass profile used to build it.
       const pillar = box([-.008, .477, .176], [.019, .851, .263])
       const head = rey.rig.object.getObjectByName('rey-sculpt-head')
       const cape = rey.rig.object.getObjectByName('rey-drape')
       if (!(head instanceof T.Mesh) || !(cape instanceof T.Mesh)) throw Error('Expected visible head and cape meshes')
+      const upperMeshes: T.Mesh[] = [head, cape]
       const body = rey.rig.object.getObjectByName('rey-sculpt-body')
       if (!(body instanceof T.SkinnedMesh)) throw Error('Expected the near skinned body')
       // The sculpt mirrors the two ankle joints in left/right order. The boot
@@ -195,7 +218,7 @@ describe('local Rey / Omega transfer', () => {
       const palm = new T.Vector3()
       const groups = [
         'right boot vs cape', 'right boot vs tail', 'left boot vs sill', 'right boot vs sill',
-        'windshield header', 'B-pillar bow', 'dash', 'left B-pillar',
+        'roof', 'windshield header', 'B-pillar bow', 'dash', 'left B-pillar', 'steering rim',
         'left palm near dash', 'right palm near dash', 'transfer ended early', 'seated driver handoff',
       ] as const
       type Group = typeof groups[number]
@@ -204,7 +227,7 @@ describe('local Rey / Omega transfer', () => {
       const findings = { entry: new Map<Group, Finding>(), exit: new Map<Group, Finding>() }
       const checked = { entry: 0, exit: 0 }
       const cabinCores = [
-        ['windshield header', header], ['B-pillar bow', bow], ['dash', dash],
+        ['roof', roof], ['windshield header', header], ['B-pillar bow', bow], ['dash', dash],
       ] as const
       const record = (direction: Direction, group: Group, step: number, clip: number | undefined, detail: () => string) => {
         const finding = findings[direction].get(group)
@@ -236,6 +259,9 @@ describe('local Rey / Omega transfer', () => {
           truckInverse.copy(omega.object.matrixWorld).invert()
 
           rey.rig.object.updateMatrixWorld(true)
+          const slide = omega.craft.driverDoorOffset!
+          sill.min.set(-.943, .459, -.60).add(slide)
+          sill.max.set(-.907, .472, .14).add(slide)
           for (const boot of boots) {
             poseBoot(boot)
             if (boot.name === 'right') {
@@ -259,8 +285,8 @@ describe('local Rey / Omega transfer', () => {
             }
           }
           const foundAtStep = (group: Group) => findings[direction].get(group)?.lastStep === i + 1
-          let remainingCores = cabinCores.length + 1
-          for (const mesh of [head, cape]) {
+          let remainingCores = cabinCores.length + 2
+          for (const mesh of upperMeshes) {
             mesh.updateWorldMatrix(true, false)
             transform.multiplyMatrices(truckInverse, mesh.matrixWorld)
             const vertices = mesh.geometry.getAttribute('position')
@@ -280,6 +306,10 @@ describe('local Rey / Omega transfer', () => {
               triangle.c.fromBufferAttribute(vertices, c).applyMatrix4(transform)
               for (const [core, bounds] of cabinCores) {
                 if (!foundAtStep(core) && bounds.intersectsTriangle(triangle)) recordCore(core, a, b, c, false)
+              }
+              if (mesh === head && !foundAtStep('steering rim')
+                && wheel.containsPoint(triangle.closestPointToPoint(wheel.center, nearest))) {
+                recordCore('steering rim', a, b, c, false)
               }
               if (!foundAtStep('left B-pillar')) {
                 triangle.a.x += glassX(triangle.a.y)

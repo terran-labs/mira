@@ -162,7 +162,7 @@ describe('both settings in the march (#1053)', () => {
       // Each is its own shader: neither setting is lost on the way in.
       expect(built.size, name).toBe(4)
     }
-  }, 30_000)
+  })
 
   it('leave the Mire its own dark sky, and are back at once in a world a player changes to', () => {
     const rgb: [number, number, number] = [0.3, 0.4, 0.5]
