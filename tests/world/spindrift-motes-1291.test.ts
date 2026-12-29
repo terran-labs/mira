@@ -122,6 +122,36 @@ describe('blowing snow (#1291)', () => {
     liquidHeightAt: (x: number) => lead(x) ? 0 : -Infinity,
   }
 
+  /** Runs frames and says how many points were laid anew, how strongly any showed as it changed, and the strongest of all. */
+  function watch(game: ReturnType<typeof fixture>['game'], system: Spindrift, frames: number, run: (frame: number) => void) {
+    const { position, strand, gustPlane } = system.ribbons.geometry.attributes, eye = game.camera.position
+    // What the shader leaves of a point after its gust and its distance.
+    const opacity = (i: number) => {
+      const age = T.MathUtils.euclideanModulo(system['clock'].value / 7 + strand.getZ(i), 1)
+      const far = Math.max((gustPlane.getX(i) - eye.x) ** 2 + (gustPlane.getY(i) - eye.z) ** 2,
+        (position.getX(i) - eye.x) ** 2 + (position.getZ(i) - eye.z) ** 2) * system['range'].value.y
+      return strand.getW(i) * T.MathUtils.smoothstep(age, 0, .18) * (1 - T.MathUtils.smoothstep(age, .64, 1)) *
+        (1 - T.MathUtils.smoothstep(far, .49, 1)) * system['strength'].value
+    }
+    const was = Array.from({ length: strand.count }, () => ({ x: NaN, z: NaN, opacity: 0 }))
+    let laid = 0, jump = 0, most = 0
+    for (let frame = 0; frame < frames; frame++) {
+      run(frame)
+      was.forEach((p, i) => {
+        const x = position.getX(i), z = position.getZ(i), now = opacity(i)
+        most = Math.max(most, now)
+        if (frame && (p.x !== x || p.z !== z)) {
+          laid++
+          jump = Math.max(jump, now, p.opacity)
+        }
+        p.x = x
+        p.z = z
+        p.opacity = now
+      })
+    }
+    return { laid, jump, most }
+  }
+
   it('drifts over a frozen sea on top of the ice, and never over open water (#1505)', () => {
     params.set(seaDrift.def.id, 1)
     for (const budget of [1, 2]) {
@@ -149,32 +179,37 @@ describe('blowing snow (#1291)', () => {
     params.set(seaDrift.def.id, 1)
     params.set(spindrift.def.id, 2)
     const { game, system, move } = fixture(frozen)
-    const { position, strand, gustPlane } = system.ribbons.geometry.attributes, eye = game.camera.position
-    // What the shader leaves of each strip's first shown point after its gust and its distance.
-    const opacity = (i: number) => {
-      const age = T.MathUtils.euclideanModulo(system['clock'].value / 7 + strand.getZ(i), 1)
-      const far = Math.max((gustPlane.getX(i) - eye.x) ** 2 + (gustPlane.getY(i) - eye.z) ** 2,
-        (position.getX(i) - eye.x) ** 2 + (position.getZ(i) - eye.z) ** 2) * system['range'].value.y
-      return strand.getW(i) * T.MathUtils.smoothstep(age, 0, .18) * (1 - T.MathUtils.smoothstep(age, .64, 1)) *
-        (1 - T.MathUtils.smoothstep(far, .49, 1)) * system['strength'].value
-    }
     for (let i = 0; i < 4; i++) move(-40, 0)
-    let was: { x: number, z: number, opacity: number }[] = [], laid = 0, jump = 0, most = 0
-    for (let frame = 0; frame < 480; frame++) {
-      move(-40 + frame / 3, 0, 1 / 60)
-      const now = Array.from({ length: strand.count }, (_, i) => ({ x: position.getX(i), z: position.getZ(i), opacity: opacity(i) }))
-      now.forEach((p, i) => {
-        most = Math.max(most, p.opacity)
-        if (!was.length || (p.x === was[i].x && p.z === was[i].z)) return
-        laid++
-        jump = Math.max(jump, p.opacity, was[i].opacity)
-      })
-      was = now
-    }
-    expect(laid).toBeGreaterThan(1000)
-    expect(most).toBeGreaterThan(.2)
-    expect(jump).toBeLessThan(.03)
+    const seen = watch(game, system, 480, frame => move(-40 + frame / 3, 0, 1 / 60))
+    expect(seen.laid).toBeGreaterThan(1000)
+    expect(seen.most).toBeGreaterThan(.2)
+    expect(seen.jump).toBeLessThan(.03)
     system.dispose()
+  })
+
+  it('turns with the wind without changing a strip in the middle of its gust (#1505)', () => {
+    params.set(seaDrift.def.id, 1)
+    params.set(spindrift.def.id, 2)
+    const { game, system, move } = fixture(frozen)
+    // The wind's own slow swing, four times as fast as it blows.
+    let seconds = 1505, least = Infinity, most = -Infinity
+    setWeatherClock(() => seconds)
+    try {
+      for (let i = 0; i < 4; i++) move(0, 0)
+      const seen = watch(game, system, 1800, () => {
+        seconds += 4 / 30
+        least = Math.min(least, prevailingWindHeading())
+        most = Math.max(most, prevailingWindHeading())
+        move(0, 0, 1 / 30)
+      })
+      expect(most - least).toBeGreaterThan(.4)
+      expect(Math.abs(system['gusts']['heading'] - prevailingWindHeading())).toBeLessThan(.25)
+      expect(seen.laid).toBeGreaterThan(1000)
+      expect(seen.jump).toBeLessThan(.03)
+    } finally {
+      setWeatherClock(() => 1505)
+      system.dispose()
+    }
   })
 
   it('goes on through a brush stroke by the shore, and lies on the new ground once each gust has passed (#1505, #1508)', () => {

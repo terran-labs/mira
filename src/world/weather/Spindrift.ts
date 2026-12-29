@@ -34,11 +34,11 @@ type Ground = Pick<Terrain, 'heightAt' | 'renderHeightAt' | 'surfaceAt' | 'liqui
  * weight a veil may have, and `hole` the least a place along it may have. `noon` is how much stronger the drift is under a
  * high sun, when it is white on white. What a veil costs is the pixels it covers, seen or not, so phones lay fewer of them
  * and leave out their tips, before `from` and after `to` along them, and the share `trim` of their width at either side:
- * the shader draws next to nothing there. */
+ * the shader draws next to nothing there. The lanes turn when the wind has turned by `veer` radians. */
 const snake = {
   pitch: 10, phonePitch: 8, lane: 5, front: 63, bend: 1.5, turns: .24, veils: 3, hurry: 2.6, length: 10, width: 2.8, spread: 2,
   rise: .4, thin: .6, hole: .4, clear: 6, strength: 2.2, noon: 1.9,
-  phoneVeils: 2, phoneWidth: 2.8, phoneStrength: 3.6, from: .05, to: .93, trim: .05,
+  phoneVeils: 2, phoneWidth: 2.8, phoneStrength: 3.6, from: .05, to: .93, trim: .05, veer: .2,
 }
 const swell = [.6, .9, 1, .95, .7], veil = swell.length
 
@@ -92,7 +92,7 @@ function snowMesh(geometry: T.BufferGeometry, name: string) {
  * or the gust subsides. Only the moving strands and the lift run every frame. */
 class Gusts {
   readonly geometry = new T.BufferGeometry()
-  private readonly slots = Array.from({ length: full.side ** 2 }, () => ({ x: NaN, z: NaN, cycle: NaN }))
+  private readonly slots = Array.from({ length: full.side ** 2 }, () => ({ x: NaN, z: NaN, cycle: NaN, start: NaN, heading: NaN }))
   private readonly points = new T.BufferAttribute(new Float32Array(this.slots.length * vertices * 3), 3)
   // All four strand components are in [0,1]. The saved eight bytes per vertex
   // carry the horizontal normal without growing the vertex buffers.
@@ -100,6 +100,8 @@ class Gusts {
   private readonly planes = new T.BufferAttribute(new Float32Array(this.slots.length * vertices * 4), 4)
   /** The ground under the strip being laid: x, height and z of each point. */
   private readonly line = new Float64Array((steps + 1) * 3)
+  /** The way the lanes of low drift run now. It follows the wind in steps. */
+  private heading = NaN
 
   constructor() {
     const indices = []
@@ -123,7 +125,10 @@ class Gusts {
     this.geometry.setAttribute('gustPlane', this.planes.setUsage(T.StreamDrawUsage))
   }
 
-  reset() { for (const slot of this.slots) slot.x = NaN }
+  reset() {
+    for (const slot of this.slots) slot.x = NaN
+    this.heading = NaN
+  }
 
   /** How steeply the ground climbs or falls between two neighbouring points of the strip, as rise over run. */
   private climb(a: number, b: number) {
@@ -133,23 +138,29 @@ class Gusts {
 
   /** One strip of low drift, laid as short thin veils that cross and part again. Strips of a lane share one winding line
    * for a whole gust, so they join into a train. */
-  private snake(ground: Ground, alpine: boolean, index: number, x: number, z: number, side: number, heading: number, seconds: number) {
+  private snake(ground: Ground, alpine: boolean, index: number, x: number, z: number, side: number, seconds: number) {
+    const slot = this.slots[index], here = slot.x === x && slot.z === z, h = this.heading
+    // A strip keeps to the timing it was laid with, so that a turn of the wind changes none in the middle of its gust.
+    if (here && Math.floor(seconds / 7 + slot.start) === slot.cycle) return false
     const phone = side !== full.side, pitch = spacing(side, true), veils = phone ? snake.phoneVeils : snake.veils
     const from = phone ? snake.from : 0, to = phone ? snake.to : 1, trim = phone ? snake.trim : 0
-    const slot = this.slots[index], h = Math.round(heading * 16) / 16, dx = Math.cos(h), dz = Math.sin(h)
+    const dx = Math.cos(h), dz = Math.sin(h)
     const s0 = (x * dx + z * dz) * pitch, lane = Math.round((z * dx - x * dz) * pitch / snake.lane)
     const start = rng(worldSeed.value ^ Math.imul(lane, 73856093))() - s0 / snake.front
     const phase = mod(start, 1), cycle = Math.floor(seconds / 7 + start)
-    if (slot.x === x && slot.z === z && slot.cycle === cycle) return false
+    // On lanes that have turned since, the gust that runs now is already half way: this place stays bare until the next one.
+    const late = here && slot.heading !== h
     slot.x = x
     slot.z = z
     slot.cycle = cycle
+    slot.start = start
+    slot.heading = h
     const train = rng(worldSeed.value ^ Math.imul(lane, 19349663) ^ Math.imul(cycle, 83492791))
     const across = lane * snake.lane + (train() - .5) * 4, bend = train() * 6.28, twist = train() * 6.28, force = Math.min(1, .45 + train())
     const own = rng(worldSeed.value ^ Math.imul(x, 73856093) ^ Math.imul(z, 19349663) ^ Math.imul(cycle, 83492791))
     const middle = s0 + (own() - .5) * 7, reach = 18 + own() * 10, line = this.line
     const winding = (s: number) => across + snake.bend * Math.sin(s * snake.turns + bend) + .25 * Math.sin(s * .483 + twist)
-    const cx = middle * dx - winding(middle) * dz, cz = middle * dz + winding(middle) * dx, snowy = loose(ground, alpine, cx, cz)
+    const cx = middle * dx - winding(middle) * dz, cz = middle * dz + winding(middle) * dx, snowy = !late && loose(ground, alpine, cx, cz)
     for (let n = 0; n < veils; n++) {
       const centre = middle + reach * ((n + .5) / veils - .5 + (own() - .5) * .2), length = snake.length * (.7 + own() * .6)
       const width = (phone ? snake.phoneWidth : snake.width) * (.6 + own() * .8), height = .1 + own() * snake.rise
@@ -194,11 +205,12 @@ class Gusts {
     const pitch = spacing(side, snakes)
     const x0 = Math.round(eye.x / pitch) - (side >> 1), z0 = Math.round(eye.z / pitch) - (side >> 1)
     let changed = false
+    if (snakes && !(Math.abs(heading - this.heading) < snake.veer)) this.heading = Math.round(heading * 16) / 16
     for (let x = x0; x < x0 + side; x++) for (let z = z0; z < z0 + side; z++) {
       const index = mod(x, side) + side * mod(z, side)
       const slot = this.slots[index]
       if (snakes) {
-        changed = this.snake(ground, alpine, index, x, z, side, heading, seconds) || changed
+        changed = this.snake(ground, alpine, index, x, z, side, seconds) || changed
         continue
       }
       const seed = worldSeed.value ^ Math.imul(x, 73856093) ^ Math.imul(z, 19349663)
