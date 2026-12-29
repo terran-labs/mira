@@ -13,8 +13,7 @@ import { flightAt, hopperAt, hopperLeg, PERIOD, portTime, sinceCatch } from './s
 import type { HeightSampler } from '../terrain/sampler'
 import type { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import type { SitePoint } from './schedule'
-import { Metalwork } from './metalwork'
-import { landingPad, PAD_Y } from './shuttle'
+import { PAD_Y, townLandingPad } from './shuttle'
 import { canonical, portSite, type PortSite } from './site'
 import { buildWatch } from './watch'
 
@@ -54,23 +53,27 @@ export function createSpaceport(game: Pick<Game, 'camera' | 'scene' | 'world'>, 
   const bounds = Array.from({ length: PERIOD }, (_, second) => {
     const a = hopperAt(second, site), b = hopperAt(second + 1, site)
     const centre = canonical(site, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2 })
-    return { ...centre, leg: hopperLeg(second, site).t, radius: 9 + .5 * Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) }
+    return {
+      ...centre, leg: hopperLeg(second, site).t,
+      ages: [sinceCatch(second, 0), sinceCatch(second, 1)],
+      radius: 9 + .5 * Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z),
+    }
   })
   function fixedUpdate() {
     collision.update(time())
   }
   function renderUpdate(dt: number) {
     const clock = time()
-    const q = bounds[Math.floor(clock)]
+    const second = Math.floor(clock), fraction = clock - second, q = bounds[second]
     // Sound follows the watch even when the camera is pointing away.
     clearPortSound()
     portSound.present = true
     for (let i = 0; i < 2; i++) {
-      const age = sinceCatch(clock, i as 0 | 1)
-      const launch = age > 150
+      const age = q.ages[i] + fraction
+      const launch = age >= 294
       cueEngine(portSound.ship, launch ? age - 300 : age, launch, mounts[i], eye, size)
     }
-    const leg = q.leg + clock % 1
+    const leg = q.leg + fraction
     cueEngine(portSound.hopper, leg < 14 ? leg : leg - 28, leg < 14, q, eye, size)
     levels.begin()
     view.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
@@ -161,9 +164,7 @@ export function makeSpaceport({ game, ground, plan }: {
     return sun ? T.MathUtils.clamp(light.copy(sun).normalize().y * 5, 0, 1) : 1
   }
   const runtime = createSpaceport(game, site, seed, height, daylight)
-  const deck = new Metalwork()
-  landingPad(deck, 'middle', () => 0, 0, 0)
-  const pad = deck.mesh('Town landing pad')
+  const pad = townLandingPad()
   pad.rotation.y = yaw
   game.scene.add(pad)
   const meshes = [...runtime.precompileMeshes(), pad]

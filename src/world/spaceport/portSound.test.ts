@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { PortVoice, engineRenderer } from '../../audio/portVoice'
 import { clearPortSound, cueEngine, HOPPER_RATE, portSound } from './portSound'
 
@@ -53,7 +53,14 @@ describe('Rift engine sound', () => {
     expect(portSound.ship.x).toBe(-1057)
     step(false)
     expect(voice.nodeCount).toBe(0)
-    for (let i = 0; i < 230; i++) step()
+    vi.useFakeTimers()
+    try {
+      step()
+      vi.runAllTimers()
+    } finally {
+      vi.useRealTimers()
+    }
+    step()
     expect(starts).toEqual([12])
     eye.x += 686
     cueEngine(portSound.ship, -5, false, p, eye, 2048)

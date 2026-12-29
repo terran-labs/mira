@@ -126,7 +126,7 @@ class Channel {
 /** One mixer per unlocked context. No source runs between burns. */
 export class PortVoice {
   private buffer?: AudioBuffer
-  private render?: () => boolean
+  private preparing?: ReturnType<typeof setTimeout>
   private ship?: Channel
   private hopper?: Channel
 
@@ -146,14 +146,21 @@ export class PortVoice {
     }
     if (!this.buffer) {
       this.buffer = this.context.createBuffer(1, N * 2, RATE)
-      this.render = engineRenderer(this.buffer.getChannelData(0))
       this.ship = new Channel(this.context, this.bus)
       this.hopper = new Channel(this.context, this.bus)
+      // A late arrival should not have to wait 216 frames for the first burn.
+      // Yield between small batches, independently of the game's frame rate.
+      const render = engineRenderer(this.buffer.getChannelData(0))
+      const prepare = () => {
+        const deadline = performance.now() + 1
+        do {
+          if (render()) { this.preparing = undefined; return }
+        } while (performance.now() < deadline)
+        this.preparing = setTimeout(prepare, 0)
+      }
+      this.preparing = setTimeout(prepare, 0)
     }
-    if (this.render) {
-      if (!this.render()) return
-      this.render = undefined
-    }
+    if (this.preparing !== undefined) return
     this.ship?.update(state.ship, position, rotation, now, this.buffer)
     this.hopper?.update(state.hopper, position, rotation, now, this.buffer)
   }
@@ -161,6 +168,7 @@ export class PortVoice {
   dispose() {
     this.ship?.dispose()
     this.hopper?.dispose()
-    this.ship = this.hopper = this.buffer = this.render = undefined
+    clearTimeout(this.preparing)
+    this.ship = this.hopper = this.buffer = this.preparing = undefined
   }
 }

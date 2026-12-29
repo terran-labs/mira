@@ -6,7 +6,7 @@ export interface PortEngine extends SitePoint {
   kind: 'ship' | 'hopper'
   burn: number
   launch: boolean
-  /** Seconds into the approved recording's envelope, including propagation delay. */
+  /** Seconds into the approved envelope, including propagation delay. */
   offset: number
 }
 
@@ -37,5 +37,5 @@ export function cueEngine(out: PortEngine, age: number, launch: boolean, p: Site
   out.offset = t - rate * Math.max(0, distance - 37) / 343
   out.active = out.offset >= 0 && out.offset < 20
   out.launch = launch
-  out.burn = out.active ? 1 : 0
+  out.burn = out.active ? Math.min(1, out.offset * 10, (20 - out.offset) * 10) : 0
 }
