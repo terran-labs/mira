@@ -1502,7 +1502,7 @@ export function cloudVolumeStrata(
             radiance.assign(glacialFill(radiance, deckAlpha, hazeColour, deckSun, deckNight, direction))
           })
           // Low in the sky nearly all of the glow behind a cloud is really air in front of it, which a cloud cannot block (#1053).
-          // So far cloud gives way to the sky there, light and shade alike, and does not stand in it as a grey stone.
+          // So far cloud gives way to the sky there, light and shade alike.
           if (vapour) If(thinAir.greaterThan(0.001), () => {
             const kept = float(1).sub(smoothstep(0.1, 0.5, direction.y).oneMinus().mul(underDeck).mul(thinAir)).toVar()
             radiance.mulAssign(kept)
