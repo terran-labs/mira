@@ -1,7 +1,7 @@
 /**
  * Paths round the world arch. Run one recipe per job, e.g.
  * node --import tsx tools/dev/world-arch/way-round.ts archipelago
- * Append --gentle to measure the flagged cases at the least possible maximum grade.
+ * Append --gentle for the least possible maximum grade from ramp to ramp on all sites.
  * Append a seed for one planet, or --part 1/2 for half of a slow recipe.
  * Each WAY gives the shortest grid routes after allowing low or gentle banks. Strict
  * (all paving closed except the straight approach) is included only on a difference.
@@ -20,7 +20,10 @@ import { NodeHeap } from '../../../src/bots/nav/heap'
 import { GROUND_PROFILE } from '../../../src/bots/pilot/ground'
 import type { Game, System } from '../../../src/core/Game'
 import { createWorld, initPhysics } from '../../../src/core/physics'
-import { archSillY } from '../../../src/world/arch/archLayout'
+import { planetById } from '../../../src/world/planetRecipes'
+import { archGrade } from '../../../src/world/arch/archWayRound'
+import { archSeaNow } from '../../../src/world/terrain/handWork'
+import { archGroundOf, archSiteSearch, archSillY } from '../../../src/world/arch/archLayout'
 import { buildArchShape } from '../../../src/world/arch/archShapes'
 import { ARCH_DECK_BACK, ARCH_DECK_FRONT, ARCH_DECK_HALF_WIDTH, ARCH_OPENING_WIDTH, type ArchLook } from '../../../src/world/arch/contract'
 import { archLook, worldArch } from '../../../src/world/arch/params'
@@ -211,6 +214,7 @@ function routes(t: ProceduralTerrain, extent: number) {
   function find(radius: number, startAt = start, endAt = goal, need?: Float32Array, cap = Infinity) {
     const start = startAt, goal = endAt
     const blocked = (why: string) => ({ blocked: why, path: [] as Point[] })
+    if (need && (need[start] > cap || need[goal] > cap)) return blocked('slope at a ramp')
     if (space[start] < radius) return blocked('back approach: ' + cause[start])
     if (space[goal] < radius) return blocked('front approach: ' + cause[goal])
     const open = new NodeHeap(), cost = new Float64Array(count).fill(Infinity), parent = new Int32Array(count)
@@ -273,10 +277,8 @@ function routes(t: ProceduralTerrain, extent: number) {
     }
     return { length: round(length), gap: round(2 * narrow), grade: round(steep), depth: round(deep), wet: round(wet), lava: round(lava), path }
   }
-  // Minimax Dijkstra from all the possible starts. The cost of a metre is the
-  // steepest metre under the full width, including the two cells beside a diagonal.
-  // Resolve ties by taking the nearest connected centreline endpoints, then
-  // finding the shortest path at the winning grade, without rounding it first.
+  // Independent minimax walk over the built colliders and full half-metre clearance field.
+  // Start and finish on the centre of each ramp, 3 m outside its deck edge.
   function gentlest(radius: number) {
     const need = new Float32Array(count)
     const disc = offsets.filter(([, , r]) => r < radius).map(([dx, dd]) => dx * size + dd)
@@ -288,57 +290,41 @@ function routes(t: ProceduralTerrain, extent: number) {
       for (const delta of disc) g = Math.max(g, grade[k + delta])
       need[k] = g
     }
-    const ends = (sign: number) => {
-      const result = []
-      for (let out = 12; out <= 40; out += pitch) {
-        const k = index(out * sign, 0)
-        if (isFinite(need[k]) && kind[k] !== deck && kind[k] !== causeway) result.push(k)
-      }
-      return result
-    }
-    const back = ends(-1), front = ends(1)
-    if (!back.length || !front.length) return { blocked: 'no clear ground at ' + (!back.length ? 'back' : 'front') }
-    // A long ramp can occupy the whole 12 to 40 m interval. Its surface counts
-    // as ground here as it does for the tyres. The deck and causeway do not.
-    const best = new Float32Array(count), done = new Uint8Array(count), heap = new NodeHeap()
-    function flood(starts: number[]) {
-      best.fill(Infinity); done.fill(0); heap.clear()
-      for (const i of starts) { best[i] = need[i]; heap.push(i, need[i]) }
-      while (heap.size) {
-        const a = heap.pop()
-        if (done[a]) continue
-        done[a] = 1
-        for (const step of steps) {
-          const b = a + step
-          let g = Math.max(best[a], need[b])
-          if (g >= best[b]) continue
-          if (Math.abs(step) !== size && Math.abs(step) !== 1)
-            g = Math.max(g, need[a + Math.sign(step) * size], need[b - Math.sign(step) * size])
-          if (g >= best[b] || !fits(a, b, radius)) continue
-          best[b] = g
-          heap.push(b, g)
-        }
+    const from = index(-ARCH_DECK_BACK - 3, 0), to = index(ARCH_DECK_FRONT + 3, 0)
+    const best = new Float32Array(count).fill(Infinity), done = new Uint8Array(count), heap = new NodeHeap()
+    best[from] = need[from]
+    if (isFinite(best[from])) heap.push(from, need[from])
+    while (heap.size) {
+      const a = heap.pop()
+      if (a === to) break
+      if (done[a]) continue
+      done[a] = 1
+      for (const step of steps) {
+        const b = a + step
+        let g = Math.max(best[a], need[b])
+        if (g >= best[b]) continue
+        if (Math.abs(step) !== size && Math.abs(step) !== 1)
+          g = Math.max(g, need[a + Math.sign(step) * size], need[b - Math.sign(step) * size])
+        if (g >= best[b] || !fits(a, b, radius)) continue
+        best[b] = g
+        heap.push(b, g)
       }
     }
-    flood(front)
-    const minimum = Math.min(...back.map(i => best[i]))
-    if (!isFinite(minimum)) return { blocked: 'solids or survey edge' }
-    const fromFront = back.map(i => best[i])
-    let last = -1
-    function at(cap: number) {
-      const a = back[fromFront.findIndex(g => g <= cap)]
-      if (a === undefined) return null
-      if (last !== a) { flood([a]); last = a }
-      const b = front.find(i => best[i] <= cap)
-      if (b === undefined) throw Error('Lost the minimax route')
-      const route = find(radius, a, b, need, cap)
-      if ('blocked' in route) throw Error(route.blocked)
-      return { length: route.length, ends: [point(a)[0], point(b)[0]] }
-    }
-    return { grade: round(minimum), ...at(minimum), at60: at(.6)?.length ?? null, at70: at(.7)?.length ?? null }
+    const gravity = planetById(recipe)?.values['world.gravity']
+    const cap = archGrade(typeof gravity === 'number' ? gravity : undefined)
+    const route = find(radius, from, to, need, cap)
+    const open = best[to] <= cap
+    if (open !== ('length' in route)) throw Error('Lost the ramp to ramp route')
+    return { ...route, cap, grade: round(best[to]), open }
   }
   if (gentle) {
-    console.log('GENTLE ' + JSON.stringify({ recipe, seed: t.data.seed, buggy: gentlest(2), large: gentlest(3.5) }))
+    const checked: boolean[] = []
+    const ground = archGroundOf(t.data, archSeaNow())
+    const start = performance.now()
+    const found = archSiteSearch(ground, recipe, t.data.seed, { around: {}, routes: checked })
+    const ms = round(performance.now() - start)
+    if (JSON.stringify(found.site.pose) !== JSON.stringify(site.pose)) throw Error('Survey and built site differ')
+    console.log('GENTLE ' + JSON.stringify({ recipe, seed: t.data.seed, pose: { p, n }, checked, ms, distance: found.distance, buggy: gentlest(2) }))
     return
   }
   const buggy = find(2), large = find(3.5)
@@ -363,9 +349,8 @@ const extra: Record<string, number> = { volcanic: 309732, desert: 587483, alpine
 const [recipe, seedText, fraction] = process.argv.slice(2)
 if (!Object.hasOwn(extra, recipe)) throw Error('Choose a recipe: ' + Object.keys(extra).join(', '))
 const [part, parts] = (fraction ?? '1/1').split('/').map(Number)
-const flagged: Record<string, number[]> = { volcanic: [8], desert: [1, 3, 5, 8, 11, 13, 15, 16, 18, 587483], moon: [9, 11, 16, 18, 753131], ice: [10], swamp: [562949] }
 const gentle = seedText === '--gentle'
-const seeds = gentle ? (fraction ? [Number(fraction)] : flagged[recipe] ?? []) : seedText && seedText !== '--part' ? [Number(seedText)] :
+const seeds = gentle && fraction ? [Number(fraction)] : !gentle && seedText && seedText !== '--part' ? [Number(seedText)] :
   [...Array.from({ length: 20 }, (_, i) => i + 1), canonicalSeed(recipe), extra[recipe]].filter((_, i) => i % parts === part - 1)
 if (!seeds.length || !seeds.every(Number.isInteger)) throw Error('Expected a seed or --part i/n')
 await initPhysics()
@@ -386,7 +371,11 @@ for (const seed of seeds) {
   const terrain = new Terrain(game, seed)
   try {
     if (!terrain.worldArchSite()) throw Error('No ring on ' + recipe + ' ' + seed)
-    if (gentle) { routes(terrain, 128); continue }
+    if (gentle) {
+      const feet = terrain.worldArchSite()!.causeways
+      routes(terrain, Math.max(128, Math.ceil(Math.max(feet?.front ?? 0, feet?.back ?? 0)) + 16))
+      continue
+    }
     const result = routes(terrain, 64)!
     // A path leaving the square costs at least twice its radius. Retry long detours
     // or a search that ran out of map before calling a route closed.

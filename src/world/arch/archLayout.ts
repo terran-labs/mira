@@ -213,6 +213,8 @@ export interface ArchTally {
    * for those scored in full. Places the search never came to are not counted.
    */
   around: Record<string, number>
+  /** For the route survey, in score order. */
+  routes?: boolean[]
 }
 
 /** The site with how it was found, for reports and tests. */
@@ -891,7 +893,9 @@ export function* archSiteSteps(ground: ArchGround, recipe: string, seed: number,
   for (const place of ranked) {
     yield
     place.sill = deckSill(ground, place)
-    if (yield* wayRoundSteps(ground, wrapCoord(place.x, size), wrapCoord(place.z, size), place.nx, place.nz, place.sill, place.wet, grade)) {
+    const open = yield* wayRoundSteps(ground, wrapCoord(place.x, size), wrapCoord(place.z, size), place.nx, place.nz, place.sill, place.wet, grade)
+    tally?.routes?.push(open)
+    if (open) {
       best = place
       break
     }

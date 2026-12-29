@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../../.." || exit 2
 options=()
 if [ "${1:-}" = --gentle ]; then
   options=(--gentle)
-  set -- volcanic desert ice moon swamp
+  shift
 fi
 if [ "$#" -eq 0 ]; then set -- volcanic desert alpine archipelago ice moon swamp; fi
 jobs=()

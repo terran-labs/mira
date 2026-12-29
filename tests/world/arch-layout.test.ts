@@ -62,6 +62,11 @@ function finish<T>(steps: Generator<void, T>): T {
 }
 
 describe('world arch site (#993)', () => {
+  it('rejects a way round the bottom of a cliff that cannot reach either ramp', () => {
+    const heightAt = (x: number, z: number) => -5 * Math.min(1, Math.max(0, (Math.hypot(x, z) - 20) / 4))
+    expect(finish(wayRoundSteps({ heightAt }, 0, 0, 0, 1, 0, false, archGrade()))).toBe(false)
+  })
+
   it('leaves a way round on Desert 16 in the worker, on entry and after a rebuild', () => {
     const recipe = 'desert', seed = 16
     applyPlanet(recipe, seed, { source: 'preset', fresh: true, resetWorld: true, nameSeed: 1 })
@@ -97,7 +102,8 @@ describe('world arch site (#993)', () => {
   }, 60_000)
 
   it.each([
-    ['volcanic', 982014, -348, -747], ['desert', 558900, -133, -625], ['alpine', 373048, -916, 280],
+    // Desert moved 8 m because the old front bend exceeded the hovercraft’s climbing limit.
+    ['volcanic', 982014, -348, -747], ['desert', 558900, -125, -625], ['alpine', 373048, -916, 280],
     ['archipelago', 8526, -270, -527], ['ice', 526290, -879, 192], ['moon', 594610, 736, -742],
     ['moon', 753131, -15, 644], ['swamp', 562949, -570, 320], ['swamp', 296442, -212, 32],
   ] as const)('keeps the open approach on %s %i', (recipe, seed, x, z) => {
