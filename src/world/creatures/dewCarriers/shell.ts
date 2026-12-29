@@ -2,6 +2,7 @@ import * as T from 'three/webgpu'
 import { attribute, materialColor, mix as blend, smoothstep, texture, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { lodDitherKeep } from '../../lod/lodFadeNode'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
+import { useAdaptiveRoughEnvironment } from '../../terrain/vegBlend'
 import { color, materials, mix, smooth } from '../worldFauna/sculpt'
 
 const { sin, cos, PI } = Math
@@ -34,9 +35,9 @@ export function* fanMaterials(mobile: boolean) {
     pixels[off+1] = 255*(.56*vein + .10*thread)*smooth(v,.14,.48)
     pixels[off+2] = 255*gold
   }
-  const palette = materials(mobile, true)
+  const palette = materials(mobile, true), { fur } = palette
   const fade = uniform(1).onObjectUpdate(({object}) => object?.userData.lodFade ?? 1)
-  palette.polished.maskNode = palette.fur.maskNode = lodDitherKeep(fade)
+  fur.maskNode = lodDitherKeep(fade)
   const stone = new T.DataTexture(pixels, size, size)
   stone.generateMipmaps = true
   stone.minFilter = T.LinearMipmapLinearFilter
@@ -44,7 +45,7 @@ export function* fanMaterials(mobile: boolean) {
   stone.needsUpdate = true
   // Skin freckles cross the welded UV seam. Keep the eye highlights
   // and lids neutral by limiting pigment variation to the coat map.
-  const coat = palette.fur.map as T.DataTexture
+  const coat = fur.map as T.DataTexture
   // Other animal textures share cached fur pixels. Give this one its own storage.
   const w = coatSize
   const data = new Uint8Array(w*w*4).fill(255)
@@ -58,23 +59,24 @@ export function* fanMaterials(mobile: boolean) {
     data[k+1] = 61 + 194*fleck
     data[k+2] = 28 + 227*fleck
   }
-  palette.fur.bumpMap = null
-  palette.polished.map = stone
-  palette.polished.roughness = .32
-  // The distant mesh folds the glossy draw into the coat. Use the same
-  // filtered mineral layers there so a thin line cannot blink in and out.
+  fur.name = 'Fan skin and stone'
+  fur.bumpMap = null
+  // Only the near shell and eyes are polished. Their negative V keeps
+  // the original roughness at every distance without another draw.
+  const gloss = uv().y.lessThan(0)
   const shell = uv().x.lessThan(-4)
-  const layer = texture(stone,uv().add(vec2(8,0)))
+  const layer = texture(stone,vec2(uv().x.add(8),uv().y.abs()))
   const paint = attribute('color','vec3')
   const mineral = blend(paint.mul(layer.r),vec3(.88,.83,1),layer.g)
   const inlaid = blend(mineral,vec3(1.35,.76,.13),layer.b)
   // The colour nodes already apply the vertex tint.
-  palette.polished.vertexColors = palette.fur.vertexColors = false
-  palette.polished.colorNode = shell.select(inlaid,paint)
+  fur.vertexColors = false
   const cream = smoothstep(.8,1.05,paint.b)
   const skin = paint.mul(blend(materialColor.rgb,vec3(.73,.65,.53),cream))
-  palette.fur.colorNode = shell.select(inlaid,skin)
-  return { ...palette, dispose() { deferTextureDispose(stone); palette.dispose() } }
+  fur.colorNode = shell.select(inlaid,gloss.select(paint,skin))
+  fur.roughnessNode = gloss.select(.32,fur.roughness)
+  useAdaptiveRoughEnvironment(fur)
+  return { fur, polished:fur, dispose() { deferTextureDispose(stone); palette.dispose() } }
 }
 
 // The study lays the channels out at 28 * atan2(a*(.43+.57*y),y+.106).
@@ -129,7 +131,7 @@ export function jewel(seed: number) {
 export function fanShell(tint: T.Color, mobile: boolean) {
   const ink = tint.clone().multiplyScalar(.19)
   const sizes = [mobile ? [8,16] : [10,32], [6,12], [4,8]]
-  return sizes.map(([steps,cols]) => {
+  return sizes.map(([steps,cols],level) => {
     const positions: number[] = [], colors: number[] = [], uvs: number[] = [], faces: number[] = []
     const p = new T.Vector3()
     const end = 4*steps+1
@@ -139,7 +141,7 @@ export function fanShell(tint: T.Color, mobile: boolean) {
       for (let i=0; i<cols; i++) {
         const flute = trace(tau*i/cols,p)
         const c = mix(ink,tint,.07+.94*smooth(p.y,.18,1)-.31*flute)
-        uvs.push((channel+4.5)/9-8, .025+.89*p.y)
+        uvs.push((channel+4.5)/9-8, (level ? 1 : -1)*(.025+.89*p.y))
         positions.push(p.x,p.y,p.z)
         colors.push(c.r,c.g,c.b)
         if (j === end) continue

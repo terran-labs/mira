@@ -237,7 +237,8 @@ export class Sculpt {
     this.material = glossy ? ctx.palette.polished : ctx.palette.fur
     this.gain = glossy ? 1 : 1.34
     this.batch = ctx.batch
-    this.glossy = glossy
+    // A palette with one material keeps the eye tint but shares the coat draw.
+    this.glossy = this.material !== ctx.palette.fur
     this.worn = ctx.batch?.worn ?? false
     if (!hold) return
     if (!ctx.batch) throw new Error(`${name} bends, and only a batch draws a part that bends`)

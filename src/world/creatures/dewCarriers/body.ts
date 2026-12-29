@@ -44,7 +44,7 @@ function fanEyes(ctx: Coat, frame: T.Group, head: T.Group) {
       {rings:13,nearRings:18,farRings:7,steps:1,fixedUp:[0,1,0]})
     glass.oval([.071,.042,s*.24],[.011,.012,.011],0xfff3e0,0,6,true)
   }
-  glass.finish(false, geometry => { geometry.attributes.uv.array.fill(plainUV) })
+  glass.finish(false, (geometry,level) => { geometry.attributes.uv.array.fill(level ? plainUV : -1) })
   return (amount: number) => { lids.scale.y = 1-.94*amount }
 }
 
@@ -178,7 +178,7 @@ export function fanBody(ctx: Coat, root: T.Group, seed: number) {
     [1.024,.591,.06,.006],[1.01,.602,.096,.003]],0x512024,{axis:[0,1,0],near:true,rings:5,steps:1})
   skin.finish()
   const blink = fanEyes(ctx,frame,head)
-  ctx.batch!.add(shell,true,fanShell(tint,ctx.mobile))
+  ctx.batch!.add(shell,false,fanShell(tint,ctx.mobile))
   return { root,frame,hips,ribs,neck,head,shell,arms,legs,blink,ears }
 }
 
