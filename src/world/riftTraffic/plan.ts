@@ -171,14 +171,23 @@ export function planTraffic(data: TerrainData, sea: number): TrafficPlan | undef
     if(wrapDistance(x,z,start!.x,start!.z,size)>96) return false
     return seats.some(p=>wrapDistance(x,z,p.x,p.z,size)<r)
   }
-  const clear=(x:number,z:number,r:number)=>!occupied(x,z,r+8)&&!blocked(x,z,r)
+  // Routes share a four metre sampling grid. Remember tested clearances
+  // when the second departure has to use a different exit.
+  const n=size/4
+  const cache=new Uint8Array(2*n*n)
+  function clear(x:number,z:number,r:number){
+    if((r!==9 && r!==12)||x%4||z%4)return !occupied(x,z,r+8)&&!blocked(x,z,r)
+    const k=(r===9?0:n*n)+(wrapCoord(x,size)+size/2)/4+n*((wrapCoord(z,size)+size/2)/4)
+    if(!cache[k])cache[k]=!occupied(x,z,r+8)&&!blocked(x,z,r)?1:2
+    return cache[k]===1
+  }
   // Leave room for simultaneous arrivals. The road passes the group
   // beyond its seats, never between two of them.
   const dx=-Math.sin(start.heading),dz=-Math.cos(start.heading)
-  for (const ahead of [56,72,40,-48,88,104,-72]) {
+  for (const ahead of [56,-56,88,128,-104,40,72,160,-144]) {
     const meet=canonical(offset(start,dx,dz,ahead,0),size)
     if (!clear(meet.x,meet.z,8)) continue
-    const route=routes(ground,meet,targets.town,targets.port,clear)
+    const route=routes(ground,meet,targets.town,targets.port,clear,ahead<0)
     if (!route) continue
     if(!grade(data,ground,route.points,(x,z)=>occupied(x,z,6)||blocked(x,z,1)))continue
     return {...targets,solar:canonical(route.solar,size),points:route.points,portStop:route.port,townStop:route.town,rocks}

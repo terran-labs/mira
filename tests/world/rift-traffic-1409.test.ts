@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { Lane, traffic } from '../../src/world/riftTraffic/motion'
 import { circuit } from '../../src/world/riftTraffic/tracks'
-import type { WorldPerson } from '../../src/world/people'
+import { PerspectiveCamera, Scene } from 'three/webgpu'
+import { createWorld, groups, GROUP_ALL, GROUP_VEHICLE, initPhysics, RAPIER, FIXED_DT } from '../../src/core/physics'
+import type { Game } from '../../src/core/Game'
+import { setWorldVehicles, type WorldPerson } from '../../src/world/people'
+import { setDayClock } from '../../src/world/sky/dayCycle'
+import { roomSeconds } from '../../src/core/clock'
+import { makeFleet } from '../../src/world/riftTraffic/fleet'
+import type { HeightSampler } from '../../src/world/terrain/sampler'
 
 const line=Array.from({length:201},(_,i)=>({x:i*5,z:0}))
 const path=circuit(line)
@@ -60,3 +67,37 @@ describe('Rift traffic',()=>{
     expect(lead.s-stop).toBeLessThan(11)
   })
 })
+
+it('keeps a solid queue clear of an overturned chassis and releases every body on exit',async()=>{
+  await initPhysics()
+  const world=createWorld(0)
+  const game={world,scene:new Scene(),camera:new PerspectiveCamera(),worldInView:true} as Game
+  const ground={data:{size:2048},heightAt:()=>0} as unknown as HeightSampler
+  let now=0
+  const car=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic()
+    .setTranslation(115,.55,3.6).setRotation({x:0,y:0,z:1,w:0}))
+  world.createCollider(RAPIER.ColliderDesc.cuboid(2.8,.5,1.1)
+    .setCollisionGroups(groups(GROUP_VEHICLE,GROUP_ALL)),car)
+  const original=car.translation()
+  setDayClock(()=>now)
+  setWorldVehicles(()=>[{id:1,...car.translation(),chassis:car,beam:1.1,long:2.8}])
+  try {
+    const fleet=await makeFleet(game,ground,lane.plan,()=>false)
+    expect(fleet).toBeDefined()
+    for(let i=0;i<1000;i++){
+      now+=FIXED_DT
+      fleet!.tick(FIXED_DT)
+      world.step()
+    }
+    expect(world.bodies.len()).toBe(13)
+    expect(car.translation()).toEqual(original)
+    expect(fleet!.sim.trucks[2].speed).toBe(0)
+    expect(fleet!.sim.trucks[1].speed).toBe(0)
+    fleet!.dispose()
+    expect(world.bodies.len()).toBe(1)
+  } finally {
+    setDayClock(roomSeconds)
+    setWorldVehicles(()=>[])
+    world.free()
+  }
+},15000)

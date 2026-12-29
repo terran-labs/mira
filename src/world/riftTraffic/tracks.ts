@@ -10,7 +10,7 @@ export const offset = (p: Point, dx: number, dz: number, forward: number, side: 
 /** Search the periodic grid in metres. The heap and tie breaks are shared
  * with bot navigation. Both halves depart the same point near the canyon. */
 export function routes(ground: HeightSampler, start: Point, town: Point, port: Point,
-  clear: (x: number, z: number, r: number) => boolean) {
+  clear: (x: number, z: number, r: number) => boolean, reverse: boolean) {
   const {size} = ground.data
   const heap = new NodeHeap()
   function path(to: Point, step: number, margin: number, used: Set<number>, uphill: number) {
@@ -37,8 +37,8 @@ export function routes(ground: HeightSampler, start: Point, town: Point, port: P
           points.push({ x:xAt(t),z:zAt(t) })
           // The two departures may fan out at the meeting point, but
           // cannot later cross or retrace one another through a pinch.
-          const exclusion=Math.ceil(14/step)
-          if (wrapDistance(xAt(t),zAt(t),start.x,start.z,size)>20) {
+          const exclusion=Math.floor(14/step)
+          if (wrapDistance(xAt(t),zAt(t),start.x,start.z,size)>10) {
             for(let v=-exclusion;v<=exclusion;v++)for(let u=-exclusion;u<=exclusion;u++)
               used.add(index(t%n+u, Math.floor(t/n)+v))
           }
@@ -59,24 +59,25 @@ export function routes(ground: HeightSampler, start: Point, town: Point, port: P
         if (!clear(x-i*step/2,z-j*step/2,margin)) continue
         cost[b]=next
         prev[b]=k
-        heap.push(b,next+Math.round(110*wrapDistance(x,z,to.x,to.z,size)))
+        heap.push(b,next+Math.round(165*wrapDistance(x,z,to.x,to.z,size)))
       }
     }
   }
-  for (const [step,margin,uphill] of [[8,14,.48],[8,10,.56],[8,10,.72],[4,8,.6]]) {
+  for (const [step,margin,uphill] of [[8,12,.53],[8,9,.76]]) {
     const used = new Set<number>()
-    const a = path(town,step,margin,used,uphill)
+    const a = path(reverse?port:town,step,margin,used,uphill)
     if (!a) continue
-    const b = path(port,step,margin,used,uphill)
+    const b = path(reverse?town:port,step,margin,used,uphill)
     if (!b) continue
     const line = a.reverse().concat(b.slice(1))
+    if(reverse)line.reverse()
     // Lift the path into a single image so bends at the seam stay local.
     for (let i=1;i<line.length;i++) {
       const p=line[i-1], q=line[i]
       q.x=p.x+wrapDelta(p.x,q.x,size)
       q.z=p.z+wrapDelta(p.z,q.z,size)
     }
-    const result=smooth(line, step===4 ? 10 : 3)
+    const result=smooth(line, 4)
     // A shortcut round a bend can clip the very rock that turned the
     // search. Move the centreline away before laying either wheel track.
     for (let pass=0; pass<3; pass++) {
