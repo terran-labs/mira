@@ -12,7 +12,7 @@ import { riparianTree, type RiparianKind } from './riparianTree'
 import { REDWOOD_SPECIES, redwoodTree, type RedwoodForm } from '../redwoods/redwoodTree'
 import { redwoodLog } from '../redwoods/redwoodLog'
 import { redwoodStump } from '../redwoods/redwoodStump'
-import { REDWOOD_STUMP } from '../forestKinds'
+import { REDWOOD_STUMP } from '../redwoods/dimensions'
 
 export interface ConiferVariantDef {
   form: ConiferForm | 'alder' | 'alderShrub' | 'krumMat' | RiparianKind | 'redwood' | 'redwoodLog' | 'redwoodStump'
