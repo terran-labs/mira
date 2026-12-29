@@ -27,16 +27,21 @@ function abutment(m: Metalwork, detail: Detail, s: number) {
   for (let i = 0; i < 5; i++) m.box('stone', [x, .85 - .13 * i - 1.6, 6.41 + .34 * i], [2.28, 3.2, .36])
   for (let i = 0; i < 6; i++) {
     const z = 2 - 5 * i
-    m.box('iron', [s * 5.18, 3.84, z], [.23, .67, 1.53])
-    m.box('ice', [s * 5.092, 3.84, z], [.13, .22, 1.19])
+    m.box('iron', [s * 5.14, 3.84, z], [.24, .67, 1.53])
+    m.box('ice', [s * 5.05, 3.84, z], [.1, .22, 1.19])
     m.box('iron', [s * 7.98, 5.96, z], [.46, .54, 3.57])
     m.box('warm', [s * 8.23, 5.96, z], [.09, .11, 2.96])
   }
   if (detail === 'near') {
     // Sheltered pockets of windblown soil bank up along the service wall.
-    for (const z of [-20, -10, .5]) {
-      m.plate('sand', [[7.81, -3], [10.14, -3], [9.49, -.25], [8.45, 1.12], [7.81, 1.32]]
-        .map(([u, y]) => [s * u, y]), z, 7.2, .11)
+    m.drift(s * 7.89, -20, 4.3, 1.6)
+    m.drift(s * 7.76, -10, 6.7, 1.94)
+    m.drift(s * 7.84, .7, 3.2, 1.42)
+    for (let i = 0; i < 6; i++) {
+      const z = 2 - 5 * i
+      m.box('rib', [s * 5.125, 2.1, z], [.21, 2.4, 3.62])
+      m.box('iron', [s * 5.08, 2.1, z], [.14, 2.2, 3.43])
+      m.box('warm', [s * 5.05, 1.33, z], [.1, .08, 2.9])
     }
     for (let i = 0; i < 10; i++) m.box('rib', [x, 1.19 + .29 * i, 6.33], [1.52, .05, .04])
     for (const z of [front, rear, -4, 4]) {
@@ -91,7 +96,8 @@ function frame(detail: Detail) {
   m.beam('iron', [-4, 84, rear], [10.5, 79, rear], .12)
   m.box('warm', [-4, 85.67, rear], [.56, .59, .56])
   m.box('ice', [10.55, 79, rear], [.52, .59, .52])
-  m.turn('iron', [[4.25, deck], [4.25, 8], [6.65, 8], [6.65, deck], [4.25, deck]], n)
+  const rim = [[4.25, deck], [4.25, 8], [6.65, 8], [6.65, deck], [4.25, deck]] as const
+  for (let i = 1; i < rim.length; i++) m.turn('iron', [[...rim[i - 1]], [...rim[i]]], n)
   if (!far) {
     m.turn('copper', [[6.69, 9.53], [6.69, 9.81]], n)
     for (let i = 0; i < 16; i++) {

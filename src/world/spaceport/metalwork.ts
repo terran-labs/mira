@@ -20,7 +20,8 @@ const paints = {
   iron: finish(0x463c39, .48, .48),
   frame: finish(0xaf5536, .46, .34),
   enamel: finish(0xeee9db, .4, .22),
-  sand: finish(0xad5d3b, .96, .01),
+  sand: finish(0x995134, .96, .01),
+  weld: finish(0xada199, .34, .78),
   stone: finish(0x998275, .85, .04),
   rib: finish(0x80503d, .51, .35),
   copper: finish(0xe07537, .39, .49),
@@ -79,6 +80,12 @@ export class Metalwork {
     g.dispose()
   }
 
+  drift(x: number, z: number, length: number, height: number) {
+    const mound = new T.SphereGeometry(1, 18, 9)
+    this.append(mound, 'sand', new T.Matrix4().makeScale(2.16, height, length).setPosition(x, -.55, z))
+    mound.dispose()
+  }
+
   wheel(x: number, y: number, z: number, segments: number) {
     const hub = new T.CylinderGeometry(1.18, 1.18, .84, segments)
     this.append(hub, 'iron', new T.Matrix4().makeRotationZ(Math.PI / 2).setPosition(x, y, z))
@@ -110,9 +117,14 @@ export class Metalwork {
       const [r, y] = profile[j]
       const [ra, ya] = profile[Math.max(0, j - 1)]
       const [rb, yb] = profile[Math.min(profile.length - 1, j + 1)]
+      // Use equal weights on the two tangents. A long straight barrel section
+      // must not flatten the normal of the narrow rolled shoulder next to it.
+      const before = Math.hypot(r - ra, y - ya) || 1, after = Math.hypot(rb - r, yb - y) || 1
+      const radial = (y - ya) / before + (yb - y) / after
+      const vertical = (ra - r) / before + (r - rb) / after
       for (let i = 0; i <= count; i++) {
         const angle = start + i / count * span, s = Math.sin(angle), c = Math.cos(angle)
-        this.vertex(p.set(x + r * s, y, z + r * c), n.set((yb - ya) * s, ra - rb, (yb - ya) * c).normalize(), paint)
+        this.vertex(p.set(x + r * s, y, z + r * c), n.set(radial * s, vertical, radial * c).normalize(), paint)
         if (!i || !j) continue
         const k = base + j * (count + 1) + i, a = k - count - 2
         if (profile[j - 1][0]) this.indices.push(a, a + 1, k)

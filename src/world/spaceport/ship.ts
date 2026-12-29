@@ -16,8 +16,11 @@ export function buildShip(detail: Detail) {
   if (!far) {
     for (let i = 1; i < 18; i++) {
       const y = 1 + 1.8 * i
-      barrel.push([4.5, y - .12], [4.513, y], [4.5, y + .12])
-      if (near) barrel.push([4.5, y + .72])
+      barrel.push([4.5, y - .075], [4.515, y], [4.5, y + .075])
+      if (near) {
+        barrel.push([4.5, y + .72])
+        m.turn('weld', [[4.518, y - .023], [4.518, y + .023]], n * 5 / 8, -edge, 2 * edge)
+      }
     }
   }
   m.turn('steel', [...barrel, ...nose], n * 5 / 8, -edge, 2 * edge)
@@ -71,6 +74,14 @@ export function buildShip(detail: Detail) {
     const a = i * tau / 6, r = i % 2 ? .74 : 1.29, d = i % 2 ? 1.25 : 2.86
     const x = Math.sin(a) * d, z = Math.cos(a) * d, lip = i % 2 ? .32 : 0
     const sides = far ? 8 : near ? 28 : 16
+    if (near) {
+      m.turn('satin', [[r + .028, lip], [r + .01, lip + .098]], sides, 0, tau, x, z)
+      for (let j = 1; j < 5; j++) {
+        const y = lip + (1.4 - lip) * j / 5
+        const rim = r * (1 - .38 * j / 5) + .016
+        m.turn('weld', [[rim, y], [rim, y + .04]], sides, 0, tau, x, z)
+      }
+    }
     m.turn('iron', [[r, lip], [r * .62, 1.4]], sides, 0, tau, x, z)
     m.turn('coal', [[0, 1.31], [r * .57, 1.31], [r * .92, lip], [r, lip]], sides, 0, tau, x, z)
   }
