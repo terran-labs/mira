@@ -237,5 +237,5 @@ describe('underwater meet links (#1259)', () => {
     const cyber = settle('cyber')
     expect(cyber.artificialWrites).toBe(0)
     expect(cyber.end.y).toBeGreaterThan(5) // buoyant sealed hull floats up toward y = 8 surface
-  }, 30_000)
+  })
 })

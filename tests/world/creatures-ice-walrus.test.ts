@@ -29,14 +29,19 @@ it('queues a distant herd’s skin just once and withdraws it when leaving Glaci
   let system: System | undefined
   const camera = new PerspectiveCamera()
   camera.position.x = 900
-  const game = { camera, add(s: System) { system = s }, warmHiddenMeshes() {}, remove() {} }
-  const ctx = { game, data: { layout: { spawns: [] } } } as unknown as Parameters<typeof walrusLife>[0]
+  const game = { camera, add(s: System) { system = s }, remove() {} }
+  const ctx = { game } as unknown as Parameters<typeof walrusLife>[0]
   const herd = walrusLife(ctx, new Group(), () => bank, true, [14, 46, 220], () => {}, () => {})
   let asked = 0, cancelled = 0
   try {
-    for (let i = 0; i < 2; i++) system?.queueLateShaders?.(meshes => {
+    const far = [...(system?.farGroups?.() ?? [])][0]
+    const skins = far.leave(() => () => {}).filter(m => m instanceof SkinnedMesh)
+    expect(skins).toHaveLength(1)
+    for (let i = 0; i < 2; i++) system?.queueLateShaders?.((meshes, _ready, reach) => {
       asked += meshes.length
-      expect(meshes[0]).toBeInstanceOf(SkinnedMesh)
+      expect(meshes[0]).toBe(skins[0])
+      expect(reach?.(new Vector3(), skins[0])).toBe(0)
+      expect(reach?.(camera.position, skins[0])).toBeGreaterThan(0)
       return () => { cancelled++ }
     })
     expect(asked).toBe(1)

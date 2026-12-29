@@ -8,7 +8,7 @@ import { freezeMatrix } from '../../staticMatrix'
 import { useRoughEnvironment } from '../../terrain/vegBlend'
 import { thinParts, thinRed } from '../thinParts'
 import type { FaunaBatch } from './batch'
-import { useAnimalLight } from './coatLight'
+import { useAnimalLight, useHeadlightsOnly } from './coatLight'
 import { grip, restOf, type Hold, type Shares } from './skin'
 
 export type Paint = (p: THREE.Vector3, top: number, side: number, along: number) => THREE.Color
@@ -159,7 +159,8 @@ function furPixels(): Uint8Array {
 // Hair follows each loft's longitudinal coordinate. Mipmaps average out individual
 // hairs at a distance, leaving the larger-scale coat pattern in the vertex colours.
 // `lit` asks for an animal's own light (coatLight.ts), and for the headlights to leave it as dark as it is painted: its
-// pupils, its nose and its mouth. The older animals do not ask, and are lit and drawn as they always were.
+// pupils, its nose and its mouth. The older animals do not ask, and are lit as they always were, but for the headlights
+// that are a pool on the ground (#1233): those light every animal, as painted.
 export function materials(mobile: boolean, lit = false) {
   const size = 256
   const map = new THREE.DataTexture(furPixels(), size, size)
@@ -179,7 +180,10 @@ export function materials(mobile: boolean, lit = false) {
     vertexColors: true, roughness: .23,
   }), mobile)
   fur.outputNode = polished.outputNode = animalOutput
-  if (lit) for (const material of [fur, polished]) useAnimalLight(lampsAsPainted(material))
+  for (const material of [fur, polished]) {
+    if (lit) useAnimalLight(lampsAsPainted(material))
+    else useHeadlightsOnly(material)
+  }
   return { fur, polished, dispose() { deferTextureDispose(map); fur.dispose(); polished.dispose() } }
 }
 

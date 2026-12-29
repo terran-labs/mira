@@ -132,7 +132,7 @@ async function atLake(seed: number) {
 }
 
 it.each(iceSeeds)(
-  'keeps solid bodies apart for a whole day on the ice of world %i', seed => { onIce(seed) }, 10_000)
+  'keeps solid bodies apart for a whole day on the ice of world %i', seed => { onIce(seed) })
 
 it.each(lakeSeeds)('keeps solid bodies apart for a whole day at the lake of world %i, including visits to parked cars',
-  seed => atLake(seed), 10_000)
+  seed => atLake(seed))

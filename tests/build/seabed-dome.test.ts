@@ -160,7 +160,7 @@ describe('inside the dome a vehicle is dry, and nothing moves it', () => {
     expect(hasWaterContact(v.body, h.terrain)).toBe(false)
     expect(cameraSubmersion(p, h.terrain as never)).toBe(0)
     h.world.free()
-  }, 30_000)
+  })
 })
 
 /** The moonpool route: the floor behind the ramp's top, the ramp down through the moonpool, out over the sea floor. */
@@ -249,7 +249,7 @@ describe('a vehicle driven into the glass backs off it under its own power', () 
     if (canLeaveAirPocket(canonicalVehicleKind(kind))) {
       expect(backed, `pressed at x ${pressed.toFixed(2)}`).toBeGreaterThan(1.5)
     }
-  }, 30_000)
+  })
 })
 
 describe('the dome\'s glass holds a body on the side it came from', () => {

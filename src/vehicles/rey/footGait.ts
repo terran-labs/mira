@@ -31,6 +31,7 @@ export class ReyGaitFoot {
   readonly facing = new Vector3(0, 0, -1)
   readonly takeoff = new Vector3()
   phase = 0
+  pitch = 0
   takeoffPhase: number | undefined
   takeoffDistance = 0
   takeoffRear = 0
@@ -72,6 +73,7 @@ export class ReyFootGait {
   readonly right = new ReyGaitFoot(1)
   readonly rootStep = new Vector3()
   phase = 0
+  runBlend = 0
   /** How many boots have come down since this gait was made (#883). Only ever counts up. */
   footfalls = 0
   /** Where the newest of those boots came down, which way it pointed and which boot it was (#887). */
@@ -101,6 +103,7 @@ export class ReyFootGait {
   get handingOffUphill(): boolean { return this.uphillSwing !== undefined }
 
   reset(): void {
+    this.left.pitch = this.right.pitch = 0
     this.ready = false
     this.rootStep.set(0, 0, 0)
     this.moving = false
@@ -158,6 +161,12 @@ export class ReyFootGait {
       foot.takeoffFront = span * 0.5
       foot.takeoffRear = span * (0.5 - phase / duty)
     }
+    // Roll around the heel, load the flat sole, then roll over the toe.
+    // At sprint speed the entire brief contact belongs to the ball of the foot.
+    const load = phase / duty
+    const roll = (1 - this.runBlend) * (1 - this.sideways) * Number(foot.sole.normal.y > .94)
+    foot.pitch = stance && foot.takeoffPhase === undefined
+      ? roll * (.16 * smooth(Math.max(0, 1 - load / .18)) - .32 * smooth(Math.max(0, (load - .76) / .24))) : 0
     if (stance && foot.planted) return
     const takeoff = foot.takeoffPhase
     const start = takeoff ?? duty
@@ -165,7 +174,15 @@ export class ReyFootGait {
     const u = supporting ? 0 : (phase - start) / (1 - start)
     const rear = takeoff === undefined ? -span * 0.5 : foot.takeoffRear
     const front = takeoff === undefined ? span * 0.5 : foot.takeoffFront
+    // Recover the heel under the seat before driving the knee through.
+    // The shin unfolds late so the foot is already sweeping back at contact.
+    const arc = Math.sin(Math.PI * u)
+    const run = this.runBlend * (1 - this.sideways) * Number(takeoff === undefined)
     const along = supporting ? foot.takeoffRear : rear + (front - rear) * smooth(u)
+      - run * .17 * Math.sin(2 * Math.PI * u) * arc
+    if (!supporting && takeoff === undefined) {
+      foot.pitch = roll * (-.32 + .48 * smooth(u)) - (.25 + .68 * run) * Math.sin(1.42 * Math.PI * u) * arc
+    }
     const hasSurface = this.sample(foot, root, rotation, along, probe)
     foot.sole.point.copy(this.terrain.point)
     if (landed) {
@@ -180,7 +197,7 @@ export class ReyFootGait {
     foot.planted = supporting && !foot.stance && hasSurface
     foot.stance = stance
     if (!foot.planted) {
-      const lift = supporting ? 0.035 : liftHeight * Math.sin(Math.PI * u)
+      const lift = supporting ? 0.035 : liftHeight * arc * (1 + run * .28 * Math.cos(Math.PI * u))
       foot.sole.point.y += lift
     }
     if (takeoff !== undefined) {
@@ -194,6 +211,7 @@ export class ReyFootGait {
   }
 
   private settle(foot: ReyGaitFoot, root: Vector3, rotation: Quaternion, dt: number, snap: boolean, probe?: ReyTerrainProbe): void {
+    foot.pitch *= Math.exp(-20 * dt)
     foot.stance = false
     foot.resetTakeoff()
     if (foot.planted) return
@@ -257,6 +275,7 @@ export class ReyFootGait {
     const reach = Math.min(1, travel * UPHILL_SWING_REACH / Math.max(0.001, Math.hypot(dx, dz)))
     if (!this.sampleAt(from.x + dx * reach, from.z + dz * reach, root.y, probe)) return false
 
+    swing.pitch = support.pitch = 0
     this.uphillSwing = swing
     this.uphillLanding.copy(this.terrain.point)
     this.uphillDirection.copy(this.direction)
@@ -421,6 +440,8 @@ export class ReyFootGait {
     }
     this.hadTerrainProbe = probe !== undefined
 
+    const effort = smooth(Math.max(0, Math.min(1, (speed - 1.65) / 4.6)))
+    this.runBlend += (effort - this.runBlend) * (reseat ? 1 : 1 - Math.exp(-10 * dt))
     if (speed < 0.22 && travel <= dt * 0.22) {
       this.moving = false
       this.uphillSwing = undefined
@@ -430,12 +451,15 @@ export class ReyFootGait {
       return
     }
     const run = Math.min(1, speed / Math.max(1, reyWalkSpeed.value))
-    const maxCadence = 5.8 - run * 1.5
+    // A pair of half-metre steps used to repeat over three times a second
+    // at a jog. Lengthen the airborne part instead of speeding up the feet.
+    const climbing = this.climbGrade(this.leadingPlant()) > .25
+    const maxCadence = climbing ? 5.8 - run * 1.5 : 1.68 + Math.min(2.64, .30 * speed + .62 * this.runBlend)
     const cycleLength = 2 * Math.max(reyGaitStep.value, speed / maxCadence)
     this.sideways = Math.min(1, Math.abs(this.forward.x * this.direction.z - this.forward.z * this.direction.x))
     const span = Math.min(SUPPORT_TRAVEL - this.sideways * 0.08, cycleLength * 0.54)
     const duty = span / cycleLength
-    const lift = reyGaitLift.value * (0.7 + 0.75 * run)
+    const lift = reyGaitLift.value * (climbing ? .7 + .75 * run : .84 + .50 * run + 1.6 * this.runBlend)
     const slowWalk = speed <= reyWalkSpeed.value * 0.55
     if (this.uphillSwing) {
       if (this.uphillDirection.dot(this.direction) < 0 && (this.left.planted || this.right.planted)) {
