@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import { breathe, runBreathing, type SliceStep } from '../../core/sliced'
 import { loadMeshoptGlb } from '../skins/meshoptGlb'
 import { omegaAssetNode } from './omegaGlb'
 
@@ -40,11 +41,13 @@ function bakeGeometry(source: T.Mesh) {
   return geometry.applyMatrix4(source.matrixWorld)
 }
 
-function sculptGroups(scene: T.Group): Sculpt {
+/** Sorted by where each mesh belongs, with a pause after every mesh (#866). */
+function* sculptGroups(scene: T.Group): Generator<SliceStep, Sculpt> {
   const sculpt = Object.fromEntries(groups.map(group => [group, new T.Group()])) as Sculpt
   scene.updateWorldMatrix(true, true)
-  scene.traverse(node => {
-    if (!(node instanceof T.Mesh)) return
+  const meshes: T.Mesh[] = []
+  scene.traverse(node => { if (node instanceof T.Mesh) meshes.push(node) })
+  for (const node of meshes) {
     // gltfpack can put the quantized mesh below its preserved named node.
     let named: T.Object3D | null = node
     let key = omegaAssetNode(named.name)
@@ -61,14 +64,15 @@ function sculptGroups(scene: T.Group): Sculpt {
     const mesh = new T.Mesh(bakeGeometry(node), material)
     mesh.name = named.name
     sculpt[key.group as keyof Sculpt].add(mesh)
-  })
+    yield
+  }
   return sculpt
 }
 
 function loadSource(url: string): Promise<Sculpt> {
   let pending = sources.get(url)
   if (!pending) {
-    pending = loadMeshoptGlb(url).then(({ scene }) => sculptGroups(scene)).catch(err => {
+    pending = loadMeshoptGlb(url).then(({ scene }) => runBreathing(sculptGroups(scene))).catch(err => {
       sources.delete(url)
       throw err
     })
@@ -80,6 +84,7 @@ function loadSource(url: string): Promise<Sculpt> {
 /** Keep decoded sources immutable. Each build owns the nodes it installs in the stock mount. */
 export async function loadOmegaAsset(baseUrl: string, variantUrl: string): Promise<Sculpt> {
   const [base, variant] = await Promise.all([loadSource(baseUrl), loadSource(variantUrl)])
+  await breathe()
   const sculpt = Object.fromEntries(groups.map(group => {
     const node = new T.Group()
     node.add(...[...base[group].children, ...variant[group].children].map(part => part.clone()))
