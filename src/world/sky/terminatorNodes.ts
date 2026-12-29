@@ -26,6 +26,7 @@ import { caveInside, caveMinimumRadiance, caveSkySample, keyIsSkyU } from '../te
 import { CAVE_FOG_FAR, CAVE_FOG_NEAR, CAVE_MIN_EDGE, CAVE_SUN_FULL, CAVE_SUN_GONE } from '../terrain/caves/skyAccessParams'
 import { dimGainHere, dimMinimumLight, followsDimLight } from './dimLightNodes'
 import { isSelfLit } from './selfLit'
+import { resolvedQualityProfile } from '../../core/quality'
 
 type N = any // TSL node
 
@@ -523,8 +524,10 @@ class TerminatorSunLightNode extends DirectionalLightNode {
       const out = vec3(plain).toVar()
       If(terminatorOn, () => { out.assign(lightFromSoftNear(terms.z, terms.y)) })
       // The night's starlight key is sky light: caves darken it with depth (#715). The sun keeps its shadows,
-      // and where this surface takes none, the distance to an opening stands in for them (caveSunShare, #1028).
-      const sun = shadowed ? float(1) : smoothstep(float(CAVE_SUN_GONE), float(CAVE_SUN_FULL), access)
+      // and where the rock throws none on this surface, the distance to an opening stands in for them (caveSunShare,
+      // #1028): a surface that takes no shadows, and on phones every surface, because cave rock casts none there
+      // (Caverns.ts). A car deep in a phone's cave stood in the noon sun (#1551).
+      const sun = shadowed && resolvedQualityProfile() !== 'mobile' ? float(1) : smoothstep(float(CAVE_SUN_GONE), float(CAVE_SUN_FULL), access)
       return out.mul(mix(sun, access, keyIsSkyU))
     })()
     const dirVar = direction.toVar()
