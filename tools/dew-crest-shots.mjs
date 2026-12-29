@@ -1,10 +1,11 @@
-/** Fan in the Desert (#1101), crest and resting circle composition.
- * Run with Nexus add capture and its dev server. Only the camera and blocking
+/** Fan in the Desert (#1101), the mounted family seen through the game camera.
+ * Run with Nexus add capture and its dev server. Only the camera, clock and visiting vehicle
  * are staged here. Geometry, lighting, skinning and IK are the game's. */
 import { chromium } from 'playwright-core'
 import { writeFile } from 'node:fs/promises'
 
 const { NEXUS_URL: base, NEXUS_OUT: out } = process.env
+const mode = process.argv[3] ?? 'walk'
 const phone = process.argv[2] !== 'desktop'
 const browser = await chromium.launch({channel:'chrome',headless:true,
   args:['--enable-unsafe-webgpu','--use-angle=metal','--ignore-gpu-blocklist']})
@@ -21,89 +22,116 @@ try {
   await page.goto(base+'?world=desert.8021&autoplay=1&vehicle=buggy&gfx=4&daydream=0&room=fan'+Date.now().toString(36),
     {waitUntil:'commit',timeout:120000})
   await page.waitForFunction(() => window.mira?.shell.playing && !window.mira.shell.transitioning,null,{timeout:240000})
-  const setup = await page.evaluate(async phone => {
+  const setup = await page.evaluate(async ([phone,mode]) => {
     const s = window.mira, { game, terrain, params } = s
-    const { createFans, selectFanDetail } = await import('/src/world/creatures/dewCarriers/index.ts')
-    const { poseFan } = await import('/src/world/creatures/dewCarriers/motion.ts')
     const { resolvedQualityProfile } = await import('/src/core/quality.ts')
+    const { across,FOOT } = await import('/src/world/creatures/dewCarriers/dune.ts')
+    const { daylightWindow } = await import('/src/world/sky/skyMath.ts')
+    const { currentDeclination,effectiveDayLength } = await import('/src/world/sky/dayCycle.ts')
+    const { sunTilt } = await import('/src/world/sky/skyParams.ts')
     const profile = resolvedQualityProfile()
     if (profile !== (phone ? 'mobile' : 'desktop')) throw Error('Unexpected profile '+profile)
     game.quality.setAuto(false)
     params.set('sun.dayLength',0)
     params.set('sun.spatialScale',0)
-
     params.set('bots.keepCount',true)
     params.set('bots.count',0)
+    params.set('hud.mapNorthUp',true)
     game.input.external.brakes = true
     const V = game.camera.position.constructor
     const ground = (x,z) => terrain.heightAt(x,z)
-    const { drain } = await import('/src/core/sliced.ts')
-    const { dunes,across,FOOT,COUNT } = await import('/src/world/creatures/dewCarriers/dune.ts')
-    const { procession } = await import('/src/world/creatures/dewCarriers/trail.ts')
-    const { FAN_SCALE } = await import('/src/world/creatures/dewCarriers/body.ts')
-    const { daylightWindow } = await import('/src/world/sky/skyMath.ts')
-    const { currentDeclination } = await import('/src/world/sky/dayCycle.ts')
-    const { sunTilt } = await import('/src/world/sky/skyParams.ts')
-    const { data,sampler }=terrain
-    const sites=drain(dunes({data,sampler,clear:terrain.faunaMade,liquidHeightAt:(x,z)=>terrain.liquidHeightAt(x,z)}))
-    if(!sites.length) throw Error('No crest on '+data.seed)
-    const site=sites[0], tracks=procession(site,data.seed)
-    const group=createFans(game.scene,ground,phone,data.seed,COUNT)
-    group.top.traverse(mesh=>{
-      if(!mesh.isSkinnedMesh) return
-      const m=mesh.material
-      m.colorNode=null
-      m.vertexColors=false
-      m.map=null
-      m.roughness=.67
-      m.color.setHex(0xc8c6c2)
-      m.needsUpdate=true
-    })
+    const family=terrain.fauna.living.find(f=>f.family.id==='dew-carriers')?.member
+    const home=family?.round()
+    if(!home) throw Error('Missing family on '+terrain.data.seed+' '+terrain.fauna.ids)
+    const [[x,z],,[bx,bz]]=home
+    const site={x,z,dx:(bx-x)/FOOT,dz:(bz-z)/FOOT}
+    const top=game.scene.getObjectByName('Desert dew carriers')
+    const fans=top.children.filter(n=>/^Fan \d+$/.test(n.name))
+    const meshes=top.children.filter(n=>n.isSkinnedMesh)
     const rise=daylightWindow(sunTilt.value,currentDeclination()).sunrise
+    const day=effectiveDayLength(-1)
     const canvas=game.renderer.domElement ?? document.querySelector('canvas')
-    const hide=()=>{ for(const el of document.body.children) if(!el.contains(canvas)) el.style.visibility='hidden' }
-    window.fanTake = ([name,day,u,v,up,fov]) => {
-      hide()
-      params.set('sun.timeOfDay',day ? 10.5 : rise-.19)
-      const station=across(site,u,v), aim=across(site,0,day?FOOT:0)
+    const chrome=[...document.body.children].filter(el=>!el.contains(canvas))
+    const hide=hidden=>{ for(const el of chrome) el.style.visibility=hidden?'hidden':'' }
+    function park(u,v) {
+      const pos=across(site,u,v)
+      s.player.teleport(new V(pos.x,ground(pos.x,pos.z)+1,pos.z),Math.atan2(site.dx,site.dz))
+    }
+    if(mode==='map') {
+      park(-terrain.data.size*.17,0)
+      const map=s.shell.minimap
+      const key=document.createElement('canvas')
+      key.width=700;key.height=104
+      key.style.cssText='position:fixed;left:12px;bottom:8px;width:350px;height:52px;z-index:200000;background:#17212bed;border-radius:12px;pointer-events:none'
+      const ctx=key.getContext('2d')
+      ctx.scale(2,2)
+      ctx.textAlign='center'
+      ctx.font='11px system-ui'
+      for(const [i,kind] of ['yeti','chime','dew-carriers','waft','flamingos'].entries()) {
+        const x=i*70+35
+        map.drawWildlife(ctx,kind,{x,y:17},map.width/320*map.markScale,1)
+        ctx.fillStyle='#fff'
+        ctx.fillText(['Yeti','Chime','Dew','Waft','Flamingos'][i],x,41)
+      }
+      document.body.appendChild(key)
+      window.fanKey=key
+    }
+    window.fanTake = ([name,t,u,v,up,fov,au=0,av=0]) => {
+      hide(mode!=='map')
+      params.set('sun.timeOfDay', (rise+24+t*24/day)%24)
+      const station=across(site,u,v), aim=across(site,au,av)
       const eye=new V(station.x,ground(station.x,station.z)+up,station.z)
       const target=new V(aim.x,ground(aim.x,aim.z)+.28,aim.z)
-      for(const [i,fan] of group.fans.entries()) {
-        const track=tracks[i]
-        fan.frame.scale.setScalar(FAN_SCALE*track.scale)
-        const path=(_time,p)=>track.place(day?track.rest:track.crest,+!day,+day,p)
-        poseFan(fan,ground,path,23,track.phase,day?0:1,.18*Math.sin(i))
-        selectFanDetail(fan,eye.distanceTo(fan.root.position),fov)
-      }
-      group.batch.sync()
       const dir=target.clone().sub(eye).normalize()
       s.camera.holdPose({x:eye.x,y:eye.y,z:eye.z,yaw:Math.atan2(-dir.x,-dir.z),pitch:Math.asin(dir.y),fov})
-      return { name,eye:eye.toArray(),target:target.toArray(),locations:group.fans.map(f=>f.root.position.toArray()) }
+      if(name==='parked') park(3.2,8)
+      if(name==='search') {
+        window.fanKey.remove()
+        s.shell.showPanels()
+        const input=document.querySelector('.rail-command .wi-search')
+        input.value='dew carriers'
+        input.dispatchEvent(new Event('input',{bubbles:true}))
+      }
+      return {name,t,eye:eye.toArray(),target:target.toArray()}
     }
-    window.fanClear = () => { group.dispose() }
-    return {profile,sites,seed:data.seed,rise,triangles:group.batch.triangles}
-  },phone)
+    window.fanSeen=()=>{
+      const c=game.camera, drawing=meshes.filter(m=>m.visible)
+      const found=s.shell.guide.find('dew carriers').find(f=>f.live==='dew-carriers')
+      return {actual:c.position.toArray(), fov:c.fov, level:game.quality.governor.level,
+        draws:drawing.length,triangles:drawing.reduce((a,m)=>a+m.geometry.index.count/3,0),
+        actors:fans.map(f=>[...f.position.toArray(),f.userData.level,+f.visible]),
+        guide:found && [found.name,found.activity?.(),found.x,found.z]}
+    }
+    return {profile,site,seed:terrain.data.seed,rise,day,count:fans.length}
+  },[phone,mode])
   console.log(setup)
-  const takes = [
-    ['crest',false,-.4,12,1.12,22],
-    ['approach',false,-1,18,1.8,43],
-    ['crest-low',false,1.3,8.4,.62,28],
-    ['circle',true,-5.6,16,1.52,23],
+  const takes = mode==='map' ? [
+    ['map',-6,-1,11,1,26],
+    ['search',setup.day*.25,-5.5,16,1.5,24,0,14],
+  ] : [
+    ['approach',-6,-1,18,1.6,43],
+    ['crest',-6,-.4,12,1.12,22],
+    ['first',1,-.4,12,1.12,22],
+    ['sparkle',11,-.4,12,1.12,22],
+    ['near',12,-1.2,3,.55,17],
+    ['turn',21.5,-.4,12,1.12,22],
+    ['file',43,-6,7,1.6,24,4,4],
+    ['slope',57,-5,7,1.5,27,3.3,8],
+    ['circle',setup.day*.25,-5.6,16,1.52,23,0,14],
+    ['night',-setup.day*.19,-5.6,16,1.52,23,0,14],
+    ['climb',-46,-6,7,1.6,24,4,4],
+    ['parked',57,-6,6,2.4,28,3.3,8],
   ]
   for (const take of takes) {
     const frame=await page.evaluate(t=>window.fanTake(t),take)
     const tick=await page.evaluate(()=>window.mira.game.tick)
-    await page.waitForFunction(n=>window.mira.game.tick>=n,tick+(report.length?125:260),{timeout:120000})
-    const pose=await page.evaluate(()=>{
-      const c=window.mira.game.camera
-      return {actual:c.position.toArray(),fov:c.fov,level:window.mira.game.quality.governor.level}
-    })
+    await page.waitForFunction(n=>window.mira.game.tick>=n,tick+(report.length?140:265),{timeout:120000})
+    const pose=await page.evaluate(()=>window.fanSeen())
     const name=(phone?'phone-':'desktop-')+take[0]
     await page.screenshot({path:out+'/'+name+'.png'})
     report.push({...frame,...pose})
-    console.log(name,pose)
+    console.log(name,pose.triangles,pose.guide)
   }
-  await page.evaluate(()=>window.fanClear())
   await writeFile(out+'/frames.json',JSON.stringify({setup,report,errors},null,2))
-  if (errors.length) throw Error(errors.join('\n'))
+  if (errors.length || report.some(p=>!p.draws || !p.guide)) throw Error('Missing family, Search result or browser error '+errors.join('\n'))
 } finally { await browser.close() }

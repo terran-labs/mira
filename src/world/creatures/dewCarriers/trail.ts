@@ -7,6 +7,10 @@ const gap = 1.14, bend = 1.45, ring = 1.48
 const start = gap*(COUNT-1)/2+.28
 const turn = start + bend*PI/2, length = FOOT-bend, foot = turn+length
 
+export function crossing(down: number) {
+  return start+bend-(start+bend-ring)*smooth(down,bend,FOOT)
+}
+
 /** One track, measured from the centre of the crest. It curls round
  * the last carrier, runs downhill and ends in a loose, open circle.
  * The leader walks furthest round it. On the return the last leads. */
@@ -24,7 +28,7 @@ export function procession(site: Dune, seed: number) {
     } else if (distance>=turn) {
       const f = (distance-turn)/length
       const span = start+bend-ring
-      u = start+bend - span*smooth(f,0,1)
+      u = crossing(distance-turn+bend)
       v = bend+distance-turn
       angle = Math.atan(-span*6*f*(1-f)/length)
     } else if (distance>start) {
@@ -39,7 +43,7 @@ export function procession(site: Dune, seed: number) {
   }
   return Array.from({ length:COUNT },(_,i) => {
     const crest = gap*((COUNT-1)/2-i)+(random()-.5)*.17
-    const rest = foot+ring*(.16+.87*(COUNT-1-i)+(random()-.5)*.12)
+    const rest = foot+ring*(.12+.78*(COUNT-1-i)+(random()-.5)*.12)
     const face = .7+random()*.54
     const phase = random(), scale = .88+.21*random()
     return { crest,rest,phase,scale,

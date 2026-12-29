@@ -120,7 +120,7 @@ export function shellContact(side: number, offset = 0, down = 0) {
   return p
 }
 
-const jewels = [0x993af0, 0x00c59e, 0xe61f58, 0x358dff, 0xe29121, 0x60c749]
+const jewels = [0x993af0, 0x00c59e, 0xe61f58, 0x358dff, 0xe29121, 0x60c749, 0x08bfd9]
 
 export function jewel(seed: number) {
   return color(jewels[seed % jewels.length]).offsetHSL(((seed >>> 8) % 101 - 50) * .0006,0,0)

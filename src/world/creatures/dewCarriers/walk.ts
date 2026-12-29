@@ -5,7 +5,7 @@ import type { Morning } from './day'
 import { FOOT, type Dune } from './dune'
 import { NOTICE } from './guide'
 import type { Trace } from './motion'
-import { procession } from './trail'
+import { crossing, procession } from './trail'
 
 const speed = .33
 const { abs,cos,sin,hypot,min,max,PI } = Math
@@ -70,19 +70,20 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
             nx = cross ? dx : -dz
             nz = cross ? dz : dx
           }
-          const across = nx*x+nz*z
-          const room = radius+.48-abs(across)
-          if (room<=0) continue
           const ahead = abs((x+lead*vx)*nz-(z+lead*vz)*nx)
           const ease = 1-smooth(ahead,radius,radius+6)
-          let side = across>0 ? -1 : 1
+          let across = nx*x+nz*z, margin = .48
           if (pace<=.6) {
+            // Move the resting circle as a whole. Pushing each member
+            // to the nearest edge of a car would stack them there.
             const u = wrapDelta(site.x,car.x,size), v = wrapDelta(site.z,car.z,size)
             const down = u*dx+v*dz
-            const centre = down<2.4 ? 0 : (5.15-3.67*smooth(down,1.45,FOOT))*(1-smooth(down,FOOT-2,FOOT))
-            side = u*nx+v*nz>centre ? -1 : 1
+            const circle = smooth(down,FOOT-6,FOOT-2)
+            const centre = down<2.4 ? 0 : crossing(down)*(1-circle)
+            across = u*nx+v*nz-centre
+            margin += 1.48*circle
           }
-          const shift = (radius+.48+side*across)*ease*side
+          const shift = max(0,radius+margin-abs(across))*ease*(across>0 ? -1 : 1)
           sx += nx*shift
           sz += nz*shift
         }
