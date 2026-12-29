@@ -1,12 +1,14 @@
-import { Tissue, v, voice, type Floor } from './tidalShapes'
+import { CatmullRomCurve3, type Vector3 } from 'three/webgpu'
+import { type Tissue, v, voice, type Floor, type Surface } from './tidalShapes'
+import { bank, basin, type Section } from './tidalTravertine'
 
-const { sin, cos, PI } = Math
+const { sin, cos, PI, max, min } = Math
 
 /** Depth of a short runnel is measured from the same terrain the buggy
  * drives on. Work back from the tide so no lip pours uphill. */
 export function springCourse(ground: Floor, sea: number) {
   const path = [[7,-9,1.65],[7.5,-7,1.12],[8,-4,.63],[8.5,0,.18],[8,3,.12],[6.5,6,.07],[4,9,-.22],[2,12,sea]]
-  const points = path.map(([x,z,min])=>v(x,Math.max(min,ground(x,z)+.077),z))
+  const points = path.map(([x,z,height],i)=>v(x,i===path.length-1 ? sea : max(height,ground(x,z)+.077),z))
   // Reserve headroom over both banks as well as the centre of the sheet.
   // Coarse heightfield diagonals can put the highest point between pools.
   for (let i=points.length-1;i>0;i--) {
@@ -30,59 +32,150 @@ export function springCourse(ground: Floor, sea: number) {
   return points
 }
 
-export function* spring(out: Tissue, glass: Tissue, ground: Floor, sea: number) {
-  const path = springCourse(ground,sea)
-  for (const [i,p] of path.entries()) {
-    if (i<3) {
-      // A travertine basin, its rolled rim lowest at the downstream lip.
-      const h = p.y-ground(p.x,p.z)+.28
-      out.rings(out.sample(40,20),7,(j,a) => {
-        const spill = Math.max(0,sin(a+.18))**8
-        const w = (1+.051*cos(3*a+i)+.026*sin(7*a))*[.95,1.09,1,.92,.8,.68,.002][j]
-        const rise = [-h,-.18,.042,.094,.063,-.11,-.17][j]-.18*spill
-        out.vertex(v(p.x+1.34*w*cos(a),p.y+rise,p.z+1.23*w*sin(a)),
-          j<2 ? 0x807560 : j===3 ? 0xf5d995 : 0x9aa572,j===4 ? .38 : .10,voice.moss)
-      })
-      glass.rings(out.sample(40,20),6,(j,a) => {
-        const d = [1,.9,.75,.56,.4,.001][j]
-        glass.vertex(v(p.x+1.31*d*cos(a),p.y-(j===0?.12:0),p.z+1.18*d*sin(a)),
-          j===2 ? 0x62f7ef : 0x197e94,j===2 ? .65 : .11,voice.water,0,.68)
-      })
+/** One skin per reach. The broad, nearly flat top rounds into a narrow
+ * underside. Shared ribs carry the normals through every bend. */
+function sheet(glass: Tissue, rows: Section[], sea: number, falling: boolean) {
+  glass.rings(2*glass.sample(7,4),rows.length,(j,a)=>{
+    const {p,across,width} = rows[j]
+    const q = p.clone().addScaledVector(across,-width*cos(a))
+    const depth = falling ? .037 : .09
+    const ripple = .006*sin(q.z*4+q.x*13)+.005*cos(q.x*8-q.y*9)
+    q.y = max(sea+.009,q.y+depth*(sin(a)-1)+ripple)
+    const edge = cos(a)**4
+    const tint = falling ? 0x83ebec : 0x2bb9bd
+    const alpha = falling ? min(1,j*.5) : min(1,j*.5,(rows.length-1-j)*.34)
+    glass.vertex(q,tint,.19+.16*edge+.055*sin(q.z*2.7+q.x*5),voice.water,0,.7*alpha)
+  })
+}
+
+// Broken curls of aerated water spread away from the foot of each fall.
+function foam(glass: Tissue, p: Vector3, sea: number) {
+  const n = glass.sample(6,4)
+  for (let k=0;k<glass.sample(5,3);k++) {
+    const path = []
+    const a = k*2.4+p.z, r = .12+.073*k
+    for (let j=0;j<=n;j++) {
+      const u=j/n, angle=a+u*(1.6+.65*cos(k))
+      path.push(v(p.x+1.19*r*cos(angle),max(sea+.08,p.y+.019+.022*sin(5*u+k)),p.z+.78*r*sin(angle)))
     }
-    const prev = path[i-1]
-    if (!prev) continue
-    // Neighbouring segments share one cross section at each bend.
-    const first=path[i].clone().sub(path[Math.max(i-2,0)]).setY(0).normalize()
-    const last=path[Math.min(i+1,path.length-1)].clone().sub(prev).setY(0).normalize()
-    const axis=first.clone()
-    const width = i<4 ? .41 : .54
-    const n = out.sample(15,8)
-    // The upper pools hold flat water, then a thin sheet turns over the rim.
-    // Below them follow the run of the rock to the ocean.
-    glass.rings(out.sample(18,10),n+1,(j,a) => {
-      const u=j/n, fall=i<4 ? Math.max(0,(u-.34)/.66)**2 : u
-      const q = prev.clone().lerp(p,u)
-      axis.lerpVectors(first,last,u).normalize()
-      const w = (i===4 ? .41+u*.13 : width)*cos(a)*(1+.08*sin(2*PI*u))
-      // The translucent sheet ends at the tide. Below this line only the
-      // opaque ribbons continue, seen through the real refracting surface.
-      q.y = Math.max(sea+.008,prev.y+(p.y-prev.y)*fall + .042*sin(a)-.043)
-      const glint = (.5+.5*cos(22*w+sin(q.z*5)+i))**5
-      glass.vertex(q.add(v(-axis.z*w,0,axis.x*w)),0x38d5dc,.14+.78*glint,voice.water,0,.61)
-    })
-    if (i<4) for (let k=0;k<15;k++) {
-      const d=(k/14-.5)*.88
-      out.pearl(v(p.x+d,p.y,p.z-.06*cos(k*9)),.03+.022*sin(k*5),0xb7fff9,.52,voice.water)
+    glass.stem(path,.032-.002*k,0x85e5dd,0xe5fff5,.92,voice.water,.048,.86)
+  }
+}
+
+/** Flow out over the notch before gravity takes over. The source sheet
+ * starts inside the wall. Its separate little jets meet the same pool. */
+function* waterfall(glass: Tissue, start: Vector3, end: Vector3, lip: number, sea: number) {
+  const across = v(end.z-start.z,0,start.x-end.x)
+  const distance = across.length()
+  across.normalize()
+  const rows: Section[] = []
+  const n = glass.sample(12,8)
+  const at = (u: number)=>{
+    const q = start.clone().lerp(end,u)
+    const t = max(0,(distance*u-lip)/max(.01,distance-lip))
+    q.y = start.y+(end.y-start.y-.065)*t*t
+    return q
+  }
+  for (let j=0;j<=n;j++) {
+    const u = j/n
+    const width = (lip ? .38 : .32)*(1-.28*sin(u*PI)+.07*sin(u*8+start.z))
+    rows.push({p:at(u),across,width})
+  }
+  sheet(glass,rows,sea,true)
+  yield
+  for (let k=0;k<glass.sample(3,2);k++) {
+    const path = []
+    const fringe = k<2
+    const offset = fringe ? (k ? 1.22 : -1.38) : .77*sin(k*4)
+    for (let j=0;j<=n;j++) {
+      const u = j/n
+      const {p,width} = rows[j]
+      const q = p.clone().addScaledVector(across,width*offset+.021*sin(k+u*7))
+      q.y = max(sea+.055,p.y+(fringe ? .036 : .012)*sin(PI*u))
+      path.push(q)
     }
+    glass.stem(path,fringe ? .039 : .014,0x73dedc,0xe0fff5,.76,voice.water,.021,.79,.58)
+  }
+  foam(glass,end,sea)
+  yield
+}
+
+function* runnel(out: Tissue, glass: Tissue, ground: Floor, sea: number, path: Vector3[]) {
+  const curve = new CatmullRomCurve3(path)
+  const n = out.sample(48,24)
+  const rows: Section[] = []
+  for (let j=0;j<=n;j++) {
+    const u=j/n, f=u*(path.length-1), i=min(path.length-2,Math.floor(f)), t=f-i
+    const p=curve.getPoint(u)
+    // Keep the grade monotone even on the last steep descent into the sea.
+    p.y=path[i].y+(path[i+1].y-path[i].y)*t*t*(3-2*t)
+    const axis=curve.getTangent(u)
+    const across=v(axis.z,0,-axis.x).normalize()
+    const width=.55+.094*sin(p.z*1.5)+.038*cos(3.1*p.z)+.19*max(0,p.z-9)
+    rows.push({p,across,width:width*min(1,.54+j*.25)})
+  }
+  sheet(glass,rows,sea,false)
+  yield
+  for (const side of [-1,1]) {
+    bank(out,ground,rows,side)
     yield
   }
+  // Short threads wander across the same cross sections as the current.
+  for (let k=0;k<glass.sample(10,4);k++) {
+    const start = Math.floor((k*.618%1)*(n-9))
+    const thread = []
+    for (let j=start;j<=start+glass.sample(7,5);j++) {
+      const {p,across,width} = rows[j]
+      const d = .61*sin(k*9)+.15*sin(2*p.z+k)
+      const q = p.clone().addScaledVector(across,d*width)
+      q.y = max(sea+.035,p.y+.014-.046*d*d)
+      thread.push(q)
+    }
+    glass.stem(thread,.009+.004*cos(4*k),0x55deda,0xa3f7ec,.67,voice.water,.025,.67)
+  }
+  yield
+}
+
+export function* spring(out: Tissue, glass: Tissue, ground: Floor, sea: number, source?: Surface) {
+  const path = springCourse(ground,sea)
+  const head = path[0]
+  if (source && source.point.y>head.y && source.point.z<head.z) {
+    const start = source.point.clone().addScaledVector(source.normal,-.23)
+    yield* waterfall(glass,start,head,0,sea)
+  } else {
+    // With no wall hit, let a small upwelling break the top pool instead.
+    for (let k=0;k<glass.sample(5,3);k++) {
+      const jet = [v(head.x,max(sea+.1,ground(head.x,head.z)-.05),head.z)]
+      for (let j=0;j<=6;j++) {
+        const u=j/6
+        jet.push(v(head.x+.31*u*cos(2.4*k),head.y+(.68+.2*sin(k))*u*(1-u),head.z+.31*u*sin(2.4*k)))
+      }
+      glass.stem(jet,.058,0x379d98,0xc1fff0,.61,voice.water,.023,.78,.42)
+    }
+    foam(glass,head,sea)
+    yield
+  }
+  const tail = path.slice(3)
+  for (let i=0;i<3;i++) {
+    const p = path[i], next = path[i+1]
+    const axis = next.clone().sub(p).setY(0).normalize()
+    const reach = [1.02,1.36,1.52][i]
+    yield* basin(out,glass,ground,p,axis,i,reach)
+    const start = p.clone().addScaledVector(axis,reach*.68)
+    const end = next.clone().addScaledVector(axis,i===2 ? -1.43 : -.17)
+    if (i===2) tail.unshift(end.clone().addScaledVector(axis,-.4))
+    yield* waterfall(glass,start,end,reach*.32,sea)
+  }
+  yield* runnel(out,glass,ground,sea,tail)
   // Fine meanders lie just beneath the real sea. Its ordinary refraction,
   // absorption and water motion act on them like the rest of the seabed.
-  for (let k=0;k<7;k++) {
+  const n = out.sample(32,17)
+  const count = out.sample(5,3)
+  for (let k=0;k<count;k++) {
     const thread = []
-    for (let j=0;j<=48;j++) {
-      const z=10+j*.49
-      const x=2+.23*(z-10)+(k-3)*.53+sin(.69*z+k*.45)*.77+.12*sin(z*2.6-k)
+    for (let j=0;j<=n;j++) {
+      const z=10+j*23.52/n
+      const x=2+.23*(z-10)+(k/(count-1)-.5)*3.18+sin(.69*z+k*.45)*.77+.12*sin(z*2.6-k)
       thread.push(v(x,sea-.07-.046*cos(k*7+z),z))
     }
     out.stem(thread,.016+.012*(1+cos(k*4)),0x3ce0c8,0x4ef8f5,.86,voice.water,0,1,.51)
