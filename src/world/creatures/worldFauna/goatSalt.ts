@@ -225,6 +225,14 @@ export function* saltPlaces(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | 'o
           }
           return false
         })) continue
+        // A steep break between toes and nose is a ledge. A goat must be able to reach
+        // the seam without extending its neck past the same limit as grazing.
+        const lips = goals.map((q, i) => {
+          const reach = salt.reach * members[i].spec.scale
+          return { x: q.x + reach * q.hx, z: q.z + reach * q.hz }
+        })
+        if (lips.some((lip, i) => Math.abs(height(lip) - height(goals[i])) > .14 * members[i].spec.scale)
+          || height(lips[1]) > height(lips[3]) + .03) continue
         const walks = goals.map((q, i) => approach(members[i], seats[i], q))
         const first = turns(group, walks, arrive, leave)
         if (first === undefined) continue
@@ -236,7 +244,7 @@ export function* saltPlaces(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | 'o
           best = cost; park = p
         }
         if (!park) continue
-        visits.set(group, { ...site, stop: s, park, first: (first - phase + cycle) % cycle, walks, rock: mineralSurface(site, land) })
+        visits.set(group, { ...site, stop: s, park, first: (first - phase + cycle) % cycle, walks, rock: mineralSurface(site, land, lips[1]) })
         break
       }
       if (visits.has(group)) break

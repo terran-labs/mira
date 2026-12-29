@@ -36,7 +36,7 @@ export function mineralMesh() {
   return mesh
 }
 
-export function mineralSurface(site: Rib, ground: Height) {
+export function mineralSurface(site: Rib, ground: Height, low?: { x: number; z: number }) {
   const { x, z, hx, hz } = site
   const y = ground(x, z)
   const geometry = mineralGeometry()
@@ -52,9 +52,10 @@ export function mineralSurface(site: Rib, ground: Height) {
     const worn = (1 - smoothstep(Math.abs(drift) * b, vein * .43, vein * 1.7)) * (1 - lip)
     const cups = .57 + .34 * Math.cos(10 * u + .7) + .09 * grain
     // The pale vein splits and pinches out. The rough shoulders continue under the ground.
-    const thickness = rise * (1 - .42 * v * v + .07 * grain) - hollow * worn * cups - lip * (rise + .12)
+    const lower = low ? mineral.lowLip * (1 - smoothstep(Math.hypot(x + dx - low.x, z + dz - low.z), .11, .43)) : 0
+    const thickness = rise * (1 - .42 * v * v + .07 * grain) - hollow * worn * cups - lower - lip * (rise + .12)
     points.set([dx, ground(x + dx, z + dz) - y + thickness, dz], k * 3)
-    ao[k] = .68 - .44 * lip + polish * worn
+    ao[k] = .68 - .44 * lip + polish * Math.max(worn, lower / mineral.lowLip)
     joint.set([u + .13 * v, drift, .36 + .77 * worn, .93 - .43 * lip], k * 4)
   }
   geometry.computeVertexNormals()
