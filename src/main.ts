@@ -1348,7 +1348,7 @@ async function main(): Promise<void> {
     ringRoom() ? archHomeWorld<ArchHome>(ringRoom(), { recipe: currentPlanet().id, seed: worldSeed.value, nameSeed: worldNameSeed.value, spaceBases: worldSpaceBases.value }, archHome) : null
   // The arch itself: the monolith, its far view and which world it shows. With `world.arch` off there is none.
   archSlot.make = ({ WorldArch }) => new WorldArch({
-    game, terrain,
+    game, terrain, post,
     world: () => ({ recipe: currentPlanet().id, name: currentWorldName(), seed: worldSeed.value }),
     home: archHomeNow,
     groupRecipe: () => archGroupRecipe(ringRoom()),

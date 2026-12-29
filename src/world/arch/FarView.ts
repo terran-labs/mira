@@ -61,7 +61,6 @@ import { qualityBudget, qualityLevel, qualityProfile, resolvedQualityProfile } f
 import { fastFractalNoise3, fastNoise3 } from '../../core/shaderF16'
 import { glowShare, opens, showsSky } from '../../fx/post/glowMark'
 import { shadowToeNow } from '../../fx/post/looks'
-import { liveGrade } from '../terrain/caves/skyAccessParams'
 import { rigidCurve } from '../../../shared/previewParams'
 import { orthonormalPortalFrame } from '../../gear/portal/portalMath'
 import { applyCurve, copyCurveState, curveOffsetAt, rigidCurveMatrix } from '../curve'
@@ -308,6 +307,7 @@ export interface FarViewOptions {
   tier?: () => FarViewTier
   /** The frame the opening is drawn in goes through the game's post chain, and so through this world's colour grade. Off for a bare test scene. */
   graded?: boolean
+  post?: { readonly shadowToe: number }
   /** Bend the opening with the planet curve as the world's other objects are. Off for a flat test scene. */
   curve?: boolean
   /** Generate in a worker (default) or in slices on the main thread. */
@@ -395,6 +395,7 @@ export class FarView {
   private readonly tierOf: () => FarViewTier
   private readonly curve: boolean
   private readonly graded: boolean
+  private readonly post: FarViewOptions['post']
   private readonly useWorker: boolean
   private readonly queue: FarWorldQueue
   private readonly ownQueue: boolean
@@ -702,6 +703,7 @@ export class FarView {
     this.renderer = options.renderer
     this.tierOf = options.tier ?? (() => farViewTier())
     this.curve = options.curve !== false
+    this.post = options.post
     this.graded = options.graded !== false
     this.mobile = options.mobile ?? (() => false)
     this.size = this.mobile() ? phonePainting : fullPainting
@@ -1685,9 +1687,11 @@ export class FarView {
    */
   private matchGrades(): void {
     const plain = this.plain(), [here, there] = this.gradeNow, tone = frameTone()
-    // PostChain has the near sun and sky access. The far side opens onto the sky of the day on show.
-    frameGrade(plain, here, liveGrade.toe)
     worldGrade(this.gradeKind, this.gradeLook, plain, there, shadowToeNow(own('post.shadowToe', 0.7), this.openSunY))
+    // At handover keep the tenth already on screen. At 0.34 the picture may still be
+    // using 0.4 while rounding from the departing night's zero would give 0.3.
+    if (this.fill && this.gradeLook === own('terrain.look', -1) && this.gradeKind === own('terrain.kind', 0)) here.toe = there.toe
+    frameGrade(plain, here, this.post?.shadowToe)
     if (tone === this.gradeTone && sameGrade(here, this.gradeHere) && sameGrade(there, this.gradeThere)) return
     this.gradeTone = tone
     copyGrade(here, this.gradeHere); copyGrade(there, this.gradeThere)

@@ -42,7 +42,7 @@ import { nightAmount } from '../sky/skyMath'
 import type { Terrain } from '../Terrain'
 import { liquidsAhead } from '../water/liquidsAhead'
 import { qualityProfile, resolvedQualityProfile } from '../../core/quality'
-import { ARCH_SHEET_ORDER, FarView, FarWorldQueue } from './FarView'
+import { ARCH_SHEET_ORDER, FarView, type FarViewOptions, FarWorldQueue } from './FarView'
 import { FAR_LAND_SECONDS } from './farHour'
 import { FAR_PAINT_PIECES } from './farLayers'
 import { archFarRange } from './farViewParams'
@@ -93,6 +93,7 @@ const SHEET_GAP = 6
 
 export interface WorldArchOptions {
   game: Game
+  post?: FarViewOptions['post']
   terrain: Terrain
   /** The world the player is on now: its recipe id, its name and its seed. */
   world(): { recipe: string; name: string; seed: number }
@@ -873,7 +874,7 @@ export class WorldArch implements System {
     }
     this.face = archFacePose(this.aperture, this.front)
     if (!this.view) {
-      const options = { renderer: this.game.renderer, queue: this.queue, mobile: () => resolvedQualityProfile() === 'mobile' }
+      const options = { renderer: this.game.renderer, post: this.options.post, queue: this.queue, mobile: () => resolvedQualityProfile() === 'mobile' }
       this.view = new FarView(options)
       this.other = new FarView(options)
       this.other.apertureMesh.visible = false

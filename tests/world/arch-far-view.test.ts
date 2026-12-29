@@ -55,7 +55,7 @@ import { DIM_FROM, DIM_GROUND_PART, dimAmount, dimGain, dimShown, lightDimContra
 import { luminance, type RGB, type Vec3 } from '../../src/world/sky/skyMath'
 import { NIGHT_SKY_DIR_Y, STARLIGHT_EXPOSED_TARGET } from '../../src/world/sky/starlightNight'
 import { openGroundMinimumShape } from '../../src/world/terrain/caves/skyAccessNodes'
-import { CAVE_MIN_TINT, caveMinimum, exposedForShown, gradeDisplay, nightGroundMinimum, nightGroundOwnColour, nightGroundRelief, nightGroundShown, nightLightOnFace, nightReliefOnFace, openGroundTarget } from '../../src/world/terrain/caves/skyAccessParams'
+import { CAVE_MIN_TINT, caveMinimum, exposedForShown, gradeDisplay, liveGrade, nightGroundMinimum, nightGroundOwnColour, nightGroundRelief, nightGroundShown, nightLightOnFace, nightReliefOnFace, openGroundTarget } from '../../src/world/terrain/caves/skyAccessParams'
 import { FAR_FINE_CELL, FAR_FINE_SIDE, FAR_SKY_AZ, FAR_SKY_EL, FAR_WORLD_CELLS, buildFarWorld, farHeightAt, farPlanetRadius, farRecipe, farSky, farStarFrame, farWorldSteps, inOneGo, terrainSteps } from '../../src/world/arch/farWorld'
 import { archFarView, archShimmer, farViewTier } from '../../src/world/arch/farViewParams'
 import { archGroundOf, archSite } from '../../src/world/arch/archLayout'
@@ -580,6 +580,52 @@ describe('world arch far colours', () => {
       // Turned on between two paintings, they must not jump when the next one comes.
       farStarFrame(world, sun, [120, -80]).forEach((v, i) => expect(v).toBeCloseTo(stars.frame[i], 5))
       expect(allFinite([...stars.frame, ...stars.clear, ...light.cloud.light, ...light.cloud.sky])).toBe(true)
+    }
+  })
+
+  it('matches the draw on the frame the sun changes and hands the arriving world its own shade', () => {
+    const renderer = new WebGPURenderer({ canvas: { width: 640, height: 360 } as HTMLCanvasElement })
+    Object.assign(renderer, { _nodes: { nodeFrame: new NodeFrame() }, getContext: () => null })
+    const draw = vi.spyOn(RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const scene = new Scene(), camera = new PerspectiveCamera(), sun = { sunDirection: new Vector3(), openSky: 1 }
+    const post = new PostChain({ quality: { postTier: 'base' } }, sun)
+    let matched = NaN
+    const view = new FarView({ renderer: stubRenderer(), post: { get shadowToe() { return matched = post.shadowToe } }, worker: false, holdGround: true })
+    const saved = params.snapshot('world'), setting = params.get('post.shadowToe')!.value
+    const fire = { recipe: 'volcanic', seed: 982014 }, pose: PortalPose = { p: [0, 6.5, 0], n: [0, 0, 1], up: [0, 1, 0] }
+    camera.position.set(0, 3, 9); camera.updateMatrixWorld()
+    try {
+      params.set('post.shadowToe', 0.7)
+      applyPlanet('swamp', 7, { source: 'preset', fresh: true })
+      sun.sunDirection.set(1, 0, 0)
+      view.setDestination(fire)
+      // The setting sun passes 0.4 and reaches about 0.34. Both still belong to the same step.
+      for (const y of [0.43, 0.419]) {
+        view.setSun([Math.sqrt(1 - y * y), y, 0])
+        for (let i = 0; i < 80; i++) view.update(camera, pose, 0.05)
+      }
+      post.render(renderer, scene, camera)
+      expect(liveGrade.toe).toBe(0)
+      expect(view['gradeThere'].toe).toBe(0.4)
+      view.fill = 1
+      applyPlanet(fire.recipe, fire.seed, { source: 'preset', fresh: true })
+      sun.sunDirection.y = 0.419
+      view.update(camera, pose, 0.016)
+      post.render(renderer, scene, camera)
+      expect(matched).toBe(liveGrade.toe)
+      expect(liveGrade.toe).toBeCloseTo(0.34)
+      expect(view['gradeHere']).toEqual(view['gradeThere'])
+      expect(view['gradeHere'].toe).toBe(0.4)
+      // The sun climbs. The picture must take this draw's toe before the post chain writes it.
+      sun.sunDirection.y = 0.8
+      sun.openSky = 6 / 7
+      view.update(camera, pose, 0.016)
+      post.render(renderer, scene, camera)
+      expect(view['gradeHere'].toe).toBeCloseTo(liveGrade.toe)
+    } finally {
+      view.dispose(); post.dispose(); draw.mockRestore()
+      params.set('post.shadowToe', setting)
+      params.applySnapshot(saved, 'preset'); snapSeaLevel()
     }
   })
 
