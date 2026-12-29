@@ -1,6 +1,6 @@
 /** A few steps off the round during a stop, never a change to the round (#1528). */
 import { MathUtils, Vector3 } from 'three/webgpu'
-import { goatMineral as salt } from '../../../../shared/faunaParams'
+import { goatHeed, goatMineral as salt } from '../../../../shared/faunaParams'
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { BUGGY_EYE, BUGGY_REST } from '../../../core/chaseStand'
 import type { SliceStep } from '../../../core/sliced'
@@ -9,6 +9,7 @@ import { seaLevel } from '../../seaLevel'
 import { hardGround } from '../../terrain/goatTrails/hardGround'
 import { mineralSurface, type Rib } from '../../terrain/goatTrails/mineral'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from '../../terrain/roadConstants'
+import { NEAR } from '../makeWay'
 import { MEET_BERTH, MEET_HERD } from '../meet'
 import { bodiesOverlap, legDistance, legOn, turnOnSpot, type CreatureGroup, type CreatureLeg, type CreatureMember } from '../plan'
 import { pathSeat, seatOnPath, settlePose, standPose, walkPose, type CreatureGround, type CreaturePose, type CreatureSeat } from '../pose'
@@ -20,9 +21,9 @@ const distance = (p: Point, q: Point) => Math.hypot(q.x - p.x, q.z - p.z)
 const span = (leg?: CreatureLeg) => leg ? leg.pre + leg.move + leg.post : 0
 const blank = () => ({ x: 0, z: 0, hx: 1, hz: 0 })
 const { smoothstep } = MathUtils
-const slot = [2, 1, 3, 0] // Billy, kid, nanny, yearling. A missed turn stays empty.
-const pause = (i: number) => slot[i] * salt.turn + (slot[i] ? salt.hesitate : 0)
-const duration = slot.length * salt.turn + salt.hesitate
+// The billy goes just before the kid. Let a goat that must leave early go first.
+const orders = [[3, 1, 0, 2], [3, 1, 2, 0], [0, 3, 1, 2], [2, 3, 1, 0], [0, 2, 3, 1], [2, 0, 3, 1]]
+const duration = 4 * salt.turn + salt.hesitate
 
 interface Walk {
   from: CreatureSeat
@@ -60,7 +61,7 @@ function approach(member: CreatureMember, from: CreatureSeat, at: CreatureSeat):
       x: Float64Array.from({ length: n }, (_, i) => x + i * ds * hx),
       z: Float64Array.from({ length: n }, (_, i) => z + i * ds * hz),
       hx: new Float64Array(n).fill(hx), hz: new Float64Array(n).fill(hz),
-    }, species.walk, scale, species.walk.speed * Math.sqrt(scale), 0)
+    }, species.walk, scale, salt.approach * Math.sqrt(scale), 0)
   } else at = facing
   const travel = span(pivot) + span(step)
   return { from, facing, at, pivot, step, travel, start: 0, down: 0, end: 0 }
@@ -95,7 +96,17 @@ export function blockedSalt(visit: SaltVisit, vehicles: readonly WorldPerson[], 
     const r = (v.hull || v.radius || MEET_BERTH) + .7
     const x = visit.x + wrapDelta(visit.x, v.x, size), z = visit.z + wrapDelta(visit.z, v.z, size)
     const d = Math.hypot(x - visit.x, z - visit.z)
-    if (d > r + 6 || Math.abs(v.y - visit.rock.y) > 2.5 + d * GOAT_MAX_SLOPE) continue
+    if (Math.abs(v.y - visit.rock.y) > 2.5 + d * GOAT_MAX_SLOPE) continue
+    // Keep the usual stand for a moving vehicle. A stationary spectator may come closer.
+    const vx = v.vx ?? 0, vz = v.vz ?? 0, speed = Math.hypot(vx, vz)
+    if (speed > goatHeed.value && d < NEAR + 6 + 2 * speed) {
+      for (const { from } of visit.walks) {
+        const dx = from.x - x, dz = from.z - z
+        const ahead = MathUtils.clamp((dx * vx + dz * vz) / (speed * speed), 0, 2)
+        if (Math.hypot(dx - ahead * vx, dz - ahead * vz) < NEAR) return true
+      }
+    }
+    if (d > r + 6) continue
     if (d < r) return true
     for (const { from, at } of visit.walks) {
       const dx = x - from.x, dz = z - from.z
@@ -215,17 +226,8 @@ export function* saltPlaces(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | 'o
           return false
         })) continue
         const walks = goals.map((q, i) => approach(members[i], seats[i], q))
-        // Ease up together, the kid already watching as the billy lowers his head.
-        const earliest = Math.max(...walks.map((w, i) => arrive[i] + w.travel - pause(i))) + .45
-        const latest = Math.min(...walks.map((w, i) => leave[i] - w.travel - pause(i) - salt.turn)) - .45
-        if (earliest > latest) continue
-        const first = (earliest + latest) / 2
-        for (const [i, w] of walks.entries()) {
-          w.down = pause(i)
-          w.start = Math.max(arrive[i] - first + .15, Math.min(w.down - w.travel - .25, -w.travel + slot[i] * .65 - .8))
-          w.end = Math.min(leave[i] - first - .15, w.down + salt.turn + w.travel + .45)
-        }
-        if (!apart(group, walks)) continue
+        const first = turns(group, walks, arrive, leave)
+        if (first === undefined) continue
         let park: Point | undefined, best = Infinity
         for (const p of places) {
           const d = distance(site, p), cost = Math.abs(d - 15)
@@ -239,6 +241,29 @@ export function* saltPlaces(ctx: Pick<WorldFaunaContext, 'data' | 'sampler' | 'o
       }
       if (visits.has(group)) break
     }
+  }
+}
+
+/** Put long walks in the middle of the pause where there is time on both sides.
+ * Keep their normal pace. With no room for four complete walks we try another spot. */
+function turns(group: CreatureGroup, walks: Walk[], arrive: number[], leave: number[]) {
+  for (const order of orders) {
+    let earliest = -Infinity, latest = Infinity
+    for (const [slot, i] of order.entries()) {
+      const w = walks[i]
+      const offset = slot - order.indexOf(3)
+      w.down = offset * salt.turn + (offset > 0 ? salt.hesitate : 0)
+      earliest = Math.max(earliest, arrive[i] + w.travel - w.down + .4)
+      latest = Math.min(latest, leave[i] - w.travel - w.down - salt.turn - .4)
+    }
+    if (earliest > latest) continue
+    const first = (earliest + latest) / 2
+    for (const [i, w] of walks.entries()) {
+      const watch = i === 1 ? salt.turn + salt.hesitate : 0
+      w.start = Math.max(arrive[i] - first + .1, w.down - w.travel - watch - .45)
+      w.end = Math.min(leave[i] - first - .1, w.down + salt.turn + w.travel + .45)
+    }
+    if (apart(group, walks)) return first
   }
 }
 

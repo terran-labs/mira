@@ -44,7 +44,9 @@ it('the same four turns fit the existing pause and yield to a parked vehicle', (
   expect(blockedSalt(site, [car(site.x, site.z)], data.size)).toBe(true)
   expect(blockedSalt(site, [car(site.park.x, site.park.z)], data.size)).toBe(false)
   const turns = site.walks.map(w => w.down)
-  expect([...turns].sort((a,b) => a-b)).toEqual([turns[3], turns[1], turns[0], turns[2]])
+  const order = [...turns].sort((a, b) => a - b)
+  expect(order.indexOf(turns[1])).toBe(order.indexOf(turns[3]) + 1)
+  for (let i = 1; i < order.length; i++) expect(order[i] - order[i - 1]).toBeGreaterThanOrEqual(goatMineral.turn - 1e-6)
   for (const [i, walk] of site.walks.entries()) {
     const { at, start, end, down } = walk
     expect(blockedSalt(site, [car(at.x + data.size, at.z)], data.size)).toBe(true)
