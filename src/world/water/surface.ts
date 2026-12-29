@@ -1702,15 +1702,14 @@ export function createWaterSurface(variant: WaterMode, alpineAscentLake = false,
   const rolled = calm ? Fn(() => {
     const across = dFdx(p).mul(dFdy(riverUv.y)).sub(dFdy(p).mul(dFdx(riverUv.y)))
     const tilt = across.y.abs().mul(inverseSqrt(across.dot(across).max(1e-20)))
-    // From below the bank the shallow shoulder at the top of the roll
-    // also reflects the wrong side of the valley. Leave level water alone.
-    const below = smoothstep(0, 0.06, toEye.y.negate())
-    const rim = below.mul(smoothstep(1.25, 2.5, edge).oneMinus())
-    const side = smoothstep(0.436, 0.8, tilt).max(rim)
+    const side = smoothstep(0.436, 0.8, tilt)
     const facing = lakeNormal.dot(toEye)
     const up = lakeNormal.y.mul(facing).mul(2).sub(toEye.y)
     const mirror = smoothstep(0, 0.2, facing).mul(smoothstep(-0.12, 0.2, up))
-    return running.mul(side).mul(mirror.oneMinus().max(below))
+    // Seen from below, the thin upper shoulder can lie several metres
+    // inside the ribbon. A level mirror never faces an eye below it.
+    const below = smoothstep(0, 0.025, toEye.y.negate())
+    return running.mul(side.mul(mirror.oneMinus()).max(below))
   })().toVar() : null
   const negInvClarity1 = uniform(-CLARITY_TENTH / Math.max(1e-4, waterClarity.value))
     .setGroup(renderGroup)
