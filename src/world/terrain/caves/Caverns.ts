@@ -849,24 +849,6 @@ function* buildSplitRockGeometries(
   if (!paintIndex.length) return { rockGeo, outerGeo, lipShadow }
   const xyz = new Float32Array(corners.length * 3), frames = new Float32Array(corners.length * 4)
   const edgeFrame = outerGeo.getAttribute('insetFrame')
-  // Continue the rim's slope and shade into the first row. A sliver cut
-  // across a long triangle can otherwise traverse a whole row of normals
-  // in a few centimetres. Average the incident edge samples by proximity.
-  const rimFrame = new Float32Array(corners.length * 5)
-  for (let k = 0; k < paintIndex.length; k += 3) {
-    if (k % (3 * MESH_BATCH) === 0) yield
-    for (let j = 0; j < 3; j++) {
-      const a = paintIndex[k + j], b = paintIndex[k + (j + 1) % 3]
-      const i = remap[corners[a]] < 0 ? a : b, e = i === a ? b : a
-      const v = corners[i], edge = remap[corners[e]]
-      if (edge < 0 || remap[v] >= 0) continue
-      const p = v * 3, q = corners[e] * 3
-      const w = 1 / (0.01 + (positions[p] - positions[q]) ** 2 + (positions[p + 1] - positions[q + 1]) ** 2 + (positions[p + 2] - positions[q + 2]) ** 2)
-      for (let t = 0; t < 3; t++) rimFrame[5 * i + t] += w * edgeFrame.array[4 * edge + t]
-      rimFrame[5 * i + 3] += w * stoneLight.getY(corners[e])
-      rimFrame[5 * i + 4] += w
-    }
-  }
   for (let i = 0; i < corners.length; i++) {
     if (i % MESH_BATCH === 0) yield
     const v = corners[i], edge = remap[v]
@@ -874,16 +856,7 @@ function* buildSplitRockGeometries(
       xyz[3 * i + j] = positions[3 * v + j]
       frames[4 * i + j] = edge >= 0 ? edgeFrame.array[4 * edge + j] : normals[3 * v + j]
     }
-    const weight = rimFrame[5 * i + 4]
-    let shade = stoneLight.getY(v)
-    if (weight > 0) {
-      const share = smoothstep(0, OUTER_ROCK_ISO, skinF[v])
-      for (let j = 0; j < 3; j++) frames[4 * i + j] += share * (rimFrame[5 * i + j] / weight - frames[4 * i + j])
-      const len = Math.hypot(frames[4 * i], frames[4 * i + 1], frames[4 * i + 2]) || 1
-      for (let j = 0; j < 3; j++) frames[4 * i + j] /= len
-      shade += share * (rimFrame[5 * i + 3] / weight - shade)
-    }
-    const light = 2 * Math.round(shade * 255)
+    const light = 2 * Math.round(stoneLight.getY(v) * 255)
     frames[4 * i + 3] = edge >= 0 ? edgeFrame.getW(edge) : placement.realHole ? -light
       : light + 512 * Math.round(volcanicF[v] * 15) + 8192 * 7
   }
