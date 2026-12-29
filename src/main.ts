@@ -178,7 +178,9 @@ async function main(): Promise<void> {
     // No room for one more beside it: the first answer's picture goes, and the visit begins as any other does.
     if (start === null) { camera.releaseArm(); linkHold = linkFollows = undefined; bots.daydream.waitsForDriver = false; return null }
     if (!start) {
-      if (again || preparedArrival || linkStart.asks || !entry.freshLanding()) return
+      if (again) return
+      // A lobby switch on the same page starts a new visit. The original URL belongs to the first room.
+      if (preparedArrival ? sessionNetwork?.room === preparedRoom : linkStart.asks || !entry.freshLanding()) return
       return terrain.canyonStart?.()
     }
     const lens = start.pose
@@ -1200,6 +1202,7 @@ async function main(): Promise<void> {
     }), 'Session resume')
   }
   let preparedArrival = false
+  let preparedRoom: string | undefined
   shell.onLeaveWorld = () => {
     try { sessionStorage.removeItem(RESUME_KEY) } catch {}
     ufoSession?.cancel()
@@ -1224,6 +1227,7 @@ async function main(): Promise<void> {
       else settleVisitLight(camera, environment)
     }
     preparedArrival = true
+    preparedRoom = sessionNetwork?.room
     const restored = first && linkStart.orSaved(() => sessionResume?.restoreOnEntry(true) === true)
     const arrival = slot.current.body.translation()
     terrain.prepareArrivalColliders?.(arrival.x, arrival.z)

@@ -52,7 +52,7 @@ it('finds a level, unobstructed way into the cut without moving the shared pad o
     })!
     expect(p).toBeDefined()
     expect(p.stacked).toBe(false)
-    expect(standsLevel(floor, p, floor(start.x, start.z))).toBe(true)
+    expect(standsLevel(floor, p, floor(p.x, p.z))).toBe(true)
     for (const b of buttes) expect(dist(p, b)).toBeGreaterThan(b.radius + 6)
     for (const other of occupants) expect(dist(p, other)).toBeGreaterThanOrEqual(HUMAN_CLEAR_RADIUS - 0.01)
     occupants.push({ ...p, human: true })

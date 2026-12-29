@@ -15,10 +15,11 @@ import { layMarsSites } from './marsSites'
 import { HeightSampler } from './sampler'
 import { structuralOccupancy } from './sceneryOccupancy'
 import { hasMarsOceans } from './settings'
-import { baseParts, designedArrival, SPAWN_CLEARANCE, type SpawnSpot } from './spawn'
+import { baseParts, designedArrival, HUMAN_CLEAR_RADIUS, SPAWN_CLEARANCE, type SpawnSpot } from './spawn'
 
 const rad = Math.PI / 180
 const directions = Array.from({ length: 24 }, (_, i) => [Math.sin(i * 7.5 * rad), Math.cos(i * 7.5 * rad)])
+const shoulders = [45, 40, 50].map(a => [Math.cos(a * rad), Math.sin(a * rad)])
 const centre = Array.from({ length: 17 }, (_, i) => [Math.cos((i - 8) * 2.5 * rad), Math.sin((i - 8) * 2.5 * rad)])
 type View = SpawnSpot & { ahead: number; flank: number; distance: number }
 
@@ -102,7 +103,8 @@ export function riftLanding(data: TerrainData, sea: number): RiftStart | undefin
     let clear = 0
     for (let d = 2; d <= 200; d += 2) {
       const u = wrapCoord(x + dx * d, size), v = wrapCoord(z + dz * d, size)
-      if (!dry(u, v) || busy.overlaps(u, v, 1.5) || nearCavern(data, u, v, 2)
+      // Park off the road, but a route out of the cut can cross one.
+      if (!dry(u, v) || busy.overlaps(u, v, 1.5, 0, false) || nearCavern(data, u, v, 2)
         || !laneDrives(h, { x: u, z: v }, dx, dz, 2)) break
       if (d >= 30 && d % 4 === 0) {
         clear = paired(u, v, dx, dz) ? 0 : clear + 4
@@ -115,56 +117,91 @@ export function riftLanding(data: TerrainData, sea: number): RiftStart | undefin
   const choices: View[] = []
   function consider(x: number, z: number, y: number, distance: number, dx: number, dz: number) {
     if (!paired(x + 40 * dx, z + 40 * dz, dx, dz)) return
-    const u = (dx + dz) * Math.SQRT1_2, v = (dz - dx) * Math.SQRT1_2
-    const left = flank(x, y, z, u, v)
+    // An outcrop just beside a 45 degree ray still fills the shoulder of the view.
+    const shoulder = (sign: number) => {
+      let best = 0
+      for (const [c, a] of shoulders) best = Math.max(best, flank(x, y, z, c * dx + sign * a * dz, c * dz - sign * a * dx))
+      return best
+    }
+    const left = shoulder(1)
     if (left < 20) return
-    const right = flank(x, y, z, -v, u)
+    const right = shoulder(-1)
     if (right < 20 || !laneDrives(h, { x, z }, -dx, -dz, arrivalWaterNear.value)) return
     const ahead = length(x, z, dx, dz, 200)
     if (ahead < 40 || ahead + length(x, z, -dx, -dz, 80 - ahead) < 80) return
-    if (!open(x, y, z, dx, dz)) return
-    if (!exit(x, z, dx, dz) && !exit(x, z, -dx, -dz)) return
     choices.push({ x, y: y + SPAWN_CLEARANCE, z, heading: Math.atan2(-dx, -dz), ahead, flank: Math.min(left, right), distance })
   }
 
-  // Use the same staggered rows as the base. Skip rough patches and keep the whole room on
-  // the same floor, connected to the centre by drivable ground.
-  const slots = slotsWithin(48).slice(1)
+  // On ungraded sand the regular spacing of a base can miss level ground by a metre.
+  // Sample thirds of a row and keep the normal clearance between accepted neighbours.
+  const slots = slotsWithin(3 * 48).map(p => ({ x: p.x / 3, z: p.z / 3 }))
+    .filter(p => Math.hypot(p.x, p.z) >= HUMAN_CLEAR_RADIUS)
   function places(p: SpawnSpot) {
     const c = Math.cos(p.heading), a = Math.sin(p.heading), beside: RiftStart['beside'] = []
     for (const offset of slots) {
       const u = offset.x * c + offset.z * a, v = offset.z * c - offset.x * a, d = Math.hypot(u, v)
-      const x = wrapCoord(p.x + u, size), z = wrapCoord(p.z + v, size)
-      if (!standsLevel(h, { x, z }, p.y - SPAWN_CLEARANCE) || !dry(x, z)
+      const x = wrapCoord(p.x + u, size), z = wrapCoord(p.z + v, size), y = h(x, z)
+      if (Math.abs(y - (p.y - SPAWN_CLEARANCE)) > Math.max(1.5, d / 8) || !standsLevel(h, { x, z }, y)
+        || beside.some(q => wrapDelta(q.x, x, size) ** 2 + wrapDelta(q.z, z, size) ** 2 < HUMAN_CLEAR_RADIUS ** 2)
+        || !dry(x, z)
         || busy.overlaps(x, z, 6.8) || nearCavern(data, x, z, 8) || !laneDrives(h, p, -u / d, -v / d, d)) continue
       beside.push({ x, z })
       if (beside.length === MAX_WORLD_VEHICLES - 1) return beside
     }
   }
 
-  // Sample the whole neighbourhood before ranking. Refine only when the coarse grid missed a cut.
-  for (const step of [16, 8, 4, 2]) {
-    for (let i = -896; i <= 896; i += step) for (let j = -896; j <= 896; j += step) {
-      if (step < 16 && i % (step * 2) === 0 && j % (step * 2) === 0) continue
-      const distance = Math.hypot(i, j)
-      if (distance > Math.min(900, size / 2)) continue
-      const x = wrapCoord(Math.round(pad.x / 4) * 4 + i, size), z = wrapCoord(Math.round(pad.z / 4) * 4 + j, size)
-      const y = h(x, z)
-      if (y <= sea + 0.5 || !standsLevel(h, { x, z }, y) || !dry(x, z) || busy.overlaps(x, z, 6.8) || nearCavern(data, x, z, 8)) continue
-      for (const [dx, dz] of directions) {
-        if (!paired(x, z, dx, dz) || !laneDrives(h, { x, z }, -dz, dx, 30) || !laneDrives(h, { x, z }, dz, -dx, 30)) continue
-        let wide = true
-        for (let k = -30; k <= 30; k += 2) if (!dry(x - dz * k, z + dx * k)) { wide = false; break }
-        if (!wide) continue
-        consider(x, z, y, distance, dx, dz)
-        consider(x, z, y, distance, -dx, -dz)
+  // Look for opposing high ground once per 16 m square. Give the rough survey a margin
+  // for the offset from the centre. Only these squares need wheel and skyline tests.
+  function bank(x: number, z: number, y: number, dx: number, dz: number) {
+    for (let d = 100; d >= 20; d -= 16) if (h(x + d * dx, z + d * dz) >= y + 20) return true
+    return false
+  }
+  const cuts: { x: number; z: number; axes: number }[] = []
+  const reach = Math.min(928, size / 2)
+  for (let i = -reach; i <= reach; i += 16) for (let j = -reach; j <= reach; j += 16) {
+    if (i * i + j * j > (reach + 12) ** 2) continue
+    const x = Math.round(pad.x / 4) * 4 + i, z = Math.round(pad.z / 4) * 4 + j, y = h(x, z)
+    if (y < sea - 6) continue
+    let axes = 0
+    for (let k = 0; k < directions.length; k++) {
+      const [dx, dz] = directions[k]
+      if (bank(x, z, y, -dz, dx) && bank(x, z, y, dz, -dx)) axes |= 1 << k
+    }
+    if (axes) cuts.push({ x, z, axes })
+  }
+
+  function sample(tile: typeof cuts[number], i: number, j: number) {
+    const distance = Math.hypot(tile.x + i - pad.x, tile.z + j - pad.z)
+    if (distance > reach) return
+    const x = wrapCoord(tile.x + i, size), z = wrapCoord(tile.z + j, size), y = h(x, z)
+    if (y <= sea + 0.5 || !standsLevel(h, { x, z }, y) || !dry(x, z) || busy.overlaps(x, z, 6.8) || nearCavern(data, x, z, 8)) return
+    for (let axes = tile.axes; axes; axes &= axes - 1) {
+      const [dx, dz] = directions[31 - Math.clz32(axes & -axes)]
+      if (!paired(x, z, dx, dz) || !laneDrives(h, { x, z }, -dz, dx, 30) || !laneDrives(h, { x, z }, dz, -dx, 30)) continue
+      let wide = true
+      for (let k = -30; k <= 30; k += 2) if (!dry(x - dz * k, z + dx * k)) { wide = false; break }
+      if (!wide) continue
+      consider(x, z, y, distance, dx, dz)
+      consider(x, z, y, distance, -dx, -dz)
+    }
+  }
+
+  for (const step of [8, 4, 2]) {
+    for (const tile of cuts) {
+      for (let i = -8; i < 8; i += step) for (let j = -8; j < 8; j += step) {
+        if (step < 8 && !(i % (2 * step)) && !(j % (2 * step))) continue
+        sample(tile, i, j)
       }
     }
     choices.sort((a, b) => b.ahead - a.ahead || b.flank - a.flank || a.distance - b.distance)
     for (const p of choices) {
-      if (facesSun(p, size) || !readArrivalView(s, p.x, p.z, p.heading, parts, sea).kept) continue
+      const dx = -Math.sin(p.heading), dz = -Math.cos(p.heading)
+      if (facesSun(p, size) || !open(p.x, p.y - SPAWN_CLEARANCE, p.z, dx, dz)) continue
+      if (!exit(p.x, p.z, dx, dz) && !exit(p.x, p.z, -dx, -dz)) continue
       const beside = places(p)
-      if (beside) return { x: p.x, y: p.y, z: p.z, heading: p.heading, beside }
+      if (beside && readArrivalView(s, p.x, p.z, p.heading, parts, sea).kept) {
+        return { x: p.x, y: p.y, z: p.z, heading: p.heading, beside }
+      }
     }
     choices.length = 0
   }

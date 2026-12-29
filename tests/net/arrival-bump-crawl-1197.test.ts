@@ -70,6 +70,26 @@ function makeNetFixture(h: ReturnType<typeof harness>, player: ReturnType<typeof
 }
 
 describe('arrival placement stays clear of parked players (#1197)', () => {
+  it('reserves a shared canyon floor for simultaneous arrivals before any player has reported a position', () => {
+    const h = harness()
+    const players = [playerInfo(1, 0), playerInfo(2, 1), playerInfo(3, 2)]
+    const cars = players.map(() => createVehicle(h.game, h.terrain, 'buggy', new THREE.Vector3(0, 1, 0)))
+    const beside = [{ x: 27, z: 10 }, { x: 13, z: 10 }]
+    try {
+      for (const [i, car] of cars.entries()) {
+        const net = makeNetFixture(h, car, i + 1, i, players) as any
+        net.ctx.arrivalStart = (_others: unknown, again: boolean) => again ? undefined
+          : { position: new THREE.Vector3(20, 2, 10), heading: 0, beside }
+        net.placeArrivalAfterWelcome()
+        net.finishPadStack()
+        expect(car.body.translation()).toMatchObject(i === 0 ? { x: 20, z: 10 } : beside[i - 1])
+      }
+    } finally {
+      for (const car of cars) car.dispose()
+      h.world.free()
+    }
+  })
+
   it('keeps a late joiner clear of Pad 0 when an earlier human has not reported yet before PAD_WAIT_MS expires', () => {
     const h = harness()
     const bob = createVehicle(h.game, h.terrain, 'buggy', new THREE.Vector3(0, 1, 0))
