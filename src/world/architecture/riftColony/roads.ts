@@ -101,14 +101,16 @@ export function townRoutes(town: TownSite, ground: Terrain, entryRun = 96) {
 // Interpolate on the very triangles used to build the road collider, keeping
 // every level in each cell so a wheel follows its own turn of the road.
 export function roadSampler(town: TownSite, ground: Terrain, size: number, pieces: ArchPrimitive[]) {
-  const cell = 12
+  const cell = 12, pad = 1e-5
   const cells = new Map<number, Point[][]>()
   const bin = (u: number) => Math.floor(u/cell)
   const key = (x: number, z: number) => x*128+z
   function add(face: Point[]) {
     const [a,b,c] = face
-    const iz = bin(Math.min(a[2],b[2],c[2])), jz = bin(Math.max(a[2],b[2],c[2]))
-    const ix = bin(Math.min(a[0],b[0],c[0])), jx = bin(Math.max(a[0],b[0],c[0]))
+    // After wrapping and undoing yaw, the -96 m toe can land a fraction
+    // of a micron across its cell boundary. Index both cells at an edge.
+    const iz = bin(Math.min(a[2],b[2],c[2])-pad), jz = bin(Math.max(a[2],b[2],c[2])+pad)
+    const ix = bin(Math.min(a[0],b[0],c[0])-pad), jx = bin(Math.max(a[0],b[0],c[0])+pad)
     for (let x=ix;x<=jx;x++) for (let z=iz;z<=jz;z++) {
       const id = key(x,z), list = cells.get(id)
       if (list) list.push(face)
@@ -116,7 +118,7 @@ export function roadSampler(town: TownSite, ground: Terrain, size: number, piece
     }
   }
   for (const road of resolveRoads(pieces,1).values()) {
-    for (const faces of road.sections) for (const face of faces) add([...face])
+    for (const faces of road.sections) for (const face of faces) add(face)
   }
   for (const {outer} of landingSurfaces(pieces,1)) {
     for (let i=2;i<outer.length;i++) add([outer[0],outer[i-1],outer[i]])
