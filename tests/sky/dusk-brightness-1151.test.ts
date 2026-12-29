@@ -25,6 +25,7 @@ import { DIM_GROUND_PART, DUSK_FLOOR_CARRY_END, DUSK_FLOOR_FROM, DUSK_FLOOR_FULL
 import { dimMinimumLight } from '../../src/world/sky/dimLightNodes'
 import * as orbit from '../../src/world/sky/ephemeris'
 import { luminance } from '../../src/world/sky/skyMath'
+import { iceDaylight } from '../../src/world/terrain/caves/rockMaterial'
 import { skyAccessLight } from '../../src/world/terrain/caves/skyAccessNodes'
 import { CAVE_MIN_EDGE, caveMinimum, exposedForShown, nightGroundMinimum, nightGroundRelief, nightMinimumShare, openGroundTarget, shownFor } from '../../src/world/terrain/caves/skyAccessParams'
 import { landShadowAmount, landShadowSky, landShadowStrength } from '../../src/world/weather/terrainShade'
@@ -81,7 +82,8 @@ function makeEnvironment(world: World) {
         floorAdded: Math.max(0, floorNeed - shadedSky),
       }
     }
-    return { exposure, skyLight, floor, headlightLevel, shown }
+    const sunOnGround = night ? 0 : sun.color.g * sun.intensity * Math.max(0, sunY)
+    return { exposure, skyLight, floor, headlightLevel, shown, sunOnGround }
   }
 
   return { sample, end: () => { env.dispose?.(); spy.mockRestore() } }
@@ -166,6 +168,24 @@ describe('monotonic dusk-to-night ground brightness (#1151)', () => {
       expect(env.sample(4.5).headlightLevel).toBeGreaterThan(0.9)
       expect(env.sample(2.25).headlightLevel).toBe(1)
       expect(env.sample(0).headlightLevel).toBe(1)
+    } finally {
+      env.end()
+    }
+  })
+
+  it('never shows the light of an ice cave darker than at midnight, at any hour (#1028)', () => {
+    const env = makeEnvironment('ice')
+    try {
+      const midnight = env.sample(-60).exposure
+      for (let deg = 90; deg >= -30; deg -= 3) {
+        const { exposure, sunOnGround } = env.sample(deg)
+        const day = iceDaylight(sunOnGround, exposure, skyAccessLight.nightExposure)
+        // Three hundredths of the light are less than one step of 255 on screen.
+        expect(exposure * (1 + day.x), `walls and vault at ${deg} deg`).toBeGreaterThan(midnight * 0.97)
+        // The sun lights the floor itself once it stands higher.
+        if (deg <= 9) expect(exposure * (1 + day.y), `floor at ${deg} deg`).toBeGreaterThan(midnight * 0.9)
+        if (deg <= -15) expect(day.x + day.y, `nothing added at night, ${deg} deg`).toBeLessThan(0.01)
+      }
     } finally {
       env.end()
     }

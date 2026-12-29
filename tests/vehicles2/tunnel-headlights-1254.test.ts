@@ -11,7 +11,10 @@
  *     toward the rising hillside above the mouth;
  *   - a thin dark band separates the outer ground light from the tunnel floor light at the mouth;
  *   - the local player's floor sheet double-lights a real-hole tunnel floor alongside the cave-rock
- *     analytical beam, or bots lose their tunnel floor sheet.
+ *     analytical beam, or bots lose their tunnel floor sheet;
+ *   - the first metres of a mouth, floor, walls and roof, stay black in the player's own headlights, because they
+ *     wear the outdoor ground, whose shader has no lamp (#1028);
+ *   - the slabs, geodes and crystal clusters on a cave's walls stay black in the middle of that beam (#1513).
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
@@ -20,17 +23,22 @@ import { terrainCaves } from '../../shared/previewParams'
 import { applyPlanet } from '../../src/world/planets'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
-import { sealSeam } from '../../src/world/terrain/sampler'
+import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { FLOOR_LIFT, centreline, floorAt, toWorld, type CavernPlacement } from '../../src/world/terrain/caves/cavernShape'
 import { applyRealHoleOpenings, surfaceField, terrainSurfaceAt } from '../../src/world/terrain/caves/realHoles'
+import { Caverns } from '../../src/world/terrain/caves/Caverns'
+import { createWorld, initPhysics } from '../../src/core/physics'
 import { LampCaves } from '../../src/world/terrain/caves/lampCave'
 import {
+  CAVE_HEADLIGHT_BEAM_B,
+  CAVE_HEADLIGHT_BEAM_G,
   clearCaveHeadlight,
   evalCaveHeadlightCpu,
   setCaveHeadlight,
 } from '../../src/world/terrain/caves/caveHeadlight'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
+import { createCaveFindMaterial } from '../../src/world/terrain/caves/caveFinds'
 import { LAMP_POSES, lampAxis } from '../../src/vehicles/effects/lamps'
 import { CAVE_MOUTH_SHIFT, CAVE_MOUTH_SOFT, GroundPools, ICE_CLEAR, ICE_SOFT, POOL_CORE, POOL_PEAK, POOL_REFERENCE } from '../../src/vehicles/effects/pools'
 import { headlightDarkGround, lampGroundGain } from '../../src/vehicles/effects/lampDarkGround'
@@ -43,7 +51,8 @@ let tunnel: CavernPlacement
 let lamps: LampCaves
 const hill = (x: number, z: number) => terrainSurfaceAt(data, x, z)
 
-beforeAll(() => {
+beforeAll(async () => {
+  await initPhysics()
   applyPlanet('archipelago', 8526, { nameSeed: 1 })
   params.set(terrainCaves.def.id, 1)
   data = generateTerrain(8526, currentTerrainSettings())
@@ -187,6 +196,27 @@ describe('analytical cave-rock headlight beam (#1254)', () => {
       cave.dispose()
       arch.dispose()
       terrain.dispose()
+    }
+  })
+
+  it('lights the slabs, geodes and crystal clusters on the walls in the same beam as the rock (#1513)', () => {
+    const terrain = createTerrainMaterial(), rock = createCaveRock(terrain)
+    const finds = createCaveFindMaterial(), box = new T.BoxGeometry(), count = box.getAttribute('position').count
+    box.setAttribute('color', new T.BufferAttribute(new Float32Array(count * 3).fill(0.5), 3))
+    box.setAttribute('findAttr', new T.BufferAttribute(new Float32Array(count * 4).fill(0.5), 4))
+    const rockMesh = makeCaveMesh(rock.material), findMesh = new T.Mesh(box, finds)
+    try {
+      for (const [Builder, lang] of [[T.WGSLNodeBuilder, 'wgsl'], [T.GLSLNodeBuilder, 'glsl']] as const) {
+        for (const [name, mesh] of [['cave-rock', rockMesh], ['cave-finds', findMesh]] as const) {
+          const { vertex, fragment } = buildStages(mesh, Builder, [])
+          expect(shaderScopeErrors(vertex, fragment, lang), `${name} (${lang})`).toEqual([])
+          // The beam's own colour stands in the shader of whatever it lights.
+          for (const part of [CAVE_HEADLIGHT_BEAM_G, CAVE_HEADLIGHT_BEAM_B]) expect(fragment.includes(String(part)), `${name} (${lang}) has no headlight`).toBe(true)
+        }
+      }
+    } finally {
+      rockMesh.geometry.dispose(); box.dispose()
+      finds.dispose(); rock.dispose(); terrain.dispose()
     }
   })
 })
@@ -399,6 +429,91 @@ describe('tunnel mouth seam and hanging fringe elimination (#1254)', () => {
     } finally {
       localPools.dispose()
       botPools.dispose()
+    }
+  })
+  it("lights the first metres of a mouth, floor, walls and roof, in the player's own beam (#1028)", () => {
+    const physics = createWorld(9.81), terrain = createTerrainMaterial(), rock = createCaveRock(terrain), pools = new GroundPools(8)
+    const caverns = new Caverns(new T.Scene(), physics, new HeightSampler({ ...data, caverns: [tunnel] }), undefined, terrain, rock, false, false, () => terrain.material)
+    let finer: T.BufferGeometry | null = null
+    const caves = new LampCaves({ data, mouthRock: (c) => finer ?? caverns.mouthRock(c) })
+    const shineFrom = (along: number, frames = 60) => {
+      toWorld(tunnel, along, centreline(tunnel, along), worldPt)
+      const object = new T.Object3D(), ground = along < tunnel.portal ? hill(worldPt.x, worldPt.z) : floorAt(tunnel, along) + FLOOR_LIFT
+      object.position.set(worldPt.x, ground + pose.restHeight - pose.y, worldPt.z)
+      object.rotation.y = Math.atan2(-tunnel.dirX, -tunnel.dirZ)
+      object.updateMatrixWorld(true)
+      // A new mouth is taken in over a few frames.
+      for (let frame = 0; frame < frames; frame++) pools.update([{ object, pose, size: 1, strength: 1, skipCaveFloor: true }], object.position, hill,
+        (_x, _z, out, _beneath, inCave) => { out.r = 0.3; out.g = inCave ? 0.1 : 0.3; out.b = 0.1 }, data.cell, -data.size / 2, hill, (x, y, z, dx, dz, reach) => caves.find(x, y, z, dx, dz, reach))
+    }
+    try {
+      for (const back of [-12, -5]) {
+        shineFrom(tunnel.portal + back)
+        const g = pools.mesh.geometry, index = g.index!
+        const pos = g.getAttribute('position'), tint = g.getAttribute('poolTint'), edge = g.getAttribute('poolEdge'), str = g.getAttribute('poolStrength'), up = g.getAttribute('poolUp')
+        let walls = 0, roof = 0
+        for (let k = 0; k < g.drawRange.count; k++) {
+          const i = index.getX(k)
+          if (edgeWeight(edge.getX(i)) * str.getX(i) < 0.9) continue
+          if (Math.abs(up.getX(i)) < 0.3) walls++
+          if (up.getX(i) < -0.5) roof++
+          // Its floor is drawn with the ground outside and its walls with rock, so the light on each has that colour.
+          if (up.getX(i) > 0.9) expect(tint.getY(i) / tint.getX(i), 'the floor has the colour of the ground outside').toBeCloseTo(1, 5)
+          if (Math.abs(up.getX(i)) < 0.3) expect(tint.getY(i) / tint.getX(i), 'a wall has the colour of the rock').toBeCloseTo(1 / 3, 5)
+        }
+        expect(walls, `lit wall corners from ${back} m`).toBeGreaterThan(50)
+        expect(roof, `lit roof corners from ${back} m`).toBeGreaterThan(50)
+        // Down the middle of the road, off any shared corner. Within a metre or so of the lip the hill lies on the rock,
+        // so both carry light and depth picks the one on top.
+        for (let s = Math.max(tunnel.portal + back + 4, tunnel.portal - 8); s < tunnel.portal + 6; s += 0.23) {
+          toWorld(tunnel, s, centreline(tunnel, s) + 0.013, worldPt)
+          const road = Math.min(hill(worldPt.x, worldPt.z), floorAt(tunnel, s) + FLOOR_LIFT)
+          let sum = 0, most = 0
+          for (let k = 0; k < g.drawRange.count; k += 3) {
+            const [a, b, c] = [index.getX(k), index.getX(k + 1), index.getX(k + 2)]
+            const bx = pos.getX(b) - pos.getX(a), bz = pos.getZ(b) - pos.getZ(a), cx = pos.getX(c) - pos.getX(a), cz = pos.getZ(c) - pos.getZ(a)
+            const px = worldPt.x - pos.getX(a), pz = worldPt.z - pos.getZ(a), det = bx * cz - cx * bz
+            const v = (px * cz - cx * pz) / det, w = (bx * pz - px * bz) / det
+            if (!(v >= 0 && w >= 0 && v + w <= 1)) continue
+            const at = (q: { getX(i: number): number }) => q.getX(a) * (1 - v - w) + q.getX(b) * v + q.getX(c) * w
+            if (at(up) < 0.3 || Math.abs(pos.getY(a) * (1 - v - w) + pos.getY(b) * v + pos.getY(c) * w - road) > 0.6) continue
+            const light = edgeWeight(at(edge)) * at(str)
+            sum += light
+            most = Math.max(most, light)
+          }
+          expect(most, `light on the road ${(s - tunnel.portal).toFixed(1)} m past the portal, from ${back} m`).toBeGreaterThan(0.9)
+          if (Math.abs(s - tunnel.portal + 2) > 1) expect(sum, `light laid twice ${(s - tunnel.portal).toFixed(1)} m past the portal`).toBeLessThan(1.1)
+        }
+      }
+      // Driving in, the light on the rock stays with the car on every frame, as the hill's own sheet does.
+      for (let along = tunnel.portal - 12; along < tunnel.portal - 4; along += 0.25) {
+        shineFrom(along, 1)
+        const g = pools.mesh.geometry, index = g.index!, lamp = g.getAttribute('poolLamp'), last = index.getX(g.drawRange.count - 1)
+        let behind = 0
+        for (let k = g.drawRange.start; k < g.drawRange.start + g.drawRange.count; k++) behind = Math.max(behind, Math.hypot(lamp.getX(index.getX(k)) - lamp.getX(last), lamp.getZ(index.getX(k)) - lamp.getZ(last)))
+        expect(behind, `metres the light lags at ${along.toFixed(2)} m`).toBeLessThan(0.01)
+      }
+      // A mouth with more corners than one patch has room for is lit whole: the same rock `k` times over is lit `k` times.
+      const lit = (k: number) => {
+        const from = caverns.mouthRock(tunnel)!, index = from.index!, geometry = new T.BufferGeometry()
+        for (const name of ['position', 'insetFrame']) {
+          const a = from.getAttribute(name), size = a.itemSize, out = new Float32Array(index.count * k * size)
+          for (let i = 0; i < index.count * k; i++) for (let j = 0; j < size; j++) out[i * size + j] = a.array[index.getX(i % index.count) * size + j]
+          geometry.setAttribute(name, new T.BufferAttribute(out, size))
+        }
+        geometry.setIndex(Array.from({ length: index.count * k }, (_, i) => i))
+        finer = geometry
+        shineFrom(tunnel.portal - 12)
+        return pools.mesh.geometry.drawRange.count
+      }
+      const once = lit(1), more = lit(2) - once
+      expect(more * 6, 'corners at the finest').toBeGreaterThan(57 ** 2)
+      expect(lit(6) - once, 'all of a large mouth is lit').toBe(more * 5)
+      finer = null
+      shineFrom(tunnel.portal + 23)
+      expect(pools.drawn, 'deep in, the rock lights itself').toBe(0)
+    } finally {
+      pools.dispose(); caverns.dispose(); rock.dispose(); terrain.dispose(); physics.free()
     }
   })
 })
