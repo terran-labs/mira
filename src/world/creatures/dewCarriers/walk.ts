@@ -122,8 +122,21 @@ export function walkingLine(site: Dune, seed: number, size: number, ground: Grou
           // Open an aisle. Taking every neighbour to the exact edge
           // of the lane would put several pairs of feet on one spot.
           const width = (car.beam || car.radius || 2)+.64
-          // At most 1.5/7 of any existing gap is lost on the shoulder.
-          const give = width*(1-smooth(abs(across),.45,.45+7*width))
+          let give = width*(1-smooth(abs(across),.45,.45+7*width))
+          // At the crest a broad sideways shove can send the last walker
+          // over the lip. Open just enough space for each neighbour between
+          // this carrier and the lane, leaving the outer feet on firm sand.
+          const normal = hand*(nz*dx-nx*dz)
+          if (abs(normal)>.7 && travel(elapsed)<start) {
+            let inside = 0
+            for (const other of tracks) {
+              const offset = (other.crest-crest)*normal
+              if (offset*across>0 && abs(offset)<abs(across)) inside++
+            }
+            const room = max(0,width+.64*inside-abs(across))
+            const onCrest = smooth(abs(normal),.7,.95)*smooth(start-travel(elapsed),0,3)
+            give += (room-give)*onCrest
+          }
           const shift = give*ease*(across>0 ? -1 : 1)
           sx += nx*shift
           sz += nz*shift

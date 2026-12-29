@@ -112,6 +112,26 @@ it('opens a lane for an approaching driver and returns without losing a neighbou
   expect(glance).toBeGreaterThan(0)
 })
 
+it('keeps the outer feet on the ridge while making room at the crest',()=>{
+  const ridge = {x:504,z:-552,dx:-1,dz:0,hand:-1}
+  const floor = (_x:number,z:number)=>-3*Math.max(0,Math.abs(z-ridge.z)-4)
+  const walk = walkingLine(ridge,8021,2048,floor)
+  const car = { id:1,x:480,y:1,z:-552.3,beam:1.37,long:2.2,vx:2,vz:0 }
+  let low = 0, gap = Infinity, room = Infinity
+  for (let n=0;n<=600;n++) {
+    car.x=480+n/15
+    walk.update(n/30,sun(0),n===0?-1:1/30,[car])
+    for (const [i,m] of walk.line.entries()) {
+      low = Math.min(low,floor(m.x,m.z))
+      if (i) gap = Math.min(gap,walk.line[i-1].z-m.z)
+      if (Math.abs(m.x-car.x)<car.long) room = Math.min(room,Math.abs(m.z-car.z)-car.beam)
+    }
+  }
+  expect(low).toBe(0)
+  expect(gap).toBeGreaterThan(.54)
+  expect(room).toBeGreaterThan(.38)
+})
+
 it('keeps one real carrier on the Desert map and in Search even with the camera far away',()=>{
   const data = sharedTerrain(8021,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
   const sampler = new HeightSampler(data), { stillWater } = faunaGround(sampler,0)

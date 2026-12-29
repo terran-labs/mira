@@ -112,7 +112,7 @@ try {
       let down=23
       park(.3,down)
       body.setBodyType(2,true)
-      const state = window.visit = {down, gap:99, samples:0}
+      const state = window.visit = {down, gap:99, samples:0, beam:hull.beam, long:hull.long}
       game.add({fixedUpdate(dt) {
         down=Math.max(-8,down-2*dt)
         const pos=across(site,.3,down)
@@ -137,7 +137,11 @@ try {
       const dir=target.clone().sub(eye).normalize()
       s.camera.holdPose({x:eye.x,y:eye.y,z:eye.z,yaw:Math.atan2(-dir.x,-dir.z),pitch:Math.asin(dir.y),fov})
       if(name==='map') park(-terrain.data.size*.12,terrain.data.size*.11)
-      if(name==='parked') park(3.2*site.hand,8)
+      if(name==='parked') {
+        const point=across(site,3.2*site.hand,8)
+        s.player.body.setBodyType(2,true)
+        s.player.teleport(new V(point.x,ground(point.x,point.z)+s.player.restHeight(),point.z),Math.atan2(site.dx,site.dz))
+      }
       if(name==='passing') park(.3,23)
       if(name==='search') {
         window.fanKey.remove()
@@ -177,8 +181,8 @@ try {
     ['night',-230,-5.6,16,1.52,23,0,14],
     ['climb',-140,-side,6,2.8,48,4*side,5.5],
     ['turn',34,0,10,1.4,28],
-    ['parked',70,-6*side,5,4.2,42,3.3*side,8],
-    ['passing',24,-8*side,6,3.05,46,0,2],
+    ['parked',70,-1.5*side,10,6.7,49,3.3*side,8],
+    ['passing',24,6*side,8,5.6,45,0,1],
   ] : mode==='dew' ? [
     ...moments.map(([label,t])=>['road-'+label,t,0,18,1.5,43]),
     ...moments.map(([label,t])=>['close-'+label,t,0,4,.76,18]),
@@ -218,7 +222,7 @@ try {
   } else for (const take of takes) {
     const frame=await page.evaluate(t=>window.fanTake(t),take)
     const tick=await page.evaluate(()=>window.mira.game.tick)
-    await page.waitForFunction(n=>window.mira.game.tick>=n,tick+(report.length?140:265),{timeout:120000})
+    await page.waitForFunction(n=>window.mira.game.tick>=n,tick+(take[0]==='parked'?1400:report.length?140:265),{timeout:120000})
     if(take[0]==='map') {
       for(let i=0;i<2 && !await page.evaluate(()=>window.realMark);i++) {
         await page.evaluate(t=>window.fanTake(t),take)
@@ -243,6 +247,7 @@ try {
         await page.screenshot({path:out+'/'+name+'.png',clip:{x:168,y:80,width:508,height:230}})
         report.push({...pose,name})
       }
+      await page.waitForFunction(()=>window.panAt>1)
       continue
     }
     if (take[0]==='passing') {
