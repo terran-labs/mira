@@ -6,7 +6,7 @@ import { vehiclePartsMissing } from '../../core/lateVehicleParts'
 
 /** Elbows hang below and outside the rim when the hands take hold. */
 export function elbowPole(target: T.Vector3, side: number, seated: number): T.Vector3 {
-  return target.set(.4 * side * seated, -seated, 1 - .65 * seated).normalize()
+  return target.set(.10 * side * seated, -seated, 1 - .96 * seated).normalize()
 }
 const front = new T.Vector3(0, 0, -1)
 const pivot = new T.Vector3(...STEERING_PIVOT)

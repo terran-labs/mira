@@ -43,8 +43,8 @@ const UP = new T.Vector3(0, 1, 0)
 // A single reversible track. Plant on the exterior step, pull against the
 // rear jamb, fold under the rail, then rotate into the driver's footwell.
 const ROCKER: Point = [-1.06, -.502, -.346]
-const HANDLE: Point = [-1.036, .335, -.069]
-const JAMB: Point = [-.91, .39, .096]
+const HANDLE: Point = [-1.062, .335, -.069]
+const JAMB: Point = [-.9, .40, .121]
 const FLOOR_LEFT: Point = [-.59, -.49, -.49]
 const FLOOR_RIGHT: Point = [-.32, -.49, -.49]
 const INSIDE: Point = [-.62, -.36, -.395]
@@ -61,24 +61,24 @@ function transferBeats(leftGround: Point, rightGround: Point, approach: Point, s
     { time: .28, hips: [-1.51, ground + .79, .29], yaw: -1.20, duck: .31,
       leftBoot: leftGround, rightBoot: rightGround, leftHand: HANDLE, rightHand: [-1.28, ground + .83, .50] },
     { time: .54, hips: [-1.74, ground + .79, .33], yaw: -.95, duck: .18,
-      leftBoot: leftGround, rightBoot: rightGround, leftHand: [-1.91, .30, -.15], rightHand: [-1.49, ground + .86, .38] },
+      leftBoot: leftGround, rightBoot: rightGround, leftHand: [-1.96, .30, -.08], rightHand: [-1.49, ground + .86, .38] },
     { time: .83, hips: [-1.65, ground + .76, .26], yaw: -1.18, duck: .26,
       leftBoot: approach, rightBoot: rightGround, leftHand: [-1.77, .25, -.08], rightHand: [-1.25, .17, .27] },
     { time: 1.04, hips: [-1.47, support[1] + .75, .115], yaw: -1.37, duck: .34,
       leftBoot: approach, rightBoot: support, leftHand: [-1.50, .26, -.145], rightHand: [-1.05, .32, .105] },
     { time: 1.25, hips: [-1.39, support[1] + .69, -.048], yaw: -1.51, duck: .42,
       leftBoot: ROCKER, rightBoot: support, leftHand: [-1.17, .29, -.40], rightHand: JAMB },
-    { time: 1.48, hips: [-1.13, -.07, -.192], yaw: -Math.PI / 2, duck: .46,
+    { time: 1.48, hips: [-1.13, -.07, -.152], yaw: -Math.PI / 2, duck: .46,
       leftBoot: ROCKER, rightBoot: TRAILING, leftHand: [-.72, .31, -.44], rightHand: JAMB },
     // Lead with the hips once the head clears the rail. Sitting back before
     // squaring the shoulders keeps the neck and chin behind the steering rim.
     { time: 1.68, hips: [-.935, -.075, -.19], yaw: -1.53, duck: .14,
       leftBoot: INSIDE, rightBoot: TRAILING, leftHand: WHEEL_LEFT, rightHand: JAMB },
-    { time: 1.91, hips: [-.43, -.09, -.25], yaw: -1.57, duck: -.47,
+    { time: 1.91, hips: [-.46, -.09, -.22], yaw: -1.57, duck: -.47,
       leftBoot: FLOOR_LEFT, rightBoot: HEEL, leftHand: WHEEL_LEFT, rightHand: [-.41, .27, -.12] },
-    { time: 2.11, hips: OMEGA_SEAT, yaw: 0, duck: .19,
+    { time: 2.11, hips: OMEGA_SEAT, yaw: 0, duck: .08,
       leftBoot: FLOOR_LEFT, rightBoot: FLOOR_RIGHT, leftHand: [-.90, .21, -.12], rightHand: WHEEL_RIGHT },
-    { time: 2.34, hips: OMEGA_SEAT, yaw: 0, duck: .25,
+    { time: 2.34, hips: OMEGA_SEAT, yaw: 0, duck: .21,
       leftBoot: FLOOR_LEFT, rightBoot: FLOOR_RIGHT, leftHand: [-1.06, .16, -.1], rightHand: WHEEL_RIGHT },
     { time: DURATION, hips: OMEGA_SEAT, yaw: 0, duck: 0,
       leftBoot: FLOOR_LEFT, rightBoot: FLOOR_RIGHT, leftHand: WHEEL_LEFT, rightHand: WHEEL_RIGHT },
@@ -443,9 +443,10 @@ export class OmegaTransfer {
     const reach = pulse(2.07, 2.31, 2.65)
     const weight = pulse(.56, .83, 1.04) - pulse(.83, 1.04, 1.29)
     const look = pulse(0, .29, .76) - pulse(.78, 1.18, 1.46) + pulse(2.05, 2.38, 2.73)
+    const turn = .55 * pulse(1.925, 2.02, 2.11)
     rig.pelvis.rotation.z = .045 * weight
-    rig.torso.rotation.set(-duck, .14 * weight - .12 * reach, -lean - .1 * weight + .09 * reach)
-    rig.head.rotation.set(.18 * duck - .13 * pulse(.55, .94, 1.39), .33 * look, .65 * lean - .2 * reach)
+    rig.torso.rotation.set(-duck, .14 * weight + turn + .14 * reach, -lean - .1 * weight + .03 * reach)
+    rig.head.rotation.set(.18 * duck - .13 * pulse(.55, .94, 1.39), .33 * look - turn, .65 * lean - .07 * reach)
     // Take the handle before unlatching. Ease onto the check strap, hold
     // through the trailing heel, then take up the last degrees at the latch.
     const open = ease(time, .28, .69) * (1 - ease(time, 2.18, 2.62))
@@ -462,7 +463,7 @@ export class OmegaTransfer {
     const door = this.omega.craft.driverDoorMatrix
     if (door && (exterior || interior)) {
       if (exterior) this.contact.set(...HANDLE)
-      else this.contact.set(-.675, .17, -.13)
+      else this.contact.set(-.647, .17, -.15)
       this.point.lerp(truck.localToWorld(this.contact.applyMatrix4(door)), exterior + interior)
     }
     this.ik.solve(rig.leftArm.shoulder, rig.leftArm.elbow, this.point, elbowPole(this.pole, -1, seated), ELBOW_TO_PALM)

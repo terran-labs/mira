@@ -11,16 +11,16 @@ const lining = { front: -.55, rear: .20, sill: -.05, belt: .48, inner: .64 }
 
 // The forward jamb skirts the track pod, then turns in around the dash.
 // These planes are also the mould lines of the door's edge returns.
-const pod = (height: number) => -.675 - .72 * height
+const flare = (height: number, tracks: boolean) => tracks ? -.675 - .72 * height : -.83 - .24 * height
 const dash = (width: number) => -.495 - 2.1 * (width - .79)
 const rebate = (width: number) => .38 * (HINGE_X - width)
-export const doorFront = (height: number, width: number) => Math.max(shell.front, pod(height), dash(width))
+export const doorFront = (height: number, width: number, tracks: boolean) => Math.max(shell.front, flare(height, tracks), dash(width))
 export const doorBack = (width: number) => shell.rear - rebate(width)
 
 /** The baked hull is triangle soup. Cut long faces (especially the inner tub)
  * on the actual jambs, preserving UVs, normals and paint IDs at the cuts.
  * Pack the moving vertices together so the door costs no extra draw. */
-export function cutFrontDoors(group: T.Group, part: 'shell' | 'lining'): void {
+export function cutFrontDoors(group: T.Group, part: 'shell' | 'lining', tracks: boolean): void {
   const { front, rear, sill, belt, inner } = part === 'shell' ? shell : lining
   for (const mesh of group.children) {
     if (!(mesh instanceof T.Mesh)) continue
@@ -60,7 +60,7 @@ export function cutFrontDoors(group: T.Group, part: 'shell' | 'lining'): void {
       (i: number) => value(i, 1) - sill,
       (i: number) => belt - value(i, 1),
       (i: number) => value(i, 2) - front,
-      (i: number) => value(i, 2) - pod(value(i, 1)),
+      (i: number) => value(i, 2) - flare(value(i, 1), tracks),
       (i: number) => value(i, 2) - dash(Math.abs(value(i, 0))),
       // Rebate the latch edge. The inside corner swings aft during the
       // first few degrees and needs room to pass the stationary rear door.
