@@ -140,14 +140,14 @@ export interface LayerSpec {
   /** Early-reject elevation ceiling: cells above this never grow. */
   maxHeight?: number
   /**
-   * Tall enough to be seen from a cab: at the edge of its reach the plant stands at its full height
-   * and narrows about its own stems, where every other kind shrinks to its root (#1451). Each blade or
+   * At the edge of its reach a plant stands at its full height and narrows about its own stems.
+   * A stone keeps its outline and takes on its colour. Only fallen litter shrinks (#1451). Each blade or
    * stalk must name its foot (Builder.blade), or it narrows about the plant's middle. `leaves` lean straight
    * out from the plant's middle and take its tint, as a petal or a plume does (what takes none stands upright
    * at its foot); `stalks` all stand upright at theirs; `blades` are a mat's, each leaning its own way from its
    * foot to a tip that is one point. Extra near blades narrow where they end too.
    */
-  stands?: 'leaves' | 'stalks' | 'blades'
+  stands?: 'leaves' | 'stalks' | 'blades' | 'stone'
 }
 
 export interface Flora {
@@ -1593,7 +1593,7 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
     {
       // Cushion flowers, low and tight, where the grass thins: up toward the tree line.
       n: 56, spacing: 1.6, forestFloor: 'low' as const, pockets: wild, clumps: false, flow: false, maxRoll22: cushionMaxRoll, maxHeight: treeLine115,
-      geometry: cushion(),
+      geometry: cushion(), stands: 'leaves' as const,
       grow(c, h, out) {
         if (c.y > treeLine115) return
         const roll = unit(h, 22)
@@ -1680,7 +1680,7 @@ function alpineLayers(treeLine: number, shore = false): LayerSpec[] {
     }] : []),
     {
       // Stones, scattered and in small fields, more of them toward the heights.
-      n: 48, spacing: 3.2, geometry: shore ? sierraShingle() : stone(),
+      n: 48, spacing: 3.2, geometry: shore ? sierraShingle() : stone(), stands: 'stone',
       forestFloor: 'stone', growsOnRock: true, clumps: false, region: false, flow: false, maxRoll22: 0.64,
       grow(c, h, out) {
         const roll = unit(h, 22)
@@ -1774,7 +1774,7 @@ function desertLayers(sparseOpen = false): LayerSpec[] {
     },
     {
       // Pebbles on the stony ground.
-      n: 48, spacing: 3.2, geometry: stone(), growsOnRock: true, clumps: false, region: false, flow: false,
+      n: 48, spacing: 3.2, geometry: stone(), stands: 'stone', growsOnRock: true, clumps: false, region: false, flow: false,
       grow(c, h, out) {
         const roll = unit(h, 22)
         const base = 0.03 + 0.4 * c.rock
