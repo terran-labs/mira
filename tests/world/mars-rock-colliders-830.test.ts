@@ -14,6 +14,8 @@ import { applyPlanet } from '../../src/world/planets'
 import { MarsRocks } from '../../src/world/terrain/MarsRocks'
 import { plantMarsRocks } from '../../src/world/terrain/marsRockLayout'
 import { buildWindRock } from '../../src/world/terrain/marsRockShapes'
+import { marsRockGround } from '../../src/world/terrain/marsRockSurface'
+import { terrainBlendWidth } from '../../src/world/terrain/material'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { sharedTerrain } from './sharedTerrain'
@@ -73,7 +75,11 @@ describe('solid Mars rocks', () => {
     const sampler = new HeightSampler(sharedTerrain(4, currentTerrainSettings()))
     const scene = new THREE.Scene(), world = createWorld(9.81)
     const system = new MarsRocks(scene, world, sampler, new THREE.PerspectiveCamera(), true)
-    const ice = new Map<string, number>(), at = new THREE.Matrix4(), spot = new THREE.Vector3()
+    const at = new THREE.Matrix4(), spot = new THREE.Vector3()
+    const rocks = plantMarsRocks(sampler.data, sampler)
+    const groundAt = marsRockGround(sampler.data, sampler, terrainBlendWidth.value, false)
+    const ice = rocks.map(r => Math.fround(groundAt(r).ice))
+    const mismatches: number[] = []
     let read = 0, off = 0
     try {
       scene.traverse(o => {
@@ -89,14 +95,18 @@ describe('solid Mars rocks', () => {
             if (Math.abs(under - sampler.heightAt(x + block.x, z + block.z)) > 0.3) off++
             read++
           }
-          ice.set(`${Math.round(spot.x + block.x)},${Math.round(spot.z + block.z)}`, ground.getW(i))
+          // Both detail levels must carry the rim's ice, including dry canyon floors.
+          const x = spot.x + block.x, z = spot.z + block.z
+          const index = rocks.findIndex(r => Math.abs(r.x - x) < 1e-4 && Math.abs(r.z - z) < 1e-4)
+          if (ground.getW(i) !== ice[index]) mismatches.push(index)
         }
       })
       expect(read).toBeGreaterThan(600)
       // A few stand on cliff folds that no smooth ground fits.
       expect(off / read).toBeLessThan(0.03)
-      expect(ice.get('-41,108')).toBeLessThan(0.05)
-      expect(ice.get('-56,-165')).toBeGreaterThan(0.9)
+      expect(ice).toContain(0)
+      expect(Math.max(...ice)).toBeGreaterThan(0)
+      expect(mismatches).toEqual([])
     } finally {
       system.dispose(); world.free()
     }
