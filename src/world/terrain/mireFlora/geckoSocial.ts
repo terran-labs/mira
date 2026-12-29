@@ -1,5 +1,4 @@
 import { Vector3 } from 'three/webgpu'
-import { stride } from './geckoDance'
 import { booth, groove } from './geckoSocialBooth'
 import { pair } from './geckoSocialPair'
 import { dance, ease, frame, hit, place, reach, windowAt, type SocialArgs } from './geckoSocialRig'
@@ -17,7 +16,7 @@ const { cos, sin, PI, hypot } = Math
 const front = new Vector3(), up = new Vector3(), side = new Vector3(), scale = new Vector3()
 const point = new Vector3()
 
-function hang({clock,draw}:SocialArgs,i:number,perch:SocialArgs['perches'][number]) {
+function hang({steps,clock,draw}:SocialArgs,i:number,perch:SocialArgs['perches'][number]) {
   // Face down the cave wall towards the circle. A ceiling directly over
   // the circle needs a tangent even when the audience is straight below.
   up.copy(perch.normal).normalize()
@@ -36,17 +35,17 @@ function hang({clock,draw}:SocialArgs,i:number,perch:SocialArgs['perches'][numbe
   if (!actor) return
   const b = clock.beat-i*.28
   const wave = sin(PI*b)
-  dance(actor,i,b,wave,.036*hit(b),.16+.18*hit(b/2),.23*wave)
+  dance(steps,actor,i,b,wave,.036*hit(b),.16+.18*hit(b/2),.23*wave)
   actor.neck.rotation.z += .38
   for (const leg of actor.legs) {
-    const {delta,lift} = stride(travel,leg.side*leg.end,3)
+    const {delta,lift} = steps.stride(travel,leg.side*leg.end,3)
     reach(actor,leg,(leg.end>0 ? .215 : -.365)+along*delta/size,
       .026+.1*lift,leg.side*.336+across*delta/size)
     leg.foot.rotation.z += leg.end*.31*lift
   }
 }
 
-function audience({clock,player,ground,draw}:SocialArgs,i:number,n:number) {
+function audience({steps,clock,player,ground,draw}:SocialArgs,i:number,n:number) {
   // Leave the back open to the booth, and a lane through the front
   // between two tails. The shorter children sit nearest the sea.
   const k = i-7, half = Math.ceil(n/2)
@@ -73,7 +72,7 @@ function audience({clock,player,ground,draw}:SocialArgs,i:number,n:number) {
   const arms = Math.max(windowAt(phase,0,15,1.5),windowAt(phase,22,32,1.2),wave,echo)*(1-drop)
   const pulse = hit(beat-.026*(k%3))
   const sway = (1-echo)*sin(PI*beat+i)*.74+echo*scratch
-  dance(actor,i,beat,sway,.018+.052*pulse+.053*wave-.032*drop,
+  dance(steps,actor,i,beat,sway,.018+.052*pulse+.053*wave-.032*drop,
     arms*(.92+.24*wave-.46*echo),.19*sway+.45*look*reply)
   actor.neck.rotation.y += .77*look*reply
   actor.neck.rotation.z += .24*reply+.12*wave

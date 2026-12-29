@@ -2,6 +2,7 @@ import { expect, test } from 'vitest'
 import { BoxGeometry, Mesh, Scene, Vector3 } from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
 import { roomSeconds, scores, djTime, pulse } from '../../src/audio/geckoJam'
+import { socialSteps } from '../../src/world/terrain/mireFlora/geckoDance'
 import { type Circle } from '../../src/world/terrain/mireFlora/geckoSites'
 import { Invitation, createTidalVenue } from '../../src/world/terrain/mireFlora/tidalVenue'
 import { voice } from '../../src/world/terrain/mireFlora/tidalShapes'
@@ -50,7 +51,7 @@ test('the cave waits for both shader variants, switches rock and withdraws every
     changed=fit
     fit(rock)
     return ()=>{stopped=true}
-  }},1)
+  }},1,socialSteps())
   const seen = trackedAcrossWater()
   const count=seen.size
   try {

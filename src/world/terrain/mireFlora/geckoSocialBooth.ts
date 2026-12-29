@@ -78,7 +78,7 @@ function tailTap({tail,hips}:GeckoActor,side:number,size:number,amount:number) {
   tail[2].quaternion.slerp(endTurn.identity(),amount)
 }
 
-export function booth({clock,ground,draw}:SocialArgs,id:number) {
+export function booth({steps,clock,ground,draw}:SocialArgs,id:number) {
   const {dj,next,remaining,beat} = clock
   const t = Math.max(0,16-remaining)
   const slot = id===dj ? 0 : id===next ? 1 : (id-dj+5)%5
@@ -95,7 +95,7 @@ export function booth({clock,ground,draw}:SocialArgs,id:number) {
   const wave = groove(id,beat), pulse = hit(beat)
   const bass = id===0 ? hit(beat/2) : 0
   const sway = wave*(1-.86*tap)*(1-slide)
-  dance(body,dyes[id],beat,sway,.02+.044*pulse+.044*bass-.047*slide,
+  dance(steps,body,dyes[id],beat,sway,.02+.044*pulse+.044*bass-.047*slide,
     play*(.4+.22*pulse+.41*tap)+.09*(1-play),.2*sway)
   const [r,g,b] = accents[id]
   body.root.userData.voice.set(r,g,b,pulse*(.24+.9*play))

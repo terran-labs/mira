@@ -1,9 +1,9 @@
 import { Matrix4, MathUtils, Quaternion, Vector3 } from 'three/webgpu'
-import { coat } from './geckoCompany'
-import { incline, type Body } from './geckoPoses'
+import type { Body } from './geckoPoses'
 
 export type GeckoActor = Body
 export interface SocialArgs {
+  steps: ReturnType<typeof import('./geckoDance').socialSteps>
   clock: { dj:number; next:number; beat:number; mix:number; elapsed:number; remaining:number }
   count: number
   player: { x:number; z:number; strength:number }
@@ -28,10 +28,9 @@ export function place(m:Matrix4,x:number,y:number,z:number,size:number,yaw:numbe
     .setPosition(x+dx*cos(yaw),y-pivot*size*sin(tilt),z-dx*sin(yaw))
 }
 
-const coats = Array.from({ length:7 },(_,i)=>coat(i))
 /** Shake the hips against the shoulders. Counter both offsets at the wrists
  * before inclining the chest so that untouched feet stay put. */
-export function dance(body:Body,id:number,beat:number,sway:number,rise:number,angle:number,turn:number) {
+export function dance({coats,incline}:SocialArgs['steps'],body:Body,id:number,beat:number,sway:number,rise:number,angle:number,turn:number) {
   const { hips,chest,belly,neck,skull,jaw,sac,tail,root } = body
   root.userData.dye.copy(coats[id%coats.length])
   root.userData.iris = id

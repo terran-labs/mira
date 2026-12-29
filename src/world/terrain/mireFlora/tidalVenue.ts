@@ -48,7 +48,7 @@ export class Invitation {
   }
 }
 
-export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: number) {
+export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: number, steps: SocialArgs['steps']) {
   const {yaw,ground} = shoreFrame(site)
   const frame = new Matrix4().makeRotationY(yaw), placed = new Matrix4()
   const lights = tidalLight(), lod = new LodField(detail,1)
@@ -171,7 +171,7 @@ export function createTidalVenue(site: Circle, game: Game, caves: Watch, seed: n
       wake.z=Math.min(6,Math.max(0,now-splashed)*4)
       wake.w=Math.max(0,1-wake.z/6)
       lights.update(clock,beat,wake,response.strength)
-      socialShow({count,clock,perches,ground,player:response,draw(i,local,airborne) {
+      socialShow({steps,count,clock,perches,ground,player:response,draw(i,local,airborne) {
         return draw(i,placed.multiplyMatrices(frame,local),airborne)
       }})
     },

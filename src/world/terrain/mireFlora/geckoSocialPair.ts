@@ -49,7 +49,7 @@ function pairPath(m:Matrix4,right:boolean,t:number,ground:SocialArgs['ground']) 
 }
 
 const anchor = new Vector3(), inverse = new Matrix4()
-export function pair({clock,draw,ground}:SocialArgs,right:boolean) {
+export function pair({steps,clock,draw,ground}:SocialArgs,right:boolean) {
   const t = clock.beat%32
   const path = (m:Matrix4,u:number) => pairPath(m,right,u,ground)
   path(frame,t)
@@ -65,7 +65,7 @@ export function pair({clock,draw,ground}:SocialArgs,right:boolean) {
   // Counterbalance through the sternum. Both wrists still touch as
   // the weight rocks from one partner onto the other.
   const pitch = linked*(1.29+.12*side*sin(PI*t))+.48*close+(right ? -.34 : .88)*high
-  dance(body,right ? 5 : 6,t,sway,.018+.043*pulse-.039*tuck,pitch,.15*sway)
+  dance(steps,body,right ? 5 : 6,t,sway,.018+.043*pulse-.039*tuck,pitch,.15*sway)
   body.neck.rotation.z += .27*linked-.22*tuck
   body.skull.rotation.x += .32*close*side
   track(body,path,t,ground,.09,1-ease(Math.max(air,freeze,right ? high : 0),0,.2))

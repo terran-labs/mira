@@ -3,6 +3,7 @@ import { afterAll, expect, it } from 'vitest'
 import { drain } from '../../src/core/sliced'
 import { roles } from '../../src/audio/geckoJam'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
+import { socialSteps } from '../../src/world/terrain/mireFlora/geckoDance'
 import { fanCount } from '../../src/world/terrain/mireFlora/geckoCompany'
 import { geckoPalette, sculptGecko } from '../../src/world/terrain/mireFlora/geckoModel'
 import { neutral } from '../../src/world/terrain/mireFlora/geckoPoses'
@@ -28,7 +29,7 @@ function clock(beat:number) {
 }
 
 function play(beat:number,strength=0) {
-  socialShow({ clock:clock(beat), count:cast.length, player:{ x:1,z:1,strength }, perches, ground:()=>0,
+  socialShow({ steps:socialSteps(), clock:clock(beat), count:cast.length, player:{ x:1,z:1,strength }, perches, ground:()=>0,
     draw(i,m) {
       const body = cast[i]
       neutral(body)
@@ -49,7 +50,7 @@ it('gives every dancer one finite placement through the whole rotation on either
     let all = true
     for (let t=0;t<=480;t+=.25) {
       let drawn = 0
-      socialShow({ clock:clock(t), count, player:{ x:0,z:0,strength:1 },perches,ground:()=>0,
+      socialShow({ steps:socialSteps(), clock:clock(t), count, player:{ x:0,z:0,strength:1 },perches,ground:()=>0,
         draw(i,m) {
           all &&= i===drawn++ && m.elements.every(Number.isFinite) && m.determinant()>0
           if (t===0) positions[i].copy(m)
