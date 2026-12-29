@@ -103,9 +103,34 @@ try {
       document.body.appendChild(key)
       window.fanKey=key
     }
+    // Move the actual buggy body down a repeatable approach. The family
+    // sees it through the same vehicle list it sees when somebody drives.
+    if (mode==='visit') window.approach = ()=>{
+      const vehicle = s.player, body = vehicle.body
+      const height = vehicle.restHeight()
+      const hull = vehicle.standingPlan()
+      let down=23
+      park(.3,down)
+      body.setBodyType(2,true)
+      const state = window.visit = {down, gap:99, samples:0}
+      game.add({fixedUpdate(dt) {
+        down=Math.max(-8,down-2*dt)
+        const pos=across(site,.3,down)
+        body.setNextKinematicTranslation({x:pos.x,y:ground(pos.x,pos.z)+height,z:pos.z})
+        state.down=down
+      },update() {
+        if(Math.abs(down)>hull.long) return
+        for (const fan of fans) {
+          const p=fan.position
+          const lateral=(p.z-z)*site.dx-(p.x-x)*site.dz
+          state.gap=Math.min(state.gap,Math.abs(lateral-.3)-hull.beam)
+        }
+        state.samples++
+      }},'Dew carrier approach camera')
+    }
     window.fanTake = ([name,t,u,v,up,fov,au=0,av=0]) => {
       hide(mode!=='map')
-      params.set('sun.timeOfDay', (rise+24+t*24/day)%24)
+      if(name!=='pan') params.set('sun.timeOfDay', (rise+24+t*24/day)%24)
       const station=across(site,u,v), aim=across(site,au,av)
       const eye=new V(station.x,ground(station.x,station.z)+up,station.z)
       const target=new V(aim.x,ground(aim.x,aim.z)+.28,aim.z)
@@ -113,6 +138,7 @@ try {
       s.camera.holdPose({x:eye.x,y:eye.y,z:eye.z,yaw:Math.atan2(-dir.x,-dir.z),pitch:Math.asin(dir.y),fov})
       if(name==='map') park(-terrain.data.size*.12,terrain.data.size*.11)
       if(name==='parked') park(3.2*site.hand,8)
+      if(name==='passing') park(.3,23)
       if(name==='search') {
         window.fanKey.remove()
         s.shell.showPanels()
@@ -128,7 +154,7 @@ try {
       const beads=top.getObjectByName('Dew beads')
       return {beads:beads?.visible ? beads.geometry.instanceCount : 0,
         light:showroomLights.sunColor.value.toArray(),sky:showroomLights.skyRimColor.value.toArray(),
-        map:window.realMark,stats:window.mapStats?.(),actual:c.position.toArray(), fov:c.fov, level:game.quality.governor.level,
+        visit:window.visit,player:s.player.body.translation(),map:window.realMark,stats:window.mapStats?.(),actual:c.position.toArray(), fov:c.fov, level:game.quality.governor.level,
         draws:drawing.length,triangles:drawing.reduce((a,m)=>a+m.geometry.index.count/3,0),
         actors:fans.map(f=>[...f.position.toArray(),f.userData.level,+f.visible]),
         guide:found && [found.name,found.activity?.(),found.x,found.z]}
@@ -144,7 +170,16 @@ try {
     await page.waitForFunction(n=>window.mira.game.tick>=n,ready+265,{timeout:120000})
   }
   const moments = [['arrive',-100],['wait',-48],['notch',-6],['rise',0],['lit',20],['file',47]]
-  const takes = mode==='dew' ? [
+  const side = setup.site.hand
+  const takes = mode==='visit' ? [
+    ['night',-230,-5.6,16,1.52,23,0,14],
+    ['climb',-140,-side,6,2.8,48,4*side,5.5],
+    ['turn',34,0,10,1.4,28],
+    ['parked',70,-6*side,5,4.2,42,3.3*side,8],
+    ['passing',24,-8*side,6,3.05,46,0,2],
+  ] : mode==='sweep' ? [
+    ['gold',24,-1,4,.85,29],
+  ] : mode==='dew' ? [
     ...moments.map(([label,t])=>['road-'+label,t,0,18,1.5,43]),
     ...moments.map(([label,t])=>['close-'+label,t,0,4,.76,18]),
     ['beads',11,-.3,2,.52,13],
@@ -164,13 +199,13 @@ try {
     ['first',1,-.4,12,1.12,22],
     ['sparkle',11,-.4,12,1.12,22],
     ['near',12,-1.2,3,.55,17],
-    ['turn',21.5,-.4,12,1.12,22],
-    ['file',43,-6,7,1.6,24,4,4],
-    ['slope',57,-5,7,1.5,27,3.3,8],
+    ['turn',34,-.4,12,1.12,22],
+    ['file',57,-2*side,5,3.5,42,4*side,3],
+    ['slope',67,-side,6,2.4,53,4*side,5.5],
     ['circle',setup.day*.25,-5.6,16,1.52,23,0,14],
-    ['night',-setup.day*.19,-5.6,16,1.52,23,0,14],
-    ['climb',-46,-6,7,1.6,24,4,4],
-    ['parked',57,-6,6,2.4,28,3.3,8],
+    ['night',-230,-5.6,16,1.52,23,0,14],
+    ['climb',-140,-side,6,2.8,48,4*side,5.5],
+    ['parked',70,-6*side,5,4.2,42,3.3*side,8],
   ]
   if(mode==='cost') {
     const {measureFans}=await import('./dew-cost.mjs')
@@ -186,6 +221,37 @@ try {
         await page.waitForFunction(n=>window.mira.game.tick>=n,placed+90,{timeout:120000})
       }
     }
+    if (take[0]==='gold') {
+      await page.evaluate(()=>{
+        let u=-.9
+        const run=window.mira.game.add({update(dt){
+          u+=Math.min(.05,dt)*.35
+          window.panFrame=window.fanTake(['pan',0,u,4,.85,29])
+          window.panAt=u
+          if (u>1) window.mira.game.remove(run)
+        }},'Dew carrier tracking camera')
+      })
+      for (const i of [0,1,2,3,4]) {
+        await page.waitForFunction(v=>window.panAt>=v,-.7+i*.35)
+        const pose=await page.evaluate(()=>({...window.panFrame,...window.fanSeen()}))
+        const name='phone-pan-'+i
+        await page.screenshot({path:out+'/'+name+'.png',clip:{x:168,y:80,width:508,height:230}})
+        report.push({...pose,name})
+      }
+      continue
+    }
+    if (take[0]==='passing') {
+      await page.evaluate(()=>window.approach())
+      for (const metres of [6,2,0,-4]) {
+        await page.waitForFunction(d=>window.visit.down<=d,metres,{timeout:120000})
+        const pose=await page.evaluate(()=>window.fanSeen())
+        const label='phone-buggy-'+(metres<0?'past':metres)
+        await page.screenshot({path:out+'/'+label+'.png'})
+        report.push({...frame,name:label,...pose})
+        console.log(label,pose.visit)
+      }
+      continue
+    }
     const pose=await page.evaluate(()=>window.fanSeen())
     const name=(phone?'phone-':'desktop-')+take[0]
     await page.screenshot({path:out+'/'+name+'.png'})
@@ -195,6 +261,7 @@ try {
   }
   await writeFile(out+'/frames.json',JSON.stringify({worlds,report,errors},null,2))
   }
+  if(mode==='visit' && (!report.at(-1).visit.samples || report.at(-1).visit.gap<.38)) throw Error('Incomplete passing space')
   if(mode==='map' && !report[0].map) throw Error('Dew carriers did not draw on the live map')
   if (errors.length || report.some(p=>!p.draws || !p.guide)) throw Error('Missing family, Search result or browser error '+errors.join('\n'))
 } finally { await browser.close() }
