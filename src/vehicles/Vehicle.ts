@@ -147,8 +147,6 @@ const carryVec = new THREE.Vector3()
 const CARRY_QUAT = new THREE.Quaternion()
 const tmpForward = new THREE.Vector3()
 const tmpUp = new THREE.Vector3()
-const FLIP_IMPULSE = { x: 0, y: 0, z: 0 }
-const FLIP_POINT = { x: 0, y: 0, z: 0 }
 
 /**
  * How high each vehicle's origin sits above level ground when it rests on what carries it:
@@ -1060,14 +1058,8 @@ export abstract class Vehicle implements System {
     const deltaUp = Math.max(1.2, targetUpSpeed - Math.max(0, safeVy))
     const mass = b.mass()
     if (mass > 0 && Number.isFinite(mass) && Number.isFinite(t.x + t.y + t.z)) {
-      // Pop off the ground with a gentle upward physics impulse (blast.ts pattern, never teleporting).
-      FLIP_IMPULSE.x = 0
-      FLIP_IMPULSE.y = mass * deltaUp
-      FLIP_IMPULSE.z = 0
-      FLIP_POINT.x = t.x
-      FLIP_POINT.y = t.y - 0.15
-      FLIP_POINT.z = t.z
-      b.applyImpulseAtPoint(FLIP_IMPULSE, FLIP_POINT, true)
+      // Only the horizontal offset from the centre of mass gives a vertical impulse torque.
+      b.applyImpulseAtPoint(tmpForward.set(0, mass * deltaUp, 0), t, true)
     }
     // Calibrate righting spin to complete ~95% of `tilt` by touchdown (~85% of airtime), accounting
     // for the body's angular damping so every vehicle (from 12 kg hovercraft to 118 kg Omega) lands
